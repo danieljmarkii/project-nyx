@@ -51,6 +51,18 @@ const MUTANTS: Mutant[] = [
   { check: 'the parse refuses a link tag', file: 'board.ts', from: 'if (/<\\/?(issue|pull-request)\\b/.test(text))', to: 'if (false)' },
   { check: 'the parse refuses a stamp ahead of the clock', file: 'board.ts', from: '> new Date(facts.now).getTime() + 60_000) errors.push(`the stamp', to: '> new Date(facts.now).getTime() + 86_400_000) errors.push(`the stamp' },
   { check: 'the parse refuses a malformed line', file: 'board.ts', from: "if (cells.length !== 3 || !l.endsWith('|'))", to: 'if (false)' },
+  // The stateless dispatcher (CUL-2881): unattended launch authority, so every door is proven.
+  { check: 'fresh: an off-path row never launches', file: 'fresh.ts', from: "if (!v.onPath) return 'off the Done means path';", to: '' },
+  { check: 'fresh: an unmarked row never launches', file: 'fresh.ts', from: "if (!pageRow?.auto) return", to: 'if (false) return' },
+  { check: 'fresh: an unconfirmed marker never launches', file: 'fresh.ts', from: 'if (!plan.autoRows.includes(row)) return', to: 'if (false) return' },
+  { check: 'fresh: a kept row never launches', file: 'fresh.ts', from: 'if (!autoEligible(v.gate)) return', to: 'if (false) return' },
+  { check: 'fresh: a first dispatch launches nothing', file: 'fresh.ts', from: 'if (firstDispatch) return', to: 'if (false) return' },
+  { check: 'fresh: an unmerged event is refused', file: 'fresh.ts', from: "if (!pr || pr.state !== 'merged') return", to: 'if (false) return' },
+  { check: 'fresh: a night merge defers', file: 'fresh.ts', from: "const night = event.kind === 'merge' && !isDaytime(input.now);", to: 'const night = false;' },
+  { check: 'fresh: the reconcile run launches at any hour', file: 'fresh.ts', from: "const night = event.kind === 'merge' && !isDaytime(input.now);", to: 'const night = !isDaytime(input.now);' },
+  { check: 'fresh: the earliest live claim wins', file: 'fresh.ts', from: 'return live.length > 0 && live[0].branch === branch;', to: 'return live.some((c) => c.branch === branch);' },
+  { check: 'fresh: an allowed flag (needs a sub-issue) does not stop an auto launch', file: 'fresh.ts', from: "const bad = v.flags.filter((f) => !AUTO_FLAGS.test(f));", to: 'const bad = v.flags;' },
+  { check: 'fresh: a released claim does not count', file: 'fresh.ts', from: 'c.issue === issue && !c.released &&', to: 'c.issue === issue &&' },
   // Validation on write and memory.
   { check: 'a launch line needs a session id', file: 'status.ts', from: 'if (!l.session) errors.push', to: 'if (false) errors.push' },
   { check: 'a launch line needs a branch', file: 'status.ts', from: 'if (!l.branch) errors.push', to: 'if (false) errors.push' },
