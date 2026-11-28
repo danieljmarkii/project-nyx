@@ -7,7 +7,7 @@
 //   node --experimental-strip-types scripts/steward/rollback-cli.ts apply <pr> --why "<text>" --issues '<ids>|none' --labels '<labels>|none'
 //       From a fresh branch at origin/main: the revert commit, with the ledger line in it
 //       and a `Rollback-Of:` trailer; prints the digest line. `--issues` is every issue the
-//       PR's title and body name, read from GitHub (required: the squash body is not the PR
+//       PR's title, body and head branch name, read from GitHub (required: the squash body is not the PR
 //       body); `--labels` is the labels of those and `check`'s (absent counts as
 //       protected). When the deny list would hold the reverted PR, prints the Linear writes
 //       the session must make before the rollback merges (CUL-2910). Nothing it writes
@@ -192,10 +192,13 @@ function main(): number {
       // The PR body is unread until the session says what it names: absent counts as
       // protected, and the writes then start with reading it (rollback.ts writeLines).
       const issues = value('--issues');
+      const ids = list(issues);
+      // A list the session got wrong (`1606`, `CUL 1700`) is unread, never a full one (pass 2).
+      const read = issues !== '' && ids.every((x) => /^CUL-\d+$/i.test(x));
       // As selfMerge-cli: absent or empty says nothing, so it counts as protected; `none`
       // says the named issues carry no labels.
       const raw = value('--labels');
-      apply(pr, args[i + 1] ?? '', raw === '' ? null : list(raw), issues === '' ? null : list(issues));
+      apply(pr, args[i + 1] ?? '', raw === '' ? null : list(raw), read ? ids : null);
       return 0;
     }
     case 'landing': {

@@ -112,7 +112,7 @@ The project's own spec stays parallel: two parts bumping its header and changelo
 
 ## 9. Rollback (CUL-2885)
 
-`rollback #<n>`: on a fresh branch at `origin/main` naming no issue, `scripts/steward/rollback-cli.ts apply <n> --why "<what failed>" --issues <what #n's title and body name> --labels <theirs>|none`, then its PR and §7; no typed word; merging redeploys the old code. `REFUSED` goes to the PM. Make every write a `REQUIRED` block prints (CUL-2910) before it merges, and name none of them in its PR. After a self merged deploy, pipe `edge-deploy.yml`'s `actions_list` into `rollback-cli.ts deployed <sha> --merged-at <iso>`: `FAIL`: roll back, post its `Needs you`; the PR body carries the digest.
+`rollback #<n>`: on a fresh branch at `origin/main` naming no issue, `scripts/steward/rollback-cli.ts apply <n> --why "<what failed>" --issues <what #n's title, body, branch> --labels <theirs>|none`, then its PR and §7; no typed word; merging redeploys the old code. `REFUSED` goes to the PM. Make every write a `REQUIRED` block prints (CUL-2910) before it merges, and name none of them in its PR. After a self merged deploy, pipe `edge-deploy.yml`'s `actions_list` into `rollback-cli.ts deployed <sha> --merged-at <iso>`: `FAIL`: roll back, post its `Needs you`; the PR body carries the digest.
 
 ## Never
 

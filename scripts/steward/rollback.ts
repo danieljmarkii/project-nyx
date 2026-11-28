@@ -201,7 +201,7 @@ export function writeLines(writes: IssueWrite[], pr: number, prUnread = false): 
   if (!writes.length) return ['unprotected: the deny list would not hold the reverted PR; no issue writes'];
   return [
     'REQUIRED before the rollback merges: make these Linear writes with your Linear tools (CUL-2910)',
-    ...(prUnread ? [`  first read #${pr}'s PR title and body on GitHub, and make the same two writes for every issue they name that is not below`] : []),
+    ...(prUnread ? [`  first read #${pr}'s PR title, body and head branch on GitHub, and make the same two writes for every issue they name that is not below`] : []),
     ...writes.flatMap((w) =>
       w.issue
         ? [`  save_issue ${w.issue}: state ${w.state}, addLabels ${JSON.stringify(w.addLabels)}`, `  save_comment ${w.issue}: ${w.comment}`]

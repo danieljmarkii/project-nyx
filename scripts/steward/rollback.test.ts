@@ -231,8 +231,12 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
       g(work, ['checkout', '--quiet', '-B', 'rb-42b', 'origin/main']);
       const unread = run(['apply', '42', '--why', 'x']).out;
       expect(unread).toContain('save_issue CUL-78');
-      expect(unread).toContain("first read #42's PR title and body on GitHub");
+      expect(unread).toContain("first read #42's PR title, body and head branch on GitHub");
       expect(unread).toMatch(/Protected because: .*--issues/);
+      // Adversarial pass 2: an entry that is no issue id makes the list unread, not full.
+      const wrong = apply(42, 'none', '1606,CUL 1700');
+      expect(wrong).toContain("first read #42's PR title, body and head branch on GitHub");
+      expect(wrong).toContain('save_issue CUL-78');
     });
 
     it("an issue named only in the PR body is reopened too (adversarial pass 1: #1606's shape)", () => {

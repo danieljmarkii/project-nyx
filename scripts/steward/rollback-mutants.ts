@@ -47,6 +47,7 @@ const MUTANTS: Mutant[] = [
   { check: 'the PR body unread counts as protected', file: CLI, from: "  if (prIssues === null) reasons.push(", to: '  if (false) reasons.push(' },
   { check: 'the PR body unread is read first', file: R, from: '...(prUnread ? [', to: '...(false ? [' },
   { check: 'check prints a subject that names no issue', file: CLI, from: 'console.log(`ROLLBACK ${c.sha} #${pr} ${withoutIssues(c.subject)}`);', to: 'console.log(`ROLLBACK ${c.sha} #${pr} ${c.subject}`);' },
+  { check: 'an --issues entry that is no issue id is unread', file: CLI, from: "ids.every((x) => /^CUL-\\d+$/i.test(x))", to: 'true' },
   { check: 'labels split on a semicolon too', file: CLI, from: "v.split(/[,;]/)", to: "v.split(',')" },
   { check: 'the rollback commit names no issue', file: CLI, from: "`Rollback #${pr}: ${subject}\\n", to: "`Rollback #${pr}: ${c.subject}\\n" },
   { check: 'the rollback digest names no issue', file: CLI, from: 'const entry: LedgerEntry = { pr, sha: c.sha, subject, files', to: 'const entry: LedgerEntry = { pr, sha: c.sha, subject: c.subject, files' },
