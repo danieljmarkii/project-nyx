@@ -471,7 +471,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
 
 ## Fresh dispatcher (D9, CUL-2881)
 
-Two scheduled tasks, a fresh session per firing: `/dispatch fresh · merge` (each merge to `main`) and `/dispatch fresh · reconcile` (07:31 Chicago daily: dropped events, night merges). Per project whose newest `**/dispatch run**` update names an `Auto:` row, it writes step 0's facts (`dispatcher`: that update's, unchanged) and runs `cli.ts fresh <facts.json> --event merge:<n>|reconcile`. It launches its `Launch` rows by step 7, nothing else; any re-check that fails skips the row. After each pre-claim, `cli.ts claim <claims.json> <issue> <its comment id>` over every claim comment on the issue: `YIELD` deletes the pre-claim. If it launched, one `**/dispatch run**` update (lines marked `auto`, `Fired by:`, the printed closing lines), then exit: no Board, index, digest, message or check-in.
+Two scheduled tasks, a fresh session per firing: `/dispatch fresh · merge` (each merge to `main`) and `/dispatch fresh · reconcile` (07:31 Chicago daily: dropped events, night merges). Per project whose newest `**/dispatch run**` update names an `Auto:` row, it writes step 0's facts (`dispatcher`: that update's, unchanged) and runs `cli.ts fresh <facts.json> --event merge:<n>|reconcile`. It launches its `Launch` rows by step 7, nothing else; a failed re-check skips. After the pre-claims, `cli.ts claim <comments.json> <issue> <its comment id>` per issue, on a fresh `list_comments`: launch only if each prints `WON`; a `YIELD` deletes every pre-claim. If it launched, one `**/dispatch run**` update (`auto` lines, `Fired by:`, closing lines), then exit: no Board, index, digest, message or check-in.
 
 ## Authority (D3, CUL-1606)
 

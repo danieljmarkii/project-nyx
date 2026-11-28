@@ -70,6 +70,11 @@ const MUTANTS: Mutant[] = [
   { check: 'fresh: a stranded pre-claim is named', file: 'fresh.ts', from: '!c.released && !c.session && nowMs', to: 'false && nowMs' },
   { check: 'fresh: the earliest live claim wins', file: 'fresh.ts', from: 'return live.length > 0 && !!live[0].id && live[0].id === ownId;', to: 'return live.some((c) => c.id === ownId);' },
   { check: 'fresh: a claim with no id never wins', file: 'fresh.ts', from: 'return live.length > 0 && !!live[0].id && live[0].id === ownId;', to: 'return live.length > 0 && live.filter((c) => c.id)[0]?.id === ownId;' },
+  { check: 'fresh: a row naming no issue is refused', file: 'fresh.ts', from: "if (!pageRow.issues.length) return", to: 'if (false) return' },
+  { check: 'fresh: a claim with a session never relaunches', file: 'fresh.ts', from: 'if (held) return', to: 'if (false) return' },
+  { check: 'fresh: a Released comment releases the claims before it', file: 'fresh.ts', from: 'for (const x of out) x.released = true;', to: '' },
+  { check: 'fresh: comments are read oldest first', file: 'fresh.ts', from: 'new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()', to: '0' },
+  { check: 'fresh: a stranded claim prints on a refused event', file: 'fresh.ts', from: "  for (const c of r.stranded) out.push(`Stranded claim:", to: "  if (!r.refused) for (const c of r.stranded) out.push(`Stranded claim:" },
   { check: 'fresh: a released claim does not count', file: 'fresh.ts', from: 'c.issue === issue && !c.released &&', to: 'c.issue === issue &&' },
   // Validation on write and memory.
   { check: 'a launch line needs a session id', file: 'status.ts', from: 'if (!l.session) errors.push', to: 'if (false) errors.push' },

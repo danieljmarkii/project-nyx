@@ -7,7 +7,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { claimWinner, freshDispatch, isDaytime, renderFresh } from './fresh.ts';
+import { claimWinner, claimsFromComments, freshDispatch, isDaytime, renderFresh } from './fresh.ts';
 import type { PlanInput, PrFact } from './plan.ts';
 
 const PAGE = fs.readFileSync(path.join(__dirname, 'fixtures/preflight-project.page.md'), 'utf8');
@@ -110,6 +110,20 @@ describe('a merge event', () => {
     expect(r.skipped.find((x) => x.row === '02')?.why).toMatch(why);
   });
 
+  it('refuses a row that names no issue', () => {
+    const none = MARKED.replace('| 02 auto | CUL-9002 |', '| 02 auto | — |');
+    const r = freshDispatch(facts({ project: { name: 'Fixture go: a project for the preflight', description: none } }), { kind: 'merge', pr: 501 });
+    expect(r.launch).toEqual([]);
+    expect(r.skipped.find((x) => x.row === '02')?.why).toMatch(/names no issue/);
+  });
+
+  it('never relaunches a row whose claim carries a session, even with no launch line and a day old', () => {
+    // The run launched, then died before posting its update: no launch line, a stale claim.
+    const r = freshDispatch(facts({ now: '2026-11-30T18:00:00Z', claims: [{ issue: 'CUL-9002', branch: 'claude/x', at: '2026-11-28T18:00:00Z', session: 'session_d' }] }), { kind: 'reconcile' });
+    expect(r.launch).toEqual([]);
+    expect(r.skipped.find((x) => x.row === '02')?.why).toMatch(/claimed by session session_d/);
+  });
+
   it('fails closed on a row whose issue the facts never read', () => {
     const f = facts();
     delete f.issues['CUL-9002'];
@@ -184,6 +198,9 @@ describe('the reconcile run', () => {
     const r = freshDispatch(facts({ claims: [dead, fresh, launched] }), { kind: 'reconcile' });
     expect(r.stranded.map((c) => c.id)).toEqual(['c1']);
     expect(renderFresh(r)).toContain('Stranded claim: CUL-9002');
+    const refused = freshDispatch(facts({ claims: [dead], prs: [] }), { kind: 'merge', pr: 501 });
+    expect(refused.refused).toBeDefined();
+    expect(renderFresh(refused)).toContain('Stranded claim: CUL-9002');
   });
 
   it('prints what it launches and what it skips, with the event', () => {
@@ -218,6 +235,26 @@ describe('two runs racing for one row', () => {
   it('with no claim of its own, or an earliest claim with no id, a run never wins', () => {
     expect(claimWinner([], 'CUL-9002', 'cmt-a', NOON)).toBe(false);
     expect(claimWinner([{ ...a, id: undefined }, b], 'CUL-9002', 'cmt-b', NOON)).toBe(false);
+  });
+});
+
+describe('the claim command\'s read of raw comments', () => {
+  const c = (id: string, at: string, body: string) => ({ id, createdAt: at, body });
+  const claimed = (b: string) => `**Claimed** — branch \`${b}\`, 2026-11-28T17:00Z, mode BUILD.\nDispatched by /dispatch for PR-02; session id follows.`;
+
+  it('reads each Claimed comment with its id, branch and time, and its session once added', () => {
+    const got = claimsFromComments('CUL-9002', [c('k1', '2026-11-28T17:00:00Z', `${claimed('claude/a')} session_q`), c('n1', '2026-11-28T17:01:00Z', 'a note')]);
+    expect(got).toEqual([{ issue: 'CUL-9002', id: 'k1', branch: 'claude/a', at: '2026-11-28T17:00:00Z', session: 'session_q' }]);
+  });
+
+  it('a Released comment releases every claim before it, so a fresh claim after it wins', () => {
+    const got = claimsFromComments('CUL-9002', [
+      c('k2', '2026-11-28T17:30:00Z', claimed('claude/b')),
+      c('k1', '2026-11-28T17:00:00Z', claimed('claude/a')),
+      c('r1', '2026-11-28T17:10:00Z', '**Released** — dispatch session session_q ended without a PR, 2026-11-28T17:10Z'),
+    ]);
+    expect(got.map((x) => [x.id, !!x.released])).toEqual([['k1', true], ['k2', false]]);
+    expect(claimWinner(got, 'CUL-9002', 'k2', NOON)).toBe(true);
   });
 });
 

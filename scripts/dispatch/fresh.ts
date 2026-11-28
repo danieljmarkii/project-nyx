@@ -74,7 +74,8 @@ export function whyNotAuto(plan: Plan, input: PlanInput, row: RowId): string | u
   if (!v.onPath) return 'off the Done means path';
   if (!pageRow || !pageRow.auto) return 'not marked auto: the PM picks it';
   if (!plan.autoRows.includes(row)) return 'auto marker unconfirmed (not on the Auto: line): the PM types go once';
-  for (const id of pageRow.issues.length ? pageRow.issues : ['(none)']) {
+  if (!pageRow.issues.length) return 'the row names no issue';
+  for (const id of pageRow.issues) {
     const issue = input.issues[id];
     if (!issue) return `its issue ${id} is not in the facts: read it, or the PM's dispatcher launches it`;
     if (CLOSED.test(issue.state)) return `its issue ${id} is ${issue.state}`;
@@ -82,6 +83,10 @@ export function whyNotAuto(plan: Plan, input: PlanInput, row: RowId): string | u
   }
   const before = input.launches.find((l) => l.project === plan.alias && normRow(l.row) === row);
   if (before) return `launched before (${before.at}, ${before.session ?? 'no session'}): a relaunch is the PM's dispatcher's`;
+  // A run that launched and died before posting its update leaves a claim with a session
+  // and no launch line: still launched, at any age.
+  const held = input.claims.find((c) => pageRow.issues.includes(c.issue) && c.session && !c.released);
+  if (held) return `claimed by session ${held.session} (${held.at}): a relaunch is the PM's dispatcher's`;
   if (!autoEligible(v.gate)) return `not auto-eligible (${[...v.gate.planGated, ...v.gate.privileged.map((s) => `privileged: "${s}"`)].join(', ') || v.gate.mode.toLowerCase()})`;
   const bad = v.flags.filter((f) => !AUTO_FLAGS.test(f));
   if (bad.length) return `flagged: ${bad.join(' · ')}`;
@@ -117,10 +122,26 @@ export function claimWinner(claims: ClaimFact[], issue: string, ownId: string, n
   return live.length > 0 && !!live[0].id && live[0].id === ownId;
 }
 
+// The claim command's input, built here rather than by hand: every comment on the issue, raw
+// (`list_comments`), read for `**Claimed**` and `**Released**`. A Released comment names no
+// branch, so it releases every claim before it, as the plan reads the newest one.
+export type RawComment = { id: string; body: string; createdAt: string };
+export function claimsFromComments(issue: string, comments: RawComment[]): ClaimFact[] {
+  const out: ClaimFact[] = [];
+  for (const c of [...comments].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())) {
+    const body = c.body.trim();
+    if (/^\*\*Released\*\*/.test(body)) for (const x of out) x.released = true;
+    const m = /^\*\*Claimed\*\*[^`]*`([^`]+)`/.exec(body);
+    if (m) out.push({ issue, id: c.id, branch: m[1], at: c.createdAt, session: /\b(session_\w+)/.exec(body)?.[1] });
+  }
+  return out;
+}
+
 export function renderFresh(r: FreshResult): string {
   const rows = (xs: RowId[]) => (xs.length ? xs.map((x) => `PR-${x}`).join(', ') : 'none');
   const fired = r.event.kind === 'merge' ? `merge #${r.event.pr}` : 'reconcile';
   const out = [`/dispatch fresh · ${r.alias} · fired by ${fired}`];
+  for (const c of r.stranded) out.push(`Stranded claim: ${c.issue} (${c.branch}, ${c.at}) has no session after ${STRANDED_MIN} minutes: a run died between claim and launch; the PM's dispatcher releases it`);
   if (r.refused) {
     out.push(`Refused: ${r.refused}`);
     return out.join('\n');
@@ -129,7 +150,6 @@ export function renderFresh(r: FreshResult): string {
   out.push(`Deferred to the 07:31 reconcile (fired outside 07:00 to 22:00 America/Chicago): ${rows(r.deferred)}`);
   out.push(`Skipped (the PM's interactive dispatcher launches these): ${r.skipped.length ? '' : 'none'}`);
   for (const s of r.skipped) out.push(` PR-${s.row} — ${s.why}`);
-  for (const c of r.stranded) out.push(`Stranded claim: ${c.issue} (${c.branch}, ${c.at}) has no session after ${STRANDED_MIN} minutes: a run died between claim and launch; the PM's dispatcher releases it`);
   out.push(`Fired by: ${fired}`);
   return out.join('\n');
 }
