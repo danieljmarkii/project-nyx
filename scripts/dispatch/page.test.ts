@@ -1,7 +1,12 @@
 // The plan-page reader (CUL-1615), over the two live pages as of 2026-10-05.
 
 import { ENGINES_V3, OUT_OF_BETA } from './fixtures/facts-2026-10-05.ts';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
 import { classifyAfter, hotspotsOf, parsePage, slugOf, aliasOf } from './page.ts';
+import { gateOf, type PlanInput } from './plan.ts';
+import { preflight } from './preflight.ts';
 
 const ev3 = parsePage(ENGINES_V3.description);
 const oob = parsePage(OUT_OF_BETA.description);
@@ -90,4 +95,41 @@ it('aliases and slugs', () => {
   expect(aliasOf('Engines v3: the accountable engine')).toBe('Engines v3');
   expect(aliasOf(OUT_OF_BETA.name)).toBe('Out of beta');
   expect(slugOf('The workflow audit')).toBe('the-workflow-audit');
+});
+
+// CUL-2913: a note that runs onto a second line keeps it, so a kept word there gates the
+// row. Mutation proof: scripts/dispatch/mutants.ts.
+describe('a build note on two lines', () => {
+  const fixture = fs.readFileSync(path.join(__dirname, 'fixtures/preflight-project.page.md'), 'utf8');
+  const two = fixture.replace(
+    '**PR-06:** Builds `scripts/dispatch/fixtureE.ts`. Done when: the tidy lands. Verify with: the fixture jest suite.',
+    '**PR-06:** Builds `scripts/dispatch/fixtureE.ts` and its column in\n`supabase/migrations/151_fixture_tidy.sql`. Hotspot: `scripts/dispatch/common.ts`. Merge gate: the column is applied.\nDone when: the tidy lands.\n\nA paragraph after the notes, never part of one.\n## Notes heading',
+  );
+  const page = parsePage(two);
+  const r = page.rows.find((x) => x.id === '06')!;
+
+  it('reads the second line into the note, through the gate and the preflight', () => {
+    expect(r.note).toContain('supabase/migrations/151_fixture_tidy.sql');
+    expect(r.migration).toBe(true);
+    expect(r.hotspots).toEqual(['scripts/dispatch/common.ts']);
+    expect(r.mergeGate).toBe('the column is applied');
+    expect(gateOf(r).planGated).toContain('migration');
+    expect(gateOf(r).line).toBe('plan');
+    const issues: PlanInput['issues'] = {};
+    for (let i = 1; i <= 7; i++) issues[`CUL-900${i}`] = { id: `CUL-900${i}`, state: 'Todo', labels: [] };
+    const pre = preflight({
+      now: '2026-11-28T12:00:00Z',
+      project: { name: 'Fixture go: a project for the preflight', description: two, firstDispatch: true },
+      prs: [], issues, claims: [], sessions: {}, launches: [],
+      mainMigrations: ['supabase/migrations/149_before.sql'],
+    });
+    expect(pre.open.map((o) => o.key)).toContain('PR-06');
+  });
+
+  it('stops at a blank line, a heading and a table row', () => {
+    expect(r.note).not.toContain('A paragraph after the notes');
+    expect(row(oob, '60').note).not.toMatch(/\| PR \|/);
+    const n = parsePage('| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n\n**PR-01:** first.\n## Next\nsecond');
+    expect(n.rows[0].note).toBe('first.');
+  });
 });

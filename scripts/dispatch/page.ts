@@ -176,12 +176,25 @@ function parseAfter(cell: string): AfterItem[] {
   return parsed;
 }
 
-// Build notes: `**PR-NN:**` or `**PR-NN to PR-MM:**` markers, plain text.
+// Build notes: `**PR-NN:**` or `**PR-NN to PR-MM:**` markers, plain text. A note runs
+// past its line (CUL-2913): a line that is not blank, a heading, a table row or a rule
+// continues the note above it, so a kept word on a second line still gates the row.
+const NOTE_STOP = /^\s*(?:$|#{1,6}\s|\||(?:-{3,}|\*{3,}|_{3,})\s*$)/;
 function buildNotes(plain: string, order: RowId[]): Map<RowId, string> {
   const notes = new Map<RowId, string>();
   const marker = /\*\*PR-(\d{2}[a-z]?)(?: to PR-(\d{2}[a-z]?))?:\*\*/g;
+  const add = (targets: RowId[], text: string) => {
+    for (const t of targets) notes.set(t, [notes.get(t), text].filter(Boolean).join(' '));
+  };
+  let open: RowId[] = [];
   for (const line of plain.split('\n')) {
+    if (NOTE_STOP.test(line)) {
+      open = [];
+      continue;
+    }
     const hits = [...line.matchAll(marker)];
+    const head = line.slice(0, hits.length ? hits[0].index! : line.length).trim();
+    if (head) add(open, head);
     hits.forEach((h, i) => {
       const end = i + 1 < hits.length ? hits[i + 1].index! : line.length;
       const text = line.slice(h.index! + h[0].length, end).trim();
@@ -189,7 +202,8 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string> {
       const targets = h[2]
         ? order.slice(order.indexOf(from), order.indexOf(normRow(h[2])) + 1)
         : [from];
-      for (const t of targets) notes.set(t, [notes.get(t), text].filter(Boolean).join(' '));
+      add(targets, text);
+      open = targets;
     });
   }
   return notes;
