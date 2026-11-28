@@ -3,12 +3,15 @@
 //
 //   node --experimental-strip-types scripts/steward/rollback-cli.ts check <pr>
 //       ROLLBACK <sha> #<pr> <subject> (exit 0), or REFUSED: <why> (exit 1).
-//   node --experimental-strip-types scripts/steward/rollback-cli.ts apply <pr> --why "<text>" --labels '<labels>|none'
+//       `check` also prints `issues:`, the ones the squash commit names.
+//   node --experimental-strip-types scripts/steward/rollback-cli.ts apply <pr> --why "<text>" --issues '<ids>|none' --labels '<labels>|none'
 //       From a fresh branch at origin/main: the revert commit, with the ledger line in it
-//       and a `Rollback-Of:` trailer; prints the digest line. `--labels` is the reverted
-//       PR's named issues' labels (absent counts as protected). When the deny list would
-//       hold the reverted PR, prints the Linear writes the session must make before the
-//       rollback merges (CUL-2910). Nothing it writes names an issue. Refusals as `check`.
+//       and a `Rollback-Of:` trailer; prints the digest line. `--issues` is every issue the
+//       PR's title and body name, read from GitHub (required: the squash body is not the PR
+//       body); `--labels` is the labels of those and `check`'s (absent counts as
+//       protected). When the deny list would hold the reverted PR, prints the Linear writes
+//       the session must make before the rollback merges (CUL-2910). Nothing it writes
+//       names an issue, and it refuses a branch that names one. Refusals as `check`.
 //   node --experimental-strip-types scripts/steward/rollback-cli.ts deployed <merge-sha> --merged-at <iso> [--now <iso>] < runs.json
 //       Reads the deploy workflow's runs (actions_list output) and prints PASS (exit 0),
 //       WAIT (exit 2) or FAIL (exit 1) with the `Needs you` line to post.
@@ -77,12 +80,16 @@ function check(pr: number): Commit {
   return c;
 }
 
-function apply(pr: number, rawWhy: string, labels: string[] | null): void {
+function apply(pr: number, rawWhy: string, labels: string[] | null, prIssues: string[] | null): void {
   if (!rawWhy.trim()) throw new Unknown('apply needs --why "<what failed>"');
+  // A branch name closes every issue it names on merge, the reopened ones included.
+  const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
+  if (namedIssues(branch, '').length || /cul-\d/i.test(branch)) throw new Unknown(`the branch ${branch} names an issue, and its merge would close it; start a branch that names none`);
   const why = withoutIssues(rawWhy.trim());
   const c = check(pr);
   // Read before the revert: the reverted PR's own lines, for the deny list's word rule.
   const reasons = protection(c, labels, readLanding(`${c.sha}^`, c.sha).changedLines);
+  if (prIssues === null) reasons.push(`the issues #${pr}'s PR title and body name were not passed (--issues), so the fix's own issue may be unread`);
   if (git(['status', '--porcelain'])) throw new Unknown('the working tree has changes; commit or stash them first');
   if (git(['rev-parse', 'HEAD']) !== git(['rev-parse', BASE])) throw new Unknown(`start from a fresh branch at ${BASE}`);
   if (!ok(['revert', '--no-edit', '--no-commit', c.sha])) {
@@ -100,8 +107,8 @@ function apply(pr: number, rawWhy: string, labels: string[] | null): void {
   git(['commit', '--quiet', '-m', `Rollback #${pr}: ${subject}\n\nThis reverts commit ${c.sha}.\n${why}\n\n${TRAILER}: ${c.sha}`]);
   console.log(`ROLLED BACK ${c.sha} #${pr} ${subject}`);
   console.log(`digest: ${digestLine(entry)}`);
-  const writes = issueWrites({ pr, sha: c.sha, subject: c.subject, why, date: entry.date, issues: namedIssues(c.subject, c.body), reasons });
-  for (const line of writeLines(writes, pr)) console.log(line);
+  const writes = issueWrites({ pr, sha: c.sha, subject: c.subject, why, date: entry.date, issues: namedIssues(c.subject, c.body, prIssues ?? []), reasons });
+  for (const line of writeLines(writes, pr, prIssues === null)) console.log(line);
 }
 
 /** Exactly one `Rollback-Of:` commit on the branch, and the landing is its revert and nothing else. */
@@ -154,7 +161,7 @@ function deployed(args: string[]): number {
   const v = deployVerdict(runs, mergeSha, (sha) => ok(['merge-base', '--is-ancestor', mergeSha, sha]), mergedAt, now);
   console.log(`${v.verdict}: ${v.why}`);
   if (v.verdict === 'FAIL') {
-    console.log(`next: rollback-cli.ts apply <pr> --why "${v.why.replace(/"/g, "'")}", then open its PR and merge it on the steward gate`);
+    console.log(`next: rollback-cli.ts apply <pr> --why "${v.why.replace(/"/g, "'")}" --issues <the PR's> --labels <theirs>, make every write its REQUIRED block prints, then open its PR and merge it on the steward gate`);
     console.log(`Needs you · rolled back ${mergeSha.slice(0, 7)}: ${v.why}`);
   }
   return { PASS: 0, FAIL: 1, WAIT: 2 }[v.verdict];
@@ -167,18 +174,28 @@ function main(): number {
     case 'check': {
       if (!Number.isInteger(pr) || pr < 1) throw new Unknown('usage: check <pr>');
       const c = check(pr);
-      console.log(`ROLLBACK ${c.sha} #${pr} ${c.subject}`);
+      console.log(`ROLLBACK ${c.sha} #${pr} ${withoutIssues(c.subject)}`);
+      // The one list: pass these plus the PR's own as --issues, and all their labels as --labels.
+      console.log(`issues: ${namedIssues(c.subject, c.body).join(', ') || 'none'} (the squash commit's; add the PR title's and body's)`);
       return 0;
     }
     case 'apply': {
       const i = args.indexOf('--why');
-      const l = args.indexOf('--labels');
-      if (!Number.isInteger(pr) || pr < 1 || i === -1 || (args[i + 1] ?? '--').startsWith('--')) throw new Unknown('usage: apply <pr> --why "<text>" --labels \'<labels>|none\'');
+      const value = (name: string) => {
+        const at = args.indexOf(name);
+        const v = at === -1 ? '' : (args[at + 1] ?? '').trim();
+        return v.startsWith('--') ? '' : v;
+      };
+      const list = (v: string) => (v.toLowerCase() === 'none' ? [] : v.split(/[,;]/).map((x) => x.trim()).filter(Boolean));
+      const usage = 'usage: apply <pr> --why "<text>" --issues \'<ids>|none\' --labels \'<labels>|none\'';
+      if (!Number.isInteger(pr) || pr < 1 || i === -1 || (args[i + 1] ?? '--').startsWith('--')) throw new Unknown(usage);
+      // The PR body is unread until the session says what it names: absent counts as
+      // protected, and the writes then start with reading it (rollback.ts writeLines).
+      const issues = value('--issues');
       // As selfMerge-cli: absent or empty says nothing, so it counts as protected; `none`
       // says the named issues carry no labels.
-      const raw = l === -1 ? '' : (args[l + 1] ?? '').trim();
-      const labels = raw === '' || raw.startsWith('--') ? null : raw.toLowerCase() === 'none' ? [] : raw.split(',').map((x) => x.trim()).filter(Boolean);
-      apply(pr, args[i + 1] ?? '', labels);
+      const raw = value('--labels');
+      apply(pr, args[i + 1] ?? '', raw === '' ? null : list(raw), issues === '' ? null : list(issues));
       return 0;
     }
     case 'landing': {

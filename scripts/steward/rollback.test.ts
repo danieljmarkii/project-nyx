@@ -114,6 +114,9 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
   it('reads every issue the reverted squash commit names, once each', () => {
     expect(namedIssues('Fix the read (CUL-77) (#41)', '* part one (CUL-77)\n* part two (cul-9)\n\nCo-Authored-By: x')).toEqual(['CUL-9', 'CUL-77']);
     expect(namedIssues('Docs (#42)', '')).toEqual([]);
+    // The squash body is the commit list, not the PR body: the session's --issues joins it.
+    expect(namedIssues('Docs (#42)', '* docs', ['CUL-2871'])).toEqual(['CUL-2871']);
+    expect(namedIssues('x', 'branch claude/cul-77_fix')).toEqual(['CUL-77']);
   });
 
   it('leaves no issue token in what the rollback carries, so its merge closes nothing', () => {
@@ -192,10 +195,17 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
     });
     afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-    const apply = (pr: number, labels: string) => {
-      g(work, ['checkout', '--quiet', '-B', `rb-${pr}`, 'origin/main']);
-      return execFileSync('node', ['--experimental-strip-types', '--no-warnings', CLI, 'apply', String(pr), '--why', 'deploy check failed (CUL-90)', '--labels', labels], { cwd: work, env, encoding: 'utf8' });
+    const run = (args: string[], branch = 'rb') => {
+      g(work, ['checkout', '--quiet', '-B', branch, 'origin/main']);
+      try {
+        return { code: 0, out: execFileSync('node', ['--experimental-strip-types', '--no-warnings', CLI, ...args], { cwd: work, env, encoding: 'utf8', stdio: 'pipe' }) };
+      } catch (e) {
+        const err = e as { status?: number; stdout?: string; stderr?: string };
+        return { code: err.status ?? -1, out: `${err.stdout ?? ''}${err.stderr ?? ''}` };
+      }
     };
+    const apply = (pr: number, labels: string, issues = 'none') =>
+      run(['apply', String(pr), '--why', 'deploy check failed (CUL-90)', '--issues', issues, '--labels', labels]).out;
 
     it('a rollback of a protected PR prints the reopen of its issue, and names no issue itself', () => {
       const out = apply(41, 'Gate: clinical');
@@ -216,9 +226,33 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
 
     it('the same unprotected PR with a Live harm issue, or labels unread, is protected', () => {
       expect(apply(42, 'Live harm')).toContain('save_issue CUL-78: state Todo, addLabels ["Live harm","Waiting on PM"]');
+      expect(apply(42, 'Area: Copy;Live harm')).toContain('save_issue CUL-78');
+      expect(run(['apply', '42', '--why', 'x', '--issues', 'none']).out).toMatch(/save_issue CUL-78[^]*labels were not passed/);
       g(work, ['checkout', '--quiet', '-B', 'rb-42b', 'origin/main']);
-      const unread = execFileSync('node', ['--experimental-strip-types', '--no-warnings', CLI, 'apply', '42', '--why', 'x'], { cwd: work, env, encoding: 'utf8' });
+      const unread = run(['apply', '42', '--why', 'x']).out;
       expect(unread).toContain('save_issue CUL-78');
+      expect(unread).toContain("first read #42's PR title and body on GitHub");
+      expect(unread).toMatch(/Protected because: .*--issues/);
+    });
+
+    it("an issue named only in the PR body is reopened too (adversarial pass 1: #1606's shape)", () => {
+      const out = apply(41, 'Gate: clinical', 'CUL-2871;CUL-77');
+      expect(out).toContain('save_issue CUL-77: state Todo');
+      expect(out).toContain('save_issue CUL-2871: state Todo, addLabels ["Live harm","Waiting on PM"]');
+      expect(out).not.toContain('first read');
+    });
+
+    it('refuses a branch whose name would close the reopened issue', () => {
+      const r = run(['apply', '41', '--why', 'x', '--issues', 'none', '--labels', 'none'], 'claude/rollback-cul-77');
+      expect(r.code).toBe(3);
+      expect(r.out).toContain('names an issue');
+      expect(g(work, ['log', '-1', '--format=%s'])).toBe('Notes (CUL-78) (#42)');
+    });
+
+    it('check prints the one issue list, and a subject that names none', () => {
+      const out = run(['check', '41']).out;
+      expect(out).toMatch(/^ROLLBACK [0-9a-f]{40} #41 Fix the read \(#41\)$/m);
+      expect(out).toContain('issues: CUL-77 (');
     });
   });
 });

@@ -156,18 +156,23 @@ export function ledgerAddsOne(base: unknown, landed: unknown, sha: string): stri
 }
 
 // ---- a protected rollback reopens its issues (CUL-2910) ------------------------------
-const ISSUE = /\bCUL-\d+\b/gi;
+// Not `\b`: `cul-77_fix` in a branch name has no word boundary after the number.
+const ISSUE = /(?<![A-Za-z0-9])CUL-\d+(?!\d)/gi;
 
-/** Every issue the reverted squash commit names: its title and body are its PR's. */
-export function namedIssues(subject: string, body: string): string[] {
-  const ids = new Set(`${subject}\n${body}`.match(ISSUE)?.map((t) => t.toUpperCase()) ?? []);
+/**
+ * Every issue the reverted PR named. The squash commit's body is its commit list, not the
+ * PR body (pass 1 found #1606's issue only in its PR body), so the session also passes what
+ * the PR's title and body name, read from GitHub: `extra`, unioned here.
+ */
+export function namedIssues(subject: string, body: string, extra: string[] = []): string[] {
+  const ids = new Set(`${subject}\n${body}\n${extra.join(' ')}`.match(ISSUE)?.map((t) => t.toUpperCase()) ?? []);
   return [...ids].sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
 }
 
 /** Text with no issue token left in it, for the rollback's own commit, ledger and PR. */
 export function withoutIssues(text: string): string {
   return text
-    .replace(/\s*\((?:[\s,;&]|and|CUL-\d+)*\)/gi, (m) => (/CUL-\d+/i.test(m) ? '' : m))
+    .replace(/\s*\((?:[\s,;&]|and|CUL-\d+)*\)/gi, (m) => (/CUL-\d/i.test(m) ? '' : m))
     .replace(ISSUE, 'its issue');
 }
 
@@ -192,15 +197,17 @@ export function issueWrites(r: { pr: number; sha: string; subject: string; why: 
 }
 
 /** The lines `apply` prints: the required step, or that there is none. */
-export function writeLines(writes: IssueWrite[], pr: number): string[] {
+export function writeLines(writes: IssueWrite[], pr: number, prUnread = false): string[] {
   if (!writes.length) return ['unprotected: the deny list would not hold the reverted PR; no issue writes'];
   return [
     'REQUIRED before the rollback merges: make these Linear writes with your Linear tools (CUL-2910)',
+    ...(prUnread ? [`  first read #${pr}'s PR title and body on GitHub, and make the same two writes for every issue they name that is not below`] : []),
     ...writes.flatMap((w) =>
       w.issue
         ? [`  save_issue ${w.issue}: state ${w.state}, addLabels ${JSON.stringify(w.addLabels)}`, `  save_comment ${w.issue}: ${w.comment}`]
         : [`  save_issue new (team Culprit, #${pr} named no issue): title "A rollback took a protected fix off main (#${pr})", state ${w.state}, labels ${JSON.stringify(w.addLabels)}, description: ${w.comment}`],
     ),
-    "  the rollback's PR title and body name none of these issues: a CUL token there closes them on merge",
+    "  the rollback's branch, PR title and body name none of these issues: a CUL token there closes them on merge",
+    `  then put "reopens ${writes.length} issue${writes.length === 1 ? '' : 's'}" beside the digest line in the rollback's PR body`,
   ];
 }
