@@ -10,21 +10,25 @@
 // listed as skipped and waits for the PM's interactive dispatcher.
 //
 // ONE LAUNCH PER MERGE EVENT. Two merges a minute apart fire two sessions that read the same
-// page. The plan already holds a row with a live claim or a recorded launch, so a repeated
-// or late event finds nothing to do; the window between two reads and two claims is closed
-// by `claimWinner`: each run posts its pre-claim, re-reads the issue's claims, and launches
-// only when its own is the earliest live one. A loser deletes its claim and launches nothing.
+// page. The plan already holds a row with a live claim, and this holds any row launched
+// before, so a repeated or late event finds nothing to do; the window between two reads and
+// two claims is closed by `claimWinner`: each run posts its pre-claim, re-reads EVERY claim
+// comment on the issue (not the newest-per-issue fact the plan reads), and launches only
+// when its own comment is the earliest live one. A loser deletes its claim and launches
+// nothing. Anything that needs a write besides the claim and the launch (a sub-issue, a
+// relaunch, an issue no longer open) is left to the PM's dispatcher: fail closed.
 //
 // DROPPED EVENTS. The merge trigger is a research preview that drops events over an hourly
 // cap. The reconcile run is the same decision with no event: whatever a dropped merge would
-// have launched is still ready, auto and unlaunched, so it launches then. Merges outside the
-// PM's daytime defer to it too (the 07:31 run), which is what step 9.2's overnight check-in
-// used to do.
+// have launched is still ready, auto and unlaunched, so it launches then. Nothing launches
+// outside the PM's daytime, a misfired reconcile included; a night merge defers to the 07:31
+// run, which is what step 9.2's overnight check-in used to do.
 //
 // Pure: the clock, the claims and the plan are arguments.
 
 import { autoEligible, planDispatch, type ClaimFact, type Plan, type PlanInput } from './plan.ts';
-import type { RowId } from './page.ts';
+import { normRow, type RowId } from './page.ts';
+import { WAITING_ON_PM } from './sort.ts';
 
 export type FreshEvent = { kind: 'merge'; pr: number } | { kind: 'reconcile' };
 
@@ -32,13 +36,19 @@ export type FreshResult = {
   alias: string;
   event: FreshEvent;
   launch: RowId[]; // rank order
-  deferred: RowId[]; // would launch, but a merge landed outside the PM's daytime
+  deferred: RowId[]; // would launch, but the run fired outside the PM's daytime
   skipped: { row: RowId; why: string }[]; // proposed now, not launched unattended
   refused?: string; // the event itself is not one to act on
+  stranded: ClaimFact[]; // a pre-claim with no session after STRANDED_MIN: a run died between claim and launch
 };
 
-// The flags an `auto` row may carry and still launch (dispatch.md step 6).
-const AUTO_FLAGS = /^(needs a sub-issue|merge gate: |waits for your merge)/;
+export const STRANDED_MIN = 30;
+
+// The flags an `auto` row may carry and still launch UNATTENDED. Narrower than step 6's: a
+// row that needs a sub-issue makes two racing runs create two, so the PM's dispatcher
+// creates it.
+const AUTO_FLAGS = /^merge gate: /;
+const CLOSED = /^(done|canceled|cancelled|duplicate)$/i;
 
 export const DAY_START_HOUR = 7; // 07:00 America/Chicago
 export const DAY_END_HOUR = 22; // 22:00
@@ -55,14 +65,23 @@ export function isDaytime(iso: string): boolean {
 }
 
 // Why a proposed row does not launch unattended; undefined when it does.
-export function whyNotAuto(plan: Plan, row: RowId, firstDispatch: boolean): string | undefined {
+export function whyNotAuto(plan: Plan, input: PlanInput, row: RowId): string | undefined {
+  const firstDispatch = !!input.project.firstDispatch;
   const v = plan.verdicts.find((x) => x.row === row);
   if (!v) return 'not on the page';
   const pageRow = plan.page.rows.find((r) => r.id === row);
   if (firstDispatch) return "the project's first dispatch: a session the PM opened launches it";
   if (!v.onPath) return 'off the Done means path';
-  if (!pageRow?.auto) return 'not marked auto: the PM picks it';
+  if (!pageRow || !pageRow.auto) return 'not marked auto: the PM picks it';
   if (!plan.autoRows.includes(row)) return 'auto marker unconfirmed (not on the Auto: line): the PM types go once';
+  for (const id of pageRow.issues.length ? pageRow.issues : ['(none)']) {
+    const issue = input.issues[id];
+    if (!issue) return `its issue ${id} is not in the facts: read it, or the PM's dispatcher launches it`;
+    if (CLOSED.test(issue.state)) return `its issue ${id} is ${issue.state}`;
+    if (issue.labels?.includes(WAITING_ON_PM)) return `its issue ${id} is Waiting on PM`;
+  }
+  const before = input.launches.find((l) => l.project === plan.alias && normRow(l.row) === row);
+  if (before) return `launched before (${before.at}, ${before.session ?? 'no session'}): a relaunch is the PM's dispatcher's`;
   if (!autoEligible(v.gate)) return `not auto-eligible (${[...v.gate.planGated, ...v.gate.privileged.map((s) => `privileged: "${s}"`)].join(', ') || v.gate.mode.toLowerCase()})`;
   const bad = v.flags.filter((f) => !AUTO_FLAGS.test(f));
   if (bad.length) return `flagged: ${bad.join(' · ')}`;
@@ -70,15 +89,16 @@ export function whyNotAuto(plan: Plan, row: RowId, firstDispatch: boolean): stri
 }
 
 export function freshDispatch(input: PlanInput, event: FreshEvent, plan: Plan = planDispatch(input)): FreshResult {
-  const base = { alias: plan.alias, event, launch: [] as RowId[], deferred: [] as RowId[], skipped: [] as { row: RowId; why: string }[] };
+  const nowMs = new Date(input.now).getTime();
+  const stranded = input.claims.filter((c) => !c.released && !c.session && nowMs - new Date(c.at).getTime() > STRANDED_MIN * 60_000 && nowMs - new Date(c.at).getTime() < 24 * 3600_000);
+  const base = { alias: plan.alias, event, launch: [] as RowId[], deferred: [] as RowId[], skipped: [] as { row: RowId; why: string }[], stranded };
   if (event.kind === 'merge') {
     const pr = input.prs.find((p) => p.number === event.pr);
     if (!pr || pr.state !== 'merged') return { ...base, refused: `#${event.pr} is not merged in the facts: nothing to act on` };
   }
-  const first = !!input.project.firstDispatch;
-  const night = event.kind === 'merge' && !isDaytime(input.now);
+  const night = !isDaytime(input.now);
   for (const row of plan.proposal) {
-    const why = whyNotAuto(plan, row, first);
+    const why = whyNotAuto(plan, input, row);
     if (why) base.skipped.push({ row, why });
     else if (night) base.deferred.push(row);
     else base.launch.push(row);
@@ -87,13 +107,14 @@ export function freshDispatch(input: PlanInput, event: FreshEvent, plan: Plan = 
 }
 
 // The lock that makes it one launch per merge event. After posting its pre-claim, a run
-// re-reads the issue's claims: it launches only if its own claim is the earliest live one
-// (unreleased, under a day old), ties broken by branch name so both runs agree.
-export function claimWinner(claims: ClaimFact[], issue: string, branch: string, now: string): boolean {
+// re-reads EVERY claim comment on the issue: it launches only if its own comment (by id: two
+// runs in one minute mint the same branch) is the earliest live one (unreleased, under a day
+// old), ties broken by comment id so both runs agree. A claim with no id never wins.
+export function claimWinner(claims: ClaimFact[], issue: string, ownId: string, now: string): boolean {
   const live = claims
     .filter((c) => c.issue === issue && !c.released && new Date(now).getTime() - new Date(c.at).getTime() < 24 * 3600 * 1000)
-    .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime() || a.branch.localeCompare(b.branch));
-  return live.length > 0 && live[0].branch === branch;
+    .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime() || (a.id ?? '').localeCompare(b.id ?? ''));
+  return live.length > 0 && !!live[0].id && live[0].id === ownId;
 }
 
 export function renderFresh(r: FreshResult): string {
@@ -105,9 +126,10 @@ export function renderFresh(r: FreshResult): string {
     return out.join('\n');
   }
   out.push(`Launch (auto, unattended): ${rows(r.launch)}`);
-  out.push(`Deferred to the 07:31 reconcile (merged outside 07:00 to 22:00 America/Chicago): ${rows(r.deferred)}`);
+  out.push(`Deferred to the 07:31 reconcile (fired outside 07:00 to 22:00 America/Chicago): ${rows(r.deferred)}`);
   out.push(`Skipped (the PM's interactive dispatcher launches these): ${r.skipped.length ? '' : 'none'}`);
   for (const s of r.skipped) out.push(` PR-${s.row} — ${s.why}`);
+  for (const c of r.stranded) out.push(`Stranded claim: ${c.issue} (${c.branch}, ${c.at}) has no session after ${STRANDED_MIN} minutes: a run died between claim and launch; the PM's dispatcher releases it`);
   out.push(`Fired by: ${fired}`);
   return out.join('\n');
 }
