@@ -61,7 +61,9 @@ export type IssueFact = {
   createdAt?: string; // for the scope line's "added this week" and the follow-up alarm
 };
 
-export type ClaimFact = { issue: string; branch: string; at: string; released?: boolean; session?: string };
+// `id`: the claim comment's id, which `claimWinner` (fresh.ts) arbitrates on; two runs can
+// mint the same minute-resolution branch.
+export type ClaimFact = { issue: string; branch: string; at: string; released?: boolean; session?: string; id?: string };
 
 export type Launch = {
   project: string; // alias

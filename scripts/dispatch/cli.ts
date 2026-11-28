@@ -9,6 +9,8 @@
 //   node --experimental-strip-types scripts/dispatch/cli.ts check-board <board.md> <facts.json>
 //   node --experimental-strip-types scripts/dispatch/cli.ts progress <facts.json> [--for-pr [CUL-NNN …]] [--email <owner>]
 //   node --experimental-strip-types scripts/dispatch/cli.ts preflight|go-project|readout <facts.json>
+//   node --experimental-strip-types scripts/dispatch/cli.ts fresh <facts.json> --event merge:<n>|reconcile
+//   node --experimental-strip-types scripts/dispatch/cli.ts claim <comments.json> <CUL-NNN> <claim comment id>
 //
 // facts.json: PlanInput (plan.ts) with each project's `description` given inline or as
 // `descriptionFile` (a path), plus optional `updates` (the `**/dispatch run**` bodies,
@@ -35,6 +37,13 @@
 // words, from each `**Ruled before kickoff**` comment) feeds preflight and go-project;
 // go-project exits 1 while any ruling is open. `run` (preflight.ts RunFacts) feeds readout.
 //
+// The stateless dispatcher (CUL-2881, dispatch.md § Fresh dispatcher): `fresh` prints the
+// rows a merge or the reconcile run launches unattended and the closing lines, with
+// `dispatcher` carried from the newest update (a fresh run never becomes the dispatcher);
+// `claim` reads `{ now, comments }` (EVERY comment on the issue, raw from list_comments:
+// id, body, createdAt) and exits 0 when this run's pre-claim is the earliest live one, 1 when
+// it yields.
+//
 // `--for-pr [CUL-NNN …]` breaks every issue id but the ones listed, so the output can be
 // pasted into a PR body without its merge closing them (status.ts, prSafe).
 
@@ -42,6 +51,7 @@ import * as fs from 'node:fs';
 
 import { renderBoard, validateBoard, type BoardShape } from './board.ts';
 import { autoEligible, planDispatch, type PlanInput, type ProjectInput } from './plan.ts';
+import { claimWinner, claimsFromComments, freshDispatch, renderFresh, type FreshEvent, type RawComment } from './fresh.ts';
 import { goProject, preflight, readout, renderPreflight, type RunFacts } from './preflight.ts';
 import { cyclesFrom, holdsFromPlan, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
 import { allowlistKeysFromCode } from './codeFacts.ts';
@@ -293,6 +303,26 @@ if (cmd === 'plan' && a) {
 } else if (cmd === 'readout' && a) {
   const f = load(a);
   console.log(readout(planDispatch(f), f.run ?? fail('readout needs `run` in the facts file')));
+} else if (cmd === 'fresh' && a) {
+  const ev = flags.includes('--event') ? flags[flags.indexOf('--event') + 1] : undefined;
+  const m = /^merge:#?(\d+)$/.exec(ev ?? '');
+  const event: FreshEvent = m ? { kind: 'merge', pr: Number(m[1]) } : ev === 'reconcile' ? { kind: 'reconcile' } : fail('fresh needs --event merge:<n> or --event reconcile');
+  const f = load(a);
+  if (!f.dispatcher) fail('fresh needs `dispatcher`: the newest update\'s Dispatcher: line, carried unchanged');
+  const p = planDispatch(f);
+  const r = freshDispatch(f, event, p);
+  console.log(renderFresh(r));
+  if (!r.refused) {
+    console.log("Closing lines for this run's status update (post it only if it launched):");
+    for (const l of closingLines(closingOf(f, p))) console.log(`  ${l}`);
+  }
+} else if (cmd === 'claim' && a && b && rest[0]) {
+  const f = JSON.parse(fs.readFileSync(a, 'utf8')) as { now?: string; comments?: RawComment[] };
+  const ok = (c: RawComment) => typeof c?.id === 'string' && !!c.id && typeof c.body === 'string' && typeof c.createdAt === 'string';
+  if (!f.now || !Array.isArray(f.comments) || !f.comments.every(ok)) fail('claim needs `now` and `comments`: every comment on the issue, raw, each with a string id, body and createdAt');
+  const won = claimWinner(claimsFromComments(b, f.comments), b, rest[0], f.now);
+  console.log(won ? `WON: ${b} is this run's (comment ${rest[0]}): launch` : `YIELD: an earlier live claim holds ${b}: delete this run's claim and launch nothing`);
+  process.exit(won ? 0 : 1);
 } else {
-  fail('usage: cli.ts plan <facts.json> [--board digest|table] [--for-pr] | check-update <update.md> <facts.json> | check-board <board.md> <facts.json> | progress <facts.json> [--for-pr] [--email <owner>] | preflight|go-project|readout <facts.json>');
+  fail('usage: cli.ts plan <facts.json> [--board digest|table] [--for-pr] | check-update <update.md> <facts.json> | check-board <board.md> <facts.json> | progress <facts.json> [--for-pr] [--email <owner>] | preflight|go-project|readout <facts.json> | fresh <facts.json> --event merge:<n>|reconcile | claim <comments.json> <CUL-NNN> <claim comment id>');
 }
