@@ -132,4 +132,28 @@ describe('a build note on two lines', () => {
     const n = parsePage('| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n\n**PR-01:** first.\n## Next\nsecond');
     expect(n.rows[0].note).toBe('first.');
   });
+
+  const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n| 02 | CUL-2 | y | — | A |\n';
+  const notesOf = (body: string) => Object.fromEntries(parsePage(TABLE + '\n' + body).rows.map((x) => [x.id, x]));
+
+  it('still reads a marker on a heading or table-row line', () => {
+    expect(notesOf('### **PR-01:** Migration `supabase/migrations/151_a.sql`.')['01'].migration).toBe(true);
+    expect(notesOf('| note | **PR-01:** Migration `supabase/migrations/151_a.sql`. |')['01'].migration).toBe(true);
+  });
+
+  it('joins an indented continuation in a bullet, and closes at the next bullet', () => {
+    const n = notesOf('* **PR-01:** tidy, its column in\n  `supabase/migrations/151_a.sql`.\n* **PR-02:** Hotspot: the mock page\n* a sibling bullet');
+    expect(n['01'].migration).toBe(true);
+    expect(n['01'].note).not.toContain('*');
+    expect(n['02'].hotspots).toEqual(['the mock page']);
+  });
+
+  it('reads the `**PR-NN** (CUL-NNN …):` marker, and never folds it into the row above', () => {
+    const n = notesOf('* **PR-01:** tidy.\n* **PR-02** (CUL-2 part 2): Done when: x. Verify with: y.');
+    expect(n['01'].note).toBe('tidy.');
+    expect(n['02'].note).toBe('Done when: x. Verify with: y.');
+    expect(notesOf('**PR-01:** tidy.\n**PR-02** (the column) waits on the ruling.')['01'].note).toBe('tidy.');
+    expect(row(ev3, '14c').note).not.toContain('safety finding');
+    expect(row(ev3, '14d').note).toContain('safety finding');
+  });
 });

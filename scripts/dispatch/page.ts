@@ -12,9 +12,10 @@
 // STATED BLIND SPOTS (C-38):
 //   - A run-order table is one whose header is exactly `PR | Issue(s) | What it is | After |
 //     Lane` (a trailing `Status` column is tolerated). Any other table is not read.
-//   - A build note is the text after a bold `**PR-NN:**` (or `**PR-NN to PR-MM:**`) up to
-//     the next such marker or the end of its line. A note that continues on a later line
-//     with no marker of its own is cut at the line end.
+//   - A build note is the text after a bold `**PR-NN:**` (or `**PR-NN to PR-MM:**`, or
+//     `**PR-NN** (CUL-NNN …):`) up to the next marker, joined with the lines below it until
+//     a blank line, heading, table row, rule, quote, fence, new bullet or bold `**PR-`
+//     (CUL-2913). A Merge gate or GA gate with no closing period can run onto the next line.
 //   - "Never at the same time" is read only from bullets under a heading with that name.
 
 export type RowId = string; // '12', '14b', '03 + 04', as the page writes it (minus marks)
@@ -176,25 +177,25 @@ function parseAfter(cell: string): AfterItem[] {
   return parsed;
 }
 
-// Build notes: `**PR-NN:**` or `**PR-NN to PR-MM:**` markers, plain text. A note runs
-// past its line (CUL-2913): a line that is not blank, a heading, a table row or a rule
-// continues the note above it, so a kept word on a second line still gates the row.
-const NOTE_STOP = /^\s*(?:$|#{1,6}\s|\||(?:-{3,}|\*{3,}|_{3,})\s*$)/;
+// Build notes: `**PR-NN:**`, `**PR-NN to PR-MM:**` or `**PR-NN** (CUL-NNN …):` markers,
+// plain text. A note runs past its line (CUL-2913): a line that starts no new block
+// continues the note above it, so a kept word on a second line still gates the row. A
+// blank line, heading, table row, rule, quote mark, fence, new top-level bullet or any bold `**PR-`
+// closes it; a marker on a heading or table-row line is still read.
+const NOTE_STOP = /^\s*(?:$|#{1,6}\s|\||>|```|~~~|(?:-{3,}|\*{3,}|_{3,}|={3,})\s*$)|^(?:[*+-]|\d+[.)])\s/;
 function buildNotes(plain: string, order: RowId[]): Map<RowId, string> {
   const notes = new Map<RowId, string>();
-  const marker = /\*\*PR-(\d{2}[a-z]?)(?: to PR-(\d{2}[a-z]?))?:\*\*/g;
+  const marker = /\*\*PR-(\d{2}[a-z]?)(?: to PR-(\d{2}[a-z]?))?(?::\*\*|\*\*\s*\((?:[^()]|\([^()]*\))*\):)/g;
   const add = (targets: RowId[], text: string) => {
     for (const t of targets) notes.set(t, [notes.get(t), text].filter(Boolean).join(' '));
   };
   let open: RowId[] = [];
   for (const line of plain.split('\n')) {
-    if (NOTE_STOP.test(line)) {
-      open = [];
-      continue;
-    }
     const hits = [...line.matchAll(marker)];
     const head = line.slice(0, hits.length ? hits[0].index! : line.length).trim();
-    if (head) add(open, head);
+    const stop = NOTE_STOP.test(line) || /\*\*PR-\d/.test(head);
+    if (stop) open = [];
+    if (head && !stop) add(open, head);
     hits.forEach((h, i) => {
       const end = i + 1 < hits.length ? hits[i + 1].index! : line.length;
       const text = line.slice(h.index! + h[0].length, end).trim();
@@ -205,6 +206,8 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string> {
       add(targets, text);
       open = targets;
     });
+    // A heading or table row ends at its own line: nothing below continues it.
+    if (/^\s*(?:#{1,6}\s|\|)/.test(line)) open = [];
   }
   return notes;
 }
