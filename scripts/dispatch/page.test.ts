@@ -156,4 +156,30 @@ describe('a build note on two lines', () => {
     expect(row(ev3, '14c').note).not.toContain('safety finding');
     expect(row(ev3, '14d').note).toContain('safety finding');
   });
+
+  // Adversarial pass 2's three: each errs loud now.
+  const T3 = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 12 | CUL-1 | x | — | A |\n| 14 | CUL-2 | y | — | A |\n| 18 | CUL-3 | z | — | A |\n\n';
+  const of3 = (body: string) => Object.fromEntries(parsePage(T3 + body).rows.map((x) => [x.id, x]));
+
+  it('reads a mid-note `**PR-NN** (…):` as prose, never as a marker', () => {
+    const n = of3('* **PR-12:** waits on **PR-18** (the weight migration): Hotspot: `src/a.ts`. Merge gate: the sign off.\n* **PR-14:** Hotspot: `src/a.ts`.');
+    expect(n['12'].hotspots).toEqual(['src/a.ts']);
+    expect(n['12'].mergeGate).toBe('the sign off');
+    expect(n['18'].note).toBe('');
+  });
+
+  it('reads a phrase Hotspot per line, so the line joined after it keeps the clash', () => {
+    const n = of3('* **PR-12:** Hotspot: the mock page\n  Kept: schema change.\n* **PR-14:** Hotspot: the mock page.');
+    expect(n['12'].hotspots).toContain('the mock page');
+    expect(n['12'].note).toContain('Kept: schema change.');
+  });
+
+  it('joins a second line that names another row mid-line', () => {
+    expect(of3('* **PR-12:** builds A,\n  waits on **PR-18** to land; kept: schema change.')['12'].note).toContain('kept: schema change');
+  });
+
+  it('stops at a quote mark and a fence', () => {
+    expect(of3('**PR-12:** a.\n> quoted\n```\ncode\n```')['12'].note).toBe('a.');
+  });
 });
+
