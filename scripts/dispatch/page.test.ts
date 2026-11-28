@@ -1,7 +1,12 @@
 // The plan-page reader (CUL-1615), over the two live pages as of 2026-10-05.
 
 import { ENGINES_V3, OUT_OF_BETA } from './fixtures/facts-2026-10-05.ts';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
 import { classifyAfter, hotspotsOf, parsePage, slugOf, aliasOf } from './page.ts';
+import { gateOf, type PlanInput } from './plan.ts';
+import { preflight } from './preflight.ts';
 
 const ev3 = parsePage(ENGINES_V3.description);
 const oob = parsePage(OUT_OF_BETA.description);
@@ -91,3 +96,90 @@ it('aliases and slugs', () => {
   expect(aliasOf(OUT_OF_BETA.name)).toBe('Out of beta');
   expect(slugOf('The workflow audit')).toBe('the-workflow-audit');
 });
+
+// CUL-2913: a note that runs onto a second line keeps it, so a kept word there gates the
+// row. Mutation proof: scripts/dispatch/mutants.ts.
+describe('a build note on two lines', () => {
+  const fixture = fs.readFileSync(path.join(__dirname, 'fixtures/preflight-project.page.md'), 'utf8');
+  const two = fixture.replace(
+    '**PR-06:** Builds `scripts/dispatch/fixtureE.ts`. Done when: the tidy lands. Verify with: the fixture jest suite.',
+    '**PR-06:** Builds `scripts/dispatch/fixtureE.ts` and its column in\n`supabase/migrations/151_fixture_tidy.sql`. Hotspot: `scripts/dispatch/common.ts`. Merge gate: the column is applied.\nDone when: the tidy lands.\n\nA paragraph after the notes, never part of one.\n## Notes heading',
+  );
+  const page = parsePage(two);
+  const r = page.rows.find((x) => x.id === '06')!;
+
+  it('reads the second line into the note, through the gate and the preflight', () => {
+    expect(r.note).toContain('supabase/migrations/151_fixture_tidy.sql');
+    expect(r.migration).toBe(true);
+    expect(r.hotspots).toEqual(['scripts/dispatch/common.ts']);
+    expect(r.mergeGate).toBe('the column is applied');
+    expect(gateOf(r).planGated).toContain('migration');
+    expect(gateOf(r).line).toBe('plan');
+    const issues: PlanInput['issues'] = {};
+    for (let i = 1; i <= 7; i++) issues[`CUL-900${i}`] = { id: `CUL-900${i}`, state: 'Todo', labels: [] };
+    const pre = preflight({
+      now: '2026-11-28T12:00:00Z',
+      project: { name: 'Fixture go: a project for the preflight', description: two, firstDispatch: true },
+      prs: [], issues, claims: [], sessions: {}, launches: [],
+      mainMigrations: ['supabase/migrations/149_before.sql'],
+    });
+    expect(pre.open.map((o) => o.key)).toContain('PR-06');
+  });
+
+  it('stops at a blank line, a heading and a table row', () => {
+    expect(r.note).not.toContain('A paragraph after the notes');
+    expect(row(oob, '60').note).not.toMatch(/\| PR \|/);
+    const n = parsePage('| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n\n**PR-01:** first.\n## Next\nsecond');
+    expect(n.rows[0].note).toBe('first.');
+  });
+
+  const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n| 02 | CUL-2 | y | — | A |\n';
+  const notesOf = (body: string) => Object.fromEntries(parsePage(TABLE + '\n' + body).rows.map((x) => [x.id, x]));
+
+  it('still reads a marker on a heading or table-row line', () => {
+    expect(notesOf('### **PR-01:** Migration `supabase/migrations/151_a.sql`.')['01'].migration).toBe(true);
+    expect(notesOf('| note | **PR-01:** Migration `supabase/migrations/151_a.sql`. |')['01'].migration).toBe(true);
+  });
+
+  it('joins an indented continuation in a bullet, and closes at the next bullet', () => {
+    const n = notesOf('* **PR-01:** tidy, its column in\n  `supabase/migrations/151_a.sql`.\n* **PR-02:** Hotspot: the mock page\n* a sibling bullet');
+    expect(n['01'].migration).toBe(true);
+    expect(n['01'].note).not.toContain('*');
+    expect(n['02'].hotspots).toEqual(['the mock page']);
+  });
+
+  it('reads the `**PR-NN** (CUL-NNN …):` marker, and never folds it into the row above', () => {
+    const n = notesOf('* **PR-01:** tidy.\n* **PR-02** (CUL-2 part 2): Done when: x. Verify with: y.');
+    expect(n['01'].note).toBe('tidy.');
+    expect(n['02'].note).toBe('Done when: x. Verify with: y.');
+    expect(notesOf('**PR-01:** tidy.\n**PR-02** (the column) waits on the ruling.')['01'].note).toBe('tidy.');
+    expect(row(ev3, '14c').note).not.toContain('safety finding');
+    expect(row(ev3, '14d').note).toContain('safety finding');
+  });
+
+  // Adversarial pass 2's three: each errs loud now.
+  const T3 = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 12 | CUL-1 | x | — | A |\n| 14 | CUL-2 | y | — | A |\n| 18 | CUL-3 | z | — | A |\n\n';
+  const of3 = (body: string) => Object.fromEntries(parsePage(T3 + body).rows.map((x) => [x.id, x]));
+
+  it('reads a mid-note `**PR-NN** (…):` as prose, never as a marker', () => {
+    const n = of3('* **PR-12:** waits on **PR-18** (the weight migration): Hotspot: `src/a.ts`. Merge gate: the sign off.\n* **PR-14:** Hotspot: `src/a.ts`.');
+    expect(n['12'].hotspots).toEqual(['src/a.ts']);
+    expect(n['12'].mergeGate).toBe('the sign off');
+    expect(n['18'].note).toBe('');
+  });
+
+  it('reads a phrase Hotspot per line, so the line joined after it keeps the clash', () => {
+    const n = of3('* **PR-12:** Hotspot: the mock page\n  Kept: schema change.\n* **PR-14:** Hotspot: the mock page.');
+    expect(n['12'].hotspots).toContain('the mock page');
+    expect(n['12'].note).toContain('Kept: schema change.');
+  });
+
+  it('joins a second line that names another row mid-line', () => {
+    expect(of3('* **PR-12:** builds A,\n  waits on **PR-18** to land; kept: schema change.')['12'].note).toContain('kept: schema change');
+  });
+
+  it('stops at a quote mark and a fence', () => {
+    expect(of3('**PR-12:** a.\n> quoted\n```\ncode\n```')['12'].note).toBe('a.');
+  });
+});
+

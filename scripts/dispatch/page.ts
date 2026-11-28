@@ -12,9 +12,12 @@
 // STATED BLIND SPOTS (C-38):
 //   - A run-order table is one whose header is exactly `PR | Issue(s) | What it is | After |
 //     Lane` (a trailing `Status` column is tolerated). Any other table is not read.
-//   - A build note is the text after a bold `**PR-NN:**` (or `**PR-NN to PR-MM:**`) up to
-//     the next such marker or the end of its line. A note that continues on a later line
-//     with no marker of its own is cut at the line end.
+//   - A build note is the text after a bold `**PR-NN:**` (or `**PR-NN to PR-MM:**`, or
+//     `**PR-NN** (CUL-NNN …):`) up to the next marker, joined with the lines below it until
+//     a blank line, heading, table row, rule, quote, fence, new bullet or bold `**PR-`
+//     (CUL-2913). `**PR-NN** (…):` counts only where it leads a line, with at most one level of
+//     nested parentheses. A Merge gate or GA gate with no closing period can run onto the
+//     next line. A second paragraph after a blank line is not read.
 //   - "Never at the same time" is read only from bullets under a heading with that name.
 
 export type RowId = string; // '12', '14b', '03 + 04', as the page writes it (minus marks)
@@ -176,21 +179,50 @@ function parseAfter(cell: string): AfterItem[] {
   return parsed;
 }
 
-// Build notes: `**PR-NN:**` or `**PR-NN to PR-MM:**` markers, plain text.
-function buildNotes(plain: string, order: RowId[]): Map<RowId, string> {
-  const notes = new Map<RowId, string>();
+// Build notes: `**PR-NN:**`, `**PR-NN to PR-MM:**` or `**PR-NN** (CUL-NNN …):` markers,
+// plain text. A note runs past its line (CUL-2913): a line that starts no new block
+// continues the note above it, so a kept word on a second line still gates the row. A
+// blank line, heading, table row, rule, quote mark, fence, new top-level bullet or a line
+// that opens with a bold `**PR-` closes it; a marker on a heading or table-row line is read.
+const NOTE_STOP = /^\s*(?:$|#{1,6}\s|\||>|```|~~~|(?:-{3,}|\*{3,}|_{3,}|={3,})\s*$)|^(?:[*+-]|\d+[.)])\s/;
+// A line that opens with a bold `**PR-` (after an optional bullet) starts its own block.
+const LINE_LEAD = String.raw`^\s*(?:(?:[*+-]|\d+[.)])\s+)?`;
+const BOLD_PR_LEAD = new RegExp(`${LINE_LEAD}\\*\\*PR-\\d`);
+// Each row's note as the pieces it was read from, one per source line: a Hotspot is read
+// per piece as well as over the whole, so a phrase with no closing period never swallows
+// the line joined after it (adversarial pass 2).
+function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
+  const notes = new Map<RowId, string[]>();
+  // `**PR-NN:**` anywhere in a line; `**PR-NN** (CUL-NNN …):` only where it leads the line,
+  // since mid-note it is prose about another row.
   const marker = /\*\*PR-(\d{2}[a-z]?)(?: to PR-(\d{2}[a-z]?))?:\*\*/g;
+  const leadMarker = new RegExp(`${LINE_LEAD}(\\*\\*PR-(\\d{2}[a-z]?)\\*\\*\\s*\\((?:[^()]|\\([^()]*\\))*\\):)`);
+  const add = (targets: RowId[], text: string) => {
+    if (text) for (const t of targets) notes.set(t, [...(notes.get(t) ?? []), text]);
+  };
+  let open: RowId[] = [];
   for (const line of plain.split('\n')) {
-    const hits = [...line.matchAll(marker)];
+    const hits: { index: number; len: number; from: string; to?: string }[] = [];
+    const lead = leadMarker.exec(line);
+    if (lead) hits.push({ index: lead.index + lead[0].length - lead[1].length, len: lead[1].length, from: lead[2] });
+    for (const h of line.matchAll(marker)) hits.push({ index: h.index!, len: h[0].length, from: h[1], to: h[2] });
+    hits.sort((a, b) => a.index - b.index);
+    const head = line.slice(0, hits.length ? hits[0].index : line.length).trim();
+    const stop = NOTE_STOP.test(line) || BOLD_PR_LEAD.test(line);
+    if (stop) open = [];
+    if (!stop) add(open, head);
     hits.forEach((h, i) => {
-      const end = i + 1 < hits.length ? hits[i + 1].index! : line.length;
-      const text = line.slice(h.index! + h[0].length, end).trim();
-      const from = normRow(h[1]);
-      const targets = h[2]
-        ? order.slice(order.indexOf(from), order.indexOf(normRow(h[2])) + 1)
+      const end = i + 1 < hits.length ? hits[i + 1].index : line.length;
+      const text = line.slice(h.index + h.len, end).trim();
+      const from = normRow(h.from);
+      const targets = h.to
+        ? order.slice(order.indexOf(from), order.indexOf(normRow(h.to)) + 1)
         : [from];
-      for (const t of targets) notes.set(t, [notes.get(t), text].filter(Boolean).join(' '));
+      add(targets, text);
+      open = targets;
     });
+    // A heading or table row ends at its own line: nothing below continues it.
+    if (/^\s*(?:#{1,6}\s|\|)/.test(line)) open = [];
   }
   return notes;
 }
@@ -317,8 +349,9 @@ export function parsePage(raw: string): Page {
   const notes = buildNotes(plain, rows.map((r) => r.id).filter(Boolean));
   for (const r of rows) {
     const ids = r.id.split(' + ').map(normRow);
-    r.note = ids.map((i) => notes.get(i)).filter(Boolean).join(' ');
-    r.hotspots = hotspotsOf(r.note);
+    const pieces = ids.flatMap((i) => notes.get(i) ?? []);
+    r.note = pieces.join(' ');
+    r.hotspots = [...new Set([...hotspotsOf(r.note), ...pieces.flatMap(hotspotsOf)])];
     r.mergeGate = /Merge gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
     r.gaGate = /GA gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
     r.migration = /\bmigration\b/i.test(r.what) || /supabase\/migrations\//.test(r.note) || /^Migration\b|\bMigration;|\bMigration,/.test(r.note);
