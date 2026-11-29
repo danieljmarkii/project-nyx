@@ -1185,6 +1185,13 @@ describe('scripts/steward/merge-check.sh', () => {
       return { fx, good, bad: head(fx.mainClone) };
     }
 
+    /** The rollback PR's body as the session saves it from GitHub, for --body. */
+    function body(text: string): string {
+      const file = path.join(root, `body-${(seq += 1)}.md`);
+      fs.writeFileSync(file, text);
+      return file;
+    }
+
     function rollbackBranch(fx: Fixture): string {
       const dir = cloneOf(fx, 'rollback');
       git(dir, ['checkout', '--quiet', '-b', 'claude/rollback']);
@@ -1208,20 +1215,37 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(a.code).toBe(0);
       expect(fs.readFileSync(path.join(s, 'lib/shared.ts'), 'utf8')).toBe(FILES['lib/shared.ts']);
       expect(JSON.parse(fs.readFileSync(path.join(s, 'scripts/steward/rollbacks.json'), 'utf8')).rollbacks).toEqual([
-        expect.objectContaining({ pr: 41, sha: bad, files: ['lib/shared.ts'], why: 'deploy check failed' }),
+        expect.objectContaining({ pr: 41, sha: bad, files: ['lib/shared.ts'], why: 'deploy check failed', reopens: 1 }),
       ]);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
 
-      // 3. Its merge needs no typed word, though it deploys and main's last deploy run is red.
+      // 3. It reverts a protected fix, so it holds until its body records the reopen
+      // (CUL-2914): no body, a body without the line, and a body with the wrong N.
       const red = runsFile('deploy-red', [{ id: 90, conclusion: 'failure', sha: bad }]);
-      const r = check(s, [], { FAKE_GH_DEPLOY: red });
+      const digest = 'rollback · #41 Make shared two (#41) · deploy check failed';
+      for (const [args, why] of [
+        [[], 'its PR body was not passed (merge-check.sh --body)'],
+        [['--body', body(digest)], 'its PR body has no "reopens 1 issue" line'],
+        [['--body', body(`${digest} · reopens 2 issues`)], 'its PR body says reopens 2 issues, but apply recorded reopens 1 issue'],
+      ] as [string[], string][]) {
+        const held = check(s, args, { FAKE_GH_DEPLOY: red });
+        expect(held.out).toContain(`self-merge: held\n  held      a protected rollback of ${bad} (#41) whose reopens are not recorded: it owes 1 reopen`.slice(0, 80));
+        expect(held.out).toContain(why);
+        expect(held.out).not.toContain('production: a rollback of');
+        expect(held.out).toContain('never cleared in writing');
+        expect(lastLine(held.out)).toBe('MERGE CHECK: REVIEW');
+        expect(held.code).toBe(2);
+      }
+
+      // 4. Recorded, its merge needs no typed word, though it deploys and main's last deploy run is red.
+      const r = check(s, ['--body', body(`${digest} · reopens 1 issue`)], { FAKE_GH_DEPLOY: red });
       expect(r.out).toContain(`production: a rollback of ${bad} (#41) restores code main held; its deploy needs no typed word (CUL-2885)`);
       expect(r.out).toContain('  redeploys fn-a\n');
       expect(r.out).not.toContain('a self-merge waits for the PM');
       expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
       expect(r.code).toBe(0);
 
-      // 4. The redeploy: main is back on what last deployed, and the failed attempt since
+      // 5. The redeploy: main is back on what last deployed, and the failed attempt since
       // makes the planner put it back over the broken upload.
       const prints = (dir: string) => fingerprintFunctions(dir)['fn-a'].fingerprint;
       const goodClone = cloneOf(fx, 'good');
@@ -1249,7 +1273,7 @@ describe('scripts/steward/merge-check.sh', () => {
 
       // A perfect landing in every other respect: the revert and its one ledger line.
       git(s, ['revert', '--no-edit', bad]);
-      write(s, 'scripts/steward/rollbacks.json', JSON.stringify({ rollbacks: [{ pr: 42, sha: bad, subject: 'Add a table (#42)', files: ['lib/shared.ts', 'supabase/migrations/003_add.sql'], why: 'x', date: '2026-11-24' }] }, null, 2) + '\n');
+      write(s, 'scripts/steward/rollbacks.json', JSON.stringify({ rollbacks: [{ pr: 42, sha: bad, subject: 'Add a table (#42)', files: ['lib/shared.ts', 'supabase/migrations/003_add.sql'], why: 'x', date: '2026-11-24', reopens: 1 }] }, null, 2) + '\n');
       commitAll(s, `Revert by hand\n\nRollback-Of: ${bad}`);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
       const r = check(s);
@@ -1299,7 +1323,7 @@ describe('scripts/steward/merge-check.sh', () => {
       git(fx.mainClone, ['push', '--quiet', 'origin', 'main']);
       const s = rollbackBranch(fx);
       git(s, ['revert', '--no-edit', sideSha]);
-      write(s, 'scripts/steward/rollbacks.json', JSON.stringify({ rollbacks: [{ pr: 46, sha: sideSha, subject: 'Side change (#46)', files: ['lib/shared.ts'], why: 'x', date: '2026-11-24' }] }, null, 2) + '\n');
+      write(s, 'scripts/steward/rollbacks.json', JSON.stringify({ rollbacks: [{ pr: 46, sha: sideSha, subject: 'Side change (#46)', files: ['lib/shared.ts'], why: 'x', date: '2026-11-24', reopens: 1 }] }, null, 2) + '\n');
       commitAll(s, `Rollback\n\nRollback-Of: ${sideSha}`);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
       const r = check(s);
@@ -1338,6 +1362,50 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(r.code).toBe(2);
     });
 
+    // CUL-2914: the hold is asked whatever the landing deploys, so a reverted fix on open
+    // paths (a docs fix whose issue is Live harm) cannot land past its reopen unseen.
+    it('a rollback that deploys nothing holds on its reopens only when they are owed', () => {
+      const fx = fixture();
+      landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
+      landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
+      const bad = head(fx.mainClone);
+
+      // Unprotected: owes nothing and needs no line. A rollback that deploys nothing still
+      // waits for the PM on its ledger line, a gate file; the reopen is not among its reasons.
+      const open = rollbackBranch(fx);
+      const a = rollback(open, ['apply', '48', '--why', 'wrong notes', '--issues', 'none', '--labels', 'none']);
+      expect(a.out).toContain('no issue writes');
+      git(open, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const r = check(open);
+      expect(r.out).toContain('held      scripts/steward/rollbacks.json');
+      expect(r.out).not.toContain('reopens are not recorded');
+
+      // The same revert with a Live harm issue owes its reopen: held on it until recorded.
+      const prot = cloneOf(fx, 'rollback-live');
+      git(prot, ['checkout', '--quiet', '-b', 'claude/rollback-live']);
+      expect(rollback(prot, ['apply', '48', '--why', 'wrong notes', '--issues', 'CUL-90', '--labels', 'Live harm']).out).toContain('save_issue CUL-90');
+      git(prot, ['push', '--quiet', '-u', 'origin', 'claude/rollback-live']);
+      const held = check(prot, ['--body', body('rollback · #48 Notes (#48) · wrong notes')]);
+      expect(held.out).toContain(`self-merge: held\n  held      a protected rollback of ${bad} (#48) whose reopens are not recorded: its PR body has no "reopens 1 issue" line: make the writes apply printed, then add it (CUL-2914)\n  held      scripts/steward/rollbacks.json`);
+      expect(held.code).toBe(2);
+      const done = check(prot, ['--body', body('rollback · #48 Notes (#48) · wrong notes · reopens 1 issue')]);
+      expect(done.out).not.toContain('reopens are not recorded');
+    });
+
+    it('a hand built ledger line cannot record 0 reopens for a protected revert', () => {
+      const { fx } = deployedBadChange();
+      const s = rollbackBranch(fx);
+      expect(rollback(s, ['apply', '41', '--why', 'deploy check failed']).code).toBe(0);
+      const ledger = path.join(s, 'scripts/steward/rollbacks.json');
+      fs.writeFileSync(ledger, fs.readFileSync(ledger, 'utf8').replace('"reopens": 1', '"reopens": 0'));
+      git(s, ['commit', '--quiet', '-a', '--amend', '--no-edit']);
+      git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const r = check(s, ['--body', body('reopens 0 issues')]);
+      expect(r.out).toContain('records 0 reopens, but the reverted PR is protected and owes at least 1');
+      expect(r.out).not.toContain('production: a rollback of');
+      expect(r.code).toBe(2);
+    });
+
     it('a rollback that restores a gate file still waits for the PM', () => {
       const fx = fixture();
       landOnMain(fx, { ...FILES, '.claude/settings.json': '{}\n' }, 'functions (#40)');
@@ -1345,7 +1413,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const s = rollbackBranch(fx);
       expect(rollback(s, ['apply', '45', '--why', 'deploy check failed']).code).toBe(0);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
-      const r = check(s);
+      const r = check(s, ['--body', body('reopens 1 issue')]);
       expect(r.out).toContain('production: a rollback of');
       expect(r.out).toContain('  edits     .claude/settings.json\n');
       expect(r.code).toBe(2);
