@@ -15,11 +15,13 @@
 //   - A build note is the text after a bold `**PR-NN:**` (or `**PR-NN to PR-MM:**`, or
 //     `**PR-NN** (CUL-NNN …):`) up to the next marker, joined with the lines below it until
 //     a blank line, heading, table row, rule, quote, fence, new bullet or bold `**PR-`
-//     (CUL-2913). Inside a list item, a blank line followed by an indented line (two spaces
-//     or more) rejoins the note (CUL-2915); outside a list item, or unindented, it does not.
-//     `**PR-NN** (…):` counts only where it leads a line; its parentheses nest to any depth
-//     but must balance (CUL-2915). A Merge gate or GA gate with no closing period can run
-//     onto the next line.
+//     (CUL-2913). Inside a list item, a blank line followed by a line indented to the item's
+//     content column rejoins that item's note, the deepest item the indent reaches (a tab
+//     counts four); outside a list item, or short of its column, it does not (CUL-2915). A
+//     list inside a quote is not read. `**PR-NN** (…):` counts only where it leads a line;
+//     its parentheses nest to any depth, and a label that never balances to `):` is read to
+//     the first `):` on the line (CUL-2915). A Merge gate or GA gate with no closing period
+//     can run onto the next line.
 //   - "Never at the same time" is read only from bullets under a heading with that name.
 
 export type RowId = string; // '12', '14b', '03 + 04', as the page writes it (minus marks)
@@ -192,10 +194,13 @@ const NOTE_STOP = /^\s*(?:$|#{1,6}\s|\||>|```|~~~|(?:-{3,}|\*{3,}|_{3,}|={3,})\s
 // A line that opens with a bold `**PR-` (after an optional bullet) starts its own block.
 const LINE_LEAD = String.raw`^\s*(?:(?:[*+-]|\d+[.)])\s+)?`;
 const BOLD_PR_LEAD = new RegExp(`${LINE_LEAD}\\*\\*PR-\\d`);
-const ITEM_LEAD = /^\s*(?:[*+-]|\d+[.)])\s/;
-const INDENTED = /^\s{2,}\S/;
+const ITEM_LEAD = /^\s*(?:[*+-]|\d+[.)])\s+/;
+// A line's indent as a width, a tab counted as four (CommonMark's tab stop).
+const indentOf = (line: string) => [.../^\s*/.exec(line)![0]].reduce((w, c) => w + (c === '\t' ? 4 : 1), 0);
 // `**PR-NN** (…):` leading a line. The parenthetical is scanned, not matched, so a label
-// nested to any depth (`(absorbs CUL-1 (see CUL-2))`) still reads; unbalanced is no marker.
+// nested to any depth (`(absorbs CUL-1 (see CUL-2))`) still reads. A label whose
+// parentheses never balance to `):` is read up to the first `):` after it, so a stray
+// paren in the label never drops the note (adversarial pass, CUL-2915).
 const LEAD_PR = new RegExp(`${LINE_LEAD}(\\*\\*PR-(\\d{2}[a-z]?)\\*\\*\\s*)\\(`);
 function leadMarkerOf(line: string): { index: number; len: number; from: string } | undefined {
   const m = LEAD_PR.exec(line);
@@ -206,9 +211,13 @@ function leadMarkerOf(line: string): { index: number; len: number; from: string 
   for (let j = open; j < line.length; j++) {
     if (line[j] === '(') level++;
     else if (line[j] === ')') level--;
-    if (level === 0) return line[j + 1] === ':' ? { index, len: j + 2 - index, from: m[2] } : undefined;
+    if (level === 0) {
+      if (line[j + 1] === ':') return { index, len: j + 2 - index, from: m[2] };
+      break;
+    }
   }
-  return undefined;
+  const k = line.indexOf('):', open);
+  return k >= 0 ? { index, len: k + 2 - index, from: m[2] } : undefined;
 }
 // Each row's note as the pieces it was read from, one per source line: a Hotspot is read
 // per piece as well as over the whole, so a phrase with no closing period never swallows
@@ -222,17 +231,24 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
     if (text) for (const t of targets) notes.set(t, [...(notes.get(t) ?? []), text]);
   };
   let open: RowId[] = [];
-  let inItem = false; // the open note was opened on a list-item line
-  let held: RowId[] = []; // a list item's note, across a blank line
+  // The list items whose notes are open, outermost first, each with its content column: a
+  // paragraph after a blank line belongs to the deepest item its indent reaches.
+  let items: { targets: RowId[]; col: number }[] = [];
+  let afterBlank = false;
   for (const line of plain.split('\n')) {
     if (/^\s*$/.test(line)) {
-      if (open.length && inItem) held = open;
+      afterBlank = true;
       open = [];
       continue;
     }
-    if (held.length) {
-      if (INDENTED.test(line) && !NOTE_STOP.test(line) && !BOLD_PR_LEAD.test(line)) open = held;
-      held = [];
+    if (afterBlank) {
+      afterBlank = false;
+      const width = indentOf(line);
+      const at = items.map((e) => e.col <= width).lastIndexOf(true);
+      if (at >= 0 && !NOTE_STOP.test(line) && !BOLD_PR_LEAD.test(line)) {
+        items = items.slice(0, at + 1);
+        open = items[at].targets;
+      } else items = [];
     }
     const hits: { index: number; len: number; from: string; to?: string }[] = [];
     const lead = leadMarkerOf(line);
@@ -242,6 +258,8 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
     const head = line.slice(0, hits.length ? hits[0].index : line.length).trim();
     const stop = NOTE_STOP.test(line) || BOLD_PR_LEAD.test(line);
     if (stop) open = [];
+    // A new block ends every open item; a nested `**PR-` item keeps its parents (below).
+    if (NOTE_STOP.test(line)) items = [];
     if (!stop) add(open, head);
     hits.forEach((h, i) => {
       const end = i + 1 < hits.length ? hits[i + 1].index : line.length;
@@ -253,7 +271,11 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
       add(targets, text);
       open = targets;
     });
-    if (hits.length) inItem = ITEM_LEAD.test(line);
+    if (hits.length) {
+      const item = ITEM_LEAD.exec(line);
+      const col = item ? indentOf(line) + item[0].trimStart().length : -1;
+      items = item ? [...items.filter((e) => e.col < col), { targets: open, col }] : [];
+    }
     // A heading or table row ends at its own line: nothing below continues it.
     if (/^\s*(?:#{1,6}\s|\|)/.test(line)) open = [];
   }

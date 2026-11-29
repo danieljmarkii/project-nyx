@@ -235,6 +235,8 @@ describe('a build note past a blank line, and a deeply nested marker', () => {
     expect(note('* **PR-01:** a.\n\n  **PR-02:** b.')).toBe('a.');
     expect(note('* **PR-01:** a.\n\n  **PR-02:** b.', '02')).toBe('b.');
     expect(note('* **PR-01:** a.\n\n* **PR-02:** b.')).toBe('a.');
+    expect(note('* **PR-01:** a.\n* a sibling bullet\n\n  the sibling\'s own paragraph')).toBe('a.');
+    expect(note('* **PR-01:** a.\n> a quote\n\n  after the quote')).toBe('a.');
   });
 
   it('reads a `**PR-NN** (…):` marker nested two levels deep, through the gate and the preflight', () => {
@@ -244,12 +246,38 @@ describe('a build note past a blank line, and a deeply nested marker', () => {
     expect(r.note.startsWith('Builds E.')).toBe(true);
   });
 
-  it('reads one level still, and an unbalanced label is no marker', () => {
+  it('reads one level still, and an unbalanced label up to its first `):`', () => {
     const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 12 | CUL-1 | x | — | A |\n\n';
     const note = (body: string) => parsePage(TABLE + body).rows[0].note;
     expect(note('**PR-12** (absorbs CUL-1 (see CUL-2)): x.')).toBe('x.');
     expect(note('**PR-12** (a (b (c (d)))): x.')).toBe('x.');
-    expect(note('**PR-12** (a (b): x.')).toBe('');
-    expect(note('**PR-12** (a) b): x.')).toBe('');
+    expect(note('**PR-12** (a (b): x.')).toBe('x.');
+    expect(note('**PR-12** (a) b): x.')).toBe('x.');
+    expect(note('**PR-12** (closes `)(`): x `supabase/migrations/1_a.sql`.')).toContain('supabase/migrations/1_a.sql');
+    expect(parsePage(TABLE + '**PR-12** (CUL-1 :) note): Migration.').rows[0].migration).toBe(true);
+    // Balanced first: an inner `):` stays in the label.
+    expect(note('**PR-12** (a (b): c): x.')).toBe('x.');
+    // A leading `**PR-NN** (…)` with no `):` on its line is prose, as before.
+    expect(note('**PR-12** (the column) waits on the ruling.')).toBe('');
+  });
+
+  // Adversarial pass 1 on this diff: a tab indent, and a nested item's parent paragraph.
+  it('rejoins a tab-indented paragraph', () => {
+    const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n\n';
+    expect(parsePage(TABLE + '* **PR-01:** a.\n\n\tIts column in `supabase/migrations/1_a.sql`.').rows[0].migration).toBe(true);
+  });
+
+  it("gives a parent item's paragraph to the parent, never to the nested child", () => {
+    const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n| 02 | CUL-2 | y | — | A |\n\n';
+    const n = Object.fromEntries(
+      parsePage(TABLE + '* **PR-02:** b.\n  * **PR-01:** a.\n\n  Parent para `supabase/migrations/1_a.sql`.\n\n    Back to nothing deeper.').rows.map((x) => [x.id, x]),
+    );
+    expect(n['01'].note).toBe('a.');
+    expect(n['02'].migration).toBe(true);
+    const deep = Object.fromEntries(
+      parsePage(TABLE + '* **PR-02:** b.\n  * **PR-01:** a.\n\n    Child para `supabase/migrations/1_a.sql`.').rows.map((x) => [x.id, x]),
+    );
+    expect(deep['01'].migration).toBe(true);
+    expect(deep['02'].note).toBe('b.');
   });
 });
