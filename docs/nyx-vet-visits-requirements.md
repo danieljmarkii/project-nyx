@@ -486,16 +486,16 @@ Forecast 13 rows, ruled 2026-11-29; at 14 the fork returns to the PM. ACs per ro
 |---|---|---|---|---|---|
 | 01 | CUL-2820 | The rounds, this amendment, the run order | — | Round 2 ratified, §4.5 approved, the run order rewritten | `/design-critique` light; the PM's review |
 | 02 | CUL-2817 | The one page: the Visited face | 01 | CV-02.1 to CV-02.8 pass; the Sep 16 visit's plan is in the first screen | Component tests on the 1,817-character fixture; `pm-feature-review` as Jordan |
-| 03 | new | Schema: `vet_visits.questions` | 01 | The migration is applied and the column syncs both ways (CV-03) | Migration Safety Pre-flight; `rls-privacy-reviewer`; sync round trip |
+| 03 | CUL-2931 | Schema: `vet_visits.questions` | 01 | The migration is applied and the column syncs both ways (CV-03) | Migration Safety Pre-flight; `rls-privacy-reviewer`; sync round trip |
 | 04 | CUL-2818 | Questions at every stage | 02, 03 | A question can be corrected on all three faces and on a visit with no booking (CV-04) | Tests per face; `code-reviewer` |
 | 05 | CUL-2821 | Attach, take off and move a med, trial or document | 02 | D3 holds and the report attributes each item to its current visit (CV-05) | `adversarial-reviewer`; report attribution tests |
 | 06 | CUL-2822 | The recheck can be changed or cleared | 05 | A cleared recheck leaves no reader asking about it (CV-06) | `adversarial-reviewer`; each recheck reader on a cleared date |
 | 07 | CUL-2823 | A cancelled booking comes back | 01 | *Undo*, *Didn't happen* and *Put it back* work; Home unchanged (CV-07) | `guards/homeWrites.test.ts`; restore tests |
 | 08 | CUL-2824 | A booking moves to another pet | 07 | Only owner-typed content travels, only between the account's pets (CV-08) | `rls-privacy-reviewer`; same-pet trigger test |
-| 09 | new | The vet area: one card, one page, one add | 02, 07 | One Vet card opens one vet page (CV-09) | `pm-feature-review` as Sam; component tests |
+| 09 | CUL-2928 | The vet area: one card, one page, one add | 02, 07 | One Vet card opens one vet page (CV-09) | `pm-feature-review` as Sam; component tests |
 | 10 | CUL-2826 | A visit can be deleted | 04 | Soft delete behind one confirm; the booking returns with its questions; a talked about answer stops quieting Home (CV-10) | `rls-privacy-reviewer` and `adversarial-reviewer`; `guards/visitReaders.test.ts` |
-| 11 | new | The one page: the Today face | 04 | Notes, ticks, answers, paperwork, the plan and Save on the day (CV-11) | Kill and relaunch test; `pm-feature-review` as Jordan |
-| 12 | new | The one page: the Booked face | 11 | To raise, notes, the reminder state and the report before the day (CV-12) | AC 4 and AC 5 carried; component tests |
+| 11 | CUL-2929 | The one page: the Today face | 04 | Notes, ticks, answers, paperwork, the plan and Save on the day (CV-11) | Kill and relaunch test; `pm-feature-review` as Jordan |
+| 12 | CUL-2930 | The one page: the Booked face | 11 | To raise, notes, the reminder state and the report before the day (CV-12) | AC 4 and AC 5 carried; component tests |
 | 13 | CUL-2825 | Every door lands on the one page; the old screens retire | 09, 12 | Every door opens the one page and the old routes are gone (CV-13) | A route guard listing every door; `pm-feature-review` |
 
 **Critical path to a visit the PM can read and correct:** 01 → 02 → 03 → 04 → 05. **Never at the same time:** 02, 04, 10, 11 and 12 (the page); 05 and 06 (the plan sheets); 07, 08 and 09 (the appointment writers and `app/vet-visits/index.tsx`); 13 last. **Allowed together once 01 merges:** 02, 03 and 07.
