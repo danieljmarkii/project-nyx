@@ -179,17 +179,43 @@ export async function readVisitCareAnswerRows(vetVisitId: string): Promise<Visit
 }
 
 /**
+ * *Show on Home again* for one sign on one visit: every standing answer for that sign there
+ * is taken back, not only the row the page listed. A visit can hold two (answered again on
+ * a reopen after a reinstall, or a restore that raced), and retracting one while its twin
+ * stands would promise Home and leave the concern quiet (adversarial pass, CUL-2817).
+ * Returns how many were taken back; zero throws, as `retractCareAnswer` does for a row that
+ * is not there.
+ */
+export async function retractVisitSignAnswers(vetVisitId: string, sign: string, newId: () => string = uuid): Promise<number> {
+  const standing = await getDb().getAllAsync<{ id: string }>(
+    `SELECT a.id FROM care_acknowledgements a
+      WHERE a.vet_visit_id = ? AND a.symptom_type = ? AND a.retracts IS NULL
+        AND NOT EXISTS (SELECT 1 FROM care_acknowledgements r WHERE r.retracts = a.id)`,
+    [vetVisitId, sign],
+  );
+  if (standing.length === 0) throw new Error('care answer: nothing to take back');
+  for (const row of standing) await retractCareAnswer(row.id, newId);
+  return standing.length;
+}
+
+/**
  * Undo of *Show on Home again*: the answer the owner just took back, written again.
  *
  * The table is append-only and a retraction cannot itself be retracted, so the way back is
  * a NEW answer carrying the original's sign, source, day and visit. It goes through
- * `recordCareAnswer`, so every refusal that guards a first answer guards this one (a visit
- * that became a call meanwhile answers nothing, `CareAnswerRefused`).
+ * `recordCareAnswer`, so every refusal that guards a first answer guards this one.
  *
  * THIS IS THE QUIETER DIRECTION, and it is offered only as the reversal of a tap made
- * seconds earlier (PM ruling 2026-11-29, CUL-2817 fork 3). It refuses unless the original
- * is on this phone AND is currently retracted: it can restore what the record said, never
- * mint an answer the owner did not give.
+ * seconds earlier (PM ruling 2026-11-29, CUL-2817 fork 3). It can restore what the record
+ * said and nothing else, so it refuses unless ALL of these hold, each read from the record
+ * and none from the caller's copy:
+ *   - the original is on this phone, names this visit, and is currently retracted;
+ *   - NO answer for that sign stands on the visit now (a second Undo, or a second tap in
+ *     one frame, would otherwise leave a twin that one *Show on Home again* cannot clear);
+ *   - the visit is still an exam on the record: not deleted, and `in_clinic` (a row whose
+ *     channel this phone never learned restores nothing, the louder side);
+ *   - the visit is still dated the day the answer is: a date that moved since would make
+ *     this an answer dated to a day the visit no longer has.
  */
 export async function restoreCareAnswer(original: VisitCareAnswer, newId: () => string = uuid): Promise<string> {
   const db = getDb();
@@ -198,14 +224,31 @@ export async function restoreCareAnswer(original: VisitCareAnswer, newId: () => 
     [original.id],
   );
   if (!row || row.vet_visit_id !== original.vetVisitId) throw new Error('care answer: nothing to restore');
+  if (row.source !== 'at_vet_tick' && row.source !== 'visit_answer') {
+    throw new Error('care answer: not a visit answer');
+  }
   const taken = await db.getFirstAsync<{ id: string }>(
     `SELECT id FROM care_acknowledgements WHERE retracts = ? LIMIT 1`,
     [original.id],
   );
   if (!taken) throw new Error('care answer: this answer still stands');
-  if (row.source !== 'at_vet_tick' && row.source !== 'visit_answer') {
-    throw new Error('care answer: not a visit answer');
-  }
+  const twin = await db.getFirstAsync<{ id: string }>(
+    `SELECT a.id FROM care_acknowledgements a
+      WHERE a.vet_visit_id = ? AND a.symptom_type = ? AND a.retracts IS NULL
+        AND NOT EXISTS (SELECT 1 FROM care_acknowledgements r WHERE r.retracts = a.id)
+      LIMIT 1`,
+    [original.vetVisitId, row.symptom_type],
+  );
+  if (twin) throw new Error('care answer: an answer for this already stands');
+  // visit-read: anyContact — the one row this answer names, read to refuse anything but a live exam.
+  const visit = await db.getFirstAsync<{ channel: string | null; visited_at: string; deleted_at: string | null }>(
+    `SELECT channel, visited_at, deleted_at FROM vet_visits WHERE id = ? LIMIT 1`,
+    [original.vetVisitId],
+  );
+  if (!visit || visit.deleted_at) throw new Error('care answer: the visit is no longer on the record');
+  if (visit.channel && REMOTE_CHANNELS.has(visit.channel)) throw new CareAnswerRefused(original.vetVisitId, visit.channel);
+  if (visit.channel !== 'in_clinic') throw new Error('care answer: the visit is not known to be an exam');
+  if (visit.visited_at !== row.anchor_on) throw new Error('care answer: the visit’s date has moved');
   return recordCareAnswer(
     {
       petId: row.pet_id,

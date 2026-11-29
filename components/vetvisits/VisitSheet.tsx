@@ -163,8 +163,15 @@ export function VisitSheet({
           testID={`visit-sheet-${kind}`}
         >
           <View style={styles.grabber} />
-          <View ref={titleRef} accessible accessibilityRole="header">
-            <ThemedText style={styles.title}>{title}</ThemedText>
+          {/* The way out is a control, never only the scrim: with the keyboard up over long
+              notes the scrim can be a sliver. *Done* writes what is typed, then closes. */}
+          <View style={styles.titleRow}>
+            <View ref={titleRef} accessible accessibilityRole="header" style={styles.titleBox}>
+              <ThemedText style={styles.title}>{title}</ThemedText>
+            </View>
+            {crossing ? null : (
+              <TextLink label="Done" onPress={() => void close()} style={styles.done} testID="visit-sheet-done" />
+            )}
           </View>
 
           {kind === 'menu' ? (
@@ -186,7 +193,7 @@ export function VisitSheet({
             <View>
               <ThemedText style={styles.body}>
                 {crossing.items.length === 1 ? 'This started' : 'These started'} before {formatVisitDate(crossing.newDay)},
-                so that visit could not have started {crossing.items.length === 1 ? 'it' : 'them'}.
+                so a visit on {formatVisitDate(crossing.newDay)} could not have started {crossing.items.length === 1 ? 'it' : 'them'}.
               </ThemedText>
               <View style={styles.list}>
                 {crossing.items.map((item) => (
@@ -334,6 +341,14 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: theme.space1_5,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    columnGap: theme.space2,
+  },
+  titleBox: { flex: 1, minWidth: 0 },
+  done: { alignSelf: 'center' },
   title: {
     fontSize: theme.textLG,
     fontWeight: theme.weightSemibold,

@@ -978,6 +978,79 @@ describe('moveVisitDateTakingOff — the date and the links move together or not
   });
 });
 
+// Adversarial pass (CUL-2817): the server judges a care answer by `anchor_on` alone, so a
+// visit whose date moves in EITHER direction leaves its answers read against the wrong day.
+// The move takes them back in its own transaction.
+describe('moveVisitDateTakingOff — the answers the move leaves misdated are taken back', () => {
+  const seedAnswer = (id: string, sign: string, anchorOn: string, visitId = 'v1', retracts: string | null = null) =>
+    mockDb
+      .prepare(
+        `INSERT INTO care_acknowledgements (id, pet_id, symptom_type, source, anchor_on, vet_visit_id, retracts, created_at, synced)
+         VALUES (?, ?, ?, 'visit_answer', ?, ?, ?, '2026-09-16T10:00:00.000Z', 1)`,
+      )
+      .run(id, PET, sign, anchorOn, visitId, retracts);
+  const answers = () => mockDb.prepare('SELECT * FROM care_acknowledgements ORDER BY created_at, id').all();
+  const standing = (visitId: string) =>
+    mockDb
+      .prepare(
+        `SELECT a.symptom_type AS sign FROM care_acknowledgements a
+          WHERE a.vet_visit_id = ? AND a.retracts IS NULL
+            AND NOT EXISTS (SELECT 1 FROM care_acknowledgements r WHERE r.retracts = a.id)`,
+      )
+      .all(visitId)
+      .map((r) => r.sign);
+  let n = 0;
+  const nextId = () => `r-${++n}`;
+  beforeEach(() => { n = 0; });
+
+  it.each([
+    ['earlier', '2026-09-10'],
+    ['later', '2026-10-08'],
+  ])('a move %s retracts every standing answer on the visit, and says which signs', async (_dir, newDay) => {
+    seedVisit('v1');
+    seedAnswer('a1', 'vomit', '2026-09-16');
+    seedAnswer('a2', 'cough', '2026-09-16');
+    expect(await moveVisitDateTakingOff('v1', newDay, [], nextId)).toEqual(['vomit', 'cough']);
+    expect(standing('v1')).toEqual([]);
+    const retraction = answers().find((r) => r.retracts === 'a1')!;
+    // A new row carrying the original's source, day and visit (082's CHECKs), queued to push.
+    expect(retraction).toMatchObject({
+      pet_id: PET, symptom_type: 'vomit', source: 'visit_answer', anchor_on: '2026-09-16', vet_visit_id: 'v1', synced: 0,
+    });
+    // Append-only: the originals are untouched.
+    expect(answers().find((r) => r.id === 'a1')).toMatchObject({ retracts: null, synced: 1 });
+  });
+
+  it('leaves alone an answer already dated the new day, one already taken back, and other visits’', async () => {
+    seedVisit('v1');
+    seedVisit('v2');
+    seedAnswer('a-same', 'vomit', '2026-09-10');
+    seedAnswer('a-gone', 'cough', '2026-09-16');
+    seedAnswer('a-gone-r', 'cough', '2026-09-16', 'v1', 'a-gone');
+    seedAnswer('b1', 'itch', '2026-09-16', 'v2');
+    expect(await moveVisitDateTakingOff('v1', '2026-09-10', [], nextId)).toEqual([]);
+    expect(answers()).toHaveLength(4);
+    expect(standing('v1')).toEqual(['vomit']);
+    expect(standing('v2')).toEqual(['itch']);
+  });
+
+  it('two answers for one sign are both taken back, and the sign is named once', async () => {
+    seedVisit('v1');
+    seedAnswer('a1', 'vomit', '2026-09-16');
+    seedAnswer('a2', 'vomit', '2026-09-16');
+    expect(await moveVisitDateTakingOff('v1', '2026-09-10', [], nextId)).toEqual(['vomit']);
+    expect(standing('v1')).toEqual([]);
+  });
+
+  it('a move that fails rolls the retractions back: nothing is louder for a date that did not move', async () => {
+    seedVisit('v1', { deleted_at: '2026-10-01T00:00:00.000Z' });
+    seedAnswer('a1', 'vomit', '2026-09-16');
+    await expect(moveVisitDateTakingOff('v1', '2026-09-10', [], nextId)).rejects.toThrow(/no visit row/);
+    expect(answers()).toHaveLength(1);
+    expect(standing('v1')).toEqual(['vomit']);
+  });
+});
+
 describe('readVetVisitDetail — the linked items carry their start (CV-02.6)', () => {
   it('reads each course’s and trial’s start as stored', async () => {
     seedVisit('v1');

@@ -31,19 +31,19 @@ describe('careSignName', () => {
 describe('visitCareAnswerLine', () => {
   it('says the sign and the answer’s own day, and no count', () => {
     const line = visitCareAnswerLine(answer(), NOW);
-    expect(line).toEqual({ id: 'a1', title: 'Vomit', detail: 'Talked about · Sep 16' });
+    expect(line).toEqual({ id: 'a1', title: 'Vomit', detail: 'Marked talked about on Sep 16. Home counts it as discussed with your vet.' });
     expect(`${line.title} ${line.detail}`).not.toMatch(/\d+ times|this week/);
   });
 
   it('carries the year when the answer is from another one', () => {
-    expect(visitCareAnswerLine(answer({ anchorOn: '2025-12-30' }), NOW).detail).toBe('Talked about · Dec 30, 2025');
+    expect(visitCareAnswerLine(answer({ anchorOn: '2025-12-30' }), NOW).detail).toBe('Marked talked about on Dec 30, 2025. Home counts it as discussed with your vet.');
   });
 });
 
 describe('shownOnHomeAgainMessage', () => {
   it('names the sign and the record’s pet, with no exclamation mark', () => {
     const msg = shownOnHomeAgainMessage(answer(), 'Nyx');
-    expect(msg).toBe('Vomit will show on Nyx’s Home again.');
+    expect(msg).toBe('Home can raise Vomit for Nyx again.');
     expect(msg).not.toContain('!');
   });
 });

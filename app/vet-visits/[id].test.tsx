@@ -68,18 +68,14 @@ jest.mock('../../lib/dietTrialFacts', () => ({
 }));
 
 let mockAnswers: VisitCareAnswer[] = [];
-const mockRetract = jest.fn(async (id: string) => {
-  mockAnswers = mockAnswers.filter((a) => a.id !== id);
-  return 'retraction-1';
+const mockRetract = jest.fn(async (_visitId: string, sign: string) => {
+  const before = mockAnswers.length;
+  mockAnswers = mockAnswers.filter((a) => a.sign !== sign);
+  return before - mockAnswers.length;
 });
 const mockRestore = jest.fn(async (answer: VisitCareAnswer) => {
   mockAnswers = [...mockAnswers, { ...answer, id: 'restored-1' }];
   return 'restored-1';
-});
-const mockRetractAll = jest.fn(async (_visitId: string) => {
-  const signs = mockAnswers.map((a) => a.sign);
-  mockAnswers = [];
-  return signs;
 });
 const mockPush = jest.fn(async () => undefined);
 jest.mock('../../lib/careAnswers', () => {
@@ -89,8 +85,7 @@ jest.mock('../../lib/careAnswers', () => {
     pushCareAnswers: () => mockPush(),
     readVisitCareAnswerRows: jest.fn(async () => mockAnswers),
     restoreCareAnswer: (answer: VisitCareAnswer) => mockRestore(answer),
-    retractCareAnswer: (id: string) => mockRetract(id),
-    retractVisitCareAnswers: (visitId: string) => mockRetractAll(visitId),
+    retractVisitSignAnswers: (visitId: string, sign: string) => mockRetract(visitId, sign),
   };
 });
 
@@ -109,8 +104,13 @@ const mockUpdate = jest.fn(async (_id: string, patch: Record<string, unknown>) =
     },
   };
 });
-const mockMove = jest.fn(async (_id: string, newDay: string, _takeOff: unknown[]) => {
+// The real writer takes back, in its transaction, every standing answer not dated the new
+// day (`lib/vetVisitWrites.test.ts` drives that against a database); this stand-in does the same.
+const mockMove = jest.fn(async (_id: string, newDay: string, _takeOff: unknown[]): Promise<string[]> => {
   if (mockDetail) mockDetail = { ...mockDetail, visit: { ...mockDetail.visit, visited_at: newDay } };
+  const taken = mockAnswers.filter((a) => a.anchorOn !== newDay);
+  mockAnswers = mockAnswers.filter((a) => a.anchorOn === newDay);
+  return [...new Set(taken.map((a) => a.sign))];
 });
 jest.mock('../../lib/vetVisits', () => {
   const actual = jest.requireActual('../../lib/vetVisits');
@@ -136,7 +136,18 @@ const answer = (over: Partial<VisitCareAnswer> = {}): VisitCareAnswer => ({
   id: 'a1', petId: 'pet-nyx', sign: 'vomit', source: 'visit_answer', anchorOn: '2026-09-16', vetVisitId: SEP_16_VISIT_ID, ...over,
 });
 
+// The fixture's dates are 2026's and the page prints a year once a visit is from another
+// one, so the suite's clock is pinned (C-29, the time axis): only `Date` is faked.
+const SUITE_NOW = new Date(2026, 10, 29, 12, 0, 0);
+const REAL_TIMERS = [
+  'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick',
+  'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback',
+  'performance', 'hrtime',
+] as const;
+const pinClock = () => jest.useFakeTimers({ now: SUITE_NOW, doNotFake: [...REAL_TIMERS] });
+
 beforeEach(() => {
+  pinClock();
   jest.clearAllMocks();
   mockDetail = sep16Visit();
   mockReadFails = false;
@@ -149,7 +160,10 @@ beforeEach(() => {
   useSnackbarStore.setState({ payload: null });
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
 
 async function renderLoaded() {
   const view = render(<VetVisitScreen />);
@@ -201,7 +215,7 @@ describe('CV-02.4 — Talked about reads by visit, and Show on Home again retrac
     const care = require('../../lib/careAnswers');
     expect(care.readVisitCareAnswerRows).toHaveBeenCalledWith(SEP_16_VISIT_ID);
     expect(screen.getByText('Talked about at this visit')).toBeTruthy();
-    expect(screen.getByLabelText('Vomit, Talked about · Sep 16')).toBeTruthy();
+    expect(screen.getByLabelText('Vomit, Marked talked about on Sep 16. Home counts it as discussed with your vet.')).toBeTruthy();
   });
 
   it('Show on Home again writes a retraction, pushes it, drops the row and offers Undo', async () => {
@@ -211,12 +225,12 @@ describe('CV-02.4 — Talked about reads by visit, and Show on Home again retrac
       fireEvent.press(screen.getByRole('button', { name: 'Show on Home again, Vomit' }));
     });
     expect(mockRetract).toHaveBeenCalledTimes(1);
-    expect(mockRetract).toHaveBeenCalledWith('a1');
+    expect(mockRetract).toHaveBeenCalledWith(SEP_16_VISIT_ID, 'vomit');
     expect(mockPush).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('Talked about at this visit')).toBeNull();
     const snack = useSnackbarStore.getState();
     expect(snack.visible).toBe(true);
-    expect(snack.payload).toMatchObject({ message: 'Vomit will show on Nyx’s Home again.', actionLabel: 'Undo' });
+    expect(snack.payload).toMatchObject({ message: 'Home can raise Vomit for Nyx again.', actionLabel: 'Undo' });
     // Louder only: nothing was restored by the tap itself.
     expect(mockRestore).not.toHaveBeenCalled();
   });
@@ -245,7 +259,31 @@ describe('CV-02.4 — Talked about reads by visit, and Show on Home again retrac
     expect(mockRestore).toHaveBeenCalledTimes(1);
     expect(mockRestore).toHaveBeenCalledWith(original);
     expect(mockPush).toHaveBeenCalledTimes(2);
-    expect(await screen.findByLabelText('Vomit, Talked about · Sep 16')).toBeTruthy();
+    expect(await screen.findByLabelText('Vomit, Marked talked about on Sep 16. Home counts it as discussed with your vet.')).toBeTruthy();
+  });
+
+  it('two presses of Undo restore once', async () => {
+    mockAnswers = [answer()];
+    await renderLoaded();
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Show on Home again, Vomit' }));
+    });
+    await act(async () => {
+      useSnackbarStore.getState().runAction();
+      useSnackbarStore.getState().runAction();
+    });
+    expect(mockRestore).toHaveBeenCalledTimes(1);
+  });
+
+  it('two answers for one sign show as one row, and one tap takes the sign back', async () => {
+    mockAnswers = [answer(), answer({ id: 'a-twin', source: 'at_vet_tick' })];
+    await renderLoaded();
+    expect(screen.getAllByText('Vomit')).toHaveLength(1);
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Show on Home again, Vomit' }));
+    });
+    expect(mockRetract).toHaveBeenCalledWith(SEP_16_VISIT_ID, 'vomit');
+    expect(screen.queryByText('Talked about at this visit')).toBeNull();
   });
 
   it('a failed retraction is said, changes nothing and offers no Undo', async () => {
@@ -258,7 +296,7 @@ describe('CV-02.4 — Talked about reads by visit, and Show on Home again retrac
     });
     expect(alert).toHaveBeenCalledWith('That didn’t save', 'Nothing changed. Try that again in a moment.');
     expect(useSnackbarStore.getState().visible).toBe(false);
-    expect(screen.getByLabelText('Vomit, Talked about · Sep 16')).toBeTruthy();
+    expect(screen.getByLabelText('Vomit, Marked talked about on Sep 16. Home counts it as discussed with your vet.')).toBeTruthy();
     expect(mockPush).not.toHaveBeenCalled();
   });
 
@@ -314,8 +352,24 @@ describe('CV-02.5 — the recheck reads booked, and an ended trial’s door', ()
     await renderLoaded();
     const facts = require('../../lib/dietTrialFacts');
     expect(facts.readTrialScreenTrialId).toHaveBeenCalledWith('pet-nyx');
-    fireEvent.press(screen.getByRole('button', { name: /^Royal Canin Selected Protein PR, Dry, Trial ended/ }));
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: /^Royal Canin Selected Protein PR, Dry, Trial ended/ }));
+    });
     expect(router.push).toHaveBeenCalledWith('/trial/pet-nyx');
+  });
+
+  // Asked again at the tap: a trial started since the page read would land the door on it.
+  it('opens nothing when the trial screen has moved on to another trial since the page read', async () => {
+    mockScreenTrialId = SEP_16_TRIAL_ID;
+    await renderLoaded();
+    mockScreenTrialId = 'a-newer-trial';
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: /^Royal Canin Selected Protein PR, Dry, Trial ended/ }));
+    });
+    expect(router.push).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Royal Canin Selected Protein PR, Dry/ })).toBeNull(),
+    );
   });
 
   it.each([
@@ -364,7 +418,7 @@ describe('CV-02.6 — ⋯, the fact sheets and the doors that stay', () => {
   });
 
   it('typing in a fact sheet saves as typed, to this visit, and the page shows it', async () => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ now: SUITE_NOW });
     try {
       render(<VetVisitScreen />);
       await act(async () => {
@@ -486,92 +540,52 @@ describe('CV-02.6 — the date', () => {
     expect(screen.getByText('Moving this date moves where Nyx’s vet report starts.')).toBeTruthy();
   });
 
-  // The louder stopgap: an answer is dated to the day the visit had. Moved EARLIER, that
-  // date postdates the visit it names, so the answers are taken back and Home raises the
-  // concerns again. Said under the calendar before the tap.
-  it('moving the visit EARLIER takes back what was talked about, BEFORE the date moves, and says so', async () => {
+  // The louder stopgap (adversarial pass): the server judges an answer by the day it is
+  // dated, so a date that moves in EITHER direction takes the visit's answers back, inside
+  // the move's own transaction. The host says so before the tap and after it.
+  it.each([
+    ['earlier', new Date(2026, 8, 10)],
+    ['later', new Date(2026, 8, 18)],
+  ])('moving the visit %s puts what was talked about back on Home, and says so before and after', async (_dir, day) => {
     mockAnswers = [answer()];
-    const order: string[] = [];
-    mockRetractAll.mockImplementationOnce(async () => {
-      order.push('retract');
-      mockAnswers = [];
-      return ['vomit'];
-    });
-    mockMove.mockImplementationOnce(async (_id: string, newDay: string) => {
-      order.push('move');
-      if (mockDetail) mockDetail = { ...mockDetail, visit: { ...mockDetail.visit, visited_at: newDay } };
-    });
     await renderLoaded();
     fireEvent.press(screen.getByTestId('visit-fact-date'));
-    expect(screen.getByText(/Moving it earlier puts what you talked about at this visit back on Nyx’s Home\./)).toBeTruthy();
+    expect(screen.getByText(/Moving this date puts what you talked about at this visit back on Nyx’s Home\./)).toBeTruthy();
     await act(async () => {
-      (mockPickerProps!.onChange as (e: unknown, d?: Date) => void)({}, new Date(2026, 8, 10));
+      (mockPickerProps!.onChange as (e: unknown, d?: Date) => void)({}, day);
     });
-    expect(mockRetractAll).toHaveBeenCalledWith(SEP_16_VISIT_ID);
-    // Retract first: a stop between the two leaves a concern showing, never a stale answer.
-    expect(order).toEqual(['retract', 'move']);
-    expect(mockPush).toHaveBeenCalled();
-    expect(useSnackbarStore.getState().payload?.message).toBe(
-      'What you talked about at this visit will show on Nyx’s Home again.',
-    );
-    // Louder only: this path never restores.
+    expect(mockMove).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(useSnackbarStore.getState().payload).toEqual({
+      message: 'Home can raise what you talked about at this visit for Nyx again.',
+    });
+    await waitFor(() => expect(screen.queryByText('Talked about at this visit')).toBeNull());
+    // Louder only: this path never restores, and offers no Undo that could.
     expect(mockRestore).not.toHaveBeenCalled();
   });
 
-  // The page's list is empty when its read failed. The retraction asks the RECORD.
-  it('an earlier move still takes the answers back when the page could not read them', async () => {
+  // The page's list is empty when its read failed. Unknown is not "none": the note is
+  // still said, and the writer asks the record, not the page.
+  it('still says the note when the page could not read the answers', async () => {
     mockAnswers = [answer()];
     const care = require('../../lib/careAnswers');
     (care.readVisitCareAnswerRows as jest.Mock).mockRejectedValueOnce(new Error('disk'));
     await renderLoaded();
     expect(screen.queryByText('Talked about at this visit')).toBeNull();
     fireEvent.press(screen.getByTestId('visit-fact-date'));
-    // Unknown is not "none": the note is still said.
-    expect(screen.getByText(/Moving it earlier puts what you talked about/)).toBeTruthy();
+    expect(screen.getByText(/Moving this date puts what you talked about/)).toBeTruthy();
     await act(async () => {
       (mockPickerProps!.onChange as (e: unknown, d?: Date) => void)({}, new Date(2026, 8, 10));
     });
-    expect(mockRetractAll).toHaveBeenCalledWith(SEP_16_VISIT_ID);
     expect(mockMove).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledTimes(1);
   });
 
-  it('a retraction that fails stops the move: the date is never earlier with a stale answer', async () => {
-    mockAnswers = [answer()];
-    mockRetractAll.mockRejectedValueOnce(new Error('disk'));
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  it('a move with nothing talked about pushes no answers and shows no snackbar', async () => {
     await renderLoaded();
     await pick(new Date(2026, 8, 10));
-    expect(mockMove).not.toHaveBeenCalled();
-    expect(alert).toHaveBeenCalledWith('That didn’t save', 'The date is as it was. Try that again in a moment.');
-  });
-
-  it('a move that fails after the answers were taken back says both, and the list re-reads', async () => {
-    mockAnswers = [answer()];
-    mockMove.mockRejectedValueOnce(new Error('disk'));
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    await renderLoaded();
-    await pick(new Date(2026, 8, 10));
-    expect(alert).toHaveBeenCalledWith(
-      'That didn’t save',
-      'The date is as it was. What you talked about at this visit is showing on Nyx’s Home again.',
-    );
-    await waitFor(() => expect(screen.queryByText('Talked about at this visit')).toBeNull());
-  });
-
-  it('an earlier move with nothing talked about writes no retraction row and shows no snackbar', async () => {
-    await renderLoaded();
-    await pick(new Date(2026, 8, 10));
-    expect(mockRetractAll).toHaveBeenCalledTimes(1);
     expect(mockPush).not.toHaveBeenCalled();
     expect(useSnackbarStore.getState().visible).toBe(false);
-  });
-
-  it('moving the visit LATER leaves the answers alone', async () => {
-    mockAnswers = [answer()];
-    await renderLoaded();
-    await pick(new Date(2026, 8, 18));
-    expect(mockMove).toHaveBeenCalledWith(SEP_16_VISIT_ID, '2026-09-18', []);
-    expect(mockRetractAll).not.toHaveBeenCalled();
   });
 });
 

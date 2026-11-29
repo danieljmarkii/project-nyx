@@ -42,8 +42,7 @@ jest.mock('../../lib/careAnswers', () => ({
   pushCareAnswers: jest.fn(async () => undefined),
   readVisitCareAnswerRows: jest.fn(async () => []),
   restoreCareAnswer: jest.fn(),
-  retractCareAnswer: jest.fn(),
-  retractVisitCareAnswers: jest.fn(async () => []),
+  retractVisitSignAnswers: jest.fn(async () => 0),
 }));
 jest.mock('../../lib/dietTrialFacts', () => ({ readTrialScreenTrialId: jest.fn(async () => null) }));
 jest.mock('@react-native-community/datetimepicker', () => ({ __esModule: true, default: () => null }));

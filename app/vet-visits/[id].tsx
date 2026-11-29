@@ -34,8 +34,7 @@ import {
   pushCareAnswers,
   readVisitCareAnswerRows,
   restoreCareAnswer,
-  retractCareAnswer,
-  retractVisitCareAnswers,
+  retractVisitSignAnswers,
   type VisitCareAnswer,
 } from '../../lib/careAnswers';
 import { shownOnHomeAgainMessage, visitCareAnswerLine } from '../../lib/visitCareAnswers';
@@ -109,6 +108,7 @@ export default function VetVisitScreen() {
   // above as idle, and a second retraction of one answer is a second row (append-only).
   const careWriting = useRef(false);
   const dateWriting = useRef(false);
+  const careRestoring = useRef(false);
   const showSnackbar = useSnackbarStore((s) => s.show);
 
   const load = useCallback(async () => {
@@ -268,28 +268,14 @@ export default function VetVisitScreen() {
     if (!detail || dateWriting.current) return;
     dateWriting.current = true;
     setDateBusy(true);
-    let tookAnswersBack = false;
     try {
-      // An answer is dated to the day the visit HAD. Moved earlier, that date would postdate
-      // the visit it names, and could go on quieting a concern that came back after the real
-      // visit. So the answers are taken back: the concerns show on Home again, the louder
-      // side, and the owner can answer there if it still holds. A later date leaves the
-      // answer older, never quieter. Stopgap until the ruling on the class (CUL-2817).
-      //
-      // BEFORE the date moves, and asked of the RECORD, never of this page's list (which is
-      // empty when its read failed): if anything stops between the two writes, what is left
-      // is a concern showing with the old date, never a moved date with a stale answer. A
-      // failed retraction stops the move.
-      const movedEarlier = newDay < detail.visit.visited_at;
-      const takenBack = movedEarlier ? await retractVisitCareAnswers(detail.visit.id) : [];
-      if (takenBack.length > 0) {
-        tookAnswersBack = true;
-        void pushCareAnswers();
-      }
-      await moveVisitDateTakingOff(detail.visit.id, newDay, takeOff);
+      // The move takes back, in its own transaction, every answer it leaves misdated
+      // (`moveVisitDateTakingOff`): the concerns show on Home again, the louder side.
+      const takenBack = await moveVisitDateTakingOff(detail.visit.id, newDay, takeOff);
       syncPendingVetVisits().catch(console.error);
       if (takenBack.length > 0) {
-        showSnackbar({ message: `What you talked about at this visit will show on ${petName}’s Home again.` });
+        void pushCareAnswers();
+        showSnackbar({ message: `Home can raise what you talked about at this visit for ${petName} again.` });
       }
       if (takeOff.some((i) => i.kind === 'course')) syncPendingMedications().catch(console.error);
       if (takeOff.some((i) => i.kind === 'trial')) syncPendingDietTrials().catch(console.error);
@@ -298,13 +284,7 @@ export default function VetVisitScreen() {
       await load();
     } catch (err) {
       console.warn('[vet-visit] date save failed:', err);
-      Alert.alert(
-        'That didn’t save',
-        tookAnswersBack
-          ? `The date is as it was. What you talked about at this visit is showing on ${petName}’s Home again.`
-          : 'The date is as it was. Try that again in a moment.',
-      );
-      if (tookAnswersBack) await load();
+      Alert.alert('That didn’t save', 'The date is as it was. Try that again in a moment.');
     } finally {
       dateWriting.current = false;
       setDateBusy(false);
@@ -335,7 +315,8 @@ export default function VetVisitScreen() {
     setCareBusyId(answerId);
     try {
       try {
-        await retractCareAnswer(answerId);
+        // Every standing answer for this sign on this visit, not only the listed row.
+        await retractVisitSignAnswers(detail.visit.id, answer.sign);
       } catch (err) {
         console.warn('[vet-visit] care retraction failed:', err);
         Alert.alert('That didn’t save', 'Nothing changed. Try that again in a moment.');
@@ -344,7 +325,7 @@ export default function VetVisitScreen() {
       // The answer is taken back from here on, whatever the re-read does: the row leaves
       // the list and the way back is offered.
       void pushCareAnswers();
-      setCareAnswers((rows) => rows.filter((a) => a.id !== answerId));
+      setCareAnswers((rows) => rows.filter((a) => a.sign !== answer.sign));
       showSnackbar({
         message: shownOnHomeAgainMessage(answer, petName),
         actionLabel: 'Undo',
@@ -362,6 +343,17 @@ export default function VetVisitScreen() {
   }
 
   async function handleRestoreAnswer(answer: VisitCareAnswer) {
+    // One restore at a time: the snackbar's button can be pressed twice before it leaves.
+    if (careRestoring.current) return;
+    careRestoring.current = true;
+    try {
+      await restoreOnce(answer);
+    } finally {
+      careRestoring.current = false;
+    }
+  }
+
+  async function restoreOnce(answer: VisitCareAnswer) {
     try {
       await restoreCareAnswer(answer);
       void pushCareAnswers();
@@ -423,8 +415,20 @@ export default function VetVisitScreen() {
   // (PM ruling 2026-11-29, fork 1); otherwise the row stays text.
   const trialDoor = (trial: VetVisitDetail['trials'][number]) => {
     if (!detail) return null;
-    const href = visitTrialHref({ trial, visitPetId: detail.visit.pet_id, screenTrialId });
-    return href ? () => router.push(href) : null;
+    const petId = detail.visit.pet_id;
+    const href = visitTrialHref({ trial, visitPetId: petId, screenTrialId });
+    if (!href) return null;
+    if (trial.status === 'active') return () => router.push(href);
+    // Asked again at the tap: a trial started since this page read (another phone), or the
+    // grace running out at midnight, would land the door on a different trial or on none.
+    return () => {
+      readTrialScreenTrialId(petId)
+        .then((shown) => {
+          if (shown === trial.id) router.push(href);
+          else void load();
+        })
+        .catch((err) => console.warn('[vet-visit] trial screen read failed:', err));
+    };
   };
   const reportsNode = detail ? (
     <VisitReports
@@ -511,7 +515,10 @@ export default function VetVisitScreen() {
               detail={detail}
               petName={petName}
               recheckBooking={recheckBooking}
-              careAnswers={careAnswers.map((a) => visitCareAnswerLine(a))}
+              careAnswers={careAnswers
+                // One row per sign: *Show on Home again* takes back every answer for it.
+                .filter((a, i, all) => all.findIndex((b) => b.sign === a.sign) === i)
+                .map((a) => visitCareAnswerLine(a))}
               careBusyId={careBusyId}
               onShowOnHomeAgain={(answerId) => void handleShowOnHomeAgain(answerId)}
               onEditNotes={() => openSheet('notes')}
@@ -577,7 +584,7 @@ export default function VetVisitScreen() {
             [
               anchorsReport ? `Moving this date moves where ${petName}’s vet report starts.` : null,
               careAnswers.length > 0 || !careAnswersKnown
-                ? `Moving it earlier puts what you talked about at this visit back on ${petName}’s Home.`
+                ? `Moving this date puts what you talked about at this visit back on ${petName}’s Home.`
                 : null,
             ]
               .filter((line): line is string => line !== null)

@@ -2525,27 +2525,47 @@ export function visitDateCrossings(
 }
 
 /**
- * Move a visit's date and, in the same transaction, take the named items off it.
+ * Move a visit's date and, in the same transaction, take the named items off it and take
+ * back the *Talked about it* answers the move leaves misdated.
  *
- * ONE TRANSACTION, because the two halves answer one question the owner was asked ("keep
- * the old date, or take these off"): a date that moved with the links left behind is the
- * state the question exists to prevent, and links cleared under a date that did not move
- * loses provenance for nothing.
+ * ONE TRANSACTION, because the halves answer one question the owner was asked ("keep the
+ * old date, or take these off"): a date that moved with the links left behind is the state
+ * the question exists to prevent, and links cleared under a date that did not move loses
+ * provenance for nothing.
  *
- * The unlink clears `vet_visit_id` only, and only where the row still names THIS visit
+ * THE UNLINK clears `vet_visit_id` only, and only where the row still names THIS visit
  * (`WHERE … AND vet_visit_id = ?`), so an item moved elsewhere meanwhile is left alone.
  * The course and the trial keep every date and count they own (§4.1 D1). Zero rows on the
- * visit throws and rolls the unlinks back (C-39); zero rows on an unlink is the ordinary
+ * visit throws and rolls everything back (C-39); zero rows on an unlink is the ordinary
  * "already off" and is not an error. Each row moves `updated_at` and re-queues (C-23).
+ *
+ * THE ANSWERS. A care answer is dated (`anchor_on`) to the day the visit had when it was
+ * given, and the server judges it by that day alone: it is where the answer's reference
+ * window ends, what is compared with a concern's onset, and what releases a concern that
+ * came back. So a visit whose date moves, in EITHER direction, leaves an answer the server
+ * reads against the wrong day (adversarial pass, CUL-2817: an earlier move slips past the
+ * onset and re-raise checks; a later one freezes the reference on an older, busier month
+ * and can hold a concern quiet). Every standing answer on the visit whose day is not the
+ * new one is therefore RETRACTED here: the concern shows on Home again, the louder side,
+ * and the owner answers it there if it still holds. Chosen by SQL from the record inside
+ * the transaction, never from a screen's list, so a failed read or a stale page cannot skip
+ * it and a stop between the writes cannot leave a moved date beside a stale answer.
+ * Append-only: a retraction is a new row naming the old one (082). Returns the signs taken
+ * back, so the caller can say so and push the queue.
+ *
+ * A stopgap for this one writer. The class (the same edit through How did it go?, and an
+ * answer this phone does not hold) is the server's to close; filed from CUL-2817.
  */
 export async function moveVisitDateTakingOff(
   visitId: string,
   newDay: string,
   takeOff: ReadonlyArray<Pick<VisitDateCrossing, 'kind' | 'id'>>,
-): Promise<void> {
+  newId: () => string = uuid,
+): Promise<string[]> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(newDay)) throw new Error('moveVisitDateTakingOff: newDay must be a local day');
   const db = getDb();
   const now = new Date().toISOString();
+  const takenBack: string[] = [];
   await db.withTransactionAsync(async () => {
     for (const item of takeOff) {
       const table = item.kind === 'course' ? 'medications' : 'diet_trials';
@@ -2556,6 +2576,25 @@ export async function moveVisitDateTakingOff(
         [now, item.id, visitId],
       );
     }
+    const standing = await db.getAllAsync<{
+      id: string; pet_id: string; symptom_type: string; source: string; anchor_on: string;
+      diet_trial_id: string | null; medication_id: string | null;
+    }>(
+      `SELECT a.id, a.pet_id, a.symptom_type, a.source, a.anchor_on, a.diet_trial_id, a.medication_id
+         FROM care_acknowledgements a
+        WHERE a.vet_visit_id = ? AND a.retracts IS NULL AND a.anchor_on <> ?
+          AND NOT EXISTS (SELECT 1 FROM care_acknowledgements r WHERE r.retracts = a.id)`,
+      [visitId, newDay],
+    );
+    for (const a of standing) {
+      await db.runAsync(
+        `INSERT INTO care_acknowledgements
+           (id, pet_id, symptom_type, source, anchor_on, vet_visit_id, diet_trial_id, medication_id, retracts, created_at, synced)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        [newId(), a.pet_id, a.symptom_type, a.source, a.anchor_on, visitId, a.diet_trial_id, a.medication_id, a.id, now],
+      );
+      if (!takenBack.includes(a.symptom_type)) takenBack.push(a.symptom_type);
+    }
     const res = await db.runAsync(
       `UPDATE vet_visits
           SET visited_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
@@ -2564,6 +2603,7 @@ export async function moveVisitDateTakingOff(
     );
     if (res.changes === 0) throw new Error(`moveVisitDateTakingOff: no visit row matched id ${visitId}`);
   });
+  return takenBack;
 }
 
 // A document captured in the room is filed under the visit through Vet Files' own

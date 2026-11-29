@@ -42,7 +42,8 @@ function renderSheet(over: Partial<SheetProps> = {}) {
 }
 
 beforeEach(() => {
-  jest.useFakeTimers();
+  // Pinned (C-29, the time axis): the sheet prints dates that gain a year in another one.
+  jest.useFakeTimers({ now: new Date(2026, 10, 29, 12, 0, 0) });
   mockPickerProps = null;
 });
 afterEach(() => {
@@ -227,6 +228,35 @@ describe('VisitSheet — the date', () => {
     });
     fireEvent.press(screen.getByTestId('visit-date-take-off'));
     expect(props.onTakeOff).not.toHaveBeenCalled();
+  });
+});
+
+describe('VisitSheet — the way out', () => {
+  it('Done writes what is typed, then closes', async () => {
+    const order: string[] = [];
+    renderSheet({
+      kind: 'notes',
+      onSave: jest.fn(async () => { order.push('save'); }),
+      onClose: jest.fn(() => { order.push('close'); }),
+    });
+    fireEvent.changeText(screen.getByTestId('visit-field-notes'), 'Left ear only');
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    });
+    expect(order).toEqual(['save', 'close']);
+  });
+
+  it('every field and the menu has Done; the crossing question has only its two answers', () => {
+    for (const kind of ['menu', 'date', 'where', 'reason', 'notes'] as const) {
+      const { view } = renderSheet({ kind });
+      expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy();
+      view.unmount();
+    }
+    renderSheet({
+      kind: 'date',
+      crossing: { newDay: '2026-09-19', items: [{ kind: 'course', id: 'm1', title: 'Prednisolone', startedOn: '2026-09-16' }] },
+    });
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
   });
 });
 

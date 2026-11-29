@@ -17,7 +17,7 @@ import { ThemedText } from '../ui/ThemedText';
 interface Props {
   /** The sign in the app's own words ("Vomit"). */
   title: string;
-  /** "Talked about on Sep 16": the day the answer is dated. */
+  /** The day the answer is dated and what it does (`visitCareAnswerLine`). */
   detail: string;
   onShowAgain: () => void;
   /** The retraction this row started is in flight. */

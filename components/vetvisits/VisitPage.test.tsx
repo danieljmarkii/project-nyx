@@ -1,7 +1,7 @@
 import type { ComponentProps } from 'react';
 import { StyleSheet } from 'react-native';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
-import { NOTES_LINE_CAP, VISIT_BARE_LINE, VisitPage } from './VisitPage';
+import { NOTES_LINE_CAP, VISIT_BARE_LINE, VisitPage, shortVisitDay } from './VisitPage';
 import { VISIT_FACES } from './FaceLine';
 import {
   SEP_16_NOTES,
@@ -19,6 +19,18 @@ import { askedSummary, raisedLabel, type VetVisitDetail } from '../../lib/vetVis
 // questions.
 
 jest.mock('@react-native-community/datetimepicker', () => ({ __esModule: true, default: () => null }));
+
+// The fixture's dates are 2026's and the page prints a year once a visit is from another
+// one, so the suite's clock is pinned (C-29, the time axis): only `Date` is faked.
+const SUITE_NOW = new Date(2026, 10, 29, 12, 0, 0);
+const REAL_TIMERS = [
+  'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'nextTick',
+  'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback',
+  'performance', 'hrtime',
+] as const;
+const pinClock = () => jest.useFakeTimers({ now: SUITE_NOW, doNotFake: [...REAL_TIMERS] });
+beforeEach(pinClock);
+afterEach(() => jest.useRealTimers());
 
 type PageProps = ComponentProps<typeof VisitPage>;
 
@@ -109,7 +121,7 @@ describe('CV-02.1 — the Visited face, in order', () => {
   it('orders the sections: Notes, The plan, Raised, Paperwork, Talked about, Reports, The visit', () => {
     const { View } = require('react-native');
     renderPage({
-      careAnswers: [{ id: 'a1', title: 'Vomit', detail: 'Talked about · Sep 16' }],
+      careAnswers: [{ id: 'a1', title: 'Vomit', detail: 'Marked talked about on Sep 16. Home counts it as discussed with your vet.' }],
       reports: <View testID="visit-reports-slot" />,
     });
     expect(blockOrder()).toEqual([
@@ -194,6 +206,22 @@ describe('CV-02.1 — the Visited face, in order', () => {
   });
 });
 
+describe('the visit’s day carries its year once it is not this year’s', () => {
+  it('prints no year inside the year, and the year after it', () => {
+    expect(shortVisitDay('2026-09-16', new Date(2026, 10, 29))).toBe('Wed, Sep 16');
+    expect(shortVisitDay('2026-09-16', new Date(2027, 0, 5))).toBe('Wed, Sep 16, 2026');
+    expect(shortVisitDay('not-a-day')).toBe('');
+  });
+
+  it('the eyebrow, the spoken header and the Date row all say the year on an older visit', () => {
+    jest.setSystemTime(new Date(2027, 0, 5, 12, 0, 0));
+    renderPage();
+    expect(screen.getByText('Visited · Wed, Sep 16, 2026')).toBeTruthy();
+    expect(screen.getByTestId('visit-header').props.accessibilityLabel).toContain('Visited, Wednesday, Sep 16, 2026.');
+    expect(screen.getByRole('button', { name: 'Date, Wed, Sep 16, 2026. Change it' })).toBeTruthy();
+  });
+});
+
 describe('CV-02.2 — the fold: notes at four lines, then the plan', () => {
   it('pins the notes at numberOfLines={4} on the 1,817-character fixture', () => {
     renderPage();
@@ -271,8 +299,8 @@ describe('CV-02.4 — Talked about at this visit', () => {
   it('lists each standing answer with Show on Home again, and hands back its id', () => {
     const props = renderPage({
       careAnswers: [
-        { id: 'a1', title: 'Vomit', detail: 'Talked about · Sep 16' },
-        { id: 'a2', title: 'Cough', detail: 'Talked about · Sep 16' },
+        { id: 'a1', title: 'Vomit', detail: 'Marked talked about on Sep 16. Home counts it as discussed with your vet.' },
+        { id: 'a2', title: 'Cough', detail: 'Marked talked about on Sep 16. Home counts it as discussed with your vet.' },
       ],
     });
     fireEvent.press(screen.getByRole('button', { name: 'Show on Home again, Cough' }));
@@ -283,8 +311,8 @@ describe('CV-02.4 — Talked about at this visit', () => {
   it('marks only the row whose write is in flight', () => {
     renderPage({
       careAnswers: [
-        { id: 'a1', title: 'Vomit', detail: 'Talked about · Sep 16' },
-        { id: 'a2', title: 'Cough', detail: 'Talked about · Sep 16' },
+        { id: 'a1', title: 'Vomit', detail: 'Marked talked about on Sep 16. Home counts it as discussed with your vet.' },
+        { id: 'a2', title: 'Cough', detail: 'Marked talked about on Sep 16. Home counts it as discussed with your vet.' },
       ],
       careBusyId: 'a1',
     });
@@ -411,7 +439,7 @@ describe('CV-02.7 — the record’s pet', () => {
 
 describe('owner-facing copy', () => {
   it('carries no exclamation mark anywhere on the page', () => {
-    renderPage({ careAnswers: [{ id: 'a1', title: 'Vomit', detail: 'Talked about · Sep 16' }] });
+    renderPage({ careAnswers: [{ id: 'a1', title: 'Vomit', detail: 'Marked talked about on Sep 16. Home counts it as discussed with your vet.' }] });
     const words = screen
       .getAllByText(/./, { includeHiddenElements: true })
       .map((n) => (typeof n.props.children === 'string' ? n.props.children : ''))

@@ -34,11 +34,14 @@ export function visitCareAnswerLine(answer: VisitCareAnswer, now: Date = new Dat
   return {
     id: answer.id,
     title: careSignName(answer.sign),
-    detail: `Talked about · ${formatVisitDate(answer.anchorOn, now)}`,
+    // Says what the answer DOES, so *Show on Home again* has something to undo in the
+    // owner's mind: without it the action reads as un-hiding a thing never hidden.
+    detail: `Marked talked about on ${formatVisitDate(answer.anchorOn, now)}. Home counts it as discussed with your vet.`,
   };
 }
 
-/** The snackbar after *Show on Home again*. */
+/** The snackbar after *Show on Home again*. "Can raise", never "will show": Home raises a
+ *  concern only if the record still holds one, on the server's next run. */
 export function shownOnHomeAgainMessage(answer: VisitCareAnswer, petName: string): string {
-  return `${careSignName(answer.sign)} will show on ${petName}’s Home again.`;
+  return `Home can raise ${careSignName(answer.sign)} for ${petName} again.`;
 }

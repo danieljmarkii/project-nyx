@@ -108,7 +108,7 @@ export function VisitPage(props: VisitPageProps) {
   const where = formatWhereLine({ clinicName: visit.clinic_name, vetName: visit.vet_name });
   const reason = visit.reason?.trim() ?? '';
   const subtitle = [where, reason].filter((s) => s.length > 0).join(' · ');
-  const weekday = shortWeekday(visit.visited_at);
+  const weekday = shortVisitDay(visit.visited_at);
   const eyebrow = weekday ? `Visited · ${weekday}` : 'Visited';
 
   const notes = visit.notes?.trim() ?? '';
@@ -317,7 +317,7 @@ export function VisitPage(props: VisitPageProps) {
         accessible
         accessibilityRole="header"
         accessibilityLabel={[
-          `Visited, ${formatVisitWeekday(visit.visited_at)}`.replace(/, $/, ''),
+          `Visited, ${spokenVisitDay(visit.visited_at)}`.replace(/, $/, ''),
           `${petName}’s vet visit`,
           subtitle.split(' · ').join(', '),
         ]
@@ -399,11 +399,21 @@ function mergeAddRows(blocks: Block[]): Array<{ key: string; node: ReactNode }> 
   return out;
 }
 
-/** 'Wed, Sep 16' from a day key; '' when the day cannot be read. */
-function shortWeekday(day: string): string {
+/** 'Wed, Sep 16' from a day key, with the year once the visit is from another one
+ *  ('Wed, Sep 16, 2026'): a past visit never reads as this year's. '' when unreadable. */
+export function shortVisitDay(day: string, now: Date = new Date()): string {
   const full = formatVisitWeekday(day);
-  const comma = full.indexOf(',');
-  return comma > 0 ? `${full.slice(0, 3)}${full.slice(comma)}` : full;
+  const dated = formatVisitDate(day, now);
+  if (!full || !dated) return '';
+  return `${full.slice(0, 3)}, ${dated}`;
+}
+
+/** The same day in full for VoiceOver: 'Wednesday, Sep 16', with the year when it differs. */
+function spokenVisitDay(day: string, now: Date = new Date()): string {
+  const full = formatVisitWeekday(day);
+  const dated = formatVisitDate(day, now);
+  if (!full || !dated) return '';
+  return `${full.slice(0, full.indexOf(','))}, ${dated}`;
 }
 
 // *Notes*, never *What the vet said*, over text the record already holds (CUL-2791): How
@@ -517,7 +527,7 @@ function QuestionLine({ question }: { question: AppointmentQuestion }) {
       )}
       <View style={styles.rowMain}>
         <ThemedText style={styles.questionText}>{text}</ThemedText>
-        {asked ? null : <ThemedText style={styles.rowSub}>Not asked at the visit</ThemedText>}
+        {asked ? null : <ThemedText style={styles.rowSub}>Not asked</ThemedText>}
       </View>
     </View>
   );
