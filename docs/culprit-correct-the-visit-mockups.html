@@ -119,9 +119,9 @@
   .q .w small { display:block; font-size:var(--textXS); color:var(--colorTextSecondary); margin-top:var(--spaceMicro); line-height:var(--lineHeightXS); }
   .q .w em { display:block; font-style:normal; font-size:var(--textXS); color:var(--colorTextTertiary); margin-top:var(--spaceMicro); }
   .q .add { color:var(--colorAction); font-weight:var(--weightMedium); }
-  .seg-row { display:flex; gap:var(--space0_5); background:var(--colorSurfaceSubtle); border-radius:var(--radiusFull); padding:var(--spaceMicro); }
-  .seg-row span { flex:1; text-align:center; font-size:var(--textXS); padding:var(--space0_5) 0; border-radius:var(--radiusFull); color:var(--colorTextTertiary); }
-  .seg-row span.on { background:var(--colorSurface); color:var(--colorTextPrimary); font-weight:var(--weightSemibold); }
+  .seg-row { display:flex; gap:var(--space1); font-size:var(--textXS); letter-spacing:var(--trackingWide); color:var(--colorTextTertiary); }
+  .seg-row span + span::before { content:"·"; margin-right:var(--space1); color:var(--colorTextDisabled); }
+  .seg-row span.on { color:var(--colorTextPrimary); font-weight:var(--weightSemibold); }
   .chips { display:flex; flex-wrap:wrap; gap:var(--space1); margin-top:var(--space1); }
   .chip { min-height:calc(var(--space4)); display:inline-flex; align-items:center; padding:0 var(--space1_5); border-radius:var(--radiusFull); border:1px solid var(--colorBorderStrong); background:var(--colorSurface); color:var(--colorTextSecondary); font-size:var(--textSM); }
   .chip.on { border-color:var(--colorAction); color:var(--colorAction); font-weight:var(--weightMedium); }
@@ -182,6 +182,7 @@
     <div class="ledger-row"><span class="k pm">D6</span><div><b>Deleting a visit sends its booking back to <i>Waiting on you</i>, with its questions.</b> §E. Round 1's confirm said the questions went with the visit; that line is corrected.</div></div>
     <div class="ledger-row"><span class="k pm">Size</span><div><b>13 rows</b> (PM, "Go 13"). A visit logged without a booking can hold questions, through a new <code>vet_visits.questions</code> (row 03, §B2). A visit with a booking keeps its questions on the booking, so each visit has one home for them, never two.</div></div>
     <div class="ledger-row"><span class="k">Kept</span><div><b>Round 6</b> (2026-09-17): one page, three faces, one Vet card and one vet page. After the visit R4 ("built on the shipped screens") is retired by this project: the one page is now scheduled.</div></div>
+    <div class="ledger-row"><span class="k">Critique</span><div><b>A light design critique (4 lenses, all ready with conditions)</b> moved the face indicator to a plain line, renamed three actions, shortened the delete confirm, dropped a false report line and fixed the weekdays to 2026. Three questions for you are in §H. Its record is <code>docs/correct-the-visit-critique-2026-11.md</code>.</div></div>
     <div class="ledger-row"><span class="k">Out</span><div>A recheck booked through <i>Book it</i> reading "Not booked yet" waits on CUL-2788. Vet calls stay parked on CUL-2827.</div></div>
   </div>
 
@@ -195,10 +196,10 @@
         <div class="phone" data-kit="new: VisitPage face=visited · colorNeutralLight">
           <div class="hd" data-kit="Header leading=back · HeaderAction"><span class="back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯ · colorAction, hitTarget">⋯</span></div>
           <div class="body">
-            <div class="ey" data-kit="ThemedText · textXS, trackingWidest, colorTextTertiary">Visited · Tue, Sep 16</div>
+            <div class="ey" data-kit="ThemedText · textXS, trackingWidest, colorTextTertiary">Visited · Wed, Sep 16</div>
             <p class="ttl" data-kit="ThemedText · resolveRecordPetName · fontDisplay, textPageTitle">Nyx's vet visit</p>
             <div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Completely Cat Clinic · Dr Miller · Potential ear infection</div>
-            <div class="seg-row" data-kit="new: FaceIndicator (View accessible, no control) · colorSurfaceSubtle, radiusFull"><span>Booked</span><span>Today</span><span class="on">Visited</span></div>
+            <div class="seg-row" data-kit="new: FaceLine (Text, not touchable) · textXS, colorTextTertiary, current colorTextPrimary"><span>Booked</span><span>Today</span><span class="on">Visited</span></div>
             <div class="lbl" data-kit="SectionLabel · trailing TextLink 'Edit'">Notes <span class="ed">Edit</span></div>
             <div class="prose clamp4" data-kit="ThemedText numberOfLines=4 · textSM, lineHeightSM">8.22 lbs. Dr Miller isn't concerned about the weight and said we could increase her food intake as needed. I explained that was tough to do given the circumstances. Nyxy both sneezed and shook her ear during the vet visit w dr miller. So she was able to see that in action. Showed dr miller the video of the cough.</div>
             <div class="more" data-kit="TextLink 'Read more' · colorAction, hitTarget">Read more</div>
@@ -228,7 +229,7 @@
             </div>
             <div class="lbl" data-kit="SectionLabel">Talked about at this visit</div>
             <div class="card" data-kit="Card noPadding">
-              <div class="pr" data-kit="new: CareAnswerRow · care_acknowledgements by visit"><span class="g">!</span><span class="t"><b>Vomiting, 3 times this week</b><span>Home was raising it on Sep 16 · example</span></span><span class="a">Undo</span></div>
+              <div class="pr" data-kit="new: CareAnswerRow · care_acknowledgements by visit · lib/careAnswers.ts retraction"><span class="g">!</span><span class="t"><b>Vomiting, 3 times this week</b><span>Home was raising it on Sep 16 · example</span></span><span class="a">Show on Home again</span></div>
             </div>
             <div class="lbl" data-kit="SectionLabel">Reports for this visit</div>
             <div class="card" data-kit="Card noPadding · VisitReports">
@@ -236,7 +237,7 @@
             </div>
             <div class="lbl" data-kit="SectionLabel">The visit</div>
             <div class="card" data-kit="Card noPadding · FactRows, each row opens its own field sheet">
-              <div class="pr" data-kit="FactRows row"><span class="t"><b>Tue, Sep 16</b><span>Date</span></span><span class="chev">›</span></div>
+              <div class="pr" data-kit="FactRows row"><span class="t"><b>Wed, Sep 16</b><span>Date</span></span><span class="chev">›</span></div>
               <div class="pr" data-kit="FactRows row"><span class="t"><b>Completely Cat Clinic · Dr Miller</b><span>Where and who</span></span><span class="chev">›</span></div>
               <div class="pr" data-kit="FactRows row"><span class="t"><b>Potential ear infection</b><span>Reason</span></span><span class="chev">›</span></div>
             </div>
@@ -247,10 +248,10 @@
       <div class="frame">
         <div class="phone tall" data-kit="VisitPage · ⋯ menu">
           <div class="hd"><span class="back">‹ Vet</span><span class="act">⋯</span></div>
-          <div class="body"><div class="ey">Visited · Tue, Sep 16</div><p class="ttl">Nyx's vet visit</p><div class="sub">Completely Cat Clinic · Dr Miller</div></div>
+          <div class="body"><div class="ey">Visited · Wed, Sep 16</div><p class="ttl">Nyx's vet visit</p><div class="sub">Completely Cat Clinic · Dr Miller</div></div>
           <div class="menu" data-kit="ScopeMenu · colorSurface, shadow-lg, radiusMedium">
             <div data-kit="ScopeMenu item · system share sheet (lib/visitShareText.ts)">Share</div>
-            <div class="danger" data-kit="ScopeMenu item destructive · colorDestructiveInk">Delete this visit<small>Under the wrong pet? Delete it and log it again.</small></div>
+            <div class="danger" data-kit="ScopeMenu item destructive · colorDestructiveInk">Delete this visit<small>Under the wrong pet? Delete it, then move its booking.</small></div>
           </div>
         </div>
         <div class="cap"><span class="k">A3 · ⋯ on a saved visit <span class="tag">current</span></span>Two items. No <i>Edit</i> (D2), and no pet change (D5): the hint under <i>Delete</i> is the way out for a visit under the wrong pet.</div>
@@ -289,7 +290,7 @@
         <div class="phone tall" data-kit="VisitPage face=visited · logged with no booking">
           <div class="hd"><span class="back">‹ Vet</span><span class="act">⋯</span></div>
           <div class="body">
-            <div class="ey">Visited · Thu, Nov 14</div><p class="ttl">Nyx's vet visit</p><div class="sub">Completely Cat Clinic · Dr Coleman · Vomiting &amp; congestion</div>
+            <div class="ey">Visited · Sat, Nov 14</div><p class="ttl">Nyx's vet visit</p><div class="sub">Completely Cat Clinic · Dr Coleman · Vomiting &amp; congestion</div>
             <div class="lbl" data-kit="SectionLabel">Raised</div>
             <div class="card" data-kit="Card noPadding">
               <div class="q" data-kit="new: QuestionRow · vet_visits.questions"><span class="o on"></span><span class="w">Is the congestion linked to the vomiting?<small>Probably not. Watch for a week.</small></span><span class="chev">›</span></div>
@@ -350,12 +351,12 @@
               <div class="btn act" style="margin-top:var(--space2)" data-kit="PrimaryButton · colorAction">Set</div>
               <div class="card" style="margin-top:var(--space1_5)" data-kit="Card noPadding">
                 <div class="pr" data-kit="DoorRow → BookVisitSheet seeded"><span class="t"><b>Book it</b></span><span class="chev">›</span></div>
-                <div class="pr" data-kit="DoorRow destructive · next_visit_at = null · Snackbar Undo"><span class="t"><b class="danger">No recheck needed</b></span></div>
+                <div class="pr" data-kit="DoorRow · next_visit_at = null · Snackbar Undo"><span class="t"><b>Clear the recheck</b></span></div>
               </div>
             </div>
           </div>
         </div>
-        <div class="cap"><span class="k">B5 · The recheck <span class="tag">current</span></span><i>Book it</i> stays one tap on the row. The row opens the two corrections that were missing: change the date (nothing writes until <i>Set</i>, as After the visit R2) or clear it, with <i>Undo</i>. The date is an <i>example</i>.</div>
+        <div class="cap"><span class="k">B5 · The recheck <span class="tag">current</span></span><i>Book it</i> stays one tap on the row. The row opens the two corrections that were missing: change the date (nothing writes until <i>Set</i>, as After the visit R2) or clear it, with <i>Undo</i>. The chips count from the later of the visit's day and today, so an old visit never offers a past date. The date is an <i>example</i>.</div>
       </div>
       <div class="frame">
         <div class="phone tall" data-kit="VisitPage behind PaperworkSheet">
@@ -388,8 +389,8 @@
         <div class="phone" data-kit="new: VisitPage face=booked">
           <div class="hd"><span class="back">‹ Nyx</span><span class="act">⋯</span></div>
           <div class="body">
-            <div class="ey">Tue, Sep 16 · in 4 days</div><p class="ttl">Nyx's vet visit</p><div class="sub">Completely Cat Clinic</div>
-            <div class="seg-row" data-kit="new: FaceIndicator"><span class="on">Booked</span><span>Today</span><span>Visited</span></div>
+            <div class="ey">Wed, Sep 16 · in 4 days</div><p class="ttl">Nyx's vet visit</p><div class="sub">Completely Cat Clinic</div>
+            <div class="seg-row" data-kit="new: FaceLine"><span class="on">Booked</span><span>Today</span><span>Visited</span></div>
             <div class="lbl" data-kit="SectionLabel">To raise</div>
             <div class="card" data-kit="Card noPadding · WorthRaisingList + QuestionRow">
               <div class="q" data-kit="new: QuestionRow"><span class="o"></span><span class="w">Coming up on 8 weeks of the trial. Is it worth continuing?<em>added ahead of the visit</em></span><span class="chev">›</span></div>
@@ -414,7 +415,7 @@
           <div class="hd"><span class="back">‹ Nyx</span><span class="act">⋯</span></div>
           <div class="body">
             <div class="ey">Today · Completely Cat Clinic</div><p class="ttl">Nyx's vet visit</p>
-            <div class="seg-row" data-kit="new: FaceIndicator"><span>Booked</span><span class="on">Today</span><span>Visited</span></div>
+            <div class="seg-row" data-kit="new: FaceLine"><span>Booked</span><span class="on">Today</span><span>Visited</span></div>
             <div class="lbl" data-kit="SectionLabel">Notes</div>
             <div class="field tallf" data-kit="TextField multiline · saveNotesDraft">8.22 lbs. Dr Miller isn't concerned about the weight and said we could increase her food intake as needed.</div>
             <div class="saved">Saved as you type</div>
@@ -466,17 +467,17 @@
         <div class="phone" data-kit="Home · AppointmentStrip, unchanged">
           <div class="hd"><span class="back">Nyx ▾</span><span class="act">Ask</span></div>
           <div class="body">
-            <div class="strip" data-kit="AppointmentStrip · shipped, no change"><div class="d"><b>6</b>Nov</div><div><div class="t">Did Thursday's visit happen?</div><span class="door">Yes, how did it go?</span><span class="door ghost">It moved</span><span class="door ghost">It didn't</span></div></div>
+            <div class="strip" data-kit="AppointmentStrip · shipped, no change"><div class="d"><b>6</b>Nov</div><div><div class="t">Did Friday's visit happen?</div><span class="door">Yes, how did it go?</span><span class="door ghost">It moved</span><span class="door ghost">It didn't</span></div></div>
           </div>
         </div>
-        <div class="cap"><span class="k">D2 · Home is unchanged <span class="tag">current</span></span>Home's <i>It didn't</i> writes as it does today and shows no <i>Undo</i>, because a restore from Home would be a write class Home does not have (<code>guards/homeWrites.test.ts</code>). The booking lands in the vet page's <i>Didn't happen</i> list, which is where it comes back from.</div>
+        <div class="cap"><span class="k">D2 · Home is unchanged <span class="tag">current</span></span>Home's <i>It didn't</i> writes as it does today and shows no <i>Undo</i>, because a restore from Home would be a write class Home does not have (<code>guards/homeWrites.test.ts</code>). The booking lands in the vet page's <i>Didn't happen</i> list, which is where it comes back from. Its confirm stays, and its body changes to the kept form: "It moves to Didn't happen on Nyx's vet page with your 2 questions."</div>
       </div>
       <div class="frame">
         <div class="phone tall" data-kit="app/vet-visits/edit-appointment.tsx · AppointmentEditBody">
           <div class="hd"><span class="back">‹</span><span class="act"></span></div>
           <div class="body"><p class="ttl">Change this appointment</p>
             <div class="lbl" data-kit="SectionLabel">Who</div><div class="card" data-kit="Card noPadding"><div class="pr" data-kit="new: PetRow · only in multi-pet accounts"><span class="t"><b>Nyx</b></span><span class="a">Change</span></div></div>
-            <div class="lbl" data-kit="SectionLabel">When</div><div class="card"><div class="pr"><span class="t"><b>Thu, Dec 4</b></span></div></div></div>
+            <div class="lbl" data-kit="SectionLabel">When</div><div class="card"><div class="pr"><span class="t"><b>Fri, Dec 4</b></span></div></div></div>
           <div class="scrim" data-kit="colorScrim"><div class="sheet" data-kit="new: MovePetSheet (one Modal)"><div class="grab"></div><h4>Move this appointment to Miso?</h4>
             <div class="prose">Your 2 questions and your notes move with it. 1 row that came from Nyx's record stays behind, because it is about Nyx.</div>
             <div class="btn act" style="margin-top:var(--space2)" data-kit="PrimaryButton · colorAction">Move to Miso</div>
@@ -495,13 +496,13 @@
       <div class="frame">
         <div class="phone tall" data-kit="VisitPage · delete confirm">
           <div class="hd"><span class="back">‹ Vet</span><span class="act">⋯</span></div>
-          <div class="body"><div class="ey">Visited · Tue, Sep 16</div><p class="ttl">Nyx's vet visit</p></div>
+          <div class="body"><div class="ey">Visited · Wed, Sep 16</div><p class="ttl">Nyx's vet visit</p></div>
           <div class="dlg" data-kit="Alert.alert · two actions, destructive style">
-            <div><h4>Delete this visit?</h4>Your notes go with it. The Sep 16 booking goes back to <i>Waiting on you</i> with its 2 questions. The trial and <i>Nyx - Invoice</i> stay on Nyx's record, no longer tied to a visit. Anything you marked as talked about here shows on Home again. Nyx's next vet report starts from the Jul 16 visit instead.
+            <div><h4>Delete this visit?</h4>Its notes are deleted for good. The Sep 16 booking goes back to <i>Waiting on you</i> with its 2 questions. The trial and <i>Nyx - Invoice</i> stay on Nyx's record, untied. Anything you marked as talked about here shows on Home again.
               <div class="acts"><span>Keep it</span><span class="danger">Delete</span></div></div>
           </div>
         </div>
-        <div class="cap"><span class="k">E1 · ⋯ then Delete this visit <span class="tag">current</span></span>The confirm names what goes, what comes back, what stays, that a <i>talked about</i> answer given at this visit stops quieting Home, and what it does to the report window (<code>readVisitConsequence</code>). Corrected from round 1, which sent the questions with the visit.</div>
+        <div class="cap"><span class="k">E1 · ⋯ then Delete this visit <span class="tag">current</span></span>Four sentences at most, the loss first. A report-window line appears only when the deleted visit is the latest one; Sep 16 is not (Nov 14 is later), so none here. In-room photos and whether the notes go back to the booking wait on your rulings O2 and O3 (§H); drawn as ruled today.</div>
       </div>
       <div class="frame">
         <div class="phone tall" data-kit="the vet page after the delete">
@@ -528,7 +529,7 @@
       <div class="frame">
         <div class="phone" data-kit="VisitPage face=visited · empty visit">
           <div class="hd"><span class="back">‹ Vet</span><span class="act">⋯</span></div>
-          <div class="body"><div class="ey">Visited · Thu, Nov 14</div><p class="ttl">Nyx's vet visit</p><div class="sub">Completely Cat Clinic</div>
+          <div class="body"><div class="ey">Visited · Sat, Nov 14</div><p class="ttl">Nyx's vet visit</p><div class="sub">Completely Cat Clinic</div>
             <div class="prose" data-kit="ThemedText · textSM, colorTextSecondary (shipped line, kept)" style="color:var(--colorTextSecondary)">This visit has a date and a place so far. Add what the vet decided whenever you have it.</div>
             <div class="card" data-kit="Card noPadding">
               <div class="pr" data-kit="PlanActionRow"><span class="g">✎</span><span class="t"><b>What the vet said</b></span><span class="a">Add</span></div>
@@ -555,7 +556,7 @@
           <div class="hd"><span class="back">‹ Vet</span><span class="act">⋯</span></div>
           <div class="body">
             <div class="banner" data-kit="SyncBanner · colorAttentionLight, colorAttentionInk">Offline. Changes are saved on this phone and sync when you're back.</div>
-            <div class="ey">Visited · Tue, Sep 16</div><p class="ttl">Nyx's vet visit</p>
+            <div class="ey">Visited · Wed, Sep 16</div><p class="ttl">Nyx's vet visit</p>
             <div class="lbl">Raised · 2 of 2</div>
             <div class="card"><div class="q"><span class="o on"></span><span class="w">When she's had ear infections in the past, which ear?<small>Both last time; left only now.</small></span><span class="chev">›</span></div></div>
           </div></div>
@@ -564,7 +565,7 @@
       <div class="frame f320">
         <div class="phone w320" data-kit="VisitPage · 320pt (iPhone SE width)">
           <div class="hd"><span class="back">‹ Vet</span><span class="act">⋯</span></div>
-          <div class="body"><div class="ey">Visited · Tue, Sep 16</div><p class="ttl">Nyx's vet visit</p><div class="sub">Completely Cat Clinic · Dr Miller · Potential ear infection</div>
+          <div class="body"><div class="ey">Visited · Wed, Sep 16</div><p class="ttl">Nyx's vet visit</p><div class="sub">Completely Cat Clinic · Dr Miller · Potential ear infection</div>
             <div class="lbl">Notes <span class="ed">Edit</span></div><div class="prose clamp4">8.22 lbs. Dr Miller isn't concerned about the weight and said we could increase her food intake as needed. I explained that was tough to do given the circumstances.</div><div class="more">Read more</div>
             <div class="lbl">The plan</div><div class="card"><div class="pr"><span class="g">◐</span><span class="t"><b>Royal Canin Selected Protein PR, Dry</b><span>Trial ended · linked to this visit</span></span><span class="chev">›</span></div></div></div></div>
         <div class="cap"><span class="k">F5 · 320pt <span class="tag state">320pt</span></span>The food name wraps to two lines; nothing truncates, and the plan still starts in the first screenful.</div>
@@ -572,7 +573,7 @@
       <div class="frame">
         <div class="phone big" data-kit="VisitPage · largest Dynamic Type">
           <div class="hd"><span class="back">‹ Vet</span><span class="act">⋯</span></div>
-          <div class="body"><div class="ey">Visited · Tue, Sep 16</div><p class="ttl">Nyx's vet visit</p>
+          <div class="body"><div class="ey">Visited · Wed, Sep 16</div><p class="ttl">Nyx's vet visit</p>
             <div class="lbl">Notes <span class="ed">Edit</span></div><div class="prose clamp4">8.22 lbs. Dr Miller isn't concerned about the weight and said we could increase her food intake as needed.</div><div class="more">Read more</div>
             <div class="lbl">The plan</div><div class="card"><div class="pr"><span class="g">◐</span><span class="t"><b>Royal Canin Selected Protein PR, Dry</b><span>Trial ended · linked to this visit</span></span></div></div></div></div>
         <div class="cap"><span class="k">F6 · Largest text <span class="tag state">largest text</span></span>The cap stays four lines at any size, so the plan is at most one scroll down. The face indicator hides at the two largest sizes, since the eyebrow already says <i>Visited</i>.</div>
@@ -580,7 +581,7 @@
       <div class="frame">
         <div class="phone" data-kit="VisitPage · two pets, active pet Miso">
           <div class="hd"><span class="back">‹ Vet</span><span class="act">⋯</span></div>
-          <div class="body"><div class="ey">Visited · Tue, Sep 16</div><p class="ttl" data-kit="ThemedText · resolveRecordPetName">Nyx's vet visit</p><div class="sub">Completely Cat Clinic · Dr Miller</div>
+          <div class="body"><div class="ey">Visited · Wed, Sep 16</div><p class="ttl" data-kit="ThemedText · resolveRecordPetName">Nyx's vet visit</p><div class="sub">Completely Cat Clinic · Dr Miller</div>
             <div class="lbl">The plan</div><div class="card"><div class="pr"><span class="g">+</span><span class="t"><b>Add to this visit</b><span>From Nyx's record only</span></span><span class="a">Add</span></div></div></div></div>
         <div class="cap"><span class="k">F7 · Two pets <span class="tag state">two pets</span></span>Miso is the active pet; the page names Nyx, every sheet lists only Nyx's courses and trials, and every write lands under Nyx (spec AC 11).</div>
       </div>
@@ -589,7 +590,7 @@
           <h3>F8 · VoiceOver order, the Visited face</h3>
           <ol class="vo">
             <li>Back, "Vet"</li>
-            <li>"Visited, Tuesday September 16. Nyx's vet visit. Completely Cat Clinic, Dr Miller, Potential ear infection." (one element)</li>
+            <li>"Visited, Wednesday September 16. Nyx's vet visit. Completely Cat Clinic, Dr Miller, Potential ear infection." (one element)</li>
             <li>More options</li>
             <li>The face indicator is skipped: the heading already says Visited</li>
             <li>"Notes", heading; the four lines; "Read more", button; "Edit notes", button</li>
@@ -648,6 +649,10 @@
       <tr><td>12</td><td><span class="new">new page</span> The Booked face (§C1)</td><td>11</td><td>From booking to the day the one page carries to raise, notes, the reminder state and the report</td><td>Spec AC 4's rundown byte-identity carried over; component tests</td></tr>
       <tr><td>13</td><td>Every door lands on the one page; the old screens retire</td><td>09, 12</td><td>Home, reminders, History, the Pet tab and the vet page open the one page, and the old routes are gone</td><td>A route guard listing every door; <code>pm-feature-review</code></td></tr>
     </table></div>
+    <div class="note"><h3>Open for you (none blocks this round)</h3><ul>
+      <li><b>O1, before row 05 · D3's window.</b> As ruled, a trial the vet kept on the day began before the visit, so once taken off it can never go back. <b>Recommended:</b> an untied item may attach to a visit it was running on, bounded at the next visit. Until ruled, <i>Take off</i> on such an item confirms instead of offering <i>Undo</i>.</li>
+      <li><b>O2, before row 10 · in-room photos on a deleted visit.</b> They cannot be untied today. <b>Recommended:</b> the confirm names how many, and they go with the visit. Or: a schema row to keep them in Vet Files; or refuse the delete while they exist.</li>
+      <li><b>O3, before row 10 · the notes of a deleted booked visit.</b> <b>Recommended:</b> they go back to the booking, so delete, move pet, log again keeps them. As ruled, they are deleted.</li></ul></div>
     <div class="note"><h3>Forecast</h3><b>13 rows</b>, ruled. At 14 the fork returns to you. Rows 01 to 05 give you a visit you can read and correct; 07 and 08 run beside them in the bookings lane.</div>
   </section>
 </div>
@@ -698,7 +703,7 @@
   }
   function visited() {
     var h = header('tovet') + '<div class="scroll"><div class="body">' +
-      '<div class="ey">Visited · Tue, Sep 16</div><p class="ttl">Nyx\'s vet visit</p><div class="sub">Completely Cat Clinic · Dr Miller · Potential ear infection</div>' + seg() +
+      '<div class="ey">Visited · Wed, Sep 16</div><p class="ttl">Nyx\'s vet visit</p><div class="sub">Completely Cat Clinic · Dr Miller · Potential ear infection</div>' + seg() +
       '<div class="lbl">Notes <span class="ed" role="button" tabindex="0" data-act="noop" data-msg="Opens the full notes field; saves as you type.">Edit</span></div>' +
       '<div class="prose' + (s.notesOpen ? '' : ' clamp4') + '">' + esc(NOTES) + '</div>' +
       btn('notes', s.notesOpen ? 'Show less' : 'Read more', 'more') +
@@ -708,13 +713,13 @@
       s.paperwork.map(function (d) { return btn('openpaper" data-id="' + d.id, '<span class="g">▤</span><span class="t"><b>' + esc(d.name) + '</b><span>Added Sep 16</span></span><span class="chev">›</span>', 'pr'); }).join('') +
       btn('noop" data-msg="Opens the Vet Files capture, filed under this visit.', '<span class="g">+</span><span class="t"><b>Results arrived?</b></span><span class="a">Add</span>', 'pr') + '</div>' +
       '<div class="lbl">The visit</div><div class="card">' +
-      btn('noop" data-msg="Opens a date sheet for this one field.', '<span class="t"><b>Tue, Sep 16</b><span>Date</span></span><span class="chev">›</span>', 'pr') +
+      btn('noop" data-msg="Opens a date sheet for this one field.', '<span class="t"><b>Wed, Sep 16</b><span>Date</span></span><span class="chev">›</span>', 'pr') +
       btn('noop" data-msg="Opens a sheet for clinic and vet.', '<span class="t"><b>Completely Cat Clinic · Dr Miller</b><span>Where and who</span></span><span class="chev">›</span>', 'pr') + '</div>' +
       '</div></div>';
     return h;
   }
   function booked() {
-    return header('tonyx') + '<div class="scroll"><div class="body"><div class="ey">Tue, Sep 16 · in 4 days</div><p class="ttl">Nyx\'s vet visit</p><div class="sub">Completely Cat Clinic</div>' + seg() +
+    return header('tonyx') + '<div class="scroll"><div class="body"><div class="ey">Wed, Sep 16 · in 4 days</div><p class="ttl">Nyx\'s vet visit</p><div class="sub">Completely Cat Clinic</div>' + seg() +
       '<div class="lbl">To raise</div><div class="card">' + qRows() + '</div>' +
       '<div class="lbl">Notes</div><div class="field tallf">Ear: tipping it down since Saturday, shaking her head, scratched it twice.</div><div class="saved">Saved as you type · kept with this visit</div>' +
       '<div class="card">' + btn('noop" data-msg="Opens Remind me, with its door to Settings.', '<span class="t"><b>Remind me</b><span>The evening before, 7 pm</span></span><span class="chev">›</span>', 'pr') + '</div>' +
@@ -770,7 +775,7 @@
       inner += '<h4 id="sh-t" tabindex="-1">' + (s.recheck ? 'Recheck around ' + s.recheck : 'A recheck') + '</h4><div class="chips">' +
         ['2 weeks', '6 weeks', 'Pick a date'].map(function (c) { return '<span class="chip' + (s.recheckPick === c ? ' on' : '') + '" role="button" tabindex="0" data-act="pick" data-c="' + c + '">' + c + '</span>'; }).join('') + '</div>' +
         btn('setrecheck', 'Set', 'btn act', ' style="margin-top:var(--space2)"') +
-        (s.recheck ? '<div class="card" style="margin-top:var(--space1_5)">' + btn('noop" data-msg="Opens the booking sheet seeded with the date.', '<span class="t"><b>Book it</b></span><span class="chev">›</span>', 'pr') + btn('clearrecheck', '<span class="t"><b class="danger">No recheck needed</b></span>', 'pr') + '</div>' : '');
+        (s.recheck ? '<div class="card" style="margin-top:var(--space1_5)">' + btn('noop" data-msg="Opens the booking sheet seeded with the date.', '<span class="t"><b>Book it</b></span><span class="chev">›</span>', 'pr') + btn('clearrecheck', '<span class="t"><b>Clear the recheck</b></span>', 'pr') + '</div>' : '');
     } else if (x.type === 'paper') {
       inner += '<h4 id="sh-t" tabindex="-1">Nyx - Invoice</h4><div class="sub">In Vet Files, filed under this visit.</div><div class="card" style="margin-top:var(--space1_5)">' +
         btn('noop" data-msg="Opens the document in Vet Files.', '<span class="t"><b>Open it</b></span><span class="chev">›</span>', 'pr') +
@@ -781,8 +786,8 @@
   function render() {
     var h = s.screen === 'vet' ? vetPage() : (s.face === 'visited' ? visited() : s.face === 'today' ? today() : booked());
     if (s.screen === 'visit') h += sheet();
-    if (s.menu) h += '<div class="menu" role="menu">' + btn('share', 'Share') + btn('askdelete', 'Delete this visit<small>Under the wrong pet? Delete it and log it again.</small>', 'danger') + '</div>';
-    if (s.dialog) h += '<div class="dlg"><div role="alertdialog" aria-labelledby="dl-t"><h4 id="dl-t">Delete this visit?</h4>Your notes go with it. The Sep 16 booking goes back to <i>Waiting on you</i> with its ' + s.questions.length + ' questions. The trial and <i>Nyx - Invoice</i> stay on Nyx\'s record. Anything you marked as talked about here shows on Home again. Nyx\'s next vet report starts from the Jul 16 visit instead.<div class="acts">' +
+    if (s.menu) h += '<div class="menu" role="menu">' + btn('share', 'Share') + btn('askdelete', 'Delete this visit<small>Under the wrong pet? Delete it, then move its booking.</small>', 'danger') + '</div>';
+    if (s.dialog) h += '<div class="dlg"><div role="alertdialog" aria-labelledby="dl-t"><h4 id="dl-t">Delete this visit?</h4>Its notes are deleted for good. The Sep 16 booking goes back to <i>Waiting on you</i> with its ' + s.questions.length + ' questions. The trial and <i>Nyx - Invoice</i> stay on Nyx\'s record, untied. Anything you marked as talked about here shows on Home again.<div class="acts">' +
       '<span role="button" tabindex="0" data-act="keep">Keep it</span><span class="danger" role="button" tabindex="0" data-act="delete">Delete</span></div></div></div>';
     if (s.toast) h += '<div class="toast" role="status"><span>' + s.toast.text + '</span><b role="button" tabindex="0" data-act="undo">Undo</b></div>';
     root.innerHTML = h;
@@ -806,13 +811,13 @@
         s.plan.push({ id: id, g: 'Rx', name: r.name, sub: 'Started Sep 16 · linked to this visit' }); s.sheet = null; log('linkCourseToVisit(' + id + ', sep16) · allowed: began on the visit day, tied to no other visit'); break;
       case 'openplan': s.sheet = { type: 'plan', id: id }; break;
       case 'detach': var pd = find(s.plan, id), pi = s.plan.indexOf(pd); s.plan.splice(pi, 1); s.sheet = null;
-        toast('<b>Taken off</b> · ' + esc(pd.name.split(',')[0]), function () { s.plan.splice(pi, 0, pd); }); log('vet_visit_id = null on ' + id + ' · the course or trial itself is unchanged'); break;
+        toast('<b>Off this visit</b> · ' + esc(pd.name.split(',')[0]), function () { s.plan.splice(pi, 0, pd); }); log('vet_visit_id = null on ' + id + ' · the course or trial itself is unchanged'); break;
       case 'recheck': s.sheet = { type: 'recheck' }; break;
       case 'pick': s.recheckPick = el.getAttribute('data-c'); log('Candidate only · nothing written until Set'); break;
       case 'setrecheck': s.recheck = s.recheckPick === '2 weeks' ? 'Sep 30' : s.recheckPick === '6 weeks' ? 'Oct 28' : 'Oct 14'; s.sheet = null; log('updateVisitDetails({ next_visit_at }) · no appointment created'); break;
-      case 'clearrecheck': var old = s.recheck; s.recheck = null; s.sheet = null; toast('<b>No recheck</b>', function () { s.recheck = old; }); log('updateVisitDetails({ next_visit_at: null })'); break;
+      case 'clearrecheck': var old = s.recheck; s.recheck = null; s.sheet = null; toast('<b>Recheck cleared</b>', function () { s.recheck = old; }); log('updateVisitDetails({ next_visit_at: null })'); break;
       case 'openpaper': s.sheet = { type: 'paper', id: id }; break;
-      case 'unfile': var doc = s.paperwork.shift(); s.sheet = null; toast('<b>Taken off</b> · Nyx - Invoice', function () { s.paperwork.unshift(doc); }); log('Document vet_visit_id = null · it stays in Vet Files'); break;
+      case 'unfile': var doc = s.paperwork.shift(); s.sheet = null; toast('<b>Off this visit</b> · Nyx - Invoice', function () { s.paperwork.unshift(doc); }); log('Document vet_visit_id = null · it stays in Vet Files'); break;
       case 'close': if (el.getAttribute('data-stop')) return; s.sheet = null; s.questions = s.questions.filter(function (y) { return y.text.trim() !== ''; }); break;
       case 'menu': s.menu = !s.menu; break;
       case 'share': s.menu = false; log('System share sheet: what the vet said, the plan, the recheck. No count.'); break;
