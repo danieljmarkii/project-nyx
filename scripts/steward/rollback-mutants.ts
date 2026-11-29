@@ -74,7 +74,7 @@ const MUTANTS: Mutant[] = [
   { check: 'a short sha is a revert too', file: R, from: '([0-9a-f]{7,40})\\b/gim', to: '([0-9a-f]{40})\\b/gim' },
   { check: 'the revert line starts the line', file: R, from: '/^[ \\t]*This reverts commit', to: '/This reverts commit' },
   { check: 'an indented revert line counts (squash merge)', file: R, from: '/^[ \\t]*This reverts commit', to: '/^This reverts commit' },
-  { check: 'a revert of main makes the branch a rollback case', file: CLI, from: 'if (!onMain.length && !named.size) throw new Refused(', to: 'if (!named.size) throw new Refused(' },
+  { check: 'a revert of main makes the branch a rollback case', file: CLI, from: 'if (!onMain.length && !named.size) throw new NotRollback(', to: 'if (!named.size) throw new NotRollback(' },
   { check: 'a refusal after a revert or trailer holds, never exit 1', file: CLI, from: '    if (e instanceof Unrecorded || e instanceof Hand) throw e;\n', to: '    throw e;\n' },
   { check: 'only a commit on main counts', file: CLI, from: "if (ok(['merge-base', '--is-ancestor', full, base])) onMain.push(full);", to: 'onMain.push(full);' },
   { check: 'an unresolvable sha holds', file: CLI, from: 'if (!full) throw new Hand(', to: 'if (!full) continue;\n    if (full) throw new Hand(' },
