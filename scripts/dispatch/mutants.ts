@@ -324,6 +324,25 @@ const MUTANTS: Mutant[] = [
   { check: 'the Auto: line carries earlier confirmed rows', file: 'preflight.ts', from: '[...new Set([...pre.plan.autoRows, ...pre.eligible])]', to: '[...pre.eligible]' },
   { check: 'the forecast counts go project and every open ruling', file: 'preflight.ts', from: 'const inputs = 1 + open.length +', to: 'const inputs = ' },
   { check: 'the readout counts a merged row asked about as not quiet', file: 'preflight.ts', from: 'const quiet = merged.filter((r) => !asked.has(r));', to: 'const quiet = merged;' },
+  // The PM queue cap (D4 of CUL-2854, CUL-2877): the count rule.
+  { check: 'the parked label takes a round off the count', file: 'plan.ts', from: 'if (i.labels.includes(PARKED_UNTIL_TRACK) || i.projectStarted === false)', to: 'if (i.projectStarted === false)' },
+  { check: 'an unstarted project takes a round off the count', file: 'plan.ts', from: 'if (i.labels.includes(PARKED_UNTIL_TRACK) || i.projectStarted === false)', to: 'if (i.labels.includes(PARKED_UNTIL_TRACK))' },
+  { check: 'a round with no project read still counts', file: 'plan.ts', from: 'i.projectStarted === false)', to: 'i.projectStarted !== true)' },
+  { check: 'a parked round is subtracted, not merely reported', file: 'plan.ts', from: '[...ids].filter((id) => !parked.has(id)).length', to: 'ids.size' },
+  { check: 'an issue listed twice counts once', file: 'plan.ts', from: '[...ids].filter((id) => !parked.has(id)).length', to: 'items.filter((i) => !parked.has(i.id)).length' },
+  { check: 'at the cap is not over it', file: 'plan.ts', from: 'over: actionable > cap', to: 'over: actionable >= cap' },
+  { check: 'over the cap is over it', file: 'plan.ts', from: 'over: actionable > cap', to: 'over: actionable > cap + 1' },
+  { check: 'the cap is 30', file: 'plan.ts', from: 'export const PM_QUEUE_CAP = 30;', to: 'export const PM_QUEUE_CAP = 31;' },
+  // The PM queue cap: the hold it drives.
+  { check: 'over the cap holds a row that brings a decision', file: 'plan.ts', from: 'const brings = queue?.over ? bringsDecision(row, v.gate, v.asks) : [];', to: 'const brings: string[] = [];' },
+  { check: 'under the cap holds nothing', file: 'plan.ts', from: 'const brings = queue?.over ? bringsDecision(row, v.gate, v.asks) : [];', to: 'const brings = queue ? bringsDecision(row, v.gate, v.asks) : [];' },
+  { check: 'a queue-held row stays ready for a typed go', file: 'plan.ts', from: '      queueHeld.push({ row: v.row, brings });\n', to: '      queueHeld.push({ row: v.row, brings });\n      v.ready = false;\n' },
+  { check: 'a plan gate brings a decision', file: 'plan.ts', from: "if (gate.line === 'plan') out.push", to: 'if (false) out.push' },
+  { check: 'a discovery row brings a decision', file: 'plan.ts', from: "if (gate.mode === 'DISCOVERY') out.push", to: 'if (false) out.push' },
+  { check: 'a pending ruling brings a decision', file: 'plan.ts', from: "if (asks.parts.includes('the pending ruling')) out.push", to: 'if (false) out.push' },
+  { check: 'a note naming a ruling brings a decision', file: 'plan.ts', from: 'if (/(?<!\\b(?:no|without|needs no) )\\brulings?\\b/i.test(`${row.what} ${row.note}`)) out.push', to: 'if (false) out.push' },
+  { check: 'a note saying it needs no ruling brings none', file: 'plan.ts', from: '/(?<!\\b(?:no|without|needs no) )\\brulings?\\b/i', to: '/\\brulings?\\b/i' },
+  { check: 'unattended, an unread queue launches nothing', file: 'fresh.ts', from: "  if (!input.pmQueue) return", to: '  if (false) return' },
 ];
 
 function suiteGreen(): boolean {
