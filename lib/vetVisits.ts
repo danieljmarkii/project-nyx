@@ -2392,11 +2392,18 @@ export async function logVisitFromAppointment(input: VisitFromAppointmentInput):
     );
     const res = await db.runAsync(
       `UPDATE vet_appointments
-          SET vet_visit_id = ?, notes_draft = NULL,
+          SET vet_visit_id = ?, notes_draft = NULL, cancelled_at = NULL,
               updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
         WHERE id = ? AND vet_visit_id IS NULL`,
       [id, nowIso, appt.id],
     );
+    // `cancelled_at = NULL` (CUL-2823 CV-07.1): a booking is never both logged and
+    // cancelled. The after-visit screen holds the row it opened with, so a cancel can
+    // land under it (another phone, a pull) before Save. The owner saving the visit is
+    // the later and better answer to "did it happen", and a row holding both would sit
+    // in neither list, refuse a restore, and stop counting as attended for the care
+    // state (the quiet side). Clearing it is the louder of the two repairs that keep
+    // the save.
     if (res.changes === 0) {
       // Inside the transaction, so the visit INSERT above rolls back with it. Two ways
       // here, and neither may leave a visit behind: an appointment that vanished under

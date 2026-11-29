@@ -134,6 +134,8 @@ import { hydrateFromCloud, notifySignedOut, syncPendingVetAppointments } from '.
 import {
   bookVetAppointment,
   cancelVetAppointment,
+  logVisitFromAppointment,
+  readAppointmentById,
   readCancelledAppointments,
   readVetVisitsHome,
   restoreVetAppointment,
@@ -248,6 +250,27 @@ describe('CV-07.1: a booking logged as a visit is never cancelled, and never res
       .prepare('SELECT COUNT(*) AS n FROM vet_appointments WHERE vet_visit_id IS NOT NULL AND cancelled_at IS NOT NULL')
       .get() as { n: number };
     expect(both.n).toBe(0);
+  });
+
+  it('logging a visit from a booking cancelled under the screen clears the cancel (the real writer)', async () => {
+    // The after-visit screen holds the row it opened with. A cancel lands underneath it
+    // (another phone, a pull), then the owner saves: the visit happened, so the booking
+    // is logged and NOT cancelled, never both.
+    const id = await preparedBooking(daysFromNow(-2));
+    const held = (await readAppointmentById(id))!;
+    await cancelVetAppointment(id);
+
+    const visitId = await logVisitFromAppointment({ appointment: held, visitedAt: '2026-11-27' });
+    expect(localRow(id)).toMatchObject({ vet_visit_id: visitId, cancelled_at: null, synced: 0 });
+    const both = mockLocal.db!
+      .prepare('SELECT COUNT(*) AS n FROM vet_appointments WHERE vet_visit_id IS NOT NULL AND cancelled_at IS NOT NULL')
+      .get() as { n: number };
+    expect(both.n).toBe(0);
+    // And it is in neither booking list: it is a visit now.
+    expect(await readCancelledAppointments(PET)).toEqual([]);
+    const home = await readVetVisitsHome(PET);
+    expect([home.next, ...home.later, ...home.awaiting].filter(Boolean)).toEqual([]);
+    expect(home.visits.map((v) => v.id)).toEqual([visitId]);
   });
 
   it('restore refuses a row another device left both logged and cancelled', async () => {
