@@ -3,8 +3,8 @@
 // choice (or without its confirming tap) is refused. Every check is proven by mutation in
 // scripts/rulings/mutants.ts.
 
-import { agreement, checkTap, classOf, findBrief, parseOptions, planWrites, rowsFrom, WAITING_LABEL, type Row, type Tap } from './sheet.ts';
-import { ISSUES, TAPS } from './fixtures/sitting.ts';
+import { agreement, alreadyWritten, checkTap, classOf, findBrief, hashOf, parseOptions, planWrites, rowsFrom, WAITING_LABEL, type IssueRead, type Row, type Tap } from './sheet.ts';
+import { briefIdOf, ISSUES, TAPS } from './fixtures/sitting.ts';
 
 const sitting = () => rowsFrom(ISSUES);
 const row = (id: string): Row => sitting().rows.find((r) => r.issue === id) as Row;
@@ -23,6 +23,7 @@ describe('the Done-when checks', () => {
     expect(c).toContain('chosen 2026-11-29T09:01:00Z, confirmed 2026-11-29T09:01:03Z');
     expect(c).toContain('The team recommended (a); this ruling differs.');
     expect(plan.writes[0].comment).toContain("This is the team's recommendation, (a).");
+    for (const w of plan.writes) expect(w.comment.endsWith(w.marker)).toBe(true);
   });
 
   it('a never-list row with no choice is refused, and writes nothing', () => {
@@ -80,6 +81,26 @@ describe('reading the queue', () => {
     expect(rowsFrom([pair]).skipped[0].why).toBe('the brief holds 2 rulings, not one');
   });
 
+  it('binds a row to the brief text: an edit in place is a new brief', () => {
+    const edited: IssueRead = { ...ISSUES[1], comments: ISSUES[1].comments.map((c) => ({ ...c, body: c.body.replace('(b) Let', '(b) Never let') })) };
+    expect(rowsFrom([edited]).rows[0].briefId).not.toBe(row('CUL-9002').briefId);
+    expect(row('CUL-9002').briefId).toBe(`c-9002:${hashOf(ISSUES[1].comments[0].body)}`);
+    expect(checkTap(rowsFrom([edited]).rows[0], TAPS[1])).toEqual({ ok: false, why: 'the brief changed after the tap; ask again' });
+  });
+
+  const one = (opts: string) => rowsFrom([{ id: 'CUL-9300', title: 'x', labels: [WAITING_LABEL], comments: [{ id: 'b', createdAt: '2026-11-01T00:00:00Z', body: `**Deciding:** x\n\n**Options:**\n${opts}\n\n**Consequence:** none.` }] }]);
+  it('reads a blank line inside the options list, and skips an option stranded after it ended', () => {
+    expect(one('- (a) **Recommended:** one\n\n- (b) two').rows[0].options.map((o) => o.key)).toEqual(['a', 'b']);
+    expect(one('- (a) **Recommended:** one\n- (b) two\n\n**Note:** x\n- (c) late').skipped[0].why).toBe('an option sits after the options list ended');
+    expect(one('- (a) **Recommended:** a\n- (b) b\n- (c) c\n- (d) d\n- (e) e').skipped[0].why).toBe('the brief lists 5 options (2 to 4 read)');
+  });
+  it('reads the recommendation in its usual spellings, and skips a brief with none and no conflict named', () => {
+    for (const rec of ['**Recommended:**', '**Recommended**:', '**Recommended (team):**', '**recommended** —', 'Recommended:']) {
+      expect(one(`- (a) one\n- (b) ${rec} two`).rows[0].recommended).toBe('b');
+    }
+    expect(one('- (a) one\n- (b) two').skipped[0].why).toBe('no recommendation read, and the brief names no conflict');
+  });
+
   it('an issue off the label never becomes a row', () => {
     expect(rowsFrom([{ ...ISSUES[0], labels: ['Live harm'] }]).rows).toEqual([]);
   });
@@ -93,19 +114,27 @@ describe('reading the queue', () => {
   it('classOf prefers a read reason over an uncertain one', () => {
     expect(classOf(['stakes: no files named, so the surface is unread (uncertain counts as kept)', 'stakes: clinical surface'], 'stakes')).toBe('clinical');
     expect(classOf(['stakes: no files named, so the surface is unread (uncertain counts as kept)'], 'stakes')).toBe('unread');
-    expect(parseOptions('**Options:**\n- (a) x\n- (b) y\n\n- (c) after the list').options).toHaveLength(2);
+    expect(parseOptions('**Options:**\n- (a) x\n- (b) y\n\n- (c) after a blank line').options).toHaveLength(3);
   });
 });
 
 describe('the gate on every tap', () => {
   const r = () => row('CUL-9001');
-  const ok: Tap = { issue: 'CUL-9001', option: 'c', at: '2026-11-29T09:00:00Z', confirmedAt: '2026-11-29T09:00:04Z', briefId: 'c-9001' };
+  const ok: Tap = { issue: 'CUL-9001', option: 'c', at: '2026-11-29T09:00:00Z', confirmedAt: '2026-11-29T09:00:04Z', briefId: briefIdOf('CUL-9001') };
 
   it('accepts a chosen and confirmed tap', () => expect(checkTap(r(), ok)).toEqual({ ok: true }));
   it('refuses an option the brief does not offer', () => expect(checkTap(r(), { ...ok, option: 'd' }).ok).toBe(false));
   it('refuses a tap on a brief that changed since', () => expect(checkTap(r(), { ...ok, briefId: 'old-brief' })).toEqual({ ok: false, why: 'the brief changed after the tap; ask again' }));
   it('refuses a tap with no readable time', () => expect(checkTap(r(), { ...ok, at: 'yesterday' }).ok).toBe(false));
-  it('refuses a confirm older than the choice', () => expect(checkTap(r(), { ...ok, confirmedAt: '2026-11-29T08:59:00Z' })).toEqual({ ok: false, why: 'the confirm is older than the choice' }));
+  it('refuses a confirm older than the choice', () => expect(checkTap(r(), { ...ok, confirmedAt: '2026-11-29T08:59:00Z' })).toEqual({ ok: false, why: 'the confirm is not after the choice' }));
+  it('refuses a confirm at the same instant as the choice (one write is not two taps)', () => expect(checkTap(r(), { ...ok, confirmedAt: ok.at }).ok).toBe(false));
+  it('fails closed: a row missing its never-list flag, or a stakes row marked one-tap, still needs the confirm', () => {
+    const { neverList: _drop, ...bare } = r();
+    expect(checkTap(bare as Row, { ...ok, confirmedAt: null }).ok).toBe(false);
+    expect(checkTap({ ...r(), neverList: false }, { ...ok, confirmedAt: null }).ok).toBe(false);
+    const { neverList: _d2, ...bareScope } = { ...r(), kept: 'scope' as const, cls: 'scope' as const };
+    expect(checkTap(bareScope as Row, { ...ok, confirmedAt: null }).ok).toBe(false);
+  });
   it('refuses a tap for another issue', () => expect(checkTap(r(), { ...ok, issue: 'CUL-9002' }).ok).toBe(false));
 
   it('a row off the never-list needs one tap, no confirm', () => {
@@ -115,20 +144,29 @@ describe('the gate on every tap', () => {
 
   it('an applied tap is never written twice; two taps for one issue and a tap with no row are refused', () => {
     const { rows } = sitting();
-    const plan = planWrites(rows, [{ ...TAPS[0], appliedAt: '2026-11-29T10:00:00Z' }, TAPS[1], TAPS[1], { ...TAPS[2], issue: 'CUL-9999' }]);
+    const plan = planWrites(rows, [{ ...TAPS[0], appliedAt: '2026-11-29T10:00:00Z' }, TAPS[1], TAPS[1], { ...TAPS[2], issue: 'CUL-9999' }, { ...TAPS[2], confirmedAt: null, appliedAt: '2026-11-29T10:00:00Z' }]);
     expect(plan.applied).toEqual(['CUL-9001']);
     expect(plan.writes.map((w) => w.issue)).toEqual(['CUL-9002']);
     expect(plan.refused).toEqual([
       { issue: 'CUL-9002', why: 'two taps for one issue' },
       { issue: 'CUL-9999', why: 'no row on this sitting' },
+      { issue: 'CUL-9004', why: 'a never-list row needs a confirming tap' }, // appliedAt never hides a refusal
     ]);
+  });
+
+  it('a comment already on the issue is found by its marker, so a rerun never posts it twice', () => {
+    const [w] = planWrites(sitting().rows, [TAPS[1]]).writes;
+    expect(alreadyWritten([{ body: 'unrelated' }, { body: w.comment }], w)).toBe(true);
+    expect(alreadyWritten([{ body: 'unrelated' }], w)).toBe(false);
+    const other = planWrites(sitting().rows, [{ ...TAPS[1], option: 'c' }]).writes[0];
+    expect(alreadyWritten([{ body: w.comment }], other)).toBe(false);
   });
 });
 
 describe('agreement by class', () => {
   it('counts each valid tap against its recommendation, per class; a refused tap or a conflict row counts nothing', () => {
     const { rows } = sitting();
-    const taps = [...TAPS, { issue: 'CUL-9003', option: 'a', at: '2026-11-29T09:03:00Z', confirmedAt: '2026-11-29T09:03:02Z', briefId: 'c-9003' }];
+    const taps = [...TAPS, { issue: 'CUL-9003', option: 'a', at: '2026-11-29T09:03:00Z', confirmedAt: '2026-11-29T09:03:02Z', briefId: briefIdOf('CUL-9003') }];
     const byCls = Object.fromEntries(agreement(rows, taps).map((a) => [a.cls, a]));
     expect(byCls.clinical).toEqual({ cls: 'clinical', agreed: 2, ruled: 2, rate: 1 }); // CUL-9001 and the widget's refused meal
     expect(byCls.privacy).toEqual({ cls: 'privacy', agreed: 0, ruled: 1, rate: 0 });

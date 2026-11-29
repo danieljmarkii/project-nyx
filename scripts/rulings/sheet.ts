@@ -58,7 +58,7 @@ export type Row = {
   deciding: string;
   options: Option[];
   recommended: string | null; // null when the brief names a persona conflict instead
-  briefId: string; // the comment id, or `description`; a tap is bound to it
+  briefId: string; // `<comment id | description>:<hash of the brief's text>`; a tap is bound to it
   review: string | null; // the isolated reviewer's verdict line, when one replied
 };
 export type Skipped = { issue: string; title: string; why: string };
@@ -76,8 +76,19 @@ export type Tap = {
 
 const DECIDING = /\*\*Deciding:\*\*\s*(.+)/g;
 const OPTIONS_HEAD = /\*\*Options:\*\*/;
-const OPTION_LINE = /^\s*[-*]\s*\(([a-d])\)\s*(.+)$/;
-const RECOMMENDED = /\*\*\s*recommended\s*:?\s*\*\*\s*:?/i;
+const OPTION_LINE = /^\s*[-*]\s*\(([a-z])\)\s*(.+)$/;
+// `**Recommended:**`, `**Recommended**:`, `**Recommended (team):**`, `**recommended** —`, or a
+// bare `Recommended:` opening the option.
+const RECOMMENDED = /\*\*\s*recommended\b[^*\n]*\*\*\s*[:—-]?|^recommended\s*:/i;
+// A brief with no recommendation reads as a row only when it says why (the Conflict Protocol).
+const CONFLICT = /\bconflict\b|\bdissent\b|\bdisagree|\bno recommendation\b/i;
+
+// The brief's text, hashed, so an edit in place reads as a new brief (FNV-1a, 32 bits).
+export function hashOf(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
 // Rounds and design work leave the sheet whatever their brief says (D5).
 const ROUND_TITLE = /\bround\s*\d|\bdecision round\b|\brule the\b.*\bbriefs?\b|\b(D|E|R|FR)-?1 to\b|\b\d+ (decisions|rulings|calls|briefs)\b|\(discovery\)/i;
 
@@ -91,24 +102,28 @@ export function findBrief(issue: IssueRead): { id: string; body: string } | null
   return null;
 }
 
-export function parseOptions(body: string): { options: Option[]; recommended: string | null } {
+// `stray` counts option-shaped lines after the list ended: a brief like that is skipped,
+// never read as a shorter list.
+export function parseOptions(body: string): { options: Option[]; recommended: string | null; stray: number } {
   const lines = body.split('\n');
   const start = lines.findIndex((l) => OPTIONS_HEAD.test(l));
   const options: Option[] = [];
   let recommended: string | null = null;
+  let ended = false;
+  let stray = 0;
   for (let i = start + 1; i < lines.length; i++) {
     const m = OPTION_LINE.exec(lines[i]);
+    if (ended) { if (m) stray++; continue; }
     if (!m) {
-      if (options.length && /^\s*$/.test(lines[i])) break; // the list ended
-      if (options.length && /^\s*\*\*\w/.test(lines[i])) break; // the next section
-      continue;
+      if (options.length && /^\s*\*\*\w/.test(lines[i])) ended = true; // the next section
+      continue; // a blank line or an option's second line stays inside the list
     }
     const rec = RECOMMENDED.test(m[2]);
     const text = m[2].replace(RECOMMENDED, '').trim();
     options.push({ key: m[1], text });
     if (rec) recommended = recommended === null ? m[1] : 'MANY';
   }
-  return { options, recommended };
+  return { options, recommended, stray };
 }
 
 export function classOf(reasons: string[], kept: Kept): RulingClass {
@@ -137,10 +152,12 @@ export function rowsFrom(issues: IssueRead[]): { rows: Row[]; skipped: Skipped[]
     if (!brief) { skip(i, 'no decision brief (Deciding and Options) on the issue'); continue; }
     const decidings = [...brief.body.matchAll(DECIDING)];
     if (decidings.length !== 1) { skip(i, `the brief holds ${decidings.length} rulings, not one`); continue; }
-    const { options, recommended } = parseOptions(brief.body);
+    const { options, recommended, stray } = parseOptions(brief.body);
+    if (stray) { skip(i, 'an option sits after the options list ended'); continue; }
     if (options.length < 2 || options.length > 4) { skip(i, `the brief lists ${options.length} options (2 to 4 read)`); continue; }
     if (new Set(options.map((o) => o.key)).size !== options.length) { skip(i, 'two options share a letter'); continue; }
     if (recommended === 'MANY') { skip(i, 'more than one option is marked recommended'); continue; }
+    if (recommended === null && !CONFLICT.test(brief.body)) { skip(i, 'no recommendation read, and the brief names no conflict'); continue; }
     const k = keptOf({ labels: i.labels, text: `${i.title}\n${brief.body}` });
     if (k.kept === 'taste') { skip(i, 'a taste call (kept: taste): needs a mock and a conversation'); continue; }
     if (k.kept === 'none') { skip(i, 'a team call (kept: none): never a PM ruling'); continue; }
@@ -155,7 +172,7 @@ export function rowsFrom(issues: IssueRead[]): { rows: Row[]; skipped: Skipped[]
       deciding: decidings[0][1].trim(),
       options,
       recommended,
-      briefId: brief.id,
+      briefId: `${brief.id}:${hashOf(brief.body)}`,
       review: review ? (/verdict:\s*([^\n]+)/i.exec(review.body)?.[1].trim() ?? null) : null,
     });
   }
@@ -166,6 +183,10 @@ export function rowsFrom(issues: IssueRead[]): { rows: Row[]; skipped: Skipped[]
 
 export type TapCheck = { ok: true } | { ok: false; why: string };
 
+// Only a scope row rules on one tap. Anything else, a row missing its fields included, is
+// held to two: the gate fails closed (uncertain counts as kept).
+export const oneTap = (row: Pick<Row, 'kept' | 'neverList'>) => row.neverList === false && row.kept === 'scope';
+
 const iso = (s: string | null | undefined) => typeof s === 'string' && !Number.isNaN(Date.parse(s)) && /Z$|[+-]\d\d:\d\d$/.test(s);
 
 export function checkTap(row: Row, tap: Tap): TapCheck {
@@ -174,16 +195,22 @@ export function checkTap(row: Row, tap: Tap): TapCheck {
   if (!row.options.some((o) => o.key === tap.option)) return { ok: false, why: `option (${tap.option}) is not one the brief offers` };
   if (!iso(tap.at)) return { ok: false, why: 'the tap has no readable time' };
   if (tap.briefId !== row.briefId) return { ok: false, why: 'the brief changed after the tap; ask again' };
-  if (row.neverList) {
+  if (!oneTap(row)) {
     if (!iso(tap.confirmedAt)) return { ok: false, why: 'a never-list row needs a confirming tap' };
-    if (Date.parse(tap.confirmedAt as string) < Date.parse(tap.at as string)) return { ok: false, why: 'the confirm is older than the choice' };
+    if (Date.parse(tap.confirmedAt as string) <= Date.parse(tap.at as string)) return { ok: false, why: 'the confirm is not after the choice' };
   }
   return { ok: true };
 }
 
 // ---- the writes a sitting makes -------------------------------------------------------
 
-export type Write = { issue: string; comment: string; removeLabels: string[] };
+// `marker` is a line every comment carries: before writing, the session looks for it in the
+// issue's comments and skips a comment already there (alreadyWritten), so a sitting that
+// died between the comment and `appliedAt` never posts the ruling twice.
+export type Write = { issue: string; marker: string; comment: string; removeLabels: string[] };
+
+export const markerOf = (tap: Pick<Tap, 'issue' | 'option' | 'at' | 'briefId'>) => `Tap: ${tap.issue} (${tap.option}) at ${tap.at} on brief ${tap.briefId}`;
+export const alreadyWritten = (comments: { body: string }[], w: Pick<Write, 'marker'>) => comments.some((c) => c.body.includes(w.marker));
 export type Plan = { writes: Write[]; refused: { issue: string; why: string }[]; untapped: string[]; applied: string[] };
 
 export function commentFor(row: Row, tap: Tap): string {
@@ -194,7 +221,7 @@ export function commentFor(row: Row, tap: Tap): string {
       : row.recommended === tap.option
         ? `This is the team's recommendation, (${row.recommended}).`
         : `The team recommended (${row.recommended}); this ruling differs.`;
-  const how = row.neverList ? `chosen ${tap.at}, confirmed ${tap.confirmedAt} (a never-list row: two taps, nothing preselected)` : `tapped ${tap.at}`;
+  const how = !oneTap(row) ? `chosen ${tap.at}, confirmed ${tap.confirmedAt} (a never-list row: two taps, nothing preselected)` : `tapped ${tap.at}`;
   return [
     '**Ruled on the ruling sheet** ([CUL-2878](https://linear.app/projectnyx/issue/CUL-2878))',
     '',
@@ -203,7 +230,9 @@ export function commentFor(row: Row, tap: Tap): string {
     `> (${opt.key}) ${opt.text}`,
     '',
     `The PM's tap: ${how}. ${agreed}`,
-    `Class: ${row.cls}. Brief: ${row.briefId === 'description' ? 'the description' : `comment ${row.briefId}`}. A tap counts as the PM's ruling (D5, [CUL-2854](https://linear.app/projectnyx/issue/CUL-2854)).`,
+    `Class: ${row.cls}. A tap counts as the PM's ruling (D5, [CUL-2854](https://linear.app/projectnyx/issue/CUL-2854)).`,
+    '',
+    markerOf(tap),
   ].join('\n');
 }
 
@@ -216,10 +245,10 @@ export function planWrites(rows: Row[], taps: Tap[]): Plan {
     seen.add(t.issue);
     const row = byIssue.get(t.issue);
     if (!row) { plan.refused.push({ issue: t.issue, why: 'no row on this sitting' }); continue; }
-    if (t.appliedAt) { plan.applied.push(t.issue); continue; }
     const c = checkTap(row, t);
     if (!c.ok) { plan.refused.push({ issue: t.issue, why: c.why }); continue; }
-    plan.writes.push({ issue: row.issue, comment: commentFor(row, t), removeLabels: [WAITING_LABEL] });
+    if (t.appliedAt) { plan.applied.push(t.issue); continue; }
+    plan.writes.push({ issue: row.issue, marker: markerOf(t), comment: commentFor(row, t), removeLabels: [WAITING_LABEL] });
   }
   for (const r of rows) if (!seen.has(r.issue)) plan.untapped.push(r.issue);
   return plan;

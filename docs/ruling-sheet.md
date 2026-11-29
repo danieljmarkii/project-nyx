@@ -14,15 +14,15 @@
 4. **The PM rules** on the page, on a phone, in one sitting.
 5. **Dry run.** Read both collections with `ArtifactData` `list` and `out_dir`, then `node --experimental-strip-types scripts/rulings/cli.ts plan <out>/rows <out>/taps`. It prints each write (one comment quoting the tap, and the `Waiting on PM` label removed), each refused tap and why, each untapped row, and the agreement by class. Exit 1 means some tap was refused.
 6. **Show the PM the list in the session**, every write and every refusal, before writing anything. No tapped ruling is applied without that.
-7. **Apply.** For each write: `save_comment` with the printed comment, then `save_issue` with `removeLabels: ["Waiting on PM"]`. Then `ArtifactData` `update` that tap with `appliedAt` (pinned), so a second run never writes it twice. A write that fails leaves its tap unapplied; say so and carry on.
+7. **Apply.** For each write: read the issue's comments, and post the printed comment with `save_comment` only if none already holds its `marker` line (a rerun after a sitting that died halfway never posts a ruling twice). Then `save_issue` with `removeLabels: ["Waiting on PM"]`. Then `ArtifactData` `update` that tap with `appliedAt`, pinned with `if_version` to the version the dry run read. A pin that fails means the PM changed the tap since: stop, run the dry run again, and show the PM the new list. A write that fails leaves its tap unapplied; say so and carry on.
 8. **Read back** each issue written: the comment is there and the label is gone. Refused taps are named to the PM; their rows stay for the next sitting.
 
 ## What the apply step refuses
 
-Every tap is checked again before it is written, because anyone with edit access can write a tap or republish the page: no option; an option the brief does not offer; no readable time; a brief that changed after the tap; on a never-list row, no confirming tap or a confirm older than the choice; two taps for one issue; a tap with no row. A refusal writes nothing and errs loud: the ruling is asked again.
+Every tap is checked again before it is written, because anyone with edit access can write a tap or republish the page: no option; an option the brief does not offer; no readable time; a brief that changed after the tap (a tap is bound to the brief's comment id and a hash of its text, so an edit in place counts); on any row but a scope row, a row missing its flags included, no confirming tap or a confirm not after the choice; two taps for one issue; a tap with no row. A refusal writes nothing and errs loud: the ruling is asked again.
 
 ## Stated blind spots
 
-- A brief written in another shape is skipped, never guessed at.
+- A brief written in another shape is skipped, never guessed at: no `**Deciding:**`, more than one, fewer than two or more than four options, an option after the list ended, two recommendations, or no recommendation where the brief names no conflict.
 - The kept list reads words, so a brief that names no file reads as unread surface and is held to two taps. On today's queue every row is a never-list row; that is the loud direction, by design.
 - The page cannot prove who tapped. `write: "admin"` limits taps to the owner and Editors; the sheet is shared with nobody else.

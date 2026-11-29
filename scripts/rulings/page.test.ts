@@ -46,6 +46,15 @@ describe('the page on a never-list row', () => {
     });
   });
   it('refuses an option the brief does not offer', () => expect(L.canSubmit(never, 'z', 2).ok).toBe(false));
+  it('fails closed: a row missing its flag, or a stakes row marked one-tap, preselects nothing and needs the confirm', () => {
+    const { neverList: _drop, ...bare } = never;
+    const { neverList: _d2, ...bareScope } = scope;
+    for (const r of [bare as Row, { ...never, neverList: false }, bareScope as Row]) {
+      expect(L.initialChoice(r)).toBeNull();
+      expect(L.stepsFor(r)).toBe(2);
+      expect(L.canSubmit(r, 'a', 1).ok).toBe(false);
+    }
+  });
 });
 
 describe('the page elsewhere', () => {
@@ -57,7 +66,7 @@ describe('the page elsewhere', () => {
   });
   it('counts agreement only for complete taps on the current brief', () => {
     const taps = [
-      { issue: 'CUL-9001', option: 'a', confirmedAt: '2026-11-29T09:00:03Z', briefId: 'c1' },
+      { issue: 'CUL-9001', option: 'a', at: '2026-11-29T09:00:00Z', confirmedAt: '2026-11-29T09:00:03Z', briefId: 'c1' },
       { issue: 'CUL-9002', option: 'b', briefId: 'c1' },
     ];
     expect(L.agreementByClass([never, scope], taps)).toEqual([{ cls: 'clinical', agreed: 1, ruled: 1 }, { cls: 'scope', agreed: 0, ruled: 1 }]);

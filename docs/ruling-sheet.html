@@ -81,21 +81,23 @@ p{margin:0}
 // The page's tap rules, pure, so guards can run them (scripts/rulings/page.test.ts).
 // The apply step re-checks every tap in scripts/rulings/sheet.ts; this is the first gate.
 globalThis.RulingLogic = (function () {
-  function initialChoice(row) { return row.neverList ? null : (row.recommended || null); }
-  function stepsFor(row) { return row.neverList ? 2 : 1; }
+  // Only a scope row rules on one tap; a row missing its fields is held to two (fails closed).
+  function oneTap(row) { return row.neverList === false && row.kept === 'scope'; }
+  function initialChoice(row) { return oneTap(row) ? (row.recommended || null) : null; }
+  function stepsFor(row) { return oneTap(row) ? 1 : 2; }
   // step: 1 = the choice tap only, 2 = the choice tap then the confirm tap.
   function canSubmit(row, choice, step) {
     if (!choice) return { ok: false, why: 'Choose an option first.' };
     if (!row.options.some(function (o) { return o.key === choice; })) return { ok: false, why: 'That option is not on the brief.' };
-    if (row.neverList && step < 2) return { ok: false, why: 'Tap Confirm to enter this ruling.' };
+    if (!oneTap(row) && step < 2) return { ok: false, why: 'Tap Confirm to enter this ruling.' };
     return { ok: true };
   }
   function buildTap(row, choice, step, chosenAt, nowIso) {
     var c = canSubmit(row, choice, step);
     if (!c.ok) throw new Error(c.why);
     return {
-      issue: row.issue, option: choice, at: row.neverList ? chosenAt : nowIso,
-      confirmedAt: row.neverList ? nowIso : null, briefId: row.briefId,
+      issue: row.issue, option: choice, at: oneTap(row) ? nowIso : chosenAt,
+      confirmedAt: oneTap(row) ? null : nowIso, briefId: row.briefId,
       cls: row.cls, kept: row.kept, recommended: row.recommended,
       agreed: row.recommended ? row.recommended === choice : null, appliedAt: null
     };
@@ -106,13 +108,13 @@ globalThis.RulingLogic = (function () {
     taps.forEach(function (t) {
       var r = byIssue[t.issue];
       if (!r || !r.recommended || !t.option || t.briefId !== r.briefId) return;
-      if (r.neverList && !t.confirmedAt) return;
+      if (!oneTap(r) && !(t.confirmedAt && t.at && Date.parse(t.confirmedAt) > Date.parse(t.at))) return;
       var a = acc[r.cls] || (acc[r.cls] = { cls: r.cls, agreed: 0, ruled: 0 });
       a.ruled++; if (t.option === r.recommended) a.agreed++;
     });
     return Object.keys(acc).sort().map(function (k) { return acc[k]; });
   }
-  return { initialChoice: initialChoice, stepsFor: stepsFor, canSubmit: canSubmit, buildTap: buildTap, agreementByClass: agreementByClass };
+  return { oneTap: oneTap, initialChoice: initialChoice, stepsFor: stepsFor, canSubmit: canSubmit, buildTap: buildTap, agreementByClass: agreementByClass };
 })();
 </script>
 
@@ -127,14 +129,15 @@ globalThis.RulingLogic = (function () {
   const local = {}; // issue → { choice, step, chosenAt, editing, busy, error }
 
   function draft(r) {
-    if (!local[r.issue]) local[r.issue] = { choice: L.initialChoice(r), step: 1, chosenAt: null, editing: false, busy: false, error: '' };
+    // A reseeded brief starts a fresh draft: a choice made on the old text never carries over.
+    if (!local[r.issue] || local[r.issue].briefId !== r.briefId) local[r.issue] = { briefId: r.briefId, choice: L.initialChoice(r), step: 1, chosenAt: null, editing: false, busy: false, error: '' };
     return local[r.issue];
   }
 
   function renderTally() {
     const ruled = rows.filter((r) => taps[r.issue]);
     $('count').innerHTML = rows.length ? `${ruled.length} of ${rows.length}<span>ruled this sitting</span>` : '0<span>rulings waiting</span>';
-    $('cells').innerHTML = rows.map((r) => `<i class="cell${r.neverList ? ' nl' : ''}${taps[r.issue] ? ' ruled' : ''}"></i>`).join('');
+    $('cells').innerHTML = rows.map((r) => `<i class="cell${!L.oneTap(r) ? ' nl' : ''}${taps[r.issue] ? ' ruled' : ''}"></i>`).join('');
     const ag = L.agreementByClass(rows, Object.values(taps));
     $('agree').innerHTML = ag.length
       ? ag.map((a) => `<span>${esc(CLASS[a.cls] || a.cls)}</span><span class="bar"><i style="width:${Math.round((100 * a.agreed) / a.ruled)}%"></i></span><span class="n">${a.agreed} of ${a.ruled} as recommended</span>`).join('')
@@ -156,7 +159,7 @@ globalThis.RulingLogic = (function () {
     }
     if (!canWrite) return '<p class="note">Read only: only the sheet\'s owner or an editor can rule.</p>';
     const err = d.error ? `<p class="note" role="alert">${esc(d.error)}</p>` : '';
-    if (r.neverList) {
+    if (!L.oneTap(r)) {
       if (!d.choice) return `<div class="act"><p class="note">Nothing is chosen for you on this row. Tap an option, then confirm it.</p></div>${err}`;
       return `<div class="act"><button type="button" class="btn hot" data-confirm="${esc(r.issue)}"${d.busy ? ' disabled' : ''}>Confirm (${esc(d.choice)})</button><button type="button" class="btn ghost" data-clear="${esc(r.issue)}">Clear</button></div>${err}`;
     }
@@ -168,8 +171,8 @@ globalThis.RulingLogic = (function () {
     if (!rows.length) { $('docket').innerHTML = '<p class="state">No rulings are on this sheet yet. A session fills it from the Waiting on PM queue; anything ruled is applied to Linear and leaves.</p>'; return; }
     $('docket').innerHTML = rows.map((r) => {
       const d = draft(r), tap = taps[r.issue], locked = !!tap && !d.editing;
-      const tags = `<span class="tag${r.neverList ? ' nl' : ''}">${esc(CLASS[r.cls] || r.cls)}${r.neverList ? ' · two taps' : ''}</span>${r.recommended ? '' : '<span class="tag">No recommendation: the lenses disagree</span>'}${r.review ? `<span class="tag">Review: ${esc(r.review)}</span>` : ''}`;
-      return `<article class="row${r.neverList ? ' nl' : ''}"><div class="head"><a href="${esc(/^https:\/\//.test(r.url) ? r.url : '#')}">${esc(r.issue)}</a>${tags}</div><p class="q">${md(String(r.deciding).charAt(0).toUpperCase() + String(r.deciding).slice(1))}</p><p class="title">${esc(r.title)}</p><div class="opts">${r.options.map((o) => optionHtml(r, o, d, locked, tap)).join('')}</div>${actHtml(r, d, tap)}</article>`;
+      const tags = `<span class="tag${!L.oneTap(r) ? ' nl' : ''}">${esc(CLASS[r.cls] || r.cls)}${!L.oneTap(r) ? ' · two taps' : ''}</span>${r.recommended ? '' : '<span class="tag">No recommendation: the brief names a conflict</span>'}${r.review ? `<span class="tag">Review: ${esc(r.review)}</span>` : ''}`;
+      return `<article class="row${!L.oneTap(r) ? ' nl' : ''}"><div class="head"><a href="${esc(/^https:\/\//.test(r.url) ? r.url : '#')}">${esc(r.issue)}</a>${tags}</div><p class="q">${md(String(r.deciding).charAt(0).toUpperCase() + String(r.deciding).slice(1))}</p><p class="title">${esc(r.title)}</p><div class="opts">${r.options.map((o) => optionHtml(r, o, d, locked, tap)).join('')}</div>${actHtml(r, d, tap)}</article>`;
     }).join('');
   }
 
@@ -177,7 +180,7 @@ globalThis.RulingLogic = (function () {
 
   async function save(r, d) {
     let tap;
-    try { tap = L.buildTap(r, d.choice, r.neverList ? d.step : 1, d.chosenAt, new Date().toISOString()); }
+    try { tap = L.buildTap(r, d.choice, d.step, d.chosenAt, new Date().toISOString()); }
     catch (e) { d.error = e.message; render(); return; }
     d.busy = true; d.error = ''; render();
     try { await db.collection('taps').doc(r.issue).set(tap); d.editing = false; d.step = 1; }
@@ -188,9 +191,11 @@ globalThis.RulingLogic = (function () {
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     const find = (id) => rows.find((x) => x.issue === id);
+    const id = b.dataset.i || b.dataset.confirm || b.dataset.rule || b.dataset.clear || b.dataset.change;
+    if (id && !find(id)) return; // the row left the sheet since this render
     if (b.dataset.k) { const r = find(b.dataset.i), d = draft(r); d.choice = b.dataset.k; d.step = 1; d.chosenAt = new Date().toISOString(); d.error = ''; render(); return; }
     if (b.dataset.confirm) { const r = find(b.dataset.confirm), d = draft(r); d.step = 2; save(r, d); return; }
-    if (b.dataset.rule) { const r = find(b.dataset.rule); save(r, draft(r)); return; }
+    if (b.dataset.rule) { const r = find(b.dataset.rule), d = draft(r); d.step = 1; save(r, d); return; }
     if (b.dataset.clear) { const d = draft(find(b.dataset.clear)); d.choice = null; d.step = 1; d.chosenAt = null; render(); return; }
     if (b.dataset.change) { const r = find(b.dataset.change), d = draft(r); d.editing = true; d.choice = L.initialChoice(r); d.step = 1; render(); }
   });
@@ -205,7 +210,7 @@ globalThis.RulingLogic = (function () {
     db.collection('rows').onSnapshot((snap) => {
       clearTimeout(timer); loaded.rows = true;
       rows = snap.docs.map((s) => s.data()).filter((r) => r && r.issue && Array.isArray(r.options))
-        .sort((a, b) => (b.neverList - a.neverList) || String(a.issue).localeCompare(String(b.issue), undefined, { numeric: true }));
+        .sort((a, b) => (Number(L.oneTap(a)) - Number(L.oneTap(b))) || String(a.issue).localeCompare(String(b.issue), undefined, { numeric: true }));
       render();
     }, fail);
     db.collection('taps').onSnapshot((snap) => {

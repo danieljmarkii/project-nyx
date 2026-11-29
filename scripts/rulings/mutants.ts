@@ -25,10 +25,12 @@ const MUTANTS: Mutant[] = [
   { check: 'a refused tap writes nothing', from: "if (!c.ok) { plan.refused.push({ issue: t.issue, why: c.why }); continue; }", to: "if (!c.ok) plan.refused.push({ issue: t.issue, why: c.why });" },
   { check: 'a write removes the label', from: 'removeLabels: [WAITING_LABEL] });', to: 'removeLabels: [] });' },
   // The Done-when checks, on the page.
-  { check: 'the page preselects nothing on a never-list row', file: PAGE, from: 'return row.neverList ? null : (row.recommended || null);', to: 'return row.recommended || null;' },
+  { check: 'the page preselects nothing on a never-list row', file: PAGE, from: "return oneTap(row) ? (row.recommended || null) : null;", to: 'return row.recommended || null;' },
+  { check: 'the page fails closed on a missing flag', file: PAGE, from: "return row.neverList === false && row.kept === 'scope';", to: "return !row.neverList && row.kept === 'scope';" },
+  { check: 'the page holds a stakes row marked one-tap', file: PAGE, from: "return row.neverList === false && row.kept === 'scope';", to: 'return row.neverList === false;' },
   { check: 'the page needs a choice', file: PAGE, from: "if (!choice) return { ok: false, why: 'Choose an option first.' };", to: '' },
-  { check: 'the page needs the confirm tap', file: PAGE, from: 'if (row.neverList && step < 2)', to: 'if (row.neverList && step < 1)' },
-  { check: 'the page counts only confirmed never-list taps', file: PAGE, from: 'if (r.neverList && !t.confirmedAt) return;', to: '' },
+  { check: 'the page needs the confirm tap', file: PAGE, from: 'if (!oneTap(row) && step < 2)', to: 'if (!oneTap(row) && step < 1)' },
+  { check: 'the page counts only confirmed never-list taps', file: PAGE, from: 'if (!oneTap(r) && !(t.confirmedAt && t.at && Date.parse(t.confirmedAt) > Date.parse(t.at))) return;', to: '' },
   // Reading the queue.
   { check: 'a design call leaves the sheet', from: "if (i.labels.some((l) => /^gate:\\s*design$/i.test(l.trim()))) { skip(i, 'a design call (Gate: design): needs a mock and a conversation'); continue; }", to: '' },
   { check: 'a round leaves the sheet', from: 'if (ROUND_TITLE.test(i.title))', to: 'if (false)' },
@@ -40,7 +42,15 @@ const MUTANTS: Mutant[] = [
   // The gate's other refusals.
   { check: 'an option off the brief is refused', from: 'if (!row.options.some((o) => o.key === tap.option))', to: 'if (false)' },
   { check: 'a changed brief is refused', from: 'if (tap.briefId !== row.briefId)', to: 'if (false)' },
-  { check: 'a confirm before the choice is refused', from: 'if (Date.parse(tap.confirmedAt as string) < Date.parse(tap.at as string))', to: 'if (false)' },
+  { check: 'a confirm before the choice is refused', from: 'if (Date.parse(tap.confirmedAt as string) <= Date.parse(tap.at as string))', to: 'if (false)' },
+  { check: 'a confirm at the same instant is refused', from: 'if (Date.parse(tap.confirmedAt as string) <= Date.parse(tap.at as string))', to: 'if (Date.parse(tap.confirmedAt as string) < Date.parse(tap.at as string))' },
+  { check: 'the gate fails closed on a missing flag', from: "export const oneTap = (row: Pick<Row, 'kept' | 'neverList'>) => row.neverList === false && row.kept === 'scope';", to: "export const oneTap = (row: Pick<Row, 'kept' | 'neverList'>) => !row.neverList;" },
+  { check: 'an applied tap is still checked', from: "    const c = checkTap(row, t);\n    if (!c.ok) { plan.refused.push({ issue: t.issue, why: c.why }); continue; }\n    if (t.appliedAt) { plan.applied.push(t.issue); continue; }", to: "    if (t.appliedAt) { plan.applied.push(t.issue); continue; }\n    const c = checkTap(row, t);\n    if (!c.ok) { plan.refused.push({ issue: t.issue, why: c.why }); continue; }" },
+  { check: 'a comment carries its marker', from: "    '',\n    markerOf(tap),\n", to: '' },
+  { check: 'the brief id carries the text hash', from: 'briefId: `${brief.id}:${hashOf(brief.body)}`,', to: 'briefId: brief.id,' },
+  { check: 'a stranded option skips the brief', from: "if (stray) { skip(i, 'an option sits after the options list ended'); continue; }", to: '' },
+  { check: 'a blank line stays inside the list', from: "if (options.length && /^\\s*\\*\\*\\w/.test(lines[i])) ended = true;", to: "if (options.length && /^\\s*(\\*\\*\\w|$)/.test(lines[i])) ended = true;" },
+  { check: 'no recommendation and no conflict skips the brief', from: "if (recommended === null && !CONFLICT.test(brief.body))", to: 'if (false)' },
   { check: 'an applied tap is not written again', from: 'if (t.appliedAt) { plan.applied.push(t.issue); continue; }', to: '' },
   { check: 'two taps for one issue are refused', from: "if (seen.has(t.issue)) { plan.refused.push({ issue: t.issue, why: 'two taps for one issue' }); continue; }", to: '' },
   // Agreement.
