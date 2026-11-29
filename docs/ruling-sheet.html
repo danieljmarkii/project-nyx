@@ -1,0 +1,220 @@
+<title>Ruling Sheet</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@700;800&family=Instrument+Sans:wght@400;500;600&display=swap">
+<style>
+/* VOICE work: a docket the PM clears in one sitting, on a phone
+   IDEA a court clerk's docket: one line per matter, ruled or open, the ruling entered in ink
+   PICTURE the tally strip: every row as a cell, filled when ruled, with agreement per class beside it
+   COLOUR white, black, vermilion for a never-list row and the confirm step; grey for the team's mark
+   TYPE Sofia Sans Condensed 800 + Instrument Sans
+   LAYOUT laptop: title and tally across the top, the docket below in one 760px column; phone: the same, stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#141414,#f3eeeb);--muted:light-dark(#5e5e5e,#a89f9a);--line:light-dark(#e2e2e2,#2e2623);--soft:light-dark(#f4f4f4,#1d1714);--hot:light-dark(#e2401a,#ff6a45);--hot-soft:light-dark(#ffe9e2,#3a1a10);--done:light-dark(#141414,#f3eeeb)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Instrument Sans",system-ui,sans-serif;margin:0;overflow-x:clip}
+.band{padding-block:clamp(24px,4vw,48px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1040px;margin:0 auto}
+h1{font:800 clamp(34px,6vw,52px)/1.02 "Sofia Sans Condensed",sans-serif;letter-spacing:-.02em;margin:0}
+h2{font:700 22px/1.2 "Sofia Sans Condensed",sans-serif;margin:0}
+p{margin:0}
+.top{display:grid;gap:24px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:860px){.top{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:end}}
+.lede{color:var(--muted);margin-top:10px;max-width:34em}
+.tally{display:flex;flex-direction:column;gap:12px}
+.cells{display:flex;flex-wrap:wrap;gap:4px}
+.cell{width:18px;height:28px;border:1.5px solid var(--ink);border-radius:2px;background:transparent}
+.cell.nl{border-color:var(--hot)}
+.cell.ruled{background:var(--done)}
+.cell.nl.ruled{background:var(--hot)}
+.count{font:800 clamp(28px,4vw,40px)/1 "Sofia Sans Condensed",sans-serif}
+.count span{font:500 15px/1 "Instrument Sans",sans-serif;color:var(--muted);margin-left:8px}
+.agree{display:grid;grid-template-columns:max-content minmax(0,1fr) max-content;gap:6px 12px;align-items:center;font-size:14px}
+.agree .bar{height:10px;background:var(--soft);border-radius:2px;overflow:hidden}
+.agree .bar i{display:block;height:100%;background:var(--ink)}
+.agree .n{font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap}
+.docket{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:0}
+.row{border-top:1.5px solid var(--ink);padding-block:22px;display:flex;flex-direction:column;gap:12px}
+.row:last-child{border-bottom:1.5px solid var(--ink)}
+.head{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline}
+.head a{color:var(--ink);font-weight:600;white-space:nowrap}
+.tag{font-size:13px;font-weight:600;padding:2px 8px;border-radius:3px;background:var(--soft);white-space:nowrap}
+.tag.nl{background:var(--hot-soft);color:var(--hot)}
+.q{font:700 21px/1.25 "Sofia Sans Condensed",sans-serif}
+.title{color:var(--muted);font-size:14px}
+.opts{display:flex;flex-direction:column;gap:8px}
+.opt{display:grid;grid-template-columns:28px minmax(0,1fr);gap:10px;text-align:left;width:100%;font:inherit;color:inherit;background:var(--bg);border:1.5px solid var(--line);border-radius:6px;padding:12px;cursor:pointer;min-height:44px}
+.opt:hover{border-color:var(--muted)}
+.opt:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.opt .k{font:800 20px/1 "Sofia Sans Condensed",sans-serif}
+.opt .t{overflow-wrap:anywhere}
+.opt .rec{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:2px}
+.opt[aria-pressed=true]{border-color:var(--ink);background:var(--soft)}
+.row.nl .opt[aria-pressed=true]{border-color:var(--hot);background:var(--hot-soft)}
+.opt:disabled{cursor:default;opacity:.55}
+.opt.chosen:disabled{opacity:1}
+.act{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.btn{font:600 16px/1 "Instrument Sans",sans-serif;padding:13px 18px;border-radius:6px;border:1.5px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer;min-height:44px}
+.btn.hot{background:var(--hot);border-color:var(--hot);color:#fff}
+.btn.ghost{background:transparent;color:var(--ink)}
+.btn:disabled{opacity:.4;cursor:default}
+.note{font-size:14px;color:var(--muted)}
+.ruled-line{font-size:15px;font-weight:600}
+.state{max-width:760px;margin:0 auto;border:1.5px solid var(--ink);border-radius:6px;padding:20px}
+</style>
+
+<section class="band"><div class="wrap top">
+  <div>
+    <h1>Ruling sheet</h1>
+    <p class="lede">Single rulings from the Waiting on PM queue, one per issue. A tap is your ruling. Red rows are clinical, privacy or other never-list calls: nothing is chosen for you, and each needs a second tap to confirm. A session applies what you rule to Linear after showing you the list.</p>
+  </div>
+  <div class="tally" aria-live="polite">
+    <p class="count" id="count">…</p>
+    <div class="cells" id="cells" aria-hidden="true"></div>
+    <div class="agree" id="agree"></div>
+  </div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div id="docket" class="docket"><p class="state" id="state">Loading the sheet…</p></div></section>
+
+<script id="sheet-logic">
+// The page's tap rules, pure, so guards can run them (scripts/rulings/page.test.ts).
+// The apply step re-checks every tap in scripts/rulings/sheet.ts; this is the first gate.
+globalThis.RulingLogic = (function () {
+  function initialChoice(row) { return row.neverList ? null : (row.recommended || null); }
+  function stepsFor(row) { return row.neverList ? 2 : 1; }
+  // step: 1 = the choice tap only, 2 = the choice tap then the confirm tap.
+  function canSubmit(row, choice, step) {
+    if (!choice) return { ok: false, why: 'Choose an option first.' };
+    if (!row.options.some(function (o) { return o.key === choice; })) return { ok: false, why: 'That option is not on the brief.' };
+    if (row.neverList && step < 2) return { ok: false, why: 'Tap Confirm to enter this ruling.' };
+    return { ok: true };
+  }
+  function buildTap(row, choice, step, chosenAt, nowIso) {
+    var c = canSubmit(row, choice, step);
+    if (!c.ok) throw new Error(c.why);
+    return {
+      issue: row.issue, option: choice, at: row.neverList ? chosenAt : nowIso,
+      confirmedAt: row.neverList ? nowIso : null, briefId: row.briefId,
+      cls: row.cls, kept: row.kept, recommended: row.recommended,
+      agreed: row.recommended ? row.recommended === choice : null, appliedAt: null
+    };
+  }
+  function agreementByClass(rows, taps) {
+    var byIssue = {}; rows.forEach(function (r) { byIssue[r.issue] = r; });
+    var acc = {};
+    taps.forEach(function (t) {
+      var r = byIssue[t.issue];
+      if (!r || !r.recommended || !t.option || t.briefId !== r.briefId) return;
+      if (r.neverList && !t.confirmedAt) return;
+      var a = acc[r.cls] || (acc[r.cls] = { cls: r.cls, agreed: 0, ruled: 0 });
+      a.ruled++; if (t.option === r.recommended) a.agreed++;
+    });
+    return Object.keys(acc).sort().map(function (k) { return acc[k]; });
+  }
+  return { initialChoice: initialChoice, stepsFor: stepsFor, canSubmit: canSubmit, buildTap: buildTap, agreementByClass: agreementByClass };
+})();
+</script>
+
+<script>
+{
+  const L = globalThis.RulingLogic;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const md = (s) => esc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\*([^*]+)\*/g, '<i>$1</i>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\[([^\]]+)\]\(https:\/\/[^)]+\)/g, '$1');
+  const CLASS = { clinical: 'Clinical', privacy: 'Privacy', money: 'Money', schema: 'Schema', 'app-store': 'App Store', irreversible: 'Irreversible', deploy: 'Deploy', scope: 'Scope', unread: 'Unread surface' };
+  let rows = [], taps = {}, db = null, canWrite = false, loaded = { rows: false, taps: false };
+  const local = {}; // issue → { choice, step, chosenAt, editing, busy, error }
+
+  function draft(r) {
+    if (!local[r.issue]) local[r.issue] = { choice: L.initialChoice(r), step: 1, chosenAt: null, editing: false, busy: false, error: '' };
+    return local[r.issue];
+  }
+
+  function renderTally() {
+    const ruled = rows.filter((r) => taps[r.issue]);
+    $('count').innerHTML = rows.length ? `${ruled.length} of ${rows.length}<span>ruled this sitting</span>` : '0<span>rulings waiting</span>';
+    $('cells').innerHTML = rows.map((r) => `<i class="cell${r.neverList ? ' nl' : ''}${taps[r.issue] ? ' ruled' : ''}"></i>`).join('');
+    const ag = L.agreementByClass(rows, Object.values(taps));
+    $('agree').innerHTML = ag.length
+      ? ag.map((a) => `<span>${esc(CLASS[a.cls] || a.cls)}</span><span class="bar"><i style="width:${Math.round((100 * a.agreed) / a.ruled)}%"></i></span><span class="n">${a.agreed} of ${a.ruled} as recommended</span>`).join('')
+      : '<span class="note" style="grid-column:1/-1">Agreement with the team, by class, fills in as you rule.</span>';
+  }
+
+  function optionHtml(r, o, d, locked, tap) {
+    const pressed = locked ? tap.option === o.key : d.choice === o.key;
+    const rec = r.recommended === o.key ? '<span class="rec">The team recommends</span>' : '';
+    return `<button type="button" class="opt${pressed ? ' chosen' : ''}" data-i="${esc(r.issue)}" data-k="${esc(o.key)}" aria-pressed="${pressed}"${locked || d.busy || !canWrite ? ' disabled' : ''}><span class="k">${esc(o.key)}</span><span class="t">${rec}${md(o.text)}</span></button>`;
+  }
+
+  function actHtml(r, d, tap) {
+    if (tap && !d.editing) {
+      const when = new Date(tap.confirmedAt || tap.at).toLocaleString();
+      const applied = tap.appliedAt ? ' Applied to Linear.' : '';
+      const change = !tap.appliedAt && canWrite ? `<button type="button" class="btn ghost" data-change="${esc(r.issue)}">Change</button>` : '';
+      return `<div class="act"><p class="ruled-line">Ruled (${esc(tap.option)}) · ${esc(when)}.${applied}</p>${change}</div>`;
+    }
+    if (!canWrite) return '<p class="note">Read only: only the sheet\'s owner or an editor can rule.</p>';
+    const err = d.error ? `<p class="note" role="alert">${esc(d.error)}</p>` : '';
+    if (r.neverList) {
+      if (!d.choice) return `<div class="act"><p class="note">Nothing is chosen for you on this row. Tap an option, then confirm it.</p></div>${err}`;
+      return `<div class="act"><button type="button" class="btn hot" data-confirm="${esc(r.issue)}"${d.busy ? ' disabled' : ''}>Confirm (${esc(d.choice)})</button><button type="button" class="btn ghost" data-clear="${esc(r.issue)}">Clear</button></div>${err}`;
+    }
+    return `<div class="act"><button type="button" class="btn" data-rule="${esc(r.issue)}"${!d.choice || d.busy ? ' disabled' : ''}>Rule (${esc(d.choice || '–')})</button></div>${err}`;
+  }
+
+  function renderDocket() {
+    if (!loaded.rows) return;
+    if (!rows.length) { $('docket').innerHTML = '<p class="state">No rulings are on this sheet yet. A session fills it from the Waiting on PM queue; anything ruled is applied to Linear and leaves.</p>'; return; }
+    $('docket').innerHTML = rows.map((r) => {
+      const d = draft(r), tap = taps[r.issue], locked = !!tap && !d.editing;
+      const tags = `<span class="tag${r.neverList ? ' nl' : ''}">${esc(CLASS[r.cls] || r.cls)}${r.neverList ? ' · two taps' : ''}</span>${r.recommended ? '' : '<span class="tag">No recommendation: the lenses disagree</span>'}${r.review ? `<span class="tag">Review: ${esc(r.review)}</span>` : ''}`;
+      return `<article class="row${r.neverList ? ' nl' : ''}"><div class="head"><a href="${esc(/^https:\/\//.test(r.url) ? r.url : '#')}">${esc(r.issue)}</a>${tags}</div><p class="q">${md(r.deciding)}</p><p class="title">${esc(r.title)}</p><div class="opts">${r.options.map((o) => optionHtml(r, o, d, locked, tap)).join('')}</div>${actHtml(r, d, tap)}</article>`;
+    }).join('');
+  }
+
+  function render() { renderTally(); renderDocket(); }
+
+  async function save(r, d) {
+    let tap;
+    try { tap = L.buildTap(r, d.choice, r.neverList ? d.step : 1, d.chosenAt, new Date().toISOString()); }
+    catch (e) { d.error = e.message; render(); return; }
+    d.busy = true; d.error = ''; render();
+    try { await db.collection('taps').doc(r.issue).set(tap); d.editing = false; d.step = 1; }
+    catch (e) { d.error = 'Not saved: ' + (e && e.message ? e.message : 'the sheet could not write') + '. Nothing was ruled.'; }
+    d.busy = false; render();
+  }
+
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button'); if (!b) return;
+    const find = (id) => rows.find((x) => x.issue === id);
+    if (b.dataset.k) { const r = find(b.dataset.i), d = draft(r); d.choice = b.dataset.k; d.step = 1; d.chosenAt = new Date().toISOString(); d.error = ''; render(); return; }
+    if (b.dataset.confirm) { const r = find(b.dataset.confirm), d = draft(r); d.step = 2; save(r, d); return; }
+    if (b.dataset.rule) { const r = find(b.dataset.rule); save(r, draft(r)); return; }
+    if (b.dataset.clear) { const d = draft(find(b.dataset.clear)); d.choice = null; d.step = 1; d.chosenAt = null; render(); return; }
+    if (b.dataset.change) { const r = find(b.dataset.change), d = draft(r); d.editing = true; d.choice = L.initialChoice(r); d.step = 1; render(); }
+  });
+
+  async function start() {
+    const timer = setTimeout(() => { if (!loaded.rows) $('docket').innerHTML = '<p class="state">The sheet did not load. Open it from claude.ai while signed in.</p>'; }, 10000);
+    db = await claude.use('db');
+    const user = await claude.use('user');
+    if (!db) { clearTimeout(timer); $('docket').innerHTML = '<p class="state">This view cannot reach the sheet\'s data. Open it from claude.ai while signed in.</p>'; return; }
+    canWrite = ((await user?.canEdit()) ?? false) || ((await user?.isOwner()) ?? false);
+    const fail = (e) => { clearTimeout(timer); $('docket').innerHTML = `<p class="state">The sheet could not be read (${esc(e && e.code ? e.code : 'error')}).</p>`; };
+    db.collection('rows').onSnapshot((snap) => {
+      clearTimeout(timer); loaded.rows = true;
+      rows = snap.docs.map((s) => s.data()).filter((r) => r && r.issue && Array.isArray(r.options))
+        .sort((a, b) => (b.neverList - a.neverList) || String(a.issue).localeCompare(String(b.issue), undefined, { numeric: true }));
+      render();
+    }, fail);
+    db.collection('taps').onSnapshot((snap) => {
+      loaded.taps = true; taps = {};
+      snap.docs.forEach((s) => { const t = s.data(); if (t && t.issue) taps[t.issue] = t; });
+      render();
+    }, fail);
+  }
+  if (globalThis.claude && typeof claude.use === 'function') start();
+  else $('docket').innerHTML = '<p class="state">This page runs inside claude.ai, where its rulings are stored.</p>';
+}
+</script>
