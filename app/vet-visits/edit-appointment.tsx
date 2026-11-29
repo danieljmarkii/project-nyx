@@ -247,7 +247,7 @@ export default function EditAppointmentScreen() {
         </KeyboardAvoidingView>
       ) : loaded ? (
         // G5 — a screen never shows a row that is no longer in the record.
-        // `readAppointmentById` already filters deleted and cancelled rows, so this
+        // `readEditableAppointment` filters deleted, cancelled and logged rows, so this
         // is the state an owner lands in when the booking was cancelled or logged on
         // another device while this door was in reach.
         <View style={styles.centre}>

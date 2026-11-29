@@ -218,11 +218,10 @@ export function AppointmentEditBody({
 
       {/* ABOVE Save, not between Save and Remove. Below, it sat one divider from
           *Remove this appointment*, and scanning the foot of the screen gave
-          "Remove this appointment · your questions and notes stay with it" — a
-          promise that removal is safe, which is the opposite of true: a cancel
-          stamps `cancelled_at`, `readAppointmentById` filters cancelled rows, and
-          the prep becomes unreachable. Here it captions the form and the Save
-          beneath it, which is what it is actually about.
+          "Remove this appointment · your questions and notes stay with it", which
+          reads as a line about the removal. Here it captions the form and the Save
+          beneath it, which is what it is actually about. (Since CUL-2823 a removed
+          booking keeps its prep too, under *Didn't happen*; the placement stands.)
 
           True by construction: `updateAppointmentDetails` writes four columns and
           never touches `questions` or `notes_draft` — asserted in
