@@ -163,6 +163,13 @@ export default function EditAppointmentScreen() {
             syncPendingVetAppointments().catch(console.error);
           } catch (err) {
             console.warn('[vet-appointment-edit] undo failed:', err);
+            // *Put it back* on the vet page may have got there first: a booking that is
+            // live again is the outcome asked for, so ask the record before alerting.
+            try {
+              if (await readEditableAppointment(appointmentId)) return;
+            } catch (readErr) {
+              console.warn('[vet-appointment-edit] undo re-read failed:', readErr);
+            }
             // Said, and pointed at the way back that does not lapse.
             Alert.alert(
               'Couldn’t put it back',

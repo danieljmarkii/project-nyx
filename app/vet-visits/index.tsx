@@ -106,6 +106,7 @@ export default function VetVisitsScreen() {
   // *Didn't happen* (CUL-2823): the pet's cancelled bookings, each with its way back.
   const [cancelled, setCancelled] = useState<CancelledAppointment[]>([]);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const cancelling = useRef(new Set<string>());
   const showSnackbar = useSnackbarStore((st) => st.show);
   const pronoun = petPronouns(pets.find((p) => p.id === petId)?.sex ?? 'unknown').object;
   const [prefill, setPrefill] = useState<VisitPrefill>(NO_PREFILL);
@@ -345,7 +346,17 @@ export default function VetVisitsScreen() {
       syncPendingVetAppointments().catch(console.error);
     } catch (err) {
       console.warn('[vet-visits] restore failed:', err);
+      // The bar's *Undo* and the row's *Put it back* can both reach one booking. The
+      // second finds it already back, which is the outcome asked for, not a failure:
+      // ask the record whether it is still cancelled before saying anything.
+      let stillCancelled = true;
+      try {
+        stillCancelled = petId ? (await readCancelledAppointments(petId)).some((r) => r.id === appointmentId) : true;
+      } catch (readErr) {
+        console.warn('[vet-visits] cancelled re-read failed:', readErr);
+      }
       await load();
+      if (!stillCancelled) return;
       Alert.alert('Couldn\u2019t put it back', `Try again from Didn\u2019t happen on ${petName}\u2019s vet page.`);
     }
   }
@@ -357,15 +368,22 @@ export default function VetVisitsScreen() {
    * lapsed *Undo* loses nothing.
    */
   async function didntHappen(appt: AppointmentView) {
+    // One cancel per tap: with no confirm between, a double tap would write twice.
+    if (cancelling.current.has(appt.id)) return;
+    cancelling.current.add(appt.id);
     try {
       await cancelVetAppointment(appt.id);
     } catch (err) {
+      cancelling.current.delete(appt.id);
       console.warn('[vet-visits] cancel failed:', err);
       // Never silent: the row stays put, so the owner can see it is still there
       // and try again (the Home strip's shape).
       Alert.alert('Couldn\u2019t remove it', 'The appointment is still here \u2014 try again.');
       return;
     }
+    // Released once the write has landed: the row has left the list by then, and a
+    // booking put back and cancelled again is a new answer.
+    cancelling.current.delete(appt.id);
     syncPendingVetAppointments().catch(console.error);
     showSnackbar({
       message: cancelledSnackCopy('didnt', appt.scheduledAt, appt.reason ?? null),

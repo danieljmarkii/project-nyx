@@ -388,6 +388,23 @@ describe('removing (CUL-2823 CV-07.1)', () => {
     spy.mockRestore();
   });
 
+  it('an Undo that finds the booking already back says nothing', async () => {
+    mockRestore.mockRejectedValueOnce(new Error('restore matched no cancelled row'));
+    const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    render(<EditAppointmentScreen />);
+    await screen.findByText('Change this appointment');
+    fireEvent.press(screen.getByText('Remove this appointment'));
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    // `mockRow` is still live on the record: *Put it back* got there first.
+    await act(async () => {
+      useSnackbarStore.getState().runAction();
+    });
+    await waitFor(() => expect(mockRestore).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
   it('a failed Undo is said, and names where the booking still is', async () => {
     mockRestore.mockRejectedValueOnce(new Error('gone'));
     const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -395,6 +412,8 @@ describe('removing (CUL-2823 CV-07.1)', () => {
     await screen.findByText('Change this appointment');
     fireEvent.press(screen.getByText('Remove this appointment'));
     await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    // Still cancelled on the record, so the editable read finds no live row.
+    mockRow = null;
     await act(async () => {
       useSnackbarStore.getState().runAction();
     });

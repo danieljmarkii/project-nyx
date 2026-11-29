@@ -441,8 +441,44 @@ describe('changing a booked appointment (CUL-952)', () => {
     spy.mockRestore();
   });
 
+  it('a double tap cancels once (no confirm stands between the taps now)', async () => {
+    let release!: () => void;
+    mockCancel.mockImplementationOnce(() => new Promise<undefined>((r) => { release = () => r(undefined); }));
+    mockHome = { next: null, later: [], awaiting: [nextIn(-7)], visits: [] };
+    render(<VetVisitsScreen />);
+    const button = await screen.findByText('It didn’t happen');
+    fireEvent.press(button);
+    fireEvent.press(button);
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    expect(mockCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('Undo after Put it back already restored it says nothing: the booking is back', async () => {
+    // The bar and the row can both reach one booking. The second restore matches no
+    // cancelled row; the record says it is live, so there is no failure to report.
+    mockRestore.mockRejectedValueOnce(new Error('restore matched no cancelled row'));
+    const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockHome = { next: null, later: [], awaiting: [nextIn(-7)], visits: [] };
+    mockCancelled = [];
+    render(<VetVisitsScreen />);
+    fireEvent.press(await screen.findByText('It didn’t happen'));
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    await act(async () => {
+      useSnackbarStore.getState().runAction();
+    });
+    await waitFor(() => expect(mockRestore).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
   it('says so when Undo fails, and names where the booking still is', async () => {
     mockRestore.mockRejectedValueOnce(new Error('gone'));
+    // Still cancelled on the record: a real failure, so it is said.
+    mockCancelled = [{ id: 'a-next', petId: 'pet-a', scheduledAt: instantDaysOut(-7), title: 'Recheck', date: 'Oct 28', kept: null }];
     const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     mockHome = { next: null, later: [], awaiting: [nextIn(-7)], visits: [] };
     render(<VetVisitsScreen />);
