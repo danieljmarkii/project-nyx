@@ -149,6 +149,75 @@ export async function readVisitCareAnswers(vetVisitId: string): Promise<Set<stri
   return new Set(rows.map((r) => r.symptom_type));
 }
 
+/** A standing *Talked about it* answer, as the visit page lists it (Correct the visit, CV-02.4). */
+export interface VisitCareAnswer {
+  id: string;
+  petId: string;
+  sign: string;
+  source: string;
+  /** 'YYYY-MM-DD', the day the answer is dated. */
+  anchorOn: string;
+  vetVisitId: string;
+}
+
+/**
+ * The answers this visit still stands by, one row each: the same predicate as
+ * `readVisitCareAnswers` (names the visit, retracts nothing, retracted by nothing), with
+ * the id a retraction needs. Oldest first, so the list holds its order across reads.
+ */
+export async function readVisitCareAnswerRows(vetVisitId: string): Promise<VisitCareAnswer[]> {
+  const rows = await getDb().getAllAsync<LocalCareAnswer & { created_at: string }>(
+    `SELECT a.* FROM care_acknowledgements a
+      WHERE a.vet_visit_id = ? AND a.retracts IS NULL
+        AND NOT EXISTS (SELECT 1 FROM care_acknowledgements r WHERE r.retracts = a.id)
+      ORDER BY a.created_at ASC, a.id ASC`,
+    [vetVisitId],
+  );
+  return rows.map((r) => ({
+    id: r.id, petId: r.pet_id, sign: r.symptom_type, source: r.source, anchorOn: r.anchor_on, vetVisitId,
+  }));
+}
+
+/**
+ * Undo of *Show on Home again*: the answer the owner just took back, written again.
+ *
+ * The table is append-only and a retraction cannot itself be retracted, so the way back is
+ * a NEW answer carrying the original's sign, source, day and visit. It goes through
+ * `recordCareAnswer`, so every refusal that guards a first answer guards this one (a visit
+ * that became a call meanwhile answers nothing, `CareAnswerRefused`).
+ *
+ * THIS IS THE QUIETER DIRECTION, and it is offered only as the reversal of a tap made
+ * seconds earlier (PM ruling 2026-11-29, CUL-2817 fork 3). It refuses unless the original
+ * is on this phone AND is currently retracted: it can restore what the record said, never
+ * mint an answer the owner did not give.
+ */
+export async function restoreCareAnswer(original: VisitCareAnswer, newId: () => string = uuid): Promise<string> {
+  const db = getDb();
+  const row = await db.getFirstAsync<LocalCareAnswer>(
+    `SELECT * FROM care_acknowledgements WHERE id = ? AND retracts IS NULL`,
+    [original.id],
+  );
+  if (!row || row.vet_visit_id !== original.vetVisitId) throw new Error('care answer: nothing to restore');
+  const taken = await db.getFirstAsync<{ id: string }>(
+    `SELECT id FROM care_acknowledgements WHERE retracts = ? LIMIT 1`,
+    [original.id],
+  );
+  if (!taken) throw new Error('care answer: this answer still stands');
+  if (row.source !== 'at_vet_tick' && row.source !== 'visit_answer') {
+    throw new Error('care answer: not a visit answer');
+  }
+  return recordCareAnswer(
+    {
+      petId: row.pet_id,
+      sign: row.symptom_type as CareSign,
+      source: row.source,
+      anchorOn: row.anchor_on,
+      vetVisitId: original.vetVisitId,
+    },
+    newId,
+  );
+}
+
 /**
  * Take back every answer that still stands on this record (CUL-2767, Vet contacts R5). Run when a
  * saved visit is turned into a call, text or email: "Talked about it at this visit" stops being

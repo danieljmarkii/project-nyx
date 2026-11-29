@@ -1031,8 +1031,10 @@ export interface VetVisitDetail {
    *  visit's plan row opens the course it names (CUL-2759). */
   medications: Array<{
     id: string; drugName: string; doseAmount: string | null; status: string; medicationItemId?: string | null;
+    /** The course's start as stored (an instant or a day); the date sheet reads it (CV-02.6). */
+    startedAt?: string | null;
   }>;
-  trials: Array<{ id: string; label: string; status: string }>;
+  trials: Array<{ id: string; label: string; status: string; startedAt?: string | null }>;
   documents: Array<{ groupId: string; title: string | null; kind: string; documentDate: string | null }>;
 }
 
@@ -1049,16 +1051,16 @@ export async function readVetVisitDetail(visitId: string): Promise<VetVisitDetai
 
   const medications = await db.getAllAsync<{
     id: string; drug_name: string; dose_amount: string | null; status: string;
-    medication_item_id: string | null;
+    medication_item_id: string | null; started_at: string | null;
   }>(
-    `SELECT id, drug_name, dose_amount, status, medication_item_id FROM medications
+    `SELECT id, drug_name, dose_amount, status, medication_item_id, started_at FROM medications
       WHERE vet_visit_id = ? ORDER BY created_at ASC`,
     [visitId],
   );
   const trials = await db.getAllAsync<{
-    id: string; food_label: string | null; status: string;
+    id: string; food_label: string | null; status: string; started_at: string | null;
   }>(
-    `SELECT id, food_label, status FROM diet_trials
+    `SELECT id, food_label, status, started_at FROM diet_trials
       WHERE vet_visit_id = ? ORDER BY created_at ASC`,
     [visitId],
   );
@@ -1105,9 +1107,10 @@ export async function readVetVisitDetail(visitId: string): Promise<VetVisitDetai
     medications: medications.map((m) => ({
       id: m.id, drugName: m.drug_name, doseAmount: m.dose_amount, status: m.status,
       medicationItemId: m.medication_item_id ?? null,
+      startedAt: m.started_at ?? null,
     })),
     trials: trials.map((t) => ({
-      id: t.id, label: t.food_label?.trim() || 'Diet trial', status: t.status,
+      id: t.id, label: t.food_label?.trim() || 'Diet trial', status: t.status, startedAt: t.started_at ?? null,
     })),
     documents: documents.map((d) => ({
       groupId: d.document_group_id, title: d.title, kind: d.kind, documentDate: d.document_date,
@@ -1598,15 +1601,28 @@ export const QUESTION_MAX_LENGTH = 280;
 export const QUESTION_LIST_MAX = 12;
 
 /**
- * 'Asked 3 of 4' for the visit as written (CUL-902, mock D3) — null below one
- * question, where the ratio is noise.
+ * How many of the owner's questions were asked, for the visit as written (CUL-902; CV-02.3).
+ * Null below one question, where the ratio is noise: never "0 of 0", a score for something
+ * the owner never set out to do.
  *
- * Never "Asked 0 of 0": a score for something the owner never set out to do.
+ * OWNER QUESTIONS ONLY. A `record` row is a concern the app offered, not a question the
+ * owner wrote, so it enters neither number. Every face builds its label from this one
+ * pair (`raisedLabel`), so no two faces can state a different total (C-4).
  */
-export function askedSummary(questions: ReadonlyArray<AppointmentQuestion>): string | null {
-  if (questions.length === 0) return null;
-  const asked = questions.filter((q) => !!q.asked_at).length;
-  return `Asked ${asked} of ${questions.length}`;
+export interface AskedSummary {
+  asked: number;
+  total: number;
+}
+
+export function askedSummary(questions: ReadonlyArray<AppointmentQuestion>): AskedSummary | null {
+  const own = questions.filter((q) => q.source === 'owner');
+  if (own.length === 0) return null;
+  return { asked: own.filter((q) => !!q.asked_at).length, total: own.length };
+}
+
+/** 'Raised · 2 of 2', the section label on every face of the one page. Null with no questions. */
+export function raisedLabel(summary: AskedSummary | null): string | null {
+  return summary ? `Raised · ${summary.asked} of ${summary.total}` : null;
 }
 
 /** The stored TEXT as a list. Anything not this module's shape is dropped, row by row. */
@@ -2460,6 +2476,94 @@ export async function linkTrialToVisit(trialId: string, visitId: string): Promis
     [visitId, now, trialId],
   );
   return res.changes > 0;
+}
+
+// ── A date edit that crosses a linked item's start (Correct the visit, CV-02.6) ──
+
+/** A linked course or trial the visit's new date would fall after the start of. */
+export interface VisitDateCrossing {
+  kind: 'course' | 'trial';
+  id: string;
+  title: string;
+  /** 'YYYY-MM-DD', the item's start in the device's calendar. */
+  startedOn: string;
+}
+
+/** A stored start as a local day: a day key as written, an instant through the device's zone. */
+function startDayOf(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const t = new Date(raw).getTime();
+  return Number.isNaN(t) ? null : localDateKey(new Date(t));
+}
+
+/**
+ * The items a date edit would leave claiming a visit that came after they began.
+ *
+ * A link says where a course or trial CAME FROM (D3): the visit's day is on or before the
+ * item's start. Moving the visit later, past that start, makes the page say a visit started
+ * something that was already running. Only the items the edit NEWLY crosses are returned
+ * (start on or after the old day, before the new one): the rule is checked when the owner
+ * moves something, never retroactively (§4.5), so a link that already predated the visit is
+ * not this edit's question. An item whose start cannot be read is not listed: the sheet
+ * asks about what the record can show.
+ */
+export function visitDateCrossings(
+  detail: Pick<VetVisitDetail, 'visit' | 'medications' | 'trials'>,
+  newDay: string,
+): VisitDateCrossing[] {
+  const oldDay = detail.visit.visited_at;
+  if (newDay <= oldDay) return [];
+  const out: VisitDateCrossing[] = [];
+  const consider = (kind: VisitDateCrossing['kind'], id: string, title: string, raw: string | null | undefined) => {
+    const startedOn = startDayOf(raw);
+    if (startedOn && startedOn >= oldDay && startedOn < newDay) out.push({ kind, id, title, startedOn });
+  };
+  for (const m of detail.medications) consider('course', m.id, m.drugName, m.startedAt);
+  for (const t of detail.trials) consider('trial', t.id, t.label, t.startedAt);
+  return out;
+}
+
+/**
+ * Move a visit's date and, in the same transaction, take the named items off it.
+ *
+ * ONE TRANSACTION, because the two halves answer one question the owner was asked ("keep
+ * the old date, or take these off"): a date that moved with the links left behind is the
+ * state the question exists to prevent, and links cleared under a date that did not move
+ * loses provenance for nothing.
+ *
+ * The unlink clears `vet_visit_id` only, and only where the row still names THIS visit
+ * (`WHERE … AND vet_visit_id = ?`), so an item moved elsewhere meanwhile is left alone.
+ * The course and the trial keep every date and count they own (§4.1 D1). Zero rows on the
+ * visit throws and rolls the unlinks back (C-39); zero rows on an unlink is the ordinary
+ * "already off" and is not an error. Each row moves `updated_at` and re-queues (C-23).
+ */
+export async function moveVisitDateTakingOff(
+  visitId: string,
+  newDay: string,
+  takeOff: ReadonlyArray<Pick<VisitDateCrossing, 'kind' | 'id'>>,
+): Promise<void> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(newDay)) throw new Error('moveVisitDateTakingOff: newDay must be a local day');
+  const db = getDb();
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    for (const item of takeOff) {
+      const table = item.kind === 'course' ? 'medications' : 'diet_trials';
+      await db.runAsync(
+        `UPDATE ${table}
+            SET vet_visit_id = NULL, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+          WHERE id = ? AND vet_visit_id = ?`,
+        [now, item.id, visitId],
+      );
+    }
+    const res = await db.runAsync(
+      `UPDATE vet_visits
+          SET visited_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+        WHERE id = ? AND deleted_at IS NULL`,
+      [newDay, now, visitId],
+    );
+    if (res.changes === 0) throw new Error(`moveVisitDateTakingOff: no visit row matched id ${visitId}`);
+  });
 }
 
 // A document captured in the room is filed under the visit through Vet Files' own

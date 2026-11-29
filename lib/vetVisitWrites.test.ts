@@ -78,6 +78,9 @@ import {
   updateAppointmentDetails,
   updateVisitDetails,
   visitIsForPet,
+  moveVisitDateTakingOff,
+  raisedLabel,
+  visitDateCrossings,
 } from './vetVisits';
 
 const APPT = 'appt-1';
@@ -244,14 +247,29 @@ describe('parseQuestions — the column is owner-controlled free text', () => {
     expect(parseAppointmentQuestions(JSON.stringify(qs))).toEqual(qs);
   });
 
-  it('summarises as "Asked N of M", and says nothing at zero questions', () => {
+  it('counts the owner’s questions asked and in all, and says nothing at zero questions', () => {
     const qs = parseAppointmentQuestions(
       '[{"id":"a","text":"x","source":"owner","asked_at":"2026-09-16T00:00:00.000Z"},' +
         '{"id":"b","text":"y","source":"owner","asked_at":null}]',
     );
-    expect(askedSummary(qs)).toBe('Asked 1 of 2');
-    // Never "Asked 0 of 0": a score for something the owner never set out to do.
+    expect(askedSummary(qs)).toEqual({ asked: 1, total: 2 });
+    expect(raisedLabel(askedSummary(qs))).toBe('Raised · 1 of 2');
+    // Never "0 of 0": a score for something the owner never set out to do.
     expect(askedSummary([])).toBeNull();
+    expect(raisedLabel(null)).toBeNull();
+  });
+
+  // CV-02.3: a record row is a concern the app offered, not a question the owner wrote, so
+  // it enters neither number, ticked or not.
+  it('counts owner questions only: a record row moves neither number', () => {
+    const qs = parseAppointmentQuestions(
+      '[{"id":"a","text":"x","source":"owner","asked_at":"2026-09-16T00:00:00.000Z"},' +
+        '{"id":"r1","text":"Vomiting","source":"record","asked_at":"2026-09-16T00:00:00.000Z"},' +
+        '{"id":"r2","text":"Weight","source":"record","asked_at":null}]',
+    );
+    expect(askedSummary(qs)).toEqual({ asked: 1, total: 1 });
+    // Only record rows: still no score.
+    expect(askedSummary(qs.filter((q) => q.source === 'record'))).toBeNull();
   });
 });
 
@@ -721,7 +739,7 @@ describe('readVetVisitDetail — the questions ride in through the appointment',
       questions: '[{"id":"q1","text":"x","source":"owner","asked_at":"2026-09-16T00:00:00.000Z"}]',
     });
     const detail = await readVetVisitDetail('v1');
-    expect(askedSummary(detail!.questions)).toBe('Asked 1 of 1');
+    expect(askedSummary(detail!.questions)).toEqual({ asked: 1, total: 1 });
   });
 
   it('is empty for a visit logged with no appointment behind it', async () => {
@@ -839,5 +857,144 @@ describe('onAppointmentsChanged (vet visit reminders §3.4)', () => {
       off();
       warn.mockRestore();
     }
+  });
+});
+
+// ── Correct the visit row 02 (CUL-2817, CV-02.6): a date edit that crosses a start ──
+
+describe('visitDateCrossings — which linked items a new date would fall after the start of', () => {
+  const detail = (visitedAt: string) => ({
+    visit: {
+      id: 'v1', pet_id: PET, visited_at: visitedAt, clinic_name: null, vet_name: null, reason: null,
+      notes: null, next_visit_at: null, deleted_at: null,
+    },
+    medications: [
+      { id: 'm-day', drugName: 'Prednisolone', doseAmount: null, status: 'active', startedAt: '2026-09-16' },
+      { id: 'm-later', drugName: 'Cerenia', doseAmount: null, status: 'active', startedAt: '2026-09-20' },
+      { id: 'm-before', drugName: 'Zyrtec', doseAmount: null, status: 'active', startedAt: '2026-08-30' },
+      { id: 'm-unknown', drugName: 'Motozol', doseAmount: null, status: 'active', startedAt: null },
+    ],
+    trials: [{ id: 't1', label: 'Royal Canin Selected Protein', status: 'active', startedAt: '2026-09-18' }],
+  });
+
+  it('lists the items whose start the new date passes, and only those', () => {
+    const hit = visitDateCrossings(detail('2026-09-16'), '2026-09-19');
+    expect(hit.map((i) => `${i.kind}:${i.id}:${i.startedOn}`)).toEqual([
+      'course:m-day:2026-09-16',
+      'trial:t1:2026-09-18',
+    ]);
+  });
+
+  it('asks nothing when the date moves earlier, stays put, or lands on a start day', () => {
+    expect(visitDateCrossings(detail('2026-09-16'), '2026-09-10')).toEqual([]);
+    expect(visitDateCrossings(detail('2026-09-16'), '2026-09-16')).toEqual([]);
+    // Landing ON the trial's start day does not pass it: "on or after the visit's day" holds.
+    expect(visitDateCrossings(detail('2026-09-17'), '2026-09-18')).toEqual([]);
+  });
+
+  it('never re-asks about a link that already predated the visit (not retroactive, §4.5)', () => {
+    expect(visitDateCrossings(detail('2026-09-16'), '2026-09-17').map((i) => i.id)).toEqual(['m-day']);
+    expect(visitDateCrossings(detail('2026-09-16'), '2026-09-17').some((i) => i.id === 'm-before')).toBe(false);
+  });
+
+  it('reads an instant start in the device’s calendar (C-29: built from local parts)', () => {
+    const d = detail('2026-09-16');
+    d.medications = [
+      { id: 'm-inst', drugName: 'Gabapentin', doseAmount: null, status: 'active', startedAt: new Date(2026, 8, 17, 9, 30).toISOString() },
+    ];
+    d.trials = [];
+    expect(visitDateCrossings(d, '2026-09-18')).toEqual([
+      { kind: 'course', id: 'm-inst', title: 'Gabapentin', startedOn: '2026-09-17' },
+    ]);
+    expect(visitDateCrossings(d, '2026-09-17')).toEqual([]);
+  });
+});
+
+describe('moveVisitDateTakingOff — the date and the links move together or not at all', () => {
+  function seedLinkedCourse(id: string, visitId: string | null): void {
+    mockDb
+      .prepare(
+        `INSERT INTO medications (id, pet_id, drug_name, started_at, status, vet_visit_id,
+                                  created_at, updated_at, synced)
+         VALUES (?, ?, 'prednisolone', '2026-09-16', 'active', ?, 'c', 'u-old', 1)`,
+      )
+      .run(id, PET, visitId);
+  }
+  function seedLinkedTrial(id: string, visitId: string | null): void {
+    mockDb
+      .prepare(
+        `INSERT INTO diet_trials (id, pet_id, started_at, target_duration_days, status, vet_visit_id,
+                                  created_at, updated_at, synced)
+         VALUES (?, ?, '2026-09-18', 56, 'active', ?, 'c', 'u-old', 1)`,
+      )
+      .run(id, PET, visitId);
+  }
+  const course = (id: string) => mockDb.prepare('SELECT * FROM medications WHERE id = ?').all(id)[0];
+  const trial = (id: string) => mockDb.prepare('SELECT * FROM diet_trials WHERE id = ?').all(id)[0];
+
+  it('moves the date and clears only the named links, re-queueing each row (C-23)', async () => {
+    seedVisit('v1');
+    seedLinkedCourse('m1', 'v1');
+    seedLinkedCourse('m-kept', 'v1');
+    seedLinkedTrial('t1', 'v1');
+    await moveVisitDateTakingOff('v1', '2026-09-19', [{ kind: 'course', id: 'm1' }, { kind: 'trial', id: 't1' }]);
+
+    expect(visitRow('v1')).toMatchObject({ visited_at: '2026-09-19', synced: 0 });
+    expect(visitRow('v1').updated_at).not.toBe('2026-09-16T00:00:00.000Z');
+    expect(course('m1')).toMatchObject({ vet_visit_id: null, synced: 0, started_at: '2026-09-16', status: 'active' });
+    expect(course('m1').updated_at).not.toBe('u-old');
+    expect(trial('t1')).toMatchObject({ vet_visit_id: null, synced: 0, started_at: '2026-09-18', status: 'active' });
+    // Not named, not touched: its link, its version and its queue state stand.
+    expect(course('m-kept')).toMatchObject({ vet_visit_id: 'v1', synced: 1, updated_at: 'u-old' });
+  });
+
+  it('leaves an item alone that names another visit by now', async () => {
+    seedVisit('v1');
+    seedVisit('v2');
+    seedLinkedCourse('m1', 'v2');
+    await moveVisitDateTakingOff('v1', '2026-09-19', [{ kind: 'course', id: 'm1' }]);
+    expect(course('m1')).toMatchObject({ vet_visit_id: 'v2', synced: 1, updated_at: 'u-old' });
+    expect(visitRow('v1').visited_at).toBe('2026-09-19');
+  });
+
+  it('a visit that is gone throws and rolls the unlinks back (C-39)', async () => {
+    seedVisit('v1', { deleted_at: '2026-10-01T00:00:00.000Z' });
+    seedLinkedCourse('m1', 'v1');
+    await expect(moveVisitDateTakingOff('v1', '2026-09-19', [{ kind: 'course', id: 'm1' }])).rejects.toThrow(/no visit row/);
+    expect(course('m1')).toMatchObject({ vet_visit_id: 'v1', synced: 1, updated_at: 'u-old' });
+    expect(visitRow('v1').visited_at).toBe('2026-09-16');
+  });
+
+  it('refuses a date that is not a local day, writing nothing', async () => {
+    seedVisit('v1');
+    await expect(moveVisitDateTakingOff('v1', '2026-09-19T00:00:00.000Z', [])).rejects.toThrow(/local day/);
+    expect(visitRow('v1')).toMatchObject({ visited_at: '2026-09-16', synced: 1 });
+  });
+
+  it('with nothing to take off, moves the date alone', async () => {
+    seedVisit('v1');
+    await moveVisitDateTakingOff('v1', '2026-09-10', []);
+    expect(visitRow('v1')).toMatchObject({ visited_at: '2026-09-10', synced: 0 });
+  });
+});
+
+describe('readVetVisitDetail — the linked items carry their start (CV-02.6)', () => {
+  it('reads each course’s and trial’s start as stored', async () => {
+    seedVisit('v1');
+    mockDb
+      .prepare(
+        `INSERT INTO medications (id, pet_id, drug_name, started_at, status, vet_visit_id, created_at, updated_at, synced)
+         VALUES ('m1', ?, 'prednisolone', '2026-09-16', 'active', 'v1', 'c', 'u', 1)`,
+      )
+      .run(PET);
+    mockDb
+      .prepare(
+        `INSERT INTO diet_trials (id, pet_id, started_at, target_duration_days, status, vet_visit_id, created_at, updated_at, synced)
+         VALUES ('t1', ?, '2026-08-04', 56, 'completed', 'v1', 'c', 'u', 1)`,
+      )
+      .run(PET);
+    const detail = await readVetVisitDetail('v1');
+    expect(detail!.medications[0].startedAt).toBe('2026-09-16');
+    expect(detail!.trials[0]).toMatchObject({ status: 'completed', startedAt: '2026-08-04' });
   });
 });
