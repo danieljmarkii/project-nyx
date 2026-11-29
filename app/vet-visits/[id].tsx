@@ -13,6 +13,7 @@ import { VisitReports } from '../../components/vetvisits/VisitReports';
 import { VisitSheet, type VisitSheetKind } from '../../components/vetvisits/VisitSheet';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import {
+  channelOf,
   clampVisitDate,
   localDateKey,
   moveVisitDateTakingOff,
@@ -47,7 +48,6 @@ import { captureVisitResults, type VisitResultsSource } from '../../lib/visitPap
 import { isDocumentPickerAvailable } from '../../lib/vetDocumentCapture';
 import { visitToPlainText } from '../../lib/visitShareText';
 import { isRemoteChannel, recordNoun } from '../../lib/vetContacts';
-import { channelOf } from '../../lib/vetVisits';
 
 // One visit: the one page's Visited face (Correct the visit row 02, CUL-2817; spec §4.5).
 //
@@ -95,6 +95,10 @@ export default function VetVisitScreen() {
   // draws the quieter-claiming state (no "Booked", no door), never a guess.
   const [recheckBooking, setRecheckBooking] = useState<RecheckBooking | null>(null);
   const [careAnswers, setCareAnswers] = useState<VisitCareAnswer[]>([]);
+  // False when the answers could not be read: the page then cannot say there are none (C-12).
+  const [careAnswersKnown, setCareAnswersKnown] = useState(true);
+  // One alert per open sheet for a write that keeps failing while the owner types.
+  const fieldFailureSaid = useRef(false);
   const [screenTrialId, setScreenTrialId] = useState<string | null>(null);
   const [anchorsReport, setAnchorsReport] = useState(false);
   const [careBusyId, setCareBusyId] = useState<string | null>(null);
@@ -133,7 +137,7 @@ export default function VetVisitScreen() {
             read.visit.next_visit_at
               ? readRecheckBooking(read.visit).catch(quiet('recheck booking', null))
               : Promise.resolve(null),
-            readVisitCareAnswerRows(read.visit.id).catch(quiet('care answers', [] as VisitCareAnswer[])),
+            readVisitCareAnswerRows(read.visit.id).catch(quiet('care answers', null)),
             read.trials.some((t) => t.status !== 'active')
               ? readTrialScreenTrialId(read.visit.pet_id).catch(quiet('trial screen', null))
               : Promise.resolve(null),
@@ -143,7 +147,8 @@ export default function VetVisitScreen() {
       setDetail(read);
       setBookingId(booking?.id ?? null);
       setRecheckBooking(recheck);
-      setCareAnswers(answers);
+      setCareAnswers(answers ?? []);
+      setCareAnswersKnown(answers !== null);
       setScreenTrialId(shownTrial);
       setAnchorsReport(consequence ? visitAnchorsAnything(consequence) : false);
       setReadTick((n) => n + 1);
@@ -240,15 +245,21 @@ export default function VetVisitScreen() {
   // A fact typed in the sheet (§4.4 R5, saves as typed). Rejects so the sheet stays open over
   // the words; what failed is said here, once.
   async function handleSaveFields(patch: VisitDetailsPatch): Promise<void> {
-    if (!detail) return;
+    // No record to write to (the row went while the sheet was open) is a failed save, never
+    // a quiet success: the sheet keeps the words.
+    if (!detail) throw new Error('visit is no longer loaded');
     try {
       await updateVisitDetails(detail.visit.id, patch);
+      fieldFailureSaid.current = false;
       syncPendingVetVisits().catch(console.error);
-      const read = await readVetVisitDetail(detail.visit.id);
+      const read = await readVetVisitDetail(detail.visit.id).catch(() => null);
       if (read) setDetail(read);
     } catch (err) {
       console.warn('[vet-visit] field save failed:', err);
-      Alert.alert('That didn’t save', 'What you typed is still here. Try that again in a moment.');
+      if (!fieldFailureSaid.current) {
+        fieldFailureSaid.current = true;
+        Alert.alert('That didn’t save', 'What you typed is still here. Try that again in a moment.');
+      }
       throw err;
     }
   }
@@ -257,29 +268,28 @@ export default function VetVisitScreen() {
     if (!detail || dateWriting.current) return;
     dateWriting.current = true;
     setDateBusy(true);
+    let tookAnswersBack = false;
     try {
-      const movedEarlier = newDay < detail.visit.visited_at;
-      await moveVisitDateTakingOff(detail.visit.id, newDay, takeOff);
-      syncPendingVetVisits().catch(console.error);
-      // An answer is dated to the day the visit HAD. Moved earlier, that date now postdates
+      // An answer is dated to the day the visit HAD. Moved earlier, that date would postdate
       // the visit it names, and could go on quieting a concern that came back after the real
       // visit. So the answers are taken back: the concerns show on Home again, the louder
-      // side, and the owner can answer there if it still holds. Stopgap until the ruling on
-      // the class (filed from CUL-2817); a later date leaves the answer older, never quieter.
-      if (movedEarlier && careAnswers.length > 0) {
-        try {
-          const signs = await retractVisitCareAnswers(detail.visit.id);
-          if (signs.length > 0) {
-            void pushCareAnswers();
-            showSnackbar({ message: `What you talked about at this visit will show on ${petName}’s Home again.` });
-          }
-        } catch (err) {
-          console.warn('[vet-visit] care answers retraction after date move failed:', err);
-          Alert.alert(
-            'The date moved',
-            `What you talked about at this visit could not be put back on ${petName}’s Home. Open the visit and use Show on Home again.`,
-          );
-        }
+      // side, and the owner can answer there if it still holds. A later date leaves the
+      // answer older, never quieter. Stopgap until the ruling on the class (CUL-2817).
+      //
+      // BEFORE the date moves, and asked of the RECORD, never of this page's list (which is
+      // empty when its read failed): if anything stops between the two writes, what is left
+      // is a concern showing with the old date, never a moved date with a stale answer. A
+      // failed retraction stops the move.
+      const movedEarlier = newDay < detail.visit.visited_at;
+      const takenBack = movedEarlier ? await retractVisitCareAnswers(detail.visit.id) : [];
+      if (takenBack.length > 0) {
+        tookAnswersBack = true;
+        void pushCareAnswers();
+      }
+      await moveVisitDateTakingOff(detail.visit.id, newDay, takeOff);
+      syncPendingVetVisits().catch(console.error);
+      if (takenBack.length > 0) {
+        showSnackbar({ message: `What you talked about at this visit will show on ${petName}’s Home again.` });
       }
       if (takeOff.some((i) => i.kind === 'course')) syncPendingMedications().catch(console.error);
       if (takeOff.some((i) => i.kind === 'trial')) syncPendingDietTrials().catch(console.error);
@@ -288,7 +298,13 @@ export default function VetVisitScreen() {
       await load();
     } catch (err) {
       console.warn('[vet-visit] date save failed:', err);
-      Alert.alert('That didn’t save', 'The date is as it was. Try that again in a moment.');
+      Alert.alert(
+        'That didn’t save',
+        tookAnswersBack
+          ? `The date is as it was. What you talked about at this visit is showing on ${petName}’s Home again.`
+          : 'The date is as it was. Try that again in a moment.',
+      );
+      if (tookAnswersBack) await load();
     } finally {
       dateWriting.current = false;
       setDateBusy(false);
@@ -318,17 +334,27 @@ export default function VetVisitScreen() {
     careWriting.current = true;
     setCareBusyId(answerId);
     try {
-      await retractCareAnswer(answerId);
+      try {
+        await retractCareAnswer(answerId);
+      } catch (err) {
+        console.warn('[vet-visit] care retraction failed:', err);
+        Alert.alert('That didn’t save', 'Nothing changed. Try that again in a moment.');
+        return;
+      }
+      // The answer is taken back from here on, whatever the re-read does: the row leaves
+      // the list and the way back is offered.
       void pushCareAnswers();
-      setCareAnswers(await readVisitCareAnswerRows(detail.visit.id));
+      setCareAnswers((rows) => rows.filter((a) => a.id !== answerId));
       showSnackbar({
         message: shownOnHomeAgainMessage(answer, petName),
         actionLabel: 'Undo',
         onAction: () => handleRestoreAnswer(answer),
       });
-    } catch (err) {
-      console.warn('[vet-visit] care retraction failed:', err);
-      Alert.alert('That didn’t save', 'Nothing changed. Try that again in a moment.');
+      try {
+        setCareAnswers(await readVisitCareAnswerRows(detail.visit.id));
+      } catch (err) {
+        console.warn('[vet-visit] care answers read failed:', err);
+      }
     } finally {
       careWriting.current = false;
       setCareBusyId(null);
@@ -357,10 +383,12 @@ export default function VetVisitScreen() {
     }
   }
 
-  function openFact(field: VisitFactField) {
+  function openSheet(kind: VisitSheetKind) {
     setCrossing(null);
-    setSheet(field);
+    fieldFailureSaid.current = false;
+    setSheet(kind);
   }
+  const openFact = (field: VisitFactField) => openSheet(field);
 
   const openPlan = () => {
     if (detail) router.push(`/vet-visits/after?visit=${detail.visit.id}&at=plan`);
@@ -444,7 +472,7 @@ export default function VetVisitScreen() {
             // ⋯ on a saved visit (mock A3): *Share* now, *Delete this visit* with row 10.
             // No *Edit* (D2) and no pet change (D5).
             <TouchableOpacity
-              onPress={() => setSheet('menu')}
+              onPress={() => openSheet('menu')}
               activeOpacity={0.7}
               hitSlop={HEADER_HIT}
               accessibilityRole="button"
@@ -486,7 +514,7 @@ export default function VetVisitScreen() {
               careAnswers={careAnswers.map((a) => visitCareAnswerLine(a))}
               careBusyId={careBusyId}
               onShowOnHomeAgain={(answerId) => void handleShowOnHomeAgain(answerId)}
-              onEditNotes={() => setSheet('notes')}
+              onEditNotes={() => openSheet('notes')}
               onEditFact={openFact}
               onOpenPlan={openPlan}
               courseDoor={courseDoor}
@@ -532,9 +560,10 @@ export default function VetVisitScreen() {
             setCrossing(null);
             setSheet(null);
           }}
+          // Shared from over the open sheet, which closes once the system sheet has: a share
+          // presented while a Modal is still dismissing can fail to appear on iOS.
           onShare={() => {
-            setSheet(null);
-            void handleShare(detail);
+            void handleShare(detail).finally(() => setSheet(null));
           }}
           onSave={handleSaveFields}
           onPickDate={handlePickDate}
@@ -547,7 +576,7 @@ export default function VetVisitScreen() {
           dateNote={
             [
               anchorsReport ? `Moving this date moves where ${petName}’s vet report starts.` : null,
-              careAnswers.length > 0
+              careAnswers.length > 0 || !careAnswersKnown
                 ? `Moving it earlier puts what you talked about at this visit back on ${petName}’s Home.`
                 : null,
             ]

@@ -262,6 +262,21 @@ describe('CV-02.4 — Talked about reads by visit, and Show on Home again retrac
     expect(mockPush).not.toHaveBeenCalled();
   });
 
+  it('a re-read that fails AFTER the retraction still drops the row and offers Undo, and claims no failure', async () => {
+    mockAnswers = [answer()];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await renderLoaded();
+    const care = require('../../lib/careAnswers');
+    (care.readVisitCareAnswerRows as jest.Mock).mockRejectedValueOnce(new Error('disk'));
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Show on Home again, Vomit' }));
+    });
+    expect(mockRetract).toHaveBeenCalledTimes(1);
+    expect(alert).not.toHaveBeenCalled();
+    expect(screen.queryByText('Talked about at this visit')).toBeNull();
+    expect(useSnackbarStore.getState().payload).toMatchObject({ actionLabel: 'Undo' });
+  });
+
   it('an Undo that is refused says the concern stays on Home, and claims nothing was restored', async () => {
     mockAnswers = [answer()];
     mockRestore.mockRejectedValueOnce(new Error('refused'));
@@ -474,8 +489,18 @@ describe('CV-02.6 — the date', () => {
   // The louder stopgap: an answer is dated to the day the visit had. Moved EARLIER, that
   // date postdates the visit it names, so the answers are taken back and Home raises the
   // concerns again. Said under the calendar before the tap.
-  it('moving the visit EARLIER takes back what was talked about, and says so before and after', async () => {
+  it('moving the visit EARLIER takes back what was talked about, BEFORE the date moves, and says so', async () => {
     mockAnswers = [answer()];
+    const order: string[] = [];
+    mockRetractAll.mockImplementationOnce(async () => {
+      order.push('retract');
+      mockAnswers = [];
+      return ['vomit'];
+    });
+    mockMove.mockImplementationOnce(async (_id: string, newDay: string) => {
+      order.push('move');
+      if (mockDetail) mockDetail = { ...mockDetail, visit: { ...mockDetail.visit, visited_at: newDay } };
+    });
     await renderLoaded();
     fireEvent.press(screen.getByTestId('visit-fact-date'));
     expect(screen.getByText(/Moving it earlier puts what you talked about at this visit back on Nyx’s Home\./)).toBeTruthy();
@@ -483,12 +508,62 @@ describe('CV-02.6 — the date', () => {
       (mockPickerProps!.onChange as (e: unknown, d?: Date) => void)({}, new Date(2026, 8, 10));
     });
     expect(mockRetractAll).toHaveBeenCalledWith(SEP_16_VISIT_ID);
+    // Retract first: a stop between the two leaves a concern showing, never a stale answer.
+    expect(order).toEqual(['retract', 'move']);
     expect(mockPush).toHaveBeenCalled();
     expect(useSnackbarStore.getState().payload?.message).toBe(
       'What you talked about at this visit will show on Nyx’s Home again.',
     );
     // Louder only: this path never restores.
     expect(mockRestore).not.toHaveBeenCalled();
+  });
+
+  // The page's list is empty when its read failed. The retraction asks the RECORD.
+  it('an earlier move still takes the answers back when the page could not read them', async () => {
+    mockAnswers = [answer()];
+    const care = require('../../lib/careAnswers');
+    (care.readVisitCareAnswerRows as jest.Mock).mockRejectedValueOnce(new Error('disk'));
+    await renderLoaded();
+    expect(screen.queryByText('Talked about at this visit')).toBeNull();
+    fireEvent.press(screen.getByTestId('visit-fact-date'));
+    // Unknown is not "none": the note is still said.
+    expect(screen.getByText(/Moving it earlier puts what you talked about/)).toBeTruthy();
+    await act(async () => {
+      (mockPickerProps!.onChange as (e: unknown, d?: Date) => void)({}, new Date(2026, 8, 10));
+    });
+    expect(mockRetractAll).toHaveBeenCalledWith(SEP_16_VISIT_ID);
+    expect(mockMove).toHaveBeenCalledTimes(1);
+  });
+
+  it('a retraction that fails stops the move: the date is never earlier with a stale answer', async () => {
+    mockAnswers = [answer()];
+    mockRetractAll.mockRejectedValueOnce(new Error('disk'));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await renderLoaded();
+    await pick(new Date(2026, 8, 10));
+    expect(mockMove).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith('That didn’t save', 'The date is as it was. Try that again in a moment.');
+  });
+
+  it('a move that fails after the answers were taken back says both, and the list re-reads', async () => {
+    mockAnswers = [answer()];
+    mockMove.mockRejectedValueOnce(new Error('disk'));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await renderLoaded();
+    await pick(new Date(2026, 8, 10));
+    expect(alert).toHaveBeenCalledWith(
+      'That didn’t save',
+      'The date is as it was. What you talked about at this visit is showing on Nyx’s Home again.',
+    );
+    await waitFor(() => expect(screen.queryByText('Talked about at this visit')).toBeNull());
+  });
+
+  it('an earlier move with nothing talked about writes no retraction row and shows no snackbar', async () => {
+    await renderLoaded();
+    await pick(new Date(2026, 8, 10));
+    expect(mockRetractAll).toHaveBeenCalledTimes(1);
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(useSnackbarStore.getState().visible).toBe(false);
   });
 
   it('moving the visit LATER leaves the answers alone', async () => {
