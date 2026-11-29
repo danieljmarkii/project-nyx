@@ -9,17 +9,21 @@
 //       and a `Rollback-Of:` trailer; prints the digest line. `--issues` is every issue the
 //       PR's title, body and head branch name, read from GitHub (required: the squash body is not the PR
 //       body); `--labels` is the labels of those and `check`'s (absent counts as
-//       protected). When the deny list would hold the reverted PR, prints the Linear writes
-//       the session must make before the rollback merges (CUL-2910). Nothing it writes
+//       protected; they shape the reopen comment). Prints the Linear writes the session must
+//       make before the rollback merges, for every rollback (CUL-2910, CUL-2918). Nothing it writes
 //       names an issue, and it refuses a branch that names one. Refusals as `check`.
 //   node --experimental-strip-types scripts/steward/rollback-cli.ts deployed <merge-sha> --merged-at <iso> [--now <iso>] < runs.json
 //       Reads the deploy workflow's runs (actions_list output) and prints PASS (exit 0),
 //       WAIT (exit 2) or FAIL (exit 1) with the `Needs you` line to post.
 //   node --experimental-strip-types scripts/steward/rollback-cli.ts landing <base> <head> <landed-tree> [--body <file>]
 //       merge-check.sh's question: is this landing exactly one rollback? Prints
-//       `<sha>\t#<pr>` (exit 0), or exit 1 with the reason. Exit 4 is a rollback whose
+//       `<sha>\t#<pr>` (exit 0), or exit 6 (not a rollback) with the reason. Exit 4 is a rollback whose
 //       reopens are not recorded (CUL-2914): `UNRECORDED: <sha>\t#<pr>\t<why>`, held for the
-//       PM. `--body` is the rollback PR's body, saved from GitHub.
+//       PM. `--body` is the rollback PR's body, saved from GitHub. Exit 5 (CUL-2918) is a
+//       branch that reverts a commit on main, or carries a trailer, and is not one clean
+//       `apply` landing: `HAND: <sha>\t#<pr>\t<why>`, held for the PM whatever else it is.
+//       Exit 6 is the one "not a rollback" (no revert of main, no trailer); `landing` never
+//       exits 1, so merge-check holds on any code but 0 and 6.
 //
 // Exit 3 is "could not tell", never a pass.
 
@@ -27,7 +31,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 
 import { readLanding } from './landing.ts';
-import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, MIGRATIONS, namedIssues, protection, refusal, reopensFloor, reopensProblem, TRAILER, withoutIssues, writeLines, type Commit, type LedgerEntry, type Run } from './rollback.ts';
+import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, MIGRATIONS, namedIssues, protection, refusal, reopensFloor, reopensProblem, revertedShas, TRAILER, withoutIssues, writeLines, type Commit, type LedgerEntry, type Run } from './rollback.ts';
 
 const BASE = 'origin/main';
 const git = (args: string[]) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 1 << 28 }).trim();
@@ -36,6 +40,10 @@ const ok = (args: string[]) => spawnSync('git', args, { stdio: 'ignore' }).statu
 class Refused extends Error {}
 class Unknown extends Error {}
 class Unrecorded extends Error {}
+class Hand extends Error {}
+// Its own exit code (6): merge-check reads only 6 as "not a rollback", so a crash that
+// exits 1 before the try below (a module that fails to load) holds (adversarial pass 2).
+class NotRollback extends Error {}
 
 function readCommit(sha: string, base: string): Commit {
   const parents = git(['rev-list', '--parents', '-n', '1', sha]).split(' ').length - 1;
@@ -116,15 +124,61 @@ function apply(pr: number, rawWhy: string, labels: string[] | null, prIssues: st
   for (const line of writeLines(writes, pr, prIssues === null)) console.log(line);
 }
 
-/** Exactly one `Rollback-Of:` commit on the branch, and the landing is its revert and nothing else. */
+/** The PR a commit on main names in its subject, or `?`. */
+const prOf = (sha: string) => /\(#(\d+)\)$/.exec(git(['log', '-1', '--format=%s', sha]))?.[1] ?? '?';
+
+/**
+ * Is this landing exactly one `apply` rollback? Not a rollback at all (exit 1) only when the
+ * branch neither reverts a commit on main nor carries a trailer (CUL-2918). Once it does,
+ * anything short of a clean `apply` landing is held as a hand made revert (exit 5), never
+ * judged as an ordinary PR: a fake trailer, a refusal, a second revert, a check that broke.
+ */
 function landing(base: string, head: string, landedTree: string, body: string | null): string {
   const fork = git(['merge-base', base, head]);
+  const messages = git(['log', '--format=%B%x00', `${fork}..${head}`]).split('\0').map((message) => ({ message }));
+  const onMain: string[] = [];
+  for (const short of revertedShas(messages)) {
+    const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${short}^{commit}`], { encoding: 'utf8' });
+    const full = r.status === 0 ? r.stdout.trim() : '';
+    // A sha this clone cannot resolve (shallow, ambiguous) may be on main: held, never skipped.
+    if (!full) throw new Hand(`${short}\t#?\tthe branch says it reverts ${short}, which this clone cannot resolve`);
+    if (ok(['merge-base', '--is-ancestor', full, base])) onMain.push(full);
+    // The branch undoing its own commit is fine. Any other commit off main (the feature
+    // commit a squash merge was made from, adversarial pass 2) may carry main's change.
+    else if (!ok(['merge-base', '--is-ancestor', full, head])) throw new Hand(`${full}\t#?\tthe branch reverts ${full.slice(0, 7)}, which is neither on main nor its own commit (a squashed PR's own commit?)`);
+  }
   const named = new Set(
     git(['log', '--format=%(trailers:key=' + TRAILER + ',valueonly)', `${fork}..${head}`])
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean),
   );
+  if (!onMain.length && !named.size) throw new NotRollback(`the branch reverts no commit on ${base} and carries no ${TRAILER} trailer`);
+  const held = (sha: string, why: string) => new Hand(`${sha}\t#${prOf(sha)}\tthe branch reverts it by hand, not with rollback-cli.ts apply (${why}), so no ledger line records its reopens and its issues' labels go unread`);
+  let sha = '';
+  let landed: unknown;
+  let c: Commit;
+  try {
+    ({ sha, landed, c } = applyLanding(base, landedTree, named));
+  } catch (e) {
+    if (e instanceof Unrecorded || e instanceof Hand) throw e;
+    const shown = onMain[0] ?? (/^[0-9a-f]{40}$/.test([...named][0] ?? '') ? [...named][0] : '');
+    throw held(shown || 'its trailer', e instanceof Error ? e.message : String(e));
+  }
+  // A second revert beside it needs no check of its own: anything it changes is outside
+  // the validated revert's tree, which applyLanding already refused (held above).
+  // A rollback lands only once its reopens are recorded (CUL-2914); every rollback owes
+  // them (CUL-2918). The floor is recomputed from the reverted PR itself, so a hand built
+  // ledger line cannot say 0.
+  const reopens = (landed as { rollbacks: LedgerEntry[] }).rollbacks.at(-1)?.reopens ?? 0;
+  const floor = reopensFloor(namedIssues(c.subject, c.body));
+  const unrecorded = reopensProblem(reopens, floor, body);
+  if (unrecorded) throw new Unrecorded(`${sha}\t#${prOf(sha)}\t${unrecorded}`);
+  return `${sha}\t#${prOf(sha)}`;
+}
+
+/** Exactly one `Rollback-Of:` trailer, and the landing is its revert and one ledger line. */
+function applyLanding(base: string, landedTree: string, named: Set<string>): { sha: string; landed: unknown; c: Commit } {
   if (named.size !== 1) throw new Refused(`${named.size} ${TRAILER} trailers on the branch, not one`);
   const sha = [...named][0];
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Refused(`${TRAILER} names ${sha}, not a full sha`);
@@ -147,13 +201,7 @@ function landing(base: string, head: string, landedTree: string, body: string | 
   const landed = read(landedTree);
   const ledger = ledgerAddsOne(read(base), landed, sha);
   if (ledger) throw new Refused(ledger);
-  // A protected rollback lands only once its reopens are recorded (CUL-2914). The floor is
-  // recomputed from the reverted PR itself, so a hand built ledger line cannot say 0.
-  const reopens = (landed as { rollbacks: LedgerEntry[] }).rollbacks.at(-1)?.reopens ?? 0;
-  const floor = reopensFloor(protection(c, [], readLanding(`${sha}^`, sha).changedLines), namedIssues(c.subject, c.body));
-  const unrecorded = reopensProblem(reopens, floor, body);
-  if (unrecorded) throw new Unrecorded(`${sha}\t#${pr}\t${unrecorded}`);
-  return `${sha}\t#${pr}`;
+  return { sha, landed, c };
 }
 
 function deployed(args: string[]): number {
@@ -231,7 +279,13 @@ function main(): number {
 try {
   process.exitCode = main();
 } catch (e) {
-  if (e instanceof Unrecorded) {
+  if (e instanceof NotRollback) {
+    console.log(`NOT A ROLLBACK: ${e.message}`);
+    process.exitCode = 6;
+  } else if (e instanceof Hand) {
+    console.log(`HAND: ${e.message}`);
+    process.exitCode = 5;
+  } else if (e instanceof Unrecorded) {
     console.log(`UNRECORDED: ${e.message}`);
     process.exitCode = 4;
   } else if (e instanceof Refused) {

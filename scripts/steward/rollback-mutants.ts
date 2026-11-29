@@ -2,7 +2,7 @@
 // proven by mutation, not by reading the test). Each mutant replaces ONE exact string, runs
 // the rollback and deploy suites, expects them RED, and restores the file whatever happens.
 //
-//   node --experimental-strip-types scripts/steward/rollback-mutants.ts
+//   node --experimental-strip-types scripts/steward/rollback-mutants.ts [<part of a check's name>]
 //
 // Exit 0 when every mutant is killed; 1 when one survives or an anchor no longer matches
 // exactly once (fix the mutant, never skip it).
@@ -34,7 +34,7 @@ const MUTANTS: Mutant[] = [
   { check: 'a landing with more than the revert is no rollback', file: CLI, from: 'if (extra.length) throw', to: 'if (extra.length < 0) throw' },
   { check: 'apply writes the ledger line', file: CLI, from: '(raw as { rollbacks: LedgerEntry[] }).rollbacks.push(entry);', to: '' },
   // A protected rollback reopens its issues (CUL-2910).
-  { check: 'a protected rollback owes writes', file: R, from: 'if (!r.reasons.length) return [];', to: 'if (r.reasons.length >= 0) return [];' },
+  { check: 'every rollback owes writes (CUL-2918)', file: R, from: '  const reasons = r.reasons.length ? r.reasons : [EVERY_ROLLBACK];\n', to: '  if (!r.reasons.length) return [];\n  const reasons = r.reasons;\n' },
   { check: 'protection is the deny list verdict', file: R, from: 'return selfMerge({ files: c.files, deploys: [], changedLines, labels }).reasons;', to: 'return [];' },
   { check: 'protection reads the labels', file: R, from: 'deploys: [], changedLines, labels })', to: 'deploys: [], changedLines, labels: [] })' },
   { check: 'every named issue is reopened', file: R, from: "const issues = r.issues.length ? r.issues : [null];", to: "const issues = r.issues.slice(0, 1);" },
@@ -57,18 +57,32 @@ const MUTANTS: Mutant[] = [
   { check: 'the ledger line records its reopens', file: R, from: '!Number.isInteger(e.reopens) ||', to: '' },
   { check: 'apply records the reopens it owes', file: CLI, from: 'reopens: writes.length };', to: 'reopens: 0 };' },
   { check: 'a ledger line below the floor is refused', file: R, from: 'if (reopens < floor) return', to: 'if (reopens < 0) return' },
-  { check: 'the floor holds a protected revert', file: R, from: 'reasons.length ? Math.max(1, issues.length) : 0', to: '0' },
+  { check: 'every rollback has a floor of one (CUL-2918)', file: R, from: '=> Math.max(1, issues.length);', to: '=> issues.length;' },
   { check: "the floor counts the squash commit's issues", file: R, from: 'Math.max(1, issues.length)', to: '1' },
   { check: 'a body not passed holds', file: R, from: 'if (body === null) return', to: 'if (false) return' },
   { check: 'a body without the line holds', file: R, from: 'if (!said.length) return', to: 'if (false) return' },
   { check: 'a body with another count holds', file: R, from: 'if (said.some((n) => n !== reopens)) return', to: 'if (false) return' },
   { check: 'the line is a whole phrase', file: R, from: '/(?<![A-Za-z0-9])reopens (', to: '/reopens (' },
   { check: 'the landing refuses an unrecorded rollback', file: CLI, from: 'if (unrecorded) throw new Unrecorded(', to: 'if (false) throw new Unrecorded(' },
-  { check: 'the landing recomputes the floor', file: CLI, from: 'reopensFloor(protection(c, [], readLanding(`${sha}^`, sha).changedLines), ', to: 'reopensFloor([], ' },
+  { check: 'the landing recomputes the floor', file: CLI, from: 'const floor = reopensFloor(namedIssues(c.subject, c.body));', to: 'const floor = 0;' },
   { check: 'the landing reads the body', file: CLI, from: "file ? fs.readFileSync(file, 'utf8') : null", to: 'null' },
   { check: 'merge-check passes the body', file: MC, from: '[ -n "$body_file" ] && rb_args+=(--body "$body_file")', to: 'true' },
   { check: 'merge-check holds an unrecorded rollback', file: MC, from: 'elif [ "$rb_rc" -eq 4 ]; then', to: 'elif false; then' },
   { check: 'the hold applies when nothing deploys too', file: MC, from: '  if [ -n "$rollback_unrecorded" ]; then\n    tab=', to: '  if [ -n "$rollback_unrecorded" ] && [ -n "$deploy_fns" ]; then\n    tab=' },
+  // A hand made revert is held as a rollback (CUL-2918), and adversarial pass 1's breaks.
+  { check: 'a hand made revert is found', file: R, from: '[...message.matchAll(REVERTS)]', to: '[]' },
+  { check: 'a short sha is a revert too', file: R, from: '([0-9a-f]{7,40})\\b/gim', to: '([0-9a-f]{40})\\b/gim' },
+  { check: 'the revert line starts the line', file: R, from: '/^[ \\t]*This reverts commit', to: '/This reverts commit' },
+  { check: 'an indented revert line counts (squash merge)', file: R, from: '/^[ \\t]*This reverts commit', to: '/^This reverts commit' },
+  { check: 'a revert of main makes the branch a rollback case', file: CLI, from: 'if (!onMain.length && !named.size) throw new NotRollback(', to: 'if (!named.size) throw new NotRollback(' },
+  { check: 'a refusal after a revert or trailer holds, never exit 1', file: CLI, from: '    if (e instanceof Unrecorded || e instanceof Hand) throw e;\n', to: '    throw e;\n' },
+  { check: 'only a commit on main counts', file: CLI, from: "if (ok(['merge-base', '--is-ancestor', full, base])) onMain.push(full);", to: 'onMain.push(full);' },
+  { check: 'an unresolvable sha holds', file: CLI, from: 'if (!full) throw new Hand(', to: 'if (!full) continue;\n    if (full) throw new Hand(' },
+  { check: 'a revert of a commit off main and off the branch holds', file: CLI, from: "    else if (!ok(['merge-base', '--is-ancestor', full, head])) throw new Hand(", to: '    else if (false) throw new Hand(' },
+  { check: '"not a rollback" has its own exit code', file: CLI, from: 'process.exitCode = 6;', to: 'process.exitCode = 1;' },
+  { check: 'merge-check reads only exit 6 as not a rollback', file: MC, from: 'elif [ "$rb_rc" -ne 0 ] && [ "$rb_rc" -ne 6 ]; then', to: 'elif [ "$rb_rc" -ne 0 ] && [ "$rb_rc" -ne 1 ]; then' },
+  { check: 'merge-check holds a hand made revert', file: MC, from: 'elif [ "$rb_rc" -eq 5 ]; then', to: 'elif false; then' },
+  { check: 'the hand hold applies when nothing deploys too', file: MC, from: '  if [ -n "$rollback_hand" ]; then\n    tab=', to: '  if [ -n "$rollback_hand" ] && [ -n "$deploy_fns" ]; then\n    tab=' },
   // Detection: what counts as the deploy check failing.
   { check: 'a failed run is a failure', file: R, from: "done.conclusion === 'success'", to: "done.conclusion !== 'cancelled'" },
   { check: 'no run in the window is a failure', file: R, from: "verdict: 'FAIL', why: `no deploy run", to: "verdict: 'PASS', why: `no deploy run" },
@@ -85,8 +99,12 @@ const MUTANTS: Mutant[] = [
 
 const SUITES = ['scripts/steward/rollback.test.ts', 'scripts/edge-deploy/plan.test.ts', 'scripts/edge-deploy/records.test.ts', 'guards/mergeCheck.test.ts'];
 
+// An optional argument runs only the mutants whose check contains it.
+const only = process.argv[2];
+const RUN = only ? MUTANTS.filter((m) => m.check.includes(only)) : MUTANTS;
+
 let survived = 0;
-for (const m of MUTANTS) {
+for (const m of RUN) {
   const abs = path.join(ROOT, m.file);
   const original = fs.readFileSync(abs, 'utf8');
   if (original.split(m.from).length !== 2) {
@@ -105,5 +123,5 @@ for (const m of MUTANTS) {
     fs.writeFileSync(abs, original);
   }
 }
-console.log(survived ? `${survived} of ${MUTANTS.length} survived` : `all ${MUTANTS.length} killed`);
+console.log(survived ? `${survived} of ${RUN.length} survived` : `all ${RUN.length} killed`);
 process.exit(survived ? 1 : 0);

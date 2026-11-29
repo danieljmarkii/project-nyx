@@ -42,7 +42,9 @@
 #               Left out, the verdict holds: a Live harm label is never unread.
 #   --body      a file holding this PR's body, saved from GitHub. A protected rollback is
 #               held until its body says `reopens N issues` with the N its ledger line
-#               records (CUL-2914); left out, such a rollback holds.
+#               records (CUL-2914); left out, such a rollback holds. A hand made revert
+#               of a commit on main (no `Rollback-Of:` trailer) holds whatever it says
+#               (CUL-2918): make it again with rollback-cli.ts apply.
 #   --applied   the migration number the PM typed `apply <NNN>` for, passed only after
 #               `list_migrations` shows it applied. Opens a PR that is that migration alone.
 #   --verify    also type check the simulated landing when it differs from this branch's
@@ -728,7 +730,9 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
   # Gate files still stop for the PM: restoring an old gate is still a gate change.
   # Asked whatever the landing deploys: a protected rollback whose reopens are not recorded
   # (exit 4, CUL-2914) is held even on open paths, so a reverted fix never lands unseen.
-  rollback_of="" rollback_unrecorded=""
+  # So is a hand made revert of a commit on main that went around `apply` (exit 5,
+  # CUL-2918), protected or not: the labels that would say which live in Linear.
+  rollback_of="" rollback_unrecorded="" rollback_hand=""
   rb_args=("$base" "$head" "$landed_tree")
   [ -n "$body_file" ] && rb_args+=(--body "$body_file")
   rb_out=$(node --experimental-strip-types --no-warnings "$script_dir/rollback-cli.ts" landing "${rb_args[@]}" 2>/dev/null)
@@ -737,6 +741,12 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
     rollback_of="$rb_out"
   elif [ "$rb_rc" -eq 4 ]; then
     rollback_unrecorded="${rb_out#UNRECORDED: }"
+  elif [ "$rb_rc" -eq 5 ]; then
+    rollback_hand="${rb_out#HAND: }"
+  elif [ "$rb_rc" -ne 0 ] && [ "$rb_rc" -ne 6 ]; then
+    # Only exit 6 says "not a rollback"; anything else, a crash exiting 1 included, could
+    # not tell, and could not tell is never "not a rollback" (CUL-2918).
+    rollback_hand="the branch"$'\t'"(unread)"$'\t'"the rollback check could not run (exit $rb_rc), so it holds"
   fi
   if [ -n "$rollback_of" ]; then
     tab=$'\t'
@@ -773,6 +783,13 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
     rb_what="${rollback_unrecorded%"$tab"*}"
     sm_out=$(printf 'self-merge: held\n  held      a protected rollback of %s (%s) whose reopens are not recorded: %s (CUL-2914)\n%s' \
       "${rb_what%%"$tab"*}" "${rb_what##*"$tab"}" "${rollback_unrecorded##*"$tab"}" "$(printf '%s\n' "$sm_out" | tail -n +2)")
+    sm_rc=1
+  fi
+  if [ -n "$rollback_hand" ]; then
+    tab=$'\t'
+    rb_what="${rollback_hand%"$tab"*}"
+    sm_out=$(printf 'self-merge: held\n  held      a hand made revert of %s (%s), held as a rollback: %s (CUL-2918)\n%s' \
+      "${rb_what%%"$tab"*}" "${rb_what##*"$tab"}" "${rollback_hand##*"$tab"}" "$(printf '%s\n' "$sm_out" | tail -n +2)")
     sm_rc=1
   fi
   if [ -z "$gate_files" ] && [ -z "$deploy_fns" ] && [ -z "$deploy_unknown" ] && [ -z "$deploy_state" ]; then

@@ -1272,7 +1272,7 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(head(s)).toBe(bad);
 
       // A perfect landing in every other respect: the revert and its one ledger line.
-      git(s, ['revert', '--no-edit', bad]);
+      git(s, ['revert', '--no-commit', bad]);
       write(s, 'scripts/steward/rollbacks.json', JSON.stringify({ rollbacks: [{ pr: 42, sha: bad, subject: 'Add a table (#42)', files: ['lib/shared.ts', 'supabase/migrations/003_add.sql'], why: 'x', date: '2026-11-24', reopens: 1 }] }, null, 2) + '\n');
       commitAll(s, `Revert by hand\n\nRollback-Of: ${bad}`);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
@@ -1305,6 +1305,8 @@ describe('scripts/steward/merge-check.sh', () => {
       commitAll(s, 'and a fix');
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
       const r = check(s);
+      // Held as a hand made revert, never judged as an ordinary PR (CUL-2918, adversarial pass 1).
+      expect(r.out).toMatch(/held      a hand made revert of [0-9a-f]{40} \(#41\), held as a rollback: .*\(the landing changes more than the revert: lib\/shared\.ts\)/);
       // Refused before the reopens step: a landing that reached it would say so (CUL-2914).
       expect(r.out).not.toContain('reopens are not recorded');
       expect(r.out).not.toContain('production: a rollback of');
@@ -1326,7 +1328,7 @@ describe('scripts/steward/merge-check.sh', () => {
       git(fx.mainClone, ['merge', '--quiet', '--no-ff', '-m', 'Merge side (#46)', 'FETCH_HEAD']);
       git(fx.mainClone, ['push', '--quiet', 'origin', 'main']);
       const s = rollbackBranch(fx);
-      git(s, ['revert', '--no-edit', sideSha]);
+      git(s, ['revert', '--no-commit', sideSha]);
       write(s, 'scripts/steward/rollbacks.json', JSON.stringify({ rollbacks: [{ pr: 46, sha: sideSha, subject: 'Side change (#46)', files: ['lib/shared.ts'], why: 'x', date: '2026-11-24', reopens: 1 }] }, null, 2) + '\n');
       commitAll(s, `Rollback\n\nRollback-Of: ${sideSha}`);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
@@ -1364,6 +1366,7 @@ describe('scripts/steward/merge-check.sh', () => {
       git(s, ['commit', '--quiet', '--amend', '-m', `Rollback by hand\n\nRollback-Of: ${bad}`]);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
       const r = check(s);
+      expect(r.out).toContain(`a hand made revert of ${bad} (#41), held as a rollback`);
       // Refused before the reopens step: a landing that reached it would say so (CUL-2914).
       expect(r.out).not.toContain('reopens are not recorded');
       expect(r.out).not.toContain('production: a rollback of');
@@ -1372,19 +1375,22 @@ describe('scripts/steward/merge-check.sh', () => {
 
     // CUL-2914: the hold is asked whatever the landing deploys, so a reverted fix on open
     // paths (a docs fix whose issue is Live harm) cannot land past its reopen unseen.
-    it('a rollback that deploys nothing holds on its reopens only when they are owed', () => {
+    it('a rollback that deploys nothing holds on its reopens, protected or not (CUL-2918)', () => {
       const fx = fixture();
       landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
       landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
       const bad = head(fx.mainClone);
 
-      // Unprotected: owes nothing and needs no line. A rollback that deploys nothing still
-      // waits for the PM on its ledger line, a gate file; the reopen is not among its reasons.
+      // Not protected on its paths, words or labels: it owes its reopen all the same, since
+      // labels live in Linear (CUL-2918, ruled (a)). Held on it until recorded; recorded, it
+      // still waits for the PM on its ledger line, a gate file.
       const open = rollbackBranch(fx);
       const a = rollback(open, ['apply', '48', '--why', 'wrong notes', '--issues', 'none', '--labels', 'none']);
-      expect(a.out).toContain('no issue writes');
+      expect(a.out).toContain('save_issue new (team Culprit, #48 named no issue)');
       git(open, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
-      const r = check(open);
+      const owed = check(open);
+      expect(owed.out).toContain(`a protected rollback of ${bad} (#48) whose reopens are not recorded`);
+      const r = check(open, ['--body', body('rollback · #48 Notes (#48) · wrong notes · reopens 1 issue')]);
       expect(r.out).toContain('held      scripts/steward/rollbacks.json');
       expect(r.out).not.toContain('reopens are not recorded');
 
@@ -1398,6 +1404,119 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(held.code).toBe(2);
       const done = check(prot, ['--body', body('rollback · #48 Notes (#48) · wrong notes · reopens 1 issue')]);
       expect(done.out).not.toContain('reopens are not recorded');
+    });
+
+    // CUL-2918: a plain `git revert` (no trailer, no ledger line) is not an ordinary PR. Its
+    // reverted fix may be protected by labels alone, which the check cannot read, so it is
+    // held as a rollback whether its paths are protected or open.
+    it('a hand made revert of a protected or an unprotected squash merge is held as a rollback', () => {
+      const fx = fixture();
+      landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
+      landOnMain(fx, { 'lib/shared.ts': BAD }, 'Make shared two (#41)');
+      const prot = head(fx.mainClone);
+      landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
+      const open = head(fx.mainClone);
+      const held = (sha: string, pr: string, branch: string) => {
+        const s = cloneOf(fx, branch);
+        git(s, ['checkout', '--quiet', '-b', `claude/${branch}`]);
+        git(s, ['revert', '--no-edit', sha]);
+        git(s, ['push', '--quiet', '-u', 'origin', `claude/${branch}`]);
+        for (const args of [[], ['--labels', 'none', '--body', body('reopens 1 issue')]]) {
+          const r = check(s, args);
+          expect(r.out).toContain(`self-merge: held\n  held      a hand made revert of ${sha} (${pr}), held as a rollback: the branch reverts it by hand, not with rollback-cli.ts apply`);
+          expect(r.out).not.toContain('production: a rollback of');
+          expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
+          expect(r.code).toBe(2);
+        }
+        return s;
+      };
+      held(prot, '#41', 'revert-prot');
+      held(open, '#48', 'revert-open');
+    });
+
+    // Adversarial pass 1: a trailer that names the hand revert itself, and a revert brought
+    // in by `git merge --squash`, which indents git's line.
+    it('a fake trailer or a squash merged revert is still held', () => {
+      const fx = fixture();
+      landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
+      landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
+      const notes = head(fx.mainClone);
+      const fake = cloneOf(fx, 'fake');
+      git(fake, ['checkout', '--quiet', '-b', 'claude/fake']);
+      git(fake, ['revert', '--no-commit', notes]);
+      commitAll(fake, `Revert notes\n\nThis reverts commit ${notes}.\n\nRollback-Of: ${notes}`);
+      git(fake, ['push', '--quiet', '-u', 'origin', 'claude/fake']);
+      const f = check(fake);
+      expect(f.out).toContain(`a hand made revert of ${notes} (#48), held as a rollback`);
+      expect(lastLine(f.out)).toBe('MERGE CHECK: REVIEW');
+
+      const sq = cloneOf(fx, 'squash');
+      git(sq, ['checkout', '--quiet', '-b', 'side']);
+      git(sq, ['revert', '--no-edit', notes]);
+      git(sq, ['checkout', '--quiet', '-b', 'claude/squash', 'origin/main']);
+      git(sq, ['merge', '--quiet', '--squash', 'side']);
+      git(sq, ['commit', '--quiet', '--no-edit']);
+      expect(git(sq, ['log', '-1', '--format=%B'])).toMatch(/^[ \t]+This reverts commit/m);
+      git(sq, ['push', '--quiet', '-u', 'origin', 'claude/squash']);
+      const q = check(sq);
+      expect(q.out).toContain(`a hand made revert of ${notes} (#48), held as a rollback`);
+      expect(lastLine(q.out)).toBe('MERGE CHECK: REVIEW');
+
+      // Adversarial pass 2: the feature commit a squash merge was made from is not on main,
+      // but its revert takes the squash's change off main. Held.
+      const feat = cloneOf(fx, 'feat');
+      git(feat, ['checkout', '--quiet', '-b', 'feat-notes']);
+      write(feat, 'docs/notes.md', 'three\n');
+      commitAll(feat, 'notes three');
+      const featSha = head(feat);
+      git(feat, ['push', '--quiet', '-u', 'origin', 'feat-notes']);
+      landOnMain(fx, { 'docs/notes.md': 'three\n' }, 'Notes three (#49)');
+      const pre = cloneOf(fx, 'pre');
+      git(pre, ['fetch', '--quiet', 'origin', 'feat-notes']);
+      git(pre, ['checkout', '--quiet', '-b', 'claude/pre']);
+      git(pre, ['revert', '--no-edit', featSha]);
+      git(pre, ['push', '--quiet', '-u', 'origin', 'claude/pre']);
+      const pr = check(pre);
+      expect(pr.out).toContain(`the branch reverts ${featSha.slice(0, 7)}, which is neither on main nor its own commit`);
+      expect(lastLine(pr.out)).toBe('MERGE CHECK: REVIEW');
+
+      // A sha this clone cannot resolve may be on main: held, never skipped.
+      const lost = cloneOf(fx, 'lost');
+      git(lost, ['checkout', '--quiet', '-b', 'claude/lost']);
+      write(lost, 'docs/other.md', 'x\n');
+      commitAll(lost, 'Revert old notes\n\nThis reverts commit 1234567890abcdef1234.');
+      git(lost, ['push', '--quiet', '-u', 'origin', 'claude/lost']);
+      const l = check(lost);
+      expect(l.out).toContain('the branch says it reverts 1234567890abcdef1234, which this clone cannot resolve');
+      expect(lastLine(l.out)).toBe('MERGE CHECK: REVIEW');
+    });
+
+    it('a hand made revert beside an apply commit is still held; a revert of a branch commit is not', () => {
+      const fx = fixture();
+      landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
+      landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
+      const notes = head(fx.mainClone);
+      landOnMain(fx, { 'lib/shared.ts': BAD }, 'Make shared two (#41)');
+      const s = rollbackBranch(fx);
+      expect(rollback(s, ['apply', '41', '--why', 'deploy check failed']).code).toBe(0);
+      git(s, ['revert', '--no-edit', notes]);
+      git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const r = check(s, ['--body', body('reopens 1 issue')]);
+      expect(r.out).toContain(`a hand made revert of ${notes} (#48), held as a rollback`);
+      expect(r.code).toBe(2);
+
+      // The branch undoing its own work is no revert of main.
+      const own = cloneOf(fx, 'own');
+      git(own, ['checkout', '--quiet', '-b', 'claude/own']);
+      write(own, 'docs/notes.md', 'three\n');
+      commitAll(own, 'wip');
+      git(own, ['revert', '--no-edit', 'HEAD']);
+      write(own, 'docs/other.md', 'x\n');
+      commitAll(own, 'Other notes');
+      git(own, ['push', '--quiet', '-u', 'origin', 'claude/own']);
+      const o = check(own);
+      expect(o.out).not.toContain('hand made revert');
+      expect(lastLine(o.out)).toBe('MERGE CHECK: CLEAN');
     });
 
     it('a hand built ledger line cannot record 0 reopens for a protected revert', () => {

@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, namedIssues, NO_RUN_MINUTES, protection, refusal, reopensFloor, reopensLine, reopensProblem, withoutIssues, writeLines, type Commit, type Run } from './rollback.ts';
+import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, namedIssues, NO_RUN_MINUTES, protection, refusal, reopensFloor, reopensLine, reopensProblem, revertedShas, withoutIssues, writeLines, type Commit, type Run } from './rollback.ts';
 
 const SHA = 'a'.repeat(40);
 const LATER = 'b'.repeat(40);
@@ -164,17 +164,21 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
     expect(writeLines(w, 41).join('\n')).toMatch(/save_issue new .*labels \["Live harm","Waiting on PM"\]/);
   });
 
-  it('an unprotected rollback owes no writes', () => {
-    expect(issueWrites({ ...base, issues: ['CUL-77'], reasons: [] })).toEqual([]);
-    expect(writeLines([], 41)).toEqual(['unprotected: the deny list would not hold the reverted PR; no issue writes']);
+  // CUL-2918, ruled (a): labels-only protection is unreadable, so every rollback reopens.
+  it('a rollback the deny list would not hold reopens its issues too', () => {
+    const w = issueWrites({ ...base, issues: ['CUL-77'], reasons: [] });
+    expect(w).toHaveLength(1);
+    expect(w[0]).toMatchObject({ issue: 'CUL-77', state: 'Todo', addLabels: ['Live harm', 'Waiting on PM'] });
+    expect(w[0].comment).toContain("Protected because: every rollback counts as protected, since its issues' labels live in Linear (CUL-2918)");
+    expect(issueWrites({ ...base, issues: [], reasons: [] })).toHaveLength(1);
   });
 
   // CUL-2914: the writes are printed, so the landing checks the session SAID it made them.
   describe('a protected rollback lands only once its reopens are recorded (CUL-2914)', () => {
-    it('owes nothing when unprotected, and at least one per squash commit issue when protected', () => {
-      expect(reopensFloor([], ['CUL-77'])).toBe(0);
-      expect(reopensFloor(['lib/shared.ts: product code'], [])).toBe(1);
-      expect(reopensFloor(['lib/shared.ts: product code'], ['CUL-77', 'CUL-78'])).toBe(2);
+    it('every rollback owes at least one, and one per squash commit issue (CUL-2918)', () => {
+      expect(reopensFloor([])).toBe(1);
+      expect(reopensFloor(['CUL-77'])).toBe(1);
+      expect(reopensFloor(['CUL-77', 'CUL-78'])).toBe(2);
     });
 
     it('an unprotected rollback needs no line', () => {
@@ -260,12 +264,12 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
       expect(out).toContain('put "reopens 1 issue" beside the digest line');
     });
 
-    it('a rollback of an unprotected PR prints no writes', () => {
+    it('a rollback of a PR the deny list would not hold still prints its writes (CUL-2918)', () => {
       const out = apply(42, 'none');
-      expect(out).toContain('unprotected: the deny list would not hold the reverted PR; no issue writes');
-      expect(out).not.toContain('save_issue');
-      expect(out).not.toContain('REQUIRED');
-      expect(JSON.parse(fs.readFileSync(path.join(work, LEDGER), 'utf8')).rollbacks.at(-1).reopens).toBe(0);
+      expect(out).toContain('REQUIRED before the rollback merges');
+      expect(out).toContain('save_issue CUL-78: state Todo, addLabels ["Live harm","Waiting on PM"]');
+      expect(out).toContain('every rollback counts as protected');
+      expect(JSON.parse(fs.readFileSync(path.join(work, LEDGER), 'utf8')).rollbacks.at(-1).reopens).toBe(1);
     });
 
     it('the same unprotected PR with a Live harm issue, or labels unread, is protected', () => {
@@ -304,5 +308,23 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
       expect(out).toMatch(/^ROLLBACK [0-9a-f]{40} #41 Fix the read \(#41\)$/m);
       expect(out).toContain('issues: CUL-77 (');
     });
+  });
+});
+
+describe('a hand made revert is held as a rollback (CUL-2918)', () => {
+  it("finds git's own revert line, full or short, indented by a squash merge", () => {
+    expect(revertedShas([{ message: `Revert "Notes (#48)"\n\nThis reverts commit ${SHA}.\n` }])).toEqual([SHA]);
+    expect(revertedShas([{ message: 'Revert "x"\n\nThis reverts commit ABCDEF1.\n' }])).toEqual(['abcdef1']);
+    expect(revertedShas([{ message: `Squashed commit of the following:\n\n    Revert "x"\n\n    This reverts commit ${SHA}.\n` }])).toEqual([SHA]);
+    expect(revertedShas([{ message: `x\r\n\r\nThis reverts commit ${SHA}.\r\n` }])).toEqual([SHA]);
+  });
+
+  it("a trailer excuses nothing here: apply's own revert is proven by the landing", () => {
+    expect(revertedShas([{ message: `Rollback #41: x\n\nThis reverts commit ${SHA}.\nwhy\n\nRollback-Of: ${SHA}` }])).toEqual([SHA]);
+    expect(revertedShas([{ message: `x\n\nThis reverts commit ${SHA}.\nThis reverts commit ${LATER}.` }, { message: `This reverts commit ${LATER}.` }])).toEqual([SHA, LATER]);
+  });
+
+  it('a message that only mentions a revert mid line is none', () => {
+    expect(revertedShas([{ message: `fix: as in "This reverts commit ${SHA}" upstream` }, { message: '' }])).toEqual([]);
   });
 });
