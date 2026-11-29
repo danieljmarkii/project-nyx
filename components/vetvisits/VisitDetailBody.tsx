@@ -205,13 +205,6 @@ function PlanRow({ title, sub, onPress }: { title: string; sub: string; onPress?
 }
 
 const styles = StyleSheet.create({
-  eyebrow: {
-    fontSize: theme.textXS,
-    fontWeight: theme.weightMedium,
-    textTransform: 'uppercase',
-    letterSpacing: theme.trackingWidest,
-    color: theme.colorTextTertiary,
-  },
   pageTitle: {
     fontSize: theme.textXL,
     fontWeight: theme.weightSemibold,
@@ -262,11 +255,6 @@ const styles = StyleSheet.create({
     fontSize: theme.textXS,
     color: theme.colorTextSecondary,
     marginTop: 2,
-  },
-  questionText: {
-    fontSize: theme.textMD,
-    lineHeight: theme.lineHeightBody,
-    color: theme.colorTextPrimary,
   },
   asked: {
     fontSize: theme.textXS,

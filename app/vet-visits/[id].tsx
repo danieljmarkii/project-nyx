@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Alert, ScrollView, Share, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { MoreHorizontal } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -101,6 +101,10 @@ export default function VetVisitScreen() {
   const [sheet, setSheet] = useState<VisitSheetKind | null>(null);
   const [crossing, setCrossing] = useState<{ newDay: string; items: VisitDateCrossing[] } | null>(null);
   const [dateBusy, setDateBusy] = useState(false);
+  // Claimed synchronously, before any await: two taps in one frame both read the state
+  // above as idle, and a second retraction of one answer is a second row (append-only).
+  const careWriting = useRef(false);
+  const dateWriting = useRef(false);
   const showSnackbar = useSnackbarStore((s) => s.show);
 
   const load = useCallback(async () => {
@@ -250,7 +254,8 @@ export default function VetVisitScreen() {
   }
 
   async function writeDate(newDay: string, takeOff: VisitDateCrossing[]) {
-    if (!detail || dateBusy) return;
+    if (!detail || dateWriting.current) return;
+    dateWriting.current = true;
     setDateBusy(true);
     try {
       const movedEarlier = newDay < detail.visit.visited_at;
@@ -285,6 +290,7 @@ export default function VetVisitScreen() {
       console.warn('[vet-visit] date save failed:', err);
       Alert.alert('That didn’t save', 'The date is as it was. Try that again in a moment.');
     } finally {
+      dateWriting.current = false;
       setDateBusy(false);
     }
   }
@@ -308,7 +314,8 @@ export default function VetVisitScreen() {
   // *Undo* (C-21), which writes the same answer again and nothing else.
   async function handleShowOnHomeAgain(answerId: string) {
     const answer = careAnswers.find((a) => a.id === answerId);
-    if (!detail || !answer || careBusyId) return;
+    if (!detail || !answer || careWriting.current) return;
+    careWriting.current = true;
     setCareBusyId(answerId);
     try {
       await retractCareAnswer(answerId);
@@ -323,6 +330,7 @@ export default function VetVisitScreen() {
       console.warn('[vet-visit] care retraction failed:', err);
       Alert.alert('That didn’t save', 'Nothing changed. Try that again in a moment.');
     } finally {
+      careWriting.current = false;
       setCareBusyId(null);
     }
   }

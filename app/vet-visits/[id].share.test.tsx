@@ -32,7 +32,21 @@ jest.mock('../../store/petStore', () => ({
 }));
 
 // Vet contacts (CUL-2766): the contact edit's sync, never reached here.
-jest.mock('../../lib/sync', () => ({ syncPendingVetVisits: jest.fn(() => Promise.resolve()) }));
+jest.mock('../../lib/sync', () => ({
+  syncPendingVetVisits: jest.fn(() => Promise.resolve()),
+  syncPendingMedications: jest.fn(() => Promise.resolve()),
+  syncPendingDietTrials: jest.fn(() => Promise.resolve()),
+}));
+jest.mock('../../lib/careAnswers', () => ({
+  CareAnswerRefused: class CareAnswerRefused extends Error {},
+  pushCareAnswers: jest.fn(async () => undefined),
+  readVisitCareAnswerRows: jest.fn(async () => []),
+  restoreCareAnswer: jest.fn(),
+  retractCareAnswer: jest.fn(),
+  retractVisitCareAnswers: jest.fn(async () => []),
+}));
+jest.mock('../../lib/dietTrialFacts', () => ({ readTrialScreenTrialId: jest.fn(async () => null) }));
+jest.mock('@react-native-community/datetimepicker', () => ({ __esModule: true, default: () => null }));
 jest.mock('../../components/vetvisits/VisitReports', () => ({ VisitReports: () => null }));
 jest.mock('../../lib/visitPaperwork', () => ({ captureVisitResults: jest.fn() }));
 jest.mock('../../lib/vetDocumentCapture', () => ({ isDocumentPickerAvailable: () => true }));
@@ -46,6 +60,8 @@ jest.mock('../../lib/vetVisits', () => {
     ...actual,
     readVetVisitDetail: jest.fn(async () => mockDetail),
     readAppointmentForVisit: jest.fn(async () => null),
+    readRecheckBooking: jest.fn(async () => null),
+    readVisitConsequence: jest.fn(async () => ({ isLatest: false, dayRelation: 'before_today' })),
   };
 });
 
@@ -77,16 +93,23 @@ beforeEach(() => {
   mockDetail = visit();
 });
 
-it('offers *Share* beside *Edit*, named for the record’s pet', async () => {
+// Correct the visit row 02 (CUL-2817, mock A3): ⋯ holds *Share*, and there is no *Edit*.
+async function openMenu() {
+  fireEvent.press(await screen.findByRole('button', { name: 'More options' }));
+  return screen.getByRole('button', { name: 'Share Nyx’s visit' });
+}
+
+it('offers *Share* under ⋯, named for the record’s pet, with no *Edit* beside it', async () => {
   render(<VetVisitScreen />);
-  expect(await screen.findByRole('button', { name: 'Share Nyx’s visit' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Edit Nyx’s visit' })).toBeTruthy();
+  expect(await openMenu()).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Edit Nyx’s visit' })).toBeNull();
+  expect(screen.queryByText(/Delete/)).toBeNull();
 });
 
-it('hands the record to the system share sheet as plain text', async () => {
+it('hands the record to the system share sheet as plain text, and closes the menu', async () => {
   const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
   render(<VetVisitScreen />);
-  const door = await screen.findByText('Share');
+  const door = await openMenu();
   await act(async () => {
     fireEvent.press(door);
   });
@@ -96,6 +119,7 @@ it('hands the record to the system share sheet as plain text', async () => {
   expect(message).toContain('Notes: Keep cleaning the left ear.');
   expect(message).not.toMatch(/vet said/i);
   expect(message).not.toContain('Mochi');
+  expect(screen.queryByTestId('visit-sheet-menu')).toBeNull();
 });
 
 it('says a sheet that cannot open, never swallows it', async () => {
@@ -103,7 +127,7 @@ it('says a sheet that cannot open, never swallows it', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   render(<VetVisitScreen />);
-  const door = await screen.findByText('Share');
+  const door = await openMenu();
   await act(async () => {
     fireEvent.press(door);
   });
@@ -115,4 +139,5 @@ it('draws no *Share* while there is no record to share', async () => {
   render(<VetVisitScreen />);
   expect(await screen.findByText('This visit is no longer on the record.')).toBeTruthy();
   expect(screen.queryByText('Share')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'More options' })).toBeNull();
 });

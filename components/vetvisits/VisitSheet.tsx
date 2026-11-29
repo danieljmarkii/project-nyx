@@ -137,7 +137,7 @@ export function VisitSheet({
     // Frame F8: focus moves to the sheet's title.
     const t = setTimeout(() => focusAccessibility(titleRef.current), 0);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Keyed on the field alone, on purpose: see the comment above.
   }, [kind]);
 
   // Unmounting with words still queued (the page left under the sheet) writes them.
@@ -156,7 +156,7 @@ export function VisitSheet({
   return (
     <Modal visible transparent animationType="slide" onRequestClose={() => void close()}>
       <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={styles.scrim} onPress={() => void close()} accessibilityLabel="Close" />
+        <Pressable style={styles.scrim} onPress={() => void close()} accessibilityLabel="Close" testID="visit-sheet-scrim" />
         <View
           style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
           accessibilityViewIsModal
