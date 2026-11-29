@@ -236,6 +236,12 @@ const MUTANTS: Mutant[] = [
   { check: 'the `**PR-NN** (CUL-NNN):` marker is read', file: 'page.ts', from: '    if (lead) hits.push(', to: '    if (false) hits.push(' },
   { check: 'the `**PR-NN** (…):` marker counts only where it leads a line', file: 'page.ts', from: String.raw`${'${'}LINE_LEAD}(\\*\\*PR-(`, to: String.raw`(\\*\\*PR-(` },
   { check: 'a phrase Hotspot is read per line', file: 'page.ts', from: ', ...pieces.flatMap(hotspotsOf)', to: '' },
+  // CUL-2915: a list item's second paragraph rejoins its note; a marker label nests to any depth.
+  { check: "a list item's note carries across a blank line", file: 'page.ts', from: '      if (open.length && inItem) held = open;\n', to: '' },
+  { check: 'only a list item carries across a blank line', file: 'page.ts', from: 'if (open.length && inItem) held', to: 'if (open.length) held' },
+  { check: 'only an indented line rejoins the held note', file: 'page.ts', from: 'if (INDENTED.test(line) && !NOTE_STOP', to: 'if (!NOTE_STOP' },
+  { check: 'a `**PR-NN** (…):` label nests to any depth', file: 'page.ts', from: "if (line[j] === '(') level++;", to: "if (line[j] === '(') level = 1;" },
+  { check: 'an unbalanced marker label is no marker', file: 'page.ts', from: "return line[j + 1] === ':' ? {", to: 'return true ? {' },
   { check: 'a build note stops at a quote mark or fence', file: 'page.ts', from: String.raw`|\||>|${'```'}|~~~|`, to: String.raw`|\||` },
   { check: '§ The sort states the gate ahead of door 1', file: '../../.claude/commands/dispatch.md', from: '**1b · The likelihood gate, ahead of door 1**', to: '**1b · The likelihood gate**' },
   { check: 'the gate keeps the clinical ruling', file: '../../.claude/commands/dispatch.md', from: 'a clinical finding that passes still needs its ruling', to: 'a clinical finding that passes is fixed' },

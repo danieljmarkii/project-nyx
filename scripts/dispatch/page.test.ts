@@ -183,3 +183,73 @@ describe('a build note on two lines', () => {
   });
 });
 
+// CUL-2915: a list item's second paragraph, and a `**PR-NN** (…):` label nested two deep,
+// are each read, so a kept word in either gates the row. Mutation proof: scripts/dispatch/mutants.ts.
+describe('a build note past a blank line, and a deeply nested marker', () => {
+  const fixture = fs.readFileSync(path.join(__dirname, 'fixtures/preflight-project.page.md'), 'utf8');
+  const PR06 = '**PR-06:** Builds `scripts/dispatch/fixtureE.ts`. Done when: the tidy lands. Verify with: the fixture jest suite.';
+  const issues: PlanInput['issues'] = {};
+  for (let i = 1; i <= 7; i++) issues[`CUL-900${i}`] = { id: `CUL-900${i}`, state: 'Todo', labels: [] };
+  const preOf = (description: string) =>
+    preflight({
+      now: '2026-11-28T12:00:00Z',
+      project: { name: 'Fixture go: a project for the preflight', description, firstDispatch: true },
+      prs: [], issues, claims: [], sessions: {}, launches: [],
+      mainMigrations: ['supabase/migrations/149_before.sql'],
+    });
+  const through = (description: string) => {
+    const r = parsePage(description).rows.find((x) => x.id === '06')!;
+    expect(r.note).toContain('supabase/migrations/151_fixture_tidy.sql');
+    expect(r.migration).toBe(true);
+    expect(gateOf(r).planGated).toContain('migration');
+    expect(gateOf(r).line).toBe('plan');
+    expect(preOf(description).open.map((o) => o.key)).toContain('PR-06');
+    return r;
+  };
+
+  it('the fixture row alone is routine, so each case below is what gates it', () => {
+    const r = parsePage(fixture).rows.find((x) => x.id === '06')!;
+    expect(gateOf(r).line).toBe('routine');
+    expect(preOf(fixture).open.map((o) => o.key)).not.toContain('PR-06');
+  });
+
+  it("reads a list item's indented second paragraph, through the gate and the preflight", () => {
+    const r = through(
+      fixture.replace(PR06, '* **PR-06:** Builds `scripts/dispatch/fixtureE.ts`. Done when: the tidy lands.\n\n  Its column lands in `supabase/migrations/151_fixture_tidy.sql`. Merge gate: the column is applied.\n* a sibling bullet'),
+    );
+    expect(r.mergeGate).toBe('the column is applied');
+    expect(r.note).not.toContain('sibling');
+  });
+
+  it('carries across more than one blank line, and through a third paragraph', () => {
+    through(fixture.replace(PR06, '1. **PR-06:** Builds E.\n\n   The tidy.\n\n\n   Its column in `supabase/migrations/151_fixture_tidy.sql`.'));
+  });
+
+  it('does not join an unindented paragraph, a paragraph outside a list item, or a new block', () => {
+    const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n| 02 | CUL-2 | y | — | A |\n\n';
+    const note = (body: string, id = '01') => parsePage(TABLE + body).rows.find((x) => x.id === id)!.note;
+    expect(note('* **PR-01:** a.\n\nUnindented, after the list.')).toBe('a.');
+    expect(note('**PR-01:** a.\n\n  Indented, but no list item.')).toBe('a.');
+    expect(note('* **PR-01:** a.\n\n  ## a heading')).toBe('a.');
+    expect(note('* **PR-01:** a.\n\n  | a | table |')).toBe('a.');
+    expect(note('* **PR-01:** a.\n\n  **PR-02:** b.')).toBe('a.');
+    expect(note('* **PR-01:** a.\n\n  **PR-02:** b.', '02')).toBe('b.');
+    expect(note('* **PR-01:** a.\n\n* **PR-02:** b.')).toBe('a.');
+  });
+
+  it('reads a `**PR-NN** (…):` marker nested two levels deep, through the gate and the preflight', () => {
+    const r = through(
+      fixture.replace(PR06, '**PR-06** (absorbs CUL-9001 (see CUL-9002 (the tidy))): Builds E. Its column in `supabase/migrations/151_fixture_tidy.sql`.'),
+    );
+    expect(r.note.startsWith('Builds E.')).toBe(true);
+  });
+
+  it('reads one level still, and an unbalanced label is no marker', () => {
+    const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 12 | CUL-1 | x | — | A |\n\n';
+    const note = (body: string) => parsePage(TABLE + body).rows[0].note;
+    expect(note('**PR-12** (absorbs CUL-1 (see CUL-2)): x.')).toBe('x.');
+    expect(note('**PR-12** (a (b (c (d)))): x.')).toBe('x.');
+    expect(note('**PR-12** (a (b): x.')).toBe('');
+    expect(note('**PR-12** (a) b): x.')).toBe('');
+  });
+});
