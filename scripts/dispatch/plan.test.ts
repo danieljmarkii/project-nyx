@@ -2,7 +2,8 @@
 // the 084 clash, and the rules the prose kept dropping.
 
 import * as F from './fixtures/facts-2026-10-05.ts';
-import { autoEligible, gateOf, pathsIn, planDispatch, type PlanInput } from './plan.ts';
+import { PARKED_UNTIL_TRACK, autoEligible, gateOf, pathsIn, planDispatch, queueCount, type PlanInput, type QueueItem } from './plan.ts';
+import { WAITING_ON_PM } from './sort.ts';
 
 const AT_2110 = '2026-10-05T21:10:19Z';
 
@@ -241,5 +242,82 @@ describe('found by review (each red before its fix)', () => {
       issues: { 'CUL-1': { id: 'CUL-1', state: 'Todo', blockedBy: [{ id: 'CUL-7', open: true }] } },
     }));
     expect(p.verdicts.find((x) => x.row === '01')!.reasons).toEqual(['its issue waits: CUL-1 is blocked by CUL-7']);
+  });
+});
+
+// D4 of CUL-2854 (CUL-2877): the cap counts what the PM can act on, and dispatch stops
+// starting new decisions while the queue is over it.
+describe('the PM queue cap (D4)', () => {
+  const page = {
+    name: 'Tiny: a test page',
+    description: [
+      '| PR | Issue(s) | What it is | After | Lane |',
+      '| -- | -- | -- | -- | -- |',
+      '| 01 | CUL-1 | The board keeps a stale row in `scripts/dispatch/board.ts` | — | A |',
+      '| 02 | CUL-2 | A spec for the stall check in `scripts/dispatch/stall.ts` | — | B |',
+      '| 03 | CUL-3 | A paywall on Ask in `lib/ask.ts` | — | C |',
+      '| 04 | CUL-4 | The status lines in `scripts/dispatch/status.ts` | — | D |',
+      '| 05 | CUL-5 | The page parse, the ruling it needs, in `scripts/dispatch/page.ts` | — | E |',
+      '',
+      '## End',
+      '',
+    ].join('\n'),
+  };
+  const item = (n: number, labels: string[] = [WAITING_ON_PM], projectStarted?: boolean): QueueItem => ({ id: `CUL-${900 + n}`, labels, projectStarted });
+  const queueOf = (n: number, extra: QueueItem[] = []) => [...Array.from({ length: n }, (_, i) => item(i)), ...extra];
+  const at = (pmQueue?: QueueItem[], issues: PlanInput['issues'] = {}) =>
+    planDispatch({ now: AT_2110, project: page, prs: [], issues, claims: [], sessions: {}, launches: [], mainMigrations: [], pmQueue });
+  const held = (p: ReturnType<typeof at>) => p.queueHeld.map((h) => h.row);
+
+  it('under the cap proposes every ready row, whatever it brings', () => {
+    const p = at(queueOf(29));
+    expect(p.queue).toEqual({ actionable: 29, parked: 0, cap: 30, over: false });
+    expect(p.queueHeld).toEqual([]);
+    expect(p.proposal).toEqual(['01', '02', '03', '04', '05']);
+  });
+
+  it('at the cap is not over it', () => {
+    const p = at(queueOf(30));
+    expect(p.queue!.over).toBe(false);
+    expect(p.queueHeld).toEqual([]);
+  });
+
+  it('over the cap proposes only rows that bring no new decision, and says why the rest wait', () => {
+    const p = at(queueOf(31), { 'CUL-4': { id: 'CUL-4', state: 'Todo', labels: [WAITING_ON_PM] } });
+    expect(p.queue).toEqual({ actionable: 31, parked: 0, cap: 30, over: true });
+    expect(p.proposal).toEqual(['01']);
+    expect(p.queueHeld).toEqual([
+      { row: '02', brings: ['a discovery deliverable'] },
+      { row: '03', brings: ['a plan gate'] },
+      { row: '04', brings: ['a pending ruling'] },
+      { row: '05', brings: ['a ruling its note names'] },
+    ]);
+    // Held rows stay ready: the PM's typed `go <row>` still launches one; nothing else does.
+    for (const r of held(p)) expect(p.verdicts.find((v) => v.row === r)!).toMatchObject({ ready: true, reasons: [] });
+    expect(p.overCap).toEqual([]);
+    expect(p.recommended).toEqual([]);
+  });
+
+  it('a round parked until its track starts comes off the count', () => {
+    const parked = [item(50, [WAITING_ON_PM, PARKED_UNTIL_TRACK]), item(51, [WAITING_ON_PM, PARKED_UNTIL_TRACK])];
+    const p = at(queueOf(30, parked));
+    expect(p.queue).toEqual({ actionable: 30, parked: 2, cap: 30, over: false });
+    expect(p.queueHeld).toEqual([]);
+  });
+
+  it('a round in a project that has not started comes off the count; one with no project counts', () => {
+    expect(queueCount(queueOf(30, [item(60, [WAITING_ON_PM], false)]))).toEqual({ actionable: 30, parked: 1, cap: 30, over: false });
+    expect(queueCount(queueOf(30, [item(61, [WAITING_ON_PM], undefined)]))).toMatchObject({ actionable: 31, over: true });
+    expect(queueCount(queueOf(30, [item(62, [WAITING_ON_PM], true)]))).toMatchObject({ actionable: 31, over: true });
+  });
+
+  it('an issue listed twice counts once', () => {
+    expect(queueCount([...queueOf(31), item(0)])).toMatchObject({ actionable: 31 });
+  });
+
+  it('no queue fact holds nothing and leaves the count unknown', () => {
+    const p = at(undefined);
+    expect(p.queue).toBeUndefined();
+    expect(p.proposal).toEqual(['01', '02', '03', '04', '05']);
   });
 });

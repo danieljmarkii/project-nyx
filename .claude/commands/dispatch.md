@@ -109,6 +109,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    - **Claims.** For every unmerged row with a PR number, `list_comments` on its issue(s) and take the newest `**Claimed**` / `**Released**` line, per `/kickoff` step 0: another branch's claim, recent, with no merged PR on it → **live**; one >24h old with no open PR → **stale** (report it; it does not block). Also read the newest `**Claimed**` on **every `In Progress` issue of team Culprit**, in any project or none (`list_issues`, team Culprit, state `In Progress`): a live one no row of this project names is an **outside claim**, whatever started it. It counts as in flight in step 4 and appears in every prompt's *Running beside you*.
    - **Other dispatchers' rows.** `list_projects` (team Culprit, not completed); for each other project, its `**/dispatch run**` updates from the last 14 days, and each row they launched resolved by step 0's outcome table, reading only. A row **running**, **waiting on you** or **parked** there counts in step 4 exactly as one here.
    - **Issues with no row (CUL-1507), sorted (D1, CUL-1870).** Read two populations, then sort them in the order below. **The harm read runs first, on every finding, before anything can cover, skip or park it.**
+   - **The PM queue (D4, CUL-2877).** `list_issues` team Culprit, label `Waiting on PM`, open, into the facts as `pmQueue` (id, labels, `projectStarted`: `false` for a planned or backlog project). Over the cap, the script keeps rows that bring a new decision off the proposal, `auto` and `Queued:`; `go <row>` still launches one.
      - **The project's issues:** `list_issues` on the project (it has no open filter: drop completed and canceled yourself), created on or after 2026-10-03 (v1.2's start; the window never moves).
      - **Team-wide findings:** `list_issues` team Culprit, open, any project or none, no date window, labelled `Live harm`, `Gate: clinical` or `Gate: privacy` (the older `Gate: design`, `device` and `deploy` labels gate other things and are not read); plus every open issue created on or after 2026-10-11 that carries a `Direction:` line or a `relatedTo` to any issue. Each project's dispatcher reads them all, and a live claim (step 7's re-check) is what keeps two from launching one.
 
@@ -356,6 +357,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    Slots: <the repo-wide subtraction, every project's rows and every hand launch named> = <n>
           waiting on the PM <n> of 3 · writes production <n> of 3 · migrations <n> of 1
           parked (no slot, files reserved): <PR — what it holds>, or "nothing"
+   PM queue: <n> actionable of 30 (<n> parked until their track starts)<: over the cap, …>
    Holding rows on you: <the top three holds from step 3, "<hold> (frees <n>, holds <m>)">, → <index CUL-NNN, or "index written at the end of this run"> — or "nothing"
    Scope: <n> planned · <n> now (+<n> added this week)   (the Done means rows, then every row on the page)
    Found since last run: <step 1's digest line>
@@ -367,6 +369,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
        <⚠ flags: needs a sub-issue (step 7 creates it) · migration · merge gate · privileged verb in excerpt ("<the sentence>") · waits for your merge (deploys <functions>, or edits the gate's files)>
     PR-<NN>  …
    Ready but over the cap: <rows; "go <row>" queues one for its next free slot>
+   Ready, held while your queue is over its cap: <rows, what each brings; "go <row>" launches one now>, or omit
    Held: <row — reason>, one per line
    No row on the page (door 3 only): <CUL-NNN — <title> → proposed PR-<num>, after PR-<source>, blocks PR-<NN>: <what an owner would see> <⚠ migration> <filed outside the project> <ruling it brings: CUL-NNN>>, one per line, or "nothing"
    Live fixes (door 1, "go CUL-NNN" launches via --row): <CUL-NNN — <what>, <project>, <claimed by | unclaimed since <time>>>, or "nothing"
