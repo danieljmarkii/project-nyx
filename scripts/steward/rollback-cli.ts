@@ -19,9 +19,9 @@
 //       merge-check.sh's question: is this landing exactly one rollback? Prints
 //       `<sha>\t#<pr>` (exit 0), or exit 1 with the reason. Exit 4 is a rollback whose
 //       reopens are not recorded (CUL-2914): `UNRECORDED: <sha>\t#<pr>\t<why>`, held for the
-//       PM. `--body` is the rollback PR's body, saved from GitHub. Exit 5 is a hand made
-//       revert of a commit on main that went around `apply` (CUL-2918): `HAND: <sha>\t#<pr>\t<why>`,
-//       held for the PM whatever else the landing is.
+//       PM. `--body` is the rollback PR's body, saved from GitHub. Exit 5 (CUL-2918) is a
+//       branch that reverts a commit on main, or carries a trailer, and is not one clean
+//       `apply` landing: `HAND: <sha>\t#<pr>\t<why>`, held for the PM whatever else it is.
 //
 // Exit 3 is "could not tell", never a pass.
 
@@ -29,7 +29,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 
 import { readLanding } from './landing.ts';
-import { deployVerdict, digestLine, handReverts, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, MIGRATIONS, namedIssues, protection, refusal, reopensFloor, reopensProblem, TRAILER, withoutIssues, writeLines, type Commit, type LedgerEntry, type Run } from './rollback.ts';
+import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, MIGRATIONS, namedIssues, protection, refusal, reopensFloor, reopensProblem, revertedShas, TRAILER, withoutIssues, writeLines, type Commit, type LedgerEntry, type Run } from './rollback.ts';
 
 const BASE = 'origin/main';
 const git = (args: string[]) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 1 << 28 }).trim();
@@ -119,19 +119,25 @@ function apply(pr: number, rawWhy: string, labels: string[] | null, prIssues: st
   for (const line of writeLines(writes, pr, prIssues === null)) console.log(line);
 }
 
-/** Exactly one `Rollback-Of:` commit on the branch, and the landing is its revert and nothing else. */
+/** The PR a commit on main names in its subject, or `?`. */
+const prOf = (sha: string) => /\(#(\d+)\)$/.exec(git(['log', '-1', '--format=%s', sha]))?.[1] ?? '?';
+
+/**
+ * Is this landing exactly one `apply` rollback? Not a rollback at all (exit 1) only when the
+ * branch neither reverts a commit on main nor carries a trailer (CUL-2918). Once it does,
+ * anything short of a clean `apply` landing is held as a hand made revert (exit 5), never
+ * judged as an ordinary PR: a fake trailer, a refusal, a second revert, a check that broke.
+ */
 function landing(base: string, head: string, landedTree: string, body: string | null): string {
   const fork = git(['merge-base', base, head]);
-  // First, before the trailer (CUL-2918): a revert of a commit on main that skipped `apply`
-  // is held, even beside an `apply` commit, since the labels that would say it is safe
-  // live in Linear. A sha that names nothing here, or a commit off main, is not one.
   const messages = git(['log', '--format=%B%x00', `${fork}..${head}`]).split('\0').map((message) => ({ message }));
-  for (const short of handReverts(messages)) {
+  const onMain: string[] = [];
+  for (const short of revertedShas(messages)) {
     const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${short}^{commit}`], { encoding: 'utf8' });
     const full = r.status === 0 ? r.stdout.trim() : '';
-    if (!full || !ok(['merge-base', '--is-ancestor', full, base])) continue;
-    const pr = /\(#(\d+)\)$/.exec(git(['log', '-1', '--format=%s', full]))?.[1];
-    throw new Hand(`${full}\t#${pr ?? '?'}\tthe branch reverts it by hand, not with rollback-cli.ts apply, so no ledger line records its reopens and its issues' labels go unread`);
+    // A sha this clone cannot resolve (shallow, ambiguous) may be on main: held, never skipped.
+    if (!full) throw new Hand(`${short}\t#?\tthe branch says it reverts ${short}, which this clone cannot resolve`);
+    if (ok(['merge-base', '--is-ancestor', full, base])) onMain.push(full);
   }
   const named = new Set(
     git(['log', '--format=%(trailers:key=' + TRAILER + ',valueonly)', `${fork}..${head}`])
@@ -139,6 +145,33 @@ function landing(base: string, head: string, landedTree: string, body: string | 
       .map((s) => s.trim())
       .filter(Boolean),
   );
+  if (!onMain.length && !named.size) throw new Refused(`the branch reverts no commit on ${base} and carries no ${TRAILER} trailer`);
+  const held = (sha: string, why: string) => new Hand(`${sha}\t#${prOf(sha)}\tthe branch reverts it by hand, not with rollback-cli.ts apply (${why}), so no ledger line records its reopens and its issues' labels go unread`);
+  let sha = '';
+  let landed: unknown;
+  let c: Commit;
+  try {
+    ({ sha, landed, c } = applyLanding(base, landedTree, named));
+  } catch (e) {
+    if (e instanceof Unrecorded || e instanceof Hand) throw e;
+    const shown = onMain[0] ?? (/^[0-9a-f]{40}$/.test([...named][0] ?? '') ? [...named][0] : '');
+    throw held(shown || 'its trailer', e instanceof Error ? e.message : String(e));
+  }
+  // Only the one validated `apply` revert is excused; any other revert of main holds.
+  const other = onMain.filter((s) => s !== sha);
+  if (other.length) throw held(other[0], `beside the apply rollback of ${sha.slice(0, 7)}`);
+  // A rollback lands only once its reopens are recorded (CUL-2914); every rollback owes
+  // them (CUL-2918). The floor is recomputed from the reverted PR itself, so a hand built
+  // ledger line cannot say 0.
+  const reopens = (landed as { rollbacks: LedgerEntry[] }).rollbacks.at(-1)?.reopens ?? 0;
+  const floor = reopensFloor(namedIssues(c.subject, c.body));
+  const unrecorded = reopensProblem(reopens, floor, body);
+  if (unrecorded) throw new Unrecorded(`${sha}\t#${prOf(sha)}\t${unrecorded}`);
+  return `${sha}\t#${prOf(sha)}`;
+}
+
+/** Exactly one `Rollback-Of:` trailer, and the landing is its revert and one ledger line. */
+function applyLanding(base: string, landedTree: string, named: Set<string>): { sha: string; landed: unknown; c: Commit } {
   if (named.size !== 1) throw new Refused(`${named.size} ${TRAILER} trailers on the branch, not one`);
   const sha = [...named][0];
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Refused(`${TRAILER} names ${sha}, not a full sha`);
@@ -161,14 +194,7 @@ function landing(base: string, head: string, landedTree: string, body: string | 
   const landed = read(landedTree);
   const ledger = ledgerAddsOne(read(base), landed, sha);
   if (ledger) throw new Refused(ledger);
-  // A rollback lands only once its reopens are recorded (CUL-2914); every rollback owes
-  // them (CUL-2918). The floor is recomputed from the reverted PR itself, so a hand built
-  // ledger line cannot say 0.
-  const reopens = (landed as { rollbacks: LedgerEntry[] }).rollbacks.at(-1)?.reopens ?? 0;
-  const floor = reopensFloor(namedIssues(c.subject, c.body));
-  const unrecorded = reopensProblem(reopens, floor, body);
-  if (unrecorded) throw new Unrecorded(`${sha}\t#${pr}\t${unrecorded}`);
-  return `${sha}\t#${pr}`;
+  return { sha, landed, c };
 }
 
 function deployed(args: string[]): number {

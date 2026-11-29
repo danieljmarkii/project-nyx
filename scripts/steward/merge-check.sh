@@ -743,6 +743,9 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
     rollback_unrecorded="${rb_out#UNRECORDED: }"
   elif [ "$rb_rc" -eq 5 ]; then
     rollback_hand="${rb_out#HAND: }"
+  elif [ "$rb_rc" -ne 0 ] && [ "$rb_rc" -ne 1 ]; then
+    # Could not tell is never "not a rollback": a revert might be in it (CUL-2918).
+    rollback_hand="the branch"$'\t'"(unread)"$'\t'"the rollback check could not run (exit $rb_rc), so it holds"
   fi
   if [ -n "$rollback_of" ]; then
     tab=$'\t'

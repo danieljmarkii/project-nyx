@@ -34,12 +34,14 @@
 //    body (the check cannot read GitHub's PR or Linear), but never below one per issue
 //    the squash commit names, and never to 0.
 //  - A hand made revert (CUL-2918) is found by git's own message, `This reverts commit
-//    <sha>`. A session that rewrites that line away before pushing lands an unmarked
-//    revert, judged as any PR. The branch's commits are read, not the squash message.
+//    <sha>`, indented or not. A session that rewrites that line away and adds no trailer
+//    lands an unmarked revert, judged as any PR. The branch's commits are read, not the
+//    squash message.
 //
 // WHY A HAND MADE REVERT IS HELD (CUL-2918). A revert that skips `apply` has no ledger
 // line and no recorded reopens, and the merge check cannot read the labels that would say
-// whether it took a protected fix off main. So it is held for the PM, protected or not.
+// whether it took a protected fix off main. So it is held for the PM, protected or not, and
+// so is any branch with a revert line or a trailer that is not one clean `apply` landing.
 //
 // WHY A PROTECTED ROLLBACK REOPENS ITS ISSUE (CUL-2910, ruled (c) by the PM, 2026-11-28).
 // The rollback stays automatic, since its trigger is an outage. But a revert of a PR the
@@ -236,23 +238,16 @@ export function writeLines(writes: IssueWrite[], pr: number, prUnread = false): 
 }
 
 // ---- a hand made revert is held as a rollback (CUL-2918) -----------------------------
-// git writes the line itself (`git revert`, GitHub's Revert button); a full or short sha.
-const REVERTS = /^This reverts commit ([0-9a-f]{7,40})\b/gim;
+// git writes the line itself (`git revert`, GitHub's Revert button); a full or short sha,
+// indented by `git merge --squash` (adversarial pass 1).
+const REVERTS = /^[ \t]*This reverts commit ([0-9a-f]{7,40})\b/gim;
 
 /**
- * The shas a branch's commits revert without `apply`: every `This reverts commit <sha>`
- * line, less the one its own `Rollback-Of:` trailer names. The caller keeps the ones on main.
+ * Every sha a branch's commits say they revert, from git's own line. Which of them `apply`
+ * made is the caller's to prove (rollback-cli.ts landing): a trailer alone excuses nothing.
  */
-export function handReverts(commits: { message: string }[]): string[] {
-  const out = new Set<string>();
-  for (const { message } of commits) {
-    const own = [...message.matchAll(new RegExp(`^${TRAILER}:\\s*([0-9a-f]+)`, 'gim'))].map((m) => m[1].toLowerCase());
-    for (const m of message.matchAll(REVERTS)) {
-      const sha = m[1].toLowerCase();
-      if (!own.some((t) => t.startsWith(sha) || sha.startsWith(t))) out.add(sha);
-    }
-  }
-  return [...out];
+export function revertedShas(commits: { message: string }[]): string[] {
+  return [...new Set(commits.flatMap(({ message }) => [...message.matchAll(REVERTS)].map((m) => m[1].toLowerCase())))];
 }
 
 // ---- the reopens are recorded before a protected rollback lands (CUL-2914) -----------

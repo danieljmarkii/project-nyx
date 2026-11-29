@@ -69,14 +69,16 @@ const MUTANTS: Mutant[] = [
   { check: 'merge-check passes the body', file: MC, from: '[ -n "$body_file" ] && rb_args+=(--body "$body_file")', to: 'true' },
   { check: 'merge-check holds an unrecorded rollback', file: MC, from: 'elif [ "$rb_rc" -eq 4 ]; then', to: 'elif false; then' },
   { check: 'the hold applies when nothing deploys too', file: MC, from: '  if [ -n "$rollback_unrecorded" ]; then\n    tab=', to: '  if [ -n "$rollback_unrecorded" ] && [ -n "$deploy_fns" ]; then\n    tab=' },
-  // A hand made revert is held as a rollback (CUL-2918).
-  { check: 'a hand made revert is found', file: R, from: 'for (const m of message.matchAll(REVERTS))', to: 'for (const m of [] as RegExpMatchArray[])' },
-  { check: "only the trailer's own sha is excused", file: R, from: 'if (!own.some((t) => t.startsWith(sha) || sha.startsWith(t))) out.add(sha);', to: 'if (!own.length) out.add(sha);' },
+  // A hand made revert is held as a rollback (CUL-2918), and adversarial pass 1's breaks.
+  { check: 'a hand made revert is found', file: R, from: '[...message.matchAll(REVERTS)]', to: '[]' },
   { check: 'a short sha is a revert too', file: R, from: '([0-9a-f]{7,40})\\b/gim', to: '([0-9a-f]{40})\\b/gim' },
-  { check: 'the revert line starts the line', file: R, from: '/^This reverts commit', to: '/This reverts commit' },
-  { check: 'the landing throws on a hand made revert', file: CLI, from: '    throw new Hand(`${full}', to: '    if (false) throw new Hand(`${full}' },
-  { check: 'only a commit on main counts', file: CLI, from: "if (!full || !ok(['merge-base', '--is-ancestor', full, base])) continue;", to: 'if (!full) continue;' },
-  { check: 'an apply commit does not excuse the branch', file: CLI, from: "  for (const short of handReverts(messages)) {", to: "  for (const short of handReverts(messages.some((m) => m.message.includes('Rollback-Of:')) ? [] : messages)) {" },
+  { check: 'the revert line starts the line', file: R, from: '/^[ \\t]*This reverts commit', to: '/This reverts commit' },
+  { check: 'an indented revert line counts (squash merge)', file: R, from: '/^[ \\t]*This reverts commit', to: '/^This reverts commit' },
+  { check: 'a revert of main makes the branch a rollback case', file: CLI, from: 'if (!onMain.length && !named.size) throw new Refused(', to: 'if (!named.size) throw new Refused(' },
+  { check: 'a refusal after a revert or trailer holds, never exit 1', file: CLI, from: '    if (e instanceof Unrecorded || e instanceof Hand) throw e;\n', to: '    throw e;\n' },
+  { check: 'only the validated apply revert is excused', file: CLI, from: 'const other = onMain.filter((s) => s !== sha);', to: 'const other: string[] = [];' },
+  { check: 'only a commit on main counts', file: CLI, from: "if (ok(['merge-base', '--is-ancestor', full, base])) onMain.push(full);", to: 'onMain.push(full);' },
+  { check: 'an unresolvable sha holds', file: CLI, from: 'if (!full) throw new Hand(', to: 'if (!full) continue;\n    if (full) throw new Hand(' },
   { check: 'merge-check holds a hand made revert', file: MC, from: 'elif [ "$rb_rc" -eq 5 ]; then', to: 'elif false; then' },
   { check: 'the hand hold applies when nothing deploys too', file: MC, from: '  if [ -n "$rollback_hand" ]; then\n    tab=', to: '  if [ -n "$rollback_hand" ] && [ -n "$deploy_fns" ]; then\n    tab=' },
   // Detection: what counts as the deploy check failing.

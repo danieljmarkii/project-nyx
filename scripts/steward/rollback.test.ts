@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { deployVerdict, digestLine, handReverts, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, namedIssues, NO_RUN_MINUTES, protection, refusal, reopensFloor, reopensLine, reopensProblem, withoutIssues, writeLines, type Commit, type Run } from './rollback.ts';
+import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, namedIssues, NO_RUN_MINUTES, protection, refusal, reopensFloor, reopensLine, reopensProblem, revertedShas, withoutIssues, writeLines, type Commit, type Run } from './rollback.ts';
 
 const SHA = 'a'.repeat(40);
 const LATER = 'b'.repeat(40);
@@ -312,19 +312,19 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
 });
 
 describe('a hand made revert is held as a rollback (CUL-2918)', () => {
-  it("finds git's own revert line, full or short, and ignores the one apply's trailer names", () => {
-    expect(handReverts([{ message: `Revert "Notes (#48)"\n\nThis reverts commit ${SHA}.\n` }])).toEqual([SHA]);
-    expect(handReverts([{ message: 'Revert "x"\n\nThis reverts commit ABCDEF1.\n' }])).toEqual(['abcdef1']);
-    expect(handReverts([{ message: `Rollback #41: x\n\nThis reverts commit ${SHA}.\nwhy\n\nRollback-Of: ${SHA}` }])).toEqual([]);
-    expect(handReverts([{ message: `Rollback #41: x\n\nThis reverts commit ${SHA.slice(0, 9)}.\n\nRollback-Of: ${SHA}` }])).toEqual([]);
+  it("finds git's own revert line, full or short, indented by a squash merge", () => {
+    expect(revertedShas([{ message: `Revert "Notes (#48)"\n\nThis reverts commit ${SHA}.\n` }])).toEqual([SHA]);
+    expect(revertedShas([{ message: 'Revert "x"\n\nThis reverts commit ABCDEF1.\n' }])).toEqual(['abcdef1']);
+    expect(revertedShas([{ message: `Squashed commit of the following:\n\n    Revert "x"\n\n    This reverts commit ${SHA}.\n` }])).toEqual([SHA]);
+    expect(revertedShas([{ message: `x\r\n\r\nThis reverts commit ${SHA}.\r\n` }])).toEqual([SHA]);
   });
 
-  it('a revert beside the trailer, in the same or another commit, is still one', () => {
-    expect(handReverts([{ message: `x\n\nThis reverts commit ${SHA}.\nThis reverts commit ${LATER}.\n\nRollback-Of: ${SHA}` }])).toEqual([LATER]);
-    expect(handReverts([{ message: `Rollback-Of: ${SHA}` }, { message: `This reverts commit ${LATER}.` }])).toEqual([LATER]);
+  it("a trailer excuses nothing here: apply's own revert is proven by the landing", () => {
+    expect(revertedShas([{ message: `Rollback #41: x\n\nThis reverts commit ${SHA}.\nwhy\n\nRollback-Of: ${SHA}` }])).toEqual([SHA]);
+    expect(revertedShas([{ message: `x\n\nThis reverts commit ${SHA}.\nThis reverts commit ${LATER}.` }, { message: `This reverts commit ${LATER}.` }])).toEqual([SHA, LATER]);
   });
 
   it('a message that only mentions a revert mid line is none', () => {
-    expect(handReverts([{ message: `fix: as in "This reverts commit ${SHA}" upstream` }, { message: '' }])).toEqual([]);
+    expect(revertedShas([{ message: `fix: as in "This reverts commit ${SHA}" upstream` }, { message: '' }])).toEqual([]);
   });
 });
