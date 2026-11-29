@@ -19,7 +19,9 @@
 //       merge-check.sh's question: is this landing exactly one rollback? Prints
 //       `<sha>\t#<pr>` (exit 0), or exit 1 with the reason. Exit 4 is a rollback whose
 //       reopens are not recorded (CUL-2914): `UNRECORDED: <sha>\t#<pr>\t<why>`, held for the
-//       PM. `--body` is the rollback PR's body, saved from GitHub.
+//       PM. `--body` is the rollback PR's body, saved from GitHub. Exit 5 is a hand made
+//       revert of a commit on main that went around `apply` (CUL-2918): `HAND: <sha>\t#<pr>\t<why>`,
+//       held for the PM whatever else the landing is.
 //
 // Exit 3 is "could not tell", never a pass.
 
@@ -27,7 +29,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 
 import { readLanding } from './landing.ts';
-import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, MIGRATIONS, namedIssues, protection, refusal, reopensFloor, reopensProblem, TRAILER, withoutIssues, writeLines, type Commit, type LedgerEntry, type Run } from './rollback.ts';
+import { deployVerdict, digestLine, handReverts, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, MIGRATIONS, namedIssues, protection, refusal, reopensFloor, reopensProblem, TRAILER, withoutIssues, writeLines, type Commit, type LedgerEntry, type Run } from './rollback.ts';
 
 const BASE = 'origin/main';
 const git = (args: string[]) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 1 << 28 }).trim();
@@ -36,6 +38,7 @@ const ok = (args: string[]) => spawnSync('git', args, { stdio: 'ignore' }).statu
 class Refused extends Error {}
 class Unknown extends Error {}
 class Unrecorded extends Error {}
+class Hand extends Error {}
 
 function readCommit(sha: string, base: string): Commit {
   const parents = git(['rev-list', '--parents', '-n', '1', sha]).split(' ').length - 1;
@@ -119,6 +122,17 @@ function apply(pr: number, rawWhy: string, labels: string[] | null, prIssues: st
 /** Exactly one `Rollback-Of:` commit on the branch, and the landing is its revert and nothing else. */
 function landing(base: string, head: string, landedTree: string, body: string | null): string {
   const fork = git(['merge-base', base, head]);
+  // First, before the trailer (CUL-2918): a revert of a commit on main that skipped `apply`
+  // is held, even beside an `apply` commit, since the labels that would say it is safe
+  // live in Linear. A sha that names nothing here, or a commit off main, is not one.
+  const messages = git(['log', '--format=%B%x00', `${fork}..${head}`]).split('\0').map((message) => ({ message }));
+  for (const short of handReverts(messages)) {
+    const r = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${short}^{commit}`], { encoding: 'utf8' });
+    const full = r.status === 0 ? r.stdout.trim() : '';
+    if (!full || !ok(['merge-base', '--is-ancestor', full, base])) continue;
+    const pr = /\(#(\d+)\)$/.exec(git(['log', '-1', '--format=%s', full]))?.[1];
+    throw new Hand(`${full}\t#${pr ?? '?'}\tthe branch reverts it by hand, not with rollback-cli.ts apply, so no ledger line records its reopens and its issues' labels go unread`);
+  }
   const named = new Set(
     git(['log', '--format=%(trailers:key=' + TRAILER + ',valueonly)', `${fork}..${head}`])
       .split('\n')
@@ -231,7 +245,10 @@ function main(): number {
 try {
   process.exitCode = main();
 } catch (e) {
-  if (e instanceof Unrecorded) {
+  if (e instanceof Hand) {
+    console.log(`HAND: ${e.message}`);
+    process.exitCode = 5;
+  } else if (e instanceof Unrecorded) {
     console.log(`UNRECORDED: ${e.message}`);
     process.exitCode = 4;
   } else if (e instanceof Refused) {

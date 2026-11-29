@@ -1272,7 +1272,7 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(head(s)).toBe(bad);
 
       // A perfect landing in every other respect: the revert and its one ledger line.
-      git(s, ['revert', '--no-edit', bad]);
+      git(s, ['revert', '--no-commit', bad]);
       write(s, 'scripts/steward/rollbacks.json', JSON.stringify({ rollbacks: [{ pr: 42, sha: bad, subject: 'Add a table (#42)', files: ['lib/shared.ts', 'supabase/migrations/003_add.sql'], why: 'x', date: '2026-11-24', reopens: 1 }] }, null, 2) + '\n');
       commitAll(s, `Revert by hand\n\nRollback-Of: ${bad}`);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
@@ -1326,7 +1326,7 @@ describe('scripts/steward/merge-check.sh', () => {
       git(fx.mainClone, ['merge', '--quiet', '--no-ff', '-m', 'Merge side (#46)', 'FETCH_HEAD']);
       git(fx.mainClone, ['push', '--quiet', 'origin', 'main']);
       const s = rollbackBranch(fx);
-      git(s, ['revert', '--no-edit', sideSha]);
+      git(s, ['revert', '--no-commit', sideSha]);
       write(s, 'scripts/steward/rollbacks.json', JSON.stringify({ rollbacks: [{ pr: 46, sha: sideSha, subject: 'Side change (#46)', files: ['lib/shared.ts'], why: 'x', date: '2026-11-24', reopens: 1 }] }, null, 2) + '\n');
       commitAll(s, `Rollback\n\nRollback-Of: ${sideSha}`);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);

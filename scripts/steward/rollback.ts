@@ -32,6 +32,13 @@
 //    carries `reopens N issues` with that N. A hand built ledger line can still under count
 //    a rollback protected by labels alone (the check cannot read Linear), but never to 0
 //    when its paths, its words or its squash commit's issues prove it protected.
+//  - A hand made revert (CUL-2918) is found by git's own message, `This reverts commit
+//    <sha>`. A session that rewrites that line away before pushing lands an unmarked
+//    revert, judged as any PR. The branch's commits are read, not the squash message.
+//
+// WHY A HAND MADE REVERT IS HELD (CUL-2918). A revert that skips `apply` has no ledger
+// line and no recorded reopens, and the merge check cannot read the labels that would say
+// whether it took a protected fix off main. So it is held for the PM, protected or not.
 //
 // WHY A PROTECTED ROLLBACK REOPENS ITS ISSUE (CUL-2910, ruled (c) by the PM, 2026-11-28).
 // The rollback stays automatic, since its trigger is an outage. But a revert of a PR the
@@ -218,6 +225,26 @@ export function writeLines(writes: IssueWrite[], pr: number, prUnread = false): 
     "  the rollback's branch, PR title and body name none of these issues: a CUL token there closes them on merge",
     `  then, only once they are made, put "${reopensLine(writes.length)}" beside the digest line in the rollback's PR body; merge-check.sh --body holds the rollback until it matches (CUL-2914)`,
   ];
+}
+
+// ---- a hand made revert is held as a rollback (CUL-2918) -----------------------------
+// git writes the line itself (`git revert`, GitHub's Revert button); a full or short sha.
+const REVERTS = /^This reverts commit ([0-9a-f]{7,40})\b/gim;
+
+/**
+ * The shas a branch's commits revert without `apply`: every `This reverts commit <sha>`
+ * line, less the one its own `Rollback-Of:` trailer names. The caller keeps the ones on main.
+ */
+export function handReverts(commits: { message: string }[]): string[] {
+  const out = new Set<string>();
+  for (const { message } of commits) {
+    const own = [...message.matchAll(new RegExp(`^${TRAILER}:\\s*([0-9a-f]+)`, 'gim'))].map((m) => m[1].toLowerCase());
+    for (const m of message.matchAll(REVERTS)) {
+      const sha = m[1].toLowerCase();
+      if (!own.some((t) => t.startsWith(sha) || sha.startsWith(t))) out.add(sha);
+    }
+  }
+  return [...out];
 }
 
 // ---- the reopens are recorded before a protected rollback lands (CUL-2914) -----------

@@ -2,7 +2,7 @@
 // proven by mutation, not by reading the test). Each mutant replaces ONE exact string, runs
 // the rollback and deploy suites, expects them RED, and restores the file whatever happens.
 //
-//   node --experimental-strip-types scripts/steward/rollback-mutants.ts
+//   node --experimental-strip-types scripts/steward/rollback-mutants.ts [<part of a check's name>]
 //
 // Exit 0 when every mutant is killed; 1 when one survives or an anchor no longer matches
 // exactly once (fix the mutant, never skip it).
@@ -95,8 +95,12 @@ const MUTANTS: Mutant[] = [
 
 const SUITES = ['scripts/steward/rollback.test.ts', 'scripts/edge-deploy/plan.test.ts', 'scripts/edge-deploy/records.test.ts', 'guards/mergeCheck.test.ts'];
 
+// An optional argument runs only the mutants whose check contains it.
+const only = process.argv[2];
+const RUN = only ? MUTANTS.filter((m) => m.check.includes(only)) : MUTANTS;
+
 let survived = 0;
-for (const m of MUTANTS) {
+for (const m of RUN) {
   const abs = path.join(ROOT, m.file);
   const original = fs.readFileSync(abs, 'utf8');
   if (original.split(m.from).length !== 2) {
@@ -115,5 +119,5 @@ for (const m of MUTANTS) {
     fs.writeFileSync(abs, original);
   }
 }
-console.log(survived ? `${survived} of ${MUTANTS.length} survived` : `all ${MUTANTS.length} killed`);
+console.log(survived ? `${survived} of ${RUN.length} survived` : `all ${RUN.length} killed`);
 process.exit(survived ? 1 : 0);
