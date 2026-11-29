@@ -202,25 +202,17 @@ export function AppointmentStrip() {
   const openHowDidItGo = () => router.push({ pathname: '/vet-visits/after', params: { appointment: id } });
 
   const onDidntHappen = async () => {
-    // The copy moved to `lib/vetVisits` with CUL-952, when this stopped being the
-    // only door onto this write — the visits list and the appointment edit reach it
-    // too, and a destructive confirm that says three slightly different things about
-    // the same row is how an owner learns not to trust it.
+    // HOME KEEPS ITS CONFIRM AND GAINS NO UNDO (CUL-2823, D4). The vet page's and
+    // Change's cancels act at once with *Undo*; a restore from here would be a write
+    // class Home does not have (`guards/homeWrites.test.ts`), so this door keeps the
+    // net it has and the confirm says where the booking goes: *Didn't happen* on the
+    // vet page, which is where it comes back from.
     //
-    // It also FIXES a line this file had wrong. *It didn't* only ever renders in the
-    // `after` phase, i.e. once the day has already passed — and the string said
-    // "upcoming visits" every single time, describing a booking that is by
-    // construction not upcoming. The shared helper branches that one word on the
-    // record instead of on which surface is asking.
-    //
-    // THE PREP IS READ AT PRESS TIME (CUL-987 D2). The confirm ends "Nothing else in
-    // the record changes", which is true of the trial and the courses and would be
-    // read as "nothing is lost" — while the questions and notes typed for this visit
-    // live on this row and become unreachable once it is cancelled. So when the row
-    // holds any, the confirm names them. Asked of the RECORD, not of the strip's
-    // state (which never selects them): a one-shot destructive control must ask what
-    // is true now (C-12 / CUL-825). A read that fails shows the failed-remove line,
-    // never a confirm missing the one sentence that makes it honest.
+    // THE PREP IS READ AT PRESS TIME (CUL-987 D2). The confirm names the questions and
+    // notes that move with the booking, asked of the RECORD, not of the strip's state
+    // (which never selects them): a one-shot destructive control must ask what is true
+    // now (C-12 / CUL-825). A read that fails shows the failed-remove line, never a
+    // confirm missing them.
     let detail: AppointmentDetail | null;
     try {
       detail = await readAppointmentById(id);
@@ -230,7 +222,6 @@ export function AppointmentStrip() {
       return;
     }
     const copy = removeAppointmentCopy(
-      view.scheduledAt,
       activePet?.name ?? 'your pet',
       { questions: detail?.questions ?? null, notesDraft: detail?.notes_draft ?? null },
     );

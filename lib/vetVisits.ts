@@ -438,6 +438,9 @@ export interface AppointmentView {
   day: string;
   /** 'Riverside Animal Hospital · Dr. Chen · recheck' */
   where: string;
+  /** The reason as typed, or null. Raw, for copy that names the booking (the cancel's
+   *  snackbar). Optional: only `buildAppointmentView` fills it, and no drawing reads it. */
+  reason?: string | null;
   /**
    * The appointment's day is TODAY — the day its two in-visit doors mean anything
    * (CUL-902).
@@ -565,6 +568,7 @@ export function buildAppointmentView(
       vetName: appointment.vet_name,
       reason: appointment.reason,
     }),
+    reason: appointment.reason?.trim() || null,
   };
   // STOPGAP (CUL-2793, readers 2 and 3): a booking the old "Set a date" wheel may have
   // written is never drawn as a booked visit. Its time and its clinic line are what say
@@ -1668,13 +1672,18 @@ export async function saveAppointmentQuestions(
 }
 
 /**
- * Cancel the appointment — the strip's *It didn't* (mock A2b) and the visits list's
- * own control.
+ * Cancel the appointment — the strip's *It didn't* (mock A2b), the vet page's
+ * *It didn't happen* and Change's *Remove*.
  *
  * `COALESCE` so a second cancel is a no-op rather than a re-stamp: the timestamp
  * answers "when did the owner say this did not happen", and answering it twice with
  * the later of two taps would be the wrong answer. It also keeps `changes` at 1 on
- * the repeat, so a zero here means one thing only — the row is gone.
+ * the repeat.
+ *
+ * REFUSES A BOOKING ALREADY LOGGED AS A VISIT (CV-07.1). `vet_visit_id IS NULL` is in
+ * the WHERE, so a row that is both logged and cancelled is never produced from here:
+ * the visit happened, and "it didn't" about it is the visit's delete, not this. Zero
+ * rows therefore means gone, or no longer a booking; either way it throws (C-39).
  */
 export async function cancelVetAppointment(
   appointmentId: string,
@@ -1682,12 +1691,12 @@ export async function cancelVetAppointment(
 ): Promise<void> {
   const nowIso = now.toISOString();
   const res = await getDb().runAsync(
-    // Clears the quarantine too (B-398). A cancel is the LAST edit an owner makes to
-    // an appointment, so if this one did not clear it, a row quarantined by an earlier
-    // bad push would stay quarantined forever — cancelled on this device and still
-    // upcoming on every other one.
+    // Clears the quarantine too (B-398). A cancel is often the LAST edit an owner
+    // makes to an appointment, so if this one did not clear it, a row quarantined by
+    // an earlier bad push would stay quarantined forever — cancelled on this device
+    // and still upcoming on every other one.
     `UPDATE vet_appointments SET cancelled_at = COALESCE(cancelled_at, ?), updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-      WHERE id = ? AND deleted_at IS NULL`,
+      WHERE id = ? AND deleted_at IS NULL AND vet_visit_id IS NULL`,
     [nowIso, nowIso, appointmentId],
   );
   if (res.changes === 0) {
@@ -1696,15 +1705,126 @@ export async function cancelVetAppointment(
   appointmentsChanged();
 }
 
+// ── A cancelled booking comes back (CUL-2823; spec §4.5 D4, CV-07) ──────────────
+
+/**
+ * What makes a booking one that DIDN'T HAPPEN: cancelled, not deleted, never logged.
+ * The complement of `LIVE_APPOINTMENT_SQL` on `cancelled_at` alone, so a booking is in
+ * exactly one of the two populations and *Put it back* moves it between them.
+ */
+const CANCELLED_APPOINTMENT_SQL =
+  'deleted_at IS NULL AND cancelled_at IS NOT NULL AND vet_visit_id IS NULL';
+
+/**
+ * Put a cancelled booking back — the snackbar's *Undo* and the list's *Put it back*.
+ *
+ * ONE COLUMN. It clears `cancelled_at` and writes nothing else of the owner's, so the
+ * questions and the notes draft come back exactly as they were (CV-07.3). The booking
+ * then stands as any other: by its date it is under *Next* or *Waiting on you*, the
+ * reminder planner re-plans it (`appointmentsChanged`), and the care state counts it
+ * as booked again (PM, 2026-11-29: restore returns it exactly as an uncancelled one).
+ *
+ * The WHERE is the cancelled population, so zero rows means the row is gone, was
+ * logged, or is already back; it throws rather than report a restore that did not
+ * happen (C-39). `updated_at` moves, so the push carries this version (C-23).
+ */
+export async function restoreVetAppointment(
+  appointmentId: string,
+  now: Date = new Date(),
+): Promise<void> {
+  const res = await getDb().runAsync(
+    `UPDATE vet_appointments SET cancelled_at = NULL, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+      WHERE id = ? AND ${CANCELLED_APPOINTMENT_SQL}`,
+    [now.toISOString(), appointmentId],
+  );
+  if (res.changes === 0) {
+    throw new Error(`vet_appointments ${appointmentId}: restore matched no cancelled row`);
+  }
+  appointmentsChanged();
+}
+
+/** One row of the vet page's *Didn't happen* list. */
+export interface CancelledAppointment {
+  id: string;
+  petId: string;
+  scheduledAt: string;
+  /** The reason as typed, or 'Appointment' when none was given. Never "Untitled". */
+  title: string;
+  /** 'Nov 6', with the year only when it is not this one. */
+  date: string;
+  /** '2 questions and your notes kept', or null when nothing was prepared. */
+  kept: string | null;
+}
+
+/**
+ * What a cancelled booking still holds, in the row's own words — or null.
+ *
+ * Notes are named only when `hasNotesDraft` says they exist (CV-07.2), and the count
+ * is `parseAppointmentQuestions`', the one every other surface speaks (C-4).
+ */
+export function cancelledKeptLine(questions: string | null, notesDraft: string | null): string | null {
+  const count = parseAppointmentQuestions(questions).length;
+  const hasNotes = hasNotesDraft(notesDraft);
+  const q = count === 0 ? null : count === 1 ? '1 question' : `${count} questions`;
+  if (q && hasNotes) return `${q} and your notes kept`;
+  if (q) return `${q} kept`;
+  return hasNotes ? 'Your notes kept' : null;
+}
+
+/** The pet's cancelled bookings for *Didn't happen*, the most recent date first. */
+export async function readCancelledAppointments(
+  petId: string,
+  now: Date = new Date(),
+): Promise<CancelledAppointment[]> {
+  const rows = await getDb().getAllAsync<AppointmentDetail>(
+    `SELECT ${APPOINTMENT_COLUMNS}, questions, notes_draft FROM vet_appointments
+      WHERE pet_id = ? AND ${CANCELLED_APPOINTMENT_SQL}`,
+    [petId],
+  );
+  const instantOf = (a: AppointmentDetail) => new Date(a.scheduled_at).getTime();
+  return rows
+    // A date that does not parse has no row to draw; it is still on the record.
+    .filter((a) => !Number.isNaN(instantOf(a)))
+    // By INSTANT, never ISO text (C-40).
+    .sort((a, b) => instantOf(b) - instantOf(a))
+    .map((a) => ({
+      id: a.id,
+      petId: a.pet_id,
+      scheduledAt: a.scheduled_at,
+      title: a.reason?.trim() || 'Appointment',
+      date: formatVisitDate(localDateKey(new Date(a.scheduled_at)), now),
+      kept: cancelledKeptLine(a.questions, a.notes_draft),
+    }));
+}
+
+/**
+ * The snackbar a cancel shows beside *Undo*: 'Didn\u2019t happen · Nov 6 recheck'.
+ *
+ * `removed` is Change's word for a booking still ahead, where "didn't happen" would
+ * describe a day that has not come. Both land in the same list.
+ */
+export function cancelledSnackCopy(
+  kind: 'didnt' | 'removed',
+  scheduledAt: string,
+  reason: string | null,
+  now: Date = new Date(),
+): string {
+  const head = kind === 'didnt' ? 'Didn\u2019t happen' : 'Removed';
+  const d = new Date(scheduledAt);
+  const date = Number.isNaN(d.getTime()) ? '' : formatVisitDate(localDateKey(d), now);
+  const what = reason?.trim();
+  const tail = [date, what ? lowerFirst(what) : null].filter(Boolean).join(' ');
+  return tail ? `${head} · ${tail}` : head;
+}
+
 /**
  * What the owner prepared for this visit, in one sentence — or null when there is
- * nothing to name (CUL-952; the `goes` form CUL-987 D2).
+ * nothing to name (CUL-952).
  *
- * TWO FATES, ONE COUNT. The edit screen promises the prep SURVIVES a change
- * (`stays`); the remove confirm says it LEAVES with the appointment (`goes`). They
- * are the same fact about the same row read in opposite directions, so they are one
- * function: a second counter beside the confirm is how "4 questions" on one screen
- * becomes "3 questions" on the other (C-4).
+ * ONE FATE. The edit screen promises the prep SURVIVES a change. The `goes` form this
+ * once had (CUL-987 D2) is deleted, not kept beside it: since CUL-2823 a cancelled
+ * booking keeps its questions and notes and can be put back, so no surface may say the
+ * prep leaves with the appointment (a test pins that no caller does).
  *
  * CONDITIONAL, because the unconditional version named two artifacts a first-time
  * rescheduler has never seen. An owner who has never opened Get ready has no
@@ -1718,19 +1838,15 @@ export async function cancelVetAppointment(
 export function appointmentPrepNote(
   questions: string | null,
   notesDraft: string | null,
-  fate: 'stays' | 'goes' = 'stays',
 ): string | null {
   const count = parseAppointmentQuestions(questions).length;
   const hasNotes = hasNotesDraft(notesDraft);
   if (count === 0 && !hasNotes) return null;
-  // Plural subjects take the bare verb; a single question takes the -s form.
-  const plural = fate === 'stays' ? 'stay with it' : 'go with it';
-  const singular = fate === 'stays' ? 'stays with it' : 'goes with it';
-  if (count > 0 && hasNotes) return `Your questions and notes for this visit ${plural}.`;
-  if (hasNotes) return `Your notes for this visit ${plural}.`;
+  if (count > 0 && hasNotes) return 'Your questions and notes for this visit stay with it.';
+  if (hasNotes) return 'Your notes for this visit stay with it.';
   return count === 1
-    ? `Your question for this visit ${singular}.`
-    : `Your ${count} questions for this visit ${plural}.`;
+    ? 'Your question for this visit stays with it.'
+    : `Your ${count} questions for this visit stay with it.`;
 }
 
 /**
@@ -1766,26 +1882,22 @@ export interface AppointmentPrep {
 }
 
 /**
- * The confirm an owner sees before an appointment is removed (CUL-952).
+ * Home's confirm before *It didn't* (CUL-952; the kept form, CUL-2823 CV-07.4).
  *
- * HERE RATHER THAN AT THE CALL SITES because there are now three doors onto one
- * write — the Home strip's *It didn't*, the visits list's *It didn't happen*, and
- * the edit screen's *Remove this appointment* — and a destructive confirm that says
- * three slightly different things about the same row is how an owner learns not to
- * trust it. The `Alert` itself stays at each site: this namespace is the model, and
- * the strings are the part that must not drift.
+ * HOME'S ALONE NOW. The vet page's *It didn't happen* and Change's *Remove* act at
+ * once and offer *Undo* (D4: one safety net each, C-21). Home keeps this confirm and
+ * shows no *Undo*, because a restore from Home would be a write class Home does not
+ * have (`guards/homeWrites.test.ts`). So the body says where the booking goes and
+ * what goes there with it, which is also where it comes back from.
  *
  * 'Remove', never 'Cancel'. On iOS "Cancel" is also the word for backing out of the
  * dialog, so a title and a button using it for opposite meanings is the one place an
  * owner cannot afford ambiguity (the Home strip's original ruling, kept).
  *
- * ONE WORD BRANCHES. "Upcoming" is true of a booking still ahead and false of one
- * sitting in *Waiting on you* — which is where this control is most used, because
- * the day passed and the visit never happened. The second sentence is the one that
- * matters to an owner who RESCHEDULED rather than skipped: nothing else moves.
+ * NEVER "goes with it". The questions and notes are kept; a body saying they leave
+ * would be false since the restore exists (a test pins it).
  */
 export function removeAppointmentCopy(
-  scheduledAt: string,
   petName: string,
   /**
    * The row's own prep columns, REQUIRED rather than defaulted (C-37: a default on
@@ -1793,25 +1905,15 @@ export function removeAppointmentCopy(
    * Every caller reads the row first; a caller with nothing to say passes nulls.
    */
   prep: AppointmentPrep,
-  now: Date = new Date(),
 ): RemoveAppointmentCopy {
-  const when = formatAppointmentWhen(scheduledAt, now);
-  const scope = appointmentDayReached(scheduledAt, now) ? 'visits' : 'upcoming visits';
-  // BETWEEN the removal and "Nothing else in the record changes" (CUL-987 D2). That
-  // sentence is true of the trial and the courses, and read alone it says nothing is
-  // lost — while a cancel stamps `cancelled_at`, every read filters cancelled rows,
-  // and the questions and notes typed for this visit go with the row. Naming them
-  // first is what keeps the last sentence true: "else" now means everything but them.
-  const goes = appointmentPrepNote(prep.questions, prep.notesDraft, 'goes');
+  const count = parseAppointmentQuestions(prep.questions).length;
+  const hasNotes = hasNotesDraft(prep.notesDraft);
+  const q = count === 0 ? null : count === 1 ? 'your question' : `your ${count} questions`;
+  // Names only what exists, as `cancelledKeptLine` does on the list it points at.
+  const kept = q && hasNotes ? ` with ${q} and your notes` : q ? ` with ${q}` : hasNotes ? ' with your notes' : '';
   return {
     title: 'Remove this appointment?',
-    body: [
-      `${when} will be removed from ${petName}\u2019s ${scope}.`,
-      goes,
-      'Nothing else in the record changes.',
-    ]
-      .filter(Boolean)
-      .join(' '),
+    body: `It moves to Didn\u2019t happen on ${petName}\u2019s vet page${kept}.`,
   };
 }
 

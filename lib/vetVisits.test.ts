@@ -17,6 +17,8 @@ import {
   isPhantomRecheckBooking,
   appointmentEditScopeNote,
   appointmentPrepNote,
+  cancelledKeptLine,
+  cancelledSnackCopy,
   removeAppointmentCopy,
   type AppointmentDetail,
   type LocalVetVisit,
@@ -557,93 +559,119 @@ describe('appointmentPrepNote (CUL-952)', () => {
   });
 });
 
-describe('removeAppointmentCopy (CUL-952)', () => {
-  const NOW = new Date(2026, 8, 16, 10, 0);
-  const NO_PREP = { questions: null, notesDraft: null };
+describe('removeAppointmentCopy: Home\u2019s kept confirm (CUL-2823 CV-07.4)', () => {
+  const questions = (n: number) =>
+    JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `q${i}`, text: `Question ${i}`, source: 'owner' })));
 
-  it('says "upcoming visits" for a booking still ahead', () => {
-    const iso = composeScheduledAt(new Date(2026, 9, 28), new Date(2026, 9, 28, 15, 0));
-    const copy = removeAppointmentCopy(iso, 'Nyx', NO_PREP, NOW);
+  it('says where the booking goes and what goes there with it', () => {
+    const copy = removeAppointmentCopy('Nyx', { questions: questions(2), notesDraft: null });
     expect(copy.title).toBe('Remove this appointment?');
-    expect(copy.body).toContain('Nyx’s upcoming visits');
-    expect(copy.body).toContain('Nothing else in the record changes.');
+    expect(copy.body).toBe('It moves to Didn\u2019t happen on Nyx\u2019s vet page with your 2 questions.');
   });
 
-  it('drops "upcoming" once the day has passed — the *Waiting on you* case', () => {
-    const iso = composeScheduledAt(new Date(2026, 8, 8), new Date(2026, 8, 8, 15, 0));
-    const copy = removeAppointmentCopy(iso, 'Nyx', NO_PREP, NOW);
-    // The row this control is most used on: the day passed and the visit never
-    // happened, so calling it "upcoming" would be false on the one surface still
-    // able to answer the question.
-    expect(copy.body).toContain('Nyx’s visits');
-    expect(copy.body).not.toContain('upcoming');
+  it('names only what exists: one question, notes alone, both, neither', () => {
+    expect(removeAppointmentCopy('Nyx', { questions: questions(1), notesDraft: null }).body)
+      .toBe('It moves to Didn\u2019t happen on Nyx\u2019s vet page with your question.');
+    expect(removeAppointmentCopy('Nyx', { questions: null, notesDraft: 'ask about the weight' }).body)
+      .toBe('It moves to Didn\u2019t happen on Nyx\u2019s vet page with your notes.');
+    expect(removeAppointmentCopy('Nyx', { questions: questions(4), notesDraft: 'x' }).body)
+      .toBe('It moves to Didn\u2019t happen on Nyx\u2019s vet page with your 4 questions and your notes.');
+    expect(removeAppointmentCopy('Nyx', { questions: '[]', notesDraft: '  ' }).body)
+      .toBe('It moves to Didn\u2019t happen on Nyx\u2019s vet page.');
   });
 
-  it('never says "Cancel" — the word iOS also uses for backing out of the dialog', () => {
-    const iso = composeScheduledAt(new Date(2026, 9, 28), null);
-    const copy = removeAppointmentCopy(iso, 'Nyx', NO_PREP, NOW);
+  it('never says "Cancel" \u2014 the word iOS also uses for backing out of the dialog', () => {
+    const copy = removeAppointmentCopy('Nyx', { questions: null, notesDraft: null });
     expect(`${copy.title} ${copy.body}`.toLowerCase()).not.toContain('cancel');
   });
 
   it('names the pet it was given, never a generic stand-in', () => {
-    const iso = composeScheduledAt(new Date(2026, 9, 28), null);
-    expect(removeAppointmentCopy(iso, 'Juniper', NO_PREP, NOW).body).toContain('Juniper’s');
+    expect(removeAppointmentCopy('Juniper', { questions: null, notesDraft: null }).body).toContain('Juniper\u2019s');
   });
 });
 
-// CUL-987 D2 — the remove confirm names what leaves with the appointment.
-describe('removeAppointmentCopy names the prep that goes with the row (CUL-987 D2)', () => {
-  const NOW = new Date(2026, 8, 16, 10, 0);
-  const iso = composeScheduledAt(new Date(2026, 9, 28), new Date(2026, 9, 28, 15, 0));
-  const questions = (n: number) =>
-    JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `q${i}`, text: `Question ${i}`, source: 'owner' })));
+describe('no surface says the prep goes with a cancelled booking (CUL-2823 CV-07.4)', () => {
+  const q = (n: number) =>
+    JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `q${i}`, text: `Q${i}`, source: 'owner' })));
+  const PREPS: [string | null, string | null][] = [[q(1), null], [q(4), null], [null, 'draft'], [q(2), 'draft'], [null, null]];
 
-  it('says the questions go, BEFORE "Nothing else in the record changes"', () => {
-    const { body } = removeAppointmentCopy(iso, 'Nyx', { questions: questions(4), notesDraft: null }, NOW);
-    expect(body).toBe(
-      'Wed, Oct 28 · 3:00 pm will be removed from Nyx’s upcoming visits. ' +
-        'Your 4 questions for this visit go with it. Nothing else in the record changes.',
-    );
-    // The order is the honesty: "else" has to come after the thing it excepts.
-    expect(body.indexOf('go with it')).toBeLessThan(body.indexOf('Nothing else'));
+  it('the confirm and the edit note never say it leaves', () => {
+    for (const [questions, notesDraft] of PREPS) {
+      const said = [
+        removeAppointmentCopy('Nyx', { questions, notesDraft }).body,
+        appointmentPrepNote(questions, notesDraft) ?? '',
+        cancelledKeptLine(questions, notesDraft) ?? '',
+      ].join(' ');
+      expect(said).not.toMatch(/go(es)? with it/i);
+      expect(said).not.toMatch(/Nothing else in the record changes/);
+    }
   });
 
-  it('names one question, notes alone, and both — the same count the edit screen uses', () => {
-    expect(removeAppointmentCopy(iso, 'Nyx', { questions: questions(1), notesDraft: null }, NOW).body)
-      .toContain('Your question for this visit goes with it.');
-    expect(removeAppointmentCopy(iso, 'Nyx', { questions: null, notesDraft: 'ask about the weight' }, NOW).body)
-      .toContain('Your notes for this visit go with it.');
-    expect(removeAppointmentCopy(iso, 'Nyx', { questions: questions(2), notesDraft: 'x' }, NOW).body)
-      .toContain('Your questions and notes for this visit go with it.');
-  });
-
-  it('adds nothing for a row with no prep — the sentence names only what exists', () => {
-    const { body } = removeAppointmentCopy(iso, 'Nyx', { questions: '[]', notesDraft: '  ' }, NOW);
-    expect(body).toBe('Wed, Oct 28 · 3:00 pm will be removed from Nyx’s upcoming visits. Nothing else in the record changes.');
-  });
-
-  it('never tells the remover the prep STAYS — the edit screen’s form is the opposite fact', () => {
-    const { body } = removeAppointmentCopy(iso, 'Nyx', { questions: questions(3), notesDraft: 'x' }, NOW);
-    expect(body).not.toMatch(/stays? with it/);
+  it('no caller in the app says it either: the string is gone from the source', () => {
+    // The `goes` fate is deleted rather than unused. Scans the three doors and the model,
+    // comments blanked, so a restored sentence reds here and not on a phone.
+    const fs = jest.requireActual<typeof import('fs')>('fs');
+    const path = jest.requireActual<typeof import('path')>('path');
+    const root = path.join(__dirname, '..');
+    for (const rel of [
+      'lib/vetVisits.ts',
+      'app/vet-visits/index.tsx',
+      'app/vet-visits/edit-appointment.tsx',
+      'components/vetvisits/AppointmentStrip.tsx',
+      'components/vetvisits/AppointmentEditBody.tsx',
+      'components/vetvisits/CancelledRow.tsx',
+    ]) {
+      const code = fs.readFileSync(path.join(root, rel), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '');
+      expect({ rel, hit: /go(es)? with it|'goes'/.test(code) }).toEqual({ rel, hit: false });
+    }
   });
 });
 
-describe('appointmentPrepNote’s two fates share one count (CUL-987 D2)', () => {
+describe('cancelledKeptLine (CUL-2823 CV-07.2)', () => {
   const q = (n: number) =>
     JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `q${i}`, text: `Q${i}`, source: 'owner' })));
 
-  it('defaults to "stays" — the edit screen’s form is unchanged', () => {
-    expect(appointmentPrepNote(q(4), null)).toBe(appointmentPrepNote(q(4), null, 'stays'));
+  it.each([
+    [q(2), 'ask about ears', '2 questions and your notes kept'],
+    [q(1), null, '1 question kept'],
+    [q(3), '   ', '3 questions kept'],
+    [null, 'draft', 'Your notes kept'],
+    [null, null, null],
+    ['{not json', '', null],
+  ])('%s / %s', (questions, notes, expected) => {
+    expect(cancelledKeptLine(questions, notes)).toBe(expected);
   });
 
-  it.each([
-    [q(1), null, 'Your question for this visit goes with it.'],
-    [q(4), null, 'Your 4 questions for this visit go with it.'],
-    [null, 'draft', 'Your notes for this visit go with it.'],
-    [q(2), 'draft', 'Your questions and notes for this visit go with it.'],
-    [null, null, null],
-  ])('goes: %s / %s', (questions, notes, expected) => {
-    expect(appointmentPrepNote(questions, notes, 'goes')).toBe(expected);
+  it('mentions notes only when hasNotesDraft says so', () => {
+    expect(cancelledKeptLine(q(2), ' \n ')).not.toMatch(/notes/);
+  });
+});
+
+describe('cancelledSnackCopy (CUL-2823, mock D1)', () => {
+  const NOW = new Date(2026, 10, 14, 10, 0);
+  const iso = composeScheduledAt(new Date(2026, 10, 6), new Date(2026, 10, 6, 15, 0));
+
+  it('names the day and the reason beside the word for what happened', () => {
+    expect(cancelledSnackCopy('didnt', iso, 'Recheck', NOW)).toBe('Didn\u2019t happen \u00b7 Nov 6 recheck');
+    expect(cancelledSnackCopy('removed', iso, 'Recheck', NOW)).toBe('Removed \u00b7 Nov 6 recheck');
+  });
+
+  it('a booking with no reason is named by its day alone', () => {
+    expect(cancelledSnackCopy('didnt', iso, null, NOW)).toBe('Didn\u2019t happen \u00b7 Nov 6');
+    expect(cancelledSnackCopy('didnt', iso, '  ', NOW)).toBe('Didn\u2019t happen \u00b7 Nov 6');
+  });
+
+  it('carries no exclamation mark and never the word Cancel', () => {
+    const said = cancelledSnackCopy('removed', iso, 'Annual', NOW);
+    expect(said).not.toMatch(/!|cancel/i);
+  });
+});
+
+describe('appointmentPrepNote has one fate (CUL-2823)', () => {
+  it('takes no fate argument: the prep always stays', () => {
+    expect(appointmentPrepNote.length).toBe(2);
   });
 });
 

@@ -8,6 +8,7 @@ import { ThemedText } from '../../components/ui/ThemedText';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { AppointmentBlock } from '../../components/vetvisits/AppointmentBlock';
 import { AppointmentActions } from '../../components/vetvisits/AppointmentActions';
+import { CancelledRow } from '../../components/vetvisits/CancelledRow';
 import { VisitRow } from '../../components/vetvisits/VisitRow';
 import { useEn14 } from '../../hooks/useFollowUps';
 import { useVetContactsOn } from '../../hooks/useVetContacts';
@@ -24,17 +25,20 @@ import { readReminderInputs } from '../../lib/vetVisits';
 import { useAppActive } from '../../hooks/useAppActive';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { syncPendingVetAppointments, syncPendingVetVisits } from '../../lib/sync';
+import { useSnackbarStore } from '../../store/snackbarStore';
 import {
   bookVetAppointment,
   cancelVetAppointment,
   EMPTY_VET_VISITS_HOME,
   logVetVisit,
-  readAppointmentById,
+  cancelledSnackCopy,
+  onAppointmentsChanged,
+  readCancelledAppointments,
   readVetVisitsHome,
   readVisitPrefill,
-  removeAppointmentCopy,
-  type AppointmentDetail,
+  restoreVetAppointment,
   type AppointmentView,
+  type CancelledAppointment,
   type VetVisitsHome,
   type VisitPrefill,
 } from '../../lib/vetVisits';
@@ -99,6 +103,10 @@ export default function VetVisitsScreen() {
   const en14 = useEn14();
   const contactsOn = useVetContactsOn();
   const [calls, setCalls] = useState<CallView[]>([]);
+  // *Didn't happen* (CUL-2823): the pet's cancelled bookings, each with its way back.
+  const [cancelled, setCancelled] = useState<CancelledAppointment[]>([]);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const showSnackbar = useSnackbarStore((st) => st.show);
   const pronoun = petPronouns(pets.find((p) => p.id === petId)?.sex ?? 'unknown').object;
   const [prefill, setPrefill] = useState<VisitPrefill>(NO_PREFILL);
   // `loading` alone cannot carry the three states: the first frame is
@@ -167,13 +175,15 @@ export default function VetVisitsScreen() {
     }
     try {
       // Engines v3 PR-36: the pet's calls, read only while EN-14 is on (flag-off reads nothing).
-      const [next, pre, callViews] = await Promise.all([
+      const [next, pre, gone, callViews] = await Promise.all([
         readVetVisitsHome(petId),
         readVisitPrefill(petId),
+        readCancelledAppointments(petId),
         en14 ? readCallsForPet(petId) : Promise.resolve([] as CallView[]),
       ]);
       setHome(next);
       setPrefill(pre);
+      setCancelled(gone);
       setCalls(callViews);
       setFailed(false);
       setLoaded(true);
@@ -320,52 +330,58 @@ export default function VetVisitsScreen() {
     }
   }
 
+  // A cancel or a restore made from another screen re-reads this one (CUL-2823): the
+  // *Undo* armed by Change's *Remove* fires while this page is the one underneath, and
+  // focus does not change when it does.
+  useEffect(() => onAppointmentsChanged(() => void load()), [load]);
+
   /**
-   * The second answer (CUL-952). *Waiting on you* asked "did this happen?" and
-   * offered only *How did it go?* — the other answer lived on Home, and only for
-   * five days, so a booking missed by a week was furniture in this bucket forever,
-   * telling the owner to log a visit that never happened.
-   *
-   * The confirm's words come from `removeAppointmentCopy`, shared with the Home
-   * strip and the edit screen; the `Alert` is here because this namespace is where
-   * the screen lives.
+   * Put a cancelled booking back: the snackbar's *Undo* and the list's *Put it back*.
+   * Said when it fails, and the failure names where the booking still is.
    */
-  async function confirmDidntHappen(appt: AppointmentView) {
-    // The prep is read at PRESS TIME, from the record (CUL-987 D2): the list's view
-    // never selects the questions or the draft, and the confirm has to name them when
-    // they are about to go with the row. A failed read is a failed remove — never a
-    // confirm missing the sentence that makes "Nothing else changes" true.
-    let detail: AppointmentDetail | null;
+  async function putBack(appointmentId: string) {
     try {
-      detail = await readAppointmentById(appt.id);
+      await restoreVetAppointment(appointmentId);
+      syncPendingVetAppointments().catch(console.error);
     } catch (err) {
-      console.warn('[vet-visits] prep read failed:', err);
+      console.warn('[vet-visits] restore failed:', err);
+      await load();
+      Alert.alert('Couldn\u2019t put it back', `Try again from Didn\u2019t happen on ${petName}\u2019s vet page.`);
+    }
+  }
+
+  /**
+   * The second answer (CUL-952), with its way back (CUL-2823, D4). *It didn't happen*
+   * acts at once and offers *Undo*: one safety net, and no confirm before it (C-21).
+   * The booking moves to *Didn't happen* below with its questions and notes, so a
+   * lapsed *Undo* loses nothing.
+   */
+  async function didntHappen(appt: AppointmentView) {
+    try {
+      await cancelVetAppointment(appt.id);
+    } catch (err) {
+      console.warn('[vet-visits] cancel failed:', err);
+      // Never silent: the row stays put, so the owner can see it is still there
+      // and try again (the Home strip's shape).
       Alert.alert('Couldn\u2019t remove it', 'The appointment is still here \u2014 try again.');
       return;
     }
-    const copy = removeAppointmentCopy(appt.scheduledAt, petName, {
-      questions: detail?.questions ?? null,
-      notesDraft: detail?.notes_draft ?? null,
+    syncPendingVetAppointments().catch(console.error);
+    showSnackbar({
+      message: cancelledSnackCopy('didnt', appt.scheduledAt, appt.reason ?? null),
+      actionLabel: 'Undo',
+      onAction: () => putBack(appt.id),
     });
-    Alert.alert(copy.title, copy.body, [
-      { text: 'Keep it', style: 'cancel' },
-      {
-        text: 'Remove it',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await cancelVetAppointment(appt.id);
-            syncPendingVetAppointments().catch(console.error);
-            await load();
-          } catch (err) {
-            console.warn('[vet-visits] cancel failed:', err);
-            // Never silent: the row stays put, so the owner can see it is still
-            // there and try again (the Home strip's shape).
-            Alert.alert('Couldn\u2019t remove it', 'The appointment is still here \u2014 try again.');
-          }
-        },
-      },
-    ]);
+  }
+
+  async function onPutBack(row: CancelledAppointment) {
+    if (restoringId) return;
+    setRestoringId(row.id);
+    try {
+      await putBack(row.id);
+    } finally {
+      setRestoringId(null);
+    }
   }
 
   /** Get ready for this booking — the block's door (CUL-987 D1). The appointment's
@@ -379,7 +395,9 @@ export default function VetVisitsScreen() {
   // still something the owner put here, and the designed empty state would bury
   // the only surface that shows it.
   const isEmpty =
-    loaded && home.visits.length === 0 && home.next === null && home.awaiting.length === 0 && calls.length === 0;
+    loaded && home.visits.length === 0 && home.next === null && home.awaiting.length === 0 && calls.length === 0 &&
+    // A cancelled booking is still something the owner put here, with a way back.
+    cancelled.length === 0;
   const otherPets = pets
     .filter((p) => p.id !== petId)
     .map((p) => ({ id: p.id, name: p.name }));
@@ -544,7 +562,7 @@ export default function VetVisitsScreen() {
                     hasNotes={appt.hasNotes}
                     onAtTheVet={() => router.push(`/vet-visits/at-the-vet?appointment=${appt.id}`)}
                     onHowDidItGo={() => router.push(`/vet-visits/after?appointment=${appt.id}`)}
-                    onDidntHappen={() => void confirmDidntHappen(appt)}
+                    onDidntHappen={() => void didntHappen(appt)}
                     // *Change* is here too, not only under *Next*, because the
                     // commonest reason a booking lands in this bucket is that the
                     // visit MOVED and nobody told the app. Without it the only
@@ -598,6 +616,25 @@ export default function VetVisitsScreen() {
                     key={v.call.id}
                     row={callListRowOf(v, pronoun)}
                     onPress={() => router.push({ pathname: '/vet-call/[id]', params: { id: v.call.id } })}
+                  />
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {/* Didn't happen (CUL-2823; spec §4.5 D4, mock D1). Rendered only when it has a
+              row. Removed and didn't happen share it, since both are the same fact on the
+              record; each row keeps its questions and notes and offers the way back. */}
+          {cancelled.length > 0 ? (
+            <View style={styles.section} testID="vet-visits-didnt-happen">
+              <SectionLabel label={`Didn\u2019t happen \u00b7 ${cancelled.length}`} header />
+              <View style={styles.list}>
+                {cancelled.map((row) => (
+                  <CancelledRow
+                    key={row.id}
+                    row={row}
+                    busy={restoringId === row.id}
+                    onPutBack={() => void onPutBack(row)}
                   />
                 ))}
               </View>
