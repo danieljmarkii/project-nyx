@@ -43,7 +43,7 @@ export type QuestionsHome =
  * booking, moves the home.
  */
 export async function questionsHomeFor(visitId: string): Promise<QuestionsHome> {
-  // visit-read: anyContact — asks only which booking, if any, names this visit; reads no visit row.
+  // A read of bookings, not of visits: it asks only which booking, if any, names this visit.
   const booking = await getDb().getFirstAsync<{ id: string }>(
     `SELECT id FROM vet_appointments
       WHERE vet_visit_id = ? AND deleted_at IS NULL
