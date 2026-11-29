@@ -93,6 +93,11 @@ describe('reading the queue', () => {
     expect(one('- (a) **Recommended:** one\n\n- (b) two').rows[0].options.map((o) => o.key)).toEqual(['a', 'b']);
     expect(one('- (a) **Recommended:** one\n- (b) two\n\n**Note:** x\n- (c) late').skipped[0].why).toBe('an option sits after the options list ended');
     expect(one('- (a) **Recommended:** a\n- (b) b\n- (c) c\n- (d) d\n- (e) e').skipped[0].why).toBe('the brief lists 5 options (2 to 4 read)');
+    // CUL-2697's shape: a later bullet that refers to options already read is not a stray.
+    expect(one('- (a) **Recommended:** one\n- (b) two\n\n**Behind it:**\n- (b) and (a) differ.').rows[0].options).toHaveLength(2);
+    // CUL-2394's shape: roman sub-points inside an option, and a second ruling after the list.
+    expect(one('- (a) **Recommended:** one, when:\n  - (i) x;\n  - (ii) y\n- (b) two').rows[0].options.map((o) => o.key)).toEqual(['a', 'b']);
+    expect(one('- (a) **Recommended:** one\n- (b) two\n\n**A second ruling inside (a):** one or two? *Recommended: yes.*').skipped[0].why).toBe('a recommendation sits outside the options list: a second ruling');
   });
   it('reads the recommendation in its usual spellings, and skips a brief with none and no conflict named', () => {
     for (const rec of ['**Recommended:**', '**Recommended**:', '**Recommended (team):**', '**recommended** —', 'Recommended:']) {

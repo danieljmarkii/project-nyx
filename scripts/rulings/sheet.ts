@@ -76,7 +76,10 @@ export type Tap = {
 
 const DECIDING = /\*\*Deciding:\*\*\s*(.+)/g;
 const OPTIONS_HEAD = /\*\*Options:\*\*/;
-const OPTION_LINE = /^\s*[-*]\s*\(([a-z])\)\s*(.+)$/;
+// Top-level bullets only: an indented `- (i)` is a sub-point inside an option.
+const OPTION_LINE = /^ ?[-*]\s*\(([a-z])\)\s*(.+)$/;
+// Any recommendation, however written, to find one outside the options list.
+const ANY_RECOMMENDED = /\brecommended\b[^\n]{0,4}:/i;
 // `**Recommended:**`, `**Recommended**:`, `**Recommended (team):**`, `**recommended** —`, or a
 // bare `Recommended:` opening the option.
 const RECOMMENDED = /\*\*\s*recommended\b[^*\n]*\*\*\s*[:—-]?|^recommended\s*:/i;
@@ -102,28 +105,32 @@ export function findBrief(issue: IssueRead): { id: string; body: string } | null
   return null;
 }
 
-// `stray` counts option-shaped lines after the list ended: a brief like that is skipped,
-// never read as a shorter list.
-export function parseOptions(body: string): { options: Option[]; recommended: string | null; stray: number } {
+// `stray` counts option-shaped lines after the list ended with a letter the list never had
+// (a line that opens "(b) and (d) make…" refers to options, it is not one); `outside` counts
+// recommendations after the list, which means a second ruling. Either skips the brief.
+export function parseOptions(body: string): { options: Option[]; recommended: string | null; stray: number; outside: number } {
   const lines = body.split('\n');
   const start = lines.findIndex((l) => OPTIONS_HEAD.test(l));
   const options: Option[] = [];
   let recommended: string | null = null;
   let ended = false;
   let stray = 0;
+  let outside = 0;
   for (let i = start + 1; i < lines.length; i++) {
     const m = OPTION_LINE.exec(lines[i]);
-    if (ended) { if (m) stray++; continue; }
-    if (!m) {
-      if (options.length && /^\s*\*\*\w/.test(lines[i])) ended = true; // the next section
-      continue; // a blank line or an option's second line stays inside the list
+    if (!ended && !m && options.length && /^\s*\*\*\w/.test(lines[i])) ended = true; // the next section
+    if (ended) {
+      if (m && !options.some((o) => o.key === m[1])) stray++;
+      if (ANY_RECOMMENDED.test(lines[i])) outside++;
+      continue;
     }
+    if (!m) continue; // a blank line or an option's second line stays inside the list
     const rec = RECOMMENDED.test(m[2]);
     const text = m[2].replace(RECOMMENDED, '').trim();
     options.push({ key: m[1], text });
     if (rec) recommended = recommended === null ? m[1] : 'MANY';
   }
-  return { options, recommended, stray };
+  return { options, recommended, stray, outside };
 }
 
 export function classOf(reasons: string[], kept: Kept): RulingClass {
@@ -152,8 +159,9 @@ export function rowsFrom(issues: IssueRead[]): { rows: Row[]; skipped: Skipped[]
     if (!brief) { skip(i, 'no decision brief (Deciding and Options) on the issue'); continue; }
     const decidings = [...brief.body.matchAll(DECIDING)];
     if (decidings.length !== 1) { skip(i, `the brief holds ${decidings.length} rulings, not one`); continue; }
-    const { options, recommended, stray } = parseOptions(brief.body);
+    const { options, recommended, stray, outside } = parseOptions(brief.body);
     if (stray) { skip(i, 'an option sits after the options list ended'); continue; }
+    if (outside) { skip(i, 'a recommendation sits outside the options list: a second ruling'); continue; }
     if (options.length < 2 || options.length > 4) { skip(i, `the brief lists ${options.length} options (2 to 4 read)`); continue; }
     if (new Set(options.map((o) => o.key)).size !== options.length) { skip(i, 'two options share a letter'); continue; }
     if (recommended === 'MANY') { skip(i, 'more than one option is marked recommended'); continue; }
