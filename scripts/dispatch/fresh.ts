@@ -5,7 +5,7 @@
 // WHY A SEPARATE, NARROW DECISION. This is unattended launch authority: nobody types in the
 // session that launches. So it may launch exactly one class of row, the class the PM already
 // confirmed in writing (the newest `Auto:` line, which only `go project` or a typed `go`
-// writes), and it reads every other rule through `planDispatch`, the same code an
+// writes, each row backed by the PM's typed turn on its `Auto proof:` line), and it reads every other rule through `planDispatch`, the same code an
 // interactive run uses. Everything else (a pick, `go`, `fix`, a queued or gated row) is
 // listed as skipped and waits for the PM's interactive dispatcher.
 //
@@ -29,6 +29,72 @@
 import { autoEligible, planDispatch, type ClaimFact, type Plan, type PlanInput } from './plan.ts';
 import { normRow, type RowId } from './page.ts';
 import { WAITING_ON_PM } from './sort.ts';
+import { parseAutoProof, type AutoProof } from './status.ts';
+
+// One `get_event` result's event (`ccr.data[0]`), copied verbatim into the facts.
+export type RawEvent = {
+  created_at?: string;
+  user?: {
+    uuid?: string;
+    internal_anthropic_catchall?: {
+      client_platform?: string;
+      inbound_origin?: string;
+      text_not_typed?: boolean;
+      session_id?: string;
+      message?: { role?: string; content?: unknown };
+    };
+  };
+};
+
+// `autoProof`: the newest update's `Auto proof:` line, carried unchanged. `events`: the
+// `get_event` read of every event it names.
+export type FreshInput = PlanInput & { autoProof?: string; events?: RawEvent[] };
+
+// The clients a person types in. Measured 2026-11-29: the PM's typed `go` in the dispatcher
+// carried `client_platform: web_claude_ai` and no `inbound_origin`; a seeded prompt carried
+// `claude_code_mcp_seed`, `inbound_origin: mcp_create_session` and `text_not_typed: true`.
+// An unlisted client refuses, loud: widen this list only on a measured typed turn.
+export const TYPED_CLIENTS = ['web_claude_ai'];
+
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((b) => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join(' ');
+  return '';
+}
+
+// Does the typed text confirm this row? Only a go that NAMES it (CUL-2916, the stopgap):
+// a bare `go` or `go project` carries no row, so a session could replay any one the PM
+// ever typed as proof for any row. The text is only `go`, row tokens and `CUL-` ids (a
+// `--row` launch); any other word (`go 33, not 34`) confirms nothing.
+export function goConfirms(content: unknown, row: RowId): boolean {
+  const tokens = textOf(content).trim().toLowerCase().replace(/[.!]+$/, '').split(/[\s,]+/).filter(Boolean);
+  if (tokens[0] !== 'go') return false;
+  const named: RowId[] = [];
+  for (const t of tokens) {
+    if (t === 'go' || /^cul-\d+$/.test(t)) continue;
+    const m = /^(?:pr-)?(\d{2}[a-z]?)$/.exec(t);
+    if (!m) return false;
+    named.push(normRow(m[1]));
+  }
+  return named.includes(row);
+}
+
+// Why this row's confirmation is not the PM's typed word; undefined when it is.
+export function whyUnproven(input: FreshInput, row: RowId): string | undefined {
+  const proof: AutoProof | undefined = parseAutoProof(input.autoProof).find((p) => p.row === row);
+  if (!proof) return 'no Auto proof: the PM types go <row> once';
+  const ev = (input.events ?? []).find((e) => e.user?.uuid === proof.event);
+  if (!ev) return `its proof event ${proof.event} is not in the facts: get_event it`;
+  const c = ev.user?.internal_anthropic_catchall;
+  if (!c || c.message?.role !== 'user') return `its proof event ${proof.event} is not a user turn`;
+  if (c.inbound_origin !== undefined || c.text_not_typed === true) return `its proof event ${proof.event} was not typed (${c.inbound_origin ?? 'text_not_typed'}): the PM types go <row> once`;
+  if (!TYPED_CLIENTS.includes(c.client_platform ?? '')) return `its proof event ${proof.event} came from ${c.client_platform ?? 'no client'}, not a typed client`;
+  if (c.session_id !== proof.session) return `its proof event ${proof.event} is in ${c.session_id ?? 'no session'}, not ${proof.session}`;
+  const at = ev.created_at ? new Date(ev.created_at).getTime() : NaN;
+  if (!(at <= new Date(input.now).getTime())) return `its proof event ${proof.event} has no time before now`;
+  if (!goConfirms(c.message.content, row)) return `its proof event ${proof.event} is not a go that confirms PR-${row}`;
+  return undefined;
+}
 
 export type FreshEvent = { kind: 'merge'; pr: number } | { kind: 'reconcile' };
 
@@ -65,7 +131,7 @@ export function isDaytime(iso: string): boolean {
 }
 
 // Why a proposed row does not launch unattended; undefined when it does.
-export function whyNotAuto(plan: Plan, input: PlanInput, row: RowId): string | undefined {
+export function whyNotAuto(plan: Plan, input: FreshInput, row: RowId): string | undefined {
   const firstDispatch = !!input.project.firstDispatch;
   const v = plan.verdicts.find((x) => x.row === row);
   if (!v) return 'not on the page';
@@ -74,6 +140,8 @@ export function whyNotAuto(plan: Plan, input: PlanInput, row: RowId): string | u
   if (!v.onPath) return 'off the Done means path';
   if (!pageRow || !pageRow.auto) return 'not marked auto: the PM picks it';
   if (!plan.autoRows.includes(row)) return 'auto marker unconfirmed (not on the Auto: line): the PM types go once';
+  const unproven = whyUnproven(input, row);
+  if (unproven) return `auto confirmation unproven (${unproven})`;
   if (!pageRow.issues.length) return 'the row names no issue';
   // The queue cap (D4) holds nothing when unread, so unattended a missing read never launches.
   if (!input.pmQueue) return "the PM queue is not in the facts: read it, or the PM's dispatcher launches it";
@@ -95,7 +163,7 @@ export function whyNotAuto(plan: Plan, input: PlanInput, row: RowId): string | u
   return undefined;
 }
 
-export function freshDispatch(input: PlanInput, event: FreshEvent, plan: Plan = planDispatch(input)): FreshResult {
+export function freshDispatch(input: FreshInput, event: FreshEvent, plan: Plan = planDispatch(input)): FreshResult {
   const nowMs = new Date(input.now).getTime();
   const stranded = input.claims.filter((c) => !c.released && !c.session && nowMs - new Date(c.at).getTime() > STRANDED_MIN * 60_000 && nowMs - new Date(c.at).getTime() < 24 * 3600_000);
   const base = { alias: plan.alias, event, launch: [] as RowId[], deferred: [] as RowId[], skipped: [] as { row: RowId; why: string }[], stranded };
