@@ -27,6 +27,11 @@
 //  - The issue writes after a protected rollback (CUL-2910) are printed, not made: a script
 //    cannot reach Linear, so the session makes them before the rollback merges. The labels
 //    are the session's reading of the named issues; none passed counts as protected.
+//    What is checked (CUL-2914) is that the session SAYS it made them: `apply` records the
+//    count owed in the ledger line, and the merge check holds the rollback until its PR body
+//    carries `reopens N issues` with that N. A hand built ledger line can still under count
+//    a rollback protected by labels alone (the check cannot read Linear), but never to 0
+//    when its paths, its words or its squash commit's issues prove it protected.
 //
 // WHY A PROTECTED ROLLBACK REOPENS ITS ISSUE (CUL-2910, ruled (c) by the PM, 2026-11-28).
 // The rollback stays automatic, since its trigger is an outage. But a revert of a PR the
@@ -119,7 +124,8 @@ export function deployVerdict(
   return { verdict: 'WAIT', why: 'no settled deploy run yet' };
 }
 
-export type LedgerEntry = { pr: number; sha: string; subject: string; files: string[]; why: string; date: string };
+// `reopens`: the Linear writes `apply` printed as owed (CUL-2914); 0 when unprotected.
+export type LedgerEntry = { pr: number; sha: string; subject: string; files: string[]; why: string; date: string; reopens: number };
 
 /** The one line for the weekly digest. */
 export const digestLine = (e: LedgerEntry) => `rollback · #${e.pr} ${e.subject} · ${e.why} · ${e.date}`;
@@ -138,7 +144,9 @@ export function ledgerProblems(raw: unknown): string[] {
       typeof e.why !== 'string' ||
       !e.why.trim() ||
       typeof e.date !== 'string' ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(e.date);
+      !/^\d{4}-\d{2}-\d{2}$/.test(e.date) ||
+      !Number.isInteger(e.reopens) ||
+      (e.reopens as number) < 0;
     return bad ? [`rollbacks[${i}] is malformed: ${JSON.stringify(e)}`] : [];
   });
 }
@@ -208,6 +216,29 @@ export function writeLines(writes: IssueWrite[], pr: number, prUnread = false): 
         : [`  save_issue new (team Culprit, #${pr} named no issue): title "A rollback took a protected fix off main (#${pr})", state ${w.state}, labels ${JSON.stringify(w.addLabels)}, description: ${w.comment}`],
     ),
     "  the rollback's branch, PR title and body name none of these issues: a CUL token there closes them on merge",
-    `  then put "reopens ${writes.length} issue${writes.length === 1 ? '' : 's'}" beside the digest line in the rollback's PR body`,
+    `  then, only once they are made, put "${reopensLine(writes.length)}" beside the digest line in the rollback's PR body; merge-check.sh --body holds the rollback until it matches (CUL-2914)`,
   ];
+}
+
+// ---- the reopens are recorded before a protected rollback lands (CUL-2914) -----------
+export const reopensLine = (n: number) => `reopens ${n} issue${n === 1 ? '' : 's'}`;
+const REOPENS = /(?<![A-Za-z0-9])reopens (\d+) issues?(?![A-Za-z0-9])/gi;
+
+/** What a landing can prove a rollback owes without Linear: its path and word reasons, and the squash commit's issues. */
+export const reopensFloor = (reasons: string[], issues: string[]) => (reasons.length ? Math.max(1, issues.length) : 0);
+
+/**
+ * Why a rollback's reopens are not recorded, or null when they are. `floor` is what the
+ * merge check can prove owed without Linear: max(1, the squash commit's issues) when the
+ * reverted PR is protected on its paths or words, else 0. `body` is the rollback PR's
+ * body, null when it was not passed.
+ */
+export function reopensProblem(reopens: number, floor: number, body: string | null): string | null {
+  if (reopens < floor) return `the ledger line records ${reopens} reopens, but the reverted PR is protected and owes at least ${floor}; run rollback-cli.ts apply, never a hand built ledger line`;
+  if (reopens === 0) return null;
+  if (body === null) return `it owes ${reopens} reopen${reopens === 1 ? '' : 's'}, and its PR body was not passed (merge-check.sh --body)`;
+  const said = [...body.matchAll(REOPENS)].map((m) => Number(m[1]));
+  if (!said.length) return `its PR body has no "${reopensLine(reopens)}" line: make the writes apply printed, then add it`;
+  if (said.some((n) => n !== reopens)) return `its PR body says ${said.map(reopensLine).join(', ')}, but apply recorded ${reopensLine(reopens)}`;
+  return null;
 }

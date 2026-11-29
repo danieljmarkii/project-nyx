@@ -40,6 +40,9 @@
 #   --all       list every lost line, not the first 20
 #   --labels    the labels of the issues the PR names, comma separated ('' for none).
 #               Left out, the verdict holds: a Live harm label is never unread.
+#   --body      a file holding this PR's body, saved from GitHub. A protected rollback is
+#               held until its body says `reopens N issues` with the N its ledger line
+#               records (CUL-2914); left out, such a rollback holds.
 #   --applied   the migration number the PM typed `apply <NNN>` for, passed only after
 #               `list_migrations` shows it applied. Opens a PR that is that migration alone.
 #   --verify    also type check the simulated landing when it differs from this branch's
@@ -157,6 +160,7 @@ others=()
 labels=""
 labels_set=0
 applied=""
+body_file=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -186,6 +190,12 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || die "--labels needs a value (the named issues' labels, comma separated; '' for none)"
       labels="$2"
       labels_set=1
+      shift 2
+      ;;
+    --body)
+      [ $# -ge 2 ] || die "--body needs a file holding the PR body"
+      [ -f "$2" ] || die "--body: no file $2"
+      body_file=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
       shift 2
       ;;
     --applied)
@@ -716,9 +726,17 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
   # that carried no migration, so what it deploys is code main already held and deployed,
   # and it needs no typed word. rollback-cli.ts decides; any doubt is "not a rollback".
   # Gate files still stop for the PM: restoring an old gate is still a gate change.
-  rollback_of=""
-  if [ -n "$deploy_fns$deploy_unknown$deploy_state" ]; then
-    rollback_of=$(node --experimental-strip-types --no-warnings "$script_dir/rollback-cli.ts" landing "$base" "$head" "$landed_tree" 2>/dev/null) || rollback_of=""
+  # Asked whatever the landing deploys: a protected rollback whose reopens are not recorded
+  # (exit 4, CUL-2914) is held even on open paths, so a reverted fix never lands unseen.
+  rollback_of="" rollback_unrecorded=""
+  rb_args=("$base" "$head" "$landed_tree")
+  [ -n "$body_file" ] && rb_args+=(--body "$body_file")
+  rb_out=$(node --experimental-strip-types --no-warnings "$script_dir/rollback-cli.ts" landing "${rb_args[@]}" 2>/dev/null)
+  rb_rc=$?
+  if [ "$rb_rc" -eq 0 ] && [ -n "$deploy_fns$deploy_unknown$deploy_state" ]; then
+    rollback_of="$rb_out"
+  elif [ "$rb_rc" -eq 4 ]; then
+    rollback_unrecorded="${rb_out#UNRECORDED: }"
   fi
   if [ -n "$rollback_of" ]; then
     tab=$'\t'
@@ -748,6 +766,14 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
       sm_out=$(printf 'self-merge: held\n  held      the verdict could not be read (%s), so it holds' "${sm_why:-the helper exited $sm_rc with no message}")
       sm_rc=1
     fi
+  fi
+  # Held whatever the deny list said, beside its own reasons (CUL-2914).
+  if [ -n "$rollback_unrecorded" ]; then
+    tab=$'\t'
+    rb_what="${rollback_unrecorded%"$tab"*}"
+    sm_out=$(printf 'self-merge: held\n  held      a protected rollback of %s (%s) whose reopens are not recorded: %s (CUL-2914)\n%s' \
+      "${rb_what%%"$tab"*}" "${rb_what##*"$tab"}" "${rollback_unrecorded##*"$tab"}" "$(printf '%s\n' "$sm_out" | tail -n +2)")
+    sm_rc=1
   fi
   if [ -z "$gate_files" ] && [ -z "$deploy_fns" ] && [ -z "$deploy_unknown" ] && [ -z "$deploy_state" ]; then
     [ -n "$rollback_of" ] || echo "production: landing deploys no Edge Function and edits no gate file"

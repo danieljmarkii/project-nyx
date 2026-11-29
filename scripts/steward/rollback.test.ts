@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, namedIssues, NO_RUN_MINUTES, protection, refusal, withoutIssues, writeLines, type Commit, type Run } from './rollback.ts';
+import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, namedIssues, NO_RUN_MINUTES, protection, refusal, reopensFloor, reopensLine, reopensProblem, withoutIssues, writeLines, type Commit, type Run } from './rollback.ts';
 
 const SHA = 'a'.repeat(40);
 const LATER = 'b'.repeat(40);
@@ -79,7 +79,7 @@ describe('deployVerdict', () => {
 });
 
 describe('the ledger', () => {
-  const entry = { pr: 41, sha: SHA, subject: 'Change (#41)', files: ['lib/shared.ts'], why: 'deploy check failed', date: '2026-11-24' };
+  const entry = { pr: 41, sha: SHA, subject: 'Change (#41)', files: ['lib/shared.ts'], why: 'deploy check failed', date: '2026-11-24', reopens: 0 };
 
   it('accepts a full entry and prints the digest line', () => {
     expect(ledgerProblems({ rollbacks: [entry] })).toEqual([]);
@@ -90,6 +90,14 @@ describe('the ledger', () => {
     expect(ledgerProblems({})).toHaveLength(1);
     expect(ledgerProblems({ rollbacks: [{ ...entry, why: ' ' }] })).toHaveLength(1);
     expect(ledgerProblems({ rollbacks: [{ ...entry, sha: 'abc' }] })).toHaveLength(1);
+  });
+
+  it('refuses an entry that does not record its reopens (CUL-2914)', () => {
+    const { reopens: _dropped, ...without } = entry;
+    expect(ledgerProblems({ rollbacks: [without] })).toHaveLength(1);
+    expect(ledgerProblems({ rollbacks: [{ ...entry, reopens: -1 }] })).toHaveLength(1);
+    expect(ledgerProblems({ rollbacks: [{ ...entry, reopens: 1.5 }] })).toHaveLength(1);
+    expect(ledgerProblems({ rollbacks: [{ ...entry, reopens: 2 }] })).toEqual([]);
   });
 
   it("a landing adds exactly one entry, for its own rollback, and keeps main's", () => {
@@ -161,6 +169,38 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
     expect(writeLines([], 41)).toEqual(['unprotected: the deny list would not hold the reverted PR; no issue writes']);
   });
 
+  // CUL-2914: the writes are printed, so the landing checks the session SAID it made them.
+  describe('a protected rollback lands only once its reopens are recorded (CUL-2914)', () => {
+    it('owes nothing when unprotected, and at least one per squash commit issue when protected', () => {
+      expect(reopensFloor([], ['CUL-77'])).toBe(0);
+      expect(reopensFloor(['lib/shared.ts: product code'], [])).toBe(1);
+      expect(reopensFloor(['lib/shared.ts: product code'], ['CUL-77', 'CUL-78'])).toBe(2);
+    });
+
+    it('an unprotected rollback needs no line', () => {
+      expect(reopensProblem(0, 0, null)).toBeNull();
+      expect(reopensProblem(0, 0, 'digest only')).toBeNull();
+    });
+
+    it('a protected rollback holds until its body says the same N', () => {
+      expect(reopensLine(1)).toBe('reopens 1 issue');
+      expect(reopensLine(2)).toBe('reopens 2 issues');
+      expect(reopensProblem(1, 1, null)).toMatch(/PR body was not passed/);
+      expect(reopensProblem(1, 1, 'rollback · #41 x')).toMatch(/no "reopens 1 issue" line/);
+      expect(reopensProblem(2, 1, 'rollback · #41 x · reopens 1 issue')).toMatch(/says reopens 1 issue, but apply recorded reopens 2 issues/);
+      expect(reopensProblem(1, 1, 'reopens 1 issue\nreopens 3 issues')).toMatch(/says reopens 1 issue, reopens 3 issues/);
+      expect(reopensProblem(1, 1, 'rollback · #41 x · Reopens 1 issue')).toBeNull();
+      expect(reopensProblem(2, 1, 'reopens 2 issues')).toBeNull();
+      expect(reopensProblem(1, 1, 'noreopens 1 issue')).toMatch(/no "reopens 1 issue" line/);
+      expect(reopensProblem(1, 1, 'reopens 12 issues')).toMatch(/says reopens 12 issues/);
+    });
+
+    it('a ledger line that counts below what the reverted PR proves is refused', () => {
+      expect(reopensProblem(0, 1, 'reopens 0 issues')).toMatch(/records 0 reopens, but the reverted PR is protected and owes at least 1/);
+      expect(reopensProblem(1, 2, 'reopens 1 issue')).toMatch(/owes at least 2/);
+    });
+  });
+
   // The Done-when fixture: `apply` end to end against a throwaway repository with an origin.
   describe('apply against a fixture repository', () => {
     const CLI = path.join(__dirname, 'rollback-cli.ts');
@@ -215,6 +255,9 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
       expect(out).toMatch(/^digest: rollback · #41 Fix the read \(#41\) · deploy check failed · /m);
       expect(g(work, ['log', '-1', '--format=%B'])).not.toMatch(/CUL-\d/i);
       expect(fs.readFileSync(path.join(work, LEDGER), 'utf8')).not.toMatch(/CUL-\d/i);
+      // The count owed rides in the ledger line, and the print names the line to add (CUL-2914).
+      expect(JSON.parse(fs.readFileSync(path.join(work, LEDGER), 'utf8')).rollbacks.at(-1).reopens).toBe(1);
+      expect(out).toContain('put "reopens 1 issue" beside the digest line');
     });
 
     it('a rollback of an unprotected PR prints no writes', () => {
@@ -222,6 +265,7 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
       expect(out).toContain('unprotected: the deny list would not hold the reverted PR; no issue writes');
       expect(out).not.toContain('save_issue');
       expect(out).not.toContain('REQUIRED');
+      expect(JSON.parse(fs.readFileSync(path.join(work, LEDGER), 'utf8')).rollbacks.at(-1).reopens).toBe(0);
     });
 
     it('the same unprotected PR with a Live harm issue, or labels unread, is protected', () => {
@@ -244,6 +288,8 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
       expect(out).toContain('save_issue CUL-77: state Todo');
       expect(out).toContain('save_issue CUL-2871: state Todo, addLabels ["Live harm","Waiting on PM"]');
       expect(out).not.toContain('first read');
+      expect(JSON.parse(fs.readFileSync(path.join(work, LEDGER), 'utf8')).rollbacks.at(-1).reopens).toBe(2);
+      expect(out).toContain('put "reopens 2 issues"');
     });
 
     it('refuses a branch whose name would close the reopened issue', () => {

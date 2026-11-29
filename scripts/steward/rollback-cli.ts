@@ -15,9 +15,11 @@
 //   node --experimental-strip-types scripts/steward/rollback-cli.ts deployed <merge-sha> --merged-at <iso> [--now <iso>] < runs.json
 //       Reads the deploy workflow's runs (actions_list output) and prints PASS (exit 0),
 //       WAIT (exit 2) or FAIL (exit 1) with the `Needs you` line to post.
-//   node --experimental-strip-types scripts/steward/rollback-cli.ts landing <base> <head> <landed-tree>
+//   node --experimental-strip-types scripts/steward/rollback-cli.ts landing <base> <head> <landed-tree> [--body <file>]
 //       merge-check.sh's question: is this landing exactly one rollback? Prints
-//       `<sha>\t#<pr>` (exit 0), or exit 1 with the reason on stderr.
+//       `<sha>\t#<pr>` (exit 0), or exit 1 with the reason. Exit 4 is a rollback whose
+//       reopens are not recorded (CUL-2914): `UNRECORDED: <sha>\t#<pr>\t<why>`, held for the
+//       PM. `--body` is the rollback PR's body, saved from GitHub.
 //
 // Exit 3 is "could not tell", never a pass.
 
@@ -25,7 +27,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 
 import { readLanding } from './landing.ts';
-import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, MIGRATIONS, namedIssues, protection, refusal, TRAILER, withoutIssues, writeLines, type Commit, type LedgerEntry, type Run } from './rollback.ts';
+import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, MIGRATIONS, namedIssues, protection, refusal, reopensFloor, reopensProblem, TRAILER, withoutIssues, writeLines, type Commit, type LedgerEntry, type Run } from './rollback.ts';
 
 const BASE = 'origin/main';
 const git = (args: string[]) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { encoding: 'utf8', maxBuffer: 1 << 28 }).trim();
@@ -33,6 +35,7 @@ const ok = (args: string[]) => spawnSync('git', args, { stdio: 'ignore' }).statu
 
 class Refused extends Error {}
 class Unknown extends Error {}
+class Unrecorded extends Error {}
 
 function readCommit(sha: string, base: string): Commit {
   const parents = git(['rev-list', '--parents', '-n', '1', sha]).split(' ').length - 1;
@@ -98,7 +101,10 @@ function apply(pr: number, rawWhy: string, labels: string[] | null, prIssues: st
   }
   const raw: unknown = JSON.parse(fs.readFileSync(LEDGER, 'utf8'));
   const subject = withoutIssues(c.subject);
-  const entry: LedgerEntry = { pr, sha: c.sha, subject, files: c.files, why, date: new Date().toISOString().slice(0, 10) };
+  const date = new Date().toISOString().slice(0, 10);
+  const writes = issueWrites({ pr, sha: c.sha, subject: c.subject, why, date, issues: namedIssues(c.subject, c.body, prIssues ?? []), reasons });
+  // The count owed rides in the ledger line, where the merge check reads it (CUL-2914).
+  const entry: LedgerEntry = { pr, sha: c.sha, subject, files: c.files, why, date, reopens: writes.length };
   (raw as { rollbacks: LedgerEntry[] }).rollbacks.push(entry);
   const problems = ledgerProblems(raw);
   if (problems.length) throw new Unknown(problems.join('\n'));
@@ -107,12 +113,11 @@ function apply(pr: number, rawWhy: string, labels: string[] | null, prIssues: st
   git(['commit', '--quiet', '-m', `Rollback #${pr}: ${subject}\n\nThis reverts commit ${c.sha}.\n${why}\n\n${TRAILER}: ${c.sha}`]);
   console.log(`ROLLED BACK ${c.sha} #${pr} ${subject}`);
   console.log(`digest: ${digestLine(entry)}`);
-  const writes = issueWrites({ pr, sha: c.sha, subject: c.subject, why, date: entry.date, issues: namedIssues(c.subject, c.body, prIssues ?? []), reasons });
   for (const line of writeLines(writes, pr, prIssues === null)) console.log(line);
 }
 
 /** Exactly one `Rollback-Of:` commit on the branch, and the landing is its revert and nothing else. */
-function landing(base: string, head: string, landedTree: string): string {
+function landing(base: string, head: string, landedTree: string, body: string | null): string {
   const fork = git(['merge-base', base, head]);
   const named = new Set(
     git(['log', '--format=%(trailers:key=' + TRAILER + ',valueonly)', `${fork}..${head}`])
@@ -139,8 +144,15 @@ function landing(base: string, head: string, landedTree: string): string {
     const r = spawnSync('git', ['show', `${tree}:${LEDGER}`], { encoding: 'utf8' });
     return r.status === 0 ? JSON.parse(r.stdout) : undefined;
   };
-  const ledger = ledgerAddsOne(read(base), read(landedTree), sha);
+  const landed = read(landedTree);
+  const ledger = ledgerAddsOne(read(base), landed, sha);
   if (ledger) throw new Refused(ledger);
+  // A protected rollback lands only once its reopens are recorded (CUL-2914). The floor is
+  // recomputed from the reverted PR itself, so a hand built ledger line cannot say 0.
+  const reopens = (landed as { rollbacks: LedgerEntry[] }).rollbacks.at(-1)?.reopens ?? 0;
+  const floor = reopensFloor(protection(c, [], readLanding(`${sha}^`, sha).changedLines), namedIssues(c.subject, c.body));
+  const unrecorded = reopensProblem(reopens, floor, body);
+  if (unrecorded) throw new Unrecorded(`${sha}\t#${pr}\t${unrecorded}`);
   return `${sha}\t#${pr}`;
 }
 
@@ -161,7 +173,7 @@ function deployed(args: string[]): number {
   const v = deployVerdict(runs, mergeSha, (sha) => ok(['merge-base', '--is-ancestor', mergeSha, sha]), mergedAt, now);
   console.log(`${v.verdict}: ${v.why}`);
   if (v.verdict === 'FAIL') {
-    console.log(`next: rollback-cli.ts apply <pr> --why "${v.why.replace(/"/g, "'")}" --issues <the PR's> --labels <theirs>, make every write its REQUIRED block prints, then open its PR and merge it on the steward gate`);
+    console.log(`next: rollback-cli.ts apply <pr> --why "${v.why.replace(/"/g, "'")}" --issues <the PR's> --labels <theirs>, make every write its REQUIRED block prints, then open its PR with its "reopens N issues" line and merge it on the steward gate, passing the PR body to merge-check.sh --body`);
     console.log(`Needs you · rolled back ${mergeSha.slice(0, 7)}: ${v.why}`);
   }
   return { PASS: 0, FAIL: 1, WAIT: 2 }[v.verdict];
@@ -202,9 +214,11 @@ function main(): number {
       return 0;
     }
     case 'landing': {
-      const [base, head, tree] = args;
-      if (!base || !head || !tree) throw new Unknown('usage: landing <base> <head> <landed-tree>');
-      console.log(landing(base, head, tree));
+      const [base, head, tree, flag, file] = args;
+      if (!base || !head || !tree || (flag !== undefined && (flag !== '--body' || !file)) || args.length > 5) {
+        throw new Unknown('usage: landing <base> <head> <landed-tree> [--body <file>]');
+      }
+      console.log(landing(base, head, tree, file ? fs.readFileSync(file, 'utf8') : null));
       return 0;
     }
     case 'deployed':
@@ -217,7 +231,10 @@ function main(): number {
 try {
   process.exitCode = main();
 } catch (e) {
-  if (e instanceof Refused) {
+  if (e instanceof Unrecorded) {
+    console.log(`UNRECORDED: ${e.message}`);
+    process.exitCode = 4;
+  } else if (e instanceof Refused) {
     console.log(`REFUSED: ${e.message}`);
     process.exitCode = 1;
   } else {

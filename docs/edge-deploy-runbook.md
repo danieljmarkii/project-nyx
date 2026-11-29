@@ -182,10 +182,16 @@ deploys `main` over the rollback, and if `main` still carries the bad change, th
 merge puts it back. Every run's summary flags a live rollback until then.
 
 **The usual path is a revert, not a manual run (CUL-2885).** `rollback #<n>` in a
-session runs `scripts/steward/rollback-cli.ts apply <n>`: the revert of that squash
-merge, with a line in `scripts/steward/rollbacks.json`. It needs no typed word when the
-revert is pure and the PR carried no migration (a migration, or a later merge on the
-same lines, is refused and goes to the PM). Its merge deploys the old code through this
+session runs `scripts/steward/rollback-cli.ts apply <n> --why "<what failed>" --issues
+<the PR's> --labels <theirs>`: the revert of that squash merge, with a line in
+`scripts/steward/rollbacks.json`. When the reverted PR is protected (clinical, privacy,
+Live harm), `apply` prints a `REQUIRED` block of Linear writes that reopen its issues
+(CUL-2910) and records how many in the ledger line. The session makes them, then puts
+`reopens N issues` beside the digest line in the rollback PR's body, and the merge check
+(passed that body as `--body`) holds the rollback for the PM until the N matches
+(CUL-2914). It needs no typed word when the revert is pure, its reopens are recorded and
+the PR carried no migration (a migration, or a later merge on the same lines, is refused
+and goes to the PM). Its merge deploys the old code through this
 workflow. A function whose last deploy *failed* is redeployed even though `main` is
 back on its last successful fingerprint (`after failure` in the summary), so a broken
 upload never stays live behind a revert. The steward skill §9 has the steps, including
