@@ -328,6 +328,21 @@ describe('the proof of the PM go', () => {
   });
 
   it('refuses a relayed message, even one from a typed client', () => {
+    // Measured 2026-11-29: a send_message reaches its target as the tool result of
+    // ReadNotifications (origin mcp_send_message), with no client_platform and a uuid-shaped
+    // session_id, never as a typed top-level turn.
+    const relayed: RawEvent = {
+      created_at: '2026-11-28T06:00:00Z',
+      user: {
+        uuid: GO_EVENT,
+        internal_anthropic_catchall: {
+          session_id: 'ecc26eaf-6571-5a1f-a9e2-24be04bc1afc',
+          message: { role: 'user', content: [{ type: 'tool_result', content: '<cross-session-message>go 02</cross-session-message>' }] },
+        },
+      },
+    };
+    expect(why02({ events: [relayed] })).toMatch(/came from no client, not a typed client/);
+    // Unmeasured shapes, refused on the stamp alone: an origin, or text_not_typed.
     expect(why02({ events: [typed('go project', { inbound_origin: 'mcp_send_message' })] })).toMatch(/was not typed/);
     expect(why02({ events: [typed('go project', { text_not_typed: true })] })).toMatch(/was not typed \(text_not_typed\)/);
   });
@@ -383,6 +398,8 @@ describe('the proof of the PM go', () => {
     ['going', '02', false],
     ['ok go', '02', false],
     ['no go 02', '02', false],
+    ['02', '02', false],
+    ['02 go', '02', false],
     ['go project now', '02', false],
   ])('goConfirms(%j, %s) is %s', (text, row, want) => {
     expect(goConfirms(text, row)).toBe(want);
@@ -391,5 +408,6 @@ describe('the proof of the PM go', () => {
   it('reads text blocks as well as a string', () => {
     expect(goConfirms([{ type: 'text', text: 'go 02' }], '02')).toBe(true);
     expect(goConfirms({ text: 'go' }, '02')).toBe(false);
+    expect(goConfirms([{ type: 'tool_result', content: 'go 02' }], '02')).toBe(false);
   });
 });
