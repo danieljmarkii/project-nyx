@@ -15,11 +15,14 @@
 //   node --experimental-strip-types scripts/steward/rollback-cli.ts deployed <merge-sha> --merged-at <iso> [--now <iso>] < runs.json
 //       Reads the deploy workflow's runs (actions_list output) and prints PASS (exit 0),
 //       WAIT (exit 2) or FAIL (exit 1) with the `Needs you` line to post.
-//   node --experimental-strip-types scripts/steward/rollback-cli.ts landing <base> <head> <landed-tree> [--body <file>]
+//   node --experimental-strip-types scripts/steward/rollback-cli.ts landing <base> <head> <landed-tree> --repo <owner/name> [--pr <n>]
 //       merge-check.sh's question: is this landing exactly one rollback? Prints
 //       `<sha>\t#<pr>` (exit 0), or exit 6 (not a rollback) with the reason. Exit 4 is a rollback whose
 //       reopens are not recorded (CUL-2914): `UNRECORDED: <sha>\t#<pr>\t<why>`, held for the
-//       PM. `--body` is the rollback PR's body, saved from GitHub. Exit 5 (CUL-2918) is a
+//       PM. Once the landing is a rollback, it reads two PRs with `gh api` (CUL-2925): `--pr`,
+//       the rollback PR, whose head must be <head> and whose body must say `reopens N issues`
+//       in prose; and the reverted PR, whose title, body and head branch join the floor. A
+//       read that fails holds (exit 4); a missing `--pr` holds. Exit 5 (CUL-2918) is a
 //       branch that reverts a commit on main, or carries a trailer, and is not one clean
 //       `apply` landing: `HAND: <sha>\t#<pr>\t<why>`, held for the PM whatever else it is.
 //       Exit 6 is the one "not a rollback" (no revert of main, no trailer); `landing` never
@@ -133,7 +136,7 @@ const prOf = (sha: string) => /\(#(\d+)\)$/.exec(git(['log', '-1', '--format=%s'
  * anything short of a clean `apply` landing is held as a hand made revert (exit 5), never
  * judged as an ordinary PR: a fake trailer, a refusal, a second revert, a check that broke.
  */
-function landing(base: string, head: string, landedTree: string, body: string | null): string {
+function landing(base: string, head: string, landedTree: string, repo: string, rollbackPr: number | null): string {
   const fork = git(['merge-base', base, head]);
   const messages = git(['log', '--format=%B%x00', `${fork}..${head}`]).split('\0').map((message) => ({ message }));
   const onMain: string[] = [];
@@ -168,13 +171,50 @@ function landing(base: string, head: string, landedTree: string, body: string | 
   // A second revert beside it needs no check of its own: anything it changes is outside
   // the validated revert's tree, which applyLanding already refused (held above).
   // A rollback lands only once its reopens are recorded (CUL-2914); every rollback owes
-  // them (CUL-2918). The floor is recomputed from the reverted PR itself, so a hand built
-  // ledger line cannot say 0.
+  // them (CUL-2918). The floor is recomputed from the reverted PR itself, as GitHub holds
+  // it (CUL-2925), so a hand built ledger line cannot say 0 or skip an issue its PR body names.
+  const pr = prOf(sha);
+  const unrecorded = (why: string) => new Unrecorded(`${sha}\t#${pr}\t${why}`);
+  const reverted = readPull(repo, Number(pr));
+  if (typeof reverted === 'string') throw unrecorded(`the reverted PR #${pr} could not be read from GitHub (${reverted}), so the issues its title and body name are uncounted`);
+  if (reverted.merge_commit_sha !== sha) throw unrecorded(`GitHub says #${pr} merged as ${String(reverted.merge_commit_sha).slice(0, 7)}, not ${sha.slice(0, 7)}, so its title and body may be another PR's`);
   const reopens = (landed as { rollbacks: LedgerEntry[] }).rollbacks.at(-1)?.reopens ?? 0;
-  const floor = reopensFloor(namedIssues(c.subject, c.body));
-  const unrecorded = reopensProblem(reopens, floor, body);
-  if (unrecorded) throw new Unrecorded(`${sha}\t#${prOf(sha)}\t${unrecorded}`);
-  return `${sha}\t#${prOf(sha)}`;
+  const floor = reopensFloor(namedIssues(c.subject, c.body, [reverted.title, reverted.body ?? '', reverted.head.ref]));
+  // The rollback PR's body, read here, never a file the session saved: the line is the
+  // session's claim, so at least it is the one GitHub shows the PM.
+  let body: string | null = null;
+  let unread = 'its PR was not named (merge-check.sh --pr <n>)';
+  if (rollbackPr !== null) {
+    const own = readPull(repo, rollbackPr);
+    const at = git(['rev-parse', `${head}^{commit}`]);
+    if (typeof own === 'string') unread = `#${rollbackPr} could not be read (${own})`;
+    else if (own.head.sha !== at) unread = `#${rollbackPr}'s head on GitHub is ${own.head.sha.slice(0, 7)}, not the head checked (${at.slice(0, 7)}): name this branch's own PR, pushed`;
+    else body = own.body ?? '';
+  }
+  const problem = reopensProblem(reopens, floor, body, unread);
+  if (problem) throw unrecorded(problem);
+  return `${sha}\t#${pr}`;
+}
+
+type Pull = { title: string; body: string | null; head: { sha: string; ref: string }; merge_commit_sha: string | null };
+
+/** One PR as GitHub holds it, through the `gh api` merge-check already uses; a string says why not. */
+function readPull(repo: string, n: number): Pull | string {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return `no repository to read it from (${repo || 'none'})`;
+  if (!Number.isInteger(n) || n < 1) return `#${n} is no PR number`;
+  const r = spawnSync('gh', ['api', `repos/${repo}/pulls/${n}`], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  if (r.error || r.status !== 0) return (r.stderr || r.error?.message || `gh exited ${r.status}`).trim().slice(0, 160);
+  let p: unknown;
+  try {
+    p = JSON.parse(r.stdout);
+  } catch {
+    return 'gh returned no JSON';
+  }
+  const q = p as Partial<Pull> & { number?: unknown };
+  if (q.number !== n || typeof q.title !== 'string' || !(q.body === null || typeof q.body === 'string') || typeof q.head?.sha !== 'string' || typeof q.head?.ref !== 'string') {
+    return `gh returned no PR #${n}`;
+  }
+  return q as Pull;
 }
 
 /** Exactly one `Rollback-Of:` trailer, and the landing is its revert and one ledger line. */
@@ -221,7 +261,7 @@ function deployed(args: string[]): number {
   const v = deployVerdict(runs, mergeSha, (sha) => ok(['merge-base', '--is-ancestor', mergeSha, sha]), mergedAt, now);
   console.log(`${v.verdict}: ${v.why}`);
   if (v.verdict === 'FAIL') {
-    console.log(`next: rollback-cli.ts apply <pr> --why "${v.why.replace(/"/g, "'")}" --issues <the PR's> --labels <theirs>, make every write its REQUIRED block prints, then open its PR with its "reopens N issues" line and merge it on the steward gate, passing the PR body to merge-check.sh --body`);
+    console.log(`next: rollback-cli.ts apply <pr> --why "${v.why.replace(/"/g, "'")}" --issues <the PR's> --labels <theirs>, make every write its REQUIRED block prints, then open its PR with its "reopens N issues" line and merge it on the steward gate, running merge-check.sh with --pr <its number>, which reads that body from GitHub`);
     console.log(`Needs you · rolled back ${mergeSha.slice(0, 7)}: ${v.why}`);
   }
   return { PASS: 0, FAIL: 1, WAIT: 2 }[v.verdict];
@@ -262,11 +302,18 @@ function main(): number {
       return 0;
     }
     case 'landing': {
-      const [base, head, tree, flag, file] = args;
-      if (!base || !head || !tree || (flag !== undefined && (flag !== '--body' || !file)) || args.length > 5) {
-        throw new Unknown('usage: landing <base> <head> <landed-tree> [--body <file>]');
+      const [base, head, tree, ...rest] = args;
+      const opts: Record<string, string> = {};
+      for (let k = 0; k < rest.length; k += 2) {
+        // `--body` is gone (CUL-2925): a saved file is the session's word, so naming one is
+        // a usage error, never quietly read past.
+        if ((rest[k] !== '--repo' && rest[k] !== '--pr') || rest[k + 1] === undefined || rest[k] in opts) throw new Unknown('usage: landing <base> <head> <landed-tree> --repo <owner/name> [--pr <n>]');
+        opts[rest[k]] = rest[k + 1];
       }
-      console.log(landing(base, head, tree, file ? fs.readFileSync(file, 'utf8') : null));
+      if (!base || !head || !tree || opts['--repo'] === undefined || (opts['--pr'] !== undefined && !/^[1-9]\d*$/.test(opts['--pr']))) {
+        throw new Unknown('usage: landing <base> <head> <landed-tree> --repo <owner/name> [--pr <n>]');
+      }
+      console.log(landing(base, head, tree, opts['--repo'], opts['--pr'] === undefined ? null : Number(opts['--pr'])));
       return 0;
     }
     case 'deployed':

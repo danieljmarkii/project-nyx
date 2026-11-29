@@ -29,10 +29,13 @@
 //    are the session's reading of the named issues; none passed counts as protected.
 //    What is checked (CUL-2914) is that the session SAYS it made them: `apply` records the
 //    count owed in the ledger line, and the merge check holds the rollback until its PR body
-//    carries `reopens N issues` with that N. Every rollback counts as protected (CUL-2918),
-//    so a hand built ledger line can still under count the issues named only in the PR
-//    body (the check cannot read GitHub's PR or Linear), but never below one per issue
-//    the squash commit names, and never to 0.
+//    carries `reopens N issues` with that N. Every rollback counts as protected (CUL-2918).
+//    Since CUL-2925 the check reads both PRs from GitHub itself: the rollback PR's body
+//    (the line counts only in prose, never in code or a quote), and the reverted PR's
+//    title, body and head branch, whose issues join the squash commit's in the floor. So a
+//    hand built ledger line cannot under count any issue GitHub shows the PR naming. What
+//    stays the session's word is that the Linear writes were MADE: the line is a claim
+//    the session posts, and the check cannot read Linear.
 //  - A hand made revert (CUL-2918) is found by git's own message, `This reverts commit
 //    <sha>`, indented or not. A session that rewrites that line away and adds no trailer
 //    lands an unmarked revert, judged as any PR. The branch's commits are read, not the
@@ -233,7 +236,7 @@ export function writeLines(writes: IssueWrite[], pr: number, prUnread = false): 
         : [`  save_issue new (team Culprit, #${pr} named no issue): title "A rollback took a protected fix off main (#${pr})", state ${w.state}, labels ${JSON.stringify(w.addLabels)}, description: ${w.comment}`],
     ),
     "  the rollback's branch, PR title and body name none of these issues: a CUL token there closes them on merge",
-    `  then, only once they are made, put "${reopensLine(writes.length)}" beside the digest line in the rollback's PR body; merge-check.sh --body holds the rollback until it matches (CUL-2914)`,
+    `  then, only once they are made, put "${reopensLine(writes.length)}" beside the digest line in the rollback's PR body, as prose (never in code or a quote); merge-check.sh --pr <its number> reads that body from GitHub and holds the rollback until it matches (CUL-2914, CUL-2925)`,
   ];
 }
 
@@ -254,21 +257,60 @@ export function revertedShas(commits: { message: string }[]): string[] {
 export const reopensLine = (n: number) => `reopens ${n} issue${n === 1 ? '' : 's'}`;
 const REOPENS = /(?<![A-Za-z0-9])reopens (\d+) issues?(?![A-Za-z0-9])/gi;
 
-/** What a landing can prove a rollback owes without Linear: one per squash commit issue, and never 0 (CUL-2918). */
+/** What a landing can prove a rollback owes without Linear: one per issue the squash commit or GitHub's PR names, and never 0 (CUL-2918, CUL-2925). */
 export const reopensFloor = (issues: string[]) => Math.max(1, issues.length);
 
 /**
- * Why a rollback's reopens are not recorded, or null when they are. `floor` is what the
- * merge check can prove owed without Linear: max(1, the squash commit's issues), for
- * every rollback (CUL-2918). `body` is the rollback PR's
- * body, null when it was not passed.
+ * The text of a PR body a reader sees as prose (CUL-2925): fenced and indented code, inline
+ * code, quotes (with their lazy continuation lines), HTML comments and the `<pre>`/`<code>`
+ * family are dropped. A line someone pasted, quoted or hid is not the session's claim.
+ * Anything ambiguous (a fence inside a list, an unclosed fence) is dropped too, so a doubt
+ * holds the rollback and never passes it.
  */
-export function reopensProblem(reopens: number, floor: number, body: string | null): string | null {
+export function proseOf(body: string): string {
+  const text = body
+    .replace(/\r\n?/g, '\n')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
+    .replace(/<(pre|code|kbd|samp|tt|q|blockquote|details)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ');
+  const out: string[] = [];
+  let fence = '';
+  let quoted = false;
+  for (const line of text.split('\n')) {
+    // A fence opens or closes after any indent, list marker or quote marker: in a list item
+    // it is still code, and an unclosed one runs to the end, as Markdown renders it.
+    const f = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = '';
+      continue;
+    }
+    if (f) {
+      fence = f[1];
+      continue;
+    }
+    if (!line.trim()) {
+      quoted = false;
+      out.push('');
+      continue;
+    }
+    if (/^ {0,3}>/.test(line)) quoted = true;
+    if (quoted || /^(?: {4}|\t)/.test(line)) continue;
+    out.push(line.replace(/(`+)[\s\S]*?\1/g, ' '));
+  }
+  return out.join('\n');
+}
+
+/**
+ * Why a rollback's reopens are not recorded, or null when they are. `floor` is what the
+ * merge check can prove owed without Linear: max(1, the issues the squash commit and
+ * GitHub's PR name), for every rollback (CUL-2918, CUL-2925). `body` is the rollback PR's
+ * body as GitHub holds it, null when it was not read; `unread` says why.
+ */
+export function reopensProblem(reopens: number, floor: number, body: string | null, unread = 'its PR was not named (merge-check.sh --pr <n>)'): string | null {
   if (reopens < floor) return `the ledger line records ${reopens} reopens, but the reverted PR is protected and owes at least ${floor}; run rollback-cli.ts apply, never a hand built ledger line`;
   if (reopens === 0) return null;
-  if (body === null) return `it owes ${reopens} reopen${reopens === 1 ? '' : 's'}, and its PR body was not passed (merge-check.sh --body)`;
-  const said = [...body.matchAll(REOPENS)].map((m) => Number(m[1]));
-  if (!said.length) return `its PR body has no "${reopensLine(reopens)}" line: make the writes apply printed, then add it`;
+  if (body === null) return `it owes ${reopens} reopen${reopens === 1 ? '' : 's'}, and its PR body was not read from GitHub: ${unread}`;
+  const said = [...proseOf(body).matchAll(REOPENS)].map((m) => Number(m[1]));
+  if (!said.length) return `its PR body has no "${reopensLine(reopens)}" line in its prose (code and quotes do not count): make the writes apply printed, then add it`;
   if (said.some((n) => n !== reopens)) return `its PR body says ${said.map(reopensLine).join(', ')}, but apply recorded ${reopensLine(reopens)}`;
   return null;
 }

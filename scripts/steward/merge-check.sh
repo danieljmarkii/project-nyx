@@ -40,11 +40,15 @@
 #   --all       list every lost line, not the first 20
 #   --labels    the labels of the issues the PR names, comma separated ('' for none).
 #               Left out, the verdict holds: a Live harm label is never unread.
-#   --body      a file holding this PR's body, saved from GitHub. A protected rollback is
-#               held until its body says `reopens N issues` with the N its ledger line
-#               records (CUL-2914); left out, such a rollback holds. A hand made revert
-#               of a commit on main (no `Rollback-Of:` trailer) holds whatever it says
-#               (CUL-2918): make it again with rollback-cli.ts apply.
+#   --pr        this PR's number. A rollback is held until the body GitHub holds for that
+#               PR says `reopens N issues`, in prose, with the N its ledger line records
+#               (CUL-2914). The check reads it with `gh api`, and reads the reverted PR's
+#               title, body and head branch the same way for the floor (CUL-2925); a PR
+#               whose head is not the head checked, a read that fails, or no --pr holds.
+#               Only a rollback is read. A hand made revert of a commit on main (no
+#               `Rollback-Of:` trailer) holds whatever it says (CUL-2918): make it again
+#               with rollback-cli.ts apply. (`--body <file>` is gone: a saved file was the
+#               session's own word.)
 #   --applied   the migration number the PM typed `apply <NNN>` for, passed only after
 #               `list_migrations` shows it applied. Opens a PR that is that migration alone.
 #   --verify    also type check the simulated landing when it differs from this branch's
@@ -162,7 +166,7 @@ others=()
 labels=""
 labels_set=0
 applied=""
-body_file=""
+pr_number=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -194,11 +198,14 @@ while [ $# -gt 0 ]; do
       labels_set=1
       shift 2
       ;;
-    --body)
-      [ $# -ge 2 ] || die "--body needs a file holding the PR body"
-      [ -f "$2" ] || die "--body: no file $2"
-      body_file=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+    --pr)
+      [ $# -ge 2 ] || die "--pr needs this PR's number"
+      [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "--pr: $2 is not a PR number"
+      pr_number="$2"
       shift 2
+      ;;
+    --body)
+      die "--body is gone (CUL-2925): pass --pr <this PR's number>, and the check reads its body from GitHub"
       ;;
     --applied)
       [ $# -ge 2 ] || die "--applied needs the migration number the PM typed \`apply\` for"
@@ -733,8 +740,10 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
   # So is a hand made revert of a commit on main that went around `apply` (exit 5,
   # CUL-2918), protected or not: the labels that would say which live in Linear.
   rollback_of="" rollback_unrecorded="" rollback_hand=""
-  rb_args=("$base" "$head" "$landed_tree")
-  [ -n "$body_file" ] && rb_args+=(--body "$body_file")
+  # Both PRs are read from GitHub by the helper, only once the landing is a rollback
+  # (CUL-2925); a read that fails, gh missing included, holds.
+  rb_args=("$base" "$head" "$landed_tree" --repo "$(repo_slug)")
+  [ -n "$pr_number" ] && rb_args+=(--pr "$pr_number")
   rb_out=$(node --experimental-strip-types --no-warnings "$script_dir/rollback-cli.ts" landing "${rb_args[@]}" 2>/dev/null)
   rb_rc=$?
   if [ "$rb_rc" -eq 0 ] && [ -n "$deploy_fns$deploy_unknown$deploy_state" ]; then
