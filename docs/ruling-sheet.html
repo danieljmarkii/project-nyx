@@ -128,6 +128,9 @@ globalThis.RulingLogic = (function () {
   let rows = [], taps = {}, db = null, canWrite = false, loaded = { rows: false, taps: false };
   const local = {}; // issue → { choice, step, chosenAt, editing, busy, error }
 
+  // A tap counts only on the brief it was made on; a reseeded brief asks again.
+  function current(r) { const t = taps[r.issue]; return t && t.briefId === r.briefId ? t : null; }
+
   function draft(r) {
     // A reseeded brief starts a fresh draft: a choice made on the old text never carries over.
     if (!local[r.issue] || local[r.issue].briefId !== r.briefId) local[r.issue] = { briefId: r.briefId, choice: L.initialChoice(r), step: 1, chosenAt: null, editing: false, busy: false, error: '' };
@@ -135,9 +138,9 @@ globalThis.RulingLogic = (function () {
   }
 
   function renderTally() {
-    const ruled = rows.filter((r) => taps[r.issue]);
+    const ruled = rows.filter((r) => current(r));
     $('count').innerHTML = rows.length ? `${ruled.length} of ${rows.length}<span>ruled this sitting</span>` : '0<span>rulings waiting</span>';
-    $('cells').innerHTML = rows.map((r) => `<i class="cell${!L.oneTap(r) ? ' nl' : ''}${taps[r.issue] ? ' ruled' : ''}"></i>`).join('');
+    $('cells').innerHTML = rows.map((r) => `<i class="cell${!L.oneTap(r) ? ' nl' : ''}${current(r) ? ' ruled' : ''}"></i>`).join('');
     const ag = L.agreementByClass(rows, Object.values(taps));
     $('agree').innerHTML = ag.length
       ? ag.map((a) => `<span>${esc(CLASS[a.cls] || a.cls)}</span><span class="bar"><i style="width:${Math.round((100 * a.agreed) / a.ruled)}%"></i></span><span class="n">${a.agreed} of ${a.ruled} as recommended</span>`).join('')
@@ -170,8 +173,8 @@ globalThis.RulingLogic = (function () {
     if (!loaded.rows) return;
     if (!rows.length) { $('docket').innerHTML = '<p class="state">No rulings are on this sheet yet. A session fills it from the Waiting on PM queue; anything ruled is applied to Linear and leaves.</p>'; return; }
     $('docket').innerHTML = rows.map((r) => {
-      const d = draft(r), tap = taps[r.issue], locked = !!tap && !d.editing;
-      const tags = `<span class="tag${!L.oneTap(r) ? ' nl' : ''}">${esc(CLASS[r.cls] || r.cls)}${!L.oneTap(r) ? ' · two taps' : ''}</span>${r.recommended ? '' : '<span class="tag">No recommendation: the brief names a conflict</span>'}${r.review ? `<span class="tag">Review: ${esc(r.review)}</span>` : ''}`;
+      const d = draft(r), tap = current(r), locked = !!tap && !d.editing;
+      const tags = `<span class="tag${!L.oneTap(r) ? ' nl' : ''}">${esc(CLASS[r.cls] || r.cls)}${!L.oneTap(r) ? ' · two taps' : ''}</span>${r.recommended ? '' : '<span class="tag">No recommendation: the brief names a conflict</span>'}${r.review ? `<span class="tag">Review: ${esc(r.review)}${/break/i.test(r.review) ? ' · see the issue' : ''}</span>` : ''}${r.newer ? `<span class="tag nl">${r.newer} newer comment${r.newer === 1 ? '' : 's'}: read the issue first</span>` : ''}`;
       return `<article class="row${!L.oneTap(r) ? ' nl' : ''}"><div class="head"><a href="${esc(/^https:\/\//.test(r.url) ? r.url : '#')}">${esc(r.issue)}</a>${tags}</div><p class="q">${md(String(r.deciding).charAt(0).toUpperCase() + String(r.deciding).slice(1))}</p><p class="title">${esc(r.title)}</p><div class="opts">${r.options.map((o) => optionHtml(r, o, d, locked, tap)).join('')}</div>${actHtml(r, d, tap)}</article>`;
     }).join('');
   }

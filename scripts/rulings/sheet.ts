@@ -59,7 +59,8 @@ export type Row = {
   options: Option[];
   recommended: string | null; // null when the brief names a persona conflict instead
   briefId: string; // `<comment id | description>:<hash of the brief's text>`; a tap is bound to it
-  review: string | null; // the isolated reviewer's verdict line, when one replied
+  review: string | null; // the newest isolated reviewer's verdict line, when one replied
+  newer: number; // top-level comments after the brief (not sheet rulings): read the issue first
 };
 export type Skipped = { issue: string; title: string; why: string };
 
@@ -77,9 +78,12 @@ export type Tap = {
 const DECIDING = /\*\*Deciding:\*\*\s*(.+)/g;
 const OPTIONS_HEAD = /\*\*Options:\*\*/;
 // Top-level bullets only: an indented `- (i)` is a sub-point inside an option.
-const OPTION_LINE = /^ ?[-*]\s*\(([a-z])\)\s*(.+)$/;
+const OPTION_LINE = /^[-*]\s*\(([a-z])\)\s*(.+)$/;
 // Any recommendation, however written, to find one outside the options list.
 const ANY_RECOMMENDED = /\brecommended\b[^\n]{0,4}:/i;
+// A second call written after the options list, however it is worded.
+const SECOND_RULING = /\b(second|another|further|smaller|follow-?up)\b[^\n]{0,40}\b(ruling|question|decision|call)s?\b|\bruling inside\b|\*\*Options:\*\*/i;
+const SHEET_RULING = /^\*\*Ruled on the ruling sheet\*\*/;
 // `**Recommended:**`, `**Recommended**:`, `**Recommended (team):**`, `**recommended** —`, or a
 // bare `Recommended:` opening the option.
 const RECOMMENDED = /\*\*\s*recommended\b[^*\n]*\*\*\s*[:—-]?|^recommended\s*:/i;
@@ -118,10 +122,10 @@ export function parseOptions(body: string): { options: Option[]; recommended: st
   let outside = 0;
   for (let i = start + 1; i < lines.length; i++) {
     const m = OPTION_LINE.exec(lines[i]);
-    if (!ended && !m && options.length && /^\s*\*\*\w/.test(lines[i])) ended = true; // the next section
+    if (!ended && !m && options.length && /^\s*(\*\*\w|#{1,6}\s)/.test(lines[i])) ended = true; // the next section
     if (ended) {
       if (m && !options.some((o) => o.key === m[1])) stray++;
-      if (ANY_RECOMMENDED.test(lines[i])) outside++;
+      if (ANY_RECOMMENDED.test(lines[i]) || SECOND_RULING.test(lines[i])) outside++;
       continue;
     }
     if (!m) continue; // a blank line or an option's second line stays inside the list
@@ -164,12 +168,17 @@ export function rowsFrom(issues: IssueRead[]): { rows: Row[]; skipped: Skipped[]
     if (outside) { skip(i, 'a recommendation sits outside the options list: a second ruling'); continue; }
     if (options.length < 2 || options.length > 4) { skip(i, `the brief lists ${options.length} options (2 to 4 read)`); continue; }
     if (new Set(options.map((o) => o.key)).size !== options.length) { skip(i, 'two options share a letter'); continue; }
+    if (options.some((o, n) => o.key !== 'abcd'[n])) { skip(i, 'the options are not lettered (a), (b), (c), (d) in order'); continue; }
     if (recommended === 'MANY') { skip(i, 'more than one option is marked recommended'); continue; }
     if (recommended === null && !CONFLICT.test(brief.body)) { skip(i, 'no recommendation read, and the brief names no conflict'); continue; }
     const k = keptOf({ labels: i.labels, text: `${i.title}\n${brief.body}` });
     if (k.kept === 'taste') { skip(i, 'a taste call (kept: taste): needs a mock and a conversation'); continue; }
     if (k.kept === 'none') { skip(i, 'a team call (kept: none): never a PM ruling'); continue; }
-    const review = i.comments.find((c) => c.parentId === brief.id && /verdict:/i.test(c.body));
+    const review = i.comments
+      .filter((c) => c.parentId === brief.id && /verdict:/i.test(c.body))
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0];
+    const briefAt = brief.id === 'description' ? '' : (i.comments.find((c) => c.id === brief.id)?.createdAt ?? '');
+    const newer = i.comments.filter((c) => !c.parentId && c.id !== brief.id && c.createdAt > briefAt && !SHEET_RULING.test(c.body)).length;
     rows.push({
       issue: i.id,
       title: i.title,
@@ -182,6 +191,7 @@ export function rowsFrom(issues: IssueRead[]): { rows: Row[]; skipped: Skipped[]
       recommended,
       briefId: `${brief.id}:${hashOf(brief.body)}`,
       review: review ? (/verdict:\s*([^\n]+)/i.exec(review.body)?.[1].trim() ?? null) : null,
+      newer,
     });
   }
   return { rows, skipped };
@@ -260,6 +270,25 @@ export function planWrites(rows: Row[], taps: Tap[]): Plan {
   }
   for (const r of rows) if (!seen.has(r.issue)) plan.untapped.push(r.issue);
   return plan;
+}
+
+// ---- the check against Linear, just before a write --------------------------------------
+
+// The rows a sitting was seeded with can go stale: the brief edited or replaced, the issue
+// ruled elsewhere and taken off the label, or a stored row's flags edited on the page. So
+// the session re-reads each issue just before writing it and plans against rows rebuilt
+// from that read. A tap whose brief no longer matches, on an issue that is no longer a
+// single ruling on the label, is refused; the class and the two-tap rule come from the
+// fresh read, never from the stored row.
+export function planFromFresh(fresh: IssueRead[], taps: Tap[]): Plan & { skipped: Skipped[] } {
+  const { rows, skipped } = rowsFrom(fresh);
+  const ids = new Set(fresh.map((f) => f.id));
+  const plan = planWrites(rows, taps.filter((t) => ids.has(t.issue)));
+  const why = new Map(skipped.map((s) => [s.issue, s.why]));
+  plan.refused = plan.refused.map((r) => (why.has(r.issue) ? { issue: r.issue, why: `no longer a single ruling: ${why.get(r.issue)}` } : r));
+  for (const t of taps) if (!ids.has(t.issue)) plan.refused.push({ issue: t.issue, why: 'not re-read before the write' });
+  plan.untapped = [];
+  return { ...plan, skipped };
 }
 
 // ---- agreement by class (PR-26 reads it) ----------------------------------------------

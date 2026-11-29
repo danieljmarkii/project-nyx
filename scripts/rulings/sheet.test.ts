@@ -3,7 +3,7 @@
 // choice (or without its confirming tap) is refused. Every check is proven by mutation in
 // scripts/rulings/mutants.ts.
 
-import { agreement, alreadyWritten, checkTap, classOf, findBrief, hashOf, parseOptions, planWrites, rowsFrom, WAITING_LABEL, type IssueRead, type Row, type Tap } from './sheet.ts';
+import { agreement, alreadyWritten, checkTap, classOf, findBrief, hashOf, parseOptions, planFromFresh, planWrites, rowsFrom, WAITING_LABEL, type IssueRead, type Row, type Tap } from './sheet.ts';
 import { briefIdOf, ISSUES, TAPS } from './fixtures/sitting.ts';
 
 const sitting = () => rowsFrom(ISSUES);
@@ -99,6 +99,23 @@ describe('reading the queue', () => {
     expect(one('- (a) **Recommended:** one, when:\n  - (i) x;\n  - (ii) y\n- (b) two').rows[0].options.map((o) => o.key)).toEqual(['a', 'b']);
     expect(one('- (a) **Recommended:** one\n- (b) two\n\n**A second ruling inside (a):** one or two? *Recommended: yes.*').skipped[0].why).toBe('a recommendation sits outside the options list: a second ruling');
   });
+  it('skips a second ruling however it is written after the list', () => {
+    const why = (tail: string) => one(`- (a) **Recommended:** one\n- (b) two\n\n${tail}`).skipped[0]?.why;
+    expect(why('**Second ruling inside (a):** floors too?\n- (a) yes\n- (b) no')).toBe('a recommendation sits outside the options list: a second ruling');
+    expect(why('## Then\nRecommended: yes')).toBe('a recommendation sits outside the options list: a second ruling');
+    expect(why('**Consequence:** none.\nSecond question: should floors move too?')).toBe('a recommendation sits outside the options list: a second ruling');
+  });
+  it('reads only column-0 bullets lettered (a) to (d) in order', () => {
+    expect(one('- (a) **Recommended:** one\n - (i) sub\n- (b) two').rows[0].options.map((o) => o.key)).toEqual(['a', 'b']);
+    expect(one('- (a) **Recommended:** one\n- (c) two').skipped[0].why).toBe('the options are not lettered (a), (b), (c), (d) in order');
+  });
+  it('counts newer top-level comments after the brief, never a reply or a sheet ruling', () => {
+    expect(row('CUL-9001').newer).toBe(0);
+    const later = (body: string, parentId: string | null = null) => ({ id: `n${body.length}`, parentId, createdAt: '2026-11-25T00:00:00Z', body });
+    const i = { ...ISSUES[0], comments: [...ISSUES[0].comments, later('PM: deferred to CUL-695'), later('a reply', 'c-9001'), later('**Ruled on the ruling sheet** x')] };
+    expect(rowsFrom([i]).rows[0].newer).toBe(1);
+  });
+
   it('reads the recommendation in its usual spellings, and skips a brief with none and no conflict named', () => {
     for (const rec of ['**Recommended:**', '**Recommended**:', '**Recommended (team):**', '**recommended** —', 'Recommended:']) {
       expect(one(`- (a) one\n- (b) ${rec} two`).rows[0].recommended).toBe('b');
@@ -165,6 +182,25 @@ describe('the gate on every tap', () => {
     expect(alreadyWritten([{ body: 'unrelated' }], w)).toBe(false);
     const other = planWrites(sitting().rows, [{ ...TAPS[1], option: 'c' }]).writes[0];
     expect(alreadyWritten([{ body: w.comment }], other)).toBe(false);
+  });
+});
+
+describe('the check against a fresh read, just before a write', () => {
+  it('writes when the issue still reads the same', () => {
+    expect(planFromFresh(ISSUES, TAPS).writes.map((w) => w.issue)).toEqual(['CUL-9001', 'CUL-9002', 'CUL-9004']);
+  });
+  it('refuses a tap whose brief was edited, replaced, or whose issue left the label, and one never re-read', () => {
+    const edited = ISSUES.map((i) => (i.id === 'CUL-9002' ? { ...i, comments: i.comments.map((c) => ({ ...c, body: c.body + ' ' })) } : i));
+    expect(planFromFresh(edited, [TAPS[1]]).refused).toEqual([{ issue: 'CUL-9002', why: 'the brief changed after the tap; ask again' }]);
+    const offLabel = ISSUES.map((i) => (i.id === 'CUL-9001' ? { ...i, labels: ['Live harm'] } : i));
+    expect(planFromFresh(offLabel, [TAPS[0]]).refused).toEqual([{ issue: 'CUL-9001', why: 'no longer a single ruling: not on the Waiting on PM label' }]);
+    expect(planFromFresh([ISSUES[0]], [TAPS[1]]).refused).toEqual([{ issue: 'CUL-9002', why: 'not re-read before the write' }]);
+  });
+  it('takes the two-tap rule from the fresh read, so a stored row flipped to one tap cannot let an unconfirmed tap through', () => {
+    const flipped: Row = { ...row('CUL-9001'), kept: 'scope', cls: 'scope', neverList: false };
+    const unconfirmed = { ...TAPS[0], confirmedAt: null };
+    expect(planWrites([flipped], [unconfirmed]).writes).toHaveLength(1); // the stored row alone would let it through
+    expect(planFromFresh(ISSUES, [unconfirmed]).refused).toEqual([{ issue: 'CUL-9001', why: 'a never-list row needs a confirming tap' }]);
   });
 });
 

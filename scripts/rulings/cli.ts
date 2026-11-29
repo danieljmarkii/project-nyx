@@ -4,6 +4,10 @@
 //     A saved read of the `Waiting on PM` label (IssueRead[], each with its comments) →
 //     `{ rows, skipped }` to seed the page's `rows` collection, and what was left off, why.
 //
+//   node --experimental-strip-types scripts/rulings/cli.ts fresh <issues.json> <taps.json>
+//     Just before writing: the same plan, but against rows rebuilt from a fresh read of the
+//     issues about to be written. Only its writes are applied (docs/ruling-sheet.md step 7).
+//
 //   node --experimental-strip-types scripts/rulings/cli.ts plan <rows.json> <taps.json>
 //     The page's `rows` and `taps` → the Linear writes a sitting makes, as a dry run:
 //     each write, each refused tap and why, each untapped row, the agreement by class.
@@ -13,7 +17,7 @@
 // asks those rows again); 2 when the input cannot be read.
 
 import * as fs from 'node:fs';
-import { agreement, planWrites, rowsFrom, type IssueRead, type Row, type Tap } from './sheet.ts';
+import { agreement, planFromFresh, planWrites, rowsFrom, type IssueRead, type Row, type Tap } from './sheet.ts';
 
 // A file, or a directory of one JSON file per doc (ArtifactData `list` with `out_dir`).
 function read<T>(p: string | undefined): T {
@@ -46,8 +50,12 @@ try {
     const plan = planWrites(rows, taps);
     console.log(JSON.stringify({ ...plan, agreement: agreement(rows, taps) }, null, 2));
     process.exit(plan.refused.length ? 1 : 0);
+  } else if (cmd === 'fresh') {
+    const plan = planFromFresh(read<IssueRead[]>(a), docs<Tap>(read(b)));
+    console.log(JSON.stringify(plan, null, 2));
+    process.exit(plan.refused.length ? 1 : 0);
   } else {
-    throw new Error('usage: rows <issues.json> | plan <rows.json> <taps.json>');
+    throw new Error('usage: rows <issues.json> | plan <rows.json> <taps.json> | fresh <issues.json> <taps.json>');
   }
 } catch (e) {
   console.error(`ruling sheet: ${e instanceof Error ? e.message : String(e)}`);
