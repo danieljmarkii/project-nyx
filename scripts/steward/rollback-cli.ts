@@ -17,11 +17,13 @@
 //       WAIT (exit 2) or FAIL (exit 1) with the `Needs you` line to post.
 //   node --experimental-strip-types scripts/steward/rollback-cli.ts landing <base> <head> <landed-tree> [--body <file>]
 //       merge-check.sh's question: is this landing exactly one rollback? Prints
-//       `<sha>\t#<pr>` (exit 0), or exit 1 with the reason. Exit 4 is a rollback whose
+//       `<sha>\t#<pr>` (exit 0), or exit 6 (not a rollback) with the reason. Exit 4 is a rollback whose
 //       reopens are not recorded (CUL-2914): `UNRECORDED: <sha>\t#<pr>\t<why>`, held for the
 //       PM. `--body` is the rollback PR's body, saved from GitHub. Exit 5 (CUL-2918) is a
 //       branch that reverts a commit on main, or carries a trailer, and is not one clean
 //       `apply` landing: `HAND: <sha>\t#<pr>\t<why>`, held for the PM whatever else it is.
+//       Exit 6 is the one "not a rollback" (no revert of main, no trailer); `landing` never
+//       exits 1, so merge-check holds on any code but 0 and 6.
 //
 // Exit 3 is "could not tell", never a pass.
 
@@ -39,6 +41,9 @@ class Refused extends Error {}
 class Unknown extends Error {}
 class Unrecorded extends Error {}
 class Hand extends Error {}
+// Its own exit code (6): merge-check reads only 6 as "not a rollback", so a crash that
+// exits 1 before the try below (a module that fails to load) holds (adversarial pass 2).
+class NotRollback extends Error {}
 
 function readCommit(sha: string, base: string): Commit {
   const parents = git(['rev-list', '--parents', '-n', '1', sha]).split(' ').length - 1;
@@ -138,6 +143,9 @@ function landing(base: string, head: string, landedTree: string, body: string | 
     // A sha this clone cannot resolve (shallow, ambiguous) may be on main: held, never skipped.
     if (!full) throw new Hand(`${short}\t#?\tthe branch says it reverts ${short}, which this clone cannot resolve`);
     if (ok(['merge-base', '--is-ancestor', full, base])) onMain.push(full);
+    // The branch undoing its own commit is fine. Any other commit off main (the feature
+    // commit a squash merge was made from, adversarial pass 2) may carry main's change.
+    else if (!ok(['merge-base', '--is-ancestor', full, head])) throw new Hand(`${full}\t#?\tthe branch reverts ${full.slice(0, 7)}, which is neither on main nor its own commit (a squashed PR's own commit?)`);
   }
   const named = new Set(
     git(['log', '--format=%(trailers:key=' + TRAILER + ',valueonly)', `${fork}..${head}`])
@@ -145,7 +153,7 @@ function landing(base: string, head: string, landedTree: string, body: string | 
       .map((s) => s.trim())
       .filter(Boolean),
   );
-  if (!onMain.length && !named.size) throw new Refused(`the branch reverts no commit on ${base} and carries no ${TRAILER} trailer`);
+  if (!onMain.length && !named.size) throw new NotRollback(`the branch reverts no commit on ${base} and carries no ${TRAILER} trailer`);
   const held = (sha: string, why: string) => new Hand(`${sha}\t#${prOf(sha)}\tthe branch reverts it by hand, not with rollback-cli.ts apply (${why}), so no ledger line records its reopens and its issues' labels go unread`);
   let sha = '';
   let landed: unknown;
@@ -271,7 +279,10 @@ function main(): number {
 try {
   process.exitCode = main();
 } catch (e) {
-  if (e instanceof Hand) {
+  if (e instanceof NotRollback) {
+    console.log(`NOT A ROLLBACK: ${e.message}`);
+    process.exitCode = 6;
+  } else if (e instanceof Hand) {
     console.log(`HAND: ${e.message}`);
     process.exitCode = 5;
   } else if (e instanceof Unrecorded) {
