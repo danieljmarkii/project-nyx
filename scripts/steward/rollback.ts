@@ -29,9 +29,10 @@
 //    are the session's reading of the named issues; none passed counts as protected.
 //    What is checked (CUL-2914) is that the session SAYS it made them: `apply` records the
 //    count owed in the ledger line, and the merge check holds the rollback until its PR body
-//    carries `reopens N issues` with that N. A hand built ledger line can still under count
-//    a rollback protected by labels alone (the check cannot read Linear), but never to 0
-//    when its paths, its words or its squash commit's issues prove it protected.
+//    carries `reopens N issues` with that N. Every rollback counts as protected (CUL-2918),
+//    so a hand built ledger line can still under count the issues named only in the PR
+//    body (the check cannot read GitHub's PR or Linear), but never below one per issue
+//    the squash commit names, and never to 0.
 //  - A hand made revert (CUL-2918) is found by git's own message, `This reverts commit
 //    <sha>`. A session that rewrites that line away before pushing lands an unmarked
 //    revert, judged as any PR. The branch's commits are read, not the squash message.
@@ -48,6 +49,12 @@
 // comment naming the rollback: what must not happen is a reverted fix going unseen. And
 // the rollback names none of those issues itself: a CUL token in its PR closes the issue on
 // merge (CLAUDE.md, CUL-1397), which would undo the reopen.
+//
+// WHY EVERY ROLLBACK COUNTS AS PROTECTED (CUL-2918, ruled (a) by the PM, 2026-11-29).
+// Protection by labels alone lives in Linear, which neither `apply` (it takes the session's
+// reading) nor the merge check (it reads nothing) can prove. So no rollback is read as
+// unprotected: each reopens what its PR named, and its landing holds until that is recorded.
+// The cost is one reopen per rollback of a fix that never needed one; the PM closes it.
 
 import { selfMerge } from './selfMerge.ts';
 
@@ -131,7 +138,7 @@ export function deployVerdict(
   return { verdict: 'WAIT', why: 'no settled deploy run yet' };
 }
 
-// `reopens`: the Linear writes `apply` printed as owed (CUL-2914); 0 when unprotected.
+// `reopens`: the Linear writes `apply` printed as owed (CUL-2914); at least 1 since CUL-2918.
 export type LedgerEntry = { pr: number; sha: string; subject: string; files: string[]; why: string; date: string; reopens: number };
 
 /** The one line for the weekly digest. */
@@ -200,10 +207,12 @@ export const REOPEN_STATE = 'Todo';
 export const REOPEN_LABELS = ['Live harm', 'Waiting on PM'];
 export type IssueWrite = { issue: string | null; state: string; addLabels: string[]; comment: string };
 
-/** The Linear writes a protected rollback owes, one per named issue (a new issue if none). */
+export const EVERY_ROLLBACK = "every rollback counts as protected, since its issues' labels live in Linear (CUL-2918)";
+
+/** The Linear writes every rollback owes (CUL-2918), one per named issue (a new issue if none). */
 export function issueWrites(r: { pr: number; sha: string; subject: string; why: string; date: string; issues: string[]; reasons: string[] }): IssueWrite[] {
-  if (!r.reasons.length) return [];
-  const shown = r.reasons.slice(0, 3).join('; ') + (r.reasons.length > 3 ? `; and ${r.reasons.length - 3} more` : '');
+  const reasons = r.reasons.length ? r.reasons : [EVERY_ROLLBACK];
+  const shown = reasons.slice(0, 3).join('; ') + (reasons.length > 3 ? `; and ${reasons.length - 3} more` : '');
   const comment =
     `**Reopened by a rollback** of #${r.pr} (\`${r.sha.slice(0, 7)}\`, ${withoutIssues(r.subject)}) on ${r.date}: ${withoutIssues(r.why)}. ` +
     `The fix this issue names is off main until a new PR lands it again. Protected because: ${shown}. (CUL-2910)`;
@@ -211,9 +220,8 @@ export function issueWrites(r: { pr: number; sha: string; subject: string; why: 
   return issues.map((issue) => ({ issue, state: REOPEN_STATE, addLabels: [...REOPEN_LABELS], comment }));
 }
 
-/** The lines `apply` prints: the required step, or that there is none. */
+/** The lines `apply` prints: the required step. */
 export function writeLines(writes: IssueWrite[], pr: number, prUnread = false): string[] {
-  if (!writes.length) return ['unprotected: the deny list would not hold the reverted PR; no issue writes'];
   return [
     'REQUIRED before the rollback merges: make these Linear writes with your Linear tools (CUL-2910)',
     ...(prUnread ? [`  first read #${pr}'s PR title, body and head branch on GitHub, and make the same two writes for every issue they name that is not below`] : []),
@@ -251,13 +259,13 @@ export function handReverts(commits: { message: string }[]): string[] {
 export const reopensLine = (n: number) => `reopens ${n} issue${n === 1 ? '' : 's'}`;
 const REOPENS = /(?<![A-Za-z0-9])reopens (\d+) issues?(?![A-Za-z0-9])/gi;
 
-/** What a landing can prove a rollback owes without Linear: its path and word reasons, and the squash commit's issues. */
-export const reopensFloor = (reasons: string[], issues: string[]) => (reasons.length ? Math.max(1, issues.length) : 0);
+/** What a landing can prove a rollback owes without Linear: one per squash commit issue, and never 0 (CUL-2918). */
+export const reopensFloor = (issues: string[]) => Math.max(1, issues.length);
 
 /**
  * Why a rollback's reopens are not recorded, or null when they are. `floor` is what the
- * merge check can prove owed without Linear: max(1, the squash commit's issues) when the
- * reverted PR is protected on its paths or words, else 0. `body` is the rollback PR's
+ * merge check can prove owed without Linear: max(1, the squash commit's issues), for
+ * every rollback (CUL-2918). `body` is the rollback PR's
  * body, null when it was not passed.
  */
 export function reopensProblem(reopens: number, floor: number, body: string | null): string | null {

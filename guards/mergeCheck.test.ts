@@ -1372,19 +1372,22 @@ describe('scripts/steward/merge-check.sh', () => {
 
     // CUL-2914: the hold is asked whatever the landing deploys, so a reverted fix on open
     // paths (a docs fix whose issue is Live harm) cannot land past its reopen unseen.
-    it('a rollback that deploys nothing holds on its reopens only when they are owed', () => {
+    it('a rollback that deploys nothing holds on its reopens, protected or not (CUL-2918)', () => {
       const fx = fixture();
       landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
       landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
       const bad = head(fx.mainClone);
 
-      // Unprotected: owes nothing and needs no line. A rollback that deploys nothing still
-      // waits for the PM on its ledger line, a gate file; the reopen is not among its reasons.
+      // Not protected on its paths, words or labels: it owes its reopen all the same, since
+      // labels live in Linear (CUL-2918, ruled (a)). Held on it until recorded; recorded, it
+      // still waits for the PM on its ledger line, a gate file.
       const open = rollbackBranch(fx);
       const a = rollback(open, ['apply', '48', '--why', 'wrong notes', '--issues', 'none', '--labels', 'none']);
-      expect(a.out).toContain('no issue writes');
+      expect(a.out).toContain('save_issue new (team Culprit, #48 named no issue)');
       git(open, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
-      const r = check(open);
+      const owed = check(open);
+      expect(owed.out).toContain(`a protected rollback of ${bad} (#48) whose reopens are not recorded`);
+      const r = check(open, ['--body', body('rollback · #48 Notes (#48) · wrong notes · reopens 1 issue')]);
       expect(r.out).toContain('held      scripts/steward/rollbacks.json');
       expect(r.out).not.toContain('reopens are not recorded');
 

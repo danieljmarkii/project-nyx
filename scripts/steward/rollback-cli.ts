@@ -9,8 +9,8 @@
 //       and a `Rollback-Of:` trailer; prints the digest line. `--issues` is every issue the
 //       PR's title, body and head branch name, read from GitHub (required: the squash body is not the PR
 //       body); `--labels` is the labels of those and `check`'s (absent counts as
-//       protected). When the deny list would hold the reverted PR, prints the Linear writes
-//       the session must make before the rollback merges (CUL-2910). Nothing it writes
+//       protected; they shape the reopen comment). Prints the Linear writes the session must
+//       make before the rollback merges, for every rollback (CUL-2910, CUL-2918). Nothing it writes
 //       names an issue, and it refuses a branch that names one. Refusals as `check`.
 //   node --experimental-strip-types scripts/steward/rollback-cli.ts deployed <merge-sha> --merged-at <iso> [--now <iso>] < runs.json
 //       Reads the deploy workflow's runs (actions_list output) and prints PASS (exit 0),
@@ -161,10 +161,11 @@ function landing(base: string, head: string, landedTree: string, body: string | 
   const landed = read(landedTree);
   const ledger = ledgerAddsOne(read(base), landed, sha);
   if (ledger) throw new Refused(ledger);
-  // A protected rollback lands only once its reopens are recorded (CUL-2914). The floor is
-  // recomputed from the reverted PR itself, so a hand built ledger line cannot say 0.
+  // A rollback lands only once its reopens are recorded (CUL-2914); every rollback owes
+  // them (CUL-2918). The floor is recomputed from the reverted PR itself, so a hand built
+  // ledger line cannot say 0.
   const reopens = (landed as { rollbacks: LedgerEntry[] }).rollbacks.at(-1)?.reopens ?? 0;
-  const floor = reopensFloor(protection(c, [], readLanding(`${sha}^`, sha).changedLines), namedIssues(c.subject, c.body));
+  const floor = reopensFloor(namedIssues(c.subject, c.body));
   const unrecorded = reopensProblem(reopens, floor, body);
   if (unrecorded) throw new Unrecorded(`${sha}\t#${pr}\t${unrecorded}`);
   return `${sha}\t#${pr}`;
