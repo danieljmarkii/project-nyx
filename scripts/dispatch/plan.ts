@@ -137,7 +137,7 @@ export function bringsDecision(row: Pick<PageRow, 'what' | 'note'>, gate: Gate, 
   if (gate.line === 'plan') out.push('a plan gate');
   if (gate.mode === 'DISCOVERY') out.push('a discovery deliverable');
   if (asks.parts.includes('the pending ruling')) out.push('a pending ruling');
-  if (/\brulings?\b/i.test(`${row.what} ${row.note}`)) out.push('a ruling its note names');
+  if (/(?<!\b(?:no|without|needs no) )\brulings?\b/i.test(`${row.what} ${row.note}`)) out.push('a ruling its note names');
   return out;
 }
 

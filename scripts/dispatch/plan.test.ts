@@ -2,7 +2,7 @@
 // the 084 clash, and the rules the prose kept dropping.
 
 import * as F from './fixtures/facts-2026-10-05.ts';
-import { PARKED_UNTIL_TRACK, autoEligible, gateOf, pathsIn, planDispatch, queueCount, type PlanInput, type QueueItem } from './plan.ts';
+import { PARKED_UNTIL_TRACK, autoEligible, bringsDecision, gateOf, pathsIn, planDispatch, queueCount, type PlanInput, type QueueItem } from './plan.ts';
 import { WAITING_ON_PM } from './sort.ts';
 
 const AT_2110 = '2026-10-05T21:10:19Z';
@@ -309,6 +309,14 @@ describe('the PM queue cap (D4)', () => {
     expect(queueCount(queueOf(30, [item(60, [WAITING_ON_PM], false)]))).toEqual({ actionable: 30, parked: 1, cap: 30, over: false });
     expect(queueCount(queueOf(30, [item(61, [WAITING_ON_PM], undefined)]))).toMatchObject({ actionable: 31, over: true });
     expect(queueCount(queueOf(30, [item(62, [WAITING_ON_PM], true)]))).toMatchObject({ actionable: 31, over: true });
+  });
+
+  it('a note that says it needs no ruling brings none', () => {
+    const g = gateOf({ what: 'The status lines in `scripts/dispatch/status.ts`', note: '', migration: false });
+    const asks = { n: 0, parts: [] };
+    expect(bringsDecision({ what: 'x', note: 'Needs no ruling: the page names the files.' }, g, asks)).toEqual([]);
+    expect(bringsDecision({ what: 'x', note: 'Built without ruling.' }, g, asks)).toEqual([]);
+    expect(bringsDecision({ what: 'x', note: 'Rides the ruling on CUL-1.' }, g, asks)).toEqual(['a ruling its note names']);
   });
 
   it('an issue listed twice counts once', () => {

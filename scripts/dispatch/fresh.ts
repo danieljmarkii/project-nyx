@@ -75,6 +75,8 @@ export function whyNotAuto(plan: Plan, input: PlanInput, row: RowId): string | u
   if (!pageRow || !pageRow.auto) return 'not marked auto: the PM picks it';
   if (!plan.autoRows.includes(row)) return 'auto marker unconfirmed (not on the Auto: line): the PM types go once';
   if (!pageRow.issues.length) return 'the row names no issue';
+  // The queue cap (D4) holds nothing when unread, so unattended a missing read never launches.
+  if (!input.pmQueue) return "the PM queue is not in the facts: read it, or the PM's dispatcher launches it";
   for (const id of pageRow.issues) {
     const issue = input.issues[id];
     if (!issue) return `its issue ${id} is not in the facts: read it, or the PM's dispatcher launches it`;

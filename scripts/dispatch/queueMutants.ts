@@ -33,7 +33,9 @@ const MUTANTS: Mutant[] = [
   { check: 'a plan gate brings a decision', file: 'plan.ts', from: "if (gate.line === 'plan') out.push", to: 'if (false) out.push' },
   { check: 'a discovery row brings a decision', file: 'plan.ts', from: "if (gate.mode === 'DISCOVERY') out.push", to: 'if (false) out.push' },
   { check: 'a pending ruling brings a decision', file: 'plan.ts', from: "if (asks.parts.includes('the pending ruling')) out.push", to: 'if (false) out.push' },
-  { check: 'a note naming a ruling brings a decision', file: 'plan.ts', from: 'if (/\\brulings?\\b/i.test(`${row.what} ${row.note}`)) out.push', to: 'if (false) out.push' },
+  { check: 'a note naming a ruling brings a decision', file: 'plan.ts', from: 'if (/(?<!\\b(?:no|without|needs no) )\\brulings?\\b/i.test(`${row.what} ${row.note}`)) out.push', to: 'if (false) out.push' },
+  { check: 'a note saying it needs no ruling brings none', file: 'plan.ts', from: '/(?<!\\b(?:no|without|needs no) )\\brulings?\\b/i', to: '/\\brulings?\\b/i' },
+  { check: 'unattended, an unread queue launches nothing', file: 'fresh.ts', from: "  if (!input.pmQueue) return", to: '  if (false) return' },
 ];
 
 function suiteGreen(): boolean {
