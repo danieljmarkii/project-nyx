@@ -34,7 +34,7 @@ const PR01: PrFact = {
   files: ['scripts/dispatch/fixtureA.ts'],
 };
 
-// The PM's typed `go project` in the interactive dispatcher, as get_event returns it (the
+// The PM's typed `go 01 02 03 06` in the interactive dispatcher, as get_event returns it (the
 // measured shape, CUL-2916), and the `Auto proof:` line that names it for every row the
 // tests confirm.
 const PM_SESSION = 'session_01PmTypedDispatcher';
@@ -64,7 +64,7 @@ function facts(over: Partial<FreshInput> = {}): FreshInput {
     previousAuto: ['01', '02'],
     pmQueue: [],
     autoProof: PROOF,
-    events: [typed('go project')],
+    events: [typed('go 01 02 03 06')],
     ...over,
   };
 }
@@ -310,7 +310,7 @@ describe('the proof of the PM go', () => {
   it('refuses an Auto: row a session wrote with no proof', () => {
     const r = launches02({ autoProof: undefined, events: [] });
     expect(r.launch).toEqual([]);
-    expect(r.skipped.find((x) => x.row === '02')?.why).toBe('auto confirmation unproven (no Auto proof: the PM types go once)');
+    expect(r.skipped.find((x) => x.row === '02')?.why).toBe('auto confirmation unproven (no Auto proof: the PM types go <row> once)');
   });
 
   it('launches the same row with the PM typed go as proof', () => {
@@ -358,15 +358,25 @@ describe('the proof of the PM go', () => {
     expect(why02({ events: [typed('thanks, looks fine')] })).toMatch(/is not a go that confirms PR-02/);
   });
 
+  // The code-reviewer pass: a bare go names no row, so a session could cite any one the PM
+  // ever typed, in any project, as proof for any row.
+  it('refuses a replayed bare go or go project: they name no row', () => {
+    expect(why02({ events: [typed('go')] })).toMatch(/is not a go that confirms PR-02/);
+    expect(why02({ events: [typed('go project')] })).toMatch(/is not a go that confirms PR-02/);
+  });
+
   it('carries no proof onto a row the line does not name', () => {
     const only01 = autoProofLine([{ row: '01', session: PM_SESSION, event: GO_EVENT }]);
     expect(why02({ autoProof: only01 })).toMatch(/no Auto proof/);
   });
 
   it.each([
-    ['go', '02', true],
-    ['Go', '02', true],
-    ['go project', '02', true],
+    ['go', '02', false],
+    ['Go', '02', false],
+    ['go project', '02', false],
+    ['Go 02.', '02', true],
+    ['go 33, not 34', '34', false],
+    ['go ahead, skip 34', '34', false],
     ['go 33 go CUL-2916', '33', true],
     ['go 33 go CUL-2916', '34', false],
     ['go CUL-2916', '02', false],

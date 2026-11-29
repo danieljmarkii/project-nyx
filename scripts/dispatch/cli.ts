@@ -52,13 +52,14 @@ import * as fs from 'node:fs';
 
 import { renderBoard, validateBoard, type BoardShape } from './board.ts';
 import { autoEligible, planDispatch, type PlanInput, type ProjectInput } from './plan.ts';
-import { claimWinner, claimsFromComments, freshDispatch, renderFresh, type FreshEvent, type RawComment, type RawEvent } from './fresh.ts';
+import { normRow } from './page.ts';
+import { claimWinner, claimsFromComments, freshDispatch, renderFresh, whyUnproven, type FreshEvent, type RawComment, type RawEvent } from './fresh.ts';
 import { goProject, preflight, readout, renderPreflight, type RunFacts } from './preflight.ts';
 import { cyclesFrom, holdsFromPlan, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
 import { allowlistKeysFromCode } from './codeFacts.ts';
 import { LIVE_HARM } from './sort.ts';
 import { CI_WAIT_CHECK_IN_MIN, checksOf, findStalls, type CheckRun, type Note, type Wake } from './stall.ts';
-import { checkInFrom, closingLines, handoffRefusal, memoryCheck, parseAutoProof, prSafe, validateStatusUpdate, type AutoProof, type Closing, type Trigger } from './status.ts';
+import { autoProofLine, checkInFrom, closingLines, handoffRefusal, memoryCheck, parseAutoProof, prSafe, validateStatusUpdate, type AutoProof, type Closing, type Trigger } from './status.ts';
 
 type Facts = Omit<PlanInput, 'project' | 'others'> & {
   project: ProjectInput & { descriptionFile?: string };
@@ -85,6 +86,7 @@ type Facts = Omit<PlanInput, 'project' | 'others'> & {
   autoProof?: string;
   events?: RawEvent[];
   goEvent?: { session: string; event: string; rows?: string[] };
+  unprovenAuto?: { row: string; why: string }[]; // set by load, never by the facts file
 };
 
 function fail(msg: string): never {
@@ -98,7 +100,12 @@ function load(file: string): Facts {
     ...p,
     description: p.description ?? (p.descriptionFile ? fs.readFileSync(p.descriptionFile, 'utf8') : fail(`no description for ${p.name}`)),
   });
-  return { ...f, project: desc(f.project), others: (f.others ?? []).map(desc) };
+  // Every command reads `Auto:` through the same proof check fresh launches on (CUL-2916):
+  // an interactive wake launches `auto` rows unattended too, so an unproven row is not
+  // confirmed anywhere, and the closing lines never carry it forward.
+  const unprovenAuto = (f.previousAuto ?? []).map((row) => ({ row: normRow(row), why: whyUnproven(f, normRow(row)) })).filter((x): x is { row: string; why: string } => !!x.why);
+  const previousAuto = (f.previousAuto ?? []).filter((r) => !unprovenAuto.some((u) => u.row === normRow(r)));
+  return { ...f, previousAuto, unprovenAuto, project: desc(f.project), others: (f.others ?? []).map(desc) };
 }
 
 // The proofs this update carries: the previous line's, plus the typed turn this run answers
@@ -110,11 +117,13 @@ function proofsOf(f: Facts, confirmedNow: string[]): AutoProof[] {
   return [...parseAutoProof(f.autoProof).filter((x) => !mine.has(x.row)), ...fresh];
 }
 
+// A row is written to `Auto:` only when its proof passes the same check fresh runs, the
+// typed turn this run answers included (its get_event must be in `events`).
 function closingOf(f: Facts, p: ReturnType<typeof planDispatch>, confirmedNow: string[] = f.goEvent?.rows ?? []): Closing {
   const merged = new Set(p.verdicts.filter((v) => v.state.kind === 'merged').map((v) => v.row));
   const proofs = proofsOf(f, confirmedNow);
-  const proven = new Set(proofs.map((x) => x.row));
-  const auto = [...new Set([...p.autoRows, ...confirmedNow])].filter((r) => proven.has(r) && !merged.has(r));
+  const line = autoProofLine(proofs);
+  const auto = [...new Set([...p.autoRows, ...confirmedNow])].filter((r) => !merged.has(r) && !whyUnproven({ ...f, autoProof: line }, r));
   return {
     dispatcher: f.dispatcher ?? '<this session>',
     teach: f.teach,
@@ -183,8 +192,7 @@ function plan(f: Facts, shape: BoardShape): string {
   for (const v of p.verdicts.filter((x) => x.row && !x.ready && x.state.kind !== 'merged')) say(` PR-${v.row} — ${v.reasons.join('; ')}`);
   say(`Auto (confirmed, unmerged): ${p.autoRows.map((r) => `PR-${r}`).join(', ') || 'none'}`);
   const offAuto = p.autoRows.filter((r) => !p.verdicts.find((v) => v.row === r)?.onPath);
-  const unproven = p.autoRows.filter((r) => !closingOf(f, p).auto.includes(r));
-  if (unproven.length) say(`    no Auto proof (the PM's typed go, CUL-2916), so dropped from Auto: until the PM types go: ${unproven.map((r) => `PR-${r}`).join(', ')}`);
+  for (const u of f.unprovenAuto ?? []) say(`    PR-${u.row} dropped from Auto: (CUL-2916): ${u.why}`);
   if (offAuto.length) say(`    off the path, so never launched auto: ${offAuto.map((r) => `PR-${r}`).join(', ')}`);
   if (p.sort) {
     const s = p.sort;
@@ -327,9 +335,9 @@ if (cmd === 'plan' && a) {
   const p = planDispatch(f);
   console.log(`Mark auto on the page (one save_project patch, each on its row's raw line): ${go.marks.map((r) => `PR-${r}`).join(', ') || 'nothing'}`);
   for (const w of go.withheld) console.log(`Withheld PR-${w.row}: ${w.why} (its own word)`);
-  if (!f.goEvent) console.log('No goEvent in the facts: the rows go project confirms carry no Auto proof, so none launches unattended. Add the PM\'s typed turn (session, event) and rerun.');
+  console.log('A typed `go project` names no row, so it is no Auto proof (CUL-2916): these rows launch unattended only after the PM types `go <rows>` (pass that turn as goEvent, its get_event in events).');
   console.log("Closing lines for this run's status update:");
-  for (const l of closingLines(closingOf(f, p, go.auto.filter((r) => !go.withheld.some((w) => w.row === r))))) console.log(`  ${l}`);
+  for (const l of closingLines(closingOf(f, p, go.auto.filter((r) => !p.autoRows.includes(r))))) console.log(`  ${l}`);
 } else if (cmd === 'readout' && a) {
   const f = load(a);
   console.log(readout(planDispatch(f), f.run ?? fail('readout needs `run` in the facts file')));
@@ -342,6 +350,7 @@ if (cmd === 'plan' && a) {
   const p = planDispatch(f);
   const r = freshDispatch(f, event, p);
   console.log(renderFresh(r));
+  for (const u of f.unprovenAuto ?? []) console.log(`Dropped from Auto: (CUL-2916): PR-${u.row} — ${u.why}`);
   if (!r.refused) {
     console.log("Closing lines for this run's status update (post it only if it launched):");
     for (const l of closingLines(closingOf(f, p))) console.log(`  ${l}`);

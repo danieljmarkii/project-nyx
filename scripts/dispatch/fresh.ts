@@ -62,27 +62,32 @@ function textOf(content: unknown): string {
   return '';
 }
 
-// Does the typed text confirm this row? A go that names rows confirms only those; a bare
-// `go` or `go project` confirms what the brief it answered proposed, which the transcript
-// cannot show the script (the residual on CUL-2916).
+// Does the typed text confirm this row? Only a go that NAMES it (CUL-2916, the stopgap):
+// a bare `go` or `go project` carries no row, so a session could replay any one the PM
+// ever typed as proof for any row. The text is only `go`, row tokens and `CUL-` ids (a
+// `--row` launch); any other word (`go 33, not 34`) confirms nothing.
 export function goConfirms(content: unknown, row: RowId): boolean {
-  const text = textOf(content).trim().toLowerCase();
-  if (!/^go\b/.test(text)) return false;
-  if (/^go project\s*$/.test(text)) return true;
-  const named = text.split(/[\s,]+/).filter((t) => /^(pr-)?\d{2}[a-z]?$/.test(t)).map((t) => normRow(t.replace(/^pr-/, '')));
-  if (named.length) return named.includes(row);
-  return text === 'go';
+  const tokens = textOf(content).trim().toLowerCase().replace(/[.!]+$/, '').split(/[\s,]+/).filter(Boolean);
+  if (tokens[0] !== 'go') return false;
+  const named: RowId[] = [];
+  for (const t of tokens) {
+    if (t === 'go' || /^cul-\d+$/.test(t)) continue;
+    const m = /^(?:pr-)?(\d{2}[a-z]?)$/.exec(t);
+    if (!m) return false;
+    named.push(normRow(m[1]));
+  }
+  return named.includes(row);
 }
 
 // Why this row's confirmation is not the PM's typed word; undefined when it is.
 export function whyUnproven(input: FreshInput, row: RowId): string | undefined {
   const proof: AutoProof | undefined = parseAutoProof(input.autoProof).find((p) => p.row === row);
-  if (!proof) return 'no Auto proof: the PM types go once';
+  if (!proof) return 'no Auto proof: the PM types go <row> once';
   const ev = (input.events ?? []).find((e) => e.user?.uuid === proof.event);
   if (!ev) return `its proof event ${proof.event} is not in the facts: get_event it`;
   const c = ev.user?.internal_anthropic_catchall;
   if (!c || c.message?.role !== 'user') return `its proof event ${proof.event} is not a user turn`;
-  if (c.inbound_origin !== undefined || c.text_not_typed === true) return `its proof event ${proof.event} was not typed (${c.inbound_origin ?? 'text_not_typed'}): the PM types go once`;
+  if (c.inbound_origin !== undefined || c.text_not_typed === true) return `its proof event ${proof.event} was not typed (${c.inbound_origin ?? 'text_not_typed'}): the PM types go <row> once`;
   if (!TYPED_CLIENTS.includes(c.client_platform ?? '')) return `its proof event ${proof.event} came from ${c.client_platform ?? 'no client'}, not a typed client`;
   if (c.session_id !== proof.session) return `its proof event ${proof.event} is in ${c.session_id ?? 'no session'}, not ${proof.session}`;
   const at = ev.created_at ? new Date(ev.created_at).getTime() : NaN;
