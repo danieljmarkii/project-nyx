@@ -58,6 +58,8 @@ describe('reading the queue', () => {
     expect(findBrief(ISSUES[0])?.id).toBe('c-9001');
     expect(row('CUL-9001').deciding).toMatch(/^whether an ongoing symptom/);
     expect(row('CUL-9001').review).toBe('HOLDS WITH CAVEAT');
+    const quoting = { id: 'q', parentId: 'c-9001', createdAt: '2026-11-23T00:00:00Z', body: 'Reviewer quoting it:\n**Deciding:** x\n**Options:**\n- (a) y\n- (b) z' };
+    expect(findBrief({ ...ISSUES[0], comments: [...ISSUES[0].comments, quoting] })?.id).toBe('c-9001');
   });
 
   it('parses options and the one recommendation, stripping the marker', () => {

@@ -15,8 +15,13 @@
 import * as fs from 'node:fs';
 import { agreement, planWrites, rowsFrom, type IssueRead, type Row, type Tap } from './sheet.ts';
 
+// A file, or a directory of one JSON file per doc (ArtifactData `list` with `out_dir`).
 function read<T>(p: string | undefined): T {
   if (!p) throw new Error('missing file argument');
+  if (fs.statSync(p).isDirectory()) {
+    const files = fs.readdirSync(p).filter((f) => f.endsWith('.json')).sort();
+    return files.map((f) => JSON.parse(fs.readFileSync(`${p}/${f}`, 'utf8'))) as T;
+  }
   return JSON.parse(fs.readFileSync(p, 'utf8')) as T;
 }
 

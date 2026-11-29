@@ -169,7 +169,7 @@ globalThis.RulingLogic = (function () {
     $('docket').innerHTML = rows.map((r) => {
       const d = draft(r), tap = taps[r.issue], locked = !!tap && !d.editing;
       const tags = `<span class="tag${r.neverList ? ' nl' : ''}">${esc(CLASS[r.cls] || r.cls)}${r.neverList ? ' · two taps' : ''}</span>${r.recommended ? '' : '<span class="tag">No recommendation: the lenses disagree</span>'}${r.review ? `<span class="tag">Review: ${esc(r.review)}</span>` : ''}`;
-      return `<article class="row${r.neverList ? ' nl' : ''}"><div class="head"><a href="${esc(/^https:\/\//.test(r.url) ? r.url : '#')}">${esc(r.issue)}</a>${tags}</div><p class="q">${md(r.deciding)}</p><p class="title">${esc(r.title)}</p><div class="opts">${r.options.map((o) => optionHtml(r, o, d, locked, tap)).join('')}</div>${actHtml(r, d, tap)}</article>`;
+      return `<article class="row${r.neverList ? ' nl' : ''}"><div class="head"><a href="${esc(/^https:\/\//.test(r.url) ? r.url : '#')}">${esc(r.issue)}</a>${tags}</div><p class="q">${md(String(r.deciding).charAt(0).toUpperCase() + String(r.deciding).slice(1))}</p><p class="title">${esc(r.title)}</p><div class="opts">${r.options.map((o) => optionHtml(r, o, d, locked, tap)).join('')}</div>${actHtml(r, d, tap)}</article>`;
     }).join('');
   }
 
