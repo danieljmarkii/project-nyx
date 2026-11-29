@@ -319,7 +319,7 @@
             </div>
           </div>
         </div>
-        <div class="cap"><span class="k">B3 · Attach what you already logged <span class="tag">current</span></span>D3 as ruled: only a course or trial that began on or after the visit's day and is tied to no other visit. The others are listed with the reason, never hidden. A new med or trial opens the real setup with this visit as its origin. Med names are an <i>example</i>.</div>
+        <div class="cap"><span class="k">B3 · Attach what you already logged <span class="tag">current</span></span>D3 as ruled: only a course or trial that began on or after the visit's day and is tied to no other visit. The others are listed with the reason, never hidden. A new med or trial opens the real setup with this visit as its origin. Open at row 05, for you: whether the rule also stops at the pet's next saved visit, so an Aug visit cannot take a November course. Med names are an <i>example</i>.</div>
       </div>
       <div class="frame">
         <div class="phone tall" data-kit="VisitPage behind LinkedItemSheet">
@@ -497,11 +497,11 @@
           <div class="hd"><span class="back">‹ Vet</span><span class="act">⋯</span></div>
           <div class="body"><div class="ey">Visited · Tue, Sep 16</div><p class="ttl">Nyx's vet visit</p></div>
           <div class="dlg" data-kit="Alert.alert · two actions, destructive style">
-            <div><h4>Delete this visit?</h4>Your notes go with it. The Sep 16 booking goes back to <i>Waiting on you</i> with its 2 questions. The trial and <i>Nyx - Invoice</i> stay on Nyx's record, no longer tied to a visit. Nyx's next vet report starts from the Jul 16 visit instead.
+            <div><h4>Delete this visit?</h4>Your notes go with it. The Sep 16 booking goes back to <i>Waiting on you</i> with its 2 questions. The trial and <i>Nyx - Invoice</i> stay on Nyx's record, no longer tied to a visit. Anything you marked as talked about here shows on Home again. Nyx's next vet report starts from the Jul 16 visit instead.
               <div class="acts"><span>Keep it</span><span class="danger">Delete</span></div></div>
           </div>
         </div>
-        <div class="cap"><span class="k">E1 · ⋯ then Delete this visit <span class="tag">current</span></span>The confirm names what goes, what comes back, what stays, and what it does to the report window (<code>readVisitConsequence</code>). Corrected from round 1, which sent the questions with the visit.</div>
+        <div class="cap"><span class="k">E1 · ⋯ then Delete this visit <span class="tag">current</span></span>The confirm names what goes, what comes back, what stays, that a <i>talked about</i> answer given at this visit stops quieting Home, and what it does to the report window (<code>readVisitConsequence</code>). Corrected from round 1, which sent the questions with the visit.</div>
       </div>
       <div class="frame">
         <div class="phone tall" data-kit="the vet page after the delete">
@@ -631,7 +631,7 @@
   <section>
     <p class="eyebrow">H · The cut</p>
     <h2>Thirteen rows</h2>
-    <p class="sec-lede">Rows 05 to 08 and 10 keep their issues. Old row 02's issue becomes the Visited face and old row 08's becomes the doors; rows 03, 09, 11 and 12 are new. The numbered ACs are in <code>docs/nyx-vet-visits-requirements.md</code> §4.5.</p>
+    <p class="sec-lede">Rows 04 to 08 and 10 keep their issues, renumbered. Old row 02's issue becomes the Visited face and old row 08's becomes the doors; rows 03, 09, 11 and 12 are new. The numbered ACs are in <code>docs/nyx-vet-visits-requirements.md</code> §4.5.</p>
     <div class="tbl"><table>
       <tr><th>Row</th><th>What it is</th><th>After</th><th>Done when</th><th>Verify with</th></tr>
       <tr><td>01</td><td>This round, the spec amendment, the run order</td><td>—</td><td>The round is ratified, §4.5 approved, the run order rewritten</td><td><code>/design-critique</code> light; the PM's review</td></tr>
@@ -782,7 +782,7 @@
     var h = s.screen === 'vet' ? vetPage() : (s.face === 'visited' ? visited() : s.face === 'today' ? today() : booked());
     if (s.screen === 'visit') h += sheet();
     if (s.menu) h += '<div class="menu" role="menu">' + btn('share', 'Share') + btn('askdelete', 'Delete this visit<small>Under the wrong pet? Delete it and log it again.</small>', 'danger') + '</div>';
-    if (s.dialog) h += '<div class="dlg"><div role="alertdialog" aria-labelledby="dl-t"><h4 id="dl-t">Delete this visit?</h4>Your notes go with it. The Sep 16 booking goes back to <i>Waiting on you</i> with its ' + s.questions.length + ' questions. The trial and <i>Nyx - Invoice</i> stay on Nyx\'s record. Nyx\'s next vet report starts from the Jul 16 visit instead.<div class="acts">' +
+    if (s.dialog) h += '<div class="dlg"><div role="alertdialog" aria-labelledby="dl-t"><h4 id="dl-t">Delete this visit?</h4>Your notes go with it. The Sep 16 booking goes back to <i>Waiting on you</i> with its ' + s.questions.length + ' questions. The trial and <i>Nyx - Invoice</i> stay on Nyx\'s record. Anything you marked as talked about here shows on Home again. Nyx\'s next vet report starts from the Jul 16 visit instead.<div class="acts">' +
       '<span role="button" tabindex="0" data-act="keep">Keep it</span><span class="danger" role="button" tabindex="0" data-act="delete">Delete</span></div></div></div>';
     if (s.toast) h += '<div class="toast" role="status"><span>' + s.toast.text + '</span><b role="button" tabindex="0" data-act="undo">Undo</b></div>';
     root.innerHTML = h;

@@ -1,6 +1,6 @@
 # Nyx Vet Visits — The Appointment Companion — Requirements (CUL-878)
 
-**Version:** 1.6 — **BUILD-READY** (after the visit amended, §4.4, CUL-2756, PM rulings 2026-11-14, pending PM approval of this edit; VV-5's rulings and build calls inline under ⚠ markers, 2026-09-11; Get ready's trial row grown into the recheck, TS-8, 2026-09-27; G6 amended for Design v2's one count, CUL-1570, PM-approved 2026-10-04; G6 and §4.1 record the GA'd read path, CUL-1071, PM-approved 2026-10-05) | **Date:** 2026-11-14 | **Status:** G1–G7 ruled by the PM (2026-09-10, the round-1 reactions) and the nine isolated persona interviews returned **2 BUILD · 7 BUILD WITH CONDITIONS · 0 DON'T BUILD**; every condition is folded in below as a rule or as an on-the-fly decision named on the issue that meets it. Ships **dark behind the `vet_visits` rollout flag** and retires it on a PM GA call. Mock round 2 (`docs/culprit-vet-visits-mockups.html`, one URL for every round) is the design authority; the evidence is `docs/research/2026-09-vet-visit-companion-evidence.md` 🧊; the build track is the Linear project **Vet visits — the appointment companion** (run order in §8 and on the project).
+**Version:** 1.7 — **BUILD-READY** (correct the visit, §4.5 and §8.1, CUL-2820, PM rulings 2026-11-29, pending PM approval of this edit; after the visit amended, §4.4, CUL-2756, PM rulings 2026-11-14; VV-5's rulings and build calls inline under ⚠ markers, 2026-09-11; Get ready's trial row grown into the recheck, TS-8, 2026-09-27; G6 amended for Design v2's one count, CUL-1570, PM-approved 2026-10-04; G6 and §4.1 record the GA'd read path, CUL-1071, PM-approved 2026-10-05) | **Date:** 2026-11-29 | **Status:** G1–G7 ruled by the PM (2026-09-10, the round-1 reactions) and the nine isolated persona interviews returned **2 BUILD · 7 BUILD WITH CONDITIONS · 0 DON'T BUILD**; every condition is folded in below as a rule or as an on-the-fly decision named on the issue that meets it. Ships **dark behind the `vet_visits` rollout flag** and retires it on a PM GA call. Mock round 2 (`docs/culprit-vet-visits-mockups.html`, one URL for every round) is the design authority; the evidence is `docs/research/2026-09-vet-visit-companion-evidence.md` 🧊; the build track is the Linear project **Vet visits — the appointment companion** (run order in §8 and on the project).
 
 **Read with:** `docs/nyx-vet-report-requirements.md` §6 (the scope cascade keys off visits), `docs/nyx-vet-files-requirements.md` (D7, the VF substrate this reuses), `docs/nyx-ask-requirements.md` §3.3 (the rundown this promotes), `docs/nyx-beta-features-requirements.md` (the two-gate toggle this mirrors), `docs/nyx-notification-foundation-requirements.md` + CUL-253 (the reminder this unblocks), `docs/nyx-medication-logging-requirements.md` + `docs/nyx-diet-trial-requirements.md` (the flows the plan rows open), `docs/nyx-design-principles-v1_0.md` §3 + § Navigation.
 
@@ -53,6 +53,19 @@
 Each build issue carries a **Decide on the fly** section with the team's default. They are listed in §8 per PR so nothing is decided silently and nothing blocks a start.
 
 ---
+
+### 0.4 Correct the visit (CUL-2820; PM rulings 2026-11-29, typed "Go with your recommendations on D1 to D6" and "Go 13")
+
+| # | Decision | Ruling |
+|---|---|---|
+| **D1** | What leads the Visited face | Notes capped at four lines, then the plan (round 6's order). |
+| **D2** | How a visit is corrected | Each section where it sits, in its own sheet. No Edit mode. |
+| **D3** | What a saved visit may claim | Only a course or trial that began on or after the visit's day and is tied to no other visit. Unseats §4.4 R3 as a link rule. |
+| **D4** | The safety net on a cancelled booking | No confirm: *Undo* at the moment plus a *Didn't happen* list. Home's *It didn't* unchanged. Keeps C-21. |
+| **D5** | What may change pets | Bookings only. A visit under the wrong pet is deleted and logged again. |
+| **D6** | The booking behind a deleted visit | It returns to *Waiting on you*, with its questions. |
+| **Size** | The project against its forecast of 9 | 13 rows: a schema row lets a visit with no booking hold questions (§4.5, §8.1). |
+| **Hybrid** | (2026-11-19) | Round 6's one page replaces the separate screens; the write paths ship with it. §4.4 R4 retires. |
 
 ## 1. The jobs (PM-defined, 2026-09-09)
 
@@ -200,8 +213,10 @@ The visit summary (mock B2 as an option), phrased question suggestions over the 
 **R2 · The recheck is a date until the owner books it.** The Next visit row offers *2 weeks · 6 weeks · Pick a date*; the wheel only moves a candidate, and nothing writes until *Set*. *Set* writes `vet_visits.next_visit_at` and **never** calls `bookVetAppointment`. The row reads "Recheck around {date} · Not booked yet" with *Book it*, which opens the booking sheet seeded with the date. Once an appointment for the pet exists for that recheck, the row reads the appointment, not `next_visit_at`. Every reader that treated the visit's recheck as an appointment (the list's plan tags, the Pet-tab card, the Home strip) shows a date until a booking exists.
 
 **R3 · No per-visit verdict.** Nothing stores what was decided per visit. A reopened item started or linked at this visit renders as "linked to this visit" with no chip lit. Keep / Changed / Stopped render only for an active course already linked to this visit; another active course gets no chip on a reopened visit, because *Keep* links first-wins and would claim a visit the course never came from.
+   > **⚠ AMENDED 2026-11-29 (CUL-2820, D3):** a saved visit may now *attach* a course or trial that began on or after its day and is tied to no other visit (§4.5). The chip rule above stands.
 
 **R4 · Built on the shipped screens.** Round 6's one-page redesign (mock §A–§E) stays the ruled long-term direction, unscheduled; nothing in §4.4 may block it.
+   > **⚠ RETIRED 2026-11-29 (CUL-2820, the hybrid):** the one page is scheduled as the Correct the visit project (§4.5, §8.1).
 
 **R5 · Nothing typed is lost.** Once the visit exists, its fields save as typed (debounced `updateVisitDetails`, the in-room notes' pattern). Back, *Done* and an app kill keep the text. There is no *Cancel*. The saved moment (D2) plays on the first *Done* only; a reopen returns to the visit, and a moved date still shows the report-window note (`readVisitConsequence`).
 
@@ -210,6 +225,111 @@ The visit summary (mock B2 as an option), phrased question suggestions over the 
 **R7 · The visit afterwards.** Course rows open the Pet-tab course; trial rows open the trial screen. Unasked questions are listed by name under "Not asked · n of m". *Results arrived?* files a document under the visit in Vet Files. *Share* sends plain text through the system share sheet: what the vet said, the plan, the recheck, addressed to no one, free, stating no count. On the visit day, once the appointment time passes (noon for a booking with no time), the Home strip's door becomes *How did it go?* (navigation only; Home writes nothing new). In the room, *Finish {pet}'s visit* is a labelled row in the body, not a header word.
 
 **Out of §4.4:** a vet's food change that isn't a trial (discovery, PR-07); "when to call the vet" (the Vet instructions project, CUL-2743; its spec lands in that project's PR-01); two cats on one trip and whether *Talked about it* quiets a Home concern (CUL-2755).
+
+### 4.5 v1.2 — correct the visit (CUL-2820; PM rulings 2026-11-29; frames: `docs/culprit-correct-the-visit-mockups.html` round 2, build ready, https://claude.ai/artifact/ESc1eGWnPDFBd3EdESjTkz)
+
+**Why.** The CUL-2819 audit (2026-11-19) found 11 things an owner cannot correct about a vet visit and 10 that are hard to find. Each screen was built for the moment of entry and nothing required a way back. The PM ruled the hybrid (2026-11-19): round 6's one page (ruled 2026-09-17, never cut into build rows) replaces the separate screens, and the missing write paths ship with it. The build track is the Linear project **Vet visits: the visit can be corrected**, 13 rows (§8.1). Rulings D1 to D6 and the size are §0.4.
+
+**The one page.** A visit is one page with three faces, picked by the clock: **Booked** (from booking to the day), **Today** (the visit's local day), **Visited** (once a `vet_visits` row exists). Every door lands on it. Get ready, Take notes, How did it go? and the read-only visit retire as screens (row 13); their content is the page's sections. A face indicator shows where the clock is; it is not a control.
+
+**Corrected where it sits (D2).** No Edit mode. Each section opens its own sheet, one hosted `Modal` per page (CUL-662), and each sheet changes one thing and saves as typed (§4.4 R5). A sheet changes what the visit *says about* a course, trial or document, never the item itself.
+
+**Questions have one home per visit.** A visit with a booking reads and writes its booking's `vet_appointments.questions`, before and after the visit. A visit logged with no booking holds them in `vet_visits.questions` (row 03). No path writes both. Each element gains an optional `answer` string.
+
+**What a saved visit may claim (D3).** A course or trial may be attached to a saved visit only when it began on or after the visit's local day and is tied to no other visit. Others are listed with the reason, never hidden. *Move to another visit* offers only visits this rule allows. This unseats §4.4 R3's "no chip on a course this visit did not start" as a *link* rule; R3's chip rule (*Keep · Changed · Stopped* only for a course linked to this visit) stands.
+
+**One safety net per destructive action (C-21, kept).** Removing a question, taking an item off a visit, clearing a recheck, and *It didn't happen* / *Remove* on a booking act at once and offer *Undo* (`Snackbar`); none confirms. Deleting a visit confirms, because notes cannot be recreated, and offers no *Undo*. Moving a booking to another pet confirms in its sheet; a move is not destructive and carries no *Undo* as well.
+
+**Cancelled bookings (D4).** A cancelled booking keeps its questions and notes and sits in a *Didn't happen* list on the vet page, from which *Put it back* restores it. Home's *It didn't* is unchanged and shows no *Undo*: a restore from Home would be a write class Home does not have (`guards/homeWrites.test.ts`).
+
+**Pets (D5).** Only a booking not yet logged as a visit may change pets. A saved visit offers no pet change; one under the wrong pet is deleted and logged again.
+
+**Deleting a visit (D6).** A soft delete (`deleted_at`). The visit's booking returns to *Waiting on you* with its questions. Linked courses, trials and documents stay on the record, untied. A *talked about it* answer (`care_acknowledgements`) given at the deleted visit stops counting, so a concern it quieted shows on Home again: the louder side, since a visit that did not happen cannot have told a vet anything.
+
+**Open for the PM at row 05 (not a ruling yet).** D3 lets an older visit claim a course that began after a *later* visit (an Aug 4 visit, untied, may take a Nov 20 course). The team's recommendation is to bound the rule at the pet's next saved visit; it is a narrowing of a PM ruling, so row 05 raises it as a brief before building, and builds D3 as ruled until the PM answers.
+
+#### Acceptance criteria by row (each row's issue carries its own; the issue's newest comment wins on conflict)
+
+**Row 02 · The Visited face**
+- CV-02.1 The Visited face renders, in order: the header (date eyebrow, "{pet}'s vet visit", clinic · vet · reason), Notes capped at four lines with *Read more* only past four lines, The plan, Raised, Paperwork, Talked about at this visit, Reports for this visit, The visit (facts). A section with no rows collapses to one add row; a visit with nothing shows the shipped empty line.
+- CV-02.2 On the Sep 16 fixture (1,817-character notes, one ended trial, one document, two asked questions) at 390×844, the first plan row renders inside the first viewport.
+- CV-02.3 Raised shows each question's wording and its answer when one exists; the label reads "Raised · n of m" from `askedSummary`; an unasked question is listed by name.
+- CV-02.4 Talked about reads `care_acknowledgements` by `vet_visit_id`; its *Undo* reverses the answer through the existing writer.
+- CV-02.5 The recheck row reads booked when `recheckBookingFor` finds a booking; an ended trial's row opens the trial (`lib/visitPlanDoors.ts`).
+- CV-02.6 ⋯ holds *Share* and, once row 10 lands, *Delete this visit*; there is no *Edit* and no pet change. Each fact row (date, where and who, reason) opens a one-field sheet that saves as typed; the five-field Edit screen is unreachable from the page.
+- CV-02.7 Every string names the record's pet (`resolveRecordPetName`); with the active pet switched, every write lands under the visit's pet. Flag-off is byte-identical (AC 0).
+- CV-02.8 Loading uses `WhorlSpinner`; a failed read shows "This visit could not be opened just now." with *Try again*; a soft-deleted visit opened from an old link shows "This visit is no longer on the record."
+
+**Row 03 · Schema: `vet_visits.questions`** (own PR, Migration Safety Pre-flight, applied on the PM's typed `apply <NNN>`)
+- CV-03.1 One additive migration: `vet_visits.questions JSONB` nullable, with the `vet_appointments.questions` CHECKs (an array; `length(questions::text) <= 65536`). Rollback: drop the column. Backfill: none. Destructive: n.
+- CV-03.2 Local DDL, the enumerated `vet_visits` push, hydration and the remote mapper carry the column; a round-trip sync test proves it.
+- CV-03.3 The element shape `{id, text, source, source_ref, asked_at, answer?}` is shared by both columns; `parseAppointmentQuestions` tolerates a missing `answer`.
+- CV-03.4 RLS is unchanged (the column rides the existing owner policy); `rls-privacy-reviewer` confirms and reports the attack it tried.
+
+**Row 04 · Questions at every stage**
+- CV-04.1 On all three faces a question's tick toggles `asked_at` in one write, and the row opens the question sheet: reword, answer, asked on or off, remove.
+- CV-04.2 *Remove* acts at once with *Undo*; no confirm.
+- CV-04.3 *Add a question* works on all three faces and on a visit with no booking (into `vet_visits.questions`). A test asserts no write path writes both columns for one visit.
+- CV-04.4 `saveNotesDraft` refuses a logged or cancelled booking.
+- CV-04.5 Wording, ticks and answers survive logging the visit, a kill and relaunch, and offline (queued with `synced = 0`).
+- CV-04.6 *Copy as text* and *Share* carry each question's wording and answer.
+
+**Row 05 · Attach, take off and move**
+- CV-05.1 *Add to this visit* lists the pet's courses and trials. *Attach* is enabled only under D3 (began on or after the visit's local day; `vet_visit_id` null); the rest render disabled with their reason ("Started Aug 30, before this visit", "On the Jul 16 visit").
+- CV-05.2 *Take off this visit* sets `vet_visit_id` to null and nothing else: doses, status and dates unchanged (row counts asserted), with *Undo*.
+- CV-05.3 *Move to another visit* lists only visits D3 allows for that item and writes one update.
+- CV-05.4 A document's sheet offers *Open it*, *File under another visit* and *Take off this visit*; taking it off keeps the file in Vet Files with `vet_visit_id` null. Deleting a file stays a Vet Files action.
+- CV-05.5 After attach, take off and move, the vet report attributes each course and trial to its current visit (a report test per case).
+- CV-05.6 AC 15 is amended (⚠ there): a reopened older visit may attach a course under D3; the *Keep · Changed · Stopped* chips still render only on a course linked to this visit.
+- CV-05.7 `adversarial-reviewer`: try an old visit claiming a newer prescription; try leaving a course linked to two visits; state the counterexample and why it held.
+
+**Row 06 · The recheck**
+- CV-06.1 The recheck row opens a sheet: *2 weeks · 6 weeks · Pick a date* move a candidate only; *Set* writes `next_visit_at` and creates no `vet_appointments` row; *Book it* opens the booking sheet seeded; *No recheck needed* writes null with *Undo*.
+- CV-06.2 After a clear, no Home strip, Pet tab line, plan tag or reminder mentions the recheck (each reader tested on a cleared date).
+- CV-06.3 `adversarial-reviewer`: a cleared recheck must not leave Home asking about it.
+
+**Row 07 · A cancelled booking comes back**
+- CV-07.1 *It didn't happen* and *Remove* on the vet page and on Change act without a confirm and show *Undo*.
+- CV-07.2 The vet page gains *Didn't happen*, rendered only when it has a row; each row names its date, reason and question count. *Put it back* clears `cancelled_at` and the booking returns to *Upcoming* or *Waiting on you* by its date.
+- CV-07.3 Questions and `notes_draft` are unchanged through cancel and restore (asserted equal).
+- CV-07.4 Home's *It didn't* is unchanged and shows no *Undo*; `guards/homeWrites.test.ts` is unchanged and green.
+
+**Row 08 · A booking moves to another pet**
+- CV-08.1 *Change this appointment* shows a *Who* row only when the account holds two or more active pets, and only on a booking not yet logged.
+- CV-08.2 The move writes `pet_id` only to a pet the account holds; a cross-tenant probe returns not-found; `rls-privacy-reviewer` reports the attack it tried.
+- CV-08.3 Owner-typed questions (`source: 'owner'`) and `notes_draft` travel; rows drawn from the first pet's record (`source: 'record'`) are dropped, and the confirm names how many.
+- CV-08.4 A reminder for the booking is rescheduled under the new pet's name.
+
+**Row 09 · The vet area** (round 6 §B)
+- CV-09.1 The Pet tab carries one Vet card, which opens one vet page; the Vet visits, Vet report and Vet Files cards retire.
+- CV-09.2 The vet page orders: what is next, the report row, *Waiting on you*, the visits (upcoming above past), the files grouped by the visit they came from and then unfiled, *Didn't happen*.
+- CV-09.3 The card's empty test counts a passed booking (audit; `lib/vetVisits.ts` `buildVetVisitsCardModel`).
+- CV-09.4 One add, which asks happened or booked first.
+- CV-09.5 With two pets each pet's card and page show only that pet's rows. `pm-feature-review` as Sam.
+
+**Row 10 · Deleting a visit**
+- CV-10.1 ⋯ *Delete this visit* shows one confirm naming what goes (the notes; the questions too when no booking holds them), the booking that returns with its question count, what stays, that a *talked about* answer from this visit shows on Home again, and the report-window consequence (`readVisitConsequence`).
+- CV-10.2 The delete sets `vet_visits.deleted_at` through one writer; nothing is hard-deleted.
+- CV-10.3 Linked courses, trials and documents get `vet_visit_id` null in the same write; their own rows are otherwise unchanged.
+- CV-10.4 The booking whose `vet_visit_id` pointed at the visit has it cleared and reappears in *Waiting on you* with its questions (D6).
+- CV-10.5 A `care_acknowledgements` row tied to the deleted visit no longer quiets its concern: the care-state reader ignores it, and a test shows the concern back on Home.
+- CV-10.6 Every reader of `vet_visits`, the report generator included, filters `deleted_at`; `guards/visitReaders.test.ts` pins it. `rls-privacy-reviewer` and `adversarial-reviewer` both run.
+
+**Row 11 · The Today face**
+- CV-11.1 On the visit's local day the page shows Notes first (a field that autosaves), To raise with ticks and answers, Paperwork, the plan (*Keep · Extended · Ended · Switched*), and *Save {pet}'s visit*.
+- CV-11.2 *Save* writes one `vet_visits` row through `logVisitFromAppointment`, moves `notes_draft`, never writes a second row, and the page turns to Visited.
+- CV-11.3 Kill the app mid-sentence, relaunch: the draft is there (AC 6 carried).
+- CV-11.4 Exactly one `Modal` is presented at a time (CUL-662).
+
+**Row 12 · The Booked face**
+- CV-12.1 From booking to the day the page shows To raise (owner questions and the *Worth raising* quotes, capped at four, safety first), Notes as a field, *Remind me* with its state and its door to Settings, the rundown link, and *Send the vet report* as the one primary. ⋯ holds *Change this appointment*, *It didn't happen* and *Copy as text*.
+- CV-12.2 AC 4 and AC 5 hold on the face (the rundown byte-identical, zero model calls, the quotes verbatim).
+- CV-12.3 A report sent for this booking shows under *Reports for this visit*, and stays there once the visit is logged.
+
+**Row 13 · Every door lands on the one page**
+- CV-13.1 The Home strip, a reminder tap, the History visit row, the Pet tab card, the vet page rows and every `?visit=` deep link open the one page at its face.
+- CV-13.2 `app/vet-visits/at-the-vet.tsx`, `app/vet-visits/after.tsx` and the Get ready route stop being reachable; each old route redirects to the page or is removed, and a route guard lists every door.
+- CV-13.3 `guards/homeWrites.test.ts` stays green; §4.4 R4 is retired (⚠ there).
 
 ## 5. Data model & architecture
 
@@ -245,6 +365,7 @@ ALTER TABLE diet_trials   ADD COLUMN vet_visit_id UUID REFERENCES vet_visits(id)
 ```
 
 - **`questions` as JSON, not a table:** never queried across visits, ≤ a dozen strings with an `asked_at`, moved from the appointment onto the visit at save. Promote to a table if any surface ever counts them (Data Scientist: acceptable; flagged).
+  > **⚠ AS SHIPPED, and AMENDED 2026-11-29 (CUL-2820):** the questions stay on the booking after the visit is saved (a saved visit reads them through it). A visit logged with no booking gains `vet_visits.questions` (same shape and bound; row 03 of §8.1), and each element an optional `answer`. One home per visit, never both (§4.5).
 - **`notes_draft` on the appointment** is the C1 draft's home: D1 creates the visit row and moves the draft into `vet_visits.notes`. No phantom visit rows; D7-clean.
 - **Migration Safety Pre-flight:** additive (`n`); rollback = `DROP TABLE vet_appointments; ALTER TABLE … DROP COLUMN …`; backfill N/A.
 - **Attendance:** logging a visit from an appointment writes the `vet_visits` row (`visited_at` = the appointment's local date, `pet_id` from the appointment) and sets `visit_id`; the appointment then leaves Home and *Next*. Logging a visit with no appointment is the repaired path.
@@ -320,6 +441,7 @@ One all-party posture everywhere (the app collects no location, so it cannot kno
 13. Theme tokens only; `ChipGroup` for the happened/booked choice and the plan chips; no `ActivityIndicator`; hit areas ≥44 pt; `ThemedText` throughout; every plan row's chips obey the adjacent-controls gap rule.
 14. *(§4.4 R1)* A saved visit with a booking and one without both open How did it go? from *Edit* and from *Add to the plan*; the screen writes no second `vet_visits` row (count asserted) and *Add to the plan* renders on a visit with no plan.
 15. *(R3)* Reopening an older visit while a newer, unlinked course is active renders no chip on that course; no action on the reopened screen changes that course's `vet_visit_id`.
+   > **⚠ AMENDED 2026-11-29 (CUL-2820, D3):** *Attach* on the visit page may set it when the course began on or after the visit's day and is tied to no other visit (CV-05.1, CV-05.6). No chip lights on it until it is linked.
 16. *(R5)* Type in How did it go? after the visit exists, press back (and separately kill the app), reopen: the text is there. A reopen with no change writes nothing (`updated_at` unchanged).
 17. *(R2)* Moving the recheck wheel writes nothing; *Set* writes `next_visit_at` and creates **zero** `vet_appointments` rows; the row reads "Not booked yet"; no Home strip, reminder or "Did it happen?" exists for an unbooked recheck.
 18. *(R6)* *Extended* to 12 weeks moves the trial's end on the trial screen, the milestone and the vet report; no surface asks about the old end; the trial carries the visit link.
@@ -355,6 +477,28 @@ One PR per session; each with its DoD, the persona line, `code-reviewer` before 
 - *VV-6:* "Run VV-6 from §8 — the History row, the delete control if CUL-19 has run, the voice pass, `pm-feature-review`, the §7 AC walk, the Manual QA script on the PM's own appointment."
 
 ---
+
+### 8.1 Correct the visit — the run order (CUL-2820; the Linear project **Vet visits: the visit can be corrected** carries the same table)
+
+Forecast 13 rows, ruled 2026-11-29; at 14 the fork returns to the PM. ACs per row are §4.5. Every row: one PR, `code-reviewer` before push, the issue's own reviewers.
+
+| Row | Issue | What it is | After | Done when | Verify with |
+|---|---|---|---|---|---|
+| 01 | CUL-2820 | The rounds, this amendment, the run order | — | Round 2 ratified, §4.5 approved, the run order rewritten | `/design-critique` light; the PM's review |
+| 02 | CUL-2817 | The one page: the Visited face | 01 | CV-02.1 to CV-02.8 pass; the Sep 16 visit's plan is in the first screen | Component tests on the 1,817-character fixture; `pm-feature-review` as Jordan |
+| 03 | new | Schema: `vet_visits.questions` | 01 | The migration is applied and the column syncs both ways (CV-03) | Migration Safety Pre-flight; `rls-privacy-reviewer`; sync round trip |
+| 04 | CUL-2818 | Questions at every stage | 02, 03 | A question can be corrected on all three faces and on a visit with no booking (CV-04) | Tests per face; `code-reviewer` |
+| 05 | CUL-2821 | Attach, take off and move a med, trial or document | 02 | D3 holds and the report attributes each item to its current visit (CV-05) | `adversarial-reviewer`; report attribution tests |
+| 06 | CUL-2822 | The recheck can be changed or cleared | 05 | A cleared recheck leaves no reader asking about it (CV-06) | `adversarial-reviewer`; each recheck reader on a cleared date |
+| 07 | CUL-2823 | A cancelled booking comes back | 01 | *Undo*, *Didn't happen* and *Put it back* work; Home unchanged (CV-07) | `guards/homeWrites.test.ts`; restore tests |
+| 08 | CUL-2824 | A booking moves to another pet | 07 | Only owner-typed content travels, only between the account's pets (CV-08) | `rls-privacy-reviewer`; same-pet trigger test |
+| 09 | new | The vet area: one card, one page, one add | 02, 07 | One Vet card opens one vet page (CV-09) | `pm-feature-review` as Sam; component tests |
+| 10 | CUL-2826 | A visit can be deleted | 04 | Soft delete behind one confirm; the booking returns with its questions; a talked about answer stops quieting Home (CV-10) | `rls-privacy-reviewer` and `adversarial-reviewer`; `guards/visitReaders.test.ts` |
+| 11 | new | The one page: the Today face | 04 | Notes, ticks, answers, paperwork, the plan and Save on the day (CV-11) | Kill and relaunch test; `pm-feature-review` as Jordan |
+| 12 | new | The one page: the Booked face | 11 | To raise, notes, the reminder state and the report before the day (CV-12) | AC 4 and AC 5 carried; component tests |
+| 13 | CUL-2825 | Every door lands on the one page; the old screens retire | 09, 12 | Every door opens the one page and the old routes are gone (CV-13) | A route guard listing every door; `pm-feature-review` |
+
+**Critical path to a visit the PM can read and correct:** 01 → 02 → 03 → 04 → 05. **Never at the same time:** 02, 04, 10, 11 and 12 (the page); 05 and 06 (the plan sheets); 07, 08 and 09 (the appointment writers and `app/vet-visits/index.tsx`); 13 last. **Allowed together once 01 merges:** 02, 03 and 07.
 
 ## 9. Persona positions & recorded conflicts
 
@@ -417,3 +561,4 @@ One PR per session; each with its DoD, the persona line, `code-reviewer` before 
 | 1.3 | 2026-09-28 | **AC 10 amended** (CUL-1139, the Engines v3 care state): the Signal engine's shell may read visit and appointment dates and the owner's acknowledgement rows by column list; no visit enters a count. §5.6 and AC 10 carry ⚠ markers. Spec: `docs/nyx-care-state-requirements.md`. |
 | 1.5 | 2026-10-05 | **Design v2 GA** (CUL-1071, PM-approved): G6 and §4.1 record the one read path for *Worth raising* (GC-4): each counted finding's sentence as its Signal screen states it (CUL-1570, `readScreenSentences`), the cached sentence when that read stalls past its 4s bound or throws. The redesign-off branch is gone. Inline under ⚠ GA markers. |
 | 1.6 | 2026-11-14 | **After the visit (§4.4, CUL-2756).** The PM's rulings R1 to R4 on CUL-2755 plus the review's R5 to R7: a saved visit reopens by id, fields save as typed, the recheck is a date until booked, *Extended* on the trial, live rows, results and share on the visit, a one-tap finish on the day. §4.1 After and The visit afterwards carry ⚠ markers; ACs 14 to 21. Frames: `docs/culprit-after-the-visit-mockups.html` (build ready). |
+| 1.7 | 2026-11-29 | **Correct the visit (§0.4, §4.5, §8.1, CUL-2820).** The PM's rulings D1 to D6 and the 13-row size: the one page scheduled, corrections in place, D3's attach rule, *Undo* plus *Didn't happen* for a cancelled booking, bookings-only pet moves, the soft delete returning its booking, and `vet_visits.questions` for a visit with no booking. Numbered ACs CV-02 to CV-13. §4.4 R3, R4, §5.1 and AC 15 carry ⚠ markers. Frames: `docs/culprit-correct-the-visit-mockups.html` round 2 (build ready). |
