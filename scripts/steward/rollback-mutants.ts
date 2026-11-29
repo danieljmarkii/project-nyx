@@ -63,7 +63,7 @@ const MUTANTS: Mutant[] = [
   { check: 'a body without the line holds', file: R, from: 'if (!said.length) return', to: 'if (false) return' },
   { check: 'a body with another count holds', file: R, from: 'if (said.some((n) => n !== reopens)) return', to: 'if (false) return' },
   { check: 'the line is a whole phrase', file: R, from: '/(?<![A-Za-z0-9])reopens (', to: '/reopens (' },
-  { check: 'the landing refuses an unrecorded rollback', file: CLI, from: 'if (unrecorded) throw new Unrecorded(', to: 'if (false) throw new Unrecorded(' },
+  { check: 'the landing refuses an unrecorded rollback', file: CLI, from: 'if (problem) throw unrecorded(problem);', to: 'if (false) throw unrecorded(problem);' },
   { check: 'the landing recomputes the floor', file: CLI, from: "const floor = reopensFloor(namedIssues(c.subject, c.body, [reverted.title, reverted.body ?? '', reverted.head.ref]));", to: 'const floor = 0;' },
   // Both PRs are read from GitHub, never a saved file (CUL-2925).
   { check: "the landing reads the rollback PR's own body", file: CLI, from: "    else body = own.body ?? '';", to: "    else body = 'reopens 1 issue';" },
