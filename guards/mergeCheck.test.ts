@@ -1462,6 +1462,24 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(q.out).toContain(`a hand made revert of ${notes} (#48), held as a rollback`);
       expect(lastLine(q.out)).toBe('MERGE CHECK: REVIEW');
 
+      // Adversarial pass 2: the feature commit a squash merge was made from is not on main,
+      // but its revert takes the squash's change off main. Held.
+      const feat = cloneOf(fx, 'feat');
+      git(feat, ['checkout', '--quiet', '-b', 'feat-notes']);
+      write(feat, 'docs/notes.md', 'three\n');
+      commitAll(feat, 'notes three');
+      const featSha = head(feat);
+      git(feat, ['push', '--quiet', '-u', 'origin', 'feat-notes']);
+      landOnMain(fx, { 'docs/notes.md': 'three\n' }, 'Notes three (#49)');
+      const pre = cloneOf(fx, 'pre');
+      git(pre, ['fetch', '--quiet', 'origin', 'feat-notes']);
+      git(pre, ['checkout', '--quiet', '-b', 'claude/pre']);
+      git(pre, ['revert', '--no-edit', featSha]);
+      git(pre, ['push', '--quiet', '-u', 'origin', 'claude/pre']);
+      const pr = check(pre);
+      expect(pr.out).toContain(`the branch reverts ${featSha.slice(0, 7)}, which is neither on main nor its own commit`);
+      expect(lastLine(pr.out)).toBe('MERGE CHECK: REVIEW');
+
       // A sha this clone cannot resolve may be on main: held, never skipped.
       const lost = cloneOf(fx, 'lost');
       git(lost, ['checkout', '--quiet', '-b', 'claude/lost']);

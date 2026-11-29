@@ -78,6 +78,9 @@ const MUTANTS: Mutant[] = [
   { check: 'a refusal after a revert or trailer holds, never exit 1', file: CLI, from: '    if (e instanceof Unrecorded || e instanceof Hand) throw e;\n', to: '    throw e;\n' },
   { check: 'only a commit on main counts', file: CLI, from: "if (ok(['merge-base', '--is-ancestor', full, base])) onMain.push(full);", to: 'onMain.push(full);' },
   { check: 'an unresolvable sha holds', file: CLI, from: 'if (!full) throw new Hand(', to: 'if (!full) continue;\n    if (full) throw new Hand(' },
+  { check: 'a revert of a commit off main and off the branch holds', file: CLI, from: "    else if (!ok(['merge-base', '--is-ancestor', full, head])) throw new Hand(", to: '    else if (false) throw new Hand(' },
+  { check: '"not a rollback" has its own exit code', file: CLI, from: 'process.exitCode = 6;', to: 'process.exitCode = 1;' },
+  { check: 'merge-check reads only exit 6 as not a rollback', file: MC, from: 'elif [ "$rb_rc" -ne 0 ] && [ "$rb_rc" -ne 6 ]; then', to: 'elif [ "$rb_rc" -ne 0 ] && [ "$rb_rc" -ne 1 ]; then' },
   { check: 'merge-check holds a hand made revert', file: MC, from: 'elif [ "$rb_rc" -eq 5 ]; then', to: 'elif false; then' },
   { check: 'the hand hold applies when nothing deploys too', file: MC, from: '  if [ -n "$rollback_hand" ]; then\n    tab=', to: '  if [ -n "$rollback_hand" ] && [ -n "$deploy_fns" ]; then\n    tab=' },
   // Detection: what counts as the deploy check failing.
