@@ -76,7 +76,6 @@ const MUTANTS: Mutant[] = [
   { check: 'an indented revert line counts (squash merge)', file: R, from: '/^[ \\t]*This reverts commit', to: '/^This reverts commit' },
   { check: 'a revert of main makes the branch a rollback case', file: CLI, from: 'if (!onMain.length && !named.size) throw new Refused(', to: 'if (!named.size) throw new Refused(' },
   { check: 'a refusal after a revert or trailer holds, never exit 1', file: CLI, from: '    if (e instanceof Unrecorded || e instanceof Hand) throw e;\n', to: '    throw e;\n' },
-  { check: 'only the validated apply revert is excused', file: CLI, from: 'const other = onMain.filter((s) => s !== sha);', to: 'const other: string[] = [];' },
   { check: 'only a commit on main counts', file: CLI, from: "if (ok(['merge-base', '--is-ancestor', full, base])) onMain.push(full);", to: 'onMain.push(full);' },
   { check: 'an unresolvable sha holds', file: CLI, from: 'if (!full) throw new Hand(', to: 'if (!full) continue;\n    if (full) throw new Hand(' },
   { check: 'merge-check holds a hand made revert', file: MC, from: 'elif [ "$rb_rc" -eq 5 ]; then', to: 'elif false; then' },

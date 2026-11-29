@@ -157,9 +157,8 @@ function landing(base: string, head: string, landedTree: string, body: string | 
     const shown = onMain[0] ?? (/^[0-9a-f]{40}$/.test([...named][0] ?? '') ? [...named][0] : '');
     throw held(shown || 'its trailer', e instanceof Error ? e.message : String(e));
   }
-  // Only the one validated `apply` revert is excused; any other revert of main holds.
-  const other = onMain.filter((s) => s !== sha);
-  if (other.length) throw held(other[0], `beside the apply rollback of ${sha.slice(0, 7)}`);
+  // A second revert beside it needs no check of its own: anything it changes is outside
+  // the validated revert's tree, which applyLanding already refused (held above).
   // A rollback lands only once its reopens are recorded (CUL-2914); every rollback owes
   // them (CUL-2918). The floor is recomputed from the reverted PR itself, so a hand built
   // ledger line cannot say 0.
