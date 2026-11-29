@@ -48,11 +48,18 @@ function facts(over: Partial<PlanInput> = {}): PlanInput {
     ],
     mainMigrations: ['supabase/migrations/149_before.sql'],
     previousAuto: ['01', '02'],
+    pmQueue: [],
     ...over,
   };
 }
 
 describe('a merge event', () => {
+  it('launches nothing unattended when the PM queue was not read (D4, CUL-2877)', () => {
+    const r = freshDispatch(facts({ pmQueue: undefined }), { kind: 'merge', pr: 501 });
+    expect(r.launch).toEqual([]);
+    expect(r.skipped.find((x) => x.row === '02')).toEqual({ row: '02', why: "the PM queue is not in the facts: read it, or the PM's dispatcher launches it" });
+  });
+
   it('launches the next confirmed auto row with no session open', () => {
     const r = freshDispatch(facts(), { kind: 'merge', pr: 501 });
     expect(r.refused).toBeUndefined();

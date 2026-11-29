@@ -30,6 +30,10 @@ import { keptOf, pathsIn, type Kept } from '../kept/kept.ts';
 export { pathsIn };
 
 export const CAP = 6;
+// The PM queue's WIP cap (CLAUDE.md § Backlog Protocol), counted on what the PM can act on
+// now (D4 of CUL-2854, CUL-2877): a round for a track that has not started is not.
+export const PM_QUEUE_CAP = 30;
+export const PARKED_UNTIL_TRACK = 'Parked until its track starts';
 export const SUB_LIMITS = { waitingOnPm: 3, writesProduction: 3, migrations: 1 } as const;
 const DAY = 24 * 3600 * 1000;
 const FORTNIGHT = 14 * DAY;
@@ -91,6 +95,11 @@ export type PlanInput = {
   productionLib?: string[]; // the lib/ closure Edge Functions import (CLAUDE.md C-26)
   previousAuto?: string[]; // the newest status update's `Auto:` rows
   cap?: number;
+  // Every open `Waiting on PM` issue (list_issues on the label), with its labels and whether
+  // its project has started (`false` only for a project in a planned or backlog state; no
+  // project, or unread, is `undefined` and counts). Absent → the count is unknown, nothing
+  // is held for it, and the brief says so.
+  pmQueue?: QueueItem[];
   // The sort and the alarms (CUL-1872). All optional: a facts file without them plans as
   // before, and prints that the sort did not run.
   findings?: Candidate[]; // step 1's population reads, every candidate (sort.ts decides)
@@ -102,6 +111,35 @@ export type PlanInput = {
   lastRun?: string; // the newest `**/dispatch run**` update's time
   index?: string; // the ruling index id
 };
+
+export type QueueItem = { id: string; labels: string[]; projectStarted?: boolean };
+
+export type QueueCount = { actionable: number; parked: number; cap: number; over: boolean };
+
+// The count rule (D4): a round comes off the count when it carries the parked label or its
+// project has not started; the groomer puts the label back when the track gets a run order.
+export function queueCount(items: QueueItem[], cap = PM_QUEUE_CAP): QueueCount {
+  const ids = new Set<string>();
+  const parked = new Set<string>();
+  for (const i of items) {
+    ids.add(i.id);
+    if (i.labels.includes(PARKED_UNTIL_TRACK) || i.projectStarted === false) parked.add(i.id);
+  }
+  const actionable = [...ids].filter((id) => !parked.has(id)).length;
+  return { actionable, parked: parked.size, cap, over: actionable > cap };
+}
+
+// What a row brings the PM to decide, beyond its pick (the queue-over-cap hold, D4): a plan
+// gate, a DISCOVERY deliverable (a recommendation is a ruling to make), a row issue already
+// on the label, or a build note that names a ruling.
+export function bringsDecision(row: Pick<PageRow, 'what' | 'note'>, gate: Gate, asks: Asks): string[] {
+  const out: string[] = [];
+  if (gate.line === 'plan') out.push('a plan gate');
+  if (gate.mode === 'DISCOVERY') out.push('a discovery deliverable');
+  if (asks.parts.includes('the pending ruling')) out.push('a pending ruling');
+  if (/(?<!\b(?:no|without|needs no) )\brulings?\b/i.test(`${row.what} ${row.note}`)) out.push('a ruling its note names');
+  return out;
+}
 
 export type Gate = {
   mode: 'BUILD' | 'DISCOVERY';
@@ -176,6 +214,8 @@ export type Plan = {
   nextMigration: string;
   proposal: RowId[];
   overCap: RowId[];
+  queue?: QueueCount; // undefined when the facts carry no pmQueue
+  queueHeld: { row: RowId; brings: string[] }[]; // ready, held while the queue is over its cap
   pmHolds: { key: string; text: string; rowsHeld: RowId[]; freesOutright: RowId[] }[];
   gateHolds: { key: string; text: string; rowsHeld: RowId[] }[];
   autoRows: RowId[]; // confirmed auto rows that have not merged
@@ -701,6 +741,8 @@ export function planDispatch(input: PlanInput): Plan {
   const used = { ...subLimits };
   const proposal: RowId[] = [];
   const overCap: RowId[] = [];
+  const queue = input.pmQueue ? queueCount(input.pmQueue) : undefined;
+  const queueHeld: Plan['queueHeld'] = [];
   for (const v of candidates) {
     const row = me.page.rows.find((r) => r.id === v.row)!;
     if (v.waitsOnPmIfLaunched && used.waitingOnPm >= SUB_LIMITS.waitingOnPm) v.reasons.push(`waiting on the PM: ${used.waitingOnPm} of ${SUB_LIMITS.waitingOnPm}`);
@@ -708,6 +750,14 @@ export function planDispatch(input: PlanInput): Plan {
     if (row.migration && used.migrations >= SUB_LIMITS.migrations) v.reasons.push(`migrations: ${used.migrations} of ${SUB_LIMITS.migrations}`);
     if (v.reasons.length) continue;
     v.ready = true;
+    // Stop starting (D4): over the cap, a row that brings a new decision takes no slot. It
+    // stays ready, so the PM's typed `go <row>` still launches it; it is never proposed,
+    // recommended, queued or launched auto while the queue is over.
+    const brings = queue?.over ? bringsDecision(row, v.gate, v.asks) : [];
+    if (brings.length) {
+      queueHeld.push({ row: v.row, brings });
+      continue;
+    }
     if (proposal.length < slots) {
       proposal.push(v.row);
       if (v.waitsOnPmIfLaunched) used.waitingOnPm++;
@@ -754,6 +804,8 @@ export function planDispatch(input: PlanInput): Plan {
     nextMigration,
     proposal,
     overCap,
+    queue,
+    queueHeld,
     pmHolds,
     gateHolds: [...gateMap.values()].map(({ key, text, rowsHeld }) => ({ key, text, rowsHeld })),
     autoRows,

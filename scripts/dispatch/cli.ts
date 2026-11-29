@@ -19,6 +19,7 @@
 // `queued`, and for the stalled-child check (CUL-1623) `checkRuns` (PR number → its head's
 // `get_check_runs` list), `headShas` (PR number → head sha), `wakes` (the children's
 // `/dispatch wake` messages this session received) and `notes` (the `/dispatch note`s it sent).
+// `pmQueue` (every open `Waiting on PM` issue: id, labels, projectStarted; the D4 cap, CUL-2877).
 // `contextTokens` (get_session's context_usage, required by plan and progress): at or past
 // HANDOFF_TOKENS both print only the hand-off and exit 3 (D9, CUL-2869).
 //
@@ -127,6 +128,11 @@ function plan(f: Facts, shape: BoardShape): string {
   say(`Slots: ${p.arithmetic}`);
   say(`       waiting on the PM ${p.subLimits.waitingOnPm} of 3 · writes production ${p.subLimits.writesProduction} of 3 · migrations ${p.subLimits.migrations} of 1`);
   say(`       parked (no slot, files reserved): ${p.parked.map((x) => x.label).join('; ') || 'nothing'}`);
+  say(
+    p.queue
+      ? `PM queue: ${p.queue.actionable} actionable of ${p.queue.cap} (${p.queue.parked} parked until their track starts)${p.queue.over ? ': over the cap, so only rows that bring no new decision are proposed' : ''}`
+      : 'PM queue: not read (no pmQueue in the facts), so the cap holds nothing',
+  );
   if (!f.appliedMigrations) say('       (no applied-migrations list given: every PR migration reads as unapplied, so an idle one parks)');
   say(`Migrations: next free number ${p.nextMigration}${p.clashes.map((c) => `; ${c.number} held by ${c.keeps} and ${c.renumbers.join(', ')} (the later renumbers)`).join('')}`);
   const shared = p.reservations.filter((r) => r.holders.length > 1);
@@ -152,6 +158,8 @@ function plan(f: Facts, shape: BoardShape): string {
     say(`    ${g.line === 'plan' ? `plan-gated: ${g.planGated.join(', ')}` : 'routine'}${g.kept === 'none' ? ' · kept: none' : ` · kept: ${g.kept}`} · auto-eligible: ${autoEligible(g) && v.onPath ? 'yes' : 'no'}${v.flags.length ? ` · ⚠ ${v.flags.join(' · ')}` : ''}`);
   }
   say(`Ready but over the cap: ${p.overCap.map((r) => `PR-${r}`).join(', ') || 'none'}`);
+  if (p.queueHeld.length)
+    say(`Ready, held while your queue is over its cap ("go <row>" still launches one now): ${p.queueHeld.map((h) => `PR-${h.row} (${h.brings.join(', ')})`).join('; ')}`);
   say('Held:');
   for (const v of p.verdicts.filter((x) => x.row && !x.ready && x.state.kind !== 'merged')) say(` PR-${v.row} — ${v.reasons.join('; ')}`);
   say(`Auto (confirmed, unmerged): ${p.autoRows.map((r) => `PR-${r}`).join(', ') || 'none'}`);
