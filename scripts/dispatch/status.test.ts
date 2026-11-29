@@ -15,8 +15,10 @@ import {
   handoffDue,
   handoffRefusal,
   issueIdsIn,
+  autoProofLine,
   launchLine,
   memoryCheck,
+  parseAutoProof,
   parseLaunchLines,
   prSafe,
   validateStatusUpdate,
@@ -61,7 +63,20 @@ describe('validation on write', () => {
       'Auto: names PR-28, which has merged',
       'Auto: names PR-39b, which has merged',
       'Auto: names PR-39c, which has merged',
+      ...['27b', '27c', '28', '39b', '39c'].map((r) => `Auto: names PR-${r} with no Auto proof: entry (the PM's typed go that confirmed it, CUL-2916): drop it until the PM types go`),
     ]);
+  });
+
+  // CUL-2916: an Auto: row with no typed turn behind it is a line any session could have written.
+  it('refuses an Auto: row with no Auto proof: entry, and passes one that has it', () => {
+    const withAuto = EV3_2327.replace('Auto: none', 'Auto: PR-27b');
+    expect(validateStatusUpdate(withAuto, { now: '2026-10-05T23:27:41Z', mergedRows: new Set() })).toEqual([
+      "Auto: names PR-27b with no Auto proof: entry (the PM's typed go that confirmed it, CUL-2916): drop it until the PM types go",
+    ]);
+    const proof = autoProofLine([{ row: '27b', session: 'session_01Pm', event: '0f8e2c1a-1111-4abc-8def-0123456789ab' }]);
+    expect(validateStatusUpdate(`${withAuto}\n${proof}`, { now: '2026-10-05T23:27:41Z', mergedRows: new Set() })).toEqual([]);
+    const other = autoProofLine([{ row: '28', session: 'session_01Pm', event: '0f8e2c1a-1111-4abc-8def-0123456789ab' }]);
+    expect(validateStatusUpdate(`${withAuto}\n${other}`, { now: '2026-10-05T23:27:41Z', mergedRows: new Set() })).toHaveLength(1);
   });
 
   it('refuses a launch line with no session id or branch', () => {
@@ -92,10 +107,23 @@ describe('closing lines, written from facts', () => {
 
   it('writes all five lines, and a launch line that parses back whole', () => {
     expect(closingLines({ dispatcher: 's1', auto: [], queued: ['31'] })).toEqual([
-      'Dispatcher: s1', 'Teach: none', 'Check-in: none', 'Auto: none', 'Queued: PR-31',
+      'Dispatcher: s1', 'Teach: none', 'Check-in: none', 'Auto: none', 'Auto proof: none', 'Queued: PR-31',
     ]);
     const l = { project: 'Engines v3', row: '23a', issue: 'CUL-1538', session: 'session_1', branch: 'claude/engines-v3-pr23a-10052327', at: '2026-10-05T23:27:10Z', how: 'picked' as const };
     expect(parseLaunchLines(launchLine(l))[0]).toMatchObject({ row: '23a', issue: 'CUL-1538', session: 'session_1', branch: l.branch, at: l.at, how: 'picked' });
+  });
+});
+
+describe('the Auto proof: line (CUL-2916)', () => {
+  const ev = '0f8e2c1a-1111-4abc-8def-0123456789ab';
+  it('round-trips, and carries only rows still on Auto:', () => {
+    const proofs = [{ row: '27b', session: 'session_01Pm', event: ev }, { row: '28', session: 'session_01Pm', event: ev }];
+    expect(parseAutoProof(autoProofLine(proofs).replace(/^Auto proof: /, ''))).toEqual(proofs);
+    expect(closingLines({ dispatcher: 's1', auto: ['28'], queued: [], proofs })).toContain(`Auto proof: PR-28 · session_01Pm · event ${ev}`);
+  });
+  it('reads nothing from a malformed entry', () => {
+    expect(parseAutoProof('PR-28 · session_01Pm · event not-a-uuid')).toEqual([]);
+    expect(parseAutoProof(undefined)).toEqual([]);
   });
 });
 

@@ -52,13 +52,13 @@ import * as fs from 'node:fs';
 
 import { renderBoard, validateBoard, type BoardShape } from './board.ts';
 import { autoEligible, planDispatch, type PlanInput, type ProjectInput } from './plan.ts';
-import { claimWinner, claimsFromComments, freshDispatch, renderFresh, type FreshEvent, type RawComment } from './fresh.ts';
+import { claimWinner, claimsFromComments, freshDispatch, renderFresh, type FreshEvent, type RawComment, type RawEvent } from './fresh.ts';
 import { goProject, preflight, readout, renderPreflight, type RunFacts } from './preflight.ts';
 import { cyclesFrom, holdsFromPlan, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
 import { allowlistKeysFromCode } from './codeFacts.ts';
 import { LIVE_HARM } from './sort.ts';
 import { CI_WAIT_CHECK_IN_MIN, checksOf, findStalls, type CheckRun, type Note, type Wake } from './stall.ts';
-import { checkInFrom, closingLines, handoffRefusal, memoryCheck, prSafe, validateStatusUpdate, type Closing, type Trigger } from './status.ts';
+import { checkInFrom, closingLines, handoffRefusal, memoryCheck, parseAutoProof, prSafe, validateStatusUpdate, type AutoProof, type Closing, type Trigger } from './status.ts';
 
 type Facts = Omit<PlanInput, 'project' | 'others'> & {
   project: ProjectInput & { descriptionFile?: string };
@@ -79,6 +79,12 @@ type Facts = Omit<PlanInput, 'project' | 'others'> & {
   contextTokens?: number;
   ruled?: Record<string, string>;
   run?: RunFacts;
+  // CUL-2916: `autoProof` is the newest update's `Auto proof:` line, unchanged; `events` the
+  // get_event read of each event it names (fresh checks them); `goEvent` the PM's typed turn
+  // this run answers (its session and event uuid; `rows`: the marked rows a plain `go` confirmed).
+  autoProof?: string;
+  events?: RawEvent[];
+  goEvent?: { session: string; event: string; rows?: string[] };
 };
 
 function fail(msg: string): never {
@@ -95,14 +101,27 @@ function load(file: string): Facts {
   return { ...f, project: desc(f.project), others: (f.others ?? []).map(desc) };
 }
 
-function closingOf(f: Facts, p: ReturnType<typeof planDispatch>): Closing {
+// The proofs this update carries: the previous line's, plus the typed turn this run answers
+// for each row it confirms now. An `Auto:` row with none drops off (CUL-2916): louder, it
+// waits for one typed go instead of launching on a line any session could have written.
+function proofsOf(f: Facts, confirmedNow: string[]): AutoProof[] {
+  const fresh = f.goEvent ? confirmedNow.map((row) => ({ row, session: f.goEvent!.session, event: f.goEvent!.event })) : [];
+  const mine = new Set(fresh.map((x) => x.row));
+  return [...parseAutoProof(f.autoProof).filter((x) => !mine.has(x.row)), ...fresh];
+}
+
+function closingOf(f: Facts, p: ReturnType<typeof planDispatch>, confirmedNow: string[] = f.goEvent?.rows ?? []): Closing {
   const merged = new Set(p.verdicts.filter((v) => v.state.kind === 'merged').map((v) => v.row));
+  const proofs = proofsOf(f, confirmedNow);
+  const proven = new Set(proofs.map((x) => x.row));
+  const auto = [...new Set([...p.autoRows, ...confirmedNow])].filter((r) => proven.has(r) && !merged.has(r));
   return {
     dispatcher: f.dispatcher ?? '<this session>',
     teach: f.teach,
     checkIn: checkInFrom(f.triggers ?? [], p.alias, f.now),
-    auto: p.autoRows,
+    auto,
     queued: (f.queued ?? []).filter((r) => !merged.has(r)),
+    proofs,
   };
 }
 
@@ -164,6 +183,8 @@ function plan(f: Facts, shape: BoardShape): string {
   for (const v of p.verdicts.filter((x) => x.row && !x.ready && x.state.kind !== 'merged')) say(` PR-${v.row} — ${v.reasons.join('; ')}`);
   say(`Auto (confirmed, unmerged): ${p.autoRows.map((r) => `PR-${r}`).join(', ') || 'none'}`);
   const offAuto = p.autoRows.filter((r) => !p.verdicts.find((v) => v.row === r)?.onPath);
+  const unproven = p.autoRows.filter((r) => !closingOf(f, p).auto.includes(r));
+  if (unproven.length) say(`    no Auto proof (the PM's typed go, CUL-2916), so dropped from Auto: until the PM types go: ${unproven.map((r) => `PR-${r}`).join(', ')}`);
   if (offAuto.length) say(`    off the path, so never launched auto: ${offAuto.map((r) => `PR-${r}`).join(', ')}`);
   if (p.sort) {
     const s = p.sort;
@@ -306,8 +327,9 @@ if (cmd === 'plan' && a) {
   const p = planDispatch(f);
   console.log(`Mark auto on the page (one save_project patch, each on its row's raw line): ${go.marks.map((r) => `PR-${r}`).join(', ') || 'nothing'}`);
   for (const w of go.withheld) console.log(`Withheld PR-${w.row}: ${w.why} (its own word)`);
+  if (!f.goEvent) console.log('No goEvent in the facts: the rows go project confirms carry no Auto proof, so none launches unattended. Add the PM\'s typed turn (session, event) and rerun.');
   console.log("Closing lines for this run's status update:");
-  for (const l of closingLines({ ...closingOf(f, p), auto: go.auto })) console.log(`  ${l}`);
+  for (const l of closingLines(closingOf(f, p, go.auto.filter((r) => !go.withheld.some((w) => w.row === r))))) console.log(`  ${l}`);
 } else if (cmd === 'readout' && a) {
   const f = load(a);
   console.log(readout(planDispatch(f), f.run ?? fail('readout needs `run` in the facts file')));
