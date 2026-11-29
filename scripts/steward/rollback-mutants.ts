@@ -69,6 +69,16 @@ const MUTANTS: Mutant[] = [
   { check: 'merge-check passes the body', file: MC, from: '[ -n "$body_file" ] && rb_args+=(--body "$body_file")', to: 'true' },
   { check: 'merge-check holds an unrecorded rollback', file: MC, from: 'elif [ "$rb_rc" -eq 4 ]; then', to: 'elif false; then' },
   { check: 'the hold applies when nothing deploys too', file: MC, from: '  if [ -n "$rollback_unrecorded" ]; then\n    tab=', to: '  if [ -n "$rollback_unrecorded" ] && [ -n "$deploy_fns" ]; then\n    tab=' },
+  // A hand made revert is held as a rollback (CUL-2918).
+  { check: 'a hand made revert is found', file: R, from: 'for (const m of message.matchAll(REVERTS))', to: 'for (const m of [] as RegExpMatchArray[])' },
+  { check: "only the trailer's own sha is excused", file: R, from: 'if (!own.some((t) => t.startsWith(sha) || sha.startsWith(t))) out.add(sha);', to: 'if (!own.length) out.add(sha);' },
+  { check: 'a short sha is a revert too', file: R, from: '([0-9a-f]{7,40})\\b/gim', to: '([0-9a-f]{40})\\b/gim' },
+  { check: 'the revert line starts the line', file: R, from: '/^This reverts commit', to: '/This reverts commit' },
+  { check: 'the landing throws on a hand made revert', file: CLI, from: '    throw new Hand(`${full}', to: '    if (false) throw new Hand(`${full}' },
+  { check: 'only a commit on main counts', file: CLI, from: "if (!full || !ok(['merge-base', '--is-ancestor', full, base])) continue;", to: 'if (!full) continue;' },
+  { check: 'an apply commit does not excuse the branch', file: CLI, from: "  for (const short of handReverts(messages)) {", to: "  for (const short of handReverts(messages.some((m) => m.message.includes('Rollback-Of:')) ? [] : messages)) {" },
+  { check: 'merge-check holds a hand made revert', file: MC, from: 'elif [ "$rb_rc" -eq 5 ]; then', to: 'elif false; then' },
+  { check: 'the hand hold applies when nothing deploys too', file: MC, from: '  if [ -n "$rollback_hand" ]; then\n    tab=', to: '  if [ -n "$rollback_hand" ] && [ -n "$deploy_fns" ]; then\n    tab=' },
   // Detection: what counts as the deploy check failing.
   { check: 'a failed run is a failure', file: R, from: "done.conclusion === 'success'", to: "done.conclusion !== 'cancelled'" },
   { check: 'no run in the window is a failure', file: R, from: "verdict: 'FAIL', why: `no deploy run", to: "verdict: 'PASS', why: `no deploy run" },

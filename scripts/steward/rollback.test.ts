@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, namedIssues, NO_RUN_MINUTES, protection, refusal, reopensFloor, reopensLine, reopensProblem, withoutIssues, writeLines, type Commit, type Run } from './rollback.ts';
+import { deployVerdict, digestLine, handReverts, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, namedIssues, NO_RUN_MINUTES, protection, refusal, reopensFloor, reopensLine, reopensProblem, withoutIssues, writeLines, type Commit, type Run } from './rollback.ts';
 
 const SHA = 'a'.repeat(40);
 const LATER = 'b'.repeat(40);
@@ -304,5 +304,23 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
       expect(out).toMatch(/^ROLLBACK [0-9a-f]{40} #41 Fix the read \(#41\)$/m);
       expect(out).toContain('issues: CUL-77 (');
     });
+  });
+});
+
+describe('a hand made revert is held as a rollback (CUL-2918)', () => {
+  it("finds git's own revert line, full or short, and ignores the one apply's trailer names", () => {
+    expect(handReverts([{ message: `Revert "Notes (#48)"\n\nThis reverts commit ${SHA}.\n` }])).toEqual([SHA]);
+    expect(handReverts([{ message: 'Revert "x"\n\nThis reverts commit ABCDEF1.\n' }])).toEqual(['abcdef1']);
+    expect(handReverts([{ message: `Rollback #41: x\n\nThis reverts commit ${SHA}.\nwhy\n\nRollback-Of: ${SHA}` }])).toEqual([]);
+    expect(handReverts([{ message: `Rollback #41: x\n\nThis reverts commit ${SHA.slice(0, 9)}.\n\nRollback-Of: ${SHA}` }])).toEqual([]);
+  });
+
+  it('a revert beside the trailer, in the same or another commit, is still one', () => {
+    expect(handReverts([{ message: `x\n\nThis reverts commit ${SHA}.\nThis reverts commit ${LATER}.\n\nRollback-Of: ${SHA}` }])).toEqual([LATER]);
+    expect(handReverts([{ message: `Rollback-Of: ${SHA}` }, { message: `This reverts commit ${LATER}.` }])).toEqual([LATER]);
+  });
+
+  it('a message that only mentions a revert mid line is none', () => {
+    expect(handReverts([{ message: `fix: as in "This reverts commit ${SHA}" upstream` }, { message: '' }])).toEqual([]);
   });
 });

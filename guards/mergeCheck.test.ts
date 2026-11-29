@@ -1400,6 +1400,62 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(done.out).not.toContain('reopens are not recorded');
     });
 
+    // CUL-2918: a plain `git revert` (no trailer, no ledger line) is not an ordinary PR. Its
+    // reverted fix may be protected by labels alone, which the check cannot read, so it is
+    // held as a rollback whether its paths are protected or open.
+    it('a hand made revert of a protected or an unprotected squash merge is held as a rollback', () => {
+      const fx = fixture();
+      landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
+      landOnMain(fx, { 'lib/shared.ts': BAD }, 'Make shared two (#41)');
+      const prot = head(fx.mainClone);
+      landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
+      const open = head(fx.mainClone);
+      const held = (sha: string, pr: string, branch: string) => {
+        const s = cloneOf(fx, branch);
+        git(s, ['checkout', '--quiet', '-b', `claude/${branch}`]);
+        git(s, ['revert', '--no-edit', sha]);
+        git(s, ['push', '--quiet', '-u', 'origin', `claude/${branch}`]);
+        for (const args of [[], ['--labels', 'none', '--body', body('reopens 1 issue')]]) {
+          const r = check(s, args);
+          expect(r.out).toContain(`self-merge: held\n  held      a hand made revert of ${sha} (${pr}), held as a rollback: the branch reverts it by hand, not with rollback-cli.ts apply`);
+          expect(r.out).not.toContain('production: a rollback of');
+          expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
+          expect(r.code).toBe(2);
+        }
+        return s;
+      };
+      held(prot, '#41', 'revert-prot');
+      held(open, '#48', 'revert-open');
+    });
+
+    it('a hand made revert beside an apply commit is still held; a revert of a branch commit is not', () => {
+      const fx = fixture();
+      landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
+      landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
+      const notes = head(fx.mainClone);
+      landOnMain(fx, { 'lib/shared.ts': BAD }, 'Make shared two (#41)');
+      const s = rollbackBranch(fx);
+      expect(rollback(s, ['apply', '41', '--why', 'deploy check failed']).code).toBe(0);
+      git(s, ['revert', '--no-edit', notes]);
+      git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const r = check(s, ['--body', body('reopens 1 issue')]);
+      expect(r.out).toContain(`a hand made revert of ${notes} (#48), held as a rollback`);
+      expect(r.code).toBe(2);
+
+      // The branch undoing its own work is no revert of main.
+      const own = cloneOf(fx, 'own');
+      git(own, ['checkout', '--quiet', '-b', 'claude/own']);
+      write(own, 'docs/notes.md', 'three\n');
+      commitAll(own, 'wip');
+      git(own, ['revert', '--no-edit', 'HEAD']);
+      write(own, 'docs/other.md', 'x\n');
+      commitAll(own, 'Other notes');
+      git(own, ['push', '--quiet', '-u', 'origin', 'claude/own']);
+      const o = check(own);
+      expect(o.out).not.toContain('hand made revert');
+      expect(lastLine(o.out)).toBe('MERGE CHECK: CLEAN');
+    });
+
     it('a hand built ledger line cannot record 0 reopens for a protected revert', () => {
       const { fx } = deployedBadChange();
       const s = rollbackBranch(fx);
