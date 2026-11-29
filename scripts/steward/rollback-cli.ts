@@ -149,7 +149,7 @@ function landing(base: string, head: string, landedTree: string, body: string | 
   if (ledger) throw new Refused(ledger);
   // A protected rollback lands only once its reopens are recorded (CUL-2914). The floor is
   // recomputed from the reverted PR itself, so a hand built ledger line cannot say 0.
-  const { reopens } = (landed as { rollbacks: LedgerEntry[] }).rollbacks.at(-1) as LedgerEntry;
+  const reopens = (landed as { rollbacks: LedgerEntry[] }).rollbacks.at(-1)?.reopens ?? 0;
   const floor = reopensFloor(protection(c, [], readLanding(`${sha}^`, sha).changedLines), namedIssues(c.subject, c.body));
   const unrecorded = reopensProblem(reopens, floor, body);
   if (unrecorded) throw new Unrecorded(`${sha}\t#${pr}\t${unrecorded}`);

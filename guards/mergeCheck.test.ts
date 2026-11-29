@@ -1277,6 +1277,8 @@ describe('scripts/steward/merge-check.sh', () => {
       commitAll(s, `Revert by hand\n\nRollback-Of: ${bad}`);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
       const r = check(s);
+      // Refused before the reopens step: a landing that reached it would say so (CUL-2914).
+      expect(r.out).not.toContain('reopens are not recorded');
       expect(r.out).not.toContain('production: a rollback of');
       expect(r.out).toContain("production: landing it is a production write; a self-merge waits for the PM's typed merge");
       expect(r.code).toBe(2);
@@ -1303,6 +1305,8 @@ describe('scripts/steward/merge-check.sh', () => {
       commitAll(s, 'and a fix');
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
       const r = check(s);
+      // Refused before the reopens step: a landing that reached it would say so (CUL-2914).
+      expect(r.out).not.toContain('reopens are not recorded');
       expect(r.out).not.toContain('production: a rollback of');
       expect(r.code).toBe(2);
     });
@@ -1327,6 +1331,8 @@ describe('scripts/steward/merge-check.sh', () => {
       commitAll(s, `Rollback\n\nRollback-Of: ${sideSha}`);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
       const r = check(s);
+      // Refused before the reopens step: a landing that reached it would say so (CUL-2914).
+      expect(r.out).not.toContain('reopens are not recorded');
       expect(r.out).not.toContain('production: a rollback of');
       expect(r.code).toBe(2);
     });
@@ -1358,6 +1364,8 @@ describe('scripts/steward/merge-check.sh', () => {
       git(s, ['commit', '--quiet', '--amend', '-m', `Rollback by hand\n\nRollback-Of: ${bad}`]);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
       const r = check(s);
+      // Refused before the reopens step: a landing that reached it would say so (CUL-2914).
+      expect(r.out).not.toContain('reopens are not recorded');
       expect(r.out).not.toContain('production: a rollback of');
       expect(r.code).toBe(2);
     });
