@@ -2485,7 +2485,7 @@ function parseQuestionsForPush(raw: string | null): unknown[] | null {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    console.warn('[sync] vet_appointment questions were not valid JSON — sent as null');
+    console.warn('[sync] a questions list was not valid JSON, so it was not sent');
     return null;
   }
   if (!Array.isArray(parsed)) return null;
@@ -2494,8 +2494,8 @@ function parseQuestionsForPush(raw: string | null): unknown[] | null {
     // server's own limit (see the constant), so this fires first and the CHECK
     // stays unreachable.
     console.warn(
-      `[sync] vet_appointment questions exceed ${APPOINTMENT_QUESTIONS_PUSH_BOUND} chars ` +
-        '— sent as null rather than wedging the appointment on a terminal 23514',
+      `[sync] a questions list exceeds ${APPOINTMENT_QUESTIONS_PUSH_BOUND} chars, so it was not sent ` +
+        '(the row would otherwise be refused with a terminal 23514)',
     );
     return null;
   }

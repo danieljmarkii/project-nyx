@@ -50,8 +50,13 @@
 -- an owner's own client could do it; no shipped code path does.
 --
 -- RLS: unchanged. The column rides vet_visits' existing owner policy
--- (pets.user_id = auth.uid()); it is covered by the table's ON DELETE CASCADE
--- from pets and by its export scope.
+-- (pets.user_id = auth.uid()) and the table's ON DELETE CASCADE from pets, so
+-- it leaves with the pet or the account. A soft-deleted visit keeps its
+-- questions until then, like every soft-deleted row. No data export exists yet
+-- (B-041); when one is built it must list this column, the vet's answers
+-- included. No Edge Function, report, share link or model reads it: every
+-- server read of vet_visits names its columns (rls-privacy-reviewer, on this
+-- file).
 --
 -- No backfill: no visit holds questions today (they are on bookings).
 --
