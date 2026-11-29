@@ -229,7 +229,6 @@ describe('a build note past a blank line, and a deeply nested marker', () => {
     const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n| 02 | CUL-2 | y | — | A |\n\n';
     const note = (body: string, id = '01') => parsePage(TABLE + body).rows.find((x) => x.id === id)!.note;
     expect(note('* **PR-01:** a.\n\nUnindented, after the list.')).toBe('a.');
-    expect(note('**PR-01:** a.\n\n  Indented, but no list item.')).toBe('a.');
     expect(note('* **PR-01:** a.\n\n  ## a heading')).toBe('a.');
     expect(note('* **PR-01:** a.\n\n  | a | table |')).toBe('a.');
     expect(note('* **PR-01:** a.\n\n  **PR-02:** b.')).toBe('a.');
@@ -251,14 +250,34 @@ describe('a build note past a blank line, and a deeply nested marker', () => {
     const note = (body: string) => parsePage(TABLE + body).rows[0].note;
     expect(note('**PR-12** (absorbs CUL-1 (see CUL-2)): x.')).toBe('x.');
     expect(note('**PR-12** (a (b (c (d)))): x.')).toBe('x.');
-    expect(note('**PR-12** (a (b): x.')).toBe('x.');
-    expect(note('**PR-12** (a) b): x.')).toBe('x.');
+    expect(note('**PR-12** (a (b): x.')).toBe('x. (a (b)');
+    expect(note('**PR-12** (a) b): x.')).toBe('x. (a) b)');
     expect(note('**PR-12** (closes `)(`): x `supabase/migrations/1_a.sql`.')).toContain('supabase/migrations/1_a.sql');
     expect(parsePage(TABLE + '**PR-12** (CUL-1 :) note): Migration.').rows[0].migration).toBe(true);
     // Balanced first: an inner `):` stays in the label.
     expect(note('**PR-12** (a (b): c): x.')).toBe('x.');
     // A leading `**PR-NN** (…)` with no `):` on its line is prose, as before.
     expect(note('**PR-12** (the column) waits on the ruling.')).toBe('');
+  });
+
+  // Adversarial pass 2: a note outside a list, a label closed early, a marker in a label.
+  it("rejoins an indented paragraph under a note that is not a list item, never after a heading", () => {
+    const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n\n';
+    const r = parsePage(TABLE + '**PR-01:** a.\n\n  Merge gate: the PM signs off.').rows[0];
+    expect(r.mergeGate).toBe('the PM signs off');
+    expect(parsePage(TABLE + '### **PR-01:** a.\n\n  indented').rows[0].note).toBe('a.');
+  });
+
+  it('keeps the words of a label that closes without `:`, and ignores a marker inside a label', () => {
+    const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n| 02 | CUL-2 | y | — | A |\n\n';
+    const n = (body: string) => Object.fromEntries(parsePage(TABLE + body).rows.map((x) => [x.id, x.note]));
+    expect(n('**PR-01** (CUL-1) waits on schema change (see x): rest.')['01']).toContain('waits on schema change');
+    const inner = n('**PR-01** (see **PR-02:** x): Kept: schema change.');
+    expect(inner['01']).toBe('Kept: schema change.');
+    expect(inner['02']).toBe('');
+    const fallback = n('**PR-01** (a (see **PR-02:** x): Kept: schema change.');
+    expect(fallback['01']).toContain('Kept: schema change.');
+    expect(fallback['02']).toBe('');
   });
 
   // Adversarial pass 1 on this diff: a tab indent, and a nested item's parent paragraph.
