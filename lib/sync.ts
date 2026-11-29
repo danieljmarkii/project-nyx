@@ -1919,6 +1919,35 @@ export function visitPushColumns(
 }
 
 /**
+ * CUL-2931 (CV-03.5): a push never sends a NULL `deleted_at`. Sent over a row the server holds
+ * as deleted it would restore the visit, and with it the "talked about" answers that quiet
+ * Home; migration 124 now refuses that write with a terminal 23514, which would quarantine the
+ * row and leave this phone showing a visit the record no longer has. Left out, a new row takes
+ * the server's default (NULL, the same value), and a row the server holds deleted keeps its
+ * tombstone, which settleLandedVisits then copies onto this phone. Nothing in the app clears a
+ * tombstone, so no real change is lost.
+ */
+export function neverRestores(
+  v: { deleted_at: string | null },
+  columns: VisitPushColumns,
+): VisitPushColumns {
+  return columns.deleted && v.deleted_at === null ? { ...columns, deleted: false } : columns;
+}
+
+/**
+ * CUL-2931: a visit's local `questions` TEXT as the list its push sends, or null to leave the
+ * column out. Never a NULL on the wire: a local NULL is "this phone holds none", which is also
+ * what a row pulled by a build without the column reads, and sending it would erase a list
+ * another phone wrote. The owner emptying a list is stored and sent as `[]`.
+ *
+ * A list `parseQuestionsForPush` refuses (not JSON, not an array, past the bound) is left out
+ * too, where the booking's push sends null: the server keeps what it has rather than lose it.
+ */
+export function visitQuestionsForPush(raw: string | null | undefined): unknown[] | null {
+  return raw == null ? null : parseQuestionsForPush(raw);
+}
+
+/**
  * CUL-2843: are the visit dirty flags being written? True only when all three triggers exist
  * (installVisitDirtyFlags, lib/db.ts); a failed read answers false, the whole-row push.
  */
@@ -2008,6 +2037,9 @@ async function drainVetVisitsQueue(): Promise<void> {
     reason: string | null; notes: string | null;
     next_visit_at: string | null; deleted_at: string | null;
     channel: string | null; contacted_at: string | null;
+    // CUL-2931: JSON TEXT, or NULL where this phone holds none. Absent where the column
+    // upgrade failed, which reads the same: nothing to send.
+    questions?: string | null;
     // Absent only where the column upgrade failed (installVisitDirtyFlags): read as dirty.
     channel_dirty?: number; deleted_dirty?: number;
     created_at: string; updated_at: string;
@@ -2029,8 +2061,15 @@ async function drainVetVisitsQueue(): Promise<void> {
     const sends = new Map<string, VisitPushColumns>(
       unsyncedVisits.map((v) => [
         v.id,
-        flagsLive ? visitPushColumns(v, prior) : { channel: v.channel !== null, deleted: true },
+        neverRestores(
+          v,
+          flagsLive ? visitPushColumns(v, prior) : { channel: v.channel !== null, deleted: true },
+        ),
       ]),
+    );
+    // CUL-2931: the list each row sends, or null to leave `questions` out of its payload.
+    const questionsSent = new Map<string, unknown[] | null>(
+      unsyncedVisits.map((v) => [v.id, visitQuestionsForPush(v.questions)]),
     );
     // Built from the same rows, so a miss is a bug; it throws rather than send a guessed shape.
     const sendsFor = (v: { id: string }): VisitPushColumns => {
@@ -2040,6 +2079,7 @@ async function drainVetVisitsQueue(): Promise<void> {
     };
     const toRemote = (v: QueuedVisit) => {
       const sent = sendsFor(v);
+      const questions = questionsSent.get(v.id) ?? null;
       return {
         id: v.id, pet_id: v.pet_id, visited_at: v.visited_at,
         clinic_name: v.clinic_name, vet_name: v.vet_name,
@@ -2054,6 +2094,9 @@ async function drainVetVisitsQueue(): Promise<void> {
         // correction to a call made on another phone survives this phone's stale notes edit.
         // Pinned by lib/vetContacts.test.ts.
         ...(sent.channel ? { channel: v.channel, contacted_at: v.contacted_at } : {}),
+        // CUL-2931 — only a list this phone holds. A NULL is left out, never sent: on a phone
+        // that has not re-pulled since the column arrived it would erase another phone's list.
+        ...(questions ? { questions } : {}),
         created_at: v.created_at, updated_at: v.updated_at,
       };
     };
@@ -2062,11 +2105,12 @@ async function drainVetVisitsQueue(): Promise<void> {
     // a row that OMITS its channel, batched beside one that names it, would be sent
     // `channel: null` (a 23502 today; under `missing=default` it would write 'in_clinic' over the
     // server's 'phone'). CUL-2843 makes `deleted_at` optional too, so a NULL there would undo a
-    // delete. Grouped by shape, in queue order.
+    // delete. CUL-2931: `questions` is optional the same way, and a NULL there would erase a
+    // list. Grouped by shape, in queue order.
     const batches = new Map<string, QueuedVisit[]>();
     for (const v of unsyncedVisits) {
       const sent = sendsFor(v);
-      const key = `${sent.channel ? 'c' : '-'}${sent.deleted ? 'd' : '-'}`;
+      const key = `${sent.channel ? 'c' : '-'}${sent.deleted ? 'd' : '-'}${questionsSent.get(v.id) ? 'q' : '-'}`;
       batches.set(key, [...(batches.get(key) ?? []), v]);
     }
     // CUL-2846: a row that may quiet Home once it lands (a contact, an unknown channel, a
@@ -3475,6 +3519,9 @@ interface RemoteVetVisit {
   // CUL-2765 (migration 122). NOT NULL server-side. A row arriving without it is stored NULL,
   // "unknown", which every exam reader skips: never defaulted to an exam.
   channel: string | null; contacted_at: string | null;
+  // CUL-2931 (migration 124). JSONB server-side, so PostgREST hands back the parsed value;
+  // `unknown` because an array is the only shape hydration will store.
+  questions?: unknown;
   created_at: string; updated_at: string;
 }
 interface RemoteVetAppointment {
@@ -3922,7 +3969,7 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
   // (lib/rundown.ts, lib/vetDocumentDetail.ts, generate-report).
   const rows = await fetchAllRows<RemoteVetVisit>(
     'vet_visits',
-    'id, pet_id, visited_at, clinic_name, vet_name, reason, notes, next_visit_at, deleted_at, channel, contacted_at, created_at, updated_at',
+    'id, pet_id, visited_at, clinic_name, vet_name, reason, notes, next_visit_at, deleted_at, channel, contacted_at, questions, created_at, updated_at',
     floor ? { column: 'updated_at', value: floor } : null,
   );
   if (!rows) return false;
@@ -3936,13 +3983,14 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
     await db.runAsync(
       `INSERT INTO vet_visits
         (id, pet_id, visited_at, clinic_name, vet_name, reason, notes, next_visit_at, deleted_at,
-         channel, contacted_at, created_at, updated_at, synced, channel_dirty, deleted_dirty)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,0)
+         channel, contacted_at, questions, created_at, updated_at, synced, channel_dirty, deleted_dirty)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,0)
        ON CONFLICT(id) DO UPDATE SET
          pet_id=excluded.pet_id, visited_at=excluded.visited_at, clinic_name=excluded.clinic_name,
          vet_name=excluded.vet_name, reason=excluded.reason, notes=excluded.notes,
          next_visit_at=excluded.next_visit_at, deleted_at=excluded.deleted_at,
          channel=excluded.channel, contacted_at=excluded.contacted_at,
+         questions=excluded.questions,
          created_at=excluded.created_at,
          updated_at=excluded.updated_at, synced=1,
          -- CUL-2843: the row is now the server's, so nothing on it is this phone's change.
@@ -3950,7 +3998,8 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
        WHERE vet_visits.synced = 1`,
       [v.id, v.pet_id, v.visited_at, v.clinic_name ?? null, v.vet_name ?? null, v.reason ?? null,
        v.notes ?? null, v.next_visit_at ?? null, v.deleted_at ?? null,
-       v.channel, v.contacted_at ?? null, v.created_at, v.updated_at],
+       v.channel, v.contacted_at ?? null, serialiseQuestionsForLocal(v.questions),
+       v.created_at, v.updated_at],
     );
   }
   // CUL-2765 — the CUL-1396 shape: the re-pull after the channel column upgrade
@@ -3966,6 +4015,18 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
     await db.runAsync(
       `UPDATE vet_visits SET channel = ?, contacted_at = ? WHERE id = ? AND synced = 1`,
       [v.channel, v.contacted_at ?? null, v.id],
+    );
+  }
+  // CUL-2931 — the same fill for `questions` (COLUMN_UPGRADES `rehydrate`): a visit an older
+  // build pulled comes back at the version this phone holds, which reconcileBatch leaves alone,
+  // so its questions would stay NULL here. Copied onto a SYNCED row only, and only when the
+  // server holds a list: a NULL is never stamped over what this phone has.
+  for (const v of rows) {
+    const questions = serialiseQuestionsForLocal(v.questions);
+    if (questions === null) continue;
+    await db.runAsync(
+      `UPDATE vet_visits SET questions = ? WHERE id = ? AND synced = 1`,
+      [questions, v.id],
     );
   }
   // CUL-2842 pass 2 (B4): a pulled visit that is a contact or deleted may be a correction whose

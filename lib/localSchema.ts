@@ -343,7 +343,14 @@ export const BASE_SCHEMA_SQL = `
       -- Cleared once the version that carried it lands (drainVetVisitsQueue), and zeroed by
       -- hydrate, whose row is the server's. Declared here AND in COLUMN_UPGRADES.
       channel_dirty   INTEGER NOT NULL DEFAULT 0,
-      deleted_dirty   INTEGER NOT NULL DEFAULT 0
+      deleted_dirty   INTEGER NOT NULL DEFAULT 0,
+      -- CUL-2931 / migration 124 — the questions of a visit logged with NO booking, as JSON
+      -- TEXT in vet_appointments.questions' shape (a booked visit keeps them on its booking;
+      -- lib/visitQuestions.ts picks the home). NULL means "this phone holds none", which is
+      -- also what a row an older build pulled reads, so the push never sends a NULL (it would
+      -- erase the server's list); an emptied list is stored as '[]'. Declared here AND in
+      -- COLUMN_UPGRADES.
+      questions       TEXT
     );
 
     CREATE TABLE IF NOT EXISTS vet_visit_attachments (
@@ -921,6 +928,11 @@ export const COLUMN_UPGRADES: readonly ColumnUpgrade[] = [
   // upgrade as dirty, so it pushes exactly what the whole-row push it was queued under would have.
   { table: 'vet_visits', column: 'channel_dirty', type: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'vet_visits', column: 'deleted_dirty', type: 'INTEGER NOT NULL DEFAULT 0' },
+  // CUL-2931 / migration 124 — a booking-less visit's questions. `rehydrate`: a phone upgrading
+  // from a build without the column may already hold a visit whose questions another phone
+  // wrote; the re-pull plus hydrateVetVisits' fill learns them. Until then the row reads NULL,
+  // and the push leaves a NULL out rather than erase the server's list.
+  { table: 'vet_visits', column: 'questions', type: 'TEXT', rehydrate: true },
   // Engines v3 PR-12 (CUL-1267) / migration 075 — the read copy's three stamps. The copy
   // shipped in HV-5 without them, so an installed phone has the table and only this path
   // can add them. Nullable, no default: NULL is "written before the stamps", which is

@@ -1,5 +1,6 @@
 import { getDb } from './db';
 import { dayKeyToLocalDate, uuid } from './utils';
+import { ANSWER_MAX_LENGTH } from './visitQuestions';
 
 // The vet-visit companion's read/write model (CUL-900, VV-2; spec §4.1 A1/E1/E2/E3/D3).
 //
@@ -1576,6 +1577,8 @@ export interface AppointmentQuestion {
   source: 'owner' | 'record';
   source_ref?: string | null;
   asked_at?: string | null;
+  /** What the vet said (CUL-2931, CV-03.3). Written from row 04; bounded by `ANSWER_MAX_LENGTH`. */
+  answer?: string;
 }
 
 /**
@@ -1625,7 +1628,13 @@ export function parseAppointmentQuestions(raw: string | null | undefined): Appoi
     const q = entry as Record<string, unknown>;
     if (typeof q.id !== 'string' || typeof q.text !== 'string') continue;
     if (q.text.trim().length === 0) continue;
+    // CUL-2931 (CV-03.3): every writer here reads the list, changes one element and writes
+    // the whole list back, so a key this parser drops is a key the next tick erases. Keys it
+    // does not know are carried through as they came (a later build's field survives this
+    // build's write); the five it knows are normalised over them, as before.
+    const { answer, ...carried } = q;
     out.push({
+      ...carried,
       id: q.id,
       text: q.text,
       source: q.source === 'record' ? 'record' : 'owner',
@@ -1633,6 +1642,11 @@ export function parseAppointmentQuestions(raw: string | null | undefined): Appoi
       // Preserved rather than defaulted: VV-4 writes it, and this module must not be
       // able to un-tick a question the owner ticked in the room.
       asked_at: typeof q.asked_at === 'string' ? q.asked_at : null,
+      // Kept only as a non-empty string, and cut at the bound: twelve answers at the bound
+      // stay under the push bound, past which the whole list would not send (lib/sync.ts).
+      ...(typeof answer === 'string' && answer.length > 0
+        ? { answer: answer.slice(0, ANSWER_MAX_LENGTH) }
+        : {}),
     });
   }
   return out;
