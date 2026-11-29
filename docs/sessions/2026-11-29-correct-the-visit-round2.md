@@ -15,12 +15,12 @@
 
 **The run order.** The Linear project page was rewritten to the 13 rows, each with Done when and Verify with. Four rows were filed (CUL-2931 schema, CUL-2928 vet area, CUL-2929 Today face, CUL-2930 Booked face); the eight existing issues were renumbered and their blocking relations reset.
 
-**The critique.** A light `/design-critique` (4 lenses, verifier, synthesis) returned ready with conditions from every lens. Its weight fell on the spec, not the drawing: a delete that a second phone could undo, a care answer that would keep Home quiet after its visit was deleted, a confirm line false on the PM's own record, an answer key the shipped parser strips, a flag that no longer exists. The lead spot-checked each in code; none is live today. The corrections went into §4.5 and the round as team calls. Three questions went to the PM as O1 to O3. Record: `docs/correct-the-visit-critique-2026-11.md`.
+**The critique.** A light `/design-critique` (4 lenses, verifier, synthesis) returned ready with conditions from every lens. Its weight fell on the spec, not the drawing: a delete that a second phone could undo, a care answer that would keep Home quiet after its visit was deleted, a confirm line false on the PM's own record, an answer key the shipped parser strips, a flag that no longer exists. The lead spot-checked each in code; none is live today. The corrections went into §4.5 and the round as team calls. Three questions went to the PM as O1 to O3, ruled in session as recommended. Record: `docs/correct-the-visit-critique-2026-11.md`.
 
 ## Open
 
 - **The PM ratifies round 2 and approves spec v1.7**, then the PR merges by the PM's hand.
-- **O1** (before row 05): D3's window and its bound. **O2** (before row 10): in-room photos on a deleted visit. **O3** (before row 10): whether a deleted booked visit's notes go back to its booking.
+- **O1 to O3, ruled in session** (PM: "Go with your recommendations on O1 to O3"): D3 widens to a running window bounded at the next visit, and *Take off* always offers *Undo*; in-room photos go with a deleted visit, named in the confirm; a deleted booked visit's notes go back to its booking. Spec §0.4 and §4.5 and the round carry them.
 
 ## Not verified
 

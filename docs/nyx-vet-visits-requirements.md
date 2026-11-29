@@ -54,7 +54,7 @@ Each build issue carries a **Decide on the fly** section with the team's default
 
 ---
 
-### 0.4 Correct the visit (CUL-2820; PM rulings 2026-11-29, typed "Go with your recommendations on D1 to D6" and "Go 13")
+### 0.4 Correct the visit (CUL-2820; PM rulings 2026-11-29, typed "Go with your recommendations on D1 to D6", "Go 13" and "Go with your recommendations on O1 to O3")
 
 | # | Decision | Ruling |
 |---|---|---|
@@ -65,6 +65,9 @@ Each build issue carries a **Decide on the fly** section with the team's default
 | **D5** | What may change pets | Bookings only. A visit under the wrong pet is deleted and logged again. |
 | **D6** | The booking behind a deleted visit | It returns to *Waiting on you*, with its questions. |
 | **Size** | The project against its forecast of 9 | 13 rows: a schema row lets a visit with no booking hold questions (§4.5, §8.1). |
+| **O1** | D3's window (after the critique) | An untied item may also attach to a visit it was running on; bounded at the pet's next live visit. *Take off* always offers *Undo*. |
+| **O2** | In-room photos on a deleted visit | They go with the visit; the confirm names how many. No schema change. |
+| **O3** | A deleted booked visit's notes | They go back to the booking's `notes_draft`. |
 | **Hybrid** | (2026-11-19) | Round 6's one page replaces the separate screens; the write paths ship with it. §4.4 R4 retires. |
 
 ## 1. The jobs (PM-defined, 2026-09-09)
@@ -236,7 +239,7 @@ The visit summary (mock B2 as an option), phrased question suggestions over the 
 
 **Questions have one home per visit.** A visit with a booking reads and writes its booking's `vet_appointments.questions`, before and after the visit. A visit logged with no booking holds them in `vet_visits.questions` (row 03). No path writes both. Each element gains an optional `answer` string.
 
-**What a saved visit may claim (D3).** A course or trial may be attached to a saved visit only when it began on or after the visit's local day and is tied to no other visit. Others are listed with the reason, never hidden. *Move to another visit* offers only visits this rule allows. This unseats §4.4 R3's "no chip on a course this visit did not start" as a *link* rule; R3's chip rule (*Keep · Changed · Stopped* only for a course linked to this visit) stands.
+**What a saved visit may claim (D3, widened by O1).** A course or trial may be attached to a saved visit when it is tied to no other live visit, it began on or after the visit's local day or was running on that day, and it began before the pet's next live visit's day. Checked at attach and move only, never retroactively. Others are listed with the reason, never hidden ("Started Aug 30, before this visit" only when it had ended by then; "Started Nov 20, after the Nov 14 visit"; "On the Jul 16 visit"). *Move to another visit* offers only visits this rule allows. This unseats §4.4 R3's "no chip on a course this visit did not start" as a *link* rule; R3's chip rule (*Keep · Changed · Stopped* only for a course linked to this visit) stands.
 
 **One safety net per destructive action (C-21, kept).** Removing a question, taking an item off a visit, clearing a recheck, and *It didn't happen* / *Remove* on a booking act at once and offer *Undo* (`Snackbar`); none confirms. Deleting a visit confirms, because notes cannot be recreated, and offers no *Undo*. Moving a booking to another pet confirms in its sheet; a move is not destructive and carries no *Undo* as well.
 
@@ -244,12 +247,12 @@ The visit summary (mock B2 as an option), phrased question suggestions over the 
 
 **Pets (D5).** Only a booking not yet logged as a visit may change pets. A saved visit offers no pet change; one under the wrong pet is deleted and logged again.
 
-**Deleting a visit (D6).** A soft delete (`deleted_at`). The visit's booking returns to *Waiting on you* with its questions. Linked courses, trials and documents stay on the record, untied. A *talked about it* answer (`care_acknowledgements`) given at the deleted visit stops counting, so a concern it quieted shows on Home again: the louder side, since a visit that did not happen cannot have told a vet anything.
+**Deleting a visit (D6, with O2 and O3).** A soft delete (`deleted_at`). The visit's booking returns to *Waiting on you* with its questions, and the visit's notes are written back to the booking's `notes_draft` (O3), so delete, move the booking to the right pet, and log again keeps them; notes are lost only on a visit with no booking. Linked courses, trials and documents stay on the record, untied. In-room photos (`vet_visit_attachments`, NOT NULL, ON DELETE CASCADE) go with the visit (O2): the confirm names how many, they are shown nowhere afterwards, and their stored files are removed under the existing deletion policy; no schema change. A *talked about it* answer (`care_acknowledgements`) given at the deleted visit stops counting, so a concern it quieted shows on Home again: the louder side, since a visit that did not happen cannot have told a vet anything.
 
-**Open for the PM (from the round 2 critique, `docs/correct-the-visit-critique-2026-11.md`; none blocks row 01).**
-- **O1, before row 05 · D3's window.** As ruled, taking a pre-dated item off a visit is Undo-only and can never be redone: the Today chips link a trial that began weeks before the visit, and D3 will not re-admit it. And an older visit can claim a course that began after a *later* visit. Team recommendation: an untied item may attach to a visit whose day falls inside its running window (what the chips already write), bounded at the pet's next live visit; checked at attach and move only. Until ruled, row 05 builds D3 as ruled and *Take off* on an item D3 would not re-admit **confirms** instead of offering *Undo*.
-- **O2, before row 10 · in-room photos.** `vet_visit_attachments.vet_visit_id` is NOT NULL with ON DELETE CASCADE, so a soft-deleted visit's photos can be neither untied nor seen. Team recommendation: the confirm names the photo count and they go with the visit, purged under the deletion policy. Alternatives: a schema row so they survive in Vet Files, or refuse the delete while photos exist. Health-photo deletion is on the never-list, so this is the PM's.
-- **O3, before row 10 · the notes of a deleted booked visit.** Team recommendation: deleting a visit that has a booking writes its notes back to the booking's `notes_draft`, so delete, move pet, log again keeps them; the loss line applies only to a visit with no booking. As ruled, the notes go with the visit.
+**Ruled after the critique (PM, 2026-11-29, typed "Go with your recommendations on O1 to O3"; briefs in `docs/correct-the-visit-critique-2026-11.md` and on CUL-2820).**
+- **O1 · D3's window.** An untied item may attach to a visit it was running on, bounded at the pet's next live visit (above). *Take off* always offers *Undo*: the item can always be attached again.
+- **O2 · in-room photos.** They go with a deleted visit; the confirm names how many.
+- **O3 · a deleted booked visit's notes.** They go back to the booking's `notes_draft`.
 
 #### Acceptance criteria by row (each row's issue carries its own; the issue's newest comment wins on conflict)
 
@@ -284,13 +287,13 @@ The visit summary (mock B2 as an option), phrased question suggestions over the 
 - CV-04.7 The sheet has empty, offline (`synced = 0`) and failed states, and moves focus to its title and back. *New kit parts:* `QuestionRow`, `QuestionSheet`, `ToggleRow`; the tick reuses the shipped stroke.
 
 **Row 05 · Attach, take off and move**
-- CV-05.1 *Add to this visit* lists the pet's courses and trials. *Attach* is enabled only under D3 (began on or after the visit's local day; `vet_visit_id` null); the rest render disabled with their reason ("Started Aug 30, before this visit", "On the Jul 16 visit").
-- CV-05.2 *Take off this visit* sets `vet_visit_id` to null and nothing else: doses, status and dates unchanged (row counts asserted). The snackbar reads "Off this visit · {item}" with *Undo*. Until O1 is ruled, an item D3 would not re-admit confirms instead (C-21: one net).
+- CV-05.1 *Add to this visit* lists the pet's courses and trials. *Attach* is enabled only under D3 as widened by O1 (no other live visit; began on or after the visit's local day or running on it; began before the pet's next live visit's day); the rest render disabled with their reason ("Started Aug 30, ended before this visit", "Started Nov 20, after the Nov 14 visit", "On the Jul 16 visit"). Fixtures cover each boundary: started on the visit day, running on it, ended the day before, started on the next visit's day.
+- CV-05.2 *Take off this visit* sets `vet_visit_id` to null and nothing else: doses, status and dates unchanged (row counts asserted). The snackbar reads "Off this visit · {item}" with *Undo*, and no confirm (C-21: one net; under O1 the item can always be attached again).
 - CV-05.3 *Move to another visit* lists only visits D3 allows for that item and writes one compare-and-set update in the same module as the first-wins writers. "Tied to no other visit" means no other *live* visit.
 - CV-05.4 A document's sheet offers *Open it*, *File under another visit* and *Take off this visit*; taking it off keeps the file in Vet Files with `vet_visit_id` null. Deleting a file stays a Vet Files action.
 - CV-05.5 After attach, take off and move, the page's plan, `readVisitLinks`, the History row and the vet page's file grouping each show the item under its current visit (client-reader tests). The vet report does not attribute items to visits today; adding that is a separate Tier-2 issue, not this row.
 - CV-05.6 AC 15 is amended (⚠ there): a reopened older visit may attach a course under D3; the *Keep · Changed · Stopped* chips still render only on a course linked to this visit.
-- CV-05.7 `adversarial-reviewer`: try an old visit claiming a newer prescription; try leaving a course linked to two visits; take the Sep 16 trial off, let the *Undo* lapse, re-attach; state the counterexample and why it held.
+- CV-05.7 `adversarial-reviewer`: try an old visit claiming a newer prescription; try leaving a course linked to two visits; take the Sep 16 trial off, let the *Undo* lapse, re-attach (must succeed); try an Aug visit claiming a course that began after the Nov 14 visit (must be refused); state the counterexample and why it held.
 - CV-05.8 A trial kept at one visit and ended at another stays with the visit that first linked it (first wins); a test on that fixture. The sheets have empty ("Nothing on Nyx's record can be added to this visit."), offline and failed states. *New kit parts:* `AddToVisitSheet`, `AttachRow`, `LinkedItemSheet`, `PaperworkSheet`, `VisitPickerPanel`.
 
 **Row 06 · The recheck**
@@ -318,10 +321,10 @@ The visit summary (mock B2 as an option), phrased question suggestions over the 
 - CV-09.5 With two pets each pet's card and page show only that pet's rows. `pm-feature-review` as Sam.
 
 **Row 10 · Deleting a visit**
-- CV-10.1 ⋯ *Delete this visit* shows one confirm of at most four sentences (a copy test), leading with what is lost for good (the notes, as O3 rules; the questions too when no booking holds them; the in-room photos with their count, as O2 rules), then the booking that returns with its question count, what stays, and that a *talked about* answer from this visit shows on Home again. A report-window sentence renders only when the deleted visit is the latest live visit before today, and names the previous live visit through a new reader, or the 90-day fallback when there is none.
+- CV-10.1 ⋯ *Delete this visit* shows one confirm of at most four sentences (a copy test), leading with what is lost for good, when anything is (the notes and questions of a visit with no booking; the in-room photos with their count), then the booking that returns with its question count and the notes, what stays, and that a *talked about* answer from this visit shows on Home again. A report-window sentence renders only when the deleted visit is the latest live visit before today, and names the previous live visit through a new reader, or the 90-day fallback when there is none.
 - CV-10.2 The delete sets `vet_visits.deleted_at` through one writer; nothing is hard-deleted.
-- CV-10.3 Exactly `medications`, `diet_trials` and `vet_documents` linked to the visit get `vet_visit_id` null in the same write; their own rows are otherwise unchanged. `vet_visit_attachments` follow O2.
-- CV-10.4 The booking whose `vet_visit_id` pointed at the visit has it cleared and reappears in *Waiting on you* with its questions (D6). A test runs delete, reopen from *Waiting on you*, Save: one live visit results.
+- CV-10.3 Exactly `medications`, `diet_trials` and `vet_documents` linked to the visit get `vet_visit_id` null in the same write; their own rows are otherwise unchanged. `vet_visit_attachments` stay on the soft-deleted visit and are read nowhere (a reader test); their stored files are removed under the existing deletion policy, which row 10's plan names and `rls-privacy-reviewer` confirms.
+- CV-10.4 The booking whose `vet_visit_id` pointed at the visit has it cleared and reappears in *Waiting on you* with its questions (D6), and the visit's notes are written to its `notes_draft` (O3; asserted equal). A test runs delete, reopen from *Waiting on you*, Save: one live visit results.
 - CV-10.5 In the delete's write, a retraction row goes in through `lib/careAnswers.ts` for every live acknowledgement naming the visit; no reader changes. A deno careState test shows the concern unquieted.
 - CV-10.7 Two devices: a pulled tombstone beats a local unsynced edit, which is dropped and surfaced, never quarantined; with row 03's trigger the server refuses the revival. `adversarial-reviewer` tries this case and the care-answer case.
 - CV-10.6 Every reader of `vet_visits`, the report generator included, filters `deleted_at`; `guards/visitReaders.test.ts` pins it. `rls-privacy-reviewer` and `adversarial-reviewer` both run.
@@ -575,4 +578,4 @@ Forecast 13 rows, ruled 2026-11-29; at 14 the fork returns to the PM. ACs per ro
 | 1.3 | 2026-09-28 | **AC 10 amended** (CUL-1139, the Engines v3 care state): the Signal engine's shell may read visit and appointment dates and the owner's acknowledgement rows by column list; no visit enters a count. §5.6 and AC 10 carry ⚠ markers. Spec: `docs/nyx-care-state-requirements.md`. |
 | 1.5 | 2026-10-05 | **Design v2 GA** (CUL-1071, PM-approved): G6 and §4.1 record the one read path for *Worth raising* (GC-4): each counted finding's sentence as its Signal screen states it (CUL-1570, `readScreenSentences`), the cached sentence when that read stalls past its 4s bound or throws. The redesign-off branch is gone. Inline under ⚠ GA markers. |
 | 1.6 | 2026-11-14 | **After the visit (§4.4, CUL-2756).** The PM's rulings R1 to R4 on CUL-2755 plus the review's R5 to R7: a saved visit reopens by id, fields save as typed, the recheck is a date until booked, *Extended* on the trial, live rows, results and share on the visit, a one-tap finish on the day. §4.1 After and The visit afterwards carry ⚠ markers; ACs 14 to 21. Frames: `docs/culprit-after-the-visit-mockups.html` (build ready). |
-| 1.7 | 2026-11-29 | **Correct the visit (§0.4, §4.5, §8.1, CUL-2820).** The PM's rulings D1 to D6 and the 13-row size: the one page scheduled, corrections in place, D3's attach rule, *Undo* plus *Didn't happen* for a cancelled booking, bookings-only pet moves, the soft delete returning its booking, and `vet_visits.questions` for a visit with no booking. Numbered ACs CV-02 to CV-13. §4.4 R3, R4, §5.1 and AC 15 carry ⚠ markers. Frames: `docs/culprit-correct-the-visit-mockups.html` round 2 (build ready). |
+| 1.7 | 2026-11-29 | **Correct the visit (§0.4, §4.5, §8.1, CUL-2820).** The PM's rulings D1 to D6 and the 13-row size: the one page scheduled, corrections in place, D3's attach rule, *Undo* plus *Didn't happen* for a cancelled booking, bookings-only pet moves, the soft delete returning its booking, and `vet_visits.questions` for a visit with no booking. Numbered ACs CV-02 to CV-13. After the round 2 critique (`docs/correct-the-visit-critique-2026-11.md`), its corrections as team calls and the PM's O1 to O3: D3 widened to a running window bounded at the next visit, in-room photos go with a deleted visit, a deleted booked visit's notes go back to its booking. §4.4 R3, R4, §5.1 and AC 15 carry ⚠ markers. Frames: `docs/culprit-correct-the-visit-mockups.html` round 2 (build ready). |
