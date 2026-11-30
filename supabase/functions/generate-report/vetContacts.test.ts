@@ -344,3 +344,69 @@ Deno.test('pass 1 — the short-read note names what was short', () => {
   const html = renderReport(assembleReport(input({ incompletePulls: ['vet_documents'] })))
   assert.match(html, /could not be read in full; a note that the vet sent documents may be missing\./)
 })
+
+// ── CUL-2821 (Correct the visit PR-05): attach, take off and move ────────────────────────────
+//
+// An owner can now change which visit a course names after the fact. The report reads the link as
+// the server holds it, so these pin what it prints for each state the app can leave: the course
+// under its CURRENT visit and no other, nothing once it is taken off, and no "Started" claim for a
+// course attached to a visit it was already running on (the app's O1 attach), because the record
+// cannot say that visit started it. Spec docs/nyx-vet-visits-requirements.md §4.5, CV-05.5. The
+// fixture is that spec's: Nyx's visits on Jul 16, Sep 16 and Nov 14 of 2026.
+const CTV_SCOPE = { startDate: '2026-07-01', endDate: '2026-11-30' }
+const CTV_CONTACTS: ReportVetContactInput[] = [
+  { id: 'v-jul16', visitedAt: '2026-07-16', channel: 'in_clinic', reason: null, clinicName: null, vetName: null, hasDocuments: false },
+  { id: 'v-sep16', visitedAt: '2026-09-16', channel: 'in_clinic', reason: null, clinicName: null, vetName: null, hasDocuments: false },
+  { id: 'v-nov14', visitedAt: '2026-11-14', channel: 'in_clinic', reason: null, clinicName: null, vetName: null, hasDocuments: false },
+]
+/** Which visit prints each course under "Started:", as `{ visitId: [names] }`. */
+function startedByVisit(courses: Array<{ id: string; drugName: string; startedAt: string; vetVisitId: string | null }>) {
+  return Object.fromEntries(vetContactRowsOf(CTV_CONTACTS, courses, CTV_SCOPE).map((r) => [r.id, r.started]))
+}
+
+Deno.test('CUL-2821 — a course prints under the visit it names NOW: attached, moved, then taken off', () => {
+  const pred = { id: 'm-pred', drugName: 'Prednisolone', startedAt: '2026-09-16' }
+  // Before the attach: on nobody's list.
+  assert.deepEqual(startedByVisit([{ ...pred, vetVisitId: null }]), { 'v-jul16': [], 'v-sep16': [], 'v-nov14': [] })
+  // Attached to Sep 16, the day it began.
+  assert.deepEqual(startedByVisit([{ ...pred, vetVisitId: 'v-sep16' }]), { 'v-jul16': [], 'v-sep16': ['Prednisolone'], 'v-nov14': [] })
+  // Moved to Jul 16 (it began after that visit): Jul 16 lists it and Sep 16 no longer does.
+  assert.deepEqual(startedByVisit([{ ...pred, vetVisitId: 'v-jul16' }]), { 'v-jul16': ['Prednisolone'], 'v-sep16': [], 'v-nov14': [] })
+  // Taken off: nothing, anywhere.
+  assert.deepEqual(startedByVisit([{ ...pred, vetVisitId: null }]), { 'v-jul16': [], 'v-sep16': [], 'v-nov14': [] })
+})
+
+Deno.test('CUL-2821 — a course is never listed under two visits, whatever the links say', () => {
+  const courses = [
+    { id: 'm-pred', drugName: 'Prednisolone', startedAt: '2026-09-16', vetVisitId: 'v-sep16' },
+    { id: 'm-cerenia', drugName: 'Cerenia', startedAt: '2026-11-20', vetVisitId: 'v-nov14' },
+  ]
+  const lists = Object.values(startedByVisit(courses)).flat()
+  assert.deepEqual([...lists].sort(), ['Cerenia', 'Prednisolone'])
+})
+
+Deno.test('CUL-2821 — a course attached to a visit it was already RUNNING on prints no "Started" claim', () => {
+  // Zyrtec began Aug 30 and was attached to the Sep 16 visit (the app allows it: it was running
+  // that day). The visit did not start it, and the report does not say it did.
+  const zyrtec = { id: 'm-zyrtec', drugName: 'Zyrtec', startedAt: '2026-08-30', vetVisitId: 'v-sep16' }
+  assert.deepEqual(startedByVisit([zyrtec]), { 'v-jul16': [], 'v-sep16': [], 'v-nov14': [] })
+  // The same on a call's source line.
+  const call: ReportVetContactInput = { ...CTV_CONTACTS[1], id: 'c-sep16', channel: 'phone' }
+  assert.equal(courseSourceOf({ vetVisitId: 'c-sep16', startedAt: '2026-08-30' }, [call], CTV_SCOPE), null)
+  // Non-vacuous: a course begun on the call's day does get the line.
+  assert.ok(courseSourceOf({ vetVisitId: 'c-sep16', startedAt: '2026-09-16' }, [call], CTV_SCOPE))
+})
+
+Deno.test('CUL-2821 — the rendered page follows the link: moved to the Nov 9 call, taken off, and back', () => {
+  // The CUL-2770 payload (an exam on Sep 18, a call on Nov 9, Motazol begun Nov 9).
+  const linked = renderReport(assembleReport(input()))
+  assert.match(linked, /started after the Nov 9 phone consult/)
+  assert.match(linked, /Started: Motazol/)
+  const takenOff = renderReport(assembleReport(input({ medications: [{ ...MOTAZOL, vetVisitId: null }] })))
+  assert.doesNotMatch(takenOff, /started after|Started: Motazol/)
+  // Moved to the Sep 18 exam instead: the exam's row lists it, the call's does not, and an exam is
+  // never printed as a source line.
+  const moved = assembleReport(input({ medications: [{ ...MOTAZOL, vetVisitId: 'v-sep18' }] }))
+  assert.deepEqual(moved.vetContacts?.rows.map((r) => [r.id, r.started]), [['v-sep18', ['Motazol']], ['v-nov9', []]])
+  assert.equal(moved.medications[0].sourceContact, undefined)
+})

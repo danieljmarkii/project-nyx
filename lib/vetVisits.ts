@@ -2750,6 +2750,7 @@ export async function takeOffVisit(kind: ClaimItemKind, itemId: string, visitId:
  */
 export async function undoTakeOff(kind: ClaimItemKind, itemId: string, visitId: string): Promise<boolean> {
   const table = LINK_TABLE[kind];
+  // visit-read: anyContact — the link goes back to the record it named, whatever its channel.
   const res = await getDb().runAsync(
     `UPDATE ${table}
         SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
