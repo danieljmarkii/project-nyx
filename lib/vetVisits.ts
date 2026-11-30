@@ -1,6 +1,6 @@
 import { getDb } from './db';
 import { dayKeyToLocalDate, uuid } from './utils';
-import { ANSWER_MAX_LENGTH } from './visitQuestions';
+import { ANSWER_MAX_LENGTH, readQuestionsRaw } from './visitQuestions';
 
 // The vet-visit companion's read/write model (CUL-900, VV-2; spec §4.1 A1/E1/E2/E3/D3).
 //
@@ -1086,19 +1086,25 @@ export async function readVetVisitDetail(visitId: string): Promise<VetVisitDetai
     [visitId],
   );
 
-  // The prepared questions live on the APPOINTMENT, not on the visit — there is no
-  // column for them here, and a copy would be a second store for one fact (§5.1's
-  // rule for the photo, applied to the ticks). One extra indexed read rather than a
-  // duplicated column.
+  // ONE HOME PER VISIT (§4.5): its booking's list when a live booking names it, its own
+  // `vet_visits.questions` otherwise (row 03). The booking is picked by `questionsHomeFor`'s
+  // own predicate and order, spelled here rather than called so this read stays one indexed
+  // query, and `visitQuestionWrites.test` drives both against one fixture so the page and its
+  // writers cannot disagree about which list they mean.
   const appointment = await db.getAllAsync<{ questions: string | null }>(
     `SELECT questions FROM vet_appointments
-      WHERE vet_visit_id = ? AND deleted_at IS NULL LIMIT 1`,
+      WHERE vet_visit_id = ? AND deleted_at IS NULL
+      ORDER BY created_at ASC, id ASC LIMIT 1`,
     [visitId],
   );
+  const questionsRaw =
+    appointment.length > 0
+      ? appointment[0].questions
+      : await readQuestionsRaw({ column: 'vet_visits.questions', visitId });
 
   return {
     visit,
-    questions: parseAppointmentQuestions(appointment[0]?.questions ?? null),
+    questions: parseAppointmentQuestions(questionsRaw ?? null),
     links: {
       medicationNames: medications.map((m) => m.drug_name),
       trialCount: trials.length,
@@ -2045,17 +2051,44 @@ export async function readAppointmentForVisit(visitId: string): Promise<Appointm
  */
 export async function saveNotesDraft(appointmentId: string, draft: string): Promise<void> {
   const now = new Date().toISOString();
-  const res = await getDb().runAsync(
+  const db = getDb();
+  // ONLY A BOOKING STILL WAITING HOLDS A DRAFT (CV-04.4). Logging the visit MOVES the draft
+  // into the visit's notes and nulls it here, and nothing reads `notes_draft` on a logged
+  // booking again; a cancelled booking's draft is what *Put it back* restores. A write to
+  // either from a stale Take notes screen was accepted and then shown nowhere, under a line
+  // saying "Saved as you type". The predicate is in the statement, so the check and the write
+  // are one step.
+  const res = await db.runAsync(
     `UPDATE vet_appointments
         SET notes_draft = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-      WHERE id = ?`,
+      WHERE id = ? AND deleted_at IS NULL AND vet_visit_id IS NULL AND cancelled_at IS NULL`,
     [draft.length > 0 ? draft : null, now, appointmentId],
   );
-  // A local UPDATE that matched nothing resolves `{ changes: 0 }` with no error
-  // (C-39) — and on THIS path the silence would be the worst kind: the owner is
-  // watching "Saved as you type" under a field that is saving nowhere.
-  if (res.changes === 0) {
-    throw new Error(`saveNotesDraft: no appointment row matched id ${appointmentId}`);
+  if (res.changes > 0) return;
+  // Nothing was written. Say WHY, so the screen can tell the owner where the words belong
+  // now; a row that is not there at all keeps the plain zero-row error (C-39).
+  const rows = await db.getAllAsync<{ vet_visit_id: string | null; cancelled_at: string | null }>(
+    'SELECT vet_visit_id, cancelled_at FROM vet_appointments WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+    [appointmentId],
+  );
+  const row = rows[0];
+  if (row?.vet_visit_id) throw new NotesDraftRefused('logged', row.vet_visit_id);
+  if (row?.cancelled_at) throw new NotesDraftRefused('cancelled', null);
+  throw new Error(`saveNotesDraft: no appointment row matched id ${appointmentId}`);
+}
+
+/**
+ * `saveNotesDraft` would not write: the booking's visit is saved (`logged`, with the visit's
+ * id, where the notes live now), or the booking was marked as not happening (`cancelled`).
+ */
+export class NotesDraftRefused extends Error {
+  readonly reason: 'logged' | 'cancelled';
+  readonly visitId: string | null;
+  constructor(reason: 'logged' | 'cancelled', visitId: string | null) {
+    super(`saveNotesDraft refused: the booking is ${reason}`);
+    this.name = 'NotesDraftRefused';
+    this.reason = reason;
+    this.visitId = visitId;
   }
 }
 

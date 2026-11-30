@@ -265,6 +265,16 @@ const ALLOWED: Record<string, { kinds: readonly Kind[]; why: string }> = {
       'SPOT, stated (C-38): the exemption is file-wide, so a read of vet_visits added here ' +
       'would be excused as a table read (the visit-read marker below would still be owed).',
   },
+  // ── The question writers (CUL-2818, spec §4.5, CV-04) ──
+  'lib/visitQuestionWrites.ts': {
+    kinds: ['table'],
+    why:
+      'writeQuestionsRaw is one UPDATE of the questions column on whichever of the two tables ' +
+      'questionsHomeFor named, keyed by row id. It selects nothing: every read its ops make ' +
+      'is lib/visitQuestions.ts\'s. It computes nothing over visits and feeds no count. BLIND ' +
+      'SPOT, stated (C-38): the exemption is file-wide, so a SELECT on either table added ' +
+      'here would be excused as a table access.',
+  },
   'lib/careAnswers.ts': {
     kinds: ['table', 'column'],
     why:
