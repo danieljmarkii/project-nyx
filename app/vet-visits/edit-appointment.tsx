@@ -10,6 +10,8 @@ import {
   AppointmentEditBody,
   type AppointmentEditFields,
 } from '../../components/vetvisits/AppointmentEditBody';
+import { MovePetSheet } from '../../components/vetvisits/MovePetSheet';
+import { useIsOnline } from '../../hooks/useIsOnline';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { syncPendingVetAppointments } from '../../lib/sync';
 import {
@@ -19,6 +21,7 @@ import {
   cancelVetAppointment,
   composeScheduledAt,
   decomposeScheduledAt,
+  moveAppointmentToPet,
   readEditableAppointment,
   restoreVetAppointment,
   updateAppointmentDetails,
@@ -53,6 +56,8 @@ export default function EditAppointmentScreen() {
   // One cancel per screen: a second tap during the first would arm two Undos.
   const removing = useRef(false);
   const showSnackbar = useSnackbarStore((st) => st.show);
+  const online = useIsOnline();
+  const [moveOpen, setMoveOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!appointmentId) {
@@ -183,6 +188,44 @@ export default function EditAppointmentScreen() {
     );
   }
 
+  /**
+   * Move the booking to another of the account's pets (CUL-2824; spec §4.5 D5, CV-08).
+   *
+   * WHAT IS ON SCREEN MOVES. A date the owner changed here and has not saved yet is
+   * written first, through the same writer as *Save changes*, so the booking that
+   * arrives under the other pet is the one she was looking at.
+   *
+   * REJECTS on a failed write: the sheet stays open and says the booking is still
+   * where it was. `accountPetIds` is the store's `pets`, the non-archived set.
+   */
+  async function handleMove(targetPetId: string) {
+    if (!appointmentId || !fields) throw new Error('no appointment to move');
+    try {
+      await updateAppointmentDetails(appointmentId, {
+        scheduledAt: composeScheduledAt(fields.day, fields.time),
+        clinicName: fields.clinicName,
+        vetName: fields.vetName,
+        reason: fields.reason,
+      });
+      await moveAppointmentToPet({
+        appointmentId,
+        targetPetId,
+        accountPetIds: pets.map((p) => p.id),
+      });
+    } catch (err) {
+      console.warn('[vet-appointment-edit] move failed:', err);
+      throw err;
+    }
+    syncPendingVetAppointments().catch(console.error);
+    setMoveOpen(false);
+    leave();
+    // No *Undo*: the sheet was the one confirm, and a move is not destructive (C-21).
+    showSnackbar(
+      { message: `Moved to ${resolveRecordPetName(pets, targetPetId)}’s vet page` },
+      { delayMs: 350 },
+    );
+  }
+
   // The RECORD's pet, never the active one (CUL-574 / AC 11).
   const petName = resolveRecordPetName(pets, appointment?.pet_id);
   // The row's own day, for the picker floor. Derived in the render body from the
@@ -246,11 +289,25 @@ export default function EditAppointmentScreen() {
               // has never opened Get ready.
               prepNote={appointmentPrepNote(appointment.questions, appointment.notes_draft)}
               scopeNote={appointmentEditScopeNote(petName, pets.length)}
+              // Two or more active pets, and nowhere else (CV-08.1). The read behind this
+              // screen is the editable one, so a logged booking never reaches the row.
+              onChangePet={pets.length >= 2 ? () => setMoveOpen(true) : null}
               saving={saving}
               onSave={handleSave}
               onRemove={handleRemove}
             />
           </ScrollView>
+          <MovePetSheet
+            visible={moveOpen}
+            fromPetName={petName}
+            candidates={pets
+              .filter((p) => p.id !== appointment.pet_id)
+              .map((p) => ({ id: p.id, name: resolveRecordPetName(pets, p.id) }))}
+            prep={{ questions: appointment.questions, notesDraft: appointment.notes_draft }}
+            online={online}
+            onMove={handleMove}
+            onClose={() => setMoveOpen(false)}
+          />
         </KeyboardAvoidingView>
       ) : loaded ? (
         // G5 — a screen never shows a row that is no longer in the record.

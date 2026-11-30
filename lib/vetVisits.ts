@@ -2009,6 +2009,199 @@ export async function updateAppointmentDetails(
   appointmentsChanged();
 }
 
+// ── A booking moves to another pet (CUL-2824; spec §4.5 D5, CV-08) ──────────────
+
+/** What a move carries, and how many rows it leaves behind. */
+export interface QuestionsForMove {
+  /** The owner's own questions, rebuilt from an allowlist of keys. */
+  travel: AppointmentQuestion[];
+  /** Rows that stay with the first pet: everything not provably the owner's. */
+  stayed: number;
+}
+
+/**
+ * Split a booking's questions for a move to another pet (CV-08.3).
+ *
+ * ONLY `source: 'owner'` TRAVELS, AND IT IS READ OFF THE RAW ROW. `parseAppointmentQuestions`
+ * normalises any source it does not know to `'owner'`, which is right for a tick and wrong
+ * here: a row a later build drew from the first pet's record under a new source name would
+ * read as owner-typed and follow the booking to a pet it says nothing about. So a row
+ * travels only when the stored value is exactly `'owner'`; anything else stays and is counted.
+ *
+ * REBUILT, NEVER SPREAD. The parser carries unknown keys through (CV-03.3), and an unknown
+ * key is exactly where a later build would keep a pointer into the first pet's record. The
+ * travelling row holds the wording, the tick and the answer the owner typed, and
+ * `source_ref` is null whatever it was.
+ */
+export function splitQuestionsForMove(raw: string | null | undefined): QuestionsForMove {
+  const parsed = parseAppointmentQuestions(raw);
+  const ownerIds = new Set<string>();
+  try {
+    const rows: unknown = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(rows)) {
+      for (const entry of rows) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const q = entry as Record<string, unknown>;
+        if (typeof q.id === 'string' && q.source === 'owner') ownerIds.add(q.id);
+      }
+    }
+  } catch {
+    // Unparseable text holds no question at all; `parsed` is already empty.
+  }
+  const travel: AppointmentQuestion[] = [];
+  for (const q of parsed) {
+    if (!ownerIds.has(q.id)) continue;
+    travel.push({
+      id: q.id,
+      text: q.text,
+      source: 'owner',
+      source_ref: null,
+      asked_at: q.asked_at ?? null,
+      ...(q.answer ? { answer: q.answer } : {}),
+    });
+  }
+  return { travel, stayed: parsed.length - travel.length };
+}
+
+/** The strings the move sheet shows. */
+export interface MovePetSheetCopy {
+  title: string;
+  /** What moves with the booking. */
+  travels: string;
+  /** What stays with the first pet, or null when nothing does. */
+  stays: string | null;
+  action: string;
+}
+
+/**
+ * The move confirm (mock D3; CV-08.3). Counts come from `splitQuestionsForMove`, the split
+ * the writer itself uses, so the sheet cannot promise a question the move then drops (C-4).
+ * `prep` is required for `removeAppointmentCopy`'s reason (C-37).
+ */
+export function movePetSheetCopy(fromPetName: string, toPetName: string, prep: AppointmentPrep): MovePetSheetCopy {
+  const { travel, stayed } = splitQuestionsForMove(prep.questions);
+  const hasNotes = hasNotesDraft(prep.notesDraft);
+  const count = travel.length;
+  const q = count === 0 ? null : count === 1 ? 'Your question' : `Your ${count} questions`;
+  const travels =
+    q && hasNotes ? `${q} and your notes move with it.`
+    : q ? `${q} ${count === 1 ? 'moves' : 'move'} with it.`
+    : hasNotes ? 'Your notes move with it.'
+    : 'Its date, clinic and reason move with it.';
+  const stays =
+    stayed === 0 ? null
+    : stayed === 1
+      ? `1 row that came from ${fromPetName}’s record stays behind, because it is about ${fromPetName}.`
+      : `${stayed} rows that came from ${fromPetName}’s record stay behind, because they are about ${fromPetName}.`;
+  return {
+    title: `Move this appointment to ${toPetName}?`,
+    travels,
+    stays,
+    action: `Move to ${toPetName}`,
+  };
+}
+
+export interface MoveAppointmentInput {
+  appointmentId: string;
+  targetPetId: string;
+  /**
+   * The pets this account holds and has not archived (the store's `pets`). REQUIRED, never
+   * defaulted (C-37): it is the phone's half of "only between the account's pets". The
+   * server's half is `vet_appointments_owner_insert`'s WITH CHECK, which refuses a row
+   * under a pet the caller does not own whatever this list says.
+   */
+  accountPetIds: readonly string[];
+  now?: Date;
+  newId?: () => string;
+}
+
+export interface MovedAppointment {
+  /** The booking under the new pet. The old id is a tombstone. */
+  id: string;
+  movedQuestions: number;
+  stayedQuestions: number;
+}
+
+/**
+ * Move a booking to another of the account's pets (D5: a booking not yet logged, never a
+ * saved visit).
+ *
+ * A RE-BOOK, NEVER A `pet_id` UPDATE. The server refuses one: migration 113's
+ * `trg_vet_appointments_pet_immutable` is the parent half of the saved report copy's
+ * same-pet guard, and a booking whose pet changed in place would leave a report saved for
+ * the first pet filed under the second pet's appointment. So the move writes a NEW row
+ * under the right pet and tombstones the old one, in one transaction: the push then sends
+ * each row with the pet it has always had, and a copy saved against the old booking keeps
+ * naming the first pet's booking. (PM, 2026-11-30, CUL-2824.)
+ *
+ * WHAT TRAVELS is the owner's: the date, clinic, vet and reason, the questions
+ * `splitQuestionsForMove` passes, and the notes draft. The tombstone keeps everything it
+ * had, so nothing about the first pet is rewritten on its way out.
+ *
+ * BOTH WHEREs ARE `LIVE_APPOINTMENT_SQL` (`updateAppointmentDetails`' race guard): a
+ * booking logged, cancelled or removed under the screen is not moved, and zero rows on the
+ * tombstone throws inside the transaction so the new row rolls back with it (C-39).
+ * Nothing here can leave the booking under both pets, or under neither.
+ */
+export async function moveAppointmentToPet(input: MoveAppointmentInput): Promise<MovedAppointment> {
+  const { appointmentId, targetPetId, accountPetIds, newId = uuid, now = new Date() } = input;
+  if (!targetPetId || !accountPetIds.includes(targetPetId)) {
+    throw new Error(`moveAppointmentToPet: pet ${targetPetId} is not one of this account's pets`);
+  }
+  const db = getDb();
+  const id = newId();
+  const nowIso = now.toISOString();
+  let split: QuestionsForMove = { travel: [], stayed: 0 };
+
+  await db.withTransactionAsync(async () => {
+    const rows = await db.getAllAsync<AppointmentDetail>(
+      `SELECT ${APPOINTMENT_COLUMNS}, questions, notes_draft FROM vet_appointments
+        WHERE id = ? AND ${LIVE_APPOINTMENT_SQL} LIMIT 1`,
+      [appointmentId],
+    );
+    const from = rows[0];
+    if (!from) {
+      throw new Error(`moveAppointmentToPet: no live appointment row matched id ${appointmentId}`);
+    }
+    if (from.pet_id === targetPetId) {
+      throw new Error(`moveAppointmentToPet: appointment ${appointmentId} is already under that pet`);
+    }
+    split = splitQuestionsForMove(from.questions);
+    await db.runAsync(
+      `INSERT INTO vet_appointments
+         (id, pet_id, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft, created_at, updated_at, synced)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+      [
+        id,
+        targetPetId,
+        from.scheduled_at,
+        from.clinic_name,
+        from.vet_name,
+        from.reason,
+        // Null rather than '[]' when nothing travels: a booking nobody prepared for.
+        split.travel.length > 0 ? JSON.stringify(split.travel) : null,
+        hasNotesDraft(from.notes_draft) ? from.notes_draft : null,
+        nowIso,
+        nowIso,
+      ],
+    );
+    const res = await db.runAsync(
+      `UPDATE vet_appointments
+          SET deleted_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+        WHERE id = ? AND ${LIVE_APPOINTMENT_SQL}`,
+      [nowIso, nowIso, appointmentId],
+    );
+    if (res.changes === 0) {
+      throw new Error(`moveAppointmentToPet: appointment ${appointmentId} stopped being a booking mid-move`);
+    }
+  });
+
+  // After the write has landed: the reminder planner drops the old booking and plans the
+  // new one under the new pet's name (CV-08.4).
+  appointmentsChanged();
+  return { id, movedQuestions: split.travel.length, stayedQuestions: split.stayed };
+}
+
 // ════════════════════════════════════════════════════════════════════════════════
 // VV-4 — the visit itself (CUL-902; spec §4.1 C1/D1/D2/D3)
 //

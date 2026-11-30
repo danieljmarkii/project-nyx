@@ -7,6 +7,7 @@ import { SectionLabel } from '../ui/SectionLabel';
 import { TextField } from '../ui/TextField';
 import { ThemedText } from '../ui/ThemedText';
 import { formatClockTime, formatVisitWeekday, localDateKey } from '../../lib/vetVisits';
+import { PetRow } from './PetRow';
 
 export interface AppointmentEditFields {
   /** The local calendar day, at local midnight. */
@@ -42,6 +43,12 @@ interface Props {
    * null outside a multi-pet account (CUL-987 D3).
    */
   scopeNote: string | null;
+  /**
+   * The *Who* row's door (CUL-2824, CV-08.1), or null. The SCREEN decides: it is offered
+   * only in an account holding two or more active pets, and this screen only ever opens a
+   * booking not yet logged. Null renders nothing, never a dimmed row (C-7).
+   */
+  onChangePet: (() => void) | null;
   saving: boolean;
   onSave: () => void;
   onRemove: () => void;
@@ -73,6 +80,7 @@ export function AppointmentEditBody({
   minimumDay,
   prepNote,
   scopeNote,
+  onChangePet,
   saving,
   onSave,
   onRemove,
@@ -105,6 +113,21 @@ export function AppointmentEditBody({
     <View>
       <ThemedText style={styles.pageTitle}>Change this appointment</ThemedText>
       <ThemedText style={styles.pageSub}>{petName}</ThemedText>
+
+      {/* Whose booking this is, and the way to put it under the right pet (mock D3). First,
+          because a booking under the wrong pet is wrong before its date is. */}
+      {onChangePet ? (
+        <>
+          <SectionLabel label="Who" style={styles.label} />
+          <PetRow
+            petName={petName}
+            actionLabel="Change"
+            onPress={onChangePet}
+            accessibilityLabel={`${petName}. Move this appointment to another pet`}
+            testID="appointment-who"
+          />
+        </>
+      ) : null}
 
       <SectionLabel label="When" style={styles.label} />
       <TouchableOpacity

@@ -17,6 +17,9 @@ import { composeScheduledAt, type AppointmentDetail } from '../../lib/vetVisits'
 const mockUpdate = jest.fn(async (_id: string, _patch: unknown) => undefined);
 const mockCancel = jest.fn(async (_id: string) => undefined);
 const mockRestore = jest.fn(async (_id: string) => undefined);
+const mockMove = jest.fn(async (_input: unknown) => ({ id: 'appt-2', movedQuestions: 0, stayedQuestions: 0 }));
+let mockOnline = true;
+jest.mock('../../hooks/useIsOnline', () => ({ useIsOnline: () => mockOnline }));
 let mockRow: AppointmentDetail | null = null;
 let mockReadThrows = false;
 
@@ -70,6 +73,7 @@ jest.mock('../../lib/vetVisits', () => {
     updateAppointmentDetails: (id: string, patch: unknown) => mockUpdate(id, patch),
     cancelVetAppointment: (id: string) => mockCancel(id),
     restoreVetAppointment: (id: string) => mockRestore(id),
+    moveAppointmentToPet: (input: unknown) => mockMove(input),
   };
 });
 
@@ -112,6 +116,8 @@ beforeEach(() => {
   mockUpdate.mockImplementation(async () => undefined);
   mockCancel.mockImplementation(async () => undefined);
   mockRestore.mockImplementation(async () => undefined);
+  mockMove.mockImplementation(async () => ({ id: 'appt-2', movedQuestions: 0, stayedQuestions: 0 }));
+  mockOnline = true;
   useSnackbarStore.getState().hide();
   useSnackbarStore.setState({ payload: null });
   mockReadThrows = false;
@@ -480,5 +486,121 @@ describe('the multi-pet scope line (CUL-987 D3)', () => {
     render(<EditAppointmentScreen />);
     await screen.findByText('Change this appointment');
     expect(screen.queryByText(/appointment only/)).toBeNull();
+  });
+});
+
+// CUL-2824 (spec §4.5 D5, CV-08) — a booking moves to another of the account's pets.
+describe('the Who row and the move (CV-08)', () => {
+  const { router } = jest.requireMock('expo-router') as { router: { back: jest.Mock } };
+  const QUESTIONS = JSON.stringify([
+    { id: 'q1', text: 'Is the ear still inflamed?', source: 'owner' },
+    { id: 'q2', text: 'Can we stop the drops?', source: 'owner' },
+    { id: 'r1', text: 'Vomited 3 times since Nov 1', source: 'record', source_ref: 'finding:1' },
+  ]);
+
+  it('CV-08.1: a one-pet account has no Who row', async () => {
+    render(<EditAppointmentScreen />);
+    await screen.findByText('Change this appointment');
+    expect(screen.queryByText('Who')).toBeNull();
+    expect(screen.queryByTestId('appointment-who')).toBeNull();
+    expect(screen.queryByTestId('move-pet-sheet')).toBeNull();
+  });
+
+  it('CV-08.1: a logged booking never reaches the row (the screen shows it is gone)', async () => {
+    mockPets = [{ id: 'pet-a', name: 'Nyx' }, { id: 'pet-b', name: 'Miso' }];
+    mockRow = row({ vet_visit_id: 'visit-1' });
+    render(<EditAppointmentScreen />);
+    expect(await screen.findByText('This appointment is no longer on the record.')).toBeTruthy();
+    expect(screen.queryByTestId('appointment-who')).toBeNull();
+  });
+
+  it('two pets: the row names the RECORD’s pet, and the sheet says what moves and what stays', async () => {
+    mockPets = [{ id: 'pet-b', name: 'Miso' }, { id: 'pet-a', name: 'Nyx' }];
+    mockRow = row({ questions: QUESTIONS, notes_draft: 'Left ear.' });
+    render(<EditAppointmentScreen />);
+    await screen.findByText('Change this appointment');
+    const who = screen.getByTestId('appointment-who');
+    expect(who.props.accessibilityLabel).toBe('Nyx. Move this appointment to another pet');
+    // Closed until asked for: one Modal at most, and none at rest (CUL-662).
+    expect(screen.queryByTestId('move-pet-sheet')).toBeNull();
+
+    fireEvent.press(who);
+    expect(screen.getByText('Move this appointment to Miso?')).toBeTruthy();
+    expect(screen.getByText('Your 2 questions and your notes move with it.')).toBeTruthy();
+    expect(screen.getByText('1 row that came from Nyx’s record stays behind, because it is about Nyx.')).toBeTruthy();
+    expect(mockMove).not.toHaveBeenCalled();
+  });
+
+  it('confirming saves what is on screen, moves it under the account’s pets, leaves, and says where it went', async () => {
+    mockPets = [{ id: 'pet-a', name: 'Nyx' }, { id: 'pet-b', name: 'Miso' }];
+    render(<EditAppointmentScreen />);
+    await screen.findByText('Change this appointment');
+    fireEvent.changeText(screen.getByDisplayValue('recheck'), 'ear recheck');
+    fireEvent.press(screen.getByTestId('appointment-who'));
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('move-pet-confirm'));
+    });
+    await waitFor(() => expect(mockMove).toHaveBeenCalledTimes(1));
+    // The typed reason went in first, so the booking that arrives is the one on screen.
+    expect(mockUpdate).toHaveBeenCalledWith('appt-1', expect.objectContaining({ reason: 'ear recheck' }));
+    expect(mockUpdate.mock.invocationCallOrder[0]).toBeLessThan(mockMove.mock.invocationCallOrder[0]);
+    expect(mockMove).toHaveBeenCalledWith({
+      appointmentId: 'appt-1',
+      targetPetId: 'pet-b',
+      accountPetIds: ['pet-a', 'pet-b'],
+    });
+    expect(router.back).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(useSnackbarStore.getState().payload).toMatchObject({ message: 'Moved to Miso’s vet page' }),
+    );
+    // The sheet was the one confirm: no Undo beside it (C-21).
+    expect(useSnackbarStore.getState().payload?.actionLabel).toBeUndefined();
+  });
+
+  it('a failed move keeps the screen and the sheet, says where the booking still is, and offers the retry', async () => {
+    mockPets = [{ id: 'pet-a', name: 'Nyx' }, { id: 'pet-b', name: 'Miso' }];
+    mockMove.mockRejectedValueOnce(new Error('db down'));
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    render(<EditAppointmentScreen />);
+    await screen.findByText('Change this appointment');
+    fireEvent.press(screen.getByTestId('appointment-who'));
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('move-pet-confirm'));
+    });
+    expect(await screen.findByText('That didn’t move. The appointment is still Nyx’s.')).toBeTruthy();
+    expect(screen.queryByText(/db down/)).toBeNull();
+    expect(router.back).not.toHaveBeenCalled();
+    expect(useSnackbarStore.getState().payload).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByText('Try again'));
+    });
+    await waitFor(() => expect(mockMove).toHaveBeenCalledTimes(2));
+    expect(router.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('offline: the sheet says the move saves on this phone', async () => {
+    mockOnline = false;
+    mockPets = [{ id: 'pet-a', name: 'Nyx' }, { id: 'pet-b', name: 'Miso' }];
+    render(<EditAppointmentScreen />);
+    await screen.findByText('Change this appointment');
+    fireEvent.press(screen.getByTestId('appointment-who'));
+    expect(screen.getByTestId('move-pet-offline')).toBeTruthy();
+  });
+
+  it('three pets: the sheet asks which, never offers the booking’s own pet, and moves to the one picked', async () => {
+    mockPets = [{ id: 'pet-a', name: 'Nyx' }, { id: 'pet-b', name: 'Miso' }, { id: 'pet-c', name: 'Pip' }];
+    render(<EditAppointmentScreen />);
+    await screen.findByText('Change this appointment');
+    fireEvent.press(screen.getByTestId('appointment-who'));
+    expect(screen.getByText('Whose appointment is this?')).toBeTruthy();
+    expect(screen.queryByTestId('move-pet-option-pet-a')).toBeNull();
+    expect(screen.queryByTestId('move-pet-confirm')).toBeNull();
+    fireEvent.press(screen.getByTestId('move-pet-option-pet-c'));
+    expect(screen.getByText('Move this appointment to Pip?')).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('move-pet-confirm'));
+    });
+    await waitFor(() => expect(mockMove).toHaveBeenCalledWith(expect.objectContaining({ targetPetId: 'pet-c' })));
   });
 });
