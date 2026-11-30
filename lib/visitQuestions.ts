@@ -5,7 +5,8 @@
 // `vet_appointments.questions`, before and after the visit. A visit logged with no booking
 // holds them in `vet_visits.questions` (migration 124). Two columns holding one list would be
 // two answers to "what did the owner ask", so every writer asks `questionsHomeFor` first and
-// writes only the column it names. Row 04 adds the writers; this file is the rule they share.
+// writes only the column it names. The writers are `lib/visitQuestionWrites.ts` (row 04); this
+// file is the rule they share and every read either of them makes.
 //
 // Both columns hold the same element shape, `AppointmentQuestion` (lib/vetVisits.ts):
 // `{id, text, source, source_ref, asked_at, answer?}`, parsed by `parseAppointmentQuestions`.
@@ -53,4 +54,41 @@ export async function questionsHomeFor(visitId: string): Promise<QuestionsHome> 
   return booking
     ? { column: 'vet_appointments.questions', appointmentId: booking.id }
     : { column: 'vet_visits.questions', visitId };
+}
+
+/**
+ * The longest list, as JSON, a writer here may store (CV-04.1; the row 03 reviewer's note).
+ *
+ * MIRRORED from `APPOINTMENT_QUESTIONS_PUSH_BOUND` in `lib/sync.ts`, and it answers the same
+ * question (C-34): past how many characters of local JSON does the push stop sending this
+ * list. Past it a booking's push sends `questions: null`, which ERASES the server's list, so
+ * the bound is enforced here, at entry, where the owner can be told. `visitQuestionWrites.test`
+ * drives the real push function at this boundary, so the two numbers cannot drift apart.
+ */
+export const QUESTION_LIST_PUSH_BOUND = 60000;
+
+/**
+ * The stored TEXT at a home: the JSON, `null` for a row holding no list, `undefined` when no
+ * live row is there to hold one (deleted, or never on this phone).
+ */
+export async function readQuestionsRaw(home: QuestionsHome): Promise<string | null | undefined> {
+  const db = getDb();
+  const rows =
+    home.column === 'vet_appointments.questions'
+      ? await db.getAllAsync<{ questions: string | null }>(
+          'SELECT questions FROM vet_appointments WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+          [home.appointmentId],
+        )
+      : // visit-read: anyContact — one row's own list by id, whatever the record's channel.
+        await db.getAllAsync<{ questions: string | null }>(
+          'SELECT questions FROM vet_visits WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+          [home.visitId],
+        );
+  return rows.length > 0 ? rows[0].questions : undefined;
+}
+
+/** One question as plain text: its wording, then the answer under it when there is one. */
+export function questionLines(q: { text: string; answer?: string }): string[] {
+  const answer = q.answer?.trim();
+  return answer ? [`• ${q.text.trim()}`, `  Answer: ${answer}`] : [`• ${q.text.trim()}`];
 }

@@ -50,6 +50,7 @@ function renderPage(over: Partial<PageProps> = {}) {
     onOpenDocument: jest.fn(),
     onResultsArrived: jest.fn(),
     pdfAvailable: true,
+    onOpenQuestion: jest.fn(),
     ...over,
   };
   render(<VisitPage {...props} />);
@@ -256,14 +257,16 @@ describe('CV-02.3 — Raised', () => {
     renderPage();
     expect(screen.getByText('Raised · 2 of 2')).toBeTruthy();
     expect(screen.getByText('Raised · 2 of 2').props.accessibilityLabel).toBe('Raised, 2 of 2 asked');
-    for (const text of SEP_16_QUESTIONS) expect(screen.getByLabelText(`Asked. ${text}`)).toBeTruthy();
+    for (const text of SEP_16_QUESTIONS) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText('Not asked')).toBeNull();
   });
 
   it('lists an unasked question by name, and counts it in m but not n', () => {
     const d = sep16Visit();
     renderPage({ detail: { ...d, questions: [d.questions[0], { ...d.questions[1], asked_at: null }] } });
     expect(screen.getByText('Raised · 1 of 2')).toBeTruthy();
-    expect(screen.getByLabelText(`Not asked. ${SEP_16_QUESTIONS[1]}`)).toBeTruthy();
+    expect(within(screen.getByTestId('visit-question-q2')).getByText('Not asked')).toBeTruthy();
+    expect(within(screen.getByTestId('visit-question-q1')).queryByText('Not asked')).toBeNull();
   });
 
   it('counts owner questions only: a record row is listed apart and moves neither number', () => {
@@ -292,6 +295,49 @@ describe('CV-02.3 — Raised', () => {
       return Number(label.split(' of ')[1]);
     });
     expect(totals).toEqual([2, 2, 2]);
+  });
+});
+
+// Row 04 (CUL-2818): the Visited face's questions are corrected where they sit.
+describe('CV-04 — a question on the Visited face', () => {
+  it('the tick toggles in one tap and the row opens the question, as two controls (CV-04.1)', () => {
+    const props = renderPage({ onToggleQuestion: jest.fn() });
+    const d = sep16Visit();
+    const tick = screen.getByRole('checkbox', { name: `Asked: ${SEP_16_QUESTIONS[0]}` });
+    expect(tick.props.accessibilityState).toEqual({ checked: true });
+    fireEvent.press(tick);
+    expect(props.onToggleQuestion).toHaveBeenCalledWith(d.questions[0]);
+    expect(props.onOpenQuestion).not.toHaveBeenCalled();
+
+    // C-6: the words belong to the row's door, a different responder from the tick.
+    const door = owningTouchable(screen.getByText(SEP_16_QUESTIONS[1]));
+    expect(door?.props.testID).toBe('visit-question-q2-open');
+    fireEvent.press(screen.getByTestId('visit-question-q2-open'));
+    expect(props.onOpenQuestion).toHaveBeenCalledWith(d.questions[1]);
+    expect(props.onToggleQuestion).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows an answer under its question (CV-02.3: answers render from row 04)', () => {
+    const d = sep16Visit();
+    renderPage({ detail: { ...d, questions: [{ ...d.questions[0], answer: 'Min 8, recommending 12.' }, d.questions[1]] } });
+    expect(within(screen.getByTestId('visit-question-q1')).getByText('Min 8, recommending 12.')).toBeTruthy();
+    expect(screen.getByRole('button', {
+      name: `${SEP_16_QUESTIONS[0]}. The vet said: Min 8, recommending 12.. Change this question`,
+    })).toBeTruthy();
+  });
+
+  it('a host with no tick writer draws rows with no tick (C-7: no control, no claim)', () => {
+    renderPage();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByTestId('visit-question-q1-open')).toBeTruthy();
+  });
+
+  it('a visit that never had a list offers Add a question as its one Raised row (CV-04.3, mock B2)', () => {
+    const onAddQuestion = jest.fn();
+    renderPage({ detail: sep16Visit({ questions: [] }), onAddQuestion });
+    expect(screen.queryByText(/^Raised/)).toBeNull();
+    fireEvent.press(within(screen.getByTestId('visit-add-raised')).getByLabelText('Add — Add a question'));
+    expect(onAddQuestion).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -96,6 +96,35 @@ describe('visitToPlainText', () => {
 
 // Vet contacts PR-06 (CUL-2749): a call shared to a second vet says what it was and "no exam";
 // it never travels as "vet visit".
+// Row 04 (CUL-2818; CV-04.6): *Share* carries each question's wording and answer.
+describe('visitToPlainText — the questions', () => {
+  const asked = { id: 'q1', text: 'Is the trial worth continuing?', source: 'owner' as const, asked_at: '2026-11-14T17:05:00.000Z', answer: 'Min 8, recommending 12.' };
+  const unasked = { id: 'q2', text: 'Which ear was it last time?', source: 'owner' as const, asked_at: null };
+
+  it('lists each question as written, its answer under it, and says which was not asked', () => {
+    const text = visitToPlainText(detail({}, { questions: [asked, unasked] }), 'Nyx', NOW);
+    expect(text).toContain(
+      ['Raised:', '• Is the trial worth continuing?', '  Answer: Min 8, recommending 12.', '• Which ear was it last time? (not asked)'].join('\n'),
+    );
+    // After the plan, and no count is stated: the lines are the list.
+    expect(text.indexOf('Raised:')).toBeGreaterThan(text.indexOf('The plan:'));
+    expect(text).not.toMatch(/\d of \d/);
+  });
+
+  it('carries the owner’s questions only, and no heading when there are none', () => {
+    const record = { id: 'r1', text: 'Vomiting, weekly', source: 'record' as const, asked_at: null };
+    expect(visitToPlainText(detail({}, { questions: [record] }), 'Nyx', NOW)).not.toContain('Raised:');
+    const text = visitToPlainText(detail({}, { questions: [record, asked] }), 'Nyx', NOW);
+    expect(text).toContain('Raised:');
+    expect(text).not.toContain('Vomiting, weekly');
+  });
+
+  it('never attributes an answer to the vet in words the record does not hold', () => {
+    const text = visitToPlainText(detail({}, { questions: [asked] }), 'Nyx', NOW);
+    expect(text).not.toMatch(/vet said/i);
+  });
+});
+
 describe('visitToPlainText — a call, text or email', () => {
   it('a call names its channel and "no exam" in the heading, and its empty line says "call"', () => {
     const text = visitToPlainText(detail({ reason: null, notes: null, next_visit_at: null }, { medications: [], trials: [] }), 'Nyx', NOW, 'phone');
