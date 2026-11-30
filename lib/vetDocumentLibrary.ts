@@ -530,26 +530,35 @@ export async function takeVetDocumentOffVisit(groupId: string, visitId: string):
 }
 
 /**
- * The *Undo*: file it back under `visitId`, only while it is still unfiled and the visit
- * is still live and the same pet's. A document refiled since, or a visit deleted since,
- * is left as it is.
+ * The *Undo*: file it back under `visitId`, only while EVERY live page is still unfiled
+ * and the visit is still live and the same pet's. A document refiled since (any page of
+ * it), or a visit deleted since, is left as it is.
+ *
+ * One transaction, so the visit cannot be deleted between the check and the write, and
+ * all-or-nothing over the group, so an Undo can never leave a document's pages filed
+ * under two visits.
  */
 export async function refileVetDocumentUnderVisit(groupId: string, visitId: string): Promise<boolean> {
   const db = getDb();
-  const rows = await db.getAllAsync<{ pet_id: string }>(
-    `SELECT pet_id FROM vet_documents WHERE document_group_id = ? AND deleted_at IS NULL LIMIT 1`,
-    [groupId],
-  );
-  // The visit is asked through the one same-pet check (`lib/vetVisitLink.ts`), so this
-  // module still reads no visit of its own (guards/visitReaders.test.ts).
-  if (rows.length === 0 || !(await visitIsForPet(visitId, rows[0].pet_id))) return false;
-  const res = await db.runAsync(
-    `UPDATE vet_documents
-     SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-     WHERE document_group_id = ? AND deleted_at IS NULL AND vet_visit_id IS NULL`,
-    [visitId, new Date().toISOString(), groupId],
-  );
-  return res.changes > 0;
+  let wrote = false;
+  await db.withTransactionAsync(async () => {
+    const pages = await db.getAllAsync<{ pet_id: string; vet_visit_id: string | null }>(
+      `SELECT pet_id, vet_visit_id FROM vet_documents WHERE document_group_id = ? AND deleted_at IS NULL`,
+      [groupId],
+    );
+    if (pages.length === 0 || pages.some((p) => p.vet_visit_id !== null)) return;
+    // The visit is asked through the one same-pet check (`lib/vetVisitLink.ts`), so this
+    // module still reads no visit of its own (guards/visitReaders.test.ts).
+    if (!(await visitIsForPet(visitId, pages[0].pet_id))) return;
+    const res = await db.runAsync(
+      `UPDATE vet_documents
+       SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+       WHERE document_group_id = ? AND deleted_at IS NULL AND vet_visit_id IS NULL`,
+      [visitId, new Date().toISOString(), groupId],
+    );
+    wrote = res.changes > 0;
+  });
+  return wrote;
 }
 
 // ── Soft delete and the 30-day recovery window (§8 AC 5) ─────────────────────

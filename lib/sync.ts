@@ -4129,7 +4129,7 @@ async function hydrateVetDocuments(db: Db, stale: () => boolean): Promise<void> 
          mime_type=excluded.mime_type,
          file_size_bytes=excluded.file_size_bytes, page_index=excluded.page_index,
          deleted_at=excluded.deleted_at, updated_at=excluded.updated_at, synced=1
-       WHERE vet_documents.synced = 1`,
+       WHERE vet_documents.synced = 1 AND vet_documents.updated_at IS ?`,
       // B-546 — source_filename rides in BOTH branches, unlike local_uri and
       // storage_path. It is a server-owned fact (it round-trips through the push
       // payload), so a device that captured a document pre-047 and a device that
@@ -4138,7 +4138,10 @@ async function hydrateVetDocuments(db: Db, stale: () => boolean): Promise<void> 
       [d.id, d.pet_id, d.vet_visit_id ?? null, d.document_group_id, d.kind, d.title ?? null,
        d.document_date ?? null, d.notes ?? null, d.source, d.source_filename ?? null,
        d.storage_path, d.mime_type,
-       d.file_size_bytes ?? null, d.page_index ?? 0, d.deleted_at ?? null, d.created_at, d.updated_at],
+       d.file_size_bytes ?? null, d.page_index ?? 0, d.deleted_at ?? null, d.created_at, d.updated_at,
+       // CUL-2821 — the local version last-write-wins JUDGED (see `judgedVersion`): a document
+       // taken off its visit inside this hydrate is not filed back by it, whole or page by page.
+       judgedVersion(localById, d.id)],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);

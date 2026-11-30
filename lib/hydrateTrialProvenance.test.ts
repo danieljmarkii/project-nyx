@@ -366,3 +366,61 @@ describe('hydrate does not put back a link the owner took off (CUL-2821)', () =>
     expect(localRow('medications', 'm-cerenia').vet_visit_id).toBe('visit-1');
   });
 });
+
+// CUL-2821, adversarial pass 2 — the document hydrate carries the same guard.
+//
+// A document can be taken off a visit too, and `hydrateVetDocuments` is last-write-wins
+// like the two above. Pass 2 drove the gap on it: a two-page invoice held at an older
+// version, a take off that lands and syncs before the upsert (the link came back whole) or
+// between the two pages' upserts (the group ended half filed).
+describe('hydrate does not file a document back under a visit the owner took it off (CUL-2821)', () => {
+  const OLDER = '2026-09-19T08:00:00+00:00';
+  const TAKEN_OFF_AT = '2026-09-21T10:00:00.000Z';
+  const page = (id: string, index: number): Row => ({
+    id, pet_id: 'pet-1', vet_visit_id: 'visit-1', document_group_id: 'g-invoice', kind: 'invoice',
+    title: 'Nyx - Invoice', document_date: null, notes: null, source: 'camera', source_filename: null,
+    storage_path: `u/${id}.jpg`, mime_type: 'image/jpeg', file_size_bytes: 1, page_index: index,
+    deleted_at: null, created_at: '2026-09-16T09:00:00+00:00', updated_at: UPDATED_AT,
+  });
+  const takeOff = () =>
+    mockLocal.db!
+      .prepare(`UPDATE vet_documents SET vet_visit_id = NULL, updated_at = ?, synced = 1 WHERE document_group_id = 'g-invoice'`)
+      .run(TAKEN_OFF_AT);
+  const links = () =>
+    mockLocal.db!.prepare(`SELECT id, vet_visit_id, updated_at FROM vet_documents ORDER BY page_index`).all();
+
+  beforeEach(() => {
+    mockServerRows.vet_documents = [page('p0', 0), page('p1', 1)];
+    for (const p of mockServerRows.vet_documents) {
+      insertLocal('vet_documents', { ...p, updated_at: OLDER, local_uri: '' }, []);
+    }
+  });
+
+  it('with no write in the gap, the newer server pages are applied (the control)', async () => {
+    await hydrateFromCloud();
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('vet_documents step failed'))).toBe(false);
+    expect(links()).toEqual([
+      { id: 'p0', vet_visit_id: 'visit-1', updated_at: UPDATED_AT },
+      { id: 'p1', vet_visit_id: 'visit-1', updated_at: UPDATED_AT },
+    ]);
+  });
+
+  it('a take off that syncs before the first page is upserted stays off, on both pages', async () => {
+    mockLocal.interleave = { before: /INSERT INTO vet_documents/, run: takeOff };
+    await hydrateFromCloud();
+    expect(mockLocal.interleave).toBeNull();
+    expect(links()).toEqual([
+      { id: 'p0', vet_visit_id: null, updated_at: TAKEN_OFF_AT },
+      { id: 'p1', vet_visit_id: null, updated_at: TAKEN_OFF_AT },
+    ]);
+  });
+
+  it('a take off that syncs BETWEEN the two pages never leaves the document half filed', async () => {
+    let upserts = 0;
+    const second = { test: (sql: string) => /INSERT INTO vet_documents/.test(sql) && ++upserts === 2 } as RegExp;
+    mockLocal.interleave = { before: second, run: takeOff };
+    await hydrateFromCloud();
+    expect(mockLocal.interleave).toBeNull();
+    expect(links().map((p: unknown) => (p as Row).vet_visit_id)).toEqual([null, null]);
+  });
+});

@@ -410,6 +410,38 @@ describe('a document comes off a visit, and goes back, by compare-and-set (CV-05
     expect(doc().vet_visit_id).toBeNull();
   });
 
+  it('a soft-deleted page keeps the link it had: neither writer touches it', async () => {
+    mockDb
+      .prepare(
+        `INSERT INTO vet_documents (id, pet_id, vet_visit_id, document_group_id, kind, title, source, storage_path,
+                                    mime_type, page_index, deleted_at, created_at, updated_at, synced)
+         VALUES ('g-invoice-gone', ?, ?, ?, 'invoice', 'Nyx - Invoice', 'camera', 'u/gone.jpg', 'image/jpeg', 1, ?, ?, ?, 1)`,
+      )
+      .run(PET, SEP, INVOICE, SEEDED_AT, SEEDED_AT, SEEDED_AT);
+    const gone = () => row('vet_documents', 'g-invoice-gone');
+    const before = gone();
+    expect(await takeVetDocumentOffVisit(INVOICE, SEP)).toBe(true);
+    expect(gone()).toEqual(before);
+    mockDb.prepare('UPDATE vet_documents SET vet_visit_id = NULL WHERE id = ?').run('g-invoice-gone');
+    const unfiled = gone();
+    expect(await refileVetDocumentUnderVisit(INVOICE, SEP)).toBe(true);
+    expect(gone()).toEqual(unfiled);
+  });
+
+  it('Undo is all or nothing over a document’s pages: a part-refiled group is left alone', async () => {
+    mockDb
+      .prepare(
+        `INSERT INTO vet_documents (id, pet_id, vet_visit_id, document_group_id, kind, title, source, storage_path,
+                                    mime_type, page_index, created_at, updated_at, synced)
+         VALUES ('g-invoice-p1', ?, ?, ?, 'invoice', 'Nyx - Invoice', 'camera', 'u/p1.jpg', 'image/jpeg', 1, ?, ?, 1)`,
+      )
+      .run(PET, NOV, INVOICE, SEEDED_AT, SEEDED_AT);
+    mockDb.prepare('UPDATE vet_documents SET vet_visit_id = NULL WHERE id = ?').run(`${INVOICE}-p0`);
+    expect(await refileVetDocumentUnderVisit(INVOICE, SEP)).toBe(false);
+    expect(doc().vet_visit_id).toBeNull();
+    expect(row('vet_documents', 'g-invoice-p1').vet_visit_id).toBe(NOV);
+  });
+
   it('neither writes a visit: the report window cannot move (D7)', async () => {
     const visits = mockDb.prepare('SELECT * FROM vet_visits ORDER BY id').all();
     await takeVetDocumentOffVisit(INVOICE, SEP);
