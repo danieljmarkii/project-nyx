@@ -4286,6 +4286,39 @@ async function hydrateFeedingArrangements(db: Db, stale: () => boolean): Promise
   if (wm) await setWatermark('feeding_arrangements', wm);
 }
 
+/**
+ * Whether a fetched row may fill this device's NULL visit link (CUL-2821), and the local
+ * version the fill statement must still find.
+ *
+ * The CUL-1459 fill assumed a local NULL meant "this phone never received the link". Once an
+ * owner can take an item off a visit, a NULL can also be the newer fact, and the fetched row
+ * can be the older one: fetched before the take off pushed, applied after the push marked the
+ * row synced. So the fill is refused when the local row was written AFTER the fetched one.
+ * Both stamps are parsed, never compared as text (C-40: `…000Z` and `…+00:00` are one
+ * instant and differ as strings). An unreadable stamp on either side refuses: a link left
+ * NULL costs provenance the owner can set from the visit, a link put back is a report line.
+ * `localUpdatedAt` goes back into the statement (`updated_at IS ?`), so a write that lands
+ * between this read and the fill moves the version and the fill matches nothing.
+ * Null when the phone holds no such row.
+ */
+async function visitLinkFillGate(
+  db: Db,
+  table: 'medications' | 'diet_trials',
+  id: string,
+  fetchedUpdatedAt: string | null | undefined,
+): Promise<{ fill: boolean; localUpdatedAt: string | null } | null> {
+  const local = await db.getAllAsync<{ updated_at: string | null }>(
+    `SELECT updated_at FROM ${table} WHERE id = ?`,
+    [id],
+  );
+  if (local.length === 0) return null;
+  const localUpdatedAt = local[0].updated_at ?? null;
+  if (localUpdatedAt == null) return { fill: true, localUpdatedAt };
+  const fetchedMs = fetchedUpdatedAt ? new Date(fetchedUpdatedAt).getTime() : NaN;
+  const localMs = new Date(localUpdatedAt).getTime();
+  return { fill: !Number.isNaN(fetchedMs) && !Number.isNaN(localMs) && fetchedMs >= localMs, localUpdatedAt };
+}
+
 async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   // B-117 — a pet-child LWW table reconciled exactly like vet_visits /
   // feeding_arrangements: incremental on updated_at with the commit-skew overlap,
@@ -4343,12 +4376,20 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   // holds the link, and the next edit to the course pushed it over the server's). Only a
   // NULL, only on a synced row, no updated_at: it queues nothing.
   if (stale()) return;
+  //
+  // CUL-2821 — and only at the VERSION the server sent. Since a link can be taken off
+  // (`takeOffVisit`), a local NULL is no longer only "never filled": a hydrate that fetched
+  // the row before the take off pushed would put the old link back on the now-synced row,
+  // queue nothing, and let the course's next edit push it over the server's NULL. See
+  // `visitLinkFillGate`.
   for (const m of rows) {
     if (!m.vet_visit_id) continue;
+    const gate = await visitLinkFillGate(db, 'medications', m.id, m.updated_at);
+    if (!gate || !gate.fill) continue;
     await db.runAsync(
       `UPDATE medications SET vet_visit_id = ?
-       WHERE id = ? AND vet_visit_id IS NULL AND synced = 1`,
-      [m.vet_visit_id, m.id],
+       WHERE id = ? AND vet_visit_id IS NULL AND updated_at IS ? AND synced = 1`,
+      [m.vet_visit_id, m.id, gate.localUpdatedAt],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
@@ -4495,15 +4536,20 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
     const vetDirected = t.target_duration_vet_directed == null ? null : t.target_duration_vet_directed ? 1 : 0;
     if (t.target_duration_days_initial == null && t.target_duration_set_at == null
       && vetDirected == null && t.vet_visit_id == null) continue;
+    // CUL-2821 — the link fills only at the version the server sent (`visitLinkFillGate`): a
+    // trial taken off its visit holds a NULL the owner chose. The window's provenance has no
+    // writer that clears it, so it keeps filling whatever the version.
+    const gate = await visitLinkFillGate(db, 'diet_trials', t.id, t.updated_at);
+    if (!gate) continue;
     await db.runAsync(
       `UPDATE diet_trials SET
          target_duration_days_initial = COALESCE(target_duration_days_initial, ?),
          target_duration_set_at = COALESCE(target_duration_set_at, ?),
          target_duration_vet_directed = COALESCE(target_duration_vet_directed, ?),
          vet_visit_id = COALESCE(vet_visit_id, ?)
-       WHERE id = ? AND synced = 1`,
+       WHERE id = ? AND updated_at IS ? AND synced = 1`,
       [t.target_duration_days_initial ?? null, t.target_duration_set_at ?? null, vetDirected,
-       t.vet_visit_id ?? null, t.id],
+       gate.fill ? t.vet_visit_id ?? null : null, t.id, gate.localUpdatedAt],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);

@@ -216,3 +216,62 @@ describe('hydrate fills provenance on rows last-write-wins skips (CUL-1459, the 
     expect(after).toMatchObject({ updated_at: UPDATED_AT, synced: 1 });
   });
 });
+
+// CUL-2821 — the fill is refused when the phone's NULL is the NEWER fact.
+//
+// The sequence: the owner takes a course off its visit (NULL, a moved `updated_at`,
+// queued); a hydrate has already fetched the row as the server held it, link and all; the
+// push lands and marks the row synced; the hydrate then reaches its fill step. Before the
+// gate the fill wrote the old link back onto the synced row and queued nothing, so the
+// course's next edit pushed it over the server's NULL and the vet report went back to
+// naming the visit the owner had taken it off. The local row below is that moment: synced,
+// NULL, and written AFTER the fetched version. The first suite in this file is the control
+// that proves the fill still runs when the versions match.
+describe('hydrate does not put back a link the owner took off (CUL-2821)', () => {
+  /** The take off's own stamp, as a local write spells it: later than UPDATED_AT. */
+  const TAKEN_OFF_AT = '2026-09-21T10:00:00.000Z';
+
+  const takeOff = (table: string, id: string) =>
+    mockLocal.db!
+      .prepare(`UPDATE ${table} SET vet_visit_id = NULL, updated_at = ?, synced = 1 WHERE id = ?`)
+      .run(TAKEN_OFF_AT, id);
+
+  it('leaves a course NULL when the fetched row is older than the take off', async () => {
+    takeOff('medications', 'm-cerenia');
+
+    await hydrateFromCloud();
+
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('medications step failed'))).toBe(false);
+    expect(localRow('medications', 'm-cerenia')).toMatchObject({
+      vet_visit_id: null, updated_at: TAKEN_OFF_AT, synced: 1,
+    });
+  });
+
+  it('leaves a trial NULL too, and still fills the window provenance it never held', async () => {
+    takeOff('diet_trials', 't-vet-directed');
+
+    await hydrateFromCloud();
+
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('diet_trials step failed'))).toBe(false);
+    expect(localRow('diet_trials', 't-vet-directed')).toMatchObject({
+      vet_visit_id: null, target_duration_days_initial: 56, target_duration_vet_directed: 1,
+      updated_at: TAKEN_OFF_AT, synced: 1,
+    });
+    // A trial nobody touched still fills: the gate is per row.
+    expect(localRow('diet_trials', 't-owner-choice').vet_visit_id).toBe('visit-2');
+  });
+
+  it('reads the two spellings of one instant as the same version (C-40)', async () => {
+    // The phone's copy at the SAME instant as the server's, spelled the way a local write
+    // spells it. As text, '…00.000Z' sorts after '…00+00:00'; parsed, they are equal, and
+    // an equal version is the upgrade case the fill exists for.
+    const sameInstant = '2026-09-20T08:15:00.000Z';
+    expect(new Date(sameInstant).getTime()).toBe(new Date(UPDATED_AT).getTime());
+    expect(sameInstant > UPDATED_AT).toBe(true);
+    mockLocal.db!.prepare('UPDATE medications SET updated_at = ? WHERE id = ?').run(sameInstant, 'm-cerenia');
+
+    await hydrateFromCloud();
+
+    expect(localRow('medications', 'm-cerenia').vet_visit_id).toBe('visit-1');
+  });
+});
