@@ -4,6 +4,7 @@ import { syncPendingVetAppointments, syncPendingVetVisits } from '../lib/sync';
 import {
   addQuestion,
   questionFailureCopy,
+  readQuestions,
   removeQuestion,
   restoreQuestion,
   rewordQuestion,
@@ -87,18 +88,28 @@ export function useVisitQuestionEdits({ owner, questions, onChanged }: Args): Vi
 
   const toggleAsked = useCallback(
     (question: AppointmentQuestion) => {
-      const before = [...live.current.questions];
       const asked = !question.asked_at;
       // Optimistic: the tick is a fingertip target in a room, and a round trip to SQLite
       // before the box fills reads as a dead control.
       live.current.onChanged(
-        before.map((q) => (q.id === question.id ? { ...q, asked_at: asked ? new Date().toISOString() : null } : q)),
+        live.current.questions.map((q) => (q.id === question.id ? { ...q, asked_at: asked ? new Date().toISOString() : null } : q)),
       );
       write((o) => setQuestionAskedAt(o, question.id, asked)).catch((err) => {
         console.warn('[visit-questions] tick failed:', err);
-        // Back to what the record holds: an optimistic paint left up over a failed write
-        // is a record that lies.
-        live.current.onChanged(before);
+        // Back to what the RECORD holds, read now: an optimistic paint left up over a failed
+        // write is a record that lies, and so is a snapshot from before this tap, which
+        // would also undo a second tick that landed while this one was failing. If the
+        // record cannot be read either, only this row's own tick is put back.
+        const o = live.current.owner;
+        (o ? readQuestions(o) : Promise.reject(new Error('no record')))
+          .then((held) => live.current.onChanged(held))
+          .catch(() =>
+            live.current.onChanged(
+              live.current.questions.map((q) =>
+                q.id === question.id ? { ...q, asked_at: question.asked_at ?? null } : q,
+              ),
+            ),
+          );
         Alert.alert('That didn’t save', questionFailureCopy(err, true));
       });
     },

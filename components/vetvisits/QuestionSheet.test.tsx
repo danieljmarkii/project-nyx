@@ -192,6 +192,22 @@ describe('Remove (CV-04.2)', () => {
     expect(order).toEqual(['answer', 'remove']);
     expect(props.onRemove).toHaveBeenCalledTimes(1);
   });
+
+  it('a write that keeps failing never blocks the removal, and nothing is written to the removed question after', async () => {
+    // "Too long to save… remove a question" must not be the thing Remove waits on.
+    const onAnswer = jest.fn<Promise<void>, [string]>().mockRejectedValue(new QuestionRefused('too_long'));
+    const props = renderPanel({ onAnswer });
+    fireEvent.changeText(screen.getByTestId('question-field-answer'), 'A very long answer');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('question-remove'));
+    });
+    expect(props.onRemove).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    // The host unmounts the sheet; the unmount flush has nothing left to send.
+    screen.unmount();
+    await settle();
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('QuestionSheet, the panel in its own Modal', () => {

@@ -124,13 +124,19 @@ export default function VetVisitScreen() {
   const online = useIsOnline();
   const [openQuestionId, setOpenQuestionId] = useState<string | null>(null);
   const questionPanel = useRef<QuestionPanelHandle>(null);
+  // Counts the lists painted from a write. A focus re-read that began before a write landed
+  // holds the list from before it, so it keeps the questions on screen instead of its own.
+  const questionPaints = useRef(0);
   // Each question row's node, so focus goes back to the row its sheet was opened from.
   const questionRows = useRef(new Map<string, HostInstance>());
   const questionEdits = useVisitQuestionEdits({
     owner: detail ? { visitId: detail.visit.id } : null,
     questions: detail?.questions ?? [],
     // Painted from the write's own return, into the visit this page is still showing.
-    onChanged: (next) => setDetail((d) => (d ? { ...d, questions: next } : d)),
+    onChanged: (next) => {
+      questionPaints.current += 1;
+      setDetail((d) => (d ? { ...d, questions: next } : d));
+    },
   });
 
   const load = useCallback(async () => {
@@ -139,6 +145,7 @@ export default function VetVisitScreen() {
       setLoaded(true);
       return;
     }
+    const paintsAtStart = questionPaints.current;
     try {
       // The booking only widens the optional reports section, so its failure never blanks the visit.
       const [read, booking] = await Promise.all([
@@ -166,7 +173,11 @@ export default function VetVisitScreen() {
             readVisitConsequence(read.visit).catch(quiet('consequence', null)),
           ])
         : [null, [] as VisitCareAnswer[], null, null];
-      setDetail(read);
+      setDetail((shown) =>
+        read && shown && shown.visit.id === read.visit.id && questionPaints.current !== paintsAtStart
+          ? { ...read, questions: shown.questions }
+          : read,
+      );
       setBookingId(booking?.id ?? null);
       setRecheckBooking(recheck);
       setCareAnswers(answers ?? []);

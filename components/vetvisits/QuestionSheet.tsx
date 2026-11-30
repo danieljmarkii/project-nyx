@@ -83,6 +83,9 @@ export const QuestionPanel = forwardRef<QuestionPanelHandle, QuestionPanelProps>
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handlers = useRef({ onReword, onAnswer });
   handlers.current = { onReword, onAnswer };
+  // The panel can leave while a write is still in flight; nothing is painted after that.
+  const mounted = useRef(true);
+  useEffect(() => () => void (mounted.current = false), []);
 
   const flush = useCallback(async (): Promise<boolean> => {
     if (timer.current) {
@@ -94,13 +97,13 @@ export const QuestionPanel = forwardRef<QuestionPanelHandle, QuestionPanelProps>
     try {
       if (batch.text !== undefined && batch.text.trim().length > 0) await handlers.current.onReword(batch.text);
       if (batch.answer !== undefined) await handlers.current.onAnswer(batch.answer);
-      setFailure(null);
+      if (mounted.current) setFailure(null);
       return true;
     } catch (err) {
       // Keep the words queued, under anything typed since, so the next keystroke or the
       // next close tries again with all of it.
       pending.current = { ...batch, ...pending.current };
-      setFailure(questionFailureCopy(err));
+      if (mounted.current) setFailure(questionFailureCopy(err));
       return false;
     }
   }, []);
@@ -152,8 +155,16 @@ export const QuestionPanel = forwardRef<QuestionPanelHandle, QuestionPanelProps>
 
   function remove() {
     // Whatever was typed and not yet written goes first, so *Undo* brings back the
-    // question as the owner last had it. A failed flush does not stop the removal.
-    void flush().finally(onRemove);
+    // question as the owner last had it. A flush that FAILS does not stop the removal:
+    // removing a question is the way out the "too long to save" line itself names, so it
+    // must never be the thing that line blocks. The unwritten words are then let go on
+    // purpose (the owner is discarding the question they belong to), and *Undo* brings
+    // back the last wording the record holds. Nothing is left queued to be written to a
+    // question that is no longer there.
+    void flush().finally(() => {
+      pending.current = {};
+      onRemove();
+    });
   }
 
   const status = failure ?? (blank ? QUESTION_BLANK_LINE : online ? QUESTION_SAVED_LINE : QUESTION_OFFLINE_LINE);

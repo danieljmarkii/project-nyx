@@ -94,10 +94,12 @@ const mockRestore = jest.fn(async (_o: Owner, removed: Removed) => {
   mockList = [...mockList.slice(0, removed.index), removed.question, ...mockList.slice(removed.index)];
   return mockList;
 });
+const mockReadQuestions = jest.fn(async (_o: Owner) => mockList);
 jest.mock('../../lib/visitQuestionWrites', () => {
   const actual = jest.requireActual('../../lib/visitQuestionWrites');
   return {
     ...actual,
+    readQuestions: (o: Owner) => mockReadQuestions(o),
     setQuestionAskedAt: (o: Owner, id: string, asked: boolean) => mockSetAsked(o, id, asked),
     setQuestionAnswer: (o: Owner, id: string, answer: string) => mockAnswer(o, id, answer),
     rewordQuestion: (o: Owner, id: string, text: string) => mockReword(o, id, text),
@@ -152,6 +154,31 @@ describe('the tick (CV-04.1)', () => {
     });
     await waitFor(() => expect(screen.getByText('Raised · 2 of 2')).toBeTruthy());
     expect(alert).toHaveBeenCalledWith('That didn’t save', 'Try that again in a moment.');
+  });
+});
+
+describe('two ticks in a row, the first failing (code review, 2026-11-30)', () => {
+  it('the roll back is the RECORD, so the second tick that landed stays', async () => {
+    // Tap q1 (its write will fail, slowly), then q2 (lands at once).
+    let failFirst: (e: Error) => void = () => undefined;
+    mockSetAsked.mockImplementationOnce(() => new Promise((_res, rej) => { failFirst = rej; }));
+    jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await renderVisit();
+
+    fireEvent.press(screen.getByRole('checkbox', { name: `Asked: ${SEP_16_QUESTIONS[0]}` }));
+    await act(async () => {
+      fireEvent.press(screen.getByRole('checkbox', { name: `Asked: ${SEP_16_QUESTIONS[1]}` }));
+    });
+    // The second write has landed and painted the list it returned.
+    expect(mockSetAsked).toHaveBeenCalledTimes(2);
+
+    await act(async () => { failFirst(new Error('disk')); });
+    // The record: q1 still asked (its un-tick never landed), q2 un-ticked (it did).
+    await waitFor(() => expect(screen.getByText('Raised · 1 of 2')).toBeTruthy());
+    expect(screen.getByRole('checkbox', { name: `Asked: ${SEP_16_QUESTIONS[0]}` }).props.accessibilityState.checked).toBe(true);
+    expect(screen.getByRole('checkbox', { name: `Asked: ${SEP_16_QUESTIONS[1]}` }).props.accessibilityState.checked).toBe(false);
+    expect(mockReadQuestions).toHaveBeenCalledWith(OWNER);
   });
 });
 
