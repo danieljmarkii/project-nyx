@@ -17,11 +17,17 @@ interface Props {
    * plain text.
    */
   header?: boolean;
+  /** Only when the spoken label says more than the visible one ("Raised, 2 of 2 asked"). */
+  accessibilityLabel?: string;
 }
 
-export function SectionLabel({ label, style, header = false }: Props) {
+export function SectionLabel({ label, style, header = false, accessibilityLabel }: Props) {
   return (
-    <ThemedText accessibilityRole={header ? 'header' : undefined} style={[styles.label, style]}>
+    <ThemedText
+      accessibilityRole={header ? 'header' : undefined}
+      accessibilityLabel={accessibilityLabel}
+      style={[styles.label, style]}
+    >
       {label}
     </ThemedText>
   );

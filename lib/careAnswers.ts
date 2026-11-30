@@ -149,6 +149,118 @@ export async function readVisitCareAnswers(vetVisitId: string): Promise<Set<stri
   return new Set(rows.map((r) => r.symptom_type));
 }
 
+/** A standing *Talked about it* answer, as the visit page lists it (Correct the visit, CV-02.4). */
+export interface VisitCareAnswer {
+  id: string;
+  petId: string;
+  sign: string;
+  source: string;
+  /** 'YYYY-MM-DD', the day the answer is dated. */
+  anchorOn: string;
+  vetVisitId: string;
+}
+
+/**
+ * The answers this visit still stands by, one row each: the same predicate as
+ * `readVisitCareAnswers` (names the visit, retracts nothing, retracted by nothing), with
+ * the id a retraction needs. Oldest first, so the list holds its order across reads.
+ */
+export async function readVisitCareAnswerRows(vetVisitId: string): Promise<VisitCareAnswer[]> {
+  const rows = await getDb().getAllAsync<LocalCareAnswer & { created_at: string }>(
+    `SELECT a.* FROM care_acknowledgements a
+      WHERE a.vet_visit_id = ? AND a.retracts IS NULL
+        AND NOT EXISTS (SELECT 1 FROM care_acknowledgements r WHERE r.retracts = a.id)
+      ORDER BY a.created_at ASC, a.id ASC`,
+    [vetVisitId],
+  );
+  return rows.map((r) => ({
+    id: r.id, petId: r.pet_id, sign: r.symptom_type, source: r.source, anchorOn: r.anchor_on, vetVisitId,
+  }));
+}
+
+/**
+ * *Show on Home again* for one sign on one visit: every standing answer for that sign there
+ * is taken back, not only the row the page listed. A visit can hold two (answered again on
+ * a reopen after a reinstall, or a restore that raced), and retracting one while its twin
+ * stands would promise Home and leave the concern quiet (adversarial pass, CUL-2817).
+ * Returns how many were taken back; zero throws, as `retractCareAnswer` does for a row that
+ * is not there.
+ */
+export async function retractVisitSignAnswers(vetVisitId: string, sign: string, newId: () => string = uuid): Promise<number> {
+  const standing = await getDb().getAllAsync<{ id: string }>(
+    `SELECT a.id FROM care_acknowledgements a
+      WHERE a.vet_visit_id = ? AND a.symptom_type = ? AND a.retracts IS NULL
+        AND NOT EXISTS (SELECT 1 FROM care_acknowledgements r WHERE r.retracts = a.id)`,
+    [vetVisitId, sign],
+  );
+  if (standing.length === 0) throw new Error('care answer: nothing to take back');
+  for (const row of standing) await retractCareAnswer(row.id, newId);
+  return standing.length;
+}
+
+/**
+ * Undo of *Show on Home again*: the answer the owner just took back, written again.
+ *
+ * The table is append-only and a retraction cannot itself be retracted, so the way back is
+ * a NEW answer carrying the original's sign, source, day and visit. It goes through
+ * `recordCareAnswer`, so every refusal that guards a first answer guards this one.
+ *
+ * THIS IS THE QUIETER DIRECTION, and it is offered only as the reversal of a tap made
+ * seconds earlier (PM ruling 2026-11-29, CUL-2817 fork 3). It can restore what the record
+ * said and nothing else, so it refuses unless ALL of these hold, each read from the record
+ * and none from the caller's copy:
+ *   - the original is on this phone, names this visit, and is currently retracted;
+ *   - NO answer for that sign stands on the visit now (a second Undo, or a second tap in
+ *     one frame, would otherwise leave a twin that one *Show on Home again* cannot clear);
+ *   - the visit is still an exam on the record: not deleted, and `in_clinic` (a row whose
+ *     channel this phone never learned restores nothing, the louder side);
+ *   - the visit is still dated the day the answer is: a date that moved since would make
+ *     this an answer dated to a day the visit no longer has.
+ */
+export async function restoreCareAnswer(original: VisitCareAnswer, newId: () => string = uuid): Promise<string> {
+  const db = getDb();
+  const row = await db.getFirstAsync<LocalCareAnswer>(
+    `SELECT * FROM care_acknowledgements WHERE id = ? AND retracts IS NULL`,
+    [original.id],
+  );
+  if (!row || row.vet_visit_id !== original.vetVisitId) throw new Error('care answer: nothing to restore');
+  if (row.source !== 'at_vet_tick' && row.source !== 'visit_answer') {
+    throw new Error('care answer: not a visit answer');
+  }
+  const taken = await db.getFirstAsync<{ id: string }>(
+    `SELECT id FROM care_acknowledgements WHERE retracts = ? LIMIT 1`,
+    [original.id],
+  );
+  if (!taken) throw new Error('care answer: this answer still stands');
+  const twin = await db.getFirstAsync<{ id: string }>(
+    `SELECT a.id FROM care_acknowledgements a
+      WHERE a.vet_visit_id = ? AND a.symptom_type = ? AND a.retracts IS NULL
+        AND NOT EXISTS (SELECT 1 FROM care_acknowledgements r WHERE r.retracts = a.id)
+      LIMIT 1`,
+    [original.vetVisitId, row.symptom_type],
+  );
+  if (twin) throw new Error('care answer: an answer for this already stands');
+  // visit-read: anyContact — the one row this answer names, read to refuse anything but a live exam.
+  const visit = await db.getFirstAsync<{ channel: string | null; visited_at: string; deleted_at: string | null }>(
+    `SELECT channel, visited_at, deleted_at FROM vet_visits WHERE id = ? LIMIT 1`,
+    [original.vetVisitId],
+  );
+  if (!visit || visit.deleted_at) throw new Error('care answer: the visit is no longer on the record');
+  if (visit.channel && REMOTE_CHANNELS.has(visit.channel)) throw new CareAnswerRefused(original.vetVisitId, visit.channel);
+  if (visit.channel !== 'in_clinic') throw new Error('care answer: the visit is not known to be an exam');
+  if (visit.visited_at !== row.anchor_on) throw new Error('care answer: the visit’s date has moved');
+  return recordCareAnswer(
+    {
+      petId: row.pet_id,
+      sign: row.symptom_type as CareSign,
+      source: row.source,
+      anchorOn: row.anchor_on,
+      vetVisitId: original.vetVisitId,
+    },
+    newId,
+  );
+}
+
 /**
  * Take back every answer that still stands on this record (CUL-2767, Vet contacts R5). Run when a
  * saved visit is turned into a call, text or email: "Talked about it at this visit" stops being

@@ -17,8 +17,10 @@
 // THE TRIAL. The trial's own screen takes its pet from the route (`trialScreenHref`), so a
 // running trial's door needs no pet check. The screen shows the pet's CURRENT trial (the
 // running one, else one ended in the last 30 days), never a trial by id, so an ENDED trial's
-// row could open a different trial or none. An ended trial's row therefore stays text until
-// the screen can show a past trial by id.
+// row could open a different trial or none. An ended trial's row therefore opens the screen
+// only when the caller has asked which trial that screen would show and it is this one
+// (`screenTrialId`, read by `readTrialScreenTrialId`; PM ruling 2026-11-29, CUL-2817 fork 1).
+// Otherwise it stays text until the screen can show a past trial by id.
 import { medStripKeyForRegimen } from './medStrip';
 import { profileFocusHref, type ProfileFocusHref } from './profileFocus';
 import { trialScreenHref } from './trialRoute';
@@ -52,6 +54,13 @@ export function visitCourseHref(input: {
   return itemId ? { pathname: '/medication/[id]', params: { id: itemId } } : null;
 }
 
-export function visitTrialHref(input: { trial: { status: string }; visitPetId: string }): string | null {
-  return input.trial.status === 'active' ? trialScreenHref(input.visitPetId) : null;
+export function visitTrialHref(input: {
+  trial: { id?: string; status: string };
+  visitPetId: string;
+  /** The trial the pet's trial screen would show right now, or null when unknown or none. */
+  screenTrialId?: string | null;
+}): string | null {
+  if (input.trial.status === 'active') return trialScreenHref(input.visitPetId);
+  const shown = input.screenTrialId ?? null;
+  return shown !== null && input.trial.id === shown ? trialScreenHref(input.visitPetId) : null;
 }

@@ -212,6 +212,20 @@ export const TRIAL_FOR_CARD_SQL = `
 export const ENDED_TRIAL_GRACE_DAYS = 30;
 
 /**
+ * The id of the trial the pet's trial screen would show right now, or null for none.
+ *
+ * The same statement and the same grace as the card and the screen read
+ * (`TRIAL_FOR_CARD_SQL`), so a door that asks "would the screen show THIS trial" cannot
+ * disagree with the screen it opens (CUL-2817: a visit's ended-trial row). Throws on a
+ * failed read: null means "no trial", and a caller must not open a door on a guess.
+ */
+export async function readTrialScreenTrialId(petId: string, nowMs: number = Date.now()): Promise<string | null> {
+  const graceFrom = toLocalDayKey(new Date(nowMs - ENDED_TRIAL_GRACE_DAYS * 86_400_000));
+  const row = await getDb().getFirstAsync<{ id: string }>(TRIAL_FOR_CARD_SQL, [petId, graceFrom]);
+  return row?.id ?? null;
+}
+
+/**
  * The predicate's answers for the pet's card-eligible trial, and nothing else.
  *
  * ── WHY THIS IS ITS OWN EXPORT (B-616 PR 4) ─────────────────────────────────

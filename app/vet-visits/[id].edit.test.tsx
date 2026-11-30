@@ -4,8 +4,8 @@ import { router } from 'expo-router';
 import type { VetVisitDetail } from '../../lib/vetVisits';
 
 // Vet contacts PR-04 (CUL-2766), R12: *Edit* on a saved call, text or email opens the logging
-// sheet on it, and the save carries the channel the owner picked. A clinic visit's *Edit* is
-// How did it go?, as shipped, and so is every row while the flag is off.
+// sheet on it, and the save carries the channel the owner picked. A clinic visit has no *Edit*
+// since Correct the visit row 02 (CUL-2817): it is the one page's Visited face.
 
 jest.mock('expo-router', () => ({
   router: { back: jest.fn(), push: jest.fn(), replace: jest.fn(), canGoBack: jest.fn(() => true) },
@@ -26,7 +26,19 @@ jest.mock('../../store/petStore', () => ({
   resolveRecordPetName: (pets: Array<{ id: string; name: string }>, id: string | null | undefined) =>
     (id ? pets.find((p) => p.id === id)?.name : null) || 'your pet',
 }));
-jest.mock('../../lib/sync', () => ({ syncPendingVetVisits: jest.fn(() => Promise.resolve()) }));
+jest.mock('../../lib/sync', () => ({
+  syncPendingVetVisits: jest.fn(() => Promise.resolve()),
+  syncPendingMedications: jest.fn(() => Promise.resolve()),
+  syncPendingDietTrials: jest.fn(() => Promise.resolve()),
+}));
+jest.mock('../../lib/careAnswers', () => ({
+  CareAnswerRefused: class CareAnswerRefused extends Error {},
+  pushCareAnswers: jest.fn(async () => undefined),
+  readVisitCareAnswerRows: jest.fn(async () => []),
+  restoreCareAnswer: jest.fn(),
+  retractVisitSignAnswers: jest.fn(async () => 0),
+}));
+jest.mock('../../lib/dietTrialFacts', () => ({ readTrialScreenTrialId: jest.fn(async () => null) }));
 jest.mock('../../components/vetvisits/VisitReports', () => ({ VisitReports: () => null }));
 jest.mock('../../components/vetvisits/VisitDetailBody', () => ({ VisitDetailBody: () => null }));
 jest.mock('../../lib/visitPaperwork', () => ({ captureVisitResults: jest.fn() }));
@@ -42,6 +54,8 @@ jest.mock('../../lib/vetVisits', () => {
     ...actual,
     readVetVisitDetail: jest.fn(async () => mockDetail),
     readAppointmentForVisit: jest.fn(async () => null),
+    readRecheckBooking: jest.fn(async () => null),
+    readVisitConsequence: jest.fn(async () => ({ isLatest: false, dayRelation: 'before_today' })),
     updateVisitDetails: (id: string, patch: Record<string, unknown>) => mockUpdate(id, patch),
   };
 });
@@ -91,17 +105,23 @@ it('Edit on a call, flag off, still opens the contact sheet, never How did it go
   expect(screen.getByText('A call with the vet')).toBeTruthy();
 });
 
+// Correct the visit row 02 (CUL-2817, D2): a clinic visit has no *Edit*. Each fact corrects
+// in the page's own sheet, and ⋯ holds *Share*. A row whose channel the phone never learned
+// reads as a clinic visit, as it always has.
 it.each([
   ['a clinic visit, flag on', 'in_clinic', true],
   ['a clinic visit, flag off', 'in_clinic', false],
   ['a row whose channel the phone never learned, flag on', null, true],
   ['a row whose channel the phone never learned, flag off', null, false],
-])('Edit on %s is How did it go?, as shipped', async (_name, channel, on) => {
+])('%s has no Edit: ⋯ and the fact rows instead', async (_name, channel, on) => {
   mockContactsOn = on;
   mockDetail = detail(channel);
   render(<VetVisitScreen />);
-  fireEvent.press(await screen.findByText('Edit'));
-  expect(router.push).toHaveBeenCalledWith('/vet-visits/after?visit=v1');
+  expect(await screen.findByRole('button', { name: 'More options' })).toBeTruthy();
+  expect(screen.queryByText('Edit')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Edit Nyx’s visit' })).toBeNull();
+  expect(screen.getByTestId('visit-fact-date')).toBeTruthy();
+  expect(router.push).not.toHaveBeenCalled();
   expect(screen.queryByText('How did you hear from the vet?')).toBeNull();
 });
 

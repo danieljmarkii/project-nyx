@@ -154,14 +154,14 @@ describe('VisitDetailBody — a contact reads as itself (D2, D3)', () => {
     expect(screen.getByText('Your vet report shows these texts. No exam.')).toBeTruthy();
   });
 
-  it('a clinic visit is the shipped page (the record decides, no switch reaches the body)', () => {
-    const clinic = detail(visitRecord({ channel: 'in_clinic' }));
-    render(<VisitDetailBody {...bodyProps(clinic)} />);
-    const onTree = JSON.stringify(tree());
+  // Since Correct the visit row 02 (CUL-2817) a clinic visit is the one page's Visited face,
+  // drawn by the host; this body draws a contact or nothing.
+  it('a clinic visit is not drawn by the contact body (the record decides, no switch reaches it)', () => {
+    render(<VisitDetailBody {...bodyProps(detail(visitRecord({ channel: 'in_clinic' })))} />);
+    expect(tree()).toBeNull();
     screen.unmount();
     render(<VisitDetailBody {...bodyProps(detail(withoutChannel(visitRecord({ channel: 'in_clinic' }))))} />);
-    expect(onTree).toEqual(JSON.stringify(tree()));
-    expect(screen.getByText('Ear, still shaking her head')).toBeTruthy();
+    expect(tree()).toBeNull();
   });
 
   // CUL-2830 (PM ruling 2026-11-20): the RECORD decides. A phone whose Early access switch is
@@ -179,7 +179,7 @@ describe('VisitDetailBody — a contact reads as itself (D2, D3)', () => {
   it('an unknown channel (never learned by this phone) reads as shipped, never as a contact', () => {
     render(<VisitDetailBody {...bodyProps(detail(visitRecord({ channel: null })))} />);
     expect(screen.queryByText('Nyx’s call')).toBeNull();
-    expect(screen.getByText('Ear, still shaking her head')).toBeTruthy();
+    expect(tree()).toBeNull();
   });
 });
 

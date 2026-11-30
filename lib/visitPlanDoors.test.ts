@@ -78,8 +78,20 @@ describe('visitTrialHref (CUL-2759)', () => {
     expect(parseTrialRouteParams({ pet: decodeURIComponent(pet) })).toEqual({ petId: 'pet-a' });
   });
 
-  it('leaves an ended trial as text: the screen shows the current trial, never one by id', () => {
-    expect(visitTrialHref({ trial: { status: 'completed' }, visitPetId: 'pet-a' })).toBeNull();
-    expect(visitTrialHref({ trial: { status: 'abandoned' }, visitPetId: 'pet-a' })).toBeNull();
+  it('leaves an ended trial as text when nobody has said which trial the screen shows', () => {
+    expect(visitTrialHref({ trial: { id: 't1', status: 'completed' }, visitPetId: 'pet-a' })).toBeNull();
+    expect(visitTrialHref({ trial: { id: 't1', status: 'abandoned' }, visitPetId: 'pet-a' })).toBeNull();
+    expect(visitTrialHref({ trial: { id: 't1', status: 'completed' }, visitPetId: 'pet-a', screenTrialId: null })).toBeNull();
+  });
+
+  // CUL-2817 fork 1 (PM, 2026-11-29): the screen shows the pet's CURRENT trial, never one by
+  // id, so an ended row opens it only when the screen would show this very trial.
+  it('opens an ended trial only when the trial screen would show THAT trial', () => {
+    const href = visitTrialHref({ trial: { id: 't1', status: 'completed' }, visitPetId: 'pet-a', screenTrialId: 't1' });
+    expect(href).toBe(visitTrialHref({ trial: { status: 'active' }, visitPetId: 'pet-a' }));
+    // The screen would show a different trial (a newer one is running): the row stays text.
+    expect(visitTrialHref({ trial: { id: 't1', status: 'completed' }, visitPetId: 'pet-a', screenTrialId: 't2' })).toBeNull();
+    // A trial with no id can never be matched to the screen's.
+    expect(visitTrialHref({ trial: { status: 'completed' }, visitPetId: 'pet-a', screenTrialId: 't1' })).toBeNull();
   });
 });
