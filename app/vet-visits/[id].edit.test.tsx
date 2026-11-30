@@ -7,6 +7,15 @@ import type { VetVisitDetail } from '../../lib/vetVisits';
 // sheet on it, and the save carries the channel the owner picked. A clinic visit has no *Edit*
 // since Correct the visit row 02 (CUL-2817): it is the one page's Visited face.
 
+// The trial setup opens here only after *Switched* on the day (row 11); its picker pulls in storage.
+jest.mock('../../components/profile/StartTrialModal', () => ({ StartTrialModal: () => null }));
+// This suite's subject is a saved visit. An id no visit answers goes on to the booking read
+// (row 11), stood in for here by the answer "no booking either"; `[id].today.test.tsx`
+// drives the real one.
+jest.mock('../../components/vetvisits/TodayVisit', () => ({
+  TodayVisit: ({ renderState }: { renderState: (state: 'missing', retry: () => void) => unknown }) =>
+    renderState('missing', () => undefined),
+}));
 jest.mock('expo-router', () => ({
   router: { back: jest.fn(), push: jest.fn(), replace: jest.fn(), canGoBack: jest.fn(() => true) },
   useFocusEffect: (cb: () => void | (() => void)) => {

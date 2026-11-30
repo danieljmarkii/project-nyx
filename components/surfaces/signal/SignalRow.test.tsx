@@ -476,7 +476,8 @@ describe('a booked visit', () => {
     const r = render(<SignalRow cached={quiet({ ...upcoming, passed: true })} petId="p1" onOpen={onOpen} generatedAt={null} />);
     expect(r.getByTestId('signal-row-booked-text').props.children).toBe("Nov 14's visit. How did it go?");
     fireEvent.press(r.getByTestId('signal-row'));
-    expect(mockPushRoute).toHaveBeenCalledWith('/vet-visits/after?appointment=appt-1');
+    // The one page, which reads the id as a booking and draws its Today face (CUL-2929).
+    expect(mockPushRoute).toHaveBeenCalledWith('/vet-visits/appt-1');
     expect(onOpen).not.toHaveBeenCalled();
   });
 

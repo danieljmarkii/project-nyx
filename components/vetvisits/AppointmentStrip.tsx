@@ -9,6 +9,7 @@ import { useAppActive } from '../../hooks/useAppActive';
 import { usePetStore } from '../../store/petStore';
 import { useSyncStore } from '../../store/syncStore';
 import { syncPendingVetAppointments } from '../../lib/sync';
+import { howDidItGoHref } from '../../lib/visitPageDoors';
 import {
   appointmentTimeKnown,
   cancelVetAppointment,
@@ -199,7 +200,7 @@ export function AppointmentStrip() {
   // it spends no ask (the ask belongs to the passed-day face, and backing out of the
   // capture leaves this door here for later today), and `guards/homeWrites.test.ts`
   // still allows this file exactly one write, *It didn't*.
-  const openHowDidItGo = () => router.push({ pathname: '/vet-visits/after', params: { appointment: id } });
+  const openHowDidItGo = () => router.push(howDidItGoHref(id) as never);
 
   const onDidntHappen = async () => {
     // HOME KEEPS ITS CONFIRM AND GAINS NO UNDO (CUL-2823, D4). The vet page's and
@@ -314,7 +315,7 @@ export function AppointmentStrip() {
                 // Home's single ask already spent. The list's own door (index.tsx)
                 // always did this correctly; this one now matches it.
                 await dismissAsk();
-                router.push({ pathname: '/vet-visits/after', params: { appointment: id } });
+                router.push(howDidItGoHref(id) as never);
               }}
             />
             <Door label="It didn’t" onPress={onDidntHappen} />

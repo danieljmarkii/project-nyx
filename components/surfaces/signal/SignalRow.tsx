@@ -19,6 +19,7 @@ import { StackedCompare } from '../../home/SignalReceipts';
 import { DoorMark } from '../home/DoorMark';
 import { GUTTER_RAIL } from '../home/HomeCard';
 import { ThemedText } from '../../ui/ThemedText';
+import { howDidItGoHref } from '../../../lib/visitPageDoors';
 
 // SignalRow — one Signal finding on Home under Design v2 (CUL-1270 · D1 = B; design
 // authority `docs/culprit-design-v2-device-mockups.html` §01, "The ruled design (B)").
@@ -190,7 +191,7 @@ export function SignalRow({ cached, petId, onOpen, isLead = false, generatedAt, 
   const quiet = booked?.kind === 'quiet';
   const howDidItGo = booked?.howDidItGoFor ?? null;
   const open = howDidItGo !== null
-    ? () => router.push(`/vet-visits/after?appointment=${encodeURIComponent(howDidItGo)}` as never)
+    ? () => router.push(howDidItGoHref(howDidItGo) as never)
     : () => onOpen(finding);
 
   const safety = finding.priorityClass === 'safety';

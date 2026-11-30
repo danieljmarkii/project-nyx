@@ -1,6 +1,5 @@
 import { endActiveTrial, extendTrial, TrialEndRefused, TrialWindowRefused } from './dietTrialSetup';
 import type { TrialStopReason } from './dietTrialCompletion';
-import { getDb } from './db';
 import { linkVetDocumentVisit } from './vetDocumentLibrary';
 import { extendedTrialLine } from './vetVisitPlan';
 import { forgetPaperwork } from './visitPaperwork';
@@ -9,6 +8,8 @@ import {
   linkTrialToVisit,
   localDateKey,
   logVisitFromAppointment,
+  readAppointmentById,
+  visitLoggedFrom,
   type AppointmentDetail,
 } from './vetVisits';
 
@@ -114,13 +115,9 @@ export async function saveVisitOnTheDay(input: DaySaveInput): Promise<DaySaveRes
   } catch (err) {
     // The writer refuses a booking that is gone or already logged, and rolls its own INSERT
     // back. Asked of the record, so "already saved" is told apart from a write that failed.
-    const rows = await getDb()
-      .getAllAsync<{ vet_visit_id: string | null }>(
-        'SELECT vet_visit_id FROM vet_appointments WHERE id = ? AND deleted_at IS NULL LIMIT 1',
-        [appointment.id],
-      )
-      .catch(() => []);
-    const existing = rows[0]?.vet_visit_id;
+    // Through the one reader of the booking (`guards/visitReaders.test.ts`).
+    const row = await readAppointmentById(appointment.id).catch(() => null);
+    const existing = row ? visitLoggedFrom(row) : null;
     if (existing) throw new DaySaveAlreadyLogged(existing);
     throw err;
   }

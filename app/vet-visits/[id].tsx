@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { Alert, ScrollView, Share, StyleSheet, TouchableOpacity, View, type HostInstance } from 'react-native';
 import { MoreHorizontal } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -7,6 +7,8 @@ import { colorRoles, theme } from '../../constants/theme';
 import { Header } from '../../components/ui';
 import { ThemedText } from '../../components/ui/ThemedText';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
+import { StartTrialModal } from '../../components/profile/StartTrialModal';
+import { TodayVisit } from '../../components/vetvisits/TodayVisit';
 import { VisitDetailBody } from '../../components/vetvisits/VisitDetailBody';
 import { VisitPage, type VisitFactField } from '../../components/vetvisits/VisitPage';
 import { VisitReports } from '../../components/vetvisits/VisitReports';
@@ -67,11 +69,28 @@ import { isRemoteChannel, recordNoun } from '../../lib/vetContacts';
 // here; a read that only widens an optional section never blanks the visit when it fails.
 // Every write is keyed on the visit's own id and pet, never the active pet (CV-02.7).
 //
+// THE ID IS A VISIT OR A BOOKING (row 11, CUL-2929; CV-11.0). Every door lands here. The id
+// is read as a visit first; when no visit answers, `TodayVisit` reads it as a booking and
+// draws the Today face, with this screen's own loading, failed and missing states. *Save*
+// there turns the page: the same screen re-reads under the new visit's id, no navigation.
+// *Switched* on the day opens the trial setup here, over the Visited face, once the visit
+// it belongs to exists (PM, 2026-11-30, call A), as this screen's one Modal.
+//
 // *Delete* is still VV-6's, gated on CUL-19 deploying the reader that honours
 // `deleted_at` — a control that soft-deletes a visit the live report still counts
 // would move nothing an owner can see.
 export default function VetVisitScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id: routeId } = useLocalSearchParams<{ id: string }>();
+  // The visit a booking on this route became (row 11): set by *Save* on the Today face, or
+  // by opening a booking that is already logged. It wins over the route's id from then on.
+  const [turnedVisitId, setTurnedVisitId] = useState<string | null>(null);
+  const id = turnedVisitId ?? routeId;
+  // The Today face's ⋯, handed up while a booking is on screen; null on every other state.
+  const [bookingMenu, setBookingMenu] = useState<(() => void) | null>(null);
+  // *Switched* was chosen on the day: the trial setup opens once the visit is on screen.
+  const [trialSetup, setTrialSetup] = useState(false);
+  // The setup was left for `/food-capture`; consumed once on the way back (C-22).
+  const resumeTrialSetup = useRef(false);
   const pets = usePetStore((s) => s.pets);
   // Read only to decide whether a course's door may open the Pet tab, which draws the active
   // pet (`lib/visitPlanDoors.ts`); the page itself names the RECORD's pet.
@@ -204,8 +223,25 @@ export default function VetVisitScreen() {
   useFocusEffect(
     useCallback(() => {
       load();
+      if (resumeTrialSetup.current) {
+        resumeTrialSetup.current = false;
+        setTrialSetup(true);
+      }
     }, [load]),
   );
+
+  // The booking has its visit: turn the page to it, on this screen (CV-11.2).
+  const handleTurned = useCallback((visitId: string, opts: { openTrialSetup: boolean }) => {
+    setBookingMenu(null);
+    setLoading(true);
+    setLoaded(false);
+    setTrialSetup(opts.openTrialSetup);
+    setTurnedVisitId(visitId);
+  }, []);
+  const handleBookingMenu = useCallback((open: (() => void) | null) => {
+    // A function in state needs the updater form, or React calls it.
+    setBookingMenu(() => open);
+  }, []);
 
   // The RECORD's pet, never the active one (CUL-574 / AC 11): open a visit, switch
   // the store's active pet, and this screen still names the pet whose visit it is.
@@ -525,6 +561,33 @@ export default function VetVisitScreen() {
     />
   ) : null;
 
+  // The page's three non-record states, shared by both readers of the id (CV-02.8).
+  const stateNode = (state: 'loading' | 'failed' | 'missing', retry: () => void): ReactNode =>
+    state === 'loading' ? (
+        <View style={styles.centre}>
+          <WhorlSpinner size="md" ground="day" />
+        </View>
+    ) : state === 'failed' ? (
+        <View style={styles.centre}>
+          <ThemedText style={styles.missing}>This visit could not be opened just now.</ThemedText>
+          <TouchableOpacity
+            onPress={retry}
+            style={styles.retry}
+            accessibilityRole="button"
+            accessibilityLabel="Try again"
+          >
+            <ThemedText style={styles.retryText}>Try again</ThemedText>
+          </TouchableOpacity>
+        </View>
+    ) : (
+        // The read answered and the row is not there — deleted on another device,
+        // or a stale link. A DIFFERENT sentence from the failure above, because
+        // they are different facts and only one of them is worth retrying.
+        <View style={styles.centre}>
+          <ThemedText style={styles.missing}>This visit is no longer on the record.</ThemedText>
+        </View>
+    );
+
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Header
@@ -534,7 +597,21 @@ export default function VetVisitScreen() {
           // Absent, never `disabled`, while the read is in flight or the row is gone:
           // `disabled` is an accessibility CLAIM that a control exists and is unavailable,
           // and here no control exists at all (C-7).
-          !detail ? undefined : editsAsContact ? (
+          !detail ? (
+            bookingMenu ? (
+              // ⋯ on a booking (CV-11.0): *Change this appointment* and *It didn't happen*.
+              <TouchableOpacity
+                onPress={bookingMenu}
+                activeOpacity={0.7}
+                hitSlop={HEADER_HIT}
+                accessibilityRole="button"
+                accessibilityLabel="More options"
+                testID="booking-more"
+              >
+                <MoreHorizontal size={22} color={theme.colorTextSecondary} strokeWidth={2} />
+              </TouchableOpacity>
+            ) : undefined
+          ) : editsAsContact ? (
             // A call, text or email keeps its shipped pair (Vet contacts R12).
             <View style={styles.headerActions}>
               <TouchableOpacity
@@ -626,27 +703,22 @@ export default function VetVisitScreen() {
           )}
         </ScrollView>
       ) : failed ? (
-        <View style={styles.centre}>
-          <ThemedText style={styles.missing}>This visit could not be opened just now.</ThemedText>
-          <TouchableOpacity
-            onPress={() => {
-              setLoading(true);
-              load();
-            }}
-            style={styles.retry}
-            accessibilityRole="button"
-            accessibilityLabel="Try again"
-          >
-            <ThemedText style={styles.retryText}>Try again</ThemedText>
-          </TouchableOpacity>
-        </View>
+        stateNode('failed', () => {
+          setLoading(true);
+          load();
+        })
+      ) : loaded && id ? (
+        // No visit answers this id. It may be a booking: the Today face reads it, and says
+        // the page's own missing line when it is neither (CV-11.0).
+        <TodayVisit
+          key={id}
+          bookingId={id}
+          onTurned={handleTurned}
+          renderState={stateNode}
+          onMenuChange={handleBookingMenu}
+        />
       ) : loaded ? (
-        // The read answered and the row is not there — deleted on another device,
-        // or a stale link. A DIFFERENT sentence from the failure above, because
-        // they are different facts and only one of them is worth retrying.
-        <View style={styles.centre}>
-          <ThemedText style={styles.missing}>This visit is no longer on the record.</ThemedText>
-        </View>
+        stateNode('missing', () => undefined)
       ) : null}
 
       {detail && !editsAsContact ? (
@@ -684,6 +756,34 @@ export default function VetVisitScreen() {
               .filter((line): line is string => line !== null)
               .join(' ') || null
           }
+        />
+      ) : null}
+
+      {/* *Switched*, chosen on the day (row 11, call A). Mounted only while no sheet is up,
+          so the page still presents one Modal (CUL-662). Its `blocked` step ends the running
+          trial as part of starting the next; closing it leaves the trial running and linked. */}
+      {trialSetup && detail && !editsAsContact && sheet === null ? (
+        <StartTrialModal
+          visible
+          petId={detail.visit.pet_id}
+          petName={petName}
+          species={pets.find((p) => p.id === detail.visit.pet_id)?.species ?? null}
+          vetVisitId={detail.visit.id}
+          onClose={() => setTrialSetup(false)}
+          onStarted={() => {
+            setTrialSetup(false);
+            void load();
+          }}
+          onAddFood={() => {
+            // `returnTo=back` brings the owner back here; the ref re-opens the setup on focus.
+            resumeTrialSetup.current = true;
+            setTrialSetup(false);
+            router.push('/food-capture?returnTo=back');
+          }}
+          onLogFirstMeal={() => {
+            setTrialSetup(false);
+            router.push('/log?type=meal');
+          }}
         />
       ) : null}
 
