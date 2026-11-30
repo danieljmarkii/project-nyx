@@ -53,6 +53,7 @@ import { BookVisitSheet, type BookVisitSubmit } from '../../components/vetvisits
 import { visitCourseHref, visitTrialHref } from '../../lib/visitPlanDoors';
 import { captureVisitResults, type VisitResultsSource } from '../../lib/visitPaperwork';
 import { isDocumentPickerAvailable } from '../../lib/vetDocumentCapture';
+import { forgetDayPlan, readDayPlan } from '../../lib/visitDayPlan';
 import { visitToPlainText } from '../../lib/visitShareText';
 import { isRemoteChannel, recordNoun } from '../../lib/vetContacts';
 
@@ -92,6 +93,9 @@ export default function VetVisitScreen() {
   // The setup was left for `/food-capture`; consumed once on the way back (C-22).
   const resumeTrialSetup = useRef(false);
   const pets = usePetStore((s) => s.pets);
+  // Read by the load's one sentence, without making the read depend on the list's identity.
+  const petsRef = useRef(pets);
+  petsRef.current = pets;
   // Read only to decide whether a course's door may open the Pet tab, which draws the active
   // pet (`lib/visitPlanDoors.ts`); the page itself names the RECORD's pet.
   const activePetId = usePetStore((s) => s.activePet?.id ?? null);
@@ -198,6 +202,19 @@ export default function VetVisitScreen() {
           : read,
       );
       setBookingId(booking?.id ?? null);
+      // A choice for the trial still held for this visit's booking was never written: Save
+      // drops it once it is applied, so one found here means the app died between the visit
+      // and the trial (CUL-2942). Said once, on the visit it belonged to, then dropped.
+      if (read && booking) {
+        const unwritten = await readDayPlan(booking.id).catch(() => null);
+        if (unwritten) {
+          await forgetDayPlan(booking.id);
+          Alert.alert(
+            'The trial didn’t change',
+            `What you chose for ${resolveRecordPetName(petsRef.current, read.visit.pet_id)}’s trial when you saved this visit was not written. You can change the trial from its own screen.`,
+          );
+        }
+      }
       setRecheckBooking(recheck);
       setCareAnswers(answers ?? []);
       setCareAnswersKnown(answers !== null);

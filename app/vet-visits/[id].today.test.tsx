@@ -630,6 +630,48 @@ describe('a held choice never goes quietly (adversarial pass 1, B1)', () => {
     expect(trial()).toMatchObject({ status: 'active', ended_at: null, stopped_reason: null });
   });
 
+  it('a kill between the visit and the trial write is said when the visit is next opened (CUL-2942)', async () => {
+    // What the phone holds after that kill: the visit, the booking logged as it, the trial
+    // untouched, and the choice still in the store because Save never got to drop it.
+    insert('vet_visits', {
+      id: 'v-1', pet_id: 'pet-nyx', visited_at: localDateKey(noon(0)), channel: 'in_clinic',
+      created_at: SEEDED_AT, updated_at: SEEDED_AT, synced: 1,
+    });
+    seedBooking({ vet_visit_id: 'v-1' });
+    seedTrial();
+    const AsyncStorage = require('@react-native-async-storage/async-storage').default ?? require('@react-native-async-storage/async-storage');
+    await AsyncStorage.setItem('nyx.visitDayPlan', JSON.stringify({
+      'b-1': { verdict: 'ended', trialId: 't-1', endOn: localDateKey(new Date()), reason: 'refused' },
+    }));
+
+    // Opened as the VISIT, the way History or the vet page would.
+    mockRouteId = 'v-1';
+    const r = render(<VetVisitScreen />);
+    await screen.findByTestId('visit-page');
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('The trial didn’t change', expect.stringContaining('Nyx’s trial')));
+    expect(await readDayPlan('b-1')).toBeNull();
+    expect(trial()).toMatchObject({ status: 'active', stopped_reason: null });
+
+    // Once: the next open has nothing left to say.
+    r.unmount();
+    alertSpy.mockClear();
+    render(<VetVisitScreen />);
+    await screen.findByTestId('visit-page');
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it('a normal Save leaves nothing held, so the visit it turns to says nothing', async () => {
+    seedBooking();
+    seedTrial();
+    await open();
+    fireEvent.press(screen.getByText('Keep'));
+    await screen.findByText('Keeps going. Written when you save the visit.');
+    fireEvent.press(screen.getByTestId('today-save'));
+    await screen.findByTestId('visit-page');
+    await waitFor(() => expect(trial().vet_visit_id).toBe(visits()[0].id));
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
   it('the day’s Save drops the room’s concern ticks, so no later screen turns them into answers', async () => {
     seedBooking();
     await open();
