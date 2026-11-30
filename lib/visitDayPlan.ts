@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { TrialStopReason } from './dietTrialCompletion';
 import type { PendingTrialPlan } from './visitDaySave';
 
 // What the owner chose for the trial on the Today face, kept until Save (Correct the visit
@@ -24,6 +25,26 @@ const MAX_TRACKED_BOOKINGS = 20;
 
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * The only reasons an ending may carry: the six stopped-early tokens and `completed`. The
+ * column is free TEXT that a vet reads and the report routes on (`refused` turns on its
+ * refusal lines), and `endActiveTrial` takes what it is handed, so a stored value outside
+ * this set is dropped here rather than written (adversarial pass 2). Typed as a full record
+ * so a token added to `TrialStopReason` fails the build until it is decided here.
+ */
+const END_REASONS: Record<TrialStopReason | 'completed', true> = {
+  refused: true,
+  cost: true,
+  too_hard: true,
+  vet_advised: true,
+  symptoms_resolved: true,
+  other: true,
+  completed: true,
+};
+function isEndReason(value: unknown): value is TrialStopReason | 'completed' {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(END_REASONS, value);
+}
+
 /** A stored value, or null when it is not a plan this build can write (dropped, never guessed at). */
 export function parsePendingPlan(value: unknown): PendingTrialPlan | null {
   if (!value || typeof value !== 'object') return null;
@@ -44,8 +65,8 @@ export function parsePendingPlan(value: unknown): PendingTrialPlan | null {
     case 'ended':
       // An ending with no day or no reason is never written (CUL-1090), so it is never restored.
       if (typeof v.endOn !== 'string' || !DAY_KEY.test(v.endOn)) return null;
-      if (typeof v.reason !== 'string' || v.reason.length === 0) return null;
-      return { verdict: 'ended', trialId: v.trialId, endOn: v.endOn, reason: v.reason as never };
+      if (!isEndReason(v.reason)) return null;
+      return { verdict: 'ended', trialId: v.trialId, endOn: v.endOn, reason: v.reason };
     default:
       return null;
   }

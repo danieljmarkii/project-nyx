@@ -69,6 +69,7 @@ import {
   bookingVisitDay,
   WRITTEN_AT_SAVE,
   pendingPlanLine,
+  planFitsTrial,
   saveVisitOnTheDay,
   type PendingTrialPlan,
 } from './visitDaySave';
@@ -332,6 +333,22 @@ describe('saveVisitOnTheDay: the plan writes at Save, link first (CV-11.4)', () 
     await save({ verdict: 'ended', trialId: 't-1', endOn: '2026-09-16', reason: 'refused' }, ['g-1']);
     expect(trialAtFirstLink).toMatchObject({ status: 'abandoned', stopped_reason: 'refused' });
     expect(mockForgetPlan).toHaveBeenCalledWith('b-1');
+  });
+
+  it('an end day outside the trial is never written, link included (adversarial pass 2)', async () => {
+    seedBooking();
+    seedTrial();
+    const before = trial();
+    // The day before the trial began (Aug 4).
+    const res = await save({ verdict: 'ended', trialId: 't-1', endOn: '2026-08-03', reason: 'refused' });
+    expect(res.plan).toEqual({ kind: 'not_written' });
+    expect(trial()).toEqual(before);
+    expect(all('vet_visits')).toHaveLength(1);
+    expect(planFitsTrial({ verdict: 'ended', trialId: 't', endOn: '2026-08-04', reason: 'refused' }, '2026-08-04', NOW)).toBe(true);
+    expect(planFitsTrial({ verdict: 'ended', trialId: 't', endOn: '2026-09-16', reason: 'refused' }, '2026-08-04', NOW)).toBe(true);
+    expect(planFitsTrial({ verdict: 'ended', trialId: 't', endOn: '2026-08-03', reason: 'refused' }, '2026-08-04', NOW)).toBe(false);
+    expect(planFitsTrial({ verdict: 'ended', trialId: 't', endOn: '2026-09-17', reason: 'refused' }, '2026-08-04', NOW)).toBe(false);
+    expect(planFitsTrial({ verdict: 'keep', trialId: 't' }, '2026-08-04', NOW)).toBe(true);
   });
 
   it('with no chip chosen, Save leaves the trial byte for byte alone', async () => {

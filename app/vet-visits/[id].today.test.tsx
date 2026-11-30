@@ -516,7 +516,11 @@ describe('a held choice never goes quietly (adversarial pass 1, B1)', () => {
 
     await open();
     await waitFor(() =>
-      expect(alertSpy).toHaveBeenCalledWith('The trial changed since you chose', expect.stringContaining('wasn’t written')),
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Your choice for the trial wasn’t kept',
+        // An ending carries a reason, and the owner is told that it went too.
+        expect.stringMatching(/wasn’t written.*The reason you gave for ending it was not saved\./),
+      ),
     );
     // No chip stays selected on the new trial's row, and nothing is held.
     expect(screen.queryByTestId('today-plan-line')).toBeNull();
@@ -548,6 +552,82 @@ describe('a held choice never goes quietly (adversarial pass 1, B1)', () => {
     expect(alertSpy).toHaveBeenCalledWith('The visit is saved. The trial didn’t change', expect.stringContaining('was not written'));
     expect(await readDayPlan('b-1')).toBeNull();
     expect(trial().vet_visit_id).toBeNull();
+    // The room's ticks go with the booking's turn on this path too.
+    expect(mockClearTicks).toHaveBeenCalledWith('b-1');
+  });
+
+  it('a trial read that FAILS once is not "no trial": the held reason is kept, nothing false is said, and it comes back (pass 2)', async () => {
+    seedBooking();
+    seedTrial();
+    const r = await open();
+    await chooseEndedRefused();
+    const held = await readDayPlan('b-1');
+    r.unmount();
+
+    // Relaunch, and the trial read throws this once (a busy database).
+    const real = mockDb.prepare.bind(mockDb);
+    const spy = jest.spyOn(mockDb, 'prepare').mockImplementation((sql: string) => {
+      if (/FROM diet_trials/.test(sql)) throw new Error('SQLITE_BUSY');
+      return real(sql);
+    });
+    const second = await open();
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(await readDayPlan('b-1')).toEqual(held);
+    spy.mockRestore();
+    second.unmount();
+    expect(await readDayPlan('b-1')).toEqual(held);
+
+    // The read answers next time: the choice is back on its row, and Save writes it.
+    await open();
+    expect(await screen.findByText('Ends today. Written when you save the visit.')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('today-save'));
+    await screen.findByTestId('visit-page');
+    expect(trial()).toMatchObject({ status: 'abandoned', stopped_reason: (held as { reason: string }).reason });
+  });
+
+  it('a Save over a trial read that never answered says the held choice was not written, never writes it unseen', async () => {
+    seedBooking();
+    seedTrial();
+    const r = await open();
+    await chooseEndedRefused();
+    r.unmount();
+    const real = mockDb.prepare.bind(mockDb);
+    const spy = jest.spyOn(mockDb, 'prepare').mockImplementation((sql: string) => {
+      if (/FROM diet_trials/.test(sql)) throw new Error('SQLITE_BUSY');
+      return real(sql);
+    });
+    await open();
+    // Only the face's own trial read failed; the database answers again from here.
+    spy.mockRestore();
+    expect(screen.queryByTestId('today-section-plan')).toBeNull();
+    fireEvent.press(screen.getByTestId('today-save'));
+    await screen.findByTestId('visit-page');
+    expect(alertSpy).toHaveBeenCalledWith('The visit is saved. The trial didn’t change', expect.stringContaining('was not written'));
+    expect(trial()).toMatchObject({ status: 'active', stopped_reason: null });
+  });
+
+  it('a damaged stored choice is never written: an unknown reason is dropped, an end day outside the trial is said (pass 2)', async () => {
+    seedBooking();
+    seedTrial();
+    const AsyncStorage = require('@react-native-async-storage/async-storage').default ?? require('@react-native-async-storage/async-storage');
+    // An unrecognised reason: not a plan at all, so the row rests and nothing is held.
+    await AsyncStorage.setItem('nyx.visitDayPlan', JSON.stringify({
+      'b-1': { verdict: 'ended', trialId: 't-1', endOn: localDateKey(new Date()), reason: 'Refused ' },
+    }));
+    const r = await open();
+    expect(screen.queryByTestId('today-plan-line')).toBeNull();
+    r.unmount();
+
+    // A known reason on a day before the trial began: said, dropped, and never written.
+    await AsyncStorage.setItem('nyx.visitDayPlan', JSON.stringify({
+      'b-1': { verdict: 'ended', trialId: 't-1', endOn: '2020-01-01', reason: 'refused' },
+    }));
+    await open();
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Your choice for the trial wasn’t kept', expect.any(String)));
+    expect(screen.queryByTestId('today-plan-line')).toBeNull();
+    fireEvent.press(screen.getByTestId('today-save'));
+    await screen.findByTestId('visit-page');
+    expect(trial()).toMatchObject({ status: 'active', ended_at: null, stopped_reason: null });
   });
 
   it('the day’s Save drops the room’s concern ticks, so no later screen turns them into answers', async () => {

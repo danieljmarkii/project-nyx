@@ -30,6 +30,7 @@ import {
 import {
   DaySaveAlreadyLogged,
   bookingVisitDay,
+  planFitsTrial,
   saveVisitOnTheDay,
   type DayPlanOutcome,
   type PendingTrialPlan,
@@ -251,6 +252,9 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
           sayChoiceNotWritten(callbacks.current.petNameOf(row.pet_id));
           holdPlan(null);
         }
+        // The room's ticks were this booking's: dropped, so no later screen turns them into
+        // answers nobody gave (the concerns stay raised on Home).
+        void clearCareVisitTicksFor(row.id);
         callbacks.current.onTurned(loggedAs, { openTrialSetup: false });
         return;
       }
@@ -260,46 +264,65 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
       }
       // Neither read below may blank the face: paperwork falls back to none remembered and
       // the trial to no plan row, which claims nothing.
-      const [groups, runningNow, stored] = await Promise.all([
+      const [groups, trialRead, stored] = await Promise.all([
         readPaperworkFor(row.id).catch((err) => {
           console.warn('[today-visit] paperwork read failed:', err);
           return [] as string[];
         }),
-        getActiveTrialForPet(row.pet_id).catch((err) => {
-          console.warn('[today-visit] trial read failed:', err);
-          return null;
-        }),
+        // A read that FAILED is not "no trial running" (adversarial pass 2): told apart, so
+        // a held choice is never dropped, and never called changed, over a read that did
+        // not answer.
+        getActiveTrialForPet(row.pet_id).then(
+          (trial) => ({ answered: true as const, trial }),
+          (err) => {
+            console.warn('[today-visit] trial read failed:', err);
+            return { answered: false as const, trial: null };
+          },
+        ),
         restored.current ? Promise.resolve(null) : readDayPlan(row.id),
       ]);
-      // CV-11.4's exemption from D3 is for the trial the vet could have decided about at
-      // this visit. A booking answered days late (CV-11.0) is offered the plan only for a
-      // trial that had begun by the visit's day; one started since is not this visit's.
-      const visitDay = bookingVisitDay(row.scheduled_at);
-      const running = runningNow && trialStartDayKey(runningNow.startedAt) <= visitDay ? runningNow : null;
       setAppointment(row);
       setPaperwork(groups);
-      setActiveTrial(running);
-      const held = restored.current ? planRef.current : stored;
-      restored.current = true;
-      if (held && held.trialId !== running?.id) {
-        // The trial the choice named is no longer the running one (ended on another phone
-        // or from the Pet tab). Save must never write it over the row now on screen, so the
-        // row goes back to rest, and the owner is TOLD: the choice may hold why a diet ended.
-        Alert.alert(
-          'The trial changed since you chose',
-          `What you picked for ${planLabel.current ?? `${callbacks.current.petNameOf(row.pet_id)}’s trial`} wasn’t written, because that trial is no longer the one running. Check the plan before you save.`,
-        );
-        holdPlan(null);
-        setVerdict(null);
-      } else if (held) {
-        // Restored after leaving or a kill, for the trial it was made about.
-        planRef.current = held;
-        setPlanState(held);
-        setVerdict(held.verdict);
-      } else if (!running) {
-        setVerdict(null);
+      if (trialRead.answered) {
+        // CV-11.4's exemption from D3 is for the trial the vet could have decided about at
+        // this visit. A booking answered days late (CV-11.0) is offered the plan only for a
+        // trial that had begun by the visit's day; one started since is not this visit's.
+        const visitDay = bookingVisitDay(row.scheduled_at);
+        const runningNow = trialRead.trial;
+        const running = runningNow && trialStartDayKey(runningNow.startedAt) <= visitDay ? runningNow : null;
+        setActiveTrial(running);
+        const held = restored.current ? planRef.current : stored;
+        restored.current = true;
+        if (held && (held.trialId !== running?.id || !planFitsTrial(held, running.startedAt))) {
+          // The choice no longer fits what this visit's plan is about: its trial is not the
+          // running one (ended on another phone or from the Pet tab), the booking moved to
+          // a day before it began, or its end day is not one the trial can take. Save must
+          // never write it, so the row goes back to rest, and the owner is TOLD: the choice
+          // may hold why a diet ended.
+          Alert.alert(
+            'Your choice for the trial wasn’t kept',
+            [
+              `What you picked for ${planLabel.current ?? `${callbacks.current.petNameOf(row.pet_id)}’s trial`} wasn’t written, because the trial has changed since you chose.`,
+              held.verdict === 'ended' ? 'The reason you gave for ending it was not saved.' : null,
+              'Check the plan before you save.',
+            ]
+              .filter(Boolean)
+              .join(' '),
+          );
+          holdPlan(null);
+          setVerdict(null);
+        } else if (held) {
+          // Restored after leaving or a kill, for the trial it was made about.
+          planRef.current = held;
+          setPlanState(held);
+          setVerdict(held.verdict);
+        } else if (!running) {
+          setVerdict(null);
+        }
+        planLabel.current = running?.foodLabel?.trim() || planLabel.current;
       }
-      planLabel.current = running?.foodLabel?.trim() || null;
+      // Unanswered: the trial row, the chip and the held choice all stay as they were (on a
+      // first load, no row yet), and the store is left alone for the read that answers.
       if (!seeded.current) {
         seeded.current = true;
         draftNow.current = row.notes_draft ?? '';
@@ -479,6 +502,9 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
     pendingDraft.current = null;
     const petName = callbacks.current.petNameOf(appointment.pet_id);
     const held = planRef.current;
+    // The trial read never answered on this visit to the page, so a choice held from before
+    // was never put back on screen. It is not written unseen: it is said after the Save.
+    const unseen = restored.current ? null : await readDayPlan(appointment.id);
     try {
       const result = await saveVisitOnTheDay({
         appointment,
@@ -500,6 +526,10 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
         .then(() => syncPendingVetAppointments())
         .catch(console.error);
       if (held) syncPendingDietTrials().catch(console.error);
+      if (unseen) {
+        sayChoiceNotWritten(petName);
+        void forgetDayPlan(appointment.id);
+      }
       sayAfterSave(result.plan, result.paperworkUnlinked, petName);
       callbacks.current.onTurned(result.visitId, { openTrialSetup: result.plan.kind === 'switch_pending' });
     } catch (err) {
@@ -520,6 +550,8 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
               onPress: () => {
                 turned.current = true;
                 holdPlan(null);
+                // The room's ticks go with the booking's turn, as on a Save from here.
+                void clearCareVisitTicksFor(appointment.id);
                 callbacks.current.onTurned(visitId, { openTrialSetup: false });
               },
             },
@@ -624,6 +656,11 @@ function planOutcomeNotice(outcome: DayPlanOutcome, petName: string): { title: s
           body: `${petName}’s trial could not be found, so what you chose for it was not written.`,
         }
       );
+    case 'not_written':
+      return {
+        title: 'The visit is saved. The trial didn’t change',
+        body: `What you chose for ${petName}’s trial did not fit the trial as it stands now, so it was not written. You can change the trial from its own screen.`,
+      };
     case 'trial_changed':
       return {
         title: 'The visit is saved. The trial didn’t change',

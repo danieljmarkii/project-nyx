@@ -7,6 +7,7 @@ import {
 } from './dietTrialSetup';
 import type { TrialStopReason } from './dietTrialCompletion';
 import { linkVetDocumentVisit } from './vetDocumentLibrary';
+import { trialStartDayKey } from './trialWindowDates';
 import { extendedTrialLine } from './vetVisitPlan';
 import { forgetDayPlan } from './visitDayPlan';
 import { forgetPaperwork } from './visitPaperwork';
@@ -76,6 +77,8 @@ export type DayPlanOutcome =
   | { kind: 'end_refused'; refusal: TrialEndRefused; ownerReason: TrialStopReason | 'completed' }
   /** The trial the choice named is not the pet's running trial any more. Nothing was written. */
   | { kind: 'trial_changed' }
+  /** The choice does not fit the trial as it stands (an end day outside it). Nothing was written. */
+  | { kind: 'not_written' }
   /** A write threw for a reason the record cannot name. The trial is as it was. */
   | { kind: 'failed' };
 
@@ -141,7 +144,7 @@ export async function saveVisitOnTheDay(input: DaySaveInput): Promise<DaySaveRes
     throw err;
   }
 
-  const planOutcome = await applyPlan(plan, visitId, appointment.pet_id);
+  const planOutcome = await applyPlan(plan, visitId, appointment.pet_id, input.now);
   // The choice is written, or its outcome is in hand for the host to say: nothing held.
   forgetDayPlan(appointment.id).catch(console.error);
 
@@ -161,10 +164,22 @@ export async function saveVisitOnTheDay(input: DaySaveInput): Promise<DaySaveRes
   return { visitId, plan: planOutcome, paperworkUnlinked };
 }
 
+/**
+ * Could this choice be written to a trial that began on `startedAt`? Only *Ended* carries a
+ * date, and it must fall inside the trial's life so far: on or after its first day, and not
+ * after today. The tap always produces one that does; this is for a choice restored from
+ * the store, which may be days old or damaged (adversarial pass 2).
+ */
+export function planFitsTrial(plan: PendingTrialPlan, startedAt: string, now: Date = new Date()): boolean {
+  if (plan.verdict !== 'ended') return true;
+  return plan.endOn >= trialStartDayKey(startedAt) && plan.endOn <= localDateKey(now);
+}
+
 async function applyPlan(
   plan: PendingTrialPlan | null,
   visitId: string,
   petId: string,
+  now: Date = new Date(),
 ): Promise<DayPlanOutcome> {
   if (!plan) return { kind: 'none' };
   try {
@@ -181,6 +196,9 @@ async function applyPlan(
       }
       return { kind: 'ended' };
     }
+    // A choice that does not fit the trial is never written, link included: an end day
+    // before the trial began or after today would put an impossible date on a clinical page.
+    if (!planFitsTrial(plan, running.startedAt, now)) return { kind: 'not_written' };
     // The link first, for every verdict: the trial was talked about at this visit.
     await linkTrialToVisit(plan.trialId, visitId);
     switch (plan.verdict) {

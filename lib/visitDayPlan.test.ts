@@ -84,6 +84,10 @@ describe('parsePendingPlan: a damaged entry is dropped, never half-restored', ()
     ['an ending with no reason', { verdict: 'ended', trialId: 't', endOn: '2026-09-16' }],
     ['an ending with no day', { verdict: 'ended', trialId: 't', reason: 'refused' }],
     ['an ending on a malformed day', { verdict: 'ended', trialId: 't', endOn: 'Sep 16', reason: 'refused' }],
+    // The column is free text a vet reads and the report routes on: only the known tokens (pass 2).
+    ['an ending with a near-miss reason', { verdict: 'ended', trialId: 't', endOn: '2026-09-16', reason: 'Refused ' }],
+    ['an ending with a made-up reason', { verdict: 'ended', trialId: 't', endOn: '2026-09-16', reason: 'bored' }],
+    ['an ending whose reason is an inherited key', { verdict: 'ended', trialId: 't', endOn: '2026-09-16', reason: 'toString' }],
     ['an extension with no total', { verdict: 'extended', trialId: 't' }],
     ['an extension of zero days', { verdict: 'extended', trialId: 't', totalDays: 0 }],
     ['an extension of half a day', { verdict: 'extended', trialId: 't', totalDays: 83.5 }],
@@ -97,5 +101,8 @@ describe('parsePendingPlan: a damaged entry is dropped, never half-restored', ()
       verdict: 'extended', trialId: 't', totalDays: 84, endDayKey: null,
     });
     expect(parsePendingPlan(ENDED)).toEqual(ENDED);
+    for (const reason of ['refused', 'cost', 'too_hard', 'vet_advised', 'symptoms_resolved', 'other', 'completed']) {
+      expect(parsePendingPlan({ ...ENDED, reason })).toEqual({ ...ENDED, reason });
+    }
   });
 });
