@@ -56,6 +56,9 @@ export function MovePetSheet({
   const [targetId, setTargetId] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
   const [failed, setFailed] = useState(false);
+  // One move per tap: `moving` is a render behind a fast second press (the screen's own
+  // `removing` ref, for the same reason).
+  const inFlight = useRef(false);
 
   const only = candidates.length === 1 ? candidates[0] : null;
 
@@ -78,11 +81,12 @@ export function MovePetSheet({
 
   const close = () => {
     // Never closed from under a write in flight: the owner would not see how it ended.
-    if (!moving) onClose();
+    if (!inFlight.current) onClose();
   };
 
   const submit = async () => {
-    if (!target || moving) return;
+    if (!target || inFlight.current) return;
+    inFlight.current = true;
     setMoving(true);
     setFailed(false);
     try {
@@ -91,6 +95,7 @@ export function MovePetSheet({
       // The host logged it. The sheet stays open and says so, with the same button to retry.
       setFailed(true);
     } finally {
+      inFlight.current = false;
       setMoving(false);
     }
   };
@@ -137,7 +142,7 @@ export function MovePetSheet({
               <TextLink
                 label={only ? 'Not now' : 'Pick another pet'}
                 tone="quiet"
-                onPress={only ? close : () => { if (!moving) { setTargetId(null); setFailed(false); } }}
+                onPress={only ? close : () => { if (!inFlight.current) { setTargetId(null); setFailed(false); } }}
                 disabled={moving}
                 style={styles.secondary}
                 testID="move-pet-back"

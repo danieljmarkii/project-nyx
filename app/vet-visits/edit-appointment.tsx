@@ -191,9 +191,10 @@ export default function EditAppointmentScreen() {
   /**
    * Move the booking to another of the account's pets (CUL-2824; spec §4.5 D5, CV-08).
    *
-   * WHAT IS ON SCREEN MOVES. A date the owner changed here and has not saved yet is
-   * written first, through the same writer as *Save changes*, so the booking that
-   * arrives under the other pet is the one she was looking at.
+   * WHAT IS ON SCREEN MOVES. A date the owner changed here and has not saved yet goes
+   * onto the new booking inside the move's own transaction, so the booking that arrives
+   * under the other pet is the one she was looking at, and a move that fails leaves the
+   * old booking exactly as it was last saved.
    *
    * REJECTS on a failed write: the sheet stays open and says the booking is still
    * where it was. `accountPetIds` is the store's `pets`, the non-archived set.
@@ -201,16 +202,16 @@ export default function EditAppointmentScreen() {
   async function handleMove(targetPetId: string) {
     if (!appointmentId || !fields) throw new Error('no appointment to move');
     try {
-      await updateAppointmentDetails(appointmentId, {
-        scheduledAt: composeScheduledAt(fields.day, fields.time),
-        clinicName: fields.clinicName,
-        vetName: fields.vetName,
-        reason: fields.reason,
-      });
       await moveAppointmentToPet({
         appointmentId,
         targetPetId,
         accountPetIds: pets.map((p) => p.id),
+        details: {
+          scheduledAt: composeScheduledAt(fields.day, fields.time),
+          clinicName: fields.clinicName,
+          vetName: fields.vetName,
+          reason: fields.reason,
+        },
       });
     } catch (err) {
       console.warn('[vet-appointment-edit] move failed:', err);
@@ -265,7 +266,14 @@ export default function EditAppointmentScreen() {
           style={styles.fill}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+          <ScrollView
+            contentContainerStyle={styles.scroll}
+            showsVerticalScrollIndicator={false}
+            // The form is not reachable behind the open sheet (C-14).
+            importantForAccessibility={moveOpen ? 'no-hide-descendants' : 'auto'}
+            accessibilityElementsHidden={moveOpen}
+            testID="appointment-edit-scroll"
+          >
             <AppointmentEditBody
               petName={petName}
               fields={fields}

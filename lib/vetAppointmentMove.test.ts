@@ -252,6 +252,21 @@ describe('CV-08.3: only what the owner typed travels', () => {
     ]);
   });
 
+  it('a record row sharing an id with an owner row does not ride on it', () => {
+    const { travel, stayed } = splitQuestionsForMove(JSON.stringify([
+      { id: 'dup', text: 'Can we stop the drops?', source: 'owner' },
+      { id: 'dup', text: 'Vomited 3 times since Nov 1', source: 'record', source_ref: 'finding:nyx-vomit' },
+    ]));
+    expect(travel.map((q) => q.text)).toEqual(['Can we stop the drops?']);
+    expect(stayed).toBe(1);
+  });
+
+  it('a row that is no question on any surface (blank, no id) neither travels nor counts', () => {
+    expect(splitQuestionsForMove(JSON.stringify([
+      { id: 'b', text: '   ', source: 'record' }, { text: 'no id', source: 'owner' }, null, 'x',
+    ]))).toEqual({ travel: [], stayed: 0 });
+  });
+
   it('nothing, unparseable text and a non-array are no questions at all', () => {
     for (const raw of [null, undefined, '', 'not json', '{"id":"q"}']) {
       expect(splitQuestionsForMove(raw)).toEqual({ travel: [], stayed: 0 });
@@ -490,6 +505,38 @@ describe('the same-pet trigger test: the move reaches the server without rewriti
     await syncPendingVetAppointments();
     expect(mockServerTable('vet_appointments').has(moved.id)).toBe(false);
     expect([...mockServerTable('vet_appointments').values()].filter((r) => r.pet_id === STRANGER)).toEqual([]);
+  });
+});
+
+describe('what is unsaved on Change moves in the same transaction', () => {
+  const details = { scheduledAt: daysFromNow(9), clinicName: '  Elm Vets ', vetName: '', reason: 'Ear recheck' };
+
+  it('the new booking takes the patch; the old row keeps what was saved', async () => {
+    const from = await preparedBooking();
+    const before = localRow(from);
+    const moved = await moveAppointmentToPet({ appointmentId: from, targetPetId: MISO, accountPetIds: ACCOUNT, details });
+    expect(localRow(moved.id)).toMatchObject({
+      pet_id: MISO, scheduled_at: details.scheduledAt, clinic_name: 'Elm Vets', vet_name: null, reason: 'Ear recheck',
+    });
+    for (const col of ['scheduled_at', 'clinic_name', 'vet_name', 'reason']) {
+      expect({ col, v: localRow(from)[col] }).toEqual({ col, v: before[col] });
+    }
+  });
+
+  it('a refused move writes none of it: the booking is as it was last saved', async () => {
+    const from = await preparedBooking();
+    const before = allRows();
+    await expect(
+      moveAppointmentToPet({ appointmentId: from, targetPetId: STRANGER, accountPetIds: ACCOUNT, details }),
+    ).rejects.toThrow();
+    setColumn(from, 'vet_visit_id', 'visit-1');
+    const logged = allRows();
+    await expect(
+      moveAppointmentToPet({ appointmentId: from, targetPetId: MISO, accountPetIds: ACCOUNT, details }),
+    ).rejects.toThrow();
+    expect(allRows()).toEqual(logged);
+    expect(before).toHaveLength(1);
+    expect(logged[0]).toMatchObject({ reason: 'Recheck', clinic_name: 'Oak Vets' });
   });
 });
 

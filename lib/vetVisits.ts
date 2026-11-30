@@ -2034,23 +2034,24 @@ export interface QuestionsForMove {
  * `source_ref` is null whatever it was.
  */
 export function splitQuestionsForMove(raw: string | null | undefined): QuestionsForMove {
-  const parsed = parseAppointmentQuestions(raw);
-  const ownerIds = new Set<string>();
+  let rows: unknown = [];
   try {
-    const rows: unknown = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(rows)) {
-      for (const entry of rows) {
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-        const q = entry as Record<string, unknown>;
-        if (typeof q.id === 'string' && q.source === 'owner') ownerIds.add(q.id);
-      }
-    }
+    rows = raw ? JSON.parse(raw) : [];
   } catch {
-    // Unparseable text holds no question at all; `parsed` is already empty.
+    // Unparseable text holds no question at all.
   }
   const travel: AppointmentQuestion[] = [];
-  for (const q of parsed) {
-    if (!ownerIds.has(q.id)) continue;
+  let stayed = 0;
+  if (!Array.isArray(rows)) return { travel, stayed };
+  // ROW BY ROW, never by id: the source is read off the same stored entry the wording
+  // comes from, so a record row sharing an id with an owner row cannot ride on it.
+  for (const entry of rows) {
+    const [q] = parseAppointmentQuestions(JSON.stringify([entry]));
+    if (!q) continue; // not a question on any surface, so not one that stays behind either
+    if ((entry as Record<string, unknown>).source !== 'owner') {
+      stayed += 1;
+      continue;
+    }
     travel.push({
       id: q.id,
       text: q.text,
@@ -2060,7 +2061,7 @@ export function splitQuestionsForMove(raw: string | null | undefined): Questions
       ...(q.answer ? { answer: q.answer } : {}),
     });
   }
-  return { travel, stayed: parsed.length - travel.length };
+  return { travel, stayed };
 }
 
 /** The strings the move sheet shows. */
@@ -2111,6 +2112,12 @@ export interface MoveAppointmentInput {
    * under a pet the caller does not own whatever this list says.
    */
   accountPetIds: readonly string[];
+  /**
+   * What the Change screen holds unsaved, if anything: written onto the NEW booking in the
+   * same transaction as the move, so a move that fails leaves the old booking exactly as
+   * it was saved. Never a separate write before the move.
+   */
+  details?: AppointmentDetailsPatch;
   now?: Date;
   newId?: () => string;
 }
@@ -2144,7 +2151,7 @@ export interface MovedAppointment {
  * Nothing here can leave the booking under both pets, or under neither.
  */
 export async function moveAppointmentToPet(input: MoveAppointmentInput): Promise<MovedAppointment> {
-  const { appointmentId, targetPetId, accountPetIds, newId = uuid, now = new Date() } = input;
+  const { appointmentId, targetPetId, accountPetIds, details = {}, newId = uuid, now = new Date() } = input;
   if (!targetPetId || !accountPetIds.includes(targetPetId)) {
     throw new Error(`moveAppointmentToPet: pet ${targetPetId} is not one of this account's pets`);
   }
@@ -2174,10 +2181,11 @@ export async function moveAppointmentToPet(input: MoveAppointmentInput): Promise
       [
         id,
         targetPetId,
-        from.scheduled_at,
-        from.clinic_name,
-        from.vet_name,
-        from.reason,
+        // An omitted key keeps the stored value (`AppointmentDetailsPatch`'s rule).
+        details.scheduledAt !== undefined ? details.scheduledAt : from.scheduled_at,
+        details.clinicName !== undefined ? trimOrNull(details.clinicName) : from.clinic_name,
+        details.vetName !== undefined ? trimOrNull(details.vetName) : from.vet_name,
+        details.reason !== undefined ? trimOrNull(details.reason) : from.reason,
         // Null rather than '[]' when nothing travels: a booking nobody prepared for.
         split.travel.length > 0 ? JSON.stringify(split.travel) : null,
         hasNotesDraft(from.notes_draft) ? from.notes_draft : null,

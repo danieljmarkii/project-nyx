@@ -524,7 +524,11 @@ describe('the Who row and the move (CV-08)', () => {
     // Closed until asked for: one Modal at most, and none at rest (CUL-662).
     expect(screen.queryByTestId('move-pet-sheet')).toBeNull();
 
+    const form = screen.getByTestId('appointment-edit-scroll');
+    expect(form.props.importantForAccessibility).toBe('auto');
     fireEvent.press(who);
+    // The form behind the open sheet is out of a screen reader's reach (C-14).
+    expect(screen.getByTestId('appointment-edit-scroll', { includeHiddenElements: true }).props.importantForAccessibility).toBe('no-hide-descendants');
     expect(screen.getByText('Move this appointment to Miso?')).toBeTruthy();
     expect(screen.getByText('Your 2 questions and your notes move with it.')).toBeTruthy();
     expect(screen.getByText('1 row that came from Nyx’s record stays behind, because it is about Nyx.')).toBeTruthy();
@@ -541,13 +545,18 @@ describe('the Who row and the move (CV-08)', () => {
       fireEvent.press(screen.getByTestId('move-pet-confirm'));
     });
     await waitFor(() => expect(mockMove).toHaveBeenCalledTimes(1));
-    // The typed reason went in first, so the booking that arrives is the one on screen.
-    expect(mockUpdate).toHaveBeenCalledWith('appt-1', expect.objectContaining({ reason: 'ear recheck' }));
-    expect(mockUpdate.mock.invocationCallOrder[0]).toBeLessThan(mockMove.mock.invocationCallOrder[0]);
+    // The typed reason rides the move itself; nothing is saved ahead of it, so a failed
+    // move leaves the booking as it was last saved.
+    expect(mockUpdate).not.toHaveBeenCalled();
     expect(mockMove).toHaveBeenCalledWith({
       appointmentId: 'appt-1',
       targetPetId: 'pet-b',
       accountPetIds: ['pet-a', 'pet-b'],
+      details: expect.objectContaining({
+        reason: 'ear recheck',
+        clinicName: 'Riverside Animal Hospital',
+        scheduledAt: mockRow!.scheduled_at,
+      }),
     });
     expect(router.back).toHaveBeenCalledTimes(1);
     await waitFor(() =>
@@ -570,6 +579,7 @@ describe('the Who row and the move (CV-08)', () => {
     expect(await screen.findByText('That didn’t move. The appointment is still Nyx’s.')).toBeTruthy();
     expect(screen.queryByText(/db down/)).toBeNull();
     expect(router.back).not.toHaveBeenCalled();
+    expect(mockUpdate).not.toHaveBeenCalled();
     expect(useSnackbarStore.getState().payload).toBeNull();
 
     await act(async () => {
