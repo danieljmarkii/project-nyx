@@ -64,9 +64,10 @@ function mockServerFrom(table: string) {
       for (const r of rows) {
         const prior = mockServerTable(table).get(String(r.id));
         // A column absent from the payload keeps its value, or the server default for a new
-        // row: exactly what migration 122's DEFAULT 'in_clinic' does to a push that omits it.
+        // row: exactly what migration 122's DEFAULT 'in_clinic' does to a push that omits it,
+        // and what a nullable `deleted_at` does now that no push sends it as NULL (CUL-2931).
         mockServerTable(table).set(String(r.id), {
-          ...(table === 'vet_visits' ? { channel: 'in_clinic', contacted_at: null } : {}),
+          ...(table === 'vet_visits' ? { channel: 'in_clinic', contacted_at: null, deleted_at: null } : {}),
           ...prior,
           ...r,
         });
@@ -131,10 +132,11 @@ import { MEDICATION_SCHEMA_SQL } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import { NOTIFICATION_SCHEMA_SQL } from './notificationPreferences';
 import { getDb, initDb, installVisitDirtyFlags } from './db';
-import { hydrateFromCloud, syncPendingVetVisits } from './sync';
-import { logVetVisit, readVisitConsequence, readVisitPrefill, updateVisitDetails, visitMovedNearBuild } from './vetVisits';
+import { hydrateFromCloud, neverRestores, syncPendingVetVisits, visitQuestionsForPush } from './sync';
+import { logVetVisit, parseAppointmentQuestions, readVisitConsequence, readVisitPrefill, updateVisitDetails, visitMovedNearBuild } from './vetVisits';
 import { latestVisitBefore, readLatestVisitBefore, readVisitDaysBefore } from './visitWindow';
 import { readCareQuestionRecord } from './careAnswers';
+import { ANSWER_MAX_LENGTH, questionsHomeFor } from './visitQuestions';
 
 const PET = 'pet-1';
 const OTHER_PET = 'pet-2';
@@ -817,7 +819,8 @@ describe('a stale second phone cannot undo a correction or a delete (CUL-2843)',
       const keys = b.rows.map((r) => Object.keys(r).sort().join(','));
       expect(new Set(keys).size).toBe(1);
     }
-    expect(batches.map((b) => b.rows.map((r) => r.id))).toEqual([['stale'], ['fixed'], ['fresh']]);
+    // CUL-2931: 'fresh' no longer sends a NULL deleted_at, so it has the key set 'fixed' has.
+    expect(batches.map((b) => b.rows.map((r) => r.id))).toEqual([['stale'], ['fixed', 'fresh']]);
     expect(mockServerTable('vet_visits').get('stale')).toMatchObject({ channel: 'phone', notes: 'n' });
     expect(mockServerTable('vet_visits').get('fixed')).toMatchObject({ channel: 'text' });
     expect(mockServerTable('vet_visits').get('fresh')).toMatchObject({ channel: 'email' });
@@ -912,7 +915,10 @@ describe('a stale second phone cannot undo a correction or a delete (CUL-2843)',
     staleOnB('v8', {});
     await updateVisitDetails('v8', { channel: 'phone' }); // no "no such column"
     await syncPendingVetVisits();
-    expect(sentRows()[0]).toMatchObject({ channel: 'phone', deleted_at: null });
+    // Whole rows, less the one value no push sends (CUL-2931): a NULL deleted_at, which over a
+    // row deleted elsewhere would restore it.
+    expect(sentRows()[0]).toMatchObject({ channel: 'phone', notes: null, clinic_name: 'Riverside' });
+    expect(sentRows()[0]).not.toHaveProperty('deleted_at');
   });
 
   const dropTriggers = () => {
@@ -1071,5 +1077,271 @@ describe('a visit push owes its own rebuild, which a rebuild already running can
     await updateVisitDetails('notes-only', { notes: 'ears look better' });
     await syncPendingVetVisits();
     expect(owed()).toBeNull();
+  });
+});
+
+// CUL-2931 (row 03 of "the visit can be corrected", CV-03.2, CV-03.3, CV-03.5): a visit logged
+// with no booking holds its questions in `vet_visits.questions` (migration 124). Driven through
+// the production push and hydrate over the same real local database as the suites above.
+// No app code writes the column until row 04, so each case sets it the way that writer will:
+// a local UPDATE that moves `updated_at` and re-queues the row.
+describe('a visit\'s own questions sync both ways (CUL-2931)', () => {
+  const sentRows = () => mockServer.upserts.filter((u) => u.table === 'vet_visits').flatMap((u) => u.rows);
+  const QUESTIONS = [
+    { id: 'q1', text: 'Is the itching the food?', source: 'owner', source_ref: null, asked_at: '2026-11-14T17:05:00.000Z', answer: 'Too early to say. Recheck in "two weeks".' },
+    { id: 'q2', text: 'Can she have the dental chews?', source: 'owner', source_ref: null, asked_at: null },
+  ];
+  /** A phone as a fresh install leaves it: the schema, the upgrades, the dirty-flag triggers. */
+  async function freshPhone(): Promise<void> {
+    mockLocal.db?.close();
+    mockLocal.db = new DatabaseSync(':memory:');
+    for (const sql of [BASE_SCHEMA_SQL, MEDICATION_SCHEMA_SQL, DIET_TRIAL_SCHEMA_SQL, NOTIFICATION_SCHEMA_SQL]) {
+      mockLocal.db.exec(sql);
+    }
+    await applyColumnUpgrades(async (sql) => mockLocal.db!.exec(sql));
+    await installVisitDirtyFlags(getDb());
+  }
+  function writeQuestions(id: string, json: string | null, at = '2026-11-15T10:00:00.000Z'): void {
+    mockLocal.db!.prepare(
+      `UPDATE vet_visits SET questions = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL WHERE id = ?`,
+    ).run(json, at, id);
+  }
+  /** The server's copy of a local row, as a push of it would have left it. */
+  function landOnServer(id: string, over: Row = {}): void {
+    mockServerTable('vet_visits').set(id, {
+      ...localRow(id), synced: undefined, channel_dirty: undefined, deleted_dirty: undefined,
+      sync_attempts: undefined, sync_error: undefined, questions: null, ...over,
+    });
+  }
+
+  it('the local mirror carries questions on a fresh install and on an upgrading phone, which re-pulls', async () => {
+    const cols = mockLocal.db!.prepare('PRAGMA table_info(vet_visits)').all() as { name: string; type: string; notnull: number; dflt_value: string | null }[];
+    expect(cols.find((c) => c.name === 'questions')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
+
+    const old = new DatabaseSync(':memory:');
+    old.exec(`CREATE TABLE vet_visits (id TEXT PRIMARY KEY, pet_id TEXT NOT NULL, visited_at TEXT NOT NULL,
+      clinic_name TEXT, vet_name TEXT, reason TEXT, notes TEXT, next_visit_at TEXT, deleted_at TEXT,
+      created_at TEXT, updated_at TEXT, synced INTEGER NOT NULL DEFAULT 0, sync_attempts INTEGER NOT NULL DEFAULT 0, sync_error TEXT)`);
+    const added = await applyColumnUpgrades(async (sql) => {
+      if (/vet_visits/.test(sql)) old.exec(sql);
+    });
+    expect(added.filter((u) => u.table === 'vet_visits').map((u) => [u.column, u.rehydrate])).toEqual(
+      expect.arrayContaining([['questions', true]]),
+    );
+    old.close();
+  });
+
+  it('CV-03.2 round trip: written on one phone, pushed, pulled on another, the same list', async () => {
+    const id = await logVetVisit({ petId: PET, visitedAt: '2026-11-14', now: NOV_14 });
+    writeQuestions(id, JSON.stringify(QUESTIONS));
+    await syncPendingVetVisits();
+
+    // The server receives the LIST, not its text: a string would fail jsonb_typeof = 'array'.
+    expect(sentRows()).toHaveLength(1);
+    expect(sentRows()[0].questions).toEqual(QUESTIONS);
+    expect(mockServerTable('vet_visits').get(id)!.questions).toEqual(QUESTIONS);
+    expect(localRow(id)).toMatchObject({ synced: 1 });
+    const onA = parseAppointmentQuestions(localRow(id).questions as string);
+
+    // Phone B: nothing local, the server as phone A left it.
+    await freshPhone();
+    await hydrateFromCloud();
+    expect(localRow(id)).toMatchObject({ synced: 1 });
+    const onB = parseAppointmentQuestions(localRow(id).questions as string);
+    expect(onB).toEqual(onA);
+    expect(onB).toEqual(QUESTIONS);
+
+    // And back: B ticks the second question, A's copy on the server takes it.
+    const ticked = onB.map((q) => (q.id === 'q2' ? { ...q, asked_at: '2026-11-16T09:00:00.000Z' } : q));
+    writeQuestions(id, JSON.stringify(ticked), '2026-11-16T09:00:00.000Z');
+    await syncPendingVetVisits();
+    expect(mockServerTable('vet_visits').get(id)!.questions).toEqual(ticked);
+  });
+
+  it('a phone that holds no list never sends one: its stale notes edit leaves another phone\'s questions', async () => {
+    // Phone B pulled the visit before the column existed here (NULL); phone A has since asked.
+    seedVisit({ id: 'b1', visited_at: '2026-11-09', synced: 1 });
+    landOnServer('b1', { questions: QUESTIONS, updated_at: '2026-11-14T09:00:00.000Z' });
+    expect(localRow('b1').questions).toBeNull();
+
+    await updateVisitDetails('b1', { notes: 'ears look better' });
+    await syncPendingVetVisits();
+    expect(sentRows()[0]).toMatchObject({ id: 'b1', notes: 'ears look better' });
+    expect(sentRows()[0]).not.toHaveProperty('questions');
+    expect(mockServerTable('vet_visits').get('b1')).toMatchObject({ questions: QUESTIONS, notes: 'ears look better' });
+
+    // The next pull returns the row at the version B now holds; the fill still learns the list.
+    await hydrateFromCloud();
+    expect(parseAppointmentQuestions(localRow('b1').questions as string)).toEqual(QUESTIONS);
+    expect(localRow('b1')).toMatchObject({ synced: 1, notes: 'ears look better' });
+  });
+
+  it('the fill never touches an unpushed edit, and never stamps a NULL over a list', async () => {
+    seedVisit({ id: 'f1', visited_at: '2026-11-09', synced: 1 });
+    landOnServer('f1', { questions: QUESTIONS });
+    writeQuestions('f1', JSON.stringify([QUESTIONS[1]]));
+    mockServer.upsertFails.add('vet_visits'); // offline: the edit stays queued through the pull
+    await hydrateFromCloud();
+    expect(parseAppointmentQuestions(localRow('f1').questions as string)).toEqual([QUESTIONS[1]]);
+    expect(localRow('f1')).toMatchObject({ synced: 0 });
+
+    // A synced row holding a list, against a server row at the same version holding none.
+    seedVisit({ id: 'f2', visited_at: '2026-11-08', synced: 1, questions: JSON.stringify(QUESTIONS) });
+    landOnServer('f2', { questions: null });
+    await hydrateFromCloud();
+    expect(parseAppointmentQuestions(localRow('f2').questions as string)).toEqual(QUESTIONS);
+  });
+
+  it('an emptied list travels as an empty list, so removing the last question reaches the server', async () => {
+    seedVisit({ id: 'e1', visited_at: '2026-11-09', synced: 1, questions: JSON.stringify(QUESTIONS) });
+    landOnServer('e1', { questions: QUESTIONS });
+    writeQuestions('e1', '[]');
+    await syncPendingVetVisits();
+    expect(sentRows()[0].questions).toEqual([]);
+    expect(mockServerTable('vet_visits').get('e1')!.questions).toEqual([]);
+  });
+
+  it('a list the server would refuse is left out, never sent as null: the rest of the row still lands', async () => {
+    seedVisit({ id: 'o1', visited_at: '2026-11-09', synced: 1 });
+    landOnServer('o1', { questions: QUESTIONS });
+    const huge = JSON.stringify([{ id: 'q', text: 'x'.repeat(60001), source: 'owner', source_ref: null, asked_at: null }]);
+    writeQuestions('o1', huge);
+    await syncPendingVetVisits();
+    expect(sentRows()[0]).not.toHaveProperty('questions');
+    expect(mockServerTable('vet_visits').get('o1')!.questions).toEqual(QUESTIONS);
+    expect(localRow('o1')).toMatchObject({ synced: 1 });
+
+    expect(visitQuestionsForPush(null)).toBeNull();
+    expect(visitQuestionsForPush(undefined)).toBeNull();
+    expect(visitQuestionsForPush('')).toBeNull();
+    expect(visitQuestionsForPush('{ not json')).toBeNull();
+    expect(visitQuestionsForPush('{"a":1}')).toBeNull();
+    expect(visitQuestionsForPush('[]')).toEqual([]);
+  });
+
+  it('a row with a list and a row without never share a batch (a shared one would send the second a null)', async () => {
+    seedVisit({ id: 'm1', visited_at: '2026-11-09', synced: 1 });
+    seedVisit({ id: 'm2', visited_at: '2026-11-08', synced: 1 });
+    landOnServer('m1');
+    landOnServer('m2', { questions: QUESTIONS });
+    writeQuestions('m1', JSON.stringify([QUESTIONS[1]]));
+    await updateVisitDetails('m2', { notes: 'a stale edit' });
+    await syncPendingVetVisits();
+    const batches = mockServer.upserts.filter((u) => u.table === 'vet_visits');
+    expect(batches).toHaveLength(2);
+    for (const b of batches) {
+      const shapes = new Set(b.rows.map((r) => Object.keys(r).sort().join(',')));
+      expect(shapes.size).toBe(1);
+    }
+    expect(mockServerTable('vet_visits').get('m2')!.questions).toEqual(QUESTIONS);
+    expect(mockServerTable('vet_visits').get('m1')!.questions).toEqual([QUESTIONS[1]]);
+  });
+
+  // CV-03.5, the phone's half: migration 124 refuses deleted_at going back to NULL with a
+  // terminal 23514, which would quarantine the row. So no push sends a NULL there at all.
+  describe('no push restores a deleted visit', () => {
+    it('neverRestores drops only a NULL tombstone', () => {
+      expect(neverRestores({ deleted_at: null }, { channel: true, deleted: true })).toEqual({ channel: true, deleted: false });
+      expect(neverRestores({ deleted_at: '2026-11-15T10:00:00.000Z' }, { channel: false, deleted: true })).toEqual({ channel: false, deleted: true });
+      expect(neverRestores({ deleted_at: null }, { channel: true, deleted: false })).toEqual({ channel: true, deleted: false });
+    });
+
+    it('the whole-row fallback (no dirty flags, the prior read failed) still leaves a deleted visit deleted', async () => {
+      seedVisit({ id: 'w1', visited_at: '2026-11-09', synced: 1 });
+      landOnServer('w1', { deleted_at: '2026-11-14T09:00:00+00:00' });
+      // The fallback: a phone whose flag triggers are missing pushes whole rows.
+      for (const t of ['trg_vet_visits_dirty_insert', 'trg_vet_visits_dirty_channel', 'trg_vet_visits_dirty_deleted']) {
+        mockLocal.db!.exec(`DROP TRIGGER IF EXISTS ${t}`);
+      }
+      await updateVisitDetails('w1', { notes: 'a stale edit' });
+      await syncPendingVetVisits();
+      expect(sentRows()[0]).toMatchObject({ id: 'w1', notes: 'a stale edit', channel: 'in_clinic' });
+      expect(sentRows()[0]).not.toHaveProperty('deleted_at');
+      expect(mockServerTable('vet_visits').get('w1')).toMatchObject({ deleted_at: '2026-11-14T09:00:00+00:00' });
+      // And this phone takes the tombstone, so it stops showing the visit.
+      expect(localRow('w1')).toMatchObject({ deleted_at: '2026-11-14T09:00:00+00:00', synced: 1 });
+    });
+
+    it('a row flagged as this phone\'s own delete change but holding no tombstone sends none', async () => {
+      seedVisit({ id: 'w2', visited_at: '2026-11-09', synced: 1 });
+      landOnServer('w2', { deleted_at: '2026-11-14T09:00:00+00:00' });
+      mockLocal.db!.prepare(
+        `UPDATE vet_visits SET notes = 'queued at upgrade', deleted_dirty = 1, updated_at = '2026-11-15T10:00:00.000Z',
+           synced = 0, sync_attempts = 0, sync_error = NULL WHERE id = 'w2'`,
+      ).run();
+      await syncPendingVetVisits();
+      expect(sentRows()[0]).not.toHaveProperty('deleted_at');
+      expect(mockServerTable('vet_visits').get('w2')).toMatchObject({ deleted_at: '2026-11-14T09:00:00+00:00' });
+      expect(localRow('w2')).toMatchObject({ deleted_at: '2026-11-14T09:00:00+00:00', synced: 1 });
+    });
+
+    it('a new visit lands without the column and reads not deleted; a real delete still travels', async () => {
+      const id = await logVetVisit({ petId: PET, visitedAt: '2026-11-14', now: NOV_14 });
+      await syncPendingVetVisits();
+      expect(sentRows()[0]).not.toHaveProperty('deleted_at');
+      expect(localRow(id)).toMatchObject({ deleted_at: null, synced: 1 });
+      mockLocal.db!.prepare(
+        `UPDATE vet_visits SET deleted_at = '2026-11-15T10:00:00.000Z', updated_at = '2026-11-15T10:00:00.000Z',
+           synced = 0, sync_attempts = 0, sync_error = NULL WHERE id = ?`,
+      ).run(id);
+      await syncPendingVetVisits();
+      expect(mockServerTable('vet_visits').get(id)).toMatchObject({ deleted_at: '2026-11-15T10:00:00.000Z' });
+    });
+  });
+
+  describe('CV-03.3: one element shape, one home', () => {
+    it('the parser keeps an answer and a key it does not know, and its output parses to itself', () => {
+      const raw = JSON.stringify([
+        { ...QUESTIONS[0], follow_up: { by: '2026-12-01' } },
+        QUESTIONS[1],
+        { id: 'q3', text: 'Blank answer', source: 'owner', asked_at: null, answer: '' },
+        { id: 'q4', text: 'Not a string', source: 'owner', asked_at: null, answer: 7 },
+      ]);
+      const parsed = parseAppointmentQuestions(raw);
+      expect(parsed[0]).toEqual({ ...QUESTIONS[0], follow_up: { by: '2026-12-01' } });
+      expect(parsed[1]).toEqual(QUESTIONS[1]);
+      expect(parsed[1]).not.toHaveProperty('answer');
+      expect(parsed[2]).not.toHaveProperty('answer');
+      expect(parsed[3]).not.toHaveProperty('answer');
+      // The round trip every writer makes: parse, stringify, parse.
+      expect(parseAppointmentQuestions(JSON.stringify(parsed))).toEqual(parsed);
+    });
+
+    it('an answer past ANSWER_MAX_LENGTH is cut at it, and twelve at the bound stay under the push bound', () => {
+      const long = 'a'.repeat(ANSWER_MAX_LENGTH + 500);
+      const [q] = parseAppointmentQuestions(JSON.stringify([{ ...QUESTIONS[0], answer: long }]));
+      expect(q.answer).toHaveLength(ANSWER_MAX_LENGTH);
+      // The worst case the constant is derived from: every character one JSON must escape.
+      const worst = Array.from({ length: 12 }, (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, text: '"'.repeat(280), source: 'owner',
+        source_ref: null, asked_at: '2026-11-14T17:05:00.000Z', answer: '"'.repeat(ANSWER_MAX_LENGTH),
+      }));
+      const json = JSON.stringify(parseAppointmentQuestions(JSON.stringify(worst)));
+      expect(json.length).toBeLessThan(60000);
+      expect(visitQuestionsForPush(json)).toHaveLength(12);
+    });
+
+    it('questionsHomeFor: the booking when a live one names the visit, the visit otherwise', async () => {
+      seedVisit({ id: 'h1', visited_at: '2026-11-09' });
+      expect(await questionsHomeFor('h1')).toEqual({ column: 'vet_visits.questions', visitId: 'h1' });
+
+      const booking = (id: string, over: Row = {}) => {
+        const r: Row = {
+          id, pet_id: PET, scheduled_at: '2026-11-09T15:00:00.000Z', vet_visit_id: 'h1', deleted_at: null,
+          created_at: '2026-11-01T10:00:00.000Z', updated_at: '2026-11-01T10:00:00.000Z', synced: 1, ...over,
+        };
+        const cols = Object.keys(r);
+        mockLocal.db!.prepare(`INSERT INTO vet_appointments (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+          .run(...(cols.map((c) => r[c]) as never[]));
+      };
+      // A deleted booking is not a home: the visit keeps its own.
+      booking('gone', { deleted_at: '2026-11-02T10:00:00.000Z' });
+      expect(await questionsHomeFor('h1')).toEqual({ column: 'vet_visits.questions', visitId: 'h1' });
+      booking('live');
+      expect(await questionsHomeFor('h1')).toEqual({ column: 'vet_appointments.questions', appointmentId: 'live' });
+      // Another visit's booking is not this visit's.
+      seedVisit({ id: 'h2', visited_at: '2026-11-10' });
+      expect(await questionsHomeFor('h2')).toEqual({ column: 'vet_visits.questions', visitId: 'h2' });
+    });
   });
 });

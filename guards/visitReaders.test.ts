@@ -254,6 +254,17 @@ const ALLOWED: Record<string, { kinds: readonly Kind[]; why: string }> = {
   },
 
   // ── EN-9's answers (Engines v3 PR-35, CUL-1418; care-state spec §3.2) ──
+  // ── Where a visit's questions live (CUL-2931, spec §4.5, CV-03.3) ──
+  'lib/visitQuestions.ts': {
+    kinds: ['table', 'column'],
+    why:
+      'questionsHomeFor asks one thing of vet_appointments: the id of the live booking that ' +
+      'names this visit, if any, so every question writer picks the one column that holds ' +
+      'the list (the booking\'s, or the visit\'s own when there is none). It reads no visit ' +
+      'row, returns a booking id or the visit id it was given, and reaches no count. BLIND ' +
+      'SPOT, stated (C-38): the exemption is file-wide, so a read of vet_visits added here ' +
+      'would be excused as a table read (the visit-read marker below would still be owed).',
+  },
   'lib/careAnswers.ts': {
     kinds: ['table', 'column'],
     why:
