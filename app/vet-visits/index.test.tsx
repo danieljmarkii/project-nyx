@@ -1,4 +1,5 @@
 import { Alert } from 'react-native';
+import { useSnackbarStore } from '../../store/snackbarStore';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import VetVisitsScreen from './index';
 import type { VetVisitsHome } from '../../lib/vetVisits';
@@ -24,6 +25,9 @@ type LogArgs = {
 const mockBook = jest.fn(async (_input: BookArgs) => 'new-appointment');
 const mockLog = jest.fn(async (_input: LogArgs) => 'new-visit');
 const mockCancel = jest.fn(async (_id: string) => undefined);
+const mockRestore = jest.fn(async (_id: string) => undefined);
+const mockChanged = new Set<() => void>();
+let mockCancelled: Array<{ id: string; petId: string; scheduledAt: string; title: string; date: string; kept: string | null }> = [];
 let mockHome: VetVisitsHome = { next: null, later: [], awaiting: [], visits: [] };
 // The prep columns a remove confirm reads off the row at press time (CUL-987 D2).
 let mockDetail: { questions: string | null; notes_draft: string | null } | null = null;
@@ -76,7 +80,13 @@ jest.mock('../../lib/vetVisits', () => {
     bookVetAppointment: (input: BookArgs) => mockBook(input),
     logVetVisit: (input: LogArgs) => mockLog(input),
     cancelVetAppointment: (id: string) => mockCancel(id),
-    readAppointmentById: jest.fn(async () => mockDetail),
+    restoreVetAppointment: (id: string) => mockRestore(id),
+    readCancelledAppointments: jest.fn(async () => mockCancelled),
+    // Captured, so a test can stand in for a write made from another screen.
+    onAppointmentsChanged: (listener: () => void) => {
+      mockChanged.add(listener);
+      return () => mockChanged.delete(listener);
+    },
   };
 });
 
@@ -125,7 +135,10 @@ beforeEach(() => {
   mockContactsOn = false;
   mockParams = {};
   mockHome = { next: null, later: [], awaiting: [], visits: [] };
-  mockDetail = null;
+  mockCancelled = [];
+  mockChanged.clear();
+  useSnackbarStore.getState().hide();
+  useSnackbarStore.setState({ payload: null });
   mockStoreState = { pets: [PET_A, PET_B], activePet: PET_A };
   mockEn14 = false;
   mockReadCalls.mockImplementation(async () => []);
@@ -378,55 +391,106 @@ describe('changing a booked appointment (CUL-952)', () => {
     expect(screen.getByText(/or\s+say it didn’t happen/)).toBeTruthy();
   });
 
-  it('confirms before removing, and writes nothing until the confirm is taken', async () => {
+  it('acts at once: no confirm, one write, and Undo in the snackbar (CUL-2823 CV-07.1)', async () => {
+    const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockHome = { next: null, later: [], awaiting: [{ ...nextIn(-7), reason: 'Recheck' }], visits: [] };
+    render(<VetVisitsScreen />);
+
+    fireEvent.press(await screen.findByText('It didn’t happen'));
+
+    await waitFor(() => expect(mockCancel).toHaveBeenCalledWith('a-next'));
+    // C-21: exactly one safety net, and it is the way back, not a confirm before.
+    expect(spy).not.toHaveBeenCalled();
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    const payload = useSnackbarStore.getState().payload;
+    expect(payload?.message).toMatch(/^Didn’t happen · .+ recheck$/);
+    expect(payload?.actionLabel).toBe('Undo');
+    expect(mockRestore).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('Undo puts that booking back, and nothing else', async () => {
+    mockHome = { next: null, later: [], awaiting: [nextIn(-7)], visits: [] };
+    render(<VetVisitsScreen />);
+    fireEvent.press(await screen.findByText('It didn’t happen'));
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+
+    await act(async () => {
+      useSnackbarStore.getState().runAction();
+    });
+    await waitFor(() => expect(mockRestore.mock.calls).toEqual([['a-next']]));
+    expect(mockCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('says it plainly when the remove fails, leaves the row on screen and offers no Undo', async () => {
+    mockCancel.mockRejectedValueOnce(new Error('offline'));
     const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     mockHome = { next: null, later: [], awaiting: [nextIn(-7)], visits: [] };
     render(<VetVisitsScreen />);
 
     fireEvent.press(await screen.findByText('It didn’t happen'));
 
-    // Awaited: the confirm asks the record for the row's prep first (CUL-987 D2).
-    await waitFor(() => expect(spy).toHaveBeenCalled());
-    const [title, body] = spy.mock.calls[0];
-    expect(title).toBe('Remove this appointment?');
-    // The day has passed, so the copy must not call it "upcoming".
-    expect(body).not.toMatch(/upcoming/);
-    expect(body).toMatch(/Nothing else in the record changes/);
-    // C-21: exactly one safety net, and for a write with no undo it is the confirm.
-    expect(mockCancel).not.toHaveBeenCalled();
-    spy.mockRestore();
-  });
-
-  it('cancels the appointment once the confirm is taken', async () => {
-    const spy = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
-      (buttons ?? []).find((b) => b.text === 'Remove it')?.onPress?.();
-    });
-    mockHome = { next: null, later: [], awaiting: [nextIn(-7)], visits: [] };
-    render(<VetVisitsScreen />);
-
-    fireEvent.press(await screen.findByText('It didn’t happen'));
-
-    await waitFor(() => expect(mockCancel).toHaveBeenCalledWith('a-next'));
-    spy.mockRestore();
-  });
-
-  it('says it plainly when the remove fails, and leaves the row on screen', async () => {
-    mockCancel.mockRejectedValueOnce(new Error('offline'));
-    const spy = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
-      (buttons ?? []).find((b) => b.text === 'Remove it')?.onPress?.();
-    });
-    mockHome = { next: null, later: [], awaiting: [nextIn(-7)], visits: [] };
-    render(<VetVisitsScreen />);
-
-    fireEvent.press(await screen.findByText('It didn’t happen'));
-
-    // Never a silent failure: the second Alert is the one that says so, and it
-    // carries no string lifted off the exception (the owner-facing copy guard).
-    await waitFor(() => expect(spy.mock.calls.length).toBe(2));
-    const [failTitle, failBody] = spy.mock.calls[1];
+    // Never a silent failure, and no string lifted off the exception (the copy guard).
+    await waitFor(() => expect(spy.mock.calls.length).toBe(1));
+    const [failTitle, failBody] = spy.mock.calls[0];
     expect(failTitle).toBe('Couldn’t remove it');
     expect(failBody).not.toMatch(/offline/);
     expect(screen.getByText('Wed, Oct 28')).toBeTruthy();
+    // An Undo over a cancel that did not happen would restore nothing.
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    spy.mockRestore();
+  });
+
+  it('a double tap cancels once (no confirm stands between the taps now)', async () => {
+    let release!: () => void;
+    mockCancel.mockImplementationOnce(() => new Promise<undefined>((r) => { release = () => r(undefined); }));
+    mockHome = { next: null, later: [], awaiting: [nextIn(-7)], visits: [] };
+    render(<VetVisitsScreen />);
+    const button = await screen.findByText('It didn’t happen');
+    fireEvent.press(button);
+    fireEvent.press(button);
+    await act(async () => {
+      release();
+    });
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    expect(mockCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('Undo after Put it back already restored it says nothing: the booking is back', async () => {
+    // The bar and the row can both reach one booking. The second restore matches no
+    // cancelled row; the record says it is live, so there is no failure to report.
+    mockRestore.mockRejectedValueOnce(new Error('restore matched no cancelled row'));
+    const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockHome = { next: null, later: [], awaiting: [nextIn(-7)], visits: [] };
+    mockCancelled = [];
+    render(<VetVisitsScreen />);
+    fireEvent.press(await screen.findByText('It didn’t happen'));
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    await act(async () => {
+      useSnackbarStore.getState().runAction();
+    });
+    await waitFor(() => expect(mockRestore).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('says so when Undo fails, and names where the booking still is', async () => {
+    mockRestore.mockRejectedValueOnce(new Error('gone'));
+    // Still cancelled on the record: a real failure, so it is said.
+    mockCancelled = [{ id: 'a-next', petId: 'pet-a', scheduledAt: instantDaysOut(-7), title: 'Recheck', date: 'Oct 28', kept: null }];
+    const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockHome = { next: null, later: [], awaiting: [nextIn(-7)], visits: [] };
+    render(<VetVisitsScreen />);
+    fireEvent.press(await screen.findByText('It didn’t happen'));
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    await act(async () => {
+      useSnackbarStore.getState().runAction();
+    });
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.calls[0][0]).toBe('Couldn’t put it back');
+    expect(spy.mock.calls[0][1]).toBe('Try again from Didn’t happen on Nyx’s vet page.');
+    expect(spy.mock.calls[0][1]).not.toMatch(/gone/);
     spy.mockRestore();
   });
 });
@@ -713,25 +777,73 @@ describe('the appointment block opens Get ready, in every bucket (CUL-987 D1)', 
   });
 });
 
-describe('the list’s remove confirm names what goes with the row (CUL-987 D2)', () => {
-  it('names the notes typed for this visit', async () => {
-    const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+describe('Didn’t happen: the cancelled bookings and their way back (CUL-2823 CV-07.2)', () => {
+  const gone = (over: Partial<(typeof mockCancelled)[number]> = {}) => ({
+    id: 'c1', petId: 'pet-a', scheduledAt: instantDaysOut(-8), title: 'Recheck', date: 'Nov 6',
+    kept: '2 questions and your notes kept', ...over,
+  });
+
+  it('renders no section when nothing is cancelled', async () => {
     mockHome = {
-      next: null,
-      later: [],
+      next: null, later: [], visits: [],
       awaiting: [{
         id: 'a-past', petId: 'pet-a', scheduledAt: instantDaysOut(-7), stamp: { day: '15', month: 'Sep' },
         when: 'Tue, Sep 15', day: 'Tue, Sep 15', where: 'Riverside Animal Hospital', isToday: false, hasNotes: false,
       }],
-      visits: [],
     };
-    mockDetail = { questions: null, notes_draft: 'Ask about the limp' };
     render(<VetVisitsScreen />);
-    fireEvent.press(await screen.findByText('It didn’t happen'));
+    await screen.findByText('Waiting on you');
+    expect(screen.queryByTestId('vet-visits-didnt-happen')).toBeNull();
+    expect(screen.queryByText(/Didn’t happen ·/)).toBeNull();
+  });
 
-    await waitFor(() => expect(spy).toHaveBeenCalled());
-    expect(spy.mock.calls[0][1]).toMatch(/Your notes for this visit go with it\. Nothing else in the record changes\.$/);
+  it('names each row’s reason, date and what was kept, with the count in the label', async () => {
+    mockCancelled = [gone(), gone({ id: 'c2', title: 'Appointment', date: 'Oct 2', kept: null })];
+    render(<VetVisitsScreen />);
+    expect(await screen.findByText('Didn’t happen · 2')).toBeTruthy();
+    expect(screen.getByText('Recheck')).toBeTruthy();
+    expect(screen.getByText('Nov 6 · 2 questions and your notes kept')).toBeTruthy();
+    // Nothing prepared: the date alone, and no mention of notes.
+    expect(screen.getByText('Oct 2')).toBeTruthy();
+    expect(screen.getAllByText('Put it back')).toHaveLength(2);
+  });
+
+  it('a record holding only a cancelled booking is not the empty state', async () => {
+    // The designed empty state would bury the one row with a way back.
+    mockCancelled = [gone()];
+    render(<VetVisitsScreen />);
+    expect(await screen.findByText('Put it back')).toBeTruthy();
+  });
+
+  it('Put it back restores THAT row, with no confirm', async () => {
+    const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockCancelled = [gone(), gone({ id: 'c2', title: 'Annual', date: 'Oct 2', kept: null })];
+    render(<VetVisitsScreen />);
+    await screen.findByText('Didn’t happen · 2');
+    fireEvent.press(screen.getByLabelText('Put it back — Annual'));
+    await waitFor(() => expect(mockRestore.mock.calls).toEqual([['c2']]));
+    expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
+  });
+
+  it('re-reads when an appointment changes from another screen (Change’s Undo lands here)', async () => {
+    render(<VetVisitsScreen />);
+    await waitFor(() => expect(mockChanged.size).toBe(1));
+    expect(screen.queryByText('Put it back')).toBeNull();
+    mockCancelled = [gone()];
+    await act(async () => {
+      for (const l of mockChanged) l();
+    });
+    expect(await screen.findByText('Didn’t happen · 1')).toBeTruthy();
+  });
+
+  it('with two pets, shows only the screen pet’s cancelled rows', async () => {
+    const { readCancelledAppointments } = jest.requireMock('../../lib/vetVisits');
+    mockCancelled = [gone()];
+    render(<VetVisitsScreen />);
+    await screen.findByText('Didn’t happen · 1');
+    expect(readCancelledAppointments).toHaveBeenCalledWith('pet-a');
+    expect(readCancelledAppointments).not.toHaveBeenCalledWith('pet-b');
   });
 });
 

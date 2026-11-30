@@ -57,6 +57,7 @@ jest.mock('../../lib/vetVisits', () => {
       return petId in mockByPet ? mockByPet[petId] : mockHome.current;
     }),
     cancelVetAppointment: jest.fn(async () => undefined),
+    restoreVetAppointment: jest.fn(async () => undefined),
     readAppointmentById: jest.fn(async () => {
       if (mockDetail.fail) throw new Error('read failed');
       return mockDetail.current;
@@ -227,15 +228,11 @@ describe('*It didn’t* — Home’s one write, and it is confirmed first', () =
     // Awaited: the confirm now asks the record for the row's prep first (CUL-987 D2).
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const [, body] = spy.mock.calls[0];
-    // C-21: exactly one safety net, and for a write with no undo it is the confirm.
-    // It says what leaves the record AND what stays — an owner who rescheduled rather
-    // than skipped needs to know the old row is going away.
-    // NOT "upcoming visits" — this door only renders once the day has PASSED, and
-    // the string said "upcoming" on every one of them until CUL-952 moved the copy
-    // into `removeAppointmentCopy`, which branches that word on the record.
-    expect(body).toMatch(/’s visits/);
-    expect(body).not.toMatch(/upcoming/);
-    expect(body).toMatch(/Nothing else in the record changes/);
+    // C-21: exactly one safety net, and on Home it is the confirm (CUL-2823 CV-07.4):
+    // no Undo here, since a restore would be a write class Home does not have. The body
+    // is the kept form: where the booking goes, which is where it comes back from.
+    expect(body).toMatch(/^It moves to Didn’t happen on .+’s vet page\.$/);
+    expect(body).not.toMatch(/go(es)? with it|Nothing else in the record changes/);
     // Nothing written yet.
     expect(cancelVetAppointment).not.toHaveBeenCalled();
     spy.mockRestore();
@@ -257,6 +254,36 @@ describe('*It didn’t* — Home’s one write, and it is confirmed first', () =
     // The ask is spent too, so a stale read cannot bring it back before the next load.
     expect(markAppointmentAsked).toHaveBeenCalledWith('appt-1', expect.any(String));
     spy.mockRestore();
+  });
+
+  it('keeps its confirm and shows no Undo: Home gains no restore (CUL-2823 CV-07.4)', async () => {
+    const { useSnackbarStore } = jest.requireActual('../../store/snackbarStore');
+    const { restoreVetAppointment } = jest.requireMock('../../lib/vetVisits');
+    useSnackbarStore.getState().hide();
+    const confirms: string[] = [];
+    const spy = jest.spyOn(Alert, 'alert').mockImplementation((title, _m, buttons) => {
+      confirms.push(String(title));
+      (buttons ?? []).find((b) => b.text === 'Remove it')?.onPress?.();
+    });
+    mockHome.current = homeAppointment('after');
+    const r = render(<AppointmentStrip />);
+    fireEvent.press(await r.findByText('It didn’t'));
+
+    await waitFor(() => expect(cancelVetAppointment).toHaveBeenCalledWith('appt-1'));
+    await waitFor(() => expect(r.toJSON()).toBeNull());
+    expect(confirms).toEqual(['Remove this appointment?']);
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    expect(restoreVetAppointment).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('the strip’s source names no restore and no snackbar', () => {
+    // The structural half: `guards/homeWrites.test.ts` reds a restore reached from Home's
+    // closure; this pins the one file that could add it, by name.
+    const fs = jest.requireActual('fs');
+    const path = jest.requireActual('path');
+    const src: string = fs.readFileSync(path.join(__dirname, 'AppointmentStrip.tsx'), 'utf8');
+    expect(src).not.toMatch(/restoreVetAppointment|snackbarStore|actionLabel/);
   });
 
   it('says a failed cancel rather than leaving the strip looking handled', async () => {
@@ -322,7 +349,7 @@ describe('the remove confirm says what goes with it (CUL-987 D2)', () => {
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const [, body] = spy.mock.calls[0];
-    expect(body).toMatch(/Your 2 questions for this visit go with it\. Nothing else in the record changes\.$/);
+    expect(body).toMatch(/^It moves to Didn’t happen on .+’s vet page with your 2 questions\.$/);
     spy.mockRestore();
   });
 
