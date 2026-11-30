@@ -15,12 +15,12 @@
 //   node --experimental-strip-types scripts/steward/rollback-cli.ts deployed <merge-sha> --merged-at <iso> [--now <iso>] < runs.json
 //       Reads the deploy workflow's runs (actions_list output) and prints PASS (exit 0),
 //       WAIT (exit 2) or FAIL (exit 1) with the `Needs you` line to post.
-//   node --experimental-strip-types scripts/steward/rollback-cli.ts landing <base> <head> <landed-tree> --repo <owner/name> [--pr <n>]
+//   node --experimental-strip-types scripts/steward/rollback-cli.ts landing <base> <head> <landed-tree> --repo <owner/name> [--base-branch <b>] [--pr <n>]
 //       merge-check.sh's question: is this landing exactly one rollback? Prints
 //       `<sha>\t#<pr>` (exit 0), or exit 6 (not a rollback) with the reason. Exit 4 is a rollback whose
 //       reopens are not recorded (CUL-2914): `UNRECORDED: <sha>\t#<pr>\t<why>`, held for the
 //       PM. Once the landing is a rollback, it reads two PRs with `gh api` (CUL-2925): `--pr`,
-//       the rollback PR, whose head must be <head> and whose body must say `reopens N issues`
+//       the rollback PR, open on <owner/name> into --base-branch with <head> as its head, whose body must say `reopens N issues`
 //       in prose; and the reverted PR, whose title, body and head branch join the floor. A
 //       read that fails holds (exit 4); a missing `--pr` holds. Exit 5 (CUL-2918) is a
 //       branch that reverts a commit on main, or carries a trailer, and is not one clean
@@ -136,7 +136,7 @@ const prOf = (sha: string) => /\(#(\d+)\)$/.exec(git(['log', '-1', '--format=%s'
  * anything short of a clean `apply` landing is held as a hand made revert (exit 5), never
  * judged as an ordinary PR: a fake trailer, a refusal, a second revert, a check that broke.
  */
-function landing(base: string, head: string, landedTree: string, repo: string, rollbackPr: number | null): string {
+function landing(base: string, head: string, landedTree: string, repo: string, baseBranch: string, rollbackPr: number | null): string {
   const fork = git(['merge-base', base, head]);
   const messages = git(['log', '--format=%B%x00', `${fork}..${head}`]).split('\0').map((message) => ({ message }));
   const onMain: string[] = [];
@@ -187,8 +187,14 @@ function landing(base: string, head: string, landedTree: string, repo: string, r
   if (rollbackPr !== null) {
     const own = readPull(repo, rollbackPr);
     const at = git(['rev-parse', `${head}^{commit}`]);
+    // The PR this landing IS: open, from this repository, into the base checked, at this
+    // head. Another PR at the same commit (a fork, a closed one, one into another base)
+    // carries a body the PM never sees on this one (adversarial pass 1).
     if (typeof own === 'string') unread = `#${rollbackPr} could not be read (${own})`;
     else if (own.head.sha !== at) unread = `#${rollbackPr}'s head on GitHub is ${own.head.sha.slice(0, 7)}, not the head checked (${at.slice(0, 7)}): name this branch's own PR, pushed`;
+    else if (own.state !== 'open') unread = `#${rollbackPr} is ${own.state}, not open`;
+    else if (!baseBranch || own.base?.ref !== baseBranch) unread = `#${rollbackPr} merges into ${own.base?.ref ?? 'an unread base'}, not ${baseBranch || 'a base this check could name'}`;
+    else if (own.head.repo?.full_name?.toLowerCase() !== repo.toLowerCase()) unread = `#${rollbackPr}'s head is in ${own.head.repo?.full_name ?? 'an unread repository'}, not ${repo}`;
     else body = own.body ?? '';
   }
   const problem = reopensProblem(reopens, floor, body, unread);
@@ -196,7 +202,7 @@ function landing(base: string, head: string, landedTree: string, repo: string, r
   return `${sha}\t#${pr}`;
 }
 
-type Pull = { title: string; body: string | null; head: { sha: string; ref: string }; merge_commit_sha: string | null };
+type Pull = { title: string; body: string | null; state?: string; base?: { ref?: string }; head: { sha: string; ref: string; repo?: { full_name?: string } | null }; merge_commit_sha: string | null };
 
 /** One PR as GitHub holds it, through the `gh api` merge-check already uses; a string says why not. */
 function readPull(repo: string, n: number): Pull | string {
@@ -307,13 +313,13 @@ function main(): number {
       for (let k = 0; k < rest.length; k += 2) {
         // `--body` is gone (CUL-2925): a saved file is the session's word, so naming one is
         // a usage error, never quietly read past.
-        if ((rest[k] !== '--repo' && rest[k] !== '--pr') || rest[k + 1] === undefined || rest[k] in opts) throw new Unknown('usage: landing <base> <head> <landed-tree> --repo <owner/name> [--pr <n>]');
+        if (!['--repo', '--pr', '--base-branch'].includes(rest[k]) || rest[k + 1] === undefined || rest[k] in opts) throw new Unknown('usage: landing <base> <head> <landed-tree> --repo <owner/name> [--base-branch <b>] [--pr <n>]');
         opts[rest[k]] = rest[k + 1];
       }
       if (!base || !head || !tree || opts['--repo'] === undefined || (opts['--pr'] !== undefined && !/^[1-9]\d*$/.test(opts['--pr']))) {
-        throw new Unknown('usage: landing <base> <head> <landed-tree> --repo <owner/name> [--pr <n>]');
+        throw new Unknown('usage: landing <base> <head> <landed-tree> --repo <owner/name> [--base-branch <b>] [--pr <n>]');
       }
-      console.log(landing(base, head, tree, opts['--repo'], opts['--pr'] === undefined ? null : Number(opts['--pr'])));
+      console.log(landing(base, head, tree, opts['--repo'], opts['--base-branch'] ?? '', opts['--pr'] === undefined ? null : Number(opts['--pr'])));
       return 0;
     }
     case 'deployed':

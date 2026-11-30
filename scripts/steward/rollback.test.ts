@@ -220,6 +220,31 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
         '<code>reopens 1 issue</code>',
         '<pre>\nreopens 1 issue\n</pre>',
         '<blockquote>reopens 1 issue</blockquote>',
+        // Adversarial pass 1's breaks: hidden or non-rendered HTML and Markdown.
+        '[x]: http://a "reopens 1 issue"',
+        '[x]:\n  http://a\n  "reopens 1 issue"',
+        '<!X reopens 1 issue>',
+        '<?x reopens 1 issue ?>',
+        '<![CDATA[reopens 1 issue]]>',
+        '<script>\nreopens 1 issue\n</script>',
+        '<style>reopens 1 issue</style>',
+        '<a title="reopens 1 issue">x</a>',
+        '<div hidden>\nreopens 1 issue\n</div>',
+        'x <span hidden>reopens 1 issue</span>',
+        '![reopens 1 issue](x.png)',
+        '- > reopens 1 issue',
+        '* > reopens 1 issue',
+        '-\t> reopens 1 issue',
+        '1. > reopens 1 issue',
+        '<blockquote><blockquote>x</blockquote>reopens 1 issue</blockquote>',
+        '<blockquote>\n<blockquote>\nx\n</blockquote>\nreopens 1 issue\n</blockquote>',
+        'see `a\nreopens 1 issue` here',
+        // The same across a blank line, where no line rule reaches.
+        '<script>\n\nreopens 1 issue\n\n</script>',
+        '<blockquote>\n<blockquote>\nx\n</blockquote>\n\nreopens 1 issue\n\n</blockquote>',
+        '<?x\n\nreopens 1 issue\n\n?>',
+        '<![CDATA[\n\nreopens 1 issue\n\n]]>',
+        '<!X\n\nreopens 1 issue\n\n>',
       ];
       for (const body of held) {
         expect([body, reopensProblem(1, 1, body)]).toEqual([body, expect.stringMatching(/no "reopens 1 issue" line in its prose/)]);

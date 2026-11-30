@@ -44,7 +44,8 @@
 #               PR says `reopens N issues`, in prose, with the N its ledger line records
 #               (CUL-2914). The check reads it with `gh api`, and reads the reverted PR's
 #               title, body and head branch the same way for the floor (CUL-2925); a PR
-#               whose head is not the head checked, a read that fails, or no --pr holds.
+#               that is not open, from this repo, into this base at the head checked, a
+#               read that fails, or no --pr holds.
 #               Only a rollback is read. A hand made revert of a commit on main (no
 #               `Rollback-Of:` trailer) holds whatever it says (CUL-2918): make it again
 #               with rollback-cli.ts apply. (`--body <file>` is gone: a saved file was the
@@ -742,7 +743,7 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
   rollback_of="" rollback_unrecorded="" rollback_hand=""
   # Both PRs are read from GitHub by the helper, only once the landing is a rollback
   # (CUL-2925); a read that fails, gh missing included, holds.
-  rb_args=("$base" "$head" "$landed_tree" --repo "$(repo_slug)")
+  rb_args=("$base" "$head" "$landed_tree" --repo "$(repo_slug)" --base-branch "$(branch_on_origin "$base_ref")")
   [ -n "$pr_number" ] && rb_args+=(--pr "$pr_number")
   rb_out=$(node --experimental-strip-types --no-warnings "$script_dir/rollback-cli.ts" landing "${rb_args[@]}" 2>/dev/null)
   rb_rc=$?

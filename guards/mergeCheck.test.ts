@@ -1191,11 +1191,13 @@ describe('scripts/steward/merge-check.sh', () => {
      * The two PRs as GitHub holds them (CUL-2925), served by the gh stub: this branch's own
      * PR #900 with `text` as its body, and the reverted PR its newest ledger line names.
      */
-    function prs(s: string, text: string, reverted: { title?: string; body?: string; ref?: string; merged?: string } = {}, own: { sha?: string } = {}): { dir: string; args: string[]; env: Record<string, string> } {
+    function prs(s: string, text: string, reverted: { title?: string; body?: string; ref?: string; merged?: string } = {}, own: { sha?: string; state?: string; base?: string; repo?: string } = {}): { dir: string; args: string[]; env: Record<string, string> } {
       const dir = path.join(root, `pulls-${(seq += 1)}`);
       fs.mkdirSync(dir, { recursive: true });
       const pull = (n: number, p: object) => fs.writeFileSync(path.join(dir, `${n}.json`), JSON.stringify({ number: n, ...p }));
-      pull(900, { title: 'Rollback', body: text, head: { sha: own.sha ?? head(s), ref: 'claude/rollback' }, merge_commit_sha: null });
+      // The slug as merge-check's repo_slug reads it off origin.
+      const slug = git(s, ['remote', 'get-url', 'origin']).trim().replace(/\.git\/?$/, '').replace(/\/+$/, '').replace(/^.*[:/]([^/:]+\/[^/:]+)$/, '$1');
+      pull(900, { title: 'Rollback', body: text, state: own.state ?? 'open', base: { ref: own.base ?? 'main' }, head: { sha: own.sha ?? head(s), ref: 'claude/rollback', repo: { full_name: own.repo ?? slug } }, merge_commit_sha: null });
       const ledger = path.join(s, 'scripts/steward/rollbacks.json');
       const last = fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger, 'utf8')).rollbacks.at(-1) : undefined;
       if (last) pull(last.pr, { title: reverted.title ?? last.subject, body: reverted.body ?? '', head: { sha: 'f'.repeat(40), ref: reverted.ref ?? 'claude/fix' }, merge_commit_sha: reverted.merged ?? last.sha });
@@ -1601,6 +1603,15 @@ describe('scripts/steward/merge-check.sh', () => {
         const other = prs(s, 'reopens 1 issue', {}, { sha: 'e'.repeat(40) });
         notRecorded(check(s, other.args, other.env), bad, `#900's head on GitHub is eeeeeee, not the head checked (${head(s).slice(0, 7)})`);
         notRecorded(checkPr(s, 'reopens 1 issue', {}, { merged: 'd'.repeat(40) }), bad, `GitHub says #41 merged as ddddddd, not ${bad.slice(0, 7)}`);
+        // Adversarial pass 1: another PR at the same head (closed, into another base, a fork's).
+        for (const [own, why] of [
+          [{ state: 'closed' }, '#900 is closed, not open'],
+          [{ base: 'release' }, '#900 merges into release, not main'],
+          [{ repo: 'someone/fork' }, "#900's head is in someone/fork, not "],
+        ] as [Parameters<typeof prs>[3], string][]) {
+          const p = prs(s, 'reopens 1 issue', {}, own);
+          notRecorded(check(s, p.args, p.env), bad, why);
+        }
       });
 
       it("an issue named only in the reverted PR's body or branch raises the floor", () => {

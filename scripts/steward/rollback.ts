@@ -261,20 +261,27 @@ const REOPENS = /(?<![A-Za-z0-9])reopens (\d+) issues?(?![A-Za-z0-9])/gi;
 export const reopensFloor = (issues: string[]) => Math.max(1, issues.length);
 
 /**
- * The text of a PR body a reader sees as prose (CUL-2925): fenced and indented code, inline
- * code, quotes (with their lazy continuation lines), HTML comments and the `<pre>`/`<code>`
- * family are dropped. A line someone pasted, quoted or hid is not the session's claim.
- * Anything ambiguous (a fence inside a list, an unclosed fence) is dropped too, so a doubt
- * holds the rollback and never passes it.
+ * The text of a PR body a reader sees as prose (CUL-2925): an allowlist of plain paragraph
+ * text. Dropped: fenced and indented code, code spans (one may run across lines in its
+ * paragraph), quotes (in a list item too, with their lazy continuation lines), HTML in any
+ * form (a comment, a processing instruction, CDATA, a declaration, a raw text or code tag
+ * with what it holds, an HTML block to its blank line, and every line holding a tag or an
+ * image, since a tag can hide what it wraps), and link reference definitions. A line someone
+ * pasted, quoted or hid is not the session's claim, and a doubt drops the line: real prose
+ * dropped only holds the rollback, never passes it (adversarial pass 1).
  */
 export function proseOf(body: string): string {
   const text = body
     .replace(/\r\n?/g, '\n')
     .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
-    .replace(/<(pre|code|kbd|samp|tt|q|blockquote|details)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ');
-  const out: string[] = [];
+    .replace(/<\?[\s\S]*?(?:\?>|$)/g, ' ')
+    .replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/gi, ' ')
+    .replace(/<![A-Za-z][\s\S]*?(?:>|$)/g, ' ')
+    // Greedy to the LAST close of its kind, so a nested one cannot end it early.
+    .replace(/<(pre|code|kbd|samp|tt|q|blockquote|details|script|style|textarea|title|template|noscript)\b(?:[\s\S]*<\/\1\s*>|[\s\S]*$)/gi, ' ');
+  const kept: string[] = [];
   let fence = '';
-  let quoted = false;
+  let skip = false; // a quote, an HTML block or a reference definition, to its blank line
   for (const line of text.split('\n')) {
     // A fence opens or closes after any indent, list marker or quote marker: in a list item
     // it is still code, and an unclosed one runs to the end, as Markdown renders it.
@@ -288,15 +295,22 @@ export function proseOf(body: string): string {
       continue;
     }
     if (!line.trim()) {
-      quoted = false;
-      out.push('');
+      skip = false;
+      kept.push('');
       continue;
     }
-    if (/^ {0,3}>/.test(line)) quoted = true;
-    if (quoted || /^(?: {4}|\t)/.test(line)) continue;
-    out.push(line.replace(/(`+)[\s\S]*?\1/g, ' '));
+    // After any indent and list markers: a quote, an HTML block, a reference definition.
+    const lead = line.replace(/^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*/, '');
+    if (/^>|^<|^\[[^\]]*\]:/.test(lead)) skip = true;
+    if (skip || /^(?: {4}|\t)/.test(line) || /<|!\[/.test(line)) continue;
+    kept.push(line);
   }
-  return out.join('\n');
+  // A code span lives within one paragraph but may cross its lines.
+  return kept
+    .join('\n')
+    .split(/\n\n+/)
+    .map((p) => p.replace(/(`+)[\s\S]*?\1/g, ' '))
+    .join('\n\n');
 }
 
 /**
