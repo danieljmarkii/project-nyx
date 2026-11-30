@@ -1,0 +1,137 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { PendingTrialPlan } from './visitDaySave';
+
+// What the owner chose for the trial on the Today face, kept until Save (Correct the visit
+// row 11, CUL-2929; spec §4.5, CV-11.4).
+//
+// HELD, NOT WRITTEN. CV-11.4 says the plan chips write only at *Save*, so a choice is not a
+// fact about the trial yet. But it is still something the owner said, and one of the things
+// she can say is why a diet ended ("wouldn't eat it", the intake signal the vet report
+// prints). Held in React state alone, leaving the page or a kill in the car park dropped it
+// without a word (adversarial pass 1, B1). So the choice rests here, beside the notes draft
+// and the paperwork pointers, and the face restores it for the trial it was made about.
+//
+// IT IS NEVER APPLIED FROM HERE. Only *Save* writes a trial, and only for the trial this
+// names: the face drops a choice whose trial is no longer the running one, and says so.
+//
+// The store is the paperwork store's shape (`lib/visitPaperwork.ts`): one key, booking id →
+// value, pruned to the most recently touched, best-effort on write, wiped at sign-out by name.
+
+export const VISIT_DAY_PLAN_STORAGE_KEY = 'nyx.visitDayPlan';
+
+/** How many bookings' choices are kept: a device that never saves cannot grow this unboundedly. */
+const MAX_TRACKED_BOOKINGS = 20;
+
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A stored value, or null when it is not a plan this build can write (dropped, never guessed at). */
+export function parsePendingPlan(value: unknown): PendingTrialPlan | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.trialId !== 'string' || v.trialId.length === 0) return null;
+  switch (v.verdict) {
+    case 'keep':
+    case 'switched':
+      return { verdict: v.verdict, trialId: v.trialId };
+    case 'extended':
+      if (typeof v.totalDays !== 'number' || !Number.isInteger(v.totalDays) || v.totalDays <= 0) return null;
+      return {
+        verdict: 'extended',
+        trialId: v.trialId,
+        totalDays: v.totalDays,
+        endDayKey: typeof v.endDayKey === 'string' && DAY_KEY.test(v.endDayKey) ? v.endDayKey : null,
+      };
+    case 'ended':
+      // An ending with no day or no reason is never written (CUL-1090), so it is never restored.
+      if (typeof v.endOn !== 'string' || !DAY_KEY.test(v.endOn)) return null;
+      if (typeof v.reason !== 'string' || v.reason.length === 0) return null;
+      return { verdict: 'ended', trialId: v.trialId, endOn: v.endOn, reason: v.reason as never };
+    default:
+      return null;
+  }
+}
+
+async function readStore(): Promise<Record<string, PendingTrialPlan>> {
+  let raw: string | null = null;
+  try {
+    raw = await AsyncStorage.getItem(VISIT_DAY_PLAN_STORAGE_KEY);
+  } catch (e) {
+    // Read as nothing held: the row then rests unanswered, which claims nothing.
+    console.warn('[visitDayPlan] read failed:', e);
+    return {};
+  }
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, PendingTrialPlan> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const plan = parsePendingPlan(value);
+      if (plan) out[key] = plan;
+    }
+    return out;
+  } catch {
+    console.warn('[visitDayPlan] store was not valid JSON, read as empty');
+    return {};
+  }
+}
+
+async function writeStore(store: Record<string, PendingTrialPlan>): Promise<void> {
+  try {
+    await AsyncStorage.setItem(VISIT_DAY_PLAN_STORAGE_KEY, JSON.stringify(store));
+  } catch (e) {
+    // Best-effort: the choice is still on screen, and Save writes from the screen.
+    console.warn('[visitDayPlan] write failed:', e);
+  }
+}
+
+// One write at a time: two chip taps in a row are two read-modify-writes of one key.
+let chain: Promise<void> = Promise.resolve();
+function queued(op: () => Promise<void>): Promise<void> {
+  chain = chain.then(op, op);
+  return chain;
+}
+
+/** The choice held for this booking, or null. */
+export async function readDayPlan(bookingId: string): Promise<PendingTrialPlan | null> {
+  await chain;
+  return (await readStore())[bookingId] ?? null;
+}
+
+/** Hold this choice for the booking, replacing the last one. */
+export function rememberDayPlan(bookingId: string, plan: PendingTrialPlan): Promise<void> {
+  return queued(async () => {
+    const store = await readStore();
+    // Delete before set, so the touched booking moves to the end and the prune drops the oldest.
+    delete store[bookingId];
+    store[bookingId] = plan;
+    const keys = Object.keys(store);
+    for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_TRACKED_BOOKINGS))) delete store[stale];
+    await writeStore(store);
+  });
+}
+
+/** Drop the booking's choice: it was written by Save, taken back, or no longer applies. */
+export function forgetDayPlan(bookingId: string): Promise<void> {
+  return queued(async () => {
+    const store = await readStore();
+    if (!(bookingId in store)) return;
+    delete store[bookingId];
+    await writeStore(store);
+  });
+}
+
+/**
+ * Sign-out wipe, wired into `wipeLocalSession` by name (`lib/session.ts`): a held choice
+ * names the previous owner's trial and can carry why it ended, and a shared device must
+ * not hand it to the next account.
+ */
+export async function clearVisitDayPlans(): Promise<void> {
+  await queued(async () => {
+    try {
+      await AsyncStorage.removeItem(VISIT_DAY_PLAN_STORAGE_KEY);
+    } catch (e) {
+      console.warn('[visitDayPlan] wipe failed:', e);
+    }
+  });
+}

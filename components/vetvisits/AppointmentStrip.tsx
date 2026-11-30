@@ -275,7 +275,7 @@ export function AppointmentStrip() {
         // thing on the card answers it, so the block goes where the door goes and its
         // hint says so. Get ready (and *Change*) stays reachable from the visits list.
         onPress={back ? openHowDidItGo : openGetReady}
-        hint={back ? 'Opens How did it go? for this visit' : undefined}
+        hint={back ? 'Opens this visit, to add what the vet said and save it' : undefined}
       />
       <View style={styles.doors}>
         {back ? (

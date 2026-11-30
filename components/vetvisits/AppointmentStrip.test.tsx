@@ -497,7 +497,7 @@ describe('on the day, once the booked time has passed — *How did it go?* (R8·
     mockHome.current = passedToday();
     const r = render(<AppointmentStrip />);
     const block = await r.findByLabelText('Back from the vet?, Riverside Animal Hospital · recheck');
-    expect(block.props.accessibilityHint).toBe('Opens How did it go? for this visit');
+    expect(block.props.accessibilityHint).toBe('Opens this visit, to add what the vet said and save it');
     fireEvent.press(block);
     expect(router.push).toHaveBeenCalledWith('/vet-visits/appt-1');
   });

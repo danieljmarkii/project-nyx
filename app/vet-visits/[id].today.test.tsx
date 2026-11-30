@@ -107,6 +107,10 @@ jest.mock('../../lib/vetDocumentLibrary', () => ({
   linkVetDocumentVisit: (groupId: string, visitId: string | null) => mockLinkDoc(groupId, visitId),
 }));
 jest.mock('../../lib/vetDocumentCapture', () => ({ isDocumentPickerAvailable: () => true }));
+const mockClearTicks = jest.fn(async (_appointmentId: string) => undefined);
+jest.mock('../../lib/careVisitConcerns', () => ({
+  clearCareVisitTicksFor: (appointmentId: string) => mockClearTicks(appointmentId),
+}));
 jest.mock('../../lib/dietTrialFacts', () => ({ readTrialScreenTrialId: jest.fn(async () => null) }));
 jest.mock('../../lib/careAnswers', () => {
   class CareAnswerRefused extends Error {}
@@ -125,6 +129,7 @@ import { MEDICATION_SCHEMA_SQL } from '../../lib/medications';
 import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
 import { localDateKey } from '../../lib/vetVisits';
 import { useSnackbarStore } from '../../store/snackbarStore';
+import { clearVisitDayPlans, readDayPlan } from '../../lib/visitDayPlan';
 
 const SEEDED_AT = '2026-09-01T00:00:00.000Z';
 /** Local noon, `days` from today: the day key holds in every CI timezone (C-29), and the
@@ -165,7 +170,7 @@ const booking = () => mockDb.prepare('SELECT * FROM vet_appointments WHERE id = 
 const trial = () => mockDb.prepare('SELECT * FROM diet_trials WHERE id = ?').get('t-1')!;
 
 let alertSpy: jest.SpyInstance;
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
   mockRouteId = 'b-1';
   mockRemembered = [];
@@ -175,6 +180,7 @@ beforeEach(() => {
   mockDb.exec(MEDICATION_SCHEMA_SQL);
   mockDb.exec(DIET_TRIAL_SCHEMA_SQL);
   alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  await clearVisitDayPlans();
   act(() => useSnackbarStore.getState().hide());
 });
 afterEach(() => {
@@ -338,7 +344,7 @@ describe('CV-11.4: the plan chips write only at Save', () => {
     await open();
     const before = trial();
     fireEvent.press(screen.getByText('Keep'));
-    expect(await screen.findByText('Continuing. Saved with the visit.')).toBeTruthy();
+    expect(await screen.findByText('Keeps going. Written when you save the visit.')).toBeTruthy();
     expect(trial()).toEqual(before);
     expect(visits()).toHaveLength(0);
 
@@ -358,7 +364,7 @@ describe('CV-11.4: the plan chips write only at Save', () => {
     fireEvent.press(sheetReasons()[0]);
     fireEvent.press(screen.getByText('End it'));
 
-    expect(await screen.findByText('Ends today. Saved with the visit.')).toBeTruthy();
+    expect(await screen.findByText('Ends today. Written when you save the visit.')).toBeTruthy();
     expect(modals()).toHaveLength(0);
     expect(trial()).toEqual(before);
 
@@ -393,13 +399,40 @@ describe('CV-11.4: the plan chips write only at Save', () => {
     await waitFor(() => expect(modals()).toHaveLength(1));
     fireEvent.press(sheetReasons()[0]);
     fireEvent.press(screen.getByText('End it'));
-    await screen.findByText('Ends today. Saved with the visit.');
+    await screen.findByText('Ends today. Written when you save the visit.');
     fireEvent.press(screen.getByText('Keep'));
-    await screen.findByText('Continuing. Saved with the visit.');
+    await screen.findByText('Keeps going. Written when you save the visit.');
 
     fireEvent.press(screen.getByTestId('today-save'));
     await screen.findByTestId('visit-page');
     expect(trial()).toMatchObject({ status: 'active', ended_at: null });
+  });
+
+  it('Extended: the length chosen IS the answer, with no second button, and Save moves the window', async () => {
+    seedBooking();
+    seedTrial();
+    await open();
+    fireEvent.press(screen.getByText('Extended'));
+    const panel = await screen.findByTestId('extend-trial-panel');
+    // Held mode draws no *Extend the trial* button: nothing here extends anything yet.
+    expect(screen.queryByText('Extend the trial')).toBeNull();
+    const lengths = within(panel).getAllByRole('radio');
+    fireEvent.press(lengths[0]);
+    expect(await screen.findByText(/^Extended · ends .+\. Written when you save the visit\.$/)).toBeTruthy();
+    expect(screen.getByTestId('extend-trial-line').props.children).toMatch(/recorded as the vet’s call when you save$/);
+    expect(trial()).toMatchObject({ target_duration_days: 56, vet_visit_id: null });
+
+    // The vet changes his mind: the second length replaces the first, and Save writes it.
+    fireEvent.press(lengths[1]);
+    await waitFor(async () => expect((await readDayPlan('b-1'))?.verdict).toBe('extended'));
+    const held = await readDayPlan('b-1');
+    const total = held?.verdict === 'extended' ? held.totalDays : 0;
+    expect(total).toBeGreaterThan(56);
+
+    fireEvent.press(screen.getByTestId('today-save'));
+    await screen.findByTestId('visit-page');
+    expect(trial()).toMatchObject({ target_duration_days: total, vet_visit_id: visits()[0].id });
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 
   it('Extended with no length chosen asks before saving, and *Save without it* leaves the window', async () => {
@@ -422,7 +455,7 @@ describe('CV-11.4: the plan chips write only at Save', () => {
     seedTrial();
     await open();
     fireEvent.press(screen.getByText('Switched'));
-    await screen.findByText('You’ll set up the new trial right after you save.');
+    await screen.findByText('You’ll set up the new trial right after you save the visit.');
     expect(mockTrialSetupProps).toBeNull();
 
     fireEvent.press(screen.getByTestId('today-save'));
@@ -433,6 +466,158 @@ describe('CV-11.4: the plan chips write only at Save', () => {
     expect(trial()).toMatchObject({ status: 'active', ended_at: null, vet_visit_id: visits()[0].id });
     act(() => (mockTrialSetupProps?.onClose as () => void)());
     expect(trial()).toMatchObject({ status: 'active' });
+  });
+});
+
+describe('a held choice never goes quietly (adversarial pass 1, B1)', () => {
+  async function chooseEndedRefused() {
+    fireEvent.press(screen.getByText('Ended'));
+    await waitFor(() => expect(modals()).toHaveLength(1));
+    fireEvent.press(sheetReasons()[0]);
+    fireEvent.press(screen.getByText('End it'));
+    await screen.findByText('Ends today. Written when you save the visit.');
+  }
+
+  it('leaving without Save keeps the choice and its reason, and a relaunch shows it chosen', async () => {
+    seedBooking();
+    seedTrial();
+    const r = await open();
+    await chooseEndedRefused();
+    const held = await readDayPlan('b-1');
+    expect(held).toMatchObject({ verdict: 'ended', trialId: 't-1', endOn: localDateKey(new Date()) });
+
+    // Back out (or a kill: nothing but the store is consulted on the way back in).
+    r.unmount();
+    expect(trial()).toMatchObject({ status: 'active', stopped_reason: null });
+
+    await open();
+    expect(await screen.findByText('Ends today. Written when you save the visit.')).toBeTruthy();
+    fireEvent.press(screen.getByTestId('today-save'));
+    await screen.findByTestId('visit-page');
+    expect(trial()).toMatchObject({ status: 'abandoned', stopped_reason: (held as { reason: string }).reason });
+    // Written, so nothing is held any more.
+    await waitFor(async () => expect(await readDayPlan('b-1')).toBeNull());
+  });
+
+  it('a trial ended and replaced elsewhere under a held choice is SAID, and the row goes back to rest', async () => {
+    seedBooking();
+    seedTrial({ food_label: 'Royal Canin Selected Protein' });
+    const r = await open();
+    await chooseEndedRefused();
+    r.unmount();
+
+    // Another phone: t-1 ended as vet advised, t-2 started.
+    mockDb.prepare("UPDATE diet_trials SET status = 'abandoned', ended_at = ?, stopped_reason = 'vet_advised' WHERE id = 't-1'")
+      .run(localDateKey(noon(0)));
+    insert('diet_trials', {
+      id: 't-2', pet_id: 'pet-nyx', started_at: localDateKey(noon(0)), target_duration_days: 56, status: 'active',
+      created_at: SEEDED_AT, updated_at: SEEDED_AT, synced: 1,
+    });
+
+    await open();
+    await waitFor(() =>
+      expect(alertSpy).toHaveBeenCalledWith('The trial changed since you chose', expect.stringContaining('wasn’t written')),
+    );
+    // No chip stays selected on the new trial's row, and nothing is held.
+    expect(screen.queryByTestId('today-plan-line')).toBeNull();
+    expect(screen.getAllByRole('radio').every((c) => c.props.accessibilityState?.checked !== true)).toBe(true);
+    expect(await readDayPlan('b-1')).toBeNull();
+
+    fireEvent.press(screen.getByTestId('today-save'));
+    await screen.findByTestId('visit-page');
+    const t2 = mockDb.prepare("SELECT * FROM diet_trials WHERE id = 't-2'").get()!;
+    expect(t2).toMatchObject({ status: 'active', vet_visit_id: null });
+    expect(trial()).toMatchObject({ stopped_reason: 'vet_advised', vet_visit_id: null });
+  });
+
+  it('a booking found already saved with a choice still held says the choice was not written', async () => {
+    seedBooking();
+    seedTrial();
+    const r = await open();
+    fireEvent.press(screen.getByText('Keep'));
+    await waitFor(async () => expect(await readDayPlan('b-1')).not.toBeNull());
+    r.unmount();
+    insert('vet_visits', {
+      id: 'v-other', pet_id: 'pet-nyx', visited_at: localDateKey(noon(0)), channel: 'in_clinic',
+      created_at: SEEDED_AT, updated_at: SEEDED_AT, synced: 1,
+    });
+    mockDb.prepare('UPDATE vet_appointments SET vet_visit_id = ? WHERE id = ?').run('v-other', 'b-1');
+
+    render(<VetVisitScreen />);
+    await screen.findByTestId('visit-page');
+    expect(alertSpy).toHaveBeenCalledWith('The visit is saved. The trial didn’t change', expect.stringContaining('was not written'));
+    expect(await readDayPlan('b-1')).toBeNull();
+    expect(trial().vet_visit_id).toBeNull();
+  });
+
+  it('the day’s Save drops the room’s concern ticks, so no later screen turns them into answers', async () => {
+    seedBooking();
+    await open();
+    fireEvent.press(screen.getByTestId('today-save'));
+    await screen.findByTestId('visit-page');
+    expect(mockClearTicks).toHaveBeenCalledWith('b-1');
+  });
+});
+
+describe('the notes field’s edges (code review)', () => {
+  it('the field is not editable while Save runs, so no word lands on no record', async () => {
+    seedBooking();
+    await open();
+    fireEvent.changeText(screen.getByTestId('today-notes'), NOTES);
+    fireEvent.press(screen.getByTestId('today-save'));
+    expect(screen.getByTestId('today-notes').props.editable).toBe(false);
+    await screen.findByTestId('visit-page');
+    expect(visits()[0].notes).toBe(NOTES);
+  });
+
+  it('a draft write that fails is said once, withdraws "Saved as you type", and stops *It didn’t happen*', async () => {
+    seedBooking({ scheduled_at: noon(-3).toISOString() });
+    await open();
+    // The draft's UPDATE fails; every other statement runs.
+    const real = mockDb.prepare.bind(mockDb);
+    const spy = jest.spyOn(mockDb, 'prepare').mockImplementation((sql: string) => {
+      if (/SET notes_draft/.test(sql)) throw new Error('disk');
+      return real(sql);
+    });
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    fireEvent.changeText(screen.getByTestId('today-notes'), 'one');
+    await act(async () => {
+      jest.advanceTimersByTime(650);
+    });
+    await waitFor(() => expect(screen.getByTestId('today-notes-status').props.children).toBe('Not saving right now. Copy what you’ve typed.'));
+    fireEvent.changeText(screen.getByTestId('today-notes'), 'one two');
+    await act(async () => {
+      jest.advanceTimersByTime(650);
+    });
+    jest.useRealTimers();
+    expect(alertSpy.mock.calls.filter((c) => c[0] === 'Your notes aren’t saving')).toHaveLength(1);
+
+    // The cancel would leave with the words on no record: it stops instead.
+    fireEvent.press(screen.getByTestId('booking-more'));
+    fireEvent.press(await screen.findByText('It didn’t happen'));
+    await waitFor(() => expect(screen.UNSAFE_queryAllByType(Modal)).toHaveLength(0));
+    expect(booking().cancelled_at).toBeNull();
+    expect(router.back).not.toHaveBeenCalled();
+    expect(screen.getByTestId('today-notes').props.value).toBe('one two');
+
+    // Once a write lands, the line says so again.
+    spy.mockRestore();
+    fireEvent(screen.getByTestId('today-notes'), 'blur');
+    await waitFor(() => expect(booking().notes_draft).toBe('one two'));
+    expect(screen.getByTestId('today-notes-status').props.children).toBe('Saved as you type');
+  });
+});
+
+describe('CV-11.0: the plan on a booking answered late', () => {
+  it('is offered for a trial that had begun by the visit’s day, and not for one started since', async () => {
+    seedBooking({ scheduled_at: noon(-3).toISOString() });
+    seedTrial({ started_at: localDateKey(noon(-1)) });
+    await open();
+    // Started two days AFTER the visit: not something this visit could have decided about.
+    expect(screen.queryByTestId('today-section-plan')).toBeNull();
+    mockDb.prepare('UPDATE diet_trials SET started_at = ? WHERE id = ?').run(localDateKey(noon(-3)), 't-1');
+    render(<VetVisitScreen />);
+    expect((await screen.findAllByTestId('today-section-plan')).length).toBe(1);
   });
 });
 
@@ -466,6 +651,8 @@ describe('CV-11.0: a passed booking with no visit', () => {
     await open();
     const label = String(screen.getByTestId('visit-header').props.accessibilityLabel);
     expect(label).toMatch(/not saved yet\. Nyx’s vet visit/);
+    // The eyebrow draws what VoiceOver hears.
+    expect(screen.getByText(/ · not saved yet$/)).toBeTruthy();
     expect(label.startsWith('Today')).toBe(false);
     expect(screen.getByTestId('face-today', { includeHiddenElements: true })).toBeTruthy();
 

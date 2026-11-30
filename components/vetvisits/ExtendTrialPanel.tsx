@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { colorRoles, theme } from '../../constants/theme';
@@ -15,7 +15,7 @@ import {
   extendRefusal,
   type ExtendWindow,
 } from '../../lib/vetVisitPlan';
-import { trialTotalForEndDay } from '../../lib/trialWindowDates';
+import { trialEndDayKey, trialTotalForEndDay } from '../../lib/trialWindowDates';
 import { dayKeyToLocalDate, toLocalDayKey } from '../../lib/utils';
 
 // *Extended*'s inline panel (CUL-2758, spec §4.4 R6, mock §C C1).
@@ -45,13 +45,29 @@ export interface ExtendTrialPanelProps {
   refusal?: string | null;
   /** The choice moved, so a refusal about the last one no longer applies. */
   onChoiceChange?: () => void;
+  /**
+   * The one page's Today face (CUL-2929, CV-11.4): the choice IS the answer and *Save* is the
+   * write, so the panel reports every valid total (null while there is none) and draws no
+   * button. A button reading *Extend the trial* that extended nothing, over a second copy of
+   * the length that could fall out of step with what Save wrote, is what this replaces.
+   */
+  onTotalChange?: (totalDays: number | null) => void;
+  /** Held mode: the total already chosen (restored after leaving), shown as chosen. */
+  initialTotalDays?: number | null;
 }
 
-export function ExtendTrialPanel({ window: w, petName, onExtend, busy, blocked = false, refusal = null, onChoiceChange }: ExtendTrialPanelProps) {
+export function ExtendTrialPanel({ window: w, petName, onExtend, busy, blocked = false, refusal = null, onChoiceChange, onTotalChange, initialTotalDays = null }: ExtendTrialPanelProps) {
+  const held = !!onTotalChange;
   const presets = extendPresets(w);
   const bounds = extendDateBounds(w);
-  const [chosen, setChoice] = useState<string | null>(null);
-  const [picked, setPickedKey] = useState<string | null>(null);
+  // A restored total reads as chosen: its preset chip, or the picked date it stands for.
+  const initialIsPreset = initialTotalDays != null && presets.some((o) => o.days === initialTotalDays);
+  const [chosen, setChoice] = useState<string | null>(
+    initialTotalDays == null ? null : initialIsPreset ? String(initialTotalDays) : PICK,
+  );
+  const [picked, setPickedKey] = useState<string | null>(
+    initialTotalDays != null && !initialIsPreset ? trialEndDayKey(w.startDayKey, initialTotalDays) : null,
+  );
   const [showPicker, setShowPicker] = useState(false);
 
   const options = [
@@ -70,8 +86,17 @@ export function ExtendTrialPanel({ window: w, petName, onExtend, busy, blocked =
       ? pickedKey ? trialTotalForEndDay(w.startDayKey, pickedKey) : null
       : choice ? Number(choice) : null;
   const refused = total != null ? extendRefusal(w, total, petName) : null;
-  const endLine = total != null && !refused ? extendEndLine({ w, totalDays: total }) : null;
+  const endLine = total != null && !refused ? extendEndLine({ w, totalDays: total, heldUntilSave: held }) : null;
   const ready = total != null && !refused && !!endLine;
+
+  // Held mode: the host holds exactly the total on screen, and nothing once it stops being
+  // one the trial can take. A ref, so a new handler identity alone reports nothing.
+  const reportTotal = useRef(onTotalChange);
+  reportTotal.current = onTotalChange;
+  const heldTotal = held && ready ? total : null;
+  useEffect(() => {
+    reportTotal.current?.(heldTotal);
+  }, [heldTotal]);
 
   // What the button is waiting on, said where the owner is looking (C-7: `disabled`
   // is a claim, so the reason rides beside it).
@@ -150,13 +175,15 @@ export function ExtendTrialPanel({ window: w, petName, onExtend, busy, blocked =
       >
         {status}
       </ThemedText>
-      <PrimaryButton
-        label="Extend the trial"
-        onPress={() => { if (ready && total != null) onExtend(total); }}
-        disabled={!ready || busy || blocked}
-        loading={busy}
-        style={styles.button}
-      />
+      {held ? null : (
+        <PrimaryButton
+          label="Extend the trial"
+          onPress={() => { if (ready && total != null) onExtend(total); }}
+          disabled={!ready || busy || blocked}
+          loading={busy}
+          style={styles.button}
+        />
+      )}
     </View>
   );
 }

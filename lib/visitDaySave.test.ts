@@ -55,6 +55,10 @@ const mockForget = jest.fn();
 jest.mock('./visitPaperwork', () => ({
   forgetPaperwork: (...args: unknown[]) => mockForget(...args),
 }));
+const mockForgetPlan = jest.fn();
+jest.mock('./visitDayPlan', () => ({
+  forgetDayPlan: (...args: unknown[]) => mockForgetPlan(...args),
+}));
 
 import { BASE_SCHEMA_SQL } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
@@ -63,6 +67,7 @@ import { readAppointmentById, type AppointmentDetail } from './vetVisits';
 import {
   DaySaveAlreadyLogged,
   bookingVisitDay,
+  WRITTEN_AT_SAVE,
   pendingPlanLine,
   saveVisitOnTheDay,
   type PendingTrialPlan,
@@ -122,6 +127,7 @@ beforeEach(() => {
   });
   mockLinkDoc.mockReset().mockResolvedValue(undefined);
   mockForget.mockReset().mockResolvedValue(undefined);
+  mockForgetPlan.mockReset().mockResolvedValue(undefined);
   mockDb = new DatabaseSync(':memory:') as RawDb;
   mockDb.exec(BASE_SCHEMA_SQL);
   mockDb.exec(MEDICATION_SCHEMA_SQL);
@@ -251,12 +257,15 @@ describe('saveVisitOnTheDay: the plan writes at Save, link first (CV-11.4)', () 
     });
   });
 
-  it('Ended over a trial already ended elsewhere leaves the first ending and reports it', async () => {
+  it('Ended over a trial already ended elsewhere leaves the first ending, reports it, and links nothing', async () => {
     seedBooking();
     seedTrial({ status: 'completed', ended_at: '2026-09-10', completed_at: '2026-09-10' });
+    const before = trial();
     const res = await save({ verdict: 'ended', trialId: 't-1', endOn: '2026-09-16', reason: 'refused' });
+    // The refusal carries the first ending, so the host can say the owner's reason was not saved.
     expect(res.plan).toMatchObject({ kind: 'end_refused', ownerReason: 'refused' });
-    expect(trial()).toMatchObject({ status: 'completed', ended_at: '2026-09-10', stopped_reason: null });
+    // Byte for byte: no second ending, and no link to a visit that never discussed it.
+    expect(trial()).toEqual(before);
     // The visit is still the save.
     expect(all('vet_visits')).toHaveLength(1);
   });
@@ -281,6 +290,50 @@ describe('saveVisitOnTheDay: the plan writes at Save, link first (CV-11.4)', () 
     expect(trial().vet_visit_id).toBe('v-old');
   });
 
+  it.each([
+    ['keep', { verdict: 'keep', trialId: 't-1' }],
+    ['extended', { verdict: 'extended', trialId: 't-1', totalDays: 84, endDayKey: '2026-10-26' }],
+    ['switched', { verdict: 'switched', trialId: 't-1' }],
+  ] as Array<[string, PendingTrialPlan]>)(
+    '%s over a trial that is no longer the running one writes NOTHING and says so (adversarial pass 1)',
+    async (_name, plan) => {
+      seedBooking();
+      // t-1 was ended on another phone and t-2 started: the chip was about t-1.
+      seedTrial({ status: 'abandoned', ended_at: '2026-09-15', stopped_reason: 'vet_advised' });
+      insert('diet_trials', {
+        id: 't-2', pet_id: PET, started_at: '2026-09-15', target_duration_days: 56, status: 'active',
+        created_at: SEEDED_AT, updated_at: SEEDED_AT, synced: 1,
+      });
+      const before = all('diet_trials');
+      const res = await save(plan);
+      expect(res.plan).toEqual({ kind: 'trial_changed' });
+      // Neither the ended trial nor the new one is linked, moved or ended.
+      expect(all('diet_trials')).toEqual(before);
+      expect(all('vet_visits')).toHaveLength(1);
+    },
+  );
+
+  it('a chip about another pet’s trial is not the running trial for this booking’s pet', async () => {
+    seedBooking();
+    seedTrial({ pet_id: 'pet-miso' });
+    const before = trial();
+    const res = await save({ verdict: 'keep', trialId: 't-1' });
+    expect(res.plan).toEqual({ kind: 'trial_changed' });
+    expect(trial()).toEqual(before);
+  });
+
+  it('the plan is applied before the paperwork, and the held choice is dropped once it is', async () => {
+    seedBooking();
+    seedTrial();
+    let trialAtFirstLink: Record<string, unknown> | null = null;
+    mockLinkDoc.mockImplementation(async () => {
+      trialAtFirstLink ??= trial();
+    });
+    await save({ verdict: 'ended', trialId: 't-1', endOn: '2026-09-16', reason: 'refused' }, ['g-1']);
+    expect(trialAtFirstLink).toMatchObject({ status: 'abandoned', stopped_reason: 'refused' });
+    expect(mockForgetPlan).toHaveBeenCalledWith('b-1');
+  });
+
   it('with no chip chosen, Save leaves the trial byte for byte alone', async () => {
     seedBooking();
     seedTrial();
@@ -293,14 +346,19 @@ describe('saveVisitOnTheDay: the plan writes at Save, link first (CV-11.4)', () 
 describe('pendingPlanLine: what Save will write, never what was written', () => {
   it('is null at rest and future tense for every verdict', () => {
     expect(pendingPlanLine(null, NOW)).toBeNull();
-    expect(pendingPlanLine({ verdict: 'keep', trialId: 't' }, NOW)).toBe('Continuing. Saved with the visit.');
+    expect(pendingPlanLine({ verdict: 'keep', trialId: 't' }, NOW)).toBe('Keeps going. Written when you save the visit.');
     expect(pendingPlanLine({ verdict: 'ended', trialId: 't', endOn: '2026-09-16', reason: 'refused' }, NOW))
-      .toBe('Ends today. Saved with the visit.');
+      .toBe('Ends today. Written when you save the visit.');
     expect(pendingPlanLine({ verdict: 'ended', trialId: 't', endOn: '2026-09-15', reason: 'refused' }, NOW))
-      .toBe('Ends Sep 15. Saved with the visit.');
+      .toBe('Ends Sep 15. Written when you save the visit.');
     expect(pendingPlanLine({ verdict: 'extended', trialId: 't', totalDays: 84, endDayKey: '2026-10-26' }, NOW))
-      .toBe('Extended · ends Oct 26. Saved with the visit.');
+      .toBe('Extended · ends Oct 26. Written when you save the visit.');
     expect(pendingPlanLine({ verdict: 'switched', trialId: 't' }, NOW))
-      .toBe('You’ll set up the new trial right after you save.');
+      .toBe('You’ll set up the new trial right after you save the visit.');
+    // No line reads as already done: the notes beside it say "Saved as you type".
+    for (const plan of [{ verdict: 'keep', trialId: 't' }, { verdict: 'switched', trialId: 't' }] as PendingTrialPlan[]) {
+      expect(pendingPlanLine(plan, NOW)).not.toMatch(/\bSaved\b/);
+    }
+    expect(WRITTEN_AT_SAVE).toMatch(/when you save/);
   });
 });

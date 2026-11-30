@@ -83,13 +83,14 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
     return () => onMenuChangeRef.current(null);
   }, [ready]);
 
+  // The open question's id, in a ref so the close handler reads it without an impure updater.
+  const openQuestionId = useRef<string | null>(null);
+  openQuestionId.current = sheet?.kind === 'question' ? sheet.id : null;
   const closeQuestion = useCallback(() => {
-    setSheet((s) => {
-      const row = s?.kind === 'question' ? questionRows.current.get(s.id) : null;
-      // VoiceOver's focus returns to the row the sheet was opened from (CV-04.7).
-      if (row) setTimeout(() => focusAccessibility(row), 0);
-      return null;
-    });
+    const row = openQuestionId.current ? questionRows.current.get(openQuestionId.current) : null;
+    setSheet(null);
+    // VoiceOver's focus returns to the row the sheet was opened from (CV-04.7).
+    if (row) setTimeout(() => focusAccessibility(row), 0);
   }, []);
 
   if (status === 'loading') return <>{renderState('loading', today.retry)}</>;
@@ -103,7 +104,8 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
   // CV-11.0: a booking whose day has passed opens this face with its own date on it.
   const weekday = formatVisitWeekday(dayKey);
   const dated = formatVisitDate(dayKey);
-  const eyebrow = isToday ? 'Today' : weekday && dated ? `${weekday.slice(0, 3)}, ${dated}` : 'Not saved yet';
+  // The eyebrow says what VoiceOver hears: the date, and that this visit is not saved yet.
+  const eyebrow = isToday ? 'Today' : weekday && dated ? `${weekday.slice(0, 3)}, ${dated} · not saved yet` : 'Not saved yet';
   const spoken = isToday
     ? 'Today'
     : weekday && dated
@@ -131,8 +133,12 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
     cancelling.current = true;
     setSheet(null);
     try {
-      // The notes typed so far go with the booking: a cancelled booking refuses a draft.
-      await today.flushDraft();
+      // The notes typed so far go with the booking: a cancelled booking refuses a draft. A
+      // draft that did not land (it was said) stops here, with the words still on screen.
+      if (!(await today.flushDraft())) {
+        cancelling.current = false;
+        return;
+      }
       await cancelVetAppointment(appointment!.id);
     } catch (err) {
       cancelling.current = false;
@@ -191,6 +197,8 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
             planLine={pendingPlanLine(today.plan)}
             onVerdict={today.chooseVerdict}
             onExtend={today.chooseExtension}
+            extendedTotalDays={today.plan?.verdict === 'extended' ? today.plan.totalDays : null}
+            draftFailing={today.draftFailing}
             saving={today.saving}
             onSave={today.save}
           />

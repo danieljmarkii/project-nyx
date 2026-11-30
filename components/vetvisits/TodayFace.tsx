@@ -43,10 +43,12 @@ export function toRaiseLabel(summary: AskedSummary | null): string {
   return summary ? `To raise · ${summary.asked} of ${summary.total} asked` : 'To raise';
 }
 
+/** The running trial as the plan row draws it. The trial's own numbers stay its own. */
 export interface TodayFaceTrial {
   id: string;
   label: string;
   dayLine: string | null;
+  /** The record's window for *Extended*; null when the start cannot be read. */
   window: ExtendWindow | null;
 }
 
@@ -77,7 +79,12 @@ export interface TodayFaceProps {
   /** What Save will write for the trial (`pendingPlanLine`), or null at rest. */
   planLine: string | null;
   onVerdict: (verdict: TrialVerdict) => void;
-  onExtend: (totalDays: number) => void;
+  /** The length chosen on *Extended*'s panel, or null while there is none. Held until Save. */
+  onExtend: (totalDays: number | null) => void;
+  /** The length already held (restored after leaving), so the panel shows it chosen. */
+  extendedTotalDays?: number | null;
+  /** The last draft write failed: the line under the field must not say it is saving. */
+  draftFailing?: boolean;
   saving?: boolean;
   onSave: () => void;
 }
@@ -86,7 +93,7 @@ export function TodayFace(props: TodayFaceProps) {
   const {
     petName, eyebrow, spoken, subtitle, draft, onChangeDraft, onDraftBlur, questions, onToggleQuestion,
     onOpenQuestion, onAddQuestion, registerQuestionRow, paperworkCount, onAddPaperwork, capturing = false,
-    trial, verdict, planLine, onVerdict, onExtend, saving = false, onSave,
+    trial, verdict, planLine, onVerdict, onExtend, extendedTotalDays = null, draftFailing = false, saving = false, onSave,
   } = props;
   const tertiary = theme.colorTextTertiary;
   const summary = askedSummary(questions);
@@ -104,11 +111,17 @@ export function TodayFace(props: TodayFaceProps) {
           value={draft}
           onChangeText={onChangeDraft}
           onBlur={onDraftBlur}
+          // Save has read the notes: a word typed now would be on no record.
+          editable={!saving}
           placeholder="What the vet says, as you hear it."
           accessibilityLabel={`Notes from ${petName}’s visit`}
           testID="today-notes"
         />
-        <ThemedText style={styles.savingLine}>Saved as you type</ThemedText>
+        {/* A standing claim, so it is withdrawn while it is false (C-12's spirit: never say
+            saved over a write that did not land). */}
+        <ThemedText style={styles.savingLine} testID="today-notes-status">
+          {draftFailing ? 'Not saving right now. Copy what you’ve typed.' : 'Saved as you type'}
+        </ThemedText>
       </View>
 
       {/* ── To raise ──────────────────────────────────────────────────────────── */}
@@ -154,7 +167,7 @@ export function TodayFace(props: TodayFaceProps) {
             title="Paperwork"
             subtitle={
               paperworkCount === 0
-                ? `A photo of what you’re handed. It goes to ${petName}’s Vet Files`
+                ? `A photo of what you’re handed, for ${petName}’s Vet Files`
                 : paperworkCount === 1
                   ? `1 added, in ${petName}’s Vet Files`
                   : `${paperworkCount} added, in ${petName}’s Vet Files`
@@ -191,11 +204,26 @@ export function TodayFace(props: TodayFaceProps) {
               }
             />
             {verdict === 'extended' && trial.window ? (
-              <ExtendTrialPanel window={trial.window} petName={petName} onExtend={onExtend} busy={saving} />
+              // Held mode: the length chosen IS the answer and Save is the write, so the panel
+              // draws no button of its own and reports each total it shows.
+              <ExtendTrialPanel
+                window={trial.window}
+                petName={petName}
+                onExtend={onExtend}
+                onTotalChange={onExtend}
+                initialTotalDays={extendedTotalDays}
+                busy={saving}
+              />
             ) : null}
           </View>
         </View>
       ) : null}
+
+      {/* Call C's cost, said where the owner would look for the row: there is no visit to
+          add to until Save. */}
+      <ThemedText style={styles.afterSave} testID="today-after-save">
+        A new medicine or food from the vet? Add it to the visit after you save.
+      </ThemedText>
 
       <PrimaryButton
         label={`Save ${petName}’s visit`}
@@ -234,7 +262,13 @@ const styles = StyleSheet.create({
     lineHeight: theme.lineHeightXS,
     color: theme.colorTextSecondary,
   },
+  afterSave: {
+    fontSize: theme.textXS,
+    lineHeight: theme.lineHeightXS,
+    color: theme.colorTextSecondary,
+    marginTop: theme.space3,
+  },
   save: {
-    marginTop: theme.space4,
+    marginTop: theme.space2,
   },
 });

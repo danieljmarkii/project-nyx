@@ -1,7 +1,14 @@
-import { endActiveTrial, extendTrial, TrialEndRefused, TrialWindowRefused } from './dietTrialSetup';
+import {
+  endActiveTrial,
+  extendTrial,
+  getActiveTrialForPet,
+  TrialEndRefused,
+  TrialWindowRefused,
+} from './dietTrialSetup';
 import type { TrialStopReason } from './dietTrialCompletion';
 import { linkVetDocumentVisit } from './vetDocumentLibrary';
 import { extendedTrialLine } from './vetVisitPlan';
+import { forgetDayPlan } from './visitDayPlan';
 import { forgetPaperwork } from './visitPaperwork';
 import {
   formatVisitDate,
@@ -30,6 +37,16 @@ import {
 // fail the save: a paperwork link or a trial write that does not land is reported back as
 // an outcome for the host to say, and the visit stays.
 //
+// ONLY THE TRIAL THE CHOICE WAS MADE ABOUT (adversarial pass 1). A chip names one trial. If
+// that trial is no longer the pet's running one by Save (ended on another phone, or from
+// the Pet tab), nothing is linked and nothing is moved: *Ended* still asks the record, so
+// the owner hears the first ending and that her reason was not the one saved (CUL-2012),
+// and every other verdict comes back as `trial_changed` for the host to say. The link is
+// provenance, and an ended trial this visit never discussed must not gain it.
+//
+// THE PLAN BEFORE THE PAPERWORK. The plan is the clinical half, so it is applied the moment
+// the visit exists; the document links, which are best-effort, follow.
+//
 // EXEMPT FROM D3 ON THE DAY (CV-11.4). The chips record what the vet decided at this visit
 // about the trial running today, so the link is first-wins as everywhere else and no claim
 // window is consulted.
@@ -57,6 +74,8 @@ export type DayPlanOutcome =
   | { kind: 'switch_pending' }
   | { kind: 'extend_refused'; refusal: TrialWindowRefused }
   | { kind: 'end_refused'; refusal: TrialEndRefused; ownerReason: TrialStopReason | 'completed' }
+  /** The trial the choice named is not the pet's running trial any more. Nothing was written. */
+  | { kind: 'trial_changed' }
   /** A write threw for a reason the record cannot name. The trial is as it was. */
   | { kind: 'failed' };
 
@@ -122,6 +141,10 @@ export async function saveVisitOnTheDay(input: DaySaveInput): Promise<DaySaveRes
     throw err;
   }
 
+  const planOutcome = await applyPlan(plan, visitId, appointment.pet_id);
+  // The choice is written, or its outcome is in hand for the host to say: nothing held.
+  forgetDayPlan(appointment.id).catch(console.error);
+
   // Best-effort per document, through Vet Files' own writer: the document is already filed
   // under the pet either way, and a link that fails must not take the visit with it.
   let paperworkUnlinked = 0;
@@ -135,12 +158,29 @@ export async function saveVisitOnTheDay(input: DaySaveInput): Promise<DaySaveRes
   }
   if (input.paperwork.length > 0) forgetPaperwork(appointment.id).catch(console.error);
 
-  return { visitId, plan: await applyPlan(plan, visitId), paperworkUnlinked };
+  return { visitId, plan: planOutcome, paperworkUnlinked };
 }
 
-async function applyPlan(plan: PendingTrialPlan | null, visitId: string): Promise<DayPlanOutcome> {
+async function applyPlan(
+  plan: PendingTrialPlan | null,
+  visitId: string,
+  petId: string,
+): Promise<DayPlanOutcome> {
   if (!plan) return { kind: 'none' };
   try {
+    const running = await getActiveTrialForPet(petId);
+    if (running?.id !== plan.trialId) {
+      if (plan.verdict !== 'ended') return { kind: 'trial_changed' };
+      // Asked of the record without a link: the refusal carries the first ending, so the
+      // owner is told her reason is not the one on file.
+      try {
+        await endActiveTrial({ trialId: plan.trialId, reason: plan.reason, endedOn: plan.endOn });
+      } catch (e) {
+        if (e instanceof TrialEndRefused) return { kind: 'end_refused', refusal: e, ownerReason: plan.reason };
+        throw e;
+      }
+      return { kind: 'ended' };
+    }
     // The link first, for every verdict: the trial was talked about at this visit.
     await linkTrialToVisit(plan.trialId, visitId);
     switch (plan.verdict) {
@@ -172,6 +212,13 @@ async function applyPlan(plan: PendingTrialPlan | null, visitId: string): Promis
 }
 
 /**
+ * Said after every held choice. It names the button and the tense: a first draft read
+ * "Saved with the visit." beside the notes' "Saved as you type", and an owner who believed
+ * it left without saving (adversarial pass 1; pm-feature-review, Jordan).
+ */
+export const WRITTEN_AT_SAVE = 'Written when you save the visit.';
+
+/**
  * The line under the chips once one is chosen: what Save will write, in the future tense,
  * because nothing has been written yet. Null at rest.
  */
@@ -179,14 +226,14 @@ export function pendingPlanLine(plan: PendingTrialPlan | null, now: Date = new D
   if (!plan) return null;
   switch (plan.verdict) {
     case 'keep':
-      return 'Continuing. Saved with the visit.';
+      return `Keeps going. ${WRITTEN_AT_SAVE}`;
     case 'extended':
-      return `${extendedTrialLine(plan.endDayKey, now)}. Saved with the visit.`;
+      return `${extendedTrialLine(plan.endDayKey, now)}. ${WRITTEN_AT_SAVE}`;
     case 'ended':
       return plan.endOn === localDateKey(now)
-        ? 'Ends today. Saved with the visit.'
-        : `Ends ${formatVisitDate(plan.endOn, now)}. Saved with the visit.`;
+        ? `Ends today. ${WRITTEN_AT_SAVE}`
+        : `Ends ${formatVisitDate(plan.endOn, now)}. ${WRITTEN_AT_SAVE}`;
     case 'switched':
-      return 'You’ll set up the new trial right after you save.';
+      return 'You’ll set up the new trial right after you save the visit.';
   }
 }

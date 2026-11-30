@@ -220,6 +220,8 @@ export default function VetVisitScreen() {
     }
   }, [id]);
 
+  const turnedTo = useRef<string | null>(null);
+
   useFocusEffect(
     useCallback(() => {
       load();
@@ -232,6 +234,10 @@ export default function VetVisitScreen() {
 
   // The booking has its visit: turn the page to it, on this screen (CV-11.2).
   const handleTurned = useCallback((visitId: string, opts: { openTrialSetup: boolean }) => {
+    // The same visit again (a re-read found it logged as Save was turning the page): the
+    // first call already turned the page, and a second spinner would have nothing to end it.
+    if (turnedTo.current === visitId) return;
+    turnedTo.current = visitId;
     setBookingMenu(null);
     setLoading(true);
     setLoaded(false);
@@ -564,28 +570,28 @@ export default function VetVisitScreen() {
   // The page's three non-record states, shared by both readers of the id (CV-02.8).
   const stateNode = (state: 'loading' | 'failed' | 'missing', retry: () => void): ReactNode =>
     state === 'loading' ? (
-        <View style={styles.centre}>
-          <WhorlSpinner size="md" ground="day" />
-        </View>
+      <View style={styles.centre}>
+        <WhorlSpinner size="md" ground="day" />
+      </View>
     ) : state === 'failed' ? (
-        <View style={styles.centre}>
-          <ThemedText style={styles.missing}>This visit could not be opened just now.</ThemedText>
-          <TouchableOpacity
-            onPress={retry}
-            style={styles.retry}
-            accessibilityRole="button"
-            accessibilityLabel="Try again"
-          >
-            <ThemedText style={styles.retryText}>Try again</ThemedText>
-          </TouchableOpacity>
-        </View>
+      <View style={styles.centre}>
+        <ThemedText style={styles.missing}>This visit could not be opened just now.</ThemedText>
+        <TouchableOpacity
+          onPress={retry}
+          style={styles.retry}
+          accessibilityRole="button"
+          accessibilityLabel="Try again"
+        >
+          <ThemedText style={styles.retryText}>Try again</ThemedText>
+        </TouchableOpacity>
+      </View>
     ) : (
-        // The read answered and the row is not there — deleted on another device,
-        // or a stale link. A DIFFERENT sentence from the failure above, because
-        // they are different facts and only one of them is worth retrying.
-        <View style={styles.centre}>
-          <ThemedText style={styles.missing}>This visit is no longer on the record.</ThemedText>
-        </View>
+      // The read answered and the row is not there — deleted on another device,
+      // or a stale link. A DIFFERENT sentence from the failure above, because
+      // they are different facts and only one of them is worth retrying.
+      <View style={styles.centre}>
+        <ThemedText style={styles.missing}>This visit is no longer on the record.</ThemedText>
+      </View>
     );
 
   return (

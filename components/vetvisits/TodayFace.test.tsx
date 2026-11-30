@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import * as RN from 'react-native';
 import { TodayFace, toRaiseLabel, type TodayFaceProps } from './TodayFace';
 import type { AppointmentQuestion } from '../../lib/vetVisits';
@@ -56,6 +56,20 @@ describe('TodayFace (CV-11.1)', () => {
     expect(screen.getByText('Saved as you type')).toBeTruthy();
   });
 
+  it('withdraws "Saved as you type" while the draft is not saving, and locks the field during Save', () => {
+    const r = render(<TodayFace {...props({ draftFailing: true })} />);
+    expect(screen.queryByText('Saved as you type')).toBeNull();
+    expect(screen.getByText('Not saving right now. Copy what you’ve typed.')).toBeTruthy();
+    expect(screen.getByTestId('today-notes').props.editable).toBe(true);
+    r.rerender(<TodayFace {...props({ saving: true })} />);
+    expect(screen.getByTestId('today-notes').props.editable).toBe(false);
+  });
+
+  it('says where a new medicine or food goes, since there is no visit to add to yet (call C)', () => {
+    render(<TodayFace {...props()} />);
+    expect(screen.getByText('A new medicine or food from the vet? Add it to the visit after you save.')).toBeTruthy();
+  });
+
   it('counts the owner’s questions only, with the same summary every face uses (CV-02.3)', () => {
     render(<TodayFace {...props()} />);
     // Two owner questions, one asked; the record's row is not a question and is not counted.
@@ -87,7 +101,7 @@ describe('TodayFace (CV-11.1)', () => {
   it('paperwork says where it goes, then how many are there', () => {
     const onAddPaperwork = jest.fn();
     const r = render(<TodayFace {...props({ onAddPaperwork })} />);
-    expect(screen.getByText('A photo of what you’re handed. It goes to Nyx’s Vet Files')).toBeTruthy();
+    expect(screen.getByText('A photo of what you’re handed, for Nyx’s Vet Files')).toBeTruthy();
     fireEvent.press(screen.getByLabelText('Add — Paperwork'));
     expect(onAddPaperwork).toHaveBeenCalledTimes(1);
     r.rerender(<TodayFace {...props({ paperworkCount: 2 })} />);
@@ -118,13 +132,20 @@ describe('TodayFace: the plan (CV-11.4)', () => {
   });
 
   it('says what Save will write under the chips, in the future tense', () => {
-    render(<TodayFace {...props({ verdict: 'keep', planLine: 'Continuing. Saved with the visit.' })} />);
-    expect(screen.getByTestId('today-plan-line').props.children).toBe('Continuing. Saved with the visit.');
+    render(<TodayFace {...props({ verdict: 'keep', planLine: 'Keeps going. Written when you save the visit.' })} />);
+    expect(screen.getByTestId('today-plan-line').props.children).toBe('Keeps going. Written when you save the visit.');
   });
 
   it('Extended opens the inline panel, and is absent when the record has no window to extend', () => {
-    const r = render(<TodayFace {...props({ verdict: 'extended' })} />);
-    expect(screen.getByTestId('extend-trial-panel')).toBeTruthy();
+    const onExtend = jest.fn();
+    const r = render(<TodayFace {...props({ verdict: 'extended', onExtend })} />);
+    const panel = screen.getByTestId('extend-trial-panel');
+    // Held mode: no button of its own, and each length chosen is reported as the answer.
+    expect(screen.queryByText('Extend the trial')).toBeNull();
+    expect(onExtend).toHaveBeenLastCalledWith(null);
+    fireEvent.press(within(panel).getAllByRole('radio')[0]);
+    expect(onExtend).toHaveBeenLastCalledWith(expect.any(Number));
+    expect(onExtend.mock.calls.at(-1)?.[0]).toBeGreaterThan(56);
     r.rerender(<TodayFace {...props({ trial: { ...TRIAL, window: null } })} />);
     expect(screen.queryByText('Extended')).toBeNull();
     expect(screen.queryByTestId('extend-trial-panel')).toBeNull();
@@ -146,7 +167,7 @@ describe('TodayFace: small and large (CV-11.5)', () => {
       <TodayFace
         {...props({
           trial: { ...TRIAL, label: 'Royal Canin Veterinary Diet Selected Protein Adult PR Dry' },
-          planLine: 'Extended · ends Oct 26. Saved with the visit.',
+          planLine: 'Extended · ends Oct 26. Written when you save the visit.',
           verdict: 'keep',
         })}
       />,
