@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import {
+  Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TouchableOpacity, View, type HostInstance,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronRight } from 'lucide-react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -8,6 +10,11 @@ import { Header } from '../../components/ui';
 import { ThemedText } from '../../components/ui/ThemedText';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { AtTheVetBody } from '../../components/vetvisits/AtTheVetBody';
+import { AddQuestionSheet } from '../../components/vetvisits/AddQuestionSheet';
+import { QuestionSheet } from '../../components/vetvisits/QuestionSheet';
+import { useVisitQuestionEdits } from '../../hooks/useVisitQuestionEdits';
+import { useIsOnline } from '../../hooks/useIsOnline';
+import { focusAccessibility } from '../../lib/a11yFocus';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { syncPendingVetAppointments } from '../../lib/sync';
 import { captureVisitPaperwork, readPaperworkFor, rememberPaperwork } from '../../lib/visitPaperwork';
@@ -23,8 +30,8 @@ import {
   formatWhereLine,
   parseAppointmentQuestions,
   readAppointmentById,
+  NotesDraftRefused,
   saveNotesDraft,
-  setQuestionAsked,
   type AppointmentDetail,
   type AppointmentQuestion,
 } from '../../lib/vetVisits';
@@ -86,6 +93,21 @@ export default function AtTheVetScreen() {
   // whatever the owner has typed since, which on this screen is the one thing that
   // must never happen.
   const seeded = useRef(false);
+  // Said once: a refusal repeats on every keystroke's flush, and the owner needs it once.
+  const refusalSaid = useRef(false);
+
+  // The questions (row 04, CUL-2818; CV-04). The tick is one tap; the row opens the
+  // question's sheet; *Add a question* is here too. Every write is keyed on the BOOKING.
+  const online = useIsOnline();
+  const [openQuestionId, setOpenQuestionId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const questionRows = useRef(new Map<string, HostInstance>());
+  const questionEdits = useVisitQuestionEdits({
+    owner: appointmentId ? { appointmentId } : null,
+    questions,
+    onChanged: setQuestions,
+  });
+  const openQuestion = questions.find((q) => q.id === openQuestionId) ?? null;
 
   const flushDraft = useCallback(async () => {
     const text = pendingDraft.current;
@@ -95,10 +117,25 @@ export default function AtTheVetScreen() {
       await saveNotesDraft(appointmentId, text);
       syncPendingVetAppointments().catch(console.error);
     } catch (err) {
+      console.warn('[at-the-vet] draft save failed:', err);
+      if (err instanceof NotesDraftRefused) {
+        // CV-04.4: this booking's visit is saved, or it was marked as not happening, on
+        // another screen or another phone. The draft has nowhere to live now, and the
+        // standing line under the field says it is saving, so the owner is told where the
+        // words belong instead. Once: every later keystroke would refuse the same way.
+        if (refusalSaid.current) return;
+        refusalSaid.current = true;
+        Alert.alert(
+          err.reason === 'logged' ? 'This visit is already saved' : 'This appointment was marked as not happening',
+          err.reason === 'logged'
+            ? 'Your notes are on the visit now, so what you type here isn’t saving. Copy anything new, then open the visit and add it to its notes.'
+            : 'What you type here isn’t saving. Copy anything new, then put the appointment back from the vet page.',
+        );
+        return;
+      }
       // No silent failures on a write path. The owner is told once, plainly, because
       // a note they believe is saving and is not is the worst thing this screen can
       // produce — and the standing line under the field says it is saving.
-      console.warn('[at-the-vet] draft save failed:', err);
       Alert.alert(
         'Your notes aren’t saving',
         'What you’ve typed is still on screen. Copy it somewhere safe, then leave and come back to try again.',
@@ -168,27 +205,11 @@ export default function AtTheVetScreen() {
     }, DRAFT_DEBOUNCE_MS);
   }
 
-  async function handleToggleQuestion(question: AppointmentQuestion) {
-    if (!appointmentId) return;
-    const asked = !question.asked_at;
-    // Optimistic, then reconciled from the write's own return: the tick is a
-    // fingertip target in a room, and a 40ms round trip to SQLite before the box
-    // fills reads as a dead control.
-    setQuestions((prev) =>
-      prev.map((q) => (q.id === question.id ? { ...q, asked_at: asked ? new Date().toISOString() : null } : q)),
-    );
-    try {
-      setQuestions(await setQuestionAsked(appointmentId, question.id, asked));
-      syncPendingVetAppointments().catch(console.error);
-    } catch (err) {
-      console.warn('[at-the-vet] question tick failed:', err);
-      // Roll back to what the record actually holds, and say so — an optimistic
-      // paint that stays up over a failed write is a record that lies.
-      setQuestions((prev) =>
-        prev.map((q) => (q.id === question.id ? { ...q, asked_at: question.asked_at } : q)),
-      );
-      Alert.alert('That didn’t save', 'Try that again in a moment.');
-    }
+  // VoiceOver's focus returns to the row the sheet was opened from (CV-04.7).
+  function closeQuestion() {
+    const row = openQuestionId ? questionRows.current.get(openQuestionId) : null;
+    setOpenQuestionId(null);
+    if (row) setTimeout(() => focusAccessibility(row), 0);
   }
 
   async function handlePhotographPaperwork() {
@@ -259,7 +280,13 @@ export default function AtTheVetScreen() {
               draft={draft}
               onChangeDraft={handleChangeDraft}
               questions={questions}
-              onToggleQuestion={handleToggleQuestion}
+              onToggleQuestion={questionEdits.toggleAsked}
+              onOpenQuestion={(q: AppointmentQuestion) => setOpenQuestionId(q.id)}
+              onAddQuestion={() => setAdding(true)}
+              registerQuestionRow={(questionId, node) => {
+                if (node) questionRows.current.set(questionId, node);
+                else questionRows.current.delete(questionId);
+              }}
               paperworkCount={paperwork.length}
               onPhotographPaperwork={handlePhotographPaperwork}
               capturing={capturing}
@@ -313,6 +340,34 @@ export default function AtTheVetScreen() {
             This appointment is no longer on the record.
           </ThemedText>
         </View>
+      ) : null}
+
+      {/* Two sheets, never both: each is this screen's only `Modal` while it is up (C-14). */}
+      {appointment && openQuestion ? (
+        <QuestionSheet
+          visible
+          question={openQuestion}
+          face="today"
+          online={online}
+          onReword={(text) => questionEdits.reword(openQuestion.id, text)}
+          onAnswer={(text) => questionEdits.answer(openQuestion.id, text)}
+          onSetAsked={(asked) => questionEdits.setAsked(openQuestion.id, asked)}
+          onRemove={() => {
+            setOpenQuestionId(null);
+            void questionEdits.remove(openQuestion);
+          }}
+          onClose={closeQuestion}
+        />
+      ) : null}
+      {appointment ? (
+        <AddQuestionSheet
+          visible={adding}
+          face="today"
+          petName={petName}
+          existingCount={questions.length}
+          onClose={() => setAdding(false)}
+          onSubmit={questionEdits.add}
+        />
       ) : null}
     </SafeAreaView>
   );

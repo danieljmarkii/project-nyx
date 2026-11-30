@@ -1,5 +1,6 @@
 import { formatVisitDate, formatVisitWeekday, formatWhereLine, type VetVisitDetail } from './vetVisits';
 import { historyContactText, recordNoun, type RemoteChannel } from './vetContacts';
+import { questionLines } from './visitQuestions';
 
 // *Share* on a saved visit (R8·6, CUL-2760): the visit as plain text, for the partner who
 // feeds the dog too.
@@ -52,6 +53,22 @@ export function visitToPlainText(
   const nextVisit = visit.next_visit_at ? formatVisitDate(visit.next_visit_at, now) : '';
   if (nextVisit) plan.push(`Recheck around ${nextVisit}`);
   if (plan.length > 0) blocks.push(['The plan:', ...plan.map((line) => `• ${line}`)].join('\n'));
+
+  // The owner's questions, as written, each with its answer (CV-04.6) and, where it was not
+  // asked, that: the screen's Raised section says the same of each row. Owner questions
+  // only; no count is stated (R7), the lines are the list.
+  const raised = detail.questions.filter((q) => q.source === 'owner');
+  if (raised.length > 0) {
+    blocks.push(
+      [
+        'Raised:',
+        ...raised.flatMap((q) => {
+          const [first, ...rest] = questionLines(q);
+          return [q.asked_at ? first : `${first} (not asked)`, ...rest];
+        }),
+      ].join('\n'),
+    );
+  }
 
   if (!notes && plan.length === 0) {
     blocks.push(`No notes or plan on this ${recordNoun(contact)} yet.`);

@@ -86,3 +86,9 @@ export async function readQuestionsRaw(home: QuestionsHome): Promise<string | nu
         );
   return rows.length > 0 ? rows[0].questions : undefined;
 }
+
+/** One question as plain text: its wording, then the answer under it when there is one. */
+export function questionLines(q: { text: string; answer?: string }): string[] {
+  const answer = q.answer?.trim();
+  return answer ? [`• ${q.text.trim()}`, `  Answer: ${answer}`] : [`• ${q.text.trim()}`];
+}

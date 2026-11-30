@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { Alert, ScrollView, Share, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Alert, ScrollView, Share, StyleSheet, TouchableOpacity, View, type HostInstance } from 'react-native';
 import { MoreHorizontal } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -10,7 +10,12 @@ import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { VisitDetailBody } from '../../components/vetvisits/VisitDetailBody';
 import { VisitPage, type VisitFactField } from '../../components/vetvisits/VisitPage';
 import { VisitReports } from '../../components/vetvisits/VisitReports';
-import { VisitSheet, type VisitSheetKind } from '../../components/vetvisits/VisitSheet';
+import { VisitSheet, isPanelKind, type VisitSheetKind } from '../../components/vetvisits/VisitSheet';
+import { AddQuestionPanel } from '../../components/vetvisits/AddQuestionSheet';
+import { QuestionPanel, type QuestionPanelHandle } from '../../components/vetvisits/QuestionSheet';
+import { useVisitQuestionEdits } from '../../hooks/useVisitQuestionEdits';
+import { useIsOnline } from '../../hooks/useIsOnline';
+import { focusAccessibility } from '../../lib/a11yFocus';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import {
   channelOf,
@@ -23,6 +28,7 @@ import {
   readVisitConsequence,
   updateVisitDetails,
   visitDateCrossings,
+  type AppointmentQuestion,
   type RecheckBooking,
   type VetVisitDetail,
   type VisitDateCrossing,
@@ -110,6 +116,22 @@ export default function VetVisitScreen() {
   const dateWriting = useRef(false);
   const careRestoring = useRef(false);
   const showSnackbar = useSnackbarStore((s) => s.show);
+
+  // ── The visit's questions (row 04, CUL-2818; CV-04) ──────────────────────────────
+  // Corrected where they sit: the tick is one tap, the row opens the question's panel in the
+  // page's one sheet. Every write is keyed on the VISIT's id; `lib/visitQuestionWrites.ts`
+  // resolves whether the list lives on its booking or on the visit itself.
+  const online = useIsOnline();
+  const [openQuestionId, setOpenQuestionId] = useState<string | null>(null);
+  const questionPanel = useRef<QuestionPanelHandle>(null);
+  // Each question row's node, so focus goes back to the row its sheet was opened from.
+  const questionRows = useRef(new Map<string, HostInstance>());
+  const questionEdits = useVisitQuestionEdits({
+    owner: detail ? { visitId: detail.visit.id } : null,
+    questions: detail?.questions ?? [],
+    // Painted from the write's own return, into the visit this page is still showing.
+    onChanged: (next) => setDetail((d) => (d ? { ...d, questions: next } : d)),
+  });
 
   const load = useCallback(async () => {
     if (!id) {
@@ -380,6 +402,57 @@ export default function VetVisitScreen() {
     fieldFailureSaid.current = false;
     setSheet(kind);
   }
+
+  function openQuestion(question: AppointmentQuestion) {
+    setOpenQuestionId(question.id);
+    openSheet('question');
+  }
+  // The sheet is closed and VoiceOver's focus returns to the row that opened it (CV-04.7).
+  function closeQuestion() {
+    const row = openQuestionId ? questionRows.current.get(openQuestionId) : null;
+    setSheet(null);
+    setOpenQuestionId(null);
+    if (row) setTimeout(() => focusAccessibility(row), 0);
+  }
+  const openQuestionRow =
+    sheet === 'question' && detail ? detail.questions.find((q) => q.id === openQuestionId) ?? null : null;
+  const sheetPanel =
+    sheet === 'question' && openQuestionRow
+      ? {
+          onRequestClose: () => questionPanel.current?.requestClose(),
+          node: (
+            <QuestionPanel
+              ref={questionPanel}
+              question={openQuestionRow}
+              face="visited"
+              online={online}
+              onReword={(text) => questionEdits.reword(openQuestionRow.id, text)}
+              onAnswer={(text) => questionEdits.answer(openQuestionRow.id, text)}
+              onSetAsked={(asked) => questionEdits.setAsked(openQuestionRow.id, asked)}
+              onRemove={() => {
+                // The sheet leaves with the question; a removal that failed was said, and
+                // the row is still there to open again.
+                setSheet(null);
+                setOpenQuestionId(null);
+                void questionEdits.remove(openQuestionRow);
+              }}
+              onClose={closeQuestion}
+            />
+          ),
+        }
+      : sheet === 'addQuestion' && detail
+        ? {
+            onRequestClose: () => setSheet(null),
+            node: (
+              <AddQuestionPanel
+                face="visited"
+                existingCount={detail.questions.length}
+                onClose={() => setSheet(null)}
+                onSubmit={questionEdits.add}
+              />
+            ),
+          }
+        : null;
   const openFact = (field: VisitFactField) => openSheet(field);
 
   const openPlan = () => {
@@ -530,6 +603,13 @@ export default function VetVisitScreen() {
               onResultsArrived={(source) => void handleResultsArrived(source)}
               pdfAvailable={pdfAvailable}
               resultsBusy={resultsBusy}
+              onAddQuestion={() => openSheet('addQuestion')}
+              onToggleQuestion={questionEdits.toggleAsked}
+              onOpenQuestion={openQuestion}
+              registerQuestionRow={(questionId, node) => {
+                if (node) questionRows.current.set(questionId, node);
+                else questionRows.current.delete(questionId);
+              }}
               reports={reportsNode}
             />
           )}
@@ -560,7 +640,10 @@ export default function VetVisitScreen() {
 
       {detail && !editsAsContact ? (
         <VisitSheet
-          kind={sheet}
+          // A question's sheet whose question has gone (removed on another phone while it
+          // was open) has nothing to show, so it is not opened.
+          kind={isPanelKind(sheet) && !sheetPanel ? null : sheet}
+          panel={sheetPanel}
           visit={detail.visit}
           petName={petName}
           onClose={() => {

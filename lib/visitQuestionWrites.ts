@@ -58,8 +58,12 @@ export class QuestionRefused extends Error {
   }
 }
 
-/** What the owner reads for each refusal, and for a write that failed for any other reason. */
-export function questionFailureCopy(err: unknown): string {
+/**
+ * What the owner reads for each refusal, and for a write that failed for any other reason.
+ * `underTitle` is for an alert already titled "That didn't save": the sentence then does not
+ * say it twice.
+ */
+export function questionFailureCopy(err: unknown, underTitle = false): string {
   const reason = err instanceof QuestionRefused ? err.reason : null;
   switch (reason) {
     case 'blank':
@@ -73,7 +77,7 @@ export function questionFailureCopy(err: unknown): string {
     case 'gone':
       return 'This visit is no longer on the record.';
     default:
-      return 'That didn’t save. What you typed is still here. Try that again in a moment.';
+      return underTitle ? 'Try that again in a moment.' : 'That didn’t save. Try that again in a moment.';
   }
 }
 

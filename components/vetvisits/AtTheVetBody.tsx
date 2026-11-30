@@ -1,8 +1,10 @@
-import { StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
-import { Camera, Check } from 'lucide-react-native';
+import { StyleSheet, TextInput, TouchableOpacity, View, type HostInstance } from 'react-native';
+import { Camera, Plus } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { SectionLabel } from '../ui/SectionLabel';
 import { ThemedText } from '../ui/ThemedText';
+import { PlanActionRow } from './PlanRows';
+import { QuestionRow, TickMark } from './QuestionRow';
 import type { AppointmentQuestion } from '../../lib/vetVisits';
 import type { HomeConcernRow } from '../../lib/careVisitConcerns';
 
@@ -16,6 +18,12 @@ interface Props {
   onChangeDraft: (next: string) => void;
   questions: ReadonlyArray<AppointmentQuestion>;
   onToggleQuestion: (question: AppointmentQuestion) => void;
+  /** A question's row: opens its sheet (row 04, CV-04.1). */
+  onOpenQuestion: (question: AppointmentQuestion) => void;
+  /** *Add a question* (CV-04.3, the audit's B6). */
+  onAddQuestion: () => void;
+  /** Each question row's node, so the host can return focus to it when its sheet closes. */
+  registerQuestionRow?: (questionId: string, node: HostInstance | null) => void;
   /** Documents already photographed against this appointment, for the row's count. */
   paperworkCount: number;
   onPhotographPaperwork: () => void;
@@ -50,7 +58,8 @@ interface Props {
 // at someone who is listening to a vet.
 export function AtTheVetBody({
   petName, when, where, draft, onChangeDraft,
-  questions, onToggleQuestion, paperworkCount, onPhotographPaperwork, capturing,
+  questions, onToggleQuestion, onOpenQuestion, onAddQuestion, registerQuestionRow,
+  paperworkCount, onPhotographPaperwork, capturing,
   concerns = [], tickedConcerns, onToggleConcern,
 }: Props) {
   return (
@@ -106,9 +115,7 @@ export function AtTheVetBody({
                   accessibilityLabel={c.title}
                   testID={`at-the-vet-concern-${c.sign}`}
                 >
-                  <View style={[styles.tick, ticked && styles.tickOn]}>
-                    {ticked ? <Check size={14} color={theme.colorSurface} strokeWidth={3} /> : null}
-                  </View>
+                  <TickMark on={ticked} />
                   <ThemedText style={[styles.questionText, ticked && styles.questionAsked]}>
                     {c.title}
                   </ThemedText>
@@ -119,43 +126,40 @@ export function AtTheVetBody({
         </View>
       ) : null}
 
-      {/* No questions section when none were prepared, and no empty state for it
-          either. An empty state may be forward-looking; it may not ask for an action
-          there is no door for (the rule VV-2's visit detail already carries) — and
-          *Add a question* is VV-5's. In a room where the owner is holding an animal,
-          a line saying they prepared nothing is chrome that only shames. */}
-      {questions.length > 0 ? (
-        <View style={styles.block}>
+      {/* THE TICK SAYS *ASKED*; THE ROW OPENS THE QUESTION (row 04, CV-04.1; mock C2). The
+          wording, what the vet said and *Remove* live in the row's sheet, so the list never
+          turns into a form in a room where the owner is holding an animal. *Add a question*
+          is always here (the audit's B6): the one that occurs to her in the waiting room
+          had no door. With none prepared the section is that one row and no heading, never
+          a line saying she prepared nothing. */}
+      <View style={styles.block} testID="at-the-vet-questions">
+        {questions.length > 0 ? (
           <SectionLabel label="Your questions" header style={styles.sectionLabel} />
-          <View style={styles.rows}>
-            {questions.map((q) => {
-              const asked = !!q.asked_at;
-              return (
-                <TouchableOpacity
-                  key={q.id}
-                  style={styles.questionRow}
-                  onPress={() => onToggleQuestion(q)}
-                  activeOpacity={0.7}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: asked }}
-                  accessibilityLabel={q.text}
-                >
-                  <View style={[styles.tick, asked && styles.tickOn]}>
-                    {asked ? <Check size={14} color={theme.colorSurface} strokeWidth={3} /> : null}
-                  </View>
-                  {/* The struck-through state is carried by colour AND by the
-                      checkbox role's own checked state, never by the line alone —
-                      a strike is invisible to a screen reader and to anyone who
-                      cannot see it. */}
-                  <ThemedText style={[styles.questionText, asked && styles.questionAsked]}>
-                    {q.text}
-                  </ThemedText>
-                </TouchableOpacity>
-              );
-            })}
+        ) : null}
+        <View style={styles.rows}>
+          {questions.map((q) => (
+            <QuestionRow
+              key={q.id}
+              ref={registerQuestionRow ? (node) => registerQuestionRow(q.id, node) : undefined}
+              question={q}
+              face="today"
+              // A row the record raised keeps its tick and gets no sheet: only the owner's
+              // own words are the owner's to reword or remove.
+              onOpen={q.source === 'owner' ? () => onOpenQuestion(q) : undefined}
+              onToggleAsked={() => onToggleQuestion(q)}
+              testID={`at-the-vet-question-${q.id}`}
+            />
+          ))}
+          <View testID="at-the-vet-add-question">
+            <PlanActionRow
+              glyph={<Plus size={16} color={theme.colorTextTertiary} strokeWidth={2} />}
+              title="Add a question"
+              actionLabel="Add"
+              onPress={onAddQuestion}
+            />
           </View>
         </View>
-      ) : null}
+      </View>
 
       <View style={styles.block}>
         <TouchableOpacity
@@ -243,19 +247,6 @@ const styles = StyleSheet.create({
     // The row IS the target, so the floor is pinned on the box rather than left to
     // hitSlop arithmetic on the tick (C-5).
     minHeight: 48,
-  },
-  tick: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 1.5,
-    borderColor: theme.colorBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tickOn: {
-    backgroundColor: colorRoles.selected.ink,
-    borderColor: colorRoles.selected.edge,
   },
   questionText: {
     flex: 1,
