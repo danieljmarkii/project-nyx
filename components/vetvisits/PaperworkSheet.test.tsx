@@ -12,9 +12,13 @@ jest.mock('../../hooks/useLayoutClass', () => ({ useSheetCap: () => null, useShe
 jest.mock('../../lib/a11yFocus', () => ({ focusAccessibility: jest.fn(() => true) }));
 
 const mockLink = jest.fn();
+const mockTakeOff = jest.fn();
+const mockRefile = jest.fn();
 const mockSoftDelete = jest.fn();
 jest.mock('../../lib/vetDocumentLibrary', () => ({
   linkVetDocumentVisit: (...a: unknown[]) => mockLink(...a),
+  takeVetDocumentOffVisit: (...a: unknown[]) => mockTakeOff(...a),
+  refileVetDocumentUnderVisit: (...a: unknown[]) => mockRefile(...a),
   softDeleteVetDocument: (...a: unknown[]) => mockSoftDelete(...a),
 }));
 const mockOptions = jest.fn();
@@ -50,7 +54,7 @@ let alert: jest.SpyInstance;
 
 beforeEach(() => {
   jest.useFakeTimers();
-  for (const m of [mockLink, mockSoftDelete, mockOptions, mockPushDocs]) m.mockReset();
+  for (const m of [mockLink, mockTakeOff, mockRefile, mockSoftDelete, mockOptions, mockPushDocs]) m.mockReset();
   mockPushDocs.mockResolvedValue(undefined);
   snack().hide();
   useSnackbarStore.setState({ payload: null });
@@ -90,15 +94,16 @@ describe('PaperworkSheet', () => {
     expect(props.onOpenDocument).toHaveBeenCalledTimes(1);
   });
 
-  it('Take off writes the link to null and nothing else, with Undo and no confirm', async () => {
-    mockLink.mockResolvedValue(undefined);
+  it('Take off un-files it from THIS visit and nothing else, with Undo and no confirm', async () => {
+    mockTakeOff.mockResolvedValue(true);
     const { props } = renderSheet();
 
     fireEvent.press(screen.getByTestId('paperwork-take-off'));
 
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1));
-    expect(mockLink).toHaveBeenCalledTimes(1);
-    expect(mockLink).toHaveBeenCalledWith('g-invoice', null);
+    expect(mockTakeOff).toHaveBeenCalledTimes(1);
+    expect(mockTakeOff).toHaveBeenCalledWith('g-invoice', 'v-sep-16');
+    expect(mockLink).not.toHaveBeenCalled();
     expect(mockSoftDelete).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
     expect(mockPushDocs).toHaveBeenCalledTimes(1);
@@ -108,18 +113,40 @@ describe('PaperworkSheet', () => {
   });
 
   it('Undo files it back under this visit', async () => {
-    mockLink.mockResolvedValue(undefined);
+    mockTakeOff.mockResolvedValue(true);
+    mockRefile.mockResolvedValue(true);
     const { props } = renderSheet();
     fireEvent.press(screen.getByTestId('paperwork-take-off'));
     await afterDismiss();
     snack().runAction();
     await waitFor(() => expect(props.onChanged).toHaveBeenCalledTimes(2));
-    expect(mockLink).toHaveBeenLastCalledWith('g-invoice', 'v-sep-16');
+    expect(mockRefile).toHaveBeenCalledWith('g-invoice', 'v-sep-16');
     expect(mockPushDocs).toHaveBeenCalledTimes(2);
   });
 
+  it('an Undo that could not file it back says so and pushes nothing for it', async () => {
+    mockTakeOff.mockResolvedValue(true);
+    mockRefile.mockResolvedValue(false);
+    renderSheet();
+    fireEvent.press(screen.getByTestId('paperwork-take-off'));
+    await afterDismiss();
+    snack().runAction();
+    await waitFor(() =>
+      expect(snack().payload?.message).toBe('Nyx - Invoice could not go back on this visit. File it again from Vet Files.'));
+    expect(mockPushDocs).toHaveBeenCalledTimes(1);
+  });
+
+  it('a document already off this visit gets no Undo', async () => {
+    mockTakeOff.mockResolvedValue(false);
+    renderSheet();
+    fireEvent.press(screen.getByTestId('paperwork-take-off'));
+    await afterDismiss();
+    expect(snack().payload).toEqual({ message: 'Nyx - Invoice was already off this visit.' });
+    expect(mockPushDocs).not.toHaveBeenCalled();
+  });
+
   it('a failed take off is said, the sheet stays and no Undo is offered', async () => {
-    mockLink.mockRejectedValue(new Error('disk'));
+    mockTakeOff.mockRejectedValue(new Error('disk'));
     const { props } = renderSheet();
     fireEvent.press(screen.getByTestId('paperwork-take-off'));
     await waitFor(() => expect(alert).toHaveBeenCalledWith('That didn’t save', 'Nothing changed. Try that again in a moment.'));

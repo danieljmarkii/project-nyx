@@ -34,7 +34,7 @@ jest.mock('../../lib/sync', () => ({
   syncPendingDietTrials: () => mockPushTrials(),
   syncPendingVetDocuments: jest.fn(async () => undefined),
 }));
-jest.mock('../../lib/vetDocumentLibrary', () => ({ linkVetDocumentVisit: jest.fn() }));
+jest.mock('../../lib/vetDocumentLibrary', () => ({ takeVetDocumentOffVisit: jest.fn(), refileVetDocumentUnderVisit: jest.fn() }));
 
 import { focusAccessibility } from '../../lib/a11yFocus';
 import { VisitClaimRefused } from '../../lib/vetVisits';

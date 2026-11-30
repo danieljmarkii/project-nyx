@@ -16,6 +16,7 @@
 // affordance forever).
 
 import { getDb } from './db';
+import { visitIsForPet } from './vetVisitLink';
 import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from './utils';
 import {
   VET_DOCUMENT_KINDS,
@@ -505,6 +506,50 @@ export async function linkVetDocumentVisit(
   visitId: string | null,
 ): Promise<void> {
   await updateVetDocumentGroup(groupId, 'vet_visit_id', visitId);
+}
+
+// The visit page's *Take off this visit* and its *Undo* (Correct the visit, CUL-2821,
+// CV-05.4). Both keep D7 exactly as `linkVetDocumentVisit` does: one column on the
+// DOCUMENT, and `vet_visits` is read, never written.
+//
+// They exist beside the unconditional writer because the page acts on what it READ. Vet
+// Files' own picker sets the link the owner is looking at; the page's sheet may be stale
+// (the document refiled from Vet Files, or on another phone, meanwhile), and an
+// unconditional NULL would then un-file it from a visit the sheet never showed. So each
+// is a compare-and-set, and each says whether it wrote.
+
+/** Un-file a document from `visitId`, only while it is still filed there. */
+export async function takeVetDocumentOffVisit(groupId: string, visitId: string): Promise<boolean> {
+  const res = await getDb().runAsync(
+    `UPDATE vet_documents
+     SET vet_visit_id = NULL, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+     WHERE document_group_id = ? AND deleted_at IS NULL AND vet_visit_id = ?`,
+    [new Date().toISOString(), groupId, visitId],
+  );
+  return res.changes > 0;
+}
+
+/**
+ * The *Undo*: file it back under `visitId`, only while it is still unfiled and the visit
+ * is still live and the same pet's. A document refiled since, or a visit deleted since,
+ * is left as it is.
+ */
+export async function refileVetDocumentUnderVisit(groupId: string, visitId: string): Promise<boolean> {
+  const db = getDb();
+  const rows = await db.getAllAsync<{ pet_id: string }>(
+    `SELECT pet_id FROM vet_documents WHERE document_group_id = ? AND deleted_at IS NULL LIMIT 1`,
+    [groupId],
+  );
+  // The visit is asked through the one same-pet check (`lib/vetVisitLink.ts`), so this
+  // module still reads no visit of its own (guards/visitReaders.test.ts).
+  if (rows.length === 0 || !(await visitIsForPet(visitId, rows[0].pet_id))) return false;
+  const res = await db.runAsync(
+    `UPDATE vet_documents
+     SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+     WHERE document_group_id = ? AND deleted_at IS NULL AND vet_visit_id IS NULL`,
+    [visitId, new Date().toISOString(), groupId],
+  );
+  return res.changes > 0;
 }
 
 // ── Soft delete and the 30-day recovery window (§8 AC 5) ─────────────────────

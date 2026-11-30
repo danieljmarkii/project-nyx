@@ -54,7 +54,7 @@ jest.mock('./supabase', () => ({ supabase: {} }));
 import { BASE_SCHEMA_SQL } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
-import { linkVetDocumentVisit } from './vetDocumentLibrary';
+import { linkVetDocumentVisit, refileVetDocumentUnderVisit, takeVetDocumentOffVisit } from './vetDocumentLibrary';
 import { readVetDocumentDetail } from './vetDocumentDetail';
 import {
   attachToVisit,
@@ -372,6 +372,52 @@ describe('first wins stands for the chips (CV-05.8)', () => {
   });
 });
 
+describe('a document comes off a visit, and goes back, by compare-and-set (CV-05.4)', () => {
+  const doc = () => row('vet_documents', `${INVOICE}-p0`);
+
+  it('take off un-files it and deletes nothing', async () => {
+    const before = doc();
+    expect(await takeVetDocumentOffVisit(INVOICE, SEP)).toBe(true);
+    expect(doc()).toMatchObject({ vet_visit_id: null, deleted_at: null, synced: 0 });
+    expect(doc().updated_at).not.toBe(SEEDED_AT);
+    expect(without(doc(), LINK_WRITE)).toEqual(without(before, LINK_WRITE));
+    expect(count('vet_documents')).toBe(1);
+    expect(count('vet_visits')).toBe(3);
+  });
+
+  it('take off leaves a document that was refiled elsewhere meanwhile', async () => {
+    await linkVetDocumentVisit(INVOICE, NOV);
+    const before = doc();
+    expect(await takeVetDocumentOffVisit(INVOICE, SEP)).toBe(false);
+    expect(doc()).toEqual(before);
+  });
+
+  it('Undo files it back, but never over a refile made since, a deleted visit or another pet’s', async () => {
+    await takeVetDocumentOffVisit(INVOICE, SEP);
+    seedVisit('v-other-pet', '2026-09-16', { pet: 'pet-other' });
+    expect(await refileVetDocumentUnderVisit(INVOICE, 'v-other-pet')).toBe(false);
+    expect(await refileVetDocumentUnderVisit(INVOICE, SEP)).toBe(true);
+    expect(doc().vet_visit_id).toBe(SEP);
+
+    await takeVetDocumentOffVisit(INVOICE, SEP);
+    await linkVetDocumentVisit(INVOICE, NOV);
+    expect(await refileVetDocumentUnderVisit(INVOICE, SEP)).toBe(false);
+    expect(doc().vet_visit_id).toBe(NOV);
+
+    await takeVetDocumentOffVisit(INVOICE, NOV);
+    mockDb.prepare('UPDATE vet_visits SET deleted_at = ? WHERE id = ?').run(SEEDED_AT, NOV);
+    expect(await refileVetDocumentUnderVisit(INVOICE, NOV)).toBe(false);
+    expect(doc().vet_visit_id).toBeNull();
+  });
+
+  it('neither writes a visit: the report window cannot move (D7)', async () => {
+    const visits = mockDb.prepare('SELECT * FROM vet_visits ORDER BY id').all();
+    await takeVetDocumentOffVisit(INVOICE, SEP);
+    await refileVetDocumentUnderVisit(INVOICE, SEP);
+    expect(mockDb.prepare('SELECT * FROM vet_visits ORDER BY id').all()).toEqual(visits);
+  });
+});
+
 describe('every reader shows the item under the visit it names now (CV-05.5)', () => {
   beforeEach(() => seedCourse('m-zyrtec', 'Zyrtec', '2026-08-30'));
 
@@ -435,7 +481,7 @@ describe('every reader shows the item under the visit it names now (CV-05.5)', (
 
     await takeOffVisit('course', 'm-zyrtec', NOV);
     await takeOffVisit('trial', TRIAL, SEP);
-    await linkVetDocumentVisit(INVOICE, null);
+    await takeVetDocumentOffVisit(INVOICE, NOV);
     expect(await everyReader()).toEqual({ [JUL]: nothing, [SEP]: nothing, [NOV]: nothing, filed: { [INVOICE]: null } });
     // Taken off, never deleted: the file is still in Vet Files and the course and trial are still on the record.
     expect(count('vet_documents')).toBe(1);

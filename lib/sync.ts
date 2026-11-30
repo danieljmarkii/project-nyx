@@ -4287,16 +4287,44 @@ async function hydrateFeedingArrangements(db: Db, stale: () => boolean): Promise
 }
 
 /**
+ * The local `updated_at` that `reconcileBatch` compared a fetched row against, for the
+ * upsert's conflict clause (`AND <table>.updated_at IS ?`) (CUL-2821).
+ *
+ * Last-write-wins is decided from a read (`loadLocalRowMeta`) and applied by a later
+ * statement, with awaits between. A local write that lands in that gap, is pushed and is
+ * marked synced passes the `synced = 1` backstop, and the upsert then puts the fetched,
+ * OLDER row over it. For a visit link that is a take off silently undone: the old link is
+ * back on a synced row, and the course's next edit pushes it over the server's NULL. So
+ * the upsert writes only over the version the decision was made about; a row that moved
+ * is left for the next hydrate, which fetches what the server holds by then. Null for a
+ * row the phone did not hold: the conflict arm is then not taken, and if the row was
+ * created meanwhile `updated_at IS NULL` matches nothing, which is the same protection.
+ */
+function judgedVersion(localById: Map<string, LocalRowMeta>, id: string): string | null {
+  return localById.get(id)?.updated_at ?? null;
+}
+
+/**
  * Whether a fetched row may fill this device's NULL visit link (CUL-2821), and the local
  * version the fill statement must still find.
  *
  * The CUL-1459 fill assumed a local NULL meant "this phone never received the link". Once an
  * owner can take an item off a visit, a NULL can also be the newer fact, and the fetched row
  * can be the older one: fetched before the take off pushed, applied after the push marked the
- * row synced. So the fill is refused when the local row was written AFTER the fetched one.
- * Both stamps are parsed, never compared as text (C-40: `…000Z` and `…+00:00` are one
- * instant and differ as strings). An unreadable stamp on either side refuses: a link left
- * NULL costs provenance the owner can set from the visit, a link put back is a report line.
+ * row synced. So the fill runs only when the two rows are the SAME VERSION: the fetched
+ * `updated_at` is the instant the phone's copy carries. That is exactly the case the fill
+ * exists for (an upgraded phone re-pulling rows it already holds, which last-write-wins
+ * skips), and a fetched row that is newer is not this step's to apply: last-write-wins
+ * rewrites it, link included.
+ *
+ * EQUAL, NOT "NOT OLDER". The first cut filled when the fetched stamp was at or after the
+ * local one, and the adversarial pass broke it with a phone 30 seconds behind the server:
+ * a take off stamped by the phone's clock read as OLDER than the server's pre-take-off
+ * version, and the link came back. A server stamp and a phone stamp cannot be ordered;
+ * they can only be the same instant (a hydrated row carries the server's own) or not.
+ * Both are parsed, never compared as text (C-40: `…000Z` and `…+00:00` are one instant
+ * and differ as strings). An unreadable stamp on either side refuses: a link left NULL
+ * costs provenance the owner can set from the visit, a link put back is a report line.
  * `localUpdatedAt` goes back into the statement (`updated_at IS ?`), so a write that lands
  * between this read and the fill moves the version and the fill matches nothing.
  * Null when the phone holds no such row.
@@ -4313,10 +4341,9 @@ async function visitLinkFillGate(
   );
   if (local.length === 0) return null;
   const localUpdatedAt = local[0].updated_at ?? null;
-  if (localUpdatedAt == null) return { fill: true, localUpdatedAt };
   const fetchedMs = fetchedUpdatedAt ? new Date(fetchedUpdatedAt).getTime() : NaN;
-  const localMs = new Date(localUpdatedAt).getTime();
-  return { fill: !Number.isNaN(fetchedMs) && !Number.isNaN(localMs) && fetchedMs >= localMs, localUpdatedAt };
+  const localMs = localUpdatedAt ? new Date(localUpdatedAt).getTime() : NaN;
+  return { fill: !Number.isNaN(fetchedMs) && !Number.isNaN(localMs) && fetchedMs === localMs, localUpdatedAt };
 }
 
 async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
@@ -4360,7 +4387,7 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
          status=excluded.status, ended_at=excluded.ended_at, notes=excluded.notes,
          vet_visit_id=excluded.vet_visit_id,
          created_at=excluded.created_at, updated_at=excluded.updated_at, synced=1
-       WHERE medications.synced = 1`,
+       WHERE medications.synced = 1 AND medications.updated_at IS ?`,
       [
         m.id, m.pet_id, m.medication_item_id ?? null, m.drug_name, m.dose_amount ?? null,
         m.route ?? null, m.doses_per_day ?? null, m.schedule_notes ?? null, m.indication ?? null,
@@ -4368,6 +4395,8 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
         m.target_duration_doses ?? null,
         m.status, m.ended_at ?? null, m.notes ?? null, m.vet_visit_id ?? null,
         m.created_at, m.updated_at,
+        // CUL-2821 — the local version last-write-wins JUDGED (see `judgedVersion`).
+        judgedVersion(localById, m.id),
       ],
     );
   }
@@ -4503,7 +4532,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
          target_duration_vet_directed=excluded.target_duration_vet_directed,
          vet_visit_id=excluded.vet_visit_id,
          updated_at=excluded.updated_at, synced=1, sync_error=NULL
-       WHERE diet_trials.synced = 1`,
+       WHERE diet_trials.synced = 1 AND diet_trials.updated_at IS ?`,
       [
         t.id, t.pet_id, t.food_item_id ?? null, t.started_at, t.target_duration_days,
         t.status, t.completed_at ?? null, t.vet_name ?? null, t.notes ?? null,
@@ -4520,6 +4549,8 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
         t.target_duration_vet_directed == null ? null : t.target_duration_vet_directed ? 1 : 0,
         t.vet_visit_id ?? null,
         t.created_at, t.updated_at,
+        // CUL-2821 — the local version last-write-wins JUDGED (see `judgedVersion`).
+        judgedVersion(localById, t.id),
       ],
     );
   }

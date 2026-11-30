@@ -13,7 +13,7 @@
 
 import { useSnackbarStore } from '../store/snackbarStore';
 import { syncPendingDietTrials, syncPendingMedications, syncPendingVetDocuments } from './sync';
-import { linkVetDocumentVisit } from './vetDocumentLibrary';
+import { refileVetDocumentUnderVisit, takeVetDocumentOffVisit } from './vetDocumentLibrary';
 import { takeOffVisit, undoTakeOff } from './vetVisits';
 import type { ClaimItemKind } from './visitClaim';
 
@@ -75,26 +75,33 @@ export async function takeItemOffVisit(item: TakeOffItem, visitId: string, onCha
 
 /**
  * *Take off this visit* for a document: the file stays in Vet Files with no visit
- * (CV-05.4). Deleting a file is Vet Files' action, never this one. The link goes through
- * `linkVetDocumentVisit`, the one writer of that column.
+ * (CV-05.4). Deleting a file is Vet Files' action, never this one. Both writes are
+ * compare-and-set (`lib/vetDocumentLibrary.ts`): the take off lands only while the
+ * document is still filed here, and the *Undo* only while it is still unfiled and the
+ * visit still stands. Returns whether it was taken off.
  */
 export async function takeDocumentOffVisit(
   document: { groupId: string; title: string },
   visitId: string,
   onChanged: () => void,
-): Promise<void> {
+): Promise<boolean> {
   const show = useSnackbarStore.getState().show;
-  await linkVetDocumentVisit(document.groupId, null);
-  pushLinkWrite('document');
+  const took = await takeVetDocumentOffVisit(document.groupId, visitId);
   onChanged();
+  if (!took) {
+    show({ message: `${document.title} was already off this visit.` }, { delayMs: LINK_SNACKBAR_DELAY_MS });
+    return false;
+  }
+  pushLinkWrite('document');
   show(
     {
       message: offVisitMessage(document.title),
       actionLabel: 'Undo',
       onAction: async () => {
         try {
-          await linkVetDocumentVisit(document.groupId, visitId);
-          pushLinkWrite('document');
+          const back = await refileVetDocumentUnderVisit(document.groupId, visitId);
+          if (back) pushLinkWrite('document');
+          else show({ message: `${document.title} could not go back on this visit. File it again from Vet Files.` });
         } catch (err) {
           console.warn('[visit-links] document undo failed:', err);
           show({ message: `${document.title} is still off this visit. File it again from Vet Files.` });
@@ -104,4 +111,5 @@ export async function takeDocumentOffVisit(
     },
     { delayMs: LINK_SNACKBAR_DELAY_MS },
   );
+  return true;
 }

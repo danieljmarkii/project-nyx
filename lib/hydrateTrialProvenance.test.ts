@@ -23,6 +23,8 @@ const mockLocal = {
   db: null as InstanceType<typeof DatabaseSync> | null,
   /** Every local write, in order. */
   writes: [] as string[],
+  /** Runs just before a local write whose SQL matches: a write landing INSIDE the hydrate. */
+  interleave: null as { before: RegExp; run: () => void } | null,
 };
 const mockServerRows: Record<string, Row[]> = {};
 
@@ -45,10 +47,24 @@ function mockAdapter() {
   return {
     runAsync: async (sql: string, params: unknown[] = []) => {
       mockLocal.writes.push(sql);
+      const gap = mockLocal.interleave;
+      if (gap && gap.before.test(sql)) {
+        mockLocal.interleave = null; // once
+        gap.run();
+      }
       const r = db().prepare(sql).run(...(params as never[]));
       return { changes: Number(r.changes), lastInsertRowId: Number(r.lastInsertRowid) };
     },
-    getAllAsync: async (sql: string, params: unknown[] = []) => db().prepare(sql).all(...(params as never[])),
+    getAllAsync: async (sql: string, params: unknown[] = []) => {
+      const rows = db().prepare(sql).all(...(params as never[]));
+      // A read can open a gap too: the write lands just AFTER the rows were read.
+      const gap = mockLocal.interleave;
+      if (gap && gap.before.test(sql)) {
+        mockLocal.interleave = null;
+        gap.run();
+      }
+      return rows;
+    },
     getFirstAsync: async (sql: string, params: unknown[] = []) =>
       db().prepare(sql).get(...(params as never[])) ?? null,
     execAsync: async (sql: string) => {
@@ -155,6 +171,7 @@ beforeEach(async () => {
   }
   await applyColumnUpgrades(async (sql) => mockLocal.db!.exec(sql));
   mockLocal.writes.length = 0;
+  mockLocal.interleave = null;
   for (const t of Object.keys(mockServerRows)) delete mockServerRows[t];
   mockServerRows.diet_trials = SERVER_TRIALS;
   mockServerRows.medications = [SERVER_COURSE];
@@ -259,6 +276,80 @@ describe('hydrate does not put back a link the owner took off (CUL-2821)', () =>
     });
     // A trial nobody touched still fills: the gate is per row.
     expect(localRow('diet_trials', 't-owner-choice').vet_visit_id).toBe('visit-2');
+  });
+
+  // The adversarial pass (CUL-2821, pass 1) broke the first cut three ways. Each is pinned here.
+
+  it('a take off that lands and syncs INSIDE the hydrate is not overwritten by the upsert (B1)', async () => {
+    // The phone holds the linked row at an OLDER version, so last-write-wins queues the
+    // fetched row for the upsert. Then, in the gap before that upsert runs, the owner takes
+    // the course off, the push lands and marks it synced. The upsert must not write the
+    // fetched (older) row over it: `synced = 1` alone lets it through.
+    const OLDER = '2026-09-19T08:00:00+00:00';
+    mockLocal.db!.prepare('UPDATE medications SET vet_visit_id = ?, updated_at = ? WHERE id = ?').run('visit-1', OLDER, 'm-cerenia');
+    mockLocal.interleave = { before: /INSERT INTO medications/, run: () => takeOff('medications', 'm-cerenia') };
+
+    await hydrateFromCloud();
+
+    // Non-vacuity: the upsert was attempted, and the take off did land in the gap.
+    expect(mockLocal.writes.some((sql) => /INSERT INTO medications/.test(sql))).toBe(true);
+    expect(mockLocal.interleave).toBeNull();
+    expect(localRow('medications', 'm-cerenia')).toMatchObject({ vet_visit_id: null, updated_at: TAKEN_OFF_AT, synced: 1 });
+  });
+
+  it('the same for a trial (B1)', async () => {
+    const OLDER = '2026-09-19T08:00:00+00:00';
+    mockLocal.db!.prepare('UPDATE diet_trials SET vet_visit_id = ?, updated_at = ? WHERE id = ?').run('visit-1', OLDER, 't-vet-directed');
+    mockLocal.interleave = { before: /INSERT INTO diet_trials/, run: () => takeOff('diet_trials', 't-vet-directed') };
+
+    await hydrateFromCloud();
+
+    expect(mockLocal.interleave).toBeNull();
+    expect(localRow('diet_trials', 't-vet-directed')).toMatchObject({ vet_visit_id: null, updated_at: TAKEN_OFF_AT, synced: 1 });
+  });
+
+  it('with no write in the gap, the upsert still applies a newer server row (the control)', async () => {
+    const OLDER = '2026-09-19T08:00:00+00:00';
+    mockLocal.db!.prepare('UPDATE medications SET vet_visit_id = NULL, updated_at = ? WHERE id = ?').run(OLDER, 'm-cerenia');
+    await hydrateFromCloud();
+    expect(localRow('medications', 'm-cerenia')).toMatchObject({ vet_visit_id: 'visit-1', updated_at: UPDATED_AT, synced: 1 });
+  });
+
+  it('a take off that lands between the fill gate’s read and the fill statement is not filled over', async () => {
+    // Same version on both sides, so the gate says fill. The take off then lands before
+    // the statement runs: the version it read is gone, so `updated_at IS ?` matches nothing.
+    mockLocal.interleave = { before: /UPDATE medications SET vet_visit_id = \?/, run: () => takeOff('medications', 'm-cerenia') };
+    await hydrateFromCloud();
+    expect(mockLocal.interleave).toBeNull();
+    expect(localRow('medications', 'm-cerenia')).toMatchObject({ vet_visit_id: null, updated_at: TAKEN_OFF_AT });
+  });
+
+  it('and the same between the gate and the trial fill', async () => {
+    mockLocal.interleave = { before: /UPDATE diet_trials SET\s+target_duration_days_initial/, run: () => takeOff('diet_trials', 't-vet-directed') };
+    await hydrateFromCloud();
+    expect(mockLocal.interleave).toBeNull();
+    expect(localRow('diet_trials', 't-vet-directed')).toMatchObject({ vet_visit_id: null, updated_at: TAKEN_OFF_AT });
+  });
+
+  it('the fill never orders a phone stamp against a server stamp: a take off stamped EARLIER by a slow phone clock stays off', async () => {
+    // The phone is 30 seconds behind the server. Its take off is stamped before the server's
+    // pre-take-off version, so "fetched is not older" would fill. Same version only: no fill.
+    //
+    // Scope, stated: this pins the FILL. Last-write-wins itself still orders the two clocks
+    // (`reconcileBatch`), for every column of every table; that class is filed from CUL-2821.
+    const SLOW_PHONE = '2026-09-20T08:14:50.000Z';
+    expect(new Date(SLOW_PHONE).getTime()).toBeLessThan(new Date(UPDATED_AT).getTime());
+    mockLocal.db!
+      .prepare('UPDATE medications SET vet_visit_id = NULL, updated_at = ?, synced = 0 WHERE id = ?')
+      .run(SLOW_PHONE, 'm-cerenia');
+    // Unpushed, so last-write-wins leaves it alone and only the fill could touch it; then
+    // the push marks it synced in the gap before the fill.
+    mockLocal.interleave = {
+      before: /SELECT updated_at FROM medications/,
+      run: () => { mockLocal.db!.prepare('UPDATE medications SET synced = 1 WHERE id = ?').run('m-cerenia'); },
+    };
+    await hydrateFromCloud();
+    expect(localRow('medications', 'm-cerenia')).toMatchObject({ vet_visit_id: null, updated_at: SLOW_PHONE });
   });
 
   it('reads the two spellings of one instant as the same version (C-40)', async () => {

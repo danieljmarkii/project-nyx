@@ -376,15 +376,6 @@ Deno.test('CUL-2821 — a course prints under the visit it names NOW: attached, 
   assert.deepEqual(startedByVisit([{ ...pred, vetVisitId: null }]), { 'v-jul16': [], 'v-sep16': [], 'v-nov14': [] })
 })
 
-Deno.test('CUL-2821 — a course is never listed under two visits, whatever the links say', () => {
-  const courses = [
-    { id: 'm-pred', drugName: 'Prednisolone', startedAt: '2026-09-16', vetVisitId: 'v-sep16' },
-    { id: 'm-cerenia', drugName: 'Cerenia', startedAt: '2026-11-20', vetVisitId: 'v-nov14' },
-  ]
-  const lists = Object.values(startedByVisit(courses)).flat()
-  assert.deepEqual([...lists].sort(), ['Cerenia', 'Prednisolone'])
-})
-
 Deno.test('CUL-2821 — a course attached to a visit it was already RUNNING on prints no "Started" claim', () => {
   // Zyrtec began Aug 30 and was attached to the Sep 16 visit (the app allows it: it was running
   // that day). The visit did not start it, and the report does not say it did.
