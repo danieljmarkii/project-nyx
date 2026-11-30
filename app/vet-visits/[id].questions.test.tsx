@@ -39,6 +39,8 @@ jest.mock('../../store/petStore', () => ({
 
 const mockSyncVisits = jest.fn(() => Promise.resolve());
 const mockSyncAppointments = jest.fn(() => Promise.resolve());
+// The page's link sheets (row 05) reach Vet Files' modules, which import the client.
+jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../lib/sync', () => ({
   syncPendingVetVisits: () => mockSyncVisits(),
   syncPendingVetAppointments: () => mockSyncAppointments(),

@@ -8,10 +8,13 @@ import { Header } from '../../components/ui';
 import { ThemedText } from '../../components/ui/ThemedText';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { VisitDetailBody } from '../../components/vetvisits/VisitDetailBody';
-import { VisitPage, type VisitFactField } from '../../components/vetvisits/VisitPage';
+import { linkRowKey, VisitPage, type VisitFactField, type VisitLinkedItemRef } from '../../components/vetvisits/VisitPage';
 import { VisitReports } from '../../components/vetvisits/VisitReports';
 import { VisitSheet, isPanelKind, type VisitSheetKind } from '../../components/vetvisits/VisitSheet';
 import { AddQuestionPanel } from '../../components/vetvisits/AddQuestionSheet';
+import { AddToVisitSheet } from '../../components/vetvisits/AddToVisitSheet';
+import { LinkedItemSheet } from '../../components/vetvisits/LinkedItemSheet';
+import { PaperworkSheet } from '../../components/vetvisits/PaperworkSheet';
 import { QuestionPanel, type QuestionPanelHandle } from '../../components/vetvisits/QuestionSheet';
 import { useVisitQuestionEdits } from '../../hooks/useVisitQuestionEdits';
 import { useIsOnline } from '../../hooks/useIsOnline';
@@ -129,6 +132,16 @@ export default function VetVisitScreen() {
   const questionPaints = useRef(0);
   // Each question row's node, so focus goes back to the row its sheet was opened from.
   const questionRows = useRef(new Map<string, HostInstance>());
+  // The plan's and the paperwork's sheets (row 05, CV-05). A SEPARATE piece of state from
+  // `sheet`, and the two are never set together: opening one closes the other, so the page
+  // still presents exactly one `Modal` (CUL-662). `key` is the row to return focus to.
+  const [linkSheet, setLinkSheet] = useState<
+    | { kind: 'add' }
+    | { kind: 'item'; item: VisitLinkedItemRef }
+    | { kind: 'document'; document: { groupId: string; title: string } }
+    | null
+  >(null);
+  const linkRows = useRef(new Map<string, HostInstance>());
   const questionEdits = useVisitQuestionEdits({
     owner: detail ? { visitId: detail.visit.id } : null,
     questions: detail?.questions ?? [],
@@ -411,6 +424,7 @@ export default function VetVisitScreen() {
   function openSheet(kind: VisitSheetKind) {
     setCrossing(null);
     fieldFailureSaid.current = false;
+    setLinkSheet(null);
     setSheet(kind);
   }
 
@@ -465,6 +479,28 @@ export default function VetVisitScreen() {
           }
         : null;
   const openFact = (field: VisitFactField) => openSheet(field);
+
+  function openLinkSheet(next: NonNullable<typeof linkSheet>) {
+    setCrossing(null);
+    setSheet(null);
+    setLinkSheet(next);
+  }
+  // Closed, and VoiceOver's focus returns to the row that opened it, when it is still there
+  // (a row taken off the visit is gone, and focus is then the platform's to place).
+  function closeLinkSheet() {
+    const key =
+      linkSheet?.kind === 'item' ? linkSheet.item.key
+        : linkSheet?.kind === 'document' ? linkRowKey('document', linkSheet.document.groupId)
+          : null;
+    const row = key ? linkRows.current.get(key) : null;
+    setLinkSheet(null);
+    if (row) setTimeout(() => focusAccessibility(row), 0);
+  }
+  // A door out of a sheet dismisses the sheet first (C-14), then goes.
+  function leaveLinkSheet(go: () => void) {
+    setLinkSheet(null);
+    go();
+  }
 
   const openPlan = () => {
     if (detail) router.push(`/vet-visits/after?visit=${detail.visit.id}&at=plan`);
@@ -622,6 +658,13 @@ export default function VetVisitScreen() {
                 else questionRows.current.delete(questionId);
               }}
               reports={reportsNode}
+              onAddToVisit={() => openLinkSheet({ kind: 'add' })}
+              onOpenLinkedItem={(item) => openLinkSheet({ kind: 'item', item })}
+              onOpenPaperwork={(document) => openLinkSheet({ kind: 'document', document })}
+              registerLinkRow={(key, node) => {
+                if (node) linkRows.current.set(key, node);
+                else linkRows.current.delete(key);
+              }}
             />
           )}
         </ScrollView>
@@ -647,6 +690,51 @@ export default function VetVisitScreen() {
         <View style={styles.centre}>
           <ThemedText style={styles.missing}>This visit is no longer on the record.</ThemedText>
         </View>
+      ) : null}
+
+      {detail && !editsAsContact && linkSheet?.kind === 'add' ? (
+        <AddToVisitSheet
+          visitId={detail.visit.id}
+          petName={petName}
+          onClose={closeLinkSheet}
+          onChanged={() => void load()}
+          // *Something new* is the real setup, with this visit as its origin: How did it
+          // go?, at the plan, which is where a medication or a trial is started from a visit.
+          onNewMedication={() => leaveLinkSheet(openPlan)}
+          onNewTrial={() => leaveLinkSheet(openPlan)}
+        />
+      ) : null}
+      {detail && !editsAsContact && linkSheet?.kind === 'item' ? (
+        <LinkedItemSheet
+          item={linkSheet.item}
+          visitId={detail.visit.id}
+          onClose={closeLinkSheet}
+          onChanged={() => void load()}
+          onOpenItem={(() => {
+            const { item } = linkSheet;
+            const row = item.kind === 'course'
+              ? detail.medications.find((m) => m.id === item.id)
+              : detail.trials.find((t) => t.id === item.id);
+            if (!row) return null;
+            const door = item.kind === 'course'
+              ? courseDoor(row as VetVisitDetail['medications'][number])
+              : trialDoor(row as VetVisitDetail['trials'][number]);
+            return door ? () => leaveLinkSheet(door) : null;
+          })()}
+        />
+      ) : null}
+      {detail && !editsAsContact && linkSheet?.kind === 'document' ? (
+        <PaperworkSheet
+          document={linkSheet.document}
+          visitId={detail.visit.id}
+          petId={detail.visit.pet_id}
+          onClose={closeLinkSheet}
+          onChanged={() => void load()}
+          onOpenDocument={() => {
+            const { groupId } = linkSheet.document;
+            leaveLinkSheet(() => router.push(`/vet-document/${groupId}`));
+          }}
+        />
       ) : null}
 
       {detail && !editsAsContact ? (
