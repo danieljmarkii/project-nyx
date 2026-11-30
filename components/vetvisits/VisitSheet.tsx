@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   type ViewInstance, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, TouchableOpacity, View,
 } from 'react-native';
@@ -37,7 +37,16 @@ import { ThemedText } from '../ui/ThemedText';
 // crossing (`visitDateCrossings`) and hands it back as `crossing`; the sheet then lists the
 // items and offers the two answers. Nothing is written until one is chosen.
 
-export type VisitSheetKind = 'menu' | 'date' | 'where' | 'reason' | 'notes';
+// A QUESTION'S SHEET AND *ADD A QUESTION* RIDE HERE TOO (row 04, CV-04). They are panels with
+// their own title, fields and way out (`QuestionPanel`, `AddQuestionPanel`), handed in as
+// `panel`, so the page still presents one `Modal` and never a sheet inside a sheet.
+
+export type VisitSheetKind = 'menu' | 'date' | 'where' | 'reason' | 'notes' | 'question' | 'addQuestion';
+
+/** The kinds whose body is a panel the host hands in. */
+export function isPanelKind(kind: VisitSheetKind | null): kind is 'question' | 'addQuestion' {
+  return kind === 'question' || kind === 'addQuestion';
+}
 
 export const VISIT_FIELD_DEBOUNCE_MS = 400;
 /** The bound a one-line fact takes at entry; notes run long by design and take none here. */
@@ -62,6 +71,11 @@ interface Props {
   dateBusy?: boolean;
   /** Said under the calendar when moving this date moves where the vet report starts. */
   dateNote?: string | null;
+  /**
+   * The body for a panel kind, and how the scrim or the back gesture asks it to close (a
+   * question's panel writes what is typed first). Absent for a panel kind, nothing opens.
+   */
+  panel?: { node: ReactNode; onRequestClose: () => void } | null;
 }
 
 const TITLES: Record<VisitSheetKind, (petName: string) => string> = {
@@ -70,6 +84,9 @@ const TITLES: Record<VisitSheetKind, (petName: string) => string> = {
   where: () => 'Where and who',
   reason: () => 'The reason',
   notes: () => 'Notes',
+  // A panel draws its own title.
+  question: () => '',
+  addQuestion: () => '',
 };
 
 function dayToDate(day: string): Date {
@@ -78,7 +95,7 @@ function dayToDate(day: string): Date {
 }
 
 export function VisitSheet({
-  kind, visit, petName, onClose, onShare, onSave, onPickDate, crossing, onKeepDate, onTakeOff, dateBusy = false, dateNote,
+  kind, visit, petName, onClose, onShare, onSave, onPickDate, crossing, onKeepDate, onTakeOff, dateBusy = false, dateNote, panel = null,
 }: Props) {
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
@@ -134,6 +151,8 @@ export function VisitSheet({
     setReason(visit.reason ?? '');
     setNotes(visit.notes ?? '');
     setShowAndroidPicker(kind === 'date' && Platform.OS !== 'ios');
+    // A panel focuses its own title.
+    if (isPanelKind(kind)) return;
     // Frame F8: focus moves to the sheet's title.
     const t = setTimeout(() => focusAccessibility(titleRef.current), 0);
     return () => clearTimeout(t);
@@ -149,6 +168,25 @@ export function VisitSheet({
   }
 
   if (kind === null) return null;
+
+  if (isPanelKind(kind)) {
+    if (!panel) return null;
+    return (
+      <Modal visible transparent animationType="slide" onRequestClose={panel.onRequestClose}>
+        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable style={styles.scrim} onPress={panel.onRequestClose} accessibilityLabel="Close" testID="visit-sheet-scrim" />
+          <View
+            style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
+            accessibilityViewIsModal
+            testID={`visit-sheet-${kind}`}
+          >
+            <View style={styles.grabber} />
+            {panel.node}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    );
+  }
 
   const title = crossing ? `Move this visit to ${formatVisitDate(crossing.newDay)}?` : TITLES[kind](petName);
   const oldDate = formatVisitDate(visit.visited_at);

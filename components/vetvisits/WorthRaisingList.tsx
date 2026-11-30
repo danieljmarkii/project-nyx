@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View, type HostInstance } from 'react-native';
+import { ChevronRight } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { Card } from '../ui/Card';
 import { ThemedText } from '../ui/ThemedText';
@@ -33,7 +34,15 @@ interface Props {
   worthRaising: WorthRaising;
   questions: AppointmentQuestion[];
   onAdd: () => void;
-  onRemove: (questionId: string) => void;
+  /**
+   * A question's row: opens its sheet, where the wording and *Remove* live (row 04,
+   * CV-04.1; mock C1). The row carries no × any more: *Remove* acts at once with *Undo*
+   * (CV-04.2), from the sheet, so the one-tap target beside a line of the owner's own
+   * words is gone and the confirm that guarded it went with it (C-21: one net).
+   */
+  onOpenQuestion: (question: AppointmentQuestion) => void;
+  /** Each question row's node, so the host can return focus to it when its sheet closes. */
+  registerQuestionRow?: (questionId: string, node: HostInstance | null) => void;
   petName: string;
   /**
    * Draws a trial row's recheck questions (TS-8). The drawing lives in
@@ -47,7 +56,8 @@ export function WorthRaisingList({
   worthRaising,
   questions,
   onAdd,
-  onRemove,
+  onOpenQuestion,
+  registerQuestionRow,
   petName,
   renderRecheck,
 }: Props) {
@@ -75,7 +85,8 @@ export function WorthRaisingList({
             text={q.text}
             detail={null}
             source="added by you"
-            onRemove={() => confirmRemove(q, onRemove)}
+            onOpen={() => onOpenQuestion(q)}
+            openRef={registerQuestionRow ? (node) => registerQuestionRow(q.id, node) : undefined}
           />
         ))}
 
@@ -131,34 +142,21 @@ export function WorthRaisingList({
   );
 }
 
-/**
- * A question is the owner's own words, typed once and carried into the exam room as
- * a tick (VV-4) — so a typo with no way back would ride into the visit and stay on
- * the visit afterwards. It is also not recreatable by an undo, which under C-21
- * means the safety net is a CONFIRM: exactly one, before.
- */
-function confirmRemove(q: AppointmentQuestion, onRemove: (id: string) => void) {
-  Alert.alert('Remove this question?', q.text, [
-    { text: 'Keep it', style: 'cancel' },
-    { text: 'Remove', style: 'destructive', onPress: () => onRemove(q.id) },
-  ]);
-}
-
-const REMOVE_HIT = { top: 10, bottom: 10, left: 10, right: 10 };
-
 function Row({
   n,
   text,
   detail,
   source,
-  onRemove,
+  onOpen,
+  openRef,
   extra,
 }: {
   n: number;
   text: string;
   detail: string | null;
   source: string;
-  onRemove?: () => void;
+  onOpen?: () => void;
+  openRef?: (node: HostInstance | null) => void;
   /** Drawn under the detail, before the source (the trial row's recheck questions). */
   extra?: ReactNode;
 }) {
@@ -171,34 +169,36 @@ function Row({
     </>
   );
 
-  // SPLIT BY HOST (C-7): a record-derived row has no control at all, so it is an
-  // inert `View` marked `accessible` — one sentence to a screen reader — rather than
-  // a touchable claiming a control that does not exist. Only an owner's row gets the
-  // remove affordance, and it is its own responder so a press on the text cannot
-  // reach it.
+  // SPLIT BY HOST (C-7): an owner's row is ONE button, the whole row, that opens the
+  // question's sheet. A record-derived row has no control at all, so it is an inert `View`
+  // marked `accessible` — one sentence to a screen reader — rather than a touchable claiming
+  // a control that does not exist.
+  if (onOpen) {
+    return (
+      <Pressable
+        ref={openRef as never}
+        style={styles.row}
+        onPress={onOpen}
+        accessibilityRole="button"
+        accessibilityLabel={`${text}. ${source}. Change this question`}
+      >
+        <ThemedText style={styles.rowNumber}>{n}</ThemedText>
+        <View style={styles.rowBody}>{body}</View>
+        <ChevronRight size={18} color={theme.colorTextTertiary} strokeWidth={2} />
+      </Pressable>
+    );
+  }
   return (
     // A row carrying `extra` (the recheck questions) is NOT collapsed into one sentence:
     // its label would be the title alone and the questions would be unreachable to a
     // screen reader. The questions group themselves, one element each.
     <View
       style={styles.row}
-      accessible={!onRemove && !extra}
-      accessibilityLabel={!onRemove && !extra ? `${text}. ${source}` : undefined}
+      accessible={!extra}
+      accessibilityLabel={!extra ? `${text}. ${source}` : undefined}
     >
       <ThemedText style={styles.rowNumber}>{n}</ThemedText>
       <View style={styles.rowBody}>{body}</View>
-      {onRemove ? (
-        <Pressable
-          onPress={onRemove}
-          hitSlop={REMOVE_HIT}
-          accessibilityRole="button"
-          accessibilityLabel={`Remove the question: ${text}`}
-          style={styles.remove}
-        >
-          {/* geist-ok: glyph-only. */}
-          <ThemedText style={styles.removeGlyph}>×</ThemedText>
-        </Pressable>
-      ) : null}
     </View>
   );
 }
@@ -214,9 +214,8 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    // The remove control is the only touchable in the row and its nearest touchable
-    // neighbour is the NEXT row's, which the vertical padding already separates by
-    // more than the facing slop (C-5). The horizontal gap is layout, not reach.
+    // An owner's row is one touchable, the whole row, with no hitSlop: its neighbours are
+    // the rows above and below, flush box to box (C-5). The horizontal gap is layout.
     gap: 10,
     paddingVertical: 12,
     paddingHorizontal: 15,
@@ -244,16 +243,6 @@ const styles = StyleSheet.create({
   },
   rowSource: {
     fontSize: theme.textXS,
-    color: theme.colorTextTertiary,
-  },
-  remove: {
-    minHeight: 24,
-    minWidth: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  removeGlyph: {
-    fontSize: theme.textMD,
     color: theme.colorTextTertiary,
   },
   gap: {

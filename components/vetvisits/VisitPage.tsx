@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
-import { CalendarPlus, Check, ChevronRight, Circle, FileText, NotebookPen, Plus } from 'lucide-react-native';
+import { StyleSheet, TouchableOpacity, View, type HostInstance } from 'react-native';
+import { CalendarPlus, ChevronRight, FileText, NotebookPen, Plus } from 'lucide-react-native';
 import { theme } from '../../constants/theme';
 import { SectionLabel } from '../ui/SectionLabel';
 import { TextLink } from '../ui/TextLink';
@@ -8,6 +8,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { CareAnswerRow } from './CareAnswerRow';
 import { FaceLine, type VisitFace } from './FaceLine';
 import { PlanActionRow, PlanDoorRow, PlanSettledRow } from './PlanRows';
+import { QuestionRow } from './QuestionRow';
 import { visitDocumentLabel } from './VisitDetailBody';
 import {
   NOT_BOOKED_YET,
@@ -85,11 +86,17 @@ export interface VisitPageProps {
   pdfAvailable: boolean;
   resultsBusy?: boolean;
   /**
-   * *Add a question*. Absent until the record can hold one for this visit: a visit with no
-   * booking has nowhere to keep a question before `vet_visits.questions` exists (row 03),
-   * and the writer is row 04's. Absent, no add row is drawn (C-7: no control, no claim).
+   * *Add a question* (CV-04.3). Every clinic visit has a home for one since row 03: its
+   * booking's list, or its own `vet_visits.questions`. Absent, no add row is drawn (C-7: no
+   * control, no claim), which is how a host with no writer renders this page.
    */
   onAddQuestion?: () => void;
+  /** A question's tick: asked, or not, in one tap (CV-04.1). Absent, the rows draw no tick. */
+  onToggleQuestion?: (question: AppointmentQuestion) => void;
+  /** A question's row: opens its sheet. */
+  onOpenQuestion: (question: AppointmentQuestion) => void;
+  /** Each question row's node as it mounts and leaves, so the host can return focus to it. */
+  registerQuestionRow?: (questionId: string, node: HostInstance | null) => void;
   /** *Reports for this visit*, drawn by the host (`VisitReports` reads for itself). */
   reports?: ReactNode;
 }
@@ -101,7 +108,8 @@ type Block =
 export function VisitPage(props: VisitPageProps) {
   const {
     face, detail, petName, recheckBooking, careAnswers, careBusyId = null, onShowOnHomeAgain, onEditNotes, onEditFact,
-    onOpenPlan, courseDoor, trialDoor, onOpenDocument, onResultsArrived, pdfAvailable, resultsBusy, onAddQuestion, reports,
+    onOpenPlan, courseDoor, trialDoor, onOpenDocument, onResultsArrived, pdfAvailable, resultsBusy, onAddQuestion,
+    onToggleQuestion, onOpenQuestion, registerQuestionRow, reports,
   } = props;
   const { visit } = detail;
 
@@ -212,7 +220,15 @@ export function VisitPage(props: VisitPageProps) {
           />
           <View style={styles.rows}>
             {ownQuestions.map((q) => (
-              <QuestionLine key={q.id} question={q} />
+              <QuestionRow
+                key={q.id}
+                ref={registerQuestionRow ? (node) => registerQuestionRow(q.id, node) : undefined}
+                question={q}
+                face={face}
+                onOpen={() => onOpenQuestion(q)}
+                onToggleAsked={onToggleQuestion ? () => onToggleQuestion(q) : undefined}
+                testID={`visit-question-${q.id}`}
+              />
             ))}
             {onAddQuestion ? <AddQuestionRow onPress={onAddQuestion} /> : null}
           </View>
@@ -504,31 +520,6 @@ function RecheckLine({
   return (
     <View testID="visit-recheck-none">
       <PlanActionRow glyph={glyph} title="No recheck set" actionLabel="Set" onPress={onOpenPlan} />
-    </View>
-  );
-}
-
-// A question as it was written, with whether it was asked. The tick is a MARK here, not a
-// control: the one-tap toggle and the question's sheet are row 04's (CV-04.1).
-function QuestionLine({ question }: { question: AppointmentQuestion }) {
-  const asked = !!question.asked_at;
-  const text = question.text.trim();
-  return (
-    <View
-      style={styles.row}
-      accessible
-      accessibilityLabel={`${asked ? 'Asked' : 'Not asked'}. ${text}`}
-      testID={`visit-question-${question.id}`}
-    >
-      {asked ? (
-        <Check size={16} color={theme.colorTextSecondary} strokeWidth={2} />
-      ) : (
-        <Circle size={16} color={theme.colorTextTertiary} strokeWidth={2} />
-      )}
-      <View style={styles.rowMain}>
-        <ThemedText style={styles.questionText}>{text}</ThemedText>
-        {asked ? null : <ThemedText style={styles.rowSub}>Not asked</ThemedText>}
-      </View>
     </View>
   );
 }

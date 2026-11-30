@@ -158,6 +158,39 @@ jest.mock('../lib/vetVisits', () => {
   };
 });
 
+// The question writers (row 04, CUL-2818): stand-ins over one list, as the real ones stand
+// over one column. `lib/visitQuestionWrites.test.ts` drives the real ones against a database.
+type MockQuestion = { id: string; text: string; source: 'owner' | 'record'; asked_at?: string | null };
+const mockQuestionList: { current: MockQuestion[] } = { current: [] };
+const mockReword = jest.fn(async (_o: unknown, id: string, text: string) => {
+  mockQuestionList.current = mockQuestionList.current.map((q) => (q.id === id ? { ...q, text } : q));
+  return mockQuestionList.current;
+});
+const mockRemove = jest.fn(async (_o: unknown, id: string) => {
+  const index = mockQuestionList.current.findIndex((q) => q.id === id);
+  const removed = { question: mockQuestionList.current[index], index };
+  mockQuestionList.current = mockQuestionList.current.filter((q) => q.id !== id);
+  return { questions: mockQuestionList.current, removed };
+});
+const mockRestore = jest.fn(async (_o: unknown, removed: { question: MockQuestion; index: number }) => {
+  mockQuestionList.current = [removed.question, ...mockQuestionList.current];
+  return mockQuestionList.current;
+});
+const mockAddQuestion = jest.fn(async (_o: unknown, text: string) => {
+  mockQuestionList.current = [...mockQuestionList.current, { id: 'new', text, source: 'owner', asked_at: null }];
+  return mockQuestionList.current;
+});
+jest.mock('../lib/visitQuestionWrites', () => {
+  const actual = jest.requireActual('../lib/visitQuestionWrites');
+  return {
+    ...actual,
+    rewordQuestion: (o: unknown, id: string, text: string) => mockReword(o, id, text),
+    removeQuestion: (o: unknown, id: string) => mockRemove(o, id),
+    restoreQuestion: (o: unknown, removed: { question: MockQuestion; index: number }) => mockRestore(o, removed),
+    addQuestion: (o: unknown, text: string) => mockAddQuestion(o, text),
+  };
+});
+
 // One fixture, rendered by both modes. Mocked at `buildRundown` rather than at the
 // database because the subject is the BLOCK's identity across the two modes, and a
 // fixed input is what makes "identical" mean "the screen did not touch it".
@@ -166,6 +199,7 @@ jest.mock('../lib/rundown', () => {
   return { ...actual, buildRundown: jest.fn() };
 });
 
+import { Alert, Share } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { buildRundown } from '../lib/rundown';
@@ -380,6 +414,79 @@ describe('the questions block', () => {
     await r.findByTestId('rundown-block');
     expect(r.getByText('Should I be worried about the weight?')).toBeTruthy();
     expect(r.getByText('added by you')).toBeTruthy();
+  });
+});
+
+// Row 04 (CUL-2818; CV-04 on the Booked face): a question is corrected before the day.
+describe('a question is corrected on the Booked face (CV-04)', () => {
+  const QUESTION = { id: 'q1', text: 'Should I be worried about the weight?', source: 'owner' as const, asked_at: null };
+  const OWNER = { appointmentId: 'appt-1' };
+
+  async function openQuestion() {
+    mockQuestionList.current = [QUESTION];
+    mockAppointment.questions = JSON.stringify([QUESTION]);
+    params.current = { appointmentId: 'appt-1' };
+    const r = render(<RundownScreen />);
+    await r.findByTestId('rundown-block');
+    fireEvent.press(r.getByRole('button', { name: `${QUESTION.text}. added by you. Change this question` }));
+    return r;
+  }
+
+  it('the row opens the sheet with the wording and Remove only: nothing is asked or answered before the day', async () => {
+    const r = await openQuestion();
+    expect(r.getByTestId('question-sheet')).toBeTruthy();
+    expect(r.getByTestId('question-field-text').props.value).toBe(QUESTION.text);
+    expect(r.getByRole('button', { name: 'Remove this question' })).toBeTruthy();
+    expect(r.queryByTestId('question-field-answer')).toBeNull();
+    expect(r.queryByRole('switch')).toBeNull();
+    // The row carries no one-tap remove any more: it lives in the sheet.
+    expect(r.queryByLabelText(`Remove the question: ${QUESTION.text}`, { includeHiddenElements: true })).toBeNull();
+  });
+
+  it('rewording writes to the BOOKING and the row shows the new words', async () => {
+    const r = await openQuestion();
+    fireEvent.changeText(r.getByTestId('question-field-text'), 'Is the weight a worry?');
+    await act(async () => {
+      fireEvent.press(r.getByTestId('question-done'));
+    });
+    expect(mockReword).toHaveBeenCalledWith(OWNER, 'q1', 'Is the weight a worry?');
+    expect(r.queryByTestId('question-sheet')).toBeNull();
+    expect(r.getByText('Is the weight a worry?')).toBeTruthy();
+  });
+
+  it('Remove acts at once with no confirm, and the snackbar offers Undo (CV-04.2)', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const show = jest.spyOn(useSnackbarStore.getState(), 'show');
+    const r = await openQuestion();
+    await act(async () => {
+      fireEvent.press(r.getByTestId('question-remove'));
+    });
+    expect(alert).not.toHaveBeenCalled();
+    expect(mockRemove).toHaveBeenCalledWith(OWNER, 'q1');
+    await waitFor(() => expect(r.queryByText(QUESTION.text)).toBeNull());
+    expect(show).toHaveBeenCalledTimes(1);
+    const [payload] = show.mock.calls[0];
+    expect(payload).toMatchObject({ message: 'That question is off the list.', actionLabel: 'Undo' });
+
+    await act(async () => {
+      await payload.onAction?.();
+    });
+    expect(mockRestore).toHaveBeenCalledWith(OWNER, { question: QUESTION, index: 0 });
+    await waitFor(() => expect(r.getByText(QUESTION.text)).toBeTruthy());
+  });
+
+  it('Copy as text carries the owner’s questions (CV-04.6)', async () => {
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+    mockAppointment.questions = JSON.stringify([QUESTION]);
+    params.current = { appointmentId: 'appt-1' };
+    const r = render(<RundownScreen />);
+    await r.findByTestId('rundown-block');
+    fireEvent.press(r.getByLabelText('More actions for this visit'));
+    await act(async () => {
+      fireEvent.press(r.getByText('Copy as text'));
+    });
+    const message = (share.mock.calls[0][0] as { message: string }).message;
+    expect(message).toContain('Questions for the vet\n• Should I be worried about the weight?');
   });
 });
 

@@ -1,6 +1,8 @@
+import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import AtTheVetScreen from './at-the-vet';
-import type { AppointmentDetail, AppointmentQuestion } from '../../lib/vetVisits';
+import { NotesDraftRefused, type AppointmentDetail, type AppointmentQuestion } from '../../lib/vetVisits';
+import { useSnackbarStore } from '../../store/snackbarStore';
 
 // CUL-902 VV-4 — "At the vet" (mock C1), §7 AC 6's client half.
 //
@@ -11,9 +13,50 @@ import type { AppointmentDetail, AppointmentQuestion } from '../../lib/vetVisits
 // whatever the debounce is still holding.
 
 const mockSaveDraft = jest.fn(async (_id: string, _draft: string) => undefined);
-const mockSetAsked = jest.fn(async (_id: string, _q: string, asked: boolean): Promise<AppointmentQuestion[]> => [
-  { id: 'q1', text: 'The overnight pattern', source: 'record', source_ref: null, asked_at: asked ? 'T' : null },
-]);
+// The question writers (row 04, CUL-2818). Each returns the list the record now holds, built
+// off `mockList`, as the real ones do; `lib/visitQuestionWrites.test.ts` drives the real ones
+// against a database.
+type Owner = { appointmentId: string } | { visitId: string };
+let mockList: AppointmentQuestion[] = [];
+const mockSetAsked = jest.fn(async (_o: Owner, id: string, asked: boolean): Promise<AppointmentQuestion[]> => {
+  mockList = mockList.map((q) => (q.id === id ? { ...q, asked_at: asked ? 'T' : null } : q));
+  return mockList;
+});
+const mockAnswer = jest.fn(async (_o: Owner, id: string, answer: string): Promise<AppointmentQuestion[]> => {
+  mockList = mockList.map((q) => (q.id === id ? { ...q, answer } : q));
+  return mockList;
+});
+const mockReword = jest.fn(async (_o: Owner, id: string, text: string): Promise<AppointmentQuestion[]> => {
+  mockList = mockList.map((q) => (q.id === id ? { ...q, text } : q));
+  return mockList;
+});
+const mockAdd = jest.fn(async (_o: Owner, text: string): Promise<AppointmentQuestion[]> => {
+  mockList = [...mockList, { id: `new-${mockList.length}`, text, source: 'owner', source_ref: null, asked_at: null }];
+  return mockList;
+});
+const mockRemove = jest.fn(async (_o: Owner, id: string) => {
+  const index = mockList.findIndex((q) => q.id === id);
+  const removed = { question: mockList[index], index };
+  mockList = mockList.filter((q) => q.id !== id);
+  return { questions: mockList, removed };
+});
+const mockRestore = jest.fn(async (_o: Owner, removed: { question: AppointmentQuestion; index: number }) => {
+  mockList = [...mockList.slice(0, removed.index), removed.question, ...mockList.slice(removed.index)];
+  return mockList;
+});
+jest.mock('../../lib/visitQuestionWrites', () => {
+  const actual = jest.requireActual('../../lib/visitQuestionWrites');
+  return {
+    ...actual,
+    setQuestionAskedAt: (o: Owner, id: string, asked: boolean) => mockSetAsked(o, id, asked),
+    setQuestionAnswer: (o: Owner, id: string, answer: string) => mockAnswer(o, id, answer),
+    rewordQuestion: (o: Owner, id: string, text: string) => mockReword(o, id, text),
+    addQuestion: (o: Owner, text: string) => mockAdd(o, text),
+    removeQuestion: (o: Owner, id: string) => mockRemove(o, id),
+    restoreQuestion: (o: Owner, removed: { question: AppointmentQuestion; index: number }) => mockRestore(o, removed),
+  };
+});
+jest.mock('../../hooks/useLayoutClass', () => ({ useSheetCap: () => null }));
 let mockAppointment: AppointmentDetail | null = null;
 
 jest.mock('expo-router', () => ({
@@ -46,7 +89,6 @@ jest.mock('../../lib/vetVisits', () => {
     ...actual,
     readAppointmentById: jest.fn(async () => mockAppointment),
     saveNotesDraft: (id: string, draft: string) => mockSaveDraft(id, draft),
-    setQuestionAsked: (id: string, q: string, asked: boolean) => mockSetAsked(id, q, asked),
   };
 });
 
@@ -86,15 +128,20 @@ function appointment(over: Partial<AppointmentDetail> = {}): AppointmentDetail {
   };
 }
 
-const QUESTIONS = JSON.stringify([
-  { id: 'q1', text: 'The overnight pattern', source: 'record', asked_at: null },
-]);
+const LIST: AppointmentQuestion[] = [
+  { id: 'q1', text: 'The overnight pattern', source: 'record', source_ref: null, asked_at: null },
+  { id: 'q2', text: 'Which ear was it last time?', source: 'owner', source_ref: null, asked_at: null },
+];
+const QUESTIONS = JSON.stringify(LIST);
+const OWNER = { appointmentId: 'appt-1' };
 
 beforeEach(() => {
   jest.clearAllMocks();
   jest.useFakeTimers();
   mockSaveDraft.mockImplementation(async () => undefined);
   mockAppointment = appointment();
+  mockList = LIST;
+  useSnackbarStore.getState().hide();
 });
 
 afterEach(() => {
@@ -167,40 +214,128 @@ describe('the draft autosave (AC 6)', () => {
   });
 });
 
-describe('the question ticks (AC 6)', () => {
+const tick = (text: string) => screen.getByRole('checkbox', { name: `Asked: ${text}` });
+
+describe('the question ticks (AC 6; CV-04.1 on the Today face)', () => {
   it('ticks optimistically and reconciles from the write’s own return', async () => {
     mockAppointment = appointment({ questions: QUESTIONS });
     render(<AtTheVetScreen />);
     await act(async () => { jest.advanceTimersByTime(0); });
 
-    const row = screen.getByLabelText('The overnight pattern');
-    expect(row.props.accessibilityState.checked).toBe(false);
+    expect(tick('The overnight pattern').props.accessibilityState.checked).toBe(false);
 
-    await act(async () => { fireEvent.press(row); });
-    await waitFor(() =>
-      expect(screen.getByLabelText('The overnight pattern').props.accessibilityState.checked).toBe(true),
-    );
-    expect(mockSetAsked).toHaveBeenCalledWith('appt-1', 'q1', true);
+    await act(async () => { fireEvent.press(tick('The overnight pattern')); });
+    await waitFor(() => expect(tick('The overnight pattern').props.accessibilityState.checked).toBe(true));
+    // One write, keyed on the BOOKING.
+    expect(mockSetAsked).toHaveBeenCalledTimes(1);
+    expect(mockSetAsked).toHaveBeenCalledWith(OWNER, 'q1', true);
   });
 
   it('ROLLS BACK when the write fails — an optimistic paint over a failed write is a record that lies', async () => {
     mockAppointment = appointment({ questions: QUESTIONS });
     mockSetAsked.mockRejectedValueOnce(new Error('no row'));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     render(<AtTheVetScreen />);
     await act(async () => { jest.advanceTimersByTime(0); });
 
-    await act(async () => { fireEvent.press(screen.getByLabelText('The overnight pattern')); });
-    await waitFor(() =>
-      expect(screen.getByLabelText('The overnight pattern').props.accessibilityState.checked).toBe(false),
-    );
+    await act(async () => { fireEvent.press(tick('The overnight pattern')); });
+    await waitFor(() => expect(tick('The overnight pattern').props.accessibilityState.checked).toBe(false));
+    expect(alert).toHaveBeenCalledWith('That didn’t save', 'Try that again in a moment.');
   });
 
-  it('renders no questions section at all when none were prepared', async () => {
+  it('with none prepared there is no heading and no line saying so, only the way to add one', async () => {
     render(<AtTheVetScreen />);
     await act(async () => { jest.advanceTimersByTime(0); });
     // Not an empty list with a heading: a section that exists only to say it is empty
     // is chrome in a room where the owner is holding an animal.
     expect(screen.queryByText('Your questions')).toBeNull();
+    expect(screen.getByLabelText('Add — Add a question')).toBeTruthy();
+  });
+});
+
+describe('a question is corrected on the Today face (CV-04)', () => {
+  async function open() {
+    mockAppointment = appointment({ questions: QUESTIONS });
+    render(<AtTheVetScreen />);
+    await act(async () => { jest.advanceTimersByTime(0); });
+    fireEvent.press(screen.getByTestId('at-the-vet-question-q2-open'));
+  }
+
+  it('the row opens the sheet with the answer and the asked switch, and the answer saves as typed', async () => {
+    await open();
+    expect(screen.getByTestId('question-sheet')).toBeTruthy();
+    expect(screen.getByTestId('question-field-text').props.value).toBe('Which ear was it last time?');
+    expect(screen.getByRole('switch', { name: 'Asked at the visit' })).toBeTruthy();
+
+    fireEvent.changeText(screen.getByTestId('question-field-answer'), 'The left one.');
+    await act(async () => { jest.advanceTimersByTime(400); });
+    expect(mockAnswer).toHaveBeenCalledWith(OWNER, 'q2', 'The left one.');
+    // The list under the sheet is the list the write returned.
+    await act(async () => { fireEvent.press(screen.getByTestId('question-done')); });
+    expect(screen.queryByTestId('question-sheet')).toBeNull();
+    expect(screen.getByTestId('at-the-vet-question-q2-sub').props.children).toBe('The left one.');
+  });
+
+  it('a row the record raised has a tick and no sheet', async () => {
+    await open();
+    expect(screen.queryByTestId('at-the-vet-question-q1-open', { includeHiddenElements: true })).toBeNull();
+    expect(screen.getByTestId('at-the-vet-question-q1-tick', { includeHiddenElements: true })).toBeTruthy();
+  });
+
+  it('Remove acts at once with no confirm, and the snackbar’s Undo puts it back (CV-04.2)', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await open();
+    await act(async () => { fireEvent.press(screen.getByTestId('question-remove')); });
+    await act(async () => { jest.advanceTimersByTime(400); });
+
+    expect(alert).not.toHaveBeenCalled();
+    expect(mockRemove).toHaveBeenCalledWith(OWNER, 'q2');
+    expect(screen.queryByTestId('question-sheet')).toBeNull();
+    expect(screen.queryByTestId('at-the-vet-question-q2')).toBeNull();
+    const { visible, payload } = useSnackbarStore.getState();
+    expect(visible).toBe(true);
+    expect(payload).toMatchObject({ message: 'That question is off the list.', actionLabel: 'Undo' });
+
+    await act(async () => { useSnackbarStore.getState().runAction(); });
+    expect(mockRestore).toHaveBeenCalledWith(OWNER, { question: LIST[1], index: 1 });
+    await waitFor(() => expect(screen.getByTestId('at-the-vet-question-q2')).toBeTruthy());
+  });
+
+  it('Add a question is offered in the room and writes to the booking (CV-04.3, the audit’s B6)', async () => {
+    mockAppointment = appointment({ questions: QUESTIONS });
+    render(<AtTheVetScreen />);
+    await act(async () => { jest.advanceTimersByTime(0); });
+    fireEvent.press(screen.getByLabelText('Add — Add a question'));
+    fireEvent.changeText(screen.getByTestId('add-question-field'), 'Is the cough related?');
+    await act(async () => { fireEvent.press(screen.getByText('Save the question')); });
+    expect(mockAdd).toHaveBeenCalledWith(OWNER, 'Is the cough related?');
+    await waitFor(() => expect(screen.getByText('Is the cough related?')).toBeTruthy());
+  });
+});
+
+describe('the draft on a booking that can no longer hold one (CV-04.4)', () => {
+  it.each([
+    ['logged', 'This visit is already saved'],
+    ['cancelled', 'This appointment was marked as not happening'],
+  ] as const)('a %s booking: the owner is told where the words belong, once', async (reason, title) => {
+    mockSaveDraft.mockImplementation(async () => {
+      throw new NotesDraftRefused(reason, reason === 'logged' ? 'v1' : null);
+    });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    render(<AtTheVetScreen />);
+    await act(async () => { jest.advanceTimersByTime(0); });
+
+    fireEvent.changeText(field(), 'typed on a stale screen');
+    await act(async () => { jest.advanceTimersByTime(600); });
+    fireEvent.changeText(field(), 'typed on a stale screen, twice');
+    await act(async () => { jest.advanceTimersByTime(600); });
+
+    expect(mockSaveDraft).toHaveBeenCalledTimes(2);
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0][0]).toBe(title);
+    expect(alert.mock.calls[0][1]).toMatch(/isn’t saving/);
   });
 });
 
