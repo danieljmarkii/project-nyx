@@ -2249,7 +2249,9 @@ export async function saveNotesDraft(appointmentId: string, draft: string): Prom
   const res = await getDb().runAsync(
     `UPDATE vet_appointments
         SET notes_draft = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-      WHERE id = ?`,
+      -- A booking moved to another pet leaves a tombstone (CUL-2824); a screen still open on
+      -- it must not save into a row nobody can open.
+      WHERE id = ? AND deleted_at IS NULL`,
     [draft.length > 0 ? draft : null, now, appointmentId],
   );
   // A local UPDATE that matched nothing resolves `{ changes: 0 }` with no error
@@ -2625,7 +2627,9 @@ export async function logVisitFromAppointment(input: VisitFromAppointmentInput):
       `UPDATE vet_appointments
           SET vet_visit_id = ?, notes_draft = NULL, cancelled_at = NULL,
               updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-        WHERE id = ? AND vet_visit_id IS NULL`,
+        WHERE id = ? AND vet_visit_id IS NULL AND deleted_at IS NULL`,
+      // `deleted_at IS NULL` (CUL-2824): a booking moved to another pet is a tombstone, and
+      // the screen holding its old row would otherwise log the visit under the first pet.
       [id, nowIso, appt.id],
     );
     // `cancelled_at = NULL` (CUL-2823 CV-07.1): a booking is never both logged and

@@ -155,6 +155,7 @@ import { planVetReminders } from './vetReminders';
 import {
   bookVetAppointment,
   cancelVetAppointment,
+  logVisitFromAppointment,
   moveAppointmentToPet,
   movePetSheetCopy,
   onAppointmentsChanged,
@@ -505,6 +506,24 @@ describe('the same-pet trigger test: the move reaches the server without rewriti
     await syncPendingVetAppointments();
     expect(mockServerTable('vet_appointments').has(moved.id)).toBe(false);
     expect([...mockServerTable('vet_appointments').values()].filter((r) => r.pet_id === STRANGER)).toEqual([]);
+  });
+});
+
+describe('a screen still holding the old booking cannot write through its tombstone', () => {
+  it('Save on a stale after-visit screen logs no visit under the first pet', async () => {
+    const from = await preparedBooking(daysFromNow(-1));
+    const held = (await readAppointmentById(from))!;
+    await move(from);
+    await expect(logVisitFromAppointment({ appointment: held, visitedAt: '2026-11-29' })).rejects.toThrow(/no unlogged appointment row/);
+    expect(mockLocal.db!.prepare('SELECT COUNT(*) AS n FROM vet_visits').get()).toEqual({ n: 0 });
+    expect(localRow(from).vet_visit_id).toBeNull();
+  });
+
+  it('a notes keystroke on a stale screen throws instead of saving into the tombstone', async () => {
+    const from = await preparedBooking();
+    await move(from);
+    await expect(saveNotesDraft(from, 'typed after the move')).rejects.toThrow(/no appointment row matched/);
+    expect(localRow(from).notes_draft).toBe(NOTES);
   });
 });
 
