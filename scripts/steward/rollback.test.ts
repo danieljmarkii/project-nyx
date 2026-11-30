@@ -245,6 +245,20 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
         '<?x\n\nreopens 1 issue\n\n?>',
         '<![CDATA[\n\nreopens 1 issue\n\n]]>',
         '<!X\n\nreopens 1 issue\n\n>',
+        // Adversarial pass 2's breaks.
+        'Digest <span title="\nreopens 1 issue\n">x</span>',
+        '<a title="x\nreopens 1 issue\ny" href="#">x</a>',
+        'See [digest](https://example.com "reopens 1 issue").',
+        'See [digest][d] · reopens 1 issue',
+        'Digest\n\n \treopens 1 issue',
+        '  \treopens 1 issue',
+        '```\nx\n```js\nreopens 1 issue\n```',
+        '`start\nreopens 1 issue\nend <b>x</b>`',
+        '<div hidden>\n\nreopens 1 issue\n\n</div>',
+        '<div hidden>\n\nreopens 1 issue',
+        '~~reopens 1 issue~~',
+        '~~struck\nreopens 1 issue~~',
+        '[^1]: reopens 1 issue',
       ];
       for (const body of held) {
         expect([body, reopensProblem(1, 1, body)]).toEqual([body, expect.stringMatching(/no "reopens 1 issue" line in its prose/)]);

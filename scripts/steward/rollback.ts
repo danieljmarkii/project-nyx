@@ -260,57 +260,63 @@ const REOPENS = /(?<![A-Za-z0-9])reopens (\d+) issues?(?![A-Za-z0-9])/gi;
 /** What a landing can prove a rollback owes without Linear: one per issue the squash commit or GitHub's PR names, and never 0 (CUL-2918, CUL-2925). */
 export const reopensFloor = (issues: string[]) => Math.max(1, issues.length);
 
+/** Columns of leading space, a tab running to the next multiple of 4 (CommonMark). */
+const indentOf = (line: string) => [.../^[ \t]*/.exec(line)![0]].reduce((col, ch) => (ch === '\t' ? col + 4 - (col % 4) : col + 1), 0);
+
 /**
- * The text of a PR body a reader sees as prose (CUL-2925): an allowlist of plain paragraph
- * text. Dropped: fenced and indented code, code spans (one may run across lines in its
- * paragraph), quotes (in a list item too, with their lazy continuation lines), HTML in any
- * form (a comment, a processing instruction, CDATA, a declaration, a raw text or code tag
- * with what it holds, an HTML block to its blank line, and every line holding a tag or an
- * image, since a tag can hide what it wraps), and link reference definitions. A line someone
- * pasted, quoted or hid is not the session's claim, and a doubt drops the line: real prose
- * dropped only holds the rollback, never passes it (adversarial pass 1).
+ * The text of a PR body a reader sees as plain prose (CUL-2925): an allowlist, so a doubt
+ * drops text. Real prose dropped only holds the rollback; text kept that GitHub hides or
+ * shows as code would pass it. Dropped, in this order:
+ *  1. fenced code (opened after any indent, list or quote marker, closed only by a bare
+ *     fence of its kind; unclosed, it runs to the end);
+ *  2. HTML: a comment, a processing instruction, CDATA, a declaration, and any tag with
+ *     everything after it to the last close of its name, or to the end (a tag can hide what
+ *     it wraps, and an attribute can span lines);
+ *  3. per paragraph, code spans (which may cross lines) and strikethrough;
+ *  4. per line, after any list markers: a quote, a line starting an HTML block, a reference
+ *     or footnote definition, each to its blank line; a line indented 4 columns or more
+ *     (code); and any line still holding `<`, an image or a link (a title shows on hover).
+ * Adversarial passes 1 and 2 (CUL-2925) found each kind kept in an earlier version.
  */
 export function proseOf(body: string): string {
-  const text = body
-    .replace(/\r\n?/g, '\n')
+  const unfenced: string[] = [];
+  let fence = '';
+  for (const line of body.replace(/\r\n?/g, '\n').split('\n')) {
+    if (fence) {
+      const close = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = '';
+      continue;
+    }
+    const open = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})/.exec(line);
+    if (open) fence = open[1];
+    else unfenced.push(line);
+  }
+  const text = unfenced
+    .join('\n')
     .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
     .replace(/<\?[\s\S]*?(?:\?>|$)/g, ' ')
     .replace(/<!\[CDATA\[[\s\S]*?(?:\]\]>|$)/gi, ' ')
     .replace(/<![A-Za-z][\s\S]*?(?:>|$)/g, ' ')
-    // Greedy to the LAST close of its kind, so a nested one cannot end it early.
-    .replace(/<(pre|code|kbd|samp|tt|q|blockquote|details|script|style|textarea|title|template|noscript)\b(?:[\s\S]*<\/\1\s*>|[\s\S]*$)/gi, ' ');
+    // Greedy to the LAST close of its name, so a nested one cannot end it early.
+    .replace(/<([A-Za-z][\w-]*)(?![\w-])(?:[\s\S]*<\/\1\s*>|[\s\S]*$)/g, ' ')
+    // A code span lives within one paragraph but may cross its lines; so may a strikethrough.
+    .split(/\n[ \t]*\n/)
+    .map((p) => p.replace(/(`+)[\s\S]*?\1/g, ' ').replace(/~~[\s\S]*?~~/g, ' '))
+    .join('\n\n');
   const kept: string[] = [];
-  let fence = '';
-  let skip = false; // a quote, an HTML block or a reference definition, to its blank line
+  let skip = false; // a quote, an HTML block or a definition, to its blank line
   for (const line of text.split('\n')) {
-    // A fence opens or closes after any indent, list marker or quote marker: in a list item
-    // it is still code, and an unclosed one runs to the end, as Markdown renders it.
-    const f = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = '';
-      continue;
-    }
-    if (f) {
-      fence = f[1];
-      continue;
-    }
     if (!line.trim()) {
       skip = false;
       kept.push('');
       continue;
     }
-    // After any indent and list markers: a quote, an HTML block, a reference definition.
     const lead = line.replace(/^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)*/, '');
     if (/^>|^<|^\[[^\]]*\]:/.test(lead)) skip = true;
-    if (skip || /^(?: {4}|\t)/.test(line) || /<|!\[/.test(line)) continue;
+    if (skip || indentOf(line) >= 4 || /<|!\[|\]\(|\]\[/.test(line)) continue;
     kept.push(line);
   }
-  // A code span lives within one paragraph but may cross its lines.
-  return kept
-    .join('\n')
-    .split(/\n\n+/)
-    .map((p) => p.replace(/(`+)[\s\S]*?\1/g, ' '))
-    .join('\n\n');
+  return kept.join('\n');
 }
 
 /**
