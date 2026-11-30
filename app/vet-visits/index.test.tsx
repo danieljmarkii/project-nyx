@@ -299,6 +299,17 @@ describe('the two doors are gated SEPARATELY (CUL-966)', () => {
     expect(screen.getByText('How did it go?')).toBeTruthy();
   });
 
+  it('on the day both doors open the one page at its Today face (CUL-2929, CV-11.1)', async () => {
+    const appt = nextAppt(true);
+    mockHome = { next: appt, later: [], awaiting: [], visits: [] };
+    const { router } = jest.requireMock('expo-router');
+    render(<VetVisitsScreen />);
+    fireEvent.press(await screen.findByText('How did it go?'));
+    expect(router.push).toHaveBeenLastCalledWith(`/vet-visits/${appt.id}`);
+    fireEvent.press(screen.getByText('Take notes'));
+    expect(router.push).toHaveBeenLastCalledWith(`/vet-visits/${appt.id}`);
+  });
+
   it('offers the NOTES on a booking weeks out — that is the whole of CUL-966', async () => {
     // The PM's device report: "Notes needs to open WHEN THE VISIT IS SCHEDULED."
     // Before this, a visit booked six weeks out had no notes field anywhere in the
@@ -368,6 +379,19 @@ describe('changing a booked appointment (CUL-952)', () => {
     // The app has not asked anything yet, so there is no question to answer. The
     // door for a future booking is *Change*.
     expect(screen.queryByText('It didn’t happen')).toBeNull();
+  });
+
+  it('a passed booking’s doors open the one page; a booking weeks out keeps the shipped notes screen (CV-11.0)', async () => {
+    mockHome = { next: nextIn(42), later: [], awaiting: [{ ...nextIn(-7), id: 'a-late' }], visits: [] };
+    const { router } = jest.requireMock('expo-router');
+    render(<VetVisitsScreen />);
+    fireEvent.press(await screen.findByText('How did it go?'));
+    expect(router.push).toHaveBeenLastCalledWith('/vet-visits/a-late');
+    const notes = screen.getAllByText('Take notes');
+    fireEvent.press(notes[0]);
+    expect(router.push).toHaveBeenLastCalledWith('/vet-visits/at-the-vet?appointment=a-next');
+    fireEvent.press(notes[1]);
+    expect(router.push).toHaveBeenLastCalledWith('/vet-visits/a-late');
   });
 
   it('offers BOTH answers on a booking whose day has passed', async () => {
