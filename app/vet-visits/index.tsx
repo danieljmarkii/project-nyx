@@ -22,7 +22,7 @@ import { readVetReminderStatus, useRemindMeAfterSave, type VetReminderStatus } f
 import { VET_VISIT_PRIMER } from '../../lib/vetReminderNotifications';
 import type { ReminderAppointment } from '../../lib/vetReminders';
 import { readReminderInputs } from '../../lib/vetVisits';
-import { howDidItGoHref, takeNotesHref } from '../../lib/visitPageDoors';
+import { howDidItGoHref, takeNotesHref, visitPageHref } from '../../lib/visitPageDoors';
 import { useAppActive } from '../../hooks/useAppActive';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { syncPendingVetAppointments, syncPendingVetVisits } from '../../lib/sync';
@@ -403,10 +403,11 @@ export default function VetVisitsScreen() {
     }
   }
 
-  /** Get ready for this booking — the block's door (CUL-987 D1). The appointment's
-   *  own id rides the route, so Get ready scopes itself to ITS pet (AC 11). */
+  /** Get ready for this booking — the block's door (CUL-987 D1). The one page, which
+   *  draws a booking ahead of its day at its Booked face (row 12, CUL-2930). The booking's
+   *  own id rides the route, so the page scopes itself to ITS pet (AC 11). */
   function openGetReady(appointmentId: string) {
-    router.push({ pathname: '/rundown', params: { appointmentId } });
+    router.push(visitPageHref(appointmentId) as never);
   }
 
   // Empty means the RECORD is empty — no history, nothing booked, and nothing
@@ -505,7 +506,7 @@ export default function VetVisitsScreen() {
                 petName={petName}
                 when={home.next.when}
                 hasNotes={home.next.hasNotes}
-                onAtTheVet={() => home.next && router.push(takeNotesHref(home.next.id, home.next.scheduledAt) as never)}
+                onAtTheVet={() => home.next && router.push(takeNotesHref(home.next.id) as never)}
                 onHowDidItGo={
                   home.next.isToday
                     ? () => home.next && router.push(howDidItGoHref(home.next.id) as never)
@@ -537,7 +538,7 @@ export default function VetVisitsScreen() {
                     petName={petName}
                     when={appt.when}
                     hasNotes={appt.hasNotes}
-                    onAtTheVet={() => router.push(takeNotesHref(appt.id, appt.scheduledAt) as never)}
+                    onAtTheVet={() => router.push(takeNotesHref(appt.id) as never)}
                     onHowDidItGo={
                       appt.isToday
                         ? () => router.push(howDidItGoHref(appt.id) as never)
@@ -579,7 +580,7 @@ export default function VetVisitsScreen() {
                     petName={petName}
                     when={appt.when}
                     hasNotes={appt.hasNotes}
-                    onAtTheVet={() => router.push(takeNotesHref(appt.id, appt.scheduledAt) as never)}
+                    onAtTheVet={() => router.push(takeNotesHref(appt.id) as never)}
                     onHowDidItGo={() => router.push(howDidItGoHref(appt.id) as never)}
                     onDidntHappen={() => void didntHappen(appt)}
                     // *Change* is here too, not only under *Next*, because the

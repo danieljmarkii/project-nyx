@@ -8,7 +8,8 @@ import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
 
 // ⋯ on a booking that is not a visit yet (Correct the visit §4.5, CV-11.0; mock round 2 §C):
-// *Change this appointment* and *It didn't happen*. The Visited face's ⋯ is `VisitSheet`'s
+// *Change this appointment* and *It didn't happen*, and on the Booked face *Copy as text*
+// (CV-12.1). The Visited face's ⋯ is `VisitSheet`'s
 // menu, which is drawn over a saved visit; a booking has none, so its menu is its own
 // small sheet with the same frame.
 //
@@ -24,10 +25,16 @@ interface Props {
   petName: string;
   onChange: () => void;
   onDidntHappen: () => void;
+  /**
+   * *Copy as text* (CV-12.1): the Booked face's third row, the rundown and the questions as
+   * plain text for whoever is taking the pet in. Absent on the Today face, where no row is
+   * drawn (C-7).
+   */
+  onCopyAsText?: () => void;
   onClose: () => void;
 }
 
-export function BookingMenuSheet({ petName, onChange, onDidntHappen, onClose }: Props) {
+export function BookingMenuSheet({ petName, onChange, onDidntHappen, onCopyAsText, onClose }: Props) {
   const insets = useSafeAreaInsets();
   const sheetCap = useSheetCap();
   const titleRef = useRef<ViewInstance>(null);
@@ -74,6 +81,19 @@ export function BookingMenuSheet({ petName, onChange, onDidntHappen, onClose }: 
             >
               <ThemedText style={styles.menuNeutral}>It didn’t happen</ThemedText>
             </TouchableOpacity>
+            {onCopyAsText ? (
+              <TouchableOpacity
+                style={styles.menuRow}
+                onPress={onCopyAsText}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`Copy as text, for whoever’s taking ${petName} in`}
+                testID="booking-menu-copy"
+              >
+                <ThemedText style={styles.menuNeutral}>Copy as text</ThemedText>
+                <ThemedText style={styles.menuSub}>for whoever’s taking {petName} in</ThemedText>
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
       </View>
@@ -114,12 +134,17 @@ const styles = StyleSheet.create({
     letterSpacing: theme.trackingTight,
   },
   menu: { marginTop: theme.space1 },
-  // Two flush rows, each a full 44pt box with no hitSlop, so neither reaches into the other (C-5).
-  menuRow: { minHeight: theme.hitTarget, justifyContent: 'center' },
+  // Flush rows, each a full 44pt box with no hitSlop, so neither reaches into the other (C-5).
+  menuRow: { minHeight: theme.hitTarget, justifyContent: 'center', paddingVertical: theme.space1 },
   menuLabel: {
     fontSize: theme.textMD,
     fontWeight: theme.weightMedium,
     color: colorRoles.action.onLight,
+  },
+  menuSub: {
+    fontSize: theme.textXS,
+    lineHeight: theme.lineHeightXS,
+    color: theme.colorTextTertiary,
   },
   menuNeutral: {
     fontSize: theme.textMD,

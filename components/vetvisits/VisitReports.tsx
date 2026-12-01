@@ -17,7 +17,8 @@ import type { VisitChannel } from '../../lib/vetVisits';
 
 interface Props {
   petId: string;
-  visitId: string;
+  /** Null on the Booked face: the booking has no visit yet, and its own reports are listed (CV-12.3). */
+  visitId: string | null;
   /** The booking this visit was logged from, whose filed reports belong to the visit too. */
   appointmentId: string | null;
   /** Changes whenever the host re-reads, so this section re-reads with it. */

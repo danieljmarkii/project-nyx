@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View, type HostInstance } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { Card } from '../ui/Card';
+import { Skeleton } from '../ui/Skeleton';
 import { ThemedText } from '../ui/ThemedText';
 import type { WorthRaising } from '../../lib/getReady';
 import type { TrialRecheck } from '../../lib/trialRecheck';
@@ -50,6 +51,20 @@ interface Props {
    * drawn.
    */
   renderRecheck?: (recheck: TrialRecheck) => ReactNode;
+  /**
+   * A fixed heading. The one page's Booked face calls the section *To raise* on every
+   * record (row 12, CV-12.1); absent, the heading follows the content as described above.
+   */
+  heading?: string;
+  /**
+   * The record's rows have not answered (C-12): `loading` while the build is in flight,
+   * `failed` when it threw. Neither is a quiet record, so the card says which instead of
+   * drawing only the owner's questions. Absent on Get ready, which draws nothing until its
+   * one load has answered.
+   */
+  recordState?: 'loading' | 'failed';
+  /** *Try again*, under the failed line. */
+  onRetryRecord?: () => void;
 }
 
 export function WorthRaisingList({
@@ -60,14 +75,44 @@ export function WorthRaisingList({
   registerQuestionRow,
   petName,
   renderRecheck,
+  heading: fixedHeading,
+  recordState,
+  onRetryRecord,
 }: Props) {
   const { rows, signalUnavailable, intakeUnavailable } = worthRaising;
-  const heading = rows.length > 0 ? 'Worth raising' : 'Your questions';
+  const heading = fixedHeading ?? (rows.length > 0 ? 'Worth raising' : 'Your questions');
 
   return (
     <View style={styles.section}>
       <ThemedText style={styles.label}>{heading}</ThemedText>
       <Card noPadding>
+        {recordState === 'loading' ? (
+          <View style={styles.gap} testID="worth-raising-loading" accessible accessibilityLabel={`Reading ${petName}’s record`}>
+            <Skeleton width="72%" height={13} />
+            <Skeleton width="40%" height={11} style={styles.skeletonSecond} />
+          </View>
+        ) : null}
+        {/* The build threw: the list below is the owner's questions alone, and saying
+            nothing would let it pass for a record with nothing standing (C-12). */}
+        {recordState === 'failed' ? (
+          <View style={styles.gap} testID="worth-raising-failed">
+            <ThemedText style={styles.gapText}>
+              {petName}’s record couldn’t be read just now, so anything it would raise isn’t
+              in this list.
+            </ThemedText>
+            {onRetryRecord ? (
+              <Pressable
+                onPress={onRetryRecord}
+                accessibilityRole="button"
+                accessibilityLabel="Try again"
+                style={styles.retry}
+                testID="worth-raising-retry"
+              >
+                <ThemedText style={styles.retryText}>Try again</ThemedText>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
         {rows.map((row, i) => (
           <Row
             key={row.id}
@@ -255,6 +300,14 @@ const styles = StyleSheet.create({
     fontSize: theme.textXS,
     lineHeight: theme.lineHeightXS,
     color: theme.colorTextSecondary,
+  },
+  skeletonSecond: { marginTop: theme.space1 },
+  // A full 44pt box under the line, flush with it and with no hitSlop (C-5).
+  retry: { minHeight: theme.hitTarget, justifyContent: 'center', alignSelf: 'flex-start' },
+  retryText: {
+    fontSize: theme.textSM,
+    fontWeight: theme.weightMedium,
+    color: colorRoles.action.onLight,
   },
   addRow: {
     flexDirection: 'row',

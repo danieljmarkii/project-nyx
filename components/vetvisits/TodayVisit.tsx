@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, type HostInstance } from 'react-native';
-import { router } from 'expo-router';
+import { Alert, KeyboardAvoidingView, Linking, Platform, ScrollView, Share, StyleSheet, type HostInstance } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
 import { theme } from '../../constants/theme';
+import { useBookedVisit } from '../../hooks/useBookedVisit';
 import { useIsOnline } from '../../hooks/useIsOnline';
 import { useTodayVisit } from '../../hooks/useTodayVisit';
 import { useVisitQuestionEdits } from '../../hooks/useVisitQuestionEdits';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import { syncPendingVetAppointments } from '../../lib/sync';
+import { reportHref } from '../../lib/reportRoute';
+import { buildRundown, rundownToPlainText } from '../../lib/rundown';
 import {
+  buildAppointmentView,
   cancelVetAppointment,
   cancelledSnackCopy,
   formatVisitDate,
@@ -17,19 +21,27 @@ import {
   restoreVetAppointment,
 } from '../../lib/vetVisits';
 import { pendingPlanLine } from '../../lib/visitDaySave';
-import { bookedNotesHref } from '../../lib/visitPageDoors';
+import { petRundownHref } from '../../lib/visitPageDoors';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { AddQuestionSheet } from './AddQuestionSheet';
+import { RecheckQuestions } from '../trialScreen/RecheckQuestions';
+import { BookedFace } from './BookedFace';
 import { BookingMenuSheet } from './BookingMenuSheet';
 import { EndTrialReasonSheet } from './EndTrialReasonSheet';
 import { QuestionSheet } from './QuestionSheet';
 import { TodayFace } from './TodayFace';
+import { VisitReports } from './VisitReports';
 
 // The one page over a booking that is not a visit yet (Correct the visit row 11, CUL-2929;
 // spec §4.5, CV-11). `app/vet-visits/[id].tsx` mounts this when its id answers as a booking
 // rather than a visit; the reads and the one write are `hooks/useTodayVisit.ts`, the
 // drawing is `TodayFace`.
+//
+// TWO FACES, ONE HOST (row 12, CUL-2930; CV-12). Ahead of its local day the booking is drawn
+// by `BookedFace`: what to raise, notes, the reminder's state, the rundown link and the
+// report. On or past it, by `TodayFace`. The draft, the questions, ⋯ and the sheets are the
+// same code on both, so a page left open across midnight turns on its next focus read.
 //
 // EXACTLY ONE MODAL (CV-11.4, CUL-662). `sheet` is one value, each sheet is mounted only
 // while it is that value, and the reason sheet (the hook's `endAsk`) is drawn only when
@@ -63,11 +75,23 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
     bookingId,
     petNameOf: (petId) => resolveRecordPetName(pets, petId),
     onTurned,
-    // The Booked face is row 12's; until it lands a booking ahead of its day keeps the
-    // shipped notes screen.
-    onBeforeTheDay: (id) => router.replace(bookedNotesHref(id) as never),
   });
   const { appointment, status } = today;
+  const isBooked = status === 'ready' && appointment !== null && today.face === 'booked';
+  // The Booked face's own reads. Handed no booking on the Today face, so they do not run.
+  const booked = useBookedVisit({
+    appointment: isBooked ? appointment : null,
+    petName: resolveRecordPetName(pets, appointment?.pet_id),
+  });
+  // Bumped on focus, so *Reports for this visit* re-reads on the way back from the report.
+  const [focusTick, setFocusTick] = useState(0);
+  useFocusEffect(
+    useCallback(() => {
+      setFocusTick((n) => n + 1);
+    }, []),
+  );
+  // One share at a time: the row can be pressed twice before the system sheet is up.
+  const sharing = useRef(false);
 
   const questionEdits = useVisitQuestionEdits({
     owner: appointment ? { appointmentId: appointment.id } : null,
@@ -163,6 +187,29 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
     router.push(`/vet-visits/edit-appointment?appointment=${encodeURIComponent(appointment!.id)}` as never);
   }
 
+  // *Copy as text* (CV-12.1, CV-04.6): the rundown of the BOOKING's pet with the owner's
+  // questions, through the system share sheet. Shared from over the open menu, which closes
+  // once the system sheet has: a share presented while a Modal is dismissing can fail on iOS.
+  async function copyAsText() {
+    if (sharing.current) return;
+    sharing.current = true;
+    try {
+      const rundown = booked.rundown ?? (await buildRundown(appointment!.pet_id, petName));
+      await Share.share({ message: rundownToPlainText(rundown, today.questions) });
+    } catch (err) {
+      console.warn('[booked-visit] copy as text failed:', err);
+      Alert.alert('Couldn’t open sharing', 'Give it another try in a moment.');
+    } finally {
+      sharing.current = false;
+      setSheet(null);
+    }
+  }
+
+  // The strip's own `when` and `where`, through the same builder, so the page and the row
+  // that opened it never disagree about when the visit is (and a recheck the owner has not
+  // booked reads as one: CUL-2793's stopgap lives there).
+  const view = isBooked ? buildAppointmentView(appointment) : null;
+
   const openQuestion = sheet?.kind === 'question' ? today.questions.find((q) => q.id === sheet.id) ?? null : null;
 
   return (
@@ -173,35 +220,85 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <TodayFace
-            petName={petName}
-            eyebrow={eyebrow}
-            spoken={spoken}
-            subtitle={subtitle}
-            draft={today.draft}
-            onChangeDraft={today.changeDraft}
-            onDraftBlur={() => void today.flushDraft()}
-            questions={today.questions}
-            onToggleQuestion={questionEdits.toggleAsked}
-            onOpenQuestion={(q) => setSheet({ kind: 'question', id: q.id })}
-            onAddQuestion={() => setSheet({ kind: 'add' })}
-            registerQuestionRow={(questionId, node) => {
-              if (node) questionRows.current.set(questionId, node);
-              else questionRows.current.delete(questionId);
-            }}
-            paperworkCount={today.paperworkCount}
-            onAddPaperwork={() => void today.photographPaperwork()}
-            capturing={today.capturing}
-            trial={today.trial}
-            verdict={today.verdict}
-            planLine={pendingPlanLine(today.plan)}
-            onVerdict={today.chooseVerdict}
-            onExtend={today.chooseExtension}
-            extendedTotalDays={today.plan?.verdict === 'extended' ? today.plan.totalDays : null}
-            draftFailing={today.draftFailing}
-            saving={today.saving}
-            onSave={today.save}
-          />
+          {view ? (
+            <BookedFace
+              petName={petName}
+              eyebrow={view.when}
+              spoken={`Booked, ${view.when.split(' · ').join(', ')}`}
+              subtitle={view.where}
+              worthRaising={booked.worthRaising}
+              recordState={booked.recordState}
+              onRetryRecord={booked.retryRecord}
+              questions={today.questions}
+              onAddQuestion={() => setSheet({ kind: 'add' })}
+              onOpenQuestion={(q) => setSheet({ kind: 'question', id: q.id })}
+              registerQuestionRow={(questionId, node) => {
+                if (node) questionRows.current.set(questionId, node);
+                else questionRows.current.delete(questionId);
+              }}
+              renderRecheck={(recheck) => (
+                <RecheckQuestions
+                  recheck={recheck}
+                  // The capped dose rows' door, to the BOOKING's pet's list (C-9).
+                  onOpenDoses={() => router.push({ pathname: '/trial-exposures', params: { pet: appointment.pet_id } })}
+                />
+              )}
+              draft={today.draft}
+              onChangeDraft={today.changeDraft}
+              onDraftBlur={() => void today.flushDraft()}
+              draftFailing={today.draftFailing}
+              reminderStatus={booked.reminder.status}
+              reminderTimes={booked.reminder.times}
+              onOpenReminderSettings={() => router.push('/settings/notifications')}
+              onOpenSystemSettings={() => {
+                Linking.openSettings().catch((e) => console.warn('[booked-visit] open settings failed:', e));
+              }}
+              onOpenRundown={() => router.push(petRundownHref(appointment.pet_id))}
+              reports={
+                // A report sent for this booking (CV-12.3). The Visited face reads the same
+                // booking id, so the row stays once the visit is logged.
+                <VisitReports
+                  petId={appointment.pet_id}
+                  visitId={null}
+                  appointmentId={appointment.id}
+                  refreshKey={focusTick}
+                  onOpenReport={(r) => router.push({ pathname: '/reports/[id]', params: { id: r.id, pet: r.petId } })}
+                />
+              }
+              // The report of the BOOKING's pet, whichever pet is selected (CUL-1334).
+              onSendReport={() => router.push(reportHref(appointment.pet_id))}
+            />
+          ) : (
+            <TodayFace
+              petName={petName}
+              eyebrow={eyebrow}
+              spoken={spoken}
+              subtitle={subtitle}
+              draft={today.draft}
+              onChangeDraft={today.changeDraft}
+              onDraftBlur={() => void today.flushDraft()}
+              questions={today.questions}
+              onToggleQuestion={questionEdits.toggleAsked}
+              onOpenQuestion={(q) => setSheet({ kind: 'question', id: q.id })}
+              onAddQuestion={() => setSheet({ kind: 'add' })}
+              registerQuestionRow={(questionId, node) => {
+                if (node) questionRows.current.set(questionId, node);
+                else questionRows.current.delete(questionId);
+              }}
+              paperworkCount={today.paperworkCount}
+              onAddPaperwork={() => void today.photographPaperwork()}
+              capturing={today.capturing}
+              trial={today.trial}
+              verdict={today.verdict}
+              planLine={pendingPlanLine(today.plan)}
+              onVerdict={today.chooseVerdict}
+              onExtend={today.chooseExtension}
+              extendedTotalDays={today.plan?.verdict === 'extended' ? today.plan.totalDays : null}
+              draftFailing={today.draftFailing}
+              saving={today.saving}
+              onSave={today.save}
+            />
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -210,7 +307,7 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
         <QuestionSheet
           visible
           question={openQuestion}
-          face="today"
+          face={today.face}
           online={online}
           onReword={(text) => questionEdits.reword(openQuestion.id, text)}
           onAnswer={(text) => questionEdits.answer(openQuestion.id, text)}
@@ -224,7 +321,7 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
       ) : sheet?.kind === 'add' ? (
         <AddQuestionSheet
           visible
-          face="today"
+          face={today.face}
           petName={petName}
           existingCount={today.questions.length}
           onClose={() => setSheet(null)}
@@ -235,6 +332,7 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
           petName={petName}
           onChange={changeAppointment}
           onDidntHappen={() => void didntHappen()}
+          onCopyAsText={isBooked ? () => void copyAsText() : undefined}
           onClose={() => setSheet(null)}
         />
       ) : today.endAsk ? (

@@ -17,30 +17,14 @@ import {
   GetReadyTitle,
 } from '../components/vetvisits/GetReadyHeader';
 import { WorthRaisingList } from '../components/vetvisits/WorthRaisingList';
-import { resolveRecordPetName, usePetStore, type Pet } from '../store/petStore';
+import { resolveRecordPetName, usePetStore } from '../store/petStore';
 import { useSnackbarStore } from '../store/snackbarStore';
 import { VISIT_NO_LONGER_BOOKED } from '../lib/vetReminders';
+import type { WorthRaising } from '../lib/getReady';
+import { buildForAppointment } from '../lib/getReadyBuild';
 import { buildRundown, rundownToPlainText, type Rundown, type RundownTap } from '../lib/rundown';
 import { rundownHistoryHref } from '../lib/historyDoors';
-import { buildWorthRaising, getReadyIntakeDeclines, type WorthRaising } from '../lib/getReady';
-import { buildTrialScreenModel } from '../lib/trialScreenModel';
-import { UNKNOWN_ALLOWED_SET } from '../lib/trialAllowedSet';
-import { NO_LEDGER_FACTS, recheckFactsState } from '../lib/trialRecheck';
-import { readScreenSentences } from '../lib/getReadySignal';
 import { RecheckQuestions } from '../components/trialScreen/RecheckQuestions';
-import {
-  loadDietTrialFacts,
-  loadTrialPredicateFacts,
-  readIntakeDecline,
-  vomitLineMayReassure,
-  type TrialPredicateFacts,
-} from '../lib/dietTrialFacts';
-import { isAnimalNotEating, resolveTrialStrip } from '../lib/dietTrialCard';
-import { readSignalCache } from '../lib/signal';
-import { loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from '../lib/screenMasking';
-import { signalSymptomOf } from '../lib/signalWindows';
-import { symptomWord, withIntakeSentencesAt } from '../lib/signalCopy';
-import { signalTrialWindowOf } from '../lib/signalScreen';
 import { syncPendingVetAppointments } from '../lib/sync';
 import {
   buildAppointmentView,
@@ -50,9 +34,8 @@ import {
   type AppointmentQuestion,
   type AppointmentDetail,
 } from '../lib/vetVisits';
-import { toLocalDayKey } from '../lib/utils';
 import { profileFocusHref } from '../lib/profileFocus';
-import { reportHref } from '../lib/reportRoute';
+import { REPORT_PET_GONE, reportHref } from '../lib/reportRoute';
 
 // The vet-visit rundown (Ask / B-228 PR A6, spec §3.3 + mock §7), and — with an
 // `appointmentId` — GET READY (CUL-903 VV-5; vet-visits spec §4.1 B1, mock B1 / B1b).
@@ -101,7 +84,9 @@ import { reportHref } from '../lib/reportRoute';
 // read inside this same awaited pass, so it can never be "still loading" when the rows are
 // built, and a failure is its own state (`unreadable`), never an empty lane (C-12).
 
-type Status = 'loading' | 'ready' | 'error';
+// `gone`: a `?subject=` naming a pet the account does not hold. Its own state, never the
+// active pet's rundown under another animal's door (C-9; `/report?pet=`'s rule).
+type Status = 'loading' | 'ready' | 'error' | 'gone';
 
 // Map a tile's semantic tap target to an expo-router destination. Kept here (not
 // in lib/rundown) so the pure layer stays route-agnostic and testable; the
@@ -170,14 +155,20 @@ export default function RundownScreen() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
 
-  const { appointmentId, ask, pet: reminderPet } = useLocalSearchParams<{
+  const { appointmentId, ask, pet: reminderPet, subject } = useLocalSearchParams<{
     appointmentId?: string;
     ask?: string;
     pet?: string;
+    subject?: string;
   }>();
   // An appointment on the route makes this Get ready; without one it is the plain
   // rundown Ask opens.
   const wantsGetReady = typeof appointmentId === 'string' && appointmentId.length > 0;
+  // The plain rundown of a NAMED pet (row 12, CUL-2930; CV-12.1's rundown link): the one
+  // page's Booked face is about its booking's pet, which need not be the active one. Without
+  // the param this screen is the active pet's, exactly as before.
+  const namedSubject =
+    !wantsGetReady && typeof subject === 'string' && subject.trim().length > 0 ? subject.trim() : null;
 
   // The strip's *Add a question* opens this screen with the sheet up. A ONE-SHOT held
   // in a ref and armed from the ref's initialiser, never in the render body: the
@@ -241,7 +232,17 @@ export default function RundownScreen() {
           }
         }
       }
-      const subjectId = appointment?.pet_id ?? usePetStore.getState().activePet?.id ?? null;
+      if (namedSubject) {
+        const { pets, petsLoaded } = usePetStore.getState();
+        if (!pets.some((p) => p.id === namedSubject)) {
+          // Not held (archived, a stale link, another account's id): said, never swapped for
+          // the active pet. Before the pet list has answered it is not known yet, so the
+          // retry state stands and the load the hydrated pet triggers decides.
+          setStatus(petsLoaded ? 'gone' : 'error');
+          return;
+        }
+      }
+      const subjectId = appointment?.pet_id ?? namedSubject ?? usePetStore.getState().activePet?.id ?? null;
       if (!subjectId) {
         if (loadIdRef.current === myId) setStatus('error');
         return;
@@ -286,7 +287,7 @@ export default function RundownScreen() {
       setStatus('error');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- petId is the intended trigger; the subject is read fresh inside
-  }, [petId, wantsGetReady, appointmentId]);
+  }, [petId, wantsGetReady, appointmentId, namedSubject]);
 
   // ON FOCUS, not on mount (CUL-952). `load`'s deps are `[petId, wantsGetReady,
   // appointmentId]`, and none of them change when a screen pushed FROM here pops —
@@ -374,9 +375,14 @@ export default function RundownScreen() {
         title={
           getReady
             ? ''
-            : activePet
-              ? `${activePet.name} — visit rundown`
-              : 'Visit rundown'
+            : namedSubject
+              ? // The RECORD's pet, once the read has said whose it is; nobody before then.
+                rundown && rundownPetId === namedSubject
+                ? `${rundown.petName} — visit rundown`
+                : 'Visit rundown'
+              : activePet
+                ? `${activePet.name} — visit rundown`
+                : 'Visit rundown'
         }
         leading="back"
         onLeadingPress={() => router.back()}
@@ -401,6 +407,12 @@ export default function RundownScreen() {
           {activePet ? (
             <PrimaryButton label="Try again" onPress={load} variant="secondary" style={styles.retry} />
           ) : null}
+        </View>
+      )}
+
+      {status === 'gone' && (
+        <View style={styles.center}>
+          <Text style={styles.muted}>{REPORT_PET_GONE}</Text>
         </View>
       )}
 
@@ -546,251 +558,6 @@ export default function RundownScreen() {
     </SafeAreaView>
   );
 }
-
-/**
- * How long Get ready waits on the Signal cache before drawing the page without it (F7).
- *
- * The cache is the page's one NETWORK read, and `lib/supabase.ts` sets no fetch
- * timeout: on a connection that is up but stalled (clinic Wi-Fi) the request neither
- * answers nor fails until the OS gives up, about a minute later. Everything else on
- * the page is local and already built, and the owner sat on "Pulling … together" in
- * the waiting room for all of it. Past the bound the read counts as unreadable, the
- * case the gap line already names, so the page says the Signal is missing instead of
- * waiting for it. Four seconds is well past a healthy read and well short of an owner
- * giving up on the screen.
- */
-const SIGNAL_CACHE_WAIT_MS = 4_000;
-
-/**
- * `read`'s answer, or null if it has not given one within `ms`. A rejection is null too.
- *
- * The read is not cancelled (a promise cannot be) and is left to finish on its own.
- * That is safe only because it is a SELECT, so the abandoned read writes nothing.
- * Racing a call that WRITES is the defect `lib/trialContaminant.ts`'s
- * `noteTrialFlagShown` header records: the loser went on to spend a budget for a
- * heads-up nobody was shown.
- */
-function answeredWithin<T>(read: Promise<T | null>, ms: number): Promise<T | null> {
-  return new Promise((resolve) => {
-    const bound = setTimeout(() => resolve(null), ms);
-    read.then(
-      (value) => {
-        clearTimeout(bound);
-        resolve(value);
-      },
-      () => {
-        clearTimeout(bound);
-        resolve(null);
-      },
-    );
-  });
-}
-
-/**
- * Worth raising, for this appointment's pet.
- *
- * The Signal cache is read here and its FAILURE is kept distinct from its emptiness
- * (`findings: null` vs `[]`) — the whole point of the gap line the section renders.
- * The trial facts fail closed the way Home's do: an input that is not confirmed for
- * this pet suppresses the reassuring trial row rather than risking the previous pet's.
- */
-async function buildForAppointment(
-  built: Rundown,
-  subjectId: string,
-  myId: number,
-  loadIdRef: { current: number },
-): Promise<WorthRaising> {
-  // ONE snapshot, read once. Two `getState()` calls here were not a race — both are
-  // synchronous with no await between them — but a reader has to prove that each time.
-  const { pets } = usePetStore.getState();
-  const pet = pets.find((p) => p.id === subjectId) ?? null;
-
-  // One clock for every read and the build, so the two trial reads bound the same window.
-  const nowMs = Date.now();
-  const [signalRow, trialInput, recheckRead, petDeclines] = await Promise.all([
-    answeredWithin(
-      readSignalCache(subjectId)
-        // `row ? row.findings : null` — NOT `row?.findings ?? []`, and the difference is
-        // the whole point of the two states.
-        //
-        // `readSignalCache` returns null when there is NO CACHE ROW, and it gets there
-        // without throwing: PostgREST's `maybeSingle()` answers zero rows with
-        // `{data: null, error: null}`. So the `?? []` form turned "the engine has never
-        // run for this pet" into "the engine found nothing" — `signalUnavailable` false,
-        // no gap line, and the quiet-record treatment on a record nobody has looked at.
-        // Reachable on a new pet booking a first appointment, and on any pet whose regens
-        // have never succeeded. Absence of a computed finding is not absence of a finding.
-        //
-        // `row.findings` is already `[]` when the engine ran and found nothing, so the
-        // genuinely-quiet record still renders mock B1b. The row's `generated_at` rides with
-        // them: it is half the trial anchor (CUL-1364).
-        .then((row) => (row ? { findings: row.findings, generatedAt: row.generatedAt, engineFlags: row.engineFlags ?? null } : null))
-        // A throw is the other unreadable case (offline, or a failed request).
-        .catch(() => null),
-      // And a read that has done neither by the bound is the third (F7).
-      SIGNAL_CACHE_WAIT_MS,
-    ),
-    pet
-      ? loadDietTrialFacts({
-          pet: { id: pet.id, name: pet.name, species: pet.species, sex: pet.sex },
-          otherPetNames: pets.filter((p) => p.id !== pet.id).map((p) => p.name),
-          signalsV2: true,
-          nowMs,
-        }).catch(() => null)
-      : Promise.resolve(null),
-    // For the appointment's pet (C-9).
-    pet ? readRecheckFacts(pet, nowMs) : Promise.resolve('unreadable' as const),
-    // CUL-1093: the device's intake declines for EVERY pet, trial or not. The trial
-    // loader returns before its own decline read when there is no trial, so a cat that
-    // stopped eating with no trial running reached this page with nothing to say.
-    // The appointment's pet (C-9), on the build's one clock. `null` is a check that did
-    // not answer (CUL-1972), kept apart from `[]` all the way to the page.
-    pet
-      ? readIntakeDecline({ id: pet.id, name: pet.name, species: pet.species, sex: pet.sex }, nowMs)
-      : // No pet to check is a check that did not answer, never "no decline".
-        Promise.resolve(null),
-  ]);
-
-  if (loadIdRef.current !== myId) {
-    return { rows: [], signalUnavailable: false, intakeUnavailable: false };
-  }
-
-  // TS-8: the screen's model over the SAME input this page already read, for the same pet.
-  // An unloadable trial is the screen's own `unreadable` state, which the recheck renders
-  // nothing for, and the row falls back to the strip's, which is null too: no row.
-  const trialScreenModel =
-    pet
-      ? buildTrialScreenModel({
-          petId: pet.id,
-          pet: { id: pet.id, name: pet.name },
-          petsLoaded: true,
-          petName: resolveRecordPetName(pets, pet.id),
-          trial: trialInput
-            ? { status: 'loaded', input: trialInput, inputIsForPet: true }
-            : { status: 'unreadable', input: null, inputIsForPet: false },
-          facts: NO_LEDGER_FACTS,
-          allowedSet: UNKNOWN_ALLOWED_SET,
-          appointment: null,
-        })
-      : null;
-  // CUL-1440 (counterexample 3, D2): the recheck quotes the strip's vomiting sentence, and beside
-  // a masking drug or a recent visit it stays quiet where it would compare a fall or print a zero
-  // (Get ready lists the courses below it, so the drug is on this page). Only on a Signal written
-  // with EN-10 on; otherwise the sentence is exactly the strip's.
-  const today = toLocalDayKey(new Date(nowMs));
-  const maskRecord = signalRow
-    ? await loadMaskingRecord({ petId: subjectId, today, engineFlags: signalRow.engineFlags })
-    : null;
-  const counts = trialInput?.trialResponse ?? null;
-  const running = trialScreenModel && trialScreenModel.kind === 'trial' ? trialScreenModel : null;
-  const vomitMasking = maskingFor(maskRecord, 'vomit', symptomWord('vomit'), today);
-  // The pet's own read is the one that covers every pet, so ITS silence is the unknown:
-  // the trial input's declines come from a second read of the same detector, and its
-  // `[]` cannot tell "no decline" from "did not answer" (CUL-1972).
-  const intakeUnavailable = petDeclines === null;
-  const intakeDecline = getReadyIntakeDeclines(petDeclines ?? [], trialInput);
-  const maskedScreen =
-    running && vomitMasking && counts
-      ? { ...running, vomiting: maskedTrialSentence(vomitMasking, counts, running.vomiting, today) }
-      : trialScreenModel;
-  // The recheck quotes the strip's vomiting sentence verbatim, and the strip withholds it
-  // only on the TRIAL input's declines — `[]` when that read threw. So a fall printed
-  // beside "couldn't check how Mochi has been eating" (or beside the pet read's decline)
-  // while the Signal's own falling pair was withheld (the adversarial pass, CUL-1972 #6).
-  // The fall only: a rise or the trial-so-far count stays, as on Home.
-  const trialScreen =
-    maskedScreen && maskedScreen.kind === 'trial' && (intakeUnavailable || intakeDecline.length > 0) && vomitLineMayReassure(counts)
-      ? { ...maskedScreen, vomiting: null }
-      : maskedScreen;
-  // The Signal rows are quoted VERBATIM, so a row whose own sentence compares a window a masking
-  // span touches (a trial pair, a falling reflection, a stood-down line) is dropped rather than
-  // rewritten (the adversarial pass, findings 1 and 2). Dropping can only empty the list, never
-  // turn a failed read into a quiet one: `null` stays `null`.
-  const generatedOn = signalRow?.generatedAt ? toLocalDayKey(new Date(signalRow.generatedAt)) : null;
-  // A trial pair that ROSE over a masked baseline zero keeps its row in the Signal screen's own
-  // words, never dropped (D2: a rise always shows; the third adversarial pass).
-  const masked = signalRow
-    ? maskSignalRows(
-        signalRow.findings,
-        maskRecord,
-        (f) => (f.type === 'trial_response' ? 'vomit' : signalSymptomOf(f)),
-        symptomWord,
-        today,
-        generatedOn,
-      )
-    : null;
-  // CUL-2680 (pass 2, B3): an intake row past D3 since the engine's run quotes the floor's
-  // sentence, as Home and the Signal screen say it, never the stored conditional one.
-  const findings = masked
-    ? withIntakeSentencesAt(masked, resolveRecordPetName(usePetStore.getState().pets, subjectId), nowMs)
-    : null;
-  // The screen's own sentence for each counted finding, for the rows that survived the masking
-  // above (CUL-1570).
-  // Bounded like the cache read (F7): the screen's loader reads the network again, and a stall
-  // there costs the rows their composed sentence (each quotes its cached one), never the page.
-  const screenSentences =
-    (findings ? await answeredWithin(readScreenSentences(subjectId, findings, nowMs), SIGNAL_CACHE_WAIT_MS) : null) ??
-    new Map<string, string>();
-  if (loadIdRef.current !== myId) {
-    return { rows: [], signalUnavailable: false, intakeUnavailable: false };
-  }
-
-  return buildWorthRaising({
-    findings,
-    // CUL-1364: Home's trial anchor, for THIS pet's running trial (C-9), on the build's clock.
-    signalAnchor: {
-      generatedAt: signalRow ? signalRow.generatedAt : null,
-      trial: trialInput?.trial ? signalTrialWindowOf(trialInput.trial, nowMs) : null,
-    },
-    screenSentences,
-    // The same fail-closed rule Home applies (B-789): absence of a refusal fact
-    // during a failed load is not evidence of eating, so an unloadable trial
-    // suppresses the reassuring trial_response row rather than letting it through.
-    // And a decline this page states is a not-eating register on its own (CUL-1093):
-    // a pet with no trial has no trial register, so without this its falling vomit
-    // pair printed beside "has eaten less than usual today".
-    // And a check that did not answer withholds too (CUL-1972): unknown is not eating.
-    withholdFallingVomit:
-      (trialInput ? isAnimalNotEating(trialInput) : true) || intakeDecline.length > 0 || intakeUnavailable,
-    trialStrip: trialInput ? resolveTrialStrip(trialInput) : null,
-    trialScreen,
-    // Accepted only when it answered for the trial the input above is about.
-    trialFacts: recheckFactsState(recheckRead, trialInput?.trial?.id ?? null),
-    trialResponseCounts: trialInput?.trialResponse ?? null,
-    // REQUIRED on the input type, never defaulted. `resolveTrialStrip` discards the
-    // device's declines because on Home the Signal card above the strip owns the
-    // statement — and Get ready has no Signal card above it, so passing only the strip
-    // dropped a device-local SAFETY fact on the page read aloud in the exam room. A
-    // default here would have handed that over silently (C-37: a default on a
-    // safety-relevant parameter is the decision). EVERY flag, structured, so
-    // `buildWorthRaising` can drop only the ones the Signal already states (CUL-950).
-    // Read for every pet, not only through the trial input (CUL-1093).
-    intakeDecline,
-    intakeUnavailable,
-    rundown: built,
-    nowMs,
-  });
-}
-
-/**
- * The recheck's facts read. A throw (sync or async) is `'unreadable'`, never a null:
- * null is "this pet has no trial", which a failed read is not.
- */
-async function readRecheckFacts(
-  pet: Pet,
-  nowMs: number,
-): Promise<TrialPredicateFacts | null | 'unreadable'> {
-  try {
-    return await loadTrialPredicateFacts(
-      { id: pet.id, name: pet.name, species: pet.species, sex: pet.sex },
-      nowMs,
-    );
-  } catch (e) {
-    console.error('[Get ready] trial facts read failed:', e);
-    return 'unreadable';
-  }
-}
-
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colorSurface },

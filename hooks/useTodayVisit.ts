@@ -44,6 +44,10 @@ import { captureVisitPaperwork, readPaperworkFor, rememberPaperwork } from '../l
 // spec §4.5, CV-11). The drawing is `components/vetvisits/TodayFace.tsx`; the host that
 // mounts both is `TodayVisit.tsx`.
 //
+// A BOOKING AHEAD OF ITS DAY IS READ HERE TOO (row 12, CUL-2930). It shares the draft and the
+// questions, so `face` says which face the host draws; the Booked face's own reads (what the
+// record would raise, the reminder's state) are `hooks/useBookedVisit.ts`.
+//
 // THE DRAFT SAVES AS TYPED (CV-11.3). A keystroke arms a short debounce over
 // `saveNotesDraft`; leaving the screen, backgrounding the app and Save each write what the
 // debounce still holds. A kill mid-sentence costs at most the last 600 ms of typing.
@@ -88,12 +92,16 @@ interface Args {
   petNameOf: (petId: string) => string;
   /** The booking has its visit: the page turns to it. */
   onTurned: (visitId: string, opts: { openTrialSetup: boolean }) => void;
-  /** The booking is ahead of its day: the Booked face is not drawn yet (row 12). */
-  onBeforeTheDay: (bookingId: string) => void;
 }
 
 export interface TodayVisitState {
   status: TodayStatus;
+  /**
+   * Which face the booking shows, by the clock at the last read (row 12, CUL-2930): `booked`
+   * ahead of its local day, `today` on or past it. The draft and the questions are the same
+   * on both; the paperwork, the plan and Save are the Today face's alone.
+   */
+  face: 'booked' | 'today';
   appointment: AppointmentDetail | null;
   retry: () => void;
   draft: string;
@@ -121,8 +129,9 @@ export interface TodayVisitState {
   save: () => void;
 }
 
-export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }: Args): TodayVisitState {
+export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVisitState {
   const [status, setStatus] = useState<TodayStatus>('loading');
+  const [face, setFace] = useState<'booked' | 'today'>('today');
   const [appointment, setAppointment] = useState<AppointmentDetail | null>(null);
   const [draft, setDraft] = useState('');
   const [questions, setQuestions] = useState<AppointmentQuestion[]>([]);
@@ -146,8 +155,8 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
   const savingRef = useRef(false);
   // Set once the visit exists, so nothing here writes to the booking's draft again.
   const turned = useRef(false);
-  const callbacks = useRef({ onTurned, onBeforeTheDay, petNameOf });
-  callbacks.current = { onTurned, onBeforeTheDay, petNameOf };
+  const callbacks = useRef({ onTurned, petNameOf });
+  callbacks.current = { onTurned, petNameOf };
   // The draft write in flight, so Save waits for it instead of racing it.
   const flushing = useRef<Promise<boolean> | null>(null);
   // Said once per failing spell: the debounce would otherwise repeat it every 600 ms.
@@ -258,8 +267,21 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
         callbacks.current.onTurned(loggedAs, { openTrialSetup: false });
         return;
       }
+      // Seeded ONCE, on either face: a later re-read never overwrites what was typed since.
+      const seedOnce = () => {
+        if (seeded.current) return;
+        seeded.current = true;
+        draftNow.current = row.notes_draft ?? '';
+        setDraft(draftNow.current);
+        setQuestions(parseAppointmentQuestions(row.questions));
+      };
       if (bookingFace(row.scheduled_at) === 'booked') {
-        callbacks.current.onBeforeTheDay(row.id);
+        // Ahead of its day (row 12): the Booked face. No paperwork, no plan and no Save
+        // exist before the room, so none of their reads run; the draft and the questions do.
+        setAppointment(row);
+        seedOnce();
+        setFace('booked');
+        setStatus('ready');
         return;
       }
       // Neither read below may blank the face: paperwork falls back to none remembered and
@@ -282,6 +304,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
         restored.current ? Promise.resolve(null) : readDayPlan(row.id),
       ]);
       setAppointment(row);
+      setFace('today');
       setPaperwork(groups);
       if (trialRead.answered) {
         // CV-11.4's exemption from D3 is for the trial the vet could have decided about at
@@ -323,12 +346,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
       }
       // Unanswered: the trial row, the chip and the held choice all stay as they were (on a
       // first load, no row yet), and the store is left alone for the read that answers.
-      if (!seeded.current) {
-        seeded.current = true;
-        draftNow.current = row.notes_draft ?? '';
-        setDraft(draftNow.current);
-        setQuestions(parseAppointmentQuestions(row.questions));
-      }
+      seedOnce();
       setStatus('ready');
     } catch (err) {
       console.warn('[today-visit] read failed:', err);
@@ -595,6 +613,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
 
   return {
     status,
+    face,
     appointment,
     retry,
     draft,
