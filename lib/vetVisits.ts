@@ -606,41 +606,64 @@ export function hasNotesDraft(notesDraft: string | null | undefined): boolean {
 // ── The Pet-tab card (mock A1) ──────────────────────────────────────────────────
 
 export interface VetVisitsCardModel {
-  /** '2 visits' — absent when there are none, where the count would be noise. */
+  /** '2 visits · 3 documents' — absent when there are neither, where a count would be noise. */
   countLabel: string | null;
   next: AppointmentView | null;
   /** 'Last visit Jul 30 — GI follow-up. Plan: hydrolyzed trial, Cerenia.' */
   lastVisitLine: string | null;
-  /** True when the card renders E2's two doors in place of the appointment. */
+  /** '1 booking is waiting on your answer' — a booking whose day has passed, unanswered. */
+  awaitingLine: string | null;
+  /** The pet's saved documents, for the Files row. */
+  documentCount: number;
+  /** True when the card renders its add doors in place of the appointment. */
   isEmpty: boolean;
 }
 
-export function buildVetVisitsCardModel(home: VetVisitsHome, now: Date = new Date()): VetVisitsCardModel {
+/**
+ * The one Vet card's model (Correct the visit row 09, CV-09; round 6 §B1).
+ *
+ * `documentCount` is the pet's saved documents: the card is the door to them too, so they
+ * join the count and keep the card out of its empty branch.
+ */
+export function buildVetVisitsCardModel(
+  home: VetVisitsHome,
+  now: Date = new Date(),
+  documentCount = 0,
+): VetVisitsCardModel {
   // CUL-2829 instance 3: the card's "Last visit" line and its "N visits" count both mean
   // an EXAM. A call, text or email (or a row whose channel this phone never learned) is
   // neither, so it never titles the line and never joins the count: "Last visit Nov 9"
   // over a phone call is the claim the report's window was built to refuse (R8).
   const exams = home.visits.filter((v) => v.channel === 'in_clinic');
   const last = exams[0] ?? null;
+  const counts = [
+    exams.length ? `${exams.length} ${exams.length === 1 ? 'visit' : 'visits'}` : null,
+    documentCount > 0 ? `${documentCount} ${documentCount === 1 ? 'document' : 'documents'}` : null,
+  ].filter(Boolean);
+  const waiting = home.awaiting.length;
   return {
-    countLabel: exams.length
-      ? `${exams.length} ${exams.length === 1 ? 'visit' : 'visits'}`
-      : null,
+    countLabel: counts.length ? counts.join(' \u00b7 ') : null,
     next: home.next,
     lastVisitLine: last ? lastVisitLine(last, now) : null,
-    // Zero of BOTH: a booking with no history is not an empty card — it is the
-    // card doing its job on day one.
+    awaitingLine:
+      waiting > 0
+        ? `${waiting} ${waiting === 1 ? 'booking is' : 'bookings are'} waiting on your answer`
+        : null,
+    documentCount,
+    // Empty means the RECORD is empty. A booking with no history is not an empty card: it
+    // is the card doing its job on day one.
     //
-    // `awaiting` is deliberately NOT counted. The card answers "what is next and
-    // what happened last", and a booking whose day has passed is neither; leading
-    // the Pet tab with it would answer the first question with something that is
-    // not next. The LIST is where that row is shown (see `VetVisitsHome.awaiting`),
-    // and its own emptiness test does count it.
+    // A PASSED BOOKING COUNTS (CV-09.3, the CUL-2819 audit). It used not to: the card
+    // answered "what is next and what happened last" and a passed booking is neither, so a
+    // pet whose only row was a booking waiting on an answer got the two add doors, which
+    // say nothing is on file over the one thing that is. The card still never LEADS with
+    // it (`next` stays the next upcoming booking); it says so in `awaitingLine` and the
+    // vet page shows the row.
     //
-    // ANY logged row keeps the card out of its empty branch, a contact included: the
-    // empty branch tells the owner nothing is on file, and *Open visits* is the door to
-    // the call they logged.
-    isEmpty: home.visits.length === 0 && home.next === null,
+    // ANY logged row keeps the card out of its empty branch, a contact included, and so
+    // does a saved document: the empty branch tells the owner nothing is on file.
+    isEmpty:
+      home.visits.length === 0 && home.next === null && home.awaiting.length === 0 && documentCount === 0,
   };
 }
 

@@ -73,8 +73,10 @@ jest.mock('../../components/vetvisits/VetVisitsCard', () => {
   const { createElement } = require('react');
   const { Text } = require('react-native');
   return {
-    VetVisitsCard: ({ petName, model }: { petName: string; model: { countLabel: string | null } }) =>
-      createElement(Text, { testID: 'vet-visits-card' }, `${petName} · ${model.countLabel ?? 'no visits'}`),
+    // A null model is the card's unread state (CV-09.1): it still renders, with its report
+    // and files doors and no record.
+    VetVisitsCard: ({ petName, model }: { petName: string; model: { countLabel: string | null } | null }) =>
+      createElement(Text, { testID: 'vet-visits-card' }, `${petName} · ${model ? model.countLabel ?? 'no visits' : 'unread'}`),
   };
 });
 const mockReadVetVisitsHome = jest.fn();
@@ -162,25 +164,26 @@ async function answer(petId: string, home: VetVisitsHome) {
   await act(async () => { read.resolve(home); });
 }
 
-describe('the Pet tab holds the Vet visits card until its read answers (CUL-1097)', () => {
-  it('renders no card while the read is in flight, then the card once it answers', async () => {
+describe('the Pet tab withholds the Vet card’s record until its read answers (CUL-1097, CV-09.1)', () => {
+  it('renders the card unread while the read is in flight, then its record once it answers', async () => {
     const view = render(<ProfileScreen />);
     await act(async () => {});
 
     expect(mockReadVetVisitsHome).toHaveBeenCalledWith('p1');
-    // In flight: the empty model must not stand in for a record nobody has read yet.
-    expect(view.queryByTestId('vet-visits-card')).toBeNull();
+    // In flight: the empty model must not stand in for a record nobody has read yet. The
+    // card itself stays, because it is the Pet tab's only door to the vet report.
+    expect(view.getByTestId('vet-visits-card').props.children).toBe('Mochi · unread');
 
     await answer('p1', MOCHI_HOME);
     expect(view.getByTestId('vet-visits-card').props.children).toBe('Mochi · 2 visits');
   });
 
-  it('renders no card when the read fails, never the empty "nothing booked" state', async () => {
+  it('renders the card unread when the read fails, never the empty "nothing booked" state', async () => {
     const view = render(<ProfileScreen />);
     await act(async () => {});
     await act(async () => { pending.get('p1')?.reject(new Error('db closed')); });
 
-    expect(view.queryByTestId('vet-visits-card')).toBeNull();
+    expect(view.getByTestId('vet-visits-card').props.children).toBe('Mochi · unread');
   });
 
   it('a pet switch hides the previous pet\'s card until the new pet\'s read answers', async () => {
@@ -195,7 +198,7 @@ describe('the Pet tab holds the Vet visits card until its read answers (CUL-1097
 
     expect(mockReadVetVisitsHome).toHaveBeenLastCalledWith('p2');
     // Mochi's two visits under Luna's name is the CUL-574 class arriving by staleness.
-    expect(view.queryByTestId('vet-visits-card')).toBeNull();
+    expect(view.getByTestId('vet-visits-card').props.children).toBe('Luna · unread');
 
     await answer('p2', LUNA_HOME);
     expect(view.getByTestId('vet-visits-card').props.children).toBe('Luna · 1 visit');
@@ -211,6 +214,27 @@ describe('the Pet tab holds the Vet visits card until its read answers (CUL-1097
     await act(async () => {});
     await answer('p1', MOCHI_HOME);
 
-    expect(view.queryByTestId('vet-visits-card')).toBeNull();
+    expect(view.getByTestId('vet-visits-card').props.children).toBe('Luna · unread');
+  });
+
+  it('a failed documents read withholds the record too, never "nothing saved"', async () => {
+    const { readVetLibrary } = jest.requireMock('../../lib/vetDocumentLibrary') as { readVetLibrary: jest.Mock };
+    readVetLibrary.mockImplementationOnce(() => Promise.reject(new Error('db closed')));
+    const view = render(<ProfileScreen />);
+    await act(async () => {});
+    await answer('p1', MOCHI_HOME);
+
+    expect(view.getByTestId('vet-visits-card').props.children).toBe('Mochi · unread');
+  });
+
+  it('the documents join the count, read for the active pet', async () => {
+    const { readVetLibrary } = jest.requireMock('../../lib/vetDocumentLibrary') as { readVetLibrary: jest.Mock };
+    readVetLibrary.mockImplementationOnce(() => Promise.resolve([{ groupId: 'g1' }, { groupId: 'g2' }, { groupId: 'g3' }]));
+    const view = render(<ProfileScreen />);
+    await act(async () => {});
+    await answer('p1', MOCHI_HOME);
+
+    expect(readVetLibrary).toHaveBeenCalledWith('p1');
+    expect(view.getByTestId('vet-visits-card').props.children).toBe('Mochi · 2 visits · 3 documents');
   });
 });

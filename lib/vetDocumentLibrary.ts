@@ -120,6 +120,8 @@ export interface VetLibraryRow {
   storagePath: string;
   /** '' for a hydrated row whose bytes live only in Storage (VF-1 convention). */
   localUri: string;
+  /** The visit this document is filed under, or null (the vet page groups by it, CV-09.2). */
+  vetVisitId: string | null;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -232,6 +234,7 @@ export function buildVetLibraryRow(row: VetDocumentGroupRow, now: Date = new Dat
     isPdf: row.mime_type === 'application/pdf',
     storagePath: row.storage_path,
     localUri: row.local_uri ?? '',
+    vetVisitId: row.vet_visit_id ?? null,
   };
 }
 
