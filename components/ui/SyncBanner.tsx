@@ -49,12 +49,18 @@ export function bookingNotKeptText(petNames: readonly string[]): string | null {
   return 'Appointments were changed on another device, so changes made here weren’t kept.';
 }
 
+function pendingLine(state: { oldestPendingAt: string | null }, now: number): string | null {
+  if (!state.oldestPendingAt) return null;
+  const ageMs = now - new Date(state.oldestPendingAt).getTime();
+  if (Number.isNaN(ageMs) || ageMs < STALE_THRESHOLD_MS) return null;
+  return "Some logs haven't synced in over a day. Connect to the internet to update your records.";
+}
+
 export function syncBannerText(
   state: { pendingCount: number; oldestPendingAt: string | null; quarantinedCount: number },
   now: number,
-  // After the quarantined line (that one needs the owner to act), never hidden by it: this
-  // is the only place the dropped change is said. Ahead of the pending line, which resolves
-  // by itself.
+  // Said after whichever line leads, never hidden by one and never hiding one: this is the
+  // only place the dropped change is said.
   bookingNotKept: string | null = null,
 ): string | null {
   if (state.quarantinedCount > 0) {
@@ -67,11 +73,12 @@ export function syncBannerText(
       (bookingNotKept ? ` ${bookingNotKept}` : '')
     );
   }
-  if (bookingNotKept) return bookingNotKept;
-  if (!state.oldestPendingAt) return null;
-  const ageMs = now - new Date(state.oldestPendingAt).getTime();
-  if (Number.isNaN(ageMs) || ageMs < STALE_THRESHOLD_MS) return null;
-  return "Some logs haven't synced in over a day. Connect to the internet to update your records.";
+  const pending = pendingLine(state, now);
+  // Beside the pending line, never instead of it (adversarial pass 2): a queue over a day
+  // old is the warning that logs are not reaching the record, and a notice held for the
+  // session must not hide it.
+  if (pending && bookingNotKept) return `${pending} ${bookingNotKept}`;
+  return pending ?? bookingNotKept;
 }
 
 /**

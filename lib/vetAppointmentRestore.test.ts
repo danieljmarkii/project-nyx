@@ -814,6 +814,22 @@ describe('CUL-2940: a booking moved, removed or logged on one phone wins over an
     expect(notKept()).toEqual([PET, 'pet-3']);
   });
 
+  it('the move writer, once it exists, writes moved_from_id (the take-back is inert without it)', () => {
+    // `move()` above stands in for #1628's `moveAppointmentToPet`, which is not on main, and a
+    // fixture production cannot produce is green over nothing (C-35). So this reds the build
+    // the day that writer lands without the column the take-back reads (C-32: registered
+    // before the first caller). Replace it then with a test that drives the real writer.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const source: string = require('fs').readFileSync(require('path').join(__dirname, 'vetVisits.ts'), 'utf8');
+    if (/\bmoveAppointmentToPet\b/.test(source)) {
+      const writer = source.slice(source.indexOf('export async function moveAppointmentToPet'));
+      const insert = writer.slice(writer.indexOf('INSERT INTO vet_appointments'), writer.indexOf('VALUES'));
+      expect(insert).toContain('moved_from_id');
+    } else {
+      expect(source).not.toContain('moved_from_id');
+    }
+  });
+
   it('a moved booking the owner has since logged a visit from is not taken back', async () => {
     const id = await sharedBooking(daysFromNow(-1));
     on('a');

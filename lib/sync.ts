@@ -4402,6 +4402,7 @@ async function takePulledBookingTombstones(
       'SELECT pet_id, synced, deleted_at FROM vet_appointments WHERE id = ?', [a.id],
     );
     if (local && local.synced === 1 && local.deleted_at !== null) continue;
+    if (stale()) break; // again after the read's await: the write is what must not land
     await db.runAsync(
       `INSERT INTO vet_appointments
         (id, pet_id, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft,

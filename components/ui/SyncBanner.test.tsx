@@ -167,13 +167,22 @@ describe('the booking change that was not kept', () => {
     );
   });
 
-  it('follows the quarantined line, never hidden by it, and leads the pending one', () => {
+  it('never hides the over-a-day pending line, and is not hidden by it', () => {
+    const line = bookingNotKeptText(['Miso'])!;
+    const stale = { pendingCount: 2, oldestPendingAt: hoursAgo(30), quarantinedCount: 0 };
+    const both = syncBannerText(stale, NOW, line)!;
+    expect(both).toContain("haven't synced in over a day");
+    expect(both.endsWith(line)).toBe(true);
+    // A young queue is still not news; the notice stands alone.
+    expect(syncBannerText({ ...stale, oldestPendingAt: hoursAgo(2) }, NOW, line)).toBe(line);
+  });
+
+  it('follows the quarantined line, never hidden by it', () => {
     const line = bookingNotKeptText(['Miso'])!;
     expect(syncBannerText(quiet, NOW, line)).toBe(line);
     const both = syncBannerText({ ...quiet, quarantinedCount: 1 }, NOW, line)!;
     expect(both.startsWith('1 entry')).toBe(true);
     expect(both.endsWith(line)).toBe(true);
-    expect(syncBannerText({ pendingCount: 2, oldestPendingAt: hoursAgo(30), quarantinedCount: 0 }, NOW, line)).toBe(line);
   });
 
   it('the banner names the RECORD\u2019s pet from the store, not the active one', () => {
