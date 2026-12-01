@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, namedIssues, NO_RUN_MINUTES, protection, refusal, reopensFloor, reopensLine, reopensProblem, revertedShas, withoutIssues, writeLines, type Commit, type Run } from './rollback.ts';
+import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, namedIssues, NO_RUN_MINUTES, protection, proseOf, refusal, reopensFloor, reopensLine, reopensProblem, revertedShas, withoutIssues, writeLines, type Commit, type Run } from './rollback.ts';
 
 const SHA = 'a'.repeat(40);
 const LATER = 'b'.repeat(40);
@@ -189,7 +189,8 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
     it('a protected rollback holds until its body says the same N', () => {
       expect(reopensLine(1)).toBe('reopens 1 issue');
       expect(reopensLine(2)).toBe('reopens 2 issues');
-      expect(reopensProblem(1, 1, null)).toMatch(/PR body was not passed/);
+      expect(reopensProblem(1, 1, null)).toMatch(/PR body was not read from GitHub: its PR was not named \(merge-check.sh --pr <n>\)/);
+      expect(reopensProblem(1, 1, null, '#9 could not be read (HTTP 404)')).toMatch(/not read from GitHub: #9 could not be read \(HTTP 404\)/);
       expect(reopensProblem(1, 1, 'rollback · #41 x')).toMatch(/no "reopens 1 issue" line/);
       expect(reopensProblem(2, 1, 'rollback · #41 x · reopens 1 issue')).toMatch(/says reopens 1 issue, but apply recorded reopens 2 issues/);
       expect(reopensProblem(1, 1, 'reopens 1 issue\nreopens 3 issues')).toMatch(/says reopens 1 issue, reopens 3 issues/);
@@ -197,6 +198,78 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
       expect(reopensProblem(2, 1, 'reopens 2 issues')).toBeNull();
       expect(reopensProblem(1, 1, 'noreopens 1 issue')).toMatch(/no "reopens 1 issue" line/);
       expect(reopensProblem(1, 1, 'reopens 12 issues')).toMatch(/says reopens 12 issues/);
+    });
+
+    // CUL-2925: the line is the session's claim, so only the prose a reader sees counts.
+    it('the line counts only in prose, never in code, a quote or a comment', () => {
+      const held = [
+        '```\nreopens 1 issue\n```',
+        '~~~md\nreopens 1 issue\n~~~',
+        '````\n```\nreopens 1 issue\n````',
+        '- item\n  ```\n  reopens 1 issue\n  ```',
+        '```\nnever closed\nreopens 1 issue',
+        '    reopens 1 issue',
+        '\treopens 1 issue',
+        'see `reopens 1 issue` here',
+        'see ``a ` reopens 1 issue`` here',
+        '> reopens 1 issue',
+        '   > quoted\nreopens 1 issue',
+        '<!-- reopens 1 issue -->',
+        '<!--\nreopens 1 issue\n-->',
+        '<!-- never closed\nreopens 1 issue',
+        '<code>reopens 1 issue</code>',
+        '<pre>\nreopens 1 issue\n</pre>',
+        '<blockquote>reopens 1 issue</blockquote>',
+        // Adversarial pass 1's breaks: hidden or non-rendered HTML and Markdown.
+        '[x]: http://a "reopens 1 issue"',
+        '[x]:\n  http://a\n  "reopens 1 issue"',
+        '<!X reopens 1 issue>',
+        '<?x reopens 1 issue ?>',
+        '<![CDATA[reopens 1 issue]]>',
+        '<script>\nreopens 1 issue\n</script>',
+        '<style>reopens 1 issue</style>',
+        '<a title="reopens 1 issue">x</a>',
+        '<div hidden>\nreopens 1 issue\n</div>',
+        'x <span hidden>reopens 1 issue</span>',
+        '![reopens 1 issue](x.png)',
+        '- > reopens 1 issue',
+        '* > reopens 1 issue',
+        '-\t> reopens 1 issue',
+        '1. > reopens 1 issue',
+        '<blockquote><blockquote>x</blockquote>reopens 1 issue</blockquote>',
+        '<blockquote>\n<blockquote>\nx\n</blockquote>\nreopens 1 issue\n</blockquote>',
+        'see `a\nreopens 1 issue` here',
+        // The same across a blank line, where no line rule reaches.
+        '<script>\n\nreopens 1 issue\n\n</script>',
+        '<blockquote>\n<blockquote>\nx\n</blockquote>\n\nreopens 1 issue\n\n</blockquote>',
+        '<?x\n\nreopens 1 issue\n\n?>',
+        '<![CDATA[\n\nreopens 1 issue\n\n]]>',
+        '<!X\n\nreopens 1 issue\n\n>',
+        // Adversarial pass 2's breaks.
+        'Digest <span title="\nreopens 1 issue\n">x</span>',
+        '<a title="x\nreopens 1 issue\ny" href="#">x</a>',
+        'See [digest](https://example.com "reopens 1 issue").',
+        'See [digest][d] · reopens 1 issue',
+        'Digest\n\n \treopens 1 issue',
+        '  \treopens 1 issue',
+        '```\nx\n```js\nreopens 1 issue\n```',
+        '`start\nreopens 1 issue\nend <b>x</b>`',
+        '<div hidden>\n\nreopens 1 issue\n\n</div>',
+        '<div hidden>\n\nreopens 1 issue',
+        '~~reopens 1 issue~~',
+        '~~struck\nreopens 1 issue~~',
+        '[^1]: reopens 1 issue',
+      ];
+      for (const body of held) {
+        expect([body, reopensProblem(1, 1, body)]).toEqual([body, expect.stringMatching(/no "reopens 1 issue" line in its prose/)]);
+      }
+      // Prose still counts: after a closed fence, after a quote's blank line, in a list.
+      for (const body of ['```\ncode\n```\nreopens 1 issue', '> quoted\n\nreopens 1 issue', '- reopens 1 issue', 'digest · reopens 1 issue', '<!-- x -->reopens 1 issue', 'a `x` b · reopens 1 issue']) {
+        expect([body, reopensProblem(1, 1, body)]).toEqual([body, null]);
+      }
+      // A coded count beside a prose one is not read as a second claim.
+      expect(reopensProblem(1, 1, 'reopens 1 issue\n```\nreopens 3 issues\n```')).toBeNull();
+      expect(proseOf('a\r\n```\r\nb\r\n```\r\nc')).toBe('a\nc');
     });
 
     it('a ledger line that counts below what the reverted PR proves is refused', () => {

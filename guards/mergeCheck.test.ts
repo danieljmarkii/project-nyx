@@ -121,8 +121,8 @@
 //
 // HOW MAIN'S CI IS FAKED. The script reads it with `gh api`, and every case runs with a
 // stub `gh` first on PATH (written under the fixture root) that serves a JSON file named
-// by FAKE_GH_MAIN for main's runs and FAKE_GH_OWN for this branch's, and fails like a
-// 404 when the variable is unset. The default is one green run, so the cases written
+// by FAKE_GH_MAIN for main's runs and FAKE_GH_OWN for this branch's, and one PR from
+// FAKE_GH_PULLS/<n>.json (CUL-2925), and fails like a 404 when the variable or file is unset. The default is one green run, so the cases written
 // before CUL-1522 read main as green. The stub never touches the network.
 //
 // STATED BLIND SPOTS are in the script's header; the ones this file adds: nothing here
@@ -343,6 +343,8 @@ beforeAll(() => {
       'for a in "$@"; do case "$a" in repos/*) endpoint=$a ;; esac; done',
       'case "${endpoint:-}" in',
       '  *edge-deploy.yml*) src=${FAKE_GH_DEPLOY:-} ;;',
+      // One PR (CUL-2925): FAKE_GH_PULLS/<n>.json, else a 404.
+      '  */pulls/*) src=${FAKE_GH_PULLS:+$FAKE_GH_PULLS/${endpoint##*/}.json}; [ -f "${src:-/nonexistent}" ] || src= ;;',
       // GitHub answers head_sha with status= by an empty page (measured 2026-11-22), so the stub does too.
       '  *head_sha=*status=*) echo \'{"total_count":0,"workflow_runs":[]}\'; exit 0 ;;',
       '  *head_sha=*) src=${FAKE_GH_OWN:-} ;;',
@@ -1185,11 +1187,26 @@ describe('scripts/steward/merge-check.sh', () => {
       return { fx, good, bad: head(fx.mainClone) };
     }
 
-    /** The rollback PR's body as the session saves it from GitHub, for --body. */
-    function body(text: string): string {
-      const file = path.join(root, `body-${(seq += 1)}.md`);
-      fs.writeFileSync(file, text);
-      return file;
+    /**
+     * The two PRs as GitHub holds them (CUL-2925), served by the gh stub: this branch's own
+     * PR #900 with `text` as its body, and the reverted PR its newest ledger line names.
+     */
+    function prs(s: string, text: string, reverted: { title?: string; body?: string; ref?: string; merged?: string } = {}, own: { sha?: string; state?: string; base?: string; repo?: string } = {}): { dir: string; args: string[]; env: Record<string, string> } {
+      const dir = path.join(root, `pulls-${(seq += 1)}`);
+      fs.mkdirSync(dir, { recursive: true });
+      const pull = (n: number, p: object) => fs.writeFileSync(path.join(dir, `${n}.json`), JSON.stringify({ number: n, ...p }));
+      // The slug as merge-check's repo_slug reads it off origin.
+      const slug = git(s, ['remote', 'get-url', 'origin']).trim().replace(/\.git\/?$/, '').replace(/\/+$/, '').replace(/^.*[:/]([^/:]+\/[^/:]+)$/, '$1');
+      pull(900, { title: 'Rollback', body: text, state: own.state ?? 'open', base: { ref: own.base ?? 'main' }, head: { sha: own.sha ?? head(s), ref: 'claude/rollback', repo: { full_name: own.repo ?? slug } }, merge_commit_sha: null });
+      const ledger = path.join(s, 'scripts/steward/rollbacks.json');
+      const last = fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger, 'utf8')).rollbacks.at(-1) : undefined;
+      if (last) pull(last.pr, { title: reverted.title ?? last.subject, body: reverted.body ?? '', head: { sha: 'f'.repeat(40), ref: reverted.ref ?? 'claude/fix' }, merge_commit_sha: reverted.merged ?? last.sha });
+      return { dir, args: ['--pr', '900'], env: { FAKE_GH_PULLS: dir } };
+    }
+    /** merge-check with --pr 900, its body `text` (CUL-2925). */
+    function checkPr(s: string, text: string, extra: Record<string, string> = {}, reverted: Parameters<typeof prs>[2] = {}): Run {
+      const p = prs(s, text, reverted);
+      return check(s, p.args, { ...p.env, ...extra });
     }
 
     function rollbackBranch(fx: Fixture): string {
@@ -1223,12 +1240,12 @@ describe('scripts/steward/merge-check.sh', () => {
       // (CUL-2914): no body, a body without the line, and a body with the wrong N.
       const red = runsFile('deploy-red', [{ id: 90, conclusion: 'failure', sha: bad }]);
       const digest = 'rollback · #41 Make shared two (#41) · deploy check failed';
-      for (const [args, why] of [
-        [[], 'its PR body was not passed (merge-check.sh --body)'],
-        [['--body', body(digest)], 'its PR body has no "reopens 1 issue" line'],
-        [['--body', body(`${digest} · reopens 2 issues`)], 'its PR body says reopens 2 issues, but apply recorded reopens 1 issue'],
-      ] as [string[], string][]) {
-        const held = check(s, args, { FAKE_GH_DEPLOY: red });
+      for (const [text, why] of [
+        [null, 'its PR was not named (merge-check.sh --pr <n>)'],
+        [digest, 'its PR body has no "reopens 1 issue" line in its prose'],
+        [`${digest} · reopens 2 issues`, 'its PR body says reopens 2 issues, but apply recorded reopens 1 issue'],
+      ] as [string | null, string][]) {
+        const held = text === null ? check(s, [], { ...prs(s, '').env, FAKE_GH_DEPLOY: red }) : checkPr(s, text, { FAKE_GH_DEPLOY: red });
         expect(held.out).toContain(`self-merge: held\n  held      a protected rollback of ${bad} (#41) whose reopens are not recorded: it owes 1 reopen`.slice(0, 80));
         expect(held.out).toContain(why);
         expect(held.out).not.toContain('production: a rollback of');
@@ -1238,7 +1255,7 @@ describe('scripts/steward/merge-check.sh', () => {
       }
 
       // 4. Recorded, its merge needs no typed word, though it deploys and main's last deploy run is red.
-      const r = check(s, ['--body', body(`${digest} · reopens 1 issue`)], { FAKE_GH_DEPLOY: red });
+      const r = checkPr(s, `${digest} · reopens 1 issue`, { FAKE_GH_DEPLOY: red });
       expect(r.out).toContain(`production: a rollback of ${bad} (#41) restores code main held; its deploy needs no typed word (CUL-2885)`);
       expect(r.out).toContain('  redeploys fn-a\n');
       expect(r.out).not.toContain('a self-merge waits for the PM');
@@ -1390,7 +1407,7 @@ describe('scripts/steward/merge-check.sh', () => {
       git(open, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
       const owed = check(open);
       expect(owed.out).toContain(`a protected rollback of ${bad} (#48) whose reopens are not recorded`);
-      const r = check(open, ['--body', body('rollback · #48 Notes (#48) · wrong notes · reopens 1 issue')]);
+      const r = checkPr(open, 'rollback · #48 Notes (#48) · wrong notes · reopens 1 issue');
       expect(r.out).toContain('held      scripts/steward/rollbacks.json');
       expect(r.out).not.toContain('reopens are not recorded');
 
@@ -1399,10 +1416,10 @@ describe('scripts/steward/merge-check.sh', () => {
       git(prot, ['checkout', '--quiet', '-b', 'claude/rollback-live']);
       expect(rollback(prot, ['apply', '48', '--why', 'wrong notes', '--issues', 'CUL-90', '--labels', 'Live harm']).out).toContain('save_issue CUL-90');
       git(prot, ['push', '--quiet', '-u', 'origin', 'claude/rollback-live']);
-      const held = check(prot, ['--body', body('rollback · #48 Notes (#48) · wrong notes')]);
-      expect(held.out).toContain(`self-merge: held\n  held      a protected rollback of ${bad} (#48) whose reopens are not recorded: its PR body has no "reopens 1 issue" line: make the writes apply printed, then add it (CUL-2914)\n  held      scripts/steward/rollbacks.json`);
+      const held = checkPr(prot, 'rollback · #48 Notes (#48) · wrong notes');
+      expect(held.out).toContain(`self-merge: held\n  held      a protected rollback of ${bad} (#48) whose reopens are not recorded: its PR body has no "reopens 1 issue" line in its prose (code and quotes do not count): make the writes apply printed, then add it (CUL-2914)\n  held      scripts/steward/rollbacks.json`);
       expect(held.code).toBe(2);
-      const done = check(prot, ['--body', body('rollback · #48 Notes (#48) · wrong notes · reopens 1 issue')]);
+      const done = checkPr(prot, 'rollback · #48 Notes (#48) · wrong notes · reopens 1 issue');
       expect(done.out).not.toContain('reopens are not recorded');
     });
 
@@ -1421,7 +1438,7 @@ describe('scripts/steward/merge-check.sh', () => {
         git(s, ['checkout', '--quiet', '-b', `claude/${branch}`]);
         git(s, ['revert', '--no-edit', sha]);
         git(s, ['push', '--quiet', '-u', 'origin', `claude/${branch}`]);
-        for (const args of [[], ['--labels', 'none', '--body', body('reopens 1 issue')]]) {
+        for (const args of [[], ['--labels', 'none', '--pr', '900']]) {
           const r = check(s, args);
           expect(r.out).toContain(`self-merge: held\n  held      a hand made revert of ${sha} (${pr}), held as a rollback: the branch reverts it by hand, not with rollback-cli.ts apply`);
           expect(r.out).not.toContain('production: a rollback of');
@@ -1501,7 +1518,7 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(rollback(s, ['apply', '41', '--why', 'deploy check failed']).code).toBe(0);
       git(s, ['revert', '--no-edit', notes]);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
-      const r = check(s, ['--body', body('reopens 1 issue')]);
+      const r = checkPr(s, 'reopens 1 issue');
       expect(r.out).toContain(`a hand made revert of ${notes} (#48), held as a rollback`);
       expect(r.code).toBe(2);
 
@@ -1527,10 +1544,95 @@ describe('scripts/steward/merge-check.sh', () => {
       fs.writeFileSync(ledger, fs.readFileSync(ledger, 'utf8').replace('"reopens": 1', '"reopens": 0'));
       git(s, ['commit', '--quiet', '-a', '--amend', '--no-edit']);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
-      const r = check(s, ['--body', body('reopens 0 issues')]);
+      const r = checkPr(s, 'reopens 0 issues');
       expect(r.out).toContain('records 0 reopens, but the reverted PR is protected and owes at least 1');
       expect(r.out).not.toContain('production: a rollback of');
       expect(r.code).toBe(2);
+    });
+
+    // CUL-2925: the reopens line and the floor come from GitHub, never a file the session saved.
+    describe('a rollback is read from GitHub (CUL-2925)', () => {
+      const notRecorded = (r: Run, bad: string, why: string) => {
+        expect(r.out).toContain(`self-merge: held\n  held      a protected rollback of ${bad} (#41) whose reopens are not recorded: `);
+        expect(r.out.split('\n').find((l) => l.includes('whose reopens are not recorded'))).toContain(why);
+        expect(r.out).not.toContain('production: a rollback of');
+        expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
+        expect(r.code).toBe(2);
+      };
+      function applied(issues = 'none'): { s: string; bad: string } {
+        const { fx, bad } = deployedBadChange();
+        const s = rollbackBranch(fx);
+        expect(rollback(s, ['apply', '41', '--why', 'deploy check failed', '--issues', issues, '--labels', 'none']).code).toBe(0);
+        git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+        return { s, bad };
+      }
+
+      it('the line inside a code block, a quote or a comment holds; in prose it lands', () => {
+        const { s, bad } = applied();
+        for (const text of ['digest\n\n```\nreopens 1 issue\n```', '> reopens 1 issue', 'digest `reopens 1 issue`', '<!-- reopens 1 issue -->', '    reopens 1 issue']) {
+          notRecorded(checkPr(s, text), bad, 'its PR body has no "reopens 1 issue" line in its prose');
+        }
+        const r = checkPr(s, 'digest · reopens 1 issue\n\n```\nreopens 1 issue\n```');
+        expect(r.out).not.toContain('reopens are not recorded');
+        expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      });
+
+      it('a read that fails holds: the rollback PR, the reverted PR, or gh itself', () => {
+        const { s, bad } = applied();
+        // The rollback PR is not on GitHub.
+        const own = prs(s, 'reopens 1 issue');
+        fs.rmSync(path.join(own.dir, '900.json'));
+        notRecorded(check(s, own.args, own.env), bad, 'its PR body was not read from GitHub: #900 could not be read (gh: Not Found (HTTP 404))');
+        // The reverted PR is not on GitHub: its title and body are uncounted, so it holds.
+        const gone = prs(s, 'reopens 1 issue');
+        fs.rmSync(path.join(gone.dir, '41.json'));
+        notRecorded(check(s, gone.args, gone.env), bad, 'the reverted PR #41 could not be read from GitHub (gh: Not Found (HTTP 404)), so the issues its title and body name are uncounted');
+        // No gh on PATH at all.
+        const p = prs(s, 'reopens 1 issue');
+        const noGh = path.join(root, `nogh-${(seq += 1)}`);
+        fs.mkdirSync(noGh);
+        fs.writeFileSync(path.join(noGh, 'gh'), '#!/usr/bin/env bash\necho "gh: connection refused" >&2\nexit 1\n', { mode: 0o755 });
+        const r = check(s, p.args, { ...p.env, PATH: `${noGh}:${ghBin}:${process.env.PATH ?? ''}` });
+        expect(r.out).toContain('a protected rollback of');
+        expect(r.out).toContain('could not be read from GitHub (gh: connection refused)');
+        expect(r.code).toBe(2);
+      });
+
+      it("another PR's body, or a reverted PR GitHub merged as another commit, holds", () => {
+        const { s, bad } = applied();
+        const other = prs(s, 'reopens 1 issue', {}, { sha: 'e'.repeat(40) });
+        notRecorded(check(s, other.args, other.env), bad, `#900's head on GitHub is eeeeeee, not the head checked (${head(s).slice(0, 7)})`);
+        notRecorded(checkPr(s, 'reopens 1 issue', {}, { merged: 'd'.repeat(40) }), bad, `GitHub says #41 merged as ddddddd, not ${bad.slice(0, 7)}`);
+        // Adversarial pass 1: another PR at the same head (closed, into another base, a fork's).
+        for (const [own, why] of [
+          [{ state: 'closed' }, '#900 is closed, not open'],
+          [{ base: 'release' }, '#900 merges into release, not main'],
+          [{ repo: 'someone/fork' }, "#900's head is in someone/fork, not "],
+        ] as [Parameters<typeof prs>[3], string][]) {
+          const p = prs(s, 'reopens 1 issue', {}, own);
+          notRecorded(check(s, p.args, p.env), bad, why);
+        }
+      });
+
+      it("an issue named only in the reverted PR's body or branch raises the floor", () => {
+        const { s, bad } = applied();
+        notRecorded(checkPr(s, 'reopens 1 issue', {}, { body: 'Fixes CUL-77 and CUL-78.' }), bad, 'the ledger line records 1 reopens, but the reverted PR is protected and owes at least 2');
+        notRecorded(checkPr(s, 'reopens 1 issue', {}, { title: 'Make shared two (CUL-76) (#41)', ref: 'claude/cul-79-fix' }), bad, 'owes at least 2');
+        // apply told the issues: recorded and said, it lands.
+        const ok = applied('CUL-77,CUL-78');
+        const r = checkPr(ok.s, 'reopens 2 issues', {}, { body: 'Fixes CUL-77 and CUL-78.' });
+        expect(r.out).not.toContain('reopens are not recorded');
+        expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      });
+
+      it('--body is a usage error, never quietly read past', () => {
+        const { s } = applied();
+        const file = path.join(root, `body-${(seq += 1)}.md`);
+        fs.writeFileSync(file, 'reopens 1 issue');
+        const r = check(s, ['--body', file]);
+        expect(r.out).toContain('--body is gone (CUL-2925)');
+        expect(r.code).toBe(3);
+      });
     });
 
     it('a rollback that restores a gate file still waits for the PM', () => {
@@ -1540,7 +1642,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const s = rollbackBranch(fx);
       expect(rollback(s, ['apply', '45', '--why', 'deploy check failed']).code).toBe(0);
       git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
-      const r = check(s, ['--body', body('reopens 1 issue')]);
+      const r = checkPr(s, 'reopens 1 issue');
       expect(r.out).toContain('production: a rollback of');
       expect(r.out).toContain('  edits     .claude/settings.json\n');
       expect(r.code).toBe(2);

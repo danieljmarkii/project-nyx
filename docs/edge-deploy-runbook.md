@@ -187,9 +187,10 @@ session runs `scripts/steward/rollback-cli.ts apply <n> --why "<what failed>" --
 `scripts/steward/rollbacks.json`. When the reverted PR is protected (clinical, privacy,
 Live harm), `apply` prints a `REQUIRED` block of Linear writes that reopen its issues
 (CUL-2910) and records how many in the ledger line. The session makes them, then puts
-`reopens N issues` beside the digest line in the rollback PR's body, and the merge check
-(passed that body as `--body`) holds the rollback for the PM until the N matches
-(CUL-2914). It needs no typed word when the revert is pure, its reopens are recorded and
+`reopens N issues` beside the digest line in the rollback PR's body, as prose, and the
+merge check (run with `--pr <its number>`, it reads that body and the reverted PR's
+title, body and branch from GitHub) holds the rollback for the PM until the N matches
+(CUL-2914, CUL-2925). It needs no typed word when the revert is pure, its reopens are recorded and
 the PR carried no migration (a migration, or a later merge on the same lines, is refused
 and goes to the PM). Its merge deploys the old code through this
 workflow. A function whose last deploy *failed* is redeployed even though `main` is
