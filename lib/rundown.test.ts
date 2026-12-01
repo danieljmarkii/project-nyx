@@ -624,6 +624,25 @@ describe('rundownToPlainText', () => {
     facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [] },
   };
 
+  // Row 04 (CUL-2818; CV-04.6): Get ready's *Copy as text* left the owner's questions out.
+  it('carries the owner’s questions, as written, above the sign-off, and only theirs', () => {
+    const text = rundownToPlainText(rundown, [
+      { text: ' Should I be worried about the weight? ', source: 'owner' },
+      { text: 'Vomiting, weekly', source: 'record' },
+      { text: 'Which ear?', source: 'owner', answer: 'The left.' },
+    ]);
+    expect(text).toContain(
+      ['Questions for the vet', '• Should I be worried about the weight?', '• Which ear?', '  Answer: The left.'].join('\n'),
+    );
+    expect(text).not.toContain('• Vomiting, weekly');
+    expect(text.indexOf('Questions for the vet')).toBeLessThan(text.indexOf('From Culprit'));
+  });
+
+  it('with no questions the text is exactly what it was', () => {
+    expect(rundownToPlainText(rundown, [])).toBe(rundownToPlainText(rundown));
+    expect(rundownToPlainText(rundown)).not.toContain('Questions for the vet');
+  });
+
   it('renders a titled, denominator-carrying plain-text artifact', () => {
     const text = rundownToPlainText(rundown);
     expect(text).toContain('Pixel — visit rundown');

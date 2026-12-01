@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Alert, ScrollView, Share, StyleSheet, Text, View, type HostInstance } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { theme } from '../constants/theme';
@@ -7,6 +7,10 @@ import { Header, PrimaryButton } from '../components/ui';
 import { WhorlSpinner } from '../components/brand/WhorlSpinner';
 import { RundownBlock } from '../components/ask/RundownBlock';
 import { AddQuestionSheet } from '../components/vetvisits/AddQuestionSheet';
+import { QuestionSheet } from '../components/vetvisits/QuestionSheet';
+import { useVisitQuestionEdits } from '../hooks/useVisitQuestionEdits';
+import { useIsOnline } from '../hooks/useIsOnline';
+import { focusAccessibility } from '../lib/a11yFocus';
 import {
   GetReadyMoreMenu,
   GetReadyMoreTrigger,
@@ -43,11 +47,10 @@ import {
   hasNotesDraft,
   parseAppointmentQuestions,
   readEditableAppointment,
-  saveAppointmentQuestions,
   type AppointmentQuestion,
   type AppointmentDetail,
 } from '../lib/vetVisits';
-import { toLocalDayKey, uuid } from '../lib/utils';
+import { toLocalDayKey } from '../lib/utils';
 import { profileFocusHref } from '../lib/profileFocus';
 import { reportHref } from '../lib/reportRoute';
 
@@ -327,29 +330,31 @@ export default function RundownScreen() {
     setMenuOpen(false);
     if (!rundown) return;
     try {
-      await Share.share({ message: rundownToPlainText(rundown) });
+      // The owner's questions travel with it (CV-04.6): the audit found the copy left them out.
+      await Share.share({ message: rundownToPlainText(rundown, getReady?.questions ?? []) });
     } catch {
       // Share sheet dismissed / unavailable — nothing to recover, no error state.
     }
-  }, [rundown]);
+  }, [rundown, getReady]);
 
-  const writeQuestions = useCallback(
-    async (next: AppointmentQuestion[]) => {
-      if (!getReady) return;
-      try {
-        await saveAppointmentQuestions(getReady.appointment.id, next);
-        setGetReady({ ...getReady, questions: next });
-        syncPendingVetAppointments().catch(() => {});
-      } catch (err) {
-        console.warn('[get-ready] question save failed:', err);
-        // Never a silent failure, and never an optimistic list: the row on screen is
-        // still what the record holds.
-        Alert.alert('Couldn’t save that', 'Your questions are unchanged — try again.');
-        throw err;
-      }
-    },
-    [getReady],
-  );
+  // The questions (row 04, CUL-2818; CV-04). A row opens the question's sheet (before the
+  // day: the wording and *Remove* only), and *Add a question* is as shipped. Every write is
+  // keyed on the BOOKING this page is about, never the active pet.
+  const online = useIsOnline();
+  const [openQuestionId, setOpenQuestionId] = useState<string | null>(null);
+  const questionRows = useRef(new Map<string, HostInstance>());
+  const questionEdits = useVisitQuestionEdits({
+    owner: getReady ? { appointmentId: getReady.appointment.id } : null,
+    questions: getReady?.questions ?? [],
+    onChanged: (next) => setGetReady((g) => (g ? { ...g, questions: next } : g)),
+  });
+  const openQuestion = getReady?.questions.find((q) => q.id === openQuestionId) ?? null;
+  // VoiceOver's focus returns to the row the sheet was opened from (CV-04.7).
+  const closeQuestion = () => {
+    const row = openQuestionId ? questionRows.current.get(openQuestionId) : null;
+    setOpenQuestionId(null);
+    if (row) setTimeout(() => focusAccessibility(row), 0);
+  };
 
   // The SUBJECT's name, never `activePet`'s (CUL-574 / AC 11, and this screen's own
   // header). Before any read has answered the screen genuinely does not know whose
@@ -434,9 +439,11 @@ export default function RundownScreen() {
                       }
                     />
                   )}
-                  onRemove={(id) =>
-                    writeQuestions(getReady.questions.filter((q) => q.id !== id)).catch(() => {})
-                  }
+                  onOpenQuestion={(q) => setOpenQuestionId(q.id)}
+                  registerQuestionRow={(questionId, node) => {
+                    if (node) questionRows.current.set(questionId, node);
+                    else questionRows.current.delete(questionId);
+                  }}
                 />
                 <Text style={styles.sectionLabel}>The rundown · last 30 days</Text>
               </>
@@ -516,13 +523,24 @@ export default function RundownScreen() {
             petName={getReady.petName}
             existingCount={getReady.questions.length}
             onClose={() => setSheetOpen(false)}
-            onSubmit={async (text) => {
-              await writeQuestions([
-                ...getReady.questions,
-                { id: uuid(), text, source: 'owner', source_ref: null, asked_at: null },
-              ]);
-            }}
+            onSubmit={questionEdits.add}
           />
+          {openQuestion ? (
+            <QuestionSheet
+              visible
+              question={openQuestion}
+              face="booked"
+              online={online}
+              onReword={(text) => questionEdits.reword(openQuestion.id, text)}
+              onAnswer={(text) => questionEdits.answer(openQuestion.id, text)}
+              onSetAsked={(asked) => questionEdits.setAsked(openQuestion.id, asked)}
+              onRemove={() => {
+                setOpenQuestionId(null);
+                void questionEdits.remove(openQuestion);
+              }}
+              onClose={closeQuestion}
+            />
+          ) : null}
         </>
       ) : null}
     </SafeAreaView>

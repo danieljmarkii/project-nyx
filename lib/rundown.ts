@@ -24,6 +24,7 @@
 // the identical `events`/`meals`/`medications` reads, never as a re-derivation of
 // a number that already has a canonical home.
 
+import { questionLines } from './visitQuestions';
 import { getDb } from './db';
 import {
   getSymptomCounts,
@@ -622,7 +623,10 @@ export function buildPastMedications(
  * to the vet, needing no persistence (§10). Same register as the tiles: label,
  * value, denominator; no adjectives, no verdicts.
  */
-export function rundownToPlainText(rundown: Rundown): string {
+export function rundownToPlainText(
+  rundown: Rundown,
+  questions: ReadonlyArray<{ text: string; source: string; answer?: string }> = [],
+): string {
   const tileLine = (t: RundownTile) =>
     t.detail ? `${t.label}: ${t.value} (${t.detail})` : `${t.label}: ${t.value}`;
   const lines = [`${rundown.petName} — visit rundown`, rundownDateLine(rundown.generatedAtMs), ''];
@@ -632,6 +636,14 @@ export function rundownToPlainText(rundown: Rundown): string {
   if (rundown.pastMedications.length > 0) {
     lines.push('', pastMedsSectionLabel());
     for (const tile of rundown.pastMedications) lines.push(tileLine(tile));
+  }
+  // The owner's own questions for this visit, as written (CV-04.6): Get ready's *Copy as
+  // text* left them out, so the copy an owner carried into the room was missing the one
+  // part of the page they typed. Only theirs; a row the record raised is a tile above.
+  const own = questions.filter((q) => q.source === 'owner' && q.text.trim().length > 0);
+  if (own.length > 0) {
+    lines.push('', 'Questions for the vet');
+    for (const q of own) lines.push(...questionLines(q));
   }
   lines.push('', "From Culprit — your pet's logged record.");
   return lines.join('\n');

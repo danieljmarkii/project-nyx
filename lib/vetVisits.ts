@@ -1,6 +1,10 @@
 import { getDb } from './db';
 import { dayKeyToLocalDate, uuid } from './utils';
-import { ANSWER_MAX_LENGTH } from './visitQuestions';
+import { ANSWER_MAX_LENGTH, readQuestionsRaw } from './visitQuestions';
+import {
+  claimLine, visitClaim,
+  type ClaimItem, type ClaimItemKind, type ClaimRefusal, type ClaimVerdict, type ClaimVisit,
+} from './visitClaim';
 
 // The vet-visit companion's read/write model (CUL-900, VV-2; spec §4.1 A1/E1/E2/E3/D3).
 //
@@ -1086,19 +1090,25 @@ export async function readVetVisitDetail(visitId: string): Promise<VetVisitDetai
     [visitId],
   );
 
-  // The prepared questions live on the APPOINTMENT, not on the visit — there is no
-  // column for them here, and a copy would be a second store for one fact (§5.1's
-  // rule for the photo, applied to the ticks). One extra indexed read rather than a
-  // duplicated column.
+  // ONE HOME PER VISIT (§4.5): its booking's list when a live booking names it, its own
+  // `vet_visits.questions` otherwise (row 03). The booking is picked by `questionsHomeFor`'s
+  // own predicate and order, spelled here rather than called so this read stays one indexed
+  // query, and `visitQuestionWrites.test` drives both against one fixture so the page and its
+  // writers cannot disagree about which list they mean.
   const appointment = await db.getAllAsync<{ questions: string | null }>(
     `SELECT questions FROM vet_appointments
-      WHERE vet_visit_id = ? AND deleted_at IS NULL LIMIT 1`,
+      WHERE vet_visit_id = ? AND deleted_at IS NULL
+      ORDER BY created_at ASC, id ASC LIMIT 1`,
     [visitId],
   );
+  const questionsRaw =
+    appointment.length > 0
+      ? appointment[0].questions
+      : await readQuestionsRaw({ column: 'vet_visits.questions', visitId });
 
   return {
     visit,
-    questions: parseAppointmentQuestions(appointment[0]?.questions ?? null),
+    questions: parseAppointmentQuestions(questionsRaw ?? null),
     links: {
       medicationNames: medications.map((m) => m.drug_name),
       trialCount: trials.length,
@@ -2246,19 +2256,44 @@ export async function readAppointmentForVisit(visitId: string): Promise<Appointm
  */
 export async function saveNotesDraft(appointmentId: string, draft: string): Promise<void> {
   const now = new Date().toISOString();
-  const res = await getDb().runAsync(
+  const db = getDb();
+  // ONLY A BOOKING STILL WAITING HOLDS A DRAFT (CV-04.4). Logging the visit MOVES the draft
+  // into the visit's notes and nulls it here, and nothing reads `notes_draft` on a logged
+  // booking again; a cancelled booking's draft is what *Put it back* restores. A write to
+  // either from a stale Take notes screen was accepted and then shown nowhere, under a line
+  // saying "Saved as you type". The predicate is in the statement, so the check and the write
+  // are one step.
+  const res = await db.runAsync(
     `UPDATE vet_appointments
         SET notes_draft = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-      -- A booking moved to another pet leaves a tombstone (CUL-2824); a screen still open on
-      -- it must not save into a row nobody can open.
-      WHERE id = ? AND deleted_at IS NULL`,
+      WHERE id = ? AND deleted_at IS NULL AND vet_visit_id IS NULL AND cancelled_at IS NULL`,
     [draft.length > 0 ? draft : null, now, appointmentId],
   );
-  // A local UPDATE that matched nothing resolves `{ changes: 0 }` with no error
-  // (C-39) — and on THIS path the silence would be the worst kind: the owner is
-  // watching "Saved as you type" under a field that is saving nowhere.
-  if (res.changes === 0) {
-    throw new Error(`saveNotesDraft: no appointment row matched id ${appointmentId}`);
+  if (res.changes > 0) return;
+  // Nothing was written. Say WHY, so the screen can tell the owner where the words belong
+  // now; a row that is not there at all keeps the plain zero-row error (C-39).
+  const rows = await db.getAllAsync<{ vet_visit_id: string | null; cancelled_at: string | null }>(
+    'SELECT vet_visit_id, cancelled_at FROM vet_appointments WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+    [appointmentId],
+  );
+  const row = rows[0];
+  if (row?.vet_visit_id) throw new NotesDraftRefused('logged', row.vet_visit_id);
+  if (row?.cancelled_at) throw new NotesDraftRefused('cancelled', null);
+  throw new Error(`saveNotesDraft: no appointment row matched id ${appointmentId}`);
+}
+
+/**
+ * `saveNotesDraft` would not write: the booking's visit is saved (`logged`, with the visit's
+ * id, where the notes live now), or the booking was marked as not happening (`cancelled`).
+ */
+export class NotesDraftRefused extends Error {
+  readonly reason: 'logged' | 'cancelled';
+  readonly visitId: string | null;
+  constructor(reason: 'logged' | 'cancelled', visitId: string | null) {
+    super(`saveNotesDraft refused: the booking is ${reason}`);
+    this.name = 'NotesDraftRefused';
+    this.reason = reason;
+    this.visitId = visitId;
   }
 }
 
@@ -2804,6 +2839,291 @@ export async function linkTrialToVisit(trialId: string, visitId: string): Promis
     [visitId, now, trialId],
   );
   return res.changes > 0;
+}
+
+// ── Attach, take off and move (Correct the visit, CUL-2821; spec §4.5 D3 with O1) ──
+//
+// The chips above write a link AT the visit, first wins. These four correct one
+// AFTERWARDS, and that is the path the rule in `lib/visitClaim.ts` exists for: an attach
+// or a move is refused unless `visitClaim` allows it against the rows as they stand
+// inside the transaction, so a list read a minute ago cannot authorise a write.
+//
+// WHAT EVERY ONE OF THEM WRITES: `vet_visit_id`, and the row's sync columns. Nothing the
+// course or trial computes from (§4.1 D1, TG-5): no date, no status, no dose. Each moves
+// `updated_at` and re-queues (C-23), so the link reaches the server and the vet report,
+// which reads the link as it stands there.
+//
+// ONE LINK COLUMN, SO ONE VISIT. An item cannot name two visits; what can go wrong is the
+// link moving under a stale screen, so each write is a compare-and-set on the value the
+// transaction read (`vet_visit_id IS ?`). Zero rows means the row changed since: the write
+// is refused as `stale` and nothing moves.
+
+/** Why an attach or a move wrote nothing. Never owner-facing text: callers map `reason`. */
+export class VisitClaimRefused extends Error {
+  constructor(readonly reason: ClaimRefusal['reason'] | 'item_gone' | 'other_pet' | 'stale') {
+    super(`visit claim refused: ${reason}`);
+    this.name = 'VisitClaimRefused';
+  }
+}
+
+const LINK_TABLE: Record<ClaimItemKind, 'medications' | 'diet_trials'> = {
+  course: 'medications',
+  trial: 'diet_trials',
+};
+
+interface ClaimItemRow extends ClaimItem {
+  petId: string;
+  title: string;
+  status: string;
+}
+
+/** A course or trial as the rule reads it, from the local mirror. Null when it is not here. */
+async function readClaimItem(kind: ClaimItemKind, id: string): Promise<ClaimItemRow | null> {
+  const titleColumn = kind === 'course' ? 'drug_name' : 'food_label';
+  const rows = await getDb().getAllAsync<{
+    id: string; pet_id: string; title: string | null; started_at: string | null;
+    ended_at: string | null; status: string; vet_visit_id: string | null;
+  }>(
+    `SELECT id, pet_id, ${titleColumn} AS title, started_at, ended_at, status, vet_visit_id
+       FROM ${LINK_TABLE[kind]} WHERE id = ? LIMIT 1`,
+    [id],
+  );
+  const r = rows[0];
+  return r ? toClaimItemRow(kind, r) : null;
+}
+
+function toClaimItemRow(
+  kind: ClaimItemKind,
+  r: { id: string; pet_id: string; title: string | null; started_at: string | null;
+       ended_at: string | null; status: string; vet_visit_id: string | null },
+): ClaimItemRow {
+  return {
+    kind,
+    id: r.id,
+    petId: r.pet_id,
+    title: r.title?.trim() || (kind === 'course' ? 'Medication' : 'Diet trial'),
+    startedOn: startDayOf(r.started_at),
+    endedOn: startDayOf(r.ended_at),
+    active: r.status === 'active',
+    status: r.status,
+    vetVisitId: r.vet_visit_id,
+  };
+}
+
+/**
+ * Every `vet_visits` row for a pet as the rule needs it, DELETED ONES INCLUDED: a link to
+ * a deleted visit is no tie, and only the deleted row tells that apart from a link to a
+ * visit this phone has not received (`visitClaim`).
+ */
+async function readClaimVisits(petId: string): Promise<ClaimVisit[]> {
+  // visit-read: anyContact — the claim rule orders an item against every contact for the pet.
+  const rows = await getDb().getAllAsync<{ id: string; visited_at: string; deleted_at: string | null }>(
+    `SELECT id, visited_at, deleted_at FROM vet_visits WHERE pet_id = ?`,
+    [petId],
+  );
+  return rows.map((v) => ({ id: v.id, day: v.visited_at, deleted: v.deleted_at != null }));
+}
+
+async function writeLink(
+  kind: ClaimItemKind,
+  itemId: string,
+  to: string | null,
+  expected: string | null,
+  now: string,
+): Promise<number> {
+  const res = await getDb().runAsync(
+    `UPDATE ${LINK_TABLE[kind]}
+        SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+      WHERE id = ? AND vet_visit_id IS ?`,
+    [to, now, itemId, expected],
+  );
+  return res.changes;
+}
+
+/**
+ * *Attach* on *Add to this visit*: tie a course or trial already on the record to a saved
+ * visit, when D3 allows it. Throws `VisitClaimRefused` and writes nothing otherwise.
+ *
+ * The read and the write share a transaction, and the write is conditional on the link
+ * the read saw, so two attaches racing for one item cannot both land and neither can land
+ * over a link made in between.
+ */
+export async function attachToVisit(kind: ClaimItemKind, itemId: string, visitId: string): Promise<void> {
+  const db = getDb();
+  await db.withTransactionAsync(async () => {
+    const item = await readClaimItem(kind, itemId);
+    if (!item) throw new VisitClaimRefused('item_gone');
+    const visits = await readClaimVisits(item.petId);
+    // A visit that is not this pet's is not in the list, so it reads as gone: the same-pet
+    // rule (migration 067) is held here before the server has to refuse it.
+    const verdict = visitClaim(item, visitId, visits);
+    if (!verdict.allowed) throw new VisitClaimRefused(verdict.reason);
+    if (item.vetVisitId === visitId) return; // already here: nothing to write, nothing to re-queue
+    const changes = await writeLink(kind, itemId, visitId, item.vetVisitId, new Date().toISOString());
+    if (changes === 0) throw new VisitClaimRefused('stale');
+  });
+}
+
+/**
+ * *Take off this visit*: the link back to empty, and nothing else (CV-05.2). Returns
+ * whether it wrote. `false` is the item no longer naming this visit (moved or taken off
+ * elsewhere meanwhile): there is nothing to take off and nothing to undo, and the caller
+ * says so rather than showing an *Undo* that would attach it.
+ */
+export async function takeOffVisit(kind: ClaimItemKind, itemId: string, visitId: string): Promise<boolean> {
+  return (await writeLink(kind, itemId, null, visitId, new Date().toISOString())) > 0;
+}
+
+/**
+ * The snackbar's *Undo* after a take off: put the same link back.
+ *
+ * NOT RE-JUDGED BY D3, deliberately. It restores a state the record held seconds ago, and
+ * the rule is checked at attach and move only (§4.5): a chip-written link the rule would
+ * not admit today must still come back, or *Take off* would be a one-way door with an
+ * *Undo* that lies. What it does hold: the item is still untied (so it cannot take a link
+ * made since), and the visit is still live and this pet's (so it cannot point at a deleted
+ * visit or across pets). Returns whether it wrote.
+ */
+export async function undoTakeOff(kind: ClaimItemKind, itemId: string, visitId: string): Promise<boolean> {
+  const table = LINK_TABLE[kind];
+  // visit-read: anyContact — the link goes back to the record it named, whatever its channel.
+  const res = await getDb().runAsync(
+    `UPDATE ${table}
+        SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+      WHERE id = ? AND vet_visit_id IS NULL
+        AND EXISTS (SELECT 1 FROM vet_visits v
+                     WHERE v.id = ? AND v.pet_id = ${table}.pet_id AND v.deleted_at IS NULL)`,
+    [visitId, new Date().toISOString(), itemId, visitId],
+  );
+  return res.changes > 0;
+}
+
+/**
+ * *Move to another visit*: one compare-and-set update (CV-05.3). The target must be a
+ * visit D3 allows for the item once it no longer names `fromVisitId`; the write lands only
+ * while the item still names `fromVisitId`.
+ */
+export async function moveToVisit(
+  kind: ClaimItemKind,
+  itemId: string,
+  fromVisitId: string,
+  toVisitId: string,
+): Promise<void> {
+  if (fromVisitId === toVisitId) return;
+  const db = getDb();
+  await db.withTransactionAsync(async () => {
+    const item = await readClaimItem(kind, itemId);
+    if (!item) throw new VisitClaimRefused('item_gone');
+    if (item.vetVisitId !== fromVisitId) throw new VisitClaimRefused('stale');
+    const verdict = visitClaim(item, toVisitId, await readClaimVisits(item.petId), { ignoreLinkTo: fromVisitId });
+    if (!verdict.allowed) throw new VisitClaimRefused(verdict.reason);
+    const changes = await writeLink(kind, itemId, toVisitId, fromVisitId, new Date().toISOString());
+    if (changes === 0) throw new VisitClaimRefused('stale');
+  });
+}
+
+/** One row of *Add to this visit*: an item on the pet's record and whether it may attach. */
+export interface AttachCandidate {
+  kind: ClaimItemKind;
+  id: string;
+  title: string;
+  verdict: ClaimVerdict;
+  /** The line under the title: why it can be attached, or why not (`claimLine`). */
+  line: string;
+}
+
+/**
+ * The pet's courses and trials that are not on this visit, each with its verdict
+ * (CV-05.1). Every one is returned, allowed or not: a refused item is listed with its
+ * reason, never hidden, so the owner is not left wondering where a medication went.
+ * Allowed rows first, then by start, newest first. Null when the visit is not on the record.
+ */
+export async function readAttachCandidates(
+  visitId: string,
+  now: Date = new Date(),
+): Promise<{ petId: string; visitDay: string; candidates: AttachCandidate[] } | null> {
+  const db = getDb();
+  // visit-read: anyContact — one row by id, the page's own visit, whatever its channel.
+  const visitRows = await db.getAllAsync<{ id: string; pet_id: string; visited_at: string }>(
+    `SELECT id, pet_id, visited_at FROM vet_visits WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+    [visitId],
+  );
+  const visit = visitRows[0];
+  if (!visit) return null;
+  const [visits, courses, trials] = await Promise.all([
+    readClaimVisits(visit.pet_id),
+    db.getAllAsync<Parameters<typeof toClaimItemRow>[1]>(
+      `SELECT id, pet_id, drug_name AS title, started_at, ended_at, status, vet_visit_id
+         FROM medications WHERE pet_id = ?`,
+      [visit.pet_id],
+    ),
+    db.getAllAsync<Parameters<typeof toClaimItemRow>[1]>(
+      `SELECT id, pet_id, food_label AS title, started_at, ended_at, status, vet_visit_id
+         FROM diet_trials WHERE pet_id = ?`,
+      [visit.pet_id],
+    ),
+  ]);
+  const formatDay = (day: string) => formatVisitDate(day, now);
+  const items = [
+    ...courses.map((r) => toClaimItemRow('course', r)),
+    ...trials.map((r) => toClaimItemRow('trial', r)),
+  ].filter((i) => i.vetVisitId !== visitId);
+  const candidates = items.map((item) => {
+    const verdict = visitClaim(item, visitId, visits);
+    return { kind: item.kind, id: item.id, title: item.title, verdict, line: claimLine(verdict, visit.visited_at, formatDay), startedOn: item.startedOn };
+  });
+  candidates.sort((a, b) =>
+    Number(b.verdict.allowed) - Number(a.verdict.allowed)
+    || (b.startedOn ?? '').localeCompare(a.startedOn ?? '')
+    || a.title.localeCompare(b.title, 'en')
+    || a.id.localeCompare(b.id));
+  return {
+    petId: visit.pet_id,
+    visitDay: visit.visited_at,
+    candidates: candidates.map(({ startedOn: _startedOn, ...c }) => c),
+  };
+}
+
+/** A visit an item may be moved to, as the picker lists it. */
+export interface MoveTarget {
+  visitId: string;
+  /** 'YYYY-MM-DD'. */
+  day: string;
+  /** 'Sep 16' and, when the visit recorded any, ' · Riverside Animal Hospital · Dr. Chen'. */
+  label: string;
+}
+
+/**
+ * The visits *Move to another visit* may offer for an item on `fromVisitId`: only those
+ * D3 allows (CV-05.3), newest first. Empty when there is none, which the sheet says.
+ */
+export async function readMoveTargets(
+  kind: ClaimItemKind,
+  itemId: string,
+  fromVisitId: string,
+  now: Date = new Date(),
+): Promise<MoveTarget[]> {
+  const item = await readClaimItem(kind, itemId);
+  if (!item || item.vetVisitId !== fromVisitId) return [];
+  const visits = await readClaimVisits(item.petId);
+  const allowed = new Set(
+    visits
+      .filter((v) => v.id !== fromVisitId && visitClaim(item, v.id, visits, { ignoreLinkTo: fromVisitId }).allowed)
+      .map((v) => v.id),
+  );
+  if (allowed.size === 0) return [];
+  // visit-read: anyContact — the move picker names each contact the rule allows.
+  const rows = await getDb().getAllAsync<LocalVetVisit>(
+    `SELECT ${VISIT_COLUMNS} FROM vet_visits
+      WHERE pet_id = ? AND deleted_at IS NULL
+      ORDER BY visited_at DESC, created_at DESC`,
+    [item.petId],
+  );
+  return rows.filter((v) => allowed.has(v.id)).map((v) => {
+    const where = formatWhereLine({ clinicName: v.clinic_name, vetName: v.vet_name });
+    const day = formatVisitDate(v.visited_at, now);
+    return { visitId: v.id, day: v.visited_at, label: where ? `${day} · ${where}` : day };
+  });
 }
 
 // ── A date edit that crosses a linked item's start (Correct the visit, CV-02.6) ──

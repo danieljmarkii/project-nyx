@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
-import { CalendarPlus, Check, ChevronRight, Circle, FileText, NotebookPen, Plus } from 'lucide-react-native';
+import { StyleSheet, TouchableOpacity, View, type HostInstance } from 'react-native';
+import { CalendarPlus, ChevronRight, FileText, NotebookPen, Plus } from 'lucide-react-native';
 import { theme } from '../../constants/theme';
 import { SectionLabel } from '../ui/SectionLabel';
 import { TextLink } from '../ui/TextLink';
@@ -8,6 +8,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { CareAnswerRow } from './CareAnswerRow';
 import { FaceLine, type VisitFace } from './FaceLine';
 import { PlanActionRow, PlanDoorRow, PlanSettledRow } from './PlanRows';
+import { QuestionRow } from './QuestionRow';
 import { visitDocumentLabel } from './VisitDetailBody';
 import {
   NOT_BOOKED_YET,
@@ -39,8 +40,10 @@ import type { VisitResultsSource } from '../../lib/visitPaperwork';
 // and leaves the one row that adds to it, and neighbouring add rows share a card, so a
 // visit that is a date and a place shows one short list rather than four empty headings.
 //
-// UNTIL ROWS 05, 06 AND 11 LAND (CV-02.6), the plan's *Set*, *Add* and *Book it* open How
-// did it go? at the plan, through `onOpenPlan`. Each of those rows retires its own door.
+// UNTIL ROWS 06 AND 11 LAND (CV-02.6), the plan's *Set* and *Book it* open How did it go?
+// at the plan, through `onOpenPlan`. Each of those rows retires its own door. Row 05
+// retired *Add*'s: with `onAddToVisit` the row opens the page's own sheet, and a plan or
+// paperwork row opens the sheet that takes it off, moves it or opens it (CV-05).
 
 /** The cap on the notes, in lines. Read by the structural test that guards the fold. */
 export const NOTES_LINE_CAP = 4;
@@ -85,14 +88,46 @@ export interface VisitPageProps {
   pdfAvailable: boolean;
   resultsBusy?: boolean;
   /**
-   * *Add a question*. Absent until the record can hold one for this visit: a visit with no
-   * booking has nowhere to keep a question before `vet_visits.questions` exists (row 03),
-   * and the writer is row 04's. Absent, no add row is drawn (C-7: no control, no claim).
+   * *Add a question* (CV-04.3). Every clinic visit has a home for one since row 03: its
+   * booking's list, or its own `vet_visits.questions`. Absent, no add row is drawn (C-7: no
+   * control, no claim), which is how a host with no writer renders this page.
    */
   onAddQuestion?: () => void;
+  /** A question's tick: asked, or not, in one tap (CV-04.1). Absent, the rows draw no tick. */
+  onToggleQuestion?: (question: AppointmentQuestion) => void;
+  /** A question's row: opens its sheet. */
+  onOpenQuestion: (question: AppointmentQuestion) => void;
+  /** Each question row's node as it mounts and leaves, so the host can return focus to it. */
+  registerQuestionRow?: (questionId: string, node: HostInstance | null) => void;
   /** *Reports for this visit*, drawn by the host (`VisitReports` reads for itself). */
   reports?: ReactNode;
+  /**
+   * *Add to this visit* (row 05, CV-05.1): the page's own sheet. With it the row no longer
+   * opens How did it go? (CV-02.6: this row retires that door). Absent, the row keeps it.
+   */
+  onAddToVisit?: () => void;
+  /**
+   * A plan row's sheet (CV-05.2, CV-05.3): take the course or trial off this visit, move
+   * it, or open it. With it every plan row is a button, whatever its door; the door is
+   * the sheet's *Open* row. Absent, the row is its door, as before.
+   */
+  onOpenLinkedItem?: (item: VisitLinkedItemRef) => void;
+  /** A document's sheet (CV-05.4). Absent, the row opens the document, as before. */
+  onOpenPaperwork?: (document: { groupId: string; title: string }) => void;
+  /** Each plan and paperwork row's node, so the host can return focus to the row a sheet opened from. */
+  registerLinkRow?: (key: string, node: HostInstance | null) => void;
 }
+
+/** A plan row as the page hands it to its sheet. `key` is the row's focus key. */
+export interface VisitLinkedItemRef {
+  kind: 'course' | 'trial';
+  id: string;
+  title: string;
+  key: string;
+}
+
+/** The focus key of a plan or paperwork row (`registerLinkRow`). */
+export const linkRowKey = (kind: 'course' | 'trial' | 'document', id: string) => `${kind}:${id}`;
 
 type Block =
   | { type: 'section'; key: string; node: ReactNode }
@@ -101,8 +136,11 @@ type Block =
 export function VisitPage(props: VisitPageProps) {
   const {
     face, detail, petName, recheckBooking, careAnswers, careBusyId = null, onShowOnHomeAgain, onEditNotes, onEditFact,
-    onOpenPlan, courseDoor, trialDoor, onOpenDocument, onResultsArrived, pdfAvailable, resultsBusy, onAddQuestion, reports,
+    onOpenPlan, courseDoor, trialDoor, onOpenDocument, onResultsArrived, pdfAvailable, resultsBusy, onAddQuestion,
+    onToggleQuestion, onOpenQuestion, registerQuestionRow, reports,
+    onAddToVisit, onOpenLinkedItem, onOpenPaperwork, registerLinkRow,
   } = props;
+  const linkRef = (key: string) => (registerLinkRow ? (node: HostInstance | null) => registerLinkRow(key, node) : undefined);
   const { visit } = detail;
 
   const where = formatWhereLine({ clinicName: visit.clinic_name, vetName: visit.vet_name });
@@ -152,7 +190,7 @@ export function VisitPage(props: VisitPageProps) {
       title="Add to this visit"
       subtitle={`From ${petName}’s record only`}
       actionLabel="Add"
-      onPress={onOpenPlan}
+      onPress={onAddToVisit ?? onOpenPlan}
     />
   );
   if (hasPlan) {
@@ -173,7 +211,12 @@ export function VisitPage(props: VisitPageProps) {
                 sub={[med.doseAmount, med.status === 'active' ? 'Still on it' : 'Ended', 'linked to this visit']
                   .filter(Boolean)
                   .join(' · ')}
-                onPress={courseDoor(med)}
+                rowRef={linkRef(linkRowKey('course', med.id))}
+                onPress={
+                  onOpenLinkedItem
+                    ? () => onOpenLinkedItem({ kind: 'course', id: med.id, title: med.drugName, key: linkRowKey('course', med.id) })
+                    : courseDoor(med)
+                }
               />
             ))}
             {detail.trials.map((trial) => (
@@ -182,7 +225,12 @@ export function VisitPage(props: VisitPageProps) {
                 testID={`visit-plan-trial-${trial.id}`}
                 title={trial.label}
                 sub={`${trial.status === 'active' ? 'Trial running' : 'Trial ended'} · linked to this visit`}
-                onPress={trialDoor(trial)}
+                rowRef={linkRef(linkRowKey('trial', trial.id))}
+                onPress={
+                  onOpenLinkedItem
+                    ? () => onOpenLinkedItem({ kind: 'trial', id: trial.id, title: trial.label, key: linkRowKey('trial', trial.id) })
+                    : trialDoor(trial)
+                }
               />
             ))}
             <RecheckLine nextVisitAt={visit.next_visit_at} booking={recheckBooking} onOpenPlan={onOpenPlan} />
@@ -212,7 +260,15 @@ export function VisitPage(props: VisitPageProps) {
           />
           <View style={styles.rows}>
             {ownQuestions.map((q) => (
-              <QuestionLine key={q.id} question={q} />
+              <QuestionRow
+                key={q.id}
+                ref={registerQuestionRow ? (node) => registerQuestionRow(q.id, node) : undefined}
+                question={q}
+                face={face}
+                onOpen={() => onOpenQuestion(q)}
+                onToggleAsked={onToggleQuestion ? () => onToggleQuestion(q) : undefined}
+                testID={`visit-question-${q.id}`}
+              />
             ))}
             {onAddQuestion ? <AddQuestionRow onPress={onAddQuestion} /> : null}
           </View>
@@ -273,7 +329,13 @@ export function VisitPage(props: VisitPageProps) {
                 title={visitDocumentLabel(doc)}
                 // The date is said once: an untitled document already carries it in its name.
                 subtitle={doc.title?.trim() && doc.documentDate ? formatVisitDate(doc.documentDate) : undefined}
-                onPress={() => onOpenDocument(doc.groupId)}
+                touchableRef={linkRef(linkRowKey('document', doc.groupId))}
+                testID={`visit-paperwork-${doc.groupId}`}
+                onPress={() =>
+                  onOpenPaperwork
+                    ? onOpenPaperwork({ groupId: doc.groupId, title: visitDocumentLabel(doc) })
+                    : onOpenDocument(doc.groupId)
+                }
               />
             ))}
             {resultsRow}
@@ -508,31 +570,6 @@ function RecheckLine({
   );
 }
 
-// A question as it was written, with whether it was asked. The tick is a MARK here, not a
-// control: the one-tap toggle and the question's sheet are row 04's (CV-04.1).
-function QuestionLine({ question }: { question: AppointmentQuestion }) {
-  const asked = !!question.asked_at;
-  const text = question.text.trim();
-  return (
-    <View
-      style={styles.row}
-      accessible
-      accessibilityLabel={`${asked ? 'Asked' : 'Not asked'}. ${text}`}
-      testID={`visit-question-${question.id}`}
-    >
-      {asked ? (
-        <Check size={16} color={theme.colorTextSecondary} strokeWidth={2} />
-      ) : (
-        <Circle size={16} color={theme.colorTextTertiary} strokeWidth={2} />
-      )}
-      <View style={styles.rowMain}>
-        <ThemedText style={styles.questionText}>{text}</ThemedText>
-        {asked ? null : <ThemedText style={styles.rowSub}>Not asked</ThemedText>}
-      </View>
-    </View>
-  );
-}
-
 function AddQuestionRow({ onPress }: { onPress: () => void }) {
   return (
     <View testID="visit-add-question">
@@ -550,8 +587,11 @@ function AddQuestionRow({ onPress }: { onPress: () => void }) {
 // is a plain `accessible` View, never a touchable carrying `disabled`. Nothing truncates
 // (frame F5): a long food name wraps to a second line.
 function RecordRow({
-  title, sub, onPress, testID,
-}: { title: string; sub: string; onPress?: (() => void) | null; testID?: string }) {
+  title, sub, onPress, testID, rowRef,
+}: {
+  title: string; sub: string; onPress?: (() => void) | null; testID?: string;
+  rowRef?: (node: HostInstance | null) => void;
+}) {
   const label = sub ? `${title}, ${sub}` : title;
   const body = (
     <View style={styles.rowMain}>
@@ -568,6 +608,7 @@ function RecordRow({
   }
   return (
     <TouchableOpacity
+      ref={rowRef}
       style={styles.row}
       onPress={onPress}
       activeOpacity={0.7}

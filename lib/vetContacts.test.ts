@@ -136,7 +136,7 @@ import { hydrateFromCloud, neverRestores, syncPendingVetVisits, visitQuestionsFo
 import { logVetVisit, parseAppointmentQuestions, readVisitConsequence, readVisitPrefill, updateVisitDetails, visitMovedNearBuild } from './vetVisits';
 import { latestVisitBefore, readLatestVisitBefore, readVisitDaysBefore } from './visitWindow';
 import { readCareQuestionRecord } from './careAnswers';
-import { ANSWER_MAX_LENGTH, questionsHomeFor } from './visitQuestions';
+import { ANSWER_MAX_LENGTH, QUESTION_LIST_PUSH_BOUND, questionsHomeFor } from './visitQuestions';
 
 const PET = 'pet-1';
 const OTHER_PET = 'pet-2';
@@ -1319,6 +1319,21 @@ describe('a visit\'s own questions sync both ways (CUL-2931)', () => {
       const json = JSON.stringify(parseAppointmentQuestions(JSON.stringify(worst)));
       expect(json.length).toBeLessThan(60000);
       expect(visitQuestionsForPush(json)).toHaveLength(12);
+    });
+
+    it('the entry bound IS the push bound: a list at it is sent, one character past is not (CV-04.1, C-34)', () => {
+      // `QUESTION_LIST_PUSH_BOUND` mirrors a constant `lib/sync.ts` does not export, so the
+      // real push function is driven at the boundary: were either number to move, one of
+      // these two lines reds.
+      const listOfLength = (n: number) => {
+        const empty = JSON.stringify([{ id: 'q', text: 'x', pad: '' }]).length;
+        return JSON.stringify([{ id: 'q', text: 'x', pad: 'p'.repeat(n - empty) }]);
+      };
+      const at = listOfLength(QUESTION_LIST_PUSH_BOUND);
+      const past = listOfLength(QUESTION_LIST_PUSH_BOUND + 1);
+      expect(at).toHaveLength(QUESTION_LIST_PUSH_BOUND);
+      expect(visitQuestionsForPush(at)).toHaveLength(1);
+      expect(visitQuestionsForPush(past)).toBeNull();
     });
 
     it('questionsHomeFor: the booking when a live one names the visit, the visit otherwise', async () => {

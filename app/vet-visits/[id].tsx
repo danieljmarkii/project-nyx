@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { Alert, ScrollView, Share, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Alert, ScrollView, Share, StyleSheet, TouchableOpacity, View, type HostInstance } from 'react-native';
 import { MoreHorizontal } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -8,9 +8,17 @@ import { Header } from '../../components/ui';
 import { ThemedText } from '../../components/ui/ThemedText';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { VisitDetailBody } from '../../components/vetvisits/VisitDetailBody';
-import { VisitPage, type VisitFactField } from '../../components/vetvisits/VisitPage';
+import { linkRowKey, VisitPage, type VisitFactField, type VisitLinkedItemRef } from '../../components/vetvisits/VisitPage';
 import { VisitReports } from '../../components/vetvisits/VisitReports';
-import { VisitSheet, type VisitSheetKind } from '../../components/vetvisits/VisitSheet';
+import { VisitSheet, isPanelKind, type VisitSheetKind } from '../../components/vetvisits/VisitSheet';
+import { AddQuestionPanel } from '../../components/vetvisits/AddQuestionSheet';
+import { AddToVisitSheet } from '../../components/vetvisits/AddToVisitSheet';
+import { LinkedItemSheet } from '../../components/vetvisits/LinkedItemSheet';
+import { PaperworkSheet } from '../../components/vetvisits/PaperworkSheet';
+import { QuestionPanel, type QuestionPanelHandle } from '../../components/vetvisits/QuestionSheet';
+import { useVisitQuestionEdits } from '../../hooks/useVisitQuestionEdits';
+import { useIsOnline } from '../../hooks/useIsOnline';
+import { focusAccessibility } from '../../lib/a11yFocus';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import {
   channelOf,
@@ -23,6 +31,7 @@ import {
   readVisitConsequence,
   updateVisitDetails,
   visitDateCrossings,
+  type AppointmentQuestion,
   type RecheckBooking,
   type VetVisitDetail,
   type VisitDateCrossing,
@@ -111,12 +120,45 @@ export default function VetVisitScreen() {
   const careRestoring = useRef(false);
   const showSnackbar = useSnackbarStore((s) => s.show);
 
+  // ── The visit's questions (row 04, CUL-2818; CV-04) ──────────────────────────────
+  // Corrected where they sit: the tick is one tap, the row opens the question's panel in the
+  // page's one sheet. Every write is keyed on the VISIT's id; `lib/visitQuestionWrites.ts`
+  // resolves whether the list lives on its booking or on the visit itself.
+  const online = useIsOnline();
+  const [openQuestionId, setOpenQuestionId] = useState<string | null>(null);
+  const questionPanel = useRef<QuestionPanelHandle>(null);
+  // Counts the lists painted from a write. A focus re-read that began before a write landed
+  // holds the list from before it, so it keeps the questions on screen instead of its own.
+  const questionPaints = useRef(0);
+  // Each question row's node, so focus goes back to the row its sheet was opened from.
+  const questionRows = useRef(new Map<string, HostInstance>());
+  // The plan's and the paperwork's sheets (row 05, CV-05). A SEPARATE piece of state from
+  // `sheet`, and the two are never set together: opening one closes the other, so the page
+  // still presents exactly one `Modal` (CUL-662). `key` is the row to return focus to.
+  const [linkSheet, setLinkSheet] = useState<
+    | { kind: 'add' }
+    | { kind: 'item'; item: VisitLinkedItemRef }
+    | { kind: 'document'; document: { groupId: string; title: string } }
+    | null
+  >(null);
+  const linkRows = useRef(new Map<string, HostInstance>());
+  const questionEdits = useVisitQuestionEdits({
+    owner: detail ? { visitId: detail.visit.id } : null,
+    questions: detail?.questions ?? [],
+    // Painted from the write's own return, into the visit this page is still showing.
+    onChanged: (next) => {
+      questionPaints.current += 1;
+      setDetail((d) => (d ? { ...d, questions: next } : d));
+    },
+  });
+
   const load = useCallback(async () => {
     if (!id) {
       setLoading(false);
       setLoaded(true);
       return;
     }
+    const paintsAtStart = questionPaints.current;
     try {
       // The booking only widens the optional reports section, so its failure never blanks the visit.
       const [read, booking] = await Promise.all([
@@ -144,7 +186,11 @@ export default function VetVisitScreen() {
             readVisitConsequence(read.visit).catch(quiet('consequence', null)),
           ])
         : [null, [] as VisitCareAnswer[], null, null];
-      setDetail(read);
+      setDetail((shown) =>
+        read && shown && shown.visit.id === read.visit.id && questionPaints.current !== paintsAtStart
+          ? { ...read, questions: shown.questions }
+          : read,
+      );
       setBookingId(booking?.id ?? null);
       setRecheckBooking(recheck);
       setCareAnswers(answers ?? []);
@@ -378,9 +424,83 @@ export default function VetVisitScreen() {
   function openSheet(kind: VisitSheetKind) {
     setCrossing(null);
     fieldFailureSaid.current = false;
+    setLinkSheet(null);
     setSheet(kind);
   }
+
+  function openQuestion(question: AppointmentQuestion) {
+    setOpenQuestionId(question.id);
+    openSheet('question');
+  }
+  // The sheet is closed and VoiceOver's focus returns to the row that opened it (CV-04.7).
+  function closeQuestion() {
+    const row = openQuestionId ? questionRows.current.get(openQuestionId) : null;
+    setSheet(null);
+    setOpenQuestionId(null);
+    if (row) setTimeout(() => focusAccessibility(row), 0);
+  }
+  const openQuestionRow =
+    sheet === 'question' && detail ? detail.questions.find((q) => q.id === openQuestionId) ?? null : null;
+  const sheetPanel =
+    sheet === 'question' && openQuestionRow
+      ? {
+          onRequestClose: () => questionPanel.current?.requestClose(),
+          node: (
+            <QuestionPanel
+              ref={questionPanel}
+              question={openQuestionRow}
+              face="visited"
+              online={online}
+              onReword={(text) => questionEdits.reword(openQuestionRow.id, text)}
+              onAnswer={(text) => questionEdits.answer(openQuestionRow.id, text)}
+              onSetAsked={(asked) => questionEdits.setAsked(openQuestionRow.id, asked)}
+              onRemove={() => {
+                // The sheet leaves with the question; a removal that failed was said, and
+                // the row is still there to open again.
+                setSheet(null);
+                setOpenQuestionId(null);
+                void questionEdits.remove(openQuestionRow);
+              }}
+              onClose={closeQuestion}
+            />
+          ),
+        }
+      : sheet === 'addQuestion' && detail
+        ? {
+            onRequestClose: () => setSheet(null),
+            node: (
+              <AddQuestionPanel
+                face="visited"
+                existingCount={detail.questions.length}
+                onClose={() => setSheet(null)}
+                onSubmit={questionEdits.add}
+              />
+            ),
+          }
+        : null;
   const openFact = (field: VisitFactField) => openSheet(field);
+
+  function openLinkSheet(next: NonNullable<typeof linkSheet>) {
+    setCrossing(null);
+    setSheet(null);
+    setLinkSheet(next);
+  }
+  // Closed, and VoiceOver's focus returns to the row that opened it, when it is still there
+  // (a row taken off the visit is gone, and focus is then the platform's to place).
+  function closeLinkSheet() {
+    const key =
+      linkSheet?.kind === 'item' ? linkSheet.item.key
+        : linkSheet?.kind === 'document' ? linkRowKey('document', linkSheet.document.groupId)
+          : null;
+    const row = key ? linkRows.current.get(key) : null;
+    setLinkSheet(null);
+    if (row) setTimeout(() => focusAccessibility(row), 0);
+  }
+  // A door out of a sheet dismisses the sheet first (C-14), then goes.
+  function leaveLinkSheet(go: () => void) {
+    setLinkSheet(null);
+    go();
+  }
 
   const openPlan = () => {
     if (detail) router.push(`/vet-visits/after?visit=${detail.visit.id}&at=plan`);
@@ -530,7 +650,21 @@ export default function VetVisitScreen() {
               onResultsArrived={(source) => void handleResultsArrived(source)}
               pdfAvailable={pdfAvailable}
               resultsBusy={resultsBusy}
+              onAddQuestion={() => openSheet('addQuestion')}
+              onToggleQuestion={questionEdits.toggleAsked}
+              onOpenQuestion={openQuestion}
+              registerQuestionRow={(questionId, node) => {
+                if (node) questionRows.current.set(questionId, node);
+                else questionRows.current.delete(questionId);
+              }}
               reports={reportsNode}
+              onAddToVisit={() => openLinkSheet({ kind: 'add' })}
+              onOpenLinkedItem={(item) => openLinkSheet({ kind: 'item', item })}
+              onOpenPaperwork={(document) => openLinkSheet({ kind: 'document', document })}
+              registerLinkRow={(key, node) => {
+                if (node) linkRows.current.set(key, node);
+                else linkRows.current.delete(key);
+              }}
             />
           )}
         </ScrollView>
@@ -558,9 +692,57 @@ export default function VetVisitScreen() {
         </View>
       ) : null}
 
+      {detail && !editsAsContact && linkSheet?.kind === 'add' ? (
+        <AddToVisitSheet
+          visitId={detail.visit.id}
+          petName={petName}
+          onClose={closeLinkSheet}
+          onChanged={() => void load()}
+          // *Something new* is the real setup, with this visit as its origin: How did it
+          // go?, at the plan, which is where a medication or a trial is started from a visit.
+          onNewMedication={() => leaveLinkSheet(openPlan)}
+          onNewTrial={() => leaveLinkSheet(openPlan)}
+        />
+      ) : null}
+      {detail && !editsAsContact && linkSheet?.kind === 'item' ? (
+        <LinkedItemSheet
+          item={linkSheet.item}
+          visitId={detail.visit.id}
+          onClose={closeLinkSheet}
+          onChanged={() => void load()}
+          onOpenItem={(() => {
+            const { item } = linkSheet;
+            const row = item.kind === 'course'
+              ? detail.medications.find((m) => m.id === item.id)
+              : detail.trials.find((t) => t.id === item.id);
+            if (!row) return null;
+            const door = item.kind === 'course'
+              ? courseDoor(row as VetVisitDetail['medications'][number])
+              : trialDoor(row as VetVisitDetail['trials'][number]);
+            return door ? () => leaveLinkSheet(door) : null;
+          })()}
+        />
+      ) : null}
+      {detail && !editsAsContact && linkSheet?.kind === 'document' ? (
+        <PaperworkSheet
+          document={linkSheet.document}
+          visitId={detail.visit.id}
+          petId={detail.visit.pet_id}
+          onClose={closeLinkSheet}
+          onChanged={() => void load()}
+          onOpenDocument={() => {
+            const { groupId } = linkSheet.document;
+            leaveLinkSheet(() => router.push(`/vet-document/${groupId}`));
+          }}
+        />
+      ) : null}
+
       {detail && !editsAsContact ? (
         <VisitSheet
-          kind={sheet}
+          // A question's sheet whose question has gone (removed on another phone while it
+          // was open) has nothing to show, so it is not opened.
+          kind={isPanelKind(sheet) && !sheetPanel ? null : sheet}
+          panel={sheetPanel}
           visit={detail.visit}
           petName={petName}
           onClose={() => {

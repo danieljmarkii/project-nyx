@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, TouchableOpacity, View, type HostInstance } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { ChipGroup, type ChipGroupOption } from '../ui/ChipGroup';
@@ -147,14 +147,19 @@ export function PlanSettledRow({ glyph, title, subtitle }: { glyph: ReactNode; t
  * mock C1, "Texts · Nov 9 ›"). The whole row is the button, with the shipped chevron; it
  * draws no action box because it starts nothing. One sentence for VoiceOver: title, then date.
  */
-export function PlanDoorRow({ glyph, title, subtitle, onPress }: {
+export function PlanDoorRow({ glyph, title, subtitle, onPress, touchableRef, testID }: {
   glyph: ReactNode;
   title: string;
   subtitle?: string;
   onPress: () => void;
+  /** The row's own node, so a host that opens a sheet from it can return focus to it. */
+  touchableRef?: (node: HostInstance | null) => void;
+  testID?: string;
 }) {
   return (
     <TouchableOpacity
+      ref={touchableRef}
+      testID={testID}
       style={[styles.row, styles.doorRow]}
       onPress={onPress}
       activeOpacity={0.7}
