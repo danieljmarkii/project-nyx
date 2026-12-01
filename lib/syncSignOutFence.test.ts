@@ -300,6 +300,23 @@ describe('every write loop in a pull is fenced per row (CUL-2947)', () => {
     expect(owners).toContain('refreshMedicationCache');
   });
 
+  // The fence is only as early as its starting point. An epoch read after the first await
+  // takes a sign-out that landed during that await as "now", and the whole pull then writes
+  // with a fence that never trips (rls-privacy-reviewer, pass 2).
+  it.each(['hydrateFromCloud', 'refreshFoodCache', 'refreshMedicationCache'])(
+    '%s reads the sign-out epoch before its first await',
+    (name) => {
+      const start = source.findIndex((l) => l.startsWith(`export async function ${name}(`));
+      expect(start).toBeGreaterThanOrEqual(0);
+      const end = source.findIndex((l, i) => i > start && l === '}');
+      const code = source.slice(start + 1, end).filter((l) => !l.trim().startsWith('//'));
+      const epochAt = code.findIndex((l) => l.includes('const epoch = currentSignOutEpoch();'));
+      const firstAwait = code.findIndex((l) => /\bawait\b/.test(l));
+      expect(epochAt).toBeGreaterThanOrEqual(0);
+      expect(firstAwait).toBeGreaterThan(epochAt);
+    },
+  );
+
   it('the scan sees an unfenced loop, and one fenced only before a read', () => {
     expect(unfencedWrites(['await db.runAsync(`INSERT`, []);'])).toHaveLength(1);
     expect(unfencedWrites([
