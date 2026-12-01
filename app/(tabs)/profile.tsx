@@ -32,17 +32,12 @@ import {
   uploadPhoto, compressForUpload, getSignedUrls, markPetPhotoChanged, PET_PHOTOS_BUCKET,
 } from '../../lib/storage';
 import { failureCode } from '../../lib/uploadDiagnostics';
-import { VetFilesCard } from '../../components/vetfiles/VetFilesCard';
-import { VET_FILES_ENTRY_ENABLED } from '../../lib/vetFilesEntry';
 import { VetVisitsCard } from '../../components/vetvisits/VetVisitsCard';
 import {
   buildVetVisitsCardModel, EMPTY_VET_VISITS_HOME, readVetVisitsHome, type VetVisitsHome,
 } from '../../lib/vetVisits';
-import { VET_DOCUMENTS_BUCKET } from '../../lib/vetDocuments';
-import {
-  readVetLibrary, buildVetFilesCardModel, VET_DOCUMENT_SIGNED_URL_TTL_SEC,
-  type VetLibraryRow,
-} from '../../lib/vetDocumentLibrary';
+import { readVetLibrary, type VetLibraryRow } from '../../lib/vetDocumentLibrary';
+import { visitPageHref } from '../../lib/visitPageDoors';
 import { archiveBlockedCopy } from '../../lib/utils';
 import { formatAge } from '../../lib/age';
 import { usePetStore } from '../../store/petStore';
@@ -80,7 +75,6 @@ import {
 } from '../../lib/medications';
 import { deriveMedicationCourses, type MedicationHistoryRegimen } from '../../lib/medicationHistory';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
-import { useHasSavedReports } from '../../hooks/useHasSavedReports';
 import {
   focusScrollY, medFocusScrollY, profileFocusFromParams, profileStartTrialFromParams,
   widgetTrialFromParams,
@@ -243,8 +237,6 @@ export default function ProfileScreen() {
   // (null off-iOS / before the widget index is published), so the profile names
   // the slot instead of leaving the owner to bind by trial and error.
   const widgetSlotLabel = useWidgetSlotLabel(activePet?.id);
-  // Vet report v2 PR-21 (CUL-2301): the library's door shows only once this pet has a sent copy.
-  const hasSavedReports = useHasSavedReports(activePet?.id ?? null);
   // CUL-1856 — the hero reads the same signed link as every avatar disc, and
   // falls back to the initials on the same terms.
   const heroPhoto = usePetPhotoUri(activePet?.photo_path ?? null);
@@ -573,36 +565,36 @@ export default function ProfileScreen() {
 
   const [photoUploading, setPhotoUploading] = useState(false);
 
-  // Vet Files card (B-478 VF-2; preview redesign B-712). Local-first like the
-  // library itself — the read is SQLite, so the card is correct offline and costs no
-  // round-trip. The card previews only the latest document, so at most one thumbnail
-  // touches the network, and only when that document has no local copy of its own.
+  // The Vet card's documents (CV-09.1). Local-first: the read is SQLite, so the count is
+  // correct offline and costs no round-trip. The card shows a count and no thumbnail, so
+  // nothing here signs a URL.
+  //
+  // Held with the PET ID it was read for, like the visits below: a count read for one pet
+  // must never sit under another's name across a switch (the CUL-574 class by staleness),
+  // and an unread library must never read as "nothing saved" (C-12).
   const [vetDocuments, setVetDocuments] = useState<VetLibraryRow[]>([]);
-  const [vetThumbs, setVetThumbs] = useState<Map<string, string>>(new Map());
-  const [vetThumbsLoading, setVetThumbsLoading] = useState(false);
+  const [vetFilesLoadedFor, setVetFilesLoadedFor] = useState<string | null>(null);
+
+  // The pet the newest documents read was started for. A read for the previous pet that
+  // lands after a switch is dropped, so it can never leave the card unread for the new one.
+  const vetFilesReadFor = useRef<string | null>(null);
 
   const loadVetFiles = useCallback(async () => {
-    if (!VET_FILES_ENTRY_ENABLED || !activePet) return;
+    if (!activePet) return;
+    const petId = activePet.id;
+    vetFilesReadFor.current = petId;
     try {
-      const rows = await readVetLibrary(activePet.id);
+      const rows = await readVetLibrary(petId);
+      if (vetFilesReadFor.current !== petId) return;
       setVetDocuments(rows);
-      // Sign only the previewed (latest) document's path, and only when it has no
-      // local file — a device-captured document renders offline from its own copy.
-      const latest = rows[0];
-      if (!latest || latest.localUri) { setVetThumbs(new Map()); return; }
-      setVetThumbsLoading(true);
-      try {
-        setVetThumbs(
-          await getSignedUrls(VET_DOCUMENTS_BUCKET, [latest.storagePath], VET_DOCUMENT_SIGNED_URL_TTL_SEC),
-        );
-      } finally {
-        setVetThumbsLoading(false);
-      }
+      setVetFilesLoadedFor(petId);
     } catch (e) {
-      // The card degrades to its zero state rather than blanking the tab — a
-      // failed read here must never cost the owner the profile.
+      if (vetFilesReadFor.current !== petId) return;
+      // The card withholds its record rather than blanking the tab or claiming an empty
+      // library; the vet page carries the retry.
       console.warn('[Profile] load vet files failed:', e);
       setVetDocuments([]);
+      setVetFilesLoadedFor(null);
     }
   }, [activePet?.id]);
 
@@ -1621,69 +1613,39 @@ export default function ProfileScreen() {
           />
         )}
 
-        {/* ── Vet report (Step 9) ── */}
-        <Card style={styles.sectionGap}>
-          <ThemedText style={styles.sectionTitle}>Vet report</ThemedText>
-          <ThemedText style={styles.reportBlurb}>
-            A clinical summary of {activePet.name}’s symptoms, diet, and trends — view it
-            here, then send it to your vet as a PDF.
-          </ThemedText>
-          <PrimaryButton
-            label="Open vet report"
-            onPress={() => router.push('/report')}
-            style={styles.reportButton}
-          />
-          {hasSavedReports && (
-            <DoorRow
-              testID="profile-all-reports"
-              title="All reports"
-              onPress={() => router.push({ pathname: '/reports', params: { pet: activePet.id } })}
-              accessibilityLabel={`All reports. Every report you sent about ${activePet.name}, each as it was sent.`}
-            />
-          )}
-        </Card>
+        {/* ── Vet (Correct the visit row 09, CV-09.1; round 6 §B1) ──
+            Report, visits and files were three cards here; they are one, and its head
+            opens the one vet page. The card is a namespace module rather than JSX
+            written here.
 
-        {/* ── Vet visits (CUL-900 VV-2, mock A1) ──
-            Between the Vet report card above and Vet Files below, and the order is
-            the argument: the vet cluster reads top-down as report → visits → files.
-            The card is a namespace module rather than JSX written here, the split
-            the beta's flag-off guard enforced (retired at GA, CUL-905).
+            Every door routes to a screen rather than presenting a sheet here: the Pet
+            tab already hosts three RN Modals (edit pet, add medication, start trial),
+            and the owner should land where the row they just created is visible.
 
-            The two zero-state doors and "Open visits" all route to the list rather
-            than presenting the booking sheet here. The Pet tab already hosts three
-            RN Modals (edit pet, add medication, start trial) and the owner should
-            land where the row they just created is visible — the list — rather than
-            on the tab it was booked from. */}
-        {activePet && vetVisitsLoadedFor === activePet.id && (
-          <VetVisitsCard
-            model={buildVetVisitsCardModel(vetVisits)}
-            // The tab is scoped to `activePet`, so here the active pet IS the
-            // record's pet — but the card is handed a NAME, never the store, so no
-            // surface inside it can reach for `activePet` on its own (CUL-574).
-            petName={activePet.name}
-            onOpen={() => router.push('/vet-visits')}
-            onTakeNotes={(id) => router.push(`/vet-visits/at-the-vet?appointment=${id}`)}
-            onGetReady={(id) => router.push({ pathname: '/rundown', params: { appointmentId: id } })}
-            onBook={() => router.push('/vet-visits?add=booked')}
-            onLogPast={() => router.push('/vet-visits?add=happened')}
-            style={styles.sectionGap}
-          />
-        )}
-
-        {/* ── Vet Files (B-478 VF-2, mock A1-r2 / A1z) ──
-            A sibling of the Vet report card, deliberately adjacent: they are the
-            two vet-facing surfaces, and the card's own blurb carries the D14 line
-            saying a saved document does NOT ride along with the report. Gated
-            until VF-3 lands capture — see lib/vetFilesEntry.ts. */}
-        {VET_FILES_ENTRY_ENABLED && (
-          <VetFilesCard
-            model={buildVetFilesCardModel(activePet.name, vetDocuments)}
-            thumbUris={vetThumbs}
-            thumbsLoading={vetThumbsLoading}
-            onPress={() => router.push('/vet-files')}
-            style={styles.sectionGap}
-          />
-        )}
+            The card renders in every read state. Its MODEL is withheld until the
+            visits read has answered for THIS pet (C-12, CUL-1097): unread, the card
+            keeps its report and files doors and shows no record and no add doors. */}
+        <VetVisitsCard
+          model={
+            vetVisitsLoadedFor === activePet.id && vetFilesLoadedFor === activePet.id
+              ? buildVetVisitsCardModel(vetVisits, new Date(), vetDocuments.length)
+              : null
+          }
+          // The tab is scoped to `activePet`, so here the active pet IS the
+          // record's pet — but the card is handed a NAME, never the store, so no
+          // surface inside it can reach for `activePet` on its own (CUL-574).
+          petName={activePet.name}
+          // The pet rides every route that takes one, so the page is about this pet
+          // even if the store's selection moves on the way.
+          onOpen={() => router.push({ pathname: '/vet-visits', params: { pet: activePet.id } })}
+          onOpenVisit={(id) => router.push(visitPageHref(id) as never)}
+          onOpenReport={() => router.push({ pathname: '/report', params: { pet: activePet.id } })}
+          onOpenFiles={() => router.push('/vet-files')}
+          onBook={() => router.push({ pathname: '/vet-visits', params: { pet: activePet.id, add: 'booked' } })}
+          onLogPast={() => router.push({ pathname: '/vet-visits', params: { pet: activePet.id, add: 'happened' } })}
+          onAddDocument={() => router.push('/vet-files')}
+          style={styles.sectionGap}
+        />
 
         {/* Account actions (owner name / Sign out / Delete account) moved to the
             "You" screen (B-283, §4.3) — the Pet tab stays entirely pet-scoped. */}
@@ -1858,14 +1820,6 @@ const styles = StyleSheet.create({
     fontSize: theme.textMD,
     fontWeight: theme.weightMedium,
     color: theme.colorNeutralDark,
-  },
-  reportBlurb: {
-    fontSize: theme.textSM,
-    lineHeight: theme.lineHeightSM,
-    color: theme.colorTextSecondary,
-  },
-  reportButton: {
-    marginTop: theme.space1,
   },
   skeleton: {
     gap: theme.space1_5,

@@ -55,30 +55,40 @@ const appointment: AppointmentDetail = {
 
 const NO_LINKS = { medicationNames: [], trialCount: 0, documentCount: 0, hasNextVisit: false };
 
-function renderCard(model: ReturnType<typeof buildVetVisitsCardModel>, handlers = {}) {
+function renderCard(model: ReturnType<typeof buildVetVisitsCardModel> | null, handlers = {}) {
   const props = {
     onOpen: jest.fn(),
-    onTakeNotes: jest.fn(),
-    onGetReady: jest.fn(),
+    onOpenVisit: jest.fn(),
+    onOpenReport: jest.fn(),
+    onOpenFiles: jest.fn(),
     onBook: jest.fn(),
     onLogPast: jest.fn(),
+    onAddDocument: jest.fn(),
     ...handlers,
   };
   render(<VetVisitsCard model={model} petName="Nyx" {...props} />);
   return props;
 }
 
-describe('the zero state', () => {
-  const empty = buildVetVisitsCardModel({ next: null, later: [], awaiting: [], visits: [] }, NOW);
+const EMPTY_HOME = { next: null, later: [], awaiting: [], visits: [] };
 
-  it('renders E2\'s two doors in place of the appointment and the plan line', () => {
+describe('the zero state', () => {
+  const empty = buildVetVisitsCardModel(EMPTY_HOME, NOW);
+
+  it('renders the add doors in place of the appointment, a document among them (B1)', () => {
     const props = renderCard(empty);
     fireEvent.press(screen.getByText('Add the next visit'));
     fireEvent.press(screen.getByText('Log a visit that already happened'));
+    fireEvent.press(screen.getByText('Add a document'));
     expect(props.onBook).toHaveBeenCalledTimes(1);
     expect(props.onLogPast).toHaveBeenCalledTimes(1);
-    // "Open visits" would be a door onto a screen with nothing on it.
-    expect(screen.queryByText('Open visits')).toBeNull();
+    expect(props.onAddDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the vet report door: the report card it replaced never needed a record', () => {
+    const props = renderCard(empty);
+    fireEvent.press(screen.getByTestId('vet-card-report'));
+    expect(props.onOpenReport).toHaveBeenCalledTimes(1);
   });
 
   it('names the pet, and never calls the state empty at the owner', () => {
@@ -88,126 +98,132 @@ describe('the zero state', () => {
   });
 });
 
-describe('the populated card', () => {
-  it('leads with the appointment and summarises the last visit', () => {
-    const model = buildVetVisitsCardModel(
-      {
-        next: buildAppointmentView(appointment, NOW),
-        later: [],
-        awaiting: [],
-        visits: [buildVisitListRow(visit, { ...NO_LINKS, medicationNames: ['Cerenia'] }, NOW)],
-      },
-      NOW,
-    );
-    const props = renderCard(model);
+describe('one Vet card (CV-09.1; round 6 §B1)', () => {
+  const full = buildVetVisitsCardModel(
+    {
+      next: buildAppointmentView(appointment, NOW),
+      later: [],
+      awaiting: [],
+      visits: [buildVisitListRow(visit, { ...NO_LINKS, medicationNames: ['Cerenia'] }, NOW)],
+    },
+    NOW,
+    3,
+  );
 
-    expect(screen.getByText('1 visit')).toBeTruthy();
-    expect(screen.getByText('Wednesday · 3:00 pm')).toBeTruthy();
-    expect(screen.getByText('Last visit Jul 30 — GI follow-up. Plan: Cerenia.')).toBeTruthy();
-
-    fireEvent.press(screen.getByText('Open visits'));
-    expect(props.onOpen).toHaveBeenCalledTimes(1);
+  it('is titled Vet and counts the visits and the documents in one label', () => {
+    renderCard(full);
+    expect(screen.getByText('Vet')).toBeTruthy();
+    expect(screen.getByText('1 visit · 3 documents')).toBeTruthy();
+    expect(screen.queryByText('Vet visits')).toBeNull();
+    expect(screen.queryByText('Vet Files')).toBeNull();
   });
 
-  it('carries no appointment doors — Get ready and Change arrive with their screens', () => {
-    // VV-5 owns Get ready and VV-4 owns Change. A control rendered here now would
-    // either go nowhere or be `disabled`, which is an accessibility claim that a
-    // control exists and is unavailable (C-7).
-    const model = buildVetVisitsCardModel(
-      { next: buildAppointmentView(appointment, NOW), later: [], awaiting: [], visits: [] },
+  it('the head opens the vet page, and is a real button that says where it goes', () => {
+    const props = renderCard(full);
+    const head = screen.getByTestId('vet-card-open');
+    expect(head.props.accessibilityRole).toBe('button');
+    expect(head.props.accessibilityLabel).toBe('Nyx’s vet page, 1 visit · 3 documents');
+    fireEvent.press(head);
+    expect(props.onOpen).toHaveBeenCalledTimes(1);
+    expect(props.onOpenVisit).not.toHaveBeenCalled();
+  });
+
+  it('leads with the appointment and summarises the last visit', () => {
+    renderCard(full);
+    expect(screen.getByText('Wednesday · 3:00 pm')).toBeTruthy();
+    expect(screen.getByText('Last visit Jul 30 — GI follow-up. Plan: Cerenia.')).toBeTruthy();
+  });
+
+  it('the block and Open Nyx’s visit both open the one page for the NEXT booking’s own id', () => {
+    const props = renderCard(full);
+    // The hint says where it goes: the one page, no longer Get ready.
+    expect(screen.getByLabelText(/Riverside/).props.accessibilityHint).toBe('Opens this visit');
+    fireEvent.press(screen.getByLabelText(/Riverside/));
+    fireEvent.press(screen.getByText('Open Nyx’s visit'));
+    expect(props.onOpenVisit).toHaveBeenCalledTimes(2);
+    expect(props.onOpenVisit).toHaveBeenNthCalledWith(1, 'a1');
+    expect(props.onOpenVisit).toHaveBeenNthCalledWith(2, 'a1');
+    expect(props.onOpen).not.toHaveBeenCalled();
+  });
+
+  it('carries the report and the files as two rows, each its own door', () => {
+    const props = renderCard(full);
+    fireEvent.press(screen.getByTestId('vet-card-report'));
+    expect(props.onOpenReport).toHaveBeenCalledTimes(1);
+    expect(props.onOpenFiles).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByTestId('vet-card-files'));
+    expect(props.onOpenFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it('the Files row says a saved document does not go with the report (D14)', () => {
+    renderCard(full);
+    expect(screen.getByText('3 documents, shared one at a time. Not sent with the report.')).toBeTruthy();
+  });
+
+  it('offers no visit door when nothing is booked, and none of the retired doors', () => {
+    const pastOnly = buildVetVisitsCardModel(
+      { ...EMPTY_HOME, visits: [buildVisitListRow(visit, NO_LINKS, NOW)] },
       NOW,
     );
-    renderCard(model);
-    expect(screen.queryByText(/Get ready/i)).toBeNull();
-    expect(screen.queryByText(/^Change$/)).toBeNull();
+    const props = renderCard(pastOnly);
+    expect(screen.queryByText(/Open Nyx’s visit/)).toBeNull();
+    expect(screen.queryByText('Take notes')).toBeNull();
+    expect(screen.queryByText('Open visits')).toBeNull();
+    expect(screen.queryByText('How did it go?')).toBeNull();
+    expect(props.onOpenVisit).not.toHaveBeenCalled();
   });
 
   it('shows a first booking without the zero state, and with no count or plan line', () => {
     const model = buildVetVisitsCardModel(
-      { next: buildAppointmentView(appointment, NOW), later: [], awaiting: [], visits: [] },
+      { ...EMPTY_HOME, next: buildAppointmentView(appointment, NOW) },
       NOW,
     );
     renderCard(model);
-    expect(screen.getByText('Open visits')).toBeTruthy();
+    expect(model.isEmpty).toBe(false);
+    expect(model.countLabel).toBeNull();
     expect(screen.queryByText('Add the next visit')).toBeNull();
-    // No count label: "0 visits" over a real appointment would be a complaint
-    // about the record rather than a fact about the card.
-    expect(screen.queryByText(/^\d+ visits?$/)).toBeNull();
-    expect(screen.queryByText(/^Last visit/)).toBeNull();
-  });
-
-  it('reads the appointment as one sentence rather than four fragments', () => {
-    const model = buildVetVisitsCardModel(
-      { next: buildAppointmentView(appointment, NOW), later: [], awaiting: [], visits: [] },
-      NOW,
-    );
-    renderCard(model);
-    expect(
-      screen.getByLabelText('Wednesday · 3:00 pm, Riverside Animal Hospital · Dr. Chen · ear recheck'),
-    ).toBeTruthy();
+    expect(screen.queryByText(/Last visit/)).toBeNull();
   });
 });
 
-describe('the notes door (CUL-966)', () => {
-  const booked = buildVetVisitsCardModel(
-    { next: buildAppointmentView(appointment, NOW), later: [], awaiting: [], visits: [] },
+describe('CV-09.3: the empty test counts a passed booking', () => {
+  const awaitingOnly = buildVetVisitsCardModel(
+    { ...EMPTY_HOME, awaiting: [buildAppointmentView({ ...appointment, scheduled_at: composeScheduledAt(new Date(2026, 8, 1), null) }, NOW)] },
     NOW,
   );
 
-  it('carries the notes door for the next appointment, with its OWN id', () => {
-    // The Pet tab is the only surface that reaches a booking at booking distance:
-    // Home's strip spans five days and Get ready is reached through it. Without this
-    // the notes sit four taps behind *Open visits*, which is what the PM hit.
-    const props = renderCard(booked);
-    fireEvent.press(screen.getByText('Take notes'));
-    expect(props.onTakeNotes).toHaveBeenCalledTimes(1);
-    expect(props.onTakeNotes).toHaveBeenCalledWith('a1');
+  it('a pet whose only row is a booking waiting on an answer is not the empty card', () => {
+    renderCard(awaitingOnly);
+    expect(awaitingOnly.isEmpty).toBe(false);
+    expect(screen.queryByText('Add the next visit')).toBeNull();
+    expect(screen.getByText('1 booking is waiting on your answer')).toBeTruthy();
   });
 
-  it('reads "Your notes" once notes exist, and still opens the same booking', () => {
-    const withNotes = buildVetVisitsCardModel(
-      {
-        next: buildAppointmentView({ ...appointment, notes_draft: 'Ask about the ear' }, NOW),
-        later: [],
-        awaiting: [],
-        visits: [],
-      },
-      NOW,
-    );
-    const props = renderCard(withNotes);
-    expect(screen.queryByText('Take notes')).toBeNull();
-    fireEvent.press(screen.getByText('Your notes'));
-    expect(props.onTakeNotes).toHaveBeenCalledWith('a1');
-    expect(screen.getByLabelText('Your notes for Nyx’s visit')).toBeTruthy();
+  it('never leads with it: the block is the NEXT booking, and a passed one is not next', () => {
+    renderCard(awaitingOnly);
+    expect(awaitingOnly.next).toBeNull();
+    expect(screen.queryByText(/Open Nyx’s visit/)).toBeNull();
   });
 
-  it('never offers "How did it go?" here — that door is gated and is the list\'s', () => {
-    renderCard(booked);
-    expect(screen.queryByText('How did it go?')).toBeNull();
-  });
-
-  it('renders no notes door when there is no next appointment', () => {
-    const pastOnly = buildVetVisitsCardModel(
-      { next: null, later: [], awaiting: [], visits: [buildVisitListRow(visit, NO_LINKS, NOW)] },
-      NOW,
-    );
-    renderCard(pastOnly);
-    expect(screen.queryByText('Take notes')).toBeNull();
+  it('a pet with only a document is not the empty card either', () => {
+    const docsOnly = buildVetVisitsCardModel(EMPTY_HOME, NOW, 1);
+    renderCard(docsOnly);
+    expect(docsOnly.isEmpty).toBe(false);
+    expect(screen.getByText('1 document')).toBeTruthy();
+    expect(screen.queryByText('Add the next visit')).toBeNull();
   });
 });
 
-// CUL-987 D1 — the block on the Pet tab is the door to Get ready.
-describe('the appointment block opens Get ready (CUL-987 D1)', () => {
-  it('hands the NEXT appointment’s id to Get ready', () => {
-    const model = buildVetVisitsCardModel(
-      { next: buildAppointmentView(appointment, NOW), later: [], awaiting: [], visits: [] },
-      NOW,
-    );
-    const props = renderCard(model);
-    fireEvent.press(screen.getByLabelText(/Riverside/));
-    expect(props.onGetReady).toHaveBeenCalledWith(appointment.id);
-    // Not the notes door, which is its own control under the block.
-    expect(props.onTakeNotes).not.toHaveBeenCalled();
+describe('the unread card (C-12)', () => {
+  it('shows no record and no add doors, and keeps the report and files doors', () => {
+    const props = renderCard(null);
+    expect(screen.queryByText('Add the next visit')).toBeNull();
+    expect(screen.queryByText(/document/)).toBeNull();
+    expect(screen.getByTestId('vet-card-open').props.accessibilityLabel).toBe('Nyx’s vet page');
+    fireEvent.press(screen.getByTestId('vet-card-report'));
+    fireEvent.press(screen.getByTestId('vet-card-files'));
+    expect(props.onOpenReport).toHaveBeenCalledTimes(1);
+    expect(props.onOpenFiles).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -234,7 +250,7 @@ describe('the logging door, flag on', () => {
     expect(screen.getByText('Add the next visit')).toBeTruthy();
   });
 
-  it('A3 (R10): a card with a visit and no booking gains the button under Open visits', () => {
+  it('A3 (R10): a card with a visit and no booking carries the logging button', () => {
     const model = buildVetVisitsCardModel(
       { next: null, later: [], awaiting: [], visits: [buildVisitListRow(visit, NO_LINKS, NOW)] },
       NOW,
@@ -244,7 +260,7 @@ describe('the logging door, flag on', () => {
       .findAll((n: ReactTestInstance) => typeof n.props.label === 'string' && typeof n.type !== 'string' && n.props.onPress)
       .map((n: ReactTestInstance) => n.props.label as string)
       .filter((l: string, i: number, a: string[]) => a.indexOf(l) === i);
-    expect(labels.slice(-2)).toEqual(['Open visits', 'Log a visit, call, text or email']);
+    expect(labels).toEqual(['Log a visit, call, text or email']);
     fireEvent.press(screen.getByText('Log a visit, call, text or email'));
     expect(props.onLogPast).toHaveBeenCalledTimes(1);
     expect(props.onOpen).not.toHaveBeenCalled();
@@ -268,13 +284,13 @@ describe('the logging door, flag on', () => {
 });
 
 describe('the logging door, flag off (R10 is gated)', () => {
-  it('a card with a visit carries Open visits alone, as shipped', () => {
+  it('a card with a visit carries no logging door', () => {
     const model = buildVetVisitsCardModel(
       { next: null, later: [], awaiting: [], visits: [buildVisitListRow(visit, NO_LINKS, NOW)] },
       NOW,
     );
     renderCard(model);
-    expect(screen.getByText('Open visits')).toBeTruthy();
+    expect(screen.getByTestId('vet-card-open')).toBeTruthy();
     expect(screen.queryByText(/call, text or email/)).toBeNull();
     expect(screen.queryByText('Log a visit that already happened')).toBeNull();
   });

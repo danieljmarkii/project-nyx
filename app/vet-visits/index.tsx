@@ -4,11 +4,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
 import { Header, SectionLabel } from '../../components/ui';
+import { DoorRow } from '../../components/ui/DoorRow';
 import { ThemedText } from '../../components/ui/ThemedText';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { AppointmentBlock } from '../../components/vetvisits/AppointmentBlock';
 import { AppointmentActions } from '../../components/vetvisits/AppointmentActions';
 import { CancelledRow } from '../../components/vetvisits/CancelledRow';
+import { VetAddSheet, type VetAddChoice } from '../../components/vetvisits/VetAddSheet';
 import { VisitRow } from '../../components/vetvisits/VisitRow';
 import { useEn14 } from '../../hooks/useFollowUps';
 import { useVetContactsOn } from '../../hooks/useVetContacts';
@@ -24,6 +26,9 @@ import type { ReminderAppointment } from '../../lib/vetReminders';
 import { readReminderInputs } from '../../lib/vetVisits';
 import { howDidItGoHref, takeNotesHref, visitPageHref } from '../../lib/visitPageDoors';
 import { useAppActive } from '../../hooks/useAppActive';
+import { useHasSavedReports } from '../../hooks/useHasSavedReports';
+import { readVetLibrary, type VetLibraryRow } from '../../lib/vetDocumentLibrary';
+import { groupFilesForVetPage } from '../../lib/vetPageFiles';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { syncPendingVetAppointments, syncPendingVetVisits } from '../../lib/sync';
 import { useSnackbarStore } from '../../store/snackbarStore';
@@ -52,7 +57,13 @@ function listNames(names: string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-// Vet visits — the list (CUL-900 VV-2; mocks E1, E2, E3).
+// The vet page (Correct the visit row 09, CV-09; round 6 §B2), grown from the Vet visits
+// list (CUL-900 VV-2; mocks E1, E2, E3).
+//
+// ONE PAGE FOR EVERYTHING VET-SHAPED, in the order CV-09.2 rules: what is next, the report
+// row, *Waiting on you*, the visits, the files grouped by the visit they came from and
+// then the ones from no visit, *Didn't happen*. Nothing is stored twice: the files are
+// Vet Files' own rows, grouped here and opened there.
 //
 // The screen holds the reads and the writes; the DRAWING lives in
 // components/vetvisits/. During the beta a flag-off guard enforced that split by
@@ -106,6 +117,11 @@ export default function VetVisitsScreen() {
   const [calls, setCalls] = useState<CallView[]>([]);
   // *Didn't happen* (CUL-2823): the pet's cancelled bookings, each with its way back.
   const [cancelled, setCancelled] = useState<CancelledAppointment[]>([]);
+  // The pet's documents, for the Files section (CV-09.2). Read for the SCREEN's pet.
+  const [documents, setDocuments] = useState<VetLibraryRow[]>([]);
+  const hasSavedReports = useHasSavedReports(petId);
+  // The one add's question (CV-09.4), up before the booking sheet and never with it.
+  const [choosing, setChoosing] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const cancelling = useRef(new Set<string>());
   const showSnackbar = useSnackbarStore((st) => st.show);
@@ -177,15 +193,17 @@ export default function VetVisitsScreen() {
     }
     try {
       // Engines v3 PR-36: the pet's calls, read only while EN-14 is on (flag-off reads nothing).
-      const [next, pre, gone, callViews] = await Promise.all([
+      const [next, pre, gone, docs, callViews] = await Promise.all([
         readVetVisitsHome(petId),
         readVisitPrefill(petId),
         readCancelledAppointments(petId),
+        readVetLibrary(petId),
         en14 ? readCallsForPet(petId) : Promise.resolve([] as CallView[]),
       ]);
       setHome(next);
       setPrefill(pre);
       setCancelled(gone);
+      setDocuments(docs);
       setCalls(callViews);
       setFailed(false);
       setLoaded(true);
@@ -417,28 +435,56 @@ export default function VetVisitsScreen() {
   const isEmpty =
     loaded && home.visits.length === 0 && home.next === null && home.awaiting.length === 0 && calls.length === 0 &&
     // A cancelled booking is still something the owner put here, with a way back.
-    cancelled.length === 0;
+    cancelled.length === 0 &&
+    // So is a saved document: this page is the door to it (CV-09.2).
+    documents.length === 0;
+  const fileGroups = groupFilesForVetPage(documents, home.visits);
+  // Vet Files reads the app's ACTIVE pet, not a pet a route names. This page is about its
+  // own captured pet (AC 11), so its doors into the library are offered only while the two
+  // are the same pet: a door that opened another pet's files under this pet's name would
+  // be the CUL-574 class. A visit's group opens the visit, which is scoped by its own id.
+  const libraryIsThisPet = activePet?.id === petId;
+
+  function openLibrary() {
+    // Asked again at the tap: the store may have moved since this render.
+    if (usePetStore.getState().activePet?.id !== petId) return;
+    router.push('/vet-files');
+  }
+
+  function onChooseAdd(choice: VetAddChoice) {
+    setChoosing(false);
+    if (choice === 'document') openLibrary();
+    else setSheetMode(choice);
+  }
   const otherPets = pets
     .filter((p) => p.id !== petId)
     .map((p) => ({ id: p.id, name: p.name }));
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      {/* While the add's question is up, the page behind it leaves the accessibility tree.
+          `accessibilityViewIsModal` on the layer does that on iOS only; this is Android's
+          half (C-14). */}
+      <View
+        style={styles.page}
+        importantForAccessibility={choosing && !sheetMode ? 'no-hide-descendants' : 'auto'}
+        testID="vet-page-body"
+      >
       <Header
         leading="back"
         // canGoBack-guarded: this route is reachable by direct link, and a cold
         // deep link has nothing to pop (the Vet Files precedent).
         onLeadingPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/profile'))}
-        title={isEmpty ? 'Vet visits' : undefined}
+        title={isEmpty ? 'Vet' : undefined}
         right={
           // Hidden on the empty state, where the two doors already own the action.
           isEmpty || !loaded ? undefined : (
             <TouchableOpacity
-              onPress={() => setSheetMode('booked')}
+              onPress={() => setChoosing(true)}
               activeOpacity={0.7}
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
               accessibilityRole="button"
-              accessibilityLabel={`Add a visit for ${petName}`}
+              accessibilityLabel={`Add to ${petName}\u2019s vet record`}
             >
               <ThemedText style={styles.addLabel}>Add</ThemedText>
             </TouchableOpacity>
@@ -453,7 +499,7 @@ export default function VetVisitsScreen() {
       ) : failed ? (
         <View style={styles.centre}>
           <ThemedText style={styles.failedText}>
-            {petName}’s visits could not be read just now.
+            {petName}’s vet record could not be read just now.
           </ThemedText>
           <TouchableOpacity
             onPress={() => {
@@ -468,15 +514,27 @@ export default function VetVisitsScreen() {
           </TouchableOpacity>
         </View>
       ) : isEmpty ? (
-        <VetVisitsEmptyState
-          petName={petName}
-          onBook={() => setSheetMode('booked')}
-          onLogPast={() => setSheetMode('happened')}
-        />
+        <>
+          <VetVisitsEmptyState
+            petName={petName}
+            onBook={() => setSheetMode('booked')}
+            onLogPast={() => setSheetMode('happened')}
+          />
+          {/* The report needs no visit to exist, so its door is on the empty page too. */}
+          <View style={styles.emptyReport}>
+            <DoorRow
+              testID="vet-page-report-row"
+              title="Vet report"
+              detail={`A clinical summary of ${petName}\u2019s record, to view and send`}
+              onPress={() => petId && router.push({ pathname: '/report', params: { pet: petId } })}
+              accessibilityLabel={`Vet report. A clinical summary of ${petName}\u2019s record, to view and send.`}
+            />
+          </View>
+        </>
       ) : (
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           <View style={styles.titleBlock}>
-            <ThemedText style={styles.pageTitle}>Vet visits</ThemedText>
+            <ThemedText style={styles.pageTitle}>Vet</ThemedText>
             <ThemedText style={styles.pageSub}>{petName}</ThemedText>
           </View>
 
@@ -552,6 +610,27 @@ export default function VetVisitsScreen() {
               ))}
             </View>
           ) : null}
+
+          {/* The report row (CV-09.2; frame B2): one row, under what is next and above
+              everything already on the record. It names this page's pet on the route, so
+              the report is this pet's whatever the store holds. */}
+          <View style={styles.section} testID="vet-page-report">
+            <DoorRow
+              testID="vet-page-report-row"
+              title="Vet report"
+              detail={`A clinical summary of ${petName}\u2019s record, to view and send`}
+              onPress={() => petId && router.push({ pathname: '/report', params: { pet: petId } })}
+              accessibilityLabel={`Vet report. A clinical summary of ${petName}\u2019s record, to view and send.`}
+            />
+            {hasSavedReports ? (
+              <DoorRow
+                testID="vet-page-all-reports"
+                title="All reports"
+                onPress={() => petId && router.push({ pathname: '/reports', params: { pet: petId } })}
+                accessibilityLabel={`All reports. Every report you sent about ${petName}, each as it was sent.`}
+              />
+            ) : null}
+          </View>
 
           {home.awaiting.length > 0 ? (
             <View style={styles.section}>
@@ -642,6 +721,57 @@ export default function VetVisitsScreen() {
             </View>
           ) : null}
 
+          {/* Files (CV-09.2; frame B2): the pet's documents under the visit they came from,
+              then the ones from no visit. A visit's group opens that visit, whose Paperwork
+              section lists them; the unfiled group opens the library. The line under them
+              is Vet Files' D14 honesty line, kept because the report row now sits on the
+              same page: a saved document does not go with the report. */}
+          {fileGroups.length > 0 ? (
+            <View style={styles.section} testID="vet-page-files">
+              <SectionLabel label={`Files \u00b7 ${documents.length}`} header />
+              <View style={styles.list}>
+                {fileGroups.map((group) =>
+                  group.visitId ? (
+                    <DoorRow
+                      key={group.visitId}
+                      testID={`vet-page-files-${group.visitId}`}
+                      title={group.title}
+                      detail={group.detail}
+                      onPress={() => router.push(`/vet-visits/${group.visitId}`)}
+                      accessibilityLabel={`${group.title}. ${group.detail}. Opens the visit.`}
+                    />
+                  ) : libraryIsThisPet ? (
+                    <DoorRow
+                      key="unfiled"
+                      testID="vet-page-files-unfiled"
+                      title={group.title}
+                      detail={group.detail}
+                      onPress={openLibrary}
+                      accessibilityLabel={`${group.title}. ${group.detail}. Opens ${petName}\u2019s files.`}
+                    />
+                  ) : (
+                    // No door exists in this state, so no control is drawn (C-7).
+                    <View key="unfiled" style={styles.inertRow} accessible testID="vet-page-files-unfiled-inert">
+                      <ThemedText style={styles.inertTitle}>{group.title}</ThemedText>
+                      <ThemedText style={styles.inertDetail}>{group.detail}</ThemedText>
+                    </View>
+                  ),
+                )}
+              </View>
+              {libraryIsThisPet ? (
+                <DoorRow
+                  testID="vet-page-files-all"
+                  title="All files"
+                  onPress={openLibrary}
+                  accessibilityLabel={`All of ${petName}\u2019s files`}
+                />
+              ) : null}
+              <ThemedText style={styles.awaitingNote}>
+                Shared one at a time. Not sent with the vet report.
+              </ThemedText>
+            </View>
+          ) : null}
+
           {/* Didn't happen (CUL-2823; spec §4.5 D4, mock D1). Rendered only when it has a
               row. Removed and didn't happen share it, since both are the same fact on the
               record; each row keeps its questions and notes and offers the way back. */}
@@ -662,6 +792,21 @@ export default function VetVisitsScreen() {
           ) : null}
         </ScrollView>
       )}
+      </View>
+
+      {/* The one add's question (CV-09.4). A layer, not a Modal, and never up with the
+          booking sheet: see `VetAddSheet`. */}
+      {choosing && !sheetMode ? (
+        <VetAddSheet
+          petName={petName}
+          happenedLabel={
+            contactsOn ? 'A visit, call, text or email that already happened' : 'A visit that already happened'
+          }
+          showDocument={libraryIsThisPet}
+          onChoose={onChooseAdd}
+          onClose={() => setChoosing(false)}
+        />
+      ) : null}
 
       {sheetMode ? (
         <BookVisitSheet
@@ -697,6 +842,13 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colorNeutralLight,
+  },
+  page: {
+    flex: 1,
+  },
+  emptyReport: {
+    paddingHorizontal: theme.space3,
+    paddingBottom: theme.space4,
   },
   centre: {
     flex: 1,
@@ -770,6 +922,24 @@ const styles = StyleSheet.create({
   },
   list: {
     marginTop: 4,
+  },
+  inertRow: {
+    minHeight: theme.hitTarget,
+    justifyContent: 'center',
+    paddingVertical: theme.space1_5,
+    borderTopWidth: 1,
+    borderTopColor: theme.colorBorder,
+    gap: theme.spaceMicro,
+  },
+  inertTitle: {
+    fontSize: theme.textMD,
+    fontWeight: theme.weightMedium,
+    color: theme.colorTextPrimary,
+  },
+  inertDetail: {
+    fontSize: theme.textSM,
+    lineHeight: theme.lineHeightSM,
+    color: theme.colorTextSecondary,
   },
   awaitingNote: {
     fontSize: theme.textXS,

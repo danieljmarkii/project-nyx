@@ -90,6 +90,14 @@ jest.mock('../../lib/vetVisits', () => {
   };
 });
 
+// The vet page's own reads (CV-09.2): the pet's documents and whether a report was sent.
+type MockDoc = { id: string; groupId: string; title: string; vetVisitId: string | null };
+let mockDocsByPet: Record<string, MockDoc[]> = {};
+const mockReadLibrary = jest.fn(async (petId: string) => mockDocsByPet[petId] ?? []);
+jest.mock('../../lib/vetDocumentLibrary', () => ({ readVetLibrary: (petId: string) => mockReadLibrary(petId) }));
+let mockHasSavedReports = false;
+jest.mock('../../hooks/useHasSavedReports', () => ({ useHasSavedReports: () => mockHasSavedReports }));
+
 // Engines v3 PR-36: EN-14's gate and the call read. Off by default, so every test above the
 // calls block runs the flag-off screen, which reads no call.
 let mockEn14 = false;
@@ -121,7 +129,9 @@ const PET_B = { id: 'pet-b', name: 'Juniper' };
 let mockStoreState: { pets: Array<{ id: string; name: string }>; activePet: { id: string; name: string } | null };
 
 jest.mock('../../store/petStore', () => ({
-  usePetStore: (sel: (s: unknown) => unknown) => sel(mockStoreState),
+  usePetStore: Object.assign((sel: (s: unknown) => unknown) => sel(mockStoreState), {
+    getState: () => mockStoreState,
+  }),
   resolveRecordPetName: (pets: Array<{ id: string; name: string }>, id: string | null) =>
     (id ? pets.find((p) => p.id === id)?.name : null) || 'your pet',
 }));
@@ -136,6 +146,8 @@ beforeEach(() => {
   mockParams = {};
   mockHome = { next: null, later: [], awaiting: [], visits: [] };
   mockCancelled = [];
+  mockDocsByPet = {};
+  mockHasSavedReports = false;
   mockChanged.clear();
   useSnackbarStore.getState().hide();
   useSnackbarStore.setState({ payload: null });
@@ -959,5 +971,225 @@ describe('CUL-2830 — a call reads as a call on a phone whose switch is off', (
     expect(screen.queryByText('Visit on Nov 9')).toBeNull();
     expect(screen.queryByText('Visit')).toBeNull();
     expect(screen.getByText('Recheck')).toBeTruthy();
+  });
+});
+
+// ── Correct the visit row 09 (CUL-2928): the one vet page (CV-09; round 6 §B2, §B3) ──
+
+describe('the vet page (CV-09)', () => {
+  const { router } = jest.requireMock('expo-router') as { router: { push: jest.Mock } };
+  const daysOut = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+  const appt = (id: string, n: number) => ({
+    id, petId: 'pet-a', scheduledAt: daysOut(n), stamp: { day: '16', month: 'Sep' },
+    when: `when-${id}`, day: `day-${id}`, where: 'Completely Cat Clinic', isToday: false, hasNotes: false,
+  });
+  const visitRow = (id: string, visitedAt: string, title: string) => ({
+    id, petId: 'pet-a', visitedAt, stamp: { day: '16', month: 'Jul' }, title, where: 'Completely Cat Clinic',
+    tags: [], channel: 'in_clinic' as const,
+  });
+  const doc = (id: string, title: string, vetVisitId: string | null): MockDoc => ({ id, groupId: id, title, vetVisitId });
+  const year = new Date().getFullYear();
+
+  function fullRecord() {
+    mockHome = {
+      next: appt('next', 4),
+      later: [],
+      awaiting: [appt('passed', -7)],
+      visits: [visitRow('v-jul', `${year}-07-16`, 'Ear infection')],
+    };
+    mockCancelled = [{ id: 'c1', petId: 'pet-a', scheduledAt: daysOut(-8), title: 'Recheck', date: 'Nov 6', kept: null }];
+    mockDocsByPet = {
+      'pet-a': [doc('d1', 'Discharge sheet', 'v-jul'), doc('d2', 'Vaccination certificate', null), doc('d3', 'Insurance letter', null)],
+      'pet-b': [doc('d9', 'Juniper bloodwork', null)],
+    };
+  }
+
+  it('CV-09.2: orders what is next, the report, Waiting on you, the visits, the files, Didn’t happen', async () => {
+    fullRecord();
+    render(<VetVisitsScreen />);
+    await screen.findByText('Waiting on you');
+    const tree = JSON.stringify(screen.toJSON());
+    const at = [
+      '"Next"', 'vet-page-report-row', '"Waiting on you"', '"Past"', 'vet-page-files', 'vet-visits-didnt-happen',
+    ].map((marker) => tree.indexOf(marker));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  it('is titled Vet and names its pet', async () => {
+    fullRecord();
+    render(<VetVisitsScreen />);
+    expect(await screen.findByText('Vet')).toBeTruthy();
+    expect(screen.queryByText('Vet visits')).toBeNull();
+    expect(screen.getByText('Nyx')).toBeTruthy();
+  });
+
+  it('the report row opens the report for THIS page’s pet; All reports only once one was sent', async () => {
+    fullRecord();
+    render(<VetVisitsScreen />);
+    fireEvent.press(await screen.findByTestId('vet-page-report-row'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/report', params: { pet: 'pet-a' } });
+    expect(screen.queryByTestId('vet-page-all-reports')).toBeNull();
+  });
+
+  it('All reports renders once a copy was sent, and names the pet on its route', async () => {
+    fullRecord();
+    mockHasSavedReports = true;
+    render(<VetVisitsScreen />);
+    fireEvent.press(await screen.findByTestId('vet-page-all-reports'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/reports', params: { pet: 'pet-a' } });
+  });
+
+  it('groups the files by the visit they came from, then the ones from no visit', async () => {
+    fullRecord();
+    render(<VetVisitsScreen />);
+    expect(await screen.findByText('Files · 3')).toBeTruthy();
+    expect(screen.getByText('Jul 16 · Ear infection')).toBeTruthy();
+    expect(screen.getByText('Discharge sheet')).toBeTruthy();
+    expect(screen.getByText('Not from a visit')).toBeTruthy();
+    expect(screen.getByText('Vaccination certificate · Insurance letter')).toBeTruthy();
+    expect(screen.getByText('Shared one at a time. Not sent with the vet report.')).toBeTruthy();
+
+    // A visit's group opens the visit; the unfiled group opens the library.
+    fireEvent.press(screen.getByTestId('vet-page-files-v-jul'));
+    expect(router.push).toHaveBeenLastCalledWith('/vet-visits/v-jul');
+    fireEvent.press(screen.getByTestId('vet-page-files-unfiled'));
+    expect(router.push).toHaveBeenLastCalledWith('/vet-files');
+  });
+
+  it('renders no Files section when the pet has no documents', async () => {
+    fullRecord();
+    mockDocsByPet = {};
+    render(<VetVisitsScreen />);
+    await screen.findByText('Waiting on you');
+    expect(screen.queryByTestId('vet-page-files')).toBeNull();
+  });
+
+  it('a record holding only a document is not the empty state', async () => {
+    mockDocsByPet = { 'pet-a': [doc('d2', 'Vaccination certificate', null)] };
+    render(<VetVisitsScreen />);
+    expect(await screen.findByText('Files · 1')).toBeTruthy();
+    expect(screen.queryByText('Nyx’s visits, in one place')).toBeNull();
+  });
+
+  it('the empty page keeps the report door: the report needs no visit', async () => {
+    render(<VetVisitsScreen />);
+    await screen.findByText('Nyx’s visits, in one place');
+    fireEvent.press(screen.getByTestId('vet-page-report-row'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/report', params: { pet: 'pet-a' } });
+  });
+
+  it('while the add’s question is up, the page behind it leaves the accessibility tree (Android)', async () => {
+    fullRecord();
+    render(<VetVisitsScreen />);
+    const body = () => screen.getByTestId('vet-page-body', { includeHiddenElements: true });
+    await screen.findByText('Waiting on you');
+    expect(body().props.importantForAccessibility).toBe('auto');
+    fireEvent.press(screen.getByLabelText('Add to Nyx’s vet record'));
+    expect(body().props.importantForAccessibility).toBe('no-hide-descendants');
+    fireEvent.press(screen.getByTestId('vet-add-done', { includeHiddenElements: true }));
+    expect(body().props.importantForAccessibility).toBe('auto');
+  });
+
+  describe('CV-09.4: one add, which asks first', () => {
+    it('Add asks the question and opens no booking sheet until it is answered', async () => {
+      fullRecord();
+      render(<VetVisitsScreen />);
+      fireEvent.press(await screen.findByLabelText('Add to Nyx’s vet record'));
+      expect(screen.getByText('Add to Nyx’s vet record')).toBeTruthy();
+      expect(screen.getByText('The next visit')).toBeTruthy();
+      expect(screen.getByText('A visit that already happened')).toBeTruthy();
+      expect(screen.getByText('A document')).toBeTruthy();
+      expect(mockBook).not.toHaveBeenCalled();
+      expect(screen.queryByText('Add visit')).toBeNull();
+    });
+
+    it('The next visit books, under this page’s pet', async () => {
+      fullRecord();
+      render(<VetVisitsScreen />);
+      fireEvent.press(await screen.findByLabelText('Add to Nyx’s vet record'));
+      fireEvent.press(screen.getByTestId('vet-add-booked'));
+      // The question leaves before the sheet rises: never two layers (C-14).
+      expect(screen.queryByTestId('vet-add-layer')).toBeNull();
+      fireEvent.press(await screen.findByText('Add the appointment'));
+      await waitFor(() => expect(mockBook).toHaveBeenCalledTimes(1));
+      expect(mockBook.mock.calls[0][0].petId).toBe('pet-a');
+      expect(mockLog).not.toHaveBeenCalled();
+    });
+
+    it('A visit that already happened logs one', async () => {
+      fullRecord();
+      render(<VetVisitsScreen />);
+      fireEvent.press(await screen.findByLabelText('Add to Nyx’s vet record'));
+      fireEvent.press(screen.getByTestId('vet-add-happened'));
+      fireEvent.press(await screen.findByText(/Save .*’s visit/));
+      await waitFor(() => expect(mockLog).toHaveBeenCalledTimes(1));
+      expect(mockLog.mock.calls[0][0].petId).toBe('pet-a');
+      expect(mockBook).not.toHaveBeenCalled();
+    });
+
+    it('A document opens Vet Files’ own add, and closes the question', async () => {
+      fullRecord();
+      render(<VetVisitsScreen />);
+      fireEvent.press(await screen.findByLabelText('Add to Nyx’s vet record'));
+      fireEvent.press(screen.getByTestId('vet-add-document'));
+      expect(router.push).toHaveBeenLastCalledWith('/vet-files');
+      expect(screen.queryByTestId('vet-add-layer')).toBeNull();
+    });
+
+    it('Done closes it and writes nothing', async () => {
+      fullRecord();
+      render(<VetVisitsScreen />);
+      fireEvent.press(await screen.findByLabelText('Add to Nyx’s vet record'));
+      fireEvent.press(screen.getByTestId('vet-add-done'));
+      expect(screen.queryByTestId('vet-add-layer')).toBeNull();
+      expect(mockBook).not.toHaveBeenCalled();
+      expect(mockLog).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('CV-09.5: with two pets the page shows only its own pet’s rows', () => {
+    it('reads the documents for the page’s pet and lists none of the other pet’s', async () => {
+      fullRecord();
+      render(<VetVisitsScreen />);
+      await screen.findByText('Files · 3');
+      expect(mockReadLibrary.mock.calls.every(([petId]) => petId === 'pet-a')).toBe(true);
+      expect(screen.queryByText(/Juniper bloodwork/)).toBeNull();
+    });
+
+    it('opened for the other pet, it shows that pet’s rows and none of the first’s', async () => {
+      fullRecord();
+      mockStoreState = { pets: [PET_A, PET_B], activePet: PET_B };
+      mockHome = { next: null, later: [], awaiting: [], visits: [] };
+      mockCancelled = [];
+      render(<VetVisitsScreen />);
+      expect(await screen.findByText('Files · 1')).toBeTruthy();
+      expect(screen.getByText('Juniper bloodwork')).toBeTruthy();
+      expect(screen.queryByText(/Discharge sheet|Vaccination certificate/)).toBeNull();
+      expect(mockReadLibrary.mock.calls.every(([petId]) => petId === 'pet-b')).toBe(true);
+    });
+
+    it('keeps its pet when the store moves, and then offers no door into the ACTIVE pet’s library', async () => {
+      fullRecord();
+      const view = render(<VetVisitsScreen />);
+      await screen.findByText('Files · 3');
+
+      // Vet Files reads the active pet. Once that is Juniper, a library door on Nyx's page
+      // would open Juniper's files under Nyx's name.
+      mockStoreState = { pets: [PET_A, PET_B], activePet: PET_B };
+      view.rerender(<VetVisitsScreen />);
+
+      expect(screen.getByText('Nyx')).toBeTruthy();
+      expect(screen.getByText('Vaccination certificate · Insurance letter')).toBeTruthy();
+      expect(screen.queryByTestId('vet-page-files-unfiled')).toBeNull();
+      expect(screen.queryByTestId('vet-page-files-all')).toBeNull();
+      expect(screen.getByTestId('vet-page-files-unfiled-inert')).toBeTruthy();
+      // The visit's group is scoped by the visit's own id, so it stays a door.
+      expect(screen.getByTestId('vet-page-files-v-jul')).toBeTruthy();
+      // And the one add offers no document.
+      fireEvent.press(screen.getByLabelText('Add to Nyx’s vet record'));
+      expect(screen.queryByTestId('vet-add-document')).toBeNull();
+      expect(router.push).not.toHaveBeenCalledWith('/vet-files');
+    });
   });
 });

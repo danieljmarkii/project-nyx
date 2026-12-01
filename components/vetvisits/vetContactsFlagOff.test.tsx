@@ -67,7 +67,7 @@ const MODELS = {
 
 function card(model: keyof typeof MODELS) {
   return (
-    <VetVisitsCard model={MODELS[model]} petName="Nyx" onOpen={noop} onTakeNotes={noop} onGetReady={noop} onBook={noop} onLogPast={noop} />
+    <VetVisitsCard model={MODELS[model]} petName="Nyx" onOpen={noop} onOpenVisit={noop} onOpenReport={noop} onOpenFiles={noop} onBook={noop} onLogPast={noop} onAddDocument={noop} />
   );
 }
 
@@ -92,13 +92,13 @@ describe('flag off: every entry surface renders as shipped, reading nothing of t
     expect(screen.getByText('Log a visit that already happened')).toBeTruthy();
   });
 
-  it('the card with a visit: Open visits alone (R10 adds nothing)', () => {
+  it('the card with a visit: its doors alone (R10 adds nothing)', () => {
     render(card('visit'));
-    expect(screen.getByText('Open visits')).toBeTruthy();
+    expect(screen.getByTestId('vet-card-open')).toBeTruthy();
     expect(screen.queryByText(/already happened|call, text or email/)).toBeNull();
   });
 
-  it('the card with a visit and a booking: Open visits alone, the appointment as shipped', () => {
+  it('the card with a visit and a booking: no logging door, the appointment as shipped', () => {
     render(card('visitAndBooking'));
     expect(screen.getByText('Wednesday · 3:00 pm')).toBeTruthy();
     expect(screen.queryByText(/already happened|call, text or email/)).toBeNull();
