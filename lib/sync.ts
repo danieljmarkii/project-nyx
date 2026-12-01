@@ -2542,20 +2542,32 @@ async function settleRefusedBookings(
       // tombstone was a move, take its new row back.
       if (local.deleted_at !== null && server.deleted_at == null) {
         const now = new Date().toISOString();
+        // THE WHOLE CHAIN, to its live end (adversarial pass 1): moved again before this
+        // settle (offline, or after one failed read), the row naming the refused booking is
+        // itself a tombstone and the live booking names THAT one. Only an unlogged booking is
+        // taken back: one the owner has since logged a visit from is a visit, and stays.
+        const chain = `WITH RECURSIVE chain(id) AS (
+            SELECT id FROM vet_appointments WHERE moved_from_id = ?
+            UNION
+            SELECT a.id FROM vet_appointments a JOIN chain c ON a.moved_from_id = c.id
+          )`;
         const moved = await db.getAllAsync<{ pet_id: string }>(
-          `SELECT pet_id FROM vet_appointments
-            WHERE moved_from_id = ? AND deleted_at IS NULL AND vet_visit_id IS NULL`,
+          `${chain} SELECT pet_id FROM vet_appointments
+            WHERE id IN (SELECT id FROM chain) AND deleted_at IS NULL AND vet_visit_id IS NULL`,
           [local.id],
         );
         const undone = await db.runAsync(
-          `UPDATE vet_appointments
+          `${chain} UPDATE vet_appointments
               SET deleted_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-            WHERE moved_from_id = ? AND deleted_at IS NULL AND vet_visit_id IS NULL`,
-          [now, now, local.id],
+            WHERE id IN (SELECT id FROM chain) AND deleted_at IS NULL AND vet_visit_id IS NULL`,
+          [local.id, now, now],
         );
         if (undone.changes > 0) {
           out.requeued = true;
           out.petIds.push(...moved.map((m) => m.pet_id));
+          // The second pet loses a booking the owner saw there, with anything typed on it
+          // since the move: said under that pet too.
+          notKept.push(...moved.map((m) => m.pet_id));
         }
       }
     } catch (e) {
@@ -4316,7 +4328,8 @@ async function hydrateVetAppointments(db: Db, stale: () => boolean): Promise<voi
   const tombstones = rows.filter((r) => r.deleted_at != null);
   const { toWrite: lww } = reconcileBatch(rows.filter((r) => r.deleted_at == null), localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
-  const taken = await takePulledBookingTombstones(db, tombstones);
+  const taken = await takePulledBookingTombstones(db, tombstones, stale);
+  if (stale()) return;
   noteBookingChangesNotKept(taken.notKept, epoch);
   const toWrite = [...lww, ...taken.written];
   for (const a of lww) {
@@ -4376,11 +4389,15 @@ async function hydrateVetAppointments(db: Db, stale: () => boolean): Promise<voi
  * The local-only `moved_from_id` is never written here, so a row keeps the one it has.
  */
 async function takePulledBookingTombstones(
-  db: Db, tombstones: readonly RemoteVetAppointment[],
+  db: Db, tombstones: readonly RemoteVetAppointment[], stale: () => boolean,
 ): Promise<{ written: RemoteVetAppointment[]; notKept: string[] }> {
   const written: RemoteVetAppointment[] = [];
   const notKept: string[] = [];
   for (const a of tombstones) {
+    // FR-9, per row: this loop awaits twice a row, and a sign-out's wipe landing between
+    // two rows must not have the rest written into the next account's table
+    // (rls-privacy-reviewer, CUL-2940).
+    if (stale()) break;
     const local = await db.getFirstAsync<{ pet_id: string; synced: number; deleted_at: string | null }>(
       'SELECT pet_id, synced, deleted_at FROM vet_appointments WHERE id = ?', [a.id],
     );
@@ -4402,6 +4419,7 @@ async function takePulledBookingTombstones(
        a.vet_visit_id ?? null, a.cancelled_at ?? null, a.deleted_at ?? null,
        a.created_at, a.updated_at],
     );
+    if (stale()) break;
     written.push(a);
     if (local && local.synced === 0 && local.deleted_at === null) notKept.push(local.pet_id);
   }

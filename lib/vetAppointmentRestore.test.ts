@@ -22,7 +22,11 @@ type ServerError = { code?: string; message: string };
 type ServerAnswer = { data: { id: string }[] | null; error: ServerError | null };
 
 // `mock`-prefixed so the factories below may read them; they are read at call time.
-const mockLocal = { db: null as InstanceType<typeof DatabaseSync> | null };
+const mockLocal = {
+  db: null as InstanceType<typeof DatabaseSync> | null,
+  /** Called after each local write, with its SQL: a test's way in between two awaits. */
+  afterRun: null as ((sql: string) => void) | null,
+};
 
 const mockServer = {
   rows: new Map<string, Map<string, Row>>(),
@@ -88,11 +92,21 @@ function mockServerRead(table: string) {
     ? { data: null, error: { message: 'network request failed' } }
     : { data: rows, error: null };
   const query: Record<string, unknown> = {};
-  for (const m of ['order', 'range', 'gte', 'eq', 'is', 'in', 'lte', 'lt', 'gt', 'not', 'limit', 'neq']) {
+  for (const m of ['order', 'range', 'gte', 'eq', 'is', 'lte', 'lt', 'gt', 'not', 'limit', 'neq']) {
     query[m] = () => query;
   }
+  // `.in` is honoured (the one filter a read here depends on for WHICH rows it takes).
+  let only: { column: string; values: unknown[] } | null = null;
+  query.in = (column: string, values: unknown[]) => {
+    only = { column, values };
+    return query;
+  };
   query.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
-    Promise.resolve(answer).then(resolve, reject);
+    Promise.resolve(
+      only && answer.data
+        ? { ...answer, data: answer.data.filter((r) => only!.values.includes(r[only!.column])) }
+        : answer,
+    ).then(resolve, reject);
   return query;
 }
 
@@ -117,6 +131,7 @@ function mockAdapter() {
   return {
     runAsync: async (sql: string, params: unknown[] = []) => {
       const r = db().prepare(sql).run(...(params as never[]));
+      mockLocal.afterRun?.(sql);
       return { changes: Number(r.changes), lastInsertRowId: Number(r.lastInsertRowid) };
     },
     getAllAsync: async (sql: string, params: unknown[] = []) => db().prepare(sql).all(...(params as never[])),
@@ -220,6 +235,7 @@ afterEach(() => {
   jest.restoreAllMocks();
   mockLocal.db?.close();
   mockLocal.db = null;
+  mockLocal.afterRun = null;
 });
 
 describe('CV-07.3: questions and notes are unchanged through cancel and restore', () => {
@@ -648,7 +664,8 @@ describe('CUL-2940: a booking moved, removed or logged on one phone wins over an
     expect(localRow('moved-1').deleted_at).toEqual(expect.any(String));
     expect(localRow('moved-1')).toMatchObject({ synced: 1 });
     expect(mockServerTable('vet_appointments').get('moved-1')?.deleted_at).toEqual(expect.any(String));
-    expect(notKept()).toEqual([PET]);
+    // Both pets lost something the owner saw: the move under the first, the booking under the second.
+    expect(notKept()).toEqual([PET, OTHER_PET]);
 
     await bothSync();
     const one = [{ id, pet_id: PET }];
@@ -730,6 +747,30 @@ describe('CUL-2940: a booking moved, removed or logged on one phone wins over an
     expect(notKept()).toEqual([]);
   });
 
+  it('a sign-out between two pulled tombstones stops the loop: nothing is written into the wiped table', async () => {
+    on('a');
+    const ids = [await preparedBooking(daysFromNow(3)), await preparedBooking(daysFromNow(5))];
+    await syncPendingVetAppointments();
+    on('b');
+    await hydrateFromCloud();
+    on('a');
+    for (const id of ids) setColumn(id, 'deleted_at', new Date().toISOString());
+    phones.a!.prepare("UPDATE vet_appointments SET synced = 0, updated_at = ?").run(new Date().toISOString());
+    await syncPendingVetAppointments();
+
+    on('b');
+    let wiped = false;
+    mockLocal.afterRun = (sql) => {
+      if (wiped || !/INSERT INTO vet_appointments/.test(sql)) return;
+      wiped = true; // the wipe lands after the first tombstone is written
+      notifySignedOut();
+      phones.b!.exec('DELETE FROM vet_appointments');
+    };
+    await hydrateFromCloud();
+    expect(wiped).toBe(true);
+    expect((phones.b!.prepare('SELECT COUNT(*) AS n FROM vet_appointments').get() as { n: number }).n).toBe(0);
+  });
+
   it('a drain that outlives a sign-out settles nothing and tells nothing', async () => {
     const id = await sharedBooking();
     await tickOnB(id);
@@ -748,5 +789,41 @@ describe('CUL-2940: a booking moved, removed or logged on one phone wins over an
     gate.open();
     await push;
     expect(notKept()).toEqual([]);
+    expect(localRow(id)).toMatchObject({ synced: 0, deleted_at: null });
+  });
+
+  it('moved twice before the refusal is settled: the whole chain is taken back, not one link', async () => {
+    const id = await sharedBooking(daysFromNow(-1));
+    on('a');
+    const visitId = await logVisitFromAppointment({ appointment: (await readAppointmentById(id))!, visitedAt: '2026-11-30' });
+    await syncPendingVetVisits();
+    await syncPendingVetAppointments();
+
+    on('b'); // stale, offline: to the second pet, then on to a third
+    move(id, 'moved-1', OTHER_PET);
+    move('moved-1', 'moved-2', 'pet-3');
+    await bothSync('b');
+    await bothSync();
+
+    const one = [{ id, pet_id: PET }];
+    expect(liveOn('a')).toEqual(one);
+    expect(liveOn('b')).toEqual(one);
+    expect(liveOnServer()).toEqual(one);
+    on('b');
+    expect(localRow(id)).toMatchObject({ vet_visit_id: visitId, synced: 1 });
+    expect(notKept()).toEqual([PET, 'pet-3']);
+  });
+
+  it('a moved booking the owner has since logged a visit from is not taken back', async () => {
+    const id = await sharedBooking(daysFromNow(-1));
+    on('a');
+    await logVisitFromAppointment({ appointment: (await readAppointmentById(id))!, visitedAt: '2026-11-30' });
+    await syncPendingVetVisits();
+    await syncPendingVetAppointments();
+    on('b');
+    move(id, 'moved-1', OTHER_PET);
+    setColumn('moved-1', 'vet_visit_id', 'visit-on-b');
+    await syncPendingVetAppointments();
+    expect(localRow('moved-1')).toMatchObject({ deleted_at: null, vet_visit_id: 'visit-on-b' });
   });
 });

@@ -52,8 +52,9 @@ export function bookingNotKeptText(petNames: readonly string[]): string | null {
 export function syncBannerText(
   state: { pendingCount: number; oldestPendingAt: string | null; quarantinedCount: number },
   now: number,
-  // Behind the quarantined line (that one needs the owner to act) and ahead of the pending
-  // line (that one resolves by itself).
+  // After the quarantined line (that one needs the owner to act), never hidden by it: this
+  // is the only place the dropped change is said. Ahead of the pending line, which resolves
+  // by itself.
   bookingNotKept: string | null = null,
 ): string | null {
   if (state.quarantinedCount > 0) {
@@ -62,7 +63,8 @@ export function syncBannerText(
     // edit re-queues the row (every local write clears sync_error).
     return (
       `${entries} couldn't be saved to your records. They're still here — ` +
-      'open one from History and save it again to retry.'
+      'open one from History and save it again to retry.' +
+      (bookingNotKept ? ` ${bookingNotKept}` : '')
     );
   }
   if (bookingNotKept) return bookingNotKept;

@@ -167,10 +167,12 @@ describe('the booking change that was not kept', () => {
     );
   });
 
-  it('sits behind the quarantined line and ahead of the pending one', () => {
-    const line = bookingNotKeptText(['Miso']);
+  it('follows the quarantined line, never hidden by it, and leads the pending one', () => {
+    const line = bookingNotKeptText(['Miso'])!;
     expect(syncBannerText(quiet, NOW, line)).toBe(line);
-    expect(syncBannerText({ ...quiet, quarantinedCount: 1 }, NOW, line)).toContain('1 entry');
+    const both = syncBannerText({ ...quiet, quarantinedCount: 1 }, NOW, line)!;
+    expect(both.startsWith('1 entry')).toBe(true);
+    expect(both.endsWith(line)).toBe(true);
     expect(syncBannerText({ pendingCount: 2, oldestPendingAt: hoursAgo(30), quarantinedCount: 0 }, NOW, line)).toBe(line);
   });
 
