@@ -199,7 +199,7 @@ jest.mock('../lib/rundown', () => {
   return { ...actual, buildRundown: jest.fn() };
 });
 
-import { Alert, Share } from 'react-native';
+import { Alert, AppState, Share } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { buildRundown } from '../lib/rundown';
@@ -208,6 +208,7 @@ import RundownScreen from './rundown';
 import { useSnackbarStore } from '../store/snackbarStore';
 import { usePetStore } from '../store/petStore';
 import { VISIT_NO_LONGER_BOOKED } from '../lib/vetReminders';
+import { recordFromBeforeLine } from '../components/vetvisits/WorthRaisingList';
 
 /** The Edge-Function door, i.e. every model call. */
 const invoke = supabase.functions.invoke as unknown as jest.Mock;
@@ -1563,5 +1564,154 @@ describe('CUL-1570 — Worth raising quotes the Signal screen’s own sentence',
     const r = await open();
     expect(r.getByText(ENGINE)).toBeTruthy();
     warn.mockRestore();
+  });
+});
+
+// CUL-2952: unlocking the phone is not a focus event, and a failed rebuild took the page.
+describe('back in the app, Get ready is read again (CUL-2952)', () => {
+  type Listener = (next: string) => void;
+  /** The OS's app state, staged as `hooks/useAppActive.test.ts` stages it. */
+  function stageAppState() {
+    const listeners = new Set<Listener>();
+    const state = AppState as unknown as { currentState: string };
+    state.currentState = 'active';
+    const spy = jest.spyOn(AppState, 'addEventListener').mockImplementation(((_type: string, cb: Listener) => {
+      listeners.add(cb);
+      return { remove: () => listeners.delete(cb) };
+    }) as never);
+    const emit = (next: string) => {
+      state.currentState = next;
+      listeners.forEach((l) => l(next));
+    };
+    return {
+      restore: () => spy.mockRestore(),
+      /** The phone is locked, then unlocked: no navigation focus event fires. */
+      async lockAndUnlock() {
+        await act(async () => emit('background'));
+        await act(async () => emit('active'));
+      },
+    };
+  }
+  let app: ReturnType<typeof stageAppState>;
+  beforeEach(() => {
+    app = stageAppState();
+  });
+  afterEach(() => {
+    app.restore();
+    (AppState as unknown as { currentState: string }).currentState = 'active';
+    delete mockAppointments['appt-1'];
+  });
+
+  const soft = 'Mochi has eaten less than usual today.';
+  const floor = 'Mochi has eaten less than usual today, and hasn’t eaten most of any meal you rated in the last 24 hours. Call your vet today.';
+  const decline = (headline: string) => ({ trigger: 'consecutive_low', refusedFoodLabel: null, headline });
+  const noTrial = () => ({ trial: null, nowMs: Date.now(), petName: 'Mochi', species: 'cat', otherPetNames: [] });
+
+  async function openGetReady(headline: string = soft) {
+    mockTrialInput.current = noTrial();
+    mockPetDeclines.current = [decline(headline)];
+    params.current = { appointmentId: 'appt-1' };
+    const r = render(<RundownScreen />);
+    await r.findByTestId('rundown-block');
+    await waitFor(() => expect(r.getByText(headline)).toBeTruthy());
+    return r;
+  }
+
+  it('the rows are rebuilt on the way back: the stronger line replaces the softer one', async () => {
+    const r = await openGetReady();
+    // While the phone was locked the cat crossed a day without a proper meal.
+    mockPetDeclines.current = [decline(floor)];
+    await app.lockAndUnlock();
+    await waitFor(() => expect(r.getByText(floor)).toBeTruthy());
+    expect(r.queryByText(soft)).toBeNull();
+  });
+
+  it('the rebuild keeps the page up with the reading cue, never the old rows drawn as current', async () => {
+    const r = await openGetReady();
+    mockTrialGate.holdNext = true;
+    await app.lockAndUnlock();
+    // The page is still there (no blank spinner, the scroll position holds) and says it is reading.
+    expect(r.getByTestId('rundown-block')).toBeTruthy();
+    expect(r.getByTestId('worth-raising-loading', { includeHiddenElements: true })).toBeTruthy();
+    await act(async () => {
+      mockTrialGate.release?.();
+    });
+    await waitFor(() => expect(r.queryByTestId('worth-raising-loading', { includeHiddenElements: true })).toBeNull());
+  });
+
+  it('a rebuild that throws keeps the safety row under the from-before line, and Try again rebuilds', async () => {
+    const r = await openGetReady();
+    (buildRundown as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
+    await app.lockAndUnlock();
+    expect(await r.findByText(recordFromBeforeLine('Mochi'))).toBeTruthy();
+    expect(r.getByText(soft)).toBeTruthy();
+    expect(r.queryByText('Couldn’t build the rundown')).toBeNull();
+
+    mockPetDeclines.current = [decline(floor)];
+    fireEvent.press(r.getByTestId('worth-raising-retry'));
+    await waitFor(() => expect(r.getByText(floor)).toBeTruthy());
+    expect(r.queryByTestId('worth-raising-failed')).toBeNull();
+  });
+
+  it('a FOCUS rebuild that throws keeps the rows too: the warning is not withdrawn', async () => {
+    const r = await openGetReady();
+    (buildRundown as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
+    await act(async () => {
+      focusCb.current?.();
+    });
+    expect(await r.findByText(recordFromBeforeLine('Mochi'))).toBeTruthy();
+    expect(r.getByText(soft)).toBeTruthy();
+  });
+
+  it('*Copy as text* over the kept rows says the list may be missing things', async () => {
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+    const r = await openGetReady();
+    (buildRundown as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
+    await app.lockAndUnlock();
+    await r.findByTestId('worth-raising-from-before');
+    fireEvent.press(r.getByLabelText('More actions for this visit'));
+    await act(async () => {
+      fireEvent.press(r.getByText('Copy as text'));
+    });
+    const message = (share.mock.calls[0][0] as { message: string }).message;
+    expect(message).toContain(soft);
+    expect(message).toContain('couldn’t be read in full when this was copied, so this list may be missing things.');
+    share.mockRestore();
+  });
+
+  it('a first load that throws has no rows to keep: the full error state, as before', async () => {
+    (buildRundown as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
+    params.current = { appointmentId: 'appt-1' };
+    const r = render(<RundownScreen />);
+    expect(await r.findByText('Couldn’t build the rundown')).toBeTruthy();
+    expect(r.queryByTestId('worth-raising-failed')).toBeNull();
+  });
+
+  it('a booking removed since, with a build that throws, keeps no Get ready chrome (G5)', async () => {
+    const r = await openGetReady();
+    mockAppointments['appt-1'] = null;
+    (buildRundown as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
+    await app.lockAndUnlock();
+    expect(await r.findByText('Couldn’t build the rundown')).toBeTruthy();
+    expect(r.queryByText(/Get ready for/)).toBeNull();
+    expect(r.queryByText(soft)).toBeNull();
+  });
+
+  it('a booking moved to another pet since, with a build that throws, never keeps the first pet’s rows (C-9)', async () => {
+    const r = await openGetReady();
+    mockAppointments['appt-1'] = { ...mockAppointment, pet_id: 'p2' };
+    (buildRundown as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
+    await app.lockAndUnlock();
+    expect(await r.findByText('Couldn’t build the rundown')).toBeTruthy();
+    expect(r.queryByText(soft)).toBeNull();
+  });
+
+  it('the plain rundown is not rebuilt on the way back: it raises nothing, and focus still rebuilds it', async () => {
+    params.current = {};
+    const r = render(<RundownScreen />);
+    await r.findByTestId('rundown-block');
+    const builds = (buildRundown as jest.Mock).mock.calls.length;
+    await app.lockAndUnlock();
+    expect((buildRundown as jest.Mock).mock.calls.length).toBe(builds);
   });
 });
