@@ -865,10 +865,15 @@ export interface NamedRecheckBooking {
  * booking is still there and opens it.
  *
  * Named: every LIVE booking for the pet (not deleted, not cancelled, not yet logged as a
- * visit) on a local day after the visit's, that either carries the reason `recheck` (what
- * *Book it* seeds, and what Home draws as "Recheck around …" under the CUL-2788 stopgap)
- * or is the booking that answers the recheck (`recheckBookingFor`). A logged booking is a
- * visit now and drives no ask, so it is not named. Earliest first.
+ * visit) that either carries the reason `recheck` (what *Book it* seeds, and what Home
+ * draws as "Recheck around …" under the CUL-2788 stopgap) or is the booking that answers
+ * the recheck (`recheckBookingFor`, which is on a local day after the visit's). A logged
+ * booking is a visit now and drives no ask, so it is not named. Earliest first.
+ *
+ * A reason-`recheck` booking is named WHATEVER ITS DAY (adversarial pass 1): Home draws it
+ * and asks about it by its reason alone, so a visit whose date was corrected to after the
+ * booking, or a booking read in a zone west of where it was made, must not fall out of
+ * the sheet while Home still asks. Naming one too many is the louder error.
  */
 export function recheckBookingsToName<A extends RecheckCandidate>(
   visit: Pick<LocalVetVisit, 'id' | 'pet_id' | 'visited_at'>,
@@ -880,7 +885,6 @@ export function recheckBookingsToName<A extends RecheckCandidate>(
     if (a.pet_id !== visit.pet_id || a.deleted_at || a.cancelled_at || a.vet_visit_id) continue;
     const t = new Date(a.scheduled_at).getTime();
     if (Number.isNaN(t)) continue;
-    if (localDateKey(new Date(t)) <= visit.visited_at) continue;
     if (isPhantomRecheckBooking(a) || a.id === answering?.id) out.push(a);
   }
   return out.sort((x, y) => new Date(x.scheduled_at).getTime() - new Date(y.scheduled_at).getTime());

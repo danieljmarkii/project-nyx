@@ -65,7 +65,7 @@ import {
 } from './vetVisits';
 import { planVetReminders } from './vetReminders';
 import { visitToPlainText } from './visitShareText';
-import { clearRecheckWithUndo, setVisitRecheck } from './visitRecheckActions';
+import { clearRecheckWithUndo, dismissRecheckUndo, setVisitRecheck } from './visitRecheckActions';
 
 const PET = 'pet-nyx';
 const SEP = 'v-sep-16';
@@ -205,6 +205,18 @@ describe('Clear the recheck writes null and nothing else (CV-06.1)', () => {
     expect(visitRow()).toEqual(before);
   });
 
+  it('compare-and-set: a date that arrives between the read and the write is kept, and nothing is cleared', async () => {
+    // A pull landing another phone's newer date inside the gap. Hydration writes synced rows.
+    mockGetAllAsync.mockImplementationOnce(async (sql: string, params: unknown[] = []) => {
+      const rows = mockDb.prepare(sql).all(...(params as never[]));
+      setNext('2026-12-02');
+      return rows;
+    });
+    expect(await clearVisitRecheck(SEP)).toBeNull();
+    expect(visitRow().next_visit_at).toBe('2026-12-02');
+    expect(visitRow().synced).toBe(1);
+  });
+
   it('throws on a visit that is gone or deleted', async () => {
     seedVisit('v-del', '2026-08-01', '2026-09-01', { deleted: true });
     await expect(clearVisitRecheck('v-missing')).rejects.toThrow();
@@ -259,6 +271,37 @@ describe('the clear, as the hosts call it: one net, the Undo (C-21)', () => {
     expect(visitRow().next_visit_at).toBe('2026-10-28');
     expect(mockSyncVisits).toHaveBeenCalledTimes(2);
     expect(onChanged).toHaveBeenCalledTimes(2);
+    // The host is told what the record now holds: null after the clear, the date after the Undo.
+    expect(onChanged.mock.calls).toEqual([[null], ['2026-10-28']]);
+  });
+
+  it('a host that leaves takes its own Undo down, and never another surface’s snackbar', async () => {
+    await clearRecheckWithUndo(SEP, jest.fn());
+    await new Promise((r) => setTimeout(r, 400));
+    expect(useSnackbarStore.getState().visible).toBe(true);
+    dismissRecheckUndo();
+    expect(useSnackbarStore.getState().visible).toBe(false);
+
+    await restoreVisitRecheck(SEP, '2026-10-28');
+    await clearRecheckWithUndo(SEP, jest.fn());
+    await new Promise((r) => setTimeout(r, 400));
+    useSnackbarStore.getState().show({ message: 'Off this visit · Zyrtec' });
+    dismissRecheckUndo();
+    expect(useSnackbarStore.getState().visible).toBe(true);
+    expect(useSnackbarStore.getState().payload?.message).toBe('Off this visit · Zyrtec');
+  });
+
+  it('a clear that found a newer date says nothing was cleared, and claims neither cause', async () => {
+    mockGetAllAsync.mockImplementationOnce(async (sql: string, params: unknown[] = []) => {
+      const rows = mockDb.prepare(sql).all(...(params as never[]));
+      setNext('2026-12-02');
+      return rows;
+    });
+    const onChanged = jest.fn();
+    expect(await clearRecheckWithUndo(SEP, onChanged)).toBeNull();
+    expect(onChanged).toHaveBeenCalledWith(undefined);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(useSnackbarStore.getState().payload?.message).toBe('The recheck had already changed. Nothing was cleared.');
   });
 
   it('an Undo after a newer Set leaves the newer date and says so', async () => {
@@ -268,7 +311,7 @@ describe('the clear, as the hosts call it: one net, the Undo (C-21)', () => {
     await updateVisitDetails(SEP, { nextVisitAt: '2026-12-02' });
     await payload!.onAction!();
     expect(visitRow().next_visit_at).toBe('2026-12-02');
-    expect(useSnackbarStore.getState().payload?.message).toBe('A newer recheck is set, so that one stays.');
+    expect(useSnackbarStore.getState().payload?.message).toBe('That recheck could not go back. Set it again from the visit.');
   });
 
   it('a recheck already cleared arms no Undo and pushes nothing', async () => {
@@ -374,13 +417,34 @@ describe('a booking outlives a cleared recheck, and the sheet names it (PM, 2026
     expect((await readRecheckBookingsToName(VISIT, NOW)).map((b) => b.id)).toEqual(['a-early', 'a-dental', 'a-late']);
   });
 
-  it('never names a cancelled, deleted or logged booking, another pet’s, or one on or before the visit day', async () => {
+  it('never names a cancelled, deleted or logged booking, or another pet’s', async () => {
     seedBooking('a-cancelled', new Date(2026, 9, 28), { cancelled: true });
     seedBooking('a-deleted', new Date(2026, 9, 28), { deleted: true });
     seedBooking('a-logged', new Date(2026, 9, 28), { visit: 'v-oct' });
     seedBooking('a-other-pet', new Date(2026, 9, 28), { pet: 'pet-moss' });
+    expect(await readRecheckBookingsToName(VISIT, NOW)).toEqual([]);
+  });
+
+  it('names a recheck booking Home still asks about even on or before the visit day (a visit date corrected later)', async () => {
+    // Booked for Sep 15 from a visit first logged as Sep 1, then corrected to Sep 16.
+    seedBooking('a-before', new Date(2026, 8, 15));
     seedBooking('a-same-day', new Date(2026, 8, 16));
-    seedBooking('a-before', new Date(2026, 8, 1));
+    expect(await readHomeAppointment(PET, NOW)).not.toBeNull();
+    expect((await readRecheckBookingsToName(VISIT, NOW)).map((b) => b.id)).toEqual(['a-before', 'a-same-day']);
+  });
+
+  it('every live recheck booking Home or the reminder can ask about is one the sheet names', async () => {
+    seedBooking('a-1', new Date(2026, 8, 10));
+    seedBooking('a-2', new Date(2026, 8, 22));
+    seedBooking('a-3', new Date(2026, 10, 2));
+    const named = new Set((await readRecheckBookingsToName(VISIT, NOW)).map((b) => b.id));
+    const live = (await readReminderInputs()).appointments.filter((a) => a.pet_id === PET && a.reason === 'recheck');
+    expect(live.length).toBe(3);
+    for (const a of live) expect(named.has(a.id)).toBe(true);
+  });
+
+  it('a booking with another reason on or before the visit day is not named', async () => {
+    seedBooking('a-vaccines', new Date(2026, 8, 10), { reason: 'Vaccines' });
     expect(await readRecheckBookingsToName(VISIT, NOW)).toEqual([]);
   });
 

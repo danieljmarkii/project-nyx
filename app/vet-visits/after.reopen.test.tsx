@@ -1070,6 +1070,28 @@ describe('the recheck’s sheet on How did it go?', () => {
     }
   });
 
+  it('leaving the screen takes the Undo with it, so it cannot fire over a page that would not show it', async () => {
+    jest.useFakeTimers();
+    try {
+      mockVisit = savedVisit({ next_visit_at: '2026-10-28' });
+      const view = render(<AfterVisitScreen />);
+      await screen.findByText('Done');
+      fireEvent.press(screen.getByTestId('recheck-row-open'));
+      await screen.findByTestId('recheck-sheet');
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('recheck-sheet-clear'));
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+      });
+      expect(useSnackbarStore.getState().visible).toBe(true);
+      view.unmount();
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('Set from the sheet moves the date and books nothing', async () => {
     await openSheet();
     fireEvent.press(screen.getByText('6 weeks'));

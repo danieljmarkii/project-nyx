@@ -25,39 +25,67 @@ export async function setVisitRecheck(visitId: string, dayKey: string): Promise<
   push();
 }
 
+/** The snackbar this module armed last, so a host that is leaving can take back only its own. */
+let armedUndo: object | null = null;
+
+/**
+ * Takes the *Undo* down when its host leaves (adversarial pass 1). An *Undo* tapped over
+ * another screen would put the date back on the record while that screen, read a moment
+ * before, went on showing none. A lapsed *Undo* loses nothing: the date can be set again.
+ * Only this module's own snackbar is hidden, never one another surface armed since.
+ */
+export function dismissRecheckUndo(): void {
+  const store = useSnackbarStore.getState();
+  if (armedUndo && store.payload === armedUndo) store.hide();
+  armedUndo = null;
+}
+
 /**
  * *Clear the recheck*. Writes, pushes and arms the *Undo*. Returns the date it cleared, or
- * null when the visit already named none (nothing written, and the snackbar says so).
- * `onChanged` runs after every write, the *Undo* included, so the host re-reads.
+ * null when nothing was cleared: the visit named none, or its date changed under the tap.
+ *
+ * `onChanged` runs after every write, the *Undo* included, with what the record now holds
+ * when this module knows it (null after a clear, the date after an *Undo*), or `undefined`
+ * when the host must re-read (a write that was refused).
  */
-export async function clearRecheckWithUndo(visitId: string, onChanged: () => void): Promise<string | null> {
+export async function clearRecheckWithUndo(
+  visitId: string,
+  onChanged: (held?: string | null) => void,
+): Promise<string | null> {
   const show = useSnackbarStore.getState().show;
   const cleared = await clearVisitRecheck(visitId);
-  onChanged();
   if (!cleared) {
-    show({ message: 'The recheck was already cleared.' }, { delayMs: LINK_SNACKBAR_DELAY_MS });
+    onChanged(undefined);
+    // Nothing was written. Either it was already clear or a newer date arrived; the
+    // host's re-read shows which, so the sentence claims neither.
+    show({ message: 'The recheck had already changed. Nothing was cleared.' }, { delayMs: LINK_SNACKBAR_DELAY_MS });
     return null;
   }
+  onChanged(null);
   push();
   const date = formatVisitDate(cleared);
-  show(
-    {
-      message: `Recheck cleared · ${date}`,
-      actionLabel: 'Undo',
-      onAction: async () => {
-        try {
-          const back = await restoreVisitRecheck(visitId, cleared);
-          if (back) push();
-          // A recheck set since the clear is the newer answer; the older date stays off.
-          else show({ message: 'A newer recheck is set, so that one stays.' });
-        } catch (err) {
-          console.warn('[visit-recheck] undo failed:', err);
-          show({ message: 'The recheck is still cleared. Set it again from the visit.' });
+  const payload = {
+    message: `Recheck cleared · ${date}`,
+    actionLabel: 'Undo',
+    onAction: async () => {
+      armedUndo = null;
+      try {
+        const back = await restoreVisitRecheck(visitId, cleared);
+        if (back) {
+          push();
+          onChanged(cleared);
+          return;
         }
-        onChanged();
-      },
+        // A newer recheck, or a visit that has gone: either way the older date stays off.
+        show({ message: 'That recheck could not go back. Set it again from the visit.' });
+      } catch (err) {
+        console.warn('[visit-recheck] undo failed:', err);
+        show({ message: 'The recheck is still cleared. Set it again from the visit.' });
+      }
+      onChanged(undefined);
     },
-    { delayMs: LINK_SNACKBAR_DELAY_MS },
-  );
+  };
+  armedUndo = payload;
+  show(payload, { delayMs: LINK_SNACKBAR_DELAY_MS });
   return cleared;
 }

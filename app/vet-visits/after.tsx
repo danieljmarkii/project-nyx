@@ -33,7 +33,7 @@ import { AddMedicationModal, type Regimen } from '../../components/profile/AddMe
 import { StartTrialModal } from '../../components/profile/StartTrialModal';
 import { EndTrialReasonSheet, endTrialReasonPrompt } from '../../components/vetvisits/EndTrialReasonSheet';
 import { RecheckSheet } from '../../components/vetvisits/RecheckSheet';
-import { clearRecheckWithUndo, setVisitRecheck } from '../../lib/visitRecheckActions';
+import { clearRecheckWithUndo, dismissRecheckUndo, setVisitRecheck } from '../../lib/visitRecheckActions';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import type { TrialStopReason } from '../../lib/dietTrialCompletion';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
@@ -487,20 +487,23 @@ export default function AfterVisitScreen() {
   }, [flushFields]);
 
   /** Whether a booking answers this visit's recheck, asked of the record (R2). */
-  const refreshRecheck = useCallback(async () => {
+  const refreshRecheck = useCallback(async (): Promise<RecheckBooking | null> => {
     const id = visitIdRef.current;
     const record = recordRef.current;
-    if (!id || !record) return;
+    if (!id || !record) return null;
     // No recheck named, nothing to answer: never read a booking in (see RecheckRow).
     if (!record.next_visit_at) {
       setRecheckBooking(null);
-      return;
+      return null;
     }
     try {
-      setRecheckBooking(await readRecheckBooking({ id, pet_id: record.pet_id, visited_at: record.visited_at }));
+      const booking = await readRecheckBooking({ id, pet_id: record.pet_id, visited_at: record.visited_at });
+      setRecheckBooking(booking);
+      return booking;
     } catch (err) {
       // Unanswered reads as not booked, the louder of the two: the row keeps *Book it*.
       console.warn('[after-visit] recheck booking read failed:', err);
+      return null;
     }
   }, []);
 
@@ -600,6 +603,8 @@ export default function AfterVisitScreen() {
       });
       return () => {
         cancelled = true;
+        // A cleared recheck's *Undo* goes with the screen that can show its result.
+        dismissRecheckUndo();
         // Leaving keeps what was typed (R5). A no-op until the visit exists.
         if (visitIdRef.current) void flushOnLeave();
       };
@@ -1177,26 +1182,34 @@ export default function AfterVisitScreen() {
    * What the record says about the recheck now, into every place this screen holds it:
    * the row, the booking read, and the saved moment's line. Run after a clear and after
    * its *Undo*, so a cleared recheck is not carried into "Saved" as a line (CV-06.2).
+   * `held` is the value the write just left, when known; `undefined` re-reads the record.
+   * A re-read that fails changes nothing here: only a known value is ever applied.
    */
-  const syncRecheckFromRecord = useCallback(async () => {
+  const syncRecheckFromRecord = useCallback(async (held?: string | null) => {
     const id = visitIdRef.current;
     if (!id) return;
-    try {
-      const detail = await readVetVisitDetail(id);
-      if (!detail) return;
-      const dayKey = detail.visit.next_visit_at;
-      if (recordRef.current) recordRef.current = { ...recordRef.current, next_visit_at: dayKey };
-      setNextVisitAt(dayKey);
-      setLinked((prev) => {
-        const rest = prev.filter((l) => l.key !== 'next-visit');
-        return dayKey
-          ? [...rest, { key: 'next-visit', title: `Recheck around ${formatVisitDate(dayKey)}`, note: 'not booked yet' }]
-          : rest;
-      });
-      await refreshRecheck();
-    } catch (err) {
-      console.warn('[after-visit] recheck re-read failed:', err);
+    let dayKey = held;
+    if (dayKey === undefined) {
+      try {
+        const detail = await readVetVisitDetail(id);
+        if (!detail) return;
+        dayKey = detail.visit.next_visit_at;
+      } catch (err) {
+        console.warn('[after-visit] recheck re-read failed:', err);
+        return;
+      }
     }
+    const now = dayKey;
+    if (recordRef.current) recordRef.current = { ...recordRef.current, next_visit_at: now };
+    setNextVisitAt(now);
+    // The line says "not booked yet" only when the record's one booked read says so.
+    const booking = await refreshRecheck();
+    setLinked((prev) => {
+      const rest = prev.filter((l) => l.key !== 'next-visit');
+      return now
+        ? [...rest, { key: 'next-visit', title: `Recheck around ${formatVisitDate(now)}`, note: booking ? 'booked' : 'not booked yet' }]
+        : rest;
+    });
   }, [refreshRecheck]);
 
   /** *Clear the recheck*: null, with *Undo*. Never a booking (PM, 2026-12-01). */
@@ -1204,7 +1217,7 @@ export default function AfterVisitScreen() {
     const id = visitIdRef.current;
     if (!id) throw new Error('clearRecheck: no visit');
     await flushFields();
-    await clearRecheckWithUndo(id, () => void syncRecheckFromRecord());
+    await clearRecheckWithUndo(id, (held) => void syncRecheckFromRecord(held));
   }
 
   /** *Book it*: the one booking flow, seeded with the recheck's date. What was typed is
