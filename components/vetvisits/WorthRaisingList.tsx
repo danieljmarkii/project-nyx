@@ -59,13 +59,20 @@ interface Props {
   /**
    * The record's rows have not answered (C-12): `loading` while the build is in flight,
    * `failed` when it threw. Neither is a quiet record, so the card says which instead of
-   * drawing only the owner's questions. Absent on Get ready, which draws nothing until its
-   * one load has answered.
+   * drawing only the owner's questions. Under `failed` any rows handed in are the last
+   * build's and are said to be from before (CUL-2952). Absent while the rows are current.
    */
   recordState?: 'loading' | 'failed';
   /** *Try again*, under the failed line. */
   onRetryRecord?: () => void;
 }
+
+/** A build that threw with no earlier rows to show: the list is the owner's questions alone. */
+export const recordUnreadLine = (petName: string): string =>
+  `${petName}’s record couldn’t be read just now, so anything it would raise isn’t in this list.`;
+/** A rebuild that threw over rows already on screen (CUL-2952): they stay, and are dated. */
+export const recordFromBeforeLine = (petName: string): string =>
+  `${petName}’s record couldn’t be read just now. The lines from it below are from earlier, so they may be out of date.`;
 
 export function WorthRaisingList({
   worthRaising,
@@ -92,13 +99,14 @@ export function WorthRaisingList({
             <Skeleton width="40%" height={11} style={styles.skeletonSecond} />
           </View>
         ) : null}
-        {/* The build threw: the list below is the owner's questions alone, and saying
-            nothing would let it pass for a record with nothing standing (C-12). */}
+        {/* The build threw, and saying nothing would let the list pass for a record with
+            nothing standing (C-12). With no rows it is the owner's questions alone. With
+            rows, they are the last build's (CUL-2952): kept, because a safety row is never
+            withdrawn over a read error, and said to be from before. */}
         {recordState === 'failed' ? (
           <View style={styles.gap} testID="worth-raising-failed">
-            <ThemedText style={styles.gapText}>
-              {petName}’s record couldn’t be read just now, so anything it would raise isn’t
-              in this list.
+            <ThemedText style={styles.gapText} testID={rows.length > 0 ? 'worth-raising-from-before' : undefined}>
+              {rows.length > 0 ? recordFromBeforeLine(petName) : recordUnreadLine(petName)}
             </ThemedText>
             {onRetryRecord ? (
               <Pressable
