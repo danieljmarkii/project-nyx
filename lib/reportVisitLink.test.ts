@@ -101,6 +101,19 @@ describe('readReportsForVisit', () => {
     expect(await readReportsForVisit(PET, VISIT, null, client)).toEqual([]);
     expect(calls[0].or).toBe(`vet_visit_id.eq.${VISIT}`);
   });
+  // Row 12 (CUL-2930, CV-12.3): the Booked face reads a booking that has no visit yet.
+  it('a booking with no visit yet asks only for the copies filed under the booking', async () => {
+    const { client, calls } = fakeClient([kept(1)]);
+    const out = await readReportsForVisit(PET, null, APPT, client);
+    expect(Array.isArray(out) && out.length).toBe(1);
+    expect(calls[0].or).toBe(`vet_appointment_id.eq.${APPT}`);
+    expect(calls[0].eq).toEqual([['pet_id', PET], ['status', 'kept']]);
+  });
+  it('with neither a visit nor a booking it sends no query: an empty filter would match every copy', async () => {
+    const { client, calls } = fakeClient([kept(1)]);
+    expect(await readReportsForVisit(PET, null, null, client)).toEqual([]);
+    expect(calls).toHaveLength(0);
+  });
   it('pages to the count, never stopping on a short page', async () => {
     const rows = Array.from({ length: VISIT_REPORTS_PAGE + 3 }, (_, i) => kept(i));
     const { client, calls } = fakeClient(rows);

@@ -50,4 +50,21 @@ describe('BookingMenuSheet', () => {
       expect(row.props.style.minHeight).toBeGreaterThanOrEqual(44);
     }
   });
+
+  // Row 12 (CUL-2930, CV-12.1): the Booked face's third row.
+  it('*Copy as text* is drawn only when the host hands it over, and says who it is for', () => {
+    open();
+    expect(screen.queryByText('Copy as text')).toBeNull();
+    screen.unmount();
+
+    const onCopyAsText = jest.fn();
+    render(
+      <BookingMenuSheet petName="Nyx" onChange={jest.fn()} onDidntHappen={jest.fn()} onCopyAsText={onCopyAsText} onClose={jest.fn()} />,
+    );
+    expect(screen.getByText('for whoever’s taking Nyx in')).toBeTruthy();
+    const row = screen.getByTestId('booking-menu-copy');
+    expect(row.props.hitSlop).toBeUndefined();
+    fireEvent.press(row);
+    expect(onCopyAsText).toHaveBeenCalledTimes(1);
+  });
 });

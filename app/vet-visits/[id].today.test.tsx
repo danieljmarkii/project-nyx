@@ -823,12 +823,7 @@ describe('CV-11.0: a passed booking with no visit', () => {
 });
 
 describe('the other answers an id can have', () => {
-  it('a booking ahead of its day goes on to the shipped notes screen until row 12', async () => {
-    seedBooking({ scheduled_at: noon(4).toISOString() });
-    render(<VetVisitScreen />);
-    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/vet-visits/at-the-vet?appointment=b-1'));
-    expect(screen.queryByTestId('today-face')).toBeNull();
-  });
+  // A booking ahead of its day is the Booked face: `[id].booked.test.tsx` (row 12).
 
   it('a booking that is already a visit turns straight to it', async () => {
     insert('vet_visits', {

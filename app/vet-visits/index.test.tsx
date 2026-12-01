@@ -381,7 +381,7 @@ describe('changing a booked appointment (CUL-952)', () => {
     expect(screen.queryByText('It didn’t happen')).toBeNull();
   });
 
-  it('a passed booking’s doors open the one page; a booking weeks out keeps the shipped notes screen (CV-11.0)', async () => {
+  it('a passed booking’s doors and a booking weeks out both open the one page, which picks the face (CV-11.0, CV-12.1)', async () => {
     mockHome = { next: nextIn(42), later: [], awaiting: [{ ...nextIn(-7), id: 'a-late' }], visits: [] };
     const { router } = jest.requireMock('expo-router');
     render(<VetVisitsScreen />);
@@ -389,7 +389,7 @@ describe('changing a booked appointment (CUL-952)', () => {
     expect(router.push).toHaveBeenLastCalledWith('/vet-visits/a-late');
     const notes = screen.getAllByText('Take notes');
     fireEvent.press(notes[0]);
-    expect(router.push).toHaveBeenLastCalledWith('/vet-visits/at-the-vet?appointment=a-next');
+    expect(router.push).toHaveBeenLastCalledWith('/vet-visits/a-next');
     fireEvent.press(notes[1]);
     expect(router.push).toHaveBeenLastCalledWith('/vet-visits/a-late');
   });
@@ -729,7 +729,7 @@ describe('every upcoming booking renders under Next (CUL-970)', () => {
     expect(change).toHaveLength(2);
 
     fireEvent.press(notes[1]);
-    expect(router.push).toHaveBeenLastCalledWith('/vet-visits/at-the-vet?appointment=annual');
+    expect(router.push).toHaveBeenLastCalledWith('/vet-visits/annual');
     fireEvent.press(change[1]);
     expect(router.push).toHaveBeenLastCalledWith('/vet-visits/edit-appointment?appointment=annual');
   });
@@ -765,7 +765,9 @@ describe('every upcoming booking renders under Next (CUL-970)', () => {
 
 // ── CUL-987 — the block is a door, and the remove confirm names the prep ─────────
 
-describe('the appointment block opens Get ready, in every bucket (CUL-987 D1)', () => {
+// Row 12 (CUL-2930): the block's door is the one page, which draws Get ready's content on
+// its Booked face ahead of the day and the Today face on or past it.
+describe('the appointment block opens the one page, in every bucket (CUL-987 D1, CV-12.1)', () => {
   const { buildAppointmentView } = jest.requireActual('../../lib/vetVisits');
   function booking(id: string, days: number, reason: string) {
     return buildAppointmentView({
@@ -797,7 +799,7 @@ describe('the appointment block opens Get ready, in every bucket (CUL-987 D1)', 
     await screen.findByText(where);
 
     fireEvent.press(screen.getByLabelText(new RegExp(`${where}$`)));
-    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/rundown', params: { appointmentId: id } });
+    expect(router.push).toHaveBeenLastCalledWith(`/vet-visits/${id}`);
   });
 });
 

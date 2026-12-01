@@ -83,7 +83,7 @@ export function BookingMenuSheet({ petName, onChange, onDidntHappen, onCopyAsTex
             </TouchableOpacity>
             {onCopyAsText ? (
               <TouchableOpacity
-                style={styles.menuRow}
+                style={[styles.menuRow, styles.menuRowTall]}
                 onPress={onCopyAsText}
                 activeOpacity={0.7}
                 accessibilityRole="button"
@@ -135,7 +135,9 @@ const styles = StyleSheet.create({
   },
   menu: { marginTop: theme.space1 },
   // Flush rows, each a full 44pt box with no hitSlop, so neither reaches into the other (C-5).
-  menuRow: { minHeight: theme.hitTarget, justifyContent: 'center', paddingVertical: theme.space1 },
+  menuRow: { minHeight: theme.hitTarget, justifyContent: 'center' },
+  // Two lines of text, so the box grows past the floor instead of crowding it.
+  menuRowTall: { paddingVertical: theme.space1 },
   menuLabel: {
     fontSize: theme.textMD,
     fontWeight: theme.weightMedium,

@@ -154,7 +154,11 @@ export function BookedFace(props: BookedFaceProps) {
               onPress={onOpenReminderSettings}
               activeOpacity={0.7}
               accessibilityRole="button"
-              accessibilityLabel={[REMIND_ME_LABEL, reminderLine, 'Opens notification settings'].filter(Boolean).join('. ')}
+              // Each part ends its own sentence, so a line that already stops is not stopped twice.
+              accessibilityLabel={[REMIND_ME_LABEL, reminderLine, 'Opens notification settings']
+                .filter((part): part is string => !!part)
+                .map((part) => part.replace(/\.$/, ''))
+                .join('. ')}
               testID="booked-reminder"
             >
               <View style={styles.doorMain}>
