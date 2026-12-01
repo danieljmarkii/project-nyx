@@ -332,11 +332,17 @@ export default function RundownScreen() {
     if (!rundown) return;
     try {
       // The owner's questions travel with it (CV-04.6): the audit found the copy left them out.
-      await Share.share({ message: rundownToPlainText(rundown, getReady?.questions ?? [], getReady?.worthRaising ?? null) });
+      await Share.share({ message: rundownToPlainText(
+          rundown,
+          getReady?.questions ?? [],
+          // The rows are the last load's while a re-load is out or after one failed: the menu
+          // stays up over both, so the text says the list may be missing things.
+          getReady ? { ...getReady.worthRaising, unread: status !== 'ready' } : null,
+        ) });
     } catch {
       // Share sheet dismissed / unavailable — nothing to recover, no error state.
     }
-  }, [rundown, getReady]);
+  }, [rundown, getReady, status]);
 
   // The questions (row 04, CUL-2818; CV-04). A row opens the question's sheet (before the
   // day: the wording and *Remove* only), and *Add a question* is as shipped. Every write is

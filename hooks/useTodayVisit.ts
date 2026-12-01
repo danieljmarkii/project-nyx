@@ -155,6 +155,9 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
   // What the booking's draft held when this page last read or wrote it. The field is "its
   // own" whenever it differs from this.
   const lastStored = useRef('');
+  // Moves on every keystroke and every write that lands, so a read can tell whether the
+  // row it holds was taken before either.
+  const draftEpoch = useRef(0);
   const refusalSaid = useRef(false);
   // Claimed synchronously: two taps in one frame both read `saving` as false.
   const savingRef = useRef(false);
@@ -187,6 +190,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
       try {
         await saveNotesDraft(bookingId, text);
         lastStored.current = text;
+        draftEpoch.current += 1;
         failureSaid.current = false;
         setDraftFailing(false);
         syncPendingVetAppointments().catch(console.error);
@@ -251,6 +255,11 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
 
   const load = useCallback(async () => {
     try {
+      // Taken BEFORE the read: on the Today face other reads are awaited between this row
+      // and the seed, and a keystroke or a write landing in that gap makes the row a stale
+      // snapshot. A re-seed from one would put older text back over what was just written
+      // (adversarial pass 2, break 1).
+      const epochAtRead = draftEpoch.current;
       const row = await readAppointmentById(bookingId);
       if (!row) {
         setAppointment(null);
@@ -291,6 +300,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
         // write is waiting or on its way. Otherwise the field stands, as above. Without
         // this, the next keystroke here wrote the old text over the newer notes.
         const nothingOfItsOwn =
+          draftEpoch.current === epochAtRead &&
           draftNow.current === lastStored.current &&
           pendingDraft.current === null &&
           timer.current === null &&
@@ -406,6 +416,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
       // Save has already read the notes: a keystroke now would be on no record, so the
       // field is not editable while it runs, and this refuses the one that slips through.
       if (savingRef.current) return;
+      draftEpoch.current += 1;
       draftNow.current = next;
       setDraft(next);
       pendingDraft.current = next;

@@ -539,6 +539,38 @@ describe('a question is corrected on the Booked face (CV-04)', () => {
   });
 });
 
+// CUL-2930, adversarial pass 2 (break 2): the share text now leads with the raised rows, and
+// the menu stays up while a re-load is out, over the rows of the load before.
+describe('Copy as text while the rows are being re-read', () => {
+  it('says the list may be missing things, and says nothing of the kind once the load has answered', async () => {
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+    params.current = { appointmentId: 'appt-1' };
+    const r = render(<RundownScreen />);
+    await r.findByTestId('rundown-block');
+    fireEvent.press(r.getByLabelText('More actions for this visit'));
+    await act(async () => {
+      fireEvent.press(r.getByText('Copy as text'));
+    });
+    expect((share.mock.calls[0][0] as { message: string }).message).not.toContain('may be missing things');
+
+    // Back on the page: the re-load is held inside the build, and the menu is opened over it.
+    mockTrialGate.holdNext = true;
+    await act(async () => {
+      focusCb.current?.();
+    });
+    fireEvent.press(r.getByLabelText('More actions for this visit'));
+    await act(async () => {
+      fireEvent.press(r.getByText('Copy as text'));
+    });
+    expect((share.mock.calls[1][0] as { message: string }).message).toContain(
+      'Mochi’s record couldn’t be read in full when this was copied, so this list may be missing things.',
+    );
+    await act(async () => {
+      mockTrialGate.release?.();
+    });
+  });
+});
+
 describe('a slow load cannot commit over a newer one', () => {
   it('shows the appointment the screen was last asked for, not the one that resolved last', async () => {
     // Found by reading, not by a failure: the first cut put the `await` INSIDE the

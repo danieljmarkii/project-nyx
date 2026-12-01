@@ -110,10 +110,15 @@ jest.mock('../../lib/sync', () => ({
 jest.mock('../../lib/dailyRecapOffer', () => ({ surfaceOfferForValueMoment: jest.fn(async () => undefined) }));
 jest.mock('../../lib/haptics', () => ({ commitVisit: jest.fn(), destructiveConfirm: jest.fn() }));
 jest.mock('../../components/profile/StartTrialModal', () => ({ StartTrialModal: () => null }));
+// Held open by one test, so a write can land between the booking's read and the seed.
+const mockPaperworkGate: { hold: boolean; release: null | (() => void) } = { hold: false, release: null };
 jest.mock('../../lib/visitPaperwork', () => ({
   captureVisitPaperwork: jest.fn(async () => ({ groupId: null, skipped: null })),
   captureVisitResults: jest.fn(async () => ({ groupId: null, skipped: null })),
-  readPaperworkFor: jest.fn(async () => []),
+  readPaperworkFor: jest.fn(async () => {
+    if (mockPaperworkGate.hold) await new Promise<void>((resolve) => { mockPaperworkGate.release = resolve; });
+    return [];
+  }),
   rememberPaperwork: jest.fn(async () => undefined),
   forgetPaperwork: jest.fn(async () => undefined),
 }));
@@ -243,6 +248,8 @@ let alertSpy: jest.SpyInstance;
 beforeEach(async () => {
   jest.clearAllMocks();
   mockRouteId = 'b-1';
+  mockPaperworkGate.hold = false;
+  mockPaperworkGate.release = null;
   mockTrialInput.current = null;
   mockPetDeclines.current = [];
   mockReminderStatus.mockResolvedValue('off');
@@ -727,5 +734,36 @@ describe('what the page raised travels and is never contradicted', () => {
     expect(screen.getByText(/Not booked yet/)).toBeTruthy();
     expect(screen.queryByTestId('face-line', { includeHiddenElements: true })).toBeNull();
     expect(screen.getByTestId('visit-header').props.accessibilityLabel).not.toMatch(/Booked,/);
+  });
+});
+
+// Adversarial pass 2 on CUL-2930, break 1: the re-read shares `useTodayVisit` with the Today
+// face, where other reads sit between the booking's row and the seed.
+describe('the Today face never puts older notes back (adversarial pass 2)', () => {
+  it('a write that lands while the re-read is still out is not undone by its stale row', async () => {
+    seedBooking({ scheduled_at: at3pm(0).toISOString(), notes_draft: 'first' });
+    render(<VetVisitScreen />);
+    await screen.findByTestId('today-face');
+    expect(screen.getByTestId('today-notes').props.value).toBe('first');
+
+    // Back to the page: the booking's row is read, then the paperwork read is held open.
+    mockPaperworkGate.hold = true;
+    await refocus();
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    fireEvent.changeText(screen.getByTestId('today-notes'), 'first, Dr Miller says recheck kidneys');
+    await act(async () => {
+      jest.advanceTimersByTime(650);
+    });
+    await waitFor(() => expect(booking().notes_draft).toBe('first, Dr Miller says recheck kidneys'));
+    jest.useRealTimers();
+
+    // The held re-read finishes with its row from before the write.
+    mockPaperworkGate.hold = false;
+    await act(async () => {
+      mockPaperworkGate.release?.();
+    });
+    await act(async () => undefined);
+    expect(screen.getByTestId('today-notes').props.value).toBe('first, Dr Miller says recheck kidneys');
+    expect(booking().notes_draft).toBe('first, Dr Miller says recheck kidneys');
   });
 });

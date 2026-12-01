@@ -195,7 +195,10 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
     if (sharing.current) return;
     sharing.current = true;
     try {
-      const rundown = booked.rundown ?? (await buildRundown(appointment!.pet_id, petName));
+      // The tiles are built fresh unless the page's own build has answered: one from before
+      // a rebuild predates whatever was just logged.
+      const rundown =
+        (booked.recordState === 'ready' ? booked.rundown : null) ?? (await buildRundown(appointment!.pet_id, petName));
       // With what the page raised, word for word. Rows that have not answered (a build still
       // out, or one that threw) are said to be missing, never left out in silence.
       const raised = { ...booked.worthRaising, unread: booked.recordState !== 'ready' };
