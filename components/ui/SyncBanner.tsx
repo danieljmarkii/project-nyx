@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useSyncStore } from '../../store/syncStore';
+import { usePetStore, resolveRecordPetName, ANONYMOUS_PET_NAME } from '../../store/petStore';
 import { useAppActive } from '../../hooks/useAppActive';
 import { useColumn } from '../../hooks/useLayoutClass';
 import { theme } from '../../constants/theme';
@@ -30,9 +31,30 @@ const STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000;
  * old on a train is not news, and Principle 4's warm-not-nagging register applies
  * to a persistent banner more than to anything else on the surface.
  */
+/**
+ * CUL-2940: a booking this phone had an unsent change to was moved, removed or logged on
+ * another device first. The server's booking won and the change here was dropped on purpose
+ * (PM, 2026-11-30), so this is the one place the owner hears of it. Names the pet when it is
+ * one pet; nothing to do about it, so it gives no instruction.
+ */
+export function bookingNotKeptText(petNames: readonly string[]): string | null {
+  if (petNames.length === 0) return null;
+  // A pet this phone no longer lists (archived since) has no name to lead a sentence with.
+  if (petNames.length === 1 && petNames[0] === ANONYMOUS_PET_NAME) {
+    return 'An appointment was changed on another device, so a change made here wasn\u2019t kept.';
+  }
+  if (petNames.length === 1) {
+    return `${petNames[0]}’s appointment was changed on another device, so a change made here wasn’t kept.`;
+  }
+  return 'Appointments were changed on another device, so changes made here weren’t kept.';
+}
+
 export function syncBannerText(
   state: { pendingCount: number; oldestPendingAt: string | null; quarantinedCount: number },
   now: number,
+  // Behind the quarantined line (that one needs the owner to act) and ahead of the pending
+  // line (that one resolves by itself).
+  bookingNotKept: string | null = null,
 ): string | null {
   if (state.quarantinedCount > 0) {
     const entries = state.quarantinedCount === 1 ? '1 entry' : `${state.quarantinedCount} entries`;
@@ -43,6 +65,7 @@ export function syncBannerText(
       'open one from History and save it again to retry.'
     );
   }
+  if (bookingNotKept) return bookingNotKept;
   if (!state.oldestPendingAt) return null;
   const ageMs = now - new Date(state.oldestPendingAt).getTime();
   if (Number.isNaN(ageMs) || ageMs < STALE_THRESHOLD_MS) return null;
@@ -69,7 +92,8 @@ export function msUntilPendingLineDue(
 }
 
 export function SyncBanner() {
-  const { pendingCount, oldestPendingAt, quarantinedCount } = useSyncStore();
+  const { pendingCount, oldestPendingAt, quarantinedCount, bookingChangesNotKept } = useSyncStore();
+  const pets = usePetStore((s) => s.pets);
   // CUL-2547: the redraw at the moment the oldest pending entry turns a day old. Cleared
   // and re-armed on any store change; paused while the app is not in the foreground (no
   // timer runs then, and coming back re-renders through `active` anyway). `tick` re-arms
@@ -84,7 +108,12 @@ export function SyncBanner() {
     return () => clearTimeout(timer);
   }, [active, tick, pendingCount, oldestPendingAt, quarantinedCount]);
 
-  const text = syncBannerText({ pendingCount, oldestPendingAt, quarantinedCount }, Date.now());
+  const text = syncBannerText(
+    { pendingCount, oldestPendingAt, quarantinedCount },
+    Date.now(),
+    // The RECORD's pet, never the active one (C-9).
+    bookingNotKeptText(bookingChangesNotKept.map((id) => resolveRecordPetName(pets, id))),
+  );
   // The band spans the window above the tabs; its words keep to the column, clear of the
   // strip iOS stands its bars in (CUL-2703). Nothing on a phone.
   const { gutters } = useColumn();

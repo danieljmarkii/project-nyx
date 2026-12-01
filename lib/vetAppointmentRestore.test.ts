@@ -32,6 +32,8 @@ const mockServer = {
   refuse: new Map<string, ServerError>(),
   /** A write to a table named here waits until the test opens it: a slow request. */
   slow: new Map<string, Promise<void>>(),
+  /** A read of a table named here fails (a dropped connection). */
+  readFails: new Set<string>(),
   /** Every server-stamped write, so a pushed row reads as newer on the next pull (migration 107). */
   clock: Date.parse('2026-11-15T12:00:00.000Z'),
 };
@@ -43,12 +45,33 @@ function mockServerTable(table: string): Map<string, Row> {
   return mockServer.rows.get(table)!;
 }
 
+/**
+ * Migration 125's two triggers on `vet_appointments`, as the server runs them (CUL-2939):
+ * a deleted booking is not restored, and a booking logged to a live visit keeps that visit
+ * and is not deleted. Both 23514 with the constant sentence.
+ */
+function mockMigration125(row: Row): ServerError | null {
+  const old = mockServerTable('vet_appointments').get(String(row.id));
+  if (!old) return null;
+  if (old.deleted_at != null && row.deleted_at == null) {
+    return { code: '23514', message: 'vet_appointments: a deleted booking is not restored' };
+  }
+  const visit = old.vet_visit_id != null ? mockServerTable('vet_visits').get(String(old.vet_visit_id)) : undefined;
+  const visitLive = visit !== undefined && visit.deleted_at == null;
+  const linkMoved = (row.vet_visit_id ?? null) !== old.vet_visit_id;
+  const deleting = old.deleted_at == null && row.deleted_at != null;
+  if (visitLive && (linkMoved || deleting)) {
+    return { code: '23514', message: 'vet_appointments: a logged booking keeps its visit' };
+  }
+  return null;
+}
+
 /** One upsert statement: every row lands, or none does. */
 function mockServerWrite(table: string, payload: Row[]): ServerAnswer {
   const forced = mockServer.answers.get(table);
   if (forced) return forced;
   for (const row of payload) {
-    const refused = mockServer.refuse.get(String(row.id));
+    const refused = mockServer.refuse.get(String(row.id)) ?? (table === 'vet_appointments' ? mockMigration125(row) : null);
     if (refused) return { data: null, error: refused };
   }
   for (const row of payload) {
@@ -61,7 +84,9 @@ function mockServerWrite(table: string, payload: Row[]): ServerAnswer {
 /** A read: every chained filter is accepted and ignored; the table's rows come back once. */
 function mockServerRead(table: string) {
   const rows = [...mockServerTable(table).values()];
-  const answer = { data: rows, error: null };
+  const answer = mockServer.readFails.has(table)
+    ? { data: null, error: { message: 'network request failed' } }
+    : { data: rows, error: null };
   const query: Record<string, unknown> = {};
   for (const m of ['order', 'range', 'gte', 'eq', 'is', 'in', 'lte', 'lt', 'gt', 'not', 'limit', 'neq']) {
     query[m] = () => query;
@@ -130,7 +155,8 @@ import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import { NOTIFICATION_SCHEMA_SQL } from './notificationPreferences';
-import { hydrateFromCloud, notifySignedOut, syncPendingVetAppointments } from './sync';
+import { hydrateFromCloud, notifySignedOut, syncPendingVetAppointments, syncPendingVetVisits } from './sync';
+import { useSyncStore } from '../store/syncStore';
 import {
   bookVetAppointment,
   cancelVetAppointment,
@@ -184,7 +210,9 @@ beforeEach(async () => {
   mockServer.answers.clear();
   mockServer.refuse.clear();
   mockServer.slow.clear();
+  mockServer.readFails.clear();
   mockRegen.mockClear();
+  useSyncStore.getState().clearBookingChangesNotKept();
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
@@ -434,5 +462,291 @@ describe('the restore reaches the server, and the Signal is rebuilt for its pet'
     });
     await hydrateFromCloud();
     expect(localRow(id)).toMatchObject({ cancelled_at: null, synced: 0 });
+  });
+});
+
+// ── CUL-2940 (Correct the visit PR-08b): two phones, one booking ─────────────────
+//
+// Done when: after both phones sync, the booking is live under exactly one pet on both.
+//
+// Two local databases against the one emulated server, which runs migration 125's two
+// refusals (`mockMigration125`). `on(phone)` points the production code at a phone, as a
+// second device would be. The move is #1628's transaction, written out here because its
+// writer is not on main: a new row under the second pet naming the old one in the
+// local-only `moved_from_id`, and a tombstone on the old one.
+describe('CUL-2940: a booking moved, removed or logged on one phone wins over an unsent change on another', () => {
+  const phones: Record<'a' | 'b', InstanceType<typeof DatabaseSync> | null> = { a: null, b: null };
+  const on = (phone: 'a' | 'b') => {
+    mockLocal.db = phones[phone];
+  };
+  const SERVER_CLOCK = mockServer.clock;
+
+  beforeEach(async () => {
+    phones.a = mockLocal.db;
+    phones.b = new DatabaseSync(':memory:');
+    for (const sql of [BASE_SCHEMA_SQL, MEDICATION_SCHEMA_SQL, DIET_TRIAL_SCHEMA_SQL, NOTIFICATION_SCHEMA_SQL]) {
+      phones.b.exec(sql);
+    }
+    await applyColumnUpgrades(async (sql) => phones.b!.exec(sql));
+    // The server stamps a landed write with ITS clock (migration 107), which is ahead of
+    // anything a phone wrote before pushing.
+    mockServer.clock = Date.now() + 60 * 60 * 1000;
+  });
+
+  afterEach(() => {
+    on('a'); // the file's afterEach closes whichever phone is current
+    phones.b?.close();
+    phones.b = null;
+    mockServer.clock = SERVER_CLOCK;
+  });
+
+  const bothSync = async (first: 'a' | 'b' = 'a') => {
+    for (const phone of first === 'a' ? (['a', 'b'] as const) : (['b', 'a'] as const)) {
+      on(phone);
+      await syncPendingVetAppointments();
+      await hydrateFromCloud();
+    }
+  };
+  /** Every booking this phone shows as a booking, as (id, pet). */
+  const liveOn = (phone: 'a' | 'b') =>
+    (phones[phone]!
+      .prepare('SELECT id, pet_id FROM vet_appointments WHERE deleted_at IS NULL ORDER BY id')
+      .all() as { id: string; pet_id: string }[]);
+  const liveOnServer = () =>
+    [...mockServerTable('vet_appointments').values()]
+      .filter((r) => r.deleted_at == null)
+      .map((r) => ({ id: String(r.id), pet_id: String(r.pet_id) }));
+  const quarantinedOn = (phone: 'a' | 'b') =>
+    (phones[phone]!.prepare('SELECT COUNT(*) AS n FROM vet_appointments WHERE sync_error IS NOT NULL').get() as { n: number }).n;
+  const notKept = () => useSyncStore.getState().bookingChangesNotKept;
+
+  /** #1628's move on the current phone: re-book under the other pet, tombstone the old row. */
+  const move = (oldId: string, newId: string, toPet: string) => {
+    const now = new Date().toISOString();
+    const db = mockLocal.db!;
+    db.exec('BEGIN');
+    db.prepare(
+      `INSERT INTO vet_appointments
+         (id, pet_id, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft, created_at, updated_at, synced, moved_from_id)
+       SELECT ?, ?, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft, ?, ?, 0, id
+         FROM vet_appointments WHERE id = ?`,
+    ).run(newId, toPet, now, now, oldId);
+    db.prepare(
+      `UPDATE vet_appointments SET deleted_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+        WHERE id = ?`,
+    ).run(now, now, oldId);
+    db.exec('COMMIT');
+  };
+
+  /** Phone A books and pushes; phone B pulls it. Both hold the booking, synced. */
+  const sharedBooking = async (scheduledAt = daysFromNow(4)): Promise<string> => {
+    on('a');
+    const id = await preparedBooking(scheduledAt);
+    await syncPendingVetAppointments();
+    on('b');
+    await hydrateFromCloud();
+    expect(localRow(id)).toMatchObject({ pet_id: PET, synced: 1, deleted_at: null });
+    return id;
+  };
+  const tickOnB = async (id: string) => {
+    on('b');
+    await saveAppointmentQuestions(id, [{ ...QUESTIONS[0] }, { ...QUESTIONS[1], asked_at: new Date().toISOString() }]);
+    expect(localRow(id)).toMatchObject({ synced: 0 });
+  };
+
+  for (const first of ['a', 'b'] as const) {
+    it(`phone B holds an unsent tick, phone A moves the booking, both sync (${first} first): live under exactly one pet on both`, async () => {
+      const id = await sharedBooking();
+      await tickOnB(id);
+      on('a');
+      move(id, 'moved-1', OTHER_PET);
+      if (first === 'b') {
+        // B syncs before A's move has left A: its tick lands, as any edit does.
+        on('b');
+        await syncPendingVetAppointments();
+        expect(localRow(id)).toMatchObject({ synced: 1 });
+        await tickOnB(id); // and it edits again before the move reaches it
+        on('a');
+        await syncPendingVetAppointments();
+      }
+      await bothSync(first === 'b' ? 'b' : 'a');
+      await bothSync();
+
+      const one = [{ id: 'moved-1', pet_id: OTHER_PET }];
+      expect(liveOn('a')).toEqual(one);
+      expect(liveOn('b')).toEqual(one);
+      expect(liveOnServer()).toEqual(one);
+      // The stale phone holds the server's tombstone, settled: nothing queued, nothing parked.
+      on('b');
+      expect(localRow(id)).toMatchObject({ synced: 1, sync_error: null, sync_attempts: 0 });
+      expect(localRow(id).deleted_at).toEqual(expect.any(String));
+      expect(quarantinedOn('a')).toBe(0);
+      expect(quarantinedOn('b')).toBe(0);
+      // And the owner is told, once, about the pet the change was made under.
+      expect(notKept()).toEqual([PET]);
+    });
+  }
+
+  it('the push alone settles it: a refused restore becomes the tombstone with no pull at all', async () => {
+    // The phone whose watermark is already past the tombstone (the pull skipped it over the
+    // unsent edit on an earlier build) never pulls it again. `syncNow` pushes first anyway.
+    const id = await sharedBooking();
+    await tickOnB(id);
+    on('a');
+    move(id, 'moved-1', OTHER_PET);
+    await syncPendingVetAppointments();
+
+    on('b');
+    await syncPendingVetAppointments();
+    expect(liveOn('b')).toEqual([]);
+    expect(localRow(id)).toMatchObject({ synced: 1, sync_error: null });
+    expect(mockServerTable('vet_appointments').get(id)?.deleted_at).toEqual(expect.any(String));
+    expect(notKept()).toEqual([PET]);
+    // The rebuild that makes the care state stop reading it as booked.
+    expect(mockRegen.mock.calls.map((c) => c[0])).toContain(PET);
+  });
+
+  it('a booking refused in an earlier cycle is settled on the next drain, though it is out of the queue', async () => {
+    const id = await sharedBooking();
+    await tickOnB(id);
+    on('a');
+    move(id, 'moved-1', OTHER_PET);
+    await syncPendingVetAppointments();
+
+    on('b');
+    mockServer.readFails.add('vet_appointments');
+    await syncPendingVetAppointments();
+    // The server's row could not be read: it stays refused and counted, as before this row.
+    expect(localRow(id)).toMatchObject({ synced: 0, deleted_at: null });
+    expect(String(localRow(id).sync_error)).toContain('a deleted booking is not restored');
+    expect(notKept()).toEqual([]);
+
+    mockServer.readFails.clear();
+    await syncPendingVetAppointments();
+    expect(localRow(id)).toMatchObject({ synced: 1, sync_error: null });
+    expect(liveOn('b')).toEqual([]);
+    expect(notKept()).toEqual([PET]);
+  });
+
+  it('a stale move of a booking logged on the other phone: the booking keeps its visit and the new row is taken back', async () => {
+    const id = await sharedBooking(daysFromNow(-1));
+    on('a');
+    const held = (await readAppointmentById(id))!;
+    const visitId = await logVisitFromAppointment({ appointment: held, visitedAt: '2026-11-30' });
+    await syncPendingVetVisits();
+    await syncPendingVetAppointments();
+    expect(mockServerTable('vet_appointments').get(id)?.vet_visit_id).toBe(visitId);
+
+    // Phone B has not caught up, and moves the booking it still sees as open.
+    on('b');
+    move(id, 'moved-1', OTHER_PET);
+    await syncPendingVetAppointments();
+
+    // The old booking is the server's again: live, logged, synced.
+    expect(localRow(id)).toMatchObject({ pet_id: PET, vet_visit_id: visitId, deleted_at: null, synced: 1, sync_error: null });
+    // The move's own new row is gone on this phone and on the server.
+    expect(localRow('moved-1').deleted_at).toEqual(expect.any(String));
+    expect(localRow('moved-1')).toMatchObject({ synced: 1 });
+    expect(mockServerTable('vet_appointments').get('moved-1')?.deleted_at).toEqual(expect.any(String));
+    expect(notKept()).toEqual([PET]);
+
+    await bothSync();
+    const one = [{ id, pet_id: PET }];
+    expect(liveOn('a')).toEqual(one);
+    expect(liveOn('b')).toEqual(one);
+    expect(liveOnServer()).toEqual(one);
+    expect(quarantinedOn('b')).toBe(0);
+  });
+
+  it('a refused tombstone that was not a move takes nothing else with it', async () => {
+    const id = await sharedBooking(daysFromNow(-1));
+    on('a');
+    const other = await preparedBooking(daysFromNow(6), OTHER_PET);
+    const visitId = await logVisitFromAppointment({ appointment: (await readAppointmentById(id))!, visitedAt: '2026-11-30' });
+    await syncPendingVetVisits();
+    await syncPendingVetAppointments();
+    on('b');
+    await hydrateFromCloud();
+    // B holds the logged row; a stale whole-row tombstone is written by hand (no writer makes one).
+    phones.b!.prepare('UPDATE vet_appointments SET vet_visit_id = NULL, deleted_at = ?, updated_at = ?, synced = 0 WHERE id = ?')
+      .run(new Date().toISOString(), new Date().toISOString(), id);
+    await syncPendingVetAppointments();
+    expect(localRow(id)).toMatchObject({ vet_visit_id: visitId, deleted_at: null, synced: 1 });
+    expect(localRow(other)).toMatchObject({ deleted_at: null, synced: 1 });
+  });
+
+  it('a different 23514 on the table still quarantines: the match is the sentence, not the code', async () => {
+    const id = await sharedBooking();
+    await tickOnB(id);
+    mockServer.refuse.set(id, { code: '23514', message: 'new row for relation "vet_appointments" violates check constraint "vet_appointments_questions_shape"' });
+    await syncPendingVetAppointments();
+    expect(localRow(id)).toMatchObject({ synced: 0, deleted_at: null });
+    expect(String(localRow(id).sync_error)).toMatch(/^23514:/);
+    expect(quarantinedOn('b')).toBe(1);
+    expect(notKept()).toEqual([]);
+  });
+
+  it('both phones removed it: the server tombstone is taken and there is nothing to tell', async () => {
+    const id = await sharedBooking();
+    on('a');
+    phones.a!.prepare('UPDATE vet_appointments SET deleted_at = ?, updated_at = ?, synced = 0 WHERE id = ?')
+      .run(new Date().toISOString(), new Date().toISOString(), id);
+    await syncPendingVetAppointments();
+    on('b');
+    phones.b!.prepare('UPDATE vet_appointments SET deleted_at = ?, updated_at = ?, synced = 0 WHERE id = ?')
+      .run(new Date().toISOString(), new Date().toISOString(), id);
+    await hydrateFromCloud();
+    expect(localRow(id)).toMatchObject({ synced: 1 });
+    expect(notKept()).toEqual([]);
+  });
+
+  it('a pulled tombstone clears a row this phone had already had refused', async () => {
+    const id = await sharedBooking();
+    await tickOnB(id);
+    on('a');
+    move(id, 'moved-1', OTHER_PET);
+    await syncPendingVetAppointments();
+    on('b');
+    mockServer.readFails.add('vet_appointments');
+    await syncPendingVetAppointments(); // refused, and the settle's read fails
+    expect(quarantinedOn('b')).toBe(1);
+    mockServer.readFails.clear();
+    await hydrateFromCloud();
+    expect(quarantinedOn('b')).toBe(0);
+    expect(liveOn('b')).toEqual([{ id: 'moved-1', pet_id: OTHER_PET }]);
+    expect(notKept()).toEqual([PET]);
+  });
+
+  it('an ordinary pulled edit still loses to an unsent one: only a tombstone skips last-write-wins', async () => {
+    const id = await sharedBooking();
+    await tickOnB(id);
+    const mine = localRow(id).questions;
+    on('a');
+    await saveNotesDraft(id, 'typed on the other phone');
+    await syncPendingVetAppointments();
+    on('b');
+    await hydrateFromCloud();
+    expect(localRow(id)).toMatchObject({ synced: 0, questions: mine, notes_draft: NOTES });
+    expect(notKept()).toEqual([]);
+  });
+
+  it('a drain that outlives a sign-out settles nothing and tells nothing', async () => {
+    const id = await sharedBooking();
+    await tickOnB(id);
+    on('a');
+    move(id, 'moved-1', OTHER_PET);
+    await syncPendingVetAppointments();
+    on('b');
+    const gate = (() => {
+      let open!: () => void;
+      const p = new Promise<void>((r) => { open = r; });
+      return { p, open };
+    })();
+    mockServer.slow.set('vet_appointments', gate.p);
+    const push = syncPendingVetAppointments();
+    notifySignedOut();
+    gate.open();
+    await push;
+    expect(notKept()).toEqual([]);
   });
 });
