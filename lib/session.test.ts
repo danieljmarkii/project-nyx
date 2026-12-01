@@ -609,6 +609,90 @@ describe('wipeLocalSession ends a Signal flight (MFU-9, CUL-1071)', () => {
   });
 });
 
+// CUL-2947 (rls-privacy-reviewer). The wipe relied on each callee never throwing, and only
+// the in-memory list was wrapped per step: one throw anywhere skipped every step after it,
+// and left that much of the previous account on the phone. Each case below fails ONE step
+// and asserts what sits after it still went: the in-memory record, the first AsyncStorage
+// step after the in-memory list, and one near the very end.
+describe('wipeLocalSession: one failed step never skips another (CUL-2947)', () => {
+  const boom = (): never => { throw new Error('step failed'); };
+  const listener = (store: { subscribe: (l: () => void) => () => void }) => () => store.subscribe(boom);
+
+  // `arm` breaks one step and may hand back its undo; `own` names a mock that IS the step.
+  const FAILURES: { step: string; arm: () => void | (() => void); own?: unknown }[] = [
+    { step: 'the pull fence throws', arm: () => { (notifySignedOut as jest.Mock).mockImplementationOnce(boom); } },
+    { step: 'the widget fence throws', arm: () => { (fenceWidgetPublish as jest.Mock).mockImplementationOnce(boom); } },
+    { step: 'closing realtime throws before it returns', arm: () => { (supabase.removeAllChannels as jest.Mock).mockImplementationOnce(boom); } },
+    { step: 'the SQLite wipe throws before it returns', arm: () => { (clearLocalData as jest.Mock).mockImplementationOnce(boom); } },
+    { step: 'the widget data clear throws', arm: () => { (clearWidgetData as jest.Mock).mockImplementationOnce(boom); } },
+    { step: 'the widget timeline clear throws', arm: () => { (clearWidgetTimeline as jest.Mock).mockImplementationOnce(boom); } },
+    {
+      step: 'cancelling the notifications rejects', own: cancelAllScheduledNotifications,
+      arm: () => { (cancelAllScheduledNotifications as jest.Mock).mockRejectedValueOnce(new Error('step failed')); },
+    },
+    {
+      step: 'clearing the notification ledger rejects',
+      arm: () => { (clearNotificationInteractions as jest.Mock).mockRejectedValueOnce(new Error('step failed')); },
+    },
+    { step: 'a pet store listener throws', arm: listener(usePetStore) },
+    { step: 'a completion card listener throws', arm: listener(useMomentStore) },
+    { step: 'a snackbar listener throws', arm: listener(useSnackbarStore) },
+  ];
+
+  it.each(FAILURES)('$step: everything after it still goes', async ({ arm, own }) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    // Staged so a throwing listener has a change to throw on.
+    usePetStore.setState({ pets: [{ id: 'pet-a', name: 'Mochi' } as never] });
+    useMomentStore.setState({ visible: true });
+    useSnackbarStore.setState({ payload: { message: 'Chicken dinner logged' } as never });
+    useSyncStore.getState().setPendingStatus(3, '2026-10-01T08:00:00.000Z', 2);
+    useEventStore.setState({ todayEvents: [{ id: 'e1' } as never] });
+    useAskStore.setState({ petId: 'pet-a', messages: [{ id: 'm1', role: 'user', text: 'Is Mochi itchy?' } as never] });
+    await recordRecoveryRequest('jordan@example.com', t0);
+    await writeFoldEntries('pet-a', {
+      'postprandial_timing:vomit': {
+        state: 'folded',
+        fingerprint: { type: 'postprandial_timing', rapidCount: 8 },
+        foldedAtIso: '2026-09-03T12:00:00.000Z',
+      },
+    });
+
+    const disarm = arm();
+    try {
+      await expect(wipeLocalSession()).resolves.toBeUndefined();
+    } finally {
+      if (typeof disarm === 'function') disarm();
+    }
+
+    if (own !== cancelAllScheduledNotifications) expect(cancelAllScheduledNotifications).toHaveBeenCalled();
+    expect(useSyncStore.getState()).toMatchObject({ pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0 });
+    expect(useEventStore.getState().todayEvents).toEqual([]);
+    expect(useAskStore.getState().messages).toEqual([]);
+    expect(await readRecoveryRequest()).toBeNull();
+    expect(await readFoldEntries('pet-a')).toEqual({});
+  });
+
+  // The cases above cover the steps this file can break. This covers the rest, and the next
+  // one added: a step outside the two helpers is a step whose throw skips everything after it.
+  it('every step of the wipe runs through wipeStep or wipeStepAsync', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const source: string = require('fs').readFileSync(require('path').join(__dirname, 'session.ts'), 'utf8');
+    const start = source.indexOf('export async function wipeLocalSession()');
+    const body = source.slice(start, source.indexOf('\n}\n', start)).split('\n').slice(1);
+    // A statement starts at the body's own indent; deeper lines continue one.
+    const statements = body.filter((l) => /^ {2}\S/.test(l) && !l.trim().startsWith('//'));
+    expect(statements.length).toBeGreaterThanOrEqual(40);
+    const bare = statements.filter((l) => !(
+      /^ {2}wipeStep\(/.test(l)
+      || /^ {2}await wipeStepAsync\(/.test(l)
+      || l === '  const inMemory: [string, () => void][] = ['
+      || /^ {2}[\])};]+$/.test(l) // the close of a statement that wrapped
+      || l === '  for (const [what, clear] of inMemory) wipeStep(`clearing ${what} from memory`, clear);'
+    ));
+    expect(bare).toEqual([]);
+  });
+});
+
 describe('flushForSignOut (B-430)', () => {
   it('PUSHES BEFORE REPORTING — the order is the entire feature', async () => {
     const order: string[] = [];
