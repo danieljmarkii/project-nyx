@@ -174,6 +174,8 @@ export function extendEndLine(args: {
   w: ExtendWindow;
   totalDays: number;
   now?: Date;
+  /** The one page's Today face: nothing is recorded until *Save*, so the line says when. */
+  heldUntilSave?: boolean;
 }): string | null {
   const now = args.now ?? new Date();
   const nextKey = trialEndDayKey(args.w.startDayKey, args.totalDays);
@@ -181,7 +183,9 @@ export function extendEndLine(args: {
   const next = nextKey ? formatTrialEndDate(nextKey, now) : null;
   const prev = prevKey ? formatTrialEndDate(prevKey, now) : null;
   if (!next || !prev) return null;
-  return `Ends ${next} instead of ${prev} · recorded as the vet’s call`;
+  return args.heldUntilSave
+    ? `Ends ${next} instead of ${prev} · recorded as the vet’s call when you save`
+    : `Ends ${next} instead of ${prev} · recorded as the vet’s call`;
 }
 
 /** The settled row once the window moved: *Extended · ends Oct 18*. The new end only;

@@ -207,10 +207,7 @@ describe('after the day — one ask, then gone', () => {
     const r = render(<AppointmentStrip />);
     fireEvent.press(await r.findByText('Yes — how did it go?'));
     await waitFor(() =>
-      expect(router.push).toHaveBeenCalledWith({
-        pathname: '/vet-visits/after',
-        params: { appointment: 'appt-1' },
-      }),
+      expect(router.push).toHaveBeenCalledWith('/vet-visits/appt-1'),
     );
     // Spent either way: if the owner backs out of the capture screen without saving,
     // Home has already asked once.
@@ -482,7 +479,7 @@ describe('on the day, once the booked time has passed — *How did it go?* (R8·
     const r = render(<AppointmentStrip />);
     fireEvent.press(await r.findByText('How did it go?'));
     expect(router.push).toHaveBeenCalledTimes(1);
-    expect(router.push).toHaveBeenCalledWith({ pathname: '/vet-visits/after', params: { appointment: 'appt-1' } });
+    expect(router.push).toHaveBeenCalledWith('/vet-visits/appt-1');
   });
 
   it('navigates only: no write, and no ask spent', async () => {
@@ -500,9 +497,9 @@ describe('on the day, once the booked time has passed — *How did it go?* (R8·
     mockHome.current = passedToday();
     const r = render(<AppointmentStrip />);
     const block = await r.findByLabelText('Back from the vet?, Riverside Animal Hospital · recheck');
-    expect(block.props.accessibilityHint).toBe('Opens How did it go? for this visit');
+    expect(block.props.accessibilityHint).toBe('Opens this visit, to add what the vet said and save it');
     fireEvent.press(block);
-    expect(router.push).toHaveBeenCalledWith({ pathname: '/vet-visits/after', params: { appointment: 'appt-1' } });
+    expect(router.push).toHaveBeenCalledWith('/vet-visits/appt-1');
   });
 
   it('keeps *Get ready* while the booked time is still ahead', async () => {

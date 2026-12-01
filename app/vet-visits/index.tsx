@@ -22,6 +22,7 @@ import { readVetReminderStatus, useRemindMeAfterSave, type VetReminderStatus } f
 import { VET_VISIT_PRIMER } from '../../lib/vetReminderNotifications';
 import type { ReminderAppointment } from '../../lib/vetReminders';
 import { readReminderInputs } from '../../lib/vetVisits';
+import { howDidItGoHref, takeNotesHref } from '../../lib/visitPageDoors';
 import { useAppActive } from '../../hooks/useAppActive';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { syncPendingVetAppointments, syncPendingVetVisits } from '../../lib/sync';
@@ -504,10 +505,10 @@ export default function VetVisitsScreen() {
                 petName={petName}
                 when={home.next.when}
                 hasNotes={home.next.hasNotes}
-                onAtTheVet={() => router.push(`/vet-visits/at-the-vet?appointment=${home.next?.id}`)}
+                onAtTheVet={() => home.next && router.push(takeNotesHref(home.next.id, home.next.scheduledAt) as never)}
                 onHowDidItGo={
                   home.next.isToday
-                    ? () => router.push(`/vet-visits/after?appointment=${home.next?.id}`)
+                    ? () => home.next && router.push(howDidItGoHref(home.next.id) as never)
                     : undefined
                 }
                 // Round 2 of the mock drew this door and the build shipped it with
@@ -536,10 +537,10 @@ export default function VetVisitsScreen() {
                     petName={petName}
                     when={appt.when}
                     hasNotes={appt.hasNotes}
-                    onAtTheVet={() => router.push(`/vet-visits/at-the-vet?appointment=${appt.id}`)}
+                    onAtTheVet={() => router.push(takeNotesHref(appt.id, appt.scheduledAt) as never)}
                     onHowDidItGo={
                       appt.isToday
-                        ? () => router.push(`/vet-visits/after?appointment=${appt.id}`)
+                        ? () => router.push(howDidItGoHref(appt.id) as never)
                         : undefined
                     }
                     onChange={() =>
@@ -578,8 +579,8 @@ export default function VetVisitsScreen() {
                     petName={petName}
                     when={appt.when}
                     hasNotes={appt.hasNotes}
-                    onAtTheVet={() => router.push(`/vet-visits/at-the-vet?appointment=${appt.id}`)}
-                    onHowDidItGo={() => router.push(`/vet-visits/after?appointment=${appt.id}`)}
+                    onAtTheVet={() => router.push(takeNotesHref(appt.id, appt.scheduledAt) as never)}
+                    onHowDidItGo={() => router.push(howDidItGoHref(appt.id) as never)}
                     onDidntHappen={() => void didntHappen(appt)}
                     // *Change* is here too, not only under *Next*, because the
                     // commonest reason a booking lands in this bucket is that the

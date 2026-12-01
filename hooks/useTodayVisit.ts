@@ -1,0 +1,699 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, AppState } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { endTrialReasonPrompt } from '../components/vetvisits/EndTrialReasonSheet';
+import type { TodayFaceTrial } from '../components/vetvisits/TodayFace';
+import { getDietTrialProgress } from '../lib/analytics';
+import type { TrialStopReason } from '../lib/dietTrialCompletion';
+import {
+  describeActiveTrial,
+  getActiveTrialForPet,
+  trialEndRefusedNotice,
+  type ActiveTrialSummary,
+} from '../lib/dietTrialSetup';
+import { commitVisit, destructiveConfirm } from '../lib/haptics';
+import { syncPendingDietTrials, syncPendingVetAppointments, syncPendingVetVisits } from '../lib/sync';
+import { trialEndDayKey, trialStartDayKey } from '../lib/trialWindowDates';
+import { windowRefusedLine } from '../lib/trialWindowSheet';
+import { endTrialCopy, type EndConfirmCopy, type ExtendWindow, type TrialVerdict } from '../lib/vetVisitPlan';
+import {
+  NotesDraftRefused,
+  formatVisitDate,
+  localDateKey,
+  parseAppointmentQuestions,
+  readAppointmentById,
+  saveNotesDraft,
+  visitLoggedFrom,
+  type AppointmentDetail,
+  type AppointmentQuestion,
+} from '../lib/vetVisits';
+import {
+  DaySaveAlreadyLogged,
+  bookingVisitDay,
+  planFitsTrial,
+  saveVisitOnTheDay,
+  type DayPlanOutcome,
+  type PendingTrialPlan,
+} from '../lib/visitDaySave';
+import { bookingFace } from '../lib/visitPageDoors';
+import { clearCareVisitTicksFor } from '../lib/careVisitConcerns';
+import { forgetDayPlan, readDayPlan, rememberDayPlan } from '../lib/visitDayPlan';
+import { captureVisitPaperwork, readPaperworkFor, rememberPaperwork } from '../lib/visitPaperwork';
+
+// The Today face's reads, its draft and its one write (Correct the visit row 11, CUL-2929;
+// spec §4.5, CV-11). The drawing is `components/vetvisits/TodayFace.tsx`; the host that
+// mounts both is `TodayVisit.tsx`.
+//
+// THE DRAFT SAVES AS TYPED (CV-11.3). A keystroke arms a short debounce over
+// `saveNotesDraft`; leaving the screen, backgrounding the app and Save each write what the
+// debounce still holds. A kill mid-sentence costs at most the last 600 ms of typing.
+//
+// SEEDED ONCE. The first read fills the field and the question list; a later focus re-read
+// never overwrites what the owner has typed since, which on this face is the one thing that
+// must not happen.
+//
+// THE PLAN IS HELD, NOT WRITTEN (CV-11.4). A chip records what the vet decided; *Save* is
+// the one write, so an answer can be changed in the room. The held choice rests beside the
+// draft (`lib/visitDayPlan.ts`): leaving the page or a kill keeps it, and the face restores
+// it for the trial it was made about.
+//
+// A HELD CHOICE NEVER GOES QUIETLY (adversarial pass 1, B1). It can carry why a diet ended.
+// When a re-read finds its trial is no longer the running one, the row goes back to rest
+// AND the owner is told; a Save that could not write it says so; a booking found already
+// saved says the choice was not written.
+
+/** How long typing settles before the draft is written: the shipped notes screen's number. */
+export const TODAY_DRAFT_DEBOUNCE_MS = 600;
+
+export type TodayStatus =
+  | 'loading'
+  | 'failed'
+  /** Neither a visit nor a live booking answers this id. */
+  | 'missing'
+  | 'ready';
+
+/** The running trial as the plan row draws it. The trial's own numbers stay its own. */
+export type TodayTrial = TodayFaceTrial;
+
+/** The reason sheet's content, when *Ended* needs a reason before it can be recorded. */
+export interface EndTrialAsk {
+  endOn: string;
+  copy: EndConfirmCopy;
+  prompt: string;
+}
+
+interface Args {
+  bookingId: string;
+  /** The RECORD's pet name, for the sentences this hook says (C-9). */
+  petNameOf: (petId: string) => string;
+  /** The booking has its visit: the page turns to it. */
+  onTurned: (visitId: string, opts: { openTrialSetup: boolean }) => void;
+  /** The booking is ahead of its day: the Booked face is not drawn yet (row 12). */
+  onBeforeTheDay: (bookingId: string) => void;
+}
+
+export interface TodayVisitState {
+  status: TodayStatus;
+  appointment: AppointmentDetail | null;
+  retry: () => void;
+  draft: string;
+  changeDraft: (next: string) => void;
+  /** Writes what the debounce holds. False when the write did not land (it was said). */
+  flushDraft: () => Promise<boolean>;
+  /** The last draft write failed: the line under the field stops saying it is saving. */
+  draftFailing: boolean;
+  questions: AppointmentQuestion[];
+  setQuestions: (next: AppointmentQuestion[]) => void;
+  paperworkCount: number;
+  capturing: boolean;
+  photographPaperwork: () => Promise<void>;
+  trial: TodayTrial | null;
+  /** The chip that is selected, including *Extended* before a length is chosen. */
+  verdict: TrialVerdict | null;
+  /** What Save will write for the trial, or null. */
+  plan: PendingTrialPlan | null;
+  chooseVerdict: (verdict: TrialVerdict) => void;
+  /** The length on the *Extended* panel, or null while there is none the trial can take. */
+  chooseExtension: (totalDays: number | null) => void;
+  endAsk: EndTrialAsk | null;
+  answerEndAsk: (reason: TrialStopReason | null) => void;
+  saving: boolean;
+  save: () => void;
+}
+
+export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }: Args): TodayVisitState {
+  const [status, setStatus] = useState<TodayStatus>('loading');
+  const [appointment, setAppointment] = useState<AppointmentDetail | null>(null);
+  const [draft, setDraft] = useState('');
+  const [questions, setQuestions] = useState<AppointmentQuestion[]>([]);
+  const [paperwork, setPaperwork] = useState<string[]>([]);
+  const [capturing, setCapturing] = useState(false);
+  const [activeTrial, setActiveTrial] = useState<ActiveTrialSummary | null>(null);
+  const [verdict, setVerdict] = useState<TrialVerdict | null>(null);
+  const [plan, setPlanState] = useState<PendingTrialPlan | null>(null);
+  const [draftFailing, setDraftFailing] = useState(false);
+  const [endAsk, setEndAsk] = useState<EndTrialAsk | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // Refs, so a timer, the app-state listener and Save read what is true now rather than
+  // what was captured when they were scheduled.
+  const pendingDraft = useRef<string | null>(null);
+  const draftNow = useRef('');
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seeded = useRef(false);
+  const refusalSaid = useRef(false);
+  // Claimed synchronously: two taps in one frame both read `saving` as false.
+  const savingRef = useRef(false);
+  // Set once the visit exists, so nothing here writes to the booking's draft again.
+  const turned = useRef(false);
+  const callbacks = useRef({ onTurned, onBeforeTheDay, petNameOf });
+  callbacks.current = { onTurned, onBeforeTheDay, petNameOf };
+  // The draft write in flight, so Save waits for it instead of racing it.
+  const flushing = useRef<Promise<boolean> | null>(null);
+  // Said once per failing spell: the debounce would otherwise repeat it every 600 ms.
+  const failureSaid = useRef(false);
+  // The held choice and the label of the trial it names, read by the re-read and by Save.
+  const planRef = useRef<PendingTrialPlan | null>(null);
+  const planLabel = useRef<string | null>(null);
+  const restored = useRef(false);
+
+  /** Hold a choice (or none), on screen and beside the draft. */
+  const holdPlan = useCallback(
+    (next: PendingTrialPlan | null) => {
+      planRef.current = next;
+      setPlanState(next);
+      if (next) void rememberDayPlan(bookingId, next);
+      else void forgetDayPlan(bookingId);
+    },
+    [bookingId],
+  );
+
+  const writeDraft = useCallback(
+    async (text: string, silent: boolean): Promise<boolean> => {
+      try {
+        await saveNotesDraft(bookingId, text);
+        failureSaid.current = false;
+        setDraftFailing(false);
+        syncPendingVetAppointments().catch(console.error);
+        return true;
+      } catch (err) {
+        console.warn('[today-visit] draft save failed:', err);
+        // The visit was saved while this write was on its way: the notes went with it.
+        if (turned.current) return true;
+        setDraftFailing(true);
+        if (err instanceof NotesDraftRefused) {
+          // CV-04.4: the booking's visit is saved, or it was marked as not happening, on
+          // another screen or phone. Said once: every later keystroke refuses the same way.
+          if (!refusalSaid.current && !silent) {
+            refusalSaid.current = true;
+            Alert.alert(
+              err.reason === 'logged' ? 'This visit is already saved' : 'This appointment was marked as not happening',
+              err.reason === 'logged'
+                ? 'Your notes are on the visit now, so what you type here isn’t saving. Copy anything new, then open the visit and add it to its notes.'
+                : 'What you type here isn’t saving. Copy anything new, then put the appointment back from the vet page.',
+            );
+          }
+          return false;
+        }
+        // Kept for the next flush, and said once: the line under the field stops claiming
+        // it is saving until a write lands.
+        if (pendingDraft.current === null) pendingDraft.current = text;
+        if (!failureSaid.current && !silent) {
+          failureSaid.current = true;
+          Alert.alert(
+            'Your notes aren’t saving',
+            'What you’ve typed is still on screen. Copy it somewhere safe. It will try again as you type.',
+          );
+        }
+        return false;
+      }
+    },
+    [bookingId],
+  );
+
+  const flush = useCallback(
+    async (silent: boolean): Promise<boolean> => {
+      if (timer.current) {
+        clearTimeout(timer.current);
+        timer.current = null;
+      }
+      // One write at a time, in order: a second flush waits for the first.
+      if (flushing.current) await flushing.current;
+      const text = pendingDraft.current;
+      if (text === null || turned.current) return true;
+      pendingDraft.current = null;
+      const run = writeDraft(text, silent);
+      flushing.current = run;
+      try {
+        return await run;
+      } finally {
+        if (flushing.current === run) flushing.current = null;
+      }
+    },
+    [writeDraft],
+  );
+  const flushDraft = useCallback(() => flush(false), [flush]);
+
+  const load = useCallback(async () => {
+    try {
+      const row = await readAppointmentById(bookingId);
+      if (!row) {
+        setAppointment(null);
+        setStatus('missing');
+        return;
+      }
+      const loggedAs = visitLoggedFrom(row);
+      if (loggedAs) {
+        turned.current = true;
+        // Saved somewhere else with a choice still held here: it was never written, so it
+        // is said before the page turns, then dropped.
+        const orphan = planRef.current ?? (await readDayPlan(row.id));
+        if (orphan) {
+          sayChoiceNotWritten(callbacks.current.petNameOf(row.pet_id));
+          holdPlan(null);
+        }
+        // The room's ticks were this booking's: dropped, so no later screen turns them into
+        // answers nobody gave (the concerns stay raised on Home).
+        void clearCareVisitTicksFor(row.id);
+        callbacks.current.onTurned(loggedAs, { openTrialSetup: false });
+        return;
+      }
+      if (bookingFace(row.scheduled_at) === 'booked') {
+        callbacks.current.onBeforeTheDay(row.id);
+        return;
+      }
+      // Neither read below may blank the face: paperwork falls back to none remembered and
+      // the trial to no plan row, which claims nothing.
+      const [groups, trialRead, stored] = await Promise.all([
+        readPaperworkFor(row.id).catch((err) => {
+          console.warn('[today-visit] paperwork read failed:', err);
+          return [] as string[];
+        }),
+        // A read that FAILED is not "no trial running" (adversarial pass 2): told apart, so
+        // a held choice is never dropped, and never called changed, over a read that did
+        // not answer.
+        getActiveTrialForPet(row.pet_id).then(
+          (trial) => ({ answered: true as const, trial }),
+          (err) => {
+            console.warn('[today-visit] trial read failed:', err);
+            return { answered: false as const, trial: null };
+          },
+        ),
+        restored.current ? Promise.resolve(null) : readDayPlan(row.id),
+      ]);
+      setAppointment(row);
+      setPaperwork(groups);
+      if (trialRead.answered) {
+        // CV-11.4's exemption from D3 is for the trial the vet could have decided about at
+        // this visit. A booking answered days late (CV-11.0) is offered the plan only for a
+        // trial that had begun by the visit's day; one started since is not this visit's.
+        const visitDay = bookingVisitDay(row.scheduled_at);
+        const runningNow = trialRead.trial;
+        const running = runningNow && trialStartDayKey(runningNow.startedAt) <= visitDay ? runningNow : null;
+        setActiveTrial(running);
+        const held = restored.current ? planRef.current : stored;
+        restored.current = true;
+        if (held && (held.trialId !== running?.id || !planFitsTrial(held, running.startedAt))) {
+          // The choice no longer fits what this visit's plan is about: its trial is not the
+          // running one (ended on another phone or from the Pet tab), the booking moved to
+          // a day before it began, or its end day is not one the trial can take. Save must
+          // never write it, so the row goes back to rest, and the owner is TOLD: the choice
+          // may hold why a diet ended.
+          Alert.alert(
+            'Your choice for the trial wasn’t kept',
+            [
+              `What you picked for ${planLabel.current ?? `${callbacks.current.petNameOf(row.pet_id)}’s trial`} wasn’t written, because the trial has changed since you chose.`,
+              held.verdict === 'ended' ? 'The reason you gave for ending it was not saved.' : null,
+              'Check the plan before you save.',
+            ]
+              .filter(Boolean)
+              .join(' '),
+          );
+          holdPlan(null);
+          setVerdict(null);
+        } else if (held) {
+          // Restored after leaving or a kill, for the trial it was made about.
+          planRef.current = held;
+          setPlanState(held);
+          setVerdict(held.verdict);
+        } else if (!running) {
+          setVerdict(null);
+        }
+        planLabel.current = running?.foodLabel?.trim() || planLabel.current;
+      }
+      // Unanswered: the trial row, the chip and the held choice all stay as they were (on a
+      // first load, no row yet), and the store is left alone for the read that answers.
+      if (!seeded.current) {
+        seeded.current = true;
+        draftNow.current = row.notes_draft ?? '';
+        setDraft(draftNow.current);
+        setQuestions(parseAppointmentQuestions(row.questions));
+      }
+      setStatus('ready');
+    } catch (err) {
+      console.warn('[today-visit] read failed:', err);
+      setStatus('failed');
+    }
+  }, [bookingId, holdPlan]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+      // Leaving the screen writes what the debounce still holds.
+      return () => {
+        void flushDraft();
+      };
+    }, [load, flushDraft]),
+  );
+
+  // Backgrounding is the last moment the app is sure to run before a kill.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') void flushDraft();
+    });
+    return () => {
+      sub.remove();
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [flushDraft]);
+
+  const changeDraft = useCallback(
+    (next: string) => {
+      // Save has already read the notes: a keystroke now would be on no record, so the
+      // field is not editable while it runs, and this refuses the one that slips through.
+      if (savingRef.current) return;
+      draftNow.current = next;
+      setDraft(next);
+      pendingDraft.current = next;
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => void flushDraft(), TODAY_DRAFT_DEBOUNCE_MS);
+    },
+    [flushDraft],
+  );
+
+  const photographPaperwork = useCallback(async () => {
+    if (!appointment || capturing) return;
+    setCapturing(true);
+    try {
+      // The RECORD's pet, read with the booking, never the active pet (CV-02.7).
+      const { groupId, skipped } = await captureVisitPaperwork(appointment.pet_id);
+      if (groupId) {
+        await rememberPaperwork(appointment.id, groupId);
+        setPaperwork((prev) => (prev.includes(groupId) ? prev : [...prev, groupId]));
+      }
+      if (skipped) Alert.alert('Some files were skipped', skipped);
+    } catch (err) {
+      console.warn('[today-visit] paperwork capture failed:', err);
+      Alert.alert('That didn’t save', 'Something went wrong saving that photo. Give it another try.');
+    } finally {
+      setCapturing(false);
+    }
+  }, [appointment, capturing]);
+
+  const trial: TodayTrial | null = activeTrial
+    ? {
+        id: activeTrial.id,
+        label: activeTrial.foodLabel?.trim() || 'Diet trial',
+        // Day math through the one shared helper (B-421), never re-derived here.
+        dayLine: describeActiveTrial(activeTrial).dayLine,
+        window: extendWindowOf(activeTrial),
+      }
+    : null;
+
+  const chooseVerdict = useCallback(
+    (next: TrialVerdict) => {
+      if (!activeTrial || !appointment || savingRef.current) return;
+      const trialId = activeTrial.id;
+      if (next === 'keep' || next === 'switched') {
+        setVerdict(next);
+        holdPlan({ verdict: next, trialId });
+        return;
+      }
+      if (next === 'extended') {
+        // Opens the panel and holds nothing yet: the length chosen there is the answer.
+        setVerdict('extended');
+        holdPlan(null);
+        return;
+      }
+      // *Ended*. ONE day value, named in the confirm and handed to Save: computed twice,
+      // the day on screen and the day written can straddle midnight.
+      const endOn = localDateKey(new Date());
+      const copy = endTrialCopy({
+        foodLabel: activeTrial.foodLabel,
+        petName: callbacks.current.petNameOf(appointment.pet_id),
+        endLabel: formatVisitDate(endOn),
+      });
+      const { complete, dayLine } = describeActiveTrial(activeTrial);
+      const ask: EndTrialAsk = { endOn, copy, prompt: endTrialReasonPrompt(dayLine, complete) };
+      if (!complete) {
+        // Before the target the reason is what the vet report prints (CUL-1090), so the
+        // sheet stands in for the confirm. Nothing is recorded until it answers.
+        setEndAsk(ask);
+        return;
+      }
+      // At or past the target *End it* stays one tap to `completed`, with the door a pet
+      // refusing the diet on day 60 of 56 needs (PM, 2026-10-19).
+      Alert.alert(copy.title, copy.body, [
+        { text: copy.keepLabel, style: 'cancel' },
+        { text: 'Something got in the way', onPress: () => setEndAsk(ask) },
+        {
+          text: copy.confirmLabel,
+          style: 'destructive',
+          onPress: () => {
+            destructiveConfirm();
+            setVerdict('ended');
+            holdPlan({ verdict: 'ended', trialId, endOn, reason: 'completed' });
+          },
+        },
+      ]);
+    },
+    [activeTrial, appointment, holdPlan],
+  );
+
+  const answerEndAsk = useCallback(
+    (reason: TrialStopReason | null) => {
+      const ask = endAsk;
+      setEndAsk(null);
+      // *Keep it* and Cancel leave the row exactly as it was.
+      if (!ask || !reason || !activeTrial) return;
+      destructiveConfirm();
+      setVerdict('ended');
+      holdPlan({ verdict: 'ended', trialId: activeTrial.id, endOn: ask.endOn, reason });
+    },
+    [endAsk, activeTrial, holdPlan],
+  );
+
+  const chooseExtension = useCallback(
+    (totalDays: number | null) => {
+      if (!activeTrial || savingRef.current) return;
+      // The panel reports as its choice moves. A report that arrives after another chip was
+      // chosen is not an answer to anything.
+      const current = planRef.current;
+      if (current && current.verdict !== 'extended') return;
+      if (totalDays === null) {
+        if (current) holdPlan(null);
+        return;
+      }
+      if (current?.verdict === 'extended' && current.totalDays === totalDays) return;
+      holdPlan({
+        verdict: 'extended',
+        trialId: activeTrial.id,
+        totalDays,
+        // The helper every reader uses for the same total, so this line and the trial
+        // screen name one day.
+        endDayKey: trialEndDayKey(trialStartDayKey(activeTrial.startedAt), totalDays),
+      });
+    },
+    [activeTrial, holdPlan],
+  );
+
+  const runSave = useCallback(async () => {
+    if (savingRef.current || !appointment) return;
+    savingRef.current = true;
+    setSaving(true);
+    // Save carries the notes as they stand, so the draft's own write is not needed. One
+    // already on its way is waited for, so it cannot land after the visit exists.
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
+    }
+    if (flushing.current) await flushing.current.catch(() => false);
+    const heldDraft = pendingDraft.current;
+    pendingDraft.current = null;
+    const petName = callbacks.current.petNameOf(appointment.pet_id);
+    const held = planRef.current;
+    // The trial read never answered on this visit to the page, so a choice held from before
+    // was never put back on screen. It is not written unseen: it is said after the Save.
+    const unseen = restored.current ? null : await readDayPlan(appointment.id);
+    try {
+      const result = await saveVisitOnTheDay({
+        appointment,
+        notes: draftNow.current,
+        paperwork,
+        plan: held,
+      });
+      turned.current = true;
+      planRef.current = null;
+      commitVisit();
+      // The room's ticks on Home's concerns were this booking's and it is a visit now. This
+      // face writes no *Talked about it* (PM, 2026-11-30, call B), so they are dropped and
+      // the concerns stay raised on Home: the louder side. Left behind, a later *Done* on the
+      // shipped capture screen would have turned them into answers nobody gave that day.
+      void clearCareVisitTicksFor(appointment.id);
+      // The visit first, then the booking that names it: the server's same-pet guard looks
+      // the visit up, so a booking that lands first is refused.
+      syncPendingVetVisits()
+        .then(() => syncPendingVetAppointments())
+        .catch(console.error);
+      if (held) syncPendingDietTrials().catch(console.error);
+      if (unseen) {
+        sayChoiceNotWritten(petName);
+        void forgetDayPlan(appointment.id);
+      }
+      sayAfterSave(result.plan, result.paperworkUnlinked, petName);
+      callbacks.current.onTurned(result.visitId, { openTrialSetup: result.plan.kind === 'switch_pending' });
+    } catch (err) {
+      console.warn('[today-visit] save failed:', err);
+      if (err instanceof DaySaveAlreadyLogged) {
+        const visitId = err.visitId;
+        // Not turned automatically: what is typed here is on no record, and the owner needs
+        // the chance to copy it before the field goes.
+        Alert.alert(
+          'This visit was already saved',
+          held
+            ? `It was saved from another screen or phone, so nothing here was added to it, and what you chose for ${petName}’s trial was not written. Copy anything new from your notes before you open it.`
+            : 'It was saved from another screen or phone, so nothing here was added to it. Copy anything new from your notes before you open it.',
+          [
+            { text: 'Stay here', style: 'cancel' },
+            {
+              text: 'Open the visit',
+              onPress: () => {
+                turned.current = true;
+                holdPlan(null);
+                // The room's ticks go with the booking's turn, as on a Save from here.
+                void clearCareVisitTicksFor(appointment.id);
+                callbacks.current.onTurned(visitId, { openTrialSetup: false });
+              },
+            },
+          ],
+        );
+        return;
+      }
+      // The draft goes back in the queue, so the words survive a failed Save as they would
+      // have without it. Silently: this failure is said once, below.
+      if (heldDraft !== null && pendingDraft.current === null) {
+        pendingDraft.current = heldDraft;
+        void flush(true);
+      }
+      Alert.alert('That didn’t save', 'Your notes are still here. Try that again in a moment.');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }, [appointment, paperwork, flush, holdPlan]);
+
+  const save = useCallback(() => {
+    // *Extended* with no length chosen records nothing. Asked, never dropped silently.
+    if (verdict === 'extended' && !plan) {
+      Alert.alert(
+        'How long is the trial extended?',
+        'You picked Extended and no length yet. Choose one under the trial, or save the visit and leave the trial as it is.',
+        [
+          { text: 'Go back', style: 'cancel' },
+          { text: 'Save without it', onPress: () => void runSave() },
+        ],
+      );
+      return;
+    }
+    void runSave();
+  }, [verdict, plan, runSave]);
+
+  const retry = useCallback(() => {
+    setStatus('loading');
+    void load();
+  }, [load]);
+
+  return {
+    status,
+    appointment,
+    retry,
+    draft,
+    changeDraft,
+    flushDraft,
+    draftFailing,
+    questions,
+    setQuestions,
+    paperworkCount: paperwork.length,
+    capturing,
+    photographPaperwork,
+    trial,
+    verdict,
+    plan,
+    chooseVerdict,
+    chooseExtension,
+    endAsk,
+    answerEndAsk,
+    saving,
+    save,
+  };
+}
+
+/**
+ * What Save could not do as asked, said ONCE, after the visit is saved. One alert: two in a
+ * row over a page that is turning read as two problems. The sentences come from the
+ * refusal's structured fields, never its message.
+ */
+function sayAfterSave(outcome: DayPlanOutcome, paperworkUnlinked: number, petName: string): void {
+  const plan = planOutcomeNotice(outcome, petName);
+  const paperwork =
+    paperworkUnlinked > 0
+      ? `Some of the paperwork is in ${petName}’s Vet Files but not under this visit yet. You can file it under the visit from there.`
+      : null;
+  if (!plan && !paperwork) return;
+  Alert.alert(plan?.title ?? 'The visit is saved', [plan?.body, paperwork].filter(Boolean).join('\n\n'));
+}
+
+function planOutcomeNotice(outcome: DayPlanOutcome, petName: string): { title: string; body: string } | null {
+  switch (outcome.kind) {
+    case 'extend_refused': {
+      const r = outcome.refusal;
+      return {
+        title: 'The visit is saved. The trial didn’t change',
+        body: windowRefusedLine({
+          reason: r.reason,
+          requestedDays: r.requestedDays,
+          currentTargetDays: r.currentTargetDays,
+          dayCounter: r.dayCounter,
+          petName,
+        }),
+      };
+    }
+    case 'end_refused':
+      return (
+        trialEndRefusedNotice({ refusal: outcome.refusal, ownerReason: outcome.ownerReason, petName }) ?? {
+          // The trial is not on this phone at all, so there is no first ending to quote.
+          title: 'The visit is saved. The trial didn’t change',
+          body: `${petName}’s trial could not be found, so what you chose for it was not written.`,
+        }
+      );
+    case 'not_written':
+      return {
+        title: 'The visit is saved. The trial didn’t change',
+        body: `What you chose for ${petName}’s trial did not fit the trial as it stands now, so it was not written. You can change the trial from its own screen.`,
+      };
+    case 'trial_changed':
+      return {
+        title: 'The visit is saved. The trial didn’t change',
+        body: `The trial you chose for is no longer the one running for ${petName}, so what you picked was not written. You can change the running trial from its own screen.`,
+      };
+    case 'failed':
+      return {
+        title: 'The visit is saved. Check the trial',
+        body: `What you chose for ${petName}’s trial may not have been written. Open the trial’s own screen to see where it stands.`,
+      };
+    default:
+      return null;
+  }
+}
+
+/** A booking found already saved while a choice was still held here. */
+function sayChoiceNotWritten(petName: string): void {
+  Alert.alert(
+    'The visit is saved. The trial didn’t change',
+    `What you chose for ${petName}’s trial on this booking was not written. You can change the trial from its own screen.`,
+  );
+}
+
+/** The record's window for *Extended*'s panel, off the one shared day counter (B-421). */
+function extendWindowOf(trial: ActiveTrialSummary): ExtendWindow | null {
+  const progress = getDietTrialProgress(
+    { startedAt: trial.startedAt, targetDurationDays: trial.targetDurationDays },
+    Date.now(),
+  );
+  if (!progress) return null;
+  return {
+    startDayKey: trialStartDayKey(trial.startedAt),
+    currentTargetDays: trial.targetDurationDays,
+    dayCounter: progress.dayCounter,
+  };
+}

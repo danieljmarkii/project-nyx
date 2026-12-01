@@ -22,6 +22,7 @@ import { useMealScreenFlagStore } from '../store/mealScreenFlagStore';
 import { clearTrialContextCache, clearTrialHeadsUpLedger } from './trialContaminant';
 import { clearCachedAppConfig } from './appConfig';
 import { clearBetaOptIns } from './betaFeatures';
+import { clearVisitDayPlans } from './visitDayPlan';
 import { clearVisitPaperwork } from './visitPaperwork';
 import { clearDailyRecapOffer } from './dailyRecapOffer';
 import { clearSignalArrival } from './signalArrival';
@@ -420,6 +421,10 @@ export async function wipeLocalSession(): Promise<void> {
   // device must not carry one into the next account. Same FR-9 parity rule as the
   // clears above; internally best-effort.
   await clearVisitPaperwork();
+  // CUL-2929 (Correct the visit row 11) — what the owner chose for the trial on a booking's
+  // Today face and has not saved yet, AsyncStorage-resident beside the pointers above. It
+  // names the prior owner's trial and can carry why it ended, so it goes with the session.
+  await clearVisitDayPlans();
   // DR-3 (§4) — the Daily Recap offer markers (the 30-day "Not now" quiet + the two
   // once-ever value-moment flags), AsyncStorage-resident like the ledgers above.
   // Account-adjacent device state: the prior owner's "already offered / quieted for
