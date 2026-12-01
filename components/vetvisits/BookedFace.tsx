@@ -61,6 +61,8 @@ export interface BookedFaceProps {
   spoken: string;
   /** Clinic · vet · reason, already joined. */
   subtitle: string;
+  /** A recheck that may not be booked (CUL-2793): the face line is not drawn over it. */
+  unbooked?: boolean;
   worthRaising: WorthRaising;
   /** The record's rows have not answered: named in the list, never drawn as a quiet record. */
   recordState: 'loading' | 'failed' | 'ready';
@@ -89,7 +91,7 @@ export interface BookedFaceProps {
 
 export function BookedFace(props: BookedFaceProps) {
   const {
-    petName, eyebrow, spoken, subtitle, worthRaising, recordState, onRetryRecord, questions, onAddQuestion,
+    petName, eyebrow, spoken, subtitle, unbooked = false, worthRaising, recordState, onRetryRecord, questions, onAddQuestion,
     onOpenQuestion, registerQuestionRow, renderRecheck, draft, onChangeDraft, onDraftBlur, draftFailing = false,
     reminderStatus, reminderTimes, onOpenReminderSettings, onOpenSystemSettings, onOpenRundown, reports, onSendReport,
   } = props;
@@ -97,7 +99,7 @@ export function BookedFace(props: BookedFaceProps) {
 
   return (
     <View testID="booked-face">
-      <VisitPageHeader face="booked" eyebrow={eyebrow} spoken={spoken} petName={petName} subtitle={subtitle} />
+      <VisitPageHeader face="booked" eyebrow={eyebrow} spoken={spoken} petName={petName} subtitle={subtitle} faceLine={!unbooked} />
 
       {/* ── To raise ──────────────────────────────────────────────────────────── */}
       <View style={styles.block} testID="booked-section-raise">

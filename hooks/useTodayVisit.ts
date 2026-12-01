@@ -54,7 +54,9 @@ import { captureVisitPaperwork, readPaperworkFor, rememberPaperwork } from '../l
 //
 // SEEDED ONCE. The first read fills the field and the question list; a later focus re-read
 // never overwrites what the owner has typed since, which on this face is the one thing that
-// must not happen.
+// must not happen. The one case a re-read does fill the field is when it holds nothing the
+// booking does not already have and the booking's draft was changed somewhere else
+// (adversarial pass 1, B2 on CUL-2930).
 //
 // THE PLAN IS HELD, NOT WRITTEN (CV-11.4). A chip records what the vet decided; *Save* is
 // the one write, so an answer can be changed in the room. The held choice rests beside the
@@ -150,6 +152,9 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
   const draftNow = useRef('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seeded = useRef(false);
+  // What the booking's draft held when this page last read or wrote it. The field is "its
+  // own" whenever it differs from this.
+  const lastStored = useRef('');
   const refusalSaid = useRef(false);
   // Claimed synchronously: two taps in one frame both read `saving` as false.
   const savingRef = useRef(false);
@@ -181,6 +186,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
     async (text: string, silent: boolean): Promise<boolean> => {
       try {
         await saveNotesDraft(bookingId, text);
+        lastStored.current = text;
         failureSaid.current = false;
         setDraftFailing(false);
         syncPendingVetAppointments().catch(console.error);
@@ -269,11 +275,31 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
       }
       // Seeded ONCE, on either face: a later re-read never overwrites what was typed since.
       const seedOnce = () => {
-        if (seeded.current) return;
-        seeded.current = true;
-        draftNow.current = row.notes_draft ?? '';
-        setDraft(draftNow.current);
-        setQuestions(parseAppointmentQuestions(row.questions));
+        const stored = row.notes_draft ?? '';
+        if (!seeded.current) {
+          seeded.current = true;
+          draftNow.current = stored;
+          lastStored.current = stored;
+          setDraft(stored);
+          setQuestions(parseAppointmentQuestions(row.questions));
+          return;
+        }
+        // THE BOOKING HAS OTHER EDITORS until row 13 retires them (the shipped notes screen,
+        // a second phone). Notes written there while this page sat underneath are taken up
+        // on the way back, but only when this field holds nothing of its own: every word on
+        // screen is already on the booking (it equals what was last read or written) and no
+        // write is waiting or on its way. Otherwise the field stands, as above. Without
+        // this, the next keystroke here wrote the old text over the newer notes.
+        const nothingOfItsOwn =
+          draftNow.current === lastStored.current &&
+          pendingDraft.current === null &&
+          timer.current === null &&
+          flushing.current === null;
+        if (nothingOfItsOwn && stored !== draftNow.current) {
+          draftNow.current = stored;
+          lastStored.current = stored;
+          setDraft(stored);
+        }
       };
       if (bookingFace(row.scheduled_at) === 'booked') {
         // Ahead of its day (row 12): the Booked face. No paperwork, no plan and no Save

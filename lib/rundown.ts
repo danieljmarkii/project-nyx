@@ -617,6 +617,15 @@ export function buildPastMedications(
   return tiles;
 }
 
+/** The page's *Worth raising* rows as the share text needs them (`lib/getReady.ts`'s shape). */
+export interface RaisedForText {
+  rows: ReadonlyArray<{ text: string; detail: string | null; sourceLabel: string }>;
+  signalUnavailable: boolean;
+  intakeUnavailable: boolean;
+  /** The rows had not answered (still building, or the build threw) when the text was made. */
+  unread?: boolean;
+}
+
 /**
  * A plain-text rendering of the rundown for the "Save for the visit" share — a
  * portable, offline artifact the owner can print, message to themselves, or hand
@@ -626,10 +635,32 @@ export function buildPastMedications(
 export function rundownToPlainText(
   rundown: Rundown,
   questions: ReadonlyArray<{ text: string; source: string; answer?: string }> = [],
+  raised: RaisedForText | null = null,
 ): string {
   const tileLine = (t: RundownTile) =>
     t.detail ? `${t.label}: ${t.value} (${t.detail})` : `${t.label}: ${t.value}`;
   const lines = [`${rundown.petName} — visit rundown`, rundownDateLine(rundown.generatedAtMs), ''];
+  // What the page raised, FIRST and word for word (CUL-2930, `pm-feature-review`): a Signal
+  // finding, the trial's line and a course with no end have no tile below, so the copy
+  // carried into the room left out the very rows the page led with. A read that did not
+  // answer is said here too: the person holding this text never saw the page's gap line.
+  if (raised && (raised.rows.length > 0 || raised.signalUnavailable || raised.intakeUnavailable || raised.unread)) {
+    lines.push('Worth raising');
+    for (const row of raised.rows) {
+      lines.push(`• ${row.text} (${row.sourceLabel})`);
+      if (row.detail) lines.push(`  ${row.detail}`);
+    }
+    if (raised.unread) {
+      lines.push(`${rundown.petName}’s record couldn’t be read in full when this was copied, so this list may be missing things.`);
+    }
+    if (raised.signalUnavailable) {
+      lines.push(`${rundown.petName}’s Signal couldn’t be read when this was copied, so anything it has flagged isn’t in this list.`);
+    }
+    if (raised.intakeUnavailable) {
+      lines.push(`How ${rundown.petName} has been eating couldn’t be checked when this was copied. Tell the vet what you’ve seen at the bowl.`);
+    }
+    lines.push('');
+  }
   for (const tile of rundown.tiles) lines.push(tileLine(tile));
   // Past-medications block under its own heading, so a clinician reading the saved copy
   // sees the same labelled section the screen renders (and knows its 12-month window).

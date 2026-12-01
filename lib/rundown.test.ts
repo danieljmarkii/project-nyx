@@ -638,6 +638,45 @@ describe('rundownToPlainText', () => {
     expect(text.indexOf('Questions for the vet')).toBeLessThan(text.indexOf('From Culprit'));
   });
 
+  // CUL-2930 (`pm-feature-review`): the copy carried into the room left out the rows the
+  // page led with, because a Signal finding and the trial's line have no tile.
+  describe('what the page raised', () => {
+    const SAFETY = 'Pixel has had vomiting on 4 of the last 7 days, up from 1 the week before — worth booking a vet visit soon.';
+    const raised = {
+      rows: [
+        { text: SAFETY, detail: null, sourceLabel: 'from the Signal' },
+        { text: 'Rabbit trial · day 49 of 56', detail: 'Meals logged on 41 of 49 days', sourceLabel: 'from the trial' },
+      ],
+      signalUnavailable: false,
+      intakeUnavailable: false,
+    };
+
+    it('leads the text, word for word, with each row’s source, above the tiles', () => {
+      const text = rundownToPlainText(rundown, [], raised);
+      expect(text).toContain(
+        ['Worth raising', `• ${SAFETY} (from the Signal)`, '• Rabbit trial · day 49 of 56 (from the trial)', '  Meals logged on 41 of 49 days'].join('\n'),
+      );
+      expect(text.indexOf('Worth raising')).toBeLessThan(text.indexOf('Vomiting: 7 in 30 days'));
+    });
+
+    it('a read that did not answer is said in the text, which never saw the page’s gap line', () => {
+      const text = rundownToPlainText(rundown, [], { rows: [], signalUnavailable: true, intakeUnavailable: true });
+      expect(text).toContain('Pixel’s Signal couldn’t be read when this was copied, so anything it has flagged isn’t in this list.');
+      expect(text).toContain('How Pixel has been eating couldn’t be checked when this was copied.');
+    });
+
+    it('rows that had not answered are named as missing, never left out in silence', () => {
+      const text = rundownToPlainText(rundown, [], { rows: [], signalUnavailable: false, intakeUnavailable: false, unread: true });
+      expect(text).toContain('Pixel’s record couldn’t be read in full when this was copied, so this list may be missing things.');
+    });
+
+    it('a quiet record that answered adds no section and no absence line', () => {
+      const quiet = { rows: [], signalUnavailable: false, intakeUnavailable: false };
+      expect(rundownToPlainText(rundown, [], quiet)).toBe(rundownToPlainText(rundown));
+      expect(rundownToPlainText(rundown, [], quiet)).not.toMatch(/nothing to raise/i);
+    });
+  });
+
   it('with no questions the text is exactly what it was', () => {
     expect(rundownToPlainText(rundown, [])).toBe(rundownToPlainText(rundown));
     expect(rundownToPlainText(rundown)).not.toContain('Questions for the vet');

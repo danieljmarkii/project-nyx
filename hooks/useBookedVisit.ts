@@ -18,7 +18,8 @@ import { readReminderInputs, type AppointmentDetail } from '../lib/vetVisits';
 // (AC 4), and a Signal or an eating check that did not answer comes back as its own flag,
 // which the list names (C-12).
 //
-// THREE STATES, NEVER TWO (C-12). `loading` until the build answers, `failed` when it threw,
+// THREE STATES, NEVER TWO (C-12). `loading` while a build is out (the first, a retry, and
+// each rebuild on focus), `failed` when it threw,
 // `ready` with rows. An empty list is drawn only for `ready`: a build that has not answered
 // is not a quiet record, and the owner is about to walk into an exam room on what this says.
 //
@@ -61,6 +62,7 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   const [reminder, setReminder] = useState<BookedReminder>({ status: 'loading', times: [] });
   // Monotonic, shared with the builder, so a slow build never commits over a newer one.
   const loadId = useRef(0);
+  const reminderLoadId = useRef(0);
 
   const id = appointment?.id ?? null;
   const petId = appointment?.pet_id ?? null;
@@ -69,6 +71,10 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   const loadRecord = useCallback(async () => {
     if (!id || !petId) return;
     const mine = ++loadId.current;
+    // EVERY build says it is running, the first and each one on the way back. The rows on
+    // screen stay (they are the last answer), with the reading cue over them: a list drawn
+    // as current while a rebuild is out could be missing what was logged a minute ago.
+    setRecordState('loading');
     try {
       const built = await buildRundown(petId, petName);
       if (loadId.current !== mine) return;
@@ -81,23 +87,30 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
       console.warn('[booked-visit] record read failed:', err);
       if (loadId.current !== mine) return;
       // The rows on screen may be from before the failure; they are withdrawn with the
-      // claim, so the list is the owner's questions and the line that says why.
+      // claim, so the list is the owner's questions and the line that says why. The rundown
+      // goes with them: *Copy as text* then builds its own, never shares the one from
+      // before whatever was logged since.
       setWorthRaising(NOTHING_RAISED);
+      setRundown(null);
       setRecordState('failed');
     }
   }, [id, petId, petName]);
 
   const loadReminder = useCallback(async () => {
     if (!id || !scheduledAt) return;
+    // Back from Settings two reads can overlap; the older one never paints over the newer.
+    const mine = ++reminderLoadId.current;
     try {
       const [status, inputs] = await Promise.all([readVetReminderStatus(), readReminderInputs()]);
       const now = new Date();
       // The planner adds this booking itself, so it is left out of the others.
       const others = inputs.appointments.filter((a) => a.id !== id);
       const times = upcomingReminderInstants(scheduledAt, now, others).map((at) => describeReminderInstant(at, now));
+      if (reminderLoadId.current !== mine) return;
       setReminder({ status, times });
     } catch (err) {
       console.warn('[booked-visit] reminder read failed:', err);
+      if (reminderLoadId.current !== mine) return;
       // Unread is not "on": the row keeps saying nothing about the state (C-12).
       setReminder({ status: 'loading', times: [] });
     }
@@ -113,7 +126,6 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   );
 
   const retryRecord = useCallback(() => {
-    setRecordState('loading');
     void loadRecord();
   }, [loadRecord]);
 

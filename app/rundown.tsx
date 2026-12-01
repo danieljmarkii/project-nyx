@@ -332,7 +332,7 @@ export default function RundownScreen() {
     if (!rundown) return;
     try {
       // The owner's questions travel with it (CV-04.6): the audit found the copy left them out.
-      await Share.share({ message: rundownToPlainText(rundown, getReady?.questions ?? []) });
+      await Share.share({ message: rundownToPlainText(rundown, getReady?.questions ?? [], getReady?.worthRaising ?? null) });
     } catch {
       // Share sheet dismissed / unavailable — nothing to recover, no error state.
     }

@@ -46,12 +46,21 @@ jest.mock('../../lib/db', () => ({
 }));
 
 let mockRouteId = 'b-1';
-const mockFocus: { current: null | (() => void | (() => void)) } = { current: null };
+// Every focus callback now mounted, so a test can come BACK to the page: a re-focus is the
+// only moment the rows are rebuilt and the draft re-read, and without it both are untestable.
+const mockFocusCbs = new Set<() => void | (() => void)>();
 jest.mock('expo-router', () => ({
   router: { back: jest.fn(), push: jest.fn(), replace: jest.fn(), canGoBack: jest.fn(() => true) },
   useFocusEffect: (cb: () => void | (() => void)) => {
     const { useEffect } = require('react');
-    useEffect(() => cb(), [cb]);
+    useEffect(() => {
+      mockFocusCbs.add(cb);
+      const cleanup = cb();
+      return () => {
+        mockFocusCbs.delete(cb);
+        if (typeof cleanup === 'function') cleanup();
+      };
+    }, [cb]);
   },
   useLocalSearchParams: () => ({ id: mockRouteId }),
 }));
@@ -166,7 +175,12 @@ import { REMINDERS_OFF_LINE } from '../../components/vetvisits/BookedFace';
 import { REMIND_ME_DENIED } from '../../components/vetvisits/RemindMeRow';
 import { clearVisitDayPlans } from '../../lib/visitDayPlan';
 
-void mockFocus;
+/** The owner comes back to the page: every mounted focus callback runs again. */
+async function refocus(): Promise<void> {
+  await act(async () => {
+    for (const cb of [...mockFocusCbs]) cb();
+  });
+}
 const invoke = supabase.functions.invoke as unknown as jest.Mock;
 const signalChain = () => (supabase.from as unknown as jest.Mock)('ai_signals') as { maybeSingle: jest.Mock };
 
@@ -595,5 +609,123 @@ describe('a question is corrected on the Booked face (CV-04.1)', () => {
     await waitFor(() => expect(String(booking().questions)).toContain('Should the trial go to 12 weeks?'));
     expect(String(booking().questions)).not.toContain('"asked_at":"2');
     expect(await screen.findByText('Should the trial go to 12 weeks?')).toBeTruthy();
+  });
+});
+
+// Adversarial pass 1 on CUL-2930.
+describe('coming back to the page (adversarial pass 1)', () => {
+  it('B1: a rebuild on the way back says it is reading, over the rows from before, until it answers', async () => {
+    seedBooking();
+    await open();
+    expect(screen.queryByText(SAFETY)).toBeNull();
+
+    // Something was logged elsewhere; the Signal now holds a safety finding, and its read is slow.
+    let answer: (v: unknown) => void = () => undefined;
+    signalChain().maybeSingle.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    await refocus();
+    // Never the old list drawn as current: the reading cue is up while the rebuild is out.
+    expect(screen.getByTestId('worth-raising-loading', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByText(Q[0].text)).toBeTruthy();
+
+    await act(async () => {
+      answer({
+        data: {
+          signal_text: null, is_building: false, coverage: [], findings: [{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }],
+          generated_at: new Date().toISOString(), expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        },
+        error: null,
+      });
+    });
+    expect(await screen.findByText(SAFETY)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('worth-raising-loading', { includeHiddenElements: true })).toBeNull());
+  });
+
+  it('B2: notes written on another screen are taken up on the way back, and the next keystroke keeps them', async () => {
+    seedBooking({ notes_draft: 'Ear: tipping it down.' });
+    await open();
+    expect(screen.getByTestId('booked-notes').props.value).toBe('Ear: tipping it down.');
+
+    // The shipped notes screen (still reachable from Home until row 13) adds a line.
+    mockDb.prepare('UPDATE vet_appointments SET notes_draft = ? WHERE id = ?').run('Ear: tipping it down. Vomited twice Tuesday.', 'b-1');
+    await refocus();
+    await waitFor(() => expect(screen.getByTestId('booked-notes').props.value).toBe('Ear: tipping it down. Vomited twice Tuesday.'));
+
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    fireEvent.changeText(screen.getByTestId('booked-notes'), 'Ear: tipping it down. Vomited twice Tuesday. Off her food.');
+    await act(async () => {
+      jest.advanceTimersByTime(650);
+    });
+    await waitFor(() => expect(booking().notes_draft).toBe('Ear: tipping it down. Vomited twice Tuesday. Off her food.'));
+  });
+
+  it('B2: what is typed here and not yet written is never replaced by a re-read', async () => {
+    seedBooking({ notes_draft: 'first' });
+    await open();
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    fireEvent.changeText(screen.getByTestId('booked-notes'), 'first, and more typed here');
+    // Inside the debounce, another editor writes, and the page is focused again.
+    mockDb.prepare('UPDATE vet_appointments SET notes_draft = ? WHERE id = ?').run('someone else', 'b-1');
+    await refocus();
+    expect(screen.getByTestId('booked-notes').props.value).toBe('first, and more typed here');
+  });
+
+  it('B2: words a failed write left only on screen are never replaced by a re-read', async () => {
+    seedBooking({ notes_draft: 'first' });
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await open();
+    // The booking is marked as not happening elsewhere: this field's writes are now refused.
+    mockDb.prepare('UPDATE vet_appointments SET cancelled_at = ? WHERE id = ?').run(SEEDED_AT, 'b-1');
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    fireEvent.changeText(screen.getByTestId('booked-notes'), 'first, plus words on no record');
+    await act(async () => {
+      jest.advanceTimersByTime(650);
+    });
+    await waitFor(() => expect(alertSpy).toHaveBeenCalled());
+    jest.useRealTimers();
+    mockDb.prepare('UPDATE vet_appointments SET cancelled_at = NULL, notes_draft = ? WHERE id = ?').run('someone else', 'b-1');
+    await refocus();
+    expect(screen.getByTestId('booked-notes').props.value).toBe('first, plus words on no record');
+  });
+});
+
+// `pm-feature-review` on CUL-2930.
+describe('what the page raised travels and is never contradicted', () => {
+  it('*Copy as text* leads with the raised rows, word for word', async () => {
+    seedBooking();
+    signalAnswers([{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }]);
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+    await open();
+    await screen.findByText(SAFETY);
+    fireEvent.press(screen.getByTestId('booking-more'));
+    await act(async () => {
+      fireEvent.press(await screen.findByTestId('booking-menu-copy'));
+    });
+    const message = (share.mock.calls[0][0] as { message: string }).message;
+    expect(message).toContain(`Worth raising\n• ${SAFETY} (from the Signal)`);
+    expect(message.indexOf(SAFETY)).toBeLessThan(message.indexOf('Vomiting:'));
+  });
+
+  it('*Copy as text* over a record that could not be read says the list may be missing things', async () => {
+    seedBooking();
+    (buildRundown as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+    render(<VetVisitScreen />);
+    await screen.findByTestId('worth-raising-failed');
+    fireEvent.press(screen.getByTestId('booking-more'));
+    await act(async () => {
+      fireEvent.press(await screen.findByTestId('booking-menu-copy'));
+    });
+    const message = (share.mock.calls[0][0] as { message: string }).message;
+    expect(message).toContain('Nyx’s record couldn’t be read in full when this was copied');
+  });
+
+  it('a recheck that may not be booked (reason "recheck") never reads Booked, on screen or to VoiceOver', async () => {
+    seedBooking({ reason: 'recheck' });
+    await open();
+    expect(screen.getByText(/^Recheck around /)).toBeTruthy();
+    expect(screen.getByText(/Not booked yet/)).toBeTruthy();
+    expect(screen.queryByTestId('face-line', { includeHiddenElements: true })).toBeNull();
+    expect(screen.getByTestId('visit-header').props.accessibilityLabel).not.toMatch(/Booked,/);
   });
 });

@@ -262,6 +262,14 @@ describe('BookedFace: small and large (CV-12.4)', () => {
     expect(screen.UNSAFE_root.findAll((n: { props?: Record<string, unknown> }) => n.props?.allowFontScaling === false)).toEqual([]);
   });
 
+  // CUL-2793's stopgap: a recheck the owner may not have booked reads *Not booked yet*.
+  it('a recheck that may not be booked draws no face line, so nothing says Booked over it', () => {
+    render(<BookedFace {...props({ unbooked: true, eyebrow: 'Recheck around Dec 11', spoken: 'Recheck around Dec 11', subtitle: 'Not booked yet · Completely Cat Clinic' })} />);
+    expect(screen.queryByTestId('face-line', HIDDEN)).toBeNull();
+    expect(screen.getByTestId('visit-header').props.accessibilityLabel).not.toMatch(/Booked,/);
+    expect(JSON.stringify(screen.toJSON())).not.toContain('"Booked"');
+  });
+
   it('at an ordinary size the face line marks Booked', () => {
     render(<BookedFace {...props()} />);
     expect(screen.getByTestId('face-line', HIDDEN)).toBeTruthy();

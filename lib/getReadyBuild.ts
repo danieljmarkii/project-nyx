@@ -40,7 +40,7 @@ import { toLocalDayKey } from './utils';
  * waiting for it. Four seconds is well past a healthy read and well short of an owner
  * giving up on the screen.
  */
-export const SIGNAL_CACHE_WAIT_MS = 4_000;
+const SIGNAL_CACHE_WAIT_MS = 4_000;
 
 /**
  * `read`'s answer, or null if it has not given one within `ms`. A rejection is null too.

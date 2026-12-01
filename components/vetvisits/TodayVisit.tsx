@@ -17,6 +17,7 @@ import {
   formatVisitDate,
   formatVisitWeekday,
   formatWhereLine,
+  isPhantomRecheckBooking,
   localDateKey,
   restoreVetAppointment,
 } from '../../lib/vetVisits';
@@ -195,7 +196,10 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
     sharing.current = true;
     try {
       const rundown = booked.rundown ?? (await buildRundown(appointment!.pet_id, petName));
-      await Share.share({ message: rundownToPlainText(rundown, today.questions) });
+      // With what the page raised, word for word. Rows that have not answered (a build still
+      // out, or one that threw) are said to be missing, never left out in silence.
+      const raised = { ...booked.worthRaising, unread: booked.recordState !== 'ready' };
+      await Share.share({ message: rundownToPlainText(rundown, today.questions, raised) });
     } catch (err) {
       console.warn('[booked-visit] copy as text failed:', err);
       Alert.alert('Couldn’t open sharing', 'Give it another try in a moment.');
@@ -209,6 +213,9 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
   // that opened it never disagree about when the visit is (and a recheck the owner has not
   // booked reads as one: CUL-2793's stopgap lives there).
   const view = isBooked ? buildAppointmentView(appointment) : null;
+  // A recheck nobody may have booked (CUL-2793): its header says *Not booked yet*, so this
+  // face never says *Booked* over it, on screen or to VoiceOver.
+  const unbooked = isBooked && isPhantomRecheckBooking(appointment);
 
   const openQuestion = sheet?.kind === 'question' ? today.questions.find((q) => q.id === sheet.id) ?? null : null;
 
@@ -224,7 +231,8 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
             <BookedFace
               petName={petName}
               eyebrow={view.when}
-              spoken={`Booked, ${view.when.split(' · ').join(', ')}`}
+              spoken={`${unbooked ? '' : 'Booked, '}${view.when.split(' · ').join(', ')}`}
+              unbooked={unbooked}
               subtitle={view.where}
               worthRaising={booked.worthRaising}
               recordState={booked.recordState}
