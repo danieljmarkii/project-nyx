@@ -98,7 +98,8 @@ describe('upgrading past migrations 066 / 068 (CUL-1459)', () => {
     insert('already-known-here', 1, '2026-09-01T00:00:00Z');
     // The server's values for each row: the window was moved at the vet's direction, at a visit.
     for (const id of ['pulled-by-old-build', 'pending-local-edit', 'already-known-here']) {
-      d.prepare(m![1]).run(56, '2026-09-17T10:00:00Z', 1, 'visit-1', id);
+      // The last parameter is the local version the fill gate read (CUL-2821).
+      d.prepare(m![1]).run(56, '2026-09-17T10:00:00Z', 1, 'visit-1', id, '2026-09-20T00:00:00Z');
     }
     const row = (id: string) =>
       d.prepare(
@@ -128,7 +129,7 @@ describe('upgrading past migrations 066 / 068 (CUL-1459)', () => {
     insert('pending-local-edit', 0, null);
     insert('linked-here-first', 1, 'visit-local');
     for (const id of ['pulled-by-old-build', 'pending-local-edit', 'linked-here-first']) {
-      d.prepare(m![1]).run('visit-1', id);
+      d.prepare(m![1]).run('visit-1', id, '2026-09-20T00:00:00Z');
     }
     const visit = (id: string) =>
       (d.prepare('SELECT vet_visit_id AS visit FROM medications WHERE id = ?').get(id) as { visit: string | null }).visit;

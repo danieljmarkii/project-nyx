@@ -326,7 +326,8 @@ export function AfterVisitBody(props: AfterVisitBodyProps) {
   const notesBlock = (
     <>
       {/* On a contact the title already asks "What did the vet say?"; the box is the owner's own. */}
-      <SectionLabel label={contact ? 'Your notes' : 'What the vet said'} style={styles.label} />
+      {/* *Notes* on a visit, the word the visit page uses over the same text (CUL-2821). */}
+      <SectionLabel label={contact ? 'Your notes' : 'Notes'} style={styles.label} />
       <TextInput
         style={styles.notes}
         value={fields.notes}
