@@ -1,4 +1,4 @@
-import { bookedNotesHref, bookingFace, howDidItGoHref, takeNotesHref, visitPageHref } from './visitPageDoors';
+import { bookingFace, howDidItGoHref, petRundownHref, takeNotesHref, visitPageHref } from './visitPageDoors';
 
 // Correct the visit row 11 (CUL-2929, CV-11.0 and CV-11.1): which screen a booking's door
 // opens. Instants are built from LOCAL components, so the day boundary under test is the
@@ -33,11 +33,13 @@ describe('the doors', () => {
     expect(visitPageHref('a b/c')).toBe('/vet-visits/a%20b%2Fc');
   });
 
-  it('*Take notes* opens the page on the day and the shipped notes screen before it', () => {
-    expect(takeNotesHref('appt-1', at(2026, 8, 16), NOW)).toBe('/vet-visits/appt-1');
-    expect(takeNotesHref('appt-1', at(2026, 8, 12), NOW)).toBe('/vet-visits/appt-1');
-    expect(takeNotesHref('appt-1', at(2026, 9, 28), NOW)).toBe(bookedNotesHref('appt-1'));
-    expect(bookedNotesHref('appt-1')).toBe('/vet-visits/at-the-vet?appointment=appt-1');
+  it('*Take notes* opens the page on every day: the page draws notes on both faces (row 12)', () => {
+    expect(takeNotesHref('appt-1')).toBe('/vet-visits/appt-1');
+    expect(takeNotesHref('appt-1')).not.toContain('at-the-vet');
+  });
+
+  it('the rundown link names the pet, so it never falls back to the active one (C-9)', () => {
+    expect(petRundownHref('pet-nyx')).toEqual({ pathname: '/rundown', params: { subject: 'pet-nyx' } });
   });
 
   it('*How did it go?* is the page: no door reaches the retired capture screen for a booking', () => {

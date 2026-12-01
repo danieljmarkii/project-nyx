@@ -44,13 +44,19 @@ import { captureVisitPaperwork, readPaperworkFor, rememberPaperwork } from '../l
 // spec §4.5, CV-11). The drawing is `components/vetvisits/TodayFace.tsx`; the host that
 // mounts both is `TodayVisit.tsx`.
 //
+// A BOOKING AHEAD OF ITS DAY IS READ HERE TOO (row 12, CUL-2930). It shares the draft and the
+// questions, so `face` says which face the host draws; the Booked face's own reads (what the
+// record would raise, the reminder's state) are `hooks/useBookedVisit.ts`.
+//
 // THE DRAFT SAVES AS TYPED (CV-11.3). A keystroke arms a short debounce over
 // `saveNotesDraft`; leaving the screen, backgrounding the app and Save each write what the
 // debounce still holds. A kill mid-sentence costs at most the last 600 ms of typing.
 //
 // SEEDED ONCE. The first read fills the field and the question list; a later focus re-read
 // never overwrites what the owner has typed since, which on this face is the one thing that
-// must not happen.
+// must not happen. The one case a re-read does fill the field is when it holds nothing the
+// booking does not already have and the booking's draft was changed somewhere else
+// (adversarial pass 1, B2 on CUL-2930).
 //
 // THE PLAN IS HELD, NOT WRITTEN (CV-11.4). A chip records what the vet decided; *Save* is
 // the one write, so an answer can be changed in the room. The held choice rests beside the
@@ -88,12 +94,16 @@ interface Args {
   petNameOf: (petId: string) => string;
   /** The booking has its visit: the page turns to it. */
   onTurned: (visitId: string, opts: { openTrialSetup: boolean }) => void;
-  /** The booking is ahead of its day: the Booked face is not drawn yet (row 12). */
-  onBeforeTheDay: (bookingId: string) => void;
 }
 
 export interface TodayVisitState {
   status: TodayStatus;
+  /**
+   * Which face the booking shows, by the clock at the last read (row 12, CUL-2930): `booked`
+   * ahead of its local day, `today` on or past it. The draft and the questions are the same
+   * on both; the paperwork, the plan and Save are the Today face's alone.
+   */
+  face: 'booked' | 'today';
   appointment: AppointmentDetail | null;
   retry: () => void;
   draft: string;
@@ -121,8 +131,9 @@ export interface TodayVisitState {
   save: () => void;
 }
 
-export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }: Args): TodayVisitState {
+export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVisitState {
   const [status, setStatus] = useState<TodayStatus>('loading');
+  const [face, setFace] = useState<'booked' | 'today'>('today');
   const [appointment, setAppointment] = useState<AppointmentDetail | null>(null);
   const [draft, setDraft] = useState('');
   const [questions, setQuestions] = useState<AppointmentQuestion[]>([]);
@@ -141,13 +152,19 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
   const draftNow = useRef('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seeded = useRef(false);
+  // What the booking's draft held when this page last read or wrote it. The field is "its
+  // own" whenever it differs from this.
+  const lastStored = useRef('');
+  // Moves on every keystroke and every write that lands, so a read can tell whether the
+  // row it holds was taken before either.
+  const draftEpoch = useRef(0);
   const refusalSaid = useRef(false);
   // Claimed synchronously: two taps in one frame both read `saving` as false.
   const savingRef = useRef(false);
   // Set once the visit exists, so nothing here writes to the booking's draft again.
   const turned = useRef(false);
-  const callbacks = useRef({ onTurned, onBeforeTheDay, petNameOf });
-  callbacks.current = { onTurned, onBeforeTheDay, petNameOf };
+  const callbacks = useRef({ onTurned, petNameOf });
+  callbacks.current = { onTurned, petNameOf };
   // The draft write in flight, so Save waits for it instead of racing it.
   const flushing = useRef<Promise<boolean> | null>(null);
   // Said once per failing spell: the debounce would otherwise repeat it every 600 ms.
@@ -172,6 +189,8 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
     async (text: string, silent: boolean): Promise<boolean> => {
       try {
         await saveNotesDraft(bookingId, text);
+        lastStored.current = text;
+        draftEpoch.current += 1;
         failureSaid.current = false;
         setDraftFailing(false);
         syncPendingVetAppointments().catch(console.error);
@@ -236,6 +255,11 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
 
   const load = useCallback(async () => {
     try {
+      // Taken BEFORE the read: on the Today face other reads are awaited between this row
+      // and the seed, and a keystroke or a write landing in that gap makes the row a stale
+      // snapshot. A re-seed from one would put older text back over what was just written
+      // (adversarial pass 2, break 1).
+      const epochAtRead = draftEpoch.current;
       const row = await readAppointmentById(bookingId);
       if (!row) {
         setAppointment(null);
@@ -258,8 +282,42 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
         callbacks.current.onTurned(loggedAs, { openTrialSetup: false });
         return;
       }
+      // Seeded ONCE, on either face: a later re-read never overwrites what was typed since.
+      const seedOnce = () => {
+        const stored = row.notes_draft ?? '';
+        if (!seeded.current) {
+          seeded.current = true;
+          draftNow.current = stored;
+          lastStored.current = stored;
+          setDraft(stored);
+          setQuestions(parseAppointmentQuestions(row.questions));
+          return;
+        }
+        // THE BOOKING HAS OTHER EDITORS until row 13 retires them (the shipped notes screen,
+        // a second phone). Notes written there while this page sat underneath are taken up
+        // on the way back, but only when this field holds nothing of its own: every word on
+        // screen is already on the booking (it equals what was last read or written) and no
+        // write is waiting or on its way. Otherwise the field stands, as above. Without
+        // this, the next keystroke here wrote the old text over the newer notes.
+        const nothingOfItsOwn =
+          draftEpoch.current === epochAtRead &&
+          draftNow.current === lastStored.current &&
+          pendingDraft.current === null &&
+          timer.current === null &&
+          flushing.current === null;
+        if (nothingOfItsOwn && stored !== draftNow.current) {
+          draftNow.current = stored;
+          lastStored.current = stored;
+          setDraft(stored);
+        }
+      };
       if (bookingFace(row.scheduled_at) === 'booked') {
-        callbacks.current.onBeforeTheDay(row.id);
+        // Ahead of its day (row 12): the Booked face. No paperwork, no plan and no Save
+        // exist before the room, so none of their reads run; the draft and the questions do.
+        setAppointment(row);
+        seedOnce();
+        setFace('booked');
+        setStatus('ready');
         return;
       }
       // Neither read below may blank the face: paperwork falls back to none remembered and
@@ -282,6 +340,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
         restored.current ? Promise.resolve(null) : readDayPlan(row.id),
       ]);
       setAppointment(row);
+      setFace('today');
       setPaperwork(groups);
       if (trialRead.answered) {
         // CV-11.4's exemption from D3 is for the trial the vet could have decided about at
@@ -323,12 +382,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
       }
       // Unanswered: the trial row, the chip and the held choice all stay as they were (on a
       // first load, no row yet), and the store is left alone for the read that answers.
-      if (!seeded.current) {
-        seeded.current = true;
-        draftNow.current = row.notes_draft ?? '';
-        setDraft(draftNow.current);
-        setQuestions(parseAppointmentQuestions(row.questions));
-      }
+      seedOnce();
       setStatus('ready');
     } catch (err) {
       console.warn('[today-visit] read failed:', err);
@@ -362,6 +416,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
       // Save has already read the notes: a keystroke now would be on no record, so the
       // field is not editable while it runs, and this refuses the one that slips through.
       if (savingRef.current) return;
+      draftEpoch.current += 1;
       draftNow.current = next;
       setDraft(next);
       pendingDraft.current = next;
@@ -595,6 +650,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned, onBeforeTheDay }
 
   return {
     status,
+    face,
     appointment,
     retry,
     draft,

@@ -48,3 +48,12 @@ it('a failed read says so, never reads as a visit with no reports', async () => 
   const view = render(<VisitReports petId="pet-cooper" visitId="v1" appointmentId={null} onOpenReport={jest.fn()} />);
   await waitFor(() => expect(view.getByTestId('visit-reports-failed')).toBeTruthy());
 });
+
+// Row 12 (CUL-2930, CV-12.3): on the Booked face the booking has no visit yet.
+it('a booking with no visit lists the copies filed under the booking', async () => {
+  mockRead.mockResolvedValue([ROW]);
+  const view = render(<VisitReports petId="pet-cooper" visitId={null} appointmentId="a1" onOpenReport={jest.fn()} />);
+  await waitFor(() => expect(view.getByTestId('visit-reports')).toBeTruthy());
+  expect(mockRead).toHaveBeenCalledWith('pet-cooper', null, 'a1');
+  expect(view.getByText('Reports for this visit')).toBeTruthy();
+});

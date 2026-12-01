@@ -91,13 +91,19 @@ type ReportRaw = {
  */
 export async function readReportsForVisit(
   petId: string,
-  visitId: string,
+  visitId: string | null,
   appointmentId: string | null,
   client: Client = supabase,
 ): Promise<SavedReport[] | 'failed'> {
-  const match = appointmentId
-    ? `vet_visit_id.eq.${visitId},vet_appointment_id.eq.${appointmentId}`
-    : `vet_visit_id.eq.${visitId}`;
+  // A booking with no visit yet has only its own id to match on (row 12, CV-12.3). With
+  // neither there is nothing a report could be filed under, and no query is sent: an `.or()`
+  // with no arm would match every kept report of the pet.
+  const arms = [
+    visitId ? `vet_visit_id.eq.${visitId}` : null,
+    appointmentId ? `vet_appointment_id.eq.${appointmentId}` : null,
+  ].filter((arm): arm is string => arm !== null);
+  if (arms.length === 0) return [];
+  const match = arms.join(',');
   const out: SavedReport[] = [];
   try {
     let total: number | null = null;

@@ -20,9 +20,14 @@ export interface VisitPageHeaderProps {
   petName: string;
   /** Clinic · vet · reason, already joined; '' draws nothing. */
   subtitle: string;
+  /**
+   * False draws no face line: a recheck the owner may not have booked (CUL-2793) reads
+   * *Not booked yet* in this header, and a line marking *Booked* under it would say both.
+   */
+  faceLine?: boolean;
 }
 
-export function VisitPageHeader({ face, eyebrow, spoken, petName, subtitle }: VisitPageHeaderProps) {
+export function VisitPageHeader({ face, eyebrow, spoken, petName, subtitle, faceLine = true }: VisitPageHeaderProps) {
   return (
     <>
       <View
@@ -38,7 +43,7 @@ export function VisitPageHeader({ face, eyebrow, spoken, petName, subtitle }: Vi
         <ThemedText style={styles.pageTitle}>{petName}’s vet visit</ThemedText>
         {subtitle ? <ThemedText style={styles.pageSub}>{subtitle}</ThemedText> : null}
       </View>
-      <FaceLine face={face} />
+      {faceLine ? <FaceLine face={face} /> : null}
     </>
   );
 }

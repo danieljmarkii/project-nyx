@@ -309,6 +309,55 @@ describe('AC 4 — the rundown is byte-identical in both modes', () => {
   });
 });
 
+// Row 12 (CUL-2930; CV-12.1, CV-12.2): the one page's Booked face links to the rundown of the
+// BOOKING's pet. AC 4 is carried by that link opening this same block, for a named pet.
+describe('AC 4 carried — the rundown of a named pet (`?subject=`)', () => {
+  const state = usePetStore.getState() as unknown as { pets: Array<Record<string, string>>; petsLoaded: boolean };
+  const held = [...state.pets];
+  afterEach(() => {
+    state.pets = held;
+    state.petsLoaded = true;
+  });
+
+  it('is byte-identical to the plain rundown of the same pet', async () => {
+    const plain = await blockFor({});
+    const named = await blockFor({ subject: 'p1' });
+    expect(nodeCount(plain)).toBeGreaterThan(10);
+    expect(named).toEqual(plain);
+  });
+
+  it('builds the NAMED pet’s rundown, never the active pet’s, and draws no Get ready chrome', async () => {
+    state.pets = [...held, { id: 'p2', name: 'Nyx', species: 'cat', sex: 'female' }];
+    params.current = { subject: 'p2' };
+    const r = render(<RundownScreen />);
+    await r.findByTestId('rundown-block');
+    expect((buildRundown as jest.Mock).mock.calls.at(-1)?.[0]).toBe('p2');
+    expect(r.queryByText(/Get ready for/)).toBeNull();
+    // The active pet (Mochi, p1) is not who this rundown is about, so History's doors
+    // are the bare route (C-9), and the report door names the subject.
+    fireEvent.press(r.getByText('Share the full vet report'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/report', params: { pet: 'p2' } });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('a pet the account does not hold is said, and nobody’s rundown is built', async () => {
+    params.current = { subject: 'gone-pet' };
+    const r = render(<RundownScreen />);
+    expect(await r.findByText('This pet isn’t in your account any more.')).toBeTruthy();
+    expect(buildRundown).not.toHaveBeenCalled();
+    expect(r.queryByTestId('rundown-block')).toBeNull();
+  });
+
+  it('before the pet list has loaded, an unknown subject is not called gone', async () => {
+    state.petsLoaded = false;
+    params.current = { subject: 'p-late' };
+    const r = render(<RundownScreen />);
+    expect(await r.findByText('Couldn’t build the rundown')).toBeTruthy();
+    expect(r.queryByText('This pet isn’t in your account any more.')).toBeNull();
+    expect(buildRundown).not.toHaveBeenCalled();
+  });
+});
+
 describe('the notes door (CUL-966)', () => {
   it('opens the notes for THIS appointment — the door §4.1 C1 always specified', async () => {
     // Get ready is where the questions are typed, and they become ticks on the notes
@@ -487,6 +536,38 @@ describe('a question is corrected on the Booked face (CV-04)', () => {
     });
     const message = (share.mock.calls[0][0] as { message: string }).message;
     expect(message).toContain('Questions for the vet\n• Should I be worried about the weight?');
+  });
+});
+
+// CUL-2930, adversarial pass 2 (break 2): the share text now leads with the raised rows, and
+// the menu stays up while a re-load is out, over the rows of the load before.
+describe('Copy as text while the rows are being re-read', () => {
+  it('says the list may be missing things, and says nothing of the kind once the load has answered', async () => {
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+    params.current = { appointmentId: 'appt-1' };
+    const r = render(<RundownScreen />);
+    await r.findByTestId('rundown-block');
+    fireEvent.press(r.getByLabelText('More actions for this visit'));
+    await act(async () => {
+      fireEvent.press(r.getByText('Copy as text'));
+    });
+    expect((share.mock.calls[0][0] as { message: string }).message).not.toContain('may be missing things');
+
+    // Back on the page: the re-load is held inside the build, and the menu is opened over it.
+    mockTrialGate.holdNext = true;
+    await act(async () => {
+      focusCb.current?.();
+    });
+    fireEvent.press(r.getByLabelText('More actions for this visit'));
+    await act(async () => {
+      fireEvent.press(r.getByText('Copy as text'));
+    });
+    expect((share.mock.calls[1][0] as { message: string }).message).toContain(
+      'Mochi’s record couldn’t be read in full when this was copied, so this list may be missing things.',
+    );
+    await act(async () => {
+      mockTrialGate.release?.();
+    });
   });
 });
 
