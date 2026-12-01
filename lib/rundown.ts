@@ -639,7 +639,10 @@ export interface RaisedForText {
  * the copy would list the newest few doses and read as the whole list.
  */
 export function doseTotalLine(total: number): string {
-  return `${total} logged doses given by mouth in all. The newest are listed here.`;
+  // The door's own scope ("logged doses given by mouth", the list's group title) and no
+  // wider: the count is that list's, never every dose the pet has swallowed (a plain
+  // tablet is under *What else is … on?*), so it does not say "in all".
+  return `${total} logged doses given by mouth. The newest are listed here.`;
 }
 
 /**

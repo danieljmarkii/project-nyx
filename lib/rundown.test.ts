@@ -751,13 +751,13 @@ describe('rundownToPlainText', () => {
         };
         const capped = { ...flagged, rows: [{ ...trialRow, recheck: { ...trialRow.recheck, questions: [byMouth] } }] };
         const text = rundownToPlainText(rundown, [], capped);
-        expect(doseTotalLine(7)).toBe('7 logged doses given by mouth in all. The newest are listed here.');
+        expect(doseTotalLine(7)).toBe('7 logged doses given by mouth. The newest are listed here.');
         expect(text).toContain(`    Rimadyl · Nov 30, 8:00 AM · flavoured chewable\n    ${doseTotalLine(7)}`);
         // The door's own words are a button's, and a text has no button.
         expect(text).not.toContain('See all');
         // Uncapped, nothing is said about a total.
         const uncapped = { ...flagged, rows: [{ ...trialRow, recheck: { ...trialRow.recheck, questions: [{ ...byMouth, doseList: null }] } }] };
-        expect(rundownToPlainText(rundown, [], uncapped)).not.toContain('in all');
+        expect(rundownToPlainText(rundown, [], uncapped)).not.toContain('The newest are listed here');
       });
 
       it('a row with no recheck, or a recheck with no question, prints as it did', () => {

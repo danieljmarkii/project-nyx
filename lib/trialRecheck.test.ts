@@ -882,15 +882,18 @@ describe('Copy as text says everything the recheck draws (CUL-2950)', () => {
         const text = copyOf(recheck!);
         const lines = drawn(recheck!);
         expect(lines.length).toBeGreaterThan(0);
-        let from = text.indexOf('Worth raising');
+        // Whole lines, compared exactly and in order: a substring search would let a short
+        // answer ("None active") match inside a later line.
+        const printed = text.split('\n').map((x) => x.trim());
+        let from = printed.indexOf('Worth raising');
         for (const line of lines) {
-          const at = text.indexOf(line, from);
+          const at = printed.indexOf(line, from + 1);
           expect({ line, found: at !== -1 }).toEqual({ line, found: true });
-          from = at + line.length;
+          from = at;
         }
         const door = recheck!.questions.find((q) => q.doseList)?.doseList ?? null;
         if (door) expect(text).toContain(doseTotalLine(door.total));
-        else expect(text).not.toContain('in all.');
+        else expect(text).not.toContain('The newest are listed here');
       }
     }
   });
