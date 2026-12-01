@@ -3779,6 +3779,7 @@ async function hydrateEvents(db: Db, stale: () => boolean): Promise<boolean> {
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return false; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const e of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO events
         (id, pet_id, event_type, occurred_at, severity, notes, source,
@@ -3842,6 +3843,7 @@ async function hydrateMeals(db: Db, stale: () => boolean): Promise<void> {
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const m of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // DO UPDATE refreshes the mutable fields only; identity columns (event_id,
     // pet_id) are immutable and left untouched. The `WHERE meals.synced = 1`
     // backstop (B-055) is defense-in-depth: the pure reconcile already protects a
@@ -3891,6 +3893,7 @@ async function hydrateMealComponents(db: Db, stale: () => boolean): Promise<void
   if (stale()) return;
   const num = (v: number | string | null) => (v === null || v === undefined ? null : Number(v));
   for (const r of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // The mutable fields only (105 freezes id, pet_id, event_id and position). The
     // `WHERE ...synced = 1` backstop never clobbers a row with an unpushed local edit.
     await db.runAsync(
@@ -3940,6 +3943,7 @@ async function hydrateWeightChecks(db: Db, stale: () => boolean): Promise<void> 
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const w of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // DO UPDATE refreshes the mutable fields only (weight_kg, notes, and 081's
     // source + source_basis, which an owner correction changes); identity
     // columns (event_id, pet_id) and created_at are immutable and deliberately
@@ -3971,6 +3975,7 @@ async function hydrateWeightChecks(db: Db, stale: () => boolean): Promise<void> 
   // `updated_at` write, nothing queued.
   if (stale()) return;
   for (const w of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     if (!w.source || !w.source_basis) continue;
     await db.runAsync(
       `UPDATE weight_checks SET source = ?, source_basis = ?
@@ -4012,6 +4017,7 @@ async function hydrateLooks(db: Db, stale: () => boolean): Promise<void> {
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const l of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // DO UPDATE refreshes the mutable fields only (outcome, local_day, words,
     // vocab_version, notes — all four are editable on the record, N-3); identity
     // columns and created_at are immutable and deliberately omitted from the SET.
@@ -4056,6 +4062,7 @@ async function hydrateIntakeChecks(db: Db, stale: () => boolean): Promise<void> 
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return;
   for (const r of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // The mutable fields only (097 freezes id, pet_id, event_id, since and form). The
     // `WHERE ...synced = 1` backstop never clobbers a row with an unpushed local edit.
     await db.runAsync(
@@ -4093,6 +4100,7 @@ async function hydrateEventAttachments(db: Db, stale: () => boolean): Promise<vo
   const { toWrite } = reconcileBatch(rows, localById, 'insert-if-absent');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const a of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO event_attachments
         (id, event_id, pet_id, local_uri, storage_path, mime_type, taken_at, sort_order, synced, created_at)
@@ -4132,6 +4140,7 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
   if (stale()) return false; // FR-9: signed out during the fetch — don't write to a wiped store.
   await rearmChildrenOfServerParents(db, 'vet_visits', rows);
   for (const v of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO vet_visits
         (id, pet_id, visited_at, clinic_name, vet_name, reason, notes, next_visit_at, deleted_at,
@@ -4162,6 +4171,7 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
   // an unpushed edit is never touched, nothing is queued, updated_at is not written.
   if (stale()) return false;
   for (const v of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // A row without a channel stays as it is: the fill never stamps a value it did not read.
     if (typeof v.channel !== 'string') continue;
     await db.runAsync(
@@ -4174,6 +4184,7 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
   // so its questions would stay NULL here. Copied onto a SYNCED row only, and only when the
   // server holds a list: a NULL is never stamped over what this phone has.
   for (const v of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     const questions = serialiseQuestionsForLocal(v.questions);
     if (questions === null) continue;
     await db.runAsync(
@@ -4209,6 +4220,7 @@ async function hydrateVetVisitAttachments(db: Db, stale: () => boolean): Promise
   const { toWrite } = reconcileBatch(rows, localById, 'insert-if-absent');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const a of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO vet_visit_attachments
         (id, vet_visit_id, pet_id, local_uri, storage_path, mime_type, taken_at, sort_order, synced, created_at)
@@ -4248,6 +4260,7 @@ async function hydrateVetDocuments(db: Db, stale: () => boolean): Promise<void> 
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const d of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // ⚠ local_uri is ABSENT from both the SELECT and the DO UPDATE SET, and that is
     // the load-bearing asymmetry of this whole function. It is device state — this
     // phone's copy of the bytes — and the server has no column for it and no opinion
@@ -4333,6 +4346,7 @@ async function hydrateVetAppointments(db: Db, stale: () => boolean): Promise<voi
   noteBookingChangesNotKept(taken.notKept, epoch);
   const toWrite = [...lww, ...taken.written];
   for (const a of lww) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO vet_appointments
         (id, pet_id, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft,
@@ -4462,6 +4476,7 @@ async function hydrateFeedingArrangements(db: Db, stale: () => boolean): Promise
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const a of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO feeding_arrangements
         (id, pet_id, food_item_id, method, active_from, active_until, ended_at, is_shared, notes,
@@ -4487,6 +4502,7 @@ async function hydrateFeedingArrangements(db: Db, stale: () => boolean): Promise
   // it records a value the server already has, and queues nothing.
   if (stale()) return;
   for (const a of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     if (!a.ended_at) continue;
     await db.runAsync(
       `UPDATE feeding_arrangements SET ended_at = ?
@@ -4584,6 +4600,7 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   await rearmChildrenOfServerParents(db, 'medications', rows);
   for (const m of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO medications
         (id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day,
@@ -4625,9 +4642,11 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   // queue nothing, and let the course's next edit push it over the server's NULL. See
   // `visitLinkFillGate`.
   for (const m of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     if (!m.vet_visit_id) continue;
     const gate = await visitLinkFillGate(db, 'medications', m.id, m.updated_at);
     if (!gate || !gate.fill) continue;
+    if (stale()) break; // again after the gate's read: the write is what must not land
     await db.runAsync(
       `UPDATE medications SET vet_visit_id = ?
        WHERE id = ? AND vet_visit_id IS NULL AND updated_at IS ? AND synced = 1`,
@@ -4661,6 +4680,7 @@ async function hydrateMedicationAdministrations(db: Db, stale: () => boolean): P
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const a of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // DO UPDATE refreshes the mutable fields only (incl. how_given + paired_event_id so
     // a cross-device vehicle edit or a combo (un)link propagates); identity columns
     // (event_id, pet_id) and created_at are immutable and deliberately omitted from the
@@ -4723,6 +4743,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   await rearmChildrenOfServerParents(db, 'diet_trials', rows);
   for (const t of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO diet_trials
         (id, pet_id, food_item_id, started_at, target_duration_days, status, completed_at,
@@ -4777,6 +4798,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
   // shape.
   if (stale()) return;
   for (const t of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     const vetDirected = t.target_duration_vet_directed == null ? null : t.target_duration_vet_directed ? 1 : 0;
     if (t.target_duration_days_initial == null && t.target_duration_set_at == null
       && vetDirected == null && t.vet_visit_id == null) continue;
@@ -4785,6 +4807,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
     // writer that clears it, so it keeps filling whatever the version.
     const gate = await visitLinkFillGate(db, 'diet_trials', t.id, t.updated_at);
     if (!gate) continue;
+    if (stale()) break; // again after the gate's read: the write is what must not land
     await db.runAsync(
       `UPDATE diet_trials SET
          target_duration_days_initial = COALESCE(target_duration_days_initial, ?),
@@ -4830,6 +4853,7 @@ async function hydrateDietTrialFoods(db: Db, stale: () => boolean): Promise<void
   // observes a partial set: it sees the set as it was, or the set as it is.
   await db.withTransactionAsync(async () => {
     for (const f of toWrite) {
+      if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
       // NATURAL-KEY COLLISION RESOLUTION, and it is not optional — without it a
       // single colliding local row throws and aborts the rest of the table's
       // hydration. Full argument (and the proof that the `synced = 0` guard is both
@@ -4837,6 +4861,9 @@ async function hydrateDietTrialFoods(db: Db, stale: () => boolean): Promise<void
       await db.runAsync(DIET_TRIAL_FOOD_COLLISION_SQL, [
         f.diet_trial_id, f.food_item_id, f.role, f.allowed_from, f.id,
       ]);
+      // A break, never a throw: a throw rolls the transaction back, and a wipe that ran on
+      // this connection while it was open would be rolled back with it.
+      if (stale()) break;
       // identity columns (diet_trial_id, pet_id, food_item_id) and created_at are
       // immutable and deliberately omitted from the SET — created_at appears in the
       // column list for the INSERT branch only, so that asymmetry is correct, not
@@ -4894,6 +4921,7 @@ async function hydrateNotificationPreferences(db: Db, stale: () => boolean): Pro
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const p of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // created_at is immutable and appears in the column list for the INSERT branch
     // only (the hydrateMeals asymmetry, not B-057 drift). enabled + use_pet_name (the
     // DR-6 warmth opt-in) coerce boolean → 0/1. fire_local_time rides as-is — wall-
@@ -5008,6 +5036,7 @@ async function reconcileByAbsence(db: Db, table: 'meals' | 'meal_components', st
   if (toDelete.length === 0) return;
   if (stale()) return;
   for (let i = 0; i < toDelete.length; i += CHUNK) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     const chunk = toDelete.slice(i, i + CHUNK);
     // `synced = 1` again: a row re-queued by an edit since the snapshot is pending, not a ghost.
     await db.runAsync(`DELETE FROM ${table} WHERE synced = 1 AND id IN (${chunk.map(() => '?').join(',')})`, chunk);
@@ -5036,6 +5065,14 @@ export async function hydrateFromCloud(): Promise<void> {
   // FR-9: capture the sign-out epoch; each step re-checks it before writing so a
   // sign-out + local wipe landing mid-cycle aborts the rest instead of
   // re-populating the just-cleared store.
+  // PER ROW, not per step (CUL-2947, rls-privacy-reviewer): every write loop below checks
+  // `stale()` as the first thing each iteration does, and again after any read it awaits
+  // before its write. A check once before the loop let a wipe landing between two rows have
+  // the rest inserted into the emptied table as `synced = 1` rows of the account that left.
+  // The check sits right against the write on purpose: `notifySignedOut()` moves the epoch
+  // before the wipe's first await, so a write issued while the epoch still matched is queued
+  // ahead of the wipe's deletes and erased by them. `lib/syncSignOutFence.test.ts` fails on
+  // a loop added without one.
   const epoch = currentSignOutEpoch();
   const stale = () => currentSignOutEpoch() !== epoch;
 
