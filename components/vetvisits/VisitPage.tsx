@@ -6,9 +6,10 @@ import { SectionLabel } from '../ui/SectionLabel';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
 import { CareAnswerRow } from './CareAnswerRow';
-import { FaceLine, type VisitFace } from './FaceLine';
+import type { VisitFace } from './FaceLine';
 import { PlanActionRow, PlanDoorRow, PlanSettledRow } from './PlanRows';
 import { QuestionRow } from './QuestionRow';
+import { VisitPageHeader } from './VisitPageHeader';
 import { visitDocumentLabel } from './VisitDetailBody';
 import {
   NOT_BOOKED_YET,
@@ -374,25 +375,13 @@ export function VisitPage(props: VisitPageProps) {
 
   return (
     <View testID="visit-page">
-      {/* One element for VoiceOver (frame F8): "Visited, Wednesday Sep 16. Nyx's vet visit. …" */}
-      <View
-        accessible
-        accessibilityRole="header"
-        accessibilityLabel={[
-          `Visited, ${spokenVisitDay(visit.visited_at)}`.replace(/, $/, ''),
-          `${petName}’s vet visit`,
-          subtitle.split(' · ').join(', '),
-        ]
-          .filter((s) => s.length > 0)
-          .join('. ')}
-        testID="visit-header"
-      >
-        <ThemedText style={styles.eyebrow}>{eyebrow}</ThemedText>
-        {/* The record says whose it is, never the active pet (CUL-660). */}
-        <ThemedText style={styles.pageTitle}>{petName}’s vet visit</ThemedText>
-        {subtitle ? <ThemedText style={styles.pageSub}>{subtitle}</ThemedText> : null}
-      </View>
-      <FaceLine face={face} />
+      <VisitPageHeader
+        face={face}
+        eyebrow={eyebrow}
+        spoken={`Visited, ${spokenVisitDay(visit.visited_at)}`.replace(/, $/, '')}
+        petName={petName}
+        subtitle={subtitle}
+      />
 
       {bare ? <ThemedText style={styles.bare}>{VISIT_BARE_LINE}</ThemedText> : null}
 
@@ -646,28 +635,6 @@ function FactRow({
 }
 
 const styles = StyleSheet.create({
-  eyebrow: {
-    fontSize: theme.textXS,
-    fontWeight: theme.weightMedium,
-    lineHeight: theme.lineHeightXS,
-    textTransform: 'uppercase',
-    letterSpacing: theme.trackingWidest,
-    color: theme.colorTextTertiary,
-  },
-  pageTitle: {
-    fontSize: theme.textXL,
-    fontWeight: theme.weightSemibold,
-    lineHeight: theme.lineHeightXL,
-    color: theme.colorTextPrimary,
-    letterSpacing: theme.trackingTight,
-    marginTop: theme.space0_5,
-  },
-  pageSub: {
-    fontSize: theme.textSM,
-    lineHeight: theme.lineHeightSM,
-    color: theme.colorTextSecondary,
-    marginTop: theme.spaceMicro,
-  },
   block: {
     marginTop: theme.space3,
   },
