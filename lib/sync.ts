@@ -4871,8 +4871,9 @@ async function hydrateDietTrialFoods(db: Db, stale: () => boolean): Promise<void
       await db.runAsync(DIET_TRIAL_FOOD_COLLISION_SQL, [
         f.diet_trial_id, f.food_item_id, f.role, f.allowed_from, f.id,
       ]);
-      // A break, never a throw: a throw rolls the transaction back, and a wipe that ran on
-      // this connection while it was open would be rolled back with it.
+      // A break, never a throw: nothing is wrong, the owner signed out. (The wipe waits for
+      // this transaction to end before it deletes, lib/db.ts, so a rollback here could no
+      // longer undo it either way: CUL-2953.)
       if (stale()) break;
       // identity columns (diet_trial_id, pet_id, food_item_id) and created_at are
       // immutable and deliberately omitted from the SET — created_at appears in the
@@ -5080,10 +5081,10 @@ export async function hydrateFromCloud(): Promise<void> {
   // the rest inserted into the emptied table as `synced = 1` rows of the account that left.
   // The check sits right against the write on purpose: `notifySignedOut()` moves the epoch
   // before the wipe's first await, so the one write that can still be in flight was issued
-  // before the wipe began. It lands ahead of the wipe's deletes because `clearLocalData`
-  // (lib/db.ts) reads the attachment paths before its first DELETE; a wipe reordered to
-  // delete first would turn that into a race. `lib/syncSignOutFence.test.ts` fails on a
-  // loop added without a fence.
+  // before the wipe began. Wherever it lands, the wipe removes it: `clearLocalData`
+  // (lib/db.ts) reads every table back after its deletes and clears again whatever is not
+  // empty (CUL-2953), so this no longer leans on the wipe reading before it deletes.
+  // `lib/syncSignOutFence.test.ts` fails on a loop added without a fence.
   const epoch = currentSignOutEpoch();
   const stale = () => currentSignOutEpoch() !== epoch;
   const { data: { session } } = await supabase.auth.getSession();
@@ -5230,12 +5231,17 @@ export async function refreshReadCopyOutcome(eventId: string): Promise<ReadCopyO
   // event id into the next one (CUL-1127's class).
   let epoch: number | null = null;
   const failed = (): ReadCopyOutcome => (epoch !== null && currentSignOutEpoch() === epoch ? 'failed' : 'skipped');
+  // Taken BEFORE the session read (CUL-2953, as CUL-2947 did for the main pull): a sign-out
+  // landing during that await, while both sessions still name the account that is leaving,
+  // would otherwise be taken as the starting point and the save would land in the wiped copy.
+  // The app's session is still read after the await (R1 above); only the marker moved.
+  const asked = currentSignOutEpoch();
   try {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return 'skipped';
     const appSession = useAuthStore.getState().session;
     if (!appSession || appSession.user.id !== session.user.id) return 'skipped';
-    const asked = currentSignOutEpoch();
+    if (currentSignOutEpoch() !== asked) return 'skipped';
     epoch = asked;
     const changed = await pullReadCopyFor(getDb(), eventId, () => currentSignOutEpoch() !== asked);
     if (changed === null) return failed();

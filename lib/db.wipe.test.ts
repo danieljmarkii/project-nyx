@@ -15,7 +15,8 @@ const mockExec = jest.fn(async (_sql: string) => undefined);
 jest.mock('expo-sqlite', () => ({
   openDatabaseSync: () => ({
     getAllAsync: async () => [],
-    getFirstAsync: async () => null,
+    // The wipe reads each table back (CUL-2953): empty.
+    getFirstAsync: async () => ({ held: 0 }),
     runAsync: async () => ({ changes: 0 }),
     execAsync: (sql: string) => mockExec(sql),
   }),
