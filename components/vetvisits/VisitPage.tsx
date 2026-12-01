@@ -41,8 +41,10 @@ import type { VisitResultsSource } from '../../lib/visitPaperwork';
 // and leaves the one row that adds to it, and neighbouring add rows share a card, so a
 // visit that is a date and a place shows one short list rather than four empty headings.
 //
-// UNTIL ROWS 05, 06 AND 11 LAND (CV-02.6), the plan's *Set*, *Add* and *Book it* open How
-// did it go? at the plan, through `onOpenPlan`. Each of those rows retires its own door.
+// UNTIL ROWS 06 AND 11 LAND (CV-02.6), the plan's *Set* and *Book it* open How did it go?
+// at the plan, through `onOpenPlan`. Each of those rows retires its own door. Row 05
+// retired *Add*'s: with `onAddToVisit` the row opens the page's own sheet, and a plan or
+// paperwork row opens the sheet that takes it off, moves it or opens it (CV-05).
 
 /** The cap on the notes, in lines. Read by the structural test that guards the fold. */
 export const NOTES_LINE_CAP = 4;
@@ -100,7 +102,33 @@ export interface VisitPageProps {
   registerQuestionRow?: (questionId: string, node: HostInstance | null) => void;
   /** *Reports for this visit*, drawn by the host (`VisitReports` reads for itself). */
   reports?: ReactNode;
+  /**
+   * *Add to this visit* (row 05, CV-05.1): the page's own sheet. With it the row no longer
+   * opens How did it go? (CV-02.6: this row retires that door). Absent, the row keeps it.
+   */
+  onAddToVisit?: () => void;
+  /**
+   * A plan row's sheet (CV-05.2, CV-05.3): take the course or trial off this visit, move
+   * it, or open it. With it every plan row is a button, whatever its door; the door is
+   * the sheet's *Open* row. Absent, the row is its door, as before.
+   */
+  onOpenLinkedItem?: (item: VisitLinkedItemRef) => void;
+  /** A document's sheet (CV-05.4). Absent, the row opens the document, as before. */
+  onOpenPaperwork?: (document: { groupId: string; title: string }) => void;
+  /** Each plan and paperwork row's node, so the host can return focus to the row a sheet opened from. */
+  registerLinkRow?: (key: string, node: HostInstance | null) => void;
 }
+
+/** A plan row as the page hands it to its sheet. `key` is the row's focus key. */
+export interface VisitLinkedItemRef {
+  kind: 'course' | 'trial';
+  id: string;
+  title: string;
+  key: string;
+}
+
+/** The focus key of a plan or paperwork row (`registerLinkRow`). */
+export const linkRowKey = (kind: 'course' | 'trial' | 'document', id: string) => `${kind}:${id}`;
 
 type Block =
   | { type: 'section'; key: string; node: ReactNode }
@@ -111,7 +139,9 @@ export function VisitPage(props: VisitPageProps) {
     face, detail, petName, recheckBooking, careAnswers, careBusyId = null, onShowOnHomeAgain, onEditNotes, onEditFact,
     onOpenPlan, courseDoor, trialDoor, onOpenDocument, onResultsArrived, pdfAvailable, resultsBusy, onAddQuestion,
     onToggleQuestion, onOpenQuestion, registerQuestionRow, reports,
+    onAddToVisit, onOpenLinkedItem, onOpenPaperwork, registerLinkRow,
   } = props;
+  const linkRef = (key: string) => (registerLinkRow ? (node: HostInstance | null) => registerLinkRow(key, node) : undefined);
   const { visit } = detail;
 
   const where = formatWhereLine({ clinicName: visit.clinic_name, vetName: visit.vet_name });
@@ -161,7 +191,7 @@ export function VisitPage(props: VisitPageProps) {
       title="Add to this visit"
       subtitle={`From ${petName}’s record only`}
       actionLabel="Add"
-      onPress={onOpenPlan}
+      onPress={onAddToVisit ?? onOpenPlan}
     />
   );
   if (hasPlan) {
@@ -182,7 +212,12 @@ export function VisitPage(props: VisitPageProps) {
                 sub={[med.doseAmount, med.status === 'active' ? 'Still on it' : 'Ended', 'linked to this visit']
                   .filter(Boolean)
                   .join(' · ')}
-                onPress={courseDoor(med)}
+                rowRef={linkRef(linkRowKey('course', med.id))}
+                onPress={
+                  onOpenLinkedItem
+                    ? () => onOpenLinkedItem({ kind: 'course', id: med.id, title: med.drugName, key: linkRowKey('course', med.id) })
+                    : courseDoor(med)
+                }
               />
             ))}
             {detail.trials.map((trial) => (
@@ -191,7 +226,12 @@ export function VisitPage(props: VisitPageProps) {
                 testID={`visit-plan-trial-${trial.id}`}
                 title={trial.label}
                 sub={`${trial.status === 'active' ? 'Trial running' : 'Trial ended'} · linked to this visit`}
-                onPress={trialDoor(trial)}
+                rowRef={linkRef(linkRowKey('trial', trial.id))}
+                onPress={
+                  onOpenLinkedItem
+                    ? () => onOpenLinkedItem({ kind: 'trial', id: trial.id, title: trial.label, key: linkRowKey('trial', trial.id) })
+                    : trialDoor(trial)
+                }
               />
             ))}
             <RecheckLine nextVisitAt={visit.next_visit_at} booking={recheckBooking} onOpenPlan={onOpenPlan} />
@@ -290,7 +330,13 @@ export function VisitPage(props: VisitPageProps) {
                 title={visitDocumentLabel(doc)}
                 // The date is said once: an untitled document already carries it in its name.
                 subtitle={doc.title?.trim() && doc.documentDate ? formatVisitDate(doc.documentDate) : undefined}
-                onPress={() => onOpenDocument(doc.groupId)}
+                touchableRef={linkRef(linkRowKey('document', doc.groupId))}
+                testID={`visit-paperwork-${doc.groupId}`}
+                onPress={() =>
+                  onOpenPaperwork
+                    ? onOpenPaperwork({ groupId: doc.groupId, title: visitDocumentLabel(doc) })
+                    : onOpenDocument(doc.groupId)
+                }
               />
             ))}
             {resultsRow}
@@ -530,8 +576,11 @@ function AddQuestionRow({ onPress }: { onPress: () => void }) {
 // is a plain `accessible` View, never a touchable carrying `disabled`. Nothing truncates
 // (frame F5): a long food name wraps to a second line.
 function RecordRow({
-  title, sub, onPress, testID,
-}: { title: string; sub: string; onPress?: (() => void) | null; testID?: string }) {
+  title, sub, onPress, testID, rowRef,
+}: {
+  title: string; sub: string; onPress?: (() => void) | null; testID?: string;
+  rowRef?: (node: HostInstance | null) => void;
+}) {
   const label = sub ? `${title}, ${sub}` : title;
   const body = (
     <View style={styles.rowMain}>
@@ -548,6 +597,7 @@ function RecordRow({
   }
   return (
     <TouchableOpacity
+      ref={rowRef}
       style={styles.row}
       onPress={onPress}
       activeOpacity={0.7}

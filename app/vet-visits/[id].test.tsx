@@ -31,7 +31,7 @@ jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
 });
-jest.mock('../../hooks/useLayoutClass', () => ({ useSheetCap: () => null }));
+jest.mock('../../hooks/useLayoutClass', () => ({ useSheetCap: () => null, useSheetMaxHeight: () => null }));
 // The contact sheet's switch, never reached by a clinic visit.
 jest.mock('../../hooks/useVetContacts', () => ({ useVetContactsOn: () => false }));
 
@@ -59,6 +59,8 @@ jest.mock('../../store/petStore', () => ({
 const mockSyncVisits = jest.fn(() => Promise.resolve());
 const mockSyncMeds = jest.fn(() => Promise.resolve());
 const mockSyncTrials = jest.fn(() => Promise.resolve());
+// The page's link sheets (row 05) reach Vet Files' modules, which import the client.
+jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../lib/sync', () => ({
   syncPendingVetVisits: () => mockSyncVisits(),
   syncPendingMedications: () => mockSyncMeds(),
@@ -356,15 +358,28 @@ describe('CV-02.5 — the recheck reads booked, and an ended trial’s door', ()
     expect(screen.getByLabelText('Next visit, Fri, Oct 30 · 9:30 am · Booked · Completely Cat Clinic')).toBeTruthy();
   });
 
+  // Since row 05 (CV-05.2) a plan row opens its sheet, and the trial's door is the sheet's
+  // *Open the trial*. The door's rule is unchanged: it is there only when the trial screen
+  // would show this very trial, and it is asked again at the tap.
+  const openTrialSheet = async () => {
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: /^Royal Canin Selected Protein PR, Dry, Trial ended/ }));
+    });
+    expect(screen.getByTestId('linked-item-sheet')).toBeTruthy();
+  };
+
   it('opens the trial when the trial screen would show THIS trial, on the visit’s pet', async () => {
     mockScreenTrialId = SEP_16_TRIAL_ID;
     await renderLoaded();
     const facts = require('../../lib/dietTrialFacts');
     expect(facts.readTrialScreenTrialId).toHaveBeenCalledWith('pet-nyx');
+    await openTrialSheet();
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: /^Royal Canin Selected Protein PR, Dry, Trial ended/ }));
+      fireEvent.press(screen.getByTestId('linked-item-open'));
     });
     expect(router.push).toHaveBeenCalledWith('/trial/pet-nyx');
+    // The sheet was dismissed before the route (C-14).
+    expect(screen.queryByTestId('linked-item-sheet')).toBeNull();
   });
 
   // Asked again at the tap: a trial started since the page read would land the door on it.
@@ -372,23 +387,27 @@ describe('CV-02.5 — the recheck reads booked, and an ended trial’s door', ()
     mockScreenTrialId = SEP_16_TRIAL_ID;
     await renderLoaded();
     mockScreenTrialId = 'a-newer-trial';
+    await openTrialSheet();
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: /^Royal Canin Selected Protein PR, Dry, Trial ended/ }));
+      fireEvent.press(screen.getByTestId('linked-item-open'));
     });
     expect(router.push).not.toHaveBeenCalled();
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /^Royal Canin Selected Protein PR, Dry/ })).toBeNull(),
-    );
+    // The door is gone the next time the sheet opens.
+    await openTrialSheet();
+    await waitFor(() => expect(screen.queryByTestId('linked-item-open')).toBeNull());
   });
 
   it.each([
     ['the screen would show a different trial', 'some-other-trial'],
     ['the screen would show none (past the grace: the PM’s Sep 16 case today)', null],
-  ])('leaves the row as text when %s', async (_name, shown) => {
+  ])('the sheet offers no Open the trial when %s', async (_name, shown) => {
     mockScreenTrialId = shown;
     await renderLoaded();
-    expect(screen.queryByRole('button', { name: /^Royal Canin Selected Protein PR, Dry/ })).toBeNull();
-    expect(screen.getByLabelText('Royal Canin Selected Protein PR, Dry, Trial ended · linked to this visit')).toBeTruthy();
+    await openTrialSheet();
+    expect(screen.queryByTestId('linked-item-open')).toBeNull();
+    // The corrections are still there: the row is a button for them, not for the door.
+    expect(screen.getByTestId('linked-item-move')).toBeTruthy();
+    expect(screen.getByTestId('linked-item-take-off')).toBeTruthy();
     expect(router.push).not.toHaveBeenCalled();
   });
 
@@ -396,7 +415,8 @@ describe('CV-02.5 — the recheck reads booked, and an ended trial’s door', ()
     const facts = require('../../lib/dietTrialFacts');
     (facts.readTrialScreenTrialId as jest.Mock).mockRejectedValueOnce(new Error('disk'));
     await renderLoaded();
-    expect(screen.queryByRole('button', { name: /^Royal Canin Selected Protein PR, Dry/ })).toBeNull();
+    await openTrialSheet();
+    expect(screen.queryByTestId('linked-item-open')).toBeNull();
   });
 });
 
@@ -408,14 +428,21 @@ describe('CV-02.6 — ⋯, the fact sheets and the doors that stay', () => {
     expect(screen.queryByText(/Miso/)).toBeNull();
   });
 
-  it('Set and Add to this visit open How did it go? for THIS visit, at the plan (route test)', async () => {
+  it('Set opens How did it go? for THIS visit, at the plan (route test)', async () => {
     await renderLoaded();
     fireEvent.press(screen.getByLabelText('Set — No recheck set'));
-    fireEvent.press(screen.getByLabelText('Add — Add to this visit'));
-    expect((router.push as jest.Mock).mock.calls).toEqual([
-      [`/vet-visits/after?visit=${SEP_16_VISIT_ID}&at=plan`],
-      [`/vet-visits/after?visit=${SEP_16_VISIT_ID}&at=plan`],
-    ]);
+    expect((router.push as jest.Mock).mock.calls).toEqual([[`/vet-visits/after?visit=${SEP_16_VISIT_ID}&at=plan`]]);
+  });
+
+  // Row 05 retired this door (CV-02.6, CV-05.1): *Add* opens the page's own sheet.
+  it('Add to this visit opens the page’s sheet and routes nowhere (route test)', async () => {
+    const view = await renderLoaded();
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Add — Add to this visit'));
+    });
+    expect(router.push).not.toHaveBeenCalled();
+    expect(screen.getByTestId('add-to-visit-sheet')).toBeTruthy();
+    expect(view.UNSAFE_queryAllByType(Modal)).toHaveLength(1);
   });
 
   it('a fact row opens exactly one Modal, on that one field (C-14)', async () => {

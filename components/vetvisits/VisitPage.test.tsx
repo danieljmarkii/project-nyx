@@ -451,6 +451,45 @@ describe('CV-02.6 — corrected where it sits', () => {
     expect(screen.queryByText(/change pet|move to/i)).toBeNull();
   });
 
+  // Row 05 (CUL-2821, CV-05): with the host's sheet hooks, each row opens its sheet.
+  it('with onAddToVisit, Add opens the page’s sheet and no longer How did it go? (CV-02.6)', () => {
+    const onAddToVisit = jest.fn();
+    const props = renderPage({ onAddToVisit });
+    fireEvent.press(screen.getByLabelText('Add — Add to this visit'));
+    expect(onAddToVisit).toHaveBeenCalledTimes(1);
+    expect(props.onOpenPlan).not.toHaveBeenCalled();
+    // *Set* keeps its door until row 06.
+    fireEvent.press(screen.getByLabelText('Set — No recheck set'));
+    expect(props.onOpenPlan).toHaveBeenCalledTimes(1);
+  });
+
+  it('with onOpenLinkedItem, a plan row is a button for its sheet even when it has no door', () => {
+    const onOpenLinkedItem = jest.fn();
+    const props = renderPage({ onOpenLinkedItem, trialDoor: jest.fn(() => null) });
+    const row = screen.getByTestId(`visit-plan-trial-${SEP_16_TRIAL_ID}`);
+    expect(row.props.accessibilityRole).toBe('button');
+    fireEvent.press(row);
+    expect(onOpenLinkedItem).toHaveBeenCalledWith({
+      kind: 'trial', id: SEP_16_TRIAL_ID, title: 'Royal Canin Selected Protein PR, Dry', key: `trial:${SEP_16_TRIAL_ID}`,
+    });
+    expect(props.onOpenDocument).not.toHaveBeenCalled();
+  });
+
+  it('with onOpenPaperwork, a document row opens its sheet, with the title the page shows', () => {
+    const onOpenPaperwork = jest.fn();
+    const props = renderPage({ onOpenPaperwork });
+    fireEvent.press(screen.getByTestId('visit-paperwork-doc-invoice'));
+    expect(onOpenPaperwork).toHaveBeenCalledWith({ groupId: 'doc-invoice', title: 'Nyx - Invoice' });
+    expect(props.onOpenDocument).not.toHaveBeenCalled();
+  });
+
+  it('hands the host each plan and paperwork row’s node, by key', () => {
+    const registerLinkRow = jest.fn();
+    renderPage({ registerLinkRow, onOpenLinkedItem: jest.fn() });
+    const keys = registerLinkRow.mock.calls.filter((c) => c[1] !== null).map((c) => c[0]);
+    expect(keys).toEqual(expect.arrayContaining([`trial:${SEP_16_TRIAL_ID}`, 'document:doc-invoice']));
+  });
+
   it('Set and Add to this visit keep opening How did it go? at the plan', () => {
     const props = renderPage();
     fireEvent.press(screen.getByLabelText('Set — No recheck set'));

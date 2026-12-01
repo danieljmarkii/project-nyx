@@ -327,6 +327,15 @@ describe('a visit that HAPPENED cannot be dated in the future', () => {
   });
 });
 
+describe('the notes box is labelled as the visit page labels it (CUL-2821)', () => {
+  it('reads "Notes" on a visit, never "What the vet said"', async () => {
+    render(<AfterVisitScreen />);
+    await screen.findByText('Done');
+    expect(screen.getByText('Notes')).toBeTruthy();
+    expect(screen.queryByText('What the vet said')).toBeNull();
+  });
+});
+
 describe('AC 7 — exactly one Modal (the CUL-662 pin)', () => {
   it('mounts NO Modal while both sheets are closed', async () => {
     render(<AfterVisitScreen />);

@@ -35,6 +35,8 @@ jest.mock('../../store/petStore', () => ({
   resolveRecordPetName: (pets: Array<{ id: string; name: string }>, id: string | null | undefined) =>
     (id ? pets.find((p) => p.id === id)?.name : null) || 'your pet',
 }));
+// The page's link sheets (row 05) reach Vet Files' modules, which import the client.
+jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../lib/sync', () => ({
   syncPendingVetVisits: jest.fn(() => Promise.resolve()),
   syncPendingMedications: jest.fn(() => Promise.resolve()),

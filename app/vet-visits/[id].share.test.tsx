@@ -41,6 +41,8 @@ jest.mock('../../store/petStore', () => ({
 }));
 
 // Vet contacts (CUL-2766): the contact edit's sync, never reached here.
+// The page's link sheets (row 05) reach Vet Files' modules, which import the client.
+jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../lib/sync', () => ({
   syncPendingVetVisits: jest.fn(() => Promise.resolve()),
   syncPendingMedications: jest.fn(() => Promise.resolve()),

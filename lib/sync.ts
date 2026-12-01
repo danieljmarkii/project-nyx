@@ -4129,7 +4129,7 @@ async function hydrateVetDocuments(db: Db, stale: () => boolean): Promise<void> 
          mime_type=excluded.mime_type,
          file_size_bytes=excluded.file_size_bytes, page_index=excluded.page_index,
          deleted_at=excluded.deleted_at, updated_at=excluded.updated_at, synced=1
-       WHERE vet_documents.synced = 1`,
+       WHERE vet_documents.synced = 1 AND vet_documents.updated_at IS ?`,
       // B-546 — source_filename rides in BOTH branches, unlike local_uri and
       // storage_path. It is a server-owned fact (it round-trips through the push
       // payload), so a device that captured a document pre-047 and a device that
@@ -4138,7 +4138,10 @@ async function hydrateVetDocuments(db: Db, stale: () => boolean): Promise<void> 
       [d.id, d.pet_id, d.vet_visit_id ?? null, d.document_group_id, d.kind, d.title ?? null,
        d.document_date ?? null, d.notes ?? null, d.source, d.source_filename ?? null,
        d.storage_path, d.mime_type,
-       d.file_size_bytes ?? null, d.page_index ?? 0, d.deleted_at ?? null, d.created_at, d.updated_at],
+       d.file_size_bytes ?? null, d.page_index ?? 0, d.deleted_at ?? null, d.created_at, d.updated_at,
+       // CUL-2821 — the local version last-write-wins JUDGED (see `judgedVersion`): a document
+       // taken off its visit inside this hydrate is not filed back by it, whole or page by page.
+       judgedVersion(localById, d.id)],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
@@ -4286,6 +4289,66 @@ async function hydrateFeedingArrangements(db: Db, stale: () => boolean): Promise
   if (wm) await setWatermark('feeding_arrangements', wm);
 }
 
+/**
+ * The local `updated_at` that `reconcileBatch` compared a fetched row against, for the
+ * upsert's conflict clause (`AND <table>.updated_at IS ?`) (CUL-2821).
+ *
+ * Last-write-wins is decided from a read (`loadLocalRowMeta`) and applied by a later
+ * statement, with awaits between. A local write that lands in that gap, is pushed and is
+ * marked synced passes the `synced = 1` backstop, and the upsert then puts the fetched,
+ * OLDER row over it. For a visit link that is a take off silently undone: the old link is
+ * back on a synced row, and the course's next edit pushes it over the server's NULL. So
+ * the upsert writes only over the version the decision was made about; a row that moved
+ * is left for the next hydrate, which fetches what the server holds by then. Null for a
+ * row the phone did not hold: the conflict arm is then not taken, and if the row was
+ * created meanwhile `updated_at IS NULL` matches nothing, which is the same protection.
+ */
+function judgedVersion(localById: Map<string, LocalRowMeta>, id: string): string | null {
+  return localById.get(id)?.updated_at ?? null;
+}
+
+/**
+ * Whether a fetched row may fill this device's NULL visit link (CUL-2821), and the local
+ * version the fill statement must still find.
+ *
+ * The CUL-1459 fill assumed a local NULL meant "this phone never received the link". Once an
+ * owner can take an item off a visit, a NULL can also be the newer fact, and the fetched row
+ * can be the older one: fetched before the take off pushed, applied after the push marked the
+ * row synced. So the fill runs only when the two rows are the SAME VERSION: the fetched
+ * `updated_at` is the instant the phone's copy carries. That is exactly the case the fill
+ * exists for (an upgraded phone re-pulling rows it already holds, which last-write-wins
+ * skips), and a fetched row that is newer is not this step's to apply: last-write-wins
+ * rewrites it, link included.
+ *
+ * EQUAL, NOT "NOT OLDER". The first cut filled when the fetched stamp was at or after the
+ * local one, and the adversarial pass broke it with a phone 30 seconds behind the server:
+ * a take off stamped by the phone's clock read as OLDER than the server's pre-take-off
+ * version, and the link came back. A server stamp and a phone stamp cannot be ordered;
+ * they can only be the same instant (a hydrated row carries the server's own) or not.
+ * Both are parsed, never compared as text (C-40: `…000Z` and `…+00:00` are one instant
+ * and differ as strings). An unreadable stamp on either side refuses: a link left NULL
+ * costs provenance the owner can set from the visit, a link put back is a report line.
+ * `localUpdatedAt` goes back into the statement (`updated_at IS ?`), so a write that lands
+ * between this read and the fill moves the version and the fill matches nothing.
+ * Null when the phone holds no such row.
+ */
+async function visitLinkFillGate(
+  db: Db,
+  table: 'medications' | 'diet_trials',
+  id: string,
+  fetchedUpdatedAt: string | null | undefined,
+): Promise<{ fill: boolean; localUpdatedAt: string | null } | null> {
+  const local = await db.getAllAsync<{ updated_at: string | null }>(
+    `SELECT updated_at FROM ${table} WHERE id = ?`,
+    [id],
+  );
+  if (local.length === 0) return null;
+  const localUpdatedAt = local[0].updated_at ?? null;
+  const fetchedMs = fetchedUpdatedAt ? new Date(fetchedUpdatedAt).getTime() : NaN;
+  const localMs = localUpdatedAt ? new Date(localUpdatedAt).getTime() : NaN;
+  return { fill: !Number.isNaN(fetchedMs) && !Number.isNaN(localMs) && fetchedMs === localMs, localUpdatedAt };
+}
+
 async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   // B-117 — a pet-child LWW table reconciled exactly like vet_visits /
   // feeding_arrangements: incremental on updated_at with the commit-skew overlap,
@@ -4327,7 +4390,7 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
          status=excluded.status, ended_at=excluded.ended_at, notes=excluded.notes,
          vet_visit_id=excluded.vet_visit_id,
          created_at=excluded.created_at, updated_at=excluded.updated_at, synced=1
-       WHERE medications.synced = 1`,
+       WHERE medications.synced = 1 AND medications.updated_at IS ?`,
       [
         m.id, m.pet_id, m.medication_item_id ?? null, m.drug_name, m.dose_amount ?? null,
         m.route ?? null, m.doses_per_day ?? null, m.schedule_notes ?? null, m.indication ?? null,
@@ -4335,6 +4398,8 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
         m.target_duration_doses ?? null,
         m.status, m.ended_at ?? null, m.notes ?? null, m.vet_visit_id ?? null,
         m.created_at, m.updated_at,
+        // CUL-2821 — the local version last-write-wins JUDGED (see `judgedVersion`).
+        judgedVersion(localById, m.id),
       ],
     );
   }
@@ -4343,12 +4408,20 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   // holds the link, and the next edit to the course pushed it over the server's). Only a
   // NULL, only on a synced row, no updated_at: it queues nothing.
   if (stale()) return;
+  //
+  // CUL-2821 — and only at the VERSION the server sent. Since a link can be taken off
+  // (`takeOffVisit`), a local NULL is no longer only "never filled": a hydrate that fetched
+  // the row before the take off pushed would put the old link back on the now-synced row,
+  // queue nothing, and let the course's next edit push it over the server's NULL. See
+  // `visitLinkFillGate`.
   for (const m of rows) {
     if (!m.vet_visit_id) continue;
+    const gate = await visitLinkFillGate(db, 'medications', m.id, m.updated_at);
+    if (!gate || !gate.fill) continue;
     await db.runAsync(
       `UPDATE medications SET vet_visit_id = ?
-       WHERE id = ? AND vet_visit_id IS NULL AND synced = 1`,
-      [m.vet_visit_id, m.id],
+       WHERE id = ? AND vet_visit_id IS NULL AND updated_at IS ? AND synced = 1`,
+      [m.vet_visit_id, m.id, gate.localUpdatedAt],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
@@ -4462,7 +4535,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
          target_duration_vet_directed=excluded.target_duration_vet_directed,
          vet_visit_id=excluded.vet_visit_id,
          updated_at=excluded.updated_at, synced=1, sync_error=NULL
-       WHERE diet_trials.synced = 1`,
+       WHERE diet_trials.synced = 1 AND diet_trials.updated_at IS ?`,
       [
         t.id, t.pet_id, t.food_item_id ?? null, t.started_at, t.target_duration_days,
         t.status, t.completed_at ?? null, t.vet_name ?? null, t.notes ?? null,
@@ -4479,6 +4552,8 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
         t.target_duration_vet_directed == null ? null : t.target_duration_vet_directed ? 1 : 0,
         t.vet_visit_id ?? null,
         t.created_at, t.updated_at,
+        // CUL-2821 — the local version last-write-wins JUDGED (see `judgedVersion`).
+        judgedVersion(localById, t.id),
       ],
     );
   }
@@ -4495,15 +4570,20 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
     const vetDirected = t.target_duration_vet_directed == null ? null : t.target_duration_vet_directed ? 1 : 0;
     if (t.target_duration_days_initial == null && t.target_duration_set_at == null
       && vetDirected == null && t.vet_visit_id == null) continue;
+    // CUL-2821 — the link fills only at the version the server sent (`visitLinkFillGate`): a
+    // trial taken off its visit holds a NULL the owner chose. The window's provenance has no
+    // writer that clears it, so it keeps filling whatever the version.
+    const gate = await visitLinkFillGate(db, 'diet_trials', t.id, t.updated_at);
+    if (!gate) continue;
     await db.runAsync(
       `UPDATE diet_trials SET
          target_duration_days_initial = COALESCE(target_duration_days_initial, ?),
          target_duration_set_at = COALESCE(target_duration_set_at, ?),
          target_duration_vet_directed = COALESCE(target_duration_vet_directed, ?),
          vet_visit_id = COALESCE(vet_visit_id, ?)
-       WHERE id = ? AND synced = 1`,
+       WHERE id = ? AND updated_at IS ? AND synced = 1`,
       [t.target_duration_days_initial ?? null, t.target_duration_set_at ?? null, vetDirected,
-       t.vet_visit_id ?? null, t.id],
+       gate.fill ? t.vet_visit_id ?? null : null, t.id, gate.localUpdatedAt],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
