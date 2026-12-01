@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, KeyboardAvoidingView, Platform, ScrollView, type ScrollViewInstance, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Alert, AppState, type HostInstance, KeyboardAvoidingView, Platform, ScrollView, type ScrollViewInstance, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
@@ -32,6 +32,9 @@ import {
 import { AddMedicationModal, type Regimen } from '../../components/profile/AddMedicationModal';
 import { StartTrialModal } from '../../components/profile/StartTrialModal';
 import { EndTrialReasonSheet, endTrialReasonPrompt } from '../../components/vetvisits/EndTrialReasonSheet';
+import { RecheckSheet } from '../../components/vetvisits/RecheckSheet';
+import { clearRecheckWithUndo } from '../../lib/visitRecheckActions';
+import { focusAccessibility } from '../../lib/a11yFocus';
 import type { TrialStopReason } from '../../lib/dietTrialCompletion';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { commitVisit, destructiveConfirm } from '../../lib/haptics';
@@ -103,6 +106,8 @@ import {
   readAppointmentById,
   readAppointmentForVisit,
   readRecheckBooking,
+  readRecheckBookingsToName,
+  type NamedRecheckBooking,
   readVetVisitDetail,
   readVisitPlanRecord,
   readVisitConsequence,
@@ -142,6 +147,8 @@ type Sheet =
   // CUL-1090: *Ended* asks why — before the target always, past it on request. `endOn`
   // is the day the sheet names and the day the write records — one value, from the tap.
   | { kind: 'end-trial'; endOn: string; copy: EndConfirmCopy; prompt: string }
+  // CUL-2822: the recheck's sheet. `bookings` null is a read that did not answer.
+  | { kind: 'recheck'; bookings: NamedRecheckBooking[] | null }
   | null;
 
 // "How did it go?" (CUL-902 VV-4; mocks D1 + D2) — the plan becomes records.
@@ -1118,22 +1125,86 @@ export default function AfterVisitScreen() {
     if (busyRow || !petId) return;
     setBusyRow('next-visit');
     try {
-      const id = await ensureVisit();
-      // The form first: the booking read below is against the visit's date, and a date moved
-      // inside the debounce is not on the record yet (adversarial pass 2, QUIET).
-      await flushFields();
-      const dayKey = localDateKey(day);
-      await updateVisitDetails(id, { nextVisitAt: dayKey });
-      if (recordRef.current) recordRef.current = { ...recordRef.current, next_visit_at: dayKey };
-      syncPendingVetVisits().catch(console.error);
-      setNextVisitAt(dayKey);
-      note({ key: 'next-visit', title: `Recheck around ${formatVisitDate(dayKey)}`, note: 'not booked yet' });
-      await refreshRecheck();
+      await writeNextVisit(day);
     } catch (err) {
       sayFailed(err, 'next visit');
     } finally {
       setBusyRow(null);
     }
+  }
+
+  /** The one *Set* write, for the row and the sheet. Throws when it did not save. */
+  async function writeNextVisit(day: Date) {
+    const id = await ensureVisit();
+    // The form first: the booking read below is against the visit's date, and a date moved
+    // inside the debounce is not on the record yet (adversarial pass 2, QUIET).
+    await flushFields();
+    const dayKey = localDateKey(day);
+    await updateVisitDetails(id, { nextVisitAt: dayKey });
+    if (recordRef.current) recordRef.current = { ...recordRef.current, next_visit_at: dayKey };
+    syncPendingVetVisits().catch(console.error);
+    setNextVisitAt(dayKey);
+    note({ key: 'next-visit', title: `Recheck around ${formatVisitDate(dayKey)}`, note: 'not booked yet' });
+    await refreshRecheck();
+  }
+
+  // ── The recheck's sheet (CUL-2822, CV-06.1): change the date or clear it ──────────
+  const recheckRowRef = useRef<HostInstance | null>(null);
+
+  /** The row opens the sheet over what the RECORD holds, bookings included. */
+  async function openRecheckSheet() {
+    const id = visitIdRef.current;
+    const record = recordRef.current;
+    if (busyRow || sheet || !id || !record) return;
+    let bookings: NamedRecheckBooking[] | null = null;
+    try {
+      await flushFields();
+      const now = recordRef.current ?? record;
+      bookings = await readRecheckBookingsToName({ id, pet_id: now.pet_id, visited_at: now.visited_at });
+    } catch (err) {
+      // Unanswered is never "none": the sheet says a booking, if any, stays.
+      console.warn('[after-visit] recheck bookings read failed:', err);
+    }
+    setSheet({ kind: 'recheck', bookings });
+  }
+
+  function closeRecheckSheet() {
+    setSheet(null);
+    focusAccessibility(recheckRowRef.current);
+  }
+
+  /**
+   * What the record says about the recheck now, into every place this screen holds it:
+   * the row, the booking read, and the saved moment's line. Run after a clear and after
+   * its *Undo*, so a cleared recheck is not carried into "Saved" as a line (CV-06.2).
+   */
+  const syncRecheckFromRecord = useCallback(async () => {
+    const id = visitIdRef.current;
+    if (!id) return;
+    try {
+      const detail = await readVetVisitDetail(id);
+      if (!detail) return;
+      const dayKey = detail.visit.next_visit_at;
+      if (recordRef.current) recordRef.current = { ...recordRef.current, next_visit_at: dayKey };
+      setNextVisitAt(dayKey);
+      setLinked((prev) => {
+        const rest = prev.filter((l) => l.key !== 'next-visit');
+        return dayKey
+          ? [...rest, { key: 'next-visit', title: `Recheck around ${formatVisitDate(dayKey)}`, note: 'not booked yet' }]
+          : rest;
+      });
+      await refreshRecheck();
+    } catch (err) {
+      console.warn('[after-visit] recheck re-read failed:', err);
+    }
+  }, [refreshRecheck]);
+
+  /** *Clear the recheck*: null, with *Undo*. Never a booking (PM, 2026-12-01). */
+  async function clearRecheck() {
+    const id = visitIdRef.current;
+    if (!id) throw new Error('clearRecheck: no visit');
+    await flushFields();
+    await clearRecheckWithUndo(id, () => void syncRecheckFromRecord());
   }
 
   /** *Book it*: the one booking flow, seeded with the recheck's date. What was typed is
@@ -1541,6 +1612,10 @@ export default function AfterVisitScreen() {
                   recheckBooking={recheckBooking}
                   onSetNextVisit={handleSetNextVisit}
                   onBookRecheck={handleBookRecheck}
+                  onOpenRecheck={() => void openRecheckSheet()}
+                  recheckRowRef={(node) => {
+                    recheckRowRef.current = node;
+                  }}
                   savesAsTyped={visitId !== null}
                   paperworkCount={paperwork.length}
                   onAddPaperwork={handleAddPaperwork}
@@ -1637,6 +1712,29 @@ export default function AfterVisitScreen() {
                 destructiveConfirm();
                 void applyTrialVerdict('ended', endOn, reason);
               }}
+            />
+          ) : null}
+          {sheet?.kind === 'recheck' ? (
+            <RecheckSheet
+              petName={petName}
+              nextVisitAt={nextVisitAt}
+              visitDay={localDateKey(fields.visitedAt)}
+              booked={recheckBooking !== null}
+              bookings={sheet.bookings}
+              onSet={writeNextVisit}
+              onBook={() => {
+                setSheet(null);
+                void handleBookRecheck();
+              }}
+              onClear={clearRecheck}
+              onOpenBooking={(appointmentId) => {
+                // A door out of a sheet dismisses the sheet first (C-14), then goes.
+                setSheet(null);
+                void flushOnLeave().then(() =>
+                  router.push(`/vet-visits/edit-appointment?appointment=${appointmentId}`),
+                );
+              }}
+              onClose={closeRecheckSheet}
             />
           ) : null}
           {sheet?.kind === 'trial' && petId ? (

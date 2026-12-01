@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { type LayoutChangeEvent, Platform, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
+import { type HostInstance, type LayoutChangeEvent, Platform, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { FileText, Pill, Stethoscope, Utensils } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
@@ -175,6 +175,10 @@ export interface AfterVisitBodyProps {
   onSetNextVisit: (day: Date) => void;
   /** *Book it*: the booking sheet, seeded with the date. */
   onBookRecheck: () => void;
+  /** The recheck row opens its sheet: change the date or clear it (CUL-2822, CV-06.1). */
+  onOpenRecheck?: () => void;
+  /** The recheck row's node, so the host returns focus to it when the sheet closes. */
+  recheckRowRef?: (node: HostInstance | null) => void;
 
   paperworkCount: number;
   onAddPaperwork: () => void;
@@ -242,7 +246,7 @@ export function AfterVisitBody(props: AfterVisitBodyProps) {
     courses, courseVerdicts, settledCourses, onCourseVerdict, onAddCourse,
     trial, trialVerdict, endedTrial, onTrialVerdict, onStartTrial, onAddFood,
     extendedTrial = null, onExtendTrial, extendRefusal = null, onExtendChoiceChange,
-    nextVisitAt, recheckBooking = null, onSetNextVisit, onBookRecheck, paperworkCount, onAddPaperwork,
+    nextVisitAt, recheckBooking = null, onSetNextVisit, onBookRecheck, onOpenRecheck, recheckRowRef, paperworkCount, onAddPaperwork,
     busyRow, saving, onSave,
     homeConcerns = [], concernAnswers = {}, onConcernAnswer,
     linkedCourseIds, answeredOnRecord, trialHeldElsewhere = false, heldTrialLabel = null, reopened = false, savesAsTyped = false, visitLabel = null, dateNote = null, onPlanLayout,
@@ -527,6 +531,9 @@ export function AfterVisitBody(props: AfterVisitBodyProps) {
       busy={busyRow === 'next-visit'}
       onSet={onSetNextVisit}
       onBook={onBookRecheck}
+      onOpen={onOpenRecheck}
+      openRef={recheckRowRef}
+      visitDay={localDateKey(fields.visitedAt)}
     />
   );
   const paperworkRow = (

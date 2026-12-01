@@ -118,6 +118,10 @@ jest.mock('../../lib/vetVisits', () => {
     updateVisitDetails: (...args: unknown[]) => mockUpdateVisit(...args),
     bookVetAppointment: jest.fn(async () => 'new-appointment'),
     readRecheckBooking: jest.fn(async () => null),
+    // CUL-2822: the recheck's clear, and the re-read the screen makes after it.
+    readRecheckBookingsToName: jest.fn(async () => []),
+    clearVisitRecheck: jest.fn(async () => '2099-01-01'),
+    readVetVisitDetail: jest.fn(async () => ({ visit: { next_visit_at: null } })),
   };
 });
 
@@ -1432,6 +1436,44 @@ describe('a fresh visit: typing saves once the visit exists, and the recheck nev
   });
 });
 
+
+// CUL-2822 (CV-06.2): a recheck set and then cleared on this screen is not carried into
+// the saved moment as a line. The moment's list is built from what each row noted when it
+// was answered, so the clear has to take its line back.
+describe('a cleared recheck leaves no line on the saved moment', () => {
+  it('Set, then Clear, then Done: the moment names no recheck', async () => {
+    freshScreen();
+    render(<AfterVisitScreen />);
+    await screen.findByText('Done');
+    fireEvent.press(screen.getByText('6 weeks'));
+    fireEvent.press(screen.getByText('Set'));
+    await waitFor(() => expect(screen.getByText('Not booked yet')).toBeTruthy());
+    fireEvent.press(screen.getByTestId('recheck-row-open'));
+    await screen.findByTestId('recheck-sheet');
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('recheck-sheet-clear'));
+    });
+    await waitFor(() => expect(screen.queryByText('Not booked yet')).toBeNull());
+    fireEvent.press(screen.getByText('Done'));
+    await screen.findByText('Saved to Nyx’s visits');
+    expect(screen.queryByText(/Recheck around/)).toBeNull();
+    expect(screen.queryByText(/not booked yet/i)).toBeNull();
+    // The clear armed the root snackbar's timers; nothing here outlives the test.
+    require('../../store/snackbarStore').useSnackbarStore.getState().hide();
+  });
+
+  it('non-vacuity: without the clear, the moment does name it', async () => {
+    freshScreen();
+    render(<AfterVisitScreen />);
+    await screen.findByText('Done');
+    fireEvent.press(screen.getByText('6 weeks'));
+    fireEvent.press(screen.getByText('Set'));
+    await waitFor(() => expect(screen.getByText('Not booked yet')).toBeTruthy());
+    fireEvent.press(screen.getByText('Done'));
+    await screen.findByText('Saved to Nyx’s visits');
+    expect(screen.getAllByText(/Recheck around/).length).toBeGreaterThan(0);
+  });
+});
 
 describe('CUL-2758 — *Extended* moves the trial’s end, and only on *Extend the trial*', () => {
   // Day 53 of 56, the mock's trial (§C): 10 and 12 weeks are both forward.

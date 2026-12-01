@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, type HostInstance } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { CalendarPlus } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
-import { PlanActionRow, PlanChipRow, PlanSettledRow } from './PlanRows';
-import { defaultRecheckDate, recheckDateIn } from '../../lib/vetVisitPlan';
+import { PlanActionRow, PlanChipRow, PlanDoorRow, PlanSettledRow } from './PlanRows';
+import { recheckChipDate } from '../../lib/recheckPlan';
 import { NOT_BOOKED_YET, formatVisitDate, localDateKey, type RecheckBooking } from '../../lib/vetVisits';
 
 type Choice = '2w' | '6w' | 'pick';
@@ -26,6 +26,15 @@ export interface RecheckRowProps {
   onSet: (day: Date) => void;
   /** *Book it*: opens the booking sheet seeded with the date. */
   onBook: () => void;
+  /**
+   * Once a date exists, the row opens `RecheckSheet`: change the date or clear it
+   * (CUL-2822, CV-06.1). Without it the row is the shipped one, *Book it* only.
+   */
+  onOpen?: () => void;
+  /** The row's own node, so the host returns focus to it when the sheet closes. */
+  openRef?: (node: HostInstance | null) => void;
+  /** The visit's local day: the chips count from it, or from today when that is later. */
+  visitDay?: string | null;
 }
 
 // The Next visit row (§4.4 R2; mock §B, B1 and B2).
@@ -42,7 +51,13 @@ export interface RecheckRowProps {
 //     (CUL-984's half: a seed the owner keeps is a value, not "no answer");
 //   • *Set* writes `next_visit_at` only (the route's job), never a booking;
 //   • a booking, once one exists, is what the row reads, in the booking's own words.
-export function RecheckRow({ petName, nextVisitAt, booking, busy, onSet, onBook }: RecheckRowProps) {
+//
+// A SET DATE CAN BE CORRECTED (CUL-2822). The row's head opens the sheet that changes or
+// clears it; *Book it* stays one tap. A booked recheck opens the same sheet, because the
+// vet's "around" can be wrong whether or not something is booked.
+export function RecheckRow({
+  petName, nextVisitAt, booking, busy, onSet, onBook, onOpen, openRef, visitDay = null,
+}: RecheckRowProps) {
   const [choice, setChoice] = useState<Choice | null>(null);
   const [candidate, setCandidate] = useState<Date | null>(null);
   const [showWheel, setShowWheel] = useState(false);
@@ -54,24 +69,36 @@ export function RecheckRow({ petName, nextVisitAt, booking, busy, onSet, onBook 
   if (nextVisitAt && booking) {
     // The booking's date and place, never the recheck's: the booking that answers it may
     // be on another day than the vet's "around", and the record cannot say it is a recheck.
-    return (
-      <PlanSettledRow
-        glyph={glyph}
-        title="Next visit"
-        subtitle={[booking.when, 'Booked', booking.where].filter(Boolean).join(' · ')}
-      />
-    );
+    const subtitle = [booking.when, 'Booked', booking.where].filter(Boolean).join(' · ');
+    if (onOpen) {
+      return (
+        <PlanDoorRow
+          glyph={glyph}
+          title="Next visit"
+          subtitle={subtitle}
+          onPress={onOpen}
+          touchableRef={openRef}
+          testID="recheck-row-open"
+        />
+      );
+    }
+    return <PlanSettledRow glyph={glyph} title="Next visit" subtitle={subtitle} />;
   }
 
   if (nextVisitAt) {
+    const title = `Recheck around ${formatVisitDate(nextVisitAt)}`;
     return (
       <PlanActionRow
         glyph={glyph}
-        title={`Recheck around ${formatVisitDate(nextVisitAt)}`}
+        title={title}
         subtitle={NOT_BOOKED_YET}
         actionLabel="Book it"
         onPress={onBook}
         busy={busy}
+        onOpen={onOpen}
+        openAccessibilityLabel={`${title}, ${NOT_BOOKED_YET}. Change or clear it`}
+        openRef={openRef}
+        openTestID="recheck-row-open"
       />
     );
   }
@@ -80,12 +107,12 @@ export function RecheckRow({ petName, nextVisitAt, booking, busy, onSet, onBook 
     setChoice(next);
     if (next === 'pick') {
       // The wheel opens on the candidate already shown, or on the +6 week seed.
-      setCandidate((prev) => prev ?? defaultRecheckDate());
+      setCandidate((prev) => prev ?? recheckChipDate(6, visitDay));
       setShowWheel(true);
       return;
     }
     setShowWheel(false);
-    setCandidate(recheckDateIn(next === '2w' ? 2 : 6));
+    setCandidate(recheckChipDate(next === '2w' ? 2 : 6, visitDay));
   }
 
   return (
