@@ -57,7 +57,9 @@ jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
 });
-jest.mock('../../hooks/useLayoutClass', () => ({ useSheetCap: () => null }));
+jest.mock('../../hooks/useLayoutClass', () => ({ useSheetCap: () => null, useSheetMaxHeight: () => null }));
+// The page's link sheets (row 05) reach Vet Files' modules, which import the client.
+jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../hooks/useVetContacts', () => ({ useVetContactsOn: () => false }));
 jest.mock('../../hooks/useIsOnline', () => ({ useIsOnline: () => true }));
 jest.mock('@react-native-community/datetimepicker', () => ({ __esModule: true, default: () => null }));
@@ -104,6 +106,7 @@ jest.mock('../../lib/visitPaperwork', () => ({
 }));
 const mockLinkDoc = jest.fn(async (_groupId: string, _visitId: string | null) => undefined);
 jest.mock('../../lib/vetDocumentLibrary', () => ({
+  ...jest.requireActual('../../lib/vetDocumentLibrary'),
   linkVetDocumentVisit: (groupId: string, visitId: string | null) => mockLinkDoc(groupId, visitId),
 }));
 jest.mock('../../lib/vetDocumentCapture', () => ({ isDocumentPickerAvailable: () => true }));

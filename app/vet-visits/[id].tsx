@@ -870,10 +870,11 @@ export default function VetVisitScreen() {
         />
       ) : null}
 
-      {/* *Switched*, chosen on the day (row 11, call A). Mounted only while no sheet is up,
-          so the page still presents one Modal (CUL-662). Its `blocked` step ends the running
+      {/* *Switched*, chosen on the day (row 11, call A). Mounted only while neither sheet host
+          (the fact sheet, row 05's link sheets) has one up, so the page still presents one
+          Modal (CUL-662). Its `blocked` step ends the running
           trial as part of starting the next; closing it leaves the trial running and linked. */}
-      {trialSetup && detail && !editsAsContact && sheet === null ? (
+      {trialSetup && detail && !editsAsContact && sheet === null && linkSheet === null ? (
         <StartTrialModal
           visible
           petId={detail.visit.pet_id}
