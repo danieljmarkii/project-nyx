@@ -168,7 +168,11 @@ export function RecheckSheet({
           <DoorRow
             title="Book it"
             detail={`Opens a booking around ${current}`}
-            onPress={onBook}
+            // Inert while a write is in flight: a door taken mid-*Set* would seed the
+            // booking with the date being replaced.
+            onPress={() => {
+              if (!writing.current) onBook();
+            }}
             accessibilityLabel={`Book the recheck around ${current}`}
             testID="recheck-sheet-book"
           />
@@ -183,7 +187,9 @@ export function RecheckSheet({
             key={b.id}
             title={`There is a booking on ${b.day}`}
             detail={[b.where, 'Clearing the recheck leaves it. Open it to change or remove it.'].filter(Boolean).join(' · ')}
-            onPress={() => onOpenBooking(b.id)}
+            onPress={() => {
+              if (!writing.current) onOpenBooking(b.id);
+            }}
             accessibilityLabel={`There is a booking on ${b.day}${b.where ? `, ${b.where}` : ''}. Clearing the recheck leaves it. Open it to change or remove it.`}
             testID={`recheck-sheet-booking-${b.id}`}
           />

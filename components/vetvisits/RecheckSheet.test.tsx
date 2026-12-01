@@ -149,6 +149,23 @@ describe('nothing writes until Set', () => {
     expect(onSet).toHaveBeenCalledTimes(1);
   });
 
+  it('the doors are inert while a write is in flight', async () => {
+    let finish: () => void = () => undefined;
+    const { props } = renderSheet({
+      onSet: jest.fn(() => new Promise<void>((r) => { finish = r; })),
+      bookings: [{ id: 'a1', day: 'Oct 28', where: '' }],
+    });
+    fireEvent.press(screen.getByText('2 weeks'));
+    fireEvent.press(screen.getByTestId('recheck-sheet-set'));
+    fireEvent.press(screen.getByTestId('recheck-sheet-book'));
+    fireEvent.press(screen.getByTestId('recheck-sheet-booking-a1'));
+    fireEvent.press(screen.getByTestId('recheck-sheet-clear'));
+    expect(props.onBook).not.toHaveBeenCalled();
+    expect(props.onOpenBooking).not.toHaveBeenCalled();
+    expect(props.onClear).not.toHaveBeenCalled();
+    await act(async () => finish());
+  });
+
   it('a Set that fails keeps the sheet and the candidate, and is said', async () => {
     const { props } = renderSheet({ onSet: jest.fn(async () => { throw new Error('disk'); }) });
     fireEvent.press(screen.getByText('2 weeks'));

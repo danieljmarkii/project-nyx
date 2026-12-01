@@ -33,7 +33,7 @@ import { AddMedicationModal, type Regimen } from '../../components/profile/AddMe
 import { StartTrialModal } from '../../components/profile/StartTrialModal';
 import { EndTrialReasonSheet, endTrialReasonPrompt } from '../../components/vetvisits/EndTrialReasonSheet';
 import { RecheckSheet } from '../../components/vetvisits/RecheckSheet';
-import { clearRecheckWithUndo } from '../../lib/visitRecheckActions';
+import { clearRecheckWithUndo, setVisitRecheck } from '../../lib/visitRecheckActions';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import type { TrialStopReason } from '../../lib/dietTrialCompletion';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
@@ -1140,9 +1140,9 @@ export default function AfterVisitScreen() {
     // inside the debounce is not on the record yet (adversarial pass 2, QUIET).
     await flushFields();
     const dayKey = localDateKey(day);
-    await updateVisitDetails(id, { nextVisitAt: dayKey });
+    // The one *Set* write and its push, shared with the saved visit's page.
+    await setVisitRecheck(id, dayKey);
     if (recordRef.current) recordRef.current = { ...recordRef.current, next_visit_at: dayKey };
-    syncPendingVetVisits().catch(console.error);
     setNextVisitAt(dayKey);
     note({ key: 'next-visit', title: `Recheck around ${formatVisitDate(dayKey)}`, note: 'not booked yet' });
     await refreshRecheck();
