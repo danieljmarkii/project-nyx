@@ -634,6 +634,41 @@ async function clearLocalDataSealed(database: SQLite.SQLiteDatabase): Promise<vo
 
   // Clear the synced tables. FK-safe order (children first) so the deletes
   // never trip a foreign-key constraint regardless of cascade settings.
+  // Foreign keys are OFF while the rows go, so a parent's delete never cascades. A photo row
+  // that landed after its own table's delete (a write in flight when the sign-out began) used
+  // to be removed by `DELETE FROM events` cascading, with its file left on disk and every
+  // table reading back empty; a row landing after its parent was gone was refused instead,
+  // its file already copied. Now the row stays, the read-back finds it, and the next pass
+  // deletes it WITH its file (rls-privacy-reviewer pass 2, CUL-2953). The pragma needs
+  // autocommit, which `endAnyOpenTransaction` has just proved, and it is per connection.
+  await setForeignKeys(database, false);
+  try {
+    await deleteRowsUntilConfirmed(database, fileTables);
+  } finally {
+    await setForeignKeys(database, true);
+  }
+}
+
+async function setForeignKeys(database: SQLite.SQLiteDatabase, on: boolean): Promise<void> {
+  const sql = `PRAGMA foreign_keys = ${on ? 'ON' : 'OFF'}`;
+  try {
+    await database.execAsync(sql);
+  } catch (e) {
+    console.warn(`[wipe] ${sql} failed:`, e);
+    if (!on) return;
+    // Left OFF, every later write on this connection would go unchecked: once more.
+    try {
+      await database.execAsync(sql);
+    } catch (again) {
+      console.warn(`[wipe] ${sql} failed twice; foreign keys stay off until the next launch:`, again);
+    }
+  }
+}
+
+async function deleteRowsUntilConfirmed(
+  database: SQLite.SQLiteDatabase,
+  fileTables: readonly string[],
+): Promise<void> {
   let remaining: readonly string[] = LOCAL_WIPE_TABLES;
   for (let pass = 1; pass <= WIPE_MAX_PASSES; pass++) {
     for (const table of remaining) {

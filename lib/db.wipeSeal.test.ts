@@ -99,9 +99,25 @@ beforeEach(() => {
   mockDeletedFiles.length = 0;
   // The seal is about the connection, not the columns: every wiped table, one column, and
   // the previous account's row in each.
+  // One real parent and child, as the runtime schema has them (lib/localSchema.ts): the
+  // cascade is what a late photo row used to disappear through.
+  mockEngine.raw!.exec('PRAGMA foreign_keys = ON');
   for (const t of LOCAL_WIPE_TABLES) {
-    const cols = t === FILE_TABLE ? 'id TEXT, local_uri TEXT' : 'id TEXT';
-    mockEngine.raw!.exec(`CREATE TABLE ${t} (${cols}); INSERT INTO ${t} (id) VALUES ('previous-account')`);
+    const cols =
+      t === FILE_TABLE
+        ? 'id TEXT, local_uri TEXT, event_id TEXT REFERENCES events(id) ON DELETE CASCADE'
+        : t === 'events'
+          ? 'id TEXT PRIMARY KEY'
+          : 'id TEXT';
+    mockEngine.raw!.exec(`CREATE TABLE ${t} (${cols})`);
+  }
+  // Parents first: the wipe list runs children first.
+  for (const t of [...LOCAL_WIPE_TABLES].reverse()) {
+    mockEngine.raw!.exec(
+      t === FILE_TABLE
+        ? `INSERT INTO ${t} (id, event_id) VALUES ('previous-account', 'previous-account')`
+        : `INSERT INTO ${t} (id) VALUES ('previous-account')`,
+    );
   }
 });
 
@@ -196,6 +212,50 @@ describe('instance 2: the wipe does not depend on its own order', () => {
     await clearLocalData();
     expect(mockDeletedFiles).toEqual(expect.arrayContaining(['file:///docs/known.jpg', 'file:///docs/late.jpg']));
     expect(countAll()).toBe(0);
+  });
+
+  it('a photo row that lands after its own table was cleared is not lost to its parent’s cascade', async () => {
+    // It lands between `DELETE FROM event_attachments` and `DELETE FROM events`. With foreign
+    // keys on, the events delete cascaded the row away: no statement returned its path, every
+    // table read back empty, and the photo stayed on disk with nothing naming it.
+    mockEngine.afterExec = (sql) => {
+      if (deletesOf(FILE_TABLE).test(sql) && mockDeletedFiles.length === 0) {
+        mockEngine.raw!.exec(
+          `INSERT INTO ${FILE_TABLE} (id, local_uri, event_id) VALUES ('late', 'file:///docs/cascade.jpg', 'previous-account')`,
+        );
+      }
+    };
+    await clearLocalData();
+    expect(mockDeletedFiles).toContain('file:///docs/cascade.jpg');
+    expect(countAll()).toBe(0);
+  });
+
+  it('a photo row that lands after its parent is gone is taken too, not refused with its file already copied', async () => {
+    let landed = false;
+    mockEngine.afterExec = (sql) => {
+      if (!landed && sql === 'DELETE FROM events') {
+        landed = true;
+        mockEngine.raw!.exec(
+          `INSERT INTO ${FILE_TABLE} (id, local_uri, event_id) VALUES ('orphan', 'file:///docs/orphan.jpg', 'previous-account')`,
+        );
+      }
+    };
+    await clearLocalData();
+    expect(landed).toBe(true);
+    expect(mockDeletedFiles).toContain('file:///docs/orphan.jpg');
+    expect(countAll()).toBe(0);
+  });
+
+  it('foreign keys are back on when the wipe ends, whether it confirmed or threw', async () => {
+    const foreignKeys = () => (mockEngine.raw!.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys;
+    await clearLocalData();
+    expect(foreignKeys()).toBe(1);
+    const stuck = LOCAL_WIPE_TABLES[5];
+    mockEngine.afterExec = (sql) => {
+      if (sql === `DELETE FROM ${stuck}`) mockEngine.raw!.exec(`INSERT INTO ${stuck} (id) VALUES ('x')`);
+    };
+    await expect(clearLocalData()).rejects.toBeInstanceOf(LocalWipeUnconfirmedError);
+    expect(foreignKeys()).toBe(1);
   });
 
   it('confirms: every table is read back after the last delete', async () => {
