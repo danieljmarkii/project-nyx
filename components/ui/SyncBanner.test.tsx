@@ -1,5 +1,6 @@
 import { act, render, screen } from '@testing-library/react-native';
-import { SyncBanner, msUntilPendingLineDue, syncBannerText } from './SyncBanner';
+import { SyncBanner, bookingNotKeptText, msUntilPendingLineDue, syncBannerText } from './SyncBanner';
+import { usePetStore } from '../../store/petStore';
 import { useSyncStore } from '../../store/syncStore';
 import { useAppActive } from '../../hooks/useAppActive';
 
@@ -143,5 +144,58 @@ describe('SyncBanner notices the day passing (CUL-2547)', () => {
     expect(jest.getTimerCount()).toBe(1);
     unmount();
     expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+// CUL-2940: a booking changed on another device beat an unsent change on this one.
+describe('the booking change that was not kept', () => {
+  const quiet = { pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0 };
+
+  it('names the one pet, and says nothing with no pets', () => {
+    expect(bookingNotKeptText([])).toBeNull();
+    expect(bookingNotKeptText(['Miso'])).toBe(
+      'Miso\u2019s appointment was changed on another device, so a change made here wasn\u2019t kept.',
+    );
+  });
+
+  it('does not lead a sentence with "your pet", and does not list several names', () => {
+    expect(bookingNotKeptText(['your pet'])).toBe(
+      'An appointment was changed on another device, so a change made here wasn\u2019t kept.',
+    );
+    expect(bookingNotKeptText(['Miso', 'Otto'])).toBe(
+      'Appointments were changed on another device, so changes made here weren\u2019t kept.',
+    );
+  });
+
+  it('never hides the over-a-day pending line, and is not hidden by it', () => {
+    const line = bookingNotKeptText(['Miso'])!;
+    const stale = { pendingCount: 2, oldestPendingAt: hoursAgo(30), quarantinedCount: 0 };
+    const both = syncBannerText(stale, NOW, line)!;
+    expect(both).toContain("haven't synced in over a day");
+    expect(both.endsWith(line)).toBe(true);
+    // A young queue is still not news; the notice stands alone.
+    expect(syncBannerText({ ...stale, oldestPendingAt: hoursAgo(2) }, NOW, line)).toBe(line);
+  });
+
+  it('follows the quarantined line, never hidden by it', () => {
+    const line = bookingNotKeptText(['Miso'])!;
+    expect(syncBannerText(quiet, NOW, line)).toBe(line);
+    const both = syncBannerText({ ...quiet, quarantinedCount: 1 }, NOW, line)!;
+    expect(both.startsWith('1 entry')).toBe(true);
+    expect(both.endsWith(line)).toBe(true);
+  });
+
+  it('the banner names the RECORD\u2019s pet from the store, not the active one', () => {
+    const pets = [{ id: 'pet-1', name: 'Miso' }, { id: 'pet-2', name: 'Otto' }];
+    usePetStore.setState({ pets: pets as never, activePet: pets[0] as never });
+    useSyncStore.setState({ pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0 });
+    useSyncStore.getState().clearBookingChangesNotKept();
+    render(<SyncBanner />);
+    expect(screen.queryByText(/appointment/)).toBeNull();
+    act(() => useSyncStore.getState().noteBookingChangesNotKept(['pet-2', 'pet-2']));
+    expect(useSyncStore.getState().bookingChangesNotKept).toEqual(['pet-2']);
+    expect(screen.getByText(/^Otto\u2019s appointment was changed on another device/)).toBeTruthy();
+    act(() => useSyncStore.getState().clearBookingChangesNotKept());
+    expect(screen.queryByText(/appointment/)).toBeNull();
   });
 });

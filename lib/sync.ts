@@ -2392,7 +2392,16 @@ export function syncPendingVetAppointments(): Promise<void> {
 async function drainVetAppointmentsQueue(): Promise<void> {
   const epoch = currentSignOutEpoch();
   const db = getDb();
+  // CUL-2940: a refusal this pass settles can re-queue a row (the move's own new booking,
+  // tombstoned), so one more pass sends it now rather than a cycle later. Bounded at two.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const requeued = await drainVetAppointmentsOnce(db, epoch);
+    if (!requeued || epoch !== currentSignOutEpoch()) return;
+  }
+}
 
+/** One pass of the bookings drain. True when settling a refusal queued another row. */
+async function drainVetAppointmentsOnce(db: Db, epoch: number): Promise<boolean> {
   const mark = landingMark();
   const unsynced = await db.getAllAsync<{
     id: string; pet_id: string; scheduled_at: string;
@@ -2405,10 +2414,10 @@ async function drainVetAppointmentsQueue(): Promise<void> {
        AND ${visitLandedSql('vet_appointments')} LIMIT 50`,
   );
 
-  if (unsynced.length === 0) return;
-
-  const childCtx = await childPushContext(db, 'vet_appointments', unsynced, mark);
-  const landed = await pushRows(db, 'vet_appointments', unsynced, (a) => ({
+  // No early return on an empty queue: a booking refused in an earlier cycle (or by an
+  // earlier build) is out of the queue read above and still owed its settling below.
+  const childCtx = unsynced.length > 0 ? await childPushContext(db, 'vet_appointments', unsynced, mark) : null;
+  const landed = unsynced.length === 0 ? new Set<string>() : await pushRows(db, 'vet_appointments', unsynced, (a) => ({
     id: a.id, pet_id: a.pet_id, scheduled_at: a.scheduled_at,
     clinic_name: a.clinic_name, vet_name: a.vet_name, reason: a.reason,
     // `questions` is JSONB server-side and TEXT locally. Parsed here rather than
@@ -2422,8 +2431,151 @@ async function drainVetAppointmentsQueue(): Promise<void> {
     cancelled_at: a.cancelled_at, deleted_at: a.deleted_at,
     created_at: a.created_at, updated_at: a.updated_at,
   }), childCtx);
-  if (epoch !== currentSignOutEpoch()) return;
-  rebuildSignalsForBookings(unsynced.filter((a) => landed.has(a.id)).map((a) => a.pet_id));
+  if (epoch !== currentSignOutEpoch()) return false;
+  const settled = await settleRefusedBookings(db, epoch);
+  if (epoch !== currentSignOutEpoch()) return false;
+  rebuildSignalsForBookings([
+    ...unsynced.filter((a) => landed.has(a.id)).map((a) => a.pet_id),
+    ...settled.petIds,
+  ]);
+  return settled.requeued;
+}
+
+// ── CUL-2940: the server's booking beats this phone's unsent change ─────────────
+//
+// Two phones, one booking. One phone moves it to another pet (a tombstone here, a new row
+// there), removes it, or logs the visit; the other still holds an unsent change to the row
+// as it was. Whole-row last-write-wins would let the stale phone undo that, so migration 125
+// refuses it, and without this the refused row would sit quarantined on the stale phone,
+// which would go on showing a booking the record no longer has, under a banner that sends
+// the owner to History for a row that is not there.
+//
+// So for these two facts the server wins outright, on both paths that can learn them:
+//
+//   • the PULL (`hydrateVetAppointments`): a pulled tombstone is written over the local row
+//     whatever its `synced`, `sync_error` or `updated_at`;
+//   • the PUSH (`settleRefusedBookings`): a row refused with one of 125's two sentences is
+//     replaced by the server's row. The pull alone is not enough: it skips a row over an
+//     unsent edit and still moves the watermark past it, so a phone already in that state
+//     never pulls the tombstone again, and `syncNow` pushes before it pulls anyway.
+//
+// The unsent change is DROPPED ON PURPOSE (PM, 2026-11-30, Option 1 on CUL-2824) and the
+// owner is told (`noteBookingChangeNotKept`, the sync banner). Never retried: it would be
+// refused again.
+
+/** Migration 125's two refusals. Matched on the sentence, never the bare 23514 (C-31): the
+ *  table has other checks, and taking the server's row over one of those would hide it. */
+export const BOOKING_REFUSED_DELETED = 'vet_appointments: a deleted booking is not restored';
+export const BOOKING_REFUSED_LOGGED = 'vet_appointments: a logged booking keeps its visit';
+
+const VET_APPOINTMENT_PULL_COLUMNS =
+  'id, pet_id, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft, ' +
+  'vet_visit_id, cancelled_at, deleted_at, created_at, updated_at';
+
+/** Tell the owner a change made on this phone was not kept. Never after a sign-out. */
+function noteBookingChangesNotKept(petIds: readonly string[], epoch: number): void {
+  if (petIds.length === 0 || epoch !== currentSignOutEpoch()) return;
+  useSyncStore.getState().noteBookingChangesNotKept(petIds);
+}
+
+/**
+ * Replace each booking the server refused (125's two sentences) with the server's row.
+ *
+ * ERRS LOUD: a row is settled only when the server's row for it was read, belongs to the same
+ * pet, and the local row is still the refused version (its `sync_error` and `updated_at`
+ * unchanged, C-23). Anything else leaves it quarantined and counted, as before this existed.
+ *
+ * THE MOVE'S OWN NEW ROW. A move is a new booking under the second pet plus a tombstone on
+ * the old one, and the server cannot tie the two: when the tombstone is refused because the
+ * old booking was logged on another phone, the new row still lands, and the second pet would
+ * show a booking for a visit that already happened. The new row names the one it replaced in
+ * the local-only `moved_from_id`, so it is tombstoned here and the next pass sends that.
+ */
+async function settleRefusedBookings(
+  db: Db, epoch: number,
+): Promise<{ petIds: string[]; requeued: boolean }> {
+  const out = { petIds: [] as string[], requeued: false };
+  const refused = await db.getAllAsync<{
+    id: string; pet_id: string; deleted_at: string | null; updated_at: string; sync_error: string;
+  }>(
+    `SELECT id, pet_id, deleted_at, updated_at, sync_error FROM vet_appointments
+      WHERE synced = 0 AND sync_error LIKE '23514:%'
+        AND (sync_error LIKE ? OR sync_error LIKE ?)
+      LIMIT 50`,
+    [`%${BOOKING_REFUSED_DELETED}%`, `%${BOOKING_REFUSED_LOGGED}%`],
+  );
+  if (refused.length === 0) return out;
+
+  const { data, error } = await supabase
+    .from('vet_appointments')
+    .select(VET_APPOINTMENT_PULL_COLUMNS)
+    .in('id', refused.map((r) => r.id));
+  if (error || !data) {
+    console.warn('[sync] could not read the refused bookings (left for the next cycle):', error?.message);
+    return out;
+  }
+  if (epoch !== currentSignOutEpoch()) return out;
+  const serverById = new Map((data as unknown as RemoteVetAppointment[]).map((a) => [a.id, a]));
+
+  const notKept: string[] = [];
+  for (const local of refused) {
+    const server = serverById.get(local.id);
+    if (!server || server.pet_id !== local.pet_id) continue;
+    try {
+      const res = await db.runAsync(
+        `UPDATE vet_appointments
+            SET scheduled_at = ?, clinic_name = ?, vet_name = ?, reason = ?, questions = ?,
+                notes_draft = ?, vet_visit_id = ?, cancelled_at = ?, deleted_at = ?,
+                updated_at = ?, synced = 1, sync_attempts = 0, sync_error = NULL
+          WHERE id = ? AND synced = 0 AND sync_error IS ? AND updated_at IS ?`,
+        [server.scheduled_at, server.clinic_name ?? null, server.vet_name ?? null,
+         server.reason ?? null, serialiseQuestionsForLocal(server.questions),
+         server.notes_draft ?? null, server.vet_visit_id ?? null, server.cancelled_at ?? null,
+         server.deleted_at ?? null, server.updated_at,
+         local.id, local.sync_error, local.updated_at],
+      );
+      if (res.changes === 0) continue; // edited since the refusal: that edit takes its own answer
+      out.petIds.push(local.pet_id);
+      const bothGone = local.deleted_at !== null && server.deleted_at != null;
+      if (!bothGone) notKept.push(local.pet_id);
+      // This phone's tombstone was refused and the booking is still live on the server: if the
+      // tombstone was a move, take its new row back.
+      if (local.deleted_at !== null && server.deleted_at == null) {
+        const now = new Date().toISOString();
+        // THE WHOLE CHAIN, to its live end (adversarial pass 1): moved again before this
+        // settle (offline, or after one failed read), the row naming the refused booking is
+        // itself a tombstone and the live booking names THAT one. Only an unlogged booking is
+        // taken back: one the owner has since logged a visit from is a visit, and stays.
+        const chain = `WITH RECURSIVE chain(id) AS (
+            SELECT id FROM vet_appointments WHERE moved_from_id = ?
+            UNION
+            SELECT a.id FROM vet_appointments a JOIN chain c ON a.moved_from_id = c.id
+          )`;
+        const moved = await db.getAllAsync<{ pet_id: string }>(
+          `${chain} SELECT pet_id FROM vet_appointments
+            WHERE id IN (SELECT id FROM chain) AND deleted_at IS NULL AND vet_visit_id IS NULL`,
+          [local.id],
+        );
+        const undone = await db.runAsync(
+          `${chain} UPDATE vet_appointments
+              SET deleted_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+            WHERE id IN (SELECT id FROM chain) AND deleted_at IS NULL AND vet_visit_id IS NULL`,
+          [local.id, now, now],
+        );
+        if (undone.changes > 0) {
+          out.requeued = true;
+          out.petIds.push(...moved.map((m) => m.pet_id));
+          // The second pet loses a booking the owner saw there, with anything typed on it
+          // since the move: said under that pet too.
+          notKept.push(...moved.map((m) => m.pet_id));
+        }
+      }
+    } catch (e) {
+      console.warn(`[sync] settling refused booking ${local.id} failed (left quarantined):`, e);
+    }
+  }
+  noteBookingChangesNotKept(notKept, epoch);
+  return out;
 }
 
 /**
@@ -4169,10 +4321,18 @@ async function hydrateVetAppointments(db: Db, stale: () => boolean): Promise<voi
   );
   if (!rows || rows.length === 0) return;
 
+  const epoch = currentSignOutEpoch();
   const localById = await loadLocalRowMeta(db, 'vet_appointments', rows.map((r) => r.id), 'updated_at');
-  const { toWrite } = reconcileBatch(rows, localById, 'lww');
+  // CUL-2940: a tombstone does not go through last-write-wins (see settleRefusedBookings'
+  // header). Every other row does, exactly as before.
+  const tombstones = rows.filter((r) => r.deleted_at != null);
+  const { toWrite: lww } = reconcileBatch(rows.filter((r) => r.deleted_at == null), localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
-  for (const a of toWrite) {
+  const taken = await takePulledBookingTombstones(db, tombstones, stale);
+  if (stale()) return;
+  noteBookingChangesNotKept(taken.notKept, epoch);
+  const toWrite = [...lww, ...taken.written];
+  for (const a of lww) {
     await db.runAsync(
       `INSERT INTO vet_appointments
         (id, pet_id, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft,
@@ -4216,6 +4376,56 @@ async function hydrateVetAppointments(db: Db, stale: () => boolean): Promise<voi
   // mistake would be a missed rebuild. A cold-start pull arms one rebuild per pet with bookings.
   if (stale()) return;
   rebuildSignalsForBookings(toWrite.map((a) => a.pet_id));
+}
+
+/**
+ * CUL-2940: write each pulled tombstone over this phone's row, whatever the row holds.
+ *
+ * `written` is the rows that changed something here (a row already a synced tombstone is
+ * left alone, so the watermark overlap's re-pull is not a rebuild per booking). `notKept` is
+ * the pets whose row held an unsent change to a LIVE booking: that change is gone, and the
+ * owner is told. An unsent tombstone meeting the server's is nothing lost: it is gone on both.
+ *
+ * The local-only `moved_from_id` is never written here, so a row keeps the one it has.
+ */
+async function takePulledBookingTombstones(
+  db: Db, tombstones: readonly RemoteVetAppointment[], stale: () => boolean,
+): Promise<{ written: RemoteVetAppointment[]; notKept: string[] }> {
+  const written: RemoteVetAppointment[] = [];
+  const notKept: string[] = [];
+  for (const a of tombstones) {
+    // FR-9, per row: this loop awaits twice a row, and a sign-out's wipe landing between
+    // two rows must not have the rest written into the next account's table
+    // (rls-privacy-reviewer, CUL-2940).
+    if (stale()) break;
+    const local = await db.getFirstAsync<{ pet_id: string; synced: number; deleted_at: string | null }>(
+      'SELECT pet_id, synced, deleted_at FROM vet_appointments WHERE id = ?', [a.id],
+    );
+    if (local && local.synced === 1 && local.deleted_at !== null) continue;
+    if (stale()) break; // again after the read's await: the write is what must not land
+    await db.runAsync(
+      `INSERT INTO vet_appointments
+        (id, pet_id, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft,
+         vet_visit_id, cancelled_at, deleted_at, created_at, updated_at, synced,
+         sync_attempts, sync_error)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
+       ON CONFLICT(id) DO UPDATE SET
+         scheduled_at=excluded.scheduled_at,
+         clinic_name=excluded.clinic_name, vet_name=excluded.vet_name,
+         reason=excluded.reason, questions=excluded.questions,
+         notes_draft=excluded.notes_draft, vet_visit_id=excluded.vet_visit_id,
+         cancelled_at=excluded.cancelled_at, deleted_at=excluded.deleted_at,
+         updated_at=excluded.updated_at, synced=1, sync_attempts=0, sync_error=NULL`,
+      [a.id, a.pet_id, a.scheduled_at, a.clinic_name ?? null, a.vet_name ?? null,
+       a.reason ?? null, serialiseQuestionsForLocal(a.questions), a.notes_draft ?? null,
+       a.vet_visit_id ?? null, a.cancelled_at ?? null, a.deleted_at ?? null,
+       a.created_at, a.updated_at],
+    );
+    if (stale()) break;
+    written.push(a);
+    if (local && local.synced === 0 && local.deleted_at === null) notKept.push(local.pet_id);
+  }
+  return { written, notKept };
 }
 
 /**
