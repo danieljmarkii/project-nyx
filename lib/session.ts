@@ -195,10 +195,32 @@ export function unsentSignOutWarning(counts: {
 // prevent. Best-effort + idempotent: a wipe failure is logged, never thrown, so
 // teardown always completes, and re-running it (e.g. the fallback after the event
 // already fired) is harmless.
+//
+// EVERY step runs through `wipeStep` / `wipeStepAsync` (CUL-2947, rls-privacy-reviewer).
+// The wipe used to rely on each callee never throwing, and only the in-memory list was
+// wrapped: one throw anywhere skipped every step after it, in-memory clears and the
+// AsyncStorage tail alike, and left that much of the previous account on the phone. A new
+// step goes through one of the two; `session.test.ts` fails on a bare call.
+function wipeStep(what: string, run: () => void): void {
+  try {
+    run();
+  } catch (e) {
+    console.warn(`[session] ${what} failed:`, e);
+  }
+}
+
+async function wipeStepAsync(what: string, run: () => Promise<unknown>): Promise<void> {
+  try {
+    await run();
+  } catch (e) {
+    console.warn(`[session] ${what} failed:`, e);
+  }
+}
+
 export async function wipeLocalSession(): Promise<void> {
   // Abort any in-flight hydration BEFORE wiping, so a sync mid-cycle can't
   // re-populate the store after clearLocalData runs.
-  notifySignedOut();
+  wipeStep('stopping the pull', () => notifySignedOut());
   // CUL-642 (rls-privacy-reviewer): the Signal regen's per-pet debounce timers are
   // account state resting in JS memory, and they are cancelled HERE — before the
   // first `await` — for the same reason `notifySignedOut()` runs first. A timer that
@@ -210,20 +232,20 @@ export async function wipeLocalSession(): Promise<void> {
   // read it back. Health data is refused by RLS either way; the identifier is not.
   // Same FR-9 parity rule as the App Group / moment-store / trial-cache clears below:
   // wipe every place account state rests, not just SQLite.
-  cancelPendingSignalRegens();
+  wipeStep('cancelling the Signal rebuilds', () => cancelPendingSignalRegens());
   // CUL-1952 (rls-privacy-reviewer): a widget publish already reading SQLite would
   // otherwise land AFTER clearWidgetData / clearWidgetTimeline below and put this
   // owner's pet back on a signed-out Home Screen, where no later publish heals it.
   // Fenced here, before the first await, so every write it would make after this
   // line is dropped and every write it made before is erased by the clears below.
-  fenceWidgetPublish();
+  wipeStep('fencing the widget publish', () => fenceWidgetPublish());
   // HV-10 (CUL-1167): the removal notices are the previous owner's event ids resting in
   // memory for a few seconds (`lib/removalNotice.ts`). An id matches no other account's
   // row, and it goes anyway: every place account state rests, not just SQLite.
-  clearRemovalNotices();
+  wipeStep('clearing the removal notices', () => clearRemovalNotices());
   // CUL-2576: the report-keep sets (in flight, answered, awaiting a dismissal) hold report ids of
   // this account. They reach nothing under the next one, and they go anyway.
-  clearKeepSessionState();
+  wipeStep('clearing the report-keep sets', () => clearKeepSessionState());
   // CUL-1127 (rls-privacy-reviewer): realtime channels are account state too, and nothing
   // closed them. Each is a socket subscription joined under the signing-out owner's token
   // and filtered on one of their row ids, and its owner (a screen) is not guaranteed to
@@ -247,27 +269,29 @@ export async function wipeLocalSession(): Promise<void> {
   // LIVE when the wipe runs. A read started before sign-out whose screen is still
   // mounted under another route can finish afterwards and OPEN a new watch; fencing that
   // open is CUL-1256.
-  cancelAllAnalysisWatches();
+  wipeStep('stopping the analysis watches', () => cancelAllAnalysisWatches());
   // MFU-9 (CUL-1071): the Signal flight is account state resting in JS memory too. Its
   // record carries the finding's title and the chart element, painted at the ROOT by
   // `FlightHost`, above the auth redirect; a sign-out landing mid-flight (or inside the
   // staged TTL) would leave the previous owner's chart over the next person's login.
   // Synchronous, before the first await, like the timers above.
-  abortFlight();
-  supabase.removeAllChannels().catch((e: unknown) =>
-    console.warn('[session] closing realtime channels failed:', e));
-  await clearLocalData().catch((e) => console.warn('[session] local wipe failed:', e));
+  wipeStep('ending the Signal flight', () => abortFlight());
+  wipeStep('closing realtime channels', () => {
+    supabase.removeAllChannels().catch((e: unknown) =>
+      console.warn('[session] closing realtime channels failed:', e));
+  });
+  await wipeStepAsync('local wipe', () => clearLocalData());
   // B-290 (FR-9 parity): the App Group container is OUTSIDE the app sandbox and
   // holds account data on a Home Screen surface — per-pet snapshots and any
   // un-ingested widget captures. Wipe it with the rest, or the next sign-in on
   // this device inherits (and could even ingest) the previous account's data.
   // (The shared-keychain session copy is cleared by the auth adapter's own
   // removeItem on SIGNED_OUT — lib/secureStore.ts.)
-  clearWidgetData();
+  wipeStep('clearing the widget data', () => clearWidgetData());
   // W5: the widget's own timeline lives in the App Group's UserDefaults, not in
   // the container directory clearWidgetData() deletes — so it needs its own
   // wipe, or the Home Screen keeps showing the previous account's pet.
-  clearWidgetTimeline();
+  wipeStep('clearing the widget timeline', () => clearWidgetTimeline());
   // B-661 (Trust & Safety, non-negotiable): a scheduled local notification lives
   // in the OS, entirely outside the app sandbox clearLocalData wipes — so a 9pm
   // Day Summary scheduled by the account signing out would still fire on a shared
@@ -279,18 +303,16 @@ export async function wipeLocalSession(): Promise<void> {
   // Engines v3 PR-36: fence the follow-up reconcile BEFORE the cancel-all, so one already
   // reading cannot schedule this account's question after it, and drop the device-local
   // switch beside it (the next account starts off, G6). A failure is logged, never thrown.
-  fenceFollowUpNotifications();
+  wipeStep('fencing the follow-up notifications', () => fenceFollowUpNotifications());
   // CUL-2727: the vet visit reminders' fence, for the same reason, before the cancel-all.
-  fenceVetReminderNotifications();
-  await setFollowUpNotificationsOn(false).catch((e) =>
-    console.warn('[session] follow-up switch clear failed:', e),
-  );
-  await cancelAllScheduledNotifications();
-  await clearNotificationInteractions();
+  wipeStep('fencing the vet reminders', () => fenceVetReminderNotifications());
+  await wipeStepAsync('follow-up switch clear', () => setFollowUpNotificationsOn(false));
+  await wipeStepAsync('cancelling scheduled notifications', () => cancelAllScheduledNotifications());
+  await wipeStepAsync('clearing the notification ledger', () => clearNotificationInteractions());
   // Device-local active-pet selection is account state too — wipe it and the
   // in-memory pet list so the next sign-in starts clean (FR-9 parity).
-  await clearPersistedActivePetId();
-  usePetStore.getState().reset();
+  await wipeStepAsync('clearing the active pet', () => clearPersistedActivePetId());
+  wipeStep('clearing the pets from memory', () => usePetStore.getState().reset());
   // CUL-641 (rls-privacy-reviewer): the completion moment is account data resting in
   // JS memory, and the three cards are mounted in the ROOT layout — above the auth
   // redirect — so an involuntary sign-out (a revoked refresh token, an eviction from
@@ -303,8 +325,9 @@ export async function wipeLocalSession(): Promise<void> {
   // CUL-1255 (rls-privacy-reviewer): `hide()` first, for its timers, not its state. A card
   // presented with `delayMs` (the picker path's ~450ms) holds a pending reveal that would
   // otherwise fire after this line and paint the previous owner's record back up.
-  useMomentStore.getState().hide();
-  useMomentStore.setState({ visible: false, payload: null, removed: false });
+  wipeStep('cancelling the completion card reveal', () => useMomentStore.getState().hide());
+  wipeStep('clearing the completion card', () =>
+    useMomentStore.setState({ visible: false, payload: null, removed: false }));
   // The same leak through the root-mounted SHEETS. The log sheet and the intake door
   // each open on a request in the UI store and mount in the root layout, so a sign-out
   // landing while one was up left it over the next person's login screen, still naming
@@ -312,11 +335,8 @@ export async function wipeLocalSession(): Promise<void> {
   // goes with them: its summary names the pet too. Requests only: `logSheetOpens` is the
   // sheet's mount key, and `fabMenuOpen` mirrors the FAB's own menu, which the FAB
   // releases when it unmounts. Best-effort: nothing here may stop the teardown.
-  try {
-    useUiStore.setState({ logSheet: null, intakeDoor: null, captureOverlay: null });
-  } catch (e) {
-    console.warn('[session] closing the open sheets failed:', e);
-  }
+  wipeStep('closing the open sheets', () =>
+    useUiStore.setState({ logSheet: null, intakeDoor: null, captureOverlay: null }));
   // The rest of the record resting in memory (rls-privacy-reviewer, release QA 1.2.0).
   // Today's events live in the event store, which nothing wiped, and the legacy Home's
   // TodayZone filters them by date, not by pet, with no pet gate: the next account's
@@ -327,14 +347,11 @@ export async function wipeLocalSession(): Promise<void> {
   // failure never skips another; nothing here may stop the teardown.
   const inMemory: [string, () => void][] = [
     ['today', () => useEventStore.setState({ todayEvents: [], todayRead: null })],
-    ['snackbar', () => {
-      useSnackbarStore.getState().hide();
-      useSnackbarStore.setState({ payload: null });
-    }],
-    ['ask', () => {
-      useAskStore.getState().focusPet(null);
-      useAskStore.getState().startNew();
-    }],
+    // Two entries where a step had two calls: the first throwing must not skip the second.
+    ['the snackbar timer', () => useSnackbarStore.getState().hide()],
+    ['snackbar', () => useSnackbarStore.setState({ payload: null })],
+    ['the Ask pet', () => useAskStore.getState().focusPet(null)],
+    ['ask', () => useAskStore.getState().startNew()],
     ['history', () => useHistoryListStore.getState().reset()],
     // CUL-1255: the queue counts behind the sync banner. An owner who signed out past
     // the "entries still on this phone" warning left them here, and the next account's
@@ -350,16 +367,10 @@ export async function wipeLocalSession(): Promise<void> {
     // CUL-2088: a trial heads-up waiting for a meal's screen names a food and a trial.
     ['meal screen heads-up', () => useMealScreenFlagStore.getState().reset()],
   ];
-  for (const [what, clear] of inMemory) {
-    try {
-      clear();
-    } catch (e) {
-      console.warn(`[session] clearing ${what} from memory failed:`, e);
-    }
-  }
+  for (const [what, clear] of inMemory) wipeStep(`clearing ${what} from memory`, clear);
   // Clear any half-finished onboarding entry (a typed pet name/type) so it can't
   // carry into the next account's onboarding on this device (B-251 PR 7).
-  useOnboardingDraftStore.getState().reset();
+  wipeStep('clearing the onboarding draft', () => useOnboardingDraftStore.getState().reset());
   // B-280 FR-12: the recovery marker holds the address a reset was requested for.
   // It is account state, so it goes with the rest — otherwise the request screen
   // pre-fills the PREVIOUS owner's email for the next person to sign in on a
@@ -377,7 +388,7 @@ export async function wipeLocalSession(): Promise<void> {
   // this wipe directly while the gate is armed, so clearing the gate here would
   // destroy it at the exact moment it is needed — the same trap `justDeletedAccount`
   // avoids by not being touched on teardown (spec §6.3).
-  await clearRecoveryRequest();
+  await wipeStepAsync('clearing the recovery marker', () => clearRecoveryRequest());
   // B-351 slice 4: the active-trial protein context is memoized per pet in a
   // module-level Map with a 5-minute TTL. It is account data — the trial's target
   // protein and the trial food's own protein set — and it lives in JS memory, so
@@ -386,22 +397,21 @@ export async function wipeLocalSession(): Promise<void> {
   // account's trial (pet ids are uuids so a collision is not the risk; a lingering
   // context for a pet id that is simply gone is). Same FR-9 parity reasoning as the
   // App Group wipe above: wipe every place account data rests, not just SQLite.
-  clearTrialContextCache();
+  wipeStep('clearing the trial context cache', () => clearTrialContextCache());
   // HV-11 (CUL-1168): which links into History have been applied, keyed by pet id and a
   // nonce, in JS memory (`lib/spentTaps.ts`). Not health data; an identifier of the last
   // account, wiped with the rest for the same FR-9 parity.
-  clearSpentTaps();
+  wipeStep('clearing the spent link taps', () => clearSpentTaps());
   // …and the persisted "which foods have we already flagged" ledger, which lives
   // in AsyncStorage (outside the SQLite clearLocalData wipes) and is per-account
   // bookkeeping. Awaited-with-catch like the rest: never throws, always completes.
-  await clearTrialHeadsUpLedger().catch((e) =>
-    console.warn('[session] trial heads-up ledger clear failed:', e));
+  await wipeStepAsync('trial heads-up ledger clear', () => clearTrialHeadsUpLedger());
   // B-712 — the Beta-features opt-ins (Gate 2), an AsyncStorage-resident per-device
   // preference. Not health data, but it is account-adjacent device state: the prior
   // owner's beta choices must not carry to the next person on a shared device. Same
   // FR-9 parity rule as the active-pet selection and the app_config cache. Wipes both
   // the in-memory store and the key; internally best-effort.
-  await clearBetaOptIns();
+  await wipeStepAsync('clearing the beta opt-ins', () => clearBetaOptIns());
   // B-402 — the app_config last-known-good cache, also AsyncStorage-resident. The
   // flags are global product config rather than this account's data, which is why
   // this is hygiene and not a health-data leak — but the same blob holds the
@@ -410,29 +420,29 @@ export async function wipeLocalSession(): Promise<void> {
   // account-session state rests, not just SQLite. The next launch resolves from the
   // shipped defaults until the first authenticated fetch, exactly as a fresh
   // install does.
-  await clearCachedAppConfig();
+  await wipeStepAsync('clearing the app_config cache', () => clearCachedAppConfig());
   // CUL-2572 — the catalog cache flush's skip ledger holds the inbox food ids read on the days it
   // skipped, this account's ids, so it goes with the account. The wipe also empties the caches the
   // flush exists to clean, so a count carried to the next account could only fire its flush early.
   // Never throws.
-  await clearCatalogFlushSkips();
+  await wipeStepAsync('clearing the catalog flush ledger', () => clearCatalogFlushSkips());
   // CUL-902 (VV-4) — the in-room paperwork pointers: appointment id → the Vet Files
   // document groups photographed during that visit, AsyncStorage-resident. Not the
   // record (the documents themselves are SQLite rows clearLocalData already wipes),
   // but each entry is a POINTER INTO the prior owner's health record, and a shared
   // device must not carry one into the next account. Same FR-9 parity rule as the
   // clears above; internally best-effort.
-  await clearVisitPaperwork();
+  await wipeStepAsync('clearing the visit paperwork pointers', () => clearVisitPaperwork());
   // CUL-2929 (Correct the visit row 11) — what the owner chose for the trial on a booking's
   // Today face and has not saved yet, AsyncStorage-resident beside the pointers above. It
   // names the prior owner's trial and can carry why it ended, so it goes with the session.
-  await clearVisitDayPlans();
+  await wipeStepAsync('clearing the visit day plans', () => clearVisitDayPlans());
   // DR-3 (§4) — the Daily Recap offer markers (the 30-day "Not now" quiet + the two
   // once-ever value-moment flags), AsyncStorage-resident like the ledgers above.
   // Account-adjacent device state: the prior owner's "already offered / quieted for
   // 30 days" must not carry to the next person on a shared device, or a fresh account
   // never sees the banner it should. Same FR-9 parity rule as the clears above.
-  await clearDailyRecapOffer();
+  await wipeStepAsync('clearing the Daily Recap offer', () => clearDailyRecapOffer());
   // CUL-601 (§4) — the per-pet first-insight arrival markers, AsyncStorage-resident
   // like the clears above. Not health data, but leaving them behind breaks the feature
   // in the direction that cannot be noticed: the next account's pet reaches its first
@@ -440,26 +450,26 @@ export async function wipeLocalSession(): Promise<void> {
   // pet id this device no longer knows says it already played. (Pet ids are uuids, so
   // a literal collision is not the risk — an inherited "already played" map is.) Same
   // FR-9 parity rule as the rest of this list.
-  await clearSignalArrival();
+  await wipeStepAsync('clearing the first-insight markers', () => clearSignalArrival());
   // CUL-784 (fold spec DF-6 / FS-10) — the per-pet Signal fold entries, AsyncStorage-
   // resident like the arrival markers above. A fold is a fact about a READER, so it is
   // account-adjacent device state in the strictest sense: the next person on a shared
   // device must not inherit "already read" against cards about a pet they have never
   // seen — and a fold left behind would compress a card the moment that account's own
   // finding set happened to share a key. Same FR-9 parity rule as the rest of this list.
-  await clearSignalFold();
+  await wipeStepAsync('clearing the Signal folds', () => clearSignalFold());
   // CUL-803 (incident spec §5.3) — the per-record observation folds, the Signal fold's
   // sibling and AsyncStorage-resident for the same reason. Same FR-9 parity rule: the
   // next person on a shared device must not open an incident belonging to a pet they
   // have never seen and find its findings already compressed.
-  await clearObservationFold();
+  await wipeStepAsync('clearing the observation folds', () => clearObservationFold());
   // CUL-873 (daily-look spec T-16) — the per-pet withheld-day marks, the fold's sibling
   // and AsyncStorage-resident for the same reason. This one is closer to health data than
   // the folds are: a mark records that on a given day THIS device judged that animal's
   // eating to need attention. Leaving it behind would both leak that judgment and, on the
   // next account, suppress a coverage footer for a pet whose record never earned it. Same
   // FR-9 parity rule as the rest of this list.
-  await clearLookWithheld();
+  await wipeStepAsync('clearing the withheld-day marks', () => clearLookWithheld());
   // CUL-903 (vet-visits spec §4.1 A2b) — the per-appointment "this device already
   // asked" marks, AsyncStorage-resident like the folds above. Account-adjacent device
   // state in both directions: leaving it behind would suppress the after-the-day ask for
@@ -467,13 +477,13 @@ export async function wipeLocalSession(): Promise<void> {
   // inherited MAP, not a collision), and the mark itself records that a particular
   // animal had a vet appointment on a particular day. Same FR-9 parity rule as the rest
   // of this list.
-  await clearAppointmentAsked();
+  await wipeStepAsync('clearing the appointment asks', () => clearAppointmentAsked());
   // Engines v3 PR-35 — the care questions' ask-once memory (`lib/careQuestionAsked.ts`):
   // which trial, course or visit this device already asked about, keyed by its id, and
   // the day it last asked. Each key names a record in the previous owner's account; same
   // FR-9 parity rule.
-  await clearCareQuestionAsked();
+  await wipeStepAsync('clearing the care question asks', () => clearCareQuestionAsked());
   // …and the in-room ticks on Home's concerns (`lib/careVisitConcerns.ts`), keyed by the
   // previous owner's appointment ids.
-  await clearCareVisitTicks();
+  await wipeStepAsync('clearing the visit concern ticks', () => clearCareVisitTicks());
 }
