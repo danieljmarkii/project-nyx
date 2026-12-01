@@ -1092,6 +1092,42 @@ describe('the recheck’s sheet on How did it go?', () => {
     }
   });
 
+  // Adversarial pass 2 (mutants M8, M13): the two halves of the re-sync nothing pinned.
+  it('a refused clear whose re-read fails changes nothing on screen: the date the record holds stays', async () => {
+    await openSheet();
+    mockClearRecheck.mockImplementationOnce(async () => null);
+    const { readVetVisitDetail } = require('../../lib/vetVisits');
+    readVetVisitDetail.mockImplementationOnce(async () => { throw new Error('db down'); });
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('recheck-sheet-clear'));
+    });
+    await waitFor(() => expect(screen.queryByTestId('recheck-sheet')).toBeNull());
+    expect(screen.getByText('Recheck around Oct 28')).toBeTruthy();
+    expect(screen.queryByText('2 weeks')).toBeNull();
+  });
+
+  it('after an Undo over a booked recheck, the screen re-reads the one booked predicate', async () => {
+    jest.useFakeTimers();
+    try {
+      mockRecheckBooking = { id: 'appt-2', scheduledAt: '2026-10-29T13:30:00.000Z', when: 'Thu, Oct 29 · 9:30 am', where: 'Completely Cat Clinic' };
+      await openSheet();
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('recheck-sheet-clear'));
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+      });
+      const reads = mockReadRecheckBooking.mock.calls.length;
+      await act(async () => {
+        await useSnackbarStore.getState().payload.onAction();
+      });
+      await waitFor(() => expect(screen.getByLabelText('Next visit, Thu, Oct 29 · 9:30 am · Booked · Completely Cat Clinic')).toBeTruthy());
+      expect(mockReadRecheckBooking.mock.calls.length).toBeGreaterThan(reads);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('Set from the sheet moves the date and books nothing', async () => {
     await openSheet();
     fireEvent.press(screen.getByText('6 weeks'));

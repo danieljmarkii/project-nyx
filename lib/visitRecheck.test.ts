@@ -291,6 +291,35 @@ describe('the clear, as the hosts call it: one net, the Undo (C-21)', () => {
     expect(useSnackbarStore.getState().payload?.message).toBe('Off this visit · Zyrtec');
   });
 
+  it('a host that leaves INSIDE the wait before the Undo shows: it never appears (adversarial pass 2)', async () => {
+    await clearRecheckWithUndo(SEP, jest.fn());
+    await new Promise((r) => setTimeout(r, 50));
+    dismissRecheckUndo();
+    await new Promise((r) => setTimeout(r, 450));
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    expect(useSnackbarStore.getState().payload?.message).not.toBe('Recheck cleared · Oct 28');
+  });
+
+  it('leaving while the Undo shows never cancels a snackbar another surface has queued behind it', async () => {
+    await clearRecheckWithUndo(SEP, jest.fn());
+    await new Promise((r) => setTimeout(r, 400));
+    // A take off's Undo, queued with the sheet's dismiss delay, as `lib/visitLinkActions` does.
+    useSnackbarStore.getState().show({ message: 'Off this visit · Zyrtec', actionLabel: 'Undo', onAction: jest.fn() }, { delayMs: 350 });
+    dismissRecheckUndo();
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(useSnackbarStore.getState().visible).toBe(true);
+    expect(useSnackbarStore.getState().payload?.message).toBe('Off this visit · Zyrtec');
+  });
+
+  it('an Undo that lapsed is not remembered: a later leave hides nothing of anyone’s', async () => {
+    await clearRecheckWithUndo(SEP, jest.fn());
+    await new Promise((r) => setTimeout(r, 400));
+    useSnackbarStore.getState().show({ message: 'Off this visit · Zyrtec' });
+    dismissRecheckUndo();
+    expect(useSnackbarStore.getState().visible).toBe(true);
+  });
+
   it('a clear that found a newer date says nothing was cleared, and claims neither cause', async () => {
     mockGetAllAsync.mockImplementationOnce(async (sql: string, params: unknown[] = []) => {
       const rows = mockDb.prepare(sql).all(...(params as never[]));

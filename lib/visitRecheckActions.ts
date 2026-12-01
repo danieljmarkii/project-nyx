@@ -25,18 +25,34 @@ export async function setVisitRecheck(visitId: string, dayKey: string): Promise<
   push();
 }
 
-/** The snackbar this module armed last, so a host that is leaving can take back only its own. */
+/** The *Undo* this module armed last, so a host that is leaving takes back only its own. */
 let armedUndo: object | null = null;
+/**
+ * The wait before the *Undo* shows (the sheet's dismiss), owned HERE and not handed to the
+ * store as `delayMs`. The store cannot say whose show is pending, so a host leaving inside
+ * the wait could neither cancel its own *Undo* nor avoid cancelling another surface's
+ * (adversarial pass 2). A timer this module holds can only ever be its own.
+ */
+let pendingReveal: ReturnType<typeof setTimeout> | null = null;
+
+function cancelPendingReveal(): void {
+  if (pendingReveal) clearTimeout(pendingReveal);
+  pendingReveal = null;
+}
 
 /**
- * Takes the *Undo* down when its host leaves (adversarial pass 1). An *Undo* tapped over
- * another screen would put the date back on the record while that screen, read a moment
- * before, went on showing none. A lapsed *Undo* loses nothing: the date can be set again.
- * Only this module's own snackbar is hidden, never one another surface armed since.
+ * Takes the *Undo* down when its host leaves (adversarial passes 1 and 2). An *Undo* tapped
+ * over another screen would put the date back on the record while that screen, read a
+ * moment before, went on showing none. A lapsed *Undo* loses nothing: the date can be set
+ * again. Only this module's own *Undo* goes, shown or still waiting to show:
+ *   - waiting: its own timer is cancelled, so it never appears;
+ *   - shown: it is hidden without touching the store's timers, so a snackbar another
+ *     surface has queued behind it (a take off's *Undo*) still arrives.
  */
 export function dismissRecheckUndo(): void {
+  cancelPendingReveal();
   const store = useSnackbarStore.getState();
-  if (armedUndo && store.payload === armedUndo) store.hide();
+  if (armedUndo && store.visible && store.payload === armedUndo) useSnackbarStore.setState({ visible: false });
   armedUndo = null;
 }
 
@@ -85,7 +101,11 @@ export async function clearRecheckWithUndo(
       onChanged(undefined);
     },
   };
+  cancelPendingReveal();
   armedUndo = payload;
-  show(payload, { delayMs: LINK_SNACKBAR_DELAY_MS });
+  pendingReveal = setTimeout(() => {
+    pendingReveal = null;
+    show(payload);
+  }, LINK_SNACKBAR_DELAY_MS);
   return cleared;
 }
