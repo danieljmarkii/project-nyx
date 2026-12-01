@@ -1,8 +1,6 @@
 import {
   courseRowSubtitle,
   courseVerdictLabel,
-  DEFAULT_RECHECK_WEEKS,
-  defaultRecheckDate,
   describeVisitSave,
   endTrialCopy,
   canExtendTrial,
@@ -208,33 +206,6 @@ describe('the plan rows’ copy', () => {
     expect(trialVerdictLabel('keep')).toBe('continuing');
     expect(trialVerdictLabel('ended')).toBe('ended');
     expect(trialVerdictLabel('switched')).toBe('switched');
-  });
-});
-
-describe('defaultRecheckDate — the "in six weeks" seed', () => {
-  it('lands six weeks out, on the LOCAL calendar', () => {
-    // Anchored to a constructed local date rather than a UTC literal: the CI matrix
-    // runs this suite at UTC+14, UTC+12:45 and UTC−10, and a `new Date('…Z')` would
-    // be a different calendar day in two of them (C-29).
-    const now = new Date(2026, 8, 16, 9, 30);
-    const seeded = defaultRecheckDate(now);
-    expect(seeded.getFullYear()).toBe(2026);
-    expect(seeded.getMonth()).toBe(9); // October
-    expect(seeded.getDate()).toBe(28); // Sep 16 + 42 days
-    expect(DEFAULT_RECHECK_WEEKS).toBe(6);
-  });
-
-  it('crosses a month and a year boundary without drifting a day', () => {
-    const seeded = defaultRecheckDate(new Date(2026, 11, 20, 23, 45));
-    expect(seeded.getFullYear()).toBe(2027);
-    expect(seeded.getMonth()).toBe(0);
-    expect(seeded.getDate()).toBe(31);
-  });
-
-  it('sits at local NOON, so a DST shift cannot move its calendar day', () => {
-    // The seed is handed to a date picker, which renders its local day. Midnight
-    // would be one hour from crossing on a spring-forward day.
-    expect(defaultRecheckDate(new Date(2026, 2, 1, 0, 5)).getHours()).toBe(12);
   });
 });
 

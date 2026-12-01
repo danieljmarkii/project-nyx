@@ -78,20 +78,52 @@ interface ActionRowProps {
   /** A second, quieter door beside the first (Sam's "add the food to the library"). */
   secondaryLabel?: string;
   onSecondaryPress?: () => void;
+  /**
+   * The row's HEAD opens something of its own, beside the action (the recheck: the head
+   * opens the sheet that changes or clears the date, *Book it* stays one tap; CUL-2822,
+   * mock round 2 §B5). Drawn with the shipped chevron so it reads as a door.
+   */
+  onOpen?: () => void;
+  /** What the head's tap does, for VoiceOver: the title alone says only what the row is. */
+  openAccessibilityLabel?: string;
+  /** The head's own node, so a host that opens a sheet from it can return focus to it. */
+  openRef?: (node: HostInstance | null) => void;
+  openTestID?: string;
 }
 
 export function PlanActionRow({
   glyph, title, subtitle, actionLabel, onPress, busy, secondaryLabel, onSecondaryPress,
+  onOpen, openAccessibilityLabel, openRef, openTestID,
 }: ActionRowProps) {
+  const head = (
+    <>
+      <View style={styles.glyph}>{glyph}</View>
+      <View style={styles.headMain}>
+        <ThemedText style={styles.title}>{title}</ThemedText>
+        {subtitle ? <ThemedText style={styles.subtitle}>{subtitle}</ThemedText> : null}
+      </View>
+    </>
+  );
   return (
     <View style={styles.row}>
-      <View style={styles.head}>
-        <View style={styles.glyph}>{glyph}</View>
-        <View style={styles.headMain}>
-          <ThemedText style={styles.title}>{title}</ThemedText>
-          {subtitle ? <ThemedText style={styles.subtitle}>{subtitle}</ThemedText> : null}
-        </View>
-      </View>
+      {onOpen ? (
+        // No hitSlop: the head is a real box at the 44pt floor, and the row's `gap`
+        // separates it from the action box below, which is also at the floor (C-5).
+        <TouchableOpacity
+          ref={openRef}
+          testID={openTestID}
+          style={[styles.head, styles.headDoor]}
+          onPress={onOpen}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={openAccessibilityLabel ?? (subtitle ? `${title}, ${subtitle}` : title)}
+        >
+          {head}
+          <ChevronRight size={18} color={theme.colorTextTertiary} strokeWidth={2} />
+        </TouchableOpacity>
+      ) : (
+        <View style={styles.head}>{head}</View>
+      )}
       <View style={styles.actions}>
         <TouchableOpacity
           style={styles.action}
@@ -204,6 +236,8 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: theme.space2,
   },
+  // A head that is a door is pinned to the floor so a one-line title never shrinks it (C-5).
+  headDoor: { minHeight: theme.hitTarget },
   glyph: {
     width: 22,
     alignItems: 'center',

@@ -104,6 +104,20 @@ let mockDetail: VetVisitDetail | null = null;
 let mockReadFails = false;
 let mockRecheck: { id: string; scheduledAt: string; when: string; where: string } | null = null;
 let mockIsLatest = false;
+let mockNamedBookings: Array<{ id: string; day: string; where: string }> | 'throws' = [];
+const setRecheck = (day: string | null) => {
+  if (mockDetail) mockDetail = { ...mockDetail, visit: { ...mockDetail.visit, next_visit_at: day } };
+};
+const mockClearRecheck = jest.fn(async (_id: string) => {
+  const was = mockDetail?.visit.next_visit_at ?? null;
+  setRecheck(null);
+  return was;
+});
+const mockRestoreRecheck = jest.fn(async (_id: string, day: string) => {
+  if (!mockDetail || mockDetail.visit.next_visit_at) return false;
+  setRecheck(day);
+  return true;
+});
 const mockUpdate = jest.fn(async (_id: string, patch: Record<string, unknown>) => {
   if (!mockDetail) return;
   mockDetail = {
@@ -112,6 +126,7 @@ const mockUpdate = jest.fn(async (_id: string, patch: Record<string, unknown>) =
       ...mockDetail.visit,
       ...(patch.reason !== undefined ? { reason: patch.reason as string } : {}),
       ...(patch.notes !== undefined ? { notes: patch.notes as string } : {}),
+      ...(patch.nextVisitAt !== undefined ? { next_visit_at: patch.nextVisitAt as string | null } : {}),
     },
   };
 });
@@ -136,6 +151,13 @@ jest.mock('../../lib/vetVisits', () => {
     readVisitConsequence: jest.fn(async () => ({ isLatest: mockIsLatest, dayRelation: 'before_today' })),
     updateVisitDetails: (id: string, patch: Record<string, unknown>) => mockUpdate(id, patch),
     moveVisitDateTakingOff: (id: string, newDay: string, takeOff: unknown[]) => mockMove(id, newDay, takeOff),
+    // Row 06 (CUL-2822): the recheck sheet's read and its two writers, over the one record.
+    readRecheckBookingsToName: jest.fn(async () => {
+      if (mockNamedBookings === 'throws') throw new Error('disk');
+      return mockNamedBookings;
+    }),
+    clearVisitRecheck: (id: string) => mockClearRecheck(id),
+    restoreVisitRecheck: (id: string, day: string) => mockRestoreRecheck(id, day),
   };
 });
 
@@ -164,6 +186,7 @@ beforeEach(() => {
   mockReadFails = false;
   mockRecheck = null;
   mockIsLatest = false;
+  mockNamedBookings = [];
   mockScreenTrialId = null;
   mockAnswers = [];
   mockPickerProps = null;
@@ -428,10 +451,16 @@ describe('CV-02.6 — ⋯, the fact sheets and the doors that stay', () => {
     expect(screen.queryByText(/Miso/)).toBeNull();
   });
 
-  it('Set opens How did it go? for THIS visit, at the plan (route test)', async () => {
-    await renderLoaded();
-    fireEvent.press(screen.getByLabelText('Set — No recheck set'));
-    expect((router.push as jest.Mock).mock.calls).toEqual([[`/vet-visits/after?visit=${SEP_16_VISIT_ID}&at=plan`]]);
+  // Row 06 retired this door (CV-02.6, CV-06.1): *Set* opens the recheck's own sheet.
+  it('Set opens the recheck’s sheet and routes nowhere (route test)', async () => {
+    const view = await renderLoaded();
+    await act(async () => {
+      fireEvent.press(screen.getByLabelText('Set — No recheck set'));
+    });
+    expect(router.push).not.toHaveBeenCalled();
+    expect(screen.getByTestId('recheck-sheet')).toBeTruthy();
+    expect(screen.queryByText('Clear the recheck')).toBeNull();
+    expect(view.UNSAFE_queryAllByType(Modal)).toHaveLength(1);
   });
 
   // Row 05 retired this door (CV-02.6, CV-05.1): *Add* opens the page's own sheet.
@@ -656,5 +685,111 @@ describe('CV-02.7 — two pets: the page names Nyx and every write lands under N
     ]);
     expect(args).not.toContain('pet-miso');
     expect(args).toContain(SEP_16_VISIT_ID);
+  });
+});
+
+// ── Row 06 (CUL-2822; CV-06.1, CV-06.2): the recheck can be changed or cleared on the page ──
+describe('CV-06 — the recheck’s sheet on the saved visit', () => {
+  const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+
+  async function openSheet(day: string | null = '2026-12-28') {
+    setRecheck(day);
+    const view = await renderLoaded();
+    await act(async () => {
+      fireEvent.press(day ? screen.getByTestId('visit-recheck-open') : screen.getByLabelText('Set — No recheck set'));
+    });
+    await screen.findByTestId('recheck-sheet');
+    return view;
+  }
+
+  it('the row opens the sheet over the record’s bookings; Book it stays one tap on the row', async () => {
+    mockNamedBookings = [{ id: 'appt-7', day: 'Dec 28', where: 'Completely Cat Clinic' }];
+    const view = await openSheet();
+    expect(screen.getByText('There is a booking on Dec 28')).toBeTruthy();
+    expect(view.UNSAFE_queryAllByType(Modal)).toHaveLength(1);
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('Book it on the row opens the one booking flow for the RECORD’s pet, seeded with the date', async () => {
+    setRecheck('2026-12-28');
+    await renderLoaded();
+    fireEvent.press(screen.getByLabelText('Book it — Recheck around Dec 28'));
+    expect((router.push as jest.Mock).mock.calls).toEqual([[
+      { pathname: '/vet-visits', params: { pet: mockDetail!.visit.pet_id, add: 'booked', reason: 'recheck', on: '2026-12-28' } },
+    ]]);
+    expect(screen.queryByTestId('recheck-sheet')).toBeNull();
+  });
+
+  it('Clear writes null, books and cancels nothing, and the page says "No recheck set"', async () => {
+    await openSheet();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('recheck-sheet-clear'));
+    });
+    expect(mockClearRecheck).toHaveBeenCalledWith(SEP_16_VISIT_ID);
+    await waitFor(() => expect(screen.getByText('No recheck set')).toBeTruthy());
+    expect(screen.queryByText(/Recheck around/)).toBeNull();
+    expect(screen.queryByTestId('recheck-sheet')).toBeNull();
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(mockSyncVisits).toHaveBeenCalledTimes(1);
+  });
+
+  it('Undo puts the date back on the page', async () => {
+    await openSheet();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('recheck-sheet-clear'));
+    });
+    await wait(400);
+    const payload = useSnackbarStore.getState().payload!;
+    expect(payload.message).toBe('Recheck cleared · Dec 28');
+    await act(async () => {
+      await payload.onAction!();
+    });
+    expect(mockRestoreRecheck).toHaveBeenCalledWith(SEP_16_VISIT_ID, '2026-12-28');
+    await waitFor(() => expect(screen.getByText('Recheck around Dec 28')).toBeTruthy());
+  });
+
+  it('leaving the page takes the Undo with it', async () => {
+    const view = await openSheet();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('recheck-sheet-clear'));
+    });
+    await wait(400);
+    expect(useSnackbarStore.getState().visible).toBe(true);
+    view.unmount();
+    expect(useSnackbarStore.getState().visible).toBe(false);
+  });
+
+  it('Set from the sheet writes the date only, and the page shows it', async () => {
+    await openSheet(null);
+    fireEvent.press(screen.getByText('2 weeks'));
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('recheck-sheet-set'));
+    });
+    // Two weeks from the suite's Nov 29, not from the Sep 16 visit.
+    expect(mockUpdate.mock.calls).toEqual([[SEP_16_VISIT_ID, { nextVisitAt: '2026-12-13' }]]);
+    await waitFor(() => expect(screen.getByText('Recheck around Dec 13')).toBeTruthy());
+    expect(screen.queryByTestId('recheck-sheet')).toBeNull();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('a booked recheck opens the same sheet, with no second Book it', async () => {
+    mockRecheck = { id: 'appt-2', scheduledAt: '2026-12-29T14:30:00.000Z', when: 'Tue, Dec 29 · 9:30 am', where: 'Completely Cat Clinic' };
+    await openSheet();
+    expect(screen.queryByTestId('recheck-sheet-book')).toBeNull();
+    expect(screen.getByText('Clear the recheck')).toBeTruthy();
+  });
+
+  it('a named booking’s door closes the sheet, then opens that booking', async () => {
+    mockNamedBookings = [{ id: 'appt-7', day: 'Dec 28', where: '' }];
+    await openSheet();
+    fireEvent.press(screen.getByTestId('recheck-sheet-booking-appt-7'));
+    expect(router.push).toHaveBeenCalledWith('/vet-visits/edit-appointment?appointment=appt-7');
+    await waitFor(() => expect(screen.queryByTestId('recheck-sheet')).toBeNull());
+  });
+
+  it('a bookings read that fails still opens the sheet, and never reads as "none"', async () => {
+    mockNamedBookings = 'throws';
+    await openSheet();
+    expect(screen.getByTestId('recheck-sheet-bookings-unread')).toBeTruthy();
   });
 });

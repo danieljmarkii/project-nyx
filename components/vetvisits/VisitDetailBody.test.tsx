@@ -52,3 +52,40 @@ describe('visitDocumentLabel', () => {
     expect(visitDocumentLabel({ title: null, kind: 'other', documentDate: day })).toBe('Document — Sep 20');
   });
 });
+
+// CUL-2822 (CV-06.2): a call's page is a reader of the recheck too. Set, it names the date;
+// cleared, it says nothing about one; past, it stays a date and never becomes an ask.
+describe('VisitDetailBody — the recheck on a call, set, cleared and past', () => {
+  function call(nextVisitAt: string | null) {
+    const d = detail();
+    return render(
+      <VisitDetailBody
+        detail={{ ...d, visit: { ...d.visit, channel: 'phone', next_visit_at: nextVisitAt } }}
+        petName="Nyx"
+        onOpenDocument={jest.fn()}
+        onAddToPlan={jest.fn()}
+        courseDoor={() => null}
+        trialDoor={() => null}
+        onResultsArrived={jest.fn()}
+        pdfAvailable
+      />,
+    );
+  }
+  const year = new Date().getFullYear();
+
+  it('set: names the date', () => {
+    expect(call(`${year}-10-28`).getByText('Recheck around Oct 28')).toBeTruthy();
+  });
+
+  it('cleared: no recheck line at all', () => {
+    const view = call(null);
+    expect(view.queryByText(/Recheck around/)).toBeNull();
+    expect(view.queryByText('Next visit')).toBeNull();
+  });
+
+  it('past: still the date the vet named, with no ask and no "booked"', () => {
+    const view = call(`${year - 1}-10-28`);
+    expect(view.getByText(`Recheck around Oct 28, ${year - 1}`)).toBeTruthy();
+    expect(view.queryByText(/Booked|Did .* happen/i)).toBeNull();
+  });
+});

@@ -10,13 +10,15 @@ import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { StartTrialModal } from '../../components/profile/StartTrialModal';
 import { TodayVisit } from '../../components/vetvisits/TodayVisit';
 import { VisitDetailBody } from '../../components/vetvisits/VisitDetailBody';
-import { linkRowKey, VisitPage, type VisitFactField, type VisitLinkedItemRef } from '../../components/vetvisits/VisitPage';
+import { linkRowKey, RECHECK_ROW_KEY, VisitPage, type VisitFactField, type VisitLinkedItemRef } from '../../components/vetvisits/VisitPage';
 import { VisitReports } from '../../components/vetvisits/VisitReports';
 import { VisitSheet, isPanelKind, type VisitSheetKind } from '../../components/vetvisits/VisitSheet';
 import { AddQuestionPanel } from '../../components/vetvisits/AddQuestionSheet';
 import { AddToVisitSheet } from '../../components/vetvisits/AddToVisitSheet';
 import { LinkedItemSheet } from '../../components/vetvisits/LinkedItemSheet';
 import { PaperworkSheet } from '../../components/vetvisits/PaperworkSheet';
+import { RecheckSheet } from '../../components/vetvisits/RecheckSheet';
+import { clearRecheckWithUndo, dismissRecheckUndo, setVisitRecheck } from '../../lib/visitRecheckActions';
 import { QuestionPanel, type QuestionPanelHandle } from '../../components/vetvisits/QuestionSheet';
 import { useVisitQuestionEdits } from '../../hooks/useVisitQuestionEdits';
 import { useIsOnline } from '../../hooks/useIsOnline';
@@ -29,6 +31,8 @@ import {
   moveVisitDateTakingOff,
   readAppointmentForVisit,
   readRecheckBooking,
+  readRecheckBookingsToName,
+  type NamedRecheckBooking,
   readVetVisitDetail,
   readVisitConsequence,
   updateVisitDetails,
@@ -162,6 +166,8 @@ export default function VetVisitScreen() {
     | { kind: 'add' }
     | { kind: 'item'; item: VisitLinkedItemRef }
     | { kind: 'document'; document: { groupId: string; title: string } }
+    // Row 06 (CV-06.1): the recheck's sheet. `bookings` null is a read that did not answer.
+    | { kind: 'recheck'; bookings: NamedRecheckBooking[] | null }
     | null
   >(null);
   const linkRows = useRef(new Map<string, HostInstance>());
@@ -259,6 +265,8 @@ export default function VetVisitScreen() {
         resumeTrialSetup.current = false;
         setTrialSetup(true);
       }
+      // A cleared recheck's *Undo* goes with the page that can show its result (row 06).
+      return () => dismissRecheckUndo();
     }, [load]),
   );
 
@@ -550,10 +558,13 @@ export default function VetVisitScreen() {
     const key =
       linkSheet?.kind === 'item' ? linkSheet.item.key
         : linkSheet?.kind === 'document' ? linkRowKey('document', linkSheet.document.groupId)
-          : null;
-    const row = key ? linkRows.current.get(key) : null;
+          : linkSheet?.kind === 'recheck' ? RECHECK_ROW_KEY
+            : null;
     setLinkSheet(null);
-    if (row) setTimeout(() => focusAccessibility(row), 0);
+    // Looked up when the focus is placed, never before: the write that closed the sheet may
+    // have taken the row away (a cleared recheck's row is a different row), and a node that
+    // has left cannot take focus.
+    if (key) setTimeout(() => focusAccessibility(linkRows.current.get(key)), 0);
   }
   // A door out of a sheet dismisses the sheet first (C-14), then goes.
   function leaveLinkSheet(go: () => void) {
@@ -564,6 +575,34 @@ export default function VetVisitScreen() {
   const openPlan = () => {
     if (detail) router.push(`/vet-visits/after?visit=${detail.visit.id}&at=plan`);
   };
+
+  // ── The recheck's sheet (row 06, CV-06.1) ─────────────────────────────────────────
+  // Opened over what the RECORD holds, bookings included: a clear never cancels one, so
+  // the sheet names any that stands (PM, 2026-12-01).
+  const openingRecheck = useRef(false);
+  async function openRecheckSheet() {
+    if (!detail || openingRecheck.current) return;
+    openingRecheck.current = true;
+    const { visit } = detail;
+    let bookings: NamedRecheckBooking[] | null = null;
+    try {
+      bookings = await readRecheckBookingsToName(visit);
+    } catch (err) {
+      // Unanswered is never "none": the sheet says a booking, if any, stays.
+      console.warn('[vet-visit] recheck bookings read failed:', err);
+    } finally {
+      openingRecheck.current = false;
+    }
+    openLinkSheet({ kind: 'recheck', bookings });
+  }
+  /** *Book it*: the one booking flow, for the record's pet, seeded with the recheck's date. */
+  function bookRecheck() {
+    if (!detail?.visit.next_visit_at) return;
+    router.push({
+      pathname: '/vet-visits',
+      params: { pet: detail.visit.pet_id, add: 'booked', reason: 'recheck', on: detail.visit.next_visit_at },
+    });
+  }
 
   // An unknown channel (a row this phone never learned) keeps the shipped *Edit*.
   // A call edits as a call on every phone (CUL-2830): the visit's after screen would offer an
@@ -761,6 +800,8 @@ export default function VetVisitScreen() {
               onAddToVisit={() => openLinkSheet({ kind: 'add' })}
               onOpenLinkedItem={(item) => openLinkSheet({ kind: 'item', item })}
               onOpenPaperwork={(document) => openLinkSheet({ kind: 'document', document })}
+              onOpenRecheck={() => void openRecheckSheet()}
+              onBookRecheck={bookRecheck}
               registerLinkRow={(key, node) => {
                 if (node) linkRows.current.set(key, node);
                 else linkRows.current.delete(key);
@@ -797,6 +838,27 @@ export default function VetVisitScreen() {
           // go?, at the plan, which is where a medication or a trial is started from a visit.
           onNewMedication={() => leaveLinkSheet(openPlan)}
           onNewTrial={() => leaveLinkSheet(openPlan)}
+        />
+      ) : null}
+      {detail && !editsAsContact && linkSheet?.kind === 'recheck' ? (
+        <RecheckSheet
+          petName={petName}
+          nextVisitAt={detail.visit.next_visit_at}
+          visitDay={detail.visit.visited_at}
+          booked={recheckBooking !== null}
+          bookings={linkSheet.bookings}
+          onSet={async (day) => {
+            await setVisitRecheck(detail.visit.id, localDateKey(day));
+            await load();
+          }}
+          onClear={async () => {
+            await clearRecheckWithUndo(detail.visit.id, () => void load());
+          }}
+          onBook={() => leaveLinkSheet(bookRecheck)}
+          onOpenBooking={(appointmentId) =>
+            leaveLinkSheet(() => router.push(`/vet-visits/edit-appointment?appointment=${appointmentId}`))
+          }
+          onClose={closeLinkSheet}
         />
       ) : null}
       {detail && !editsAsContact && linkSheet?.kind === 'item' ? (

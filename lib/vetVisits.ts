@@ -850,6 +850,59 @@ export function recheckBookingFor<A extends RecheckCandidate>(
   return best;
 }
 
+/** A booking the recheck sheet names, with a door to its own *Change* and *Remove*. */
+export interface NamedRecheckBooking {
+  id: string;
+  /** 'Oct 28': the booking's local day. Never its clock, which may be the no-time sentinel. */
+  day: string;
+  /** 'Riverside Animal Hospital · Dr. Chen', or ''. */
+  where: string;
+}
+
+/**
+ * The bookings a recheck sheet must name beside *Clear the recheck* (CUL-2822, PM ruling
+ * 2026-12-01, option 1): clearing the date never cancels a booking, so the sheet says the
+ * booking is still there and opens it.
+ *
+ * Named: every LIVE booking for the pet (not deleted, not cancelled, not yet logged as a
+ * visit) that either carries the reason `recheck` (what *Book it* seeds, and what Home
+ * draws as "Recheck around …" under the CUL-2788 stopgap) or is the booking that answers
+ * the recheck (`recheckBookingFor`, which is on a local day after the visit's). A logged
+ * booking is a visit now and drives no ask, so it is not named. Earliest first.
+ *
+ * A reason-`recheck` booking is named WHATEVER ITS DAY (adversarial pass 1): Home draws it
+ * and asks about it by its reason alone, so a visit whose date was corrected to after the
+ * booking, or a booking read in a zone west of where it was made, must not fall out of
+ * the sheet while Home still asks. Naming one too many is the louder error.
+ */
+export function recheckBookingsToName<A extends RecheckCandidate>(
+  visit: Pick<LocalVetVisit, 'id' | 'pet_id' | 'visited_at'>,
+  appointments: ReadonlyArray<A>,
+): A[] {
+  const answering = recheckBookingFor(visit, appointments);
+  const out: A[] = [];
+  for (const a of appointments) {
+    if (a.pet_id !== visit.pet_id || a.deleted_at || a.cancelled_at || a.vet_visit_id) continue;
+    const t = new Date(a.scheduled_at).getTime();
+    if (Number.isNaN(t)) continue;
+    if (isPhantomRecheckBooking(a) || a.id === answering?.id) out.push(a);
+  }
+  return out.sort((x, y) => new Date(x.scheduled_at).getTime() - new Date(y.scheduled_at).getTime());
+}
+
+/** The recheck sheet's read of `recheckBookingsToName`, in the sheet's words. */
+export async function readRecheckBookingsToName(
+  visit: Pick<LocalVetVisit, 'id' | 'pet_id' | 'visited_at'>,
+  now: Date = new Date(),
+): Promise<NamedRecheckBooking[]> {
+  const hits = recheckBookingsToName(visit, await readRecheckCandidates([visit.pet_id]));
+  return hits.map((a) => ({
+    id: a.id,
+    day: formatVisitDate(localDateKey(new Date(a.scheduled_at)), now),
+    where: formatWhereLine({ clinicName: a.clinic_name, vetName: a.vet_name }),
+  }));
+}
+
 /** Every appointment row for these pets that `recheckBookingFor` may weigh. */
 async function readRecheckCandidates(petIds: ReadonlyArray<string>): Promise<LocalVetAppointment[]> {
   if (petIds.length === 0) return [];
@@ -2584,6 +2637,55 @@ export async function updateVisitDetails(visitId: string, patch: VisitDetailsPat
     throw new Error(`updateVisitDetails: no visit row matched id ${visitId}`);
   }
   // No reminder signal: since CUL-2728 (D1) no reminder names a visit's date.
+}
+
+/**
+ * *Clear the recheck* (Correct the visit, CUL-2822; CV-06.1): `next_visit_at` to null and
+ * nothing else. Returns the date it cleared, which is what *Undo* puts back, or null when
+ * the visit named no recheck (another phone cleared it first): nothing was written then,
+ * so the row's version does not move for a write that changed nothing.
+ *
+ * NEVER A BOOKING. A recheck the owner booked through *Book it* is its own
+ * `vet_appointments` row with its own *Change* and *Remove*; clearing the vet's "around"
+ * leaves it standing (PM, 2026-12-01: cancelling it here could drop a real appointment
+ * and its reminder). `recheckBookingsToName` is how the sheet says it is still there.
+ */
+export async function clearVisitRecheck(visitId: string): Promise<string | null> {
+  const db = getDb();
+  // visit-read: anyContact — one row by id, the record's own recheck, whatever its channel.
+  const [row] = await db.getAllAsync<{ next_visit_at: string | null }>(
+    'SELECT next_visit_at FROM vet_visits WHERE id = ? AND deleted_at IS NULL',
+    [visitId],
+  );
+  if (!row) throw new Error(`clearVisitRecheck: no visit row matched id ${visitId}`);
+  if (!row.next_visit_at) return null;
+  const now = new Date().toISOString();
+  // Compare-and-set on the date just read: a *Set* that landed between the read and this
+  // write is a newer answer, and it stays.
+  const res = await db.runAsync(
+    `UPDATE vet_visits
+        SET next_visit_at = NULL, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+      WHERE id = ? AND deleted_at IS NULL AND next_visit_at = ?`,
+    [now, visitId, row.next_visit_at],
+  );
+  return res.changes === 0 ? null : row.next_visit_at;
+}
+
+/**
+ * *Undo* on a cleared recheck: the date goes back only while the visit still names none.
+ * A recheck *Set* since the clear is the newer answer and is never overwritten by the
+ * older one. Returns whether the date went back.
+ */
+export async function restoreVisitRecheck(visitId: string, dayKey: string): Promise<boolean> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) throw new Error('restoreVisitRecheck: not a day key');
+  const now = new Date().toISOString();
+  const res = await getDb().runAsync(
+    `UPDATE vet_visits
+        SET next_visit_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+      WHERE id = ? AND deleted_at IS NULL AND next_visit_at IS NULL`,
+    [dayKey, now, visitId],
+  );
+  return res.changes > 0;
 }
 
 // ── The three link writers (provenance only — a link never moves a number) ──────
