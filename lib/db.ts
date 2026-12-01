@@ -73,7 +73,8 @@ let wipeInProgress: Promise<void> | null = null;
 /** How long the wipe waits for open transactions (PM ruling A, CUL-2953, 2026-12-01). A pull
  *  stops within one statement of a sign-out and an owner write is two or three statements, so
  *  a transaction still open after this is stuck, and a sign-out that never finishes would
- *  leave the WHOLE record on the phone. Past it the wipe goes anyway, and says so. */
+ *  leave the WHOLE record on the phone. Past it the wipe goes anyway, and says so; the stuck
+ *  transaction is rolled back first (`endAnyOpenTransaction`), or it could undo the wipe. */
 export const WIPE_TRANSACTION_WAIT_MS = 5000;
 
 function sealTransactionsAgainstWipe(database: SQLite.SQLiteDatabase): void {
@@ -117,6 +118,49 @@ async function waitForOpenTransactions(): Promise<void> {
     }
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * Proves no transaction is open on the connection before the wipe deletes, and ends one that
+ * is. SQLite refuses a BEGIN inside a transaction, so a BEGIN that succeeds is the proof (it is
+ * committed at once, empty). One that is refused means a transaction outlived the wait above
+ * (ruling A's ceiling) or was opened around the gate; the wipe ROLLS IT BACK. Deleting inside
+ * it instead would read back as empty and still be undone later, by that transaction failing
+ * or by the next account's first BEGIN being refused and rolling back (rls-privacy-reviewer,
+ * CUL-2953). What is lost is an unfinished write of the account that is leaving.
+ */
+async function endAnyOpenTransaction(database: SQLite.SQLiteDatabase): Promise<void> {
+  try {
+    await database.execAsync('BEGIN');
+  } catch {
+    console.warn('[wipe] a transaction was still open on the connection: rolling it back');
+    try {
+      await database.execAsync('ROLLBACK');
+    } catch (e) {
+      console.warn('[wipe] could not roll the open transaction back:', e);
+    }
+    // Whatever was counted is over now; a later wipe must not wait the ceiling out again.
+    openTransactions.clear();
+    return;
+  }
+  try {
+    await database.execAsync('COMMIT');
+  } catch (e) {
+    console.warn('[wipe] could not close the probe transaction:', e);
+  }
+}
+
+/** Best-effort delete of one captured file. Never throws. */
+function deleteLocalFile(localUri: string | null): void {
+  if (!localUri) return; // hydrated rows carry '' — no local file to remove
+  try {
+    const file = new File(localUri);
+    // exists is a best-effort fast-path; delete() also throws if the file
+    // is already gone, and the catch handles either way.
+    if (file.exists) file.delete();
+  } catch {
+    // File already gone / not a managed path (e.g. content:// URI) — nothing to clean up.
   }
 }
 
@@ -511,7 +555,8 @@ export async function initDb(): Promise<void> {
 // sign-out is never blocked (PM ruling B, 2026-12-01); what changed is that an unconfirmed
 // wipe is no longer silent. The read-back is also what makes the wipe's ORDER irrelevant: a
 // write issued just before the sign-out used to land ahead of the deletes only because the
-// file reads below happen to come first.
+// file reads below happen to come first. For files too: each file-bearing table's delete
+// returns the paths it removed.
 export async function clearLocalData(): Promise<void> {
   const database = getDb();
   // Taken before the first await, so no transaction can open between here and the deletes.
@@ -524,6 +569,7 @@ export async function clearLocalData(): Promise<void> {
   try {
     if (previousWipe) await previousWipe;
     await waitForOpenTransactions();
+    await endAnyOpenTransaction(database);
     await clearLocalDataSealed(database);
   } finally {
     if (wipeInProgress === thisWipe) wipeInProgress = null;
@@ -532,6 +578,7 @@ export async function clearLocalData(): Promise<void> {
 }
 
 async function clearLocalDataSealed(database: SQLite.SQLiteDatabase): Promise<void> {
+  let fileTables: string[] = [];
   // Delete the captured local image files referenced by attachment rows.
   try {
     // B-519 — THE FILE-BEARING TABLE SET IS DERIVED, NOT REMEMBERED.
@@ -553,7 +600,6 @@ async function clearLocalDataSealed(database: SQLite.SQLiteDatabase): Promise<vo
     // last resort for a device where the introspection query fails, and
     // syncQueue.test.ts pins it against the derivation so it cannot silently
     // diverge (a new file-bearing table breaks the build there).
-    let fileTables: string[] = [];
     try {
       const derived = await database.getAllAsync<{ table_name: string }>(LOCAL_URI_TABLES_SQL);
       fileTables = derived.map((t) => t.table_name);
@@ -568,17 +614,7 @@ async function clearLocalDataSealed(database: SQLite.SQLiteDatabase): Promise<vo
     const files = unionSql
       ? await database.getAllAsync<{ local_uri: string | null }>(unionSql)
       : [];
-    for (const f of files) {
-      if (!f.local_uri) continue; // hydrated rows carry '' — no local file to remove
-      try {
-        const file = new File(f.local_uri);
-        // exists is a best-effort fast-path; delete() also throws if the file
-        // is already gone, and the catch handles either way.
-        if (file.exists) file.delete();
-      } catch {
-        // File already gone / not a managed path (e.g. content:// URI) — nothing to clean up.
-      }
-    }
+    for (const f of files) deleteLocalFile(f.local_uri);
   } catch (e) {
     console.warn('[wipe] attachment file cleanup skipped:', e);
   }
@@ -601,6 +637,21 @@ async function clearLocalDataSealed(database: SQLite.SQLiteDatabase): Promise<vo
   let remaining: readonly string[] = LOCAL_WIPE_TABLES;
   for (let pass = 1; pass <= WIPE_MAX_PASSES; pass++) {
     for (const table of remaining) {
+      // A file-bearing table hands back the paths of the rows it deletes, in the one
+      // statement: a row that landed after the file walk above (a write in flight when the
+      // sign-out began) would otherwise lose its row here and keep its photo on disk, where
+      // nothing could find it again (the B-519 outcome; rls-privacy-reviewer, CUL-2953).
+      if (fileTables.includes(table)) {
+        try {
+          const late = await database.getAllAsync<{ local_uri: string | null }>(
+            `DELETE FROM ${table} RETURNING local_uri`,
+          );
+          for (const f of late) deleteLocalFile(f.local_uri);
+          continue;
+        } catch (e) {
+          console.warn(`[wipe] could not clear ${table} with its file paths, clearing rows only:`, e);
+        }
+      }
       try {
         await database.execAsync(`DELETE FROM ${table}`);
       } catch (e) {

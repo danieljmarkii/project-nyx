@@ -22,10 +22,13 @@ const mockEngine = {
 };
 
 jest.mock('./transientFiles', () => ({ clearTransientFiles: () => undefined }));
+const mockDeletedFiles: string[] = [];
 jest.mock('expo-file-system', () => ({
   File: class {
-    get exists() { return false; }
-    delete() {}
+    mockUri: string;
+    constructor(mockUri: string) { this.mockUri = mockUri; }
+    get exists() { return true; }
+    delete() { mockDeletedFiles.push(this.mockUri); }
   },
 }));
 jest.mock('expo-sqlite', () => ({
@@ -46,7 +49,9 @@ jest.mock('expo-sqlite', () => ({
       },
       getAllAsync: async (sql: string, params: unknown[] = []) => {
         run(sql);
-        return mockEngine.raw!.prepare(sql).all(...params);
+        const rows = mockEngine.raw!.prepare(sql).all(...params);
+        mockEngine.afterExec?.(sql);
+        return rows;
       },
       getFirstAsync: async (sql: string, params: unknown[] = []) => {
         run(sql);
@@ -75,6 +80,10 @@ jest.mock('expo-sqlite', () => ({
 import { clearLocalData, getDb, LocalWipeUnconfirmedError, WIPE_TRANSACTION_WAIT_MS } from './db';
 import { LOCAL_WIPE_TABLES } from './hydration';
 
+/** The one table given a `local_uri` column here, so the wipe derives it as file-bearing. */
+const FILE_TABLE = 'event_attachments';
+const deletesOf = (t: string) => new RegExp(`^DELETE FROM ${t}( RETURNING local_uri)?$`);
+
 const countAll = (): number =>
   LOCAL_WIPE_TABLES.reduce(
     (n, t) => n + (mockEngine.raw!.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n,
@@ -87,10 +96,12 @@ beforeEach(() => {
   mockEngine.raw = new DatabaseSync(':memory:');
   mockEngine.log = [];
   mockEngine.afterExec = null;
+  mockDeletedFiles.length = 0;
   // The seal is about the connection, not the columns: every wiped table, one column, and
   // the previous account's row in each.
   for (const t of LOCAL_WIPE_TABLES) {
-    mockEngine.raw!.exec(`CREATE TABLE ${t} (id TEXT); INSERT INTO ${t} VALUES ('previous-account')`);
+    const cols = t === FILE_TABLE ? 'id TEXT, local_uri TEXT' : 'id TEXT';
+    mockEngine.raw!.exec(`CREATE TABLE ${t} (${cols}); INSERT INTO ${t} (id) VALUES ('previous-account')`);
   }
 });
 
@@ -104,7 +115,7 @@ describe('instance 1: a transaction open at sign-out cannot take the wipe down w
     let fail!: (e: Error) => void;
     const held = new Promise<void>((_, reject) => (fail = reject));
     const pull = getDb().withTransactionAsync(async () => {
-      await getDb().runAsync(`INSERT INTO diet_trial_foods VALUES ('mid-pull')`);
+      await getDb().runAsync(`INSERT INTO diet_trial_foods (id) VALUES ('mid-pull')`);
       await held; // a statement issued before the sign-out, about to throw
     });
     const wipe = clearLocalData();
@@ -115,7 +126,7 @@ describe('instance 1: a transaction open at sign-out cannot take the wipe down w
     await expect(wipe).resolves.toBeUndefined();
     expect(countAll()).toBe(0);
     // And the order that makes it so: no delete ran before the transaction had ended.
-    const firstDelete = mockEngine.log.findIndex((s) => s.startsWith('DELETE FROM'));
+    const firstDelete = mockEngine.log.findIndex((s) => /^DELETE FROM/.test(s));
     expect(mockEngine.log.indexOf('ROLLBACK')).toBeGreaterThan(-1);
     expect(firstDelete).toBeGreaterThan(mockEngine.log.indexOf('ROLLBACK'));
   });
@@ -124,16 +135,16 @@ describe('instance 1: a transaction open at sign-out cannot take the wipe down w
     let finish!: () => void;
     const held = new Promise<void>((resolve) => (finish = resolve));
     const write = getDb().withTransactionAsync(async () => {
-      await getDb().runAsync(`INSERT INTO events VALUES ('meal-event')`);
+      await getDb().runAsync(`INSERT INTO events (id) VALUES ('meal-event')`);
       await held;
-      await getDb().runAsync(`INSERT INTO meals VALUES ('meal')`);
+      await getDb().runAsync(`INSERT INTO meals (id) VALUES ('meal')`);
     });
     const wipe = clearLocalData();
     await tick();
     finish();
     await Promise.all([write, wipe]);
     expect(countAll()).toBe(0);
-    expect(mockEngine.log.findIndex((s) => s.startsWith('DELETE FROM'))).toBeGreaterThan(
+    expect(mockEngine.log.findIndex((s) => /^DELETE FROM/.test(s))).toBeGreaterThan(
       mockEngine.log.indexOf('COMMIT'),
     );
   });
@@ -146,29 +157,52 @@ describe('instance 1: a transaction open at sign-out cannot take the wipe down w
       (at, s, i) => (/^(DELETE FROM|SELECT EXISTS)/.test(s) ? i : at),
       -1,
     );
-    expect(mockEngine.log.indexOf('BEGIN')).toBeGreaterThan(lastWipeStatement);
+    // The LAST begin: the first is the wipe's own probe that no transaction is open.
+    expect(mockEngine.log.lastIndexOf('BEGIN')).toBeGreaterThan(lastWipeStatement);
   });
 });
 
 describe('instance 2: the wipe does not depend on its own order', () => {
-  it('a write that lands after the wipe has begun deleting is wiped too', async () => {
-    let landed = false;
+  it('a write that lands after the wipe has begun deleting is wiped too, even in a table already read back as empty', async () => {
+    const [first, second, , trigger] = LOCAL_WIPE_TABLES;
+    let landed = 0;
     mockEngine.afterExec = (sql) => {
-      // The in-flight write lands behind a delete, in a table the wipe has ALREADY cleared.
-      if (!landed && sql === `DELETE FROM ${LOCAL_WIPE_TABLES[3]}`) {
-        landed = true;
-        mockEngine.raw!.exec(`INSERT INTO ${LOCAL_WIPE_TABLES[0]} VALUES ('in-flight')`);
+      // Pass 1: an in-flight write lands behind a delete, in a table ALREADY cleared.
+      if (landed === 0 && sql === `DELETE FROM ${trigger}`) {
+        landed = 1;
+        mockEngine.raw!.exec(`INSERT INTO ${first} (id) VALUES ('in-flight')`);
+      } else if (landed === 1 && sql === `DELETE FROM ${first}`) {
+        // Pass 2 is clearing it; another lands in a table pass 1 CONFIRMED empty. Only a
+        // read-back of every table, not just the ones still held, can see this one.
+        landed = 2;
+        mockEngine.raw!.exec(`INSERT INTO ${second} (id) VALUES ('in-flight-2')`);
       }
     };
     await clearLocalData();
-    expect(landed).toBe(true);
+    expect(landed).toBe(2);
+    expect(countAll()).toBe(0);
+  });
+
+  it('a photo row that lands after the file walk loses its file with its row', async () => {
+    // The walk over `local_uri` runs once, before the deletes. A row landing after it used to
+    // be deleted by the row pass with its file left on disk, where nothing could find it.
+    const before = LOCAL_WIPE_TABLES[LOCAL_WIPE_TABLES.indexOf(FILE_TABLE) - 1];
+    mockEngine.raw!.exec(`UPDATE ${FILE_TABLE} SET local_uri = 'file:///docs/known.jpg'`);
+    mockEngine.afterExec = (sql) => {
+      if (sql === `DELETE FROM ${before}`) {
+        mockEngine.raw!.exec(`INSERT INTO ${FILE_TABLE} (id, local_uri) VALUES ('late', 'file:///docs/late.jpg')`);
+      }
+    };
+    await clearLocalData();
+    expect(mockDeletedFiles).toEqual(expect.arrayContaining(['file:///docs/known.jpg', 'file:///docs/late.jpg']));
     expect(countAll()).toBe(0);
   });
 
   it('confirms: every table is read back after the last delete', async () => {
     await clearLocalData();
-    const lastDelete = mockEngine.log.reduce((at, s, i) => (s.startsWith('DELETE FROM') ? i : at), -1);
+    const lastDelete = mockEngine.log.reduce((at, s, i) => (/^DELETE FROM/.test(s) ? i : at), -1);
     const readBack = mockEngine.log.slice(lastDelete + 1);
+    expect(mockEngine.log.some((q) => deletesOf(FILE_TABLE).test(q))).toBe(true);
     for (const t of LOCAL_WIPE_TABLES) {
       expect(readBack).toContain(`SELECT EXISTS (SELECT 1 FROM ${t}) AS held`);
     }
@@ -177,7 +211,7 @@ describe('instance 2: the wipe does not depend on its own order', () => {
   it('a table that will not empty makes the wipe throw, naming the table and no row', async () => {
     const stuck = LOCAL_WIPE_TABLES[5];
     mockEngine.afterExec = (sql) => {
-      if (sql === `DELETE FROM ${stuck}`) mockEngine.raw!.exec(`INSERT INTO ${stuck} VALUES ('secret-row-id')`);
+      if (sql === `DELETE FROM ${stuck}`) mockEngine.raw!.exec(`INSERT INTO ${stuck} (id) VALUES ('secret-row-id')`);
     };
     const error: unknown = await clearLocalData().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(LocalWipeUnconfirmedError);
@@ -199,7 +233,7 @@ describe('instance 2: the wipe does not depend on its own order', () => {
   it('a wipe that failed releases the gate: the next transaction and the next wipe both run', async () => {
     const stuck = LOCAL_WIPE_TABLES[5];
     mockEngine.afterExec = (sql) => {
-      if (sql === `DELETE FROM ${stuck}`) mockEngine.raw!.exec(`INSERT INTO ${stuck} VALUES ('x')`);
+      if (sql === `DELETE FROM ${stuck}`) mockEngine.raw!.exec(`INSERT INTO ${stuck} (id) VALUES ('x')`);
     };
     await expect(clearLocalData()).rejects.toBeInstanceOf(LocalWipeUnconfirmedError);
     mockEngine.afterExec = null;
@@ -212,16 +246,32 @@ describe('instance 2: the wipe does not depend on its own order', () => {
 // LAST in the file on purpose: its transaction never ends, so it stays open on the shared
 // connection for every wipe that would follow it.
 describe('ruling A: a stuck transaction', () => {
-  it('a transaction that never ends does not stop the sign-out: the wipe goes after the ceiling, and says so', async () => {
+  it('a transaction that never ends does not stop the sign-out, and cannot undo it afterwards', async () => {
     jest.useFakeTimers();
     const warn = console.warn as jest.Mock;
-    void getDb().withTransactionAsync(() => new Promise<void>(() => undefined));
+    void getDb()
+      .withTransactionAsync(async () => {
+        await getDb().runAsync(`INSERT INTO meals (id) VALUES ('stuck-write')`);
+        await new Promise<void>(() => undefined);
+      })
+      .catch(() => undefined);
     const wipe = clearLocalData();
     await jest.advanceTimersByTimeAsync(WIPE_TRANSACTION_WAIT_MS - 1);
-    expect(mockEngine.log.some((s) => s.startsWith('DELETE FROM'))).toBe(false);
+    expect(mockEngine.log.some((s) => /^DELETE FROM/.test(s))).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     await wipe;
-    expect(mockEngine.log.some((s) => s.startsWith('DELETE FROM'))).toBe(true);
     expect(warn.mock.calls.some(([m]) => /still open after/.test(String(m)))).toBe(true);
+    // The stuck transaction was ended BEFORE the first delete, so the deletes are durable...
+    const rollback = mockEngine.log.indexOf('ROLLBACK');
+    expect(rollback).toBeGreaterThan(-1);
+    expect(mockEngine.log.findIndex((s) => /^DELETE FROM/.test(s))).toBeGreaterThan(rollback);
+    // ...and the next account's first transaction neither fails nor brings the rows back.
+    jest.useRealTimers();
+    await expect(
+      getDb().withTransactionAsync(async () => {
+        await getDb().getAllAsync('SELECT 1');
+      }),
+    ).resolves.toBeUndefined();
+    expect(countAll()).toBe(0);
   });
 });
