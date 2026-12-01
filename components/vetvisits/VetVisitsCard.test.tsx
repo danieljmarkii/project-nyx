@@ -136,6 +136,8 @@ describe('one Vet card (CV-09.1; round 6 §B1)', () => {
 
   it('the block and Open Nyx’s visit both open the one page for the NEXT booking’s own id', () => {
     const props = renderCard(full);
+    // The hint says where it goes: the one page, no longer Get ready.
+    expect(screen.getByLabelText(/Riverside/).props.accessibilityHint).toBe('Opens this visit');
     fireEvent.press(screen.getByLabelText(/Riverside/));
     fireEvent.press(screen.getByText('Open Nyx’s visit'));
     expect(props.onOpenVisit).toHaveBeenCalledTimes(2);

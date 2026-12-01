@@ -575,13 +575,21 @@ export default function ProfileScreen() {
   const [vetDocuments, setVetDocuments] = useState<VetLibraryRow[]>([]);
   const [vetFilesLoadedFor, setVetFilesLoadedFor] = useState<string | null>(null);
 
+  // The pet the newest documents read was started for. A read for the previous pet that
+  // lands after a switch is dropped, so it can never leave the card unread for the new one.
+  const vetFilesReadFor = useRef<string | null>(null);
+
   const loadVetFiles = useCallback(async () => {
     if (!activePet) return;
     const petId = activePet.id;
+    vetFilesReadFor.current = petId;
     try {
-      setVetDocuments(await readVetLibrary(petId));
+      const rows = await readVetLibrary(petId);
+      if (vetFilesReadFor.current !== petId) return;
+      setVetDocuments(rows);
       setVetFilesLoadedFor(petId);
     } catch (e) {
+      if (vetFilesReadFor.current !== petId) return;
       // The card withholds its record rather than blanking the tab or claiming an empty
       // library; the vet page carries the retry.
       console.warn('[Profile] load vet files failed:', e);

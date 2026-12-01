@@ -134,6 +134,8 @@ export function VetVisitsCard({
             appointment={next}
             variant="inset"
             style={styles.appointment}
+            // The block opens the one page here, not Get ready, so the hint says so.
+            hint="Opens this visit"
             onPress={() => onOpenVisit(next.id)}
           />
           <PrimaryButton

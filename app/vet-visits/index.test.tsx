@@ -1072,6 +1072,25 @@ describe('the vet page (CV-09)', () => {
     expect(screen.queryByText('Nyx’s visits, in one place')).toBeNull();
   });
 
+  it('the empty page keeps the report door: the report needs no visit', async () => {
+    render(<VetVisitsScreen />);
+    await screen.findByText('Nyx’s visits, in one place');
+    fireEvent.press(screen.getByTestId('vet-page-report-row'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/report', params: { pet: 'pet-a' } });
+  });
+
+  it('while the add’s question is up, the page behind it leaves the accessibility tree (Android)', async () => {
+    fullRecord();
+    render(<VetVisitsScreen />);
+    const body = () => screen.getByTestId('vet-page-body', { includeHiddenElements: true });
+    await screen.findByText('Waiting on you');
+    expect(body().props.importantForAccessibility).toBe('auto');
+    fireEvent.press(screen.getByLabelText('Add to Nyx’s vet record'));
+    expect(body().props.importantForAccessibility).toBe('no-hide-descendants');
+    fireEvent.press(screen.getByTestId('vet-add-done', { includeHiddenElements: true }));
+    expect(body().props.importantForAccessibility).toBe('auto');
+  });
+
   describe('CV-09.4: one add, which asks first', () => {
     it('Add asks the question and opens no booking sheet until it is answered', async () => {
       fullRecord();

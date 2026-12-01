@@ -462,6 +462,14 @@ export default function VetVisitsScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      {/* While the add's question is up, the page behind it leaves the accessibility tree.
+          `accessibilityViewIsModal` on the layer does that on iOS only; this is Android's
+          half (C-14). */}
+      <View
+        style={styles.page}
+        importantForAccessibility={choosing && !sheetMode ? 'no-hide-descendants' : 'auto'}
+        testID="vet-page-body"
+      >
       <Header
         leading="back"
         // canGoBack-guarded: this route is reachable by direct link, and a cold
@@ -506,11 +514,23 @@ export default function VetVisitsScreen() {
           </TouchableOpacity>
         </View>
       ) : isEmpty ? (
-        <VetVisitsEmptyState
-          petName={petName}
-          onBook={() => setSheetMode('booked')}
-          onLogPast={() => setSheetMode('happened')}
-        />
+        <>
+          <VetVisitsEmptyState
+            petName={petName}
+            onBook={() => setSheetMode('booked')}
+            onLogPast={() => setSheetMode('happened')}
+          />
+          {/* The report needs no visit to exist, so its door is on the empty page too. */}
+          <View style={styles.emptyReport}>
+            <DoorRow
+              testID="vet-page-report-row"
+              title="Vet report"
+              detail={`A clinical summary of ${petName}\u2019s record, to view and send`}
+              onPress={() => petId && router.push({ pathname: '/report', params: { pet: petId } })}
+              accessibilityLabel={`Vet report. A clinical summary of ${petName}\u2019s record, to view and send.`}
+            />
+          </View>
+        </>
       ) : (
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           <View style={styles.titleBlock}>
@@ -772,6 +792,7 @@ export default function VetVisitsScreen() {
           ) : null}
         </ScrollView>
       )}
+      </View>
 
       {/* The one add's question (CV-09.4). A layer, not a Modal, and never up with the
           booking sheet: see `VetAddSheet`. */}
@@ -821,6 +842,13 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colorNeutralLight,
+  },
+  page: {
+    flex: 1,
+  },
+  emptyReport: {
+    paddingHorizontal: theme.space3,
+    paddingBottom: theme.space4,
   },
   centre: {
     flex: 1,
