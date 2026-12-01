@@ -2840,6 +2840,11 @@ function serializeConfidence(value: unknown): string | null {
 
 export async function refreshFoodCache(): Promise<void> {
   const db = getDb();
+  // FR-9, per row (CUL-2947): this is a pull into a table the sign-out wipe empties, and it
+  // had no fence at all. The cache has no owner column, so a row written after the wipe was
+  // the previous account's food in the next account's picker. Taken BEFORE the first await.
+  const epoch = currentSignOutEpoch();
+  const stale = () => currentSignOutEpoch() !== epoch;
 
   // FR-5 (B-354) — scope the catalog pull to this account. Belt-and-braces with
   // the per-account RLS: the SELECT already returns only the caller's own foods,
@@ -2872,6 +2877,7 @@ export async function refreshFoodCache(): Promise<void> {
 
   const now = new Date().toISOString();
   for (const item of data) {
+    if (stale()) break; // FR-9, per row (CUL-2947)
     const photoPath = Array.isArray(item.photo_paths) && item.photo_paths.length > 0
       ? item.photo_paths[0]
       : null;
@@ -3003,6 +3009,9 @@ export async function reapStalePendingFoods(): Promise<void> {
 // ever bites, paginate both caches together).
 export async function refreshMedicationCache(): Promise<void> {
   const db = getDb();
+  // FR-9, per row (CUL-2947): as refreshFoodCache. Taken BEFORE the first await.
+  const epoch = currentSignOutEpoch();
+  const stale = () => currentSignOutEpoch() !== epoch;
 
   // FR-5 (B-354, D2) — same per-account scoping as refreshFoodCache: the drug
   // catalog is now account-owned too, so pull only this account's medication_items.
@@ -3024,6 +3033,7 @@ export async function refreshMedicationCache(): Promise<void> {
 
   const now = new Date().toISOString();
   for (const item of data) {
+    if (stale()) break; // FR-9, per row (CUL-2947)
     const photoPath = Array.isArray(item.photo_paths) && item.photo_paths.length > 0
       ? item.photo_paths[0]
       : null;
@@ -5059,22 +5069,25 @@ async function runHydrationStep(label: string, fn: () => Promise<void>): Promise
 }
 
 export async function hydrateFromCloud(): Promise<void> {
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session) return;
-
   // FR-9: capture the sign-out epoch; each step re-checks it before writing so a
   // sign-out + local wipe landing mid-cycle aborts the rest instead of
-  // re-populating the just-cleared store.
+  // re-populating the just-cleared store. Captured BEFORE the session read (CUL-2947): a
+  // sign-out landing during that await, while auth still hands back the old session, would
+  // otherwise be taken as the starting point and the whole pull would write unfenced.
   // PER ROW, not per step (CUL-2947, rls-privacy-reviewer): every write loop below checks
   // `stale()` as the first thing each iteration does, and again after any read it awaits
   // before its write. A check once before the loop let a wipe landing between two rows have
   // the rest inserted into the emptied table as `synced = 1` rows of the account that left.
   // The check sits right against the write on purpose: `notifySignedOut()` moves the epoch
-  // before the wipe's first await, so a write issued while the epoch still matched is queued
-  // ahead of the wipe's deletes and erased by them. `lib/syncSignOutFence.test.ts` fails on
-  // a loop added without one.
+  // before the wipe's first await, so the one write that can still be in flight was issued
+  // before the wipe began. It lands ahead of the wipe's deletes because `clearLocalData`
+  // (lib/db.ts) reads the attachment paths before its first DELETE; a wipe reordered to
+  // delete first would turn that into a race. `lib/syncSignOutFence.test.ts` fails on a
+  // loop added without a fence.
   const epoch = currentSignOutEpoch();
   const stale = () => currentSignOutEpoch() !== epoch;
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session || stale()) return;
 
   const db = getDb();
   // CUL-1214 — whether this cycle READ the two record tables (an empty answer counts).

@@ -89,7 +89,7 @@ jest.mock('./dailyRecapOffer', () => ({
   surfaceOfferForValueMoment: jest.fn().mockResolvedValue(undefined),
 }));
 
-import { hydrateFromCloud, notifySignedOut } from './sync';
+import { hydrateFromCloud, notifySignedOut, refreshFoodCache, refreshMedicationCache } from './sync';
 
 const STAMP = '2026-11-10T09:00:00.000Z';
 
@@ -109,9 +109,22 @@ type Case = {
   write: RegExp;
   /** The statement the sign-out lands on; the loop's write unless a read comes first. */
   on?: RegExp;
+  /** The pull that owns the loop; `hydrateFromCloud` unless named. */
+  run?: () => Promise<void>;
 };
 
 const CASES: Case[] = [
+  // The two catalog caches run after `hydrateFromCloud` in the same cycle and had no fence
+  // of any kind (rls-privacy-reviewer on this PR). Neither cache has an owner column, so a
+  // row written after the wipe is the previous account's food or drug in the next picker.
+  {
+    loop: 'the food catalog cache', table: 'food_items', rows: two({ brand: 'Acme', product_name: 'Hydrolysed' }),
+    write: /^INSERT INTO food_items_cache\b/, run: () => refreshFoodCache(),
+  },
+  {
+    loop: 'the medication catalog cache', table: 'medication_items', rows: two({ generic_name: 'Metronidazole' }),
+    write: /^INSERT INTO medication_items_cache\b/, run: () => refreshMedicationCache(),
+  },
   { loop: 'events', table: 'events', rows: two({ event_type: 'vomit', occurred_at: STAMP }), write: /^INSERT INTO events\b/ },
   { loop: 'meals', table: 'meals', rows: two({ event_id: 'e' }), write: /^INSERT INTO meals\b/ },
   { loop: 'meal components', table: 'meal_components', rows: two({ meal_id: 'm' }), write: /^INSERT INTO meal_components\b/ },
@@ -191,7 +204,7 @@ async function pull(c: Case, signOutOn: RegExp | null): Promise<void> {
   mockDb.writes = [];
   mockDb.signOutOn = signOutOn;
   mockDb.signedOutAt = null;
-  await hydrateFromCloud();
+  await (c.run ?? hydrateFromCloud)();
 }
 
 beforeEach(() => {
@@ -219,22 +232,30 @@ describe('a sign-out landing inside a pull\'s write loop (CUL-2947)', () => {
 describe('every write loop in a pull is fenced per row (CUL-2947)', () => {
   const source = readFileSync(join(__dirname, 'sync.ts'), 'utf8').split('\n');
 
-  /** Each `for` loop that writes locally, inside a function handed `stale`. */
+  /**
+   * Each `for` loop that writes locally inside a function handed `stale`, plus any loop in
+   * the file that INSERTS, whoever owns it: a pull is the only thing that inserts per row,
+   * and the two catalog caches were pulls in functions that never took `stale`. The push
+   * drains' loops only UPDATE rows that exist, which an emptied table does not have.
+   */
   function writeLoops(): { line: number; fn: string; body: string[] }[] {
     const loops: { line: number; fn: string; body: string[] }[] = [];
     let fn: string | null = null;
+    let handedStale = false;
     for (let i = 0; i < source.length; i += 1) {
       const header = /^(?:export )?(?:async )?function (\w+)/.exec(source[i]);
       if (header) {
         // The signature may wrap; `stale` is always in its first three lines.
-        fn = /stale: \(\) => boolean/.test(source.slice(i, i + 3).join(' ')) ? header[1] : null;
+        fn = header[1];
+        handedStale = /stale: \(\) => boolean/.test(source.slice(i, i + 3).join(' '));
       }
       const loop = /^(\s*)for \(.*\{\s*$/.exec(source[i]);
       if (!fn || !loop) continue;
       let end = i + 1;
       while (end < source.length && !source[end].startsWith(`${loop[1]}}`)) end += 1;
       const body = source.slice(i + 1, end);
-      if (body.some((l) => l.includes('db.runAsync('))) loops.push({ line: i + 1, fn, body });
+      if (!body.some((l) => l.includes('db.runAsync('))) continue;
+      if (handedStale || body.some((l) => /\bINSERT (OR \w+ )?INTO\b/.test(l))) loops.push({ line: i + 1, fn, body });
     }
     return loops;
   }
@@ -263,7 +284,7 @@ describe('every write loop in a pull is fenced per row (CUL-2947)', () => {
 
   it('finds the loops it is meant to guard', () => {
     // A floor, so a refactor that hides the loops from the scan reds here, not nowhere.
-    expect(writeLoops().length).toBeGreaterThanOrEqual(27);
+    expect(writeLoops().length).toBeGreaterThanOrEqual(29);
   });
 
   it('no loop issues a write with an await since its last stale() check', () => {
@@ -271,6 +292,12 @@ describe('every write loop in a pull is fenced per row (CUL-2947)', () => {
       .map((loop) => ({ where: `${loop.fn} (sync.ts:${loop.line})`, writes: unfencedWrites(loop.body) }))
       .filter((loop) => loop.writes.length > 0);
     expect(open).toEqual([]);
+  });
+
+  it('covers the two catalog caches, which take no stale parameter', () => {
+    const owners = new Set(writeLoops().map((loop) => loop.fn));
+    expect(owners).toContain('refreshFoodCache');
+    expect(owners).toContain('refreshMedicationCache');
   });
 
   it('the scan sees an unfenced loop, and one fenced only before a read', () => {
