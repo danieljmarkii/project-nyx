@@ -12,12 +12,35 @@ const INTAKE = row({ id: 'intake-consecutive_low', text: 'Nyx has eaten less tha
 const COURSE = row({ id: 'course-a', text: 'Cerenia has no end recorded.', source: 'course', sourceLabel: 'from the course', isSafety: false });
 
 describe('carryUnanswered', () => {
-  it('a Signal that did not answer this time: its rows stay, marked as read earlier, and lead', () => {
+  it('a Signal that did not answer this time: its safety rows stay, marked as read earlier, above the optional rows', () => {
     const out = carryUnanswered(answer({ rows: [row({}), COURSE] }), answer({ rows: [COURSE], signalUnavailable: true }));
     expect(out.rows.map((r) => r.text)).toEqual([row({}).text, COURSE.text]);
     expect(out.rows[0]).toMatchObject({ sourceLabel: 'from the Signal, read earlier', fromBefore: true, isSafety: true });
     expect(out.rows[1].fromBefore).toBeUndefined();
     expect(out.signalUnavailable).toBe(true);
+  });
+
+  // Adversarial pass 2: the fall was read online over an eating cat; on the return the Signal
+  // is unread and the device now holds a decline, which withholds the fall from a fresh build.
+  it('a sentence that may reassure is never carried: the falling pair does not come back over a decline', () => {
+    const FALL = row({ id: 'signal-1', text: 'Vomiting 0 · was 20', isSafety: false });
+    const STOOD_DOWN = row({ id: 'signal-2', text: 'The vomiting concern has eased.', isSafety: false });
+    const out = carryUnanswered(
+      answer({ rows: [FALL, STOOD_DOWN, COURSE] }),
+      answer({ rows: [INTAKE, COURSE], signalUnavailable: true }),
+    );
+    expect(out.rows).toEqual([INTAKE, COURSE]);
+    // And with the eating check unanswered instead.
+    const unread = carryUnanswered(answer({ rows: [FALL] }), answer({ signalUnavailable: true, intakeUnavailable: true }));
+    expect(unread.rows).toEqual([]);
+  });
+
+  it('what the record says now leads: a carried row sits under the new answer’s own safety rows', () => {
+    const out = carryUnanswered(
+      answer({ rows: [row({})] }),
+      answer({ rows: [INTAKE, COURSE], signalUnavailable: true }),
+    );
+    expect(out.rows.map((r) => r.text)).toEqual([INTAKE.text, row({}).text, COURSE.text]);
   });
 
   it('a Signal that ANSWERED with nothing replaces its rows: an answer is the record', () => {
