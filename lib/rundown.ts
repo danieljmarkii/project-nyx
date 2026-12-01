@@ -25,6 +25,7 @@
 // a number that already has a canonical home.
 
 import { questionLines } from './visitQuestions';
+import { RECHECK_EYEBROW, type TrialRecheck } from './trialRecheck';
 import { getDb } from './db';
 import {
   getSymptomCounts,
@@ -619,11 +620,49 @@ export function buildPastMedications(
 
 /** The page's *Worth raising* rows as the share text needs them (`lib/getReady.ts`'s shape). */
 export interface RaisedForText {
-  rows: ReadonlyArray<{ text: string; detail: string | null; sourceLabel: string }>;
+  rows: ReadonlyArray<{
+    text: string;
+    detail: string | null;
+    sourceLabel: string;
+    /** The trial row's recheck questions (`WorthRaisingRow.recheck`), printed under it. */
+    recheck?: TrialRecheck;
+  }>;
   signalUnavailable: boolean;
   intakeUnavailable: boolean;
   /** The rows had not answered (still building, or the build threw) when the text was made. */
   unread?: boolean;
+}
+
+/**
+ * The capped dose rows' total, said in place of the screen's door (C-3: the total is said,
+ * never the rows shown). The door is a button a text cannot carry, and without its number
+ * the copy would list the newest few doses and read as the whole list.
+ */
+export function doseTotalLine(total: number): string {
+  // The door's own scope ("logged doses given by mouth", the list's group title) and no
+  // wider: the count is that list's, never every dose the pet has swallowed (a plain
+  // tablet is under *What else is … on?*), so it does not say "in all".
+  return `${total} logged doses given by mouth. The newest are listed here.`;
+}
+
+/**
+ * The trial row's recheck as the copied text carries it (CUL-2950): what
+ * `RecheckQuestions` draws, in the same order and the same words. EVERY question and
+ * EVERY answer, never a chosen few: the refusal lines and the "needs a call today" ask
+ * live only here (the row's `text` is the trial's title), and so do the *For the call*
+ * count and the folded weight claim. The screen marks a safety line with ink; a text has
+ * none, so a flag line is kept first under its question, where the builder already puts it.
+ */
+export function recheckLines(recheck: TrialRecheck): string[] {
+  if (recheck.questions.length === 0) return [];
+  const lines = [`  ${RECHECK_EYEBROW}`];
+  for (const q of recheck.questions) {
+    lines.push(`  ${q.question}`);
+    const flagsFirst = [...q.answers.filter((a) => a.role === 'flag'), ...q.answers.filter((a) => a.role !== 'flag')];
+    for (const a of flagsFirst) lines.push(`    ${a.label ? `${a.label} · ${a.text}` : a.text}`);
+    if (q.doseList) lines.push(`    ${doseTotalLine(q.doseList.total)}`);
+  }
+  return lines;
 }
 
 /**
@@ -649,6 +688,7 @@ export function rundownToPlainText(
     for (const row of raised.rows) {
       lines.push(`• ${row.text} (${row.sourceLabel})`);
       if (row.detail) lines.push(`  ${row.detail}`);
+      if (row.recheck) lines.push(...recheckLines(row.recheck));
     }
     if (raised.unread) {
       lines.push(`${rundown.petName}’s record couldn’t be read in full when this was copied, so this list may be missing things.`);

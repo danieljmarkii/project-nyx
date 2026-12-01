@@ -49,6 +49,7 @@ import {
   countSinceVisitChanges,
   rundownDateLine,
   rundownToPlainText,
+  doseTotalLine,
   medHistoryCutoffMs,
   courseRecencyMs,
   formatMedDate,
@@ -657,6 +658,115 @@ describe('rundownToPlainText', () => {
         ['Worth raising', `• ${SAFETY} (from the Signal)`, '• Rabbit trial · day 49 of 56 (from the trial)', '  Meals logged on 41 of 49 days'].join('\n'),
       );
       expect(text.indexOf('Worth raising')).toBeLessThan(text.indexOf('Vomiting: 7 in 30 days'));
+    });
+
+    // CUL-2950: the trial row's safety content lives in `recheck.questions`, never in its
+    // `text` (the trial's title) or `detail` (its sub-line), so the copy printed a refusing
+    // cat's trial as a name and two dates under "Worth raising".
+    describe('a trial row carrying the recheck', () => {
+      const REFUSAL = 'Nyx has refused 3 of the last 4 trial meals.';
+      const ASK = 'A cat that isn’t eating needs a call today, whatever the trial is doing.';
+      const COUNT = "Vomiting logged: 2 in the trial's 23 days, the last on Nov 30";
+      const trialRow = {
+        text: 'Rabbit trial · day 23 of 56',
+        detail: 'Royal Canin Rabbit · since Nov 9 · ends Jan 4',
+        sourceLabel: 'from the trial',
+        recheck: {
+          title: 'Rabbit trial · day 23 of 56',
+          subline: 'Royal Canin Rabbit · since Nov 9 · ends Jan 4',
+          isSafety: true,
+          questions: [
+            {
+              key: 'eating' as const,
+              question: 'Is Nyx eating the trial diet?',
+              answers: [
+                { text: REFUSAL, label: null, role: 'flag' as const },
+                { text: ASK, label: null, role: 'flag' as const },
+              ],
+              doseList: null,
+            },
+            {
+              key: 'symptoms' as const,
+              question: 'What have Nyx’s symptoms done?',
+              answers: [{ text: COUNT, label: null, role: 'fact' as const }],
+              doseList: null,
+            },
+            {
+              key: 'other_meds' as const,
+              question: 'What else is Nyx on?',
+              answers: [{ text: 'Twice a day · last dose today', label: 'Cerenia', role: 'fact' as const }],
+              doseList: null,
+            },
+          ],
+        },
+      };
+      const flagged = { rows: [trialRow], signalUnavailable: false, intakeUnavailable: false };
+
+      it('prints the refusal and the call-today ask under the trial row, then every other answer', () => {
+        const text = rundownToPlainText(rundown, [], flagged);
+        expect(text).toContain(
+          [
+            'Worth raising',
+            '• Rabbit trial · day 23 of 56 (from the trial)',
+            '  Royal Canin Rabbit · since Nov 9 · ends Jan 4',
+            '  What the vet will ask',
+            '  Is Nyx eating the trial diet?',
+            `    ${REFUSAL}`,
+            `    ${ASK}`,
+            '  What have Nyx’s symptoms done?',
+            `    ${COUNT}`,
+            '  What else is Nyx on?',
+            '    Cerenia · Twice a day · last dose today',
+            '',
+          ].join('\n'),
+        );
+      });
+
+      it('keeps a flag line first under its question, whatever order the answers arrive in', () => {
+        const eating = trialRow.recheck.questions[0];
+        const reordered = {
+          ...flagged,
+          rows: [{
+            ...trialRow,
+            recheck: {
+              ...trialRow.recheck,
+              questions: [{
+                ...eating,
+                answers: [{ text: 'Most meals don’t yet say how much was eaten.', label: null, role: 'fact' as const }, ...eating.answers],
+              }],
+            },
+          }],
+        };
+        const text = rundownToPlainText(rundown, [], reordered);
+        expect(text.indexOf(REFUSAL)).toBeLessThan(text.indexOf('Most meals don’t yet say'));
+        expect(text.indexOf(ASK)).toBeLessThan(text.indexOf('Most meals don’t yet say'));
+      });
+
+      it('says the total of the capped dose rows, where the screen draws its door', () => {
+        const byMouth = {
+          key: 'by_mouth' as const,
+          question: 'Has Nyx had anything besides the trial diet, chewable medicine included?',
+          answers: [{ text: 'Nov 30, 8:00 AM · flavoured chewable', label: 'Rimadyl', role: 'fact' as const }],
+          doseList: { label: 'See all 7 logged doses given by mouth', total: 7 },
+        };
+        const capped = { ...flagged, rows: [{ ...trialRow, recheck: { ...trialRow.recheck, questions: [byMouth] } }] };
+        const text = rundownToPlainText(rundown, [], capped);
+        expect(doseTotalLine(7)).toBe('7 logged doses given by mouth. The newest are listed here.');
+        expect(text).toContain(`    Rimadyl · Nov 30, 8:00 AM · flavoured chewable\n    ${doseTotalLine(7)}`);
+        // The door's own words are a button's, and a text has no button.
+        expect(text).not.toContain('See all');
+        // Uncapped, nothing is said about a total.
+        const uncapped = { ...flagged, rows: [{ ...trialRow, recheck: { ...trialRow.recheck, questions: [{ ...byMouth, doseList: null }] } }] };
+        expect(rundownToPlainText(rundown, [], uncapped)).not.toContain('The newest are listed here');
+      });
+
+      it('a row with no recheck, or a recheck with no question, prints as it did', () => {
+        const { recheck: _recheck, ...bare } = trialRow;
+        const plain = rundownToPlainText(rundown, [], { ...flagged, rows: [bare] });
+        expect(plain).not.toContain('What the vet will ask');
+        const empty = { ...flagged, rows: [{ ...trialRow, recheck: { ...trialRow.recheck, questions: [] } }] };
+        expect(rundownToPlainText(rundown, [], empty)).toBe(plain);
+      });
     });
 
     it('a read that did not answer is said in the text, which never saw the page’s gap line', () => {

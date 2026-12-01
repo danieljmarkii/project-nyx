@@ -32,6 +32,10 @@ jest.mock('./db', () => ({
     }),
   }),
 }));
+// The copy parity below loads `rundown.ts` for real, whose imports reach the Supabase
+// client (which throws without env config). Stubbed at the root, as `rundown.test.ts` does.
+jest.mock('./supabase', () => ({ supabase: { from: jest.fn() } }));
+jest.mock('./sync', () => ({}));
 jest.mock('./analytics', () => ({
   ...jest.requireActual('./analytics'),
   getIntakeDecline: jest.fn().mockResolvedValue({ status: 'none', flags: [] }),
@@ -50,7 +54,7 @@ import { loadDietTrialFacts, loadTrialPredicateFacts } from './dietTrialFacts';
 import { BLIND_SPOT_QUALIFIER, resolveTrialStrip, type TrialCardInput } from './dietTrialCard';
 import { loadTrialAllowedSet, type TrialAllowedSet } from './trialAllowedSet';
 import type { TrialResponseCounts } from './trialResponseCounts';
-import type { Rundown, RundownTile } from './rundown';
+import { doseTotalLine, rundownToPlainText, type Rundown, type RundownTile } from './rundown';
 import { localDayIndex } from './utils';
 import {
   buildTrialScreenModel,
@@ -815,5 +819,82 @@ describe('recheckFactsState: the second read is accepted only for the same trial
     // another trial's heading, and never "none" either.
     expect(recheckFactsState(read('t2'), 't1')).toEqual({ status: 'unreadable' });
     expect(recheckFactsState(read('t1'), null)).toEqual({ status: 'unreadable' });
+  });
+});
+
+// ── Copy as text carries the recheck (CUL-2950) ──────────────────────────────
+//
+// The trial row's `text` is the trial's title, so its refusal lines and the "needs a call
+// today" ask reach the copied text only if the builder prints `recheck.questions`. Held
+// here, over the same real records as above, as a parity: every line the screen draws
+// under the row is in the text. A new answer kind cannot be dropped from the copy quietly.
+
+describe('Copy as text says everything the recheck draws (CUL-2950)', () => {
+  const copyOf = (recheck: TrialRecheck) =>
+    rundownToPlainText(rundown(), [], {
+      rows: [{ text: recheck.title, detail: recheck.subline, sourceLabel: 'from the trial', recheck }],
+      signalUnavailable: false,
+      intakeUnavailable: false,
+    });
+  /** What `RecheckQuestions` draws, one string per line on screen. */
+  const drawn = (recheck: TrialRecheck) =>
+    recheck.questions.flatMap((q) => [q.question, ...q.answers.map((a) => (a.label ? `${a.label} · ${a.text}` : a.text))]);
+
+  it('a trial refusal: the register lines and the *For the call* count are in the copy', async () => {
+    const l = await load(REFUSING);
+    const trialResponse = { ...VOMITING, trialDayNumber: 10, trialCount: 2, trialLastEpisodeDayIndex: localDayIndex(onDay(9).getTime()) };
+    const { screen, recheck } = recheckFor(l, { ...l.input, trialResponse });
+    // Non-vacuity: there is a safety register and a count to lose.
+    expect(screen.safety!.length).toBeGreaterThan(0);
+    expect(screen.forTheCall?.vomiting).toBeTruthy();
+    const text = copyOf(recheck!);
+    for (const line of screen.safety!) expect(text).toContain(line);
+    expect(text).toContain(screen.forTheCall!.vomiting);
+    // The safety lines sit under the trial's row, above the tiles.
+    expect(text.indexOf(screen.safety![0])).toBeGreaterThan(text.indexOf(`• ${recheck!.title} (from the trial)`));
+    expect(text.indexOf(screen.safety![0])).toBeLessThan(text.indexOf('Weight: '));
+  });
+
+  it('an intake decline the list already states: the ask under it is in the copy', async () => {
+    const l = await load(MOCHI_DAY_23);
+    const input = { ...l.input, intakeDeclineHeadline: DECLINE, trialResponse: VOMITING };
+    const { screen, recheck } = recheckFor(l, input, { statedDeclines: [DECLINE] });
+    expect(screen.safety).toHaveLength(2);
+    expect(copyOf(recheck!)).toContain(screen.safety![1]);
+  });
+
+  const RECS: Array<[string, Rec]> = [
+    ['day 23, a slip on day 17', MOCHI_DAY_23],
+    ['refusing', REFUSING],
+    ['refusing, with a chewable', { ...REFUSING, doses: [{ day: 6, drug: 'Rimadyl', form: 'chewable' }] }],
+    ['free-fed', { target: 56, mealDays: [1, 2, 3], freeChoice: true, nowDay: 10 }],
+    ['a daily chewable past the cap', {
+      ...MOCHI_DAY_23,
+      doses: Array.from({ length: 10 }, (_, i) => ({ day: i + 5, drug: 'Rimadyl', form: 'chewable' })),
+    }],
+  ];
+
+  it.each(RECS)('%s: every question and every answer drawn is in the copy, in the screen’s order', async (_name, rec) => {
+    const l = await load(rec);
+    for (const trialResponse of [null, VOMITING]) {
+      for (const intakeDeclineHeadline of [null, DECLINE]) {
+        const { recheck } = recheckFor(l, { ...l.input, trialResponse, intakeDeclineHeadline });
+        const text = copyOf(recheck!);
+        const lines = drawn(recheck!);
+        expect(lines.length).toBeGreaterThan(0);
+        // Whole lines, compared exactly and in order: a substring search would let a short
+        // answer ("None active") match inside a later line.
+        const printed = text.split('\n').map((x) => x.trim());
+        let from = printed.indexOf('Worth raising');
+        for (const line of lines) {
+          const at = printed.indexOf(line, from + 1);
+          expect({ line, found: at !== -1 }).toEqual({ line, found: true });
+          from = at;
+        }
+        const door = recheck!.questions.find((q) => q.doseList)?.doseList ?? null;
+        if (door) expect(text).toContain(doseTotalLine(door.total));
+        else expect(text).not.toContain('The newest are listed here');
+      }
+    }
   });
 });
