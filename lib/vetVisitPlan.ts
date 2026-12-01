@@ -23,36 +23,6 @@ import {
   type WindowOption,
 } from './trialWindowSheet';
 
-// ── The next-visit row ──────────────────────────────────────────────────────────
-
-/**
- * "Recheck in six weeks" is the sentence a vet says, so the row opens on a date the
- * owner confirms rather than a field they compute (§8 VV-4: a date picker seeded at
- * +6 weeks, not free text parsed).
- *
- * Six weeks is the modal recheck interval in the evidence brief's discharge-sheet
- * sample and — more to the point — it is a SEED, not a claim: the picker is the
- * control and the owner moves it. Nothing downstream treats it as what the vet said.
- */
-export const DEFAULT_RECHECK_WEEKS = 6;
-
-/**
- * The seeded recheck date, built from LOCAL calendar components (C-29 — a day
- * question is never answered through `toISOString()`, which is the CUL-946 bug on
- * the screen this replaces).
- */
-export function defaultRecheckDate(now: Date = new Date()): Date {
-  return recheckDateIn(DEFAULT_RECHECK_WEEKS, now);
-}
-
-/** Local noon `weeks` from today: the recheck row's *2 weeks* and *6 weeks* (§4.4 R2).
- *  Noon, like the seed, so a DST shift can never move the day. */
-export function recheckDateIn(weeks: number, now: Date = new Date()): Date {
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0);
-  d.setDate(d.getDate() + weeks * 7);
-  return d;
-}
-
 // ── The plan rows ───────────────────────────────────────────────────────────────
 
 /** What the owner said about an existing course. `null` is *Later* — the resting state. */

@@ -117,7 +117,18 @@ export interface VisitPageProps {
   onOpenPaperwork?: (document: { groupId: string; title: string }) => void;
   /** Each plan and paperwork row's node, so the host can return focus to the row a sheet opened from. */
   registerLinkRow?: (key: string, node: HostInstance | null) => void;
+  /**
+   * The recheck's sheet (row 06, CV-06.1): change the date or clear it, or set one where
+   * the visit names none. With it the recheck row no longer opens How did it go?. Absent,
+   * the row keeps that door.
+   */
+  onOpenRecheck?: () => void;
+  /** *Book it* on the recheck row: the one booking flow, seeded with the date. */
+  onBookRecheck?: () => void;
 }
+
+/** The recheck row's focus key (`registerLinkRow`). */
+export const RECHECK_ROW_KEY = 'recheck';
 
 /** A plan row as the page hands it to its sheet. `key` is the row's focus key. */
 export interface VisitLinkedItemRef {
@@ -139,7 +150,7 @@ export function VisitPage(props: VisitPageProps) {
     face, detail, petName, recheckBooking, careAnswers, careBusyId = null, onShowOnHomeAgain, onEditNotes, onEditFact,
     onOpenPlan, courseDoor, trialDoor, onOpenDocument, onResultsArrived, pdfAvailable, resultsBusy, onAddQuestion,
     onToggleQuestion, onOpenQuestion, registerQuestionRow, reports,
-    onAddToVisit, onOpenLinkedItem, onOpenPaperwork, registerLinkRow,
+    onAddToVisit, onOpenLinkedItem, onOpenPaperwork, registerLinkRow, onOpenRecheck, onBookRecheck,
   } = props;
   const linkRef = (key: string) => (registerLinkRow ? (node: HostInstance | null) => registerLinkRow(key, node) : undefined);
   const { visit } = detail;
@@ -234,7 +245,14 @@ export function VisitPage(props: VisitPageProps) {
                 }
               />
             ))}
-            <RecheckLine nextVisitAt={visit.next_visit_at} booking={recheckBooking} onOpenPlan={onOpenPlan} />
+            <RecheckLine
+              nextVisitAt={visit.next_visit_at}
+              booking={recheckBooking}
+              onOpenPlan={onOpenPlan}
+              onOpenRecheck={onOpenRecheck}
+              onBookRecheck={onBookRecheck}
+              rowRef={linkRef(RECHECK_ROW_KEY)}
+            />
             {addToVisit}
           </View>
         </View>
@@ -525,36 +543,51 @@ function NotesSection({ notes, petName, onEdit }: { notes: string; petName: stri
 // for every reader (`recheckBookingFor`, read by the host), and a booking prints its OWN
 // date and place, never the recheck's.
 function RecheckLine({
-  nextVisitAt, booking, onOpenPlan,
-}: { nextVisitAt: string | null; booking: RecheckBooking | null; onOpenPlan: () => void }) {
+  nextVisitAt, booking, onOpenPlan, onOpenRecheck, onBookRecheck, rowRef,
+}: {
+  nextVisitAt: string | null;
+  booking: RecheckBooking | null;
+  onOpenPlan: () => void;
+  onOpenRecheck?: () => void;
+  onBookRecheck?: () => void;
+  rowRef?: (node: HostInstance | null) => void;
+}) {
   const glyph = <CalendarPlus size={16} color={theme.colorTextTertiary} strokeWidth={2} />;
+  // A SET DATE CAN BE CORRECTED (row 06, CV-06.1): the row opens the recheck's sheet, booked
+  // or not, because the vet's "around" can be wrong either way. *Book it* stays one tap.
   if (nextVisitAt && booking) {
+    const subtitle = [booking.when, 'Booked', booking.where].filter(Boolean).join(' · ');
     return (
       <View testID="visit-recheck-booked">
-        <PlanSettledRow
-          glyph={glyph}
-          title="Next visit"
-          subtitle={[booking.when, 'Booked', booking.where].filter(Boolean).join(' · ')}
-        />
+        {onOpenRecheck ? (
+          <PlanDoorRow glyph={glyph} title="Next visit" subtitle={subtitle} onPress={onOpenRecheck} touchableRef={rowRef} testID="visit-recheck-open" />
+        ) : (
+          <PlanSettledRow glyph={glyph} title="Next visit" subtitle={subtitle} />
+        )}
       </View>
     );
   }
   if (nextVisitAt) {
+    const title = `Recheck around ${formatVisitDate(nextVisitAt)}`;
     return (
       <View testID="visit-recheck-date">
         <PlanActionRow
           glyph={glyph}
-          title={`Recheck around ${formatVisitDate(nextVisitAt)}`}
+          title={title}
           subtitle={NOT_BOOKED_YET}
           actionLabel="Book it"
-          onPress={onOpenPlan}
+          onPress={onBookRecheck ?? onOpenPlan}
+          onOpen={onOpenRecheck}
+          openAccessibilityLabel={`${title}, ${NOT_BOOKED_YET}. Change or clear it`}
+          openRef={rowRef}
+          openTestID="visit-recheck-open"
         />
       </View>
     );
   }
   return (
     <View testID="visit-recheck-none">
-      <PlanActionRow glyph={glyph} title="No recheck set" actionLabel="Set" onPress={onOpenPlan} />
+      <PlanActionRow glyph={glyph} title="No recheck set" actionLabel="Set" onPress={onOpenRecheck ?? onOpenPlan} />
     </View>
   );
 }

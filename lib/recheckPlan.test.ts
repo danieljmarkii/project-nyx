@@ -22,6 +22,11 @@ describe('recheckChipDate', () => {
     expect(localDateKey(recheckChipDate(2, '2026-12-05', NOW))).toBe('2026-12-19');
   });
 
+  it('crosses a month and a year boundary without drifting a day', () => {
+    const seeded = recheckChipDate(6, null, new Date(2026, 11, 20, 23, 45));
+    expect([seeded.getFullYear(), seeded.getMonth(), seeded.getDate()]).toEqual([2027, 0, 31]);
+  });
+
   it('is local noon, so a clock change cannot move the day', () => {
     expect(recheckChipDate(6, '2026-03-01', new Date(2026, 2, 1, 0, 5)).getHours()).toBe(12);
   });
