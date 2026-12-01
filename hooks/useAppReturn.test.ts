@@ -49,6 +49,35 @@ describe('useAppReturn', () => {
     expect(onReturn).toHaveBeenCalledTimes(2);
   });
 
+  it('out and straight back inside one render batch is still a return', () => {
+    const stage = stageAppState('active');
+    const onReturn = jest.fn();
+    renderHook(() => useAppReturn(onReturn));
+    act(() => {
+      stage.emit('inactive');
+      stage.emit('active');
+    });
+    expect(onReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it('a cold launch through inactive counts once, when the OS reaches active', () => {
+    const stage = stageAppState('inactive');
+    const onReturn = jest.fn();
+    renderHook(() => useAppReturn(onReturn));
+    act(() => stage.emit('active'));
+    expect(onReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it('unsubscribes on unmount', () => {
+    const stage = stageAppState('active');
+    const onReturn = jest.fn();
+    const { unmount } = renderHook(() => useAppReturn(onReturn));
+    unmount();
+    act(() => stage.emit('background'));
+    act(() => stage.emit('active'));
+    expect(onReturn).not.toHaveBeenCalled();
+  });
+
   it('runs the callback of the latest render', () => {
     const stage = stageAppState('active');
     const first = jest.fn();

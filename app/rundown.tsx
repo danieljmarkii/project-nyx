@@ -23,6 +23,7 @@ import { VISIT_NO_LONGER_BOOKED } from '../lib/vetReminders';
 import type { WorthRaising } from '../lib/getReady';
 import { buildForAppointment } from '../lib/getReadyBuild';
 import { useAppReturn } from '../hooks/useAppReturn';
+import { allFromBefore, carryUnanswered } from '../lib/worthRaisingCarry';
 import { buildRundown, rundownToPlainText, type Rundown, type RundownTap } from '../lib/rundown';
 import { rundownHistoryHref } from '../lib/historyDoors';
 import { RecheckQuestions } from '../components/trialScreen/RecheckQuestions';
@@ -208,6 +209,11 @@ export default function RundownScreen() {
   // Which appointment and pet the Get ready rows in state were built for (CUL-2952); null
   // when there are none. Only a page built for the same pair is kept through a rebuild.
   const builtForRef = useRef<string | null>(null);
+  // The last rows drawn for that pair, read at commit time (`lib/worthRaisingCarry.ts`).
+  const lastRaisedRef = useRef<WorthRaising | null>(null);
+  // Bumped by every question edit made on this page, so a load that started before an
+  // edit never commits its older list over it (the page stays usable while `refreshing`).
+  const questionEditsRef = useRef(0);
   // Whether this screen is the focused one: a return to the app re-reads only then.
   const focusedRef = useRef(false);
 
@@ -221,6 +227,7 @@ export default function RundownScreen() {
     // The pair this load is building for, once the appointment has answered.
     let buildingFor: string | null = null;
     let appointmentAnswered = false;
+    const editsAtStart = questionEditsRef.current;
     try {
       // The appointment decides the subject in Get-ready mode. Resolved FIRST,
       // because everything below is scoped to its pet.
@@ -253,6 +260,7 @@ export default function RundownScreen() {
       if (namedSubject) {
         const { pets, petsLoaded } = usePetStore.getState();
         if (!pets.some((p) => p.id === namedSubject)) {
+          builtForRef.current = null;
           // Not held (archived, a stale link, another account's id): said, never swapped for
           // the active pet. Before the pet list has answered it is not known yet, so the
           // retry state stands and the load the hydrated pet triggers decides.
@@ -262,6 +270,7 @@ export default function RundownScreen() {
       }
       const subjectId = appointment?.pet_id ?? namedSubject ?? usePetStore.getState().activePet?.id ?? null;
       if (!subjectId) {
+        builtForRef.current = null;
         if (loadIdRef.current === myId) setStatus('error');
         return;
       }
@@ -275,6 +284,7 @@ export default function RundownScreen() {
 
       if (!appointment) {
         builtForRef.current = null;
+        lastRaisedRef.current = null;
         setGetReady(null);
         setStatus('ready');
         return;
@@ -293,13 +303,19 @@ export default function RundownScreen() {
         loadIdRef,
       );
       if (loadIdRef.current !== myId) return;
+      // A read that did not answer this time keeps the rows it gave this booking last time.
+      const raised =
+        builtForRef.current === buildingFor ? carryUnanswered(lastRaisedRef.current, worthRaising) : worthRaising;
       builtForRef.current = buildingFor;
-      setGetReady({
+      lastRaisedRef.current = raised;
+      const readQuestions = parseAppointmentQuestions(appointment.questions);
+      setGetReady((before) => ({
         appointment,
         petName: subjectName,
-        questions: parseAppointmentQuestions(appointment.questions),
-        worthRaising,
-      });
+        // Edited on this page since the load began: the page's list is the newer one.
+        questions: before && questionEditsRef.current !== editsAtStart ? before.questions : readQuestions,
+        worthRaising: raised,
+      }));
       setStatus('ready');
     } catch {
       // No silent failure (house rule) — a warm retry, never a fabricated empty
@@ -310,7 +326,14 @@ export default function RundownScreen() {
       // another pet since, or as no longer booked, they go with the page (G5). When
       // the appointment itself could not be read, the page on screen is still the last answer.
       const kept = appointmentAnswered ? buildingFor !== null && buildingFor === builtForRef.current : hasPage;
-      if (!kept) builtForRef.current = null;
+      if (kept && lastRaisedRef.current) {
+        const raised = allFromBefore(lastRaisedRef.current);
+        lastRaisedRef.current = raised;
+        setGetReady((g) => (g ? { ...g, worthRaising: raised } : g));
+      } else {
+        builtForRef.current = null;
+        lastRaisedRef.current = null;
+      }
       setStatus(kept ? 'stale' : 'error');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- petId is the intended trigger; the subject is read fresh inside
@@ -393,7 +416,10 @@ export default function RundownScreen() {
   const questionEdits = useVisitQuestionEdits({
     owner: getReady ? { appointmentId: getReady.appointment.id } : null,
     questions: getReady?.questions ?? [],
-    onChanged: (next) => setGetReady((g) => (g ? { ...g, questions: next } : g)),
+    onChanged: (next) => {
+      questionEditsRef.current += 1;
+      setGetReady((g) => (g ? { ...g, questions: next } : g));
+    },
   });
   const openQuestion = getReady?.questions.find((q) => q.id === openQuestionId) ?? null;
   // VoiceOver's focus returns to the row the sheet was opened from (CV-04.7).

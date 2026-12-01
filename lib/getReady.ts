@@ -93,6 +93,11 @@ export interface WorthRaisingRow {
    * Absent on every other row, and where `trialScreen` is null (the strip's header + line).
    */
   recheck?: TrialRecheck;
+  /**
+   * The row is the last build's, kept because the read behind it did not answer this time
+   * (CUL-2952; `lib/worthRaisingCarry.ts`). Its `sourceLabel` says so. Never set by a build.
+   */
+  fromBefore?: boolean;
 }
 
 export interface WorthRaising {

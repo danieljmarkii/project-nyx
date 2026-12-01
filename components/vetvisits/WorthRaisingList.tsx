@@ -72,7 +72,10 @@ export const recordUnreadLine = (petName: string): string =>
   `${petName}’s record couldn’t be read just now, so anything it would raise isn’t in this list.`;
 /** A rebuild that threw over rows already on screen (CUL-2952): they stay, and are dated. */
 export const recordFromBeforeLine = (petName: string): string =>
-  `${petName}’s record couldn’t be read just now. The lines from it below are from earlier, so they may be out of date.`;
+  `${petName}’s record couldn’t be read just now. The lines from it below were read earlier, so they may be out of date.`;
+/** The Signal did not answer a rebuild, and its rows from the last one were carried (CUL-2952). */
+export const signalFromBeforeLine = (petName: string): string =>
+  `${petName}’s Signal couldn’t be read just now. The lines from it in this list were read earlier, so they may be out of date.`;
 
 export function WorthRaisingList({
   worthRaising,
@@ -156,8 +159,12 @@ export function WorthRaisingList({
             <ThemedText style={styles.gapText}>
               {/* "and is complete" only while the eating check answered: beside a check
                   that did not, a completeness claim is the calm this page may not lend. */}
-              {petName}’s Signal couldn’t be read on this device, so anything it has flagged
-              isn’t in this list. The rundown below is from this device
+              {/* With its rows carried from the last build, "isn't in this list" would be
+                  false: the line says they are here, and from when (CUL-2952). */}
+              {rows.some((r) => r.source === 'signal' && r.fromBefore)
+                ? signalFromBeforeLine(petName)
+                : `${petName}’s Signal couldn’t be read on this device, so anything it has flagged isn’t in this list.`}{' '}
+              The rundown below is from this device
               {intakeUnavailable ? '.' : ' and is complete.'}
             </ThemedText>
           </View>

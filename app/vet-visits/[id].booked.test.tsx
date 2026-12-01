@@ -178,7 +178,7 @@ import { supabase } from '../../lib/supabase';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { REMINDERS_OFF_LINE } from '../../components/vetvisits/BookedFace';
 import { REMIND_ME_DENIED } from '../../components/vetvisits/RemindMeRow';
-import { recordFromBeforeLine, recordUnreadLine } from '../../components/vetvisits/WorthRaisingList';
+import { recordFromBeforeLine, recordUnreadLine, signalFromBeforeLine } from '../../components/vetvisits/WorthRaisingList';
 import { clearVisitDayPlans } from '../../lib/visitDayPlan';
 
 /** The owner comes back to the page: every mounted focus callback runs again. */
@@ -885,6 +885,76 @@ describe('back in the app, the page is read again (CUL-2952)', () => {
     const message = (share.mock.calls[0][0] as { message: string }).message;
     expect(message).toContain(SAFETY);
     expect(message).toContain('Nyx’s record couldn’t be read in full when this was copied');
+  });
+
+  it('unlocked where the Signal cannot be read: its safety row stays, marked as read earlier', async () => {
+    const app = stageAppState();
+    seedBooking();
+    signalAnswers([{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }]);
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+    await open();
+    await screen.findByText(SAFETY);
+
+    // The clinic's Wi-Fi: the rebuild answers, with the Signal's cache unread.
+    signalChain().maybeSingle.mockRejectedValue(new Error('offline'));
+    await app.lockAndUnlock();
+    expect(await screen.findByText('from the Signal, read earlier')).toBeTruthy();
+    expect(screen.getByText(SAFETY)).toBeTruthy();
+    expect(screen.getByText(new RegExp(signalFromBeforeLine('Nyx')))).toBeTruthy();
+    expect(screen.queryByText(/isn’t in this list/)).toBeNull();
+
+    fireEvent.press(screen.getByTestId('booking-more'));
+    await act(async () => {
+      fireEvent.press(await screen.findByTestId('booking-menu-copy'));
+    });
+    expect((share.mock.calls[0][0] as { message: string }).message).toContain(`• ${SAFETY} (from the Signal, read earlier)`);
+
+    // The Signal answers again, with nothing: an answer is the record, and the row goes.
+    signalAnswers([]);
+    await app.lockAndUnlock();
+    await waitFor(() => expect(screen.queryByText(SAFETY)).toBeNull());
+  });
+
+  it('a Signal that ANSWERS with nothing on the way back takes its row away: only a failed read keeps one', async () => {
+    const app = stageAppState();
+    seedBooking();
+    signalAnswers([{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }]);
+    await open();
+    await screen.findByText(SAFETY);
+    signalAnswers([]);
+    await app.lockAndUnlock();
+    await waitFor(() => expect(screen.queryByText(SAFETY)).toBeNull());
+    expect(screen.queryByText(/read earlier/)).toBeNull();
+  });
+
+  it('a page underneath another screen is not rebuilt on the way back into the app', async () => {
+    const app = stageAppState();
+    seedBooking();
+    await open();
+    // Another screen was pushed over this one: each focus effect's cleanup is its blur.
+    await act(async () => {
+      for (const cb of [...mockFocusCbs]) {
+        const blur = cb();
+        if (typeof blur === 'function') blur();
+      }
+    });
+    await waitFor(() => expect(screen.queryByTestId('worth-raising-loading', { includeHiddenElements: true })).toBeNull());
+    const builds = (buildRundown as jest.Mock).mock.calls.length;
+    await app.lockAndUnlock();
+    expect((buildRundown as jest.Mock).mock.calls.length).toBe(builds);
+  });
+
+  it('a booking moved to another pet, with a build that throws, never keeps the first pet’s rows (C-9)', async () => {
+    seedBooking();
+    signalAnswers([{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }]);
+    await open();
+    await screen.findByText(SAFETY);
+    mockDb.prepare('UPDATE vet_appointments SET pet_id = ? WHERE id = ?').run('pet-miso', 'b-1');
+    (buildRundown as jest.Mock).mockRejectedValue(new Error('db closed'));
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await refocus();
+    expect(await screen.findByText(recordUnreadLine('Miso'))).toBeTruthy();
+    expect(screen.queryByText(SAFETY)).toBeNull();
   });
 
   it('the reminder row follows the OS permission on the way back, in both directions', async () => {

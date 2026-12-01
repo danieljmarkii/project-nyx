@@ -7,6 +7,7 @@ import { buildForAppointment } from '../lib/getReadyBuild';
 import { buildRundown, type Rundown } from '../lib/rundown';
 import { describeReminderInstant, upcomingReminderInstants } from '../lib/vetReminders';
 import { readReminderInputs, type AppointmentDetail } from '../lib/vetVisits';
+import { allFromBefore, carryUnanswered } from '../lib/worthRaisingCarry';
 
 // The Booked face's own reads (Correct the visit row 12, CUL-2930; spec §4.5, CV-12): what
 // the record would raise before this visit, and whether this phone will remind the owner
@@ -32,7 +33,10 @@ import { readReminderInputs, type AppointmentDetail } from '../lib/vetVisits';
 // A REBUILD THAT FAILS WITHDRAWS NOTHING (CUL-2952). The rows already on screen stay, under
 // a line saying they are from before and may be out of date: a safety row the owner has
 // read is never taken away by a read error. Only rows built for THIS booking and pet are
-// kept; a first build that fails has none, and draws none.
+// kept; a first build that fails has none, and draws none. The same holds for a rebuild
+// that ANSWERS with a read missing (the Signal's cache unread on a clinic's Wi-Fi): the rows
+// that read gave last time are carried, each marked as read earlier
+// (`lib/worthRaisingCarry.ts`).
 //
 // THE REMINDER IS THE PLANNER'S ANSWER (CUL-2728 D2). The times come from
 // `upcomingReminderInstants` over every OTHER live booking, so the row never promises a
@@ -79,6 +83,8 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   const reminderLoadId = useRef(0);
   // Which booking and pet the rows in state were built for; null until a build answers.
   const builtFor = useRef<string | null>(null);
+  // The last answer drawn, read at commit time (state in the closure may be a build old).
+  const lastRaised = useRef<WorthRaising>(NOTHING_RAISED);
   // Whether this page is the focused one: a return to the app re-reads only then (the
   // focus effect covers the way back to a page that was underneath).
   const focused = useRef(false);
@@ -99,9 +105,12 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
       if (loadId.current !== mine) return;
       const rows = await buildForAppointment(built, petId, mine, loadId);
       if (loadId.current !== mine) return;
+      // A read that did not answer this time keeps the rows it gave this booking last time.
+      const raised = builtFor.current === `${id}|${petId}` ? carryUnanswered(lastRaised.current, rows) : rows;
       builtFor.current = `${id}|${petId}`;
+      lastRaised.current = raised;
       setRundown(built);
-      setWorthRaising(rows);
+      setWorthRaising(raised);
       setRecordState('ready');
     } catch (err) {
       console.warn('[booked-visit] record read failed:', err);
@@ -113,8 +122,11 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
       // from before whatever was logged since, and its text says the list was not read.
       if (builtFor.current !== `${id}|${petId}`) {
         builtFor.current = null;
-        setWorthRaising(NOTHING_RAISED);
+        lastRaised.current = NOTHING_RAISED;
+      } else {
+        lastRaised.current = allFromBefore(lastRaised.current);
       }
+      setWorthRaising(lastRaised.current);
       setRundown(null);
       setRecordState('failed');
     }

@@ -208,7 +208,7 @@ import RundownScreen from './rundown';
 import { useSnackbarStore } from '../store/snackbarStore';
 import { usePetStore } from '../store/petStore';
 import { VISIT_NO_LONGER_BOOKED } from '../lib/vetReminders';
-import { recordFromBeforeLine } from '../components/vetvisits/WorthRaisingList';
+import { recordFromBeforeLine, signalFromBeforeLine } from '../components/vetvisits/WorthRaisingList';
 
 /** The Edge-Function door, i.e. every model call. */
 const invoke = supabase.functions.invoke as unknown as jest.Mock;
@@ -1704,6 +1704,88 @@ describe('back in the app, Get ready is read again (CUL-2952)', () => {
     await app.lockAndUnlock();
     expect(await r.findByText('Couldn’t build the rundown')).toBeTruthy();
     expect(r.queryByText(soft)).toBeNull();
+  });
+
+  it('unlocked where the Signal cannot be read: its safety row stays, marked as read earlier', async () => {
+    const SAFETY = 'Mochi has had vomiting on 4 of the last 7 days, up from 1 the week before — worth booking a vet visit soon.';
+    const { supabase: client } = jest.requireMock('../lib/supabase') as { supabase: { from: jest.Mock } };
+    const signal = (client.from('ai_signals') as unknown as { maybeSingle: jest.Mock }).maybeSingle;
+    signal.mockResolvedValueOnce({
+      data: {
+        signal_text: null, is_building: false, coverage: [],
+        findings: [{ rank: 0, text: SAFETY, finding: {
+          type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'vomit', currentCount: 5, priorCount: 1,
+          currentDays: 4, priorDays: 1, trigger: 'more_days', tier: 'firm', windowDays: 7,
+        } }],
+        generated_at: new Date(Date.now() - 3_600_000).toISOString(),
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+      error: null,
+    });
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+    mockTrialInput.current = noTrial();
+    params.current = { appointmentId: 'appt-1' };
+    const r = render(<RundownScreen />);
+    await waitFor(() => expect(r.getByText(SAFETY)).toBeTruthy());
+    expect(r.getByText('from the Signal')).toBeTruthy();
+
+    // The clinic's Wi-Fi: the rebuild answers, with the Signal's cache unread.
+    signal.mockRejectedValueOnce(new Error('offline'));
+    await app.lockAndUnlock();
+    await waitFor(() => expect(r.getByText('from the Signal, read earlier')).toBeTruthy());
+    expect(r.getByText(SAFETY)).toBeTruthy();
+    expect(r.getByText(new RegExp(signalFromBeforeLine('Mochi')))).toBeTruthy();
+    expect(r.queryByText(/isn’t in this list/)).toBeNull();
+
+    // And it travels: the copied text carries the row with its label and the gap.
+    fireEvent.press(r.getByLabelText('More actions for this visit'));
+    await act(async () => {
+      fireEvent.press(r.getByText('Copy as text'));
+    });
+    const message = (share.mock.calls[0][0] as { message: string }).message;
+    expect(message).toContain(`• ${SAFETY} (from the Signal, read earlier)`);
+    share.mockRestore();
+  });
+
+  it('a page underneath another screen is not rebuilt on the way back into the app', async () => {
+    params.current = { appointmentId: 'appt-1' };
+    const r = render(<RundownScreen />);
+    await r.findByTestId('rundown-block');
+    // Another screen was pushed over this one: the focus effect's cleanup is the blur.
+    let blur: void | (() => void);
+    await act(async () => {
+      blur = focusCb.current?.();
+    });
+    await r.findByTestId('rundown-block');
+    act(() => (blur as () => void)());
+    const builds = (buildRundown as jest.Mock).mock.calls.length;
+    await app.lockAndUnlock();
+    expect((buildRundown as jest.Mock).mock.calls.length).toBe(builds);
+  });
+
+  it('a question changed while a rebuild is out is not replaced by the list the rebuild read', async () => {
+    const QUESTION = { id: 'q1', text: 'Should I be worried about the weight?', source: 'owner' as const, asked_at: null };
+    mockQuestionList.current = [QUESTION];
+    mockAppointment.questions = JSON.stringify([QUESTION]);
+    mockTrialInput.current = noTrial();
+    params.current = { appointmentId: 'appt-1' };
+    const r = render(<RundownScreen />);
+    await r.findByTestId('rundown-block');
+
+    mockTrialGate.holdNext = true;
+    await app.lockAndUnlock();
+    fireEvent.press(r.getByRole('button', { name: `${QUESTION.text}. added by you. Change this question` }));
+    fireEvent.changeText(r.getByTestId('question-field-text'), 'Is the weight a worry?');
+    await act(async () => {
+      fireEvent.press(r.getByTestId('question-done'));
+    });
+    // The rebuild read the booking before the edit; it lands now.
+    await act(async () => {
+      mockTrialGate.release?.();
+    });
+    await waitFor(() => expect(r.queryByTestId('worth-raising-loading', { includeHiddenElements: true })).toBeNull());
+    expect(r.getByText('Is the weight a worry?')).toBeTruthy();
+    expect(r.queryByText(QUESTION.text)).toBeNull();
   });
 
   it('the plain rundown is not rebuilt on the way back: it raises nothing, and focus still rebuilds it', async () => {
