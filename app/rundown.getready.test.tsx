@@ -1735,7 +1735,7 @@ describe('back in the app, Get ready is read again (CUL-2952)', () => {
     await waitFor(() => expect(r.getByText('from the Signal, read earlier')).toBeTruthy());
     expect(r.getByText(SAFETY)).toBeTruthy();
     expect(r.getByText(new RegExp(signalFromBeforeLine('Mochi')))).toBeTruthy();
-    expect(r.queryByText(/isn’t in this list/)).toBeNull();
+    expect(r.queryByText(/so anything it has flagged isn’t in this list/)).toBeNull();
 
     // And it travels: the copied text carries the row with its label and the gap.
     fireEvent.press(r.getByLabelText('More actions for this visit'));

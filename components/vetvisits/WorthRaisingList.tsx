@@ -75,7 +75,7 @@ export const recordFromBeforeLine = (petName: string): string =>
   `${petName}’s record couldn’t be read just now. The lines from it below were read earlier, so they may be out of date.`;
 /** The Signal did not answer a rebuild, and its rows from the last one were carried (CUL-2952). */
 export const signalFromBeforeLine = (petName: string): string =>
-  `${petName}’s Signal couldn’t be read just now. The lines from it in this list were read earlier, so they may be out of date.`;
+  `${petName}’s Signal couldn’t be read just now. The lines from it in this list were read earlier, so they may be out of date. Anything else it has flagged isn’t in this list.`;
 
 export function WorthRaisingList({
   worthRaising,

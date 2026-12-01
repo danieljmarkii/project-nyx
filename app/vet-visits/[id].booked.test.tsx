@@ -901,7 +901,7 @@ describe('back in the app, the page is read again (CUL-2952)', () => {
     expect(await screen.findByText('from the Signal, read earlier')).toBeTruthy();
     expect(screen.getByText(SAFETY)).toBeTruthy();
     expect(screen.getByText(new RegExp(signalFromBeforeLine('Nyx')))).toBeTruthy();
-    expect(screen.queryByText(/isn’t in this list/)).toBeNull();
+    expect(screen.queryByText(/so anything it has flagged isn’t in this list/)).toBeNull();
 
     fireEvent.press(screen.getByTestId('booking-more'));
     await act(async () => {
