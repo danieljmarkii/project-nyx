@@ -22,6 +22,8 @@ import { useSnackbarStore } from '../store/snackbarStore';
 import { VISIT_NO_LONGER_BOOKED } from '../lib/vetReminders';
 import type { WorthRaising } from '../lib/getReady';
 import { buildForAppointment } from '../lib/getReadyBuild';
+import { useAppReturn } from '../hooks/useAppReturn';
+import { allFromBefore, carryUnanswered } from '../lib/worthRaisingCarry';
 import { buildRundown, rundownToPlainText, type Rundown, type RundownTap } from '../lib/rundown';
 import { rundownHistoryHref } from '../lib/historyDoors';
 import { RecheckQuestions } from '../components/trialScreen/RecheckQuestions';
@@ -86,7 +88,14 @@ import { REPORT_PET_GONE, reportHref } from '../lib/reportRoute';
 
 // `gone`: a `?subject=` naming a pet the account does not hold. Its own state, never the
 // active pet's rundown under another animal's door (C-9; `/report?pet=`'s rule).
-type Status = 'loading' | 'ready' | 'error' | 'gone';
+//
+// `refreshing` and `stale` are Get ready's only (CUL-2952), and only over a page already
+// built for the same appointment and pet. `refreshing`: a rebuild on the way back into the
+// app is out; the page stays up with the list's reading cue, so an unlock in the waiting
+// room neither blanks the page nor draws the old rows as current. `stale`: a rebuild threw;
+// the last rows stay under a line saying they are from before, because a safety row is
+// never withdrawn over a read error.
+type Status = 'loading' | 'refreshing' | 'ready' | 'stale' | 'error' | 'gone';
 
 // Map a tile's semantic tap target to an expo-router destination. Kept here (not
 // in lib/rundown) so the pure layer stays route-agnostic and testable; the
@@ -197,13 +206,28 @@ export default function RundownScreen() {
   // switch / retry) — the insights / report pattern.
   const loadIdRef = useRef(0);
   const petId = activePet?.id;
+  // Which appointment and pet the Get ready rows in state were built for (CUL-2952); null
+  // when there are none. Only a page built for the same pair is kept through a rebuild.
+  const builtForRef = useRef<string | null>(null);
+  // The last rows drawn for that pair, read at commit time (`lib/worthRaisingCarry.ts`).
+  const lastRaisedRef = useRef<WorthRaising | null>(null);
+  // Bumped by every question edit made on this page, so a load that started before an
+  // edit never commits its older list over it (the page stays usable while `refreshing`).
+  const questionEditsRef = useRef(0);
+  // Whether this screen is the focused one: a return to the app re-reads only then.
+  const focusedRef = useRef(false);
 
   // Depends on petId so a pet switch while this screen stays mounted re-runs the
   // build (the report.tsx pattern) — the loadIdRef guard alone only prevents a
   // stale response winning; the reactive dep is what triggers the fresh load.
-  const load = useCallback(async () => {
+  const load = useCallback(async (opts?: { keepPage?: boolean }) => {
     const myId = ++loadIdRef.current;
-    setStatus('loading');
+    const hasPage = wantsGetReady && builtForRef.current !== null && builtForRef.current.startsWith(`${appointmentId}|`);
+    setStatus(opts?.keepPage && hasPage ? 'refreshing' : 'loading');
+    // The pair this load is building for, once the appointment has answered.
+    let buildingFor: string | null = null;
+    let appointmentAnswered = false;
+    const editsAtStart = questionEditsRef.current;
     try {
       // The appointment decides the subject in Get-ready mode. Resolved FIRST,
       // because everything below is scoped to its pet.
@@ -214,6 +238,7 @@ export default function RundownScreen() {
       // from the saved visit landed on a Get ready that still offered *Take notes* —
       // whose Done → Save logged the same visit a second time.
       const appointment = wantsGetReady ? await readEditableAppointment(appointmentId) : null;
+      appointmentAnswered = true;
       // A superseded load decides nothing, and must not spend the one-shot below.
       if (loadIdRef.current !== myId) return;
       if (staleTapArmed.current && wantsGetReady) {
@@ -235,6 +260,7 @@ export default function RundownScreen() {
       if (namedSubject) {
         const { pets, petsLoaded } = usePetStore.getState();
         if (!pets.some((p) => p.id === namedSubject)) {
+          builtForRef.current = null;
           // Not held (archived, a stale link, another account's id): said, never swapped for
           // the active pet. Before the pet list has answered it is not known yet, so the
           // retry state stands and the load the hydrated pet triggers decides.
@@ -244,10 +270,12 @@ export default function RundownScreen() {
       }
       const subjectId = appointment?.pet_id ?? namedSubject ?? usePetStore.getState().activePet?.id ?? null;
       if (!subjectId) {
+        builtForRef.current = null;
         if (loadIdRef.current === myId) setStatus('error');
         return;
       }
       const subjectName = resolveRecordPetName(usePetStore.getState().pets, subjectId);
+      if (appointment) buildingFor = `${appointment.id}|${subjectId}`;
 
       const built = await buildRundown(subjectId, subjectName);
       if (loadIdRef.current !== myId) return;
@@ -255,6 +283,8 @@ export default function RundownScreen() {
       setRundownPetId(subjectId);
 
       if (!appointment) {
+        builtForRef.current = null;
+        lastRaisedRef.current = null;
         setGetReady(null);
         setStatus('ready');
         return;
@@ -273,18 +303,38 @@ export default function RundownScreen() {
         loadIdRef,
       );
       if (loadIdRef.current !== myId) return;
-      setGetReady({
+      // A read that did not answer this time keeps the rows it gave this booking last time.
+      const raised =
+        builtForRef.current === buildingFor ? carryUnanswered(lastRaisedRef.current, worthRaising) : worthRaising;
+      builtForRef.current = buildingFor;
+      lastRaisedRef.current = raised;
+      const readQuestions = parseAppointmentQuestions(appointment.questions);
+      setGetReady((before) => ({
         appointment,
         petName: subjectName,
-        questions: parseAppointmentQuestions(appointment.questions),
-        worthRaising,
-      });
+        // Edited on this page since the load began: the page's list is the newer one.
+        questions: before && questionEditsRef.current !== editsAtStart ? before.questions : readQuestions,
+        worthRaising: raised,
+      }));
       setStatus('ready');
     } catch {
       // No silent failure (house rule) — a warm retry, never a fabricated empty
       // rundown that could read as "nothing wrong".
       if (loadIdRef.current !== myId) return;
-      setStatus('error');
+      // A rebuild that threw over a Get ready page built for this same appointment and pet
+      // (CUL-2952): the rows stay, said to be from before. If the appointment answered for
+      // another pet since, or as no longer booked, they go with the page (G5). When
+      // the appointment itself could not be read, the page on screen is still the last answer.
+      const kept = appointmentAnswered ? buildingFor !== null && buildingFor === builtForRef.current : hasPage;
+      if (kept && lastRaisedRef.current) {
+        const raised = allFromBefore(lastRaisedRef.current);
+        lastRaisedRef.current = raised;
+        setGetReady((g) => (g ? { ...g, worthRaising: raised } : g));
+      } else {
+        builtForRef.current = null;
+        lastRaisedRef.current = null;
+      }
+      setStatus(kept ? 'stale' : 'error');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- petId is the intended trigger; the subject is read fresh inside
   }, [petId, wantsGetReady, appointmentId, namedSubject]);
@@ -306,9 +356,22 @@ export default function RundownScreen() {
   // did not.
   useFocusEffect(
     useCallback(() => {
-      load();
+      focusedRef.current = true;
+      void load();
+      return () => {
+        focusedRef.current = false;
+      };
     }, [load]),
   );
+
+  // BACK IN THE APP (CUL-2952). Unlocking the phone is not a focus event, and what is worth
+  // raising moves with the clock: the intake sentence at 20 hours is the floor ask at 24,
+  // and the Signal may have been regenerated. Get ready only: the plain rundown raises
+  // nothing, and is rebuilt on focus as before.
+  useAppReturn(() => {
+    if (!focusedRef.current || !wantsGetReady) return;
+    void load({ keepPage: true });
+  });
 
   // Consume the one-shot once there is something to open the sheet over, then strip
   // the param so a re-focus reads a clean URL rather than relying on the ref alone.
@@ -353,7 +416,10 @@ export default function RundownScreen() {
   const questionEdits = useVisitQuestionEdits({
     owner: getReady ? { appointmentId: getReady.appointment.id } : null,
     questions: getReady?.questions ?? [],
-    onChanged: (next) => setGetReady((g) => (g ? { ...g, questions: next } : g)),
+    onChanged: (next) => {
+      questionEditsRef.current += 1;
+      setGetReady((g) => (g ? { ...g, questions: next } : g));
+    },
   });
   const openQuestion = getReady?.questions.find((q) => q.id === openQuestionId) ?? null;
   // VoiceOver's focus returns to the row the sheet was opened from (CV-04.7).
@@ -411,7 +477,7 @@ export default function RundownScreen() {
             {activePet ? "Your pet's record is still here — try again." : 'Add a pet first.'}
           </Text>
           {activePet ? (
-            <PrimaryButton label="Try again" onPress={load} variant="secondary" style={styles.retry} />
+            <PrimaryButton label="Try again" onPress={() => void load()} variant="secondary" style={styles.retry} />
           ) : null}
         </View>
       )}
@@ -422,7 +488,7 @@ export default function RundownScreen() {
         </View>
       )}
 
-      {status === 'ready' && rundown && (
+      {(status === 'ready' || status === 'refreshing' || status === 'stale') && rundown && (
         <>
           <ScrollView contentContainerStyle={styles.scroll}>
             {getReady ? (
@@ -437,6 +503,10 @@ export default function RundownScreen() {
                 />
                 <WorthRaisingList
                   worthRaising={getReady.worthRaising}
+                  // The rows are the last build's while a rebuild is out or after one threw
+                  // (CUL-2952): the list says which, never draws them as current.
+                  recordState={status === 'refreshing' ? 'loading' : status === 'stale' ? 'failed' : undefined}
+                  onRetryRecord={() => void load({ keepPage: true })}
                   questions={getReady.questions}
                   petName={getReady.petName}
                   onAdd={() => setSheetOpen(true)}

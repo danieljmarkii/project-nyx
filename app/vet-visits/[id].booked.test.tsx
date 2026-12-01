@@ -1,4 +1,4 @@
-import { Alert, Linking, Modal, Share } from 'react-native';
+import { Alert, AppState, Linking, Modal, Share } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { router } from 'expo-router';
 
@@ -178,6 +178,7 @@ import { supabase } from '../../lib/supabase';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { REMINDERS_OFF_LINE } from '../../components/vetvisits/BookedFace';
 import { REMIND_ME_DENIED } from '../../components/vetvisits/RemindMeRow';
+import { recordFromBeforeLine, recordUnreadLine, signalFromBeforeLine } from '../../components/vetvisits/WorthRaisingList';
 import { clearVisitDayPlans } from '../../lib/visitDayPlan';
 
 /** The owner comes back to the page: every mounted focus callback runs again. */
@@ -765,5 +766,214 @@ describe('the Today face never puts older notes back (adversarial pass 2)', () =
     await act(async () => undefined);
     expect(screen.getByTestId('today-notes').props.value).toBe('first, Dr Miller says recheck kidneys');
     expect(booking().notes_draft).toBe('first, Dr Miller says recheck kidneys');
+  });
+});
+
+// CUL-2952: unlocking the phone is not a focus event, and a failed rebuild withdrew the rows.
+describe('back in the app, the page is read again (CUL-2952)', () => {
+  type Listener = (next: string) => void;
+  /** The OS's app state, staged as `hooks/useAppActive.test.ts` stages it. */
+  function stageAppState() {
+    const listeners = new Set<Listener>();
+    const state = AppState as unknown as { currentState: string };
+    state.currentState = 'active';
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(((_type: string, cb: Listener) => {
+      listeners.add(cb);
+      return { remove: () => listeners.delete(cb) };
+    }) as never);
+    const emit = (next: string) => {
+      state.currentState = next;
+      listeners.forEach((l) => l(next));
+    };
+    return {
+      /** The phone is locked, then unlocked: no navigation focus event fires. */
+      async lockAndUnlock() {
+        await act(async () => emit('background'));
+        await act(async () => emit('active'));
+      },
+    };
+  }
+  afterEach(() => {
+    (AppState as unknown as { currentState: string }).currentState = 'active';
+  });
+
+  const HOUR = 3_600_000;
+  const SOFT = 'Nyx has eaten less than usual today — a word with your vet if it carries on.';
+  /** The engine's own card: eating less, last good meal `hoursAgo` before the engine ran. */
+  function intakeCard(lastGoodMealMs: number) {
+    return {
+      rank: 0,
+      text: SOFT,
+      finding: {
+        type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat',
+        daysBelowBaseline: 1, refusedFoodLabel: null, allRefused: false, noGoodMeal24h: false,
+        lastGoodMealIso: new Date(lastGoodMealMs).toISOString(),
+      },
+    };
+  }
+
+  it('the issue’s case: 20 hours at 8am is the softer sentence; unlocked past 24 hours it is the floor ask', async () => {
+    const app = stageAppState();
+    const openedAt = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(openedAt);
+    seedBooking();
+    signalAnswers([intakeCard(openedAt - 20 * HOUR)]);
+    await open();
+    expect(await screen.findByText(SOFT)).toBeTruthy();
+    expect(screen.queryByText(/call your vet today/)).toBeNull();
+
+    // Six hours locked in a bag. Nothing was logged and the cache is the same row.
+    clock.mockReturnValue(openedAt + 6 * HOUR);
+    await app.lockAndUnlock();
+    expect(await screen.findByText(/hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./)).toBeTruthy();
+    expect(screen.queryByText(SOFT)).toBeNull();
+  });
+
+  it('the rebuild says it is reading over the rows from before, never draws them as current', async () => {
+    const app = stageAppState();
+    seedBooking();
+    signalAnswers([{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }]);
+    await open();
+    await screen.findByText(SAFETY);
+
+    let answer: (v: unknown) => void = () => undefined;
+    signalChain().maybeSingle.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    await app.lockAndUnlock();
+    expect(screen.getByTestId('worth-raising-loading', { includeHiddenElements: true })).toBeTruthy();
+    await act(async () => {
+      answer({ data: null, error: null });
+    });
+    await waitFor(() => expect(screen.queryByTestId('worth-raising-loading', { includeHiddenElements: true })).toBeNull());
+  });
+
+  it('a rebuild that throws keeps the safety row, says it is from before, and Try again rebuilds', async () => {
+    const app = stageAppState();
+    seedBooking();
+    signalAnswers([{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }]);
+    await open();
+    await screen.findByText(SAFETY);
+
+    (buildRundown as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await app.lockAndUnlock();
+    expect(await screen.findByText(recordFromBeforeLine('Nyx'))).toBeTruthy();
+    // The warning the owner had read is still on screen.
+    expect(screen.getByText(SAFETY)).toBeTruthy();
+    expect(screen.queryByText(recordUnreadLine('Nyx'))).toBeNull();
+
+    fireEvent.press(screen.getByTestId('worth-raising-retry'));
+    await waitFor(() => expect(screen.queryByTestId('worth-raising-failed')).toBeNull());
+    expect(screen.getByText(SAFETY)).toBeTruthy();
+  });
+
+  it('*Copy as text* after a failed rebuild carries the kept rows and says the list was not read', async () => {
+    const app = stageAppState();
+    seedBooking();
+    signalAnswers([{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }]);
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+    await open();
+    await screen.findByText(SAFETY);
+    (buildRundown as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await app.lockAndUnlock();
+    await screen.findByTestId('worth-raising-from-before');
+
+    fireEvent.press(screen.getByTestId('booking-more'));
+    await act(async () => {
+      fireEvent.press(await screen.findByTestId('booking-menu-copy'));
+    });
+    const message = (share.mock.calls[0][0] as { message: string }).message;
+    expect(message).toContain(SAFETY);
+    expect(message).toContain('Nyx’s record couldn’t be read in full when this was copied');
+  });
+
+  it('unlocked where the Signal cannot be read: its safety row stays, marked as read earlier', async () => {
+    const app = stageAppState();
+    seedBooking();
+    signalAnswers([{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }]);
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction', activityType: undefined });
+    await open();
+    await screen.findByText(SAFETY);
+
+    // The clinic's Wi-Fi: the rebuild answers, with the Signal's cache unread.
+    signalChain().maybeSingle.mockRejectedValue(new Error('offline'));
+    await app.lockAndUnlock();
+    expect(await screen.findByText('from the Signal, read earlier')).toBeTruthy();
+    expect(screen.getByText(SAFETY)).toBeTruthy();
+    expect(screen.getByText(new RegExp(signalFromBeforeLine('Nyx')))).toBeTruthy();
+    expect(screen.queryByText(/so anything it has flagged isn’t in this list/)).toBeNull();
+
+    fireEvent.press(screen.getByTestId('booking-more'));
+    await act(async () => {
+      fireEvent.press(await screen.findByTestId('booking-menu-copy'));
+    });
+    expect((share.mock.calls[0][0] as { message: string }).message).toContain(`• ${SAFETY} (from the Signal, read earlier)`);
+
+    // The Signal answers again, with nothing: an answer is the record, and the row goes.
+    signalAnswers([]);
+    await app.lockAndUnlock();
+    await waitFor(() => expect(screen.queryByText(SAFETY)).toBeNull());
+  });
+
+  it('a Signal that ANSWERS with nothing on the way back takes its row away: only a failed read keeps one', async () => {
+    const app = stageAppState();
+    seedBooking();
+    signalAnswers([{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }]);
+    await open();
+    await screen.findByText(SAFETY);
+    signalAnswers([]);
+    await app.lockAndUnlock();
+    await waitFor(() => expect(screen.queryByText(SAFETY)).toBeNull());
+    expect(screen.queryByText(/read earlier/)).toBeNull();
+  });
+
+  it('a page underneath another screen is not rebuilt on the way back into the app', async () => {
+    const app = stageAppState();
+    seedBooking();
+    await open();
+    // Another screen was pushed over this one: each focus effect's cleanup is its blur.
+    await act(async () => {
+      for (const cb of [...mockFocusCbs]) {
+        const blur = cb();
+        if (typeof blur === 'function') blur();
+      }
+    });
+    await waitFor(() => expect(screen.queryByTestId('worth-raising-loading', { includeHiddenElements: true })).toBeNull());
+    const builds = (buildRundown as jest.Mock).mock.calls.length;
+    await app.lockAndUnlock();
+    expect((buildRundown as jest.Mock).mock.calls.length).toBe(builds);
+  });
+
+  it('a booking moved to another pet, with a build that throws, never keeps the first pet’s rows (C-9)', async () => {
+    seedBooking();
+    signalAnswers([{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }]);
+    await open();
+    await screen.findByText(SAFETY);
+    mockDb.prepare('UPDATE vet_appointments SET pet_id = ? WHERE id = ?').run('pet-miso', 'b-1');
+    (buildRundown as jest.Mock).mockRejectedValue(new Error('db closed'));
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await refocus();
+    expect(await screen.findByText(recordUnreadLine('Miso'))).toBeTruthy();
+    expect(screen.queryByText(SAFETY)).toBeNull();
+  });
+
+  it('the reminder row follows the OS permission on the way back, in both directions', async () => {
+    const app = stageAppState();
+    seedBooking();
+    mockReminderStatus.mockResolvedValue('on');
+    await open();
+    await waitFor(() => expect(String(screen.getByTestId('booked-reminder-state').props.children)).toMatch(/^You’ll get reminders /));
+
+    // Notifications were turned off for the app in iOS Settings.
+    mockReminderStatus.mockResolvedValue('denied');
+    await app.lockAndUnlock();
+    expect(await screen.findByText(REMIND_ME_DENIED)).toBeTruthy();
+    expect(screen.queryByTestId('booked-reminder-state')).toBeNull();
+
+    // And back on.
+    mockReminderStatus.mockResolvedValue('on');
+    await app.lockAndUnlock();
+    await waitFor(() => expect(String(screen.getByTestId('booked-reminder-state').props.children)).toMatch(/^You’ll get reminders /));
+    expect(screen.queryByText(REMIND_ME_DENIED)).toBeNull();
   });
 });

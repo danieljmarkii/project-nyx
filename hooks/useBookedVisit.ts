@@ -1,11 +1,13 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
+import { useAppReturn } from './useAppReturn';
 import { readVetReminderStatus, type VetReminderStatus } from './useVetReminders';
 import type { WorthRaising } from '../lib/getReady';
 import { buildForAppointment } from '../lib/getReadyBuild';
 import { buildRundown, type Rundown } from '../lib/rundown';
 import { describeReminderInstant, upcomingReminderInstants } from '../lib/vetReminders';
 import { readReminderInputs, type AppointmentDetail } from '../lib/vetVisits';
+import { allFromBefore, carryUnanswered } from '../lib/worthRaisingCarry';
 
 // The Booked face's own reads (Correct the visit row 12, CUL-2930; spec §4.5, CV-12): what
 // the record would raise before this visit, and whether this phone will remind the owner
@@ -19,9 +21,22 @@ import { readReminderInputs, type AppointmentDetail } from '../lib/vetVisits';
 // which the list names (C-12).
 //
 // THREE STATES, NEVER TWO (C-12). `loading` while a build is out (the first, a retry, and
-// each rebuild on focus), `failed` when it threw,
+// each rebuild on focus or on the way back into the app), `failed` when it threw,
 // `ready` with rows. An empty list is drawn only for `ready`: a build that has not answered
 // is not a quiet record, and the owner is about to walk into an exam room on what this says.
+//
+// BACK IN THE APP IS A REBUILD TOO (CUL-2952). Unlocking the phone is not a focus event, and
+// the intake sentence moves with the clock: the softer line at 20 hours is the floor ask at
+// 24. So the rows and the reminder are read again on the switch to `active`
+// (`useAppReturn`), while this page is the focused one.
+//
+// A REBUILD THAT FAILS WITHDRAWS NOTHING (CUL-2952). The rows already on screen stay, under
+// a line saying they are from before and may be out of date: a safety row the owner has
+// read is never taken away by a read error. Only rows built for THIS booking and pet are
+// kept; a first build that fails has none, and draws none. The same holds for a rebuild
+// that ANSWERS with a read missing (the Signal's cache unread on a clinic's Wi-Fi): the rows
+// that read gave last time are carried, each marked as read earlier
+// (`lib/worthRaisingCarry.ts`).
 //
 // THE REMINDER IS THE PLANNER'S ANSWER (CUL-2728 D2). The times come from
 // `upcomingReminderInstants` over every OTHER live booking, so the row never promises a
@@ -40,7 +55,10 @@ export interface BookedReminder {
 
 export interface BookedVisitState {
   recordState: 'loading' | 'failed' | 'ready';
-  /** The rows to draw. Nothing raised while `recordState` is not `ready`. */
+  /**
+   * The rows to draw. Under `failed` these are the last build's for this booking, from
+   * before the failure (empty when no build has answered); the list says so.
+   */
   worthRaising: WorthRaising;
   /** The rundown the rows were built over, for *Copy as text*. Null until it is built. */
   rundown: Rundown | null;
@@ -63,6 +81,13 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   // Monotonic, shared with the builder, so a slow build never commits over a newer one.
   const loadId = useRef(0);
   const reminderLoadId = useRef(0);
+  // Which booking and pet the rows in state were built for; null until a build answers.
+  const builtFor = useRef<string | null>(null);
+  // The last answer drawn, read at commit time (state in the closure may be a build old).
+  const lastRaised = useRef<WorthRaising>(NOTHING_RAISED);
+  // Whether this page is the focused one: a return to the app re-reads only then (the
+  // focus effect covers the way back to a page that was underneath).
+  const focused = useRef(false);
 
   const id = appointment?.id ?? null;
   const petId = appointment?.pet_id ?? null;
@@ -80,17 +105,28 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
       if (loadId.current !== mine) return;
       const rows = await buildForAppointment(built, petId, mine, loadId);
       if (loadId.current !== mine) return;
+      // A read that did not answer this time keeps the rows it gave this booking last time.
+      const raised = builtFor.current === `${id}|${petId}` ? carryUnanswered(lastRaised.current, rows) : rows;
+      builtFor.current = `${id}|${petId}`;
+      lastRaised.current = raised;
       setRundown(built);
-      setWorthRaising(rows);
+      setWorthRaising(raised);
       setRecordState('ready');
     } catch (err) {
       console.warn('[booked-visit] record read failed:', err);
       if (loadId.current !== mine) return;
-      // The rows on screen may be from before the failure; they are withdrawn with the
-      // claim, so the list is the owner's questions and the line that says why. The rundown
-      // goes with them: *Copy as text* then builds its own, never shares the one from
-      // before whatever was logged since.
-      setWorthRaising(NOTHING_RAISED);
+      // The rows on screen are from before the failure. Built for this booking and pet,
+      // they stay, and `failed` makes the list say they may be out of date: withdrawing a
+      // safety row over a read error is the quieter page. Anyone else's rows go. The
+      // rundown goes either way: *Copy as text* then builds its own, never shares the one
+      // from before whatever was logged since, and its text says the list was not read.
+      if (builtFor.current !== `${id}|${petId}`) {
+        builtFor.current = null;
+        lastRaised.current = NOTHING_RAISED;
+      } else {
+        lastRaised.current = allFromBefore(lastRaised.current);
+      }
+      setWorthRaising(lastRaised.current);
       setRundown(null);
       setRecordState('failed');
     }
@@ -120,10 +156,22 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   // or a log the record's rows are rebuilt.
   useFocusEffect(
     useCallback(() => {
+      focused.current = true;
       void loadRecord();
       void loadReminder();
+      return () => {
+        focused.current = false;
+      };
     }, [loadRecord, loadReminder]),
   );
+
+  // Back in the app (CUL-2952): the same two reads. The clock has moved, the Signal may
+  // have been regenerated, and the OS permission may have been changed in Settings.
+  useAppReturn(() => {
+    if (!focused.current) return;
+    void loadRecord();
+    void loadReminder();
+  });
 
   const retryRecord = useCallback(() => {
     void loadRecord();
