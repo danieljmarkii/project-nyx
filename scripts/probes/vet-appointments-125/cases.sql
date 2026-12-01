@@ -44,7 +44,8 @@ $$;
 --   ...0b04  deleted (moved to another pet), never logged
 --   ...0b05  logged to the live visit ...011e, and deleted
 INSERT INTO auth.users (id) VALUES
-  ('aaaaaaaa-0000-4000-8000-000000000001'), ('bbbbbbbb-0000-4000-8000-000000000002');
+  ('aaaaaaaa-0000-4000-8000-000000000001'), ('bbbbbbbb-0000-4000-8000-000000000002'),
+  ('cccccccc-0000-4000-8000-000000000003');  -- holds no pet (C-31's probe shape)
 INSERT INTO public.pets (id, user_id) VALUES
   ('aaaaaaaa-0000-4000-8000-0000000000a1', 'aaaaaaaa-0000-4000-8000-000000000001'),
   ('bbbbbbbb-0000-4000-8000-0000000000b1', 'bbbbbbbb-0000-4000-8000-000000000002');
@@ -65,6 +66,7 @@ INSERT INTO public.vet_appointments (id, pet_id, reason, vet_visit_id, deleted_a
 \o /dev/null
 \set A '''aaaaaaaa-0000-4000-8000-000000000001'''
 \set B '''bbbbbbbb-0000-4000-8000-000000000002'''
+\set C '''cccccccc-0000-4000-8000-000000000003'''
 
 -- ── G1: a deleted booking is not restored ────────────────────────────────────
 SELECT probe('X owner deletes an open booking (the move''s tombstone)', 'authenticated', :A,
@@ -217,6 +219,24 @@ SELECT probe('X stranger upsert naming the victim''s pet, victim released bookin
   $$INSERT INTO public.vet_appointments (id, pet_id, vet_visit_id, deleted_at)
     VALUES ('aaaaaaaa-2222-4000-8000-000000000b03', 'aaaaaaaa-0000-4000-8000-0000000000a1', NULL, NULL)
     ON CONFLICT (id) DO UPDATE SET vet_visit_id = EXCLUDED.vet_visit_id, deleted_at = EXCLUDED.deleted_at$$, '42501');
+-- C-31's shape: a JWT that holds no pet, naming the victim's pair. It answers
+-- alike whether the booking exists, is logged or is deleted.
+SELECT probe('X zero-pet JWT UPDATE clears the link, victim logged booking', 'authenticated', :C,
+  $$UPDATE public.vet_appointments SET vet_visit_id = NULL WHERE id = 'aaaaaaaa-2222-4000-8000-000000000b02'$$, 'ok:0');
+SELECT probe('X zero-pet JWT UPDATE restores, victim deleted booking', 'authenticated', :C,
+  $$UPDATE public.vet_appointments SET deleted_at = NULL WHERE id = 'aaaaaaaa-2222-4000-8000-000000000b04'$$, 'ok:0');
+SELECT probe('X zero-pet JWT upsert naming the victim''s pet, victim logged booking', 'authenticated', :C,
+  $$INSERT INTO public.vet_appointments (id, pet_id, vet_visit_id, deleted_at)
+    VALUES ('aaaaaaaa-2222-4000-8000-000000000b02', 'aaaaaaaa-0000-4000-8000-0000000000a1', NULL, NULL)
+    ON CONFLICT (id) DO UPDATE SET vet_visit_id = EXCLUDED.vet_visit_id, deleted_at = EXCLUDED.deleted_at$$, '42501');
+SELECT probe('X zero-pet JWT upsert naming the victim''s pet, victim deleted booking', 'authenticated', :C,
+  $$INSERT INTO public.vet_appointments (id, pet_id, vet_visit_id, deleted_at)
+    VALUES ('aaaaaaaa-2222-4000-8000-000000000b04', 'aaaaaaaa-0000-4000-8000-0000000000a1', NULL, NULL)
+    ON CONFLICT (id) DO UPDATE SET vet_visit_id = EXCLUDED.vet_visit_id, deleted_at = EXCLUDED.deleted_at$$, '42501');
+SELECT probe('X zero-pet JWT upsert naming the victim''s pet, an id that does not exist', 'authenticated', :C,
+  $$INSERT INTO public.vet_appointments (id, pet_id, vet_visit_id, deleted_at)
+    VALUES ('aaaaaaaa-2222-4000-8000-00000000ffff', 'aaaaaaaa-0000-4000-8000-0000000000a1', NULL, NULL)
+    ON CONFLICT (id) DO UPDATE SET vet_visit_id = EXCLUDED.vet_visit_id, deleted_at = EXCLUDED.deleted_at$$, '42501');
 -- 109 took anon's grant on this table away.
 SELECT probe('X anon clears the link, victim logged booking', 'anon', NULL,
   $$UPDATE public.vet_appointments SET vet_visit_id = NULL WHERE id = 'aaaaaaaa-2222-4000-8000-000000000b02'$$, '42501');
@@ -266,6 +286,14 @@ SELECT 'no policy changed on vet_appointments', 'catalog',
        'vet_appointments_owner_insert,vet_appointments_owner_select,vet_appointments_owner_update',
        string_agg(policyname, ',' ORDER BY policyname), ''
   FROM pg_policies WHERE schemaname = 'public' AND tablename = 'vet_appointments';
+
+-- The stranger and zero-pet refusals never came from either guard.
+INSERT INTO probe_results (label, who, want, got, msg)
+SELECT 'no stranger or zero-pet case reached a guard', 'all', '0',
+       count(*)::text, ''
+  FROM probe_results
+ WHERE (label LIKE 'X stranger%' OR label LIKE 'X zero-pet%' OR label LIKE 'X anon%')
+   AND msg LIKE 'vet_appointments:%';
 
 SELECT n, CASE WHEN want = got THEN 'pass' ELSE 'FAIL' END AS verdict, who, label, want, got, msg FROM probe_results ORDER BY n;
 DO $$ DECLARE bad int; total int; BEGIN

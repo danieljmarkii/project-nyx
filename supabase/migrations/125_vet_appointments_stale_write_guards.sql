@@ -99,9 +99,18 @@
 --     stale cancel carries a NULL link, which guard 2 does refuse.
 --   * A hard DELETE of the visit by its owner (001's FOR ALL policy allows it)
 --     unlinks the booking through the FK. No shipped path hard-deletes a visit.
---   * A DELETE followed by an INSERT of the same booking id is not an UPDATE.
---     Clients hold no DELETE on this table (066), so only the table owner or
---     the service role could do it.
+--   * The reverse of the first: the move lands, then a stale phone logs a
+--     visit from the old, now tombstoned booking. Guard 1 refuses the booking's
+--     write, but the visit is its own row and lands under the first pet with
+--     no booking, while the moved booking stays open under the second.
+--     CUL-2940 and the move's writer own it too.
+--   * A fresh INSERT under a booking's old id is not an UPDATE of it. Clients
+--     hold no DELETE on this table (066), but nothing freezes the primary key,
+--     so an owner's hand-made call can rename a row's id and then insert under
+--     the old one: a deleted booking's id is live again, or a logged booking's
+--     id names an unlinked row. No shipped path renames an id, and it reaches
+--     only the caller's own rows. The class (a tombstone side-stepped by a
+--     write that is not an UPDATE of the row) is CUL-2933.
 --   * The link's target is checked by 066/109's same-pet guard, not here.
 --
 -- RLS: unchanged. No new read path: guard 2's one lookup returns nothing to

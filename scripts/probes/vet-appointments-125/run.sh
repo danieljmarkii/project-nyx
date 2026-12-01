@@ -11,6 +11,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
+# One run at a time per server: the database name is fixed and the three roles are
+# cluster-wide, so a second run (mutants.sh, a reviewer) rebuilds both under the first.
 db="probe_vet_appointments_125"
 case "${PGHOST:-}" in
   /tmp/*|localhost|127.0.0.1) ;;
