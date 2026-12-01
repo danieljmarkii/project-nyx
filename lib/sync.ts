@@ -4406,8 +4406,9 @@ async function takePulledBookingTombstones(
     await db.runAsync(
       `INSERT INTO vet_appointments
         (id, pet_id, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft,
-         vet_visit_id, cancelled_at, deleted_at, created_at, updated_at, synced)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1)
+         vet_visit_id, cancelled_at, deleted_at, created_at, updated_at, synced,
+         sync_attempts, sync_error)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
        ON CONFLICT(id) DO UPDATE SET
          scheduled_at=excluded.scheduled_at,
          clinic_name=excluded.clinic_name, vet_name=excluded.vet_name,
