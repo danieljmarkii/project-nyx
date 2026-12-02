@@ -453,6 +453,29 @@ export function visitLandedSql(table: VisitLinkedTable): string {
 }
 
 /**
+ * A booking released by a deleted visit waits for that visit's tombstone (CUL-2826).
+ *
+ * Deleting a visit clears its booking's `vet_visit_id`, and migration 125 refuses that unlink
+ * while the visit it names is still live on the server (`vet_appointments: a logged booking
+ * keeps its visit`, a TERMINAL 23514). `visitLandedSql` cannot hold the booking: the released
+ * row names no visit any more. So the delete writes the visit's id to the local-only
+ * `released_from_visit_id`, and the booking waits here while that visit is unsent. The visits
+ * drain pushes before the bookings drain, but a visit push that FAILS (offline mid-cycle, a
+ * transient error) would otherwise let the booking go ahead of it, and the refusal would
+ * replace the released booking with the server's linked one (`settleRefusedBookings`).
+ *
+ * A visit that is quarantined holds nothing, as in `visitLandedSql`: there is no landing left
+ * to wait for. The booking goes up and takes the server's answer. The outer statement must
+ * read `vet_appointments` unaliased.
+ */
+export function visitReleasedSql(): string {
+  // visit-read: anyContact — the push-order gate reads only the released visit's sync state.
+  return `NOT EXISTS (SELECT 1 FROM vet_visits gate_rv
+     WHERE gate_rv.id = vet_appointments.released_from_visit_id
+       AND gate_rv.synced = 0 AND gate_rv.sync_error IS NULL)`;
+}
+
+/**
  * A pet's queued diet trials wait together while any one of them waits on its visit.
  *
  * `visitLandedSql` holds only the row that names the visit, and on `diet_trials` that is

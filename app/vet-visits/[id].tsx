@@ -78,6 +78,14 @@ import { forgetDayPlan, readDayPlan } from '../../lib/visitDayPlan';
 import { visitToPlainText } from '../../lib/visitShareText';
 import { isRemoteChannel, recordNoun } from '../../lib/vetContacts';
 import { HOME_KEEPS_ASKING, turnVisitIntoContact } from '../../lib/visitChannel';
+import {
+  VisitDeleteRefused,
+  deleteVetVisit,
+  readVisitDeleteConsequence,
+  visitDeleteConfirm,
+  type VisitDeleteConsequence,
+} from '../../lib/visitDelete';
+import { destructiveConfirm } from '../../lib/haptics';
 import { useVetContactsOn } from '../../hooks/useVetContacts';
 import type { VisitChannel } from '../../lib/vetVisits';
 
@@ -423,6 +431,64 @@ export default function VetVisitScreen() {
       }
     } finally {
       setEditSaving(false);
+    }
+  }
+
+  // ⋯ → *Delete this visit* (CUL-2826, mock §E1). One confirm and no Undo (C-21): notes cannot
+  // be recreated. The confirm is read from the record at the tap, never from the screen, so it
+  // names the photos, the booking and the report line as they stand. Under the page's one lock:
+  // a delete is the last write that moves what an answer means.
+  async function handleDelete() {
+    if (!detail || recordWriting.current) return;
+    const visitId = detail.visit.id;
+    const petId = detail.visit.pet_id;
+    let consequence: VisitDeleteConsequence | null;
+    try {
+      consequence = await readVisitDeleteConsequence(visitId);
+    } catch (err) {
+      console.warn('[vet-visit] delete consequence unread:', err);
+      Alert.alert('That didn’t work', 'Try that again in a moment.');
+      return;
+    }
+    setSheet(null);
+    if (!consequence) {
+      await load();
+      return;
+    }
+    const confirm = visitDeleteConfirm(consequence, petName);
+    Alert.alert(confirm.title, confirm.sentences.join(' '), [
+      { text: 'Keep it', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          destructiveConfirm();
+          void runDelete(visitId, petId);
+        },
+      },
+    ]);
+  }
+
+  async function runDelete(visitId: string, petId: string) {
+    if (recordWriting.current) return;
+    recordWriting.current = true;
+    try {
+      await deleteVetVisit(visitId);
+      // The tombstone goes first; the booking's release waits on it (visitReleasedSql), and the
+      // visits drain sends what waited once it lands.
+      syncPendingVetVisits().catch(console.error);
+      recordWriting.current = false;
+      router.replace(vetPageHref(petId));
+    } catch (err) {
+      recordWriting.current = false;
+      if (err instanceof VisitDeleteRefused) {
+        // Deleted on another phone meanwhile: what the owner asked for is already true.
+        router.replace(vetPageHref(petId));
+        return;
+      }
+      console.warn('[vet-visit] delete failed:', err);
+      Alert.alert('That didn’t delete', 'The visit is still here. Try that again in a moment.');
+      await load();
     }
   }
 
@@ -888,7 +954,7 @@ export default function VetVisitScreen() {
               </TouchableOpacity>
             </View>
           ) : (
-            // ⋯ on a saved visit (mock A3): *Share* now, *Delete this visit* with row 10.
+            // ⋯ on a saved visit (mock A3): *Share* and *Delete this visit* (row 10).
             // No *Edit* (D2) and no pet change (D5).
             <TouchableOpacity
               onPress={() => openSheet('menu')}
@@ -1084,6 +1150,7 @@ export default function VetVisitScreen() {
           }}
           onSave={handleSaveFields}
           onWasContact={contactsOn ? (channel) => void handleWasContact(channel) : undefined}
+          onDelete={() => void handleDelete()}
           channelBusy={channelBusy}
           onPickDate={handlePickDate}
           crossing={crossing}

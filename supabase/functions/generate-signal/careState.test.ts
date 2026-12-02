@@ -252,6 +252,19 @@ Deno.test('a retracted answer is not an answer; the newest live one wins', () =>
   assertEquals(stateOf({ symptoms: STABLE, acks: [a, undo, b] }).ackId, 'b')
 })
 
+Deno.test('CV-10.5 (CUL-2826): a deleted visit\'s "talked about it" stops quieting the concern', () => {
+  // The visit answer quiets the concern while its visit stands.
+  const answer = ack({ id: 'v', daysAgo: 20, source: 'visit_answer' })
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [answer] }).state, 'with_vet')
+  // The delete writes a retraction row (lib/visitDelete.ts): the concern is raised again.
+  const retraction = ack({ id: 'r', daysAgo: 0, source: 'visit_answer', retracts: 'v' })
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [answer, retraction] }).state, 'raised')
+  // And the tombstone alone, before the retraction lands (another phone, a failed push), does the
+  // same: the server reads the visit deleted and the answer is no exam answer (CUL-2841).
+  const onDeleted = ack({ id: 'v', daysAgo: 20, source: 'visit_answer', visit: { channel: 'in_clinic', deleted: true } })
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [onDeleted] }).state, 'raised')
+})
+
 Deno.test('§4.6 meals logged with symptoms not logged: "something logged", never a bare "logged on" (§4.2)', () => {
   // Vomiting logged until the answer, then none; meals every day.
   const sym = events('vomit', everyNth(3, 170, 15))

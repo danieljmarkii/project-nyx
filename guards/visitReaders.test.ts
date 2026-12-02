@@ -275,6 +275,17 @@ const ALLOWED: Record<string, { kinds: readonly Kind[]; why: string }> = {
       'SPOT, stated (C-38): the exemption is file-wide, so a SELECT on either table added ' +
       'here would be excused as a table access.',
   },
+  // ── Deleting a visit (CUL-2826, spec §4.5 D6, CV-10) ──
+  'lib/visitDelete.ts': {
+    kinds: ['table', 'column'],
+    why:
+      'The one writer of vet_visits.deleted_at (deleteVetVisit) and the read for its confirm. ' +
+      'It sets the tombstone, clears vet_visit_id on the courses, trials, documents and the ' +
+      'booking that named the visit, and reads, for the confirm only, the photo count, the ' +
+      'booking\'s question count and the previous live exam (the report window\'s rung 1, ' +
+      'marked exam below). Every number it reads is spoken once in one sentence of the ' +
+      'confirm and reaches no count, coverage line or engine.',
+  },
   'lib/careAnswers.ts': {
     kinds: ['table', 'column'],
     why:
@@ -1064,6 +1075,8 @@ export interface VisitReadSite {
   readonly cls: VisitReadClass | null;
   readonly reason: string | null;
   readonly filtered: boolean;
+  /** The statement filters out deleted visits (CUL-2826, rule 5 below). */
+  readonly live: boolean;
 }
 
 /** The exam readers, by file and number of sites. A change here is a clinical decision. */
@@ -1078,6 +1091,8 @@ const EXAM_SITES: Record<string, number> = {
   // `readVisitPrefill` (a booking is clinic only) and `readVisitConsequence` ("is this the
   // latest visit", the window's question).
   'lib/vetVisits.ts': 2,
+  // The delete confirm's report line: the latest other exam before today (CUL-2826, CV-10.1).
+  'lib/visitDelete.ts': 1,
   // The scope cascade's rung 1 and the composer's since-visit window.
   'supabase/functions/generate-report/index.ts': 1,
   // The care context's visit date (AC 10).
@@ -1088,6 +1103,8 @@ const SQL_READ = /\b(?:FROM|JOIN)\s+vet_visits\b/gi;
 const REST_READ = /\.from\(\s*['"`]vet_visits['"`]\s*\)/g;
 const SQL_EXAM_FILTER = /\bchannel\s*=\s*'in_clinic'/;
 const REST_EXAM_FILTER = /\.eq\(\s*['"`]channel['"`]\s*,\s*['"`]in_clinic['"`]\s*\)/;
+const SQL_LIVE_FILTER = /\bdeleted_at\s+IS\s+NULL\b/i;
+const REST_LIVE_FILTER = /\.is\(\s*['"`]deleted_at['"`]\s*,\s*null\s*\)/;
 const MARKER = /visit-read:\s*(exam|anyContact)\b\s*(?:[—–-]+\s*(.*?))?\s*(?:\*\/)?\s*$/;
 /** How far above a read its marker may sit. */
 const MARKER_WINDOW = 5;
@@ -1133,17 +1150,18 @@ export function scanVisitReadSites(root: string): VisitReadSite[] {
     const src = blankSqlLineComments(blankComments(raw));
     const rel = path.relative(root, abs).split(path.sep).join('/');
     const rawLines = raw.split('\n');
-    const reads: { index: number; filtered: boolean }[] = [];
+    const reads: { index: number; filtered: boolean; live: boolean }[] = [];
     for (const m of src.matchAll(SQL_READ)) {
       const index = m.index ?? 0;
       if (/\bDELETE\s+$/i.test(src.slice(Math.max(0, index - 20), index))) continue;
-      reads.push({ index, filtered: SQL_EXAM_FILTER.test(sqlStatementAt(src, index)) });
+      const stmt = sqlStatementAt(src, index);
+      reads.push({ index, filtered: SQL_EXAM_FILTER.test(stmt), live: SQL_LIVE_FILTER.test(stmt) });
     }
     for (const m of src.matchAll(REST_READ)) {
       const index = m.index ?? 0;
       const chain = restChainAt(src, index, m[0].length);
       if (/^\s*\.(?:upsert|insert|update|delete)\(/.test(chain)) continue;
-      reads.push({ index, filtered: REST_EXAM_FILTER.test(chain) });
+      reads.push({ index, filtered: REST_EXAM_FILTER.test(chain), live: REST_LIVE_FILTER.test(chain) });
     }
     reads.sort((a, b) => a.index - b.index);
     const claimed = new Set<number>();
@@ -1162,7 +1180,7 @@ export function scanVisitReadSites(root: string): VisitReadSite[] {
         reason = m[2]?.trim() || null;
         break;
       }
-      out.push({ file: rel, line, cls, reason, filtered: r.filtered });
+      out.push({ file: rel, line, cls, reason, filtered: r.filtered, live: r.live });
     }
   }
   return out;
@@ -1320,5 +1338,162 @@ describe('the read-class detector, proven by planted violations (C-18)', () => {
     expect(visitReadViolations(sites)).toEqual([]);
     expect(examSiteCounts(sites)).toEqual({});
     expect(examSiteCounts(sites)).not.toEqual({ 'lib/a.ts': 1 });
+  });
+});
+
+// ── Every read leaves deleted visits out, or says why it reads them (CUL-2826, CV-10.6) ─────
+//
+// WHAT THE RULE IS. Since row 10 a visit can be deleted, and a deleted visit is a TOMBSTONE: the
+// row stays, `deleted_at` set (migration 126 refuses a client DELETE). A reader that forgets the
+// filter brings a visit the owner deleted back: onto the vet page, into the report window's
+// rung 1, behind a "talked about it" that should have stopped quieting Home. So every
+// `vet_visits` read either filters (`deleted_at IS NULL` in SQL, `.is('deleted_at', null)` in a
+// PostgREST chain) or sits in the registry below, counted per file, with the reason it must see
+// a tombstone. A registry entry is an exemption (C-32): it is counted, so a second unfiltered
+// read added to a registered file reds too, and every entry must still match.
+//
+// BLIND SPOTS, stated (C-38): the same as rule 1's above (the statement bounds, a helper that
+// takes the table name as a value, an embed); and the filter test is a substring test, so it
+// does not prove the filter binds the `vet_visits` alias in a JOIN.
+
+const TOMBSTONE_READS: Record<string, { count: number; why: string }> = {
+  'lib/careAnswers.ts': {
+    count: 3,
+    why:
+      'By-id reads of the one visit an answer names. Two select deleted_at and refuse a deleted ' +
+      'visit; recordCareAnswer\'s reads the channel only, and an answer it writes on a visit ' +
+      'deleted meanwhile counts for nothing on the server (generate-signal reads deleted_at) and ' +
+      'is retracted by deleteVetVisit\'s second pass.',
+  },
+  'lib/db.ts': { count: 1, why: 'isLocalDataEmpty: "does this phone hold any row", tombstones included.' },
+  'lib/signalUnseen.ts': { count: 1, why: 'Asks only whether a visit is unsent; a tombstone waiting to push is one.' },
+  'lib/sync.ts': {
+    count: 2,
+    why: 'The push: the queue read and the server\'s prior facts. A tombstone is a change that has to travel.',
+  },
+  'lib/syncQueue.ts': {
+    count: 3,
+    why: 'The push-order gates read only sync state; a tombstone waiting to land must still hold what waits on it.',
+  },
+  'lib/vetVisits.ts': {
+    count: 3,
+    why:
+      'readClaimVisits returns `deleted` per visit for the claim rule; readVisitConsequence\'s own ' +
+      'channel by id (a live row the page holds); visitMovedNearBuild looks FOR a deleted visit.',
+  },
+  'supabase/functions/generate-signal/index.ts': {
+    count: 1,
+    why: 'Resolves an answer\'s visit by id with its deleted_at, so an answer on a deleted visit is refused.',
+  },
+};
+
+export function tombstoneReadCounts(sites: readonly VisitReadSite[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const s of sites) if (!s.live) out[s.file] = (out[s.file] ?? 0) + 1;
+  return out;
+}
+
+const HARD_DELETE = [
+  /\.from\(\s*['"`]vet_visits['"`]\s*\)\s*\.delete\(/,
+  /\bDELETE\s+FROM\s+vet_visits\b/i,
+];
+
+/** Product files that remove a `vet_visits` row outright (comments blanked). */
+export function scanVisitHardDeletes(root: string): string[] {
+  const out: string[] = [];
+  for (const abs of SCAN_DIRS.flatMap((d) => walk(path.join(root, d)))) {
+    const raw = fs.readFileSync(abs, 'utf8');
+    if (!raw.includes('vet_visits')) continue;
+    const src = blankComments(raw);
+    if (HARD_DELETE.some((re) => re.test(src))) out.push(path.relative(root, abs).split(path.sep).join('/'));
+  }
+  return out;
+}
+
+describe('CUL-2826 CV-10.6 — a deleted visit is read only where a reader must see it', () => {
+  const sites = scanVisitReadSites(ROOT);
+
+  it('finds filtered and unfiltered reads both (non-vacuity, C-36)', () => {
+    expect(sites.filter((s) => s.live).length).toBeGreaterThanOrEqual(15);
+    expect(sites.some((s) => !s.live)).toBe(true);
+    // The report generator's two pulls and the page's own read are filtered, by name.
+    const live = (f: string) => sites.filter((s) => s.file === f).every((s) => s.live);
+    expect(live('supabase/functions/generate-report/index.ts')).toBe(true);
+    expect(live('lib/visitWindow.ts')).toBe(true);
+    expect(live('lib/visitDelete.ts')).toBe(true);
+  });
+
+  it('every unfiltered read is a registered tombstone reader, counted per file', () => {
+    expect(tombstoneReadCounts(sites)).toEqual(
+      Object.fromEntries(Object.entries(TOMBSTONE_READS).map(([f, e]) => [f, e.count])),
+    );
+  });
+
+  it('every registered file says why it must see a tombstone', () => {
+    for (const [file, e] of Object.entries(TOMBSTONE_READS)) {
+      expect({ file, long: e.why.length >= 40 }).toEqual({ file, long: true });
+    }
+  });
+
+  it('nothing removes a vet_visits row outright (migration 126 makes it fail silently)', () => {
+    expect(scanVisitHardDeletes(ROOT)).toEqual([]);
+  });
+});
+
+describe('the tombstone and hard-delete detectors, proven by planted violations (C-18)', () => {
+  let root = '';
+  beforeEach(() => {
+    root = createFixtureRoot('visit-tombstone', ['lib', 'supabase/functions/generate-report']);
+  });
+  afterEach(() => {
+    removeFixtureRoot(root);
+    root = '';
+  });
+
+  it('REDS an unfiltered read (SQL and PostgREST), and passes it filtered', () => {
+    writeFixture(root, 'lib/a.ts', [
+      '// visit-read: anyContact — the list shows every contact the owner logged',
+      'const q = `SELECT id FROM vet_visits WHERE pet_id = ?`;',
+      '',
+    ].join('\n'));
+    writeFixture(root, 'supabase/functions/generate-report/b.ts', [
+      '// visit-read: anyContact — the list shows every contact the owner logged',
+      "const r = await sb.from('vet_visits').select('id').eq('pet_id', p);",
+      '',
+    ].join('\n'));
+    expect(tombstoneReadCounts(scanVisitReadSites(root))).toEqual({
+      'lib/a.ts': 1, 'supabase/functions/generate-report/b.ts': 1,
+    });
+    writeFixture(root, 'lib/a.ts', [
+      '// visit-read: anyContact — the list shows every contact the owner logged',
+      'const q = `SELECT id FROM vet_visits WHERE pet_id = ? AND deleted_at IS NULL`;',
+      '',
+    ].join('\n'));
+    writeFixture(root, 'supabase/functions/generate-report/b.ts', [
+      '// visit-read: anyContact — the list shows every contact the owner logged',
+      "const r = await sb.from('vet_visits').select('id').eq('pet_id', p).is('deleted_at', null);",
+      '',
+    ].join('\n'));
+    expect(tombstoneReadCounts(scanVisitReadSites(root))).toEqual({});
+  });
+
+  it('does NOT take a NOT NULL filter, or the column in the select list, for the filter', () => {
+    writeFixture(root, 'lib/a.ts', [
+      '// visit-read: anyContact — the list shows every contact the owner logged',
+      'const q = `SELECT id, deleted_at FROM vet_visits WHERE deleted_at IS NOT NULL`;',
+      '',
+    ].join('\n'));
+    expect(tombstoneReadCounts(scanVisitReadSites(root))).toEqual({ 'lib/a.ts': 1 });
+  });
+
+  it('REDS a hard delete in either spelling, and ignores one in a comment or another table', () => {
+    writeFixture(root, 'lib/a.ts', "await supabase.from('vet_visits')\n  .delete().eq('id', id);\n");
+    writeFixture(root, 'lib/b.ts', 'await db.runAsync(`DELETE FROM vet_visits WHERE id = ?`, [id]);\n');
+    writeFixture(root, 'lib/c.ts', [
+      "// await supabase.from('vet_visits').delete()",
+      "await supabase.from('vet_visit_attachments').delete().eq('id', id); // vet_visits",
+      '',
+    ].join('\n'));
+    expect(scanVisitHardDeletes(root).sort()).toEqual(['lib/a.ts', 'lib/b.ts']);
   });
 });
