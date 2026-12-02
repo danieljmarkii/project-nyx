@@ -70,15 +70,15 @@ const MOTION_DIR = 'components/motion/';
  * its count falls, and never raise one.
  */
 const CEILINGS = {
-  colour: 8,
+  colour: 7, // 8 until CUL-2825 (Get ready and Take notes retired)
   fontSize: 22, // 71 until CUL-1910 moved food capture onto the kit; 48 after CUL-1911 (the pet profile); 41 after CUL-1908; 23 after CUL-1909 (the event editor); 22 after CUL-1912 (the event detail)
-  lineHeight: 61, // 67 until CUL-1909; 66 after it; 62 after CUL-1912; 61 after CUL-2754 (the five-field visit edit retired)
+  lineHeight: 59, // 67 until CUL-1909; 66 after it; 62 after CUL-1912; 61 after CUL-2754 (the five-field visit edit retired); 59 after CUL-2825 (Get ready and Take notes retired)
   letterSpacing: 8,
-  spacing: 290, // 336 until CUL-1909; 317 after it; 300 after CUL-1912; 299 after CUL-2243 (a card inset named, not tokenised); 297 after CUL-2278 (Patterns' ranges onto SegmentedControl); 296 after CUL-2297 (the notes hint's 2pt is spaceMicro); 295 after CUL-2754 (the five-field visit edit retired); 293 after CUL-2767 (the plan rows' glyph inset named); 290 after CUL-2928 (the Vet card onto spacing tokens)
+  spacing: 280, // 336 until CUL-1909; 317 after it; 300 after CUL-1912; 299 after CUL-2243 (a card inset named, not tokenised); 297 after CUL-2278 (Patterns' ranges onto SegmentedControl); 296 after CUL-2297 (the notes hint's 2pt is spaceMicro); 295 after CUL-2754 (the five-field visit edit retired); 293 after CUL-2767 (the plan rows' glyph inset named); 290 after CUL-2928 (the Vet card onto spacing tokens); 280 after CUL-2825 (Get ready and Take notes retired)
   radius: 72, // 75 until CUL-1912; 72 after CUL-2278
   duration: 90,
-  whorlSpinner: 37, // 43 until CUL-1912; 37 after CUL-2754
-  hitTarget: 161, // added by CUL-2144 at 199, 2026-10-23; 198 after CUL-658 moved IntakeFirstMealSheet's row; 195 after CUL-1910; 188 after CUL-1911; 176 after CUL-1908; 162 after CUL-1912; 161 after CUL-2754
+  whorlSpinner: 36, // 43 until CUL-1912; 37 after CUL-2754; 36 after CUL-2825 (Get ready and Take notes retired)
+  hitTarget: 159, // added by CUL-2144 at 199, 2026-10-23; 198 after CUL-658 moved IntakeFirstMealSheet's row; 195 after CUL-1910; 188 after CUL-1911; 176 after CUL-1908; 162 after CUL-1912; 161 after CUL-2754; 159 after CUL-2825 (Get ready and Take notes retired)
 } as const;
 
 type Category = keyof typeof CEILINGS;

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { type HostInstance, type LayoutChangeEvent, Platform, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { FileText, Pill, Stethoscope, Utensils } from 'lucide-react-native';
+import { FileText, Pill, Utensils } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { ChipGroup } from '../ui/ChipGroup';
 import { PrimaryButton } from '../ui/PrimaryButton';
@@ -31,17 +31,6 @@ import {
   START_COURSE_TITLE,
   WHAT_THE_VET_SENT,
 } from '../../lib/vetContactAfter';
-import type { HomeConcernRow } from '../../lib/careVisitConcerns';
-
-/** The owner's answer about one concern Home was raising (EN-9, care-state spec §3.2). Only
- *  *Talked about it* writes anything; the other two write nothing (§3.2). */
-export type HomeConcernAnswer = 'talked' | 'not_this_time' | 'later';
-
-const CONCERN_OPTIONS = [
-  { value: 'talked', label: 'Talked about it' },
-  { value: 'not_this_time', label: 'Not this time' },
-  { value: 'later', label: 'Later' },
-];
 
 /** The running trial, as this screen needs it — the trial's own numbers stay its own. */
 export interface TrialRow {
@@ -183,16 +172,6 @@ export interface AfterVisitBodyProps {
   paperworkCount: number;
   onAddPaperwork: () => void;
 
-  /** EN-9 (Engines v3 PR-35): the concerns Home was raising, each with the owner's answer.
-   *  Empty with the Engines v3 flag off, and then no section renders. */
-  homeConcerns?: ReadonlyArray<HomeConcernRow>;
-  concernAnswers?: Readonly<Record<string, HomeConcernAnswer>>;
-  onConcernAnswer?: (row: HomeConcernRow, answer: HomeConcernAnswer) => void;
-  /** A reopened visit: the signs its record already answers *Talked about it* for. They
-   *  render settled, because a chip moved off it would write nothing and the record would
-   *  still say it (an answer is taken back by a retraction, not here). */
-  answeredOnRecord?: ReadonlySet<string>;
-
   /** The row whose write is in flight, so only that row goes inert. */
   busyRow: string | null;
   saving: boolean;
@@ -248,8 +227,7 @@ export function AfterVisitBody(props: AfterVisitBodyProps) {
     extendedTrial = null, onExtendTrial, extendRefusal = null, onExtendChoiceChange,
     nextVisitAt, recheckBooking = null, onSetNextVisit, onBookRecheck, onOpenRecheck, recheckRowRef, paperworkCount, onAddPaperwork,
     busyRow, saving, onSave,
-    homeConcerns = [], concernAnswers = {}, onConcernAnswer,
-    linkedCourseIds, answeredOnRecord, trialHeldElsewhere = false, heldTrialLabel = null, reopened = false, savesAsTyped = false, visitLabel = null, dateNote = null, onPlanLayout,
+    linkedCourseIds, trialHeldElsewhere = false, heldTrialLabel = null, reopened = false, savesAsTyped = false, visitLabel = null, dateNote = null, onPlanLayout,
     contact = null, channelChips = null,
   } = props;
   const [showDayPicker, setShowDayPicker] = useState(false);
@@ -612,35 +590,6 @@ export function AfterVisitBody(props: AfterVisitBodyProps) {
               onPress={contact.onAddDocument}
               busy={busyRow === 'paperwork'}
             />
-          </View>
-        </>
-      ) : null}
-
-      {/* What Home was raising (EN-9; mock round 2 §08 frame 4): one row per concern, the
-          ones ticked in the room arriving as *Talked about it*. Saving writes that answer
-          against this visit; *Not this time* and *Later* write nothing (§3.2). */}
-      {!contact && homeConcerns.length > 0 && onConcernAnswer ? (
-        <>
-          <SectionLabel label="What Home was raising" header style={styles.planLabel} />
-          <View style={styles.plan} testID="after-visit-home-concerns">
-            {homeConcerns.map((c) => answeredOnRecord?.has(c.sign) ? (
-              <PlanSettledRow
-                key={c.sign}
-                glyph={<Stethoscope size={16} color={theme.colorTextTertiary} strokeWidth={2} />}
-                title={c.title}
-                subtitle="Talked about it at this visit"
-              />
-            ) : (
-              <PlanChipRow
-                key={c.sign}
-                glyph={<Stethoscope size={16} color={theme.colorEventSymptomInk} strokeWidth={2} />}
-                title={c.title}
-                options={CONCERN_OPTIONS}
-                value={concernAnswers[c.sign] ?? 'later'}
-                onChange={(next) => onConcernAnswer(c, next as HomeConcernAnswer)}
-                busy={saving}
-              />
-            ))}
           </View>
         </>
       ) : null}

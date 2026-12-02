@@ -1006,7 +1006,8 @@ describe('one clock, everywhere in this module', () => {
 // placement shortcuts, placement walking past another lane's row, a strict null check
 // on an older cache's missing food field, and a swapped engine order. The screen's
 // wiring (the declines dropped, or only the first passed) is proven red in
-// `app/rundown.getready.test.tsx`, and the loader's in `lib/dietTrialFacts.test.ts`.
+// `app/vet-visits/[id].booked.test.tsx` (the Booked face; Get ready's own suite retired with
+// the screen, CUL-2825), and the loader's in `lib/dietTrialFacts.test.ts`.
 //
 // Two mutants survive and are EQUIVALENT in production, stated rather than tested
 // around: removing the label `.trim()` (both sides already trim), and removing the

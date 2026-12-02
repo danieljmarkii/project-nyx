@@ -5,9 +5,9 @@ import { theme } from '../../constants/theme';
 import { SectionLabel } from '../ui/SectionLabel';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
-import { CareAnswerRow } from './CareAnswerRow';
+import { CareAnswerRow, TALKED_ABOUT_IT } from './CareAnswerRow';
 import type { VisitFace } from './FaceLine';
-import { PlanActionRow, PlanDoorRow, PlanSettledRow } from './PlanRows';
+import { PlanActionRow, PlanDoorRow } from './PlanRows';
 import { QuestionRow } from './QuestionRow';
 import { VisitPageHeader } from './VisitPageHeader';
 import { visitDocumentLabel } from './VisitDetailBody';
@@ -41,10 +41,9 @@ import type { VisitResultsSource } from '../../lib/visitPaperwork';
 // and leaves the one row that adds to it, and neighbouring add rows share a card, so a
 // visit that is a date and a place shows one short list rather than four empty headings.
 //
-// UNTIL ROWS 06 AND 11 LAND (CV-02.6), the plan's *Set* and *Book it* open How did it go?
-// at the plan, through `onOpenPlan`. Each of those rows retires its own door. Row 05
-// retired *Add*'s: with `onAddToVisit` the row opens the page's own sheet, and a plan or
-// paperwork row opens the sheet that takes it off, moves it or opens it (CV-05).
+// NO DOOR LEAVES FOR HOW DID IT GO? (row 13, CUL-2825). *Add to this visit*, *Set* and *Book
+// it* are each a required callback into the host's own sheet or the booking flow, and a plan
+// or paperwork row opens the sheet that takes it off, moves it or opens it (CV-05).
 
 /** The cap on the notes, in lines. Read by the structural test that guards the fold. */
 export const NOTES_LINE_CAP = 4;
@@ -62,6 +61,13 @@ export interface VisitPageCareAnswer {
   detail: string;
 }
 
+/** One concern this visit can still answer, already in the owner's words. */
+export interface VisitPageConcern {
+  sign: string;
+  title: string;
+  detail: string;
+}
+
 export interface VisitPageProps {
   face: VisitFace;
   detail: VetVisitDetail;
@@ -74,12 +80,19 @@ export interface VisitPageProps {
   /** The answer whose retraction is in flight, if any. */
   careBusyId?: string | null;
   onShowOnHomeAgain: (answerId: string) => void;
+  /**
+   * The concerns Home is still raising that this visit can answer (CV-13.4): one
+   * *Talked about it* row each, under the answers already given. Empty when there are none
+   * or Home's concerns could not be read; the page then says nothing about them.
+   */
+  concernsToAnswer?: ReadonlyArray<VisitPageConcern>;
+  /** The sign whose answer is being written, if any. */
+  concernBusySign?: string | null;
+  onTalkedAbout?: (sign: string) => void;
   /** *Edit* on Notes, and the empty visit's *What the vet said* row. */
   onEditNotes: () => void;
   /** A fact row: the page's sheet, on that one field. */
   onEditFact: (field: VisitFactField) => void;
-  /** *Set*, *Book it* and *Add to this visit*: How did it go?, at the plan (CV-02.6). */
-  onOpenPlan: () => void;
   /** A course row's door (`lib/visitPlanDoors.ts`); null leaves the row as text. */
   courseDoor: (med: VetVisitDetail['medications'][number]) => (() => void) | null;
   /** A trial row's door; null leaves the row as text. */
@@ -102,11 +115,8 @@ export interface VisitPageProps {
   registerQuestionRow?: (questionId: string, node: HostInstance | null) => void;
   /** *Reports for this visit*, drawn by the host (`VisitReports` reads for itself). */
   reports?: ReactNode;
-  /**
-   * *Add to this visit* (row 05, CV-05.1): the page's own sheet. With it the row no longer
-   * opens How did it go? (CV-02.6: this row retires that door). Absent, the row keeps it.
-   */
-  onAddToVisit?: () => void;
+  /** *Add to this visit* (row 05, CV-05.1): the page's own sheet. */
+  onAddToVisit: () => void;
   /**
    * A plan row's sheet (CV-05.2, CV-05.3): take the course or trial off this visit, move
    * it, or open it. With it every plan row is a button, whatever its door; the door is
@@ -117,14 +127,11 @@ export interface VisitPageProps {
   onOpenPaperwork?: (document: { groupId: string; title: string }) => void;
   /** Each plan and paperwork row's node, so the host can return focus to the row a sheet opened from. */
   registerLinkRow?: (key: string, node: HostInstance | null) => void;
-  /**
-   * The recheck's sheet (row 06, CV-06.1): change the date or clear it, or set one where
-   * the visit names none. With it the recheck row no longer opens How did it go?. Absent,
-   * the row keeps that door.
-   */
-  onOpenRecheck?: () => void;
+  /** The recheck's sheet (row 06, CV-06.1): change the date or clear it, or set one where
+   *  the visit names none. */
+  onOpenRecheck: () => void;
   /** *Book it* on the recheck row: the one booking flow, seeded with the date. */
-  onBookRecheck?: () => void;
+  onBookRecheck: () => void;
 }
 
 /** The recheck row's focus key (`registerLinkRow`). */
@@ -138,6 +145,10 @@ export interface VisitLinkedItemRef {
   key: string;
 }
 
+/** The heading over the concerns this visit can still answer: a question, since nothing
+ *  under it has been said yet. */
+export const cameUpLabel = (count: number): string => (count === 1 ? 'Did this come up at the visit?' : 'Did these come up at the visit?');
+
 /** The focus key of a plan or paperwork row (`registerLinkRow`). */
 export const linkRowKey = (kind: 'course' | 'trial' | 'document', id: string) => `${kind}:${id}`;
 
@@ -148,7 +159,8 @@ type Block =
 export function VisitPage(props: VisitPageProps) {
   const {
     face, detail, petName, recheckBooking, careAnswers, careBusyId = null, onShowOnHomeAgain, onEditNotes, onEditFact,
-    onOpenPlan, courseDoor, trialDoor, onOpenDocument, onResultsArrived, pdfAvailable, resultsBusy, onAddQuestion,
+    concernsToAnswer = [], concernBusySign = null, onTalkedAbout,
+    courseDoor, trialDoor, onOpenDocument, onResultsArrived, pdfAvailable, resultsBusy, onAddQuestion,
     onToggleQuestion, onOpenQuestion, registerQuestionRow, reports,
     onAddToVisit, onOpenLinkedItem, onOpenPaperwork, registerLinkRow, onOpenRecheck, onBookRecheck,
   } = props;
@@ -202,7 +214,7 @@ export function VisitPage(props: VisitPageProps) {
       title="Add to this visit"
       subtitle={`From ${petName}’s record only`}
       actionLabel="Add"
-      onPress={onAddToVisit ?? onOpenPlan}
+      onPress={onAddToVisit}
     />
   );
   if (hasPlan) {
@@ -248,7 +260,6 @@ export function VisitPage(props: VisitPageProps) {
             <RecheckLine
               nextVisitAt={visit.next_visit_at}
               booking={recheckBooking}
-              onOpenPlan={onOpenPlan}
               onOpenRecheck={onOpenRecheck}
               onBookRecheck={onBookRecheck}
               rowRef={linkRef(RECHECK_ROW_KEY)}
@@ -367,25 +378,52 @@ export function VisitPage(props: VisitPageProps) {
   }
 
   // ── Talked about at this visit ───────────────────────────────────────────────
-  if (careAnswers.length > 0) {
+  // Answers given, then the concerns still open (CV-13.4). Offered only with a handler: a
+  // row whose press goes nowhere would be a control that is not one.
+  const offered = onTalkedAbout ? concernsToAnswer : [];
+  if (careAnswers.length > 0 || offered.length > 0) {
     blocks.push({
       type: 'section',
       key: 'talked',
       node: (
         <View testID="visit-section-talked">
-          <SectionLabel label="Talked about at this visit" header style={styles.sectionLabel} />
-          <View style={styles.rows}>
-            {careAnswers.map((a) => (
-              <CareAnswerRow
-                key={a.id}
-                testID={`care-answer-${a.id}`}
-                title={a.title}
-                detail={a.detail}
-                busy={careBusyId === a.id}
-                onShowAgain={() => onShowOnHomeAgain(a.id)}
-              />
-            ))}
-          </View>
+          {/* TWO HEADINGS, NEVER ONE (pm-feature-review, CUL-2825). A concern not yet answered
+              under "Talked about at this visit" would be the page saying it was discussed. */}
+          {careAnswers.length > 0 ? (
+            <>
+              <SectionLabel label="Talked about at this visit" header style={styles.sectionLabel} />
+              <View style={styles.rows}>
+                {careAnswers.map((a) => (
+                  <CareAnswerRow
+                    key={a.id}
+                    testID={`care-answer-${a.id}`}
+                    title={a.title}
+                    detail={a.detail}
+                    busy={careBusyId === a.id}
+                    onShowAgain={() => onShowOnHomeAgain(a.id)}
+                  />
+                ))}
+              </View>
+            </>
+          ) : null}
+          {offered.length > 0 ? (
+            <View testID="visit-section-came-up">
+              <SectionLabel label={cameUpLabel(offered.length)} header style={styles.sectionLabel} />
+              <View style={styles.rows}>
+                {offered.map((c) => (
+                  <CareAnswerRow
+                    key={`offer-${c.sign}`}
+                    testID={`care-offer-${c.sign}`}
+                    title={c.title}
+                    detail={c.detail}
+                    actionLabel={TALKED_ABOUT_IT}
+                    busy={concernBusySign === c.sign}
+                    onShowAgain={() => onTalkedAbout?.(c.sign)}
+                  />
+                ))}
+              </View>
+            </View>
+          ) : null}
         </View>
       ),
     });
@@ -543,13 +581,12 @@ function NotesSection({ notes, petName, onEdit }: { notes: string; petName: stri
 // for every reader (`recheckBookingFor`, read by the host), and a booking prints its OWN
 // date and place, never the recheck's.
 function RecheckLine({
-  nextVisitAt, booking, onOpenPlan, onOpenRecheck, onBookRecheck, rowRef,
+  nextVisitAt, booking, onOpenRecheck, onBookRecheck, rowRef,
 }: {
   nextVisitAt: string | null;
   booking: RecheckBooking | null;
-  onOpenPlan: () => void;
-  onOpenRecheck?: () => void;
-  onBookRecheck?: () => void;
+  onOpenRecheck: () => void;
+  onBookRecheck: () => void;
   rowRef?: (node: HostInstance | null) => void;
 }) {
   const glyph = <CalendarPlus size={16} color={theme.colorTextTertiary} strokeWidth={2} />;
@@ -559,11 +596,7 @@ function RecheckLine({
     const subtitle = [booking.when, 'Booked', booking.where].filter(Boolean).join(' · ');
     return (
       <View testID="visit-recheck-booked">
-        {onOpenRecheck ? (
-          <PlanDoorRow glyph={glyph} title="Next visit" subtitle={subtitle} onPress={onOpenRecheck} touchableRef={rowRef} testID="visit-recheck-open" />
-        ) : (
-          <PlanSettledRow glyph={glyph} title="Next visit" subtitle={subtitle} />
-        )}
+        <PlanDoorRow glyph={glyph} title="Next visit" subtitle={subtitle} onPress={onOpenRecheck} touchableRef={rowRef} testID="visit-recheck-open" />
       </View>
     );
   }
@@ -576,7 +609,7 @@ function RecheckLine({
           title={title}
           subtitle={NOT_BOOKED_YET}
           actionLabel="Book it"
-          onPress={onBookRecheck ?? onOpenPlan}
+          onPress={onBookRecheck}
           onOpen={onOpenRecheck}
           openAccessibilityLabel={`${title}, ${NOT_BOOKED_YET}. Change or clear it`}
           openRef={rowRef}
@@ -587,7 +620,7 @@ function RecheckLine({
   }
   return (
     <View testID="visit-recheck-none">
-      <PlanActionRow glyph={glyph} title="No recheck set" actionLabel="Set" onPress={onOpenRecheck ?? onOpenPlan} />
+      <PlanActionRow glyph={glyph} title="No recheck set" actionLabel="Set" onPress={onOpenRecheck} />
     </View>
   );
 }

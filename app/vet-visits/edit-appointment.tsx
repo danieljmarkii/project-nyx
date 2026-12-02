@@ -10,6 +10,7 @@ import {
   AppointmentEditBody,
   type AppointmentEditFields,
 } from '../../components/vetvisits/AppointmentEditBody';
+import { vetPageHref } from '../../lib/visitPageDoors';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { syncPendingVetAppointments } from '../../lib/sync';
 import {
@@ -28,13 +29,13 @@ import { useSnackbarStore } from '../../store/snackbarStore';
 
 // Changing a booked appointment (CUL-952; mock E4).
 //
-// The screen the app has been pointing at nothing for: `GetReadyHeader`'s ⋯ item is
-// literally called *Change the appointment* and pushed `/vet-visits`, whose only
+// The screen the app had been pointing at nothing for: Get ready's ⋯ item (a screen since
+// retired, CUL-2825) was literally called *Change the appointment* and pushed `/vet-visits`, whose only
 // control is *Add* — so following the app's own instruction booked a SECOND
 // appointment beside the one the owner meant to move.
 //
-// A `?appointment=` param rather than a path segment, matching its three siblings
-// (`at-the-vet`, `after`, `edit`) and for the same reason `edit.tsx` gives:
+// A `?appointment=` param rather than a path segment, for the reason the retired
+// `edit.tsx` gave:
 // `app/vet-visits/[id].tsx` owns that segment for the visit's own screen, and a
 // second dynamic route under it would be two screens with one address.
 export default function EditAppointmentScreen() {
@@ -104,7 +105,8 @@ export default function EditAppointmentScreen() {
 
   function leave() {
     if (router.canGoBack()) router.back();
-    else router.replace('/vet-visits');
+    // The booking's pet's vet page, never the active pet's (CUL-2825; C-9).
+    else router.replace(vetPageHref(appointment?.pet_id));
   }
 
   async function handleSave() {
@@ -194,7 +196,7 @@ export default function EditAppointmentScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Header
         leading="back"
-        onLeadingPress={() => (router.canGoBack() ? router.back() : router.replace('/vet-visits'))}
+        onLeadingPress={leave}
       />
       {loading ? (
         <View style={styles.centre}>

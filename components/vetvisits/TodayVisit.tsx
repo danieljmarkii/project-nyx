@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, KeyboardAvoidingView, Linking, Platform, ScrollView, Share, StyleSheet, type HostInstance } from 'react-native';
+import { Alert, KeyboardAvoidingView, Linking, Platform, ScrollView, Share, StyleSheet, type HostInstance, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { theme } from '../../constants/theme';
 import { useBookedVisit } from '../../hooks/useBookedVisit';
@@ -22,11 +22,12 @@ import {
   restoreVetAppointment,
 } from '../../lib/vetVisits';
 import { pendingPlanLine } from '../../lib/visitDaySave';
-import { petRundownHref } from '../../lib/visitPageDoors';
+import { petRundownHref, vetPageHref } from '../../lib/visitPageDoors';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { AddQuestionSheet } from './AddQuestionSheet';
 import { RecheckQuestions } from '../trialScreen/RecheckQuestions';
+import { WorthRaisingList } from './WorthRaisingList';
 import { BookedFace } from './BookedFace';
 import { BookingMenuSheet } from './BookingMenuSheet';
 import { EndTrialReasonSheet } from './EndTrialReasonSheet';
@@ -61,9 +62,19 @@ export interface TodayVisitProps {
   renderState: (state: 'loading' | 'failed' | 'missing', retry: () => void) => ReactNode;
   /** Hands the header its ⋯ once there is a booking to act on, and takes it back after. */
   onMenuChange: (open: (() => void) | null) => void;
+  /** The booking's pet once it is read, so the host's Back can land on that pet's vet page. */
+  onPet?: (petId: string) => void;
+  /**
+   * Home's *Add a question* (row 13): true opens the add sheet once the booking is up. The
+   * host's ref, cleared here BEFORE the sheet opens (C-22): a re-render never re-opens it.
+   */
+  askOnArrival?: { current: boolean };
+  /** No booking answers this id (cancelled, deleted, or never one). The host decides what a
+   *  reminder's stale tap does; called again when the pet list answers. */
+  onMissing?: () => void;
 }
 
-export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: TodayVisitProps) {
+export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onPet, askOnArrival, onMissing }: TodayVisitProps) {
   const pets = usePetStore((s) => s.pets);
   const showSnackbar = useSnackbarStore((s) => s.show);
   const online = useIsOnline();
@@ -79,9 +90,12 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
   });
   const { appointment, status } = today;
   const isBooked = status === 'ready' && appointment !== null && today.face === 'booked';
-  // The Booked face's own reads. Handed no booking on the Today face, so they do not run.
+  // What the record raises, and the Booked face's reminder state. Read on BOTH faces of a
+  // booking (CUL-2825): on the day, *Get ready* lands on the Today face, and the rows the
+  // retired Get ready screen led with (a Signal sentence, an appetite check, the trial's
+  // line) have to be on the page that goes into the room.
   const booked = useBookedVisit({
-    appointment: isBooked ? appointment : null,
+    appointment: status === 'ready' ? appointment : null,
     petName: resolveRecordPetName(pets, appointment?.pet_id),
   });
   // Bumped on focus, so *Reports for this visit* re-reads on the way back from the report.
@@ -107,6 +121,24 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
     onMenuChangeRef.current(ready ? () => setSheet({ kind: 'menu' }) : null);
     return () => onMenuChangeRef.current(null);
   }, [ready]);
+
+  const arrival = useRef({ onPet, onMissing });
+  arrival.current = { onPet, onMissing };
+  const bookingPetId = appointment?.pet_id ?? null;
+  useEffect(() => {
+    if (bookingPetId) arrival.current.onPet?.(bookingPetId);
+  }, [bookingPetId]);
+  const petsLoaded = usePetStore((s) => s.petsLoaded);
+  useEffect(() => {
+    if (status === 'missing') arrival.current.onMissing?.();
+  }, [status, petsLoaded]);
+  useEffect(() => {
+    if (!ready || !askOnArrival?.current) return;
+    askOnArrival.current = false;
+    setSheet({ kind: 'add' });
+    // The param is spent: a re-focus reads a clean route.
+    router.setParams({ ask: undefined });
+  }, [ready, askOnArrival]);
 
   // The open question's id, in a ref so the close handler reads it without an impure updater.
   const openQuestionId = useRef<string | null>(null);
@@ -179,7 +211,8 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
     });
     // The page has nothing left to show: back to where the owner came from.
     if (router.canGoBack()) router.back();
-    else router.replace('/vet-visits');
+    // The booking's pet's vet page, never the active pet's (CUL-2825; C-9).
+    else router.replace(vetPageHref(appointment!.pet_id));
   }
 
   function changeAppointment() {
@@ -282,6 +315,33 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange }: T
           ) : (
             <TodayFace
               petName={petName}
+              raised={
+                // Nothing to raise and every read answered: no card, so the face is as it
+                // was. A read still out, one that failed, or a gap in what could be read
+                // each draws, because none of them is a quiet record (C-12).
+                booked.worthRaising.rows.length > 0 ||
+                booked.worthRaising.signalUnavailable ||
+                booked.worthRaising.intakeUnavailable ||
+                booked.recordState !== 'ready' ? (
+                  <View testID="today-section-raised">
+                    <WorthRaisingList
+                      heading="Worth raising"
+                      worthRaising={booked.worthRaising}
+                      recordState={booked.recordState === 'ready' ? undefined : booked.recordState}
+                      onRetryRecord={booked.retryRecord}
+                      questions={[]}
+                      onOpenQuestion={() => undefined}
+                      petName={petName}
+                      renderRecheck={(recheck) => (
+                        <RecheckQuestions
+                          recheck={recheck}
+                          onOpenDoses={() => router.push({ pathname: '/trial-exposures', params: { pet: appointment.pet_id } })}
+                        />
+                      )}
+                    />
+                  </View>
+                ) : null
+              }
               eyebrow={eyebrow}
               spoken={spoken}
               subtitle={subtitle}

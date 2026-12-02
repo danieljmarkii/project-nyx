@@ -1,5 +1,7 @@
 import { CARE_SIGNS } from './careState';
-import { careSignName, shownOnHomeAgainMessage, visitCareAnswerLine } from './visitCareAnswers';
+import {
+  careSignName, shownOnHomeAgainMessage, TALKED_ABOUT_NOT_WRITTEN, talkedAboutMessage, visitCareAnswerLine, visitConcernLine,
+} from './visitCareAnswers';
 import type { VisitCareAnswer } from './careAnswers';
 
 // Correct the visit row 02 (CUL-2817, CV-02.4): a Talked about row says the sign and the
@@ -45,5 +47,30 @@ describe('shownOnHomeAgainMessage', () => {
     const msg = shownOnHomeAgainMessage(answer(), 'Nyx');
     expect(msg).toBe('Home can raise Vomit for Nyx again.');
     expect(msg).not.toContain('!');
+  });
+});
+
+// Row 13 (CUL-2825; CV-13.4): the *Talked about it* row's words.
+describe('the concern a visit can still answer', () => {
+  it('names the sign as the answered row will, and asks; no count, no title from today’s Signal (C-3)', () => {
+    expect(visitConcernLine('vomit')).toEqual({
+      sign: 'vomit', title: careSignName('vomit'), detail: 'Home is raising this. Mark it if it came up, and Home counts it as discussed with your vet.',
+    });
+  });
+
+  it('every sign an answer may name has words, and none says the concern is closed', () => {
+    const closing = /handled|done|all set|resolved|dismissed|acknowledged|!/i;
+    for (const sign of CARE_SIGNS) {
+      const line = visitConcernLine(sign);
+      expect(line.title.length).toBeGreaterThan(0);
+      for (const text of [line.title, line.detail, talkedAboutMessage(sign), TALKED_ABOUT_NOT_WRITTEN.title, TALKED_ABOUT_NOT_WRITTEN.body]) {
+        expect(text).not.toMatch(closing);
+      }
+    }
+  });
+
+  it('the snackbar says what was recorded, never that Home went quiet (the server decides)', () => {
+    expect(talkedAboutMessage('vomit')).toBe(`${careSignName('vomit')} is marked as talked about at this visit.`);
+    expect(talkedAboutMessage('vomit')).not.toMatch(/quiet|stop|won’t|no longer/i);
   });
 });

@@ -7,6 +7,7 @@ import { colorRoles, theme } from '../../constants/theme';
 import { Header } from '../../components/ui';
 import { ThemedText } from '../../components/ui/ThemedText';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
+import { AddMedicationModal } from '../../components/profile/AddMedicationModal';
 import { StartTrialModal } from '../../components/profile/StartTrialModal';
 import { TodayVisit } from '../../components/vetvisits/TodayVisit';
 import { VisitDetailBody } from '../../components/vetvisits/VisitDetailBody';
@@ -46,13 +47,26 @@ import {
 import { syncPendingDietTrials, syncPendingMedications, syncPendingVetVisits } from '../../lib/sync';
 import {
   CareAnswerRefused,
+  VisitAnswerNotWritten,
+  VISIT_ANSWER_SOURCE,
   pushCareAnswers,
   readVisitCareAnswerRows,
   restoreCareAnswer,
   retractVisitSignAnswers,
   type VisitCareAnswer,
 } from '../../lib/careAnswers';
-import { shownOnHomeAgainMessage, visitCareAnswerLine } from '../../lib/visitCareAnswers';
+import {
+  shownOnHomeAgainMessage,
+  TALKED_ABOUT_NOT_WRITTEN,
+  talkedAboutMessage,
+  visitCareAnswerLine,
+  visitConcernLine,
+} from '../../lib/visitCareAnswers';
+import { answerConcernAtVisit, readConcernsToOffer } from '../../lib/visitConcernAnswer';
+import type { CareSign } from '../../lib/careState';
+import type { HomeConcernRow } from '../../lib/careVisitConcerns';
+import { vetPageHref } from '../../lib/visitPageDoors';
+import { VISIT_NO_LONGER_BOOKED } from '../../lib/vetReminders';
 import { visitAnchorsAnything } from '../../lib/vetVisitPlan';
 import { readTrialScreenTrialId } from '../../lib/dietTrialFacts';
 import { useSnackbarStore } from '../../store/snackbarStore';
@@ -63,14 +77,25 @@ import { isDocumentPickerAvailable } from '../../lib/vetDocumentCapture';
 import { forgetDayPlan, readDayPlan } from '../../lib/visitDayPlan';
 import { visitToPlainText } from '../../lib/visitShareText';
 import { isRemoteChannel, recordNoun } from '../../lib/vetContacts';
+import { HOME_KEEPS_ASKING, turnVisitIntoContact } from '../../lib/visitChannel';
+import { useVetContactsOn } from '../../hooks/useVetContacts';
+import type { VisitChannel } from '../../lib/vetVisits';
 
 // One visit: the one page's Visited face (Correct the visit row 02, CUL-2817; spec §4.5).
 //
 // A CLINIC VISIT is `VisitPage`: no *Edit* (D2), ⋯ holds *Share*, and each fact corrects in
-// the page's one sheet. *Set*, *Add to this visit* and *Book it* still open How did it go?
-// at the plan until rows 05, 06 and 11 retire those doors (CV-02.6). A CALL, TEXT OR EMAIL
-// keeps its shipped page and its own *Edit* sheet (Vet contacts R12): the Visited face is
-// drawn for an exam.
+// the page's one sheet. A CALL, TEXT OR EMAIL keeps its shipped page and its own *Edit* sheet
+// (Vet contacts R12): the Visited face is drawn for an exam.
+//
+// EVERY DOOR LANDS HERE, AND NONE LEAVES FOR A RETIRED SCREEN (row 13, CUL-2825; CV-13).
+// *Something new* on a visit starts the medication or the trial in this page's one Modal,
+// with the visit as its origin. The one door left to `app/vet-visits/after.tsx` is a
+// contact's *Add to the plan*: that file is the contact screen now and nothing else
+// (`guards/visitDoors.test.ts`).
+//
+// *TALKED ABOUT IT* IS GIVEN HERE (CV-13.4; the PM's ruling on CUL-2941). The concerns Home
+// is still raising that this visit can answer are read with the visit, and a press goes
+// through `lib/visitConcernAnswer.ts`, which asks the record again before it writes.
 //
 // THE HOST OWNS EVERY READ AND WRITE. The visit, its booking, the booking that answers its
 // recheck, the answers given at it and which trial the trial screen would show are each read
@@ -88,7 +113,18 @@ import { isRemoteChannel, recordNoun } from '../../lib/vetContacts';
 // `deleted_at` — a control that soft-deletes a visit the live report still counts
 // would move nothing an owner can see.
 export default function VetVisitScreen() {
-  const { id: routeId } = useLocalSearchParams<{ id: string }>();
+  const { id: routeId, ask, pet: reminderPet } = useLocalSearchParams<{ id: string; ask?: string; pet?: string }>();
+  // Home's *Add a question* arrives with `ask=1`: the booking's add sheet opens once. Held in
+  // a ref armed from its initialiser, never re-read from the route (C-22).
+  const askOnArrival = useRef(ask === '1');
+  // A reminder's tap names its pet (CUL-2729). If its booking is gone (cancelled since), the
+  // owner is sent to THAT pet's vet page and told why, once.
+  const staleTapPet = useRef(typeof reminderPet === 'string' && reminderPet.length > 0 ? reminderPet : null);
+  // What the door said before any read answered: Back during the first read still lands on
+  // that pet's page. An id the account does not hold falls back to the active pet there.
+  const arrivalPet = typeof reminderPet === 'string' && reminderPet.length > 0 ? reminderPet : null;
+  // The pet of the booking on screen, for Back on a cold start.
+  const [bookingPetId, setBookingPetId] = useState<string | null>(null);
   // The visit a booking on this route became (row 11): set by *Save* on the Today face, or
   // by opening a booking that is already logged. It wins over the route's id from then on.
   const [turnedVisitId, setTurnedVisitId] = useState<string | null>(null);
@@ -97,6 +133,8 @@ export default function VetVisitScreen() {
   const [bookingMenu, setBookingMenu] = useState<(() => void) | null>(null);
   // *Switched* was chosen on the day: the trial setup opens once the visit is on screen.
   const [trialSetup, setTrialSetup] = useState(false);
+  // *Something new* → a medication: its setup, opened once the sheet that offered it is down.
+  const [medicationSetup, setMedicationSetup] = useState(false);
   // The setup was left for `/food-capture`; consumed once on the way back (C-22).
   const resumeTrialSetup = useRef(false);
   const pets = usePetStore((s) => s.pets);
@@ -112,6 +150,12 @@ export default function VetVisitScreen() {
   // is How did it go?, as shipped. Flag off, *Edit* is what it was for every row.
   const [editing, setEditing] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
+  // CUL-2835, carried over from the retired How did it go? screen: with the vet contacts
+  // switch on, the ⋯ menu can say a saved visit was a call, text or email. PARKED FOR THE PM
+  // (CUL-2825's brief): where this correction lives on the page is a design call, so it sits
+  // behind the same per-account switch it always had and draws nothing without it.
+  const contactsOn = useVetContactsOn();
+  const [channelBusy, setChannelBusy] = useState(false);
   // Probed once per mount, as Vet Files does (B-548): an older binary has no Files picker.
   const [pdfAvailable] = useState(() => isDocumentPickerAvailable());
 
@@ -137,14 +181,26 @@ export default function VetVisitScreen() {
   const [screenTrialId, setScreenTrialId] = useState<string | null>(null);
   const [anchorsReport, setAnchorsReport] = useState(false);
   const [careBusyId, setCareBusyId] = useState<string | null>(null);
+  // The concerns Home is still raising that this visit can answer (CV-13.4). Empty when
+  // there are none AND when they could not be read: the page says nothing either way.
+  const [concerns, setConcerns] = useState<HomeConcernRow[]>([]);
+  const [concernBusySign, setConcernBusySign] = useState<string | null>(null);
   const [sheet, setSheet] = useState<VisitSheetKind | null>(null);
   const [crossing, setCrossing] = useState<{ newDay: string; items: VisitDateCrossing[] } | null>(null);
   const [dateBusy, setDateBusy] = useState(false);
   // Claimed synchronously, before any await: two taps in one frame both read the state
   // above as idle, and a second retraction of one answer is a second row (append-only).
-  const careWriting = useRef(false);
-  const dateWriting = useRef(false);
-  const careRestoring = useRef(false);
+  //
+  // ONE LOCK FOR EVERY WRITE THAT MOVES WHAT AN ANSWER MEANS (adversarial pass, CUL-2825 B1):
+  // an answer given or taken back, the visit's date, and the visit turned into a call. Each
+  // had its own lock, so a *Talked about it* press could run beside a date move whose
+  // "take back the misdated answers" read had already passed, leaving an answer dated a day
+  // the visit no longer has. Held from the tap to the end of the WRITE and released before
+  // the page re-reads, so a take-back tapped while the page is reading is not dropped. A tap
+  // that finds it held does nothing, as a second tap on the same control always did. The
+  // lock is this page's; the writers close their own gaps for any other caller
+  // (`answerVisitConcern`, `moveVisitDateTakingOff`, `lib/visitChannel.ts`).
+  const recordWriting = useRef(false);
   const showSnackbar = useSnackbarStore((s) => s.show);
 
   // ── The visit's questions (row 04, CUL-2818; CV-04) ──────────────────────────────
@@ -203,7 +259,7 @@ export default function VetVisitScreen() {
         console.warn(`[vet-visit] ${label} read failed:`, err);
         return fallback;
       };
-      const [recheck, answers, shownTrial, consequence] = read
+      const [recheck, answers, shownTrial, consequence, offer] = read
         ? await Promise.all([
             read.visit.next_visit_at
               ? readRecheckBooking(read.visit).catch(quiet('recheck booking', null))
@@ -213,8 +269,9 @@ export default function VetVisitScreen() {
               ? readTrialScreenTrialId(read.visit.pet_id).catch(quiet('trial screen', null))
               : Promise.resolve(null),
             readVisitConsequence(read.visit).catch(quiet('consequence', null)),
+            readConcernsToOffer(read.visit.id).catch(quiet('concerns to offer', null)),
           ])
-        : [null, [] as VisitCareAnswer[], null, null];
+        : [null, [] as VisitCareAnswer[], null, null, null];
       setDetail((shown) =>
         read && shown && shown.visit.id === read.visit.id && questionPaints.current !== paintsAtStart
           ? { ...read, questions: shown.questions }
@@ -237,6 +294,9 @@ export default function VetVisitScreen() {
       setRecheckBooking(recheck);
       setCareAnswers(answers ?? []);
       setCareAnswersKnown(answers !== null);
+      // Offered only over answers that were read: with those unknown, a sign already
+      // answered here could be offered a second time.
+      setConcerns(answers !== null ? offer ?? [] : []);
       setScreenTrialId(shownTrial);
       setAnchorsReport(consequence ? visitAnchorsAnything(consequence) : false);
       setReadTick((n) => n + 1);
@@ -281,6 +341,19 @@ export default function VetVisitScreen() {
     setLoaded(false);
     setTrialSetup(opts.openTrialSetup);
     setTurnedVisitId(visitId);
+  }, []);
+  // No visit and no booking answer this id. From a reminder's tap that means its booking was
+  // cancelled since: that pet's vet page, with the line that says why (CUL-2729). Once, and
+  // only for a pet the account holds; before the pet list has answered the ref stays armed.
+  const handleBookingMissing = useCallback(() => {
+    const petId = staleTapPet.current;
+    if (!petId) return;
+    const { pets: held, petsLoaded } = usePetStore.getState();
+    if (!petsLoaded) return;
+    staleTapPet.current = null;
+    if (!held.some((p) => p.id === petId)) return;
+    useSnackbarStore.getState().show({ message: VISIT_NO_LONGER_BOOKED }, { delayMs: 300 });
+    router.replace(vetPageHref(petId));
   }, []);
   const handleBookingMenu = useCallback((open: (() => void) | null) => {
     // A function in state needs the updater form, or React calls it.
@@ -353,6 +426,29 @@ export default function VetVisitScreen() {
     }
   }
 
+  // ⋯ → Phone, Text or Email: this visit was a contact. Answers given at it are taken back
+  // first (`turnVisitIntoContact`), the louder order; the page then re-reads as the contact's.
+  async function handleWasContact(next: VisitChannel) {
+    if (!detail || recordWriting.current) return;
+    recordWriting.current = true;
+    setChannelBusy(true);
+    try {
+      const retracted = await turnVisitIntoContact(detail.visit.id, next);
+      syncPendingVetVisits().catch(console.error);
+      setSheet(null);
+      if (retracted.length > 0) Alert.alert(HOME_KEEPS_ASKING.title, HOME_KEEPS_ASKING.body);
+    } catch (err) {
+      console.warn('[vet-visit] channel change failed:', err);
+      Alert.alert('That didn’t save', 'Try that again in a moment.');
+    } finally {
+      recordWriting.current = false;
+      setChannelBusy(false);
+      // Whatever happened, what stands is read again: a retraction that landed before a
+      // failed channel write must not leave an answer on screen that was taken back.
+      await load();
+    }
+  }
+
   // ── The Visited face's writes (CUL-2817) ─────────────────────────────────────────
 
   // A fact typed in the sheet (§4.4 R5, saves as typed). Rejects so the sheet stays open over
@@ -378,8 +474,8 @@ export default function VetVisitScreen() {
   }
 
   async function writeDate(newDay: string, takeOff: VisitDateCrossing[]) {
-    if (!detail || dateWriting.current) return;
-    dateWriting.current = true;
+    if (!detail || recordWriting.current) return;
+    recordWriting.current = true;
     setDateBusy(true);
     try {
       // The move takes back, in its own transaction, every answer it leaves misdated
@@ -394,12 +490,15 @@ export default function VetVisitScreen() {
       if (takeOff.some((i) => i.kind === 'trial')) syncPendingDietTrials().catch(console.error);
       setCrossing(null);
       setSheet(null);
+      // The write is over: the lock goes before the re-read, so a tap made while the page
+      // reads is never dropped (adversarial pass 2).
+      recordWriting.current = false;
       await load();
     } catch (err) {
       console.warn('[vet-visit] date save failed:', err);
       Alert.alert('That didn’t save', 'The date is as it was. Try that again in a moment.');
     } finally {
-      dateWriting.current = false;
+      recordWriting.current = false;
       setDateBusy(false);
     }
   }
@@ -423,8 +522,8 @@ export default function VetVisitScreen() {
   // *Undo* (C-21), which writes the same answer again and nothing else.
   async function handleShowOnHomeAgain(answerId: string) {
     const answer = careAnswers.find((a) => a.id === answerId);
-    if (!detail || !answer || careWriting.current) return;
-    careWriting.current = true;
+    if (!detail || !answer || recordWriting.current) return;
+    recordWriting.current = true;
     setCareBusyId(answerId);
     try {
       try {
@@ -444,25 +543,79 @@ export default function VetVisitScreen() {
         actionLabel: 'Undo',
         onAction: () => handleRestoreAnswer(answer),
       });
-      try {
-        setCareAnswers(await readVisitCareAnswerRows(detail.visit.id));
-      } catch (err) {
-        console.warn('[vet-visit] care answers read failed:', err);
-      }
+      recordWriting.current = false;
+      await rereadCare(detail.visit.id);
     } finally {
-      careWriting.current = false;
+      recordWriting.current = false;
       setCareBusyId(null);
+    }
+  }
+
+  /** The answers and the offer, read again together after either moved. */
+  async function rereadCare(visitId: string) {
+    try {
+      const rows = await readVisitCareAnswerRows(visitId);
+      setCareAnswers(rows);
+      setCareAnswersKnown(true);
+      setConcerns((await readConcernsToOffer(visitId).catch(() => null)) ?? []);
+    } catch (err) {
+      console.warn('[vet-visit] care answers read failed:', err);
+      // Unknown answers offer nothing (see the load). The answers on screen stay: they are
+      // what this page last read or just wrote.
+      setConcerns([]);
+    }
+  }
+
+  // *Talked about it* (CV-13.4): the owner's answer for one concern, dated by this visit.
+  // THE QUIETER DIRECTION, so nothing here decides whether it may be given: the press hands
+  // the visit and the sign to `answerConcernAtVisit`, which reads the visit, Home's concerns
+  // and the standing answers again and refuses if any moved. Given, the row becomes an
+  // answer above with *Show on Home again*, its one way back (C-21).
+  async function handleTalkedAbout(sign: string) {
+    if (!detail || recordWriting.current) return;
+    if (!concerns.some((c) => c.sign === sign)) return;
+    recordWriting.current = true;
+    setConcernBusySign(sign);
+    const visitId = detail.visit.id;
+    try {
+      try {
+        const answerId = await answerConcernAtVisit(visitId, sign as CareSign);
+        // On the page at once, from what was just written: if the read below fails, the
+        // answer and its way back are still here (adversarial pass, residual 1).
+        setConcerns((rows) => rows.filter((c) => c.sign !== sign));
+        setCareAnswers((rows) => [
+          ...rows,
+          { id: answerId, petId: detail.visit.pet_id, sign, source: VISIT_ANSWER_SOURCE, anchorOn: detail.visit.visited_at, vetVisitId: visitId },
+        ]);
+      } catch (err) {
+        console.warn('[vet-visit] talked about it not written:', err);
+        if (err instanceof VisitAnswerNotWritten || err instanceof CareAnswerRefused) {
+          Alert.alert(TALKED_ABOUT_NOT_WRITTEN.title, TALKED_ABOUT_NOT_WRITTEN.body);
+          recordWriting.current = false;
+          await load();
+        } else {
+          Alert.alert('That didn’t save', 'Nothing changed. Try that again in a moment.');
+        }
+        return;
+      }
+      void pushCareAnswers();
+      showSnackbar({ message: talkedAboutMessage(sign) });
+      recordWriting.current = false;
+      await rereadCare(visitId);
+    } finally {
+      recordWriting.current = false;
+      setConcernBusySign(null);
     }
   }
 
   async function handleRestoreAnswer(answer: VisitCareAnswer) {
     // One restore at a time: the snackbar's button can be pressed twice before it leaves.
-    if (careRestoring.current) return;
-    careRestoring.current = true;
+    if (recordWriting.current) return;
+    recordWriting.current = true;
     try {
       await restoreOnce(answer);
     } finally {
-      careRestoring.current = false;
+      recordWriting.current = false;
     }
   }
 
@@ -481,11 +634,7 @@ export default function VetVisitScreen() {
           : 'It stays on Home for now. You can answer it there.',
       );
     }
-    try {
-      setCareAnswers(await readVisitCareAnswerRows(answer.vetVisitId));
-    } catch (err) {
-      console.warn('[vet-visit] care answers read failed:', err);
-    }
+    await rereadCare(answer.vetVisitId);
   }
 
   function openSheet(kind: VisitSheetKind) {
@@ -572,8 +721,11 @@ export default function VetVisitScreen() {
     go();
   }
 
-  const openPlan = () => {
-    if (detail) router.push(`/vet-visits/after?visit=${detail.visit.id}&at=plan`);
+  // A CONTACT's *Add to the plan*: *What did the vet say?*, the one screen a call, text or
+  // email still has (Vet contacts §4.3). Never taken for a visit: that file sends an exam
+  // straight back here.
+  const openContactPlan = () => {
+    if (detail && editsAsContact) router.push(`/vet-visits/after?visit=${detail.visit.id}&at=plan`);
   };
 
   // ── The recheck's sheet (row 06, CV-06.1) ─────────────────────────────────────────
@@ -690,7 +842,11 @@ export default function VetVisitScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Header
         leading="back"
-        onLeadingPress={() => (router.canGoBack() ? router.back() : router.replace('/vet-visits'))}
+        // With nothing to go back to (a cold start from a reminder or a link), the vet page
+        // of the RECORD's pet, never the active one (CUL-2825; C-9).
+        onLeadingPress={() =>
+          router.canGoBack() ? router.back() : router.replace(vetPageHref(detail?.visit.pet_id ?? bookingPetId ?? arrivalPet))
+        }
         right={
           // Absent, never `disabled`, while the read is in flight or the row is gone:
           // `disabled` is an accessibility CLAIM that a control exists and is unavailable,
@@ -759,7 +915,7 @@ export default function VetVisitScreen() {
                 detail={detail}
                 petName={petName}
                 onOpenDocument={(groupId) => router.push(`/vet-document/${groupId}`)}
-                onAddToPlan={openPlan}
+                onAddToPlan={openContactPlan}
                 courseDoor={courseDoor}
                 trialDoor={trialDoor}
                 onResultsArrived={(source) => void handleResultsArrived(source)}
@@ -780,9 +936,11 @@ export default function VetVisitScreen() {
                 .map((a) => visitCareAnswerLine(a))}
               careBusyId={careBusyId}
               onShowOnHomeAgain={(answerId) => void handleShowOnHomeAgain(answerId)}
+              concernsToAnswer={concerns.map((c) => visitConcernLine(c.sign))}
+              concernBusySign={concernBusySign}
+              onTalkedAbout={(sign) => void handleTalkedAbout(sign)}
               onEditNotes={() => openSheet('notes')}
               onEditFact={openFact}
-              onOpenPlan={openPlan}
               courseDoor={courseDoor}
               trialDoor={trialDoor}
               onOpenDocument={(groupId) => router.push(`/vet-document/${groupId}`)}
@@ -823,6 +981,9 @@ export default function VetVisitScreen() {
           onTurned={handleTurned}
           renderState={stateNode}
           onMenuChange={handleBookingMenu}
+          onPet={setBookingPetId}
+          askOnArrival={askOnArrival}
+          onMissing={handleBookingMissing}
         />
       ) : loaded ? (
         stateNode('missing', () => undefined)
@@ -834,10 +995,20 @@ export default function VetVisitScreen() {
           petName={petName}
           onClose={closeLinkSheet}
           onChanged={() => void load()}
-          // *Something new* is the real setup, with this visit as its origin: How did it
-          // go?, at the plan, which is where a medication or a trial is started from a visit.
-          onNewMedication={() => leaveLinkSheet(openPlan)}
-          onNewTrial={() => leaveLinkSheet(openPlan)}
+          // *Something new* is the real setup, with this visit as its origin, in this page's
+          // one Modal: the sheet comes down first, then the setup goes up (C-14).
+          onNewMedication={() =>
+            leaveLinkSheet(() => {
+              setTrialSetup(false);
+              setMedicationSetup(true);
+            })
+          }
+          onNewTrial={() =>
+            leaveLinkSheet(() => {
+              setMedicationSetup(false);
+              setTrialSetup(true);
+            })
+          }
         />
       ) : null}
       {detail && !editsAsContact && linkSheet?.kind === 'recheck' ? (
@@ -912,6 +1083,8 @@ export default function VetVisitScreen() {
             void handleShare(detail).finally(() => setSheet(null));
           }}
           onSave={handleSaveFields}
+          onWasContact={contactsOn ? (channel) => void handleWasContact(channel) : undefined}
+          channelBusy={channelBusy}
           onPickDate={handlePickDate}
           crossing={crossing}
           onKeepDate={() => setCrossing(null)}
@@ -936,7 +1109,23 @@ export default function VetVisitScreen() {
           (the fact sheet, row 05's link sheets) has one up, so the page still presents one
           Modal (CUL-662). Its `blocked` step ends the running
           trial as part of starting the next; closing it leaves the trial running and linked. */}
-      {trialSetup && detail && !editsAsContact && sheet === null && linkSheet === null ? (
+      {medicationSetup && detail && !editsAsContact && sheet === null && linkSheet === null ? (
+        // A course the vet started at this visit (row 13): the Pet tab's own setup, with the
+        // visit riding its INSERT as provenance (§5.1) and the RECORD's pet, never the active one.
+        <AddMedicationModal
+          visible
+          petId={detail.visit.pet_id}
+          vetVisitId={detail.visit.id}
+          onClose={() => setMedicationSetup(false)}
+          onAdded={() => {
+            setMedicationSetup(false);
+            syncPendingMedications().catch(console.error);
+            void load();
+          }}
+        />
+      ) : null}
+
+      {trialSetup && detail && !editsAsContact && !medicationSetup && sheet === null && linkSheet === null ? (
         <StartTrialModal
           visible
           petId={detail.visit.pet_id}

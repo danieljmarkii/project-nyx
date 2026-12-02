@@ -3123,8 +3123,8 @@ export function visitDateCrossings(
  * Append-only: a retraction is a new row naming the old one (082). Returns the signs taken
  * back, so the caller can say so and push the queue.
  *
- * A stopgap for this one writer. The class (the same edit through How did it go?, and an
- * answer this phone does not hold) is the server's to close; filed from CUL-2817.
+ * A stopgap for this one writer. The class (an answer this phone does not hold, and any
+ * other writer of a visit's date) is the server's to close; filed from CUL-2817.
  */
 export async function moveVisitDateTakingOff(
   visitId: string,
@@ -3137,6 +3137,19 @@ export async function moveVisitDateTakingOff(
   const now = new Date().toISOString();
   const takenBack: string[] = [];
   await db.withTransactionAsync(async () => {
+    // THE DATE FIRST, THEN THE ANSWERS (adversarial pass 2, CUL-2825). The answers to take
+    // back are read AFTER the visit holds its new day. An answer another writer lands before
+    // this UPDATE is then in that read and is taken back; one that tries after it is refused
+    // by its own statement, which requires the visit to still hold the day it was offered
+    // for (`answerVisitConcern`). Read first, as this was, an answer landing between the
+    // read and the UPDATE stood, dated a day the visit no longer had.
+    const res = await db.runAsync(
+      `UPDATE vet_visits
+          SET visited_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+        WHERE id = ? AND deleted_at IS NULL`,
+      [newDay, now, visitId],
+    );
+    if (res.changes === 0) throw new Error(`moveVisitDateTakingOff: no visit row matched id ${visitId}`);
     for (const item of takeOff) {
       const table = item.kind === 'course' ? 'medications' : 'diet_trials';
       await db.runAsync(
@@ -3165,13 +3178,6 @@ export async function moveVisitDateTakingOff(
       );
       if (!takenBack.includes(a.symptom_type)) takenBack.push(a.symptom_type);
     }
-    const res = await db.runAsync(
-      `UPDATE vet_visits
-          SET visited_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-        WHERE id = ? AND deleted_at IS NULL`,
-      [newDay, now, visitId],
-    );
-    if (res.changes === 0) throw new Error(`moveVisitDateTakingOff: no visit row matched id ${visitId}`);
   });
   return takenBack;
 }

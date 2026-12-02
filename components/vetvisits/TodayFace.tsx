@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { StyleSheet, View, type HostInstance } from 'react-native';
 import { FileText, Plus, Utensils } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
@@ -55,6 +56,13 @@ export interface TodayFaceTrial {
 export interface TodayFaceProps {
   /** The RECORD's pet (CUL-574, CV-02.7). */
   petName: string;
+  /**
+   * What the record raises for this visit, drawn by the host above *To raise* (CUL-2825).
+   * Every door that said *Get ready* opens this face on the day, and the screen it used to
+   * open led with these rows; without them the safety sentences would be missing from the
+   * page carried into the room.
+   */
+  raised?: ReactNode;
   /** 'Today', or the booking's own date once its day has passed (CV-11.0). */
   eyebrow: string;
   /** The eyebrow in full, for VoiceOver. */
@@ -91,7 +99,7 @@ export interface TodayFaceProps {
 
 export function TodayFace(props: TodayFaceProps) {
   const {
-    petName, eyebrow, spoken, subtitle, draft, onChangeDraft, onDraftBlur, questions, onToggleQuestion,
+    petName, raised = null, eyebrow, spoken, subtitle, draft, onChangeDraft, onDraftBlur, questions, onToggleQuestion,
     onOpenQuestion, onAddQuestion, registerQuestionRow, paperworkCount, onAddPaperwork, capturing = false,
     trial, verdict, planLine, onVerdict, onExtend, extendedTotalDays = null, draftFailing = false, saving = false, onSave,
   } = props;
@@ -123,6 +131,8 @@ export function TodayFace(props: TodayFaceProps) {
           {draftFailing ? 'Not saving right now. Copy what you’ve typed.' : 'Saved as you type'}
         </ThemedText>
       </View>
+
+      {raised}
 
       {/* ── To raise ──────────────────────────────────────────────────────────── */}
       <View style={styles.block} testID="today-section-questions">

@@ -33,6 +33,7 @@ import type { TrialCardAction, TrialCardActionId } from '../../lib/dietTrialCard
 import type { TrialSignalDoor } from '../../lib/trialSignalDoor';
 import { PROFILE_ROUTE, profileStartTrialHref } from '../../lib/profileFocus';
 import { reportHref } from '../../lib/reportRoute';
+import { visitPageHref } from '../../lib/visitPageDoors';
 import {
   buildTrialScreenModel,
   noTrialLine,
@@ -267,9 +268,12 @@ function TrialBody({
         <DoorRow
           door={model.getReady}
           testID="trial-door-get-ready"
-          onPress={() =>
-            router.push({ pathname: '/rundown', params: { appointmentId: model.getReady?.appointmentId ?? '' } })
-          }
+          // The booking's own page (row 13, CUL-2825), which draws the recheck questions
+          // Get ready drew. A model with no booking draws no row, so the id is always there.
+          onPress={() => {
+            const appointmentId = model.getReady?.appointmentId;
+            if (appointmentId) router.push(visitPageHref(appointmentId) as never);
+          }}
         />
       ) : null}
       {model.report ? (

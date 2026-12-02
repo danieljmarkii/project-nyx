@@ -141,25 +141,22 @@ describe('inside the window — two doors, and neither is a form', () => {
     expect(r.getByText('Add a question')).toBeTruthy();
   });
 
-  it('Get ready opens the rundown for THIS appointment', async () => {
+  it('Get ready opens the one page for THIS appointment (CV-13.1)', async () => {
     mockHome.current = homeAppointment('upcoming');
     const r = render(<AppointmentStrip />);
     fireEvent.press(await r.findByText('Get ready'));
-    expect(router.push).toHaveBeenCalledWith({
-      pathname: '/rundown',
-      params: { appointmentId: 'appt-1' },
-    });
+    expect(router.push).toHaveBeenCalledWith('/vet-visits/appt-1');
   });
 
   it('*Add a question* NAVIGATES — Home carries no form (the 2026-09-11 ruling)', async () => {
     // D1's second-door clause: a control that opens a form on Home is forbidden. The
-    // typing happens in Get ready, beside the questions already there.
+    // typing happens on the visit's page, beside the questions already there (CV-13.1).
     mockHome.current = homeAppointment('upcoming');
     const r = render(<AppointmentStrip />);
     fireEvent.press(await r.findByText('Add a question'));
     expect(router.push).toHaveBeenCalledWith({
-      pathname: '/rundown',
-      params: { appointmentId: 'appt-1', ask: '1' },
+      pathname: '/vet-visits/[id]',
+      params: { id: 'appt-1', ask: '1' },
     });
     // And nothing was written by the tap.
     expect(cancelVetAppointment).not.toHaveBeenCalled();
@@ -308,7 +305,7 @@ describe('the block opens Get ready (CUL-987 D1)', () => {
     const r = render(<AppointmentStrip />);
     const block = await r.findByLabelText(/Riverside Animal Hospital · recheck$/);
     fireEvent.press(block);
-    expect(router.push).toHaveBeenCalledWith({ pathname: '/rundown', params: { appointmentId: 'appt-1' } });
+    expect(router.push).toHaveBeenCalledWith('/vet-visits/appt-1');
   });
 
   it('is a navigation only — no write on the tap, and the ask is not spent', async () => {

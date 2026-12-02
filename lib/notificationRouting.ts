@@ -14,6 +14,10 @@ import {
   type NotificationCategory,
 } from './notifications';
 
+// The one page's route (`VISIT_PAGE_ROUTE`, lib/visitPageDoors.ts), spelled here so this pure
+// module imports no database code; `guards/visitDoors.test.ts` asserts the two are equal.
+export const VET_VISIT_REMINDER_ROUTE = '/vet-visits/[id]';
+
 const KNOWN_CATEGORIES = new Set<string>(ALL_NOTIFICATION_CATEGORIES);
 
 // Every category's tap route, derived from the registry so adding a category adds
@@ -80,7 +84,8 @@ export function notificationRouteDecision(
     const callId = typeof data.callId === 'string' && CALL_ID.test(data.callId) ? data.callId : null;
     return { recordCategory: null, routeTo: opts.authed && callId ? `/vet-call/${callId}` : null };
   }
-  // CUL-2727: a vet visit reminder. One visit opens its Get ready; a collapsed one (no id,
+  // CUL-2727: a vet visit reminder. One visit opens the one page (row 13, CUL-2825; it opened
+  // Get ready until that screen retired), the id a param of a fixed route; a collapsed one (no id,
   // or an id that is not ours in shape) opens the Vet visits list, on the first visit's
   // pet when the payload carries one in our shape (CUL-2728 T4; the list's own `pet`
   // param, which falls back to the active pet for an id the account does not hold).
@@ -91,12 +96,13 @@ export function notificationRouteDecision(
       typeof data.appointmentId === 'string' && CALL_ID.test(data.appointmentId) ? data.appointmentId : null;
     const petId = typeof data.petId === 'string' && CALL_ID.test(data.petId) ? data.petId : null;
     // CUL-2729: the single visit's pet rides along, so a reminder tapped after its visit
-    // was cancelled or logged can open THAT pet's list, never the active pet's rundown.
+    // was cancelled can open THAT pet's list, never the active pet's. A visit logged since
+    // opens as the visit: the page reads the id either way.
     if (appointmentId) {
       return {
         recordCategory: null,
-        routeTo: '/rundown',
-        routeParams: petId ? { appointmentId, pet: petId } : { appointmentId },
+        routeTo: VET_VISIT_REMINDER_ROUTE,
+        routeParams: petId ? { id: appointmentId, pet: petId } : { id: appointmentId },
       };
     }
     return petId

@@ -45,13 +45,15 @@ jest.mock('../../lib/db', () => ({
 }));
 
 let mockRouteId = 'b-1';
+// What a door adds to the route (row 13): Home's `ask`, a reminder's `pet`.
+let mockRouteExtra: Record<string, string> = {};
 jest.mock('expo-router', () => ({
-  router: { back: jest.fn(), push: jest.fn(), replace: jest.fn(), canGoBack: jest.fn(() => true) },
+  router: { back: jest.fn(), push: jest.fn(), replace: jest.fn(), setParams: jest.fn(), canGoBack: jest.fn(() => true) },
   useFocusEffect: (cb: () => void | (() => void)) => {
     const { useEffect } = require('react');
     useEffect(() => cb(), [cb]);
   },
-  useLocalSearchParams: () => ({ id: mockRouteId }),
+  useLocalSearchParams: () => ({ id: mockRouteId, ...mockRouteExtra }),
 }));
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
@@ -70,8 +72,12 @@ const PETS = [
   { id: 'pet-nyx', name: 'Nyx', species: 'cat' },
   { id: 'pet-miso', name: 'Miso', species: 'cat' },
 ];
+let mockPetsLoaded = true;
 jest.mock('../../store/petStore', () => ({
-  usePetStore: (sel: (s: unknown) => unknown) => sel({ pets: PETS, activePet: PETS[1] }),
+  usePetStore: Object.assign(
+    (sel: (s: unknown) => unknown) => sel({ pets: PETS, activePet: PETS[1], petsLoaded: mockPetsLoaded }),
+    { getState: () => ({ pets: PETS, activePet: PETS[1], petsLoaded: mockPetsLoaded }) },
+  ),
   resolveRecordPetName: (pets: Array<{ id: string; name: string }>, id: string | null | undefined) =>
     (id ? pets.find((p) => p.id === id)?.name : null) || 'your pet',
 }));
@@ -176,6 +182,8 @@ let alertSpy: jest.SpyInstance;
 beforeEach(async () => {
   jest.clearAllMocks();
   mockRouteId = 'b-1';
+  mockRouteExtra = {};
+  mockPetsLoaded = true;
   mockRemembered = [];
   mockTrialSetupProps = null;
   mockDb = new DatabaseSync(':memory:') as RawDb;
@@ -850,5 +858,74 @@ describe('the other answers an id can have', () => {
     render(<VetVisitScreen />);
     expect(await screen.findByText('This visit is no longer on the record.')).toBeTruthy();
     expect(screen.queryByTestId('today-save')).toBeNull();
+  });
+});
+
+// Row 13 (CUL-2825; CV-13.1): what the doors that used to open Get ready bring to the page.
+describe('CV-13.1: the doors that opened Get ready land here', () => {
+  it('Home’s *Add a question* opens the add sheet once, and spends the param', async () => {
+    mockRouteExtra = { ask: '1' };
+    seedBooking();
+    const view = render(<VetVisitScreen />);
+    await screen.findByTestId('today-face');
+    await waitFor(() => expect(router.setParams).toHaveBeenCalledWith({ ask: undefined }));
+    expect(view.UNSAFE_getAllByType(Modal).filter((m) => m.props.visible !== false)).toHaveLength(1);
+    expect(router.setParams).toHaveBeenCalledTimes(1);
+    // A re-render with the param still on the route does not open it again (C-22).
+    view.rerender(<VetVisitScreen />);
+    await act(async () => {});
+    expect(router.setParams).toHaveBeenCalledTimes(1);
+  });
+
+  it('with no `ask`, no sheet opens', async () => {
+    seedBooking();
+    const view = render(<VetVisitScreen />);
+    await screen.findByTestId('today-face');
+    expect(view.UNSAFE_queryAllByType(Modal).filter((m) => m.props.visible !== false)).toHaveLength(0);
+    expect(router.setParams).not.toHaveBeenCalled();
+  });
+
+  it('a reminder tapped after its booking was cancelled goes to THAT pet’s vet page and says why (CUL-2729)', async () => {
+    mockRouteExtra = { pet: 'pet-nyx' };
+    seedBooking({ cancelled_at: SEEDED_AT });
+    render(<VetVisitScreen />);
+    await waitFor(() =>
+      expect(router.replace).toHaveBeenCalledWith({ pathname: '/vet-visits', params: { pet: 'pet-nyx' } }),
+    );
+    expect(router.replace).toHaveBeenCalledTimes(1);
+  });
+
+  it('a reminder naming a pet this account does not hold stays on the missing line', async () => {
+    mockRouteExtra = { pet: 'pet-someone-else' };
+    seedBooking({ cancelled_at: SEEDED_AT });
+    render(<VetVisitScreen />);
+    expect(await screen.findByText('This visit is no longer on the record.')).toBeTruthy();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('before the pet list has answered, the stale tap waits rather than guessing', async () => {
+    mockRouteExtra = { pet: 'pet-nyx' };
+    mockPetsLoaded = false;
+    seedBooking({ cancelled_at: SEEDED_AT });
+    render(<VetVisitScreen />);
+    expect(await screen.findByText('This visit is no longer on the record.')).toBeTruthy();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('a live booking opened from a reminder is just the page: no redirect', async () => {
+    mockRouteExtra = { pet: 'pet-nyx' };
+    seedBooking();
+    render(<VetVisitScreen />);
+    await screen.findByTestId('today-face');
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('Back with nothing to go back to lands on the BOOKING’s pet, not the active one', async () => {
+    seedBooking();
+    render(<VetVisitScreen />);
+    await screen.findByTestId('today-face');
+    (router.canGoBack as jest.Mock).mockReturnValueOnce(false);
+    fireEvent.press(screen.getByLabelText('Back'));
+    expect(router.replace).toHaveBeenCalledWith({ pathname: '/vet-visits', params: { pet: 'pet-nyx' } });
   });
 });

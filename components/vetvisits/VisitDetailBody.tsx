@@ -22,7 +22,8 @@ interface Props {
   /** The RECORD's pet, via `resolveRecordPetName(pets, visit.pet_id)` — CUL-574. */
   petName: string;
   onOpenDocument: (groupId: string) => void;
-  /** *Add to the plan*: opens How did it go? for this visit, at The plan (§4.4 R1). */
+  /** *Add to the plan*: opens *What did the vet say?* for this contact, at The plan. This body
+   *  draws a call, text or email only; a visit is the one page (CUL-2825). */
   onAddToPlan: () => void;
   /** A course row's door (`lib/visitPlanDoors.ts`); null leaves the row as text. */
   courseDoor: (med: VetVisitDetail['medications'][number]) => (() => void) | null;
