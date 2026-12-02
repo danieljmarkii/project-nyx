@@ -3,12 +3,13 @@
 // answers come back before the channel is written, so a failure leaves the louder half.
 
 const mockCalls: string[] = [];
-let mockRetracted: string[] = [];
+// What each take-back finds, in call order: before the channel write, then after it.
+let mockRetracted: string[][] = [];
 let mockUpdateFails = false;
 jest.mock('./careAnswers', () => ({
   retractVisitCareAnswers: jest.fn(async () => {
     mockCalls.push('retract');
-    return mockRetracted;
+    return mockRetracted.shift() ?? [];
   }),
   pushCareAnswers: jest.fn(async () => {
     mockCalls.push('push');
@@ -33,19 +34,32 @@ beforeEach(() => {
 
 describe('turnVisitIntoContact', () => {
   it.each(['phone', 'text', 'email'] as const)('%s: takes the answers back first, then writes the channel', async (channel) => {
-    mockRetracted = ['vomit'];
+    mockRetracted = [['vomit']];
     expect(await turnVisitIntoContact('v1', channel)).toEqual(['vomit']);
-    expect(mockCalls).toEqual(['retract', 'push', `channel:${channel}`]);
+    expect(mockCalls).toEqual(['retract', 'push', `channel:${channel}`, 'retract']);
     expect(updateVisitDetails).toHaveBeenCalledWith('v1', { channel });
   });
 
   it('with no answer standing it pushes nothing and still writes the channel', async () => {
     expect(await turnVisitIntoContact('v1', 'phone')).toEqual([]);
-    expect(mockCalls).toEqual(['retract', 'channel:phone']);
+    expect(mockCalls).toEqual(['retract', 'channel:phone', 'retract']);
+  });
+
+  // Adversarial pass 2: an answer can land between the first take-back and the channel
+  // write. Once the record says contact none can, so the sweep after it is the last word.
+  it('an answer that landed in the gap is taken back by the sweep after the channel write', async () => {
+    mockRetracted = [['vomit'], ['cough', 'vomit']];
+    expect(await turnVisitIntoContact('v1', 'phone')).toEqual(['vomit', 'cough']);
+    expect(mockCalls).toEqual(['retract', 'push', 'channel:phone', 'retract', 'push']);
+  });
+
+  it('the sweep runs AFTER the channel is written, never only before it', async () => {
+    await turnVisitIntoContact('v1', 'text');
+    expect(mockCalls.indexOf('channel:text')).toBeLessThan(mockCalls.lastIndexOf('retract'));
   });
 
   it('a channel write that fails leaves the answers taken back: the louder half', async () => {
-    mockRetracted = ['vomit'];
+    mockRetracted = [['vomit']];
     mockUpdateFails = true;
     await expect(turnVisitIntoContact('v1', 'phone')).rejects.toThrow('refused');
     expect(mockCalls.slice(0, 2)).toEqual(['retract', 'push']);

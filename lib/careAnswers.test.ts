@@ -399,7 +399,9 @@ describe('answerVisitConcern — Talked about it on a saved visit, from the reco
       .prepare(`INSERT INTO vet_visits (id, pet_id, visited_at, channel, deleted_at) VALUES ('v1', ?, ?, ?, ?)`)
       .run(over.pet ?? PET, over.visited_at ?? '2026-11-14', over.channel === undefined ? 'in_clinic' : over.channel, over.deleted_at ?? null);
   const count = () => (mockDb.prepare('SELECT COUNT(*) AS n FROM care_acknowledgements').get() as { n: number }).n;
-  const answer = (sign: 'vomit' | 'cough' = 'vomit') => answerVisitConcern('v1', sign, { today: TODAY, newId: nextId });
+  const dayOnRecord = () => (mockDb.prepare(`SELECT visited_at FROM vet_visits WHERE id = 'v1'`).get()?.visited_at as string | undefined) ?? '2026-11-14';
+  const answer = (sign: 'vomit' | 'cough' = 'vomit') =>
+    answerVisitConcern('v1', sign, { today: TODAY, newId: nextId, expectedOn: dayOnRecord() });
 
   it('writes one visit_answer under the VISIT’s pet, dated the VISIT’s day, queued for the push', async () => {
     seedVisit({ pet: 'pet-b' });

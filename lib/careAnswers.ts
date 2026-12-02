@@ -314,12 +314,16 @@ export async function readExamForAnswer(vetVisitId: string): Promise<{ petId: st
  * repeats every condition, so nothing another writer does between a read and the write (a
  * date move, a turn into a call, a second press) can land an answer the conditions no longer
  * allow. `withTransactionAsync` would not do it: it does not exclude other statements on the
- * connection. Whether the answer quiets anything is the server's call alone (§3.3).
+ * connection. This closes the answer's OWN gap. The date move and the turn into a call each
+ * have one of their own (a read, then a write), and each closes it by ordering: the move
+ * writes the day before it reads the answers to take back (`moveVisitDateTakingOff`), and
+ * the turn sweeps again once the record says contact (`lib/visitChannel.ts`). Whether the
+ * answer quiets anything is the server's call alone (§3.3).
  */
 export async function answerVisitConcern(
   vetVisitId: string,
   sign: CareSign,
-  opts: { today?: string; newId?: () => string; expectedOn?: string } = {},
+  opts: { expectedOn: string; today?: string; newId?: () => string },
 ): Promise<string> {
   const db = getDb();
   // visit-read: anyContact — the one row this answer names, read to say WHY it is refused.
@@ -333,7 +337,8 @@ export async function answerVisitConcern(
   const today = opts.today ?? toLocalDayKey(new Date());
   if (!DAY_RE.test(today)) throw new Error('care answer: today must be a local day (YYYY-MM-DD)');
   if (!DAY_RE.test(visit.visited_at) || visit.visited_at > today) throw new VisitAnswerNotWritten('not_yet');
-  const expectedOn = opts.expectedOn ?? visit.visited_at;
+  // Required, never defaulted to the record's own day: that would skip the offer's check.
+  const expectedOn = opts.expectedOn;
   if (visit.visited_at !== expectedOn) throw new VisitAnswerNotWritten('not_offered');
   const id = (opts.newId ?? uuid)();
   // visit-read: exam

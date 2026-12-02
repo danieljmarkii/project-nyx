@@ -9,18 +9,26 @@ import { updateVisitDetails, type VisitChannel } from './vetVisits';
 // the record into a contact and every exam reader stops counting it. The way back is the
 // contact's own *Edit* sheet.
 //
-// ANY ANSWER THE VISIT GAVE IS TAKEN BACK FIRST (R5). "Talked about it at this visit" is not
-// true of a phone call, and a contact never answers a warning, so the concern is raised
-// again. Retractions only ever re-raise: if the channel write then fails the record stays an
-// exam with its answers withdrawn, the louder of the two halves.
+// ANY ANSWER THE VISIT GAVE IS TAKEN BACK FIRST (R5), AND AGAIN AFTER (adversarial pass 2,
+// CUL-2825). "Talked about it at this visit" is not true of a phone call, and a contact never
+// answers a warning, so the concern is raised again.
+//   - First, so a channel write that then fails leaves the record an exam with its answers
+//     withdrawn: the louder of the two halves.
+//   - Again once the record says contact, because an answer could land between the first
+//     take-back and the channel write. From the moment the channel is written none can: the
+//     answer's own statement requires `in_clinic`. So the second sweep finds whatever the
+//     gap let in, and nothing can follow it.
+// Retractions only ever re-raise.
 
 /** Returns the signs whose answers were taken back, so the caller can say so. */
 export async function turnVisitIntoContact(vetVisitId: string, channel: VisitChannel): Promise<string[]> {
   if (!isRemoteChannel(channel)) throw new Error('visit channel: not a call, text or email');
-  const retracted = await retractVisitCareAnswers(vetVisitId);
-  if (retracted.length > 0) void pushCareAnswers();
+  const before = await retractVisitCareAnswers(vetVisitId);
+  if (before.length > 0) void pushCareAnswers();
   await updateVisitDetails(vetVisitId, { channel });
-  return retracted;
+  const inTheGap = await retractVisitCareAnswers(vetVisitId);
+  if (inTheGap.length > 0) void pushCareAnswers();
+  return [...before, ...inTheGap.filter((sign) => !before.includes(sign))];
 }
 
 /** Said when the correction took answers back (the shipped words, moved with the writer). */

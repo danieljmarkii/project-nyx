@@ -17,10 +17,32 @@ interface RawDb {
 
 let mockDb: RawDb;
 const mockAfterRead: Array<() => void> = [];
+const mockAfterStatement: Array<{ match: RegExp; then: () => Promise<void> | void }> = [];
 jest.mock('./db', () => ({
   getDb: () => ({
-    runAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).run(...(params as never[]))),
-    getAllAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).all(...(params as never[]))),
+    runAsync: jest.fn(async (sql: string, params: unknown[] = []) => {
+      const done = mockDb.prepare(sql).run(...(params as never[]));
+      // Another writer landing right after a named statement (adversarial pass 2).
+      const i = mockAfterStatement.findIndex((g) => g.match.test(sql));
+      if (i > -1) await mockAfterStatement.splice(i, 1)[0].then();
+      return done;
+    }),
+    withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => {
+      mockDb.exec('BEGIN');
+      try {
+        await fn();
+        mockDb.exec('COMMIT');
+      } catch (e) {
+        mockDb.exec('ROLLBACK');
+        throw e;
+      }
+    }),
+    getAllAsync: jest.fn(async (sql: string, params: unknown[] = []) => {
+      const rows = mockDb.prepare(sql).all(...(params as never[]));
+      const i = mockAfterStatement.findIndex((g) => g.match.test(sql));
+      if (i > -1) await mockAfterStatement.splice(i, 1)[0].then();
+      return rows;
+    }),
     getFirstAsync: jest.fn(async (sql: string, params: unknown[] = []) => {
       const found = mockDb.prepare(sql).get(...(params as never[])) ?? null;
       // What another writer does in the gap after a read answered (the adversarial B1 race).
@@ -85,6 +107,7 @@ beforeEach(async () => {
   await applyColumnUpgrades(async (sql: string) => mockDb.exec(sql));
   mockConcerns = [concern()];
   mockAfterRead.length = 0;
+  mockAfterStatement.length = 0;
   (readHomeConcerns as jest.Mock).mockClear();
 });
 afterEach(() => mockDb.close());
@@ -200,7 +223,7 @@ describe('answerConcernAtVisit — the press asks the record again', () => {
     expect(count()).toBe(0);
     // And the writer alone refuses it too, should a caller skip the offer.
     const { answerVisitConcern } = jest.requireActual('./careAnswers');
-    await expect(answerVisitConcern('v1', 'vomit', { today: '2026-12-02' })).rejects.toBeInstanceOf(CareAnswerRefused);
+    await expect(answerVisitConcern('v1', 'vomit', { today: '2026-12-02', expectedOn: '2026-11-14' })).rejects.toBeInstanceOf(CareAnswerRefused);
     expect(count()).toBe(0);
   });
 
@@ -266,5 +289,44 @@ describe('the write is one statement: nothing landing after the reads gets an an
     mockAfterRead.push(() => mockDb.exec(`UPDATE vet_visits SET visited_at = '2026-11-02'`));
     await expect(answerConcernAtVisit('v1', 'vomit', NOW)).rejects.toBeInstanceOf(VisitAnswerNotWritten);
     expect(count()).toBe(0);
+  });
+});
+
+// Adversarial pass 2 (CUL-2825): the date move has a gap of its own, between reading which
+// answers to take back and writing the new day. It closes it by ORDER: the day is written
+// first. Driven through the real `moveVisitDateTakingOff` and the real answer writer on one
+// connection, with the answer landing at the exact statement the pass found.
+describe('a Talked about it answer racing a date move never ends up dated a day the visit no longer has', () => {
+  const { answerVisitConcern, readVisitCareAnswerRows } = jest.requireActual('./careAnswers');
+  const { moveVisitDateTakingOff } = jest.requireActual('./vetVisits');
+  const press = () => answerVisitConcern('v1', 'vomit', { today: '2026-12-02', expectedOn: '2026-11-14' });
+  const visitDay = () => (mockDb.prepare(`SELECT visited_at FROM vet_visits WHERE id = 'v1'`).get() as { visited_at: string }).visited_at;
+
+  // THE GAP PASS 2 FOUND: right after the move has read which answers to take back. With the
+  // read first (as it was) the visit still held its old day here, so the press was written
+  // and stood, misdated. With the day written first, the press is refused.
+  it('the press lands right after the move read the answers to take back: refused, nothing stands', async () => {
+    seedVisit();
+    let refusal: unknown = null;
+    mockAfterStatement.push({ match: /FROM care_acknowledgements a\s+WHERE a\.vet_visit_id = \? AND a\.retracts IS NULL AND a\.anchor_on <> \?/, then: () => press().catch((e: unknown) => { refusal = e; }) });
+    await moveVisitDateTakingOff('v1', '2026-11-20', []);
+    expect(refusal).toBeInstanceOf(VisitAnswerNotWritten);
+    expect(visitDay()).toBe('2026-11-20');
+    expect(await readVisitCareAnswerRows('v1')).toEqual([]);
+  });
+
+  it('the press landed just before the move: the move reads it after writing the day, and takes it back', async () => {
+    seedVisit();
+    await press();
+    expect(await moveVisitDateTakingOff('v1', '2026-11-20', [])).toEqual(['vomit']);
+    expect(await readVisitCareAnswerRows('v1')).toEqual([]);
+  });
+
+  it('the order itself: the day is written before the answers to take back are read', () => {
+    const source = require('fs').readFileSync(require('path').join(__dirname, 'vetVisits.ts'), 'utf8') as string;
+    const fn = source.slice(source.indexOf('export async function moveVisitDateTakingOff'));
+    const body = fn.slice(0, fn.indexOf('\n}\n'));
+    expect(body.indexOf('SET visited_at = ?')).toBeGreaterThan(-1);
+    expect(body.indexOf('SET visited_at = ?')).toBeLessThan(body.indexOf('FROM care_acknowledgements a'));
   });
 });

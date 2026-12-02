@@ -195,8 +195,11 @@ export default function VetVisitScreen() {
   // an answer given or taken back, the visit's date, and the visit turned into a call. Each
   // had its own lock, so a *Talked about it* press could run beside a date move whose
   // "take back the misdated answers" read had already passed, leaving an answer dated a day
-  // the visit no longer has. Held from the tap to the end of the write; a tap that finds it
-  // held does nothing, as a second tap on the same control always did.
+  // the visit no longer has. Held from the tap to the end of the WRITE and released before
+  // the page re-reads, so a take-back tapped while the page is reading is not dropped. A tap
+  // that finds it held does nothing, as a second tap on the same control always did. The
+  // lock is this page's; the writers close their own gaps for any other caller
+  // (`answerVisitConcern`, `moveVisitDateTakingOff`, `lib/visitChannel.ts`).
   const recordWriting = useRef(false);
   const showSnackbar = useSnackbarStore((s) => s.show);
 
@@ -487,6 +490,9 @@ export default function VetVisitScreen() {
       if (takeOff.some((i) => i.kind === 'trial')) syncPendingDietTrials().catch(console.error);
       setCrossing(null);
       setSheet(null);
+      // The write is over: the lock goes before the re-read, so a tap made while the page
+      // reads is never dropped (adversarial pass 2).
+      recordWriting.current = false;
       await load();
     } catch (err) {
       console.warn('[vet-visit] date save failed:', err);
@@ -537,6 +543,7 @@ export default function VetVisitScreen() {
         actionLabel: 'Undo',
         onAction: () => handleRestoreAnswer(answer),
       });
+      recordWriting.current = false;
       await rereadCare(detail.visit.id);
     } finally {
       recordWriting.current = false;
@@ -584,6 +591,7 @@ export default function VetVisitScreen() {
         console.warn('[vet-visit] talked about it not written:', err);
         if (err instanceof VisitAnswerNotWritten || err instanceof CareAnswerRefused) {
           Alert.alert(TALKED_ABOUT_NOT_WRITTEN.title, TALKED_ABOUT_NOT_WRITTEN.body);
+          recordWriting.current = false;
           await load();
         } else {
           Alert.alert('That didn’t save', 'Nothing changed. Try that again in a moment.');
@@ -592,6 +600,7 @@ export default function VetVisitScreen() {
       }
       void pushCareAnswers();
       showSnackbar({ message: talkedAboutMessage(sign) });
+      recordWriting.current = false;
       await rereadCare(visitId);
     } finally {
       recordWriting.current = false;
