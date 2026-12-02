@@ -151,6 +151,11 @@ jest.mock('../../lib/dietTrialFacts', () => ({
   // The rule, never stubbed (C-34).
   vomitLineMayReassure: jest.requireActual('../../lib/dietTrialFacts').vomitLineMayReassure,
 }));
+// CUL-2965: the page reads the device's declines with their floor through its own reader.
+jest.mock('../../lib/getReadyIntake', () => ({
+  ...jest.requireActual('../../lib/getReadyIntake'),
+  readVisitIntakeDecline: jest.fn(async () => mockPetDeclines.current),
+}));
 jest.mock('../../lib/signalScreen', () => {
   const actual = jest.requireActual('../../lib/signalScreen');
   return { ...actual, loadSignalScreen: jest.fn() };
@@ -173,7 +178,8 @@ import { MEDICATION_SCHEMA_SQL } from '../../lib/medications';
 import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
 import { buildAppointmentView, localDateKey } from '../../lib/vetVisits';
 import { buildRundown } from '../../lib/rundown';
-import { readIntakeDecline, loadDietTrialFacts } from '../../lib/dietTrialFacts';
+import { loadDietTrialFacts } from '../../lib/dietTrialFacts';
+import { readVisitIntakeDecline } from '../../lib/getReadyIntake';
 import { supabase } from '../../lib/supabase';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { REMINDERS_OFF_LINE } from '../../components/vetvisits/BookedFace';
@@ -403,7 +409,7 @@ describe('CV-12.2 · AC 5: the quotes are Get ready’s, verbatim, with safety l
     seedBooking();
     await open();
     expect((buildRundown as jest.Mock).mock.calls[0]).toEqual(['pet-nyx', 'Nyx']);
-    expect((readIntakeDecline as jest.Mock).mock.calls[0][0]).toMatchObject({ id: 'pet-nyx', name: 'Nyx' });
+    expect((readVisitIntakeDecline as jest.Mock).mock.calls[0][0]).toMatchObject({ id: 'pet-nyx', name: 'Nyx' });
     expect((loadDietTrialFacts as jest.Mock).mock.calls[0][0]).toMatchObject({ pet: { id: 'pet-nyx' }, otherPetNames: ['Miso'] });
     const eqCalls = (signalChain() as unknown as { eq: jest.Mock }).eq.mock.calls;
     expect(eqCalls.some(([, v]) => v === 'pet-nyx')).toBe(true);
@@ -436,9 +442,25 @@ describe('CV-12.2 · AC 5: the quotes are Get ready’s, verbatim, with safety l
   it('the device’s intake decline is stated even when the Signal answered empty', async () => {
     seedBooking();
     const low = 'Nyx has eaten less than usual today.';
-    mockPetDeclines.current = [{ trigger: 'consecutive_low', refusedFoodLabel: null, headline: low }];
+    // `floor: null`: the reader checked and the floor is not met (CUL-2965), as it returns in production.
+    mockPetDeclines.current = [{ trigger: 'consecutive_low', refusedFoodLabel: null, headline: low, floor: null }];
     await open();
     expect(await screen.findByText(low)).toBeTruthy();
+  });
+
+  it('CUL-2965: a device decline that meets the floor asks for the call on the page', async () => {
+    seedBooking();
+    const floored = "Nyx has eaten less than usual today, and hasn't eaten most of any meal you rated in the last 24 hours — call your vet today.";
+    mockPetDeclines.current = [
+      {
+        trigger: 'consecutive_low',
+        refusedFoodLabel: null,
+        headline: 'Nyx has eaten less than usual today.',
+        floor: { sentence: floored, signalTail: ' unused' },
+      },
+    ];
+    await open();
+    expect(await screen.findByText(floored)).toBeTruthy();
   });
 
   it('a record that could not be read says so with a way to try again, and the retry rebuilds', async () => {

@@ -2,6 +2,7 @@ import { visibleFindings } from './signalVisible';
 import { countedAnotherTrial, signalTrialWindowFor, type SignalTrialAnchor } from './signalTrialAnchor';
 import { signalTitle } from './signalTitle';
 import { isStoodDown } from './signalCopy';
+import { FLOOR_ASK } from './incidentAskWords';
 import { careContextLinesOf } from './careContext';
 import {
   splitPastCourses,
@@ -238,6 +239,22 @@ export interface LocalIntakeDecline {
   headline: string;
   /** CUL-2424: the detector's refusal fact on a `consecutive_low`; part of its identity. */
   allRefused?: boolean;
+  /**
+   * CUL-2965: the floor's ask for this decline (`lib/getReadyIntake.ts`), set when the device's
+   * own check meets it for any species but a dog. `null` is checked and not met; ABSENT is
+   * never checked (the trial input's copy of a flag carries no 24-hour fact). Not part of the
+   * decline's identity: two reads of one decline are one decline, floored or not.
+   */
+  floor?: IntakeDeclineFloor | null;
+}
+
+/** The floor's words for one device decline (CUL-2965). Composed in `lib/getReadyIntake.ts`
+ *  from `FLOOR_ASK` and `NO_GOOD_MEAL_CLAUSE`, never written here. */
+export interface IntakeDeclineFloor {
+  /** The row's sentence: the decline's own fact, then the ask. */
+  sentence: string;
+  /** Added to a Signal row stating the SAME decline without the ask (`mergeIntake`). */
+  signalTail: string;
 }
 
 /**
@@ -560,13 +577,23 @@ function mergeIntake(
   const signalIntake = signalSafety.flatMap((s) =>
     s.finding.type === 'intake_decline' ? [s.finding] : [],
   );
+  // CUL-2965: a device decline dropped because the Signal states it still owns its floor. The
+  // Signal's sentence is the cache's, written at the engine's last run; the device's check is
+  // now. So a Signal row stating a decline the device has floored, and not already asking for
+  // the call, takes the floor's words after its own. Only ever adds the ask.
+  const firmed = signalSafety.map((s) => {
+    const finding = s.finding;
+    if (finding.type !== 'intake_decline' || carriesFloorAsk(s.row.text)) return s;
+    const floor = local.find((l) => l.floor && sameDecline(l, finding))?.floor;
+    return floor ? { ...s, row: { ...s.row, text: `${s.row.text.trimEnd()}${floor.signalTail}` } } : s;
+  });
   const survivors = local
     .filter((l) => !signalIntake.some((f) => sameDecline(l, f)))
     .map((l) => ({ row: intakeRow(l), rank: intakeRank(l.trigger) }))
     // Stable, so two device rows of one rank keep the detector's order.
     .sort((a, b) => a.rank - b.rank);
 
-  const placed: { row: WorthRaisingRow; rank: number | null }[] = signalSafety.map((s) => ({
+  const placed: { row: WorthRaisingRow; rank: number | null }[] = firmed.map((s) => ({
     row: s.row,
     rank: s.finding.type === 'intake_decline' ? intakeRank(s.finding.trigger) : null,
   }));
@@ -587,6 +614,11 @@ function mergeIntake(
     placed.splice(at, 0, survivor);
   }
   return placed.map((p) => p.row);
+}
+
+/** Whether a sentence already asks for the call today, in the floor's words (any case). */
+function carriesFloorAsk(text: string): boolean {
+  return text.toLowerCase().includes(FLOOR_ASK.inline);
 }
 
 /** An unknown decline leads its run: it is the one whose place nothing can argue. */
@@ -667,7 +699,9 @@ function foldLabel(label: string): string {
  *
  * One row per decline the device holds that the Signal is not already stating
  * (`mergeIntake`). `isSafety: true` and above the cap, like any other safety row.
- * Quoted verbatim from the sentence `declineHeadline` composed for that flag.
+ * Quoted verbatim from the sentence `declineHeadline` composed for that flag, with the
+ * floor's ask after it when the device's own check meets the floor (CUL-2965): this row has
+ * no card beside it to supply the "call your vet" half, so it says it itself.
  */
 function intakeRow(decline: LocalIntakeDecline): WorthRaisingRow {
   return {
@@ -678,7 +712,7 @@ function intakeRow(decline: LocalIntakeDecline): WorthRaisingRow {
       decline.trigger === null
         ? `intake-decline-${decline.headline}`
         : `intake-${decline.trigger}${decline.allRefused === true ? '-refused' : ''}${decline.refusedFoodLabel === null ? '' : `-${decline.refusedFoodLabel.trim().toLowerCase()}`}`,
-    text: decline.headline,
+    text: decline.floor?.sentence ?? decline.headline,
     detail: null,
     source: 'intake',
     // Was "from this device's record", which carried an IMPLEMENTATION fact — this
