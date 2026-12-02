@@ -171,6 +171,17 @@ describe('a carried device row takes the floor once its read stops answering (ad
     expect(allFromBefore(before(), { petName: 'Kiki', nowMs: NOW + 2 * 24 * HOUR }).rows[0].text).toContain(FLOOR_ASK.inline);
   });
 
+  it('a carried row never repeats a new row that already says its floor (adversarial pass 2)', () => {
+    const floored = before().rows[0].floorIfUnread as string;
+    const next = {
+      rows: [{ id: 'intake-consecutive_low', text: floored, detail: null, source: 'intake', sourceLabel: 'from the record', isSafety: true }],
+      signalUnavailable: false,
+      intakeUnavailable: true,
+    } as unknown as WorthRaising;
+    const out = carryUnanswered(before(), next, { petName: 'Kiki', nowMs: NOW + 2 * 24 * HOUR });
+    expect(out.rows.map((r) => r.text)).toEqual([floored]);
+  });
+
   it('a dog’s row has no unread floor, and is carried as the fact', () => {
     const [d] = visitIntakeDeclines(lowCat(24 * 60 + 1), 'dog', 'Rex');
     expect(d.floorIfUnread).toBeUndefined();
