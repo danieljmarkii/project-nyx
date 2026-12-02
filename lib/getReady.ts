@@ -98,6 +98,13 @@ export interface WorthRaisingRow {
    * (CUL-2952; `lib/worthRaisingCarry.ts`). Its `sourceLabel` says so. Never set by a build.
    */
   fromBefore?: boolean;
+  /**
+   * The cached finding a Signal row quotes, so a row CARRIED past a read that did not answer
+   * can still be re-timed on the clock (CUL-2954; `lib/worthRaisingCarry.ts`): an intake
+   * card's softer ask becomes the floor at 24 hours whether or not the Signal answered.
+   * Absent on every other row. Never drawn.
+   */
+  finding?: SignalFinding;
 }
 
 export interface WorthRaising {
@@ -118,6 +125,12 @@ export interface WorthRaising {
    * quiet record: a cat whose eating nobody checked is not a calm one.
    */
   intakeUnavailable: boolean;
+  /**
+   * The next instant this build's Signal rows would be worded differently on the clock alone
+   * (an intake card reaching the floor, a stood-down line expiring), or null when none moves
+   * (CUL-2954; `lib/visitClock.ts`). A page left open rebuilds then. Set by the build only.
+   */
+  changesAtMs?: number | null;
 }
 
 /** Jordan: "never more than four." Governs the optional rows; safety sits above it. */
@@ -465,6 +478,7 @@ function buildSignalRows(input: WorthRaisingInput): SignalEntry[] {
         source: 'signal' as const,
         sourceLabel: 'from the Signal',
         isSafety: f.finding.priorityClass === 'safety',
+        finding: f.finding,
       },
     }));
 }

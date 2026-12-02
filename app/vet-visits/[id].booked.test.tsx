@@ -180,6 +180,8 @@ import { REMINDERS_OFF_LINE } from '../../components/vetvisits/BookedFace';
 import { REMIND_ME_DENIED } from '../../components/vetvisits/RemindMeRow';
 import { recordFromBeforeLine, recordUnreadLine, signalFromBeforeLine } from '../../components/vetvisits/WorthRaisingList';
 import { clearVisitDayPlans } from '../../lib/visitDayPlan';
+import { NO_GOOD_MEAL_HOURS } from '../../lib/signalCopy';
+import { RETRY_AFTER_FAILURE_MS } from '../../hooks/useBookedVisit';
 
 /** The owner comes back to the page: every mounted focus callback runs again. */
 async function refocus(): Promise<void> {
@@ -314,6 +316,24 @@ describe('CV-12.1: from booking to the day, the page is the Booked face', () => 
     expect(screen.queryByTestId('booked-face')).toBeNull();
     // The record is still read for what it raises, for the BOOKING's pet (CUL-2825, below).
     await waitFor(() => expect((buildRundown as jest.Mock).mock.calls[0]).toEqual(['pet-nyx', 'Nyx']));
+  });
+
+  // CUL-2954: left open across midnight, with no navigation, the booking's day arrives.
+  it('left open past midnight, the Booked face becomes the Today face', async () => {
+    // The app in the foreground: a backgrounded timer is never armed.
+    const appState = AppState as unknown as { currentState: string };
+    const before = appState.currentState;
+    appState.currentState = 'active';
+    jest.useFakeTimers({ now: new Date(2026, 11, 2, 23, 59, 30).getTime() });
+    seedBooking({ scheduled_at: at3pm(1).toISOString() });
+    await open();
+    expect(screen.queryByTestId('today-face')).toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(60_000);
+    });
+    expect(await screen.findByTestId('today-face')).toBeTruthy();
+    expect(screen.queryByTestId('booked-face')).toBeNull();
+    appState.currentState = before;
   });
 
   it('writes and reads no concern tick: nothing can quiet a concern from here (call B)', async () => {
@@ -831,6 +851,10 @@ describe('back in the app, the page is read again (CUL-2952)', () => {
         await act(async () => emit('background'));
         await act(async () => emit('active'));
       },
+      /** One state change, as the OS reports it (`inactive` under Control Centre). */
+      async emitState(next: string) {
+        await act(async () => emit(next));
+      },
     };
   }
   afterEach(() => {
@@ -865,6 +889,160 @@ describe('back in the app, the page is read again (CUL-2952)', () => {
     // Six hours locked in a bag. Nothing was logged and the cache is the same row.
     clock.mockReturnValue(openedAt + 6 * HOUR);
     await app.lockAndUnlock();
+    expect(await screen.findByText(/hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./)).toBeTruthy();
+    expect(screen.queryByText(SOFT)).toBeNull();
+  });
+
+  // CUL-2954: the same cat, with the page simply left open. No focus, no unlock: the clock
+  // crossing the 24 hour mark is the only thing that happens.
+  it('left open in the foreground, the page rebuilds at the 24 hour mark into the floor ask', async () => {
+    stageAppState();
+    const openedAt = new Date(2026, 11, 2, 8, 0, 0).getTime();
+    jest.useFakeTimers({ now: openedAt });
+    seedBooking();
+    // The last good meal 23 h 50 min before: the mark is ten minutes out, under the ceiling.
+    const mark = openedAt - 23 * HOUR - 50 * 60_000 + NO_GOOD_MEAL_HOURS * HOUR;
+    signalAnswers([intakeCard(mark - NO_GOOD_MEAL_HOURS * HOUR)]);
+    await open();
+    expect(await screen.findByText(SOFT)).toBeTruthy();
+    const builds = (buildRundown as jest.Mock).mock.calls.length;
+
+    // A second before the mark: nothing moves.
+    await act(async () => {
+      jest.advanceTimersByTime(mark - openedAt - 1_000);
+    });
+    expect((buildRundown as jest.Mock).mock.calls.length).toBe(builds);
+    expect(screen.getByText(SOFT)).toBeTruthy();
+
+    // Past it, with no event at all: the floor ask, and the softer line is gone.
+    await act(async () => {
+      jest.advanceTimersByTime(3_000);
+    });
+    expect(await screen.findByText(/hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./)).toBeTruthy();
+    expect(screen.queryByText(SOFT)).toBeNull();
+  });
+
+  // CUL-2954, adversarial pass 1, ADV-A: the Signal goes unreachable before the mark and stays
+  // so. The carried row is re-timed on the clock, so it still firms up at 24 hours.
+  it('left open with the Signal unreachable, the carried row still becomes the floor ask at the mark', async () => {
+    stageAppState();
+    const openedAt = new Date(2026, 11, 2, 8, 0, 0).getTime();
+    jest.useFakeTimers({ now: openedAt });
+    seedBooking();
+    const mark = openedAt + 10 * 60_000;
+    signalAnswers([intakeCard(mark - NO_GOOD_MEAL_HOURS * HOUR)]);
+    await open();
+    expect(await screen.findByText(SOFT)).toBeTruthy();
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    signalChain().maybeSingle.mockRejectedValue(new Error('offline'));
+
+    // Five minutes in, a rebuild (the phone was unlocked, say) carries the row, still soft.
+    await act(async () => {
+      jest.advanceTimersByTime(5 * 60_000);
+    });
+    await refocus();
+    expect(await screen.findByText('from the Signal, read earlier')).toBeTruthy();
+    expect(screen.getByText(SOFT)).toBeTruthy();
+
+    // Past the mark, the Signal still unread: the carried row says the floor, still marked.
+    await act(async () => {
+      jest.advanceTimersByTime(5 * 60_000 + 2_000);
+    });
+    expect(await screen.findByText(/hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./)).toBeTruthy();
+    expect(screen.queryByText(SOFT)).toBeNull();
+    expect(screen.getByText('from the Signal, read earlier')).toBeTruthy();
+  });
+
+  // ADV-D: the one build at the mark throws. The next try is a minute away, not the ceiling.
+  it('a build that throws at the mark is tried again within a minute', async () => {
+    stageAppState();
+    const openedAt = new Date(2026, 11, 2, 8, 0, 0).getTime();
+    jest.useFakeTimers({ now: openedAt });
+    seedBooking();
+    const mark = openedAt + 10 * 60_000;
+    signalAnswers([intakeCard(mark - NO_GOOD_MEAL_HOURS * HOUR)]);
+    await open();
+    expect(await screen.findByText(SOFT)).toBeTruthy();
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    (buildRundown as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
+    await act(async () => {
+      jest.advanceTimersByTime(10 * 60_000 + 2_000);
+    });
+    // The failed build: the warning stays, marked as from before, and already re-timed to the
+    // floor on the clock (the carry, ADV-A), never left on the softer ask.
+    expect(await screen.findByText(recordFromBeforeLine('Nyx'))).toBeTruthy();
+    expect(screen.getByText(/hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./)).toBeTruthy();
+    expect(screen.queryByText(SOFT)).toBeNull();
+    // And the page is built again within the minute, not at the ceiling: current again.
+    await act(async () => {
+      jest.advanceTimersByTime(RETRY_AFTER_FAILURE_MS + 1_000);
+    });
+    await waitFor(() => expect(screen.queryByText(recordFromBeforeLine('Nyx'))).toBeNull());
+    expect(screen.getByText(/hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./)).toBeTruthy();
+  });
+
+  const FLOOR = /hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./;
+
+  // Adversarial pass 2, straddle: the build reads its clock, the mark passes while the Signal
+  // read is out, and the build commits after it. The rows are put to the commit's clock.
+  it('a build that straddles the mark commits the floor ask, not the softer line it read', async () => {
+    stageAppState();
+    const openedAt = new Date(2026, 11, 2, 8, 0, 0).getTime();
+    jest.useFakeTimers({ now: openedAt });
+    seedBooking();
+    const mark = openedAt + 2_000;
+    signalAnswers([intakeCard(mark - NO_GOOD_MEAL_HOURS * HOUR)]);
+    const real = signalChain().maybeSingle.getMockImplementation()!;
+    signalChain().maybeSingle.mockImplementationOnce(() => new Promise((res) => setTimeout(() => res(real()), 3_000)));
+    render(<VetVisitScreen />);
+    await screen.findByTestId('booked-face');
+    await act(async () => {
+      jest.advanceTimersByTime(3_500);
+    });
+    expect(await screen.findByText(FLOOR)).toBeTruthy();
+    expect(screen.queryByText(SOFT)).toBeNull();
+  });
+
+  // Adversarial pass 2, hang: the rebuild at the mark never answers. The rows on screen are
+  // put to the clock as the timer fires, before that rebuild.
+  it('a rebuild at the mark that never answers still leaves the floor ask on screen', async () => {
+    stageAppState();
+    const openedAt = new Date(2026, 11, 2, 8, 0, 0).getTime();
+    jest.useFakeTimers({ now: openedAt });
+    seedBooking();
+    const mark = openedAt + 10 * 60_000;
+    signalAnswers([intakeCard(mark - NO_GOOD_MEAL_HOURS * HOUR)]);
+    await open();
+    expect(await screen.findByText(SOFT)).toBeTruthy();
+    (buildRundown as jest.Mock).mockImplementation(() => new Promise(() => undefined));
+    await act(async () => {
+      jest.advanceTimersByTime(10 * 60_000 + 2_000);
+    });
+    expect(screen.getByText(FLOOR)).toBeTruthy();
+    expect(screen.queryByText(SOFT)).toBeNull();
+    // Labelled as it was: a current row is not called one from before.
+    expect(screen.queryByText(/read earlier/)).toBeNull();
+  });
+
+  // ADV-C: Control Centre covers the mark. The timer is off while inactive; the return to the
+  // app (CUL-2952) is what rebuilds. Pinned, so the two never come apart unnoticed.
+  it('the mark passing under Control Centre is caught by the return to the app', async () => {
+    const app = stageAppState();
+    const openedAt = new Date(2026, 11, 2, 8, 0, 0).getTime();
+    jest.useFakeTimers({ now: openedAt });
+    seedBooking();
+    const mark = openedAt + 10 * 60_000;
+    signalAnswers([intakeCard(mark - NO_GOOD_MEAL_HOURS * HOUR)]);
+    await open();
+    expect(await screen.findByText(SOFT)).toBeTruthy();
+    await act(async () => {
+      jest.advanceTimersByTime(10 * 60_000 - 5_000);
+    });
+    await app.emitState('inactive');
+    await act(async () => {
+      jest.advanceTimersByTime(10_000);
+    });
+    await app.emitState('active');
     expect(await screen.findByText(/hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./)).toBeTruthy();
     expect(screen.queryByText(SOFT)).toBeNull();
   });

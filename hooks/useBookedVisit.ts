@@ -1,13 +1,14 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { useAppReturn } from './useAppReturn';
+import { useRebuildAt } from './useRebuildAt';
 import { readVetReminderStatus, type VetReminderStatus } from './useVetReminders';
 import type { WorthRaising } from '../lib/getReady';
 import { buildForAppointment } from '../lib/getReadyBuild';
 import { buildRundown, type Rundown } from '../lib/rundown';
 import { describeReminderInstant, upcomingReminderInstants } from '../lib/vetReminders';
 import { readReminderInputs, type AppointmentDetail } from '../lib/vetVisits';
-import { allFromBefore, carryUnanswered } from '../lib/worthRaisingCarry';
+import { allFromBefore, atTheClock, carryUnanswered } from '../lib/worthRaisingCarry';
 
 // The Booked face's own reads (Correct the visit row 12, CUL-2930; spec §4.5, CV-12): what
 // the record would raise before this visit, and whether this phone will remind the owner
@@ -38,10 +39,21 @@ import { allFromBefore, carryUnanswered } from '../lib/worthRaisingCarry';
 // that read gave last time are carried, each marked as read earlier
 // (`lib/worthRaisingCarry.ts`).
 //
+// AND A PAGE LEFT OPEN REBUILDS AS THE CLOCK PASSES (CUL-2954). No focus and no return fires
+// while the phone stays on with this page up (a charger, a long wait in hand), so one timer
+// (`useRebuildAt`) is armed for the next instant the wording can move: the build's own
+// (`changesAtMs`: an intake card reaching the floor, a stood-down line going), each reminder
+// time listed (a fired one drops off), local midnight (the Booked face becomes Today's, in
+// `useTodayVisit`), and a ceiling for anything unnamed (`lib/visitClock.ts`). The rebuild is
+// `loadRecord`, cue, carry and failure rules unchanged.
+//
 // THE REMINDER IS THE PLANNER'S ANSWER (CUL-2728 D2). The times come from
 // `upcomingReminderInstants` over every OTHER live booking, so the row never promises a
 // time the schedule would collapse or skip. `on` is this phone delivering: the account's
 // switch and the OS permission both.
+
+/** A build that threw is tried again this soon by the clock's timer (CUL-2954). */
+export const RETRY_AFTER_FAILURE_MS = 60_000;
 
 /** The record has nothing to raise and every check answered: the builder's own quiet value. */
 const NOTHING_RAISED: WorthRaising = { rows: [], signalUnavailable: false, intakeUnavailable: false };
@@ -51,6 +63,8 @@ export interface BookedReminder {
   status: VetReminderStatus;
   /** The reminders this booking will still get, in fire order; empty when none is left. */
   times: string[];
+  /** When each of `times` fires, in the same order (CUL-2954: the page rebuilds as one passes). */
+  atMs?: number[];
 }
 
 export interface BookedVisitState {
@@ -88,6 +102,10 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   // Whether this page is the focused one: a return to the app re-reads only then (the
   // focus effect covers the way back to a page that was underneath).
   const focused = useRef(false);
+  // The same, as state, for the clock's timer (CUL-2954), which must re-arm when it changes.
+  const [isFocused, setIsFocused] = useState(false);
+  // After a build that threw, when the clock's timer tries again (CUL-2954); null otherwise.
+  const [retryAtMs, setRetryAtMs] = useState<number | null>(null);
 
   const id = appointment?.id ?? null;
   const petId = appointment?.pet_id ?? null;
@@ -106,12 +124,18 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
       const rows = await buildForAppointment(built, petId, mine, loadId);
       if (loadId.current !== mine) return;
       // A read that did not answer this time keeps the rows it gave this booking last time.
-      const raised = builtFor.current === `${id}|${petId}` ? carryUnanswered(lastRaised.current, rows) : rows;
+      // A carried row is re-timed on this build's clock (CUL-2954): never softer, only firmer.
+      const clock = { petName, nowMs: Date.now() };
+      const answered = builtFor.current === `${id}|${petId}` ? carryUnanswered(lastRaised.current, rows, clock) : rows;
+      // The build read its clock before its awaits, so a mark can pass while it is out: the
+      // rows are put to THIS clock as they commit (CUL-2954, adversarial pass 2).
+      const raised = atTheClock(answered, clock);
       builtFor.current = `${id}|${petId}`;
       lastRaised.current = raised;
       setRundown(built);
       setWorthRaising(raised);
       setRecordState('ready');
+      setRetryAtMs(null);
     } catch (err) {
       console.warn('[booked-visit] record read failed:', err);
       if (loadId.current !== mine) return;
@@ -124,11 +148,14 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
         builtFor.current = null;
         lastRaised.current = NOTHING_RAISED;
       } else {
-        lastRaised.current = allFromBefore(lastRaised.current);
+        lastRaised.current = allFromBefore(lastRaised.current, { petName, nowMs: Date.now() });
       }
       setWorthRaising(lastRaised.current);
       setRundown(null);
       setRecordState('failed');
+      // A failed build may have been the one at a mark: the next try comes soon, not at the
+      // ceiling (CUL-2954, adversarial pass 1).
+      setRetryAtMs(Date.now() + RETRY_AFTER_FAILURE_MS);
     }
   }, [id, petId, petName]);
 
@@ -141,9 +168,10 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
       const now = new Date();
       // The planner adds this booking itself, so it is left out of the others.
       const others = inputs.appointments.filter((a) => a.id !== id);
-      const times = upcomingReminderInstants(scheduledAt, now, others).map((at) => describeReminderInstant(at, now));
+      const instants = upcomingReminderInstants(scheduledAt, now, others);
+      const times = instants.map((at) => describeReminderInstant(at, now));
       if (reminderLoadId.current !== mine) return;
-      setReminder({ status, times });
+      setReminder({ status, times, atMs: instants.map((at) => at.getTime()) });
     } catch (err) {
       console.warn('[booked-visit] reminder read failed:', err);
       if (reminderLoadId.current !== mine) return;
@@ -157,10 +185,12 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
+      setIsFocused(true);
       void loadRecord();
       void loadReminder();
       return () => {
         focused.current = false;
+        setIsFocused(false);
       };
     }, [loadRecord, loadReminder]),
   );
@@ -169,6 +199,24 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   // have been regenerated, and the OS permission may have been changed in Settings.
   useAppReturn(() => {
     if (!focused.current) return;
+    void loadRecord();
+    void loadReminder();
+  });
+
+  // Left open (CUL-2954): the same two reads when the clock reaches the next instant the page's
+  // wording can move. Armed only while this page is focused and the app is active.
+  useRebuildAt(isFocused && id !== null, [worthRaising.changesAtMs, retryAtMs, ...(reminder.atMs ?? [])], () => {
+    if (!focused.current) return;
+    // The rows on screen are put to the clock first, with nothing re-read: the rebuild below
+    // may be slow or never answer, and a mark that has passed must not wait on it (CUL-2954,
+    // adversarial pass 2). Only rows built for this booking and pet.
+    if (builtFor.current === `${id}|${petId}`) {
+      const timed = atTheClock(lastRaised.current, { petName, nowMs: Date.now() });
+      if (timed !== lastRaised.current) {
+        lastRaised.current = timed;
+        setWorthRaising(timed);
+      }
+    }
     void loadRecord();
     void loadReminder();
   });

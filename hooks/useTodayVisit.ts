@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { useTodayKey } from './useTodayKey';
 import { endTrialReasonPrompt } from '../components/vetvisits/EndTrialReasonSheet';
 import type { TodayFaceTrial } from '../components/vetvisits/TodayFace';
 import { getDietTrialProgress } from '../lib/analytics';
@@ -152,6 +153,8 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
   const draftNow = useRef('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seeded = useRef(false);
+  // Whether this page is the focused one: the midnight re-read runs only then (CUL-2954).
+  const focusedRef = useRef(false);
   // What the booking's draft held when this page last read or wrote it. The field is "its
   // own" whenever it differs from this.
   const lastStored = useRef('');
@@ -392,13 +395,28 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
 
   useFocusEffect(
     useCallback(() => {
+      focusedRef.current = true;
       void load();
       // Leaving the screen writes what the debounce still holds.
       return () => {
+        focusedRef.current = false;
         void flushDraft();
       };
     }, [load, flushDraft]),
   );
+
+  // A PAGE LEFT OPEN PAST MIDNIGHT IS READ AGAIN (CUL-2954). The face is the clock's
+  // (`bookingFace`): the day of the booking turns the Booked face into Today's, and nothing
+  // navigates when the phone simply stays on. `useTodayKey` changes at local midnight and on
+  // the way back into the app across one; the page re-reads then, while it is the focused one
+  // (a page underneath re-reads on its own focus).
+  const today = useTodayKey();
+  const seenDay = useRef(today);
+  useEffect(() => {
+    if (seenDay.current === today) return;
+    seenDay.current = today;
+    if (focusedRef.current) void load();
+  }, [today, load]);
 
   // Backgrounding is the last moment the app is sure to run before a kill.
   useEffect(() => {

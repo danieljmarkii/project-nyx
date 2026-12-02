@@ -12,6 +12,7 @@ import { rundownHistoryHref } from '../lib/historyDoors';
 import { profileFocusHref } from '../lib/profileFocus';
 import { REPORT_PET_GONE, reportHref } from '../lib/reportRoute';
 import { VISIT_PAGE_ROUTE } from '../lib/visitPageDoors';
+import { useTodayKey } from '../hooks/useTodayKey';
 
 // The vet-visit rundown (Ask / B-228 PR A6, spec §3.3 + mock §7): the deterministic,
 // offline, capped-safe 30-day answer Ask opens, and the one the Booked face links to for
@@ -124,6 +125,10 @@ function PlainRundown({ subject }: { subject?: string }) {
   // switch / retry) — the insights / report pattern.
   const loadIdRef = useRef(0);
   const petId = activePet?.id;
+  // The rundown's windows and its date line are the day's (CUL-2954): a rundown left open past
+  // midnight is built again. The key changes only then (or on the way back across one), and
+  // `load` depends on it, so the focus effect below re-runs while this screen is focused.
+  const today = useTodayKey();
 
   // Depends on petId so a pet switch while this screen stays mounted re-runs the
   // build (the report.tsx pattern) — the loadIdRef guard alone only prevents a
@@ -159,8 +164,8 @@ function PlainRundown({ subject }: { subject?: string }) {
       if (loadIdRef.current !== myId) return;
       setStatus('error');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- petId is the intended trigger; the subject is read fresh inside
-  }, [petId, namedSubject]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- petId and the day are the intended triggers; the subject is read fresh inside
+  }, [petId, namedSubject, today]);
 
   // On focus, not on mount: a screen pushed from a tile pops back onto this one, and what
   // it logged belongs in the tiles.
