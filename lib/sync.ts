@@ -2470,6 +2470,77 @@ async function drainVetAppointmentsQueue(): Promise<void> {
   }
 }
 
+/**
+ * CUL-2826 (adversarial pass 1, B1): a booking this phone still holds LINKED to a visit, with an
+ * unsent change, after another phone deleted that visit and released the booking.
+ *
+ * Pushed, the stale row would carry `vet_visit_id` back to the deleted visit. Migration 125
+ * refuses an unlink, not a re-link (its trigger fires only while the server's row is linked),
+ * so it would land: the booking would vanish from every list on both phones and the deleted
+ * visit's notes, written to `notes_draft` by the release (O3), would be overwritten. So before
+ * the push this phone asks the server whether the visits its queued bookings name are deleted;
+ * for each that is, and whose booking the server already holds released, the server's row is
+ * taken over the local one (matched on the version read, C-23) and the owner is told, the
+ * CUL-2940 rule. A booking the server still holds linked goes up as before: it moves nothing.
+ *
+ * A failed read pushes as before. Residual, stated: a release that lands between this read and
+ * the push is not seen. The server-side guard (refuse a link to a deleted visit) is filed.
+ * Returns the ids taken.
+ */
+async function adoptReleasedBookings(
+  db: Db,
+  rows: readonly { id: string; pet_id: string; vet_visit_id: string | null; deleted_at: string | null; updated_at: string }[],
+  epoch: number,
+): Promise<Set<string>> {
+  const taken = new Set<string>();
+  const linked = rows.filter((a) => a.vet_visit_id !== null && a.deleted_at === null);
+  if (linked.length === 0) return taken;
+  try {
+    const visitIds = [...new Set(linked.map((a) => a.vet_visit_id as string))];
+    // visit-read: anyContact — only whether a queued booking's visit is a tombstone on the server.
+    const visits = await supabase.from('vet_visits').select('id, deleted_at').in('id', visitIds);
+    if (visits.error || !Array.isArray(visits.data)) return taken;
+    const deleted = new Set(
+      (visits.data as { id: unknown; deleted_at: unknown }[])
+        .filter((v) => v.deleted_at !== null && v.deleted_at !== undefined)
+        .map((v) => String(v.id)),
+    );
+    const suspects = linked.filter((a) => deleted.has(a.vet_visit_id as string));
+    if (suspects.length === 0) return taken;
+    const { data, error } = await supabase
+      .from('vet_appointments')
+      .select(VET_APPOINTMENT_PULL_COLUMNS)
+      .in('id', suspects.map((a) => a.id));
+    if (error || !data || epoch !== currentSignOutEpoch()) return taken;
+    const serverById = new Map((data as unknown as RemoteVetAppointment[]).map((a) => [a.id, a]));
+    const pets: string[] = [];
+    for (const local of suspects) {
+      const server = serverById.get(local.id);
+      if (!server || server.pet_id !== local.pet_id || server.vet_visit_id != null) continue;
+      const res = await db.runAsync(
+        `UPDATE vet_appointments
+            SET scheduled_at = ?, clinic_name = ?, vet_name = ?, reason = ?, questions = ?,
+                notes_draft = ?, vet_visit_id = ?, cancelled_at = ?, deleted_at = ?,
+                updated_at = ?, synced = 1, sync_attempts = 0, sync_error = NULL
+          WHERE id = ? AND synced = 0 AND updated_at IS ?`,
+        [server.scheduled_at, server.clinic_name ?? null, server.vet_name ?? null,
+         server.reason ?? null, serialiseQuestionsForLocal(server.questions),
+         server.notes_draft ?? null, null, server.cancelled_at ?? null,
+         server.deleted_at ?? null, server.updated_at,
+         local.id, local.updated_at],
+      );
+      if (res.changes > 0) {
+        taken.add(local.id);
+        pets.push(local.pet_id);
+      }
+    }
+    noteBookingChangesNotKept(pets, epoch);
+  } catch (e) {
+    console.warn('[sync] could not check queued bookings against deleted visits (pushing as before):', e);
+  }
+  return taken;
+}
+
 /** One pass of the bookings drain. True when settling a refusal queued another row. */
 async function drainVetAppointmentsOnce(db: Db, epoch: number): Promise<boolean> {
   const mark = landingMark();
@@ -2485,10 +2556,14 @@ async function drainVetAppointmentsOnce(db: Db, epoch: number): Promise<boolean>
        AND ${visitReleasedSql()} LIMIT 50`,
   );
 
+  // CUL-2826 (adversarial pass 1, B1): a booking another phone released by deleting its visit
+  // is taken as the server holds it, never pushed back over the release.
+  const released = await adoptReleasedBookings(db, unsynced, epoch);
+  const pushable = unsynced.filter((a) => !released.has(a.id));
   // No early return on an empty queue: a booking refused in an earlier cycle (or by an
   // earlier build) is out of the queue read above and still owed its settling below.
-  const childCtx = unsynced.length > 0 ? await childPushContext(db, 'vet_appointments', unsynced, mark) : null;
-  const landed = unsynced.length === 0 ? new Set<string>() : await pushRows(db, 'vet_appointments', unsynced, (a) => ({
+  const childCtx = pushable.length > 0 ? await childPushContext(db, 'vet_appointments', pushable, mark) : null;
+  const landed = pushable.length === 0 ? new Set<string>() : await pushRows(db, 'vet_appointments', pushable, (a) => ({
     id: a.id, pet_id: a.pet_id, scheduled_at: a.scheduled_at,
     clinic_name: a.clinic_name, vet_name: a.vet_name, reason: a.reason,
     // `questions` is JSONB server-side and TEXT locally. Parsed here rather than

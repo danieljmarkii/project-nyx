@@ -405,6 +405,31 @@ describe('CV-10.7: two phones, one visit; the tombstone wins over an unsent edit
     expect(useSyncStore.getState().visitChangesNotKept).toEqual([PET]);
   });
 
+  it('adversarial B1: B\u2019s stale booking push never re-links the released booking to the deleted visit', async () => {
+    const { bookingId, visitId } = await loggedVisit();
+    on(phoneB);
+    await hydrateFromCloud();
+    on(phoneA);
+    await deleteVetVisit(visitId);
+    await syncPendingVetVisits();
+    await syncPendingVetAppointments();
+    expect(server('vet_appointments', bookingId)).toMatchObject({ vet_visit_id: null, notes_draft: NOTES });
+    mockServer.writes.length = 0;
+    on(phoneB);
+    // B, still holding the booking linked to a visit it shows live, changes the booking (an unsent
+    // change) and pushes before it pulls, as syncNow does.
+    mockLocal.db!.prepare(
+      `UPDATE vet_appointments SET notes_draft = NULL, updated_at = ?, synced = 0 WHERE id = ?`,
+    ).run(new Date().toISOString(), bookingId);
+    await syncPendingVetAppointments();
+    expect(writesTo('vet_appointments')).toEqual([]);
+    expect(server('vet_appointments', bookingId)).toMatchObject({ vet_visit_id: null, notes_draft: NOTES });
+    // B takes the released booking as the server holds it, and is told its change was not kept.
+    expect(local('vet_appointments', bookingId)).toMatchObject({ vet_visit_id: null, notes_draft: NOTES, synced: 1 });
+    expect(useSyncStore.getState().bookingChangesNotKept).toEqual([PET]);
+    expect((await readVetVisitsHome(PET)).awaiting.map((a) => a.id)).toEqual([bookingId]);
+  });
+
   it('an edit on B to a visit that is NOT deleted still pushes as before (no false notice)', async () => {
     const ids = await loggedVisit();
     on(phoneB);

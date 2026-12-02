@@ -263,6 +263,12 @@ Deno.test('CV-10.5 (CUL-2826): a deleted visit\'s "talked about it" stops quieti
   // same: the server reads the visit deleted and the answer is no exam answer (CUL-2841).
   const onDeleted = ack({ id: 'v', daysAgo: 20, source: 'visit_answer', visit: { channel: 'in_clinic', deleted: true } })
   assertStrictEquals(stateOf({ symptoms: STABLE, acks: [onDeleted] }).state, 'raised')
+  // A booked visit deleted: its booking comes back unlinked and passed, and the answer, retracted,
+  // named a deleted visit. Neither the booking nor the answer may quiet it (adversarial pass 1).
+  const released = { id: 'b', scheduledAt: at(3, 10), cancelledAt: null, deletedAt: null, possibleRecheckPhantom: false, attendance: 'unlinked' as const }
+  const retracted = ack({ id: 'v', daysAgo: 3, source: 'visit_answer', visit: { channel: 'in_clinic', deleted: true } })
+  const undo = ack({ id: 'r', daysAgo: 0, source: 'visit_answer', retracts: 'v', visit: { channel: 'in_clinic', deleted: true } })
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [retracted, undo], record: { appointments: [released] } }).state, 'raised')
 })
 
 Deno.test('§4.6 meals logged with symptoms not logged: "something logged", never a bare "logged on" (§4.2)', () => {
