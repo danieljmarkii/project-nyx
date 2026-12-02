@@ -1,5 +1,5 @@
 import type { WorthRaising, WorthRaisingRow } from './getReady';
-import { intakeSentenceAt } from './signalCopy';
+import { intakeSentenceAt, isStoodDown, stoodDownExpired } from './signalCopy';
 import { worthRaisingChangesAtMs } from './visitClock';
 
 // What a rebuild may NOT take off the page (CUL-2952). The list is rebuilt whenever the
@@ -29,17 +29,32 @@ export interface CarryClock {
   nowMs: number;
 }
 
+/** A row's sentence at the clock: an intake card's ask firmed to the floor once it is due. */
+function textAt(row: WorthRaisingRow, clock: CarryClock | undefined): string {
+  return clock && row.finding ? intakeSentenceAt(row.finding, clock.petName, row.text, clock.nowMs) : row.text;
+}
+
+/** A stood-down line past its TTL: a line about absence is never shown past its clock. */
+function expiredAt(row: WorthRaisingRow, clock: CarryClock | undefined): boolean {
+  return Boolean(clock && row.finding && isStoodDown(row.finding) && stoodDownExpired(row.finding, clock.nowMs));
+}
+
 function carried(row: WorthRaisingRow, clock: CarryClock | undefined): WorthRaisingRow {
-  const text = clock && row.finding ? intakeSentenceAt(row.finding, clock.petName, row.text, clock.nowMs) : row.text;
+  const text = textAt(row, clock);
   if (row.fromBefore) return text === row.text ? row : { ...row, text };
   return { ...row, text, id: `before-${row.id}`, sourceLabel: `${row.sourceLabel}${READ_EARLIER}`, fromBefore: true };
 }
 
-/** The earliest future instant among `own` and the carried rows' findings (CUL-2954). */
-function changesAt(own: number | null | undefined, rows: readonly WorthRaisingRow[], clock: CarryClock | undefined): number | null {
+/** The earliest future instant among `own` and the given rows' findings (CUL-2954). */
+function changesAt(
+  own: number | null | undefined,
+  rows: readonly WorthRaisingRow[],
+  clock: CarryClock | undefined,
+  only: (r: WorthRaisingRow) => boolean = (r) => r.fromBefore === true,
+): number | null {
   if (!clock) return own ?? null;
   const fromRows = worthRaisingChangesAtMs(
-    rows.flatMap((r) => (r.fromBefore && r.finding ? [r.finding] : [])),
+    rows.flatMap((r) => (only(r) && r.finding ? [r.finding] : [])),
     clock.nowMs,
   );
   const mine = typeof own === 'number' && own > clock.nowMs ? own : null;
@@ -50,8 +65,33 @@ function changesAt(own: number | null | undefined, rows: readonly WorthRaisingRo
 
 /** A rebuild that threw: every row of the last answer stays, each marked as read earlier. */
 export function allFromBefore(previous: WorthRaising, clock?: CarryClock): WorthRaising {
-  const rows = previous.rows.map((r) => carried(r, clock));
+  const rows = previous.rows.filter((r) => !expiredAt(r, clock)).map((r) => carried(r, clock));
   return { ...previous, rows, changesAtMs: changesAt(previous.changesAtMs, rows, clock) };
+}
+
+/**
+ * The rows on screen, at the clock, with nothing re-read (CUL-2954, adversarial pass 2). Run
+ * when a build commits (it read its clock before its awaits, so a mark can pass while it is
+ * out) and when the page's timer fires (before the rebuild, which may never answer). Each
+ * intake row is firmed to the floor once due, an expired stood-down line goes, and every
+ * row's remaining future mark is named. Never softer: `intakeSentenceAt` returns the sentence
+ * unchanged unless the floor is met. Labels stay as they are: a current row stays current.
+ */
+export function atTheClock(raised: WorthRaising, clock: CarryClock): WorthRaising {
+  let changed = false;
+  const rows: WorthRaisingRow[] = [];
+  for (const r of raised.rows) {
+    if (expiredAt(r, clock)) {
+      changed = true;
+      continue;
+    }
+    const text = textAt(r, clock);
+    if (text !== r.text) changed = true;
+    rows.push(text === r.text ? r : { ...r, text });
+  }
+  const changesAtMs = changesAt(raised.changesAtMs, rows, clock, () => true);
+  if (!changed && changesAtMs === raised.changesAtMs) return raised;
+  return { ...raised, rows, changesAtMs };
 }
 
 /**
@@ -77,6 +117,7 @@ export function carryUnanswered(previous: WorthRaising | null, next: WorthRaisin
   const kept = previous.rows.filter(
     (r) =>
       r.isSafety &&
+      !expiredAt(r, clock) &&
       ((r.source === 'signal' && next.signalUnavailable) || (r.source === 'intake' && next.intakeUnavailable)) &&
       !said.has(r.text),
   );

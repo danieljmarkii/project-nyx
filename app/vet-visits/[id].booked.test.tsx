@@ -981,6 +981,49 @@ describe('back in the app, the page is read again (CUL-2952)', () => {
     expect(screen.getByText(/hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./)).toBeTruthy();
   });
 
+  const FLOOR = /hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./;
+
+  // Adversarial pass 2, straddle: the build reads its clock, the mark passes while the Signal
+  // read is out, and the build commits after it. The rows are put to the commit's clock.
+  it('a build that straddles the mark commits the floor ask, not the softer line it read', async () => {
+    stageAppState();
+    const openedAt = new Date(2026, 11, 2, 8, 0, 0).getTime();
+    jest.useFakeTimers({ now: openedAt });
+    seedBooking();
+    const mark = openedAt + 2_000;
+    signalAnswers([intakeCard(mark - NO_GOOD_MEAL_HOURS * HOUR)]);
+    const real = signalChain().maybeSingle.getMockImplementation()!;
+    signalChain().maybeSingle.mockImplementationOnce(() => new Promise((res) => setTimeout(() => res(real()), 3_000)));
+    render(<VetVisitScreen />);
+    await screen.findByTestId('booked-face');
+    await act(async () => {
+      jest.advanceTimersByTime(3_500);
+    });
+    expect(await screen.findByText(FLOOR)).toBeTruthy();
+    expect(screen.queryByText(SOFT)).toBeNull();
+  });
+
+  // Adversarial pass 2, hang: the rebuild at the mark never answers. The rows on screen are
+  // put to the clock as the timer fires, before that rebuild.
+  it('a rebuild at the mark that never answers still leaves the floor ask on screen', async () => {
+    stageAppState();
+    const openedAt = new Date(2026, 11, 2, 8, 0, 0).getTime();
+    jest.useFakeTimers({ now: openedAt });
+    seedBooking();
+    const mark = openedAt + 10 * 60_000;
+    signalAnswers([intakeCard(mark - NO_GOOD_MEAL_HOURS * HOUR)]);
+    await open();
+    expect(await screen.findByText(SOFT)).toBeTruthy();
+    (buildRundown as jest.Mock).mockImplementation(() => new Promise(() => undefined));
+    await act(async () => {
+      jest.advanceTimersByTime(10 * 60_000 + 2_000);
+    });
+    expect(screen.getByText(FLOOR)).toBeTruthy();
+    expect(screen.queryByText(SOFT)).toBeNull();
+    // Labelled as it was: a current row is not called one from before.
+    expect(screen.queryByText(/read earlier/)).toBeNull();
+  });
+
   // ADV-C: Control Centre covers the mark. The timer is off while inactive; the return to the
   // app (CUL-2952) is what rebuilds. Pinned, so the two never come apart unnoticed.
   it('the mark passing under Control Centre is caught by the return to the app', async () => {

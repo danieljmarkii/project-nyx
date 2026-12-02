@@ -8,7 +8,7 @@ import { buildForAppointment } from '../lib/getReadyBuild';
 import { buildRundown, type Rundown } from '../lib/rundown';
 import { describeReminderInstant, upcomingReminderInstants } from '../lib/vetReminders';
 import { readReminderInputs, type AppointmentDetail } from '../lib/vetVisits';
-import { allFromBefore, carryUnanswered } from '../lib/worthRaisingCarry';
+import { allFromBefore, atTheClock, carryUnanswered } from '../lib/worthRaisingCarry';
 
 // The Booked face's own reads (Correct the visit row 12, CUL-2930; spec §4.5, CV-12): what
 // the record would raise before this visit, and whether this phone will remind the owner
@@ -126,7 +126,10 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
       // A read that did not answer this time keeps the rows it gave this booking last time.
       // A carried row is re-timed on this build's clock (CUL-2954): never softer, only firmer.
       const clock = { petName, nowMs: Date.now() };
-      const raised = builtFor.current === `${id}|${petId}` ? carryUnanswered(lastRaised.current, rows, clock) : rows;
+      const answered = builtFor.current === `${id}|${petId}` ? carryUnanswered(lastRaised.current, rows, clock) : rows;
+      // The build read its clock before its awaits, so a mark can pass while it is out: the
+      // rows are put to THIS clock as they commit (CUL-2954, adversarial pass 2).
+      const raised = atTheClock(answered, clock);
       builtFor.current = `${id}|${petId}`;
       lastRaised.current = raised;
       setRundown(built);
@@ -204,6 +207,16 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   // wording can move. Armed only while this page is focused and the app is active.
   useRebuildAt(isFocused && id !== null, [worthRaising.changesAtMs, retryAtMs, ...(reminder.atMs ?? [])], () => {
     if (!focused.current) return;
+    // The rows on screen are put to the clock first, with nothing re-read: the rebuild below
+    // may be slow or never answer, and a mark that has passed must not wait on it (CUL-2954,
+    // adversarial pass 2). Only rows built for this booking and pet.
+    if (builtFor.current === `${id}|${petId}`) {
+      const timed = atTheClock(lastRaised.current, { petName, nowMs: Date.now() });
+      if (timed !== lastRaised.current) {
+        lastRaised.current = timed;
+        setWorthRaising(timed);
+      }
+    }
     void loadRecord();
     void loadReminder();
   });
