@@ -164,11 +164,14 @@ export interface AckFact {
   visit: AckVisitFact | null
 }
 
-/** The visit behind an `at_vet_tick` / `visit_answer` (vet_visits, by `id, channel, deleted_at`). */
+/** The visit behind an `at_vet_tick` / `visit_answer` (vet_visits, by `id, channel, deleted_at, visited_at`). */
 export interface AckVisitFact {
   /** `vet_visits.channel`: 'in_clinic' is an exam; 'phone', 'text', 'email' are contacts. */
   channel: string | null
   deleted: boolean
+  /** `vet_visits.visited_at` as it stands NOW (a local DATE), or null when the row holds none.
+   *  Required so no caller can leave it out (CUL-2934 ruling A): only `answerStandsOnAnExam` reads it. */
+  visitedOn: string | null
 }
 
 /**
@@ -176,13 +179,20 @@ export interface AckVisitFact {
  * visit later corrected to a call, text or email is no longer an answer about an exam, so it never
  * stands a concern down. The phone retracts what it still holds; this covers the answers it does
  * not (another phone, a reinstall). Every unknown fails loud: no visit, a deleted one, a NULL or
- * unrecognised channel. A `my_vet_knows`, trial or course answer names no visit and is untouched.
+ * unrecognised channel, and (CUL-2934 A) a visit no longer dated the answer's `anchor_on`. A `my_vet_knows`, trial or course answer names no visit and is untouched.
  * The ONE predicate: `lapseReason` and the re-raise replay both read it, so the two cannot drift.
  */
-export function answerStandsOnAnExam(ack: Pick<AckFact, 'source' | 'visit'>): boolean {
+export function answerStandsOnAnExam(ack: Pick<AckFact, 'source' | 'visit' | 'anchorOn'>): boolean {
   if (ack.source !== 'at_vet_tick' && ack.source !== 'visit_answer') return true
   const v = ack.visit
-  return v !== null && v !== undefined && !v.deleted && v.channel === 'in_clinic'
+  if (v === null || v === undefined || v.deleted || v.channel !== 'in_clinic') return false
+  // CUL-2934 ruling A (PM, 2026-12-02; CUL-2957 instance 1): the answer is about the visit ON ITS
+  // DAY. A visit whose date has since moved, on any phone, through any writer, no longer stands
+  // behind an answer stamped with the old day: moved earlier it may predate the concern, moved
+  // later the answer's reference month is the wrong one. A NULL or different date fails loud.
+  // The phone retracts what it holds; this covers the answers it does not and the gaps between
+  // a read and a write. Exact string equality: both are the same Postgres DATE, read as text.
+  return typeof v.visitedOn === 'string' && v.visitedOn === ack.anchorOn
 }
 
 /** An appointment, reduced to its dates (§4.7; AC 10 as amended allows exactly these columns)

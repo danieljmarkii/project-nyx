@@ -155,7 +155,7 @@ export function careAt(record: SyntheticRecord, petKey: string, T: number): Care
         trial: null,
         course: null,
         // The corpus's visits are all exams (it predates contacts, CUL-2841).
-        visit: { channel: 'in_clinic', deleted: false },
+        visit: { channel: 'in_clinic', deleted: false, visitedOn: v.visited_at },
       })
     }
   }
