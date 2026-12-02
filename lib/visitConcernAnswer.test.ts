@@ -1,0 +1,205 @@
+// Correct the visit row 13 (CUL-2825; the PM's ruling on CUL-2941, option 1): what the
+// Visited face may offer *Talked about it* for, and the press. Driven against a REAL
+// database through the real writer (C-34, C-35): only Home's concerns, a network read, are
+// stood in for.
+
+const { DatabaseSync } = require('node:sqlite');
+
+interface RawDb {
+  exec(sql: string): void;
+  prepare(sql: string): {
+    run(...params: unknown[]): { changes: number };
+    all(...params: unknown[]): Record<string, unknown>[];
+    get(...params: unknown[]): Record<string, unknown> | undefined;
+  };
+  close(): void;
+}
+
+let mockDb: RawDb;
+jest.mock('./db', () => ({
+  getDb: () => ({
+    runAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).run(...(params as never[]))),
+    getAllAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).all(...(params as never[]))),
+    getFirstAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).get(...(params as never[])) ?? null),
+  }),
+  getWatermark: jest.fn(),
+  setWatermark: jest.fn(),
+}));
+
+// The server, stood in for at the one call the drain makes. Each insert answers from
+// `mockServer`, and the payload is recorded so the columns can be asserted.
+const mockInserts: Record<string, unknown>[] = [];
+let mockServer: (row: Record<string, unknown>) => { data: { id: string }[] | null; error: { code: string; message: string } | null } =
+  (row) => ({ data: [{ id: row.id as string }], error: null });
+jest.mock('./supabase', () => ({
+  supabase: {
+    auth: { getSession: jest.fn(async () => ({ data: { session: { user: { id: 'u1' } } } })) },
+    from: jest.fn(() => ({
+      insert: (row: Record<string, unknown>) => {
+        mockInserts.push(row);
+        return { select: async () => mockServer(row) };
+      },
+    })),
+  },
+}));
+const mockRegen = jest.fn();
+jest.mock('./signal', () => ({ triggerSignalRegenDebounced: (petId: string) => mockRegen(petId) }));
+jest.mock('./dietTrialSetup', () => ({ getActiveTrialForPet: jest.fn(async () => null) }));
+
+
+import type { HomeConcernRow } from './careVisitConcerns';
+let mockConcerns: HomeConcernRow[] | null = [];
+jest.mock('./careVisitConcerns', () => ({
+  ...jest.requireActual('./careVisitConcerns'),
+  readHomeConcerns: jest.fn(async () => mockConcerns),
+}));
+
+import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
+import { MEDICATION_SCHEMA_SQL } from './medications';
+import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
+import { CareAnswerRefused, readVisitCareAnswers, retractVisitSignAnswers, VisitAnswerNotWritten } from './careAnswers';
+import { readHomeConcerns } from './careVisitConcerns';
+import { answerConcernAtVisit, readConcernsToOffer } from './visitConcernAnswer';
+
+const NOW = new Date(2026, 11, 2, 12);
+const concern = (over: Partial<HomeConcernRow> = {}): HomeConcernRow => ({
+  sign: 'vomit', title: 'Vomiting 3 times this week', state: 'raised', answerableFrom: '2026-11-01', ...over,
+});
+const seedVisit = (over: { channel?: string | null; visited_at?: string; deleted_at?: string | null; pet?: string } = {}) =>
+  mockDb
+    .prepare(`INSERT INTO vet_visits (id, pet_id, visited_at, channel, deleted_at) VALUES ('v1', ?, ?, ?, ?)`)
+    .run(over.pet ?? 'pet-a', over.visited_at ?? '2026-11-14', over.channel === undefined ? 'in_clinic' : over.channel, over.deleted_at ?? null);
+const count = () => (mockDb.prepare('SELECT COUNT(*) AS n FROM care_acknowledgements').get() as { n: number }).n;
+const offered = async () => (await readConcernsToOffer('v1', NOW))?.map((c) => c.sign) ?? null;
+
+beforeEach(async () => {
+  mockDb = new DatabaseSync(':memory:');
+  for (const sql of [BASE_SCHEMA_SQL, MEDICATION_SCHEMA_SQL, DIET_TRIAL_SCHEMA_SQL]) mockDb.exec(sql);
+  await applyColumnUpgrades(async (sql: string) => mockDb.exec(sql));
+  mockConcerns = [concern()];
+  (readHomeConcerns as jest.Mock).mockClear();
+});
+afterEach(() => mockDb.close());
+
+describe('readConcernsToOffer', () => {
+  it('offers an open concern the visit’s day can answer, read for the VISIT’s pet', async () => {
+    seedVisit({ pet: 'pet-b' });
+    expect(await offered()).toEqual(['vomit']);
+    expect(readHomeConcerns).toHaveBeenCalledWith('pet-b');
+  });
+
+  it.each(['raised', 'raised_again', 'visit_booked'] as const)('%s still takes an answer', async (state) => {
+    seedVisit();
+    mockConcerns = [concern({ state })];
+    expect(await offered()).toEqual(['vomit']);
+  });
+
+  // Narrower than the retired screen, which offered every concern with a care state.
+  it.each(['with_vet', 'recheck_booked'] as const)('%s is not offered: the server already holds an answer', async (state) => {
+    seedVisit();
+    mockConcerns = [concern({ state })];
+    expect(await offered()).toEqual([]);
+  });
+
+  it('a visit before the concern began is not asked about it; the onset day itself is', async () => {
+    seedVisit({ visited_at: '2026-10-31' });
+    expect(await offered()).toEqual([]);
+    mockDb.exec(`UPDATE vet_visits SET visited_at = '2026-11-01'`);
+    expect(await offered()).toEqual(['vomit']);
+  });
+
+  it('a concern with no onset the record can name is offered, and the server judges it', async () => {
+    seedVisit();
+    mockConcerns = [concern({ answerableFrom: null })];
+    expect(await offered()).toEqual(['vomit']);
+  });
+
+  it('a sign already answered at this visit is not offered again, and comes back once taken back', async () => {
+    seedVisit();
+    await answerConcernAtVisit('v1', 'vomit', NOW);
+    expect(await offered()).toEqual([]);
+    await retractVisitSignAnswers('v1', 'vomit');
+    expect(await offered()).toEqual(['vomit']);
+  });
+
+  it.each([
+    ['a call', { channel: 'phone' }],
+    ['an unknown channel', { channel: null }],
+    ['a deleted visit', { deleted_at: '2026-11-20T00:00:00.000Z' }],
+    ['a visit dated after today', { visited_at: '2026-12-03' }],
+  ])('%s is offered nothing, and Home’s concerns are not even read', async (_label, over) => {
+    seedVisit(over);
+    expect(await offered()).toEqual([]);
+    expect(readHomeConcerns).not.toHaveBeenCalled();
+  });
+
+  it('an unread Signal is null, never an empty list (C-12)', async () => {
+    seedVisit();
+    mockConcerns = null;
+    expect(await readConcernsToOffer('v1', NOW)).toBeNull();
+  });
+});
+
+describe('answerConcernAtVisit — the press asks the record again', () => {
+  it('writes the answer the offer described', async () => {
+    seedVisit();
+    await answerConcernAtVisit('v1', 'vomit', NOW);
+    expect(await readVisitCareAnswers('v1')).toEqual(new Set(['vomit']));
+    expect(mockDb.prepare('SELECT source, anchor_on, pet_id FROM care_acknowledgements').get()).toEqual({
+      source: 'visit_answer', anchor_on: '2026-11-14', pet_id: 'pet-a',
+    });
+  });
+
+  // The page drew the row, then the world moved. Each is refused with nothing written.
+  it('the concern closed since the page drew it (the server now holds an answer)', async () => {
+    seedVisit();
+    mockConcerns = [concern({ state: 'with_vet' })];
+    await expect(answerConcernAtVisit('v1', 'vomit', NOW)).rejects.toMatchObject({ reason: 'not_offered' });
+    expect(count()).toBe(0);
+  });
+
+  it('the concern left Home since', async () => {
+    seedVisit();
+    mockConcerns = [];
+    await expect(answerConcernAtVisit('v1', 'vomit', NOW)).rejects.toMatchObject({ reason: 'not_offered' });
+    expect(count()).toBe(0);
+  });
+
+  it('a sign Home never raised cannot be answered by naming it', async () => {
+    seedVisit();
+    await expect(answerConcernAtVisit('v1', 'cough', NOW)).rejects.toBeInstanceOf(VisitAnswerNotWritten);
+    expect(count()).toBe(0);
+  });
+
+  it('Home’s concerns cannot be read: refused as unread, never written blind', async () => {
+    seedVisit();
+    mockConcerns = null;
+    await expect(answerConcernAtVisit('v1', 'vomit', NOW)).rejects.toMatchObject({ reason: 'unread' });
+    expect(count()).toBe(0);
+  });
+
+  it('the visit’s date moved to before the concern began', async () => {
+    seedVisit();
+    mockDb.exec(`UPDATE vet_visits SET visited_at = '2026-10-20'`);
+    await expect(answerConcernAtVisit('v1', 'vomit', NOW)).rejects.toMatchObject({ reason: 'not_offered' });
+    expect(count()).toBe(0);
+  });
+
+  it('the visit became a call on another phone', async () => {
+    seedVisit();
+    mockDb.exec(`UPDATE vet_visits SET channel = 'phone'`);
+    await expect(answerConcernAtVisit('v1', 'vomit', NOW)).rejects.toMatchObject({ reason: 'not_offered' });
+    expect(count()).toBe(0);
+    // And the writer alone refuses it too, should a caller skip the offer.
+    const { answerVisitConcern } = jest.requireActual('./careAnswers');
+    await expect(answerVisitConcern('v1', 'vomit', { today: '2026-12-02' })).rejects.toBeInstanceOf(CareAnswerRefused);
+    expect(count()).toBe(0);
+  });
+
+  it('two presses write one answer', async () => {
+    seedVisit();
+    await answerConcernAtVisit('v1', 'vomit', NOW);
+    await expect(answerConcernAtVisit('v1', 'vomit', NOW)).rejects.toMatchObject({ reason: 'not_offered' });
+    expect(count()).toBe(1);
+  });
+});

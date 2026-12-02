@@ -322,7 +322,8 @@ describe('the route’s pet (S1, C-9)', () => {
     fireEvent.press(view.getByTestId('trial-door-get-ready'));
     fireEvent.press(view.getByTestId('trial-door-report'));
     expect(mockPush.mock.calls.map((c) => c[0])).toEqual([
-      { pathname: '/rundown', params: { appointmentId: 'appt-1' } },
+      // The booking's own page (CV-13.1), never the retired Get ready route.
+      '/vet-visits/appt-1',
       { pathname: '/report', params: { pet: 'pet-1' } },
     ]);
   });

@@ -13,6 +13,11 @@ import { SEP_16_TRIAL_ID, SEP_16_VISIT_ID, sep16Visit } from '../../components/v
 
 // The trial setup opens here only after *Switched* on the day (row 11); its picker pulls in storage.
 jest.mock('../../components/profile/StartTrialModal', () => ({ StartTrialModal: () => null }));
+jest.mock('../../components/profile/AddMedicationModal', () => ({ AddMedicationModal: () => null }));
+jest.mock('../../lib/visitConcernAnswer', () => ({
+  readConcernsToOffer: jest.fn(async () => []),
+  answerConcernAtVisit: jest.fn(),
+}));
 // This suite's subject is a saved visit. An id no visit answers goes on to the booking read
 // (row 11), stood in for here by the answer "no booking either"; `[id].today.test.tsx`
 // drives the real one.
@@ -48,6 +53,11 @@ jest.mock('../../store/petStore', () => ({
 
 let mockContactsOn = false;
 jest.mock('../../hooks/useVetContacts', () => ({ useVetContactsOn: () => mockContactsOn }));
+const mockTurn = jest.fn(async (_id: string, _channel: string): Promise<string[]> => []);
+jest.mock('../../lib/visitChannel', () => ({
+  HOME_KEEPS_ASKING: { title: 'Home will keep asking', body: 'body' },
+  turnVisitIntoContact: (id: string, channel: string) => mockTurn(id, channel),
+}));
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../lib/sync', () => ({
   syncPendingVetVisits: jest.fn(() => Promise.resolve()),
@@ -94,6 +104,8 @@ jest.mock('../../lib/vetDocumentLibrary', () => ({
 }));
 
 import VetVisitScreen from './[id]';
+import { AddMedicationModal } from '../../components/profile/AddMedicationModal';
+import { StartTrialModal } from '../../components/profile/StartTrialModal';
 import { useSnackbarStore } from '../../store/snackbarStore';
 
 const COURSE = { id: 'm-zyrtec', drugName: 'Zyrtec', doseAmount: '5 mg', status: 'active', medicationItemId: null, startedAt: '2026-08-30' };
@@ -165,12 +177,28 @@ describe('Add to this visit (CV-05.1, CV-02.6)', () => {
     expect(mockAttach).toHaveBeenCalledWith('course', 'm-pred', SEP_16_VISIT_ID);
   });
 
-  it('Something new dismisses the sheet, then opens the real setup from this visit', async () => {
+  it('Something new starts a medication HERE, in the page’s one Modal, with this visit as origin (CV-13.2)', async () => {
     const view = await renderLoaded();
     await press({ label: 'Add — Add to this visit' });
     await press({ testID: 'add-to-visit-new-medication' });
+    // The sheet came down before the setup went up (C-14): its Modal is gone, and the setup
+    // (stubbed here, so it draws none) is the only layer the page presents (CUL-662).
+    expect(screen.queryByTestId('add-to-visit-new-medication')).toBeNull();
     expect(modals(view)).toHaveLength(0);
-    expect((router.push as jest.Mock).mock.calls).toEqual([[`/vet-visits/after?visit=${SEP_16_VISIT_ID}&at=plan`]]);
+    const setup = view.UNSAFE_getByType(AddMedicationModal);
+    expect(setup.props.petId).toBe(sep16Visit().visit.pet_id);
+    expect(setup.props.vetVisitId).toBe(SEP_16_VISIT_ID);
+    // No door to the retired screen.
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('Something new starts a trial HERE too', async () => {
+    const view = await renderLoaded();
+    await press({ label: 'Add — Add to this visit' });
+    await press({ testID: 'add-to-visit-new-trial' });
+    const setup = view.UNSAFE_getByType(StartTrialModal);
+    expect(setup.props.vetVisitId).toBe(SEP_16_VISIT_ID);
+    expect(router.push).not.toHaveBeenCalled();
   });
 });
 
@@ -244,5 +272,57 @@ describe('the page presents ONE Modal at a time (CUL-662)', () => {
     await press({ testID: 'visit-fact-reason' });
     expect(modals(view)).toHaveLength(1);
     expect(screen.queryByTestId('linked-item-sheet')).toBeNull();
+  });
+});
+
+// CUL-2835, carried onto the page by row 13 (CUL-2825) when its old screen retired: with the
+// vet contacts switch on, the ⋯ menu can say a saved visit was a call, text or email.
+describe('⋯ → this visit was a call, text or email (the vet contacts switch)', () => {
+  it('switch off: the menu holds Share and no channel row', async () => {
+    await renderLoaded();
+    await press({ testID: 'visit-more' });
+    expect(screen.getByTestId('visit-menu-share')).toBeTruthy();
+    expect(screen.queryByTestId('visit-menu-channel')).toBeNull();
+  });
+
+  it('switch on: Phone goes through the one writer, for THIS visit, then the page re-reads', async () => {
+    mockContactsOn = true;
+    await renderLoaded();
+    await press({ testID: 'visit-more' });
+    const readsBefore = mockReadDetail.mock.calls.length;
+    await act(async () => {
+      fireEvent.press(screen.getByText('Phone'));
+    });
+    expect(mockTurn).toHaveBeenCalledTimes(1);
+    expect(mockTurn).toHaveBeenCalledWith(SEP_16_VISIT_ID, 'phone');
+    await waitFor(() => expect(mockReadDetail.mock.calls.length).toBeGreaterThan(readsBefore));
+  });
+
+  it('says so when the change took an answer back', async () => {
+    mockContactsOn = true;
+    mockTurn.mockResolvedValueOnce(['vomit']);
+    const { Alert } = require('react-native');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await renderLoaded();
+    await press({ testID: 'visit-more' });
+    await act(async () => {
+      fireEvent.press(screen.getByText('Phone'));
+    });
+    expect(alert).toHaveBeenCalledWith('Home will keep asking', 'body');
+  });
+
+  it('a failed change is said, and the page reads what stands', async () => {
+    mockContactsOn = true;
+    mockTurn.mockRejectedValueOnce(new Error('refused'));
+    const { Alert } = require('react-native');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await renderLoaded();
+    await press({ testID: 'visit-more' });
+    const readsBefore = mockReadDetail.mock.calls.length;
+    await act(async () => {
+      fireEvent.press(screen.getByText('Phone'));
+    });
+    expect(alert).toHaveBeenCalledWith('That didn’t save', 'Try that again in a moment.');
+    await waitFor(() => expect(mockReadDetail.mock.calls.length).toBeGreaterThan(readsBefore));
   });
 });

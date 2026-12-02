@@ -44,7 +44,9 @@ function renderPage(over: Partial<PageProps> = {}) {
     onShowOnHomeAgain: jest.fn(),
     onEditNotes: jest.fn(),
     onEditFact: jest.fn(),
-    onOpenPlan: jest.fn(),
+    onAddToVisit: jest.fn(),
+    onOpenRecheck: jest.fn(),
+    onBookRecheck: jest.fn(),
     courseDoor: () => null,
     trialDoor: () => null,
     onOpenDocument: jest.fn(),
@@ -169,7 +171,7 @@ describe('CV-02.1 — the Visited face, in order', () => {
     fireEvent.press(screen.getByLabelText('Add — What the vet said'));
     expect(props.onEditNotes).toHaveBeenCalledTimes(1);
     fireEvent.press(screen.getByLabelText('Add — Add to this visit'));
-    expect(props.onOpenPlan).toHaveBeenCalledTimes(1);
+    expect(props.onAddToVisit).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText('Photograph — Results arrived?')).toBeTruthy();
   });
 
@@ -394,7 +396,7 @@ describe('CV-02.5 — the recheck row and the trial’s door', () => {
     expect(screen.getByText('Not booked yet')).toBeTruthy();
     expect(screen.queryByText(/Booked/)).toBeNull();
     fireEvent.press(screen.getByText('Book it'));
-    expect(props.onOpenPlan).toHaveBeenCalledTimes(1);
+    expect(props.onBookRecheck).toHaveBeenCalledTimes(1);
   });
 
   it('a booking with no recheck date answers nothing: the row still says none is set', () => {
@@ -451,16 +453,52 @@ describe('CV-02.6 — corrected where it sits', () => {
     expect(screen.queryByText(/change pet|move to/i)).toBeNull();
   });
 
+  // Row 13 (CUL-2825; CV-13.4): the concerns this visit can still answer.
+  it('offers Talked about it per open concern, under the answers given, in one section', () => {
+    const onTalkedAbout = jest.fn();
+    const onShowOnHomeAgain = jest.fn();
+    renderPage({
+      careAnswers: [{ id: 'a1', title: 'Cough', detail: 'Marked talked about on Sep 16.' }],
+      concernsToAnswer: [{ sign: 'vomit', title: 'Vomit', detail: 'Home is raising this. Did it come up at this visit?' }],
+      onTalkedAbout,
+      onShowOnHomeAgain,
+    });
+    expect(screen.getAllByText('Talked about at this visit')).toHaveLength(1);
+    const section = screen.getByTestId('visit-section-talked');
+    const rows = within(section).getAllByRole('button').map((b) => b.props.accessibilityLabel);
+    expect(rows).toEqual(['Show on Home again, Cough', 'Talked about it, Vomit']);
+    fireEvent.press(screen.getByRole('button', { name: 'Talked about it, Vomit' }));
+    expect(onTalkedAbout).toHaveBeenCalledWith('vomit');
+    expect(onShowOnHomeAgain).not.toHaveBeenCalled();
+  });
+
+  it('with only an open concern the section still renders; with a write in flight the row says so (C-7)', () => {
+    renderPage({
+      concernsToAnswer: [{ sign: 'vomit', title: 'Vomit', detail: 'Home is raising this. Did it come up at this visit?' }],
+      concernBusySign: 'vomit',
+      onTalkedAbout: jest.fn(),
+    });
+    expect(screen.getByText('Talked about at this visit')).toBeTruthy();
+    const action = screen.getByTestId('care-offer-vomit-action');
+    expect(action.props.accessibilityLabel).toBe('Saving, Vomit');
+    expect(action.props.accessibilityState).toEqual({ disabled: true });
+  });
+
+  it('with no handler no concern row is drawn: a row whose press goes nowhere is not a control', () => {
+    renderPage({ concernsToAnswer: [{ sign: 'vomit', title: 'Vomit', detail: 'x' }] });
+    expect(screen.queryByTestId('care-offer-vomit')).toBeNull();
+    expect(screen.queryByText('Talked about at this visit')).toBeNull();
+  });
+
   // Row 05 (CUL-2821, CV-05): with the host's sheet hooks, each row opens its sheet.
-  it('with onAddToVisit, Add opens the page’s sheet and no longer How did it go? (CV-02.6)', () => {
-    const onAddToVisit = jest.fn();
-    const props = renderPage({ onAddToVisit });
+  it('Add opens the page’s sheet and Set the recheck’s: no door is left to How did it go? (CV-13.2)', () => {
+    const props = renderPage();
     fireEvent.press(screen.getByLabelText('Add — Add to this visit'));
-    expect(onAddToVisit).toHaveBeenCalledTimes(1);
-    expect(props.onOpenPlan).not.toHaveBeenCalled();
-    // *Set* keeps its door until row 06.
+    expect(props.onAddToVisit).toHaveBeenCalledTimes(1);
     fireEvent.press(screen.getByLabelText('Set — No recheck set'));
-    expect(props.onOpenPlan).toHaveBeenCalledTimes(1);
+    expect(props.onOpenRecheck).toHaveBeenCalledTimes(1);
+    // The prop the old door rode on is gone from the page's contract.
+    expect(Object.keys(props)).not.toContain('onOpenPlan');
   });
 
   it('with onOpenLinkedItem, a plan row is a button for its sheet even when it has no door', () => {
@@ -488,13 +526,6 @@ describe('CV-02.6 — corrected where it sits', () => {
     renderPage({ registerLinkRow, onOpenLinkedItem: jest.fn() });
     const keys = registerLinkRow.mock.calls.filter((c) => c[1] !== null).map((c) => c[0]);
     expect(keys).toEqual(expect.arrayContaining([`trial:${SEP_16_TRIAL_ID}`, 'document:doc-invoice']));
-  });
-
-  it('Set and Add to this visit keep opening How did it go? at the plan', () => {
-    const props = renderPage();
-    fireEvent.press(screen.getByLabelText('Set — No recheck set'));
-    fireEvent.press(screen.getByLabelText('Add — Add to this visit'));
-    expect(props.onOpenPlan).toHaveBeenCalledTimes(2);
   });
 
   it('paperwork opens its document, and Results arrived? files a photo or a PDF', () => {

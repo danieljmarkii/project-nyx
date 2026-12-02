@@ -19,8 +19,12 @@ import type { ActiveCourse, AppointmentDetail, LocalVetVisit, VisitConsequence, 
 //     the retired edit screen's suite, which pinned the same four claims).
 
 let mockParams: Record<string, string> = { visit: 'v-sep' };
+const mockRedirect = jest.fn();
 jest.mock('expo-router', () => ({
-  Redirect: () => null,
+  Redirect: (props: { href: unknown }) => {
+    mockRedirect(props.href);
+    return null;
+  },
   router: { back: jest.fn(), push: jest.fn(), replace: jest.fn(), canGoBack: jest.fn(() => true) },
   useFocusEffect: (cb: () => void | (() => void)) => {
     const { useEffect } = require('react');
@@ -231,6 +235,11 @@ function savedVisit(over: Partial<LocalVetVisit> = {}): LocalVetVisit {
   };
 }
 
+/** The same record as a phone call: the one kind this screen still opens for (CUL-2825). */
+function savedCall(over: Partial<LocalVetVisit> = {}): LocalVetVisit {
+  return savedVisit({ channel: 'phone', ...over });
+}
+
 function course(over: Partial<ActiveCourse> = {}): ActiveCourse {
   return {
     id: 'motozol', petId: 'pet-a', medicationItemId: null, drugName: 'Motozol', doseAmount: 'left ear',
@@ -279,241 +288,6 @@ beforeEach(() => {
   mockChipsOn = false;
 });
 
-describe('AC 14 — a saved visit reopens, and never makes a second row', () => {
-  it('a visit logged with NO booking opens How did it go?, seeded from the record', async () => {
-    await openReopen();
-    expect(screen.getByText('How did it go?')).toBeTruthy();
-    // Which visit this is, from the record (mock A3's eyebrow).
-    expect(screen.getByText(/· Completely Cat Clinic$/)).toBeTruthy();
-    expect(screen.getByDisplayValue('Left ear has dirt in it.')).toBeTruthy();
-    expect(screen.getByDisplayValue('Completely Cat Clinic')).toBeTruthy();
-    // Paperwork by VISIT: the document filed under it counts, with no booking to read from.
-    expect(screen.getByText('1 document · in Vet Files')).toBeTruthy();
-
-    fireEvent.press(screen.getByText('Done'));
-    await waitFor(() => expect(router.back).toHaveBeenCalled());
-    expect(mockLogVetVisit).not.toHaveBeenCalled();
-    expect(mockLogFromAppointment).not.toHaveBeenCalled();
-    // No saved moment on a reopen (R5): the moment's report line never renders.
-    expect(screen.queryByText(/vet report starts from this visit/)).toBeNull();
-  });
-
-  it('a visit WITH a booking behind it reopens the same way, and a plan action reuses its id', async () => {
-    mockBooking = {
-      id: 'appt-1', pet_id: 'pet-a', scheduled_at: new Date(2026, 8, 16, 10, 30).toISOString(),
-      clinic_name: 'Completely Cat Clinic', vet_name: 'Dr Miller', reason: null, notes_draft: null,
-      questions: null, vet_visit_id: 'v-sep', cancelled_at: null, deleted_at: null,
-    };
-    await openReopen();
-
-    // *Add* needs a visit id for the new course's own insert; on a reopen it is this one.
-    fireEvent.press(screen.getByLabelText('Add — Started something new?'));
-    await waitFor(() => expect(screen.UNSAFE_getByType(AddMedicationModal).props.vetVisitId).toBe('v-sep'));
-    expect(mockLogVetVisit).not.toHaveBeenCalled();
-    expect(mockLogFromAppointment).not.toHaveBeenCalled();
-  });
-
-  it('a recheck date read off the visit claims no booking', async () => {
-    mockVisit = savedVisit({ next_visit_at: '2026-10-28' });
-    await openReopen();
-    expect(screen.getByText('Recheck around Oct 28')).toBeTruthy();
-    expect(screen.getByText('Not booked yet')).toBeTruthy();
-    expect(screen.queryByText(/booked/i, { exact: false })?.props.children).toBe('Not booked yet');
-    expect(screen.getByLabelText('Book it — Recheck around Oct 28')).toBeTruthy();
-  });
-
-  it('a visit that is gone says so, in the visit’s words', async () => {
-    mockVisit = null;
-    render(<AfterVisitScreen />);
-    expect(await screen.findByText('This visit is no longer on the record.')).toBeTruthy();
-  });
-});
-
-describe('AC 15 — only this visit’s own items carry chips (R3)', () => {
-  it('an old visit beside a newer, unlinked course offers that course nothing', async () => {
-    mockCourses = [
-      course(),
-      course({ id: 'apoquel', drugName: 'Apoquel', vetVisitId: 'v-oct', startedAt: dayKeyBack(10) }),
-      course({ id: 'fish-oil', drugName: 'Fish oil', vetVisitId: null }),
-    ];
-    await openReopen();
-
-    expect(screen.getByText('Motozol')).toBeTruthy();
-    expect(screen.queryByText('Apoquel')).toBeNull();
-    expect(screen.queryByText('Fish oil')).toBeNull();
-    // Its own course reads as linked here, with no answer lit (R3: no per-visit verdict).
-    expect(screen.getByText(/^left ear · .* · linked to this visit$/)).toBeTruthy();
-    expect(screen.getAllByRole('radio').every((r) => !r.props.accessibilityState?.selected)).toBe(true);
-
-    fireEvent.press(screen.getByText('Done'));
-    await waitFor(() => expect(router.back).toHaveBeenCalled());
-    expect(mockLinkCourse).not.toHaveBeenCalled();
-  });
-
-  it('an ended course this visit started rebuilds as a settled row from the record', async () => {
-    mockPlan = {
-      courses: [{ ...course({ id: 'cerenia', drugName: 'Cerenia' }), status: 'completed', endedAt: '2026-09-30' }],
-      trials: [],
-    };
-    await openReopen();
-    expect(screen.getByLabelText(/^Cerenia, Ended /)).toBeTruthy();
-  });
-
-  it('a running trial this visit did not start gets no chips and no second-trial door', async () => {
-    mockActiveTrial = { id: 't-now', startedAt: dayKeyBack(20), targetDurationDays: 56, foodLabel: 'Selected Protein' };
-    mockTrialLink = 'v-oct';
-    await openReopen();
-    // Named, so it has not vanished, but with nothing to press.
-    expect(screen.getByLabelText('Selected Protein, Trial running · not linked to this visit')).toBeTruthy();
-    expect(screen.queryByText('Switched')).toBeNull();
-    expect(screen.queryByLabelText('Start a trial — A new food to try?')).toBeNull();
-    expect(screen.getByLabelText('Add the food — A new food to try?')).toBeTruthy();
-  });
-
-  it('a running trial linked to this visit keeps its chips, none lit', async () => {
-    mockActiveTrial = { id: 't-sep', startedAt: dayKeyBack(60), targetDurationDays: 84, foodLabel: 'Selected Protein' };
-    mockTrialLink = 'v-sep';
-    await openReopen();
-    expect(screen.getByText('Selected Protein')).toBeTruthy();
-    expect(screen.getByText('Switched')).toBeTruthy();
-  });
-});
-
-describe('AC 16 — nothing typed is lost, and nothing unchanged is written', () => {
-  it('a Done with no change writes nothing', async () => {
-    await openReopen();
-    fireEvent.press(screen.getByText('Done'));
-    await waitFor(() => expect(router.back).toHaveBeenCalled());
-    expect(mockUpdateVisit).not.toHaveBeenCalled();
-  });
-
-  it('a Done after typing writes only the field that moved', async () => {
-    await openReopen();
-    fireEvent.changeText(screen.getByLabelText('Notes from Nyx’s visit'), 'Left ear has dirt in it. Recheck in six weeks.');
-    fireEvent.press(screen.getByText('Done'));
-    await waitFor(() => expect(router.back).toHaveBeenCalled());
-    expect(mockUpdateVisit).toHaveBeenCalledTimes(1);
-    expect(mockUpdateVisit).toHaveBeenCalledWith('v-sep', { notes: 'Left ear has dirt in it. Recheck in six weeks.' });
-  });
-
-  it('a future-dated visit synced from another phone is not rewritten by a reopen that touched nothing', async () => {
-    const ahead = new Date();
-    ahead.setDate(ahead.getDate() + 20);
-    mockVisit = savedVisit({
-      visited_at: `${ahead.getFullYear()}-${String(ahead.getMonth() + 1).padStart(2, '0')}-${String(ahead.getDate()).padStart(2, '0')}`,
-    });
-    await openReopen();
-    fireEvent.press(screen.getByText('Done'));
-    await waitFor(() => expect(router.back).toHaveBeenCalled());
-    expect(mockUpdateVisit).not.toHaveBeenCalled();
-  });
-
-  it('header back writes before it leaves, so the visit it returns to reads the new text', async () => {
-    let release!: () => void;
-    mockUpdateVisit.mockImplementationOnce(() => new Promise<undefined>((r) => { release = () => r(undefined); }));
-    await openReopen();
-    fireEvent.changeText(screen.getByLabelText('Notes from Nyx’s visit'), 'Motozol once a day.');
-    fireEvent.press(screen.getByLabelText('Back'));
-    await waitFor(() => expect(mockUpdateVisit).toHaveBeenCalledWith('v-sep', { notes: 'Motozol once a day.' }));
-    expect(router.back).not.toHaveBeenCalled();
-    await act(async () => release());
-    await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1));
-  });
-
-  it('a failed save on the way out says the change was not kept, never "try again"', async () => {
-    const { Alert } = require('react-native');
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    jest.spyOn(console, 'warn').mockImplementation(() => {});
-    mockUpdateVisit.mockImplementationOnce(async () => { throw new Error('disk full'); });
-    await openReopen();
-    fireEvent.changeText(screen.getByLabelText('Clinic'), 'Elm St');
-    screen.unmount();
-    await waitFor(() => expect(alert).toHaveBeenCalled());
-    expect(alert.mock.calls[0][1]).toMatch(/weren’t kept/);
-    expect(alert.mock.calls[0][1]).not.toMatch(/again in a moment/);
-  });
-
-  it('leaving without Done keeps what was typed', async () => {
-    await openReopen();
-    fireEvent.changeText(screen.getByLabelText('Clinic'), 'Completely Cat Clinic (Elm St)');
-    // The screen losing focus: back, a swipe, or a pushed route.
-    screen.unmount();
-    await waitFor(() =>
-      expect(mockUpdateVisit).toHaveBeenCalledWith('v-sep', { clinicName: 'Completely Cat Clinic (Elm St)' }),
-    );
-  });
-
-  it('a care sign the visit already answered renders settled and is not written again', async () => {
-    mockConcerns = [{ sign: 'vomit', title: 'Vomiting', state: 'raised', answerableFrom: null }];
-    mockAnswered = new Set(['vomit']);
-    await openReopen();
-    expect(await screen.findByLabelText('Vomiting, Talked about it at this visit')).toBeTruthy();
-    fireEvent.press(screen.getByText('Done'));
-    await waitFor(() => expect(router.back).toHaveBeenCalled());
-    expect(mockRecordCareAnswer).not.toHaveBeenCalled();
-  });
-});
-
-describe('AC 21 — the record’s pet, whatever is active', () => {
-  it('names and writes under the visit’s pet after the active pet moves', async () => {
-    mockStoreState = { pets: [PET_A, PET_B], activePet: PET_B };
-    await openReopen();
-    expect(screen.getByLabelText('Notes from Nyx’s visit')).toBeTruthy();
-    fireEvent.press(screen.getByLabelText('Add — Started something new?'));
-    await waitFor(() => expect(screen.UNSAFE_getByType(AddMedicationModal).props.petId).toBe('pet-a'));
-  });
-});
-
-describe('the report-window note asks the record (moved from the retired edit screen)', () => {
-  it('shows the note when the record says this visit anchors the window', async () => {
-    mockConsequence = { isLatest: true, dayRelation: 'before_today' };
-    await openReopen();
-    expect(await screen.findByText(NOTE)).toBeTruthy();
-  });
-
-  it('withholds it for a visit logged behind one already on record', async () => {
-    await openReopen();
-    await waitFor(() => expect(mockReadConsequence).toHaveBeenCalled());
-    expect(screen.queryByText(NOTE)).toBeNull();
-  });
-
-  it('re-asks about the date IN THE PICKER once the owner moves it', async () => {
-    // Driven on purpose: left at its seed the candidate equals the stored date, and the
-    // assertion would hold for a mutant that asks about the stored one.
-    await openReopen();
-    await waitFor(() => expect(mockReadConsequence).toHaveBeenCalled());
-    const moved = dayBack(2);
-    await moveDateTo(moved);
-    const last = () => mockReadConsequence.mock.calls.at(-1)?.[0] as Record<string, string>;
-    await waitFor(() => expect(last().visited_at).toBe(dayKeyBack(2)));
-    expect(last().id).toBe('v-sep');
-    expect(last().pet_id).toBe('pet-a');
-    expect(last().visited_at).not.toBe(mockVisit?.visited_at);
-  });
-
-  it('drops a previous answer when a later read fails, rather than keeping it', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    mockConsequence = { isLatest: true, dayRelation: 'before_today' };
-    await openReopen();
-    expect(await screen.findByText(NOTE)).toBeTruthy();
-    mockConsequenceThrows = true;
-    await moveDateTo(dayBack(2));
-    await waitFor(() => expect(screen.queryByText(NOTE)).toBeNull());
-    warn.mockRestore();
-  });
-
-  it('never renders the note before the record has answered', async () => {
-    let settle!: (c: VisitConsequence) => void;
-    mockDeferred = { promise: new Promise<VisitConsequence>((r) => { settle = r; }), settle: (c) => settle(c) };
-    await openReopen();
-    expect(screen.queryByText(NOTE)).toBeNull();
-    await act(async () => {
-      mockDeferred?.settle({ isLatest: true, dayRelation: 'before_today' });
-    });
-    expect(await screen.findByText(NOTE)).toBeTruthy();
-  });
-});
-
 // ── §4.4 R5: nothing typed is lost (AC 16) ──────────────────────────────────────
 // The app's lifecycle, captured: `AppState` is the one exit no focus cleanup sees (R5).
 let mockAppStateListeners: Array<(s: string) => void> = [];
@@ -526,50 +300,70 @@ beforeEach(() => {
   });
 });
 
-describe('R5 — the fields save as they are typed', () => {
-  it('typing writes after the debounce, with the owner still on the screen', async () => {
-    await openReopen();
-    fireEvent.changeText(screen.getByLabelText('Notes from Nyx’s visit'), 'Motozol once a day.');
-    // Not per keystroke: nothing is written inside the debounce.
-    expect(mockUpdateVisit).not.toHaveBeenCalled();
-    await waitFor(() => expect(mockUpdateVisit).toHaveBeenCalledWith('v-sep', { notes: 'Motozol once a day.' }), { timeout: 2000 });
-    expect(mockUpdateVisit).toHaveBeenCalledTimes(1);
-    expect(router.back).not.toHaveBeenCalled();
-    expect(screen.getByText('Saved as you type')).toBeTruthy();
+// ── §4.4 R2: the recheck is a date until the owner books it (AC 17, CUL-1150) ───
+// Row 13 (CUL-2825; CV-13.2): How did it go? retired. The route lets in a call, text or
+// email and nothing else; every other request is the one page's.
+describe('CV-13.2: the route opens for a contact and sends everything else to the one page', () => {
+  async function settle() {
+    render(<AfterVisitScreen />);
+    await act(async () => {});
+  }
+
+  it('an exam goes to its page, and none of this screen is drawn', async () => {
+    mockVisit = savedVisit();
+    await settle();
+    expect(mockRedirect).toHaveBeenCalledWith('/vet-visits/v-sep');
+    expect(screen.queryByText('How did it go?')).toBeNull();
+    expect(screen.queryByText('Done')).toBeNull();
   });
 
-  it('a burst of typing is one write of the last text', async () => {
-    await openReopen();
-    const field = screen.getByLabelText('Notes from Nyx’s visit');
-    fireEvent.changeText(field, 'M');
-    fireEvent.changeText(field, 'Mo');
-    fireEvent.changeText(field, 'Motozol');
-    await waitFor(() => expect(mockUpdateVisit).toHaveBeenCalled(), { timeout: 2000 });
-    expect(mockUpdateVisit).toHaveBeenCalledTimes(1);
-    expect(mockUpdateVisit).toHaveBeenCalledWith('v-sep', { notes: 'Motozol' });
+  it('a record whose channel this phone never learned goes to the page (never read as a contact)', async () => {
+    mockVisit = savedVisit({ channel: null });
+    await settle();
+    expect(mockRedirect).toHaveBeenCalledWith('/vet-visits/v-sep');
+    expect(screen.queryByText('What did the vet say?')).toBeNull();
   });
 
-  it('the app going to the background writes the pending text at once (an app kill keeps it)', async () => {
-    await openReopen();
-    fireEvent.changeText(screen.getByLabelText('Clinic'), 'Elm St Clinic');
-    await act(async () => {
-      for (const l of mockAppStateListeners) l('background');
-    });
-    // Before the debounce would have fired.
-    expect(mockUpdateVisit).toHaveBeenCalledWith('v-sep', { clinicName: 'Elm St Clinic' });
+  it('a read that fails goes to the page, which has its own retry', async () => {
+    const { readVetVisitDetail } = require('../../lib/vetVisits');
+    readVetVisitDetail.mockImplementationOnce(async () => { throw new Error('db down'); });
+    await settle();
+    expect(mockRedirect).toHaveBeenCalledWith('/vet-visits/v-sep');
   });
 
-  it('backgrounding with nothing typed writes nothing', async () => {
+  it('a booking goes to its page without a read: the old Take notes handoff lands on the Today face', async () => {
+    mockParams = { appointment: 'appt-1' };
+    const { readVetVisitDetail } = require('../../lib/vetVisits');
+    await settle();
+    expect(mockRedirect).toHaveBeenCalledWith('/vet-visits/appt-1');
+    expect(readVetVisitDetail).not.toHaveBeenCalled();
+  });
+
+  it('no id at all goes to the vet page', async () => {
+    mockParams = {};
+    await settle();
+    expect(mockRedirect).toHaveBeenCalledWith('/vet-visits');
+  });
+
+  it('a call opens here, with no redirect', async () => {
+    mockVisit = savedCall();
     await openReopen();
-    await act(async () => {
-      for (const l of mockAppStateListeners) l('background');
-    });
-    expect(mockUpdateVisit).not.toHaveBeenCalled();
+    expect(screen.getByText('What did the vet say?')).toBeTruthy();
+    expect(mockRedirect).not.toHaveBeenCalled();
+  });
+
+  it('writes no care answer from this file, whatever the record', () => {
+    const source = require('fs').readFileSync(require('path').join(__dirname, 'after.tsx'), 'utf8') as string;
+    expect(source).not.toMatch(/recordCareAnswer|answerVisitConcern|answerConcernAtVisit/);
   });
 });
 
-// ── §4.4 R2: the recheck is a date until the owner books it (AC 17, CUL-1150) ───
 describe('R2 — the recheck row', () => {
+  // A call: the one record this screen still opens for (CUL-2825).
+  beforeEach(() => {
+    mockVisit = savedCall();
+  });
+
   it('offers the three choices and writes nothing until Set', async () => {
     await openReopen();
     expect(screen.getByText('When does the vet want to see Nyx?')).toBeTruthy();
@@ -611,7 +405,7 @@ describe('R2 — the recheck row', () => {
   });
 
   it('Book it opens the booking sheet for this pet, seeded with the date', async () => {
-    mockVisit = savedVisit({ next_visit_at: '2026-10-28' });
+    mockVisit = savedCall({ next_visit_at: '2026-10-28' });
     await openReopen();
     fireEvent.press(screen.getByLabelText('Book it — Recheck around Oct 28'));
     await waitFor(() =>
@@ -623,7 +417,7 @@ describe('R2 — the recheck row', () => {
   });
 
   it('once a booking answers it, the row reads the booking, never "not booked"', async () => {
-    mockVisit = savedVisit({ next_visit_at: '2026-10-28' });
+    mockVisit = savedCall({ next_visit_at: '2026-10-28' });
     mockRecheckBooking = { id: 'appt-2', scheduledAt: '2026-10-29T13:30:00.000Z', when: 'Thu, Oct 29 · 9:30 am', where: 'Completely Cat Clinic' };
     await openReopen();
     await waitFor(() => expect(screen.getByLabelText('Next visit, Thu, Oct 29 · 9:30 am · Booked · Completely Cat Clinic')).toBeTruthy());
@@ -634,7 +428,7 @@ describe('R2 — the recheck row', () => {
 
   it('a later booking never stands in for a recheck the visit does not name (adversarial, QUIET)', async () => {
     // The vet said "recheck in two weeks"; the pet already has an annual booked for later.
-    mockVisit = savedVisit({ next_visit_at: null });
+    mockVisit = savedCall({ next_visit_at: null });
     mockRecheckBooking = { id: 'appt-annual', scheduledAt: '2027-02-15T14:00:00.000Z', when: 'Mon, Feb 15 · 9:00 am', where: 'Completely Cat Clinic' };
     await openReopen();
     expect(screen.getByText('2 weeks')).toBeTruthy();
@@ -645,39 +439,8 @@ describe('R2 — the recheck row', () => {
     await waitFor(() => expect(mockUpdateVisit).toHaveBeenCalledWith('v-sep', { nextVisitAt: expect.any(String) }));
   });
 
-  it('Set right after a date move reads the booking against the NEW date (adversarial pass 2, QUIET)', async () => {
-    mockVisit = savedVisit();
-    await openReopen();
-    const moved = new Date();
-    moved.setDate(moved.getDate() - 10);
-    await moveDateTo(moved);
-    // Inside the 600 ms debounce: the date is not on the record yet.
-    fireEvent.press(screen.getByText('6 weeks'));
-    fireEvent.press(screen.getByText('Set'));
-    const key = `${moved.getFullYear()}-${String(moved.getMonth() + 1).padStart(2, '0')}-${String(moved.getDate()).padStart(2, '0')}`;
-    await waitFor(() => expect(mockReadRecheckBooking).toHaveBeenCalled());
-    expect(mockReadRecheckBooking).toHaveBeenLastCalledWith(expect.objectContaining({ visited_at: key }));
-    // The date was written before the recheck.
-    expect(mockUpdateVisit.mock.calls[0][1]).toEqual({ visitedAt: key });
-  });
-
-  it('a flush landing after Set keeps the recheck on the record it diffs against', async () => {
-    let release!: () => void;
-    mockUpdateVisit.mockImplementationOnce(() => new Promise<undefined>((r) => { release = () => r(undefined); }));
-    await openReopen();
-    fireEvent.changeText(screen.getByLabelText('Clinic'), 'Elm St Clinic');
-    // The debounce's write starts and hangs.
-    await waitFor(() => expect(mockUpdateVisit).toHaveBeenCalledWith('v-sep', { clinicName: 'Elm St Clinic' }), { timeout: 2000 });
-    fireEvent.press(screen.getByText('6 weeks'));
-    fireEvent.press(screen.getByText('Set'));
-    await act(async () => release());
-    await waitFor(() => expect(screen.getByText('Not booked yet')).toBeTruthy());
-    // Set's read ran with the recheck in hand, so it asked the record about a booking.
-    await waitFor(() => expect(mockReadRecheckBooking).toHaveBeenCalled());
-  });
-
   it('Book it pushes one booking screen however fast it is tapped', async () => {
-    mockVisit = savedVisit({ next_visit_at: '2026-10-28' });
+    mockVisit = savedCall({ next_visit_at: '2026-10-28' });
     await openReopen();
     const book = screen.getByLabelText('Book it — Recheck around Oct 28');
     fireEvent.press(book);
@@ -687,7 +450,7 @@ describe('R2 — the recheck row', () => {
   });
 
   it('a recheck with no booking found never says booked', async () => {
-    mockVisit = savedVisit({ next_visit_at: '2026-10-28' });
+    mockVisit = savedCall({ next_visit_at: '2026-10-28' });
     await openReopen();
     await waitFor(() => expect(mockReadRecheckBooking).toHaveBeenCalled());
     expect(screen.queryByText(/· Booked/)).toBeNull();
@@ -911,33 +674,6 @@ describe('CUL-2829 instance 1 — a care answer never names a call, text or emai
     await waitFor(() => expect(router.back).toHaveBeenCalled());
     expect(mockRecordCareAnswer).not.toHaveBeenCalled();
   });
-
-  it('an exam with the same tick still writes its answer (the shipped path)', async () => {
-    mockVisit = savedVisit({ channel: 'in_clinic' });
-    mockBooking = {
-      id: 'appt-1', pet_id: 'pet-a', scheduled_at: new Date(2026, 8, 16, 10, 30).toISOString(),
-      clinic_name: null, vet_name: null, reason: null, notes_draft: null,
-      questions: null, vet_visit_id: 'v-sep', cancelled_at: null, deleted_at: null,
-    };
-    mockTicks = new Set(['vomit']);
-    mockConcerns = [{ sign: 'vomit', title: 'Vomiting', state: 'raised', answerableFrom: null }];
-    await openReopen();
-    fireEvent.press(screen.getByText('Done'));
-    await waitFor(() => expect(mockRecordCareAnswer).toHaveBeenCalledWith(expect.objectContaining({ vetVisitId: 'v-sep' })));
-  });
-});
-
-describe('a visit whose channel this phone never learned answers nothing (louder than guessing)', () => {
-  it('asks nothing about what Home was raising and writes no answer', async () => {
-    mockVisit = savedVisit({ channel: null });
-    mockConcerns = [{ sign: 'vomit', title: 'Vomiting', state: 'raised', answerableFrom: null }];
-    mockAnswered = new Set();
-    await openReopen();
-    expect(screen.queryByTestId('after-visit-home-concerns')).toBeNull();
-    fireEvent.press(screen.getByText('Done'));
-    await waitFor(() => expect(router.back).toHaveBeenCalled());
-    expect(mockRecordCareAnswer).not.toHaveBeenCalled();
-  });
 });
 
 describe('CUL-2835 — a visit can say it was a call (AC 19’s in-app return trip)', () => {
@@ -949,40 +685,6 @@ describe('CUL-2835 — a visit can say it was a call (AC 19’s in-app return tr
     expect(jest.requireActual('../../lib/vetContactAfter').VISIT_CHANNEL_CHIPS_ON).toBe(true);
   });
 
-  it('switched off: flag on, a saved visit shows no chips', async () => {
-    mockChipsOn = false;
-    mockContactsOn = true;
-    mockVisit = savedVisit({ channel: 'in_clinic' });
-    await openReopen();
-    expect(screen.queryByText('How did you hear from the vet?')).toBeNull();
-  });
-
-  it('flag on: the channel chips write the record’s channel and the screen becomes the contact’s', async () => {
-    mockContactsOn = true;
-    mockVisit = savedVisit({ channel: 'in_clinic' });
-    await openReopen();
-    expect(screen.getByText('How did you hear from the vet?')).toBeTruthy();
-    fireEvent.press(screen.getByText('Phone'));
-    await waitFor(() => expect(mockUpdateVisit).toHaveBeenCalledWith('v-sep', { channel: 'phone' }));
-    await screen.findByText('What did the vet say?');
-    // Any answer the visit gave is taken back BEFORE the record stops being an exam (R5).
-    expect(mockRetractVisit).toHaveBeenCalledWith('v-sep');
-    expect(mockRetractVisit.mock.invocationCallOrder[0]).toBeLessThan(
-      mockUpdateVisit.mock.invocationCallOrder[mockUpdateVisit.mock.calls.findIndex((c) => 'channel' in c[1])],
-    );
-  });
-
-  it('says so when the flip took back an answer the visit gave', async () => {
-    mockContactsOn = true;
-    mockVisit = savedVisit({ channel: 'in_clinic' });
-    mockRetracted = ['vomit'];
-    const alert = jest.spyOn(require('react-native').Alert, 'alert').mockImplementation(() => undefined);
-    await openReopen();
-    fireEvent.press(screen.getByText('Text'));
-    await waitFor(() => expect(alert).toHaveBeenCalledWith('Home will keep asking', expect.any(String)));
-    alert.mockRestore();
-  });
-
   // CUL-2830 (PM ruling 2026-11-20): the switch gates the chips; the RECORD decides the words.
   it('flag off: no chips, and a phone record still reads as the call it is', async () => {
     mockVisit = savedVisit({ channel: 'phone' });
@@ -990,13 +692,6 @@ describe('CUL-2835 — a visit can say it was a call (AC 19’s in-app return tr
     expect(screen.queryByText('How did you hear from the vet?')).toBeNull();
     expect(screen.getByText('What did the vet say?')).toBeTruthy();
     expect(screen.queryByText('How did it go?')).toBeNull();
-  });
-
-  it('flag off: a clinic visit reopens as shipped, with no chips', async () => {
-    mockVisit = savedVisit({ channel: 'in_clinic' });
-    await openReopen();
-    expect(screen.queryByText('How did you hear from the vet?')).toBeNull();
-    expect(screen.getByText('How did it go?')).toBeTruthy();
   });
 
   it('flag on, a contact shows no chips (its own Edit owns the channel)', async () => {
@@ -1009,12 +704,17 @@ describe('CUL-2835 — a visit can say it was a call (AC 19’s in-app return tr
 
 // ── CUL-2822 (CV-06.1, CV-06.2): the recheck can be changed or cleared ───────────────────────
 describe('the recheck’s sheet on How did it go?', () => {
+  // A call: the one record this screen still opens for (CUL-2825).
+  beforeEach(() => {
+    mockVisit = savedCall();
+  });
+
   const { useSnackbarStore } = require('../../store/snackbarStore');
   const { Modal } = require('react-native');
   afterEach(() => useSnackbarStore.getState().hide());
 
   async function openSheet() {
-    mockVisit = savedVisit({ next_visit_at: '2026-10-28' });
+    mockVisit = savedCall({ next_visit_at: '2026-10-28' });
     await openReopen();
     fireEvent.press(screen.getByTestId('recheck-row-open'));
     await screen.findByTestId('recheck-sheet');
@@ -1073,7 +773,7 @@ describe('the recheck’s sheet on How did it go?', () => {
   it('leaving the screen takes the Undo with it, so it cannot fire over a page that would not show it', async () => {
     jest.useFakeTimers();
     try {
-      mockVisit = savedVisit({ next_visit_at: '2026-10-28' });
+      mockVisit = savedCall({ next_visit_at: '2026-10-28' });
       const view = render(<AfterVisitScreen />);
       await screen.findByText('Done');
       fireEvent.press(screen.getByTestId('recheck-row-open'));
@@ -1138,7 +838,7 @@ describe('the recheck’s sheet on How did it go?', () => {
     expect(sets).toHaveLength(1);
     expect(sets[0][1].nextVisitAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(sets[0][1].nextVisitAt).not.toBe('2026-10-28');
-    expect(screen.queryByTestId('recheck-sheet')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('recheck-sheet')).toBeNull());
   });
 
   it('a named booking’s door closes the sheet, then opens that booking', async () => {

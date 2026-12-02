@@ -89,10 +89,32 @@ const mockRestore = jest.fn(async (answer: VisitCareAnswer) => {
   return 'restored-1';
 });
 const mockPush = jest.fn(async () => undefined);
+// CV-13.4: what the page may offer *Talked about it* for, and the press. The real predicate
+// and writer are driven against a database in `lib/visitConcernAnswer.test.ts`; here they
+// are the page's two calls. `null` is Home's concerns unread.
+let mockOffer: Array<{ sign: string; title: string; state: string; answerableFrom: string | null }> | null = [];
+let mockAnswerRefusal: 'not_offered' | 'throws' | null = null;
+const mockAnswerConcern = jest.fn(async (visitId: string, sign: string) => {
+  if (mockAnswerRefusal === 'throws') throw new Error('db down');
+  if (mockAnswerRefusal) {
+    const { VisitAnswerNotWritten } = require('../../lib/careAnswers');
+    throw new VisitAnswerNotWritten(mockAnswerRefusal);
+  }
+  mockOffer = (mockOffer ?? []).filter((c) => c.sign !== sign);
+  mockAnswers = [...mockAnswers, { id: `given-${sign}`, petId: 'pet-nyx', sign, source: 'visit_answer', anchorOn: '2026-09-16', vetVisitId: visitId }];
+  return `given-${sign}`;
+});
+jest.mock('../../lib/visitConcernAnswer', () => ({
+  readConcernsToOffer: jest.fn(async () => mockOffer),
+  answerConcernAtVisit: (visitId: string, sign: string) => mockAnswerConcern(visitId, sign),
+}));
+jest.mock('../../components/profile/AddMedicationModal', () => ({ AddMedicationModal: () => null }));
 jest.mock('../../lib/careAnswers', () => {
   class CareAnswerRefused extends Error {}
+  class VisitAnswerNotWritten extends Error {}
   return {
     CareAnswerRefused,
+    VisitAnswerNotWritten,
     pushCareAnswers: () => mockPush(),
     readVisitCareAnswerRows: jest.fn(async () => mockAnswers),
     restoreCareAnswer: (answer: VisitCareAnswer) => mockRestore(answer),
@@ -189,6 +211,8 @@ beforeEach(() => {
   mockNamedBookings = [];
   mockScreenTrialId = null;
   mockAnswers = [];
+  mockOffer = [];
+  mockAnswerRefusal = null;
   mockPickerProps = null;
   useSnackbarStore.getState().hide();
   useSnackbarStore.setState({ payload: null });
@@ -362,6 +386,117 @@ describe('CV-02.4 — Talked about reads by visit, and Show on Home again retrac
     });
     expect(alert).toHaveBeenCalledWith('That didn’t undo', 'It stays on Home for now. You can answer it there.');
     expect(screen.queryByText('Talked about at this visit')).toBeNull();
+  });
+});
+
+// Row 13 (CUL-2825; the PM's ruling on CUL-2941, option 1): the one place *Talked about it*
+// is given once How did it go? retired.
+describe('CV-13.4 — Talked about it, per concern Home is still raising', () => {
+  const vomit = { sign: 'vomit', title: 'Vomiting 3 times this week', state: 'raised', answerableFrom: null };
+  const OFFER_LABEL = 'Vomit, Home is raising this. Did it come up at this visit?';
+
+  it('draws one row per open concern, in the sign’s own name and never today’s count (C-3)', async () => {
+    mockOffer = [vomit];
+    await renderLoaded();
+    const { readConcernsToOffer } = require('../../lib/visitConcernAnswer');
+    expect(readConcernsToOffer).toHaveBeenCalledWith(SEP_16_VISIT_ID);
+    expect(screen.getByText('Talked about at this visit')).toBeTruthy();
+    expect(screen.getByLabelText(OFFER_LABEL)).toBeTruthy();
+    expect(screen.queryByText(/3 times this week/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Talked about it, Vomit' })).toBeTruthy();
+  });
+
+  it('the press hands over the visit and the sign, nothing else; the row becomes the answer with its way back', async () => {
+    mockOffer = [vomit];
+    await renderLoaded();
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Talked about it, Vomit' }));
+    });
+    expect(mockAnswerConcern).toHaveBeenCalledTimes(1);
+    expect(mockAnswerConcern).toHaveBeenCalledWith(SEP_16_VISIT_ID, 'vomit');
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Talked about it, Vomit' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show on Home again, Vomit' })).toBeTruthy();
+    // Says what was recorded, never that Home went quiet, and offers no second net (C-21).
+    const snack = useSnackbarStore.getState();
+    expect(snack.payload).toMatchObject({ message: 'Vomit is marked as talked about at this visit.' });
+    expect(snack.payload?.actionLabel).toBeUndefined();
+  });
+
+  it('two taps in one frame write ONE answer (the table is append-only)', async () => {
+    mockOffer = [vomit];
+    await renderLoaded();
+    const action = screen.getByRole('button', { name: 'Talked about it, Vomit' });
+    await act(async () => {
+      fireEvent.press(action);
+      fireEvent.press(action);
+    });
+    expect(mockAnswerConcern).toHaveBeenCalledTimes(1);
+  });
+
+  it('a refusal writes nothing, says the page was behind, and reads the record again', async () => {
+    mockOffer = [vomit];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await renderLoaded();
+    const { readConcernsToOffer } = require('../../lib/visitConcernAnswer');
+    const readsBefore = readConcernsToOffer.mock.calls.length;
+    mockAnswerRefusal = 'not_offered';
+    mockOffer = [];
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Talked about it, Vomit' }));
+    });
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith('That wasn’t marked', expect.stringContaining('has been read again'));
+    expect(readConcernsToOffer.mock.calls.length).toBeGreaterThan(readsBefore);
+    expect(screen.queryByRole('button', { name: 'Talked about it, Vomit' })).toBeNull();
+    expect(useSnackbarStore.getState().visible).toBe(false);
+  });
+
+  it('a write that fails says so and leaves the row to try again', async () => {
+    mockOffer = [vomit];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await renderLoaded();
+    mockAnswerRefusal = 'throws';
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Talked about it, Vomit' }));
+    });
+    expect(alert).toHaveBeenCalledWith('That didn’t save', 'Nothing changed. Try that again in a moment.');
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Talked about it, Vomit' })).toBeTruthy();
+  });
+
+  it('Home’s concerns unread: no row, and no section claiming there is nothing (C-12)', async () => {
+    mockOffer = null;
+    await renderLoaded();
+    expect(screen.queryByText('Talked about at this visit')).toBeNull();
+    expect(screen.queryByText(/Home is raising/)).toBeNull();
+  });
+
+  it('answers unread: nothing is offered, since a sign answered here could be offered twice', async () => {
+    mockOffer = [vomit];
+    const care = require('../../lib/careAnswers');
+    care.readVisitCareAnswerRows.mockImplementationOnce(async () => { throw new Error('db down'); });
+    await renderLoaded();
+    expect(screen.queryByRole('button', { name: 'Talked about it, Vomit' })).toBeNull();
+  });
+
+  it('Show on Home again puts the concern back on offer, read from the record', async () => {
+    mockAnswers = [answer()];
+    await renderLoaded();
+    mockOffer = [vomit];
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Show on Home again, Vomit' }));
+    });
+    expect(screen.getByRole('button', { name: 'Talked about it, Vomit' })).toBeTruthy();
+  });
+});
+
+describe('CUL-2825 — Back with nothing to go back to lands on the RECORD’s pet', () => {
+  it('replaces to that pet’s vet page, never the bare list the active pet would answer', async () => {
+    (router.canGoBack as jest.Mock).mockReturnValueOnce(false);
+    await renderLoaded();
+    fireEvent.press(screen.getByLabelText('Back'));
+    expect(router.replace).toHaveBeenCalledWith({ pathname: '/vet-visits', params: { pet: sep16Visit().visit.pet_id } });
   });
 });
 
