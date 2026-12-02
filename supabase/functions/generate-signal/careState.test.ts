@@ -1416,6 +1416,35 @@ Deno.test('CUL-2934 A: a re-raised concern whose answer\'s visit is re-dated sta
   }
 })
 
+Deno.test('CUL-2957 adversarial: a refused newest answer never hides its pair re-raise behind an older answer', () => {
+  // Vomiting is chronic and answered twice: "my vet knows" 60 days ago, written while the cough
+  // was chronic, and "talked about it" 30 days ago, written while it was not. The cough is chronic
+  // now, so against the 30-day answer the pair arm fires ("back because the cough"). Re-date that
+  // visit, or turn it into a call: the answer is refused and the older one takes over, and the
+  // cough never turned after IT. The re-raise must stand all the same. Proven by mutation:
+  // passing NO_PAIR for every answer in `rebuiltMarker` reds the three refused lines.
+  const cough = { ...chronicity('cough'), firstOnsetIso: at(170) } as Finding
+  const symptoms = [...STABLE, ...events('cough', everyNth(2, 170, 0), 9)]
+  const older = ack({ id: 'older', daysAgo: 60 })
+  const answer = (visit: VisitIn) => ack({ id: 'b', daysAgo: 30, source: 'visit_answer', visit })
+  const bCreated = Date.parse(answer({ channel: 'in_clinic', deleted: false }).createdAt)
+  const vomitState = (b: AckFact) => {
+    const base = { findings: [chronicity('vomit'), cough], symptoms, acks: [older, b] }
+    const out = EN9_CARE_STATE_STEP(base.findings.map((finding, rank) => ({ rank, finding })), { ...args(base), wasChronicAt: (_s: string, ms: number) => ms < bCreated - DAY })
+    return careStateOf(out.find((r) => (r.finding as { symptomType: string }).symptomType === 'vomit')!.finding)!
+  }
+  const standing = vomitState(answer({ channel: 'in_clinic', deleted: false }))
+  assertEquals([standing.state, standing.reason, standing.ackId], ['raised_again', 'pair', 'b'], 'control: the visit as answered')
+  for (const [why, visit] of [
+    ['moved later', { channel: 'in_clinic', deleted: false, visitedOn: dayOf(27) }],
+    ['moved earlier', { channel: 'in_clinic', deleted: false, visitedOn: dayOf(33) }],
+    ['corrected to a call', { channel: 'phone', deleted: false }],
+  ] as [string, VisitIn][]) {
+    const s = vomitState(answer(visit))
+    assertEquals([s.state, s.reason], ['raised_again', 'pair'], why)
+  }
+})
+
 // CUL-2829 (PR-09 adversarial pass 2): a passed booking whose visit was a call quiets nothing,
 // whichever sign it was about, and the weight card too. Proven by mutation: making
 // `passedBookingCanQuiet` return true reds every "raised" and weight line below.

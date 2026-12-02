@@ -10,7 +10,10 @@ let mockLanded = true;
 let mockRecordState: { trial: unknown; courses: unknown[]; latestVisit: unknown } = { trial: null, courses: [], latestVisit: null };
 const mockAnswerVisit = jest.fn(async (_id: string, _sign: string, _opts: Record<string, unknown>) => 'visit-answer-1');
 jest.mock('../../../lib/careAnswers', () => {
-  class VisitAnswerNotWritten extends Error {}
+  class VisitAnswerNotWritten extends Error {
+    reason: string;
+    constructor(reason: string) { super(reason); this.reason = reason; }
+  }
   class CareAnswerRefused extends Error {}
   return {
   VisitAnswerNotWritten,
@@ -201,7 +204,7 @@ it('a visit moved (or turned into a call) since the question was drawn writes no
   mockRecordState = { trial: null, courses: [], latestVisit: { id: 'v1', visitedAt: '2026-09-16' } };
   renderAnswers();
   fireEvent.press(await screen.findByText('Talked about it'));
-  await waitFor(() => expect(alert).toHaveBeenCalledWith(VISIT_ANSWER_REFUSED.title, VISIT_ANSWER_REFUSED.body));
+  await waitFor(() => expect(alert).toHaveBeenCalledWith(VISIT_ANSWER_REFUSED.title, VISIT_ANSWER_REFUSED.changed));
   expect(mockRecord).not.toHaveBeenCalled();
   expect(screen.queryByTestId('care-answers-told')).toBeNull();
   expect(screen.queryByTestId('care-question')).toBeNull();

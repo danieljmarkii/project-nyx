@@ -139,7 +139,7 @@ export function CareAnswers({ petId, petName, view, noun, title, onsetIso }: Pro
         if (e instanceof VisitAnswerNotWritten || e instanceof CareAnswerRefused) {
           // The record refused it at the press (CUL-2957): asking again would refuse again.
           setQuestion(null);
-          Alert.alert(VISIT_ANSWER_REFUSED.title, VISIT_ANSWER_REFUSED.body);
+          Alert.alert(VISIT_ANSWER_REFUSED.title, visitAnswerRefusedBody(e));
         } else {
           Alert.alert('That didn’t save', 'Try that again in a moment.');
         }
@@ -281,14 +281,22 @@ export function CareAnswers({ petId, petName, view, noun, title, onsetIso }: Pro
 
 /** After an Undo: the concern is raised again on the server's next run. */
 export const TAKEN_BACK = 'Taken back. Home will ask about it again.';
-/** After "Not yet": nothing written, and nothing changes. */
-/** Said when the visit question's answer was refused at the press: the visit's date or type
- *  changed since the question was drawn, so nothing was written. */
+/** Said when the visit question's answer was refused at the press (CUL-2957), by the record's
+ *  reason. Nothing was written; the concern still asks. */
 export const VISIT_ANSWER_REFUSED = {
   title: 'That wasn’t saved',
-  body: 'The visit changed since this was asked, so nothing was saved. You can answer from the visit itself.',
+  contact: 'That visit is saved as a call, text or email now, so it doesn’t answer this.',
+  answered: 'That visit already has this answer saved.',
+  changed: 'The visit’s date changed since this was asked, so nothing was saved.',
 } as const;
 
+function visitAnswerRefusedBody(e: VisitAnswerNotWritten | CareAnswerRefused): string {
+  if (e instanceof CareAnswerRefused || e.reason === 'not_exam') return VISIT_ANSWER_REFUSED.contact;
+  if (e.reason === 'answered') return VISIT_ANSWER_REFUSED.answered;
+  return VISIT_ANSWER_REFUSED.changed;
+}
+
+/** After "Not yet": nothing written, and nothing changes. */
 export const NOT_YET_LINE = 'Nothing changes. Home will keep asking.';
 
 // No `disabled` while a save is in flight: it would announce "dimmed" over a control that
