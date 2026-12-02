@@ -5,7 +5,7 @@ import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
-import { readVisitIntakeDecline, withUncheckedFloor } from './getReadyIntake';
+import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import {
   loadDietTrialFacts,
   loadTrialPredicateFacts,
@@ -171,11 +171,8 @@ export async function buildForAppointment(
   // the trial input's declines come from a second read of the same detector, and its
   // `[]` cannot tell "no decline" from "did not answer" (CUL-1972).
   const intakeUnavailable = petDeclines === null;
-  // A decline only the trial input holds carries no 24-hour fact, so its floor counts as met
-  // for any species but a dog (CUL-2965: the fact can only add the floor).
-  const intakeDecline = getReadyIntakeDeclines(petDeclines ?? [], trialInput).map((d) =>
-    pet ? withUncheckedFloor(d, pet.species, pet.name) : d,
-  );
+  // CUL-2965: each with its floor; a decline only the trial input holds counts as met.
+  const intakeDecline = pet ? visitDeclinesFor(petDeclines, trialInput, pet.species, pet.name) : getReadyIntakeDeclines([], trialInput);
   const maskedScreen =
     running && vomitMasking && counts
       ? { ...running, vomiting: maskedTrialSentence(vomitMasking, counts, running.vomiting, today) }

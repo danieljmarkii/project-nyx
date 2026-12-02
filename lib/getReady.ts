@@ -106,6 +106,13 @@ export interface WorthRaisingRow {
    * Absent on every other row. Never drawn.
    */
   finding?: SignalFinding;
+  /**
+   * CUL-2965 (adversarial pass 1, B1): a device intake row's sentence WITH the floor's ask, for
+   * a pet that is not a dog. Used only when the row is CARRIED past a device read that did not
+   * answer (`lib/worthRaisingCarry.ts`): then nobody can say the cat ate well since, and an
+   * unchecked floor counts as met. Absent for a dog and for a Signal row.
+   */
+  floorIfUnread?: string;
 }
 
 export interface WorthRaising {
@@ -246,6 +253,9 @@ export interface LocalIntakeDecline {
    * decline's identity: two reads of one decline are one decline, floored or not.
    */
   floor?: IntakeDeclineFloor | null;
+  /** The floor's sentence as if the check had met it, for a pet that is not a dog: what a
+   *  carried row says once its read stops answering (`WorthRaisingRow.floorIfUnread`). */
+  floorIfUnread?: string;
 }
 
 /** The floor's words for one device decline (CUL-2965). Composed in `lib/getReadyIntake.ts`
@@ -724,6 +734,7 @@ function intakeRow(decline: LocalIntakeDecline): WorthRaisingRow {
     // and identical to its siblings, because the owner meets one record.
     sourceLabel: 'from the record',
     isSafety: true,
+    ...(decline.floorIfUnread ? { floorIfUnread: decline.floorIfUnread } : {}),
   };
 }
 

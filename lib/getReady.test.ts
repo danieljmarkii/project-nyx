@@ -1795,6 +1795,14 @@ describe('CUL-2965 — the device row asks for the call when its own check meets
     expect(rundownToPlainText(rundown(), [], raised)).toContain(`— ${FLOOR_ASK.inline}. (from the record)`);
   });
 
+  it('a row below the floor still carries the floor’s sentence for a read that stops answering (B1)', () => {
+    const { flags } = floored();
+    const notMet = visitIntakeDeclines(flags.map((f) => ({ ...f, noGoodMeal24h: false })), 'cat', 'Mochi');
+    const [row] = buildWorthRaising(input({ intakeDecline: notMet })).rows;
+    expect(row.text).toBe('Mochi has eaten less than usual today.');
+    expect(row.floorIfUnread).toContain(FLOOR_ASK.inline);
+  });
+
   it('a dog’s row stays the fact alone', () => {
     const { flags } = floored();
     const raised = buildWorthRaising(input({ intakeDecline: visitIntakeDeclines(flags, 'dog', 'Rex') }));

@@ -12,7 +12,9 @@ import { detectIntakeDecline, getIntakeDecline, type AnalyticsMeal, type IntakeD
 import { intakeDeclineFacts } from './dietTrialFacts';
 import { FLOOR_ASK } from './incidentAskWords';
 import { NO_GOOD_MEAL_CLAUSE } from './signalCopy';
-import { intakeFloorOf, readVisitIntakeDecline, visitIntakeDeclines, withUncheckedFloor } from './getReadyIntake';
+import { intakeFloorOf, readVisitIntakeDecline, visitDeclinesFor, visitIntakeDeclines, withUncheckedFloor } from './getReadyIntake';
+import { allFromBefore, carryUnanswered } from './worthRaisingCarry';
+import type { WorthRaising } from './getReady';
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
@@ -121,5 +123,56 @@ describe('readVisitIntakeDecline', () => {
     jest.spyOn(console, 'error').mockImplementationOnce(() => {});
     (getIntakeDecline as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
     expect(await readVisitIntakeDecline(pet, NOW)).toBeNull();
+  });
+});
+
+describe('the pet read threw and only the trial input holds the decline (adversarial pass 1, B4)', () => {
+  // The trial loader's copy of the decline: the shipped facts, with no 24-hour fact behind them.
+  const trial = () => ({ intakeDeclineHeadline: 'Kiki has eaten less than usual today.', intakeDeclineFacts: intakeDeclineFacts(lowCat(23 * 60 + 59), 'Kiki') });
+
+  it('a cat’s row asks for the call: nobody checked the 24 hours, so the floor counts as met', () => {
+    const [row] = visitDeclinesFor(null, trial(), 'cat', 'Kiki');
+    expect(row.floor?.sentence).toContain(FLOOR_ASK.inline);
+  });
+
+  it('a dog’s row stays the fact', () => {
+    expect(visitDeclinesFor(null, trial(), 'dog', 'Rex').map((r) => r.floor)).toEqual([null]);
+  });
+
+  it('a pet read that answered keeps its own verdict over the trial copy', () => {
+    const pet = visitIntakeDeclines(lowCat(23 * 60 + 59), 'cat', 'Kiki');
+    expect(visitDeclinesFor(pet, trial(), 'cat', 'Kiki').map((r) => r.floor)).toEqual([null]);
+  });
+});
+
+describe('a carried device row takes the floor once its read stops answering (adversarial pass 1, B1)', () => {
+  // Built at 23h59: checked, not yet on the floor, so the row is the fact alone.
+  const before = (): WorthRaising => {
+    const [d] = visitIntakeDeclines(lowCat(23 * 60 + 59), 'cat', 'Kiki');
+    return {
+      rows: [{ id: 'intake-consecutive_low', text: d.headline, detail: null, source: 'intake', sourceLabel: 'from the record', isSafety: true, floorIfUnread: d.floorIfUnread }],
+      signalUnavailable: false,
+      intakeUnavailable: false,
+    } as WorthRaising;
+  };
+
+  it('the 23h59 row is the fact, and its unread sentence is the floor', () => {
+    expect(before().rows[0].text).toBe('Kiki has eaten less than usual today.');
+    expect(before().rows[0].floorIfUnread).toContain(FLOOR_ASK.inline);
+  });
+
+  it('a rebuild whose device read did not answer carries it with the ask', () => {
+    const next = { rows: [], signalUnavailable: false, intakeUnavailable: true } as unknown as WorthRaising;
+    const out = carryUnanswered(before(), next, { petName: 'Kiki', nowMs: NOW + 2 * 24 * HOUR });
+    expect(out.rows.map((r) => r.text)).toEqual([before().rows[0].floorIfUnread]);
+  });
+
+  it('a rebuild that threw carries it with the ask', () => {
+    expect(allFromBefore(before(), { petName: 'Kiki', nowMs: NOW + 2 * 24 * HOUR }).rows[0].text).toContain(FLOOR_ASK.inline);
+  });
+
+  it('a dog’s row has no unread floor, and is carried as the fact', () => {
+    const [d] = visitIntakeDeclines(lowCat(24 * 60 + 1), 'dog', 'Rex');
+    expect(d.floorIfUnread).toBeUndefined();
   });
 });

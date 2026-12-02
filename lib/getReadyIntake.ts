@@ -2,7 +2,8 @@ import { getIntakeDecline, type IntakeDeclineFlag, type Species } from './analyt
 import { intakeDeclineFacts } from './dietTrialFacts';
 import { FLOOR_ASK } from './incidentAskWords';
 import { NO_GOOD_MEAL_CLAUSE } from './signalCopy';
-import type { IntakeDeclineFloor, LocalIntakeDecline } from './getReady';
+import { getReadyIntakeDeclines, type IntakeDeclineFloor, type LocalIntakeDecline } from './getReady';
+import type { TrialCardInput } from './dietTrialCard';
 
 // The visit page's own read of the device's eating check, with the floor's ask (CUL-2965).
 //
@@ -62,10 +63,30 @@ export function visitIntakeDeclines(
   petName: string,
 ): LocalIntakeDecline[] {
   const facts = intakeDeclineFacts(flags, petName);
-  return facts.map((fact, i) => ({
-    ...fact,
-    floor: intakeFloorOf(fact, species, petName, flags[i]?.noGoodMeal24h),
-  }));
+  return facts.map((fact, i) =>
+    withFloorIfUnread({ ...fact, floor: intakeFloorOf(fact, species, petName, flags[i]?.noGoodMeal24h) }, species, petName),
+  );
+}
+
+/** The sentence a carried row says once its read stops answering (an unchecked floor is met). */
+function withFloorIfUnread(decline: LocalIntakeDecline, species: Species | null | undefined, petName: string): LocalIntakeDecline {
+  const sentence = intakeFloorOf(decline, species, petName, undefined)?.sentence;
+  return sentence ? { ...decline, floorIfUnread: sentence } : decline;
+}
+
+/**
+ * The declines the visit page states: the pet's own read joined by any the trial input holds
+ * (`getReadyIntakeDeclines`, CUL-1093), each with its floor. A decline only the trial input
+ * holds carries no 24-hour fact, so its floor counts as met for any species but a dog: the
+ * state this matters in is the pet's read having thrown (`petDeclines` null).
+ */
+export function visitDeclinesFor(
+  petDeclines: readonly LocalIntakeDecline[] | null,
+  trial: Pick<TrialCardInput, 'intakeDeclineHeadline' | 'intakeDeclineFacts'> | null,
+  species: Species | null | undefined,
+  petName: string,
+): LocalIntakeDecline[] {
+  return getReadyIntakeDeclines(petDeclines ?? [], trial).map((d) => withUncheckedFloor(d, species, petName));
 }
 
 /**
@@ -97,7 +118,7 @@ export function withUncheckedFloor(
   petName: string,
 ): LocalIntakeDecline {
   if (decline.floor !== undefined) return decline;
-  return { ...decline, floor: intakeFloorOf(decline, species, petName, undefined) };
+  return withFloorIfUnread({ ...decline, floor: intakeFloorOf(decline, species, petName, undefined) }, species, petName);
 }
 
 function withoutStop(s: string): string {
