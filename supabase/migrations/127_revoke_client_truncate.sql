@@ -1,0 +1,113 @@
+-- ============================================================
+-- Migration 127: no client holds TRUNCATE on a public table (CUL-2960)
+-- See: 116_pets_no_client_delete_ids_never_reused.sql (revoked it on pets alone);
+--      126_vet_visits_no_client_delete.sql (where the reviewer found the class).
+-- ============================================================
+--
+-- WHY
+-- ------------------------------------------------------------
+-- TRUNCATE is a table-level privilege that row-level security does not gate:
+-- it is not row-scoped, and with CASCADE it empties every table that
+-- references the target, for every account, without applying ON DELETE SET
+-- NULL. The project's default ACL hands it to anon and authenticated on every
+-- table a migration creates. Reproduced on a scratch Postgres for 126: as anon,
+-- TRUNCATE public.vet_visits CASCADE emptied vet_visits and the seven tables
+-- that reference it.
+--
+-- No route reaches it today: PostgREST and pg_graphql expose no TRUNCATE, and
+-- no function a client can call issues one. This is a lock on a door with no
+-- handle, put on before anyone builds a handle (a caller-supplied-SQL RPC, a
+-- new API surface). The PM ruled option 1 on 2026-12-02 (CUL-2960): every
+-- public table, plus the default privileges so a new table starts without it.
+--
+-- Production before this file (catalog read 2026-12-02): 41 public tables, all
+-- owned by postgres, no views. anon held TRUNCATE on 15, authenticated on 24,
+-- service_role on 28.
+--
+-- WHAT THIS CHANGES
+-- ------------------------------------------------------------
+--   1. TRUNCATE is revoked from anon and authenticated on every relation in
+--      schema public that exists when this runs.
+--   2. The default privileges postgres hands out in schema public lose
+--      TRUNCATE for anon and authenticated, so every later table a migration
+--      creates starts without it.
+--
+-- Nothing else: SELECT, INSERT, UPDATE, DELETE, REFERENCES and TRIGGER are
+-- untouched (RLS gates the first four; the last two need DDL to use). Every
+-- grant to service_role is untouched, so server code that truncates, if any
+-- ever does, keeps working. No policy, function, trigger or row changes.
+--
+-- Checked before writing (2026-12-02): no client code, Edge Function,
+-- migration function body or cron job issues TRUNCATE. The only TRUNCATE in
+-- the schema is 114's and 116's BEFORE TRUNCATE triggers, which refuse it.
+--
+-- BLIND SPOTS, stated (C-38)
+-- ------------------------------------------------------------
+--   * supabase_admin's default ACL in public is not changed. It also hands
+--     anon and authenticated every privilege on tables supabase_admin creates
+--     there. A migration runs as postgres, which is not a member of
+--     supabase_admin, so ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin is
+--     refused. Every app table is created by a migration as postgres, so the
+--     tables this project makes are covered; a table supabase_admin created in
+--     public (a platform feature, an extension installed into public) would
+--     start with client TRUNCATE. The catalog probe sweeps every public table,
+--     so such a table fails it the next time it runs.
+--   * A global default ACL (ALTER DEFAULT PRIVILEGES FOR ROLE postgres with no
+--     IN SCHEMA) is not subtracted by the schema-level revoke. Production had
+--     none on 2026-12-02 (pg_default_acl WHERE defaclnamespace = 0: no rows);
+--     the catalog probe has a row that fails if one appears.
+--   * A grant to PUBLIC, or one made by a grantor other than the owner, is not
+--     removed by this REVOKE. Production has neither; the probe's sweep reads
+--     effective privilege, so either reads FAIL.
+--   * Other schemas are out of the ruling's scope. postgres's default ACL in
+--     storage also grants TRUNCATE to clients; Supabase owns those tables.
+--   * A GRANT ALL or GRANT TRUNCATE written in a later migration puts it back
+--     on that table. The probe's sweep catches it; nothing here prevents it.
+--
+-- ------------------------------------------------------------
+-- Migration Safety Pre-flight
+-- ------------------------------------------------------------
+--   Destructive y/n:  n. Privileges only; no table, column or row changes.
+--   Backfill:         N/A.
+--   Pre-apply read:   SELECT count(*) FILTER (WHERE has_table_privilege('anon', c.oid, 'TRUNCATE')),
+--                            count(*) FILTER (WHERE has_table_privilege('authenticated', c.oid, 'TRUNCATE'))
+--                       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+--                      WHERE n.nspname = 'public' AND c.relkind IN ('r','p');
+--                     -- 15 | 24 on 2026-12-02. Any count is fine; it is the
+--                     -- before number for scripts/probes/truncate-127/catalog.sql.
+--   Lock:             GRANT/REVOKE take a brief lock per table to update its
+--                     ACL. No rewrite, no scan.
+--   Rollback plan:    re-opens the class, so only to unbrick something. It
+--                     names the tables that held the grant on 2026-12-02,
+--                     never ON ALL TABLES: that would also grant it on pets
+--                     (116) and the server-only tables 114 and 116 closed.
+--                       GRANT TRUNCATE ON public.ai_signals, public.ai_usage,
+--                         public.app_config, public.conditions,
+--                         public.event_ai_analysis, public.event_attachments,
+--                         public.events, public.feeding_arrangements,
+--                         public.food_items, public.meals,
+--                         public.medication_items, public.user_profiles,
+--                         public.vet_visit_attachments, public.vet_visits,
+--                         public.weight_checks
+--                         TO anon, authenticated;
+--                       GRANT TRUNCATE ON public.diet_trial_foods,
+--                         public.diet_trials, public.legal_acceptances,
+--                         public.looks, public.medication_administrations,
+--                         public.medications, public.notification_preferences,
+--                         public.vet_appointments, public.vet_documents
+--                         TO authenticated;
+--                       ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+--                         GRANT TRUNCATE ON TABLES TO anon, authenticated;
+-- ============================================================
+
+REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+  REVOKE TRUNCATE ON TABLES FROM anon, authenticated;
+
+-- ============================================================
+-- VERIFY (run after apply)
+-- ------------------------------------------------------------
+-- scripts/probes/truncate-127/catalog.sql, read-only. Expect every line 'pass'.
+-- Then get_advisors (security + performance): nothing new.
+-- ============================================================
