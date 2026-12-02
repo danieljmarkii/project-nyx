@@ -17,6 +17,7 @@ import { readSignalCache } from './signal';
 import { loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from './screenMasking';
 import { signalSymptomOf } from './signalWindows';
 import { symptomWord, withIntakeSentencesAt } from './signalCopy';
+import { worthRaisingChangesAtMs } from './visitClock';
 import { signalTrialWindowOf } from './signalScreen';
 import { toLocalDayKey } from './utils';
 
@@ -216,7 +217,7 @@ export async function buildForAppointment(
     return { rows: [], signalUnavailable: false, intakeUnavailable: false };
   }
 
-  return buildWorthRaising({
+  const raised = buildWorthRaising({
     findings,
     // CUL-1364: Home's trial anchor, for THIS pet's running trial (C-9), on the build's clock.
     signalAnchor: {
@@ -251,6 +252,9 @@ export async function buildForAppointment(
     rundown: built,
     nowMs,
   });
+  // CUL-2954: when a page left open must rebuild, read over the findings BEFORE masking, so a
+  // row masked now never hides the instant its wording would move.
+  return { ...raised, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
 }
 
 /**

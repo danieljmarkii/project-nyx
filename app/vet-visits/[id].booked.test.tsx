@@ -180,6 +180,7 @@ import { REMINDERS_OFF_LINE } from '../../components/vetvisits/BookedFace';
 import { REMIND_ME_DENIED } from '../../components/vetvisits/RemindMeRow';
 import { recordFromBeforeLine, recordUnreadLine, signalFromBeforeLine } from '../../components/vetvisits/WorthRaisingList';
 import { clearVisitDayPlans } from '../../lib/visitDayPlan';
+import { NO_GOOD_MEAL_HOURS } from '../../lib/signalCopy';
 
 /** The owner comes back to the page: every mounted focus callback runs again. */
 async function refocus(): Promise<void> {
@@ -314,6 +315,24 @@ describe('CV-12.1: from booking to the day, the page is the Booked face', () => 
     expect(screen.queryByTestId('booked-face')).toBeNull();
     // The record is still read for what it raises, for the BOOKING's pet (CUL-2825, below).
     await waitFor(() => expect((buildRundown as jest.Mock).mock.calls[0]).toEqual(['pet-nyx', 'Nyx']));
+  });
+
+  // CUL-2954: left open across midnight, with no navigation, the booking's day arrives.
+  it('left open past midnight, the Booked face becomes the Today face', async () => {
+    // The app in the foreground: a backgrounded timer is never armed.
+    const appState = AppState as unknown as { currentState: string };
+    const before = appState.currentState;
+    appState.currentState = 'active';
+    jest.useFakeTimers({ now: new Date(2026, 11, 2, 23, 59, 30).getTime() });
+    seedBooking({ scheduled_at: at3pm(1).toISOString() });
+    await open();
+    expect(screen.queryByTestId('today-face')).toBeNull();
+    await act(async () => {
+      jest.advanceTimersByTime(60_000);
+    });
+    expect(await screen.findByTestId('today-face')).toBeTruthy();
+    expect(screen.queryByTestId('booked-face')).toBeNull();
+    appState.currentState = before;
   });
 
   it('writes and reads no concern tick: nothing can quiet a concern from here (call B)', async () => {
@@ -865,6 +884,35 @@ describe('back in the app, the page is read again (CUL-2952)', () => {
     // Six hours locked in a bag. Nothing was logged and the cache is the same row.
     clock.mockReturnValue(openedAt + 6 * HOUR);
     await app.lockAndUnlock();
+    expect(await screen.findByText(/hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./)).toBeTruthy();
+    expect(screen.queryByText(SOFT)).toBeNull();
+  });
+
+  // CUL-2954: the same cat, with the page simply left open. No focus, no unlock: the clock
+  // crossing the 24 hour mark is the only thing that happens.
+  it('left open in the foreground, the page rebuilds at the 24 hour mark into the floor ask', async () => {
+    stageAppState();
+    const openedAt = new Date(2026, 11, 2, 8, 0, 0).getTime();
+    jest.useFakeTimers({ now: openedAt });
+    seedBooking();
+    // The last good meal 23 h 50 min before: the mark is ten minutes out, under the ceiling.
+    const mark = openedAt - 23 * HOUR - 50 * 60_000 + NO_GOOD_MEAL_HOURS * HOUR;
+    signalAnswers([intakeCard(mark - NO_GOOD_MEAL_HOURS * HOUR)]);
+    await open();
+    expect(await screen.findByText(SOFT)).toBeTruthy();
+    const builds = (buildRundown as jest.Mock).mock.calls.length;
+
+    // A second before the mark: nothing moves.
+    await act(async () => {
+      jest.advanceTimersByTime(mark - openedAt - 1_000);
+    });
+    expect((buildRundown as jest.Mock).mock.calls.length).toBe(builds);
+    expect(screen.getByText(SOFT)).toBeTruthy();
+
+    // Past it, with no event at all: the floor ask, and the softer line is gone.
+    await act(async () => {
+      jest.advanceTimersByTime(3_000);
+    });
     expect(await screen.findByText(/hasn't eaten most of any meal you rated in the last 24 hours — call your vet today\./)).toBeTruthy();
     expect(screen.queryByText(SOFT)).toBeNull();
   });

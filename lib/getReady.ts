@@ -118,6 +118,12 @@ export interface WorthRaising {
    * quiet record: a cat whose eating nobody checked is not a calm one.
    */
   intakeUnavailable: boolean;
+  /**
+   * The next instant this build's Signal rows would be worded differently on the clock alone
+   * (an intake card reaching the floor, a stood-down line expiring), or null when none moves
+   * (CUL-2954; `lib/visitClock.ts`). A page left open rebuilds then. Set by the build only.
+   */
+  changesAtMs?: number | null;
 }
 
 /** Jordan: "never more than four." Governs the optional rows; safety sits above it. */

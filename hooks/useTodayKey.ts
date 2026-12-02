@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { toLocalDayKey } from '../lib/utils';
+import { nextLocalMidnightMs } from '../lib/visitClock';
 import { useAppActive } from './useAppActive';
 
 // Today's LOCAL day key ('YYYY-MM-DD'), kept true across midnight (CUL-1221).
@@ -16,9 +17,7 @@ import { useAppActive } from './useAppActive';
 const PAST_MIDNIGHT_MS = 1_000;
 
 function msUntilNextLocalMidnight(nowMs: number): number {
-  const next = new Date(nowMs);
-  next.setHours(24, 0, 0, 0); // local midnight tomorrow; DST-safe because it is local
-  return Math.max(0, next.getTime() - nowMs) + PAST_MIDNIGHT_MS;
+  return Math.max(0, nextLocalMidnightMs(nowMs) - nowMs) + PAST_MIDNIGHT_MS;
 }
 
 export function useTodayKey(): string {

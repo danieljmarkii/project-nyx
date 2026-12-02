@@ -50,7 +50,7 @@ jest.mock('../lib/rundown', () => ({
   pastMedsSectionLabel: () => 'Medications — past 12 months',
 }));
 
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { buildRundown, type RundownTap, type RundownTile } from '../lib/rundown';
 import { PROFILE_ROUTE } from '../lib/profileFocus';
@@ -195,5 +195,33 @@ describe('CV-13.2: the Get ready route redirects to the one page', () => {
     render(<RundownScreen />);
     expect(mockRedirect).not.toHaveBeenCalled();
     expect(buildRundown).toHaveBeenCalled();
+  });
+});
+
+// CUL-2954: the rundown's windows and date line are the day's, so a rundown left open past
+// midnight builds again, with no navigation.
+describe('left open past midnight, the rundown is built again (CUL-2954)', () => {
+  it('rebuilds once at local midnight while the app is in the foreground', async () => {
+    const { AppState } = require('react-native');
+    const before = AppState.currentState;
+    AppState.currentState = 'active';
+    jest.useFakeTimers({ now: new Date(2026, 11, 2, 23, 59, 30).getTime() });
+    try {
+      mockParams = {};
+      render(<RundownScreen />);
+      await act(async () => undefined);
+      const builds = (buildRundown as jest.Mock).mock.calls.length;
+      await act(async () => {
+        jest.advanceTimersByTime(20_000);
+      });
+      expect((buildRundown as jest.Mock).mock.calls.length).toBe(builds);
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect((buildRundown as jest.Mock).mock.calls.length).toBe(builds + 1);
+    } finally {
+      jest.useRealTimers();
+      AppState.currentState = before;
+    }
   });
 });

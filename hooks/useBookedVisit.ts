@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { useAppReturn } from './useAppReturn';
+import { useRebuildAt } from './useRebuildAt';
 import { readVetReminderStatus, type VetReminderStatus } from './useVetReminders';
 import type { WorthRaising } from '../lib/getReady';
 import { buildForAppointment } from '../lib/getReadyBuild';
@@ -38,6 +39,14 @@ import { allFromBefore, carryUnanswered } from '../lib/worthRaisingCarry';
 // that read gave last time are carried, each marked as read earlier
 // (`lib/worthRaisingCarry.ts`).
 //
+// AND A PAGE LEFT OPEN REBUILDS AS THE CLOCK PASSES (CUL-2954). No focus and no return fires
+// while the phone stays on with this page up (a charger, a long wait in hand), so one timer
+// (`useRebuildAt`) is armed for the next instant the wording can move: the build's own
+// (`changesAtMs`: an intake card reaching the floor, a stood-down line going), each reminder
+// time listed (a fired one drops off), local midnight (the Booked face becomes Today's, in
+// `useTodayVisit`), and a ceiling for anything unnamed (`lib/visitClock.ts`). The rebuild is
+// `loadRecord`, cue, carry and failure rules unchanged.
+//
 // THE REMINDER IS THE PLANNER'S ANSWER (CUL-2728 D2). The times come from
 // `upcomingReminderInstants` over every OTHER live booking, so the row never promises a
 // time the schedule would collapse or skip. `on` is this phone delivering: the account's
@@ -51,6 +60,8 @@ export interface BookedReminder {
   status: VetReminderStatus;
   /** The reminders this booking will still get, in fire order; empty when none is left. */
   times: string[];
+  /** When each of `times` fires, in the same order (CUL-2954: the page rebuilds as one passes). */
+  atMs?: number[];
 }
 
 export interface BookedVisitState {
@@ -88,6 +99,8 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   // Whether this page is the focused one: a return to the app re-reads only then (the
   // focus effect covers the way back to a page that was underneath).
   const focused = useRef(false);
+  // The same, as state, for the clock's timer (CUL-2954), which must re-arm when it changes.
+  const [isFocused, setIsFocused] = useState(false);
 
   const id = appointment?.id ?? null;
   const petId = appointment?.pet_id ?? null;
@@ -141,9 +154,10 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
       const now = new Date();
       // The planner adds this booking itself, so it is left out of the others.
       const others = inputs.appointments.filter((a) => a.id !== id);
-      const times = upcomingReminderInstants(scheduledAt, now, others).map((at) => describeReminderInstant(at, now));
+      const instants = upcomingReminderInstants(scheduledAt, now, others);
+      const times = instants.map((at) => describeReminderInstant(at, now));
       if (reminderLoadId.current !== mine) return;
-      setReminder({ status, times });
+      setReminder({ status, times, atMs: instants.map((at) => at.getTime()) });
     } catch (err) {
       console.warn('[booked-visit] reminder read failed:', err);
       if (reminderLoadId.current !== mine) return;
@@ -157,10 +171,12 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
+      setIsFocused(true);
       void loadRecord();
       void loadReminder();
       return () => {
         focused.current = false;
+        setIsFocused(false);
       };
     }, [loadRecord, loadReminder]),
   );
@@ -168,6 +184,14 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   // Back in the app (CUL-2952): the same two reads. The clock has moved, the Signal may
   // have been regenerated, and the OS permission may have been changed in Settings.
   useAppReturn(() => {
+    if (!focused.current) return;
+    void loadRecord();
+    void loadReminder();
+  });
+
+  // Left open (CUL-2954): the same two reads when the clock reaches the next instant the page's
+  // wording can move. Armed only while this page is focused and the app is active.
+  useRebuildAt(isFocused && id !== null, [worthRaising.changesAtMs, ...(reminder.atMs ?? [])], () => {
     if (!focused.current) return;
     void loadRecord();
     void loadReminder();
