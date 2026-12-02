@@ -41,8 +41,8 @@
 -- ------------------------------------------------------------
 -- The account deletion and nothing else. delete-account removes the auth user;
 -- pets go by FK cascade and visits by vet_visits_pet_id_fkey ON DELETE CASCADE.
--- Those cascades run as the table's owner and RLS is not forced on this table,
--- so they do not pass through any policy here. The service role bypasses RLS.
+-- Foreign-key actions are not subject to row-level security, so the cascades
+-- do not pass through any policy here. The service role bypasses RLS.
 -- Clients have held no DELETE on pets since 116.
 --
 -- Checked before writing this (2026-12-02): no client code calls .delete() on
@@ -67,8 +67,17 @@
 --     ruling. The probe holds this case as OPEN so a later fix must flip it.
 --   * anon and authenticated keep their table-level DELETE and TRUNCATE grants
 --     (the project's default ACL), as on vet_appointments. DELETE is refused by
---     RLS for want of a policy. TRUNCATE is not subject to RLS, but PostgREST
---     exposes no TRUNCATE and no function callable by a client issues one.
+--     RLS for want of a policy. TRUNCATE is not subject to RLS and is not
+--     row-scoped: TRUNCATE ... CASCADE would empty vet_visits and the seven
+--     tables that reference it, for every account. PostgREST exposes no
+--     TRUNCATE and no function callable by a client issues one, so no API
+--     route reaches it. It predates this file and is the same on every table
+--     holding the default grants (116 revoked it on pets only); filed as its
+--     own class from CUL-2933.
+--   * A client DELETE now fails QUIETLY: zero rows, no error. A caller that
+--     hard-deleted a visit would believe it gone while it stayed live. Nothing
+--     does; row 10 must delete by tombstone and should guard against
+--     .from('vet_visits').delete().
 --   * A policy binds clients only. The service role and the table owner can
 --     still DELETE; nothing server-side does, outside the account cascade.
 --   * events, diet_trial_foods and feeding_arrangements are soft-deleted tables
@@ -87,7 +96,10 @@
 --                     -- expect exactly one row: vet_visits_owner | ALL.
 --                     -- Anything else: STOP, the file assumes that state.
 --   Lock:             CREATE / DROP POLICY take ACCESS EXCLUSIVE on vet_visits
---                     for the catalog change only. No rewrite, no scan.
+--                     for the catalog change only. No rewrite, no scan. The
+--                     file sets no lock_timeout: if the apply does not return
+--                     at once, a long reader holds the table and sync pushes
+--                     queue behind this; cancel the apply and retry.
 --   Rollback plan:    CREATE POLICY "vet_visits_owner" ON public.vet_visits
 --                       FOR ALL USING (
 --                         pet_id IN (SELECT id FROM pets WHERE user_id = auth.uid())

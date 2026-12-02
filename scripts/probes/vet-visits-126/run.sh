@@ -16,9 +16,11 @@ root="$(cd "$here/../../.." && pwd)"
 # One run at a time per server: the database name is fixed and the three roles
 # are cluster-wide.
 db="probe_vet_visits_126"
+# A socket under /tmp only. localhost is refused: a local Supabase stack or a
+# tunnel answers there too, and the role reset below would run against it.
 case "${PGHOST:-}" in
-  /tmp/*|localhost|127.0.0.1) ;;
-  *) echo "refusing: PGHOST must be a local scratch server" >&2; exit 2 ;;
+  /tmp/*) ;;
+  *) echo "refusing: PGHOST must be a scratch server's socket directory under /tmp" >&2; exit 2 ;;
 esac
 # The three roles are cluster-wide and hold grants in whichever probe database ran
 # last, so every probe_* database goes before the roles can be dropped.
