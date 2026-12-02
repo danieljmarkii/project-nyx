@@ -37,6 +37,8 @@ const mockServer = {
   writes: [] as { table: string; ids: string[] }[],
   /** A read of a table named here fails (a dropped connection). */
   readFails: new Set<string>(),
+  /** Called as a read of a table is answered: a test's way in between the read and what follows. */
+  onRead: null as ((table: string) => void) | null,
   /** Every server-stamped write, so a pushed row reads as newer on the next pull (migration 107). */
   clock: Date.parse('2026-11-15T12:00:00.000Z'),
 };
@@ -114,12 +116,14 @@ function mockServerRead(table: string) {
     only = { column, values };
     return query;
   };
-  query.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
-    Promise.resolve(
+  query.then = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => {
+    mockServer.onRead?.(table);
+    return Promise.resolve(
       only && answer.data
         ? { ...answer, data: answer.data.filter((r) => only!.values.includes(r[only!.column])) }
         : answer,
     ).then(resolve, reject);
+  };
   return query;
 }
 
@@ -249,6 +253,7 @@ beforeEach(async () => {
   mockServer.slow.clear();
   mockServer.readFails.clear();
   mockServer.writes.length = 0;
+  mockServer.onRead = null;
   mockRegen.mockClear();
   useSyncStore.getState().clearBookingChangesNotKept();
   useSyncStore.getState().clearVisitChangesNotKept();
@@ -428,6 +433,89 @@ describe('CV-10.7: two phones, one visit; the tombstone wins over an unsent edit
     expect(local('vet_appointments', bookingId)).toMatchObject({ vet_visit_id: null, notes_draft: NOTES, synced: 1 });
     expect(useSyncStore.getState().bookingChangesNotKept).toEqual([PET]);
     expect((await readVetVisitsHome(PET)).awaiting.map((a) => a.id)).toEqual([bookingId]);
+  });
+
+  /** A logged visit both phones hold; A deletes it and its release lands; B is current. */
+  async function releasedWhileBHoldsTheLink(): Promise<{ bookingId: string; visitId: string }> {
+    const ids = await loggedVisit();
+    on(phoneB);
+    await hydrateFromCloud();
+    on(phoneA);
+    await deleteVetVisit(ids.visitId);
+    await syncPendingVetVisits();
+    await syncPendingVetAppointments();
+    mockServer.writes.length = 0;
+    on(phoneB);
+    return ids;
+  }
+  const touchBooking = (id: string) =>
+    mockLocal.db!.prepare(`UPDATE vet_appointments SET reason = 'edited on B', updated_at = ?, synced = 0 WHERE id = ?`)
+      .run(new Date(Date.now() + Math.random() * 1000).toISOString(), id);
+
+  it('adversarial pass 2, X1: an edit made during the server reads is held, never pushed with the stale link', async () => {
+    const { bookingId } = await releasedWhileBHoldsTheLink();
+    touchBooking(bookingId);
+    let edited = false;
+    mockServer.onRead = (table) => {
+      if (table === 'vet_appointments' && !edited) {
+        edited = true;
+        touchBooking(bookingId);
+      }
+    };
+    await syncPendingVetAppointments();
+    expect(server('vet_appointments', bookingId)).toMatchObject({ vet_visit_id: null, notes_draft: NOTES });
+    // Judged again on the next pass, with no edit in the way: taken from the server.
+    mockServer.onRead = null;
+    await syncPendingVetAppointments();
+    expect(server('vet_appointments', bookingId)).toMatchObject({ vet_visit_id: null, notes_draft: NOTES });
+    expect(local('vet_appointments', bookingId)).toMatchObject({ vet_visit_id: null, synced: 1 });
+  });
+
+  it('adversarial pass 2, X2: a failed server read holds a linked booking for a cycle', async () => {
+    const { bookingId } = await releasedWhileBHoldsTheLink();
+    touchBooking(bookingId);
+    mockServer.readFails.add('vet_visits');
+    await syncPendingVetAppointments();
+    expect(writesTo('vet_appointments')).toEqual([]);
+    expect(local('vet_appointments', bookingId)).toMatchObject({ synced: 0, sync_error: null });
+    mockServer.readFails.delete('vet_visits');
+    await syncPendingVetAppointments();
+    expect(server('vet_appointments', bookingId)).toMatchObject({ vet_visit_id: null, notes_draft: NOTES });
+  });
+
+  it('adversarial pass 2, X3: a booking the server never held goes up released, never linked to the deleted visit', async () => {
+    const ids = await loggedVisit();
+    on(phoneB);
+    await hydrateFromCloud();
+    on(phoneA);
+    await deleteVetVisit(ids.visitId);
+    await syncPendingVetVisits();
+    on(phoneB);
+    // The server never held this booking (B's own, its push lost); B still holds it linked.
+    mockServerTable('vet_appointments').delete(ids.bookingId);
+    touchBooking(ids.bookingId);
+    await syncPendingVetAppointments(); // released here; held behind nothing (B's visit row is synced)
+    await syncPendingVetAppointments();
+    expect(server('vet_appointments', ids.bookingId)).toMatchObject({ vet_visit_id: null, notes_draft: NOTES });
+    expect((await readVetVisitsHome(PET)).awaiting.map((a) => a.id)).toEqual([ids.bookingId]);
+  });
+
+  it('adversarial pass 2: a photo taken on B before it learned of the delete is not uploaded, and B is told', async () => {
+    const ids = await loggedVisit();
+    on(phoneB);
+    await hydrateFromCloud();
+    mockLocal.db!.prepare(
+      `INSERT INTO vet_visit_attachments (id, vet_visit_id, pet_id, local_uri, storage_path, synced)
+       VALUES ('pb', ?, ?, 'file:///pb.jpg', ?, 0)`,
+    ).run(ids.visitId, PET, `${PET}/${ids.visitId}/pb.jpg`);
+    on(phoneA);
+    await deleteVetVisit(ids.visitId);
+    await syncPendingVetVisits();
+    on(phoneB);
+    mockLocal.db!.prepare(`UPDATE vet_visits SET deleted_at = ? WHERE id = ?`).run(new Date().toISOString(), ids.visitId);
+    await syncPendingVetVisits();
+    expect(writesTo('vet_visit_attachments')).toEqual([]);
+    expect(useSyncStore.getState().visitChangesNotKept).toEqual([PET]);
   });
 
   it('an edit on B to a visit that is NOT deleted still pushes as before (no false notice)', async () => {

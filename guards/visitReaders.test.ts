@@ -1368,11 +1368,12 @@ const TOMBSTONE_READS: Record<string, { count: number; why: string }> = {
   'lib/db.ts': { count: 1, why: 'isLocalDataEmpty: "does this phone hold any row", tombstones included.' },
   'lib/signalUnseen.ts': { count: 1, why: 'Asks only whether a visit is unsent; a tombstone waiting to push is one.' },
   'lib/sync.ts': {
-    count: 4,
+    count: 5,
     why:
       'The push: the queue read and the server\'s prior facts (a tombstone is a change that has to ' +
       'travel); the photo push\'s check that a photo\'s visit is a tombstone, so it is never uploaded; ' +
-      'and the bookings push\'s check that a queued booking\'s visit is a tombstone on the server.',
+      'the bookings push\'s check that a queued booking\'s visit is a tombstone on the server; and the ' +
+      'release of a booking the server never held, which reads the deleted visit\'s notes (O3).',
   },
   'lib/syncQueue.ts': {
     count: 3,

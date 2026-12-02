@@ -2259,6 +2259,8 @@ async function drainVetVisitsQueue(): Promise<void> {
       );
       if (parentDeleted) {
         await markSyncedInsertOnly(db, 'vet_visit_attachments', [att.id]);
+        // A photo taken here before this phone learned of the delete is a change not kept (CV-10.7).
+        noteVisitChangesNotKept([att.pet_id], epoch);
         continue;
       }
       // Compress + EXIF/GPS-strip before (re)upload — parity with the event
@@ -2483,40 +2485,72 @@ async function drainVetAppointmentsQueue(): Promise<void> {
  * taken over the local one (matched on the version read, C-23) and the owner is told, the
  * CUL-2940 rule. A booking the server still holds linked goes up as before: it moves nothing.
  *
- * A failed read pushes as before. Residual, stated: a release that lands between this read and
- * the push is not seen. The server-side guard (refuse a link to a deleted visit) is filed.
- * Returns the ids taken.
+ * Adversarial pass 2: a failed read, a row edited during the reads, and a booking the server
+ * never held are each kept out of the push (held, or released here), never pushed on a guess.
+ * Residual, stated: a release that lands between these reads and the push is not seen; the
+ * server-side guard that closes it (refuse a link to a deleted visit) is CUL-2968.
  */
 async function adoptReleasedBookings(
   db: Db,
   rows: readonly { id: string; pet_id: string; vet_visit_id: string | null; deleted_at: string | null; updated_at: string }[],
   epoch: number,
 ): Promise<Set<string>> {
-  const taken = new Set<string>();
+  // Every id returned is kept out of this pass's push: taken from the server, released here, or
+  // held to be judged again next pass (adversarial pass 2: never push a stale link on a guess).
+  const out = new Set<string>();
   const linked = rows.filter((a) => a.vet_visit_id !== null && a.deleted_at === null);
-  if (linked.length === 0) return taken;
+  if (linked.length === 0) return out;
+  const holdAll = () => {
+    for (const a of linked) out.add(a.id);
+    return out;
+  };
   try {
     const visitIds = [...new Set(linked.map((a) => a.vet_visit_id as string))];
     // visit-read: anyContact — only whether a queued booking's visit is a tombstone on the server.
     const visits = await supabase.from('vet_visits').select('id, deleted_at').in('id', visitIds);
-    if (visits.error || !Array.isArray(visits.data)) return taken;
+    // X2: a failed read holds every linked booking for one cycle rather than push a link blind.
+    if (visits.error || !Array.isArray(visits.data)) return holdAll();
     const deleted = new Set(
       (visits.data as { id: unknown; deleted_at: unknown }[])
         .filter((v) => v.deleted_at !== null && v.deleted_at !== undefined)
         .map((v) => String(v.id)),
     );
     const suspects = linked.filter((a) => deleted.has(a.vet_visit_id as string));
-    if (suspects.length === 0) return taken;
+    if (suspects.length === 0) return out;
     const { data, error } = await supabase
       .from('vet_appointments')
       .select(VET_APPOINTMENT_PULL_COLUMNS)
       .in('id', suspects.map((a) => a.id));
-    if (error || !data || epoch !== currentSignOutEpoch()) return taken;
+    if (error || !data) {
+      for (const a of suspects) out.add(a.id);
+      return out;
+    }
+    if (epoch !== currentSignOutEpoch()) return holdAll();
     const serverById = new Map((data as unknown as RemoteVetAppointment[]).map((a) => [a.id, a]));
     const pets: string[] = [];
     for (const local of suspects) {
       const server = serverById.get(local.id);
-      if (!server || server.pet_id !== local.pet_id || server.vet_visit_id != null) continue;
+      // Still linked on the server: the push moves no link (125 lets the later release through).
+      if (server && server.pet_id === local.pet_id && server.vet_visit_id != null) continue;
+      // Every other suspect stays out of this push, whatever happens below.
+      out.add(local.id);
+      if (!server) {
+        // X3: the server never held this booking, and its visit is deleted there. Release it here
+        // as deleteVetVisit does, so it goes up released once the visit's state allows.
+        // visit-read: anyContact — the deleted visit's notes, moved to the booking as O3 says.
+        await db.runAsync(
+          `UPDATE vet_appointments
+              SET notes_draft = COALESCE(
+                    (SELECT NULLIF(TRIM(v.notes), '') FROM vet_visits v WHERE v.id = vet_appointments.vet_visit_id),
+                    notes_draft),
+                  released_from_visit_id = vet_visit_id, vet_visit_id = NULL,
+                  updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+            WHERE id = ? AND vet_visit_id IS ? AND updated_at IS ?`,
+          [new Date().toISOString(), local.id, local.vet_visit_id, local.updated_at],
+        );
+        continue;
+      }
+      if (server.pet_id !== local.pet_id) continue; // never on a real pair (067); held, never pushed
       const res = await db.runAsync(
         `UPDATE vet_appointments
             SET scheduled_at = ?, clinic_name = ?, vet_name = ?, reason = ?, questions = ?,
@@ -2529,16 +2563,15 @@ async function adoptReleasedBookings(
          server.deleted_at ?? null, server.updated_at,
          local.id, local.updated_at],
       );
-      if (res.changes > 0) {
-        taken.add(local.id);
-        pets.push(local.pet_id);
-      }
+      // X1: edited during the reads (changes 0): held, and judged again on the next pass.
+      if (res.changes > 0) pets.push(local.pet_id);
     }
     noteBookingChangesNotKept(pets, epoch);
   } catch (e) {
-    console.warn('[sync] could not check queued bookings against deleted visits (pushing as before):', e);
+    console.warn('[sync] could not check queued bookings against deleted visits (held for the next pass):', e);
+    return holdAll();
   }
-  return taken;
+  return out;
 }
 
 /** One pass of the bookings drain. True when settling a refusal queued another row. */
@@ -2560,6 +2593,7 @@ async function drainVetAppointmentsOnce(db: Db, epoch: number): Promise<boolean>
   // is taken as the server holds it, never pushed back over the release.
   const released = await adoptReleasedBookings(db, unsynced, epoch);
   const pushable = unsynced.filter((a) => !released.has(a.id));
+  if (epoch !== currentSignOutEpoch()) return false;
   // No early return on an empty queue: a booking refused in an earlier cycle (or by an
   // earlier build) is out of the queue read above and still owed its settling below.
   const childCtx = pushable.length > 0 ? await childPushContext(db, 'vet_appointments', pushable, mark) : null;
