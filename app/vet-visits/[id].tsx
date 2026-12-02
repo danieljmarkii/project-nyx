@@ -146,10 +146,17 @@ export default function VetVisitScreen() {
   // True while the setup is open or about to open (a turn that asked for it, the way back
   // from `/food-capture`): a held switch is not named over the setup that is finishing it.
   const setupWanted = useRef(false);
+  // Mirrors `trialSetup`, so a focus can put `setupWanted` back to the truth: a way out that
+  // never came back through the focus (a door elsewhere) must not leave the notice silenced.
+  const setupOpen = useRef(false);
   const openTrialSetup = useCallback((open: boolean) => {
     setupWanted.current = open;
+    setupOpen.current = open;
     setTrialSetup(open);
   }, []);
+  // The visit a held switch was named for on this focus: one notice per open, never one per
+  // re-read (a note saved, a document filed and the midnight rebuild each read again).
+  const namedFor = useRef<string | null>(null);
   // *Something new* → a medication: its setup, opened once the sheet that offered it is down.
   const [medicationSetup, setMedicationSetup] = useState(false);
   // The setup was left for `/food-capture`; consumed once on the way back (C-22).
@@ -260,17 +267,26 @@ export default function VetVisitScreen() {
   // old trial still runs and the vet report would read it as *Keep* with no stop reason. A new
   // trial running (from here or the Pet tab) means the switch is done: dropped without a word.
   // A trial read that does not answer leaves the switch held and says nothing (C-12).
-  const nameHeldSwitch = useCallback(async (visitId: string, petId: string) => {
+  const nameHeldSwitch = useCallback(async (visitId: string, petId: string, again = false) => {
     if (setupWanted.current) return;
-    const held = await readHeldSwitch(visitId);
-    if (!held) return;
+    // Claimed before any await, so two reads in flight name it once. *again* is the setup
+    // closing early: the owner has just left it, so it is said whatever this focus said.
+    if (!again && namedFor.current === visitId) return;
+    namedFor.current = visitId;
+    if (!(await readHeldSwitch(visitId))) return;
     let runningId: string | null;
     try {
       runningId = (await getActiveTrialForPet(petId))?.id ?? null;
     } catch (err) {
       console.warn('[vet-visit] trial read for a held switch failed:', err);
+      // Unanswered, so not settled: a later read on this open may still name it.
+      namedFor.current = null;
       return;
     }
+    // Read again after the trial read, behind any forget queued meanwhile: a start landing
+    // in that gap has dropped it, and a notice now would contradict the trial just begun.
+    const held = await readHeldSwitch(visitId);
+    if (!held) return;
     if (heldSwitchAction(held, runningId) === 'forget') {
       await forgetHeldSwitch(visitId);
       return;
@@ -374,6 +390,9 @@ export default function VetVisitScreen() {
       const resume = resumeTrialSetup.current;
       resumeTrialSetup.current = false;
       if (resume) openTrialSetup(true);
+      else setupWanted.current = setupOpen.current;
+      // A new open: a switch still held is named once more.
+      namedFor.current = null;
       load();
       // A cleared recheck's *Undo* goes with the page that can show its result (row 06).
       return () => dismissRecheckUndo();
@@ -1109,14 +1128,14 @@ export default function VetVisitScreen() {
           // one Modal: the sheet comes down first, then the setup goes up (C-14).
           onNewMedication={() =>
             leaveLinkSheet(() => {
-              setTrialSetup(false);
+              openTrialSetup(false);
               setMedicationSetup(true);
             })
           }
           onNewTrial={() =>
             leaveLinkSheet(() => {
               setMedicationSetup(false);
-              setTrialSetup(true);
+              openTrialSetup(true);
             })
           }
         />
@@ -1247,7 +1266,7 @@ export default function VetVisitScreen() {
             openTrialSetup(false);
             // Closed early, the switch is still held: named now, not only on the next open.
             // After a start it is already dropped, so this says nothing.
-            void nameHeldSwitch(detail.visit.id, detail.visit.pet_id).catch(console.error);
+            void nameHeldSwitch(detail.visit.id, detail.visit.pet_id, true).catch(console.error);
           }}
           onStarted={() => {
             // A trial started: the switch is on the record, so it is held no longer. Queued
@@ -1260,6 +1279,7 @@ export default function VetVisitScreen() {
             // `returnTo=back` brings the owner back here; the ref re-opens the setup on focus.
             resumeTrialSetup.current = true;
             setupWanted.current = true;
+            setupOpen.current = false;
             setTrialSetup(false);
             router.push('/food-capture?returnTo=back');
           }}
