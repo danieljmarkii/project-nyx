@@ -17,7 +17,9 @@ Shipped via #1644 (its body is the record of what changed and the Definition of 
 
 The privacy pass caught that "deleted for good" overclaimed: a deleted visit's notes and photos are kept until the account is deleted, so the confirm says "lost for good", the spec's own word. The adversarial pass found a second phone's stale booking could re-link the booking to the deleted visit, and that a delete the server refuses could leave Home quiet for up to a week (CUL-2969, for the PM).
 
-### One thing — The sync queue: a delete is a mark that travels (T2, L1)
+## Teach
+
+### The sync queue: a delete is a mark that travels (T2, L1)
 Deleting a visit does not erase it. The phone marks the row as deleted, and that mark is sent to the server like any other change, so your other phones learn it too. Anything that depended on the visit, like its booking, has to wait until the mark has arrived, or the server sees the booking let go of a visit it still thinks is real, and refuses.
 
 **Like:** cancelling a hotel booking. The hotel has to have processed the cancellation before it will let the restaurant reservation that was tied to your room move to another guest.
