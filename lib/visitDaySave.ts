@@ -10,6 +10,7 @@ import { linkVetDocumentVisit } from './vetDocumentLibrary';
 import { trialStartDayKey } from './trialWindowDates';
 import { extendedTrialLine } from './vetVisitPlan';
 import { forgetDayPlan } from './visitDayPlan';
+import { holdSwitch } from './visitHeldSwitch';
 import { forgetPaperwork } from './visitPaperwork';
 import {
   formatVisitDate,
@@ -145,7 +146,14 @@ export async function saveVisitOnTheDay(input: DaySaveInput): Promise<DaySaveRes
   }
 
   const planOutcome = await applyPlan(plan, visitId, appointment.pet_id, input.now);
-  // The choice is written, or its outcome is in hand for the host to say: nothing held.
+  // *Switched* is the one choice Save cannot finish: the trial setup ends the old trial and
+  // starts the new one. So it is held for the VISIT, awaited before the booking's entry is
+  // dropped, and the visit page names it until a trial starts (CUL-2951, ruling (a)). A kill
+  // between the two leaves both held, never neither.
+  if (planOutcome.kind === 'switch_pending' && plan) {
+    await holdSwitch(visitId, { trialId: plan.trialId });
+  }
+  // The choice is written, held for the visit, or its outcome is in hand for the host to say.
   forgetDayPlan(appointment.id).catch(console.error);
 
   // Best-effort per document, through Vet Files' own writer: the document is already filed

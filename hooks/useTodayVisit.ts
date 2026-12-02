@@ -176,6 +176,8 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
   const planRef = useRef<PendingTrialPlan | null>(null);
   const planLabel = useRef<string | null>(null);
   const restored = useRef(false);
+  // The pet of the booking as last read, so a re-read that finds it gone can still name it.
+  const lastPetId = useRef<string | null>(null);
 
   /** Hold a choice (or none), on screen and beside the draft. */
   const holdPlan = useCallback(
@@ -265,10 +267,20 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
       const epochAtRead = draftEpoch.current;
       const row = await readAppointmentById(bookingId);
       if (!row) {
+        // Gone, or marked as not happening (the read filters `cancelled_at`), on another
+        // screen or phone. A choice still held here can never be written now: said, then
+        // dropped, as the logged branch below does (CUL-2951, instance 3).
+        const orphan = planRef.current ?? (await readDayPlan(bookingId));
+        if (orphan) {
+          sayHeldChoiceDropped(heldChoiceSubject(planLabel.current, lastPetId.current, callbacks.current.petNameOf), 'gone');
+          holdPlan(null);
+          setVerdict(null);
+        }
         setAppointment(null);
         setStatus('missing');
         return;
       }
+      lastPetId.current = row.pet_id;
       const loggedAs = visitLoggedFrom(row);
       if (loggedAs) {
         turned.current = true;
@@ -317,6 +329,15 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
       if (bookingFace(row.scheduled_at) === 'booked') {
         // Ahead of its day (row 12): the Booked face. No paperwork, no plan and no Save
         // exist before the room, so none of their reads run; the draft and the questions do.
+        // A choice held from the day the booking was on (it was moved ahead since, here or on
+        // another phone) has no Save to reach it any more: said, then dropped, so it is never
+        // left to wait unseen (CUL-2951, instance 2).
+        const orphan = planRef.current ?? (await readDayPlan(row.id));
+        if (orphan) {
+          sayHeldChoiceDropped(heldChoiceSubject(planLabel.current, row.pet_id, callbacks.current.petNameOf), 'moved');
+          holdPlan(null);
+          setVerdict(null);
+        }
         setAppointment(row);
         seedOnce();
         setFace('booked');
@@ -748,6 +769,30 @@ function planOutcomeNotice(outcome: DayPlanOutcome, petName: string): { title: s
     default:
       return null;
   }
+}
+
+/** Whose trial a dropped choice was about: the trial's label, else the pet's, else plainly. */
+function heldChoiceSubject(
+  label: string | null,
+  petId: string | null,
+  petNameOf: (petId: string) => string,
+): string {
+  if (label) return label;
+  return petId ? `${petNameOf(petId)}’s trial` : 'the trial';
+}
+
+/**
+ * A held choice that can no longer reach a Save (CUL-2951): the booking moved off its day, or
+ * it is gone or marked as not happening. Nothing was written, and the owner is told so, once,
+ * because the choice may hold why a diet ended.
+ */
+function sayHeldChoiceDropped(subject: string, why: 'moved' | 'gone'): void {
+  Alert.alert(
+    'Your choice for the trial wasn’t kept',
+    why === 'moved'
+      ? `What you picked for ${subject} wasn’t written, because the appointment moved off today. Pick it again on the day of the visit.`
+      : `What you picked for ${subject} wasn’t written, because this appointment is no longer on the calendar. You can change the trial from its own screen.`,
+  );
 }
 
 /** A booking found already saved while a choice was still held here. */

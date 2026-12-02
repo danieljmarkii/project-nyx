@@ -59,6 +59,15 @@ const mockForgetPlan = jest.fn();
 jest.mock('./visitDayPlan', () => ({
   forgetDayPlan: (...args: unknown[]) => mockForgetPlan(...args),
 }));
+// The order is the claim (CUL-2951): the switch is held for the visit BEFORE the booking's
+// choice is dropped, so a kill between the two leaves one of them held, never neither.
+const mockOrder: string[] = [];
+const mockHoldSwitch = jest.fn(async (visitId: string, _held: { trialId: string }) => {
+  mockOrder.push(`hold:${visitId}`);
+});
+jest.mock('./visitHeldSwitch', () => ({
+  holdSwitch: (visitId: string, held: { trialId: string }) => mockHoldSwitch(visitId, held),
+}));
 
 import { BASE_SCHEMA_SQL } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
@@ -129,6 +138,7 @@ beforeEach(() => {
   mockLinkDoc.mockReset().mockResolvedValue(undefined);
   mockForget.mockReset().mockResolvedValue(undefined);
   mockForgetPlan.mockReset().mockResolvedValue(undefined);
+  mockHoldSwitch.mockClear();
   mockDb = new DatabaseSync(':memory:') as RawDb;
   mockDb.exec(BASE_SCHEMA_SQL);
   mockDb.exec(MEDICATION_SCHEMA_SQL);
@@ -277,6 +287,36 @@ describe('saveVisitOnTheDay: the plan writes at Save, link first (CV-11.4)', () 
     const res = await save({ verdict: 'switched', trialId: 't-1' });
     expect(res.plan).toEqual({ kind: 'switch_pending' });
     expect(trial()).toMatchObject({ vet_visit_id: 'v-new', status: 'active', ended_at: null });
+  });
+
+  it('Switched is held for the VISIT before the booking’s choice is dropped (CUL-2951)', async () => {
+    seedBooking();
+    seedTrial();
+    mockOrder.length = 0;
+    mockForgetPlan.mockImplementation(async (bookingId: string) => {
+      mockOrder.push(`forget:${bookingId}`);
+    });
+    await save({ verdict: 'switched', trialId: 't-1' });
+    expect(mockHoldSwitch).toHaveBeenCalledWith('v-new', { trialId: 't-1' });
+    expect(mockOrder).toEqual(['hold:v-new', `forget:${all('vet_appointments')[0].id}`]);
+  });
+
+  it.each([
+    ['keep', { verdict: 'keep', trialId: 't-1' }],
+    ['extended', { verdict: 'extended', trialId: 't-1', totalDays: 84, endDayKey: '2026-10-26' }],
+  ] as Array<[string, PendingTrialPlan]>)('%s holds no switch: Save wrote it whole', async (_name, plan) => {
+    seedBooking();
+    seedTrial();
+    await save(plan);
+    expect(mockHoldSwitch).not.toHaveBeenCalled();
+  });
+
+  it('a Switched that did not reach its trial (trial changed) holds no switch', async () => {
+    seedBooking();
+    seedTrial({ status: 'abandoned', ended_at: '2026-09-10' });
+    const res = await save({ verdict: 'switched', trialId: 't-1' });
+    expect(res.plan).toEqual({ kind: 'trial_changed' });
+    expect(mockHoldSwitch).not.toHaveBeenCalled();
   });
 
   it('the link is first wins: a trial another visit already holds keeps that visit', async () => {

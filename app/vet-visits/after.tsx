@@ -114,6 +114,7 @@ import {
   type VetVisitDetail,
   type VisitChannel,
 } from '../../lib/vetVisits';
+import { forgetHeldSwitch, holdSwitch } from '../../lib/visitHeldSwitch';
 
 /**
  * How long typing settles before the visit is written (§4.4 R5). The number the
@@ -955,6 +956,9 @@ function ContactAfterScreen() {
         // same action that creates the next one. Opening it is the whole of *Switched*
         // — a second implementation here would be a second ordering to get wrong.
         verdictBeforeSwitch.current = trialVerdict;
+        // Held for the visit until a trial starts (CUL-2951): a kill in the sheet otherwise
+        // leaves nothing, and the visit page names a held switch on its next open.
+        await holdSwitch(id, { trialId: trial.id });
         setSheet({ kind: 'trial' });
         setTrialVerdict(verdict);
         return;
@@ -1471,6 +1475,8 @@ function ContactAfterScreen() {
 
   async function handleTrialStarted(trialId: string) {
     setSheet(null);
+    // The switch is on the record now; nothing is held for the visit page to name.
+    if (visitIdRef.current) void forgetHeldSwitch(visitIdRef.current);
     setTrialVerdict((prev) => prev ?? 'keep');
     // Named from the record rather than from the sheet's form state, so the line says
     // what was written.

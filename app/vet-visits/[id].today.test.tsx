@@ -139,6 +139,7 @@ import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
 import { localDateKey } from '../../lib/vetVisits';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { clearVisitDayPlans, readDayPlan } from '../../lib/visitDayPlan';
+import { clearHeldSwitches, readHeldSwitch } from '../../lib/visitHeldSwitch';
 
 const SEEDED_AT = '2026-09-01T00:00:00.000Z';
 /** Local noon, `days` from today: the day key holds in every CI timezone (C-29), and the
@@ -192,6 +193,7 @@ beforeEach(async () => {
   mockDb.exec(DIET_TRIAL_SCHEMA_SQL);
   alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   await clearVisitDayPlans();
+  await clearHeldSwitches();
   act(() => useSnackbarStore.getState().hide());
 });
 afterEach(() => {
@@ -689,6 +691,160 @@ describe('a held choice never goes quietly (adversarial pass 1, B1)', () => {
     fireEvent.press(screen.getByTestId('today-save'));
     await screen.findByTestId('visit-page');
     expect(mockClearTicks).toHaveBeenCalledWith('b-1');
+  });
+});
+
+// CUL-2951, ruling (a): *Switched* is held for the visit until the setup reports a started
+// trial, and named on the page's next open (instances 2 and 3: named and dropped).
+describe('Switched is held until a trial starts, and a dropped choice is said (CUL-2951)', () => {
+  const NOT_SET_UP = 'The new trial isn’t set up';
+  /** The buttons of the last alert with this title. */
+  function buttonsOf(title: string): Array<{ text: string; onPress?: () => void }> {
+    const call = [...alertSpy.mock.calls].reverse().find((c) => c[0] === title);
+    if (!call) throw new Error(`no alert titled ${title}`);
+    return call[2] as Array<{ text: string; onPress?: () => void }>;
+  }
+  async function saveSwitched(): Promise<string> {
+    seedBooking();
+    seedTrial({ food_label: 'Royal Canin Selected Protein' });
+    await open();
+    fireEvent.press(screen.getByText('Switched'));
+    await screen.findByText('You’ll set up the new trial right after you save the visit.');
+    fireEvent.press(screen.getByTestId('today-save'));
+    await screen.findByTestId('visit-page');
+    await waitFor(() => expect(mockTrialSetupProps).not.toBeNull());
+    return visits()[0].id as string;
+  }
+
+  it('a kill during the setup: Save held the switch, and the visit’s next open names it and reopens the setup', async () => {
+    const r = await saveSwitched();
+    const visitId = r;
+    // Held for the visit, not the booking: the booking's entry is gone with Save.
+    expect(await readHeldSwitch(visitId)).toEqual({ trialId: 't-1' });
+    expect(await readDayPlan('b-1')).toBeNull();
+    // The setup is up, so nothing is named over it.
+    expect(alertSpy).not.toHaveBeenCalledWith(NOT_SET_UP, expect.anything(), expect.anything());
+
+    // The OS evicts the app mid-setup. Relaunch, and the visit is opened from History.
+    screen.unmount();
+    mockTrialSetupProps = null;
+    alertSpy.mockClear();
+    mockRouteId = visitId;
+    render(<VetVisitScreen />);
+    await screen.findByTestId('visit-page');
+    await waitFor(() =>
+      expect(alertSpy).toHaveBeenCalledWith(
+        NOT_SET_UP,
+        expect.stringMatching(/switched Nyx’s diet.*current one keeps running/),
+        expect.any(Array),
+      ),
+    );
+    expect(trial()).toMatchObject({ status: 'active', stopped_reason: null });
+    expect(mockTrialSetupProps).toBeNull();
+    act(() => buttonsOf(NOT_SET_UP).find((b) => b.text === 'Set it up')!.onPress!());
+    await waitFor(() => expect(mockTrialSetupProps).toMatchObject({ petId: 'pet-nyx', vetVisitId: visitId }));
+    // Still held: only a start drops it.
+    expect(await readHeldSwitch(visitId)).toEqual({ trialId: 't-1' });
+  });
+
+  it('a setup closed early names the switch at once and keeps it held for the next open', async () => {
+    const visitId = await saveSwitched();
+    act(() => (mockTrialSetupProps?.onClose as () => void)());
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(NOT_SET_UP, expect.any(String), expect.any(Array)));
+    act(() => buttonsOf(NOT_SET_UP).find((b) => b.text === 'Later')!.onPress?.());
+    expect(await readHeldSwitch(visitId)).toEqual({ trialId: 't-1' });
+
+    screen.unmount();
+    alertSpy.mockClear();
+    mockRouteId = visitId;
+    render(<VetVisitScreen />);
+    await screen.findByTestId('visit-page');
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(NOT_SET_UP, expect.any(String), expect.any(Array)));
+  });
+
+  it('*It wasn’t switched* drops the switch, and the next open says nothing', async () => {
+    const visitId = await saveSwitched();
+    act(() => (mockTrialSetupProps?.onClose as () => void)());
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(NOT_SET_UP, expect.any(String), expect.any(Array)));
+    act(() => buttonsOf(NOT_SET_UP).find((b) => b.text === 'It wasn’t switched')!.onPress!());
+    await waitFor(async () => expect(await readHeldSwitch(visitId)).toBeNull());
+    expect(trial()).toMatchObject({ status: 'active', vet_visit_id: visitId });
+  });
+
+  it('a started trial drops the switch, and the next open says nothing', async () => {
+    const visitId = await saveSwitched();
+    // What the setup's start writes: t-1 ended as switched away from, t-2 running.
+    mockDb.prepare("UPDATE diet_trials SET status = 'abandoned', ended_at = ?, stopped_reason = 'vet_advised' WHERE id = 't-1'")
+      .run(localDateKey(noon(0)));
+    insert('diet_trials', {
+      id: 't-2', pet_id: 'pet-nyx', started_at: localDateKey(noon(0)), target_duration_days: 56, status: 'active',
+      created_at: SEEDED_AT, updated_at: SEEDED_AT, synced: 1,
+    });
+    act(() => (mockTrialSetupProps?.onStarted as (id: string) => void)('t-2'));
+    await waitFor(async () => expect(await readHeldSwitch(visitId)).toBeNull());
+
+    screen.unmount();
+    alertSpy.mockClear();
+    mockRouteId = visitId;
+    render(<VetVisitScreen />);
+    await screen.findByTestId('visit-page');
+    expect(alertSpy).not.toHaveBeenCalledWith(NOT_SET_UP, expect.anything(), expect.anything());
+  });
+
+  it('a new trial started elsewhere (the Pet tab) ends the switch without a word', async () => {
+    const visitId = await saveSwitched();
+    screen.unmount();
+    mockDb.prepare("UPDATE diet_trials SET status = 'abandoned', ended_at = ? WHERE id = 't-1'").run(localDateKey(noon(0)));
+    insert('diet_trials', {
+      id: 't-2', pet_id: 'pet-nyx', started_at: localDateKey(noon(0)), target_duration_days: 56, status: 'active',
+      created_at: SEEDED_AT, updated_at: SEEDED_AT, synced: 1,
+    });
+    alertSpy.mockClear();
+    mockRouteId = visitId;
+    render(<VetVisitScreen />);
+    await screen.findByTestId('visit-page');
+    await waitFor(async () => expect(await readHeldSwitch(visitId)).toBeNull());
+    expect(alertSpy).not.toHaveBeenCalledWith(NOT_SET_UP, expect.anything(), expect.anything());
+  });
+
+  it('a booking moved ahead of its day names the held choice as not written, and drops it', async () => {
+    seedBooking();
+    seedTrial();
+    const r = await open();
+    fireEvent.press(screen.getByText('Keep'));
+    await waitFor(async () => expect(await readDayPlan('b-1')).not.toBeNull());
+    r.unmount();
+    // Moved to next week, here or on another phone.
+    mockDb.prepare('UPDATE vet_appointments SET scheduled_at = ? WHERE id = ?').run(noon(7).toISOString(), 'b-1');
+
+    render(<VetVisitScreen />);
+    await screen.findByTestId('booked-face');
+    expect(alertSpy).toHaveBeenCalledWith('Your choice for the trial wasn’t kept', expect.stringContaining('moved off today'));
+    expect(await readDayPlan('b-1')).toBeNull();
+    expect(trial()).toMatchObject({ status: 'active', vet_visit_id: null });
+  });
+
+  it('a booking marked as not happening names the held choice as not written, and drops it', async () => {
+    seedBooking();
+    seedTrial();
+    const r = await open();
+    fireEvent.press(screen.getByText('Ended'));
+    await waitFor(() => expect(modals()).toHaveLength(1));
+    fireEvent.press(sheetReasons()[0]);
+    fireEvent.press(screen.getByText('End it'));
+    await waitFor(async () => expect(await readDayPlan('b-1')).not.toBeNull());
+    r.unmount();
+    // Another phone: *It didn't happen*.
+    mockDb.prepare('UPDATE vet_appointments SET cancelled_at = ? WHERE id = ?').run(SEEDED_AT, 'b-1');
+
+    render(<VetVisitScreen />);
+    expect(await screen.findByText('This visit is no longer on the record.')).toBeTruthy();
+    expect(alertSpy).toHaveBeenCalledWith(
+      'Your choice for the trial wasn’t kept',
+      expect.stringContaining('no longer on the calendar'),
+    );
+    expect(await readDayPlan('b-1')).toBeNull();
+    expect(trial()).toMatchObject({ status: 'active', stopped_reason: null });
   });
 });
 
