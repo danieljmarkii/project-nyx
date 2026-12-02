@@ -1368,8 +1368,10 @@ const TOMBSTONE_READS: Record<string, { count: number; why: string }> = {
   'lib/db.ts': { count: 1, why: 'isLocalDataEmpty: "does this phone hold any row", tombstones included.' },
   'lib/signalUnseen.ts': { count: 1, why: 'Asks only whether a visit is unsent; a tombstone waiting to push is one.' },
   'lib/sync.ts': {
-    count: 2,
-    why: 'The push: the queue read and the server\'s prior facts. A tombstone is a change that has to travel.',
+    count: 3,
+    why:
+      'The push: the queue read and the server\'s prior facts (a tombstone is a change that has to ' +
+      'travel), and the photo push\'s check that a photo\'s visit is a tombstone, so it is never uploaded.',
   },
   'lib/syncQueue.ts': {
     count: 3,
@@ -1395,7 +1397,8 @@ export function tombstoneReadCounts(sites: readonly VisitReadSite[]): Record<str
 
 const HARD_DELETE = [
   /\.from\(\s*['"`]vet_visits['"`]\s*\)\s*\.delete\(/,
-  /\bDELETE\s+FROM\s+vet_visits\b/i,
+  // Schema-qualified and quoted spellings too (`rls-privacy-reviewer`, CUL-2826).
+  /\bDELETE\s+FROM\s+(?:"?public"?\.)?"?vet_visits"?(?![\w])/i,
 ];
 
 /** Product files that remove a `vet_visits` row outright (comments blanked). */
@@ -1489,11 +1492,12 @@ describe('the tombstone and hard-delete detectors, proven by planted violations 
   it('REDS a hard delete in either spelling, and ignores one in a comment or another table', () => {
     writeFixture(root, 'lib/a.ts', "await supabase.from('vet_visits')\n  .delete().eq('id', id);\n");
     writeFixture(root, 'lib/b.ts', 'await db.runAsync(`DELETE FROM vet_visits WHERE id = ?`, [id]);\n');
+    writeFixture(root, 'lib/d.ts', 'await db.runAsync(`DELETE FROM public."vet_visits" WHERE id = ?`, [id]);\n');
     writeFixture(root, 'lib/c.ts', [
       "// await supabase.from('vet_visits').delete()",
       "await supabase.from('vet_visit_attachments').delete().eq('id', id); // vet_visits",
       '',
     ].join('\n'));
-    expect(scanVisitHardDeletes(root).sort()).toEqual(['lib/a.ts', 'lib/b.ts']);
+    expect(scanVisitHardDeletes(root).sort()).toEqual(['lib/a.ts', 'lib/b.ts', 'lib/d.ts']);
   });
 });

@@ -146,7 +146,7 @@ it('confirms once, from the record, with the loss first and Keep it as the cance
   const [title, body] = alert.mock.calls[0] as [string, string];
   expect(title).toBe('Delete this visit?');
   expect(body).toBe(
-    'Its 2 photos from the visit are deleted for good, and the Nov 14 booking goes back to Waiting on you with its 2 questions and your notes. ' +
+    'Its 2 photos from the visit are lost for good, and the Nov 14 booking goes back to Waiting on you with its 2 questions and your notes. ' +
       'Anything you marked as talked about here shows on Home again.',
   );
   expect(buttonsOf(alert).map((b) => [b.text, b.style])).toEqual([['Keep it', 'cancel'], ['Delete', 'destructive']]);

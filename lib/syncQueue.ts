@@ -464,15 +464,18 @@ export function visitLandedSql(table: VisitLinkedTable): string {
  * transient error) would otherwise let the booking go ahead of it, and the refusal would
  * replace the released booking with the server's linked one (`settleRefusedBookings`).
  *
- * A visit that is quarantined holds nothing, as in `visitLandedSql`: there is no landing left
- * to wait for. The booking goes up and takes the server's answer. The outer statement must
- * read `vet_appointments` unaliased.
+ * UNLIKE `visitLandedSql`, a QUARANTINED visit still holds its booking (`rls-privacy-reviewer`,
+ * CUL-2826): sent anyway, the release would be refused, `settleRefusedBookings` would take the
+ * server's row back (linked to a visit this phone shows deleted), and the booking would vanish
+ * from every list with the visit's notes dropped. Held, it stays in *Waiting on you* here and
+ * waits, unsent and clean, for the visit to land. The outer statement must read
+ * `vet_appointments` unaliased.
  */
 export function visitReleasedSql(): string {
   // visit-read: anyContact — the push-order gate reads only the released visit's sync state.
   return `NOT EXISTS (SELECT 1 FROM vet_visits gate_rv
      WHERE gate_rv.id = vet_appointments.released_from_visit_id
-       AND gate_rv.synced = 0 AND gate_rv.sync_error IS NULL)`;
+       AND gate_rv.synced = 0)`;
 }
 
 /**

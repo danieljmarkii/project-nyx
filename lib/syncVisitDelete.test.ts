@@ -302,6 +302,29 @@ describe('CV-10.4: the booking’s release waits for the visit’s tombstone (mi
     expect(useSyncStore.getState().bookingChangesNotKept).toEqual([]);
   });
 
+  it('a quarantined tombstone still holds the booking: it stays in Waiting on you, unsent and clean', async () => {
+    const { bookingId, visitId } = await loggedVisit();
+    await deleteVetVisit(visitId);
+    mockLocal.db!.prepare(`UPDATE vet_visits SET sync_error = 'refused', sync_attempts = 5 WHERE id = ?`).run(visitId);
+    await syncPendingVetAppointments();
+    expect(writesTo('vet_appointments')).toEqual([]);
+    expect(local('vet_appointments', bookingId)).toMatchObject({ synced: 0, sync_error: null, vet_visit_id: null, notes_draft: NOTES });
+    expect((await readVetVisitsHome(PET)).awaiting.map((a) => a.id)).toEqual([bookingId]);
+    expect(useSyncStore.getState().bookingChangesNotKept).toEqual([]);
+  });
+
+  it('a photo of a deleted visit is never uploaded (O2)', async () => {
+    const { visitId } = await loggedVisit();
+    mockLocal.db!.prepare(
+      `INSERT INTO vet_visit_attachments (id, vet_visit_id, pet_id, local_uri, storage_path, synced)
+       VALUES ('p1', ?, ?, 'file:///p1.jpg', ?, 0)`,
+    ).run(visitId, PET, `${PET}/${visitId}/p1.jpg`);
+    await deleteVetVisit(visitId);
+    await syncPendingVetVisits();
+    expect(writesTo('vet_visit_attachments')).toEqual([]);
+    expect(local('vet_visit_attachments', 'p1')).toMatchObject({ synced: 1 });
+  });
+
   it('the server refuses the release ahead of the tombstone: the hold is what stands between them', async () => {
     // The refusal the gate exists for, shown directly: with the visit still live on the server,
     // 125 refuses a booking that drops its link.

@@ -2250,6 +2250,17 @@ async function drainVetVisitsQueue(): Promise<void> {
 
   for (const att of unsyncedAtts) {
     try {
+      // CUL-2826: a photo of a deleted visit is never uploaded. The owner confirmed it lost with
+      // the visit (O2), and nothing reads it; marked synced so it stops occupying the queue.
+      const parentDeleted = await db.getFirstAsync<{ id: string }>(
+        // visit-read: anyContact — only whether the photo's own visit is a tombstone.
+        `SELECT id FROM vet_visits WHERE id = ? AND deleted_at IS NOT NULL LIMIT 1`,
+        [att.vet_visit_id],
+      );
+      if (parentDeleted) {
+        await markSyncedInsertOnly(db, 'vet_visit_attachments', [att.id]);
+        continue;
+      }
       // Compress + EXIF/GPS-strip before (re)upload — parity with the event
       // attachment path below. A vet attachment is a camera photo of a document
       // whose GPS EXIF would otherwise reach storage untouched; prepareAttachmentUpload

@@ -313,16 +313,16 @@ describe('visitDeleteConfirm (CV-10.1, mock §E1)', () => {
     const { sentences } = visitDeleteConfirm(
       { ...base, booking: null, visitQuestionCount: 2, photoCount: 2 }, 'Nyx', NOW,
     );
-    expect(sentences[0]).toBe('Its notes, 2 questions and 2 photos are deleted for good.');
+    expect(sentences[0]).toBe('Its notes, 2 questions and 2 photos are lost for good.');
   });
 
   it('a booked visit with photos leads with them, in the booking\'s sentence', () => {
     const { sentences } = visitDeleteConfirm({ ...base, photoCount: 1 }, 'Nyx', NOW);
     expect(sentences[0]).toBe(
-      'Its 1 photo from the visit is deleted for good, and the Sep 16 booking goes back to Waiting on you with its 2 questions and your notes.',
+      'Its 1 photo from the visit is lost for good, and the Sep 16 booking goes back to Waiting on you with its 2 questions and your notes.',
     );
     expect(visitDeleteConfirm({ ...base, booking: null, hasNotes: false, photoCount: 1 }, 'Nyx', NOW).sentences[0])
-      .toBe('Its 1 photo is deleted for good.');
+      .toBe('Its 1 photo is lost for good.');
   });
 
   it('the report line names the previous visit, or says the report no longer starts from one', () => {

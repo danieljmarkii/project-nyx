@@ -159,7 +159,11 @@ function capitalised(s: string): string {
 
 /**
  * The delete confirm (CV-10.1, mock §E1): at most four sentences, what is lost for good first,
- * then the booking that returns, what stays, and that Home asks again; the report line only
+ * in the spec's word. "Lost", never "deleted": the visit is a tombstone, so its notes and
+ * questions stay on the row and its photos in the owner's private bucket until the account is
+ * deleted (`rls-privacy-reviewer`, CUL-2826). What is true in the app is that the owner can
+ * never get them back (migration 124 refuses a restore). After the loss: the booking that
+ * returns, what stays, and that Home asks again; the report line only
  * when the visit is where the report starts. Returned as sentences so a test can count them.
  */
 export function visitDeleteConfirm(
@@ -182,7 +186,7 @@ export function visitDeleteConfirm(
     // so the worst case still holds four.
     sentences.push(
       photos
-        ? `Its ${photos} from the visit ${c.photoCount === 1 ? 'is' : 'are'} deleted for good, and ${back}.`
+        ? `Its ${photos} from the visit ${c.photoCount === 1 ? 'is' : 'are'} lost for good, and ${back}.`
         : `${capitalised(back)}.`,
     );
   } else {
@@ -193,7 +197,7 @@ export function visitDeleteConfirm(
     ].filter((p): p is string => p !== null);
     // One item and a count of one is singular ("Its 1 photo is"); notes alone stay plural.
     const singular = lost.length === 1 && lost[0].startsWith('1 ');
-    if (lost.length > 0) sentences.push(`Its ${inProse(lost)} ${singular ? 'is' : 'are'} deleted for good.`);
+    if (lost.length > 0) sentences.push(`Its ${inProse(lost)} ${singular ? 'is' : 'are'} lost for good.`);
   }
 
   const { courses, trials, documents } = c.stays;
