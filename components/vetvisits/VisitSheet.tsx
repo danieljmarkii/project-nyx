@@ -88,7 +88,15 @@ interface Props {
   onWasContact?: (channel: VisitChannel) => void;
   /** The channel write is in flight. */
   channelBusy?: boolean;
+  /**
+   * *Delete this visit* (CUL-2826, mock §E1). The host confirms and deletes; the sheet only
+   * asks. Absent, no row is drawn.
+   */
+  onDelete?: () => void;
 }
+
+/** Under *Delete this visit* (mock §E1, D5: a saved visit has no pet change). */
+export const DELETE_HINT = 'Under the wrong pet? Delete it, then move its booking.';
 
 const TITLES: Record<VisitSheetKind, (petName: string) => string> = {
   menu: (petName) => `${petName}’s vet visit`,
@@ -108,7 +116,7 @@ function dayToDate(day: string): Date {
 
 export function VisitSheet({
   kind, visit, petName, onClose, onShare, onSave, onPickDate, crossing, onKeepDate, onTakeOff, dateBusy = false, dateNote, panel = null,
-  onWasContact, channelBusy = false,
+  onWasContact, channelBusy = false, onDelete,
 }: Props) {
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
@@ -237,6 +245,20 @@ export function VisitSheet({
               >
                 <ThemedText style={styles.menuLabel}>Share</ThemedText>
               </TouchableOpacity>
+              {onDelete ? (
+                <TouchableOpacity
+                  style={styles.menuRow}
+                  onPress={onDelete}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Delete ${petName}’s visit`}
+                  accessibilityHint={DELETE_HINT}
+                  testID="visit-menu-delete"
+                >
+                  <ThemedText style={styles.menuDanger}>Delete this visit</ThemedText>
+                  <ThemedText style={styles.menuHint}>{DELETE_HINT}</ThemedText>
+                </TouchableOpacity>
+              ) : null}
               {onWasContact ? (
                 <View testID="visit-menu-channel">
                   <SectionLabel label={CHANNEL_QUESTION} style={styles.channelLabel} />
@@ -424,7 +446,17 @@ const styles = StyleSheet.create({
   },
   menu: { marginTop: theme.space1 },
   channelLabel: { marginTop: theme.space2 },
-  menuRow: { minHeight: theme.hitTarget, justifyContent: 'center' },
+  menuRow: { minHeight: theme.hitTarget, justifyContent: 'center', paddingVertical: theme.space1 },
+  menuDanger: {
+    fontSize: theme.textMD,
+    fontWeight: theme.weightMedium,
+    color: theme.colorDestructiveInk,
+  },
+  menuHint: {
+    fontSize: theme.textSM,
+    lineHeight: theme.lineHeightSM,
+    color: theme.colorTextSecondary,
+  },
   menuLabel: {
     fontSize: theme.textMD,
     fontWeight: theme.weightMedium,

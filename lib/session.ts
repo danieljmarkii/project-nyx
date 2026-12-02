@@ -360,6 +360,8 @@ export async function wipeLocalSession(): Promise<void> {
     ['sync counts', () => useSyncStore.getState().setPendingStatus(0, null, 0)],
     // CUL-2940: the "a change here wasn't kept" notice names the previous account's pets.
     ['booking notices', () => useSyncStore.getState().clearBookingChangesNotKept()],
+    // CUL-2826: and its visit twin.
+    ['visit notices', () => useSyncStore.getState().clearVisitChangesNotKept()],
     // CUL-1834: the cached AI consent answer. Keyed by user id already, so a stale
     // entry could not answer for the next account, but it is that account's answer to
     // a privacy question and it does not stay on a shared phone (FR-9 parity).

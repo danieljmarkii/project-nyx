@@ -48,6 +48,7 @@ import {
   parentLandedSql,
   parentCausedRefusalSql,
   visitLandedSql,
+  visitReleasedSql,
   incidentFloorPushQueueSql,
   mealComponentsPushQueueSql,
   PARENT_LINKS,
@@ -2027,6 +2028,59 @@ async function settleLandedVisits(
   }
 }
 
+/**
+ * CUL-2826 (CV-10.7): the server's tombstone beats this phone's unsent change to a visit.
+ *
+ * Another phone deleted the visit; this one still holds it live with an edit not yet pushed.
+ * Pushed, the edit would land on a deleted row (migration 124 refuses only the revival, so the
+ * row stays deleted and the edit is written to nothing anyone reads), and the owner would never
+ * learn it went nowhere. So the tombstone is taken here, before the push, matched on the version
+ * read (C-23: an edit typed meanwhile moved `updated_at` and is judged on the next pass), the
+ * row is marked synced, and the owner is told (`noteVisitChangesNotKept`). Never quarantined.
+ *
+ * Only when the server's read answered: with `prior` null this phone cannot tell, and the push
+ * goes as before (124 still refuses a revival). Returns the ids taken.
+ */
+async function adoptServerVisitTombstones(
+  db: Db,
+  rows: readonly { id: string; pet_id: string; deleted_at: string | null; updated_at: string }[],
+  prior: ReadonlyMap<string, VisitCareFacts> | null,
+  epoch: number,
+): Promise<Set<string>> {
+  const taken = new Set<string>();
+  if (prior === null) return taken;
+  const pets: string[] = [];
+  for (const v of rows) {
+    const was = prior.get(v.id);
+    if (v.deleted_at !== null || !was?.deleted || was.deletedAt === null) continue;
+    try {
+      const res = await db.runAsync(
+        `UPDATE vet_visits
+            SET deleted_at = ?, synced = 1, sync_attempts = 0, sync_error = NULL,
+                channel_dirty = 0, deleted_dirty = 0
+          WHERE id = ? AND deleted_at IS NULL AND updated_at IS ?`,
+        [was.deletedAt, v.id, v.updated_at],
+      );
+      if (res.changes > 0) {
+        taken.add(v.id);
+        pets.push(v.pet_id);
+      }
+    } catch (e) {
+      // Left queued: the push then lands on the deleted row, and the next pull takes the tombstone.
+      console.warn('[sync] could not take a deleted visit\'s tombstone (pushing as before):', e);
+    }
+  }
+  noteVisitChangesNotKept(pets, epoch);
+  if (pets.length > 0) useSyncStore.getState().bumpSignalTick();
+  return taken;
+}
+
+/** Tell the owner a visit change made on this phone was not kept. Never after a sign-out. */
+function noteVisitChangesNotKept(petIds: readonly string[], epoch: number): void {
+  if (petIds.length === 0 || epoch !== currentSignOutEpoch()) return;
+  useSyncStore.getState().noteVisitChangesNotKept(petIds);
+}
+
 async function drainVetVisitsQueue(): Promise<void> {
   const epoch = currentSignOutEpoch();
   const db = getDb();
@@ -2053,13 +2107,18 @@ async function drainVetVisitsQueue(): Promise<void> {
     // moved a fact the care read depends on (see visitCareFactMoved). CUL-2843: the same read
     // says which rows are new on the server, and so must carry every column.
     const prior = await readServerVisitCareFacts(unsyncedVisits.map((v) => v.id));
+    // CUL-2826 (CV-10.7): a visit another phone deleted, still live here with an unsent change.
+    // The tombstone wins: the change is dropped, never pushed over a deleted row, never
+    // quarantined, and the owner is told.
+    const tombstoned = await adoptServerVisitTombstones(db, unsyncedVisits, prior, epoch);
+    const pushable = unsyncedVisits.filter((v) => !tombstoned.has(v.id));
     type QueuedVisit = (typeof unsyncedVisits)[number];
     // Adversarial pass 2: a flag nothing writes reads 0, which would mean "unchanged" and drop
     // this phone's own correction. So the flags count only while every trigger that writes them
     // is present; otherwise every row goes whole, as before ruling A.
     const flagsLive = await visitDirtyFlagsLive(db);
     const sends = new Map<string, VisitPushColumns>(
-      unsyncedVisits.map((v) => [
+      pushable.map((v) => [
         v.id,
         neverRestores(
           v,
@@ -2069,7 +2128,7 @@ async function drainVetVisitsQueue(): Promise<void> {
     );
     // CUL-2931: the list each row sends, or null to leave `questions` out of its payload.
     const questionsSent = new Map<string, unknown[] | null>(
-      unsyncedVisits.map((v) => [v.id, visitQuestionsForPush(v.questions)]),
+      pushable.map((v) => [v.id, visitQuestionsForPush(v.questions)]),
     );
     // Built from the same rows, so a miss is a bug; it throws rather than send a guessed shape.
     const sendsFor = (v: { id: string }): VisitPushColumns => {
@@ -2108,7 +2167,7 @@ async function drainVetVisitsQueue(): Promise<void> {
     // delete. CUL-2931: `questions` is optional the same way, and a NULL there would erase a
     // list. Grouped by shape, in queue order.
     const batches = new Map<string, QueuedVisit[]>();
-    for (const v of unsyncedVisits) {
+    for (const v of pushable) {
       const sent = sendsFor(v);
       const key = `${sent.channel ? 'c' : '-'}${sent.deleted ? 'd' : '-'}${questionsSent.get(v.id) ? 'q' : '-'}`;
       batches.set(key, [...(batches.get(key) ?? []), v]);
@@ -2123,7 +2182,7 @@ async function drainVetVisitsQueue(): Promise<void> {
     // account's pet must not be owed under the next.
     const owesSignal = (v: QueuedVisit): boolean =>
       v.channel === null || v.channel !== 'in_clinic' || v.deleted_at !== null;
-    const owedVisitPets = [...new Set(unsyncedVisits.filter(owesSignal).map((v) => v.pet_id))];
+    const owedVisitPets = [...new Set(pushable.filter(owesSignal).map((v) => v.pet_id))];
     const endVisitPush = beginVisitPush();
     try {
       for (const petId of owedVisitPets) {
@@ -2139,10 +2198,10 @@ async function drainVetVisitsQueue(): Promise<void> {
       // column this push left out is the server's: copy the value read just before the push onto
       // the landed row, so this phone stops showing an exam the server holds as a call. Its
       // updated_at stays, so the next pull still overwrites it with anything newer.
-      await settleLandedVisits(db, unsyncedVisits.filter((v) => landed.has(v.id)), sends, prior);
+      await settleLandedVisits(db, pushable.filter((v) => landed.has(v.id)), sends, prior);
       if (epoch === currentSignOutEpoch()) {
         const moved = [...new Set(
-          unsyncedVisits
+          pushable
             .filter((v) => landed.has(v.id) && visitCareFactMoved(v, sendsFor(v), prior))
             .map((v) => v.pet_id),
         )];
@@ -2159,12 +2218,12 @@ async function drainVetVisitsQueue(): Promise<void> {
         // CUL-2846 pass 1 (B1b): a row owed above that landed and armed nothing here (a retry of a
         // push that committed but lost its response reads the new channel as the server's
         // already) still holds a debt; nudge Home to re-read, so its backstop rebuilds now.
-        const landedOwed = unsyncedVisits.filter(
+        const landedOwed = pushable.filter(
           (v) => landed.has(v.id) && owesSignal(v) && !moved.includes(v.pet_id),
         );
         if (landedOwed.length > 0) useSyncStore.getState().bumpSignalTick();
       }
-      const unknown = unsyncedVisits.filter((v) => v.channel === null);
+      const unknown = pushable.filter((v) => v.channel === null);
       // A row that landed without its channel still reads NULL here. Re-arm the full re-pull, so
       // the next hydrate's fill learns it from the server (its updated_at may sit below the
       // watermark, where an incremental pull would never fetch it again).
@@ -2191,6 +2250,19 @@ async function drainVetVisitsQueue(): Promise<void> {
 
   for (const att of unsyncedAtts) {
     try {
+      // CUL-2826: a photo of a deleted visit is never uploaded. The owner confirmed it lost with
+      // the visit (O2), and nothing reads it; marked synced so it stops occupying the queue.
+      const parentDeleted = await db.getFirstAsync<{ id: string }>(
+        // visit-read: anyContact — only whether the photo's own visit is a tombstone.
+        `SELECT id FROM vet_visits WHERE id = ? AND deleted_at IS NOT NULL LIMIT 1`,
+        [att.vet_visit_id],
+      );
+      if (parentDeleted) {
+        await markSyncedInsertOnly(db, 'vet_visit_attachments', [att.id]);
+        // A photo taken here before this phone learned of the delete is a change not kept (CV-10.7).
+        noteVisitChangesNotKept([att.pet_id], epoch);
+        continue;
+      }
       // Compress + EXIF/GPS-strip before (re)upload — parity with the event
       // attachment path below. A vet attachment is a camera photo of a document
       // whose GPS EXIF would otherwise reach storage untouched; prepareAttachmentUpload
@@ -2400,6 +2472,108 @@ async function drainVetAppointmentsQueue(): Promise<void> {
   }
 }
 
+/**
+ * CUL-2826 (adversarial pass 1, B1): a booking this phone still holds LINKED to a visit, with an
+ * unsent change, after another phone deleted that visit and released the booking.
+ *
+ * Pushed, the stale row would carry `vet_visit_id` back to the deleted visit. Migration 125
+ * refuses an unlink, not a re-link (its trigger fires only while the server's row is linked),
+ * so it would land: the booking would vanish from every list on both phones and the deleted
+ * visit's notes, written to `notes_draft` by the release (O3), would be overwritten. So before
+ * the push this phone asks the server whether the visits its queued bookings name are deleted;
+ * for each that is, and whose booking the server already holds released, the server's row is
+ * taken over the local one (matched on the version read, C-23) and the owner is told, the
+ * CUL-2940 rule. A booking the server still holds linked goes up as before: it moves nothing.
+ *
+ * Adversarial pass 2: a failed read, a row edited during the reads, and a booking the server
+ * never held are each kept out of the push (held, or released here), never pushed on a guess.
+ * Residual, stated: a release that lands between these reads and the push is not seen; the
+ * server-side guard that closes it (refuse a link to a deleted visit) is CUL-2968.
+ */
+async function adoptReleasedBookings(
+  db: Db,
+  rows: readonly { id: string; pet_id: string; vet_visit_id: string | null; deleted_at: string | null; updated_at: string }[],
+  epoch: number,
+): Promise<Set<string>> {
+  // Every id returned is kept out of this pass's push: taken from the server, released here, or
+  // held to be judged again next pass (adversarial pass 2: never push a stale link on a guess).
+  const out = new Set<string>();
+  const linked = rows.filter((a) => a.vet_visit_id !== null && a.deleted_at === null);
+  if (linked.length === 0) return out;
+  const holdAll = () => {
+    for (const a of linked) out.add(a.id);
+    return out;
+  };
+  try {
+    const visitIds = [...new Set(linked.map((a) => a.vet_visit_id as string))];
+    // visit-read: anyContact — only whether a queued booking's visit is a tombstone on the server.
+    const visits = await supabase.from('vet_visits').select('id, deleted_at').in('id', visitIds);
+    // X2: a failed read holds every linked booking for one cycle rather than push a link blind.
+    if (visits.error || !Array.isArray(visits.data)) return holdAll();
+    const deleted = new Set(
+      (visits.data as { id: unknown; deleted_at: unknown }[])
+        .filter((v) => v.deleted_at !== null && v.deleted_at !== undefined)
+        .map((v) => String(v.id)),
+    );
+    const suspects = linked.filter((a) => deleted.has(a.vet_visit_id as string));
+    if (suspects.length === 0) return out;
+    const { data, error } = await supabase
+      .from('vet_appointments')
+      .select(VET_APPOINTMENT_PULL_COLUMNS)
+      .in('id', suspects.map((a) => a.id));
+    if (error || !data) {
+      for (const a of suspects) out.add(a.id);
+      return out;
+    }
+    if (epoch !== currentSignOutEpoch()) return holdAll();
+    const serverById = new Map((data as unknown as RemoteVetAppointment[]).map((a) => [a.id, a]));
+    const pets: string[] = [];
+    for (const local of suspects) {
+      const server = serverById.get(local.id);
+      // Still linked on the server: the push moves no link (125 lets the later release through).
+      if (server && server.pet_id === local.pet_id && server.vet_visit_id != null) continue;
+      // Every other suspect stays out of this push, whatever happens below.
+      out.add(local.id);
+      if (!server) {
+        // X3: the server never held this booking, and its visit is deleted there. Release it here
+        // as deleteVetVisit does, so it goes up released once the visit's state allows.
+        // visit-read: anyContact — the deleted visit's notes, moved to the booking as O3 says.
+        await db.runAsync(
+          `UPDATE vet_appointments
+              SET notes_draft = COALESCE(
+                    (SELECT NULLIF(TRIM(v.notes), '') FROM vet_visits v WHERE v.id = vet_appointments.vet_visit_id),
+                    notes_draft),
+                  released_from_visit_id = vet_visit_id, vet_visit_id = NULL,
+                  updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+            WHERE id = ? AND vet_visit_id IS ? AND updated_at IS ?`,
+          [new Date().toISOString(), local.id, local.vet_visit_id, local.updated_at],
+        );
+        continue;
+      }
+      if (server.pet_id !== local.pet_id) continue; // never on a real pair (067); held, never pushed
+      const res = await db.runAsync(
+        `UPDATE vet_appointments
+            SET scheduled_at = ?, clinic_name = ?, vet_name = ?, reason = ?, questions = ?,
+                notes_draft = ?, vet_visit_id = ?, cancelled_at = ?, deleted_at = ?,
+                updated_at = ?, synced = 1, sync_attempts = 0, sync_error = NULL
+          WHERE id = ? AND synced = 0 AND updated_at IS ?`,
+        [server.scheduled_at, server.clinic_name ?? null, server.vet_name ?? null,
+         server.reason ?? null, serialiseQuestionsForLocal(server.questions),
+         server.notes_draft ?? null, null, server.cancelled_at ?? null,
+         server.deleted_at ?? null, server.updated_at,
+         local.id, local.updated_at],
+      );
+      // X1: edited during the reads (changes 0): held, and judged again on the next pass.
+      if (res.changes > 0) pets.push(local.pet_id);
+    }
+    noteBookingChangesNotKept(pets, epoch);
+  } catch (e) {
+    console.warn('[sync] could not check queued bookings against deleted visits (held for the next pass):', e);
+    return holdAll();
+  }
+  return out;
+}
+
 /** One pass of the bookings drain. True when settling a refusal queued another row. */
 async function drainVetAppointmentsOnce(db: Db, epoch: number): Promise<boolean> {
   const mark = landingMark();
@@ -2411,13 +2585,19 @@ async function drainVetAppointmentsOnce(db: Db, epoch: number): Promise<boolean>
     deleted_at: string | null; created_at: string; updated_at: string;
   }>(
     `SELECT * FROM vet_appointments WHERE synced = 0 AND ${NOT_QUARANTINED_SQL}
-       AND ${visitLandedSql('vet_appointments')} LIMIT 50`,
+       AND ${visitLandedSql('vet_appointments')}
+       AND ${visitReleasedSql()} LIMIT 50`,
   );
 
+  // CUL-2826 (adversarial pass 1, B1): a booking another phone released by deleting its visit
+  // is taken as the server holds it, never pushed back over the release.
+  const released = await adoptReleasedBookings(db, unsynced, epoch);
+  const pushable = unsynced.filter((a) => !released.has(a.id));
+  if (epoch !== currentSignOutEpoch()) return false;
   // No early return on an empty queue: a booking refused in an earlier cycle (or by an
   // earlier build) is out of the queue read above and still owed its settling below.
-  const childCtx = unsynced.length > 0 ? await childPushContext(db, 'vet_appointments', unsynced, mark) : null;
-  const landed = unsynced.length === 0 ? new Set<string>() : await pushRows(db, 'vet_appointments', unsynced, (a) => ({
+  const childCtx = pushable.length > 0 ? await childPushContext(db, 'vet_appointments', pushable, mark) : null;
+  const landed = pushable.length === 0 ? new Set<string>() : await pushRows(db, 'vet_appointments', pushable, (a) => ({
     id: a.id, pet_id: a.pet_id, scheduled_at: a.scheduled_at,
     clinic_name: a.clinic_name, vet_name: a.vet_name, reason: a.reason,
     // `questions` is JSONB server-side and TEXT locally. Parsed here rather than
@@ -4145,6 +4325,7 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
   if (!rows) return false;
   if (rows.length === 0) return true; // read, and the server holds none: still a pull
 
+  const pullEpoch = currentSignOutEpoch();
   const localById = await loadLocalRowMeta(db, 'vet_visits', rows.map((r) => r.id), 'updated_at');
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return false; // FR-9: signed out during the fetch — don't write to a wiped store.
@@ -4173,6 +4354,25 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
        v.created_at, v.updated_at],
     );
   }
+  // CUL-2826 (CV-10.7): a pulled tombstone is written over a local row that is still live with
+  // an unsent change (the insert above skips any row with `synced = 0`). The change is dropped
+  // and the owner told, never pushed over the deleted row and never left quarantined; the
+  // push path does the same (adoptServerVisitTombstones), since a pull that skipped the row
+  // still moves the watermark past it.
+  const notKept: string[] = [];
+  for (const v of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
+    if (!v.deleted_at) continue;
+    const res = await db.runAsync(
+      `UPDATE vet_visits
+          SET deleted_at = ?, synced = 1, sync_attempts = 0, sync_error = NULL,
+              channel_dirty = 0, deleted_dirty = 0
+        WHERE id = ? AND deleted_at IS NULL AND synced = 0`,
+      [v.deleted_at, v.id],
+    );
+    if (res.changes > 0) notKept.push(v.pet_id);
+  }
+  if (notKept.length > 0) noteVisitChangesNotKept(notKept, pullEpoch);
   // CUL-2765 — the CUL-1396 shape: the re-pull after the channel column upgrade
   // (COLUMN_UPGRADES `rehydrate`) returns rows whose updated_at equals the local copy, which
   // reconcileBatch leaves alone, so an upgraded phone would keep NULL ("unknown") on every row
