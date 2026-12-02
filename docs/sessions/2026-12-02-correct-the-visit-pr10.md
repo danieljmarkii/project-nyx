@@ -3,7 +3,7 @@
 **Date:** 2026-12-02
 **One thing:** T2 L1 — The sync queue: a delete is a mark that travels, and what depends on it waits for it to land · check: pending
 
-Shipped via the PR for CUL-2826 (its body is the record of what changed and the Definition of Done). Row 10 of the Correct the visit project. Dispatched and plan gated: the PM typed "Go" on the plan. This record exists because the row carries Teach: yes.
+Shipped via #1644 (its body is the record of what changed and the Definition of Done). Row 10 of the Correct the visit project. Dispatched and plan gated: the PM typed "Go" on the plan. This record exists because the row carries Teach: yes.
 
 ## What shipped
 
