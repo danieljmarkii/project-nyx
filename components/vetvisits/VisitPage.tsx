@@ -145,6 +145,10 @@ export interface VisitLinkedItemRef {
   key: string;
 }
 
+/** The heading over the concerns this visit can still answer: a question, since nothing
+ *  under it has been said yet. */
+export const cameUpLabel = (count: number): string => (count === 1 ? 'Did this come up at the visit?' : 'Did these come up at the visit?');
+
 /** The focus key of a plan or paperwork row (`registerLinkRow`). */
 export const linkRowKey = (kind: 'course' | 'trial' | 'document', id: string) => `${kind}:${id}`;
 
@@ -383,30 +387,43 @@ export function VisitPage(props: VisitPageProps) {
       key: 'talked',
       node: (
         <View testID="visit-section-talked">
-          <SectionLabel label="Talked about at this visit" header style={styles.sectionLabel} />
-          <View style={styles.rows}>
-            {careAnswers.map((a) => (
-              <CareAnswerRow
-                key={a.id}
-                testID={`care-answer-${a.id}`}
-                title={a.title}
-                detail={a.detail}
-                busy={careBusyId === a.id}
-                onShowAgain={() => onShowOnHomeAgain(a.id)}
-              />
-            ))}
-            {offered.map((c) => (
-              <CareAnswerRow
-                key={`offer-${c.sign}`}
-                testID={`care-offer-${c.sign}`}
-                title={c.title}
-                detail={c.detail}
-                actionLabel={TALKED_ABOUT_IT}
-                busy={concernBusySign === c.sign}
-                onShowAgain={() => onTalkedAbout?.(c.sign)}
-              />
-            ))}
-          </View>
+          {/* TWO HEADINGS, NEVER ONE (pm-feature-review, CUL-2825). A concern not yet answered
+              under "Talked about at this visit" would be the page saying it was discussed. */}
+          {careAnswers.length > 0 ? (
+            <>
+              <SectionLabel label="Talked about at this visit" header style={styles.sectionLabel} />
+              <View style={styles.rows}>
+                {careAnswers.map((a) => (
+                  <CareAnswerRow
+                    key={a.id}
+                    testID={`care-answer-${a.id}`}
+                    title={a.title}
+                    detail={a.detail}
+                    busy={careBusyId === a.id}
+                    onShowAgain={() => onShowOnHomeAgain(a.id)}
+                  />
+                ))}
+              </View>
+            </>
+          ) : null}
+          {offered.length > 0 ? (
+            <View testID="visit-section-came-up">
+              <SectionLabel label={cameUpLabel(offered.length)} header style={styles.sectionLabel} />
+              <View style={styles.rows}>
+                {offered.map((c) => (
+                  <CareAnswerRow
+                    key={`offer-${c.sign}`}
+                    testID={`care-offer-${c.sign}`}
+                    title={c.title}
+                    detail={c.detail}
+                    actionLabel={TALKED_ABOUT_IT}
+                    busy={concernBusySign === c.sign}
+                    onShowAgain={() => onTalkedAbout?.(c.sign)}
+                  />
+                ))}
+              </View>
+            </View>
+          ) : null}
         </View>
       ),
     });

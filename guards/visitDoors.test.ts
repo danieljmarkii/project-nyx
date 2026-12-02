@@ -213,6 +213,14 @@ describe('C. the two retired routes redirect (CV-13.2)', () => {
     expect(answerWriters).toEqual(['app/vet-visits/[id].tsx', 'lib/careAnswers.ts', 'lib/visitConcernAnswer.ts']);
     expect(CODE.get('app/vet-visits/after.tsx')).not.toMatch(/\brecordCareAnswer\b/);
   });
+
+  it('a visit answer is written from two modules and no screen: a third writer is a decision', () => {
+    // `lib/careAnswers.ts` (the page's *Talked about it*, and the restore of one taken back)
+    // and `lib/careQuestions.ts` (Home's finding screen, its one question about a visit on
+    // record, CUL-1418). The adversarial pass found the second while checking the first was
+    // the only one; naming the source anywhere else reds here.
+    expect(filesWhere((c) => /['"`]visit_answer['"`]/.test(c))).toEqual(['lib/careAnswers.ts', 'lib/careQuestions.ts']);
+  });
 });
 
 describe('red-check: the detectors see what they forbid, and not what they allow', () => {

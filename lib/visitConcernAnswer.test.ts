@@ -16,11 +16,18 @@ interface RawDb {
 }
 
 let mockDb: RawDb;
+const mockAfterRead: Array<() => void> = [];
 jest.mock('./db', () => ({
   getDb: () => ({
     runAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).run(...(params as never[]))),
     getAllAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).all(...(params as never[]))),
-    getFirstAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).get(...(params as never[])) ?? null),
+    getFirstAsync: jest.fn(async (sql: string, params: unknown[] = []) => {
+      const found = mockDb.prepare(sql).get(...(params as never[])) ?? null;
+      // What another writer does in the gap after a read answered (the adversarial B1 race).
+      const gap = mockAfterRead.shift();
+      if (gap) gap();
+      return found;
+    }),
   }),
   getWatermark: jest.fn(),
   setWatermark: jest.fn(),
@@ -77,6 +84,7 @@ beforeEach(async () => {
   for (const sql of [BASE_SCHEMA_SQL, MEDICATION_SCHEMA_SQL, DIET_TRIAL_SCHEMA_SQL]) mockDb.exec(sql);
   await applyColumnUpgrades(async (sql: string) => mockDb.exec(sql));
   mockConcerns = [concern()];
+  mockAfterRead.length = 0;
   (readHomeConcerns as jest.Mock).mockClear();
 });
 afterEach(() => mockDb.close());
@@ -201,5 +209,62 @@ describe('answerConcernAtVisit — the press asks the record again', () => {
     await answerConcernAtVisit('v1', 'vomit', NOW);
     await expect(answerConcernAtVisit('v1', 'vomit', NOW)).rejects.toMatchObject({ reason: 'not_offered' });
     expect(count()).toBe(1);
+  });
+});
+
+// Adversarial pass, B1 (CUL-2825): the record moves BETWEEN a read and the write. Each read
+// below answers from the record as it was, then another writer lands before the INSERT.
+// The row goes in through one statement that repeats every condition, so none of these
+// leaves an answer standing.
+describe('the write is one statement: nothing landing after the reads gets an answer written', () => {
+  const { answerVisitConcern } = jest.requireActual('./careAnswers');
+  const write = () => answerVisitConcern('v1', 'vomit', { today: '2026-12-02', expectedOn: '2026-11-14' });
+
+  it('the date moves after the writer read the visit: refused, nothing dated the old day or the new', async () => {
+    seedVisit();
+    mockAfterRead.push(() => mockDb.exec(`UPDATE vet_visits SET visited_at = '2026-10-20'`));
+    await expect(write()).rejects.toMatchObject({ reason: 'not_offered' });
+    expect(count()).toBe(0);
+  });
+
+  it('the visit becomes a call after the writer read it as an exam', async () => {
+    seedVisit();
+    mockAfterRead.push(() => mockDb.exec(`UPDATE vet_visits SET channel = 'phone'`));
+    await expect(write()).rejects.toBeInstanceOf(VisitAnswerNotWritten);
+    expect(count()).toBe(0);
+  });
+
+  it('the visit is deleted after the writer read it', async () => {
+    seedVisit();
+    mockAfterRead.push(() => mockDb.exec(`UPDATE vet_visits SET deleted_at = '2026-12-02T00:00:00.000Z'`));
+    await expect(write()).rejects.toBeInstanceOf(VisitAnswerNotWritten);
+    expect(count()).toBe(0);
+  });
+
+  it('a second writer lands the same answer in the gap: one stands, and the refusal says answered', async () => {
+    seedVisit();
+    mockAfterRead.push(() =>
+      mockDb.exec(
+        `INSERT INTO care_acknowledgements (id, pet_id, symptom_type, source, anchor_on, vet_visit_id, created_at, synced)
+         VALUES ('other', 'pet-a', 'vomit', 'visit_answer', '2026-11-14', 'v1', '2026-12-02T00:00:00.000Z', 0)`,
+      ),
+    );
+    await expect(write()).rejects.toMatchObject({ reason: 'answered' });
+    expect(count()).toBe(1);
+  });
+
+  it('the date the offer was judged against is not the record’s: refused before any write', async () => {
+    seedVisit({ visited_at: '2026-11-20' });
+    await expect(write()).rejects.toMatchObject({ reason: 'not_offered' });
+    expect(count()).toBe(0);
+  });
+
+  it('the press carries the offer’s day: a date moved between the offer and the write is refused', async () => {
+    seedVisit();
+    // The offer's reads: the exam (1), then the standing answers have no getFirst. The move
+    // lands after the offer's own read of the visit, before the writer's.
+    mockAfterRead.push(() => mockDb.exec(`UPDATE vet_visits SET visited_at = '2026-11-02'`));
+    await expect(answerConcernAtVisit('v1', 'vomit', NOW)).rejects.toBeInstanceOf(VisitAnswerNotWritten);
+    expect(count()).toBe(0);
   });
 });

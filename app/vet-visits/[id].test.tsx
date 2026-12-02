@@ -115,6 +115,7 @@ jest.mock('../../lib/careAnswers', () => {
   return {
     CareAnswerRefused,
     VisitAnswerNotWritten,
+    VISIT_ANSWER_SOURCE: 'visit_answer',
     pushCareAnswers: () => mockPush(),
     readVisitCareAnswerRows: jest.fn(async () => mockAnswers),
     restoreCareAnswer: (answer: VisitCareAnswer) => mockRestore(answer),
@@ -393,14 +394,16 @@ describe('CV-02.4 — Talked about reads by visit, and Show on Home again retrac
 // is given once How did it go? retired.
 describe('CV-13.4 — Talked about it, per concern Home is still raising', () => {
   const vomit = { sign: 'vomit', title: 'Vomiting 3 times this week', state: 'raised', answerableFrom: null };
-  const OFFER_LABEL = 'Vomit, Home is raising this. Did it come up at this visit?';
+  const OFFER_LABEL = 'Vomit, Home is raising this. Mark it if it came up, and Home counts it as discussed with your vet.';
 
   it('draws one row per open concern, in the sign’s own name and never today’s count (C-3)', async () => {
     mockOffer = [vomit];
     await renderLoaded();
     const { readConcernsToOffer } = require('../../lib/visitConcernAnswer');
     expect(readConcernsToOffer).toHaveBeenCalledWith(SEP_16_VISIT_ID);
-    expect(screen.getByText('Talked about at this visit')).toBeTruthy();
+    // Its own heading, a question: nothing here has been talked about yet.
+    expect(screen.getByText('Did this come up at the visit?')).toBeTruthy();
+    expect(screen.queryByText('Talked about at this visit')).toBeNull();
     expect(screen.getByLabelText(OFFER_LABEL)).toBeTruthy();
     expect(screen.queryByText(/3 times this week/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Talked about it, Vomit' })).toBeTruthy();
@@ -446,7 +449,7 @@ describe('CV-13.4 — Talked about it, per concern Home is still raising', () =>
       fireEvent.press(screen.getByRole('button', { name: 'Talked about it, Vomit' }));
     });
     expect(mockPush).not.toHaveBeenCalled();
-    expect(alert).toHaveBeenCalledWith('That wasn’t marked', expect.stringContaining('has been read again'));
+    expect(alert).toHaveBeenCalledWith('That wasn’t marked', expect.stringContaining('Look at the rows again'));
     expect(readConcernsToOffer.mock.calls.length).toBeGreaterThan(readsBefore);
     expect(screen.queryByRole('button', { name: 'Talked about it, Vomit' })).toBeNull();
     expect(useSnackbarStore.getState().visible).toBe(false);
@@ -469,6 +472,7 @@ describe('CV-13.4 — Talked about it, per concern Home is still raising', () =>
     mockOffer = null;
     await renderLoaded();
     expect(screen.queryByText('Talked about at this visit')).toBeNull();
+    expect(screen.queryByText(/come up at the visit/)).toBeNull();
     expect(screen.queryByText(/Home is raising/)).toBeNull();
   });
 
@@ -477,6 +481,63 @@ describe('CV-13.4 — Talked about it, per concern Home is still raising', () =>
     const care = require('../../lib/careAnswers');
     care.readVisitCareAnswerRows.mockImplementationOnce(async () => { throw new Error('db down'); });
     await renderLoaded();
+    expect(screen.queryByRole('button', { name: 'Talked about it, Vomit' })).toBeNull();
+  });
+
+  // Adversarial pass, B1: each write had its own lock, so an answer could be written beside a
+  // date move whose "take back the misdated answers" read had already run.
+  it('a date move in flight holds the lock: a Talked about it press writes nothing until it ends', async () => {
+    mockOffer = [vomit];
+    await renderLoaded();
+    let finishMove: (taken: string[]) => void = () => undefined;
+    mockMove.mockImplementationOnce(() => new Promise<string[]>((resolve) => { finishMove = resolve; }));
+    fireEvent.press(screen.getByTestId('visit-fact-date'));
+    await act(async () => {
+      (mockPickerProps!.onChange as (e: unknown, d?: Date) => void)({}, new Date(2026, 8, 10));
+    });
+    expect(mockMove).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Talked about it, Vomit' }));
+    });
+    expect(mockAnswerConcern).not.toHaveBeenCalled();
+    await act(async () => {
+      finishMove([]);
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Talked about it, Vomit' }));
+    });
+    expect(mockAnswerConcern).toHaveBeenCalledTimes(1);
+  });
+
+  it('an answer in flight holds the same lock: a date picked meanwhile is not written', async () => {
+    mockOffer = [vomit];
+    await renderLoaded();
+    let finishAnswer: (id: string) => void = () => undefined;
+    mockAnswerConcern.mockImplementationOnce(() => new Promise<string>((resolve) => { finishAnswer = resolve; }));
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Talked about it, Vomit' }));
+    });
+    fireEvent.press(screen.getByTestId('visit-fact-date'));
+    await act(async () => {
+      (mockPickerProps!.onChange as (e: unknown, d?: Date) => void)({}, new Date(2026, 8, 10));
+    });
+    expect(mockMove).not.toHaveBeenCalled();
+    // And Show on Home again for another sign waits too.
+    await act(async () => {
+      finishAnswer('given-vomit');
+    });
+  });
+
+  it('a read that fails after the write keeps the answer and its way back on the page', async () => {
+    mockOffer = [vomit];
+    await renderLoaded();
+    const care = require('../../lib/careAnswers');
+    mockAnswerConcern.mockImplementationOnce(async () => 'given-vomit');
+    care.readVisitCareAnswerRows.mockImplementationOnce(async () => { throw new Error('db down'); });
+    await act(async () => {
+      fireEvent.press(screen.getByRole('button', { name: 'Talked about it, Vomit' }));
+    });
+    expect(screen.getByRole('button', { name: 'Show on Home again, Vomit' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Talked about it, Vomit' })).toBeNull();
   });
 

@@ -1,5 +1,5 @@
 import { Alert, AppState, Linking, Modal, Share } from 'react-native';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 
 // Correct the visit row 12 (CUL-2930; spec §4.5, CV-12.1 to CV-12.4): the one page over a
@@ -312,8 +312,8 @@ describe('CV-12.1: from booking to the day, the page is the Booked face', () => 
     render(<VetVisitScreen />);
     await screen.findByTestId('today-face');
     expect(screen.queryByTestId('booked-face')).toBeNull();
-    // The Booked face's reads do not run for it.
-    expect(buildRundown).not.toHaveBeenCalled();
+    // The record is still read for what it raises, for the BOOKING's pet (CUL-2825, below).
+    await waitFor(() => expect((buildRundown as jest.Mock).mock.calls[0]).toEqual(['pet-nyx', 'Nyx']));
   });
 
   it('writes and reads no concern tick: nothing can quiet a concern from here (call B)', async () => {
@@ -322,6 +322,46 @@ describe('CV-12.1: from booking to the day, the page is the Booked face', () => 
     expect(mockReadConcerns).not.toHaveBeenCalled();
     expect(mockClearTicks).not.toHaveBeenCalled();
     expect(mockDb.prepare('SELECT COUNT(*) AS n FROM care_acknowledgements').get()?.n ?? 0).toBe(0);
+  });
+});
+
+// Row 13 (CUL-2825): every door that said *Get ready* opens the page, and on the visit's day
+// that is the Today face. The retired Get ready screen led with what the record raises, so
+// the face carried into the room draws those rows too (`pm-feature-review`, the louder side).
+describe('CUL-2825: on the day, the Today face still carries what the record raises', () => {
+  const openToday = async () => {
+    seedBooking({ scheduled_at: at3pm(0).toISOString() });
+    const r = render(<VetVisitScreen />);
+    await screen.findByTestId('today-face');
+    await waitFor(() => expect(screen.queryByTestId('worth-raising-loading', { includeHiddenElements: true })).toBeNull());
+    return r;
+  };
+
+  it('quotes the Signal’s sentence word for word, above the owner’s questions, with no second add row', async () => {
+    signalAnswers([{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }]);
+    await openToday();
+    expect(await screen.findByText(SAFETY)).toBeTruthy();
+    const raised = screen.getByTestId('today-section-raised');
+    expect(within(raised).getByText('Worth raising')).toBeTruthy();
+    // The owner's questions stay in the face's own section, with their ticks: not repeated.
+    expect(within(raised).queryByText(Q[0].text)).toBeNull();
+    expect(within(raised).queryByLabelText('Add a question for the vet')).toBeNull();
+    const json = JSON.stringify(screen.toJSON());
+    expect(json.indexOf(SAFETY)).toBeLessThan(json.indexOf(Q[0].text));
+    expect(json).not.toMatch(/fussy|picky|preference/i);
+  });
+
+  it('a quiet record whose reads all answered draws no card and no absence line', async () => {
+    await openToday();
+    expect(screen.queryByTestId('today-section-raised')).toBeNull();
+    expect(screen.queryByText(/nothing to raise/i)).toBeNull();
+  });
+
+  it('a Signal that has not answered says so on the Today face too (C-12)', async () => {
+    // Never generated: the same gap line as a read that failed, and not a quiet record.
+    signalChain().maybeSingle.mockResolvedValue({ data: null, error: null });
+    await openToday();
+    expect(within(screen.getByTestId('today-section-raised')).getByText(/Signal couldn’t be read on this device/)).toBeTruthy();
   });
 });
 

@@ -46,11 +46,15 @@ export function shownOnHomeAgainMessage(answer: VisitCareAnswer, petName: string
   return `Home can raise ${careSignName(answer.sign)} for ${petName} again.`;
 }
 
+/** Under the page's heading, which asks the question. Says what the mark DOES before the tap,
+ *  in the words the answered row uses after it, so the quieter side is never a surprise. */
+export const CONCERN_OFFER_DETAIL = 'Home is raising this. Mark it if it came up, and Home counts it as discussed with your vet.';
+
 /** A concern Home is still raising, as the visit page asks about it (CV-13.4). The sign's own
  *  name, never the Signal's title: that carries today's count, and a present number beside a
  *  past visit would date it to the visit (C-3). */
 export function visitConcernLine(sign: string): { sign: string; title: string; detail: string } {
-  return { sign, title: careSignName(sign), detail: 'Home is raising this. Did it come up at this visit?' };
+  return { sign, title: careSignName(sign), detail: CONCERN_OFFER_DETAIL };
 }
 
 /** The snackbar after *Talked about it*. Says what was recorded, never that Home went quiet:
@@ -62,5 +66,5 @@ export function talkedAboutMessage(sign: string): string {
 /** Said when *Talked about it* wrote nothing: the page was behind the record. */
 export const TALKED_ABOUT_NOT_WRITTEN = {
   title: 'That wasn’t marked',
-  body: 'This visit or what Home is raising has changed since this page opened. It has been read again.',
+  body: 'Something about this visit, or what Home is raising, changed while this page was open. Look at the rows again and mark it if it still applies.',
 } as const;

@@ -34,7 +34,11 @@ import type { AppointmentQuestion } from '../../lib/vetVisits';
 interface Props {
   worthRaising: WorthRaising;
   questions: AppointmentQuestion[];
-  onAdd: () => void;
+  /**
+   * *Add a question*. Absent, no add row is drawn: the Today face shows the record's rows
+   * here and keeps the owner's questions, with their ticks, in its own section (CUL-2825).
+   */
+  onAdd?: () => void;
   /**
    * A question's row: opens its sheet, where the wording and *Remove* live (row 04,
    * CV-04.1; mock C1). The row carries no × any more: *Remove* acts at once with *Undo*
@@ -187,16 +191,18 @@ export function WorthRaisingList({
           </View>
         ) : null}
 
-        <Pressable
-          onPress={onAdd}
-          accessibilityRole="button"
-          accessibilityLabel="Add a question for the vet"
-          style={styles.addRow}
-        >
-          {/* geist-ok: a glyph standing in for a plus icon, not copy. */}
-          <ThemedText style={styles.addGlyph}>+</ThemedText>
-          <ThemedText style={styles.addText}>Add a question</ThemedText>
-        </Pressable>
+        {onAdd ? (
+          <Pressable
+            onPress={onAdd}
+            accessibilityRole="button"
+            accessibilityLabel="Add a question for the vet"
+            style={styles.addRow}
+          >
+            {/* geist-ok: a glyph standing in for a plus icon, not copy. */}
+            <ThemedText style={styles.addGlyph}>+</ThemedText>
+            <ThemedText style={styles.addText}>Add a question</ThemedText>
+          </Pressable>
+        ) : null}
       </Card>
     </View>
   );

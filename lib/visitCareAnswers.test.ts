@@ -54,7 +54,7 @@ describe('shownOnHomeAgainMessage', () => {
 describe('the concern a visit can still answer', () => {
   it('names the sign as the answered row will, and asks; no count, no title from today’s Signal (C-3)', () => {
     expect(visitConcernLine('vomit')).toEqual({
-      sign: 'vomit', title: careSignName('vomit'), detail: 'Home is raising this. Did it come up at this visit?',
+      sign: 'vomit', title: careSignName('vomit'), detail: 'Home is raising this. Mark it if it came up, and Home counts it as discussed with your vet.',
     });
   });
 

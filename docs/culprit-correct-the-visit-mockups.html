@@ -185,6 +185,7 @@
     <div class="ledger-row"><span class="k">Critique</span><div><b>A light design critique (4 lenses, all ready with conditions)</b> moved the face indicator to a plain line, renamed three actions, shortened the delete confirm, dropped a false report line and fixed the weekdays to 2026. You ruled its three questions (O1 to O3, §H) as recommended. Its record is <code>docs/correct-the-visit-critique-2026-11.md</code>.</div></div>
     <div class="ledger-row"><span class="k pm">2941</span><div><b><i>Talked about it</i> is a row per open concern on the Visited face</b> (PM, 2026-12-01, option 1; built in row 13). §A2 draws it. Concern rows on the Today face and retiring the answer were not taken.</div></div>
     <div class="ledger-row"><span class="k pm">Row 13</span><div><b><i>How did it go?</i> retires for a visit; the file stays as a call's, text's or email's <i>What did the vet say?</i></b> (PM, 2026-12-02, option 1). No frame moved: the one page draws only an exam.</div></div>
+    <div class="ledger-row"><span class="k">Row 13</span><div><b>The Today face draws <i>Worth raising</i> above the owner's questions</b> (the Booked face's list, read only), because on the day every <i>Get ready</i> door lands there. Not redrawn in §C2: it is §C1's card. Whether a booking shows Booked until its time passes is a question filed for you.</div></div>
     <div class="ledger-row"><span class="k">Out</span><div>A recheck booked through <i>Book it</i> reading "Not booked yet" waits on CUL-2788. Vet calls stay parked on CUL-2827.</div></div>
   </div>
 
@@ -232,7 +233,10 @@
             <div class="lbl" data-kit="SectionLabel">Talked about at this visit</div>
             <div class="card" data-kit="Card noPadding">
               <div class="pr" data-kit="new: CareAnswerRow · care_acknowledgements by visit · lib/careAnswers.ts retraction"><span class="g">!</span><span class="t"><b>Vomiting, 3 times this week</b><span>Home was raising it on Sep 16 · example</span></span><span class="a">Show on Home again</span></div>
-              <div class="pr" data-kit="CareAnswerRow actionLabel='Talked about it' · lib/visitConcernAnswer.ts, then lib/careAnswers.ts (the one writer)"><span class="g">!</span><span class="t"><b>Cough</b><span>Home is raising this. Did it come up at this visit?</span></span><span class="a">Talked about it</span></div>
+            </div>
+            <div class="lbl" data-kit="SectionLabel · cameUpLabel">Did this come up at the visit?</div>
+            <div class="card" data-kit="Card noPadding">
+              <div class="pr" data-kit="CareAnswerRow actionLabel='Talked about it' · lib/visitConcernAnswer.ts, then lib/careAnswers.ts (the one writer)"><span class="g">!</span><span class="t"><b>Cough</b><span>Home is raising this. Mark it if it came up, and Home counts it as discussed with your vet.</span></span><span class="a">Talked about it</span></div>
             </div>
             <div class="lbl" data-kit="SectionLabel">Reports for this visit</div>
             <div class="card" data-kit="Card noPadding · VisitReports">
@@ -246,7 +250,7 @@
             </div>
           </div>
         </div>
-        <div class="cap"><span class="k">A2 · Further down <span class="tag">current</span></span>Paperwork, what was talked about, the reports, and the visit's own facts. Every fact row opens a small sheet for that one field, so the five field Edit screen retires (D2). <b>Added with row 13 (CUL-2941, option 1):</b> under the answers already given, one row per concern Home is still raising that this visit can answer. <i>Talked about it</i> writes the answer; the row then becomes the one above it, with <i>Show on Home again</i> as its way back. The row names the sign only, never today's count.</div>
+        <div class="cap"><span class="k">A2 · Further down <span class="tag">current</span></span>Paperwork, what was talked about, the reports, and the visit's own facts. Every fact row opens a small sheet for that one field, so the five field Edit screen retires (D2). <b>Added with row 13 (CUL-2941, option 1):</b> under the answers already given and under its own heading, a question, one row per concern Home is still raising that this visit can answer (a concern nobody has answered never sits under <i>Talked about</i>). <i>Talked about it</i> writes the answer; the row then becomes the one above it, with <i>Show on Home again</i> as its way back. The row names the sign only, never today's count.</div>
       </div>
       <div class="frame">
         <div class="phone tall" data-kit="VisitPage · ⋯ menu">

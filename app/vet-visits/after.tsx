@@ -116,8 +116,8 @@ import {
 } from '../../lib/vetVisits';
 
 /**
- * How long typing settles before the visit is written (§4.4 R5). The in-room notes'
- * number (`at-the-vet.tsx`), for the same reason: an app kill mid-sentence keeps what
+ * How long typing settles before the visit is written (§4.4 R5). The number the
+ * in-room notes used before that screen retired, for the same reason: an app kill mid-sentence keeps what
  * was there 600 ms earlier, and a sentence is one write rather than forty.
  */
 const FIELDS_DEBOUNCE_MS = 600;
@@ -213,6 +213,7 @@ export default function AfterVisitRoute() {
   if (verdict === 'reading') {
     return (
       <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+        {/* Whose record this is has not been read yet, so a cold Back has only the bare list. */}
         <Header leading="back" onLeadingPress={() => (router.canGoBack() ? router.back() : router.replace('/vet-visits'))} />
         {/* One local read, over in a frame: no loader is drawn for it (and none is added, C-43). */}
       </SafeAreaView>

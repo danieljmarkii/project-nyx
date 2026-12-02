@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, KeyboardAvoidingView, Linking, Platform, ScrollView, Share, StyleSheet, type HostInstance } from 'react-native';
+import { Alert, KeyboardAvoidingView, Linking, Platform, ScrollView, Share, StyleSheet, type HostInstance, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { theme } from '../../constants/theme';
 import { useBookedVisit } from '../../hooks/useBookedVisit';
@@ -27,6 +27,7 @@ import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { AddQuestionSheet } from './AddQuestionSheet';
 import { RecheckQuestions } from '../trialScreen/RecheckQuestions';
+import { WorthRaisingList } from './WorthRaisingList';
 import { BookedFace } from './BookedFace';
 import { BookingMenuSheet } from './BookingMenuSheet';
 import { EndTrialReasonSheet } from './EndTrialReasonSheet';
@@ -89,9 +90,12 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
   });
   const { appointment, status } = today;
   const isBooked = status === 'ready' && appointment !== null && today.face === 'booked';
-  // The Booked face's own reads. Handed no booking on the Today face, so they do not run.
+  // What the record raises, and the Booked face's reminder state. Read on BOTH faces of a
+  // booking (CUL-2825): on the day, *Get ready* lands on the Today face, and the rows the
+  // retired Get ready screen led with (a Signal sentence, an appetite check, the trial's
+  // line) have to be on the page that goes into the room.
   const booked = useBookedVisit({
-    appointment: isBooked ? appointment : null,
+    appointment: status === 'ready' ? appointment : null,
     petName: resolveRecordPetName(pets, appointment?.pet_id),
   });
   // Bumped on focus, so *Reports for this visit* re-reads on the way back from the report.
@@ -311,6 +315,33 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
           ) : (
             <TodayFace
               petName={petName}
+              raised={
+                // Nothing to raise and every read answered: no card, so the face is as it
+                // was. A read still out, one that failed, or a gap in what could be read
+                // each draws, because none of them is a quiet record (C-12).
+                booked.worthRaising.rows.length > 0 ||
+                booked.worthRaising.signalUnavailable ||
+                booked.worthRaising.intakeUnavailable ||
+                booked.recordState !== 'ready' ? (
+                  <View testID="today-section-raised">
+                    <WorthRaisingList
+                      heading="Worth raising"
+                      worthRaising={booked.worthRaising}
+                      recordState={booked.recordState === 'ready' ? undefined : booked.recordState}
+                      onRetryRecord={booked.retryRecord}
+                      questions={[]}
+                      onOpenQuestion={() => undefined}
+                      petName={petName}
+                      renderRecheck={(recheck) => (
+                        <RecheckQuestions
+                          recheck={recheck}
+                          onOpenDoses={() => router.push({ pathname: '/trial-exposures', params: { pet: appointment.pet_id } })}
+                        />
+                      )}
+                    />
+                  </View>
+                ) : null
+              }
               eyebrow={eyebrow}
               spoken={spoken}
               subtitle={subtitle}

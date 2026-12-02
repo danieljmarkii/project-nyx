@@ -331,14 +331,16 @@ const SWEEP_SHOTS = [
   { name: 'onboarding-pet-name', go: [push('/onboarding/pet-type'), link(/^Dog$/), link(/^Continue$/)] },
   { name: 'vet-visits-juniper', go: [push('/vet-visits')] },
   { name: 'vet-visit-juniper', go: [push(`/vet-visits/${SWEEP.visitId}`)] },
-  { name: 'vet-visit-after-juniper', go: [push(`/vet-visits/after?appointment=${SWEEP.appointmentId}`)] },
-  { name: 'vet-visit-at-the-vet-juniper', go: [push(`/vet-visits/at-the-vet?appointment=${SWEEP.appointmentId}`)] },
+  // A booking opens the one page at its face (CUL-2825): Take notes and How did it go? retired
+  // as screens, so their two shots are this one.
+  { name: 'vet-visit-booking-juniper', go: [push(`/vet-visits/${SWEEP.appointmentId}`)] },
   { name: 'vet-visit-edit-appointment-juniper', go: [push(`/vet-visits/edit-appointment?appointment=${SWEEP.appointmentId}`)] },
   { name: 'vet-visit-edit-juniper', go: [push(`/vet-visits/edit?visit=${SWEEP.visitId}`)] },
   { name: 'vet-files-juniper', go: [push('/vet-files')] },
   { name: 'vet-document-juniper', go: [push(`/vet-document/${SWEEP.documentGroupId}`)] },
   { name: 'vet-call-juniper', go: [push(`/vet-call/${SWEEP.callId}`)] },
-  { name: 'rundown-juniper', go: [push(`/rundown?appointmentId=${SWEEP.appointmentId}`)] },
+  // The plain rundown: with an appointment the route redirects to the booking's page (CUL-2825).
+  { name: 'rundown-juniper', go: [push('/rundown')] },
 ].map((s) => ({ pet: 'juniper', group: 'sweep', ...s }));
 // Signed out: a context with no stored session, so the app lands on the Landing.
 const SIGNED_OUT_SHOTS = [

@@ -454,40 +454,52 @@ describe('CV-02.6 — corrected where it sits', () => {
   });
 
   // Row 13 (CUL-2825; CV-13.4): the concerns this visit can still answer.
-  it('offers Talked about it per open concern, under the answers given, in one section', () => {
+  const OFFER = { sign: 'vomit', title: 'Vomit', detail: 'Home is raising this. Mark it if it came up.' };
+
+  it('answers sit under Talked about; open concerns under their own question, never under that claim', () => {
     const onTalkedAbout = jest.fn();
     const onShowOnHomeAgain = jest.fn();
     renderPage({
       careAnswers: [{ id: 'a1', title: 'Cough', detail: 'Marked talked about on Sep 16.' }],
-      concernsToAnswer: [{ sign: 'vomit', title: 'Vomit', detail: 'Home is raising this. Did it come up at this visit?' }],
+      concernsToAnswer: [OFFER],
       onTalkedAbout,
       onShowOnHomeAgain,
     });
     expect(screen.getAllByText('Talked about at this visit')).toHaveLength(1);
+    expect(screen.getByText('Did this come up at the visit?')).toBeTruthy();
+    // The offer is inside the question's block, and the answer is not.
+    const cameUp = screen.getByTestId('visit-section-came-up');
+    expect(within(cameUp).getByTestId('care-offer-vomit')).toBeTruthy();
+    expect(within(cameUp).queryByTestId('care-answer-a1')).toBeNull();
+    expect(within(cameUp).queryByText('Talked about at this visit')).toBeNull();
     const section = screen.getByTestId('visit-section-talked');
-    const rows = within(section).getAllByRole('button').map((b) => b.props.accessibilityLabel);
-    expect(rows).toEqual(['Show on Home again, Cough', 'Talked about it, Vomit']);
+    expect(within(section).getAllByRole('button').map((b) => b.props.accessibilityLabel)).toEqual([
+      'Show on Home again, Cough',
+      'Talked about it, Vomit',
+    ]);
     fireEvent.press(screen.getByRole('button', { name: 'Talked about it, Vomit' }));
     expect(onTalkedAbout).toHaveBeenCalledWith('vomit');
     expect(onShowOnHomeAgain).not.toHaveBeenCalled();
   });
 
-  it('with only an open concern the section still renders; with a write in flight the row says so (C-7)', () => {
+  it('with only open concerns the page never prints Talked about; two concerns ask in the plural', () => {
     renderPage({
-      concernsToAnswer: [{ sign: 'vomit', title: 'Vomit', detail: 'Home is raising this. Did it come up at this visit?' }],
+      concernsToAnswer: [OFFER, { ...OFFER, sign: 'cough', title: 'Cough' }],
       concernBusySign: 'vomit',
       onTalkedAbout: jest.fn(),
     });
-    expect(screen.getByText('Talked about at this visit')).toBeTruthy();
+    expect(screen.queryByText('Talked about at this visit')).toBeNull();
+    expect(screen.getByText('Did these come up at the visit?')).toBeTruthy();
+    // A write in flight says so (C-7).
     const action = screen.getByTestId('care-offer-vomit-action');
     expect(action.props.accessibilityLabel).toBe('Saving, Vomit');
     expect(action.props.accessibilityState).toEqual({ disabled: true });
   });
 
   it('with no handler no concern row is drawn: a row whose press goes nowhere is not a control', () => {
-    renderPage({ concernsToAnswer: [{ sign: 'vomit', title: 'Vomit', detail: 'x' }] });
+    renderPage({ concernsToAnswer: [OFFER] });
     expect(screen.queryByTestId('care-offer-vomit')).toBeNull();
-    expect(screen.queryByText('Talked about at this visit')).toBeNull();
+    expect(screen.queryByTestId('visit-section-talked')).toBeNull();
   });
 
   // Row 05 (CUL-2821, CV-05): with the host's sheet hooks, each row opens its sheet.
