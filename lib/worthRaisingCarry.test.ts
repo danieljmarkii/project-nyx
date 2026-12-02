@@ -86,3 +86,44 @@ describe('allFromBefore', () => {
     expect(allFromBefore(out).rows).toEqual(out.rows);
   });
 });
+
+// CUL-2954 (adversarial pass 1, ADV-A): a carried row is re-timed on the clock, only firmer.
+describe('a carried Signal row on the clock (CUL-2954)', () => {
+  const HOUR = 3_600_000;
+  const NOW = new Date(2026, 11, 2, 8, 0, 0).getTime();
+  const SOFT = 'Nyx has eaten less than usual today — a word with your vet if it carries on.';
+  const soft = (lastGoodMealMs: number) =>
+    row({
+      text: SOFT,
+      finding: {
+        type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat',
+        daysBelowBaseline: 1, refusedFoodLabel: null, allRefused: false, noGoodMeal24h: false,
+        lastGoodMealIso: new Date(lastGoodMealMs).toISOString(),
+      } as unknown as WorthRaisingRow['finding'],
+    });
+  const clock = (nowMs: number) => ({ petName: 'Nyx', nowMs });
+
+  it('before the mark it stays as built, and names the mark as the next change', () => {
+    const r = soft(NOW - 20 * HOUR);
+    const out = carryUnanswered(answer({ rows: [r] }), answer({ signalUnavailable: true }), clock(NOW));
+    expect(out.rows[0].text).toBe(SOFT);
+    expect(out.changesAtMs).toBe(NOW + 4 * HOUR);
+  });
+
+  it('past the mark, unread, it says the floor ask, still marked as read earlier', () => {
+    const r = soft(NOW - 25 * HOUR);
+    const out = carryUnanswered(answer({ rows: [r] }), answer({ signalUnavailable: true }), clock(NOW));
+    expect(out.rows[0].text).toMatch(/call your vet today\.$/);
+    expect(out.rows[0].fromBefore).toBe(true);
+    // A row carried twice is re-timed again, on the later clock.
+    const first = carryUnanswered(answer({ rows: [soft(NOW - 20 * HOUR)] }), answer({ signalUnavailable: true }), clock(NOW));
+    const second = carryUnanswered(first, answer({ signalUnavailable: true }), clock(NOW + 5 * HOUR));
+    expect(second.rows[0].text).toMatch(/call your vet today\.$/);
+  });
+
+  it('a build that threw re-times the same way; a row with no finding is never rewritten', () => {
+    const out = allFromBefore(answer({ rows: [soft(NOW - 25 * HOUR), row({})] }), clock(NOW));
+    expect(out.rows[0].text).toMatch(/call your vet today\.$/);
+    expect(out.rows[1].text).toBe('Nyx has had vomiting on 4 of the last 7 days.');
+  });
+});

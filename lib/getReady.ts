@@ -98,6 +98,13 @@ export interface WorthRaisingRow {
    * (CUL-2952; `lib/worthRaisingCarry.ts`). Its `sourceLabel` says so. Never set by a build.
    */
   fromBefore?: boolean;
+  /**
+   * The cached finding a Signal row quotes, so a row CARRIED past a read that did not answer
+   * can still be re-timed on the clock (CUL-2954; `lib/worthRaisingCarry.ts`): an intake
+   * card's softer ask becomes the floor at 24 hours whether or not the Signal answered.
+   * Absent on every other row. Never drawn.
+   */
+  finding?: SignalFinding;
 }
 
 export interface WorthRaising {
@@ -471,6 +478,7 @@ function buildSignalRows(input: WorthRaisingInput): SignalEntry[] {
         source: 'signal' as const,
         sourceLabel: 'from the Signal',
         isSafety: f.finding.priorityClass === 'safety',
+        finding: f.finding,
       },
     }));
 }
