@@ -4,11 +4,14 @@ import { router } from 'expo-router';
 import { theme } from '../../../constants/theme';
 import { useLiveRegionAnnouncement } from '../../../hooks/useLiveRegionAnnouncement';
 import {
+  answerVisitConcern,
+  CareAnswerRefused,
   careAnswerLanded,
   pushCareAnswers,
   readCareQuestionRecord,
   recordCareAnswer,
   retractCareAnswer,
+  VisitAnswerNotWritten,
 } from '../../../lib/careAnswers';
 import {
   CARE_SAVED_OFFLINE,
@@ -133,7 +136,13 @@ export function CareAnswers({ petId, petName, view, noun, title, onsetIso }: Pro
       } catch (e) {
         console.warn('[care-answers] save failed:', e);
         setPhase({ kind: 'answering' });
-        Alert.alert('That didn’t save', 'Try that again in a moment.');
+        if (e instanceof VisitAnswerNotWritten || e instanceof CareAnswerRefused) {
+          // The record refused it at the press (CUL-2957): asking again would refuse again.
+          setQuestion(null);
+          Alert.alert(VISIT_ANSWER_REFUSED.title, VISIT_ANSWER_REFUSED.body);
+        } else {
+          Alert.alert('That didn’t save', 'Try that again in a moment.');
+        }
       } finally {
         inFlight.current = false;
       }
@@ -185,8 +194,16 @@ export function CareAnswers({ petId, petName, view, noun, title, onsetIso }: Pro
     // Settled on yes too: the answer is a row, but the server may refuse it (a visit before
     // the course it judges by), and a refused yes must not be asked again every day.
     void settleCareQuestion(q.key, today);
+    // A visit answer goes through the visit's own door (CUL-2957 instance 2): the press re-reads
+    // the visit and writes only while it is still a live exam dated the day this question named,
+    // in one statement. The question was drawn from an earlier read; a date moved or a turn into
+    // a call since then must never be answered for a day nobody checked. The server refuses a
+    // mismatched day too (CUL-2934 A); this keeps the row from being written at all.
+    const w = q.write;
     await save(
-      () => recordCareAnswer({ petId, sign: view.sign, ...q.write }),
+      'vetVisitId' in w
+        ? () => answerVisitConcern(w.vetVisitId, view.sign, { today, expectedOn: w.anchorOn })
+        : () => recordCareAnswer({ petId, sign: view.sign, ...w }),
       said,
       'Home will stop asking you to book.',
     );
@@ -265,6 +282,13 @@ export function CareAnswers({ petId, petName, view, noun, title, onsetIso }: Pro
 /** After an Undo: the concern is raised again on the server's next run. */
 export const TAKEN_BACK = 'Taken back. Home will ask about it again.';
 /** After "Not yet": nothing written, and nothing changes. */
+/** Said when the visit question's answer was refused at the press: the visit's date or type
+ *  changed since the question was drawn, so nothing was written. */
+export const VISIT_ANSWER_REFUSED = {
+  title: 'That wasn’t saved',
+  body: 'The visit changed since this was asked, so nothing was saved. You can answer from the visit itself.',
+} as const;
+
 export const NOT_YET_LINE = 'Nothing changes. Home will keep asking.';
 
 // No `disabled` while a save is in flight: it would announce "dimmed" over a control that

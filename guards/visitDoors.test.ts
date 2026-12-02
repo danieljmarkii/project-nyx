@@ -210,7 +210,9 @@ describe('C. the two retired routes redirect (CV-13.2)', () => {
 
   it('the contact screen writes no care answer: Talked about it has one home (CUL-2941)', () => {
     const answerWriters = filesWhere((c) => /\b(?:answerConcernAtVisit|answerVisitConcern)\(/.test(c));
-    expect(answerWriters).toEqual(['app/vet-visits/[id].tsx', 'lib/careAnswers.ts', 'lib/visitConcernAnswer.ts']);
+    // CUL-2957: Home's finding screen asks its visit question through the same door, so the press
+    // re-reads the visit's day and type (it wrote through `recordCareAnswer` before).
+    expect(answerWriters).toEqual(['app/vet-visits/[id].tsx', 'components/surfaces/signal/CareAnswers.tsx', 'lib/careAnswers.ts', 'lib/visitConcernAnswer.ts']);
     expect(CODE.get('app/vet-visits/after.tsx')).not.toMatch(/\brecordCareAnswer\b/);
   });
 
