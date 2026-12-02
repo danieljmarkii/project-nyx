@@ -1,6 +1,6 @@
 import { getDb } from './db';
 import { syncPendingCareAcknowledgements } from './sync';
-import { uuid } from './utils';
+import { toLocalDayKey, uuid } from './utils';
 import type { CareSign } from './careState';
 import type { CareQuestionCourse, CareQuestionTrial, CareQuestionVisit } from './careQuestions';
 import { getActiveTrialForPet } from './dietTrialSetup';
@@ -258,6 +258,79 @@ export async function restoreCareAnswer(original: VisitCareAnswer, newId: () => 
       vetVisitId: original.vetVisitId,
     },
     newId,
+  );
+}
+
+/** Why *Talked about it* wrote nothing. Each is a fact of the record, read at the press. */
+export type VisitAnswerRefusal =
+  | 'gone' | 'not_exam' | 'not_yet' | 'answered'
+  // The two the offer adds (`lib/visitConcernAnswer.ts`): Home's concerns could not be read,
+  // or the sign is no longer one this visit can answer.
+  | 'unread' | 'not_offered';
+
+/** *Talked about it* on a saved visit was refused; nothing was written. */
+export class VisitAnswerNotWritten extends Error {
+  constructor(readonly reason: VisitAnswerRefusal) {
+    super(`care answer: not written (${reason})`);
+    this.name = 'VisitAnswerNotWritten';
+  }
+}
+
+/** Whose visit it is and what day it was, for a LIVE exam; null for anything else. Read by the
+ *  offer, so the concerns it lists are the pet's and the day's the write will use. */
+export async function readExamForAnswer(vetVisitId: string): Promise<{ petId: string; visitedOn: string } | null> {
+  // visit-read: exam
+  const visit = await getDb().getFirstAsync<{ pet_id: string; visited_at: string }>(
+    `SELECT pet_id, visited_at FROM vet_visits
+      WHERE id = ? AND deleted_at IS NULL AND channel = 'in_clinic' LIMIT 1`,
+    [vetVisitId],
+  );
+  return visit && DAY_RE.test(visit.visited_at) ? { petId: visit.pet_id, visitedOn: visit.visited_at } : null;
+}
+
+/**
+ * *Talked about it* for one sign on one saved visit (Correct the visit row 13, CUL-2825; the
+ * PM's ruling on CUL-2941, option 1). The only answer-giving path left once How did it go?
+ * retired, and it goes through `recordCareAnswer`.
+ *
+ * THIS IS THE QUIETER DIRECTION, so the caller hands over a visit and a sign and nothing
+ * else. Whose visit it is, what day it was and whether it was an exam are each read from the
+ * record here, at the press, never from the page's copy (C-12). It refuses unless:
+ *   - the visit is on the record and not deleted;
+ *   - the record SAYS `in_clinic`: a call, text or email answers no warning, and a row whose
+ *     channel this phone never learned answers nothing (the louder side);
+ *   - the visit's day has come: a visit dated ahead of today has told a vet nothing yet;
+ *   - no answer for that sign stands on the visit (a twin is one *Show on Home again* short
+ *     of being cleared).
+ * Whether the answer quiets anything is the server's call alone (care-state spec §3.3).
+ */
+export async function answerVisitConcern(
+  vetVisitId: string,
+  sign: CareSign,
+  opts: { today?: string; newId?: () => string } = {},
+): Promise<string> {
+  const db = getDb();
+  // visit-read: anyContact — the one row this answer names, read to refuse anything but a live exam.
+  const visit = await db.getFirstAsync<{ pet_id: string; channel: string | null; visited_at: string; deleted_at: string | null }>(
+    `SELECT pet_id, channel, visited_at, deleted_at FROM vet_visits WHERE id = ? LIMIT 1`,
+    [vetVisitId],
+  );
+  if (!visit || visit.deleted_at) throw new VisitAnswerNotWritten('gone');
+  if (visit.channel && REMOTE_CHANNELS.has(visit.channel)) throw new CareAnswerRefused(vetVisitId, visit.channel);
+  if (visit.channel !== 'in_clinic') throw new VisitAnswerNotWritten('not_exam');
+  const today = opts.today ?? toLocalDayKey(new Date());
+  if (!DAY_RE.test(visit.visited_at) || visit.visited_at > today) throw new VisitAnswerNotWritten('not_yet');
+  const twin = await db.getFirstAsync<{ id: string }>(
+    `SELECT a.id FROM care_acknowledgements a
+      WHERE a.vet_visit_id = ? AND a.symptom_type = ? AND a.retracts IS NULL
+        AND NOT EXISTS (SELECT 1 FROM care_acknowledgements r WHERE r.retracts = a.id)
+      LIMIT 1`,
+    [vetVisitId, sign],
+  );
+  if (twin) throw new VisitAnswerNotWritten('answered');
+  return recordCareAnswer(
+    { petId: visit.pet_id, sign, source: 'visit_answer', anchorOn: visit.visited_at, vetVisitId },
+    opts.newId ?? uuid,
   );
 }
 

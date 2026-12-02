@@ -53,7 +53,8 @@ const ROOT = path.resolve(__dirname, '..');
 const RENDER_PATH = [
   'lib/getReady.ts',
   'components/vetvisits/WorthRaisingList.tsx',
-  'components/vetvisits/GetReadyHeader.tsx',
+  // The face that draws the list since Get ready retired as a screen (CUL-2825).
+  'components/vetvisits/BookedFace.tsx',
   'components/vetvisits/AddQuestionSheet.tsx',
   // TS-8: the recheck's question copy and its drawing.
   'lib/trialRecheck.ts',

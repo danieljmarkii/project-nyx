@@ -45,3 +45,22 @@ export function visitCareAnswerLine(answer: VisitCareAnswer, now: Date = new Dat
 export function shownOnHomeAgainMessage(answer: VisitCareAnswer, petName: string): string {
   return `Home can raise ${careSignName(answer.sign)} for ${petName} again.`;
 }
+
+/** A concern Home is still raising, as the visit page asks about it (CV-13.4). The sign's own
+ *  name, never the Signal's title: that carries today's count, and a present number beside a
+ *  past visit would date it to the visit (C-3). */
+export function visitConcernLine(sign: string): { sign: string; title: string; detail: string } {
+  return { sign, title: careSignName(sign), detail: 'Home is raising this. Did it come up at this visit?' };
+}
+
+/** The snackbar after *Talked about it*. Says what was recorded, never that Home went quiet:
+ *  whether it does is the server's call on its next run. */
+export function talkedAboutMessage(sign: string): string {
+  return `${careSignName(sign)} is marked as talked about at this visit.`;
+}
+
+/** Said when *Talked about it* wrote nothing: the page was behind the record. */
+export const TALKED_ABOUT_NOT_WRITTEN = {
+  title: 'That wasn’t marked',
+  body: 'This visit or what Home is raising has changed since this page opened. It has been read again.',
+} as const;

@@ -70,11 +70,11 @@ describe('notificationRouteDecision', () => {
 describe('notificationRouteDecision: the vet visit reminder (CUL-2727)', () => {
   const ID = '0b6f3c1e-9d2a-4c55-8f0e-1a2b3c4d5e6f';
 
-  it('one visit opens its Get ready, the id carried as a param, never in the path', () => {
+  it('one visit opens the one page, the id carried as a param, never in the path', () => {
     expect(notificationRouteDecision({ kind: 'vet_visit', appointmentId: ID }, { authed: true })).toEqual({
       recordCategory: null,
-      routeTo: '/rundown',
-      routeParams: { appointmentId: ID },
+      routeTo: '/vet-visits/[id]',
+      routeParams: { id: ID },
     });
   });
 
@@ -102,16 +102,16 @@ describe('notificationRouteDecision: the vet visit reminder (CUL-2727)', () => {
       routeTo: '/vet-visits',
       routeParams: { pet: PET },
     });
-    // A single visit's Get ready wins over the list, and carries its pet for a stale tap
+    // A single visit's page wins over the list, and carries its pet for a stale tap
     // (CUL-2729); a pet not shaped like ours is dropped.
     expect(notificationRouteDecision({ kind: 'vet_visit', appointmentId: ID, petId: PET }, { authed: true })).toEqual({
       recordCategory: null,
-      routeTo: '/rundown',
-      routeParams: { appointmentId: ID, pet: PET },
+      routeTo: '/vet-visits/[id]',
+      routeParams: { id: ID, pet: PET },
     });
     expect(
       notificationRouteDecision({ kind: 'vet_visit', appointmentId: ID, petId: '../settings' }, { authed: true }).routeParams,
-    ).toEqual({ appointmentId: ID });
+    ).toEqual({ id: ID });
     expect(
       notificationRouteDecision({ kind: 'vet_visit', appointmentId: null, petId: '../settings' }, { authed: true }).routeParams,
     ).toBeUndefined();

@@ -6,8 +6,8 @@ import { router } from 'expo-router';
 // booking AHEAD of its day, driven through the ROUTE against a real database built from the
 // app's own schema constants (C-35, C-39). The booking, its draft and its questions are
 // read and written by the production code; the Worth raising builder is the production one
-// (`lib/getReadyBuild.ts`), with only its leaf reads replaced, as Get ready's own suite does
-// (`app/rundown.getready.test.tsx`), so AC 4 and AC 5 are asserted on what the builder
+// (`lib/getReadyBuild.ts`), with only its leaf reads replaced (as Get ready's own suite did
+// until that screen retired, CUL-2825), so AC 4 and AC 5 are asserted on what the builder
 // really hands the face. The drawing alone is `components/vetvisits/BookedFace.test.tsx`.
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires

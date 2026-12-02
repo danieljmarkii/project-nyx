@@ -1,32 +1,22 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { careStateViewOf, type CareSign, type CareStateValue } from './careState';
+import { careStateTakesAnswers, careStateViewOf, type CareSign, type CareStateValue } from './careState';
 import { readSignalCache } from './signal';
 import { signalTitle } from './signalTitle';
 import { localDayOf } from './careQuestions';
 
-// What Home was raising, carried into the vet visit (Engines v3 PR-35, CUL-1418;
-// docs/nyx-care-state-requirements.md §3.2, §3.4; mock round 2's loop, §08 frames 3 and 4).
+// What Home is raising, as a vet visit can answer it (Engines v3 PR-35, CUL-1418;
+// docs/nyx-care-state-requirements.md §3.2, §3.4).
 //
-//   At the vet          Worth raising rows become tickable: "I raised this".
-//   How did it go?      *What Home was raising* — Talked about it · Not this time · Later —
-//                       one row per concern, the ticked ones arriving pre-selected.
+// WHERE THE ANSWER IS GIVEN (Correct the visit row 13, CUL-2825; the PM's ruling on CUL-2941):
+// the Visited face of the one page, one *Talked about it* row per concern still open
+// (`concernsToOffer`, `lib/visitConcernAnswer.ts`). Until row 13 it was a chip row on the
+// retired How did it go? screen, pre-selected from ticks made on the retired notes screen.
 //
 // THE ROWS ARE THE SERVER'S CONCERNS, nothing else. Only a finding the server wrote a care
-// state on is offered (`careStateViewOf`), so with the flag off the list is empty and both
-// screens are exactly what they were. One row per SIGN: chronicity and worsening for one
-// sign share one care state (finding identity), and an answer is per sign (§3.2). Escalations
-// are never rows here: they carry no care state (AC 3).
-//
-// A TICK IS NOT AN ANSWER. It is the owner's note to herself in the exam room, and it only
-// pre-selects "Talked about it" when she finishes the visit. The answer, and the row it
-// writes, happen on "How did it go?" against the visit that screen creates (082 requires a
-// visit source to name its visit, and at the vet there is none yet).
-//
-// SO THE TICK IS DEVICE-LOCAL (the `lib/appointmentAsked.ts` shape: one key, best-effort,
-// cleared by name in `wipeLocalSession`). Storing it on the appointment's `questions` would
-// make it an owner question to every reader of that list (Get ready's list, the "Asked 3 of
-// 4" summary, the prep-note counts). The cost, stated: a tick made on one phone does not
-// pre-select on another; the owner answers there instead.
+// state on is offered (`careStateViewOf`), so with the flag off the list is empty. One row
+// per SIGN: chronicity and worsening for one sign share one care state (finding identity),
+// and an answer is per sign (§3.2). Escalations are never rows here: they carry no care
+// state (AC 3).
 
 export interface HomeConcernRow {
   sign: CareSign;
@@ -87,7 +77,40 @@ export async function readHomeConcerns(petId: string): Promise<HomeConcernRow[] 
   return out;
 }
 
+/** The concerns a visit on `visitedOn` can be asked about: none whose answer could not be
+ *  true for that day (a visit before the concern began, or before it came back). Re-derived
+ *  from the visit's day, so moving the date moves the list with it. Moved here unchanged
+ *  from the retired How did it go? screen (CUL-2825). */
+export function answerableConcerns(rows: readonly HomeConcernRow[], visitedOn: string): HomeConcernRow[] {
+  return rows.filter((r) => r.answerableFrom === null || visitedOn >= r.answerableFrom);
+}
+
+/**
+ * The concerns the Visited face offers *Talked about it* for (CUL-2941, option 1):
+ * answerable for the visit's day, STILL OPEN, and not already answered at this visit.
+ *
+ * "Still open" is Home's own rule (`careStateTakesAnswers`): raised, raised again, or a
+ * booked visit. A concern the server already holds as with the vet or recheck booked is not
+ * offered, which is narrower than the retired screen: a second answer there quiets nothing
+ * and could only re-date the first.
+ */
+export function concernsToOffer(
+  rows: readonly HomeConcernRow[],
+  visitedOn: string,
+  answered: ReadonlySet<string>,
+): HomeConcernRow[] {
+  return answerableConcerns(rows, visitedOn).filter(
+    (r) => careStateTakesAnswers({ state: r.state, sign: r.sign, text: null, backLine: null }) && !answered.has(r.sign),
+  );
+}
+
 // ── The in-room ticks (device-local) ─────────────────────────────────────────────
+//
+// NOTHING WRITES OR READS A TICK ANY MORE (row 13, CUL-2825). The notes screen that set them
+// and the How did it go? screen that turned them into pre-selections both retired, and
+// *Talked about it* is now one press on the visit's page. What stays is the clearing: a
+// phone updated mid-visit can still hold ticks, and they go when their visit is saved and at
+// sign-out, so nothing stored outlives its account.
 
 export const CARE_VISIT_TICKS_STORAGE_KEY = 'nyx.careVisitTicks';
 
@@ -112,29 +135,7 @@ async function readTicks(): Promise<TickStore> {
   }
 }
 
-/** The signs ticked in the room for this appointment. */
-export async function readCareVisitTicks(appointmentId: string): Promise<Set<string>> {
-  return new Set((await readTicks())[appointmentId] ?? []);
-}
-
-/** Tick or untick one sign. Best-effort: a failed write costs one pre-selection. */
-export async function setCareVisitTick(appointmentId: string, sign: CareSign, ticked: boolean): Promise<Set<string>> {
-  const epoch = clearEpoch;
-  const store = await readTicks();
-  const next = new Set(store[appointmentId] ?? []);
-  if (ticked) next.add(sign);
-  else next.delete(sign);
-  if (epoch === clearEpoch) {
-    try {
-      await AsyncStorage.setItem(CARE_VISIT_TICKS_STORAGE_KEY, JSON.stringify({ ...store, [appointmentId]: [...next] }));
-    } catch {
-      // Storage refused the write; the tick still shows for this visit to the screen.
-    }
-  }
-  return next;
-}
-
-/** Forget an appointment's ticks once its visit is saved: they have become answers. */
+/** Forget an appointment's ticks once its visit is saved. */
 export async function clearCareVisitTicksFor(appointmentId: string): Promise<void> {
   const epoch = clearEpoch;
   const store = await readTicks();

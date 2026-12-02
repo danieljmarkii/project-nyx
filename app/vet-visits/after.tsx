@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, type HostInstance, KeyboardAvoidingView, Platform, ScrollView, type ScrollViewInstance, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
 import { Header } from '../../components/ui';
 import { ThemedText } from '../../components/ui/ThemedText';
@@ -15,20 +15,7 @@ import {
   type TrialRow,
 } from '../../components/vetvisits/AfterVisitBody';
 import { VisitSavedMoment } from '../../components/vetvisits/VisitSavedMoment';
-import type { HomeConcernAnswer } from '../../components/vetvisits/AfterVisitBody';
-import {
-  CareAnswerRefused,
-  pushCareAnswers,
-  readVisitCareAnswers,
-  recordCareAnswer,
-  retractVisitCareAnswers,
-} from '../../lib/careAnswers';
-import {
-  clearCareVisitTicksFor,
-  readCareVisitTicks,
-  readHomeConcerns,
-  type HomeConcernRow,
-} from '../../lib/careVisitConcerns';
+import { pushCareAnswers, retractVisitCareAnswers } from '../../lib/careAnswers';
 import { AddMedicationModal, type Regimen } from '../../components/profile/AddMedicationModal';
 import { StartTrialModal } from '../../components/profile/StartTrialModal';
 import { EndTrialReasonSheet, endTrialReasonPrompt } from '../../components/vetvisits/EndTrialReasonSheet';
@@ -65,6 +52,7 @@ import {
 } from '../../lib/visitPaperwork';
 import { useVetContactsOn } from '../../hooks/useVetContacts';
 import { isRemoteChannel, recordNoun } from '../../lib/vetContacts';
+import { visitPageHref } from '../../lib/visitPageDoors';
 import {
   contactAfterEyebrow,
   contactLeaveNote,
@@ -94,6 +82,7 @@ import {
   type VisitSaveSummary,
 } from '../../lib/vetVisitPlan';
 import {
+  channelOf,
   clampVisitDate,
   formatVisitDate,
   formatVisitWeekday,
@@ -151,6 +140,24 @@ type Sheet =
   | { kind: 'recheck'; bookings: NamedRecheckBooking[] | null }
   | null;
 
+// *WHAT DID THE VET SAY?*, AND NOTHING ELSE (Correct the visit row 13, CUL-2825; CV-13.2; the
+// PM's go of 2026-12-02, option 1). This file was "How did it go?" for every visit. That
+// screen retired: a visit is the one page (`app/vet-visits/[id].tsx`), and what this screen
+// did for an exam is the page's sections. It stays as the screen a call, text or email has
+// (Vet contacts §4.3, C1 to C5), which the page does not draw.
+//
+// SO THE ROUTE DECIDES BEFORE THE SCREEN MOUNTS (`AfterVisitRoute`, the default export):
+//   - `?visit=` whose record SAYS phone, text or email: this screen;
+//   - `?visit=` for anything else (an exam, a channel this phone never learned, a row that
+//     is gone, a read that failed): the one page, which has its own states for each;
+//   - `?appointment=` (a booking): the one page, at its face;
+//   - no id: the vet page.
+// The exam branches below are unreachable and kept only until they are cut out
+// (CUL-2825's parked cleanup); `guards/visitDoors.test.ts` pins the gate and the two
+// contact doors that may send here. No care answer is written from this file.
+//
+// What follows is the screen's original account, true of the contact it now serves.
+//
 // "How did it go?" (CUL-902 VV-4; mocks D1 + D2) — the plan becomes records.
 //
 // A PUSHED ROUTE, NOT A MODAL (§8's ruled default). The medication setup and the
@@ -179,7 +186,42 @@ type Sheet =
 // `ensureVisit` returns it and never creates a second row; the fields, the recheck, the
 // paperwork (by visit) and the care answers rebuild from the record; and the plan offers
 // only this visit's own items (R3). `&at=plan` lands on The plan (*Add to the plan*).
-export default function AfterVisitScreen() {
+export default function AfterVisitRoute() {
+  const { appointment: appointmentId, visit: visitId } =
+    useLocalSearchParams<{ appointment?: string; visit?: string }>();
+  // 'contact' only when the RECORD says so; everything else, a failed read included, is the
+  // page's to draw (it retries, and says a missing visit is missing).
+  const [verdict, setVerdict] = useState<'reading' | 'contact' | 'page'>('reading');
+  useEffect(() => {
+    if (!visitId) return;
+    let live = true;
+    readVetVisitDetail(visitId)
+      .then((detail) => {
+        if (live) setVerdict(detail && isRemoteChannel(channelOf(detail.visit.channel)) ? 'contact' : 'page');
+      })
+      .catch((err) => {
+        console.warn('[after-visit] channel read failed:', err);
+        if (live) setVerdict('page');
+      });
+    return () => {
+      live = false;
+    };
+  }, [visitId]);
+
+  if (!visitId) return <Redirect href={appointmentId ? (visitPageHref(appointmentId) as never) : '/vet-visits'} />;
+  if (verdict === 'page') return <Redirect href={visitPageHref(visitId) as never} />;
+  if (verdict === 'reading') {
+    return (
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+        <Header leading="back" onLeadingPress={() => (router.canGoBack() ? router.back() : router.replace('/vet-visits'))} />
+        {/* One local read, over in a frame: no loader is drawn for it (and none is added, C-43). */}
+      </SafeAreaView>
+    );
+  }
+  return <ContactAfterScreen />;
+}
+
+function ContactAfterScreen() {
   const { appointment: appointmentId, visit: reopenId, at, fresh, also } =
     useLocalSearchParams<{ appointment?: string; visit?: string; at?: string; fresh?: string; also?: string }>();
   const reopened = !!reopenId;
@@ -192,6 +234,12 @@ export default function AfterVisitScreen() {
   // The record decides the words (CUL-2830): a call reopened on a phone whose switch is off
   // still reads as a call. The switch gates only the channel chips below.
   const isContact = isRemoteChannel(recordChannel);
+  // Turned back into a visit since the route let this screen in (another phone, or the
+  // contact's own *Edit*): the record is the page's again.
+  const [reopenRead, setReopenRead] = useState(false);
+  useEffect(() => {
+    if (reopenId && reopenRead && !isRemoteChannel(recordChannel)) router.replace(visitPageHref(reopenId) as never);
+  }, [reopenId, reopenRead, recordChannel]);
   // `&fresh=1`: the sheet just saved this contact, so *Done* plays the saved moment (C4, C5)
   // rather than returning, as a reopen of an older record does.
   const justSaved = fresh === '1';
@@ -270,17 +318,6 @@ export default function AfterVisitScreen() {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [summary, setSummary] = useState<VisitSaveSummary | ContactSaveSummary | null>(null);
-  // EN-9 (Engines v3 PR-35): what Home was raising, the owner's answer per sign, and the
-  // signs ticked in the room (they arrive as *Talked about it*). Empty flag-off.
-  const [homeConcerns, setHomeConcerns] = useState<HomeConcernRow[]>([]);
-  const [concernAnswers, setConcernAnswers] = useState<Record<string, HomeConcernAnswer>>({});
-  const tickedSigns = useRef<Set<string>>(new Set());
-  // Signs whose answer this screen already wrote, so a second Save writes nothing twice.
-  const answeredSigns = useRef<Set<string>>(new Set());
-  // A reopen only: the signs this visit's record already answers, which render settled (an
-  // answer is taken back by a retraction, which this screen does not offer).
-  const [answeredOnRecord, setAnsweredOnRecord] = useState<ReadonlySet<string>>(new Set());
-
   // The visit, once it exists. A REF as well as state: `ensureVisit` is awaited from
   // several handlers and each needs the id the instant it is written, not a render
   // later (C-22's reasoning — consumption has to be visible to every closure).
@@ -425,6 +462,7 @@ export default function AfterVisitScreen() {
     setPaperwork(detail.documents.map((d) => d.groupId));
     setContactDocs(detail.documents);
     setRecordChannel((detail.visit.channel ?? null) as VisitChannel | null);
+    setReopenRead(true);
     if (!seeded.current) {
       seeded.current = true;
       const seed: AfterVisitFields = {
@@ -448,28 +486,6 @@ export default function AfterVisitScreen() {
         [formatVisitWeekday(detail.visit.visited_at), detail.visit.clinic_name?.trim()].filter(Boolean).join(' · '),
       );
       setFields(seed);
-      // Awaited, unlike the fresh screen's: "What Home was raising" sits above The plan, and
-      // *Add to the plan*'s scroll measures The plan on its first layout.
-      await Promise.all([
-        readHomeConcerns(forPetId),
-        booking ? readCareVisitTicks(booking.id) : Promise.resolve(new Set<string>()),
-        readVisitCareAnswers(id),
-      ])
-        .then(([rows, ticks, answered]) => {
-          tickedSigns.current = ticks;
-          // Answered already: a second *Done* never writes it again, and the chip says so.
-          answeredSigns.current = new Set(answered);
-          setAnsweredOnRecord(answered);
-          setHomeConcerns(rows ?? []);
-          setConcernAnswers(
-            Object.fromEntries(
-              (rows ?? [])
-                .filter((r) => ticks.has(r.sign) || answered.has(r.sign))
-                .map((r) => [r.sign, 'talked' as const]),
-            ),
-          );
-        })
-        .catch((e) => console.warn('[after-visit] Home concerns read failed:', e));
     }
     setFailed(false);
     setLoaded(true);
@@ -549,20 +565,6 @@ export default function AfterVisitScreen() {
       if (appt) setPaperwork(await readPaperworkFor(appt.id));
 
       if (!seeded.current) {
-        // Seeded once with the form: a re-focus must not undo an answer the owner changed.
-        // Never blocks the screen; an unreadable Signal cache draws no section.
-        void Promise.all([
-          readHomeConcerns(forPetId),
-          appt ? readCareVisitTicks(appt.id) : Promise.resolve(new Set<string>()),
-        ])
-          .then(([rows, ticks]) => {
-            tickedSigns.current = ticks;
-            setHomeConcerns(rows ?? []);
-            setConcernAnswers(
-              Object.fromEntries((rows ?? []).filter((r) => ticks.has(r.sign)).map((r) => [r.sign, 'talked' as const])),
-            );
-          })
-          .catch((e) => console.warn('[after-visit] Home concerns read failed:', e));
         seeded.current = true;
         const prefill = appt ? null : await readVisitPrefill(forPetId);
         setFields({
@@ -1281,47 +1283,10 @@ export default function AfterVisitScreen() {
       // Only what changed since the record last moved: a create that began before the last
       // edit is caught up, and a *Done* with no change writes nothing (R5, AC 16).
       await flushFields();
-      // EN-9 (PR-35): each *Talked about it* is the owner's answer, dated by this visit and
-      // naming it (082 requires a visit source to name its visit). Written before the push
-      // so the visit's landing sends them on (`sendWhatWaitedOnVisits`); the queue holds each
-      // until the visit has landed. *Not this time* and *Later* write nothing (§3.2).
-      const visitedOn = localDateKey(fields.visitedAt);
-      // `note` is state, read by the moment below from this render's closure, so the lines
-      // written here are also carried into the moment directly.
-      const careLines: LinkedLine[] = [];
-      // CUL-2829 instance 1 (Vet contacts R5): a call, text or email answers no warning. Not on
-      // the flag: a contact's channel is a fact of the record, and `recordCareAnswer` refuses
-      // the same write behind this.
-      // Only a record that SAYS in_clinic answers (louder than "not remote": a channel this
-      // screen has not read yet answers nothing).
-      const answerable = recordChannel === 'in_clinic' ? answerableConcerns(homeConcerns, visitedOn) : [];
-      for (const c of answerable) {
-        if (concernAnswers[c.sign] !== 'talked' || answeredSigns.current.has(c.sign)) continue;
-        // Claimed BEFORE the await: a second Save in the same frame passes the `saving` state
-        // guard, and must not write the answer twice (code review). Released if the write fails.
-        answeredSigns.current.add(c.sign);
-        try {
-          await recordCareAnswer({
-            petId,
-            sign: c.sign,
-            source: tickedSigns.current.has(c.sign) ? 'at_vet_tick' : 'visit_answer',
-            anchorOn: visitedOn,
-            vetVisitId: id,
-          });
-        } catch (e) {
-          answeredSigns.current.delete(c.sign);
-          // The record became a contact on another phone after this screen read it: nothing is
-          // written, and nothing is said as written.
-          if (e instanceof CareAnswerRefused) continue;
-          throw e;
-        }
-        const line: LinkedLine = { key: `care:${c.sign}`, title: c.title, note: 'talked about it' };
-        careLines.push(line);
-        note(line);
-      }
-      if (appointment && answeredSigns.current.size > 0) void clearCareVisitTicksFor(appointment.id);
+      // NO CARE ANSWER IS WRITTEN HERE (row 13, CUL-2825; the PM's ruling on CUL-2941). This
+      // screen is a call's, text's or email's now, and a contact answers no warning; *Talked
+      // about it* is given on the visit's own page, through `lib/visitConcernAnswer.ts`.
       syncPendingVetVisits().catch(console.error);
-      if (answeredSigns.current.size > 0) void pushCareAnswers();
 
       // A contact the sheet just saved: its saved moment (C4, C5). The check is earned only
       // when nothing is open for the pet; an unread Signal counts as open (C-12).
@@ -1368,7 +1333,7 @@ export default function AfterVisitScreen() {
           // As of the SAVE, so a course stopped before midnight and saved after it
           // names its day rather than saying "today" (CUL-1092).
           linked: linkedLinesAsOf(
-            [...linked.filter((l) => !careLines.some((c) => c.key === l.key)), ...careLines],
+            linked,
             localDateKey(new Date()),
             (day) => formatVisitDate(day),
           ),
@@ -1448,9 +1413,6 @@ export default function AfterVisitScreen() {
       if (isRemoteChannel(next)) {
         const retracted = await retractVisitCareAnswers(id);
         if (retracted.length > 0) {
-          answeredSigns.current = new Set();
-          setAnsweredOnRecord(new Set());
-          setConcernAnswers({});
           void pushCareAnswers();
           Alert.alert(
             'Home will keep asking',
@@ -1464,14 +1426,6 @@ export default function AfterVisitScreen() {
       syncPendingVetVisits().catch(console.error);
     } catch (err) {
       sayFailed(err, 'channel');
-      // A retraction that failed part-way withdrew some answers: the screen re-reads what still
-      // stands, so it never shows "talked about it" over an answer already taken back.
-      readVisitCareAnswers(id)
-        .then((standing) => {
-          answeredSigns.current = new Set(standing);
-          setAnsweredOnRecord(standing);
-        })
-        .catch((e) => console.warn('[after-visit] care answers re-read failed:', e));
     } finally {
       setChannelBusy(false);
     }
@@ -1635,11 +1589,6 @@ export default function AfterVisitScreen() {
                   busyRow={busyRow}
                   saving={saving}
                   onSave={handleSave}
-                  // A call, text or email answers no warning (R5): nothing to ask about here.
-                  homeConcerns={recordChannel === 'in_clinic' ? answerableConcerns(homeConcerns, localDateKey(fields.visitedAt)) : []}
-                  concernAnswers={concernAnswers}
-                  onConcernAnswer={(c, answer) => setConcernAnswers((prev) => ({ ...prev, [c.sign]: answer }))}
-                  answeredOnRecord={answeredOnRecord}
                   reopened={reopened}
                   visitLabel={reopened ? visitLabel : null}
                   linkedCourseIds={reopened ? linkedCourseIds : undefined}
@@ -1810,13 +1759,6 @@ function toRegimen(course: ActiveCourse): Regimen {
     status: 'active',
     ended_at: null,
   };
-}
-
-/** The concerns a visit on `visitedOn` can be asked about: none whose answer could not be
- *  true for that day (a visit before the concern began, or before it came back). Re-derived
- *  from the date field, so moving the visit date moves the list with it. */
-function answerableConcerns(rows: readonly HomeConcernRow[], visitedOn: string): HomeConcernRow[] {
-  return rows.filter((r) => r.answerableFrom === null || visitedOn >= r.answerableFrom);
 }
 
 const styles = StyleSheet.create({

@@ -9,7 +9,7 @@ import { useAppActive } from '../../hooks/useAppActive';
 import { usePetStore } from '../../store/petStore';
 import { useSyncStore } from '../../store/syncStore';
 import { syncPendingVetAppointments } from '../../lib/sync';
-import { howDidItGoHref } from '../../lib/visitPageDoors';
+import { addQuestionHref, howDidItGoHref, visitPageHref } from '../../lib/visitPageDoors';
 import {
   appointmentTimeKnown,
   cancelVetAppointment,
@@ -46,7 +46,7 @@ import { hasAskedAboutAppointment, markAppointmentAsked } from '../../lib/appoin
 //     breath as asking about it — which is D1's own test for a confirmation ("a
 //     control that writes a row the app could already describe");
 //   • it opens no form and starts no record, which is D1's test for the second door
-//     it forbids. *Add a question* is a DOOR into Get ready for exactly this reason:
+//     it forbids. *Add a question* is a DOOR onto the visit's page for exactly this reason:
 //     the typing happens where the other questions live, not on Home;
 //   • the row it touches reaches no count, coverage line, Patterns panel or engine
 //     input — `guards/visitReaders.test.ts` is what makes that structural rather
@@ -194,7 +194,9 @@ export function AppointmentStrip() {
     await markAppointmentAsked(id, new Date().toISOString());
   };
 
-  const openGetReady = () => router.push({ pathname: '/rundown', params: { appointmentId: id } });
+  // *Get ready* is the one page at its Booked face (row 13, CUL-2825): the label names the
+  // job, the door is the page every other door opens. A navigation, as it always was.
+  const openGetReady = () => router.push(visitPageHref(id) as never);
   // The same route and param the ask's *Yes* takes, so the notes typed in the room seed
   // the capture and the save links the booking (CUL-949). A NAVIGATION and nothing else:
   // it spends no ask (the ask belongs to the passed-day face, and backing out of the
@@ -268,12 +270,12 @@ export function AppointmentStrip() {
               : { ...view, when: `Did ${view.day}’s visit happen?` }
         }
         // On BOTH faces (CUL-987 D1). On the ask it is the door for the answer the two
-        // buttons do not offer — "it moved" — through Get ready's ⋯ *Change*. A
+        // buttons do not offer — "it moved" — through the page's ⋯ *Change*. A
         // navigation, not a write: this file's one write is still *It didn't*.
         //
         // Except on *Back from the vet?*: the title asks a question, and the biggest
         // thing on the card answers it, so the block goes where the door goes and its
-        // hint says so. Get ready (and *Change*) stays reachable from the visits list.
+        // hint says so. *Change* stays reachable from the page's ⋯.
         onPress={back ? openHowDidItGo : openGetReady}
         hint={back ? 'Opens this visit, to add what the vet said and save it' : undefined}
       />
@@ -286,12 +288,10 @@ export function AppointmentStrip() {
           <>
             <Door label="Get ready" primary onPress={openGetReady} />
             {/* A DOOR, not a sheet. Home carries no form (see the header): the
-                question is typed in Get ready, beside the ones already there. */}
+                question is typed on the visit's page, beside the ones already there. */}
             <Door
               label="Add a question"
-              onPress={() =>
-                router.push({ pathname: '/rundown', params: { appointmentId: id, ask: '1' } })
-              }
+              onPress={() => router.push(addQuestionHref(id))}
             />
           </>
         ) : (

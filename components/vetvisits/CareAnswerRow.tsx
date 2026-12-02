@@ -10,9 +10,15 @@ import { ThemedText } from '../ui/ThemedText';
 // stored, and a count read from today's Signal would date a present number to a past visit
 // (C-3). So the title is the sign's own name and the line is the day.
 //
-// THE ACTION ONLY EVER MAKES HOME LOUDER. *Show on Home again* takes the answer back, and
-// the concern is raised again on the server's next run. The way back from a mistaken tap is
-// the snackbar's *Undo*, offered by the host (one safety net, C-21).
+// THE DEFAULT ACTION ONLY EVER MAKES HOME LOUDER. *Show on Home again* takes the answer back,
+// and the concern is raised again on the server's next run. The way back from a mistaken tap
+// is the snackbar's *Undo*, offered by the host (one safety net, C-21).
+//
+// THE SAME ROW ASKS THE QUESTION (row 13, CUL-2825; CUL-2941 option 1). For a concern Home is
+// still raising, the host passes `actionLabel={TALKED_ABOUT_IT}`: the title is the same sign
+// name and the press gives the answer. That is the quieter direction, so the host's writer
+// re-reads the record at the press (`lib/visitConcernAnswer.ts`); once given, the answer is
+// this row with its default action, which is its one way back.
 
 interface Props {
   /** The sign in the app's own words ("Vomit"). */
@@ -20,14 +26,17 @@ interface Props {
   /** The day the answer is dated and what it does (`visitCareAnswerLine`). */
   detail: string;
   onShowAgain: () => void;
-  /** The retraction this row started is in flight. */
+  /** The write this row started is in flight. */
   busy?: boolean;
+  /** The action's words; the default takes an answer back. */
+  actionLabel?: string;
   testID?: string;
 }
 
 export const SHOW_ON_HOME_AGAIN = 'Show on Home again';
+export const TALKED_ABOUT_IT = 'Talked about it';
 
-export function CareAnswerRow({ title, detail, onShowAgain, busy = false, testID }: Props) {
+export function CareAnswerRow({ title, detail, onShowAgain, busy = false, actionLabel = SHOW_ON_HOME_AGAIN, testID }: Props) {
   return (
     <View style={styles.row} testID={testID}>
       <View style={styles.text} accessible accessibilityLabel={`${title}, ${detail}`}>
@@ -42,11 +51,11 @@ export function CareAnswerRow({ title, detail, onShowAgain, busy = false, testID
         accessibilityRole="button"
         // A true `disabled` claim (the control exists, its write is in flight), so the label
         // says why (C-7).
-        accessibilityLabel={busy ? `Saving, ${title}` : `${SHOW_ON_HOME_AGAIN}, ${title}`}
+        accessibilityLabel={busy ? `Saving, ${title}` : `${actionLabel}, ${title}`}
         accessibilityState={{ disabled: busy }}
         testID={testID ? `${testID}-action` : undefined}
       >
-        <ThemedText style={styles.actionLabel}>{SHOW_ON_HOME_AGAIN}</ThemedText>
+        <ThemedText style={styles.actionLabel}>{actionLabel}</ThemedText>
       </TouchableOpacity>
     </View>
   );

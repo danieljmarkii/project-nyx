@@ -10,10 +10,14 @@ import { focusAccessibility } from '../../lib/a11yFocus';
 import {
   formatVisitDate,
   type LocalVetVisit,
+  type VisitChannel,
   type VisitDateCrossing,
   type VisitDetailsPatch,
 } from '../../lib/vetVisits';
+import { CHANNEL_OPTIONS, CHANNEL_QUESTION } from '../../lib/vetContactSheet';
+import { ChipGroup } from '../ui/ChipGroup';
 import { PrimaryButton } from '../ui/PrimaryButton';
+import { SectionLabel } from '../ui/SectionLabel';
 import { TextField } from '../ui/TextField';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
@@ -76,6 +80,14 @@ interface Props {
    * question's panel writes what is typed first). Absent for a panel kind, nothing opens.
    */
   panel?: { node: ReactNode; onRequestClose: () => void } | null;
+  /**
+   * The menu's channel row (CUL-2835, moved from the retired How did it go? screen by row
+   * 13): Phone, Text or Email says this visit was a contact. Absent, no row is drawn, which
+   * is every account without the vet contacts switch.
+   */
+  onWasContact?: (channel: VisitChannel) => void;
+  /** The channel write is in flight. */
+  channelBusy?: boolean;
 }
 
 const TITLES: Record<VisitSheetKind, (petName: string) => string> = {
@@ -96,6 +108,7 @@ function dayToDate(day: string): Date {
 
 export function VisitSheet({
   kind, visit, petName, onClose, onShare, onSave, onPickDate, crossing, onKeepDate, onTakeOff, dateBusy = false, dateNote, panel = null,
+  onWasContact, channelBusy = false,
 }: Props) {
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
@@ -224,6 +237,21 @@ export function VisitSheet({
               >
                 <ThemedText style={styles.menuLabel}>Share</ThemedText>
               </TouchableOpacity>
+              {onWasContact ? (
+                <View testID="visit-menu-channel">
+                  <SectionLabel label={CHANNEL_QUESTION} style={styles.channelLabel} />
+                  <ChipGroup
+                    options={CHANNEL_OPTIONS.map((o) => ({ value: o.value, label: o.label, accessibilityLabel: o.spoken }))}
+                    value="in_clinic"
+                    onChange={(next) => {
+                      if (next && next !== 'in_clinic') onWasContact(next as VisitChannel);
+                    }}
+                    allowDeselect={false}
+                    disabled={channelBusy}
+                    accessibilityLabel={CHANNEL_QUESTION}
+                  />
+                </View>
+              ) : null}
             </View>
           ) : null}
 
@@ -395,6 +423,7 @@ const styles = StyleSheet.create({
     letterSpacing: theme.trackingTight,
   },
   menu: { marginTop: theme.space1 },
+  channelLabel: { marginTop: theme.space2 },
   menuRow: { minHeight: theme.hitTarget, justifyContent: 'center' },
   menuLabel: {
     fontSize: theme.textMD,
