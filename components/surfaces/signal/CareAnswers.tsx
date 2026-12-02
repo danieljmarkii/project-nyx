@@ -285,14 +285,17 @@ export const TAKEN_BACK = 'Taken back. Home will ask about it again.';
  *  reason. Nothing was written; the concern still asks. */
 export const VISIT_ANSWER_REFUSED = {
   title: 'That wasn’t saved',
-  contact: 'That visit is saved as a call, text or email now, so it doesn’t answer this.',
+  contact: 'That visit is saved as a call, text or email now, so it doesn’t answer this. Home will keep asking.',
+  notExam: 'That visit isn’t saved as an in-person visit, so it doesn’t answer this. Home will keep asking.',
   answered: 'That visit already has this answer saved.',
-  changed: 'The visit’s date changed since this was asked, so nothing was saved.',
+  changed: 'Something about that visit changed since this was asked, so nothing was saved. Home will keep asking.',
 } as const;
 
 function visitAnswerRefusedBody(e: VisitAnswerNotWritten | CareAnswerRefused): string {
-  if (e instanceof CareAnswerRefused || e.reason === 'not_exam') return VISIT_ANSWER_REFUSED.contact;
+  if (e instanceof CareAnswerRefused) return VISIT_ANSWER_REFUSED.contact;
+  if (e.reason === 'not_exam') return VISIT_ANSWER_REFUSED.notExam;
   if (e.reason === 'answered') return VISIT_ANSWER_REFUSED.answered;
+  // gone, not_yet, not_offered, unread: the record moved under the question.
   return VISIT_ANSWER_REFUSED.changed;
 }
 

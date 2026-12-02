@@ -1124,10 +1124,12 @@ function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg
     if (a.id === exceptId) continue
     // CUL-2957 (adversarial pass on CUL-2934 A): an answer refused because its visit is no longer
     // an exam on its day was, until the correction, the one the step tested, pair arm included.
-    // Its pair re-raise is replayed with the step's own inputs, so the correction can never make
-    // the record quieter than that answer was (an older answer taking over and hiding "back
-    // because the cough turned chronic"). The pair reads the lane as it stands now, so it is
-    // replayed only for these answers; a retracted one stays as documented above.
+    // Its pair re-raise is replayed with the step's own inputs, so a refusal the phone did not
+    // also take back cannot hand the concern to an older answer that hides "back because the
+    // cough turned chronic". The pair reads the lane as it stands now and is dated today, so an
+    // answer this phone ALSO retracted on an earlier day stops at `retractedBy` below: that is the
+    // retraction class, CUL-2964, still open. Known residual (LOUD, CUL-2957's PR): the replayed
+    // day is today on every run, so the marker moves forward until an answer dated after it.
     const pair = answerStandsOnAnExam(a) ? NO_PAIR : pairInputs(sign, a, args, chronicOnset)
     const rr = findReRaise({ sign, ack: a, reference: referenceFor(sign, a, ix, cfg, tz), ix, args, cfg, ...pair })
     if (!rr) continue
