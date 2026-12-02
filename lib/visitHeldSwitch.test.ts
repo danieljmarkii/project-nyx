@@ -58,6 +58,28 @@ describe('the held switch', () => {
     expect(await readHeldSwitch('v-1')).toEqual({ trialId: 't-1' });
   });
 
+  it('a read that throws is not an empty store: the hold does not land and no other visit is erased', async () => {
+    await holdSwitch('v-1', { trialId: 't-1' });
+    (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
+    expect(await holdSwitch('v-2', { trialId: 't-2' })).toBe(false);
+    expect(await readHeldSwitch('v-1')).toEqual({ trialId: 't-1' });
+    expect(await readHeldSwitch('v-2')).toBeNull();
+  });
+
+  it('a write that fails says so: the hold resolves false', async () => {
+    (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('full'));
+    expect(await holdSwitch('v-1', { trialId: 't-1' })).toBe(false);
+    expect(await holdSwitch('v-1', { trialId: 't-1' })).toBe(true);
+  });
+
+  it('a forget over a read that throws erases nothing', async () => {
+    await holdSwitch('v-1', { trialId: 't-1' });
+    await holdSwitch('v-2', { trialId: 't-2' });
+    (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
+    await forgetHeldSwitch('v-1');
+    expect(await readHeldSwitch('v-2')).toEqual({ trialId: 't-2' });
+  });
+
   it.each([[null], ['t-1'], [{}], [{ trialId: '' }], [{ trialId: 4 }]])('a damaged entry %p is dropped', (value) => {
     expect(parseHeldSwitch(value)).toBeNull();
   });

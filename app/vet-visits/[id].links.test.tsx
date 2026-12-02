@@ -235,6 +235,21 @@ describe('a held switch on the Visited face (CUL-2951, code review)', () => {
     expect(notices(alert)).toBe(1);
   });
 
+  it('on a call, *Set it up* goes to the contact screen’s plan, which owns the setup there', async () => {
+    const { Alert } = require('react-native');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockContactsOn = true;
+    const base = withLinks();
+    mockDetail = { ...base, visit: { ...base.visit, channel: 'phone' } };
+    // A call draws the contact body, not the visit page's testID.
+    render(<VetVisitScreen />);
+    await waitFor(() => expect(notices(alert)).toBe(1));
+    const call = alert.mock.calls.find((c) => c[0] === NOT_SET_UP)!;
+    const setUp = (call[2] as Array<{ text: string; onPress?: () => void }>).find((b) => b.text === 'Set it up')!;
+    act(() => setUp.onPress!());
+    expect(router.push).toHaveBeenCalledWith(`/vet-visits/after?visit=${SEP_16_VISIT_ID}&at=plan`);
+  });
+
   it('*Something new* → a trial: the setup closed early names the held switch again', async () => {
     const { Alert } = require('react-native');
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);

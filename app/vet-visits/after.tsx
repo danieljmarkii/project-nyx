@@ -1011,6 +1011,9 @@ function ContactAfterScreen() {
           endedOn,
         });
       }
+      // A later answer replaces a *Switched* held for this visit (CUL-2951): the owner said
+      // what the vet decided after all, so the visit page must not name a switch she took back.
+      void forgetHeldSwitch(id);
       setTrialVerdict(verdict);
       note(
         verdict === 'ended'

@@ -150,11 +150,12 @@ export async function saveVisitOnTheDay(input: DaySaveInput): Promise<DaySaveRes
   // starts the new one. So it is held for the VISIT, awaited before the booking's entry is
   // dropped, and the visit page names it until a trial starts (CUL-2951, ruling (a)). A kill
   // between the two leaves both held, never neither.
-  if (planOutcome.kind === 'switch_pending' && plan) {
-    await holdSwitch(visitId, { trialId: plan.trialId });
-  }
+  // A hold that did not land keeps the booking's choice instead: the visit page then says
+  // on its next open that it was not written, never nothing (adversarial pass).
+  const switchHeld =
+    planOutcome.kind === 'switch_pending' && plan ? await holdSwitch(visitId, { trialId: plan.trialId }) : true;
   // The choice is written, held for the visit, or its outcome is in hand for the host to say.
-  forgetDayPlan(appointment.id).catch(console.error);
+  if (switchHeld) forgetDayPlan(appointment.id).catch(console.error);
 
   // Best-effort per document, through Vet Files' own writer: the document is already filed
   // under the pet either way, and a link that fails must not take the visit with it.

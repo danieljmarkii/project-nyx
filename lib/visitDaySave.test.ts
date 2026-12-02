@@ -62,8 +62,9 @@ jest.mock('./visitDayPlan', () => ({
 // The order is the claim (CUL-2951): the switch is held for the visit BEFORE the booking's
 // choice is dropped, so a kill between the two leaves one of them held, never neither.
 const mockOrder: string[] = [];
-const mockHoldSwitch = jest.fn(async (visitId: string, _held: { trialId: string }) => {
+const mockHoldSwitch = jest.fn(async (visitId: string, _held: { trialId: string }): Promise<boolean> => {
   mockOrder.push(`hold:${visitId}`);
+  return true;
 });
 jest.mock('./visitHeldSwitch', () => ({
   holdSwitch: (visitId: string, held: { trialId: string }) => mockHoldSwitch(visitId, held),
@@ -299,6 +300,15 @@ describe('saveVisitOnTheDay: the plan writes at Save, link first (CV-11.4)', () 
     await save({ verdict: 'switched', trialId: 't-1' });
     expect(mockHoldSwitch).toHaveBeenCalledWith('v-new', { trialId: 't-1' });
     expect(mockOrder).toEqual(['hold:v-new', `forget:${all('vet_appointments')[0].id}`]);
+  });
+
+  it('a hold that did not land keeps the booking’s choice, so the visit page names it (adversarial pass)', async () => {
+    seedBooking();
+    seedTrial();
+    mockHoldSwitch.mockResolvedValueOnce(false);
+    const res = await save({ verdict: 'switched', trialId: 't-1' });
+    expect(res.plan).toEqual({ kind: 'switch_pending' });
+    expect(mockForgetPlan).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -267,7 +267,7 @@ export default function VetVisitScreen() {
   // old trial still runs and the vet report would read it as *Keep* with no stop reason. A new
   // trial running (from here or the Pet tab) means the switch is done: dropped without a word.
   // A trial read that does not answer leaves the switch held and says nothing (C-12).
-  const nameHeldSwitch = useCallback(async (visitId: string, petId: string, again = false) => {
+  const nameHeldSwitch = useCallback(async (visitId: string, petId: string, contact: boolean, again = false) => {
     if (setupWanted.current) return;
     // Claimed before any await, so two reads in flight name it once. *again* is the setup
     // closing early: the owner has just left it, so it is said whatever this focus said.
@@ -297,7 +297,13 @@ export default function VetVisitScreen() {
     Alert.alert(notice.title, notice.body, [
       { text: 'Later', style: 'cancel' },
       { text: 'It wasn’t switched', onPress: () => void forgetHeldSwitch(visitId) },
-      { text: 'Set it up', onPress: () => openTrialSetup(true) },
+      {
+        text: 'Set it up',
+        // A call, text or email draws no setup here: its plan is the contact screen's (line
+        // above, *Add to the plan*), and the setup there holds and drops the switch too.
+        onPress: () =>
+          contact ? router.push(`/vet-visits/after?visit=${visitId}&at=plan`) : openTrialSetup(true),
+      },
     ]);
   }, [openTrialSetup]);
 
@@ -355,7 +361,10 @@ export default function VetVisitScreen() {
           );
         }
       }
-      if (read) await nameHeldSwitch(read.visit.id, read.visit.pet_id).catch(console.error);
+      if (read) {
+        const contact = isRemoteChannel(channelOf(read.visit.channel));
+        await nameHeldSwitch(read.visit.id, read.visit.pet_id, contact).catch(console.error);
+      }
       setRecheckBooking(recheck);
       setCareAnswers(answers ?? []);
       setCareAnswersKnown(answers !== null);
@@ -1266,7 +1275,7 @@ export default function VetVisitScreen() {
             openTrialSetup(false);
             // Closed early, the switch is still held: named now, not only on the next open.
             // After a start it is already dropped, so this says nothing.
-            void nameHeldSwitch(detail.visit.id, detail.visit.pet_id, true).catch(console.error);
+            void nameHeldSwitch(detail.visit.id, detail.visit.pet_id, false, true).catch(console.error);
           }}
           onStarted={() => {
             // A trial started: the switch is on the record, so it is held no longer. Queued

@@ -35,15 +35,23 @@ export function parseHeldSwitch(value: unknown): HeldSwitch | null {
   return { trialId: v.trialId };
 }
 
-async function readStore(): Promise<Record<string, HeldSwitch>> {
+/**
+ * The store, and whether the read answered. A read that threw is NOT an empty store
+ * (adversarial pass, CUL-2951): a write built on it would erase every other visit's switch.
+ */
+async function readStore(): Promise<{ store: Record<string, HeldSwitch>; answered: boolean }> {
   let raw: string | null = null;
   try {
     raw = await AsyncStorage.getItem(VISIT_HELD_SWITCH_STORAGE_KEY);
   } catch (e) {
-    // Read as nothing held: the page then says nothing, which claims nothing.
+    // A reader sees nothing held, which claims nothing; a writer does not write.
     console.warn('[visitHeldSwitch] read failed:', e);
-    return {};
+    return { store: {}, answered: false };
   }
+  return { store: parseStore(raw), answered: true };
+}
+
+function parseStore(raw: string | null): Record<string, HeldSwitch> {
   if (!raw) return {};
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -60,46 +68,54 @@ async function readStore(): Promise<Record<string, HeldSwitch>> {
   }
 }
 
-async function writeStore(store: Record<string, HeldSwitch>): Promise<void> {
+/** Whether the write landed: a caller that drops something else on the strength of it asks. */
+async function writeStore(store: Record<string, HeldSwitch>): Promise<boolean> {
   try {
     await AsyncStorage.setItem(VISIT_HELD_SWITCH_STORAGE_KEY, JSON.stringify(store));
+    return true;
   } catch (e) {
-    // Best-effort: the setup is open on screen when this is written.
     console.warn('[visitHeldSwitch] write failed:', e);
+    return false;
   }
 }
 
 // One write at a time: a hold and a forget in one frame are two read-modify-writes of one key.
-let chain: Promise<void> = Promise.resolve();
-function queued(op: () => Promise<void>): Promise<void> {
-  chain = chain.then(op, op);
-  return chain;
+let chain: Promise<unknown> = Promise.resolve();
+function queued<T>(op: () => Promise<T>): Promise<T> {
+  const run = chain.then(op, op);
+  chain = run.catch(() => undefined);
+  return run;
 }
 
 /** The switch held for this visit, or null. */
 export async function readHeldSwitch(visitId: string): Promise<HeldSwitch | null> {
   await chain;
-  return (await readStore())[visitId] ?? null;
+  return (await readStore()).store[visitId] ?? null;
 }
 
-/** Hold a switch for the visit, replacing any before it. */
-export function holdSwitch(visitId: string, held: HeldSwitch): Promise<void> {
+/**
+ * Hold a switch for the visit, replacing any before it. Resolves false when it did not land
+ * (the store could not be read, or the write failed): Save then keeps the booking's choice,
+ * so the switch is still named as not written on the visit's next open.
+ */
+export function holdSwitch(visitId: string, held: HeldSwitch): Promise<boolean> {
   return queued(async () => {
-    const store = await readStore();
+    const { store, answered } = await readStore();
+    if (!answered) return false;
     // Delete before set, so the touched visit moves to the end and the prune drops the oldest.
     delete store[visitId];
     store[visitId] = held;
     const keys = Object.keys(store);
     for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_TRACKED_VISITS))) delete store[stale];
-    await writeStore(store);
+    return writeStore(store);
   });
 }
 
 /** Drop the visit's switch: a trial started, the owner took it back, or the visit is gone. */
 export function forgetHeldSwitch(visitId: string): Promise<void> {
   return queued(async () => {
-    const store = await readStore();
-    if (!(visitId in store)) return;
+    const { store, answered } = await readStore();
+    if (!answered || !(visitId in store)) return;
     delete store[visitId];
     await writeStore(store);
   });
