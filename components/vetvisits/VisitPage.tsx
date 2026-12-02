@@ -7,7 +7,7 @@ import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
 import { CareAnswerRow, TALKED_ABOUT_IT } from './CareAnswerRow';
 import type { VisitFace } from './FaceLine';
-import { PlanActionRow, PlanDoorRow, PlanSettledRow } from './PlanRows';
+import { PlanActionRow, PlanDoorRow } from './PlanRows';
 import { QuestionRow } from './QuestionRow';
 import { VisitPageHeader } from './VisitPageHeader';
 import { visitDocumentLabel } from './VisitDetailBody';

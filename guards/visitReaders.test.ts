@@ -1071,8 +1071,9 @@ const EXAM_SITES: Record<string, number> = {
   // The report window's visit days on the phone; Rundown's "since the last visit" reads it.
   // (Its masking sibling, CONTACT_DAYS_SQL, is anyContact: a call can start a masking drug.)
   'lib/visitWindow.ts': 1,
-  // The care questions' latest visit.
-  'lib/careAnswers.ts': 1,
+  // The care questions' latest visit, and `readExamForAnswer`: whose visit and what day, for
+  // the *Talked about it* offer (CUL-2825; only an exam is offered a concern to answer).
+  'lib/careAnswers.ts': 2,
   // `readVisitPrefill` (a booking is clinic only) and `readVisitConsequence` ("is this the
   // latest visit", the window's question).
   'lib/vetVisits.ts': 2,
