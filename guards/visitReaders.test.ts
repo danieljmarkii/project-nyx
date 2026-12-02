@@ -347,7 +347,9 @@ const ALLOWED: Record<string, { kinds: readonly Kind[]; why: string }> = {
       'when it was written. CUL-2841 (Vet contacts PR-09) adds the answer\'s vet_visit_id and ' +
       'one read of those visits by `id, channel, deleted_at` ONLY, so an answer about a call, ' +
       'text or email (or a deleted or missing visit) never stands a concern down: the link ' +
-      'resolves a source, never a date or a count. CUL-2652 adds the pet\'s appointments by DATE ' +
+      'resolves a source, never a date or a count. CUL-2934 ruling A (CUL-2957) adds that ' +
+      'read\'s `visited_at`, compared only with the answer\'s own `anchor_on`: an answer whose ' +
+      'visit has moved stops standing. An equality check, never a window, a date shown or a count. CUL-2652 adds the pet\'s appointments by DATE ' +
       '(`scheduled_at`, `cancelled_at`, `deleted_at`, the three AC 10 as amended names), ' +
       'so a booked visit within 30 days quiets a "worth booking" ask. CUL-2793 (PM go, ' +
       '2026-11-15) adds `reason`, reduced at the mapping line to one boolean so a booking the ' +
@@ -739,9 +741,10 @@ describe('AC 10 — visit data never reaches a count, a coverage line or an engi
 const SHELL = 'supabase/functions/generate-signal/index.ts';
 const SHELL_COLUMNS: Record<string, readonly (readonly string[])[]> = {
   // CUL-2765: the exam's day and the last contact's, both `visited_at` alone. CUL-2841: an answer's
-  // visit by `id, channel, deleted_at`, so a visit answer stands only on an exam. A read must match
-  // ONE of a table's sanctioned sets exactly.
-  vet_visits: [['visited_at'], ['id', 'channel', 'deleted_at']],
+  // visit by `id, channel, deleted_at`, so a visit answer stands only on an exam. CUL-2934 ruling A
+  // (CUL-2957): that read adds `visited_at`, so an answer stands only while its visit is still dated
+  // its `anchor_on`. A read must match ONE of a table's sanctioned sets exactly.
+  vet_visits: [['visited_at'], ['id', 'channel', 'deleted_at'], ['id', 'channel', 'deleted_at', 'visited_at']],
   // EN-9 (PR-23): AC 10 as amended lets the shell read "the owner's acknowledgement rows, by
   // explicit column list". The anchor IS the date; `vet_visit_id` (CUL-2841) only resolves the
   // answer's source through the read above, never a date.

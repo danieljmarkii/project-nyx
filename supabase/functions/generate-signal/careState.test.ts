@@ -9,6 +9,7 @@ import { assert, assertEquals, assertStrictEquals } from 'https://deno.land/std@
 import { LANE_SYMPTOM_TYPES, type Finding, type SymptomType } from './detection.ts'
 import { careClaimReason } from '../../../lib/careClaimScreens.ts'
 import {
+  answerStandsOnAnExam,
   binomialUpperTail,
   CARE_STATE_CONFIG,
   careStateOf,
@@ -21,6 +22,7 @@ import {
   readPriorCare,
   rateTestFires,
   type AckFact,
+  type AckVisitFact,
   type CareRecord,
   type CareStateArgs,
   type CareStateFact,
@@ -52,19 +54,24 @@ const everyNth = (n: number, from: number, to = 0) => {
 }
 const range = (from: number, to: number) => everyNth(1, from, to)
 
-function ack(over: Partial<AckFact> & { daysAgo: number }): AckFact {
+// A fixture's visit may leave its day out: it is then the answer's own day, so the visit still stands
+// unless the test moves it (CUL-2934 A). A test that names `visitedOn` is testing the date.
+type VisitIn = Omit<AckVisitFact, 'visitedOn'> & { visitedOn?: string | null }
+function ack(over: Omit<Partial<AckFact>, 'visit'> & { daysAgo: number; visit?: VisitIn | null }): AckFact {
+  const anchorOn = over.anchorOn ?? dayOf(over.daysAgo)
+  const visit = over.visit !== undefined ? over.visit : { channel: 'in_clinic', deleted: false }
   return {
     id: over.id ?? `ack-${over.daysAgo}`,
     sign: over.sign ?? 'vomit',
     source: over.source ?? 'my_vet_knows',
-    anchorOn: over.anchorOn ?? dayOf(over.daysAgo),
+    anchorOn,
     createdAt: over.createdAt ?? at(over.daysAgo, 19),
     retracts: over.retracts ?? null,
     trial: over.trial ?? null,
     course: over.course ?? null,
     // CUL-2841: every fixture's visit is an exam unless the test says otherwise, so each pinned
     // result below is also the differential: with no contact anywhere, nothing moves.
-    visit: over.visit !== undefined ? over.visit : { channel: 'in_clinic', deleted: false },
+    visit: visit === null ? null : { ...visit, visitedOn: visit.visitedOn !== undefined ? visit.visitedOn : anchorOn },
   }
 }
 
@@ -1285,7 +1292,7 @@ Deno.test('CUL-2662: readPriorCare reads a carry as a raised fact holding its la
 // ── CUL-2841: a visit answer stands only on an exam ──
 
 Deno.test('CUL-2841: an answer about the Sep 18 exam stands the concern down; corrected to a call, text or email, deleted, missing or unknown, it does not', () => {
-  const visitAns = (visit: AckFact['visit'], source: 'visit_answer' | 'at_vet_tick' = 'visit_answer') =>
+  const visitAns = (visit: VisitIn | null, source: 'visit_answer' | 'at_vet_tick' = 'visit_answer') =>
     ack({ id: 'v', daysAgo: 12, source, anchorOn: '2026-09-18', visit })
   const exam = { channel: 'in_clinic', deleted: false }
   for (const source of ['visit_answer', 'at_vet_tick'] as const) {
@@ -1299,7 +1306,7 @@ Deno.test('CUL-2841: an answer about the Sep 18 exam stands the concern down; co
       ['a NULL channel', { channel: null, deleted: false }],
       ['a deleted exam', { channel: 'in_clinic', deleted: true }],
       ['no visit found', null],
-    ] as [string, AckFact['visit']][]) {
+    ] as [string, VisitIn | null][]) {
       const t = stateOf({ symptoms: STABLE, acks: [visitAns(visit, source)] })
       assertEquals([t.state, t.ackId, t.text], ['raised', null, null], `${source} on ${why}`)
     }
@@ -1329,7 +1336,7 @@ Deno.test('CUL-2841: a corrected call never covers an older answer\'s re-raise (
   const control = stateOf({ symptoms, acks: [a, examK], record: { history: null } })
   assertEquals([control.state, control.ackId, 'raisedAgainAt' in control], ['with_vet', 'k', false], 'control: on an exam it covers')
   // The same answer once its visit is a call: it never stood, so the older answer's re-raise stands.
-  const callK = { ...examK, visit: { channel: 'phone', deleted: false } }
+  const callK = { ...examK, visit: { channel: 'phone', deleted: false, visitedOn: examK.anchorOn } }
   const s = stateOf({ symptoms, acks: [a, callK], record: { history: null } })
   assertStrictEquals(s.state === 'with_vet' || s.state === 'recheck_booked' || s.state === 'visit_booked', false, s.state)
   assertStrictEquals(s.ackId === 'k', false)
@@ -1344,7 +1351,7 @@ Deno.test('CUL-2841: a corrected call never covers an older answer\'s re-raise (
 
 Deno.test('CUL-2841 adv pass 1 B1: a passed booking never stands in for a visit answer refused as not an exam', () => {
   const passed = { appointments: [apptAt({ id: 'sep-27', daysAhead: -3 })] }
-  const answer = (visit: AckFact['visit'], over: Partial<AckFact> = {}) =>
+  const answer = (visit: VisitIn | null, over: Omit<Partial<AckFact>, 'visit'> = {}) =>
     ack({ id: 'v', daysAgo: 2, source: 'visit_answer', anchorOn: dayOf(3), visit, ...over })
   const call = { channel: 'phone', deleted: false }
   // Control: on an exam it is an answer; with no answer at all the passed booking quiets as designed.
@@ -1370,6 +1377,93 @@ Deno.test('CUL-2841 adv pass 1 B1: a passed booking never stands in for a visit 
   assertStrictEquals(stateOf({ symptoms: STABLE, record: { appointments: [apptAt({ daysAhead: 7 })] } }).state, 'visit_booked')
 })
 
+// ── CUL-2934 ruling A (CUL-2957 instance 1): a visit answer stands only on its visit's CURRENT day ──
+// Proven by mutation: dropping the `visitedOn === anchorOn` line from `answerStandsOnAnExam` reds
+// every "raised" / "raised_again" line below, and each control stays green.
+
+Deno.test('CUL-2934 A: the predicate — an exam answer stands only while the visit is still dated its anchor', () => {
+  const a = (visit: AckVisitFact | null, source: AckFact['source'] = 'visit_answer') => ({ source, anchorOn: '2026-09-18', visit })
+  assertStrictEquals(answerStandsOnAnExam(a({ channel: 'in_clinic', deleted: false, visitedOn: '2026-09-18' })), true, 'control: same day')
+  for (const visitedOn of ['2026-09-17', '2026-09-19', '2026-08-18', null, '', '2026-09-18T00:00:00Z']) {
+    assertStrictEquals(answerStandsOnAnExam(a({ channel: 'in_clinic', deleted: false, visitedOn })), false, `visit now ${visitedOn}`)
+    assertStrictEquals(answerStandsOnAnExam(a({ channel: 'in_clinic', deleted: false, visitedOn }, 'at_vet_tick')), false, `tick, visit now ${visitedOn}`)
+  }
+  // An answer that names no visit is untouched, whatever a stray visit fact says.
+  assertStrictEquals(answerStandsOnAnExam(a({ channel: 'in_clinic', deleted: false, visitedOn: '2026-01-01' }, 'my_vet_knows')), true)
+})
+
+Deno.test('CUL-2934 A: a visit moved EARLIER, before the vomiting began, stands nothing down', () => {
+  // Vomiting from Sep 14 (16 days ago). Visit saved as Sep 20, answered that day, then corrected to Sep 10.
+  const symptoms = events('vomit', everyNth(2, 16, 0))
+  const answer = (visitedOn: string) =>
+    ack({ id: 'v', daysAgo: 10, source: 'visit_answer', anchorOn: dayOf(10), visit: { channel: 'in_clinic', deleted: false, visitedOn } })
+  const control = stateOf({ symptoms, acks: [answer(dayOf(10))] })
+  assertEquals([control.state, control.ackId], ['with_vet', 'v'], 'control: the visit still dated Sep 20')
+  const moved = stateOf({ symptoms, acks: [answer(dayOf(20))] })
+  assertEquals([moved.state, moved.ackId, moved.text], ['raised', null, null])
+})
+
+Deno.test('CUL-2934 A: a visit moved LATER keeps no answer about the old reference month', () => {
+  for (const shift of [1, 5]) {
+    const s = stateOf({
+      symptoms: STABLE,
+      acks: [ack({ id: 'v', daysAgo: 12, source: 'visit_answer', anchorOn: dayOf(12), visit: { channel: 'in_clinic', deleted: false, visitedOn: dayOf(12 - shift) } })],
+    })
+    assertEquals([s.state, s.ackId], ['raised', null], `moved ${shift} day(s) later`)
+  }
+  // Control: the same answer on its own day stands.
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [ack({ id: 'v', daysAgo: 12, source: 'visit_answer', anchorOn: dayOf(12) })] }).state, 'with_vet')
+})
+
+Deno.test('CUL-2934 A: a second phone\'s answer, never taken back here, lapses once the visit is moved; an older answer still stands', () => {
+  // The answer reached the server from phone B; phone A moved the date and held nothing to retract.
+  const older = ack({ id: 'k', daysAgo: 40 })
+  const fromB = ack({ id: 'b', daysAgo: 12, source: 'visit_answer', anchorOn: dayOf(12), createdAt: at(12, 20), visit: { channel: 'in_clinic', deleted: false, visitedOn: dayOf(14) } })
+  assertEquals([stateOf({ symptoms: STABLE, acks: [fromB] }).state], ['raised'])
+  // Never quieter than the record without it: the older answer is the one that stands.
+  const s = stateOf({ symptoms: STABLE, acks: [older, fromB] })
+  assertEquals([s.state, s.ackId], ['with_vet', 'k'])
+})
+
+Deno.test('CUL-2934 A: a re-raised concern whose answer\'s visit is re-dated stays back, booking or not', () => {
+  const examA = ack({ id: 'a', daysAgo: 60, source: 'visit_answer', anchorOn: dayOf(60) })
+  const movedA = { ...examA, visit: { channel: 'in_clinic', deleted: false, visitedOn: dayOf(58) } }
+  for (const [name, appointments] of Object.entries({ none: [], upcoming: [apptAt({ id: 'up', daysAhead: 7 })], passed: [apptAt({ id: 'past', daysAhead: -3 })] })) {
+    assertStrictEquals(stateOf({ symptoms: DOUBLING, acks: [examA], record: { appointments } }).state, 'raised_again', `control, ${name}`)
+    const s = stateOf({ symptoms: DOUBLING, acks: [movedA], record: { appointments } })
+    assertEquals([s.state, s.ackId], ['raised_again', null], name)
+  }
+})
+
+Deno.test('CUL-2957 adversarial: a refused newest answer never hides its pair re-raise behind an older answer', () => {
+  // Vomiting is chronic and answered twice: "my vet knows" 60 days ago, written while the cough
+  // was chronic, and "talked about it" 30 days ago, written while it was not. The cough is chronic
+  // now, so against the 30-day answer the pair arm fires ("back because the cough"). Re-date that
+  // visit, or turn it into a call: the answer is refused and the older one takes over, and the
+  // cough never turned after IT. The re-raise must stand all the same. Proven by mutation:
+  // passing NO_PAIR for every answer in `rebuiltMarker` reds the three refused lines.
+  const cough = { ...chronicity('cough'), firstOnsetIso: at(170) } as Finding
+  const symptoms = [...STABLE, ...events('cough', everyNth(2, 170, 0), 9)]
+  const older = ack({ id: 'older', daysAgo: 60 })
+  const answer = (visit: VisitIn) => ack({ id: 'b', daysAgo: 30, source: 'visit_answer', visit })
+  const bCreated = Date.parse(answer({ channel: 'in_clinic', deleted: false }).createdAt)
+  const vomitState = (b: AckFact) => {
+    const base = { findings: [chronicity('vomit'), cough], symptoms, acks: [older, b] }
+    const out = EN9_CARE_STATE_STEP(base.findings.map((finding, rank) => ({ rank, finding })), { ...args(base), wasChronicAt: (_s: string, ms: number) => ms < bCreated - DAY })
+    return careStateOf(out.find((r) => (r.finding as { symptomType: string }).symptomType === 'vomit')!.finding)!
+  }
+  const standing = vomitState(answer({ channel: 'in_clinic', deleted: false }))
+  assertEquals([standing.state, standing.reason, standing.ackId], ['raised_again', 'pair', 'b'], 'control: the visit as answered')
+  for (const [why, visit] of [
+    ['moved later', { channel: 'in_clinic', deleted: false, visitedOn: dayOf(27) }],
+    ['moved earlier', { channel: 'in_clinic', deleted: false, visitedOn: dayOf(33) }],
+    ['corrected to a call', { channel: 'phone', deleted: false }],
+  ] as [string, VisitIn][]) {
+    const s = vomitState(answer(visit))
+    assertEquals([s.state, s.reason], ['raised_again', 'pair'], why)
+  }
+})
+
 // CUL-2829 (PR-09 adversarial pass 2): a passed booking whose visit was a call quiets nothing,
 // whichever sign it was about, and the weight card too. Proven by mutation: making
 // `passedBookingCanQuiet` return true reds every "raised" and weight line below.
@@ -1388,7 +1482,7 @@ Deno.test('CUL-2829: a passed booking linked to a call, or carrying any sign\'s 
   assertStrictEquals(stateOf({ symptoms: STABLE, acks: [{ ...otherSign, anchorOn: dayOf(2) }], record: passed('unlinked') }).state, 'raised')
   assertStrictEquals(stateOf({ symptoms: STABLE, acks: [{ ...otherSign, anchorOn: dayOf(6) }], record: passed('unlinked') }).state, 'visit_booked')
   // An exam answer about another sign on that day is not a refusal: the booking quiets.
-  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [{ ...otherSign, visit: { channel: 'in_clinic', deleted: false } }], record: passed('unlinked') }).state, 'visit_booked')
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [{ ...otherSign, visit: { channel: 'in_clinic', deleted: false, visitedOn: otherSign.anchorOn } }], record: passed('unlinked') }).state, 'visit_booked')
   // The weight card: quiet on an exam or an unlinked booking, the shipped card on a call.
   const w = { ...weight(), latestDay: dayOf(4) } as Finding
   assertStrictEquals(careStateOf(step({ findings: [w], symptoms: STABLE, record: passed('exam') })[0].finding)!.state, 'visit_booked')
@@ -1417,7 +1511,7 @@ Deno.test('CUL-2841 adv pass 2 B2: a re-raised concern whose answer is corrected
   // The doubling: an exam answer 60 days ago re-raises today. Corrected to a call, the answer is
   // refused; the re-raise it carried must stay, never become "A vet visit is booked".
   const examA = ack({ id: 'a', daysAgo: 60, source: 'visit_answer', anchorOn: dayOf(60) })
-  const callA = { ...examA, visit: { channel: 'phone', deleted: false } }
+  const callA = { ...examA, visit: { channel: 'phone', deleted: false, visitedOn: examA.anchorOn } }
   const bookings = {
     none: [],
     upcoming: [apptAt({ id: 'up', daysAhead: 7 })],

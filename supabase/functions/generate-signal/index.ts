@@ -1173,7 +1173,7 @@ export async function readCareContextFacts(
 const ACK_SOURCES: ReadonlySet<string> = new Set<AckSource>(['at_vet_tick', 'visit_answer', 'my_vet_knows', 'vet_started_trial', 'vet_started_course'])
 
 type AckRow = { id: string; symptom_type: string; source: string; anchor_on: string; vet_visit_id: string | null; diet_trial_id: string | null; medication_id: string | null; retracts: string | null; created_at: string }
-type AckVisitRow = { id: string; channel: string | null; deleted_at: string | null }
+type AckVisitRow = { id: string; channel: string | null; deleted_at: string | null; visited_at: string | null }
 /** CUL-2829: an appointment's attendance link, as careState reads it. No link is 'unlinked'; only a
  *  live `in_clinic` visit of this pet is 'exam'; anything else the link names (a call, text or
  *  email, a deleted visit, a NULL channel, a row the pet-scoped read did not return) is 'not_exam'. */
@@ -1315,7 +1315,7 @@ export async function readCareRecord(supabase: SupabaseClient, petId: string, lo
         // visit-read: anyContact — resolves an answer's source: a call, text or email must be seen to be refused
         supabase
           .from('vet_visits')
-          .select('id, channel, deleted_at', { count: 'exact' })
+          .select('id, channel, deleted_at, visited_at', { count: 'exact' })
           .eq('pet_id', petId)
           .in('id', visitIds)
           .order('visited_at', { ascending: false })
@@ -1367,7 +1367,11 @@ export async function readCareRecord(supabase: SupabaseClient, petId: string, lo
           : null,
         // A visit the read did not return (no link, hard-deleted, another pet's) is null, and
         // careState refuses the answer (`not_an_exam`): the louder reading.
-        visit: v ? { channel: typeof v.channel === 'string' ? v.channel : null, deleted: v.deleted_at !== null } : null,
+        // CUL-2934 A: and the visit's day as it stands now, so an answer stamped with a day the
+        // visit no longer has is refused (`answerStandsOnAnExam`).
+        visit: v
+          ? { channel: typeof v.channel === 'string' ? v.channel : null, deleted: v.deleted_at !== null, visitedOn: typeof v.visited_at === 'string' ? v.visited_at : null }
+          : null,
       })
     }
     const history = await readCareHistory(supabase, petId, lookbackIso, nowMs, acknowledgements)
