@@ -52,6 +52,13 @@
 --     public (a platform feature, an extension installed into public) would
 --     start with client TRUNCATE. The catalog probe sweeps every public table,
 --     so such a table fails it the next time it runs.
+--   * A global default ACL (ALTER DEFAULT PRIVILEGES FOR ROLE postgres with no
+--     IN SCHEMA) is not subtracted by the schema-level revoke. Production had
+--     none on 2026-12-02 (pg_default_acl WHERE defaclnamespace = 0: no rows);
+--     the catalog probe has a row that fails if one appears.
+--   * A grant to PUBLIC, or one made by a grantor other than the owner, is not
+--     removed by this REVOKE. Production has neither; the probe's sweep reads
+--     effective privilege, so either reads FAIL.
 --   * Other schemas are out of the ruling's scope. postgres's default ACL in
 --     storage also grants TRUNCATE to clients; Supabase owns those tables.
 --   * A GRANT ALL or GRANT TRUNCATE written in a later migration puts it back

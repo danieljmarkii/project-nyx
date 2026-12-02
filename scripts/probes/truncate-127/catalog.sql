@@ -52,6 +52,16 @@ SELECT CASE WHEN got = want THEN 'pass' ELSE 'FAIL' END AS verdict, label, want,
          coalesce((SELECT string_agg(grantee || ':' || left((privs LIKE '%D%')::text, 1), ',')
                      FROM pg_acl WHERE grantee = 'service_role'), 'none')
   UNION ALL
+  -- A global (no-schema) default ACL is not subtracted by 127's schema-level
+  -- revoke; production had none on 2026-12-02 (rls-privacy-reviewer).
+  SELECT 'default ACL (postgres, global): none grants anon or authenticated D', '',
+         coalesce((SELECT string_agg(a::text, ',')
+                     FROM pg_default_acl d, unnest(d.defaclacl) a
+                    WHERE d.defaclnamespace = 0 AND d.defaclobjtype = 'r'
+                      AND d.defaclrole = 'postgres'::regrole
+                      AND split_part(a::text, '=', 1) IN ('anon', 'authenticated')
+                      AND split_part(split_part(a::text, '=', 2), '/', 1) LIKE '%D%'), '')
+  UNION ALL
   SELECT 'count: ' || w.role || ' ' || w.priv || (CASE WHEN w.priv = 'TRUNCATE' AND w.role <> 'service_role'
            THEN ' (127)' ELSE ' (nothing else moved)' END),
          w.n::text, coalesce(c.n, 0)::text
