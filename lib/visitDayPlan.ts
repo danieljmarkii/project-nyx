@@ -72,15 +72,24 @@ export function parsePendingPlan(value: unknown): PendingTrialPlan | null {
   }
 }
 
-async function readStore(): Promise<Record<string, PendingTrialPlan>> {
+/**
+ * The store, and whether the read answered. A read that threw is NOT an empty store
+ * (CUL-2975, the shape of `lib/visitHeldSwitch.ts`): a write built on it would erase every
+ * other booking's held choice, and one of them can carry why a diet ended.
+ */
+async function readStore(): Promise<{ store: Record<string, PendingTrialPlan>; answered: boolean }> {
   let raw: string | null = null;
   try {
     raw = await AsyncStorage.getItem(VISIT_DAY_PLAN_STORAGE_KEY);
   } catch (e) {
-    // Read as nothing held: the row then rests unanswered, which claims nothing.
+    // A reader sees nothing held, so the row rests unanswered, which claims nothing; a writer does not write.
     console.warn('[visitDayPlan] read failed:', e);
-    return {};
+    return { store: {}, answered: false };
   }
+  return { store: parseStore(raw), answered: true };
+}
+
+function parseStore(raw: string | null): Record<string, PendingTrialPlan> {
   if (!raw) return {};
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -116,13 +125,17 @@ function queued(op: () => Promise<void>): Promise<void> {
 /** The choice held for this booking, or null. */
 export async function readDayPlan(bookingId: string): Promise<PendingTrialPlan | null> {
   await chain;
-  return (await readStore())[bookingId] ?? null;
+  return (await readStore()).store[bookingId] ?? null;
 }
 
-/** Hold this choice for the booking, replacing the last one. */
+/**
+ * Hold this choice for the booking, replacing the last one. Over a read that threw it does not
+ * write: the choice stays on screen, where Save writes from, and no other booking is erased.
+ */
 export function rememberDayPlan(bookingId: string, plan: PendingTrialPlan): Promise<void> {
   return queued(async () => {
-    const store = await readStore();
+    const { store, answered } = await readStore();
+    if (!answered) return;
     // Delete before set, so the touched booking moves to the end and the prune drops the oldest.
     delete store[bookingId];
     store[bookingId] = plan;
@@ -135,8 +148,8 @@ export function rememberDayPlan(bookingId: string, plan: PendingTrialPlan): Prom
 /** Drop the booking's choice: it was written by Save, taken back, or no longer applies. */
 export function forgetDayPlan(bookingId: string): Promise<void> {
   return queued(async () => {
-    const store = await readStore();
-    if (!(bookingId in store)) return;
+    const { store, answered } = await readStore();
+    if (!answered || !(bookingId in store)) return;
     delete store[bookingId];
     await writeStore(store);
   });

@@ -36,6 +36,27 @@ describe('the held choice', () => {
     expect(await readDayPlan('b-1')).toEqual({ verdict: 'keep', trialId: 't-1' });
   });
 
+  // CUL-2975: a read that throws is not an empty store. A write built on it would erase
+  // every other booking's held choice, and one of those can carry why a diet ended.
+  it('a read that throws is not an empty store: the write does not land and no other booking is erased', async () => {
+    await rememberDayPlan('b-1', ENDED);
+    await rememberDayPlan('b-2', { verdict: 'keep', trialId: 't-2' });
+    const before = await AsyncStorage.getItem(VISIT_DAY_PLAN_STORAGE_KEY);
+    (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
+    await rememberDayPlan('b-3', { verdict: 'switched', trialId: 't-3' });
+    expect(await AsyncStorage.getItem(VISIT_DAY_PLAN_STORAGE_KEY)).toBe(before);
+    expect(await readDayPlan('b-1')).toEqual(ENDED);
+    expect(await readDayPlan('b-2')).toEqual({ verdict: 'keep', trialId: 't-2' });
+  });
+
+  it('a forget over a read that throws erases nothing', async () => {
+    await rememberDayPlan('b-1', ENDED);
+    await rememberDayPlan('b-2', { verdict: 'keep', trialId: 't-2' });
+    (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
+    await forgetDayPlan('b-2');
+    expect(await readDayPlan('b-1')).toEqual(ENDED);
+  });
+
   it('two writes in a row both land: one read-modify-write at a time', async () => {
     void rememberDayPlan('b-1', ENDED);
     void rememberDayPlan('b-2', { verdict: 'keep', trialId: 't-2' });
