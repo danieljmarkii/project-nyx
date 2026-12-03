@@ -24,6 +24,11 @@ import { Directory, File, Paths } from 'expo-file-system';
 // VF-6, found by rls-privacy-reviewer — the same shape as B-519 one level up).
 export const TRANSIENT_DIR = 'transient';
 
+// The document-directory folder `persistCapture` (lib/storage.ts) copies every captured photo
+// and document into. Here rather than in storage.ts so the sign-out teardown can clear it
+// without importing the Supabase client.
+export const ATTACHMENT_DIR = 'attachments';
+
 export function transientDirectory(): Directory {
   return new Directory(Paths.cache, TRANSIENT_DIR);
 }
@@ -84,4 +89,23 @@ export function clearTransientFiles(): void {
       console.warn('[storage] a legacy report copy could not be removed:', e);
     }
   }
+}
+
+// The capture folders, cleared WHOLESALE once the row wipe has run (CUL-2956).
+//
+// The row wipe in lib/db.ts deletes a captured file through the row that names it. A save
+// that copied its photo just before the sign-out began, and whose row was then refused by the
+// sign-out write fence (lib/signOutWriteFence.ts), leaves a file no row names: the B-519
+// outcome, reached through the back door. Once the rows are gone no file in `attachments/`
+// can be named by anything, so the whole folder goes, and the cache folders above go a second
+// time for a picker or share copy made while the wipe ran. Never throws: the teardown steps
+// after it must all still run.
+export function clearCaptureFolders(): void {
+  try {
+    const dir = new Directory(Paths.document, ATTACHMENT_DIR);
+    if (dir.exists) dir.delete();
+  } catch (e) {
+    console.warn('[storage] capture folder cleanup skipped:', e);
+  }
+  clearTransientFiles();
 }

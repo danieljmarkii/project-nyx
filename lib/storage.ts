@@ -1,7 +1,8 @@
 import { File, Directory, Paths } from 'expo-file-system';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { supabase } from './supabase';
-import { transientDirectory } from './transientFiles';
+import { ATTACHMENT_DIR, transientDirectory } from './transientFiles';
+import { isSignOutWriteFenceUp } from './signOutWriteFence';
 
 // Compress a captured image before upload. Resolved May 2026 (PM):
 // client-only compression to bound storage cost and keep the upload
@@ -95,8 +96,8 @@ export function buildMedicationPhotoPath(
 // app-owned location the system never reclaims) at attach time and persist THAT
 // path instead. (B-104.) These files are cleaned up by local_uri in the
 // sign-out wipe (lib/db.ts clearLocalData) and on per-photo remove
-// (deleteEventAttachmentLocal).
-const ATTACHMENT_DIR = 'attachments';
+// (deleteEventAttachmentLocal). `ATTACHMENT_DIR` lives in lib/transientFiles.ts, so the
+// sign-out teardown can clear the whole folder (CUL-2956).
 
 // Reduce a caller-supplied name to a plain basename that cannot escape its
 // directory.
@@ -131,6 +132,10 @@ export function persistCapture(sourceUri: string, fileName: string): string {
   // file://, skip persistence and return the source unchanged (the safe
   // status-quo path; the file still uploads + renders this session).
   if (!sourceUri.startsWith('file://')) return sourceUri;
+  // CUL-2956: a capture copied while a sign-out is under way belongs to the account that is
+  // leaving, and the wipe may already have cleared this folder. Copy nothing; the row that
+  // would name the copy is refused by the same fence.
+  if (isSignOutWriteFenceUp()) return sourceUri;
   try {
     const dir = new Directory(Paths.document, ATTACHMENT_DIR);
     // idempotent so the second-and-later captures don't throw on the existing
@@ -168,6 +173,8 @@ export function persistCapture(sourceUri: string, fileName: string): string {
 //     the caller keeps rendering from the signed URL it already has.
 export async function persistRemoteObject(url: string, fileName: string): Promise<string | null> {
   let tmp: File | null = null;
+  // CUL-2956: nothing new is brought onto the phone while a sign-out is under way.
+  if (isSignOutWriteFenceUp()) return null;
   try {
     // Into the transient directory, not the bare cache root: the `finally` below
     // deletes this on every normal path, but a process death between download and
@@ -216,6 +223,9 @@ export async function persistRemoteObject(url: string, fileName: string): Promis
 // original URI, so a copy problem can slow the vet down but can never block the
 // share itself.
 export function stageForShare(localUri: string, fileName: string): string {
+  // CUL-2956: a named copy made while a sign-out is under way could outlive the wipe's sweep
+  // of this folder. Share the raw file instead, the same fallback as a failed copy.
+  if (isSignOutWriteFenceUp()) return localUri;
   try {
     const dir = transientDirectory();
     dir.create({ intermediates: true, idempotent: true });

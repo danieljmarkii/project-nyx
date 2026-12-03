@@ -77,7 +77,7 @@ jest.mock('expo-image-manipulator', () => ({
 const mockManipulateAsync = require('expo-image-manipulator').manipulateAsync as jest.Mock;
 
 import {
-  persistCapture, getSignedUrl, getSignedUrls, buildMedicationPhotoPath,
+  persistCapture, stageForShare, getSignedUrl, getSignedUrls, buildMedicationPhotoPath,
   compressForUpload, MAX_EDGE_PX,
   getPetPhotoUrl, peekPetPhotoUrl, evictPetPhotoUrl, markPetPhotoChanged, clearPetPhotoLinks,
   petPhotoVersion, PET_PHOTO_LINK_TTL_SEC, PET_PHOTO_LINK_MIN_REMAINING_MS,
@@ -88,6 +88,8 @@ import {
 // you pin, so pinning the WRONG edge silently leaves the long one uncapped: a 3:4
 // portrait pinned at width:1600 lands at 1600×2133. These tests assert which edge
 // is chosen and how many passes run — the re-encode itself is expo's job.
+import { lowerSignOutWriteFence, raiseSignOutWriteFence } from './signOutWriteFence';
+
 describe('compressForUpload (B-352 / B-206 — longest-edge cap)', () => {
   const SRC = 'file:///cache/capture.jpg';
   const SAVE_OPTS = { compress: 0.75, format: 'jpeg' };
@@ -280,6 +282,25 @@ describe('persistCapture (B-104)', () => {
     expect(persistCapture(contentUri, 'att-5.jpg')).toBe(contentUri);
     expect(mockFsControl.copy).not.toHaveBeenCalled();
     expect(mockFsControl.create).not.toHaveBeenCalled();
+  });
+
+  // CUL-2956: a capture copied while a sign-out is under way would belong to the account that
+  // is leaving, possibly after the wipe has already cleared the folder.
+  it('copies nothing while a sign-out is under way', () => {
+    raiseSignOutWriteFence();
+    try {
+      const cacheUri = 'file:///cache/ImagePicker/late.jpg';
+      expect(persistCapture(cacheUri, 'att-late.jpg')).toBe(cacheUri);
+      expect(stageForShare('file:///document/attachments/a.pdf', 'Pixel-lab.pdf'))
+        .toBe('file:///document/attachments/a.pdf');
+      expect(mockFsControl.copy).not.toHaveBeenCalled();
+      expect(mockFsControl.create).not.toHaveBeenCalled();
+    } finally {
+      lowerSignOutWriteFence();
+    }
+    // Down again, the same capture copies (the fence is the only thing that stopped it).
+    persistCapture('file:///cache/ImagePicker/late.jpg', 'att-late.jpg');
+    expect(mockFsControl.copy).toHaveBeenCalledTimes(1);
   });
 });
 
