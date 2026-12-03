@@ -9,8 +9,8 @@
 # stale-write guards), so each table carries the triggers 128 runs beside in
 # production. What it does not replay: the three tables' own DDL (020, 044,
 # 069). bootstrap.sql builds them with only the columns the guards read, so
-# their other triggers (diet_trials' 069 initial-window ratchet, the updated_at
-# stamps) are absent. None of those reads or writes vet_visit_id; that is
+# their other triggers (diet_trials' 069 initial-window ratchet) are absent; the
+# updated_at stamps are bound above. None of those reads or writes vet_visit_id; that is
 # reasoned from the files, not run. MIGRATION_128=<file> replays a mutated copy instead. Exits
 # non-zero on any case whose result differs from the one it wants.
 set -euo pipefail
@@ -43,7 +43,8 @@ run "$root/supabase/migrations/110_vet_reports_policy_rewrite.sql"
 run "$root/supabase/migrations/113_vet_report_saved_copies.sql"
 run "$root/supabase/migrations/124_vet_visits_questions.sql"
 run "$root/supabase/migrations/109_vet_visit_guards_caller_arm.sql"
-# Production's trigger names (066, 044), which fix the firing order 128 relies on.
+# Production's trigger names (066, 044), which fix the firing order 128 relies on,
+# and 107's updated_at stamps (BEFORE INSERT OR UPDATE, as production holds them).
 psql -X -q -v ON_ERROR_STOP=1 -d "$db" \
   -c "CREATE TRIGGER trg_medications_visit_same_pet BEFORE INSERT OR UPDATE ON public.medications FOR EACH ROW EXECUTE FUNCTION public.enforce_vet_visit_link_same_pet()" \
   -c "CREATE TRIGGER trg_diet_trials_visit_same_pet BEFORE INSERT OR UPDATE ON public.diet_trials FOR EACH ROW EXECUTE FUNCTION public.enforce_vet_visit_link_same_pet()" \
@@ -52,11 +53,12 @@ psql -X -q -v ON_ERROR_STOP=1 -d "$db" \
   IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_vet_appointments_visit_same_pet') THEN
     CREATE TRIGGER trg_vet_appointments_visit_same_pet BEFORE INSERT OR UPDATE ON public.vet_appointments
       FOR EACH ROW EXECUTE FUNCTION public.enforce_vet_visit_link_same_pet();
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_vet_appointments_updated_at') THEN
-    CREATE TRIGGER trg_vet_appointments_updated_at BEFORE UPDATE ON public.vet_appointments
-      FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
-  END IF; END \$\$"
+  END IF; END \$\$" \
+  -c "DROP TRIGGER IF EXISTS trg_vet_appointments_updated_at ON public.vet_appointments" \
+  -c "CREATE TRIGGER trg_vet_appointments_updated_at BEFORE INSERT OR UPDATE ON public.vet_appointments FOR EACH ROW EXECUTE FUNCTION public.set_updated_at()" \
+  -c "CREATE TRIGGER trg_medications_updated_at BEFORE INSERT OR UPDATE ON public.medications FOR EACH ROW EXECUTE FUNCTION public.set_updated_at()" \
+  -c "CREATE TRIGGER trg_diet_trials_updated_at BEFORE INSERT OR UPDATE ON public.diet_trials FOR EACH ROW EXECUTE FUNCTION public.set_updated_at()" \
+  -c "CREATE TRIGGER trg_vet_documents_updated_at BEFORE INSERT OR UPDATE ON public.vet_documents FOR EACH ROW EXECUTE FUNCTION public.set_updated_at()"
 # 124 added a column after the grants; 109 took anon's grants on the four tables.
 psql -X -q -v ON_ERROR_STOP=1 -d "$db" -c "GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated, service_role, anon" \
   -c "REVOKE ALL ON TABLE public.vet_appointments, public.medications, public.diet_trials, public.vet_documents FROM anon"

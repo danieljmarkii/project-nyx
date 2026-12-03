@@ -44,10 +44,10 @@
 -- the row, and keeps every other column the phone sent. Nothing is said to
 -- the owner because nothing they meant is lost: the link pointed at a visit
 -- that is gone, and the next pull brings the server's row. Its updated_at
--- moves on the write: the UPDATE arm's by each table's set_updated_at trigger,
--- a released new row's by this function (a BEFORE INSERT has no stamp of its
--- own). The pushing phone marks the row synced with the stale link; the newer
--- server row then wins its next pull.
+-- is the server's time on every write, INSERT included (107's set_updated_at
+-- fires BEFORE INSERT OR UPDATE on all three tables). The pushing phone marks
+-- the row synced with the stale link; the newer server row then wins its next
+-- pull. A rollback of 107's INSERT stamp would break that for new rows.
 --
 -- WHAT THIS ADDS
 -- ------------------------------------------------------------
@@ -102,8 +102,7 @@
 --   deleted visit the row already named), or by NULL when the same write moves
 --   the row to another pet (the stored link is the old pet's visit, and this
 --   runs after the same-pet guard, so writing it back would bypass that
---   guard); on the INSERT of a new row by NULL,
---   with updated_at stamped now() so the pushing phone converges (above).
+--   guard); on the INSERT of a new row by NULL.
 --
 -- WHAT THE REFUSED PHONE GETS (bookings only)
 -- ------------------------------------------------------------
@@ -290,13 +289,10 @@ BEGIN
     INTO stored
     USING NEW.id;
   IF NOT stored THEN
-    -- A new row: land it released, as the delete would have left it. Stamp it
-    -- too: only a BEFORE UPDATE trigger moves updated_at, so a new row would
-    -- keep the phone's older time, sit below the pushing phone's pull floor and
-    -- lose last-write-wins to its synced copy, which still holds the stale
-    -- link. now() makes the server's row the newer one, and the phone takes it.
+    -- A new row: land it released, as the delete would have left it. Its
+    -- updated_at is already the server's now(): 107's set_updated_at fires
+    -- BEFORE INSERT too, and sorts before this trigger.
     NEW.vet_visit_id := NULL;
-    NEW.updated_at := now();
   END IF;
   RETURN NEW;
 END;
@@ -306,7 +302,7 @@ REVOKE ALL ON FUNCTION public.release_link_to_deleted_visit() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.release_link_to_deleted_visit() FROM anon, authenticated;
 
 COMMENT ON FUNCTION public.release_link_to_deleted_visit() IS
-  'CUL-2968 (128, PM ruling A), bound to medications, diet_trials and vet_documents: a write that sets or changes vet_visit_id to a soft-deleted visit lands without that link, for every role. On UPDATE the stored link stands while the row keeps its pet (a row moved to another pet lands released, since this runs after the same-pet guard); a new row lands with vet_visit_id NULL, as the visit delete would have left it, and updated_at stamped now() so the pushing phone''s next pull takes the server''s row. Never refuses, so a row made offline at a visit another phone deleted, or a stale phone''s edit, still reaches the server and the vet report. An UPDATE that keeps the stored link is never judged (C-38). An INSERT naming a row the table already holds is left to the conflict''s UPDATE. Bound WHEN NEW.vet_visit_id IS NOT NULL; its triggers sort after each table''s same-pet guard, so another account is refused there first. SECURITY DEFINER because an RLS-filtered lookup would fail open; search_path pinned to ''''; EXECUTE revoked from PUBLIC/anon/authenticated. Not covered: a link that arrives before the visit''s tombstone (CUL-2987).';
+  'CUL-2968 (128, PM ruling A), bound to medications, diet_trials and vet_documents: a write that sets or changes vet_visit_id to a soft-deleted visit lands without that link, for every role. On UPDATE the stored link stands while the row keeps its pet (a row moved to another pet lands released, since this runs after the same-pet guard); a new row lands with vet_visit_id NULL, as the visit delete would have left it. Never refuses, so a row made offline at a visit another phone deleted, or a stale phone''s edit, still reaches the server and the vet report. An UPDATE that keeps the stored link is never judged (C-38). An INSERT naming a row the table already holds is left to the conflict''s UPDATE. Bound WHEN NEW.vet_visit_id IS NOT NULL; its triggers sort after each table''s same-pet guard, so another account is refused there first. SECURITY DEFINER because an RLS-filtered lookup would fail open; search_path pinned to ''''; EXECUTE revoked from PUBLIC/anon/authenticated. Not covered: a link that arrives before the visit''s tombstone (CUL-2987).';
 
 -- Names end in _visit_tombstone_guard so each sorts after the table's same-pet
 -- guard (_visit_same_pet; vet_documents' _pet_scope). See the header.

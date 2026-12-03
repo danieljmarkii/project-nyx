@@ -170,8 +170,9 @@ BEGIN
     PERFORM stale(t, 'P the same by whole-row upsert', 'authenticated', A,
       upsert_sql(t, l1, a2, DP, 'moved'), l1, 'NULL', 'moved');
 
-    -- A new row released on INSERT is stamped, so the phone that pushed it (and
-    -- holds it synced with the stale link) takes the server's row on its pull.
+    -- A new row released on INSERT carries the server's time (107's INSERT
+    -- stamp), so the phone that pushed it (and holds it synced with the stale
+    -- link) takes the server's row on its pull.
     PERFORM probe(t, 'R a new released row is stamped newer than the phone''s copy', 'authenticated', A,
       format($f$DO $do$ BEGIN
          INSERT INTO public.%I (id, pet_id, vet_visit_id, updated_at%s) VALUES (%L, %L, %s, '2026-01-01T00:00:00Z'%s);

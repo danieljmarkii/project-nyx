@@ -27,7 +27,6 @@ mutants=(
   'an unchanged booking UPDATE is re-validated|s/NEW\.vet_visit_id IS NOT DISTINCT FROM OLD\.vet_visit_id/false/'
   'the upsert of an unchanged booking is refused|s/IF already_linked THEN/IF false THEN/'
   'the booking INSERT arm matches the id only|s/WHERE id = \$1 AND vet_visit_id = \$2/WHERE id = \$1/'
-  'the release stamps nothing on a new row|s/^\s+NEW\.updated_at := now\(\);\n//m'
   'the booking INSERT arm lets every upsert through|s/WHERE id = \$1 AND vet_visit_id = \$2/WHERE true/'
   'the guards are UPDATE only|s/BEFORE INSERT OR UPDATE ON public\.(\w+)/BEFORE UPDATE ON public.$1/g'
   'the guards are INSERT only|s/BEFORE INSERT OR UPDATE ON public\.(\w+)/BEFORE INSERT ON public.$1/g'
