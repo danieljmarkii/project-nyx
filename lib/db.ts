@@ -341,7 +341,10 @@ export async function installVisitRecheckFlag(database: SQLite.SQLiteDatabase): 
       // Only a phone that never had either: a partial set re-creates the missing one without
       // re-claiming a change the surviving trigger has been tracking (CUL-2843 pass 2).
       if (n === 0) {
-        await database.runAsync(`UPDATE vet_visits SET recheck_dirty = 1 WHERE synced = 0`);
+        await database.runAsync(
+          `UPDATE vet_visits SET recheck_dirty = 1
+            WHERE synced = 0`,
+        );
       }
       await database.execAsync(VET_VISIT_RECHECK_TRIGGERS_SQL);
     });
