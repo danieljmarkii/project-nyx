@@ -256,6 +256,12 @@ export interface LocalIntakeDecline {
   /** The floor's sentence as if the check had met it, for a pet that is not a dog: what a
    *  carried row says once its read stops answering (`WorthRaisingRow.floorIfUnread`). */
   floorIfUnread?: string;
+  /**
+   * CUL-2971: the row's sentence where the floor is checked and not met, or the pet is a dog:
+   * the decline's own fact, then the ask Home's card gives the same decline (`lib/getReadyIntake.ts`).
+   * Absent for an unknown decline and wherever `floor` is set.
+   */
+  belowFloor?: string;
 }
 
 /** The floor's words for one device decline (CUL-2965). Composed in `lib/getReadyIntake.ts`
@@ -710,8 +716,9 @@ function foldLabel(label: string): string {
  * One row per decline the device holds that the Signal is not already stating
  * (`mergeIntake`). `isSafety: true` and above the cap, like any other safety row.
  * Quoted verbatim from the sentence `declineHeadline` composed for that flag, with the
- * floor's ask after it when the device's own check meets the floor (CUL-2965): this row has
- * no card beside it to supply the "call your vet" half, so it says it itself.
+ * floor's ask after it when the device's own check meets the floor (CUL-2965), and below the
+ * floor the ask Home's card gives that decline (CUL-2971): this row has no card beside it to
+ * supply the "call your vet" half, so it says it itself.
  */
 function intakeRow(decline: LocalIntakeDecline): WorthRaisingRow {
   return {
@@ -722,7 +729,7 @@ function intakeRow(decline: LocalIntakeDecline): WorthRaisingRow {
       decline.trigger === null
         ? `intake-decline-${decline.headline}`
         : `intake-${decline.trigger}${decline.allRefused === true ? '-refused' : ''}${decline.refusedFoodLabel === null ? '' : `-${decline.refusedFoodLabel.trim().toLowerCase()}`}`,
-    text: decline.floor?.sentence ?? decline.headline,
+    text: decline.floor?.sentence ?? decline.belowFloor ?? decline.headline,
     detail: null,
     source: 'intake',
     // Was "from this device's record", which carried an IMPLEMENTATION fact — this

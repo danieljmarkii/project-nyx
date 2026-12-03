@@ -261,6 +261,29 @@ describe('the decision step (the overrun entry)', () => {
     ).toContain('left most of her food');
   });
 
+  // CUL-2971: the fact never stands alone above the trial's buttons. The line is the outcome
+  // step's own, so the two steps of one flow ask the same thing of the same owner.
+  it.each([
+    ['a cat at the floor', 'cat', { trigger: 'consecutive_low', allRefused: true }, 'A cat that stops eating needs a call today, whatever the trial is doing.'],
+    ['a cat with no facts', 'cat', null, 'A cat that stops eating needs a call today, whatever the trial is doing.'],
+    ['a dog', 'dog', { trigger: 'sustained_refusal' }, 'A pet going off their food is worth a call to your vet, whatever the trial is doing.'],
+    ['another species', 'other', { trigger: 'sustained_refusal' }, 'A pet that stops eating needs a call today, whatever the trial is doing.'],
+  ] as const)('carries the vet line under the decline: %s', async (_label, species, fact, line) => {
+    const headline = 'Mochi refused every meal you rated today.';
+    const tree = renderSheet({ entry: 'decision', dayCounter: 61, species, intakeDeclineHeadline: headline, intakeDeclineFact: fact });
+    expect(String(tree.getByTestId('trial-decision-decline-note').props.children)).toBe(line);
+
+    // The same words the outcome step leads its note with, for the same decline.
+    fireEvent.press(tree.getByTestId('trial-decision-complete'));
+    await waitFor(() => tree.getByTestId('trial-outcome-decline-note'));
+    expect(String(tree.getByTestId('trial-outcome-decline-note').props.children).startsWith(line)).toBe(true);
+  });
+
+  it('draws no vet line where no decline is stated', () => {
+    const tree = renderSheet({ entry: 'decision', dayCounter: 61 });
+    expect(tree.queryByTestId('trial-decision-decline-note')).toBeNull();
+  });
+
   it('delegates `Keep going` to the host — one extension implementation', () => {
     const onExtend = jest.fn();
     const tree = renderSheet({ entry: 'decision', dayCounter: 61, onExtend });

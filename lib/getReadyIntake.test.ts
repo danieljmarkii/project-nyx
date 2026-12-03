@@ -10,11 +10,13 @@ jest.mock('./analytics', () => ({
 
 import { detectIntakeDecline, getIntakeDecline, type AnalyticsMeal, type IntakeDeclineFlag } from './analytics';
 import { intakeDeclineFacts } from './dietTrialFacts';
-import { FLOOR_ASK } from './incidentAskWords';
+import { DEFERENTIAL_ASK, FLOOR_ASK } from './incidentAskWords';
 import { NO_GOOD_MEAL_CLAUSE } from './signalCopy';
-import { intakeFloorOf, readVisitIntakeDecline, visitDeclinesFor, visitIntakeDeclines, withUncheckedFloor } from './getReadyIntake';
+import { BELOW_FLOOR_WORD_ASK, intakeBelowFloorOf, intakeFloorOf, readVisitIntakeDecline, visitDeclinesFor, visitIntakeDeclines, withUncheckedFloor } from './getReadyIntake';
 import { allFromBefore, carryUnanswered } from './worthRaisingCarry';
-import type { WorthRaising } from './getReady';
+import { buildWorthRaising, type WorthRaising, type WorthRaisingInput } from './getReady';
+import { templateIntakeDecline } from '../supabase/functions/generate-signal/phrasing';
+import type { IntakeDeclineFinding as ServerIntakeDeclineFinding } from '../supabase/functions/generate-signal/detection';
 
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
@@ -185,5 +187,112 @@ describe('a carried device row takes the floor once its read stops answering (ad
   it('a dog’s row has no unread floor, and is carried as the fact', () => {
     const [d] = visitIntakeDeclines(lowCat(24 * 60 + 1), 'dog', 'Rex');
     expect(d.floorIfUnread).toBeUndefined();
+  });
+});
+
+// CUL-2971: below the floor the row is no longer the bare fact. It carries the ask Home's card gives
+// the same decline: a dog's sustained refusal the deferential call today, every other decline the
+// conditional word. Each tail is held to the SERVER's own sentence for that card (one source per
+// fact), and driven through the real detector (C-35).
+describe('below the floor the device row carries the ask Home gives that pet', () => {
+  /** Eight meals refused over the last 72 hours: the sustained-refusal floor. */
+  function refusing72h(species: 'dog' | 'cat'): IntakeDeclineFlag[] {
+    const meals = Array.from({ length: 8 }, (_, i) => meal(NOW - 2 * HOUR - i * 9 * HOUR, 'refused'));
+    const out = detectIntakeDecline({ timeZone: 'UTC', species, nowMs: NOW, meals, freeFedSpans: [] });
+    if (out.status !== 'watch') throw new Error('fixture: the detector did not fire');
+    return out.flags;
+  }
+
+  /** The quiet page: nothing but the device's declines (`lib/getReady.test.ts`'s default, C-35). */
+  const pageWith = (intakeDecline: WorthRaisingInput['intakeDecline']): WorthRaisingInput => ({
+    findings: [],
+    withholdFallingVomit: false,
+    signalAnchor: { generatedAt: null, trial: null },
+    screenSentences: new Map(),
+    trialStrip: null,
+    trialScreen: null,
+    trialFacts: { status: 'unknown' },
+    trialResponseCounts: null,
+    intakeDecline,
+    intakeUnavailable: false,
+    rundown: {
+      petName: 'Rex',
+      generatedAtMs: NOW,
+      tiles: [{ key: 'weight', label: 'Weight', value: '30.0–30.4 kg', tap: null }],
+      pastMedications: [],
+      facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [{ weightKg: 30.2, occurredAt: new Date(NOW - 5 * 24 * HOUR).toISOString() }] },
+    },
+    nowMs: NOW,
+  } as WorthRaisingInput);
+
+  /** The card the server writes for the same flag; `noGoodMeal24h` as the device read it. */
+  function homeSentence(flag: IntakeDeclineFlag, species: 'dog' | 'cat', name: string): string {
+    const finding = {
+      type: 'intake_decline',
+      priorityClass: 'safety',
+      ...flag,
+      species,
+    } as unknown as ServerIntakeDeclineFinding;
+    return templateIntakeDecline(finding, name);
+  }
+
+  /** What a sentence asks, after its fact: the em-dash tail, or the closing "That's …" sentence. */
+  function askOf(sentence: string): string {
+    const at = sentence.indexOf("That's ");
+    return at >= 0 ? sentence.slice(at) : sentence.slice(sentence.lastIndexOf(' — '));
+  }
+
+  it('a dog’s sustained refusal: the deferential call today, Home’s exact ask', () => {
+    const flags = refusing72h('dog');
+    expect(flags.map((f) => f.trigger)).toEqual(['sustained_refusal']);
+    const [row] = visitIntakeDeclines(flags, 'dog', 'Rex');
+    expect(row.floor).toBeNull();
+    expect(row.belowFloor).toBe(`${row.headline} That's ${DEFERENTIAL_ASK.inline}.`);
+    expect(askOf(row.belowFloor as string)).toBe(askOf(homeSentence(flags[0], 'dog', 'Rex')));
+  });
+
+  it('a dog’s partial decline, and a dog refusing every meal: the conditional word, Home’s exact ask', () => {
+    for (const flags of [lowCat(24 * 60 + 1), refusingCat()]) {
+      const rows = visitIntakeDeclines(flags, 'dog', 'Rex');
+      rows.forEach((row, i) => {
+        expect(row.floor).toBeNull();
+        expect(row.belowFloor).toBe(`${row.headline.replace(/\.$/, '')} — ${BELOW_FLOOR_WORD_ASK}.`);
+        expect(askOf(row.belowFloor as string)).toBe(askOf(homeSentence(flags[i], 'dog', 'Rex')));
+      });
+    }
+  });
+
+  it('a cat’s partial decline below the floor (23h59): the conditional word, Home’s exact ask', () => {
+    const flags = lowCat(23 * 60 + 59);
+    const [row] = visitIntakeDeclines(flags, 'cat', 'Kiki');
+    expect(row.floor).toBeNull();
+    expect(row.belowFloor).toBe(`Kiki has eaten less than usual today — ${BELOW_FLOOR_WORD_ASK}.`);
+    expect(askOf(row.belowFloor as string)).toBe(askOf(homeSentence(flags[0], 'cat', 'Kiki')));
+  });
+
+  it('at the floor the floor’s sentence stands, with no below-floor sentence beside it', () => {
+    for (const [flags, sp] of [[lowCat(24 * 60 + 1), 'cat'], [refusingCat(), 'cat'], [refusing72h('cat'), 'cat']] as const) {
+      for (const row of visitIntakeDeclines(flags, sp, 'Kiki')) {
+        expect(row.floor?.sentence).toContain(FLOOR_ASK.inline.slice(1));
+        expect(row.belowFloor).toBeUndefined();
+      }
+    }
+  });
+
+  it('the page draws the ask: the row text is the below-floor sentence, never the bare fact', () => {
+    const rows = visitIntakeDeclines(refusing72h('dog'), 'dog', 'Rex');
+    const page = buildWorthRaising(pageWith(rows));
+    const row = page.rows.find((r) => r.source === 'intake');
+    expect(row?.text).toBe(rows[0].belowFloor);
+    expect(row?.text).toContain(DEFERENTIAL_ASK.inline);
+  });
+
+  it('a dog the trial input alone holds (the pet read threw) still carries the ask', () => {
+    const [d] = visitDeclinesFor(null, { intakeDeclineHeadline: 'Rex has left most of their food for 2 days.', intakeDeclineFacts: [{ trigger: 'consecutive_low', refusedFoodLabel: null, headline: 'Rex has left most of their food for 2 days.', allRefused: false }] } as never, 'dog', 'Rex');
+    expect(d.belowFloor).toBe(`Rex has left most of their food for 2 days — ${BELOW_FLOOR_WORD_ASK}.`);
+  });
+
+  it('an unknown decline has no card to match, and stays the fact', () => {
+    expect(intakeBelowFloorOf({ trigger: null, headline: 'Rex is off his food.' }, 'dog')).toBeUndefined();
   });
 });

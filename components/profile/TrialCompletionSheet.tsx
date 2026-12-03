@@ -38,7 +38,7 @@ import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
 import { WhorlSpinner } from '../brand/WhorlSpinner';
 import {
-  buildOutcomeSheet, milestoneNote, stopReasonNote, trialDecisionChoices,
+  buildOutcomeSheet, milestoneNote, stopReasonNote, trialDecisionChoices, trialDeclineVetLine,
   trialStopReasons, OUTCOME_OPTIONS, STOPPED_SHEET_INTRO, STOPPED_SHEET_TITLE,
   type TrialOutcome, type TrialOutcomeFacts, type TrialOutcomeSheetModel,
   type TrialStopReason,
@@ -448,10 +448,18 @@ export function TrialCompletionSheet({
                     eating, and it was the only one in the flow not carrying the
                     sentence — the card before it does, the outcome step after it
                     does. */}
+                {/* CUL-2971: the fact never stands here without its ask. The vet line
+                    is the outcome step's own (`trialDeclineVetLine`), so a cat at the
+                    floor reads the call before the trial's buttons, not after them. */}
                 {intakeDeclineHeadline && (
-                  <ThemedText testID="trial-decision-decline" style={styles.declineLead}>
-                    {intakeDeclineHeadline}
-                  </ThemedText>
+                  <>
+                    <ThemedText testID="trial-decision-decline" style={styles.declineLead}>
+                      {intakeDeclineHeadline}
+                    </ThemedText>
+                    <ThemedText testID="trial-decision-decline-note" style={styles.sheetSub}>
+                      {trialDeclineVetLine(species, intakeDeclineFact, petName)}
+                    </ThemedText>
+                  </>
                 )}
                 <ThemedText style={styles.sheetSub}>{milestoneNote(trial.indication)}</ThemedText>
                 <View style={styles.decisionRow}>

@@ -1,6 +1,6 @@
 import { getIntakeDecline, type IntakeDeclineFlag, type Species } from './analytics';
 import { intakeDeclineFacts } from './dietTrialFacts';
-import { FLOOR_ASK } from './incidentAskWords';
+import { DEFERENTIAL_ASK, FLOOR_ASK } from './incidentAskWords';
 import { NO_GOOD_MEAL_CLAUSE } from './signalCopy';
 import { getReadyIntakeDeclines, type IntakeDeclineFloor, type LocalIntakeDecline } from './getReady';
 import type { TrialCardInput } from './dietTrialCard';
@@ -56,6 +56,42 @@ export function intakeFloorOf(
   };
 }
 
+/**
+ * Home's conditional ask on an intake card below the floor (`templateIntakeDecline`,
+ * supabase/functions/generate-signal/phrasing.ts): a partial decline, and a dog's all-refused day.
+ * Quoted, not composed; `lib/getReadyIntake.test.ts` pins it against the server's own output.
+ */
+export const BELOW_FLOOR_WORD_ASK = 'worth keeping an eye on, and a word with your vet if it carries on';
+
+/**
+ * CUL-2971: the row's sentence where the floor does not apply (a dog) or is checked and not met
+ * (any other species, a partial decline inside 24 hours of a good meal). Before this the row was
+ * the bare fact, while Home's card for the same decline carried an ask. Now it carries Home's:
+ * a dog's sustained refusal the deferential call today (`sustainedRefusalSentence`'s shape), every
+ * other decline the conditional word. An unknown decline (`trigger: null`) has no card to match
+ * and stays the fact. Never called where `floor` is set: the floor's sentence wins.
+ */
+export function intakeBelowFloorOf(
+  decline: Pick<LocalIntakeDecline, 'trigger' | 'headline'>,
+  species: Species | null | undefined,
+): string | undefined {
+  if (decline.trigger === null) return undefined;
+  if (decline.trigger === 'sustained_refusal' && species === 'dog') {
+    return `${withStop(decline.headline)} That's ${DEFERENTIAL_ASK.inline}.`;
+  }
+  return `${withoutStop(decline.headline)} — ${BELOW_FLOOR_WORD_ASK}.`;
+}
+
+/** A decline with its checked floor, and the below-floor sentence wherever that floor is null. */
+function withFloor(
+  decline: LocalIntakeDecline,
+  floor: IntakeDeclineFloor | null,
+  species: Species | null | undefined,
+): LocalIntakeDecline {
+  const belowFloor = floor === null ? intakeBelowFloorOf(decline, species) : undefined;
+  return { ...decline, floor, ...(belowFloor ? { belowFloor } : {}) };
+}
+
 /** The detector's flags as the visit page takes them: each with its floor (null when not met). */
 export function visitIntakeDeclines(
   flags: readonly IntakeDeclineFlag[],
@@ -64,7 +100,7 @@ export function visitIntakeDeclines(
 ): LocalIntakeDecline[] {
   const facts = intakeDeclineFacts(flags, petName);
   return facts.map((fact, i) =>
-    withFloorIfUnread({ ...fact, floor: intakeFloorOf(fact, species, petName, flags[i]?.noGoodMeal24h) }, species, petName),
+    withFloorIfUnread(withFloor(fact, intakeFloorOf(fact, species, petName, flags[i]?.noGoodMeal24h), species), species, petName),
   );
 }
 
@@ -118,7 +154,7 @@ export function withUncheckedFloor(
   petName: string,
 ): LocalIntakeDecline {
   if (decline.floor !== undefined) return decline;
-  return withFloorIfUnread({ ...decline, floor: intakeFloorOf(decline, species, petName, undefined) }, species, petName);
+  return withFloorIfUnread(withFloor(decline, intakeFloorOf(decline, species, petName, undefined), species), species, petName);
 }
 
 function withoutStop(s: string): string {
