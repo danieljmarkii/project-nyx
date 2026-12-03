@@ -259,7 +259,7 @@ export interface LocalIntakeDecline {
   /**
    * CUL-2971: the row's sentence where the floor is checked and not met, or the pet is a dog:
    * the decline's own fact, then the ask Home's card gives the same decline (`lib/getReadyIntake.ts`).
-   * Absent for an unknown decline and wherever `floor` is set.
+   * Absent for an unknown decline on any species but a dog (CUL-2982), and wherever `floor` is set.
    */
   belowFloor?: string;
 }
