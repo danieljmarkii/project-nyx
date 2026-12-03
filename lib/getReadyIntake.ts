@@ -26,8 +26,8 @@ import type { TrialCardInput } from './dietTrialCard';
  *
  * `noGoodMeal24h` undefined is a check that never answered: counted as MET for any species but
  * a dog (the fact can only add the floor; clinical-guardrails "the cat predicate is live").
- * A dog is never floored here: its refusal asks are deferential (Pattern 11), and its row
- * stays the fact it always was. An unknown decline (`trigger: null`) has no shape to speak
+ * A dog is never floored here: its refusal asks are deferential (Pattern 11), so its row takes
+ * Home's ask for a dog instead (`intakeBelowFloorOf`, CUL-2971). An unknown decline (`trigger: null`) has no shape to speak
  * the floor in and stays as it is.
  */
 export function intakeFloorOf(

@@ -62,6 +62,7 @@ import { Alert, TextInput } from 'react-native';
 import { TrialCompletionSheet } from './TrialCompletionSheet';
 import { TrialEndRefused } from '../../lib/dietTrialSetup';
 import type { TrialOutcomeFacts } from '../../lib/dietTrialCompletion';
+import type { IntakeDeclineFact } from '../../lib/dietTrialCard';
 
 const TRIAL = {
   id: 't-1',
@@ -263,12 +264,15 @@ describe('the decision step (the overrun entry)', () => {
 
   // CUL-2971: the fact never stands alone above the trial's buttons. The line is the outcome
   // step's own, so the two steps of one flow ask the same thing of the same owner.
-  it.each([
-    ['a cat at the floor', 'cat', { trigger: 'consecutive_low', allRefused: true }, 'A cat that stops eating needs a call today, whatever the trial is doing.'],
+  const fact = (trigger: 'consecutive_low' | 'sustained_refusal', allRefused?: boolean): IntakeDeclineFact => ({
+    trigger, allRefused, refusedFoodLabel: null, headline: 'Mochi refused every meal you rated today.',
+  });
+  it.each<[string, 'dog' | 'cat' | 'other', IntakeDeclineFact | null, string]>([
+    ['a cat at the floor', 'cat', fact('consecutive_low', true), 'A cat that stops eating needs a call today, whatever the trial is doing.'],
     ['a cat with no facts', 'cat', null, 'A cat that stops eating needs a call today, whatever the trial is doing.'],
-    ['a dog', 'dog', { trigger: 'sustained_refusal' }, 'A pet going off their food is worth a call to your vet, whatever the trial is doing.'],
-    ['another species', 'other', { trigger: 'sustained_refusal' }, 'A pet that stops eating needs a call today, whatever the trial is doing.'],
-  ] as const)('carries the vet line under the decline: %s', async (_label, species, fact, line) => {
+    ['a dog', 'dog', fact('sustained_refusal'), 'A pet going off their food is worth a call to your vet, whatever the trial is doing.'],
+    ['another species', 'other', fact('sustained_refusal'), 'A pet that stops eating needs a call today, whatever the trial is doing.'],
+  ])('carries the vet line under the decline: %s', async (_label, species, fact, line) => {
     const headline = 'Mochi refused every meal you rated today.';
     const tree = renderSheet({ entry: 'decision', dayCounter: 61, species, intakeDeclineHeadline: headline, intakeDeclineFact: fact });
     expect(String(tree.getByTestId('trial-decision-decline-note').props.children)).toBe(line);

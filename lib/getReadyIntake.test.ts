@@ -262,6 +262,24 @@ describe('below the floor the device row carries the ask Home gives that pet', (
     }
   });
 
+  it('a turned-down usual food below the floor, dog and cat: the conditional word, Home’s exact ask', () => {
+    const lastAll = NOW - 2 * HOUR;
+    const meals = [
+      ...Array.from({ length: 9 }, (_, i) => meal(lastAll - i * 24 * HOUR, 'all')),
+      meal(NOW - 30 * MINUTE, 'refused'),
+    ];
+    for (const species of ['dog', 'cat'] as const) {
+      const out = detectIntakeDecline({ timeZone: 'UTC', species, nowMs: NOW, meals, freeFedSpans: [] });
+      if (out.status !== 'watch') throw new Error('fixture: the detector did not fire');
+      const i = out.flags.findIndex((f) => f.trigger === 'refused_normal_food');
+      expect(i).toBeGreaterThanOrEqual(0);
+      const row = visitIntakeDeclines(out.flags, species, 'Rex')[i];
+      expect(row.floor).toBeNull();
+      expect(row.belowFloor).toBe(`Rex just turned down Kibble, which Rex normally eats — ${BELOW_FLOOR_WORD_ASK}.`);
+      expect(askOf(row.belowFloor as string)).toBe(askOf(homeSentence(out.flags[i], species, 'Rex')));
+    }
+  });
+
   it('a cat’s partial decline below the floor (23h59): the conditional word, Home’s exact ask', () => {
     const flags = lowCat(23 * 60 + 59);
     const [row] = visitIntakeDeclines(flags, 'cat', 'Kiki');
