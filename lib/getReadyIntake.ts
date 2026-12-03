@@ -27,8 +27,12 @@ import type { TrialCardInput } from './dietTrialCard';
  * `noGoodMeal24h` undefined is a check that never answered: counted as MET for any species but
  * a dog (the fact can only add the floor; clinical-guardrails "the cat predicate is live").
  * A dog is never floored here: its refusal asks are deferential (Pattern 11), so its row takes
- * Home's ask for a dog instead (`intakeBelowFloorOf`, CUL-2971). An unknown decline (`trigger: null`) has no shape to speak
- * the floor in and stays as it is.
+ * Home's ask for a dog instead (`intakeBelowFloorOf`, CUL-2971).
+ *
+ * An unknown decline (`trigger: null`: a headline with no flag behind it) meets the floor for any
+ * species but a dog, the species unknown included, whatever the 24-hour check says (CUL-2982).
+ * The page cannot tell it is not a refusal, and `trialDeclineVetLine` keeps the floor for a decline
+ * it cannot name, so the row asks as Home's trial card does: the fact, then the imperative.
  */
 export function intakeFloorOf(
   decline: Pick<LocalIntakeDecline, 'trigger' | 'headline' | 'allRefused'>,
@@ -36,9 +40,9 @@ export function intakeFloorOf(
   petName: string,
   noGoodMeal24h: boolean | undefined,
 ): IntakeDeclineFloor | null {
-  if (species === 'dog' || decline.trigger === null) return null;
+  if (species === 'dog') return null;
   const name = petName.trim() || 'Your pet';
-  const refusal = decline.trigger === 'sustained_refusal' || (decline.trigger === 'consecutive_low' && decline.allRefused === true);
+  const refusal = decline.trigger === null || decline.trigger === 'sustained_refusal' || (decline.trigger === 'consecutive_low' && decline.allRefused === true);
   if (refusal) {
     // Floored by its own trigger, and the headline already says what was refused, so the ask
     // follows it alone. The 24-hour clause is not added: a refusal span can end at an earlier
@@ -68,15 +72,17 @@ export const BELOW_FLOOR_WORD_ASK = 'worth keeping an eye on, and a word with yo
  * (any other species, a partial decline inside 24 hours of a good meal). Before this the row was
  * the bare fact, while Home's card for the same decline carried an ask. Now it carries Home's:
  * a dog's sustained refusal the deferential call today (`sustainedRefusalSentence`'s shape), every
- * other decline the conditional word. An unknown decline (`trigger: null`) has no card to match
- * and stays the fact. Never called where `floor` is set: the floor's sentence wins.
+ * other decline the conditional word. An unknown decline (`trigger: null`) on a dog takes the
+ * deferential call, the louder of a dog's two asks (CUL-2982): it may be the sustained refusal, and
+ * `trialDeclineVetLine` gives a dog that line for any decline. On any other species the floor is
+ * met and this is never reached. Never called where `floor` is set: the floor's sentence wins.
  */
 export function intakeBelowFloorOf(
   decline: Pick<LocalIntakeDecline, 'trigger' | 'headline'>,
   species: Species | null | undefined,
 ): string | undefined {
-  if (decline.trigger === null) return undefined;
-  if (decline.trigger === 'sustained_refusal' && species === 'dog') {
+  if (decline.trigger === null && species !== 'dog') return undefined;
+  if ((decline.trigger === 'sustained_refusal' || decline.trigger === null) && species === 'dog') {
     return `${withStop(decline.headline)} That's ${DEFERENTIAL_ASK.inline}.`;
   }
   // Home's card asks this one unconditionally (`refusedThenVomitedSentence`). The device detector

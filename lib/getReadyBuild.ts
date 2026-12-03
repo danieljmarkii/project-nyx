@@ -1,6 +1,6 @@
 import { resolveRecordPetName, usePetStore, type Pet } from '../store/petStore';
 import type { Rundown } from './rundown';
-import { buildWorthRaising, getReadyIntakeDeclines, type WorthRaising } from './getReady';
+import { buildWorthRaising, type WorthRaising } from './getReady';
 import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
@@ -172,7 +172,9 @@ export async function buildForAppointment(
   // `[]` cannot tell "no decline" from "did not answer" (CUL-1972).
   const intakeUnavailable = petDeclines === null;
   // CUL-2965: each with its floor; a decline only the trial input holds counts as met.
-  const intakeDecline = pet ? visitDeclinesFor(petDeclines, trialInput, pet.species, pet.name) : getReadyIntakeDeclines([], trialInput);
+  // CUL-2982: with no pet too, so no decline reaches the page without its ask (species unknown
+  // counts as not a dog: the floor).
+  const intakeDecline = visitDeclinesFor(petDeclines, trialInput, pet?.species ?? null, pet?.name ?? '');
   const maskedScreen =
     running && vomitMasking && counts
       ? { ...running, vomiting: maskedTrialSentence(vomitMasking, counts, running.vomiting, today) }
