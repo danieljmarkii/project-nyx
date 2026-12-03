@@ -1082,6 +1082,11 @@ function pairInputs(sign: SymptomType, ack: AckFact, args: CareStateArgs, chroni
 
 const NO_PAIR = { pairOnsetIso: null, pairChronicAtAnswer: null, pairCourseStartMs: null } as const
 
+/** CUL-2964: the most evenings a taken-back answer's pair replay asks the record about, per run. */
+// The step's own four-week horizon: one detection run per evening, ~4 to 17 ms each measured
+// (adversarial pass 2, #D), so a sign's walk stays well inside the function's 2 s CPU limit.
+export const TAKE_BACK_PROBE_CAP = 28
+
 function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg: CareStateConfig, exceptId: string | null, chronicOnset: ReadonlyMap<SymptomType, string>): ReRaiseMarker | null {
   const tz = args.timezone
   const start = courseStartMs(args, sign)
@@ -1139,7 +1144,7 @@ function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg
     }
     return first
   }
-  let best: { day: number; reason: ReRaiseReason } | null = null
+  let best: { day: number; reason: ReRaiseReason; ms?: number } | null = null
   // Once its test has fired, the step says the concern is back on the FIRST evening this answer
   // is the one it tests: the trigger day, or the day a newer answer covering it lapsed or was
   // taken back (adversarial pass on PR-23c, #2: testing the trigger day alone missed a re-raise
@@ -1182,8 +1187,8 @@ function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg
     // at the take-back latched against a later answer about a visit that already saw the cough).
     // A cough that never fired while the answer stood was never shown against it: nothing is
     // replayed, and the older answer stands, the record without the retracted one. Cost: one
-    // record read per probed evening, stopping at the first that fires; only a taken-back answer
-    // whose pair turned after it and is live now is probed.
+    // record read per probed evening, stopping at the first that fires, capped below; only a
+    // taken-back answer whose pair turned after it and is live now is probed.
     if (takenBackMs !== null) {
       const p = pairInputs(sign, a, args, chronicOnset)
       const pairSign: SymptomType | null = sign === 'vomit' ? 'cough' : sign === 'cough' ? 'vomit' : null
@@ -1197,19 +1202,31 @@ function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg
           ? args.wasChronicAt(pairSign, ms)
           : onsetDay === null || onsetDay <= localDayIndex(ms, tz)
         const lastDay = localDayIndex(takenBackMs, tz)
+        // Never before the answer itself (adversarial pass 2, #A): a marker at the day's midnight
+        // was answered by an older answer written earlier that same day.
+        const mark = (d: number) => {
+          if (best === null || d > best.day) best = { day: d, reason: 'pair', ms: Math.max(localDayStartMs(d, tz), createdMs + 1) }
+        }
+        let probes = 0
         for (let d = Math.max(localDayIndex(createdMs, tz), anchorDayOf(a) ?? -Infinity); d <= lastDay; d += 1) {
           if (ownScopeEnded(a, d)) break
           if (supersededOn(a, d)) continue
+          // Each probe is a full detection run (adversarial pass 2, #D: a long-standing answer cost
+          // ~180 of them, past the function's CPU budget). Past the cap the replay raises on the
+          // take-back day unprobed: the louder side, since the pair turned after this answer and is
+          // live now, so the answer would be raising today had it stood.
+          if (probes >= TAKE_BACK_PROBE_CAP) { mark(lastDay); break }
+          probes += 1
           if (!firingBy(Math.min(localDayStartMs(d + 1, tz) - 1, takenBackMs))) continue
-          if (best === null || d > best.day) best = { day: d, reason: 'pair' }
+          mark(d)
           break
         }
       }
     }
   }
   // Assigned inside `walk`, so the compiler cannot see it change: read it through its declared type.
-  const found = best as { day: number; reason: ReRaiseReason } | null
-  return found === null ? null : { ms: localDayStartMs(found.day, tz), day: found.day, dated: true, reason: found.reason }
+  const found = best as { day: number; reason: ReRaiseReason; ms?: number } | null
+  return found === null ? null : { ms: found.ms ?? localDayStartMs(found.day, tz), day: found.day, dated: true, reason: found.reason }
 }
 
 /** The signs the prior row held a concern on (a chronicity or worsening safety card). */
