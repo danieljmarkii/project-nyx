@@ -282,6 +282,99 @@ export async function installVisitDirtyFlags(database: SQLite.SQLiteDatabase): P
   }
 }
 
+/**
+ * CUL-2944: the recheck's "this phone changed it" flag (`vet_visits.recheck_dirty`), written only
+ * here, on the same terms as the CUL-2843 flags above: an owner write that queues the row, a new
+ * row being wholly this phone's, and an update counting only when the date actually moved. The
+ * date is compared as an instant (C-40): the server's DATE `2026-12-13` and a re-saved
+ * `2026-12-13` are one day whatever the spelling; text that is not a date falls back to the text
+ * compare, so it counts as changed (louder). Its own triggers, not a fourth line in the CUL-2843
+ * set, so a phone that already has those is upgraded without re-creating them; installed by
+ * `installVisitRecheckFlag`, never executed bare. `IF NOT EXISTS` never replaces a body.
+ */
+export const VET_VISIT_RECHECK_TRIGGERS_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_recheck_insert
+    AFTER INSERT ON vet_visits
+    WHEN NEW.synced = 0
+  BEGIN
+    UPDATE vet_visits SET recheck_dirty = 1 WHERE id = NEW.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_recheck_update
+    AFTER UPDATE OF next_visit_at ON vet_visits
+    WHEN NEW.synced = 0
+      AND (julianday(OLD.next_visit_at) IS NOT julianday(NEW.next_visit_at)
+        OR (julianday(NEW.next_visit_at) IS NULL AND OLD.next_visit_at IS NOT NEW.next_visit_at))
+  BEGIN
+    UPDATE vet_visits SET recheck_dirty = 1 WHERE id = NEW.id;
+  END;
+`;
+
+/**
+ * CUL-2944 (adversarial pass 2): the install's last statement, a trigger that never fires, whose
+ * presence says "the flag triggers exist AND every row queued before them is marked". The drain
+ * reads it BEFORE it reads any rows: the install runs unawaited at launch on the drain's own
+ * connection, and a drain that judged the triggers live after reading rows (or between the CREATE
+ * and the mark) trusted a 0 nothing had written, and left an offline clear out of its push.
+ */
+export const VET_VISIT_RECHECK_READY_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_recheck_ready
+    AFTER DELETE ON vet_visits
+    WHEN 0
+  BEGIN
+    SELECT 1;
+  END;
+`;
+
+/**
+ * CUL-2944: the recheck triggers by name, the ready marker last; the push trusts the flag only
+ * while all three exist (lib/sync.ts visitRecheckFlagLive reads this list).
+ */
+export const VET_VISIT_RECHECK_TRIGGERS = [
+  'trg_vet_visits_recheck_insert',
+  'trg_vet_visits_recheck_update',
+  'trg_vet_visits_recheck_ready',
+] as const;
+
+/**
+ * CUL-2944: install the recheck flag's triggers, once, after the column upgrade. A phone missing
+ * either marks every row it still has queued (queued while nothing wrote the flag, so it sends the
+ * recheck as before), then creates them, in one transaction. Only when the column exists. Whatever fails, the drain keeps sending the
+ * recheck on every push (`visitRecheckFlagLive`, lib/sync.ts). Never throws.
+ */
+export async function installVisitRecheckFlag(database: SQLite.SQLiteDatabase): Promise<void> {
+  try {
+    const cols = await database.getAllAsync<{ name: string }>(
+      `SELECT name FROM pragma_table_info('vet_visits')`,
+    );
+    if (!cols.some((c) => c.name === 'recheck_dirty')) {
+      console.warn('[initDb] vet_visits has no recheck flag column: visits always send the recheck');
+      return;
+    }
+    const installed = await database.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sqlite_master
+        WHERE type = 'trigger' AND name IN (${VET_VISIT_RECHECK_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_RECHECK_TRIGGERS],
+    );
+    if ((installed?.n ?? 0) === VET_VISIT_RECHECK_TRIGGERS.length) return;
+    // Order (adversarial pass 2): the flag triggers first, so an owner write from here on flags
+    // itself; then the mark, which covers every row queued before them; the ready marker last.
+    await database.withTransactionAsync(async () => {
+      await database.execAsync(VET_VISIT_RECHECK_TRIGGERS_SQL);
+      // Every install marks the queued rows, a partial set included (adversarial pass 1): a clear
+      // made while the update trigger was missing wrote no flag, and re-creating the trigger
+      // without marking would let the next push leave that clear out. The cost is the louder
+      // one: a queued row may send this phone's own recheck once more.
+      await database.runAsync(
+        `UPDATE vet_visits SET recheck_dirty = 1
+          WHERE synced = 0`,
+      );
+      await database.execAsync(VET_VISIT_RECHECK_READY_SQL);
+    });
+  } catch (e) {
+    console.warn('[initDb] could not install the visit recheck flag (visits always send the recheck):', e);
+  }
+}
+
 // Local cache-schema version (SQLite's built-in PRAGMA user_version — unused
 // until now, so it reads 0 on every existing install). Bump this to force a
 // one-time flush of the catalog caches on the next launch. See
@@ -482,6 +575,8 @@ export async function initDb(): Promise<void> {
 
   // CUL-2843 — the visit dirty flags' triggers, and the one-time marking of rows queued before.
   await installVisitDirtyFlags(database);
+  // CUL-2944 — the recheck's flag, the same way.
+  await installVisitRecheckFlag(database);
 
   // Backfill in its own try so it still runs if the ADD COLUMN above already
   // happened on a prior launch (a single try/catch would let a transient failure

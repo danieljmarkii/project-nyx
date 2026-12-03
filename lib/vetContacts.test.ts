@@ -1243,9 +1243,9 @@ describe('a visit\'s own questions sync both ways (CUL-2931)', () => {
   // terminal 23514, which would quarantine the row. So no push sends a NULL there at all.
   describe('no push restores a deleted visit', () => {
     it('neverRestores drops only a NULL tombstone', () => {
-      expect(neverRestores({ deleted_at: null }, { channel: true, deleted: true })).toEqual({ channel: true, deleted: false });
-      expect(neverRestores({ deleted_at: '2026-11-15T10:00:00.000Z' }, { channel: false, deleted: true })).toEqual({ channel: false, deleted: true });
-      expect(neverRestores({ deleted_at: null }, { channel: true, deleted: false })).toEqual({ channel: true, deleted: false });
+      expect(neverRestores({ deleted_at: null }, { channel: true, deleted: true, recheck: true })).toEqual({ channel: true, deleted: false, recheck: true });
+      expect(neverRestores({ deleted_at: '2026-11-15T10:00:00.000Z' }, { channel: false, deleted: true, recheck: true })).toEqual({ channel: false, deleted: true, recheck: true });
+      expect(neverRestores({ deleted_at: null }, { channel: true, deleted: false, recheck: true })).toEqual({ channel: true, deleted: false, recheck: true });
     });
 
     it('the whole-row fallback (no dirty flags, the prior read failed) still leaves a deleted visit deleted', async () => {
