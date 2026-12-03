@@ -156,6 +156,29 @@ BEGIN
     PERFORM stale(t, 'R account B is held to it on her own row and visit', 'authenticated', B,
       upsert_sql(t, bb, b1, BD, 'stale edit'), bb, 'NULL', 'stale edit');
 
+    -- A new row released on INSERT is stamped, so the phone that pushed it (and
+    -- holds it synced with the stale link) takes the server's row on its pull.
+    PERFORM probe(t, 'R a new released row is stamped newer than the phone''s copy', 'authenticated', A,
+      format($f$DO $do$ BEGIN
+         INSERT INTO public.%I (id, pet_id, vet_visit_id, updated_at%s) VALUES (%L, %L, %s, '2026-01-01T00:00:00Z'%s);
+         IF NOT EXISTS (SELECT 1 FROM public.%I WHERE id = %L AND vet_visit_id IS NULL
+                          AND updated_at > '2026-06-01T00:00:00Z') THEN
+           RAISE EXCEPTION 'not released and stamped'; END IF; END $do$ $f$,
+        t, CASE WHEN t = 'vet_documents' THEN ', document_group_id, storage_path' ELSE '' END,
+        fresh, a1, D,
+        CASE WHEN t = 'vet_documents' THEN format(', %L, %L', fresh, 'p') ELSE '' END,
+        t, fresh),
+      CASE WHEN t = 'vet_appointments' THEN '23514' ELSE 'ok:0' END);
+    -- A plain INSERT (no ON CONFLICT) under a stored id naming a deleted visit:
+    -- a booking is refused by 128 before the primary key; the others reach the
+    -- primary key (the INSERT arm leaves a stored id alone).
+    PERFORM probe(t, 'R a plain INSERT under a stored id, naming a deleted visit', 'authenticated', A,
+      format('INSERT INTO public.%I (id, pet_id, vet_visit_id%s) VALUES (%L, %L, %s%s)',
+        t, CASE WHEN t = 'vet_documents' THEN ', document_group_id, storage_path' ELSE '' END,
+        r1, a1, D,
+        CASE WHEN t = 'vet_documents' THEN format(', %L, %L', r1, 'p') ELSE '' END),
+      CASE WHEN t = 'vet_appointments' THEN '23514' ELSE '23505' END);
+
     -- ── What stays writable (C-38): an unchanged link, a release, a live link
     PERFORM probe(t, 'X a row linked before the delete saves another field (UPDATE)', 'authenticated', A,
       format('UPDATE public.%I SET %I = %L WHERE id = %L', t, nc, 'edited', k1), 'ok:1');
@@ -201,7 +224,7 @@ SELECT 'all', 'only vet_appointments refuses a stale link', 'all', 'vet_appointm
   FROM probe_results WHERE (label LIKE 'R %' OR label LIKE 'Y %') AND got = '23514';
 INSERT INTO probe_results (tbl, label, who, want, got, msg)
 SELECT 'all', 'R refusals carry one constant sentence', 'all', 'constant',
-       CASE WHEN count(*) = 8 AND bool_and(msg = 'vet_visit_id: a deleted visit cannot be linked') THEN 'constant'
+       CASE WHEN count(*) = 10 AND bool_and(msg = 'vet_visit_id: a deleted visit cannot be linked') THEN 'constant'
             ELSE 'varies:' || count(*) END, ''
   FROM probe_results WHERE label LIKE 'R %' AND got = '23514';
 INSERT INTO probe_results (tbl, label, who, want, got, msg)

@@ -11,12 +11,7 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 # name|perl substitution (each must change the file, or the mutant is vacuous).
 # A substitution without /g changes the first match only: the booking guard,
 # which the file defines first.
-# Not listed, because it is equivalent: dropping `AND vet_visit_id = $2` from the
-# booking guard's INSERT arm lets an upsert onto a booking stored with a DIFFERENT
-# link through that arm, but the conflict's UPDATE arm then sees the change and
-# refuses with the same sentence; a plain INSERT under a stored id fails on the
-# primary key either way. The predicate only saves that second pass.
-# Also equivalent: dropping the release's own "unchanged UPDATE" early return.
+# Not listed, because it is equivalent: dropping the release's own "unchanged UPDATE" early return.
 # An unchanged link to a deleted visit then reaches `NEW.vet_visit_id :=
 # OLD.vet_visit_id`, which writes the same value; the return only saves the
 # lookup. The booking guard's early return is not equivalent and is listed.
@@ -30,6 +25,8 @@ mutants=(
   'the release refuses instead|s/-- The visit is deleted\. Keep the write; drop the stale link\./RAISE EXCEPTION \x27vet_visit_id: a deleted visit cannot be linked\x27 USING ERRCODE = \x27check_violation\x27;/'
   'an unchanged booking UPDATE is re-validated|s/NEW\.vet_visit_id IS NOT DISTINCT FROM OLD\.vet_visit_id/false/'
   'the upsert of an unchanged booking is refused|s/IF already_linked THEN/IF false THEN/'
+  'the booking INSERT arm matches the id only|s/WHERE id = \$1 AND vet_visit_id = \$2/WHERE id = \$1/'
+  'the release stamps nothing on a new row|s/^\s+NEW\.updated_at := now\(\);\n//m'
   'the booking INSERT arm lets every upsert through|s/WHERE id = \$1 AND vet_visit_id = \$2/WHERE true/'
   'the guards are UPDATE only|s/BEFORE INSERT OR UPDATE ON public\.(\w+)/BEFORE UPDATE ON public.$1/g'
   'the guards are INSERT only|s/BEFORE INSERT OR UPDATE ON public\.(\w+)/BEFORE INSERT ON public.$1/g'
