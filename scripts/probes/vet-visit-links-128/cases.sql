@@ -1,9 +1,10 @@
--- Probe cases for migration 128 (CUL-2968). Every case runs in its own
+-- Probe cases for migration 128 (CUL-2968, PM ruling A). Every case runs in its own
 -- subtransaction and is rolled back, so cases never depend on each other; the
 -- seed is the only shared state. Each records the SQLSTATE it got against the
 -- one it wants; the run fails on any mismatch. Labels:
---   R  refused by 128 (its constant sentence, checked at the end)
---   Y  refused, by 125 or by 128 (a booking still linked to a live visit)
+--   R  a stale link to a deleted visit: refused on vet_appointments (128's
+--      constant sentence, checked at the end), released on the other three
+--   Y  the same, where on vet_appointments 125 may refuse first
 --   X  not 128's refusal: passes, or refused by another guard or by RLS
 -- Every case runs once per table, so the four tables are held to one standard.
 
@@ -82,6 +83,22 @@ CREATE FUNCTION namecol(t text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE WHEN t = 'vet_appointments' THEN 'reason' WHEN t = 'vet_documents' THEN 'title' ELSE 'name' END
 $$;
 
+-- A stale write: on vet_appointments it must be refused; on the other three it
+-- must land with the stored link `keep_link` (an SQL literal or NULL) and, when
+-- `note` is given, the edit it carried.
+CREATE FUNCTION stale(t text, label text, who text, sub uuid, stmt text, rowid uuid, keep_link text, note text)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM probe(t, label, who, sub,
+    format($f$DO $do$ BEGIN %s;
+       IF NOT EXISTS (SELECT 1 FROM public.%I WHERE id = %L
+                        AND vet_visit_id IS NOT DISTINCT FROM %s::uuid
+                        AND (%L::text IS NULL OR %I = %L)) THEN
+         RAISE EXCEPTION 'link or edit not as expected'; END IF; END $do$ $f$,
+      stmt, t, rowid, keep_link, note, namecol(t), note),
+    CASE WHEN t = 'vet_appointments' THEN '23514' ELSE 'ok:0' END);
+END $$;
+
 -- Seed while every visit is live, then delete D, D2 and BD (the visit delete's
 -- first half, as the phone pushes it).
 DO $$ DECLARE pt probe_tables; BEGIN
@@ -116,25 +133,28 @@ BEGIN
     r1 := rid(pt.tag, 'r1'); k1 := rid(pt.tag, 'k1'); l1 := rid(pt.tag, 'l1'); bb := rid(pt.tag, 'b1');
     fresh := ('aaaaaaaa-3333-4000-8000-0000000' || pt.tag || 'ff0')::uuid;
 
-    -- ── The class: a stale phone re-ties a released item to the deleted visit
-    PERFORM probe(t, 'R the stale whole-row upsert (released row, link to the deleted visit)', 'authenticated', A,
-      upsert_sql(t, r1, a1, D, 'stale edit'), '23514');
-    PERFORM probe(t, 'R an UPDATE setting a released row''s link to the deleted visit', 'authenticated', A,
-      format('UPDATE public.%I SET vet_visit_id = %s WHERE id = %L', t, D, r1), '23514');
-    PERFORM probe(t, 'R a new row linked to a deleted visit', 'authenticated', A,
-      upsert_sql(t, fresh, a1, D, 'new'), '23514');
-    PERFORM probe(t, 'R a row linked to one deleted visit moved to another', 'authenticated', A,
-      format('UPDATE public.%I SET vet_visit_id = %s WHERE id = %L', t, D2, k1), '23514');
-    PERFORM probe(t, 'Y a row linked to a live visit re-pointed at a deleted one (UPDATE)', 'authenticated', A,
-      format('UPDATE public.%I SET vet_visit_id = %s WHERE id = %L', t, D, l1), '23514');
-    PERFORM probe(t, 'R the same re-point by upsert', 'authenticated', A,
-      upsert_sql(t, l1, a1, D, 'live'), '23514');
-    PERFORM probe(t, 'R the service role is refused too', 'service_role', NULL,
-      upsert_sql(t, r1, a1, D, 'stale edit'), '23514');
-    PERFORM probe(t, 'R and the migration owner', 'postgres', NULL,
-      format('UPDATE public.%I SET vet_visit_id = %s WHERE id = %L', t, D, r1), '23514');
-    PERFORM probe(t, 'R account B is held to it on her own row and visit', 'authenticated', B,
-      upsert_sql(t, bb, b1, BD, 'stale edit'), '23514');
+    -- ── The class: a stale phone re-ties an item to the deleted visit. A
+    -- booking is refused (23514); a course, trial or document lands with the
+    -- stale link dropped: the stored one stands, or NULL on a new row, and the
+    -- rest of the write lands (PM ruling A).
+    PERFORM stale(t, 'R the stale whole-row upsert (released row, link to the deleted visit)', 'authenticated', A,
+      upsert_sql(t, r1, a1, D, 'stale edit'), r1, 'NULL', 'stale edit');
+    PERFORM stale(t, 'R an UPDATE setting a released row''s link to the deleted visit', 'authenticated', A,
+      format('UPDATE public.%I SET vet_visit_id = %s, %I = %L WHERE id = %L', t, D, nc, 'stale edit', r1), r1, 'NULL', 'stale edit');
+    PERFORM stale(t, 'R a new row linked to a deleted visit (made offline, visit deleted elsewhere)', 'authenticated', A,
+      upsert_sql(t, fresh, a1, D, 'new'), fresh, 'NULL', 'new');
+    PERFORM stale(t, 'R a row linked to one deleted visit moved to another', 'authenticated', A,
+      format('UPDATE public.%I SET vet_visit_id = %s WHERE id = %L', t, D2, k1), k1, D, NULL);
+    PERFORM stale(t, 'Y a row linked to a live visit re-pointed at a deleted one (UPDATE)', 'authenticated', A,
+      format('UPDATE public.%I SET vet_visit_id = %s WHERE id = %L', t, D, l1), l1, L, NULL);
+    PERFORM stale(t, 'R the same re-point by upsert: the live link stands', 'authenticated', A,
+      upsert_sql(t, l1, a1, D, 'stale edit'), l1, L, 'stale edit');
+    PERFORM stale(t, 'R the service role is held to it too', 'service_role', NULL,
+      upsert_sql(t, r1, a1, D, 'stale edit'), r1, 'NULL', 'stale edit');
+    PERFORM stale(t, 'R and the migration owner', 'postgres', NULL,
+      format('UPDATE public.%I SET vet_visit_id = %s WHERE id = %L', t, D, r1), r1, 'NULL', NULL);
+    PERFORM stale(t, 'R account B is held to it on her own row and visit', 'authenticated', B,
+      upsert_sql(t, bb, b1, BD, 'stale edit'), bb, 'NULL', 'stale edit');
 
     -- ── What stays writable (C-38): an unchanged link, a release, a live link
     PERFORM probe(t, 'X a row linked before the delete saves another field (UPDATE)', 'authenticated', A,
@@ -174,15 +194,19 @@ BEGIN
 END $$;
 \o
 
--- ── R refusals carry one constant sentence, on every table (C-31) ───────────
+-- ── Booking refusals carry one constant sentence (C-31); only bookings refuse
+INSERT INTO probe_results (tbl, label, who, want, got, msg)
+SELECT 'all', 'only vet_appointments refuses a stale link', 'all', 'vet_appointments',
+       coalesce(string_agg(DISTINCT tbl, ','), ''), ''
+  FROM probe_results WHERE (label LIKE 'R %' OR label LIKE 'Y %') AND got = '23514';
 INSERT INTO probe_results (tbl, label, who, want, got, msg)
 SELECT 'all', 'R refusals carry one constant sentence', 'all', 'constant',
-       CASE WHEN count(*) = 4 * 8 AND bool_and(msg = 'vet_visit_id: a deleted visit cannot be linked') THEN 'constant'
+       CASE WHEN count(*) = 8 AND bool_and(msg = 'vet_visit_id: a deleted visit cannot be linked') THEN 'constant'
             ELSE 'varies:' || count(*) END, ''
   FROM probe_results WHERE label LIKE 'R %' AND got = '23514';
 INSERT INTO probe_results (tbl, label, who, want, got, msg)
 SELECT 'all', 'Y refusals carry 128''s or 125''s sentence', 'all', 'known',
-       CASE WHEN count(*) = 4 AND bool_and(msg IN ('vet_visit_id: a deleted visit cannot be linked',
+       CASE WHEN count(*) = 1 AND bool_and(msg IN ('vet_visit_id: a deleted visit cannot be linked',
                                                     'vet_appointments: a logged booking keeps its visit'))
             THEN 'known' ELSE 'unknown' END, ''
   FROM probe_results WHERE label LIKE 'Y %' AND got = '23514';
@@ -208,13 +232,14 @@ SELECT tbl, 'X zero-pet: deleted and live visits answer alike', 'C', '1', count(
 
 -- ── Posture ──────────────────────────────────────────────────────────────────
 INSERT INTO probe_results (tbl, label, who, want, got, msg)
-SELECT 'catalog', 'function: definer, search_path pinned, no client EXECUTE', 'catalog',
+SELECT 'catalog', p.proname || ': definer, search_path pinned, no client EXECUTE', 'catalog',
        'true|search_path=""|false|false|false',
        p.prosecdef::text || '|' || array_to_string(p.proconfig, ',') || '|' ||
        has_function_privilege('anon', p.oid, 'EXECUTE')::text || '|' ||
        has_function_privilege('authenticated', p.oid, 'EXECUTE')::text || '|' ||
        has_function_privilege('public', p.oid, 'EXECUTE')::text, ''
-  FROM pg_proc p WHERE p.oid = 'public.refuse_link_to_deleted_visit()'::regprocedure;
+  FROM pg_proc p WHERE p.oid IN ('public.refuse_link_to_deleted_visit()'::regprocedure,
+                                 'public.release_link_to_deleted_visit()'::regprocedure);
 -- Bound on the four tables CUL-2968 names. The set is read from the catalog's
 -- FKs to vet_visits ON DELETE SET NULL, never from 128's own text.
 INSERT INTO probe_results (tbl, label, who, want, got, msg)
@@ -226,7 +251,9 @@ SELECT 'catalog', 'every SET NULL link to vet_visits carries the guard', 'catalo
    AND c.relnamespace = 'public'::regnamespace
    AND EXISTS (SELECT 1 FROM pg_trigger t
                 WHERE t.tgrelid = c.oid AND NOT t.tgisinternal AND t.tgenabled = 'O'
-                  AND t.tgfoid = 'public.refuse_link_to_deleted_visit()'::regprocedure
+                  AND t.tgfoid = CASE WHEN c.relname = 'vet_appointments'
+                                      THEN 'public.refuse_link_to_deleted_visit()'::regprocedure
+                                      ELSE 'public.release_link_to_deleted_visit()'::regprocedure END
                   AND t.tgtype = 23);  -- ROW (1) + BEFORE (2) + INSERT (4) + UPDATE (16)
 -- The SET NULL links 128 leaves alone, each a stated blind spot in its header.
 -- A new link to vet_visits lands here and fails the run until it is judged.
@@ -238,13 +265,15 @@ SELECT 'catalog', 'SET NULL links to vet_visits without the guard (stated)', 'ca
    AND c.relnamespace = 'public'::regnamespace
    AND NOT EXISTS (SELECT 1 FROM pg_trigger t
                     WHERE t.tgrelid = c.oid AND NOT t.tgisinternal
-                      AND t.tgfoid = 'public.refuse_link_to_deleted_visit()'::regprocedure);
+                      AND t.tgfoid IN ('public.refuse_link_to_deleted_visit()'::regprocedure,
+                                       'public.release_link_to_deleted_visit()'::regprocedure));
 -- 128 fires after each table's same-pet guard (triggers fire in name order).
 INSERT INTO probe_results (tbl, label, who, want, got, msg)
 SELECT 'catalog', 'the guard sorts after the same-pet guard on every table', 'catalog', '4',
        count(*)::text, ''
   FROM pg_trigger g JOIN pg_trigger s ON s.tgrelid = g.tgrelid
- WHERE g.tgfoid = 'public.refuse_link_to_deleted_visit()'::regprocedure
+ WHERE g.tgfoid IN ('public.refuse_link_to_deleted_visit()'::regprocedure,
+                    'public.release_link_to_deleted_visit()'::regprocedure)
    AND s.tgfoid IN ('public.enforce_vet_visit_link_same_pet()'::regprocedure,
                     'public.enforce_vet_document_pet_scope()'::regprocedure)
    AND (s.tgname COLLATE "C") < (g.tgname COLLATE "C");

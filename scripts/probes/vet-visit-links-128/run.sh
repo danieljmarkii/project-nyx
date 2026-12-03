@@ -7,7 +7,11 @@
 # (a deleted visit stays deleted), 109 verbatim (both same-pet guards with the
 # caller arm) bound under production's trigger names, and 125 (the booking's
 # stale-write guards), so each table carries the triggers 128 runs beside in
-# production. MIGRATION_128=<file> replays a mutated copy instead. Exits
+# production. What it does not replay: the three tables' own DDL (020, 044,
+# 069). bootstrap.sql builds them with only the columns the guards read, so
+# their other triggers (diet_trials' 069 initial-window ratchet, the updated_at
+# stamps) are absent. None of those reads or writes vet_visit_id; that is
+# reasoned from the files, not run. MIGRATION_128=<file> replays a mutated copy instead. Exits
 # non-zero on any case whose result differs from the one it wants.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -57,5 +61,5 @@ psql -X -q -v ON_ERROR_STOP=1 -d "$db" \
 psql -X -q -v ON_ERROR_STOP=1 -d "$db" -c "GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated, service_role, anon" \
   -c "REVOKE ALL ON TABLE public.vet_appointments, public.medications, public.diet_trials, public.vet_documents FROM anon"
 run "$root/supabase/migrations/125_vet_appointments_stale_write_guards.sql"
-run "${MIGRATION_128:-$root/supabase/migrations/128_vet_visit_links_refuse_deleted_visit.sql}"
+run "${MIGRATION_128:-$root/supabase/migrations/128_vet_visit_links_deleted_visit_guard.sql}"
 psql -X -q -v ON_ERROR_STOP=1 -d "$db" -P pager=off -f "$here/cases.sql"
