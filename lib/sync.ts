@@ -1942,11 +1942,22 @@ export function neverRestores(
  * another phone wrote. The owner emptying a list is stored and sent as `[]`.
  *
  * A list `parseQuestionsForPush` refuses (not JSON, not an array, past the bound) is left out
- * too, where the booking's push sends null: the server keeps what it has rather than lose it.
+ * too: the server keeps what it has rather than lose it. CUL-2937: a booking's push uses the
+ * same rule (`bookingQuestionsForPush`).
  */
 export function visitQuestionsForPush(raw: string | null | undefined): unknown[] | null {
   return raw == null ? null : parseQuestionsForPush(raw);
 }
+
+/**
+ * CUL-2937: a booking's `questions` as its push sends them, or null to leave the column out.
+ * The visit's rule, for the same reasons: a refused list (past the bound, not JSON, not an
+ * array) sent as NULL erased the server's list, so another phone's questions were lost. A
+ * local NULL is safe to leave out too: no owner write stores one (every writer stores JSON, an
+ * emptied list as `'[]'`), so it means "never had any" on a new row, whose server default is
+ * NULL, or "the server held none" on a pulled one.
+ */
+export const bookingQuestionsForPush = visitQuestionsForPush;
 
 /**
  * CUL-2843: are the visit dirty flags being written? True only when all three triggers exist
@@ -2597,20 +2608,40 @@ async function drainVetAppointmentsOnce(db: Db, epoch: number): Promise<boolean>
   // No early return on an empty queue: a booking refused in an earlier cycle (or by an
   // earlier build) is out of the queue read above and still owed its settling below.
   const childCtx = pushable.length > 0 ? await childPushContext(db, 'vet_appointments', pushable, mark) : null;
-  const landed = pushable.length === 0 ? new Set<string>() : await pushRows(db, 'vet_appointments', pushable, (a) => ({
-    id: a.id, pet_id: a.pet_id, scheduled_at: a.scheduled_at,
-    clinic_name: a.clinic_name, vet_name: a.vet_name, reason: a.reason,
-    // `questions` is JSONB server-side and TEXT locally. Parsed here rather than
-    // forwarded as a string: PostgREST would store a JSON STRING containing the
-    // array, not the array — so `jsonb_typeof(questions) = 'array'` (migration 066)
-    // would reject it, quarantining the row. A row whose local text is unparseable
-    // sends null rather than wedging the queue on a 23514 it can never satisfy.
-    questions: parseQuestionsForPush(a.questions),
-    notes_draft: a.notes_draft,
-    vet_visit_id: a.vet_visit_id,
-    cancelled_at: a.cancelled_at, deleted_at: a.deleted_at,
-    created_at: a.created_at, updated_at: a.updated_at,
-  }), childCtx);
+  type QueuedBooking = (typeof unsynced)[number];
+  // CUL-2937: the list each row sends, or null to leave `questions` out of its payload.
+  const questionsSent = new Map<string, unknown[] | null>(
+    pushable.map((a) => [a.id, bookingQuestionsForPush(a.questions)]),
+  );
+  const toRemote = (a: QueuedBooking) => {
+    const questions = questionsSent.get(a.id) ?? null;
+    return {
+      id: a.id, pet_id: a.pet_id, scheduled_at: a.scheduled_at,
+      clinic_name: a.clinic_name, vet_name: a.vet_name, reason: a.reason,
+      // `questions` is JSONB server-side and TEXT locally. Parsed here rather than
+      // forwarded as a string: PostgREST would store a JSON STRING containing the
+      // array, not the array — so `jsonb_typeof(questions) = 'array'` (migration 066)
+      // would reject it, quarantining the row. CUL-2937: a list the parse refuses, and a
+      // local NULL, are LEFT OUT rather than sent as null, which erased the server's list;
+      // the rest of the row still lands and the queue never wedges on a 23514.
+      ...(questions ? { questions } : {}),
+      notes_draft: a.notes_draft,
+      vet_visit_id: a.vet_visit_id,
+      cancelled_at: a.cancelled_at, deleted_at: a.deleted_at,
+      created_at: a.created_at, updated_at: a.updated_at,
+    };
+  };
+  // One batch per shape: PostgREST builds a batch's column list from the union of its rows'
+  // keys and sends a missing key as NULL, so a row that leaves `questions` out, batched beside
+  // one that sends a list, would erase its server list after all (the visit push's rule).
+  const withList = pushable.filter((a) => questionsSent.get(a.id));
+  const withoutList = pushable.filter((a) => !questionsSent.get(a.id));
+  const landed = new Set<string>();
+  for (const batch of [withList, withoutList]) {
+    if (batch.length === 0) continue;
+    for (const id of await pushRows(db, 'vet_appointments', batch, toRemote, childCtx)) landed.add(id);
+    if (epoch !== currentSignOutEpoch()) return false;
+  }
   if (epoch !== currentSignOutEpoch()) return false;
   const settled = await settleRefusedBookings(db, epoch);
   if (epoch !== currentSignOutEpoch()) return false;
@@ -2798,8 +2829,13 @@ const APPOINTMENT_QUESTIONS_PUSH_BOUND = 60000;
  * `TERMINAL_SYNC_ERROR_CODES`, so the client quarantines the row IMMEDIATELY with no
  * retry. Sending a payload the server will refuse does not lose the questions, it
  * loses the whole appointment: the row stops syncing, and with it the scheduled
- * time, the in-room draft and every future edit. Dropping the list is the smaller
- * loss, and it is the only one that is recoverable.
+ * time, the in-room draft and every future edit. Leaving the list out of the push
+ * is the smaller loss, and it is the only one that is recoverable.
+ *
+ * ⚠ NULL MEANS "LEAVE THE COLUMN OUT", NEVER "SEND NULL" (CUL-2937). Both callers
+ * (`visitQuestionsForPush`, `bookingQuestionsForPush`) spread the column in only for
+ * a list. A NULL on the wire overwrites the server's list, so a refused list here
+ * would erase the questions another phone wrote.
  *
  * ⚠ AND THE LENGTH HALF IS NOT BELT-AND-BRACES. 066's header called the 64 KB bound
  * reachable "only by a bug or an attacker"; the VV-1 rls-privacy-reviewer MEASURED
