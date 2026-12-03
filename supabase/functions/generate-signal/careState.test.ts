@@ -1468,7 +1468,7 @@ Deno.test('CUL-2957 adversarial: a refused newest answer never hides its pair re
 // CUL-2957 fixture: "my vet knows" 60 days ago, written while the cough was chronic; "talked about
 // it" 30 days ago, written while it was not. The cough turns chronic again before the take-back,
 // and no run sees it in between, so no prior row carries the re-raise. Proven by mutation:
-// dropping the take-back replay reds each "taken back" test; dating it today reds 1 and 29 days
+// dropping the take-back replay reds each "taken back" test; starting it today reds 1 and 29 days
 // ago; replacing the lane-at-take-back bound with `true` reds "turned after the take-back";
 // replacing `pairTurnedAfter` with `true` reds "the cough never stopped".
 const C2964 = (() => {
@@ -1526,6 +1526,45 @@ Deno.test('CUL-2964: the take-back day is the LOCAL day, and a live answer after
   const after = ack({ id: 'after', daysAgo: 5 })
   const answered = vomitState([older, b, takeBack(at(29, 19)), after], lane(Date.parse(at(29, 19)) - 3_600_000))
   assertEquals([answered.state, answered.ackId], ['with_vet', 'after'])
+})
+
+// Adversarial pass 1 on CUL-2964. Proven by mutation: probing the lane only at the take-back reds
+// the first; reading the take-back time uncapped reds the second; dating the marker on the
+// take-back day instead of the first evening it would have fired reds the third. One mutant
+// survives, measured: dropping the replay's `supersededOn` skip. A newer answer covering the taken-back one on
+// the evenings the lane fired was itself written before them while the lane was off, so it fires
+// its own pair or is dated after the marker either way; the skip mirrors the step and is kept.
+Deno.test('CUL-2964 adv 1 #1: a cough that fired while the answer stood and stopped before the take-back keeps its re-raise', () => {
+  const { older, b, takeBack, vomitState } = C2964
+  const bCreated = Date.parse(b.createdAt)
+  // Firing before b, quiet when b was written, firing 25 to 12 days ago, quiet at the take-back 10 days ago.
+  const dip = (_s: string, ms: number) => ms < bCreated - DAY || (ms >= Date.parse(at(25)) && ms < Date.parse(at(12)))
+  assertEquals([vomitState([older, b], dip).state, vomitState([older, b], dip).ackId], ['raised_again', 'b'], 'control')
+  const s = vomitState([older, b, takeBack(at(10, 19))], dip)
+  // Dated the first evening the step would have said it, while b was the answer being tested.
+  assertEquals([s.state, s.reason, s.ackId, s.raisedAgainOn], ['raised_again', 'pair', 'older', dayOf(25)])
+})
+
+Deno.test('CUL-2964 adv 1 #9: a take-back stamped after the run\'s clock, or with no readable time, is still a take-back', () => {
+  const { older, b, takeBack, lane, vomitState } = C2964
+  const firing = lane(Date.parse(at(25)))
+  for (const createdAt of [new Date(NOW_MS + 3_600_000).toISOString(), new Date(NOW_MS + 2 * DAY).toISOString(), 'not a time']) {
+    const s = vomitState([older, b, takeBack(createdAt)], firing)
+    assertEquals([s.state, s.reason, s.ackId], ['raised_again', 'pair', 'older'], createdAt)
+  }
+})
+
+Deno.test('CUL-2964 adv 1 #6: an older answer taken back never latches against a later answer about a visit that saw the cough', () => {
+  const { takeBack, vomitState } = C2964
+  // o2 written 60 days ago while the cough was not firing; the cough fires from 100 days ago otherwise.
+  const o2 = ack({ id: 'o2', daysAgo: 60 })
+  const o2Created = Date.parse(o2.createdAt)
+  const was = (_s: string, ms: number) => !(ms >= o2Created - DAY && ms < o2Created + DAY) && ms >= Date.parse(at(100))
+  const n = ack({ id: 'n', daysAgo: 10, anchorOn: dayOf(25), source: 'visit_answer' })
+  const undo = { ...takeBack(at(20, 19)), retracts: 'o2' }
+  assertEquals([vomitState([o2, n], was).state, vomitState([o2, n], was).ackId], ['with_vet', 'n'], 'control')
+  const s = vomitState([o2, n, undo], was)
+  assertEquals([s.state, s.ackId], ['with_vet', 'n'])
 })
 
 // CUL-2829 (PR-09 adversarial pass 2): a passed booking whose visit was a call quiets nothing,

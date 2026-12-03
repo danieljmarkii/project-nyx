@@ -1126,11 +1126,16 @@ function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg
     })
   }
   // When `a` was first taken back, or null. The earliest retraction row is the one that ended it.
+  // Capped at this run's clock (adversarial pass 1, #9: a take-back stamped just after `nowMs`, the
+  // midnight race, is still a take-back), and a row whose time does not parse counts as now: the
+  // step already treats the answer as taken back whatever the row's time (`liveAcks`).
   const retractedAtMs = (a: AckFact): number | null => {
     let first: number | null = null
     for (const r of acks) {
-      const ms = r.retracts === a.id ? Date.parse(r.createdAt) : NaN
-      if (Number.isFinite(ms) && (first === null || ms < first)) first = ms
+      if (r.retracts !== a.id) continue
+      const parsed = Date.parse(r.createdAt)
+      const ms = Number.isFinite(parsed) ? Math.min(parsed, args.nowMs) : args.nowMs
+      if (first === null || ms < first) first = ms
     }
     return first
   }
@@ -1166,26 +1171,39 @@ function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg
     if (rr) walk(a, rr.onDay, rr.reason)
     // CUL-2964: a taken-back answer (Undo, Show on Home again, the phone's take-back when a visit's
     // date moves) was, until the take-back, the one the step tested, pair arm included. Taking it
-    // back withdraws its quiet, never the evidence: if the other sign's lane was already firing
-    // when it was taken back (and had turned after the answer, the step's own rule), the step
-    // would have said "back because the cough" that evening, whether or not a run came. So the
-    // pair is replayed onto the take-back day, the last day the answer stood; `walk` keeps it only
-    // if the answer was the one tested then (not superseded, its own scope still running). A
-    // cough that turned only after the take-back was never shown against it: nothing is replayed,
-    // and the older answer stands, the record without the retracted one. Dated on that day, not
-    // today, so it never creeps (CUL-2966) and a live answer dated after it still clears the latch.
+    // back withdraws its quiet, never the evidence: on any evening it was the answer being tested
+    // and the other sign's lane was firing (having turned after the answer, the step's own rule),
+    // the step would have said "back because the cough", whether or not a run came. So the pair is
+    // replayed over those days, from the evening the answer was written (or its anchor came) to the
+    // take-back, asking the record for the lane as of each evening (adversarial pass 1, #1: asking
+    // only at the take-back lost a cough that fired while the answer stood and stopped before it).
+    // The marker is the FIRST such evening the answer was not superseded: the day the step would
+    // have said it, so a live answer dated after it still clears the latch (pass 1, #6: dating it
+    // at the take-back latched against a later answer about a visit that already saw the cough).
+    // A cough that never fired while the answer stood was never shown against it: nothing is
+    // replayed, and the older answer stands, the record without the retracted one. Cost: one
+    // record read per probed evening, stopping at the first that fires; only a taken-back answer
+    // whose pair turned after it and is live now is probed.
     if (takenBackMs !== null) {
       const p = pairInputs(sign, a, args, chronicOnset)
       const pairSign: SymptomType | null = sign === 'vomit' ? 'cough' : sign === 'cough' ? 'vomit' : null
-      if (p.pairOnsetIso && pairSign && pairTurnedAfter(p, Date.parse(a.createdAt))) {
-        const takenBackDay = localDayIndex(takenBackMs, tz)
-        // Without the record read (unit tests), the other sign's onset on or before that day
-        // stands in: louder, since onset precedes the lane firing.
+      const createdMs = Date.parse(a.createdAt)
+      if (p.pairOnsetIso && pairSign && pairTurnedAfter(p, createdMs)) {
+        // Without the record read (unit tests, the eval observer), the other sign's onset on or
+        // before the evening stands in for its lane.
         const onsetMs = Date.parse(p.pairOnsetIso)
-        const firingThen = args.wasChronicAt
-          ? args.wasChronicAt(pairSign, takenBackMs)
-          : !Number.isFinite(onsetMs) || localDayIndex(onsetMs, tz) <= takenBackDay
-        if (firingThen) walk(a, takenBackDay, 'pair')
+        const onsetDay = Number.isFinite(onsetMs) ? localDayIndex(onsetMs, tz) : null
+        const firingBy = (ms: number) => args.wasChronicAt
+          ? args.wasChronicAt(pairSign, ms)
+          : onsetDay === null || onsetDay <= localDayIndex(ms, tz)
+        const lastDay = localDayIndex(takenBackMs, tz)
+        for (let d = Math.max(localDayIndex(createdMs, tz), anchorDayOf(a) ?? -Infinity); d <= lastDay; d += 1) {
+          if (ownScopeEnded(a, d)) break
+          if (supersededOn(a, d)) continue
+          if (!firingBy(Math.min(localDayStartMs(d + 1, tz) - 1, takenBackMs))) continue
+          if (best === null || d > best.day) best = { day: d, reason: 'pair' }
+          break
+        }
       }
     }
   }
