@@ -28,6 +28,9 @@ import { loadDietTrialFacts } from './dietTrialFacts';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import type { Rundown } from './rundown';
 
+// This proves the ROUTE only. With no pet, production reads no trial input and no pet declines, so
+// the real `visitDeclinesFor(null, null, …)` is `[]` today; the floor and ask a no-pet page would give
+// a decline are proven in `lib/getReadyIntake.test.ts` ("no pet (species unknown)").
 describe('a page built with no pet (CUL-2982)', () => {
   it('routes its declines through visitDeclinesFor, with the species unknown, and states what that returns', async () => {
     const floored = [{ trigger: null, refusedFoodLabel: null, headline: 'x.', floor: { sentence: 'x. Call your vet today.', signalTail: ' Call your vet today.' } }];
