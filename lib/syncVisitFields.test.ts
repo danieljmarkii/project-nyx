@@ -543,15 +543,21 @@ describe('the launch install racing an owner write', () => {
     expect(serverRow('v').channel).toBe('phone');
   });
 
-  it('CUL-2985: a phone with the old three triggers gains the marker and re-marks its queue once', async () => {
+  it('CUL-2985: a phone with the old three triggers gains only the marker; its queue is not re-claimed', async () => {
+    // Re-marking would send this phone's stale channel over another phone's newer correction
+    // (adversarial pass 1).
     mockLocal.db!.exec('DROP TRIGGER trg_vet_visits_dirty_ready');
-    seedLocal({ id: 'q', synced: 0 });
-    mockLocal.db!.prepare(`UPDATE vet_visits SET channel_dirty = 0, deleted_dirty = 0 WHERE id = 'q'`).run();
-    await installVisitDirtyFlags(getDb());
-    expect(localRow('q')).toMatchObject({ channel_dirty: 1, deleted_dirty: 1 });
-    mockLocal.db!.prepare(`UPDATE vet_visits SET channel_dirty = 0, deleted_dirty = 0 WHERE id = 'q'`).run();
-    await installVisitDirtyFlags(getDb()); // a complete set: marks nothing
+    seedServer({ id: 'q', channel: 'phone' });
+    seedLocal({ id: 'q' });
+    await updateVisitDetails('q', { notes: 'stale edit' });
     expect(localRow('q')).toMatchObject({ channel_dirty: 0, deleted_dirty: 0 });
+    await installVisitDirtyFlags(getDb());
+    expect(localRow('q')).toMatchObject({ channel_dirty: 0, deleted_dirty: 0 });
+    expect((mockLocal.db!.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger'
+      AND name = 'trg_vet_visits_dirty_ready'`).get() as Row).n).toBe(1);
+    await syncPendingVetVisits();
+    expect(lastPushed('q')).not.toHaveProperty('channel');
+    expect(serverRow('q').channel).toBe('phone');
   });
 
   it('CUL-2978: a field edit landing inside the field install, before its triggers, is sent', async () => {

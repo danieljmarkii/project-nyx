@@ -265,6 +265,9 @@ export const VET_VISIT_DIRTY_TRIGGERS = [
   'trg_vet_visits_dirty_ready',
 ] as const;
 
+/** The three that write the flags, without the marker: whether this phone was ever covered. */
+const VET_VISIT_DIRTY_FLAG_TRIGGERS = VET_VISIT_DIRTY_TRIGGERS.slice(0, 3);
+
 /**
  * CUL-2843: install the visit flags' triggers, once, after the column upgrades. Only when BOTH
  * columns exist: SQLite resolves a trigger body when it fires, so a trigger over a column whose
@@ -275,10 +278,12 @@ export const VET_VISIT_DIRTY_TRIGGERS = [
  *
  * CUL-2985, the recheck install's order: the flag triggers first, so an owner write from here on
  * flags itself; then the mark, which covers every row queued before them; the ready marker last.
- * Every install that runs marks, a partial set and the marker-only upgrade included (team call,
- * CUL-2978 plan): a change made while a trigger was missing, or inside the old install's gap,
- * wrote no flag and cannot be told from a real 0. The cost is the louder one: a queued row may
- * send this phone's own channel or delete once more.
+ * Only a phone that never had ANY of the three flag triggers was never covered, so only it marks.
+ * A partial set re-creates the missing one, and a phone with all three gains only the marker,
+ * without re-claiming changes the triggers have been tracking (CUL-2843 adversarial pass 2):
+ * re-marking would send this phone's stale channel over another phone's newer correction
+ * (CUL-2985 adversarial pass 1). A write inside an older build's install gap is not recoverable
+ * here: nothing on the row tells it from a real 0.
  */
 export async function installVisitDirtyFlags(database: SQLite.SQLiteDatabase): Promise<void> {
   try {
@@ -296,12 +301,20 @@ export async function installVisitDirtyFlags(database: SQLite.SQLiteDatabase): P
       [...VET_VISIT_DIRTY_TRIGGERS],
     );
     if ((installed?.n ?? 0) === VET_VISIT_DIRTY_TRIGGERS.length) return;
+    const flagTriggers = await database.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sqlite_master
+        WHERE type = 'trigger' AND name IN (${VET_VISIT_DIRTY_FLAG_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_DIRTY_FLAG_TRIGGERS],
+    );
+    const neverCovered = (flagTriggers?.n ?? 0) === 0;
     await database.withTransactionAsync(async () => {
       await database.execAsync(VET_VISIT_DIRTY_TRIGGERS_SQL);
-      await database.runAsync(
-        `UPDATE vet_visits SET channel_dirty = 1, deleted_dirty = 1
-          WHERE synced = 0`,
-      );
+      if (neverCovered) {
+        await database.runAsync(
+          `UPDATE vet_visits SET channel_dirty = 1, deleted_dirty = 1
+            WHERE synced = 0`,
+        );
+      }
       await database.execAsync(VET_VISIT_DIRTY_READY_SQL);
     });
   } catch (e) {

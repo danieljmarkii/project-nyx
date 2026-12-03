@@ -951,15 +951,12 @@ describe('a stale second phone cannot undo a correction or a delete (CUL-2843)',
     expect(localRow('v12')).toMatchObject({ channel: 'phone' });
   });
 
-  // CUL-2985 (team call, CUL-2978 plan): every install that runs marks the queue, as the recheck
-  // install does. A change made while a trigger was missing wrote no flag, and cannot be told from
-  // a real 0; the cost is the louder one, this phone's own value sent once more.
-  it('a partial trigger set is completed and re-marks the queue (CUL-2985)', async () => {
+  it('a partial trigger set is completed without re-claiming the queue (pass 2 residual)', async () => {
     staleOnB('v13', {});
-    await updateVisitDetails('v13', { notes: 'n' });
+    await updateVisitDetails('v13', { notes: 'n' }); // queued, nothing of this phone's to claim
     mockLocal.db!.exec('DROP TRIGGER trg_vet_visits_dirty_deleted');
     await installVisitDirtyFlags(getDb());
-    expect(flags('v13')).toEqual({ channel_dirty: 1, deleted_dirty: 1 });
+    expect(flags('v13')).toEqual({ channel_dirty: 0, deleted_dirty: 0 });
     expect(mockLocal.db!.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger'
       AND name LIKE 'trg_vet_visits_dirty_%'`).get()).toEqual({ n: VET_VISIT_DIRTY_TRIGGERS.length });
   });
