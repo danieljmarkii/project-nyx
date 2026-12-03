@@ -15,6 +15,7 @@ import {
   careStateOf,
   EMPTY_CARE_RECORD,
   EN9_CARE_STATE_STEP,
+  TAKE_BACK_PROBE_CAP,
   PRIOR_ROW_WRITE_CEILING_MS,
   isPossibleRecheckPhantom,
   priorCareCarry,
@@ -1462,6 +1463,151 @@ Deno.test('CUL-2957 adversarial: a refused newest answer never hides its pair re
     const s = vomitState(answer(visit))
     assertEquals([s.state, s.reason], ['raised_again', 'pair'], why)
   }
+})
+
+// CUL-2964: taking back the newest answer never makes Home quieter than that answer was. The
+// CUL-2957 fixture: "my vet knows" 60 days ago, written while the cough was chronic; "talked about
+// it" 30 days ago, written while it was not. The cough turns chronic again before the take-back,
+// and no run sees it in between, so no prior row carries the re-raise. Proven by mutation:
+// dropping the take-back replay reds each "taken back" test; starting it today reds 1 and 29 days
+// ago; replacing the lane-at-take-back bound with `true` reds "turned after the take-back";
+// replacing `pairTurnedAfter` with `true` reds "the cough never stopped".
+const C2964 = (() => {
+  const cough = { ...chronicity('cough'), firstOnsetIso: at(170) } as Finding
+  const symptoms = [...STABLE, ...events('cough', everyNth(2, 170, 0), 9)]
+  const older = ack({ id: 'older', daysAgo: 60 })
+  const b = ack({ id: 'b', daysAgo: 30, source: 'visit_answer' })
+  const bCreated = Date.parse(b.createdAt)
+  const takeBack = (createdAt: string) => ack({ id: 'undo', daysAgo: 0, createdAt, source: 'visit_answer', retracts: 'b' })
+  // The cough's lane: firing before b, not when b was written, firing again from `turnMs`.
+  const lane = (turnMs: number) => (_s: string, ms: number) => ms < bCreated - DAY || ms >= turnMs
+  const vomitState = (acks: AckFact[], wasChronicAt: (s: string, ms: number) => boolean, timezone = 'UTC') => {
+    const base = { findings: [chronicity('vomit'), cough], symptoms, acks }
+    const out = EN9_CARE_STATE_STEP(base.findings.map((finding, rank) => ({ rank, finding })), { ...args(base), wasChronicAt, timezone })
+    return careStateOf(out.find((r) => (r.finding as { symptomType: string }).symptomType === 'vomit')!.finding)!
+  }
+  return { older, b, takeBack, lane, vomitState }
+})()
+
+for (const [when, takeBackAt] of [['today', at(0, 11)], ['1 day ago', at(1, 19)], ['29 days ago', at(29, 19)]] as [string, string][]) {
+  Deno.test(`CUL-2964: taken back ${when}, the pair re-raise the answer would have shown survives behind the older answer`, () => {
+    const { older, b, takeBack, lane, vomitState } = C2964
+    const firing = lane(Date.parse(takeBackAt) - 3_600_000)
+    // Control: never taken back, the step tests b live and the pair fires against it.
+    const standing = vomitState([older, b], firing)
+    assertEquals([standing.state, standing.reason, standing.ackId], ['raised_again', 'pair', 'b'], 'control')
+    // Taken back: the older answer stands, and the re-raise b would have shown stays,
+    // dated on the take-back day, never today (CUL-2966's creep stays off this path).
+    const s = vomitState([older, b, takeBack(takeBackAt)], firing)
+    assertEquals([s.state, s.reason, s.ackId, s.raisedAgainOn], ['raised_again', 'pair', 'older', takeBackAt.slice(0, 10)])
+  })
+}
+
+Deno.test('CUL-2964: taken back before the cough turned, or with the cough never stopped, the older answer stands quiet', () => {
+  const { older, b, takeBack, lane, vomitState } = C2964
+  for (const takeBackAt of [at(0, 11), at(1, 19), at(29, 19)]) {
+    // The cough turned only AFTER the take-back: b never showed it. Inside the probe cap that is
+    // read, and nothing is replayed. Past it (b stood more than TAKE_BACK_PROBE_CAP evenings) the
+    // replay raises unprobed on the take-back day: the stated LOUD residual, since the pair turned
+    // after b and is live now, so b would be raising today had it stood.
+    const tested = Math.round((Date.parse(takeBackAt) - Date.parse(b.createdAt)) / DAY) + 1
+    const later = vomitState([older, b, takeBack(takeBackAt)], lane(Date.parse(takeBackAt) + 3_600_000))
+    assertEquals([later.state, later.ackId], tested <= TAKE_BACK_PROBE_CAP ? ['with_vet', 'older'] : ['raised_again', 'older'], `turned after the take-back, ${takeBackAt}`)
+    // The cough's lane fired throughout, b included: the pair never turned after b, so nothing to replay.
+    const always = () => true
+    assertEquals([vomitState([older, b], always).state, vomitState([older, b], always).ackId], ['with_vet', 'b'], 'control: never stopped')
+    const never = vomitState([older, b, takeBack(takeBackAt)], always)
+    assertEquals([never.state, never.ackId], ['with_vet', 'older'], `the cough never stopped, ${takeBackAt}`)
+  }
+})
+
+Deno.test('CUL-2964: the take-back day is the LOCAL day, and a live answer after it still answers the re-raise', () => {
+  const { older, b, takeBack, lane, vomitState } = C2964
+  // Auckland (NZDT, UTC+13): 12:30 UTC on Sep 29 is 01:30 on Sep 30, a day the UTC slice would miss.
+  const nzAt = '2026-09-29T12:30:00.000Z'
+  const nz = vomitState([older, b, takeBack(nzAt)], lane(Date.parse(nzAt) - 3_600_000), 'Pacific/Auckland')
+  assertEquals([nz.state, nz.reason, nz.ackId, nz.raisedAgainOn], ['raised_again', 'pair', 'older', '2026-09-30'])
+  // A live answer written after the take-back day clears the latch, as CUL-1545 rules.
+  const after = ack({ id: 'after', daysAgo: 5 })
+  const answered = vomitState([older, b, takeBack(at(29, 19)), after], lane(Date.parse(at(29, 19)) - 3_600_000))
+  assertEquals([answered.state, answered.ackId], ['with_vet', 'after'])
+})
+
+// Adversarial pass 1 on CUL-2964. Proven by mutation: probing the lane only at the take-back reds
+// the first; reading the take-back time uncapped reds the second; dating the marker on the
+// take-back day instead of the first evening it would have fired reds the third.
+Deno.test('CUL-2964 adv 1 #1: a cough that fired while the answer stood and stopped before the take-back keeps its re-raise', () => {
+  const { older, b, takeBack, vomitState } = C2964
+  const bCreated = Date.parse(b.createdAt)
+  // Firing before b, quiet when b was written, firing 25 to 12 days ago, quiet at the take-back
+  // 10 days ago, firing again from 5 days ago (the cough's finding is live now).
+  const dip = (_s: string, ms: number) => ms < bCreated - DAY || (ms >= Date.parse(at(25)) && ms < Date.parse(at(12))) || ms >= Date.parse(at(5))
+  assertEquals([vomitState([older, b], dip).state, vomitState([older, b], dip).ackId], ['raised_again', 'b'], 'control')
+  const s = vomitState([older, b, takeBack(at(10, 19))], dip)
+  // Dated the first evening the step would have said it, while b was the answer being tested.
+  assertEquals([s.state, s.reason, s.ackId, s.raisedAgainOn], ['raised_again', 'pair', 'older', dayOf(25)])
+})
+
+Deno.test('CUL-2964 adv 1 #9: a take-back stamped after the run\'s clock, or with no readable time, is still a take-back', () => {
+  const { older, b, takeBack, lane, vomitState } = C2964
+  const firing = lane(Date.parse(at(25)))
+  for (const createdAt of [new Date(NOW_MS + 3_600_000).toISOString(), new Date(NOW_MS + 2 * DAY).toISOString(), 'not a time']) {
+    const s = vomitState([older, b, takeBack(createdAt)], firing)
+    assertEquals([s.state, s.reason, s.ackId], ['raised_again', 'pair', 'older'], createdAt)
+  }
+})
+
+Deno.test('CUL-2964 adv 1 #6: an older answer taken back never latches against a later answer about a visit that saw the cough', () => {
+  const { takeBack, vomitState } = C2964
+  // o2 written 60 days ago while the cough was not firing; the cough fires from 100 days ago otherwise.
+  const o2 = ack({ id: 'o2', daysAgo: 60 })
+  const o2Created = Date.parse(o2.createdAt)
+  const was = (_s: string, ms: number) => !(ms >= o2Created - DAY && ms < o2Created + DAY) && ms >= Date.parse(at(100))
+  const n = ack({ id: 'n', daysAgo: 10, anchorOn: dayOf(25), source: 'visit_answer' })
+  const undo = { ...takeBack(at(20, 19)), retracts: 'o2' }
+  assertEquals([vomitState([o2, n], was).state, vomitState([o2, n], was).ackId], ['with_vet', 'n'], 'control')
+  const s = vomitState([o2, n, undo], was)
+  assertEquals([s.state, s.ackId], ['with_vet', 'n'])
+})
+
+// Adversarial pass 2 on CUL-2964. Proven by mutation: dating the replayed marker at the day's
+// midnight reds the first; dropping the replay's `supersededOn` skip reds the second; removing the
+// probe cap's fallback reds the third.
+Deno.test('CUL-2964 adv 2 #A: an older answer written earlier the same day never answers the replayed re-raise', () => {
+  const { takeBack, vomitState } = C2964
+  const a = ack({ id: 'a', daysAgo: 60, createdAt: at(60, 9) })
+  const b = ack({ id: 'b', daysAgo: 60, createdAt: at(60, 19), source: 'visit_answer' })
+  // The cough fires throughout but for the two hours around b.
+  const was = (_s: string, ms: number) => !(ms >= Date.parse(at(60, 18)) && ms < Date.parse(at(60, 20)))
+  assertEquals([vomitState([a, b], was).state, vomitState([a, b], was).ackId], ['raised_again', 'b'], 'control')
+  const s = vomitState([a, b, takeBack(at(30, 19))], was)
+  assertEquals([s.state, s.reason, s.ackId], ['raised_again', 'pair', 'a'])
+})
+
+Deno.test('CUL-2964 adv 2 #B: the replay skips the evenings a newer answer covered, so a later answer about an even later day cannot answer it early', () => {
+  const { older, takeBack, vomitState } = C2964
+  const b = ack({ id: 'b', daysAgo: 60, source: 'visit_answer' })
+  const n = ack({ id: 'n', daysAgo: 58, source: 'visit_answer' })
+  const l = ack({ id: 'l', daysAgo: 50, source: 'vet_started_trial', anchorOn: dayOf(10), trial: { startedOn: dayOf(10), endedOn: null, initialTargetDays: 56 } })
+  const was = (_s: string, ms: number) => ms < Date.parse(at(62)) || ms >= Date.parse(at(55))
+  const undoN = { ...takeBack(at(45, 19)), id: 'undo-n', retracts: 'n' }
+  const undoB = { ...takeBack(at(40, 19)), id: 'undo-b', retracts: 'b' }
+  const s = vomitState([older, b, n, l, undoN, undoB], was)
+  assertEquals([s.state, s.reason, s.ackId], ['raised_again', 'pair', 'l'])
+})
+
+Deno.test('CUL-2964 adv 2 #D: past the probe cap the replay raises on the take-back day, never quietly', () => {
+  const { takeBack, vomitState } = C2964
+  // b written well past the cap before its take-back; the cough fires only from the take-back on,
+  // so no probed evening fires and the cap is spent. The older answer predates b, as in the fixture.
+  const daysAgo = TAKE_BACK_PROBE_CAP + 40
+  const older = ack({ id: 'older', daysAgo: daysAgo + 10 })
+  const b = ack({ id: 'b', daysAgo, source: 'visit_answer' })
+  const bCreated = Date.parse(b.createdAt)
+  const tbAt = at(20, 19)
+  const was = (_s: string, ms: number) => ms < bCreated - DAY || ms >= Date.parse(tbAt) - 3_600_000
+  const s = vomitState([older, b, takeBack(tbAt)], was)
+  assertEquals([s.state, s.reason, s.ackId, s.raisedAgainOn], ['raised_again', 'pair', 'older', dayOf(20)])
 })
 
 // CUL-2829 (PR-09 adversarial pass 2): a passed booking whose visit was a call quiets nothing,

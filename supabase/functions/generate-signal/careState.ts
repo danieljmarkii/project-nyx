@@ -782,6 +782,18 @@ interface ReRaiseArgs {
   pairCourseStartMs: number | null
 }
 
+/**
+ * The pair arm's ONE rule (the step and the retraction replay both ask it): the other sign's
+ * course turned chronic after the answer. Either half is a change after the answer: the lane was
+ * not firing then, or the course firing now began after it (a course that stood down and came
+ * back). The halves ADD (adversarial re-check of D6: the record read replacing the onset test
+ * silenced the second case).
+ */
+function pairTurnedAfter(x: Pick<ReRaiseArgs, 'pairChronicAtAnswer' | 'pairCourseStartMs'>, createdMs: number): boolean {
+  const otherStart = x.pairCourseStartMs
+  return x.pairChronicAtAnswer === false || (otherStart !== null && otherStart > createdMs)
+}
+
 export function findReRaise(x: ReRaiseArgs): ReRaise | null {
   const { sign, ack, reference, ix, args, cfg } = x
   const tz = args.timezone
@@ -849,16 +861,9 @@ export function findReRaise(x: ReRaiseArgs): ReRaise | null {
   // from the record (was its lane firing when the answer was written?), never from the previous
   // row, so a run that skipped the step cannot lose the transition (adversarial D6). Without
   // that read, its first onset after the answer is the fallback.
-  if (x.pairOnsetIso) {
+  if (x.pairOnsetIso && pairTurnedAfter(x, createdMs)) {
     const onset = Date.parse(x.pairOnsetIso)
-    // Either half is a change after the answer: the lane was not firing then, or the course firing
-    // now began after it (a course that stood down and came back). The halves ADD (adversarial
-    // re-check of D6: the record read replacing the onset test silenced the second case).
-    const otherStart = x.pairCourseStartMs
-    const turned = x.pairChronicAtAnswer === false || (otherStart !== null && otherStart > createdMs)
-    if (turned) {
-      found.push({ reason: 'pair', onDay: ix.today, pairSign: sign === 'vomit' ? 'cough' : 'vomit', pairSinceDay: Number.isFinite(onset) ? Math.max(localDayIndex(onset, tz), localDayIndex(createdMs, tz)) : ix.today })
-    }
+    found.push({ reason: 'pair', onDay: ix.today, pairSign: sign === 'vomit' ? 'cough' : 'vomit', pairSinceDay: Number.isFinite(onset) ? Math.max(localDayIndex(onset, tz), localDayIndex(createdMs, tz)) : ix.today })
   }
 
   // The earliest trigger is the one the row names.
@@ -1061,7 +1066,8 @@ const NEVER_LIVE = new Set(['malformed', 'future', 'future_anchor', 'anchor_afte
  * answer written on an EARLIER local day was live then (not yet retracted, not past its trial or
  * course), and the answer itself was not past its own. The latest surviving day is the marker,
  * dated from the start of that local day. The cough/vomit pair is replayed only for an answer
- * refused as not an exam (CUL-2957; it reads the lane as it stands now), and an answer whose
+ * refused as not an exam (CUL-2957; it reads the lane as it stands now) or taken back (CUL-2964,
+ * onto its take-back day, when the other lane was firing then), and an answer whose
  * reference left the read replays its other arms only;
  * the cache's marker, and a skipped run's stamp, cover both while a prior row exists.
  */
@@ -1075,6 +1081,11 @@ function pairInputs(sign: SymptomType, ack: AckFact, args: CareStateArgs, chroni
 }
 
 const NO_PAIR = { pairOnsetIso: null, pairChronicAtAnswer: null, pairCourseStartMs: null } as const
+
+/** CUL-2964: the most evenings a taken-back answer's pair replay asks the record about, per run. */
+// The step's own four-week horizon: one detection run per evening, ~4 to 17 ms each measured
+// (adversarial pass 2, #D), so a sign's walk stays well inside the function's 2 s CPU limit.
+export const TAKE_BACK_PROBE_CAP = 28
 
 function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg: CareStateConfig, exceptId: string | null, chronicOnset: ReadonlyMap<SymptomType, string>): ReRaiseMarker | null {
   const tz = args.timezone
@@ -1119,36 +1130,103 @@ function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg
       return b !== a && bMs > createdMs && localDayIndex(bMs, tz) < d && bAnchor !== null && bAnchor <= d && !retractedBy(b, d) && coveredOn(b, d)
     })
   }
-  let best: { day: number; reason: ReRaiseReason } | null = null
+  // When `a` was first taken back, or null. The earliest retraction row is the one that ended it.
+  // Capped at this run's clock (adversarial pass 1, #9: a take-back stamped just after `nowMs`, the
+  // midnight race, is still a take-back), and a row whose time does not parse counts as now: the
+  // step already treats the answer as taken back whatever the row's time (`liveAcks`).
+  const retractedAtMs = (a: AckFact): number | null => {
+    let first: number | null = null
+    for (const r of acks) {
+      if (r.retracts !== a.id) continue
+      const parsed = Date.parse(r.createdAt)
+      const ms = Number.isFinite(parsed) ? Math.min(parsed, args.nowMs) : args.nowMs
+      if (first === null || ms < first) first = ms
+    }
+    return first
+  }
+  let best: { day: number; reason: ReRaiseReason; ms?: number } | null = null
+  // Once its test has fired, the step says the concern is back on the FIRST evening this answer
+  // is the one it tests: the trigger day, or the day a newer answer covering it lapsed or was
+  // taken back (adversarial pass on PR-23c, #2: testing the trigger day alone missed a re-raise
+  // that surfaced when an eight-week trial ended). Its own retraction or scope end is final.
+  // Not before its own anchor: under CARE_STATE_CONFIG no arm can confirm before it (the rate
+  // reference ends the day before it, the dense arm's earliest second firing lands on it, a
+  // co-sign must be new against it), so this binds only if PR-16 retunes the knobs. A mutation
+  // removing it survives the tests for that reason, measured.
+  const walk = (a: AckFact, onDay: number, reason: ReRaiseReason) => {
+    for (let d = Math.max(onDay, anchorDayOf(a) ?? onDay); d <= ix.today; d += 1) {
+      if (retractedBy(a, d - 1) || ownScopeEnded(a, d)) break
+      if (supersededOn(a, d)) continue
+      if (best === null || d > best.day) best = { day: d, reason }
+      break
+    }
+  }
   for (const a of valid) {
     if (a.id === exceptId) continue
+    const takenBackMs = retractedAtMs(a)
     // CUL-2957 (adversarial pass on CUL-2934 A): an answer refused because its visit is no longer
     // an exam on its day was, until the correction, the one the step tested, pair arm included.
     // Its pair re-raise is replayed with the step's own inputs, so a refusal the phone did not
     // also take back cannot hand the concern to an older answer that hides "back because the
-    // cough turned chronic". The pair reads the lane as it stands now and is dated today, so an
-    // answer this phone ALSO retracted on an earlier day stops at `retractedBy` below: that is the
-    // retraction class, CUL-2964, still open. Known residual (LOUD, CUL-2957's PR): the replayed
-    // day is today on every run, so the marker moves forward until an answer dated after it.
-    const pair = answerStandsOnAnExam(a) ? NO_PAIR : pairInputs(sign, a, args, chronicOnset)
+    // cough turned chronic". The pair reads the lane as it stands now and is dated today. Known
+    // residual (LOUD, CUL-2957's PR, CUL-2966): the replayed day is today on every run, so the
+    // marker moves forward until an answer dated after it. A taken-back answer is replayed below.
+    const pair = answerStandsOnAnExam(a) || takenBackMs !== null ? NO_PAIR : pairInputs(sign, a, args, chronicOnset)
     const rr = findReRaise({ sign, ack: a, reference: referenceFor(sign, a, ix, cfg, tz), ix, args, cfg, ...pair })
-    if (!rr) continue
-    // Once its test has fired, the step says the concern is back on the FIRST evening this answer
-    // is the one it tests: the trigger day, or the day a newer answer covering it lapsed or was
-    // taken back (adversarial pass on PR-23c, #2: testing the trigger day alone missed a re-raise
-    // that surfaced when an eight-week trial ended). Its own retraction or scope end is final.
-    // Not before its own anchor: under CARE_STATE_CONFIG no arm can confirm before it (the rate
-    // reference ends the day before it, the dense arm's earliest second firing lands on it, a
-    // co-sign must be new against it), so this binds only if PR-16 retunes the knobs. A mutation
-    // removing it survives the tests for that reason, measured.
-    for (let d = Math.max(rr.onDay, anchorDayOf(a) ?? rr.onDay); d <= ix.today; d += 1) {
-      if (retractedBy(a, d - 1) || ownScopeEnded(a, d)) break
-      if (supersededOn(a, d)) continue
-      if (best === null || d > best.day) best = { day: d, reason: rr.reason }
-      break
+    if (rr) walk(a, rr.onDay, rr.reason)
+    // CUL-2964: a taken-back answer (Undo, Show on Home again, the phone's take-back when a visit's
+    // date moves) was, until the take-back, the one the step tested, pair arm included. Taking it
+    // back withdraws its quiet, never the evidence: on any evening it was the answer being tested
+    // and the other sign's lane was firing (having turned after the answer, the step's own rule),
+    // the step would have said "back because the cough", whether or not a run came. So the pair is
+    // replayed over those days, from the evening the answer was written (or its anchor came) to the
+    // take-back, asking the record for the lane as of each evening (adversarial pass 1, #1: asking
+    // only at the take-back lost a cough that fired while the answer stood and stopped before it).
+    // The marker is the FIRST such evening the answer was not superseded: the day the step would
+    // have said it, so a live answer dated after it still clears the latch (pass 1, #6: dating it
+    // at the take-back latched against a later answer about a visit that already saw the cough).
+    // A cough that never fired while the answer stood was never shown against it: nothing is
+    // replayed, and the older answer stands, the record without the retracted one. Cost: one
+    // record read per probed evening, stopping at the first that fires, capped below; only a
+    // taken-back answer whose pair turned after it and is live now is probed.
+    if (takenBackMs !== null) {
+      const p = pairInputs(sign, a, args, chronicOnset)
+      const pairSign: SymptomType | null = sign === 'vomit' ? 'cough' : sign === 'cough' ? 'vomit' : null
+      const createdMs = Date.parse(a.createdAt)
+      if (p.pairOnsetIso && pairSign && pairTurnedAfter(p, createdMs)) {
+        // Without the record read (unit tests, the eval observer), the other sign's onset on or
+        // before the evening stands in for its lane.
+        const onsetMs = Date.parse(p.pairOnsetIso)
+        const onsetDay = Number.isFinite(onsetMs) ? localDayIndex(onsetMs, tz) : null
+        const firingBy = (ms: number) => args.wasChronicAt
+          ? args.wasChronicAt(pairSign, ms)
+          : onsetDay === null || onsetDay <= localDayIndex(ms, tz)
+        const lastDay = localDayIndex(takenBackMs, tz)
+        // Never before the answer itself (adversarial pass 2, #A): a marker at the day's midnight
+        // was answered by an older answer written earlier that same day.
+        const mark = (d: number) => {
+          if (best === null || d > best.day) best = { day: d, reason: 'pair', ms: Math.max(localDayStartMs(d, tz), createdMs + 1) }
+        }
+        let probes = 0
+        for (let d = Math.max(localDayIndex(createdMs, tz), anchorDayOf(a) ?? -Infinity); d <= lastDay; d += 1) {
+          if (ownScopeEnded(a, d)) break
+          if (supersededOn(a, d)) continue
+          // Each probe is a full detection run (adversarial pass 2, #D: a long-standing answer cost
+          // ~180 of them, past the function's CPU budget). Past the cap the replay raises on the
+          // take-back day unprobed: the louder side, since the pair turned after this answer and is
+          // live now, so the answer would be raising today had it stood.
+          if (probes >= TAKE_BACK_PROBE_CAP) { mark(lastDay); break }
+          probes += 1
+          if (!firingBy(Math.min(localDayStartMs(d + 1, tz) - 1, takenBackMs))) continue
+          mark(d)
+          break
+        }
+      }
     }
   }
-  return best === null ? null : { ms: localDayStartMs(best.day, tz), day: best.day, dated: true, reason: best.reason }
+  // Assigned inside `walk`, so the compiler cannot see it change: read it through its declared type.
+  const found = best as { day: number; reason: ReRaiseReason; ms?: number } | null
+  return found === null ? null : { ms: found.ms ?? localDayStartMs(found.day, tz), day: found.day, dated: true, reason: found.reason }
 }
 
 /** The signs the prior row held a concern on (a chronicity or worsening safety card). */
