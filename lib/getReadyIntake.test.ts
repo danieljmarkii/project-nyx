@@ -104,8 +104,16 @@ describe('the device row asks for the call once the cat is a full day past a goo
     expect(withUncheckedFloor(checked, 'cat', 'Kiki')).toBe(checked);
   });
 
-  it('an unknown decline (no trigger) stays the sentence it is', () => {
-    expect(intakeFloorOf({ trigger: null, headline: 'Kiki is off her food.' }, 'cat', 'Kiki', true)).toBeNull();
+  it('an unknown decline (no trigger) meets the floor for any species but a dog, whatever the check says (CUL-2982)', () => {
+    for (const species of ['cat', 'other', null, undefined] as const) {
+      for (const noGoodMeal24h of [true, false, undefined]) {
+        expect(intakeFloorOf({ trigger: null, headline: 'Kiki is off her food.' }, species, 'Kiki', noGoodMeal24h)).toEqual({
+          sentence: `Kiki is off her food. ${FLOOR_ASK.imperative}`,
+          signalTail: ` ${FLOOR_ASK.imperative}`,
+        });
+      }
+    }
+    expect(intakeFloorOf({ trigger: null, headline: 'Rex is off his food.' }, 'dog', 'Rex', undefined)).toBeNull();
   });
 });
 
@@ -194,6 +202,28 @@ describe('a carried device row takes the floor once its read stops answering (ad
 // the same decline: a dog's sustained refusal the deferential call today, every other decline the
 // conditional word. Each tail is held to the SERVER's own sentence for that card (one source per
 // fact), and driven through the real detector (C-35).
+/** The quiet page: nothing but the device's declines (`lib/getReady.test.ts`'s default, C-35). */
+const pageWithDeclines = (intakeDecline: WorthRaisingInput['intakeDecline']): WorthRaisingInput => ({
+  findings: [],
+  withholdFallingVomit: false,
+  signalAnchor: { generatedAt: null, trial: null },
+  screenSentences: new Map(),
+  trialStrip: null,
+  trialScreen: null,
+  trialFacts: { status: 'unknown' },
+  trialResponseCounts: null,
+  intakeDecline,
+  intakeUnavailable: false,
+  rundown: {
+    petName: 'Rex',
+    generatedAtMs: NOW,
+    tiles: [{ key: 'weight', label: 'Weight', value: '30.0–30.4 kg', tap: null }],
+    pastMedications: [],
+    facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [{ weightKg: 30.2, occurredAt: new Date(NOW - 5 * 24 * HOUR).toISOString() }] },
+  },
+  nowMs: NOW,
+} as WorthRaisingInput);
+
 describe('below the floor the device row carries the ask Home gives that pet', () => {
   /** Eight meals refused over the last 72 hours: the sustained-refusal floor. */
   function refusing72h(species: 'dog' | 'cat'): IntakeDeclineFlag[] {
@@ -203,27 +233,7 @@ describe('below the floor the device row carries the ask Home gives that pet', (
     return out.flags;
   }
 
-  /** The quiet page: nothing but the device's declines (`lib/getReady.test.ts`'s default, C-35). */
-  const pageWith = (intakeDecline: WorthRaisingInput['intakeDecline']): WorthRaisingInput => ({
-    findings: [],
-    withholdFallingVomit: false,
-    signalAnchor: { generatedAt: null, trial: null },
-    screenSentences: new Map(),
-    trialStrip: null,
-    trialScreen: null,
-    trialFacts: { status: 'unknown' },
-    trialResponseCounts: null,
-    intakeDecline,
-    intakeUnavailable: false,
-    rundown: {
-      petName: 'Rex',
-      generatedAtMs: NOW,
-      tiles: [{ key: 'weight', label: 'Weight', value: '30.0–30.4 kg', tap: null }],
-      pastMedications: [],
-      facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [{ weightKg: 30.2, occurredAt: new Date(NOW - 5 * 24 * HOUR).toISOString() }] },
-    },
-    nowMs: NOW,
-  } as WorthRaisingInput);
+  const pageWith = pageWithDeclines;
 
   /** The card the server writes for the same flag; `noGoodMeal24h` as the device read it. */
   function homeSentence(flag: IntakeDeclineFlag, species: 'dog' | 'cat', name: string): string {
@@ -317,7 +327,36 @@ describe('below the floor the device row carries the ask Home gives that pet', (
     expect(askOf(row)).toBe(askOf(home));
   });
 
-  it('an unknown decline has no card to match, and stays the fact', () => {
-    expect(intakeBelowFloorOf({ trigger: null, headline: 'Rex is off his food.' }, 'dog')).toBeUndefined();
+  it('an unknown decline on a dog takes the deferential call, the louder of a dog’s two asks (CUL-2982)', () => {
+    expect(intakeBelowFloorOf({ trigger: null, headline: 'Rex is off his food.' }, 'dog')).toBe(`Rex is off his food. That's ${DEFERENTIAL_ASK.inline}.`);
+    // On any other species the floor is met, so the below-floor sentence is never the one drawn.
+    expect(intakeBelowFloorOf({ trigger: null, headline: 'Kiki is off her food.' }, 'cat')).toBeUndefined();
+  });
+});
+
+// CUL-2982: a decline the phone cannot name (a trial input carrying only its headline) never reaches
+// the visit page as the bare fact. Driven through the page's own builder over the input that state
+// is: `localIntakeDeclines` turns a headline with no facts into `trigger: null`.
+describe('an unknown decline carries an ask on the visit page (CUL-2982)', () => {
+  const headlineOnly = (headline: string) => ({ intakeDeclineHeadline: headline, intakeDeclineFacts: undefined }) as never;
+  const pageRow = (rows: ReturnType<typeof visitDeclinesFor>) => buildWorthRaising(pageWithDeclines(rows)).rows.find((r) => r.source === 'intake');
+
+  it('a cat: the fact, then the floor’s imperative', () => {
+    const rows = visitDeclinesFor(null, headlineOnly('Mochi refused every meal you rated today.'), 'cat', 'Mochi');
+    expect(rows.map((r) => r.trigger)).toEqual([null]);
+    expect(pageRow(rows)?.text).toBe(`Mochi refused every meal you rated today. ${FLOOR_ASK.imperative}`);
+    // And a carried row whose read stops answering keeps the ask.
+    expect(rows[0].floorIfUnread).toBe(`Mochi refused every meal you rated today. ${FLOOR_ASK.imperative}`);
+  });
+
+  it('a dog: the fact, then the deferential call', () => {
+    const rows = visitDeclinesFor(null, headlineOnly('Rex refused every meal you rated today.'), 'dog', 'Rex');
+    expect(rows[0].floor).toBeNull();
+    expect(pageRow(rows)?.text).toBe(`Rex refused every meal you rated today. That's ${DEFERENTIAL_ASK.inline}.`);
+  });
+
+  it('no pet (species unknown): the floor, as for any pet that is not a dog', () => {
+    const rows = visitDeclinesFor(null, headlineOnly('Your pet refused every meal you rated today.'), null, '');
+    expect(pageRow(rows)?.text).toBe(`Your pet refused every meal you rated today. ${FLOOR_ASK.imperative}`);
   });
 });
