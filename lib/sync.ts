@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { getDb, getWatermark, setWatermark } from './db';
+import { VET_VISIT_RECHECK_TRIGGERS, getDb, getWatermark, setWatermark } from './db';
 import { beginVisitPush, markSignalUnseen, markSignalUnseenIfAbsent } from './signalUnseen';
 import { markRecordHydrated } from './coldStart';
 import { isUploadInFlight, markAttachmentSyncedIfLive, purgeRemovedAttachment } from './attachments';
@@ -1988,17 +1988,19 @@ async function visitDirtyFlagsLive(db: Db): Promise<boolean> {
 }
 
 /**
- * CUL-2944: is the recheck flag being written? True only when both its triggers exist
- * (installVisitRecheckFlag, lib/db.ts); a failed read answers false, and every push then sends
- * the recheck, as before this flag existed.
+ * CUL-2944: is the recheck flag being written, and was every row queued before it marked? True
+ * only when its two triggers and the install's ready marker all exist (installVisitRecheckFlag,
+ * lib/db.ts); a failed read answers false, and every push then sends the recheck, as before.
+ * Read BEFORE the drain reads its rows (adversarial pass 2).
  */
 async function visitRecheckFlagLive(db: Db): Promise<boolean> {
   try {
     const row = await db.getFirstAsync<{ n: number }>(
       `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name IN
-         ('trg_vet_visits_recheck_insert', 'trg_vet_visits_recheck_update')`,
+         (${VET_VISIT_RECHECK_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_RECHECK_TRIGGERS],
     );
-    return (row?.n ?? 0) === 2;
+    return (row?.n ?? 0) === VET_VISIT_RECHECK_TRIGGERS.length;
   } catch (e) {
     console.warn('[sync] could not read the visit recheck-flag triggers (sending the recheck):', e);
     return false;
@@ -2146,6 +2148,14 @@ function noteVisitChangesNotKept(petIds: readonly string[], epoch: number): void
 async function drainVetVisitsQueue(): Promise<void> {
   const epoch = currentSignOutEpoch();
   const db = getDb();
+  // Adversarial pass 2 (CUL-2843): a flag nothing writes reads 0, which would mean "unchanged" and
+  // drop this phone's own correction. So the flags count only while every trigger that writes
+  // them is present; otherwise every row goes whole, as before ruling A. Read BEFORE the rows
+  // (CUL-2944 adversarial pass 2): the install runs unawaited at launch, and a row read before
+  // it marked the queue carries a 0 nothing wrote; judged live afterwards, that 0 was trusted.
+  const flagsLive = await visitDirtyFlagsLive(db);
+  // CUL-2944: the recheck's flag the same way, over its own triggers and ready marker.
+  const recheckLive = await visitRecheckFlagLive(db);
 
   const unsyncedVisits = await db.getAllAsync<{
     id: string; pet_id: string; visited_at: string;
@@ -2177,12 +2187,6 @@ async function drainVetVisitsQueue(): Promise<void> {
     const tombstoned = await adoptServerVisitTombstones(db, unsyncedVisits, prior, epoch);
     const pushable = unsyncedVisits.filter((v) => !tombstoned.has(v.id));
     type QueuedVisit = (typeof unsyncedVisits)[number];
-    // Adversarial pass 2: a flag nothing writes reads 0, which would mean "unchanged" and drop
-    // this phone's own correction. So the flags count only while every trigger that writes them
-    // is present; otherwise every row goes whole, as before ruling A.
-    const flagsLive = await visitDirtyFlagsLive(db);
-    // CUL-2944: the recheck's flag counts only while its own triggers are present, the same rule.
-    const recheckLive = await visitRecheckFlagLive(db);
     const sends = new Map<string, VisitPushColumns>(
       pushable.map((v) => {
         const cols = visitPushColumns(v, prior);

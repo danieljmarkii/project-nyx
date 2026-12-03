@@ -28,6 +28,8 @@ const mockServer = {
   upsertLosesResponse: new Set<string>(),
   /** Runs as an upsert arrives, before it lands: an owner edit made while the push is in flight. */
   beforeLand: null as null | ((table: string) => void),
+  /** Runs as a read is answered: the launch's install finishing while a drain waits on the network. */
+  onRead: null as null | (() => Promise<void>),
 };
 
 function mockServerTable(table: string): Map<string, Row> {
@@ -42,11 +44,13 @@ function mockServerFrom(table: string) {
     read[m] = () => read;
   }
   read.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
-    Promise.resolve(
-      mockServer.readFails.has(table)
-        ? { data: null, error: { message: 'network' } }
-        : { data: [...mockServerTable(table).values()], error: null },
-    ).then(res, rej);
+    (mockServer.onRead ? mockServer.onRead() : Promise.resolve())
+      .then(() =>
+        mockServer.readFails.has(table)
+          ? { data: null, error: { message: 'network' } }
+          : { data: [...mockServerTable(table).values()], error: null },
+      )
+      .then(res, rej);
   read.maybeSingle = async () => ({ data: null, error: null });
   read.upsert = (payload: Row | Row[]) => {
     const rows = Array.isArray(payload) ? payload : [payload];
@@ -174,6 +178,7 @@ beforeEach(async () => {
   mockServer.upsertFails.clear();
   mockServer.upsertLosesResponse.clear();
   mockServer.beforeLand = null;
+  mockServer.onRead = null;
   mockRegen.mockClear();
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
@@ -382,5 +387,77 @@ describe('hydrate', () => {
     seedServer({ next_visit_at: '2027-04-04', updated_at: '2026-11-30T09:00:00.000Z' });
     await hydrateFromCloud();
     expect(localRow('v')).toMatchObject({ next_visit_at: '2027-04-04', recheck_dirty: 0 });
+  });
+});
+
+// Adversarial pass 2: the install runs unawaited at launch (initDb), on the drain's connection.
+describe('the launch install racing a drain', () => {
+  it('an offline clear queued under the old build is sent when the install finishes mid-drain', async () => {
+    for (const t of VET_VISIT_RECHECK_TRIGGERS) mockLocal.db!.exec(`DROP TRIGGER ${t}`);
+    seedServer({ next_visit_at: OLD_DATE });
+    // Queued under the old build: this phone cleared the recheck offline; the ALTER left a 0.
+    seedLocal({ synced: 0, next_visit_at: null, updated_at: '2026-11-20T10:00:00.000Z' });
+    let fired = false;
+    mockServer.onRead = async () => {
+      if (fired) return;
+      fired = true;
+      await installVisitRecheckFlag(getDb());
+    };
+    await syncPendingVetVisits();
+    expect(fired).toBe(true);
+    expect(lastPushed('v')).toHaveProperty('next_visit_at', null);
+    expect(serverRow('v').next_visit_at).toBeNull();
+    expect(localRow('v').next_visit_at).toBeNull();
+  });
+
+  it('an owner clear landing inside the install, before its triggers exist, is still sent', async () => {
+    for (const t of VET_VISIT_RECHECK_TRIGGERS) mockLocal.db!.exec(`DROP TRIGGER ${t}`);
+    seedServer({});
+    seedLocal({});
+    const db = getDb() as unknown as { execAsync: (sql: string) => Promise<void> };
+    const realExec = db.execAsync;
+    let landed = false;
+    db.execAsync = async (sql: string) => {
+      if (!landed && sql.includes('trg_vet_visits_recheck_insert')) {
+        landed = true;
+        await clearVisitRecheck('v');
+      }
+      return realExec(sql);
+    };
+    try {
+      await installVisitRecheckFlag(getDb());
+    } finally {
+      db.execAsync = realExec;
+    }
+    expect(landed).toBe(true);
+    await syncPendingVetVisits();
+    expect(lastPushed('v')).toHaveProperty('next_visit_at', null);
+    expect(serverRow('v').next_visit_at).toBeNull();
+  });
+
+  it('the same holds for the CUL-2843 flags: a channel correction queued before them is sent', async () => {
+    for (const t of ['trg_vet_visits_dirty_insert', 'trg_vet_visits_dirty_channel', 'trg_vet_visits_dirty_deleted']) {
+      mockLocal.db!.exec(`DROP TRIGGER ${t}`);
+    }
+    seedServer({ channel: 'in_clinic' });
+    seedLocal({ synced: 0, channel: 'phone', updated_at: '2026-11-20T10:00:00.000Z' });
+    mockLocal.db!.prepare(`UPDATE vet_visits SET channel_dirty = 0, deleted_dirty = 0 WHERE id = 'v'`).run();
+    let fired = false;
+    mockServer.onRead = async () => {
+      if (fired) return;
+      fired = true;
+      await installVisitDirtyFlags(getDb());
+    };
+    await syncPendingVetVisits();
+    expect(fired).toBe(true);
+    expect(lastPushed('v')).toHaveProperty('channel', 'phone');
+    expect(serverRow('v').channel).toBe('phone');
+  });
+
+  it('a second install over a complete set marks nothing', async () => {
+    seedLocal({ id: 'q', synced: 0 });
+    mockLocal.db!.prepare(`UPDATE vet_visits SET recheck_dirty = 0 WHERE id = 'q'`).run();
+    await installVisitRecheckFlag(getDb());
+    expect(recheckFlag('q')).toBe(0);
   });
 });

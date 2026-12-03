@@ -309,10 +309,30 @@ export const VET_VISIT_RECHECK_TRIGGERS_SQL = `
   END;
 `;
 
-/** CUL-2944: the two recheck triggers, by name; the push trusts the flag only while both exist. */
+/**
+ * CUL-2944 (adversarial pass 2): the install's last statement, a trigger that never fires, whose
+ * presence says "the flag triggers exist AND every row queued before them is marked". The drain
+ * reads it BEFORE it reads any rows: the install runs unawaited at launch on the drain's own
+ * connection, and a drain that judged the triggers live after reading rows (or between the CREATE
+ * and the mark) trusted a 0 nothing had written, and left an offline clear out of its push.
+ */
+export const VET_VISIT_RECHECK_READY_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_recheck_ready
+    AFTER DELETE ON vet_visits
+    WHEN 0
+  BEGIN
+    SELECT 1;
+  END;
+`;
+
+/**
+ * CUL-2944: the recheck triggers by name, the ready marker last; the push trusts the flag only
+ * while all three exist (lib/sync.ts visitRecheckFlagLive reads this list).
+ */
 export const VET_VISIT_RECHECK_TRIGGERS = [
   'trg_vet_visits_recheck_insert',
   'trg_vet_visits_recheck_update',
+  'trg_vet_visits_recheck_ready',
 ] as const;
 
 /**
@@ -332,11 +352,14 @@ export async function installVisitRecheckFlag(database: SQLite.SQLiteDatabase): 
     }
     const installed = await database.getFirstAsync<{ n: number }>(
       `SELECT COUNT(*) AS n FROM sqlite_master
-        WHERE type = 'trigger' AND name LIKE 'trg_vet_visits_recheck_%'`,
+        WHERE type = 'trigger' AND name IN (${VET_VISIT_RECHECK_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_RECHECK_TRIGGERS],
     );
-    const n = installed?.n ?? 0;
-    if (n === VET_VISIT_RECHECK_TRIGGERS.length) return;
+    if ((installed?.n ?? 0) === VET_VISIT_RECHECK_TRIGGERS.length) return;
+    // Order (adversarial pass 2): the flag triggers first, so an owner write from here on flags
+    // itself; then the mark, which covers every row queued before them; the ready marker last.
     await database.withTransactionAsync(async () => {
+      await database.execAsync(VET_VISIT_RECHECK_TRIGGERS_SQL);
       // Every install marks the queued rows, a partial set included (adversarial pass 1): a clear
       // made while the update trigger was missing wrote no flag, and re-creating the trigger
       // without marking would let the next push leave that clear out. The cost is the louder
@@ -345,7 +368,7 @@ export async function installVisitRecheckFlag(database: SQLite.SQLiteDatabase): 
         `UPDATE vet_visits SET recheck_dirty = 1
           WHERE synced = 0`,
       );
-      await database.execAsync(VET_VISIT_RECHECK_TRIGGERS_SQL);
+      await database.execAsync(VET_VISIT_RECHECK_READY_SQL);
     });
   } catch (e) {
     console.warn('[initDb] could not install the visit recheck flag (visits always send the recheck):', e);
