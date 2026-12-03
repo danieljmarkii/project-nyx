@@ -54,3 +54,51 @@ describe('the paperwork pointers', () => {
     expect(await readPaperworkFor('a-1')).toEqual(['g-1']);
   });
 });
+
+// CUL-2979: every change to the pointers waits its turn, sign-out's wipe included. Each test
+// starts its writers in one frame, without awaiting between, which is how the app reaches them
+// (a capture's remember beside a Save's forget, or a remember still running when sign-out wipes).
+describe('one change at a time', () => {
+  it('a remember that started before sign-out cannot put the old account’s pointers back after the wipe', async () => {
+    await rememberPaperwork('a-old', 'g-old');
+    const remember = rememberPaperwork('a-1', 'g-1');
+    const wipe = clearVisitPaperwork();
+    await Promise.all([remember, wipe]);
+    expect(await AsyncStorage.getItem(VISIT_PAPERWORK_STORAGE_KEY)).toBeNull();
+    expect(await readPaperworkFor('a-old')).toEqual([]);
+    expect(await readPaperworkFor('a-1')).toEqual([]);
+  });
+
+  it('a forget after Save and a remember for another visit both land', async () => {
+    await rememberPaperwork('a-1', 'g-1');
+    await rememberPaperwork('a-2', 'g-2');
+    const results = await Promise.all([forgetPaperwork('a-1'), rememberPaperwork('a-2', 'g-3')]);
+    expect(results[1]).toBe(true);
+    expect(await readPaperworkFor('a-1')).toEqual([]);
+    expect(await readPaperworkFor('a-2')).toEqual(['g-2', 'g-3']);
+  });
+
+  it('two remembers in one frame both land', async () => {
+    await Promise.all([rememberPaperwork('a-1', 'g-1'), rememberPaperwork('a-2', 'g-2')]);
+    expect(await readPaperworkFor('a-1')).toEqual(['g-1']);
+    expect(await readPaperworkFor('a-2')).toEqual(['g-2']);
+  });
+});
+
+describe('a remember says whether it landed', () => {
+  it('true when written, and true again when already there', async () => {
+    expect(await rememberPaperwork('a-1', 'g-1')).toBe(true);
+    expect(await rememberPaperwork('a-1', 'g-1')).toBe(true);
+  });
+
+  it('false over a read that throws', async () => {
+    (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
+    expect(await rememberPaperwork('a-1', 'g-1')).toBe(false);
+  });
+
+  it('false over a write that throws', async () => {
+    (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+    expect(await rememberPaperwork('a-1', 'g-1')).toBe(false);
+    expect(await readPaperworkFor('a-1')).toEqual([]);
+  });
+});

@@ -87,64 +87,100 @@ function parseStore(raw: string | null): VisitPaperworkStore {
   }
 }
 
-async function writeStore(store: VisitPaperworkStore): Promise<void> {
+/** Whether the write landed: the capture tells the owner when it did not (CUL-2979). */
+async function writeStore(store: VisitPaperworkStore): Promise<boolean> {
   try {
     await AsyncStorage.setItem(VISIT_PAPERWORK_STORAGE_KEY, JSON.stringify(store));
+    return true;
   } catch (e) {
     // Best-effort by design (see the header): the document is already saved, and a
     // failure here costs the automatic link, nothing else.
     console.warn('[visitPaperwork] write failed:', e);
+    return false;
   }
+}
+
+// ONE CHANGE AT A TIME (CUL-2979, the `lib/visitHeldSwitch.ts` shape). Every writer is a
+// read-modify-write of one key, so two in one frame drop each other's change, and a
+// remember that read before sign-out's wipe would write the previous owner's pointers
+// back after it. The wipe joins the same queue, so `lib/session.ts` needs no change.
+let chain: Promise<unknown> = Promise.resolve();
+function queued<T>(op: () => Promise<T>): Promise<T> {
+  const run = chain.then(op, op);
+  chain = run.catch(() => undefined);
+  return run;
 }
 
 /** The documents captured in the room against this appointment, oldest first. */
 export async function readPaperworkFor(appointmentId: string): Promise<string[]> {
+  await chain;
   const { store } = await readStore();
   return store[appointmentId] ?? [];
 }
 
 /**
- * Remember a document group captured against this appointment. Idempotent. Over a read that
- * threw it does not write: this pointer is lost (the document is still filed, and its own
- * detail screen links it), and no other appointment's pointers are.
+ * Remember a document group captured against this appointment. Idempotent. Resolves whether
+ * the pointer is in the store: false when the read threw (it does not write over a store it
+ * could not read, CUL-2975) or the write threw.
+ * The document is filed either way; false means Save can link it only from the screen.
  */
-export async function rememberPaperwork(appointmentId: string, groupId: string): Promise<void> {
-  const { store, answered } = await readStore();
-  if (!answered) return;
-  const existing = store[appointmentId] ?? [];
-  if (existing.includes(groupId)) return;
-  // Delete before set so the touched appointment moves to the END of the insertion
-  // order, which is what makes the prune below drop the least recently touched.
-  delete store[appointmentId];
-  store[appointmentId] = [...existing, groupId];
+export function rememberPaperwork(appointmentId: string, groupId: string): Promise<boolean> {
+  return queued(async () => {
+    const { store, answered } = await readStore();
+    if (!answered) return false;
+    const existing = store[appointmentId] ?? [];
+    if (existing.includes(groupId)) return true;
+    // Delete before set so the touched appointment moves to the END of the insertion
+    // order, which is what makes the prune below drop the least recently touched.
+    delete store[appointmentId];
+    store[appointmentId] = [...existing, groupId];
 
-  const keys = Object.keys(store);
-  for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_TRACKED_APPOINTMENTS))) {
-    delete store[stale];
-  }
-  await writeStore(store);
+    const keys = Object.keys(store);
+    for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_TRACKED_APPOINTMENTS))) {
+      delete store[stale];
+    }
+    return writeStore(store);
+  });
 }
 
 /** Drop an appointment's pointers — called once its documents have been linked. */
-export async function forgetPaperwork(appointmentId: string): Promise<void> {
-  const { store, answered } = await readStore();
-  if (!answered || !(appointmentId in store)) return;
-  delete store[appointmentId];
-  await writeStore(store);
+export function forgetPaperwork(appointmentId: string): Promise<void> {
+  return queued(async () => {
+    const { store, answered } = await readStore();
+    if (!answered || !(appointmentId in store)) return;
+    delete store[appointmentId];
+    await writeStore(store);
+  });
 }
 
 /**
  * Sign-out wipe. Wired into `wipeLocalSession` BY NAME (`lib/session.ts`) — the
  * FR-9 parity rule: wipe every place account state rests, not just SQLite. A
  * document-group id is a pointer into the previous owner's health record, and a
- * shared device must not carry it into the next account.
+ * shared device must not carry it into the next account. Queued, and the queue runs in call
+ * order: a change called before the wipe lands first and is then wiped, so none can write
+ * the previous owner's pointers back after it.
  */
-export async function clearVisitPaperwork(): Promise<void> {
-  try {
-    await AsyncStorage.removeItem(VISIT_PAPERWORK_STORAGE_KEY);
-  } catch (e) {
-    console.warn('[visitPaperwork] wipe failed:', e);
-  }
+export function clearVisitPaperwork(): Promise<void> {
+  return queued(async () => {
+    try {
+      await AsyncStorage.removeItem(VISIT_PAPERWORK_STORAGE_KEY);
+    } catch (e) {
+      console.warn('[visitPaperwork] wipe failed:', e);
+    }
+  });
+}
+
+/**
+ * What the in-room capture says when `rememberPaperwork` resolved false. The photo is in Vet
+ * Files and on the screen, so Save still links it; leaving the screen first is what loses
+ * the link, and Vet Files' own visit row is the way back.
+ */
+export function paperworkNotRememberedNotice(petName: string): { title: string; body: string } {
+  return {
+    title: 'Saved to Vet Files, not linked to this visit',
+    body: `It’s in ${petName}’s Vet Files. Save the visit before you leave this screen and it will be filed under it, or file it from Vet Files later.`,
+  };
 }
 
 // ── The capture itself ──────────────────────────────────────────────────────────
