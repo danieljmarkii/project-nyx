@@ -27,6 +27,7 @@
 // scheme leaves the next account on a shared device to inherit whatever the previous
 // owner left behind. One key is one `removeItem` in `wipeLocalSession`.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { currentSignOutEpoch } from './signOutEpoch';
 import { syncPendingVetDocuments } from './sync';
 import {
   buildVetDocumentRows,
@@ -123,9 +124,15 @@ export async function readPaperworkFor(appointmentId: string): Promise<string[]>
  * the pointer is in the store: false when the read threw (it does not write over a store it
  * could not read, CUL-2975) or the write threw.
  * The document is filed either way; false means Save can link it only from the screen.
+ *
+ * `signOutEpoch` is the one the capture took BEFORE the camera opened, and it is required: a
+ * capture still open when the account signs out (on another phone, or a refresh that fails)
+ * calls this after the wipe, and the queue alone would let it write the previous owner's
+ * pointer into the next account's store. A moved epoch writes nothing and resolves false.
  */
-export function rememberPaperwork(appointmentId: string, groupId: string): Promise<boolean> {
+export function rememberPaperwork(appointmentId: string, groupId: string, signOutEpoch: number): Promise<boolean> {
   return queued(async () => {
+    if (currentSignOutEpoch() !== signOutEpoch) return false;
     const { store, answered } = await readStore();
     if (!answered) return false;
     const existing = store[appointmentId] ?? [];
@@ -158,8 +165,8 @@ export function forgetPaperwork(appointmentId: string): Promise<void> {
  * FR-9 parity rule: wipe every place account state rests, not just SQLite. A
  * document-group id is a pointer into the previous owner's health record, and a
  * shared device must not carry it into the next account. Queued, and the queue runs in call
- * order: a change called before the wipe lands first and is then wiped, so none can write
- * the previous owner's pointers back after it.
+ * order: a change called before the wipe lands first and is then wiped. A remember called
+ * after it is stopped by the sign-out epoch it carries (see `rememberPaperwork`).
  */
 export function clearVisitPaperwork(): Promise<void> {
   return queued(async () => {
@@ -179,7 +186,7 @@ export function clearVisitPaperwork(): Promise<void> {
 export function paperworkNotRememberedNotice(petName: string): { title: string; body: string } {
   return {
     title: 'Saved to Vet Files, not linked to this visit',
-    body: `It’s in ${petName}’s Vet Files. Save the visit before you leave this screen and it will be filed under it, or file it from Vet Files later.`,
+    body: `It’s in ${petName}’s Vet Files. Save the visit before you leave this screen and the photo will be filed under it, or file it from Vet Files later.`,
   };
 }
 

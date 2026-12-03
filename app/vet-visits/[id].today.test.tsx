@@ -349,6 +349,23 @@ describe('CV-11.2: Save writes one visit and the page turns to Visited', () => {
     expect(mockLinkDoc).toHaveBeenCalledWith('group-1', visits()[0].id);
   });
 
+  // CUL-2979: the account signs out (on another phone, say) while the camera is up. The
+  // capture returns into the next account's session: it remembers nothing and says nothing.
+  it('a capture that spans a sign-out remembers nothing and says nothing', async () => {
+    mockCapturePaperwork.mockImplementationOnce(async () => {
+      jest.requireActual('../../lib/signOutEpoch').notifySignedOut();
+      return { groupId: 'group-1', skipped: null };
+    });
+    seedBooking();
+    await open();
+    fireEvent.press(screen.getByLabelText('Add — Paperwork'));
+    await waitFor(() => expect(mockCapturePaperwork).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(jest.requireMock('../../lib/visitPaperwork').rememberPaperwork).not.toHaveBeenCalled();
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText('1 added, in Nyx’s Vet Files')).toBeNull();
+  });
+
   it('two taps in one frame write one visit', async () => {
     seedBooking();
     await open();

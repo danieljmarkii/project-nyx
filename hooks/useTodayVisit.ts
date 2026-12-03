@@ -45,6 +45,7 @@ import {
   readPaperworkFor,
   rememberPaperwork,
 } from '../lib/visitPaperwork';
+import { currentSignOutEpoch } from '../lib/signOutEpoch';
 
 // The Today face's reads, its draft and its one write (Correct the visit row 11, CUL-2929;
 // spec §4.5, CV-11). The drawing is `components/vetvisits/TodayFace.tsx`; the host that
@@ -498,10 +499,14 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
     if (!appointment || capturing) return;
     setCapturing(true);
     try {
+      // Taken before the camera opens: a sign-out while it is up must not see this capture
+      // write a pointer, or say anything, into the next account's session (CUL-2979).
+      const epoch = currentSignOutEpoch();
       // The RECORD's pet, read with the booking, never the active pet (CV-02.7).
       const { groupId, skipped } = await captureVisitPaperwork(appointment.pet_id);
+      if (currentSignOutEpoch() !== epoch) return;
       if (groupId) {
-        const remembered = await rememberPaperwork(appointment.id, groupId);
+        const remembered = await rememberPaperwork(appointment.id, groupId, epoch);
         setPaperwork((prev) => (prev.includes(groupId) ? prev : [...prev, groupId]));
         // The photo is filed and on screen, so Save links it; only leaving first loses the
         // link, and the owner is told so rather than finding it unlinked later (CUL-2979).
