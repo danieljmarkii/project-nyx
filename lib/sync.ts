@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import {
-  VET_VISIT_DIRTY_TRIGGERS, VET_VISIT_FIELDS_TRIGGERS, VET_VISIT_RECHECK_TRIGGERS, getDb, getWatermark, setWatermark,
+  VET_VISIT_DIRTY_TRIGGERS, VET_VISIT_FIELDS_TRIGGERS, VET_VISIT_RECHECK_TRIGGERS,
+  getDb, getWatermark, setWatermark,
 } from './db';
 import { VISIT_FIELD, VISIT_FIELDS_ALL, VISIT_FIELD_COLUMNS, type VisitFieldColumn } from './visitFieldFlags';
 import { beginVisitPush, markSignalUnseen, markSignalUnseenIfAbsent } from './signalUnseen';
@@ -2063,7 +2064,9 @@ async function settleLandedVisits(
       const sent = sends.get(v.id);
       if (!sent) continue;
       // CUL-2978: clear each field bit on the value that landed, like the flags below. A list
-      // the push refused to send (questionsSent null) keeps its bit: nothing of it landed.
+      // the push refused to send (questionsSent null) keeps its bit: nothing of it landed. The
+      // compares mirror the trigger's (VET_VISIT_FIELDS_TRIGGERS_SQL): the date as a day, every
+      // other column as text; the two must stay equivalent.
       for (const col of VISIT_FIELD_COLUMNS) {
         const bit = VISIT_FIELD[col];
         if ((sent.fields & bit) === 0) continue;
@@ -2343,9 +2346,16 @@ async function drainVetVisitsQueue(): Promise<void> {
     // list. CUL-2944: `next_visit_at` too, where a NULL would
     // clear another phone's recheck. CUL-2978: every other column too. Grouped by the payload's
     // own key set, so no optional column can be added without joining the key.
+    // Built once per row (code review): the batch key and the payload sent are the same object.
+    const payloads = new Map(pushable.map((v) => [v.id, toRemote(v)]));
+    const payloadFor = (v: QueuedVisit) => {
+      const p = payloads.get(v.id);
+      if (!p) throw new Error(`drainVetVisitsQueue: no payload for visit ${v.id}`);
+      return p;
+    };
     const batches = new Map<string, QueuedVisit[]>();
     for (const v of pushable) {
-      const key = Object.keys(toRemote(v)).sort().join(',');
+      const key = Object.keys(payloadFor(v)).sort().join(',');
       batches.set(key, [...(batches.get(key) ?? []), v]);
     }
     // CUL-2846: a row that may quiet Home once it lands (a contact, an unknown channel, a
@@ -2367,7 +2377,7 @@ async function drainVetVisitsQueue(): Promise<void> {
       }
       const landed = new Set<string>();
       for (const batch of batches.values()) {
-        for (const id of await pushRows(db, 'vet_visits', batch, toRemote)) landed.add(id);
+        for (const id of await pushRows(db, 'vet_visits', batch, payloadFor)) landed.add(id);
       }
       // CUL-2843: what landed has spoken for this phone's changes; clear the flags on THAT version
       // only (an edit made while the push was in flight moved updated_at and keeps its flag). Then a
