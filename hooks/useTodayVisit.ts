@@ -39,7 +39,13 @@ import {
 import { bookingFace } from '../lib/visitPageDoors';
 import { clearCareVisitTicksFor } from '../lib/careVisitConcerns';
 import { forgetDayPlan, readDayPlan, rememberDayPlan } from '../lib/visitDayPlan';
-import { captureVisitPaperwork, readPaperworkFor, rememberPaperwork } from '../lib/visitPaperwork';
+import {
+  captureVisitPaperwork,
+  paperworkNotRememberedNotice,
+  readPaperworkFor,
+  rememberPaperwork,
+} from '../lib/visitPaperwork';
+import { currentSignOutEpoch } from '../lib/signOutEpoch';
 
 // The Today face's reads, its draft and its one write (Correct the visit row 11, CUL-2929;
 // spec §4.5, CV-11). The drawing is `components/vetvisits/TodayFace.tsx`; the host that
@@ -386,7 +392,10 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
       ]);
       setAppointment(row);
       setFace('today');
-      setPaperwork(groups);
+      // Merged, never replaced (CUL-2979): a capture whose pointer did not land lives only on
+      // screen, and a refocus that dropped it would leave it unlinked at Save with nothing
+      // said. The hook is one booking's, so nothing on screen is another booking's.
+      setPaperwork((prev) => [...groups, ...prev.filter((g) => !groups.includes(g))]);
       if (trialRead.answered) {
         // CV-11.4's exemption from D3 is for the trial the vet could have decided about at
         // this visit. A booking answered days late (CV-11.0) is offered the plan only for a
@@ -490,11 +499,21 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
     if (!appointment || capturing) return;
     setCapturing(true);
     try {
+      // Taken before the camera opens: a sign-out while it is up must not see this capture
+      // write a pointer, or say anything, into the next account's session (CUL-2979).
+      const epoch = currentSignOutEpoch();
       // The RECORD's pet, read with the booking, never the active pet (CV-02.7).
       const { groupId, skipped } = await captureVisitPaperwork(appointment.pet_id);
+      if (currentSignOutEpoch() !== epoch) return;
       if (groupId) {
-        await rememberPaperwork(appointment.id, groupId);
+        const remembered = await rememberPaperwork(appointment.id, groupId, epoch);
         setPaperwork((prev) => (prev.includes(groupId) ? prev : [...prev, groupId]));
+        // The photo is filed and on screen, so Save links it; only leaving first loses the
+        // link, and the owner is told so rather than finding it unlinked later (CUL-2979).
+        if (!remembered) {
+          const notice = paperworkNotRememberedNotice(callbacks.current.petNameOf(appointment.pet_id));
+          Alert.alert(notice.title, notice.body);
+        }
       }
       if (skipped) Alert.alert('Some files were skipped', skipped);
     } catch (err) {

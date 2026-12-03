@@ -45,14 +45,23 @@ jest.mock('../../lib/db', () => ({
   }),
 }));
 
+const mockFocused = new Set<() => void | (() => void)>();
 let mockRouteId = 'b-1';
 // What a door adds to the route (row 13): Home's `ask`, a reminder's `pet`.
 let mockRouteExtra: Record<string, string> = {};
 jest.mock('expo-router', () => ({
   router: { back: jest.fn(), push: jest.fn(), replace: jest.fn(), setParams: jest.fn(), canGoBack: jest.fn(() => true) },
+  // Each focused screen's callback is kept, so a test can focus the page again (CUL-2979).
   useFocusEffect: (cb: () => void | (() => void)) => {
     const { useEffect } = require('react');
-    useEffect(() => cb(), [cb]);
+    useEffect(() => {
+      mockFocused.add(cb);
+      const cleanup = cb();
+      return () => {
+        mockFocused.delete(cb);
+        if (typeof cleanup === 'function') cleanup();
+      };
+    }, [cb]);
   },
   useLocalSearchParams: () => ({ id: mockRouteId, ...mockRouteExtra }),
 }));
@@ -101,15 +110,21 @@ jest.mock('../../components/profile/StartTrialModal', () => ({
   },
 }));
 let mockRemembered: string[] = [];
+let mockRememberLands = true;
 const mockCapturePaperwork = jest.fn(async (_petId: string) => ({ groupId: 'group-1', skipped: null }));
 jest.mock('../../lib/visitPaperwork', () => ({
   captureVisitPaperwork: (petId: string) => mockCapturePaperwork(petId),
   captureVisitResults: jest.fn(async () => ({ groupId: null, skipped: null })),
   readPaperworkFor: jest.fn(async () => mockRemembered),
+  // Resolves whether the pointer landed; a test sets `mockRememberLands` false for one that did not.
   rememberPaperwork: jest.fn(async (_a: string, g: string) => {
+    if (!mockRememberLands) return false;
     mockRemembered = [...mockRemembered, g];
+    return true;
   }),
   forgetPaperwork: jest.fn(async () => undefined),
+  paperworkNotRememberedNotice: (petName: string) =>
+    jest.requireActual('../../lib/visitPaperwork').paperworkNotRememberedNotice(petName),
 }));
 const mockLinkDoc = jest.fn(async (_groupId: string, _visitId: string | null) => undefined);
 jest.mock('../../lib/vetDocumentLibrary', () => ({
@@ -187,6 +202,7 @@ beforeEach(async () => {
   mockRouteExtra = {};
   mockPetsLoaded = true;
   mockRemembered = [];
+  mockRememberLands = true;
   mockTrialSetupProps = null;
   mockDb = new DatabaseSync(':memory:') as RawDb;
   mockDb.exec(BASE_SCHEMA_SQL);
@@ -309,6 +325,45 @@ describe('CV-11.2: Save writes one visit and the page turns to Visited', () => {
     expect(screen.getByText('Raised · 0 of 2')).toBeTruthy();
     expect(router.push).not.toHaveBeenCalled();
     expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  // CUL-2979: a pointer that did not land in the store lives only on screen. The owner is
+  // told, a refocus (whose store read lacks it) keeps it, and Save still links it.
+  it('a photo whose pointer did not land is said, survives a refocus, and is linked at Save', async () => {
+    mockRememberLands = false;
+    seedBooking();
+    await open();
+    fireEvent.press(screen.getByLabelText('Add — Paperwork'));
+    await screen.findByText('1 added, in Nyx’s Vet Files');
+    expect(alertSpy).toHaveBeenCalledWith('Saved to Vet Files, not linked to this visit', expect.stringContaining('Nyx’s Vet Files'));
+    expect(mockRemembered).toEqual([]);
+
+    await act(async () => {
+      for (const focus of [...mockFocused]) focus();
+    });
+    await waitFor(() => expect(jest.requireMock('../../lib/visitPaperwork').readPaperworkFor).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('1 added, in Nyx’s Vet Files')).toBeTruthy();
+
+    fireEvent.press(screen.getByTestId('today-save'));
+    await screen.findByTestId('visit-page');
+    expect(mockLinkDoc).toHaveBeenCalledWith('group-1', visits()[0].id);
+  });
+
+  // CUL-2979: the account signs out (on another phone, say) while the camera is up. The
+  // capture returns into the next account's session: it remembers nothing and says nothing.
+  it('a capture that spans a sign-out remembers nothing and says nothing', async () => {
+    mockCapturePaperwork.mockImplementationOnce(async () => {
+      jest.requireActual('../../lib/signOutEpoch').notifySignedOut();
+      return { groupId: 'group-1', skipped: null };
+    });
+    seedBooking();
+    await open();
+    fireEvent.press(screen.getByLabelText('Add — Paperwork'));
+    await waitFor(() => expect(mockCapturePaperwork).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(jest.requireMock('../../lib/visitPaperwork').rememberPaperwork).not.toHaveBeenCalled();
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText('1 added, in Nyx’s Vet Files')).toBeNull();
   });
 
   it('two taps in one frame write one visit', async () => {
