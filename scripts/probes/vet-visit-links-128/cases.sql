@@ -43,11 +43,13 @@ INSERT INTO auth.users (id) VALUES
   ('cccccccc-0000-4000-8000-000000000003');
 INSERT INTO public.pets (id, user_id) VALUES
   ('aaaaaaaa-0000-4000-8000-0000000000a1', 'aaaaaaaa-0000-4000-8000-000000000001'),
+  ('aaaaaaaa-0000-4000-8000-0000000000a2', 'aaaaaaaa-0000-4000-8000-000000000001'),  -- A's second pet
   ('bbbbbbbb-0000-4000-8000-0000000000b1', 'bbbbbbbb-0000-4000-8000-000000000002');
 INSERT INTO public.vet_visits (id, pet_id) VALUES
   ('aaaaaaaa-1111-4000-8000-00000000011e', 'aaaaaaaa-0000-4000-8000-0000000000a1'),  -- L
   ('aaaaaaaa-1111-4000-8000-000000000dea', 'aaaaaaaa-0000-4000-8000-0000000000a1'),  -- D
   ('aaaaaaaa-1111-4000-8000-000000000de2', 'aaaaaaaa-0000-4000-8000-0000000000a1'),  -- D2
+  ('aaaaaaaa-1111-4000-8000-0000000002de', 'aaaaaaaa-0000-4000-8000-0000000000a2'),  -- DP: a2's, deleted
   ('bbbbbbbb-1111-4000-8000-00000000011e', 'bbbbbbbb-0000-4000-8000-0000000000b1'),  -- BL
   ('bbbbbbbb-1111-4000-8000-000000000dea', 'bbbbbbbb-0000-4000-8000-0000000000b1');  -- BD
 
@@ -111,6 +113,7 @@ DO $$ DECLARE pt probe_tables; BEGIN
 END $$;
 UPDATE public.vet_visits SET deleted_at = '2026-12-01T09:00:00Z'
  WHERE id IN ('aaaaaaaa-1111-4000-8000-000000000dea', 'aaaaaaaa-1111-4000-8000-000000000de2',
+              'aaaaaaaa-1111-4000-8000-0000000002de',
               'bbbbbbbb-1111-4000-8000-000000000dea');
 
 \o /dev/null
@@ -126,6 +129,8 @@ DECLARE
   D  text := quote_literal('aaaaaaaa-1111-4000-8000-000000000dea');
   D2 text := quote_literal('aaaaaaaa-1111-4000-8000-000000000de2');
   BD text := quote_literal('bbbbbbbb-1111-4000-8000-000000000dea');
+  DP text := quote_literal('aaaaaaaa-1111-4000-8000-0000000002de');
+  a2 uuid := 'aaaaaaaa-0000-4000-8000-0000000000a2';
   t  text; r1 uuid; k1 uuid; l1 uuid; bb uuid; fresh uuid; nc text;
 BEGIN
   FOR pt IN SELECT * FROM probe_tables ORDER BY tag LOOP
@@ -155,6 +160,15 @@ BEGIN
       format('UPDATE public.%I SET vet_visit_id = %s WHERE id = %L', t, D, r1), r1, 'NULL', NULL);
     PERFORM stale(t, 'R account B is held to it on her own row and visit', 'authenticated', B,
       upsert_sql(t, bb, b1, BD, 'stale edit'), bb, 'NULL', 'stale edit');
+
+    -- A row linked to a1's live visit, moved to A's other pet a2 while naming
+    -- a2's deleted visit. The same-pet guard passes (DP is a2's); the release
+    -- must not write a1's visit back onto a2's row. Bookings: 113 freezes the
+    -- pet, so the move itself is refused (P labels skip the sentence check).
+    PERFORM stale(t, 'P a re-pet naming the new pet''s deleted visit lands released (UPDATE)', 'authenticated', A,
+      format('UPDATE public.%I SET pet_id = %L, vet_visit_id = %s WHERE id = %L', t, a2, DP, l1), l1, 'NULL', NULL);
+    PERFORM stale(t, 'P the same by whole-row upsert', 'authenticated', A,
+      upsert_sql(t, l1, a2, DP, 'moved'), l1, 'NULL', 'moved');
 
     -- A new row released on INSERT is stamped, so the phone that pushed it (and
     -- holds it synced with the stale link) takes the server's row on its pull.

@@ -99,7 +99,10 @@
 -- public.release_link_to_deleted_visit()  (medications, diet_trials, vet_documents)
 --   Never refuses. A changed link to a deleted visit is replaced: on UPDATE by
 --   the stored link (OLD.vet_visit_id, which may be NULL, a live visit, or a
---   deleted visit the row already named); on the INSERT of a new row by NULL,
+--   deleted visit the row already named), or by NULL when the same write moves
+--   the row to another pet (the stored link is the old pet's visit, and this
+--   runs after the same-pet guard, so writing it back would bypass that
+--   guard); on the INSERT of a new row by NULL,
 --   with updated_at stamped now() so the pushing phone converges (above).
 --
 -- WHAT THE REFUSED PHONE GETS (bookings only)
@@ -146,7 +149,13 @@
 --     naming the deleted visit; the INSERT arm then finds no row, so a booking
 --     is refused and the others are released. Fails closed. Class: CUL-2933.
 --   * The same-pet guards are what stop a link to another pet's visit; these
---     check only deleted_at.
+--     check only deleted_at. The release writes a link after those guards, so
+--     it writes only NULL or the stored link of a row that keeps its pet.
+--   * The release's INSERT arm asks only whether the id is stored. An upsert
+--     that conflicts on ANOTHER unique key (vet_documents' storage_path, 040's
+--     active-trial index) with a new id naming a deleted visit clears the
+--     conflicting row's link, since EXCLUDED then carries NULL. Only the
+--     owner's own row; the client upserts these tables ON CONFLICT (id) alone.
 --
 -- RLS: unchanged. No new read path: the functions return nothing to the caller
 -- but the refusal itself, or the caller's own row as written.
@@ -259,8 +268,16 @@ BEGIN
 
   -- The visit is deleted. Keep the write; drop the stale link.
   IF TG_OP = 'UPDATE' THEN
-    -- The server's own link stands, whatever it is.
-    NEW.vet_visit_id := OLD.vet_visit_id;
+    -- The server's own link stands, whatever it is, while the row stays with
+    -- its pet. A write that also moves the row to another pet was judged by the
+    -- same-pet guard against the link it SENT; the stored link belongs to the
+    -- old pet's visit, and writing it back here, after that guard, would tie
+    -- the row to another pet's visit. So a moved row lands released.
+    IF NEW.pet_id IS NOT DISTINCT FROM OLD.pet_id THEN
+      NEW.vet_visit_id := OLD.vet_visit_id;
+    ELSE
+      NEW.vet_visit_id := NULL;
+    END IF;
     RETURN NEW;
   END IF;
 
@@ -289,7 +306,7 @@ REVOKE ALL ON FUNCTION public.release_link_to_deleted_visit() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.release_link_to_deleted_visit() FROM anon, authenticated;
 
 COMMENT ON FUNCTION public.release_link_to_deleted_visit() IS
-  'CUL-2968 (128, PM ruling A), bound to medications, diet_trials and vet_documents: a write that sets or changes vet_visit_id to a soft-deleted visit lands without that link, for every role. On UPDATE the stored link stands; a new row lands with vet_visit_id NULL, as the visit delete would have left it, and updated_at stamped now() so the pushing phone''s next pull takes the server''s row. Never refuses, so a row made offline at a visit another phone deleted, or a stale phone''s edit, still reaches the server and the vet report. An UPDATE that keeps the stored link is never judged (C-38). An INSERT naming a row the table already holds is left to the conflict''s UPDATE. Bound WHEN NEW.vet_visit_id IS NOT NULL; its triggers sort after each table''s same-pet guard, so another account is refused there first. SECURITY DEFINER because an RLS-filtered lookup would fail open; search_path pinned to ''''; EXECUTE revoked from PUBLIC/anon/authenticated. Not covered: a link that arrives before the visit''s tombstone (CUL-2987).';
+  'CUL-2968 (128, PM ruling A), bound to medications, diet_trials and vet_documents: a write that sets or changes vet_visit_id to a soft-deleted visit lands without that link, for every role. On UPDATE the stored link stands while the row keeps its pet (a row moved to another pet lands released, since this runs after the same-pet guard); a new row lands with vet_visit_id NULL, as the visit delete would have left it, and updated_at stamped now() so the pushing phone''s next pull takes the server''s row. Never refuses, so a row made offline at a visit another phone deleted, or a stale phone''s edit, still reaches the server and the vet report. An UPDATE that keeps the stored link is never judged (C-38). An INSERT naming a row the table already holds is left to the conflict''s UPDATE. Bound WHEN NEW.vet_visit_id IS NOT NULL; its triggers sort after each table''s same-pet guard, so another account is refused there first. SECURITY DEFINER because an RLS-filtered lookup would fail open; search_path pinned to ''''; EXECUTE revoked from PUBLIC/anon/authenticated. Not covered: a link that arrives before the visit''s tombstone (CUL-2987).';
 
 -- Names end in _visit_tombstone_guard so each sorts after the table's same-pet
 -- guard (_visit_same_pet; vet_documents' _pet_scope). See the header.

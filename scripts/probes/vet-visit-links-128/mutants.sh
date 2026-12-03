@@ -21,6 +21,7 @@ mutants=(
   'the release ignores deleted_at|s/(release_link_to_deleted_visit\(\)\nRETURNS.*?)AND v\.deleted_at IS NOT NULL/$1AND true/s'
   'the release keeps nothing (lets the stale link land)|s/^\s+NEW\.vet_visit_id := OLD\.vet_visit_id;\n//m; s/^\s+NEW\.vet_visit_id := NULL;\n//m'
   'the release clears the stored link on UPDATE|s/NEW\.vet_visit_id := OLD\.vet_visit_id;/NEW.vet_visit_id := NULL;/'
+  'the release writes the stored link back across a pet move|s/IF NEW\.pet_id IS NOT DISTINCT FROM OLD\.pet_id THEN/IF true THEN/'
   'the release clears every upsert on INSERT|s/IF NOT stored THEN/IF true THEN/'
   'the release refuses instead|s/-- The visit is deleted\. Keep the write; drop the stale link\./RAISE EXCEPTION \x27vet_visit_id: a deleted visit cannot be linked\x27 USING ERRCODE = \x27check_violation\x27;/'
   'an unchanged booking UPDATE is re-validated|s/NEW\.vet_visit_id IS NOT DISTINCT FROM OLD\.vet_visit_id/false/'
