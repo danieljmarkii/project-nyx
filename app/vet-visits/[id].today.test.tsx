@@ -532,7 +532,20 @@ describe('a held choice never goes quietly (adversarial pass 1, B1)', () => {
       fireEvent.press(screen.getByText('Ended'));
       await waitFor(() => expect(modals()).toHaveLength(1));
       // Said once per failing spell, not on every tap.
-      expect(alertSpy.mock.calls.filter((c) => c[0] === 'Your choice isn’t kept yet')).toHaveLength(1);
+      const said = () => alertSpy.mock.calls.filter((c) => c[0] === 'Your choice isn’t kept yet').length;
+      expect(said()).toBe(1);
+      expect(alertSpy.mock.calls.find((c) => c[0] === 'Your choice isn’t kept yet')?.[1]).toContain('an earlier choice may come back');
+      fireEvent.press(screen.getByText('Cancel'));
+      await waitFor(() => expect(modals()).toHaveLength(0));
+
+      // The store answers again: a landed write ends the spell, so the next failure is said again.
+      getItem.mockImplementation(real);
+      fireEvent.press(screen.getByText('Keep'));
+      await waitFor(async () => expect(await readDayPlan('b-1')).toMatchObject({ verdict: 'keep' }));
+      getItem.mockImplementation((key: string) =>
+        key === 'nyx.visitDayPlan' ? Promise.reject(new Error('disk')) : real?.(key));
+      await chooseEndedRefused();
+      await waitFor(() => expect(said()).toBe(2));
     } finally {
       getItem.mockImplementation(real);
     }

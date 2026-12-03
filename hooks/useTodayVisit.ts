@@ -178,6 +178,10 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
   const restored = useRef(false);
   // Said once per failing spell, like the notes: every chip tap would otherwise repeat it.
   const planFailureSaid = useRef(false);
+  // A new booking starts a new spell: one booking's failure never silences the next one's.
+  useEffect(() => {
+    planFailureSaid.current = false;
+  }, [bookingId]);
   // The pet of the booking as last read, so a re-read that finds it gone can still name it.
   const lastPetId = useRef<string | null>(null);
 
@@ -200,7 +204,7 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
         planFailureSaid.current = true;
         Alert.alert(
           'Your choice isn’t kept yet',
-          'It’s on screen, but if you leave this page before you save, it won’t be here when you come back. Save before you go.',
+          'It’s on screen, but if you leave this page before you save, an earlier choice may come back in its place. Save before you go.',
         );
       });
     },
