@@ -19,6 +19,8 @@ jest.mock('./sync', () => ({
 }));
 jest.mock('./db', () => ({
   clearLocalData: jest.fn().mockResolvedValue(undefined),
+  // CUL-2956: the connection the sign-out write fence wraps. Its own suite drives a real one.
+  getDb: jest.fn(() => ({ runAsync: jest.fn(), withTransactionAsync: jest.fn() })),
   getSyncStatus: jest.fn().mockResolvedValue({
     pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0,
   }),
@@ -69,6 +71,9 @@ jest.mock('./supabase', () => {
 import { wipeLocalSession, flushForSignOut, unsentSignOutWarning } from './session';
 import { notifySignedOut, flushPendingForSignOut } from './sync';
 import { clearLocalData, getSyncStatus } from './db';
+import * as fence from './signOutWriteFence';
+import { isSignOutWriteFenceUp } from './signOutWriteFence';
+import * as transientFiles from './transientFiles';
 import { clearWidgetData } from './appGroup';
 import { countUnclaimedInbox, ingestCaptureInbox } from './captureInbox';
 import { clearWidgetTimeline } from './widgetBridge';
@@ -690,6 +695,35 @@ describe('wipeLocalSession: one failed step never skips another (CUL-2947)', () 
       || l === '  for (const [what, clear] of inMemory) wipeStep(`clearing ${what} from memory`, clear);'
     ));
     expect(bare).toEqual([]);
+  });
+});
+
+// CUL-2956: the fence is up for the whole wipe, the capture folders go after the rows, and
+// the fence comes down as the last step. The fence's effect on a real engine is driven in
+// `signOutWriteFence.test.ts`; this pins that the teardown takes it in that order.
+describe('wipeLocalSession fences writes for the whole sign-out (CUL-2956)', () => {
+  it('raised before the wipe, folders cleared after it, lowered last', async () => {
+    const order: string[] = [];
+    (clearLocalData as jest.Mock).mockImplementationOnce(async () => {
+      order.push(`wipe (fence ${isSignOutWriteFenceUp() ? 'up' : 'down'})`);
+    });
+    const folders = jest
+      .spyOn(transientFiles, 'clearCaptureFolders')
+      .mockImplementation(() => void order.push(`folders (fence ${isSignOutWriteFenceUp() ? 'up' : 'down'})`));
+    const fenced = jest.spyOn(fence, 'fenceConnection');
+    expect(isSignOutWriteFenceUp()).toBe(false);
+    await wipeLocalSession();
+    expect(order).toEqual(['wipe (fence up)', 'folders (fence up)']);
+    expect(fenced).toHaveBeenCalledTimes(1);
+    expect(isSignOutWriteFenceUp()).toBe(false);
+    folders.mockRestore();
+    fenced.mockRestore();
+  });
+
+  it('a wipe that throws still lowers the fence', async () => {
+    (clearLocalData as jest.Mock).mockRejectedValueOnce(new Error('local wipe unconfirmed'));
+    await wipeLocalSession();
+    expect(isSignOutWriteFenceUp()).toBe(false);
   });
 });
 

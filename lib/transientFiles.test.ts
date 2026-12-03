@@ -38,13 +38,14 @@ jest.mock('expo-file-system', () => {
         if (mockFs.cacheThrows) throw new Error('no cache directory');
         return { uri: 'file:///cache' };
       },
+      document: { uri: 'file:///document' },
     },
     Directory,
     File,
   };
 });
 
-import { clearTransientFiles } from './transientFiles';
+import { clearCaptureFolders, clearTransientFiles } from './transientFiles';
 
 const ROOT = 'file:///cache';
 
@@ -84,4 +85,37 @@ it('one old report copy that will not delete does not shield the next', () => {
   clearTransientFiles();
   expect(mockFs.files.has(next)).toBe(false);
   expect(mockFs.files.has(stuck)).toBe(true);
+});
+
+// CUL-2956: run once the row wipe has finished. A photo copied just before the sign-out began,
+// whose row the write fence then refused, is named by no row: only a wholesale clear finds it.
+it('after the wipe, the capture folder goes wholesale with the cache folders, and nothing else does', () => {
+  const leaving = [
+    'file:///document/attachments/orphan-of-a-refused-save.jpg',
+    'file:///document/attachments/still-named.pdf',
+    `${ROOT}/transient/Pixel-lab-result-2026-07-14.pdf`,
+    `${ROOT}/ImagePicker/0A1B.jpg`,
+  ];
+  const staying = ['file:///document/SQLite/nyx.db', `${ROOT}/ExponentAsset/font.ttf`];
+  for (const f of [...leaving, ...staying]) mockFs.files.add(f);
+  clearCaptureFolders();
+  expect([...mockFs.files].sort()).toEqual([...staying].sort());
+});
+
+it('a capture folder that will not clear does not stop the cache folders going', () => {
+  mockFs.files.add('file:///document/attachments/busy.jpg');
+  mockFs.files.add(`${ROOT}/transient/named-copy.pdf`);
+  const realDelete = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(new (jest.requireMock('expo-file-system').Directory)('x')),
+    'delete',
+  )!.value as () => void;
+  const spy = jest
+    .spyOn(jest.requireMock('expo-file-system').Directory.prototype, 'delete')
+    .mockImplementation(function (this: { uri: string }) {
+      if (this.uri.endsWith('/attachments')) throw new Error('busy');
+      realDelete.call(this);
+    });
+  expect(() => clearCaptureFolders()).not.toThrow();
+  expect([...mockFs.files]).toEqual(['file:///document/attachments/busy.jpg']);
+  spy.mockRestore();
 });

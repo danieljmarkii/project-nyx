@@ -1,5 +1,7 @@
 import { notifySignedOut, flushPendingForSignOut } from './sync';
-import { clearLocalData, getSyncStatus } from './db';
+import { clearLocalData, getDb, getSyncStatus } from './db';
+import { fenceConnection, lowerSignOutWriteFence, raiseSignOutWriteFence } from './signOutWriteFence';
+import { clearCaptureFolders } from './transientFiles';
 import { pendingKeepsBeforeSignOut } from './reportKeep';
 import { clearKeepSessionState } from './reportKeepLedger';
 import { clearWidgetData } from './appGroup';
@@ -222,6 +224,13 @@ export async function wipeLocalSession(): Promise<void> {
   // Abort any in-flight hydration BEFORE wiping, so a sync mid-cycle can't
   // re-populate the store after clearLocalData runs.
   wipeStep('stopping the pull', () => notifySignedOut());
+  // CUL-2956 (rls-privacy-reviewer): from here to the last line no write lands. A save that
+  // starts after this point used to wait for the wipe's seal and commit after the wipe's last
+  // read-back, its row and its photo left on the phone. The fence refuses it at the call,
+  // and the photo copy with it (lib/signOutWriteFence.ts). Raised first and on its own, so the
+  // file writers are fenced even if the connection cannot be reached to wrap.
+  wipeStep('raising the write fence', () => raiseSignOutWriteFence());
+  wipeStep('fencing the database writes', () => fenceConnection(getDb()));
   // CUL-642 (rls-privacy-reviewer): the Signal regen's per-pet debounce timers are
   // account state resting in JS memory, and they are cancelled HERE — before the
   // first `await` — for the same reason `notifySignedOut()` runs first. A timer that
@@ -282,6 +291,10 @@ export async function wipeLocalSession(): Promise<void> {
       console.warn('[session] closing realtime channels failed:', e));
   });
   await wipeStepAsync('local wipe', () => clearLocalData());
+  // CUL-2956: a photo copied just before the sign-out began whose row the fence then refused
+  // is named by no row, so the row wipe cannot find it. Once the rows are gone nothing in the
+  // capture folders is named by anything, so they go wholesale.
+  wipeStep('clearing the capture folders', () => clearCaptureFolders());
   // B-290 (FR-9 parity): the App Group container is OUTSIDE the app sandbox and
   // holds account data on a Home Screen surface — per-pet snapshots and any
   // un-ingested widget captures. Wipe it with the rest, or the next sign-in on
@@ -492,4 +505,6 @@ export async function wipeLocalSession(): Promise<void> {
   // …and the in-room ticks on Home's concerns (`lib/careVisitConcerns.ts`), keyed by the
   // previous owner's appointment ids.
   await wipeStepAsync('clearing the visit concern ticks', () => clearCareVisitTicks());
+  // CUL-2956: LAST. Every step above is wrapped and cannot throw past here, so this always runs.
+  wipeStep('lowering the write fence', () => lowerSignOutWriteFence());
 }
