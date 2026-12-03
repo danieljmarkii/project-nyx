@@ -348,6 +348,12 @@ export const BASE_SCHEMA_SQL = `
       -- this phone's copy of the recheck, so a notes edit on a phone that had not caught up undid
       -- another phone's clear or newer date. Set by VET_VISIT_RECHECK_TRIGGERS_SQL (lib/db.ts).
       recheck_dirty   INTEGER NOT NULL DEFAULT 0,
+      -- CUL-2978: the same flag for the visit's other columns, one bit per column (notes 1,
+      -- clinic_name 2, vet_name 4, reason 8, visited_at 16, questions 32; lib/db.ts VISIT_FIELD).
+      -- Without it every push carried this phone's whole copy, so a notes edit on a phone that
+      -- had not caught up undid another phone's newer clinic, reason, date or questions. Set by
+      -- VET_VISIT_FIELDS_TRIGGERS_SQL (lib/db.ts). Declared here AND in COLUMN_UPGRADES.
+      fields_dirty    INTEGER NOT NULL DEFAULT 0,
       -- CUL-2931 / migration 124 — the questions of a visit logged with NO booking, as JSON
       -- TEXT in vet_appointments.questions' shape (a booked visit keeps them on its booking;
       -- lib/visitQuestions.ts picks the home). NULL means "this phone holds none", which is
@@ -945,6 +951,9 @@ export const COLUMN_UPGRADES: readonly ColumnUpgrade[] = [
   // CUL-2944 — the recheck's flag, the same way. installVisitRecheckFlag (lib/db.ts) marks every
   // row still queued at upgrade, so it sends the recheck as the whole-row push it was queued under.
   { table: 'vet_visits', column: 'recheck_dirty', type: 'INTEGER NOT NULL DEFAULT 0' },
+  // CUL-2978 — the other fields' flag, the same way. installVisitFieldsFlag (lib/db.ts) marks
+  // every row still queued at upgrade, so it sends every field as the push it was queued under.
+  { table: 'vet_visits', column: 'fields_dirty', type: 'INTEGER NOT NULL DEFAULT 0' },
   // CUL-2931 / migration 124 — a booking-less visit's questions. `rehydrate`: a phone upgrading
   // from a build without the column may already hold a visit whose questions another phone
   // wrote; the re-pull plus hydrateVetVisits' fill learns them. Until then the row reads NULL,

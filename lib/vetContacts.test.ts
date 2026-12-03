@@ -131,7 +131,7 @@ import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import { NOTIFICATION_SCHEMA_SQL } from './notificationPreferences';
-import { getDb, initDb, installVisitDirtyFlags } from './db';
+import { VET_VISIT_DIRTY_TRIGGERS, getDb, initDb, installVisitDirtyFlags } from './db';
 import { hydrateFromCloud, neverRestores, syncPendingVetVisits, visitQuestionsForPush } from './sync';
 import { logVetVisit, parseAppointmentQuestions, readVisitConsequence, readVisitPrefill, updateVisitDetails, visitMovedNearBuild } from './vetVisits';
 import { latestVisitBefore, readLatestVisitBefore, readVisitDaysBefore } from './visitWindow';
@@ -873,7 +873,7 @@ describe('a stale second phone cannot undo a correction or a delete (CUL-2843)',
 
   it('the upgrade marks every row still queued as dirty, once, and never a synced one', async () => {
     const db = mockLocal.db!;
-    for (const t of ['trg_vet_visits_dirty_insert', 'trg_vet_visits_dirty_channel', 'trg_vet_visits_dirty_deleted']) {
+    for (const t of VET_VISIT_DIRTY_TRIGGERS) {
       db.exec(`DROP TRIGGER ${t}`);
     }
     db.exec('ALTER TABLE vet_visits DROP COLUMN channel_dirty');
@@ -894,7 +894,7 @@ describe('a stale second phone cannot undo a correction or a delete (CUL-2843)',
 
   it('the install is retried until it lands: a launch that died after the columns re-marks the queue', async () => {
     const db = mockLocal.db!;
-    for (const t of ['trg_vet_visits_dirty_insert', 'trg_vet_visits_dirty_channel', 'trg_vet_visits_dirty_deleted']) {
+    for (const t of VET_VISIT_DIRTY_TRIGGERS) {
       db.exec(`DROP TRIGGER ${t}`);
     }
     // The columns were added on the launch that died; the triggers and the marking never ran.
@@ -906,7 +906,7 @@ describe('a stale second phone cannot undo a correction or a delete (CUL-2843)',
 
   it('a phone whose column upgrade failed keeps writing visits and pushes whole rows', async () => {
     const db = mockLocal.db!;
-    for (const t of ['trg_vet_visits_dirty_insert', 'trg_vet_visits_dirty_channel', 'trg_vet_visits_dirty_deleted']) {
+    for (const t of VET_VISIT_DIRTY_TRIGGERS) {
       db.exec(`DROP TRIGGER ${t}`);
     }
     db.exec('ALTER TABLE vet_visits DROP COLUMN channel_dirty');
@@ -924,7 +924,7 @@ describe('a stale second phone cannot undo a correction or a delete (CUL-2843)',
   });
 
   const dropTriggers = () => {
-    for (const t of ['trg_vet_visits_dirty_insert', 'trg_vet_visits_dirty_channel', 'trg_vet_visits_dirty_deleted']) {
+    for (const t of VET_VISIT_DIRTY_TRIGGERS) {
       mockLocal.db!.exec(`DROP TRIGGER IF EXISTS ${t}`);
     }
   };
@@ -951,14 +951,17 @@ describe('a stale second phone cannot undo a correction or a delete (CUL-2843)',
     expect(localRow('v12')).toMatchObject({ channel: 'phone' });
   });
 
-  it('a partial trigger set is completed without re-claiming the queue (pass 2 residual)', async () => {
+  // CUL-2985 (team call, CUL-2978 plan): every install that runs marks the queue, as the recheck
+  // install does. A change made while a trigger was missing wrote no flag, and cannot be told from
+  // a real 0; the cost is the louder one, this phone's own value sent once more.
+  it('a partial trigger set is completed and re-marks the queue (CUL-2985)', async () => {
     staleOnB('v13', {});
-    await updateVisitDetails('v13', { notes: 'n' }); // queued, nothing of this phone's to claim
+    await updateVisitDetails('v13', { notes: 'n' });
     mockLocal.db!.exec('DROP TRIGGER trg_vet_visits_dirty_deleted');
     await installVisitDirtyFlags(getDb());
-    expect(flags('v13')).toEqual({ channel_dirty: 0, deleted_dirty: 0 });
+    expect(flags('v13')).toEqual({ channel_dirty: 1, deleted_dirty: 1 });
     expect(mockLocal.db!.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger'
-      AND name LIKE 'trg_vet_visits_dirty_%'`).get()).toEqual({ n: 3 });
+      AND name LIKE 'trg_vet_visits_dirty_%'`).get()).toEqual({ n: VET_VISIT_DIRTY_TRIGGERS.length });
   });
 
   it('a time re-spelled while the correction is in flight still spends the flag (pass 2, S; C-40)', async () => {
@@ -1243,16 +1246,16 @@ describe('a visit\'s own questions sync both ways (CUL-2931)', () => {
   // terminal 23514, which would quarantine the row. So no push sends a NULL there at all.
   describe('no push restores a deleted visit', () => {
     it('neverRestores drops only a NULL tombstone', () => {
-      expect(neverRestores({ deleted_at: null }, { channel: true, deleted: true, recheck: true })).toEqual({ channel: true, deleted: false, recheck: true });
-      expect(neverRestores({ deleted_at: '2026-11-15T10:00:00.000Z' }, { channel: false, deleted: true, recheck: true })).toEqual({ channel: false, deleted: true, recheck: true });
-      expect(neverRestores({ deleted_at: null }, { channel: true, deleted: false, recheck: true })).toEqual({ channel: true, deleted: false, recheck: true });
+      expect(neverRestores({ deleted_at: null }, { channel: true, deleted: true, recheck: true, fields: 63 })).toEqual({ channel: true, deleted: false, recheck: true, fields: 63 });
+      expect(neverRestores({ deleted_at: '2026-11-15T10:00:00.000Z' }, { channel: false, deleted: true, recheck: true, fields: 63 })).toEqual({ channel: false, deleted: true, recheck: true, fields: 63 });
+      expect(neverRestores({ deleted_at: null }, { channel: true, deleted: false, recheck: true, fields: 63 })).toEqual({ channel: true, deleted: false, recheck: true, fields: 63 });
     });
 
     it('the whole-row fallback (no dirty flags, the prior read failed) still leaves a deleted visit deleted', async () => {
       seedVisit({ id: 'w1', visited_at: '2026-11-09', synced: 1 });
       landOnServer('w1', { deleted_at: '2026-11-14T09:00:00+00:00' });
       // The fallback: a phone whose flag triggers are missing pushes whole rows.
-      for (const t of ['trg_vet_visits_dirty_insert', 'trg_vet_visits_dirty_channel', 'trg_vet_visits_dirty_deleted']) {
+      for (const t of VET_VISIT_DIRTY_TRIGGERS) {
         mockLocal.db!.exec(`DROP TRIGGER IF EXISTS ${t}`);
       }
       await updateVisitDetails('w1', { notes: 'a stale edit' });
