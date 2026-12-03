@@ -1799,14 +1799,17 @@ describe('CUL-2965 — the device row asks for the call when its own check meets
     const { flags } = floored();
     const notMet = visitIntakeDeclines(flags.map((f) => ({ ...f, noGoodMeal24h: false })), 'cat', 'Mochi');
     const [row] = buildWorthRaising(input({ intakeDecline: notMet })).rows;
-    expect(row.text).toBe('Mochi has eaten less than usual today.');
+    // CUL-2971: below the floor the row carries Home's conditional ask, never the bare fact.
+    expect(row.text).toBe('Mochi has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.');
     expect(row.floorIfUnread).toContain(FLOOR_ASK.inline);
   });
 
-  it('a dog’s row stays the fact alone', () => {
+  it('a dog’s row is never floored, and carries Home’s ask for a dog (CUL-2971)', () => {
     const { flags } = floored();
     const raised = buildWorthRaising(input({ intakeDecline: visitIntakeDeclines(flags, 'dog', 'Rex') }));
-    expect(raised.rows.map((r) => r.text)).toEqual(['Rex has eaten less than usual today.']);
+    expect(raised.rows.map((r) => r.text)).toEqual([
+      'Rex has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.',
+    ]);
   });
 
   it('a Signal row stating the same decline without the ask takes the floor’s words after its own', () => {
