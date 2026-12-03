@@ -1464,6 +1464,46 @@ Deno.test('CUL-2957 adversarial: a refused newest answer never hides its pair re
   }
 })
 
+// CUL-2964: taking back the newest answer never makes Home quieter than that answer was. The
+// CUL-2957 fixture: "my vet knows" 60 days ago, written while the cough was chronic; "talked about
+// it" 30 days ago, written while it was not. The cough turns chronic again before the take-back,
+// and no run sees it in between, so no prior row carries the re-raise. Proven by mutation:
+// dropping the take-back replay in `rebuiltMarker` reds the three "taken back" lines.
+Deno.test('CUL-2964: a taken-back newest answer never hides the pair re-raise it would have shown behind an older answer', () => {
+  const cough = { ...chronicity('cough'), firstOnsetIso: at(170) } as Finding
+  const symptoms = [...STABLE, ...events('cough', everyNth(2, 170, 0), 9)]
+  const older = ack({ id: 'older', daysAgo: 60 })
+  const b = ack({ id: 'b', daysAgo: 30, source: 'visit_answer' })
+  const bCreated = Date.parse(b.createdAt)
+  // The cough's lane: firing before b, not when b was written, firing again from `turnMs`.
+  const vomitState = (acks: AckFact[], turnMs: number) => {
+    const base = { findings: [chronicity('vomit'), cough], symptoms, acks }
+    const wasChronicAt = (_s: string, ms: number) => ms < bCreated - DAY || ms >= turnMs
+    const out = EN9_CARE_STATE_STEP(base.findings.map((finding, rank) => ({ rank, finding })), { ...args(base), wasChronicAt })
+    return careStateOf(out.find((r) => (r.finding as { symptomType: string }).symptomType === 'vomit')!.finding)!
+  }
+  for (const [when, takeBackAt] of [['today', at(0, 11)], ['1 day ago', at(1, 19)], ['29 days ago', at(29, 19)]] as [string, string][]) {
+    const takeBack = ack({ id: 'undo', daysAgo: 0, createdAt: takeBackAt, source: 'visit_answer', retracts: 'b' })
+    const turnMs = Date.parse(takeBackAt) - 3_600_000
+    // Control: never taken back, the step tests b live and the pair fires against it.
+    const standing = vomitState([older, b], turnMs)
+    assertEquals([standing.state, standing.reason, standing.ackId], ['raised_again', 'pair', 'b'], `control, ${when}`)
+    // Taken back: the older answer stands, and the re-raise b would have shown stays.
+    const s = vomitState([older, b, takeBack], turnMs)
+    assertEquals([s.state, s.reason, s.ackId], ['raised_again', 'pair', 'older'], `taken back ${when}`)
+    // Dated on the take-back day, never today (CUL-2966's creep stays off this path).
+    assertStrictEquals(s.raisedAgainOn, takeBackAt.slice(0, 10), `dated, ${when}`)
+    // The cough turned only AFTER the take-back: b never showed it, so the older answer stands quiet.
+    const later = vomitState([older, b, takeBack], Date.parse(takeBackAt) + 3_600_000)
+    assertEquals([later.state, later.ackId], ['with_vet', 'older'], `turned after the take-back, ${when}`)
+  }
+  // A live answer written after the take-back day still answers the re-raise, as the latch rules.
+  const takeBack = ack({ id: 'undo', daysAgo: 0, createdAt: at(29, 19), source: 'visit_answer', retracts: 'b' })
+  const after = ack({ id: 'after', daysAgo: 5 })
+  const answered = vomitState([older, b, takeBack, after], Date.parse(at(29, 19)) - 3_600_000)
+  assertEquals([answered.state, answered.ackId], ['with_vet', 'after'])
+})
+
 // CUL-2829 (PR-09 adversarial pass 2): a passed booking whose visit was a call quiets nothing,
 // whichever sign it was about, and the weight card too. Proven by mutation: making
 // `passedBookingCanQuiet` return true reds every "raised" and weight line below.
