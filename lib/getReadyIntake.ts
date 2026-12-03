@@ -79,6 +79,9 @@ export function intakeBelowFloorOf(
   if (decline.trigger === 'sustained_refusal' && species === 'dog') {
     return `${withStop(decline.headline)} That's ${DEFERENTIAL_ASK.inline}.`;
   }
+  // Home's card asks this one unconditionally (`refusedThenVomitedSentence`). The device detector
+  // does not emit it today; the type allows it, so it never falls to the conditional word.
+  if (decline.trigger === 'refused_then_vomited') return `${withStop(decline.headline)} That's worth mentioning to your vet.`;
   return `${withoutStop(decline.headline)} — ${BELOW_FLOOR_WORD_ASK}.`;
 }
 

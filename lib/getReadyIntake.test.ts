@@ -15,7 +15,7 @@ import { NO_GOOD_MEAL_CLAUSE } from './signalCopy';
 import { BELOW_FLOOR_WORD_ASK, intakeBelowFloorOf, intakeFloorOf, readVisitIntakeDecline, visitDeclinesFor, visitIntakeDeclines, withUncheckedFloor } from './getReadyIntake';
 import { allFromBefore, carryUnanswered } from './worthRaisingCarry';
 import { buildWorthRaising, type WorthRaising, type WorthRaisingInput } from './getReady';
-import { templateIntakeDecline } from '../supabase/functions/generate-signal/phrasing';
+import { refusedThenVomitedSentence, templateIntakeDecline } from '../supabase/functions/generate-signal/phrasing';
 import type { IntakeDeclineFinding as ServerIntakeDeclineFinding } from '../supabase/functions/generate-signal/detection';
 
 const HOUR = 3_600_000;
@@ -308,6 +308,13 @@ describe('below the floor the device row carries the ask Home gives that pet', (
   it('a dog the trial input alone holds (the pet read threw) still carries the ask', () => {
     const [d] = visitDeclinesFor(null, { intakeDeclineHeadline: 'Rex has left most of their food for 2 days.', intakeDeclineFacts: [{ trigger: 'consecutive_low', refusedFoodLabel: null, headline: 'Rex has left most of their food for 2 days.', allRefused: false }] } as never, 'dog', 'Rex');
     expect(d.belowFloor).toBe(`Rex has left most of their food for 2 days — ${BELOW_FLOOR_WORD_ASK}.`);
+  });
+
+  it('a refused-then-vomited decline asks as Home’s card does, never the conditional word', () => {
+    const headline = 'Rex has eaten less than usual today.';
+    const home = refusedThenVomitedSentence({ windowMinutes: 15, episodeCount: 2, dayCount: 2, firstLocalDay: '2026-11-06' } as Parameters<typeof refusedThenVomitedSentence>[0], 'Rex');
+    const row = intakeBelowFloorOf({ trigger: 'refused_then_vomited', headline }, 'dog') as string;
+    expect(askOf(row)).toBe(askOf(home));
   });
 
   it('an unknown decline has no card to match, and stays the fact', () => {
