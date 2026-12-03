@@ -105,7 +105,9 @@ const UNSCREENED: Record<string, string> = {
     '`screen` DROPS on a trip, and dropping this row removes the only statement about ' +
     'a pet that has stopped eating, in the state (no network) where it is the only ' +
     'safety fact the page has at all. Its copy is composed in `lib/dietTrialFacts.ts` ' +
-    'and rendered unscreened on Home, where the same words already reach the owner.',
+    'and rendered unscreened on Home, where the same words already reach the owner. ' +
+    'CUL-2965: when the device check meets the floor the row is that sentence plus the floor ' +
+    'ask, composed in `lib/getReadyIntake.ts` from `FLOOR_ASK` and `NO_GOOD_MEAL_CLAUSE` only.',
   recheckRow:
     'QUOTED, not composed (TS-8, CUL-1304): the header and sub-line are the trial ' +
     'screen’s, and every answer is a line `buildTrialScreenModel` or the rundown ' +
