@@ -52,17 +52,24 @@ export type VisitPaperworkStore = Record<string, string[]>;
  */
 const MAX_TRACKED_APPOINTMENTS = 20;
 
-async function readStore(): Promise<VisitPaperworkStore> {
+/**
+ * The store, and whether the read answered. A read that threw is NOT an empty store
+ * (CUL-2975, the shape of `lib/visitHeldSwitch.ts`): for a reader the two have the same
+ * safe answer (offer no automatic link, and never take the in-room screen down over a
+ * cache), but a write built on it would drop every other appointment's pointers.
+ */
+async function readStore(): Promise<{ store: VisitPaperworkStore; answered: boolean }> {
   let raw: string | null = null;
   try {
     raw = await AsyncStorage.getItem(VISIT_PAPERWORK_STORAGE_KEY);
   } catch (e) {
-    // A read failure is not an empty store — but for this consumer the two have the
-    // same safe answer (offer no automatic link), and throwing would take the
-    // in-room screen down over a cache.
     console.warn('[visitPaperwork] read failed:', e);
-    return {};
+    return { store: {}, answered: false };
   }
+  return { store: parseStore(raw), answered: true };
+}
+
+function parseStore(raw: string | null): VisitPaperworkStore {
   if (!raw) return {};
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -92,13 +99,18 @@ async function writeStore(store: VisitPaperworkStore): Promise<void> {
 
 /** The documents captured in the room against this appointment, oldest first. */
 export async function readPaperworkFor(appointmentId: string): Promise<string[]> {
-  const store = await readStore();
+  const { store } = await readStore();
   return store[appointmentId] ?? [];
 }
 
-/** Remember a document group captured against this appointment. Idempotent. */
+/**
+ * Remember a document group captured against this appointment. Idempotent. Over a read that
+ * threw it does not write: this pointer is lost (the document is still filed, and its own
+ * detail screen links it), and no other appointment's pointers are.
+ */
 export async function rememberPaperwork(appointmentId: string, groupId: string): Promise<void> {
-  const store = await readStore();
+  const { store, answered } = await readStore();
+  if (!answered) return;
   const existing = store[appointmentId] ?? [];
   if (existing.includes(groupId)) return;
   // Delete before set so the touched appointment moves to the END of the insertion
@@ -115,8 +127,8 @@ export async function rememberPaperwork(appointmentId: string, groupId: string):
 
 /** Drop an appointment's pointers — called once its documents have been linked. */
 export async function forgetPaperwork(appointmentId: string): Promise<void> {
-  const store = await readStore();
-  if (!(appointmentId in store)) return;
+  const { store, answered } = await readStore();
+  if (!answered || !(appointmentId in store)) return;
   delete store[appointmentId];
   await writeStore(store);
 }

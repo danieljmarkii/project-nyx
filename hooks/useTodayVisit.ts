@@ -176,16 +176,37 @@ export function useTodayVisit({ bookingId, petNameOf, onTurned }: Args): TodayVi
   const planRef = useRef<PendingTrialPlan | null>(null);
   const planLabel = useRef<string | null>(null);
   const restored = useRef(false);
+  // Said once per failing spell, like the notes: every chip tap would otherwise repeat it.
+  const planFailureSaid = useRef(false);
+  // A new booking starts a new spell: one booking's failure never silences the next one's.
+  useEffect(() => {
+    planFailureSaid.current = false;
+  }, [bookingId]);
   // The pet of the booking as last read, so a re-read that finds it gone can still name it.
   const lastPetId = useRef<string | null>(null);
 
-  /** Hold a choice (or none), on screen and beside the draft. */
+  /**
+   * Hold a choice (or none), on screen and beside the draft. A hold that does not land leaves
+   * the booking's earlier choice in the store, which a relaunch would restore in its place
+   * (CUL-2975): said once per failing spell, so the owner saves before leaving.
+   */
   const holdPlan = useCallback(
     (next: PendingTrialPlan | null) => {
       planRef.current = next;
       setPlanState(next);
-      if (next) void rememberDayPlan(bookingId, next);
-      else void forgetDayPlan(bookingId);
+      const held = next ? rememberDayPlan(bookingId, next) : forgetDayPlan(bookingId);
+      void held.then((landed) => {
+        if (landed) {
+          planFailureSaid.current = false;
+          return;
+        }
+        if (planFailureSaid.current || turned.current || planRef.current !== next) return;
+        planFailureSaid.current = true;
+        Alert.alert(
+          'Your choice isn’t kept yet',
+          'It’s on screen, but if you leave this page before you save, an earlier choice may come back in its place. Save before you go.',
+        );
+      });
     },
     [bookingId],
   );
