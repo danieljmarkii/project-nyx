@@ -49,12 +49,26 @@ describe('the held choice', () => {
     expect(await readDayPlan('b-2')).toEqual({ verdict: 'keep', trialId: 't-2' });
   });
 
-  it('a forget over a read that throws erases nothing', async () => {
+  it('says whether a hold landed: false over a read that throws, true once it lands', async () => {
+    (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
+    expect(await rememberDayPlan('b-1', ENDED)).toBe(false);
+    (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('full'));
+    expect(await rememberDayPlan('b-1', ENDED)).toBe(false);
+    expect(await rememberDayPlan('b-1', ENDED)).toBe(true);
+  });
+
+  it('a forget over a read that throws erases nothing, and says it did not land', async () => {
     await rememberDayPlan('b-1', ENDED);
     await rememberDayPlan('b-2', { verdict: 'keep', trialId: 't-2' });
+    const before = await AsyncStorage.getItem(VISIT_DAY_PLAN_STORAGE_KEY);
     (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
-    await forgetDayPlan('b-2');
+    // A pin on the guard, not a failing-without-it test: a read that throws used to read as
+    // `{}`, where the booking is absent, so the forget returned early either way.
+    expect(await forgetDayPlan('b-2')).toBe(false);
+    expect(await AsyncStorage.getItem(VISIT_DAY_PLAN_STORAGE_KEY)).toBe(before);
+    expect(await forgetDayPlan('b-2')).toBe(true);
     expect(await readDayPlan('b-1')).toEqual(ENDED);
+    expect(await readDayPlan('b-2')).toBeNull();
   });
 
   it('two writes in a row both land: one read-modify-write at a time', async () => {

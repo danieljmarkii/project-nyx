@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Alert, Modal } from 'react-native';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
@@ -510,6 +511,31 @@ describe('a held choice never goes quietly (adversarial pass 1, B1)', () => {
     expect(trial()).toMatchObject({ status: 'abandoned', stopped_reason: (held as { reason: string }).reason });
     // Written, so nothing is held any more.
     await waitFor(async () => expect(await readDayPlan('b-1')).toBeNull());
+  });
+
+  it('a choice the store could not take is SAID once: a relaunch would restore the earlier one (CUL-2975)', async () => {
+    seedBooking();
+    seedTrial();
+    await open();
+    fireEvent.press(screen.getByText('Keep'));
+    await waitFor(async () => expect(await readDayPlan('b-1')).toMatchObject({ verdict: 'keep' }));
+
+    // The day-plan store stops answering: Keep stays stored, so the new choice must be said.
+    const getItem = AsyncStorage.getItem as jest.Mock;
+    const real = getItem.getMockImplementation();
+    getItem.mockImplementation((key: string) =>
+      key === 'nyx.visitDayPlan' ? Promise.reject(new Error('disk')) : real?.(key));
+    try {
+      await chooseEndedRefused();
+      await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Your choice isn’t kept yet', expect.any(String)));
+      fireEvent.press(screen.getByText('Keep'));
+      fireEvent.press(screen.getByText('Ended'));
+      await waitFor(() => expect(modals()).toHaveLength(1));
+      // Said once per failing spell, not on every tap.
+      expect(alertSpy.mock.calls.filter((c) => c[0] === 'Your choice isn’t kept yet')).toHaveLength(1);
+    } finally {
+      getItem.mockImplementation(real);
+    }
   });
 
   it('a trial ended and replaced elsewhere under a held choice is SAID, and the row goes back to rest', async () => {

@@ -42,11 +42,15 @@ describe('the paperwork pointers', () => {
     expect(await readPaperworkFor('a-2')).toEqual(['g-2']);
   });
 
+  // A pin on the guard, not a failing-without-it test: a read that throws used to read as
+  // `{}`, where the appointment is absent, so the forget returned early either way.
   it('a forget over a read that throws erases nothing', async () => {
     await rememberPaperwork('a-1', 'g-1');
     await rememberPaperwork('a-2', 'g-2');
+    const before = await AsyncStorage.getItem(VISIT_PAPERWORK_STORAGE_KEY);
     (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('disk'));
     await forgetPaperwork('a-2');
+    expect(await AsyncStorage.getItem(VISIT_PAPERWORK_STORAGE_KEY)).toBe(before);
     expect(await readPaperworkFor('a-1')).toEqual(['g-1']);
   });
 });
