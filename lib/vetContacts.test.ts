@@ -720,7 +720,9 @@ describe('a stale second phone cannot undo a correction or a delete (CUL-2843)',
     staleOnB('v2', { deleted_at: '2026-11-14T09:00:00+00:00' });
     await updateVisitDetails('v2', { notes: 'a stale edit' });
     await syncPendingVetVisits();
-    expect(sentRows()[0]).not.toHaveProperty('deleted_at');
+    // CUL-2826 (CV-10.7): the server's tombstone, read before the push, wins outright: the stale
+    // edit is dropped and never sent (the owner is told; lib/syncVisitDelete.test.ts).
+    expect(sentRows()).toEqual([]);
     expect(mockServerTable('vet_visits').get('v2')).toMatchObject({ deleted_at: '2026-11-14T09:00:00+00:00' });
     expect(localRow('v2')).toMatchObject({ deleted_at: '2026-11-14T09:00:00+00:00', synced: 1 });
   });
@@ -1255,8 +1257,9 @@ describe('a visit\'s own questions sync both ways (CUL-2931)', () => {
       }
       await updateVisitDetails('w1', { notes: 'a stale edit' });
       await syncPendingVetVisits();
-      expect(sentRows()[0]).toMatchObject({ id: 'w1', notes: 'a stale edit', channel: 'in_clinic' });
-      expect(sentRows()[0]).not.toHaveProperty('deleted_at');
+      // CUL-2826 (CV-10.7): the prior read answered and shows the tombstone, so the stale edit
+      // is dropped before any push, with or without the flags.
+      expect(sentRows()).toEqual([]);
       expect(mockServerTable('vet_visits').get('w1')).toMatchObject({ deleted_at: '2026-11-14T09:00:00+00:00' });
       // And this phone takes the tombstone, so it stops showing the visit.
       expect(localRow('w1')).toMatchObject({ deleted_at: '2026-11-14T09:00:00+00:00', synced: 1 });
@@ -1270,7 +1273,8 @@ describe('a visit\'s own questions sync both ways (CUL-2931)', () => {
            synced = 0, sync_attempts = 0, sync_error = NULL WHERE id = 'w2'`,
       ).run();
       await syncPendingVetVisits();
-      expect(sentRows()[0]).not.toHaveProperty('deleted_at');
+      // CUL-2826 (CV-10.7): the server's tombstone wins; nothing is sent.
+      expect(sentRows()).toEqual([]);
       expect(mockServerTable('vet_visits').get('w2')).toMatchObject({ deleted_at: '2026-11-14T09:00:00+00:00' });
       expect(localRow('w2')).toMatchObject({ deleted_at: '2026-11-14T09:00:00+00:00', synced: 1 });
     });

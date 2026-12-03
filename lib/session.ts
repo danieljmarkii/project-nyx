@@ -23,6 +23,7 @@ import { clearTrialContextCache, clearTrialHeadsUpLedger } from './trialContamin
 import { clearCachedAppConfig } from './appConfig';
 import { clearBetaOptIns } from './betaFeatures';
 import { clearVisitDayPlans } from './visitDayPlan';
+import { clearHeldSwitches } from './visitHeldSwitch';
 import { clearVisitPaperwork } from './visitPaperwork';
 import { clearDailyRecapOffer } from './dailyRecapOffer';
 import { clearSignalArrival } from './signalArrival';
@@ -360,6 +361,8 @@ export async function wipeLocalSession(): Promise<void> {
     ['sync counts', () => useSyncStore.getState().setPendingStatus(0, null, 0)],
     // CUL-2940: the "a change here wasn't kept" notice names the previous account's pets.
     ['booking notices', () => useSyncStore.getState().clearBookingChangesNotKept()],
+    // CUL-2826: and its visit twin.
+    ['visit notices', () => useSyncStore.getState().clearVisitChangesNotKept()],
     // CUL-1834: the cached AI consent answer. Keyed by user id already, so a stale
     // entry could not answer for the next account, but it is that account's answer to
     // a privacy question and it does not stay on a shared phone (FR-9 parity).
@@ -437,6 +440,9 @@ export async function wipeLocalSession(): Promise<void> {
   // Today face and has not saved yet, AsyncStorage-resident beside the pointers above. It
   // names the prior owner's trial and can carry why it ended, so it goes with the session.
   await wipeStepAsync('clearing the visit day plans', () => clearVisitDayPlans());
+  // CUL-2951 — a *Switched* held past Save until a new trial starts, keyed by the visit. It
+  // names the prior owner's trial, so it goes with the session like the day plans above.
+  await wipeStepAsync('clearing the held switches', () => clearHeldSwitches());
   // DR-3 (§4) — the Daily Recap offer markers (the 30-day "Not now" quiet + the two
   // once-ever value-moment flags), AsyncStorage-resident like the ledgers above.
   // Account-adjacent device state: the prior owner's "already offered / quieted for

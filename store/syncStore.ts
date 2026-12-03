@@ -18,6 +18,13 @@ interface SyncState {
   noteBookingChangesNotKept: (petIds: readonly string[]) => void;
   clearBookingChangesNotKept: () => void;
 
+  // CUL-2826 — the same for a VISIT: another device deleted it, its tombstone won, and a
+  // change on this phone that had not reached the server was dropped. In memory, cleared at
+  // sign-out like the booking notice.
+  visitChangesNotKept: string[];
+  noteVisitChangesNotKept: (petIds: readonly string[]) => void;
+  clearVisitChangesNotKept: () => void;
+
   // B-054 §6 — block-only-when-empty cold start. True while the FIRST sync after
   // a session is established is hydrating an empty local store (new device /
   // reinstall / post-wipe account switch). Drives the full-screen "Catching up…"
@@ -89,6 +96,14 @@ export const useSyncStore = create<SyncState>((set) => ({
       return added.length === 0 ? s : { bookingChangesNotKept: [...s.bookingChangesNotKept, ...added] };
     }),
   clearBookingChangesNotKept: () => set({ bookingChangesNotKept: [] }),
+
+  visitChangesNotKept: [],
+  noteVisitChangesNotKept: (petIds) =>
+    set((s) => {
+      const added = [...new Set(petIds)].filter((p) => p && !s.visitChangesNotKept.includes(p));
+      return added.length === 0 ? s : { visitChangesNotKept: [...s.visitChangesNotKept, ...added] };
+    }),
+  clearVisitChangesNotKept: () => set({ visitChangesNotKept: [] }),
 
   coldStartHydrating: false,
   setColdStartHydrating: (coldStartHydrating) => set({ coldStartHydrating }),

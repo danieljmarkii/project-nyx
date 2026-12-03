@@ -49,6 +49,22 @@ export function bookingNotKeptText(petNames: readonly string[]): string | null {
   return 'Appointments were changed on another device, so changes made here weren’t kept.';
 }
 
+/**
+ * CUL-2826: a vet visit this phone had an unsent change to was deleted on another device. The
+ * tombstone won (a deleted visit is never restored) and the change here was dropped, the
+ * booking notice's rule above. Names the pet when it is one pet; gives no instruction.
+ */
+export function visitNotKeptText(petNames: readonly string[]): string | null {
+  if (petNames.length === 0) return null;
+  if (petNames.length === 1 && petNames[0] === ANONYMOUS_PET_NAME) {
+    return 'A vet visit was deleted on another device, so a change made here wasn\u2019t kept.';
+  }
+  if (petNames.length === 1) {
+    return `${petNames[0]}’s vet visit was deleted on another device, so a change made here wasn’t kept.`;
+  }
+  return 'Vet visits were deleted on another device, so changes made here weren’t kept.';
+}
+
 function pendingLine(state: { oldestPendingAt: string | null }, now: number): string | null {
   if (!state.oldestPendingAt) return null;
   const ageMs = now - new Date(state.oldestPendingAt).getTime();
@@ -100,8 +116,14 @@ export function msUntilPendingLineDue(
   return STALE_THRESHOLD_MS - ageMs + 1;
 }
 
+/** The not-kept notices, booking first, as one line (or null when neither applies). */
+export function notKeptLine(...lines: ReadonlyArray<string | null>): string | null {
+  const said = lines.filter((l): l is string => l !== null);
+  return said.length > 0 ? said.join(' ') : null;
+}
+
 export function SyncBanner() {
-  const { pendingCount, oldestPendingAt, quarantinedCount, bookingChangesNotKept } = useSyncStore();
+  const { pendingCount, oldestPendingAt, quarantinedCount, bookingChangesNotKept, visitChangesNotKept } = useSyncStore();
   const pets = usePetStore((s) => s.pets);
   // CUL-2547: the redraw at the moment the oldest pending entry turns a day old. Cleared
   // and re-armed on any store change; paused while the app is not in the foreground (no
@@ -121,7 +143,10 @@ export function SyncBanner() {
     { pendingCount, oldestPendingAt, quarantinedCount },
     Date.now(),
     // The RECORD's pet, never the active one (C-9).
-    bookingNotKeptText(bookingChangesNotKept.map((id) => resolveRecordPetName(pets, id))),
+    notKeptLine(
+      bookingNotKeptText(bookingChangesNotKept.map((id) => resolveRecordPetName(pets, id))),
+      visitNotKeptText(visitChangesNotKept.map((id) => resolveRecordPetName(pets, id))),
+    ),
   );
   // The band spans the window above the tabs; its words keep to the column, clear of the
   // strip iOS stands its bars in (CUL-2703). Nothing on a phone.

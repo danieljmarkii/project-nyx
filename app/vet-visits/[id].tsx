@@ -75,9 +75,19 @@ import { visitCourseHref, visitTrialHref } from '../../lib/visitPlanDoors';
 import { captureVisitResults, type VisitResultsSource } from '../../lib/visitPaperwork';
 import { isDocumentPickerAvailable } from '../../lib/vetDocumentCapture';
 import { forgetDayPlan, readDayPlan } from '../../lib/visitDayPlan';
+import { forgetHeldSwitch, heldSwitchAction, heldSwitchNotice, readHeldSwitch } from '../../lib/visitHeldSwitch';
+import { getActiveTrialForPet } from '../../lib/dietTrialSetup';
 import { visitToPlainText } from '../../lib/visitShareText';
 import { isRemoteChannel, recordNoun } from '../../lib/vetContacts';
 import { HOME_KEEPS_ASKING, turnVisitIntoContact } from '../../lib/visitChannel';
+import {
+  VisitDeleteRefused,
+  deleteVetVisit,
+  readVisitDeleteConsequence,
+  visitDeleteConfirm,
+  type VisitDeleteConsequence,
+} from '../../lib/visitDelete';
+import { destructiveConfirm } from '../../lib/haptics';
 import { useVetContactsOn } from '../../hooks/useVetContacts';
 import type { VisitChannel } from '../../lib/vetVisits';
 
@@ -133,6 +143,20 @@ export default function VetVisitScreen() {
   const [bookingMenu, setBookingMenu] = useState<(() => void) | null>(null);
   // *Switched* was chosen on the day: the trial setup opens once the visit is on screen.
   const [trialSetup, setTrialSetup] = useState(false);
+  // True while the setup is open or about to open (a turn that asked for it, the way back
+  // from `/food-capture`): a held switch is not named over the setup that is finishing it.
+  const setupWanted = useRef(false);
+  // Mirrors `trialSetup`, so a focus can put `setupWanted` back to the truth: a way out that
+  // never came back through the focus (a door elsewhere) must not leave the notice silenced.
+  const setupOpen = useRef(false);
+  const openTrialSetup = useCallback((open: boolean) => {
+    setupWanted.current = open;
+    setupOpen.current = open;
+    setTrialSetup(open);
+  }, []);
+  // The visit a held switch was named for on this focus: one notice per open, never one per
+  // re-read (a note saved, a document filed and the midnight rebuild each read again).
+  const namedFor = useRef<string | null>(null);
   // *Something new* → a medication: its setup, opened once the sheet that offered it is down.
   const [medicationSetup, setMedicationSetup] = useState(false);
   // The setup was left for `/food-capture`; consumed once on the way back (C-22).
@@ -237,6 +261,52 @@ export default function VetVisitScreen() {
     },
   });
 
+  // *SWITCHED* IS HELD UNTIL A TRIAL STARTS (CUL-2951; PM ruling (a), 2026-12-02). Save holds
+  // it for this visit (`lib/visitHeldSwitch.ts`); the setup's start drops it. Until then it is
+  // named on every open of this page and whenever the setup closes without a start, because the
+  // old trial still runs and the vet report would read it as *Keep* with no stop reason. A new
+  // trial running (from here or the Pet tab) means the switch is done: dropped without a word.
+  // A trial read that does not answer leaves the switch held and says nothing (C-12).
+  const nameHeldSwitch = useCallback(async (visitId: string, petId: string, contact: boolean, again = false) => {
+    if (setupWanted.current) return;
+    // Claimed before any await, so two reads in flight name it once. *again* is the setup
+    // closing early: the owner has just left it, so it is said whatever this focus said.
+    if (!again && namedFor.current === visitId) return;
+    namedFor.current = visitId;
+    if (!(await readHeldSwitch(visitId))) return;
+    let runningId: string | null;
+    try {
+      runningId = (await getActiveTrialForPet(petId))?.id ?? null;
+    } catch (err) {
+      console.warn('[vet-visit] trial read for a held switch failed:', err);
+      // Unanswered, so not settled: a later read on this open may still name it.
+      namedFor.current = null;
+      return;
+    }
+    // Read again after the trial read, behind any forget queued meanwhile: a start landing
+    // in that gap has dropped it, and a notice now would contradict the trial just begun.
+    const held = await readHeldSwitch(visitId);
+    if (!held) return;
+    if (heldSwitchAction(held, runningId) === 'forget') {
+      await forgetHeldSwitch(visitId);
+      return;
+    }
+    // Asked again after the awaits: the setup may have opened meanwhile.
+    if (setupWanted.current) return;
+    const notice = heldSwitchNotice(resolveRecordPetName(petsRef.current, petId), runningId === held.trialId);
+    Alert.alert(notice.title, notice.body, [
+      { text: 'Later', style: 'cancel' },
+      { text: 'It wasn’t switched', onPress: () => void forgetHeldSwitch(visitId) },
+      {
+        text: 'Set it up',
+        // A call, text or email draws no setup here: its plan is the contact screen's (line
+        // above, *Add to the plan*), and the setup there holds and drops the switch too.
+        onPress: () =>
+          contact ? router.push(`/vet-visits/after?visit=${visitId}&at=plan`) : openTrialSetup(true),
+      },
+    ]);
+  }, [openTrialSetup]);
+
   const load = useCallback(async () => {
     if (!id) {
       setLoading(false);
@@ -291,6 +361,10 @@ export default function VetVisitScreen() {
           );
         }
       }
+      if (read) {
+        const contact = isRemoteChannel(channelOf(read.visit.channel));
+        await nameHeldSwitch(read.visit.id, read.visit.pet_id, contact).catch(console.error);
+      }
       setRecheckBooking(recheck);
       setCareAnswers(answers ?? []);
       setCareAnswersKnown(answers !== null);
@@ -314,20 +388,24 @@ export default function VetVisitScreen() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, nameHeldSwitch]);
 
   const turnedTo = useRef<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
+      // The way back from `/food-capture` reopens the setup: claimed before the read, so the
+      // read does not name the switch the setup is about to finish.
+      const resume = resumeTrialSetup.current;
+      resumeTrialSetup.current = false;
+      if (resume) openTrialSetup(true);
+      else setupWanted.current = setupOpen.current;
+      // A new open: a switch still held is named once more.
+      namedFor.current = null;
       load();
-      if (resumeTrialSetup.current) {
-        resumeTrialSetup.current = false;
-        setTrialSetup(true);
-      }
       // A cleared recheck's *Undo* goes with the page that can show its result (row 06).
       return () => dismissRecheckUndo();
-    }, [load]),
+    }, [load, openTrialSetup]),
   );
 
   // The booking has its visit: turn the page to it, on this screen (CV-11.2).
@@ -339,9 +417,9 @@ export default function VetVisitScreen() {
     setBookingMenu(null);
     setLoading(true);
     setLoaded(false);
-    setTrialSetup(opts.openTrialSetup);
+    openTrialSetup(opts.openTrialSetup);
     setTurnedVisitId(visitId);
-  }, []);
+  }, [openTrialSetup]);
   // No visit and no booking answer this id. From a reminder's tap that means its booking was
   // cancelled since: that pet's vet page, with the line that says why (CUL-2729). Once, and
   // only for a pet the account holds; before the pet list has answered the ref stays armed.
@@ -423,6 +501,66 @@ export default function VetVisitScreen() {
       }
     } finally {
       setEditSaving(false);
+    }
+  }
+
+  // ⋯ → *Delete this visit* (CUL-2826, mock §E1). One confirm and no Undo (C-21): notes cannot
+  // be recreated. The confirm is read from the record at the tap, never from the screen, so it
+  // names the photos, the booking and the report line as they stand. Under the page's one lock:
+  // a delete is the last write that moves what an answer means.
+  async function handleDelete() {
+    if (!detail || recordWriting.current) return;
+    const visitId = detail.visit.id;
+    const petId = detail.visit.pet_id;
+    let consequence: VisitDeleteConsequence | null;
+    try {
+      consequence = await readVisitDeleteConsequence(visitId);
+    } catch (err) {
+      console.warn('[vet-visit] delete consequence unread:', err);
+      Alert.alert('That didn’t work', 'Try that again in a moment.');
+      return;
+    }
+    setSheet(null);
+    if (!consequence) {
+      await load();
+      return;
+    }
+    const confirm = visitDeleteConfirm(consequence, petName);
+    Alert.alert(confirm.title, confirm.sentences.join(' '), [
+      { text: 'Keep it', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          destructiveConfirm();
+          void runDelete(visitId, petId);
+        },
+      },
+    ]);
+  }
+
+  async function runDelete(visitId: string, petId: string) {
+    if (recordWriting.current) return;
+    recordWriting.current = true;
+    try {
+      await deleteVetVisit(visitId);
+      // A switch held for a visit that is gone has no page left to name it.
+      void forgetHeldSwitch(visitId);
+      // The tombstone goes first; the booking's release waits on it (visitReleasedSql), and the
+      // visits drain sends what waited once it lands.
+      syncPendingVetVisits().catch(console.error);
+      recordWriting.current = false;
+      router.replace(vetPageHref(petId));
+    } catch (err) {
+      recordWriting.current = false;
+      if (err instanceof VisitDeleteRefused) {
+        // Deleted on another phone meanwhile: what the owner asked for is already true.
+        router.replace(vetPageHref(petId));
+        return;
+      }
+      console.warn('[vet-visit] delete failed:', err);
+      Alert.alert('That didn’t delete', 'The visit is still here. Try that again in a moment.');
+      await load();
     }
   }
 
@@ -888,7 +1026,7 @@ export default function VetVisitScreen() {
               </TouchableOpacity>
             </View>
           ) : (
-            // ⋯ on a saved visit (mock A3): *Share* now, *Delete this visit* with row 10.
+            // ⋯ on a saved visit (mock A3): *Share* and *Delete this visit* (row 10).
             // No *Edit* (D2) and no pet change (D5).
             <TouchableOpacity
               onPress={() => openSheet('menu')}
@@ -999,14 +1137,14 @@ export default function VetVisitScreen() {
           // one Modal: the sheet comes down first, then the setup goes up (C-14).
           onNewMedication={() =>
             leaveLinkSheet(() => {
-              setTrialSetup(false);
+              openTrialSetup(false);
               setMedicationSetup(true);
             })
           }
           onNewTrial={() =>
             leaveLinkSheet(() => {
               setMedicationSetup(false);
-              setTrialSetup(true);
+              openTrialSetup(true);
             })
           }
         />
@@ -1084,6 +1222,7 @@ export default function VetVisitScreen() {
           }}
           onSave={handleSaveFields}
           onWasContact={contactsOn ? (channel) => void handleWasContact(channel) : undefined}
+          onDelete={() => void handleDelete()}
           channelBusy={channelBusy}
           onPickDate={handlePickDate}
           crossing={crossing}
@@ -1132,19 +1271,29 @@ export default function VetVisitScreen() {
           petName={petName}
           species={pets.find((p) => p.id === detail.visit.pet_id)?.species ?? null}
           vetVisitId={detail.visit.id}
-          onClose={() => setTrialSetup(false)}
+          onClose={() => {
+            openTrialSetup(false);
+            // Closed early, the switch is still held: named now, not only on the next open.
+            // After a start it is already dropped, so this says nothing.
+            void nameHeldSwitch(detail.visit.id, detail.visit.pet_id, false, true).catch(console.error);
+          }}
           onStarted={() => {
-            setTrialSetup(false);
+            // A trial started: the switch is on the record, so it is held no longer. Queued
+            // ahead of the re-read, which then finds nothing held.
+            void forgetHeldSwitch(detail.visit.id);
+            openTrialSetup(false);
             void load();
           }}
           onAddFood={() => {
             // `returnTo=back` brings the owner back here; the ref re-opens the setup on focus.
             resumeTrialSetup.current = true;
+            setupWanted.current = true;
+            setupOpen.current = false;
             setTrialSetup(false);
             router.push('/food-capture?returnTo=back');
           }}
           onLogFirstMeal={() => {
-            setTrialSetup(false);
+            openTrialSetup(false);
             router.push('/log?type=meal');
           }}
         />

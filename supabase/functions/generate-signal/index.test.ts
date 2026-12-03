@@ -542,7 +542,7 @@ Deno.test('CUL-2652 reads — the appointments by date (and, CUL-2793, a phantom
   assertStrictEquals(src.slice(src.indexOf('export async function readCareRecord(')).includes(".from('vet_appointments')"), true)
 })
 
-Deno.test('CUL-2841 reads — each visit answer carries its visit\'s channel; a link the read did not return is null; a short or failed visit read empties the record', async () => {
+Deno.test('CUL-2841 / CUL-2934 A reads — each visit answer carries its visit\'s channel and current day; a link the read did not return is null; a short or failed visit read empties the record', async () => {
   const { readCareRecord } = await import('./index.ts')
   const { EMPTY_CARE_RECORD } = await import('./careState.ts')
   const NOW = Date.parse('2026-09-30T21:00:00.000Z')
@@ -556,10 +556,11 @@ Deno.test('CUL-2841 reads — each visit answer carries its visit\'s channel; a 
     ack('missing', 'visit_answer', 'v-missing'),
     ack('knows', 'my_vet_knows', null),
   ]
+  // v-call was re-dated after its answer (Sep 18 → Sep 16): the fact carries the day it holds NOW.
   const VISITS = [
-    { id: 'v-exam', channel: 'in_clinic', deleted_at: null },
-    { id: 'v-call', channel: 'phone', deleted_at: null },
-    { id: 'v-gone', channel: 'in_clinic', deleted_at: '2026-09-20T10:00:00.000Z' },
+    { id: 'v-exam', channel: 'in_clinic', deleted_at: null, visited_at: '2026-09-18' },
+    { id: 'v-call', channel: 'phone', deleted_at: null, visited_at: '2026-09-16' },
+    { id: 'v-gone', channel: 'in_clinic', deleted_at: '2026-09-20T10:00:00.000Z', visited_at: null },
   ]
   const answer = (visits: { data: unknown; error: unknown; count?: number }) => (c: Call) =>
     c.table === 'care_acknowledgements' ? { data: ACKS, error: null, count: ACKS.length }
@@ -568,9 +569,9 @@ Deno.test('CUL-2841 reads — each visit answer carries its visit\'s channel; a 
   const { client, calls } = fakeClient(answer({ data: VISITS, error: null, count: VISITS.length }))
   const rec = await readCareRecord(client, 'pet-1', LOOKBACK, NOW)
   assertEquals(rec.acknowledgements.map((a) => [a.id, a.visit]), [
-    ['exam', { channel: 'in_clinic', deleted: false }],
-    ['call', { channel: 'phone', deleted: false }],
-    ['tick', { channel: 'in_clinic', deleted: true }],
+    ['exam', { channel: 'in_clinic', deleted: false, visitedOn: '2026-09-18' }],
+    ['call', { channel: 'phone', deleted: false, visitedOn: '2026-09-16' }],
+    ['tick', { channel: 'in_clinic', deleted: true, visitedOn: null }],
     ['unlinked', null],
     ['missing', null],
     ['knows', null],
@@ -580,8 +581,8 @@ Deno.test('CUL-2841 reads — each visit answer carries its visit\'s channel; a 
   const v = calls.filter((c) => c.table === 'vet_visits')
   assertStrictEquals(v.length, 1, 'one visit read')
   assertEquals(v[0].ops.filter(([op]) => op !== 'range'), [
-    // The channel and the tombstone only: never a clinic, a vet, a reason or a note.
-    ['select', ['id, channel, deleted_at', { count: 'exact' }]],
+    // The channel, the tombstone and the day only (CUL-2934 A): never a clinic, a vet, a reason or a note.
+    ['select', ['id, channel, deleted_at, visited_at', { count: 'exact' }]],
     ['eq', ['pet_id', 'pet-1']],
     ['in', ['id', ['v-exam', 'v-call', 'v-gone', 'v-missing']]],
     ['order', ['visited_at', { ascending: false }]],

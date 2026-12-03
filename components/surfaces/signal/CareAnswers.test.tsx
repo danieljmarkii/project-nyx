@@ -8,13 +8,24 @@ const mockRetract = jest.fn(async (_id: string) => 'undo-1');
 const mockPush = jest.fn(async () => undefined);
 let mockLanded = true;
 let mockRecordState: { trial: unknown; courses: unknown[]; latestVisit: unknown } = { trial: null, courses: [], latestVisit: null };
-jest.mock('../../../lib/careAnswers', () => ({
+const mockAnswerVisit = jest.fn(async (_id: string, _sign: string, _opts: Record<string, unknown>) => 'visit-answer-1');
+jest.mock('../../../lib/careAnswers', () => {
+  class VisitAnswerNotWritten extends Error {
+    reason: string;
+    constructor(reason: string) { super(reason); this.reason = reason; }
+  }
+  class CareAnswerRefused extends Error {}
+  return {
+  VisitAnswerNotWritten,
+  CareAnswerRefused,
+  answerVisitConcern: (id: string, sign: string, opts: Record<string, unknown>) => mockAnswerVisit(id, sign, opts),
   recordCareAnswer: (input: Record<string, unknown>) => mockRecord(input),
   retractCareAnswer: (id: string) => mockRetract(id),
   pushCareAnswers: () => mockPush(),
   careAnswerLanded: jest.fn(async () => mockLanded),
   readCareQuestionRecord: jest.fn(async () => mockRecordState),
-}));
+  };
+});
 const mockSettle = jest.fn(async (_k: string, _d: string) => undefined);
 jest.mock('../../../lib/careQuestionAsked', () => ({
   mayAskCareQuestion: jest.fn(async () => true),
@@ -28,7 +39,7 @@ jest.mock('expo-router', () => ({ router: { push: (a: unknown) => mockPushRoute(
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { toLocalDayKey } from '../../../lib/utils';
 import type { CareStateView } from '../../../lib/careState';
-import { CareAnswers, NOT_YET_LINE, TAKEN_BACK } from './CareAnswers';
+import { CareAnswers, NOT_YET_LINE, TAKEN_BACK, VISIT_ANSWER_REFUSED } from './CareAnswers';
 
 const RAISED: CareStateView = { state: 'raised', sign: 'diarrhea', text: null, backLine: null };
 
@@ -40,6 +51,7 @@ function renderAnswers(view: CareStateView = RAISED) {
 
 beforeEach(() => {
   mockRecord.mockClear();
+  mockAnswerVisit.mockClear();
   mockRetract.mockClear();
   mockSettle.mockClear();
   mockPushRoute.mockClear();
@@ -169,5 +181,34 @@ it('on a concern that came back, "My vet knows" confirms first and offers no Und
   expect(alert).toHaveBeenCalledTimes(1);
   expect(mockRecord).toHaveBeenCalledTimes(1);
   expect(screen.queryByText('Undo')).toBeNull();
+  alert.mockRestore();
+});
+
+// CUL-2957 instance 2: the visit question writes through the visit's own door, which re-reads the
+// visit at the press. Proven by mutation: routing it back through `recordCareAnswer` reds both.
+it('"Talked about it" writes through answerVisitConcern, bound to the day the question named, never recordCareAnswer', async () => {
+  mockRecordState = { trial: null, courses: [], latestVisit: { id: 'v1', visitedAt: '2026-09-16' } };
+  renderAnswers();
+  fireEvent.press(await screen.findByText('Talked about it'));
+  await screen.findByTestId('care-answers-told');
+  expect(mockAnswerVisit).toHaveBeenCalledTimes(1);
+  expect(mockAnswerVisit).toHaveBeenCalledWith('v1', 'diarrhea', { today: toLocalDayKey(new Date()), expectedOn: '2026-09-16' });
+  expect(mockRecord).not.toHaveBeenCalled();
+});
+
+it('a visit moved (or turned into a call) since the question was drawn writes nothing, drops the question and says so', async () => {
+  const { Alert } = require('react-native');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const { VisitAnswerNotWritten } = jest.requireMock('../../../lib/careAnswers');
+  mockAnswerVisit.mockImplementationOnce(async () => { throw new VisitAnswerNotWritten('not_offered'); });
+  mockRecordState = { trial: null, courses: [], latestVisit: { id: 'v1', visitedAt: '2026-09-16' } };
+  renderAnswers();
+  fireEvent.press(await screen.findByText('Talked about it'));
+  await waitFor(() => expect(alert).toHaveBeenCalledWith(VISIT_ANSWER_REFUSED.title, VISIT_ANSWER_REFUSED.changed));
+  expect(mockRecord).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('care-answers-told')).toBeNull();
+  expect(screen.queryByTestId('care-question')).toBeNull();
+  // The three answers stay: the concern still asks.
+  expect(screen.getByText('My vet knows')).toBeTruthy();
   alert.mockRestore();
 });

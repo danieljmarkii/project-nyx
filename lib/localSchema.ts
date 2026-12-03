@@ -486,7 +486,12 @@ export const BASE_SCHEMA_SQL = `
       -- new row plus a tombstone on the old one; this names the old one on the new row, on
       -- the phone that made the move, so that phone can take the new row back when the
       -- server refuses the tombstone (settleRefusedBookings, lib/sync.ts).
-      moved_from_id TEXT
+      moved_from_id TEXT,
+      -- LOCAL ONLY, never pushed or pulled (CUL-2826). The visit this booking was released
+      -- from when that visit was deleted. Migration 125 refuses a booking's unlink while its
+      -- visit is live on the server, so the booking's push waits until that visit's tombstone
+      -- has landed (visitReleasedSql, lib/syncQueue.ts).
+      released_from_visit_id TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_vet_appointments_unsynced
@@ -941,6 +946,8 @@ export const COLUMN_UPGRADES: readonly ColumnUpgrade[] = [
   // CUL-2940 — the local-only link from a moved booking's new row to the one it replaced (see
   // the CREATE). No rehydrate: the server never holds it.
   { table: 'vet_appointments', column: 'moved_from_id', type: 'TEXT' },
+  // CUL-2826: local only, the visit a booking was released from (no rehydrate: never pulled).
+  { table: 'vet_appointments', column: 'released_from_visit_id', type: 'TEXT' },
   // Engines v3 PR-12 (CUL-1267) / migration 075 — the read copy's three stamps. The copy
   // shipped in HV-5 without them, so an installed phone has the table and only this path
   // can add them. Nullable, no default: NULL is "written before the stamps", which is

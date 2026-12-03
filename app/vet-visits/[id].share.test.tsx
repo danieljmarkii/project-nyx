@@ -109,11 +109,12 @@ async function openMenu() {
   return screen.getByRole('button', { name: 'Share Nyx’s visit' });
 }
 
-it('offers *Share* under ⋯, named for the record’s pet, with no *Edit* beside it', async () => {
+it('offers *Share* and *Delete* under ⋯, named for the record’s pet, with no *Edit* beside it', async () => {
   render(<VetVisitScreen />);
   expect(await openMenu()).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Edit Nyx’s visit' })).toBeNull();
-  expect(screen.queryByText(/Delete/)).toBeNull();
+  // Row 10 (CUL-2826): *Delete this visit* sits beside it; `[id].delete.test.tsx` drives it.
+  expect(screen.getByRole('button', { name: 'Delete Nyx’s visit' })).toBeTruthy();
 });
 
 it('hands the record to the system share sheet as plain text, and closes the menu', async () => {

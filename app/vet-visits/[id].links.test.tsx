@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { router } from 'expo-router';
 import type { VetVisitDetail } from '../../lib/vetVisits';
 import { SEP_16_TRIAL_ID, SEP_16_VISIT_ID, sep16Visit } from '../../components/vetvisits/visitPageFixture';
+import { clearHeldSwitches, holdSwitch } from '../../lib/visitHeldSwitch';
 
 // Correct the visit row 05 (CUL-2821; spec §4.5 CV-05, CV-02.6): the visit page hosts the
 // three link sheets. The sheets' own behaviour is their component tests, and the rule and
@@ -13,6 +14,11 @@ import { SEP_16_TRIAL_ID, SEP_16_VISIT_ID, sep16Visit } from '../../components/v
 
 // The trial setup opens here only after *Switched* on the day (row 11); its picker pulls in storage.
 jest.mock('../../components/profile/StartTrialModal', () => ({ StartTrialModal: () => null }));
+// Read only when a switch is held for the visit (CUL-2951): the trial the visit linked runs on.
+jest.mock('../../lib/dietTrialSetup', () => ({
+  ...jest.requireActual('../../lib/dietTrialSetup'),
+  getActiveTrialForPet: jest.fn(async () => ({ id: 'sep16-held-trial' })),
+}));
 jest.mock('../../components/profile/AddMedicationModal', () => ({ AddMedicationModal: () => null }));
 jest.mock('../../lib/visitConcernAnswer', () => ({
   readConcernsToOffer: jest.fn(async () => []),
@@ -199,6 +205,65 @@ describe('Add to this visit (CV-05.1, CV-02.6)', () => {
     const setup = view.UNSAFE_getByType(StartTrialModal);
     expect(setup.props.vetVisitId).toBe(SEP_16_VISIT_ID);
     expect(router.push).not.toHaveBeenCalled();
+  });
+});
+
+// CUL-2951: a held *Switched* is named once per open, never once per re-read, and never over
+// the setup that is finishing it.
+describe('a held switch on the Visited face (CUL-2951, code review)', () => {
+  const NOT_SET_UP = 'The new trial isn’t set up';
+  const notices = (alert: jest.SpyInstance) => alert.mock.calls.filter((c) => c[0] === NOT_SET_UP).length;
+  beforeEach(async () => {
+    await clearHeldSwitches();
+    await holdSwitch(SEP_16_VISIT_ID, { trialId: 'sep16-held-trial' });
+  });
+  afterEach(async () => {
+    await clearHeldSwitches();
+  });
+
+  it('is named once on open; a re-read after *Later* (an attach) says nothing more', async () => {
+    const { Alert } = require('react-native');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await renderLoaded();
+    await waitFor(() => expect(notices(alert)).toBe(1));
+    await press({ label: 'Add — Add to this visit' });
+    await screen.findByTestId('attach-row-m-pred-attach');
+    const readsBefore = mockReadDetail.mock.calls.length;
+    await press({ testID: 'attach-row-m-pred-attach' });
+    await waitFor(() => expect(mockReadDetail.mock.calls.length).toBeGreaterThan(readsBefore));
+    await act(async () => undefined);
+    expect(notices(alert)).toBe(1);
+  });
+
+  it('on a call, *Set it up* goes to the contact screen’s plan, which owns the setup there', async () => {
+    const { Alert } = require('react-native');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockContactsOn = true;
+    const base = withLinks();
+    mockDetail = { ...base, visit: { ...base.visit, channel: 'phone' } };
+    // A call draws the contact body, not the visit page's testID.
+    render(<VetVisitScreen />);
+    await waitFor(() => expect(notices(alert)).toBe(1));
+    const call = alert.mock.calls.find((c) => c[0] === NOT_SET_UP)!;
+    const setUp = (call[2] as Array<{ text: string; onPress?: () => void }>).find((b) => b.text === 'Set it up')!;
+    act(() => setUp.onPress!());
+    expect(router.push).toHaveBeenCalledWith(`/vet-visits/after?visit=${SEP_16_VISIT_ID}&at=plan`);
+  });
+
+  it('*Something new* → a trial: the setup closed early names the held switch again', async () => {
+    const { Alert } = require('react-native');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const view = await renderLoaded();
+    await waitFor(() => expect(notices(alert)).toBe(1));
+    alert.mockClear();
+    await press({ label: 'Add — Add to this visit' });
+    await press({ testID: 'add-to-visit-new-trial' });
+    const setup = view.UNSAFE_getByType(StartTrialModal);
+    // Closed early from that door, it is named again: the owner just left it.
+    await act(async () => {
+      (setup.props.onClose as () => void)();
+    });
+    await waitFor(() => expect(notices(alert)).toBe(1));
   });
 });
 

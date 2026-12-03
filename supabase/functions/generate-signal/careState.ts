@@ -164,11 +164,14 @@ export interface AckFact {
   visit: AckVisitFact | null
 }
 
-/** The visit behind an `at_vet_tick` / `visit_answer` (vet_visits, by `id, channel, deleted_at`). */
+/** The visit behind an `at_vet_tick` / `visit_answer` (vet_visits, by `id, channel, deleted_at, visited_at`). */
 export interface AckVisitFact {
   /** `vet_visits.channel`: 'in_clinic' is an exam; 'phone', 'text', 'email' are contacts. */
   channel: string | null
   deleted: boolean
+  /** `vet_visits.visited_at` as it stands NOW (a local DATE), or null when the row holds none.
+   *  Required so no caller can leave it out (CUL-2934 ruling A): only `answerStandsOnAnExam` reads it. */
+  visitedOn: string | null
 }
 
 /**
@@ -176,13 +179,20 @@ export interface AckVisitFact {
  * visit later corrected to a call, text or email is no longer an answer about an exam, so it never
  * stands a concern down. The phone retracts what it still holds; this covers the answers it does
  * not (another phone, a reinstall). Every unknown fails loud: no visit, a deleted one, a NULL or
- * unrecognised channel. A `my_vet_knows`, trial or course answer names no visit and is untouched.
+ * unrecognised channel, and (CUL-2934 A) a visit no longer dated the answer's `anchor_on`. A `my_vet_knows`, trial or course answer names no visit and is untouched.
  * The ONE predicate: `lapseReason` and the re-raise replay both read it, so the two cannot drift.
  */
-export function answerStandsOnAnExam(ack: Pick<AckFact, 'source' | 'visit'>): boolean {
+export function answerStandsOnAnExam(ack: Pick<AckFact, 'source' | 'visit' | 'anchorOn'>): boolean {
   if (ack.source !== 'at_vet_tick' && ack.source !== 'visit_answer') return true
   const v = ack.visit
-  return v !== null && v !== undefined && !v.deleted && v.channel === 'in_clinic'
+  if (v === null || v === undefined || v.deleted || v.channel !== 'in_clinic') return false
+  // CUL-2934 ruling A (PM, 2026-12-02; CUL-2957 instance 1): the answer is about the visit ON ITS
+  // DAY. A visit whose date has since moved, on any phone, through any writer, no longer stands
+  // behind an answer stamped with the old day: moved earlier it may predate the concern, moved
+  // later the answer's reference month is the wrong one. A NULL or different date fails loud.
+  // The phone retracts what it holds; this covers the answers it does not and the gaps between
+  // a read and a write. Exact string equality: both are the same Postgres DATE, read as text.
+  return typeof v.visitedOn === 'string' && v.visitedOn === ack.anchorOn
 }
 
 /** An appointment, reduced to its dates (§4.7; AC 10 as amended allows exactly these columns)
@@ -1050,11 +1060,23 @@ const NEVER_LIVE = new Set(['malformed', 'future', 'future_anchor', 'anchor_afte
  * day counts only if that answer was the one the step would have tested that evening: no newer
  * answer written on an EARLIER local day was live then (not yet retracted, not past its trial or
  * course), and the answer itself was not past its own. The latest surviving day is the marker,
- * dated from the start of that local day. The cough/vomit pair is not replayed (it reads the lane
- * as it stands now) and an answer whose reference left the read replays its other arms only;
+ * dated from the start of that local day. The cough/vomit pair is replayed only for an answer
+ * refused as not an exam (CUL-2957; it reads the lane as it stands now), and an answer whose
+ * reference left the read replays its other arms only;
  * the cache's marker, and a skipped run's stamp, cover both while a prior row exists.
  */
-function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg: CareStateConfig, exceptId: string | null): ReRaiseMarker | null {
+/** The cough/vomit pair's inputs for `findReRaise`, as of `ack`: the step's and the replay's one rule. */
+function pairInputs(sign: SymptomType, ack: AckFact, args: CareStateArgs, chronicOnset: ReadonlyMap<SymptomType, string>) {
+  const pairSign: SymptomType | null = sign === 'vomit' ? 'cough' : sign === 'cough' ? 'vomit' : null
+  const pairOnsetIso = pairSign ? chronicOnset.get(pairSign) ?? null : null
+  const pairChronicAtAnswer = pairSign && pairOnsetIso && args.wasChronicAt ? args.wasChronicAt(pairSign, Date.parse(ack.createdAt)) : null
+  const pairCourseStartMs = pairSign && pairOnsetIso ? courseStartMs(args, pairSign) : null
+  return { pairOnsetIso, pairChronicAtAnswer, pairCourseStartMs }
+}
+
+const NO_PAIR = { pairOnsetIso: null, pairChronicAtAnswer: null, pairCourseStartMs: null } as const
+
+function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg: CareStateConfig, exceptId: string | null, chronicOnset: ReadonlyMap<SymptomType, string>): ReRaiseMarker | null {
   const tz = args.timezone
   const start = courseStartMs(args, sign)
   if (start === null) return null
@@ -1100,7 +1122,16 @@ function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg
   let best: { day: number; reason: ReRaiseReason } | null = null
   for (const a of valid) {
     if (a.id === exceptId) continue
-    const rr = findReRaise({ sign, ack: a, reference: referenceFor(sign, a, ix, cfg, tz), ix, args, cfg, pairOnsetIso: null, pairChronicAtAnswer: null, pairCourseStartMs: null })
+    // CUL-2957 (adversarial pass on CUL-2934 A): an answer refused because its visit is no longer
+    // an exam on its day was, until the correction, the one the step tested, pair arm included.
+    // Its pair re-raise is replayed with the step's own inputs, so a refusal the phone did not
+    // also take back cannot hand the concern to an older answer that hides "back because the
+    // cough turned chronic". The pair reads the lane as it stands now and is dated today, so an
+    // answer this phone ALSO retracted on an earlier day stops at `retractedBy` below: that is the
+    // retraction class, CUL-2964, still open. Known residual (LOUD, CUL-2957's PR): the replayed
+    // day is today on every run, so the marker moves forward until an answer dated after it.
+    const pair = answerStandsOnAnExam(a) ? NO_PAIR : pairInputs(sign, a, args, chronicOnset)
+    const rr = findReRaise({ sign, ack: a, reference: referenceFor(sign, a, ix, cfg, tz), ix, args, cfg, ...pair })
     if (!rr) continue
     // Once its test has fired, the step says the concern is back on the FIRST evening this answer
     // is the one it tests: the trigger day, or the day a newer answer covering it lapsed or was
@@ -1296,7 +1327,7 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
     // every state since while the concern stayed in the set (or stamped by a run that skipped the
     // step), and the same marker REBUILT from the record (CUL-1600, ruling B), so a skipped night or
     // an unreadable prior row cannot drop it. The later of the two: later is louder.
-    const carried = laterMarker(priorMarkers.get(sign) ?? null, rebuiltMarker(sign, args, ix, cfg, ack?.id ?? null))
+    const carried = laterMarker(priorMarkers.get(sign) ?? null, rebuiltMarker(sign, args, ix, cfg, ack?.id ?? null, chronicOnset))
     const keep = carried === null ? {} : { raisedAgainAt: new Date(carried.ms).toISOString(), raisedAgainOn: dayKeyFromIndex(carried.day) }
     if (!ack) {
       // CUL-2652 (ruling 1 = A): a booked visit is the answer to "worth booking a vet visit", so a
@@ -1361,11 +1392,7 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
     // The frozen reference: rebuilt from the record on every run by one fixed rule, so it never
     // slides; an answer whose window left the read has lapsed (adversarial D7).
     const reference = referenceFor(sign, ack, ix, cfg, tz)
-    const pairSign: SymptomType | null = sign === 'vomit' ? 'cough' : sign === 'cough' ? 'vomit' : null
-    const pairOnsetIso = pairSign ? chronicOnset.get(pairSign) ?? null : null
-    const pairChronicAtAnswer = pairSign && pairOnsetIso && args.wasChronicAt ? args.wasChronicAt(pairSign, createdMs) : null
-    const pairCourseStartMs = pairSign && pairOnsetIso ? courseStartMs(args, pairSign) : null
-    const rr = findReRaise({ sign, ack, reference, ix, args, cfg, pairOnsetIso, pairChronicAtAnswer, pairCourseStartMs })
+    const rr = findReRaise({ sign, ack, reference, ix, args, cfg, ...pairInputs(sign, ack, args, chronicOnset) })
     // §4.5 the latch: it holds until SOME live answer is dated after the re-raise (written after
     // it, about a day on or after it). Not only the newest: an answer about an older visit added
     // after a qualifying one must not bring the concern back on its own. Keyed on time, never on

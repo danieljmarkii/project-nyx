@@ -1,5 +1,5 @@
 import { act, render, screen } from '@testing-library/react-native';
-import { SyncBanner, bookingNotKeptText, msUntilPendingLineDue, syncBannerText } from './SyncBanner';
+import { SyncBanner, bookingNotKeptText, msUntilPendingLineDue, notKeptLine, syncBannerText, visitNotKeptText } from './SyncBanner';
 import { usePetStore } from '../../store/petStore';
 import { useSyncStore } from '../../store/syncStore';
 import { useAppActive } from '../../hooks/useAppActive';
@@ -197,5 +197,42 @@ describe('the booking change that was not kept', () => {
     expect(screen.getByText(/^Otto\u2019s appointment was changed on another device/)).toBeTruthy();
     act(() => useSyncStore.getState().clearBookingChangesNotKept());
     expect(screen.queryByText(/appointment/)).toBeNull();
+  });
+});
+
+// CUL-2826: a vet visit deleted on another device beat an unsent change on this one.
+describe('the visit change that was not kept', () => {
+  it('names the one pet, does not lead with "your pet", and counts several', () => {
+    expect(visitNotKeptText([])).toBeNull();
+    expect(visitNotKeptText(['Miso'])).toBe(
+      'Miso’s vet visit was deleted on another device, so a change made here wasn’t kept.',
+    );
+    expect(visitNotKeptText(['your pet'])).toBe(
+      'A vet visit was deleted on another device, so a change made here wasn’t kept.',
+    );
+    expect(visitNotKeptText(['Miso', 'Otto'])).toBe(
+      'Vet visits were deleted on another device, so changes made here weren’t kept.',
+    );
+  });
+
+  it('stands beside the booking notice, neither hiding the other', () => {
+    expect(notKeptLine(null, null)).toBeNull();
+    expect(notKeptLine('A.', null)).toBe('A.');
+    expect(notKeptLine(null, 'B.')).toBe('B.');
+    expect(notKeptLine('A.', 'B.')).toBe('A. B.');
+  });
+
+  it('the banner names the RECORD’s pet, and the sign-out clear removes it', () => {
+    const pets = [{ id: 'pet-1', name: 'Miso' }, { id: 'pet-2', name: 'Otto' }];
+    usePetStore.setState({ pets: pets as never, activePet: pets[0] as never });
+    useSyncStore.setState({ pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0 });
+    useSyncStore.getState().clearBookingChangesNotKept();
+    useSyncStore.getState().clearVisitChangesNotKept();
+    render(<SyncBanner />);
+    act(() => useSyncStore.getState().noteVisitChangesNotKept(['pet-2', 'pet-2']));
+    expect(useSyncStore.getState().visitChangesNotKept).toEqual(['pet-2']);
+    expect(screen.getByText(/^Otto’s vet visit was deleted on another device/)).toBeTruthy();
+    act(() => useSyncStore.getState().clearVisitChangesNotKept());
+    expect(screen.queryByText(/vet visit/)).toBeNull();
   });
 });
