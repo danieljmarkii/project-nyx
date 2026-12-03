@@ -18,6 +18,7 @@ const mockFsControl = {
   copy: jest.fn(),
   del: jest.fn(),
   create: jest.fn(),
+  download: jest.fn(),
   destExists: false,
 };
 
@@ -27,7 +28,7 @@ jest.mock('expo-file-system', () => {
       .map((p) => (typeof p === 'string' ? p : (p as { uri: string }).uri))
       .join('/');
   return {
-    Paths: { document: { uri: 'file:///document' } },
+    Paths: { document: { uri: 'file:///document' }, cache: { uri: 'file:///cache' } },
     Directory: class {
       uri: string;
       constructor(...parts: unknown[]) { this.uri = join(parts); }
@@ -39,6 +40,11 @@ jest.mock('expo-file-system', () => {
       get exists() { return mockFsControl.destExists; }
       delete() { mockFsControl.del(this.uri); }
       copy(dest: { uri: string }) { mockFsControl.copy(this.uri, dest.uri); }
+      get size() { return 1024; }
+      // CUL-2956: persistRemoteObject's download; `mockFsControl.download` decides what happens.
+      static downloadFileAsync(url: string, dest: { uri: string }) {
+        return mockFsControl.download(url, dest);
+      }
     },
   };
 });
@@ -77,7 +83,7 @@ jest.mock('expo-image-manipulator', () => ({
 const mockManipulateAsync = require('expo-image-manipulator').manipulateAsync as jest.Mock;
 
 import {
-  persistCapture, stageForShare, getSignedUrl, getSignedUrls, buildMedicationPhotoPath,
+  persistCapture, persistRemoteObject, stageForShare, getSignedUrl, getSignedUrls, buildMedicationPhotoPath,
   compressForUpload, MAX_EDGE_PX,
   getPetPhotoUrl, peekPetPhotoUrl, evictPetPhotoUrl, markPetPhotoChanged, clearPetPhotoLinks,
   petPhotoVersion, PET_PHOTO_LINK_TTL_SEC, PET_PHOTO_LINK_MIN_REMAINING_MS,
@@ -89,6 +95,7 @@ import {
 // portrait pinned at width:1600 lands at 1600×2133. These tests assert which edge
 // is chosen and how many passes run — the re-encode itself is expo's job.
 import { lowerSignOutWriteFence, raiseSignOutWriteFence } from './signOutWriteFence';
+import { notifySignedOut } from './signOutEpoch';
 
 describe('compressForUpload (B-352 / B-206 — longest-edge cap)', () => {
   const SRC = 'file:///cache/capture.jpg';
@@ -301,6 +308,50 @@ describe('persistCapture (B-104)', () => {
     // Down again, the same capture copies (the fence is the only thing that stopped it).
     persistCapture('file:///cache/ImagePicker/late.jpg', 'att-late.jpg');
     expect(mockFsControl.copy).toHaveBeenCalledTimes(1);
+  });
+
+  it('a share copy is not staged while a sign-out is under way', () => {
+    raiseSignOutWriteFence();
+    try {
+      expect(stageForShare('file:///document/attachments/a.pdf', 'Pixel-lab.pdf'))
+        .toBe('file:///document/attachments/a.pdf');
+    } finally {
+      lowerSignOutWriteFence();
+    }
+    expect(mockFsControl.create).not.toHaveBeenCalled();
+    // Down again, it stages: the fence is what stopped it.
+    expect(stageForShare('file:///document/attachments/a.pdf', 'Pixel-lab.pdf'))
+      .toBe('file:///cache/transient/Pixel-lab.pdf');
+  });
+
+  describe('persistRemoteObject and a sign-out', () => {
+    beforeEach(() => {
+      mockFsControl.download.mockReset().mockImplementation(async (_url: string, dest: { uri: string }) => ({
+        uri: dest.uri, exists: true, size: 1024,
+      }));
+    });
+
+    it('downloads nothing while a sign-out is under way', async () => {
+      raiseSignOutWriteFence();
+      try {
+        expect(await persistRemoteObject('https://signed/doc.pdf', 'doc-1.pdf')).toBeNull();
+      } finally {
+        lowerSignOutWriteFence();
+      }
+      expect(mockFsControl.download).not.toHaveBeenCalled();
+    });
+
+    it('a download a sign-out overtook is not promoted, even once the sign-out has finished', async () => {
+      mockFsControl.download.mockImplementationOnce(async (_url: string, dest: { uri: string }) => {
+        notifySignedOut(); // the sign-out runs, and ends, while the bytes arrive
+        return { uri: dest.uri, exists: true, size: 1024 };
+      });
+      expect(await persistRemoteObject('https://signed/doc.pdf', 'doc-2.pdf')).toBeNull();
+      expect(mockFsControl.copy).not.toHaveBeenCalled();
+      // Undisturbed, the same download is promoted into the attachments folder.
+      expect(await persistRemoteObject('https://signed/doc.pdf', 'doc-3.pdf'))
+        .toBe('file:///document/attachments/doc-3.pdf');
+    });
   });
 });
 

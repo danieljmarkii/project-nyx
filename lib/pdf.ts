@@ -5,6 +5,8 @@ import { countRecordGaps } from './db';
 import { countUnclaimedInbox } from './captureInbox';
 import { usePetStore } from '../store/petStore';
 import { transientDirectory } from './transientFiles';
+import { currentSignOutEpoch } from './signOutEpoch';
+import { isSignOutWriteFenceUp, SignOutWriteRefusedError } from './signOutWriteFence';
 import { supabase } from './supabase';
 import { syncNow } from './sync';
 import { fetchOwnerSurname, getDeviceTimezone } from './profile';
@@ -451,8 +453,21 @@ export function reportPdfFilenameFor(report: VetReport): string {
  * PR-18 (CUL-2298) lifted this out of `shareReportPdf` so the Email target attaches exactly
  * the file Share sends: one render, one name.
  */
+//
+// CUL-2956 (rls-privacy-reviewer): a render that a sign-out overtakes writes nothing. The print
+// takes long enough for a sign-out and its sweep of the transient directory to land mid-way,
+// and the named copy made after it was the whole record under the pet's name, left for the
+// next account. So it refuses at the start while the sign-out write fence is up, and after the
+// print when the sign-out epoch has moved (which also covers a sign-out that has already
+// finished and lowered the fence): the print temp is deleted and nothing is copied or shared.
 export async function renderReportPdf(report: VetReport): Promise<{ uri: string; release: () => void }> {
+  if (isSignOutWriteFenceUp()) throw new SignOutWriteRefusedError();
+  const epoch = currentSignOutEpoch();
   const { uri } = await Print.printToFileAsync({ html: lockedPrintHtml(report.html) });
+  if (epoch !== currentSignOutEpoch() || isSignOutWriteFenceUp()) {
+    deletePrintTemp(uri);
+    throw new SignOutWriteRefusedError();
+  }
   let named = uri;
   try {
     const dir = transientDirectory();

@@ -3,6 +3,7 @@ import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { supabase } from './supabase';
 import { ATTACHMENT_DIR, transientDirectory } from './transientFiles';
 import { isSignOutWriteFenceUp } from './signOutWriteFence';
+import { currentSignOutEpoch } from './signOutEpoch';
 
 // Compress a captured image before upload. Resolved May 2026 (PM):
 // client-only compression to bound storage cost and keep the upload
@@ -173,8 +174,11 @@ export function persistCapture(sourceUri: string, fileName: string): string {
 //     the caller keeps rendering from the signed URL it already has.
 export async function persistRemoteObject(url: string, fileName: string): Promise<string | null> {
   let tmp: File | null = null;
-  // CUL-2956: nothing new is brought onto the phone while a sign-out is under way.
+  // CUL-2956: nothing new is brought onto the phone while a sign-out is under way, and a
+  // download a sign-out overtook is not promoted afterwards either (the epoch has moved even
+  // once the fence is down); the `finally` deletes its temp.
   if (isSignOutWriteFenceUp()) return null;
+  const epoch = currentSignOutEpoch();
   try {
     // Into the transient directory, not the bare cache root: the `finally` below
     // deletes this on every normal path, but a process death between download and
@@ -191,6 +195,7 @@ export async function persistRemoteObject(url: string, fileName: string): Promis
     // A 0-byte result is the RN-fetch failure mode this codebase has already been
     // bitten by (see uploadPhoto). Treat it as no download at all.
     if (!downloaded.exists || !downloaded.size) return null;
+    if (epoch !== currentSignOutEpoch()) return null;
     const durable = persistCapture(downloaded.uri, fileName);
     // persistCapture returns its SOURCE unchanged when the copy fails. A cache
     // path is by definition not durable, so that outcome is "not cached".

@@ -92,6 +92,9 @@ jest.mock('expo-file-system', () => {
   return { Paths: { cache: { uri: 'file:///cache' } }, Directory, File };
 });
 
+import { notifySignedOut } from './signOutEpoch';
+import { lowerSignOutWriteFence, raiseSignOutWriteFence, SignOutWriteRefusedError } from './signOutWriteFence';
+
 const mockedInvoke = supabase.functions.invoke as jest.Mock;
 const mockedIsAvailable = Sharing.isAvailableAsync as jest.Mock;
 const mockedShare = Sharing.shareAsync as jest.Mock;
@@ -355,6 +358,32 @@ describe('shareReportPdf', () => {
       mockFs.files.set(PRINT_TEMP, '%PDF-1.7 the whole record');
       return { uri: PRINT_TEMP };
     });
+  });
+
+  // CUL-2956: a sign-out overtaking the render. The named copy is the whole record under the
+  // pet's name; made after the wipe's sweep of the transient folder, it outlived the account.
+  it('a sign-out that lands while the report prints: nothing is copied or shared, the temp goes', async () => {
+    mockedIsAvailable.mockResolvedValue(true);
+    mockedPrint.mockImplementationOnce(async () => {
+      mockFs.files.set(PRINT_TEMP, '%PDF-1.7 the whole record');
+      notifySignedOut();
+      return { uri: PRINT_TEMP };
+    });
+    await expect(shareReportPdf(report)).rejects.toBeInstanceOf(SignOutWriteRefusedError);
+    expect(mockedShare).not.toHaveBeenCalled();
+    expect([...mockFs.files.keys()]).toEqual([]);
+  });
+
+  it('a render asked for while a sign-out is under way never prints', async () => {
+    mockedIsAvailable.mockResolvedValue(true);
+    raiseSignOutWriteFence();
+    try {
+      await expect(shareReportPdf(report)).rejects.toBeInstanceOf(SignOutWriteRefusedError);
+    } finally {
+      lowerSignOutWriteFence();
+    }
+    expect(mockedPrint).not.toHaveBeenCalled();
+    expect([...mockFs.files.keys()]).toEqual([]);
   });
 
   it('returns false and never prints when the platform has no share sheet', async () => {
