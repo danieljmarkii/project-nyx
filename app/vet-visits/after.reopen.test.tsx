@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import AfterVisitScreen from './after';
+import { clearHeldSwitches, readHeldSwitch } from '../../lib/visitHeldSwitch';
 import { router } from 'expo-router';
 import { AddMedicationModal } from '../../components/profile/AddMedicationModal';
 import type { ActiveCourse, AppointmentDetail, LocalVetVisit, VisitConsequence, VisitLinkedCourse, VisitLinkedTrial } from '../../lib/vetVisits';
@@ -76,7 +77,13 @@ jest.mock('../../lib/medicationSetup', () => ({ endRegimen: jest.fn(async () => 
 // The two setup sheets are stood in for: what is asserted is the props the screen hands
 // them (the pet, the visit), and their own suites cover what they render.
 jest.mock('../../components/profile/AddMedicationModal', () => ({ AddMedicationModal: () => null }));
-jest.mock('../../components/profile/StartTrialModal', () => ({ StartTrialModal: () => null }));
+let mockTrialSheet: Record<string, unknown> | null = null;
+jest.mock('../../components/profile/StartTrialModal', () => ({
+  StartTrialModal: (props: Record<string, unknown>) => {
+    mockTrialSheet = props;
+    return null;
+  },
+}));
 
 let mockActiveTrial: { id: string; startedAt: string; targetDurationDays: number; foodLabel: string | null } | null = null;
 jest.mock('../../lib/dietTrialSetup', () => {
@@ -603,6 +610,31 @@ describe('C2, C3 — the running trial leads, and Keep going until moves its end
     await openReopen();
     expect(screen.getByText('Hydrolyzed salmon')).toBeTruthy();
     expect(screen.queryByText(/^Keep going until /)).toBeNull();
+  });
+});
+
+// CUL-2951: *Switched* on a contact opens the same setup. Held for the visit until a trial
+// starts, so a kill in the setup is named on the visit page's next open.
+describe('CUL-2951 — Switched on a contact is held until a trial starts', () => {
+  beforeEach(async () => {
+    mockContactsOn = true;
+    mockTrialSheet = null;
+    mockParams = { visit: 'c-nov4', fresh: '1' };
+    mockVisit = savedVisit({ id: 'c-nov4', channel: 'phone', reason: 'Trial check in', visited_at: dayKeyBack(1) });
+    mockActiveTrial = { id: 't1', startedAt: dayBack(22).toISOString(), targetDurationDays: 42, foodLabel: 'Hydrolyzed salmon' };
+    await clearHeldSwitches();
+  });
+
+  it('opening the setup holds the switch for the visit, and a start drops it', async () => {
+    await openReopen();
+    fireEvent.press(screen.getByText('Switched'));
+    await waitFor(() => expect(mockTrialSheet).not.toBeNull());
+    expect(await readHeldSwitch('c-nov4')).toEqual({ trialId: 't1' });
+
+    await act(async () => {
+      await (mockTrialSheet?.onStarted as (id: string) => Promise<void>)('t2');
+    });
+    await waitFor(async () => expect(await readHeldSwitch('c-nov4')).toBeNull());
   });
 });
 

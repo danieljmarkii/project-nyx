@@ -1,5 +1,5 @@
 import { Alert, Share } from 'react-native';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { VetVisitDetail } from '../../lib/vetVisits';
 
 // Row 10 (CUL-2826, mock §E1): ⋯ → *Delete this visit* on a saved visit. The writer and the
@@ -197,4 +197,23 @@ it('a failed delete is said, and the visit stays on screen', async () => {
   expect(alert).toHaveBeenLastCalledWith('That didn’t delete', 'The visit is still here. Try that again in a moment.');
   expect(router.replace).not.toHaveBeenCalled();
   expect(await screen.findByRole('button', { name: 'More options' })).toBeTruthy();
+});
+
+// CUL-2951: a *Switched* held for this visit has no page left to name it once the visit is
+// deleted, so the delete drops it (the adversarial pass found this line unpinned).
+it('a delete drops a switch held for the visit', async () => {
+  const { holdSwitch, readHeldSwitch, clearHeldSwitches } = require('../../lib/visitHeldSwitch');
+  await clearHeldSwitches();
+  await holdSwitch('v1', { trialId: 't1' });
+  await holdSwitch('v-other', { trialId: 't9' });
+  render(<VetVisitScreen />);
+  const alert = await openConfirm();
+  const del = alert.mock.calls.find((c) => c[0] === 'Delete this visit?')![2] as AlertButton[];
+  await act(async () => {
+    del[1].onPress!();
+  });
+  expect(mockDelete).toHaveBeenCalledWith('v1');
+  await waitFor(async () => expect(await readHeldSwitch('v1')).toBeNull());
+  expect(await readHeldSwitch('v-other')).toEqual({ trialId: 't9' });
+  await clearHeldSwitches();
 });
