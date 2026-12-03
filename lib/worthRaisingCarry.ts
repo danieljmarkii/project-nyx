@@ -40,7 +40,10 @@ function expiredAt(row: WorthRaisingRow, clock: CarryClock | undefined): boolean
 }
 
 function carried(row: WorthRaisingRow, clock: CarryClock | undefined): WorthRaisingRow {
-  const text = textAt(row, clock);
+  // CUL-2965 (adversarial pass 1, B1): a device intake row carried past a read that did not
+  // answer takes the floor's words (`floorIfUnread`, set only for a pet that is not a dog):
+  // nobody can say the cat ate well since, and an unchecked floor counts as met.
+  const text = row.source === 'intake' && row.floorIfUnread ? row.floorIfUnread : textAt(row, clock);
   if (row.fromBefore) return text === row.text ? row : { ...row, text };
   return { ...row, text, id: `before-${row.id}`, sourceLabel: `${row.sourceLabel}${READ_EARLIER}`, fromBefore: true };
 }
@@ -119,7 +122,10 @@ export function carryUnanswered(previous: WorthRaising | null, next: WorthRaisin
       r.isSafety &&
       !expiredAt(r, clock) &&
       ((r.source === 'signal' && next.signalUnavailable) || (r.source === 'intake' && next.intakeUnavailable)) &&
-      !said.has(r.text),
+      // Both the sentence as it was and as it would be carried: a carried intake row takes its
+      // floor's words (CUL-2965), which a new row of the same decline may already say.
+      !said.has(r.text) &&
+      !said.has(carried(r, clock).text),
   );
   if (kept.length === 0) return next;
   const carriedRows = kept.map((r) => carried(r, clock));

@@ -17,6 +17,9 @@ import {
 } from './getReady';
 import { detectIntakeDecline } from './analytics';
 import { intakeDeclineFacts } from './dietTrialFacts';
+import { visitIntakeDeclines } from './getReadyIntake';
+import { FLOOR_ASK } from './incidentAskWords';
+import { rundownToPlainText } from './rundown';
 import { medHistoryCutoffMs } from './rundown';
 import { visibleFindings } from './signalVisible';
 import type { AnalyticsMeal, IntakeDeclineFlag } from './analytics';
@@ -1770,5 +1773,63 @@ describe('getReadyIntakeDeclines — every pet, never fewer rows', () => {
   it('an unknown decline from the trial input is kept beside a known one', () => {
     const unknown = getReadyIntakeDeclines([low], { intakeDeclineHeadline: 'Something the device saw.' });
     expect(unknown).toHaveLength(2);
+  });
+});
+
+describe('CUL-2965 — the device row asks for the call when its own check meets the floor', () => {
+  // A cat that picked at both meals today after a baseline of good ones, judged at noon: the
+  // device's check says no meal rated Most or All in the 24 hours (the premise, asserted).
+  const record = () => [...baseline(), meal(0, 8, SALMON, 'picked'), meal(0, 10, SALMON, 'picked')];
+  const floored = () => {
+    const flags = detect(record(), DETECT_NOW);
+    expect(flags.map((f) => [f.trigger, f.noGoodMeal24h])).toEqual([['consecutive_low', true]]);
+    return { flags, declines: visitIntakeDeclines(flags, 'cat', 'Mochi') };
+  };
+
+  it('with no Signal row beside it, the row carries the floor ask (and Copy as text prints it)', () => {
+    const { declines } = floored();
+    const raised = buildWorthRaising(input({ intakeDecline: declines }));
+    expect(raised.rows.map((r) => [r.source, r.text])).toEqual([
+      ['intake', `Mochi has eaten less than usual today, and hasn't eaten most of any meal you rated in the last 24 hours — ${FLOOR_ASK.inline}.`],
+    ]);
+    expect(rundownToPlainText(rundown(), [], raised)).toContain(`— ${FLOOR_ASK.inline}. (from the record)`);
+  });
+
+  it('a row below the floor still carries the floor’s sentence for a read that stops answering (B1)', () => {
+    const { flags } = floored();
+    const notMet = visitIntakeDeclines(flags.map((f) => ({ ...f, noGoodMeal24h: false })), 'cat', 'Mochi');
+    const [row] = buildWorthRaising(input({ intakeDecline: notMet })).rows;
+    expect(row.text).toBe('Mochi has eaten less than usual today.');
+    expect(row.floorIfUnread).toContain(FLOOR_ASK.inline);
+  });
+
+  it('a dog’s row stays the fact alone', () => {
+    const { flags } = floored();
+    const raised = buildWorthRaising(input({ intakeDecline: visitIntakeDeclines(flags, 'dog', 'Rex') }));
+    expect(raised.rows.map((r) => r.text)).toEqual(['Rex has eaten less than usual today.']);
+  });
+
+  it('a Signal row stating the same decline without the ask takes the floor’s words after its own', () => {
+    const { flags, declines } = floored();
+    const findings = signalFrom(flags);
+    const { rows } = buildWorthRaising(input({ findings, intakeDecline: declines }));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].source).toBe('signal');
+    expect(rows[0].text).toBe(`${findings[0].text} Mochi hasn't eaten most of any meal you rated in the last 24 hours, so ${FLOOR_ASK.inline}.`);
+  });
+
+  it('a Signal row that already asks for the call is printed as it is, once', () => {
+    const { flags, declines } = floored();
+    const asks = signalFrom(flags).map((f) => ({ ...f, text: `Mochi has eaten less than usual today — ${FLOOR_ASK.inline}.` }));
+    const { rows } = buildWorthRaising(input({ findings: asks, intakeDecline: declines }));
+    expect(rows.map((r) => r.text)).toEqual([asks[0].text]);
+  });
+
+  it('a device decline checked and not floored leaves the Signal row untouched', () => {
+    const { flags } = floored();
+    const findings = signalFrom(flags);
+    const notMet = visitIntakeDeclines(flags.map((f) => ({ ...f, noGoodMeal24h: false })), 'cat', 'Mochi');
+    const { rows } = buildWorthRaising(input({ findings, intakeDecline: notMet }));
+    expect(rows.map((r) => r.text)).toEqual([findings[0].text]);
   });
 });

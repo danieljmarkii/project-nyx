@@ -1,0 +1,189 @@
+// CUL-2965: the visit page's device eating row carries the floor's ask whenever the device's
+// own check meets the floor for any species but a dog. Driven through the REAL detector
+// (C-35): the flags are what `detectIntakeDecline` returns over a meal record.
+
+jest.mock('./supabase', () => ({ supabase: {} }));
+jest.mock('./analytics', () => ({
+  ...jest.requireActual('./analytics'),
+  getIntakeDecline: jest.fn(),
+}));
+
+import { detectIntakeDecline, getIntakeDecline, type AnalyticsMeal, type IntakeDeclineFlag } from './analytics';
+import { intakeDeclineFacts } from './dietTrialFacts';
+import { FLOOR_ASK } from './incidentAskWords';
+import { NO_GOOD_MEAL_CLAUSE } from './signalCopy';
+import { intakeFloorOf, readVisitIntakeDecline, visitDeclinesFor, visitIntakeDeclines, withUncheckedFloor } from './getReadyIntake';
+import { allFromBefore, carryUnanswered } from './worthRaisingCarry';
+import type { WorthRaising } from './getReady';
+
+const HOUR = 3_600_000;
+const MINUTE = 60_000;
+// The detector is handed this clock and an explicit zone, so nothing here reads the real one.
+const NOW = Date.parse('2026-11-08T20:00:00Z');
+
+const meal = (ms: number, intakeRating: string): AnalyticsMeal =>
+  ({ ms, foodItemId: 'f1', foodLabel: 'Kibble', foodType: 'meal', primaryProtein: 'chicken', intakeRating }) as AnalyticsMeal;
+
+/** Nine days of "All", the last `minutesAgo` before NOW, then "Some" at 08:00 and 18:00 today. */
+function lowCat(minutesAgo: number): IntakeDeclineFlag[] {
+  const lastAll = NOW - minutesAgo * MINUTE;
+  const meals = [
+    ...Array.from({ length: 9 }, (_, i) => meal(lastAll - i * 24 * HOUR, 'all')),
+    meal(Date.parse('2026-11-08T08:00:00Z'), 'some'),
+    meal(Date.parse('2026-11-08T18:00:00Z'), 'some'),
+  ];
+  const out = detectIntakeDecline({ timeZone: 'UTC', species: 'cat', nowMs: NOW, meals, freeFedSpans: [] });
+  if (out.status !== 'watch') throw new Error('fixture: the detector did not fire');
+  return out.flags;
+}
+
+/** Nine days of "All" ending 30 h ago, then every meal since refused. */
+function refusingCat(): IntakeDeclineFlag[] {
+  const meals = [
+    ...Array.from({ length: 9 }, (_, i) => meal(NOW - 30 * HOUR - i * 24 * HOUR, 'all')),
+    meal(NOW - 20 * HOUR, 'refused'),
+    meal(NOW - 12 * HOUR, 'refused'),
+    meal(NOW - 2 * HOUR, 'refused'),
+  ];
+  const out = detectIntakeDecline({ timeZone: 'UTC', species: 'cat', nowMs: NOW, meals, freeFedSpans: [] });
+  if (out.status !== 'watch') throw new Error('fixture: the detector did not fire');
+  return out.flags;
+}
+
+describe('the device row asks for the call once the cat is a full day past a good meal', () => {
+  it('23h59 after the last All: the fact alone, as before (the floor is not yet met)', () => {
+    const flags = lowCat(23 * 60 + 59);
+    expect(flags.map((f) => [f.trigger, f.noGoodMeal24h])).toEqual([['consecutive_low', false]]);
+    const [row] = visitIntakeDeclines(flags, 'cat', 'Kiki');
+    expect(row.floor).toBeNull();
+    expect(row.headline).toBe('Kiki has eaten less than usual today.');
+  });
+
+  it('24h01 after the last All: the floor, in the Signal’s re-timed words', () => {
+    const flags = lowCat(24 * 60 + 1);
+    expect(flags.map((f) => [f.trigger, f.noGoodMeal24h])).toEqual([['consecutive_low', true]]);
+    const [row] = visitIntakeDeclines(flags, 'cat', 'Kiki');
+    // The same sentence `intakeSentenceAt` gives the Signal's card re-timed to the floor.
+    expect(row.floor?.sentence).toBe(`Kiki has eaten less than usual today, and ${NO_GOOD_MEAL_CLAUSE} — ${FLOOR_ASK.inline}.`);
+    expect(row.floor?.signalTail).toBe(` Kiki ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.`);
+  });
+
+  it('every meal refused: each row takes the floor, the refusal with the ask after it', () => {
+    const rows = visitIntakeDeclines(refusingCat(), 'cat', 'Kiki');
+    expect(rows.map((r) => r.trigger)).toEqual(['consecutive_low', 'refused_normal_food']);
+    expect(rows[0].floor?.sentence).toBe(`Kiki refused every meal you rated today. ${FLOOR_ASK.imperative}`);
+    expect(rows[1].floor?.sentence).toBe(
+      `Kiki just turned down Kibble, which Kiki normally eats, and ${NO_GOOD_MEAL_CLAUSE} — ${FLOOR_ASK.inline}.`,
+    );
+  });
+
+  it('the sustained-refusal floor asks too, and the 24-hour clause is never added to a refusal', () => {
+    const floor = intakeFloorOf({ trigger: 'sustained_refusal', headline: 'Kiki hasn’t eaten well at any meal you watched and rated lately.' }, 'cat', 'Kiki', false);
+    expect(floor?.sentence).toBe(`Kiki hasn’t eaten well at any meal you watched and rated lately. ${FLOOR_ASK.imperative}`);
+    expect(floor?.sentence).not.toContain(NO_GOOD_MEAL_CLAUSE);
+  });
+
+  it('a dog keeps the fact alone, at 24h01 and with every meal refused', () => {
+    expect(visitIntakeDeclines(lowCat(24 * 60 + 1), 'dog', 'Rex').map((r) => r.floor)).toEqual([null]);
+    expect(visitIntakeDeclines(refusingCat(), 'dog', 'Rex').map((r) => r.floor)).toEqual([null, null]);
+  });
+
+  it('an `other` pet follows the every-species-but-a-dog rule', () => {
+    expect(visitIntakeDeclines(lowCat(24 * 60 + 1), 'other', 'Pip')[0].floor?.sentence).toContain(FLOOR_ASK.inline);
+  });
+
+  it('a 24-hour fact nobody checked counts as met for a cat (it can only add the floor)', () => {
+    const [fact] = intakeDeclineFacts(lowCat(23 * 60 + 59), 'Kiki');
+    // The trial input's copy carries no `floor` at all: unchecked.
+    expect(withUncheckedFloor(fact, 'cat', 'Kiki').floor?.sentence).toContain(FLOOR_ASK.inline);
+    expect(withUncheckedFloor(fact, 'dog', 'Kiki').floor).toBeNull();
+    // A decline the pet's read already checked is left as its read said.
+    const checked = visitIntakeDeclines(lowCat(23 * 60 + 59), 'cat', 'Kiki')[0];
+    expect(withUncheckedFloor(checked, 'cat', 'Kiki')).toBe(checked);
+  });
+
+  it('an unknown decline (no trigger) stays the sentence it is', () => {
+    expect(intakeFloorOf({ trigger: null, headline: 'Kiki is off her food.' }, 'cat', 'Kiki', true)).toBeNull();
+  });
+});
+
+describe('readVisitIntakeDecline', () => {
+  const pet = { id: 'pet-kiki', name: 'Kiki', species: 'cat' as const };
+
+  it('maps the detector’s answer with its floor', async () => {
+    (getIntakeDecline as jest.Mock).mockResolvedValueOnce({ status: 'watch', flags: lowCat(24 * 60 + 1) });
+    const rows = await readVisitIntakeDecline(pet, NOW);
+    expect(rows?.[0].floor?.sentence).toContain(FLOOR_ASK.inline);
+    expect(getIntakeDecline).toHaveBeenLastCalledWith('pet-kiki', 'cat', NOW);
+  });
+
+  it('no decline is [], and a check that threw is null, never [] (CUL-1972)', async () => {
+    (getIntakeDecline as jest.Mock).mockResolvedValueOnce({ status: 'none' });
+    expect(await readVisitIntakeDecline(pet, NOW)).toEqual([]);
+    jest.spyOn(console, 'error').mockImplementationOnce(() => {});
+    (getIntakeDecline as jest.Mock).mockRejectedValueOnce(new Error('db closed'));
+    expect(await readVisitIntakeDecline(pet, NOW)).toBeNull();
+  });
+});
+
+describe('the pet read threw and only the trial input holds the decline (adversarial pass 1, B4)', () => {
+  // The trial loader's copy of the decline: the shipped facts, with no 24-hour fact behind them.
+  const trial = () => ({ intakeDeclineHeadline: 'Kiki has eaten less than usual today.', intakeDeclineFacts: intakeDeclineFacts(lowCat(23 * 60 + 59), 'Kiki') });
+
+  it('a cat’s row asks for the call: nobody checked the 24 hours, so the floor counts as met', () => {
+    const [row] = visitDeclinesFor(null, trial(), 'cat', 'Kiki');
+    expect(row.floor?.sentence).toContain(FLOOR_ASK.inline);
+  });
+
+  it('a dog’s row stays the fact', () => {
+    expect(visitDeclinesFor(null, trial(), 'dog', 'Rex').map((r) => r.floor)).toEqual([null]);
+  });
+
+  it('a pet read that answered keeps its own verdict over the trial copy', () => {
+    const pet = visitIntakeDeclines(lowCat(23 * 60 + 59), 'cat', 'Kiki');
+    expect(visitDeclinesFor(pet, trial(), 'cat', 'Kiki').map((r) => r.floor)).toEqual([null]);
+  });
+});
+
+describe('a carried device row takes the floor once its read stops answering (adversarial pass 1, B1)', () => {
+  // Built at 23h59: checked, not yet on the floor, so the row is the fact alone.
+  const before = (): WorthRaising => {
+    const [d] = visitIntakeDeclines(lowCat(23 * 60 + 59), 'cat', 'Kiki');
+    return {
+      rows: [{ id: 'intake-consecutive_low', text: d.headline, detail: null, source: 'intake', sourceLabel: 'from the record', isSafety: true, floorIfUnread: d.floorIfUnread }],
+      signalUnavailable: false,
+      intakeUnavailable: false,
+    } as WorthRaising;
+  };
+
+  it('the 23h59 row is the fact, and its unread sentence is the floor', () => {
+    expect(before().rows[0].text).toBe('Kiki has eaten less than usual today.');
+    expect(before().rows[0].floorIfUnread).toContain(FLOOR_ASK.inline);
+  });
+
+  it('a rebuild whose device read did not answer carries it with the ask', () => {
+    const next = { rows: [], signalUnavailable: false, intakeUnavailable: true } as unknown as WorthRaising;
+    const out = carryUnanswered(before(), next, { petName: 'Kiki', nowMs: NOW + 2 * 24 * HOUR });
+    expect(out.rows.map((r) => r.text)).toEqual([before().rows[0].floorIfUnread]);
+  });
+
+  it('a rebuild that threw carries it with the ask', () => {
+    expect(allFromBefore(before(), { petName: 'Kiki', nowMs: NOW + 2 * 24 * HOUR }).rows[0].text).toContain(FLOOR_ASK.inline);
+  });
+
+  it('a carried row never repeats a new row that already says its floor (adversarial pass 2)', () => {
+    const floored = before().rows[0].floorIfUnread as string;
+    const next = {
+      rows: [{ id: 'intake-consecutive_low', text: floored, detail: null, source: 'intake', sourceLabel: 'from the record', isSafety: true }],
+      signalUnavailable: false,
+      intakeUnavailable: true,
+    } as unknown as WorthRaising;
+    const out = carryUnanswered(before(), next, { petName: 'Kiki', nowMs: NOW + 2 * 24 * HOUR });
+    expect(out.rows.map((r) => r.text)).toEqual([floored]);
+  });
+
+  it('a dog’s row has no unread floor, and is carried as the fact', () => {
+    const [d] = visitIntakeDeclines(lowCat(24 * 60 + 1), 'dog', 'Rex');
+    expect(d.floorIfUnread).toBeUndefined();
+  });
+});

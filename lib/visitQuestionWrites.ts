@@ -14,8 +14,9 @@
 //
 // REFUSED AT ENTRY, WHERE THE OWNER CAN SEE IT. A blank question, a thirteenth question and
 // a list too long to push are each refused with a reason the sheet says in words, never
-// trimmed or dropped in silence. The length bound matters most: past it a booking's push
-// sends null and the server's list is erased (`QUESTION_LIST_PUSH_BOUND`).
+// trimmed or dropped in silence. The length bound matters most: past it the push leaves the
+// list out, so the server keeps an older one and this phone's edits never reach it
+// (`QUESTION_LIST_PUSH_BOUND`; CUL-2937).
 
 import {
   ANSWER_MAX_LENGTH,

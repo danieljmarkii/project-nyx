@@ -5,10 +5,10 @@ import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
+import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import {
   loadDietTrialFacts,
   loadTrialPredicateFacts,
-  readIntakeDecline,
   vomitLineMayReassure,
   type TrialPredicateFacts,
 } from './dietTrialFacts';
@@ -127,8 +127,9 @@ export async function buildForAppointment(
     // stopped eating with no trial running reached this page with nothing to say.
     // The appointment's pet (C-9), on the build's one clock. `null` is a check that did
     // not answer (CUL-1972), kept apart from `[]` all the way to the page.
+    // CUL-2965: read with each decline's floor, so a row with no card beside it asks for the call.
     pet
-      ? readIntakeDecline({ id: pet.id, name: pet.name, species: pet.species, sex: pet.sex }, nowMs)
+      ? readVisitIntakeDecline({ id: pet.id, name: pet.name, species: pet.species }, nowMs)
       : // No pet to check is a check that did not answer, never "no decline".
         Promise.resolve(null),
   ]);
@@ -170,7 +171,8 @@ export async function buildForAppointment(
   // the trial input's declines come from a second read of the same detector, and its
   // `[]` cannot tell "no decline" from "did not answer" (CUL-1972).
   const intakeUnavailable = petDeclines === null;
-  const intakeDecline = getReadyIntakeDeclines(petDeclines ?? [], trialInput);
+  // CUL-2965: each with its floor; a decline only the trial input holds counts as met.
+  const intakeDecline = pet ? visitDeclinesFor(petDeclines, trialInput, pet.species, pet.name) : getReadyIntakeDeclines([], trialInput);
   const maskedScreen =
     running && vomitMasking && counts
       ? { ...running, vomiting: maskedTrialSentence(vomitMasking, counts, running.vomiting, today) }
