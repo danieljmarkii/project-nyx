@@ -316,10 +316,9 @@ export const VET_VISIT_RECHECK_TRIGGERS = [
 ] as const;
 
 /**
- * CUL-2944: install the recheck flag's triggers, once, after the column upgrade. As
- * `installVisitDirtyFlags`: a phone that never had them marks every row it still has queued
- * (queued under the push that always sent the recheck, so it still does), then creates them, in
- * one transaction. Only when the column exists. Whatever fails, the drain keeps sending the
+ * CUL-2944: install the recheck flag's triggers, once, after the column upgrade. A phone missing
+ * either marks every row it still has queued (queued while nothing wrote the flag, so it sends the
+ * recheck as before), then creates them, in one transaction. Only when the column exists. Whatever fails, the drain keeps sending the
  * recheck on every push (`visitRecheckFlagLive`, lib/sync.ts). Never throws.
  */
 export async function installVisitRecheckFlag(database: SQLite.SQLiteDatabase): Promise<void> {
@@ -338,14 +337,14 @@ export async function installVisitRecheckFlag(database: SQLite.SQLiteDatabase): 
     const n = installed?.n ?? 0;
     if (n === VET_VISIT_RECHECK_TRIGGERS.length) return;
     await database.withTransactionAsync(async () => {
-      // Only a phone that never had either: a partial set re-creates the missing one without
-      // re-claiming a change the surviving trigger has been tracking (CUL-2843 pass 2).
-      if (n === 0) {
-        await database.runAsync(
-          `UPDATE vet_visits SET recheck_dirty = 1
-            WHERE synced = 0`,
-        );
-      }
+      // Every install marks the queued rows, a partial set included (adversarial pass 1): a clear
+      // made while the update trigger was missing wrote no flag, and re-creating the trigger
+      // without marking would let the next push leave that clear out. The cost is the louder
+      // one: a queued row may send this phone's own recheck once more.
+      await database.runAsync(
+        `UPDATE vet_visits SET recheck_dirty = 1
+          WHERE synced = 0`,
+      );
       await database.execAsync(VET_VISIT_RECHECK_TRIGGERS_SQL);
     });
   } catch (e) {

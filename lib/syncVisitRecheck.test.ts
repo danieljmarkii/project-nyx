@@ -311,6 +311,29 @@ describe('when the phone cannot tell, it sends (never a stale value on a guess, 
     expect(recheckFlag('pulled')).toBe(0);
   });
 
+  it('a clear made while the update trigger was missing is still sent once the trigger is re-created', async () => {
+    mockLocal.db!.exec(`DROP TRIGGER ${VET_VISIT_RECHECK_TRIGGERS[1]}`);
+    seedServer({});
+    seedLocal({});
+    expect(await clearVisitRecheck('v')).toBe(OLD_DATE);
+    expect(recheckFlag('v')).toBe(0); // nothing wrote it
+    await installVisitRecheckFlag(getDb());
+    expect(recheckFlag('v')).toBe(1);
+    await syncPendingVetVisits();
+    expect(lastPushed('v')).toHaveProperty('next_visit_at', null);
+    expect(serverRow('v').next_visit_at).toBeNull();
+  });
+
+  it('a row the server does not hold yet sends its recheck even with the flag down', async () => {
+    seedLocal({ id: 'fresh' });
+    mockLocal.db!.prepare(
+      `UPDATE vet_visits SET notes = 'n', synced = 0, recheck_dirty = 0, updated_at = '2026-11-20T10:00:00.000Z' WHERE id = 'fresh'`,
+    ).run();
+    expect(recheckFlag('fresh')).toBe(0);
+    await syncPendingVetVisits();
+    expect(lastPushed('fresh')).toHaveProperty('next_visit_at', OLD_DATE);
+  });
+
   it('a missing trigger means the flag is not trusted: every push sends the recheck, as before', async () => {
     mockLocal.db!.exec(`DROP TRIGGER ${VET_VISIT_RECHECK_TRIGGERS[1]}`);
     seedServer({ next_visit_at: null });
