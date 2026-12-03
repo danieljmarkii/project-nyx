@@ -297,6 +297,8 @@ describe('when the phone cannot tell, it sends (never a stale value on a guess, 
     await syncPendingVetVisits();
     expect(lastPushed('v')).not.toHaveProperty('next_visit_at');
     expect(serverRow('v').next_visit_at).toBeNull();
+    // With nothing read, nothing is copied back: this phone shows its old date until the next pull.
+    expect(localRow('v').next_visit_at).toBe(OLD_DATE);
   });
 
   it('a row queued before the upgrade is marked dirty at install, so it sends what it was queued to send', async () => {

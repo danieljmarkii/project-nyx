@@ -4459,11 +4459,9 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
   // hydrate every visit, and there the flag does not exist to zero.
   if (toWrite.length > 0 && !stale()) {
     try {
-      await db.runAsync(
-        `UPDATE vet_visits SET recheck_dirty = 0
-          WHERE synced = 1 AND id IN (${toWrite.map(() => '?').join(',')})`,
-        toWrite.map((v) => v.id),
-      );
+      // Every synced row, not an id list: a full re-pull can hand back more ids than SQLite's
+      // variable limit, and a flag means nothing on a row with no unsent change.
+      await db.runAsync(`UPDATE vet_visits SET recheck_dirty = 0 WHERE synced = 1 AND recheck_dirty = 1`);
     } catch (e) {
       console.warn('[sync] could not zero the recheck flag on pulled visits (it re-sends the server\'s own value):', e);
     }
