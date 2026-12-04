@@ -177,8 +177,6 @@ p{margin:0}
 .full-on .dev{border-radius:0;padding:0;box-shadow:none}
 .full-on .dev::after{display:none}
 .full-on .dev .scrw{border-radius:0}
-.closefull{position:fixed;top:max(10px,env(safe-area-inset-top));right:10px;z-index:1001;all:unset;cursor:pointer;background:rgba(19,17,46,.85);color:#fff;border-radius:999px;padding:10px 14px;font-size:14px;display:none}
-.full-on~.closefull,.closefull.show{display:block}
 
 /* ── the app (390×844 logical) ────────────────────── */
 .app{--g:#FAFAFA;--s:#FFFFFF;--ss:#F4F4F6;--ink:#0A0A0A;--t2:#525252;--t3:#6B6B6B;--t4:#A3A3A3;--line:#ECECEC;--line2:#D4D4D4;--act:#3F35A0;--actw:#EEEDF8;--actl:#D9D6F3;--nt:#13112E;--nt2:#251F57;--moon:#F2EEE4;--on:#ECEAF6;--onm:#A6A2CE;--onf:#7D78B3;--tl:#00C2A8;--tli:#0B7B6C;--tlw:#E0FBF7;--mt:#4FD8C4;--rs:#F43F5E;--rsi:#9F1239;--rsw:#FFE4E6;--rsn:#FB7185;--sl:#5B7A9E;--sli:#3D5875;--slw:#EAF0F7;--sln:#93ADCB;--am:#B7791F;--ami:#6B4A0E;--amw:#FDF3DC;position:relative;width:390px;height:844px;overflow:hidden;background:var(--g);color:var(--ink);font:15px/22px Geist,system-ui,sans-serif;-webkit-font-smoothing:antialiased;user-select:none;-webkit-user-select:none;transform-origin:0 0}
@@ -584,6 +582,25 @@ code{font-size:.92em;background:var(--card);padding:1px 6px;border-radius:6px}
 .app .lay.push .sc{padding-bottom:64px}
 .app .lay::before{height:60px;background:linear-gradient(var(--g) 70%,transparent)}
 .app .lay.night::before{background:linear-gradient(rgba(19,17,46,.96) 70%,transparent)}
+/* the switcher: all five Homes one tap away, above the phone and in full screen */
+.seg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;width:100%}
+.seg button{all:unset;box-sizing:border-box;cursor:pointer;display:grid;justify-items:center;align-content:center;gap:4px;min-height:52px;padding:7px 2px 8px;border-radius:14px;border:1px solid rgba(196,190,255,.24);color:var(--onm);text-align:center;transition:background .2s,color .2s,border-color .2s}
+.seg b{font:600 15px/1 Geist,sans-serif;color:var(--on)}
+.seg span{font-size:13px;line-height:1.1;white-space:nowrap}
+.seg button[aria-selected=true]{background:var(--moon);border-color:var(--moon);color:var(--night)}
+.seg button[aria-selected=true] b{color:var(--night)}
+.seg button:focus-visible{outline:2px solid #4FD8C4;outline-offset:2px}
+.segwrap{display:none}
+.seglbl{margin:0;font-size:14px;color:var(--onm);text-align:center}
+@media (max-width:1100px){.segwrap{display:grid;gap:10px;width:min(100%,420px)}}
+.fullbar{position:fixed;top:0;left:0;right:0;z-index:1001;display:none;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:max(6px,env(safe-area-inset-top)) 8px 6px;background:#0B0A1E}
+.fullbar.show{display:grid}
+.fullbar .seg{gap:4px}
+.fullbar .seg button{min-height:46px;padding:5px 2px 6px}
+.fbx{all:unset;box-sizing:border-box;cursor:pointer;height:46px;padding:0 14px;border-radius:12px;background:rgba(242,238,228,.12);color:#fff;font:500 15px/46px Geist,sans-serif}
+.fbx:focus-visible{outline:2px solid #4FD8C4;outline-offset:2px}
+/* content fades out under the composer instead of peeking between it and the + */
+.app .cscrim{position:absolute;left:0;right:0;bottom:84px;height:116px;z-index:29;pointer-events:none;background:linear-gradient(transparent,var(--g) 52%)}
 </style>
 </head>
 
@@ -599,6 +616,7 @@ code{font-size:.92em;background:var(--card);padding:1px 6px;border-radius:6px}
       <div class="notes" id="dirNotes" aria-live="polite"></div>
     </div>
     <div class="hero-stage">
+      <div class="segwrap"><p class="seglbl">Five Homes. Tap one to switch.</p><div class="seg" id="segTop" role="tablist" aria-label="Five directions"></div></div>
       <div id="heroPhone"></div>
       <div class="ctl">
         <button id="bFull" type="button">Full screen</button>
@@ -782,7 +800,7 @@ code{font-size:.92em;background:var(--card);padding:1px 6px;border-radius:6px}
   <p>Round 1 · exploratory · Thursday, Dec 3, 2026. Every count is Nyx’s real record, pulled for this round and frozen at 6:41 PM. The page is the source: <code>docs/culprit-home-next-mockups.html</code>. Research: <code>docs/research/2026-12-home-next-competitive-scan.md</code> and <code>docs/research/2026-12-home-next-design-inspiration.md</code>. The round’s trail: <span id="cul">Linear, Home v2</span>.</p>
 </div></footer>
 </main>
-<button class="closefull" id="closeFull" type="button">Done</button>
+<div class="fullbar" id="fullBar"><div class="seg" id="segFull" role="tablist" aria-label="Five directions"></div><button class="fbx" id="closeFull" type="button">Done</button></div>
 <script>
 (() => {
 'use strict';
@@ -1506,7 +1524,7 @@ HOME.E = (p) => {
   ${chips.length ? `<div class="echips">${chips.map(([a, k, l]) => `<button class="chip" data-a="${a}:${k}">${l}</button>`).join('')}</div>` : ''}
   ${s.chat.length <= 1 ? `<div class="card ewatch"><span class="lbl">What I’m watching · since the Nov 14 visit</span>${sinceGrid()}<p class="cap">Against the 19 days before. Ask about any of it.</p></div>` : ''}
   <div style="height:96px"></div>`,
-  over: `<div class="over composer${s.listening ? ' on' : ''}"><button class="cin" data-a="nd:Typing works like any chat. Try a suggestion, or the mic.">${s.listening ? '<span class="wave"><i></i><i></i><i></i><i></i><i></i></span> Listening' : 'Tell me, or ask'}</button><button class="mic" data-a="mic" aria-label="Talk">${ic('mic', 20)}</button></div>`,
+  over: `<div class="cscrim" aria-hidden="true"></div><div class="over composer${s.listening ? ' on' : ''}"><button class="cin" data-a="nd:Typing works like any chat. Try a suggestion, or the mic.">${s.listening ? '<span class="wave"><i></i><i></i><i></i><i></i><i></i></span> Listening' : 'Tell me, or ask'}</button><button class="mic" data-a="mic" aria-label="Talk">${ic('mic', 20)}</button></div>`,
   after: (el, pp) => { if (pp.s.chat.length > 1 && !pp.s.blood) { const sc = el.querySelector('.sc'); sc.scrollTop = sc.scrollHeight; } } };
 };
 ACT.E = (p, a, arg) => {
@@ -1599,6 +1617,8 @@ Proto.prototype.act = function (a, arg, el) {
 };
 
 let hero, cur = 'A', full = false;
+const SHORT = { A: 'Case', B: 'Day', C: 'Face', D: 'Visit', E: 'Talk' };
+const segHtml = (short) => DIRS.map((d) => `<button type="button" role="tab" data-seg="${d.id}" aria-selected="${d.id === cur}" aria-label="${d.id}, ${d.name}"><b>${d.id}</b><span>${short ? SHORT[d.id] : d.name}</span></button>`).join('');
 const heroW = () => innerWidth <= 1100 ? Math.min(360, innerWidth - 56) : Math.max(296, Math.min(360, Math.round((innerHeight - 150) * W / HH)));
 const frameW = () => innerWidth < 480 ? 248 : 272;
 
@@ -1609,19 +1629,23 @@ function notes(id) {
 function pick(id, scroll) {
   cur = id;
   $$('.dir').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.dir === id)));
+  $$('[data-seg]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.seg === id)));
   notes(id); hero.setDir(id);
   if (scroll) $('#top').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 function setFull(on) {
   full = on;
-  const host = $('#heroPhone');
+  const host = $('#heroPhone'), bar = $('#fullBar');
+  bar.classList.toggle('show', on);
   host.classList.toggle('full-on', on);
-  $('#closeFull').classList.toggle('show', on);
   document.documentElement.style.overflow = on ? 'hidden' : '';
   if (on) {
-    const phone = innerWidth < 600, sc = phone ? innerWidth / W : Math.min(innerWidth / W, (innerHeight - 8) / HH);
-    hero.size(W * sc, phone ? Math.round(innerHeight / sc) : HH);
-  } else hero.size(heroW(), HH);
+    // the switcher bar sits above the phone, so the phone gets what is left
+    const bh = bar.offsetHeight, avail = innerHeight - bh;
+    host.style.top = bh + 'px';
+    const phone = innerWidth < 600, sc = phone ? innerWidth / W : Math.min(innerWidth / W, (avail - 8) / HH);
+    hero.size(W * sc, phone ? Math.round(avail / sc) : HH);
+  } else { host.style.top = ''; hero.size(heroW(), HH); }
 }
 
 function boot() {
@@ -1632,11 +1656,19 @@ function boot() {
 
   $('#dirs').innerHTML = DIRS.map((d) => `<button class="dir" role="tab" data-dir="${d.id}" aria-selected="${d.id === cur}"><span class="lt">${d.id}</span><span class="dq"><span class="q">${d.q}</span><span class="nm">${d.name}</span></span><span class="ai">${d.ai}</span></button>`).join('');
   $('#dirs').addEventListener('click', (e) => { const b = e.target.closest('.dir'); if (b) pick(b.dataset.dir); });
+  $('#segTop').innerHTML = segHtml(false); $('#segFull').innerHTML = segHtml(true);
+  $$('.seg').forEach((sg) => sg.addEventListener('click', (e) => { const b = e.target.closest('[data-seg]'); if (b) pick(b.dataset.seg); }));
   notes(cur);
   hero = new Proto($('#heroPhone'), { dir: cur, w: heroW() });
   $('#bFull').addEventListener('click', () => setFull(true));
   $('#closeFull').addEventListener('click', () => setFull(false));
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && full) setFull(false); });
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && full) setFull(false);
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+      const i = DIRS.findIndex((d) => d.id === cur), n = DIRS.length;
+      pick(DIRS[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n].id);
+    }
+  });
   $('#bReset').addEventListener('click', () => hero.mount());
   $('#bBlood').addEventListener('click', () => hero.act('blood'));
 
