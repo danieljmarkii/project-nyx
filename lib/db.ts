@@ -1,5 +1,6 @@
 import type { AppBowl } from './mealBowls';
 import * as SQLite from 'expo-sqlite';
+import { VISIT_FIELDS_ALL } from './visitFieldFlags';
 import { File } from 'expo-file-system';
 import { LOCAL_WIPE_TABLES } from './hydration';
 import {
@@ -238,16 +239,51 @@ export const VET_VISIT_DIRTY_TRIGGERS_SQL = `
 `;
 
 /**
- * CUL-2843: install the visit flags' triggers, once, after the column upgrades. Durable without a
- * marker of its own: the triggers' presence IS the marker. A phone without them was never covered,
- * so every row it still has queued was queued under the whole-row push and is marked dirty (it
- * keeps sending everything); then the triggers are created, in the same transaction, so a crash
- * between the two retries both on the next launch. On a fresh install the table is empty and the
- * marking is a no-op. Only when BOTH columns exist: SQLite resolves a trigger body when it fires,
- * so a trigger over a column whose ALTER failed would break every visit write ("no such column").
- * Whatever fails here, the drain pushes whole rows until all three triggers are present
- * (`visitDirtyFlagsLive`, lib/sync.ts), the push it replaced: a flag nothing writes must never
- * read as "unchanged". Never throws: a failure here must not stop the app opening.
+ * CUL-2985: the CUL-2843 install's last statement, a trigger that never fires, whose presence says
+ * "the three flag triggers exist AND every row queued before them is marked". The recheck's
+ * marker (`VET_VISIT_RECHECK_READY_SQL`) for these flags: the install used to mark and then create
+ * the triggers, unawaited at launch on the app's one connection, so an owner correction landing
+ * between the two was neither marked nor caught by a trigger, and the drain trusted its 0.
+ */
+export const VET_VISIT_DIRTY_READY_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_dirty_ready
+    AFTER DELETE ON vet_visits
+    WHEN 0
+  BEGIN
+    SELECT 1;
+  END;
+`;
+
+/**
+ * CUL-2843 / CUL-2985: the channel and delete flags' triggers by name, the ready marker last; the
+ * push trusts the flags only while all four exist (lib/sync.ts visitDirtyFlagsLive reads this list).
+ */
+export const VET_VISIT_DIRTY_TRIGGERS = [
+  'trg_vet_visits_dirty_insert',
+  'trg_vet_visits_dirty_channel',
+  'trg_vet_visits_dirty_deleted',
+  'trg_vet_visits_dirty_ready',
+] as const;
+
+/** The three that write the flags, without the marker: whether this phone was ever covered. */
+const VET_VISIT_DIRTY_FLAG_TRIGGERS = VET_VISIT_DIRTY_TRIGGERS.slice(0, 3);
+
+/**
+ * CUL-2843: install the visit flags' triggers, once, after the column upgrades. Only when BOTH
+ * columns exist: SQLite resolves a trigger body when it fires, so a trigger over a column whose
+ * ALTER failed would break every visit write ("no such column"). Whatever fails here, the drain
+ * pushes whole rows until all four triggers are present (`visitDirtyFlagsLive`, lib/sync.ts), the
+ * push it replaced: a flag nothing writes must never read as "unchanged". Never throws: a failure
+ * here must not stop the app opening.
+ *
+ * CUL-2985, the recheck install's order: the flag triggers first, so an owner write from here on
+ * flags itself; then the mark, which covers every row queued before them; the ready marker last.
+ * Only a phone that never had ANY of the three flag triggers was never covered, so only it marks.
+ * A partial set re-creates the missing one, and a phone with all three gains only the marker,
+ * without re-claiming changes the triggers have been tracking (CUL-2843 adversarial pass 2):
+ * re-marking would send this phone's stale channel over another phone's newer correction
+ * (CUL-2985 adversarial pass 1). A write inside an older build's install gap is not recoverable
+ * here: nothing on the row tells it from a real 0.
  */
 export async function installVisitDirtyFlags(database: SQLite.SQLiteDatabase): Promise<void> {
   try {
@@ -261,21 +297,25 @@ export async function installVisitDirtyFlags(database: SQLite.SQLiteDatabase): P
     }
     const installed = await database.getFirstAsync<{ n: number }>(
       `SELECT COUNT(*) AS n FROM sqlite_master
-        WHERE type = 'trigger' AND name LIKE 'trg_vet_visits_dirty_%'`,
+        WHERE type = 'trigger' AND name IN (${VET_VISIT_DIRTY_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_DIRTY_TRIGGERS],
     );
-    const n = installed?.n ?? 0;
-    if (n === 3) return;
+    if ((installed?.n ?? 0) === VET_VISIT_DIRTY_TRIGGERS.length) return;
+    const flagTriggers = await database.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sqlite_master
+        WHERE type = 'trigger' AND name IN (${VET_VISIT_DIRTY_FLAG_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_DIRTY_FLAG_TRIGGERS],
+    );
+    const neverCovered = (flagTriggers?.n ?? 0) === 0;
     await database.withTransactionAsync(async () => {
-      // Only a phone that never had ANY of them was never covered. A partial set (a future change
-      // that drops one to rewrite it) re-creates the missing one without re-claiming changes the
-      // surviving triggers have already been tracking (adversarial pass 2).
-      if (n === 0) {
+      await database.execAsync(VET_VISIT_DIRTY_TRIGGERS_SQL);
+      if (neverCovered) {
         await database.runAsync(
           `UPDATE vet_visits SET channel_dirty = 1, deleted_dirty = 1
             WHERE synced = 0`,
         );
       }
-      await database.execAsync(VET_VISIT_DIRTY_TRIGGERS_SQL);
+      await database.execAsync(VET_VISIT_DIRTY_READY_SQL);
     });
   } catch (e) {
     console.warn('[initDb] could not install the visit dirty flags (visits push whole rows):', e);
@@ -372,6 +412,92 @@ export async function installVisitRecheckFlag(database: SQLite.SQLiteDatabase): 
     });
   } catch (e) {
     console.warn('[initDb] could not install the visit recheck flag (visits always send the recheck):', e);
+  }
+}
+
+/**
+ * CUL-2978: the field flag's writers, on the CUL-2944 terms: an owner write that queues the row,
+ * a new row being wholly this phone's, and an update setting only the bit of each value that
+ * actually moved (IS NOT, null-safe). The visit date is compared as a day (C-40): a pulled
+ * `2026-09-18` and a re-saved one are the same whatever the spelling, and text that is not a
+ * date falls back to the text compare, so it counts as changed (louder). `questions` compares
+ * as text, so a list re-serialised differently counts as changed (louder). Installed by
+ * `installVisitFieldsFlag`, never executed bare. `IF NOT EXISTS` never replaces a body.
+ */
+export const VET_VISIT_FIELDS_TRIGGERS_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_fields_insert
+    AFTER INSERT ON vet_visits
+    WHEN NEW.synced = 0
+  BEGIN
+    UPDATE vet_visits SET fields_dirty = 63 WHERE id = NEW.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_fields_update
+    AFTER UPDATE OF notes, clinic_name, vet_name, reason, visited_at, questions ON vet_visits
+    WHEN NEW.synced = 0
+  BEGIN
+    UPDATE vet_visits SET fields_dirty = fields_dirty
+      | (CASE WHEN OLD.notes IS NOT NEW.notes THEN 1 ELSE 0 END)
+      | (CASE WHEN OLD.clinic_name IS NOT NEW.clinic_name THEN 2 ELSE 0 END)
+      | (CASE WHEN OLD.vet_name IS NOT NEW.vet_name THEN 4 ELSE 0 END)
+      | (CASE WHEN OLD.reason IS NOT NEW.reason THEN 8 ELSE 0 END)
+      | (CASE WHEN julianday(OLD.visited_at) IS NOT julianday(NEW.visited_at)
+               OR (julianday(NEW.visited_at) IS NULL AND OLD.visited_at IS NOT NEW.visited_at)
+             THEN 16 ELSE 0 END)
+      | (CASE WHEN OLD.questions IS NOT NEW.questions THEN 32 ELSE 0 END)
+    WHERE id = NEW.id;
+  END;
+`;
+
+/** CUL-2978: the field flag install's ready marker, the recheck's shape (`VET_VISIT_RECHECK_READY_SQL`). */
+export const VET_VISIT_FIELDS_READY_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_fields_ready
+    AFTER DELETE ON vet_visits
+    WHEN 0
+  BEGIN
+    SELECT 1;
+  END;
+`;
+
+/** CUL-2978: the field flag's triggers by name, the ready marker last (lib/sync.ts visitFieldsFlagLive). */
+export const VET_VISIT_FIELDS_TRIGGERS = [
+  'trg_vet_visits_fields_insert',
+  'trg_vet_visits_fields_update',
+  'trg_vet_visits_fields_ready',
+] as const;
+
+/**
+ * CUL-2978: install the field flag's triggers, in the recheck install's order: triggers, then
+ * every queued row marked all-dirty (it was queued under the whole-row push, so it sends what it
+ * was queued to send), then the ready marker. Only when `fields_dirty` AND `questions` exist: the
+ * update trigger names `questions`, and a trigger over a missing column breaks every visit write.
+ * Whatever fails, the drain sends every field (`visitFieldsFlagLive`, lib/sync.ts). Never throws.
+ */
+export async function installVisitFieldsFlag(database: SQLite.SQLiteDatabase): Promise<void> {
+  try {
+    const cols = await database.getAllAsync<{ name: string }>(
+      `SELECT name FROM pragma_table_info('vet_visits')`,
+    );
+    const names = new Set(cols.map((c) => c.name));
+    if (!names.has('fields_dirty') || !names.has('questions')) {
+      console.warn('[initDb] vet_visits has no field flag column: visits send every field');
+      return;
+    }
+    const installed = await database.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sqlite_master
+        WHERE type = 'trigger' AND name IN (${VET_VISIT_FIELDS_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_FIELDS_TRIGGERS],
+    );
+    if ((installed?.n ?? 0) === VET_VISIT_FIELDS_TRIGGERS.length) return;
+    await database.withTransactionAsync(async () => {
+      await database.execAsync(VET_VISIT_FIELDS_TRIGGERS_SQL);
+      await database.runAsync(
+        `UPDATE vet_visits SET fields_dirty = ${VISIT_FIELDS_ALL}
+          WHERE synced = 0`,
+      );
+      await database.execAsync(VET_VISIT_FIELDS_READY_SQL);
+    });
+  } catch (e) {
+    console.warn('[initDb] could not install the visit field flag (visits send every field):', e);
   }
 }
 
@@ -577,6 +703,8 @@ export async function initDb(): Promise<void> {
   await installVisitDirtyFlags(database);
   // CUL-2944 — the recheck's flag, the same way.
   await installVisitRecheckFlag(database);
+  // CUL-2978 — the other fields' flag, the same way.
+  await installVisitFieldsFlag(database);
 
   // Backfill in its own try so it still runs if the ADD COLUMN above already
   // happened on a prior launch (a single try/catch would let a transient failure

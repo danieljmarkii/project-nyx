@@ -1,5 +1,9 @@
 import { supabase } from './supabase';
-import { VET_VISIT_RECHECK_TRIGGERS, getDb, getWatermark, setWatermark } from './db';
+import {
+  VET_VISIT_DIRTY_TRIGGERS, VET_VISIT_FIELDS_TRIGGERS, VET_VISIT_RECHECK_TRIGGERS,
+  getDb, getWatermark, setWatermark,
+} from './db';
+import { VISIT_FIELD, VISIT_FIELDS_ALL, VISIT_FIELD_COLUMNS, type VisitFieldColumn } from './visitFieldFlags';
 import { beginVisitPush, markSignalUnseen, markSignalUnseenIfAbsent } from './signalUnseen';
 import { markRecordHydrated } from './coldStart';
 import { isUploadInFlight, markAttachmentSyncedIfLive, purgeRemovedAttachment } from './attachments';
@@ -1823,6 +1827,16 @@ type VisitCareFacts = {
   contactedAt: string | null; deletedAt: string | null;
   /** CUL-2944: the server's recheck, copied back over a push that left this phone's out. */
   nextVisitAt: string | null;
+  /**
+   * CUL-2978: the server's other columns, copied back over a push that left this phone's out.
+   * `visited_at` is also what a push that left the date out sends in its place: the column is
+   * NOT NULL with no default, and Postgres checks that on an upsert's insert tuple before
+   * ON CONFLICT, so it can never be absent from a payload.
+   */
+  fields: {
+    notes: string | null; clinic_name: string | null; vet_name: string | null;
+    reason: string | null; visited_at: string | null; questions: unknown;
+  };
 };
 
 /**
@@ -1836,7 +1850,7 @@ async function readServerVisitCareFacts(ids: readonly string[]): Promise<Map<str
     // visit-read: anyContact — what the server holds for the rows about to be pushed, of every channel, to see which moved.
     const { data, error } = await supabase
       .from('vet_visits')
-      .select('id, channel, contacted_at, deleted_at, next_visit_at')
+      .select('id, channel, contacted_at, deleted_at, next_visit_at, notes, clinic_name, vet_name, reason, visited_at, questions')
       .in('id', [...ids]);
     if (error || !Array.isArray(data)) {
       console.warn('[sync] vet_visits care-fact read failed (rebuilding every landed pet):', error?.message);
@@ -1845,7 +1859,10 @@ async function readServerVisitCareFacts(ids: readonly string[]): Promise<Map<str
     const facts = new Map<string, VisitCareFacts>();
     for (const r of data as {
       id: unknown; channel: unknown; contacted_at: unknown; deleted_at: unknown; next_visit_at?: unknown;
+      notes?: unknown; clinic_name?: unknown; vet_name?: unknown; reason?: unknown;
+      visited_at?: unknown; questions?: unknown;
     }[]) {
+      const text = (x: unknown): string | null => (typeof x === 'string' ? x : null);
       facts.set(String(r.id), {
         channel: typeof r.channel === 'string' ? r.channel : null,
         // Presence, never the text: the server spells an instant `+00:00`, this phone `.000Z` (C-40).
@@ -1853,6 +1870,10 @@ async function readServerVisitCareFacts(ids: readonly string[]): Promise<Map<str
         contactedAt: typeof r.contacted_at === 'string' ? r.contacted_at : null,
         deletedAt: typeof r.deleted_at === 'string' ? r.deleted_at : null,
         nextVisitAt: typeof r.next_visit_at === 'string' ? r.next_visit_at : null,
+        fields: {
+          notes: text(r.notes), clinic_name: text(r.clinic_name), vet_name: text(r.vet_name),
+          reason: text(r.reason), visited_at: text(r.visited_at), questions: r.questions ?? null,
+        },
       });
     }
     return facts;
@@ -1895,8 +1916,11 @@ function visitCareFactMoved(
   return sent.deleted && (v.deleted_at !== null) !== was.deleted;
 }
 
-/** CUL-2843: which of a visit's guarded column groups this push carries; CUL-2944 adds the recheck. */
-type VisitPushColumns = { channel: boolean; deleted: boolean; recheck: boolean };
+/**
+ * CUL-2843: which of a visit's guarded column groups this push carries; CUL-2944 adds the recheck;
+ * CUL-2978 the other columns, as `VISIT_FIELD` bits: a set bit carries this phone's value.
+ */
+type VisitPushColumns = { channel: boolean; deleted: boolean; recheck: boolean; fields: number };
 
 /**
  * CUL-2843 (PM ruling A, 2026-11-20): a visit's push carries `channel` (with `contacted_at`, the
@@ -1914,7 +1938,7 @@ type VisitPushColumns = { channel: boolean; deleted: boolean; recheck: boolean }
 export function visitPushColumns(
   v: {
     id: string; channel: string | null;
-    channel_dirty?: number; deleted_dirty?: number; recheck_dirty?: number;
+    channel_dirty?: number; deleted_dirty?: number; recheck_dirty?: number; fields_dirty?: number;
   },
   prior: ReadonlyMap<string, unknown> | null,
 ): VisitPushColumns {
@@ -1927,6 +1951,9 @@ export function visitPushColumns(
     // CUL-2944: the recheck the same way. The drain overrides this to true while the recheck's
     // own triggers are missing (visitRecheckFlagLive): a flag nothing writes reads 0.
     recheck: v.recheck_dirty !== 0 || newOnServer,
+    // CUL-2978: the other columns the same way, one bit each. The drain overrides this to every
+    // bit while the field flag's own triggers are missing (visitFieldsFlagLive).
+    fields: newOnServer || v.fields_dirty === undefined ? VISIT_FIELDS_ALL : v.fields_dirty & VISIT_FIELDS_ALL,
   };
 }
 
@@ -1971,21 +1998,26 @@ export function visitQuestionsForPush(raw: string | null | undefined): unknown[]
 export const bookingQuestionsForPush = visitQuestionsForPush;
 
 /**
- * CUL-2843: are the visit dirty flags being written? True only when all three triggers exist
- * (installVisitDirtyFlags, lib/db.ts); a failed read answers false, the whole-row push.
+ * True only when every trigger named exists; a failed read answers false (the louder push).
+ * CUL-2843 / CUL-2985: the channel and delete flags, their three triggers and the ready marker
+ * (installVisitDirtyFlags, lib/db.ts). CUL-2978: the field flag the same way.
  */
-async function visitDirtyFlagsLive(db: Db): Promise<boolean> {
+async function visitTriggersAllPresent(db: Db, names: readonly string[], what: string): Promise<boolean> {
   try {
     const row = await db.getFirstAsync<{ n: number }>(
       `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name IN
-         ('trg_vet_visits_dirty_insert', 'trg_vet_visits_dirty_channel', 'trg_vet_visits_dirty_deleted')`,
+         (${names.map(() => '?').join(', ')})`,
+      [...names],
     );
-    return (row?.n ?? 0) === 3;
+    return (row?.n ?? 0) === names.length;
   } catch (e) {
-    console.warn('[sync] could not read the visit dirty-flag triggers (pushing whole rows):', e);
+    console.warn(`[sync] could not read the visit ${what} triggers (sending every value):`, e);
     return false;
   }
 }
+
+const visitDirtyFlagsLive = (db: Db) => visitTriggersAllPresent(db, VET_VISIT_DIRTY_TRIGGERS, 'dirty-flag');
+const visitFieldsFlagLive = (db: Db) => visitTriggersAllPresent(db, VET_VISIT_FIELDS_TRIGGERS, 'field-flag');
 
 /**
  * CUL-2944: is the recheck flag being written, and was every row queued before it marked? True
@@ -2020,14 +2052,37 @@ async function settleLandedVisits(
     id: string; updated_at: string;
     channel: string | null; contacted_at: string | null; deleted_at: string | null;
     next_visit_at: string | null;
+    notes: string | null; clinic_name: string | null; vet_name: string | null;
+    reason: string | null; visited_at: string; questions?: string | null;
   }[],
   sends: ReadonlyMap<string, VisitPushColumns>,
   prior: ReadonlyMap<string, VisitCareFacts> | null,
+  questionsSent: ReadonlyMap<string, unknown[] | null>,
 ): Promise<void> {
   for (const v of landed) {
     try {
       const sent = sends.get(v.id);
       if (!sent) continue;
+      // CUL-2978: clear each field bit on the value that landed, like the flags below. A list
+      // the push refused to send (questionsSent null) keeps its bit: nothing of it landed. The
+      // compares mirror the trigger's (VET_VISIT_FIELDS_TRIGGERS_SQL): the date as a day, every
+      // other column as text; the two must stay equivalent.
+      for (const col of VISIT_FIELD_COLUMNS) {
+        const bit = VISIT_FIELD[col];
+        if ((sent.fields & bit) === 0) continue;
+        if (col === 'questions' && !questionsSent.get(v.id)) continue;
+        try {
+          await db.runAsync(
+            col === 'visited_at'
+              ? `UPDATE vet_visits SET fields_dirty = fields_dirty & ~${bit}
+                  WHERE id = ? AND (visited_at IS ? OR julianday(visited_at) = julianday(?))`
+              : `UPDATE vet_visits SET fields_dirty = fields_dirty & ~${bit} WHERE id = ? AND ${col} IS ?`,
+            col === 'visited_at' ? [v.id, v.visited_at, v.visited_at] : [v.id, v[col] ?? null],
+          );
+        } catch (e) {
+          console.warn(`[sync] could not clear a landed visit's ${col} flag (it re-sends its own value):`, e);
+        }
+      }
       // A flag clears on the VALUE that landed, not the version (adversarial pass 1): a notes edit
       // typed while the push was in flight moved updated_at, and a version-keyed clear left the
       // flag set, so the next push re-sent a correction this phone had already delivered, over a
@@ -2065,6 +2120,23 @@ async function settleLandedVisits(
       }
       const was = prior?.get(v.id);
       if (!was) continue;
+      // CUL-2978: every field this push did not carry from this phone is the server's; copy it
+      // onto the landed version, so this phone stops showing a clinic, reason, date or list
+      // another phone changed. A bit still set (a list refused above) is this phone's: kept.
+      const back = VISIT_FIELD_COLUMNS.filter((col) => (sent.fields & VISIT_FIELD[col]) === 0)
+        .filter((col) => col !== 'visited_at' || was.fields.visited_at !== null);
+      if (back.length > 0) {
+        await db.runAsync(
+          `UPDATE vet_visits SET ${back.map((col) => `${col} = ?`).join(', ')}
+            WHERE id = ? AND updated_at IS ? AND synced = 1`,
+          [
+            ...back.map((col) => (col === 'questions'
+              ? serialiseQuestionsForLocal(was.fields.questions)
+              : was.fields[col])),
+            v.id, v.updated_at,
+          ],
+        );
+      }
       // CUL-2944: a recheck this push left out is the server's; copy it onto the landed version,
       // so this phone stops showing a date another phone cleared or changed.
       if (!sent.recheck) {
@@ -2156,6 +2228,8 @@ async function drainVetVisitsQueue(): Promise<void> {
   const flagsLive = await visitDirtyFlagsLive(db);
   // CUL-2944: the recheck's flag the same way, over its own triggers and ready marker.
   const recheckLive = await visitRecheckFlagLive(db);
+  // CUL-2978: the other fields' flag the same way.
+  const fieldsLive = await visitFieldsFlagLive(db);
 
   const unsyncedVisits = await db.getAllAsync<{
     id: string; pet_id: string; visited_at: string;
@@ -2170,6 +2244,8 @@ async function drainVetVisitsQueue(): Promise<void> {
     channel_dirty?: number; deleted_dirty?: number;
     // CUL-2944: the same, for the recheck (installVisitRecheckFlag).
     recheck_dirty?: number;
+    // CUL-2978: the same, for the other fields (installVisitFieldsFlag).
+    fields_dirty?: number;
     created_at: string; updated_at: string;
   }>(
     // visit-read: anyContact — the push moves every unsynced row verbatim; it decides nothing about exams.
@@ -2185,19 +2261,33 @@ async function drainVetVisitsQueue(): Promise<void> {
     // The tombstone wins: the change is dropped, never pushed over a deleted row, never
     // quarantined, and the owner is told.
     const tombstoned = await adoptServerVisitTombstones(db, unsyncedVisits, prior, epoch);
-    const pushable = unsyncedVisits.filter((v) => !tombstoned.has(v.id));
     type QueuedVisit = (typeof unsyncedVisits)[number];
     const sends = new Map<string, VisitPushColumns>(
-      pushable.map((v) => {
+      unsyncedVisits.map((v) => {
         const cols = visitPushColumns(v, prior);
         return [
           v.id,
           neverRestores(v, {
             ...(flagsLive ? cols : { channel: v.channel !== null, deleted: true }),
             recheck: recheckLive ? cols.recheck : true,
+            fields: fieldsLive ? cols.fields : VISIT_FIELDS_ALL,
           }),
         ];
       }),
+    );
+    // CUL-2978: a visit whose date this phone did not change sends the server's date in its
+    // place (VisitCareFacts.fields). Where the read failed there is none to send, so the row
+    // waits for the next drain, unattempted; it is never sent with this phone's stale date.
+    const serverDate = (id: string): string | null => prior?.get(id)?.fields.visited_at ?? null;
+    const heldForDate = unsyncedVisits.filter(
+      (v) => ((sends.get(v.id)?.fields ?? VISIT_FIELDS_ALL) & VISIT_FIELD.visited_at) === 0
+        && serverDate(v.id) === null,
+    );
+    if (heldForDate.length > 0) {
+      console.warn(`[sync] holding ${heldForDate.length} visit(s) until the server's date can be read`);
+    }
+    const pushable = unsyncedVisits.filter(
+      (v) => !tombstoned.has(v.id) && !heldForDate.includes(v),
     );
     // CUL-2931: the list each row sends, or null to leave `questions` out of its payload.
     const questionsSent = new Map<string, unknown[] | null>(
@@ -2211,11 +2301,21 @@ async function drainVetVisitsQueue(): Promise<void> {
     };
     const toRemote = (v: QueuedVisit) => {
       const sent = sendsFor(v);
-      const questions = questionsSent.get(v.id) ?? null;
+      const own = (col: VisitFieldColumn) => (sent.fields & VISIT_FIELD[col]) !== 0;
+      const questions = own('questions') ? questionsSent.get(v.id) ?? null : null;
+      const visitedAt = own('visited_at') ? v.visited_at : serverDate(v.id);
+      if (visitedAt === null) throw new Error(`drainVetVisitsQueue: no date to send for visit ${v.id}`);
       return {
-        id: v.id, pet_id: v.pet_id, visited_at: v.visited_at,
-        clinic_name: v.clinic_name, vet_name: v.vet_name,
-        reason: v.reason, notes: v.notes,
+        id: v.id, pet_id: v.pet_id,
+        // CUL-2978 — every other column travels only when this phone changed it, so a notes edit
+        // on a phone that has not caught up never restores another phone's older clinic, vet,
+        // reason, date or list. The date is NOT NULL on the server and so always present: this
+        // phone's when it changed it, else the server's own (a write of what is there).
+        visited_at: visitedAt,
+        ...(own('clinic_name') ? { clinic_name: v.clinic_name } : {}),
+        ...(own('vet_name') ? { vet_name: v.vet_name } : {}),
+        ...(own('reason') ? { reason: v.reason } : {}),
+        ...(own('notes') ? { notes: v.notes } : {}),
         // CUL-2944 — the recheck travels only when this phone set, changed or cleared it, so a
         // notes edit on a phone that has not caught up never restores a cleared recheck or undoes
         // a newer one. A clear this phone made is sent as null.
@@ -2232,6 +2332,7 @@ async function drainVetVisitsQueue(): Promise<void> {
         ...(sent.channel ? { channel: v.channel, contacted_at: v.contacted_at } : {}),
         // CUL-2931 — only a list this phone holds. A NULL is left out, never sent: on a phone
         // that has not re-pulled since the column arrived it would erase another phone's list.
+        // CUL-2978 — and only one this phone changed.
         ...(questions ? { questions } : {}),
         created_at: v.created_at, updated_at: v.updated_at,
       };
@@ -2243,11 +2344,18 @@ async function drainVetVisitsQueue(): Promise<void> {
     // server's 'phone'). CUL-2843 makes `deleted_at` optional too, so a NULL there would undo a
     // delete. CUL-2931: `questions` is optional the same way, and a NULL there would erase a
     // list. CUL-2944: `next_visit_at` too, where a NULL would
-    // clear another phone's recheck. Grouped by shape, in queue order.
+    // clear another phone's recheck. CUL-2978: every other column too. Grouped by the payload's
+    // own key set, so no optional column can be added without joining the key.
+    // Built once per row (code review): the batch key and the payload sent are the same object.
+    const payloads = new Map(pushable.map((v) => [v.id, toRemote(v)]));
+    const payloadFor = (v: QueuedVisit) => {
+      const p = payloads.get(v.id);
+      if (!p) throw new Error(`drainVetVisitsQueue: no payload for visit ${v.id}`);
+      return p;
+    };
     const batches = new Map<string, QueuedVisit[]>();
     for (const v of pushable) {
-      const sent = sendsFor(v);
-      const key = `${sent.channel ? 'c' : '-'}${sent.deleted ? 'd' : '-'}${sent.recheck ? 'r' : '-'}${questionsSent.get(v.id) ? 'q' : '-'}`;
+      const key = Object.keys(payloadFor(v)).sort().join(',');
       batches.set(key, [...(batches.get(key) ?? []), v]);
     }
     // CUL-2846: a row that may quiet Home once it lands (a contact, an unknown channel, a
@@ -2269,14 +2377,14 @@ async function drainVetVisitsQueue(): Promise<void> {
       }
       const landed = new Set<string>();
       for (const batch of batches.values()) {
-        for (const id of await pushRows(db, 'vet_visits', batch, toRemote)) landed.add(id);
+        for (const id of await pushRows(db, 'vet_visits', batch, payloadFor)) landed.add(id);
       }
       // CUL-2843: what landed has spoken for this phone's changes; clear the flags on THAT version
       // only (an edit made while the push was in flight moved updated_at and keeps its flag). Then a
       // column this push left out is the server's: copy the value read just before the push onto
       // the landed row, so this phone stops showing an exam the server holds as a call. Its
       // updated_at stays, so the next pull still overwrites it with anything newer.
-      await settleLandedVisits(db, pushable.filter((v) => landed.has(v.id)), sends, prior);
+      await settleLandedVisits(db, pushable.filter((v) => landed.has(v.id)), sends, prior, questionsSent);
       if (epoch === currentSignOutEpoch()) {
         const moved = [...new Set(
           pushable
@@ -4468,6 +4576,12 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
       await db.runAsync(`UPDATE vet_visits SET recheck_dirty = 0 WHERE synced = 1 AND recheck_dirty = 1`);
     } catch (e) {
       console.warn('[sync] could not zero the recheck flag on pulled visits (it re-sends the server\'s own value):', e);
+    }
+    // CUL-2978: the field flag the same way, in its own statement for the same reason.
+    try {
+      await db.runAsync(`UPDATE vet_visits SET fields_dirty = 0 WHERE synced = 1 AND fields_dirty <> 0`);
+    } catch (e) {
+      console.warn('[sync] could not zero the field flag on pulled visits (it re-sends the server\'s own values):', e);
     }
   }
   // CUL-2826 (CV-10.7): a pulled tombstone is written over a local row that is still live with
