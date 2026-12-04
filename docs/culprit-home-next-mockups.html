@@ -1,0 +1,1706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mock-round" content="exploratory">
+<title>Culprit · The next Home</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet">
+<style>
+/* VOICE  a design review: calm, exact, a little cinematic; Culprit's own voice inside the phones
+   IDEA   a casebook of five working Homes, each answering a different first question, all on Nyx's real Thursday
+   PICTURE the live phone on Culprit's night ground, switchable between the five, tappable end to end
+   COLOUR night #13112E band, white page, ink #15132B; indigo acts, teal is a good fact, rose is a symptom, slate a medicine
+   TYPE   Newsreader for display and the app's voice, Geist for everything that works
+   LAYOUT laptop: title, the five questions and notes left, the phone right; phone: title, phone, questions, notes */
+:root{color-scheme:light dark;--bg:light-dark(#FFFFFF,#0E0D1F);--ink:light-dark(#15132B,#ECEAF6);--mut:light-dark(#57546F,#A6A2CE);--fnt:light-dark(#6F6B88,#8C87BA);--rule:light-dark(#E9E7F1,rgba(196,190,255,.15));--card:light-dark(#F7F6FB,#17153A);--card2:light-dark(#FFFFFF,#1C1A44);--act:light-dark(#3F35A0,#C9C3FF);--actbg:light-dark(#EEEDF8,#2A2560);--teal:light-dark(#0B7B6C,#4FD8C4);--rose:light-dark(#9F1239,#FB7185);--amber:light-dark(#6B4A0E,#F2C46B);--night:#13112E;--night2:#251F57;--moon:#F2EEE4;--on:#ECEAF6;--onm:#A6A2CE;--onf:#8F8AC0}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+a{color:var(--act)}
+button{font:inherit;color:inherit}
+.serif{font-family:Newsreader,Georgia,serif}
+.wrap{max-width:1240px;margin:0 auto;padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.band{padding-block:clamp(40px,6vw,88px)}
+.band+.band{border-top:1px solid var(--rule)}
+h1,h2,h3{font-family:Newsreader,Georgia,serif;font-weight:400;letter-spacing:-.02em;text-wrap:balance;margin:0}
+h2{font-size:clamp(30px,3.4vw,44px);line-height:1.08}
+h3{font-size:24px;line-height:1.2}
+p{margin:0}
+.lead{font-size:18px;line-height:1.6;color:var(--mut);max-width:68ch}
+.small{font-size:14px;line-height:1.55;color:var(--mut)}
+.tag{display:inline-flex;align-items:center;gap:6px;font-size:13px;line-height:1;padding:6px 10px;border-radius:999px;background:var(--actbg);color:var(--act);white-space:nowrap}
+.tag.t{background:light-dark(#E0FBF7,#123A3A);color:var(--teal)}
+.tag.r{background:light-dark(#FFE4E6,#3A1426);color:var(--rose)}
+.tag.a{background:light-dark(#FDF3DC,#3A2E12);color:var(--amber)}
+
+/* ── hero ─────────────────────────────────────────── */
+.hero{position:relative;background:var(--night);color:var(--on);overflow:hidden;isolation:isolate}
+.hero::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(70% 60% at 78% 30%,#221C56 0%,transparent 70%),radial-gradient(50% 50% at 10% 90%,#191449 0%,transparent 70%),radial-gradient(30% 30% at 82% 38%,rgba(0,194,168,.10) 0%,transparent 70%)}
+.stars{position:absolute;inset:0;z-index:-1;pointer-events:none}
+.hero-in{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:clamp(28px,4vw,64px);align-items:start;padding-block:clamp(36px,5vw,72px) clamp(40px,5vw,72px)}
+.kicker{font-size:14px;color:var(--onm);display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.kicker b{font-weight:500;color:var(--moon)}
+.round{display:inline-flex;align-items:center;gap:8px;padding:6px 11px;border-radius:999px;background:rgba(242,238,228,.08);color:var(--moon);font-size:13px}
+.round i{width:7px;height:7px;border-radius:50%;background:#00C2A8;display:block}
+.hero h1{font-size:clamp(38px,4.6vw,60px);line-height:1.03;color:var(--moon);margin-top:18px}
+.hero .lede{margin-top:16px;font-size:17px;line-height:1.6;color:#CFCBE8;max-width:60ch}
+.hero .lede b{color:var(--moon);font-weight:500}
+.dirs{display:grid;gap:6px;margin-top:26px}
+.dir{all:unset;box-sizing:border-box;display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 14px 12px 12px;border-radius:16px;cursor:pointer;color:var(--on);transition:background .2s}
+.dir:hover{background:rgba(242,238,228,.05)}
+.dir:focus-visible{outline:2px solid var(--moon);outline-offset:2px}
+.dir .lt{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:500 14px/1 Geist,sans-serif;border:1px solid rgba(196,190,255,.28);color:var(--onm)}
+.dir .q{font:400 21px/1.2 Newsreader,Georgia,serif;color:var(--on)}
+.dir .nm{font-size:13.5px;color:var(--onm);margin-top:3px}
+.dir .ai{font-size:12px;color:var(--onm);white-space:nowrap;border:1px solid rgba(196,190,255,.2);border-radius:999px;padding:4px 9px}
+.dir[aria-selected=true]{background:rgba(242,238,228,.09)}
+.dir[aria-selected=true] .lt{background:var(--moon);color:var(--night);border-color:var(--moon)}
+.dir[aria-selected=true] .q{color:var(--moon)}
+.notes{margin-top:22px;border-top:1px solid rgba(196,190,255,.16);padding-top:20px;display:grid;gap:16px}
+.notes .thesis{font:400 19px/1.45 Newsreader,Georgia,serif;color:var(--moon)}
+.notes dl{display:grid;grid-template-columns:118px minmax(0,1fr);gap:10px 16px;margin:0;font-size:14.5px;line-height:1.5}
+.notes dt{color:var(--onm)}
+.notes dd{margin:0;color:#DAD7EE}
+.notes .try{display:flex;flex-wrap:wrap;gap:8px}
+.notes .try span{font-size:13px;padding:6px 10px;border-radius:999px;background:rgba(242,238,228,.07);color:#DAD7EE}
+.hero-stage{display:grid;justify-items:center;gap:14px;position:sticky;top:20px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.ctl button{all:unset;box-sizing:border-box;cursor:pointer;font-size:13.5px;line-height:1;padding:11px 14px;border-radius:999px;border:1px solid rgba(196,190,255,.24);color:var(--on);min-height:40px;display:inline-flex;align-items:center;gap:8px}
+.ctl button:hover{background:rgba(242,238,228,.07)}
+.ctl button:focus-visible{outline:2px solid var(--moon);outline-offset:2px}
+.ctl button.warn{border-color:rgba(251,113,133,.45);color:#FFC2CC}
+
+/* ── toc ─────────────────────────────────────────── */
+.toc{position:sticky;top:0;z-index:30;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--rule)}
+.toc .wrap{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.toc a{flex:none;text-decoration:none;color:var(--mut);font-size:14px;padding:14px 10px;white-space:nowrap}
+.toc a:hover{color:var(--ink)}
+
+/* ── sections ─────────────────────────────────────── */
+.sh{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px 56px;align-items:end;margin-bottom:36px}
+.sh .lead{align-self:end}
+.brief{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 48px}
+.brief li{list-style:none;display:grid;grid-template-columns:28px minmax(0,1fr);gap:14px;padding:16px 0;border-top:1px solid var(--rule)}
+.brief ol{margin:0;padding:0}
+.brief .n{font:500 13px/24px Geist,sans-serif;color:var(--fnt)}
+.brief .said{font-size:15px;color:var(--mut);line-height:1.5}
+.brief .did{font-size:15.5px;line-height:1.5;margin-top:6px}
+.brief .did b{font-weight:500}
+.yell{display:grid;grid-template-columns:minmax(0,1fr) 56px minmax(0,1fr);gap:20px;align-items:stretch}
+.yell .col{background:var(--card);border-radius:22px;padding:26px}
+.yell .col h3{font-size:22px;margin-bottom:6px}
+.yell .arrow{display:grid;place-items:center;color:var(--fnt)}
+.find{background:var(--card2);border-radius:14px;padding:14px 16px;margin-top:12px;border:1px solid var(--rule)}
+.find .fh{font-size:15px;line-height:1.45}
+.find .why{font-size:13px;line-height:1.5;color:var(--rose);margin-top:8px;display:flex;gap:8px}
+.find .why svg{flex:none;margin-top:2px}
+.find.new .fh{font:400 17px/1.4 Newsreader,Georgia,serif}
+.find .k{font-size:12.5px;color:var(--fnt);margin-bottom:6px}
+.rules{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:28px}
+.rule{border-top:2px solid var(--ink);padding-top:14px}
+.rule h4{margin:0;font:500 16px/1.35 Geist,sans-serif}
+.rule p{font-size:14.5px;line-height:1.55;color:var(--mut);margin-top:8px}
+.strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:18px}
+.mini{display:grid;justify-items:center;gap:12px;text-align:center}
+.mini .mq{font:400 18px/1.25 Newsreader,Georgia,serif}
+.mini .mn{font-size:13px;color:var(--mut)}
+.mini>button{all:unset;cursor:pointer;font-size:13px;color:var(--act);padding:8px 12px;border-radius:999px;background:var(--actbg)}
+.mini>button:focus-visible{outline:2px solid var(--act);outline-offset:2px}
+.dsec{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:clamp(28px,4vw,64px);align-items:start}
+.dsec .lt{font:500 13px/1 Geist,sans-serif;color:var(--fnt)}
+.dsec h2{margin-top:10px}
+.dsec .q{font:italic 400 20px/1.35 Newsreader,Georgia,serif;color:var(--mut);margin-top:10px}
+.facts{display:grid;gap:14px;margin-top:22px}
+.facts div{border-top:1px solid var(--rule);padding-top:12px}
+.facts b{display:block;font-weight:500;font-size:14px;margin-bottom:4px}
+.facts p{font-size:15px;line-height:1.55;color:var(--mut)}
+.frames{display:flex;gap:24px;overflow-x:auto;padding:6px 2px 18px;scroll-snap-type:x mandatory}
+.fr{flex:none;scroll-snap-align:start;display:grid;gap:12px;width:min-content}
+.fr .fcap{font-size:14px;line-height:1.5;color:var(--mut);max-width:300px}
+.fr .fcap b{color:var(--ink);font-weight:500;display:block;margin-bottom:2px}
+.bends{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.ia{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.iam{border:1px solid var(--rule);border-radius:20px;padding:20px;display:grid;gap:12px;align-content:start;background:var(--card2)}
+.iam.cur{background:var(--card)}
+.iam h4{margin:0;font:500 16px/1.3 Geist,sans-serif}
+.iam .sub{font-size:13.5px;color:var(--mut);line-height:1.5}
+.tabs{display:grid;gap:8px}
+.tabi{border-radius:12px;background:var(--card);padding:10px 12px;font-size:14px}
+.iam.cur .tabi{background:var(--card2)}
+.tabi b{font-weight:500;display:block}
+.tabi span{color:var(--mut);font-size:13px;line-height:1.45;display:block;margin-top:2px}
+.tabi.fab{background:var(--night);color:var(--moon)}
+.tabi.fab span{color:var(--onm)}
+.res{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.rc{border-top:1px solid var(--rule);padding-top:16px;display:grid;gap:8px;align-content:start}
+.rc .who{font-size:13px;color:var(--fnt)}
+.rc h4{margin:0;font:500 16px/1.35 Geist,sans-serif}
+.rc p{font-size:14.5px;line-height:1.55;color:var(--mut)}
+.rc .then{font-size:14.5px;line-height:1.5;color:var(--ink)}
+.rc .then::before{content:"In Culprit: ";color:var(--act);font-weight:500}
+.dec{display:grid;gap:18px}
+.db{display:grid;grid-template-columns:170px minmax(0,1fr);gap:8px 32px;border-top:1px solid var(--rule);padding-top:18px}
+.db h4{margin:0;font:400 22px/1.25 Newsreader,Georgia,serif}
+.db .id{font-size:13px;color:var(--fnt);margin-top:6px}
+.db dl{margin:0;display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 18px;font-size:15px;line-height:1.55}
+.db dt{color:var(--mut)}
+.db dd{margin:0}
+.db .rec{color:var(--act);font-weight:500}
+.foot{font-size:14px;color:var(--mut)}
+.nl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.nlc{border-radius:22px;background:var(--card);padding:20px;display:grid;gap:12px;align-content:start}
+.nlc h4{margin:0;font:500 16px/1.3 Geist,sans-serif}
+.nlc>p{font-size:14.5px;line-height:1.55;color:var(--mut)}
+.nlc .slot{display:grid;justify-items:center}
+.ret{margin-top:28px;border-radius:22px;background:var(--card);padding:24px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:28px;align-items:center}
+.ret h3{font-size:22px}
+.ret .cal{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:5px}
+.ret .cal i{aspect-ratio:1;border-radius:50%;display:block;background:var(--rule)}
+.ret .cal i.p{background:#00C2A8}
+.ret .cal i.u{background:light-dark(#C9C6DA,#4A4680)}
+.ret .cal i.h{background:#F43F5E}
+.ret .cal i.x{background:transparent;box-shadow:inset 0 0 0 1px var(--rule)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mut);margin-top:12px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:0}
+
+/* ── phone device ─────────────────────────────────── */
+.dev{position:relative;border-radius:58px;background:#0B0A14;padding:11px;box-shadow:0 0 0 1px rgba(255,255,255,.07) inset,0 30px 60px -20px rgba(0,0,0,.55),0 10px 24px -10px rgba(0,0,0,.4)}
+.dev::after{content:"";position:absolute;top:22px;left:50%;width:118px;height:34px;margin-left:-59px;border-radius:20px;background:#000;z-index:90;pointer-events:none}
+.dev .scrw{border-radius:47px;overflow:hidden;position:relative}
+.light .dev{box-shadow:0 0 0 1px rgba(0,0,0,.06) inset,0 24px 48px -22px rgba(30,20,80,.35),0 6px 18px -8px rgba(30,20,80,.2)}
+.full-on{position:fixed;inset:0;z-index:1000;background:#000;display:grid;place-items:center}
+.full-on .dev{border-radius:0;padding:0;box-shadow:none}
+.full-on .dev::after{display:none}
+.full-on .dev .scrw{border-radius:0}
+
+/* ── the app (390×844 logical) ────────────────────── */
+.app{--g:#FAFAFA;--s:#FFFFFF;--ss:#F4F4F6;--ink:#0A0A0A;--t2:#525252;--t3:#6B6B6B;--t4:#A3A3A3;--line:#ECECEC;--line2:#D4D4D4;--act:#3F35A0;--actw:#EEEDF8;--actl:#D9D6F3;--nt:#13112E;--nt2:#251F57;--moon:#F2EEE4;--on:#ECEAF6;--onm:#A6A2CE;--onf:#7D78B3;--tl:#00C2A8;--tli:#0B7B6C;--tlw:#E0FBF7;--mt:#4FD8C4;--rs:#F43F5E;--rsi:#9F1239;--rsw:#FFE4E6;--rsn:#FB7185;--sl:#5B7A9E;--sli:#3D5875;--slw:#EAF0F7;--sln:#93ADCB;--am:#B7791F;--ami:#6B4A0E;--amw:#FDF3DC;position:relative;width:390px;height:844px;overflow:hidden;background:var(--g);color:var(--ink);font:15px/22px Geist,system-ui,sans-serif;-webkit-font-smoothing:antialiased;user-select:none;-webkit-user-select:none;transform-origin:0 0}
+.app *{box-sizing:border-box}
+.app button{all:unset;box-sizing:border-box;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.app button:focus-visible{outline:2px solid var(--act);outline-offset:2px;border-radius:8px}
+.app svg{display:block}
+.app .sv{font-family:Newsreader,Georgia,serif;font-weight:400;letter-spacing:-.015em}
+.app .num{font-variant-numeric:tabular-nums}
+.app .sb{position:absolute;top:0;left:0;right:0;height:50px;z-index:70;display:flex;align-items:center;justify-content:space-between;padding:6px 30px 0 34px;font:600 16px/1 Geist,sans-serif;color:#0A0A0A;pointer-events:none;transition:color .3s}
+.app.sbl .sb{color:#fff}
+.app .stage{position:absolute;inset:0}
+.app .lay{position:absolute;inset:0;background:var(--g);transition:transform .38s cubic-bezier(.2,.8,.2,1),filter .38s;will-change:transform}
+.app .lay.in{transform:translateX(100%)}
+.app .lay.under{transform:translateX(-28%);filter:brightness(.92)}
+.app .lay.out{transform:translateX(100%)}
+.app .sc{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;padding:56px 20px 128px;scrollbar-width:none;overscroll-behavior:contain}
+.app .sc::-webkit-scrollbar{display:none}
+.app .lay.push .sc{padding:96px 20px 48px}
+.app .nav{position:absolute;top:0;left:0;right:0;z-index:5;height:94px;padding:50px 12px 0;display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;background:linear-gradient(var(--g) 72%,rgba(250,250,250,0));}
+.app .nav .bk{width:44px;height:44px;display:grid;place-items:center;color:var(--act)}
+.app .nav .nt{text-align:center;font:600 16px/20px Geist,sans-serif}
+.app .lay.night{background:var(--nt);color:var(--on)}
+.app .lay.night .nav{background:linear-gradient(var(--nt) 72%,rgba(19,17,46,0))}
+.app .lay.night .nav .bk{color:var(--moon)}
+.app .aur{position:absolute;inset:0;pointer-events:none;background:radial-gradient(90% 50% at 70% 8%,#221C56 0%,transparent 70%),radial-gradient(60% 40% at 0% 60%,#191449 0%,transparent 70%)}
+/* tab bar, fab */
+.app .tb{position:absolute;left:0;right:0;bottom:0;height:84px;z-index:20;background:rgba(255,255,255,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:6px 8px 0;transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+.app.sbl .tb.dk{background:rgba(19,17,46,.92);border-top-color:rgba(196,190,255,.14)}
+.app .tb button{display:grid;justify-items:center;align-content:start;gap:3px;height:52px;padding-top:4px;color:#8A8A8A;font:500 10.5px/12px Geist,sans-serif}
+.app .tb button.on{color:var(--ink)}
+.app .tb.dk button{color:#8C87BA}
+.app .tb.dk button.on{color:var(--moon)}
+.app .tb.hide{transform:translateY(100%)}
+.app .fab{position:absolute;right:20px;bottom:102px;width:58px;height:58px;border-radius:50%;background:var(--nt2);color:#fff;display:grid;place-items:center;z-index:45;box-shadow:0 6px 16px rgba(19,17,46,.35),0 1px 3px rgba(0,0,0,.2);transition:transform .3s cubic-bezier(.3,1.4,.5,1),opacity .25s}
+.app .fab svg{transition:transform .35s cubic-bezier(.3,1.5,.5,1)}
+.app .fab:active{transform:scale(.9)}
+.app.fanon .fab svg{transform:rotate(135deg)}
+.app .fab.hide{transform:scale(.4);opacity:0;pointer-events:none}
+.app .veil{position:absolute;inset:0;z-index:40;background:rgba(10,10,10,.38);opacity:0;pointer-events:none;transition:opacity .25s}
+.app.fanon .veil{opacity:1;pointer-events:auto}
+.app .fan{position:absolute;right:20px;bottom:174px;z-index:44;display:grid;justify-items:end;gap:10px;pointer-events:none}
+.app .fan button{display:flex;align-items:center;gap:10px;min-height:50px;padding:0 14px 0 12px;border-radius:26px;background:#fff;box-shadow:0 4px 14px rgba(0,0,0,.14);font:500 16px/1 Geist,sans-serif;color:var(--ink);opacity:0;transform:translateY(24px) scale(.94);transition:transform .38s cubic-bezier(.3,1.35,.5,1),opacity .2s;pointer-events:none}
+.app.fanon .fan button{opacity:1;transform:none;pointer-events:auto}
+.app .fan button .gl{width:30px;height:30px;border-radius:50%;display:grid;place-items:center}
+.app .fan button .ft{font:400 13px/1 Geist,sans-serif;color:var(--t3);padding:6px 9px;border-radius:999px;background:var(--ss)}
+.app .fan button .cv{color:var(--t4)}
+/* sheets */
+.app .sheet{position:absolute;left:0;right:0;bottom:0;z-index:60;background:#fff;border-radius:26px 26px 0 0;box-shadow:0 -8px 30px rgba(0,0,0,.18);transform:translateY(105%);transition:transform .42s cubic-bezier(.2,.85,.25,1);max-height:88%;display:flex;flex-direction:column}
+.app .sheet.on{transform:none}
+.app .sheet .hd{padding:10px 20px 6px;display:grid;justify-items:center;gap:10px}
+.app .sheet .hd i{width:38px;height:5px;border-radius:3px;background:#D9D9D9;display:block}
+.app .sheet .hd .ttl{width:100%;display:flex;justify-content:space-between;align-items:center}
+.app .sheet .hd .ttl b{font:600 17px/24px Geist,sans-serif}
+.app .sheet .hd .ttl span{font-size:13px;color:var(--t3)}
+.app .sheet .bd{overflow-y:auto;padding:6px 20px 34px;scrollbar-width:none}
+.app .sheet .bd::-webkit-scrollbar{display:none}
+.app .shade{position:absolute;inset:0;z-index:55;background:rgba(10,10,10,.32);opacity:0;pointer-events:none;transition:opacity .3s}
+.app .shade.on{opacity:1;pointer-events:auto}
+/* toast / completion */
+.app .toast{position:absolute;left:12px;right:12px;top:54px;z-index:80;background:#fff;border-radius:20px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:14px 16px;display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:center;transform:translateY(calc(-100% - 90px));transition:transform .45s cubic-bezier(.25,1.3,.5,1)}
+.app .toast.on{transform:none}
+.app .toast .tg{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--tlw);color:var(--tli)}
+.app .toast b{font:600 15px/20px Geist,sans-serif;display:block}
+.app .toast span{font-size:13px;line-height:18px;color:var(--t3)}
+.app .toast button{color:var(--act);font:500 14px/1 Geist,sans-serif;padding:10px 4px}
+/* common bits */
+.app .card{background:var(--s);border-radius:18px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 2px 10px rgba(0,0,0,.035);padding:16px}
+.app .lbl{font:500 12.5px/16px Geist,sans-serif;color:var(--t3)}
+.app .h{font:600 17px/24px Geist,sans-serif}
+.app .cap{font-size:13px;line-height:18px;color:var(--t3)}
+.app .sm{font-size:14px;line-height:20px}
+.app .muted{color:var(--t2)}
+.app .gap{height:14px}
+.app .row{display:flex;align-items:center;gap:12px}
+.app .sp{flex:1}
+.app .chips{display:flex;flex-wrap:wrap;gap:8px}
+.app .chip{height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);display:inline-flex;align-items:center;gap:7px;font:500 14px/1 Geist,sans-serif;color:var(--ink);background:#fff;transition:background .2s,border-color .2s,color .2s,transform .2s cubic-bezier(.3,1.5,.5,1)}
+.app .chip:active{transform:scale(.96)}
+.app .chip.on{background:var(--actw);border-color:var(--act);color:var(--act);box-shadow:inset 0 0 0 1px var(--act)}
+.app .chip .ck{width:0;overflow:hidden;transition:width .2s}
+.app .chip.on .ck{width:14px}
+.app .night .chip{background:rgba(242,238,228,.06);border-color:rgba(196,190,255,.22);color:var(--on)}
+.app .night .chip.on{background:rgba(242,238,228,.16);border-color:var(--moon);color:var(--moon);box-shadow:inset 0 0 0 1px var(--moon)}
+.app .btn{height:50px;border-radius:14px;background:var(--act);color:#fff;font:600 16px/1 Geist,sans-serif;display:flex;align-items:center;justify-content:center;gap:8px;width:100%}
+.app .btn.sec{background:var(--actw);color:var(--act)}
+.app .btn.sm{height:40px;border-radius:12px;font-size:14px;width:auto;padding:0 14px}
+.app .btn.moon{background:var(--moon);color:var(--nt)}
+.app .lnk{color:var(--act);font:500 14px/20px Geist,sans-serif;display:inline-flex;align-items:center;gap:4px;min-height:36px}
+.app .night .lnk{color:var(--moon)}
+.app .gly{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;flex:none}
+.app .g-meal{background:var(--tlw);color:var(--tli)}
+.app .g-sym{background:var(--rsw);color:var(--rsi)}
+.app .g-med{background:var(--slw);color:var(--sli)}
+.app .g-look{background:var(--actw);color:var(--act)}
+.app .g-gh{background:transparent;color:var(--t3);box-shadow:inset 0 0 0 1.5px var(--line2);border-radius:50%}
+.app .hr{height:1px;background:var(--line);margin:12px 0}
+.app .night .hr{background:rgba(196,190,255,.14)}
+.app .ledger{display:grid}
+.app .le{display:grid;grid-template-columns:66px 34px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:56px;position:relative}
+.app .le .tm{font:500 13px/16px Geist,sans-serif;color:var(--t3);text-align:right;font-variant-numeric:tabular-nums}
+.app .le .wh b{font:500 15px/20px Geist,sans-serif;display:block}
+.app .le .wh span{font-size:13px;line-height:18px;color:var(--t3)}
+.app .le.ghost .wh b{color:var(--t2)}
+.app .le.ghost .gly{box-shadow:inset 0 0 0 1.5px var(--am);color:var(--am);background:#fff;border-radius:50%}
+.app .le.nowl{min-height:28px;grid-template-columns:66px minmax(0,1fr)}
+.app .le.nowl .tm{color:var(--act)}
+.app .le.nowl i{height:1.5px;background:var(--act);display:block;border-radius:1px;position:relative}
+.app .le.nowl i::before{content:"";position:absolute;left:-4px;top:-3.5px;width:8px;height:8px;border-radius:50%;background:var(--act)}
+.app .floor{background:var(--rsw);border-radius:18px;padding:16px;color:var(--rsi);display:grid;gap:10px;margin-bottom:14px;animation:flin .5s cubic-bezier(.2,.9,.3,1.2)}
+.app .floor b{font:600 16px/22px Geist,sans-serif;color:#7A0E2C}
+.app .floor p{font-size:14px;line-height:20px;color:#7A0E2C}
+.app .floor .btn{background:#9F1239}
+@keyframes flin{from{transform:translateY(-8px);opacity:0}}
+.app .drawl{stroke-dasharray:var(--len,600);stroke-dashoffset:var(--len,600);animation:dl 1.1s cubic-bezier(.4,0,.2,1) .15s forwards}
+.app .grow{transform-box:fill-box;transform-origin:50% 100%;transform:scaleY(0);animation:gr .7s cubic-bezier(.2,.9,.3,1.15) forwards}
+.app .fade{opacity:0;animation:fd .5s ease-out forwards}
+@keyframes dl{to{stroke-dashoffset:0}}
+@keyframes gr{to{transform:none}}
+@keyframes fd{to{opacity:1}}
+.app .typing{display:inline-flex;gap:4px;padding:6px 0}
+.app .typing i{width:6px;height:6px;border-radius:50%;background:var(--t4);animation:ty 1s infinite}
+.app .typing i:nth-child(2){animation-delay:.15s}
+.app .typing i:nth-child(3){animation-delay:.3s}
+@keyframes ty{0%,60%,100%{opacity:.3;transform:none}30%{opacity:1;transform:translateY(-3px)}}
+@media (prefers-reduced-motion:reduce){.app *,.app *::before{animation-duration:.001s!important;animation-delay:0s!important;transition-duration:.001s!important}}
+
+/* ── responsive ───────────────────────────────────── */
+@media (max-width:1100px){.hero-in{grid-template-columns:minmax(0,1fr)}.hero-stage{position:static;order:-1}.strip{grid-template-columns:repeat(3,minmax(0,1fr))}.rules{grid-template-columns:repeat(2,minmax(0,1fr))}.ia{grid-template-columns:repeat(2,minmax(0,1fr))}.res{grid-template-columns:repeat(2,minmax(0,1fr))}.nl{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:860px){.sh,.dsec,.ret{grid-template-columns:minmax(0,1fr)}.brief{grid-template-columns:minmax(0,1fr)}.yell{grid-template-columns:minmax(0,1fr)}.yell .arrow{transform:rotate(90deg);height:40px}.db{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:600px){.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.rules,.ia,.res{grid-template-columns:minmax(0,1fr)}.notes dl,.db dl{grid-template-columns:minmax(0,1fr);gap:2px}.notes dd,.db dd{margin-bottom:10px}.dir .ai{display:none}.hero h1{font-size:36px}.yell .col{padding:18px}}
+
+/* ── device scales with its screen ───────────────── */
+.dev{border-radius:calc(47px*var(--s,1) + 11px)}
+.dev::after{top:calc(11px + 11px*var(--s,1));width:calc(118px*var(--s,1));height:calc(34px*var(--s,1));margin-left:calc(-59px*var(--s,1));border-radius:calc(20px*var(--s,1))}
+.dev .scrw{border-radius:calc(47px*var(--s,1))}
+.full-on .dev .scrw{border-radius:0}
+.dir .dq{display:grid}
+.notes .try b{font-weight:500;color:var(--onm);font-size:13px;align-self:center;margin-right:2px}
+.fr figcaption{margin:0}
+figure{margin:0}
+code{font-size:.92em;background:var(--card);padding:1px 6px;border-radius:6px}
+
+/* ── app: shared ─────────────────────────────────── */
+.app.inst .lay,.app.inst .sheet,.app.inst .shade,.app.inst .toast,.app.inst .fan button,.app.inst .veil,.app.inst .fab,.app.inst .tb{transition:none!important}
+.app h1,.app h2,.app h3{margin:0;font-weight:400;color:inherit;font-size:inherit;line-height:inherit;text-wrap:wrap}
+.app .sbi{display:flex;gap:6px;align-items:center}
+.app .ct{font:500 10px/1 Geist,sans-serif}
+.app .ct.b{font-weight:600}
+.app .chart{display:block;overflow:visible}
+.app .hdr{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:4px 0 16px}
+.app .hdr .d,.app .chd .d,.app .ehd .d,.app .bhd .d{font:500 13px/16px Geist,sans-serif;color:var(--t3)}
+.app .hdr h1{font-size:34px;line-height:38px;margin-top:2px}
+.app .av{width:40px;height:40px;border-radius:50%;background:var(--nt);color:var(--moon);display:grid;place-items:center;flex:none}
+.app .shd{display:flex;align-items:baseline;justify-content:space-between;margin:24px 4px 10px}
+.app .shd b{font:600 15px/20px Geist,sans-serif}
+.app .shd span{font-size:13px;color:var(--t3)}
+.app .card+.card,.app .card+.btn,.app .btn+.card{margin-top:12px}
+.app .dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.app .dot.meal{background:var(--tl)}.app .dot.sym{background:var(--rs)}.app .dot.med{background:var(--sl)}
+.app .dot.gh{background:#fff;box-shadow:inset 0 0 0 1.5px var(--am)}
+.app .floor .gly.fl{background:#fff;color:var(--rsi);width:30px;height:30px}
+.app .lw{display:flex;flex-direction:column;min-width:0}
+.app .lw b{font:500 15px/20px Geist,sans-serif}
+.app .lw span{font-size:13px;line-height:18px;color:var(--t3)}
+.app .afoot{font-size:12.5px;line-height:18px;color:var(--t3);margin:18px 4px 0;display:flex;gap:6px;align-items:flex-start}
+.app .afoot svg{flex:none;margin-top:2px}
+.app .k{font:500 13px/16px Geist,sans-serif;color:var(--t3);margin:2px 0 6px}
+.app .big{font-size:28px;line-height:33px;margin-bottom:14px}
+.app .ai{font-family:Newsreader,Georgia,serif;font-style:italic;font-size:16.5px;line-height:23px;color:#2A2840;margin:10px 0 0}
+.app .amber{margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--amw);color:var(--ami);font-size:13.5px;line-height:19px}
+
+/* eaten today */
+.app .tcard{padding:12px 16px}
+.app .tcard .th{margin-bottom:2px}
+.app .tcard .lnk{min-height:28px;font-size:13px}
+.app .tl{display:grid;grid-template-columns:62px 10px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:42px;width:100%;text-align:left;border-radius:10px}
+.app .tl .tm{font:500 13px/16px Geist,sans-serif;color:var(--t3);font-variant-numeric:tabular-nums}
+.app .tl .wh{display:flex;flex-direction:column;min-width:0}
+.app .tl .wh b{font:500 15px/20px Geist,sans-serif}
+.app .tl .wh span{font-size:12.5px;line-height:16px;color:var(--t3)}
+.app .tl.ghost .wh b,.app .tl.ghost .tm{color:var(--ami)}
+.app .pill{height:30px;padding:0 12px;border-radius:999px;background:var(--amw);color:var(--ami);font:600 13px/30px Geist,sans-serif;white-space:nowrap}
+.app .fresh{animation:frs 1.8s ease-out}
+@keyframes frs{0%{background:var(--tlw)}100%{background:transparent}}
+.app .also{border-top:1px solid var(--line);margin-top:6px;padding-top:10px;font-size:13px;line-height:18px;color:var(--t2)}
+.app .nightc{background:rgba(242,238,228,.06);box-shadow:none;border:1px solid rgba(196,190,255,.14)}
+.app .nightc .lbl,.app .nightc .tl .tm,.app .nightc .tl .wh span{color:var(--onm)}
+.app .nightc .tl .wh b{color:var(--on)}
+.app .nightc .also{border-color:rgba(196,190,255,.14);color:var(--onm)}
+.app .nightc .tl.ghost .wh b,.app .nightc .tl.ghost .tm{color:#F2C46B}
+.app .nightc .pill{background:rgba(242,196,107,.16);color:#F2C46B}
+.app .nightc .dot.gh{background:transparent;box-shadow:inset 0 0 0 1.5px #F2C46B}
+.app .nightc .amber{background:rgba(242,196,107,.14);color:#F7DCA0}
+
+/* A · the case */
+.app .case{display:block;width:100%;text-align:left;padding:16px}
+.app .cq{font-size:21px;line-height:26px;margin:8px 0 12px}
+.app .csp{margin:0 0 12px}
+.app .clead{font-size:14px;line-height:20px}
+.app .clead b{font-weight:600}
+.app .tst{display:inline-flex;align-items:center;gap:6px;color:var(--act);font-weight:500}
+.app .cf{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);color:var(--t3)}
+.app .chartc{padding:18px 14px 12px}
+.app .chartc .cap{margin-top:8px}
+.app .lc .row{gap:10px}
+.app .lc .rk{width:24px;height:24px;border-radius:50%;background:var(--actw);color:var(--act);font:600 12px/24px Geist,sans-serif;text-align:center;flex:none}
+.app .lc h3{margin:0;font:600 16px/22px Geist,sans-serif}
+.app .ev{width:48px;height:6px;border-radius:3px;background:var(--line);overflow:hidden;display:block;flex:none}
+.app .ev i{display:block;height:100%;background:var(--rs);border-radius:3px}
+.app .tbox{margin-top:12px;display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:center;padding:12px;border-radius:14px;background:var(--actw);color:var(--act)}
+.app .tbox b{display:block;font:600 14px/19px Geist,sans-serif;color:var(--act)}
+.app .tbox span span{display:block;font-size:12.5px;line-height:17px;color:#4A4380;margin-top:2px}
+.app .tbox.on{grid-template-columns:18px minmax(0,1fr);background:var(--tlw);color:var(--tli)}
+.app .tbox.on b,.app .tbox.on span span{color:var(--tli)}
+.app .lc .lnk{margin-top:8px;text-align:left;line-height:19px;align-items:flex-start;gap:6px}
+.app .lc .lnk svg{flex:none;margin-top:1px}
+.app .okl{margin-top:10px;display:flex;gap:6px;align-items:center;font:500 13.5px/18px Geist,sans-serif;color:var(--tli)}
+.app .okl.muted{color:var(--t3);font-weight:400}
+
+/* B · the day */
+.app .bhd{display:flex;align-items:flex-end;justify-content:space-between;margin:4px 0 6px}
+.app .bhd h1{font-size:40px;line-height:44px;margin-top:2px}
+.app .d2{font:500 15px/20px Geist,sans-serif;color:var(--t2)}
+.app .pager{display:flex;gap:8px}
+.app .pager button{width:40px;height:40px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.06),0 2px 8px rgba(0,0,0,.05);display:grid;place-items:center;color:var(--ink)}
+.app .pager button[disabled]{opacity:.35;cursor:default}
+.app .dstrip{margin:12px -4px 0}
+.app .sum{font-size:21px;line-height:28px;margin:10px 2px 16px}
+.app .ledger{padding:6px 12px}
+.app .ledger .le{grid-template-columns:62px 34px minmax(0,1fr) auto;gap:10px;width:100%;text-align:left;border-radius:10px}
+.app .ledger .le.nowl{grid-template-columns:62px minmax(0,1fr)}
+.app .le .wh{display:flex;flex-direction:column;min-width:0}
+.app .le.ghost .tm,.app .le.ghost .wh b{color:var(--ami)}
+.app .le.ghost .gly{width:34px;height:34px;display:grid;place-items:center;flex:none}
+.app .tail{font-size:13px;color:var(--t3);padding:8px 0 6px 72px}
+.app .sline{display:grid;gap:6px;width:100%;text-align:left}
+.app .slt{font-size:18px;line-height:25px}
+.app .ctr{display:flex;justify-content:center;width:100%;margin-top:10px}
+.app .lock{min-height:100%;display:flex;flex-direction:column;align-items:center;padding-top:4px;color:var(--on)}
+.app .lock .ld{font:500 18px/22px Geist,sans-serif;color:var(--on)}
+.app .lock .ltm{font:500 88px/1 Geist,sans-serif;letter-spacing:-.03em;color:var(--moon);margin:6px 0 28px}
+.app .wdg{width:100%;border-radius:24px;background:rgba(242,238,228,.12);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);padding:14px 16px;display:grid;gap:10px}
+.app .wn{display:inline-flex;gap:6px;align-items:center;font:600 13px/16px Geist,sans-serif;color:var(--moon)}
+.app .wc{font-size:12px;color:var(--onm)}
+.app .wl{display:grid;gap:4px;font-size:14px;color:var(--on)}
+.app .wl span{display:flex;align-items:center;gap:8px}
+.app .wq{font:500 15px/20px Geist,sans-serif;color:#F2C46B}
+.app .w3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.app .w3 button{height:40px;border-radius:12px;background:rgba(242,238,228,.16);color:var(--moon);font:600 13px/40px Geist,sans-serif;text-align:center}
+.app .lnote{font-size:12.5px;color:var(--onm);margin-top:14px;text-align:center}
+
+/* C · her face */
+.app .chd h1{font-size:34px;line-height:40px;color:var(--moon);margin-top:2px}
+.app .chd .d{color:var(--onm)}
+.app .portrait{width:150px;height:150px;border-radius:50%;margin:16px auto 6px;display:grid;place-items:center;background:radial-gradient(circle at 50% 45%,rgba(242,238,228,.14),rgba(242,238,228,.02) 70%);box-shadow:0 0 0 1px rgba(196,190,255,.16),0 0 60px rgba(201,195,255,.12);transition:background .4s}
+.app .portrait.set{background:radial-gradient(circle at 50% 45%,rgba(242,238,228,.24),rgba(242,238,228,.05) 70%)}
+.app .portrait.sm{width:110px;height:110px;margin:6px auto 10px;background:var(--nt);box-shadow:none}
+.app .cq2{text-align:center;font-size:24px;line-height:30px;color:var(--moon);margin:8px 0 14px}
+.app .faces{display:grid;grid-template-columns:repeat(5,1fr);gap:2px;margin:0 -8px}
+.app .face{display:grid;justify-items:center;gap:6px;padding:8px 0 6px;border-radius:16px;color:var(--onm);font:500 12px/14px Geist,sans-serif;transition:background .2s,transform .25s cubic-bezier(.3,1.5,.5,1)}
+.app .face.on{background:rgba(242,238,228,.1);color:var(--moon);transform:scale(1.06)}
+.app .words{margin-top:16px;display:grid;gap:12px}
+.app .words .lbl{color:var(--onm)}
+.app .looked{text-align:center;margin:6px 0 4px;display:grid;justify-items:center;gap:6px}
+.app .lk{font-size:24px;line-height:30px;color:var(--moon)}
+.app .looked .cap{color:var(--onm);max-width:300px}
+.app .rets{margin:22px 0 14px}
+.app .rdots{display:grid;grid-template-columns:repeat(28,1fr);gap:3px}
+.app .rdots i{aspect-ratio:1;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(196,190,255,.25);display:block}
+.app .rdots i.p{background:var(--mt);box-shadow:none}
+.app .rdots i.u{background:#8C87BA;box-shadow:none}
+.app .rdots i.h{background:var(--rsn);box-shadow:none}
+.app .rdots i.now{box-shadow:inset 0 0 0 1.5px var(--moon)}
+.app .rdots i.p.now{box-shadow:0 0 0 2px rgba(79,216,196,.35)}
+.app .rcap{display:flex;justify-content:space-between;font-size:11.5px;color:var(--onm);margin-top:8px}
+.app .cfoot{display:block;width:100%;text-align:left;margin-top:12px;font-size:14px;line-height:20px;color:var(--on);padding:10px 4px}
+.app .cfoot span{display:block;font-size:12.5px;color:var(--onm)}
+.app .cfoot svg{display:inline;vertical-align:-3px}
+
+/* D · the visit */
+.app .vband{padding:14px 16px}
+.app .vband .row{margin-top:8px}
+.app .vl{padding:4px 14px}
+.app .vi{display:grid;grid-template-columns:30px minmax(0,1fr);gap:8px;align-items:start;padding:12px 0;border-bottom:1px solid var(--line)}
+.app .cb{width:24px;height:24px;border-radius:8px;box-shadow:inset 0 0 0 1.5px var(--line2);display:grid;place-items:center;color:transparent;margin-top:1px;transition:background .2s}
+.app .cb.on{background:var(--act);box-shadow:none;color:#fff}
+.app .vt{display:flex;flex-direction:column;text-align:left;width:100%}
+.app .vt b{font:500 15px/20px Geist,sans-serif}
+.app .vs{font-size:12.5px;line-height:17px;color:var(--t3);margin-top:1px}
+.app .vb{font-size:14px;line-height:20px;color:var(--t2);margin-top:8px}
+.app .vi.off b{color:var(--t4);text-decoration:line-through}
+.app .addq{display:flex;gap:8px;align-items:center;color:var(--act);font:500 14px/20px Geist,sans-serif;padding:14px 0 12px}
+.app .since{display:grid;grid-template-columns:1fr 1fr;gap:16px 14px}
+.app .st{display:grid;gap:2px;align-content:start}
+.app .st b{font:400 30px/34px Newsreader,Georgia,serif}
+.app .sb2{display:grid;gap:3px;margin-top:6px}
+.app .sb2 i{display:block;height:5px;border-radius:3px;background:var(--act)}
+.app .sb2 i+i{background:var(--line2)}
+.app .sincec{display:block;width:100%;text-align:left}
+.app .sincec .cap{margin-top:12px}
+.app .amberc{background:var(--amw);box-shadow:none}
+.app .amberc b{color:var(--ami);font:600 15px/20px Geist,sans-serif}
+.app .amberc p{font-size:14px;line-height:20px;color:var(--ami);margin:6px 0 4px}
+.app .amberc .lnk{color:var(--ami)}
+.app .qs{margin:8px 0 0;padding-left:18px;font-size:14px;line-height:21px;color:var(--t2)}
+.app .qs li+li{margin-top:4px}
+.app .emp p{font-size:14px;line-height:20px;color:var(--t2);margin:8px 0 12px}
+.app .paper{background:#fff;border-radius:6px;box-shadow:0 1px 3px rgba(0,0,0,.08),0 8px 24px rgba(0,0,0,.06);padding:18px 16px;margin-bottom:14px}
+.app .ph b{font:400 24px/28px Newsreader,Georgia,serif;display:block}
+.app .ph span{font-size:12px;color:var(--t3)}
+.app .pk{font-size:12px;color:var(--t3);margin:4px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.app .pl{font:600 12px/16px Geist,sans-serif;margin:16px 0 8px}
+.app .pq{margin:0;padding-left:18px;font-size:13px;line-height:18px;display:grid;gap:8px}
+.app .pq b{display:block;font-weight:600}
+.app .pq span{color:var(--t2)}
+.app .pf2{font-size:11px;color:var(--t3);margin-top:12px}
+
+/* E · talk to it */
+.app .ehd h1{font-size:27px;line-height:32px;margin:4px 0 16px}
+.app .chat{display:grid;gap:16px}
+.app .m.u{justify-self:end;max-width:84%}
+.app .m.u span{display:block;background:var(--act);color:#fff;padding:10px 14px;border-radius:18px 18px 6px 18px;font-size:15px;line-height:21px}
+.app .who{display:inline-flex;align-items:center;gap:5px;font:600 12px/16px Geist,sans-serif;color:var(--act)}
+.app .m.c .ai{margin-top:4px;font-size:17px;line-height:24px}
+.app .m.c .ai b{font-style:normal;font-family:Geist,sans-serif;font-weight:600;font-size:15px}
+.app .cites{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.app .src{height:26px;padding:0 10px;border-radius:999px;background:var(--ss);font:500 12px/26px Geist,sans-serif;color:var(--t2)}
+.app .cc{margin-top:10px;display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;align-items:center;padding:12px;border-radius:16px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.05),0 2px 10px rgba(0,0,0,.05)}
+.app .cc .okc{color:var(--tli)}
+.app .cc+.row2,.app .cc+.eat3{margin-top:8px}
+.app .echips{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.app .echips .chip{height:36px;font-size:13.5px;border-color:var(--actl);color:var(--act);background:#fff}
+.app .composer{position:absolute;left:16px;right:92px;bottom:106px;z-index:30;display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:6px;align-items:center;background:#fff;border-radius:28px;padding:5px 5px 5px 16px;box-shadow:0 2px 6px rgba(0,0,0,.06),0 8px 24px rgba(0,0,0,.08)}
+.app .cin{color:var(--t3);font-size:15px;height:44px;display:flex;align-items:center;gap:8px}
+.app .mic{width:44px;height:44px;border-radius:50%;background:var(--actw);color:var(--act);display:grid;place-items:center}
+.app .composer.on .mic{background:var(--act);color:#fff}
+.app .composer.on .cin{color:var(--act)}
+.app .wave{display:inline-flex;gap:3px;align-items:center;height:18px}
+.app .wave i{width:3px;border-radius:2px;background:var(--act);animation:wv .9s ease-in-out infinite}
+.app .wave i:nth-child(1){height:8px}.app .wave i:nth-child(2){height:14px;animation-delay:.1s}.app .wave i:nth-child(3){height:18px;animation-delay:.2s}.app .wave i:nth-child(4){height:12px;animation-delay:.3s}.app .wave i:nth-child(5){height:7px;animation-delay:.4s}
+@keyframes wv{50%{transform:scaleY(.4)}}
+
+/* shared screens */
+.app .seg{display:grid;grid-template-columns:1fr 1fr;background:#EDEDF0;border-radius:12px;padding:3px;margin-bottom:12px}
+.app .seg button{height:34px;border-radius:9px;text-align:center;font:500 14px/34px Geist,sans-serif;color:var(--t2)}
+.app .seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.app .lead2{margin:0 4px 12px}
+.app .trc .row{margin-bottom:10px}
+.app .trn{font:500 13px/16px Geist,sans-serif;color:var(--ink)}
+.app .trc .cap{margin-top:8px}
+.app .list{padding:2px 14px}
+.app .lrow{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;min-height:62px;text-align:left;color:var(--ink);padding:8px 0}
+.app .lrow+.lrow{border-top:1px solid var(--line)}
+.app .lrow>svg{color:var(--t4)}
+.app .lrow .gly{width:34px;height:34px}
+.app .lrow.add{color:var(--act);grid-template-columns:34px minmax(0,1fr)}
+.app .lrow.add>svg{justify-self:center}
+.app .lrow.add .lw b{color:var(--act)}
+.app .fl2{font-style:normal;color:var(--ami)}
+.app .nextv .row2{margin-top:12px}
+.app .pf{text-align:center;margin-top:4px}
+.app .pf h1{font-size:32px;line-height:38px}
+.app .stats3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:16px 0 4px}
+.app .stats3 div{background:#fff;border-radius:14px;padding:12px 8px;text-align:center;box-shadow:0 1px 2px rgba(0,0,0,.04),0 2px 10px rgba(0,0,0,.035)}
+.app .stats3 b{display:block;font:400 20px/24px Newsreader,Georgia,serif}
+.app .stats3 span{font-size:12px;color:var(--t3)}
+
+/* sheets */
+.app .sl{margin:8px 2px 10px}
+.app .sl em{font-style:normal;color:var(--t4);font-weight:400;margin-left:4px}
+.app .opts{display:grid;gap:8px}
+.app .opt{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 12px;border-radius:16px;background:var(--ss);text-align:left;transition:background .2s,box-shadow .2s}
+.app .opt.on{background:var(--actw);box-shadow:inset 0 0 0 1.5px var(--act)}
+.app .opt>svg{color:var(--t4)}
+.app .ow{display:flex;flex-direction:column;min-width:0}
+.app .ow b{font:500 15px/20px Geist,sans-serif}
+.app .ow>span{font-size:12.5px;line-height:17px;color:var(--t3)}
+.app .rb{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line2);display:block;transition:box-shadow .2s}
+.app .opt.on .rb{box-shadow:inset 0 0 0 6px var(--act)}
+.app .flag{font-style:normal;font-size:12px;color:var(--ami);margin-top:2px}
+.app .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.app .tile{display:grid;justify-items:start;align-content:start;gap:8px;padding:12px;border-radius:16px;background:var(--ss);text-align:left;min-height:84px}
+.app .tile b{font:500 15px/20px Geist,sans-serif}
+.app .tile b+span{font-size:12px;line-height:16px;color:var(--t3);margin-top:-6px}
+.app .eat3{display:grid;gap:8px}
+.app .eat3.sm{grid-template-columns:repeat(3,1fr);gap:6px}
+.app .eat3.sm .btn{padding:0 4px;font-size:13px;width:100%}
+.app .row2{display:flex;gap:8px}
+.app .row2 .btn{flex:1}
+.app .pre{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px;border-radius:16px;background:var(--tlw);margin-bottom:8px}
+.app .warn{padding:12px;border-radius:14px;background:var(--amw);color:var(--ami);display:grid;gap:2px;margin-bottom:10px;font-size:13.5px;line-height:19px}
+.app .warn .row{margin-top:8px;gap:8px}
+.app .sq{font-size:21px;line-height:27px;margin:4px 0 14px}
+.app .done{display:flex;align-items:center;gap:8px;color:var(--tli);font:500 14px/20px Geist,sans-serif;padding:10px 12px;border-radius:12px;background:var(--tlw);margin-bottom:12px}
+.app .fakein{height:48px;border-radius:14px;background:var(--ss);padding:0 14px;display:flex;align-items:center;color:var(--t4);font-size:15px;margin-bottom:8px}
+
+.app .ewatch{margin-top:20px;display:grid;gap:12px}
+/* status bar scrim: content scrolls under the clock, never through it */
+.app .lay::before{content:'';position:absolute;top:0;left:0;right:0;height:50px;z-index:6;pointer-events:none;background:linear-gradient(var(--g) 58%,transparent)}
+.app .lay.night::before{background:linear-gradient(rgba(19,17,46,.94) 58%,transparent)}
+.app .sc{padding-bottom:176px}
+.app .lay.push .sc{padding-bottom:64px}
+.app .lay::before{height:60px;background:linear-gradient(var(--g) 70%,transparent)}
+.app .lay.night::before{background:linear-gradient(rgba(19,17,46,.96) 70%,transparent)}
+/* the switcher: all five Homes one tap away, above the phone and in full screen */
+.seg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;width:100%}
+.seg button{all:unset;box-sizing:border-box;cursor:pointer;display:grid;justify-items:center;align-content:center;gap:4px;min-height:52px;padding:7px 2px 8px;border-radius:14px;border:1px solid rgba(196,190,255,.24);color:var(--onm);text-align:center;transition:background .2s,color .2s,border-color .2s}
+.seg b{font:600 15px/1 Geist,sans-serif;color:var(--on)}
+.seg span{font-size:13px;line-height:1.1;white-space:nowrap}
+.seg button[aria-selected=true]{background:var(--moon);border-color:var(--moon);color:var(--night)}
+.seg button[aria-selected=true] b{color:var(--night)}
+.seg button:focus-visible{outline:2px solid #4FD8C4;outline-offset:2px}
+.segwrap{display:none}
+.seglbl{margin:0;font-size:14px;color:var(--onm);text-align:center}
+@media (max-width:1100px){.segwrap{display:grid;gap:10px;width:min(100%,420px)}}
+.fullbar{position:fixed;top:0;left:0;right:0;z-index:1001;display:none;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:max(6px,env(safe-area-inset-top)) 8px 6px;background:#0B0A1E}
+.fullbar.show{display:grid}
+.fullbar .seg{gap:4px}
+.fullbar .seg button{min-height:46px;padding:5px 2px 6px}
+.fbx{all:unset;box-sizing:border-box;cursor:pointer;height:46px;padding:0 14px;border-radius:12px;background:rgba(242,238,228,.12);color:#fff;font:500 15px/46px Geist,sans-serif}
+.fbx:focus-visible{outline:2px solid #4FD8C4;outline-offset:2px}
+/* content fades out under the composer instead of peeking between it and the + */
+.app .cscrim{position:absolute;left:0;right:0;bottom:84px;height:116px;z-index:29;pointer-events:none;background:linear-gradient(transparent,var(--g) 52%)}
+</style>
+</head>
+
+<body>
+<header class="hero" id="top">
+  <svg class="stars" id="stars" aria-hidden="true"></svg>
+  <div class="wrap hero-in">
+    <div>
+      <div class="kicker"><span class="round"><i></i>Round 1 · exploratory</span><span><b>Home v2</b> · a divergent round · Thursday, Dec 3, 2026</span></div>
+      <h1>Five Homes, five first questions.</h1>
+      <p class="lede">Every Home answers one question before any other. Today’s asks “is anything wrong?”, and on Nyx’s record it answers yes, every day, 19 days after a vet visit. These five ask something else first. All five run on <b>Nyx’s real record, frozen at 6:41 PM tonight</b>, and all five are tappable end to end: the + button, the meal sheet, the leads, the vet list, the chat.</p>
+      <div class="dirs" id="dirs" role="tablist" aria-label="Directions"></div>
+      <div class="notes" id="dirNotes" aria-live="polite"></div>
+    </div>
+    <div class="hero-stage">
+      <div class="segwrap"><p class="seglbl">Five Homes. Tap one to switch.</p><div class="seg" id="segTop" role="tablist" aria-label="Five directions"></div></div>
+      <div id="heroPhone"></div>
+      <div class="ctl">
+        <button id="bFull" type="button">Full screen</button>
+        <button id="bReset" type="button">Start over</button>
+        <button id="bBlood" type="button" class="warn">Simulate blood in a vomit</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<nav class="toc" aria-label="Sections"><div class="wrap">
+  <a href="#brief">Your brief</a><a href="#signal">Why the Signal yells</a><a href="#five">The five</a><a href="#dA">A · Case</a><a href="#dB">B · Day</a><a href="#dC">C · Face</a><a href="#dD">D · Visit</a><a href="#dE">E · Talk</a><a href="#noticed">Noticed</a><a href="#ia">The tabs</a><a href="#research">Research</a><a href="#decide">Decisions</a>
+</div></nav>
+
+<main>
+<section class="band" id="brief"><div class="wrap">
+  <div class="sh"><h2>What you asked for, and where it went</h2><p class="lead">Ten notes, ten answers. Where a note pushed against a rule, the direction that pushes says so out loud, with the rule’s date.</p></div>
+  <div class="brief">
+    <ol>
+      <li><span class="n">1</span><div><p class="said">Look at past Home work, don’t be anchored by it.</p><p class="did">Read v4, the + round and the Signal’s history, then started from the questions an owner brings to Home. <b>None of the five is a restyle of today’s.</b></p></div></li>
+      <li><span class="n">2</span><div><p class="said">Challenge the principles, including “not much AI”.</p><p class="did"><b>Each direction names what it bends.</b> A lets a model reason over the record, E makes talking the front door, C brings back the scale R5 retired, B lets the widget write.</p></div></li>
+      <li><span class="n">3</span><div><p class="said">The Signal mostly tells you to take her to the vet. You already do.</p><p class="did"><b>Traced why</b> (next section) and wrote four rules that make it aware of care. Then gave it a different job in each direction: a case, a line, a footnote, a vet list, an answer.</p></div></li>
+      <li><span class="n">4</span><div><p class="said">Keep the + experience intact.</p><p class="did"><b>The + button, the fan and the meal sheet are the same in all five.</b> Two directions add a second door: B’s amber dinner row and E’s sentence.</p></div></li>
+      <li><span class="n">5</span><div><p class="said">Noticed is good but underdeveloped.</p><p class="did">C makes it the hero. The Noticed section draws two more ways to ask, and the real calendar of your looks, which <b>stop on Nov 7</b>.</p></div></li>
+    </ol>
+    <ol>
+      <li><span class="n">6</span><div><p class="said">Competitive and inspiration research.</p><p class="did">Two scans ran beside the build: pet and health apps, and the apps you named as the bar. <b>The findings that changed a direction are in Research.</b></p></div></li>
+      <li><span class="n">7</span><div><p class="said">Visits and documents are buried in the profile.</p><p class="did"><b>A Care tab</b> in every direction: visits, medicines, documents, the trial, her vets. D goes further and puts the vet relationship on Home.</p></div></li>
+      <li><span class="n">8</span><div><p class="said">We need to win on design.</p><p class="did">Your bar: Oura, Apple Health and Fitness, How We Feel, Finch. Every number has a shape, motion is the record moving, and the night ground appears where night has a job.</p></div></li>
+      <li><span class="n">9</span><div><p class="said">Seeing what she ate today, so you know what’s logged.</p><p class="did"><b>Every direction shows today’s meals at a glance</b>, with the dinner that usually lands by now. B builds the whole Home around it.</p></div></li>
+      <li><span class="n">10</span><div><p class="said">Other things may come up.</p><p class="did">Two did. The record holds 2 coughs since the visit, against the daily coughing you described. And the medicines from after the visit aren’t courses in her list. Both surface in the prototypes.</p></div></li>
+    </ol>
+  </div>
+</div></section>
+
+<section class="band" id="signal"><div class="wrap">
+  <div class="sh"><h2>Why the Signal yells</h2><p class="lead">Tonight’s Signal holds three findings. All three end the same way: “worth booking a vet visit”. You saw a vet on Nov 14. The engine knew that, and said it anyway.</p></div>
+  <div class="yell">
+    <div class="col"><h3>What it says tonight</h3><p class="small">Verbatim, from the 1:19 PM run.</p>
+      <div class="find"><p class="fh">Nyx weighed 8.1 lb on November 14, 2026 on a home scale, down from 9.7 lb on June 15, 2026 on a home scale, a single reading — worth booking a vet visit.</p><p class="why"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>The reading was taken the day of the visit. The engine can’t tell a vet has seen it.</p></div>
+      <div class="find"><p class="fh">We’ve logged vomiting for Nyx across 6 of the last 8 weeks — 17 episodes since October. A symptom that keeps recurring over weeks is worth booking a vet visit. Coughing is logged too — a cough can look like retching or end in vomiting…</p><p class="why"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>It counts since October, not since the visit. The line it needs, “Since the Nov 14 visit, 19 days: 2 episodes”, is inside the finding, unspoken. (Its 17 counts episodes: two logs on Oct 26 came 16 minutes apart. The mocks count the 18 logs.)</p></div>
+      <div class="find"><p class="fh">We’ve logged coughing for Nyx across 3 of the last 8 weeks — 6 episodes since October. A symptom that keeps recurring over weeks is worth booking a vet visit. This is a read of your logs, not a diagnosis.</p><p class="why"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/></svg>You told Dr Coleman the cough was daily. The finding can only see what was logged, so it reads low and still says book.</p></div>
+    </div>
+    <div class="arrow" aria-hidden="true"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>
+    <div class="col"><h3>What it would say if it knew about the visit</h3><p class="small">Same record. The four rules below.</p>
+      <div class="find new"><p class="k">Weight · joins the vet list</p><p class="fh">Down 1.6 lb since June, most of it by September. One reading since, at the Nov 14 visit. A weigh-in at home this month would show which way it’s going.</p></div>
+      <div class="find new"><p class="k">Vomiting · since Nov 14</p><p class="fh">2 episodes in the 19 days since the visit, 12 in the 19 days before. Half as many meals were logged, so the count may be low.</p></div>
+      <div class="find new"><p class="k">Coughing · a gap in the record</p><p class="fh">2 coughs logged since the visit. You described daily coughing. If it’s still daily, the record is missing most of it, and the next visit will see two.</p></div>
+    </div>
+  </div>
+  <p class="small" style="margin-top:18px;max-width:80ch">Why it happens, in the code: the chronic rule fires at 6 episodes across 3 active weeks and always phrases as “worth booking a vet visit”; the engine is not allowed to say “better”; “I’ve called” never quiets a Signal card; and the care state that could is switched on for one account and lapses. The firmness changes with the clinical voice, the frequency never does.</p>
+  <div class="rules">
+    <div class="rule"><h4>1 · A visit resets the clock</h4><p>After a visit, findings speak as change since the visit. Counts since October belong on the vet list, not on Home. Apple does this for AFib: once it is diagnosed, the alerts stop and a weekly estimate takes over.</p></div>
+    <div class="rule"><h4>2 · New or worse speaks once</h4><p>Then it joins the vet list. A finding a vet has seen does not come back to Home every morning; what would bring it back is written next to it.</p></div>
+    <div class="rule"><h4>3 · The floor never moves</h4><p>Blood, something swallowed, a cat off food for a day, collapse, labored breathing: direct words, first on Home, in all five directions. Try the red button under the phone.</p></div>
+    <div class="rule"><h4>4 · Every finding has a home</h4><p>Each one becomes a question for the vet or a lead to test. Nothing is only a warning, and nothing is repeated to fill a card.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="five"><div class="wrap">
+  <div class="sh"><h2>The five, side by side</h2><p class="lead">Same cat, same Thursday, same + button. Tap Play to load one into the phone at the top.</p></div>
+  <div class="strip" id="strip"></div>
+</div></section>
+
+<section class="band" id="dA"><div class="wrap dsec">
+  <div><p class="lt">Direction A · AI reasons</p><h2>The Case</h2><p class="q">What might be causing it?</p>
+    <div class="facts">
+      <div><b>Home leads with</b><p>Three open questions about Nyx: why the vomiting continues on rabbit, what is behind the sneezing, whether her weight is still falling. Each shows its evidence drawn small and the lead that fits best.</p></div>
+      <div><b>The Signal becomes</b><p>The case. A finding stops being a warning and becomes evidence that moves a lead up or down. Every lead ends in a test you can run or a question for the vet.</p></div>
+      <div><b>What the model does</b><p>Reads the record and drafts leads; every number opens its rows, set in a second text style so you can tell model sentences from facts. The engine still decides what is true.</p></div>
+      <div><b>Watch for</b><p>A lead that reads as a diagnosis, or a confident lead on two episodes. The n=1 rule holds: a lead can say what fits, never that she is fine.</p></div>
+    </div>
+    <div class="bends"><span class="tag r">Bends: a model only phrases what the engine found</span><span class="tag">Inspired by: Apple’s 7 day blood pressure task</span></div>
+  </div>
+  <div class="frames" data-frames="A"></div>
+</div></section>
+
+<section class="band" id="dB"><div class="wrap dsec">
+  <div><p class="lt">Direction B · no AI</p><h2>The Day</h2><p class="q">What has she had today?</p>
+    <div class="facts">
+      <div><b>Home leads with</b><p>Her day as a rail and a ledger: what she ate, what she was given, what happened, against what usually happens by now. The dinner that usually lands by 6:30 waits as an amber row: not logged, never “missed”.</p></div>
+      <div><b>The Signal becomes</b><p>One line under the day, written from the visit: 2 vomits since Nov 14, against 12 before. Trends live in Record.</p></div>
+      <div><b>One decision, on purpose</b><p>The amber row fills in her usual food; the one choice left is how much she ate. In a cat, eating less is often the first sign, so the shortcut never assumes “all of it”.</p></div>
+      <div><b>Watch for</b><p>Home becomes a log. The intelligence has to earn its way back above the fold.</p></div>
+    </div>
+    <div class="bends"><span class="tag r">Bends: the widget writes (§R-1)</span><span class="tag">Inside Home’s write rule (C-33)</span><span class="tag">Inspired by: Tiimo, Huckleberry</span></div>
+  </div>
+  <div class="frames" data-frames="B"></div>
+</div></section>
+
+<section class="band" id="dC"><div class="wrap dsec">
+  <div><p class="lt">Direction C · light AI</p><h2>Her Face</h2><p class="q">How is she, really?</p>
+    <div class="facts">
+      <div><b>Home leads with</b><p>Her, tonight, on the night ground. One question, five faces, then the eight words cats get today. The portrait takes the face you pick.</p></div>
+      <div><b>The Signal becomes</b><p>A footnote under her, unless the floor is crossed. Looks become what a vet can’t see in a twenty minute visit.</p></div>
+      <div><b>What the model does</b><p>Little. Weeks of looks become a sentence; every count is of days, never of looks.</p></div>
+      <div><b>Watch for</b><p>A scale invites an average, and an average of how she seems is not a clinical fact. The words carry the weight; the face gets you to open the app.</p></div>
+    </div>
+    <div class="bends"><span class="tag r">Bends: R5, Sep 9 (no number about the pet)</span><span class="tag r">Bends: light only (CUL-2228)</span><span class="tag">Inspired by: How We Feel, Visible</span></div>
+  </div>
+  <div class="frames" data-frames="C"></div>
+</div></section>
+
+<section class="band" id="dD"><div class="wrap dsec">
+  <div><p class="lt">Direction D · AI drafts</p><h2>The Visit</h2><p class="q">What do I tell the vet?</p>
+    <div class="facts">
+      <div><b>Home leads with</b><p>The visit line, Sep 16 to Nov 14 to today, then the list for Dr Coleman: four questions drafted from the record and two carried over from your own Nov 14 notes.</p></div>
+      <div><b>The Signal becomes</b><p>The vet list. Nothing tells you to book; the list tells you what to bring, with the evidence for each question one tap away.</p></div>
+      <div><b>What the model does</b><p>Drafts the list from findings and your visit notes. You check, cross out and add; the rundown carries what is left.</p></div>
+      <div><b>Watch for</b><p>Between visits Home can read like admin. Eaten today has to stay on top to keep it alive.</p></div>
+    </div>
+    <div class="bends"><span class="tag r">Bends: Principle 3, Home is not a menu</span><span class="tag r">Bends: Home’s write rule (C-33)</span><span class="tag">Inspired by: GoodDays, VetGPT</span></div>
+  </div>
+  <div class="frames" data-frames="D"></div>
+</div></section>
+
+<section class="band" id="dE"><div class="wrap dsec">
+  <div><p class="lt">Direction E · all in</p><h2>Talk to it</h2><p class="q">Can I just ask?</p>
+    <div class="facts">
+      <div><b>Home leads with</b><p>Her day in two sentences, four questions worth asking, and a box you can tell anything to. Logging becomes saying; answers come back with their sources as chips.</p></div>
+      <div><b>The Signal becomes</b><p>An answer when you ask, a message when something is new. The floor is still a card, pinned above the conversation.</p></div>
+      <div><b>What the model does</b><p>Everything up front: Ask becomes the front door, and a sentence becomes a parsed entry with a confirm card before anything is saved.</p></div>
+      <div><b>Watch for</b><p>A chat is a blank page; without the suggestions it asks you to think of the question. And no app we scanned makes chat its Home.</p></div>
+    </div>
+    <div class="bends"><span class="tag r">Bends: Principles 1 and 3</span><span class="tag r">Bends: Home’s write rule (C-33)</span><span class="tag a">Pets &gt; $: logging must stay free</span></div>
+  </div>
+  <div class="frames" data-frames="E"></div>
+</div></section>
+
+<section class="band" id="noticed"><div class="wrap">
+  <div class="sh"><h2>Noticed, three ways</h2><p class="lead">Your looks stopped on Nov 7, the week the sneezing started. That is the design problem: Noticed asks for its own visit at a time with no reason to come. Three ways to tie it to a moment you already have.</p></div>
+  <div class="nl">
+    <div class="nlc"><h4>Her face (C)</h4><p>A face to tap, then the words. Fast, and it gives you a reason to open the app at night. It is also the ordinal R5 retired.</p><div class="slot" data-nl="face"></div></div>
+    <div class="nlc"><h4>After an incident</h4><p>Log a sneeze, and the same sheet asks how she seems otherwise. The question arrives when the answer matters most, and costs one tap or a skip.</p><div class="slot" data-nl="after"></div></div>
+    <div class="nlc"><h4>At dinner</h4><p>The meal you log anyway ends with one line: how has she been today? Eight words, one tap, no new habit to build.</p><div class="slot" data-nl="dinner"></div></div>
+  </div>
+  <div class="ret">
+    <div><h3>Your looks, Sep 22 to tonight</h3><p class="small" style="margin-top:8px">17 evenings looked. Played on 7, lively on 1, hunched on 1 (Sep 25), nothing unusual on 9. Then nothing for 26 evenings, from Nov 8 to tonight.</p></div>
+    <div><div class="cal" id="retCal" aria-label="One dot per evening, Sep 21 to Dec 3"></div>
+      <div class="legend"><span><i style="background:#00C2A8"></i>Played or lively</span><span><i style="background:#C9C6DA"></i>Nothing unusual</span><span><i style="background:#F43F5E"></i>A concern word</span><span><i style="box-shadow:inset 0 0 0 1px #B5B2C8"></i>No look</span></div></div>
+  </div>
+</div></section>
+
+<section class="band" id="ia"><div class="wrap">
+  <div class="sh"><h2>The tabs</h2><p class="lead">Visits and documents sit inside her profile today. Four ways to arrange the app; every prototype on this page uses the second, so you can feel it.</p></div>
+  <div class="ia">
+    <div class="iam cur"><h4>Today</h4><p class="sub">Visits, documents and medicines live inside the Nyx tab.</p><div class="tabs"><div class="tabi"><b>Home</b><span>Signal, strips, Today</span></div><div class="tabi"><b>History</b><span>Every entry</span></div><div class="tabi"><b>Foods</b><span>Her library</span></div><div class="tabi"><b>Nyx</b><span>Profile, and everything else</span></div><div class="tabi fab"><b>+</b><span>Meal, symptom, medicine, more</span></div></div></div>
+    <div class="iam"><h4>A Care tab (in the prototypes)</h4><p class="sub">Care is where the vet relationship lives. Foods moves into Nyx.</p><div class="tabs"><div class="tabi"><b>Home</b><span>One of the five</span></div><div class="tabi"><b>Record</b><span>Trends first, entries second</span></div><div class="tabi"><b>Care</b><span>Visits, medicines, documents, the trial, her vets</span></div><div class="tabi"><b>Nyx</b><span>Profile, her foods, Noticed</span></div><div class="tabi fab"><b>+</b><span>Unchanged</span></div></div></div>
+    <div class="iam"><h4>Two tabs</h4><p class="sub">Fewest choices; Care and Nyx are one tap behind her face in the header.</p><div class="tabs"><div class="tabi"><b>Home</b><span>One of the five</span></div><div class="tabi"><b>Record</b><span>Trends and entries</span></div><div class="tabi fab"><b>+</b><span>Unchanged</span></div></div></div>
+    <div class="iam"><h4>Visits first</h4><p class="sub">The strongest shape for D; the weakest between visits.</p><div class="tabs"><div class="tabi"><b>Home</b><span>Her day</span></div><div class="tabi"><b>Visits</b><span>The list, the rundown, past visits</span></div><div class="tabi"><b>Record</b><span>Everything logged</span></div><div class="tabi"><b>Nyx</b><span>Profile, foods, medicines</span></div><div class="tabi fab"><b>+</b><span>Unchanged</span></div></div></div>
+  </div>
+</div></section>
+
+<section class="band" id="research"><div class="wrap">
+  <div class="sh"><h2>What the research changed</h2><p class="lead">Two scans ran beside the build: about 45 pet and health apps for what they do, and the apps you named for how they feel. Each card ends in what it moved here. Both briefs are frozen and dated in docs/research.</p></div>
+  <div class="res">
+    <div class="rc"><span class="who">Apple · AFib History · Oura</span><h4>Diagnosed changes the mode, not the volume</h4><p>Once AFib is diagnosed, irregular rhythm alerts turn off and a weekly burden estimate takes over. Oura switches off blood pressure signals during pregnancy and says a result that differs from the doctor’s is expected.</p><p class="then">Rule 1. A visit switches the Signal into change since the visit, with what would bring the ask back.</p></div>
+    <div class="rc"><span class="who">Apple Vitals · Oura · Dexcom</span><h4>Earn the interrupt</h4><p>Enough data first, then persistence, then agreement: Vitals speaks only when several overnight metrics leave the usual range, and names ordinary causes first.</p><p class="then">Rule 2. New or worse speaks once. A single red flag still escalates on its own; the floor never waits for agreement.</p></div>
+    <div class="rc"><span class="who">Rosman et al., JAHA 2024</span><h4>Alerts carry a measured cost</h4><p>In 172 patients with atrial fibrillation, wearable users were more preoccupied with symptoms; about one in five reported intense anxiety after a notification. Associational, from the abstract.</p><p class="then">A Signal that repeats “book a vet visit” is not neutral. It costs you something every morning.</p></div>
+    <div class="rc"><span class="who">Apple · hypertension notifications</span><h4>An escalation becomes a bounded task</h4><p>After a notification, Apple asks for a 7 day blood pressure log to take to the clinician, instead of repeating the warning.</p><p class="then">A’s tests: 14 days through the slow feeder, a week of litter box marks, a Sunday weigh-in.</p></div>
+    <div class="rc"><span class="who">Huckleberry · Nara · RelayBaby · GoodDays</span><h4>Caregiving apps lead with time since</h4><p>Huckleberry’s home shows the time since each feed; Nara shows what happened since the last handoff. GoodDays promises everything since the last appointment. None of it uses AI.</p><p class="then">B’s day, and D’s “Since Nov 14”.</p></div>
+    <div class="rc"><span class="who">About 45 apps, scanned</span><h4>No one makes chat the Home</h4><p>AI appears as a card that opens a conversation (VetGPT’s open concerns), a way to log (Huckleberry’s voice and photo), or a layer over a fixed summary (Owlet’s morning report). OpenAI found 70% of health questions happen outside its health hub.</p><p class="then">E is the outlier. Its safer halves, logging by sentence and answers with sources, also fit inside A and D.</p></div>
+    <div class="rc"><span class="who">Tiimo · Cubby</span><h4>Today as a time rail</h4><p>Tiimo, App of the Year 2025, greys the past and moves slowly. Cubby draws the day as arcs and pips.</p><p class="then">B’s rail: the past solid, what’s to come dotted, an amber ring where her dinner usually lands.</p></div>
+    <div class="rc"><span class="who">Granola · Apple Intelligence</span><h4>AI text you can tell apart</h4><p>Granola sets model text in grey; Apple marks summaries in italics. Sources stay one tap away.</p><p class="then">Model sentences in A and E are set in italic Newsreader, with their sources as chips.</p></div>
+    <div class="rc"><span class="who">Visible · TendTail · Petivity · Owlet</span><h4>Tiny, forgiving, and free where it’s safety</h4><p>Visible asks once a day on a four step scale and the answer visibly sets tomorrow. TendTail’s reminders can be missed “without breaking anything”. Petivity’s alerts are always free; Owlet charges for interpretation, not for the alarm.</p><p class="then">C’s face has a precedent; R5 is what it bends. The floor and the vet list stay free in every direction.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="decide"><div class="wrap">
+  <div class="sh"><h2>What I need from you</h2><p class="lead">Five rulings. The first decides what round 2 draws; the second can start before any Home is chosen. Each option that differs visually is drawn above.</p></div>
+  <div class="dec">
+    <div class="db"><div><h4>Which first question wins</h4><p class="id">R-1</p></div><dl><dt>Deciding</dt><dd>Which directions round 2 turns into one proposal.</dd><dt>Options</dt><dd>One of A to E as drawn; or a blend: B’s day on top, D’s list below it, A’s leads one tap down; or two to take further side by side.</dd><dt>Recommend</dt><dd><span class="rec">The blend.</span> The day answers the moment you log, the list answers the visit, and the case gives the Signal a job without putting a model on Home.</dd><dt>Consequence</dt><dd>Round 2 draws one Home; C’s face and E’s conversation are folded in where they earn it, or parked.</dd><dt>Forecast</dt><dd>Discovery: one more round, then a spec.</dd></dl></div>
+    <div class="db"><div><h4>Make the Signal aware of care, now</h4><p class="id">R-2</p></div><dl><dt>Deciding</dt><dd>Whether the four rules become a spec ahead of any Home redesign.</dd><dt>Options</dt><dd>Spec now; or wait for round 2.</dd><dt>Recommend</dt><dd><span class="rec">Now.</span> The Signal yells on today’s Home whatever Home becomes, and the care state that fixes most of it (EN-9) is built and dark.</dd><dt>Consequence</dt><dd>A visit resets the clock; “worth booking a vet visit” stops after a visit; findings land on the vet list. Extends the care state spec; unseats no ruling.</dd><dt>Forecast</dt><dd>4 rows.</dd></dl></div>
+    <div class="db"><div><h4>How far the model goes</h4><p class="id">R-3</p></div><dl><dt>Deciding</dt><dd>Whether a model may reason over the record (A) or front the app (E), beyond phrasing.</dd><dt>Options</dt><dd>Phrasing only, as today; leads with cited rows (A); the conversation (E).</dd><dt>Recommend</dt><dd><span class="rec">Leads with cited rows,</span> behind the adversarial review and the clinical guardrails. E’s logging by sentence as a later experiment.</dd><dt>Consequence</dt><dd>The guardrails extend from single incident reads to leads. Logging by sentence would need to be free, which Ask is not today.</dd></dl></div>
+    <div class="db"><div><h4>How Noticed asks</h4><p class="id">R-4</p></div><dl><dt>Deciding</dt><dd>How a look gets asked, now that the current ask stopped on Nov 7.</dd><dt>Options</dt><dd>C’s face; after an incident; at dinner; two of these together.</dd><dt>Recommend</dt><dd><span class="rec">After an incident and at dinner, words only.</span> Both ride a moment you already have, and R5 stands.</dd><dt>Consequence</dt><dd>Noticed leaves Home’s header for the moments. The face waits for evidence that the words alone don’t bring you back.</dd></dl></div>
+    <div class="db"><div><h4>The tabs</h4><p class="id">R-5</p></div><dl><dt>Deciding</dt><dd>Where visits, medicines and documents live.</dd><dt>Options</dt><dd>Today’s four; Home · Record · Care · Nyx; two tabs; visits first.</dd><dt>Recommend</dt><dd><span class="rec">The Care tab.</span> Every direction needs it, and it is the direct fix for “buried in the profile”.</dd><dt>Consequence</dt><dd>The Foods tab moves into Nyx and History becomes Record; the trial awareness spec names the Foods tab, so it is a spec edit and yours.</dd></dl></div>
+  </div>
+</div></section>
+
+<footer class="band"><div class="wrap foot">
+  <p>Round 1 · exploratory · Thursday, Dec 3, 2026. Every count is Nyx’s real record, pulled for this round and frozen at 6:41 PM. The page is the source: <code>docs/culprit-home-next-mockups.html</code>. Research: <code>docs/research/2026-12-home-next-competitive-scan.md</code> and <code>docs/research/2026-12-home-next-design-inspiration.md</code>. The round’s trail: <span id="cul">Linear, Home v2</span>.</p>
+</div></footer>
+</main>
+<div class="fullbar" id="fullBar"><div class="seg" id="segFull" role="tablist" aria-label="Five directions"></div><button class="fbx" id="closeFull" type="button">Done</button></div>
+<script>
+(() => {
+'use strict';
+/* ═══ DATA: Nyx's real record, frozen at 6:41 PM, Thursday Dec 3, 2026 (America/Chicago) ═══
+   Pulled from production for this round. Counts below are the record's, not estimates. */
+const NOW = 18 * 60 + 41;
+const D = {
+  pet: 'Nyx',
+  clinic: 'Completely Cat Clinic',
+  foods: {
+    rcd:   { name: 'Royal Canin PR, Dry',  kind: 'Kibble · rabbit', usual: 'Most evenings' },
+    rcw:   { name: 'Royal Canin PR, Wet',  kind: 'Wet · rabbit',    usual: 'Most mornings' },
+    koha:  { name: 'KOHA Rabbit Au Jus',   kind: 'Wet · rabbit' },
+    inst:  { name: 'Instinct Rabbit Paté', kind: 'Wet · rabbit' },
+    rayne: { name: 'Rayne Rabbit jerky',   kind: 'Treat · rabbit' },
+  },
+  meds: {
+    pred: { name: 'Prednisolone 5 mg',   sub: 'Every other day · given today 7:42 AM', next: 'Next dose Saturday' },
+    azi:  { name: 'Azithromycin 250 mg', sub: 'Last given Dec 2 · 5 doses logged', flag: 'Not a course in her list yet' },
+    zyr:  { name: 'Zyrtec 5 mg',         sub: 'Last given Nov 21' },
+    moto: { name: 'Motozol ear drops',   sub: 'Last given Nov 23' },
+  },
+  syms: [['vomit', 'Vomit'], ['cough', 'Cough'], ['sneeze', 'Sneeze'], ['diarrhea', 'Diarrhea'], ['itch', 'Itch'], ['noteat', 'Not eating'], ['lethargy', 'Low energy'], ['other', 'Something else']],
+  // index 0 is today; each step back is one day
+  days: [
+    { d: 'Thursday', date: 'Dec 3', rows: [
+      { m: 462, k: 'meal', food: 'koha', what: 'KOHA Rabbit Au Jus', sub: 'Wet · breakfast' },
+      { m: 462, k: 'med', what: 'Prednisolone 5 mg', sub: 'Every other day · next Saturday' },
+      { m: 737, k: 'meal', food: 'rayne', what: 'Rayne Rabbit jerky', sub: 'Treat' },
+      { m: 799, k: 'sym', what: 'Cough', sub: 'One episode' },
+    ] },
+    { d: 'Wednesday', date: 'Dec 2', rows: [
+      { m: 339, k: 'meal', what: 'Royal Canin PR, Dry', sub: 'Kibble' },
+      { m: 445, k: 'meal', what: 'Royal Canin PR, Dry', sub: 'Kibble' },
+      { m: 479, k: 'meal', what: 'Royal Canin PR, Wet', sub: 'Wet' },
+      { m: 479, k: 'med', what: 'Azithromycin 250 mg', sub: 'Dose 5 logged' },
+    ], tail: 'Nothing logged after 7:59 AM.' },
+    { d: 'Tuesday', date: 'Dec 1', rows: [
+      { m: 433, k: 'meal', what: 'Royal Canin PR, Dry', sub: 'Kibble' },
+      { m: 433, k: 'meal', what: 'Royal Canin PR, Wet', sub: 'Wet' },
+      { m: 433, k: 'med', what: 'Prednisolone 5 mg', sub: 'Every other day' },
+    ], tail: 'Nothing logged after 7:13 AM.' },
+    { d: 'Monday', date: 'Nov 30', rows: [
+      { m: 753, k: 'meal', what: 'Royal Canin PR, Wet', sub: 'Wet' },
+      { m: 1113, k: 'meal', what: 'Royal Canin PR, Dry', sub: 'Kibble' },
+    ] },
+    { d: 'Sunday', date: 'Nov 29', rows: [
+      { m: 144, k: 'meal', what: 'Rayne Rabbit jerky', sub: 'Treat' },
+      { m: 415, k: 'meal', what: 'Instinct Rabbit Paté', sub: 'Wet' },
+      { m: 415, k: 'med', what: 'Prednisolone 5 mg', sub: 'Every other day' },
+      { m: 657, k: 'sym', what: 'Sneeze', sub: '“Directly after using litter box”' },
+      { m: 676, k: 'sym', what: 'Sneeze', sub: '' },
+      { m: 725, k: 'sym', what: 'Congested', sub: 'Logged as something else' },
+      { m: 802, k: 'meal', what: 'Royal Canin PR, Wet', sub: 'Wet' },
+      { m: 821, k: 'sym', what: 'Sneeze', sub: '' },
+      { m: 861, k: 'meal', what: 'Royal Canin PR, Dry', sub: 'Kibble' },
+      { m: 1095, k: 'meal', what: 'Royal Canin PR, Dry', sub: 'Kibble' },
+      { m: 1190, k: 'meal', what: 'Royal Canin PR, Dry', sub: 'Kibble' },
+    ] },
+  ],
+  ghost: { m: 1110, food: 'rcd', what: 'Royal Canin PR, Dry', sub: 'Most evenings, around 6:30' },
+  // weekly counts, weeks starting Monday, Jul 13 to Nov 30 (the last week runs Mon to Thu)
+  weeks: ['Jul 13', 'Jul 20', 'Jul 27', 'Aug 3', 'Aug 10', 'Aug 17', 'Aug 24', 'Aug 31', 'Sep 7', 'Sep 14', 'Sep 21', 'Sep 28', 'Oct 5', 'Oct 12', 'Oct 19', 'Oct 26', 'Nov 2', 'Nov 9', 'Nov 16', 'Nov 23', 'Nov 30'],
+  vomit:  [1, 2, 2, 2, 0, 1, 1, 1, 3, 2, 4, 0, 1, 3, 0, 6, 4, 2, 1, 1, 0],
+  cough:  [3, 0, 2, 5, 5, 2, 2, 2, 2, 2, 1, 2, 0, 0, 1, 0, 1, 3, 0, 0, 1],
+  sneeze: [0, 2, 2, 0, 1, 3, 1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 6, 5, 5, 0],
+  meals:  [37, 66, 38, 30, 35, 42, 50, 25, 47, 31, 29, 37, 33, 32, 58, 41, 44, 28, 25, 14, 9],
+  weights: [['Jun 15', 9.70], ['Sep 16', 8.22], ['Nov 14', 8.14]],
+  // the 19 days since the Nov 14 visit against the 19 days before it
+  since: { vomit: [2, 12], sneeze: [11, 6], cough: [2, 3], meals: [52, 109] },
+  // Noticed, Sep 22 to Nov 7; p = played or lively, u = nothing unusual, h = a concern word that day
+  looks: { '09-22': 'u', '09-23': 'u', '09-24': 'u', '09-25': 'h', '09-26': 'p', '10-03': 'u', '10-06': 'u', '10-08': 'p', '10-11': 'u', '10-13': 'u', '10-20': 'p', '10-21': 'p', '10-23': 'p', '10-27': 'u', '10-28': 'p', '11-06': 'u', '11-07': 'p' },
+  catWords: [['subdued', 'Off'], ['sleeping_more', 'Sleeping more'], ['hiding', 'Hiding'], ['not_grooming', 'Not grooming'], ['lip_licking', 'Lip-licking'], ['outside_box', 'Outside the box'], ['lively', 'Lively'], ['played', 'Played']],
+  concernWords: ['subdued', 'sleeping_more', 'hiding', 'not_grooming', 'lip_licking', 'outside_box'],
+  vetList: [
+    { id: 'sneeze', src: 'From the record', h: 'Sneezing is up', b: '11 sneezes in the 19 days since your visit, 6 in the 19 before, 3 in all of October. One came directly after the litter box (Nov 29), and she was congested that day.' },
+    { id: 'vomit', src: 'From the record', h: 'Vomiting since the visit', b: '2 in 19 days, 12 in the 19 before. Half as many meals were logged, so the count may be low. 9 of the 18 since Oct 9 came within 6 minutes of a meal.' },
+    { id: 'weight', src: 'From the record', h: 'Weight', b: '9.7 lb in June, 8.2 in September, 8.1 at your visit. About 16% down since June. Is that worth a workup?' },
+    { id: 'cough', src: 'From the record', h: 'Coughing', b: '2 logged since the visit. You described daily coughing to Dr Coleman. If it is still daily, the record is missing most of it.' },
+    { id: 'polyps', src: 'Still open from Nov 14', h: 'Ear polyps?', b: 'You asked at the visit. Nothing in the record answers it yet.' },
+    { id: 'tests', src: 'Still open from Nov 14', h: 'Any more tests worth running?', b: 'Also asked at the visit. No answer in the record.' },
+  ],
+};
+
+/* ═══ ICONS (24 grid, stroked) ═══ */
+const P = {
+  plus: 'M12 5v14M5 12h14', back: 'M15 18l-6-6 6-6', chev: 'M9 18l6-6-6-6', x: 'M6 6l12 12M18 6L6 18', check: 'M5 12.5l4.5 4.5L19 7.5',
+  meal: 'M3.5 11h17a8.5 8.5 0 0 1-17 0zM9 4.5c0 1.2-1 1.6-1 2.8M13 4.5c0 1.2-1 1.6-1 2.8M17 4.5c0 1.2-1 1.6-1 2.8',
+  sym: 'M3 12h3.5l2.2-5.5 4.6 11 2.2-5.5H21',
+  med: 'M10.6 20.4a4.9 4.9 0 0 1-7-7l6-6a4.9 4.9 0 0 1 7 7zM8.6 8.6l6.8 6.8',
+  look: 'M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12s-3.5 6.5-9.5 6.5S2.5 12 2.5 12zM12 14.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2z',
+  weight: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8.2 10.5a3.8 3.8 0 0 1 7.6 0zM12 10.5l1.6-2.2',
+  note: 'M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17zM14.5 7.5l2 2',
+  doc: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4',
+  visit: 'M6 3.5v4.5a4 4 0 0 0 8 0V3.5M10 12v2.5a5 5 0 0 0 10 0V12.5M20 12.5a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z',
+  home: 'M4 10.5L12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z',
+  record: 'M4 5h16M4 10h16M4 15h10M4 20h7',
+  care: 'M12 20.5s-7.5-4.4-7.5-10.2A4.4 4.4 0 0 1 12 7.6a4.4 4.4 0 0 1 7.5 2.7c0 5.8-7.5 10.2-7.5 10.2zM12 10.5v5M9.5 13h5',
+  cat: 'M5 10.5L4.2 3.8l5 3.3a9 9 0 0 1 5.6 0l5-3.3-.8 6.7A7.6 7.6 0 1 1 5 10.5zM9.3 13.2h.01M14.7 13.2h.01M11 16.3l1 .7 1-.7',
+  mic: 'M12 3.5a3 3 0 0 0-3 3V12a3 3 0 0 0 6 0V6.5a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5',
+  send: 'M12 19V5.5M6 11.5l6-6 6 6',
+  cal: 'M5 5.5h14a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1zM4 10h16M8.5 3.5v3.5M15.5 3.5v3.5',
+  phone: 'M6.6 3.5h2.6l1.8 4.6-2.3 1.4a10.5 10.5 0 0 0 5.8 5.8l1.4-2.3 4.6 1.8v2.6a1.9 1.9 0 0 1-2 1.9A15.5 15.5 0 0 1 4.7 5.5a1.9 1.9 0 0 1 1.9-2z',
+  share: 'M12 15V3.5M7.5 8L12 3.5 16.5 8M5 13.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-5.5',
+  flask: 'M9.5 3.5h5M10.5 3.5v6l-5.2 8.6a1.6 1.6 0 0 0 1.4 2.4h10.6a1.6 1.6 0 0 0 1.4-2.4l-5.2-8.6v-6M7.6 15h8.8',
+  list: 'M4 7.2l1.8 1.8 3-3.2M4 15.2l1.8 1.8 3-3.2M12 8h8M12 16h8',
+  spark: 'M12 3.5l1.7 5.1 5.3 1.6-5.3 1.7L12 17l-1.7-5.1-5.3-1.7 5.3-1.6z',
+  drop: 'M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0c0-4.2 6-10.6 6-10.6z',
+  more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
+  moon: 'M19.5 14.2A8 8 0 1 1 9.8 4.5a6.4 6.4 0 0 0 9.7 9.7z',
+  photo: 'M4 7.5h3l1.6-2.5h6.8L17 7.5h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1zM12 16.2a3.4 3.4 0 1 0 0-6.8 3.4 3.4 0 0 0 0 6.8z',
+  pin: 'M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11zM12 12.3a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z',
+};
+const ic = (n, s = 22, w = 1.75) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const GLY = { meal: ['g-meal', 'meal'], med: ['g-med', 'med'], sym: ['g-sym', 'sym'], look: ['g-look', 'look'], weight: ['g-look', 'weight'] };
+const gly = (k, s = 34) => { const g = GLY[k] || GLY.look; return `<span class="gly ${g[0]}" style="width:${s}px;height:${s}px">${ic(g[1], Math.round(s * 0.52))}</span>`; };
+const clock = (m) => { let h = Math.floor(m / 60), mm = m % 60; const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${String(mm).padStart(2, '0')} ${ap}`; };
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const h = (s) => { const t = document.createElement('template'); t.innerHTML = s.trim(); return t.content.firstElementChild; };
+
+/* ═══ ENGINE: one Proto per phone; state, layers, sheets, the + button ═══ */
+const W = 390, HH = 844;
+const FAN = [['meal', 'Meal', 'g-meal', 'meal', 'Usual: RC PR, Dry'], ['sym', 'Symptom', 'g-sym', 'sym', ''], ['med', 'Medication', 'g-med', 'med', 'Pred given'], ['more', 'More', 'g-look', 'more', '']];
+const INTAKE = { all: 'Ate it all', most: 'Ate most', some: 'Left some', none: 'Didn’t eat' };
+const SCR = {}, SHEET = {}, HOME = {}, ACT = {};
+
+function freshState(dir) {
+  return {
+    dir, today: clone(D.days[0].rows), dinner: false, blood: false, declined: false, last: null,
+    dayOff: 0, face: null, words: [], looked: false,
+    vl: { on: Object.fromEntries(D.vetList.map((v) => [v.id, true])), open: null, extra: [] },
+    chat: [], chips: null, busy: false, saved: {}, listening: false,
+    tests: {}, onList: {}, meal: { food: 'rcd', intake: null }, medWarn: null, sheet: null,
+  };
+}
+
+class Proto {
+  constructor(host, o) {
+    this.host = host;
+    this.o = Object.assign({ dir: 'A', w: 340, hgt: HH, inert: false, script: null }, o || {});
+    this.mount();
+  }
+  mount() {
+    clearTimeout(this.tt); clearTimeout(this.bt);
+    this.s = freshState(this.o.dir);
+    this.stack = []; this.fanOn = false;
+    this.host.innerHTML = '';
+    this.dev = h(`<div class="dev"><div class="scrw"><div class="app" lang="en"></div></div></div>`);
+    this.host.appendChild(this.dev);
+    this.app = this.dev.querySelector('.app');
+    this.app.innerHTML = `
+      <div class="sb"><span>6:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="currentColor"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="currentColor"/><rect x="10" y="3" width="3" height="9" rx="1" fill="currentColor"/><rect x="15" y="0" width="3" height="12" rx="1" fill="currentColor"/></svg><svg width="16" height="12" viewBox="0 0 16 12"><path d="M8 11.5l2.2-2.6a3.2 3.2 0 0 0-4.4 0zM3.3 6.2a6.8 6.8 0 0 1 9.4 0l1.6-1.8a9.2 9.2 0 0 0-12.6 0zM.4 3a11 11 0 0 1 15.2 0" fill="currentColor"/></svg><svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="16" height="9" rx="2" fill="currentColor"/><path d="M25 4.5v4c.8-.3 1.4-1.1 1.4-2s-.6-1.7-1.4-2z" fill="currentColor" opacity=".45"/></svg></span></div>
+      <div class="stage"></div>
+      <nav class="tb">${[['home', 'Home', 'home'], ['record', 'Record', 'record'], ['care', 'Care', 'care'], ['nyx', 'Nyx', 'cat']].map(([id, l, i]) => `<button data-a="tab:${id}" data-t="${id}">${ic(i, 24)}<span>${l}</span></button>`).join('')}</nav>
+      <div class="veil" data-a="veil"></div>
+      <div class="fan">${FAN.map(([k, l, g, i, f]) => `<button data-a="fan:${k}"><span class="gly ${g}">${ic(i, 17)}</span>${l}${f ? `<span class="ft">${f}</span>` : ''}</button>`).join('')}</div>
+      <button class="fab" data-a="fab" aria-label="Log something">${ic('plus', 28, 2.2)}</button>
+      <div class="shade" data-a="shade"></div>
+      <div class="sheet" role="dialog"></div>
+      <div class="toast" role="status"></div>`;
+    this.stage = this.app.querySelector('.stage');
+    this.sheetEl = this.app.querySelector('.sheet');
+    this.shadeEl = this.app.querySelector('.shade');
+    this.toastEl = this.app.querySelector('.toast');
+    this.size(this.o.w, this.o.hgt);
+    if (this.o.inert) { this.app.inert = true; this.app.style.pointerEvents = 'none'; }
+    else if (!this.bound) { this.host.addEventListener('click', (e) => this.onClick(e)); this.bound = true; }
+    if (this.o.dir === 'E') ACT.E(this, 'init');
+    this.tab('home');
+    if (this.o.script) {
+      this.instant = true; this.app.classList.add('inst');
+      for (const st of this.o.script) this.act(st[0], st[1] || '');
+      this.app.getBoundingClientRect();
+      this.app.classList.remove('inst'); this.instant = false;
+    }
+  }
+  size(w, hgt) {
+    const sc = w / W; this.o.w = w; this.o.hgt = hgt || HH;
+    this.dev.style.setProperty('--s', sc);
+    const scr = this.dev.querySelector('.scrw');
+    scr.style.width = `${w}px`; scr.style.height = `${this.o.hgt * sc}px`;
+    this.app.style.height = `${this.o.hgt}px`;
+    this.app.style.transform = `scale(${sc})`;
+  }
+  setDir(d) { this.o.dir = d; this.mount(); }
+  onClick(e) {
+    const t = e.target.closest('[data-a]');
+    if (!t || !this.app.contains(t) || t.disabled) return;
+    e.preventDefault();
+    const raw = t.dataset.a, i = raw.indexOf(':');
+    this.act(i < 0 ? raw : raw.slice(0, i), i < 0 ? '' : raw.slice(i + 1), t);
+  }
+  /* first render of a layer animates; a refresh never re-plays the draw-in */
+  an(c) { return this.first ? c : ''; }
+  screen(id, arg) {
+    if (id === 'home') return HOME[this.o.dir](this);
+    return (SCR[id] || SCR.missing)(this, arg);
+  }
+  layer(id, arg) {
+    this.first = true;
+    const r = this.screen(id, arg);
+    this.first = false;
+    const el = h(`<div class="lay${r.push ? ' push' : ''}${r.night ? ' night' : ''}">${r.night ? '<div class="aur"></div>' : ''}${r.push ? `<div class="nav"><button class="bk" data-a="back" aria-label="Back">${ic('back', 24, 2)}</button><div class="nt">${r.title || ''}</div><span></span></div>` : ''}<div class="sc">${r.html}</div>${r.over || ''}</div>`);
+    const L = { id, arg, el, r };
+    if (r.after) setTimeout(() => r.after(el, this), 0);
+    return L;
+  }
+  tab(t) {
+    this.fan(false); this.closeSheet();
+    this.s.tab = t;
+    this.stage.innerHTML = '';
+    const L = this.layer(t === 'home' ? 'home' : t);
+    this.stage.appendChild(L.el);
+    this.stack = [L];
+    this.sync();
+  }
+  push(id, arg) {
+    this.fan(false); this.closeSheet();
+    const L = this.layer(id, arg), prev = this.stack[this.stack.length - 1];
+    L.el.classList.add('in');
+    this.stage.appendChild(L.el);
+    this.stack.push(L);
+    L.el.getBoundingClientRect();
+    L.el.classList.remove('in');
+    prev.el.classList.add('under');
+    this.sync();
+  }
+  back() {
+    if (this.stack.length < 2) return;
+    const L = this.stack.pop(), prev = this.stack[this.stack.length - 1];
+    L.el.classList.add('out'); prev.el.classList.remove('under');
+    setTimeout(() => L.el.remove(), this.instant ? 0 : 420);
+    this.refresh(); this.sync();
+  }
+  refresh() {
+    for (const L of this.stack) {
+      const r = this.screen(L.id, L.arg), sc = L.el.querySelector('.sc'), top = sc.scrollTop;
+      sc.innerHTML = r.html; sc.scrollTop = top;
+      const ov = L.el.querySelector('.over');
+      if (ov && r.over) ov.outerHTML = r.over;
+      L.r = r; if (r.after) r.after(L.el, this);
+    }
+    if (this.s.sheet) this.resheet();
+  }
+  sync() {
+    const top = this.stack[this.stack.length - 1], pushed = !!top.r.push, night = !!top.r.night;
+    this.app.classList.toggle('sbl', night);
+    const tb = this.app.querySelector('.tb');
+    tb.classList.toggle('hide', pushed); tb.classList.toggle('dk', night);
+    tb.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.t === this.s.tab));
+    this.app.querySelector('.fab').classList.toggle('hide', pushed);
+  }
+  fan(on) { this.fanOn = !!on; this.app.classList.toggle('fanon', this.fanOn); }
+  openSheet(kind, arg) {
+    this.fan(false);
+    this.s.sheet = { kind, arg };
+    this.sheetEl.innerHTML = this.sheetHtml();
+    this.sheetEl.classList.add('on'); this.shadeEl.classList.add('on');
+  }
+  sheetHtml() {
+    const r = SHEET[this.s.sheet.kind](this, this.s.sheet.arg);
+    return `<div class="hd"><i></i><div class="ttl"><b>${r.title}</b><span>${r.sub || ''}</span></div></div><div class="bd">${r.html}</div>`;
+  }
+  resheet() { if (!this.s.sheet) return; const bd = this.sheetEl.querySelector('.bd'), top = bd ? bd.scrollTop : 0; this.sheetEl.innerHTML = this.sheetHtml(); const nb = this.sheetEl.querySelector('.bd'); if (nb) nb.scrollTop = top; }
+  closeSheet() { this.s.sheet = null; this.s.medWarn = null; this.sheetEl.classList.remove('on'); this.shadeEl.classList.remove('on'); }
+  toast(title, sub, undo) {
+    if (this.instant) return;
+    this.toastEl.innerHTML = `<span class="tg">${ic('check', 20, 2.2)}</span><div><b>${title}</b><span>${sub || ''}</span></div>${undo ? '<button data-a="undo">Undo</button>' : '<span></span>'}`;
+    this.toastEl.classList.add('on');
+    clearTimeout(this.tt); this.tt = setTimeout(() => this.toastEl.classList.remove('on'), 3600);
+  }
+  log(row) {
+    row.m = NOW; row.fresh = true;
+    this.s.last = { row, dinner: this.s.dinner, declined: this.s.declined };
+    this.s.today.push(row);
+    if (row.k === 'meal') this.s.dinner = true;
+    this.refresh();
+  }
+  undo() {
+    const L = this.s.last; if (!L) return;
+    this.s.today = this.s.today.filter((r) => r !== L.row);
+    this.s.dinner = L.dinner; this.s.declined = L.declined; this.s.last = null;
+    this.toastEl.classList.remove('on');
+    this.refresh();
+  }
+  saveMeal(quiet) {
+    const s = this.s, f = D.foods[s.meal.food], it = s.meal.intake;
+    this.closeSheet();
+    this.log({ k: 'meal', food: s.meal.food, what: f.name, sub: it ? INTAKE[it] : f.kind.split(' · ')[0] });
+    if (it === 'none') { s.declined = true; this.refresh(); }
+    this.toast(it === 'none' ? 'Logged: she didn’t eat' : 'Dinner logged', `${f.name} · ${clock(NOW)}`, true);
+    if (!quiet && ACT[this.o.dir]) ACT[this.o.dir](this, 'logged', 'meal');
+  }
+  blood() {
+    if (this.s.blood) return;
+    this.closeSheet(); this.fan(false);
+    this.s.blood = true;
+    if (this.stack.length > 1 || this.s.tab !== 'home') this.tab('home');
+    this.log({ k: 'sym', what: 'Vomit', sub: 'Blood in it', blood: true });
+    this.stack[0].el.querySelector('.sc').scrollTop = 0;
+  }
+  act(a, arg, el) {
+    const s = this.s;
+    switch (a) {
+      case 'fab': return this.fan(!this.fanOn);
+      case 'veil': return this.fan(false);
+      case 'fan': if (arg === 'meal') s.meal = { food: 'rcd', intake: null }; return this.openSheet(arg);
+      case 'sheet': if (arg === 'meal') s.meal = { food: s.meal.food || 'rcd', intake: null }; return this.openSheet(arg);
+      case 'shade': case 'close': return this.closeSheet();
+      case 'tab': return this.tab(arg);
+      case 'push': { const i = arg.indexOf('|'); return this.push(i < 0 ? arg : arg.slice(0, i), i < 0 ? '' : arg.slice(i + 1)); }
+      case 'back': return this.back();
+      case 'food': s.meal.food = arg; return this.resheet();
+      case 'intake': s.meal.intake = s.meal.intake === arg ? null : arg; return this.resheet();
+      case 'saveMeal': return this.saveMeal();
+      case 'ghost': s.meal = { food: D.ghost.food, intake: null }; return this.openSheet('dinner');
+      case 'eat': s.meal = { food: s.meal.food || D.ghost.food, intake: arg }; return this.saveMeal();
+      case 'sym': {
+        const lab = (D.syms.find((x) => x[0] === arg) || [0, 'Symptom'])[1];
+        this.closeSheet(); this.log({ k: 'sym', what: lab, sub: 'Logged now' });
+        this.toast(`${lab} logged`, `${clock(NOW)} · add a photo or a note from the entry`, true);
+        if (ACT[this.o.dir]) ACT[this.o.dir](this, 'logged', arg);
+        return;
+      }
+      case 'med': {
+        if (arg === 'pred' && s.medWarn !== 'pred') { s.medWarn = 'pred'; return this.resheet(); }
+        const m = D.meds[arg]; this.closeSheet();
+        this.log({ k: 'med', what: m.name, sub: 'Given' });
+        return this.toast('Dose logged', `${m.name} · ${clock(NOW)}`, true);
+      }
+      case 'word': {
+        if (arg === 'none') s.words = s.words.includes('none') ? [] : ['none'];
+        else { s.words = s.words.filter((w) => w !== 'none'); s.words = s.words.includes(arg) ? s.words.filter((w) => w !== arg) : s.words.concat(arg); }
+        return s.sheet ? this.resheet() : this.refresh();
+      }
+      case 'lookSave': {
+        s.looked = true;
+        const after = s.sheet && s.sheet.kind !== 'look';
+        this.closeSheet(); this.refresh();
+        return this.toast(after ? 'Saved, with how she seems' : 'Noticed saved', 'Your first look since Nov 7');
+      }
+      case 'undo': return this.undo();
+      case 'call': return this.toast(`Calling ${D.clinic}`, 'The prototype stops here.');
+      case 'nd': return this.toast('Not drawn in this round', arg || 'The idea is in the notes beside the phone.');
+      case 'blood': return this.blood();
+      default: {
+        const f = ACT[this.o.dir];
+        if (f && f(this, a, arg, el) !== false) return;
+        return this.toast('Not drawn in this round', 'The idea is in the notes beside the phone.');
+      }
+    }
+  }
+}
+
+/* ═══ SHARED PIECES ═══ */
+const hdr = (p, d, title) => `<div class="hdr"><div><div class="d">${d}</div><h1 class="sv">${title || D.pet}</h1></div><button class="av" data-a="tab:nyx" aria-label="Nyx’s profile">${ic('cat', 22)}</button></div>`;
+const floor = (p) => p.s.blood ? `<div class="floor" role="alert"><div class="row"><span class="gly fl">${ic('drop', 17)}</span><b>Nyx’s vomit had blood in it</b></div><p>That needs a call to your vet today.</p><button class="btn" data-a="call">${ic('phone', 18)} Call ${D.clinic}</button></div>` : '';
+const sec = (l, r) => `<div class="shd"><b>${l}</b>${r ? `<span>${r}</span>` : ''}</div>`;
+const short = (r) => `${r.what.split(' ')[0]} ${clock(r.m).replace(' AM', 'am').replace(' PM', 'pm')}`;
+
+/* Eaten today: the meals first, everything else on one line */
+const todayCard = (p, o = {}) => {
+  const s = p.s, meals = s.today.filter((r) => r.k === 'meal'), other = s.today.filter((r) => r.k !== 'meal');
+  return `<div class="card tcard${o.night ? ' nightc' : ''}">
+    <div class="row th"><span class="lbl">Eaten today</span><span class="sp"></span>${o.link === false ? '' : `<button class="lnk" data-a="${o.to || 'tab:record'}">${o.lt || 'Her record'}${ic('chev', 16)}</button>`}</div>
+    ${meals.map((r) => `<div class="tl${r.fresh ? ' fresh' : ''}"><span class="tm">${clock(r.m)}</span><span class="dot meal"></span><span class="wh"><b>${r.what}</b><span>${r.sub || ''}</span></span></div>`).join('')}
+    ${s.dinner ? '' : `<button class="tl ghost" data-a="ghost"><span class="tm">~6:30 PM</span><span class="dot gh"></span><span class="wh"><b>Dinner?</b><span>Usually ${D.ghost.what}</span></span><span class="pill">Log it</span></button>`}
+    ${other.length ? `<div class="also">Also today: ${other.map(short).join(' · ')}</div>` : ''}
+    ${s.declined ? `<div class="amber">She didn’t eat dinner. If she skips the next meal too, call your vet: in a cat, a day off food needs a call.</div>` : ''}
+  </div>`;
+};
+
+/* charts: every number owns a shape */
+const MONTHS = [[0, 'Jul'], [3, 'Aug'], [8, 'Sep'], [12, 'Oct'], [16, 'Nov']];
+function bars(vals, o = {}) {
+  const w = o.w || 350, hh = o.h || 80, top = o.top || 0, n = vals.length, gap = o.gap == null ? 3 : o.gap, max = o.max || Math.max(...vals, 1);
+  const bw = (w - gap * (n - 1)) / n, X = (i) => i * (bw + gap), base = top + hh, axis = o.axis ? 16 : 0;
+  let s = `<svg class="chart" viewBox="0 0 ${w} ${base + axis + 2}" width="100%" role="img" aria-label="${o.label || 'Weekly counts'}">`;
+  for (const b of o.bands || []) s += `<rect x="${X(b.from) - gap / 2}" y="${top}" width="${X(b.to) + bw - X(b.from) + gap}" height="${hh}" rx="3" fill="${b.c || 'var(--slw)'}"/>${b.l ? `<text x="${X(b.from) + 2}" y="${top + 10}" class="ct" fill="var(--sli)">${b.l}</text>` : ''}`;
+  vals.forEach((v, i) => {
+    const bh = v ? Math.max(3, (v / max) * (hh - 14)) : 0;
+    s += v ? `<rect class="${p0(o.an)}" style="animation-delay:${i * 22}ms" x="${X(i)}" y="${base - bh}" width="${bw}" height="${bh}" rx="${Math.min(3, bw / 2)}" fill="${o.color || 'var(--rs)'}" opacity="${o.fadeFrom != null && i >= o.fadeFrom ? 0.45 : 1}"/>`
+      : `<rect x="${X(i)}" y="${base - 1.5}" width="${bw}" height="1.5" rx=".75" fill="var(--line2)"/>`;
+  });
+  if (o.line) {
+    const lm = Math.max(...o.line), pts = o.line.map((v, i) => `${(X(i) + bw / 2).toFixed(1)},${(base - (v / lm) * (hh - 14)).toFixed(1)}`).join(' ');
+    s += `<polyline points="${pts}" fill="none" stroke="var(--tl)" stroke-width="1.6" stroke-linejoin="round" stroke-dasharray="3 3" opacity=".9"/>`;
+  }
+  for (const m of o.marks || []) {
+    const x = X(m.i) + bw / 2;
+    s += `<line x1="${x}" y1="${top}" x2="${x}" y2="${base}" stroke="var(--act)" stroke-width="1.2" stroke-dasharray="2 3"/><circle cx="${x}" cy="${base + (axis ? 0 : 0)}" r="3" fill="var(--act)"/>`;
+    if (m.l) s += `<text x="${Math.min(Math.max(x, 18), w - 18)}" y="${top - 4}" text-anchor="middle" class="ct" fill="var(--act)">${m.l}</text>`;
+  }
+  if (o.axis) for (const [i, l] of MONTHS) s += `<text x="${X(i)}" y="${base + 13}" class="ct" fill="var(--t3)">${l}</text>`;
+  return s + '</svg>';
+}
+const p0 = (x) => x || '';
+
+function weightChart(o = {}) {
+  const w = o.w || 350, hh = o.h || 110, pad = 26, pts = [[0, 9.70], [93, 8.22], [152, 8.14]], end = 171;
+  const X = (d) => pad + (d / end) * (w - pad * 2), Y = (kg) => 14 + (10 - kg) / 2.4 * (hh - 30);
+  let s = `<svg class="chart" viewBox="0 0 ${w} ${hh}" width="100%" role="img" aria-label="Weight, three readings">`;
+  [10, 9, 8].forEach((g) => { s += `<line x1="${pad}" x2="${w - pad}" y1="${Y(g)}" y2="${Y(g)}" stroke="var(--line)"/><text x="0" y="${Y(g) + 4}" class="ct" fill="var(--t3)">${g}</text>`; });
+  const path = pts.map(([d, kg], i) => `${i ? 'L' : 'M'}${X(d).toFixed(1)} ${Y(kg).toFixed(1)}`).join(' ');
+  s += `<path class="${o.an || ''}" style="--len:400" d="${path}" fill="none" stroke="var(--act)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+  s += `<path d="M${X(152)} ${Y(8.14)} L${X(end)} ${Y(8.14)}" stroke="var(--t4)" stroke-width="1.6" stroke-dasharray="3 4" fill="none"/><circle cx="${X(end)}" cy="${Y(8.14)}" r="5" fill="none" stroke="var(--am)" stroke-width="1.6"/><text x="${X(end)}" y="${Y(8.14) - 10}" text-anchor="middle" class="ct" fill="var(--ami)">now?</text>`;
+  pts.forEach(([d, kg], i) => { s += `<circle cx="${X(d)}" cy="${Y(kg)}" r="4.5" fill="#fff" stroke="var(--act)" stroke-width="2"/><text x="${X(d)}" y="${Y(kg) - 10}" text-anchor="${i === 0 ? 'start' : 'middle'}" class="ct b" fill="var(--ink)">${kg.toFixed(1)}</text><text x="${X(d)}" y="${hh - 2}" text-anchor="${i === 0 ? 'start' : 'middle'}" class="ct" fill="var(--t3)">${D.weights[i][0]}</text>`; });
+  return s + '</svg>';
+}
+
+/* B's rail: the whole day, the past solid, what's to come faint */
+function dayStrip(p, rows, isToday, an) {
+  const w = 350, x0 = 6, x1 = 344, y = 30, X = (m) => x0 + (m / 1440) * (x1 - x0);
+  let s = `<svg class="chart" viewBox="0 0 ${w} 58" width="100%" role="img" aria-label="Her day">`;
+  const nx = isToday ? X(NOW) : x1;
+  s += `<line x1="${x0}" x2="${nx}" y1="${y}" y2="${y}" stroke="var(--line2)" stroke-width="2" stroke-linecap="round"/>`;
+  if (isToday) s += `<line x1="${nx}" x2="${x1}" y1="${y}" y2="${y}" stroke="var(--line2)" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round"/>`;
+  [[0, '12a'], [360, '6a'], [720, '12p'], [1080, '6p'], [1440, '12a']].forEach(([m, l]) => { s += `<text x="${X(m)}" y="56" text-anchor="${m === 0 ? 'start' : m === 1440 ? 'end' : 'middle'}" class="ct" fill="var(--t4)">${l}</text>`; });
+  const seen = {};
+  const col = { meal: 'var(--tl)', med: 'var(--sl)', sym: 'var(--rs)' };
+  rows.slice().sort((a, b) => a.m - b.m).forEach((r, i) => {
+    const k = Math.round(r.m / 12); seen[k] = (seen[k] || 0) + 1;
+    const yy = y - (seen[k] - 1) * 13;
+    s += `<circle class="${an || ''}" style="animation-delay:${i * 60}ms" cx="${X(r.m)}" cy="${yy}" r="${r.fresh ? 7 : 6}" fill="${r.blood ? 'var(--rsi)' : col[r.k] || 'var(--act)'}" stroke="#fff" stroke-width="2"/>`;
+  });
+  if (isToday && !p.s.dinner) s += `<circle cx="${X(D.ghost.m)}" cy="${y}" r="6" fill="#fff" stroke="var(--am)" stroke-width="2" stroke-dasharray="3 2.4"/>`;
+  if (isToday) s += `<line x1="${nx}" x2="${nx}" y1="${y - 18}" y2="${y + 10}" stroke="var(--act)" stroke-width="2" stroke-linecap="round"/><text x="${nx}" y="${y - 21}" text-anchor="middle" class="ct b" fill="var(--act)">now</text>`;
+  return s + '</svg>';
+}
+
+/* the moon-ground cat: ears, eyes and mouth carry the five faces */
+const FACES = ['Off', 'Quiet', 'Herself', 'Lively', 'Playful'];
+function catFace(i, on, size = 44, stroke) {
+  const tip = [[5, 27], [8, 19], [11, 12], [13, 8.5], [14, 6]][i];
+  const st = stroke || (on ? '#13112E' : '#F2EEE4'), fill = on ? '#F2EEE4' : 'none';
+  const eyes = [
+    'M21 37.5q3.5 1.6 7 0M36 37.5q3.5 1.6 7 0',
+    'M21 36.5q3.5-1.4 7 0q-3.5 1.6-7 0zM36 36.5q3.5-1.4 7 0q-3.5 1.6-7 0z',
+    'M21 36q3.5-3.2 7 0q-3.5 3.2-7 0zM36 36q3.5-3.2 7 0q-3.5 3.2-7 0z',
+    'M24.5 32.4a3.6 3.6 0 1 1 0 7.2a3.6 3.6 0 1 1 0-7.2zM39.5 32.4a3.6 3.6 0 1 1 0 7.2a3.6 3.6 0 1 1 0-7.2z',
+    'M24.5 31.6a4.4 4.4 0 1 1 0 8.8a4.4 4.4 0 1 1 0-8.8zM39.5 31.6a4.4 4.4 0 1 1 0 8.8a4.4 4.4 0 1 1 0-8.8z',
+  ][i];
+  const mouth = i === 0 ? 'M29 47q3-1.4 6 0' : i === 4 ? 'M28.5 45q1.75 2.6 3.5 0q1.75 2.6 3.5 0' : 'M29 45.5q1.5 1.5 3 0q1.5 1.5 3 0';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><path d="M14 29 L${tip[0]} ${tip[1]} L25 22 Q32 19.5 39 22 L${64 - tip[0]} ${tip[1]} L50 29 Q55 36 52 43 Q47 54 32 54.5 Q17 54 12 43 Q9 36 14 29z" fill="${fill}" stroke="${st}" stroke-width="2.2" stroke-linejoin="round"/><path d="${eyes}" fill="${i >= 2 ? st : 'none'}" stroke="${st}" stroke-width="2" stroke-linecap="round"/>${i === 4 ? `<circle cx="26" cy="34.6" r="1.3" fill="${on ? '#F2EEE4' : '#13112E'}"/><circle cx="41" cy="34.6" r="1.3" fill="${on ? '#F2EEE4' : '#13112E'}"/>` : ''}<path d="M30.6 41.5h2.8L32 43z" fill="${st}"/><path d="${mouth}" fill="none" stroke="${st}" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+}
+
+/* rows for lists */
+const lrow = (icon, cls, b, sub, a, right) => `<button class="lrow" ${a ? `data-a="${a}"` : 'data-a="nd"'}><span class="gly ${cls}">${ic(icon, 17)}</span><span class="lw"><b>${b}</b>${sub ? `<span>${sub}</span>` : ''}</span>${right || ic('chev', 18)}</button>`;
+
+/* ═══ SHEETS ═══ */
+SHEET.meal = (p) => ({ title: 'Meal', sub: `Now · ${clock(NOW)}`, html: `
+  <div class="lbl sl">Her usuals</div>
+  <div class="opts">${Object.entries(D.foods).map(([id, f]) => `<button class="opt${p.s.meal.food === id ? ' on' : ''}" data-a="food:${id}">${gly('meal', 32)}<span class="ow"><b>${f.name}</b><span>${f.usual ? `${f.usual} · ` : ''}${f.kind}</span></span><i class="rb"></i></button>`).join('')}</div>
+  <div class="lbl sl">How much did she eat? <em>Optional</em></div>
+  <div class="chips">${Object.entries({ all: 'All of it', most: 'Most', some: 'Some', none: 'None' }).map(([k, l]) => `<button class="chip${p.s.meal.intake === k ? ' on' : ''}" data-a="intake:${k}"><span class="ck">${ic('check', 14, 2.4)}</span>${l}</button>`).join('')}</div>
+  <div class="gap"></div><button class="btn" data-a="saveMeal">Log meal</button>` });
+SHEET.dinner = () => ({ title: 'Dinner', sub: `Now · ${clock(NOW)}`, html: `
+  <div class="pre">${gly('meal', 36)}<span class="ow"><b>${D.ghost.what}</b><span>Her usual · ${D.ghost.sub.toLowerCase()}</span></span><button class="lnk" data-a="sheet:meal">Change</button></div>
+  <div class="lbl sl">How much did she eat?</div>
+  <div class="eat3"><button class="btn" data-a="eat:all">Ate it all</button><button class="btn sec" data-a="eat:some">Left some</button><button class="btn sec" data-a="eat:none">Didn’t eat</button></div>
+  <p class="cap" style="margin-top:12px">In a cat, eating less can be the first sign she’s unwell, so it’s worth the tap.</p>` });
+SHEET.sym = () => ({ title: 'Symptom', sub: `Now · ${clock(NOW)}`, html: `<div class="grid2">${D.syms.map(([k, l]) => `<button class="tile" data-a="sym:${k}">${gly('sym', 30)}<b>${l}</b></button>`).join('')}</div><p class="cap" style="margin-top:14px">One tap logs it now. A photo or a note can follow from the entry.</p>` });
+SHEET.med = (p) => ({ title: 'Medication', sub: `Now · ${clock(NOW)}`, html: `
+  ${p.s.medWarn === 'pred' ? `<div class="warn"><b>Prednisolone was given at 7:42 AM today.</b><span>Every other day; the next dose is Saturday.</span><div class="row"><button class="btn sm" data-a="med:pred">Log another dose</button><button class="btn sm sec" data-a="close">Cancel</button></div></div>` : ''}
+  <div class="opts">${Object.entries(D.meds).map(([id, m]) => `<button class="opt" data-a="med:${id}">${gly('med', 32)}<span class="ow"><b>${m.name}</b><span>${m.sub}</span>${m.flag ? `<em class="flag">${m.flag}</em>` : ''}</span>${ic('chev', 18)}</button>`).join('')}</div>` });
+SHEET.more = () => ({ title: 'More', html: `<div class="grid2">${[['look', 'Noticed', 'How she seems', 'sheet:look'], ['weight', 'Weight', 'Last: 8.1 lb, Nov 14', 'nd:Weight logging, as today'], ['note', 'Note', 'Anything else', 'nd:Notes, as today'], ['visit', 'Vet visit', 'Add or book', 'nd:A visit lands in Care'], ['doc', 'Document', 'Scan or upload', 'nd:A document lands in Care'], ['photo', 'Photo', 'Of her, or a sample', 'nd:Photos, as today']].map(([i, l, s, a]) => `<button class="tile" data-a="${a}"><span class="gly g-look">${ic(i, 17)}</span><b>${l}</b><span>${s}</span></button>`).join('')}</div>` });
+const wordChips = (p) => `<div class="chips">${[['none', 'Nothing unusual']].concat(D.catWords).map(([k, l]) => `<button class="chip${p.s.words.includes(k) ? ' on' : ''}" data-a="word:${k}"><span class="ck">${ic('check', 14, 2.4)}</span>${l}</button>`).join('')}</div>`;
+SHEET.look = (p) => ({ title: 'Noticed', sub: 'Tonight', html: `<p class="sq sv">Anything you noticed about her today?</p>${wordChips(p)}<div class="gap"></div><button class="btn" data-a="lookSave">Save</button>` });
+SHEET.lookAfter = (p) => ({ title: 'Sneeze logged', sub: clock(NOW), html: `<div class="done">${ic('check', 18, 2.4)} Saved to her record</div><p class="sq sv">Otherwise, how does she seem?</p>${wordChips(p)}<div class="gap"></div><div class="row2"><button class="btn sec" data-a="close">Skip</button><button class="btn" data-a="lookSave">Save</button></div>` });
+SHEET.lookDinner = (p) => ({ title: 'Dinner logged', sub: `${D.ghost.what} · ${clock(NOW)}`, html: `<div class="done">${ic('check', 18, 2.4)} Ate it all</div><p class="sq sv">And how has she been today?</p>${wordChips(p)}<div class="gap"></div><div class="row2"><button class="btn sec" data-a="close">Skip</button><button class="btn" data-a="lookSave">Save</button></div>` });
+
+/* ═══ SHARED SCREENS: Record · Care · Nyx, and the screens they open ═══ */
+const trend = (p, l, n, vals, c, note) => `<div class="card trc"><div class="row"><span class="lbl">${l}</span><span class="sp"></span><span class="trn">${n}</span></div>${bars(vals, { w: 310, h: 54, gap: 2, color: c, an: p.an('grow'), marks: [{ i: 9 }, { i: 17 }], axis: true })}${note ? `<p class="cap">${note}</p>` : ''}</div>`;
+SCR.record = (p) => ({ html: `${hdr(p, 'Since July 13', 'Record')}
+  <div class="seg"><button class="on">Trends</button><button data-a="nd:Entries is today’s History list, unchanged">Entries</button></div>
+  <p class="cap lead2">Weekly counts. The dotted lines are the Sep 16 and Nov 14 visits.</p>
+  ${trend(p, 'Vomiting', '2 since the visit', D.vomit, 'var(--rs)')}
+  ${trend(p, 'Sneezing', '17 in 30 days', D.sneeze, 'var(--rs)')}
+  ${trend(p, 'Coughing', '2 since the visit', D.cough, 'var(--rs)')}
+  ${trend(p, 'Meals logged', '9 this week so far', D.meals, 'var(--tl)', 'When this drops, every chart above can read low. It halved after the visit.')}
+  <div class="card trc"><div class="row"><span class="lbl">Weight</span><span class="sp"></span><span class="trn">8.1 lb on Nov 14</span></div>${weightChart({ w: 310, h: 104, an: p.an('drawl') })}</div>` });
+SCR.care = (p) => ({ html: `${hdr(p, 'Visits, medicines, documents', 'Care')}
+  <div class="card nextv"><div class="row"><span class="gly g-look">${ic('cal', 17)}</span><span class="lw"><b>No visit booked</b><span>Last: Nov 14 with Dr Coleman, 19 days ago</span></span></div><div class="row2"><button class="btn sm" data-a="nd:Booking opens the clinic’s own booking, or saves a date you already have">Book a visit</button><button class="btn sm sec" data-a="push:report">Prepare the rundown</button></div></div>
+  ${sec('Visits', '2')}<div class="card list">${lrow('visit', 'g-look', 'Nov 14 · Dr Coleman', 'Vomiting and congestion', 'push:visit|nov14')}${lrow('visit', 'g-look', 'Sep 16 · Dr Miller', 'Potential ear infection · 8.22 lb', 'nd:Each visit opens as its own page')}</div>
+  ${sec('Medicines', '4')}<div class="card list">${Object.entries(D.meds).map(([id, m]) => lrow('med', 'g-med', m.name, m.flag ? `${m.sub} · <i class="fl2">${m.flag}</i>` : m.sub, 'nd:Each medicine opens its course and doses')).join('')}</div>
+  ${sec('Documents', '2')}<div class="card list">${lrow('doc', 'g-look', 'Prescription', 'Science Diet Rabbit · Jul 30 · PDF', 'nd:Opens the document')}${lrow('doc', 'g-look', 'Invoice', 'Sep 16 visit', 'nd:Opens the document')}<button class="lrow add" data-a="nd:Scan, photograph or upload">${ic('plus', 18)}<span class="lw"><b>Add a document</b><span>The Nov 14 discharge sheet isn’t here yet</span></span></button></div>
+  ${sec('Diet trial')}<div class="card list">${lrow('meal', 'g-meal', 'Rabbit elimination trial', 'Jul 26 to Oct 20 · 12 weeks · improved', 'nd:The trial’s own page, as today')}</div>
+  ${sec('Her vets')}<div class="card list">${lrow('phone', 'g-look', D.clinic, 'Dr Coleman · Dr Miller', 'call')}</div>` });
+SCR.nyx = (p) => ({ html: `<div class="pf"><div class="portrait sm">${catFace(2, true, 76)}</div><h1 class="sv">Nyx</h1><p class="cap">American Shorthair · 3 years · female</p></div>
+  <div class="stats3"><div><b>8.1 lb</b><span>Nov 14</span></div><div><b>Rabbit</b><span>only, since Oct</span></div><div><b>1,582</b><span>entries</span></div></div>
+  ${sec('Her foods', '5')}<div class="card list">${Object.values(D.foods).map((f) => lrow('meal', 'g-meal', f.name, f.usual ? `${f.usual} · ${f.kind}` : f.kind, 'nd:Her foods, as the Foods tab today')).join('')}</div>
+  ${sec('Noticed')}<div class="card list">${lrow('look', 'g-look', '17 evenings since Sep 22', 'Last look Nov 7', 'nd:Her looks over time')}</div>
+  ${sec('Settings')}<div class="card list">${lrow('share', 'g-look', 'Share her record with a vet', '', 'nd:Sharing, as today')}${lrow('doc', 'g-look', 'Export everything', '', 'nd:Export, as today')}</div>` });
+SCR.visit = (p) => ({ push: true, title: 'Nov 14 visit', html: `
+  <div class="k">Nov 14 · ${D.clinic}</div><h1 class="sv big">Vomiting and congestion</h1><p class="cap">Dr Coleman · in clinic</p>
+  <div class="card"><div class="lbl">What you asked</div><ul class="qs"><li>Is something besides a food allergy going on?</li><li>Is 1.8 vomits a week normal on rabbit alone?</li><li>Congestion, sneezing and a daily cough; Zyrtec isn’t helping</li><li>How concerned should we be about her weight?</li><li>Could it be ear polyps?</li><li>Are there more tests worth running?</li></ul></div>
+  <div class="card emp"><div class="lbl">What Dr Coleman said</div><p>Nothing written yet. Those answers would turn the list for the next visit from guesses into a plan.</p><div class="row2"><button class="btn sm sec" data-a="nd:Notes, typed or dictated">Add notes</button><button class="btn sm sec" data-a="nd:A photo of the discharge sheet, read into the visit">Photo of the sheet</button></div></div>
+  <div class="card"><div class="lbl">Medicines since the visit</div><p class="sm">Prednisolone again: daily from Nov 14, every other day from Nov 25. Azithromycin 250 mg from Nov 22, 5 doses logged.</p><div class="amber">Neither is a course in her list, so Culprit can’t count doses or say when they end.</div><button class="btn sm" data-a="nd:Adds both as courses" style="margin-top:12px">Add both courses</button></div>
+  <div class="card"><div class="lbl">Since this visit · 19 days</div>${sinceGrid()}</div>` });
+const sinceGrid = () => `<div class="since">${[['Vomiting', D.since.vomit], ['Sneezing', D.since.sneeze], ['Coughing', D.since.cough], ['Meals logged', D.since.meals]].map(([l, [a, b]]) => `<div class="st"><span class="lbl">${l}</span><b class="num">${a}</b><span class="cap">${b} in the 19 days before</span><i class="sb2"><i style="width:${Math.round((a / Math.max(a, b)) * 100)}%"></i><i style="width:${Math.round((b / Math.max(a, b)) * 100)}%"></i></i></div>`).join('')}</div>`;
+SCR.report = (p) => {
+  const items = D.vetList.filter((v) => p.s.vl.on[v.id]).concat(p.s.vl.extra);
+  return { push: true, title: 'For Dr Coleman', html: `
+  <div class="paper"><div class="ph"><b>Nyx</b><span>Cat · American Shorthair · F · 3 y · 8.1 lb (Nov 14)</span></div>
+  <div class="pk">Prepared Dec 3 for ${D.clinic}</div>
+  <div class="pl">Since the Nov 14 visit, 19 days</div>${sinceGrid()}
+  <div class="pl">Questions</div><ol class="pq">${items.map((v) => `<li><b>${v.h}</b><span>${v.b}</span></li>`).join('')}</ol>
+  <div class="pl">Vomiting, weekly since July</div>${bars(D.vomit, { w: 300, h: 50, gap: 2, color: 'var(--rs)', marks: [{ i: 9 }, { i: 17 }], axis: true })}
+  <p class="pf2">From the owner’s logs in Culprit. Not a diagnosis.</p></div>
+  <button class="btn" data-a="nd:The share sheet, with the PDF">${ic('share', 18)} Share as PDF</button>` };
+};
+SCR.missing = () => ({ push: true, title: '', html: '<p class="cap">Not drawn in this round.</p>' });
+
+/* ═══ A · THE CASE: what might be causing it? ═══ */
+const CASES = {
+  vomit: {
+    label: 'Vomiting', q: 'Why is she still vomiting on rabbit?', stat: '2 since the visit', spark: D.vomit,
+    lead: 'Eating too fast', why: '9 of 18 within 6 minutes of a meal', kicker: 'Vomiting · 18 logged since Oct 9',
+    cap: 'Bars: episodes a week. Dashed line: meals logged, so you can see where the record thins.',
+    chart: (p) => bars(D.vomit, { h: 92, top: 14, gap: 3, color: 'var(--rs)', an: p.an('grow'), line: D.meals, axis: true, marks: [{ i: 1, l: 'Trial' }, { i: 14, l: 'Feeder' }, { i: 17, l: 'Visit' }], bands: [{ from: 14, to: 15, c: 'var(--amw)', l: '' }] }),
+    leads: [
+      { id: 'fast', h: 'Eating too fast', n: 9, of: 18, b: '9 of the 18 logged since Oct 9 came within 6 minutes of a meal, though 5 of those were logged within seconds of it, which can mean one sitting of logging. Your notes say “right after eating” (Oct 9) and “maybe a scarf and barf” (Nov 8). The one on Nov 25 came while you were away and not slow feeding.', test: { id: 'feeder', h: 'Every meal through the slow feeder, 14 days', b: 'Culprit compares the 14 days with the 14 before and tells you either way.' } },
+      { id: 'chicken', h: 'Chicken', n: 6, of: 18, b: '6 of the 18 came within 5 hours of a chicken food, all while chicken was back (Oct 18 to 28, the amber columns). Against it: her first full week on chicken had none, with 58 meals logged, and 9 more have come on rabbit only since.', status: 'Kept out since Oct 28. Nothing to test now.' },
+      { id: 'unseen', h: 'Something the record can’t see', b: 'Hairballs, inflammation, a condition in the gut. These are questions for Dr Coleman, not for a log.', vet: 'Could something besides food explain vomiting on rabbit?' },
+    ],
+  },
+  sneeze: {
+    label: 'Sneezing and cough', q: 'What’s behind the sneezing?', stat: '11 since the visit', spark: D.sneeze,
+    lead: 'The season, or the litter box', why: 'up since the week of Nov 9', kicker: 'Sneezing · 17 in the last 30 days',
+    cap: 'Rose bars: sneezes a week. Slate: the two Prednisolone courses.',
+    chart: (p) => bars(D.sneeze, { h: 92, top: 14, gap: 3, color: 'var(--rs)', an: p.an('grow'), axis: true, marks: [{ i: 9, l: 'Visit' }, { i: 17, l: 'Visit' }], bands: [{ from: 10, to: 12, l: 'Pred' }, { from: 17, to: 20, l: 'Pred' }] }),
+    leads: [
+      { id: 'season', h: 'The season', b: 'Sneezing rose the week of Nov 9 and stayed up for three weeks. In September Dr Miller said a change of season can affect the sneeze and the cough.' },
+      { id: 'litter', h: 'The litter box', b: 'One note: “directly after using litter box” (Nov 29), and congested that day. One note is a lead, not a pattern.', test: { id: 'litter', h: 'Mark the litter box beside each sneeze, 7 days', b: 'If sneezes cluster after the box, you bring Dr Coleman the times.' } },
+      { id: 'ears', h: 'Her ears, or a polyp', b: 'Two ear infections this year, and you asked about polyps on Nov 14. Nothing in the record answers it.', vet: 'Could a polyp explain the sneezing and congestion?' },
+      { id: 'pred', h: 'What Prednisolone changed', b: 'Coughing fell from about 2 a week in August to under 1 a week on the September course. Sneezing stayed up through the November one.' },
+    ],
+  },
+  weight: {
+    label: 'Weight', q: 'Is she still losing weight?', stat: 'No reading since Nov 14',
+    lead: 'Weigh her this month', why: 'one reading since September', kicker: 'Weight · 3 readings since June',
+    cap: 'Three readings. The amber ring is the reading that would answer the question.',
+    chart: (p) => weightChart({ an: p.an('drawl') }),
+    leads: [
+      { id: 'early', h: 'The loss came early', b: '9.7 lb in June to 8.2 in September: 1.5 lb, about 15% of her weight, in 13 weeks. Then 8.1 at the Nov 14 visit. In September Dr Miller wasn’t very concerned (your note).', vet: 'Is a 16% loss since June worth a workup?' },
+      { id: 'which', h: 'Nothing says which way it’s going now', b: 'One reading since September can’t show a trend. A weigh-in at home this month would.', test: { id: 'weigh', h: 'Weigh her on Sunday morning', b: 'Same scale, before breakfast. It lands beside the three readings.' } },
+    ],
+  },
+};
+const caseCard = (p, id) => {
+  const c = CASES[id], t = c.leads.find((l) => l.test && p.s.tests[l.test.id]);
+  const n = c.leads.filter((l) => l.vet && p.s.onList[l.id]).length;
+  return `<button class="card case" data-a="push:case|${id}">
+    <div class="row"><span class="dot sym"></span><span class="lbl">${c.label}</span><span class="sp"></span><span class="cap">${c.stat}</span></div>
+    <div class="cq sv">${c.q}</div>
+    <div class="csp">${id === 'weight' ? weightChart({ w: 310, h: 62 }) : bars(c.spark, { w: 310, h: 30, gap: 2, color: 'var(--rs)', an: p.an('grow'), marks: [{ i: 17 }] })}</div>
+    <div class="clead">${t ? `<span class="tst">${ic('flask', 15)} Testing: ${t.test.h.split(',')[0].toLowerCase()} · day 1</span>` : `<b>Leading:</b> ${c.lead}<span class="cap"> · ${c.why}</span>`}</div>
+    <div class="row cf"><span class="cap">${c.leads.length} leads${n ? ` · ${n} on the vet list` : ''}</span><span class="sp"></span>${ic('chev', 18)}</div>
+  </button>`;
+};
+const leadCard = (p, cid, l, i) => `<div class="card lc">
+  <div class="row"><span class="rk">${i + 1}</span><h3>${l.h}</h3>${l.n ? `<span class="sp"></span><span class="ev"><i style="width:${Math.round((l.n / l.of) * 100)}%"></i></span><span class="cap num">${l.n} of ${l.of}</span>` : ''}</div>
+  <p class="ai">${l.b}</p>
+  ${l.test ? (p.s.tests[l.test.id] ? `<div class="tbox on">${ic('flask', 16)}<span><b>Running: ${l.test.h}</b><span>Day 1. ${l.test.b}</span></span></div>` : `<div class="tbox">${ic('flask', 16)}<span><b>Test it: ${l.test.h}</b><span>${l.test.b}</span></span><button class="btn sm" data-a="test:${l.test.id}">Start</button></div>`) : ''}
+  ${l.vet ? (p.s.onList[l.id] ? `<div class="okl">${ic('check', 16, 2.4)} On the list for the next visit</div>` : `<button class="lnk" data-a="vl:${l.id}">${ic('list', 17)} Ask Dr Coleman: “${l.vet}”</button>`) : ''}
+  ${l.status ? `<div class="okl muted">${l.status}</div>` : ''}
+</div>`;
+SCR.case = (p, id) => { const c = CASES[id]; return { push: true, title: 'The case', html: `
+  <div class="k">${c.kicker}</div><h1 class="sv big">${c.q}</h1>
+  <div class="card chartc">${c.chart(p)}<p class="cap">${c.cap}</p></div>
+  ${sec('Leads, by evidence')}
+  ${c.leads.map((l, i) => leadCard(p, id, l, i)).join('')}
+  <p class="afoot">${ic('spark', 14)} Drafted by a model from Nyx’s record; every number opens its rows. Culprit reads your logs, your vet reads Nyx. Not a diagnosis.</p>` }; };
+HOME.A = (p) => ({ html: `${hdr(p, 'Thursday, Dec 3')}${floor(p)}${todayCard(p)}
+  ${sec('The case', '3 open questions')}
+  ${caseCard(p, 'vomit')}${caseCard(p, 'sneeze')}${caseCard(p, 'weight')}
+  <p class="afoot">${ic('spark', 14)} Leads are drafted by a model and checked against the record. Not a diagnosis.</p>` });
+ACT.A = (p, a, arg) => {
+  if (a === 'test') { p.s.tests[arg] = true; p.refresh(); return p.toast('Test started', 'Day 1. Culprit tells you what it finds either way.'); }
+  if (a === 'vl') { p.s.onList[arg] = true; p.refresh(); return p.toast('Added to the vet list', 'It travels with the rundown for Dr Coleman.'); }
+  if (a === 'logged') return true;
+  return false;
+};
+
+/* ═══ B · THE DAY: what has she had today? ═══ */
+const DAYSUM = ['', 'Three meals and her Azithromycin, all before 8 AM.', 'Two meals and her Prednisolone, all at 7:13 AM.', 'Two meals.', 'Six meals and her Prednisolone. Three sneezes, one right after the litter box, and congested at noon.'];
+const todaySum = (p) => {
+  const s = p.s, f = s.today.filter((r) => r.fresh);
+  const v = f.find((r) => r.k === 'sym');
+  let t = s.dinner ? (s.declined ? 'Breakfast and a treat. She didn’t eat dinner.' : 'Breakfast, a treat and dinner.') : 'Breakfast and a treat. Dinner isn’t logged yet.';
+  t += ' Her Prednisolone at 7:42, one cough at 1:19.';
+  if (v) t += ` ${v.blood ? 'A vomit with blood at 6:41.' : `${v.what} at 6:41.`}`;
+  return t;
+};
+const ledger = (p, rows, isToday) => {
+  const list = rows.slice().sort((a, b) => a.m - b.m);
+  let out = '', ghostDone = !isToday || p.s.dinner;
+  const ghost = `<button class="le ghost" data-a="ghost"><span class="tm">~6:30 PM</span><span class="gly">${ic('meal', 17)}</span><span class="wh"><b>Dinner?</b><span>Usually ${D.ghost.what}</span></span><span class="pill">Log it</span></button>`;
+  for (const r of list) {
+    if (!ghostDone && r.m > D.ghost.m) { out += ghost; ghostDone = true; }
+    out += `<div class="le${r.fresh ? ' fresh' : ''}"><span class="tm">${clock(r.m)}</span>${gly(r.k)}<span class="wh"><b>${r.what}</b><span>${r.sub || ''}</span></span><span></span></div>`;
+  }
+  if (!ghostDone) out += ghost;
+  if (isToday) out += `<div class="le nowl"><span class="tm">${clock(NOW)}</span><i></i></div>`;
+  return out;
+};
+HOME.B = (p) => {
+  const s = p.s, off = s.dayOff, day = D.days[off], isToday = off === 0, rows = isToday ? s.today : day.rows;
+  return { html: `
+  <div class="bhd"><div><div class="d">${isToday ? 'Today · Nyx' : 'Nyx'}</div><h1 class="sv">${day.d}</h1><div class="d2">${day.date}</div></div>
+    <div class="pager"><button data-a="prev" aria-label="Day before" ${off >= D.days.length - 1 ? 'disabled' : ''}>${ic('back', 20, 2)}</button><button data-a="next" aria-label="Day after" ${isToday ? 'disabled' : ''}>${ic('chev', 20, 2)}</button></div></div>
+  ${isToday ? floor(p) : ''}
+  <div class="dstrip">${dayStrip(p, rows, isToday, p.an('fade'))}</div>
+  <p class="sum sv">${isToday ? todaySum(p) : DAYSUM[off]}</p>
+  <div class="card ledger">${ledger(p, rows, isToday)}${day.tail ? `<p class="tail">${day.tail}</p>` : ''}</div>
+  ${isToday && s.declined ? `<div class="amber">She didn’t eat dinner. If she skips the next meal too, call your vet: in a cat, a day off food needs a call.</div>` : ''}
+  ${isToday ? `<button class="card sline" data-a="tab:record"><span class="lbl">Since the Nov 14 visit · 19 days</span><span class="sv slt">2 vomits, against 12 in the 19 days before. Sneezing went the other way: 11, up from 6.</span><span class="cap">Half as many meals were logged, so counts may read low.</span></button>
+  <button class="lnk ctr" data-a="push:lock">See today on the lock screen ${ic('chev', 16)}</button>` : ''}` };
+};
+SCR.lock = (p) => ({ push: true, night: true, title: '', html: `
+  <div class="lock"><div class="ld">Thursday, December 3</div><div class="ltm">6:41</div>
+  <div class="wdg"><div class="row"><span class="wn">${ic('cat', 16)} Nyx · today</span><span class="sp"></span><span class="wc">Culprit</span></div>
+    <div class="wl">${p.s.today.filter((r) => r.k === 'meal').map((r) => `<span><i class="dot meal"></i>${r.what.split(' ').slice(0, 2).join(' ')} · ${clock(r.m).replace(' PM', 'p').replace(' AM', 'a')}</span>`).join('')}</div>
+    ${p.s.dinner ? `<div class="wq">Dinner logged. Pred is next due Saturday.</div>` : `<div class="wq">Dinner? Usually ${D.ghost.what}</div><div class="w3"><button data-a="eat:all">Ate it all</button><button data-a="eat:some">Left some</button><button data-a="eat:none">Didn’t eat</button></div>`}
+  </div><p class="lnote">Today the widget only shows (§R-1). This one writes.</p></div>` });
+ACT.B = (p, a) => {
+  if (a === 'prev') { p.s.dayOff = Math.min(D.days.length - 1, p.s.dayOff + 1); p.refresh(); return true; }
+  if (a === 'next') { p.s.dayOff = Math.max(0, p.s.dayOff - 1); p.refresh(); return true; }
+  if (a === 'logged') { if (p.s.dayOff) { p.s.dayOff = 0; p.refresh(); } return true; }
+  return false;
+};
+
+/* ═══ C · HER FACE: how is she, really? ═══ */
+const retStrip = (p) => {
+  const days = [];
+  for (let d = 6; d <= 30; d++) days.push(['11-' + String(d).padStart(2, '0')]);
+  days.push(['12-01'], ['12-02'], ['12-03']);
+  return `<div class="rdots">${days.map(([k], i) => `<i class="${k === '12-03' ? (p.s.looked ? 'p now' : 'now') : (D.looks[k] || '')}"></i>`).join('')}</div>
+  <div class="rcap"><span>Nov 6</span><span>${p.s.looked ? 'Back on the line tonight' : 'Your last look was Nov 7'}</span><span>Tonight</span></div>`;
+};
+HOME.C = (p) => {
+  const s = p.s, f = s.face, words = s.words.filter((w) => w !== 'none');
+  const concern = f != null && f <= 1 || words.some((w) => D.concernWords.includes(w));
+  return { night: true, html: `
+  <div class="chd"><div class="d">Thursday · 6:41 PM</div><h1 class="sv">Nyx, tonight</h1></div>
+  ${floor(p)}
+  <div class="portrait${f != null ? ' set' : ''}">${catFace(f == null ? 2 : f, f != null, 104)}</div>
+  ${s.looked ? `<div class="looked fade"><div class="sv lk">${FACES[f == null ? 2 : f]}${words.length ? `, ${words.map((w) => (D.catWords.find((x) => x[0] === w) || [0, w])[1].toLowerCase()).join(', ')}` : ''}</div><p class="cap">Saved at 6:41 PM. Your first look since Nov 7.${concern ? ' Marked as a concern: if it’s still true tomorrow, it joins her record and the vet list.' : ''}</p><button class="lnk" data-a="relook">Change tonight’s look</button></div>`
+  : `<p class="cq2 sv">How does she seem tonight?</p>
+  <div class="faces">${[0, 1, 2, 3, 4].map((i) => `<button class="face${f === i ? ' on' : ''}" data-a="face:${i}" aria-label="${FACES[i]}" aria-pressed="${f === i}">${catFace(i, f === i, 46)}<span>${FACES[i]}</span></button>`).join('')}</div>
+  ${f != null ? `<div class="words"><div class="lbl">Anything else? Tap all that fit</div>${wordChips(p)}<button class="btn moon" data-a="lookSave">Save tonight’s look</button></div>` : ''}`}
+  <div class="rets">${retStrip(p)}</div>
+  ${todayCard(p, { night: true })}
+  <button class="cfoot" data-a="tab:record"><span>Since the Nov 14 visit</span>2 vomits, 2 coughs, 11 sneezes. Her record ${ic('chev', 15)}</button>` };
+};
+ACT.C = (p, a, arg) => {
+  if (a === 'face') { p.s.face = +arg; p.refresh(); return true; }
+  if (a === 'relook') { p.s.looked = false; p.refresh(); return true; }
+  if (a === 'logged') return true;
+  return false;
+};
+
+/* ═══ D · THE VISIT: what do I tell the vet? ═══ */
+const vetRows = (p) => {
+  const s = p.s, all = D.vetList.concat(s.vl.extra);
+  return all.map((v) => {
+    const on = s.vl.on[v.id] !== false, open = s.vl.open === v.id;
+    return `<div class="vi${on ? '' : ' off'}${open ? ' open' : ''}"><button class="cb${on ? ' on' : ''}" data-a="vlc:${v.id}" aria-label="Include on the list" aria-pressed="${on}">${ic('check', 14, 2.6)}</button>
+    <button class="vt" data-a="vlo:${v.id}"><b>${v.h}</b><span class="vs">${v.src}</span>${open ? `<span class="vb">${v.b}</span>` : ''}</button></div>`;
+  }).join('');
+};
+HOME.D = (p) => {
+  const n = D.vetList.concat(p.s.vl.extra).filter((v) => p.s.vl.on[v.id] !== false).length;
+  return { html: `${hdr(p, 'Thursday, Dec 3')}${floor(p)}${todayCard(p)}
+  <div class="card vband"><svg class="chart" viewBox="0 0 310 40" width="100%" aria-hidden="true"><line x1="10" x2="250" y1="16" y2="16" stroke="var(--line2)" stroke-width="2"/><line x1="250" x2="300" y1="16" y2="16" stroke="var(--line2)" stroke-width="2" stroke-dasharray="2 5"/><circle cx="10" cy="16" r="5" fill="var(--act)"/><circle cx="175" cy="16" r="5" fill="var(--act)"/><circle cx="250" cy="16" r="5" fill="#fff" stroke="var(--act)" stroke-width="2"/><circle cx="300" cy="16" r="5" fill="#fff" stroke="var(--am)" stroke-width="2" stroke-dasharray="3 2"/><text x="10" y="36" class="ct" fill="var(--t3)">Sep 16</text><text x="175" y="36" text-anchor="middle" class="ct" fill="var(--t3)">Nov 14</text><text x="250" y="36" text-anchor="middle" class="ct b" fill="var(--act)">Today</text><text x="300" y="36" text-anchor="end" class="ct" fill="var(--ami)">Next?</text></svg>
+    <div class="row"><span class="lw"><span class="lbl">Last visit · 19 days ago</span><b>Nov 14 · Dr Coleman</b><span class="cap">Vomiting and congestion</span></span><span class="sp"></span><button class="btn sm sec" data-a="nd:Booking opens the clinic’s own booking, or saves a date you already have">Book</button></div></div>
+  ${sec('For the next visit', `${n} to ask`)}
+  <div class="card vl">${vetRows(p)}<button class="addq" data-a="sheet:addq">${ic('plus', 18)} Add a question</button></div>
+  <button class="btn" data-a="push:report">${ic('share', 18)} Share with Dr Coleman</button>
+  ${sec('Since Nov 14', 'against the 19 days before')}
+  <button class="card sincec" data-a="push:visit|nov14">${sinceGrid()}<p class="cap">Fewer meals were logged, so every count may read low.</p></button>
+  <div class="card amberc"><b>Two medicines aren’t courses yet</b><p>Prednisolone again since Nov 14, and Azithromycin from Nov 22. Add them so Culprit can count doses and say when they end.</p><button class="lnk" data-a="nd:Adds both as courses">Add both ${ic('chev', 16)}</button></div>` };
+};
+SHEET.addq = () => ({ title: 'Add a question', sub: 'For Dr Coleman', html: `<div class="fakein">Type a question, or pick one</div><div class="lbl sl">Suggested from her record</div><div class="opts">${[['litter', 'Should we try a different litter?', 'Sneezing after the litter box'], ['azi', 'Is the Azithromycin course finished?', 'Last dose logged Dec 2'], ['zyr', 'Should she stay off Zyrtec?', 'Last given Nov 21']].map(([id, q, w]) => `<button class="opt" data-a="q:${id}">${gly('look', 32)}<span class="ow"><b>${q}</b><span>${w}</span></span>${ic('plus', 18)}</button>`).join('')}</div>` });
+const QX = { litter: ['Should we try a different litter?', 'Sneezing after the litter box (Nov 29).'], azi: ['Is the Azithromycin course finished?', 'Last dose logged Dec 2; 5 doses logged.'], zyr: ['Should she stay off Zyrtec?', 'Last given Nov 21. You said it didn’t seem to help.'] };
+ACT.D = (p, a, arg) => {
+  const s = p.s;
+  if (a === 'vlc') { s.vl.on[arg] = s.vl.on[arg] === false; p.refresh(); return true; }
+  if (a === 'vlo') { s.vl.open = s.vl.open === arg ? null : arg; p.refresh(); return true; }
+  if (a === 'q') { if (!s.vl.extra.find((x) => x.id === arg)) s.vl.extra.push({ id: arg, src: 'You added', h: QX[arg][0], b: QX[arg][1] }); s.vl.on[arg] = true; p.closeSheet(); p.refresh(); return p.toast('Added to the list', QX[arg][0]); }
+  if (a === 'logged') return true;
+  return false;
+};
+
+/* ═══ E · TALK TO IT: can I just ask? ═══ */
+const CH0 = [['say', 'dinner', 'Log her usual dinner'], ['say', 'vomit', 'She just threw up'], ['ask', 'changed', 'What changed since the vet?'], ['ask', 'feeder', 'Is the slow feeder helping?']];
+const SAY = {
+  dinner: { u: 'Log her usual dinner', c: 'Royal Canin PR, Dry, now. How much did she eat?', card: { id: 'dinner', k: 'meal', t: D.ghost.what, s: `Dinner · ${clock(NOW)}`, eat: true } },
+  vomit: { u: 'She just threw up by the food bowl, right after eating', c: 'Here’s what I heard. Check it, then save.', card: { id: 'vomit', k: 'sym', t: `Vomit · ${clock(NOW)}`, s: 'By the food bowl, right after eating' } },
+  changed: { u: 'What changed since the vet?', c: 'Since Dr Coleman on Nov 14, 19 days: <b>vomiting is down</b>, 2 against 12 in the 19 days before. Half as many meals were logged, so read that as fewer logged, not yet as fewer. <b>Sneezing went up</b>, 11 against 6, and one came right after the litter box. 2 coughs are logged; you told Dr Coleman it was daily. Her weight hasn’t been checked since.', cites: ['2 vomits', '11 sneezes', '52 meals', 'Nov 14 notes'], chips: [['vlE', 'changed', 'Put this on the vet list'], ['ask', 'sneeze', 'Why the sneezing?'], ['ask', 'feeder', 'Is the slow feeder helping?']] },
+  feeder: { u: 'Is the slow feeder helping?', c: 'Too early to say, and I’d rather not guess. 9 of the 18 logged since Oct 9 came within 6 minutes of a meal, which is what a slow feeder is for, though 5 of those were logged within seconds of the meal, so some may be one sitting of logging. Since the visit there have been 2, and your note says the Nov 25 one came while you were away and not slow feeding. That fits, but 2 is too few to call. Two weeks of every meal through the feeder would tell us.', cites: ['18 vomits', '9 within 6 min', 'Nov 25 note'], chips: [['check', 'feeder', 'Start a 2 week check'], ['ask', 'changed', 'What changed since the vet?']] },
+  sneeze: { u: 'Why the sneezing?', c: 'Why is Dr Coleman’s call, not mine. What the record shows: it rose the week of Nov 9 and stayed up for three weeks, through the second Prednisolone course. One sneeze came directly after the litter box (Nov 29). And you asked about ear polyps at the visit; nothing in the record answers that yet.', cites: ['17 sneezes', 'Nov 29 note', 'Nov 14 questions'], chips: [['vlE', 'polyps', 'Ask about polyps at the next visit'], ['ask', 'changed', 'What changed since the vet?']] },
+};
+const digest = (p) => `Thursday so far: KOHA rabbit at 7:42 with her Prednisolone, a jerky treat at 12:17, and one cough at 1:19. Dinner isn’t logged yet; most evenings it’s ${D.ghost.what} around 6:30.`;
+const msgHtml = (p, m, i) => {
+  if (m.who === 'u') return `<div class="m u"><span>${m.t}</span></div>`;
+  let card = '';
+  if (m.card) {
+    const c = m.card, done = p.s.saved[c.id];
+    card = `<div class="cc${done ? ' done' : ''}">${gly(c.k, 32)}<span class="ow"><b>${c.t}</b><span>${done ? `Saved${typeof done === 'string' ? ` · ${done}` : ''}` : c.s}</span></span>${done ? `<span class="okc">${ic('check', 18, 2.4)}</span>` : ''}</div>
+    ${done ? '' : c.eat ? `<div class="eat3 sm"><button class="btn sm" data-a="ceat:all">Ate it all</button><button class="btn sm sec" data-a="ceat:some">Left some</button><button class="btn sm sec" data-a="ceat:none">Didn’t eat</button></div>` : `<div class="row2"><button class="btn sm" data-a="csave:${c.id}">Save</button><button class="btn sm sec" data-a="nd:The camera, then the per-incident read">${ic('photo', 16)} Add a photo</button></div>`}`;
+  }
+  return `<div class="m c${m.fresh ? ' fade' : ''}"><span class="who">${ic('spark', 13)} Culprit</span><p class="ai">${m.t}</p>${m.cites ? `<div class="cites">${m.cites.map((c) => `<button class="src" data-a="nd:Each source opens the rows it counts">${c}</button>`).join('')}</div>` : ''}${card}</div>`;
+};
+HOME.E = (p) => {
+  const s = p.s, chips = s.busy ? [] : (s.chips || CH0);
+  return { html: `<div class="ehd"><div class="d">Thursday · Nyx</div><h1 class="sv">Ask about her, or tell me what happened.</h1></div>
+  ${floor(p)}
+  <div class="chat">${s.chat.map((m, i) => msgHtml(p, m, i)).join('')}${s.busy ? '<div class="m c"><span class="typing"><i></i><i></i><i></i></span></div>' : ''}</div>
+  ${chips.length ? `<div class="echips">${chips.map(([a, k, l]) => `<button class="chip" data-a="${a}:${k}">${l}</button>`).join('')}</div>` : ''}
+  ${s.chat.length <= 1 ? `<div class="card ewatch"><span class="lbl">What I’m watching · since the Nov 14 visit</span>${sinceGrid()}<p class="cap">Against the 19 days before. Ask about any of it.</p></div>` : ''}
+  <div style="height:96px"></div>`,
+  over: `<div class="cscrim" aria-hidden="true"></div><div class="over composer${s.listening ? ' on' : ''}"><button class="cin" data-a="nd:Typing works like any chat. Try a suggestion, or the mic.">${s.listening ? '<span class="wave"><i></i><i></i><i></i><i></i><i></i></span> Listening' : 'Tell me, or ask'}</button><button class="mic" data-a="mic" aria-label="Talk">${ic('mic', 20)}</button></div>`,
+  after: (el, pp) => { if (pp.s.chat.length > 1 && !pp.s.blood) { const sc = el.querySelector('.sc'); sc.scrollTop = sc.scrollHeight; } } };
+};
+ACT.E = (p, a, arg) => {
+  const s = p.s;
+  const reply = (fn, ms) => { s.busy = true; p.refresh(); const run = () => { s.busy = false; fn(); p.refresh(); }; if (p.instant) run(); else p.bt = setTimeout(run, ms || 900); };
+  const say = (k) => { const x = SAY[k]; s.chat.forEach((m) => { m.fresh = false; }); s.chat.push({ who: 'u', t: x.u }); s.chips = []; reply(() => { s.chat.push({ who: 'c', t: x.c, cites: x.cites, card: x.card, fresh: true }); s.chips = x.chips || (x.card ? [] : null); }); };
+  if (a === 'init') { s.chat = [{ who: 'c', t: digest(p) }]; s.chips = null; return true; }
+  if (a === 'say' || a === 'ask') { say(arg); return true; }
+  if (a === 'mic') { s.listening = true; p.refresh(); const go = () => { s.listening = false; say('vomit'); }; if (p.instant) go(); else p.bt = setTimeout(go, 1400); return true; }
+  if (a === 'ceat') { s.saved.dinner = INTAKE[arg].toLowerCase(); s.meal = { food: 'rcd', intake: arg }; p.saveMeal(true); reply(() => { s.chat.push({ who: 'c', t: arg === 'none' ? 'Logged that she didn’t eat. If she skips the next meal too, call your vet: in a cat, a day off food needs a call.' : 'Logged. Breakfast, a treat and dinner today; her Prednisolone was this morning, and the next dose is Saturday.', fresh: true }); s.chips = null; }, 600); return true; }
+  if (a === 'csave') {
+    s.saved[arg] = true; p.log({ k: 'sym', what: 'Vomit', sub: 'By the food bowl, right after eating' });
+    p.toast('Vomit logged', `${clock(NOW)} · from what you said`, true);
+    reply(() => { s.chat.push({ who: 'c', t: 'Saved. Dinner isn’t logged yet. Did she eat just before this?', fresh: true }); s.chips = [['ate', 'yes', 'Yes, her usual'], ['ate', 'no', 'Not yet']]; }, 700);
+    return true;
+  }
+  if (a === 'ate') {
+    s.chat.push({ who: 'u', t: arg === 'yes' ? 'Yes, her usual' : 'Not yet' });
+    if (arg === 'yes') { s.meal = { food: 'rcd', intake: null }; s.dinner = true; s.today.push({ m: NOW, k: 'meal', food: 'rcd', what: D.ghost.what, sub: 'Kibble', fresh: true }); }
+    reply(() => { s.chat.push({ who: 'c', t: arg === 'yes' ? 'Logged both. That makes 10 of the last 19 within minutes of a meal, the pattern the slow feeder is for. A photo of the next one lets me check for blood or anything she swallowed.' : 'Got it. I’ll leave dinner open. A photo of the next one lets me check for blood or anything she swallowed.', fresh: true }); s.chips = null; }, 800);
+    return true;
+  }
+  if (a === 'check') { s.tests.feeder = true; s.chat.push({ who: 'u', t: 'Start a 2 week check' }); reply(() => { s.chat.push({ who: 'c', t: 'Started. For the next 14 days I’ll compare meals through the feeder with the 14 days before, and tell you what I find either way.', fresh: true }); s.chips = null; }, 700); return true; }
+  if (a === 'vlE') { s.chat.push({ who: 'u', t: arg === 'polyps' ? 'Ask about polyps at the next visit' : 'Put this on the vet list' }); reply(() => { s.chat.push({ who: 'c', t: 'Added to the list for your next visit with Dr Coleman. It’s in Care whenever you want it.', fresh: true }); s.chips = null; }, 600); return true; }
+  if (a === 'logged') { s.chat.forEach((m) => { m.fresh = false; }); s.chat.push({ who: 'c', t: arg === 'meal' ? (s.meal.intake === 'none' ? 'Logged that she didn’t eat. If she skips the next meal too, call your vet: in a cat, a day off food needs a call.' : 'Got the dinner. That’s breakfast, a treat and dinner today.') : 'Logged. If it happens again tonight, tell me, or add a photo from the entry.', fresh: true }); s.chips = null; p.refresh(); return true; }
+  return false;
+};
+
+/* ═══ PAGE ═══ */
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const DIRS = [
+  { id: 'A', name: 'The Case', q: 'What might be causing it?', ai: 'AI reasons',
+    thesis: 'Home as an open case. Each concern is a question, each finding is evidence for or against a lead, and every lead ends in a test or a question for the vet.',
+    dl: [['Leads with', 'Three open questions about Nyx, each with the lead that fits best and its evidence drawn small.'], ['The Signal', 'Becomes the case. Nothing yells; a finding moves a lead up or down.'], ['Her meals', 'Eaten today sits on top, with the dinner that usually lands by now.'], ['AI', 'A model drafts leads from the record; every number cites its rows. The engine still decides what is true.'], ['Bends', 'The rule that a model only phrases what the engine found.']],
+    tryit: ['Open the vomiting case', 'Start the slow feeder test', 'Put a lead on the vet list'] },
+  { id: 'B', name: 'The Day', q: 'What has she had today?', ai: 'No AI',
+    thesis: 'Home as her day. What she ate, what she was given and what happened, on a rail against what usually happens by now. The intelligence shrinks to one line that knows about the visit.',
+    dl: [['Leads with', 'Today as a rail and a ledger. Her usual dinner waits as an amber row: not logged, never “missed”.'], ['The Signal', 'One line under the day: 2 vomits since Nov 14, against 12 in the 19 days before.'], ['Her meals', 'The whole screen. Step back through the week with the arrows.'], ['AI', 'None. “Usually” is a count of her evenings.'], ['Bends', 'The widget rule (§R-1): the lock screen logs dinner. Home itself stays inside its write rule.']],
+    tryit: ['Tap the amber dinner row', 'Step back to Sunday', 'See it on the lock screen'] },
+  { id: 'C', name: 'Her Face', q: 'How is she, really?', ai: 'Light AI',
+    thesis: 'Home as her, tonight. One question about how she seems, answered with a face and a few words, on the night ground. Noticed stops being a header and becomes the first thing you see.',
+    dl: [['Leads with', 'A portrait that takes the face you pick, then the eight words cats get today.'], ['The Signal', 'A footnote under her, quiet unless the floor is crossed.'], ['Her meals', 'Eaten today, on the night ground, under the look.'], ['AI', 'Light: weeks of looks become one sentence. Counts are of days, never of looks.'], ['Bends', 'R5 (Sep 9): no number about the pet; a face scale is an ordinal. And the app is light only (CUL-2228).']],
+    tryit: ['Pick a face', 'Add a word, then save', 'Watch tonight join the strip'] },
+  { id: 'D', name: 'The Visit', q: 'What do I tell the vet?', ai: 'AI drafts',
+    thesis: 'Home as the vet relationship: what changed since the last visit, and the list for the next one. Every finding lands as a question with its evidence attached, and you decide what goes.',
+    dl: [['Leads with', 'The visit line, then six questions for Dr Coleman: four from the record, two from your own Nov 14 notes.'], ['The Signal', 'Becomes the vet list. Nothing tells you to book; the list tells you what to bring.'], ['Her meals', 'Eaten today first, small.'], ['AI', 'Drafts the list. You check, cross out and add.'], ['Bends', 'Principle 3 (Home is not a menu), and Home’s write rule (C-33).']],
+    tryit: ['Open a question', 'Uncheck one, add your own', 'Share with Dr Coleman'] },
+  { id: 'E', name: 'Talk to it', q: 'Can I just ask?', ai: 'All in',
+    thesis: 'Home as a conversation. Her day in two sentences, the questions worth asking, and a box you can tell anything to. Logging becomes saying; answers come back with their sources.',
+    dl: [['Leads with', 'A digest of her day and four suggestions drawn from her record.'], ['The Signal', 'An answer when you ask, a message when something is new. The floor is still a card.'], ['Her meals', 'The digest names them; “Log her usual dinner” is the first suggestion.'], ['AI', 'All in: Ask is the front door, and a sentence becomes an entry with a confirm card.'], ['Bends', 'Chat as Home, which no app we scanned does. Ask is premium today; logging must stay free.']],
+    tryit: ['Ask what changed since the vet', 'Tap the mic', 'Log dinner by asking'] },
+];
+const FRAMES = {
+  A: [
+    [[], 'Home: the case', 'Three open questions, each with its evidence drawn small and the lead that fits best.'],
+    [[['push', 'case|vomit']], 'The vomiting case', 'Weekly bars with meals logged dashed over them, so the thinning record shows. The amber columns are the two weeks chicken was back.'],
+    [[['push', 'case|vomit'], ['test', 'feeder'], ['vl', 'unseen'], ['scroll', '420']], 'A lead becomes a test', 'Starting one changes the card on Home. A lead the record can’t settle becomes a question for the vet.'],
+    [[['push', 'case|weight']], 'Weight', 'Three readings, and the amber ring for the one that would answer the question.'],
+  ],
+  B: [
+    [[], '6:41 PM, Thursday', 'Breakfast, a treat, her Prednisolone and a cough. The amber row is the dinner that usually lands by 6:30.'],
+    [[['ghost']], 'One tap on the amber row', 'Her usual is filled in. The one choice left is how much she ate, because in a cat that is the clinical part.'],
+    [[['prev'], ['prev'], ['prev'], ['prev']], 'Sunday, Nov 29', 'Step back with the arrows. Three sneezes, one right after the litter box.'],
+    [[['push', 'lock']], 'The lock screen', 'The bend: this widget writes. Today’s widget only shows (§R-1).'],
+  ],
+  C: [
+    [[], 'Nyx, tonight', 'One question, five faces. The strip is every evening since Nov 6; the looks stop on Nov 7.'],
+    [[['face', '3'], ['word', 'played']], 'A face, then the words', 'The portrait takes the face you pick. The words are the eight cats get today.'],
+    [[['face', '1'], ['word', 'sleeping_more'], ['lookSave']], 'Saved, as a concern', 'Quiet and sleeping more. Tonight joins the strip, and the look says what happens if it is still true tomorrow.'],
+  ],
+  D: [
+    [[], 'The visit line, then the list', 'Six questions for Dr Coleman: four drafted from the record, two carried over from your own Nov 14 notes.'],
+    [[['vlo', 'sneeze'], ['vlc', 'tests'], ['scroll', '330']], 'Each question carries its evidence', 'Open one to see why it is there; uncheck one to leave it off the rundown.'],
+    [[['push', 'visit|nov14']], 'The visit as a page', 'What you asked, what Dr Coleman said (still empty), and the two medicines that aren’t courses yet.'],
+    [[['push', 'report']], 'The rundown', 'What the list becomes when you share it with Dr Coleman.'],
+  ],
+  E: [
+    [[], 'Her day, then four questions', 'A digest in two sentences and four suggestions drawn from her record.'],
+    [[['ask', 'changed']], '“What changed since the vet?”', 'The 19 days since against the 19 before, with the reason the low count may be low.'],
+    [[['say', 'vomit']], 'Logging by saying', 'A sentence becomes an entry with a confirm card. A photo still goes through the per-incident read.'],
+  ],
+};
+const NL = { face: ['C', [['face', '1']]], after: ['B', [['sym', 'sneeze'], ['sheet', 'lookAfter']]], dinner: ['B', [['eat', 'all'], ['sheet', 'lookDinner']]] };
+
+/* one generic script step the frames need: scroll the top layer */
+const baseAct = Proto.prototype.act;
+Proto.prototype.act = function (a, arg, el) {
+  if (a === 'scroll') { const L = this.stack[this.stack.length - 1]; L.el.querySelector('.sc').scrollTop = +arg; return; }
+  return baseAct.call(this, a, arg, el);
+};
+
+let hero, cur = 'A', full = false;
+const SHORT = { A: 'Case', B: 'Day', C: 'Face', D: 'Visit', E: 'Talk' };
+const segHtml = (short) => DIRS.map((d) => `<button type="button" role="tab" data-seg="${d.id}" aria-selected="${d.id === cur}" aria-label="${d.id}, ${d.name}"><b>${d.id}</b><span>${short ? SHORT[d.id] : d.name}</span></button>`).join('');
+const heroW = () => innerWidth <= 1100 ? Math.min(360, innerWidth - 56) : Math.max(296, Math.min(360, Math.round((innerHeight - 150) * W / HH)));
+const frameW = () => innerWidth < 480 ? 248 : 272;
+
+function notes(id) {
+  const d = DIRS.find((x) => x.id === id);
+  $('#dirNotes').innerHTML = `<p class="thesis">${d.thesis}</p><dl>${d.dl.map(([t, v]) => `<dt>${t}</dt><dd>${v}</dd>`).join('')}</dl><div class="try"><b>Try</b>${d.tryit.map((t) => `<span>${t}</span>`).join('')}</div>`;
+}
+function pick(id, scroll) {
+  cur = id;
+  $$('.dir').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.dir === id)));
+  $$('[data-seg]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.seg === id)));
+  notes(id); hero.setDir(id);
+  if (scroll) $('#top').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+function setFull(on) {
+  full = on;
+  const host = $('#heroPhone'), bar = $('#fullBar');
+  bar.classList.toggle('show', on);
+  host.classList.toggle('full-on', on);
+  document.documentElement.style.overflow = on ? 'hidden' : '';
+  if (on) {
+    // the switcher bar sits above the phone, so the phone gets what is left
+    const bh = bar.offsetHeight, avail = innerHeight - bh;
+    host.style.top = bh + 'px';
+    const phone = innerWidth < 600, sc = phone ? innerWidth / W : Math.min(innerWidth / W, (avail - 8) / HH);
+    hero.size(W * sc, phone ? Math.round(avail / sc) : HH);
+  } else { host.style.top = ''; hero.size(heroW(), HH); }
+}
+
+function boot() {
+  // the hero's sky: fixed seeds, so the page is the same every load
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  $('#stars').innerHTML = Array.from({ length: 90 }, () => `<circle cx="${(rnd() * 100).toFixed(2)}%" cy="${(rnd() * 100).toFixed(2)}%" r="${(rnd() * 1.1 + 0.3).toFixed(2)}" fill="#F2EEE4" opacity="${(rnd() * 0.5 + 0.15).toFixed(2)}"/>`).join('');
+  $('#stars').setAttribute('width', '100%'); $('#stars').setAttribute('height', '100%');
+
+  $('#dirs').innerHTML = DIRS.map((d) => `<button class="dir" role="tab" data-dir="${d.id}" aria-selected="${d.id === cur}"><span class="lt">${d.id}</span><span class="dq"><span class="q">${d.q}</span><span class="nm">${d.name}</span></span><span class="ai">${d.ai}</span></button>`).join('');
+  $('#dirs').addEventListener('click', (e) => { const b = e.target.closest('.dir'); if (b) pick(b.dataset.dir); });
+  $('#segTop').innerHTML = segHtml(false); $('#segFull').innerHTML = segHtml(true);
+  $$('.seg').forEach((sg) => sg.addEventListener('click', (e) => { const b = e.target.closest('[data-seg]'); if (b) pick(b.dataset.seg); }));
+  notes(cur);
+  hero = new Proto($('#heroPhone'), { dir: cur, w: heroW() });
+  $('#bFull').addEventListener('click', () => setFull(true));
+  $('#closeFull').addEventListener('click', () => setFull(false));
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && full) setFull(false);
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+      const i = DIRS.findIndex((d) => d.id === cur), n = DIRS.length;
+      pick(DIRS[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n].id);
+    }
+  });
+  $('#bReset').addEventListener('click', () => hero.mount());
+  $('#bBlood').addEventListener('click', () => hero.act('blood'));
+
+  $('#strip').innerHTML = DIRS.map((d) => `<div class="mini"><div data-mini="${d.id}"></div><p class="mq">${d.q}</p><p class="mn">${d.id} · ${d.name}</p><button type="button" data-play="${d.id}">Play ${d.id} above</button></div>`).join('');
+  $$('[data-mini]').forEach((el) => new Proto(el, { dir: el.dataset.mini, w: 188, inert: true }));
+  $('#strip').addEventListener('click', (e) => { const b = e.target.closest('[data-play]'); if (b) pick(b.dataset.play, true); });
+
+  $$('[data-frames]').forEach((wrap) => {
+    const dir = wrap.dataset.frames;
+    FRAMES[dir].forEach(([script, t, c]) => {
+      const fr = h(`<figure class="fr"><div></div><figcaption class="fcap"><b>${t}</b>${c}</figcaption></figure>`);
+      wrap.appendChild(fr);
+      new Proto(fr.firstElementChild, { dir, w: frameW(), script });
+    });
+  });
+  $$('[data-nl]').forEach((el) => { const [dir, script] = NL[el.dataset.nl]; new Proto(el, { dir, w: frameW(), script }); });
+
+  // the return calendar: one dot per evening, Mon Sep 21 to Thu Dec 3
+  const cells = []; const start = new Date(2026, 8, 21);
+  for (let i = 0; i < 84; i++) {
+    const d = new Date(start); d.setDate(start.getDate() + i);
+    const k = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const before = i === 0, after = d > new Date(2026, 11, 3);
+    cells.push(`<i class="${before || after ? '' : (D.looks[k] || 'x')}" style="${before || after ? 'visibility:hidden' : ''}" title="${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}"></i>`);
+  }
+  $('#retCal').innerHTML = cells.join('');
+
+  let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (full) setFull(true); else hero.size(heroW(), HH); }, 120); });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+
+</script>
+</body>
+</html>
