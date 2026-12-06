@@ -46,11 +46,11 @@ if (prsArg ? !opt('--evidence') : !since || !labelsDir) {
   process.exit(3);
 }
 const git = (a: string[]) => execFileSync('git', ['-c', 'core.quotePath=false', ...a], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
+const ids = (f: string) => new Set(fs.readFileSync(path.join(labelsDir as string, f), 'utf8').split(/\s+/).filter(Boolean).map((n) => `CUL-${n}`));
 if (prsArg) {
   replayPrs(prsArg, opt('--evidence') as string);
   process.exit(0);
 }
-const ids = (f: string) => new Set(fs.readFileSync(path.join(labelsDir as string, f), 'utf8').split(/\s+/).filter(Boolean).map((n) => `CUL-${n}`));
 const LABELS: [string, Set<string>][] = [
   ['Gate: clinical', ids('clinical.txt')],
   ['Live harm', ids('liveharm.txt')],
@@ -210,7 +210,7 @@ function replayPrs(spec: string, dir: string) {
   const merged = out.filter((o) => o.merged);
   const n = (f: (o: Out) => boolean) => merged.filter(f).length;
   const kind = (why: string) =>
-    /^review /.test(why) ? (/ended (FAIL|BROKEN)/.test(why) ? 'a review ended FAIL or BROKEN' : /gives no verdict|reported N\/A/.test(why) ? 'a named review with no verdict in the body' : 'a review verdict unread') : /outside the plan/.test(why) ? 'a file outside the plan' : /rule 2/.test(why) ? 'a migration, until `apply`' : /rule 1/.test(why) ? "the gate's own files" : /rule 5|docs\//.test(why) ? 'a rule, reviewer, skill, guard or clinical doc (rule 5)' : /rule 9/.test(why) ? 'a deploy (rule 9)' : /plan comment|body was not read/.test(why) ? 'no plan or body to read' : 'other';
+    /plan names no review/.test(why) ? 'the plan names no review (a ruling waits)' : /^review /.test(why) ? (/ended (FAIL|BROKEN)/.test(why) ? 'a review ended FAIL or BROKEN' : /gives no verdict|reported N\/A/.test(why) ? 'a named review with no verdict in the body' : 'a review verdict unread') : /outside the plan/.test(why) ? 'a file outside the plan' : /rule 2/.test(why) ? 'a migration, until `apply`' : /rule 1/.test(why) ? "the gate's own files" : /rule 5|docs\//.test(why) ? 'a rule, reviewer, skill, guard or clinical doc (rule 5)' : /rule 9/.test(why) ? 'a deploy (rule 9)' : /plan comment|body was not read/.test(why) ? 'no plan or body to read' : 'other';
   const tally = new Map<string, number>();
   for (const o of merged.filter((x) => x.candidate === 'held')) for (const k of new Set(o.candidateReasons.map(kind))) tally.set(k, (tally.get(k) ?? 0) + 1);
   const short = (v: string) => (v === 'open' ? 'merges itself' : v);
@@ -225,6 +225,8 @@ function replayPrs(spec: string, dir: string) {
     const rev = o.reviews.map((r) => `${r.review}${r.named ? '' : ' (not named)'}: ${r.verdict}`).join('; ') || '—';
     lines.push(`| #${o.pr} | ${esc(o.title.replace(/\s*\(#\d+\)\s*$/, ''))} | ${o.merged ? o.files.length : '—'} | ${short(o.today)} | ${short(o.candidate)} | ${esc(o.candidateReasons.join('; ') || '—')} | ${esc(rev)} |`);
   }
+  lines.push('', 'The review verdicts as read, with the words they were read from:', '');
+  for (const o of merged) for (const r of o.reviews) lines.push(`- #${o.pr} ${r.review}${r.named ? '' : ' (not named)'}: **${r.verdict}**. "${esc(r.quote)}"`);
   lines.push('', 'Today\'s reasons, first two of each:', '');
   for (const o of merged) lines.push(`- #${o.pr} (${o.todayReasons.length}): ${esc(o.todayReasons.slice(0, 2).join('; '))}`);
   lines.push('', 'The files, per PR:', '');

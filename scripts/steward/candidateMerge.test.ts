@@ -52,7 +52,7 @@ describe('two fixture PRs, today beside the candidate', () => {
 
 describe('what the candidate still holds, and what it stops holding', () => {
   const pass = (files: string[], over: Partial<Parameters<typeof candidateMerge>[0]> = {}) =>
-    candidateMerge({ files, deploys: [], body: passingBody, plan: `${PLAN}\n${files.map((f) => `\`${f}\``).join(' ')}`, release: OPEN_RELEASE, ...over });
+    candidateMerge({ files, deploys: [], body: passingBody, plan: PLAN.replace('`BookingMenuSheet.tsx`.', `\`BookingMenuSheet.tsx\`, ${files.map((f) => `\`${f}\``).join(', ')}.`), release: OPEN_RELEASE, ...over });
 
   it('a migration holds until `apply`, the gate\'s own files and rule 5 hold, inside the plan or not', () => {
     expect(pass(['supabase/migrations/129_x.sql']).reasons).toEqual(['supabase/migrations/129_x.sql: rule 2, a migration holds until the PM types `apply`']);
@@ -114,9 +114,58 @@ describe('the readers', () => {
   });
 
   it('a co-located test of a named file is inside the plan; a test of another file is not', () => {
-    expect(outsidePlan(['hooks/useNotesDraft.test.ts', 'app/vet-visits/[id].booked.test.tsx'], '`hooks/useNotesDraft.ts`, `app/vet-visits/[id].tsx`')).toEqual([]);
-    expect(outsidePlan(['lib/other.test.ts'], '`hooks/useNotesDraft.ts`')).toEqual(['lib/other.test.ts']);
+    expect(outsidePlan(['hooks/useNotesDraft.test.ts', 'app/vet-visits/[id].booked.test.tsx'], '**Files.** `hooks/useNotesDraft.ts`, `app/vet-visits/[id].tsx`')).toEqual([]);
+    expect(outsidePlan(['lib/other.test.ts'], '**Files.** `hooks/useNotesDraft.ts`')).toEqual(['lib/other.test.ts']);
     // A folder in the plan's prose opens nothing in it (#1634's plan: "both in `lib/`").
-    expect(outsidePlan(['lib/trialRecheck.test.ts'], '**Files touched (2, both in `lib/`):** `lib/rundown.ts`')).toEqual(['lib/trialRecheck.test.ts']);
+    expect(outsidePlan(['lib/trialRecheck.test.ts'], '**Files touched (2, both in `lib/`):**\n- `lib/rundown.ts`')).toEqual(['lib/trialRecheck.test.ts']);
+  });
+
+  // The first adversarial pass (2026-12-06, at 39a61ccba): each of these read quieter than an honest reading.
+  it('a PASS beside a QUIET residual, a break in a second sentence, or an unnumbered re-run is never PASS', () => {
+    expect(lastVerdict('Adversarial: two passes, the cap. Pass 2 at 9a983ef5: PASS on everything this PR changes. One QUIET residual stands, stated above.')).toBe('unread');
+    expect(lastVerdict('**Adversarial verdict, two passes (at `b9e0570`): HOLDS.**\n   - **Residual, QUIET and bounded:** a page left open takes the ask late. Filed in Linear.')).toBe('unread');
+    expect(lastVerdict('Adversarial: two passes. Pass 2 at b: the decline flag HOLDS, and it broke the cat branch (QUIET).')).toBe('BROKEN');
+    expect(lastVerdict('Adversarial: two passes. Pass 2 at b: PASS on the flag. Pass 2 also found the cat branch BROKEN.')).toBe('BROKEN');
+    expect(lastVerdict('Adversarial: Pass 1 at a: PASS. The second, at b, came back BROKEN.')).toBe('unread');
+    expect(lastVerdict('Adversarial: PASS at a; re-run at b: BROKEN (QUIET).')).toBe('unread');
+    expect(lastVerdict('Adversarial: N/A for the detector; run anyway: pass 1 BROKEN (QUIET).')).toBe('BROKEN');
+    expect(lastVerdict('Adversarial: Pass 1 PASS. Pass 2 BROKEN. A third pass was not run.')).toBe('BROKEN');
+    expect(lastVerdict('Adversarial: Pass 2 at b did not PASS.')).toBe('BROKEN');
+  });
+
+  it('reads the DoD\'s line, not a later bullet, and carries an unindented Pass line under it', () => {
+    const body = '## Definition of Done\nAdversarial: two passes. Pass 2 at b: BROKEN (QUIET).\nQA script: below\n\n## Along the way\n- Adversarial pass 1\'s cat case: kept as a test, PASS on re-read.';
+    expect(lastVerdict(adversarialLine(body) ?? '')).toBe('BROKEN');
+    expect(lastVerdict(adversarialLine('Adversarial: PASS on pass 1 at a.\nPass 2 at b: BROKEN.') ?? '')).toBe('BROKEN');
+  });
+
+  it('a privacy pass in the adversarial line does not stand in for a named adversarial review, and a skipped review is no verdict', () => {
+    const plan = '**Reviews.** `adversarial-reviewer` and `rls-privacy-reviewer`.';
+    const r = readReviews('Adversarial: `rls-privacy-reviewer` PASS at a; `adversarial-reviewer` not run.', plan);
+    expect(r.find((x) => x.review === 'adversarial-reviewer')?.verdict).toBe('no verdict');
+    expect(readReviews('Adversarial: PASS at a.\n`code-reviewer` skipped; the adversarial PASS covers the diff.', '**Reviews.** `code-reviewer`.').find((x) => x.review === 'code-reviewer')?.verdict).toBe('no verdict');
+  });
+
+  it('an empty Reviews part, or a bold list item in it, still names the plan\'s reviewers; a plan naming none holds', () => {
+    expect(namedReviews('**Reviews.**\n\n- `adversarial-reviewer` on the path')).toEqual(['adversarial-reviewer']);
+    expect(namedReviews('**Reviews.**\n- **Adversarial pass** on the decline flag')).toEqual(['adversarial-reviewer']);
+    const r = candidateMerge({ files: ['lib/x.ts'], deploys: [], body: 'Adversarial: PASS at a.', plan: '**Files.** `lib/x.ts`', release: OPEN_RELEASE });
+    expect(r.reasons).toEqual(['the plan names no review (whether a row may merge with none waits on the PM)']);
+  });
+
+  it('untouched lines, read lists and a root path\'s look-alikes name nothing', () => {
+    const plan = '**Files.** Edited: `lib/getReady.ts`, `lib/sync.ts`. Nothing in `lib/visitDayPlan.ts`, `lib/vetVisits.ts`.\n\n**What I read on main.** `lib/readCopy.ts`, `phrasing.ts`.';
+    expect(outsidePlan(['lib/visitDayPlan.ts', 'lib/readCopy.ts', 'supabase/functions/generate-signal/phrasing.ts', 'supabase/functions/ask/lib/sync.ts', 'lib/getReady.test.fixture.ts'], plan)).toEqual([
+      'lib/visitDayPlan.ts',
+      'lib/readCopy.ts',
+      'supabase/functions/generate-signal/phrasing.ts',
+      'supabase/functions/ask/lib/sync.ts',
+      'lib/getReady.test.fixture.ts',
+    ]);
+    expect(outsidePlan(['lib/getReady.ts', 'lib/getReady.test.ts', 'lib/sync.ts'], plan)).toEqual([]);
+    // No Files part: the whole plan, but for what it read or left alone.
+    const prose = '**Plan**\n**Approach.** Edit `lib/x.ts`.\n\n**What I read on main**\n- `lib/y.ts`\n\n**Not touched:** `lib/z.ts`.';
+    expect(outsidePlan(['lib/x.ts', 'lib/y.ts', 'lib/z.ts'], prose)).toEqual(['lib/y.ts', 'lib/z.ts']);
   });
 });
+

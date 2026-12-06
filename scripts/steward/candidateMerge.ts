@@ -14,20 +14,32 @@
 //
 // HOW IT READS, ERRING LOUD (uncertain counts as held, never PASS):
 //   - The named reviews are the ones the plan comment's **Reviews.** part names; with no
-//     such part, every reviewer the plan names anywhere. The DoD's adversarial line is
-//     read whether named or not: a pass that ran and broke is a break.
-//   - A verdict is the last pass's: the sentence naming the highest pass number, then the
-//     line's first verdict word. A last pass that FAILed, came back BROKEN or found a
-//     QUIET case holds, even when the fix after it is mutation-proven: no review read it.
-//   - A sentence with no verdict word reads `unread`, and unread holds.
-//   - A file is inside the plan when the plan names its path or its basename, or it is the
-//     co-located test of a named file. A named folder opens nothing. `docs/sessions/` rides free.
+//     such part, or an empty one, every reviewer the plan names anywhere. A plan that names
+//     no review holds: whether A12 lets such a row merge with no review is the PM's ruling
+//     (filed from CUL-2993), and while it waits the louder side stays on.
+//   - The DoD's adversarial line is read whether named or not: a pass that ran and broke is
+//     a break. It is the line inside `## Definition of Done` when the body has one.
+//   - A verdict is the last pass's: every sentence naming the highest pass number, the
+//     louder read winning, then the block's first upper-case verdict word. A last pass that
+//     FAILed, came back BROKEN or found a QUIET case holds, even when the fix after it is
+//     mutation-proven: no review read it. A PASS beside a QUIET finding, a break or a
+//     not-run outside the earlier passes' own sentences reads `unread`.
+//   - A sentence with no verdict word reads `unread`, and unread holds. A named review the
+//     body calls skipped or not run reads `no verdict`, whatever else the sentence says.
+//   - A file is inside the plan only when the plan names its full path, or its bare
+//     basename (once, for one file), or it is the co-located `.test` of a named file. The
+//     whole plan is read (14 of the pilot's 29 have no Files part, and a ruling inside a
+//     plan can approve a file), but for its "What I read", "What I found" and "Not touched"
+//     parts and any sentence saying a file is left alone. A named folder opens nothing.
+//     `docs/sessions/` rides free.
 //
 // STATED BLIND SPOTS (C-38):
 //   - Checks are not replayed: every PR replayed merged green, so the rule's first clause
 //     is taken as met.
 //   - The reader reads words. A body that says a pass held in words it does not know reads
-//     `unread` (held); one that says PASS over a finding it did not fix reads PASS.
+//     `unread` (held); one that says PASS over a finding it names in no word above reads PASS.
+//   - The commit a review read is not compared with the merged head: a change after the
+//     last pass counts as reviewed (#1649's last change is after its PASS, and louder).
 //   - `apply` is never assumed: a migration holds here whatever the PM later typed.
 
 import { fileHold, RELEASE, type Release, selfMerge } from './selfMerge.ts';
@@ -46,7 +58,7 @@ export type CandidateInput = {
 };
 export type Candidate = { verdict: 'open' | 'held'; reasons: string[]; reviews: ReviewRead[]; outside: string[] };
 
-// ---- the reviews a plan names --------------------------------------------------------
+// ---- the parts of a plan -------------------------------------------------------------------
 const REVIEW_NAMES: [Review, RegExp][] = [
   ['adversarial-reviewer', /adversarial(-reviewer|\s+(pass|review))/i],
   ['rls-privacy-reviewer', /rls-privacy-reviewer|\bprivacy (pass|review(er)?)\b/i],
@@ -55,15 +67,36 @@ const REVIEW_NAMES: [Review, RegExp][] = [
   ['vet-report-cold-read', /vet-report-cold-read|\bcold read\b/i],
 ];
 
+// A part opens on a bold head at a line's start (`**Files.**`, `**Reviewers:**`) and runs
+// to the next bold head that opens a line with no list marker, or to the comment's end.
+function part(plan: string, head: RegExp): string | null {
+  const lines = plan.split('\n');
+  const out: string[] = [];
+  let open = false;
+  for (const l of lines) {
+    const bold = /^\s*\*\*([^*\n]+)\*\*/.exec(l);
+    if (bold) {
+      if (open) break;
+      if (head.test(bold[1])) {
+        open = true;
+        out.push(l.slice(bold.index + bold[0].length));
+        continue;
+      }
+    }
+    if (/^<!-- comment /.test(l) && open) break;
+    if (open) out.push(l);
+  }
+  return open ? out.join('\n') : null;
+}
+
 /** The plan's **Reviews.** part, or null when it has none. */
 export function reviewsPart(plan: string): string | null {
-  const m = /(?:^|\n)\s*(?:[-*]\s*)?\*\*Review(?:s|ers)?\b[^*\n]*\*\*:?([^]*?)(?=\n\s*\n|\n\s*(?:[-*]\s*)?\*\*[A-Z][^*\n]*\*\*|$)/.exec(plan);
-  return m ? m[1] : null;
+  return part(plan, /^Review(s|ers)?\b/i);
 }
 
 export function namedReviews(plan: string | null): Review[] {
   if (!plan) return [];
-  const text = reviewsPart(plan) ?? plan;
+  const text = reviewsPart(plan)?.trim() || plan;
   return REVIEW_NAMES.filter(([, re]) => re.test(text)).map(([r]) => r);
 }
 
@@ -71,55 +104,91 @@ export function namedReviews(plan: string | null): Review[] {
 const sentences = (t: string) => t.split(/(?<=[.;])\s+(?=[A-Z*`(])|\n+/).map((s) => s.trim()).filter(Boolean);
 const PASS_MARK = /\b(?:[Pp]ass (\d)\b|(first|second|third) pass\b)/g;
 const ORDINAL: Record<string, number> = { first: 1, second: 2, third: 3 };
+const UPPER = /\b(PASS(?:ED|ES)?|FAIL(?:ED|S)?|BROKEN|HOLDS|NOT READY|CLINIC-READY|SHIP-SHAPED|NEEDS-WORK)\b/;
+// The session's own words for a break, and for a pass that never ran.
+const BREAK = /\bbroke\b|\bbreaks\b|\bbroken\b|\bQUIET\b|\bneeds?[- ]work\b|\bneeded work\b|\b(did not|didn't|does not|not) PASS\b/;
+const NOT_RUN = /\b(not run|was not run|wasn't run|did not run|didn't run|skipped|not reviewed|not re-?run)\b/i;
 
 // Upper-case verdict words are a reviewer's own; the lower-case ones are a session's words
-// for the same thing. QUIET is the sort's word for a finding that can quiet a warning.
+// for the same thing. A break word beside a PASS word wins: the louder read stands.
 function verdictOf(s: string): Verdict | null {
-  const word = /\b(PASS(?:ED)?|FAIL(?:ED)?|BROKEN|HOLDS|NOT READY|CLINIC-READY|SHIP-SHAPED|NEEDS-WORK)\b/.exec(s)?.[1];
-  if (word) return /^(PASS|HOLDS|CLINIC-READY|SHIP-SHAPED)/.test(word) ? 'PASS' : word === 'BROKEN' ? 'BROKEN' : 'FAIL';
-  if (/\bbroke\b|\bbreaks\b|\bbroken\b|\bQUIET\b|\bneeds?[- ]work\b|\bneeded work\b/.test(s)) return 'BROKEN';
+  const word = UPPER.exec(s)?.[1];
+  const broke = BREAK.test(s);
+  if (word) {
+    if (/^(PASS|HOLDS|CLINIC-READY|SHIP-SHAPED)/.test(word) && !/^PASSES$/.test(word)) return broke ? 'BROKEN' : 'PASS';
+    return word === 'BROKEN' ? 'BROKEN' : word === 'PASSES' ? null : 'FAIL';
+  }
+  if (broke) return 'BROKEN';
   if (/\bship[- ]ready\b|\bship[- ]shaped\b|\bno blocking (bug|finding)s?\b/i.test(s)) return 'PASS';
   return null;
 }
 
-/** The verdict of the last pass a text describes: the highest numbered pass, then the text's first word. */
+const LOUDNESS: Verdict[] = ['PASS', 'N/A', 'unread', 'no verdict', 'FAIL', 'BROKEN'];
+const louder = (a: Verdict, b: Verdict) => (LOUDNESS.indexOf(b) > LOUDNESS.indexOf(a) ? b : a);
+
+/** The verdict of the last pass a text describes; see the header for the order it reads in. */
 export function lastVerdict(text: string): Verdict {
   const t = text.replace(/^[^:]*?:\**\s*/, (h) => (/adversarial|reviewer|review|verdict|pass/i.test(h) ? '' : h));
-  if (/^\W*N\/A\b/.test(t)) return 'N/A';
   let max = 0;
-  // "No third pass was run" names a pass that never happened.
-  for (const m of text.matchAll(PASS_MARK)) if (!/\bno\s+$/i.test(text.slice(Math.max(0, m.index! - 4), m.index))) max = Math.max(max, m[1] ? Number(m[1]) : ORDINAL[m[2]]);
+  // "No third pass was run" and "a third pass was not run" name a pass that never happened.
+  for (const m of text.matchAll(PASS_MARK)) {
+    const before = text.slice(Math.max(0, m.index! - 4), m.index);
+    const after = text.slice(m.index! + m[0].length, m.index! + m[0].length + 20);
+    if (/\bno\s+$/i.test(before) || NOT_RUN.test(after)) continue;
+    max = Math.max(max, m[1] ? Number(m[1]) : ORDINAL[m[2]]);
+  }
+  // An N/A with no pass after it is an N/A; one that goes on to a pass is read for the pass.
+  if (/^\W*N\/A\b/.test(t) && max === 0 && !BREAK.test(t)) return 'N/A';
   // "Two passes" with only the first described: the last pass's verdict is not on the page.
   const declared = /\b(two|2) passes\b/i.test(text) ? 2 : /\b(three|3) passes\b/i.test(text) ? 3 : 0;
   if (max > 0 && max < declared) return 'unread';
+  const all = sentences(text);
+  const markOf = (n: number) => new RegExp(`\\b(?:[Pp]ass ${n}\\b|${Object.keys(ORDINAL)[n - 1]} pass\\b)`);
+  let v: Verdict | null = null;
   if (max > 0) {
-    const mark = new RegExp(`\\b(?:[Pp]ass ${max}\\b|${Object.keys(ORDINAL)[max - 1]} pass\\b)`);
-    for (const s of sentences(text).filter((x) => mark.test(x))) {
-      const v = verdictOf(s);
-      if (v) return v;
+    for (const s of all.filter((x) => markOf(max).test(x))) {
+      const r = verdictOf(s);
+      if (r) v = v ? louder(v, r) : r;
     }
   }
-  // No pass is numbered, or the last one's sentence holds no verdict word: the first
-  // upper-case verdict on the line, which is how a reviewer's answer is written.
-  const word = /\b(PASS(?:ED)?|FAIL(?:ED)?|BROKEN|HOLDS|NOT READY|CLINIC-READY|SHIP-SHAPED|NEEDS-WORK)\b/.exec(text);
-  if (word) return verdictOf(word[0]) ?? 'unread';
-  if (max > 0) return 'unread';
-  return verdictOf(text) ?? 'unread';
+  if (!v) {
+    const word = UPPER.exec(text);
+    v = word ? verdictOf(word[0]) : max > 0 ? null : verdictOf(text);
+  }
+  if (!v) return 'unread';
+  // A PASS stands only when nothing outside the earlier passes' own sentences says a break,
+  // a QUIET finding or a pass not run ("One QUIET residual stands", "re-run at b: BROKEN").
+  if (v === 'PASS') {
+    const earlier = (s: string) => Array.from({ length: Math.max(0, max - 1) }, (_, i) => i + 1).some((n) => markOf(n).test(s)) && !markOf(max).test(s);
+    if (all.some((s) => !earlier(s) && (BREAK.test(s) || /\b(FAIL(?:ED|S)?|BROKEN)\b/.test(s)))) return 'unread';
+  }
+  return v;
 }
 
 // The DoD's adversarial line: a line whose head (before its first colon) says Adversarial,
-// with the list lines under it when the head closes the line.
+// with the lines under it until a blank line or the next item of the DoD's own list.
 export function adversarialLine(body: string): string | null {
-  // The last such line: the DoD sits at the foot, and a bullet higher up can open with
-  // the word ("Adversarial pass 1 found …"); a head longer than 80 characters is prose.
   const lines = body.split('\n');
+  const HEAD = /^\s*(?:>\s*)*(?:[-*]\s*|\d+\.\s*)?\**\s*Adversarial\b[^:\n]{0,80}:/i;
+  // Inside `## Definition of Done` when the body has one; else the last such line, since a
+  // bullet higher up can open with the word ("Adversarial pass 1 found …").
+  const dod = lines.findIndex((l) => /^#{1,6}\s*Definition of Done/i.test(l));
   let i = -1;
-  lines.forEach((l, k) => {
-    if (/^\s*(?:>\s*)*(?:[-*]\s*|\d+\.\s*)?\**\s*Adversarial\b[^:\n]{0,80}:/i.test(l)) i = k;
-  });
+  if (dod >= 0) {
+    for (let k = dod + 1; k < lines.length && !/^#{1,6}\s/.test(lines[k]); k++) if (HEAD.test(lines[k]) && i < 0) i = k;
+  }
+  if (i < 0) lines.forEach((l, k) => (HEAD.test(l) ? (i = k) : undefined));
   if (i < 0) return null;
   const out = [lines[i]];
-  for (let j = i + 1; j < lines.length && /^\s*(?:>\s*)*\s+[-*]|^\s*(?:>\s*)+\s*[-*]/.test(lines[j]); j++) out.push(lines[j]);
+  const lead = (l: string) => /^[\s>]*/.exec(l)![0].length;
+  const isItem = (l: string) => /^[\s>]*(?:[-*]|\d+\.)\s/.test(l);
+  for (let j = i + 1; j < lines.length && lines[j].trim(); j++) {
+    // The DoD's next item (`4. **QA script:**`, `QA script: below`) ends it; a following
+    // `Pass 2 …` line does not.
+    if (isItem(lines[i]) && isItem(lines[j]) && lead(lines[j]) <= lead(lines[i])) break;
+    if (!isItem(lines[i]) && lead(lines[j]) === 0 && /^[A-Z][\w /]{0,30}:/.test(lines[j]) && !/^Pass\b/i.test(lines[j])) break;
+    out.push(lines[j]);
+  }
   return out.join('\n');
 }
 
@@ -132,23 +201,29 @@ export function readReviews(body: string | null, plan: string | null): ReviewRea
   const put = (review: Review, verdict: Verdict, q: string) => {
     const prev = out.get(review);
     // Two reads of one review: the louder one stands.
-    const rank: Verdict[] = ['PASS', 'N/A', 'unread', 'no verdict', 'FAIL', 'BROKEN'];
-    if (!prev || rank.indexOf(verdict) > rank.indexOf(prev.verdict)) out.set(review, { review, named: named.has(review), verdict, quote: quote(q) });
+    if (!prev || louder(prev.verdict, verdict) !== prev.verdict) out.set(review, { review, named: named.has(review), verdict, quote: quote(q) });
   };
   const adv = body ? adversarialLine(body) : null;
+  let advTaken = false;
   if (adv) {
-    // The DoD's adversarial line can name the privacy reviewer as the one that ran. An N/A
-    // line that goes on to another reviewer's pass is read for that one by its sentences.
+    // The DoD's adversarial line can name the privacy reviewer as the one that ran; then
+    // the adversarial reviewer is still read by its own sentences.
     const who: Review = /rls-privacy-reviewer/.test(adv.slice(0, 120)) ? 'rls-privacy-reviewer' : 'adversarial-reviewer';
     put(who, lastVerdict(adv), adv);
+    advTaken = who === 'adversarial-reviewer';
   }
   for (const [review, re] of REVIEW_NAMES) {
-    if (review === 'adversarial-reviewer' && adv) continue;
+    if (review === 'adversarial-reviewer' && advTaken) continue;
     if (!body) continue;
-    const said = sentences(body).filter((s) => re.test(s) && s !== adv);
+    const said = sentences(body).filter((s) => re.test(s));
+    const notRun = said.find((s) => NOT_RUN.test(s));
+    if (named.has(review) && notRun) {
+      put(review, 'no verdict', notRun);
+      continue;
+    }
     const reads = said.map(verdictOf).filter((v): v is Verdict => v !== null);
     if (reads.length) {
-      const v = reads.includes('BROKEN') ? 'BROKEN' : reads.includes('FAIL') ? 'FAIL' : 'PASS';
+      const v = reads.reduce(louder);
       put(review, v, said.find((s) => verdictOf(s) === v) ?? said[0]);
     } else if (named.has(review)) {
       put(review, said.length ? 'unread' : 'no verdict', said[0] ?? 'the body names no verdict for it');
@@ -159,32 +234,53 @@ export function readReviews(body: string | null, plan: string | null): ReviewRea
 
 // ---- the files a plan names ------------------------------------------------------------
 const FILE_TOKEN = /[\w@.[\]()$+-]*(?:\/[\w@.[\]()$+-]+)*\.(?:tsx?|jsx?|mjs|json|md|sql|sh|ya?ml|html|txt|toml|patch)\b/g;
+const ROOTS = /^(app|components|constants|hooks|lib|store|supabase|widgets|scripts|guards|docs|\.claude|\.github|patches|e2e)\//;
+const UNTOUCHED = /\b(nothing in|untouched|not touched|not edited|no change to|neither file|is not edited|stays? as (it is|is))\b/i;
 const base = (f: string) => f.slice(f.lastIndexOf('/') + 1);
 const dir = (f: string) => f.slice(0, f.lastIndexOf('/') + 1);
 const stem = (f: string) => base(f).split('.')[0];
+const isTest = (f: string) => /\.test\.[jt]sx?$/.test(f);
 
-// Files only: a folder in a plan is prose ("both in `lib/`"), never a licence for the folder.
+// Parts that name files the row reads or leaves alone, never ones it writes.
+const NOT_WRITTEN = /^(What I (read|found)|Not touched|Untouched|Open PRs|Production today|Other instances|Where the)/i;
+function withoutParts(plan: string): string {
+  const out: string[] = [];
+  let skip = false;
+  for (const l of plan.split('\n')) {
+    const bold = /^\s*\*\*([^*\n]+)\*\*/.exec(l);
+    if (bold) skip = NOT_WRITTEN.test(bold[1].trim());
+    if (!skip) out.push(l);
+  }
+  return out.join('\n');
+}
+
+/** The files the plan names as written: the whole plan, a ruling inside it included, but for
+ *  the parts and sentences that name what it read or left alone. Folders are prose. */
 export function planFiles(plan: string): string[] {
+  const text = withoutParts(plan);
   const files = new Set<string>();
-  for (const m of plan.matchAll(FILE_TOKEN)) files.add(m[0].replace(/^[./]+(?=\w)/, ''));
+  for (const s of sentences(text).filter((x) => !UNTOUCHED.test(x))) for (const m of s.matchAll(FILE_TOKEN)) files.add(m[0].replace(/^[./]+(?=\w)/, ''));
   return [...files].filter((f) => /\w/.test(stem(f) || base(f)));
 }
 
 /** The files a merge changed that its plan did not name. */
 export function outsidePlan(changed: string[], plan: string): string[] {
   const files = planFiles(plan);
-  const full = new Set(files.filter((f) => f.includes('/')));
-  // A bare name in the plan (`BookingMenuSheet.tsx`) names that file wherever it sits.
-  const bases = new Set(files.filter((f) => !f.includes('/')));
-  const isTest = (f: string) => /\.test\.[jt]sx?$|\.test\.\w+\.[jt]sx?$/.test(f);
+  const full = files.filter((f) => f.includes('/'));
+  // A bare name (`BookingMenuSheet.tsx`) names the one changed file that carries it; a name
+  // two changed files share names neither. A partial path (`vetvisits/X.tsx`) is a suffix;
+  // a path from the root is the path itself.
+  const bare = new Set(files.filter((f) => !f.includes('/')));
+  const byBase = new Map<string, number>();
+  for (const f of changed) byBase.set(base(f), (byBase.get(base(f)) ?? 0) + 1);
+  const named = (f: string) => full.some((n) => n === f || (!ROOTS.test(n) && f.endsWith(`/${n}`))) || (bare.has(base(f)) && byBase.get(base(f)) === 1);
   return changed.filter((f) => {
     if (f.startsWith('docs/sessions/')) return false;
-    if (full.has(f) || [...full].some((n) => f.endsWith(`/${n}`))) return false;
-    if (bases.has(base(f))) return false;
+    if (named(f)) return false;
     // A co-located test of a named file: the same folder and the same first word.
     if (isTest(f)) {
-      const named = [...files].filter((n) => !isTest(n));
-      if (named.some((n) => stem(n) === stem(f) && (!n.includes('/') || dir(f).endsWith(dir(n))))) return false;
+      const src = files.filter((n) => !isTest(n) && stem(n) === stem(f));
+      if (src.some((n) => (n.includes('/') ? (ROOTS.test(n) ? dir(n) === dir(f) : dir(f).endsWith(dir(n))) : changed.filter((c) => !isTest(c) && base(c) === n && dir(c) === dir(f)).length === 1 || !changed.some((c) => base(c) === n)))) return false;
     }
     return true;
   });
@@ -223,6 +319,9 @@ export function candidateMerge(input: CandidateInput): Candidate {
   }
 
   const reviews = readReviews(input.body, input.plan);
+  // A row whose plan names no review: A12 read literally lets it merge with none. That is
+  // the PM's ruling to make; until it is made the louder side holds (CUL-2993's brief).
+  if (input.plan !== null && namedReviews(input.plan).length === 0) reasons.push('the plan names no review (whether a row may merge with none waits on the PM)');
   if (input.body === null) reasons.push('the PR body was not read, so no review verdict is (unread holds)');
   if (input.plan === null) reasons.push('no plan comment was found on the issue, so neither the named reviews nor the named files are known');
   for (const r of reviews) {
