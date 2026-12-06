@@ -46,7 +46,7 @@ Rank the candidates by what each one frees (CUL-2659); the rule names no project
 3. **Priority:** Urgent, High, Medium, Low, none.
 4. **Age:** oldest `createdAt` first.
 
-**Gates:** a candidate with a `Gate:` label, `Area: Privacy/RLS`, a migration, or clinical logic is listed as **needs the PM's go**, never proposed as a plain start. `STATUS.md`'s routing table orients; it never ranks.
+**Gates:** a candidate the kept list keeps (`scripts/kept/kept.ts`: stakes, taste or scope) is listed as **needs the PM's go**, never proposed as a plain start. `STATUS.md`'s routing table orients; it never ranks.
 
 ## Output
 

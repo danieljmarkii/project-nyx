@@ -52,6 +52,7 @@ const PHRASES = [
   'direct count first, then transitive',
   '**needs the PM\'s go**, never proposed as a plain start',
   'it never ranks',
+  'the kept list keeps (`scripts/kept/kept.ts`',
 ];
 
 function problems(kickoffText: string, statusText: string): string[] {
@@ -105,6 +106,7 @@ describe('/kickoff ranking (CUL-2659)', () => {
     ['drops transitive', 'direct count first, then transitive', 'direct count'],
     ['drops the gate line', "**needs the PM's go**, never proposed as a plain start", 'flagged'],
     ['drops "names no project"', 'the rule names no project', 'the rule'],
+    ['drops the kept list', 'the kept list keeps (`scripts/kept/kept.ts`', 'a `Gate:` label (`Area: Privacy/RLS`'],
     ['lets STATUS.md rank', 'it never ranks', 'it ranks ties'],
     ['adds a project filter', '4. **Age:**', '4. **Age:** (`project:` of the dominant track)'],
     ['names a track', '- **Alternates** —', '- **Alternates** (the Daily Recap first) —'],
