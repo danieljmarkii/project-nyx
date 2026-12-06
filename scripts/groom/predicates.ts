@@ -79,9 +79,9 @@ const CLOSING_WORDS = 'close[sd]?|closing|fix(?:e[sd])?|fixing|resolve[sd]?|reso
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** A closing keyword naming exactly this id, in the PR's title or body (`Fixes CUL-12`, `closes: CUL-12`).
- *  Never a negated one (`does not fix CUL-12`) or a compound (`hot-fix CUL-12`). */
+ *  Never a negated one (`does not fix CUL-12`, `doesn’t`, `without closing`, `cannot fix`) or a compound (`hot-fix CUL-12`). */
 export function hasClosingKeyword(pr: Pick<LinkedPr, 'title' | 'body'>, id: string): boolean {
-  const re = new RegExp(`(?<!(?:\\bnot|\\bnever|n't)\\s{1,3})(?<![\\w-])(?:${CLOSING_WORDS})\\b:?\\s+${escape(id)}(?!\\d)`, 'i');
+  const re = new RegExp(`(?<!(?:\\bnot|\\bnever|\\bwithout|\\bcannot|n['’]t)\\s{1,3})(?<![\\w-])(?:${CLOSING_WORDS})\\b:?\\s+${escape(id)}(?!\\d)`, 'i');
   return re.test(pr.title) || re.test(pr.body);
 }
 

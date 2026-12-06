@@ -327,7 +327,7 @@ describe('closeEligible: the six clauses on the real board', () => {
 
   it('a negated or compound keyword is not a signal (it errs toward a close)', () => {
     const pr = CUL_3001.prs[0];
-    for (const b of ['This does not fix CUL-3001.', "It doesn't close CUL-3001.", 'never resolves CUL-3001', 'A hot-fix CUL-3001 rider.']) {
+    for (const b of ['This does not fix CUL-3001.', "It doesn't close CUL-3001.", 'It doesn’t close CUL-3001.', 'Merged without closing CUL-3001.', 'This cannot fix CUL-3001.', 'never resolves CUL-3001', 'A hot-fix CUL-3001 rider.']) {
       expect(real.hasClosingKeyword({ ...pr, body: b }, 'CUL-3001')).toBe(false);
     }
   });
@@ -501,7 +501,7 @@ describe('mutation: every close clause is load-bearing', () => {
   it('killing the negation guard lets "does not fix" close', () => {
     const negated = { ...CUL_3001, claimBranches: [], prs: [{ ...CUL_3001.prs[0], body: 'This does not fix CUL-3001.' }] };
     expect(real.closeEligible(negated).reasons).toEqual(['no-second-signal']);
-    expect(mutant("(?<!(?:\\\\bnot|\\\\bnever|n't)\\\\s{1,3})", '').closeEligible(negated).eligible).toBe(true);
+    expect(mutant("(?<!(?:\\\\bnot|\\\\bnever|\\\\bwithout|\\\\bcannot|n['’]t)\\\\s{1,3})", '').closeEligible(negated).eligible).toBe(true);
   });
 
   it('killing the name boundary lets `task` stand for `ask`', () => {
