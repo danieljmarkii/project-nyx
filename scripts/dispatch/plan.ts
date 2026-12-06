@@ -237,10 +237,12 @@ const PRIVILEGED = /\b(apply_migration|execute_sql|(?:re)?deploy\w*|merg(?:e|es|
 // the old keyword match on `copy`, `string`, `label`, `mock`, `frame` is gone.
 export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'>, issue?: Pick<IssueFact, 'labels'>): Gate {
   const text = `${row.what} ${row.note}`;
-  // Inside a `Done when` or `Verify` clause a possessive points at a document that exists
-  // ("Done when the spec's data ACs hold"): the row builds to it, so that one word never
-  // makes the row DISCOVERY. Anywhere else every word counts (CUL-2926, adversarial pass 1).
-  const forMode = text.replace(/\b(?:Done when|Verify(?: with)?)\b[^.]*/gi, (c) => c.replace(/\b(?:spec|mock|brief|research|discovery)['’]s\b/gi, ''));
+  // Inside a `Done when` or `Verify:` clause, "the spec's … ACs" (or criteria, rules) is the
+  // bar the row builds to, so it never makes the row DISCOVERY. Anywhere else, and any other
+  // possessive, every word counts (CUL-2926, adversarial passes 1 and 2).
+  const forMode = text.replace(/\b(?:Done when|Verify(?: with)?:)[^]*?(?:\.(?=\s|$)|$)/gi, (c) =>
+    c.replace(/\b(?:spec|mock)['’]s\s+(?:[\w-]+\s+){0,2}(?:ACs?|acceptance criteria|criteria|rules?)\b/gi, ''),
+  );
   const mode = /\b(spec|mock|brief|research|discovery)\b/i.test(forMode) ? 'DISCOVERY' : 'BUILD';
   const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
   const planGated: string[] = [];

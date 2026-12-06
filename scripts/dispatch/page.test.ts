@@ -335,10 +335,13 @@ describe('a build note written as a lead sentence and a bulleted list', () => {
     expect(note('**PR-01:** lead.\n\n* one.\n* * *\n* not the note.')).toBe('lead. one.');
     const two = rows('**PR-01:** a.\n\n* one.\n\n**PR-02:** b.\n\n* two.');
     expect([two['01'].note, two['02'].note]).toEqual(['a. one.', 'b. two.']);
+    // A marker inside the list gives its row its text, and tangles the note above, which
+    // keeps the items after it (adversarial pass 2: they may hold its kept words).
     const bullet = rows('**PR-01:** a.\n\n* one.\n* **PR-02:** b.\n* two.');
-    expect([bullet['01'].note, bullet['02'].note]).toEqual(['a. one.', 'b.']);
+    expect([bullet['01'].note, bullet['02'].note, bullet['01'].noteTangled]).toEqual(['a. one. two.', 'b.', '* **PR-02:** b.']);
     const mid = rows('**PR-01:** a.\n\n* see **PR-02:** b.');
-    expect([mid['01'].note, mid['02'].note]).toEqual(['a.', 'b.']);
+    expect([mid['01'].note, mid['02'].note, mid['02'].noteTangled]).toEqual(['a.', 'b.', undefined]);
+    expect(mid['01'].noteTangled).toBe('* see **PR-02:** b.');
   });
 
   it('never gives a list to a note on a heading, a table row or a list item', () => {
@@ -347,14 +350,39 @@ describe('a build note written as a lead sentence and a bulleted list', () => {
     expect(note('* **PR-01:** a.\n\n* a sibling bullet')).toBe('a.');
   });
 
-  // Adversarial pass 1: each of these gave a row another's `Done when` and verify line.
-  it('takes no list after a line naming a row, a fenced example or a quoted note', () => {
+  // Adversarial passes 1 and 2: each of these gave a row another's `Done when` and verify
+  // line, or cut its own list and lost a kept word. A line that may be another row's now
+  // tangles the note: every line kept, and the row marked.
+  it('tangles a note that runs into a line naming a row, and keeps its later items', () => {
     const DW = '* Done when merged. Verify with: tests.';
-    expect(note(`**PR-01:** a.\n\n* PR-02 — Done when merged.\n${DW}`)).toBe('a.');
-    expect(note(`**PR-01:** a.\n**PR 02:** b.\n${DW}`)).toBe('a. **PR 02:** b.');
+    const CLIN = '* Changes when a vomit log escalates to the vet.';
+    for (const named of ['* PR-02 — Done when merged.', '* PR-03a: Done when merged.', '* _PR-02:_ x.', '* `PR-02`: x.', '* (PR-02) x.', '* PR-3 x.', '* CUL-2 — x.', '* PR-02 lands first; this reads its table.']) {
+      const r = rows(`**PR-01:** a.\n\n${named}\n${CLIN}\n${DW}`)['01'];
+      expect(r.noteTangled).toBe(named);
+      expect(r.note).toContain('escalates to the vet');
+    }
+    // A row named mid-item is prose about it: absorbed, not tangled.
+    const mention = rows(`**PR-01:** a.\n\n* Reads the table **PR-02** writes.\n${CLIN}`)['01'];
+    expect([mention.noteTangled, mention.note]).toEqual([undefined, 'a. Reads the table **PR-02** writes. Changes when a vomit log escalates to the vet.']);
+    // A mistyped marker continuing a note (CUL-2913's continuation) tangles it too.
+    expect(rows(`**PR-01:** a.\n**PR 02:** b.\n${DW}`)['01'].noteTangled).toBe('**PR 02:** b.');
+    expect(rows('**PR-01:** a.\n\n* one.')['01'].noteTangled).toBeUndefined();
+  });
+
+  it('opens no list from a marker in a fence, an HTML comment, indented code or a quote', () => {
+    const DW = '* Done when merged. Verify with: tests.';
     expect(note(`\`\`\`md\n**PR-02:** example\n${DW}\n\`\`\`\n`, '02')).toBe('example');
     expect(note(`**PR-02:** example\n\`\`\`\n${DW}\n\`\`\``, '02')).toBe('example');
+    expect(note(`\`\`\`\`md\n\`\`\`\n**PR-02:** example.\n${DW}\n\`\`\`\n\`\`\`\`\n`, '02')).toBe('example.');
+    expect(note(`\`\`\`\n~~~\n**PR-02:** example.\n${DW}\n~~~\n\`\`\`\n`, '02')).toBe('example.');
+    expect(note(`    **PR-02:** example.\n${DW}`, '02')).toBe('example.');
+    expect(note(`<!-- **PR-02:** draft.\n${DW}\n-->`, '02')).toBe('draft.');
+    expect(note(`<!--\n**PR-02:** draft.\n${DW}\n-->`, '02')).toBe('draft.');
+    expect(note(`<!-- **PR-02:** draft. -->\n${DW}`, '02')).toBe('draft. -->');
     expect(note(`> **PR-02:** superseded.\n\n${DW}`, '02')).toBe('superseded.');
+    // After a closed fence or comment, a note reads its list again.
+    expect(note(`\`\`\`\nx\n\`\`\`\n\n**PR-02:** b.\n${DW}`, '02')).toBe('b. Done when merged. Verify with: tests.');
+    expect(note(`<!-- x -->\n\n**PR-02:** b.\n${DW}`, '02')).toBe('b. Done when merged. Verify with: tests.');
   });
 
   it('reads every row of a copy of a live page (Vet instructions, 2026-11-13, trimmed)', () => {

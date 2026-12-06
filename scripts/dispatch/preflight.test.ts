@@ -282,6 +282,18 @@ describe('a page in the house style', () => {
       expect(read(no)).toEqual(['no `Done when` line in its build note']);
     expect(read('Done when `npm test` passes.')).toEqual([]);
     expect(read('DONE WHEN: merged.')).toEqual([]);
+    expect(read('**Done when** merged.')).toEqual([]);
+    expect(read('Done when nothing on the board moves.')).toEqual([]);
+    // Adversarial pass 2: a dressed or worded placeholder, in either form, and a quoted one.
+    for (const no of ['Done when *TBD*.', 'Done when _TBD_.', 'Done when "TBD".', 'Done when not yet set.', 'Done when to be decided.', 'Done when unknown.', 'Done when: TBD.', "PR-02's note says: Done when it prints."])
+      expect(read(no)).toEqual(['no `Done when` line in its build note']);
+  });
+
+  it('reads a placeholder verify line as none, and a tangled note as unready', () => {
+    const row01 = (pg: string) => preflight(facts({}, pg)).unready.find((u) => u.row === '01')?.why ?? [];
+    expect(row01(PAGE.replace('Verify with: the fixture jest suite.', 'Verify with: TBD.'))).toEqual(['no verify line in its build note']);
+    const tangledPage = PAGE.replace('Verify with: the fixture jest suite.', 'Verify with: the fixture jest suite.\n* PR-02 — the table it reads.');
+    expect(row01(tangledPage)).toEqual([expect.stringMatching(/^its build note runs into another row's line \("\* PR-02 — the table it reads\."\)/)]);
   });
 
   it('keeps a row DISCOVERY when its deliverable names a possessive outside its Done when', () => {
@@ -289,5 +301,9 @@ describe('a page in the house style', () => {
     expect(mode('Answer the spec\'s open question 3', 'Measure with `scripts/dispatch/bench.ts`. Done when posted. Verify with: the numbers.')).toBe('DISCOVERY');
     expect(mode('The capture row', '`lib/a.ts`. Done when the spec\'s ACs hold. Verify with: tests.')).toBe('BUILD');
     expect(mode('The capture row', '`lib/a.ts`. Done when the brief is posted.')).toBe('DISCOVERY');
+    // Adversarial pass 2: the verb "verify" opens no clause; only "the spec's … ACs" is skipped.
+    expect(mode('The ACs', 'Write and verify the spec\'s ACs in `lib/a.ts`.')).toBe('DISCOVERY');
+    expect(mode('Measure the cold start', '`lib/a.ts`. Done when the spec\'s open question 3 is answered.')).toBe('DISCOVERY');
+    expect(mode('The capture row', 'Done when `lib/a.ts` exports the spec\'s rules.')).toBe('BUILD');
   });
 });
