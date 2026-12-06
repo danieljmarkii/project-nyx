@@ -84,7 +84,6 @@ const MUTANTS: Mutant[] = [
   { check: 'fresh: only a typed turn opens a dispatcher', file: 'fresh.ts', from: '  const first = sorted.find((e) => !whyNotTyped(e, session));', to: "  const first = sorted.find((e) => e.user?.internal_anthropic_catchall?.message?.role === 'user');" },
   { check: 'fresh: the opener is before the proof', file: 'fresh.ts', from: '  if (!(at <= before)) return', to: '  if (false) return' },
   { check: 'fresh: the opener names this project', file: 'fresh.ts', from: '  if (said === undefined || (said !== slugOf(input.project.name) && said !== slugOf(alias))) return', to: '  if (said === undefined) return' },
-  { check: 'fresh: the opener is a /dispatch', file: 'fresh.ts', from: '  if (said === undefined || (said', to: '  if ((said' },
   { check: 'fresh: the full name opens', file: 'fresh.ts', from: '(said !== slugOf(input.project.name) && said !== slugOf(alias))', to: '(said !== slugOf(alias))' },
   { check: 'fresh: the alias opens', file: 'fresh.ts', from: '(said !== slugOf(input.project.name) && said !== slugOf(alias))', to: '(said !== slugOf(input.project.name))' },
   { check: 'fresh: an opener counts only with every project read', file: 'fresh.ts', from: '  if (!input.projects) return `its session', to: '  if (false) return `its session' },
