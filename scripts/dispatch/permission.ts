@@ -1,0 +1,70 @@
+// A child sitting on a permission prompt (CUL-2903). Pure.
+//
+// WHY. On 2026-11-22 two children (CUL-2902's fix for a red main, and PR-15) showed
+// `status_bucket: blocked` with `post_turn_summary.needs_action: "Approve or deny Bash"`
+// from 16:18 to past 18:06 UTC. A child on a permission dialog cannot act: it cannot send
+// its `/dispatch wake · stopped`, rename itself `Needs you` or push, so its own signals are
+// all silent, and the stalled-child check (stall.ts) covers only a green PR. The one party
+// that can see it is the dispatcher, through `get_session`. Every run, wake and check-in
+// passes each child's `needs_action` here, and what this returns goes under *Needs you*.
+
+import type { Launch, SessionBucket } from './plan.ts';
+import { rowLabel, type Wake } from './stall.ts';
+
+// The wording of a permission dialog's summary. Loose on purpose: a false match puts one
+// extra line in front of the PM; a miss leaves a child frozen until the next check-in.
+export const PERMISSION = /\b(approve|deny|allow|permission)\b/i;
+
+export type PromptInput = {
+  alias: string;
+  launches: Launch[];
+  sessions: Record<string, SessionBucket>;
+  needsAction: Record<string, string | null | undefined>; // session → post_turn_summary.needs_action, raw
+  titles?: Record<string, string>; // session → its title, so the PM can find it
+  wakes: Wake[]; // kept for the caller's shape; a wake never hides a prompt (a stop predates the dialog)
+};
+
+export type Prompt = {
+  row: string;
+  session: string;
+  title: string;
+  needsAction: string;
+  // permission → the dialog's own words; blocked → blocked on wording (or none) this does not know
+  kind: 'permission' | 'blocked';
+};
+
+export function findPrompts(input: PromptInput): Prompt[] {
+  const out: Prompt[] = [];
+  const seen = new Set<string>();
+  const launches = input.launches
+    .filter((l) => l.project === input.alias && l.session)
+    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+  for (const l of launches) {
+    const session = l.session!;
+    if (seen.has(session)) continue;
+    seen.add(session);
+    const bucket = input.sessions[session] ?? 'gone';
+    // A working child has answered (or never had) the dialog; a gone one cannot be answered.
+    if (bucket === 'working' || bucket === 'gone') continue;
+    const text = (input.needsAction[session] ?? '').trim();
+    const base = { row: rowLabel(l), session, title: input.titles?.[session] ?? session, needsAction: text || '(none read)' };
+    if (text && PERMISSION.test(text)) out.push({ ...base, kind: 'permission' });
+    // Blocked on a wording this does not know, or on none: the child may be on a dialog the
+    // regex misses, and a stop it sent earlier says nothing about one opened since, so it is
+    // listed whatever its wakes. A child also waiting on its own stop shows twice; that errs loud.
+    else if (bucket === 'blocked') out.push({ ...base, kind: 'blocked' });
+  }
+  return out;
+}
+
+// Launched children this project's dispatcher must read, and did not: a missing key reads
+// as "no prompt", the quiet answer, so the caller says so instead.
+export function unread(input: Pick<PromptInput, 'alias' | 'launches' | 'sessions' | 'needsAction'>): string[] {
+  const live = input.launches.filter((l) => l.project === input.alias && l.session && (input.sessions[l.session] ?? 'gone') !== 'gone');
+  return [...new Set(live.map((l) => l.session!))].filter((s) => !(s in input.needsAction));
+}
+
+export function promptLine(p: Prompt): string {
+  const what = p.kind === 'permission' ? 'a permission prompt' : 'blocked';
+  return `${p.row} — ${what}: "${p.needsAction}" in "${p.title}" (${p.session}); open that session and answer it`;
+}

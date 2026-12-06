@@ -61,10 +61,10 @@ describe('dispatch\'s paragraphs, copied, never re-written', () => {
 });
 
 describe('a rendered prompt', () => {
-  it('fills every placeholder it shares with dispatch, and leaves only the PR number for the child', () => {
+  it('fills every placeholder it shares with dispatch, and leaves only the PR number and the plan file for the child', () => {
     const p = render(pick());
     expect(p).not.toMatch(/<CUL-NNN>|<project short>|PR-<NN>|<the reasons/);
-    expect([...p.matchAll(/<[^>\n]*>/g)].map((m) => m[0]).every((x) => x === '<n>' || x.startsWith('<go | ruling'))).toBe(true);
+    expect([...p.matchAll(/<[^>\n]*>/g)].map((m) => m[0]).every((x) => x === '<n>' || x === '<file>' || x.startsWith('<go | ruling'))).toBe(true);
     expect(p).toContain('`relatedTo` CUL-1917');
     expect(p).toContain('`Needs you · <go | ruling |\nmerge #<n>> · Loose ends PR-07`');
   });
