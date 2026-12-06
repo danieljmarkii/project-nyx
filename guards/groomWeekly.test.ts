@@ -431,7 +431,7 @@ describe('an item untouched for 60 days is reported with what happens if never d
 
   it.each([
     ['the 60-day line', ['.filter((x) => x.days >= UNTOUCHED_DAYS)', '.filter((x) => x.days >= 1000)']],
-    ['the newest comment counts', ['q.lastHumanCommentAt ? Date.parse(q.lastHumanCommentAt) || 0 : 0', '0']],
+    ['the newest comment counts', ['human ? Date.parse(human) || 0 : 0', '0']],
     ['a dash means nothing waits', ["if (/^(?:—|-|–|nothing|none|n\\/a)/i.test(text)) return 'its Blocks: line says nothing waits on it';", '']],
   ] as [string, [string, string]][])('mutant: %s', (_, pair) => {
     const m = mutant(pair);
@@ -579,6 +579,13 @@ describe('memory and history hold under a skipped id, a wrapped field, a retried
   const vetIsNotChen = (m: Mod) => m.instrumentOf({ description: '**TL;DR — plain English:** Some of the things a vet most wants to see cannot be photographed.' }) === 'docket';
   const sessionLens = (m: Mod) =>
     m.parseTeamCall('**Team call** — Dir. of Engineering lens, session PR-44. The instruction budget had 274 B of room. Option not taken: trimming prose.').call.startsWith('The instruction budget');
+  // CUL-1654 as the dry run read it: created 2026-10-07, its only later comment a pass's, signed mid-line.
+  const passCommentIsNotATouch = (m: Mod) =>
+    m.untouched(
+      [{ ...Q['CUL-2894'], id: 'CUL-1654', createdAt: '2026-10-07T16:51:22.998Z', lastHumanCommentAt: '2026-11-30T00:00:00Z', comments: [{ createdAt: '2026-10-23T17:58:56.870Z', body: 'Left for the next step. — Product Owner lens, grooming pass 2026-10-23' }, { createdAt: '2026-10-20T00:00:00Z', body: '**Claimed** — branch `claude/x`.' }] }],
+      NOW,
+    ).length === 1 && m.lastHumanAt([{ createdAt: '2026-11-01T00:00:00Z', body: 'Yes, do it.' }]) === '2026-11-01T00:00:00.000Z';
+  it("a pass's own comment does not count as touching a queue item", () => expect(passCommentIsNotATouch(real)).toBe(true));
   it("an attended pass's prose survives the rewrite, once, never doubled", () => expect(proseOnce(real)).toBe(true));
   it('a bare "vet" is not the Dr. Chen sitting (CUL-507)', () => expect(vetIsNotChen(real)).toBe(true));
   it('a lens signed "…lens, session PR-44." keeps the session out of the call (CUL-2903)', () => expect(sessionLens(real)).toBe(true));
@@ -590,6 +597,8 @@ describe('memory and history hold under a skipped id, a wrapped field, a retried
     ['the history sort', ['.sort((a, b) => Date.parse(a.rec.at) - Date.parse(b.rec.at));', ';'], newestFirst],
     ['the report heading', ['x.m !== null && x.h !== null', 'x.m !== null'], humanQuote],
     ['the last line signs', ["const last = (body.trimEnd().split('\\n').pop() ?? '')", "const last = (body.trimEnd().split('\\n').find((l) => /^\\s*—/.test(l)) ?? '')"], pmDash],
+    ['the pass reads the comments itself', ['const human = q.comments ? lastHumanAt(q.comments) : q.lastHumanCommentAt;', 'const human = q.lastHumanCommentAt;'], passCommentIsNotATouch],
+    ['agent comments are not a touch', ['comments.filter((c) => !signedByAgent(c.body) && ', 'comments.filter((c) => '], passCommentIsNotATouch],
     ['prose rides along', ['const carry = prose ? `${ids}${PROSE_MARK}${prose}` : ids;', 'const carry = ids;'], proseOnce],
     ['prose is not re-copied', ['if (PASS_CARRY.test(t)) return i >= 0', 'if (false) return i >= 0'], proseOnce],
     ['no bare vet', ['re: /\\bDr\\.? Chen\\b|\\bclinical\\b/i', 're: /\\bDr\\.? Chen\\b|\\bclinical\\b|\\bvet\\b/i'], vetIsNotChen],

@@ -81,8 +81,10 @@ export interface QueueItem {
   description: string;
   labels: string[];
   createdAt: string;
-  /** The newest comment by anyone but a pass; null when there is none. */
+  /** The newest comment by anyone but a pass; null when there is none. Ignored when `comments` is given. */
   lastHumanCommentAt: string | null;
+  /** The item's comments: when present, the pass finds the newest human one itself (`lastHumanAt`). */
+  comments?: Comment[];
 }
 
 export interface TeamCallFact {
@@ -324,7 +326,8 @@ export function untouched(queue: QueueItem[], now: string): string[] {
   return queue
     .filter((q) => !isDispatchIndex(q))
     .map((q) => {
-      const last = Math.max(Date.parse(q.createdAt) || 0, q.lastHumanCommentAt ? Date.parse(q.lastHumanCommentAt) || 0 : 0);
+      const human = q.comments ? lastHumanAt(q.comments) : q.lastHumanCommentAt;
+      const last = Math.max(Date.parse(q.createdAt) || 0, human ? Date.parse(human) || 0 : 0);
       return { q, days: Math.floor((t - last) / DAY), since: new Date(last).toISOString().slice(0, 10) };
     })
     .filter((x) => x.days >= UNTOUCHED_DAYS)
@@ -344,6 +347,12 @@ const signedByAgent = (body: string): boolean => {
   const last = (body.trimEnd().split('\n').pop() ?? '').replace(/^[\s*_>]+|[\s*_]+$/g, '');
   return AGENT_SIGNED.test(last) || SIGNED_INLINE.test(last);
 };
+
+/** The newest comment not signed by an agent (the same signature rule as a reversal), or null. */
+export function lastHumanAt(comments: Comment[]): string | null {
+  const t = comments.filter((c) => !signedByAgent(c.body) && !/^\s*\*\*Claimed\*\*/.test(c.body)).map((c) => Date.parse(c.createdAt)).filter(Number.isFinite);
+  return t.length ? new Date(Math.max(...t)).toISOString() : null;
+}
 
 export function isReversed(c: Pick<TeamCallFact, 'replies' | 'at'>): boolean {
   return c.replies.some((r) => Date.parse(r.createdAt) > Date.parse(c.at) && !signedByAgent(r.body));

@@ -278,7 +278,7 @@ Unattended, weekly, never more often. Every pass reports to **one standing issue
 
 1. `last_pass` says `disabled (kill criterion …)` → stop, write nothing.
 2. Run steps 0–18 in `STEP_ORDER` (`scripts/groom/weekly.ts`: the checks that fire lead, step 1 runs last), re-read every `carry_forward` id, and count each step's candidates and reads.
-3. Save those facts as `WeeklyFacts` JSON and run `node --experimental-strip-types scripts/groom/weeklyCli.ts <facts.json>`. Make its writes in order: reopen CUL-1962 if closed, the report comment, the team-call digest comment, the two fields patched in place. Exit 3 means disabled: write nothing.
+3. Save those facts as `WeeklyFacts` JSON (each queue item with its `comments`) and run `node --experimental-strip-types scripts/groom/weeklyCli.ts <facts.json>`. Make its writes in order: reopen CUL-1962 if closed, the report comment, the team-call digest comment, the two fields patched in place. Exit 3 means disabled: write nothing.
 
 **The kill criterion:** median zero new findings over five consecutive complete passes disables the pass in its own report. Let it fire; do not tune it. Every other write stays inside § What an unattended pass may WRITE.
 
