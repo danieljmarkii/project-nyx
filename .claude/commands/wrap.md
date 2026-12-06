@@ -73,11 +73,11 @@ CLAUDE.md (the stable operating manual) is the source of truth for the formats r
 
 ## Dispatched sessions (`/wrap --dispatched`, CUL-1505, CUL-1546, CUL-1873)
 
-A session `/dispatch` launched has no human reading its chat: the PM reads the dispatcher's round digest, and the dispatcher decides what runs next. So `--dispatched` keeps every step that writes the record and drops every step written for a reader. **One change gets one write-up (D7, retro 4, ruled A 2026-10-11, CUL-1858): the PR body is the record.** The outcome comment points at it, and a session record is written only when the session teaches or discovers. **The order differs from a normal wrap**, because the record must ride in the PR and the return must report the merge:
+A session `/dispatch` launched has no human reading its chat, so `--dispatched` keeps every step that writes the record and drops every step written for a reader. **One change gets one write-up (D7, retro 4, ruled A 2026-10-11, CUL-1858): the PR body is the record.** The outcome comment points at it, and a session record is written only when the session teaches or discovers. **The order differs from a normal wrap**, because the record must ride in the PR and the return must report the merge:
 
 1. **Before the merge:**
    - **Step 1** unchanged.
-   - **Step 2, the DoD, goes in the PR body** under a `## Definition of Done` heading, as exactly five lines:
+   - **Step 2, the DoD, goes in the PR body** under a `## Definition of Done` heading, as five lines:
      ```
      Acceptance criteria: <each criterion from the issue, pass / fail>
      CI: <green on <short sha> | what is red or still running>
@@ -85,7 +85,7 @@ A session `/dispatch` launched has no human reading its chat: the PM reads the d
      QA script: <below | N/A — <why nothing is testable on a device>>
      PM actions filed: <CUL-NNN — the action, … | none>
      ```
-     The types and tests lines are CI's (the required checks run them); the persona and future-self lines go in the body's prose only when they found something. The Manual QA Script follows under its own heading (step 6). The adversarial verdict names the commit it read: a later push that changes the logic it read needs the verdict again.
+     Then one line per review the plan names that ran, the only verdict the merge gate reads (CUL-2994): `Review: <agent> · PASS|FAIL|BROKEN · at <short sha> · pass <n> of <m>`, the sha the commit it read; a residual that can drop, soften or delay a warning is FAIL. The types and tests lines are CI's; persona and future-self lines go in prose only when they found something. The Manual QA Script follows (step 6).
    - **Step 3, the session record, only for a DISCOVERY row or a `Teach: yes` row.** It is written as step 3a says, committed to the PR, `shipped via #<n>`. Every other dispatched row writes none. `STATUS.md` (3b) and the branch check (3d) are unchanged.
    - **Step 4** unchanged except three things. **Never set `In Review` by hand**: the Linear integration moves the issue when the PR opens. **The outcome comment is three lines**: `**Released** — branch \`<outcome branch>\`, <UTC>` (the marker `/dispatch` step 1 reads), the PR link (`#<n>` and its URL, or `no PR: <reason>`), and `Residual: <the one thing a reviewer should know>` or `Residual: none`; the story is the PR body's. Findings and PM actions are filed exactly as step 4 says.
    - **Do not name the mode** (CLAUDE.md's ritual step 2): the prompt set it.
@@ -113,7 +113,7 @@ What changes in the other steps:
 ## Rules
 
 - If work was pushed but no PR exists yet, create a **draft** PR before wrapping (per repo policy), and reference it in the summary. Merge only your own PR, only through the steward skill's gate; a production write needs the PM's `merge` after the list is shown, whichever authorization started it. A conflict where both sides changed the same logic stops the merge and goes to the PM as a decision brief; every other conflict is resolved by the steward skill's rules, never by taking one side of a file wholesale.
-- **One PR per session.** The wrap's session record (and any STATUS.md / CLAUDE.md / doc edits) ride in the session's *existing* work PR — committed to its branch before merge — so a session ships as a single PR. Do **not** open a separate "record the merge" status PR afterward; writing the session record's PR reference post-merge is what spawns it (see Step 3). **The one legitimate exception:** if the session's work PR was already merged mid-session (e.g. you merged it yourself to unblock something), the branch is gone, so the status update is a small standalone follow-up PR. That's the exception, not the default. (This does not relax the separate rule that *schema* changes get their own PR — STATUS.md is not schema.)
+- **One PR per session.** The wrap's session record (and any STATUS.md / CLAUDE.md / doc edits) ride in the session's *existing* work PR — committed to its branch before merge — so a session ships as a single PR. Do **not** open a separate "record the merge" status PR afterward; writing the session record's PR reference post-merge is what spawns it (see Step 3). **The one legitimate exception:** if the session's work PR was already merged mid-session, the branch is gone, so the status update is a small standalone follow-up PR.
 - **Do not arm a scheduled PR check-in at wrap.** See CLAUDE.md § Git Workflow → "PR check-ins". Wrapping is precisely when a session is *finished*; a check-in armed here polls an idle repo until morning at full context cost. If the session genuinely ended with sibling PRs still landing on `main`, arm **one** check-in ~90 minutes out and let it stop itself.
 - If nothing was pushed, say so plainly in the handoff and still produce the session record + Next Session Kickoff.
 - Do not mark the issue complete unless the DoD passes — if a box is unchecked, the wrap explicitly says "not done" and the Kickoff prompt points at finishing it.
