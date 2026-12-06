@@ -87,6 +87,7 @@ type Facts = Omit<PlanInput, 'project' | 'others'> & {
   autoProof?: string;
   events?: RawEvent[];
   openers?: Record<string, RawEvent[]>;
+  projects?: { name: string; description: string }[];
   goEvent?: { session: string; event: string; rows?: string[] };
   unprovenAuto?: { row: string; why: string }[]; // set by load, never by the facts file
 };

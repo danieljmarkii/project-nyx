@@ -51,7 +51,8 @@ export type RawEvent = {
 // `get_event` read of every event it names. `openers`: per session a proof names, its user
 // events from its first (`list_events` kinds user, paged back until has_more is false),
 // oldest first: the first typed one shows whose dispatcher the session is (CUL-2927).
-export type FreshInput = PlanInput & { autoProof?: string; events?: RawEvent[]; openers?: Record<string, RawEvent[]> };
+// `projects`: every project in the workspace, any state (`list_projects`), name and page.
+export type FreshInput = PlanInput & { autoProof?: string; events?: RawEvent[]; openers?: Record<string, RawEvent[]>; projects?: { name: string; description: string }[] };
 
 // The clients a person types in. Measured 2026-11-29: the PM's typed `go` in the dispatcher
 // carried `client_platform: web_claude_ai` and no `inbound_origin`; a seeded prompt carried
@@ -128,13 +129,14 @@ export function whyNotDispatcher(input: FreshInput, session: string, before: num
   const args = dispatchArgs(first.user?.internal_anthropic_catchall?.message?.content);
   const alias = aliasOf(input.project.name, parsePage(input.project.description));
   const said = args === undefined ? undefined : slugOf(args);
-  // The full name is unique in Linear. An alias is not (two `Nyx: …` pages share `nyx`), so
-  // it opens a dispatcher only when every other live project is read and none shares it.
-  if (said === slugOf(input.project.name)) return undefined;
-  if (said === undefined || said !== slugOf(alias)) return `its session ${session} did not open with /dispatch ${alias}`;
-  if (!input.others) return `its session ${session} opened with the alias ${alias}, and no other project is in the facts to rule out a twin: read others`;
-  const twin = input.others.find((o) => [o.name, aliasOf(o.name, parsePage(o.description))].some((n) => slugOf(n) === said));
-  if (twin) return `its session ${session} opened with /dispatch ${alias}, which ${twin.name} answers to too: open with the full name`;
+  if (said === undefined || (said !== slugOf(input.project.name) && said !== slugOf(alias))) return `its session ${session} did not open with /dispatch ${alias}`;
+  // A slug is not unique: `Nyx: Web` and `Nyx Web` share one, and so do two `Nyx: …` pages
+  // with no `Alias:` line, or one page's alias and another's name. So the opener counts only
+  // when no other project, in any state (a paused one's dispatcher typed its autos too),
+  // answers to it.
+  if (!input.projects) return `its session ${session} opened with /dispatch ${args}, and no project list is in the facts to rule out a twin: read every project, any state`;
+  const twin = input.projects.find((o) => o.name !== input.project.name && [o.name, aliasOf(o.name, parsePage(o.description))].some((n) => slugOf(n) === said));
+  if (twin) return `its session ${session} opened with /dispatch ${args}, which ${twin.name} answers to too: rename one`;
   return undefined;
 }
 

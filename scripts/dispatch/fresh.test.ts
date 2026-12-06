@@ -81,7 +81,7 @@ function facts(over: Partial<FreshInput> = {}): FreshInput {
     autoProof: PROOF,
     events: [typed('auto 01 02 03 06')],
     openers: OPENERS,
-    others: [],
+    projects: [{ name: 'Engines v3', description: 'Alias: Engines' }],
     ...over,
   };
 }
@@ -476,20 +476,28 @@ describe('the proof session is this project\'s dispatcher', () => {
     expect(why02(openWith(opened('/dispatch Fixture go'), early))).toMatch(/did not open with/);
   });
 
-  // The adversarial pass at PR-45: a pre-colon alias two projects share.
-  it('opens on an alias only when no other project answers to it', () => {
-    // Read the check itself: another live project also changes what the plan proposes.
+  // The adversarial passes at PR-45: a slug two projects share, by name or by alias, in
+  // any state, opens neither one's dispatcher.
+  it('opens only when no other project, in any state, answers to the opener', () => {
+    // Read the check itself: another project in the facts can change what the plan proposes.
     const why02 = (over: Partial<FreshInput>) => whyUnproven(facts(over), '02');
-    const twin = { name: 'Fixture go: another one', description: 'no alias line' };
-    expect(why02({ others: [twin] })).toMatch(/opened with \/dispatch Fixture go, which Fixture go: another one answers to too/);
-    expect(why02({ others: [{ name: 'Engines v3', description: 'Alias: fixture-go' }] })).toMatch(/which Engines v3 answers to too/);
-    expect(why02({ others: [{ name: 'Fixture go', description: 'Alias: Engines v3' }] })).toMatch(/which Fixture go answers to too/);
-    expect(why02({ others: undefined })).toMatch(/no other project is in the facts to rule out a twin/);
-    expect(why02({ others: [{ name: 'Engines v3', description: 'x' }] })).toBeUndefined();
-    // The full name is unique, so it opens whatever the others hold.
     const full = openWith(opened('/dispatch Fixture go: a project for the preflight'));
-    expect(why02({ ...full, others: [twin] })).toBeUndefined();
-    expect(why02({ ...full, others: undefined })).toBeUndefined();
+    const twins: [string, string][] = [
+      ['Fixture go: another one', 'no alias line'], // the same pre-colon alias
+      ['Engines v3', 'Alias: fixture-go'], // another page's alias is this one's alias
+      ['Fixture go', 'Alias: Engines v3'], // another project's name is this one's alias
+    ];
+    for (const [name, description] of twins) {
+      expect(why02({ projects: [{ name, description }] })).toMatch(new RegExp(`which ${name} answers to too`));
+    }
+    // Another page's alias, or a name that slugs the same, equal to this one's full name.
+    expect(why02({ ...full, projects: [{ name: 'Engines', description: 'Alias: Fixture go: a project for the preflight' }] })).toMatch(/which Engines answers to too/);
+    expect(why02({ ...full, projects: [{ name: 'Fixture go -- a project for the preflight', description: 'x' }] })).toMatch(/answers to too/);
+    expect(why02({ projects: undefined })).toMatch(/no project list is in the facts to rule out a twin/);
+    expect(why02({ ...full, projects: undefined })).toMatch(/no project list is in the facts/);
+    // This project in its own list is no twin; an unrelated one is none either.
+    expect(why02({ projects: [{ name: 'Fixture go: a project for the preflight', description: 'x' }, { name: 'Engines v3', description: 'x' }] })).toBeUndefined();
+    expect(why02({ ...full })).toBeUndefined();
   });
 
   it('refuses an opener with no time: it would stop the sort', () => {
