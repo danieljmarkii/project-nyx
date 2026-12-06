@@ -1,9 +1,9 @@
 # Visit summary restart: the discovery lands, and the mock becomes a phone you can use
 
 **Date:** 2026-12-06
-**One thing:** none yet — the session is open for the PM's reactions; its closing wrap teaches one
+**One thing:** P2 L1 — Reversibility: one way and two way doors · check: pending
 
-Shipped via the PR this record rides in. The issue is [CUL-3017](https://linear.app/projectnyx/issue/CUL-3017); the open rulings stay on [CUL-2782](https://linear.app/projectnyx/issue/CUL-2782). The page: https://claude.ai/artifact/BNFhhLWe6jdWgXXsnTUEPs
+Shipped via #1670. The issue is [CUL-3017](https://linear.app/projectnyx/issue/CUL-3017); the open rulings stay on [CUL-2782](https://linear.app/projectnyx/issue/CUL-2782). The page: https://claude.ai/artifact/BNFhhLWe6jdWgXXsnTUEPs
 
 ## The ask
 
