@@ -106,7 +106,7 @@ function whyNotTyped(ev: RawEvent, session: string): string | undefined {
 // The text a typed `/dispatch <args>` turn carries, raw or as Claude Code's expanded command.
 function dispatchArgs(content: unknown): string | undefined {
   const text = textOf(content).trim();
-  const tag = /<command-name>\/dispatch<\/command-name>[\s\S]*?<command-args>([\s\S]*?)<\/command-args>/.exec(text);
+  const tag = /^(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\/dispatch<\/command-name>\s*<command-args>([^<]*)<\/command-args>$/.exec(text);
   if (tag) return tag[1].trim();
   const raw = /^\/dispatch(?:\s+([\s\S]*))?$/.exec(text);
   return raw ? (raw[1] ?? '').trim() : undefined;
@@ -118,15 +118,23 @@ function dispatchArgs(content: unknown): string | undefined {
 export function whyNotDispatcher(input: FreshInput, session: string, before: number): string | undefined {
   const evs = input.openers?.[session];
   if (!evs) return `its session ${session} has no openers in the facts: list_events it from its first turn`;
-  const sorted = [...evs].sort((a, b) => new Date(a.created_at ?? NaN).getTime() - new Date(b.created_at ?? NaN).getTime());
+  // An undated event sorts as a tie and can stop the sort reordering anything.
+  if (evs.some((e) => Number.isNaN(new Date(e.created_at ?? NaN).getTime()))) return `its session ${session} has an opener with no time`;
+  const sorted = [...evs].sort((a, b) => new Date(a.created_at!).getTime() - new Date(b.created_at!).getTime());
   const first = sorted.find((e) => !whyNotTyped(e, session));
   if (!first) return `its session ${session} has no typed turn in the facts`;
   const at = first.created_at ? new Date(first.created_at).getTime() : NaN;
   if (!(at <= before)) return `its session ${session}'s first typed turn is not before the proof`;
   const args = dispatchArgs(first.user?.internal_anthropic_catchall?.message?.content);
-  const page = parsePage(input.project.description);
-  const mine = new Set([slugOf(aliasOf(input.project.name, page)), slugOf(input.project.name)]);
-  if (args === undefined || !mine.has(slugOf(args))) return `its session ${session} did not open with /dispatch ${aliasOf(input.project.name, page)}`;
+  const alias = aliasOf(input.project.name, parsePage(input.project.description));
+  const said = args === undefined ? undefined : slugOf(args);
+  // The full name is unique in Linear. An alias is not (two `Nyx: …` pages share `nyx`), so
+  // it opens a dispatcher only when every other live project is read and none shares it.
+  if (said === slugOf(input.project.name)) return undefined;
+  if (said === undefined || said !== slugOf(alias)) return `its session ${session} did not open with /dispatch ${alias}`;
+  if (!input.others) return `its session ${session} opened with the alias ${alias}, and no other project is in the facts to rule out a twin: read others`;
+  const twin = input.others.find((o) => [o.name, aliasOf(o.name, parsePage(o.description))].some((n) => slugOf(n) === said));
+  if (twin) return `its session ${session} opened with /dispatch ${alias}, which ${twin.name} answers to too: open with the full name`;
   return undefined;
 }
 

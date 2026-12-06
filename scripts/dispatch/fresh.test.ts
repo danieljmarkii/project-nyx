@@ -9,7 +9,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { claimWinner, claimsFromComments, freshDispatch, goConfirms, isDaytime, renderFresh, type FreshInput, type RawEvent } from './fresh.ts';
+import { claimWinner, claimsFromComments, freshDispatch, goConfirms, isDaytime, renderFresh, whyUnproven, type FreshInput, type RawEvent } from './fresh.ts';
 import type { PlanInput, PrFact } from './plan.ts';
 import { autoProofLine } from './status.ts';
 
@@ -81,6 +81,7 @@ function facts(over: Partial<FreshInput> = {}): FreshInput {
     autoProof: PROOF,
     events: [typed('auto 01 02 03 06')],
     openers: OPENERS,
+    others: [],
     ...over,
   };
 }
@@ -475,6 +476,36 @@ describe('the proof session is this project\'s dispatcher', () => {
     expect(why02(openWith(opened('/dispatch Fixture go'), early))).toMatch(/did not open with/);
   });
 
+  // The adversarial pass at PR-45: a pre-colon alias two projects share.
+  it('opens on an alias only when no other project answers to it', () => {
+    // Read the check itself: another live project also changes what the plan proposes.
+    const why02 = (over: Partial<FreshInput>) => whyUnproven(facts(over), '02');
+    const twin = { name: 'Fixture go: another one', description: 'no alias line' };
+    expect(why02({ others: [twin] })).toMatch(/opened with \/dispatch Fixture go, which Fixture go: another one answers to too/);
+    expect(why02({ others: [{ name: 'Engines v3', description: 'Alias: fixture-go' }] })).toMatch(/which Engines v3 answers to too/);
+    expect(why02({ others: [{ name: 'Fixture go', description: 'x' }] })).toMatch(/answers to too/);
+    expect(why02({ others: undefined })).toMatch(/no other project is in the facts to rule out a twin/);
+    expect(why02({ others: [{ name: 'Engines v3', description: 'x' }] })).toBeUndefined();
+    // The full name is unique, so it opens whatever the others hold.
+    const full = openWith(opened('/dispatch Fixture go: a project for the preflight'));
+    expect(why02({ ...full, others: [twin] })).toBeUndefined();
+    expect(why02({ ...full, others: undefined })).toBeUndefined();
+  });
+
+  it('refuses an opener with no time: it would stop the sort', () => {
+    const undated = { ...typed('noise', { isSynthetic: true }, 'u'), created_at: undefined };
+    const early = typed('please fix the tab bar', {}, 'e', '2026-11-28T04:00:00Z');
+    expect(why02(openWith(opened('/dispatch Fixture go'), undated, early))).toMatch(/has an opener with no time/);
+    expect(why02(openWith({ ...early, created_at: 'not a time' }, opened('/dispatch Fixture go')))).toMatch(/has an opener with no time/);
+  });
+
+  it('reads the expanded command only as the whole turn', () => {
+    const inside = '<command-name>/dispatch</command-name><command-args>Fixture go</command-args>';
+    expect(why02(openWith(opened(`see ${inside}`)))).toMatch(/did not open with/);
+    expect(why02(openWith(opened(`${inside} and more`)))).toMatch(/did not open with/);
+    expect(why02(openWith(opened(inside)))).toBeUndefined();
+  });
+
   it('refuses a session with no openers read, or none typed', () => {
     expect(why02({ openers: undefined })).toMatch(/has no openers in the facts: list_events it/);
     expect(why02({ openers: { session_01Other: [opened('/dispatch Fixture go')] } })).toMatch(/has no openers in the facts/);
@@ -499,7 +530,7 @@ describe('the proof session is this project\'s dispatcher', () => {
 
   it('refuses an opener that is not before the proof', () => {
     expect(why02(openWith(typed('/dispatch Fixture go', {}, OPEN_EVENT, '2026-11-28T07:00:00Z')))).toMatch(/first typed turn is not before the proof/);
-    expect(why02(openWith({ ...opened('/dispatch Fixture go'), created_at: undefined }))).toMatch(/has no typed turn|not before the proof/);
+    expect(why02(openWith({ ...opened('/dispatch Fixture go'), created_at: undefined }))).toMatch(/has an opener with no time/);
   });
 });
 
