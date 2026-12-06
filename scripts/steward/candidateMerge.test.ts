@@ -1,0 +1,122 @@
+// The candidate merge rule's replay (CUL-2993): two fixture PRs through both columns, then
+// the readers the verdict rests on. A verdict that cannot be read is held, never PASS.
+
+import { adversarialLine, candidateMerge, lastVerdict, namedReviews, outsidePlan, readReviews, replayRow } from './candidateMerge.ts';
+
+const OPEN_RELEASE = { shipped: false, reconfirmed: null };
+
+const PLAN = [
+  '**Plan** — PR-99, the notes field. Waiting on the PM\'s go.',
+  '',
+  '**Files.** Edited: `components/vetvisits/NotesField.tsx`, `hooks/useNotesDraft.ts`, each with a co-located test; `BookingMenuSheet.tsx`.',
+  '',
+  '**Reviews.** `adversarial-reviewer` on the notes path, `code-reviewer`.',
+].join('\n');
+
+const FILES = ['components/vetvisits/NotesField.tsx', 'components/vetvisits/NotesField.test.tsx', 'hooks/useNotesDraft.ts', 'components/vetvisits/BookingMenuSheet.tsx', 'docs/sessions/2026-12-06-x.md'];
+const LINES = [{ file: 'components/vetvisits/NotesField.tsx', line: "  placeholder: 'Anything to raise with the vet'," }];
+
+const passingBody = [
+  '## Definition of Done',
+  'Acceptance criteria: pass',
+  'Adversarial: two passes, the cap. Pass 1 at abc1234: BROKEN, a stale draft over a newer one; fixed. Pass 2 at def5678: PASS on everything this PR changes.',
+  'Engineer ✓ (`code-reviewer` ship-ready at def5678).',
+].join('\n');
+
+const brokenBody = [
+  '## Definition of Done',
+  'Adversarial: two passes, the cap. Pass 1 at abc1234 BROKEN (stale rows drawn as current). Pass 2 at def5678 BROKEN (notes from another editor overwritten). Both fixed at 9999999, **which no adversarial pass has read**.',
+  '`code-reviewer`: no blocking bug.',
+].join('\n');
+
+describe('two fixture PRs, today beside the candidate', () => {
+  it('a PR inside its plan whose named reviews ended PASS merges itself under the candidate; today holds it on its product paths', () => {
+    const r = replayRow({ files: FILES, changedLines: LINES, deploys: [], labels: ['Gate: clinical'], body: passingBody, plan: PLAN, release: OPEN_RELEASE });
+    expect(r.today.verdict).toBe('held');
+    expect(r.today.reasons.join('\n')).toMatch(/components\/vetvisits\/NotesField.tsx: clinical surface \(by name\)/);
+    expect(r.today.reasons).toContain('a named issue is labelled Gate: clinical');
+    expect(r.candidate).toMatchObject({ verdict: 'open', reasons: [], outside: [] });
+    expect(r.candidate.reviews.map((x) => [x.review, x.verdict])).toEqual([
+      ['adversarial-reviewer', 'PASS'],
+      ['code-reviewer', 'PASS'],
+    ]);
+  });
+
+  it('the same PR whose last adversarial pass came back BROKEN holds under the candidate too, fix or no fix', () => {
+    const r = replayRow({ files: FILES, changedLines: LINES, deploys: [], labels: [], body: brokenBody, plan: PLAN, release: OPEN_RELEASE });
+    expect(r.today.verdict).toBe('held');
+    expect(r.candidate.verdict).toBe('held');
+    expect(r.candidate.reasons).toEqual(['review adversarial-reviewer: its last pass ended BROKEN']);
+  });
+});
+
+describe('what the candidate still holds, and what it stops holding', () => {
+  const pass = (files: string[], over: Partial<Parameters<typeof candidateMerge>[0]> = {}) =>
+    candidateMerge({ files, deploys: [], body: passingBody, plan: `${PLAN}\n${files.map((f) => `\`${f}\``).join(' ')}`, release: OPEN_RELEASE, ...over });
+
+  it('a migration holds until `apply`, the gate\'s own files and rule 5 hold, inside the plan or not', () => {
+    expect(pass(['supabase/migrations/129_x.sql']).reasons).toEqual(['supabase/migrations/129_x.sql: rule 2, a migration holds until the PM types `apply`']);
+    expect(pass(['scripts/steward/selfMerge.ts']).reasons).toEqual(["scripts/steward/selfMerge.ts: rule 1, the gate's own files"]);
+    expect(pass(['.claude/skills/clinical-guardrails/SKILL.md']).verdict).toBe('held');
+    expect(pass(['guards/symptomLists.test.ts']).reasons[0]).toMatch(/rule 5, a guard/);
+    expect(pass(['docs/nyx-diet-trial-requirements.md']).reasons[0]).toMatch(/rule 5, a spec or doc/);
+  });
+
+  it('a clinical product path, a clinical Edge Function and a deploy before 1.2.0 stop holding by themselves', () => {
+    expect(pass(['lib/signalCopy.ts', 'supabase/functions/generate-signal/detection.ts'], { deploys: ['generate-signal'] }).verdict).toBe('open');
+  });
+
+  it('a deploy under the 1.2.0 checkpoint, or one unread, holds', () => {
+    expect(pass(['lib/x.ts'], { deploys: ['ask'], release: { shipped: true, reconfirmed: null } }).verdict).toBe('held');
+    expect(pass(['lib/x.ts'], { deployUnread: 'main owes a deploy' }).verdict).toBe('held');
+  });
+
+  it('no plan, no body, or nothing landed holds', () => {
+    expect(pass(['lib/x.ts'], { plan: null }).verdict).toBe('held');
+    expect(pass(['lib/x.ts'], { body: null }).reasons.join('\n')).toMatch(/body was not read/);
+    expect(pass([]).verdict).toBe('held');
+  });
+
+  it('a file the plan did not name holds; a session record rides free', () => {
+    const r = candidateMerge({ files: [...FILES, 'lib/sync.ts'], deploys: [], body: passingBody, plan: PLAN, release: OPEN_RELEASE });
+    expect(r).toMatchObject({ verdict: 'held', outside: ['lib/sync.ts'], reasons: ["outside the plan's files: lib/sync.ts"] });
+  });
+});
+
+describe('the readers', () => {
+  it('reads the last pass, whichever order the body tells them in', () => {
+    expect(lastVerdict('Adversarial: PASS on pass 2 of 2 at 4a794f2c. Pass 1 broke five quiet paths.')).toBe('PASS');
+    expect(lastVerdict('Adversarial: BROKEN at 1c50604 on pass 2 of 2 (a failed trial read).')).toBe('BROKEN');
+    expect(lastVerdict('Adversarial: 2 passes. Pass 1 at a: FAIL, x; fixed. Pass 2 at b: FAIL, y; fixed, not re-reviewed.')).toBe('FAIL');
+    expect(lastVerdict('Adversarial: two passes. Pass 1 at a: held. Pass 2 at b: held; it dropped a clear (QUIET), fixed. No third pass.')).toBe('BROKEN');
+    expect(lastVerdict('**Adversarial verdict, two passes (at `b9e05`): HOLDS.**\n   - Pass 2 found one LOUD doubled row, also fixed.')).toBe('PASS');
+  });
+
+  it('never reads PASS where it cannot place a verdict', () => {
+    expect(lastVerdict('Adversarial: two passes. Pass 2: the alert said the wrong thing; copy fixed.')).toBe('unread');
+    expect(lastVerdict('Adversarial verdict (two passes):\n   - The first pass: PASS on every path in the brief.')).toBe('unread');
+    expect(lastVerdict('Adversarial: N/A — no clinical logic changed')).toBe('N/A');
+  });
+
+  it('takes the DoD line, not a bullet that opens with the word', () => {
+    const body = '- Adversarial pass 1 found that the skip left the choice stored, so the face says once per spell: "kept"\n\nAdversarial: PASS at 62e1d89.';
+    expect(adversarialLine(body)).toBe('Adversarial: PASS at 62e1d89.');
+  });
+
+  it('a named review with no verdict in the body holds; a privacy pass named as the adversarial one counts as the privacy reviewer', () => {
+    expect(readReviews('Adversarial: PASS at a.', PLAN).find((r) => r.review === 'code-reviewer')?.verdict).toBe('no verdict');
+    expect(readReviews('Adversarial: `rls-privacy-reviewer` PASS at 088e6928.', null)).toEqual([expect.objectContaining({ review: 'rls-privacy-reviewer', verdict: 'PASS' })]);
+  });
+
+  it('names the reviews from the plan\'s Reviews part, and every reviewer when it has none', () => {
+    expect(namedReviews(PLAN)).toEqual(['adversarial-reviewer', 'code-reviewer']);
+    expect(namedReviews('**Plan** Files: `lib/x.ts`. Verify: `rls-privacy-reviewer`.')).toEqual(['rls-privacy-reviewer']);
+  });
+
+  it('a co-located test of a named file is inside the plan; a test of another file is not', () => {
+    expect(outsidePlan(['hooks/useNotesDraft.test.ts', 'app/vet-visits/[id].booked.test.tsx'], '`hooks/useNotesDraft.ts`, `app/vet-visits/[id].tsx`')).toEqual([]);
+    expect(outsidePlan(['lib/other.test.ts'], '`hooks/useNotesDraft.ts`')).toEqual(['lib/other.test.ts']);
+    // A folder in the plan's prose opens nothing in it (#1634's plan: "both in `lib/`").
+    expect(outsidePlan(['lib/trialRecheck.test.ts'], '**Files touched (2, both in `lib/`):** `lib/rundown.ts`')).toEqual(['lib/trialRecheck.test.ts']);
+  });
+});

@@ -9,6 +9,15 @@
 // Area: Privacy/RLS), correctness.txt (Area: Correctness). They are read from Linear by
 // the session that runs this; the script reads no network.
 //
+//   node --experimental-strip-types scripts/steward/selfMerge-replay.ts --prs 1568,1623-1650 --evidence <dir> [--labels <dir>] [--json <out>]
+//
+// --prs (CUL-2993, PR-36) replays named PRs through today's rule and the candidate rule
+// (A12, candidateMerge.ts) side by side. <dir> holds, per PR, what the session read from
+// GitHub and Linear: <n>.json ({ "sha": merge commit or null, "title", "issues": [...] }),
+// <n>.body.md (the PR body) and <n>.plan.md (the plan comments on its issues; absent, or
+// opening `NO PLAN COMMENT`, reads as no plan). Without --labels, today's column says
+// the labels are unread; it never reads them as none.
+//
 // For each merge it reports: the old rule (a production line: deploys, or edits a gate
 // file), the new verdict and its reasons, and whether a later merge reverted or fixed it.
 // Section two lists every merge behind a Gate: clinical or Live harm issue, or that
@@ -19,6 +28,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { CLINICAL_WORDS } from '../kept/kept.ts';
+import { replayRow } from './candidateMerge.ts';
 import { readLanding } from './landing.ts';
 import { selfMerge } from './selfMerge.ts';
 
@@ -30,12 +40,17 @@ const opt = (n: string) => {
 };
 const since = opt('--since');
 const labelsDir = opt('--labels');
-if (!since || !labelsDir) {
-  console.error('usage: selfMerge-replay.ts --since <date> --labels <dir> [--json <out>]');
+const prsArg = opt('--prs');
+if (prsArg ? !opt('--evidence') : !since || !labelsDir) {
+  console.error('usage: selfMerge-replay.ts --since <date> --labels <dir> [--json <out>]\n       selfMerge-replay.ts --prs <n,n-m> --evidence <dir> [--labels <dir>] [--json <out>]');
   process.exit(3);
 }
 const git = (a: string[]) => execFileSync('git', ['-c', 'core.quotePath=false', ...a], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
-const ids = (f: string) => new Set(fs.readFileSync(path.join(labelsDir, f), 'utf8').split(/\s+/).filter(Boolean).map((n) => `CUL-${n}`));
+if (prsArg) {
+  replayPrs(prsArg, opt('--evidence') as string);
+  process.exit(0);
+}
+const ids = (f: string) => new Set(fs.readFileSync(path.join(labelsDir as string, f), 'utf8').split(/\s+/).filter(Boolean).map((n) => `CUL-${n}`));
 const LABELS: [string, Set<string>][] = [
   ['Gate: clinical', ids('clinical.txt')],
   ['Live harm', ids('liveharm.txt')],
@@ -153,3 +168,66 @@ for (const r of mattered) {
 out.push('', 'Would self merge:', '', '| PR | title | deploys |', '|---|---|---|');
 for (const r of open) out.push(`| #${r.pr} | ${r.subject.replace(/\(#\d+\)\s*$/, '').replace(/\|/g, '\\|')} | ${r.deploys.join(', ') || '—'} |`);
 console.log(out.join('\n'));
+
+// ---- --prs: named PRs, today's rule beside the candidate's (CUL-2993) ----------------------
+function deploysOf(sha: string): { deploys: string[]; deployUnread: string } {
+  const d = spawnSync('node', ['--experimental-strip-types', '--no-warnings', path.join(ROOT, 'scripts/steward/deploys-cli.ts'), `${sha}^`, sha], { cwd: ROOT, encoding: 'utf8' });
+  return d.status === 0
+    ? { deploys: d.stdout.split('\n').filter(Boolean).map((l) => l.split('\t')[0]), deployUnread: '' }
+    : { deploys: [], deployUnread: d.stderr.trim().split('\n')[0] || `exit ${d.status}` };
+}
+
+function replayPrs(spec: string, dir: string) {
+  const prs = spec.split(',').flatMap((p) => {
+    const [a, b] = p.split('-').map(Number);
+    return b ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : [a];
+  });
+  const read = (f: string) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8') : null);
+  const labelSets: [string, Set<string>][] | null = labelsDir
+    ? [['Gate: clinical', 'clinical.txt'], ['Live harm', 'liveharm.txt'], ['Gate: privacy', 'privacy.txt'], ['Area: Correctness', 'correctness.txt']].map(([l, f]) => [l, ids(f)])
+    : null;
+  const esc = (t: string) => t.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  type Out = { pr: number; title: string; merged: boolean; files: string[]; deploys: string[]; today: string; todayReasons: string[]; candidate: string; candidateReasons: string[]; reviews: { review: string; named: boolean; verdict: string; quote: string }[]; outside: string[] };
+  const out: Out[] = [];
+  for (const pr of prs) {
+    const meta = JSON.parse(read(`${pr}.json`) ?? 'null') as { sha: string | null; title: string; issues: string[] } | null;
+    if (!meta) throw new Error(`no evidence for #${pr} in ${dir}`);
+    if (!meta.sha) {
+      out.push({ pr, title: meta.title, merged: false, files: [], deploys: [], today: 'not merged', todayReasons: [], candidate: 'not merged', candidateReasons: [], reviews: [], outside: [] });
+      continue;
+    }
+    const plan = read(`${pr}.plan.md`);
+    const { files, changedLines } = readLanding(`${meta.sha}^`, meta.sha);
+    const { deploys, deployUnread } = deploysOf(meta.sha);
+    const labels = labelSets ? [...new Set(labelSets.filter(([, s]) => meta.issues.some((i) => s.has(i))).map(([l]) => l))] : null;
+    const r = replayRow({ files, changedLines, deploys, deployUnread: deployUnread || undefined, labels, body: read(`${pr}.body.md`), plan: plan && !/^NO PLAN COMMENT/.test(plan.trim()) ? plan : null });
+    out.push({ pr, title: meta.title, merged: true, files, deploys, today: r.today.verdict, todayReasons: r.today.reasons, candidate: r.candidate.verdict, candidateReasons: r.candidate.reasons, reviews: r.candidate.reviews, outside: r.candidate.outside });
+    process.stderr.write('.');
+  }
+  process.stderr.write('\n');
+  if (opt('--json')) fs.writeFileSync(opt('--json') as string, JSON.stringify(out, null, 1));
+
+  const merged = out.filter((o) => o.merged);
+  const n = (f: (o: Out) => boolean) => merged.filter(f).length;
+  const kind = (why: string) =>
+    /^review /.test(why) ? (/ended (FAIL|BROKEN)/.test(why) ? 'a review ended FAIL or BROKEN' : /gives no verdict|reported N\/A/.test(why) ? 'a named review with no verdict in the body' : 'a review verdict unread') : /outside the plan/.test(why) ? 'a file outside the plan' : /rule 2/.test(why) ? 'a migration, until `apply`' : /rule 1/.test(why) ? "the gate's own files" : /rule 5|docs\//.test(why) ? 'a rule, reviewer, skill, guard or clinical doc (rule 5)' : /rule 9/.test(why) ? 'a deploy (rule 9)' : /plan comment|body was not read/.test(why) ? 'no plan or body to read' : 'other';
+  const tally = new Map<string, number>();
+  for (const o of merged.filter((x) => x.candidate === 'held')) for (const k of new Set(o.candidateReasons.map(kind))) tally.set(k, (tally.get(k) ?? 0) + 1);
+  const short = (v: string) => (v === 'open' ? 'merges itself' : v);
+  const lines: string[] = [];
+  lines.push(`Replay: ${merged.length} merged PRs${out.length > merged.length ? ` (and ${out.length - merged.length} not merged)` : ''}, today's rule beside the candidate (A12).`, '');
+  lines.push('| | PRs |', '|---|---|');
+  lines.push(`| held today | ${n((o) => o.today === 'held')} |`, `| held by the candidate | ${n((o) => o.candidate === 'held')} |`, `| would merge itself under the candidate | ${n((o) => o.candidate === 'open')} |`, `| held today, merges itself under the candidate | ${n((o) => o.today === 'held' && o.candidate === 'open')} |`);
+  lines.push('', 'Held by the candidate, by reason (a PR counts once per reason):', '', '| reason | PRs |', '|---|---|');
+  for (const [k, v] of [...tally].sort((a, b) => b[1] - a[1])) lines.push(`| ${k} | ${v} |`);
+  lines.push('', '| PR | row | files | today | candidate | candidate reasons | reviews as read |', '|---|---|---|---|---|---|---|');
+  for (const o of out) {
+    const rev = o.reviews.map((r) => `${r.review}${r.named ? '' : ' (not named)'}: ${r.verdict}`).join('; ') || '—';
+    lines.push(`| #${o.pr} | ${esc(o.title.replace(/\s*\(#\d+\)\s*$/, ''))} | ${o.merged ? o.files.length : '—'} | ${short(o.today)} | ${short(o.candidate)} | ${esc(o.candidateReasons.join('; ') || '—')} | ${esc(rev)} |`);
+  }
+  lines.push('', 'Today\'s reasons, first two of each:', '');
+  for (const o of merged) lines.push(`- #${o.pr} (${o.todayReasons.length}): ${esc(o.todayReasons.slice(0, 2).join('; '))}`);
+  lines.push('', 'The files, per PR:', '');
+  for (const o of merged) lines.push(`- #${o.pr}: ${o.files.map((f) => `\`${f}\``).join(', ')}${o.deploys.length ? ` · deploys ${o.deploys.join(', ')}` : ''}`);
+  console.log(lines.join('\n'));
+}
