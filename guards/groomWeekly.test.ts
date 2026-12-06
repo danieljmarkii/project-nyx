@@ -483,7 +483,7 @@ describe('the weekly team-call digest: by class, option not taken, reversals per
   });
 
   it.each([
-    ['agent replies do not reverse', ['!AGENT_SIGNED.test(r.body)', 'true']],
+    ['agent replies do not reverse', ['!signedByAgent(r.body)', 'true']],
     ['the session shape is parsed', ["|[—–-]\\s*([^\\n]+?)\\s+lens\\b)?", ")?"]],
     ['"Option not taken" is read', ['const nt = rest.match(/(?:Option )?not taken:', 'const nt = rest.match(/(?:Option )?not  taken:']],
     ['the week window', ['const week = calls.filter((c) => Date.parse(c.at) > t - DIGEST_DAYS * DAY);', 'const week = calls;']],
@@ -505,5 +505,69 @@ describe('the weekly team-call digest: by class, option not taken, reversals per
     };
     expect(ok(real)).toBe(true);
     expect(ok(m)).toBe(false);
+  });
+});
+
+// ── The code review's counterexamples (PR-21 relaunch, 2026-12-06) ──────────────────────────
+// Each case reds on the source before its fix; each fix has a mutant that undoes it.
+
+describe('memory and history hold under a skipped id, a wrapped field, a retried pass', () => {
+  const unreadCarry = (m: Mod) => {
+    const r = m.runWeekly(facts({ carriedRead: ['CUL-2677', 'CUL-2672', 'CUL-1083'] }));
+    const last = r.writes[r.writes.length - 1];
+    return r.complete === false && 'patch' in last && last.patch[1].new_string.includes('CUL-2921');
+  };
+  const wrapped = (m: Mod) => {
+    try {
+      m.parseMemory(CUL_1962_DESCRIPTION.replace('was never applied.', 'was never applied.\n  CUL-2999, CUL-3000'));
+      return false;
+    } catch (e) {
+      return /must be one line/.test(String(e));
+    }
+  };
+  // Four real passes, the third retried a minute later; the current pass is the fifth quiet one only if the retry counts.
+  const retried = ['2026-11-22', '2026-11-29', '2026-12-06'].map((d) => record(`${d}T01:43:00Z`, 0));
+  const retry = (m: Mod) => m.runWeekly(facts({ standing: { ...facts().standing, comments: [...retried, record('2026-12-06T01:44:00Z', 0)] } })).killed === false;
+  // Linear can hand comments newest first: the window must still be the latest five.
+  const newestFirst = (m: Mod) => {
+    const recs = [3, 0, 0, 0, 0, 0].map((n, i) => record(`2026-11-0${i + 1}T00:00:00Z`, n)).reverse();
+    return m.killVerdict(m.passHistory(recs)).window.join(',') === '0,0,0,0,0';
+  };
+  const humanQuote = (m: Mod) => m.passHistory([{ createdAt: '2026-11-01T00:00:00Z', body: 'Quoting it: **Pass record:** new findings 0 · complete yes' }]).length === 0;
+  const pmDash = (m: Mod) => m.isReversed({ at: '2026-12-06T00:00:00Z', replies: [{ createdAt: '2026-12-07T00:00:00Z', body: 'No.\n— and rebuild the ledger instead.\nPlease redo it.' }] });
+  const dupStep = (m: Mod) => {
+    try {
+      m.runWeekly(facts({ steps: [...cleanSteps(), { step: '6', candidates: 1, read: 1, findings: [] }] }));
+      return false;
+    } catch (e) {
+      return /reported twice/.test(String(e));
+    }
+  };
+
+  it('an unread carried id stays in carry_forward, and the pass reads incomplete', () => expect(unreadCarry(real)).toBe(true));
+  it('a memory field wrapped onto a second line is refused', () => expect(wrapped(real)).toBe(true));
+  it('a retried pass counts once toward the kill', () => expect(retry(real)).toBe(true));
+  it('history reads oldest first whatever order the comments arrive in', () => expect(newestFirst(real)).toBe(true));
+  it("only the pass's own report counts as a pass record", () => expect(humanQuote(real)).toBe(true));
+  it('a PM reply with an em dash mid-text still reverses', () => expect(pmDash(real)).toBe(true));
+  it('a step reported twice is refused', () => expect(dupStep(real)).toBe(true));
+
+  it.each([
+    ['unread ids carried', ['...all.filter((x) => !x.applied).map((x) => x.id), ...unread]', '...all.filter((x) => !x.applied).map((x) => x.id)]'], unreadCarry],
+    ['one-line fields', ["if (next !== undefined && next.trim() !== '') throw", 'if (false) throw'], wrapped],
+    ['one record per date', ['for (const { date, rec } of recs) byDate.set(date, rec);', 'for (const { date, rec } of recs) byDate.set(rec.at, rec);'], retry],
+    ['the history sort', ['.sort((a, b) => Date.parse(a.rec.at) - Date.parse(b.rec.at));', ';'], newestFirst],
+    ['the report heading', ['x.m !== null && x.h !== null', 'x.m !== null'], humanQuote],
+    ['the last line signs', ["AGENT_SIGNED.test(body.trimEnd().split('\\n').pop() ?? '')", '/^\\s*—\\s*\\S/m.test(body)'], pmDash],
+    ['duplicate steps', ["if (new Set(f.steps.map((s) => s.step)).size !== f.steps.length) throw", 'if (false) throw'], dupStep],
+  ] as [string, [string, string], (m: Mod) => boolean][])('mutant: %s', (_, pair, check) => {
+    expect(check(real)).toBe(true);
+    let ok: boolean;
+    try {
+      ok = check(mutant(pair));
+    } catch {
+      ok = false;
+    }
+    expect(ok).toBe(false);
   });
 });

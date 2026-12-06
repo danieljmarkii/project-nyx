@@ -148,6 +148,11 @@ export function parseMemory(description: string): Memory {
   };
   const lp = one('last_pass');
   const cf = one('carry_forward');
+  // A field continued on the next line would be half read and half rewritten: refuse it.
+  for (const h of [lp, cf]) {
+    const next = description.slice((h.index ?? 0) + h[0].length).split('\n')[1];
+    if (next !== undefined && next.trim() !== '') throw new Error(`the standing issue's **${h === lp ? 'last_pass' : 'carry_forward'}:** must be one line, followed by a blank line`);
+  }
   return { lastPass: lp[1], carryForward: cf[1], lastPassLine: lp[0], carryForwardLine: cf[0] };
 }
 
@@ -185,12 +190,19 @@ export interface PassRecord {
   complete: boolean;
 }
 
+const REPORT_HEAD = /^## Weekly grooming pass(?: — (\d{4}-\d{2}-\d{2}))?/m;
+
+/** The pass's own reports only (its heading), oldest first, ONE per pass date: a retried pass
+ *  (a comment posted, the memory patch failed, the run repeated) counts once, the latest kept. */
 export function passHistory(comments: Comment[]): PassRecord[] {
-  return comments
-    .map((c) => ({ c, m: c.body.match(PASS_RECORD) }))
-    .filter((x): x is { c: Comment; m: RegExpMatchArray } => x.m !== null)
-    .map(({ c, m }) => ({ at: c.createdAt, newFindings: Number(m[1]), complete: m[2] === 'yes' }))
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const byDate = new Map<string, PassRecord>();
+  const recs = comments
+    .map((c) => ({ c, m: c.body.match(PASS_RECORD), h: c.body.match(REPORT_HEAD) }))
+    .filter((x): x is { c: Comment; m: RegExpMatchArray; h: RegExpMatchArray } => x.m !== null && x.h !== null)
+    .map(({ c, m, h }) => ({ date: h[1] ?? c.createdAt.slice(0, 10), rec: { at: c.createdAt, newFindings: Number(m[1]), complete: m[2] === 'yes' } }))
+    .sort((a, b) => Date.parse(a.rec.at) - Date.parse(b.rec.at));
+  for (const { date, rec } of recs) byDate.set(date, rec);
+  return [...byDate.values()]; // oldest first: recs are sorted, and a re-set key keeps its place
 }
 
 export function median(xs: number[]): number {
@@ -309,11 +321,12 @@ export function untouched(queue: QueueItem[], now: string): string[] {
 
 /** A reply carrying a signature line (`— Engineer lens, …`, `— session …`, `— /dispatch, …`) is an
  *  agent's; any other later reply is the PM's, and reverses the call. Blind spot: a PM reply
- *  that itself opens a line with an em dash reads as an agent's. */
-const AGENT_SIGNED = /^\s*—\s*\S/m;
+ *  whose LAST line opens with an em dash reads as an agent's. */
+const AGENT_SIGNED = /^\s*—\s*\S/;
+const signedByAgent = (body: string): boolean => AGENT_SIGNED.test(body.trimEnd().split('\n').pop() ?? '');
 
 export function isReversed(c: Pick<TeamCallFact, 'replies' | 'at'>): boolean {
-  return c.replies.some((r) => Date.parse(r.createdAt) > Date.parse(c.at) && !AGENT_SIGNED.test(r.body));
+  return c.replies.some((r) => Date.parse(r.createdAt) > Date.parse(c.at) && !signedByAgent(r.body));
 }
 
 const CALL_MAX = 200;
@@ -369,6 +382,7 @@ export function runWeekly(f: WeeklyFacts): WeeklyResult {
   if (!Number.isFinite(Date.parse(f.now))) throw new Error('facts refused: `now` is not a time');
   const known = new Set(STEP_ORDER.map((s) => s.step));
   for (const s of f.steps) if (!known.has(s.step)) throw new Error(`facts refused: step ${s.step} is not a finding step`);
+  if (new Set(f.steps.map((s) => s.step)).size !== f.steps.length) throw new Error('facts refused: a step is reported twice');
 
   const mem = parseMemory(f.standing.description);
   if (isDisabled(mem)) throw new Error(`the pass is disabled: ${mem.lastPass}`);
@@ -379,10 +393,12 @@ export function runWeekly(f: WeeklyFacts): WeeklyResult {
   const all = STEP_ORDER.flatMap(({ step }) => byStep.get(step)?.findings ?? []);
   const found = [...new Set(all.map((x) => x.id))];
   const newFindings = found.filter((id) => !carried.includes(id)).length;
-  const nextCarry = [...new Set(all.filter((x) => !x.applied).map((x) => x.id))];
+  // A carried id this pass did not re-read stays carried: dropping it is the 2026-09-06 failure.
+  const unread = carried.filter((id) => !f.carriedRead.includes(id));
+  const nextCarry = [...new Set([...all.filter((x) => !x.applied).map((x) => x.id), ...unread])];
   const complete = isComplete(f.steps, carried, f.carriedRead);
 
-  const history = [...passHistory(f.standing.comments), { at: f.now, newFindings, complete }];
+  const history = [...passHistory(f.standing.comments).filter((p) => p.at.slice(0, 10) !== date), { at: f.now, newFindings, complete }];
   const kill = killVerdict(history);
   const reopen = mustReopen(f.standing.stateType);
 
