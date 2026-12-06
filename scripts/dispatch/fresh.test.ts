@@ -526,9 +526,10 @@ describe('cli.ts fresh', () => {
   });
 
   it('drops a row a pick confirmed, and one from another dispatcher', () => {
-    const pick = run({ events: [typed('go 01 02 03 06')] });
+    const pick = run({ events: [typed('go 01 02 03 06')], goEvent: { session: PM_SESSION, event: GO_EVENT, rows: ['02'] } } as Partial<FreshInput>);
     expect(pick.stdout).toContain('Launch (auto, unattended): none');
     expect(pick.stdout).toMatch(/Dropped from Auto: \(CUL-2916\): PR-02 — its proof event \S+ is not an auto that confirms PR-02/);
+    expect(pick.stdout).toMatch(/ {2}Auto: none/); // the pick this run answers confirms nothing either
     const other = run({ openers: { [PM_SESSION]: [opened('/dispatch Engines v3')] } });
     expect(other.stdout).toContain('Launch (auto, unattended): none');
     expect(other.stdout).toMatch(/Dropped from Auto: \(CUL-2916\): PR-02 — its session session_01PmTypedDispatcher did not open with/);

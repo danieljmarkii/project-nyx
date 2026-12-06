@@ -67,6 +67,9 @@ function textOf(content: unknown): string {
   return '';
 }
 
+// The PM's standing-auto word; a pick is `go`, and the two never share one.
+export const AUTO_WORD = 'auto';
+
 function tokensOf(content: unknown): string[] {
   return textOf(content).trim().toLowerCase().replace(/[.!]+$/, '').split(/[\s,]+/).filter(Boolean);
 }
@@ -77,10 +80,10 @@ function tokensOf(content: unknown): string[] {
 // ids; any other word (`auto 33, not 34`) confirms nothing, and a bare `auto` names no row.
 export function goConfirms(content: unknown, row: RowId): boolean {
   const tokens = tokensOf(content);
-  if (tokens[0] !== 'auto') return false;
+  if (tokens[0] !== AUTO_WORD) return false;
   const named: RowId[] = [];
   for (const t of tokens) {
-    if (t === 'auto' || /^cul-\d+$/.test(t)) continue;
+    if (t === AUTO_WORD || /^cul-\d+$/.test(t)) continue;
     const m = /^(?:pr-)?(\d{2}[a-z]?)$/.exec(t);
     if (!m) return false;
     named.push(normRow(m[1]));

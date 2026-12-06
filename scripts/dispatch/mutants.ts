@@ -72,8 +72,8 @@ const MUTANTS: Mutant[] = [
   { check: 'fresh: the turn must be an auto that confirms the row', file: 'fresh.ts', from: 'if (!goConfirms(ev.user?.internal_anthropic_catchall?.message?.content, row)) return', to: 'if (false) return' },
   { check: 'fresh: an auto confirms only the rows it names', file: 'fresh.ts', from: '  return named.includes(row);', to: '  return named.length > 0;' },
   { check: 'fresh: a bare auto confirms nothing', file: 'fresh.ts', from: '  return named.includes(row);', to: '  return !named.length || named.includes(row);' },
-  { check: 'fresh: auto is the first word', file: 'fresh.ts', from: "  if (tokens[0] !== 'auto') return false;", to: '' },
-  { check: 'fresh: a pick (go) is no auto word', file: 'fresh.ts', from: "  if (tokens[0] !== 'auto') return false;", to: "  if (tokens[0] !== 'auto' && tokens[0] !== 'go') return false;" },
+  { check: 'fresh: auto is the first word', file: 'fresh.ts', from: '  if (tokens[0] !== AUTO_WORD) return false;', to: '' },
+  { check: 'fresh: a pick (go) is no auto word', file: 'fresh.ts', from: "export const AUTO_WORD = 'auto';", to: "export const AUTO_WORD = 'go';" },
   { check: 'fresh: any other word confirms nothing', file: 'fresh.ts', from: '    if (!m) return false;', to: '    if (!m) continue;' },
   // CUL-2927 B2: the proof session is this project's dispatcher.
   { check: 'fresh: the dispatcher check runs', file: 'fresh.ts', from: '  return whyNotDispatcher(input, proof.session, at);', to: '  return undefined;' },
