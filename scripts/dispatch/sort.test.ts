@@ -633,12 +633,16 @@ describe('the likelihood gate (CUL-2123)', () => {
     expect(loss.writes).toEqual([expect.objectContaining({ issue: 'CUL-2923', write: 'add label Gate: privacy' })]);
     const quiet = run([finding('CUL-2924', { description: rare('timing'), blocks: ['CUL-1500'] })]);
     expect(quiet.writes).toEqual([expect.objectContaining({ issue: 'CUL-2924', write: 'add label Gate: clinical' })]);
+    // No key, but it blocks a go-live: it holds that go-live, so it gains the label too.
+    expect(run([finding('CUL-2928', { description: rare('two phones'), harm: 'loss', keys: [], blocks: ['CUL-1500'] })]).writes).toEqual([expect.objectContaining({ issue: 'CUL-2928', write: 'add label Gate: privacy' })]);
     // Live code with no key has no go-live to hold and gains nothing.
     expect(run([finding('CUL-2925', { description: rare('timing'), keys: [] })]).writes).toEqual([]);
   });
 
   it("a reviewer's Origin: diff reads as a regression and passes, even with a rare trigger", () => {
     expect(door([finding('CUL-2926', { description: rare('two phones', '\n`Direction: QUIET · Origin: diff · Devices: 2`'), harm: 'loss', keys: [] })], 'CUL-2926')).toBe(1);
+    for (const o of ['Origin — diff', 'origin=diff', '| Origin | diff |', '**Origin:** `diff`'])
+      expect([o, door([finding('CUL-2929', { description: rare('two phones', `\n${o}`), harm: 'loss', keys: [] })], 'CUL-2929')]).toEqual([o, 1]);
     expect(door([finding('CUL-2927', { description: rare('two phones', '\n**Origin:** main'), keys: [] })], 'CUL-2927')).toBe(4);
   });
 

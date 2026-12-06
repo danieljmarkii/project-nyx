@@ -199,7 +199,7 @@ const CLEAN_RARE = /^[\s*_#-]*Trigger[*_`]*\s*:[*_`]*\s*(rare\s*\(\s*(?:two phon
 // owner hits makes the class fixed now, and an instance need not say "trigger" (pass 2).
 const CLASS = /\b(instances?|class)\b/i;
 // A reviewer's `Origin: diff` says this project's change introduced it: a regression (A13 (a)).
-const ORIGIN_DIFF = /\bOrigin\b[*_`\s]*:[*_`\s]*diff\b/i;
+const ORIGIN_DIFF = /\bOrigin\b[*_`\s]*[:=|—–-][*_`|\s]*diff\b/i;
 export function rareTrigger(text: string): string | undefined {
   if (/regress/i.test(text) || ORIGIN_DIFF.test(text) || CLASS.test(text)) return undefined;
   let fenced = false;
@@ -349,11 +349,12 @@ export function sortFindings(input: SortInput): SortResult {
           if (wasLive) writes.push({ issue: c.id, write: `remove label ${LIVE_HARM}`, why: s.why.join('; ') });
           // A go-live it gates keeps its blocks and gains door 2's Gate: label if it has none,
           // so no prune frees it: parking never ships a known QUIET, leaking or losing finding dark.
-          if ((c.keys ?? []).length && !hasGate(c.labels)) {
+          const goLiveIds = new Set(Object.values(input.goLives ?? {}));
+          const holdsGoLive = (c.keys ?? []).length > 0 || (c.blocks ?? []).some((b) => goLiveIds.has(b));
+          if (holdsGoLive && !hasGate(c.labels)) {
             const g = c.harm === 'exposure' || c.harm === 'loss' ? 'Gate: privacy' : 'Gate: clinical';
             writes.push({ issue: c.id, write: `add label ${g}`, why: 'a parked rare finding holds its go-live with its Gate: label so no prune can close it' });
           }
-          const goLiveIds = new Set(Object.values(input.goLives ?? {}));
           const rareUnlink = unlinkOf(c).filter((t) => !goLiveIds.has(t));
           if (rareUnlink.length) s.unlink = rareUnlink;
           continue;
