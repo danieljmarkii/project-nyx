@@ -19,6 +19,10 @@ No ruling stopped it. The spec session waited on five PM calls, one of them a pe
 - **Mock round 3**, `docs/culprit-visit-summary-mockups.html` (exploratory), republished to the same artifact. One working phone on Nyx's two real visits: the visit page, the tick sheet, the reading screen, the summary, and the owner's note with the source sentence lit. Unticking a thing changes the summary. D6 and D8 are switches beside the phone. Seven conditions are reachable: works, first time ever, fails, offline, AI reads off, the daily limit, notes edited since.
 - **The synthesis gained §12**: the round 3 ledger and four questions the click-through raised.
 
+## Round 4, the same day
+
+The PM reacted to round 3: lean into the tap that opens the source sentence; keep *Not written down*; show the summary on the visit page; and make visit data available across the app, in the Signal and in Ask. Round 4 draws all four. The last one reopens the 2026-11-29 ruling that the first build is the summary alone, so the page puts three routes side by side (Ask recalls a visit, the Signal quotes it, the Signal counts what the owner saves) and asks nine numbered questions.
+
 ## How it was checked
 
 Every path was driven in a headless browser at 1200 px and 390 px: both visits, both switches, all seven conditions, and a run with the file unticked. No console errors and no sideways scroll on the phone width. Two faults were caught and fixed from the screenshots: button labels painted in the button's own colour, and the summary's night header squashed by the scroll container.

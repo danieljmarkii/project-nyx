@@ -1,6 +1,6 @@
 # Visit summary discovery: the synthesis (CUL-2753)
 
-**Date:** 2026-11-14 · **Status:** discovery record. Nothing here is ruled and nothing is built. · **Issue:** [CUL-2753](https://linear.app/projectnyx/issue/CUL-2753) · **Mock (round 3 since 2026-12-06):** `docs/culprit-visit-summary-mockups.html` · https://claude.ai/artifact/BNFhhLWe6jdWgXXsnTUEPs
+**Date:** 2026-11-14 · **Status:** discovery record. Nothing here is ruled and nothing is built. · **Issue:** [CUL-2753](https://linear.app/projectnyx/issue/CUL-2753) · **Mock (round 4, 2026-12-06):** `docs/culprit-visit-summary-mockups.html` · https://claude.ai/artifact/BNFhhLWe6jdWgXXsnTUEPs
 
 **The evidence behind it (frozen briefs, `docs/research/`):** `2026-11-visit-summary-ground-truth.md` · `-input-audit.md` · `-competitive.md` · `-clinical.md` · `-extraction.md` · `-privacy.md`. This file is where the evidence turns into a proposal and decisions; the briefs hold no recommendation the PM is asked to rule on.
 
@@ -262,3 +262,18 @@ The discovery sat unmerged from 2026-11-15 to 2026-12-06. Nothing was ruled agai
 2. **Files filed under no visit.** Out of reach of a per visit summary (§2). Recommended: a second round, "Summarize this file", reusing the sheet and the screen.
 3. **PDFs.** §3.3 leaves rasterize or hold out to the spec. Recommended: photos first, a PDF listed on the sheet as not readable yet.
 4. **The document test.** Still owed (§8 item 2). §8 item 3, the bucket check, was closed by SQL on 2026-11-15.
+
+---
+
+## 13. Round 4: the PM's reactions to round 3 (2026-12-06)
+
+Round 3 is in git at `f2bcd204b`.
+
+| Reaction | Outcome |
+|---|---|
+| "The little pencil button… takes you to where in my words the summary extracted the data. That's genius. Where possible we should lean into that" | Every line shows it can be opened. The note opens with the summary's line above the lit sentence. The invoice line opens the paper the same way. The headline quote on the visit page opens it too. Provenance is now a requirement of every surface that shows a visit's words, Ask and the Signal included (§2 of the mock) |
+| "Love the 'not written down' part" | It also sits on the visit page, under the summary |
+| "I don't know that I have a good idea of what the vet summary will look like on the vet visit page itself" | Drawn: a night card with the headline, the vet's words and the counts, a "Read the summary" button, and *Not written down* beneath. It assumes the summary is kept (D8), which goes back to the PM as question 1 |
+| "We want this vet visit data available across the app… 'signal'… 'ask'" | Three routes drawn as options: A, Ask recalls one visit (about 2 rows); B, the Signal quotes the visit under a finding (about 3 rows and a clinical review; an estimate made this round); C, "Save from this visit" feeds the engine confirmed rows (4 rows, the retired D2 option b). **This reopens the 2026-11-29 ruling that the first build is the summary alone.** It goes back as question 2. Team recommendation: the summary, then A, then C; hold B |
+
+The nine questions put to the PM this round are §3 of the mock. They restate D8 (1), D1 and D2 (2), D6 (3), D4 (4), D5 (5) and the four from §12 (6 to 9).

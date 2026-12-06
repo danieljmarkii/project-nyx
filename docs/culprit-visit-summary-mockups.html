@@ -239,6 +239,19 @@
   .ctl .restart { align-self:flex-start; font:inherit; font-size:13px; padding:8px 14px; border-radius:999px; border:1px solid var(--line); background:var(--panel); color:var(--ink); cursor:pointer; }
   .where { font-size:13px; color:var(--ink-soft); border-left:3px solid var(--accent); padding-left:12px; min-height:3.2em; }
   .where b { color:var(--ink); }
+  .ln .go2 { flex:none; color:var(--colorTextTertiary); font-size:var(--textMD); margin-top:-1px; }
+  .vopen { align-self:flex-start; font:inherit; font-size:var(--textSM); font-weight:var(--weightMedium); background:var(--colorMoonlight); color:var(--colorBrandNight); border:0; border-radius:var(--radiusFull); padding:9px 16px; cursor:pointer; min-height:36px; }
+  .vopen:focus-visible { outline:2px solid var(--colorMoonlight); outline-offset:2px; }
+  .hint { font-size:var(--textXS); color:var(--colorTextOnNightMuted); }
+  .says { background:var(--colorAccentLight); border-radius:var(--radiusSmall); padding:10px var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); }
+  .says small { display:block; font-size:var(--textXS); color:var(--colorTextSecondary); margin-bottom:2px; }
+  .paper { background:var(--colorSurface); border:1px solid var(--colorBorder); border-radius:var(--radiusSmall); padding:var(--space2); font-family:ui-monospace,Menlo,monospace; font-size:11px; line-height:2; color:var(--colorTextSecondary); }
+  .paper u { text-decoration:none; background:var(--colorAccentLight); color:var(--colorTextPrimary); box-shadow:0 0 0 1px var(--colorAction) inset; border-radius:3px; padding:2px 3px; }
+  .paper .r { display:flex; justify-content:space-between; gap:12px; }
+  .bub { align-self:flex-end; max-width:85%; background:var(--colorNeutralDark); color:var(--colorTextOnDark); border-radius:var(--radiusMedium); padding:10px var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); }
+  .ans { background:var(--colorSurface); border-radius:var(--radiusMedium); padding:var(--space2); display:flex; flex-direction:column; gap:var(--space1); font-size:var(--textSM); line-height:var(--lineHeightSM); }
+  .ans ul { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; }
+  .ans .door { align-self:flex-start; }
   .dtbl { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); }
   .dcard { border:1px solid var(--line); border-radius:14px; background:var(--panel); padding:16px; font-size:13.5px; color:var(--ink-soft); min-width:0; }
   .dcard h3 { margin:0 0 8px; font-size:16px; color:var(--ink); }
@@ -250,23 +263,23 @@
 </style>
 
 <div class="wrap">
-  <p class="eyebrow">Culprit · Visit summary · mock round 3 · the click-through · CUL-3017</p>
+  <p class="eyebrow">Culprit · Visit summary · mock round 4 · the click-through · CUL-3017</p>
   <h1>Summarize this visit</h1>
-  <p class="lede">Round 3, 2026-12-06. The same proposal as round 2, now one phone you can use. It supersedes round 2, which stays in git at commit <code>8644ac98e</code>; round 1 is at <code>1bbf33bdc</code>. <b>Real content:</b> Nyx's Sep 16 and Nov 14 visits as the record holds them, with the vets shown by initial. The lines read from the invoice are illustrative: the real photo has not been read yet.</p>
+  <p class="lede">Round 4, 2026-12-06, redrawn from your reactions to round 3. It supersedes round 3, which stays in git at commit <code>f2bcd204b</code>. <b>Real content:</b> Nyx's Sep 16 and Nov 14 visits as the record holds them, with the vets shown by initial. The lines read from the invoice, and the Ask and Signal frames in §2, are illustrative.</p>
 
   <div class="ledger">
-    <div class="ledger-h">What changed since round 2</div>
-    <div class="ledger-row"><span class="k pm">Ruled</span><div><b>The first build is the summary alone</b> (2026-11-29). "Save from this visit" has left the page. It returns as its own round if you want Signals to learn from a visit.</div></div>
-    <div class="ledger-row"><span class="k">New</span><div><b>The frames are now one working phone.</b> Tap through it as an owner would. Three things are drawn for the first time: the screen before your first summary, a <i>Your questions</i> block on the summary, and a Done button under it.</div></div>
-    <div class="ledger-row"><span class="k">New</span><div><b>Two open calls are switches beside the phone</b>, so you can see each answer before you rule: whether the vet's opinion is quoted, and whether the summary is kept.</div></div>
-    <div class="ledger-row"><span class="k">Kept</span><div><b>The ticks, all on</b> (ruled 2026-11-15). Untick one and the summary changes to match.</div></div>
+    <div class="ledger-h">Your reactions, and what moved</div>
+    <div class="ledger-row"><span class="k pm">Moved</span><div><b>"The pencil that takes you to where in my words… that's genius. Lean into that."</b> Every line now shows it can be opened. Your note opens with the summary's line above the lit sentence, so the pair reads both ways. The invoice line opens the paper the same way. The headline quote on the visit page opens it too.</div></div>
+    <div class="ledger-row"><span class="k pm">Moved</span><div><b>"Love the not written down part."</b> It now also sits on the visit page, under the summary, where you will see it again before the next appointment.</div></div>
+    <div class="ledger-row"><span class="k pm">New</span><div><b>"What will it look like on the vet visit page itself?"</b> Drawn. Finish a summary and tap Done: the visit page now carries it. This assumes the summary is kept, which is question 1 in §3.</div></div>
+    <div class="ledger-row"><span class="k pm">New</span><div><b>"We want this data available across the app: Signal, Ask."</b> §2 draws three ways it can travel. This reopens the Nov 29 ruling that the first build is the summary alone, so it comes back to you as question 2.</div></div>
   </div>
 
   <!-- ═══════════ §1 ═══════════ -->
   <section>
     <span class="tag">§1 · current · try it</span>
     <h2>The phone</h2>
-    <p class="sec-lede">Start by tapping <b>Summarize this visit</b>. On the summary, tap any line to see the sentence in your notes it came from.</p>
+    <p class="sec-lede">Start by tapping <b>Summarize this visit</b>. On the summary, tap any line to see the sentence in your notes it came from. Then tap <b>Done</b> to see the visit page with the summary on it.</p>
 
     <div class="stage">
       <div class="device">
@@ -306,13 +319,31 @@
 
           <!-- In your words -->
           <div class="scr" id="scr-notes">
-            <div class="hd"><button class="back" data-go="summary" aria-label="Back to the summary">‹</button><button class="act" data-go="summary">Done</button></div>
+            <div class="hd"><button class="back" data-act="unsrc" aria-label="Back">‹</button><button class="act" data-act="unsrc">Done</button></div>
             <div class="body">
               <div><p class="ttl" style="font-size:var(--textXL)">In your words</p><div class="sub">Your notes from Sep 16</div></div>
+              <div class="says"><small>The summary says</small><span id="n-line"></span></div>
               <div class="notes" id="notes">
                 <mark id="s1">8.22 lbs</mark> — <mark id="s1b">Dr M wasn't very concerned about this loss.</mark> <mark id="s2">No fever</mark>. Met w dr m. <mark id="s7">Diet trial. Min 8 week. Recommending 12.</mark> <mark id="s3">Ears.. Left one has dirt in it. Right looks good</mark>. Asked about routine cleaning. They'll send us one. <mark id="s5">Start monthly w the cleaning. Every 4 weeks. First one way today. Treat left ear. Motozol. Once a day.</mark> <mark id="s2b">Lungs sound good</mark>. <mark id="s6">Steroid for coughing.</mark> Change of season might impact the sneeze and cough… <mark id="s6b">we shouldn't start and stop. Pred. Outcome that we want to look for here is a reduction in coughing or sneezing.</mark> … <mark id="s9">if after the 10d "full strength" dose of pred she's still coughing then we should give her a call</mark> … <mark id="s4">Her last ear infection was "both ears". This one appears as only left side.</mark> … <mark id="s8">Don't need to come back in when the 12 weeks hit. We can start reintroducing food… keep it to a single protein.</mark>
               </div>
               <div class="foot">The highlighted words are where that line came from.</div>
+            </div>
+          </div>
+
+          <!-- In the invoice -->
+          <div class="scr" id="scr-file">
+            <div class="hd"><button class="back" data-act="unsrc" aria-label="Back">‹</button><button class="act" data-act="unsrc">Done</button></div>
+            <div class="body">
+              <div><p class="ttl" style="font-size:var(--textXL)">In the invoice</p><div class="sub">Nyx - Invoice · photo, Sep 16</div></div>
+              <div class="says"><small>The summary says</small>Prednisolone 5 mg tablets, 15.</div>
+              <div class="paper">
+                <div class="r"><span>Exam, recheck</span><span>1</span></div>
+                <div class="r"><span>Ear cytology</span><span>1</span></div>
+                <div class="r"><span>Motozol otic 15 mL</span><span>1</span></div>
+                <div class="r"><u>Prednisolone 5 mg tab</u><u>15</u></div>
+                <div class="r"><span>Epi-Otic cleanser 4 oz</span><span>1</span></div>
+              </div>
+              <div class="foot">The real screen shows your photo with this line marked. Read from a photo, so check it against the paper.</div>
             </div>
           </div>
 
@@ -357,9 +388,9 @@
         </div>
 
         <div>
-          <h3>Open calls you can see</h3>
+          <h3>Two questions you can see</h3>
           <div class="dec">
-            <div class="oh">D6 · the vet's own opinion</div>
+            <div class="oh">Question 3 · the vet's own opinion</div>
             <p>Your Sep 16 notes say the vet "wasn't very concerned" about the weight. Does the summary carry that?</p>
             <div class="seg" data-key="d6">
               <button data-v="out" aria-pressed="true">Left out</button>
@@ -367,7 +398,7 @@
             </div>
           </div>
           <div class="dec">
-            <div class="oh">D8 · is the summary kept</div>
+            <div class="oh">Question 1 · is the summary kept</div>
             <p>After you close it, is it still on the visit, or written again each time?</p>
             <div class="seg" data-key="d8">
               <button data-v="kept" aria-pressed="true">Kept on the visit</button>
@@ -397,26 +428,74 @@
 
   <!-- ═══════════ §2 ═══════════ -->
   <section>
-    <span class="tag">§2 · the calls still open</span>
-    <h2>What needs your ruling</h2>
-    <p class="sec-lede">Five calls from the round and four smaller questions the click-through raised. Each has the team's recommendation where there is one. The full briefs are on CUL-2782.</p>
-    <div class="dtbl">
-      <div class="dcard"><span class="k">D1 · open</span><h3>What "maximum data" means</h3><p>Who reads the prose of your notes: nobody, a model deciding what Home says, or a model only where you asked.</p><p class="rec">Recommended: split by surface.</p><p>Home stays rule based and testable. The summary reads one visit when you tap. Ask may recall one visit when the question is about it.</p></div>
-      <div class="dcard"><span class="k">D4 · open</span><h3>Is it free</h3><p class="rec">Recommended: free, with a daily limit as a cost guard.</p><p>No upgrade line. A paywall here would sit on the screen that explains what your vet asked for. Flip "Daily limit reached" above to see the limit.</p></div>
-      <div class="dcard"><span class="k">D5 · open</span><h3>When, against App Store 1.2.0</h3><p class="rec">Recommended: write the spec next, build after the 1.2.0 cut.</p><p>The privacy policy says today that visit notes are never sent. Building it into 1.2.0 changes the first public release's privacy answers.</p></div>
-      <div class="dcard"><span class="k">D6 · open · no recommendation</span><h3>The vet's own opinion</h3><p>Flip the D6 switch above. <b>Dr. Chen:</b> quote it on the visit only; beside a live finding it reads as the app agreeing. <b>Sam:</b> I want my own note next to the number, with its date.</p><p>Fixed either way: it never quiets, softens or re-ranks a finding.</p></div>
-      <div class="dcard"><span class="k">D8 · open</span><h3>Is the summary kept</h3><p class="rec">Recommended: kept on the visit, and deleted for good with the visit or its file.</p><p>Flip the D8 switch above. Shown once means the same notes and paperwork are sent again every time you want to reread it.</p></div>
-      <div class="dcard"><span class="k">Q1 · new</span><h3>Share</h3><p>Round 2 drew a Share button and no screen behind it. A shared summary is a model's account of your account of the vet, and a second vet may read it as the first vet's words.</p><p class="rec">Recommended: leave Share out of the first build.</p><p>The vet report already carries the record to a vet.</p></div>
-      <div class="dcard"><span class="k">Q2 · new</span><h3>Files with no visit</h3><p>The paper that started Nyx's diet trial is filed under no visit, so this feature cannot reach it.</p><p class="rec">Recommended: a second round, "Summarize this file", after this ships.</p><p>It reuses the same sheet and the same screen.</p></div>
-      <div class="dcard"><span class="k">Q3 · new</span><h3>A PDF in the first build</h3><p>Photos go through the app's existing strip and shrink step. PDFs have no such step yet.</p><p class="rec">Recommended: photos first; a PDF shows as "can't be read yet" on the sheet.</p><p>Your Jul 30 prescription is a PDF, so this is a real limit on your own record.</p></div>
-      <div class="dcard"><span class="k">Q4 · needs you</span><h3>The real document test</h3><p>No real file has been read. The invoice lines in this mock are made up to show the shape.</p><p><b>Drop the Sep 16 invoice photo and the Jul 30 prescription PDF into a session</b> and the test runs before the spec is written.</p></div>
-      <div class="dcard"><span class="k done">Ruled</span><h3>Already decided</h3><p><b>D2:</b> summary only first (Nov 29). <b>D3:</b> the tick sheet, all on, every time (Nov 15). <b>Weights</b> left this feature (Nov 15, CUL-2786). <b>Attachments</b> filed under the visit are read with the notes (Nov 15).</p></div>
+    <span class="tag">§2 · options, drawn for question 2</span>
+    <h2>The visit, across the app</h2>
+    <p class="sec-lede">Three ways what your vet said can travel beyond the visit page. They are not rivals: they differ in what crosses, who checks it, and how much is built. One rule holds in all three and is not up for a ruling: what the vet thought of how Nyx is doing can be quoted back to you, and it can never quiet, soften or re-rank a finding.</p>
+    <div class="row">
+      <div class="optbox rec" style="width:340px">
+        <div class="oh">Route A · Ask recalls a visit</div>
+        <div class="phone"><div class="body" style="padding-top:var(--space2)">
+          <div class="bub">What did the vet say about Nyx's cough?</div>
+          <div class="ans">
+            <div>At the Sep 16 visit, you noted three things about the cough:</div>
+            <ul><li>A steroid, prednisolone. Don't start and stop.</li><li>Look for less coughing or sneezing.</li><li>Call if she's still coughing after the 10 full strength days.</li></ul>
+            <span class="door">In your words ›</span>
+            <div class="foot">Your notes, sorted. Not a read of how Nyx is doing.</div>
+          </div>
+        </div></div>
+        <div class="cap"><b>You ask, it answers from the visit.</b> Ask reads one visit's notes only when the question is about that visit, and every answer opens the same "in your words" screen. Nothing is stored and nothing on Home changes. Smallest step: about 2 rows after the summary.</div>
+      </div>
+
+      <div class="optbox" style="width:340px">
+        <div class="oh">Route B · the Signal quotes the visit</div>
+        <div class="phone"><div class="body" style="padding-top:var(--space2)">
+          <div class="sig">
+            <div class="k">Signal · wording illustrative</div>
+            <div class="s">Nyx coughed on 6 of the last 7 days.</div>
+            <div class="quote">From your Sep 16 visit: "if after the 10d 'full strength' dose of pred she's still coughing then we should give her a call"</div>
+            <span class="door" style="align-self:flex-start">In your words ›</span>
+          </div>
+        </div></div>
+        <div class="cap"><b>A dated quote under the finding it concerns.</b> The finding, its place and what it asks of you are untouched: the engine still reads no prose. A model has to match the quote to the finding once, at summary time, and you would confirm the match. The "call me if" line itself already has a home in the Vet instructions project (CUL-2731), so this route is mostly for the other lines. About 3 rows and a clinical review.</div>
+      </div>
+
+      <div class="optbox" style="width:340px">
+        <div class="oh">Route C · the Signal counts what you save</div>
+        <div class="phone"><div class="body" style="padding-top:var(--space2)">
+          <div class="chap"><h4>Save from this visit <span>optional</span></h4>
+            <div class="card">
+              <div class="pr"><span class="g">Rx</span><span class="t"><b>Put Motozol in Nyx's medicines</b><span>So doses count and it shows on Home</span></span><span class="a">Set up</span></div>
+              <div class="pr"><span class="g">☎</span><span class="t"><b>Remind me about the call</b><span>If Nyx is still coughing after the full strength days</span></span><span class="a">Set up</span></div>
+            </div>
+          </div>
+        </div></div>
+        <div class="cap"><b>The only route that changes what the Signal works out.</b> Under the summary, each row opens the screen you would have used anyway, with the name filled in. Once saved, a medicine is a medicine: the engine counts it like any other. This is the step you set aside on Nov 15 as "a lot more", and the safety review says it must be one item at a time. About 4 rows.</div>
+      </div>
     </div>
   </section>
 
   <!-- ═══════════ §3 ═══════════ -->
   <section>
-    <span class="tag">§3 · how sure are we</span>
+    <span class="tag">§3 · for your ruling</span>
+    <h2>Nine questions</h2>
+    <p class="sec-lede">Numbered so you can answer "1 yes, 2 A then C…". The team's recommendation is in green where there is one.</p>
+    <div class="dtbl">
+      <div class="dcard"><span class="k">1 · is the summary kept</span><h3>Does it stay on the visit</h3><p>Your third reaction assumes yes. The other option is shown once and written again each time, which sends the same notes and paperwork out again on every reread.</p><p class="rec">Recommended: kept on the visit, and deleted for good with the visit or its file.</p></div>
+      <div class="dcard"><span class="k">2 · across the app</span><h3>Which routes, in what order</h3><p>§2 draws them. On Nov 29 you ruled the first build is the summary alone; choosing B or C for the first build unseats that.</p><p class="rec">Recommended: the summary first, then A (Ask), then C (save). Hold B.</p><p>A is cheap and safe. C is the one that truly feeds the Signal. B adds a model's matching step for little that A and C don't give. This also settles the older "what does maximum data mean" call: Home stays rule based, and a model reads your words only where you asked.</p></div>
+      <div class="dcard"><span class="k">3 · the vet's own opinion</span><h3>"Wasn't very concerned"</h3><p>Flip its switch beside the phone. <b>Dr. Chen:</b> quote it on the visit only. <b>Sam:</b> I want my own note beside the weight finding, dated.</p><p class="rec">No recommendation: a real disagreement.</p><p>Fixed either way: it never changes a finding.</p></div>
+      <div class="dcard"><span class="k">4 · price</span><h3>Is it free</h3><p class="rec">Recommended: free, with a daily limit as a cost guard and no upgrade line.</p><p>A paywall here would sit on the screen that explains what your vet asked for.</p></div>
+      <div class="dcard"><span class="k">5 · timing</span><h3>When, against App Store 1.2.0</h3><p class="rec">Recommended: write the spec now, build after the 1.2.0 cut.</p><p>The privacy policy says today that visit notes are never sent. Shipping this inside 1.2.0 changes the first public release's privacy answers.</p></div>
+      <div class="dcard"><span class="k">6 · share</span><h3>The Share button</h3><p>Round 2 drew it with nothing behind it. A shared summary is a model's account of your account of the vet, and a second vet may read it as the first vet's words.</p><p class="rec">Recommended: leave it out of the first build.</p></div>
+      <div class="dcard"><span class="k">7 · files with no visit</span><h3>Paper filed under no visit</h3><p>The paper that started Nyx's diet trial is one. This feature can't reach it.</p><p class="rec">Recommended: a later round, "Summarize this file", reusing the same sheet and screen.</p></div>
+      <div class="dcard"><span class="k">8 · PDFs</span><h3>A PDF in the first build</h3><p>Photos go through the app's existing strip and shrink step. PDFs have none yet.</p><p class="rec">Recommended: photos first; a PDF shows on the sheet as "can't be read yet".</p><p>Your Jul 30 prescription is a PDF.</p></div>
+      <div class="dcard"><span class="k">9 · needs you</span><h3>The real document test</h3><p>No real file has been read; the invoice lines here are made up.</p><p><b>Drop the Sep 16 invoice photo and the Jul 30 prescription PDF into the session</b> and the test runs before the spec is written.</p></div>
+      <div class="dcard"><span class="k done">Ruled</span><h3>Already decided</h3><p>The tick sheet, all on, every time (Nov 15). Weights left this feature (Nov 15). Files under the visit are read with the notes (Nov 15).</p></div>
+    </div>
+  </section>
+
+  <!-- ═══════════ §4 ═══════════ -->
+  <section>
+    <span class="tag">§4 · how sure are we</span>
     <h2>The test behind the screens</h2>
     <p class="sec-lede">Four model runs on Nyx's two real notes plus one planted attack, scored against an answer written by hand first. Small, and run inside a session's tooling, so it shows the shape of the errors and not a rate. No real document has been read yet.</p>
     <div class="scroll"><table class="tbl">
@@ -504,7 +583,12 @@
     } else if (done && kept && st.mode === 'stale') {
       h = card(d.day + ', in short', 'Your notes changed since this was written', '<button class="a tap" data-act="open">Redo</button>');
     } else if (done && kept) {
-      h = '<button class="cta night" data-act="reopen"><span style="flex:1;min-width:0"><span class="h" style="display:block">' + esc(d.day) + ', in short</span><span class="s" style="display:block">' + esc(d.short) + ' Written from ' + esc(sourceLine(done)) + '.</span></span><span class="go" aria-hidden="true">→</span></button>';
+      var full = st.visit === 'sep' && done.notes;
+      h = '<div class="night hero" style="border-radius:var(--radiusMedium);padding:var(--space2)"><div class="ey2">In short · from ' + esc(sourceLine(done)) + '</div>' +
+        '<p class="lead" style="font-size:var(--textXL);line-height:var(--lineHeightXL)">' + esc(full ? d.short : st.visit === 'nov' ? d.short : 'Your notes were left out.') + '</p>' +
+        (full ? '<button class="said tap" data-src="s9" data-line="Dr M asked for a call." style="display:block">' + CALL_QUOTE + '<small>From your notes ›</small></button>' +
+                '<div class="tally"><span><b>4</b> found</span><span><b>4</b> decided</span><span><b>' + (done.file ? 2 : 3) + '</b> not written down</span></div>' : '') +
+        '<button class="vopen" data-act="reopen">Read the summary</button></div>' + (full ? gapsHtml(done) : '');
     } else {
       h = '<button class="cta night" data-act="open"><span style="flex:1;min-width:0"><span class="h" style="display:block">Summarize this visit</span><span class="s" style="display:block">' + esc(cap(sourceLine(all))) + '</span></span><span class="go" aria-hidden="true">→</span></button>';
     }
@@ -531,7 +615,13 @@
   }
 
   /* ── The summary ── */
-  function ln(src, mark, html) { return '<button class="ln" data-src="' + src + '"><span class="m">' + mark + '</span><span class="x">' + html + '</span></button>'; }
+  function ln(src, mark, html) { return '<button class="ln" data-src="' + src + '"><span class="m">' + mark + '</span><span class="x">' + html + '</span><span class="go2" aria-hidden="true">›</span></button>'; }
+  function gapsHtml(got) {
+    return '<div class="gaps"><b>Not written down</b><ul><li>A date to come back.</li>' +
+      (got.file ? '<li>How long the prednisolone runs after the first 10 days.</li>' : '<li>The prednisolone dose, and how long it runs after the first 10 days.</li>') +
+      '<li>How long to give the Motozol.</li></ul><div class="foot">Worth a call to the clinic if you\'re not sure.</div></div>';
+  }
+  var CALL_QUOTE = '"if after the 10d \'full strength\' dose of pred she\'s still coughing then we should give her a call"';
   function flat(mark, text) { return '<div class="ln" style="cursor:default"><span class="m">' + mark + '</span><span class="x">' + esc(text) + '</span></div>'; }
 
   function renderSummary() {
@@ -553,8 +643,8 @@
     } else {
       var tally = '<span><b>4</b> found</span><span><b>4</b> decided</span>' + (got.qs ? '<span><b>2</b> questions asked</span>' : '') + '<span><b>' + (got.file ? 2 : 3) + '</b> not written down</span>';
       hero = '<div class="ey2">' + esc(d.ey) + ' · in short</div><p class="lead">Dr M asked for a call.</p>' +
-        '<button class="said tap" data-src="s9" style="display:block">"if after the 10d \'full strength\' dose of pred she\'s still coughing then we should give her a call"<small>From your notes · tap to see it there</small></button>' +
-        '<div class="tally">' + tally + '</div>';
+        '<button class="said tap" data-src="s9" data-line="Dr M asked for a call." style="display:block">' + CALL_QUOTE + '<small>From your notes ›</small></button>' +
+        '<div class="tally">' + tally + '</div><div class="hint">Tap any line to see it in your words.</div>';
       var weight = st.d6 === 'quote'
         ? ln('s1', '✎', 'Weight <b>8.22 lb</b>. You wrote: "Dr M wasn\'t very concerned about this loss."')
         : ln('s1', '✎', 'Weight <b>8.22 lb</b>.');
@@ -568,9 +658,7 @@
           ln('s7', '✎', '<b>Diet trial.</b> Stay on it. 8 weeks minimum, 12 recommended.') +
           ln('s8', '✎', '<b>After 12 weeks.</b> No need to come back in. Reintroduce foods one protein at a time.') + '</div>' +
         (got.qs ? questionsChap(true) : '') + (got.file ? fileChap() : '') +
-        '<div class="gaps"><b>Not written down</b><ul><li>A date to come back.</li>' +
-          (got.file ? '<li>How long the prednisolone runs after the first 10 days.</li>' : '<li>The prednisolone dose, and how long it runs after the first 10 days.</li>') +
-          '<li>How long to give the Motozol.</li></ul><div class="foot">Worth a call to the clinic if you\'re not sure.</div></div>' +
+        gapsHtml(got) +
         footer(got);
     }
     $('s-hero').innerHTML = hero;
@@ -583,12 +671,14 @@
                 : flat('?', "When she's had ear infections in the past, which ear has it been in?") + flat('?', "We're coming up on 8 weeks of the diet trial. Is it worth continuing?")) + '</div>';
   }
   function fileChap() {
-    return '<div class="chap"><h4>From the invoice <span>1</span></h4><div class="ln" style="cursor:default"><span class="m">▤</span><span class="x">Prednisolone <b>5 mg</b> tablets, <b>15</b>.<div class="crop" style="margin-top:8px">Motozol otic 15 mL &nbsp; 1<br><u>Prednisolone 5 mg tab &nbsp; 15</u><br>Epi-Otic cleanser 4 oz &nbsp; 1</div></span></div><div class="foot">Read from a photo. Check it against the paper.</div></div>';
+    return '<div class="chap"><h4>From the invoice <span>1</span></h4><button class="ln" data-act="file"><span class="m">▤</span><span class="x">Prednisolone <b>5 mg</b> tablets, <b>15</b>.</span><span class="go2" aria-hidden="true">›</span></button><div class="foot">Read from a photo. Check it against the paper.</div></div>';
   }
   function footer(got) { return '<div class="foot">Written by AI from ' + esc(sourceLine(got)) + ". It sorts what you wrote. It can't tell you how Nyx is doing.</div>"; }
 
   /* ── Navigation ── */
   var WHERE = {
+    visitDone: '<b>The visit, with its summary.</b> The headline, your vet\'s words and what was not written down stay on the page. The rest is one tap away. Flip question 1 to "Shown once" to see the page without it.',
+    file: '<b>In the invoice.</b> The same idea for paperwork: the line, and where on the paper it was read.',
     visit: '<b>A saved visit.</b> The night row is the one thing on the page the app does for you. It shows only when the visit has notes or a file.',
     first: '<b>The first time ever.</b> One screen says what is sent and where. After this it is never shown again. The wording is a placeholder until the policy text is written.',
     sheet: '<b>Tap two (ruled).</b> Everything ticked. Untick anything to leave it out, and the summary is written without it.',
@@ -596,19 +686,20 @@
     summary: '<b>The summary.</b> What your vet asked you to do leads. Tap any line to see the sentence it came from.',
     summaryNov: '<b>Nothing from the vet yet.</b> No findings and no plan are made up from your worries. In four test runs on these notes, none invented any.',
     fail: '<b>It failed.</b> Nothing is lost and nothing half written is shown.',
-    notes: '<b>In your words.</b> Your note, with the source lit. The summary never asks you to trust it over what you wrote.'
+    notes: '<b>In your words.</b> The summary\'s line on top, your sentence lit below. The summary never asks you to trust it over what you wrote.'
   };
   function where(k) { $('where').innerHTML = WHERE[k]; }
 
   function show(name) {
     clearTimeout(st.timer);
     st.screen = name;
-    ['visit', 'reading', 'summary', 'notes'].forEach(function (s) { $('scr-' + s).classList.toggle('on', s === name); });
+    ['visit', 'reading', 'summary', 'notes', 'file'].forEach(function (s) { $('scr-' + s).classList.toggle('on', s === name); });
     $('ov-first').classList.remove('on'); $('ov-sheet').classList.remove('on');
     hideToast();
-    if (name === 'visit') { renderVisit(); where('visit'); }
+    if (name === 'visit') { renderVisit(); where(st.done[st.visit] && st.d8 === 'kept' && st.mode === 'ok' ? 'visitDone' : 'visit'); }
     if (name === 'summary') { renderSummary(); where(st.mode === 'fail' && !st.done[st.visit] ? 'fail' : st.visit === 'nov' ? 'summaryNov' : 'summary'); }
     if (name === 'notes') where('notes');
+    if (name === 'file') where('file');
     $('scr-' + name).scrollTop = 0;
   }
   function openSheet() {
@@ -642,12 +733,17 @@
       var extra = { s2: ['s2b'], s6: ['s6b'], s1: st.d6 === 'quote' ? ['s1b'] : [] };
       var ids = [el.dataset.src].concat(extra[el.dataset.src] || []);
       ids.forEach(function (id) { var m = $(id); if (m) m.classList.add('on'); });
+      var x = el.querySelector('.x');
+      st.from = st.screen;
+      $('n-line').textContent = el.dataset.line || (x ? x.textContent : '');
       show('notes');
       var first = $(ids[0]); if (first && first.scrollIntoView) first.scrollIntoView({ block: 'center' });
       return;
     }
     var a = el.dataset.act;
     if (a === 'open') openSheet();
+    if (a === 'file') { st.from = st.screen; show('file'); }
+    if (a === 'unsrc') show(st.from || 'summary');
     if (a === 'reopen') show('summary');
     if (a === 'more') { st.more = !st.more; renderVisit(); }
     if (a === 'retry') { st.mode = 'ok'; syncSeg(); run(false); }
