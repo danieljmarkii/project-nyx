@@ -488,7 +488,9 @@ export function parsePage(raw: string): Page {
     r.hotspots = [...new Set([...hotspotsOf(r.note), ...pieces.flatMap(hotspotsOf)])];
     r.mergeGate = /Merge gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
     r.gaGate = /GA gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
-    r.migration = /\bmigration\b/i.test(r.what) || /supabase\/migrations\//.test(r.note) || /^Migration\b|\bMigration;|\bMigration,/.test(r.note);
+    // A `schema` lane or a note saying `plan-gated: migration` is a migration too: Correct the
+    // visit's PR-03 said both and read as no migration, so only its file name held its go (CUL-2995).
+    r.migration = /\bmigration\b/i.test(r.what) || /supabase\/migrations\//.test(r.note) || /^Migration\b|\bMigration;|\bMigration,/.test(r.note) || /^schema$/i.test(r.lane.trim()) || /\bplan-gated:\s*migration\b/i.test(r.note);
   }
   const boardStart = rawLines.find((l) => /^## Board\s*$/.test(l));
   let boardRaw: Page['boardRaw'];

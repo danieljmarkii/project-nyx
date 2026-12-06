@@ -194,6 +194,11 @@ const MUTANTS: Mutant[] = [
   // PR-31 (CUL-2887) and CUL-2912: post and proceed; a migration row keeps its plan go.
   { check: 'a migration row is plan-gated', file: 'plan.ts', from: "if (row.migration) planGated.push('migration');", to: '' },
   { check: 'the line follows planGated', file: 'plan.ts', from: "const line = planGated.length ? 'plan' : 'routine';", to: "const line = planGated.length && !row.migration ? 'plan' : 'routine';" },
+  // CUL-2995: a note's `Fork:` waits for its go; a kept fork in the plan stops; a team call does not.
+  { check: 'a note that names a fork is plan-gated', file: 'plan.ts', from: "planGated.push(`fork: ${m[1].trim()}`)", to: 'void m' },
+  { check: 'a kept fork in the plan stops', file: 'plan.ts', from: "forks.filter((f) => f.kept !== 'none')", to: 'forks.filter(() => false)' },
+  { check: 'a team call never stops', file: 'plan.ts', from: "forks.filter((f) => f.kept !== 'none')", to: 'forks' },
+  { check: 'a schema lane is a migration', file: 'page.ts', from: " || /^schema$/i.test(r.lane.trim())", to: '' },
   { check: 'a migration row asks its plan go', file: 'plan.ts', from: "if (gate.line === 'plan') parts.push(", to: "if (gate.line === 'plan' && !gate.migration) parts.push(" },
   { check: 'every issue on the row is read', file: 'plan.ts', from: 'const facts = row.issues.map((i) => input.issues[i]);', to: 'const facts = row.issues.slice(0, 1).map((i) => input.issues[i]);' },
   { check: 'a production merge asks a merge', file: 'plan.ts', from: 'if (PRODUCTION_MERGE.test(t) ||', to: 'if (false ||' },
@@ -237,8 +242,7 @@ const MUTANTS: Mutant[] = [
   { check: 'the gate passes labels to the kept list', file: 'plan.ts', from: 'keptOf({ labels: issue?.labels ?? [], files:', to: 'keptOf({ labels: [], files:' },
   // pathsIn itself lives in scripts/kept/kept.ts and is proven by scripts/kept/mutants.ts.
   { check: 'the gate reads the paths a note names', file: 'plan.ts', from: 'files: pathsIn(text), text,', to: 'text,' },
-  { check: 'taste does not plan-gate a DISCOVERY row', file: 'plan.ts', from: "    if (why.startsWith('taste:') && mode === 'DISCOVERY') continue;\n", to: '' },
-  { check: 'taste plan-gates a BUILD row', file: 'plan.ts', from: "if (why.startsWith('taste:') && mode === 'DISCOVERY') continue;", to: "if (why.startsWith('taste:')) continue;" },
+  // The two taste mutants retired with the kept-reason plan gate (A12, CUL-2995).
   { check: 'the allowlist-read keys include the engine keys', file: 'codeFacts.ts', from: "[...a, ...b]", to: '[...a]' },
   // The likelihood gate (CUL-2123): ahead of the Live harm door, only an explicit rare
   // trigger parks, a leak or loss parks too (A13's AND, CUL-2996), and the rule text a child

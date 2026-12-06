@@ -143,10 +143,11 @@ export function bringsDecision(row: Pick<PageRow, 'what' | 'note'>, gate: Gate, 
 
 export type Gate = {
   mode: 'BUILD' | 'DISCOVERY';
-  planGated: string[]; // every kept reason, empty when routine
-  // Which gate line the prompt carries (PR-31, CUL-2887): `plan` waits for a typed go;
-  // `routine` posts its plan and builds. A migration row is `plan` (CUL-2912, the PM's
-  // ruling (a) on CUL-2887): its plan go, then its `apply`.
+  planGated: string[]; // why the row waits for a plan go: a migration, a fork its note names
+  // Which gate line the prompt carries. `plan` waits for a typed go: a migration row (its go,
+  // then its `apply`, CUL-2912) or a note that names a fork in advance (`Fork: …`).
+  // `routine` posts its plan and builds unless the plan holds a fork (A12, CUL-2995): a kept
+  // file no longer gates; the session judges the decision, and planVerdict applies it.
   line: 'routine' | 'plan';
   kept: Kept; // the kept list's answer (scripts/kept/kept.ts), CUL-2886
   keptReasons: string[];
@@ -245,19 +246,27 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'>, issue?
   );
   const mode = /\b(spec|mock|brief|research|discovery)\b/i.test(forMode) ? 'DISCOVERY' : 'BUILD';
   const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
+  // The kept reasons no longer plan-gate (A12, CUL-2995): in Correct the visit they gated
+  // every row by file name, and 28 plan gos asked the PM nothing. They still decide `kept`,
+  // so `auto` and the merge hold are unchanged.
   const planGated: string[] = [];
   if (row.migration) planGated.push('migration');
-  for (const why of k.reasons) {
-    if (why.startsWith('stakes: schema') && row.migration) continue; // the migration flag says it once
-    if (why.startsWith('taste:') && mode === 'DISCOVERY') continue;
-    planGated.push(why);
-  }
+  for (const m of row.note.matchAll(/\bFork:\s*(.+?)(?:\?|\.(?=\s|$)|$)/g)) planGated.push(`fork: ${m[1].trim()}`);
   const line = planGated.length ? 'plan' : 'routine';
   const privileged = text
     .split(/(?<=[.;])\s+/)
     .filter((s) => PRIVILEGED.test(s))
     .map((s) => s.trim());
   return { mode, planGated, line, kept: k.kept, keptReasons: k.reasons, privileged, migration: row.migration };
+}
+
+// What a child does once its plan is posted (A12, CUL-2995). `forks` is the session's own
+// reading of its plan: each question with options and the kept list's answer for it. A
+// `none` answer is a team call, decided at once, so it never stops the row.
+export type PlanFork = { question: string; kept: Kept };
+export function planVerdict(gate: Gate, forks: PlanFork[]): string {
+  const why = [...gate.planGated, ...forks.filter((f) => f.kept !== 'none').map((f) => `${f.kept} fork: ${f.question}`)];
+  return why.length ? `stops (${why.join('; ')})` : 'proceeds';
 }
 
 // A row may carry `auto` only when this holds (dispatch.md step 5): nothing on it is kept.

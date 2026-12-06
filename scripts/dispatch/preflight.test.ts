@@ -56,10 +56,11 @@ describe('preflight on the fixture project', () => {
 
   it('forecasts the rows and the typed inputs the run will need', () => {
     expect(pre.forecast.rows).toBe(7);
-    // 01, 02: nothing once auto. 03: the pick and its plan go. 04: the pick, its plan go and
-    // `apply 150`. 05, 06, 07: the pick each. Plus `go project` and the two open rulings.
-    expect(pre.forecast.perRow).toEqual({ '01': 0, '02': 0, '03': 2, '04': 3, '05': 1, '06': 1, '07': 1 });
-    expect(pre.forecast.inputs).toBe(1 + 2 + 8);
+    // 01, 02: nothing once auto. 03: the pick (a clinical row asks no plan go, CUL-2995). 04:
+    // the pick, its plan go and `apply 150`. 05, 06, 07: the pick each. Plus `go project` and
+    // the two open rulings.
+    expect(pre.forecast.perRow).toEqual({ '01': 0, '02': 0, '03': 1, '04': 3, '05': 1, '06': 1, '07': 1 });
+    expect(pre.forecast.inputs).toBe(1 + 2 + 7);
   });
 
   it('prints every section', () => {

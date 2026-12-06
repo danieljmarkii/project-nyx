@@ -129,10 +129,9 @@ describe('a run order (Engines v3 at 21:10Z on 10/5)', () => {
   it('reads each row\'s state from its verdict', () => {
     expect(state('PR-36')).toBe('open');
     expect(state('PR-23c')).toBe('held'); // a live claim, not a PM hold
-    // Held by the PM-waiting sub-limit since the kept list (CUL-2886): the engine rows are
-    // clinical. The ready mapping is read on the freed plan below.
-    expect(state('PR-23a')).toBe('held');
-    expect(state('PR-27b')).toBe('held');
+    // Clinical rows post and proceed (CUL-2995), so no PM-waiting sub-limit holds them.
+    expect(state('PR-23a')).toBe('ready');
+    expect(state('PR-27b')).toBe('ready');
     expect(stateIn(freed, 'PR-23a')).toBe('ready');
     expect(state('PR-33')).toBe('held');
     expect(units.filter((u) => u.state === 'merged').length).toBe(plan.verdicts.filter((v) => v.state.kind === 'merged').length);
@@ -150,9 +149,9 @@ describe('a run order (Engines v3 at 21:10Z on 10/5)', () => {
 
   it('next: the ready rows now, then a row waiting only on unmerged PRs, on their merge', () => {
     const next = nextFromPlan(plan);
-    expect(next.filter((n) => n.on === 'now').map((n) => n.id)).toEqual([]);
-    // With the in-flight engine rows gone, the PM-waiting places free and the ready rows go now.
-    expect(nextFromPlan(freed).filter((n) => n.on === 'now').map((n) => n.id)).toEqual(['PR-23a', 'PR-36']);
+    expect(next.filter((n) => n.on === 'now').map((n) => n.id)).toEqual(['PR-23a', 'PR-27b']);
+    // With the in-flight engine rows gone, PR-36's own hold frees too.
+    expect(nextFromPlan(freed).filter((n) => n.on === 'now').map((n) => n.id)).toEqual(['PR-23a', 'PR-36', 'PR-27b']);
     expect(next).toContainEqual({ id: 'PR-33', on: 'PR-31 merging' });
     for (const h of plan.pmHolds) for (const r of h.freesOutright) expect(next).toContainEqual({ id: `PR-${r}`, on: `your ruling: ${h.key}` });
   });

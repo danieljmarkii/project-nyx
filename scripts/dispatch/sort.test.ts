@@ -338,7 +338,7 @@ describe('the cost line: Asks you ≈ N (rule 4, from the gate predicate)', () =
     p.issues['CUL-1601'] = { ...p.issues['CUL-1601'], labels: ['Waiting on PM'] };
     expect(v(planDispatch(p), '27e').asks).toEqual({
       n: 5,
-      parts: ['the pick', 'its plan, then a go typed in its session (plan-gated: migration, stakes: irreversible (SQL against a database), stakes: clinical surface (by name), stakes: privacy, Storage, deletion, export or share links (by name), stakes: server code over health data (supabase/), stakes: clinical, stakes: privacy, RLS, Storage, deletion, export or share links)', 'apply <NNN>', 'merge', 'the pending ruling'],
+      parts: ['the pick', 'its plan, then a go typed in its session (plan-gated: migration)', 'apply <NNN>', 'merge', 'the pending ruling'],
     });
   });
 
@@ -357,18 +357,19 @@ describe('the cost line: Asks you ≈ N (rule 4, from the gate predicate)', () =
   });
 
   // Adversarial pass 1, B3: a bundle's later issue is read.
-  it("a bundle's second issue is read: its clinical label gates the row", () => {
+  it("a bundle's second issue is read: its clinical label keeps the row", () => {
     const desc = input().project.description.replace('| 27e | CUL-1601 (of CUL-1611)', '| 27e | CUL-1601 + CUL-1604 (of CUL-1611)');
     const p = input();
     p.project = { ...p.project, description: desc };
     p.issues['CUL-1604'] = { ...p.issues['CUL-1601'], id: 'CUL-1604', labels: ['Gate: clinical'] };
-    expect(v(planDispatch(p), '27e').gate.planGated).toContain('stakes: clinical (label Gate: clinical)');
+    expect(v(planDispatch(p), '27e').gate.keptReasons).toContain('stakes: clinical (label Gate: clinical)');
   });
 
-  it('a clinical row still asks its plan go', () => {
+  // A12, CUL-2995: a clinical row posts its plan and proceeds unless the plan holds a fork.
+  it('a clinical row asks no plan go', () => {
     const p = input();
     p.issues['CUL-1601'] = { ...p.issues['CUL-1601'], labels: ['Gate: clinical'] };
-    expect(v(planDispatch(p), '27e').asks.parts.some((x) => x.startsWith('its plan, then a go') && x.includes('stakes: clinical (label Gate: clinical)'))).toBe(true);
+    expect(v(planDispatch(p), '27e').asks.parts.some((x) => x.startsWith('its plan, then a go'))).toBe(false);
   });
 
   it('a page with no Done means line has no path: nothing is recommended', () => {
