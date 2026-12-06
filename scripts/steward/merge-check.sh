@@ -12,11 +12,12 @@
 #      cause, and does any of them add a migration with the same number as this branch?
 #   4. Is main's own CI red right now? Landing on a red main buries the failure under
 #      one more merge (2026-10-03: an hour red while children kept merging, CUL-1522).
-#   5. May it merge itself (CUL-2874)? The deny list (scripts/steward/selfMerge.ts) holds
-#      a landing that touches a kept path, carries a held label, or deploys while the 1.2.0
-#      checkpoint is on; a held landing waits for the PM's typed `merge` (or `apply <NNN>`
-#      for a migration PR alone), and no writing clears it. A deploy on open paths merges
-#      itself, which unseats CUL-1654's typed word for those.
+#   5. May it merge itself (CUL-2874, A12 in CUL-2994)? scripts/steward/selfMerge.ts holds
+#      the gate's own files, a migration, the guarding docs and a deploy under the 1.2.0
+#      checkpoint; product, clinical and privacy paths open on the reviews the plan names
+#      (fixed `Review:` lines in the PR body, read with --pr) and the files it names (--plan).
+#      A held landing waits for the PM's typed `merge` (or `apply <NNN>` for a migration PR
+#      alone), and no writing clears it.
 #   6. With --verify, when main moved since this branch's CI ran: does the landing type
 #      check? Two PRs can each pass alone and fail together with no textual conflict
 #      (72918c0, 2026-10-03). The squash landing is materialized and checked with `tsc`
@@ -30,7 +31,7 @@
 # measurements behind it are `docs/engineering-lessons.md` §P-15.
 #
 # USAGE
-#   scripts/steward/merge-check.sh [--base <ref>] [--head <ref>] [--no-fetch] [--all] [--verify] [<branch> ...]
+#   scripts/steward/merge-check.sh [--base <ref>] [--head <ref>] [--no-fetch] [--all] [--verify] [--labels <l>] [--pr <n>] [--plan <file>] [--applied <NNN>] [<branch> ...]
 #
 #   --base      what the branch lands on (default origin/main)
 #   --head      what is checked (default HEAD). After a merge, `--head origin/main` asks
@@ -38,9 +39,12 @@
 #   --no-fetch  skip the fetch (offline, or the refs are already current). Main's CI is
 #               still read from GitHub; offline, that read fails and the verdict says so.
 #   --all       list every lost line, not the first 20
-#   --labels    the labels of the issues the PR names, comma separated ('' for none).
-#               Left out, the verdict holds: a Live harm label is never unread.
-#   --pr        this PR's number. A rollback is held until the body GitHub holds for that
+#   --labels    the labels of the issues the PR names, comma separated ('none' for none).
+#               Left out, the landing needs its reviews: a Live harm label is never unread.
+#   --plan      a file holding the plan comment(s) on the PR's issue, as posted. The files
+#               and reviews it names decide a product landing (rules 10 and 11).
+#   --pr        this PR's number. Its body, read from GitHub at the head checked, carries
+#               the `Review:` lines rule 10 reads. A rollback is held until the body GitHub holds for that
 #               PR says `reopens N issues`, in prose, with the N its ledger line records
 #               (CUL-2914). The check reads it with `gh api`, and reads the reverted PR's
 #               title, body and head branch the same way for the floor (CUL-2925); a PR
@@ -168,6 +172,7 @@ labels=""
 labels_set=0
 applied=""
 pr_number=""
+plan_file=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -207,6 +212,12 @@ while [ $# -gt 0 ]; do
       ;;
     --body)
       die "--body is gone (CUL-2925): pass --pr <this PR's number>, and the check reads its body from GitHub"
+      ;;
+    --plan)
+      [ $# -ge 2 ] || die "--plan needs the file holding the plan comment"
+      [ -f "$2" ] || die "--plan: $2 is not a file"
+      plan_file=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+      shift 2
       ;;
     --applied)
       [ $# -ge 2 ] || die "--applied needs the migration number the PM typed \`apply\` for"
@@ -779,6 +790,9 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
     [ -n "$sm_unread" ] && sm_args+=(--deploy-unread "$sm_unread")
     [ "$labels_set" -eq 1 ] && sm_args+=(--labels "$labels")
     [ -n "$applied" ] && sm_args+=(--applied "$applied")
+    [ -n "$pr_number" ] && sm_args+=(--pr "$pr_number" --repo "$(repo_slug)" --base-branch "$(branch_on_origin "$base_ref")")
+    sm_args+=(--head "$head")
+    [ -n "$plan_file" ] && sm_args+=(--plan "$plan_file")
     sm_out=$(node --experimental-strip-types --no-warnings "$script_dir/selfMerge-cli.ts" "${sm_args[@]}" 2>"$tmp/selfmerge.err")
     sm_rc=$?
     if [ "$sm_rc" -gt 1 ] || ! printf '%s\n' "$sm_out" | head -1 | grep -qE '^self-merge: (open|held)$'; then
@@ -814,11 +828,12 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
   fi
   if [ -n "$sm_out" ]; then
     printf '%s\n' "$sm_out" | head -1
+    # Held: its reasons. Open: the lifted hits its reviews opened (A12, CUL-2994).
+    printf '%s\n' "$sm_out" | tail -n +2 | { if [ "$max_list" -gt 0 ]; then head -n "$max_list"; else cat; fi; }
     if [ "$sm_rc" -eq 1 ]; then
       production=1
-      printf '%s\n' "$sm_out" | tail -n +2 | { if [ "$max_list" -gt 0 ]; then head -n "$max_list"; else cat; fi; }
     elif [ -n "$deploy_fns" ]; then
-      echo "  deploys   $deploys_text; every path it touches is open, so it merges itself (CUL-2874)"
+      echo "  deploys   $deploys_text; every path it touches is open or reviewed, so it merges itself (CUL-2874, CUL-2994)"
     fi
   fi
 fi

@@ -297,7 +297,10 @@ export type ReplayInput = {
 export type ReplayRow = { today: { verdict: 'open' | 'held'; reasons: string[] }; candidate: Candidate };
 
 export function replayRow(input: ReplayInput): ReplayRow {
-  const today = selfMerge({ files: input.files, deploys: input.deploys, deployUnread: input.deployUnread, changedLines: input.changedLines, labels: input.labels, applied: null, release: input.release });
+  // "Today" is the deny list before A12: every kept hold and every hit A12 lifted to the reviews
+  // (CUL-2994 built the lift into selfMerge.ts; rules 10 and 11 are not today's).
+  const t = selfMerge({ files: input.files, deploys: input.deploys, deployUnread: input.deployUnread, changedLines: input.changedLines, labels: input.labels, applied: null, release: input.release });
+  const reasons = [...t.reasons.filter((x) => !/^rule 1[01]: /.test(x)), ...t.lifted];
   const candidate = candidateMerge({ files: input.files, deploys: input.deploys, deployUnread: input.deployUnread, plan: input.plan, body: input.body, release: input.release });
-  return { today: { verdict: today.verdict, reasons: today.reasons }, candidate };
+  return { today: { verdict: reasons.length ? 'held' : 'open', reasons }, candidate };
 }
