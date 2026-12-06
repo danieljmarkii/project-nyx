@@ -19,9 +19,10 @@
 //   4. all of supabase/; and any deploy of a function OPEN_FUNCTIONS does not name (none
 //      is named: every function today is clinical or privacy, `_shared/http.ts` included,
 //      which keeps a hung read off the degrade-to-benign path);
-//   5. CLAUDE.md, .claude/rules/ and .claude/agents/, the guarding skills, every guard but
-//      the budget and filing ones, research briefs, and a doc named for a clinical or
-//      privacy surface: what future clinical work is held to;
+//   5. CLAUDE.md, .claude/rules/ and .claude/agents/, every skill, the docs a reviewer or
+//      rule names as the standard (CUL-3002), every guard but the budget and filing ones,
+//      research briefs, and a doc named for a clinical or privacy surface: what future
+//      clinical work is held to;
 //   6. every product file OPEN_PRODUCT (one layout file, CUL-2911) does not name: screens, mechanics and the
 //      UI mechanics list included, since the second adversarial pass found that list on
 //      the write, sync and deletion paths; patches, end to end flows, every command file
@@ -111,8 +112,16 @@ export const OPEN_FUNCTIONS: Record<string, string> = {};
 
 // ---- 5. the rules and instruments future clinical and privacy work is held to ---------
 // CLAUDE.md holds the safety invariants and who may merge; the rules files, the reviewers
-// and these skills decide what a clinical or privacy change must pass.
-const GUARDIANS = /^CLAUDE\.md$|^\.claude\/(rules|agents)\/|^\.claude\/skills\/(clinical-guardrails|supabase-sync|nyx-voice|backlog-groomer)\//;
+// and the skills decide what a clinical or privacy change must pass. Every skill holds, so
+// a new one never opens by being new. The docs are the ones a reviewer or a rule file names
+// as the standard (CUL-3002, a sweep of what .claude/agents/ and .claude/rules/ cite):
+// the personas define the reviewers' lenses, engineering-lessons carries each rule's story,
+// the design principles hold Principle 3 (safety insights always lead), the chart standard
+// covers the vet report's charts, the filter spec decides what a lens may hide, and the
+// dated clinical ruling sheets and voice inventories are the clinical rulings themselves.
+// Left open on purpose: open-questions, the secrets register and the runbooks (working
+// state, not a standard a clinical change is judged against).
+const GUARDIANS = /^CLAUDE\.md$|^\.claude\/(rules|agents)\/|^\.claude\/skills\/|^docs\/(personas|engineering-lessons|nyx-chart-standard|nyx-filter-ux-requirements)\.md$|^docs\/nyx-design-principles[^/]*\.md$|^docs\/clinical-[^/]*\.md$/;
 // Guards are held, unsure counting as protected, but for the budget and filing guards,
 // which read instruction text, not product code.
 const OPEN_GUARDS = new Set(['guards/claudeMdBudget.test.ts', 'guards/filingRule.test.ts', 'guards/styleLiteralBudget.test.ts']);
