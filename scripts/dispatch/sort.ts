@@ -352,8 +352,8 @@ export function sortFindings(input: SortInput): SortResult {
           const goLiveIds = new Set(Object.values(input.goLives ?? {}));
           const holdsGoLive = (c.keys ?? []).length > 0 || (c.blocks ?? []).some((b) => goLiveIds.has(b));
           if (holdsGoLive && !hasGate(c.labels)) {
-            const g = c.harm === 'exposure' || c.harm === 'loss' ? 'Gate: privacy' : 'Gate: clinical';
-            writes.push({ issue: c.id, write: `add label ${g}`, why: 'a parked rare finding holds its go-live with its Gate: label so no prune can close it' });
+            const gate = c.harm === 'exposure' || c.harm === 'loss' ? 'Gate: privacy' : 'Gate: clinical';
+            writes.push({ issue: c.id, write: `add label ${gate}`, why: 'a parked rare finding holds its go-live with its Gate: label so no prune can close it' });
           }
           const rareUnlink = unlinkOf(c).filter((t) => !goLiveIds.has(t));
           if (rareUnlink.length) s.unlink = rareUnlink;
