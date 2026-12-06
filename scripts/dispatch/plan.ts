@@ -252,8 +252,8 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'>, issue?
   const mode = /\b(spec|mock|brief|research|discovery)\b/i.test(forMode) ? 'DISCOVERY' : 'BUILD';
   const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
   // The kept reasons no longer plan-gate (A12, CUL-2995): in Correct the visit they gated
-  // every row by file name, and 28 plan gos asked the PM nothing. They still decide `kept`,
-  // so `auto` and the merge hold are unchanged.
+  // every row by file name, and 28 plan gos asked the PM nothing. Since CUL-2997 they no
+  // keep a row from `auto` either; `kept` is reported, and a plan's fork is judged on it.
   const planGated: string[] = [];
   if (row.migration) planGated.push('migration');
   for (const m of row.note.matchAll(FORK)) if (!NO_FORK.test(m[1])) planGated.push(`fork: ${m[1].trim()}`);
@@ -274,9 +274,11 @@ export function planVerdict(gate: Gate, forks: PlanFork[]): string {
   return why.length ? `stops (${why.join('; ')})` : 'proceeds';
 }
 
-// A row may carry `auto` only when this holds (dispatch.md step 5): nothing on it is kept.
+// A row may carry `auto` only when this holds (dispatch.md step 5). A kept row is eligible
+// (A12, CUL-2997): its real fork stops the child at its plan, its merge holds on its reviews.
+// A migration is not: it keeps its plan go and its typed `apply`.
 export function autoEligible(g: Gate): boolean {
-  return g.mode === 'BUILD' && g.kept === 'none' && !g.privileged.length && !g.migration;
+  return g.mode === 'BUILD' && !g.privileged.length && !g.migration;
 }
 
 // A merge the check will print `production:` for: a landing that deploys an Edge Function

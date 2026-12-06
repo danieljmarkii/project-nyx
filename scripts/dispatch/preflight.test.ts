@@ -1,6 +1,6 @@
-// Project go (CUL-2888) on a fixture project: preflight lists a clinical ruling, a
-// migration and an unready row; `go project` is refused while a ruling is open; once
-// ruled, every eligible row on the Done means path is confirmed auto and a kept row is not.
+// Project go (CUL-2888) on a fixture project: preflight lists a migration and an unready
+// row; `go project` is refused while an After ruling is open; else every eligible row on the
+// Done means path is confirmed auto, a kept row included (CUL-2997), and a migration is not.
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -27,24 +27,18 @@ function facts(over: Partial<PreflightInput> = {}, page = PAGE): PreflightInput 
   };
 }
 
-const ONLY_03 = { 'PR-03': '(a) escalate after two logs in 24 hours, 2026-11-28' };
-const RULED = { 'PR-03': '(a) escalate after two logs in 24 hours, 2026-11-28', 'PR-04': '(a) the nullable column as written, 2026-11-28' };
 
 describe('preflight on the fixture project', () => {
   const pre = preflight(facts());
 
-  it('lists the clinical row as a ruling to make before kickoff, in a decision brief', () => {
-    expect(pre.open.map((r) => r.key)).toEqual(['PR-03', 'PR-04']);
-    const r = pre.open[0];
-    expect(r.needs).toMatch(/stakes: clinical/);
-    expect(r.brief[0]).toMatch(/^Deciding: /);
-    expect(r.brief[1]).toMatch(/^Options: .*recommended/);
-    expect(r.brief[2]).toMatch(/^Consequence: go project is refused/);
+  // A12, CUL-2997: a kept row is no ruling before kickoff; its fork stops it at its plan.
+  it('asks no ruling for a kept row', () => {
+    expect(pre.rulings).toEqual([]);
+    expect(pre.plan.verdicts.find((v) => v.row === '03')!.gate.kept).toBe('stakes');
   });
 
-  it('lists the migration as an apply to come, and as a schema ruling before kickoff', () => {
+  it('lists the migration as an apply to come', () => {
     expect(pre.migrations).toEqual([{ row: '04', issue: 'CUL-9004', applies: ['apply 150'] }]);
-    expect(pre.open.find((r) => r.key === 'PR-04')!.needs).toMatch(/stakes: schema/);
   });
 
   it('lists the unready rows with why: no Done when, and a hotspot two unordered rows share', () => {
@@ -56,44 +50,36 @@ describe('preflight on the fixture project', () => {
 
   it('forecasts the rows and the typed inputs the run will need', () => {
     expect(pre.forecast.rows).toBe(7);
-    // 01, 02: nothing once auto. 03: the pick (a clinical row asks no plan go, CUL-2995). 04:
-    // the pick, its plan go and `apply 150`. 05, 06, 07: the pick each. Plus `go project` and
-    // the two open rulings.
-    expect(pre.forecast.perRow).toEqual({ '01': 0, '02': 0, '03': 1, '04': 3, '05': 1, '06': 1, '07': 1 });
-    expect(pre.forecast.inputs).toBe(1 + 2 + 7);
+    // 01, 02, 03: nothing once auto (a clinical row asks no plan go, CUL-2995). 04: the pick,
+    // its plan go and `apply 150`. 05, 06, 07: the pick each. Plus `go project`.
+    expect(pre.forecast.perRow).toEqual({ '01': 0, '02': 0, '03': 0, '04': 3, '05': 1, '06': 1, '07': 1 });
+    expect(pre.forecast.inputs).toBe(1 + 0 + 6);
   });
 
   it('prints every section', () => {
     const t = renderPreflight(pre);
-    expect(t).toMatch(/Rulings before kickoff: 2 open of 2/);
+    expect(t).toMatch(/Rulings before kickoff: 0 open of 0/);
     expect(t).toMatch(/PR-04: apply 150 to come/);
     expect(t).toMatch(/PR-05 — no `Done when`/);
-    expect(t).toMatch(/go project is refused until every one is ruled/);
+    expect(t).toMatch(/withheld PR-04: a migration, held for its plan go and its apply/);
+    expect(t).toMatch(/Reply "go project" to confirm them/);
   });
 });
 
 describe('go project', () => {
-  it('is refused while a ruling is open, and names it', () => {
-    const go = goProject(preflight(facts()));
-    expect(go.ok).toBe(false);
-    expect(go.ok === false && go.refused).toEqual([expect.stringMatching(/^PR-03: PR-03 is kept/), expect.stringMatching(/^PR-04: PR-04 is kept/)]);
-    expect(goProject(preflight(facts({ ruled: { 'PR-03': RULED['PR-03'] } }))).ok).toBe(false);
-  });
+  const go = goProject(preflight(facts()));
 
-  const go = goProject(preflight(facts({ ruled: RULED })));
-
-  it('once ruled, confirms auto on every eligible row on the path, first dispatch included', () => {
+  it('confirms auto on every eligible row on the path, a kept row and a first dispatch included', () => {
     expect(go.ok).toBe(true);
-    expect(go.ok && go.auto).toEqual(['01', '02']);
-    expect(go.ok && go.marks).toEqual(['01', '02']);
+    expect(go.ok && go.auto).toEqual(['01', '02', '03']);
+    expect(go.ok && go.marks).toEqual(['01', '02', '03']);
   });
 
-  it('never confirms the kept row, the migration, an unready row or an off-path row', () => {
+  it('never confirms the migration, an unready row or an off-path row', () => {
     if (!go.ok) throw new Error('refused');
-    for (const r of ['03', '04', '05', '06', '07']) expect(go.auto).not.toContain(r);
+    for (const r of ['04', '05', '06', '07']) expect(go.auto).not.toContain(r);
     expect(go.withheld).toEqual([
-      { row: '03', why: 'kept: stakes' },
-      { row: '04', why: 'kept: stakes, a migration' },
+      { row: '04', why: 'a migration, held for its plan go and its apply' },
       { row: '05', why: 'not agent ready' },
       { row: '07', why: 'not agent ready' },
     ]);
@@ -101,33 +87,70 @@ describe('go project', () => {
 
   it('carries the rows already confirmed, minus merged ones, onto the Auto: line', () => {
     const merged = { number: 900, title: 'Fixture go PR-06: tidy', state: 'merged' as const, headRef: 'claude/fixture-go-pr06-11280000', createdAt: NOW, mergedAt: NOW };
-    const g = goProject(preflight(facts({ ruled: RULED, previousAuto: ['06', '07'], prs: [merged] })));
-    expect(g.ok && g.auto).toEqual(['07', '01', '02']);
+    const g = goProject(preflight(facts({ previousAuto: ['06', '07'], prs: [merged] })));
+    expect(g.ok && g.auto).toEqual(['07', '01', '02', '03']);
   });
 
   it('is what the launch check reads: a re-plan with the marks and the Auto: line asks nothing for those rows', () => {
     if (!go.ok) throw new Error('refused');
-    const marked = PAGE.replace('| 01 | CUL-9001', '| 01 auto | CUL-9001').replace('| 02 | CUL-9002', '| 02 auto | CUL-9002');
+    const marked = PAGE.replace('| 01 | CUL-9001', '| 01 auto | CUL-9001').replace('| 03 | CUL-9003', '| 03 auto | CUL-9003');
     const p = planDispatch(facts({ previousAuto: go.auto }, marked));
-    expect(p.autoRows).toEqual(['01', '02']);
-    expect(p.verdicts.find((v) => v.row === '01')!.asks.parts).not.toContain('the pick');
-    expect(p.verdicts.find((v) => v.row === '03')!.asks.parts).toContain('the pick');
+    expect(p.autoRows).toEqual(['01', '02', '03']);
+    expect(p.verdicts.find((v) => v.row === '03')!.asks.parts).not.toContain('the pick');
+    expect(p.verdicts.find((v) => v.row === '02')!.asks.parts).toContain('the pick');
   });
 
   it('a row added after the go is not on its Auto: line', () => {
     if (!go.ok) throw new Error('refused');
     const added = PAGE.replace('| 07 | CUL-9007 | The fourth printer | — | B |', '| 07 | CUL-9007 | The fourth printer | — | B |\n| 08 | CUL-9008 | A late printer | — | B |');
-    const later = preflight(facts({ ruled: RULED, previousAuto: go.auto }, added));
+    const later = preflight(facts({ previousAuto: go.auto }, added));
     expect(later.plan.autoRows).not.toContain('08');
+  });
+});
+
+// The Done when of CUL-2997: Correct the visit's page as it stood on 2026-11-29, after PR-01
+// (#1568) merged. That day the preflight printed "go project confirms auto on: none" and asked
+// 12 rulings; the PM then picked 13 rows and typed 28 plan gos by hand.
+describe('the 11-29 rerun on Correct the visit (CUL-2997)', () => {
+  const CTV = fs.readFileSync(path.join(__dirname, 'fixtures/correct-the-visit.2026-11-29.page.md'), 'utf8');
+  const ISSUES = [2820, 2817, 2931, 2818, 2821, 2822, 2823, 2824, 2928, 2826, 2929, 2930, 2825];
+  const PR01 = { number: 1568, title: 'Correct the visit PR-01: the build ready round, spec v1.7 and the 13-row cut (CUL-2820)', state: 'merged' as const, headRef: 'claude/correct-the-visit-pr01-11191609', createdAt: '2026-11-19T16:09:26Z', mergedAt: '2026-11-29T17:55:46Z' };
+  const rerun = () => {
+    const issues: PlanInput['issues'] = {};
+    for (const n of ISSUES) issues[`CUL-${n}`] = { id: `CUL-${n}`, state: 'Todo', labels: [] };
+    return preflight({ ...facts({ issues, prs: [PR01], now: '2026-11-29T18:00:00Z' }), project: { name: 'Vet visits: the visit can be corrected', description: CTV, firstDispatch: true } });
+  };
+  const pre = rerun();
+
+  it('names every ready non-migration row as auto, kept rows included', () => {
+    expect(pre.unready).toEqual([]);
+    expect(pre.eligible).toEqual(['02', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13']);
+    // Every one of them is kept (clinical, privacy or an unread surface): the old predicate's "none".
+    for (const r of pre.eligible) expect(pre.plan.verdicts.find((v) => v.row === r)!.gate.kept).not.toBe('none');
+    expect(pre.open).toEqual([]);
+    expect(goProject(pre)).toMatchObject({ ok: true, auto: pre.eligible });
+  });
+
+  it('holds the migration row for its go', () => {
+    expect(pre.withheld).toEqual([{ row: '03', why: 'a migration, held for its plan go and its apply' }]);
+    expect(pre.migrations).toEqual([{ row: '03', issue: 'CUL-2931', applies: ['apply <NNN> (numbered at build)'] }]);
+    expect(pre.plan.verdicts.find((v) => v.row === '03')!.gate.line).toBe('plan');
+    expect(pre.forecast.perRow['03']).toBe(3);
+  });
+
+  it('prints the rerun pasted in the PR, rows in page order', () => {
+    const t = renderPreflight(pre);
+    expect(t).toMatch(/go project confirms auto on: PR-02, PR-04, PR-05, PR-06, PR-07, PR-08, PR-09, PR-10, PR-11, PR-12, PR-13\n {4}withheld PR-03: a migration, held for its plan go and its apply/);
+    expect(t).toMatch(/then PR-02 0 · PR-03 3 · PR-04 0 /);
   });
 });
 
 describe('what makes a row unready or eligible', () => {
   it('a row ordered after the other by After shares a hotspot without clashing', () => {
     const page = PAGE.replace('| 07 | CUL-9007 | The fourth printer | — | B |', '| 07 | CUL-9007 | The fourth printer | PR-05 | B |');
-    const pre = preflight(facts({ ruled: RULED }, page));
+    const pre = preflight(facts({}, page));
     expect(pre.unready.map((u) => u.row)).toEqual(['05']);
-    expect(pre.eligible).toEqual(['01', '02', '07']);
+    expect(pre.eligible).toEqual(['01', '02', '03', '07']);
   });
 
   it('a chain on Never at the same time orders them too', () => {
@@ -137,7 +160,7 @@ describe('what makes a row unready or eligible', () => {
 
   it('a row with no verify line is unready', () => {
     const page = PAGE.replace('Done when: the first table prints. Verify with: the fixture jest suite.', 'Done when: the first table prints.');
-    const pre = preflight(facts({ ruled: RULED }, page));
+    const pre = preflight(facts({}, page));
     expect(pre.unready.find((u) => u.row === '01')!.why).toEqual(['no verify line in its build note']);
     expect(pre.eligible).not.toContain('01');
   });
@@ -152,75 +175,53 @@ describe('what makes a row unready or eligible', () => {
 
   it('an After ruling is a ruling go project waits on', () => {
     const page = PAGE.replace('| 02 | CUL-9002 | The second printer | PR-01 | A |', '| 02 | CUL-9002 | The second printer | PR-01, PMD-7 ruling | A |');
-    const pre = preflight(facts({ ruled: RULED }, page));
+    const pre = preflight(facts({}, page));
     expect(pre.open.map((r) => r.key)).toEqual(['PMD-7']);
     expect(goProject(pre).ok).toBe(false);
-    expect(goProject(preflight(facts({ ruled: { ...RULED, 'PMD-7': 'ruled (a)' } }, page))).ok).toBe(true);
+    expect(goProject(preflight(facts({ ruled: { 'PMD-7': 'ruled (a)' } }, page))).ok).toBe(true);
   });
 
   it('an After that waits on an issue merging is a dependency, not a ruling', () => {
     const page = PAGE.replace('| 02 | CUL-9002 | The second printer | PR-01 | A |', '| 02 | CUL-9002 | The second printer | PR-01, CUL-9100 merged | A |');
-    expect(preflight(facts({ ruled: RULED }, page)).open).toEqual([]);
+    expect(preflight(facts({}, page)).open).toEqual([]);
   });
 
   it('a page with no Done means line has nothing eligible', () => {
-    const pre = preflight(facts({ ruled: RULED }, PAGE.replace('Done means (rows): 01, 02, 03, 04, 05, 07', '')));
+    const pre = preflight(facts({}, PAGE.replace('Done means (rows): 01, 02, 03, 04, 05, 07', '')));
     expect(pre.eligible).toEqual([]);
     expect(goProject(pre).ok && (goProject(pre) as { auto: string[] }).auto).toEqual([]);
   });
 
-  it('a migration row that also carries a clinical call needs its ruling as well as its apply', () => {
-    const page = PAGE.replace('Migration `supabase/migrations/150_fixture_col.sql`.', 'Migration `supabase/migrations/150_fixture_col.sql` so a vomit log escalates.');
-    const pre = preflight(facts({ ruled: ONLY_03 }, page));
-    expect(pre.open.map((r) => r.key)).toEqual(['PR-04']);
-    expect(pre.open[0].needs).toMatch(/stakes: clinical/);
-    expect(pre.migrations.map((m) => m.row)).toEqual(['04']);
-  });
-
-  // Adversarial pass 1: the migration's own file name, or another SQL file, carries the call.
+  // A migration keeps its plan go and its typed apply, whatever else its note carries (A12,
+  // CUL-2997). Before A12 a kept reason on it also asked a ruling; adversarial passes 1 and 2 of
+  // CUL-2888 found file names and SQL that dodged that ruling, and each still holds here.
   it.each([
-    ['a clinical file name', 'supabase/migrations/150_vomit_threshold.sql', /stakes: clinical surface \(by name\)/],
-    ['a privacy file name', 'supabase/migrations/150_pet_photo_tokens.sql', /stakes: privacy, Storage, deletion, export or share links \(by name\)/],
-  ])('a migration row whose file has %s still needs its ruling', (_what, file, why) => {
-    const pre = preflight(facts({ ruled: ONLY_03 }, PAGE.replace('supabase/migrations/150_fixture_col.sql', file)));
-    expect(pre.open.map((r) => r.key)).toEqual(['PR-04']);
-    expect(pre.open[0].needs).toMatch(why);
-    expect(goProject(pre).ok).toBe(false);
-  });
-
-  // Adversarial pass 2: a file name the lists cannot place, or no file at all, still keeps.
-  it.each([
+    ['a clinical call', 'Migration `supabase/migrations/150_fixture_col.sql` so a vomit log escalates.'],
+    ['a clinical file name', 'Migration `supabase/migrations/150_vomit_threshold.sql`.'],
+    ['a privacy file name', 'Migration `supabase/migrations/150_pet_photo_tokens.sql`.'],
     ['a name no list places', 'Migration `supabase/migrations/151_rls_policies.sql`.'],
     ['no file named', 'A migration for new fields.'],
-  ])('a migration row with %s needs a ruling, and go project waits on it', (_what, note) => {
-    const pre = preflight(facts({ ruled: ONLY_03 }, PAGE.replace('Migration `supabase/migrations/150_fixture_col.sql`.', note)));
-    expect(pre.open.map((r) => r.key)).toEqual(['PR-04']);
-    expect(goProject(pre).ok).toBe(false);
-  });
-
-  it('a migration row that also runs a SQL file that is not a migration still needs its ruling', () => {
-    const page = PAGE.replace('Migration `supabase/migrations/150_fixture_col.sql`.', 'Migration `supabase/migrations/150_fixture_col.sql`, then `scripts/ops/reset_counts.sql`.');
-    const pre = preflight(facts({ ruled: ONLY_03 }, page));
-    expect(pre.open.map((r) => r.key)).toEqual(['PR-04']);
-    expect(pre.open[0].needs).toMatch(/irreversible \(SQL against a database\)/);
-  });
-
-  it('a migration row that also edits an Edge Function still needs its ruling', () => {
-    const page = PAGE.replace('Migration `supabase/migrations/150_fixture_col.sql`.', 'Migration `supabase/migrations/150_fixture_col.sql`, and `supabase/functions/fixture/index.ts`.');
-    expect(preflight(facts({ ruled: ONLY_03 }, page)).open[0]?.needs).toMatch(/server code over health data/);
+    ['a SQL file that is not a migration', 'Migration `supabase/migrations/150_fixture_col.sql`, then `scripts/ops/reset_counts.sql`.'],
+    ['an Edge Function', 'Migration `supabase/migrations/150_fixture_col.sql`, and `supabase/functions/fixture/index.ts`.'],
+  ])('a migration row with %s is held for its go and listed as an apply', (_what, note) => {
+    const pre = preflight(facts({}, PAGE.replace('Migration `supabase/migrations/150_fixture_col.sql`.', note)));
+    expect(pre.eligible).not.toContain('04');
+    expect(pre.withheld.find((w) => w.row === '04')!.why).toMatch(/^a migration, held for its plan go and its apply/);
+    expect(pre.migrations.map((m) => m.row)).toEqual(['04']);
+    expect(pre.plan.verdicts.find((v) => v.row === '04')!.gate.line).toBe('plan');
   });
 
   it('the go marks only the eligible rows whose PR cell lacks auto', () => {
-    const go = goProject(preflight(facts({ ruled: RULED }, PAGE.replace('| 01 | CUL-9001', '| 01 auto | CUL-9001'))));
-    expect(go.ok && go.marks).toEqual(['02']);
-    expect(go.ok && go.auto).toEqual(['01', '02']);
+    const go = goProject(preflight(facts({}, PAGE.replace('| 01 | CUL-9001', '| 01 auto | CUL-9001'))));
+    expect(go.ok && go.marks).toEqual(['02', '03']);
+    expect(go.ok && go.auto).toEqual(['01', '02', '03']);
   });
 
   it('a merged row is out of the preflight', () => {
     const merged = { number: 901, title: 'Fixture go PR-01: first', state: 'merged' as const, headRef: 'claude/fixture-go-pr01-11280000', createdAt: NOW, mergedAt: NOW };
-    const pre = preflight(facts({ ruled: RULED, prs: [merged] }));
+    const pre = preflight(facts({ prs: [merged] }));
     expect(pre.rows).not.toContain('01');
-    expect(pre.eligible).toEqual(['02']);
+    expect(pre.eligible).toEqual(['02', '03']);
   });
 });
 
@@ -266,8 +267,14 @@ describe('a page in the house style', () => {
     expect(pre.unready.map((u) => u.row)).toEqual(['01', '06']);
     const mode = Object.fromEntries(pre.plan.verdicts.filter((v) => v.row).map((v) => [v.row, v.gate.mode]));
     expect(mode).toEqual({ '01': 'DISCOVERY', '02': 'BUILD', '03': 'BUILD', '04': 'BUILD', '05': 'BUILD', '06': 'BUILD', '07': 'BUILD', '08': 'BUILD' });
-    // The stakes words in the dropped bullets gate their rows: clinical, schema.
-    expect(pre.withheld.every((w) => w.why.startsWith('kept: stakes'))).toBe(true);
+    // The stakes words in the dropped bullets no longer withhold a row (CUL-2997): only the
+    // spec row, the migration and the unratified design surface wait.
+    expect(pre.withheld.map((w) => `${w.row}: ${w.why}`)).toEqual([
+      '01: a privileged verb in its note, a DISCOVERY row, not agent ready',
+      '02: a migration, held for its plan go and its apply',
+      '06: not agent ready',
+    ]);
+    expect(pre.eligible).toEqual(['03', '04', '05', '07', '08']);
   });
 
   it('reads `Done when` with a colon in any case, or opening a sentence with its capital', () => {

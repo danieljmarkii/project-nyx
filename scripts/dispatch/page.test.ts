@@ -123,7 +123,7 @@ describe('a build note on two lines', () => {
       prs: [], issues, claims: [], sessions: {}, launches: [],
       mainMigrations: ['supabase/migrations/149_before.sql'],
     });
-    expect(pre.open.map((o) => o.key)).toContain('PR-06');
+    expect(pre.migrations.map((m) => m.row)).toContain('06');
   });
 
   it('stops at a blank line, a heading and a table row', () => {
@@ -215,7 +215,7 @@ describe('a build note past a blank line, and a deeply nested marker', () => {
     expect(r.migration).toBe(true);
     expect(gateOf(r).planGated).toContain('migration');
     expect(gateOf(r).line).toBe('plan');
-    expect(preOf(description).open.map((o) => o.key)).toContain('PR-06');
+    expect(preOf(description).migrations.map((m) => m.row)).toContain('06');
     return r;
   };
 
