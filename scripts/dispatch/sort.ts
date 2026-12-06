@@ -202,12 +202,19 @@ const CLEAN_RARE = /^[\s*_#-]*Trigger[*_`]*\s*:[*_`]*\s*(rare\s*\(\s*(?:two phon
 // A class (it names instances, or calls itself one) always passes: one instance a normal
 // owner hits makes the class fixed now, and an instance need not say "trigger" (pass 2).
 const CLASS = /\b(instances?|class)\b/i;
-// An `Origin` that is not `main` says this project introduced it: a regression (A13 (a)).
-// `diff` from a reviewer; `PR-38`, `[PR-38](url)` or `this project` from a later row of the
-// same project, whose reviewer reads an earlier merged row as main (CUL-3001). Any
-// separator, quote, bracket or `#` before the value is skipped; `origin-check` is no field.
-const ORIGIN = /\bOrigin\b(?!-\w)[*_`\s]*(?:[:=|—–(→·-]|\bis\b)[\s*_`|"“”'(\[#:]*(\w+)/gi;
-const originNotMain = (text: string) => [...text.matchAll(ORIGIN)].some((m) => !/^main$/i.test(m[1]));
+// An `Origin` that is not exactly `main` says this project introduced it: a regression
+// (A13 (a)). `diff` from a reviewer; `PR-38`, `[PR-38](url)`, `main → PR-38` or `this
+// project` from a later row of the same project, whose reviewer reads an earlier merged row
+// as main (CUL-3001). The value runs to the next `·`, `|`, `;`, `,` or sentence end, escapes
+// undone and marks dropped; a trailing `(…)` is a note, so `Origin: main (found by PR-40)`
+// still parks. A field read only after a separator, so prose "origin" is no field.
+const SEP = String.raw`\s*[*_\`]*\s*(?:->|=>|[:=|—–(→·-]|\bis\b)`;
+const fieldValues = (field: string, text: string) =>
+  [...text.replace(/\\([\\`*_{}[\]()#+.!|-])/g, '$1').matchAll(new RegExp(`\\b${field}\\b${SEP}(.*)$`, 'gim'))].map((m) =>
+    m[1].split(/[·|;,]|\.(?:\s|$)/)[0].replace(/\([^)]*\)\s*\.?\s*$/, '').replace(/[^a-z0-9\s]/gi, ' ').trim().toLowerCase(),
+  );
+const ORIGIN = 'Origin';
+const originNotMain = (text: string) => fieldValues(ORIGIN, text).some((v) => v !== 'main');
 // A regression or a normal week in other words (CUL-3001). A PR named alone is neither:
 // nearly every finding cites the PR whose review found it. Both lists err loud: a two-phone
 // race that says "one phone" passes.
@@ -215,19 +222,22 @@ const REGRESSION_WORDS = /introduc(?:e|ed|es|ing)\b|\bbr(?:oke|oken|eaks)\b|\bca
 const NORMAL_WEEK = /\b(?:one|single|1)[- ](?:owner|phone|device|iphone)\b|\bnormal (?:week|day)\b|\b(?:every|any|each|all) (?:owners?|users?|day|week|night|time|launch|meal)\b|\b(?:daily|weekly)\b/i;
 // A reviewer's tag line that contradicts the rare cause states a normal week: `Devices: 1`
 // against two phones, `Timing: any` against timing or clock skew, `Precondition: none`
-// against a storage failure (CUL-3001).
-const TAG = (field: string, text: string) => [...text.matchAll(new RegExp(`\\b${field}\\b[*_\`\\s]*:[*_\`\\s]*(\\w+)`, 'gi'))].map((m) => m[1].toLowerCase());
+// against a storage failure (CUL-3001). Read in every separator shape Origin is.
+const first = (field: string, text: string) => fieldValues(field, text).map((v) => v.split(/\s+/)[0]);
 function tagContradicts(cause: string, text: string): boolean {
-  if (/two phones/i.test(cause)) return TAG('Devices', text).includes('1');
-  if (/timing|clock skew/i.test(cause)) return TAG('Timing', text).includes('any');
-  return TAG('Precondition', text).includes('none');
+  if (/two phones/i.test(cause)) return first('Devices?', text).some((v) => v === '1' || v === 'one');
+  if (/timing|clock skew/i.test(cause)) return first('Timing', text).some((v) => v.startsWith('any'));
+  return first('Pre-?conditions?', text).includes('none');
 }
+// Every pass check reads the raw text AND the tag-stripped one: a Linear link's slug (a
+// "regression" or "class" title) passes as it did before tags were stripped, and the clean
+// line is read raw, so a tag on it keeps it dirty.
 export function rareTrigger(raw: string): string | undefined {
-  const text = stripTags(raw);
+  const text = `${raw}\n${stripTags(raw)}`;
   if (/regress/i.test(text) || originNotMain(text) || REGRESSION_WORDS.test(text) || NORMAL_WEEK.test(text) || CLASS.test(text)) return undefined;
   let fenced = false;
   let found: string | undefined;
-  for (const l of text.split('\n')) {
+  for (const l of raw.split('\n')) {
     if (/^\s*(```|~~~)/.test(l)) fenced = !fenced;
     const clean = fenced ? undefined : CLEAN_RARE.exec(l)?.[1];
     if (clean) found ??= clean;

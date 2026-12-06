@@ -666,7 +666,7 @@ describe('the likelihood gate (CUL-2123)', () => {
   it('CUL-3001 pass 1: Origin read through links, tags, quotes and other separators; main still parks', () => {
     const passes = ['Origin: [PR-38](https://github.com/x/y/pull/1650)', 'Origin: <pull-request id="1">Workflow v2 PR-38</pull-request>', 'Origin: #1650', 'Origin: "PR-38"', 'Origin: (PR-38)', 'Origin (diff)', 'Origin is PR-38', 'Origin → PR-38', 'Origin · PR-38'];
     for (const o of passes) expect([o, door([finding('CUL-2934', { description: rare('two phones', `\n${o}`), harm: 'loss', keys: [] })], 'CUL-2934')]).toEqual([o, 1]);
-    for (const o of ['Origin: main', 'Origin: "main"', 'Origin is main.', 'Origin: main (found by the pass on PR-40)', 'The CORS origin-check is fine. Origin: main'])
+    for (const o of ['Origin: main', 'Origin: "main"', 'Origin is main.', 'Origin: main (found by the pass on PR-40)', '| Origin | main |', 'Origin: \\`main\\`.'])
       expect([o, door([finding('CUL-2935', { description: rare('two phones', `\n${o}`), keys: [] })], 'CUL-2935')]).toEqual([o, 4]);
   });
 
@@ -679,6 +679,33 @@ describe('the likelihood gate (CUL-2123)', () => {
       'Every launch.', 'All owners see it.', 'Every meal after 11pm drops.', 'It happens daily.', 'It happens weekly.',
     ];
     for (const extra of passes) expect([extra, door([finding('CUL-2936', { description: rare('two phones', `\n${extra}`), keys: [] })], 'CUL-2936')]).toEqual([extra, 1]);
+  });
+
+  // CUL-3001 adversarial pass 2: the reads pass 1 added, in every shape, and nothing main passed now parks.
+  it('CUL-3001 pass 2: a Linear slug and a tag on the rare line pass as they did on main', () => {
+    const passes = [
+      'Same root as <issue id="1" href="https://linear.app/projectnyx/issue/CUL-2900/pr-38-regression-the-stale-clear-drops-the-date">CUL-2900</issue>.',
+      'Same root as <issue id="1" href="https://linear.app/projectnyx/issue/CUL-2900/class-the-sync-clear-wipes-a-row">CUL-2900</issue>.',
+    ];
+    for (const extra of passes) expect([extra, door([finding('CUL-2945', { description: rare('two phones', `\n${extra}`), keys: [] })], 'CUL-2945')]).toEqual([extra, 1]);
+    expect(door([finding('CUL-2946', { description: rare('two phones', ' <pull-request id="9"></pull-request>'), keys: [] })], 'CUL-2946')).toBe(1);
+  });
+
+  it('CUL-3001 pass 2: Origin reads its whole value, escaped, arrowed or corrected; exactly main parks', () => {
+    const passes = ['Origin: main → PR-38', 'Origin: ~~main~~ PR-38', 'Origin: main or diff (unsure)', 'Origin -> PR-38', 'Origin => PR-38', 'Origin: <https://github.com/x/y/pull/1650>', 'Origin: \\[PR-38\\]', 'Origin: \\#1650', 'Origin: ‘PR-38’', 'Origin-diff'];
+    for (const o of passes) expect([o, door([finding('CUL-2947', { description: rare('two phones', `\n${o}`), harm: 'loss', keys: [] })], 'CUL-2947')]).toEqual([o, 1]);
+    for (const o of ['Origin: main (found by the pass on PR-40)', 'Origin: \\_main\\_', 'Direction: QUIET · Origin: main · Devices: 2+'])
+      expect([o, door([finding('CUL-2948', { description: rare('two phones', `\n${o}`), keys: [] })], 'CUL-2948')]).toEqual([o, 4]);
+  });
+
+  it('CUL-3001 pass 2: the tag line reads in every separator shape and word form', () => {
+    for (const t of ['Devices = 1', 'Devices — 1', 'Devices · 1', '| Devices | 1 |', 'Devices: "1"', 'Devices: one', 'Device: 1'])
+      expect([t, door([finding('CUL-2949', { description: rare('two phones', `\n${t}`), keys: [] })], 'CUL-2949')]).toEqual([t, 1]);
+    for (const t of ['Preconditions: none', 'Pre-condition: none', 'Precondition — none'])
+      expect([t, door([finding('CUL-2950', { description: rare('storage failure', `\n${t}`), keys: [] })], 'CUL-2950')]).toEqual([t, 1]);
+    expect(door([finding('CUL-2951', { description: rare('timing', '\nTiming: anytime'), keys: [] })], 'CUL-2951')).toBe(1);
+    for (const t of ['Devices = 2+', '| Devices | 2+ |'])
+      expect([t, door([finding('CUL-2952', { description: rare('two phones', `\n${t}`), keys: [] })], 'CUL-2952')]).toEqual([t, 4]);
   });
 
   it("CUL-3001 pass 1: a reviewer's tag line that contradicts the rare cause passes; one that agrees parks", () => {
