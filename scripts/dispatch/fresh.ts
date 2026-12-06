@@ -4,7 +4,7 @@
 //
 // WHY A SEPARATE, NARROW DECISION. This is unattended launch authority: nobody types in the
 // session that launches. So it may launch exactly one class of row, the class the PM already
-// confirmed in writing (the newest `Auto:` line, which only `go project` or a typed `go`
+// confirmed in writing (the newest `Auto:` line, which only the PM's typed `auto <rows>`
 // writes, each row backed by the PM's typed turn on its `Auto proof:` line), and it reads every other rule through `planDispatch`, the same code an
 // interactive run uses. Everything else (a pick, `go`, `fix`, a queued or gated row) is
 // listed as skipped and waits for the PM's interactive dispatcher.
@@ -27,7 +27,7 @@
 // Pure: the clock, the claims and the plan are arguments.
 
 import { autoEligible, planDispatch, type ClaimFact, type Plan, type PlanInput } from './plan.ts';
-import { normRow, type RowId } from './page.ts';
+import { aliasOf, normRow, parsePage, slugOf, type RowId } from './page.ts';
 import { WAITING_ON_PM } from './sort.ts';
 import { parseAutoProof, type AutoProof } from './status.ts';
 
@@ -40,6 +40,7 @@ export type RawEvent = {
       client_platform?: string;
       inbound_origin?: string;
       text_not_typed?: boolean;
+      isSynthetic?: boolean;
       session_id?: string;
       message?: { role?: string; content?: unknown };
     };
@@ -47,12 +48,16 @@ export type RawEvent = {
 };
 
 // `autoProof`: the newest update's `Auto proof:` line, carried unchanged. `events`: the
-// `get_event` read of every event it names.
-export type FreshInput = PlanInput & { autoProof?: string; events?: RawEvent[] };
+// `get_event` read of every event it names. `openers`: per session a proof names, its user
+// events from its first (`list_events` kinds user, paged back until has_more is false),
+// oldest first: the first typed one shows whose dispatcher the session is (CUL-2927).
+export type FreshInput = PlanInput & { autoProof?: string; events?: RawEvent[]; openers?: Record<string, RawEvent[]> };
 
 // The clients a person types in. Measured 2026-11-29: the PM's typed `go` in the dispatcher
 // carried `client_platform: web_claude_ai` and no `inbound_origin`; a seeded prompt carried
 // `claude_code_mcp_seed`, `inbound_origin: mcp_create_session` and `text_not_typed: true`.
+// Measured 2026-12-06 (CUL-2927): a fresh-session scheduled task's seed carries
+// `scheduled_trigger`, `inbound_origin: trigger_fire`; its preamble `isSynthetic: true`.
 // An unlisted client refuses, loud: widen this list only on a measured typed turn.
 export const TYPED_CLIENTS = ['web_claude_ai'];
 
@@ -62,16 +67,20 @@ function textOf(content: unknown): string {
   return '';
 }
 
-// Does the typed text confirm this row? Only a go that NAMES it (CUL-2916, the stopgap):
-// a bare `go` or `go project` carries no row, so a session could replay any one the PM
-// ever typed as proof for any row. The text is only `go`, row tokens and `CUL-` ids (a
-// `--row` launch); any other word (`go 33, not 34`) confirms nothing.
+function tokensOf(content: unknown): string[] {
+  return textOf(content).trim().toLowerCase().replace(/[.!]+$/, '').split(/[\s,]+/).filter(Boolean);
+}
+
+// Does the typed text confirm this row as standing auto? Only `auto` naming it (CUL-2927,
+// B3): a pick is `go 02`, and a word both share would let any past pick, a refused one
+// included, prove standing launch authority. The text is only `auto`, row tokens and `CUL-`
+// ids; any other word (`auto 33, not 34`) confirms nothing, and a bare `auto` names no row.
 export function goConfirms(content: unknown, row: RowId): boolean {
-  const tokens = textOf(content).trim().toLowerCase().replace(/[.!]+$/, '').split(/[\s,]+/).filter(Boolean);
-  if (tokens[0] !== 'go') return false;
+  const tokens = tokensOf(content);
+  if (tokens[0] !== 'auto') return false;
   const named: RowId[] = [];
   for (const t of tokens) {
-    if (t === 'go' || /^cul-\d+$/.test(t)) continue;
+    if (t === 'auto' || /^cul-\d+$/.test(t)) continue;
     const m = /^(?:pr-)?(\d{2}[a-z]?)$/.exec(t);
     if (!m) return false;
     named.push(normRow(m[1]));
@@ -79,21 +88,57 @@ export function goConfirms(content: unknown, row: RowId): boolean {
   return named.includes(row);
 }
 
+// Why this event is not a turn the PM typed in `session`; undefined when it is. The stamp is
+// the platform's, which no session can write.
+function whyNotTyped(ev: RawEvent, session: string): string | undefined {
+  const c = ev.user?.internal_anthropic_catchall;
+  if (!c || c.message?.role !== 'user') return 'is not a user turn';
+  if (c.inbound_origin !== undefined || c.text_not_typed === true || c.isSynthetic === true)
+    return `was not typed (${c.inbound_origin ?? (c.text_not_typed ? 'text_not_typed' : 'isSynthetic')})`;
+  if (!TYPED_CLIENTS.includes(c.client_platform ?? '')) return `came from ${c.client_platform ?? 'no client'}, not a typed client`;
+  if (c.session_id !== session) return `is in ${c.session_id ?? 'no session'}, not ${session}`;
+  return undefined;
+}
+
+// The text a typed `/dispatch <args>` turn carries, raw or as Claude Code's expanded command.
+function dispatchArgs(content: unknown): string | undefined {
+  const text = textOf(content).trim();
+  const tag = /<command-name>\/dispatch<\/command-name>[\s\S]*?<command-args>([\s\S]*?)<\/command-args>/.exec(text);
+  if (tag) return tag[1].trim();
+  const raw = /^\/dispatch(?:\s+([\s\S]*))?$/.exec(text);
+  return raw ? (raw[1] ?? '').trim() : undefined;
+}
+
+// B2 (CUL-2927): the proof session must be THIS project's dispatcher, the one the PM opened
+// with `/dispatch <alias>` as its first typed turn; an `auto 02` typed in another project's
+// dispatcher (or any other session) confirms nothing here. Undefined when it is.
+export function whyNotDispatcher(input: FreshInput, session: string, before: number): string | undefined {
+  const evs = input.openers?.[session];
+  if (!evs) return `its session ${session} has no openers in the facts: list_events it from its first turn`;
+  const sorted = [...evs].sort((a, b) => new Date(a.created_at ?? NaN).getTime() - new Date(b.created_at ?? NaN).getTime());
+  const first = sorted.find((e) => !whyNotTyped(e, session));
+  if (!first) return `its session ${session} has no typed turn in the facts`;
+  const at = first.created_at ? new Date(first.created_at).getTime() : NaN;
+  if (!(at <= before)) return `its session ${session}'s first typed turn is not before the proof`;
+  const args = dispatchArgs(first.user?.internal_anthropic_catchall?.message?.content);
+  const page = parsePage(input.project.description);
+  const mine = new Set([slugOf(aliasOf(input.project.name, page)), slugOf(input.project.name)]);
+  if (args === undefined || !mine.has(slugOf(args))) return `its session ${session} did not open with /dispatch ${aliasOf(input.project.name, page)}`;
+  return undefined;
+}
+
 // Why this row's confirmation is not the PM's typed word; undefined when it is.
 export function whyUnproven(input: FreshInput, row: RowId): string | undefined {
   const proof: AutoProof | undefined = parseAutoProof(input.autoProof).find((p) => p.row === row);
-  if (!proof) return 'no Auto proof: the PM types go <row> once';
+  if (!proof) return 'no Auto proof: the PM types auto <row> once';
   const ev = (input.events ?? []).find((e) => e.user?.uuid === proof.event);
   if (!ev) return `its proof event ${proof.event} is not in the facts: get_event it`;
-  const c = ev.user?.internal_anthropic_catchall;
-  if (!c || c.message?.role !== 'user') return `its proof event ${proof.event} is not a user turn`;
-  if (c.inbound_origin !== undefined || c.text_not_typed === true) return `its proof event ${proof.event} was not typed (${c.inbound_origin ?? 'text_not_typed'}): the PM types go <row> once`;
-  if (!TYPED_CLIENTS.includes(c.client_platform ?? '')) return `its proof event ${proof.event} came from ${c.client_platform ?? 'no client'}, not a typed client`;
-  if (c.session_id !== proof.session) return `its proof event ${proof.event} is in ${c.session_id ?? 'no session'}, not ${proof.session}`;
+  const untyped = whyNotTyped(ev, proof.session);
+  if (untyped) return `its proof event ${proof.event} ${untyped}${untyped.startsWith('was not typed') ? ': the PM types auto <row> once' : ''}`;
   const at = ev.created_at ? new Date(ev.created_at).getTime() : NaN;
   if (!(at <= new Date(input.now).getTime())) return `its proof event ${proof.event} has no time before now`;
-  if (!goConfirms(c.message.content, row)) return `its proof event ${proof.event} is not a go that confirms PR-${row}`;
-  return undefined;
+  if (!goConfirms(ev.user?.internal_anthropic_catchall?.message?.content, row)) return `its proof event ${proof.event} is not an auto that confirms PR-${row}`;
+  return whyNotDispatcher(input, proof.session, at);
 }
 
 export type FreshEvent = { kind: 'merge'; pr: number } | { kind: 'reconcile' };
@@ -139,7 +184,7 @@ export function whyNotAuto(plan: Plan, input: FreshInput, row: RowId): string | 
   if (firstDispatch) return "the project's first dispatch: a session the PM opened launches it";
   if (!v.onPath) return 'off the Done means path';
   if (!pageRow || !pageRow.auto) return 'not marked auto: the PM picks it';
-  if (!plan.autoRows.includes(row)) return 'auto marker unconfirmed (not on the Auto: line): the PM types go once';
+  if (!plan.autoRows.includes(row)) return 'auto marker unconfirmed (not on the Auto: line): the PM types auto <row> once';
   const unproven = whyUnproven(input, row);
   if (unproven) return `auto confirmation unproven (${unproven})`;
   if (!pageRow.issues.length) return 'the row names no issue';

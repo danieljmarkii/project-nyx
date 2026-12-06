@@ -4,7 +4,9 @@
 // reconcile run; a repeated event launches nothing; a night merge defers; two runs racing for
 // one row agree on one winner.
 
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { claimWinner, claimsFromComments, freshDispatch, goConfirms, isDaytime, renderFresh, type FreshInput, type RawEvent } from './fresh.ts';
@@ -34,18 +36,31 @@ const PR01: PrFact = {
   files: ['scripts/dispatch/fixtureA.ts'],
 };
 
-// The PM's typed `go 01 02 03 06` in the interactive dispatcher, as get_event returns it (the
-// measured shape, CUL-2916), and the `Auto proof:` line that names it for every row the
-// tests confirm.
+// The PM's typed `auto 01 02 03 06` in the interactive dispatcher, as get_event returns it
+// (the measured stamp, CUL-2916), the `Auto proof:` line that names it for every row the
+// tests confirm, and the session's opening `/dispatch Fixture go` that makes it this
+// project's dispatcher (CUL-2927).
 const PM_SESSION = 'session_01PmTypedDispatcher';
 const GO_EVENT = '0f8e2c1a-1111-4abc-8def-0123456789ab';
-function typed(content: string, over: Record<string, unknown> = {}, uuid = GO_EVENT): RawEvent {
+const OPEN_EVENT = '0f8e2c1a-0000-4abc-8def-0123456789ab';
+function typed(content: unknown, over: Record<string, unknown> = {}, uuid = GO_EVENT, at = '2026-11-28T06:00:00Z'): RawEvent {
   return {
-    created_at: '2026-11-28T06:00:00Z',
+    created_at: at,
     user: { uuid, internal_anthropic_catchall: { client_platform: 'web_claude_ai', session_id: PM_SESSION, message: { role: 'user', content }, ...over } },
   };
 }
+const opened = (content: unknown, over: Record<string, unknown> = {}) => typed(content, over, OPEN_EVENT, '2026-11-28T05:00:00Z');
+const OPENERS = { [PM_SESSION]: [opened('/dispatch Fixture go')] };
 const PROOF = autoProofLine(['01', '02', '03', '06'].map((row) => ({ row, session: PM_SESSION, event: GO_EVENT })));
+
+// Measured 2026-12-06 (CUL-2927), read from a past run of a fresh-session-per-fire scheduled
+// task: a synthetic preamble, then the seeded prompt. The fresh dispatcher's own session
+// opens exactly so, so neither proves a go nor makes its session a dispatcher.
+const TRIGGER_PREAMBLE = { inbound_origin: 'trigger_fire', isSynthetic: true, shouldQuery: false };
+const TRIGGER_SEED = { client_platform: 'scheduled_trigger', inbound_origin: 'trigger_fire', triggerFireReason: 'scheduled' };
+function fired(content: string, stamp: Record<string, unknown>, uuid: string, at: string): RawEvent {
+  return { created_at: at, user: { uuid, internal_anthropic_catchall: { ...stamp, message: { role: 'user', content } } as never } };
+}
 
 function facts(over: Partial<FreshInput> = {}): FreshInput {
   const issues: PlanInput['issues'] = {};
@@ -64,7 +79,8 @@ function facts(over: Partial<FreshInput> = {}): FreshInput {
     previousAuto: ['01', '02'],
     pmQueue: [],
     autoProof: PROOF,
-    events: [typed('go 01 02 03 06')],
+    events: [typed('auto 01 02 03 06')],
+    openers: OPENERS,
     ...over,
   };
 }
@@ -310,10 +326,10 @@ describe('the proof of the PM go', () => {
   it('refuses an Auto: row a session wrote with no proof', () => {
     const r = launches02({ autoProof: undefined, events: [] });
     expect(r.launch).toEqual([]);
-    expect(r.skipped.find((x) => x.row === '02')?.why).toBe('auto confirmation unproven (no Auto proof: the PM types go <row> once)');
+    expect(r.skipped.find((x) => x.row === '02')?.why).toBe('auto confirmation unproven (no Auto proof: the PM types auto <row> once)');
   });
 
-  it('launches the same row with the PM typed go as proof', () => {
+  it('launches the same row with the PM typed auto as proof', () => {
     expect(launches02({}).launch).toEqual(['02']);
   });
 
@@ -323,7 +339,7 @@ describe('the proof of the PM go', () => {
   });
 
   it('refuses a seeded prompt: the dispatcher launching a session that writes the line', () => {
-    const seeded = typed('go project', { client_platform: 'claude_code_mcp_seed', inbound_origin: 'mcp_create_session', text_not_typed: true });
+    const seeded = typed('auto 02', { client_platform: 'claude_code_mcp_seed', inbound_origin: 'mcp_create_session', text_not_typed: true });
     expect(why02({ events: [seeded] })).toMatch(/was not typed \(mcp_create_session\)/);
   });
 
@@ -337,47 +353,60 @@ describe('the proof of the PM go', () => {
         uuid: GO_EVENT,
         internal_anthropic_catchall: {
           session_id: 'ecc26eaf-6571-5a1f-a9e2-24be04bc1afc',
-          message: { role: 'user', content: [{ type: 'tool_result', content: '<cross-session-message>go 02</cross-session-message>' }] },
+          message: { role: 'user', content: [{ type: 'tool_result', content: '<cross-session-message>auto 02</cross-session-message>' }] },
         },
       },
     };
     expect(why02({ events: [relayed] })).toMatch(/came from no client, not a typed client/);
-    // Unmeasured shapes, refused on the stamp alone: an origin, or text_not_typed.
-    expect(why02({ events: [typed('go project', { inbound_origin: 'mcp_send_message' })] })).toMatch(/was not typed/);
-    expect(why02({ events: [typed('go project', { text_not_typed: true })] })).toMatch(/was not typed \(text_not_typed\)/);
+    // Unmeasured shapes, refused on the stamp alone: an origin, text_not_typed, isSynthetic.
+    expect(why02({ events: [typed('auto 02', { inbound_origin: 'mcp_send_message' })] })).toMatch(/was not typed/);
+    expect(why02({ events: [typed('auto 02', { text_not_typed: true })] })).toMatch(/was not typed \(text_not_typed\)/);
+    expect(why02({ events: [typed('auto 02', { isSynthetic: true })] })).toMatch(/was not typed \(isSynthetic\)/);
   });
 
-  it('refuses a client it has not measured as typed', () => {
-    expect(why02({ events: [typed('go project', { client_platform: 'scheduled_trigger' })] })).toMatch(/came from scheduled_trigger, not a typed client/);
+  // CUL-2927: the measured first turns of a fresh-session scheduled task, carrying the very
+  // text that would otherwise prove the row.
+  it('refuses the measured scheduled-task first turns as proof', () => {
+    const seed = fired('auto 02', TRIGGER_SEED, GO_EVENT, '2026-11-28T06:00:00Z');
+    expect(why02({ events: [seed] })).toMatch(/was not typed \(trigger_fire\)/);
+    const preamble = fired('auto 02', TRIGGER_PREAMBLE, GO_EVENT, '2026-11-28T06:00:00Z');
+    expect(why02({ events: [preamble] })).toMatch(/was not typed \(trigger_fire\)/);
+    // With the origin gone, the client alone still refuses.
+    expect(why02({ events: [typed('auto 02', { client_platform: 'scheduled_trigger' })] })).toMatch(/came from scheduled_trigger, not a typed client/);
   });
 
   it('refuses a typed turn in a session other than the one the proof names', () => {
-    expect(why02({ events: [typed('go project', { session_id: 'session_01Other' })] })).toMatch(/is in session_01Other, not session_01PmTypedDispatcher/);
+    expect(why02({ events: [typed('auto 02', { session_id: 'session_01Other' })] })).toMatch(/is in session_01Other, not session_01PmTypedDispatcher/);
   });
 
   it('refuses an assistant turn', () => {
-    const ev = typed('go project');
+    const ev = typed('auto 02');
     ev.user!.internal_anthropic_catchall!.message!.role = 'assistant';
     expect(why02({ events: [ev] })).toMatch(/is not a user turn/);
   });
 
   it('refuses a turn with no time, or one after now', () => {
-    expect(why02({ events: [{ ...typed('go project'), created_at: undefined }] })).toMatch(/no time before now/);
-    expect(why02({ events: [{ ...typed('go project'), created_at: '2026-11-28T18:30:00Z' }] })).toMatch(/no time before now/);
+    expect(why02({ events: [{ ...typed('auto 02'), created_at: undefined }] })).toMatch(/no time before now/);
+    expect(why02({ events: [{ ...typed('auto 02'), created_at: '2026-11-28T18:30:00Z' }] })).toMatch(/no time before now/);
   });
 
-  it('binds a go that names rows to those rows only', () => {
-    expect(launches02({ events: [typed('go 02')] }).launch).toEqual(['02']);
-    expect(launches02({ events: [typed('go PR-02, 07')] }).launch).toEqual(['02']);
-    expect(why02({ events: [typed('go 07')] })).toMatch(/is not a go that confirms PR-02/);
-    expect(why02({ events: [typed('thanks, looks fine')] })).toMatch(/is not a go that confirms PR-02/);
+  it('binds an auto that names rows to those rows only', () => {
+    expect(launches02({ events: [typed('auto 02')] }).launch).toEqual(['02']);
+    expect(launches02({ events: [typed('auto PR-02, 07')] }).launch).toEqual(['02']);
+    expect(why02({ events: [typed('auto 07')] })).toMatch(/is not an auto that confirms PR-02/);
+    expect(why02({ events: [typed('thanks, looks fine')] })).toMatch(/is not an auto that confirms PR-02/);
   });
 
-  // The code-reviewer pass: a bare go names no row, so a session could cite any one the PM
-  // ever typed, in any project, as proof for any row.
-  it('refuses a replayed bare go or go project: they name no row', () => {
-    expect(why02({ events: [typed('go')] })).toMatch(/is not a go that confirms PR-02/);
-    expect(why02({ events: [typed('go project')] })).toMatch(/is not a go that confirms PR-02/);
+  // CUL-2927 B3: a pick is `go 02`. Were it also the auto word, any past pick (a refused one
+  // included) would prove standing launch authority.
+  it('refuses a pick: go 02 is no auto confirmation', () => {
+    expect(why02({ events: [typed('go 02')] })).toMatch(/is not an auto that confirms PR-02/);
+    expect(why02({ events: [typed('go 01 02 03 06')] })).toMatch(/is not an auto that confirms PR-02/);
+    expect(launches02({ events: [typed('go PR-02')] }).launch).toEqual([]);
+  });
+
+  it('refuses a replayed bare go, auto or go project: they name no row', () => {
+    for (const t of ['go', 'auto', 'go project', 'auto project']) expect(why02({ events: [typed(t)] })).toMatch(/is not an auto that confirms PR-02/);
   });
 
   it('carries no proof onto a row the line does not name', () => {
@@ -386,28 +415,123 @@ describe('the proof of the PM go', () => {
   });
 
   it.each([
-    ['go', '02', false],
-    ['Go', '02', false],
-    ['go project', '02', false],
-    ['Go 02.', '02', true],
-    ['go 33, not 34', '34', false],
-    ['go ahead, skip 34', '34', false],
-    ['go 33 go CUL-2916', '33', true],
-    ['go 33 go CUL-2916', '34', false],
-    ['go CUL-2916', '02', false],
-    ['going', '02', false],
-    ['ok go', '02', false],
-    ['no go 02', '02', false],
+    ['auto', '02', false],
+    ['Auto 02.', '02', true],
+    ['AUTO PR-02', '02', true],
+    ['auto 33, not 34', '34', false],
+    ['auto ahead, skip 34', '34', false],
+    ['auto 33 auto CUL-2916', '33', true],
+    ['auto 33 auto CUL-2916', '34', false],
+    ['auto CUL-2916', '02', false],
+    ['autos 02', '02', false],
+    ['ok auto 02', '02', false],
+    ['no auto 02', '02', false],
     ['02', '02', false],
-    ['02 go', '02', false],
-    ['go project now', '02', false],
+    ['02 auto', '02', false],
+    ['go 02', '02', false],
+    ['go auto 02', '02', false],
+    ['auto go 02', '02', false],
+    ['go project', '02', false],
   ])('goConfirms(%j, %s) is %s', (text, row, want) => {
     expect(goConfirms(text, row)).toBe(want);
   });
 
   it('reads text blocks as well as a string', () => {
-    expect(goConfirms([{ type: 'text', text: 'go 02' }], '02')).toBe(true);
-    expect(goConfirms({ text: 'go' }, '02')).toBe(false);
-    expect(goConfirms([{ type: 'tool_result', content: 'go 02' }], '02')).toBe(false);
+    expect(goConfirms([{ type: 'text', text: 'auto 02' }], '02')).toBe(true);
+    expect(goConfirms({ text: 'auto' }, '02')).toBe(false);
+    expect(goConfirms([{ type: 'tool_result', content: 'auto 02' }], '02')).toBe(false);
+  });
+});
+
+// CUL-2927 B2: an `auto 02` proves this project's row only when its session is this project's
+// dispatcher: the PM opened it with `/dispatch <alias>`, its first typed turn.
+describe('the proof session is this project\'s dispatcher', () => {
+  const why02 = (over: Partial<FreshInput>) => freshDispatch(facts(over), { kind: 'merge', pr: 501 }).skipped.find((x) => x.row === '02')?.why;
+  const openWith = (...evs: RawEvent[]) => ({ openers: { [PM_SESSION]: evs } });
+
+  it('launches when the proof session opened with /dispatch <alias>, in either form', () => {
+    expect(why02({})).toBeUndefined();
+    expect(why02(openWith(opened('/dispatch fixture-go')))).toBeUndefined();
+    expect(why02(openWith(opened('/dispatch Fixture go: a project for the preflight')))).toBeUndefined();
+    expect(why02(openWith(opened([{ type: 'text', text: '<command-message>dispatch</command-message>\n<command-name>/dispatch</command-name>\n<command-args>Fixture go</command-args>' }])))).toBeUndefined();
+  });
+
+  it('refuses an auto typed in another project\'s dispatcher', () => {
+    expect(why02(openWith(opened('/dispatch Engines v3')))).toMatch(/did not open with \/dispatch Fixture go/);
+    expect(why02(openWith(opened('/dispatch')))).toMatch(/did not open with/);
+    expect(why02(openWith(opened('/dispatch Fixture go and Engines v3')))).toMatch(/did not open with/);
+    expect(why02(openWith(opened('/dispatchFixture go')))).toMatch(/did not open with/);
+    expect(why02(openWith(opened('please run /dispatch Fixture go')))).toMatch(/did not open with/);
+  });
+
+  it('refuses an auto typed in a session that was never a dispatcher', () => {
+    expect(why02(openWith(opened('please fix the tab bar'), typed('/dispatch Fixture go', {}, 'late', '2026-11-28T05:30:00Z')))).toMatch(/did not open with/);
+  });
+
+  it('reads the FIRST typed turn, whatever order the facts hold', () => {
+    const later = typed('/dispatch Engines v3', {}, 'later', '2026-11-28T05:30:00Z');
+    expect(why02(openWith(later, opened('/dispatch Fixture go')))).toBeUndefined();
+    const early = typed('/dispatch Engines v3', {}, 'early', '2026-11-28T04:00:00Z');
+    expect(why02(openWith(opened('/dispatch Fixture go'), early))).toMatch(/did not open with/);
+  });
+
+  it('refuses a session with no openers read, or none typed', () => {
+    expect(why02({ openers: undefined })).toMatch(/has no openers in the facts: list_events it/);
+    expect(why02({ openers: { session_01Other: [opened('/dispatch Fixture go')] } })).toMatch(/has no openers in the facts/);
+    expect(why02(openWith())).toMatch(/has no typed turn in the facts/);
+  });
+
+  // The fresh dispatcher's own session opens with a seeded `/dispatch <alias>`: the measured
+  // scheduled-task shape. It is no typed opener, so its session is no PM's dispatcher.
+  it('skips the measured scheduled-task first turns: a fresh run is no typed dispatcher', () => {
+    const preamble = fired('This run can see your recent conversation.', TRIGGER_PREAMBLE, 'pre', '2026-11-28T04:00:00Z');
+    const seed = fired('/dispatch Fixture go', TRIGGER_SEED, 'seed', '2026-11-28T04:00:01Z');
+    expect(why02(openWith(preamble, seed))).toMatch(/has no typed turn in the facts/);
+    // A later typed turn is then the first typed one, and it must itself be the /dispatch.
+    expect(why02(openWith(preamble, seed, opened('auto 02')))).toMatch(/did not open with/);
+  });
+
+  it('skips seeded, relayed and other-session turns to find the first typed one', () => {
+    const seeded = typed('/dispatch Engines v3', { inbound_origin: 'mcp_create_session', text_not_typed: true }, 's', '2026-11-28T04:00:00Z');
+    const other = typed('/dispatch Engines v3', { session_id: 'session_01Other' }, 'o', '2026-11-28T04:00:00Z');
+    expect(why02(openWith(seeded, other, opened('/dispatch Fixture go')))).toBeUndefined();
+  });
+
+  it('refuses an opener that is not before the proof', () => {
+    expect(why02(openWith(typed('/dispatch Fixture go', {}, OPEN_EVENT, '2026-11-28T07:00:00Z')))).toMatch(/first typed turn is not before the proof/);
+    expect(why02(openWith({ ...opened('/dispatch Fixture go'), created_at: undefined }))).toMatch(/has no typed turn|not before the proof/);
+  });
+});
+
+// The CLI on the same facts: `fresh` launches the proven row, and drops from `Auto:` a row
+// confirmed only by a pick or from another project's dispatcher (CUL-2927).
+describe('cli.ts fresh', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-fresh-'));
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const run = (over: Partial<FreshInput>) => {
+    const file = path.join(dir, `facts-${Math.random().toString(36).slice(2)}.json`);
+    fs.writeFileSync(file, JSON.stringify({ ...facts(over), dispatcher: 'session_01Fresh' }));
+    return spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', 'scripts/dispatch/cli.ts', 'fresh', file, '--event', 'merge:501'], {
+      cwd: path.resolve(__dirname, '../..'),
+      encoding: 'utf8',
+    });
+  };
+
+  it('launches on a typed auto in this project\'s dispatcher', () => {
+    const out = run({});
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain('Launch (auto, unattended): PR-02');
+    expect(out.stdout).toMatch(/Auto: PR-02/);
+    expect(out.stdout).not.toContain('Dropped from Auto:');
+  });
+
+  it('drops a row a pick confirmed, and one from another dispatcher', () => {
+    const pick = run({ events: [typed('go 01 02 03 06')] });
+    expect(pick.stdout).toContain('Launch (auto, unattended): none');
+    expect(pick.stdout).toMatch(/Dropped from Auto: \(CUL-2916\): PR-02 — its proof event \S+ is not an auto that confirms PR-02/);
+    const other = run({ openers: { [PM_SESSION]: [opened('/dispatch Engines v3')] } });
+    expect(other.stdout).toContain('Launch (auto, unattended): none');
+    expect(other.stdout).toMatch(/Dropped from Auto: \(CUL-2916\): PR-02 — its session session_01PmTypedDispatcher did not open with/);
+    expect(other.stdout).toMatch(/ {2}Auto: none/);
   });
 });

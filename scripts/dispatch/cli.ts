@@ -81,10 +81,12 @@ type Facts = Omit<PlanInput, 'project' | 'others'> & {
   ruled?: Record<string, string>;
   run?: RunFacts;
   // CUL-2916: `autoProof` is the newest update's `Auto proof:` line, unchanged; `events` the
-  // get_event read of each event it names (fresh checks them); `goEvent` the PM's typed turn
-  // this run answers (its session and event uuid; `rows`: the marked rows a plain `go` confirmed).
+  // get_event read of each event it names (fresh checks them); `goEvent` the PM's typed
+  // `auto <rows>` this run answers (its session and event uuid; `rows`: the marked rows it
+  // names). CUL-2927: `openers`, per proof session, its user events from its first.
   autoProof?: string;
   events?: RawEvent[];
+  openers?: Record<string, RawEvent[]>;
   goEvent?: { session: string; event: string; rows?: string[] };
   unprovenAuto?: { row: string; why: string }[]; // set by load, never by the facts file
 };
@@ -110,7 +112,7 @@ function load(file: string): Facts {
 
 // The proofs this update carries: the previous line's, plus the typed turn this run answers
 // for each row it confirms now. An `Auto:` row with none drops off (CUL-2916): louder, it
-// waits for one typed go instead of launching on a line any session could have written.
+// waits for one typed auto instead of launching on a line any session could have written.
 function proofsOf(f: Facts, confirmedNow: string[]): AutoProof[] {
   const fresh = f.goEvent ? confirmedNow.map((row) => ({ row, session: f.goEvent!.session, event: f.goEvent!.event })) : [];
   const mine = new Set(fresh.map((x) => x.row));
@@ -335,7 +337,7 @@ if (cmd === 'plan' && a) {
   const p = planDispatch(f);
   console.log(`Mark auto on the page (one save_project patch, each on its row's raw line): ${go.marks.map((r) => `PR-${r}`).join(', ') || 'nothing'}`);
   for (const w of go.withheld) console.log(`Withheld PR-${w.row}: ${w.why} (its own word)`);
-  console.log('A typed `go project` names no row, so it is no Auto proof (CUL-2916): these rows launch unattended only after the PM types `go <rows>` (pass that turn as goEvent, its get_event in events).');
+  console.log('A typed `go project` names no row, and a `go <rows>` is a pick, so neither is an Auto proof (CUL-2916, CUL-2927): these rows launch unattended only after the PM types `auto <rows>` in this project\'s dispatcher (pass that turn as goEvent, its get_event in events, the session\'s first turns in openers).');
   console.log("Closing lines for this run's status update:");
   for (const l of closingLines(closingOf(f, p, go.auto.filter((r) => !p.autoRows.includes(r))))) console.log(`  ${l}`);
 } else if (cmd === 'readout' && a) {
