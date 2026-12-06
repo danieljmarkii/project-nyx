@@ -41,6 +41,12 @@ const MUTANTS: Mutant[] = [
   { check: 'the dated clinical rulings hold', file: S, from: '|^docs\\/clinical-[^/]*\\.(md|html)$/;', to: '/;' },
   { check: 'a ruling page source holds', file: S, from: '\\.(md|html)$/;', to: '\\.md$/;' },
   { check: 'every nyx requirements spec holds', file: S, from: "if (REQUIREMENTS.test(f)) return", to: 'if (false) return' },
+  // A22 (CUL-3005): the Read These table, one mutant per alternation and per named doc.
+  { check: 'a requirements spec without the nyx prefix holds', file: S, from: 'const REQUIREMENTS = /^docs\\/[^/]*-requirements', to: 'const REQUIREMENTS = /^docs\\/nyx-[^/]*-requirements' },
+  { check: 'every nyx spec holds', file: S, from: '|^docs\\/nyx-[^/]*spec[^/]*\\.md$|', to: '|' },
+  { check: 'the brand direction holds', file: S, from: '(culprit-icon-brand-direction|', to: '(' },
+  { check: 'the strategy doc holds', file: S, from: '|nyx-competitive-landscape-refresh-2026-06|', to: '|' },
+  { check: 'the frozen research brief holds', file: S, from: '|nyx-research-v1_0)', to: ')' },
   { check: 'a clinical spec holds', file: S, from: 'if (hit) return kept(`a spec or doc over', to: 'if (false) return kept(`a spec or doc over' },
   { check: 'a label is read however spelled', file: S, from: ".replace(/[\\s_-]+/g, '')", to: ".replace(/\\s+/g, '')" },
   { check: 'a deploy needs its reviews unless its function is opened', file: S, from: 'if (!(fn in open)) lifted.push(', to: 'if (false) lifted.push(' },
