@@ -646,6 +646,80 @@ describe('the likelihood gate (CUL-2123)', () => {
     expect(door([finding('CUL-2927', { description: rare('two phones', '\n**Origin:** main'), keys: [] })], 'CUL-2927')).toBe(4);
   });
 
+  // CUL-3001 instance 1: a regression an earlier merged row of this project introduced, filed
+  // by a later row whose reviewer read it as on main.
+  it('CUL-3001: a regression from an earlier row of the project passes, whatever its words', () => {
+    for (const extra of ['\nOrigin: PR-38', '\n**Origin:** this project', '\nOrigin: main. PR-38 introduced the stale clear.', '\nOrigin: main. The clear broke in PR-38.'])
+      expect([extra, door([finding('CUL-2930', { description: rare('two phones', extra), harm: 'loss', keys: [] })], 'CUL-2930')]).toEqual([extra, 1]);
+    // Control: Origin main with a PR cited only as the review that found it still parks.
+    expect(door([finding('CUL-2931', { description: rare('two phones', '\nOrigin: main. Found by the adversarial pass on PR-40.'), harm: 'loss', keys: [] })], 'CUL-2931')).toBe(4);
+  });
+
+  // CUL-3001 instance 2: a clean rare line beside words that say a normal owner hits it.
+  it('CUL-3001: a clean rare line beside a normal week passes', () => {
+    for (const extra of ['\nOne owner, one phone, a normal week.', '\nIt happens to every owner weekly.', '\nA single phone is enough.', '\nEvery day the recap runs, it drops.'])
+      expect([extra, door([finding('CUL-2932', { description: rare('timing', extra), keys: [] })], 'CUL-2932')]).toEqual([extra, 1]);
+    expect(door([finding('CUL-2933', { title: 'One owner on one phone loses the date', description: rare('timing'), harm: 'loss', keys: [] })], 'CUL-2933')).toBe(1);
+  });
+
+  // CUL-3001 adversarial pass 1: each phrasing on its own, tripping nothing else.
+  it('CUL-3001 pass 1: Origin read through links, tags, quotes and other separators; main still parks', () => {
+    const passes = ['Origin: [PR-38](https://github.com/x/y/pull/1650)', 'Origin: <pull-request id="1">Workflow v2 PR-38</pull-request>', 'Origin: #1650', 'Origin: "PR-38"', 'Origin: (PR-38)', 'Origin (diff)', 'Origin is PR-38', 'Origin → PR-38', 'Origin · PR-38'];
+    for (const o of passes) expect([o, door([finding('CUL-2934', { description: rare('two phones', `\n${o}`), harm: 'loss', keys: [] })], 'CUL-2934')]).toEqual([o, 1]);
+    for (const o of ['Origin: main', 'Origin: "main"', 'Origin is main.', 'Origin: main (found by the pass on PR-40)', '| Origin | main |', 'Origin: \\`main\\`.'])
+      expect([o, door([finding('CUL-2935', { description: rare('two phones', `\n${o}`), keys: [] })], 'CUL-2935')]).toEqual([o, 4]);
+  });
+
+  it('CUL-3001 pass 1: each regression and normal-week phrasing passes on its own', () => {
+    const passes = [
+      'PR-38 reintroduced the stale clear.', 'It broke in PR-38.', 'Broken in PR-38.', 'The clear breaks after the sync.', 'Caused by PR-38.', 'Since PR-38 the date goes.',
+      'Landed in PR-38.', 'Added in #1650.', 'Came in with PR-38.', 'Came in PR-38.', 'It started in this project.',
+      'One owner sees it.', 'One device is enough.', 'A one-phone owner sees it.', 'Only 1 phone.', 'On a single device.', 'One iPhone is enough.',
+      'In a normal week.', 'On a normal day.', 'Every owner sees it.', 'Any user sees it.', 'Each day it drops.', 'Every night it drops.', 'Every time the app reopens.',
+      'Every launch.', 'All owners see it.', 'Every meal after 11pm drops.', 'It happens daily.', 'It happens weekly.',
+    ];
+    for (const extra of passes) expect([extra, door([finding('CUL-2936', { description: rare('two phones', `\n${extra}`), keys: [] })], 'CUL-2936')]).toEqual([extra, 1]);
+  });
+
+  // CUL-3001 adversarial pass 2: the reads pass 1 added, in every shape, and nothing main passed now parks.
+  it('CUL-3001 pass 2: a Linear slug and a tag on the rare line pass as they did on main', () => {
+    const passes = [
+      'Same root as <issue id="1" href="https://linear.app/projectnyx/issue/CUL-2900/pr-38-regression-the-stale-clear-drops-the-date">CUL-2900</issue>.',
+      'Same root as <issue id="1" href="https://linear.app/projectnyx/issue/CUL-2900/class-the-sync-clear-wipes-a-row">CUL-2900</issue>.',
+    ];
+    for (const extra of passes) expect([extra, door([finding('CUL-2945', { description: rare('two phones', `\n${extra}`), keys: [] })], 'CUL-2945')]).toEqual([extra, 1]);
+    expect(door([finding('CUL-2946', { description: rare('two phones', ' <pull-request id="9"></pull-request>'), keys: [] })], 'CUL-2946')).toBe(1);
+  });
+
+  it('CUL-3001 pass 2: Origin reads its whole value, escaped, arrowed or corrected; exactly main parks', () => {
+    const passes = ['Origin: main → PR-38', 'Origin: ~~main~~ PR-38', 'Origin: main or diff (unsure)', 'Origin -> PR-38', 'Origin => PR-38', 'Origin: <https://github.com/x/y/pull/1650>', 'Origin: \\[PR-38\\]', 'Origin: \\#1650', 'Origin: ‘PR-38’', 'Origin-diff'];
+    for (const o of passes) expect([o, door([finding('CUL-2947', { description: rare('two phones', `\n${o}`), harm: 'loss', keys: [] })], 'CUL-2947')]).toEqual([o, 1]);
+    for (const o of ['Origin: main (found by the pass on PR-40)', 'Origin: \\_main\\_', 'Direction: QUIET · Origin: main · Devices: 2+'])
+      expect([o, door([finding('CUL-2948', { description: rare('two phones', `\n${o}`), keys: [] })], 'CUL-2948')]).toEqual([o, 4]);
+  });
+
+  it('CUL-3001 pass 2: the tag line reads in every separator shape and word form', () => {
+    for (const t of ['Devices = 1', 'Devices — 1', 'Devices · 1', '| Devices | 1 |', 'Devices: "1"', 'Devices: one', 'Device: 1'])
+      expect([t, door([finding('CUL-2949', { description: rare('two phones', `\n${t}`), keys: [] })], 'CUL-2949')]).toEqual([t, 1]);
+    for (const t of ['Preconditions: none', 'Pre-condition: none', 'Precondition — none'])
+      expect([t, door([finding('CUL-2950', { description: rare('storage failure', `\n${t}`), keys: [] })], 'CUL-2950')]).toEqual([t, 1]);
+    expect(door([finding('CUL-2951', { description: rare('timing', '\nTiming: anytime'), keys: [] })], 'CUL-2951')).toBe(1);
+    for (const t of ['Devices = 2+', '| Devices | 2+ |'])
+      expect([t, door([finding('CUL-2952', { description: rare('two phones', `\n${t}`), keys: [] })], 'CUL-2952')]).toEqual([t, 4]);
+  });
+
+  it("CUL-3001 pass 1: a reviewer's tag line that contradicts the rare cause passes; one that agrees parks", () => {
+    const tag = (d: string, t: string, p: string) => `\nDirection: QUIET · Origin: main · Devices: ${d} · Timing: ${t} · Precondition: ${p} · Harm: loss`;
+    expect(door([finding('CUL-2937', { description: rare('two phones', tag('1', 'race', 'abnormal')), harm: 'loss', keys: [] })], 'CUL-2937')).toBe(1);
+    expect(door([finding('CUL-2938', { description: rare('timing', tag('2+', 'any', 'abnormal')), keys: [] })], 'CUL-2938')).toBe(1);
+    expect(door([finding('CUL-2939', { description: rare('clock skew', tag('2+', 'any', 'abnormal')), keys: [] })], 'CUL-2939')).toBe(1);
+    expect(door([finding('CUL-2940', { description: rare('storage failure', tag('2+', 'race', 'none')), keys: [] })], 'CUL-2940')).toBe(1);
+    expect(door([finding('CUL-2941', { description: rare('two phones', tag('2+', 'race', 'none')), harm: 'loss', keys: [] })], 'CUL-2941')).toBe(4);
+    expect(door([finding('CUL-2942', { description: rare('timing', tag('1', 'race', 'none')), keys: [] })], 'CUL-2942')).toBe(4);
+    expect(door([finding('CUL-2943', { description: rare('clock skew', tag('1', 'clock', 'none')), keys: [] })], 'CUL-2943')).toBe(4);
+    expect(door([finding('CUL-2944', { description: rare('storage failure', tag('1', 'any', 'abnormal')), keys: [] })], 'CUL-2944')).toBe(4);
+  });
+
   it('a regression that loses data, with a rare trigger, still passes: word, title and label', () => {
     expect(door([finding('CUL-2917', { description: rare('two phones', '\nThis regressed in PR-12: the clear now wipes the newer date.'), harm: 'loss', keys: [] })], 'CUL-2917')).toBe(1);
     expect(door([finding('CUL-2918', { description: rare('two phones'), title: 'Regression: a stale clear wipes the recheck date', harm: 'loss', keys: [] })], 'CUL-2918')).toBe(1);
@@ -704,6 +778,9 @@ describe('the likelihood gate (CUL-2123)', () => {
       { description: rare('timing'), title: 'Regression: dose reminder silenced on reopen' },
       { description: rare('timing'), labels: ['Regression'] },
       { description: 'Direction: QUIET\n> Trigger: rare (clock skew)\nHere it happens on one phone every day.' },
+      // The same two shapes with no normal-week words, so only the copy rule passes them (CUL-3001).
+      { description: 'Direction: QUIET\n> Trigger: rare (clock skew)\nIt needs two phones.' },
+      { description: 'Direction: QUIET\nAs the block says, Trigger: rare (timing)' },
       { description: 'Direction: QUIET\n```\nTrigger: rare (clock skew)\n```' },
       { description: 'Direction: QUIET\nTrigger: rare (timing, two phones)' },
       { description: rare('two phones', '\nInstance 2: one phone, every breakfast.') },
@@ -768,7 +845,7 @@ describe('the likelihood gate in the rules a child reads (CUL-2123)', () => {
     expect(text).toContain('and it loses or leaks data or drops a warning');
     expect(text).toContain('a clinical finding that passes still needs its ruling');
     expect(text).toContain('A finding of this project, on a page with a `Ship bar:` line');
-    expect(text).toContain('nothing else in it (title included) names a trigger or a regression');
+    expect(text).toContain('nothing else in it (title included) names a trigger, or a regression or a normal week in any form `sort.ts` reads');
     expect(text).toContain('a gate label and go-live `blocks` kept');
     expect(sort).toContain('A QUIET or harm finding parks only through the gate');
   });
@@ -780,7 +857,7 @@ describe('the likelihood gate in the rules a child reads (CUL-2123)', () => {
     expect(gate).toBeLessThan(block.indexOf('label `Live harm`'));
     expect(block).toContain('clinical one still needs its ruling');
     expect(block).not.toContain('cannot expose or lose data');
-    expect(block).toContain('that is no regression (a leak or a loss parks too), carries one line');
+    expect(block).toContain('that no merged row of this project introduced (one did: write `Origin: diff`; a\n     leak or a loss parks too), carries one line');
     // A parked rare finding in code believed dark still holds its go-live (A13).
     expect(block).toContain('uncapped, with any gate label and go-live `blocks` the\n     dark bullet gives it.');
     expect(block).toContain('only on a page with a `Ship bar:` line');

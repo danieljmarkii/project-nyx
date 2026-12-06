@@ -43,10 +43,14 @@
 //   - "Covered" is a word-bounded match of the id in the page outside the Board.
 //   - The likelihood gate trusts the filer's `Trigger:` line as it trusts the tag. A rare
 //     line over a bug one owner hits weekly parks it; the source PR's adversarial pass is
-//     what checks the line. No line, or a cause outside the ruling's four, passes. What
-//     rests on the filer: a regression written with no "regress" in it, a class written
-//     with no "instance" or "class" in it, and a correction made only in a comment, which
-//     the sort never reads. A lone instance that writes "instance 2 of" passes as a class.
+//     what checks the line. No line, or a cause outside the ruling's four, passes. So
+//     does a regression or a normal week in the forms `rareTrigger` lists (an `Origin`
+//     that is not `main`, "introduced", "one phone", "weekly", a reviewer's tag line that
+//     contradicts the cause; CUL-3001); a two-phone race that says "one phone" errs loud.
+//     What rests on the filer: a regression or a normal week in no listed form (the list is
+//     open-ended, CUL-3001's residual), a class written with no "instance" or
+//     "class" in it, and a correction made only in a comment, which the sort never reads.
+//     A lone instance that writes "instance 2 of" passes as a class.
 
 import { normRow, type Page, type RowId } from './page.ts';
 
@@ -198,10 +202,37 @@ const CLEAN_RARE = /^[\s*_#-]*Trigger[*_`]*\s*:[*_`]*\s*(rare\s*\(\s*(?:two phon
 // A class (it names instances, or calls itself one) always passes: one instance a normal
 // owner hits makes the class fixed now, and an instance need not say "trigger" (pass 2).
 const CLASS = /\b(instances?|class)\b/i;
-// A reviewer's `Origin: diff` says this project's change introduced it: a regression (A13 (a)).
-const ORIGIN_DIFF = /\bOrigin\b[*_`\s]*[:=|—–-][*_`|\s]*diff\b/i;
+// An `Origin` that is not exactly `main` says this project introduced it: a regression
+// (A13 (a)). `diff` from a reviewer; `PR-38`, `[PR-38](url)`, `main → PR-38` or `this
+// project` from a later row of the same project, whose reviewer reads an earlier merged row
+// as main (CUL-3001). The value runs to the next `·`, `|`, `;`, `,` or sentence end, every
+// mark and escape dropped; a trailing `(…)` is a note, so `Origin: main (found by PR-40)`
+// still parks. A field read only after a separator, so prose "origin" is no field.
+const SEP = String.raw`\s*[*_\`]*\s*(?:->|=>|[:=|—–(→·-]|\bis\b)`;
+const fieldValues = (field: string, text: string) =>
+  [...text.matchAll(new RegExp(`\\b${field}\\b${SEP}(.*)$`, 'gim'))].map((m) =>
+    m[1].split(/[·|;,]|\.(?:\s|$)/)[0].replace(/\([^)]*\)\s*\.?\s*$/, '').replace(/[^a-z0-9\s]/gi, ' ').trim().toLowerCase(),
+  );
+const ORIGIN = 'Origin';
+const originNotMain = (text: string) => fieldValues(ORIGIN, text).some((v) => v !== 'main');
+// A regression or a normal week in other words (CUL-3001). A PR named alone is neither:
+// nearly every finding cites the PR whose review found it. Both lists err loud: a two-phone
+// race that says "one phone" passes.
+const REGRESSION_WORDS = /introduc(?:e|ed|es|ing)\b|\bbr(?:oke|oken|eaks)\b|\bcaused by\b|\bsince (?:PR|#)|\b(?:landed|added|came)(?: in| with| in with) (?:PR|#)|\bthis project\b/i;
+const NORMAL_WEEK = /\b(?:one|single|1)[- ](?:owner|phone|device|iphone)\b|\bnormal (?:week|day)\b|\b(?:every|any|each|all) (?:owners?|users?|day|week|night|time|launch|meal)\b|\b(?:daily|weekly)\b/i;
+// A reviewer's tag line that contradicts the rare cause states a normal week: `Devices: 1`
+// against two phones, `Timing: any` against timing or clock skew, `Precondition: none`
+// against a storage failure (CUL-3001). Read in every separator shape Origin is.
+const first = (field: string, text: string) => fieldValues(field, text).map((v) => v.split(/\s+/)[0]);
+function tagContradicts(cause: string, text: string): boolean {
+  if (/two phones/i.test(cause)) return first('Devices?', text).some((v) => v === '1' || v === 'one');
+  if (/timing|clock skew/i.test(cause)) return first('Timing', text).some((v) => v.startsWith('any'));
+  return first('Pre-?conditions?', text).includes('none');
+}
+// The text is read raw, Linear's tags included: a link's slug (a "regression" or "class"
+// title) passes, and a tag on the rare line keeps it dirty (CUL-3001 pass 2).
 export function rareTrigger(text: string): string | undefined {
-  if (/regress/i.test(text) || ORIGIN_DIFF.test(text) || CLASS.test(text)) return undefined;
+  if (/regress/i.test(text) || originNotMain(text) || REGRESSION_WORDS.test(text) || NORMAL_WEEK.test(text) || CLASS.test(text)) return undefined;
   let fenced = false;
   let found: string | undefined;
   for (const l of text.split('\n')) {
@@ -210,7 +241,7 @@ export function rareTrigger(text: string): string | undefined {
     if (clean) found ??= clean;
     else if (/trigger/i.test(l)) return undefined;
   }
-  return found;
+  return found && tagContradicts(found, text) ? undefined : found;
 }
 
 // A parked finding holds nothing: its parent and `blocks` targets are offered for unlink.
