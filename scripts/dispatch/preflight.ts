@@ -166,7 +166,7 @@ export function preflight(input: PreflightInput): Preflight {
   const open = rulings.filter((r) => !r.ruled);
 
   const migrations: MigrationStep[] = live
-    .filter((r) => r.migration)
+    .filter((r) => verdictOf(r.id).gate.migration)
     .sort((a, b) => verdictOf(a.id).rank - verdictOf(b.id).rank || live.indexOf(a) - live.indexOf(b))
     .map((r) => {
       const files = [...new Set([...`${r.what} ${r.note}`.matchAll(MIGRATION_FILE)].map((m) => m[1]))];

@@ -285,11 +285,12 @@ describe('a page in the house style', () => {
     expect(mode).toEqual({ '01': 'DISCOVERY', '02': 'BUILD', '03': 'BUILD', '04': 'BUILD', '05': 'BUILD', '06': 'BUILD', '07': 'BUILD', '08': 'BUILD' });
     // The stakes words in the dropped bullets no longer withhold a row (CUL-2997): only the
     // spec row, the migrations and the unratified design surface wait. PR-03 adds a table to
-    // the local schema (`BASE_SCHEMA_SQL`): a schema row with no migration file, held loud.
+    // the local schema (`BASE_SCHEMA_SQL`): a schema row with no migration file, and its note's
+    // local wipe reads as irreversible. Both hold it, loud.
     expect(pre.withheld.map((w) => `${w.row}: ${w.why}`)).toEqual([
       '01: a privileged verb in its note, a DISCOVERY row, not agent ready',
       '02: a migration, held for its plan go and its apply',
-      '03: a migration, held for its plan go and its apply',
+      '03: a migration, held for its plan go and its apply, a privileged verb in its note',
       '06: not agent ready',
     ]);
     expect(pre.eligible).toEqual(['04', '05', '07', '08']);

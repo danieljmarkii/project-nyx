@@ -279,7 +279,13 @@ const MUTANTS: Mutant[] = [
   // A12, CUL-2997: a kept row is auto-eligible; a migration never is.
   { check: 'a kept row is auto-eligible', file: 'plan.ts', from: "return g.mode === 'BUILD' && !g.privileged.length", to: "return g.mode === 'BUILD' && g.kept === 'none' && !g.privileged.length" },
   { check: 'a migration is never auto', file: 'plan.ts', from: "!g.privileged.length && !g.migration;", to: '!g.privileged.length;' },
-  { check: 'a schema row the page missed is a migration', file: 'plan.ts', from: "row.migration || k.reasons.includes('stakes: schema')", to: 'row.migration' },
+  { check: 'a schema row the page missed is a migration', file: 'plan.ts', from: "r === 'stakes: schema' ||", to: '' },
+  { check: 'a SQL reason makes a migration', file: 'plan.ts', from: " || r.startsWith('stakes: irreversible (SQL')", to: '' },
+  { check: 'schema words make a migration', file: 'plan.ts', from: '    SCHEMA_WORDS.test(scan) ||\n', to: '' },
+  { check: 'a schema or database lane makes a migration', file: 'plan.ts', from: "/\\b(?:schema|db|database|rls|sql|supabase)\\b/i.test(row.lane ?? '')", to: 'false' },
+  { check: 'the reviewer name alone is no schema word', file: 'plan.ts', from: "text.replace(/\\brls-privacy-reviewer\\b/gi, '')", to: 'text' },
+  { check: 'a deploy or irreversible reason is privileged', file: 'plan.ts', from: "...k.reasons.filter((r) => /^stakes: (?:irreversible", to: "...k.reasons.filter((r) => false && /^stakes: (?:irreversible" },
+  { check: 'the SQL editor is privileged', file: 'plan.ts', from: 'db push|SQL editor|', to: 'db push|' },
   { check: 'the gate passes labels to the kept list', file: 'plan.ts', from: 'keptOf({ labels: issue?.labels ?? [], files:', to: 'keptOf({ labels: [], files:' },
   // pathsIn itself lives in scripts/kept/kept.ts and is proven by scripts/kept/mutants.ts.
   { check: 'the gate reads the paths a note names', file: 'plan.ts', from: 'files: pathsIn(text), text,', to: 'text,' },
@@ -397,7 +403,7 @@ const MUTANTS: Mutant[] = [
   { check: 'the preflight holds a migration row for its go', file: 'preflight.ts', from: "if (v.gate.migration) why.push(", to: 'if (false) why.push(' },
   { check: 'an After ruling is a ruling before kickoff', file: 'preflight.ts', from: "x.kind === 'waits' || ((x.kind === 'ruling'", to: "x.kind === 'waits' || ((false" },
   { check: 'an issue merging is a dependency, not a ruling', file: 'preflight.ts', from: '&& asks.has(x.key))', to: ')' },
-  { check: 'every migration is listed as an apply', file: 'preflight.ts', from: '    .filter((r) => r.migration)\n', to: '    .filter((r) => r.migration && false)\n' },
+  { check: 'every migration is listed as an apply', file: 'preflight.ts', from: '    .filter((r) => verdictOf(r.id).gate.migration)\n', to: '    .filter((r) => verdictOf(r.id).gate.migration && false)\n' },
   { check: 'a row with no Done when is unready', file: 'preflight.ts', from: "if (!DONE_WHEN.test(row.note)) why.push", to: 'if (false) why.push' },
   { check: 'a row with no verify line is unready', file: 'preflight.ts', from: "if (!VERIFY.test(row.note)) why.push", to: 'if (false) why.push' },
   { check: 'a hotspot two unordered rows share is unready', file: 'preflight.ts', from: '&& !ordered(row.id, o.id));', to: '&& false);' },

@@ -230,7 +230,7 @@ export type Plan = {
 // The gate predicate (dispatch.md step 5, D2 and F7). One reading, used at proposal
 // and again at launch.
 
-const PRIVILEGED = /\b(apply_migration|execute_sql|(?:re)?deploy\w*|merg(?:e|es|ed|ing)|create_session|send\w*|share\w*|secret\w*|token\w*)\b/i;
+const PRIVILEGED = /\b(apply_migration|execute_sql|db push|SQL editor|run\w* (?:the |a |this )?(?:\S+ )?SQL|releas\w* to (?:prod|production)|(?:re)?deploy\w*|merg(?:e|es|ed|ing)|create_session|send\w*|share\w*|secret\w*|token\w*)\b/i;
 // The kept list decides what waits on the PM (CUL-2886): one module, read here, by the
 // sweep, by merge-check and by the groomer. A stakes or scope call plan-gates a row; a
 // taste call plan-gates a BUILD row (a DISCOVERY row's deliverable is the thing the PM
@@ -240,8 +240,27 @@ const PRIVILEGED = /\b(apply_migration|execute_sql|(?:re)?deploy\w*|merg(?:e|es|
 // none` (or no, n/a, a dash) names none.
 const FORK = /\bforks?\b\**\s*[:—]\**\s*(.+?)(?:\?|\.(?=\s|$)|$)/gi;
 const NO_FORK = /^\s*(?:none|no(?: fork)?|n\/a|[-—])\s*$/i;
+// Schema work in words the kept list's schema rule does not hold (CUL-2997 adversarial pass 2).
+const SCHEMA_WORDS = new RegExp(
+  [
+    String.raw`\bmigrat\w*`,
+    String.raw`\bcreat\w*\s+(?:a |an |the )?(?:new |private |public )?(?:\S+\s+){0,2}(?:tables?|index(?:es)?|views?|functions?|triggers?|polic(?:y|ies)|types?|buckets?)\b`,
+    String.raw`\badd\w*\s+(?:a |an |the )?(?:\S+\s+){0,2}(?:triggers?|polic(?:y|ies)|functions?)\b`,
+    String.raw`\bRPCs?\b`,
+    String.raw`\bSQL (?:functions?|files?)\b`,
+    String.raw`\bRLS\b`,
+    String.raw`\b(?:select|insert|update|delete|row|read|write|owner)\s+polic(?:y|ies)\b`,
+    String.raw`\bNOT NULL\b`,
+    String.raw`\bconstraints?\b`,
+    String.raw`\bDDL\b`,
+    String.raw`\b(?:grant|revoke)\w*\s+(?:select|insert|update|delete|execute|all|usage)\b`,
+    String.raw`\bStorage buckets?\b`,
+    String.raw`\b\w+_\w+ (?:type|enum)\b`,
+  ].join('|'),
+  'i',
+);
 
-export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'>, issue?: Pick<IssueFact, 'labels'>): Gate {
+export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lane?: string }, issue?: Pick<IssueFact, 'labels'>): Gate {
   const text = `${row.what} ${row.note}`;
   // Inside a `Done when` or `Verify:` clause, "the spec's … ACs" (or criteria, rules) is the
   // bar the row builds to, so it never makes the row DISCOVERY. Anywhere else, and any other
@@ -254,18 +273,27 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'>, issue?
   // The kept reasons no longer plan-gate (A12, CUL-2995): in Correct the visit they gated
   // every row by file name, and 28 plan gos asked the PM nothing. Since CUL-2997 they no
   // longer keep a row from `auto` either; `kept` is reported, and a plan's fork is judged on it.
-  // One kept reason still counts: a schema word the page's migration test missed (no
-  // `supabase/migrations/` path, no "Migration", no schema lane) makes the row a migration, so
-  // it keeps its plan go and never launches `auto` (CUL-2997 review: that net was `kept`).
-  const migration = row.migration || k.reasons.includes('stakes: schema');
+  // What `kept` used to catch for `auto` and the gate must now catch itself (CUL-2997, two
+  // adversarial passes): schema work the page's migration test misses (no migrations path, no
+  // "Migration", no schema lane) is a migration, so it keeps its plan go and never launches
+  // `auto`; a deploy, release or irreversible reason is privileged. Both err loud.
+  const scan = text.replace(/\brls-privacy-reviewer\b/gi, '');
+  const migration =
+    row.migration ||
+    k.reasons.some((r) => r === 'stakes: schema' || r.startsWith('stakes: irreversible (SQL')) ||
+    SCHEMA_WORDS.test(scan) ||
+    /\b(?:schema|db|database|rls|sql|supabase)\b/i.test(row.lane ?? '');
   const planGated: string[] = [];
   if (migration) planGated.push('migration');
   for (const m of row.note.matchAll(FORK)) if (!NO_FORK.test(m[1])) planGated.push(`fork: ${m[1].trim()}`);
   const line = planGated.length ? 'plan' : 'routine';
-  const privileged = text
-    .split(/(?<=[.;])\s+/)
-    .filter((s) => PRIVILEGED.test(s))
-    .map((s) => s.trim());
+  const privileged = [
+    ...text
+      .split(/(?<=[.;])\s+/)
+      .filter((s) => PRIVILEGED.test(s))
+      .map((s) => s.trim()),
+    ...k.reasons.filter((r) => /^stakes: (?:irreversible(?! \(SQL)|a deploy or release path|a production write)/.test(r)).map((r) => `kept: ${r}`),
+  ];
   return { mode, planGated, line, kept: k.kept, keptReasons: k.reasons, privileged, migration };
 }
 
@@ -620,7 +648,7 @@ export function planDispatch(input: PlanInput): Plan {
       rank: row.id ? rankOf(row.id) : Infinity,
       // A kept row that stops on a fork its plan finds is not forecast here (CUL-2995): only
       // the gate's own plan go, a merge gate or a migration is known before launch.
-      waitsOnPmIfLaunched: gate.planGated.length > 0 || !!row.mergeGate || row.migration,
+      waitsOnPmIfLaunched: gate.planGated.length > 0 || !!row.mergeGate || gate.migration,
       writesProduction: noteWritesProduction(row, lib),
       onPath,
       // An off-path row never launches `auto` (D1 rule 4), so its pick is always typed.
@@ -686,7 +714,7 @@ export function planDispatch(input: PlanInput): Plan {
 
     // Sub-issue need: the issue is also another unmerged row's issue.
     if (row.issues.some((i) => (issueRows.get(i) ?? []).some((x) => x !== row.id))) v.flags.push('needs a sub-issue');
-    if (row.migration) v.flags.push('migration');
+    if (gate.migration) v.flags.push('migration');
     if (row.mergeGate) v.flags.push(`merge gate: ${row.mergeGate}`);
     if (gate.privileged.length) v.flags.push(...gate.privileged.map((s) => `privileged verb in excerpt ("${s}")`));
   }
@@ -775,7 +803,7 @@ export function planDispatch(input: PlanInput): Plan {
     const row = me.page.rows.find((r) => r.id === v.row)!;
     if (v.waitsOnPmIfLaunched && used.waitingOnPm >= SUB_LIMITS.waitingOnPm) v.reasons.push(`waiting on the PM: ${used.waitingOnPm} of ${SUB_LIMITS.waitingOnPm}`);
     if (v.writesProduction && used.writesProduction >= SUB_LIMITS.writesProduction) v.reasons.push(`writes production: ${used.writesProduction} of ${SUB_LIMITS.writesProduction}`);
-    if (row.migration && used.migrations >= SUB_LIMITS.migrations) v.reasons.push(`migrations: ${used.migrations} of ${SUB_LIMITS.migrations}`);
+    if (v.gate.migration && used.migrations >= SUB_LIMITS.migrations) v.reasons.push(`migrations: ${used.migrations} of ${SUB_LIMITS.migrations}`);
     if (v.reasons.length) continue;
     v.ready = true;
     // Stop starting (D4): over the cap, a row that brings a new decision takes no slot. It
@@ -790,7 +818,7 @@ export function planDispatch(input: PlanInput): Plan {
       proposal.push(v.row);
       if (v.waitsOnPmIfLaunched) used.waitingOnPm++;
       if (v.writesProduction) used.writesProduction++;
-      if (row.migration) used.migrations++;
+      if (v.gate.migration) used.migrations++;
     } else overCap.push(v.row);
   }
 
