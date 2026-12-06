@@ -1,6 +1,6 @@
 # Visit summary discovery: the synthesis (CUL-2753)
 
-**Date:** 2026-11-14 · **Status:** discovery record. Nothing here is ruled and nothing is built. · **Issue:** [CUL-2753](https://linear.app/projectnyx/issue/CUL-2753) · **Mock round 1:** `docs/culprit-visit-summary-mockups.html` · https://claude.ai/artifact/BNFhhLWe6jdWgXXsnTUEPs
+**Date:** 2026-11-14 · **Status:** discovery record. Nothing here is ruled and nothing is built. · **Issue:** [CUL-2753](https://linear.app/projectnyx/issue/CUL-2753) · **Mock (round 3 since 2026-12-06):** `docs/culprit-visit-summary-mockups.html` · https://claude.ai/artifact/BNFhhLWe6jdWgXXsnTUEPs
 
 **The evidence behind it (frozen briefs, `docs/research/`):** `2026-11-visit-summary-ground-truth.md` · `-input-audit.md` · `-competitive.md` · `-clinical.md` · `-extraction.md` · `-privacy.md`. This file is where the evidence turns into a proposal and decisions; the briefs hold no recommendation the PM is asked to rule on.
 
@@ -241,3 +241,24 @@ Mock round 2 is at the same link and is one proposal; round 1 is in git at `1bbf
 | "Can you confirm that the summary also incorporates extracting data from attachments?" | Yes by design: any file filed under the visit is read with the notes, and a line that came from a file says so. Not yet tested on a real file |
 
 **Still open after round 2:** D1 (the recommendation stands; the PM's "few clicks" direction is consistent with it), D2 as restated above, D4, D5, D6 with conflict 2, D8.
+
+---
+
+## 12. Round 3: the restart (2026-12-06, CUL-3017)
+
+The discovery sat unmerged from 2026-11-15 to 2026-12-06. Nothing was ruled against it: the next step waited on five PM calls, the PM's attention moved to other tracks, and the PR conflicted with main after its session had ended. The PM restarted it on 2026-12-06.
+
+| What | Outcome |
+|---|---|
+| D2 (new) | **Ruled 2026-11-29: summary only.** "Save from this visit" left the mock. Feeding Signals from a visit is a later round with its own ruling |
+| The mock | Round 3 is one click-through phone at the same link, with D6 and D8 as switches beside it and every failure state reachable. Round 2 is in git at `8644ac98e` |
+| Names | The vets are shown by initial and the clinic is unnamed in the mock and in the three briefs that named them, because the repo is public. The briefs had not reached main, so this is not an in place edit of a frozen brief |
+
+**Still open:** D1, D4, D5, D6 with conflict 2, D8, on [CUL-2782](https://linear.app/projectnyx/issue/CUL-2782).
+
+**Four questions the click-through raised (team recommendations, none ruled):**
+
+1. **Share.** Round 2 drew the button and no screen. A shared summary is a model's account of an owner's account of a vet, and the clinical brief names the risk to a second vet who reads it. Recommended: out of the first build.
+2. **Files filed under no visit.** Out of reach of a per visit summary (§2). Recommended: a second round, "Summarize this file", reusing the sheet and the screen.
+3. **PDFs.** §3.3 leaves rasterize or hold out to the spec. Recommended: photos first, a PDF listed on the sheet as not readable yet.
+4. **The document test.** Still owed (§8 item 2). §8 item 3, the bucket check, was closed by SQL on 2026-11-15.

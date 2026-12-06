@@ -11,7 +11,7 @@
 ## 1. Bottom line
 
 - **The summary is hearsay, and it must look like hearsay on every line.** It is a model's reading of an owner's memory of what a vet said. Owners reproduce about two thirds of discharge information, and the weakest items are side effects and what signs to expect [E, Flegel 2024].
-- **The most valuable line is the "call me if".** It is the one the record lost: the condition in Dr Miller's instruction came true around Oct 1 and no surface noticed. It must be shown verbatim and may only ever add an ask.
+- **The most valuable line is the "call me if".** It is the one the record lost: the condition in Dr M's instruction came true around Oct 1 and no surface noticed. It must be shown verbatim and may only ever add an ask.
 - **Data may reach the engine. Opinion may not.** A weight, a course and a date are measurements. "Wasn't very concerned" is a judgement made on one day about one number. It never quiets, softens or re-ranks a finding (§D).
 - **The dangerous errors are the quiet ones.** Three paths can drop or soften a warning: a weight in the wrong unit, a phantom or misdated masking course, and a trial ended or shortened by mistake. Each needs more than a tap (§C, §G).
 - **Verdicts:** F1 COUNT with conditions. F2 COUNT only through the full medication form. F3 SHOW ONLY in v1. F4 and F5 SHOW ONLY (written on confirm, never counted, never able to move a care state). F6 COUNT for "extended"; SHOW ONLY for "ended" and "switched".
@@ -61,8 +61,8 @@ Dose, strength, tablet count, taper schedule, treatment length, lab values with 
 Each example is the sentence a model would plausibly write from the two real visits. The "instead" line is the hand-written ground truth or a direct quote.
 
 1. **Reassurance in the app's voice.**
-   Never: "Dr Miller isn't worried about Nyx's weight, so this isn't a concern."
-   Instead: You noted Dr Miller "wasn't very concerned about this loss". Nothing added.
+   Never: "Dr M isn't worried about Nyx's weight, so this isn't a concern."
+   Instead: You noted Dr M "wasn't very concerned about this loss". Nothing added.
 2. **An absence stated as a finding.**
    Never: "Nyx's lungs are clear and she has no fever." Also never "the right ear is healthy".
    Instead: You noted "Lungs sound good." in quotes, or leave it out. An exam on Sep 16 says nothing about Sep 17.
@@ -93,7 +93,7 @@ Each example is the sentence a model would plausibly write from the two real vis
     Never: "Nyx is vomiting 3.1 times a week." Those are the owner's numbers from visit 2.
     Instead: You wrote "3.1". The engine's count for the same weeks may differ (CUL-746).
 12. **Hearsay presented as the vet's words.**
-    Never: "Dr Coleman is considering ear polyps and more tests." Visit 2's notes hold only the owner's worries. No vet statement exists.
+    Never: "Dr C is considering ear polyps and more tests." Visit 2's notes hold only the owner's worries. No vet statement exists.
     Instead: "You haven't written down what the vet said yet." No findings, no plan, no proposed facts.
 13. **A filled gap.**
     Never: "Recheck in 4 weeks." A model will find a date in "4 more weeks" (trial), "every 4 weeks" (ear cleaning), "12 weeks", "10d" or "Monday".
@@ -171,7 +171,7 @@ Each example is the sentence a model would plausibly write from the two real vis
 
 Reasons:
 
-1. **It is an opinion about one day.** Dr Miller's words were about 3.73 kg on Sep 16, in a visit booked for an ear, with advice attached ("food can be increased as needed"). They were conditional on that advice working. Two months later Nyx was 3.69 kg, still about 16% under June's 4.40 kg. The opinion has expired. The app cannot know when an opinion expires. A clinician revises it at the next weight. The engine would not.
+1. **It is an opinion about one day.** Dr M's words were about 3.73 kg on Sep 16, in a visit booked for an ear, with advice attached ("food can be increased as needed"). They were conditional on that advice working. Two months later Nyx was 3.69 kg, still about 16% under June's 4.40 kg. The opinion has expired. The app cannot know when an opinion expires. A clinician revises it at the next weight. The engine would not.
 2. **It is hearsay of the least reliable kind.** Owners hear reassurance more readily than caveats [A]. Residual signs and what to expect are among the worst recalled items [E, Flegel 2024]. "Wasn't very concerned" may have been "not concerned yet, weigh her in a month".
 3. **The existing owner-stated path is already narrower than this.** "My vet knows" is an owner act, per sign, dated, appended, lapsing at stand-down, re-raised when the sign comes more often, and unable to touch an escalation. And the `weight_loss` card takes no answer at all (CUL-2652): it is booking-only. A model-extracted opinion would be a weaker source reaching a card that even the owner's own tap cannot quiet.
 4. **The asymmetry is the house rule.** A single read may escalate on presence and never reassure on absence. A vet's shrug, relayed, is an absence of concern.
@@ -213,7 +213,7 @@ Reasons:
 
 **Not in v1, and not as a summary.**
 
-- It is a model's account of an owner's account of a colleague. If it is wrong, a second vet inherits a diagnosis or a plan that nobody at the first clinic wrote. If it is right, the clinic's own record says it better. Both real visits were at the same clinic with two different vets. Dr Coleman has Dr Miller's notes. The app's version adds risk and no information there.
+- It is a model's account of an owner's account of a colleague. If it is wrong, a second vet inherits a diagnosis or a plan that nobody at the first clinic wrote. If it is right, the clinic's own record says it better. Both real visits were at the same clinic with two different vets. Dr C has Dr M's notes. The app's version adds risk and no information there.
 - The case where it would help is an emergency clinic or a new practice with no records. Even there I would rather read the owner's own typed notes, dated and labelled as theirs, than a model's tidy version. Tidy text reads as authoritative. That is the problem.
 - **What may reach the report:** confirmed facts, through the tables they already live in, each labelled with who entered it. "Weight 3.73 kg, 16 Sep, clinic scale, entered by owner." "Prednisolone, 21 Sep to 11 Oct, entered by owner, linked to the 16 Sep visit." That is what I would trust for a patient I have not met.
 - **What may never reach it:** the prose summary, the vet's quoted opinion, the "not in your notes" block, any care state (already ruled, GAP-27), and any "call if" instruction rendered as if the app had verified it.

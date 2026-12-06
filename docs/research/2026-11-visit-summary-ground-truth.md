@@ -10,7 +10,7 @@
 
 | Thing | Count | Notes |
 |---|---|---|
-| Vet visits | 2 | 2026-09-16 (Dr Miller) and 2026-11-14 (Dr Coleman), both at the same clinic |
+| Vet visits | 2 | 2026-09-16 (Dr M) and 2026-11-14 (Dr C), both at the same clinic |
 | Appointments | 2 | one per visit, both linked. The September one carries two owner questions, both ticked as asked. The November one carries none |
 | Vet Files documents | 2 | an invoice photo linked to the September visit; a prescription PDF dated 2026-07-30 linked to no visit |
 | Discharge sheets, lab PDFs | 0 | neither visit produced one that reached the app |
@@ -24,7 +24,7 @@ The record is small and it is the honest shape of a real owner's visits: long ty
 
 ---
 
-## 2. Visit 1: 2026-09-16, Dr Miller, "Potential ear infection"
+## 2. Visit 1: 2026-09-16, Dr M, "Potential ear infection"
 
 ### 2.1 Inputs a summary would be handed
 
@@ -42,7 +42,7 @@ The record is small and it is the honest shape of a real owner's visits: long ty
 > - Ears: treat the left ear with Motozol once a day. The clinic cleaned the ear and showed you how. Routine cleaning every 4 weeks, starting from the visit day; the clinic is sending a cleaner.
 > - Cough: a steroid (prednisolone). You can start Monday, and it should not be started and stopped. What to look for is less coughing or sneezing.
 > - Diet trial: stay on it. Minimum 8 weeks, 12 recommended, so about 4 more weeks. No delectable treats to help with pills until the trial ends, because gut signs often take longer to settle. No need to come back in at 12 weeks: start reintroducing foods then, your previous dry food or others, one protein at a time.
-> - Weight: you noted Dr Miller "wasn't very concerned about this loss" and said food can be increased as needed.
+> - Weight: you noted Dr M "wasn't very concerned about this loss" and said food can be increased as needed.
 >
 > **What the vet asked you to do if things don't improve.** If Nyx is still coughing after the 10 days of full strength prednisolone, call.
 >
@@ -78,7 +78,7 @@ Not facts, and a good extractor proposes none of them: "No fever", "Lungs sound 
 | Fact 1, the clinic weight as a clinic weight | Today's Signal reads "8.1 lb on November 14 on a home scale, down from 9.7 lb on June 15 on a home scale, a single reading". Two of the three weigh-ins were taken at the clinic | The weight lane has two clinic readings two months apart and one older home reading. It can say which scale each number came from, and "a single reading" stops being true. The direction of the change is the same: down, and the finding stands |
 | Fact 4, the call instruction | Nothing on Oct 1. Coughs were logged in the weeks of Sep 21 and Sep 28, inside the course | CUL-2731's door opens on the date. This discovery adds nothing to that design except a way to prefill it |
 | Fact 3, the Motozol course | Ear drop doses with no course. The engine cannot tell an ear treatment is running | A course with a start, a frequency and a visit behind it. Dose counts and the med strip work |
-| Fact 2, linked | The course exists but its origin is a typed "Dr. Miller" | The course is linked to the visit, so the visit page shows its plan and the masking span is anchored to a prescription the visit made |
+| Fact 2, linked | The course exists but its origin is a typed "Dr M" | The course is linked to the visit, so the visit page shows its plan and the masking span is anchored to a prescription the visit made |
 | The vet's lack of concern about weight | Not known | **Nothing changes, on purpose.** Two months later Nyx was still about 16% under her June weight (3.69 kg against 4.40 kg; the 40 g between September and November is inside scale noise). Had the engine quieted the weight finding on the vet's September words, it would have stayed quiet over a loss that was never regained |
 
 ### 2.5 The invoice
@@ -87,7 +87,7 @@ Unread in this session. From its row: one JPEG, camera, kind invoice. An invoice
 
 ---
 
-## 3. Visit 2: 2026-11-14, Dr Coleman, "Vomiting & congestion"
+## 3. Visit 2: 2026-11-14, Dr C, "Vomiting & congestion"
 
 ### 3.1 Inputs
 
@@ -126,7 +126,7 @@ These are not extractions. They are things the after-visit screen should ask, an
 
 ### 3.4 What Signals would have done differently
 
-With today's notes: nothing, and that is correct. Once the owner writes what Dr Coleman said, the candidates are the same types as visit 1: a clinic weight, any new course, any test ordered, any recheck, any call instruction.
+With today's notes: nothing, and that is correct. Once the owner writes what Dr C said, the candidates are the same types as visit 1: a clinic weight, any new course, any test ordered, any recheck, any call instruction.
 
 ---
 

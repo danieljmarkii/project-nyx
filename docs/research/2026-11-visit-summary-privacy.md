@@ -89,11 +89,11 @@ Notes on the draft:
 
 ### B.1 What is in the inputs
 
-The ground truth is specific. Visit 1's typed notes name a vet ("Dr Miller") and quote her view on weight. Visit 2 names a second vet. Both are at one clinic. The documents are an invoice photo and a prescription PDF. [E] `docs/research/2026-11-visit-summary-ground-truth.md` §1, §2.5, §4
+The ground truth is specific. Visit 1's typed notes name a vet ("Dr M") and quote her view on weight. Visit 2 names a second vet. Both are at one clinic. The documents are an invoice photo and a prescription PDF. [E] `docs/research/2026-11-visit-summary-ground-truth.md` §1, §2.5, §4
 
 | Content | Where it appears | Crosses to Anthropic? | Can it be minimized? | Position |
 |---|---|---|---|---|
-| Vet name, clinic name as **columns** (`vet_name`, `clinic_name`) | `vet_visits` row | Only if selected | Yes, fully | **Never send.** No fact type F1 to F6 uses them. The client prints "Dr Miller" from the local row. Pin the column list in the reader guard (§G). |
+| Vet name, clinic name as **columns** (`vet_name`, `clinic_name`) | `vet_visits` row | Only if selected | Yes, fully | **Never send.** No fact type F1 to F6 uses them. The client prints "Dr M" from the local row. Pin the column list in the reader guard (§G). |
 | Vet and staff names in **typed notes** | Free text | Yes | Not reliably. A "Dr X" regex misses first names and nicknames, and masking breaks the substring quote check. | Crosses. Disclose it. Do not pretend to mask. |
 | Clinic name, address, phone, licence numbers | Invoice and prescription letterhead | Yes, inside the image | Only by a crop step the owner does, or a pre-pass that does not exist (Vet Files D5: "no server-side PDF processing") [E] | Crosses. Disclose. Never render in output (§C). |
 | Invoice amounts, payment method, last four card digits | Invoice body and footer | Yes | Owner crop, or exclude invoices by default | Crosses if the invoice is ticked. Output validator drops currency and card-shaped strings. See B.2. |
