@@ -37,7 +37,7 @@ Every finding a session files (a reviewer's, a build's own, a dispatcher's) goes
 
 **1 · The tag.** The filer tags each finding with its direction, in the review's own words (CLAUDE.md DoD, P-16): **QUIET** if it can drop, soften or delay a warning, **LOUD** if it errs toward an extra, earlier or louder one, or **neither**. The tag goes on the issue's first line after the TL;DR (`Direction: QUIET`). **No tag counts as QUIET.**
 
-**1b · The likelihood gate, ahead of door 1** (the ship bar, PM 2026-10-22, CUL-2123). Before a project ships, harm is fixed now only if one owner on one phone hits it in a normal week, it is a regression, or it can leak or lose data. A finding of this project, on a page with a `Ship bar:` line, fails it when it cannot expose or lose data, a line of its own reads `Trigger: rare (two phones | timing | storage failure | clock skew)`, and nothing else in it (title included) names a trigger, a regression, a leak or a loss: door 4, kind `rare`, `Direction:` kept, `Live harm` removed, a gate label and go-live `blocks` kept. Every other shape passes. The gate decides fix now or park, never who rules: a clinical finding that passes still needs its ruling.
+**1b · The likelihood gate, ahead of door 1** (the ship bar, CUL-2123; AND since A13, CUL-2996). Before a project ships, harm is fixed now only if it is a regression or one owner on one phone hits it in a normal week, and it loses or leaks data or drops a warning. A finding of this project, on a page with a `Ship bar:` line, fails it when a line of its own reads `Trigger: rare (two phones | timing | storage failure | clock skew)` and nothing else in it (title included) names a trigger or a regression (a leak or a loss parks too): door 4, kind `rare`, `Direction:` kept, `Live harm` removed, a gate label and go-live `blocks` kept. Every other shape passes. The gate decides fix now or park, never who rules: a clinical finding that passes still needs its ruling.
 
 **2 · The four doors.** The first that fits wins:
 
@@ -190,10 +190,11 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
      No tag counts as QUIET.
    - The likelihood gate, ahead of `Live harm`, only on a page with a `Ship bar:` line: a
      finding whose one cause is two phones, precise timing, a storage failure or clock skew,
-     that is no regression and cannot expose or lose data, carries one line
+     that is no regression (a leak or a loss parks too), carries one line
      `Trigger: rare (timing)` (or whichever one of the four), names no other trigger, and
-     goes under the last bullet, uncapped. A class, or any doubt, is sorted below. A
-     clinical one still needs its ruling.
+     goes under the last bullet, uncapped, with any gate label and go-live `blocks` the
+     dark bullet gives it. A class, or any doubt, is sorted below.
+     A clinical one still needs its ruling.
    - First check whether it is one instance of a class (another write path, surface or
      state that can move the same fact). If so, file the class once, listing every
      instance; it goes by its worst instance, and a live instance is its own issue.
