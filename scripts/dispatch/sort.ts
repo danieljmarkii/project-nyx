@@ -43,10 +43,13 @@
 //   - "Covered" is a word-bounded match of the id in the page outside the Board.
 //   - The likelihood gate trusts the filer's `Trigger:` line as it trusts the tag. A rare
 //     line over a bug one owner hits weekly parks it; the source PR's adversarial pass is
-//     what checks the line. No line, or a cause outside the ruling's four, passes. What
-//     rests on the filer: a regression written with no "regress" in it, a class written
-//     with no "instance" or "class" in it, and a correction made only in a comment, which
-//     the sort never reads. A lone instance that writes "instance 2 of" passes as a class.
+//     what checks the line. No line, or a cause outside the ruling's four, passes. A
+//     regression in other words (an `Origin:` that is not `main`, "introduced", "broke")
+//     and a normal week in other words ("one owner", "one phone", "weekly") pass too
+//     (CUL-3001), so a two-phone race that says "one phone" errs loud. What rests on the
+//     filer: a regression with none of those words, a class written with no "instance" or
+//     "class" in it, and a correction made only in a comment, which the sort never reads.
+//     A lone instance that writes "instance 2 of" passes as a class.
 
 import { normRow, type Page, type RowId } from './page.ts';
 
@@ -198,10 +201,16 @@ const CLEAN_RARE = /^[\s*_#-]*Trigger[*_`]*\s*:[*_`]*\s*(rare\s*\(\s*(?:two phon
 // A class (it names instances, or calls itself one) always passes: one instance a normal
 // owner hits makes the class fixed now, and an instance need not say "trigger" (pass 2).
 const CLASS = /\b(instances?|class)\b/i;
-// A reviewer's `Origin: diff` says this project's change introduced it: a regression (A13 (a)).
-const ORIGIN_DIFF = /\bOrigin\b[*_`\s]*[:=|—–-][*_`|\s]*diff\b/i;
+// An `Origin:` that is not `main` says this project introduced it: a regression (A13 (a)).
+// `diff` from a reviewer; `PR-38` or `this project` from a later row of the same project,
+// whose reviewer reads an earlier merged row as main (CUL-3001).
+const ORIGIN_NOT_MAIN = /\bOrigin\b[*_`\s]*[:=|—–-][*_`|\s]*(?!main\b)\w/i;
+// A regression or a normal week in other words (CUL-3001). A PR named alone is neither:
+// nearly every finding cites the PR whose review found it.
+const REGRESSION_WORDS = /\bintroduc(?:e|ed|es|ing)\b|\bbroke\b|\bbroken by\b/i;
+const NORMAL_WEEK = /\bone (?:owner|phone|device)\b|\bsingle (?:phone|device)\b|\bnormal (?:week|day)\b|\bevery (?:day|week)\b|\bweekly\b/i;
 export function rareTrigger(text: string): string | undefined {
-  if (/regress/i.test(text) || ORIGIN_DIFF.test(text) || CLASS.test(text)) return undefined;
+  if (/regress/i.test(text) || ORIGIN_NOT_MAIN.test(text) || REGRESSION_WORDS.test(text) || NORMAL_WEEK.test(text) || CLASS.test(text)) return undefined;
   let fenced = false;
   let found: string | undefined;
   for (const l of text.split('\n')) {

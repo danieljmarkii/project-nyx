@@ -646,6 +646,22 @@ describe('the likelihood gate (CUL-2123)', () => {
     expect(door([finding('CUL-2927', { description: rare('two phones', '\n**Origin:** main'), keys: [] })], 'CUL-2927')).toBe(4);
   });
 
+  // CUL-3001 instance 1: a regression an earlier merged row of this project introduced, filed
+  // by a later row whose reviewer read it as on main.
+  it('CUL-3001: a regression from an earlier row of the project passes, whatever its words', () => {
+    for (const extra of ['\nOrigin: PR-38', '\n**Origin:** this project', '\nOrigin: main. PR-38 introduced the stale clear.', '\nOrigin: main. The clear broke in PR-38.'])
+      expect([extra, door([finding('CUL-2930', { description: rare('two phones', extra), harm: 'loss', keys: [] })], 'CUL-2930')]).toEqual([extra, 1]);
+    // Control: Origin main with a PR cited only as the review that found it still parks.
+    expect(door([finding('CUL-2931', { description: rare('two phones', '\nOrigin: main. Found by the adversarial pass on PR-40.'), harm: 'loss', keys: [] })], 'CUL-2931')).toBe(4);
+  });
+
+  // CUL-3001 instance 2: a clean rare line beside words that say a normal owner hits it.
+  it('CUL-3001: a clean rare line beside a normal week passes', () => {
+    for (const extra of ['\nOne owner, one phone, a normal week.', '\nIt happens to every owner weekly.', '\nA single phone is enough.', '\nEvery day the recap runs, it drops.'])
+      expect([extra, door([finding('CUL-2932', { description: rare('timing', extra), keys: [] })], 'CUL-2932')]).toEqual([extra, 1]);
+    expect(door([finding('CUL-2933', { title: 'One owner on one phone loses the date', description: rare('timing'), harm: 'loss', keys: [] })], 'CUL-2933')).toBe(1);
+  });
+
   it('a regression that loses data, with a rare trigger, still passes: word, title and label', () => {
     expect(door([finding('CUL-2917', { description: rare('two phones', '\nThis regressed in PR-12: the clear now wipes the newer date.'), harm: 'loss', keys: [] })], 'CUL-2917')).toBe(1);
     expect(door([finding('CUL-2918', { description: rare('two phones'), title: 'Regression: a stale clear wipes the recheck date', harm: 'loss', keys: [] })], 'CUL-2918')).toBe(1);
@@ -768,7 +784,8 @@ describe('the likelihood gate in the rules a child reads (CUL-2123)', () => {
     expect(text).toContain('and it loses or leaks data or drops a warning');
     expect(text).toContain('a clinical finding that passes still needs its ruling');
     expect(text).toContain('A finding of this project, on a page with a `Ship bar:` line');
-    expect(text).toContain('nothing else in it (title included) names a trigger or a regression');
+    expect(text).toContain('nothing else in it (title included) names a trigger, a regression (`Origin:` not `main`');
+    expect(text).toContain('or a normal week');
     expect(text).toContain('a gate label and go-live `blocks` kept');
     expect(sort).toContain('A QUIET or harm finding parks only through the gate');
   });
@@ -780,7 +797,7 @@ describe('the likelihood gate in the rules a child reads (CUL-2123)', () => {
     expect(gate).toBeLessThan(block.indexOf('label `Live harm`'));
     expect(block).toContain('clinical one still needs its ruling');
     expect(block).not.toContain('cannot expose or lose data');
-    expect(block).toContain('that is no regression (a leak or a loss parks too), carries one line');
+    expect(block).toContain('that no merged row of this project introduced (one did: write `Origin: diff`; a\n     leak or a loss parks too), carries one line');
     // A parked rare finding in code believed dark still holds its go-live (A13).
     expect(block).toContain('uncapped, with any gate label and go-live `blocks` the\n     dark bullet gives it.');
     expect(block).toContain('only on a page with a `Ship bar:` line');
