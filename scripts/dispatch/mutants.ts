@@ -143,6 +143,15 @@ const MUTANTS: Mutant[] = [
   { check: 'a terminal wake ends it', file: 'stall.ts', from: "if (last.kind !== 'stopped') return true;", to: "if (last.kind !== 'stopped') return false;" },
   { check: 'a CI-wait stop never holds', file: 'stall.ts', from: "if (CI_WAIT.test((last.reason ?? '').trim())) return false;", to: '' },
   { check: 'a push after a stop ends the stop', file: 'stall.ts', from: 'return !(pr.lastCommitAt && ms(pr.lastCommitAt) > ms(last.at));', to: 'return true;' },
+  // CUL-2903: a child on a permission prompt.
+  { check: 'a permission prompt is listed', file: 'permission.ts', from: 'if (PERMISSION.test(text)) out.push', to: 'if (false) out.push' },
+  { check: 'the permission wording is matched', file: 'permission.ts', from: '/\\b(approve|deny|allow|permission)\\b/i', to: '/^never$/' },
+  { check: 'a blocked child with no stop is listed', file: 'permission.ts', from: "if (bucket === 'blocked' && !input.wakes", to: "if (false && !input.wakes" },
+  { check: 'a child that stopped is not listed for an unknown wording', file: 'permission.ts', from: ' && !input.wakes.some((w) => w.session === session)) out', to: ') out' },
+  { check: 'a working child is not listed', file: 'permission.ts', from: "if (bucket === 'working' || bucket === 'gone') continue;", to: "if (bucket === 'gone') continue;" },
+  { check: 'a gone child is not listed', file: 'permission.ts', from: "input.sessions[session] ?? 'gone'", to: "input.sessions[session] ?? 'blocked'" },
+  { check: 'a prompt is this project\'s', file: 'permission.ts', from: '.filter((l) => l.project === input.alias && l.session)', to: '.filter((l) => l.session)' },
+  { check: 'a relaunch reads its session once', file: 'permission.ts', from: '    if (seen.has(session)) continue;\n    seen.add(session);\n    const bucket', to: '    const bucket' },
   { check: 'another project\'s launch is not this dispatcher\'s', file: 'stall.ts', from: 'l.project === input.alias && ', to: '' },
   // The reader.
   { check: 'the Board is never read back as plan', file: 'page.ts', from: 'const plain = stripTags(withoutBoard(rawLines).join', to: 'const plain = stripTags(rawLines.join' },

@@ -76,11 +76,13 @@ Run `scripts/steward/merge-check.sh` again after resolving, and before any merge
 - it is not a draft;
 - every check on its head commit has completed and passed (Claude Approvals included, where it runs);
 - GitHub reports it mergeable with no conflict;
-- the head is the commit those checks ran on, and the commit `scripts/steward/merge-check.sh --verify` called `CLEAN` (or whose `REVIEW` is cleared in writing, §5);
-- **a held self merge waits for the PM's typed `merge` (CUL-2874; A12, CUL-2994).** Run the check with `--labels` (the named issues'), `--pr <n>` and `--plan <file>` (the issue's plan comment as posted). A product path merges on the reviews its plan names, each a `Review:` line in the body, PASS at the head or with only tests after. When it prints `self-merge: held` (`scripts/steward/selfMerge.ts`: a gate file, migration, guarding doc or deploy past 1.2.0, a review short of PASS, a product file the plan did not name), show the PM its lines and merge only on a `merge` typed AFTER seeing them, in the session that merges (`merge #<n>` in the dispatcher). An earlier word, a pick or `auto` never covers it; a push changing the head or the list needs it again;
+- the head is the commit those checks ran on and the one `scripts/steward/merge-check.sh --verify`, run immediately before, called `CLEAN` with `--labels` (its issues' labels), `--pr <n>` and `--plan <file>` (the issue's plan comment as posted), or whose `REVIEW` was cleared in writing (the steward skill §5), which `self-merge: held` never is;
+- a product path has each review its plan names as a `Review:` line in the PR body, PASS at the head or with only tests after;
 - the issue's Definition of Done passes, adversarial review included where the issue requires it;
 - the PR holds no migration that is unapplied and needs none;
 - no device check the issue's QA names is pending, and the PM has not said hold.
+
+**A held self merge waits for the PM's typed `merge` (CUL-2874; A12, CUL-2994).** When the check prints `self-merge: held` (`scripts/steward/selfMerge.ts`: a gate file, migration, guarding doc or deploy past 1.2.0, a review short of PASS, a product file the plan did not name), show the PM its lines and merge only on a `merge` typed AFTER seeing them, in the session that merges (`merge #<n>` in the dispatcher). An earlier word, a pick or `auto` never covers it; a push changing the head or the list needs it again.
 
 A migration is applied only as CLAUDE.md's migration rule says (after the PM types `apply <NNN>` in the applying session). Once `list_migrations` shows it, the check with `--applied <NNN>` opens a PR that is that migration alone, and it merges on that `apply` with no second word. A dispatched child never applies or merges one.
 
