@@ -3,7 +3,7 @@
 **Date:** 2026-12-06
 **One thing:** P2 L1 — A merge you can undo in one step is a two way door; spend your word on the one way doors · check: pending
 
-Shipped via #PR_NUMBER. Closes CUL-2932 (retro 6) and CUL-2889 (PR-33, the pilot's readout). DISCOVERY: the deliverables are in Linear; this record is the only file.
+Shipped via #1658. Closes CUL-2932 (retro 6) and CUL-2889 (PR-33, the pilot's readout). DISCOVERY: the deliverables are in Linear; this record is the only file.
 
 ## What the PM asked
 
