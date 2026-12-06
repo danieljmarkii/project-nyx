@@ -662,6 +662,37 @@ describe('the likelihood gate (CUL-2123)', () => {
     expect(door([finding('CUL-2933', { title: 'One owner on one phone loses the date', description: rare('timing'), harm: 'loss', keys: [] })], 'CUL-2933')).toBe(1);
   });
 
+  // CUL-3001 adversarial pass 1: each phrasing on its own, tripping nothing else.
+  it('CUL-3001 pass 1: Origin read through links, tags, quotes and other separators; main still parks', () => {
+    const passes = ['Origin: [PR-38](https://github.com/x/y/pull/1650)', 'Origin: <pull-request id="1">Workflow v2 PR-38</pull-request>', 'Origin: #1650', 'Origin: "PR-38"', 'Origin: (PR-38)', 'Origin (diff)', 'Origin is PR-38', 'Origin → PR-38', 'Origin · PR-38'];
+    for (const o of passes) expect([o, door([finding('CUL-2934', { description: rare('two phones', `\n${o}`), harm: 'loss', keys: [] })], 'CUL-2934')]).toEqual([o, 1]);
+    for (const o of ['Origin: main', 'Origin: "main"', 'Origin is main.', 'Origin: main (found by the pass on PR-40)', 'The CORS origin-check is fine. Origin: main'])
+      expect([o, door([finding('CUL-2935', { description: rare('two phones', `\n${o}`), keys: [] })], 'CUL-2935')]).toEqual([o, 4]);
+  });
+
+  it('CUL-3001 pass 1: each regression and normal-week phrasing passes on its own', () => {
+    const passes = [
+      'PR-38 reintroduced the stale clear.', 'It broke in PR-38.', 'Broken in PR-38.', 'The clear breaks after the sync.', 'Caused by PR-38.', 'Since PR-38 the date goes.',
+      'Landed in PR-38.', 'Added in #1650.', 'Came in with PR-38.', 'Came in PR-38.', 'It started in this project.',
+      'One owner sees it.', 'One device is enough.', 'A one-phone owner sees it.', 'Only 1 phone.', 'On a single device.', 'One iPhone is enough.',
+      'In a normal week.', 'On a normal day.', 'Every owner sees it.', 'Any user sees it.', 'Each day it drops.', 'Every night it drops.', 'Every time the app reopens.',
+      'Every launch.', 'All owners see it.', 'Every meal after 11pm drops.', 'It happens daily.', 'It happens weekly.',
+    ];
+    for (const extra of passes) expect([extra, door([finding('CUL-2936', { description: rare('two phones', `\n${extra}`), keys: [] })], 'CUL-2936')]).toEqual([extra, 1]);
+  });
+
+  it("CUL-3001 pass 1: a reviewer's tag line that contradicts the rare cause passes; one that agrees parks", () => {
+    const tag = (d: string, t: string, p: string) => `\nDirection: QUIET · Origin: main · Devices: ${d} · Timing: ${t} · Precondition: ${p} · Harm: loss`;
+    expect(door([finding('CUL-2937', { description: rare('two phones', tag('1', 'race', 'abnormal')), harm: 'loss', keys: [] })], 'CUL-2937')).toBe(1);
+    expect(door([finding('CUL-2938', { description: rare('timing', tag('2+', 'any', 'abnormal')), keys: [] })], 'CUL-2938')).toBe(1);
+    expect(door([finding('CUL-2939', { description: rare('clock skew', tag('2+', 'any', 'abnormal')), keys: [] })], 'CUL-2939')).toBe(1);
+    expect(door([finding('CUL-2940', { description: rare('storage failure', tag('2+', 'race', 'none')), keys: [] })], 'CUL-2940')).toBe(1);
+    expect(door([finding('CUL-2941', { description: rare('two phones', tag('2+', 'race', 'none')), harm: 'loss', keys: [] })], 'CUL-2941')).toBe(4);
+    expect(door([finding('CUL-2942', { description: rare('timing', tag('1', 'race', 'none')), keys: [] })], 'CUL-2942')).toBe(4);
+    expect(door([finding('CUL-2943', { description: rare('clock skew', tag('1', 'clock', 'none')), keys: [] })], 'CUL-2943')).toBe(4);
+    expect(door([finding('CUL-2944', { description: rare('storage failure', tag('1', 'any', 'abnormal')), keys: [] })], 'CUL-2944')).toBe(4);
+  });
+
   it('a regression that loses data, with a rare trigger, still passes: word, title and label', () => {
     expect(door([finding('CUL-2917', { description: rare('two phones', '\nThis regressed in PR-12: the clear now wipes the newer date.'), harm: 'loss', keys: [] })], 'CUL-2917')).toBe(1);
     expect(door([finding('CUL-2918', { description: rare('two phones'), title: 'Regression: a stale clear wipes the recheck date', harm: 'loss', keys: [] })], 'CUL-2918')).toBe(1);
@@ -787,8 +818,7 @@ describe('the likelihood gate in the rules a child reads (CUL-2123)', () => {
     expect(text).toContain('and it loses or leaks data or drops a warning');
     expect(text).toContain('a clinical finding that passes still needs its ruling');
     expect(text).toContain('A finding of this project, on a page with a `Ship bar:` line');
-    expect(text).toContain('nothing else in it (title included) names a trigger, a regression (`Origin:` not `main`');
-    expect(text).toContain('or a normal week');
+    expect(text).toContain('nothing else in it (title included) names a trigger, or a regression or a normal week in any form `sort.ts` reads');
     expect(text).toContain('a gate label and go-live `blocks` kept');
     expect(sort).toContain('A QUIET or harm finding parks only through the gate');
   });
