@@ -9,11 +9,15 @@
 // Area: Privacy/RLS), correctness.txt (Area: Correctness). They are read from Linear by
 // the session that runs this; the script reads no network.
 //
-//   node --experimental-strip-types scripts/steward/selfMerge-replay.ts --prs 1568,1623-1650 --evidence <dir> [--labels <dir>] [--json <out>]
+//   node --experimental-strip-types scripts/steward/selfMerge-replay.ts --prs 1568,1623-1650 --evidence <dir> [--labels <dir>] [--built] [--json <out>]
 //
 // --prs (CUL-2993, PR-36) replays named PRs through today's rule and the candidate rule
 // (A12, candidateMerge.ts) side by side. <dir> holds, per PR, what the session read from
 // GitHub and Linear: <n>.json ({ "sha": merge commit or null, "title", "issues": [...] }),
+// With --built (CUL-2994, PR-37) two more columns judge each PR by the gate as built: once on
+// its body as written (its fixed `Review:` lines, at its merged head), and once with each
+// verdict the prose reader read rewritten as a fixed line at that head (what the rule frees
+// once `/wrap --dispatched` writes the lines).
 // <n>.body.md (the PR body) and <n>.plan.md (the plan comments on its issues; absent, or
 // opening `NO PLAN COMMENT`, reads as no plan). Without --labels, today's column says
 // the labels are unread; it never reads them as none.
@@ -28,7 +32,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { CLINICAL_WORDS } from '../kept/kept.ts';
-import { replayRow } from './candidateMerge.ts';
+import { readReviews, replayRow } from './candidateMerge.ts';
 import { readLanding } from './landing.ts';
 import { selfMerge } from './selfMerge.ts';
 
@@ -187,7 +191,7 @@ function replayPrs(spec: string, dir: string) {
     ? [['Gate: clinical', 'clinical.txt'], ['Live harm', 'liveharm.txt'], ['Gate: privacy', 'privacy.txt'], ['Area: Correctness', 'correctness.txt']].map(([l, f]) => [l, ids(f)])
     : null;
   const esc = (t: string) => t.replace(/\|/g, '\\|').replace(/\n/g, ' ');
-  type Out = { pr: number; title: string; merged: boolean; files: string[]; deploys: string[]; today: string; todayReasons: string[]; candidate: string; candidateReasons: string[]; reviews: { review: string; named: boolean; verdict: string; quote: string }[]; outside: string[] };
+  type Out = { pr: number; title: string; merged: boolean; files: string[]; deploys: string[]; today: string; todayReasons: string[]; candidate: string; candidateReasons: string[]; reviews: { review: string; named: boolean; verdict: string; quote: string }[]; outside: string[]; built?: { verdict: string; reasons: string[] }; asLines?: { verdict: string; reasons: string[] } };
   const out: Out[] = [];
   for (const pr of prs) {
     const meta = JSON.parse(read(`${pr}.json`) ?? 'null') as { sha: string | null; title: string; issues: string[] } | null;
@@ -201,7 +205,22 @@ function replayPrs(spec: string, dir: string) {
     const { deploys, deployUnread } = deploysOf(meta.sha);
     const labels = labelSets ? [...new Set(labelSets.filter(([, s]) => meta.issues.some((i) => s.has(i))).map(([l]) => l))] : null;
     const r = replayRow({ files, changedLines, deploys, deployUnread: deployUnread || undefined, labels, body: read(`${pr}.body.md`), plan: plan && !/^NO PLAN COMMENT/.test(plan.trim()) ? plan : null });
-    out.push({ pr, title: meta.title, merged: true, files, deploys, today: r.today.verdict, todayReasons: r.today.reasons, candidate: r.candidate.verdict, candidateReasons: r.candidate.reasons, reviews: r.candidate.reviews, outside: r.candidate.outside });
+    const row: Out = { pr, title: meta.title, merged: true, files, deploys, today: r.today.verdict, todayReasons: r.today.reasons, candidate: r.candidate.verdict, candidateReasons: r.candidate.reasons, reviews: r.candidate.reviews, outside: r.candidate.outside };
+    if (args.includes('--built')) {
+      const body = read(`${pr}.body.md`);
+      const planText = plan && !/^NO PLAN COMMENT/.test(plan.trim()) ? plan : null;
+      const at = meta.sha.slice(0, 9);
+      // The merged head is the commit every line is read at: nothing moved after it.
+      const built = (b: string | null) => selfMerge({ files, deploys, deployUnread: deployUnread || undefined, changedLines, labels, applied: null, plan: planText, body: b, afterReview: { [at]: [] } });
+      const lines = readReviews(body, planText).filter((x) => ['PASS', 'FAIL', 'BROKEN'].includes(x.verdict)).map((x) => `Review: ${x.review} · ${x.verdict} · at ${at} · pass 1 of 1`);
+      // A `Review:` line in a body as written names its own sha, which is not the squash
+      // commit; the literal column keeps it, and it holds unless it is that commit.
+      const b = built(body);
+      row.built = { verdict: b.verdict, reasons: b.reasons };
+      const a = built(body === null ? null : `${body.split('\n').filter((l) => !/review\s*:/i.test(l)).join('\n')}\n${lines.join('\n')}\n`);
+      row.asLines = { verdict: a.verdict, reasons: a.reasons };
+    }
+    out.push(row);
     process.stderr.write('.');
   }
   process.stderr.write('\n');
@@ -224,6 +243,12 @@ function replayPrs(spec: string, dir: string) {
   for (const o of out) {
     const rev = o.reviews.map((r) => `${r.review}${r.named ? '' : ' (not named)'}: ${r.verdict}`).join('; ') || '—';
     lines.push(`| #${o.pr} | ${esc(o.title.replace(/\s*\(#\d+\)\s*$/, ''))} | ${o.merged ? o.files.length : '—'} | ${short(o.today)} | ${short(o.candidate)} | ${esc(o.candidateReasons.join('; ') || '—')} | ${esc(rev)} |`);
+  }
+  if (args.includes('--built')) {
+    const b = (f: (o: Out) => string | undefined) => merged.filter((o) => f(o) === 'open').length;
+    lines.push('', `Built rule (CUL-2994): ${b((o) => o.built?.verdict)} of ${merged.length} merge themselves on their bodies as written; ${b((o) => o.asLines?.verdict)} would, with each prose verdict written as a fixed line at the merged head.`, '');
+    lines.push('| PR | built, as written | built, verdicts as fixed lines | why it holds (as fixed lines) |', '|---|---|---|---|');
+    for (const o of merged) lines.push(`| #${o.pr} | ${short(o.built?.verdict ?? '—')} | ${short(o.asLines?.verdict ?? '—')} | ${esc((o.asLines?.reasons ?? []).join('; ') || '—')} |`);
   }
   lines.push('', 'The review verdicts as read, with the words they were read from:', '');
   for (const o of merged) for (const r of o.reviews) lines.push(`- #${o.pr} ${r.review}${r.named ? '' : ' (not named)'}: **${r.verdict}**. "${esc(r.quote)}"`);

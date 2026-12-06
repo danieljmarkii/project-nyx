@@ -8,31 +8,42 @@
 // and labels, never by the authoring session's own judgment of its risk; unsure counts as
 // held; the approval is pinned to the head the check ran on. No size cap.
 //
-// WHAT IS HELD (every hit is a reason; one is enough). Tightened after the first
-// adversarial pass (2026-11-25), which opened six clinical changes on the first list:
-//   1. the gate's own files: hooks, settings, every workflow, the deploy scripts,
-//      scripts/steward/ and scripts/kept/, jest and babel config, mocks, and the files
-//      that say who may merge;
+// WHAT IS HELD since A12 (PM, 2026-12-06, "go a, in place"; amended A19 and A20, CUL-2994).
+// The kept list says which DECISIONS are the PM's; it no longer says which MERGES are. In the
+// Correct the visit pilot the deny list held 28 of 28 PRs and the PM's typed merge protected
+// nothing the plan and the reviewers had not decided. So:
+//   KEPT, a hold whatever the reviews say (one is enough):
+//   1. the gate's own files: hooks, settings, every workflow, the deploy scripts and the
+//      deploy manifest, scripts/steward/ and scripts/kept/, jest and babel config, mocks,
+//      and the files that say who may merge;
 //   2. a migration or any SQL, unless the PM typed `apply <NNN>` for exactly that number
 //      and the PR is that one migration (plus its session record): `apply` is the word;
-//   3. every file the kept list (scripts/kept/kept.ts, PR-30) calls stakes by path;
-//   4. all of supabase/; and any deploy of a function OPEN_FUNCTIONS does not name (none
-//      is named: every function today is clinical or privacy, `_shared/http.ts` included,
-//      which keeps a hung read off the degrade-to-benign path);
 //   5. CLAUDE.md, .claude/rules/ and .claude/agents/, every skill, the docs a reviewer or
 //      rule names as the standard (CUL-3002), every guard but the budget and filing ones,
-//      research briefs, and a doc named for a clinical or privacy surface: what future
-//      clinical work is held to;
-//   6. every product file OPEN_PRODUCT (one layout file, CUL-2911) does not name: screens, mechanics and the
-//      UI mechanics list included, since the second adversarial pass found that list on
-//      the write, sync and deletion paths; patches, end to end flows, every command file
-//      and the planning scripts are gate files (rule 1);
-//   7. any changed line in product code with a clinical word, quoted or not;
-//   8. a named issue labelled Gate: clinical, Gate: privacy, Area: Privacy/RLS,
-//      Area: Correctness or Live harm, however spelled; labels not passed, or passed empty
-//      (`none` is how a session says there are none);
+//      research briefs, a doc named for a clinical or privacy surface, code or data under
+//      docs/, and supabase/ outside functions and migrations: what future clinical work is
+//      held to, or what the list cannot place;
 //   9. a deploy while the 1.2.0 checkpoint is on, or one the check cannot read.
-//
+//   LIFTED (A12): rule 3 (kept stakes by path), rule 4 for functions, rule 6 (product files
+//   outside OPEN_PRODUCT), rule 7 (clinical words and imports on a changed line), rule 8
+//   (labels, or labels not passed). A hit on one no longer holds by itself: it means the
+//   landing opens only on rules 10 and 11, which a landing with no such hit never needs
+//   (Team call on CUL-2994: what opens today stays open without a review line).
+//   10. Held unless every review the plan names ended PASS, read only from fixed lines in
+//       the PR body as GitHub holds it (CUL-3004; written by `/wrap --dispatched`):
+//         Review: <agent> · PASS|FAIL|BROKEN · at <sha> · pass <n> of <m>
+//       A review's decisive line is its highest pass, the loudest at a tie. Held: no plan or
+//       no body read; a plan naming no review (A19); a named review with no line; a line
+//       for any review ending FAIL or BROKEN; a line starting `Review:` that does not parse;
+//       a sha that is not a commit on this branch; a file the PR changes that moved after
+//       the sha and is not a test. A residual that can drop, soften or delay a warning is
+//       never PASS (CLAUDE.md's two pass rule), so it is written FAIL.
+//   11. Held when the diff touches a product file, or any file a lifted rule placed, that
+//       the plan does not name. A file under the
+//       body's `## Along the way`, or a test beside a named file in its folder, counts as
+//       named only when rule 10 found nothing (every named review PASS at the head, or
+//       tests only after it).
+
 // THE 1.2.0 CHECKPOINT (the amendment's fix 1). The check after a self merged deploy
 // (CUL-2885) catches a function that stops answering, not one that answers wrongly, and
 // until L2 to L4 on CUL-2859 are ruled there is no crash data and no kill switch. So once
@@ -46,19 +57,24 @@
 // STATED BLIND SPOTS (C-38):
 //   - `applied` is the session's statement that the PM typed `apply <NNN>` and that
 //     `list_migrations` shows it applied; the check cannot read the database.
-//   - Labels are what the session passes; leaving them out holds, passing a short list
-//     does not. The replay (CUL-2874's PR) found every labelled PR already held by path.
-//   - Rule 7 reads words, not meaning, and the import hold reads import lines only. A
-//     change inside an opened file that moves a record without a clinical word, and without
-//     a new import, merges itself; CUL-2911's two adversarial passes found that reachable
-//     for six of the seven files first ruled, so those six hold. The opened file's own test
-//     opens with it, so its pins can be loosened in the same PR. lib/fabFootprint.ts's floor
-//     is read from the file by the held tests too, so an inset can fall to 0 (the last row
-//     sits partly under the + button: a visible fault, no record hidden).
+//   - The plan is prose. The gate reads it loud: every review it mentions, in plain words
+//     too, is required; a sentence speaking of a review it cannot place holds; and a
+//     sentence with a negation or a read word names no file.
+//   - A `Review:` line, like the plan, is the authoring session's own text: the gate checks
+//     its form, that its sha is a commit on this branch, and that nothing but tests moved
+//     after it, never that a reviewer wrote it. Which reviews a row needs is what its plan
+//     names; a plan naming the wrong reviewer passes (PR-38's fork question is the stop).
+//     A test changed after the review can loosen a pin; A20 counts it as reviewed.
+//   - The plan is the file the session passes (--plan), its copy of the plan comment on the
+//     issue; the check cannot read Linear. A bare file name in a plan names the one changed
+//     file carrying it, wherever it sits.
+//   - Labels, clinical words and imports now only decide whether rules 10 and 11 apply;
+//     NAME_STEMS still names a clinical or privacy doc for rule 5.
 //   - PUBLIC_BUILD_SHIPPED is flipped by a person at release. A release that forgets the
 //     flip leaves deploys self merging; CUL-2859's release checklist carries the line.
 
 import { CLINICAL_WORDS, keptOf, NAME_STEMS } from '../kept/kept.ts';
+import { gateReviews, isTest, outsidePlan, type Review, REVIEW_NAMES, unplacedReviews } from './planRead.ts';
 
 // ---- the 1.2.0 checkpoint -----------------------------------------------------------
 /** True from the day the first public (App Store) build ships. Flipped by the release. */
@@ -79,12 +95,18 @@ export type SelfMergeInput = {
   labels: string[] | null; // the named issues' labels; null when the session passed none
   applied?: string | null; // the migration number the PM typed `apply` for
   release?: Release; // the checkpoint; RELEASE unless a test says otherwise
+  plan?: string | null; // the row's plan comment (--plan); null or absent when not passed
+  body?: string | null; // the PR body as GitHub holds it (--pr); null or absent when not read
+  // Per sha a `Review:` line names: the files this PR changes that moved after that commit,
+  // or why the commit could not be placed on this branch. selfMerge-cli.ts reads it from git.
+  afterReview?: Record<string, string[] | string>;
 };
 
-export type SelfMerge = { verdict: 'open' | 'held'; reasons: string[]; deploys: boolean };
+// `reasons` hold. `lifted` are the A12-lifted hits that sent the landing to rules 10 and 11.
+export type SelfMerge = { verdict: 'open' | 'held'; reasons: string[]; lifted: string[]; deploys: boolean };
 
 // ---- 1. the gate's own files ----------------------------------------------------------
-const GATE = /^patches\/|^\.maestro\/|^e2e\/|^scripts\/(dispatch|sweep|groom|ci)\/|^\.claude\/commands\/|^\.claude\/hooks\/|^(jest|babel|metro)[\w.-]*\.js$|(^|\/)__mocks__\/|^\.claude\/settings[^/]*\.json$|^\.github\/workflows\/|^\.githooks\/|^scripts\/deploy-edge\.sh$|^scripts\/edge-deploy\/|^scripts\/steward\/|^scripts\/kept\/|^\.claude\/skills\/steward\/|^\.claude\/commands\/(dispatch|wrap)\.md$|^jest\.config\.js$|^package(-lock)?\.json$|^tsconfig\.json$|^guards\/(mergeCheck|fixtureRoot|fixtureDiscipline)\b/;
+const GATE = /^patches\/|^\.maestro\/|^e2e\/|^scripts\/(dispatch|sweep|groom|ci)\/|^\.claude\/commands\/|^\.claude\/hooks\/|^(jest|babel|metro)[\w.-]*\.js$|(^|\/)__mocks__\/|^\.claude\/settings[^/]*\.json$|^\.github\/workflows\/|^\.githooks\/|^scripts\/deploy-edge\.sh$|^scripts\/edge-deploy\/|^scripts\/steward\/|^scripts\/kept\/|^\.claude\/skills\/steward\/|^\.claude\/commands\/(dispatch|wrap)\.md$|^jest\.config\.js$|^package(-lock)?\.json$|^tsconfig\.json$|^guards\/(mergeCheck|fixtureRoot|fixtureDiscipline)\b|^supabase\/functions\/deploy-manifest\.json$/;
 
 // ---- 4. supabase/functions, function by function ------------------------------------
 // Every function deployed today, and why it is held. A function or folder not listed is
@@ -195,31 +217,133 @@ const ROOT_PROSE = /^[^/]+\.(md|txt)$/;
 const MIGRATION = /^supabase\/migrations\/|\.sql$/;
 const migrationNumber = (f: string) => (f.match(/^supabase\/migrations\/0*(\d+)_/) ?? [])[1] ?? null;
 
-/** Why one file holds the merge, or null when it is open. `applied` is checked by the caller. */
-export function fileHold(f: string): string | null {
-  if (GATE.test(f)) return 'the gate\'s own files';
-  if (MIGRATION.test(f)) return 'a migration (merges on the PM\'s `apply <NNN>`)';
+/** Why one file holds the merge, and whether A12 keeps it (rules 1, 2, 5) or lifted it
+ *  (rules 3, 4, 6: it opens on rules 10 and 11); null when it is open. */
+export function heldFile(f: string): { why: string; kept: boolean } | null {
+  const kept = (why: string) => ({ why, kept: true });
+  if (GATE.test(f)) return kept('the gate\'s own files');
+  if (MIGRATION.test(f)) return kept('a migration (merges on the PM\'s `apply <NNN>`)');
   const fn = f.match(/^supabase\/functions\/([^/]+)/);
-  if (fn) return FUNCTIONS[fn[1]] ?? `an Edge Function the list does not name (${fn[1]})`;
-  if (f.startsWith('supabase/')) return 'server configuration the list does not place (supabase/)';
-  if (GUARDIANS.test(f)) return 'a rule, reviewer or skill that clinical or privacy work is held to';
-  if (f.startsWith('guards/')) return OPEN_GUARDS.has(f) ? null : 'a guard (guards are held; only the instruction budget and filing guards open)';
-  if (f.startsWith('docs/research/')) return 'a clinical research brief';
+  if (fn) return { why: FUNCTIONS[fn[1]] ?? `an Edge Function the list does not name (${fn[1]})`, kept: false };
+  if (f.startsWith('supabase/')) return kept('server configuration the list does not place (supabase/)');
+  if (GUARDIANS.test(f)) return kept('a rule, reviewer or skill that clinical or privacy work is held to');
+  if (f.startsWith('guards/')) return OPEN_GUARDS.has(f) ? null : kept('a guard (guards are held; only the instruction budget and filing guards open)');
+  if (f.startsWith('docs/research/')) return kept('a clinical research brief');
   // Docs that are not prose can be test fixtures (a vet report snapshot a test imports).
-  if (/^docs\/.+\.(tsx?|jsx?|mjs|json|py|sh|sql)$/.test(f)) return 'code or data under docs/ (a test can import it)';
+  if (/^docs\/.+\.(tsx?|jsx?|mjs|json|py|sh|sql)$/.test(f)) return kept('code or data under docs/ (a test can import it)');
   if (/^docs\/.+\.md$/.test(f) && !f.startsWith('docs/sessions/')) {
     const hit = stemHit(f.slice('docs/'.length));
-    if (hit) return `a spec or doc over a ${hit.why} (by name)`;
-    if (REQUIREMENTS.test(f)) return 'a rule, reviewer or skill that clinical or privacy work is held to';
+    if (hit) return kept(`a spec or doc over a ${hit.why} (by name)`);
+    if (REQUIREMENTS.test(f)) return kept('a rule, reviewer or skill that clinical or privacy work is held to');
   }
   if (ROOT_PROSE.test(f)) return null;
   const stakes = keptOf({ files: [f] }).reasons.filter((r) => r.startsWith('stakes: ')).map((r) => r.slice('stakes: '.length));
-  if (stakes.length) return stakes.join('; ');
+  if (stakes.length) return { why: stakes.join('; '), kept: false };
   if (PRODUCT.test(f) && !(f.replace(/\.test(\.\w+)$/, '$1') in OPEN_PRODUCT)) {
     const hit = stemHit(f);
-    return hit ? `${hit.why} (by its whole name)` : 'product code OPEN_PRODUCT does not name (a screen or a mechanic is held whatever its words)';
+    return { why: hit ? `${hit.why} (by its whole name)` : 'product code OPEN_PRODUCT does not name (a screen or a mechanic)', kept: false };
   }
-  return null;
+  if (PRODUCT.test(f) || /^(scripts|docs|guards)\//.test(f)) return null;
+  // Anything else nothing places (`assets/`, a JSON the app bundles; adversarial pass 2) is
+  // uncertain, and uncertain needs its reviews.
+  return { why: 'a path the list does not place (it may ship in the app)', kept: false };
+}
+
+/** Why one file holds the merge, kept or lifted, or null when it is open (the replay's view). */
+export const fileHold = (f: string): string | null => heldFile(f)?.why ?? null;
+
+// ---- 10. the fixed verdict line (CUL-3004) ---------------------------------------------------
+export type ReviewLine = { review: Review; verdict: 'PASS' | 'FAIL' | 'BROKEN'; sha: string; pass: number; of: number };
+const AGENTS = REVIEW_NAMES.map(([r]) => r).join('|');
+const REVIEW_LINE = new RegExp(`^Review: (${AGENTS}) · (PASS|FAIL|BROKEN) · at ([0-9a-f]{7,40}) · pass ([1-9]\\d*) of ([1-9]\\d*)$`);
+const LOUD = { PASS: 0, FAIL: 1, BROKEN: 2 };
+
+/** Every `Review:` line in a body; `bad` is each line that opens with the word and does not
+ *  parse (a list marker, bold, a quote, a code span or a pass past its count included). */
+export function reviewLines(body: string): { lines: ReviewLine[]; bad: string[] } {
+  const lines: ReviewLine[] = [];
+  const bad: string[] = [];
+  for (const raw of body.split('\n')) {
+    const l = raw.replace(/\r$/, '').trimEnd();
+    // Anywhere on the line: `1. Review:`, `_Review:_`, `Pass 2 Review:` (adversarial pass 2).
+    if (!/review\s*:/i.test(l)) continue;
+    const m = REVIEW_LINE.exec(l);
+    if (!m || Number(m[4]) > Number(m[5])) bad.push(l.trim());
+    else lines.push({ review: m[1] as Review, verdict: m[2] as ReviewLine['verdict'], sha: m[3], pass: Number(m[4]), of: Number(m[5]) });
+  }
+  return { lines, bad };
+}
+
+/** Each review's decisive line: its highest pass, the loudest verdict at a tie. */
+export function decisive(lines: ReviewLine[]): Map<Review, ReviewLine> {
+  const out = new Map<Review, ReviewLine>();
+  for (const l of lines) {
+    const prev = out.get(l.review);
+    if (!prev || l.pass > prev.pass || (l.pass === prev.pass && LOUD[l.verdict] > LOUD[prev.verdict])) out.set(l.review, l);
+  }
+  return out;
+}
+
+/** The body's `## Along the way` section, or '' when it has none. */
+export function alongTheWay(body: string): string {
+  const out: string[] = [];
+  let on = false;
+  for (const l of body.split('\n')) {
+    if (/^#{1,6}\s/.test(l)) on = /^#{1,6}\s*Along the way\b/i.test(l);
+    else if (on) out.push(l);
+  }
+  return out.join('\n');
+}
+
+/** Rules 10 and 11, for a landing a lifted rule sent here. */
+function reviewHolds(input: SelfMergeInput, files: string[]): string[] {
+  const plan = input.plan ?? null;
+  const body = input.body ?? null;
+  const out: string[] = [];
+  if (plan === null) out.push('rule 10: no plan was passed (--plan), so the reviews and files the row names are unread');
+  if (body === null) out.push('rule 10: the PR body was not read (--pr), so no `Review:` line is');
+  const named = plan === null ? [] : gateReviews(plan);
+  if (plan !== null && !named.length) out.push('rule 10: the plan names no review (A19: the plan names its reviews, or the PM merges)');
+  for (const u of plan === null ? [] : unplacedReviews(plan)) out.push(`rule 10: the plan names a review the gate cannot place: "${u.slice(0, 120)}"`);
+  const { lines, bad } = body === null ? { lines: [], bad: [] } : reviewLines(body);
+  for (const b of bad) out.push(`rule 10: a \`Review:\` line the gate cannot read: "${b.slice(0, 120)}"`);
+  const last = decisive(lines);
+  // A review's lines agree on how many passes there were, and adversarial review stops at
+  // two (CLAUDE.md): a third pass's PASS over a second's FAIL is past the cap (pass 1).
+  for (const r of last.keys()) {
+    const counts = new Set(lines.filter((x) => x.review === r).map((x) => x.of));
+    if (counts.size > 1) out.push(`rule 10: review ${r}'s lines disagree on its number of passes (${[...counts].join(', ')})`);
+    if (r === 'adversarial-reviewer' && Math.max(...counts) > 2) out.push('rule 10: adversarial-reviewer ran past the two pass cap');
+  }
+  for (const r of new Set<Review>([...named, ...last.keys()])) {
+    const l = last.get(r);
+    if (!l) {
+      out.push(`rule 10: review ${r} is named in the plan and the body has no \`Review:\` line for it`);
+      continue;
+    }
+    if (l.verdict !== 'PASS') {
+      out.push(`rule 10: review ${r} ended ${l.verdict} (pass ${l.pass} of ${l.of})`);
+      continue;
+    }
+    const after = input.afterReview?.[l.sha];
+    if (after === undefined) out.push(`rule 10: review ${r}'s commit ${l.sha} was not read`);
+    else if (typeof after === 'string') out.push(`rule 10: review ${r}'s commit ${l.sha} ${after}`);
+    else {
+      const moved = after.filter((f) => !isTest(f));
+      if (moved.length) out.push(`rule 10: review ${r} read ${l.sha}, and ${moved.slice(0, 4).join(', ')}${moved.length > 4 ? `, and ${moved.length - 4} more` : ''} changed after it`);
+    }
+  }
+  // Rule 11. Along the way and co-located tests count only when every named review is PASS
+  // at the head (A20); otherwise the PR is held anyway, and the plan alone names files.
+  if (plan !== null) {
+    const atHead = out.length === 0;
+    // Every file a lifted rule placed, product or not (`index.ts`, `app.json`; pass 1).
+    const product = files.filter((f) => PRODUCT.test(f) || heldFile(f)?.kept === false);
+    let outside = outsidePlan(product, plan, atHead ? 'gate' : 'none', true);
+    if (atHead && body !== null && outside.length) outside = outsidePlan(outside, alongTheWay(body), 'none', true);
+    if (outside.length) out.push(`rule 11: outside the plan's files: ${outside.slice(0, 6).join(', ')}${outside.length > 6 ? `, and ${outside.length - 6} more` : ''}`);
+  }
+  return out;
 }
 
 export function selfMerge(input: SelfMergeInput): SelfMerge {
@@ -248,37 +372,40 @@ export function selfMerge(input: SelfMergeInput): SelfMerge {
     );
   }
 
+  const lifted: string[] = [];
   for (const f of files) {
     if (applyCovers && MIGRATION.test(f)) continue;
-    const why = fileHold(f);
-    if (why) reasons.push(`${f}: ${why}`);
+    const h = heldFile(f);
+    if (h) (h.kept ? reasons : lifted).push(`${f}: ${h.why}`);
   }
 
   // Any changed line, quoted or not: JSX text and a template literal's middle line carry
   // no quote. Mostly it reaches the UI mechanics files, since other product code holds.
   const clinicalLines = (input.changedLines ?? []).filter((l) => PRODUCT.test(l.file) && CLINICAL_WORDS.test(l.line));
   const byFile = new Set(clinicalLines.map((l) => l.file));
-  for (const f of byFile) reasons.push(`${f}: a changed line holds a clinical word (owner or vet facing health text)`);
+  for (const f of byFile) lifted.push(`${f}: a changed line holds a clinical word (owner or vet facing health text)`);
   const importFiles = new Set((input.changedLines ?? []).filter((l) => l.file in OPEN_PRODUCT && IMPORT_LINE.test(l.line)).map((l) => l.file));
-  for (const f of importFiles) reasons.push(`${f}: an opened file changes an import (a new dependency is not what the PM opened)`);
+  for (const f of importFiles) lifted.push(`${f}: an opened file changes an import (a new dependency is not what the PM opened)`);
 
-  if (input.labels === null) reasons.push('the named issues\' labels were not passed (--labels), so a clinical or Live harm label is unread');
+  if (input.labels === null) lifted.push('the named issues\' labels were not passed (--labels), so a clinical or Live harm label is unread');
   else {
     for (const l of input.labels) {
       const name = HELD_LABELS[labelKey(l)];
-      if (name) reasons.push(`a named issue is labelled ${name}`);
+      if (name) lifted.push(`a named issue is labelled ${name}`);
     }
   }
 
   const open = input.openFunctions ?? OPEN_FUNCTIONS;
   for (const fn of input.deploys) {
-    if (!(fn in open)) reasons.push(`deploys ${fn}: ${FUNCTIONS[fn] ?? 'a function the list does not name'}; a deploy merges itself only for a function OPEN_FUNCTIONS names`);
+    if (!(fn in open)) lifted.push(`deploys ${fn}: ${FUNCTIONS[fn] ?? 'a function the list does not name'}; a deploy merges itself only for a function OPEN_FUNCTIONS names`);
   }
   if (input.deployUnread) reasons.push(`what this merge deploys is unread or owed: ${input.deployUnread}`);
   if (deploys && release.shipped && !release.reconfirmed) {
     reasons.push('the 1.2.0 checkpoint: the first public build shipped, so a change that deploys waits for the PM to reconfirm self merge');
   }
 
+  // A12: a lifted hit holds no longer by itself; it sends the landing to its reviews and plan.
+  if (lifted.length) reasons.push(...reviewHolds(input, files));
   const unique = [...new Set(reasons)];
-  return { verdict: unique.length ? 'held' : 'open', reasons: unique, deploys };
+  return { verdict: unique.length ? 'held' : 'open', reasons: unique, lifted: [...new Set(lifted)], deploys };
 }

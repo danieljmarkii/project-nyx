@@ -925,8 +925,8 @@ describe('scripts/steward/merge-check.sh', () => {
       const held = session(fx, 'claude/held', { 'supabase/functions/fn-held/index.ts': 'export const held = 2;\n' });
       const r = check(held);
       expect(r.out).toContain('production: landing deploys no Edge Function');
-      // Deploying nothing does not open it: an Edge Function is on the deny list (CUL-2874).
-      expect(r.out).toContain('  held      supabase/functions/fn-held/index.ts: an Edge Function the list does not name (fn-held)\n');
+      // Deploying nothing does not open it: an Edge Function opens only on its reviews (A12).
+      expect(r.out).toContain('  held      rule 10: no plan was passed (--plan)');
       expect(r.code).toBe(2);
 
       const release = session(fx, 'claude/release', { 'supabase/functions/deploy-manifest.json': JSON.stringify({ holds: {} }) });
@@ -1073,19 +1073,41 @@ describe('scripts/steward/merge-check.sh', () => {
       return fx;
     }
 
-    // A deploying copy change opens only for a function OPEN_FUNCTIONS names, and none is
-    // named today (every function is clinical or privacy): the pure suite proves the open
-    // side with a function the test opens; end to end, a deploy holds and says why.
-    it('a deploy holds until the PM opens its function, and says which', () => {
+    /**
+     * A12 (CUL-2994): this branch's PR #900 as GitHub holds it, its body carrying `lines`, and
+     * the plan comment saved to a file. Returns the args and env merge-check needs.
+     */
+    function reviewed(s: string, lines: string[], plan: string, own: { sha?: string } = {}): { args: string[]; env: Record<string, string> } {
+      const dir = path.join(root, `reviewed-${(seq += 1)}`);
+      fs.mkdirSync(dir, { recursive: true });
+      const slug = git(s, ['remote', 'get-url', 'origin']).trim().replace(/\.git\/?$/, '').replace(/\/+$/, '').replace(/^.*[:/]([^/:]+\/[^/:]+)$/, '$1');
+      const body = `## What changed\n\nWhy.\n\n## Definition of Done\n\n${lines.join('\n')}\n`;
+      fs.writeFileSync(path.join(dir, '900.json'), JSON.stringify({ number: 900, title: 'Work', body, state: 'open', base: { ref: 'main' }, head: { sha: own.sha ?? head(s), ref: 'claude/work', repo: { full_name: slug } }, merge_commit_sha: null }));
+      const planFile = path.join(dir, 'plan.md');
+      fs.writeFileSync(planFile, plan);
+      return { args: ['--pr', '900', '--plan', planFile], env: { FAKE_GH_PULLS: dir } };
+    }
+    const head = (dir: string) => git(dir, ['rev-parse', 'HEAD']).trim();
+    const at = (s: string) => head(s).slice(0, 9);
+
+    // Every function is clinical or privacy, so a deploy is a lifted hit: it merges on the
+    // reviews its plan names and not without them (A12 lifted rule 4 for functions).
+    it('a deploy holds without its reviews, and merges itself on a PASS at the head', () => {
       const fx = withFns();
-      const s = session(fx, 'claude/copy', { 'lib/fonts.ts': "export const say = 'That did not save. Try again.';\n", 'lib/utils.ts': "export const say = 'That did not save. Try again.';\n" });
+      const s = session(fx, 'claude/copy', { 'lib/utils.ts': "export const say = 'That did not save. Try again.';\n" });
       const r = check(s);
       expect(r.out).toContain("production: landing it is a production write; a self-merge waits for the PM's typed merge");
-      expect(r.out).toContain('  held      deploys generate-signal: clinical (the detection engine); a deploy merges itself only for a function OPEN_FUNCTIONS names');
+      expect(r.out).toContain('  held      rule 10: no plan was passed (--plan)');
       expect(r.code).toBe(2);
+      const ok = reviewed(s, [`Review: code-reviewer · PASS · at ${at(s)} · pass 1 of 1`], '**Plan** Edit `lib/utils.ts`. **Reviews.** `code-reviewer`.');
+      const o = check(s, ok.args, ok.env);
+      expect(o.out).toContain('self-merge: open\n  reviewed  ');
+      expect(o.out).toContain('  deploys   generate-signal');
+      expect(lastLine(o.out)).toBe('MERGE CHECK: CLEAN');
+      expect(o.code).toBe(0);
     });
 
-    it('a change that deploys nothing on open paths merges itself', () => {
+    it('a change that deploys nothing on open paths merges itself, with no review line', () => {
       const fx = withFns();
       const s = session(fx, 'claude/fonts', { 'docs/notes.md': 'notes\n', 'docs/sessions/2026-11-26-x.md': 'record\n' });
       const r = check(s);
@@ -1094,36 +1116,95 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(r.code).toBe(0);
     });
 
-    it('a clinical path never qualifies, deploying or not', () => {
+    it('a clinical path merges on its reviews and its plan, and holds on anything short of them', () => {
       const fx = withFns();
       const s = session(fx, 'claude/clinical', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n" });
+      const plan = '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.';
       const r = check(s);
       expect(r.out).toContain("production: landing it is a production write; a self-merge waits for the PM's typed merge");
-      expect(r.out).toContain('self-merge: held\n  held      lib/signalCopy.ts: clinical surface (by name)');
       expect(r.out).toContain('never cleared in writing');
       expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
       expect(r.code).toBe(2);
 
-      // A screen that deploys nothing still holds on a clinical string it changes.
-      const t = session(fx, 'claude/screen', { 'components/home/HomeHeader.tsx': 'export const t = <Text>Vomited twice today</Text>;\n' });
-      const q = check(t);
-      expect(q.out).toContain('production: landing deploys no Edge Function and edits no gate file');
-      expect(q.out).toContain('  held      components/home/HomeHeader.tsx: product code OPEN_PRODUCT does not name');
-      expect(q.out).toContain('  held      components/home/HomeHeader.tsx: a changed line holds a clinical word');
-      expect(q.code).toBe(2);
+      const pass = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 2 of 2`], plan);
+      const o = check(s, pass.args, pass.env);
+      expect(o.out).toContain('self-merge: open\n  reviewed  lib/signalCopy.ts: ');
+      expect(o.code).toBe(0);
+
+      const fail = reviewed(s, [`Review: adversarial-reviewer · FAIL · at ${at(s)} · pass 2 of 2`], plan);
+      expect(check(s, fail.args, fail.env).out).toContain('  held      rule 10: review adversarial-reviewer ended FAIL (pass 2 of 2)');
+      const prose = reviewed(s, [`Adversarial: PASS at ${at(s)}, two passes, nothing quiet.`], plan);
+      expect(check(s, prose.args, prose.env).out).toContain('has no `Review:` line for it');
+      const none = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 1 of 1`], '**Plan** Edit `lib/signalCopy.ts`.');
+      expect(check(s, none.args, none.env).out).toContain('  held      rule 10: the plan names no review');
+      const outside = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 1 of 1`], '**Plan** Edit `lib/other.ts`. **Reviews.** `adversarial-reviewer`.');
+      expect(check(s, outside.args, outside.env).out).toContain("  held      rule 11: outside the plan's files: lib/signalCopy.ts");
+      // A body GitHub holds at another head is not this PR's body.
+      const stale = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 1 of 1`], plan, { sha: 'e'.repeat(40) });
+      expect(check(s, stale.args, stale.env).out).toMatch(/rule 10: the PR body was not read \(--pr\), so no `Review:` line is \(#900's head on GitHub is eeeeeee/);
     });
 
-    it('labels left out hold, and a Live harm label holds open paths', () => {
+    it('a review that read an earlier commit holds unless only tests changed after it', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/later', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n" });
+      const first = at(s);
+      const plan = '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.';
+      write(s, 'lib/signalCopy.test.ts', 'it("x", () => {});\n');
+      commitAll(s, 'a test after the review');
+      const tests = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${first} · pass 1 of 1`], plan);
+      expect(check(s, tests.args, tests.env).out).toContain('self-merge: open');
+      write(s, 'lib/signalCopy.ts', "export const tier = 'Worth a look';\n");
+      commitAll(s, 'a fix after the review');
+      const moved = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${first} · pass 1 of 1`], plan);
+      expect(check(s, moved.args, moved.env).out).toContain(`  held      rule 10: review adversarial-reviewer read ${first}, and lib/signalCopy.ts changed after it`);
+      const onMain = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${head(fx.mainClone).slice(0, 9)} · pass 1 of 1`], plan);
+      expect(check(s, onMain.args, onMain.env).out).toContain('is already on the base');
+      const ghost = reviewed(s, ['Review: adversarial-reviewer · PASS · at abcdef12 · pass 1 of 1'], plan);
+      expect(check(s, ghost.args, ghost.env).out).toContain('commit abcdef12 is not a commit this clone holds');
+      // A commit on another branch: never an ancestor of the head checked.
+      git(s, ['checkout', '--quiet', '-b', 'side', first]);
+      write(s, 'lib/signalCopy.ts', "export const tier = 'Somewhere else';\n");
+      commitAll(s, 'a side commit');
+      const side = at(s);
+      git(s, ['checkout', '--quiet', 'claude/later']);
+      const off = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${side} · pass 1 of 1`], plan);
+      expect(check(s, off.args, off.env).out).toContain(`commit ${side} is not on this branch`);
+    });
+
+    it('a change the review read, taken back out after it, holds', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/undo', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n", 'lib/utils.ts': "export const say = 'Call now.';\n" });
+      const first = at(s);
+      write(s, 'lib/utils.ts', FNS['lib/utils.ts']);
+      commitAll(s, 'take the utils change back out');
+      const r = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${first} · pass 1 of 1`], '**Plan** Edit `lib/signalCopy.ts` and `lib/utils.ts`. **Reviews.** `adversarial-reviewer`.');
+      expect(check(s, r.args, r.env).out).toContain(`read ${first}, and lib/utils.ts changed after it`);
+    });
+
+    it('labels left out send open paths to their reviews, and so does a Live harm label', () => {
       const fx = withFns();
       const s = session(fx, 'claude/copy', { 'docs/notes.md': 'Try again.\n' });
       const unread = check(s, [NO_LABELS]);
-      expect(unread.out).toContain('labels were not passed (--labels)');
+      expect(unread.out).toContain('rule 10: no plan was passed');
       expect(unread.code).toBe(2);
       expect(check(s, ['--labels', '']).code).toBe(2);
       expect(check(s, ['--labels', 'none']).code).toBe(0);
       const harm = check(s, ['--labels', 'Area: Copy/Voice,Live harm']);
-      expect(harm.out).toContain('  held      a named issue is labelled Live harm\n');
+      expect(harm.out).toContain('  held      rule 10: no plan was passed');
       expect(harm.code).toBe(2);
+      const ok = reviewed(s, [`Review: code-reviewer · PASS · at ${at(s)} · pass 1 of 1`], '**Plan** Edit `docs/notes.md`. **Reviews.** `code-reviewer`.');
+      const r = check(s, ['--labels', 'Live harm', ...ok.args], ok.env);
+      expect(r.out).toContain('self-merge: open\n  reviewed  a named issue is labelled Live harm');
+      expect(r.code).toBe(0);
+    });
+
+    it('the gate\'s own files hold whatever the reviews say', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/gate', { 'scripts/steward/selfMerge.ts': 'export const x = 1;\n', 'lib/utils.ts': "export const say = 'x';\n" });
+      const ok = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 2 of 2`], '**Plan** Edit `scripts/steward/selfMerge.ts` and `lib/utils.ts`. **Reviews.** `adversarial-reviewer`.');
+      const r = check(s, ok.args, ok.env);
+      expect(r.out).toContain("  held      scripts/steward/selfMerge.ts: the gate's own files");
+      expect(r.code).toBe(2);
     });
 
     it('an applied, green migration PR merges on `apply` alone; an unapplied one does not', () => {

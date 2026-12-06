@@ -46,9 +46,11 @@
 //     never a gate: PR-37 needs a fixed verdict line (CUL-3004).
 //   - The 1.2.0 checkpoint is read as it stands now, not as it stood at each merge.
 
+import { namedReviews, outsidePlan, type Review, REVIEW_NAMES, sentences } from './planRead.ts';
 import { fileHold, RELEASE, type Release, selfMerge } from './selfMerge.ts';
 
-export type Review = 'adversarial-reviewer' | 'rls-privacy-reviewer' | 'code-reviewer' | 'pm-feature-review' | 'vet-report-cold-read';
+export { namedReviews, outsidePlan, planFiles, type Review, reviewsPart } from './planRead.ts';
+
 export type Verdict = 'PASS' | 'FAIL' | 'BROKEN' | 'N/A' | 'unread' | 'no verdict';
 export type ReviewRead = { review: Review; named: boolean; verdict: Verdict; quote: string };
 
@@ -62,50 +64,7 @@ export type CandidateInput = {
 };
 export type Candidate = { verdict: 'open' | 'held'; reasons: string[]; reviews: ReviewRead[]; outside: string[] };
 
-// ---- the parts of a plan -------------------------------------------------------------------
-const REVIEW_NAMES: [Review, RegExp][] = [
-  ['adversarial-reviewer', /adversarial(-reviewer|\s+(pass|review))/i],
-  ['rls-privacy-reviewer', /rls-privacy-reviewer|\bprivacy (pass|review(er)?)\b/i],
-  ['code-reviewer', /code-reviewer|\bcode review\b/i],
-  ['pm-feature-review', /pm-feature-review|\bproduct review\b/i],
-  ['vet-report-cold-read', /vet-report-cold-read|\bcold read\b/i],
-];
-
-// A part opens on a bold head at a line's start (`**Files.**`, `**Reviewers:**`) and runs
-// to the next bold head that opens a line with no list marker, or to the comment's end.
-function part(plan: string, head: RegExp): string | null {
-  const lines = plan.split('\n');
-  const out: string[] = [];
-  let open = false;
-  for (const l of lines) {
-    const bold = /^\s*\*\*([^*\n]+)\*\*/.exec(l);
-    if (bold) {
-      if (open) break;
-      if (head.test(bold[1])) {
-        open = true;
-        out.push(l.slice(bold.index + bold[0].length));
-        continue;
-      }
-    }
-    if (/^<!-- comment /.test(l) && open) break;
-    if (open) out.push(l);
-  }
-  return open ? out.join('\n') : null;
-}
-
-/** The plan's **Reviews.** part, or null when it has none. */
-export function reviewsPart(plan: string): string | null {
-  return part(plan, /^Review(s|ers)?\b/i);
-}
-
-export function namedReviews(plan: string | null): Review[] {
-  if (!plan) return [];
-  const text = reviewsPart(plan)?.trim() || plan;
-  return REVIEW_NAMES.filter(([, re]) => re.test(text)).map(([r]) => r);
-}
-
 // ---- reading a verdict ---------------------------------------------------------------
-const sentences = (t: string) => t.split(/(?<=[.;])\s+(?=[A-Z*`(])|\n+/).map((s) => s.trim()).filter(Boolean);
 const PASS_MARK = /\b(?:[Pp]ass (\d)\b|(first|second|third) pass\b)/g;
 const ORDINAL: Record<string, number> = { first: 1, second: 2, third: 3 };
 const UPPER = /\b(PASS(?:ED|ES)?|FAIL(?:ED|S)?|BROKEN|HOLDS|NOT READY|CLINIC-READY|SHIP-SHAPED|NEEDS-WORK)\b/;
@@ -264,59 +223,6 @@ export function readReviews(body: string | null, plan: string | null): ReviewRea
   return [...out.values()].map((r) => ({ ...r, named: named.has(r.review) }));
 }
 
-// ---- the files a plan names ------------------------------------------------------------
-const FILE_TOKEN = /[\w@.[\]()$+-]*(?:\/[\w@.[\]()$+-]+)*\.(?:tsx?|jsx?|mjs|json|md|sql|sh|ya?ml|html|txt|toml|patch)\b/g;
-const ROOTS = /^(app|components|constants|hooks|lib|store|supabase|widgets|scripts|guards|docs|\.claude|\.github|patches|e2e)\//;
-const UNTOUCHED = /\b(nothing in|untouched|not touched|not edited|no change to|no edit to|neither file|is not edited|stays? as (it is|is)|not changed|out of scope|stays? out|do not touch|don't touch|left alone|will not edit|won't edit|needs no change|outside my lane|not in this row|not this row's)\b|\bOptions?:/i;
-const base = (f: string) => f.slice(f.lastIndexOf('/') + 1);
-const dir = (f: string) => f.slice(0, f.lastIndexOf('/') + 1);
-const stem = (f: string) => base(f).split('.')[0];
-const isTest = (f: string) => /\.test\.[jt]sx?$/.test(f);
-
-// Parts that name files the row reads or leaves alone, never ones it writes.
-const NOT_WRITTEN = /^(What I (read|found)|Not touched|Untouched|Not in this row|Out of scope|Residual|Scope note|Open PRs|Production today|Other instances|Where the)/i;
-function withoutParts(plan: string): string {
-  const out: string[] = [];
-  let skip = false;
-  for (const l of plan.split('\n')) {
-    const bold = /^\s*(?:\*\*([^*\n]+)\*\*|__([^_\n]+)__|#{1,6}\s+(.+))/.exec(l);
-    if (bold) skip = NOT_WRITTEN.test((bold[1] ?? bold[2] ?? bold[3]).trim());
-    if (!skip) out.push(l);
-  }
-  return out.join('\n');
-}
-
-/** The files the plan names as written: the whole plan, a ruling inside it included, but for
- *  the parts and sentences that name what it read or left alone. Folders are prose. */
-export function planFiles(plan: string): string[] {
-  const text = withoutParts(plan);
-  const files = new Set<string>();
-  for (const s of sentences(text).filter((x) => !UNTOUCHED.test(x))) for (const m of s.matchAll(FILE_TOKEN)) files.add(m[0].replace(/^[./]+(?=\w)/, ''));
-  return [...files].filter((f) => /\w/.test(stem(f) || base(f)));
-}
-
-/** The files a merge changed that its plan did not name. */
-export function outsidePlan(changed: string[], plan: string): string[] {
-  const files = planFiles(plan);
-  const full = files.filter((f) => f.includes('/'));
-  // A bare name (`BookingMenuSheet.tsx`) names the one changed file that carries it; a name
-  // two changed files share names neither. A partial path (`vetvisits/X.tsx`) is a suffix;
-  // a path from the root is the path itself.
-  const bare = new Set(files.filter((f) => !f.includes('/')));
-  const byBase = new Map<string, number>();
-  for (const f of changed) byBase.set(base(f), (byBase.get(base(f)) ?? 0) + 1);
-  const named = (f: string) => full.some((n) => n === f || (!ROOTS.test(n) && f.endsWith(`/${n}`))) || (bare.has(base(f)) && byBase.get(base(f)) === 1);
-  return changed.filter((f) => {
-    if (f.startsWith('docs/sessions/')) return false;
-    if (named(f)) return false;
-    // A co-located test of a named file: the same folder and the same first word.
-    if (isTest(f)) {
-      const src = files.filter((n) => !isTest(n) && stem(n) === stem(f));
-      if (src.some((n) => (n.includes('/') ? (ROOTS.test(n) ? dir(n) === dir(f) : dir(f).endsWith(dir(n))) : changed.filter((c) => !isTest(c) && base(c) === n && dir(c) === dir(f)).length === 1 || !changed.some((c) => base(c) === n)))) return false;
-    }
-    return true;
-  });
-}
 
 // ---- the rule ------------------------------------------------------------------------------
 // fileHold's reasons that A12 keeps: rule 1 (gate), rule 2 (migrations) and rule 5 (what
@@ -391,7 +297,10 @@ export type ReplayInput = {
 export type ReplayRow = { today: { verdict: 'open' | 'held'; reasons: string[] }; candidate: Candidate };
 
 export function replayRow(input: ReplayInput): ReplayRow {
-  const today = selfMerge({ files: input.files, deploys: input.deploys, deployUnread: input.deployUnread, changedLines: input.changedLines, labels: input.labels, applied: null, release: input.release });
+  // "Today" is the deny list before A12: every kept hold and every hit A12 lifted to the reviews
+  // (CUL-2994 built the lift into selfMerge.ts; rules 10 and 11 are not today's).
+  const t = selfMerge({ files: input.files, deploys: input.deploys, deployUnread: input.deployUnread, changedLines: input.changedLines, labels: input.labels, applied: null, release: input.release });
+  const reasons = [...t.reasons.filter((x) => !/^rule 1[01]: /.test(x)), ...t.lifted];
   const candidate = candidateMerge({ files: input.files, deploys: input.deploys, deployUnread: input.deployUnread, plan: input.plan, body: input.body, release: input.release });
-  return { today: { verdict: today.verdict, reasons: today.reasons }, candidate };
+  return { today: { verdict: reasons.length ? 'held' : 'open', reasons }, candidate };
 }
