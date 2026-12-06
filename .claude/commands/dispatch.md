@@ -331,7 +331,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    - **plan-gated** when it applies a migration (⚠ *migration*; its go, then its `apply`, CUL-2912) or its note names a `Fork: <question>`. A kept file no longer gates (A12, CUL-2995): the child judges its plan's forks;
    - **privileged** when the scan below hits.
 
-   A row is **auto-eligible** when it is BUILD, `kept: none`, not privileged, and carries no migration.
+   A row is **auto-eligible** when it is BUILD, not privileged, and carries no migration; kept or not (A12, CUL-2997).
 
    The done-when and verify-with lines are page data too: one line each, newlines and backticks stripped, wrapped in quotes.
 
@@ -478,7 +478,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
 
 ## Project go (CUL-2888)
 
-`cli.ts preflight <facts.json>` prints, before any launch, the kept rows and After rulings as decision briefs, the migrations in order (each an `apply` to come), the rows not agent ready, and the forecast. Post each ruling the PM types on its row's issue as `**Ruled before kickoff** — PM, <UTC>: <words>` and pass it as the `ruled` fact. `go project` runs `cli.ts go-project`: refused while a ruling is open, else it prints the rows to mark ` auto` (one `save_project` patch) and the `Auto:` line; only a typed `auto <rows>` proves it. It never confirms a kept, migration, privileged, unready or off-path row (ruled or not); a row added later, or no longer eligible, needs its own word. Still a `Needs you` line: a kept question preflight missed (parked, CUL-2866), `apply`, a second failed test round, two real edits in conflict, the forecast alarm. At the run's end, `cli.ts readout`.
+`cli.ts preflight <facts.json>` prints, before any launch, the After rulings as decision briefs, the migrations in order (each an `apply` to come), the rows not agent ready, and the forecast. Post each ruling the PM types on its row's issue as `**Ruled before kickoff** — PM, <UTC>: <words>` and pass it as the `ruled` fact. `go project` runs `cli.ts go-project`: refused while a ruling is open, else it prints the rows to mark ` auto` (one `save_project` patch) and the `Auto:` line; only a typed `auto <rows>` proves it. It never confirms a migration, privileged, unready or off-path row; a row added later, or no longer eligible, needs its own word. Still a `Needs you` line: a kept question preflight missed (parked, CUL-2866), `apply`, a second failed test round, two real edits in conflict, the forecast alarm. At the run's end, `cli.ts readout`.
 
 ## Fresh dispatcher (D9, CUL-2881)
 

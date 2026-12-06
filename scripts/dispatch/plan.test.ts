@@ -131,7 +131,8 @@ describe('the gate predicate reads the kept list (CUL-2886) and stops only on a 
     expect(rls).toMatchObject({ line: 'routine', planGated: [], kept: 'stakes', keptReasons: ['stakes: privacy, RLS, Storage, deletion, export or share links'] });
     const clinical = gateOf({ what: 'x', note: '`scripts/dispatch/plan.ts`', migration: false }, { labels: ['Gate: clinical'] });
     expect(clinical).toMatchObject({ line: 'routine', kept: 'stakes' });
-    expect(autoEligible(clinical)).toBe(false);
+    // A12, CUL-2997: kept is reported, never a reason to keep a row from auto.
+    expect(autoEligible(clinical)).toBe(true);
     expect(gateOf({ what: 'x', note: 'the Tier-2 edits in `scripts/dispatch/plan.ts`', migration: false })).toMatchObject({ line: 'routine', kept: 'scope' });
     expect(gateOf({ what: 'The board keeps a stale row', note: '`scripts/dispatch/board.ts`.', migration: false })).toMatchObject({ line: 'routine', planGated: [] });
   });
@@ -186,26 +187,78 @@ describe('the gate predicate reads the kept list (CUL-2886) and stops only on a 
     expect(gateOf({ what: 'x', note: 'purge the drafts.', migration: false }).kept).toBe('stakes');
   });
 
-  it('a taste call keeps a BUILD row out of auto; a DISCOVERY row is the thing the PM reacts to', () => {
+  it('a taste call is reported on a BUILD row; a DISCOVERY row is the thing the PM reacts to', () => {
     expect(gateOf({ what: 'a new layout for the header', note: '`lib/haptics.ts`', migration: false })).toMatchObject({ line: 'routine', kept: 'taste' });
     const mock = gateOf({ what: 'a mock round for the header', note: '`docs/home-mockups.html`', migration: false });
     expect(mock).toMatchObject({ mode: 'DISCOVERY', planGated: [], kept: 'taste' });
     expect(autoEligible(mock)).toBe(false);
   });
 
-  it('auto-eligible only when BUILD, nothing kept, privilege-free and no migration', () => {
+  // CUL-2997 adversarial pass 2: `kept` held these from auto; the gate holds them itself now.
+  it.each([
+    ['create a table', 'Create a visit_notes table for the notes; `lib/visitNotes.ts` reads it.'],
+    ['create an index', 'Create an index on entries (pet_id, logged_at); `lib/timeline.ts`.'],
+    ['an RPC', 'Add a get_visit_summary RPC; `lib/visits.ts` calls it.'],
+    ['a trigger', 'Add a trigger that stamps updated_at on entries; `lib/entries.ts`.'],
+    ['an RLS policy', 'Tighten the visits select policy so a revoked viewer sees no rows; `lib/visits.ts`.'],
+    ['a Storage bucket', 'Create the visit-photos Storage bucket, private; `lib/storage.ts`.'],
+    ['NOT NULL', 'Make visits.pet_id NOT NULL; `lib/visits.ts`.'],
+    ['a constraint', 'Widen the check constraint on entries.kind; `lib/entries.ts`.'],
+    ['an enum type', 'Add regurgitation to the symptom_kind type; `lib/entries.ts`.'],
+    ['the verb migrate', 'Migrate pets to per-household ownership; `lib/pets.ts`.'],
+    ['a grant', 'Grant select on visit_notes to authenticated; `lib/visitNotes.ts`.'],
+    ['a SQL file outside migrations', 'Run `scripts/sql/fix_visit_dates.sql` once; `lib/visits.ts`.'],
+  ])('schema work worded as %s is a migration: plan-gated, never auto', (_k, note) => {
+    const g = gateOf({ what: 'x', note, migration: false });
+    expect(g.migration).toBe(true);
+    expect(g.line).toBe('plan');
+    expect(autoEligible(g)).toBe(false);
+  });
+
+  it('a schema or database lane is a migration; rls-privacy-reviewer alone is not', () => {
+    expect(gateOf({ what: 'x', note: '`lib/visits.ts`.', migration: false, lane: 'db' }).migration).toBe(true);
+    expect(gateOf({ what: 'x', note: '`lib/visits.ts`.', migration: false, lane: 'bookings' }).migration).toBe(false);
+    expect(gateOf({ what: 'x', note: 'plan-gated: `rls-privacy-reviewer`. `lib/visits.ts`.', migration: false }).migration).toBe(false);
+  });
+
+  it.each([
+    ['release to production', 'Release to production after review; `lib/a.ts`.'],
+    ['db push', 'Run supabase db push; `lib/a.ts`.'],
+    ['the SQL editor', 'Run the cleanup SQL in the Supabase SQL editor; `lib/a.ts`.'],
+    ['the SQL editor alone', 'Paste the fix into the Supabase SQL editor; `lib/a.ts`.'],
+    ['a key rotation', 'Rotate the anon key; `lib/a.ts`.'],
+    ['a production hard delete', 'Hard-delete orphan entries in the production database; `lib/a.ts`.'],
+  ])('a row that names %s is privileged, never auto', (_k, note) => {
+    const g = gateOf({ what: 'x', note, migration: false });
+    expect(g.privileged.length).toBeGreaterThan(0);
+    expect(autoEligible(g)).toBe(false);
+  });
+
+  it('the label Gate: deploy is privileged, never auto', () => {
+    const g = gateOf({ what: 'x', note: '`lib/a.ts`.', migration: false }, { labels: ['Gate: deploy'] });
+    expect(g.privileged).toEqual(['kept: stakes: a production write (label Gate: deploy)']);
+    expect(autoEligible(g)).toBe(false);
+  });
+
+  it('auto-eligible when BUILD, privilege-free and no migration, kept or not (CUL-2997)', () => {
     expect(autoEligible(gateOf({ what: 'The board keeps a stale row', note: '`scripts/dispatch/board.ts`.', migration: false }))).toBe(true);
-    // A refused meal is intake, and the note's file is read too (adversarial pass 1, Q1).
-    expect(autoEligible(gateOf({ what: 'A refused meal keeps counting', note: '`lib/utils.ts`.', migration: false }))).toBe(false);
-    expect(gateOf({ what: 'Stop the extra line', note: 'edit supabase/functions/_shared/incident-tier.ts', migration: false }).kept).toBe('stakes');
+    // Kept rows, each its own reason: intake, clinical server code, an unread surface, clinical copy, privacy.
+    for (const [what, note] of [
+      ['A refused meal keeps counting', '`lib/utils.ts`.'],
+      ['Stop the extra line', 'edit supabase/functions/_shared/incident-tier.ts'],
+      ['The board keeps a stale row', ''],
+      ['x', 'tighten the clinical copy.'],
+      ['x', 'rls-privacy-reviewer, in `lib/vetVisits.ts`.'],
+    ]) {
+      const g = gateOf({ what, note, migration: false });
+      expect(g.kept).toBe('stakes');
+      expect(autoEligible(g)).toBe(true);
+    }
     expect(pathsIn('edit `lib/freeFedIntake.ts`, then supabase/functions/_shared/ and app.json.')).toEqual(['lib/freeFedIntake.ts', 'supabase/functions/_shared/', 'app.json']);
-    // Copy inside nyx-voice is a team call now: the old keyword match held this row (CUL-2886 item 4).
-    expect(autoEligible(gateOf({ what: 'x', note: 'nyx-voice copy for the toast; the label string, in `lib/haptics.ts`.', migration: false }))).toBe(true);
-    // A row that names no file cannot be read for its surface, so it keeps (adversarial pass 2).
-    expect(autoEligible(gateOf({ what: 'The board keeps a stale row', note: '', migration: false }))).toBe(false);
+    // What still keeps a row from auto: a migration, a privileged verb, a DISCOVERY row.
+    expect(autoEligible(gateOf({ what: 'x', note: '`lib/vetVisits.ts`.', migration: true }))).toBe(false);
     expect(autoEligible(gateOf({ what: 'x', note: 'merging redeploys `generate-report`.', migration: false }))).toBe(false);
     expect(autoEligible(gateOf({ what: 'a mock round', note: '', migration: false }))).toBe(false);
-    expect(autoEligible(gateOf({ what: 'x', note: 'tighten the clinical copy.', migration: false }))).toBe(false);
   });
 });
 

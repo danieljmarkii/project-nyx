@@ -1,24 +1,25 @@
 // Project go (CUL-2888, PR-32 of Workflow v2): one approval of a run order launches every
-// eligible row, with the kept rulings collected before kickoff.
+// eligible row, with the After rulings collected before kickoff.
 //
 // WHY. `auto` was granted per row, by a typed `fix` on an Unblock kind e line or a `go`
 // on a marked row, and never on a project's first dispatch. Retro 4 traced a follow-up row
 // at 3 to 7 typed inputs. The preflight moves the PM's effort to the front: one list of
-// what only the PM can rule (the kept rows, the open After rulings), the migrations that
+// what only the PM can rule (the open After rulings), the migrations that
 // will each ask an `apply`, and the rows not specified well enough to run alone. One typed
 // `go project` on a preflight with nothing unruled confirms `auto` on every eligible row
 // on the `Done means (rows):` path. The confirmation is the status update's `Auto:` line,
 // exactly as before, so the launch check (dispatch.md step 6, step 7.1) does not change.
 //
-// WHAT A PROJECT GO NEVER DOES. It never newly confirms a kept row (ruled or not: ruling it up
-// front saves the child a stop, the row still needs its own word), a migration row, a
-// privileged row, an unready row, or a row off the path. A row added after the go is not
-// on its `Auto:` line; a row that stops being eligible is caught by the fresh gate read
-// every run and at launch. Rows the `Auto:` line already named are carried forward as
-// before, and that same fresh read is what keeps a carried row that is no longer eligible
-// from launching. All of that errs toward an extra ask, never a silent launch.
+// WHAT A PROJECT GO NEVER DOES. It never newly confirms a migration row (its plan go and its
+// typed `apply` stay the PM's), a privileged row, a DISCOVERY row, an unready row, or a row off
+// the path. A kept row is confirmed like any other (A12, CUL-2997): a kept file is no decision,
+// so it asks no ruling before kickoff; the child stops at its plan on a real fork (CUL-2995)
+// and its merge holds on its reviews (CUL-2994). A row added after the go is not on its `Auto:`
+// line; a row that stops being eligible is caught by the fresh gate read every run and at
+// launch. Rows the `Auto:` line already named are carried forward as before, and that same
+// fresh read is what keeps a carried row that is no longer eligible from launching.
 //
-// Pure: the plan's facts plus `ruled` (a ruling key → the PM's words, read from the
+// Pure: the plan's facts plus `ruled` (an After ruling's key → the PM's words, read from the
 // `**Ruled before kickoff**` comment on the row's issue) come in; text comes out.
 //
 // STATED BLIND SPOTS (C-38):
@@ -37,11 +38,11 @@
 //     only when the note names one after the word `ratified` (`Ratified round: R-3`); the
 //     script cannot check that the PM ratified it (kept.ts's same blind spot).
 
-import { asksOf, autoEligible, planDispatch, type Plan, type PlanInput, type Verdict } from './plan.ts';
+import { asksOf, autoEligible, planDispatch, type Plan, type PlanInput } from './plan.ts';
 import { normRow, type PageRow, type RowId } from './page.ts';
 
 export type Ruling = {
-  key: string; // `PR-03` for a kept row; the hold's key for an After ruling
+  key: string; // the hold's key for an After ruling
   row: RowId;
   issue?: string;
   needs: string; // the ruling it needs, one line
@@ -68,8 +69,6 @@ export type Preflight = {
 
 export type PreflightInput = PlanInput & { ruled?: Record<string, string> };
 
-// A migration row's schema and SQL reasons are its `apply`, listed under migrations; any
-// other kept reason on it (clinical, privacy, money) still needs a ruling.
 // `Done when:` as a label, or `Done when merged.` as the house's pages write it (CUL-2926):
 // the sentence form must open a sentence (not after a colon, which quotes), so "No Done when
 // yet", "add Done when criteria" or "its note says: Done when …" do not count (adversarial
@@ -135,27 +134,6 @@ function unreadyOf(plan: Plan, live: PageRow[]): Unready[] {
   return out;
 }
 
-// Every row the kept list keeps is a ruling, a migration row included: its schema change is
-// stakes, so the PM rules its shape before kickoff and types its `apply` when it lands.
-// (Exempting what a migration's path says was tried and broke twice in adversarial review:
-// a file name the lists cannot place, `151_rls_policies.sql`, read as no call at all.)
-function keptRuling(v: Verdict, row: PageRow): Ruling | undefined {
-  const reasons = v.gate.keptReasons;
-  if (v.gate.kept === 'none' || !reasons.length) return undefined;
-  const needs = `PR-${row.id} is kept (${reasons.join('; ')})`;
-  return {
-    key: `PR-${row.id}`,
-    row: row.id,
-    issue: v.issue,
-    needs,
-    brief: [
-      `Deciding: ${row.what}: the call the kept list holds for you (${reasons.join('; ')}).`,
-      `Options: (a) rule it now, recorded on ${v.issue ?? 'its issue'} as "Ruled before kickoff" (recommended: the row's session then builds to your answer instead of stopping); (b) take the row off the run order.`,
-      'Consequence: go project is refused until this is ruled. Ruled or not, this row is never confirmed auto: it launches on its own go.',
-    ],
-  };
-}
-
 export function preflight(input: PreflightInput): Preflight {
   const plan = planDispatch(input);
   const ruled = input.ruled ?? {};
@@ -172,8 +150,6 @@ export function preflight(input: PreflightInput): Preflight {
   };
   for (const row of live) {
     const v = verdictOf(row.id);
-    const k = keptRuling(v, row);
-    if (k) add(k);
     // An After item that waits on a ruling or a PM action is a ruling the run would meet.
     // (`CUL-NNN merged` is a dependency, not a ruling: its hold is kind pm too, so the After
     // item's own kind decides.)
@@ -190,7 +166,7 @@ export function preflight(input: PreflightInput): Preflight {
   const open = rulings.filter((r) => !r.ruled);
 
   const migrations: MigrationStep[] = live
-    .filter((r) => r.migration)
+    .filter((r) => verdictOf(r.id).gate.migration)
     .sort((a, b) => verdictOf(a.id).rank - verdictOf(b.id).rank || live.indexOf(a) - live.indexOf(b))
     .map((r) => {
       const files = [...new Set([...`${r.what} ${r.note}`.matchAll(MIGRATION_FILE)].map((m) => m[1]))];
@@ -206,8 +182,7 @@ export function preflight(input: PreflightInput): Preflight {
     const v = verdictOf(row.id);
     if (!v.onPath) continue;
     const why: string[] = [];
-    if (v.gate.kept !== 'none') why.push(`kept: ${v.gate.kept}`);
-    if (v.gate.migration) why.push('a migration');
+    if (v.gate.migration) why.push('a migration, held for its plan go and its apply');
     if (v.gate.privileged.length) why.push('a privileged verb in its note');
     if (v.gate.mode !== 'BUILD') why.push('a DISCOVERY row');
     if (unreadyRows.has(row.id)) why.push('not agent ready');
@@ -253,7 +228,7 @@ export function renderPreflight(pre: Preflight): string {
   for (const m of pre.migrations) say(` PR-${m.row}: ${m.applies.join(', ')} to come`);
   say(`Not agent ready: ${pre.unready.length ? '' : 'none'}`);
   for (const u of pre.unready) say(` PR-${u.row} — ${u.why.join('; ')}`);
-  say(`Forecast: ${pre.forecast.rows} rows · ${pre.forecast.inputs} typed inputs (go project, ${pre.open.length} open ruling${pre.open.length === 1 ? "" : "s"}, then ${Object.entries(pre.forecast.perRow).map(([r, n]) => `PR-${r} ${n}`).join(' · ')})`);
+  say(`Forecast: ${pre.forecast.rows} rows · ${pre.forecast.inputs} typed inputs (go project, ${pre.open.length} open ruling${pre.open.length === 1 ? "" : "s"}, then ${pre.rows.map((r) => `PR-${r} ${pre.forecast.perRow[r]}`).join(' · ')})`);
   say(`go project confirms auto on: ${rows(pre.eligible)}`);
   for (const w of pre.withheld) say(`    withheld PR-${w.row}: ${w.why}`);
   say(pre.open.length ? `Reply with each ruling ("rule PR-NN: <your words>"); go project is refused until every one is ruled.` : 'Reply "go project" to confirm them.');

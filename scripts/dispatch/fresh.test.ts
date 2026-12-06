@@ -112,10 +112,21 @@ describe('a merge event', () => {
     expect(r.skipped.find((s) => s.row === '02')?.why).toMatch(/not marked auto/);
   });
 
-  it('never launches a kept row, even confirmed', () => {
+  // A12, CUL-2997: a kept row launches once confirmed; a migration row never does.
+  it('launches a kept row once confirmed', () => {
     const r = freshDispatch(facts({ previousAuto: ['01', '02', '03'] }), { kind: 'merge', pr: 501 });
-    expect(r.launch).not.toContain('03');
-    expect(r.skipped.find((s) => s.row === '03')?.why).toMatch(/not auto-eligible/);
+    expect(r.launch).toContain('03');
+  });
+
+  it('never launches a migration row, even confirmed', () => {
+    const proof = autoProofLine(['01', '02', '04'].map((row) => ({ row, session: PM_SESSION, event: GO_EVENT })));
+    const marked = MARKED.replace('| 04 | CUL-9004', '| 04 auto | CUL-9004');
+    const r = freshDispatch(
+      facts({ previousAuto: ['01', '02', '04'], autoProof: proof, events: [typed('auto 01 02 04')], project: { name: 'Fixture go: a project for the preflight', description: marked } }),
+      { kind: 'merge', pr: 501 },
+    );
+    expect(r.launch).not.toContain('04');
+    expect(r.skipped.find((s) => s.row === '04')?.why).toMatch(/not auto-eligible \(migration\)/);
   });
 
   it('never launches an off-path row, even confirmed', () => {
