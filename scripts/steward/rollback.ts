@@ -203,9 +203,12 @@ export function withoutIssues(text: string): string {
     .replace(ISSUE, 'its issue');
 }
 
-/** Why the deny list would hold the reverted PR, or [] when it is unprotected. */
+/** Why the reverted PR was protected, or [] when it was not: a kept hold, or a path, word or
+ *  label A12 lifted to its reviews (CUL-2994). Rules 10 and 11 are the merge's process, not
+ *  what the PR touched, so they protect nothing here. */
 export function protection(c: Commit, labels: string[] | null, changedLines: { file: string; line: string }[] = []): string[] {
-  return selfMerge({ files: c.files, deploys: [], changedLines, labels }).reasons;
+  const r = selfMerge({ files: c.files, deploys: [], changedLines, labels });
+  return [...r.reasons.filter((x) => !/^rule 1[01]: /.test(x)), ...r.lifted];
 }
 
 export const REOPEN_STATE = 'Todo';

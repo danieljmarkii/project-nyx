@@ -34,6 +34,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 
 import { readLanding } from './landing.ts';
+import { readPull } from './pull.ts';
 import { deployVerdict, digestLine, issueWrites, LEDGER, ledgerAddsOne, ledgerProblems, MIGRATIONS, namedIssues, protection, refusal, reopensFloor, reopensProblem, revertedShas, TRAILER, withoutIssues, writeLines, type Commit, type LedgerEntry, type Run } from './rollback.ts';
 
 const BASE = 'origin/main';
@@ -200,27 +201,6 @@ function landing(base: string, head: string, landedTree: string, repo: string, b
   const problem = reopensProblem(reopens, floor, body, unread);
   if (problem) throw unrecorded(problem);
   return `${sha}\t#${pr}`;
-}
-
-type Pull = { title: string; body: string | null; state?: string; base?: { ref?: string }; head: { sha: string; ref: string; repo?: { full_name?: string } | null }; merge_commit_sha: string | null };
-
-/** One PR as GitHub holds it, through the `gh api` merge-check already uses; a string says why not. */
-function readPull(repo: string, n: number): Pull | string {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return `no repository to read it from (${repo || 'none'})`;
-  if (!Number.isInteger(n) || n < 1) return `#${n} is no PR number`;
-  const r = spawnSync('gh', ['api', `repos/${repo}/pulls/${n}`], { encoding: 'utf8', maxBuffer: 1 << 26 });
-  if (r.error || r.status !== 0) return (r.stderr || r.error?.message || `gh exited ${r.status}`).trim().slice(0, 160);
-  let p: unknown;
-  try {
-    p = JSON.parse(r.stdout);
-  } catch {
-    return 'gh returned no JSON';
-  }
-  const q = p as Partial<Pull> & { number?: unknown };
-  if (q.number !== n || typeof q.title !== 'string' || !(q.body === null || typeof q.body === 'string') || typeof q.head?.sha !== 'string' || typeof q.head?.ref !== 'string') {
-    return `gh returned no PR #${n}`;
-  }
-  return q as Pull;
 }
 
 /** Exactly one `Rollback-Of:` trailer, and the landing is its revert and one ledger line. */

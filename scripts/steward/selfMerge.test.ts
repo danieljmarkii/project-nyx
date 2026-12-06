@@ -2,7 +2,7 @@
 // is driven against fixture repositories in guards/mergeCheck.test.ts § self merge.
 // Mutation proof: scripts/steward/selfMerge-mutants.ts.
 
-import { DEPLOY_SELF_MERGE_RECONFIRMED, fileHold, FUNCTIONS, OPEN_FUNCTIONS, OPEN_PRODUCT, PUBLIC_BUILD_SHIPPED, RELEASE, selfMerge, type SelfMergeInput } from './selfMerge.ts';
+import { alongTheWay, DEPLOY_SELF_MERGE_RECONFIRMED, fileHold, reviewLines, FUNCTIONS, OPEN_FUNCTIONS, OPEN_PRODUCT, PUBLIC_BUILD_SHIPPED, RELEASE, selfMerge, type SelfMergeInput } from './selfMerge.ts';
 
 const OPEN_RELEASE = { shipped: false, reconfirmed: null };
 const SHIPPED = { shipped: true, reconfirmed: null };
@@ -30,7 +30,7 @@ describe('a clinical path never qualifies', () => {
   ])('%s is held', (f) => {
     const r = selfMerge(input({ files: [f] }));
     expect(r.verdict).toBe('held');
-    expect(r.reasons[0]).toMatch(new RegExp(`^${f.replace(/[[\].]/g, '\\$&')}: `));
+    expect([...r.lifted, ...r.reasons][0]).toMatch(new RegExp(`^${f.replace(/[[\].]/g, '\\$&')}: `));
   });
 
   it('a clinical file held alongside open ones still holds the whole PR', () => {
@@ -104,12 +104,12 @@ describe('a clinical path never qualifies', () => {
 
   it('a product file OPEN_PRODUCT does not name holds, and any changed product line with a clinical word adds its reason, JSX text and split template lines included', () => {
     const file = 'lib/fonts.ts';
-    expect(selfMerge(input({ files: [file] })).reasons).toEqual(['lib/fonts.ts: product code OPEN_PRODUCT does not name (a screen or a mechanic is held whatever its words)']);
+    expect(selfMerge(input({ files: [file] })).lifted).toEqual(['lib/fonts.ts: product code OPEN_PRODUCT does not name (a screen or a mechanic)']);
     for (const line of ["  title: 'Vomiting three times today',", '<Text>No need to call the vet</Text>', '  eating normally', "const copy = 'No concerns today';"]) {
       const r = selfMerge(input({ files: [file], changedLines: [{ file, line }] }));
-      expect(r.reasons).toContain('lib/fonts.ts: a changed line holds a clinical word (owner or vet facing health text)');
+      expect(r.lifted).toContain('lib/fonts.ts: a changed line holds a clinical word (owner or vet facing health text)');
     }
-    expect(selfMerge(input({ files: [file], changedLines: [{ file, line: 'const size = 14;' }] })).reasons).toHaveLength(1);
+    expect(selfMerge(input({ files: [file], changedLines: [{ file, line: 'const size = 14;' }] })).lifted).toHaveLength(1);
   });
 
   it('a held label holds whatever the paths, however it is spelled; Gate: deploy alone does not', () => {
@@ -122,7 +122,7 @@ describe('a clinical path never qualifies', () => {
   it('labels not passed hold: a Live harm label must never be unread', () => {
     const r = selfMerge(input({ labels: null }));
     expect(r.verdict).toBe('held');
-    expect(r.reasons[0]).toMatch(/labels were not passed/);
+    expect(r.lifted[0]).toMatch(/labels were not passed/);
   });
 
   it('every function deployed today is on the list, and an unlisted one holds', () => {
@@ -145,12 +145,12 @@ describe('the opened product files (CUL-2911: the PM ruled list A on 2026-11-28;
     expect(fileHold(f)).toBeNull();
     const test = f.replace(/(\.tsx?)$/, '.test$1');
     expect(fileHold(test)).toBeNull();
-    expect(selfMerge(input({ files: [f, test], changedLines: [{ file: f, line: 'const gap = theme.space.md;' }] }))).toEqual({ verdict: 'open', reasons: [], deploys: false });
+    expect(selfMerge(input({ files: [f, test], changedLines: [{ file: f, line: 'const gap = theme.space.md;' }] }))).toEqual({ verdict: 'open', reasons: [], lifted: [], deploys: false });
   });
 
   it.each(OPENED)('%s still holds on a changed line with a clinical word', (f) => {
     const r = selfMerge(input({ files: [f], changedLines: [{ file: f, line: "if (kind === 'vomit') return null;" }] }));
-    expect(r.reasons).toEqual([`${f}: a changed line holds a clinical word (owner or vet facing health text)`]);
+    expect(r.lifted).toEqual([`${f}: a changed line holds a clinical word (owner or vet facing health text)`]);
   });
 
   // The pass's first break: a new import carries behaviour with no clinical word in it.
@@ -178,7 +178,7 @@ describe('the opened product files (CUL-2911: the PM ruled list A on 2026-11-28;
   ]))('%s holds when it changes an import: %s', (f, line) => {
     const r = selfMerge(input({ files: [f], changedLines: [{ file: f, line }] }));
     expect(r.verdict).toBe('held');
-    expect(r.reasons).toEqual([`${f}: an opened file changes an import (a new dependency is not what the PM opened)`]);
+    expect(r.lifted).toEqual([`${f}: an opened file changes an import (a new dependency is not what the PM opened)`]);
   });
 
   it('the import hold reads opened files only, and not a line that merely mentions imports', () => {
@@ -224,14 +224,14 @@ describe('a deploying copy change does qualify, for a function the PM has opened
   // Every path a deploy reads (supabase/, lib/, constants/) holds today, so this is the
   // verdict's arithmetic, not a case main can produce until the PM opens a file and a function.
   it('a copy change on open paths merges itself, deploy and all, when OPEN_FUNCTIONS names the function', () => {
-    expect(selfMerge(input({ ...copy, openFunctions: { notify: 'opened by the PM (test)' } }))).toEqual({ verdict: 'open', reasons: [], deploys: true });
+    expect(selfMerge(input({ ...copy, openFunctions: { notify: 'opened by the PM (test)' } }))).toEqual({ verdict: 'open', reasons: [], lifted: [], deploys: true });
   });
 
   it('today no function is open, since every one is clinical or privacy, so the same change holds', () => {
     expect(OPEN_FUNCTIONS).toEqual({});
     const r = selfMerge(input({ ...copy, deploys: ['generate-signal'] }));
     expect(r.verdict).toBe('held');
-    expect(r.reasons).toEqual([expect.stringMatching(/^deploys generate-signal: clinical \(the detection engine\); a deploy merges itself only for a function OPEN_FUNCTIONS names$/)]);
+    expect(r.lifted).toEqual([expect.stringMatching(/^deploys generate-signal: clinical \(the detection engine\); a deploy merges itself only for a function OPEN_FUNCTIONS names$/)]);
   });
 
   it('a deploy the check could not read, or that main owes, holds', () => {
@@ -297,7 +297,7 @@ describe('the 1.2.0 checkpoint', () => {
 describe('`apply` is the merge word for a migration PR', () => {
   const mig = ['supabase/migrations/095_add_x.sql'];
   it('an applied, green migration PR merges on `apply` alone', () => {
-    expect(selfMerge(input({ files: mig, applied: '095' }))).toEqual({ verdict: 'open', reasons: [], deploys: false });
+    expect(selfMerge(input({ files: mig, applied: '095' }))).toEqual({ verdict: 'open', reasons: [], lifted: [], deploys: false });
     expect(selfMerge(input({ files: [...mig, 'docs/sessions/2026-11-25-x.md'], applied: '95' })).verdict).toBe('open');
   });
 
@@ -319,5 +319,131 @@ describe('`apply` is the merge word for a migration PR', () => {
 
   it('`apply` does not open a migration PR whose labels say clinical', () => {
     expect(selfMerge(input({ files: mig, applied: '095', labels: ['Gate: clinical'] })).verdict).toBe('held');
+  });
+});
+
+// A12 (CUL-2994; amended A19 and A20): the lifted rules send a landing to its reviews and its
+// plan; the kept ones hold whatever the reviews say.
+describe('A12: product paths open on their reviews and plan', () => {
+  const plan = '**Plan** — PR-99.\n\n**Files.** Edited: `lib/visitBooking.ts`, `components/vet/BookSheet.tsx`.\n\n**Reviews.** `adversarial-reviewer` on the gate.';
+  const PASS2 = 'Review: adversarial-reviewer · PASS · at abc1234 · pass 2 of 2';
+  const body = (...lines: string[]) => `## What changed\n\nWhy.\n\n## Definition of Done\n\nCI: green\n${lines.join('\n')}\n`;
+  const files = ['lib/visitBooking.ts', 'components/vet/BookSheet.tsx'];
+  const reviewed = (over: Partial<SelfMergeInput> = {}) => input({ files, plan, body: body(PASS2), afterReview: { abc1234: [] }, ...over });
+
+  it('a product change whose named review ended PASS at the head merges itself, words, labels and deploys included', () => {
+    const r = selfMerge(reviewed());
+    expect(r).toEqual({ verdict: 'open', reasons: [], lifted: expect.arrayContaining([expect.stringMatching(/^lib\/visitBooking\.ts: /)]), deploys: false });
+    const loud = selfMerge(reviewed({ labels: ['Live harm', 'Gate: clinical'], changedLines: [{ file: files[0], line: "title: 'Vomiting'" }], deploys: ['generate-signal'] }));
+    expect(loud.verdict).toBe('open');
+    expect(loud.lifted).toEqual(expect.arrayContaining(['a named issue is labelled Live harm', expect.stringMatching(/^deploys generate-signal/)]));
+    expect(selfMerge(reviewed({ labels: null })).verdict).toBe('open');
+  });
+
+  it('a landing no lifted rule touches needs no review line (what opens today stays open)', () => {
+    expect(selfMerge(input({ files: ['docs/git-first-aid.md', 'README.md'] }))).toEqual({ verdict: 'open', reasons: [], lifted: [], deploys: false });
+  });
+
+  // The kept holds: every one holds with a clean PASS at the head and the file in the plan.
+  it.each([
+    ['scripts/steward/selfMerge.ts', /the gate's own files/],
+    ['.claude/commands/wrap.md', /the gate's own files/],
+    ['supabase/functions/deploy-manifest.json', /the gate's own files/],
+    ['supabase/migrations/130_x.sql', /a migration/],
+    ['CLAUDE.md', /a rule, reviewer or skill/],
+    ['.claude/agents/adversarial-reviewer.md', /a rule, reviewer or skill/],
+    ['docs/personas.md', /a rule, reviewer or skill/],
+    ['guards/symptomLists.test.ts', /a guard/],
+    ['docs/nyx-diet-trial-requirements.md', /a spec or doc over a clinical surface/],
+    ['docs/research/feline-intake.md', /a clinical research brief/],
+    ['supabase/config.toml', /does not place/],
+  ])('%s holds whatever its reviews say', (f, why) => {
+    const r = selfMerge(reviewed({ files: [...files, f], plan: `${plan}\nAlso \`${f}\`.` }));
+    expect(r.verdict).toBe('held');
+    expect(r.reasons).toEqual([expect.stringMatching(why)]);
+  });
+
+  it('the 1.2.0 checkpoint and an unread deploy hold whatever the reviews say', () => {
+    expect(selfMerge(reviewed({ deploys: ['generate-signal'], release: SHIPPED })).reasons).toEqual([expect.stringMatching(/^the 1\.2\.0 checkpoint/)]);
+    expect(selfMerge(reviewed({ deployUnread: 'helper exited 1' })).reasons).toEqual([expect.stringMatching(/unread or owed/)]);
+  });
+
+  describe('rule 10: the fixed verdict line', () => {
+    const held = (over: Partial<SelfMergeInput>, why: RegExp) => {
+      const r = selfMerge(reviewed(over));
+      expect(r.verdict).toBe('held');
+      expect(r.reasons).toContainEqual(expect.stringMatching(why));
+    };
+    it('no plan, no body, or a plan naming no review holds (A19)', () => {
+      held({ plan: null }, /no plan was passed/);
+      held({ plan: undefined }, /no plan was passed/);
+      held({ body: null }, /PR body was not read/);
+      held({ plan: '**Plan** — edit `lib/visitBooking.ts` and `components/vet/BookSheet.tsx`.' }, /the plan names no review/);
+    });
+    it('a named review with no line holds, prose verdicts included', () => {
+      held({ body: body('Adversarial: PASS at abc1234, pass 2 of 2. Tried X, held.') }, /adversarial-reviewer is named in the plan and the body has no `Review:` line/);
+      held({ plan: `${plan} \`rls-privacy-reviewer\` too.` }, /rls-privacy-reviewer is named/);
+    });
+    it('the last pass decides; FAIL and BROKEN hold, and so does the louder line at a tie', () => {
+      held({ body: body('Review: adversarial-reviewer · FAIL · at abc1234 · pass 2 of 2') }, /ended FAIL \(pass 2 of 2\)/);
+      held({ body: body('Review: adversarial-reviewer · BROKEN · at abc1234 · pass 1 of 2') }, /ended BROKEN/);
+      held({ body: body(PASS2.replace('pass 2', 'pass 1'), 'Review: adversarial-reviewer · FAIL · at abc1234 · pass 2 of 2') }, /ended FAIL/);
+      held({ body: body(PASS2, 'Review: adversarial-reviewer · BROKEN · at abc1234 · pass 2 of 2') }, /ended BROKEN/);
+      expect(selfMerge(reviewed({ body: body('Review: adversarial-reviewer · FAIL · at abc1234 · pass 1 of 2', PASS2) })).verdict).toBe('open');
+    });
+    it('a FAIL from a review the plan did not name still holds', () => {
+      held({ body: body(PASS2, 'Review: rls-privacy-reviewer · FAIL · at abc1234 · pass 1 of 1') }, /rls-privacy-reviewer ended FAIL/);
+    });
+    it.each([
+      ['- Review: adversarial-reviewer · PASS · at abc1234 · pass 2 of 2'],
+      ['**Review:** adversarial-reviewer · PASS · at abc1234 · pass 2 of 2'],
+      ['`Review: adversarial-reviewer · PASS · at abc1234 · pass 2 of 2`'],
+      ['Review: adversarial reviewer · PASS · at abc1234 · pass 2 of 2'],
+      ['Review: adversarial-reviewer · PASS · at ABC1234 · pass 2 of 2'],
+      ['Review: adversarial-reviewer · PASS · at abc1234 · pass 3 of 2'],
+      ['Review: adversarial-reviewer · PASS · at abc1234 · pass 2 of 2 · one QUIET residual'],
+      ['Review: adversarial-reviewer · PASSED · at abc1234 · pass 2 of 2'],
+      ['review: adversarial-reviewer · PASS · at abc1234 · pass 2 of 2'],
+    ])('a line that does not parse holds, beside a good one: %s', (line) => {
+      held({ body: body(PASS2, line) }, /a `Review:` line the gate cannot read/);
+    });
+    it('the parse reads each part of the line', () => {
+      expect(reviewLines(`x\n${PASS2}\r\nReview: code-reviewer · BROKEN · at ${'f'.repeat(40)} · pass 1 of 1`)).toEqual({
+        lines: [
+          { review: 'adversarial-reviewer', verdict: 'PASS', sha: 'abc1234', pass: 2, of: 2 },
+          { review: 'code-reviewer', verdict: 'BROKEN', sha: 'f'.repeat(40), pass: 1, of: 1 },
+        ],
+        bad: [],
+      });
+    });
+    it('a review whose commit is not the head holds unless only tests changed after it', () => {
+      held({ afterReview: {} }, /commit abc1234 was not read/);
+      held({ afterReview: { abc1234: 'is not a commit on this branch' } }, /commit abc1234 is not a commit on this branch/);
+      held({ afterReview: { abc1234: ['lib/visitBooking.test.ts', 'lib/visitBooking.ts'] } }, /read abc1234, and lib\/visitBooking\.ts changed after it/);
+      expect(selfMerge(reviewed({ afterReview: { abc1234: ['lib/visitBooking.test.ts', 'components/vet/BookSheet.test.tsx'] } })).verdict).toBe('open');
+    });
+  });
+
+  describe('rule 11: the files the plan named', () => {
+    it('a product file the plan does not name holds; a non-product one does not', () => {
+      const r = selfMerge(reviewed({ files: [...files, 'lib/session.ts'] }));
+      expect(r.reasons).toEqual(["rule 11: outside the plan's files: lib/session.ts"]);
+      expect(selfMerge(reviewed({ files: [...files, 'docs/git-first-aid.md', 'docs/sessions/x.md'] })).verdict).toBe('open');
+    });
+    it('Along the way and a co-located test count as named when the reviews are at the head', () => {
+      const along = `${body(PASS2)}\n## Along the way\n\n- \`lib/rundown.ts\`: a stale label fixed.\n\n## Manual test steps\n\n1. \`lib/other.ts\`\n`;
+      expect(alongTheWay(along)).toMatch(/lib\/rundown\.ts/);
+      expect(alongTheWay(along)).not.toMatch(/lib\/other\.ts/);
+      expect(selfMerge(reviewed({ files: [...files, 'lib/rundown.ts', 'lib/visitBooking.test.ts'], body: along })).verdict).toBe('open');
+      // A file under another heading is not Along the way.
+      expect(selfMerge(reviewed({ files: [...files, 'lib/other.ts'], body: along })).reasons).toEqual(["rule 11: outside the plan's files: lib/other.ts"]);
+      // A test beside no named file is not co-located.
+      expect(selfMerge(reviewed({ files: [...files, 'lib/vet/visitBooking.test.ts'] })).reasons).toEqual(["rule 11: outside the plan's files: lib/vet/visitBooking.test.ts"]);
+    });
+    it('neither counts when a review is not PASS at the head (A20)', () => {
+      const along = `${body(PASS2)}\n## Along the way\n\n- \`lib/rundown.ts\`\n`;
+      const r = selfMerge(reviewed({ files: [...files, 'lib/rundown.ts', 'lib/visitBooking.test.ts'], body: along, afterReview: { abc1234: ['lib/visitBooking.ts'] } }));
+      expect(r.reasons).toContainEqual("rule 11: outside the plan's files: lib/rundown.ts, lib/visitBooking.test.ts");
+    });
   });
 });
