@@ -402,6 +402,23 @@ describe('A12: product paths open on their reviews and plan', () => {
       held({ body: body('Review: adversarial-reviewer · FAIL · at abc1234 · pass 2 of 2', 'Review: adversarial-reviewer · PASS · at abc1234 · pass 3 of 3') }, /past the two pass cap/);
       held({ body: body('Review: adversarial-reviewer · FAIL · at abc1234 · pass 1 of 1', PASS2) }, /disagree on its number of passes \(1, 2\)/);
     });
+    // Adversarial pass 2 (CUL-2994): reviews named in plain words, under their own head, or in
+    // an amendment's list item are required too.
+    it.each([
+      ['**Reviews.** `code-reviewer`, PM feature review.', /pm-feature-review is named/],
+      ['**Reviews.** `code-reviewer`, RLS reviewer.', /rls-privacy-reviewer is named/],
+      ['**Reviews.** `code-reviewer`, adversarial-review.', /adversarial-reviewer is named/],
+      ['**Reviews.** `code-reviewer`.\n**Adversarial review.** two passes.', /adversarial-reviewer is named/],
+      ['**Reviews.** `code-reviewer`.\n- **Reviews.** add the Biostatistician falsification.', /adversarial-reviewer is named/],
+    ])('a review the plan names in its own words is required: %s', (reviews, why) => {
+      held({ plan: `**Plan** Edit \`lib/visitBooking.ts\` and \`components/vet/BookSheet.tsx\`.\n${reviews}`, body: body('Review: code-reviewer · PASS · at abc1234 · pass 1 of 1') }, why);
+    });
+    it.each([['1. Review: adversarial-reviewer · FAIL · at abc1234 · pass 2 of 2'], ['_Review:_ adversarial-reviewer · FAIL · at abc1234 · pass 2 of 2'], ['Pass 2 Review: adversarial-reviewer · FAIL'], ['Code review: done']])(
+      'a line carrying `Review:` anywhere that is not the fixed line holds: %s',
+      (line) => {
+        held({ body: body(PASS2, line) }, /a `Review:` line the gate cannot read/);
+      },
+    );
     it('a FAIL from a review the plan did not name still holds', () => {
       held({ body: body(PASS2, 'Review: rls-privacy-reviewer · FAIL · at abc1234 · pass 1 of 1') }, /rls-privacy-reviewer ended FAIL/);
     });
@@ -440,6 +457,21 @@ describe('A12: product paths open on their reviews and plan', () => {
       const r = selfMerge(reviewed({ files: [...files, 'lib/session.ts'] }));
       expect(r.reasons).toEqual(["rule 11: outside the plan's files: lib/session.ts"]);
       expect(selfMerge(reviewed({ files: [...files, 'docs/git-first-aid.md', 'docs/sessions/x.md'] })).verdict).toBe('open');
+    });
+    // Adversarial pass 2: a file the plan says it leaves alone is not named by saying so.
+    it.each([
+      ['This row does not touch `lib/signal/engine.ts`.'],
+      ['No changes to `lib/signal/engine.ts`.'],
+      ['`lib/signal/engine.ts` must not change.'],
+      ['The card, which reads `lib/signal/engine.ts`, is unchanged.'],
+    ])('a file named only to say it is left alone holds: %s', (sentence) => {
+      const r = selfMerge(reviewed({ files: [...files, 'lib/signal/engine.ts'], plan: `${plan}\n${sentence}` }));
+      expect(r.reasons).toEqual(["rule 11: outside the plan's files: lib/signal/engine.ts"]);
+    });
+    it('a path nothing places needs its reviews and its plan (assets/, a bundled JSON)', () => {
+      expect(selfMerge(input({ files: ['assets/escalationThresholds.json'] })).verdict).toBe('held');
+      expect(selfMerge(reviewed({ files: [...files, 'assets/x.ts'] })).reasons).toEqual(["rule 11: outside the plan's files: assets/x.ts"]);
+      expect(fileHold('testUtils/render.tsx')).not.toBeNull();
     });
     // Adversarial pass 1: a lifted file outside the product folders slipped past rule 11.
     it.each([['index.ts'], ['app.json'], ['plugins/withX.js'], ['src/engine.ts']])('%s outside the plan holds when a lifted rule placed it', (f) => {

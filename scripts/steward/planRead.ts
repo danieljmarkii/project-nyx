@@ -46,6 +46,20 @@ export function reviewsPart(plan: string): string | null {
   return part(plan, /^Review(s|ers)?\b/i);
 }
 
+// The merge gate reads every review a plan mentions anywhere, in plain words too ("PM feature
+// review", "RLS reviewer", "the Biostatistician's falsification"): naming one more holds more
+// (adversarial pass 2, CUL-2994). The replay keeps namedReviews below.
+const GATE_NAMES: [Review, RegExp][] = [
+  ['adversarial-reviewer', /adversarial|falsif|biostatistic/i],
+  ['rls-privacy-reviewer', /\brls\b|privacy[- ](pass|review)/i],
+  ['code-reviewer', /code[- ]review/i],
+  ['pm-feature-review', /pm[- ]feature|feature[- ]review|product[- ]review|pm[- ]review/i],
+  ['vet-report-cold-read', /cold[- ]read|vet[- ]report[- ]cold/i],
+];
+export function gateReviews(plan: string): Review[] {
+  return GATE_NAMES.filter(([r, re]) => re.test(plan) || namedReviews(plan).includes(r)).map(([r]) => r);
+}
+
 export function namedReviews(plan: string | null): Review[] {
   if (!plan) return [];
   const text = reviewsPart(plan)?.trim() || plan;
@@ -76,10 +90,13 @@ function withoutParts(plan: string): string {
 
 /** The files the plan names as written: the whole plan, a ruling inside it included, but for
  *  the parts and sentences that name what it read or left alone. Folders are prose. */
-export function planFiles(plan: string): string[] {
+// The gate's reading (adversarial pass 2): any negation or read word in the sentence ("does
+// not touch", "must not change", "which reads") and the files in it are not named as written.
+const NOT_WRITTEN_WORDS = /\b(not|no|never|none|nor|without|n't|cannot|read|reads|reading|untouched|unchanged|leave|leaves|left|keep|keeps|skip|skips)\b|n't\b/i;
+export function planFiles(plan: string, strict = false): string[] {
   const text = withoutParts(plan);
   const files = new Set<string>();
-  for (const s of sentences(text).filter((x) => !UNTOUCHED.test(x))) for (const m of s.matchAll(FILE_TOKEN)) files.add(m[0].replace(/^[./]+(?=\w)/, ''));
+  for (const s of sentences(text).filter((x) => !UNTOUCHED.test(x) && !(strict && NOT_WRITTEN_WORDS.test(x)))) for (const m of s.matchAll(FILE_TOKEN)) files.add(m[0].replace(/^[./]+(?=\w)/, ''));
   return [...files].filter((f) => /\w/.test(stem(f) || base(f)));
 }
 
@@ -87,8 +104,8 @@ export function planFiles(plan: string): string[] {
  *  named file counts. 'replay' is PR-36's reading; 'gate' (the merge gate, CUL-2994) counts it
  *  only beside a named file it can place in the same folder, never a bare name the diff does
  *  not carry; 'none' counts no test the plan does not name itself. */
-export function outsidePlan(changed: string[], plan: string, tests: 'replay' | 'gate' | 'none' = 'replay'): string[] {
-  const files = planFiles(plan);
+export function outsidePlan(changed: string[], plan: string, tests: 'replay' | 'gate' | 'none' = 'replay', strict = false): string[] {
+  const files = planFiles(plan, strict);
   const full = files.filter((f) => f.includes('/'));
   // A bare name (`BookingMenuSheet.tsx`) names the one changed file that carries it; a name
   // two changed files share names neither. A partial path (`vetvisits/X.tsx`) is a suffix;

@@ -57,6 +57,9 @@
 // STATED BLIND SPOTS (C-38):
 //   - `applied` is the session's statement that the PM typed `apply <NNN>` and that
 //     `list_migrations` shows it applied; the check cannot read the database.
+//   - The plan is prose. The gate reads it loud: every review it mentions, in plain words
+//     too, is required, and a sentence with a negation or a read word names no file. A plan
+//     that names a review only by a word none of GATE_NAMES knows does not require it.
 //   - A `Review:` line, like the plan, is the authoring session's own text: the gate checks
 //     its form, that its sha is a commit on this branch, and that nothing but tests moved
 //     after it, never that a reviewer wrote it. Which reviews a row needs is what its plan
@@ -71,7 +74,7 @@
 //     flip leaves deploys self merging; CUL-2859's release checklist carries the line.
 
 import { CLINICAL_WORDS, keptOf, NAME_STEMS } from '../kept/kept.ts';
-import { isTest, namedReviews, outsidePlan, type Review, REVIEW_NAMES } from './planRead.ts';
+import { gateReviews, isTest, outsidePlan, type Review, REVIEW_NAMES } from './planRead.ts';
 
 // ---- the 1.2.0 checkpoint -----------------------------------------------------------
 /** True from the day the first public (App Store) build ships. Flipped by the release. */
@@ -240,7 +243,10 @@ export function heldFile(f: string): { why: string; kept: boolean } | null {
     const hit = stemHit(f);
     return { why: hit ? `${hit.why} (by its whole name)` : 'product code OPEN_PRODUCT does not name (a screen or a mechanic)', kept: false };
   }
-  return null;
+  if (PRODUCT.test(f) || /^(scripts|docs|guards)\//.test(f)) return null;
+  // Anything else nothing places (`assets/`, a JSON the app bundles; adversarial pass 2) is
+  // uncertain, and uncertain needs its reviews.
+  return { why: 'a path the list does not place (it may ship in the app)', kept: false };
 }
 
 /** Why one file holds the merge, kept or lifted, or null when it is open (the replay's view). */
@@ -259,7 +265,8 @@ export function reviewLines(body: string): { lines: ReviewLine[]; bad: string[] 
   const bad: string[] = [];
   for (const raw of body.split('\n')) {
     const l = raw.replace(/\r$/, '').trimEnd();
-    if (!/^\W*review\s*:/i.test(l)) continue;
+    // Anywhere on the line: `1. Review:`, `_Review:_`, `Pass 2 Review:` (adversarial pass 2).
+    if (!/review\s*:/i.test(l)) continue;
     const m = REVIEW_LINE.exec(l);
     if (!m || Number(m[4]) > Number(m[5])) bad.push(l.trim());
     else lines.push({ review: m[1] as Review, verdict: m[2] as ReviewLine['verdict'], sha: m[3], pass: Number(m[4]), of: Number(m[5]) });
@@ -295,7 +302,7 @@ function reviewHolds(input: SelfMergeInput, files: string[]): string[] {
   const out: string[] = [];
   if (plan === null) out.push('rule 10: no plan was passed (--plan), so the reviews and files the row names are unread');
   if (body === null) out.push('rule 10: the PR body was not read (--pr), so no `Review:` line is');
-  const named = plan === null ? [] : namedReviews(plan);
+  const named = plan === null ? [] : gateReviews(plan);
   if (plan !== null && !named.length) out.push('rule 10: the plan names no review (A19: the plan names its reviews, or the PM merges)');
   const { lines, bad } = body === null ? { lines: [], bad: [] } : reviewLines(body);
   for (const b of bad) out.push(`rule 10: a \`Review:\` line the gate cannot read: "${b.slice(0, 120)}"`);
@@ -331,8 +338,8 @@ function reviewHolds(input: SelfMergeInput, files: string[]): string[] {
     const atHead = out.length === 0;
     // Every file a lifted rule placed, product or not (`index.ts`, `app.json`; pass 1).
     const product = files.filter((f) => PRODUCT.test(f) || heldFile(f)?.kept === false);
-    let outside = outsidePlan(product, plan, atHead ? 'gate' : 'none');
-    if (atHead && body !== null && outside.length) outside = outsidePlan(outside, alongTheWay(body), 'none');
+    let outside = outsidePlan(product, plan, atHead ? 'gate' : 'none', true);
+    if (atHead && body !== null && outside.length) outside = outsidePlan(outside, alongTheWay(body), 'none', true);
     if (outside.length) out.push(`rule 11: outside the plan's files: ${outside.slice(0, 6).join(', ')}${outside.length > 6 ? `, and ${outside.length - 6} more` : ''}`);
   }
   return out;
