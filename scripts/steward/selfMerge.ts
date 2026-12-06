@@ -58,8 +58,8 @@
 //   - `applied` is the session's statement that the PM typed `apply <NNN>` and that
 //     `list_migrations` shows it applied; the check cannot read the database.
 //   - The plan is prose. The gate reads it loud: every review it mentions, in plain words
-//     too, is required, and a sentence with a negation or a read word names no file. A plan
-//     that names a review only by a word none of GATE_NAMES knows does not require it.
+//     too, is required; a sentence speaking of a review it cannot place holds; and a
+//     sentence with a negation or a read word names no file.
 //   - A `Review:` line, like the plan, is the authoring session's own text: the gate checks
 //     its form, that its sha is a commit on this branch, and that nothing but tests moved
 //     after it, never that a reviewer wrote it. Which reviews a row needs is what its plan
@@ -74,7 +74,7 @@
 //     flip leaves deploys self merging; CUL-2859's release checklist carries the line.
 
 import { CLINICAL_WORDS, keptOf, NAME_STEMS } from '../kept/kept.ts';
-import { gateReviews, isTest, outsidePlan, type Review, REVIEW_NAMES } from './planRead.ts';
+import { gateReviews, isTest, outsidePlan, type Review, REVIEW_NAMES, unplacedReviews } from './planRead.ts';
 
 // ---- the 1.2.0 checkpoint -----------------------------------------------------------
 /** True from the day the first public (App Store) build ships. Flipped by the release. */
@@ -304,6 +304,7 @@ function reviewHolds(input: SelfMergeInput, files: string[]): string[] {
   if (body === null) out.push('rule 10: the PR body was not read (--pr), so no `Review:` line is');
   const named = plan === null ? [] : gateReviews(plan);
   if (plan !== null && !named.length) out.push('rule 10: the plan names no review (A19: the plan names its reviews, or the PM merges)');
+  for (const u of plan === null ? [] : unplacedReviews(plan)) out.push(`rule 10: the plan names a review the gate cannot place: "${u.slice(0, 120)}"`);
   const { lines, bad } = body === null ? { lines: [], bad: [] } : reviewLines(body);
   for (const b of bad) out.push(`rule 10: a \`Review:\` line the gate cannot read: "${b.slice(0, 120)}"`);
   const last = decisive(lines);

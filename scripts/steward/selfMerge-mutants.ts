@@ -118,6 +118,7 @@ const MUTANTS: Mutant[] = [
   { check: 'the left-alone words are read', file: 'scripts/steward/planRead.ts', from: '!(strict && NOT_WRITTEN_WORDS.test(x))', to: '!(strict && false)' },
   { check: 'a line carrying `Review:` anywhere is read', file: S, from: 'if (!/review\\s*:/i.test(l)) continue;', to: 'if (!/^\\W*review\\s*:/i.test(l)) continue;' },
   { check: 'a path nothing places needs its reviews', file: S, from: "return { why: 'a path the list does not place (it may ship in the app)', kept: false };", to: 'return null;' },
+  { check: 'a review the gate cannot place holds', file: S, from: 'for (const u of plan === null ? [] : unplacedReviews(plan)) out.push(', to: 'for (const u of [] as string[]) out.push(' },
   { check: 'a change after the review is read', file: CLI, from: '.filter((f) => f && mine.has(f))', to: '.filter((f) => f && false)' },
   { check: 'merge-check: --pr reaches the verdict', file: MC, from: '[ -n "$pr_number" ] && sm_args+=(--pr', to: 'false && sm_args+=(--pr' },
   { check: 'merge-check: --plan reaches the verdict', file: MC, from: '[ -n "$plan_file" ] && sm_args+=(--plan', to: 'false && sm_args+=(--plan' },

@@ -60,6 +60,13 @@ export function gateReviews(plan: string): Review[] {
   return GATE_NAMES.filter(([r, re]) => re.test(plan) || namedReviews(plan).includes(r)).map(([r]) => r);
 }
 
+/** Each plan sentence that speaks of a review none of GATE_NAMES places ("the clinical
+ *  audit", "a red-team"): the gate cannot tell which review it requires, so it holds. */
+const REVIEW_WORD = /\breview(s|ed|er|ers|ing)?\b|\baudit|\bred[- ]team|falsif|\bsecond look\b/i;
+export function unplacedReviews(plan: string): string[] {
+  return sentences(plan).filter((s) => REVIEW_WORD.test(s) && !GATE_NAMES.some(([, re]) => re.test(s)) && !REVIEW_NAMES.some(([, re]) => re.test(s)));
+}
+
 export function namedReviews(plan: string | null): Review[] {
   if (!plan) return [];
   const text = reviewsPart(plan)?.trim() || plan;

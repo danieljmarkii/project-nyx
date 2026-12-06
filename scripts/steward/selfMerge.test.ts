@@ -2,6 +2,7 @@
 // is driven against fixture repositories in guards/mergeCheck.test.ts § self merge.
 // Mutation proof: scripts/steward/selfMerge-mutants.ts.
 
+import { namedReviews } from './planRead.ts';
 import { alongTheWay, DEPLOY_SELF_MERGE_RECONFIRMED, fileHold, reviewLines, FUNCTIONS, OPEN_FUNCTIONS, OPEN_PRODUCT, PUBLIC_BUILD_SHIPPED, RELEASE, selfMerge, type SelfMergeInput } from './selfMerge.ts';
 
 const OPEN_RELEASE = { shipped: false, reconfirmed: null };
@@ -419,6 +420,12 @@ describe('A12: product paths open on their reviews and plan', () => {
         held({ body: body(PASS2, line) }, /a `Review:` line the gate cannot read/);
       },
     );
+    it.each([['The clinical audit signs off first.'], ['A red-team of the gate.'], ['Dr. Chen reviews the copy.']])('a review the gate cannot place holds: %s', (sentence) => {
+      held({ plan: `${plan}\n${sentence}` }, /names a review the gate cannot place/);
+    });
+    it('the replay reads every Reviews part of an amended plan', () => {
+      expect(namedReviews('**Reviews.** `code-reviewer`.\n<!-- comment CUL-1 x -->\n**Reviews.** `adversarial-reviewer`.')).toEqual(['adversarial-reviewer', 'code-reviewer']);
+    });
     it('a FAIL from a review the plan did not name still holds', () => {
       held({ body: body(PASS2, 'Review: rls-privacy-reviewer · FAIL · at abc1234 · pass 1 of 1') }, /rls-privacy-reviewer ended FAIL/);
     });
