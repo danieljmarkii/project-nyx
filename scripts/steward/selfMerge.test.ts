@@ -68,6 +68,40 @@ describe('a clinical path never qualifies', () => {
     expect(fileHold(f)).not.toBeNull();
   });
 
+  // CUL-3002: the docs a reviewer or rule file names as the standard, and every skill. Each
+  // opened before; each holds by rule 5 now, not by a name stem that a rename would lose.
+  it.each([
+    ['docs/personas.md', "the reviewers' lenses"],
+    ['docs/engineering-lessons.md', "each rule's story (held by rule 5, not only a stem)"],
+    ['docs/nyx-design-principles-v1_0.md', 'Principle 3: safety insights always lead'],
+    ['docs/nyx-design-principles-v2_0.md', 'the next version of the principles'],
+    ['docs/clinical-ruling-sheet-2026-10.md', 'the clinical ruling sheet'],
+    ['docs/clinical-voice-inventory-2026-11.md', 'the clinical voice inventory'],
+    ['docs/clinical-ruling-sheet-2027-01.md', 'the next dated ruling sheet'],
+    ['docs/nyx-chart-standard.md', "the vet report's charts"],
+    ['docs/nyx-filter-ux-requirements.md', 'what a lens may hide'],
+    ['docs/nyx-history-v2-requirements.md', 'a spec pm-feature-review judges against'],
+    ['docs/nyx-postprandial-receipt-requirements.md', 'a spec with clinical text and no clinical stem'],
+    ['docs/clinical-ruling-sheet-part1.html', "a ruling page's source"],
+    ['.claude/skills/learning/SKILL.md', 'a skill'],
+    ['.claude/skills/some-new-skill/SKILL.md', 'a skill added later'],
+  ])('%s holds by rule 5 (%s)', (f) => {
+    expect(fileHold(f)).toBe('a rule, reviewer or skill that clinical or privacy work is held to');
+    expect(selfMerge(input({ files: [f] })).verdict).toBe('held');
+  });
+
+  it('a clinical spec keeps its by-name reason, inside the requirements glob or outside it', () => {
+    expect(fileHold('docs/nyx-diet-trial-requirements.md')).toMatch(/^a spec or doc over a clinical surface/);
+    expect(fileHold('docs/diet-trial-preship-review-2026-07.md')).toMatch(/^a spec or doc over a clinical surface/);
+  });
+
+  it.each([['docs/git-first-aid.md'], ['docs/open-questions.md'], ['docs/secrets-register.md'], ['docs/sessions/2026-12-06-x.md'], ['docs/personas-notes/x.md'], ['docs/nyx-chart-standard-mock.html'], ['docs/culprit-rename-requirements.md']])(
+    '%s stays open (working state, not a standard)',
+    (f) => {
+      expect(fileHold(f)).toBeNull();
+    },
+  );
+
   it('a product file OPEN_PRODUCT does not name holds, and any changed product line with a clinical word adds its reason, JSX text and split template lines included', () => {
     const file = 'lib/fonts.ts';
     expect(selfMerge(input({ files: [file] })).reasons).toEqual(['lib/fonts.ts: product code OPEN_PRODUCT does not name (a screen or a mechanic is held whatever its words)']);
@@ -229,7 +263,7 @@ describe('the gate and the paths the list cannot place', () => {
     expect(fileHold('types/far.ts')).toMatch(/does not know/);
     expect(fileHold('scripts/backfill-weights.ts')).not.toBeNull();
     expect(fileHold('lib/brandNewThing.ts')).toMatch(/cannot place/);
-    for (const f of ['README.md', 'notes.txt', 'docs/sessions/x.md', 'docs/git-first-aid.md', 'scripts/web-capture/run.ts', 'guards/claudeMdBudget.test.ts', '.claude/skills/learning/SKILL.md']) {
+    for (const f of ['README.md', 'notes.txt', 'docs/sessions/x.md', 'docs/git-first-aid.md', 'scripts/web-capture/run.ts', 'guards/claudeMdBudget.test.ts']) {
       expect(fileHold(f)).toBeNull();
     }
   });

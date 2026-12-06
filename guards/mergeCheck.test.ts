@@ -977,13 +977,24 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(r.code).toBe(2);
     });
 
-    it.each([['.claude/skills/other/SKILL.md'], ['docs/notes.md']])('an edit to %s is not a gate file', (rel) => {
+    it.each([['docs/notes.md']])('an edit to %s is not a gate file', (rel) => {
       const fx = fixture();
       const s = session(fx, 'claude/not-gate', { [rel]: 'changed\n' });
       const r = check(s);
       expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file');
       expect(r.out).toContain('self-merge: open\n');
       expect(r.code).toBe(0);
+    });
+
+    // A skill other than the steward is no production write, but every skill is what future
+    // clinical work is held to, so it holds the self merge (CUL-3002, rule 5).
+    it('an edit to .claude/skills/other/SKILL.md is not a gate file and still holds', () => {
+      const rel = '.claude/skills/other/SKILL.md';
+      const fx = fixture();
+      const s = session(fx, 'claude/not-gate', { [rel]: 'changed\n' });
+      const r = check(s);
+      expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file');
+      expect(r.out).toContain(`self-merge: held\n  held      ${rel}: a rule, reviewer or skill that clinical or privacy work is held to\n`);
     });
 
     // CI and the steward's other scripts are no production write, but they are the gate's
