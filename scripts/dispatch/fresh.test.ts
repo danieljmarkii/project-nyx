@@ -483,7 +483,7 @@ describe('the proof session is this project\'s dispatcher', () => {
     const twin = { name: 'Fixture go: another one', description: 'no alias line' };
     expect(why02({ others: [twin] })).toMatch(/opened with \/dispatch Fixture go, which Fixture go: another one answers to too/);
     expect(why02({ others: [{ name: 'Engines v3', description: 'Alias: fixture-go' }] })).toMatch(/which Engines v3 answers to too/);
-    expect(why02({ others: [{ name: 'Fixture go', description: 'x' }] })).toMatch(/answers to too/);
+    expect(why02({ others: [{ name: 'Fixture go', description: 'Alias: Engines v3' }] })).toMatch(/which Fixture go answers to too/);
     expect(why02({ others: undefined })).toMatch(/no other project is in the facts to rule out a twin/);
     expect(why02({ others: [{ name: 'Engines v3', description: 'x' }] })).toBeUndefined();
     // The full name is unique, so it opens whatever the others hold.
