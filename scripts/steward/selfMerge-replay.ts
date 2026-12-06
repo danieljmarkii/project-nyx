@@ -217,7 +217,7 @@ function replayPrs(spec: string, dir: string) {
       // commit; the literal column keeps it, and it holds unless it is that commit.
       const b = built(body);
       row.built = { verdict: b.verdict, reasons: b.reasons };
-      const a = built(body === null ? null : `${body.split('\n').filter((l) => !/^\W*review\s*:/i.test(l)).join('\n')}\n${lines.join('\n')}\n`);
+      const a = built(body === null ? null : `${body.split('\n').filter((l) => !/review\s*:/i.test(l)).join('\n')}\n${lines.join('\n')}\n`);
       row.asLines = { verdict: a.verdict, reasons: a.reasons };
     }
     out.push(row);
