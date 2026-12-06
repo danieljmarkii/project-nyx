@@ -9,9 +9,7 @@ The backlog lives in **Linear** (team **Culprit** — `linear.app/projectnyx`); 
 
 ## Why this exists
 
-The backlog drifts from reality in a specific, recurring way: an item ships in the codebase and gets narrated as "done" in a session record, but its issue in Linear stays `Todo` / `In Progress`. The native GitHub↔Linear integration closes this automatically **when a PR references the issue** (CLAUDE.md § Git Workflow → "Merge → Linear status") — but agent sessions run on `claude/<slug>` branches that don't reference the issue, so their merges can leave the status stale. Grooming closes that gap.
-
-**That original drift is now largely solved, and the drift has moved.** Measured 2026-09-06 over the 26 PRs merged since the previous pass: every issue named in them was already `Done`. The claim protocol (CUL-624) plus `/wrap` step 4 are holding. What drifts *now* is `In Progress` (which means three different things), work that merged but was never deployed, and issues that closed carrying unfinished business. Steps 0–8 are ordered accordingly.
+The original drift (an item ships but its issue stays `Todo` / `In Progress`) is largely solved: measured 2026-09-06 over 26 merged PRs, every issue named was already `Done`; the claim protocol (CUL-624) plus `/wrap` step 4 hold. What drifts *now* is `In Progress` (which means three different things), work that merged but was never deployed, and issues that closed carrying unfinished business. Steps 0–8 are ordered accordingly.
 
 **And the board only grew.** Until 2026-10-02 no step removed an issue: obsolete work stayed open because nothing asked whether its surface still existed, and 51 `Propose close` labels waited a week on a hand bulk cancel. Steps 13–15 prune, with a 7-day veto window as the safety net, and count the board so a pass can tell whether it shrank. Steps 16–17 make a gate something a planner can read: a gate written only as a sentence becomes a `blocks` relation, or a report line quoting it. Step 12 drains the `Waiting on PM` queue the same way: five lanes and the kept list (`scripts/kept/kept.ts`), which keeps every stakes, taste and scope call with the PM.
 
@@ -274,9 +272,15 @@ Every step below is bounded by the table above. Where a step's prose and the tab
 
 18. **The parked sitting, weekly** (retro 4 D1, ruled 2026-10-11, CUL-1858). The parked pile is every open `Backlog` issue in a live project's *Found along the way* milestone (`/dispatch` § The sort, door 4). A queue has the length of its sittings, not its rows, so once a week (or at a milestone boundary, whichever comes first) prepare **one sitting of at most ten**, oldest first, then most-related (the source row's issue still open). Each item gets one recommendation, with one line of why: **promote** (it now `blocks` a row on the page's `Done means (rows):`; name the row), **keep**, or **propose close** (reason `stale`, `obsolete` or `superseded by CUL-NNN`). Before listing, re-read the item's tag: a `Direction: QUIET` item, an untagged one whose text is not plainly LOUD-only or polish, or one that can expose or lose data, **is not in this pile** unless its every `Trigger:` line is rare in 1b's clean shape (`/dispatch` § The sort); report it under *Misrouted*, for the dispatcher to sort as door 1 or 2. The *Misrouted* check also reads every open issue in **no** project, or in a project with no run order, created on or after 2026-10-03 with no `Direction:` line and no `relatedTo`, since no dispatcher reads those; it reports them to the PM's next docket (step 12) with the one-line reason it may be harm, and never sorts them itself. **Report only.** The sitting is the PM's: a promote lands as the PM's `add` on the next `/dispatch`, a close goes through 13's `Propose close` on the PM's word, and the pass writes nothing here. A parked item never gains `Waiting on PM` from this step (a ruling travels with its work).
 
-## Don't re-file the last pass's open calls
+## The weekly pass (CUL-928)
 
-Each grooming pass leaves an outcome issue carrying the calls it deliberately stopped short of (CUL-719 is the 2026-08-29 one). **Read it first.** If its calls are still unruled, comment the new pass's outcome onto that issue rather than minting a second one — two grooming records competing for the same rulings is the drift this skill is supposed to remove.
+Weekly, unattended. Every pass reports to **one standing issue, CUL-1962**, never named in a PR; its memory is two fields there, `last_pass` and `carry_forward`. Read its open calls first.
+
+1. `last_pass` says `disabled (kill criterion …)` → stop, write nothing.
+2. Run steps 0–18 in `STEP_ORDER` (`scripts/groom/weekly.ts`: the checks that fire lead, step 1 runs last), re-read every `carry_forward` id, and count each step's candidates and reads.
+3. Save those facts as `WeeklyFacts` JSON (each queue item with its `comments`) and run `node --experimental-strip-types scripts/groom/weeklyCli.ts <facts.json>`. Make the writes it prints, in order (a reopen, two comments, the two fields), and no others.
+
+**The kill criterion:** median zero new findings over five consecutive complete passes disables the pass in its own report. Let it fire; do not tune it. Every other write stays inside § What an unattended pass may WRITE.
 
 ## Linear mechanics that have bitten a pass before
 
