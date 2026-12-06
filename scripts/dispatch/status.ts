@@ -70,7 +70,7 @@ export type Closing = {
   auto: string[]; // confirmed rows, merged ones already dropped
   queued: string[];
   successor?: string; // hand-off: the fresh dispatcher's session id
-  proofs?: AutoProof[]; // one per `auto` row: the PM's typed go that confirmed it (CUL-2916)
+  proofs?: AutoProof[]; // one per `auto` row: the PM's typed auto that confirmed it (CUL-2916, CUL-2927)
 };
 
 // The proof that an `Auto:` row is the PM's word (CUL-2916). Every session writes to Linear
@@ -128,7 +128,7 @@ export function validateStatusUpdate(text: string, facts: { now: string; mergedR
   for (const r of rowsOf(closingLine(text, 'Queued'))) if (facts.mergedRows.has(r)) errors.push(`Queued: names PR-${r}, which has merged`);
   const proven = new Set(parseAutoProof(closingLine(text, 'Auto proof')).map((p) => p.row));
   for (const r of rowsOf(closingLine(text, 'Auto')))
-    if (!proven.has(r)) errors.push(`Auto: names PR-${r} with no Auto proof: entry (the PM's typed go that confirmed it, CUL-2916): drop it until the PM types go`);
+    if (!proven.has(r)) errors.push(`Auto: names PR-${r} with no Auto proof: entry (the PM's typed auto that confirmed it, CUL-2916): drop it until the PM types auto <row>`);
   const checkIn = closingLine(text, 'Check-in');
   if (checkIn && !/^none\b/i.test(checkIn) && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$/.test(checkIn))
     errors.push(`Check-in: is neither a UTC time nor none: "${checkIn}"`);

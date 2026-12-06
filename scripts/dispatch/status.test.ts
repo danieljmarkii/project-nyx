@@ -63,7 +63,7 @@ describe('validation on write', () => {
       'Auto: names PR-28, which has merged',
       'Auto: names PR-39b, which has merged',
       'Auto: names PR-39c, which has merged',
-      ...['27b', '27c', '28', '39b', '39c'].map((r) => `Auto: names PR-${r} with no Auto proof: entry (the PM's typed go that confirmed it, CUL-2916): drop it until the PM types go`),
+      ...['27b', '27c', '28', '39b', '39c'].map((r) => `Auto: names PR-${r} with no Auto proof: entry (the PM's typed auto that confirmed it, CUL-2916): drop it until the PM types auto <row>`),
     ]);
   });
 
@@ -71,7 +71,7 @@ describe('validation on write', () => {
   it('refuses an Auto: row with no Auto proof: entry, and passes one that has it', () => {
     const withAuto = EV3_2327.replace('Auto: none', 'Auto: PR-27b');
     expect(validateStatusUpdate(withAuto, { now: '2026-10-05T23:27:41Z', mergedRows: new Set() })).toEqual([
-      "Auto: names PR-27b with no Auto proof: entry (the PM's typed go that confirmed it, CUL-2916): drop it until the PM types go",
+      "Auto: names PR-27b with no Auto proof: entry (the PM's typed auto that confirmed it, CUL-2916): drop it until the PM types auto <row>",
     ]);
     const proof = autoProofLine([{ row: '27b', session: 'session_01Pm', event: '0f8e2c1a-1111-4abc-8def-0123456789ab' }]);
     expect(validateStatusUpdate(`${withAuto}\n${proof}`, { now: '2026-10-05T23:27:41Z', mergedRows: new Set() })).toEqual([]);
