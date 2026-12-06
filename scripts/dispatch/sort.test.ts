@@ -531,8 +531,9 @@ describe('Q5: the allowlist-read keys come from the code', () => {
   });
 });
 
-// The ship bar (PM ruling 2026-10-22, CUL-2123): the likelihood gate sits AHEAD of the
-// Live harm door, parks only an explicit rare trigger, and never decides who rules.
+// The ship bar (PM ruling 2026-10-22, CUL-2123; AND since A13, CUL-2996): the likelihood
+// gate sits AHEAD of the Live harm door, parks only an explicit rare trigger (a leak or a
+// loss included), keeps a parked finding's gate label and go-live, and never decides who rules.
 describe('the likelihood gate (CUL-2123)', () => {
   const rare = (cause = 'two phones', extra = '') => `TL;DR — plain English: a finding.\n\nDirection: QUIET\nTrigger: rare (${cause})${extra}\n\n---\n\nBody.`;
   // The gate runs only on a page that states its Ship bar (the ruling's "before a project ships").
@@ -561,10 +562,65 @@ describe('the likelihood gate (CUL-2123)', () => {
     expect(r.writes.some((w) => /Gate:/.test(w.write))).toBe(false);
   });
 
-  it('a leak or a loss always passes: exposure, loss and Gate: privacy stay door 1', () => {
-    expect(door([finding('CUL-2904', { description: rare(), harm: 'exposure', keys: [] })], 'CUL-2904')).toBe(1);
-    expect(door([finding('CUL-2905', { description: rare(), harm: 'loss', keys: [] })], 'CUL-2905')).toBe(1);
-    expect(door([finding('CUL-2906', { description: rare(), labels: ['Gate: privacy'], keys: [] })], 'CUL-2906')).toBe(1);
+  it('A13 reads AND: a rare leak or loss parks like any rare finding (exposure, loss, Gate: privacy)', () => {
+    expect(door([finding('CUL-2904', { description: rare(), harm: 'exposure', keys: [] })], 'CUL-2904')).toBe(4);
+    expect(door([finding('CUL-2905', { description: rare(), harm: 'loss', keys: [] })], 'CUL-2905')).toBe(4);
+    expect(door([finding('CUL-2906', { description: rare(), labels: ['Gate: privacy'], keys: [] })], 'CUL-2906')).toBe(4);
+    // Words for a leak or a loss no longer pass on their own.
+    for (const extra of ['\nThe meal log is lost for good.', '\nThe other phone deletes the meal.', '\nIt leaks the dose to the share link.'])
+      expect(door([finding('CUL-2916', { description: rare('two phones', extra), keys: [] })], 'CUL-2916')).toBe(4);
+  });
+
+  // Built from CUL-2980: phone B sets a recheck date, phone A has not synced, the owner
+  // clears it on A, and A's clear wipes B's date. Two phones; it overwrites a field. Filed
+  // Live harm under the 10-22 OR ("it loses data, so the likelihood gate does not park it").
+  const CUL_2980 = [
+    'TL;DR — plain English: phone B sets a new recheck date on a visit. Phone A has not synced yet, still shows the old date, and the owner clears it there. A\'s clear wins and the new date is gone on both phones. Nobody is told.',
+    'Direction: QUIET',
+    'Trigger: rare (two phones)',
+    '',
+    '---',
+    '',
+    '**Why:** a deliberate clear made from a stale view overwrites the newer date. Under last write wins the later push wins.',
+    '',
+    '**What it cannot do:** no Home ask, reminder or warning reads `next_visit_at`. The harm is a lost date on the visit page.',
+  ].join('\n');
+
+  it('CUL-2980 (two phones, overwrites a field) parks as rare, keeps Gate: privacy and its go-live, loses Live harm', () => {
+    const r = run([finding('CUL-2980', { title: 'Clearing a recheck on a phone that has not caught up wipes a newer recheck date another phone set', description: CUL_2980, harm: 'loss', labels: ['Live harm', 'Gate: privacy', 'Area: Offline sync'], blocks: ['CUL-1500', 'CUL-1432'], parentId: 'CUL-1300' })]);
+    expect(r.sorted[0]).toMatchObject({ door: 4, park: 'rare', direction: 'QUIET', harm: true });
+    expect(r.writes).toEqual([expect.objectContaining({ issue: 'CUL-2980', write: 'remove label Live harm' })]);
+    expect(r.writes.some((w) => /Gate:/.test(w.write))).toBe(false);
+    // The go-live (CUL-1500, engines_v3_en9's) is never offered for unlink; the row link and parent are.
+    expect(r.unlink).toEqual([{ id: 'CUL-2980', targets: ['CUL-1300', 'CUL-1432'] }]);
+    expect(r.liveFixes).toEqual([]);
+  });
+
+  // Built from CUL-2965: the visit page's own eating row never asks for the call, so a cat
+  // past a full day without a good meal gets "call your vet today" on Home but not there.
+  // One owner, one phone, a normal week; it drops a warning. Live on main.
+  const CUL_2965 = [
+    '**TL;DR — plain English:** Before a visit, the page lists what is worth raising. The device eating row never says what to do, so a cat that has gone a full day without eating most of a meal gets the "call your vet today" ask on Home but not on the visit page.',
+    'Direction: QUIET',
+    'Trigger: normal (one owner, one phone, any day a cat stops eating)',
+    '',
+    '---',
+    '',
+    '**Why:** `intakeRow` prints the decline headline and nothing else. Origin: main. Live.',
+  ].join('\n');
+
+  it('CUL-2965 (one phone, a normal week, drops a warning) passes the gate to Live harm', () => {
+    const r = run([finding('CUL-2965', { title: "The visit page's own eating row carries no ask", description: CUL_2965, harm: 'quiet', keys: [], liveSurfaces: ['lib/getReady.ts on main, unflagged'] })]);
+    expect(r.sorted[0]).toMatchObject({ door: 1, harm: true });
+    expect(r.sorted[0].park).toBeUndefined();
+    expect(r.writes.map((w) => w.write)).toEqual(['add label Live harm']);
+    expect(r.liveFixes.map((l) => l.id)).toEqual(['CUL-2965']);
+  });
+
+  it('a regression that loses data, with a rare trigger, still passes: word, title and label', () => {
+    expect(door([finding('CUL-2917', { description: rare('two phones', '\nThis regressed in PR-12: the clear now wipes the newer date.'), harm: 'loss', keys: [] })], 'CUL-2917')).toBe(1);
+    expect(door([finding('CUL-2918', { description: rare('two phones'), title: 'Regression: a stale clear wipes the recheck date', harm: 'loss', keys: [] })], 'CUL-2918')).toBe(1);
+    expect(door([finding('CUL-2919', { description: rare('two phones'), labels: ['Regression', 'Gate: privacy'], harm: 'loss', keys: [] })], 'CUL-2919')).toBe(1);
   });
 
   it('no Trigger line, normal, regression, or a cause outside the four passes and is sorted as before', () => {
@@ -618,8 +674,6 @@ describe('the likelihood gate (CUL-2123)', () => {
       { description: rare('timing', '\nThe meal_rollup_trigger fires on every insert.') },
       { description: rare('timing'), title: 'Regression: dose reminder silenced on reopen' },
       { description: rare('timing'), labels: ['Regression'] },
-      { description: rare('storage failure', '\nThe meal log is lost for good.') },
-      { description: rare('two phones', '\nThe other phone deletes the meal.') },
       { description: 'Direction: QUIET\n> Trigger: rare (clock skew)\nHere it happens on one phone every day.' },
       { description: 'Direction: QUIET\n```\nTrigger: rare (clock skew)\n```' },
       { description: 'Direction: QUIET\nTrigger: rare (timing, two phones)' },
@@ -680,10 +734,12 @@ describe('the likelihood gate in the rules a child reads (CUL-2123)', () => {
     expect(gate).toBeLessThan(sort.indexOf('**Harm, live.**'));
     const text = sort.slice(gate, sort.indexOf('**2 · The four doors.**'));
     expect(text).toContain('rare (two phones | timing | storage failure | clock skew)');
-    expect(text).toContain('cannot expose or lose data');
+    expect(text).not.toContain('cannot expose or lose data');
+    expect(text).toContain('a leak or a loss parks too');
+    expect(text).toContain('and it loses or leaks data or drops a warning');
     expect(text).toContain('a clinical finding that passes still needs its ruling');
     expect(text).toContain('A finding of this project, on a page with a `Ship bar:` line');
-    expect(text).toContain('nothing else in it (title included) names a trigger, a regression, a leak or a loss');
+    expect(text).toContain('nothing else in it (title included) names a trigger or a regression');
     expect(text).toContain('a gate label and go-live `blocks` kept');
     expect(sort).toContain('A QUIET or harm finding parks only through the gate');
   });
@@ -694,6 +750,10 @@ describe('the likelihood gate in the rules a child reads (CUL-2123)', () => {
     expect(gate).toBeGreaterThan(-1);
     expect(gate).toBeLessThan(block.indexOf('label `Live harm`'));
     expect(block).toContain('clinical one still needs its ruling');
+    expect(block).not.toContain('cannot expose or lose data');
+    expect(block).toContain('that is no regression (a leak or a loss parks too), carries one line');
+    // A parked rare finding in code believed dark still holds its go-live (A13).
+    expect(block).toContain('uncapped, with any gate label and go-live `blocks` the\n     dark bullet gives it.');
     expect(block).toContain('only on a page with a `Ship bar:` line');
     expect(block).toContain('A class, or any doubt, is sorted below');
     expect(block).toContain('never goes in the last bullet unless the gate parks it');
@@ -708,6 +768,8 @@ describe('the likelihood gate in the rules a child reads (CUL-2123)', () => {
 
   it('/wrap and the groomer name the gate, so a parked rare finding is not re-sorted', () => {
     expect(read('.claude/commands/wrap.md')).toContain('the likelihood gate (§ The sort, 1b)');
+    expect(read('.claude/commands/wrap.md')).toContain('clean rare `Trigger:` line, a leak or a loss too');
     expect(read('.claude/skills/backlog-groomer/SKILL.md')).toContain('unless its every `Trigger:` line is rare');
+    expect(read('.claude/skills/backlog-groomer/SKILL.md')).not.toContain("1b's clean shape (`/dispatch` § The sort) and it cannot expose or lose data");
   });
 });

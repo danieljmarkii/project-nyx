@@ -42,10 +42,11 @@ in this project, \`relatedTo\` <CUL-NNN> and never its sub-issue:
   No tag counts as QUIET.
 - The likelihood gate, ahead of \`Live harm\`, only on a page with a \`Ship bar:\` line: a
   finding whose one cause is two phones, precise timing, a storage failure or clock skew,
-  that is no regression and cannot expose or lose data, carries one line
+  that is no regression (a leak or a loss parks too), carries one line
   \`Trigger: rare (timing)\` (or whichever one of the four), names no other trigger, and
-  goes under the last bullet, uncapped. A class, or any doubt, is sorted below. A
-  clinical one still needs its ruling.
+  goes under the last bullet, uncapped, with any gate label and go-live \`blocks\` the
+  dark bullet gives it. A class, or any doubt, is sorted below.
+  A clinical one still needs its ruling.
 - First check whether it is one instance of a class (another write path, surface or
   state that can move the same fact). If so, file the class once, listing every
   instance; it goes by its worst instance, and a live instance is its own issue.

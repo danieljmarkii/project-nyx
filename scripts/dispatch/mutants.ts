@@ -241,12 +241,14 @@ const MUTANTS: Mutant[] = [
   { check: 'taste plan-gates a BUILD row', file: 'plan.ts', from: "if (why.startsWith('taste:') && mode === 'DISCOVERY') continue;", to: "if (why.startsWith('taste:')) continue;" },
   { check: 'the allowlist-read keys include the engine keys', file: 'codeFacts.ts', from: "[...a, ...b]", to: '[...a]' },
   // The likelihood gate (CUL-2123): ahead of the Live harm door, only an explicit rare
-  // trigger parks, a leak or loss always passes, and the rule text a child reads says so.
-  { check: 'the gate parks a rare trigger ahead of the Live harm door', file: 'sort.ts', from: 'if (rare && !leak) {', to: 'if (false) {' },
-  { check: 'a leak or a loss passes the gate', file: 'sort.ts', from: "const leak = c.harm === 'exposure' || c.harm === 'loss' || ", to: 'const leak = ' },
-  { check: 'Gate: privacy passes the gate', file: 'sort.ts', from: " || hasLabel(c.labels, 'Gate: privacy');", to: ';' },
+  // trigger parks, a leak or loss parks too (A13's AND, CUL-2996), and the rule text a child
+  // reads says so. The three AND mutants put back each branch the OR had.
+  { check: 'the gate parks a rare trigger ahead of the Live harm door', file: 'sort.ts', from: '        if (rare) {', to: '        if (false) {' },
+  { check: 'A13: a rare loss or leak parks (no harm skip)', file: 'sort.ts', from: '        if (rare) {', to: "        if (rare && c.harm !== 'exposure' && c.harm !== 'loss') {" },
+  { check: 'A13: a rare Gate: privacy finding parks', file: 'sort.ts', from: '        if (rare) {', to: "        if (rare && !hasLabel(c.labels, 'Gate: privacy')) {" },
+  { check: 'A13: words for a leak or a loss do not pass', file: 'sort.ts', from: 'if (/regress/i.test(text) || CLASS', to: 'if (/regress|leak|expos|lose|loss|lost|delet|wipe|erase|overwrit/i.test(text) || CLASS' },
+  { check: 'A13: a rare park writes nothing to its Gate: label', file: 'sort.ts', from: '          if (rareUnlink.length) s.unlink = rareUnlink;', to: "          if (rareUnlink.length) s.unlink = rareUnlink;\n          for (const g of HARM_GATES) if (hasLabel(c.labels, g)) writes.push({ issue: c.id, write: `remove label ${g}`, why: 'parked' });" },
   { check: 'any form of regress passes the gate', file: 'sort.ts', from: 'if (/regress/i.test(text) || ', to: 'if (' },
-  { check: 'any word for a leak or a loss passes the gate', file: 'sort.ts', from: ' || LEAK_OR_LOSS.test(text) || CLASS', to: ' || CLASS' },
   { check: 'a class always passes the gate', file: 'sort.ts', from: ' || CLASS.test(text)) return undefined;', to: ') return undefined;' },
   { check: 'any other line with trigger in it passes the gate', file: 'sort.ts', from: "    else if (/trigger/i.test(l)) return undefined;\n", to: '' },
   { check: 'trigger is matched as a stem (Triggered, _trigger)', file: 'sort.ts', from: 'else if (/trigger/i.test(l))', to: 'else if (/\\btriggers?\\b/i.test(l))' },
@@ -265,7 +267,13 @@ const MUTANTS: Mutant[] = [
   { check: 'a parked rare finding is offered for unlink', file: 'sort.ts', from: 'if (rareUnlink.length) s.unlink = rareUnlink;', to: '' },
   { check: '1b is scoped to a page with a Ship bar', file: '../../.claude/commands/dispatch.md', from: 'A finding of this project, on a page with a `Ship bar:` line', to: 'A finding' },
   { check: '1b keeps the go-live blocks of a rare park', file: '../../.claude/commands/dispatch.md', from: 'a gate label and go-live `blocks` kept', to: 'a gate label kept' },
-  { check: "step 5's block files a rare park uncapped", file: '../../.claude/commands/dispatch.md', from: 'goes under the last bullet, uncapped.', to: 'goes under the last bullet.' },
+  { check: "step 5's block files a rare park uncapped", file: '../../.claude/commands/dispatch.md', from: 'goes under the last bullet, uncapped,', to: 'goes under the last bullet,' },
+  { check: "A13: 1b says a leak or a loss parks too", file: '../../.claude/commands/dispatch.md', from: 'names a trigger or a regression (a leak or a loss parks too)', to: 'names a trigger, a regression, a leak or a loss' },
+  { check: "A13: 1b reads AND", file: '../../.claude/commands/dispatch.md', from: 'and it loses or leaks data or drops a warning', to: 'or it can leak or lose data' },
+  { check: "A13: step 5's bullet parks a leak or a loss", file: '../../.claude/commands/dispatch.md', from: 'that is no regression (a leak or a loss parks too), carries', to: 'that is no regression and cannot expose or lose data, carries' },
+  { check: "A13: step 5's rare park in dark code keeps its gate and go-live", file: '../../.claude/commands/dispatch.md', from: 'uncapped, with any gate label and go-live `blocks` the\n     dark bullet gives it.', to: 'uncapped.' },
+  { check: "A13: /wrap parks a rare leak or loss", file: '../../.claude/commands/wrap.md', from: 'clean rare `Trigger:` line, a leak or a loss too;', to: 'clean rare `Trigger:` line;' },
+  { check: "A13: the groomer does not hold a rare loss Misrouted", file: '../../.claude/skills/backlog-groomer/SKILL.md', from: "1b's clean shape (`/dispatch` § The sort); report", to: "1b's clean shape (`/dispatch` § The sort) and it cannot expose or lose data; report" },
   { check: 'the digest counts rare parks', file: 'sort.ts', from: "${k('rare') ? `", to: '${false ? `' },
   { check: 'the page reads its Ship bar line', file: 'page.ts', from: '    shipBar: parseShipBar(plain),', to: '    shipBar: undefined,' },
   // CUL-2913: a build note keeps its continuation lines, and stops at the next block.
