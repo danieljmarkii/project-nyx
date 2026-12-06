@@ -52,7 +52,7 @@
 //     "class" in it, and a correction made only in a comment, which the sort never reads.
 //     A lone instance that writes "instance 2 of" passes as a class.
 
-import { normRow, stripTags, type Page, type RowId } from './page.ts';
+import { normRow, type Page, type RowId } from './page.ts';
 
 export const V12_START = '2026-10-03T00:00:00Z'; // the project window; it never moves
 export const SORT_START = '2026-10-11T00:00:00Z'; // team-wide Direction / relatedTo reads
@@ -205,12 +205,12 @@ const CLASS = /\b(instances?|class)\b/i;
 // An `Origin` that is not exactly `main` says this project introduced it: a regression
 // (A13 (a)). `diff` from a reviewer; `PR-38`, `[PR-38](url)`, `main → PR-38` or `this
 // project` from a later row of the same project, whose reviewer reads an earlier merged row
-// as main (CUL-3001). The value runs to the next `·`, `|`, `;`, `,` or sentence end, escapes
-// undone and marks dropped; a trailing `(…)` is a note, so `Origin: main (found by PR-40)`
+// as main (CUL-3001). The value runs to the next `·`, `|`, `;`, `,` or sentence end, every
+// mark and escape dropped; a trailing `(…)` is a note, so `Origin: main (found by PR-40)`
 // still parks. A field read only after a separator, so prose "origin" is no field.
 const SEP = String.raw`\s*[*_\`]*\s*(?:->|=>|[:=|—–(→·-]|\bis\b)`;
 const fieldValues = (field: string, text: string) =>
-  [...text.replace(/\\([\\`*_{}[\]()#+.!|-])/g, '$1').matchAll(new RegExp(`\\b${field}\\b${SEP}(.*)$`, 'gim'))].map((m) =>
+  [...text.matchAll(new RegExp(`\\b${field}\\b${SEP}(.*)$`, 'gim'))].map((m) =>
     m[1].split(/[·|;,]|\.(?:\s|$)/)[0].replace(/\([^)]*\)\s*\.?\s*$/, '').replace(/[^a-z0-9\s]/gi, ' ').trim().toLowerCase(),
   );
 const ORIGIN = 'Origin';
@@ -229,15 +229,13 @@ function tagContradicts(cause: string, text: string): boolean {
   if (/timing|clock skew/i.test(cause)) return first('Timing', text).some((v) => v.startsWith('any'));
   return first('Pre-?conditions?', text).includes('none');
 }
-// Every pass check reads the raw text AND the tag-stripped one: a Linear link's slug (a
-// "regression" or "class" title) passes as it did before tags were stripped, and the clean
-// line is read raw, so a tag on it keeps it dirty.
-export function rareTrigger(raw: string): string | undefined {
-  const text = `${raw}\n${stripTags(raw)}`;
+// The text is read raw, Linear's tags included: a link's slug (a "regression" or "class"
+// title) passes, and a tag on the rare line keeps it dirty (CUL-3001 pass 2).
+export function rareTrigger(text: string): string | undefined {
   if (/regress/i.test(text) || originNotMain(text) || REGRESSION_WORDS.test(text) || NORMAL_WEEK.test(text) || CLASS.test(text)) return undefined;
   let fenced = false;
   let found: string | undefined;
-  for (const l of raw.split('\n')) {
+  for (const l of text.split('\n')) {
     if (/^\s*(```|~~~)/.test(l)) fenced = !fenced;
     const clean = fenced ? undefined : CLEAN_RARE.exec(l)?.[1];
     if (clean) found ??= clean;
