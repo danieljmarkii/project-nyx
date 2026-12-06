@@ -15,4 +15,4 @@ The PM asked for more emoji in Linear as a quality of life upgrade, relevant or 
 
 **Side effect, accepted.** Renaming bumped `updatedAt` on every renamed issue. The groomer's 13b staleness test already tolerates bulk bumps (it fails toward keeping), and the true decay candidates were skipped.
 
-**Convention:** written into CLAUDE.md (§ Where the Work Is Tracked, § Backlog Protocol issue shape); two redundant lines trimmed to stay under the byte ratchet. Shipped via the session's PR.
+**Convention:** written into CLAUDE.md (§ Where the Work Is Tracked, § Backlog Protocol issue shape); two redundant lines trimmed to stay under the byte ratchet. Shipped via #1671.
