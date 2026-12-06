@@ -2,6 +2,9 @@
 // is driven against fixture repositories in guards/mergeCheck.test.ts § self merge.
 // Mutation proof: scripts/steward/selfMerge-mutants.ts.
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
 import { namedReviews } from './planRead.ts';
 import { alongTheWay, DEPLOY_SELF_MERGE_RECONFIRMED, fileHold, reviewLines, FUNCTIONS, OPEN_FUNCTIONS, OPEN_PRODUCT, PUBLIC_BUILD_SHIPPED, RELEASE, selfMerge, type SelfMergeInput } from './selfMerge.ts';
 
@@ -91,12 +94,38 @@ describe('a clinical path never qualifies', () => {
     expect(selfMerge(input({ files: [f] })).verdict).toBe('held');
   });
 
+  // A22 (CUL-3005): every doc CLAUDE.md's Read These table sends a session to before coding.
+  it.each([
+    ['docs/nyx-technical-spec-v1_0.md', 'a nyx spec (the hard constraints)'],
+    ['docs/nyx-technical-spec-v2_0.md', 'the next version of the spec'],
+    ['docs/food-library-redesign-requirements.md', 'a requirements spec without the nyx prefix'],
+    ['docs/human-food-format-requirements.md', 'a requirements spec without the nyx prefix'],
+    ['docs/culprit-in-app-brand-requirements.md', 'a brand spec'],
+    ['docs/culprit-rename-requirements.md', 'a brand spec'],
+    ['docs/culprit-icon-brand-direction.md', 'the brand direction, by name'],
+    ['docs/nyx-competitive-landscape-refresh-2026-06.md', 'the strategy doc, by name'],
+    ['docs/nyx-research-v1_0.md', 'the frozen research brief, by name'],
+  ])('%s holds by rule 5 (%s)', (f) => {
+    expect(fileHold(f)).toBe('a rule, reviewer or skill that clinical or privacy work is held to');
+    expect(selfMerge(input({ files: [f] })).verdict).toBe('held');
+  });
+
+  it("every doc CLAUDE.md's Read These table names holds, read from the table itself", () => {
+    const md = fs.readFileSync(path.join(__dirname, '../../CLAUDE.md'), 'utf8');
+    const table = md.slice(md.indexOf('## Read These Before Writing Any Code'), md.indexOf('## The Product Team'));
+    // Exempt: the working-state table and a mock the Ask row points at, neither a standard.
+    const exempt = new Set(['docs/open-questions.md', 'docs/ask-mockups.html']);
+    const docs = [...new Set([...table.matchAll(/`(docs\/[^`\s]+)`/g)].map((m) => m[1]))].filter((d) => !exempt.has(d));
+    expect(docs.length).toBeGreaterThan(30);
+    expect(docs.filter((d) => fileHold(d) === null)).toEqual([]);
+  });
+
   it('a clinical spec keeps its by-name reason, inside the requirements glob or outside it', () => {
     expect(fileHold('docs/nyx-diet-trial-requirements.md')).toMatch(/^a spec or doc over a clinical surface/);
     expect(fileHold('docs/diet-trial-preship-review-2026-07.md')).toMatch(/^a spec or doc over a clinical surface/);
   });
 
-  it.each([['docs/git-first-aid.md'], ['docs/open-questions.md'], ['docs/secrets-register.md'], ['docs/sessions/2026-12-06-x.md'], ['docs/personas-notes/x.md'], ['docs/nyx-chart-standard-mock.html'], ['docs/culprit-rename-requirements.md']])(
+  it.each([['docs/git-first-aid.md'], ['docs/open-questions.md'], ['docs/secrets-register.md'], ['docs/sessions/2026-12-06-x.md'], ['docs/personas-notes/x.md'], ['docs/nyx-chart-standard-mock.html'], ['docs/nyx-competitive-landscape-v1_0.md']])(
     '%s stays open (working state, not a standard)',
     (f) => {
       expect(fileHold(f)).toBeNull();

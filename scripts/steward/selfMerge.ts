@@ -143,12 +143,14 @@ export const OPEN_FUNCTIONS: Record<string, string> = {};
 // dated clinical ruling sheets and voice inventories (and the ruling pages' HTML sources)
 // are the clinical rulings themselves. pm-feature-review judges a feature against its
 // `docs/nyx-*-requirements.md`, so every one holds (adversarial pass 1; the filter spec
-// among them). REQUIREMENTS is read after the name stems, so a clinical spec keeps its
-// sharper reason.
+// among them). A22 (PM, 2026-12-06, CUL-3005) widens it to every doc CLAUDE.md's Read
+// These table sends a session to before coding: every requirements spec, prefixed or not,
+// every nyx spec, the brand direction and the strategy and research docs. REQUIREMENTS is
+// read after the name stems, so a clinical spec keeps its sharper reason.
 // Left open on purpose: open-questions, the secrets register and the runbooks (working
 // state, not a standard a clinical change is judged against).
 const GUARDIANS = /^CLAUDE\.md$|^\.claude\/(rules|agents)\/|^\.claude\/skills\/|^docs\/(personas|engineering-lessons|nyx-chart-standard)\.md$|^docs\/nyx-design-principles[^/]*\.md$|^docs\/clinical-[^/]*\.(md|html)$/;
-const REQUIREMENTS = /^docs\/nyx-[^/]*-requirements[^/]*\.md$/;
+const REQUIREMENTS = /^docs\/[^/]*-requirements[^/]*\.md$|^docs\/nyx-[^/]*spec[^/]*\.md$|^docs\/(culprit-icon-brand-direction|nyx-competitive-landscape-refresh-2026-06|nyx-research-v1_0)\.md$/;
 // Guards are held, unsure counting as protected, but for the budget and filing guards,
 // which read instruction text, not product code.
 const OPEN_GUARDS = new Set(['guards/claudeMdBudget.test.ts', 'guards/filingRule.test.ts', 'guards/styleLiteralBudget.test.ts']);
