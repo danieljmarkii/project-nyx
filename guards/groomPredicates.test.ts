@@ -227,7 +227,9 @@ const NOW = new Date('2026-09-12T12:00:00Z'); // the CUL-921 dry run's day
 
 const claim = (branch: string, at: string) => ({ body: `**Claimed** — branch \`${branch}\`, ${at}, mode BUILD.`, createdAt: at });
 
-/** The CUL-921 dry run's branches (docs/sessions/2026-09-12-groom-dead-detectors.md). */
+/** The CUL-921 dry run's branches (docs/sessions/2026-09-12-groom-dead-detectors.md). The tips are
+ *  the table's dates; the time of day is constructed. Cases spread from these (`{ ...A7_55D }`,
+ *  an unreadable or malformed tip) are constructed from real shapes, and say so. */
 const A7_55D: ClaimFacts = {
   labels: [],
   comments: [claim('claude/a7-ask-copy-safety-un7yd6', '2026-07-18T10:00:00Z')],
@@ -252,6 +254,7 @@ const CUL_847_CLAIM: ClaimFacts = {
   ],
   openPrs: [],
   mergedPrs: [],
+  // The tip is the dry run's "2d" (2026-09-12 table), not a read commit time.
   branchTips: { 'claude/vet-report-design-5rfosx': '2026-09-10T00:00:00Z' },
 };
 /** CUL-425: no claim comment, weeks old, and its newest word is "blocked on the PM UI action". */
@@ -275,7 +278,7 @@ const CUL_3001_CLAIM: ClaimFacts = {
   ],
   openPrs: [],
   mergedPrs: [1663],
-  branchTips: { 'claude/workflow-v2-adhoc-12060938': '2026-12-06T15:00:00Z' },
+  branchTips: { 'claude/workflow-v2-adhoc-12060938': '2026-12-06T15:00:00Z' }, // constructed: before the 15:33 release
 };
 /** CUL-79 (B-084): migrated from the backlog, never claimed, never started. */
 const CUL_79: ClaimFacts = {
@@ -317,6 +320,23 @@ describe('closeEligible: the six clauses on the real board', () => {
     expect(real.hasClosingKeyword({ ...pr, body: 'resolves: CUL-3001' }, 'CUL-3001')).toBe(true);
     expect(real.hasClosingKeyword({ ...pr, body: 'Fixes CUL-30011' }, 'CUL-3001')).toBe(false);
     expect(real.hasClosingKeyword({ ...pr, body: 'Follows CUL-3001' }, 'CUL-3001')).toBe(false);
+    for (const w of ['close', 'closes', 'closed', 'closing', 'fix', 'fixes', 'fixed', 'fixing', 'resolve', 'resolves', 'resolved', 'resolving', 'complete', 'completes', 'completed', 'completing']) {
+      expect(real.hasClosingKeyword({ ...pr, body: `${w} CUL-3001` }, 'CUL-3001')).toBe(true);
+    }
+  });
+
+  it('a negated or compound keyword is not a signal (it errs toward a close)', () => {
+    const pr = CUL_3001.prs[0];
+    for (const b of ['This does not fix CUL-3001.', "It doesn't close CUL-3001.", 'never resolves CUL-3001', 'A hot-fix CUL-3001 rider.']) {
+      expect(real.hasClosingKeyword({ ...pr, body: b }, 'CUL-3001')).toBe(false);
+    }
+  });
+
+  it('a held function is named only as a whole name', () => {
+    const named = (d: string) => real.closeEligible({ ...CUL_3001, description: d, holds: { ask: {} } }).reasons;
+    expect(named('Ask declines; the task is done.')).toEqual([]);
+    expect(named('The `ask` function deflects.')).toEqual(['function-held']);
+    expect(named('Edits ask-v2 only.')).toEqual([]);
   });
 });
 
@@ -451,19 +471,43 @@ const CLOSE_MUTANTS: CloseMutant[] = [
   ['1 · the second signal (F6)', '    .filter((x) => x.s !== null);', '    .filter(() => true);', ISO.rangeTitle],
   ['2 · not on main', "x.p.onMain === 'yes');", "x.p.onMain !== 'unknown');", ISO.notOnMain],
   ['2 · unverified refuses', "    else reasons.push('merge-unverified');", "    else pr = signalled[0].p.number;", ISO.shallow],
-  ['3 · open sub-issues', "  if (f.openSubIssues > 0) reasons.push('open-sub-issues');\n", '', ISO.openSubs],
+  ['3 · open sub-issues', "  if (f.openSubIssues === null || f.openSubIssues > 0) reasons.push('open-sub-issues');\n", '', ISO.openSubs],
+  ['3 · uncounted children refuse', 'f.openSubIssues === null || ', '', { ...CUL_3001, openSubIssues: null }],
+  ['3 · exactly two other ids is an umbrella', 'otherIssueIds(f.description, f.id).length >= 2', 'otherIssueIds(f.description, f.id).length >= 3', { ...CUL_3001, description: `${CUL_3001.description}\nAfter CUL-2994.` }],
   ['3 · the umbrella (CUL-800)', "  if (otherIssueIds(f.description, f.id).length >= 2) reasons.push('names-other-issues');\n", '', ISO.umbrella],
   ['3 · the umbrella threshold', 'otherIssueIds(f.description, f.id).length >= 2', 'otherIssueIds(f.description, f.id).length >= 99', ISO.umbrella],
-  ['4 · the unchecked box', "  if (/^\\s*[-*+]\\s+\\[ \\]/m.test(f.description)) reasons.push('unchecked-box');\n", '', ISO.unchecked],
+  ['4 · the unchecked box', "  if (/^\\s*(?:>\\s*)*(?:[-*+]|\\d+[.)])\\s+\\[ \\]/m.test(f.description)) reasons.push('unchecked-box');\n", '', ISO.unchecked],
+  ['4 · a numbered box', '(?:[-*+]|\\d+[.)])', '(?:[-*+])', { ...CUL_3001, description: `${CUL_3001.description}\n1. [ ] Consent recording.` }],
+  ['4 · a quoted box', '(?:>\\s*)*', '', { ...CUL_3001, description: `${CUL_3001.description}\n> - [ ] Consent recording.` }],
   ['5 · Waiting on PM', "  if (f.labels.some((l) => labelKey(l) === 'waiting on pm')) reasons.push('waiting-on-pm');\n", '', ISO.waitingOnPm],
   ['5 · the label ignores case', "const labelKey = (l: string) => l.trim().toLowerCase();", 'const labelKey = (l: string) => l.trim();', ISO.waitingOnPm],
-  ['6 · merged but not deployed', "  if (Object.keys(f.holds).some(named)) reasons.push('function-held');\n", '', ISO.held],
+  ['6 · merged but not deployed', "  if (f.holds === null || Object.keys(f.holds).some(named)) reasons.push('function-held');\n", '', ISO.held],
+  ['6 · an unread manifest refuses', 'f.holds === null || Object.keys(f.holds).some(named)', 'Object.keys(f.holds ?? {}).some(named)', { ...CUL_3001, holds: null }],
+  ['2 · a null merge commit is not on main', "x.p.mergeCommitSha !== null && x.p.onMain === 'yes'", "x.p.onMain === 'yes'", { ...CUL_3001, prs: [{ ...CUL_3001.prs[0], mergeCommitSha: null }] }],
 ];
 
 describe('mutation: every close clause is load-bearing', () => {
   it.each(CLOSE_MUTANTS)('killing clause %s turns its case red', (_clause, from, to, facts) => {
     expect(real.closeEligible(facts).eligible).toBe(false);
     expect(mutant(from, to).closeEligible(facts).eligible).toBe(true);
+  });
+
+  it('its own id is not another: killing that makes CUL-3001 an umbrella of itself', () => {
+    const selfNamed = { ...CUL_3001, description: `${CUL_3001.description}\nThis is CUL-3001.` };
+    expect(real.closeEligible(selfNamed).eligible).toBe(true);
+    expect(mutant('  ids.delete(id);\n', '').closeEligible(selfNamed).reasons).toEqual(['names-other-issues']);
+  });
+
+  it('killing the negation guard lets "does not fix" close', () => {
+    const negated = { ...CUL_3001, claimBranches: [], prs: [{ ...CUL_3001.prs[0], body: 'This does not fix CUL-3001.' }] };
+    expect(real.closeEligible(negated).reasons).toEqual(['no-second-signal']);
+    expect(mutant("(?<!(?:\\\\bnot|\\\\bnever|n't)\\\\s{1,3})", '').closeEligible(negated).eligible).toBe(true);
+  });
+
+  it('killing the name boundary lets `task` stand for `ask`', () => {
+    const f = { ...CUL_3001, description: 'The task is done.', holds: { ask: {} } };
+    expect(real.closeEligible(f).eligible).toBe(true);
+    expect(mutant('new RegExp(`(?<![\\\\w-])${escape(fn)}', 'new RegExp(`${escape(fn)}').closeEligible(f).eligible).toBe(false);
   });
 
   it('killing the keyword turns a keyword-only close red', () => {
@@ -492,11 +536,48 @@ describe('mutation: the stale sort and the flip-back', () => {
     expect(mutant(from, to).staleClaim(facts, now).shape).not.toBe(shape);
   });
 
+  it('a fresh claim on an old branch is in flight, and killing that reads it abandoned', () => {
+    const resumed: ClaimFacts = { ...A7_55D, comments: [claim('claude/a7-ask-copy-safety-un7yd6', '2026-09-11T10:00:00Z')] };
+    expect(real.staleClaim(resumed, NOW).shape).toBe('in-flight');
+    expect(mutant('Math.max(tipMs, Date.parse(byTime[claimAt].createdAt) || 0)', 'tipMs').staleClaim(resumed, NOW).shape).toBe('abandoned');
+  });
+
+  it('a malformed tip is unreadable, and killing that reads it abandoned', () => {
+    const garbled: ClaimFacts = { ...A7_55D, branchTips: { 'claude/a7-ask-copy-safety-un7yd6': 'not a date' } };
+    expect(real.staleClaim(garbled, NOW).shape).toBe('claim-unreadable');
+    expect(mutant('Number.isFinite(tipMs) ? ', 'tip !== null ? ').staleClaim(garbled, NOW).shape).toBe('abandoned');
+  });
+
+  it('only words AFTER the newest claim release it or hand it to the PM', () => {
+    const early = { body: 'Claim released for this session; waiting on the PM.', createdAt: '2026-07-01T00:00:00Z' };
+    const reclaimedAfter: ClaimFacts = { ...A7_55D, comments: [early, ...A7_55D.comments] };
+    expect(real.staleClaim(reclaimedAfter, NOW).shape).toBe('abandoned');
+    expect(mutant('const after = claimAt >= 0 ? byTime.slice(claimAt + 1) : byTime;', 'const after = byTime;').staleClaim(reclaimedAfter, NOW).shape).toBe('blocked-on-pm');
+  });
+
+  it('an en dash claim is still a claim', () => {
+    const en: ClaimFacts = { ...A7_55D, comments: [{ body: '**Claimed** – branch `claude/a7-ask-copy-safety-un7yd6`, 2026-07-18.', createdAt: '2026-07-18T10:00:00Z' }] };
+    expect(real.staleClaim(en, NOW).shape).toBe('abandoned');
+    expect(mutant('[—–-]+\\s*branch', '[—-]+\\s*branch').staleClaim(en, NOW).shape).toBe('never-claimed');
+  });
+
   it('killing the newest-claim rule reads the first claim', () => {
     const reclaimed: ClaimFacts = { ...A7_55D, comments: [...A7_55D.comments, ...TAP_19D.comments], branchTips: { ...A7_55D.branchTips, ...TAP_19D.branchTips } };
     expect(mutant('if (CLAIM.test(c.body)) claimAt = i;', 'if (CLAIM.test(c.body) && claimAt < 0) claimAt = i;').staleClaim(reclaimed, NOW).branch).toBe(
       'claude/a7-ask-copy-safety-un7yd6',
     );
+  });
+
+  it('the flip-back reads history in time order, whatever order it arrives in', () => {
+    const shuffled = [CUL_847_HISTORY[2], CUL_847_HISTORY[0], CUL_847_HISTORY[1]];
+    expect(real.passMayWrite(shuffled, 'state').may).toBe(false);
+    expect(mutant('.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));', ';').passMayWrite(shuffled, 'state').may).toBe(true);
+  });
+
+  it('an unparseable time refuses the write', () => {
+    const bad: FieldChange[] = [{ field: 'state', at: 'yesterday', by: 'pass' }];
+    expect(real.passMayWrite(bad, 'state').may).toBe(false);
+    expect(mutant("  if (history.some((h) => h.field === field && !Number.isFinite(Date.parse(h.at)))) return { may: false, reason: 'flipped-back' };\n", '').passMayWrite(bad, 'state').may).toBe(true);
   });
 
   it('killing the flip-back lets the pass re-write CUL-847', () => {

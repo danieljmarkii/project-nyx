@@ -48,6 +48,7 @@ export interface LinkedPr {
   headRef: string;
   /** A Linear attachment for this PR exists on the issue. A bare `CUL-NNN` mention is not one. */
   attached: boolean;
+  /** `isAncestorOfMain(mergeCommitSha)`; the gatherer (PR-21, CUL-928) wires it. */
   onMain: Ancestry;
 }
 
@@ -55,12 +56,14 @@ export interface CloseFacts {
   id: string; // `CUL-NNN`
   description: string;
   labels: string[];
-  openSubIssues: number;
+  /** null when the children could not be counted: refused as `open-sub-issues`. */
+  openSubIssues: number | null;
   /** Branches named by the issue's claim comments (`**Claimed** — branch \`…\``). */
   claimBranches: string[];
   prs: LinkedPr[];
   /** `holds` from `origin/main`'s `supabase/functions/deploy-manifest.json`, keyed by function. */
-  holds: Record<string, unknown>;
+  /** null when the manifest could not be read: refused as `function-held`, never read as `{}`. */
+  holds: Record<string, unknown> | null;
 }
 
 export interface CloseVerdict {
@@ -75,9 +78,10 @@ const CLOSING_WORDS = 'close[sd]?|closing|fix(?:e[sd])?|fixing|resolve[sd]?|reso
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** A closing keyword naming exactly this id, in the PR's title or body (`Fixes CUL-12`, `closes: CUL-12`). */
+/** A closing keyword naming exactly this id, in the PR's title or body (`Fixes CUL-12`, `closes: CUL-12`).
+ *  Never a negated one (`does not fix CUL-12`) or a compound (`hot-fix CUL-12`). */
 export function hasClosingKeyword(pr: Pick<LinkedPr, 'title' | 'body'>, id: string): boolean {
-  const re = new RegExp(`\\b(?:${CLOSING_WORDS})\\b:?\\s+${escape(id)}(?!\\d)`, 'i');
+  const re = new RegExp(`(?<!(?:\\bnot|\\bnever|n't)\\s{1,3})(?<![\\w-])(?:${CLOSING_WORDS})\\b:?\\s+${escape(id)}(?!\\d)`, 'i');
   return re.test(pr.title) || re.test(pr.body);
 }
 
@@ -118,11 +122,11 @@ export function closeEligible(f: CloseFacts): CloseVerdict {
   }
 
   // Clause 3: the umbrella test.
-  if (f.openSubIssues > 0) reasons.push('open-sub-issues');
+  if (f.openSubIssues === null || f.openSubIssues > 0) reasons.push('open-sub-issues');
   if (otherIssueIds(f.description, f.id).length >= 2) reasons.push('names-other-issues');
 
-  // Clause 4: no unchecked box in the description.
-  if (/^\s*[-*+]\s+\[ \]/m.test(f.description)) reasons.push('unchecked-box');
+  // Clause 4: no unchecked box in the description (bulleted, numbered or quoted).
+  if (/^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[ \]/m.test(f.description)) reasons.push('unchecked-box');
 
   // Clause 5: its remainder is the PM's, so by definition not in a diff.
   if (f.labels.some((l) => labelKey(l) === 'waiting on pm')) reasons.push('waiting-on-pm');
@@ -130,7 +134,7 @@ export function closeEligible(f: CloseFacts): CloseVerdict {
   // Clause 6: merged into a held function is not live, so not done (CUL-1147: merged is live
   // unless held; the old per-function pending ledger is gone).
   const named = (fn: string) => new RegExp(`(?<![\\w-])${escape(fn)}(?![\\w-])`).test(f.description);
-  if (Object.keys(f.holds).some(named)) reasons.push('function-held');
+  if (f.holds === null || Object.keys(f.holds).some(named)) reasons.push('function-held');
 
   const eligible = reasons.length === 0;
   return { eligible, reasons, pr: eligible ? pr : null, signal: eligible ? signal : null };
@@ -149,6 +153,8 @@ export interface FieldChange {
 
 /** A field a person moved after a pass set it is never re-written: their move is the answer. */
 export function passMayWrite(history: FieldChange[], field: Field): { may: boolean; reason: 'flipped-back' | null } {
+  // An unparseable time cannot be ordered, so a person's move could sort before the pass's.
+  if (history.some((h) => h.field === field && !Number.isFinite(Date.parse(h.at)))) return { may: false, reason: 'flipped-back' };
   const changes = history.filter((h) => h.field === field).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const firstPass = changes.findIndex((h) => h.by === 'pass');
   const flipped = firstPass >= 0 && changes.slice(firstPass + 1).some((h) => h.by === 'other');
@@ -183,7 +189,7 @@ export interface ClaimVerdict {
   tip: string | null;
 }
 
-const CLAIM = /^\*\*Claimed\*\*\s*[—-]+\s*branch\s+`([^`]+)`/m;
+const CLAIM = /^\*\*Claimed\*\*\s*[—–-]+\s*branch\s+`([^`]+)`/m;
 const RELEASED = /\bclaim (?:is )?released\b|\breleases? (?:the|this|its) claim\b/i;
 const PM_WAIT = /\bwaiting on (?:the )?pm\b|\bblocked on the pm\b/i;
 
@@ -203,7 +209,10 @@ export function staleClaim(f: ClaimFacts, now: Date): ClaimVerdict {
   const after = claimAt >= 0 ? byTime.slice(claimAt + 1) : byTime;
   const branch = claimAt >= 0 ? (byTime[claimAt].body.match(CLAIM)?.[1] ?? null) : null;
   const tip = branch ? (f.branchTips[branch] ?? null) : null;
-  const ageDays = tip ? (now.getTime() - Date.parse(tip)) / 86_400_000 : null;
+  // Live as of the later of the tip and the claim itself: a fresh claim on an old branch is in
+  // flight. An unparseable tip is unreadable, never old (NaN would fall through to abandoned).
+  const tipMs = tip === null ? NaN : Date.parse(tip);
+  const ageDays = Number.isFinite(tipMs) ? (now.getTime() - Math.max(tipMs, Date.parse(byTime[claimAt].createdAt) || 0)) / 86_400_000 : null;
 
   if (branch && ageDays !== null && ageDays <= STALE_DAYS) return { shape: 'in-flight', branch, tip };
   if (f.labels.some((l) => labelKey(l) === 'waiting on pm') || after.some((c) => PM_WAIT.test(c.body))) {
