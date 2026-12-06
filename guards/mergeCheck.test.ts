@@ -1159,6 +1159,26 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(check(s, moved.args, moved.env).out).toContain(`  held      rule 10: review adversarial-reviewer read ${first}, and lib/signalCopy.ts changed after it`);
       const onMain = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${head(fx.mainClone).slice(0, 9)} · pass 1 of 1`], plan);
       expect(check(s, onMain.args, onMain.env).out).toContain('is already on the base');
+      const ghost = reviewed(s, ['Review: adversarial-reviewer · PASS · at abcdef12 · pass 1 of 1'], plan);
+      expect(check(s, ghost.args, ghost.env).out).toContain('commit abcdef12 is not a commit this clone holds');
+      // A commit on another branch: never an ancestor of the head checked.
+      git(s, ['checkout', '--quiet', '-b', 'side', first]);
+      write(s, 'lib/signalCopy.ts', "export const tier = 'Somewhere else';\n");
+      commitAll(s, 'a side commit');
+      const side = at(s);
+      git(s, ['checkout', '--quiet', 'claude/later']);
+      const off = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${side} · pass 1 of 1`], plan);
+      expect(check(s, off.args, off.env).out).toContain(`commit ${side} is not on this branch`);
+    });
+
+    it('a change the review read, taken back out after it, holds', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/undo', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n", 'lib/utils.ts': "export const say = 'Call now.';\n" });
+      const first = at(s);
+      write(s, 'lib/utils.ts', FNS['lib/utils.ts']);
+      commitAll(s, 'take the utils change back out');
+      const r = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${first} · pass 1 of 1`], '**Plan** Edit `lib/signalCopy.ts` and `lib/utils.ts`. **Reviews.** `adversarial-reviewer`.');
+      expect(check(s, r.args, r.env).out).toContain(`read ${first}, and lib/utils.ts changed after it`);
     });
 
     it('labels left out send open paths to their reviews, and so does a Live harm label', () => {

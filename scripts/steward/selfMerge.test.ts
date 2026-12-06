@@ -391,6 +391,17 @@ describe('A12: product paths open on their reviews and plan', () => {
       held({ body: body(PASS2, 'Review: adversarial-reviewer · BROKEN · at abc1234 · pass 2 of 2') }, /ended BROKEN/);
       expect(selfMerge(reviewed({ body: body('Review: adversarial-reviewer · FAIL · at abc1234 · pass 1 of 2', PASS2) })).verdict).toBe('open');
     });
+    // Adversarial pass 1 (CUL-2994): an amended plan's second Reviews part was never read.
+    it('every Reviews part of an amended plan names its reviews', () => {
+      const amended = (sep: string) => `**Plan** Edit \`lib/visitBooking.ts\` and \`components/vet/BookSheet.tsx\`.\n**Reviews.** \`code-reviewer\`.\n${sep}\n**Plan, amended** a threshold too.\n**Reviews.** \`code-reviewer\`, \`adversarial-reviewer\`.`;
+      for (const sep of ['<!-- comment CUL-1 2026-12-06T00:00:00Z -->', '---', '']) {
+        held({ plan: amended(sep), body: body('Review: code-reviewer · PASS · at abc1234 · pass 1 of 1') }, /adversarial-reviewer is named in the plan/);
+      }
+    });
+    it('a review whose lines disagree on its passes, or an adversarial pass past two, holds', () => {
+      held({ body: body('Review: adversarial-reviewer · FAIL · at abc1234 · pass 2 of 2', 'Review: adversarial-reviewer · PASS · at abc1234 · pass 3 of 3') }, /past the two pass cap/);
+      held({ body: body('Review: adversarial-reviewer · FAIL · at abc1234 · pass 1 of 1', PASS2) }, /disagree on its number of passes \(1, 2\)/);
+    });
     it('a FAIL from a review the plan did not name still holds', () => {
       held({ body: body(PASS2, 'Review: rls-privacy-reviewer · FAIL · at abc1234 · pass 1 of 1') }, /rls-privacy-reviewer ended FAIL/);
     });
@@ -429,6 +440,11 @@ describe('A12: product paths open on their reviews and plan', () => {
       const r = selfMerge(reviewed({ files: [...files, 'lib/session.ts'] }));
       expect(r.reasons).toEqual(["rule 11: outside the plan's files: lib/session.ts"]);
       expect(selfMerge(reviewed({ files: [...files, 'docs/git-first-aid.md', 'docs/sessions/x.md'] })).verdict).toBe('open');
+    });
+    // Adversarial pass 1: a lifted file outside the product folders slipped past rule 11.
+    it.each([['index.ts'], ['app.json'], ['plugins/withX.js'], ['src/engine.ts']])('%s outside the plan holds when a lifted rule placed it', (f) => {
+      const r = selfMerge(reviewed({ files: [...files, f] }));
+      expect(r.reasons).toEqual([`rule 11: outside the plan's files: ${f}`]);
     });
     it('Along the way and a co-located test count as named when the reviews are at the head', () => {
       const along = `${body(PASS2)}\n## Along the way\n\n- \`lib/rundown.ts\`: a stale label fixed.\n\n## Manual test steps\n\n1. \`lib/other.ts\`\n`;

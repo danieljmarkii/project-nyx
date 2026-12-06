@@ -96,7 +96,7 @@ const MUTANTS: Mutant[] = [
   { check: 'a non-test change after the review holds', file: S, from: 'if (moved.length) out.push(', to: 'if (false) out.push(' },
   // Rule 11: the files the plan named.
   { check: 'a product file outside the plan holds', file: S, from: 'if (outside.length) out.push(`rule 11', to: 'if (false) out.push(`rule 11' },
-  { check: 'rule 11 reads product files only', file: S, from: 'const product = files.filter((f) => PRODUCT.test(f));', to: 'const product = files;' },
+  { check: 'rule 11 reads product files only', file: S, from: 'const product = files.filter((f) => PRODUCT.test(f) || heldFile(f)?.kept === false);', to: 'const product = files;' },
   { check: 'Along the way and tests count only at the head (A20)', file: S, from: 'const atHead = out.length === 0;', to: 'const atHead = true;' },
   { check: 'no co-located test counts off the head', file: S, from: "atHead ? 'gate' : 'none'", to: "atHead ? 'gate' : 'gate'" },
   { check: 'Along the way is read under its own heading only', file: S, from: 'on = /^#{1,6}\\s*Along the way\\b/i.test(l)', to: 'on = true' },
@@ -104,6 +104,13 @@ const MUTANTS: Mutant[] = [
   // The CLI and merge-check: the evidence reaches the rule.
   { check: 'the body is pinned to the head checked', file: CLI, from: 'else if (own.head.sha !== at) bodyUnread', to: 'else if (false) bodyUnread' },
   { check: 'a review of the base holds', file: CLI, from: "else if (ok(['merge-base', '--is-ancestor', c, base]))", to: 'else if (false)' },
+  { check: 'a review of a commit off this branch holds', file: CLI, from: "else if (!ok(['merge-base', '--is-ancestor', c, headSha]))", to: 'else if (false)' },
+  { check: 'a sha this clone cannot place holds', file: CLI, from: "if (!c) afterReview[sha] = 'is not", to: "if (false) afterReview[sha] = 'is not" },
+  { check: 'a hunk taken out after the review is a change', file: CLI, from: "...git(['diff', '--name-only', '--no-renames', fork, c])", to: '...([] as string[])' },
+  { check: 'every Reviews part of a plan is read', file: 'scripts/steward/planRead.ts', from: 'open = head.test(bold[1]);\n      if (open) {\n        found = true;', to: 'open = head.test(bold[1]) && !found;\n      if (open) {\n        found = true;' },
+  { check: 'rule 11 reads lifted files outside the product folders', file: S, from: ' || heldFile(f)?.kept === false);', to: ');' },
+  { check: 'a review\'s lines agree on its passes', file: S, from: 'if (counts.size > 1) out.push(', to: 'if (false) out.push(' },
+  { check: 'adversarial review stops at two passes', file: S, from: "Math.max(...counts) > 2) out.push(", to: 'false) out.push(' },
   { check: 'a change after the review is read', file: CLI, from: '.filter((f) => f && mine.has(f))', to: '.filter((f) => f && false)' },
   { check: 'merge-check: --pr reaches the verdict', file: MC, from: '[ -n "$pr_number" ] && sm_args+=(--pr', to: 'false && sm_args+=(--pr' },
   { check: 'merge-check: --plan reaches the verdict', file: MC, from: '[ -n "$plan_file" ] && sm_args+=(--plan', to: 'false && sm_args+=(--plan' },

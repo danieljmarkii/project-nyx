@@ -38,7 +38,8 @@
 //       a sha that is not a commit on this branch; a file the PR changes that moved after
 //       the sha and is not a test. A residual that can drop, soften or delay a warning is
 //       never PASS (CLAUDE.md's two pass rule), so it is written FAIL.
-//   11. Held when the diff touches a product file the plan does not name. A file under the
+//   11. Held when the diff touches a product file, or any file a lifted rule placed, that
+//       the plan does not name. A file under the
 //       body's `## Along the way`, or a test beside a named file in its folder, counts as
 //       named only when rule 10 found nothing (every named review PASS at the head, or
 //       tests only after it).
@@ -299,6 +300,13 @@ function reviewHolds(input: SelfMergeInput, files: string[]): string[] {
   const { lines, bad } = body === null ? { lines: [], bad: [] } : reviewLines(body);
   for (const b of bad) out.push(`rule 10: a \`Review:\` line the gate cannot read: "${b.slice(0, 120)}"`);
   const last = decisive(lines);
+  // A review's lines agree on how many passes there were, and adversarial review stops at
+  // two (CLAUDE.md): a third pass's PASS over a second's FAIL is past the cap (pass 1).
+  for (const r of last.keys()) {
+    const counts = new Set(lines.filter((x) => x.review === r).map((x) => x.of));
+    if (counts.size > 1) out.push(`rule 10: review ${r}'s lines disagree on its number of passes (${[...counts].join(', ')})`);
+    if (r === 'adversarial-reviewer' && Math.max(...counts) > 2) out.push('rule 10: adversarial-reviewer ran past the two pass cap');
+  }
   for (const r of new Set<Review>([...named, ...last.keys()])) {
     const l = last.get(r);
     if (!l) {
@@ -321,7 +329,8 @@ function reviewHolds(input: SelfMergeInput, files: string[]): string[] {
   // at the head (A20); otherwise the PR is held anyway, and the plan alone names files.
   if (plan !== null) {
     const atHead = out.length === 0;
-    const product = files.filter((f) => PRODUCT.test(f));
+    // Every file a lifted rule placed, product or not (`index.ts`, `app.json`; pass 1).
+    const product = files.filter((f) => PRODUCT.test(f) || heldFile(f)?.kept === false);
     let outside = outsidePlan(product, plan, atHead ? 'gate' : 'none');
     if (atHead && body !== null && outside.length) outside = outsidePlan(outside, alongTheWay(body), 'none');
     if (outside.length) out.push(`rule 11: outside the plan's files: ${outside.slice(0, 6).join(', ')}${outside.length > 6 ? `, and ${outside.length - 6} more` : ''}`);

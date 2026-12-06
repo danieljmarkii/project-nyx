@@ -19,24 +19,26 @@ export const REVIEW_NAMES: [Review, RegExp][] = [
 
 // A part opens on a bold head at a line's start (`**Files.**`, `**Reviewers:**`) and runs
 // to the next bold head that opens a line with no list marker, or to the comment's end.
+// Every such part, in order: an amended plan's second Reviews part counts as much as its first
+// (adversarial pass 1, CUL-2994), so the reviews named are their union.
 function part(plan: string, head: RegExp): string | null {
-  const lines = plan.split('\n');
   const out: string[] = [];
   let open = false;
-  for (const l of lines) {
+  let found = false;
+  for (const l of plan.split('\n')) {
     const bold = /^\s*\*\*([^*\n]+)\*\*/.exec(l);
     if (bold) {
-      if (open) break;
-      if (head.test(bold[1])) {
-        open = true;
+      open = head.test(bold[1]);
+      if (open) {
+        found = true;
         out.push(l.slice(bold.index + bold[0].length));
         continue;
       }
     }
-    if (/^<!-- comment /.test(l) && open) break;
+    if (/^<!-- comment |^\s*(---+|\*\*\*+)\s*$/.test(l)) open = false;
     if (open) out.push(l);
   }
-  return open ? out.join('\n') : null;
+  return found ? out.join('\n') : null;
 }
 
 /** The plan's **Reviews.** part, or null when it has none. */
