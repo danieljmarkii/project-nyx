@@ -347,6 +347,16 @@ describe('a build note written as a lead sentence and a bulleted list', () => {
     expect(note('* **PR-01:** a.\n\n* a sibling bullet')).toBe('a.');
   });
 
+  // Adversarial pass 1: each of these gave a row another's `Done when` and verify line.
+  it('takes no list after a line naming a row, a fenced example or a quoted note', () => {
+    const DW = '* Done when merged. Verify with: tests.';
+    expect(note(`**PR-01:** a.\n\n* PR-02 — Done when merged.\n${DW}`)).toBe('a.');
+    expect(note(`**PR-01:** a.\n**PR 02:** b.\n${DW}`)).toBe('a. **PR 02:** b.');
+    expect(note(`\`\`\`md\n**PR-02:** example\n${DW}\n\`\`\`\n`, '02')).toBe('example');
+    expect(note(`**PR-02:** example\n\`\`\`\n${DW}\n\`\`\``, '02')).toBe('example');
+    expect(note(`> **PR-02:** superseded.\n\n${DW}`, '02')).toBe('superseded.');
+  });
+
   it('reads every row of a copy of a live page (Vet instructions, 2026-11-13, trimmed)', () => {
     const p = parsePage(fs.readFileSync(path.join(__dirname, 'fixtures/vet-instructions.2026-11-13.page.md'), 'utf8'));
     const n = Object.fromEntries(p.rows.map((x) => [x.id, x]));

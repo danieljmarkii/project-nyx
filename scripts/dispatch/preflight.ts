@@ -23,10 +23,10 @@
 //
 // STATED BLIND SPOTS (C-38):
 //   - `Done when` and the verify line are read from the row's build note by their labels
-//     (`Done when:` or a sentence that opens `Done when` and a word; `Verify with:` or
-//     `Verify:`). A note that says the same thing in other words reads as unready. That is
-//     the loud direction. A sentence `Done when …` that is about something else reads as the
-//     row's line: the quiet one, accepted because pages write the line that way.
+//     (`Done when:`, or a sentence that opens `Done when` and is no placeholder; `Verify
+//     with:` or `Verify:`). A note that says the same thing in other words, or whose
+//     `Done when` follows a piece with no closing punctuation, reads as unready. That is
+//     the loud direction.
 //   - "Ordered against" is the After graph and the page's *Never at the same time* rules.
 //     Two rows a human knows never overlap, with neither written, read as a clash.
 //   - `ruled` is what the dispatcher read from the `**Ruled before kickoff**` comments. The
@@ -70,8 +70,9 @@ export type PreflightInput = PlanInput & { ruled?: Record<string, string> };
 // A migration row's schema and SQL reasons are its `apply`, listed under migrations; any
 // other kept reason on it (clinical, privacy, money) still needs a ruling.
 // `Done when:` as a label, or `Done when merged.` as the house's pages write it (CUL-2926):
-// the sentence form needs its capital, so prose that says "done when" mid-sentence does not count.
-const DONE_WHEN = /\b(?:[Dd]one [Ww]hen:|Done when\s+\w)/;
+// the sentence form must open a sentence, so "No Done when yet" or "add Done when criteria"
+// does not count, and a placeholder (`Done when TBD`) is no line (adversarial pass 1).
+const DONE_WHEN = /\bdone when:|(?:^|[.;:!?][*_)"'”’]*\s+)Done when\s+(?!(?:yet|tbd|tbc|todo)\b)[\w`*"']/i;
 const VERIFY = /\bVerify(?: with)?:/i;
 const RATIFIED = /\bratified\b[^.]*?\b(R-\d+|round\s*\d+)\b/i;
 const MIGRATION_FILE = /supabase\/migrations\/(\d+[a-z]?)_/g;

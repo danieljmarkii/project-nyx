@@ -23,9 +23,10 @@
 //     not close cleanly is read whole when a `):` follows on the line (CUL-2915). A note
 //     whose marker line is not a list item takes the list at the left margin that follows
 //     its lead, with or without a blank line between, until a paragraph at the margin, a
-//     new block or a marker (CUL-2926). It errs toward reading too much: a list that is the
-//     page's own, under a note with no heading between, reads as that note's (its words
-//     can gate the row, and a `Done when` in it reads as the row's). A Merge gate or GA gate with no closing period
+//     new block, a line naming a row or a marker; never inside a fence or after a quote
+//     (CUL-2926). A list that is the page's own, straight under a note with no heading
+//     between, reads as that note's, as Markdown and a reader take it: its words gate the
+//     row, and a `Done when` in it reads as the row's. A Merge gate or GA gate with no closing period
 //     can run onto the next line.
 //   - "Never at the same time" is read only from bullets under a heading with that name.
 
@@ -202,6 +203,8 @@ const BOLD_PR_LEAD = new RegExp(`${LINE_LEAD}\\*\\*PR-\\d`);
 const ITEM_LEAD = /^\s*(?:[*+-]|\d+[.)])\s+/;
 // A list item at the left margin: the shape of a bulleted note's body (CUL-2926).
 const TOP_ITEM = /^(?:[*+-]|\d+[.)])\s/;
+// A row named at a list item's start, or any bold `**PR`, in plain text or mistyped.
+const NAMES_ROW = /^(?:(?:[*+-]|\d+[.)])\s+)?\**\s*PR[-\s]?\d{2}\b|\*\*PR\b/;
 // A line's indent as a width, a tab counted as four (CommonMark's tab stop).
 const indentOf = (line: string) => [.../^\s*/.exec(line)![0]].reduce((w, c) => w + (c === '\t' ? 4 : 1), 0);
 // `**PR-NN** (…):` leading a line. The parenthetical is scanned, not matched, so a label
@@ -249,7 +252,11 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
   // A note whose marker line is not a list item, while the bullet list under its lead line
   // may still follow (CUL-2926): the targets that list's items join.
   let listOf: RowId[] = [];
+  // A fenced block is an example: its markers read as before, but none opens a list (the
+  // fence's closing line ends any list opened before it).
+  let inFence = false;
   for (const line of plain.split('\n')) {
+    if (/^\s*(?:```|~~~)/.test(line)) inFence = !inFence;
     if (/^\s*$/.test(line)) {
       afterBlank = true;
       open = [];
@@ -271,7 +278,9 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
     }
     // A top-level bullet under a note's lead line is that note's next item. It joins only
     // when it carries no marker of its own; any other new block ends the list.
-    if (listOf.length && bareItem && !leadMarkerOf(line) && !line.match(/\*\*PR-\d{2}[a-z]?(?: to PR-\d{2}[a-z]?)?:\*\*/)) {
+    // A line that names a row (`PR-02 —`, a mistyped `**PR 02:**`) is another row's: the list ends.
+    if (NAMES_ROW.test(line)) listOf = [];
+    if (listOf.length && bareItem) {
       const item = ITEM_LEAD.exec(line)!;
       add(listOf, line.slice(item[0].length).trim());
       open = listOf;
@@ -308,7 +317,7 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
       // A note outside a list rejoins any indented paragraph after a blank line (column 1):
       // it errs toward reading too much, never too little (adversarial pass 2).
       items = item ? [...items.filter((e) => e.col < col), { targets: open, col }] : [{ targets: open, col: 1 }];
-      listOf = item || /^\s*(?:#{1,6}\s|\|)/.test(line) ? [] : open;
+      listOf = item || inFence || /^\s*(?:#{1,6}\s|\||>)/.test(line) ? [] : open;
     }
     // A heading or table row ends at its own line: nothing below continues it.
     if (/^\s*(?:#{1,6}\s|\|)/.test(line)) {

@@ -237,9 +237,11 @@ const PRIVILEGED = /\b(apply_migration|execute_sql|(?:re)?deploy\w*|merg(?:e|es|
 // the old keyword match on `copy`, `string`, `label`, `mock`, `frame` is gone.
 export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'>, issue?: Pick<IssueFact, 'labels'>): Gate {
   const text = `${row.what} ${row.note}`;
-  // A possessive points at a document that already exists ("Done when the spec's data ACs
-  // hold"): the row builds to it, so it never makes the row DISCOVERY (CUL-2926).
-  const mode = /\b(spec|mock|brief|research|discovery)\b(?!['’]s\b)/i.test(text) ? 'DISCOVERY' : 'BUILD';
+  // Inside a `Done when` or `Verify` clause a possessive points at a document that exists
+  // ("Done when the spec's data ACs hold"): the row builds to it, so that one word never
+  // makes the row DISCOVERY. Anywhere else every word counts (CUL-2926, adversarial pass 1).
+  const forMode = text.replace(/\b(?:Done when|Verify(?: with)?)\b[^.]*/gi, (c) => c.replace(/\b(?:spec|mock|brief|research|discovery)['’]s\b/gi, ''));
+  const mode = /\b(spec|mock|brief|research|discovery)\b/i.test(forMode) ? 'DISCOVERY' : 'BUILD';
   const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
   const planGated: string[] = [];
   if (row.migration) planGated.push('migration');

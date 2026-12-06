@@ -5,7 +5,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { planDispatch, type PlanInput } from './plan.ts';
+import { gateOf, planDispatch, type PlanInput } from './plan.ts';
 import { goProject, preflight, readout, renderPreflight, type PreflightInput } from './preflight.ts';
 
 const PAGE = fs.readFileSync(path.join(__dirname, 'fixtures/preflight-project.page.md'), 'utf8');
@@ -277,5 +277,17 @@ describe('a page in the house style', () => {
     expect(read('done when: the first table prints.')).toEqual([]);
     expect(read('It is done when the table prints.')).toEqual(['no `Done when` line in its build note']);
     expect(read('Done when.')).toEqual(['no `Done when` line in its build note']);
+    // Adversarial pass 1: a negated or placeholder mention is no line.
+    for (const no of ['No Done when yet; the PM adds it.', 'Done when TBD.', 'The PM will add Done when criteria.'])
+      expect(read(no)).toEqual(['no `Done when` line in its build note']);
+    expect(read('Done when `npm test` passes.')).toEqual([]);
+    expect(read('DONE WHEN: merged.')).toEqual([]);
+  });
+
+  it('keeps a row DISCOVERY when its deliverable names a possessive outside its Done when', () => {
+    const mode = (what: string, note: string) => gateOf({ what, note, migration: false }).mode;
+    expect(mode('Answer the spec\'s open question 3', 'Measure with `scripts/dispatch/bench.ts`. Done when posted. Verify with: the numbers.')).toBe('DISCOVERY');
+    expect(mode('The capture row', '`lib/a.ts`. Done when the spec\'s ACs hold. Verify with: tests.')).toBe('BUILD');
+    expect(mode('The capture row', '`lib/a.ts`. Done when the brief is posted.')).toBe('DISCOVERY');
   });
 });
