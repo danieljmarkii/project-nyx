@@ -253,16 +253,20 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'>, issue?
   const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
   // The kept reasons no longer plan-gate (A12, CUL-2995): in Correct the visit they gated
   // every row by file name, and 28 plan gos asked the PM nothing. Since CUL-2997 they no
-  // keep a row from `auto` either; `kept` is reported, and a plan's fork is judged on it.
+  // longer keep a row from `auto` either; `kept` is reported, and a plan's fork is judged on it.
+  // One kept reason still counts: a schema word the page's migration test missed (no
+  // `supabase/migrations/` path, no "Migration", no schema lane) makes the row a migration, so
+  // it keeps its plan go and never launches `auto` (CUL-2997 review: that net was `kept`).
+  const migration = row.migration || k.reasons.includes('stakes: schema');
   const planGated: string[] = [];
-  if (row.migration) planGated.push('migration');
+  if (migration) planGated.push('migration');
   for (const m of row.note.matchAll(FORK)) if (!NO_FORK.test(m[1])) planGated.push(`fork: ${m[1].trim()}`);
   const line = planGated.length ? 'plan' : 'routine';
   const privileged = text
     .split(/(?<=[.;])\s+/)
     .filter((s) => PRIVILEGED.test(s))
     .map((s) => s.trim());
-  return { mode, planGated, line, kept: k.kept, keptReasons: k.reasons, privileged, migration: row.migration };
+  return { mode, planGated, line, kept: k.kept, keptReasons: k.reasons, privileged, migration };
 }
 
 // What a child does once its plan is posted (A12, CUL-2995). `forks` is the session's own

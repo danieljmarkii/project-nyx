@@ -138,6 +138,22 @@ describe('the 11-29 rerun on Correct the visit (CUL-2997)', () => {
     expect(pre.forecast.perRow['03']).toBe(3);
   });
 
+  // CUL-2997 review: `kept` was the net for a schema row the page's migration test misses.
+  // Without a migrations path, the word "Migration" or a schema lane, its schema words still hold it.
+  it('holds a schema row the page does not mark as a migration', () => {
+    const hidden = CTV.replace('| Schema: `vet_visits.questions` | PR-01 | schema |', '| Add `vet_visits.questions` | PR-01 | visit page |').replace(
+      '**PR-03:** schema only, its own PR. Plan-gated: migration, applied after the PM types `apply <NNN>`.',
+      '**PR-03:** adds a column for questions on a visit with no booking.',
+    );
+    const issues: PlanInput['issues'] = {};
+    for (const n of ISSUES) issues[`CUL-${n}`] = { id: `CUL-${n}`, state: 'Todo', labels: [] };
+    const p = preflight({ ...facts({ issues, prs: [PR01], now: '2026-11-29T18:00:00Z' }), project: { name: 'Vet visits: the visit can be corrected', description: hidden, firstDispatch: true } });
+    expect(p.plan.page.rows.find((r) => r.id === '03')!.migration).toBe(false);
+    expect(p.eligible).not.toContain('03');
+    expect(p.withheld).toEqual([{ row: '03', why: 'a migration, held for its plan go and its apply' }]);
+    expect(p.plan.verdicts.find((v) => v.row === '03')!.gate.line).toBe('plan');
+  });
+
   it('prints the rerun pasted in the PR, rows in page order', () => {
     const t = renderPreflight(pre);
     expect(t).toMatch(/go project confirms auto on: PR-02, PR-04, PR-05, PR-06, PR-07, PR-08, PR-09, PR-10, PR-11, PR-12, PR-13\n {4}withheld PR-03: a migration, held for its plan go and its apply/);
@@ -268,13 +284,15 @@ describe('a page in the house style', () => {
     const mode = Object.fromEntries(pre.plan.verdicts.filter((v) => v.row).map((v) => [v.row, v.gate.mode]));
     expect(mode).toEqual({ '01': 'DISCOVERY', '02': 'BUILD', '03': 'BUILD', '04': 'BUILD', '05': 'BUILD', '06': 'BUILD', '07': 'BUILD', '08': 'BUILD' });
     // The stakes words in the dropped bullets no longer withhold a row (CUL-2997): only the
-    // spec row, the migration and the unratified design surface wait.
+    // spec row, the migrations and the unratified design surface wait. PR-03 adds a table to
+    // the local schema (`BASE_SCHEMA_SQL`): a schema row with no migration file, held loud.
     expect(pre.withheld.map((w) => `${w.row}: ${w.why}`)).toEqual([
       '01: a privileged verb in its note, a DISCOVERY row, not agent ready',
       '02: a migration, held for its plan go and its apply',
+      '03: a migration, held for its plan go and its apply',
       '06: not agent ready',
     ]);
-    expect(pre.eligible).toEqual(['03', '04', '05', '07', '08']);
+    expect(pre.eligible).toEqual(['04', '05', '07', '08']);
   });
 
   it('reads `Done when` with a colon in any case, or opening a sentence with its capital', () => {
