@@ -19,6 +19,8 @@
 // `queued`, and for the stalled-child check (CUL-1623) `checkRuns` (PR number → its head's
 // `get_check_runs` list), `headShas` (PR number → head sha), `wakes` (the children's
 // `/dispatch wake` messages this session received) and `notes` (the `/dispatch note`s it sent).
+// CUL-2903: `needsAction` (session → get_session's post_turn_summary.needs_action) and
+// `titles` (session → its title): a child on a permission prompt goes under Needs you.
 // `pmQueue` (every open `Waiting on PM` issue: id, labels, projectStarted; the D4 cap, CUL-2877).
 // `contextTokens` (get_session's context_usage, required by plan and progress): at or past
 // HANDOFF_TOKENS both print only the hand-off and exit 3 (D9, CUL-2869).
@@ -58,6 +60,7 @@ import { goProject, preflight, readout, renderPreflight, type RunFacts } from '.
 import { cyclesFrom, holdsFromPlan, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
 import { allowlistKeysFromCode } from './codeFacts.ts';
 import { LIVE_HARM } from './sort.ts';
+import { findPrompts, promptLine, unread } from './permission.ts';
 import { CI_WAIT_CHECK_IN_MIN, checksOf, findStalls, type CheckRun, type Note, type Wake } from './stall.ts';
 import { autoProofLine, checkInFrom, closingLines, handoffRefusal, memoryCheck, parseAutoProof, prSafe, validateStatusUpdate, type AutoProof, type Closing, type Trigger } from './status.ts';
 
@@ -77,6 +80,8 @@ type Facts = Omit<PlanInput, 'project' | 'others'> & {
   headShas?: Record<string, string>;
   wakes?: Wake[];
   notes?: Note[];
+  needsAction?: Record<string, string | null>;
+  titles?: Record<string, string>;
   contextTokens?: number;
   ruled?: Record<string, string>;
   run?: RunFacts;
@@ -240,6 +245,16 @@ function plan(f: Facts, shape: BoardShape): string {
         for (const l of s.note!.split('\n')) say(`    ${l}`);
       }
     }
+  }
+  // CUL-2903: a child on a permission dialog can send nothing, so this read is its only voice.
+  say();
+  if (!f.needsAction) say('Permission prompts (Needs you): not read; add needsAction from get_session for every launched child');
+  else {
+    const prompts = findPrompts({ alias: p.alias, launches: f.launches, sessions: f.sessions, needsAction: f.needsAction, titles: f.titles, wakes: f.wakes ?? [] });
+    const missing = unread({ alias: p.alias, launches: f.launches, sessions: f.sessions, needsAction: f.needsAction });
+    say(`Permission prompts (Needs you): ${prompts.length || missing.length ? '' : 'none'}`);
+    for (const x of prompts) say(` ${promptLine(x)}`);
+    if (missing.length) say(` not read for ${missing.join(', ')}: add each to needsAction from get_session`);
   }
   if (f.updates || f.branches) {
     const d = memoryCheck({ slugs: [...new Set([p.slug, p.nameSlug])], updates: f.updates ?? [], branches: f.branches ?? [], prs: f.prs, mergedRows: merged, now: f.now, since: f.updatesSince ?? new Date(new Date(f.now).getTime() - 14 * 86_400_000).toISOString() });

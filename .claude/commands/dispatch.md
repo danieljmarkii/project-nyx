@@ -26,8 +26,6 @@ Without `--dry-run`, a run (and `--row`) writes exactly these: step 0's release 
 - **A launch without the PM watching.** § Fresh dispatcher launches confirmed `auto` rows unattended, and a wake launches rows queued with `go <row>`; nothing else qualifies. **Children post a plan and build** (A12, CUL-2995): only a plan-gated row (step 5) waits for the PM's go, typed in its own session; any other stops only on a fork its plan finds. The build note is the plan the PM approved by marking or picking the row.
 - **The plan gate is a sentence in the child's prompt, not a mechanism.** A child that ignores it is caught only at its PR.
 - **Selection is a tested script, and it knows only what the run read** (CUL-1615). `scripts/dispatch/` decides from the facts file step 1 writes; a claim on an issue the run never listed, or a PR's files past GitHub's first page, is invisible to it. Every verdict prints with its reason.
-- **Every issue a PR names can close when it merges, and so can every issue its BRANCH names** (CUL-1397, CUL-1508). Rows name their own sub-issue in the PR, and the branch names no issue at all (step 7). A merge that closes something else is caught by the child's read-back (step 5) or the next run's step 0.
-- **The Board is last-writer-wins.** Step 8 replaces the whole `## Board` section every run. Anything written there by hand is lost; guidance a session needs belongs in the row's build note.
 - **`auto` is the PM's word, not a test.** Only the PM's typed `auto <rows>` in this project's dispatcher confirms one (step 6); `go` is a pick.
 - **The sort trusts the filer's `Direction:` tag and `Trigger:` line** (§ The sort); the source PR's adversarial pass is what checks them. Its other blind spots (an untagged issue outside the project; which keys a finding's code sits behind) head `sort.ts`.
 
@@ -72,7 +70,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
 
    **Timestamps.** Every UTC time a run writes (claims, the status update, the Board, the index) comes from `date -u +%Y-%m-%dT%H:%M:%SZ` run in the same turn, never composed; times printed for the PM are America/Chicago.
 
-   **The script (CUL-1615).** Steps 1's reads go into one facts file (`PlanInput` in `scripts/dispatch/plan.ts`, the shape `cli.ts` documents: the pages, every open PR and the merged ones with files and head branches, issue states, relations and labels, the newest claims, session buckets, every project's launch lines, main's migration files, the routines from `list_triggers`, the `**/dispatch run**` bodies, `now` from `date -u`, and `contextTokens`, this session's `context_usage` from `get_session`). Then `node --experimental-strip-types scripts/dispatch/cli.ts plan <facts.json>` prints the slot line, the sub-limits, parked PRs, migration numbers and clashes, ready and held rows with their reasons, the holds on the PM, the gate predicate per proposed row, `Memory against GitHub`, the status update's closing lines and the Board. Those are never computed by hand. Judgment comes in as data and can only hold: a comment's hold goes in `issues[<id>].waits`, quoted. For the stalled-child check (CUL-1623) the facts also carry `checkRuns` (each open PR's head `get_check_runs` list, raw: the script decides green, and one passed suite is not a green PR), `headShas` (read in the same moment; the script refuses runs without one), `wakes` (every `/dispatch wake` received, with its time; required, and after a hand-off re-read from the predecessor's transcript, since a lost stop makes a waiting child look unheld) and `notes` (every `/dispatch note` it sent, with the head sha). Add `--for-pr <the ids the PR finishes>` to any output pasted into a PR body: every other issue id is broken, since any id in a PR body closes on merge (`close CUL-1247` closed CUL-1247 through #1082).
+   **The script (CUL-1615).** Steps 1's reads go into one facts file (`PlanInput` in `scripts/dispatch/plan.ts`, the shape `cli.ts` documents: the pages, every open PR and the merged ones with files and head branches, issue states, relations and labels, the newest claims, session buckets, every project's launch lines, main's migration files, the routines from `list_triggers`, the `**/dispatch run**` bodies, `now` from `date -u`, and `contextTokens`, this session's `context_usage` from `get_session`). Then `node --experimental-strip-types scripts/dispatch/cli.ts plan <facts.json>` prints the slot line, the sub-limits, parked PRs, migration numbers and clashes, ready and held rows with their reasons, the holds on the PM, the gate predicate per proposed row, `Memory against GitHub`, the status update's closing lines and the Board. Those are never computed by hand. Judgment comes in as data and can only hold: a comment's hold goes in `issues[<id>].waits`, quoted. For the stalled-child check (CUL-1623) the facts also carry `checkRuns` (each open PR's head `get_check_runs` list, raw: the script decides green, and one passed suite is not a green PR), `headShas` (read in the same moment; the script refuses runs without one), `wakes` (every `/dispatch wake` received, with its time; required, and after a hand-off re-read from the predecessor's transcript, since a lost stop makes a waiting child look unheld) and `notes` (every `/dispatch note` it sent, with the head sha). `needsAction` and `titles` (CUL-2903): each child's `get_session` needs_action and title. Add `--for-pr <the ids the PR finishes>` to any output pasted into a PR body: every other issue id is broken, since any id in a PR body closes on merge (`close CUL-1247` closed CUL-1247 through #1082).
 
    Read the project's status updates (`get_status_updates`, `type: project`, `project` = the resolved id; a name can return an empty list, which would read as a first dispatch) and take **every** one from the last 14 days whose first line is `**/dispatch run**` (one turn with `auto` rows and picks posts two, a wake posts its own, and so does `--row`). None in 14 days → read every older one once; none at all → this is the project's **first dispatch** (step 4).
 
@@ -282,14 +280,22 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
 
    <the never-line, verbatim>
    You may merge YOUR OWN PR (the one on your branch), squash, and only when every one of
-   these holds on a fresh read taken immediately before the merge: it is not a draft; every
-   check on its head commit has completed and passed (Claude Approvals included, where it
-   runs); GitHub reports it mergeable with no conflict; the head is the commit those checks
-   ran on and the one `scripts/steward/merge-check.sh --verify`, run immediately before,
-   called CLEAN with `--labels` set to your issues' labels (or whose REVIEW you cleared in
-   writing, per the steward skill §5, which `self-merge: held` never is); the issue's Definition of Done passes, adversarial review
-   included where the issue requires it; the PR holds no migration that is unapplied and
-   needs none; and no device check the issue's QA names is pending.
+   these holds on a fresh read taken immediately before the merge:
+   - it is not a draft;
+   - every check on its head commit has completed and passed (Claude Approvals included,
+     where it runs);
+   - GitHub reports it mergeable with no conflict;
+   - the head is the commit those checks ran on and the one
+     `scripts/steward/merge-check.sh --verify`, run immediately before, called `CLEAN`
+     with `--labels` (its issues' labels), `--pr <n>` and `--plan <file>` (the issue's
+     plan comment as posted), or whose `REVIEW` was cleared in writing (the steward skill
+     §5), which `self-merge: held` never is;
+   - a product path has each review its plan names as a `Review:` line in the PR body,
+     PASS at the head or with only tests after;
+   - the issue's Definition of Done passes, adversarial review included where the issue
+     requires it;
+   - the PR holds no migration that is unapplied and needs none;
+   - no device check the issue's QA names is pending, and the PM has not said hold.
    Anything short of that, leave the PR for the PM and say which condition failed. When the
    check prints `self-merge: held` (CUL-2874's deny list; a deploy on open paths merges
    itself), the merge is the PM's: leave the PR green and ready, and if your stop is unspent
@@ -458,7 +464,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
       Now conflicting: <#n (row or branch) — since which merge>, or omit
       Launched: <PR-NN, queued>, or "nothing" (or "launches at 07:30")
       Found since last run: <step 1's digest line>, or omit when nothing was filed
-      Needs you: <the step 6 picks by row number, the Unblock lines, the no-row issues, the reopens>, or "nothing"
+      Needs you: <the permission prompts, the step 6 picks by row number, the Unblock lines, the no-row issues, the reopens>, or "nothing"
       Holding rows on you: <top three from step 3> → <index CUL-NNN>
       ```
 
@@ -468,6 +474,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    7. **Hand off at 150K tokens** (D4, PM 2026-10-08; D9, CUL-2869). At or past `HANDOFF_TOKENS`, or with no `contextTokens`, `plan` and `progress` print only the hand-off (a fresh dispatcher, a status update naming it as `Successor:`, the progress trigger deleted) and exit 3. Do exactly that and stop. The status updates are the memory; step 0 makes this session forward its wakes.
    8. **The check-in.** When no `Check-in:` time is still in the future and rows are still running or waiting, arm one (step 7's rule: about 90 minutes out, never overnight; about 20 minutes out while the script lists a child idle on running checks). A check-in that finds nothing new arms nothing (CLAUDE.md § PR check-ins). Nothing in flight and nothing ready → say `Round over. Reply "wake" here after a ruling lands or a row is added, or run /dispatch from any session.` and arm nothing. A row added with `add` in this turn counts as ready for that message: name it.
    9. **Stalled children (CUL-1623).** Every run, wake and check-in reads the script's `Idle children` lines. A **stalled** one (its PR open, every check run on its head passed at least 10 minutes ago, GitHub reporting it mergeable, its session idle, and no terminal wake or PM-waiting stop holding it, a stop older than the branch's last push included) gets the note the script printed, sent as printed with `send_message` to its session (the facts-only form of § Authority), once per head commit: the `notes` fact carries what was sent, and a head already noted is listed, never re-sent. The digest carries `Nudged: <row #n>` beside *Stopped*. A child listed as idle on running checks gets nothing sent; it keeps the 20-minute check-in (8).
+   10. **Permission prompts (CUL-2903).** A child on a permission dialog can send nothing, so every run, wake and check-in reads the script's `Permission prompts` lines; each heads *Needs you*, and one prints the digest.
 
 ## Project go (CUL-2888)
 

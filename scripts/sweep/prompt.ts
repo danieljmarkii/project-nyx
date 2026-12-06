@@ -103,14 +103,21 @@ make), rename this session with set_session_title to \`Needs you · <go | ruling
 merge #<n>> · <project short> PR-<NN>\` and send one PushNotification naming the row,
 the PR and what to type, nothing more. Restore the title when you resume.`,
   merge: `You may merge YOUR OWN PR (the one on your branch), squash, and only when every one of
-these holds on a fresh read taken immediately before the merge: it is not a draft; every
-check on its head commit has completed and passed (Claude Approvals included, where it
-runs); GitHub reports it mergeable with no conflict; the head is the commit those checks
-ran on and the one \`scripts/steward/merge-check.sh --verify\`, run immediately before,
-called CLEAN with \`--labels\` set to your issues' labels (or whose REVIEW you cleared in
-writing, per the steward skill §5, which \`self-merge: held\` never is); the issue's Definition of Done passes, adversarial review
-included where the issue requires it; the PR holds no migration that is unapplied and
-needs none; and no device check the issue's QA names is pending.
+these holds on a fresh read taken immediately before the merge:
+- it is not a draft;
+- every check on its head commit has completed and passed (Claude Approvals included,
+  where it runs);
+- GitHub reports it mergeable with no conflict;
+- the head is the commit those checks ran on and the one \`scripts/steward/merge-check.sh
+  --verify\`, run immediately before, called \`CLEAN\` with \`--labels\` (its issues' labels),
+  \`--pr <n>\` and \`--plan <file>\` (the issue's plan comment as posted), or whose \`REVIEW\`
+  was cleared in writing (the steward skill §5), which \`self-merge: held\` never is;
+- a product path has each review its plan names as a \`Review:\` line in the PR body, PASS
+  at the head or with only tests after;
+- the issue's Definition of Done passes, adversarial review included where the issue
+  requires it;
+- the PR holds no migration that is unapplied and needs none;
+- no device check the issue's QA names is pending, and the PM has not said hold.
 Anything short of that, leave the PR for the PM and say which condition failed.`,
 } as const;
 
