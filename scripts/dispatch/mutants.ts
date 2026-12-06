@@ -243,9 +243,13 @@ const MUTANTS: Mutant[] = [
   // The likelihood gate (CUL-2123): ahead of the Live harm door, only an explicit rare
   // trigger parks, a leak or loss parks too (A13's AND, CUL-2996), and the rule text a child
   // reads says so. The three AND mutants put back each branch the OR had.
-  { check: 'the gate parks a rare trigger ahead of the Live harm door', file: 'sort.ts', from: '        if (rare) {', to: '        if (false) {' },
-  { check: 'A13: a rare loss or leak parks (no harm skip)', file: 'sort.ts', from: '        if (rare) {', to: "        if (rare && c.harm !== 'exposure' && c.harm !== 'loss') {" },
-  { check: 'A13: a rare Gate: privacy finding parks', file: 'sort.ts', from: '        if (rare) {', to: "        if (rare && !hasLabel(c.labels, 'Gate: privacy')) {" },
+  { check: 'the gate parks a rare trigger ahead of the Live harm door', file: 'sort.ts', from: '        if (rare && !unheld.length) {', to: '        if (false) {' },
+  { check: 'A13: a rare loss or leak parks (no harm skip)', file: 'sort.ts', from: '        if (rare && !unheld.length) {', to: "        if (rare && !unheld.length && c.harm !== 'exposure' && c.harm !== 'loss') {" },
+  { check: 'A13: a rare Gate: privacy finding parks', file: 'sort.ts', from: '        if (rare && !unheld.length) {', to: "        if (rare && !unheld.length && !hasLabel(c.labels, 'Gate: privacy')) {" },
+  { check: 'A13: a rare park needs every go-live it sits behind held', file: 'sort.ts', from: '        if (rare && !unheld.length) {', to: '        if (rare) {' },
+  { check: 'A13: a rare park in code with a key gains its Gate: label', file: 'sort.ts', from: 'if ((c.keys ?? []).length && !hasGate(c.labels)) {', to: 'if (false) {' },
+  { check: 'A13: a rare loss park gains Gate: privacy, not clinical', file: 'sort.ts', from: "writes.push({ issue: c.id, write: `add label ${g}`, why: 'a parked rare", to: "writes.push({ issue: c.id, write: 'add label Gate: clinical', why: 'a parked rare" },
+  { check: "A13: a reviewer's Origin: diff is a regression", file: 'sort.ts', from: ' || ORIGIN_DIFF.test(text)', to: '' },
   { check: 'A13: words for a leak or a loss do not pass', file: 'sort.ts', from: 'if (/regress/i.test(text) || CLASS', to: 'if (/regress|leak|expos|lose|loss|lost|delet|wipe|erase|overwrit/i.test(text) || CLASS' },
   { check: 'A13: a rare park writes nothing to its Gate: label', file: 'sort.ts', from: '          if (rareUnlink.length) s.unlink = rareUnlink;', to: "          if (rareUnlink.length) s.unlink = rareUnlink;\n          for (const g of HARM_GATES) if (hasLabel(c.labels, g)) writes.push({ issue: c.id, write: `remove label ${g}`, why: 'parked' });" },
   { check: 'any form of regress passes the gate', file: 'sort.ts', from: 'if (/regress/i.test(text) || ', to: 'if (' },

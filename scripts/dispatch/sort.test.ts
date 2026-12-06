@@ -617,6 +617,31 @@ describe('the likelihood gate (CUL-2123)', () => {
     expect(r.liveFixes.map((l) => l.id)).toEqual(['CUL-2965']);
   });
 
+  it('adversarial pass on A13: a rare park must hold every go-live its keys sit behind, or it does not park', () => {
+    // A dark privacy loss with no blocks to its go-live (CUL-1500): parking would free the go-live.
+    const a = run([finding('CUL-2920', { description: rare('two phones'), harm: 'loss', labels: ['Gate: privacy'] })]);
+    expect(a.sorted[0].door).toBe(1);
+    expect(a.sorted[0].why.join('; ')).toContain('no blocks relation to go-live CUL-1500');
+    // A key with no go-live issue, or a go-live that is closed, cannot be held either.
+    expect(door([finding('CUL-2921', { description: rare('timing'), keys: ['engines_v3_new'], harm: 'quiet' })], 'CUL-2921')).toBe(1);
+    expect(door([finding('CUL-2922', { description: rare('timing'), blocks: ['CUL-1500'] })], 'CUL-2922', { issues: { ...input().issues, 'CUL-1500': { id: 'CUL-1500', state: 'Done' } } })).toBe(1);
+  });
+
+  it('adversarial pass on A13: a parked rare finding behind a key with no Gate: label gains one, privacy for a loss', () => {
+    const loss = run([finding('CUL-2923', { description: rare('two phones'), harm: 'loss', blocks: ['CUL-1500'] })]);
+    expect(loss.sorted[0].door).toBe(4);
+    expect(loss.writes).toEqual([expect.objectContaining({ issue: 'CUL-2923', write: 'add label Gate: privacy' })]);
+    const quiet = run([finding('CUL-2924', { description: rare('timing'), blocks: ['CUL-1500'] })]);
+    expect(quiet.writes).toEqual([expect.objectContaining({ issue: 'CUL-2924', write: 'add label Gate: clinical' })]);
+    // Live code with no key has no go-live to hold and gains nothing.
+    expect(run([finding('CUL-2925', { description: rare('timing'), keys: [] })]).writes).toEqual([]);
+  });
+
+  it("a reviewer's Origin: diff reads as a regression and passes, even with a rare trigger", () => {
+    expect(door([finding('CUL-2926', { description: rare('two phones', '\n`Direction: QUIET · Origin: diff · Devices: 2`'), harm: 'loss', keys: [] })], 'CUL-2926')).toBe(1);
+    expect(door([finding('CUL-2927', { description: rare('two phones', '\n**Origin:** main'), keys: [] })], 'CUL-2927')).toBe(4);
+  });
+
   it('a regression that loses data, with a rare trigger, still passes: word, title and label', () => {
     expect(door([finding('CUL-2917', { description: rare('two phones', '\nThis regressed in PR-12: the clear now wipes the newer date.'), harm: 'loss', keys: [] })], 'CUL-2917')).toBe(1);
     expect(door([finding('CUL-2918', { description: rare('two phones'), title: 'Regression: a stale clear wipes the recheck date', harm: 'loss', keys: [] })], 'CUL-2918')).toBe(1);
