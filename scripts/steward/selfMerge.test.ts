@@ -80,6 +80,9 @@ describe('a clinical path never qualifies', () => {
     ['docs/clinical-ruling-sheet-2027-01.md', 'the next dated ruling sheet'],
     ['docs/nyx-chart-standard.md', "the vet report's charts"],
     ['docs/nyx-filter-ux-requirements.md', 'what a lens may hide'],
+    ['docs/nyx-history-v2-requirements.md', 'a spec pm-feature-review judges against'],
+    ['docs/nyx-postprandial-receipt-requirements.md', 'a spec with clinical text and no clinical stem'],
+    ['docs/clinical-ruling-sheet-part1.html', "a ruling page's source"],
     ['.claude/skills/learning/SKILL.md', 'a skill'],
     ['.claude/skills/some-new-skill/SKILL.md', 'a skill added later'],
   ])('%s holds by rule 5 (%s)', (f) => {
@@ -87,7 +90,12 @@ describe('a clinical path never qualifies', () => {
     expect(selfMerge(input({ files: [f] })).verdict).toBe('held');
   });
 
-  it.each([['docs/git-first-aid.md'], ['docs/open-questions.md'], ['docs/secrets-register.md'], ['docs/sessions/2026-12-06-x.md'], ['docs/personas-notes/x.md'], ['docs/nyx-chart-standard-mock.html']])(
+  it('a clinical spec keeps its by-name reason, inside the requirements glob or outside it', () => {
+    expect(fileHold('docs/nyx-diet-trial-requirements.md')).toMatch(/^a spec or doc over a clinical surface/);
+    expect(fileHold('docs/diet-trial-preship-review-2026-07.md')).toMatch(/^a spec or doc over a clinical surface/);
+  });
+
+  it.each([['docs/git-first-aid.md'], ['docs/open-questions.md'], ['docs/secrets-register.md'], ['docs/sessions/2026-12-06-x.md'], ['docs/personas-notes/x.md'], ['docs/nyx-chart-standard-mock.html'], ['docs/culprit-rename-requirements.md']])(
     '%s stays open (working state, not a standard)',
     (f) => {
       expect(fileHold(f)).toBeNull();

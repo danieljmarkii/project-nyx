@@ -118,10 +118,15 @@ export const OPEN_FUNCTIONS: Record<string, string> = {};
 // the personas define the reviewers' lenses, engineering-lessons carries each rule's story,
 // the design principles hold Principle 3 (safety insights always lead), the chart standard
 // covers the vet report's charts, the filter spec decides what a lens may hide, and the
-// dated clinical ruling sheets and voice inventories are the clinical rulings themselves.
+// dated clinical ruling sheets and voice inventories (and the ruling pages' HTML sources)
+// are the clinical rulings themselves. pm-feature-review judges a feature against its
+// `docs/nyx-*-requirements.md`, so every one holds (adversarial pass 1; the filter spec
+// among them). REQUIREMENTS is read after the name stems, so a clinical spec keeps its
+// sharper reason.
 // Left open on purpose: open-questions, the secrets register and the runbooks (working
 // state, not a standard a clinical change is judged against).
-const GUARDIANS = /^CLAUDE\.md$|^\.claude\/(rules|agents)\/|^\.claude\/skills\/|^docs\/(personas|engineering-lessons|nyx-chart-standard|nyx-filter-ux-requirements)\.md$|^docs\/nyx-design-principles[^/]*\.md$|^docs\/clinical-[^/]*\.md$/;
+const GUARDIANS = /^CLAUDE\.md$|^\.claude\/(rules|agents)\/|^\.claude\/skills\/|^docs\/(personas|engineering-lessons|nyx-chart-standard)\.md$|^docs\/nyx-design-principles[^/]*\.md$|^docs\/clinical-[^/]*\.(md|html)$/;
+const REQUIREMENTS = /^docs\/nyx-[^/]*-requirements[^/]*\.md$/;
 // Guards are held, unsure counting as protected, but for the budget and filing guards,
 // which read instruction text, not product code.
 const OPEN_GUARDS = new Set(['guards/claudeMdBudget.test.ts', 'guards/filingRule.test.ts', 'guards/styleLiteralBudget.test.ts']);
@@ -205,6 +210,7 @@ export function fileHold(f: string): string | null {
   if (/^docs\/.+\.md$/.test(f) && !f.startsWith('docs/sessions/')) {
     const hit = stemHit(f.slice('docs/'.length));
     if (hit) return `a spec or doc over a ${hit.why} (by name)`;
+    if (REQUIREMENTS.test(f)) return 'a rule, reviewer or skill that clinical or privacy work is held to';
   }
   if (ROOT_PROSE.test(f)) return null;
   const stakes = keptOf({ files: [f] }).reasons.filter((r) => r.startsWith('stakes: ')).map((r) => r.slice('stakes: '.length));
