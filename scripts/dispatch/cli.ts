@@ -60,7 +60,7 @@ import { goProject, preflight, readout, renderPreflight, type RunFacts } from '.
 import { cyclesFrom, holdsFromPlan, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
 import { allowlistKeysFromCode } from './codeFacts.ts';
 import { LIVE_HARM } from './sort.ts';
-import { findPrompts, promptLine } from './permission.ts';
+import { findPrompts, promptLine, unread } from './permission.ts';
 import { CI_WAIT_CHECK_IN_MIN, checksOf, findStalls, type CheckRun, type Note, type Wake } from './stall.ts';
 import { autoProofLine, checkInFrom, closingLines, handoffRefusal, memoryCheck, parseAutoProof, prSafe, validateStatusUpdate, type AutoProof, type Closing, type Trigger } from './status.ts';
 
@@ -251,8 +251,10 @@ function plan(f: Facts, shape: BoardShape): string {
   if (!f.needsAction) say('Permission prompts (Needs you): not read; add needsAction from get_session for every launched child');
   else {
     const prompts = findPrompts({ alias: p.alias, launches: f.launches, sessions: f.sessions, needsAction: f.needsAction, titles: f.titles, wakes: f.wakes ?? [] });
-    say(`Permission prompts (Needs you): ${prompts.length ? '' : 'none'}`);
+    const missing = unread({ alias: p.alias, launches: f.launches, sessions: f.sessions, needsAction: f.needsAction });
+    say(`Permission prompts (Needs you): ${prompts.length || missing.length ? '' : 'none'}`);
     for (const x of prompts) say(` ${promptLine(x)}`);
+    if (missing.length) say(` not read for ${missing.join(', ')}: add each to needsAction from get_session`);
   }
   if (f.updates || f.branches) {
     const d = memoryCheck({ slugs: [...new Set([p.slug, p.nameSlug])], updates: f.updates ?? [], branches: f.branches ?? [], prs: f.prs, mergedRows: merged, now: f.now, since: f.updatesSince ?? new Date(new Date(f.now).getTime() - 14 * 86_400_000).toISOString() });

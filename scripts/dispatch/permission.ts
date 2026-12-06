@@ -21,7 +21,7 @@ export type PromptInput = {
   sessions: Record<string, SessionBucket>;
   needsAction: Record<string, string | null | undefined>; // session → post_turn_summary.needs_action, raw
   titles?: Record<string, string>; // session → its title, so the PM can find it
-  wakes: Wake[];
+  wakes: Wake[]; // kept for the caller's shape; a wake never hides a prompt (a stop predates the dialog)
 };
 
 export type Prompt = {
@@ -29,7 +29,7 @@ export type Prompt = {
   session: string;
   title: string;
   needsAction: string;
-  // permission → the dialog's own words; blocked → blocked on something it never sent a stop for
+  // permission → the dialog's own words; blocked → blocked on wording (or none) this does not know
   kind: 'permission' | 'blocked';
 };
 
@@ -47,17 +47,24 @@ export function findPrompts(input: PromptInput): Prompt[] {
     // A working child has answered (or never had) the dialog; a gone one cannot be answered.
     if (bucket === 'working' || bucket === 'gone') continue;
     const text = (input.needsAction[session] ?? '').trim();
-    if (!text) continue;
-    const base = { row: rowLabel(l), session, title: input.titles?.[session] ?? session, needsAction: text };
-    if (PERMISSION.test(text)) out.push({ ...base, kind: 'permission' });
-    // Blocked on a wording this does not know, with no stop of its own: the child may be on a
-    // dialog this regex misses, so it is listed rather than trusted to have spoken.
-    else if (bucket === 'blocked' && !input.wakes.some((w) => w.session === session)) out.push({ ...base, kind: 'blocked' });
+    const base = { row: rowLabel(l), session, title: input.titles?.[session] ?? session, needsAction: text || '(none read)' };
+    if (text && PERMISSION.test(text)) out.push({ ...base, kind: 'permission' });
+    // Blocked on a wording this does not know, or on none: the child may be on a dialog the
+    // regex misses, and a stop it sent earlier says nothing about one opened since, so it is
+    // listed whatever its wakes. A child also waiting on its own stop shows twice; that errs loud.
+    else if (bucket === 'blocked') out.push({ ...base, kind: 'blocked' });
   }
   return out;
 }
 
+// Launched children this project's dispatcher must read, and did not: a missing key reads
+// as "no prompt", the quiet answer, so the caller says so instead.
+export function unread(input: Pick<PromptInput, 'alias' | 'launches' | 'sessions' | 'needsAction'>): string[] {
+  const live = input.launches.filter((l) => l.project === input.alias && l.session && (input.sessions[l.session] ?? 'gone') !== 'gone');
+  return [...new Set(live.map((l) => l.session!))].filter((s) => !(s in input.needsAction));
+}
+
 export function promptLine(p: Prompt): string {
-  const what = p.kind === 'permission' ? 'a permission prompt' : 'blocked, and it sent no stop';
+  const what = p.kind === 'permission' ? 'a permission prompt' : 'blocked';
   return `${p.row} — ${what}: "${p.needsAction}" in "${p.title}" (${p.session}); open that session and answer it`;
 }

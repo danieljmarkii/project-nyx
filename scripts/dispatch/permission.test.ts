@@ -2,7 +2,7 @@
 // 2026-11-22 shape: `blocked`, `needs_action: "Approve or deny Bash"`, no wake sent.
 
 import type { Launch } from './plan.ts';
-import { findPrompts, promptLine, type PromptInput } from './permission.ts';
+import { findPrompts, promptLine, unread, type PromptInput } from './permission.ts';
 
 const S = 'session_01PR15';
 const LAUNCH: Launch = { project: 'Workflow v2', row: '15', issue: 'CUL-2880', session: S, branch: 'claude/workflow-v2-pr15-11221500', at: '2026-11-22T15:00:00Z' };
@@ -42,18 +42,29 @@ describe('a child on a permission prompt', () => {
     expect(findPrompts(base({ sessions: {} }))).toEqual([]);
   });
 
-  it('no needs_action, nothing listed', () => {
-    expect(findPrompts(base({ needsAction: { [S]: null } }))).toEqual([]);
-    expect(findPrompts(base({ needsAction: { [S]: '   ' } }))).toEqual([]);
+  it('blocked with no needs_action is still listed: blocked on something unread', () => {
+    expect(findPrompts(base({ needsAction: { [S]: null } }))[0]).toMatchObject({ kind: 'blocked', needsAction: '(none read)' });
+    expect(findPrompts(base({ needsAction: { [S]: '   ' } }))[0]?.kind).toBe('blocked');
   });
 
-  it('blocked on an unknown wording with no stop sent is listed, loud', () => {
-    expect(findPrompts(base({ needsAction: { [S]: 'Choose an option' } }))[0]?.kind).toBe('blocked');
+  it('idle with no needs_action, nothing listed', () => {
+    expect(findPrompts(base({ sessions: { [S]: 'review_ready' }, needsAction: { [S]: null } }))).toEqual([]);
+    expect(findPrompts(base({ sessions: { [S]: 'review_ready' }, needsAction: { [S]: 'Choose an option' } }))).toEqual([]);
   });
 
-  it('blocked on an unknown wording after its own stop is the stop, already in the digest', () => {
-    const wakes = [{ session: S, kind: 'stopped' as const, reason: 'plan go', at: '2026-11-22T15:30:00Z' }];
-    expect(findPrompts(base({ needsAction: { [S]: 'Reply go' }, wakes }))).toEqual([]);
+  it('blocked on an unknown wording is listed, loud', () => {
+    expect(findPrompts(base({ needsAction: { [S]: 'Run command?' } }))[0]?.kind).toBe('blocked');
+  });
+
+  it('an earlier stop never hides a dialog opened since (it predates the dialog)', () => {
+    const wakes = [{ session: S, kind: 'stopped' as const, reason: 'plan posted', at: '2026-11-22T15:30:00Z' }];
+    expect(findPrompts(base({ needsAction: { [S]: 'Run command?' }, wakes }))[0]?.kind).toBe('blocked');
+  });
+
+  it('a launched child missing from needsAction is named as not read, never read as "none"', () => {
+    expect(unread({ alias: 'Workflow v2', launches: [LAUNCH], sessions: { [S]: 'blocked' }, needsAction: {} })).toEqual([S]);
+    expect(unread({ alias: 'Workflow v2', launches: [LAUNCH], sessions: { [S]: 'blocked' }, needsAction: { [S]: null } })).toEqual([]);
+    expect(unread({ alias: 'Workflow v2', launches: [LAUNCH], sessions: {}, needsAction: {} })).toEqual([]);
   });
 
   it('another project\'s child is not this dispatcher\'s', () => {

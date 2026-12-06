@@ -10,6 +10,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { SHARED } from '../scripts/sweep/prompt';
+
 const ROOT = path.resolve(__dirname, '..');
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -38,13 +40,20 @@ const TEMPLATE = bullets(
 );
 
 describe('the merge gate: the steward skill §7 and the /dispatch child template', () => {
-  it('both lists were found (a moved marker would make the comparison vacuous)', () => {
-    expect(STEWARD.length).toBeGreaterThanOrEqual(7);
-    expect(TEMPLATE.length).toBeGreaterThanOrEqual(7);
+  // Exact, not a floor: one bullet dropped from both copies would pass a floor. A new
+  // condition is added to both lists and to this number in the same PR.
+  it('both lists were found, all eight conditions in each', () => {
+    expect(STEWARD).toHaveLength(8);
+    expect(TEMPLATE).toHaveLength(8);
   });
 
   it('are identical, item for item', () => {
     expect(TEMPLATE).toEqual(STEWARD);
+  });
+
+  it('the /sweep prompt, a third copy, carries every bullet', () => {
+    const sweep = norm(SHARED.merge);
+    for (const b of STEWARD) expect(sweep).toContain(b);
   });
 
   it('name every flag the check reads reviews through', () => {
