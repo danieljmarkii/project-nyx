@@ -263,12 +263,14 @@
 </style>
 
 <div class="wrap">
-  <p class="eyebrow">Culprit · Visit summary · mock round 4 · the click-through · CUL-3017</p>
+  <p class="eyebrow">Culprit · Visit summary · mock round 5 · the click-through · CUL-3017</p>
   <h1>Summarize this visit</h1>
-  <p class="lede">Round 4, 2026-12-06, redrawn from your reactions to round 3. It supersedes round 3, which stays in git at commit <code>f2bcd204b</code>. <b>Real content:</b> Nyx's Sep 16 and Nov 14 visits as the record holds them, with the vets shown by initial. The lines read from the invoice, and the Ask and Signal frames in §2, are illustrative.</p>
+  <p class="lede">Round 5, 2026-12-06. Round 4 plus one addition from your rulings: how a summary picks up something new. Round 4 is in git at <code>58abb4226</code> and round 3 at <code>f2bcd204b</code>. <b>Real content:</b> Nyx's Sep 16 and Nov 14 visits as the record holds them, with the vets shown by initial. The lines read from the invoice, and the Ask and Signal frames in §2, are illustrative.</p>
 
   <div class="ledger">
     <div class="ledger-h">Your reactions, and what moved</div>
+    <div class="ledger-row"><span class="k pm">New</span><div><b>"We'll likely need a way to scoop new info into the visit summary."</b> Drawn for all three cases. Under <i>What can go wrong</i>, pick <b>A file added since</b> or <b>Notes edited since</b>: the visit page says what changed and offers <b>Update the summary</b>. The summary itself always ends with the same button, for a refresh you start yourself. It never rewrites itself.</div></div>
+    <div class="ledger-row"><span class="k pm">Ruled</span><div><b>Kept on the visit</b> (question 1). The "Shown once" switch has left the page.</div></div>
     <div class="ledger-row"><span class="k pm">Moved</span><div><b>"The pencil that takes you to where in my words… that's genius. Lean into that."</b> Every line now shows it can be opened. Your note opens with the summary's line above the lit sentence, so the pair reads both ways. The invoice line opens the paper the same way. The headline quote on the visit page opens it too.</div></div>
     <div class="ledger-row"><span class="k pm">Moved</span><div><b>"Love the not written down part."</b> It now also sits on the visit page, under the summary, where you will see it again before the next appointment.</div></div>
     <div class="ledger-row"><span class="k pm">New</span><div><b>"What will it look like on the vet visit page itself?"</b> Drawn. Finish a summary and tap Done: the visit page now carries it. This assumes the summary is kept, which is question 1 in §3.</div></div>
@@ -334,16 +336,10 @@
           <div class="scr" id="scr-file">
             <div class="hd"><button class="back" data-act="unsrc" aria-label="Back">‹</button><button class="act" data-act="unsrc">Done</button></div>
             <div class="body">
-              <div><p class="ttl" style="font-size:var(--textXL)">In the invoice</p><div class="sub">Nyx - Invoice · photo, Sep 16</div></div>
-              <div class="says"><small>The summary says</small>Prednisolone 5 mg tablets, 15.</div>
-              <div class="paper">
-                <div class="r"><span>Exam, recheck</span><span>1</span></div>
-                <div class="r"><span>Ear cytology</span><span>1</span></div>
-                <div class="r"><span>Motozol otic 15 mL</span><span>1</span></div>
-                <div class="r"><u>Prednisolone 5 mg tab</u><u>15</u></div>
-                <div class="r"><span>Epi-Otic cleanser 4 oz</span><span>1</span></div>
-              </div>
-              <div class="foot">The real screen shows your photo with this line marked. Read from a photo, so check it against the paper.</div>
+              <div><p class="ttl" style="font-size:var(--textXL)" id="f-t"></p><div class="sub" id="f-sub"></div></div>
+              <div class="says"><small>The summary says</small><span id="f-says"></span></div>
+              <div class="paper" id="f-paper"></div>
+              <div class="foot" id="f-foot"></div>
             </div>
           </div>
 
@@ -388,7 +384,7 @@
         </div>
 
         <div>
-          <h3>Two questions you can see</h3>
+          <h3>A question you can see</h3>
           <div class="dec">
             <div class="oh">Question 3 · the vet's own opinion</div>
             <p>Your Sep 16 notes say the vet "wasn't very concerned" about the weight. Does the summary carry that?</p>
@@ -397,18 +393,10 @@
               <button data-v="quote" aria-pressed="false">Quoted as your note</button>
             </div>
           </div>
-          <div class="dec">
-            <div class="oh">Question 1 · is the summary kept</div>
-            <p>After you close it, is it still on the visit, or written again each time?</p>
-            <div class="seg" data-key="d8">
-              <button data-v="kept" aria-pressed="true">Kept on the visit</button>
-              <button data-v="once" aria-pressed="false">Shown once</button>
-            </div>
-          </div>
         </div>
 
         <div>
-          <h3>What can go wrong</h3>
+          <h3>What can go wrong, or change</h3>
           <p>Pick one, then tap through again.</p>
           <div class="seg" data-key="mode">
             <button data-v="ok" aria-pressed="true">Works</button>
@@ -418,6 +406,7 @@
             <button data-v="off" aria-pressed="false">AI reads off</button>
             <button data-v="limit" aria-pressed="false">Daily limit reached</button>
             <button data-v="stale" aria-pressed="false">Notes edited since</button>
+            <button data-v="newfile" aria-pressed="false">A file added since</button>
           </div>
         </div>
 
@@ -477,10 +466,9 @@
   <!-- ═══════════ §3 ═══════════ -->
   <section>
     <span class="tag">§3 · for your ruling</span>
-    <h2>Nine questions</h2>
-    <p class="sec-lede">Numbered so you can answer "1 yes, 2 A then C…". The team's recommendation is in green where there is one.</p>
+    <h2>The questions</h2>
+    <p class="sec-lede">Question 1 is ruled. The rest keep their numbers. The team's recommendation is in green where there is one.</p>
     <div class="dtbl">
-      <div class="dcard"><span class="k">1 · is the summary kept</span><h3>Does it stay on the visit</h3><p>Your third reaction assumes yes. The other option is shown once and written again each time, which sends the same notes and paperwork out again on every reread.</p><p class="rec">Recommended: kept on the visit, and deleted for good with the visit or its file.</p></div>
       <div class="dcard"><span class="k">2 · across the app</span><h3>Which routes, in what order</h3><p>§2 draws them. On Nov 29 you ruled the first build is the summary alone; choosing B or C for the first build unseats that.</p><p class="rec">Recommended: the summary first, then A (Ask), then C (save). Hold B.</p><p>A is cheap and safe. C is the one that truly feeds the Signal. B adds a model's matching step for little that A and C don't give. This also settles the older "what does maximum data mean" call: Home stays rule based, and a model reads your words only where you asked.</p></div>
       <div class="dcard"><span class="k">3 · the vet's own opinion</span><h3>"Wasn't very concerned"</h3><p>Flip its switch beside the phone. <b>Dr. Chen:</b> quote it on the visit only. <b>Sam:</b> I want my own note beside the weight finding, dated.</p><p class="rec">No recommendation: a real disagreement.</p><p>Fixed either way: it never changes a finding.</p></div>
       <div class="dcard"><span class="k">4 · price</span><h3>Is it free</h3><p class="rec">Recommended: free, with a daily limit as a cost guard and no upgrade line.</p><p>A paywall here would sit on the screen that explains what your vet asked for.</p></div>
@@ -489,7 +477,7 @@
       <div class="dcard"><span class="k">7 · files with no visit</span><h3>Paper filed under no visit</h3><p>The paper that started Nyx's diet trial is one. This feature can't reach it.</p><p class="rec">Recommended: a later round, "Summarize this file", reusing the same sheet and screen.</p></div>
       <div class="dcard"><span class="k">8 · PDFs</span><h3>A PDF in the first build</h3><p>Photos go through the app's existing strip and shrink step. PDFs have none yet.</p><p class="rec">Recommended: photos first; a PDF shows on the sheet as "can't be read yet".</p><p>Your Jul 30 prescription is a PDF.</p></div>
       <div class="dcard"><span class="k">9 · needs you</span><h3>The real document test</h3><p>No real file has been read; the invoice lines here are made up.</p><p><b>Drop the Sep 16 invoice photo and the Jul 30 prescription PDF into the session</b> and the test runs before the spec is written.</p></div>
-      <div class="dcard"><span class="k done">Ruled</span><h3>Already decided</h3><p>The tick sheet, all on, every time (Nov 15). Weights left this feature (Nov 15). Files under the visit are read with the notes (Nov 15).</p></div>
+      <div class="dcard"><span class="k done">Ruled</span><h3>Already decided</h3><p><b>Kept on the visit</b> (question 1, Dec 6). The tick sheet, all on, every time (Nov 15). Weights left this feature (Nov 15). Files under the visit are read with the notes (Nov 15).</p></div>
     </div>
   </section>
 
@@ -552,17 +540,22 @@
   var st;
   function fresh() {
     return { visit: 'sep', d6: 'out', d8: 'kept', mode: 'ok', screen: 'visit', allowed: false,
-             ticks: { notes: true, qs: true, file: true }, done: { sep: null, nov: null }, more: false, timer: null };
+             ticks: { notes: true, qs: true, file: true, file2: true }, done: { sep: null, nov: null }, more: false, timer: null, updated: false };
   }
 
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
   function v() { return VISITS[st.visit]; }
-  function picked() { return v().items.filter(function (i) { return st.ticks[i.id]; }); }
+  var NEWFILE = { id: 'file2', t: 'Nyx - Discharge instructions', s: 'PDF · 2 pages · added Sep 18 · new' };
+  function items() { return v().items.concat(st.mode === 'newfile' && st.visit === 'sep' ? [NEWFILE] : []); }
+  function picked() { return items().filter(function (i) { return st.ticks[i.id]; }); }
+  function gapCount(got) { return 3 - (got.file2 ? 1 : 0); }
+  function changed() { return (st.mode === 'stale' || st.mode === 'newfile') && !st.updated; }
   function sourceLine(ids) {
     var parts = [];
     if (ids.notes) parts.push('your notes');
     if (ids.qs) parts.push(v().questions.length + ' questions');
-    if (ids.file) parts.push('1 file');
+    var nf = (ids.file ? 1 : 0) + (ids.file2 ? 1 : 0);
+    if (nf) parts.push(nf === 1 ? '1 file' : nf + ' files');
     if (parts.length > 1) { var last = parts.pop(); return parts.join(', ') + ' and ' + last; }
     return parts[0] || '';
   }
@@ -572,7 +565,7 @@
   function renderVisit() {
     var d = v(), done = st.done[st.visit], kept = st.d8 === 'kept';
     $('v-sub').textContent = d.sub;
-    var all = {}; d.items.forEach(function (i) { all[i.id] = true; });
+    var all = {}; items().forEach(function (i) { all[i.id] = true; });
     var h;
     if (st.mode === 'offline') {
       h = card('Summarize this visit', 'Needs a connection. Your notes are saved on this phone.', '');
@@ -580,15 +573,15 @@
       h = card('Summaries are off', 'You turned off AI reads.', '<button class="a tap" data-toast="Opens Settings, AI reads|Not drawn in this mock">Settings</button>');
     } else if (st.mode === 'limit') {
       h = card("That's today's summaries", 'More tomorrow.', '');
-    } else if (done && kept && st.mode === 'stale') {
-      h = card(d.day + ', in short', 'Your notes changed since this was written', '<button class="a tap" data-act="open">Redo</button>');
     } else if (done && kept) {
       var full = st.visit === 'sep' && done.notes;
       h = '<div class="night hero" style="border-radius:var(--radiusMedium);padding:var(--space2)"><div class="ey2">In short · from ' + esc(sourceLine(done)) + '</div>' +
         '<p class="lead" style="font-size:var(--textXL);line-height:var(--lineHeightXL)">' + esc(full ? d.short : st.visit === 'nov' ? d.short : 'Your notes were left out.') + '</p>' +
         (full ? '<button class="said tap" data-src="s9" data-line="Dr M asked for a call." style="display:block">' + CALL_QUOTE + '<small>From your notes ›</small></button>' +
-                '<div class="tally"><span><b>4</b> found</span><span><b>4</b> decided</span><span><b>' + (done.file ? 2 : 3) + '</b> not written down</span></div>' : '') +
-        '<button class="vopen" data-act="reopen">Read the summary</button></div>' + (full ? gapsHtml(done) : '');
+                '<div class="tally"><span><b>4</b> found</span><span><b>4</b> decided</span><span><b>' + gapCount(done) + '</b> not written down</span></div>' : '') +
+        (changed() ? '<div class="said" style="border-color:var(--colorMoonlight)">' + (st.mode === 'newfile' ? 'Nyx - Discharge instructions was added after this was written.' : 'Your notes changed after this was written.') + '<small>The summary below is the earlier one.</small></div>' +
+            '<div style="display:flex;gap:var(--space1);flex-wrap:wrap"><button class="vopen" data-act="open">Update the summary</button><button class="vopen" data-act="reopen" style="background:transparent;color:var(--colorMoonlight);border:1px solid var(--colorBorderOnNight)">Read the earlier one</button></div>'
+          : '<button class="vopen" data-act="reopen">Read the summary</button>') + '</div>' + (full ? gapsHtml(done) : '');
     } else {
       h = '<button class="cta night" data-act="open"><span style="flex:1;min-width:0"><span class="h" style="display:block">Summarize this visit</span><span class="s" style="display:block">' + esc(cap(sourceLine(all))) + '</span></span><span class="go" aria-hidden="true">→</span></button>';
     }
@@ -596,7 +589,8 @@
     $('v-notes-lbl').textContent = d.notesLabel;
     $('v-notes').innerHTML = esc(st.more ? d.notesLong : d.notesShort) + ' <button class="tap" data-act="more" style="color:var(--colorAction)">' + (st.more ? 'Less' : 'More') + '</button>';
     $('v-qs').innerHTML = d.questions.length ? '<div class="lbl">Your questions</div><div class="card" style="margin-top:var(--space1)">' + d.questions.map(function (q) { return '<div class="q"><span class="o" style="background:var(--colorAction);border-color:var(--colorAction)"></span><span>' + esc(q) + '</span></div>'; }).join('') + '</div>' : '';
-    $('v-files').innerHTML = d.file ? '<div class="lbl">Paperwork</div><div class="card" style="margin-top:var(--space1)"><button class="pr tap" data-toast="Opens the photo, as it does today|Not drawn in this mock"><span class="g">▤</span><span class="t"><b>' + esc(d.file.t) + '</b><span>' + esc(d.file.s) + '</span></span><span class="chev">›</span></button></div>' : '';
+    var frow = function (t, sub) { return '<button class="pr tap" data-toast="Opens the file, as it does today|Not drawn in this mock"><span class="g">▤</span><span class="t"><b>' + esc(t) + '</b><span>' + esc(sub) + '</span></span><span class="chev">›</span></button>'; };
+    $('v-files').innerHTML = d.file ? '<div class="lbl">Paperwork</div><div class="card" style="margin-top:var(--space1)">' + frow(d.file.t, d.file.s) + (st.mode === 'newfile' && st.visit === 'sep' ? frow('Nyx - Discharge instructions', 'PDF · added Sep 18') : '') + '</div>' : '';
   }
   function card(t, s, a) {
     return '<div class="card"><div class="pr"><span class="g">✦</span><span class="t"><b>' + esc(t) + '</b><span>' + esc(s) + '</span></span>' + a + '</div></div>';
@@ -606,10 +600,12 @@
   function renderSheet() {
     var d = v();
     $('sheet-t').textContent = 'Summarize ' + d.day;
-    $('sheet-rows').innerHTML = d.items.map(function (i) {
+    $('sheet-t').textContent = (st.done[st.visit] ? 'Update ' : 'Summarize ') + d.day;
+    $('sheet-go').textContent = st.done[st.visit] ? 'Update' : 'Summarize';
+    $('sheet-rows').innerHTML = items().map(function (i) {
       return '<button class="pr tap" role="checkbox" aria-checked="' + (st.ticks[i.id] ? 'true' : 'false') + '" data-tick="' + i.id + '"><span class="cbx" aria-hidden="true">✓</span><span class="t"><b>' + esc(i.t) + '</b><span>' + esc(i.s) + '</span></span></button>';
     }).join('');
-    var n = picked().length, hasFile = picked().some(function (i) { return i.id === 'file'; });
+    var n = picked().length, hasFile = picked().some(function (i) { return i.id === 'file' || i.id === 'file2'; });
     $('sheet-foot').textContent = n ? "Sent to Anthropic's AI to write the summary." + (hasFile ? ' Paperwork can name the people who wrote it.' : '') : 'Tick at least one thing to read.';
     $('sheet-go').disabled = !n;
   }
@@ -617,7 +613,7 @@
   /* ── The summary ── */
   function ln(src, mark, html) { return '<button class="ln" data-src="' + src + '"><span class="m">' + mark + '</span><span class="x">' + html + '</span><span class="go2" aria-hidden="true">›</span></button>'; }
   function gapsHtml(got) {
-    return '<div class="gaps"><b>Not written down</b><ul><li>A date to come back.</li>' +
+    return '<div class="gaps"><b>Not written down</b><ul>' + (got.file2 ? '' : '<li>A date to come back.</li>') +
       (got.file ? '<li>How long the prednisolone runs after the first 10 days.</li>' : '<li>The prednisolone dose, and how long it runs after the first 10 days.</li>') +
       '<li>How long to give the Motozol.</li></ul><div class="foot">Worth a call to the clinic if you\'re not sure.</div></div>';
   }
@@ -641,7 +637,7 @@
       hero = '<div class="ey2">' + esc(d.ey) + ' · in short</div><p class="lead">Your notes were left out.</p><div class="said" style="border:0;padding:0">This is only what the ' + (got.file && got.qs ? 'questions and the invoice' : got.file ? 'invoice' : 'questions') + ' hold.</div>';
       body = (got.qs ? questionsChap(false) : '') + (got.file ? fileChap() : '') + footer(got);
     } else {
-      var tally = '<span><b>4</b> found</span><span><b>4</b> decided</span>' + (got.qs ? '<span><b>2</b> questions asked</span>' : '') + '<span><b>' + (got.file ? 2 : 3) + '</b> not written down</span>';
+      var tally = '<span><b>4</b> found</span><span><b>4</b> decided</span>' + (got.qs ? '<span><b>2</b> questions asked</span>' : '') + '<span><b>' + gapCount(got) + '</b> not written down</span>';
       hero = '<div class="ey2">' + esc(d.ey) + ' · in short</div><p class="lead">Dr M asked for a call.</p>' +
         '<button class="said tap" data-src="s9" data-line="Dr M asked for a call." style="display:block">' + CALL_QUOTE + '<small>From your notes ›</small></button>' +
         '<div class="tally">' + tally + '</div><div class="hint">Tap any line to see it in your words.</div>';
@@ -657,12 +653,12 @@
           ln('s6', '✎', '<b>Cough.</b> A steroid, prednisolone. Don\'t start and stop. Look for less coughing or sneezing.') +
           ln('s7', '✎', '<b>Diet trial.</b> Stay on it. 8 weeks minimum, 12 recommended.') +
           ln('s8', '✎', '<b>After 12 weeks.</b> No need to come back in. Reintroduce foods one protein at a time.') + '</div>' +
-        (got.qs ? questionsChap(true) : '') + (got.file ? fileChap() : '') +
+        (got.qs ? questionsChap(true) : '') + (got.file ? fileChap() : '') + (got.file2 ? file2Chap() : '') +
         gapsHtml(got) +
         footer(got);
     }
     $('s-hero').innerHTML = hero;
-    $('s-body').innerHTML = body + ((st.mode === 'fail' && !st.done[st.visit]) ? '' : '<button class="btn" data-go="visit">Done</button>');
+    $('s-body').innerHTML = body + ((st.mode === 'fail' && !st.done[st.visit]) ? '' : '<button class="btn ghost" data-act="open">Update the summary</button><button class="btn" data-go="visit">Done</button>');
     $('s-share').style.visibility = (st.mode === 'fail' && !st.done[st.visit]) || st.visit === 'nov' ? 'hidden' : 'visible';
   }
   function questionsChap(answered) {
@@ -671,14 +667,26 @@
                 : flat('?', "When she's had ear infections in the past, which ear has it been in?") + flat('?', "We're coming up on 8 weeks of the diet trial. Is it worth continuing?")) + '</div>';
   }
   function fileChap() {
-    return '<div class="chap"><h4>From the invoice <span>1</span></h4><button class="ln" data-act="file"><span class="m">▤</span><span class="x">Prednisolone <b>5 mg</b> tablets, <b>15</b>.</span><span class="go2" aria-hidden="true">›</span></button><div class="foot">Read from a photo. Check it against the paper.</div></div>';
+    return '<div class="chap"><h4>From the invoice <span>1</span></h4><button class="ln" data-act="file" data-file="inv"><span class="m">▤</span><span class="x">Prednisolone <b>5 mg</b> tablets, <b>15</b>.</span><span class="go2" aria-hidden="true">›</span></button><div class="foot">Read from a photo. Check it against the paper.</div></div>';
   }
+  function file2Chap() {
+    return '<div class="chap"><h4>From the discharge instructions <span>1</span></h4><button class="ln" data-act="file" data-file="dis"><span class="m">▤</span><span class="x"><b>Come back in 4 weeks</b> to recheck the left ear.</span><span class="go2" aria-hidden="true">›</span></button><div class="foot">Read from a PDF, page 1. New since the last summary.</div></div>';
+  }
+  var FILES = {
+    inv: { t: 'In the invoice', sub: 'Nyx - Invoice · photo, Sep 16', says: 'Prednisolone 5 mg tablets, 15.',
+           paper: '<div class="r"><span>Exam, recheck</span><span>1</span></div><div class="r"><span>Ear cytology</span><span>1</span></div><div class="r"><span>Motozol otic 15 mL</span><span>1</span></div><div class="r"><u>Prednisolone 5 mg tab</u><u>15</u></div><div class="r"><span>Epi-Otic cleanser 4 oz</span><span>1</span></div>',
+           foot: 'The real screen shows your photo with this line marked. Read from a photo, so check it against the paper.' },
+    dis: { t: 'In the discharge instructions', sub: 'Nyx - Discharge instructions · PDF, page 1 of 2', says: 'Come back in 4 weeks to recheck the left ear.',
+           paper: '<div>Diagnosis: otitis externa, left ear.</div><div>Apply Motozol to the left ear once daily.</div><div><u>Recheck left ear in 4 weeks.</u></div><div>Call if head tilt or loss of balance.</div>',
+           foot: 'The real screen opens the PDF at this page with the line marked. Made up for this mock: no discharge sheet is in the record.' }
+  };
   function footer(got) { return '<div class="foot">Written by AI from ' + esc(sourceLine(got)) + ". It sorts what you wrote. It can't tell you how Nyx is doing.</div>"; }
 
   /* ── Navigation ── */
   var WHERE = {
-    visitDone: '<b>The visit, with its summary.</b> The headline, your vet\'s words and what was not written down stay on the page. The rest is one tap away. Flip question 1 to "Shown once" to see the page without it.',
-    file: '<b>In the invoice.</b> The same idea for paperwork: the line, and where on the paper it was read.',
+    visitChanged: '<b>Something changed since the summary was written.</b> The page says what, and keeps showing the earlier summary until you update it. Nothing is sent again without your tap.',
+    visitDone: '<b>The visit, with its summary.</b> The headline, your vet\'s words and what was not written down stay on the page. The rest is one tap away.',
+    file: '<b>In the paperwork.</b> The same idea for a file: the line, and where on the paper it was read. A PDF opens at its page.',
     visit: '<b>A saved visit.</b> The night row is the one thing on the page the app does for you. It shows only when the visit has notes or a file.',
     first: '<b>The first time ever.</b> One screen says what is sent and where. After this it is never shown again. The wording is a placeholder until the policy text is written.',
     sheet: '<b>Tap two (ruled).</b> Everything ticked. Untick anything to leave it out, and the summary is written without it.',
@@ -696,7 +704,7 @@
     ['visit', 'reading', 'summary', 'notes', 'file'].forEach(function (s) { $('scr-' + s).classList.toggle('on', s === name); });
     $('ov-first').classList.remove('on'); $('ov-sheet').classList.remove('on');
     hideToast();
-    if (name === 'visit') { renderVisit(); where(st.done[st.visit] && st.d8 === 'kept' && st.mode === 'ok' ? 'visitDone' : 'visit'); }
+    if (name === 'visit') { renderVisit(); where(st.done[st.visit] && changed() ? 'visitChanged' : st.done[st.visit] && st.mode === 'ok' ? 'visitDone' : 'visit'); }
     if (name === 'summary') { renderSummary(); where(st.mode === 'fail' && !st.done[st.visit] ? 'fail' : st.visit === 'nov' ? 'summaryNov' : 'summary'); }
     if (name === 'notes') where('notes');
     if (name === 'file') where('file');
@@ -710,7 +718,8 @@
     var chosen = {}; picked().forEach(function (i) { chosen[i.id] = true; });
     show('reading'); $('r-ey').textContent = v().ey; where('reading');
     st.timer = setTimeout(function () {
-      st.done[st.visit] = failing ? null : chosen;
+      st.done[st.visit] = failing ? st.done[st.visit] : chosen;
+      if (!failing) st.updated = true;
       show('summary');
     }, reduce ? 700 : 2600);
   }
@@ -742,7 +751,7 @@
     }
     var a = el.dataset.act;
     if (a === 'open') openSheet();
-    if (a === 'file') { st.from = st.screen; show('file'); }
+    if (a === 'file') { var f = FILES[el.dataset.file]; $('f-t').textContent = f.t; $('f-sub').textContent = f.sub; $('f-says').textContent = f.says; $('f-paper').innerHTML = f.paper; $('f-foot').textContent = f.foot; st.from = st.screen; show('file'); }
     if (a === 'unsrc') show(st.from || 'summary');
     if (a === 'reopen') show('summary');
     if (a === 'more') { st.more = !st.more; renderVisit(); }
@@ -764,14 +773,14 @@
     g.addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
       var key = g.dataset.key; st[key] = b.dataset.v;
-      if (key === 'visit') { st.more = false; st.ticks = { notes: true, qs: true, file: true }; show('visit'); }
+      if (key === 'visit') { st.more = false; st.ticks = { notes: true, qs: true, file: true, file2: true }; show('visit'); }
       else if (key === 'mode') {
         if (st.mode === 'first') st.allowed = false;
-        if (st.mode === 'stale' && !st.done[st.visit]) { var all = {}; v().items.forEach(function (i) { all[i.id] = true; }); st.done[st.visit] = all; st.d8 = 'kept'; }
+        st.updated = false; st.ticks = { notes: true, qs: true, file: true, file2: true };
+        if ((st.mode === 'stale' || st.mode === 'newfile') && (!st.done[st.visit] || st.done[st.visit].file2)) { var all = {}; v().items.forEach(function (i) { all[i.id] = true; }); st.done[st.visit] = all; }
         if (st.mode === 'fail' || st.mode === 'first') st.done[st.visit] = null;
         show('visit');
       }
-      else if (key === 'd8') { show('visit'); }
       else if (st.screen === 'summary') renderSummary();
       else if (st.screen === 'visit') renderVisit();
       syncSeg();
