@@ -115,7 +115,9 @@ describe('a clinical path never qualifies', () => {
     const table = md.slice(md.indexOf('## Read These Before Writing Any Code'), md.indexOf('## The Product Team'));
     // Exempt: the working-state table and a mock the Ask row points at, neither a standard.
     const exempt = new Set(['docs/open-questions.md', 'docs/ask-mockups.html']);
-    const docs = [...new Set([...table.matchAll(/`(docs\/[^`\s]+)`/g)].map((m) => m[1]))].filter((d) => !exempt.has(d));
+    // A bare name (`nyx-vet-contacts-requirements.md`) is a doc too; it gains its folder.
+    const named = [...table.matchAll(/`((?:docs\/)?[\w./-]+\.(?:md|html|sql))`/g)].map((m) => (m[1].startsWith('docs/') ? m[1] : `docs/${m[1]}`));
+    const docs = [...new Set(named)].filter((d) => !exempt.has(d));
     expect(docs.length).toBeGreaterThan(30);
     expect(docs.filter((d) => fileHold(d) === null)).toEqual([]);
   });
