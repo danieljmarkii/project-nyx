@@ -199,6 +199,7 @@ const MUTANTS: Mutant[] = [
   { check: 'a kept fork in the plan stops', file: 'plan.ts', from: "forks.filter((f) => f.kept !== 'none')", to: 'forks.filter(() => false)' },
   { check: 'a team call never stops', file: 'plan.ts', from: "forks.filter((f) => f.kept !== 'none')", to: 'forks' },
   { check: 'a schema lane is a migration', file: 'page.ts', from: " || /^schema$/i.test(r.lane.trim())", to: '' },
+  { check: 'a note saying plan-gated: migration is a migration', file: 'page.ts', from: " || /\\bplan-gated:\\s*migration\\b/i.test(r.note)", to: '' },
   { check: 'a migration row asks its plan go', file: 'plan.ts', from: "if (gate.line === 'plan') parts.push(", to: "if (gate.line === 'plan' && !gate.migration) parts.push(" },
   { check: 'every issue on the row is read', file: 'plan.ts', from: 'const facts = row.issues.map((i) => input.issues[i]);', to: 'const facts = row.issues.slice(0, 1).map((i) => input.issues[i]);' },
   { check: 'a production merge asks a merge', file: 'plan.ts', from: 'if (PRODUCTION_MERGE.test(t) ||', to: 'if (false ||' },
