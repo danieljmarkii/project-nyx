@@ -143,6 +143,9 @@ export function bringsDecision(row: Pick<PageRow, 'what' | 'note'>, gate: Gate, 
 
 export type Gate = {
   mode: 'BUILD' | 'DISCOVERY';
+  // Where the mode came from (CUL-3041): `declared` (the note's `Mode:` line), or the word
+  // and sentence the inference read, so a misread is one line to see and one line to fix.
+  modeWhy?: string;
   planGated: string[]; // why the row waits for a plan go: a migration, a fork its note names
   // Which gate line the prompt carries. `plan` waits for a typed go: a migration row (its go,
   // then its `apply`, CUL-2912) or a note that names a fork in advance (`Fork: …`).
@@ -231,6 +234,23 @@ export type Plan = {
 // and again at launch.
 
 const PRIVILEGED = /\b(apply_migration|execute_sql|db push|SQL editor|run\w* (?:the |a |this )?(?:\S+ )?SQL|releas\w* to (?:prod|production)|(?:re)?deploy\w*|merg(?:e|es|ed|ing)|create_session|send\w*|share\w*|secret\w*|token\w*)\b/i;
+// What the verb scan does not read (CUL-3041), each a page convention and not an instruction:
+// a backticked path (`supabase/functions/_shared/`), and "shared" as an adjective on code
+// (`One shared helper`). A `Merge gate:` line still reads as privileged: the stricter rule,
+// kept as fresh.test.ts states it. The tool names are read wherever they stand, a path included, and
+// there is no override line: a page that could write its own pass would be no tripwire.
+const TOOL_VERB = /apply_migration|execute_sql|create_session|db push/i;
+const SHARED_CODE = /\bshared(?=\s+(?:helpers?|modules?|files?|folders?|director(?:y|ies)|components?|hooks?|util\w*|constants?|code|types?|tests?|fixtures?|styles?|predicates?|functions?)\b)/gi;
+export const verbScanText = (s: string) =>
+  s
+    .replace(/`[^`\n]*`/g, (span) => (/[/]/.test(span) && !TOOL_VERB.test(span) ? '`path`' : span))
+    .replace(SHARED_CODE, 'common');
+// Mode (CUL-3041). A note's `Mode: BUILD` or `Mode: DISCOVERY` line decides: a declared
+// field, not a guess. With none, the words still count, minus what only cites a document:
+// `Spec §4.3`, `the PDF brief §8`, a backticked path under `docs/research/`.
+const MODE_DECLARED = /\bMode\b\**\s*:\**\s*`?(BUILD|DISCOVERY)\b/i;
+const MODE_WORD = /\b(spec|mock|brief|research|discovery)\b/i;
+const CITATION = /\b(?:spec|mock|brief|research|discovery)\s+§\s*[\w.]+/gi;
 // The kept list decides what waits on the PM (CUL-2886): one module, read here, by the
 // sweep, by merge-check and by the groomer. A stakes or scope call plan-gates a row; a
 // taste call plan-gates a BUILD row (a DISCOVERY row's deliverable is the thing the PM
@@ -268,7 +288,11 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lan
   const forMode = text.replace(/\b(?:Done when|Verify(?: with)?:)[^]*?(?:\.(?=\s|$)|$)/gi, (c) =>
     c.replace(/\b(?:spec|mock)['’]s\s+(?:[\w-]+\s+){0,2}(?:ACs?|acceptance criteria|criteria|rules?)\b/gi, ''),
   );
-  const mode = /\b(spec|mock|brief|research|discovery)\b/i.test(forMode) ? 'DISCOVERY' : 'BUILD';
+  const declared = MODE_DECLARED.exec(row.note)?.[1]?.toUpperCase() as Gate['mode'] | undefined;
+  const uncited = (x: string) => x.replace(/`[^`\n]*[/][^`\n]*`/g, '`path`').replace(CITATION, '');
+  const read = forMode.split(/(?<=[.;])\s+/).find((x) => MODE_WORD.test(uncited(x)));
+  const mode = declared ?? (read ? 'DISCOVERY' : 'BUILD');
+  const modeWhy = declared ? 'declared' : read ? `"${MODE_WORD.exec(uncited(read))![1]}" in "${read.trim().slice(0, 80)}"` : undefined;
   const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
   // The kept reasons no longer plan-gate (A12, CUL-2995): in Correct the visit they gated
   // every row by file name, and 28 plan gos asked the PM nothing. Since CUL-2997 they no
@@ -290,11 +314,11 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lan
   const privileged = [
     ...text
       .split(/(?<=[.;])\s+/)
-      .filter((s) => PRIVILEGED.test(s))
+      .filter((s) => PRIVILEGED.test(verbScanText(s)))
       .map((s) => s.trim()),
     ...k.reasons.filter((r) => /^stakes: (?:irreversible(?! \(SQL)|a deploy or release path|a production write)/.test(r)).map((r) => `kept: ${r}`),
   ];
-  return { mode, planGated, line, kept: k.kept, keptReasons: k.reasons, privileged, migration };
+  return { mode, modeWhy, planGated, line, kept: k.kept, keptReasons: k.reasons, privileged, migration };
 }
 
 // What a child does once its plan is posted (A12, CUL-2995). `forks` is the session's own

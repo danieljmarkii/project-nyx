@@ -334,3 +334,83 @@ describe('a page in the house style', () => {
     expect(mode('The capture row', 'Done when `lib/a.ts` exports the spec\'s rules.')).toBe('BUILD');
   });
 });
+
+// CUL-3041: Visit summary's page, as it stood at its first dispatch (2026-12-06). Its notes
+// open `**PR-01 · title.**`; none was read, every row printed "no Done when", and a project
+// go confirmed nothing. The page is the fixture, unchanged.
+describe('the Visit summary page (CUL-3041)', () => {
+  const VS = fs.readFileSync(path.join(__dirname, 'fixtures/visit-summary.2026-12-06.page.md'), 'utf8');
+  const ids = ['CUL-1456', ...Array.from({ length: 16 }, (_, i) => `CUL-${3022 + i}`)];
+  const issues: PlanInput['issues'] = Object.fromEntries(ids.map((id) => [id, { id, state: 'Todo', labels: [] }]));
+  const vs = (page = VS) => preflight({ ...facts({ issues }), project: { name: 'Visit summary: what the vet said', description: page, firstDispatch: true } });
+  const pre = vs();
+  const row = (p: ReturnType<typeof vs>, id: string) => p.plan.page.rows.find((r) => r.id === id)!;
+
+  it('reads all 17 notes under the titled marker, title included', () => {
+    const live = pre.plan.page.rows.filter((r) => r.id);
+    expect(live).toHaveLength(17);
+    expect(live.filter((r) => !r.note.trim()).map((r) => r.id)).toEqual([]);
+    expect(row(pre, '01').note).toMatch(/^storage key shape check\. The issue is the plan\./);
+    expect(row(pre, '01').hotspots).toEqual(['_shared/incident-analysis.ts']);
+    expect(row(pre, '03').mergeGate).toMatch(/apply/);
+  });
+
+  it('holds the rows the page truly leaves short, and says which line is missing', () => {
+    const why = (id: string) => pre.unready.find((u) => u.row === id)?.why ?? [];
+    expect(why('01')).toEqual(['no verify line in its build note']);
+    expect(why('14')).toEqual(['no `Done when` line in its build note', 'no verify line in its build note']);
+  });
+
+  it('a note in a shape no marker reads is said as unread, never as a missing Done when', () => {
+    const odd = vs(VS.replace('**PR-07 · updating.**', '### PR-07, updating\n\n'));
+    expect(row(odd, '07').note).toBe('');
+    expect(odd.unready.find((u) => u.row === '07')!.why).toEqual([expect.stringMatching(/^its build note was not read: the page names the row at "### PR-07, updating"/)]);
+    // A row the page never writes a note for keeps the plain reading.
+    const none = vs(VS.replace(/^\*\*PR-07 · updating\.\*\*.*$/m, ''));
+    expect(none.unready.find((u) => u.row === '07')!.why).toContain('no `Done when` line in its build note');
+  });
+
+  it('a citation or a path does not make a build a discovery; a word about the work still does, and says so', () => {
+    const g = (id: string) => pre.plan.verdicts.find((v) => v.row === id)!.gate;
+    expect(g('07').mode).toBe('BUILD'); // "Spec §4.3." only cites
+    expect(g('12').mode).toBe('BUILD');
+    expect(g('02').mode).toBe('DISCOVERY');
+    expect(g('02').modeWhy).toMatch(/^"brief" in "Deliverable: a dated brief/);
+    expect(g('15').modeWhy).toMatch(/^"brief" in "the clinical brief's fact verdicts\."/);
+    expect(pre.withheld.find((w) => w.row === '15')!.read).toEqual([expect.stringMatching(/^DISCOVERY: "brief" in .*a build declares `Mode: BUILD`$/)]);
+  });
+
+  it('a declared Mode line wins, either way', () => {
+    const built = vs(VS.replace("the clinical brief's fact verdicts.", "the clinical brief's fact verdicts. Mode: BUILD."));
+    const g15 = built.plan.verdicts.find((v) => v.row === '15')!.gate;
+    expect([g15.mode, g15.modeWhy]).toEqual(['BUILD', 'declared']);
+    const disc = vs(VS.replace('**PR-12 · Ask quote opens its source.**', '**PR-12 · Ask quote opens its source.** **Mode:** `DISCOVERY`.'));
+    expect(disc.plan.verdicts.find((v) => v.row === '12')!.gate.mode).toBe('DISCOVERY');
+  });
+
+  it('a path and a shared helper are not the verb share; the verbs and the tool names still are', () => {
+    const p = (id: string) => pre.plan.verdicts.find((v) => v.row === id)!.gate.privileged;
+    expect(p('01')).toEqual([]); // "One shared helper in `supabase/functions/_shared/`"
+    expect(p('08b')).toEqual([expect.stringMatching(/before send/)]);
+    expect(pre.withheld.find((w) => w.row === '08b')!.read![0]).toMatch(/^privileged: "Bytes sniffed/);
+    const note = (text: string) => gateOf({ what: 'x', note: text, migration: false }).privileged.length;
+    expect(note('Shared with the vet by link.')).toBe(1);
+    expect(note('Share the report.')).toBe(1);
+    expect(gateOf({ what: 'x', note: 'Call `tools/execute_sql.ts` on it.', migration: false }).privileged).toContain('x Call `tools/execute_sql.ts` on it.');
+    // A titled marker mid-line is prose about another row, never a marker of its own.
+    const mid = vs(VS.replace('Previous ticks are kept;', '\nSee **PR-06 · the screens.** Previous ticks are kept;'));
+    expect(row(mid, '07').note).toMatch(/Previous ticks are kept/);
+    expect(row(mid, '06').note).not.toMatch(/Previous ticks are kept/);
+    expect(note('Edits `lib/tokens/share.ts`.')).toBe(0);
+    expect(note('A shared helper under `lib/`.')).toBe(0);
+    expect(note('Merge gate: the PM.')).toBe(1); // the stricter rule stands (fresh.test.ts)
+  });
+
+  it('a ruled page with verify lines confirms the build rows and still holds the rest', () => {
+    const ready = VS.replace(/^(\*\*PR-\d{2}[a-z]? · .*)$/gm, '$1 Verify with: the touched tests.');
+    const r = preflight({ ...facts({ issues, ruled: { 'ruling O1': 'pictures', 'ruling O2': 'approve', 'ruling O2 (Ask)': 'approve' } }), project: { name: 'Visit summary: what the vet said', description: ready, firstDispatch: true } });
+    expect(r.open).toEqual([]);
+    expect(r.eligible).toEqual(['01', '07', '12', '16']);
+    expect(r.withheld.find((w) => w.row === '03')!.why).toMatch(/^a migration/);
+  });
+});

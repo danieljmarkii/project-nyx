@@ -52,7 +52,7 @@ export type Ruling = {
 
 export type Unready = { row: RowId; why: string[] };
 export type MigrationStep = { row: RowId; issue?: string; applies: string[] };
-export type Withheld = { row: RowId; why: string };
+export type Withheld = { row: RowId; why: string; read?: string[] };
 
 export type Preflight = {
   alias: string;
@@ -120,6 +120,11 @@ function unreadyOf(plan: Plan, live: PageRow[]): Unready[] {
   for (const row of live) {
     const v = plan.verdicts.find((x) => x.row === row.id)!;
     const why: string[] = [];
+    // An unread note is said as that (CUL-3041): the page has one, in a shape no marker reads.
+    if (row.noteUnread) {
+      out.push({ row: row.id, why: [`its build note was not read: the page names the row at "${row.noteUnread}", which is no note marker (write \`**PR-${row.id}:**\` or \`**PR-${row.id} · title.**\`)`] });
+      continue;
+    }
     if (!DONE_WHEN.test(row.note)) why.push('no `Done when` line in its build note');
     if (row.noteTangled) why.push(`its build note runs into another row's line ("${row.noteTangled}"), so which lines are its own needs a reader`);
     if (!VERIFY.test(row.note)) why.push('no verify line in its build note');
@@ -185,9 +190,13 @@ export function preflight(input: PreflightInput): Preflight {
     if (v.gate.migration) why.push('a migration, held for its plan go and its apply');
     if (v.gate.privileged.length) why.push('a privileged verb in its note');
     if (v.gate.mode !== 'BUILD') why.push('a DISCOVERY row');
+    // What each reading was read from (CUL-3041), so a misread costs one look and one line.
+    const read: string[] = [];
+    if (v.gate.privileged.length) read.push(`privileged: "${v.gate.privileged[0].slice(0, 80)}"`);
+    if (v.gate.mode !== 'BUILD' && v.gate.modeWhy && v.gate.modeWhy !== 'declared') read.push(`DISCOVERY: ${v.gate.modeWhy}; a build declares \`Mode: BUILD\``);
     if (unreadyRows.has(row.id)) why.push('not agent ready');
     if (!why.length && autoEligible(v.gate)) eligible.push(row.id);
-    else withheld.push({ row: row.id, why: why.join(', ') || 'not auto-eligible' });
+    else withheld.push({ row: row.id, why: why.join(', ') || 'not auto-eligible', ...(read.length ? { read } : {}) });
   }
 
   const perRow: Record<RowId, number> = {};
@@ -230,7 +239,10 @@ export function renderPreflight(pre: Preflight): string {
   for (const u of pre.unready) say(` PR-${u.row} — ${u.why.join('; ')}`);
   say(`Forecast: ${pre.forecast.rows} rows · ${pre.forecast.inputs} typed inputs (go project, ${pre.open.length} open ruling${pre.open.length === 1 ? "" : "s"}, then ${pre.rows.map((r) => `PR-${r} ${pre.forecast.perRow[r]}`).join(' · ')})`);
   say(`go project confirms auto on: ${rows(pre.eligible)}`);
-  for (const w of pre.withheld) say(`    withheld PR-${w.row}: ${w.why}`);
+  for (const w of pre.withheld) {
+    say(`    withheld PR-${w.row}: ${w.why}`);
+    for (const r of w.read ?? []) say(`        read as ${r}`);
+  }
   say(pre.open.length ? `Reply with each ruling ("rule PR-NN: <your words>"); go project is refused until every one is ruled.` : 'Reply "go project" to confirm them.');
   return out.join('\n');
 }
