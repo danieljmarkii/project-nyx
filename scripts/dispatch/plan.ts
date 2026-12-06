@@ -236,6 +236,11 @@ const PRIVILEGED = /\b(apply_migration|execute_sql|(?:re)?deploy\w*|merg(?:e|es|
 // taste call plan-gates a BUILD row (a DISCOVERY row's deliverable is the thing the PM
 // reacts to). Copy inside nyx-voice and UX inside a ratified round are team calls now, so
 // the old keyword match on `copy`, `string`, `label`, `mock`, `frame` is gone.
+// A build note's fork named in advance: `Fork: <question>`, any case, bold or not. `Fork:
+// none` (or no, n/a, a dash) names none.
+const FORK = /\bforks?\b\**\s*[:—]\**\s*(.+?)(?:\?|\.(?=\s|$)|$)/gi;
+const NO_FORK = /^\s*(?:none|no(?: fork)?|n\/a|[-—])\s*$/i;
+
 export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'>, issue?: Pick<IssueFact, 'labels'>): Gate {
   const text = `${row.what} ${row.note}`;
   // Inside a `Done when` or `Verify:` clause, "the spec's … ACs" (or criteria, rules) is the
@@ -251,7 +256,7 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'>, issue?
   // so `auto` and the merge hold are unchanged.
   const planGated: string[] = [];
   if (row.migration) planGated.push('migration');
-  for (const m of row.note.matchAll(/\bFork:\s*(.+?)(?:\?|\.(?=\s|$)|$)/g)) planGated.push(`fork: ${m[1].trim()}`);
+  for (const m of row.note.matchAll(FORK)) if (!NO_FORK.test(m[1])) planGated.push(`fork: ${m[1].trim()}`);
   const line = planGated.length ? 'plan' : 'routine';
   const privileged = text
     .split(/(?<=[.;])\s+/)
@@ -607,6 +612,8 @@ export function planDispatch(input: PlanInput): Plan {
       flags: [],
       gate,
       rank: row.id ? rankOf(row.id) : Infinity,
+      // A kept row that stops on a fork its plan finds is not forecast here (CUL-2995): only
+      // the gate's own plan go, a merge gate or a migration is known before launch.
       waitsOnPmIfLaunched: gate.planGated.length > 0 || !!row.mergeGate || row.migration,
       writesProduction: noteWritesProduction(row, lib),
       onPath,

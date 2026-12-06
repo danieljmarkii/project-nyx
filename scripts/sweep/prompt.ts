@@ -75,8 +75,8 @@ finding in one comment on <CUL-NNN> headed \`**Parked findings**\`, one line eac
   // reviewer and the weekly digest read. A migration row is plan-gated (CUL-2912). A12
   // (CUL-2995): a kept file no longer stops it; a fork its plan holds does.
   routine: `Post a short plan (files touched + approach) on <CUL-NNN> and in this
-session. If it holds a fork (a question with options the kept list keeps: stakes, taste,
-scope; a migration is one), stop on it as a decision brief; else build, no go.`,
+session. A fork in it (a question with options the kept list keeps: stakes, taste,
+scope; a migration is one) stops the row as a decision brief; else build, no go.`,
   // D12 (CUL-2866): park the judgment call, ship the rest. routeQuestion below is the same
   // rule in code, so a fixture can hold that a never-list question still stops the row.
   park: `A question the work raises goes by the kept list: a

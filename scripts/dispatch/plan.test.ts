@@ -139,6 +139,10 @@ describe('the gate predicate reads the kept list (CUL-2886) and stops only on a 
   it('a note that names a fork in advance waits for its go', () => {
     const g = gateOf({ what: 'x', note: 'Fork: does a saved visit move pets too? Edit `lib/vetVisits.ts`.', migration: false });
     expect(g).toMatchObject({ line: 'plan', planGated: ['fork: does a saved visit move pets too'] });
+    const at = (note: string) => gateOf({ what: 'x', note: `${note} Edit \`lib/vetVisits.ts\`.`, migration: false }).planGated;
+    expect(at('**Fork:** re-book or move in place?')).toEqual(['fork: re-book or move in place']);
+    expect(at('fork: which pet keeps the report?')).toEqual(['fork: which pet keeps the report']);
+    for (const none of ['Fork: none.', 'Fork: n/a.', 'Fork: —.', 'No fork here.']) expect(at(none)).toEqual([]);
   });
 
   it('planVerdict: a kept fork in the plan stops; a team call proceeds', () => {

@@ -146,6 +146,9 @@ describe('a build note on two lines', () => {
     const schemaLane = parsePage(TABLE.replace('| 01 | CUL-1 | x | — | A |', '| 01 | CUL-1 | x | — | schema |') + '\n**PR-01:** the column.')
       .rows.find((r) => r.id === '01')!;
     expect(schemaLane.migration).toBe(true);
+    const mixedLane = parsePage(TABLE.replace('| 01 | CUL-1 | x | — | A |', '| 01 | CUL-1 | x | — | Schema + sync |') + '\n**PR-01:** the column.')
+      .rows.find((r) => r.id === '01')!;
+    expect(mixedLane.migration).toBe(true);
     expect(notesOf('**PR-01:** schema only. Plan-gated: migration, applied after the PM types it.')['01'].migration).toBe(true);
     expect(notesOf('**PR-01:** no migration here.')['01'].migration).toBe(false);
   });

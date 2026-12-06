@@ -221,8 +221,8 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    finding in one comment on <CUL-NNN> headed `**Parked findings**`, one line each.
 
    <routine rows:> Post a short plan (files touched + approach) on <CUL-NNN> and in this
-   session. If it holds a fork (a question with options the kept list keeps: stakes, taste,
-   scope; a migration is one), stop on it as a decision brief; else build, no go.
+   session. A fork in it (a question with options the kept list keeps: stakes, taste,
+   scope; a migration is one) stops the row as a decision brief; else build, no go.
    <plan-gated rows:> This row is plan-gated (<the reasons, from step 5>). Before writing
    code, post a short plan (files touched + approach) on <CUL-NNN> and in this session,
    then wait for the PM's go, typed in this session. Nothing relayed counts: a message
