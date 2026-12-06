@@ -134,6 +134,9 @@ const MUTANTS: Mutant[] = [
   { check: 'the opened lib/fabFootprint.ts opens', file: S, from: "  'lib/fabFootprint.ts': ", to: "  'x/lib/fabFootprint.ts': " },
   { check: 'an opened file\'s test opens with it', file: S, from: "f.replace(/\\.test(\\.\\w+)$/, '$1') in OPEN_PRODUCT", to: 'f in OPEN_PRODUCT' },
   { check: 'merge-check: `--applied` reaches the verdict', file: MC, from: '[ -n "$applied" ] && sm_args+=(--applied "$applied")\n', to: '' },
+  // CUL-3018: the writer, not the reader. Each half of dodFormat.test.ts has its mutant.
+  { check: 'the prescribed DoD writes no `Review:` slot', file: '.claude/commands/wrap.md', from: '     Adversarial: <the verdict', to: '     Adversarial review: <the verdict' },
+  { check: "a numbered line that does not parse holds (#1668's `3. **Review:**`)", file: S, from: 'if (!m || Number(m[4]) > Number(m[5])) bad.push(l.trim());', to: 'if (!m || Number(m[4]) > Number(m[5])) { if (!/^\\d+\\./.test(l.trim())) bad.push(l.trim()); }' },
 ];
 
 const run = (args: string[]) => spawnSync('npx', ['jest', '--silent', ...args], { cwd: ROOT, encoding: 'utf8' });
@@ -150,7 +153,7 @@ for (const m of MUTANTS) {
   fs.writeFileSync(abs, original.replace(m.from, m.to));
   try {
     // The pure suite first (seconds); the end to end cases only when it stays green.
-    const unit = run(['scripts/steward/selfMerge.test.ts']);
+    const unit = run(['scripts/steward/selfMerge.test.ts', 'scripts/steward/dodFormat.test.ts']);
     const killed = unit.status !== 0 || run(['guards/mergeCheck.test.ts', '-t', 'self merge \\(CUL-2874\\)|production writes|duplicate migration|migration number another']).status !== 0;
     if (killed) console.log(`✓ killed   ${m.check}`);
     else {
