@@ -1,8 +1,12 @@
 // The planner (CUL-1615) replayed on 2026-10-05: the 21:10Z Engines v3 slot arithmetic,
 // the 084 clash, and the rules the prose kept dropping.
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+import { parsePage } from './page.ts';
 import * as F from './fixtures/facts-2026-10-05.ts';
-import { PARKED_UNTIL_TRACK, autoEligible, bringsDecision, gateOf, pathsIn, planDispatch, queueCount, type PlanInput, type QueueItem } from './plan.ts';
+import { PARKED_UNTIL_TRACK, autoEligible, bringsDecision, gateOf, pathsIn, planDispatch, planVerdict, queueCount, type PlanInput, type QueueItem } from './plan.ts';
 import { WAITING_ON_PM } from './sort.ts';
 
 const AT_2110 = '2026-10-05T21:10:19Z';
@@ -39,11 +43,9 @@ describe('the 10/5 21:10Z Engines v3 slot arithmetic', () => {
     expect(old.arithmetic).toBe('3 − PR-36 (#1072) − PR-36a (#1074) − PR-23c (claim, claude/engines-v3-pr23b-10051806) = 0');
     expect(old.slots).toBe(0);
     expect(old.proposal).toEqual([]);
-    // In 2026-10 these two were "ready, over the cap". Since the kept list (CUL-2886) every
-    // Engines v3 row is clinical, so the PM-waiting sub-limit (filled by the engine rows in
-    // flight) is their one hold; nothing else the arithmetic reads holds them.
-    expect(old.overCap).toEqual([]);
-    for (const r of ['23a', '27b']) expect(old.verdicts.find((v) => v.row === r)!.reasons).toEqual(['waiting on the PM: 3 of 3']);
+    // "Ready, over the cap" again: CUL-2886 held these clinical rows on the PM-waiting
+    // sub-limit; since CUL-2995 a kept row posts and proceeds, so it waits on no one.
+    expect(old.overCap).toEqual(['23a', '27b']);
   });
 
   it('parks Out of beta PR-60: no slot, files and its migration number reserved', () => {
@@ -57,11 +59,10 @@ describe('the 10/5 21:10Z Engines v3 slot arithmetic', () => {
 
   it('proposes the two ready rows and holds the rest with a reason in words', () => {
     const why = (r: string) => p.verdicts.find((v) => v.row === r)!.reasons;
-    // The two rows that were ready are held only by the PM-waiting sub-limit (CUL-2886: the
-    // engine rows are clinical, so each waits on the PM).
-    expect(p.proposal).toEqual([]);
-    expect(why('23a')).toEqual(['waiting on the PM: 3 of 3']);
-    expect(why('27b')).toEqual(['waiting on the PM: 3 of 3']);
+    // Clinical rows post and proceed (CUL-2995), so the PM-waiting sub-limit holds neither.
+    expect(p.proposal).toEqual(['23a', '27b']);
+    expect(why('23a')).toEqual([]);
+    expect(why('27b')).toEqual([]);
     expect(why('23c')).toEqual(['a live claim on CUL-1600 (claude/engines-v3-pr23b-10051806, 2026-10-05T19:06:00Z)']);
     expect(why('13b')).toEqual(['a release gate in After: "rides the first build after 1.2.0" (move it to a Merge gate)']);
     expect(why('33')).toEqual(['after PR-31, not merged']);
@@ -77,8 +78,8 @@ describe('the 10/5 21:10Z Engines v3 slot arithmetic', () => {
   it('a stale claim (over 24 hours, no open PR) holds nothing and takes no slot', () => {
     const q = planDispatch(enginesAt2110({ claims: [{ ...F.CLAIMS_AT_2110[0], at: '2026-10-04T19:00:00Z' }] }));
     expect(q.arithmetic).toBe('6 − PR-36 (#1072) − PR-36a (#1074) = 4');
-    // The stale claim no longer holds it; only the PM-waiting sub-limit does (CUL-2886).
-    expect(q.verdicts.find((v) => v.row === '23c')!.reasons).toEqual(['waiting on the PM: 3 of 3']);
+    // The stale claim no longer holds it, and a clinical row waits on no one (CUL-2995).
+    expect(q.verdicts.find((v) => v.row === '23c')!.reasons).toEqual([]);
   });
 });
 
@@ -94,9 +95,8 @@ describe('the 084 clash', () => {
   it('tells a ready migration row the next free number, past every reserved one', () => {
     const p = planDispatch(enginesAt2110({ prs: [...F.MERGED, F.PR_1064] }));
     expect(p.nextMigration).toBe('085');
-    // No clash holds it. Since the kept list (CUL-2886) the Engines v3 rows in flight are
-    // clinical, so they wait on the PM, and that sub-limit is its only hold.
-    expect(p.verdicts.find((v) => v.row === '36a')!.reasons).toEqual(['waiting on the PM: 3 of 3']);
+    // No clash holds it, and the clinical rows in flight no longer wait on the PM (CUL-2995).
+    expect(p.verdicts.find((v) => v.row === '36a')!.reasons).toEqual([]);
   });
 
   it('once main carries 084, the parked PR is the one that renumbers', () => {
@@ -123,21 +123,50 @@ describe('the sub-limits hold a ready row', () => {
   });
 });
 
-describe('the gate predicate reads the kept list (CUL-2886)', () => {
-  it('plan-gates a migration, RLS, a clinical surface and a Tier-2 edit', () => {
+describe('the gate predicate reads the kept list (CUL-2886) and stops only on a fork (CUL-2995)', () => {
+  // A12, CUL-2995: a kept file no longer plan-gates; its reasons still decide `kept`.
+  it('a kept row posts and proceeds; its kept answer is unchanged', () => {
     expect(gateOf({ what: 'x', note: '', migration: true }).planGated).toEqual(['migration']);
-    expect(gateOf({ what: 'x', note: 'rls-privacy-reviewer, in `scripts/dispatch/plan.ts`.', migration: false }).planGated).toEqual(['stakes: privacy, RLS, Storage, deletion, export or share links']);
-    expect(gateOf({ what: 'x', note: '`scripts/dispatch/plan.ts`', migration: false }, { labels: ['Gate: clinical'] }).planGated).toEqual(['stakes: clinical (label Gate: clinical)']);
-    expect(gateOf({ what: 'x', note: 'the Tier-2 edits in `scripts/dispatch/plan.ts`', migration: false }).planGated).toEqual(['scope: scope (in or out of a project, priority between tracks, a spec edit)']);
+    const rls = gateOf({ what: 'x', note: 'rls-privacy-reviewer, in `scripts/dispatch/plan.ts`.', migration: false });
+    expect(rls).toMatchObject({ line: 'routine', planGated: [], kept: 'stakes', keptReasons: ['stakes: privacy, RLS, Storage, deletion, export or share links'] });
+    const clinical = gateOf({ what: 'x', note: '`scripts/dispatch/plan.ts`', migration: false }, { labels: ['Gate: clinical'] });
+    expect(clinical).toMatchObject({ line: 'routine', kept: 'stakes' });
+    expect(autoEligible(clinical)).toBe(false);
+    expect(gateOf({ what: 'x', note: 'the Tier-2 edits in `scripts/dispatch/plan.ts`', migration: false })).toMatchObject({ line: 'routine', kept: 'scope' });
+    expect(gateOf({ what: 'The board keeps a stale row', note: '`scripts/dispatch/board.ts`.', migration: false })).toMatchObject({ line: 'routine', planGated: [] });
   });
 
-  // A6 (a), CUL-2887: a routine plan is posted and built. CUL-2912: a migration row keeps
-  // its plan go (the PM's ruling (a)), whatever its words. Mutation proof: scripts/dispatch/mutants.ts.
-  it('a routine row posts and builds; a clinical row still waits for its go', () => {
-    expect(gateOf({ what: 'The board keeps a stale row', note: '`scripts/dispatch/board.ts`.', migration: false })).toMatchObject({ line: 'routine', planGated: [] });
-    const clinical = gateOf({ what: 'x', note: '`scripts/dispatch/plan.ts`', migration: false }, { labels: ['Gate: clinical'] });
-    expect(clinical).toMatchObject({ line: 'plan', planGated: ['stakes: clinical (label Gate: clinical)'] });
-    expect(gateOf({ what: 'x', note: 'edit `lib/dietTrial.ts`.', migration: false }).line).toBe('plan');
+  it('a note that names a fork in advance waits for its go', () => {
+    const g = gateOf({ what: 'x', note: 'Fork: does a saved visit move pets too? Edit `lib/vetVisits.ts`.', migration: false });
+    expect(g).toMatchObject({ line: 'plan', planGated: ['fork: does a saved visit move pets too'] });
+    const at = (note: string) => gateOf({ what: 'x', note: `${note} Edit \`lib/vetVisits.ts\`.`, migration: false }).planGated;
+    expect(at('**Fork:** re-book or move in place?')).toEqual(['fork: re-book or move in place']);
+    expect(at('fork: which pet keeps the report?')).toEqual(['fork: which pet keeps the report']);
+    for (const none of ['Fork: none.', 'Fork: n/a.', 'Fork: —.', 'No fork here.']) expect(at(none)).toEqual([]);
+  });
+
+  it('planVerdict: a kept fork in the plan stops; a team call proceeds', () => {
+    const g = gateOf({ what: 'x', note: '`lib/vetVisits.ts`', migration: false });
+    expect(planVerdict(g, [])).toBe('proceeds');
+    expect(planVerdict(g, [{ question: 'which helper name', kept: 'none' }])).toBe('proceeds');
+    expect(planVerdict(g, [{ question: 'relax the pet trigger or re-book', kept: 'stakes' }])).toBe('stops (stakes fork: relax the pet trigger or re-book)');
+    expect(planVerdict(gateOf({ what: 'x', note: '', migration: true }), [])).toBe('stops (migration)');
+  });
+
+  // The dry run in CUL-2995's Done when, on Correct the visit's own rows (page as of
+  // 2026-12-04). Each plan's forks are what its session posted on its issue.
+  it('dry run on Correct the visit: PR-09 proceeds, PR-08 stops, PR-03 (migration) stops', () => {
+    const page = parsePage(fs.readFileSync(path.join(__dirname, 'fixtures/correct-the-visit.2026-12-04.page.md'), 'utf8'));
+    const row = (id: string) => page.rows.find((r) => r.id === id)!;
+    // PR-09 (CUL-2928): its plan named no question; it ran with no PM word.
+    expect(planVerdict(gateOf(row('09')), [])).toBe('proceeds');
+    // PR-08 (CUL-2824): its plan opened on a fork, 113's same-pet trigger (privacy, schema).
+    expect(planVerdict(gateOf(row('08')), [{ question: 'relax the same-pet trigger (migration) or re-book under the new pet', kept: 'stakes' }])).toMatch(/^stops \(stakes fork/);
+    // PR-03 (CUL-2931): a schema lane, so a migration whatever its plan says.
+    expect(row('03').migration).toBe(true);
+    expect(planVerdict(gateOf(row('03')), [])).toBe('stops (migration)');
+    // Before CUL-2995 all six rows were plan-gated by file name; now only the migration is.
+    expect(page.rows.filter((r) => gateOf(r).line === 'plan').map((r) => r.id)).toEqual(['03']);
   });
 
   it.each([
@@ -151,14 +180,14 @@ describe('the gate predicate reads the kept list (CUL-2886)', () => {
     expect(autoEligible(g)).toBe(false);
   });
 
-  it('plan-gates money, App Store and the irreversible, which the old predicate missed', () => {
+  it('keeps money, App Store and the irreversible, which the old predicate missed', () => {
     expect(gateOf({ what: 'a paywall on Ask', note: '', migration: false }).kept).toBe('stakes');
     expect(gateOf({ what: 'x', note: 'ships through App Review.', migration: false }).kept).toBe('stakes');
     expect(gateOf({ what: 'x', note: 'purge the drafts.', migration: false }).kept).toBe('stakes');
   });
 
-  it('a taste call plan-gates a BUILD row; a DISCOVERY row is the thing the PM reacts to', () => {
-    expect(gateOf({ what: 'a new layout for the header', note: '`lib/haptics.ts`', migration: false }).planGated).toEqual(['taste: a visual or motion choice']);
+  it('a taste call keeps a BUILD row out of auto; a DISCOVERY row is the thing the PM reacts to', () => {
+    expect(gateOf({ what: 'a new layout for the header', note: '`lib/haptics.ts`', migration: false })).toMatchObject({ line: 'routine', kept: 'taste' });
     const mock = gateOf({ what: 'a mock round for the header', note: '`docs/home-mockups.html`', migration: false });
     expect(mock).toMatchObject({ mode: 'DISCOVERY', planGated: [], kept: 'taste' });
     expect(autoEligible(mock)).toBe(false);
@@ -188,9 +217,8 @@ it('drops merged rows from Auto (Out of beta carried five merged ones)', () => {
 it('a first dispatch has one slot, whatever the arithmetic', () => {
   const p = planDispatch(enginesAt2110({ project: { ...F.ENGINES_V3, firstDispatch: true } }));
   expect(p.slots).toBe(1);
-  // One slot; 23a would take it but for the PM-waiting sub-limit (CUL-2886).
-  expect(p.proposal).toEqual([]);
-  expect(p.verdicts.find((v) => v.row === '23a')!.reasons).toEqual(['waiting on the PM: 3 of 3']);
+  // One slot, and 23a takes it.
+  expect(p.proposal).toEqual(['23a']);
 });
 
 describe('found by review (each red before its fix)', () => {
@@ -255,7 +283,7 @@ describe('the PM queue cap (D4)', () => {
       '| -- | -- | -- | -- | -- |',
       '| 01 | CUL-1 | The board keeps a stale row in `scripts/dispatch/board.ts` | — | A |',
       '| 02 | CUL-2 | A spec for the stall check in `scripts/dispatch/stall.ts` | — | B |',
-      '| 03 | CUL-3 | A paywall on Ask in `lib/ask.ts` | — | C |',
+      '| 03 | CUL-3 | Migration: a paywall column for Ask in `lib/ask.ts` | — | C |',
       '| 04 | CUL-4 | The status lines in `scripts/dispatch/status.ts` | — | D |',
       '| 05 | CUL-5 | The page parse, the ruling it needs, in `scripts/dispatch/page.ts` | — | E |',
       '',

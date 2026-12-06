@@ -72,11 +72,11 @@ expose, lose or corrupt data) never goes in the last bullet unless the gate park
 File at most three issues under the last bullet; harm is never capped. Put any other
 finding in one comment on <CUL-NNN> headed \`**Parked findings**\`, one line each.`,
   // A6 (a), CUL-2887: the plan is posted and built, not waited on; it stays the record a
-  // reviewer and the weekly digest read. A migration row is plan-gated (CUL-2912).
+  // reviewer and the weekly digest read. A migration row is plan-gated (CUL-2912). A12
+  // (CUL-2995): a kept file no longer stops it; a fork its plan holds does.
   routine: `Post a short plan (files touched + approach) on <CUL-NNN> and in this
-session, then build without waiting for a go: the build note is the plan. If the work
-needs anything kept (a migration, RLS, Storage, deletion, export, a clinical surface, a
-Tier-2 edit), stop and say so.`,
+session. A fork in it (a question with options the kept list keeps: stakes, taste,
+scope; a migration is one) stops the row as a decision brief; else build, no go.`,
   // D12 (CUL-2866): park the judgment call, ship the rest. routeQuestion below is the same
   // rule in code, so a fixture can hold that a never-list question still stops the row.
   park: `A question the work raises goes by the kept list: a

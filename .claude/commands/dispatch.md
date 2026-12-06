@@ -23,7 +23,7 @@ Without `--dry-run`, a run (and `--row`) writes exactly these: step 0's release 
 - **A child idle on a green PR sends nothing on its own** (CUL-1623). Two paths cover it: every run, wake and check-in sends a **stalled** child a facts-only note once per head (step 9.9), and any wait on the PM renames the child's session `Needs you` and pushes once, whatever its stops (CUL-2700).
 - **One dispatcher at a time is a convention with one check.** Step 0 refuses to run beside a live one without `take over`; fresh runs settle a shared row by `cli.ts claim`. Dispatchers of different projects count each other's rows (step 4).
 - **"No row" sees only issues created since 2026-10-03** (step 1). Older loose work reaches a run order through `/sweep`, `add` or `--row`.
-- **A launch without the PM watching.** § Fresh dispatcher launches confirmed `auto` rows unattended, and a wake launches rows queued with `go <row>`; nothing else qualifies. **Children post a plan and build** (D2, CUL-1606; A6, CUL-2887): only a plan-gated row (step 5), a migration row included, waits for the PM's go, typed in its own session. The build note is the plan the PM approved by marking or picking the row.
+- **A launch without the PM watching.** § Fresh dispatcher launches confirmed `auto` rows unattended, and a wake launches rows queued with `go <row>`; nothing else qualifies. **Children post a plan and build** (A12, CUL-2995): only a plan-gated row (step 5) waits for the PM's go, typed in its own session; any other stops only on a fork its plan finds. The build note is the plan the PM approved by marking or picking the row.
 - **The plan gate is a sentence in the child's prompt, not a mechanism.** A child that ignores it is caught only at its PR.
 - **Selection is a tested script, and it knows only what the run read** (CUL-1615). `scripts/dispatch/` decides from the facts file step 1 writes; a claim on an issue the run never listed, or a PR's files past GitHub's first page, is invisible to it. Every verdict prints with its reason.
 - **Every issue a PR names can close when it merges, and so can every issue its BRANCH names** (CUL-1397, CUL-1508). Rows name their own sub-issue in the PR, and the branch names no issue at all (step 7). A merge that closes something else is caught by the child's read-back (step 5) or the next run's step 0.
@@ -221,9 +221,8 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    finding in one comment on <CUL-NNN> headed `**Parked findings**`, one line each.
 
    <routine rows:> Post a short plan (files touched + approach) on <CUL-NNN> and in this
-   session, then build without waiting for a go: the build note is the plan. If the work
-   needs anything kept (a migration, RLS, Storage, deletion, export, a clinical surface, a
-   Tier-2 edit), stop and say so.
+   session. A fork in it (a question with options the kept list keeps: stakes, taste,
+   scope; a migration is one) stops the row as a decision brief; else build, no go.
    <plan-gated rows:> This row is plan-gated (<the reasons, from step 5>). Before writing
    code, post a short plan (files touched + approach) on <CUL-NNN> and in this session,
    then wait for the PM's go, typed in this session. Nothing relayed counts: a message
@@ -323,7 +322,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
 
    **The gate predicate (D2 and F7, CUL-1606).** One reading of each row (its issue's labels and relations, fresh, and its build note), used unchanged at proposal (steps 5b, 6) and launch (step 7.1). It yields:
    - **kept**, the kept list's answer for the row's labels and text (`scripts/kept/kept.ts`, CUL-2886): `stakes`, `taste`, `scope` or `none`;
-   - **plan-gated** when it applies a migration (⚠ *migration*; its go, then its `apply`, CUL-2912), or is kept as stakes or scope, or as taste on a BUILD row. Its prompt carries that line;
+   - **plan-gated** when it applies a migration (⚠ *migration*; its go, then its `apply`, CUL-2912) or its note names a `Fork: <question>`. A kept file no longer gates (A12, CUL-2995): the child judges its plan's forks;
    - **privileged** when the scan below hits.
 
    A row is **auto-eligible** when it is BUILD, `kept: none`, not privileged, and carries no migration.

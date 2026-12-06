@@ -141,6 +141,18 @@ describe('a build note on two lines', () => {
     expect(notesOf('| note | **PR-01:** Migration `supabase/migrations/151_a.sql`. |')['01'].migration).toBe(true);
   });
 
+  // CUL-2995: Correct the visit's PR-03 read as no migration; each half stands alone.
+  it('a schema lane, or a note saying plan-gated: migration, is a migration', () => {
+    const schemaLane = parsePage(TABLE.replace('| 01 | CUL-1 | x | — | A |', '| 01 | CUL-1 | x | — | schema |') + '\n**PR-01:** the column.')
+      .rows.find((r) => r.id === '01')!;
+    expect(schemaLane.migration).toBe(true);
+    const mixedLane = parsePage(TABLE.replace('| 01 | CUL-1 | x | — | A |', '| 01 | CUL-1 | x | — | Schema + sync |') + '\n**PR-01:** the column.')
+      .rows.find((r) => r.id === '01')!;
+    expect(mixedLane.migration).toBe(true);
+    expect(notesOf('**PR-01:** schema only. Plan-gated: migration, applied after the PM types it.')['01'].migration).toBe(true);
+    expect(notesOf('**PR-01:** no migration here.')['01'].migration).toBe(false);
+  });
+
   it('joins an indented continuation in a bullet, and closes at the next bullet', () => {
     const n = notesOf('* **PR-01:** tidy, its column in\n  `supabase/migrations/151_a.sql`.\n* **PR-02:** Hotspot: the mock page\n* a sibling bullet');
     expect(n['01'].migration).toBe(true);

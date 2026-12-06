@@ -84,7 +84,7 @@ describe('a rendered prompt', () => {
   });
 
   it('routine, plan-gated and shaping rows each get their own gate', () => {
-    expect(norm(render(pick()))).toContain('the build note is the plan');
+    expect(norm(render(pick()))).toContain('stops the row as a decision brief; else build, no go');
     const plan = render(pick({ kind: 'plan', size: 'L' }));
     expect(plan).toContain('This row is plan-gated (size L)');
     expect(plan).toContain('Mode: BUILD');
@@ -98,7 +98,7 @@ describe('a rendered prompt', () => {
   // Mutation proof: scripts/kept/mutants.ts.
   it('a routine row posts its plan and builds; a plan-gated one still waits', () => {
     const routine = norm(render(pick()));
-    expect(routine).toContain('Post a short plan (files touched + approach) on CUL-1917 and in this session, then build without waiting for a go');
+    expect(routine).toContain('Post a short plan (files touched + approach) on CUL-1917 and in this session. A fork in it');
     expect(routine).not.toContain("wait for the PM's go");
     expect(norm(render(pick({ kind: 'plan', size: 'L' })))).toContain("then wait for the PM's go, typed in this session");
   });

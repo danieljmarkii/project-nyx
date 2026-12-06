@@ -157,7 +157,7 @@ export function whyNotAuto(plan: Plan, input: FreshInput, row: RowId): string | 
   // and no launch line: still launched, at any age.
   const held = input.claims.find((c) => pageRow.issues.includes(c.issue) && c.session && !c.released);
   if (held) return `claimed by session ${held.session} (${held.at}): a relaunch is the PM's dispatcher's`;
-  if (!autoEligible(v.gate)) return `not auto-eligible (${[...v.gate.planGated, ...v.gate.privileged.map((s) => `privileged: "${s}"`)].join(', ') || v.gate.mode.toLowerCase()})`;
+  if (!autoEligible(v.gate)) return `not auto-eligible (${[...v.gate.planGated, ...v.gate.keptReasons, ...v.gate.privileged.map((s) => `privileged: "${s}"`)].join(', ') || v.gate.mode.toLowerCase()})`;
   const bad = v.flags.filter((f) => !AUTO_FLAGS.test(f));
   if (bad.length) return `flagged: ${bad.join(' · ')}`;
   return undefined;
