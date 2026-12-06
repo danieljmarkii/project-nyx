@@ -300,3 +300,62 @@ describe('a build note past a blank line, and a deeply nested marker', () => {
     expect(deep['02'].note).toBe('b.');
   });
 });
+
+// CUL-2926: the house's page style writes a build note as a lead sentence, then a bulleted
+// list at the left margin that holds its Done when, its verify line, its files and its
+// hotspots. That list is the note's.
+describe('a build note written as a lead sentence and a bulleted list', () => {
+  const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n| 02 | CUL-2 | y | — | A |\n\n';
+  const rows = (body: string) => Object.fromEntries(parsePage(TABLE + body).rows.map((x) => [x.id, x]));
+  const note = (body: string, id = '01') => rows(body)[id].note;
+
+  it('reads the list after a blank line, nested items and a loose list included', () => {
+    const r = rows('**PR-01:** a migration, so plan-gated.\n\n* One file:\n  * `supabase/migrations/1_a.sql`;\n\n* Merge gate: applied.\n* Hotspot: `lib/session.ts`.\n')['01'];
+    expect(r.note).toBe('a migration, so plan-gated. One file: * `supabase/migrations/1_a.sql`; Merge gate: applied. Hotspot: `lib/session.ts`.');
+    expect(r.migration).toBe(true);
+    expect(r.mergeGate).toBe('applied');
+    expect(r.hotspots).toEqual(['lib/session.ts']);
+  });
+
+  it('reads the list with no blank line, a numbered list, and a lead line with no words', () => {
+    expect(note('**PR-01:** lead.\n* one.\n* two.')).toBe('lead. one. two.');
+    expect(note('**PR-01:** lead.\n\n1. one.\n2) two.')).toBe('lead. one. two.');
+    expect(note('**PR-01:**\n\n* one.\n* two.')).toBe('one. two.');
+  });
+
+  it("reads an item's indented second paragraph", () => {
+    expect(note('**PR-01:** lead.\n\n* one.\n\n  more of one.\n* two.')).toBe('lead. one. more of one. two.');
+  });
+
+  it('ends the list at a paragraph at the margin, a new block or the next marker', () => {
+    expect(note('**PR-01:** lead.\n\n* one.\n\nThe page again.\n\n* not the note.')).toBe('lead. one.');
+    expect(note('**PR-01:** lead.\n\n* one.\n\n## Board\n\n* not the note.')).toBe('lead. one.');
+    expect(note('**PR-01:** lead.\n\n* one.\n| a | table |\n* not the note.')).toBe('lead. one.');
+    expect(note('**PR-01:** lead.\n\n* one.\n\n---\n\n* not the note.')).toBe('lead. one.');
+    expect(note('**PR-01:** lead.\n\n* one.\n* * *\n* not the note.')).toBe('lead. one.');
+    const two = rows('**PR-01:** a.\n\n* one.\n\n**PR-02:** b.\n\n* two.');
+    expect([two['01'].note, two['02'].note]).toEqual(['a. one.', 'b. two.']);
+    const bullet = rows('**PR-01:** a.\n\n* one.\n* **PR-02:** b.\n* two.');
+    expect([bullet['01'].note, bullet['02'].note]).toEqual(['a. one.', 'b.']);
+    const mid = rows('**PR-01:** a.\n\n* see **PR-02:** b.');
+    expect([mid['01'].note, mid['02'].note]).toEqual(['a.', 'b.']);
+  });
+
+  it('never gives a list to a note on a heading, a table row or a list item', () => {
+    expect(note('### **PR-01:** a.\n\n* not the note.')).toBe('a.');
+    expect(note('* **PR-01:** a.\n* a sibling bullet')).toBe('a.');
+    expect(note('* **PR-01:** a.\n\n* a sibling bullet')).toBe('a.');
+  });
+
+  it('reads every row of a copy of a live page (Vet instructions, 2026-11-13, trimmed)', () => {
+    const p = parsePage(fs.readFileSync(path.join(__dirname, 'fixtures/vet-instructions.2026-11-13.page.md'), 'utf8'));
+    const n = Object.fromEntries(p.rows.map((x) => [x.id, x]));
+    for (const id of ['01', '02', '03', '04', '05', '06', '07', '08']) {
+      expect(n[id].note).toMatch(/Done when [a-z]/);
+      expect(n[id].note).toMatch(/Verify with:/);
+    }
+    expect(n['07'].hotspots).toEqual(['lib/session.ts', 'lib/notificationRouting.ts']);
+    expect(n['01'].hotspots).toEqual(['CLAUDE.md']);
+    expect(n['02'].note).toContain('RLS:');
+  });
+});

@@ -247,3 +247,35 @@ describe('the readout', () => {
     ]);
   });
 });
+
+// CUL-2926: pages write `Done when merged.` with no colon, and a note as a lead sentence
+// over a bulleted list. A copy of Vet instructions read every row unready before this.
+describe('a page in the house style', () => {
+  const VET = fs.readFileSync(path.join(__dirname, 'fixtures/vet-instructions.2026-11-13.page.md'), 'utf8');
+  const vet = () => {
+    const issues: PlanInput['issues'] = {};
+    for (let i = 2740; i <= 2747; i++) issues[`CUL-${i}`] = { id: `CUL-${i}`, state: 'Todo', labels: [] };
+    return preflight({ ...facts({ issues }), project: { name: 'Vet instructions', description: VET, firstDispatch: true } });
+  };
+
+  it('reads a Done when and a verify line on every row, and builds rows that name the spec', () => {
+    const pre = vet();
+    for (const u of pre.unready) for (const w of u.why) expect(w).not.toMatch(/no `Done when`|no verify line/);
+    // Only the real reason is left: two design surfaces that name no ratified round.
+    expect(pre.unready.map((u) => u.row)).toEqual(['01', '06']);
+    const mode = Object.fromEntries(pre.plan.verdicts.filter((v) => v.row).map((v) => [v.row, v.gate.mode]));
+    expect(mode).toEqual({ '01': 'DISCOVERY', '02': 'BUILD', '03': 'BUILD', '04': 'BUILD', '05': 'BUILD', '06': 'BUILD', '07': 'BUILD', '08': 'BUILD' });
+    // The stakes words in the dropped bullets gate their rows: clinical, schema.
+    expect(pre.withheld.every((w) => w.why.startsWith('kept: stakes'))).toBe(true);
+  });
+
+  it('reads `Done when` with a colon in any case, or opening a sentence with its capital', () => {
+    const read = (doneWhen: string) =>
+      preflight(facts({}, PAGE.replace('Done when: the first table prints.', doneWhen))).unready.find((u) => u.row === '01')?.why ?? [];
+    expect(read('Done when merged.')).toEqual([]);
+    expect(read('Done when applied, and the advisors are clean.')).toEqual([]);
+    expect(read('done when: the first table prints.')).toEqual([]);
+    expect(read('It is done when the table prints.')).toEqual(['no `Done when` line in its build note']);
+    expect(read('Done when.')).toEqual(['no `Done when` line in its build note']);
+  });
+});

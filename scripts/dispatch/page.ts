@@ -20,7 +20,12 @@
 //     counts four); a note outside a list rejoins any indented paragraph; an unindented one
 //     never rejoins (CUL-2915). A list inside a quote is not read. `**PR-NN** (…):` counts
 //     only where it leads a line; its parentheses nest to any depth, and a label that does
-//     not close cleanly is read whole when a `):` follows on the line (CUL-2915). A Merge gate or GA gate with no closing period
+//     not close cleanly is read whole when a `):` follows on the line (CUL-2915). A note
+//     whose marker line is not a list item takes the list at the left margin that follows
+//     its lead, with or without a blank line between, until a paragraph at the margin, a
+//     new block or a marker (CUL-2926). It errs toward reading too much: a list that is the
+//     page's own, under a note with no heading between, reads as that note's (its words
+//     can gate the row, and a `Done when` in it reads as the row's). A Merge gate or GA gate with no closing period
 //     can run onto the next line.
 //   - "Never at the same time" is read only from bullets under a heading with that name.
 
@@ -195,6 +200,8 @@ const NOTE_STOP = /^\s*(?:$|#{1,6}\s|\||>|```|~~~|(?:-{3,}|\*{3,}|_{3,}|={3,})\s
 const LINE_LEAD = String.raw`^\s*(?:(?:[*+-]|\d+[.)])\s+)?`;
 const BOLD_PR_LEAD = new RegExp(`${LINE_LEAD}\\*\\*PR-\\d`);
 const ITEM_LEAD = /^\s*(?:[*+-]|\d+[.)])\s+/;
+// A list item at the left margin: the shape of a bulleted note's body (CUL-2926).
+const TOP_ITEM = /^(?:[*+-]|\d+[.)])\s/;
 // A line's indent as a width, a tab counted as four (CommonMark's tab stop).
 const indentOf = (line: string) => [.../^\s*/.exec(line)![0]].reduce((w, c) => w + (c === '\t' ? 4 : 1), 0);
 // `**PR-NN** (…):` leading a line. The parenthetical is scanned, not matched, so a label
@@ -239,12 +246,16 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
   // paragraph after a blank line belongs to the deepest item its indent reaches.
   let items: { targets: RowId[]; col: number }[] = [];
   let afterBlank = false;
+  // A note whose marker line is not a list item, while the bullet list under its lead line
+  // may still follow (CUL-2926): the targets that list's items join.
+  let listOf: RowId[] = [];
   for (const line of plain.split('\n')) {
     if (/^\s*$/.test(line)) {
       afterBlank = true;
       open = [];
       continue;
     }
+    const bareItem = TOP_ITEM.test(line) && !BOLD_PR_LEAD.test(line) && !/^(?:[*_-]\s*){3,}$/.test(line);
     if (afterBlank) {
       afterBlank = false;
       const width = indentOf(line);
@@ -252,8 +263,22 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
       if (at >= 0 && !NOTE_STOP.test(line) && !BOLD_PR_LEAD.test(line)) {
         items = items.slice(0, at + 1);
         open = items[at].targets;
-      } else items = [];
+      } else {
+        items = [];
+        // An unindented paragraph after the list is the page again, not the note.
+        if (!bareItem) listOf = [];
+      }
     }
+    // A top-level bullet under a note's lead line is that note's next item. It joins only
+    // when it carries no marker of its own; any other new block ends the list.
+    if (listOf.length && bareItem && !leadMarkerOf(line) && !line.match(/\*\*PR-\d{2}[a-z]?(?: to PR-\d{2}[a-z]?)?:\*\*/)) {
+      const item = ITEM_LEAD.exec(line)!;
+      add(listOf, line.slice(item[0].length).trim());
+      open = listOf;
+      items = [{ targets: listOf, col: indentOf(line) + item[0].trimStart().length }];
+      continue;
+    }
+    if (BOLD_PR_LEAD.test(line) || NOTE_STOP.test(line)) listOf = [];
     const hits: { index: number; len: number; from: string; to?: string; label?: string }[] = [];
     const lead = leadMarkerOf(line);
     if (lead) hits.push(lead);
@@ -283,6 +308,7 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
       // A note outside a list rejoins any indented paragraph after a blank line (column 1):
       // it errs toward reading too much, never too little (adversarial pass 2).
       items = item ? [...items.filter((e) => e.col < col), { targets: open, col }] : [{ targets: open, col: 1 }];
+      listOf = item || /^\s*(?:#{1,6}\s|\|)/.test(line) ? [] : open;
     }
     // A heading or table row ends at its own line: nothing below continues it.
     if (/^\s*(?:#{1,6}\s|\|)/.test(line)) {

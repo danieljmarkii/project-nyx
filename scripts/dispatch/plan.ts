@@ -237,7 +237,9 @@ const PRIVILEGED = /\b(apply_migration|execute_sql|(?:re)?deploy\w*|merg(?:e|es|
 // the old keyword match on `copy`, `string`, `label`, `mock`, `frame` is gone.
 export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'>, issue?: Pick<IssueFact, 'labels'>): Gate {
   const text = `${row.what} ${row.note}`;
-  const mode = /\b(spec|mock|brief|research|discovery)\b/i.test(text) ? 'DISCOVERY' : 'BUILD';
+  // A possessive points at a document that already exists ("Done when the spec's data ACs
+  // hold"): the row builds to it, so it never makes the row DISCOVERY (CUL-2926).
+  const mode = /\b(spec|mock|brief|research|discovery)\b(?!['’]s\b)/i.test(text) ? 'DISCOVERY' : 'BUILD';
   const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
   const planGated: string[] = [];
   if (row.migration) planGated.push('migration');
