@@ -46,11 +46,17 @@ Milestone 6, *Product rows run themselves*, on Workflow v2:
 | 44 | CUL-2903 | A child stuck on a permission prompt tells the dispatcher (moved in) |
 | 45 | CUL-2927 | Auto proof bound to the dispatcher (moved in) |
 
-The page gained the rows, rulings A12 to A15, a critical path (PR-36 → PR-37 → PR-39 → PR-41), never at the same time lines, pilot 1's numbers beside the baselines, and a shorter *What the PM does*. The first wave is PR-36, PR-40 and PR-43. The Board is left for `/dispatch Workflow v2` to regenerate.
+The page gained the rows, rulings A12 to A15, two critical paths (the `dispatch.md` lane PR-40 → PR-38 → PR-45 → PR-39 → PR-41, and PR-36 → PR-37 beside it), never at the same time lines, pilot 1's numbers beside the baselines, and a shorter *What the PM does*. The first wave is PR-36, PR-40 and PR-43. The Board is left for `/dispatch Workflow v2` to regenerate.
 
 Outside the milestone: the way back rule (CUL-2999, on `Waiting on PM` for whether it becomes a design principle) and a quieter run (CUL-3000, parked: per run status updates, teach checks during a run, Linear write prompts, a scheduled check sent to a retired dispatcher).
 
 The retro and the readout are one comment on CUL-2854, where both issues asked for them.
+
+## The run plan, as the page now reads
+
+Wave 1 is PR-36, PR-40 and PR-43, which share no file. Then two lanes, one row at a time: the gate lane (PR-36 → PR-37) and the `dispatch.md` lane (PR-40 → PR-38 → PR-45 → PR-39 → PR-44 → PR-42). PR-39 also waits on PR-37 and PR-43; pilot 2 waits on PR-39, PR-40 and PR-44. The page first named PR-36 → PR-37 → PR-39 → PR-41 as the critical path; the `dispatch.md` lane is longer, so the line was corrected before the wrap.
+
+One team call, logged on CUL-2904: PR-30b drops its `merge-check.sh` part, which PR-37 now owns, keeps `/kickoff` and `/wrap`, and runs after PR-40.
 
 ## A correction made in session
 
