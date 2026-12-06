@@ -164,6 +164,18 @@ export function isDisabled(m: Memory): boolean {
 
 export const idsIn = (s: string): string[] => [...new Set(s.match(/\bCUL-\d+\b/g) ?? [])];
 
+const PROSE_MARK = ' · for a human, not by id: ';
+const PASS_CARRY = /^(?:none|CUL-\d+(?:, CUL-\d+)* \(\d+; the lines are in the [\d-]+ report\))/;
+
+/** What a carry_forward holds beyond the pass's own id list: an attended pass's whole text, or
+ *  the prose an earlier weekly pass kept after its marker. Empty when the pass wrote it all. */
+export function carriedProse(carryForward: string): string {
+  const t = carryForward.trim();
+  const i = t.indexOf(PROSE_MARK.trim());
+  if (PASS_CARRY.test(t)) return i >= 0 ? t.slice(i + PROSE_MARK.trim().length).trim() : '';
+  return t;
+}
+
 // ── Coverage ────────────────────────────────────────────────────────────────────────────────
 
 export function coverageLine(s: StepReport | undefined, step: string): string {
@@ -186,6 +198,8 @@ const PASS_RECORD = /\*\*Pass record:\*\*\s*new findings (\d+) · complete (yes|
 
 export interface PassRecord {
   at: string;
+  /** The pass's date, from its report heading (the comment's UTC day when the heading has none). */
+  date?: string;
   newFindings: number;
   complete: boolean;
 }
@@ -199,7 +213,7 @@ export function passHistory(comments: Comment[]): PassRecord[] {
   const recs = comments
     .map((c) => ({ c, m: c.body.match(PASS_RECORD), h: c.body.match(REPORT_HEAD) }))
     .filter((x): x is { c: Comment; m: RegExpMatchArray; h: RegExpMatchArray } => x.m !== null && x.h !== null)
-    .map(({ c, m, h }) => ({ date: h[1] ?? c.createdAt.slice(0, 10), rec: { at: c.createdAt, newFindings: Number(m[1]), complete: m[2] === 'yes' } }))
+    .map(({ c, m, h }) => ({ date: h[1] ?? c.createdAt.slice(0, 10), rec: { at: c.createdAt, date: h[1] ?? c.createdAt.slice(0, 10), newFindings: Number(m[1]), complete: m[2] === 'yes' } }))
     .sort((a, b) => Date.parse(a.rec.at) - Date.parse(b.rec.at));
   for (const { date, rec } of recs) byDate.set(date, rec);
   return [...byDate.values()]; // oldest first: recs are sorted, and a re-set key keeps its place
@@ -231,7 +245,8 @@ export type Instrument = 'phone' | 'chen' | 'codespace' | 'console' | 'docket';
 // First match wins, in this order: a device check of a clinical flow is still a phone sitting.
 const INSTRUMENTS: { k: Instrument; re: RegExp }[] = [
   { k: 'phone', re: /\byour phone\b|\bon (?:the|a) (?:phone|device)\b|\bdevice (?:check|pass|QA|sitting|test)s?\b|\bon-device\b|\bTestFlight\b|\bQA script\b/i },
-  { k: 'chen', re: /\bDr\.? Chen\b|\bclinical\b|\bvet(?:erinarian)?s?\b/i },
+  // Not a bare "vet": "a vet most wants to see" (CUL-507) is a product ruling, not a clinical sitting.
+  { k: 'chen', re: /\bDr\.? Chen\b|\bclinical\b/i },
   { k: 'codespace', re: /\bCodespace\b|\bdeploy\w*|\bredeploy\w*/i },
   { k: 'console', re: /\bApp Store Connect\b|\bdashboard\b|\bconsole\b|\bsecrets?\b|\btoggle\b/i },
 ];
@@ -301,7 +316,7 @@ export function ifNeverDone(description: string): string {
   const text = m ? m[1].replace(/[*_`]/g, '').trim() : '';
   if (!text) return 'it names no Blocks: line, so nothing is recorded as waiting on it';
   if (/^(?:—|-|–|nothing|none|n\/a)/i.test(text)) return 'its Blocks: line says nothing waits on it';
-  return `it holds back ${text}`;
+  return `it holds back ${text.replace(/[.\s]+$/, '')}`;
 }
 
 export function untouched(queue: QueueItem[], now: string): string[] {
@@ -323,7 +338,12 @@ export function untouched(queue: QueueItem[], now: string): string[] {
  *  agent's; any other later reply is the PM's, and reverses the call. Blind spot: a PM reply
  *  whose LAST line opens with an em dash reads as an agent's. */
 const AGENT_SIGNED = /^\s*—\s*\S/;
-const signedByAgent = (body: string): boolean => AGENT_SIGNED.test(body.trimEnd().split('\n').pop() ?? '');
+/** Mid-line, as the skill's own example signs: `… — Product Owner lens, grooming pass 2026-10-23`. */
+const SIGNED_INLINE = /\s—\s[^—\n]*\b(?:lens|session|grooming pass|\/dispatch)\b[^—\n]*$/;
+const signedByAgent = (body: string): boolean => {
+  const last = (body.trimEnd().split('\n').pop() ?? '').replace(/^[\s*_>]+|[\s*_]+$/g, '');
+  return AGENT_SIGNED.test(last) || SIGNED_INLINE.test(last);
+};
 
 export function isReversed(c: Pick<TeamCallFact, 'replies' | 'at'>): boolean {
   return c.replies.some((r) => Date.parse(r.createdAt) > Date.parse(c.at) && !signedByAgent(r.body));
@@ -334,7 +354,7 @@ const CALL_MAX = 200;
 /** Both shapes on the board: `**Team call** (Designer). …  Not taken: "x".` (the skill's) and
  *  `**Team call** — Dir. of Engineering lens. … Option not taken: x.` (what sessions write). */
 export function parseTeamCall(body: string): { lens: string; call: string; notTaken: string | null } {
-  const head = body.match(/\*\*Team call\*\*\s*(?:\(([^)\n]+)\)|[—–-]\s*([^\n]+?)\s+lens\b)?[.:]?\s*/);
+  const head = body.match(/\*\*Team call\*\*\s*(?:\(([^)\n]+)\)|[—–-]\s*([^\n]+?)\s+lens\b[^.:\n]*)?[.:]?\s*/);
   const lens = (head?.[1] ?? head?.[2] ?? 'lens not named').trim();
   const rest = head ? body.slice((head.index ?? 0) + head[0].length) : body;
   const [before] = rest.split(/\s*(?:Option )?not taken:/i);
@@ -398,7 +418,7 @@ export function runWeekly(f: WeeklyFacts): WeeklyResult {
   const nextCarry = [...new Set([...all.filter((x) => !x.applied).map((x) => x.id), ...unread])];
   const complete = isComplete(f.steps, carried, f.carriedRead);
 
-  const history = [...passHistory(f.standing.comments).filter((p) => p.at.slice(0, 10) !== date), { at: f.now, newFindings, complete }];
+  const history = [...passHistory(f.standing.comments).filter((p) => p.date !== date), { at: f.now, newFindings, complete }];
   const kill = killVerdict(history);
   const reopen = mustReopen(f.standing.stateType);
 
@@ -406,7 +426,7 @@ export function runWeekly(f: WeeklyFacts): WeeklyResult {
   r.push(reopen ? `**Standing issue:** was \`${f.standing.stateType}\`, reopened to Todo before this report.` : '**Standing issue:** open.');
   r.push('', '### Coverage');
   for (const { step } of STEP_ORDER) r.push(`- ${coverageLine(byStep.get(step), step)}`);
-  r.push(`- carry_forward: ${carried.filter((id) => f.carriedRead.includes(id)).length} of ${carried.length} re-read`);
+  r.push(`- carry_forward: ${carried.filter((id) => f.carriedRead.includes(id)).length} of ${carried.length} re-read${carriedProse(mem.carryForward) ? '; its prose is kept for a human, not re-read' : ''}`);
   r.push('', '### Applied this pass');
   const applied = all.filter((x) => x.applied);
   r.push(...(applied.length ? applied.map((x) => `- ${x.id}: ${x.line}`) : ['- none']));
@@ -424,7 +444,11 @@ export function runWeekly(f: WeeklyFacts): WeeklyResult {
   r.push('', `**Pass record:** new findings ${newFindings} · complete ${complete ? 'yes' : 'no'}`, '', `— Product Owner lens, grooming pass ${date}`);
 
   const lastPass = kill.killed ? `${date} — disabled (kill criterion: ${KILL_CRITERION})` : `${date} (weekly pass; ${newFindings} new, ${complete ? 'complete' : 'incomplete'})`;
-  const carry = nextCarry.length ? `${nextCarry.join(', ')} (${nextCarry.length}; the lines are in the ${date} report)` : 'none';
+  // Prose an attended pass carried ("H3, clinical voice row 2") has no id to re-read: it rides
+  // along verbatim for a human, never dropped by the rewrite.
+  const prose = carriedProse(mem.carryForward);
+  const ids = nextCarry.length ? `${nextCarry.join(', ')} (${nextCarry.length}; the lines are in the ${date} report)` : 'none';
+  const carry = prose ? `${ids}${PROSE_MARK}${prose}` : ids;
   const writes: Write[] = [];
   if (reopen) writes.push({ tool: 'save_issue', id: STANDING_ISSUE, state: 'Todo' });
   const report = r.join('\n');

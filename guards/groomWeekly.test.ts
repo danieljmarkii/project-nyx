@@ -263,7 +263,8 @@ describe('one standing issue, rewritten in place, comments only', () => {
       '**last_pass:** 2026-12-04 (attended pass; 72 proposals cancel on 2026-12-11)',
       CUL_1962_DESCRIPTION.split('\n').find((l) => l.startsWith('**carry_forward:**')),
     ]);
-    expect(last.patch[1].new_string).toBe('**carry_forward:** CUL-2921 (1; the lines are in the 2026-12-13 report)');
+    // The attended pass's prose has no id to re-read, so it rides along verbatim after the marker.
+    expect(last.patch[1].new_string).toBe(`**carry_forward:** CUL-2921 (1; the lines are in the 2026-12-13 report) · for a human, not by id: ${real.parseMemory(CUL_1962_DESCRIPTION).carryForward}`);
     expect(r.newFindings).toBe(1); // CUL-3001 is new; CUL-2921 was carried
   });
 
@@ -418,7 +419,7 @@ describe('an item untouched for 60 days is reported with what happens if never d
   });
 
   it('names what it holds back when its Blocks: line names something', () => {
-    expect(real.ifNeverDone('x\n**Blocks:** the 1.2.0 cut.')).toBe('it holds back the 1.2.0 cut.');
+    expect(real.ifNeverDone('x\n**Blocks:** the 1.2.0 cut.')).toBe('it holds back the 1.2.0 cut');
     expect(real.ifNeverDone('no line')).toBe('it names no Blocks: line, so nothing is recorded as waiting on it');
   });
 
@@ -484,7 +485,7 @@ describe('the weekly team-call digest: by class, option not taken, reversals per
 
   it.each([
     ['agent replies do not reverse', ['!signedByAgent(r.body)', 'true']],
-    ['the session shape is parsed', ["|[—–-]\\s*([^\\n]+?)\\s+lens\\b)?", ")?"]],
+    ['the session shape is parsed', ["|[—–-]\\s*([^\\n]+?)\\s+lens\\b[^.:\\n]*)?", ")?"]],
     ['"Option not taken" is read', ['const nt = rest.match(/(?:Option )?not taken:', 'const nt = rest.match(/(?:Option )?not  taken:']],
     ['the week window', ['const week = calls.filter((c) => Date.parse(c.at) > t - DIGEST_DAYS * DAY);', 'const week = calls;']],
     ['back to kept is said', ['for (const b of classesBackToKept(asCalls, f.now)) lines.push(', 'for (const b of [] as ReturnType<typeof classesBackToKept>) lines.push(']],
@@ -515,7 +516,7 @@ describe('memory and history hold under a skipped id, a wrapped field, a retried
   const unreadCarry = (m: Mod) => {
     const r = m.runWeekly(facts({ carriedRead: ['CUL-2677', 'CUL-2672', 'CUL-1083'] }));
     const last = r.writes[r.writes.length - 1];
-    return r.complete === false && 'patch' in last && last.patch[1].new_string.includes('CUL-2921');
+    return r.complete === false && 'patch' in last && last.patch[1].new_string.split(' · for a human')[0].includes('CUL-2921');
   };
   const wrapped = (m: Mod) => {
     try {
@@ -551,6 +552,36 @@ describe('memory and history hold under a skipped id, a wrapped field, a retried
   it("only the pass's own report counts as a pass record", () => expect(humanQuote(real)).toBe(true));
   it('a PM reply with an em dash mid-text still reverses', () => expect(pmDash(real)).toBe(true));
   it('a step reported twice is refused', () => expect(dupStep(real)).toBe(true));
+  // A retry whose first run posted its report (headed with today's date, just before midnight) and failed on the patch.
+  const sameDay = (m: Mod) => {
+    const firstRun = { createdAt: '2026-12-12T23:59:00Z', body: '## Weekly grooming pass — 2026-12-13\n\n**Pass record:** new findings 0 · complete yes' };
+    return m.runWeekly(facts({ standing: { ...facts().standing, comments: [...retried, firstRun] } })).killed === false;
+  };
+  it("a retry replaces its own first run's record, across midnight too", () => expect(sameDay(real)).toBe(true));
+  // Both shapes from the board: CUL-1083's 10-11 comment (`*— Product Owner lens…*`) and CUL-1654's 10-23 one (signed mid-line).
+  const signedShapes = (m: Mod) =>
+    !m.isReversed({ at: '2026-12-06T00:00:00Z', replies: [{ createdAt: '2026-12-07T00:00:00Z', body: 'Applied.\n\n*— Product Owner lens, grooming pass 2026-10-11*' }] }) &&
+    !m.isReversed({ at: '2026-12-06T00:00:00Z', replies: [{ createdAt: '2026-12-07T00:00:00Z', body: 'Left for the next step. — Product Owner lens, grooming pass 2026-10-23' }] }) &&
+    m.isReversed({ at: '2026-12-06T00:00:00Z', replies: [{ createdAt: '2026-12-07T00:00:00Z', body: 'No — do the other one.' }] });
+  it('an agent signature in italics or mid-line is still an agent', () => expect(signedShapes(real)).toBe(true));
+  // The dry run of 2026-12-06 against the live board: what its output showed wrong.
+  const proseOnce = (m: Mod) => {
+    const r1 = m.runWeekly(facts());
+    const p1 = r1.writes[r1.writes.length - 1];
+    if (!('patch' in p1)) return false;
+    const d2 = p1.patch.reduce((d, x) => d.replace(x.old_string, x.new_string), CUL_1962_DESCRIPTION);
+    const r2 = m.runWeekly(facts({ now: '2026-12-20T01:43:00Z', standing: { ...facts().standing, description: d2 } }));
+    const p2 = r2.writes[r2.writes.length - 1];
+    if (!('patch' in p2)) return false;
+    const prose = m.parseMemory(CUL_1962_DESCRIPTION).carryForward;
+    return p2.patch[1].new_string.endsWith(prose) && p2.patch[1].new_string.split(prose).length === 2 && m.carriedProse('CUL-1 (1; the lines are in the 2026-12-06 report)') === '';
+  };
+  const vetIsNotChen = (m: Mod) => m.instrumentOf({ description: '**TL;DR — plain English:** Some of the things a vet most wants to see cannot be photographed.' }) === 'docket';
+  const sessionLens = (m: Mod) =>
+    m.parseTeamCall('**Team call** — Dir. of Engineering lens, session PR-44. The instruction budget had 274 B of room. Option not taken: trimming prose.').call.startsWith('The instruction budget');
+  it("an attended pass's prose survives the rewrite, once, never doubled", () => expect(proseOnce(real)).toBe(true));
+  it('a bare "vet" is not the Dr. Chen sitting (CUL-507)', () => expect(vetIsNotChen(real)).toBe(true));
+  it('a lens signed "…lens, session PR-44." keeps the session out of the call (CUL-2903)', () => expect(sessionLens(real)).toBe(true));
 
   it.each([
     ['unread ids carried', ['...all.filter((x) => !x.applied).map((x) => x.id), ...unread]', '...all.filter((x) => !x.applied).map((x) => x.id)]'], unreadCarry],
@@ -558,13 +589,21 @@ describe('memory and history hold under a skipped id, a wrapped field, a retried
     ['one record per date', ['for (const { date, rec } of recs) byDate.set(date, rec);', 'for (const { date, rec } of recs) byDate.set(rec.at, rec);'], retry],
     ['the history sort', ['.sort((a, b) => Date.parse(a.rec.at) - Date.parse(b.rec.at));', ';'], newestFirst],
     ['the report heading', ['x.m !== null && x.h !== null', 'x.m !== null'], humanQuote],
-    ['the last line signs', ["AGENT_SIGNED.test(body.trimEnd().split('\\n').pop() ?? '')", '/^\\s*—\\s*\\S/m.test(body)'], pmDash],
+    ['the last line signs', ["const last = (body.trimEnd().split('\\n').pop() ?? '')", "const last = (body.trimEnd().split('\\n').find((l) => /^\\s*—/.test(l)) ?? '')"], pmDash],
+    ['prose rides along', ['const carry = prose ? `${ids}${PROSE_MARK}${prose}` : ids;', 'const carry = ids;'], proseOnce],
+    ['prose is not re-copied', ['if (PASS_CARRY.test(t)) return i >= 0', 'if (false) return i >= 0'], proseOnce],
+    ['no bare vet', ['re: /\\bDr\\.? Chen\\b|\\bclinical\\b/i', 're: /\\bDr\\.? Chen\\b|\\bclinical\\b|\\bvet\\b/i'], vetIsNotChen],
+    ['the session after the lens', ['\\s+lens\\b[^.:\\n]*)?', '\\s+lens\\b)?'], sessionLens],
+    ['italic and inline signatures', ['return AGENT_SIGNED.test(last) || SIGNED_INLINE.test(last);', 'return AGENT_SIGNED.test(last);'], signedShapes],
+    ['the current pass replaces its date', ['.filter((p) => p.date !== date)', ''], sameDay],
     ['duplicate steps', ["if (new Set(f.steps.map((s) => s.step)).size !== f.steps.length) throw", 'if (false) throw'], dupStep],
   ] as [string, [string, string], (m: Mod) => boolean][])('mutant: %s', (_, pair, check) => {
     expect(check(real)).toBe(true);
+    // Built outside the try: a stale anchor must fail the test, never pass as a killed mutant.
+    const m = mutant(pair);
     let ok: boolean;
     try {
-      ok = check(mutant(pair));
+      ok = check(m);
     } catch {
       ok = false;
     }
