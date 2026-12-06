@@ -42,7 +42,8 @@ in this project, \`relatedTo\` <CUL-NNN> and never its sub-issue:
   No tag counts as QUIET.
 - The likelihood gate, ahead of \`Live harm\`, only on a page with a \`Ship bar:\` line: a
   finding whose one cause is two phones, precise timing, a storage failure or clock skew,
-  that is no regression (a leak or a loss parks too), carries one line
+  that no merged row of this project introduced (one did: write \`Origin: diff\`; a
+  leak or a loss parks too), carries one line
   \`Trigger: rare (timing)\` (or whichever one of the four), names no other trigger, and
   goes under the last bullet, uncapped, with any gate label and go-live \`blocks\` the
   dark bullet gives it. A class, or any doubt, is sorted below.
