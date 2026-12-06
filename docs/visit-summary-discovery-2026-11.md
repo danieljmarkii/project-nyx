@@ -1,6 +1,6 @@
 # Visit summary discovery: the synthesis (CUL-2753)
 
-**Date:** 2026-11-14 · **Status:** discovery record. Nothing here is ruled and nothing is built. · **Issue:** [CUL-2753](https://linear.app/projectnyx/issue/CUL-2753) · **Mock (round 4, 2026-12-06):** `docs/culprit-visit-summary-mockups.html` · https://claude.ai/artifact/BNFhhLWe6jdWgXXsnTUEPs
+**Date:** 2026-11-14 · **Status:** discovery record. Nothing here is ruled and nothing is built. · **Issue:** [CUL-2753](https://linear.app/projectnyx/issue/CUL-2753) · **Mock (round 5, 2026-12-06):** `docs/culprit-visit-summary-mockups.html` · https://claude.ai/artifact/BNFhhLWe6jdWgXXsnTUEPs
 
 **The evidence behind it (frozen briefs, `docs/research/`):** `2026-11-visit-summary-ground-truth.md` · `-input-audit.md` · `-competitive.md` · `-clinical.md` · `-extraction.md` · `-privacy.md`. This file is where the evidence turns into a proposal and decisions; the briefs hold no recommendation the PM is asked to rule on.
 
@@ -277,3 +277,24 @@ Round 3 is in git at `f2bcd204b`.
 | "We want this vet visit data available across the app… 'signal'… 'ask'" | Three routes drawn as options: A, Ask recalls one visit (about 2 rows); B, the Signal quotes the visit under a finding (about 3 rows and a clinical review; an estimate made this round); C, "Save from this visit" feeds the engine confirmed rows (4 rows, the retired D2 option b). **This reopens the 2026-11-29 ruling that the first build is the summary alone.** It goes back as question 2. Team recommendation: the summary, then A, then C; hold B |
 
 The nine questions put to the PM this round are §3 of the mock. They restate D8 (1), D1 and D2 (2), D6 (3), D4 (4), D5 (5) and the four from §12 (6 to 9).
+
+---
+
+## 14. Round 5: the rulings (2026-12-06)
+
+Round 4 is in git at `58abb4226`.
+
+| Question | Ruling |
+|---|---|
+| 1 · where it lives (D8) | Kept on the visit |
+| 2 · reach (D1, D2) | Ask recalls a visit. The Signal only gets facts the owner confirms. The Signal quoting a visit is not built. Unseats the 2026-11-29 "summary only" ruling |
+| 3 · the vet's opinion (D6, conflict 2) | It appears on the summary: "that felt like a meaningful moment". Not beside a finding |
+| 4 · price (D4) | Free now; built so a gate can be added |
+| 5 · next step (D5) | A Linear project, ready to dispatch |
+| 6 · share | A P2 task, [CUL-3020](https://linear.app/projectnyx/issue/CUL-3020) |
+| 7 · papers with no visit | A P2 task, [CUL-3021](https://linear.app/projectnyx/issue/CUL-3021) |
+| 8 · PDFs | In scope. Research: `docs/research/2026-12-visit-summary-pdf-support.md`. The route is still open |
+| 9 · the document test | The PM will supply documents |
+| New | The summary takes in new information when a file is added, the visit is edited, or the owner asks. Drawn in round 5 |
+
+The spec is `docs/nyx-visit-summary-requirements.md`. This document is now the record of how it was reached; where the two differ, the spec wins. §9's forecast and §10's kickoff prompt are superseded by the spec's §14 and the Linear project's run order.

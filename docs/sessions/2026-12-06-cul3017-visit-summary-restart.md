@@ -23,6 +23,16 @@ No ruling stopped it. The spec session waited on five PM calls, one of them a pe
 
 The PM reacted to round 3: lean into the tap that opens the source sentence; keep *Not written down*; show the summary on the visit page; and make visit data available across the app, in the Signal and in Ask. Round 4 draws all four. The last one reopens the 2026-11-29 ruling that the first build is the summary alone, so the page puts three routes side by side (Ask recalls a visit, the Signal quotes it, the Signal counts what the owner saves) and asks nine numbered questions.
 
+## Round 5, the rulings, and the project
+
+The PM ruled on the nine questions and asked for one new thing: a way to take in new information when a file is added later, the visit is edited, or the owner asks.
+
+- **Ruled:** kept on the visit; available to Ask (recall) and to the Signal (only through facts the owner confirms); the vet's recorded opinion appears on the summary; free now and built so it can be gated; PDFs are in scope; share and papers filed with no visit are P2 tasks ([CUL-3020](https://linear.app/projectnyx/issue/CUL-3020), [CUL-3021](https://linear.app/projectnyx/issue/CUL-3021)).
+- **Mock round 5** draws updating: the visit says what changed, keeps the earlier summary readable, and offers "Update the summary". A PDF is drawn as a source.
+- **PDF research** landed as `docs/research/2026-12-visit-summary-pdf-support.md` ([CUL-3022](https://linear.app/projectnyx/issue/CUL-3022)). It recommends sending pictures of the pages, because the API's own source quotes come from a PDF's hidden text layer. That call is still the PM's.
+- **The spec**, `docs/nyx-visit-summary-requirements.md` v1.0, in three phases. Two isolated reviews failed its first draft (privacy on four points, clinical on fourteen, all erring quiet); every finding is folded in and §15 records it. Two of them narrow a ruling and are flagged to the PM: the opinion sits in the full summary and never on the visit card, and Ask never receives opinion lines.
+- **The Linear project**, *Visit summary: what the vet said*: four milestones, 17 rows, a run order page in the format `/dispatch` reads, build notes per row.
+
 ## How it was checked
 
 Every path was driven in a headless browser at 1200 px and 390 px: both visits, both switches, all seven conditions, and a run with the file unticked. No console errors and no sideways scroll on the phone width. Two faults were caught and fixed from the screenshots: button labels painted in the button's own colour, and the summary's night header squashed by the scroll container.
@@ -33,7 +43,8 @@ Every path was driven in a headless browser at 1200 px and 390 px: both visits, 
 
 ## Open
 
-- The five calls on [CUL-2782](https://linear.app/projectnyx/issue/CUL-2782): D1, D4, D5, D6, D8.
-- Four new questions in synthesis §12: Share, files under no visit, PDFs, the document test.
-- The document test still needs the Sep 16 invoice photo and the Jul 30 prescription PDF dropped into a session.
+- One PM call before PR-08a: how a PDF reaches the AI (spec §12).
+- The proposed edits to the vet visits, Vet Files and Ask specs (spec §13) wait for the PM.
+- The document test needs the PM's documents (PR-09).
+- A `CLAUDE.md` Read These row for the new spec, paid for by a deletion.
 - PR #1537 is superseded by this PR and can be closed by the PM.
