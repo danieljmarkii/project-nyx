@@ -720,6 +720,9 @@ describe('the likelihood gate (CUL-2123)', () => {
       { description: rare('timing'), title: 'Regression: dose reminder silenced on reopen' },
       { description: rare('timing'), labels: ['Regression'] },
       { description: 'Direction: QUIET\n> Trigger: rare (clock skew)\nHere it happens on one phone every day.' },
+      // The same two shapes with no normal-week words, so only the copy rule passes them (CUL-3001).
+      { description: 'Direction: QUIET\n> Trigger: rare (clock skew)\nIt needs two phones.' },
+      { description: 'Direction: QUIET\nAs the block says, Trigger: rare (timing)' },
       { description: 'Direction: QUIET\n```\nTrigger: rare (clock skew)\n```' },
       { description: 'Direction: QUIET\nTrigger: rare (timing, two phones)' },
       { description: rare('two phones', '\nInstance 2: one phone, every breakfast.') },
