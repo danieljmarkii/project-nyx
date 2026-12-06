@@ -5,7 +5,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { planDispatch, type PlanInput } from './plan.ts';
+import { gateOf, planDispatch, type PlanInput } from './plan.ts';
 import { goProject, preflight, readout, renderPreflight, type PreflightInput } from './preflight.ts';
 
 const PAGE = fs.readFileSync(path.join(__dirname, 'fixtures/preflight-project.page.md'), 'utf8');
@@ -245,5 +245,65 @@ describe('the readout', () => {
       'Parked decisions: PR-03: copy tone (CUL-9200)',
       'What stopped: PR-04: apply 150',
     ]);
+  });
+});
+
+// CUL-2926: pages write `Done when merged.` with no colon, and a note as a lead sentence
+// over a bulleted list. A copy of Vet instructions read every row unready before this.
+describe('a page in the house style', () => {
+  const VET = fs.readFileSync(path.join(__dirname, 'fixtures/vet-instructions.2026-11-13.page.md'), 'utf8');
+  const vet = () => {
+    const issues: PlanInput['issues'] = {};
+    for (let i = 2740; i <= 2747; i++) issues[`CUL-${i}`] = { id: `CUL-${i}`, state: 'Todo', labels: [] };
+    return preflight({ ...facts({ issues }), project: { name: 'Vet instructions', description: VET, firstDispatch: true } });
+  };
+
+  it('reads a Done when and a verify line on every row, and builds rows that name the spec', () => {
+    const pre = vet();
+    for (const u of pre.unready) for (const w of u.why) expect(w).not.toMatch(/no `Done when`|no verify line/);
+    // Only the real reason is left: two design surfaces that name no ratified round.
+    expect(pre.unready.map((u) => u.row)).toEqual(['01', '06']);
+    const mode = Object.fromEntries(pre.plan.verdicts.filter((v) => v.row).map((v) => [v.row, v.gate.mode]));
+    expect(mode).toEqual({ '01': 'DISCOVERY', '02': 'BUILD', '03': 'BUILD', '04': 'BUILD', '05': 'BUILD', '06': 'BUILD', '07': 'BUILD', '08': 'BUILD' });
+    // The stakes words in the dropped bullets gate their rows: clinical, schema.
+    expect(pre.withheld.every((w) => w.why.startsWith('kept: stakes'))).toBe(true);
+  });
+
+  it('reads `Done when` with a colon in any case, or opening a sentence with its capital', () => {
+    const read = (doneWhen: string) =>
+      preflight(facts({}, PAGE.replace('Done when: the first table prints.', doneWhen))).unready.find((u) => u.row === '01')?.why ?? [];
+    expect(read('Done when merged.')).toEqual([]);
+    expect(read('Done when applied, and the advisors are clean.')).toEqual([]);
+    expect(read('done when: the first table prints.')).toEqual([]);
+    expect(read('It is done when the table prints.')).toEqual(['no `Done when` line in its build note']);
+    expect(read('Done when.')).toEqual(['no `Done when` line in its build note']);
+    // Adversarial pass 1: a negated or placeholder mention is no line.
+    for (const no of ['No Done when yet; the PM adds it.', 'Done when TBD.', 'The PM will add Done when criteria.'])
+      expect(read(no)).toEqual(['no `Done when` line in its build note']);
+    expect(read('Done when `npm test` passes.')).toEqual([]);
+    expect(read('DONE WHEN: merged.')).toEqual([]);
+    expect(read('**Done when** merged.')).toEqual([]);
+    expect(read('Done when nothing on the board moves.')).toEqual([]);
+    // Adversarial pass 2: a dressed or worded placeholder, in either form, and a quoted one.
+    for (const no of ['Done when *TBD*.', 'Done when _TBD_.', 'Done when "TBD".', 'Done when not yet set.', 'Done when to be decided.', 'Done when unknown.', 'Done when: TBD.', "PR-02's note says: Done when it prints."])
+      expect(read(no)).toEqual(['no `Done when` line in its build note']);
+  });
+
+  it('reads a placeholder verify line as none, and a tangled note as unready', () => {
+    const row01 = (pg: string) => preflight(facts({}, pg)).unready.find((u) => u.row === '01')?.why ?? [];
+    expect(row01(PAGE.replace('Verify with: the fixture jest suite.', 'Verify with: TBD.'))).toEqual(['no verify line in its build note']);
+    const tangledPage = PAGE.replace('Verify with: the fixture jest suite.', 'Verify with: the fixture jest suite.\n* PR-02 — the table it reads.');
+    expect(row01(tangledPage)).toEqual([expect.stringMatching(/^its build note runs into another row's line \("\* PR-02 — the table it reads\."\)/)]);
+  });
+
+  it('keeps a row DISCOVERY when its deliverable names a possessive outside its Done when', () => {
+    const mode = (what: string, note: string) => gateOf({ what, note, migration: false }).mode;
+    expect(mode('Answer the spec\'s open question 3', 'Measure with `scripts/dispatch/bench.ts`. Done when posted. Verify with: the numbers.')).toBe('DISCOVERY');
+    expect(mode('The capture row', '`lib/a.ts`. Done when the spec\'s ACs hold. Verify with: tests.')).toBe('BUILD');
+    expect(mode('The capture row', '`lib/a.ts`. Done when the brief is posted.')).toBe('DISCOVERY');
+    // Adversarial pass 2: the verb "verify" opens no clause; only "the spec's … ACs" is skipped.
+    expect(mode('The ACs', 'Write and verify the spec\'s ACs in `lib/a.ts`.')).toBe('DISCOVERY');
+    expect(mode('Measure the cold start', '`lib/a.ts`. Done when the spec\'s open question 3 is answered.')).toBe('DISCOVERY');
+    expect(mode('The capture row', 'Done when `lib/a.ts` exports the spec\'s rules.')).toBe('BUILD');
   });
 });

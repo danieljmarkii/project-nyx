@@ -20,7 +20,16 @@
 //     counts four); a note outside a list rejoins any indented paragraph; an unindented one
 //     never rejoins (CUL-2915). A list inside a quote is not read. `**PR-NN** (…):` counts
 //     only where it leads a line; its parentheses nest to any depth, and a label that does
-//     not close cleanly is read whole when a `):` follows on the line (CUL-2915). A Merge gate or GA gate with no closing period
+//     not close cleanly is read whole when a `):` follows on the line (CUL-2915). A note
+//     whose marker line is not a list item takes the list at the left margin that follows
+//     its lead, with or without a blank line between, until a paragraph at the margin, a
+//     new block or a marker. A list item, or a line continuing a note, that opens by naming
+//     a row or issue, or a list item holding another row's marker, keeps the list going and
+//     marks the note tangled (`noteTangled`), which the preflight reads as unready. A marker
+//     in a fence, an HTML comment, an indented code line, a quote, a heading or a table row
+//     opens no list (CUL-2926). A list that is the page's own, straight under a note with no
+//     heading between, reads as that note's, as Markdown and a reader take it: its words gate
+//     the row, and a `Done when` in it reads as the row's. A Merge gate or GA gate with no closing period
 //     can run onto the next line.
 //   - "Never at the same time" is read only from bullets under a heading with that name.
 
@@ -55,6 +64,7 @@ export type PageRow = {
   afterText: string;
   lane: string;
   note: string; // the build note, plain ('' when none)
+  noteTangled?: string; // the line that tangles its note with another row's (CUL-2926)
   hotspots: string[];
   mergeGate?: string;
   gaGate?: string;
@@ -195,6 +205,11 @@ const NOTE_STOP = /^\s*(?:$|#{1,6}\s|\||>|```|~~~|(?:-{3,}|\*{3,}|_{3,}|={3,})\s
 const LINE_LEAD = String.raw`^\s*(?:(?:[*+-]|\d+[.)])\s+)?`;
 const BOLD_PR_LEAD = new RegExp(`${LINE_LEAD}\\*\\*PR-\\d`);
 const ITEM_LEAD = /^\s*(?:[*+-]|\d+[.)])\s+/;
+// A list item at the left margin: the shape of a bulleted note's body (CUL-2926).
+const TOP_ITEM = /^(?:[*+-]|\d+[.)])\s/;
+// A line that opens by naming a row or an issue, however it is dressed (`* PR-02 —`,
+// `_PR-03a:_`, `(PR-2)`, a mistyped `**PR 02:**`, `CUL-12 —`): it may be another row's.
+const NAMES_ROW = /^\s*(?:(?:[*+-]|\d+[.)])\s+)?[*_`(\[]*\s*(?:PR|CUL)[-\s]?\d+[a-z]?\b/i;
 // A line's indent as a width, a tab counted as four (CommonMark's tab stop).
 const indentOf = (line: string) => [.../^\s*/.exec(line)![0]].reduce((w, c) => w + (c === '\t' ? 4 : 1), 0);
 // `**PR-NN** (…):` leading a line. The parenthetical is scanned, not matched, so a label
@@ -226,8 +241,14 @@ function leadMarkerOf(line: string): LeadMarker | undefined {
 // Each row's note as the pieces it was read from, one per source line: a Hotspot is read
 // per piece as well as over the whole, so a phrase with no closing period never swallows
 // the line joined after it (adversarial pass 2).
-function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
+function buildNotes(plain: string, order: RowId[], tangled: Map<RowId, string>): Map<RowId, string[]> {
   const notes = new Map<RowId, string[]>();
+  // A note that runs into a line naming another row, or a list that holds another row's
+  // marker, keeps every line (a kept word is never lost) and is marked: which of its lines
+  // are its own is the reader's call, so the preflight reads it unready (adversarial pass 2).
+  const tangle = (targets: RowId[], line: string) => {
+    for (const t of targets) if (!tangled.has(t)) tangled.set(t, line.trim().slice(0, 60));
+  };
   // `**PR-NN:**` anywhere in a line; `**PR-NN** (CUL-NNN …):` only where it leads the line,
   // since mid-note it is prose about another row.
   const marker = /\*\*PR-(\d{2}[a-z]?)(?: to PR-(\d{2}[a-z]?))?:\*\*/g;
@@ -239,12 +260,31 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
   // paragraph after a blank line belongs to the deepest item its indent reaches.
   let items: { targets: RowId[]; col: number }[] = [];
   let afterBlank = false;
+  // A note whose marker line is not a list item, while the bullet list under its lead line
+  // may still follow (CUL-2926): the targets that list's items join.
+  let listOf: RowId[] = [];
+  // A fenced block, an HTML comment or an indented code line is an example: its markers read
+  // as before, but none opens a list. A fence closes only on its own character, at least as
+  // long, so a fence shown inside a longer one stays inside (adversarial pass 2).
+  let fence: { ch: string; len: number } | undefined;
+  let inComment = false;
   for (const line of plain.split('\n')) {
+    const wasHidden = !!fence || inComment;
+    const f = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (f && !fence) fence = { ch: f[1][0], len: f[1].length };
+    else if (f && fence && f[1][0] === fence.ch && f[1].length >= fence.len && !f[2].trim()) fence = undefined;
+    if (!fence && !f) {
+      const at = line.lastIndexOf('<!--');
+      if (inComment) inComment = !line.includes('-->');
+      else if (at >= 0 && !line.includes('-->', at)) inComment = true;
+    }
+    const hidden = wasHidden || !!fence || !!f || inComment || line.includes('<!--');
     if (/^\s*$/.test(line)) {
       afterBlank = true;
       open = [];
       continue;
     }
+    const bareItem = TOP_ITEM.test(line) && !BOLD_PR_LEAD.test(line) && !/^(?:[*_-]\s*){3,}$/.test(line);
     if (afterBlank) {
       afterBlank = false;
       const width = indentOf(line);
@@ -252,8 +292,30 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
       if (at >= 0 && !NOTE_STOP.test(line) && !BOLD_PR_LEAD.test(line)) {
         items = items.slice(0, at + 1);
         open = items[at].targets;
-      } else items = [];
+      } else {
+        items = [];
+        // An unindented paragraph after the list is the page again, not the note.
+        if (!bareItem) listOf = [];
+      }
     }
+    // A top-level bullet under a note's lead line is that note's next item; any other new
+    // block ends the list. An item that names a row, or holds another row's marker, tangles
+    // the note, and the list runs on: its later items stay the note's.
+    let keep: RowId[] = [];
+    const listItem = listOf.length > 0 && TOP_ITEM.test(line) && !/^(?:[*_-]\s*){3,}$/.test(line) && !hidden;
+    if (listItem) {
+      const marked = !!leadMarkerOf(line) || /\*\*PR-\d{2}[a-z]?(?: to PR-\d{2}[a-z]?)?:\*\*/.test(line);
+      if (marked || NAMES_ROW.test(line)) tangle(listOf, line);
+      if (!marked) {
+        const item = ITEM_LEAD.exec(line)!;
+        add(listOf, line.slice(item[0].length).trim());
+        open = listOf;
+        items = [{ targets: listOf, col: indentOf(line) + item[0].trimStart().length }];
+        continue;
+      }
+      keep = listOf;
+    }
+    if (BOLD_PR_LEAD.test(line) || NOTE_STOP.test(line)) listOf = [];
     const hits: { index: number; len: number; from: string; to?: string; label?: string }[] = [];
     const lead = leadMarkerOf(line);
     if (lead) hits.push(lead);
@@ -265,6 +327,7 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
     if (stop) open = [];
     // A new block ends every open item; a nested `**PR-` item keeps its parents (below).
     if (NOTE_STOP.test(line)) items = [];
+    if (!stop && head && NAMES_ROW.test(line)) tangle(open, line);
     if (!stop) add(open, head);
     hits.forEach((h, i) => {
       const end = i + 1 < hits.length ? hits[i + 1].index : line.length;
@@ -283,7 +346,9 @@ function buildNotes(plain: string, order: RowId[]): Map<RowId, string[]> {
       // A note outside a list rejoins any indented paragraph after a blank line (column 1):
       // it errs toward reading too much, never too little (adversarial pass 2).
       items = item ? [...items.filter((e) => e.col < col), { targets: open, col }] : [{ targets: open, col: 1 }];
+      listOf = item || hidden || indentOf(line) >= 4 || /^\s*(?:#{1,6}\s|\||>)/.test(line) ? [] : open;
     }
+    if (keep.length) listOf = keep;
     // A heading or table row ends at its own line: nothing below continues it.
     if (/^\s*(?:#{1,6}\s|\|)/.test(line)) {
       open = [];
@@ -412,9 +477,12 @@ export function parsePage(raw: string): Page {
       migration: false,
     });
   }
-  const notes = buildNotes(plain, rows.map((r) => r.id).filter(Boolean));
+  const tangled = new Map<RowId, string>();
+  const notes = buildNotes(plain, rows.map((r) => r.id).filter(Boolean), tangled);
   for (const r of rows) {
     const ids = r.id.split(' + ').map(normRow);
+    const tangle = ids.map((i) => tangled.get(i)).find(Boolean);
+    if (tangle) r.noteTangled = tangle;
     const pieces = ids.flatMap((i) => notes.get(i) ?? []);
     r.note = pieces.join(' ');
     r.hotspots = [...new Set([...hotspotsOf(r.note), ...pieces.flatMap(hotspotsOf)])];

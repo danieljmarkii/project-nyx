@@ -300,3 +300,100 @@ describe('a build note past a blank line, and a deeply nested marker', () => {
     expect(deep['02'].note).toBe('b.');
   });
 });
+
+// CUL-2926: the house's page style writes a build note as a lead sentence, then a bulleted
+// list at the left margin that holds its Done when, its verify line, its files and its
+// hotspots. That list is the note's.
+describe('a build note written as a lead sentence and a bulleted list', () => {
+  const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n| 02 | CUL-2 | y | — | A |\n\n';
+  const rows = (body: string) => Object.fromEntries(parsePage(TABLE + body).rows.map((x) => [x.id, x]));
+  const note = (body: string, id = '01') => rows(body)[id].note;
+
+  it('reads the list after a blank line, nested items and a loose list included', () => {
+    const r = rows('**PR-01:** a migration, so plan-gated.\n\n* One file:\n  * `supabase/migrations/1_a.sql`;\n\n* Merge gate: applied.\n* Hotspot: `lib/session.ts`.\n')['01'];
+    expect(r.note).toBe('a migration, so plan-gated. One file: * `supabase/migrations/1_a.sql`; Merge gate: applied. Hotspot: `lib/session.ts`.');
+    expect(r.migration).toBe(true);
+    expect(r.mergeGate).toBe('applied');
+    expect(r.hotspots).toEqual(['lib/session.ts']);
+  });
+
+  it('reads the list with no blank line, a numbered list, and a lead line with no words', () => {
+    expect(note('**PR-01:** lead.\n* one.\n* two.')).toBe('lead. one. two.');
+    expect(note('**PR-01:** lead.\n\n1. one.\n2) two.')).toBe('lead. one. two.');
+    expect(note('**PR-01:**\n\n* one.\n* two.')).toBe('one. two.');
+  });
+
+  it("reads an item's indented second paragraph", () => {
+    expect(note('**PR-01:** lead.\n\n* one.\n\n  more of one.\n* two.')).toBe('lead. one. more of one. two.');
+  });
+
+  it('ends the list at a paragraph at the margin, a new block or the next marker', () => {
+    expect(note('**PR-01:** lead.\n\n* one.\n\nThe page again.\n\n* not the note.')).toBe('lead. one.');
+    expect(note('**PR-01:** lead.\n\n* one.\n\n## Board\n\n* not the note.')).toBe('lead. one.');
+    expect(note('**PR-01:** lead.\n\n* one.\n| a | table |\n* not the note.')).toBe('lead. one.');
+    expect(note('**PR-01:** lead.\n\n* one.\n\n---\n\n* not the note.')).toBe('lead. one.');
+    expect(note('**PR-01:** lead.\n\n* one.\n* * *\n* not the note.')).toBe('lead. one.');
+    const two = rows('**PR-01:** a.\n\n* one.\n\n**PR-02:** b.\n\n* two.');
+    expect([two['01'].note, two['02'].note]).toEqual(['a. one.', 'b. two.']);
+    // A marker inside the list gives its row its text, and tangles the note above, which
+    // keeps the items after it (adversarial pass 2: they may hold its kept words).
+    const bullet = rows('**PR-01:** a.\n\n* one.\n* **PR-02:** b.\n* two.');
+    expect([bullet['01'].note, bullet['02'].note, bullet['01'].noteTangled]).toEqual(['a. one. two.', 'b.', '* **PR-02:** b.']);
+    const mid = rows('**PR-01:** a.\n\n* see **PR-02:** b.');
+    expect([mid['01'].note, mid['02'].note, mid['02'].noteTangled]).toEqual(['a.', 'b.', undefined]);
+    expect(mid['01'].noteTangled).toBe('* see **PR-02:** b.');
+  });
+
+  it('never gives a list to a note on a heading, a table row or a list item', () => {
+    expect(note('### **PR-01:** a.\n\n* not the note.')).toBe('a.');
+    expect(note('* **PR-01:** a.\n* a sibling bullet')).toBe('a.');
+    expect(note('* **PR-01:** a.\n\n* a sibling bullet')).toBe('a.');
+  });
+
+  // Adversarial passes 1 and 2: each of these gave a row another's `Done when` and verify
+  // line, or cut its own list and lost a kept word. A line that may be another row's now
+  // tangles the note: every line kept, and the row marked.
+  it('tangles a note that runs into a line naming a row, and keeps its later items', () => {
+    const DW = '* Done when merged. Verify with: tests.';
+    const CLIN = '* Changes when a vomit log escalates to the vet.';
+    for (const named of ['* PR-02 — Done when merged.', '* PR-03a: Done when merged.', '* _PR-02:_ x.', '* `PR-02`: x.', '* (PR-02) x.', '* PR-3 x.', '* CUL-2 — x.', '* PR-02 lands first; this reads its table.']) {
+      const r = rows(`**PR-01:** a.\n\n${named}\n${CLIN}\n${DW}`)['01'];
+      expect(r.noteTangled).toBe(named);
+      expect(r.note).toContain('escalates to the vet');
+    }
+    // A row named mid-item is prose about it: absorbed, not tangled.
+    const mention = rows(`**PR-01:** a.\n\n* Reads the table **PR-02** writes.\n${CLIN}`)['01'];
+    expect([mention.noteTangled, mention.note]).toEqual([undefined, 'a. Reads the table **PR-02** writes. Changes when a vomit log escalates to the vet.']);
+    // A mistyped marker continuing a note (CUL-2913's continuation) tangles it too.
+    expect(rows(`**PR-01:** a.\n**PR 02:** b.\n${DW}`)['01'].noteTangled).toBe('**PR 02:** b.');
+    expect(rows('**PR-01:** a.\n\n* one.')['01'].noteTangled).toBeUndefined();
+  });
+
+  it('opens no list from a marker in a fence, an HTML comment, indented code or a quote', () => {
+    const DW = '* Done when merged. Verify with: tests.';
+    expect(note(`\`\`\`md\n**PR-02:** example\n${DW}\n\`\`\`\n`, '02')).toBe('example');
+    expect(note(`**PR-02:** example\n\`\`\`\n${DW}\n\`\`\``, '02')).toBe('example');
+    expect(note(`\`\`\`\`md\n\`\`\`\n**PR-02:** example.\n${DW}\n\`\`\`\n\`\`\`\`\n`, '02')).toBe('example.');
+    expect(note(`\`\`\`\n~~~\n**PR-02:** example.\n${DW}\n~~~\n\`\`\`\n`, '02')).toBe('example.');
+    expect(note(`    **PR-02:** example.\n${DW}`, '02')).toBe('example.');
+    expect(note(`<!-- **PR-02:** draft.\n${DW}\n-->`, '02')).toBe('draft.');
+    expect(note(`<!--\n**PR-02:** draft.\n${DW}\n-->`, '02')).toBe('draft.');
+    expect(note(`<!-- **PR-02:** draft. -->\n${DW}`, '02')).toBe('draft. -->');
+    expect(note(`> **PR-02:** superseded.\n\n${DW}`, '02')).toBe('superseded.');
+    // After a closed fence or comment, a note reads its list again.
+    expect(note(`\`\`\`\nx\n\`\`\`\n\n**PR-02:** b.\n${DW}`, '02')).toBe('b. Done when merged. Verify with: tests.');
+    expect(note(`<!-- x -->\n\n**PR-02:** b.\n${DW}`, '02')).toBe('b. Done when merged. Verify with: tests.');
+  });
+
+  it('reads every row of a copy of a live page (Vet instructions, 2026-11-13, trimmed)', () => {
+    const p = parsePage(fs.readFileSync(path.join(__dirname, 'fixtures/vet-instructions.2026-11-13.page.md'), 'utf8'));
+    const n = Object.fromEntries(p.rows.map((x) => [x.id, x]));
+    for (const id of ['01', '02', '03', '04', '05', '06', '07', '08']) {
+      expect(n[id].note).toMatch(/Done when [a-z]/);
+      expect(n[id].note).toMatch(/Verify with:/);
+    }
+    expect(n['07'].hotspots).toEqual(['lib/session.ts', 'lib/notificationRouting.ts']);
+    expect(n['01'].hotspots).toEqual(['CLAUDE.md']);
+    expect(n['02'].note).toContain('RLS:');
+  });
+});

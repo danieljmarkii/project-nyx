@@ -23,8 +23,11 @@
 //
 // STATED BLIND SPOTS (C-38):
 //   - `Done when` and the verify line are read from the row's build note by their labels
-//     (`Done when:`, `Verify with:` or `Verify:`). A note that says the same thing in other
-//     words reads as unready. That is the loud direction.
+//     (`Done when:`, or a sentence that opens `Done when` and is no placeholder; `Verify
+//     with:` or `Verify:`). A note that says the same thing in other words, or whose
+//     `Done when` follows a piece with no closing punctuation, reads as unready. That is
+//     the loud direction. A placeholder in words the list does not hold ("Done when the PM
+//     sets it") reads as a line: the quiet one, stated.
 //   - "Ordered against" is the After graph and the page's *Never at the same time* rules.
 //     Two rows a human knows never overlap, with neither written, read as a clash.
 //   - `ruled` is what the dispatcher read from the `**Ruled before kickoff**` comments. The
@@ -67,8 +70,14 @@ export type PreflightInput = PlanInput & { ruled?: Record<string, string> };
 
 // A migration row's schema and SQL reasons are its `apply`, listed under migrations; any
 // other kept reason on it (clinical, privacy, money) still needs a ruling.
-const DONE_WHEN = /\bDone when:/i;
-const VERIFY = /\bVerify(?: with)?:/i;
+// `Done when:` as a label, or `Done when merged.` as the house's pages write it (CUL-2926):
+// the sentence form must open a sentence (not after a colon, which quotes), so "No Done when
+// yet", "add Done when criteria" or "its note says: Done when …" do not count (adversarial
+// passes 1 and 2).
+// After either label, a placeholder (`TBD`, `*TBD*`, `not yet set`) is no line.
+const FILLED = String.raw`\s*[*_"'\`]*(?![*_"'\`])(?!(?:yet|tbd|tbc|todo|unknown|none|pending|later|n\/a|not|to be)(?![a-z0-9]))\S`;
+const DONE_WHEN = new RegExp(String.raw`(?:\bdone when:|(?:^|[.;!?][*_)"'”’]*\s+)[*_]*Done when[*_]*(?=\s))` + FILLED, 'i');
+const VERIFY = new RegExp(String.raw`\bVerify(?: with)?:` + FILLED, 'i');
 const RATIFIED = /\bratified\b[^.]*?\b(R-\d+|round\s*\d+)\b/i;
 const MIGRATION_FILE = /supabase\/migrations\/(\d+[a-z]?)_/g;
 
@@ -113,6 +122,7 @@ function unreadyOf(plan: Plan, live: PageRow[]): Unready[] {
     const v = plan.verdicts.find((x) => x.row === row.id)!;
     const why: string[] = [];
     if (!DONE_WHEN.test(row.note)) why.push('no `Done when` line in its build note');
+    if (row.noteTangled) why.push(`its build note runs into another row's line ("${row.noteTangled}"), so which lines are its own needs a reader`);
     if (!VERIFY.test(row.note)) why.push('no verify line in its build note');
     for (const h of row.hotspots) {
       const clash = live.filter((o) => o.id !== row.id && o.hotspots.includes(h) && !ordered(row.id, o.id));
