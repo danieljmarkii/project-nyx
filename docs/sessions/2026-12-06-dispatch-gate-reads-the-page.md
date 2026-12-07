@@ -1,6 +1,7 @@
 # The dispatch gate reads the page's common shapes, and says what it read
 
 **Date:** 2026-12-06 · **Issue:** CUL-3041 · **Outcome:** shipped via #1676 (the merge is the PM's: gate files, and no review passed)
+**One thing:** G5 L1 — Protection: a check that runs on your branch joined with today's main, so it can fail when main moved and you changed nothing · check: pending
 
 The PM asked for `/dispatch Visit summary` on Workflow v2, as the second pilot. The preflight said "not agent ready" for all 17 rows and a project go confirmed none. The PM ruled: fix the gate first, and make it not break on a small formatting change.
 
