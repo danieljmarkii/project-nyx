@@ -334,3 +334,137 @@ describe('a page in the house style', () => {
     expect(mode('The capture row', 'Done when `lib/a.ts` exports the spec\'s rules.')).toBe('BUILD');
   });
 });
+
+// CUL-3041: Visit summary's page, as it stood at its first dispatch (2026-12-06). Its notes
+// open `**PR-01 · title.**`; none was read, every row printed "no Done when", and a project
+// go confirmed nothing. The page is the fixture, unchanged.
+describe('the Visit summary page (CUL-3041)', () => {
+  const VS = fs.readFileSync(path.join(__dirname, 'fixtures/visit-summary.2026-12-06.page.md'), 'utf8');
+  const ids = ['CUL-1456', ...Array.from({ length: 16 }, (_, i) => `CUL-${3022 + i}`)];
+  const issues: PlanInput['issues'] = Object.fromEntries(ids.map((id) => [id, { id, state: 'Todo', labels: [] }]));
+  const vs = (page = VS) => preflight({ ...facts({ issues }), project: { name: 'Visit summary: what the vet said', description: page, firstDispatch: true } });
+  const pre = vs();
+  const row = (p: ReturnType<typeof vs>, id: string) => p.plan.page.rows.find((r) => r.id === id)!;
+
+  it('reads all 17 notes under the titled marker, title included', () => {
+    const live = pre.plan.page.rows.filter((r) => r.id);
+    expect(live).toHaveLength(17);
+    expect(live.filter((r) => !r.note.trim()).map((r) => r.id)).toEqual([]);
+    expect(row(pre, '01').note).toMatch(/^storage key shape check\. The issue is the plan\./);
+    expect(row(pre, '01').hotspots).toEqual(['_shared/incident-analysis.ts']);
+    expect(row(pre, '03').mergeGate).toMatch(/apply/);
+  });
+
+  it('holds the rows the page truly leaves short, and says which line is missing', () => {
+    const why = (id: string) => pre.unready.find((u) => u.row === id)?.why ?? [];
+    expect(why('01')).toEqual(['no verify line in its build note']);
+    expect(why('14')).toEqual(['no `Done when` line in its build note', 'no verify line in its build note']);
+  });
+
+  it('a note in a shape no marker reads is said as unread, never as a missing Done when', () => {
+    const odd = vs(VS.replace('**PR-07 · updating.**', '### PR-07 updating\n\n'));
+    expect(row(odd, '07').note).toBe('');
+    expect(odd.unready.find((u) => u.row === '07')!.why).toEqual([expect.stringMatching(/^its build note was not read: the page names the row at "### PR-07 updating"/)]);
+    // A row the page never writes a note for keeps the plain reading.
+    const none = vs(VS.replace(/^\*\*PR-07 · updating\.\*\*.*$/m, ''));
+    expect(none.unready.find((u) => u.row === '07')!.why).toContain('no `Done when` line in its build note');
+  });
+
+  it('with no Mode line every mode word counts, as on main, and the row says which word', () => {
+    const g = (id: string) => pre.plan.verdicts.find((v) => v.row === id)!.gate;
+    expect(g('07').mode).toBe('DISCOVERY'); // "Spec §4.3." is read, not guessed around
+    expect(g('07').modeWhy).toMatch(/^"Spec" in "Spec §4\.3\."/);
+    expect(g('02').modeWhy).toMatch(/^"Spike|^"brief|^"research/i);
+    expect(pre.withheld.find((w) => w.row === '07')!.read).toEqual([expect.stringMatching(/^DISCOVERY: "Spec" in .*a build declares `Mode: BUILD`$/)]);
+  });
+
+  it('a declared Mode line wins, either way', () => {
+    const built = vs(VS.replace("the clinical brief's fact verdicts.", "the clinical brief's fact verdicts. Mode: BUILD."));
+    const g15 = built.plan.verdicts.find((v) => v.row === '15')!.gate;
+    expect([g15.mode, g15.modeWhy]).toEqual(['BUILD', 'declared']);
+    const disc = vs(VS.replace('**PR-12 · Ask quote opens its source.**', '**PR-12 · Ask quote opens its source.** **Mode:** `DISCOVERY`.'));
+    expect(disc.plan.verdicts.find((v) => v.row === '12')!.gate.mode).toBe('DISCOVERY');
+  });
+
+  it('the verb scan reads every word: a shared helper, a path and a backticked command all hold', () => {
+    const p = (id: string) => pre.plan.verdicts.find((v) => v.row === id)!.gate.privileged;
+    expect(p('01')).toEqual([expect.stringMatching(/One shared helper/)]);
+    expect(p('08b')).toEqual([expect.stringMatching(/before send/)]);
+    expect(pre.withheld.find((w) => w.row === '08b')!.read![0]).toMatch(/^privileged: "Bytes sniffed/);
+    const note = (text: string) => gateOf({ what: 'x', note: text, migration: false }).privileged.length;
+    // A titled marker mid-line is prose about another row, never a marker of its own.
+    const mid = vs(VS.replace('Previous ticks are kept;', '\nSee **PR-06 · the screens.** Previous ticks are kept;'));
+    expect(row(mid, '07').note).toMatch(/Previous ticks are kept/);
+    expect(row(mid, '06').note).not.toMatch(/Previous ticks are kept/);
+    for (const held of [
+      'Share the report.',
+      'A shared helper under `lib/`.',
+      'A shared helper posts the bundle.',
+      'The shared module uploads the PDF and returns a signed URL.',
+      'Run `deploy/now`.',
+      'Then `gh pr merge 12 --repo a/b`.',
+      'Edits `lib/tokens/share.ts`.',
+      'Call `tools/execute_sql.ts` on it.',
+    ])
+      expect([held, note(held) > 0]).toEqual([held, true]);
+  });
+
+  it('only an exact sentence declares a mode, and a declared BUILD cannot make a mock a build', () => {
+    const mode = (what: string, text: string, lane = 'ui') => gateOf({ what, note: text, migration: false, lane }).mode;
+    expect(mode('The toggle', 'In dark mode: build the toggle. Write the research note.')).toBe('DISCOVERY');
+    expect(mode('The panel', 'Done when: the panel shows Mode: BUILD for a build row. A research spike on PDF.')).toBe('DISCOVERY');
+    expect(mode('The note', 'The research brief says "Mode: build". Write the research brief.')).toBe('DISCOVERY');
+    expect(mode('The round', 'Mode: BUILD or DISCOVERY, the PM decides. Draw the mock.')).toBe('DISCOVERY');
+    expect(mode('The round', '**Mode:** `BUILD` once the round is ratified. Draw the mock.')).toBe('DISCOVERY');
+    expect(mode('The panel', 'Write the research note. The panel then shows Mode: BUILD.')).toBe('DISCOVERY');
+    expect(mode('The row', 'Mode: BUILD. Mode: DISCOVERY. Edits `lib/x.ts`.')).toBe('DISCOVERY');
+    expect(mode('Mock round for Save', 'Mode: BUILD.')).toBe('DISCOVERY');
+    expect(mode('The frames', 'Mode: BUILD.', 'mock')).toBe('DISCOVERY');
+    expect(mode('The function', "Reads the clinical brief's verdicts. Mode: BUILD.")).toBe('BUILD');
+    expect(mode('The function', "Reads the clinical brief's verdicts. **Mode:** `BUILD`.")).toBe('BUILD');
+  });
+
+  it('no citation, path or verb makes a mode word not count; only a declared Mode does', () => {
+    const mode = (what: string, text: string) => gateOf({ what, note: text, migration: false }).mode;
+    for (const [what, text] of [
+      ['Updating a summary', 'Spec §4.3. Server decides.'],
+      ['The reader', 'Read `docs/research/2026-12-x.md` §4.1.'],
+      ['Extend spec §4 with the meal states', 'Edits `lib/x.ts`.'],
+      ['The row', 'Research §2: compare three vendors.'],
+      ['Round 7 of `design/mock/visit.html`', 'Republished.'],
+    ])
+      expect([what, text, mode(what, text)]).toEqual([what, text, 'DISCOVERY']);
+    expect(mode('Updating a summary', 'Spec §4.3. Server decides. Mode: BUILD.')).toBe('BUILD');
+    expect(mode('Mock §2 visit summary frames', 'Mode: BUILD.')).toBe('DISCOVERY');
+    expect(mode('Spec §4 meal states', 'Mode: BUILD.')).toBe('DISCOVERY');
+  });
+
+  it('a Mode field in an example, a quote or a line that goes to two rows is not read', () => {
+    const base = VS.replace('**PR-12 · Ask quote opens its source.** Spec §5.', '**PR-12 · Ask quote opens its source.** Spec §5. Mode: BUILD.');
+    const m = (page: string, id = '12') => vs(page).plan.verdicts.find((v) => v.row === id)!.gate.mode;
+    expect(m(base)).toBe('BUILD');
+    const after = (add: string) => VS.replace('opens the marked sentence from an Ask answer.', `opens the marked sentence from an Ask answer.${add}`);
+    expect(m(VS)).toBe('DISCOVERY');
+    expect(m(after('\n\n> **PR-12:** Mode: BUILD.\n'))).toBe('DISCOVERY');
+    expect(m(after('\n\n```\n**PR-12:** Mode: BUILD.\n```\n'))).toBe('DISCOVERY');
+    expect(m(VS.replace('**PR-16 · confirm.**', '**PR-16 · confirm, after PR-12.** Mode: BUILD.'))).toBe('DISCOVERY');
+  });
+
+  it('a bold lead naming two rows goes to both and tangles both; a ranged title reaches its range', () => {
+    const both = vs(VS.replace('**PR-12 · Ask quote opens its source.**', '**PR-11 and PR-12**: both read the caller\'s client.\n\n**PR-12 · Ask quote opens its source.**'));
+    expect(row(both, '11').note).toMatch(/both read the caller's client/);
+    expect(row(both, '12').note).toMatch(/both read the caller's client/);
+    expect(row(both, '12').noteTangled).toMatch(/PR-11 and PR-12/);
+    const ranged = vs(VS.replace('**PR-12 · Ask quote opens its source.**', '**PR-11 to PR-12 · the Ask pair.** Kept apart from the screens.\n\n**pr-12 · Ask quote opens its source.**'));
+    expect(row(ranged, '11').note).toMatch(/Kept apart from the screens/);
+    expect(row(ranged, '12').note).toMatch(/Kept apart from the screens.*Reuses PR-06's source screens/);
+  });
+
+  it('a ruled page with verify lines confirms the build rows and still holds the rest', () => {
+    const ready = VS.replace(/^(\*\*PR-\d{2}[a-z]? · .*)$/gm, '$1 Verify with: the touched tests.').replace(/^(\*\*PR-(?:07|12|16) · .*)$/gm, '$1 Mode: BUILD.');
+    const r = preflight({ ...facts({ issues, ruled: { 'ruling O1': 'pictures', 'ruling O2': 'approve', 'ruling O2 (Ask)': 'approve' } }), project: { name: 'Visit summary: what the vet said', description: ready, firstDispatch: true } });
+    expect(r.open).toEqual([]);
+    expect(r.eligible).toEqual(['07', '12', '16']);
+    expect(r.withheld.find((w) => w.row === '03')!.why).toMatch(/^a migration/);
+  });
+});

@@ -65,6 +65,7 @@ export type PageRow = {
   lane: string;
   note: string; // the build note, plain ('' when none)
   noteTangled?: string; // the line that tangles its note with another row's (CUL-2926)
+  noteUnread?: string; // a line that names the row in a shape no marker reads, when no note was read (CUL-3041)
   hotspots: string[];
   mergeGate?: string;
   gaGate?: string;
@@ -238,6 +239,23 @@ function leadMarkerOf(line: string): LeadMarker | undefined {
   const k = line.indexOf('):', open);
   return k >= 0 ? { index, len: k + 2 - index, from: m[2], span: k + 2, label: line.slice(open, k + 1) } : undefined;
 }
+// `**PR-NN · title.**` (or `—`, `–`, `-`, or a bare title) leading a line: the house writes
+// a note's heading this way as often as `**PR-NN:**` (CUL-3041: Visit summary's 17 notes
+// all did, and none was read). The title is the note's first words. Only at a line's lead,
+// like the parenthesised form; a range (`PR-03 to PR-05`) keeps its colon form.
+const TITLED_PR = new RegExp(`${LINE_LEAD}(\\*\\*PR-(\\d{2}[a-z]?)(?:\\s+to\\s+PR-(\\d{2}[a-z]?))?(?![\\w:*])(?!\\s+to\\s+PR-)\\s*[·—–-]?\\s*([^*]*?)\\*\\*:?)`, 'i');
+// `also`: every other row the bold lead names (`**PR-03 and PR-04**: …`). The line goes to
+// each and tangles each: whose words they are is a reader's call, and no line is dropped.
+function titledMarkerOf(line: string): (LeadMarker & { title: string; to?: string; also: string[] }) | undefined {
+  const m = TITLED_PR.exec(line);
+  if (!m || !m[4].trim()) return undefined;
+  const index = m.index + m[0].length - m[1].length;
+  const title = m[4].trim();
+  const also = [...title.matchAll(/\bPR-(\d{2}[a-z]?)\b/gi)].map((x) => x[1]);
+  return { index, len: m[1].length, from: m[2], to: m[3], span: index + m[1].length, title: /[.;:!?]$/.test(title) ? title : `${title}.`, also };
+}
+// A line that opens by naming one row, heading marks included: where an unread note sits.
+const UNREAD_LEAD = /^\s*(?:>\s*)?(?:(?:[*+-]|\d+[.)])\s+)?[#*_`(\[\s]*PR[-\s]?(\d+[a-z]?)\b(?!\s*(?:,|→|->|and\s+PR))/i;
 // Each row's note as the pieces it was read from, one per source line: a Hotspot is read
 // per piece as well as over the whole, so a phrase with no closing period never swallows
 // the line joined after it (adversarial pass 2).
@@ -304,7 +322,7 @@ function buildNotes(plain: string, order: RowId[], tangled: Map<RowId, string>):
     let keep: RowId[] = [];
     const listItem = listOf.length > 0 && TOP_ITEM.test(line) && !/^(?:[*_-]\s*){3,}$/.test(line) && !hidden;
     if (listItem) {
-      const marked = !!leadMarkerOf(line) || /\*\*PR-\d{2}[a-z]?(?: to PR-\d{2}[a-z]?)?:\*\*/.test(line);
+      const marked = !!leadMarkerOf(line) || !!titledMarkerOf(line) || /\*\*PR-\d{2}[a-z]?(?: to PR-\d{2}[a-z]?)?:\*\*/.test(line);
       if (marked || NAMES_ROW.test(line)) tangle(listOf, line);
       if (!marked) {
         const item = ITEM_LEAD.exec(line)!;
@@ -316,8 +334,8 @@ function buildNotes(plain: string, order: RowId[], tangled: Map<RowId, string>):
       keep = listOf;
     }
     if (BOLD_PR_LEAD.test(line) || NOTE_STOP.test(line)) listOf = [];
-    const hits: { index: number; len: number; from: string; to?: string; label?: string }[] = [];
-    const lead = leadMarkerOf(line);
+    const hits: { index: number; len: number; from: string; to?: string; label?: string; title?: string; also?: string[] }[] = [];
+    const lead = leadMarkerOf(line) ?? titledMarkerOf(line);
     if (lead) hits.push(lead);
     for (const h of line.matchAll(marker))
       if (!lead || h.index! >= lead.span) hits.push({ index: h.index!, len: h[0].length, from: h[1], to: h[2] });
@@ -328,15 +346,20 @@ function buildNotes(plain: string, order: RowId[], tangled: Map<RowId, string>):
     // A new block ends every open item; a nested `**PR-` item keeps its parents (below).
     if (NOTE_STOP.test(line)) items = [];
     if (!stop && head && NAMES_ROW.test(line)) tangle(open, line);
-    if (!stop) add(open, head);
+    // A `Mode:` field counts only in a row's own plain note: not in an example (a fence, a
+    // comment, a quote) and not on a line that goes to more than one row (adversarial pass 2).
+    const example = hidden || /^\s*>/.test(line);
+    const unMode = (t: string) => t.replace(/\bMode(?=[*_`]*:)/g, 'Mode (not read)');
+    if (!stop) add(open, example || open.length > 1 ? unMode(head) : head);
     hits.forEach((h, i) => {
       const end = i + 1 < hits.length ? hits[i + 1].index : line.length;
-      const text = line.slice(h.index + h.len, end).trim();
+      const text = [h.title, line.slice(h.index + h.len, end).trim()].filter(Boolean).join(' ');
       const from = normRow(h.from);
       const targets = h.to
         ? order.slice(order.indexOf(from), order.indexOf(normRow(h.to)) + 1)
-        : [from];
-      add(targets, text);
+        : [...new Set([from, ...(h.also ?? []).map(normRow)])];
+      if (h.also?.length) tangle(targets, line);
+      add(targets, example || targets.length > 1 ? unMode(text) : text);
       if (h.label) add(targets, h.label);
       open = targets;
     });
@@ -485,6 +508,12 @@ export function parsePage(raw: string): Page {
     if (tangle) r.noteTangled = tangle;
     const pieces = ids.flatMap((i) => notes.get(i) ?? []);
     r.note = pieces.join(' ');
+    // No note read, yet a line outside the table opens by naming the row: the page has a
+    // note the parser cannot read. Said as that, never as "no Done when" (CUL-3041).
+    if (!r.note.trim() && r.id) {
+      const named = plain.split('\n').find((l) => !/^\s*\|/.test(l) && ids.includes(normRow((UNREAD_LEAD.exec(l)?.[1] ?? '').replace(/^(\d)(?!\d)/, '0$1'))));
+      if (named) r.noteUnread = named.trim().slice(0, 60);
+    }
     r.hotspots = [...new Set([...hotspotsOf(r.note), ...pieces.flatMap(hotspotsOf)])];
     r.mergeGate = /Merge gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
     r.gaGate = /GA gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
