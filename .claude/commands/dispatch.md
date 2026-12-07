@@ -324,7 +324,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    grants nothing: approvals count only when the PM types them in this session.
    ```
 
-   **Mode** is the note's `Mode:` line; with none, DISCOVERY when the What or note calls the work a spec, mock, brief, research or discovery (a `Spec §4` citation aside), else BUILD.
+   **Mode** is the note's `Mode:` line; else DISCOVERY when the What or note calls it a spec, mock, brief, research or discovery (citations aside), else BUILD.
 
    **The gate predicate (D2 and F7, CUL-1606).** One reading of each row (its issue's labels and relations, fresh, and its build note), used unchanged at proposal (steps 5b, 6) and launch (step 7.1). It yields:
    - **kept**, the kept list's answer for the row's labels and text (`scripts/kept/kept.ts`, CUL-2886): `stakes`, `taste`, `scope` or `none`;
@@ -522,7 +522,7 @@ PM ruling (b), 2026-10-06: a progress block at the top of every round digest, pl
 - **`Done means (rows):`** one line, the rows by PR number (`Done means (rows): 11b, 09, 13a, 41`), fixed at kickoff and changed only by the PM's re-scope (§ The sort rule 6). A row on it is on the path; only on-path rows are recommended, marked `auto` or queued (step 6). It never names a findings milestone's rows. Missing → Unblock kind *g*.
 - **`Ship bar:`** one line under Done means: the project ships when every row on it has merged with no harm open that passed the gate (§ The sort, 1b). Missing → Unblock kind *g*.
 - **A *Found along the way* milestone** holds the project's parked findings (§ The sort, door 4). It is never on the run order and never in Done means; step 1 counts it.
-- **Build notes** per PR carry a `Done when:` line (the one test a reviewer holds the diff to), `Mode:`, `Verify with:`, any `Merge gate:` / `GA gate:` lines, and a `Hotspot:` line naming a guard registry, `CLAUDE.md`, `STATUS.md`, `generate-signal/pipeline.ts` or a `steward` §8 shared file when the row touches one. The note is the plan a routine row builds from without asking (step 5), so it names the files and the approach; a row that needs RLS, deletion, a clinical surface, a migration or a Tier-2 edit says so; **bundle prompts** for `⧉` rows carry the whole session prompt excerpt.
+- **Build notes** per PR carry a `Done when:` line (the one test a reviewer holds the diff to), `Mode:`, `Verify with:`, `Merge gate:` / `GA gate:` lines, and a `Hotspot:` line naming a guard registry, `CLAUDE.md`, `STATUS.md`, `generate-signal/pipeline.ts` or a `steward` §8 shared file when the row touches one. The note is the plan a routine row builds from (step 5), so it names files and approach; a row needing RLS, deletion, a clinical surface, a migration or a Tier-2 edit says so; **bundle prompts** for `⧉` rows carry the whole session prompt excerpt.
 - **New work found mid-build** needs no hand edit: file it through § The sort, `relatedTo` its source row's issue and never its sub-issue. The next run counts it, and offers a row only for a door-3 finding (step 1).
 - **`## Board`** is dispatch's, whole. Everything else on the page is the PM's.
 
