@@ -346,7 +346,11 @@ function buildNotes(plain: string, order: RowId[], tangled: Map<RowId, string>):
     // A new block ends every open item; a nested `**PR-` item keeps its parents (below).
     if (NOTE_STOP.test(line)) items = [];
     if (!stop && head && NAMES_ROW.test(line)) tangle(open, line);
-    if (!stop) add(open, head);
+    // A `Mode:` field counts only in a row's own plain note: not in an example (a fence, a
+    // comment, a quote) and not on a line that goes to more than one row (adversarial pass 2).
+    const example = hidden || /^\s*>/.test(line);
+    const unMode = (t: string) => t.replace(/\bMode(?=[*_`]*:)/g, 'Mode (not read)');
+    if (!stop) add(open, example || open.length > 1 ? unMode(head) : head);
     hits.forEach((h, i) => {
       const end = i + 1 < hits.length ? hits[i + 1].index : line.length;
       const text = [h.title, line.slice(h.index + h.len, end).trim()].filter(Boolean).join(' ');
@@ -355,7 +359,7 @@ function buildNotes(plain: string, order: RowId[], tangled: Map<RowId, string>):
         ? order.slice(order.indexOf(from), order.indexOf(normRow(h.to)) + 1)
         : [...new Set([from, ...(h.also ?? []).map(normRow)])];
       if (h.also?.length) tangle(targets, line);
-      add(targets, text);
+      add(targets, example || targets.length > 1 ? unMode(text) : text);
       if (h.label) add(targets, h.label);
       open = targets;
     });

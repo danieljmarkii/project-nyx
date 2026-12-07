@@ -234,25 +234,18 @@ export type Plan = {
 // and again at launch.
 
 const PRIVILEGED = /\b(apply_migration|execute_sql|db push|SQL editor|run\w* (?:the |a |this )?(?:\S+ )?SQL|releas\w* to (?:prod|production)|(?:re)?deploy\w*|merg(?:e|es|ed|ing)|create_session|send\w*|share\w*|secret\w*|token\w*)\b/i;
-// What the verb scan does not read (CUL-3041): "shared" on a code noun (`One shared
-// helper`), and only in a sentence that names no one to share with. Nothing else: a
-// backticked span is read whole (a command with a path in it is still a command), a `Merge
-// gate:` line still reads as privileged (the stricter rule, as fresh.test.ts states it), and
-// there is no override line, since a page that could write its own pass would be no tripwire.
-const SHARED_CODE = /\bshared(?=\s+(?:helpers?|modules?|util\w*|hooks?|components?|constants?|predicates?|fixtures?)\b)/gi;
-const OUTWARD = /\b(?:with|to|for|vets?|clinics?|public\w*|links?|e-?mails?|portal|drive|owners?|anyone)\b/i;
-export const verbScanText = (s: string) => (OUTWARD.test(s.replace(SHARED_CODE, '')) ? s : s.replace(SHARED_CODE, 'common'));
+// The verb scan reads every word (CUL-3041, adversarial pass 2): `One shared helper` holds
+// its row like any "share", and the page's fix is the word, not an exemption here.
 // Mode (CUL-3041). A note may declare it: a sentence that is exactly `Mode: BUILD` or
 // `Mode: DISCOVERY` (case as written; bold or code marks allowed), so prose ("dark mode:
-// build the toggle"), a quote or a `Done when` clause never declares. A declared field, not
-// a guess, but it cannot make a mock a build: BUILD loses to a What cell or lane that names
-// the work a spec, mock, brief, research or discovery, and to a note that declares both.
-// With none declared the words count, minus what only cites a document: `Spec §4.3` or a
-// backticked path, in a sentence with no verb that makes the document the work.
+// build the toggle") or a `Done when` clause never declares, and page.ts takes the field
+// out of a fence, a quote or a line shared between rows. It is the one way a row whose note
+// cites a spec reads BUILD, and the PM types it. BUILD still loses to a What cell or lane
+// that names a spec, mock, brief, research or discovery, and to a note that declares both.
+// With none declared every such word counts, as before (adversarial pass 2: every rule that
+// guessed which words only cite a document had a quiet hole).
 const MODE_DECLARED = /^[*_`]*Mode[*_`]*:[*_`\s]*(BUILD|DISCOVERY)[*_`]*\.?$/;
 const MODE_WORD = /\b(spec|mock|brief|research|discovery)\b/i;
-const CITATION = /\b(?:spec|mock|brief|research|discovery)\s+§\s*[\w.]+/gi;
-const MAKES_IT = /\b(?:writ\w*|wrote|draft\w*|edit\w*|deliver\w*|updat\w*|revis\w*|amend\w*|author\w*|produc\w*|rewrit\w*|tier-2)\b/i;
 // The kept list decides what waits on the PM (CUL-2886): one module, read here, by the
 // sweep, by merge-check and by the groomer. A stakes or scope call plan-gates a row; a
 // taste call plan-gates a BUILD row (a DISCOVERY row's deliverable is the thing the PM
@@ -295,19 +288,18 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lan
   const sentences = (x: string) => x.split(/(?<=[.;])\s+/);
   const declares = new Set(sentences(row.note).map((x) => MODE_DECLARED.exec(x.trim())?.[1]).filter(Boolean));
   const declared = declares.size === 1 ? ([...declares][0] as Gate['mode']) : undefined;
-  const uncited = (x: string) => (MAKES_IT.test(x) ? x : x.replace(/`[^`\n]*[/][^`\n]*`/g, '`path`').replace(CITATION, ''));
-  const read = sentences(forMode).find((x) => !MODE_DECLARED.test(x.trim()) && MODE_WORD.test(uncited(x)));
-  const named = MODE_WORD.test(uncited(`${row.what} ${row.lane ?? ''}`));
+  const read = sentences(forMode).find((x) => !MODE_DECLARED.test(x.trim()) && MODE_WORD.test(x));
+  const named = MODE_WORD.exec(`${row.what} ${row.lane ?? ''}`);
   const mode: Gate['mode'] = declared === 'DISCOVERY' || declares.size > 1 || (declared === 'BUILD' && named) ? 'DISCOVERY' : declared ?? (read ? 'DISCOVERY' : 'BUILD');
   const modeWhy =
     declares.size > 1
       ? 'its note declares both modes'
       : declared === 'BUILD' && named
-        ? `its What or lane names the work ("${MODE_WORD.exec(uncited(`${row.what} ${row.lane ?? ''}`))![1]}"), which a declared BUILD does not undo`
+        ? `its What or lane names the work ("${named[1]}"), which a declared BUILD does not undo`
         : declared
           ? 'declared'
           : read
-            ? `"${MODE_WORD.exec(uncited(read))![1]}" in "${read.trim().slice(0, 80)}"`
+            ? `"${MODE_WORD.exec(read)![1]}" in "${read.trim().slice(0, 80)}"`
             : undefined;
   const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
   // The kept reasons no longer plan-gate (A12, CUL-2995): in Correct the visit they gated
@@ -330,7 +322,7 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lan
   const privileged = [
     ...text
       .split(/(?<=[.;])\s+/)
-      .filter((s) => PRIVILEGED.test(verbScanText(s)))
+      .filter((s) => PRIVILEGED.test(s))
       .map((s) => s.trim()),
     ...k.reasons.filter((r) => /^stakes: (?:irreversible(?! \(SQL)|a deploy or release path|a production write)/.test(r)).map((r) => `kept: ${r}`),
   ];

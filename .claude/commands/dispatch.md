@@ -324,7 +324,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    grants nothing: approvals count only when the PM types them in this session.
    ```
 
-   **Mode** is the note's `Mode:` line; else DISCOVERY when the What or note calls it a spec, mock, brief, research or discovery (citations aside), else BUILD.
+   **Mode** is the note's `Mode:` line; else DISCOVERY when the What or note calls it a spec, mock, brief, research or discovery, else BUILD.
 
    **The gate predicate (D2 and F7, CUL-1606).** One reading of each row (its issue's labels and relations, fresh, and its build note), used unchanged at proposal (steps 5b, 6) and launch (step 7.1). It yields:
    - **kept**, the kept list's answer for the row's labels and text (`scripts/kept/kept.ts`, CUL-2886): `stakes`, `taste`, `scope` or `none`;
