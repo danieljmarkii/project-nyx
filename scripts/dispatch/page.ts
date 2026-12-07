@@ -243,16 +243,19 @@ function leadMarkerOf(line: string): LeadMarker | undefined {
 // a note's heading this way as often as `**PR-NN:**` (CUL-3041: Visit summary's 17 notes
 // all did, and none was read). The title is the note's first words. Only at a line's lead,
 // like the parenthesised form; a range (`PR-03 to PR-05`) keeps its colon form.
-const TITLED_PR = new RegExp(`${LINE_LEAD}(\\*\\*PR-(\\d{2}[a-z]?)(?![\\w:*])(?!\\s+to\\s+PR-)\\s*[·—–-]?\\s*([^*]*?)\\*\\*:?)`);
-function titledMarkerOf(line: string): (LeadMarker & { title: string }) | undefined {
+const TITLED_PR = new RegExp(`${LINE_LEAD}(\\*\\*PR-(\\d{2}[a-z]?)(?:\\s+to\\s+PR-(\\d{2}[a-z]?))?(?![\\w:*])(?!\\s+to\\s+PR-)\\s*[·—–-]?\\s*([^*]*?)\\*\\*:?)`, 'i');
+// `also`: every other row the bold lead names (`**PR-03 and PR-04**: …`). The line goes to
+// each and tangles each: whose words they are is a reader's call, and no line is dropped.
+function titledMarkerOf(line: string): (LeadMarker & { title: string; to?: string; also: string[] }) | undefined {
   const m = TITLED_PR.exec(line);
-  if (!m || !m[3].trim()) return undefined;
+  if (!m || !m[4].trim()) return undefined;
   const index = m.index + m[0].length - m[1].length;
-  const title = m[3].trim();
-  return { index, len: m[1].length, from: m[2], span: index + m[1].length, title: /[.;:!?]$/.test(title) ? title : `${title}.` };
+  const title = m[4].trim();
+  const also = [...title.matchAll(/\bPR-(\d{2}[a-z]?)\b/gi)].map((x) => x[1]);
+  return { index, len: m[1].length, from: m[2], to: m[3], span: index + m[1].length, title: /[.;:!?]$/.test(title) ? title : `${title}.`, also };
 }
 // A line that opens by naming one row, heading marks included: where an unread note sits.
-const UNREAD_LEAD = /^\s*(?:(?:[*+-]|\d+[.)])\s+)?[#*_`(\[\s]*PR[-\s]?(\d+[a-z]?)\b/i;
+const UNREAD_LEAD = /^\s*(?:>\s*)?(?:(?:[*+-]|\d+[.)])\s+)?[#*_`(\[\s]*PR[-\s]?(\d+[a-z]?)\b(?!\s*(?:,|→|->|and\s+PR))/i;
 // Each row's note as the pieces it was read from, one per source line: a Hotspot is read
 // per piece as well as over the whole, so a phrase with no closing period never swallows
 // the line joined after it (adversarial pass 2).
@@ -331,7 +334,7 @@ function buildNotes(plain: string, order: RowId[], tangled: Map<RowId, string>):
       keep = listOf;
     }
     if (BOLD_PR_LEAD.test(line) || NOTE_STOP.test(line)) listOf = [];
-    const hits: { index: number; len: number; from: string; to?: string; label?: string; title?: string }[] = [];
+    const hits: { index: number; len: number; from: string; to?: string; label?: string; title?: string; also?: string[] }[] = [];
     const lead = leadMarkerOf(line) ?? titledMarkerOf(line);
     if (lead) hits.push(lead);
     for (const h of line.matchAll(marker))
@@ -350,7 +353,8 @@ function buildNotes(plain: string, order: RowId[], tangled: Map<RowId, string>):
       const from = normRow(h.from);
       const targets = h.to
         ? order.slice(order.indexOf(from), order.indexOf(normRow(h.to)) + 1)
-        : [from];
+        : [...new Set([from, ...(h.also ?? []).map(normRow)])];
+      if (h.also?.length) tangle(targets, line);
       add(targets, text);
       if (h.label) add(targets, h.label);
       open = targets;

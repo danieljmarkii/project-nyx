@@ -362,9 +362,9 @@ describe('the Visit summary page (CUL-3041)', () => {
   });
 
   it('a note in a shape no marker reads is said as unread, never as a missing Done when', () => {
-    const odd = vs(VS.replace('**PR-07 · updating.**', '### PR-07, updating\n\n'));
+    const odd = vs(VS.replace('**PR-07 · updating.**', '### PR-07 updating\n\n'));
     expect(row(odd, '07').note).toBe('');
-    expect(odd.unready.find((u) => u.row === '07')!.why).toEqual([expect.stringMatching(/^its build note was not read: the page names the row at "### PR-07, updating"/)]);
+    expect(odd.unready.find((u) => u.row === '07')!.why).toEqual([expect.stringMatching(/^its build note was not read: the page names the row at "### PR-07 updating"/)]);
     // A row the page never writes a note for keeps the plain reading.
     const none = vs(VS.replace(/^\*\*PR-07 · updating\.\*\*.*$/m, ''));
     expect(none.unready.find((u) => u.row === '07')!.why).toContain('no `Done when` line in its build note');
@@ -401,9 +401,58 @@ describe('the Visit summary page (CUL-3041)', () => {
     const mid = vs(VS.replace('Previous ticks are kept;', '\nSee **PR-06 · the screens.** Previous ticks are kept;'));
     expect(row(mid, '07').note).toMatch(/Previous ticks are kept/);
     expect(row(mid, '06').note).not.toMatch(/Previous ticks are kept/);
-    expect(note('Edits `lib/tokens/share.ts`.')).toBe(0);
     expect(note('A shared helper under `lib/`.')).toBe(0);
+    // Adversarial pass 1: a backticked span is read whole, and "shared" is excused only on
+    // code with no one to share with. Each of these was held on main and must stay held.
+    for (const held of [
+      'Run `deploy/now`.',
+      'Then `gh pr merge 12 --repo a/b`.',
+      'Run `supabase functions deploy x --project-ref a/b`.',
+      'Then `curl https://x/y -d @secret`.',
+      'Runs `node scripts/send-digest.ts`.',
+      'Edits `lib/tokens/share.ts`.',
+      'A shared file with the vet.',
+      'A shared folder on Drive.',
+      'The shared code path posts to the vet clinic.',
+      'A shared helper for the clinic.',
+      'A shared link to the report.',
+    ])
+      expect([held, note(held)]).toEqual([held, 1]);
     expect(note('Merge gate: the PM.')).toBe(1); // the stricter rule stands (fresh.test.ts)
+  });
+
+  it('only an exact sentence declares a mode, and a declared BUILD cannot make a mock a build', () => {
+    const mode = (what: string, text: string, lane = 'ui') => gateOf({ what, note: text, migration: false, lane }).mode;
+    expect(mode('The toggle', 'In dark mode: build the toggle. Write the research note.')).toBe('DISCOVERY');
+    expect(mode('The panel', 'Done when: the panel shows Mode: BUILD for a build row. A research spike on PDF.')).toBe('DISCOVERY');
+    expect(mode('The note', 'The research brief says "Mode: build". Write the research brief.')).toBe('DISCOVERY');
+    expect(mode('The round', 'Mode: BUILD or DISCOVERY, the PM decides. Draw the mock.')).toBe('DISCOVERY');
+    expect(mode('The round', '**Mode:** `BUILD` once the round is ratified. Draw the mock.')).toBe('DISCOVERY');
+    expect(mode('The panel', 'Write the research note. The panel then shows Mode: BUILD.')).toBe('DISCOVERY');
+    expect(mode('The row', 'Mode: BUILD. Mode: DISCOVERY. Edits `lib/x.ts`.')).toBe('DISCOVERY');
+    expect(mode('Mock round for Save', 'Mode: BUILD.')).toBe('DISCOVERY');
+    expect(mode('The frames', 'Mode: BUILD.', 'mock')).toBe('DISCOVERY');
+    expect(mode('The function', "Reads the clinical brief's verdicts. Mode: BUILD.")).toBe('BUILD');
+    expect(mode('The function', "Reads the clinical brief's verdicts. **Mode:** `BUILD`.")).toBe('BUILD');
+  });
+
+  it('a citation is stripped only where no verb makes the document the work', () => {
+    const mode = (what: string, text: string) => gateOf({ what, note: text, migration: false }).mode;
+    expect(mode('Updating a summary', 'Spec §4.3. Server decides.')).toBe('BUILD');
+    expect(mode('The reader', 'Read `docs/research/2026-12-x.md` §4.1.')).toBe('BUILD');
+    for (const work of ['Write spec §4.', 'Draft the brief §3 update.', 'Edits the mock §2 frames.', '`lib/localSchema.ts` and sync, plus the history spec §5.3 Tier-2 edit.', 'Write `docs/research/2026-12-x.md`.'])
+      expect([work, mode('The row', work)]).toEqual([work, 'DISCOVERY']);
+    expect(mode('Write spec §4 for the summary', 'Edits `lib/x.ts`.')).toBe('DISCOVERY');
+  });
+
+  it('a bold lead naming two rows goes to both and tangles both; a ranged title reaches its range', () => {
+    const both = vs(VS.replace('**PR-12 · Ask quote opens its source.**', '**PR-11 and PR-12**: both read the caller\'s client.\n\n**PR-12 · Ask quote opens its source.**'));
+    expect(row(both, '11').note).toMatch(/both read the caller's client/);
+    expect(row(both, '12').note).toMatch(/both read the caller's client/);
+    expect(row(both, '12').noteTangled).toMatch(/PR-11 and PR-12/);
+    const ranged = vs(VS.replace('**PR-12 · Ask quote opens its source.**', '**PR-11 to PR-12 · the Ask pair.** Kept apart from the screens.\n\n**pr-12 · Ask quote opens its source.**'));
+    expect(row(ranged, '11').note).toMatch(/Kept apart from the screens/);
+    expect(row(ranged, '12').note).toMatch(/Kept apart from the screens.*Reuses PR-06's source screens/);
   });
 
   it('a ruled page with verify lines confirms the build rows and still holds the rest', () => {

@@ -234,23 +234,25 @@ export type Plan = {
 // and again at launch.
 
 const PRIVILEGED = /\b(apply_migration|execute_sql|db push|SQL editor|run\w* (?:the |a |this )?(?:\S+ )?SQL|releas\w* to (?:prod|production)|(?:re)?deploy\w*|merg(?:e|es|ed|ing)|create_session|send\w*|share\w*|secret\w*|token\w*)\b/i;
-// What the verb scan does not read (CUL-3041), each a page convention and not an instruction:
-// a backticked path (`supabase/functions/_shared/`), and "shared" as an adjective on code
-// (`One shared helper`). A `Merge gate:` line still reads as privileged: the stricter rule,
-// kept as fresh.test.ts states it. The tool names are read wherever they stand, a path included, and
-// there is no override line: a page that could write its own pass would be no tripwire.
-const TOOL_VERB = /apply_migration|execute_sql|create_session|db push/i;
-const SHARED_CODE = /\bshared(?=\s+(?:helpers?|modules?|files?|folders?|director(?:y|ies)|components?|hooks?|util\w*|constants?|code|types?|tests?|fixtures?|styles?|predicates?|functions?)\b)/gi;
-export const verbScanText = (s: string) =>
-  s
-    .replace(/`[^`\n]*`/g, (span) => (/[/]/.test(span) && !TOOL_VERB.test(span) ? '`path`' : span))
-    .replace(SHARED_CODE, 'common');
-// Mode (CUL-3041). A note's `Mode: BUILD` or `Mode: DISCOVERY` line decides: a declared
-// field, not a guess. With none, the words still count, minus what only cites a document:
-// `Spec §4.3`, `the PDF brief §8`, a backticked path under `docs/research/`.
-const MODE_DECLARED = /\bMode\b\**\s*:\**\s*`?(BUILD|DISCOVERY)\b/i;
+// What the verb scan does not read (CUL-3041): "shared" on a code noun (`One shared
+// helper`), and only in a sentence that names no one to share with. Nothing else: a
+// backticked span is read whole (a command with a path in it is still a command), a `Merge
+// gate:` line still reads as privileged (the stricter rule, as fresh.test.ts states it), and
+// there is no override line, since a page that could write its own pass would be no tripwire.
+const SHARED_CODE = /\bshared(?=\s+(?:helpers?|modules?|util\w*|hooks?|components?|constants?|predicates?|fixtures?)\b)/gi;
+const OUTWARD = /\b(?:with|to|for|vets?|clinics?|public\w*|links?|e-?mails?|portal|drive|owners?|anyone)\b/i;
+export const verbScanText = (s: string) => (OUTWARD.test(s.replace(SHARED_CODE, '')) ? s : s.replace(SHARED_CODE, 'common'));
+// Mode (CUL-3041). A note may declare it: a sentence that is exactly `Mode: BUILD` or
+// `Mode: DISCOVERY` (case as written; bold or code marks allowed), so prose ("dark mode:
+// build the toggle"), a quote or a `Done when` clause never declares. A declared field, not
+// a guess, but it cannot make a mock a build: BUILD loses to a What cell or lane that names
+// the work a spec, mock, brief, research or discovery, and to a note that declares both.
+// With none declared the words count, minus what only cites a document: `Spec §4.3` or a
+// backticked path, in a sentence with no verb that makes the document the work.
+const MODE_DECLARED = /^[*_`]*Mode[*_`]*:[*_`\s]*(BUILD|DISCOVERY)[*_`]*\.?$/;
 const MODE_WORD = /\b(spec|mock|brief|research|discovery)\b/i;
 const CITATION = /\b(?:spec|mock|brief|research|discovery)\s+§\s*[\w.]+/gi;
+const MAKES_IT = /\b(?:writ\w*|wrote|draft\w*|edit\w*|deliver\w*|updat\w*|revis\w*|amend\w*|author\w*|produc\w*|rewrit\w*|tier-2)\b/i;
 // The kept list decides what waits on the PM (CUL-2886): one module, read here, by the
 // sweep, by merge-check and by the groomer. A stakes or scope call plan-gates a row; a
 // taste call plan-gates a BUILD row (a DISCOVERY row's deliverable is the thing the PM
@@ -285,14 +287,28 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lan
   // Inside a `Done when` or `Verify:` clause, "the spec's … ACs" (or criteria, rules) is the
   // bar the row builds to, so it never makes the row DISCOVERY. Anywhere else, and any other
   // possessive, every word counts (CUL-2926, adversarial passes 1 and 2).
-  const forMode = text.replace(/\b(?:Done when|Verify(?: with)?:)[^]*?(?:\.(?=\s|$)|$)/gi, (c) =>
+  // The What is its own sentence here, so its verb ("Updating a summary") never makes the note's
+  // first citation the work.
+  const forMode = `${row.what.trim().replace(/[.;]?$/, '.')} ${row.note}`.replace(/\b(?:Done when|Verify(?: with)?:)[^]*?(?:\.(?=\s|$)|$)/gi, (c) =>
     c.replace(/\b(?:spec|mock)['’]s\s+(?:[\w-]+\s+){0,2}(?:ACs?|acceptance criteria|criteria|rules?)\b/gi, ''),
   );
-  const declared = MODE_DECLARED.exec(row.note)?.[1]?.toUpperCase() as Gate['mode'] | undefined;
-  const uncited = (x: string) => x.replace(/`[^`\n]*[/][^`\n]*`/g, '`path`').replace(CITATION, '');
-  const read = forMode.split(/(?<=[.;])\s+/).find((x) => MODE_WORD.test(uncited(x)));
-  const mode = declared ?? (read ? 'DISCOVERY' : 'BUILD');
-  const modeWhy = declared ? 'declared' : read ? `"${MODE_WORD.exec(uncited(read))![1]}" in "${read.trim().slice(0, 80)}"` : undefined;
+  const sentences = (x: string) => x.split(/(?<=[.;])\s+/);
+  const declares = new Set(sentences(row.note).map((x) => MODE_DECLARED.exec(x.trim())?.[1]).filter(Boolean));
+  const declared = declares.size === 1 ? ([...declares][0] as Gate['mode']) : undefined;
+  const uncited = (x: string) => (MAKES_IT.test(x) ? x : x.replace(/`[^`\n]*[/][^`\n]*`/g, '`path`').replace(CITATION, ''));
+  const read = sentences(forMode).find((x) => !MODE_DECLARED.test(x.trim()) && MODE_WORD.test(uncited(x)));
+  const named = MODE_WORD.test(uncited(`${row.what} ${row.lane ?? ''}`));
+  const mode: Gate['mode'] = declared === 'DISCOVERY' || declares.size > 1 || (declared === 'BUILD' && named) ? 'DISCOVERY' : declared ?? (read ? 'DISCOVERY' : 'BUILD');
+  const modeWhy =
+    declares.size > 1
+      ? 'its note declares both modes'
+      : declared === 'BUILD' && named
+        ? `its What or lane names the work ("${MODE_WORD.exec(uncited(`${row.what} ${row.lane ?? ''}`))![1]}"), which a declared BUILD does not undo`
+        : declared
+          ? 'declared'
+          : read
+            ? `"${MODE_WORD.exec(uncited(read))![1]}" in "${read.trim().slice(0, 80)}"`
+            : undefined;
   const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
   // The kept reasons no longer plan-gate (A12, CUL-2995): in Correct the visit they gated
   // every row by file name, and 28 plan gos asked the PM nothing. Since CUL-2997 they no

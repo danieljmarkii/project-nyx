@@ -192,8 +192,8 @@ export function preflight(input: PreflightInput): Preflight {
     if (v.gate.mode !== 'BUILD') why.push('a DISCOVERY row');
     // What each reading was read from (CUL-3041), so a misread costs one look and one line.
     const read: string[] = [];
-    if (v.gate.privileged.length) read.push(`privileged: "${v.gate.privileged[0].slice(0, 80)}"`);
-    if (v.gate.mode !== 'BUILD' && v.gate.modeWhy && v.gate.modeWhy !== 'declared') read.push(`DISCOVERY: ${v.gate.modeWhy}; a build declares \`Mode: BUILD\``);
+    for (const hit of v.gate.privileged.slice(0, 3)) read.push(`privileged: "${hit.slice(0, 80)}"`);
+    if (v.gate.mode !== 'BUILD' && v.gate.modeWhy && v.gate.modeWhy !== 'declared') read.push(`DISCOVERY: ${v.gate.modeWhy}${v.gate.modeWhy.startsWith('"') ? '; a build declares `Mode: BUILD`' : ''}`);
     if (unreadyRows.has(row.id)) why.push('not agent ready');
     if (!why.length && autoEligible(v.gate)) eligible.push(row.id);
     else withheld.push({ row: row.id, why: why.join(', ') || 'not auto-eligible', ...(read.length ? { read } : {}) });
