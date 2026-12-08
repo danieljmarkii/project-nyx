@@ -1652,8 +1652,8 @@ async function blobToImagePart(blob: Blob): Promise<ImagePart> {
 // Exported for the AC-13 test (B-228 A8): a fixture asserts that with forceTransform the
 // ONLY storage access is the stripping transform — no raw-original download path exists.
 //
-// `shape` (CUL-1456): the exact key this event's photo may have, `{petId}/{eventId}/{uuid}.{ext}`
-// for the VERIFIED pet and event. A key of any other shape is never sent to Storage (a `..` or
+// `shape` (CUL-1456): the exact key a photo of this pet may have, `{petId}/{folder}/{uuid}.{ext}`
+// for the VERIFIED pet. A key of any other shape is never sent to Storage (a `..` or
 // `%2e%2e` segment would otherwise walk the service role into another account's folder); it
 // returns null, so the run takes the honest photoUnreadable degrade and the contextual flags,
 // which never read the photo, still escalate.
@@ -2317,9 +2317,9 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       .order('sort_order', { ascending: true })
 
     const photoPaths = (attachments ?? []).map((a) => a.storage_path as string)
-    // The one key shape a photo of THIS event may have (CUL-1456): the pet and event the
-    // ownership-scoped read at step 1 returned, never a body value.
-    const photoShape = eventPhotoShape(petId, event.id as string)
+    // The one key shape a photo of this pet may have (CUL-1456): the pet the ownership-scoped
+    // read at step 1 returned, never a body value.
+    const photoShape = eventPhotoShape(petId)
     const hasPhoto = photoPaths.length > 0
     hasPhotoForFailure = hasPhoto
 

@@ -66,10 +66,15 @@ export function isStorageKey(path: unknown, shape: KeyShape): path is string {
 
 export const PHOTO_EXTENSIONS = ['jpg', 'jpeg', 'png', 'heic', 'webp'] as const
 
-/** `nyx-event-attachments`: `{petId}/{eventId}/{attachmentId}.{ext}`, the shape every writer in
- *  the app builds (`lib/simpleEvent.ts`, `app/event/[id].tsx`, `app/edit-event.tsx`). */
-export function eventPhotoShape(petId: string, eventId: string): KeyShape {
-  return { segments: [petId, eventId, UUID_SEGMENT], extensions: PHOTO_EXTENSIONS }
+/** `nyx-event-attachments`: `{petId}/{folder}/{attachmentId}.{ext}`. The writers in the app build
+ *  the folder from the event id (`lib/simpleEvent.ts`, `app/event/[id].tsx`, `app/edit-event.tsx`),
+ *  but production holds keys whose folder is a UUID that is no longer the row's `event_id` (51 of
+ *  135 rows on 2026-12-08, every one under its own pet). So the folder is held to the safe charset
+ *  and only the pet is bound: segment 0 is the tenancy boundary, and a key that names another
+ *  folder of the same pet reads that owner's own photo. Binding the event would make those photos
+ *  unreadable, which turns a photo read into "couldn't read" (CUL-1456). */
+export function eventPhotoShape(petId: string): KeyShape {
+  return { segments: [petId, SAFE_SEGMENT, UUID_SEGMENT], extensions: PHOTO_EXTENSIONS }
 }
 
 /** `nyx-food-photos`: `{foodId}/{name}.jpg`. The name varies (`0-front`, `0-q{token}-front`), so

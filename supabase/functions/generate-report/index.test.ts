@@ -1917,14 +1917,13 @@ Deno.test('CUL-2370 stopgap: a past window renders as v1 on every surface, with 
 })
 
 // CUL-1456: an attachment row whose key walks out of the verified pet's folder, or names another
-// pet or another event, is never sent to Storage. It reads as a failed transform: the disclosed
+// pet, is never sent to Storage. It reads as a failed transform: the disclosed
 // placeholder, never another account's photo in this report.
 for (const key of [
   `${RPET}/../${ROTHER}/v1/${RATT}.jpg`,
   `${RPET}/%2e%2e/${ROTHER}/${RATT}.jpg`,
   `${RPET}/v1/..%2f${RATT}.jpg`,
   `${ROTHER}/v1/${RATT}.jpg`,
-  `${RPET}/another-event/${RATT}.jpg`,
 ]) {
   Deno.test(`embedIncidentPhotos: refuses ${key.replace(/[0-9a-f-]{36}/g, 'ID')} with no Storage call (CUL-1456)`, async () => {
     const { client, calls } = fakeAdmin(() => ({ data: jpegBlob(), error: null }))
@@ -1935,3 +1934,13 @@ for (const key of [
     assert.equal(photos[0].dataUri, null)
   })
 }
+
+// A key in another folder of the SAME pet is read: production holds such keys (CUL-1456's
+// production read), and it is that owner's own photo.
+Deno.test('embedIncidentPhotos: a key in another folder of the same pet is still read (CUL-1456)', async () => {
+  const { client, calls } = fakeAdmin(() => ({ data: jpegBlob(), error: null }))
+  const photos = [mkPhoto({ eventId: 'v1', storagePath: `${RPET}/${ROTHER}/${RATT}.jpg` })]
+  const stats = await embedIncidentPhotos(client, photos, RPET)
+  assert.equal(calls.length, 1)
+  assert.equal(stats.embedded, 1)
+})

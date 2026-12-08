@@ -31,7 +31,7 @@
 // segment after a valid `${pet_id}/` prefix walks the service role into another account's folder
 // (CUL-1456, which corrected the earlier "not exploitable" note here). So every download goes
 // through `_shared/storageKey.ts`, which refuses any key that is not exactly
-// `{verified pet}/{the photo's event}/{uuid}.{ext}` before Storage is called. Photos are
+// `{verified pet}/{folder}/{uuid}.{ext}` before Storage is called. Photos are
 // fetched through the EXIF-stripping/downscaling image transform (never the raw original)
 // and embedded as data: URIs; NO signed URL is minted or persisted, and there is still NO
 // Storage write. The service-role Storage WRITE (immutable snapshot) arrives in PR 6.
@@ -1085,7 +1085,7 @@ export function bytesToBase64(bytes: Uint8Array): string {
  */
 async function fetchStrippedPhotoDataUri(adminClient: SupabaseClient, path: string, shape: KeyShape): Promise<string | null> {
   try {
-    // CUL-1456: only a key of exactly this pet's and this event's shape reaches Storage. A refused
+    // CUL-1456: only a key of exactly this pet's photo shape reaches Storage. A refused
     // key reads as a failed transform: the disclosed placeholder, never another account's photo.
     const { data, error } = await checkedDownload(adminClient, 'nyx-event-attachments', path, shape, {
       transform: {
@@ -1133,7 +1133,7 @@ export async function embedIncidentPhotos(
   for (const p of order) {
     if (attempts >= MAX_EMBEDDED_PHOTOS) break
     attempts++
-    const uri = await fetchStrippedPhotoDataUri(adminClient, p.storagePath, eventPhotoShape(petId, p.eventId))
+    const uri = await fetchStrippedPhotoDataUri(adminClient, p.storagePath, eventPhotoShape(petId))
     if (uri) {
       p.dataUri = uri
       embedded++
