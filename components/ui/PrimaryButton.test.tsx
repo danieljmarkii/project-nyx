@@ -142,6 +142,21 @@ describe('PrimaryButton', () => {
     expect(StyleSheet.flatten(getByText('Archive Mochi').props.style).color).toBe(theme.colorTextTertiary);
   });
 
+  // CUL-3026 — nightPlain is plain on a night ground: no fill, the 44pt floor, moonlight
+  // ink, and the faint night ink when disabled (colorTextTertiary sinks into the night).
+  it('nightPlain: no fill, the 44pt floor, moonlight ink; faint night ink when disabled', () => {
+    const { getByTestId, getByText, rerender } = render(
+      <PrimaryButton label="Read the earlier one" variant="nightPlain" onPress={jest.fn()} testID="btn" />,
+    );
+    const box = StyleSheet.flatten(getByTestId('btn').props.style);
+    expect(box.backgroundColor).toBe('transparent');
+    expect(box.minHeight).toBe(theme.hitTarget);
+    expect(StyleSheet.flatten(getByText('Read the earlier one').props.style).color).toBe(colorRoles.action.onNight);
+    rerender(<PrimaryButton label="Read the earlier one" variant="nightPlain" disabled onPress={jest.fn()} testID="btn" />);
+    expect(StyleSheet.flatten(getByTestId('btn').props.style).backgroundColor).toBe('transparent');
+    expect(StyleSheet.flatten(getByText('Read the earlier one').props.style).color).toBe(theme.colorTextOnNightFaint);
+  });
+
   // The icon slot (CUL-1910): the glyph takes the label's colour on every variant, and
   // the disabled grey with it, so an icon can never sit a different colour from its label.
   it('tints its icon with the label colour, and greys it with the label when disabled', () => {

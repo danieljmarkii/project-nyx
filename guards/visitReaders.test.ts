@@ -227,6 +227,14 @@ const ALLOWED: Record<string, { kinds: readonly Kind[]; why: string }> = {
       'Reads and writes vet_documents.vet_visit_id — the document→visit link. A ' +
       'document column, never a visit read.',
   },
+  'lib/visitSummary.ts': {
+    kinds: ['column'],
+    why:
+      'CUL-3026: the visit summary sheet lists the files linked to ONE visit by ' +
+      'vet_documents.vet_visit_id (and its pet), to offer them for ticking. A document ' +
+      'column read keyed on the visit the owner is looking at; it counts nothing and ' +
+      'feeds no engine. It reads no vet_visits row.',
+  },
   'lib/vetDocumentCapture.ts': {
     kinds: ['column'],
     why:
@@ -1566,6 +1574,10 @@ export function scanSummaryTables(root: string, dirs: readonly string[]): Record
 
 const SUMMARY_TABLE_READERS: Record<string, readonly string[]> = {
   'supabase/functions/summarize-visit/index.ts': ['vet_visit_summaries'],
+  // CUL-3026: the owner's delete (§7.4, migration 129's owner DELETE policy), keyed on the
+  // visit and its pet. It selects back only `vet_visit_id` to count the delete; the summary
+  // itself reaches the phone through summarize-visit, never this table.
+  'lib/visitSummary.ts': ['vet_visit_summaries'],
 };
 const SERVER_DOCUMENT_READERS: Record<string, readonly string[]> = {
   'supabase/functions/summarize-visit/sources.ts': ['vet_documents'],
@@ -1635,7 +1647,16 @@ describe('CUL-3024 §7.4 — the visit summary\'s sources have one reader, by pi
     expect(server['supabase/functions/generate-report/index.ts']).toEqual(['vet_documents']);
   });
 
-  it('vet_visit_summaries has exactly one reader in the product tree', () => {
+  it('the phone names vet_visit_summaries only to delete it, selecting back the id alone', () => {
+    const reads = pinnedReads(blankComments(fs.readFileSync(path.join(ROOT, 'lib/visitSummary.ts'), 'utf8')))
+      .filter((r) => r.table === 'vet_visit_summaries');
+    expect(reads.map((r) => r.op)).toEqual(['delete']);
+    const src = blankComments(fs.readFileSync(path.join(ROOT, 'lib/visitSummary.ts'), 'utf8'));
+    const chain = src.slice(src.indexOf("from('vet_visit_summaries')"));
+    expect(/\.select\(\s*'([^']*)'/.exec(chain)?.[1]).toBe('vet_visit_id');
+  });
+
+  it('vet_visit_summaries has exactly the registered readers in the product tree', () => {
     const readers = Object.entries(all).filter(([, t]) => t.includes('vet_visit_summaries')).map(([f]) => f).sort();
     expect(readers).toEqual(Object.keys(SUMMARY_TABLE_READERS).sort());
   });

@@ -206,6 +206,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
         report_composer_v2: undefined,
         report_document_v2: undefined,
         vet_contacts_enabled: undefined,
+        visit_summary: undefined,
       },
     });
     expect(await loadCachedAppConfig()).not.toBeNull();
@@ -905,6 +906,7 @@ describe('every store is classified against the sign-out wipe (CUL-1255)', () =>
     snackbarStore: 'useSnackbarStore',
     syncStore: 'useSyncStore',
     uiStore: 'useUiStore',
+    visitSummaryStore: 'useVisitSummaryStore',
   };
   const RIDES: Record<string, { on: string; wiring: string }> = {
     // Follows the active pet; the pet store's reset() above clears it.

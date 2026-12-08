@@ -1,0 +1,245 @@
+// The visit summary's place on the visit page (CUL-3026). Acceptance 7: with the flag off nothing
+// renders and no request is made, over a fixture that WOULD answer if called (C-41). Then the
+// row's states and the permission order (§7.1), and build rule 8.
+
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+
+let mockFlag = true;
+let mockOnline = true;
+const mockInvoke = jest.fn();
+const mockGetAll = jest.fn();
+const mockDoorState = jest.fn();
+const mockReadOwn = jest.fn();
+const mockGrant = jest.fn();
+
+jest.mock('../../hooks/useAppConfig', () => ({ useAllowlistFlag: (key: string) => (key === 'visit_summary' ? mockFlag : false) }));
+jest.mock('../../hooks/useIsOnline', () => ({ useIsOnline: () => mockOnline }));
+jest.mock('../../lib/supabase', () => ({ supabase: { functions: { invoke: (...a: unknown[]) => mockInvoke(...a) } } }));
+jest.mock('../../lib/db', () => ({ getDb: () => ({ getAllAsync: (...a: unknown[]) => mockGetAll(...a) }) }));
+jest.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+jest.mock('../../store/aiConsentStore', () => ({ consentDoorState: (...a: unknown[]) => mockDoorState(...a) }));
+jest.mock('../../lib/visitSummaryConsent', () => ({
+  readVisitSummaryConsent: (...a: unknown[]) => mockReadOwn(...a),
+  grantVisitSummaryConsent: (...a: unknown[]) => mockGrant(...a),
+}));
+
+import { VisitSummarySlot } from './VisitSummarySlot';
+import { summaryFixture } from './fixtures.testutil';
+import { useAuthStore } from '../../store/authStore';
+import { useAiConsentStore } from '../../store/aiConsentState';
+import { useVisitSummaryStore } from '../../store/visitSummaryStore';
+
+const photoRow = { id: 'd1', document_group_id: 'g1', title: 'Nyx - Invoice', kind: 'invoice', document_date: null, mime_type: 'image/jpeg', synced: 1, pet_id: 'nyx' };
+
+function slot(over: Partial<Parameters<typeof VisitSummarySlot>[0]> = {}) {
+  const props = {
+    visitId: 'visit-1',
+    petId: 'nyx',
+    petName: 'Nyx',
+    notes: 'Treat left ear. Call if she is still coughing.',
+    questions: { total: 2, asked: 2 },
+    dateShort: 'Sep 16',
+    titleOfDocument: (d: { title: string | null }) => d.title ?? 'Document',
+    onOpenSummary: jest.fn(),
+    onOpenQuote: jest.fn(),
+    onOpenSettings: jest.fn(),
+    ...over,
+  };
+  return { props, ...render(<VisitSummarySlot {...props} />) };
+}
+
+beforeEach(() => {
+  mockFlag = true;
+  mockOnline = true;
+  mockInvoke.mockReset();
+  mockGetAll.mockReset();
+  mockDoorState.mockReset();
+  mockReadOwn.mockReset();
+  mockGrant.mockReset();
+  mockGetAll.mockResolvedValue([photoRow]);
+  // A fixture that WOULD answer: a stored summary is there to leak if the gate let it.
+  mockInvoke.mockResolvedValue({ data: { ok: true, summary: summaryFixture() }, error: null });
+  useAuthStore.setState({ user: { id: 'u1' } } as never);
+  useAiConsentStore.getState().reset();
+  useVisitSummaryStore.getState().reset();
+});
+
+describe('acceptance 7: the flag off', () => {
+  it('renders nothing, makes no request and reads no file', async () => {
+    mockFlag = false;
+    const { toJSON } = slot();
+    await act(async () => { await Promise.resolve(); });
+    expect(toJSON()).toBeNull();
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(mockGetAll).not.toHaveBeenCalled();
+  });
+
+  it('the same fixture with the flag on does answer (the absence above proves the gate)', async () => {
+    const { findByTestId } = slot();
+    expect(await findByTestId('summary-card')).toBeTruthy();
+    expect(mockInvoke).toHaveBeenCalledWith('summarize-visit', { body: { action: 'read', visit_id: 'visit-1' } });
+  });
+});
+
+describe('the visit page\'s states (§4.5)', () => {
+  it('E1: a visit with nothing to read shows nothing and asks for nothing', async () => {
+    mockGetAll.mockResolvedValue([]);
+    const { toJSON } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    await act(async () => { await Promise.resolve(); });
+    expect(toJSON()).toBeNull();
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('A1: no stored summary shows the row, counting what the sheet will offer', async () => {
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+    const { findByTestId } = slot();
+    const row = await findByTestId('summarize-row');
+    expect(row.props.accessibilityLabel).toBe('Summarize this visit. Your notes, 2 questions and 1 file');
+  });
+
+  it('build rule 8: a failed read keeps the card\'s place with Try again, never the row', async () => {
+    mockInvoke.mockResolvedValueOnce({ data: null, error: { message: '500' } });
+    const { findByTestId, queryByTestId } = slot();
+    const retry = await findByTestId('summary-card-retry');
+    expect(queryByTestId('summarize-row')).toBeNull();
+    mockInvoke.mockResolvedValueOnce({ data: { ok: true, summary: summaryFixture() }, error: null });
+    fireEvent.press(retry);
+    expect(await findByTestId('summary-card')).toBeTruthy();
+  });
+
+  it('E5 offline: the row stays as text, and nothing is requested', async () => {
+    mockOnline = false;
+    const { findByTestId } = slot();
+    expect(await findByTestId('summarize-row-offline')).toBeTruthy();
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('E6 AI reads off: a recorded no shows the off row with Settings', async () => {
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+    useAiConsentStore.getState().setRow('u1', { granted: false, copyVersion: 'x', source: 'settings', decidedAt: '2026-12-01T00:00:00Z' });
+    const { findByTestId, props } = slot();
+    fireEvent.press(await findByTestId('summarize-row-settings'));
+    expect(props.onOpenSettings).toHaveBeenCalled();
+  });
+
+  it.each([['cap', 'summarize-row-cap'], ['not_entitled', 'summarize-row-not_entitled']] as const)(
+    'E7, E8: a %s refusal held for this visit shows on its row',
+    async (kind, testID) => {
+      mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+      useVisitSummaryStore.getState().hold('u1', 'visit-1', kind);
+      const { findByTestId } = slot();
+      expect(await findByTestId(testID)).toBeTruthy();
+    },
+  );
+});
+
+describe('what the sheet could send decides the row (pm-feature-review)', () => {
+  it('a visit whose only file is a PDF, with no summary: nothing to tick, so no row', async () => {
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+    mockGetAll.mockResolvedValue([{ ...photoRow, mime_type: 'application/pdf' }]);
+    const { toJSON } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    // The read still runs (a stored summary may exist: N1); with none, nothing is drawn.
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(toJSON()).toBeNull();
+  });
+
+  it('a PDF beside notes is not counted on the row', async () => {
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+    mockGetAll.mockResolvedValue([{ ...photoRow, mime_type: 'application/pdf' }]);
+    const { findByTestId } = slot({ questions: { total: 0, asked: 0 } });
+    expect((await findByTestId('summarize-row')).props.accessibilityLabel).toBe('Summarize this visit. Your notes');
+  });
+});
+
+describe('a stored summary never vanishes while its file syncs (both reviewers, pass 2: N1)', () => {
+  it('photo-only visit, the photo unsynced on this phone, a stored summary: the card is drawn', async () => {
+    mockGetAll.mockResolvedValue([{ ...photoRow, synced: 0 }]);
+    const { findByTestId } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    expect(await findByTestId('summary-card')).toBeTruthy();
+  });
+
+  it('the phone\'s file read fails: the stored summary is still read and drawn', async () => {
+    mockGetAll.mockRejectedValue(new Error('sqlite'));
+    const { findByTestId } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    expect(await findByTestId('summary-card')).toBeTruthy();
+  });
+
+  it('no summary and nothing sendable (the photo still uploading): no row', async () => {
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+    mockGetAll.mockResolvedValue([{ ...photoRow, synced: 0 }]);
+    const { queryByTestId } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(queryByTestId('summarize-row')).toBeNull();
+    expect(queryByTestId('visit-summary-slot')).toBeNull();
+  });
+});
+
+describe('the two permissions, in order (§7.1)', () => {
+  beforeEach(() => mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null }));
+
+  it('never asked the shipped permission: the row points at Settings, no sheet, nothing written', async () => {
+    mockDoorState.mockResolvedValue('ask');
+    const { findByTestId, queryByTestId } = slot();
+    fireEvent.press(await findByTestId('summarize-row'));
+    expect(await findByTestId('summarize-row-not_asked')).toBeTruthy();
+    expect(mockReadOwn).not.toHaveBeenCalled();
+    expect(queryByTestId('visit-summary-permission')).toBeNull();
+  });
+
+  it('a failed read of either permission says so; it never asks and never proceeds', async () => {
+    mockDoorState.mockResolvedValue('unreadable');
+    const { findByTestId, findByText } = slot();
+    fireEvent.press(await findByTestId('summarize-row'));
+    expect(await findByText("Couldn't check your AI setting. Try again.")).toBeTruthy();
+    expect(mockReadOwn).not.toHaveBeenCalled();
+  });
+
+  it('B1 first use: Allow saves the yes, then the sheet opens; Summarize hands the send set to the host', async () => {
+    mockDoorState.mockResolvedValue('proceed');
+    mockReadOwn.mockResolvedValue('ask');
+    mockGrant.mockResolvedValue('saved');
+    const { findByTestId, getByTestId, props } = slot();
+    fireEvent.press(await findByTestId('summarize-row'));
+    fireEvent.press(await findByTestId('visit-summary-allow'));
+    await waitFor(() => expect(mockGrant).toHaveBeenCalledWith('u1'));
+    expect(await findByTestId('summarize-sheet')).toBeTruthy();
+    fireEvent.press(getByTestId('summarize-sheet-go'));
+    expect(props.onOpenSummary).toHaveBeenCalledWith({
+      mode: 'write',
+      send: { notes: true, questions: true, document_ids: ['d1'], fileTitles: ['Nyx - Invoice'] },
+    });
+  });
+
+  it('a failed Allow keeps the permission sheet up and says so', async () => {
+    mockDoorState.mockResolvedValue('proceed');
+    mockReadOwn.mockResolvedValue('ask');
+    mockGrant.mockResolvedValue('error');
+    const { findByTestId, findByText, queryByTestId } = slot();
+    fireEvent.press(await findByTestId('summarize-row'));
+    fireEvent.press(await findByTestId('visit-summary-allow'));
+    expect(await findByText("That didn't save. Check your connection and try again.")).toBeTruthy();
+    expect(queryByTestId('summarize-sheet')).toBeNull();
+  });
+
+  it('both yes: straight to the sheet', async () => {
+    mockDoorState.mockResolvedValue('proceed');
+    mockReadOwn.mockResolvedValue('granted');
+    const { findByTestId } = slot();
+    fireEvent.press(await findByTestId('summarize-row'));
+    expect(await findByTestId('summarize-sheet')).toBeTruthy();
+  });
+});
+
+describe('the card on the page', () => {
+  it('the quote opens the notes at its words through the host', async () => {
+    const { findByTestId, props } = slot();
+    fireEvent.press(await findByTestId('summary-card-quote'));
+    expect(props.onOpenQuote).toHaveBeenCalledWith(expect.objectContaining({
+      heading: 'When to call',
+      pointer: expect.objectContaining({ source: 'notes' }),
+    }));
+  });
+});

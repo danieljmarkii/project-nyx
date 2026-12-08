@@ -18,7 +18,10 @@ import { ThemedText } from './ThemedText';
 // 'plain' (CUL-1911, the profile round's P10; the capture round drew it too) is a quiet
 // text row on the 44pt floor, no fill and no edge: a rare lifecycle action that should
 // recede (Add a pet, Archive at the foot of the Pet tab) or a sheet's way out.
-type Variant = 'primary' | 'secondary' | 'destructive' | 'destructiveFilled' | 'night' | 'plain';
+//
+// 'nightPlain' (CUL-3026, the visit summary round's §F) is 'plain' on a night ground: the
+// quiet second action beside a 'night' button (Read the earlier one), moonlight ink, no fill.
+type Variant = 'primary' | 'secondary' | 'destructive' | 'destructiveFilled' | 'night' | 'plain' | 'nightPlain';
 
 // The icon slot (CUL-1910): a glyph ahead of the label, tinted by the button so it can
 // never drift from the label's colour on any variant or in the disabled state. Takes a
@@ -50,6 +53,7 @@ const LABEL_COLOR: Record<Variant, string> = {
   destructiveFilled: theme.colorTextOnDark,
   night: colorRoles.action.labelOnNightFill,
   plain: theme.colorTextSecondary,
+  nightPlain: colorRoles.action.onNight,
 };
 
 const SPINNER_COLOR: Record<Variant, string> = {
@@ -59,6 +63,7 @@ const SPINNER_COLOR: Record<Variant, string> = {
   destructiveFilled: theme.colorTextOnDark,
   night: colorRoles.action.labelOnNightFill,
   plain: theme.colorTextSecondary,
+  nightPlain: colorRoles.action.onNight,
 };
 
 export function PrimaryButton({
@@ -84,8 +89,8 @@ export function PrimaryButton({
         variant === 'destructive' && styles.btnDestructive,
         variant === 'destructiveFilled' && styles.btnDestructiveFilled,
         variant === 'night' && styles.btnNight,
-        variant === 'plain' && styles.btnPlain,
-        disabled && (variant === 'plain' ? styles.btnPlainDisabled : styles.btnDisabled),
+        (variant === 'plain' || variant === 'nightPlain') && styles.btnPlain,
+        disabled && (variant === 'plain' || variant === 'nightPlain' ? styles.btnPlainDisabled : styles.btnDisabled),
         style,
       ]}
       onPress={onPress}
@@ -119,7 +124,8 @@ export function PrimaryButton({
               variant === 'destructive' && styles.labelDestructive,
               variant === 'night' && styles.labelNight,
               variant === 'plain' && styles.labelPlain,
-              disabled && styles.labelDisabled,
+              variant === 'nightPlain' && styles.labelNightPlain,
+              disabled && (variant === 'nightPlain' ? styles.labelNightPlainDisabled : styles.labelDisabled),
             ]}
           >
             {label}
@@ -188,6 +194,13 @@ const styles = StyleSheet.create({
   },
   labelPlain: {
     color: theme.colorTextSecondary,
+  },
+  labelNightPlain: {
+    color: colorRoles.action.onNight,
+  },
+  // colorTextTertiary sinks into the night; the faint night ink is its sibling there.
+  labelNightPlainDisabled: {
+    color: theme.colorTextOnNightFaint,
   },
   labelDisabled: {
     color: theme.colorTextTertiary,

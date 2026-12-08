@@ -1,0 +1,91 @@
+// The summary (CUL-3026; round 6: C2 to C4, E2, E9; spec §4.2). Acceptance 4: every drawn line
+// opens its source; the test walks every line button and checks it hands over its own pointer.
+
+import { fireEvent, render } from '@testing-library/react-native';
+import { SummaryHero, SummaryView } from './SummaryView';
+import { emptyVisitFixture, notesLeftOutFixture, SEP16_NOTES, summaryFixture } from './fixtures.testutil';
+import { findQuoteSpan, type OpenedLine } from '../../lib/visitSummaryModel';
+
+describe('SummaryView', () => {
+  it('acceptance 4: every drawn line is a button that opens its own source, and its words are found there', () => {
+    const s = summaryFixture();
+    const onOpenLine = jest.fn();
+    const { UNSAFE_queryAllByProps, getAllByTestId } = render(
+      <SummaryView summary={s} onOpenLine={onOpenLine} onDelete={jest.fn()} />,
+    );
+    const lines = getAllByTestId(/^summary-line-/);
+    const drawn = s.calls.length + s.found.length + s.decided.length + s.questions.length + s.files[0].lines.length + s.noted.length;
+    expect(lines).toHaveLength(drawn);
+    for (const line of lines) {
+      expect(line.props.accessibilityRole).toBe('button');
+      fireEvent.press(line);
+    }
+    expect(onOpenLine).toHaveBeenCalledTimes(drawn);
+    for (const [opened] of onOpenLine.mock.calls as [OpenedLine][]) {
+      if (opened.pointer.source === 'notes') {
+        // The words the line shows are found in the notes, where the source screen marks them.
+        expect(findQuoteSpan(SEP16_NOTES, opened.words ?? opened.text, opened.pointer.start)).not.toBeNull();
+      } else if (opened.pointer.source === 'question') {
+        expect(opened.pointer.question_id).toBe('q1');
+      } else {
+        expect(opened.pointer.document_id).toBe('doc-1');
+      }
+    }
+    // Nothing but the line buttons and the Delete button is a control here.
+    expect(UNSAFE_queryAllByProps({ accessibilityRole: 'button' }).length).toBeGreaterThanOrEqual(drawn);
+  });
+
+  it('C2: When to call leads, its heading speaks its count; the hero carries the fixed headline and the tally as one stop', () => {
+    const { getByLabelText } = render(
+      <SummaryView summary={summaryFixture()} onOpenLine={jest.fn()} onDelete={jest.fn()} />,
+    );
+    expect(getByLabelText('When to call, 1')).toBeTruthy();
+    const hero = render(<SummaryHero summary={summaryFixture()} eyebrow="Sep 16 · Dr M · in short" />);
+    expect(hero.getByTestId('summary-tally').props.accessibilityLabel).toBe('2 found, 1 decided, 1 question, 2 not written down.');
+    expect(hero.getByTestId('summary-headline').props.children).toBe('Your notes say when to call.');
+    expect(hero.getByText('Sep 16 · Dr M · in short')).toBeTruthy();
+  });
+
+  it('C3, C4: the opinion appears once, under You noted, and the photo line says it was read from a photo', () => {
+    const { getAllByText, getByLabelText, getByText } = render(
+      <SummaryView summary={summaryFixture()} onOpenLine={jest.fn()} onDelete={jest.fn()} />,
+    );
+    expect(getAllByText(/wasn't very concerned/)).toHaveLength(1);
+    expect(getByLabelText('You noted, 1')).toBeTruthy();
+    expect(getByText('Read from a photo. Check it against the paper.')).toBeTruthy();
+  });
+
+  it('E2 nothing from the vet: says so, draws no found or decided, offers to add what the vet said', () => {
+    const onAddNotes = jest.fn();
+    const { getByTestId, queryByTestId } = render(
+      <SummaryView summary={emptyVisitFixture()} onOpenLine={jest.fn()} onDelete={jest.fn()} onAddNotes={onAddNotes} />,
+    );
+    expect(getByTestId('summary-empty').props.children).toBe("You haven't written down what the vet said yet.");
+    expect(queryByTestId('summary-section-found')).toBeNull();
+    expect(queryByTestId('summary-section-decided')).toBeNull();
+    fireEvent.press(getByTestId('summary-add-notes'));
+    expect(onAddNotes).toHaveBeenCalled();
+  });
+
+  it('E9 notes left out: no empty line, the scan line still names the call words and opens them', () => {
+    const onOpenLine = jest.fn();
+    const { getByTestId, queryByTestId, getByText } = render(
+      <SummaryView summary={notesLeftOutFixture()} onOpenLine={onOpenLine} onDelete={jest.fn()} />,
+    );
+    expect(queryByTestId('summary-empty')).toBeNull();
+    expect(getByTestId('summary-notes-not-read')).toBeTruthy();
+    expect(getByText('Not in what was read')).toBeTruthy();
+    fireEvent.press(getByTestId('summary-line-scan-0'));
+    expect(onOpenLine.mock.calls[0][0].words).toBe('give her a call');
+  });
+
+  it('no Update the summary until PR-07 passes it; Delete is always there', () => {
+    const onDelete = jest.fn();
+    const { queryByTestId, getByTestId } = render(
+      <SummaryView summary={summaryFixture()} onOpenLine={jest.fn()} onDelete={onDelete} />,
+    );
+    expect(queryByTestId('summary-update')).toBeNull();
+    fireEvent.press(getByTestId('summary-delete'));
+    expect(onDelete).toHaveBeenCalled();
+  });
+});
