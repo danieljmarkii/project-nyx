@@ -32,6 +32,7 @@
 - **10 page file at 1,568 px:** passes, with a thin margin. The digital record needs 1,500 ms of the 2,000; the scan needs 1,750 (one of two runs passed at 1,500). Node measures 1.2 s and 1.7 s of CPU (medians). `[M]`
 - **10 page file at 2,576 px in one request: server does not.** It needs 4,000 ms (digital) and more than 4,000 ms (scan). `[M]`
 - **The same 10 pages, one page per request: works.** All 20 requests passed under the 2 s limit, the slowest in 0.63 s wall. `[M]`
+- **PDFium (permissive licence) fits less today:** 2 page files and one page per request pass; a 10 page file in one request needs 2,000 to 3,000 ms at 1,568 px, because its JPEG encoder is plain JavaScript. Its render alone is 12 to 16 ms a digital page. §2.5. `[M]`
 - **Memory is not the constraint.** The heaviest case that passed needs a 128 MB limit; the 10 page scan at 1,568 px needs 96 MB. `[M]`
 - **Condition 1, deploy.** This repo deploys every function with `supabase functions deploy --use-api` `[C scripts/deploy-edge.sh:273]`, and Supabase says static files, which is how a WASM file ships, "cannot be deployed using the `--use-api` API flag" `[E sb-wasm]`. So no WASM renderer ships through today's pipeline unchanged. §3.
 - **Condition 2, licence.** MuPDF is `AGPL-3.0-or-later` `[M: its package.json]`. PDFium's wrapper is MIT and `jpeg-js` is BSD-3-Clause. Which one a build may use is a legal call. §4.
@@ -105,7 +106,25 @@ Failures were logged by the runtime as `memory limit reached for the worker`. `[
 
 ### 2.5 PDFium
 
-PDFIUM_PLACEHOLDER
+PDFium renders fast; the plain JavaScript JPEG encoder is what costs. Same runtime and limits; "needs" is the lowest CPU limit at which both runs finished (limits tried: 250 to 6,000 ms for lab-2p, 500 to 4,000 ms for the rest). Wall and render time are from one run with the CPU limit lifted. `[M]`
+
+| File | Long edge | Needs | Wall, s | Render only (sum of pages), ms | JPEG total |
+|---|---|---|---|---|---|
+| lab-2p | 1,568 | 500 ms | 0.31 | 32 | 289 KB |
+| lab-2p | 2,576 | 750 ms | 0.68 | 150 | 626 KB |
+| record-10p | 1,568 | 2,000 ms (no margin) | 1.47 | 122 | 1,451 KB |
+| record-10p | 2,576 | 3,000 ms | 2.80 | 268 | 3,131 KB |
+| scan-2p | 1,568 | 500 ms | 0.61 | 276 | 289 KB |
+| scan-2p | 2,576 | 2,000 ms (one of two at 1,000) | 0.84 | 317 | 616 KB |
+| scan-10p | 1,568 | 3,000 ms | 2.42 | 1,117 | 1,448 KB |
+| scan-10p | 2,576 | over 4,000 ms | 4.39 | 1,461 | 3,086 KB |
+
+One page per request, scan-10p at 2,576 px, hosted limits: 10 of 10 passed. `[M]`
+
+- On digital pages PDFium's render is 12 to 16 ms a page at 1,568 px; `jpeg-js` takes the rest. On scans the render itself is about 110 to 140 ms a page at 1,568 px (decoding the embedded image). `[M]`
+- `jpeg-js` files are about 25% larger than MuPDF's at the same quality setting. `[M]`
+- A WASM JPEG encoder would likely close most of the gap to MuPDF. Not tried. `[A]`
+- So with today's encoder, PDFium fits 2 page files and one page per request, and does not fit a 10 page file in one request at either size. `[M]`
 
 ---
 
