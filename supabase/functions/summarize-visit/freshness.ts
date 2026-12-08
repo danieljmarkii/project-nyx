@@ -15,7 +15,8 @@
 //          holding them changed. A file the owner left out never makes it stale, and a page
 //          added to a file left out is still that file, left out. A file linked but not
 //          offered when it was written (still uploading, past a limit: manifest status `new`)
-//          is not the owner's choice, so it counts as linked since.
+//          is not the owner's choice, so it counts as linked since. One this function could
+//          not read at all (`refused`, a PDF until PR-08b) counts only once it can be read.
 //
 // THE SERVER DECIDES (§4.3). The phone draws `stale` as sent and never works it out itself.
 
@@ -60,7 +61,7 @@ export function quotesGone(
   return false
 }
 
-function fileIds(m: Manifest, status: 'read' | 'left_out'): string[] {
+function fileIds(m: Manifest, status: 'read' | 'left_out' | 'refused'): string[] {
   return (Array.isArray(m.files) ? m.files : [])
     .filter((f) => f && f.status === status && typeof f.id === 'string')
     .map((f) => f.id as string)
@@ -94,9 +95,15 @@ export function judgeStale(
   m: Manifest,
   now: { appointmentId: string | null; linked: readonly FileRow[]; hashes: { notes: string; questions: string } },
   titleOf: (d: FileRow) => string,
+  sendable: (d: FileRow) => boolean,
 ): Stale | null {
   const read = new Set(fileIds(m, 'read'))
   const leftOut = new Set(fileIds(m, 'left_out'))
+  // A page that could not be read when it was written stays unremarkable until it can be.
+  for (const id of fileIds(m, 'refused')) {
+    const d = now.linked.find((p) => p.id === id)
+    if (d && !sendable(d)) leftOut.add(id)
+  }
   const groups = new Map<string, FileRow[]>()
   for (const d of now.linked) groups.set(d.document_group_id, [...(groups.get(d.document_group_id) ?? []), d])
   for (const pages of groups.values()) {

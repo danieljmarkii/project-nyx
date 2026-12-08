@@ -100,7 +100,7 @@ export function SummarizeSheet({ visible, title, rows, notesLength, questions, o
     return next;
   }, [rows, history, taps]);
 
-  const send = useMemo(() => sendSetOf(rows, ticked), [rows, ticked]);
+  const send = useMemo(() => sendSetOf(rows, ticked, { taps, history }), [rows, ticked, taps, history]);
   const any = sendsAnything(send);
   const foot = any ? sentToLine({ notes: send.notes, questions: send.questions, files: send.fileTitles }) : SHEET_NONE_TICKED;
 

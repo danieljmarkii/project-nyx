@@ -57,6 +57,7 @@ import {
   readPicture,
   readTickedFiles,
   readVisitText,
+  sendable,
   sha256Hex,
   type VisitText,
 } from './sources.ts'
@@ -264,7 +265,12 @@ function handle(deps: Deps) {
       ...(text.appointmentId ? { appointment: { id: text.appointmentId } } : {}),
       files: [
         ...pictures.map((p) => ({ id: p.document_id, status: 'read', kind: 'photo', hash: p.hash, bytes: p.bytes })),
-        ...linked.filter((d) => !readIds.includes(d.id)).map((d) => ({ id: d.id, status: ownerOut.has(d.id) ? 'left_out' : 'new' })),
+        // A page this function cannot read today (a PDF until PR-08b) is `refused`, so a summary
+        // is not out of date the moment it is written (adversarial pass 2, residual 1).
+        ...linked.filter((d) => !readIds.includes(d.id)).map((d) => ({
+          id: d.id,
+          status: ownerOut.has(d.id) ? 'left_out' : sendable(d) ? 'new' : 'refused',
+        })),
       ],
     }
 
@@ -411,7 +417,7 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
     appointmentId: text.appointmentId,
     linked,
     hashes: { notes: await hashText(text.notes ?? ''), questions: await hashText(JSON.stringify(text.questions)) },
-  }, fileTitle)
+  }, fileTitle, sendable)
   // "Not in what was read" names every linked file this summary did not read, whether the owner
   // left it out or it could not be sent (§4.2 item 7).
   const leftOutIds = new Set(linked.map((d) => d.id).filter((id) => !readIds.includes(id)))

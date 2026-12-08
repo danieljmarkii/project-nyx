@@ -305,10 +305,27 @@ export function updateTicks(rows: readonly TickRowModel[], history: ReadonlyMap<
   return ticked;
 }
 
-export function sendSetOf(rows: readonly TickRowModel[], ticked: ReadonlySet<string>): SendSet {
+/**
+ * The owner's own choices on the sheet: the rows they tapped (on or off), and on an update each
+ * row's standing last time. Only these decide what is "left out" (adversarial pass 2, blocking 1:
+ * a file a limit held back at opening was counted as left out once the owner unticked another).
+ */
+export interface OwnerChoice {
+  taps: ReadonlyMap<string, boolean>;
+  history?: ReadonlyMap<string, RowHistory>;
+}
+
+export function sendSetOf(rows: readonly TickRowModel[], ticked: ReadonlySet<string>, choice?: OwnerChoice): SendSet {
   const on = rows.filter((r) => ticked.has(r.key) && !r.fixedReason);
   const files = on.filter((r) => r.kind === 'file' && r.file).map((r) => r.file!);
-  const off = rows.filter((r) => !ticked.has(r.key) && blockOf(r, rows, ticked) === null);
+  // Left out is the owner's act: tapped off, or left out last time and not tapped back on. A row
+  // the sheet held back (a fixed reason, or a limit, at any time) is never theirs. With no record
+  // of the owner's taps, nothing is left out: the loud reading.
+  const off = rows.filter((r) => {
+    if (ticked.has(r.key) || r.fixedReason || !choice) return false;
+    const tap = choice.taps.get(r.key);
+    return tap === false || (tap === undefined && choice.history?.get(r.key) === 'left_out');
+  });
   return {
     notes: on.some((r) => r.kind === 'notes'),
     questions: on.some((r) => r.kind === 'questions'),

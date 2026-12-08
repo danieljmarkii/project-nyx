@@ -131,11 +131,14 @@ describe('the sheet: a tick always means sent (the PM\'s reaction to round 6: A)
   it('the send set is the tick set: every page of a ticked file, nothing of an unticked or blocked one', () => {
     const rows = tickRowsFor({ notes: 'n', questionCount: 1, files: [photo('a', 2), photo('b'), photo('c', 1, { kind: 'pdf' })] });
     const ticked = new Set(['notes', 'file:a', 'file:c']);
-    expect(sendSetOf(rows, ticked)).toEqual({
+    const taps = new Map([['questions', false], ['file:b', false]]);
+    expect(sendSetOf(rows, ticked, { taps })).toEqual({
       notes: true, questions: false, document_ids: ['a-p0', 'a-p1'], fileTitles: ['File a'],
       // The owner unticked the questions and file b; the PDF could never be sent, so it is not theirs.
       leftOut: { notes: false, questions: true, document_ids: ['b-p0'] },
     });
+    // With no record of the owner's taps, nothing is left out.
+    expect(sendSetOf(rows, ticked).leftOut).toEqual({ notes: false, questions: false, document_ids: [] });
   });
 });
 
@@ -289,5 +292,29 @@ describe('out of date and last time\'s ticks (CUL-3027, §4.3)', () => {
     const ticked = updateTicks(rows, rowHistory(rows, { notes: 'none', questions: 'none', read: [], left_out: [] }));
     expect(ticked.size).toBe(6);
     expect(ticked.has('file:g6')).toBe(false);
+  });
+});
+
+describe('left out is the owner\'s act (adversarial pass 2, blocking 1)', () => {
+  const big = (id: string, pages: number): LocalVisitFile => ({ groupId: id, title: id, ids: Array.from({ length: pages }, (_, i) => `${id}${i}`), pages, kind: 'photo', uploaded: true });
+  const rows = tickRowsFor({ notes: 'n', questionCount: 1, files: [big('A', 15), big('B', 10)] });
+
+  it('a file the picture limit held at opening is not left out when the owner unticks another to send less', () => {
+    const opening = defaultTicks(rows);
+    expect(opening.has('file:B')).toBe(false);
+    const ticked = new Set(opening);
+    ticked.delete('file:A');
+    const send = sendSetOf(rows, ticked, { taps: new Map([['file:A', false]]) });
+    expect(send.leftOut.document_ids).toEqual(Array.from({ length: 15 }, (_, i) => `A${i}`));
+  });
+
+  it('on an update, a new file the limit held is not left out; a file left out last time stays left out', () => {
+    const history = rowHistory(rows, { notes: 'read', questions: 'left_out', read: ['A0'], left_out: [] });
+    const opening = updateTicks(rows, history);
+    expect(opening.has('file:B')).toBe(false);
+    const ticked = new Set(opening);
+    ticked.delete('file:A');
+    const send = sendSetOf(rows, ticked, { taps: new Map([['file:A', false]]), history });
+    expect(send.leftOut).toEqual({ notes: false, questions: true, document_ids: Array.from({ length: 15 }, (_, i) => `A${i}`) });
   });
 });
