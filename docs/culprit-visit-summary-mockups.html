@@ -187,12 +187,56 @@
   .big .ey2, .big .tally span, .big .said small, .big .foot { font-size:calc(var(--textXS) * 2.5); line-height:calc(var(--lineHeightXS) * 2.2); }
   .big .said, .big .pill, .big .gaps li, .big .gaps b { font-size:calc(var(--textSM) * 2.5); line-height:calc(var(--lineHeightSM) * 2.2); }
   .big .tally { flex-direction:column; align-items:flex-start; }
+
+  /* Round 7 · Save from this visit (spec §6): proposals, the prefilled medicine form, the plan after */
+  .pp { display:flex; gap:var(--space1_5); align-items:flex-start; background:var(--colorSurface); border-radius:var(--radiusSmall); padding:var(--space1_5); min-height:var(--hitTarget); }
+  .pp .g { width:calc(var(--space3) - var(--spaceMicro)); height:calc(var(--space3) - var(--spaceMicro)); flex:none; border-radius:var(--radiusXS); display:grid; place-items:center; font-size:var(--textXS); margin-top:var(--spaceMicro); background:var(--colorSurfaceSubtle); color:var(--colorTextTertiary); }
+  .pp .g.med { background:var(--colorEventMedicationLight); color:var(--colorEventMedicationInk); }
+  .pp .g.trial { background:var(--colorAccentLight); color:var(--colorAccentInk); }
+  .pp .x { flex:1; min-width:0; font-size:var(--textSM); line-height:var(--lineHeightSM); }
+  .pp .x i { display:block; font-style:normal; font-size:var(--textXS); font-weight:var(--weightSemibold); color:var(--colorTextSecondary); margin-bottom:var(--spaceMicro); }
+  .pp .x small { display:block; font-size:var(--textXS); line-height:var(--lineHeightXS); color:var(--colorTextTertiary); margin-top:var(--space0_5); }
+  .pp .x small.warn { color:var(--colorAttentionInk); }
+  .pp .a { display:flex; align-items:center; min-height:var(--hitTarget); margin-top:var(--space0_5); font-size:var(--textSM); font-weight:var(--weightMedium); color:var(--colorAction); }
+  .pp .done { display:flex; align-items:center; gap:var(--space0_5); min-height:var(--hitTarget); margin-top:var(--space0_5); font-size:var(--textSM); color:var(--colorTextSecondary); }
+  .pp.dim .a { color:var(--colorTextDisabled); }
+  .onrec { display:inline-block; margin-left:var(--space0_75); font-size:var(--textMicro); line-height:var(--lineHeightMicro); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWide); text-transform:uppercase; color:var(--colorAccentInk); background:var(--colorAccentLight); border-radius:var(--radiusFull); padding:0 var(--space0_75); vertical-align:middle; }
+  .onrec.show { color:var(--colorTextSecondary); background:var(--colorSurfaceSubtle); }
+  .mhd { display:flex; align-items:center; justify-content:space-between; padding:var(--space2) var(--space2) var(--space1); min-height:var(--hitTarget); border-bottom:1px solid var(--colorBorder); background:var(--colorSurface); }
+  .mhd span { min-height:var(--hitTarget); display:flex; align-items:center; font-size:var(--textMD); color:var(--colorTextSecondary); }
+  .mhd b { font-size:var(--textMD); font-weight:var(--weightSemibold); }
+  .mhd .sv { color:var(--colorTextDisabled); font-weight:var(--weightMedium); justify-content:flex-end; }
+  .fld { font-size:var(--textXS); font-weight:var(--weightMedium); color:var(--colorTextSecondary); margin-top:var(--space1); }
+  .inp { background:var(--colorSurface); border:1px solid var(--colorBorder); border-radius:var(--radiusSmall); padding:var(--space1) var(--space1_5); min-height:var(--hitTarget); display:flex; align-items:center; justify-content:space-between; font-size:var(--textMD); }
+  .inp.ph { color:var(--colorTextTertiary); }
+  .inp.need { border-color:var(--colorBorderStrong); }
+  .inp .c { font-size:var(--textSM); color:var(--colorAction); font-weight:var(--weightMedium); }
+  .chips { display:flex; flex-wrap:wrap; gap:var(--space1); }
+  .chips span { border:1px solid var(--colorBorder); border-radius:var(--radiusFull); padding:var(--space0_75) var(--space1_5); font-size:var(--textSM); color:var(--colorTextPrimary); background:var(--colorSurface); min-height:var(--hitTarget); display:flex; align-items:center; }
+  .snack { display:flex; align-items:center; gap:var(--space2); background:var(--colorSurface); border-radius:var(--radiusLarge); box-shadow:var(--shadow-lg); padding:var(--space1) var(--space2); font-size:var(--textMD); }
+  .snack .m { flex:1; min-width:0; }
+  .snack .u { color:var(--colorAction); font-weight:var(--weightMedium); min-height:var(--hitTarget); display:flex; align-items:center; }
+  .big .pp .x, .big .pp .a, .big .pp .done { font-size:calc(var(--textSM) * 2.5); line-height:calc(var(--lineHeightSM) * 2.2); }
+  .big .pp .x i, .big .pp .x small, .big .chap h4, .big .onrec { font-size:calc(var(--textXS) * 2.5); line-height:calc(var(--lineHeightXS) * 2.2); }
+  .big .pp { flex-direction:column; }
 </style>
 
 <div class="wrap">
-  <p class="eyebrow">Culprit · Visit summary · mock round 6, build ready · PR-05, CUL-3025</p>
+  <p class="eyebrow">Culprit · Visit summary · mock round 7, build ready · PR-05, CUL-3025 · PR-13, CUL-3034</p>
   <h1>Summarize this visit</h1>
-  <p class="lede">Round 6, 2026-12-08, supersedes round 5. You ruled R1 to R11 on Dec 6, so this page is <b>one proposal</b>: every frame is <span class="tag">current</span>, the routes and questions you ruled have left the page, and the one open ruling (how a PDF reaches the model) sits in a labelled box. Every element in a phone names its kit part and tokens; hover or read the source for <code>data-kit</code>. Round 5's click-through is in git at <code>45f140328</code>. <b>Real content:</b> Nyx's Sep 16 and Nov 14 visits as the record holds them, vets by initial. Frames that say <i>example</i> are not in the record: the invoice's lines (no file has been read by a model), every PDF, and the second pet.</p>
+  <p class="lede"><b>Round 7, 2026-12-08, adds <a href="#g">§G, Save from this visit</a></b> (phase 3, for your reaction before PR-14 to PR-16 are built). §A to §F are round 6, unchanged. Round 6, 2026-12-08, supersedes round 5. You ruled R1 to R11 on Dec 6, so this page is <b>one proposal</b>: every frame is <span class="tag">current</span>, the routes and questions you ruled have left the page, and the one open ruling (how a PDF reaches the model) sits in a labelled box. Every element in a phone names its kit part and tokens; hover or read the source for <code>data-kit</code>. Round 5's click-through is in git at <code>45f140328</code>. <b>Real content:</b> Nyx's Sep 16 and Nov 14 visits as the record holds them, vets by initial. Frames that say <i>example</i> are not in the record: the invoice's lines (no file has been read by a model), every PDF, and the second pet.</p>
+
+  <div class="ledger">
+    <div class="ledger-h">Round 7 · Save from this visit (§G), and what it asks you</div>
+    <div class="ledger-row"><span class="k pm">R7</span><div><b>"The Signal only gets facts the owner confirms."</b> §G draws spec §6 on your real Sep 16 record: Motozol as a new medicine by name, the diet trial already on this visit, and why prednisolone is <i>not</i> offered (your notes call it "steroid"; only the call line says "pred"). A course on record, the show only kinds and every failure state are drawn on <i>example</i> visits.</div></div>
+    <div class="ledger-row"><span class="k">Spec</span><div><b>A proposal is a door; one tap writes only the visit link.</b> The medicine form opens with the name alone, even where your notes say "Once a day" (G4). Adding a course to this visit saves on the tap, with Undo, through the shipped claim check. There is no "add all".</div></div>
+    <div class="ledger-row"><span class="k">Team</span><div><b>Placement: its own section, after <i>What was decided</i></b>, never above <i>When to call</i> and not on the visit card (I8). Your old Motozol is named in the shipped words ("ended before this visit") and never reopened, because a link may not move a date. Both logged as team calls; your reaction reverses either.</div></div>
+    <div class="ledger-row"><span class="k">Critique</span><div><b>The light critique (4 lenses, verified) moved eleven things.</b> The foot line now says the add saves on the tap. Badges take one value per state (On record only while an action remains). The heading lost its count. The form is drawn as a diff on the shipped one ("Add", five frequency chips, "Set an end"). The plan frame is marked illustrative. Out of date dims only the actions. Reading, adding and refused states are drawn. The four rules the build carries are at the foot of §G. Three findings need you: S2 to S4.</div></div>
+    <div class="ledger-row"><span class="k pm">S1</span><div><b>React: a section, or an action under each line?</b> G1 against the box beside it; both sides' costs are in its caption. Team: the section, so <i>What was decided</i> stays the vet's words.</div></div>
+    <div class="ledger-row"><span class="k pm">S2</span><div><b>Rule: what adding a course to a visit claims.</b> The vet report already prints "Started: Prednisolone" under a course's visit, so spec §6's "never implies the vet started it" cannot hold as worded. <b>Recommended:</b> it means "came from this visit", worded with the shipped verb and claim line (G2), after a vet report cold read. <i>Or:</i> keep the rule and print summary adds differently in the report (one more row). <i>Or:</i> ship §G's own words.</div></div>
+    <div class="ledger-row"><span class="k pm">S3</span><div><b>Rule: Motozol doses already logged with no course.</b> Nyx has twice a day Motozol from Nov 10 on no course. <b>Recommended:</b> bind the name to your medicine list, never move those doses by itself, show "N doses logged with no course, first <i>date</i>", and let you move them inside the course's dates. <i>Or:</i> let the shipped matching count them (it would pull the November doses into a September course). <i>Or:</i> keep the name as free text (the course reads no doses forever).</div></div>
+    <div class="ledger-row"><span class="k pm">S4</span><div><b>Rule: what a saved course with no dose logged feeds.</b> Spec §6 says it feeds neither the care question nor the correlation cap. Read literally, that also drops the steroid shield on zero counts, and a "0 episodes" line could read clean while prednisolone is on board. <b>Recommended:</b> split it: such a course never quiets a finding (no correlation suppression, no tier cap) but still withholds zero counts and masks. <i>Or:</i> exclude it everywhere, as written. <i>Or:</i> no gate. A re-ruling of the Dec 6 spec line.</div></div>
+  </div>
 
   <div class="ledger">
     <div class="ledger-h">Your Dec 6 rulings, and what moved on this page</div>
@@ -823,5 +867,318 @@
         <tr><td>Kit extensions</td><td>PrimaryButton <code>variant=nightPlain</code>; Skeleton <code>tone=night</code>; DoorRow glyph slot; Badge <code>size=pill</code>. Each lands in components/ui with its own test, never as inline styles</td><td>The shipped primitive</td></tr>
       </tbody>
     </table></div>
+  </section>
+  <!-- ═══════════ §G · SAVE FROM THIS VISIT (round 7, PR-13) ═══════════ -->
+  <section id="g">
+    <p class="eyebrow">G · Save from this visit · spec §6 · round 7, for your reaction</p>
+    <h2>From your words to a record, one form at a time</h2>
+    <p class="sec-lede">The summary offers what it can hand to a real form: a medicine by name, a course or trial already on record to add to this visit, and, once its screen ships, a call instruction. Each shows the words it came from, and only words under <i>What was decided</i> can offer anything. Adding a course to this visit saves on the tap, with Undo; everything else opens its own form. There is no "add all", and nothing the vet found, or thought, is ever offered.</p>
+    <div class="row">
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · scrolled to the proposals">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection kind=decided · the tail">
+              <h4 data-kit="SectionLabel">You noted the vet decided <span>5</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Steroid</i>"Steroid for coughing."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text">"Don't need to come back in when the 12 weeks hit."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <div class="chap" data-kit="new: ProposalSection · after decided, never above When to call · its own flag key">
+              <h4 data-kit="SectionLabel · fixed heading, no count">Save from this visit</h4>
+              <div class="pp" data-kit="new: ProposalRow kind=medicine state=new · colorSurface, radiusSmall">
+                <span class="g med" data-kit="medication glyph tile · colorEventMedicationLight, colorEventMedicationInk · lucide icon named in PR-15">℞</span>
+                <span class="x" data-kit="ProposalRow body · textSM">
+                  <i data-kit="ProposalRow name · the span that names the drug, textXS weightSemibold">Motozol</i>"Treat left ear. Motozol. Once a day."
+                  <small data-kit="ThemedText · textXS, colorTextTertiary · claimLine(ended_before) + fixed line">Your Motozol: started Jul 16, ended before this visit. This would be a new one.</small>
+                  <span class="a" data-kit="TextLink 'Add as a medication ›' · colorAction, hitTarget · opens AddMedicationModal source=visit">Add as a medication ›</span>
+                </span>
+              </div>
+              <div class="pp" data-kit="ProposalRow kind=trial state=linked · no action">
+                <span class="g trial" data-kit="trial glyph tile · colorAccentLight, colorAccentInk">◐</span>
+                <span class="x" data-kit="ProposalRow body">
+                  <i data-kit="ProposalRow name">Diet trial <span class="onrec" data-kit="new: OnRecordBadge value=linked · Badge size=pill, colorAccentLight, colorAccentInk">Linked</span></i>"Diet trial. Min 8 week. Recommending 12."
+                  <small data-kit="ThemedText · textXS, colorTextTertiary · read live">On this visit. Extended to 84 days on Sep 18.</small>
+                  <span class="done" data-kit="TextLink 'Open the trial ›' · colorTextSecondary · navigation only">Open the trial ›</span>
+                </span>
+              </div>
+              <div class="foot" data-kit="new: ProposalFoot · fixed text">Adding to this visit saves when you tap it, with Undo. Everything else opens its own form.</div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G1 · The proposals, Sep 16 <span class="tag">current</span></span>Your real record. Motozol was never recorded; your old Motozol ended Aug 9, before the visit, so it is named in the shipped words and never reopened. <b>Prednisolone is not offered:</b> "Steroid for coughing" names no drug, and "pred" sits only in the call line, so the matcher never ties it to your Sep 21 course (a class word never picks one course). The trial is already on this visit and asks nothing. No count, no tally chip, nothing on the visit card.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · example visit · a course on record">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel">Save from this visit</h4>
+              <div class="pp" data-kit="ProposalRow kind=medicine state=on_record_add">
+                <span class="g med" data-kit="medication glyph tile">℞</span>
+                <span class="x" data-kit="ProposalRow body">
+                  <i data-kit="ProposalRow name">Prednisolone <span class="onrec" data-kit="OnRecordBadge value=on_record · only while an action remains">On record</span></i>"Start prednisolone Monday. 10 days full strength, then taper."
+                  <small data-kit="ThemedText · textXS, colorTextTertiary · claimLine(allowed, after)">Started Sep 21, after this visit. Not on any visit yet.</small>
+                  <small data-kit="ThemedText · textXS, colorTextTertiary · the shipped AddToVisitSheet sentence">Adding changes what this visit says, never the medication.</small>
+                  <span class="btn ghost" style="margin-top:var(--space1)" data-kit="PrimaryButton variant=secondary · a verb that saves, one write in flight">Add to this visit</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G2 · A course on record <span class="tag">current</span></span><b>Example notes</b> that name the drug. The one write on this screen looks like a button that saves, not a door. The verb and the context line are the shipped Add to this visit sheet's, so the summary, the sheet and the vet report say one thing (S2). The course's dates never move.</div>
+      </div>
+
+      <div class="optbox" data-kit="studio: option box">
+        <div class="oh">Option, drawn for S1, not the current proposal</div>
+        <div class="phone" data-kit="option: an action under each decided line">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection kind=decided">
+              <h4 data-kit="SectionLabel">You noted the vet decided <span>5</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=decided + new: SummaryLine action slot"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Ears</i>"Treat left ear. Motozol. Once a day."<small data-kit="ThemedText · textXS">Your Motozol: started Jul 16, ended before this visit. This would be a new one.</small><span class="a" style="display:flex;min-height:var(--hitTarget);align-items:center;color:var(--colorAction);font-weight:var(--weightMedium)" data-kit="option: TextLink, its own target below the line">Add as a medication ›</span></span><span class="go" data-kit="SummaryLine › · opens your notes">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Diet trial</i>"Diet trial. Min 8 week. Recommending 12."<small data-kit="ThemedText · textXS">On this visit. Extended to 84 days on Sep 18.</small></span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>What it changes.</b> <b>For it:</b> the offer sits on the words it came from, one read, no quote repeated, and no second section to scroll to. <b>Against it:</b> <i>What was decided</i> stops being only the vet's words; each line carries two targets (› opens your notes, the action saves or opens a form), split per C-5; at 320pt and the largest text the line roughly doubles. The team recommends the section; the same row component serves either.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · example · after Add to this visit">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection · nothing left to act on">
+              <h4 data-kit="SectionLabel · 'From this visit' once no row can act">From this visit</h4>
+              <div class="pp" data-kit="ProposalRow state=linked · reads the course live">
+                <span class="g med" data-kit="medication glyph tile">℞</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Prednisolone <span class="onrec" data-kit="OnRecordBadge value=linked">Linked</span></i>"Start prednisolone Monday. 10 days full strength, then taper."<small data-kit="ThemedText · textXS, colorTextTertiary">On this visit. Sep 21 to Oct 11, as before.</small><span class="done" data-kit="TextLink 'Open the course ›'">Open the course ›</span></span>
+              </div>
+            </div>
+            <div class="snack" role="status" data-kit="Snackbar · colorSurface, radiusLarge, shadow-lg · Undo calls takeItemOffVisit (C-21)"><span class="m" data-kit="Snackbar message · names the pet and the visit (C-17)">Nyx's prednisolone added to the Sep 16 visit.</span><span class="u" data-kit="Snackbar action · action.onLight, hitTarget">Undo</span></div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G3 · After the tap <span class="tag">current</span></span><b>Example.</b> The add goes through the shipped attach writer and its D3 claim check; Undo takes it off the same way. The row reads the course as it now is, never a copy, and the badge says what happened here. With nothing left to act on, the heading drops "Save".</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="AddMedicationModal source=visit · a diff on the shipped modal">
+          <div class="mhd" data-kit="Modal header · Cancel, title naming the record's pet, Add"><span data-kit="TextLink Cancel · colorTextSecondary">Cancel</span><b data-kit="ThemedText · textMD weightSemibold · visit mode names the pet">Add Nyx's medication</b><span class="sv" data-kit="TextLink 'Add' (shipped) · disabled until Frequency, Started and Course length are set · colorTextDisabled">Add</span></div>
+          <div class="body" style="padding-top:var(--space1_5)">
+            <div class="says" data-kit="new: SaysLine on the form · colorAccentLight, radiusSmall · never saved on the course"><small data-kit="ThemedText · textXS, colorTextSecondary">From your Sep 16 notes</small>"Treat left ear. Motozol. Once a day."</div>
+            <div class="fld" data-kit="FieldLabel (shipped)">Your medications</div>
+            <div class="chips" data-kit="ChipGroup (shipped) · none picked; how the name binds is S3"><span data-kit="Chip">Motozol</span><span data-kit="Chip">Prednisolone</span></div>
+            <div class="fld" data-kit="FieldLabel">Medication</div>
+            <div class="inp" data-kit="TextField · the one field set from the visit">Motozol</div>
+            <div class="fld" data-kit="FieldLabel">Dose</div>
+            <div class="inp ph" data-kit="TextField · empty, shipped placeholder">e.g. 1 tablet, 5 mg, 0.5 mL</div>
+            <div class="fld" data-kit="FieldLabel">Frequency</div>
+            <div class="chips" data-kit="ChipGroup (shipped options) · none selected in visit mode"><span data-kit="Chip">Once a day</span><span data-kit="Chip">Twice a day</span><span data-kit="Chip">3× a day</span><span data-kit="Chip">4× a day</span><span data-kit="Chip">As needed</span></div>
+            <div class="fld" data-kit="FieldLabel">Route (optional)</div>
+            <div class="inp ph" data-kit="shipped route picker · empty">Not set</div>
+            <div class="fld" data-kit="FieldLabel">Started</div>
+            <div class="inp ph need" data-kit="new: Started empty state · colorBorderStrong · visit mode starts empty">Pick the day you started<span class="c" data-kit="TextLink (shipped 'Change')">Change</span></div>
+            <div class="fld" data-kit="FieldLabel">Course length</div>
+            <div class="chips" data-kit="ChipGroup (shipped options) · none selected in visit mode, an end day allowed for a past course"><span data-kit="Chip">Ongoing</span><span data-kit="Chip">Set an end</span></div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary · live claimLine verdict on the day picked">Adds it to the Sep 16 visit if the day you pick allows it. Your notes stay in the visit.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G4 · The real form, name only <span class="tag">current</span></span>The shipped form; <b>visit mode changes only</b> the pet in the title, the quote above, and Frequency, Started and Course length starting empty and holding Add off until answered. Your notes say "Once a day", and Frequency is still empty: <b>nothing is filled from the vet's words</b>. The foot line is the visit's claim check on the day you pick; a day it refuses saves the course without the visit. Anything else that differs from the shipped form here is mock shorthand, and shipped wins.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · Sep 16 after the Motozol save">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection · nothing left to act on">
+              <h4 data-kit="SectionLabel">From this visit</h4>
+              <div class="pp" data-kit="ProposalRow state=saved · reads the course live">
+                <span class="g med" data-kit="medication glyph tile">℞</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Motozol <span class="onrec" data-kit="OnRecordBadge value=saved">Saved here</span></i>"Treat left ear. Motozol. Once a day."<small data-kit="ThemedText · textXS, colorTextTertiary">Started Sep 16, the day of this visit. Once a day.</small><span class="done" data-kit="TextLink 'Open the course ›'">Open the course ›</span></span>
+              </div>
+              <div class="pp" data-kit="ProposalRow kind=trial state=linked">
+                <span class="g trial" data-kit="trial glyph tile">◐</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Diet trial <span class="onrec" data-kit="OnRecordBadge value=linked">Linked</span></i>"Diet trial. Min 8 week. Recommending 12."<small data-kit="ThemedText · textXS">On this visit. Extended to 84 days on Sep 18.</small><span class="done" data-kit="TextLink">Open the trial ›</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G5 · After a save <span class="tag">current</span></span>Your real record, with <i>example values</i> for what you would type on G4. The context line is the shipped claim line for the day you chose. The course holds a pointer to the visit and an origin marker, and no quote.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage face=visited · the plan, illustrative">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯">⋯</span></div>
+          <div class="body">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="lbl" data-kit="SectionLabel">The plan</div>
+            <div class="card" data-kit="Card noPadding">
+              <div class="pr" data-kit="plan row for a course saved from the summary · which AfterVisitBody branch is PR-15's to state"><span class="g" data-kit="medication glyph">℞</span><span class="t" data-kit="row title + subtitle + new: OriginLine (subtitle extension)"><b>Motozol</b><span>Started Sep 16 · saved from this visit's summary</span><span>No doses logged yet</span></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G6 · On the visit's plan <span class="tag">current</span></span><b>Illustrative, not the plan row spec.</b> The new part is the one origin line; the row it rides on is whichever shipped plan branch PR-15 names for a course saved or added from a summary. What a course with no dose logged feeds is S4.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · example visit · show only kinds">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel">Save from this visit <span>example</span></h4>
+              <div class="pp" data-kit="ProposalRow kind=trial_extended state=show_only · never writes">
+                <span class="g trial" data-kit="trial glyph tile">◐</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Trial length <span class="onrec show" data-kit="new: OnRecordBadge tone=neutral · colorSurfaceSubtle, colorTextSecondary">You set it</span></i>"Keep going to 12 weeks."<small data-kit="ThemedText · textXS, colorTextTertiary">Your trial is set to 56 days.</small><span class="a" data-kit="TextLink · opens ExtendTrialPanel unseeded">Extend the trial ›</span></span>
+              </div>
+              <div class="pp" data-kit="ProposalRow kind=recheck state=show_only · never writes, never books">
+                <span class="g" data-kit="recheck glyph tile · colorSurfaceSubtle">↻</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Recheck <span class="onrec show" data-kit="OnRecordBadge tone=neutral">You set it</span></i>"Recheck in 2 weeks."<small data-kit="ThemedText · textXS, colorTextTertiary">No next visit is set.</small><span class="a" data-kit="TextLink · opens RecheckSheet with nothing picked">Set the next visit ›</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G7 · Show only: trial length, recheck <span class="tag">current</span></span><b>Example visit</b>: Sep 16 needs neither, and "Don't need to come back in" proposes no recheck. Each opens the shipped control <b>with nothing picked</b>, and only that control writes. A recheck is never booked from here.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · the call instruction · behind CUL-2731">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel">Save from this visit</h4>
+              <div class="pp" data-kit="ProposalRow kind=call · first in the section when present · no badge">
+                <span class="g" style="background:var(--colorAttentionLight);color:var(--colorAttentionInk)" data-kit="call glyph tile · colorAttentionLight, colorAttentionInk">☏</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">When to call</i>"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextTertiary">Opens "Anything to watch for?" with coughing set and these words shown.</small><span class="a" data-kit="TextLink · verb set by CUL-2731's screen">Watch for this ›</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G8 · A call instruction <span class="tag open">waits</span></span>Drawn so the row is ready; <b>not built until the Vet instructions screen ships</b>, which owns the verb and the screen it opens. Until then the row is absent and the call line at the top of the summary is unchanged. It may add a prompt; it never stands one down.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · out of date">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection state=stale · server decides">
+              <h4 data-kit="SectionLabel">Save from this visit</h4>
+              <div class="banner" data-kit="new: ProposalStaleLine · colorAttentionLight, colorAttentionInk · reason from the same record as the card's StaleLine">Your notes changed after this was written. Update the summary to save from it.</div>
+              <div class="pp dim" data-kit="ProposalRow state=disabled · only the action dims"><span class="g med" data-kit="medication glyph tile">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Motozol</i>"Treat left ear. Motozol. Once a day."<small data-kit="ThemedText · textXS">Your Motozol: started Jul 16, ended before this visit. This would be a new one.</small><span class="a" data-kit="TextLink disabled · colorTextDisabled">Add as a medication ›</span></span></div>
+              <div class="pp" data-kit="ProposalRow kind=trial state=linked · unaffected"><span class="g trial" data-kit="trial glyph tile">◐</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Diet trial <span class="onrec" data-kit="OnRecordBadge value=linked">Linked</span></i>"Diet trial. Min 8 week. Recommending 12."<span class="done" data-kit="TextLink">Open the trial ›</span></span></div>
+              <span class="btn ghost" data-kit="PrimaryButton variant=secondary">Update the summary</span>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G9 · Out of date <span class="tag">current</span></span>Every action that would save is off; the words, the context lines and finished rows stay at full ink. The reason line is the card's own (A3 names a file by its title). A form already open stays yours to save: staleness never blocks your own form, and the visit link still faces its claim check.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · example · waiting, in flight, refused, failed">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel">Save from this visit</h4>
+              <div class="pp" data-kit="ProposalRow state=reading · no action until the record read answers"><span class="g" data-kit="glyph tile, neutral">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Cerenia</i>"Cerenia if she vomits again."<span class="skel w6" style="margin-top:var(--space1)" data-kit="Skeleton · the record read"></span></span></div>
+              <div class="pp" data-kit="ProposalRow state=busy · one write in flight"><span class="g med" data-kit="medication glyph tile">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Prednisolone <span class="onrec" data-kit="OnRecordBadge">On record</span></i>"Start prednisolone Monday."<span class="btn ghost dis" style="margin-top:var(--space1)" data-kit="PrimaryButton secondary busy · opacityDisabled">Adding…</span></span></div>
+              <div class="pp" data-kit="ProposalRow state=refused · claimLine(on_other_visit)"><span class="g med" data-kit="medication glyph tile">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Apoquel</i>"Apoquel for the itching."<small data-kit="ThemedText · textXS, colorTextTertiary · shipped claim line">On the Nov 14 visit</small><span class="done" data-kit="TextLink">Open the course ›</span></span></div>
+            </div>
+            <div class="snack" role="status" data-kit="Snackbar"><span class="m" data-kit="Snackbar message">That didn't save. Nothing changed.</span><span class="u" data-kit="Snackbar action">Try again</span></div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G10 · Reading, adding, refused, failed <span class="tag">current</span></span><b>Example.</b> A row offers nothing until the record behind it has answered, so a pending read never offers a second course. An add shows one write in flight. A course on another visit is named in the shipped words and never moved. A failed save changes nothing. Offline, an add and a form save locally and sync like any edit; the summary needs a connection to open (E5).</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · what is never proposed">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection kind=found · no ProposalRow ever">
+              <h4 data-kit="SectionLabel">You noted the vet found <span>5</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Weight</i>"8.22 lbs"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text">"Lungs sound good"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <div class="chap" data-kit="SummarySection kind=opinion · no ProposalRow ever">
+              <h4 data-kit="SectionLabel">You noted <span>Sep 16</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=opinion"><span class="x" data-kit="SummaryLine text">"Dr M wasn't very concerned about this loss."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G11 · Never proposed, and empty <span class="tag">current</span></span>A weight (R3, its own task), an exam finding, a diagnosis, a lab value and the vet's opinion are quoted only and open your notes, never a form. "Lungs sound good" is never saved: the engine may not count an absence. A line from a file or from your own worries offers nothing either. Nov 14 (E2) has nothing from the vet, so it draws no section and no empty line.</div>
+      </div>
+
+      <div class="frame f320">
+        <div class="phone" data-kit="ProposalSection at 320pt">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel">Save from this visit</h4>
+              <div class="pp" data-kit="ProposalRow state=new"><span class="g med" data-kit="medication glyph tile">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Motozol</i>"Treat left ear. Motozol. Once a day."<small data-kit="ThemedText · textXS">Your Motozol: started Jul 16, ended before this visit. This would be a new one.</small><span class="a" data-kit="TextLink">Add as a medication ›</span></span></div>
+              <div class="pp" data-kit="ProposalRow kind=trial state=linked"><span class="g trial" data-kit="trial glyph tile">◐</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Diet trial <span class="onrec" data-kit="OnRecordBadge">Linked</span></i>"Diet trial. Min 8 week. Recommending 12."<small data-kit="ThemedText · textXS">On this visit. Extended to 84 days on Sep 18.</small></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G12 · 320pt <span class="tag">current</span></span>The action sits on its own line under the words, so nothing truncates and each target keeps 44pt (C-5, C-8). The badge wraps under the name before it clips.</div>
+      </div>
+
+      <div class="frame f320">
+        <div class="phone big" data-kit="ProposalRow at AX5">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel · scaled">Save from this visit</h4>
+              <div class="pp" data-kit="ProposalRow · icon tile above the words at AX5"><span class="g med" data-kit="medication glyph tile">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Motozol</i>"Treat left ear. Motozol. Once a day."<small data-kit="ThemedText">Your Motozol: started Jul 16, ended before this visit. This would be a new one.</small><span class="a" data-kit="TextLink">Add as a medication ›</span></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G13 · Largest text <span class="tag">current</span></span>The icon tile moves above the words; the quote and the context line take no line limit. The form (G4) scrolls as shipped. The build pins the icon tile's size at the largest category (the glyph drawn here is a stand-in).</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="AddMedicationModal source=visit · two pets, Juno active">
+          <div class="mhd" data-kit="Modal header"><span data-kit="TextLink Cancel">Cancel</span><b data-kit="ThemedText · resolveRecordPetName">Add Nyx's medication</b><span class="sv" data-kit="TextLink 'Add' disabled">Add</span></div>
+          <div class="body" style="padding-top:var(--space1_5)">
+            <div class="pet" data-kit="PetChip · the visit's pet, read only"><i data-kit="avatar">N</i>For Nyx</div>
+            <div class="says" data-kit="SaysLine"><small data-kit="ThemedText · textXS">From Nyx's Sep 16 notes</small>"Treat left ear. Motozol. Once a day."</div>
+            <div class="fld" data-kit="FieldLabel">Medication</div>
+            <div class="inp" data-kit="TextField">Motozol</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G14 · Two pets <span class="tag">current</span></span><b>Juno is an example</b> and is the active pet. A course saved from Nyx's visit is Nyx's, named in the title as on G4, and cannot be switched to Juno here (C-9). Only the visit's own pet's courses and trials are matched.</div>
+      </div>
+
+      <div class="frame">
+        <div class="note" style="margin-top:0" data-kit="studio: VoiceOver order">
+          <h3>G15 · VoiceOver order</h3>
+          <ol class="vo">
+            <li>"Save from this visit." Heading ("From this visit" once nothing is left to act on).</li>
+            <li>Each proposal is one stop for its words and one for its action: "Motozol. Treat left ear. Motozol. Once a day. Your Motozol: started Jul 16, ended before this visit. This would be a new one." then "Add as a medication. Button."</li>
+            <li>The badge is read after the name. A finished row is text, and its "Open the course" is a link.</li>
+            <li>The foot line, after the last row.</li>
+            <li>G9: the stale line first; each save action reads "dimmed".</li>
+            <li>G10: a row still reading is "Cerenia. Cerenia if she vomits again. Checking your record." with no action; "Adding" is a busy button.</li>
+            <li>G4: focus lands on "From your Sep 16 notes", then the quote, then Your medications. Add reads "dimmed" until Frequency, Started and Course length are set.</li>
+            <li>The Snackbar (G3, G10) is announced politely and its action is reachable.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+
+    <div class="tbl" style="margin-top:28px"><table>
+      <thead><tr><th>Frames</th><th>Payload</th><th>Source</th></tr></thead>
+      <tbody>
+        <tr><td>G1, G4, G5, G8, G9, G11 to G13</td><td><b>Real.</b> Nyx's Sep 16 notes; Motozol Jul 16 to Aug 9 and prednisolone Sep 21 to Oct 11, both on no visit; the trial Jul 26 to Oct 20, on this visit, extended to 84 days Sep 18; no recheck set.</td><td><code>docs/research/2026-11-visit-summary-ground-truth.md</code> §1, §2</td></tr>
+        <tr><td>G5, G6 Motozol values</td><td><b>Example</b> of what you would type on G4.</td><td>None</td></tr>
+        <tr><td>G2, G3, G7, G10</td><td><b>Example visits.</b> Sep 16's notes name no drug for the prednisolone course, and need no trial length or recheck.</td><td>None</td></tr>
+        <tr><td>G14</td><td><b>Real Sep 16 content, example second pet.</b></td><td>Ground truth §2</td></tr>
+      </tbody>
+    </table></div>
+    <div class="tbl" style="margin-top:18px"><table>
+      <thead><tr><th>New part</th><th>What it is</th><th>Built from</th></tr></thead>
+      <tbody>
+        <tr><td>ProposalSection, ProposalRow, ProposalFoot, ProposalStaleLine</td><td>The section and its rows from one state table: new, on record (add), linked, saved here, show only, reading, adding, refused, disabled. The row is independent of its host (S1)</td><td>SummarySection; TextLink; PrimaryButton secondary; Skeleton; Snackbar</td></tr>
+        <tr><td>OnRecordBadge</td><td>One value per state: On record (an action remains), Linked, Saved here, and a neutral You set it. Contrast pinned at its drawn size</td><td>Badge <code>size=pill</code> (round 6's extension) plus a neutral tone</td></tr>
+        <tr><td>AddMedicationModal <code>source=visit</code></td><td><b>A diff on the shipped form, limited to:</b> the pet in the title; SaysLine above; Frequency, Started and Course length empty and gating Add; an end day for a past course; the visit link through its claim check. Everything else is the shipped form</td><td>The shipped modal; SaysLine from §D</td></tr>
+        <tr><td>OriginLine</td><td>"saved from this visit's summary" as a declared subtitle extension</td><td>The plan branch PR-15 names</td></tr>
+        <tr><td>ExtendTrialPanel, RecheckSheet, the attach writer, takeItemOffVisit</td><td>Opened or called as shipped; unchanged</td><td>Shipped</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note" data-kit="studio: rules the build carries">
+      <h3>Rules PR-14 to PR-16 carry from this round's critique (no ruling needed)</h3>
+      <ol>
+        <li><b>Every visit link goes through the claim check.</b> Add to this visit calls the shipped attach writer; Undo calls the shipped take off; a form save from a visit runs the same check on the day picked. No summary path writes the visit link any other way, and a guard test says so.</li>
+        <li><b>The origin marker</b> has explicit values (made from a summary, added from a summary), can exist only with a visit link, and is cleared by every take off, move and Undo.</li>
+        <li><b>One matcher.</b> A proposal comes only from a line under <i>What was decided</i>, and only when a quoted span names the drug or the trial; a class word ("steroid") never picks one course. Nothing offers an action until its record read answers, and the section reads the record again when a form closes.</li>
+        <li><b>The form fills nothing</b> but the name, and an unanswered Course length never saves as ongoing.</li>
+      </ol>
+    </div>
   </section>
 </div>
