@@ -42,6 +42,14 @@ const SUMMARY_GATED: Record<string, string> = {
   'generate-report/aiLead/model.ts': 'the vet report AI lead: runSummaryGate (both scopes, both flags, pet, cap) → GateTicket → sendChecked',
 }
 
+// Files gated by the visit summary's own gate (CUL-3024, summarize-visit/gate.ts), which reads
+// BOTH the ai_boundary yes and the visit_summary yes (migration 129) in one read for the verified
+// uid, rather than through `readAiBoundaryConsent`. Its chain is pinned below: the verified uid →
+// readConsent → the entitlement → the cap → the one model call, in that order, in the handler.
+const VISIT_SUMMARY_GATED: Record<string, string> = {
+  'summarize-visit/model.ts': 'the visit summary: readConsent (both scopes) → entitlement → cap → callModel',
+}
+
 // The endpoint, the key, and the two headers every Anthropic request must carry: a URL or
 // a key name can be built out of pieces, the mandatory `anthropic-version` header and the
 // `x-api-key` header far less plausibly (rls-privacy-reviewer, proved by mutation).
@@ -58,7 +66,34 @@ Deno.test('consent guard — every file that reaches Anthropic is registered, an
     if (rel === '_shared/aiConsent.ts') continue // the reader itself names neither
     if (REACHES_ANTHROPIC.test(blankComments(await Deno.readTextFile(url)))) found.push(rel)
   }
-  assertEquals(found.sort(), [...Object.keys(REGISTERED), ...Object.keys(SUMMARY_GATED)].sort())
+  assertEquals(found.sort(), [...Object.keys(REGISTERED), ...Object.keys(SUMMARY_GATED), ...Object.keys(VISIT_SUMMARY_GATED)].sort())
+})
+
+Deno.test('consent guard — the visit summary: both scopes for the verified uid, before the cap and the one model call', async () => {
+  const gate = await read('summarize-visit/gate.ts')
+  assert(/\.from\('ai_consent'\)\.select\('scope, granted, copy_version'\)\s*\.eq\('user_id', uid\)\.in\('scope', \[AI_CONSENT_SCOPE, VISIT_SUMMARY_SCOPE\]\)/.test(gate), 'readConsent does not read both scopes for the uid it is given')
+  const index = await read('summarize-visit/index.ts')
+  const body = index.slice(index.indexOf('export function makeHandler('))
+  const verified = body.indexOf('uid = data.user.id')
+  const consent = body.indexOf('await readConsent(admin, uid)')
+  const entitled = body.indexOf("config.entitled !== true")
+  const cap = body.indexOf('await recordUsage(user, owned.petId, config.caps)')
+  const model = body.indexOf('await callModel(')
+  assert(body.indexOf('user.auth.getUser()') >= 0 && verified > body.indexOf('user.auth.getUser()'), 'the uid is not the verified one')
+  for (const [name, at] of [['consent', consent], ['entitlement', entitled], ['cap', cap], ['model', model]] as const) {
+    assert(at > 0, `${name} step not found in the handler`)
+  }
+  assert(verified < consent && consent < entitled && entitled < cap && cap < model, 'the summary gate is out of order')
+  assertEquals(body.split('callModel(').length - 1, 1, 'a second model call in the handler')
+  // The one fetch lives in model.ts and is reached only through callModel.
+  const model_ = await read('summarize-visit/model.ts')
+  assertEquals(model_.split('fetchWithTimeout(').length - 1, 1, 'a second fetch in model.ts')
+  for await (const url of sourceFiles(ROOT)) {
+    const rel = url.pathname.slice(ROOT.pathname.length)
+    if (rel.startsWith('summarize-visit/') && rel !== 'summarize-visit/model.ts' && rel !== 'summarize-visit/index.ts' && !rel.includes('testutil')) {
+      assert(!(await read(rel)).includes('callModel('), `${rel} calls the model`)
+    }
+  }
 })
 
 Deno.test('consent guard — the AI lead: no ticket, no fetch; a ticket only from an allowing gate', async () => {

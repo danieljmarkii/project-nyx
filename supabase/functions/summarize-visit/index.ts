@@ -1,0 +1,385 @@
+// summarize-visit: one visit's notes, questions and photographed paperwork, sorted into a
+// summary where every line opens the words it came from (CUL-3024; spec
+// docs/nyx-visit-summary-requirements.md §3, §4.2, §7.2, §7.3, §8, §10).
+//
+// TWO ACTIONS
+//   summarize  The owner's tap (I5: nothing runs by itself). Gate (gate.ts), then the
+//              reads (sources.ts), the cap, one model call (model.ts), the validator
+//              (validate.ts), the write, a hash re-check, and the drawn summary (draw.ts).
+//   read       Flag and ownership only, so a stored summary stays readable with AI off
+//              (§7.4). Every file the summary read is hashed again; a file whose bytes
+//              changed, or that is gone, deletes the row (CUL-3043: a byte replacement
+//              leaves the row untouched, so the hash is the only witness, and words that
+//              left a source are never kept in a stored quote, §4.3). Then I4 runs on the
+//              notes as they are NOW and the summary is drawn. PR-07 adds "out of date".
+//
+// THE WRITE IS ONE STATEMENT (§7.2 step 8). An upsert keyed on the visit is one
+// transaction, and migration 129's BEFORE trigger locks the visit, every file read and
+// every live booking FOR SHARE and refuses unless all are live and every quote is still
+// found. A delete that lands first refuses the write (`source_gone`); one that lands
+// during it waits, and its own trigger then removes the row. A failed update leaves the
+// earlier summary in place (§4.3). Team call (Dir. of Engineering, CUL-3024): upsert,
+// not delete-then-insert, which needs an RPC; 129's header shows either deadlock outcome
+// keeps no row past its source.
+//
+// RESPONSES carry the drawn summary or a reason code. Never a signed URL, a byte, a
+// storage path, a model error or a rejected line (§7.2 step 7). LOGS carry ids, counts and
+// codes only, through log.ts (step 9).
+
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { drawSummary, type FileInfo } from './draw.ts'
+import {
+  readConfig,
+  readConsent,
+  readOwnership,
+  recordUsage,
+  VISIT_SUMMARY_COPY_VERSION,
+} from './gate.ts'
+import { logEvent } from './log.ts'
+import { callModel, SUMMARY_MODEL } from './model.ts'
+import { scanCallConditions } from './scan.ts'
+import {
+  currentHash,
+  type FileRow,
+  fileTitle,
+  groupCount,
+  MAX_FILES,
+  MAX_PICTURES,
+  type Picture,
+  readLinkedFiles,
+  readPicture,
+  readTickedFiles,
+  readVisitText,
+  sha256Hex,
+  type VisitText,
+} from './sources.ts'
+import { fileCallLines, questionLines, type StoredLine, validateModelOutput } from './validate.ts'
+
+export const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+}
+
+export interface Deps {
+  /** The caller's client (carries the JWT) and the service-role client. */
+  clients(authHeader: string): { user: SupabaseClient; admin: SupabaseClient }
+  fetchImpl?: typeof fetch
+}
+
+function json(body: unknown, status = 200): Response {
+  return Response.json(body, { status, headers: CORS_HEADERS })
+}
+
+function refuse(reason: string, visit: string | null, status = 200): Response {
+  logEvent({ event: 'refused', reason, ...(visit ? { visit } : {}) })
+  return json({ ok: false, reason }, status)
+}
+
+interface Body {
+  action?: unknown
+  visit_id?: unknown
+  read?: { notes?: unknown; questions?: unknown; document_ids?: unknown }
+}
+
+async function hashText(text: string): Promise<string> {
+  return `sha256:${await sha256Hex(new TextEncoder().encode(text))}`
+}
+
+function fileInfo(d: FileRow): FileInfo {
+  return { document_id: d.id, group_id: d.document_group_id, title: fileTitle(d) }
+}
+
+/** Delete a summary, but only the version this request judged (a newer write is kept). */
+async function deleteSummary(admin: SupabaseClient, visitId: string, petId: string, updatedAt: string): Promise<void> {
+  try {
+    const { error } = await admin.from('vet_visit_summaries').delete()
+      .eq('vet_visit_id', visitId).eq('pet_id', petId).eq('updated_at', updatedAt)
+    logEvent({ event: 'delete', visit: visitId, status: error ? 'failed' : 'done' })
+  } catch {
+    logEvent({ event: 'delete', visit: visitId, status: 'failed' })
+  }
+}
+
+export function makeHandler(deps: Deps) {
+  const inner = handle(deps)
+  // Every unexpected throw lands here and is logged through log.ts as a code, never left to
+  // the runtime's default handler, which would print the error itself (rls-privacy-reviewer
+  // residual, CUL-3024).
+  return async (req: Request): Promise<Response> => {
+    try {
+      return await inner(req)
+    } catch {
+      logEvent({ event: 'failed', reason: 'failed' })
+      return json({ ok: false, reason: 'failed' }, 500)
+    }
+  }
+}
+
+function handle(deps: Deps) {
+  return async (req: Request): Promise<Response> => {
+    if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS })
+    if (req.method !== 'POST') return refuse('bad_request', null, 405)
+    const authHeader = req.headers.get('Authorization')
+    if (!authHeader) return json({ ok: false, reason: 'unauthorized' }, 401)
+
+    let body: Body
+    try {
+      body = await req.json() as Body
+    } catch {
+      return refuse('bad_request', null, 400)
+    }
+    const action = body?.action === 'read' ? 'read' : body?.action === 'summarize' ? 'summarize' : null
+    if (!action) return refuse('bad_request', null, 400)
+
+    const { user, admin } = deps.clients(authHeader)
+    let uid: string
+    try {
+      const { data, error } = await user.auth.getUser()
+      if (error || !data?.user?.id) return json({ ok: false, reason: 'unauthorized' }, 401)
+      uid = data.user.id
+    } catch {
+      return json({ ok: false, reason: 'unauthorized' }, 401)
+    }
+
+    // 0. The flag, before any read of the owner's.
+    const config = await readConfig(admin, uid)
+    if (!config.flagOn) return refuse('flag_off', null)
+
+    // 1. Ownership, ids only, one uniform not found.
+    const owned = await readOwnership(admin, uid, body.visit_id)
+    if (owned === 'not_found') return refuse('not_found', null, 404)
+    logEvent({ event: 'start', step: action, visit: owned.visitId, pet: owned.petId })
+
+    if (action === 'read') return await readAction(admin, owned.visitId, owned.petId, owned.petName)
+
+    // 2. Permission, before any note, question or file (§7.1).
+    if (!(await readConsent(admin, uid))) return refuse('consent_needed', owned.visitId)
+    // 3. Entitlement (§8). A failed config read never reaches here (the flag fails closed).
+    if (config.entitled !== true) return refuse('not_entitled', owned.visitId)
+
+    const read = body.read ?? {}
+    if (typeof read.notes !== 'boolean' || typeof read.questions !== 'boolean' ||
+        !Array.isArray(read.document_ids) || read.document_ids.length > 64) {
+      return refuse('bad_request', owned.visitId, 400)
+    }
+
+    const text = await readVisitText(admin, owned.visitId, owned.petId)
+    if (text === 'not_found') return refuse('not_found', null, 404)
+    const linked = await readLinkedFiles(admin, owned.visitId, owned.petId)
+    if (!linked) return refuse('source_gone', owned.visitId)
+    const files = await readTickedFiles(admin, owned.visitId, owned.petId, read.document_ids as string[], linked)
+    if (!files) return refuse('source_gone', owned.visitId)
+    if (groupCount(files) > MAX_FILES || files.length > MAX_PICTURES) return refuse('file_limit', owned.visitId)
+
+    // Every picture is checked, hashed and transformed before the cap is charged, so a
+    // refused file costs the owner nothing and nothing is sent (§4.4).
+    const pictures: Picture[] = []
+    for (const f of files) {
+      const p = await readPicture(admin, owned.petId, f)
+      if (typeof p === 'string') return refuse(p, owned.visitId)
+      pictures.push(p)
+    }
+
+    const notes = read.notes ? text.notes : null
+    let lines: StoredLine[] = []
+    if (notes !== null || pictures.length > 0) {
+      // 4. The cap, last, because it increments.
+      const cap = await recordUsage(user, owned.petId, config.caps)
+      if (cap !== 'ok') return refuse(cap, owned.visitId)
+
+      const result = await callModel(
+        notes,
+        pictures.map((p, i) => ({ index: i + 1, data: p.image.data, mediaType: p.image.mediaType })),
+        deps.fetchImpl,
+      )
+      if ('failed' in result) {
+        logEvent({ event: 'failed', reason: 'model_failed', visit: owned.visitId, model_status: typeof result.failed === 'number' ? result.failed : 0 })
+        return json({ ok: false, reason: 'model_failed' })
+      }
+      const validated = validateModelOutput(
+        result.input,
+        notes,
+        pictures.map((p, i) => ({ index: i + 1, document_id: p.document_id })),
+      )
+      lines = validated.lines
+      // I4 on each photo's transcription: a call span no drawn call line covers becomes
+      // a call line of its own, unchecked like every file line (§3 I4).
+      for (const p of pictures) {
+        const t = validated.fileText.get(p.document_id)
+        if (!t) continue
+        lines = [...lines, ...fileCallLines(p.document_id, scanCallConditions(t), t, lines)]
+      }
+      logEvent({ event: 'done', step: 'validate', visit: owned.visitId, kept: lines.length, dropped: validated.dropped, calls: lines.filter((l) => l.kind === 'call').length })
+    }
+    if (read.questions) lines = [...lines, ...questionLines(text.questions)]
+
+    const readIds = pictures.map((p) => p.document_id)
+    const manifest = {
+      version: 1,
+      notes: { status: read.notes ? 'read' : 'left_out', hash: await hashText(text.notes ?? '') },
+      questions: { status: read.questions ? 'read' : 'left_out', hash: await hashText(JSON.stringify(text.questions)) },
+      ...(text.appointmentId ? { appointment: { id: text.appointmentId } } : {}),
+      files: [
+        ...pictures.map((p) => ({ id: p.document_id, status: 'read', kind: 'photo', hash: p.hash, bytes: p.bytes })),
+        ...linked.filter((d) => !readIds.includes(d.id)).map((d) => ({ id: d.id, status: 'left_out' })),
+      ],
+    }
+
+    // The bytes are hashed again BEFORE the write, so a file replaced during the model call
+    // refuses with the earlier summary untouched (§4.3; rls-privacy-reviewer finding 2). A
+    // read that fails for any other reason also refuses, and also leaves it untouched.
+    for (const p of pictures) {
+      const d = files.find((f) => f.id === p.document_id)!
+      const now = await currentHash(admin, owned.petId, d)
+      if (now === null) return refuse('file_unreadable', owned.visitId)
+      if (now !== p.hash) return refuse('source_gone', owned.visitId)
+    }
+
+    const write = await writeSummary(admin, owned.visitId, owned.petId, lines, manifest, readIds)
+    if (write.status !== 'ok') return refuse(write.status, owned.visitId)
+
+    // ... and once more after the commit, for the window the first check cannot see
+    // (CUL-3043). The delete names the version this request wrote, so a newer summary
+    // written meanwhile by another phone is never removed by this one (finding 3). A read
+    // that fails here keeps the row: the next read action re-checks every file.
+    for (const p of pictures) {
+      const d = files.find((f) => f.id === p.document_id)!
+      const now = await currentHash(admin, owned.petId, d)
+      if (now !== null && now !== p.hash) {
+        // No version to name: delete nothing (a newer row may stand); the next read re-checks.
+        if (write.updatedAt) await deleteSummary(admin, owned.visitId, owned.petId, write.updatedAt)
+        return refuse('source_gone', owned.visitId)
+      }
+    }
+
+    const summary = draw(lines, text, read.notes, read.questions,
+      files.map(fileInfo), linked.filter((d) => !readIds.includes(d.id)).map(fileInfo), owned.petName)
+    logEvent({ event: 'done', step: 'summarize', visit: owned.visitId, lines: lines.length, files: pictures.length, scan: summary.scan.length })
+    return json({ ok: true, summary })
+  }
+}
+
+function draw(
+  lines: readonly StoredLine[],
+  text: VisitText,
+  notesRead: boolean,
+  questionsRead: boolean,
+  filesRead: FileInfo[],
+  filesLeftOut: FileInfo[],
+  petName: string,
+) {
+  return drawSummary({
+    lines,
+    notes: text.notes,
+    notesRead,
+    questionsRead,
+    questions: text.questions.map((q) => ({ id: q.id, text: q.text, answer: q.answer })),
+    filesRead,
+    filesLeftOut,
+    visitedAt: text.visitedAt,
+    reason: text.reason,
+    petName,
+  })
+}
+
+async function writeSummary(
+  admin: SupabaseClient,
+  visitId: string,
+  petId: string,
+  lines: StoredLine[],
+  manifest: Record<string, unknown>,
+  readIds: string[],
+): Promise<{ status: 'ok'; updatedAt?: string } | { status: 'source_gone' | 'write_refused' }> {
+  try {
+    const { data, error } = await admin.from('vet_visit_summaries').upsert({
+      vet_visit_id: visitId,
+      pet_id: petId,
+      lines,
+      manifest,
+      read_document_ids: readIds,
+      model: SUMMARY_MODEL,
+      copy_version: VISIT_SUMMARY_COPY_VERSION,
+    }, { onConflict: 'vet_visit_id' }).select('updated_at').single()
+    if (!error) {
+      const at = (data as { updated_at?: unknown } | null)?.updated_at
+      return { status: 'ok', ...(typeof at === 'string' ? { updatedAt: at } : {}) }
+    }
+    // 129's messages are constants (C-31); the code is read, never logged.
+    const message = typeof error.message === 'string' ? error.message : ''
+    return { status: message.includes('source_gone') ? 'source_gone' : 'write_refused' }
+  } catch {
+    return { status: 'write_refused' }
+  }
+}
+
+async function readAction(admin: SupabaseClient, visitId: string, petId: string, petName: string): Promise<Response> {
+  let row: { lines?: unknown; manifest?: unknown; read_document_ids?: unknown; updated_at?: unknown } | null
+  try {
+    const r = await admin.from('vet_visit_summaries').select('lines, manifest, read_document_ids, updated_at')
+      .eq('vet_visit_id', visitId).eq('pet_id', petId).maybeSingle()
+    if (r.error) return refuse('failed', visitId)
+    row = r.data
+  } catch {
+    return refuse('failed', visitId)
+  }
+  if (!row) {
+    logEvent({ event: 'done', step: 'read', visit: visitId, status: 'no_summary' })
+    return json({ ok: true, summary: null })
+  }
+  const updatedAt = typeof row.updated_at === 'string' ? row.updated_at : undefined
+  const text = await readVisitText(admin, visitId, petId)
+  const linked = await readLinkedFiles(admin, visitId, petId)
+  if (text === 'not_found' || !linked) return refuse('failed', visitId)
+
+  const manifest = (row.manifest && typeof row.manifest === 'object' ? row.manifest : {}) as {
+    notes?: { status?: unknown }; questions?: { status?: unknown }
+    files?: { id?: unknown; status?: unknown; hash?: unknown }[]
+  }
+  const readIds = Array.isArray(row.read_document_ids) ? (row.read_document_ids as string[]) : []
+  const hashes = new Map((Array.isArray(manifest.files) ? manifest.files : [])
+    .filter((f) => f && f.status === 'read' && typeof f.id === 'string' && typeof f.hash === 'string')
+    .map((f) => [f.id as string, f.hash as string]))
+
+  // CUL-3043: every file read must still be here, linked, and hold the same bytes. Only a
+  // CERTAIN answer deletes: the row gone or unlinked, the object not found, or different
+  // bytes. A read that fails for any other reason keeps the summary and says so
+  // (rls-privacy-reviewer finding 1: with AI off, a deleted summary cannot be rewritten).
+  for (const id of readIds) {
+    const d = linked.find((f) => f.id === id)
+    const expected = hashes.get(id)
+    const now = d && expected ? await currentHash(admin, petId, d) : 'gone'
+    if (now === null) return refuse('file_unreadable', visitId)
+    if (now !== expected) {
+      if (updatedAt) await deleteSummary(admin, visitId, petId, updatedAt)
+      return refuse('source_gone', visitId)
+    }
+  }
+
+  const lines = (Array.isArray(row.lines) ? row.lines : []) as StoredLine[]
+  const leftOutIds = new Set((Array.isArray(manifest.files) ? manifest.files : [])
+    .filter((f) => f && f.status === 'left_out' && typeof f.id === 'string').map((f) => f.id as string))
+  const summary = draw(
+    lines,
+    text,
+    manifest.notes?.status === 'read',
+    manifest.questions?.status === 'read',
+    linked.filter((d) => readIds.includes(d.id)).map(fileInfo),
+    linked.filter((d) => leftOutIds.has(d.id)).map(fileInfo),
+    petName,
+  )
+  logEvent({ event: 'done', step: 'read', visit: visitId, lines: lines.length, scan: summary.scan.length })
+  return json({ ok: true, summary })
+}
+
+if (import.meta.main) {
+  Deno.serve(makeHandler({
+    clients(authHeader: string) {
+      return {
+        user: createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+          global: { headers: { Authorization: authHeader } },
+        }),
+        admin: createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!),
+      }
+    },
+  }))
+}

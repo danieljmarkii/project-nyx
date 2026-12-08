@@ -1,6 +1,6 @@
 # Visit summary: requirements
 
-**Version:** 1.0 · **Last Updated:** 2026-12-06 · 🌱 living
+**Version:** 1.0 · **Last Updated:** 2026-12-08 · 🌱 living
 **Status:** ruled for build, dark. One ruling open (§12).
 **Mock:** `docs/culprit-visit-summary-mockups.html` (round 5, exploratory). A build ready round is row 05's first deliverable.
 **Discovery:** `docs/visit-summary-discovery-2026-11.md` and the briefs it names in `docs/research/`. Rulings: [CUL-2782](https://linear.app/projectnyx/issue/CUL-2782).
@@ -231,10 +231,10 @@ No real file has been read by any model. The PM will supply documents. The test 
 
 A half day spike (row 02) settles whether the server can make the pictures. If it can, no new app build is needed.
 
-## 13. Proposed edits to other specs (awaiting the PM)
+## 13. Edits to other specs (all approved by ruling O2, 2026-12-08)
 
-- `docs/nyx-vet-visits-requirements.md`: AC 10 gains one excused reader; G6's "never read by a model" is narrowed to "except on the owner's tap, by the visit summary".
-- `docs/nyx-vet-files-requirements.md`: D8 and §5.3 open for one visit's linked files, chosen on a tap. Files under no visit stay behind D8.
+- `docs/nyx-vet-visits-requirements.md`: AC 10 gains one excused reader; G6's "never read by a model" is narrowed to "except on the owner's tap, by the visit summary". **Written in PR-04 (v1.9).**
+- `docs/nyx-vet-files-requirements.md`: D8 and §5.3 open for one visit's linked files, chosen on a tap. Files under no visit stay behind D8. **Written in PR-04 (v1.1).**
 - `docs/nyx-ask-requirements.md` §6: the stored summary joins the boundary (phase 2).
 - `docs/legal/privacy-policy.md` §3, §6, §7 and `docs/app-privacy-answers.md` (§7.5).
 - The Vet instructions project's team call 4 is narrowed to "no extraction that writes" (phase 3).

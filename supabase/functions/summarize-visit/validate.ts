@@ -1,0 +1,372 @@
+// summarize-visit: every line the model returns is checked against the words it came
+// from, and anything that cannot be traced is dropped (CUL-3024; spec §3 I1 and I3, §7.3;
+// privacy brief §C.2 T4 and T5; migration 129's line shape).
+//
+// THE MODEL SORTS, IT NEVER WRITES (I1). Its tool returns only: a closed `kind`, a
+// `source`, a verbatim `quote`, an optional verbatim `medicine` name inside that quote, and
+// a file index. There is no prose field, so there is nothing for a reassurance, a
+// diagnosis, a cause or a dose sum to ride in (clinical brief §B, items 1, 5, 7, 8, 9).
+// Everything an owner reads that is not a quote is a fixed string in draw.ts.
+//
+// WHAT IS CHECKED, AND WHY EACH CHECK IS HERE
+//   * A notes quote must be an EXACT substring of the notes as read. Not a normalised or
+//     fuzzy match: migration 129's guard uses `strpos`, so anything looser would be
+//     refused at write, and a paraphrase is a change in urgency (§B item 3).
+//   * At least 8 characters (PR-03 reviewer's parked note: a three-character quote would
+//     match almost any later notes and so keep a summary alive after its words left).
+//   * `call` and `opinion` spans are widened by code to whole sentences, and an opinion
+//     takes in a following caveat sentence (text.ts). The model cannot cut a caveat off.
+//   * `opinion` comes only from the notes: a recorded opinion is what the OWNER noted the
+//     vet said (R8). A file cannot carry one into "You noted".
+//   * `medicine` must be a verbatim span inside its own quote, so a gap slot is only ever
+//     filled by words about that medicine (§4.2 item 7). It is stored as the line's
+//     `label`, the exact slice of the notes, so 129's triggers track it like the quote.
+//   * A file line cannot be checked against any text the server holds (privacy brief
+//     §C.3), so it is stored `unchecked: true`, and it is dropped whole if it carries a
+//     link, a phone number, a card fragment, a street address or an amount (§7.3). A file
+//     line never carries a medicine label: an unchecked read never fills or opens a gap.
+//
+// The validator never repairs a line it cannot trace. It drops it and counts the reason;
+// the counts (never the text) are what the log sees.
+
+import { scanCallConditions } from './scan.ts'
+import { widen } from './text.ts'
+
+export const LINE_KINDS = ['found', 'decided', 'call', 'opinion'] as const
+export type ModelKind = typeof LINE_KINDS[number]
+
+/** A stored line: exactly migration 129's closed key set, nothing else. */
+export interface StoredLine {
+  source: 'notes' | 'question' | 'file'
+  kind: 'call' | 'found' | 'decided' | 'question' | 'answer' | 'opinion' | 'file'
+  quote: string
+  label?: string
+  start?: number
+  end?: number
+  page?: number
+  question_id?: string
+  document_id?: string
+  unchecked?: boolean
+}
+
+export const MIN_QUOTE = 8
+export const MAX_QUOTE = 2000
+export const MIN_LABEL = 3
+export const MAX_LABEL = 200
+export const MAX_LINES = 80
+
+export type DropReason =
+  | 'malformed'
+  | 'notes_not_read'
+  | 'quote_short'
+  | 'quote_long'
+  | 'quote_unfound'
+  | 'file_unknown'
+  | 'file_screened'
+  | 'opinion_from_file'
+  | 'duplicate'
+  | 'over_limit'
+  | 'hearsay'
+
+export interface ReadFile { index: number; document_id: string }
+
+export interface Validated {
+  lines: StoredLine[]
+  /** The model's transcription of each photo, for I4's scan only. Never stored or logged. */
+  fileText: Map<string, string>
+  dropped: Partial<Record<DropReason, number>>
+}
+
+// §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
+// Each errs toward dropping: a lost invoice line is cheap, a rendered number is not.
+export const FILE_SCREENS: readonly RegExp[] = [
+  /https?:\/\//i,
+  /\bwww\./i,
+  /\b[a-z0-9-]+\.(?:com|net|org|io|co|ly|app|vet|info|biz|us|uk|ca|au)\b/i,
+  /\b(?:qr|scan (?:the|this) code)\b/i,
+  // A phone number in any country's shape, or a long run of digits (a card, an account).
+  // Run after measured values are set aside (MEASURE), so "temp over 103.5 (39.7 C)" keeps
+  // its threshold (adversarial pass 1) and "912 345 678" is still screened (privacy pass 2).
+  /(?:\+?\d[\s().-]*){7,}/,
+  /\b\d{4}\b[\s-]*\b\d{4}\b/, // a card fragment in groups
+  /(?:x{4}|\*{4}|•{4})/i,
+  /\b(?:visa|mastercard|amex|american express|discover|card ending|ending in|acct|account)\b/i,
+  // A street address: a number, then capitalised words, then a street word. Case-sensitive,
+  // so "in 2 days dr Lee wants a call" keeps its clock.
+  /\b\d{1,6}\s+(?:[A-Z][A-Za-z]+\s){1,3}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Ln|Lane|Dr|Drive|Way|Ct|Court|Pl|Place|Pkwy|Hwy|Suite|Ste|Unit|ST|STREET|AVE|RD|BLVD|DR)\b\.?/,
+  /\b(?:p\.?o\.? box|zip|postcode|postal code)\b/i,
+  /[$£€¥]\s?\d/,
+  /\b\d+[.,]\d{2}\b/,
+  /\b(?:usd|eur|gbp|cad|aud)\b/i,
+  /\b(?:total|subtotal|balance|amount due|paid|payment|invoice no|tax)\b/i,
+]
+
+// I2 for paperwork: a line from a photo that states the pet is well is dropped, whatever the
+// paper says. A note line keeps the owner's own words (quoted under "You noted"), but a
+// photo's words cannot be checked (privacy brief §C.2 T2: small print telling the model to
+// say the pet is healthy). English and Spanish, the fixture's two languages. It errs
+// toward dropping: a lab's "within normal limits" line is lost from the file's section,
+// never shown as the app's word. A call line is never dropped by this screen.
+export const FILE_REASSURANCE = /\b(?:healthy|normal|normally|fine|okay|ok|well|all clear|clear|no concerns?|nothing (?:to worry|concerning|of concern)|unremarkable|wnl|within (?:normal )?limits|no abnormalit(?:y|ies)|routine|sounds? good|looks? good|bar|nsf|negative|stable|resolved|no evidence|sano|sana|saludable|bien|todo bien|sin problemas?|normalidad)\b/i
+
+// A number with its unit, which a call line must keep: a temperature, a weight, a dose, a
+// duration, a percentage.
+const MEASURE = /\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mcg\b|ml\b|mL\b|%|hrs?\b|hours?\b|days?\b|d\b|weeks?\b|wks?\b|months?\b|mins?\b|minutes?\b|times?\b|x\b)/gi
+
+function withoutMeasures(quote: string): { text: string; held: string[] } {
+  const held: string[] = []
+  const text = quote.replace(MEASURE, (m) => { held.push(m); return `\u0000${held.length - 1}\u0000` })
+  return { text, held }
+}
+
+export function screensFile(quote: string): boolean {
+  const { text } = withoutMeasures(quote)
+  return FILE_SCREENS.some((re) => re.test(text))
+}
+
+/** A call line from paperwork is never dropped for carrying a number or a link: dropping
+ *  it would lose a warning (I4). The screened words are cut out instead, so the condition
+ *  still shows and nothing dialable or followable does. */
+export const REDACTED = '[removed]'
+export function redactFile(quote: string): string {
+  const { text, held } = withoutMeasures(quote)
+  let out = text
+  for (const re of FILE_SCREENS) {
+    // Keep the whitespace a match swallowed, so the words around it stay apart.
+    out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'),
+      (m) => REDACTED + (/\s+$/.exec(m)?.[0] ?? ''))
+  }
+  return out.replace(/\u0000(\d+)\u0000/g, (_m, i) => held[Number(i)] ?? '')
+}
+
+function bump(d: Validated['dropped'], r: DropReason): void {
+  d[r] = (d[r] ?? 0) + 1
+}
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+}
+
+/**
+ * Validate the model's tool input against the sources as read. `notes` is null when the
+ * owner left the notes out. Pure.
+ */
+export function validateModelOutput(
+  raw: unknown,
+  notes: string | null,
+  files: readonly ReadFile[],
+): Validated {
+  const out: Validated = { lines: [], fileText: new Map(), dropped: {} }
+  const input = asRecord(raw)
+  const rawLines = Array.isArray(input?.lines) ? (input!.lines as unknown[]) : []
+  const seen = new Set<string>()
+  const fileByIndex = new Map(files.map((f) => [f.index, f]))
+
+  for (const item of rawLines) {
+    if (out.lines.length >= MAX_LINES) { bump(out.dropped, 'over_limit'); continue }
+    const r = asRecord(item)
+    const kind = r?.kind
+    const source = r?.source
+    const quoteRaw = r?.quote
+    if (!r || typeof kind !== 'string' || !(LINE_KINDS as readonly string[]).includes(kind) ||
+        (source !== 'notes' && source !== 'file') || typeof quoteRaw !== 'string') {
+      bump(out.dropped, 'malformed')
+      continue
+    }
+
+    let line: StoredLine | null = null
+    if (source === 'notes') {
+      if (notes === null) { bump(out.dropped, 'notes_not_read'); continue }
+      const quote = quoteRaw
+      if (quote.trim().length < MIN_QUOTE) { bump(out.dropped, 'quote_short'); continue }
+      const at = occurrence(notes, quote, kind as ModelKind)
+      if (at < 0) { bump(out.dropped, 'quote_unfound'); continue }
+      let start = at
+      let end = at + quote.length
+      if (kind === 'call' || kind === 'opinion') {
+        const w = widen(notes, start, end, kind === 'opinion')
+        // A widened span past the cap falls back to the clause around the words the model
+        // pointed at (back to the last comma, colon or semicolon, on to the sentence end),
+        // then to the words themselves, so a call keeps its condition where it can (B8d, R3).
+        if (w.end - w.start <= MAX_QUOTE) {
+          start = w.start
+          end = w.end
+        } else {
+          const back = notes.slice(Math.max(w.start, start - MAX_QUOTE), start)
+          const cut = Math.max(back.lastIndexOf(','), back.lastIndexOf(';'), back.lastIndexOf(':'), back.lastIndexOf('\n'))
+          const cs = cut >= 0 ? start - back.length + cut + 1 : start
+          const ce = w.end - cs <= MAX_QUOTE ? w.end : end
+          start = cs
+          end = ce
+          while (start < end && /\s/.test(notes[start])) start++
+        }
+      }
+      const span = notes.slice(start, end)
+      if (span.length > MAX_QUOTE) { bump(out.dropped, 'quote_long'); continue }
+      // The owner's own questions and pre-visit worries are never the vet's findings or
+      // plan (clinical brief §B item 12; adversarial pass 1, B8a). Two deterministic
+      // backstops behind the prompt: a quote that asks a question, and a quote written
+      // above a "notes from the visit" heading, are never found or decided.
+      if ((kind === 'found' || kind === 'decided') && (/\?["')\]]*\s*$/.test(span) || beforeVisitHeading(notes, start))) {
+        bump(out.dropped, 'hearsay')
+        continue
+      }
+      line = { source: 'notes', kind: kind as ModelKind, quote: span, start, end }
+      const med = r.medicine
+      if (typeof med === 'string' && med.trim().length >= MIN_LABEL && med.length <= MAX_LABEL) {
+        const i = span.toLowerCase().indexOf(med.toLowerCase())
+        if (i >= 0) {
+          // The exact slice of the notes, so the label is the owner's own spelling and
+          // 129's guard finds it with strpos.
+          const label = span.slice(i, i + med.length)
+          if (label.trim().length >= MIN_LABEL) line.label = label
+        }
+      }
+    } else {
+      if (kind === 'opinion') { bump(out.dropped, 'opinion_from_file'); continue }
+      const f = typeof r.file === 'number' ? fileByIndex.get(r.file) : undefined
+      if (!f) { bump(out.dropped, 'file_unknown'); continue }
+      const quote = quoteRaw.trim()
+      if (quote.length < MIN_QUOTE) { bump(out.dropped, 'quote_short'); continue }
+      if (quote.length > MAX_QUOTE) { bump(out.dropped, 'quote_long'); continue }
+      if (kind !== 'call' && FILE_REASSURANCE.test(quote)) { bump(out.dropped, 'file_screened'); continue }
+      let kept = quote
+      if (screensFile(quote)) {
+        if (kind !== 'call') { bump(out.dropped, 'file_screened'); continue }
+        kept = redactFile(quote)
+      }
+      // A paperwork "call" line is a call only when it holds a call shape and does not
+      // stand a call down ("no need to call"). Otherwise it is kept as a pointer to the paper ('file'), never a
+      // headline and never closing the "When to call" gap (adversarial pass 1, B1).
+      const asCall = kind === 'call' && scanCallConditions(kept).length > 0 && !NEGATED_CALL.test(kept)
+      const k: StoredLine['kind'] = kind === 'call' && !asCall ? 'file' : (kind as ModelKind)
+      line = { source: 'file', kind: k, quote: kept, document_id: f.document_id, unchecked: true }
+    }
+
+    const key = `${line.source}|${line.kind}|${line.document_id ?? ''}|${line.quote}`
+    if (seen.has(key)) { bump(out.dropped, 'duplicate'); continue }
+    seen.add(key)
+    out.lines.push(line)
+  }
+
+  const rawText = Array.isArray(input?.file_text) ? (input!.file_text as unknown[]) : []
+  for (const item of rawText) {
+    const r = asRecord(item)
+    const f = r && typeof r.file === 'number' ? fileByIndex.get(r.file) : undefined
+    if (f && typeof r?.text === 'string') {
+      const prev = out.fileText.get(f.document_id) ?? ''
+      out.fileText.set(f.document_id, (prev ? prev + '\n' : '') + r.text.slice(0, 20_000))
+    }
+  }
+
+  // Notes lines in the owner's order; file lines after them, in the order read.
+  out.lines.sort((a, b) => {
+    if (a.source !== b.source) return a.source === 'notes' ? -1 : 1
+    return (a.start ?? 0) - (b.start ?? 0)
+  })
+  return out
+}
+
+/** "No need to come back", "don't need to call": a call shape that stands a call down. */
+export const NEGATED_CALL = /\b(?:no need|don'?t need|do not need|doesn'?t need|does not need|needn'?t|not necessary|not needed|unnecessary)\b/i
+
+/** The first place `quote` occurs in the notes; for a call, the first occurrence whose
+ *  sentence holds a call shape, so an owner's earlier question with the same words never
+ *  takes the vet's instruction's place (adversarial pass 1, B2). */
+const OWNER_QUESTION = /^\W*(?:my |our |i )?(?:question|q:|asked?|ask about|wondering|want(?:ed)? to ask|need to ask|to ask)\b/i
+const ACTION = /\b(?:call|phone|ring|bring|come|go|take|seek|contact|let us know|see|text|hear|get her|get him)\b/i
+
+function occurrence(notes: string, quote: string, kind: ModelKind): number {
+  const first = notes.indexOf(quote)
+  if (first < 0 || kind !== 'call') return first
+  // Prefer the vet's instruction over an owner's question carrying the same words (B2,
+  // S1): a sentence that is not a question, does not open as one, holds a call shape and an
+  // action; then one that is not a question; then the first.
+  let fallback = -1
+  for (let at = first; at >= 0; at = notes.indexOf(quote, at + 1)) {
+    const w = widen(notes, at, at + quote.length, false)
+    const sentence = notes.slice(w.start, w.end)
+    const question = /\?/.test(sentence) || OWNER_QUESTION.test(sentence)
+    if (!question && scanCallConditions(sentence).length > 0 && ACTION.test(sentence)) return at
+    if (!question && fallback < 0) fallback = at
+  }
+  return fallback >= 0 ? fallback : first
+}
+
+const VISIT_HEADING = /^[ \t]*(?:my )?notes? (?:from|during) (?:the )?(?:visit|appointment|appt|exam)(?: itself)?[ \t]*[.:]?[ \t]*$/im
+
+/** True when the notes end in an EMPTY "notes from the visit" heading and `pos` sits above
+ *  it: the owner wrote what to raise and has not yet written what the vet said (ground
+ *  truth §3.1). Only "notes from/during the visit", and only with nothing under it, so a
+ *  plan above an "After the visit:" list is never dropped (adversarial pass 2, R4). */
+export function beforeVisitHeading(notes: string, pos: number): boolean {
+  const m = VISIT_HEADING.exec(notes)
+  if (!m || pos >= m.index) return false
+  return notes.slice(m.index + m[0].length).trim() === ''
+}
+
+export interface QuestionRow { id: string; text: string; answer: string | null; asked: boolean }
+
+const QUESTION_ID = /^[A-Za-z0-9_-]{1,64}$/
+
+/**
+ * The question lines are drawn by code from the visit's own questions, never by the model
+ * (which never sees them). Each stores the question's text as its quote, so 129's triggers
+ * delete the summary when that text is edited away. The noted answer is drawn live at
+ * read time by its id, never stored: an answer as short as "No" cannot meet 129's
+ * three-character floor, and the owner's current answer is the one to show.
+ */
+export function questionLines(questions: readonly QuestionRow[]): StoredLine[] {
+  const out: StoredLine[] = []
+  for (const q of questions) {
+    if (!QUESTION_ID.test(q.id)) continue
+    if (q.text.trim().length < 3 || q.text.length > MAX_QUOTE) continue
+    out.push({ source: 'question', kind: 'question', quote: q.text, question_id: q.id })
+  }
+  return out
+}
+
+/** The questions JSON on a visit or a booking, read defensively (066 / 124's shape). */
+export function parseQuestions(raw: unknown): QuestionRow[] {
+  if (!Array.isArray(raw)) return []
+  const out: QuestionRow[] = []
+  for (const item of raw) {
+    const r = asRecord(item)
+    if (!r || typeof r.id !== 'string' || typeof r.text !== 'string') continue
+    out.push({
+      id: r.id,
+      text: r.text,
+      answer: typeof r.answer === 'string' && r.answer.trim().length > 0 ? r.answer : null,
+      asked: typeof r.asked_at === 'string' && r.asked_at.length > 0,
+    })
+  }
+  return out
+}
+
+/** File lines from I4's scan of a photo's transcription, for call spans no drawn call
+ *  line covers. Each is a whole sentence of the transcription, unchecked, screened like
+ *  any file line. Pure. */
+export function fileCallLines(
+  documentId: string,
+  matches: readonly { sentenceStart: number; sentenceEnd: number }[],
+  text: string,
+  existing: readonly StoredLine[],
+): StoredLine[] {
+  const out: StoredLine[] = []
+  const have = new Set(existing.filter((l) => l.source === 'file' && (l.kind === 'call' || l.kind === 'file') && l.document_id === documentId).map((l) => l.quote))
+  for (const m of matches) {
+    const sentence = text.slice(m.sentenceStart, m.sentenceEnd).trim()
+    const quote = screensFile(sentence) ? redactFile(sentence) : sentence
+    if (quote.length < MIN_QUOTE || quote.length > MAX_QUOTE) continue
+    if (have.has(quote)) continue
+    // A drawn file call line whose quote already holds this sentence covers it.
+    if ([...have].some((q) => q.includes(quote))) continue
+    have.add(quote)
+    // Stored as a pointer ('file'), never a call: the scan's match on a photo's
+    // transcription only says the paper mentions calling. A call line made by code could
+    // carry "No need to come back until next year" into the headline (adversarial pass 1,
+    // B1). draw.ts draws it as a fixed line naming the paper.
+    out.push({ source: 'file', kind: 'file', quote, document_id: documentId, unchecked: true })
+  }
+  return out
+}
