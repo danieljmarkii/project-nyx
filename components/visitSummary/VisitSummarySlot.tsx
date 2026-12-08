@@ -74,6 +74,7 @@ function VisitSummarySlotOn({
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const aiRow = useAiConsentStore((s) => (userId && s.userId === userId ? s.row : undefined));
   const [files, setFiles] = useState<LocalVisitFile[] | null>(null);
+  const [filesFailed, setFilesFailed] = useState(false);
   const [hold, setHold] = useState<RowHold | null>(() => rowHoldFor(userId, visitId));
   const [rowOverride, setRowOverride] = useState<'off' | 'not_asked' | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
@@ -91,9 +92,12 @@ function VisitSummarySlotOn({
   const loadFiles = useCallback(async () => {
     try {
       setFiles(await readVisitFiles(visitId, petId, titleRef.current));
+      setFilesFailed(false);
     } catch {
-      // The phone's own table failed: offer the notes and questions; a file is never guessed at.
+      // The phone's own table failed: offer the notes and questions; a file is never guessed at,
+      // and a stored summary is still read, since its file may be the one the read missed.
       setFiles([]);
+      setFilesFailed(true);
     }
   }, [visitId, petId]);
 
@@ -104,7 +108,14 @@ function VisitSummarySlotOn({
   // What the sheet could send. A visit whose only file is one the server cannot read yet (a PDF,
   // until PR-08b) offers nothing to tick, so it shows no row, as E1 (pm-feature-review).
   const sendable = rows.filter((r) => !r.fixedReason);
-  const hasContent = files === null ? null : sendable.length > 0;
+  // Two questions, kept apart (both reviewers, pass 2): whether a STORED summary may exist is
+  // decided by any source at all, sendable today or not (a file still uploading, a PDF, or a
+  // phone read that failed), so a summary and its call line never vanish while a file syncs.
+  // Whether the ROW may be offered is decided by what the sheet could send.
+  const hasAnySource = files === null && !filesFailed
+    ? null
+    : (notes ?? '').trim().length > 0 || questions.total > 0 || (files ?? []).length > 0 || filesFailed;
+  const hasContent = hasAnySource;
   const { read, reload } = useVisitSummary(hasContent ? visitId : null);
 
   // Re-read on every return to the page (a summary written or deleted elsewhere), but not on the
@@ -191,6 +202,10 @@ function VisitSummarySlotOn({
         }}
       />
     );
+  } else if (read.status === 'none' && sendable.length === 0) {
+    // No summary, and nothing the sheet could send today (a PDF until PR-08b, a file still
+    // uploading): no row, as E1.
+    return null;
   } else {
     body = (
       <View>

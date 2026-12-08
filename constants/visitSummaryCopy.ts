@@ -56,6 +56,7 @@ export const CARD_UPDATE = 'Update the summary';
 export const CARD_READ_EARLIER = 'Read the earlier one';
 export const CARD_FROM_NOTES = 'From your notes';
 export const CARD_FROM_FILE = 'From the file';
+export const CARD_FROM_QUESTION = 'From your noted answer';
 export const CARD_QUOTE_HINT = 'Opens your notes at these words.';
 export const CARD_LOAD_FAILED = "Couldn't load the summary.";
 export const CARD_TRY_AGAIN = 'Try again';
@@ -66,7 +67,9 @@ export function cardFooter(petName: string, read: { notes: boolean; questions: n
   if (read.questions > 0) bits.push('your questions');
   if (read.files > 0) bits.push(read.files === 1 ? '1 file' : `${read.files} files`);
   const from = bits.length === 0 ? '' : ` from ${bits.length === 1 ? bits[0] : `${bits.slice(0, -1).join(', ')} and ${bits[bits.length - 1]}`}`;
-  return `Written by AI${from}. It sorts what you wrote. It can't tell you how ${petName} is doing.`;
+  // Paperwork is not something the owner wrote: "written down" covers both, as the server's
+  // footer says (pm-feature-review pass 2).
+  return `Written by AI${from}. It sorts what was written down. It can't tell you how ${petName} is doing.`;
 }
 
 /** The stale line always carries both of its sentences (build rule 7). */
@@ -183,6 +186,8 @@ export const SOURCE_SAYS = 'The summary says';
 export const SOURCE_SAYS_EARLIER = 'The earlier summary says';
 export const SOURCE_MARKED = 'The marked words are where that line came from.';
 export const SOURCE_REMOVED = 'These words were removed.';
+/** The line's stash is gone (the app restarted): never claim the words were removed. */
+export const SOURCE_REOPEN = 'Open this line from the summary again.';
 export const SOURCE_QUESTION = 'Your question';
 export const SOURCE_ANSWER = 'Your noted answer';
 export const SOURCE_NO_ANSWER = 'No answer noted';

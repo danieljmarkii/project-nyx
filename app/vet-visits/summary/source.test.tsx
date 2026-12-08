@@ -56,7 +56,8 @@ it('a link from outside the app (a key with nothing behind it) draws no "The sum
   const { queryByTestId, getByTestId } = render(<SourceScreen />);
   await settle();
   expect(queryByTestId('source-says')).toBeNull();
-  expect(getByTestId('source-removed')).toBeTruthy();
+  // Never "These words were removed": the screen cannot know that, only that it has no line.
+  expect(getByTestId('source-reopen').props.children).toBe('Open this line from the summary again.');
 });
 
 it('flag off: a way back and nothing else', async () => {

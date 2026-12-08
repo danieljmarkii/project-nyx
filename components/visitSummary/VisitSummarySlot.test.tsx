@@ -135,12 +135,14 @@ describe('the visit page\'s states (§4.5)', () => {
 });
 
 describe('what the sheet could send decides the row (pm-feature-review)', () => {
-  it('a visit whose only file is a PDF offers nothing to tick: no row and no read, as E1', async () => {
+  it('a visit whose only file is a PDF, with no summary: nothing to tick, so no row', async () => {
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
     mockGetAll.mockResolvedValue([{ ...photoRow, mime_type: 'application/pdf' }]);
     const { toJSON } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    // The read still runs (a stored summary may exist: N1); with none, nothing is drawn.
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalled());
     await act(async () => { await Promise.resolve(); });
     expect(toJSON()).toBeNull();
-    expect(mockInvoke).not.toHaveBeenCalled();
   });
 
   it('a PDF beside notes is not counted on the row', async () => {
@@ -148,6 +150,30 @@ describe('what the sheet could send decides the row (pm-feature-review)', () => 
     mockGetAll.mockResolvedValue([{ ...photoRow, mime_type: 'application/pdf' }]);
     const { findByTestId } = slot({ questions: { total: 0, asked: 0 } });
     expect((await findByTestId('summarize-row')).props.accessibilityLabel).toBe('Summarize this visit. Your notes');
+  });
+});
+
+describe('a stored summary never vanishes while its file syncs (both reviewers, pass 2: N1)', () => {
+  it('photo-only visit, the photo unsynced on this phone, a stored summary: the card is drawn', async () => {
+    mockGetAll.mockResolvedValue([{ ...photoRow, synced: 0 }]);
+    const { findByTestId } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    expect(await findByTestId('summary-card')).toBeTruthy();
+  });
+
+  it('the phone\'s file read fails: the stored summary is still read and drawn', async () => {
+    mockGetAll.mockRejectedValue(new Error('sqlite'));
+    const { findByTestId } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    expect(await findByTestId('summary-card')).toBeTruthy();
+  });
+
+  it('no summary and nothing sendable (the photo still uploading): no row', async () => {
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+    mockGetAll.mockResolvedValue([{ ...photoRow, synced: 0 }]);
+    const { queryByTestId } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(queryByTestId('summarize-row')).toBeNull();
+    expect(queryByTestId('visit-summary-slot')).toBeNull();
   });
 });
 

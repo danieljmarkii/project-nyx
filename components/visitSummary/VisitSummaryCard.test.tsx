@@ -101,6 +101,6 @@ describe('VisitSummaryCard', () => {
     const { getByTestId } = render(
       <VisitSummaryCard state={{ kind: 'summary', summary: notesLeftOutFixture(), ...base }} />,
     );
-    expect(getByTestId('summary-card-footer').props.children).toBe("Written by AI. It sorts what you wrote. It can't tell you how Nyx is doing.");
+    expect(getByTestId('summary-card-footer').props.children).toBe("Written by AI. It sorts what was written down. It can't tell you how Nyx is doing.");
   });
 });

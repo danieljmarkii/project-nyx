@@ -34,7 +34,8 @@ import { summaryFixture } from '../../../components/visitSummary/fixtures.testut
 import { useAuthStore } from '../../../store/authStore';
 import { rowHoldFor, useVisitSummaryStore } from '../../../store/visitSummaryStore';
 import { READING } from '../../../constants/visitSummaryCopy';
-import { stashSend } from '../../../lib/visitSummaryHandoff';
+import { stashSend, takeNotesEdit } from '../../../lib/visitSummaryHandoff';
+import { emptyVisitFixture } from '../../../components/visitSummary/fixtures.testutil';
 
 const SEND = { notes: true, questions: false, document_ids: ['d1', 'd2'], fileTitles: ['Nyx - Invoice'] };
 /** What the visit page hands over: an opaque key to the stashed send set, never the set itself. */
@@ -145,4 +146,16 @@ it('failedCopy: every reason says the notes are untouched or what to do, and onl
   expect(failedCopy('offline', false).retry).toBe(true);
   // A changed AI setting would refuse forever: back to the row, which reads both answers again.
   expect(failedCopy('consent_needed', true)).toEqual(expect.objectContaining({ retry: false, title: 'Summaries need your yes again' }));
+});
+
+it('E2: *Add what the vet said* goes back and asks the visit page for its Notes sheet, once', async () => {
+  mockParams = { id: 'v1', mode: 'read' };
+  mockInvoke.mockResolvedValueOnce({ data: { ok: true, summary: emptyVisitFixture() }, error: null });
+  const { findByTestId } = render(<VisitSummaryScreen />);
+  fireEvent.press(await findByTestId('summary-add-notes'));
+  expect(mockBack).toHaveBeenCalled();
+  // The visit page's focus takes the request (app/vet-visits/[id].tsx): once, for this visit.
+  expect(takeNotesEdit('v2')).toBe(false);
+  expect(takeNotesEdit('v1')).toBe(true);
+  expect(takeNotesEdit('v1')).toBe(false);
 });

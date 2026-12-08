@@ -12,7 +12,7 @@ import { fileSourceHref, groupOfDocument } from '../../../lib/visitSummary';
 import { peekLine } from '../../../lib/visitSummaryHandoff';
 import { FlagOffScreen } from './[id]';
 import { reducedMotionNow } from '../../../store/reducedMotionStore';
-import { SOURCE_REMOVED, sourceHeads } from '../../../constants/visitSummaryCopy';
+import { SOURCE_REMOVED, SOURCE_REOPEN, sourceHeads } from '../../../constants/visitSummaryCopy';
 import { visitDocumentLabel } from '../../../components/vetvisits/VisitDetailBody';
 
 // Where a summary line came from (CUL-3026; round 6: D1 to D3; R4, I3; acceptance 4).
@@ -103,7 +103,10 @@ function SourceScreenOn() {
         <ThemedText variant="label" style={styles.eyebrow}>{heads.eyebrow}</ThemedText>
         <ThemedText variant="heading" style={styles.title} accessibilityRole="header" testID="source-title">{heads.title}</ThemedText>
         {view ? <SourceView {...view} /> : null}
-        {!parsed || detail === null ? (
+        {!parsed ? (
+          <ThemedText variant="bodyStrong" style={styles.title} testID="source-reopen">{SOURCE_REOPEN}</ThemedText>
+        ) : null}
+        {parsed && detail === null ? (
           <ThemedText variant="bodyStrong" style={styles.title} testID="source-removed">{SOURCE_REMOVED}</ThemedText>
         ) : null}
       </ScrollView>

@@ -96,7 +96,15 @@ function VisitSummaryScreenOn() {
   const visitId = typeof params.id === 'string' ? params.id : '';
   // The send set the sheet stashed, taken once (C-22). A write link with no stash behind it,
   // which is what any link from outside the app carries, sends nothing and reads instead (B1).
-  const [initialSend] = useState<SendSet | null>(() => (params.mode === 'write' ? takeSend(params.h, visitId) : null));
+  // Taken in a ref on the first render only: a useState initialiser can run twice under
+  // StrictMode, and the second take would find the stash already gone (privacy pass 2 residual).
+  const sendTaken = useRef(false);
+  const initialSendRef = useRef<SendSet | null>(null);
+  if (!sendTaken.current) {
+    sendTaken.current = true;
+    initialSendRef.current = params.mode === 'write' ? takeSend(params.h, visitId) : null;
+  }
+  const initialSend = initialSendRef.current;
   const writing = initialSend !== null;
   const online = useIsOnline();
   const userId = useAuthStore((s) => s.user?.id ?? null);

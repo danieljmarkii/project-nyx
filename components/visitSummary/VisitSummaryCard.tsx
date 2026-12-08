@@ -10,6 +10,7 @@ import { ThemedText } from '../ui/ThemedText';
 import {
   CARD_FROM_FILE,
   CARD_FROM_NOTES,
+  CARD_FROM_QUESTION,
   CARD_LOAD_FAILED,
   CARD_QUOTE_HINT,
   CARD_READ,
@@ -39,6 +40,13 @@ import { cardHeadline, readCounts, tallySpoken, tallyText } from './summaryText'
 //
 // The night ground is NightGround's shipped recipe (the PM's reaction to round 6), sized to the
 // card's own laid out box. The quote and the call line take no line limit (build rule 3).
+
+/** Where a card door's words are: the notes, a question's noted answer, or the paper. */
+function fromLabel(p: SummaryPointer): string {
+  if (p.source === 'file') return CARD_FROM_FILE;
+  if (p.source === 'question') return CARD_FROM_QUESTION;
+  return CARD_FROM_NOTES;
+}
 
 /** The section the card's call lines belong to, as the summary heads it. */
 const CALL_HEADING = 'When to call';
@@ -147,13 +155,13 @@ export function VisitSummaryCard({ state }: { state: VisitSummaryCardState }) {
               key={`scan-${i}`}
               onPress={() => onOpenQuote({ heading: CALL_HEADING, text: l.text, pointer: l.pointer, words: quotedWords(l.text) ?? undefined })}
               accessibilityRole="button"
-              accessibilityLabel={`${l.text} ${l.pointer.source === 'file' ? CARD_FROM_FILE : CARD_FROM_NOTES}.`}
+              accessibilityLabel={`${l.text} ${fromLabel(l.pointer)}.`}
               style={styles.quote}
               testID={`summary-card-scan-${i}`}
             >
               <View style={styles.quoteText}>
                 <ThemedText variant="body" style={styles.quoteWords}>{l.text}</ThemedText>
-                <ThemedText variant="note" style={styles.quoteFrom}>{l.pointer.source === 'file' ? CARD_FROM_FILE : CARD_FROM_NOTES}</ThemedText>
+                <ThemedText variant="note" style={styles.quoteFrom}>{fromLabel(l.pointer)}</ThemedText>
               </View>
               <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                 <ChevronRight size={CHEVRON_SIZE} color={colorRoles.action.onNight} strokeWidth={2} />
