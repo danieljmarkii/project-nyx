@@ -53,6 +53,7 @@
 
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { fetchWithTimeout } from './http.ts'
+import { checkedDownload, eventPhotoShape, isStorageKey, storageKeyRefusal, type KeyShape } from './storageKey.ts'
 // Engines v3 (PR-11a, CUL-1267): the rollout flag, read fail-closed for the record's owner,
 // and the one writer of every stamp migration 075 added (the rule is on engineStamps.ts).
 import { isEngineKeyOn, type EngineFlags, type EngineKey } from './engineFlags.ts'
@@ -1650,15 +1651,26 @@ async function blobToImagePart(blob: Blob): Promise<ImagePart> {
 // transient.
 // Exported for the AC-13 test (B-228 A8): a fixture asserts that with forceTransform the
 // ONLY storage access is the stripping transform — no raw-original download path exists.
+//
+// `shape` (CUL-1456): the exact key a photo of this pet may have, `{petId}/{folder}/{uuid}.{ext}`
+// for the VERIFIED pet. A key of any other shape is never sent to Storage (a `..` or
+// `%2e%2e` segment would otherwise walk the service role into another account's folder); it
+// returns null, so the run takes the honest photoUnreadable degrade and the contextual flags,
+// which never read the photo, still escalate.
 export async function fetchUsableImageBlob(
   adminClient: SupabaseClient,
   path: string,
+  shape: KeyShape,
   functionName: string,
   forceTransform = false,
 ): Promise<Blob | null> {
-  const bucket = adminClient.storage.from('nyx-event-attachments')
+  const bucket = 'nyx-event-attachments'
+  if (!isStorageKey(path, shape)) {
+    console.warn(`${functionName}: photo key refused (${storageKeyRefusal(path, shape)})`)
+    return null
+  }
   if (!forceTransform) {
-    const { data, error } = await bucket.download(path)
+    const { data, error } = await checkedDownload(adminClient, bucket, path, shape)
     if (error || !data) throw new Error(`Storage download failed for ${path}: ${error?.message ?? 'no data'}`)
     if (data.size > 0 && data.size <= MAX_CLAUDE_IMAGE_BYTES) return data
     // Oversized (or zero-byte): fall through to the server-side downscale below.
@@ -1666,7 +1678,7 @@ export async function fetchUsableImageBlob(
 
   // Transform-only fetch — the ONLY download when forceTransform is set (so there is no
   // raw-original access path at all; AC-13), and the oversized fallback otherwise.
-  const { data: resized, error: resizeErr } = await bucket.download(path, {
+  const { data: resized, error: resizeErr } = await checkedDownload(adminClient, bucket, path, shape, {
     transform: { width: DOWNSCALE_EDGE_PX, height: DOWNSCALE_EDGE_PX, resize: 'contain' },
   })
   if (resizeErr || !resized) {
@@ -2305,6 +2317,9 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       .order('sort_order', { ascending: true })
 
     const photoPaths = (attachments ?? []).map((a) => a.storage_path as string)
+    // The one key shape a photo of this pet may have (CUL-1456): the pet the ownership-scoped
+    // read at step 1 returned, never a body value.
+    const photoShape = eventPhotoShape(petId)
     const hasPhoto = photoPaths.length > 0
     hasPhotoForFailure = hasPhoto
 
@@ -2587,7 +2602,7 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       // any encoding.
       const fetched = await Promise.all(
         photoPaths.slice(0, MAX_PHOTOS_PER_ANALYSIS).map((path) =>
-          fetchUsableImageBlob(adminClient, path, descriptor.functionName, forceTransform)
+          fetchUsableImageBlob(adminClient, path, photoShape, descriptor.functionName, forceTransform)
         ),
       )
       const usableBlobs = fetched.filter((b): b is Blob => b !== null)

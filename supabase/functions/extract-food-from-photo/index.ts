@@ -18,6 +18,7 @@
 // account's row — including the catch-block 'failed' status stamp.
 
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { checkedDownload, foodPhotoShape, isStorageKey } from '../_shared/storageKey.ts'
 import { readAiBoundaryConsent } from '../_shared/aiConsent.ts'
 // B-351 Phase A PR 2 — the shared protein-keying module (lib/protein.ts) is the
 // single source of truth for how a protein name is keyed everywhere. Imported by
@@ -280,14 +281,17 @@ export async function blobToBase64(blob: Blob): Promise<string> {
 // throws (a real, retryable error), matching the prior behaviour. The worst case
 // of the transform is "degrades exactly like before"; it introduces no new
 // failure mode.
-export async function fetchUsableImageBlob(adminClient: SupabaseClient, path: string): Promise<Blob | null> {
-  const bucket = adminClient.storage.from('nyx-food-photos')
-  const { data, error } = await bucket.download(path)
+export async function fetchUsableImageBlob(adminClient: SupabaseClient, path: string, foodItemId: string): Promise<Blob | null> {
+  // CUL-1456: checked again here, not only in the handler's validateFoodPhotoPaths, so this
+  // function cannot be reached with an unchecked key by a later caller.
+  const shape = foodPhotoShape(foodItemId)
+  const bucket = 'nyx-food-photos'
+  const { data, error } = await checkedDownload(adminClient, bucket, path, shape)
   if (error || !data) throw new Error(`Storage download failed for ${path}: ${error?.message ?? 'no data'}`)
   if (data.size > 0 && data.size <= MAX_CLAUDE_IMAGE_BYTES) return data
 
   // Oversized (or zero-byte): try a server-side downscale.
-  const { data: resized, error: resizeErr } = await bucket.download(path, {
+  const { data: resized, error: resizeErr } = await checkedDownload(adminClient, bucket, path, shape, {
     transform: { width: DOWNSCALE_EDGE_PX, height: DOWNSCALE_EDGE_PX, resize: 'contain' },
   })
   if (resizeErr || !resized) {
@@ -457,14 +461,11 @@ export function computeResetsAt(cap: 'daily' | 'monthly', nowMs: number): string
 // with food_item_id === foodId, so this is byte-identical for the real client.
 // Pure + exported for the unit test.
 export function validateFoodPhotoPaths(foodItemId: string, paths: string[]): boolean {
-  const prefix = `${foodItemId}/`
-  return paths.every((p) =>
-    typeof p === 'string' &&
-    p.startsWith(prefix) &&
-    !p.includes('..') &&
-    !p.includes('\\') &&
-    !p.startsWith('/'),
-  )
+  // CUL-1456: the exact shape `{foodItemId}/{name}.jpg`, through the one key check every
+  // service-role read uses. The substring test this replaced let `%2e%2e` through, which the URL
+  // parser collapses into `..` before the request leaves.
+  const shape = foodPhotoShape(foodItemId)
+  return paths.every((p) => isStorageKey(p, shape))
 }
 
 // ── FR-6 ownership gate (B-354 PR 3 / closes B-343's server half) ─────────────
@@ -656,7 +657,7 @@ const handler = async (req: Request): Promise<Response> => {
     //    encoding. A photo that can't be brought under the cap becomes null and is
     //    dropped from the extraction set (rare — requires the transform to fail).
     const fetched = await Promise.all(
-      photo_paths.map((path) => fetchUsableImageBlob(adminClient, path)),
+      photo_paths.map((path) => fetchUsableImageBlob(adminClient, path, food_item_id)),
     )
     const imageBlobs = fetched.filter((b): b is Blob => b !== null)
     // Every photo was unreadable/over-cap — nothing to extract from. Degrade to a

@@ -233,7 +233,7 @@ class FakeQuery {
     }
     if (this.table === 'event_attachments') {
       const created_at = w.photoUploadedAt === undefined ? '2026-09-26T08:00:30+00:00' : w.photoUploadedAt
-      return { data: w.noPhoto ? [] : [{ id: ATTACHMENT_ID, storage_path: 'pet-1/evt-1/a.jpg', created_at }], error: null }
+      return { data: w.noPhoto ? [] : [{ id: ATTACHMENT_ID, storage_path: 'pet-1/evt-1/0f8e7d6c-5b4a-4938-8271-605f4e3d2caa.jpg', created_at }], error: null }
     }
     if (this.table === 'app_config') {
       return w.appConfig === 'error' ? { data: null, error: { message: 'app_config unreachable' } } : { data: w.appConfig ?? [], error: null }

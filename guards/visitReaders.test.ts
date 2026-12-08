@@ -461,8 +461,6 @@ const DYNAMIC_FROM_ALLOWED: Record<string, string> = {
     'The deletion cascade iterates a hardcoded table list to purge storage paths. ' +
     'It is the one place that SHOULD reach every table, visits included — that is ' +
     'AC 12, and the probe verifies it leaves zero rows.',
-  'supabase/functions/extract-medication-from-photo/index.ts':
-    'A Storage bucket constant, not a table.',
 };
 
 // ── The detector ─────────────────────────────────────────────────────────────

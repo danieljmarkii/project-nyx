@@ -26,16 +26,19 @@
 // from the user-scoped, RLS-gated `event_attachments` enumeration of the ALREADY-verified
 // owner's pet (RLS binds each row to `pet_id IN (owner's pets)`; ownership is re-checked →
 // 404 before the pull) — never a request-supplied path. NB the RLS binds the attachment
-// ROW to the pet, not the free-text `storage_path` column to a `${pet_id}/` prefix, so the
-// path itself is not cryptographically pet-bound; today that is not exploitable (paths are
-// 3×UUIDv4 and unguessable, and the bucket's own read policy is already broader), but a
-// prefix-binding CHECK is a backlog hardening (rls-privacy-reviewer, PR 7). Photos are
+// ROW to the pet, not the free-text `storage_path` column, and migration 025's prefix CHECK does
+// not bind the object either: storage-js puts the key in the URL unencoded, so a `..` or `%2e%2e`
+// segment after a valid `${pet_id}/` prefix walks the service role into another account's folder
+// (CUL-1456, which corrected the earlier "not exploitable" note here). So every download goes
+// through `_shared/storageKey.ts`, which refuses any key that is not exactly
+// `{verified pet}/{folder}/{uuid}.{ext}` before Storage is called. Photos are
 // fetched through the EXIF-stripping/downscaling image transform (never the raw original)
 // and embedded as data: URIs; NO signed URL is minted or persisted, and there is still NO
 // Storage write. The service-role Storage WRITE (immutable snapshot) arrives in PR 6.
 
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { readEngineFlags } from '../_shared/engineFlagsRead.ts'
+import { checkedDownload, eventPhotoShape, type KeyShape } from '../_shared/storageKey.ts'
 import { resolveAllowlistFlagFromRows } from '../_shared/flags.ts'
 import { isVetChannel, type ReportVetContactInput } from './vetContacts.ts'
 // CUL-975's paged reader, lifted to _shared/ by Engines v3 PR-09 (CUL-989) so generate-signal
@@ -1080,9 +1083,11 @@ export function bytesToBase64(bytes: Uint8Array): string {
  * from an RLS-scoped enumeration of the VERIFIED owner's pet (event_attachments, RLS by ownership),
  * never a request-supplied path. No signed URL is minted or persisted (AC-7). Paths are never logged.
  */
-async function fetchStrippedPhotoDataUri(adminClient: SupabaseClient, path: string): Promise<string | null> {
+async function fetchStrippedPhotoDataUri(adminClient: SupabaseClient, path: string, shape: KeyShape): Promise<string | null> {
   try {
-    const { data, error } = await adminClient.storage.from('nyx-event-attachments').download(path, {
+    // CUL-1456: only a key of exactly this pet's photo shape reaches Storage. A refused
+    // key reads as a failed transform: the disclosed placeholder, never another account's photo.
+    const { data, error } = await checkedDownload(adminClient, 'nyx-event-attachments', path, shape, {
       transform: {
         width: PHOTO_EMBED_EDGE_PX,
         height: PHOTO_EMBED_EDGE_PX,
@@ -1117,6 +1122,7 @@ async function fetchStrippedPhotoDataUri(adminClient: SupabaseClient, path: stri
 export async function embedIncidentPhotos(
   adminClient: SupabaseClient,
   photos: IncidentPhoto[],
+  petId: string,
 ): Promise<{ total: number; embedded: number; omitted: number }> {
   const total = photos.length
   if (total === 0) return { total: 0, embedded: 0, omitted: 0 }
@@ -1127,7 +1133,7 @@ export async function embedIncidentPhotos(
   for (const p of order) {
     if (attempts >= MAX_EMBEDDED_PHOTOS) break
     attempts++
-    const uri = await fetchStrippedPhotoDataUri(adminClient, p.storagePath)
+    const uri = await fetchStrippedPhotoDataUri(adminClient, p.storagePath, eventPhotoShape(petId))
     if (uri) {
       p.dataUri = uri
       embedded++
@@ -1283,7 +1289,7 @@ export async function generateReportForPet(
   //    original) and setting its data: URI in place; renderReport then bakes them into the HTML/PDF.
   let photoStats = { total: snapshot.incidentPhotos.length, embedded: 0, omitted: snapshot.incidentPhotos.length }
   if (adminClient && snapshot.incidentPhotos.length > 0) {
-    photoStats = await embedIncidentPhotos(adminClient, snapshot.incidentPhotos)
+    photoStats = await embedIncidentPhotos(adminClient, snapshot.incidentPhotos, petId)
   }
   // VR2-17 (CUL-2297): the v2 path builds ONE document and lays it out twice, the printed page
   // (`html`, what the PDF and every caller before the preview read) and the phone reflow

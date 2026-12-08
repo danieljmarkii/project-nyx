@@ -23,6 +23,7 @@ import {
   resolveCaps,
   computeResetsAt,
   validateFoodPhotoPaths,
+  fetchUsableImageBlob,
   resolveFoodOwnership,
   type ExtractionResult,
   type FunctionCaps,
@@ -639,4 +640,54 @@ Deno.test('blobToBase64 — handles empty blob', async () => {
   const blob = new Blob([new Uint8Array([])])
   const result = await blobToBase64(blob)
   assertStrictEquals(result, '')
+})
+
+// CUL-1456: a recording fake for the service-role Storage client.
+function storageRecorder() {
+  const calls: string[] = []
+  const client = {
+    storage: {
+      from: (_b: string) => ({
+        download: (path: string) => {
+          calls.push(path)
+          return Promise.resolve({ data: new Blob([new Uint8Array(4)]), error: null })
+        },
+      }),
+    },
+  }
+  // deno-lint-ignore no-explicit-any
+  return { client: client as any, calls }
+}
+const K_OWN = '11111111-1111-4111-8111-111111111111'
+const K_OTHER = '44444444-4444-4444-8444-444444444444'
+
+const FOOD_HOSTILE = [
+  `${K_OWN}/../${K_OTHER}/0-front.jpg`,
+  `${K_OWN}/%2e%2e/${K_OTHER}/0-front.jpg`,
+  `${K_OWN}/.%2E/${K_OTHER}/0-front.jpg`,
+  `${K_OTHER}/0-front.jpg`,
+]
+for (const key of FOOD_HOSTILE) {
+  const label = key.replace(/[0-9a-f-]{36}/g, 'ID')
+  Deno.test(`CUL-1456 — validateFoodPhotoPaths refuses ${label}`, () => {
+    assertStrictEquals(validateFoodPhotoPaths(K_OWN, [key]), false)
+  })
+  Deno.test(`CUL-1456 — fetchUsableImageBlob refuses ${label} with no Storage call`, async () => {
+    const { client, calls } = storageRecorder()
+    let threw = false
+    try {
+      await fetchUsableImageBlob(client, key, K_OWN)
+    } catch {
+      threw = true
+    }
+    assertStrictEquals(threw, true)
+    assertEquals(calls, [])
+  })
+}
+
+Deno.test('CUL-1456 — the real client food keys still pass', async () => {
+  assertStrictEquals(validateFoodPhotoPaths(K_OWN, [`${K_OWN}/0-front.jpg`, `${K_OWN}/1-qab12cd34-ingredients.jpg`]), true)
+  const { client, calls } = storageRecorder()
+  await fetchUsableImageBlob(client, `${K_OWN}/0-front.jpg`, K_OWN)
+  assertEquals(calls, [`${K_OWN}/0-front.jpg`])
 })

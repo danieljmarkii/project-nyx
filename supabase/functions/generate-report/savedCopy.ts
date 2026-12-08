@@ -24,6 +24,7 @@
 // and `markKept` carries its result into the keep's one UPDATE without reading it (CUL-2436).
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { checkedDownload, savedCopyShape } from '../_shared/storageKey.ts'
 import type { KeepLead, KeepRefusal } from './aiLead/run.ts'
 
 export const VET_REPORTS_BUCKET = 'nyx-vet-reports'
@@ -160,7 +161,7 @@ export interface SavedCopyIO {
   deleteDrafts(ids: string[]): Promise<boolean>
   /** 'error' on a failed read; null when no row of this pet and maker has the id. */
   readRow(id: string): Promise<StoredRow | null | 'error'>
-  download(path: string): Promise<Uint8Array | null>
+  readCopy(path: string): Promise<Uint8Array | null>
   /** The keep: ONE statement that turns the draft kept and settles its lead (`lead`, CUL-2436). */
   markKept(id: string, via: SharedVia, atIso: string, sha: string, lead: KeepLead): Promise<boolean>
   restamp(id: string, via: SharedVia, atIso: string): Promise<boolean>
@@ -238,8 +239,9 @@ export function savedCopyIO(admin: SupabaseClient, key: CopyKey): SavedCopyIO {
       }
       return (data as StoredRow | null) ?? null
     },
-    download: async (path) => {
-      const { data, error } = await bucket().download(path)
+    readCopy: async (path) => {
+      // CUL-1456: only `{this pet}/{uuid}.html` reaches Storage (migration 113's row key).
+      const { data, error } = await checkedDownload(admin, VET_REPORTS_BUCKET, path, savedCopyShape(key.petId))
       if (error || !data) {
         warn('download failed', error)
         return null
@@ -422,7 +424,7 @@ export async function keepCopy(
   // freeze a kept row over a file that is about to go.
   const created = Date.parse(row.created_at)
   if (!Number.isFinite(created) || io.now() - created > KEEP_WINDOW_MS) return { status: 409, body: { error: 'Saved copy expired' } }
-  const bytes = await io.download(row.storage_path)
+  const bytes = await io.readCopy(row.storage_path)
   if (bytes === null || (await sha256Hex(bytes)) !== row.content_sha256) {
     return { status: 409, body: { error: 'Saved copy unavailable' } }
   }
@@ -469,14 +471,14 @@ export type OpenOutcome =
   | { status: 400 | 404 | 409 | 500; body: { error: string } }
 
 /** The stored HTML of one kept copy, exactly as it was sent, or a refusal that shows nothing. */
-export async function openCopy(io: Pick<SavedCopyIO, 'readRow' | 'download'>, req: { reportId: string | null }): Promise<OpenOutcome> {
+export async function openCopy(io: Pick<SavedCopyIO, 'readRow' | 'readCopy'>, req: { reportId: string | null }): Promise<OpenOutcome> {
   if (req.reportId === null) return { status: 400, body: { error: 'reportId required' } }
   const row = await io.readRow(req.reportId)
   if (row === 'error') return { status: 500, body: { error: 'Saved copy could not be read' } }
   // A draft is not a sent report: it answers as a missing id does.
   if (row === null || row.status !== 'kept') return { status: 404, body: { error: 'Saved copy not found' } }
   if (row.content_sha256 === null) return { status: 409, body: { error: 'Saved copy unavailable' } }
-  const bytes = await io.download(row.storage_path)
+  const bytes = await io.readCopy(row.storage_path)
   // A failed download may be a passing Storage error: 500, which the app offers to retry. Only a
   // file that is no longer the one sent is 409, which it does not.
   if (bytes === null) return { status: 500, body: { error: 'Saved copy could not be read' } }

@@ -41,20 +41,28 @@ import {
   type AnalysisReadFields,
   type Recommendation,
 } from './incident-analysis.ts'
+import { eventPhotoShape } from './storageKey.ts'
 
 // ── fetchUsableImageBlob — the transform-only opt-in (B-228 A8, §6.2.4 / AC-13) ─────
 // A recording fake storage client: every download(path, opts?) is logged so a test can
 // assert WHICH access paths were exercised. A small blob is under Claude's cap; a
 // transform download returns a re-encoded (metadata-stripped) small blob.
 
+const PET = '11111111-1111-4111-8111-111111111111'
+const EVT = '22222222-2222-4222-8222-222222222222'
+const ATT = '33333333-3333-4333-8333-333333333333'
+const OTHER_PET = '44444444-4444-4444-8444-444444444444'
+const SHAPE = eventPhotoShape(PET)
+const OK_PATH = `${PET}/${EVT}/${ATT}.jpg`
+
 function fakeStorage(opts: { rawSize: number; transformSize: number }) {
-  const calls: { transform: boolean }[] = []
+  const calls: { transform: boolean; path: string }[] = []
   const client = {
     storage: {
       from: (_bucket: string) => ({
-        download: (_path: string, o?: { transform?: unknown }) => {
+        download: (path: string, o?: { transform?: unknown }) => {
           const isTransform = !!o?.transform
-          calls.push({ transform: isTransform })
+          calls.push({ transform: isTransform, path })
           const size = isTransform ? opts.transformSize : opts.rawSize
           return Promise.resolve({ data: new Blob([new Uint8Array(size)], { type: 'image/jpeg' }), error: null })
         },
@@ -69,7 +77,7 @@ Deno.test('fetchUsableImageBlob — forceTransform: the ONLY storage access is t
   // A SMALL photo — the case the shipped path serves RAW. Under forceTransform it must still
   // never touch the raw download: the sole access is the EXIF/GPS-stripping transform.
   const { client, calls } = fakeStorage({ rawSize: 1024, transformSize: 1024 })
-  const blob = await fetchUsableImageBlob(client, 'p/a.jpg', 'ask', true)
+  const blob = await fetchUsableImageBlob(client, OK_PATH, SHAPE, 'ask', true)
   assertEquals(calls.length, 1)
   assertStrictEquals(calls[0].transform, true) // the transform, never the raw original
   assertStrictEquals(blob !== null, true)
@@ -77,7 +85,7 @@ Deno.test('fetchUsableImageBlob — forceTransform: the ONLY storage access is t
 
 Deno.test('fetchUsableImageBlob — default (forceTransform off): a small photo is downloaded RAW (detail-screen path unchanged)', async () => {
   const { client, calls } = fakeStorage({ rawSize: 1024, transformSize: 1024 })
-  const blob = await fetchUsableImageBlob(client, 'p/a.jpg', 'analyze-vomit')
+  const blob = await fetchUsableImageBlob(client, OK_PATH, SHAPE, 'analyze-vomit')
   assertEquals(calls.length, 1)
   assertStrictEquals(calls[0].transform, false) // raw-for-small: byte-identical to the shipped fetch
   assertStrictEquals(blob !== null, true)
@@ -86,10 +94,29 @@ Deno.test('fetchUsableImageBlob — default (forceTransform off): a small photo 
 Deno.test('fetchUsableImageBlob — default: an OVERSIZED photo falls through raw → transform (unchanged)', async () => {
   const OVER = 6_000_000 // over MAX_CLAUDE_IMAGE_BYTES
   const { client, calls } = fakeStorage({ rawSize: OVER, transformSize: 1024 })
-  const blob = await fetchUsableImageBlob(client, 'p/big.jpg', 'analyze-vomit')
+  const blob = await fetchUsableImageBlob(client, OK_PATH, SHAPE, 'analyze-vomit')
   assertEquals(calls.map((c) => c.transform), [false, true]) // raw attempt, then the downscale
   assertStrictEquals(blob !== null, true)
 })
+
+// CUL-1456: a key that walks out of this event's folder never reaches Storage, on either the
+// raw path or the Ask transform-only path. It degrades to null (photoUnreadable), never a throw.
+const HOSTILE_EVENT_KEYS = [
+  `${PET}/../${OTHER_PET}/${EVT}/${ATT}.jpg`,
+  `${PET}/%2e%2e/${OTHER_PET}/${ATT}.jpg`,
+  `${PET}/${EVT}/%2e%2e/${ATT}.jpg`,
+  `${OTHER_PET}/${EVT}/${ATT}.jpg`,
+]
+for (const forceTransform of [false, true]) {
+  for (const key of HOSTILE_EVENT_KEYS) {
+    Deno.test(`fetchUsableImageBlob — refuses ${key.replace(/[0-9a-f-]{36}/g, 'ID')} (forceTransform ${forceTransform}) with no Storage call`, async () => {
+      const { client, calls } = fakeStorage({ rawSize: 1024, transformSize: 1024 })
+      const blob = await fetchUsableImageBlob(client, key, SHAPE, 'analyze-vomit', forceTransform)
+      assertStrictEquals(blob, null)
+      assertEquals(calls.length, 0)
+    })
+  }
+}
 
 // ── applyEscalationFloor — the mechanism a descriptor cannot weaken ───────────
 

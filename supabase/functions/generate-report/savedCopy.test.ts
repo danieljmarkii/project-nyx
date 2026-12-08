@@ -116,7 +116,7 @@ function fakeIO(opts: { failInsert?: boolean; failUpload?: boolean; failStamp?: 
       const r = rows.get(id)
       return r ? { status: r.status, storage_path: r.storage_path, content_sha256: r.content_sha256, created_at: r.created_at, shared_at: r.shared_at } : null
     },
-    download: async (path) => objects.get(path) ?? null,
+    readCopy: async (path) => objects.get(path) ?? null,
     markKept: async (id, via, at, sha, lead) => {
       // One statement, as savedCopyIO's: the WHERE (draft, hash, every pinned lead column), then
       // the lead's settled columns and the keep together.
@@ -839,4 +839,45 @@ Deno.test('PR-23b R6: a keep request never carries photos left out; the kept cop
   const k = parseKeepRequest({ mode: 'keep', reportId: ID, sharedVia: 'mail', photosLeftOut: [ID] } as Parameters<typeof parseKeepRequest>[0])
   assert.ok(k)
   assert.deepEqual(Object.keys(k).sort(), ['reportId', 'sharedAt', 'sharedVia'])
+})
+
+// CUL-1456: a recording fake for the service-role Storage client.
+function storageRecorder() {
+  const calls: string[] = []
+  const client = {
+    storage: {
+      from: (_b: string) => ({
+        download: (path: string) => {
+          calls.push(path)
+          return Promise.resolve({ data: new Blob([new Uint8Array(4)]), error: null })
+        },
+      }),
+    },
+  }
+  // deno-lint-ignore no-explicit-any
+  return { client: client as any, calls }
+}
+const K_OWN = '11111111-1111-4111-8111-111111111111'
+const K_OTHER = '44444444-4444-4444-8444-444444444444'
+
+const K_REPORT = '55555555-5555-4555-8555-555555555555'
+for (const key of [
+  `${K_OWN}/../${K_OTHER}/${K_REPORT}.html`,
+  `${K_OWN}/%2e%2e/${K_OTHER}/${K_REPORT}.html`,
+  `${K_OTHER}/${K_REPORT}.html`,
+]) {
+  Deno.test(`CUL-1456 — savedCopyIO.readCopy refuses ${key.replace(/[0-9a-f-]{36}/g, 'ID')} with no Storage call`, async () => {
+    const { client, calls } = storageRecorder()
+    const io = savedCopyIO(client, { petId: K_OWN, uid: K_OTHER })
+    assert.equal(await io.readCopy(key), null)
+    assert.deepEqual(calls, [])
+  })
+}
+
+Deno.test('CUL-1456 — savedCopyIO.readCopy reads the row key savedCopyPath builds', async () => {
+  const { client, calls } = storageRecorder()
+  const io = savedCopyIO(client, { petId: K_OWN, uid: K_OTHER })
+  const key = savedCopyPath(K_OWN, K_REPORT)
+  assert.ok(await io.readCopy(key))
+  assert.deepEqual(calls, [key])
 })
