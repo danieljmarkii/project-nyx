@@ -20,7 +20,7 @@ import {
   cardFooter,
   staleLine,
 } from '../../constants/visitSummaryCopy';
-import type { DrawnSummary } from '../../lib/visitSummary';
+import type { DrawnSummary } from '../../lib/visitSummaryModel';
 import { cardHeadline, readCounts, tallySpoken, tallyText } from './summaryText';
 
 // The visit page's summary card (round 6: A2 to A4, E3, E10 to E12; spec §4.1 step 5, §4.3).

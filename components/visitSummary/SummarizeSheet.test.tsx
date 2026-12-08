@@ -1,0 +1,74 @@
+// The Summarize sheet (CUL-3026; round 6: B2, B3; R1; build rule 2; the PM's reaction to round 6:
+// an over-limit file is drawn unticked with its reason in the same VoiceOver stop).
+
+import { fireEvent, render } from '@testing-library/react-native';
+import { SummarizeSheet } from './SummarizeSheet';
+import { tickRowsFor, type LocalVisitFile } from '../../lib/visitSummaryModel';
+
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+
+const file = (groupId: string, title: string, extra: Partial<LocalVisitFile> = {}): LocalVisitFile => ({
+  groupId, title, ids: [`${groupId}-1`], pages: 1, kind: 'photo', uploaded: true, ...extra,
+});
+
+function renderSheet(files: LocalVisitFile[], onSummarize = jest.fn()) {
+  const rows = tickRowsFor({ notes: 'x'.repeat(2290), questionCount: 2, files });
+  const utils = render(
+    <SummarizeSheet
+      visible
+      title="Summarize Sep 16"
+      rows={rows}
+      notesLength={2290}
+      questions={{ total: 2, asked: 2 }}
+      onSummarize={onSummarize}
+      onCancel={jest.fn()}
+    />,
+  );
+  return { ...utils, onSummarize };
+}
+
+describe('SummarizeSheet', () => {
+  it('B2: every row ticked, each one checkbox stop, and the foot names exactly what is sent', () => {
+    const { getByTestId } = renderSheet([file('g1', 'Nyx - Invoice')]);
+    const notes = getByTestId('tick-notes');
+    expect(notes.props.accessibilityRole).toBe('checkbox');
+    expect(notes.props.accessibilityState).toEqual({ checked: true, disabled: false });
+    expect(notes.props.accessibilityLabel).toBe('Your notes, About 2,300 characters, ticked');
+    expect(getByTestId('tick-questions').props.accessibilityLabel).toBe('Your 2 questions, Both marked asked, ticked');
+    expect(getByTestId('tick-file:g1').props.accessibilityLabel).toBe('Nyx - Invoice, Photo · 1 page, ticked');
+    expect(getByTestId('summarize-sheet-foot').props.children).toBe(
+      "Sent to Anthropic's AI to write the summary: your notes, your questions and Nyx - Invoice. Paperwork can name the people who wrote it.",
+    );
+  });
+
+  it('a PDF is drawn unticked and dimmed, its reason read in the same stop, and left out of the foot', () => {
+    const { getByTestId } = renderSheet([file('g1', 'Lab results', { kind: 'pdf' })]);
+    const row = getByTestId('tick-file:g1');
+    expect(row.props.accessibilityState).toEqual({ checked: false, disabled: true });
+    expect(row.props.accessibilityLabel).toBe("Lab results, Can't be read yet: PDFs are coming., dimmed");
+    expect(getByTestId('summarize-sheet-foot').props.children).not.toContain('Lab results');
+  });
+
+  it('unticking a row takes it out of the foot and out of what Summarize sends', () => {
+    const { getByTestId, onSummarize } = renderSheet([file('g1', 'Nyx - Invoice')]);
+    fireEvent.press(getByTestId('tick-file:g1'));
+    expect(getByTestId('summarize-sheet-foot').props.children).not.toContain('Nyx - Invoice');
+    fireEvent.press(getByTestId('summarize-sheet-go'));
+    expect(onSummarize).toHaveBeenCalledWith({ notes: true, questions: true, document_ids: [], fileTitles: [] });
+  });
+
+  it('untick everything: Summarize is disabled and the foot says why', () => {
+    const { getByTestId, onSummarize } = renderSheet([]);
+    fireEvent.press(getByTestId('tick-notes'));
+    fireEvent.press(getByTestId('tick-questions'));
+    expect(getByTestId('summarize-sheet-foot').props.children).toBe('Tick at least one thing to read.');
+    expect(getByTestId('summarize-sheet-go').props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(getByTestId('summarize-sheet-go'));
+    expect(onSummarize).not.toHaveBeenCalled();
+  });
+
+  it('a reason takes no line limit (build rule 3)', () => {
+    const { getByText } = renderSheet([file('g1', 'Lab results', { kind: 'pdf' })]);
+    expect(getByText("Can't be read yet: PDFs are coming.").props.numberOfLines).toBeUndefined();
+  });
+});

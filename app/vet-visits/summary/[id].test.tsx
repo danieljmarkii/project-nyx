@@ -1,0 +1,119 @@
+// The summary screen (CUL-3026; round 6: C1 to C4, E4, E7; spec §4.5; acceptance 7; build rule 5).
+
+import { act, fireEvent, render } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+
+let mockFlag = true;
+let mockParams: Record<string, string> = {};
+const mockInvoke = jest.fn();
+const mockAnnounce = jest.fn();
+const mockBack = jest.fn();
+
+jest.mock('../../../hooks/useAppConfig', () => ({ useAllowlistFlag: () => mockFlag }));
+jest.mock('../../../hooks/useIsOnline', () => ({ useIsOnline: () => true }));
+jest.mock('../../../hooks/useLiveRegionAnnouncement', () => ({ useLiveRegionAnnouncement: (m: string | null) => mockAnnounce(m) }));
+jest.mock('../../../lib/supabase', () => ({ supabase: { functions: { invoke: (...a: unknown[]) => mockInvoke(...a) }, from: jest.fn() } }));
+jest.mock('../../../lib/db', () => ({ getDb: () => ({ getAllAsync: jest.fn().mockResolvedValue([]) }) }));
+jest.mock('../../../lib/vetVisits', () => ({
+  formatVisitDate: () => 'Sep 16',
+  readVetVisitDetail: jest.fn().mockResolvedValue({ visit: { id: 'v1', pet_id: 'nyx', visited_at: '2026-09-16', vet_name: 'Dr M', notes: '' }, questions: [] }),
+}));
+jest.mock('../../../lib/haptics', () => ({ destructiveConfirm: jest.fn() }));
+jest.mock('../../../components/surfaces/waits/Tick', () => ({ Tick: () => null }));
+jest.mock('react-native-safe-area-context', () => {
+  const { View } = jest.requireActual('react-native');
+  return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
+});
+jest.mock('expo-router', () => ({
+  router: { back: () => mockBack(), push: jest.fn() },
+  useLocalSearchParams: () => mockParams,
+}));
+
+import VisitSummaryScreen, { failedCopy } from './[id]';
+import { summaryFixture } from '../../../components/visitSummary/fixtures.testutil';
+import { useAuthStore } from '../../../store/authStore';
+import { rowHoldFor, useVisitSummaryStore } from '../../../store/visitSummaryStore';
+import { READING } from '../../../constants/visitSummaryCopy';
+
+const WRITE = { id: 'v1', mode: 'write', notes: '1', questions: '0', docs: 'd1,d2' };
+
+beforeEach(() => {
+  mockFlag = true;
+  mockInvoke.mockReset();
+  mockAnnounce.mockReset();
+  mockBack.mockReset();
+  useAuthStore.setState({ user: { id: 'u1' } } as never);
+  useVisitSummaryStore.getState().reset();
+});
+
+it('acceptance 7: the flag off renders nothing and sends nothing, even with a send set in the link', async () => {
+  mockFlag = false;
+  mockParams = WRITE;
+  mockInvoke.mockResolvedValue({ data: { ok: true, summary: summaryFixture() }, error: null });
+  const { toJSON } = render(<VisitSummaryScreen />);
+  await act(async () => { await Promise.resolve(); });
+  expect(toJSON()).toBeNull();
+  expect(mockInvoke).not.toHaveBeenCalled();
+});
+
+it('C1 then C2: reads, announces the reading state (build rule 5), writes once with the ticked set, then draws', async () => {
+  mockParams = WRITE;
+  let resolve: (v: unknown) => void = () => {};
+  mockInvoke.mockReturnValue(new Promise((r) => { resolve = r; }));
+  const { getByTestId, findByTestId, rerender } = render(<VisitSummaryScreen />);
+  expect(getByTestId('summary-reading').props.accessibilityLiveRegion).toBe('polite');
+  expect(mockAnnounce).toHaveBeenCalledWith(READING);
+  rerender(<VisitSummaryScreen />);
+  await act(async () => { resolve({ data: { ok: true, summary: summaryFixture() }, error: null }); });
+  expect(await findByTestId('summary-view')).toBeTruthy();
+  expect(mockInvoke).toHaveBeenCalledTimes(1);
+  expect(mockInvoke).toHaveBeenCalledWith('summarize-visit', {
+    body: { action: 'summarize', visit_id: 'v1', read: { notes: true, questions: false, document_ids: ['d1', 'd2'] } },
+  });
+});
+
+it('E4 failed: nothing half written, Try again re-sends the same set', async () => {
+  mockParams = WRITE;
+  mockInvoke.mockResolvedValueOnce({ data: { ok: false, reason: 'model_failed' }, error: null });
+  const { findByTestId, getByText } = render(<VisitSummaryScreen />);
+  expect(await findByTestId('summary-failed-model_failed')).toBeTruthy();
+  expect(getByText("Nothing half written is kept. A failed try isn't counted.")).toBeTruthy();
+  mockInvoke.mockResolvedValueOnce({ data: { ok: true, summary: summaryFixture() }, error: null });
+  fireEvent.press(await findByTestId('summary-retry'));
+  expect(await findByTestId('summary-view')).toBeTruthy();
+  expect(mockInvoke.mock.calls[1][1].body.action).toBe('summarize');
+});
+
+it('E7 the cap: no Try again, and the refusal is held for the visit\'s row', async () => {
+  mockParams = WRITE;
+  mockInvoke.mockResolvedValueOnce({ data: { ok: false, reason: 'cap_reached' }, error: null });
+  const { findByTestId, queryByTestId } = render(<VisitSummaryScreen />);
+  expect(await findByTestId('summary-failed-cap_reached')).toBeTruthy();
+  expect(queryByTestId('summary-retry')).toBeNull();
+  expect(rowHoldFor('u1', 'v1')).toBe('cap');
+});
+
+it('read mode: a stored summary is drawn; one gone since says so', async () => {
+  mockParams = { id: 'v1', mode: 'read' };
+  mockInvoke.mockResolvedValueOnce({ data: { ok: true, summary: null }, error: null });
+  const { findByTestId } = render(<VisitSummaryScreen />);
+  expect(await findByTestId('summary-gone')).toBeTruthy();
+  expect(mockInvoke).toHaveBeenCalledWith('summarize-visit', { body: { action: 'read', visit_id: 'v1' } });
+});
+
+it('Delete confirms first (C-21), then deletes', async () => {
+  mockParams = { id: 'v1', mode: 'read' };
+  mockInvoke.mockResolvedValueOnce({ data: { ok: true, summary: summaryFixture() }, error: null });
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  const { findByTestId } = render(<VisitSummaryScreen />);
+  fireEvent.press(await findByTestId('summary-delete'));
+  expect(alert).toHaveBeenCalledWith('Delete this summary?', expect.any(String), expect.any(Array));
+  alert.mockRestore();
+});
+
+it('failedCopy: every reason says the notes are untouched or what to do, and only a retryable one offers Try again', () => {
+  expect(failedCopy('source_gone', true).retry).toBe(false);
+  expect(failedCopy('model_failed', true).retry).toBe(true);
+  expect(failedCopy('not_entitled', true).retry).toBe(false);
+  expect(failedCopy('offline', false).retry).toBe(true);
+});

@@ -3,7 +3,7 @@ import {
   HEADLINE_CALL_NOTES,
   TALLY_WORDS,
 } from '../../constants/visitSummaryCopy';
-import type { DrawnSummary, TallyKey } from '../../lib/visitSummary';
+import type { DrawnSummary, TallyKey } from '../../lib/visitSummaryModel';
 
 // The words the card and the summary screen derive from a drawn summary (CUL-3026). Pure, so the
 // card and the screen can never disagree about the headline or a count.

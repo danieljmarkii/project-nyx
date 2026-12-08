@@ -12,9 +12,9 @@ import {
   LINE_FROM_NOTES,
   LINE_YOU_NOTED,
 } from '../../constants/visitSummaryCopy';
-import { quotedWords, type DrawnSummary, type OpenedLine, type SummaryPointer } from '../../lib/visitSummary';
+import { quotedWords, type DrawnSummary, type OpenedLine, type SummaryPointer } from '../../lib/visitSummaryModel';
 
-export type { OpenedLine } from '../../lib/visitSummary';
+export type { OpenedLine } from '../../lib/visitSummaryModel';
 import { cardHeadline, tallySpoken, tallyText } from './summaryText';
 
 // The summary itself (round 6: C2 to C4, E2, E9; spec §4.2, R4, I3).

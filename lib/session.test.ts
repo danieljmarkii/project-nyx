@@ -906,6 +906,7 @@ describe('every store is classified against the sign-out wipe (CUL-1255)', () =>
     snackbarStore: 'useSnackbarStore',
     syncStore: 'useSyncStore',
     uiStore: 'useUiStore',
+    visitSummaryStore: 'useVisitSummaryStore',
   };
   const RIDES: Record<string, { on: string; wiring: string }> = {
     // Follows the active pet; the pet store's reset() above clears it.

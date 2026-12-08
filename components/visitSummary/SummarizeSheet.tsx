@@ -34,7 +34,7 @@ import {
   type RowBlock,
   type SendSet,
   type TickRowModel,
-} from '../../lib/visitSummary';
+} from '../../lib/visitSummaryModel';
 
 // The Summarize sheet (round 6: B2, B3; spec §4.1 step 3, §4.4; R1).
 //

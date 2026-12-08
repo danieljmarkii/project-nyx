@@ -13,7 +13,7 @@ import {
   SOURCE_REMOVED,
   SOURCE_SAYS,
 } from '../../constants/visitSummaryCopy';
-import { findQuoteSpan } from '../../lib/visitSummary';
+import { findQuoteSpan } from '../../lib/visitSummaryModel';
 
 // Where a line came from (round 6: D1 to D3; R4, spec I3, §4.3; acceptance 4).
 //
@@ -166,6 +166,7 @@ const styles = StyleSheet.create({
     color: theme.colorTextPrimary,
   },
   mark: {
+    fontWeight: theme.weightSemibold,
     color: theme.colorAttentionInk,
     backgroundColor: theme.colorAttentionLight,
   },
