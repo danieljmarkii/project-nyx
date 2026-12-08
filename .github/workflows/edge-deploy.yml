@@ -59,6 +59,7 @@ on:
           - generate-report
           - generate-signal
           - reap-report-drafts
+          - render-pdf-page
           - report-visit-link
           - summarize-visit
           - sweep-orphaned-storage

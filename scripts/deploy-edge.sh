@@ -252,7 +252,16 @@ node --check "$OUT" && ok "valid JS syntax"
 # --check` just validated and whose sha256 is printed below.
 #
 # --use-api bundles server-side, so no Docker daemon is needed (Codespaces).
+#
+# A FUNCTION WITH static/ (render-pdf-page, CUL-3045) is the exception. Its WASM
+# engines reach the worker only as static files beside the code, and the PM's
+# renderer ruling (2026-12-08, CUL-3028) is: local CLI bundle, never --use-api. So
+# its static/ is staged beside the bundle, named in the staged config.toml as
+# `static_files`, and the CLI bundles with Docker. The pinned CLI falls back to the
+# API IN SILENCE when Docker is not running (a warning, then the API path), so a
+# static function refuses to deploy unless `docker info` answers first.
 SHA="$(sha256sum "$OUT" | cut -d' ' -f1)"
+STATIC_DIR="$FUNC_DIR/static"
 
 if [ "$DEPLOY" = 1 ]; then
   log "Deploying $FUNCTION to project $PROJECT_REF"
@@ -270,7 +279,21 @@ if [ "$DEPLOY" = 1 ]; then
   cp "$OUT" "$STAGE/supabase/functions/$FUNCTION/index.ts"
   printf 'project_id = "%s"\n' "$PROJECT_REF" > "$STAGE/supabase/config.toml"
 
-  deploy_args=(functions deploy "$FUNCTION" --project-ref "$PROJECT_REF" --use-api --workdir "$STAGE")
+  if [ -d "$STATIC_DIR" ]; then
+    if ! docker info >/dev/null 2>&1; then
+      echo "error: $FUNCTION ships static files and deploys with Docker bundling, never --use-api" >&2
+      echo "       (PM ruling, CUL-3028). Docker is not running here, and the CLI would fall" >&2
+      echo "       back to the API without failing, so this deploy stops instead." >&2
+      exit 1
+    fi
+    cp -R "$STATIC_DIR" "$STAGE/supabase/functions/$FUNCTION/static"
+    # static_files paths are relative to the supabase/ directory.
+    printf '\n[functions.%s]\nstatic_files = [ "./functions/%s/static/*" ]\n' "$FUNCTION" "$FUNCTION" >> "$STAGE/supabase/config.toml"
+    ok "staged static/ ($(find "$STATIC_DIR" -type f | wc -l | tr -d ' ') files) for Docker bundling"
+    deploy_args=(functions deploy "$FUNCTION" --project-ref "$PROJECT_REF" --workdir "$STAGE")
+  else
+    deploy_args=(functions deploy "$FUNCTION" --project-ref "$PROJECT_REF" --use-api --workdir "$STAGE")
+  fi
   # The CLI defaults verify_jwt ON. Every function in this project is `true`
   # EXCEPT view-report — deploying that one without this flag would silently
   # start rejecting the unauthenticated share-link reads it exists to serve.
