@@ -34,10 +34,13 @@ import { summaryFixture } from '../../../components/visitSummary/fixtures.testut
 import { useAuthStore } from '../../../store/authStore';
 import { rowHoldFor, useVisitSummaryStore } from '../../../store/visitSummaryStore';
 import { READING } from '../../../constants/visitSummaryCopy';
-import { stashSend, takeNotesEdit } from '../../../lib/visitSummaryHandoff';
+import { stashSend, takeNotesEdit, takeUpdate } from '../../../lib/visitSummaryHandoff';
 import { emptyVisitFixture } from '../../../components/visitSummary/fixtures.testutil';
 
-const SEND = { notes: true, questions: false, document_ids: ['d1', 'd2'], fileTitles: ['Nyx - Invoice'] };
+const SEND = {
+  notes: true, questions: false, document_ids: ['d1', 'd2'], fileTitles: ['Nyx - Invoice'],
+  leftOut: { notes: false, questions: true, document_ids: ['d3'] },
+};
 /** What the visit page hands over: an opaque key to the stashed send set, never the set itself. */
 function writeParams(): Record<string, string> {
   return { id: 'v1', mode: 'write', h: stashSend('v1', SEND) };
@@ -96,7 +99,11 @@ it('C1 then C2: reads, announces the reading state (build rule 5), writes once w
   expect(await findByTestId('summary-view')).toBeTruthy();
   expect(mockInvoke).toHaveBeenCalledTimes(1);
   expect(mockInvoke).toHaveBeenCalledWith('summarize-visit', {
-    body: { action: 'summarize', visit_id: 'v1', read: { notes: true, questions: false, document_ids: ['d1', 'd2'] } },
+    body: {
+      action: 'summarize', visit_id: 'v1',
+      read: { notes: true, questions: false, document_ids: ['d1', 'd2'] },
+      left_out: { notes: false, questions: true, document_ids: ['d3'] },
+    },
   });
 });
 
@@ -158,4 +165,39 @@ it('E2: *Add what the vet said* goes back and asks the visit page for its Notes 
   expect(takeNotesEdit('v2')).toBe(false);
   expect(takeNotesEdit('v1')).toBe(true);
   expect(takeNotesEdit('v1')).toBe(false);
+});
+
+describe('updating (CUL-3027; §4.3, C4)', () => {
+  const previous = { notes: 'read' as const, questions: 'read' as const, read: ['d1'], left_out: ['d9'] };
+
+  it('C4: Update sits at the foot of every summary, out of date or not; it goes back and asks for the Update sheet with these ticks, sending nothing', async () => {
+    for (const summary of [summaryFixture({ previous }), summaryFixture({ previous, stale: { kind: 'notes' } })]) {
+      mockParams = { id: 'v1', mode: 'read' };
+      mockInvoke.mockReset();
+      mockBack.mockReset();
+      mockInvoke.mockResolvedValueOnce({ data: { ok: true, summary }, error: null });
+      const { findByTestId, unmount } = render(<VisitSummaryScreen />);
+      fireEvent.press(await findByTestId('summary-update'));
+      expect(mockBack).toHaveBeenCalledTimes(1);
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+      expect(takeUpdate('v1')).toEqual({ previous });
+      unmount();
+    }
+  });
+
+  it('a failed update says the earlier summary is still here', async () => {
+    mockParams = { id: 'v1', mode: 'write', h: stashSend('v1', SEND, true) };
+    mockInvoke.mockResolvedValueOnce({ data: { ok: false, reason: 'model_failed' }, error: null });
+    const { findByTestId, getByText } = render(<VisitSummaryScreen />);
+    expect(await findByTestId('summary-failed-model_failed')).toBeTruthy();
+    expect(getByText('The earlier summary is still here.')).toBeTruthy();
+  });
+
+  it('failedCopy: only a write that updates swaps the foot; a reason with no foot keeps none', () => {
+    expect(failedCopy('model_failed', true, true).foot).toBe('The earlier summary is still here.');
+    expect(failedCopy('model_failed', true, false).foot).toBe("Nothing half written is kept. A failed try isn't counted.");
+    expect(failedCopy('cap_reached', true, true).foot).toBeNull();
+    // A removed source may have taken the earlier summary with it: never claim it is still here.
+    expect(failedCopy('source_gone', true, true).foot).toBe("Nothing half written is kept. A failed try isn't counted.");
+  });
 });

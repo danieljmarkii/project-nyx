@@ -3,7 +3,7 @@
 
 import { fireEvent, render } from '@testing-library/react-native';
 import { SummarizeSheet } from './SummarizeSheet';
-import { tickRowsFor, type LocalVisitFile } from '../../lib/visitSummaryModel';
+import { rowHistory, tickRowsFor, type LocalVisitFile, type SummaryPrevious } from '../../lib/visitSummaryModel';
 
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
@@ -54,7 +54,7 @@ describe('SummarizeSheet', () => {
     fireEvent.press(getByTestId('tick-file:g1'));
     expect(getByTestId('summarize-sheet-foot').props.children).not.toContain('Nyx - Invoice');
     fireEvent.press(getByTestId('summarize-sheet-go'));
-    expect(onSummarize).toHaveBeenCalledWith({ notes: true, questions: true, document_ids: [], fileTitles: [] });
+    expect(onSummarize).toHaveBeenCalledWith({ notes: true, questions: true, document_ids: [], fileTitles: [], leftOut: { notes: false, questions: false, document_ids: ['g1-1'] } });
   });
 
   it('untick everything: Summarize is disabled and the foot says why', () => {
@@ -70,5 +70,93 @@ describe('SummarizeSheet', () => {
   it('a reason takes no line limit (build rule 3)', () => {
     const { getByText } = renderSheet([file('g1', 'Lab results', { kind: 'pdf' })]);
     expect(getByText("Can't be read yet: PDFs are coming.").props.numberOfLines).toBeUndefined();
+  });
+});
+
+describe('SummarizeSheet · Update (B4, CUL-3027)', () => {
+  function renderUpdate(files: LocalVisitFile[], previous: SummaryPrevious | undefined, onSummarize = jest.fn()) {
+    const rows = tickRowsFor({ notes: 'x'.repeat(2290), questionCount: 2, files });
+    const utils = render(
+      <SummarizeSheet
+        visible
+        title="Update Sep 16"
+        rows={rows}
+        notesLength={2290}
+        questions={{ total: 2, asked: 2 }}
+        history={rowHistory(rows, previous)}
+        onSummarize={onSummarize}
+        onCancel={jest.fn()}
+      />,
+    );
+    return { ...utils, onSummarize };
+  }
+
+  const files = [file('g1', 'Nyx - Invoice'), file('g2', 'Nyx - Lab results')];
+
+  it('opens with last time\'s ticks: a left out file stays out, a new one is marked and ticked', () => {
+    const { getByTestId, getByText, onSummarize } = renderUpdate(files, { notes: 'read', questions: 'read', read: [], left_out: ['g1-1'] });
+    expect(getByTestId('tick-file:g1').props.accessibilityLabel).toBe('Nyx - Invoice, Photo · 1 page · left out last time, not ticked');
+    expect(getByTestId('tick-file:g2').props.accessibilityLabel).toBe('Nyx - Lab results, New, Photo · 1 page, ticked');
+    expect(getByText('New')).toBeTruthy();
+    expect(getByTestId('summarize-sheet-update-foot').props.children)
+      .toBe("The earlier summary stays until this one is written. Counts toward today's summaries.");
+    expect(getByText('Update')).toBeTruthy();
+    fireEvent.press(getByTestId('summarize-sheet-go'));
+    expect(onSummarize).toHaveBeenCalledWith({ notes: true, questions: true, document_ids: ['g2-1'], fileTitles: ['Nyx - Lab results'], leftOut: { notes: false, questions: false, document_ids: ['g1-1'] } });
+  });
+
+  it('a left out row can be ticked back in', () => {
+    const { getByTestId, onSummarize } = renderUpdate(files, { notes: 'left_out', questions: 'read', read: ['g2-1'], left_out: ['g1-1'] });
+    expect(getByTestId('tick-notes').props.accessibilityLabel).toBe('Your notes, About 2,300 characters · left out last time, not ticked');
+    fireEvent.press(getByTestId('tick-notes'));
+    fireEvent.press(getByTestId('tick-file:g1'));
+    fireEvent.press(getByTestId('summarize-sheet-go'));
+    expect(onSummarize).toHaveBeenCalledWith({ notes: true, questions: true, document_ids: ['g1-1', 'g2-1'], fileTitles: ['Nyx - Invoice', 'Nyx - Lab results'], leftOut: { notes: false, questions: false, document_ids: [] } });
+  });
+
+  it('notes that were empty when it was written are new, never left out', () => {
+    const { getByTestId } = renderUpdate([], { notes: 'none', questions: 'read', read: [], left_out: [] });
+    expect(getByTestId('tick-notes').props.accessibilityLabel).toBe('Your notes, New, About 2,300 characters, ticked');
+  });
+
+  it('with no record of last time, everything is ticked, as a first summary', () => {
+    const { getByTestId } = renderUpdate(files, undefined);
+    expect(getByTestId('tick-file:g1').props.accessibilityState.checked).toBe(true);
+    expect(getByTestId('tick-notes').props.accessibilityState.checked).toBe(true);
+  });
+
+  it('the first summary\'s sheet carries no update foot and says Summarize', () => {
+    const { queryByTestId, getByText } = renderSheet(files);
+    expect(queryByTestId('summarize-sheet-update-foot')).toBeNull();
+    expect(getByText('Summarize')).toBeTruthy();
+  });
+});
+
+describe('SummarizeSheet · the owner\'s taps survive a reload (adversarial pass 1, residual 1)', () => {
+  it('rows rebuilt while open keep a tick the owner changed, and a late row opens by the rule', () => {
+    const onSummarize = jest.fn();
+    const first = tickRowsFor({ notes: 'x'.repeat(2290), questionCount: 2, files: [file('g1', 'Nyx - Invoice')] });
+    const props = {
+      visible: true, title: 'Update Sep 16', notesLength: 2290, questions: { total: 2, asked: 2 },
+      onSummarize, onCancel: jest.fn(),
+    };
+    const { getByTestId, rerender } = render(
+      <SummarizeSheet {...props} rows={first} history={rowHistory(first, { notes: 'read', questions: 'read', read: [], left_out: ['g1-1'] })} />,
+    );
+    fireEvent.press(getByTestId('tick-file:g1'));
+    expect(getByTestId('tick-file:g1').props.accessibilityState.checked).toBe(true);
+    // The visit page's focus re-reads the files: a new array, and a file that has since arrived.
+    const second = tickRowsFor({ notes: 'x'.repeat(2290), questionCount: 2, files: [file('g1', 'Nyx - Invoice'), file('g2', 'Nyx - Lab results')] });
+    rerender(<SummarizeSheet {...props} rows={second} history={rowHistory(second, { notes: 'read', questions: 'read', read: [], left_out: ['g1-1'] })} />);
+    expect(getByTestId('tick-file:g1').props.accessibilityState.checked).toBe(true);
+    expect(getByTestId('tick-file:g2').props.accessibilityState.checked).toBe(true);
+  });
+});
+
+describe('SummarizeSheet · only the owner\'s own untick is left out (adversarial pass 1, blocking 1)', () => {
+  it('a file still uploading is never sent as left out', () => {
+    const { getByTestId, onSummarize } = renderSheet([file('g1', 'Nyx - Invoice'), file('g2', 'Discharge sheet', { uploaded: false })]);
+    fireEvent.press(getByTestId('summarize-sheet-go'));
+    expect(onSummarize.mock.calls[0][0].leftOut).toEqual({ notes: false, questions: false, document_ids: [] });
   });
 });

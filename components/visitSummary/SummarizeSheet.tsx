@@ -3,6 +3,7 @@ import { Modal, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-nat
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
+import { Badge } from '../ui/Badge';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
 import { useSheetCap } from '../../hooks/useLayoutClass';
@@ -15,6 +16,10 @@ import {
   SHEET_LEAD,
   SHEET_NONE_TICKED,
   SHEET_SUMMARIZE,
+  SHEET_UPDATE,
+  SHEET_UPDATE_FOOT,
+  TICK_LEFT_OUT,
+  TICK_NEW,
   TICK_NOTES,
   TICK_STATE_DIMMED,
   TICK_STATE_OFF,
@@ -31,7 +36,9 @@ import {
   defaultTicks,
   sendSetOf,
   sendsAnything,
+  updateTicks,
   type RowBlock,
+  type RowHistory,
   type SendSet,
   type TickRowModel,
 } from '../../lib/visitSummaryModel';
@@ -45,6 +52,11 @@ import {
 // never disagree. Untick everything and Summarize is disabled, with its reason in the foot.
 //
 // The reasons take no line limit (build rule 3). C-14: one Modal; nothing here opens another.
+//
+// UPDATE (B4, CUL-3027; spec §4.3). Handed `history`, the same sheet opens with last time's ticks:
+// a file new since is marked New and ticked, a row the owner left out stays unticked and says so,
+// and the foot says the earlier summary stays until this one is written. The limits and the
+// send set are the first summary's, unchanged, so a tick still always means sent.
 
 export interface SummarizeSheetProps {
   visible: boolean;
@@ -54,6 +66,8 @@ export interface SummarizeSheetProps {
   questions: { total: number; asked: number };
   onSummarize: (send: SendSet) => void;
   onCancel: () => void;
+  /** Update mode (B4): each row's standing in the summary being replaced. */
+  history?: ReadonlyMap<string, RowHistory>;
 }
 
 function reasonOf(block: RowBlock): string | null {
@@ -65,27 +79,34 @@ function reasonOf(block: RowBlock): string | null {
   return REASON_UNSUPPORTED;
 }
 
-export function SummarizeSheet({ visible, title, rows, notesLength, questions, onSummarize, onCancel }: SummarizeSheetProps) {
+export function SummarizeSheet({ visible, title, rows, notesLength, questions, onSummarize, onCancel, history }: SummarizeSheetProps) {
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
-  const [ticked, setTicked] = useState<Set<string>>(() => defaultTicks(rows));
-
-  // Every open starts from R1's default: everything that can be sent, ticked.
+  // The opening ticks follow the rows (R1's default, or B4's last time's ticks), and the owner's
+  // own taps are kept on top of them. A file list that reloads while the sheet is open (the visit
+  // page's focus re-reads it) then never wipes a tick the owner just changed, and a row that
+  // arrives late still opens by the rule (adversarial pass 1, residual 1). Every open starts clean.
+  const [taps, setTaps] = useState<ReadonlyMap<string, boolean>>(new Map());
   useEffect(() => {
-    if (visible) setTicked(defaultTicks(rows));
-  }, [visible, rows]);
+    if (visible) setTaps(new Map());
+  }, [visible]);
+  const ticked = useMemo(() => {
+    const next = history ? updateTicks(rows, history) : defaultTicks(rows);
+    for (const [key, on] of taps) {
+      if (!rows.some((r) => r.key === key)) continue;
+      if (on) next.add(key);
+      else next.delete(key);
+    }
+    return next;
+  }, [rows, history, taps]);
 
-  const send = useMemo(() => sendSetOf(rows, ticked), [rows, ticked]);
+  const send = useMemo(() => sendSetOf(rows, ticked, { taps, history }), [rows, ticked, taps, history]);
   const any = sendsAnything(send);
   const foot = any ? sentToLine({ notes: send.notes, questions: send.questions, files: send.fileTitles }) : SHEET_NONE_TICKED;
 
   function toggle(key: string) {
-    setTicked((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+    const on = !ticked.has(key);
+    setTaps((prev) => new Map(prev).set(key, on));
   }
 
   return (
@@ -99,12 +120,14 @@ export function SummarizeSheet({ visible, title, rows, notesLength, questions, o
               const isTicked = ticked.has(row.key);
               const block = isTicked ? null : blockOf(row, rows, ticked);
               const { title: rowTitle, detail } = rowText(row, notesLength, questions);
+              const was = history?.get(row.key);
               return (
                 <TickRow
                   key={row.key}
                   testID={`tick-${row.key}`}
                   title={rowTitle}
-                  detail={detail}
+                  isNew={was === 'new'}
+                  detail={was === 'left_out' ? [detail, TICK_LEFT_OUT].filter((d) => d.length > 0).join(' · ') : detail}
                   reason={reasonOf(block)}
                   ticked={isTicked}
                   dimmed={block !== null}
@@ -113,9 +136,12 @@ export function SummarizeSheet({ visible, title, rows, notesLength, questions, o
               );
             })}
             <ThemedText variant="note" style={styles.foot} testID="summarize-sheet-foot">{foot}</ThemedText>
+            {history ? (
+              <ThemedText variant="note" style={styles.updateFoot} testID="summarize-sheet-update-foot">{SHEET_UPDATE_FOOT}</ThemedText>
+            ) : null}
             <View style={styles.buttons}>
               <PrimaryButton
-                label={SHEET_SUMMARIZE}
+                label={history ? SHEET_UPDATE : SHEET_SUMMARIZE}
                 onPress={() => onSummarize(send)}
                 disabled={!any}
                 testID="summarize-sheet-go"
@@ -143,6 +169,8 @@ interface TickRowProps {
   ticked: boolean;
   dimmed: boolean;
   onToggle: () => void;
+  /** B4: in the sheet since the summary being updated. */
+  isNew?: boolean;
   testID?: string;
 }
 
@@ -150,9 +178,10 @@ interface TickRowProps {
  * One stop, a checkbox (E13): title, then the detail or the reason, then ticked, not ticked or
  * dimmed. A dimmed row is a real control that cannot be ticked now, and says why (C-7).
  */
-export function TickRow({ title, detail, reason, ticked, dimmed, onToggle, testID }: TickRowProps) {
+export function TickRow({ title, detail, reason, ticked, dimmed, onToggle, isNew = false, testID }: TickRowProps) {
   const second = reason ?? detail;
   const state = dimmed ? TICK_STATE_DIMMED : ticked ? TICK_STATE_ON : TICK_STATE_OFF;
+  const named = isNew ? `${title}, ${TICK_NEW}` : title;
   return (
     <TouchableOpacity
       onPress={onToggle}
@@ -160,14 +189,17 @@ export function TickRow({ title, detail, reason, ticked, dimmed, onToggle, testI
       style={styles.tickRow}
       accessibilityRole="checkbox"
       accessibilityState={{ checked: ticked, disabled: dimmed }}
-      accessibilityLabel={[title, second, state].filter((s) => s.length > 0).join(', ')}
+      accessibilityLabel={[named, second, state].filter((s) => s.length > 0).join(', ')}
       testID={testID}
     >
       <View style={[styles.box, ticked && styles.boxOn, dimmed && styles.boxDimmed]}>
         {ticked ? <Check size={theme.textMD} color={colorRoles.action.labelOnFill} strokeWidth={3} /> : null}
       </View>
       <View style={styles.tickText}>
-        <ThemedText variant="bodyStrong" style={dimmed ? styles.dimmedText : styles.tickTitle}>{title}</ThemedText>
+        <View style={styles.titleRow}>
+          <ThemedText variant="bodyStrong" style={dimmed ? styles.dimmedText : styles.tickTitle}>{title}</ThemedText>
+          {isNew ? <Badge label={TICK_NEW} variant="accent" /> : null}
+        </View>
         {second ? (
           <ThemedText variant="note" style={reason ? styles.reason : styles.tickDetail}>{second}</ThemedText>
         ) : null}
@@ -228,7 +260,15 @@ const styles = StyleSheet.create({
     minWidth: 0,
     gap: theme.spaceMicro,
   },
+  titleRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: theme.space1,
+    rowGap: theme.spaceMicro,
+  },
   tickTitle: {
+    flexShrink: 1,
     color: theme.colorTextPrimary,
   },
   tickDetail: {
@@ -243,6 +283,10 @@ const styles = StyleSheet.create({
   foot: {
     color: theme.colorTextSecondary,
     paddingTop: theme.space1_5,
+  },
+  updateFoot: {
+    color: theme.colorTextSecondary,
+    paddingTop: theme.space1,
   },
   buttons: {
     paddingTop: theme.space2,

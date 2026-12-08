@@ -37,8 +37,8 @@ export interface SummaryViewProps {
   deleting?: boolean;
   /** E2's *Add what the vet said*: the visit's notes sheet. Absent, not drawn. */
   onAddNotes?: () => void;
-  /** PR-07's Update the summary. Absent, not drawn: a re-summarize from here would re-tick
-   *  a file the owner left out (§4.3). */
+  /** C4's Update the summary, on every summary (CUL-3027, §4.3). The host sends the owner back to
+   *  the Update sheet with last time's ticks, never re-summarizes from here. Absent, not drawn. */
   onUpdate?: () => void;
 }
 

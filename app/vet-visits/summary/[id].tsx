@@ -25,7 +25,7 @@ import {
 } from '../../../lib/visitSummary';
 import { useAuthStore } from '../../../store/authStore';
 import { useVisitSummaryStore } from '../../../store/visitSummaryStore';
-import { requestNotesEdit, stashLine, takeSend } from '../../../lib/visitSummaryHandoff';
+import { requestNotesEdit, requestUpdate, stashLine, takeSend } from '../../../lib/visitSummaryHandoff';
 import {
   BACK_TO_VISIT,
   CONSENT_CHANGED_BODY,
@@ -43,6 +43,7 @@ import {
   FAILED_SOURCE_GONE,
   FAILED_TITLE,
   FAILED_TOO_MANY,
+  FAILED_UPDATE_FOOT,
   READING,
   READING_FOOT,
   ROW_CAP_DETAIL,
@@ -67,7 +68,11 @@ import {
 // makes no request.
 //
 // FAILED IS NEVER HALF WRITTEN (E4). The server writes in one statement or not at all, and a
-// failed update leaves the earlier summary in place. Try again re-sends the same send set.
+// failed update leaves the earlier summary in place, which its foot says (CUL-3027). Try again
+// re-sends the same send set.
+//
+// UPDATE AT THE FOOT (C4, CUL-3027; §4.3): every summary offers it. It goes back to the visit,
+// whose slot opens the Update sheet with the ticks this summary read; nothing is sent from here.
 // A refusal about the account (the cap, not entitled) is held for the visit's row (E7, E8).
 
 type ScreenState =
@@ -99,13 +104,14 @@ function VisitSummaryScreenOn() {
   // Taken in a ref on the first render only: a useState initialiser can run twice under
   // StrictMode, and the second take would find the stash already gone (privacy pass 2 residual).
   const sendTaken = useRef(false);
-  const initialSendRef = useRef<SendSet | null>(null);
+  const initialSendRef = useRef<{ send: SendSet; update: boolean } | null>(null);
   if (!sendTaken.current) {
     sendTaken.current = true;
     initialSendRef.current = params.mode === 'write' ? takeSend(params.h, visitId) : null;
   }
-  const initialSend = initialSendRef.current;
+  const initialSend = initialSendRef.current?.send ?? null;
   const writing = initialSend !== null;
+  const updating = initialSendRef.current?.update === true;
   const online = useIsOnline();
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const [detail, setDetail] = useState<VetVisitDetail | null>(null);
@@ -247,6 +253,7 @@ function VisitSummaryScreenOn() {
             <FailedState
               reason={state.reason}
               writing={writing}
+              updating={updating}
               titleRef={failedTitleRef}
               onRetry={() => void run()}
               onBack={back}
@@ -265,6 +272,10 @@ function VisitSummaryScreenOn() {
                 requestNotesEdit(visitId);
                 back();
               }}
+              onUpdate={() => {
+                requestUpdate(visitId, state.summary.previous);
+                back();
+              }}
             />
           </View>
         ) : null}
@@ -274,7 +285,17 @@ function VisitSummaryScreenOn() {
 }
 
 /** E4, and the refusals a tap can meet. Each says what happened and that the notes are untouched. */
-export function failedCopy(reason: SummaryRefusal | 'offline' | 'unknown', writing: boolean): {
+export function failedCopy(reason: SummaryRefusal | 'offline' | 'unknown', writing: boolean, updating = false): {
+  title: string; body: string; foot: string | null; retry: boolean;
+} {
+  const copy = failedCopyFor(reason, writing);
+  // A failed update never touched the stored summary (§4.3): say the earlier one is still here.
+  // Not on source_gone: a removed source the earlier summary read took that one with it
+  // (rls-privacy-reviewer pass 1, residual 1).
+  return updating && writing && copy.foot !== null && reason !== 'source_gone' ? { ...copy, foot: FAILED_UPDATE_FOOT } : copy;
+}
+
+function failedCopyFor(reason: SummaryRefusal | 'offline' | 'unknown', writing: boolean): {
   title: string; body: string; foot: string | null; retry: boolean;
 } {
   if (reason === 'offline') return { title: writing ? FAILED_TITLE : SUMMARY_LOAD_FAILED, body: writing ? FAILED_OFFLINE : SUMMARY_OFFLINE, foot: null, retry: true };
@@ -290,14 +311,15 @@ export function failedCopy(reason: SummaryRefusal | 'offline' | 'unknown', writi
   return { title: FAILED_TITLE, body: FAILED_BODY, foot: FAILED_FOOT, retry: true };
 }
 
-function FailedState({ reason, writing, titleRef, onRetry, onBack }: {
+function FailedState({ reason, writing, updating, titleRef, onRetry, onBack }: {
   reason: SummaryRefusal | 'offline' | 'unknown';
   writing: boolean;
+  updating: boolean;
   titleRef: MutableRefObject<HostInstance | null>;
   onRetry: () => void;
   onBack: () => void;
 }) {
-  const copy = failedCopy(reason, writing);
+  const copy = failedCopy(reason, writing, updating);
   return (
     <View style={styles.failed} testID={`summary-failed-${reason}`}>
       <View ref={titleRef} accessible accessibilityRole="header">

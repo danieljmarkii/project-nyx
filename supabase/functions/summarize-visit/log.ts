@@ -19,7 +19,7 @@ export const CODES = new Set([
   'flag_off', 'not_found', 'consent_needed', 'not_entitled', 'cap_reached', 'cap_unknown',
   'file_unsupported', 'file_limit', 'file_unreadable', 'source_gone', 'model_failed',
   'write_refused', 'bad_request', 'no_summary', 'storage', 'config', 'consent', 'usage',
-  'model', 'validate', 'write', 'recheck', 'delete',
+  'model', 'validate', 'write', 'recheck', 'delete', 'quote_gone', 'stale',
   'malformed', 'notes_not_read', 'quote_short', 'quote_long', 'quote_unfound',
   'file_unknown', 'file_screened', 'opinion_from_file', 'duplicate', 'over_limit', 'hearsay',
 ])

@@ -74,10 +74,14 @@ export function cardFooter(petName: string, read: { notes: boolean; questions: n
 
 /** The stale line always carries both of its sentences (build rule 7). */
 export const STALE_EARLIER = 'The summary here is the earlier one.';
-export function staleLine(change: { kind: 'file'; title: string } | { kind: 'notes' }): string {
+export function staleLine(change: { kind: 'file'; title: string } | { kind: 'notes' } | { kind: 'questions' }): string {
+  // Team call (Designer, CUL-3027): a change to the questions, or to the booking that holds
+  // them, says so in the questions' own words; the notes line would name the wrong thing.
   const first = change.kind === 'file'
     ? `${change.title} was added after this was written.`
-    : 'Your notes changed after this was written.';
+    : change.kind === 'questions'
+      ? 'Your questions changed after this was written.'
+      : 'Your notes changed after this was written.';
   return `${first} ${STALE_EARLIER}`;
 }
 
@@ -103,6 +107,14 @@ export function sheetTitle(dateShort: string): string {
   return `Summarize ${dateShort}`;
 }
 export const SHEET_LEAD = 'Culprit will read:';
+// ── B4 · the Update sheet (CUL-3027) ──────────────────────────────────────────
+export function updateSheetTitle(dateShort: string): string {
+  return `Update ${dateShort}`;
+}
+export const SHEET_UPDATE = 'Update';
+export const SHEET_UPDATE_FOOT = "The earlier summary stays until this one is written. Counts toward today's summaries.";
+export const TICK_NEW = 'New';
+export const TICK_LEFT_OUT = 'left out last time';
 export const SHEET_SUMMARIZE = 'Summarize';
 export const SHEET_CANCEL = 'Cancel';
 export const SHEET_NONE_TICKED = 'Tick at least one thing to read.';

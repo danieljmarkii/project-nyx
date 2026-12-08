@@ -11,7 +11,13 @@
 //              changed, or that is gone, deletes the row (CUL-3043: a byte replacement
 //              leaves the row untouched, so the hash is the only witness, and words that
 //              left a source are never kept in a stored quote, §4.3). Then I4 runs on the
-//              notes as they are NOW and the summary is drawn. PR-07 adds "out of date".
+//              notes as they are NOW and the summary is drawn. Then freshness.ts (CUL-3027,
+//              §4.3): a quoted word gone from its source deletes the row and answers "no
+//              summary"; otherwise the server says whether it is out of date and what changed,
+//              and hands back what was read last time so Update reopens with those ticks.
+//
+// AN UPDATE IS A SUMMARIZE (§4.3). Same gate, same cap, same write: the upsert replaces the
+// stored row only once the new one passes, so a failed update leaves the earlier one.
 //
 // THE WRITE IS ONE STATEMENT (§7.2 step 8). An upsert keyed on the visit is one
 // transaction, and migration 129's BEFORE trigger locks the visit, every file read and
@@ -35,6 +41,7 @@ import {
   recordUsage,
   VISIT_SUMMARY_COPY_VERSION,
 } from './gate.ts'
+import { judgeStale, type Manifest, previousOf, quotesGone } from './freshness.ts'
 import { logEvent } from './log.ts'
 import { callModel, SUMMARY_MODEL } from './model.ts'
 import { scanCallConditions } from './scan.ts'
@@ -50,6 +57,7 @@ import {
   readPicture,
   readTickedFiles,
   readVisitText,
+  sendable,
   sha256Hex,
   type VisitText,
 } from './sources.ts'
@@ -88,24 +96,40 @@ interface Body {
   action?: unknown
   visit_id?: unknown
   read?: { notes?: unknown; questions?: unknown; document_ids?: unknown }
+  /** What the owner unticked on the sheet (CUL-3027). Only these are "left out": anything else
+   *  linked and not read (still uploading, past a limit, not on that phone yet) is stored as
+   *  `new`, so it marks the summary out of date and Update reopens it ticked. Absent (an older
+   *  app): nothing counts as left out, the loud reading. */
+  left_out?: { notes?: unknown; questions?: unknown; document_ids?: unknown }
 }
 
 async function hashText(text: string): Promise<string> {
   return `sha256:${await sha256Hex(new TextEncoder().encode(text))}`
 }
 
+/** The hashes of nothing to read, as the manifest writes them: empty notes, no questions. */
+async function emptyHashes(): Promise<{ notes: string; questions: string }> {
+  return { notes: await hashText(''), questions: await hashText(JSON.stringify([])) }
+}
+
 function fileInfo(d: FileRow): FileInfo {
   return { document_id: d.id, group_id: d.document_group_id, title: fileTitle(d) }
 }
 
-/** Delete a summary, but only the version this request judged (a newer write is kept). */
-async function deleteSummary(admin: SupabaseClient, visitId: string, petId: string, updatedAt: string): Promise<void> {
+/** Delete a summary, but only the version this request judged (a newer write is kept).
+ *  'kept' is a delete that matched nothing: another phone wrote a newer summary meanwhile,
+ *  or 129's trigger got there first. The caller never reads it as "no summary". */
+async function deleteSummary(admin: SupabaseClient, visitId: string, petId: string, updatedAt: string): Promise<'deleted' | 'kept' | 'failed'> {
   try {
-    const { error } = await admin.from('vet_visit_summaries').delete()
+    const { data, error } = await admin.from('vet_visit_summaries').delete()
       .eq('vet_visit_id', visitId).eq('pet_id', petId).eq('updated_at', updatedAt)
-    logEvent({ event: 'delete', visit: visitId, status: error ? 'failed' : 'done' })
+      .select('vet_visit_id')
+    const status = error ? 'failed' : Array.isArray(data) && data.length > 0 ? 'deleted' : 'kept'
+    logEvent({ event: 'delete', visit: visitId, status: status === 'deleted' ? 'done' : status === 'kept' ? 'no_summary' : 'failed' })
+    return status
   } catch {
     logEvent({ event: 'delete', visit: visitId, status: 'failed' })
+    return 'failed'
   }
 }
 
@@ -171,6 +195,14 @@ function handle(deps: Deps) {
         !Array.isArray(read.document_ids) || read.document_ids.length > 64) {
       return refuse('bad_request', owned.visitId, 400)
     }
+    const out = body.left_out ?? {}
+    if ((out.notes !== undefined && typeof out.notes !== 'boolean') ||
+        (out.questions !== undefined && typeof out.questions !== 'boolean') ||
+        (out.document_ids !== undefined && (!Array.isArray(out.document_ids) || out.document_ids.length > 64 ||
+          !out.document_ids.every((id) => typeof id === 'string')))) {
+      return refuse('bad_request', owned.visitId, 400)
+    }
+    const ownerOut = new Set((out.document_ids ?? []) as string[])
 
     const text = await readVisitText(admin, owned.visitId, owned.petId)
     if (text === 'not_found') return refuse('not_found', null, 404)
@@ -225,12 +257,20 @@ function handle(deps: Deps) {
     const readIds = pictures.map((p) => p.document_id)
     const manifest = {
       version: 1,
-      notes: { status: read.notes ? 'read' : 'left_out', hash: await hashText(text.notes ?? '') },
-      questions: { status: read.questions ? 'read' : 'left_out', hash: await hashText(JSON.stringify(text.questions)) },
+      // `left_out` only for what the owner unticked; anything else not read is `new` (CUL-3027,
+      // adversarial pass 1: a file still uploading was recorded as the owner's choice, never
+      // marked the summary out of date, and reopened unticked).
+      notes: { status: read.notes ? 'read' : out.notes === true ? 'left_out' : 'new', hash: await hashText(text.notes ?? '') },
+      questions: { status: read.questions ? 'read' : out.questions === true ? 'left_out' : 'new', hash: await hashText(JSON.stringify(text.questions)) },
       ...(text.appointmentId ? { appointment: { id: text.appointmentId } } : {}),
       files: [
         ...pictures.map((p) => ({ id: p.document_id, status: 'read', kind: 'photo', hash: p.hash, bytes: p.bytes })),
-        ...linked.filter((d) => !readIds.includes(d.id)).map((d) => ({ id: d.id, status: 'left_out' })),
+        // A page this function cannot read today (a PDF until PR-08b) is `refused`, so a summary
+        // is not out of date the moment it is written (adversarial pass 2, residual 1).
+        ...linked.filter((d) => !readIds.includes(d.id)).map((d) => ({
+          id: d.id,
+          status: ownerOut.has(d.id) ? 'left_out' : sendable(d) ? 'new' : 'refused',
+        })),
       ],
     }
 
@@ -264,7 +304,7 @@ function handle(deps: Deps) {
     const summary = draw(lines, text, read.notes, read.questions,
       files.map(fileInfo), linked.filter((d) => !readIds.includes(d.id)).map(fileInfo), owned.petName)
     logEvent({ event: 'done', step: 'summarize', visit: owned.visitId, lines: lines.length, files: pictures.length, scan: summary.scan.length })
-    return json({ ok: true, summary })
+    return json({ ok: true, summary: { ...summary, previous: previousOf(manifest as Manifest, await emptyHashes(), linked.map((d) => d.id)) } })
   }
 }
 
@@ -340,10 +380,7 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
   const linked = await readLinkedFiles(admin, visitId, petId)
   if (text === 'not_found' || !linked) return refuse('failed', visitId)
 
-  const manifest = (row.manifest && typeof row.manifest === 'object' ? row.manifest : {}) as {
-    notes?: { status?: unknown }; questions?: { status?: unknown }
-    files?: { id?: unknown; status?: unknown; hash?: unknown }[]
-  }
+  const manifest = (row.manifest && typeof row.manifest === 'object' ? row.manifest : {}) as Manifest
   const readIds = Array.isArray(row.read_document_ids) ? (row.read_document_ids as string[]) : []
   const hashes = new Map((Array.isArray(manifest.files) ? manifest.files : [])
     .filter((f) => f && f.status === 'read' && typeof f.id === 'string' && typeof f.hash === 'string')
@@ -365,8 +402,25 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
   }
 
   const lines = (Array.isArray(row.lines) ? row.lines : []) as StoredLine[]
-  const leftOutIds = new Set((Array.isArray(manifest.files) ? manifest.files : [])
-    .filter((f) => f && f.status === 'left_out' && typeof f.id === 'string').map((f) => f.id as string))
+  // §4.3: words the summary quotes are gone from where they came from. The row goes, never
+  // drawn. Only a delete that removed this version answers "no summary". One that cannot name
+  // its version, failed, or matched nothing (a newer summary written meanwhile by another phone,
+  // which may carry a call line) is said as a failure, so the next read draws whatever stands:
+  // never "no summary" over a row that may still be there, and never the row with the words in
+  // it (rls-privacy-reviewer pass 1, blocking 1).
+  if (quotesGone(lines, text)) {
+    if (!updatedAt || (await deleteSummary(admin, visitId, petId, updatedAt)) !== 'deleted') return refuse('failed', visitId)
+    logEvent({ event: 'done', step: 'read', visit: visitId, status: 'quote_gone' })
+    return json({ ok: true, summary: null })
+  }
+  const stale = judgeStale(manifest, {
+    appointmentId: text.appointmentId,
+    linked,
+    hashes: { notes: await hashText(text.notes ?? ''), questions: await hashText(JSON.stringify(text.questions)) },
+  }, fileTitle, sendable)
+  // "Not in what was read" names every linked file this summary did not read, whether the owner
+  // left it out or it could not be sent (§4.2 item 7).
+  const leftOutIds = new Set(linked.map((d) => d.id).filter((id) => !readIds.includes(id)))
   const summary = draw(
     lines,
     text,
@@ -376,8 +430,8 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
     linked.filter((d) => leftOutIds.has(d.id)).map(fileInfo),
     petName,
   )
-  logEvent({ event: 'done', step: 'read', visit: visitId, lines: lines.length, scan: summary.scan.length })
-  return json({ ok: true, summary })
+  logEvent({ event: 'done', step: 'read', visit: visitId, lines: lines.length, scan: summary.scan.length, ...(stale ? { status: 'stale' } : {}) })
+  return json({ ok: true, summary: { ...summary, ...(stale ? { stale } : {}), previous: previousOf(manifest, await emptyHashes(), linked.map((d) => d.id)) } })
 }
 
 if (import.meta.main) {

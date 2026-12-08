@@ -43,6 +43,9 @@ export interface VisitText {
   questions: QuestionRow[]
   /** The live booking holding the questions, if any (124: one home per visit). */
   appointmentId: string | null
+  /** Every question's text and noted answer from every home, undeduplicated: the set 129's
+   *  visit_summary_quotes_found searches, so the read's quote check asks what the trigger asks. */
+  questionFields: string[]
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -67,12 +70,20 @@ export async function readVisitText(admin: SupabaseClient, visitId: string, petI
       ...parseQuestions(visit.questions),
     ]
     const seen = new Set<string>()
+    const questionFields = [...bookings.map((r) => r.questions), visit.questions].flatMap((raw) =>
+      Array.isArray(raw)
+        ? raw.flatMap((e) => {
+          const r = e && typeof e === 'object' ? e as Record<string, unknown> : {}
+          return [r.text, r.answer].filter((f): f is string => typeof f === 'string')
+        })
+        : [])
     return {
       notes: typeof visit.notes === 'string' && visit.notes.length > 0 ? visit.notes : null,
       visitedAt: typeof visit.visited_at === 'string' ? visit.visited_at : '',
       reason: typeof visit.reason === 'string' && visit.reason.trim().length > 0 ? visit.reason : null,
       questions: questions.filter((q) => (seen.has(q.id) ? false : (seen.add(q.id), true))),
       appointmentId: typeof bookings[0]?.id === 'string' ? (bookings[0].id as string) : null,
+      questionFields,
     }
   } catch {
     return 'not_found'
@@ -308,6 +319,13 @@ const KIND_TITLES: Record<string, string> = {
   insurance: 'Insurance',
   correspondence: 'Letter',
   other: 'Paperwork',
+}
+
+/** Whether this function can read a page at all today: a photo, by its stored type. The read
+ *  itself still checks the bytes (readPicture). A page it cannot read is stored `refused` in the
+ *  manifest, and marks a summary out of date only once this answers yes for it (PR-08b's PDFs). */
+export function sendable(d: Pick<FileRow, 'mime_type'>): boolean {
+  return d.mime_type === 'image/jpeg' || d.mime_type === 'image/png'
 }
 
 /** A file's section title: the owner's own title, else a word for its kind. */

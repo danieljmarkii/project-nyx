@@ -14,18 +14,22 @@ import { useAiConsentStore } from '../../store/aiConsentState';
 import { consentDoorState } from '../../store/aiConsentStore';
 import { rowHoldFor, type RowHold } from '../../store/visitSummaryStore';
 import { grantVisitSummaryConsent, readVisitSummaryConsent } from '../../lib/visitSummaryConsent';
+import { takeUpdate } from '../../lib/visitSummaryHandoff';
 import {
   readVisitFiles,
+  rowHistory,
   tickRowsFor,
   type LocalVisitFile,
   type OpenedLine,
   type SendSet,
+  type SummaryPrevious,
 } from '../../lib/visitSummary';
 import {
   ROW_CHECK_FAILED,
   VISIT_SUMMARY_PERMISSION,
   rowDetail,
   sheetTitle,
+  updateSheetTitle,
 } from '../../constants/visitSummaryCopy';
 
 // The visit summary's place on the visit page (CUL-3026; round 6: A1 to A4, B1, B2, E1, E3, E5 to
@@ -44,6 +48,12 @@ import {
 // it (team call, CUL-3026). A no: E6. A yes: this feature's own permission (B1), asked once, and
 // then the sheet. A failed read of either stops and says so; it never asks and never proceeds.
 //
+// UPDATE (CUL-3027; §4.3, B4). The card's *Update the summary* (drawn when the server says it is
+// out of date) and the summary screen's foot (every summary, through a one-shot request taken on
+// this page's next focus) both go through the same permission checks as a first summary, then open
+// the sheet in update mode with the ticks the stored summary read. The write is the first
+// summary's: the server replaces the stored one only on success.
+//
 // The host routes: every door is a callback, so this file renders from a fixture.
 
 export interface VisitSummarySlotProps {
@@ -56,7 +66,7 @@ export interface VisitSummarySlotProps {
   /** "Sep 16": the sheet's title. */
   dateShort: string;
   titleOfDocument: (d: { title: string | null; kind: string; documentDate: string | null }) => string;
-  onOpenSummary: (open: { mode: 'read' } | { mode: 'write'; send: SendSet }) => void;
+  onOpenSummary: (open: { mode: 'read' } | { mode: 'write'; send: SendSet; update?: boolean }) => void;
   onOpenQuote: (line: OpenedLine) => void;
   onOpenSettings: () => void;
 }
@@ -81,6 +91,8 @@ function VisitSummarySlotOn({
   const [busy, setBusy] = useState(false);
   const [permission, setPermission] = useState<{ visible: boolean; saving: boolean; error: string | null }>({ visible: false, saving: false, error: null });
   const [sheetOpen, setSheetOpen] = useState(false);
+  /** Set while the sheet is an update: the ticks the stored summary read (undefined: unknown). */
+  const [update, setUpdate] = useState<{ previous: SummaryPrevious | undefined } | null>(null);
   const pendingSheet = useRef(false);
   const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -117,6 +129,7 @@ function VisitSummarySlotOn({
     : (notes ?? '').trim().length > 0 || questions.total > 0 || (files ?? []).length > 0 || filesFailed;
   const hasContent = hasAnySource;
   const { read, reload } = useVisitSummary(hasContent ? visitId : null);
+  const history = useMemo(() => (update ? rowHistory(rows, update.previous) : undefined), [update, rows]);
 
   // Re-read on every return to the page (a summary written or deleted elsewhere), but not on the
   // first focus, which the mount already covers.
@@ -127,6 +140,9 @@ function VisitSummarySlotOn({
         setHold(rowHoldFor(userId, visitId));
         void loadFiles();
         reload();
+        // C4's Update at the foot of the summary, once (C-22).
+        const asked = takeUpdate(visitId);
+        if (asked) void startRef.current(asked);
       }
       focused.current = true;
     }, [userId, visitId, loadFiles, reload]),
@@ -135,8 +151,14 @@ function VisitSummarySlotOn({
     void loadFiles();
   }, [loadFiles]);
 
-  async function startSummary() {
+  // The focus callback calls this render's startSummary, never the one it closed over.
+  const startRef = useRef(startSummary);
+  startRef.current = startSummary;
+
+  /** A first summary, or (handed the earlier ticks) an update. The same checks either way. */
+  async function startSummary(asUpdate: { previous: SummaryPrevious | undefined } | null = null) {
     if (busy || !userId) return;
+    setUpdate(asUpdate);
     setBusy(true);
     setCheckFailed(false);
     try {
@@ -199,6 +221,7 @@ function VisitSummarySlotOn({
           petName,
           onRead: () => onOpenSummary({ mode: 'read' }),
           onOpenQuote,
+          onUpdate: () => void startSummary({ previous: summary.previous }),
         }}
       />
     );
@@ -246,14 +269,15 @@ function VisitSummarySlotOn({
       />
       <SummarizeSheet
         visible={sheetOpen}
-        title={sheetTitle(dateShort)}
+        title={update ? updateSheetTitle(dateShort) : sheetTitle(dateShort)}
         rows={rows}
         notesLength={(notes ?? '').length}
         questions={questions}
+        history={history}
         onCancel={() => setSheetOpen(false)}
         onSummarize={(send) => {
           setSheetOpen(false);
-          onOpenSummary({ mode: 'write', send });
+          onOpenSummary(update ? { mode: 'write', send, update: true } : { mode: 'write', send });
         }}
       />
     </View>
