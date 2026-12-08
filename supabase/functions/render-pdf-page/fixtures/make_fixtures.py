@@ -16,7 +16,9 @@ import pypdfium2 as pdfium
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.annotations import FreeText
-from pypdf.generic import BooleanObject, NameObject, NumberObject, TextStringObject
+from pypdf.generic import (
+    ArrayObject, BooleanObject, DictionaryObject, FloatObject, NameObject, NumberObject, StreamObject, TextStringObject,
+)
 from reportlab.lib.pagesizes import landscape, letter
 from reportlab.pdfgen import canvas
 
@@ -163,5 +165,112 @@ img = Image.new("L", (64, 64), 200)
 b = io.BytesIO()
 img.save(b, format="JPEG")
 write("not-a-pdf.jpg.pdf", b.getvalue())
+
+# ── the adversarial pass's breaks, each pinned (CUL-3028) ───────────────────────────
+
+
+def annotated(name, *dicts, draw=None):
+    """A letter page carrying the given annotation dictionaries; returns their refs."""
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter, invariant=1)
+    c.setFont("Helvetica", 12)
+    c.drawString(54, 740, "Synthetic annotated page")
+    c.drawString(54, 650, "Creatinine 4.1 mg/dL")
+    if draw:
+        draw(c)
+    c.showPage()
+    c.save()
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(buf.getvalue())))
+    refs = []
+    for d in dicts:
+        d = DictionaryObject({NameObject("/Type"): NameObject("/Annot"), **d})
+        refs.append(w._add_object(d))
+    w.pages[0][NameObject("/Annots")] = ArrayObject(refs)
+    return w, refs
+
+
+def save(w, name):
+    b = io.BytesIO()
+    w.write(b)
+    write(name, b.getvalue())
+
+
+def rect(*a):
+    return ArrayObject([FloatObject(x) for x in a])
+
+
+N = NameObject
+RICH = '<?xml version="1.0"?><body xmlns="http://www.w3.org/1999/xhtml"><p>Recheck kidney values in 2 weeks</p></body>'
+
+# B1 · a sticky note, and a Square, whose words are only rich text (/RC): 2 unseen
+w, _ = annotated("", {N("/Subtype"): N("/Text"), N("/Rect"): rect(300, 700, 320, 720), N("/RC"): TextStringObject(RICH)},
+                 {N("/Subtype"): N("/Square"), N("/Rect"): rect(50, 640, 210, 668), N("/C"): rect(1, 0, 0),
+                  N("/RC"): TextStringObject(RICH)})
+save(w, "adv-note-rich-text-only.pdf")
+
+# B1 · a Square with an empty comment whose popup holds the words
+w, refs = annotated("", {N("/Subtype"): N("/Square"), N("/Rect"): rect(50, 640, 210, 668), N("/C"): rect(1, 0, 0),
+                         N("/Contents"): TextStringObject("")})
+popup = w._add_object(DictionaryObject({N("/Type"): N("/Annot"), N("/Subtype"): N("/Popup"), N("/Rect"): rect(320, 600, 520, 700),
+                                        N("/Parent"): refs[0], N("/Contents"): TextStringObject("Bloodwork abnormal, call owner")}))
+refs[0].get_object()[N("/Popup")] = popup
+w.pages[0]["/Annots"].append(popup)
+save(w, "adv-popup-holds-words.pdf")
+
+# B1, its neighbour · a sticky note with words and a popup repeating them: counted once
+w, refs = annotated("", {N("/Subtype"): N("/Text"), N("/Rect"): rect(300, 700, 320, 720),
+                         N("/Contents"): TextStringObject("Recheck in 2 weeks")})
+popup = w._add_object(DictionaryObject({N("/Type"): N("/Annot"), N("/Subtype"): N("/Popup"), N("/Rect"): rect(320, 600, 520, 700),
+                                        N("/Parent"): refs[0], N("/Contents"): TextStringObject("Recheck in 2 weeks")}))
+refs[0].get_object()[N("/Popup")] = popup
+w.pages[0]["/Annots"].append(popup)
+save(w, "adv-note-with-popup.pdf")
+
+# B2 · a FreeText note with its words only in /RC and no appearance: drawn as an empty box
+w, _ = annotated("", {N("/Subtype"): N("/FreeText"), N("/Rect"): rect(54, 600, 354, 660), N("/RC"): TextStringObject(RICH),
+                      N("/DA"): TextStringObject("/Helv 24 Tf 0 0 0 rg")})
+save(w, "adv-freetext-rich-no-appearance.pdf")
+
+# B5 · a named stamp and a line with no appearance: PDFium draws neither
+w, _ = annotated("", {N("/Subtype"): N("/Stamp"), N("/Rect"): rect(300, 300, 500, 400), N("/Name"): N("/Draft")},
+                 {N("/Subtype"): N("/Line"), N("/Rect"): rect(300, 450, 500, 550), N("/L"): rect(300, 450, 500, 550),
+                  N("/C"): rect(1, 0, 0)})
+save(w, "adv-stamp-line-no-appearance.pdf")
+
+# Residual · a Square carrying a comment (markup other than a sticky note), and a drawn
+# Highlight with none, which must not count
+w, _ = annotated("", {N("/Subtype"): N("/Square"), N("/Rect"): rect(54, 400, 200, 500), N("/C"): rect(1, 0, 0),
+                      N("/Contents"): TextStringObject("see here")},
+                 {N("/Subtype"): N("/Highlight"), N("/Rect"): rect(50, 645, 200, 662),
+                  N("/QuadPoints"): rect(50, 662, 200, 662, 50, 645, 200, 645), N("/C"): rect(1, 1, 0)})
+save(w, "adv-square-comment.pdf")
+
+# Residual · a file attachment annotation, and a file embedded in the document
+w, _ = annotated("", {N("/Subtype"): N("/FileAttachment"), N("/Rect"): rect(300, 700, 320, 720),
+                      N("/Contents"): TextStringObject("xray.jpg"), N("/FS"): TextStringObject("xray.jpg")})
+w.add_attachment("synthetic-notes.txt", b"synthetic attachment")
+save(w, "adv-attachments.pdf")
+
+# B3 · a dynamic XFA form: PDFium without XFA draws only a "please wait" page
+w, _ = annotated("")
+xdp = (b'<?xml version="1.0"?><xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/">'
+       b'<template xmlns="http://www.xfa.org/schema/xfa-template/3.3/"><subform name="form1" layout="tb">'
+       b'<field name="weight"><ui><textEdit/></ui><value><text>21.4 kg</text></value></field>'
+       b'</subform></template></xdp:xdp>')
+stream = StreamObject()
+stream.set_data(xdp)
+w._root_object[N("/AcroForm")] = DictionaryObject({N("/Fields"): ArrayObject(), N("/XFA"): w._add_object(stream)})
+w._root_object[N("/NeedsRendering")] = BooleanObject(True)
+save(w, "adv-xfa-dynamic.pdf")
+
+# B4 · a page 2,400 pt wide with 8 pt values: scaled by its long edge, its type is too small
+buf = io.BytesIO()
+c = canvas.Canvas(buf, pagesize=(2400, 612), invariant=1)
+c.setFont("Helvetica", 8)
+for r in range(30):
+    c.drawString(54, 580 - r * 18, f"SDMA {r + 10}  creatinine {r * 0.1 + 1:.1f}  date 2026-01-{r % 28 + 1:02d}")
+c.showPage()
+c.save()
+write("adv-wide-page.pdf", buf.getvalue())
 
 print("\n".join(sorted(os.listdir(OUT))))

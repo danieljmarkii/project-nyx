@@ -13,6 +13,7 @@ export interface PdfiumModule {
   _FPDF_GetPageCount(doc: number): number;
   _FPDF_CloseDocument(doc: number): void;
   _FPDFDoc_GetAttachmentCount(doc: number): number;
+  _FPDF_GetFormType(doc: number): number;
 
   _FPDF_LoadPage(doc: number, index: number): number;
   _FPDF_ClosePage(page: number): void;
@@ -40,6 +41,8 @@ export interface PdfiumModule {
   _FPDFPage_CloseAnnot(annot: number): void;
   _FPDFAnnot_GetSubtype(annot: number): number;
   _FPDFAnnot_GetStringValue(annot: number, keyPtr: number, buffer: number, bufferLength: number): number;
+  _FPDFAnnot_HasKey(annot: number, keyPtr: number): number;
+  _FPDFAnnot_GetLinkedAnnot(annot: number, keyPtr: number): number;
 }
 
 export interface PdfiumModuleOptions {

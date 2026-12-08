@@ -9,6 +9,7 @@ import { assert, assertEquals, assertRejects } from 'https://deno.land/std@0.224
 import {
   inspectPdf,
   MAX_PDF_BYTES,
+  SMALL_PRINT_PX_PER_PT,
   type PdfPageRgba,
   renderPdfPage,
   renderPdfPageRgba,
@@ -202,4 +203,56 @@ Deno.test('the engine survives a refusal: a good file still renders after a brok
   assertEquals(await inspectPdf(await fixture('f11-garbage.pdf')), { ok: false, refusal: 'broken' });
   const pic = await renderPdfPage(await fixture('f01-lab-2p.pdf'), 2);
   assert(pic.ok && isJpeg(pic.jpeg));
+});
+
+// ── the adversarial pass's breaks (CUL-3028), each pinned loud ──────────────────────
+
+async function unseenOf(name: string) {
+  const page = rendered(await renderPdfPageRgba(await fixture(name), 1));
+  return page.unseen;
+}
+
+Deno.test('words held only as rich text (/RC) count, on a sticky note and on other markup', async () => {
+  assertEquals(await unseenOf('adv-note-rich-text-only.pdf'), { comments: 2, attachments: 0 });
+});
+
+Deno.test('a popup holding the words its parent lacks counts once; a note and its popup count once', async () => {
+  assertEquals(await unseenOf('adv-popup-holds-words.pdf'), { comments: 1, attachments: 0 });
+  assertEquals(await unseenOf('adv-note-with-popup.pdf'), { comments: 1, attachments: 0 });
+});
+
+Deno.test('a FreeText note with no appearance of its own counts, since it may draw as an empty box', async () => {
+  assertEquals(await unseenOf('adv-freetext-rich-no-appearance.pdf'), { comments: 1, attachments: 0 });
+});
+
+Deno.test('an annotation PDFium cannot draw without an appearance counts: a named stamp, a line', async () => {
+  assertEquals(await unseenOf('adv-stamp-line-no-appearance.pdf'), { comments: 2, attachments: 0 });
+});
+
+Deno.test('a comment on a shape counts; a drawn highlight with no comment does not', async () => {
+  assertEquals(await unseenOf('adv-square-comment.pdf'), { comments: 1, attachments: 0 });
+});
+
+Deno.test('a file attachment annotation and an embedded file are both counted', async () => {
+  const bytes = await fixture('adv-attachments.pdf');
+  assertEquals(await inspectPdf(bytes), { ok: true, pageCount: 1, embeddedFiles: 1 });
+  assertEquals(await unseenOf('adv-attachments.pdf'), { comments: 0, attachments: 1 });
+});
+
+Deno.test('a dynamic XFA form is refused, not read as its "please wait" page', async () => {
+  const bytes = await fixture('adv-xfa-dynamic.pdf');
+  assertEquals(await inspectPdf(bytes), { ok: false, refusal: 'xfa_form' });
+  assertEquals(await renderPdfPage(bytes, 1), { ok: false, refusal: 'xfa_form' });
+});
+
+Deno.test('a page whose type the long edge shrinks past reading is flagged smallPrint; a letter page is not', async () => {
+  const wide = rendered(await renderPdfPageRgba(await fixture('adv-wide-page.pdf'), 1));
+  assert(wide.scale.smallPrint, `a 2,400 pt page at ${wide.scale.pxPerPt} px per pt`);
+  assert(wide.scale.pxPerPt < SMALL_PRINT_PX_PER_PT);
+  const letter = rendered(await renderPdfPageRgba(await fixture('f01-lab-2p.pdf'), 1));
+  assertEquals(letter.scale.smallPrint, false);
+  // The same wide page at the larger edge is still under the floor: the flag follows the
+  // page's shape, not only the edge chosen.
+  const wideLarge = rendered(await renderPdfPageRgba(await fixture('adv-wide-page.pdf'), 1, 2576));
+  assert(wideLarge.scale.smallPrint);
 });

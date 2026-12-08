@@ -16,7 +16,9 @@
 // the body of a sticky note, the comment on a highlight or other markup, a link's
 // target, an embedded file, the document's metadata, and any text that lives only in
 // the text layer. renderPdfPage counts the first two kinds per page, and inspectPdf
-// counts embedded files, so the summary can name what it did not read.
+// counts embedded files, so the summary can name what it did not read. A page whose type
+// shrinks past reading is flagged (`scale.smallPrint`), and a dynamic XFA form, which
+// this build can only draw as a "please wait" page, is refused.
 //
 // ONE PAGE PER CALL. The Edge Function CPU limit is 2 s. Measured in this session
 // (Deno, a 2.1 GHz Xeon): render 10 to 55 ms a page at 1,568 px, mozjpeg 190 ms colour
@@ -46,20 +48,49 @@ export type LongEdge = (typeof LONG_EDGES)[number];
  *  locked     a password is needed to open it, or its security scheme is unsupported
  *  broken     PDFium cannot parse it, or a page in it cannot be loaded
  *  empty      it parses and has no pages
+ *  xfa_form   a dynamic XFA form: its pages exist only as a script this build cannot run,
+ *             so PDFium draws a "please wait" page instead of the document
  */
-export type PdfRefusal = 'not_pdf' | 'too_large' | 'locked' | 'broken' | 'empty';
+export type PdfRefusal = 'not_pdf' | 'too_large' | 'locked' | 'broken' | 'empty' | 'xfa_form';
 
 export type PdfInspection =
   | { ok: true; pageCount: number; embeddedFiles: number }
   | { ok: false; refusal: PdfRefusal };
 
-/** What sits on a page that its picture cannot show. */
+/**
+ * What sits on a page that its picture cannot show. Counted on the loud side: a doubtful
+ * annotation counts, because an extra "this page has a note we could not read" costs a
+ * line, and a missing one costs the note.
+ */
 export interface PageUnseen {
-  /** Annotations carrying words a picture never shows: sticky notes, and comments on highlights, shapes, ink or stamps. */
+  /**
+   * Annotations whose words or marks a picture may not show: every sticky note; any
+   * markup carrying a comment (in /Contents or as rich text in /RC); a popup holding the
+   * words its parent does not; a FreeText note with no appearance of its own; and any
+   * annotation PDFium cannot draw for want of an appearance (a named stamp, a line).
+   */
   comments: number;
   /** File attachment annotations. */
   attachments: number;
 }
+
+/**
+ * Pixels per point on the rendered page, and whether that is under the floor at which
+ * 7 pt type stays legible. A very wide or very long page is scaled by its long edge, so
+ * its type can shrink past reading (a 2,400 pt wide page read "28" as "20"). Flagged,
+ * never silently sent as if it were fine; what a caller does with the flag is open.
+ */
+export interface PageScale {
+  pxPerPt: number;
+  smallPrint: boolean;
+}
+
+/**
+ * The provisional floor for `smallPrint`, 1.5 px per pt: 7 pt type is then 10.5 px tall.
+ * A letter or A4 page at 1,568 px is 1.86 to 1.98; legal 1.56; tabloid 1.28 at 1,568 and
+ * 2.10 at 2,576. Provisional until the spec rules how a page too small to read is handled.
+ */
+export const SMALL_PRINT_PX_PER_PT = 1.5;
 
 export type PdfPagePicture =
   | {
@@ -70,12 +101,22 @@ export type PdfPagePicture =
     height: number;
     jpeg: Uint8Array;
     unseen: PageUnseen;
+    scale: PageScale;
   }
   | { ok: false; refusal: PdfRefusal };
 
 /** The same page before encoding: RGBA, row major, 4 bytes a pixel. The tests read it. */
 export type PdfPageRgba =
-  | { ok: true; pageNumber: number; pageCount: number; width: number; height: number; rgba: Uint8Array; unseen: PageUnseen }
+  | {
+    ok: true;
+    pageNumber: number;
+    pageCount: number;
+    width: number;
+    height: number;
+    rgba: Uint8Array;
+    unseen: PageUnseen;
+    scale: PageScale;
+  }
   | { ok: false; refusal: PdfRefusal };
 
 // ── PDFium constants (fpdfview.h, fpdf_annot.h) ─────────────────────────────────────
@@ -97,11 +138,28 @@ const WHITE = 0xffffffff;
 const FPDF_ERR_PASSWORD = 4;
 const FPDF_ERR_SECURITY = 5;
 
+const FORMTYPE_XFA_FULL = 2;
+
+const ANNOT_TEXT = 1; // a sticky note: only its icon is ever drawn
 const ANNOT_LINK = 2; // the link's words are page content; its target is never drawn
-const ANNOT_FREETEXT = 3; // drawn in full with FPDF_ANNOT on
-const ANNOT_POPUP = 16; // the window of another annotation: counted through its parent
+const ANNOT_FREETEXT = 3; // drawn with FPDF_ANNOT on, when it has an appearance
+const ANNOT_POPUP = 16; // the window of another annotation
 const ANNOT_FILEATTACHMENT = 17;
 const ANNOT_WIDGET = 20; // a form field: drawn by the form pass
+/**
+ * The markup PDFium draws from its own dictionary when the file gives no appearance
+ * (measured by the adversarial pass: Square, Highlight, StrikeOut drawn; Stamp, Line,
+ * Polygon not). Anything else with no appearance is counted as unseen.
+ */
+const DRAWN_WITHOUT_APPEARANCE = new Set([
+  5, // Square
+  6, // Circle
+  9, // Highlight
+  10, // Underline
+  11, // Squiggly
+  12, // StrikeOut
+  15, // Ink
+]);
 
 /** FPDF_FORMFILLINFO is 34 pointer-sized slots in a wasm32 build; 256 bytes covers it. */
 const FORM_INFO_BYTES = 256;
@@ -228,38 +286,74 @@ function openDocument(m: PdfiumModule, dataPtr: number, size: number): Opened {
 
 // ── what a page holds that its picture cannot show ──────────────────────────────────
 
-function hasContents(m: PdfiumModule, annot: number, keyPtr: number): boolean {
+/** A C string in the WASM heap, freed by the caller. */
+function cString(m: PdfiumModule, text: string): number {
+  const bytes = new TextEncoder().encode(text + '\0');
+  const ptr = m.wasmExports.malloc(bytes.length);
+  if (ptr === 0) throw new Error('render-pdf-page: out of memory for a key');
+  m.HEAPU8.set(bytes, ptr);
+  return ptr;
+}
+
+interface AnnotKeys {
+  contents: number;
+  richText: number;
+  appearance: number;
+  parent: number;
+}
+
+function hasWords(m: PdfiumModule, annot: number, keys: AnnotKeys): boolean {
   // With no buffer PDFium returns the bytes needed, UTF-16LE plus a 2 byte terminator,
   // so more than 2 means some text. The text itself is never read out: it is not sent.
-  return m._FPDFAnnot_GetStringValue(annot, keyPtr, 0, 0) > 2;
+  return m._FPDFAnnot_GetStringValue(annot, keys.contents, 0, 0) > 2 ||
+    m._FPDFAnnot_GetStringValue(annot, keys.richText, 0, 0) > 2;
+}
+
+/** Whether a popup's parent is counted on its own, so the popup would count it twice. */
+function parentCounted(m: PdfiumModule, popup: number, keys: AnnotKeys): boolean {
+  const parent = m._FPDFAnnot_GetLinkedAnnot(popup, keys.parent);
+  if (parent === 0) return false;
+  try {
+    return m._FPDFAnnot_GetSubtype(parent) === ANNOT_TEXT || hasWords(m, parent, keys);
+  } finally {
+    m._FPDFPage_CloseAnnot(parent);
+  }
 }
 
 function countUnseen(m: PdfiumModule, page: number): PageUnseen {
   const unseen: PageUnseen = { comments: 0, attachments: 0 };
   const count = m._FPDFPage_GetAnnotCount(page);
   if (count <= 0) return unseen;
-  const keyPtr = m.wasmExports.malloc(9);
-  if (keyPtr === 0) throw new Error('render-pdf-page: out of memory for an annotation key');
+  const allocated: number[] = [];
   try {
-    m.HEAPU8.set([0x43, 0x6f, 0x6e, 0x74, 0x65, 0x6e, 0x74, 0x73, 0], keyPtr); // "Contents\0"
+    const key = (k: string): number => {
+      const ptr = cString(m, k);
+      allocated.push(ptr);
+      return ptr;
+    };
+    const keys: AnnotKeys = { contents: key('Contents'), richText: key('RC'), appearance: key('AP'), parent: key('Parent') };
     for (let i = 0; i < count; i++) {
       const annot = m._FPDFPage_GetAnnot(page, i);
       if (annot === 0) continue;
       try {
         const subtype = m._FPDFAnnot_GetSubtype(annot);
-        // A sticky note (Text) is the commonest case and needs no branch of its own:
-        // its words are its Contents, and the icon is all a picture shows of it.
+        const drawn = m._FPDFAnnot_HasKey(annot, keys.appearance) !== 0;
         if (subtype === ANNOT_FILEATTACHMENT) unseen.attachments++;
-        else if (
-          subtype !== ANNOT_LINK && subtype !== ANNOT_FREETEXT && subtype !== ANNOT_POPUP &&
-          subtype !== ANNOT_WIDGET && hasContents(m, annot, keyPtr)
-        ) unseen.comments++;
+        else if (subtype === ANNOT_WIDGET || subtype === ANNOT_LINK) continue;
+        else if (subtype === ANNOT_TEXT) unseen.comments++;
+        else if (subtype === ANNOT_POPUP) {
+          if (hasWords(m, annot, keys) && !parentCounted(m, annot, keys)) unseen.comments++;
+        } else if (subtype === ANNOT_FREETEXT) {
+          if (!drawn && hasWords(m, annot, keys)) unseen.comments++;
+        } else if (hasWords(m, annot, keys) || (!drawn && !DRAWN_WITHOUT_APPEARANCE.has(subtype))) {
+          unseen.comments++;
+        }
       } finally {
         m._FPDFPage_CloseAnnot(annot);
       }
     }
   } finally {
-    m.wasmExports.free(keyPtr);
+    for (const ptr of allocated) m.wasmExports.free(ptr);
   }
   return unseen;
 }
@@ -297,15 +391,15 @@ function drawPage(m: PdfiumModule, doc: number, page: number, width: number, hei
     if (bitmap === 0) throw new Error('render-pdf-page: PDFium could not create the bitmap');
     m._FPDFBitmap_FillRect(bitmap, 0, 0, width, height, WHITE);
     m._FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, RENDER_FLAGS);
-    if (form !== 0) {
-      m._FPDF_FFLDraw(form, bitmap, page, 0, 0, width, height, 0, FORM_FLAGS);
-      m._FORM_OnBeforeClosePage(page, form);
-    }
+    if (form !== 0) m._FPDF_FFLDraw(form, bitmap, page, 0, 0, width, height, 0, FORM_FLAGS);
     // A copy, so the picture survives the next call growing or reusing the heap.
     return m.HEAPU8.slice(pixels, pixels + stride * height);
   } finally {
     if (bitmap !== 0) m._FPDFBitmap_Destroy(bitmap);
-    if (form !== 0) m._FPDFDOC_ExitFormFillEnvironment(form);
+    if (form !== 0) {
+      m._FORM_OnBeforeClosePage(page, form);
+      m._FPDFDOC_ExitFormFillEnvironment(form);
+    }
     m.wasmExports.free(formInfo);
     m.wasmExports.free(pixels);
   }
@@ -313,12 +407,20 @@ function drawPage(m: PdfiumModule, doc: number, page: number, width: number, hei
 
 // ── the seam ────────────────────────────────────────────────────────────────────────
 
+/** The refusals an opened document can still earn, or its page count. */
+function documentPages(m: PdfiumModule, doc: number): { ok: true; pageCount: number } | { ok: false; refusal: PdfRefusal } {
+  if (m._FPDF_GetFormType(doc) === FORMTYPE_XFA_FULL) return { ok: false, refusal: 'xfa_form' };
+  const pageCount = m._FPDF_GetPageCount(doc);
+  if (pageCount <= 0) return { ok: false, refusal: 'empty' };
+  return { ok: true, pageCount };
+}
+
 /** Page count, and the refusals, without drawing anything. */
 export function inspectPdf(bytes: Uint8Array): Promise<PdfInspection> {
   return withDocument(bytes, (m, doc): PdfInspection => {
-    const pageCount = m._FPDF_GetPageCount(doc);
-    if (pageCount <= 0) return { ok: false, refusal: 'empty' };
-    return { ok: true, pageCount, embeddedFiles: Math.max(0, m._FPDFDoc_GetAttachmentCount(doc)) };
+    const pages = documentPages(m, doc);
+    if (!pages.ok) return pages;
+    return { ok: true, pageCount: pages.pageCount, embeddedFiles: Math.max(0, m._FPDFDoc_GetAttachmentCount(doc)) };
   });
 }
 
@@ -342,8 +444,9 @@ export async function renderPdfPageRgba(
 ): Promise<PdfPageRgba> {
   assertArgs(pageNumber, longEdge);
   return await withDocument(bytes, (m, doc): PdfPageRgba => {
-    const pageCount = m._FPDF_GetPageCount(doc);
-    if (pageCount <= 0) return { ok: false, refusal: 'empty' };
+    const pages = documentPages(m, doc);
+    if (!pages.ok) return pages;
+    const { pageCount } = pages;
     if (pageNumber > pageCount) {
       throw new RangeError(`render-pdf-page: page ${pageNumber} of a ${pageCount} page file`);
     }
@@ -356,9 +459,11 @@ export async function renderPdfPageRgba(
       const heightPt = m._FPDF_GetPageHeightF(page);
       if (!(widthPt > 0) || !(heightPt > 0)) return { ok: false, refusal: 'broken' };
       const { width, height } = pixelSize(widthPt, heightPt, longEdge);
+      const pxPerPt = longEdge / Math.max(widthPt, heightPt);
+      const scale: PageScale = { pxPerPt, smallPrint: pxPerPt < SMALL_PRINT_PX_PER_PT };
       const unseen = countUnseen(m, page);
       const rgba = drawPage(m, doc, page, width, height);
-      return { ok: true, pageNumber, pageCount, width, height, rgba, unseen };
+      return { ok: true, pageNumber, pageCount, width, height, rgba, unseen, scale };
     } finally {
       m._FPDF_ClosePage(page);
     }
@@ -383,5 +488,6 @@ export async function renderPdfPage(
     height: page.height,
     jpeg: encoded,
     unseen: page.unseen,
+    scale: page.scale,
   };
 }
