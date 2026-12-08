@@ -11,7 +11,13 @@
 //              changed, or that is gone, deletes the row (CUL-3043: a byte replacement
 //              leaves the row untouched, so the hash is the only witness, and words that
 //              left a source are never kept in a stored quote, §4.3). Then I4 runs on the
-//              notes as they are NOW and the summary is drawn. PR-07 adds "out of date".
+//              notes as they are NOW and the summary is drawn. Then freshness.ts (CUL-3027,
+//              §4.3): a quoted word gone from its source deletes the row and answers "no
+//              summary"; otherwise the server says whether it is out of date and what changed,
+//              and hands back what was read last time so Update reopens with those ticks.
+//
+// AN UPDATE IS A SUMMARIZE (§4.3). Same gate, same cap, same write: the upsert replaces the
+// stored row only once the new one passes, so a failed update leaves the earlier one.
 //
 // THE WRITE IS ONE STATEMENT (§7.2 step 8). An upsert keyed on the visit is one
 // transaction, and migration 129's BEFORE trigger locks the visit, every file read and
@@ -35,6 +41,7 @@ import {
   recordUsage,
   VISIT_SUMMARY_COPY_VERSION,
 } from './gate.ts'
+import { judgeStale, type Manifest, previousOf, quotesGone } from './freshness.ts'
 import { logEvent } from './log.ts'
 import { callModel, SUMMARY_MODEL } from './model.ts'
 import { scanCallConditions } from './scan.ts'
@@ -99,13 +106,15 @@ function fileInfo(d: FileRow): FileInfo {
 }
 
 /** Delete a summary, but only the version this request judged (a newer write is kept). */
-async function deleteSummary(admin: SupabaseClient, visitId: string, petId: string, updatedAt: string): Promise<void> {
+async function deleteSummary(admin: SupabaseClient, visitId: string, petId: string, updatedAt: string): Promise<boolean> {
   try {
     const { error } = await admin.from('vet_visit_summaries').delete()
       .eq('vet_visit_id', visitId).eq('pet_id', petId).eq('updated_at', updatedAt)
     logEvent({ event: 'delete', visit: visitId, status: error ? 'failed' : 'done' })
+    return !error
   } catch {
     logEvent({ event: 'delete', visit: visitId, status: 'failed' })
+    return false
   }
 }
 
@@ -264,7 +273,7 @@ function handle(deps: Deps) {
     const summary = draw(lines, text, read.notes, read.questions,
       files.map(fileInfo), linked.filter((d) => !readIds.includes(d.id)).map(fileInfo), owned.petName)
     logEvent({ event: 'done', step: 'summarize', visit: owned.visitId, lines: lines.length, files: pictures.length, scan: summary.scan.length })
-    return json({ ok: true, summary })
+    return json({ ok: true, summary: { ...summary, previous: previousOf(manifest as Manifest) } })
   }
 }
 
@@ -340,10 +349,7 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
   const linked = await readLinkedFiles(admin, visitId, petId)
   if (text === 'not_found' || !linked) return refuse('failed', visitId)
 
-  const manifest = (row.manifest && typeof row.manifest === 'object' ? row.manifest : {}) as {
-    notes?: { status?: unknown }; questions?: { status?: unknown }
-    files?: { id?: unknown; status?: unknown; hash?: unknown }[]
-  }
+  const manifest = (row.manifest && typeof row.manifest === 'object' ? row.manifest : {}) as Manifest
   const readIds = Array.isArray(row.read_document_ids) ? (row.read_document_ids as string[]) : []
   const hashes = new Map((Array.isArray(manifest.files) ? manifest.files : [])
     .filter((f) => f && f.status === 'read' && typeof f.id === 'string' && typeof f.hash === 'string')
@@ -365,6 +371,19 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
   }
 
   const lines = (Array.isArray(row.lines) ? row.lines : []) as StoredLine[]
+  // §4.3: words the summary quotes are gone from where they came from. The row goes, never
+  // drawn. A delete that cannot name its version, or fails, is said as a failure: never "no
+  // summary" over a row that may still be there, and never the row with the words in it.
+  if (quotesGone(lines, text)) {
+    if (!updatedAt || !(await deleteSummary(admin, visitId, petId, updatedAt))) return refuse('failed', visitId)
+    logEvent({ event: 'done', step: 'read', visit: visitId, status: 'quote_gone' })
+    return json({ ok: true, summary: null })
+  }
+  const stale = judgeStale(manifest, {
+    appointmentId: text.appointmentId,
+    linked,
+    hashes: { notes: await hashText(text.notes ?? ''), questions: await hashText(JSON.stringify(text.questions)) },
+  }, fileTitle)
   const leftOutIds = new Set((Array.isArray(manifest.files) ? manifest.files : [])
     .filter((f) => f && f.status === 'left_out' && typeof f.id === 'string').map((f) => f.id as string))
   const summary = draw(
@@ -376,8 +395,8 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
     linked.filter((d) => leftOutIds.has(d.id)).map(fileInfo),
     petName,
   )
-  logEvent({ event: 'done', step: 'read', visit: visitId, lines: lines.length, scan: summary.scan.length })
-  return json({ ok: true, summary })
+  logEvent({ event: 'done', step: 'read', visit: visitId, lines: lines.length, scan: summary.scan.length, ...(stale ? { status: 'stale' } : {}) })
+  return json({ ok: true, summary: { ...summary, ...(stale ? { stale } : {}), previous: previousOf(manifest) } })
 }
 
 if (import.meta.main) {

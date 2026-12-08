@@ -1,0 +1,159 @@
+// CUL-3027 (spec §4.3, §10 acceptance 5): a stored summary goes out of date, and an update
+// replaces it only on success. Also the one edit that is not "out of date": words the
+// summary quotes taken out of their source delete the row. Driven through the real handler
+// over the fake client, so the read action's own verdict is what is tested, not 129's
+// trigger (the PG16 replay in scripts/probes/visit-summaries-129/ proves that half).
+import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
+import { makeHandler } from './index.ts'
+import { DOC, docRow, fakeClient, fakeModel, type FakeState, jpeg, PET, request, scene, VISIT } from './fake.testutil.ts'
+import { SEP16_FAITHFUL, SEP16_NOTES, SEP16_QUESTIONS } from './visits.testutil.ts'
+
+// deno-lint-ignore no-explicit-any
+type Json = any
+
+const LAB = '3a3a3a3a-0000-4000-8000-0000000000aa'
+const LAB_P2 = '3a3a3a3a-0000-4000-8000-0000000000ab'
+const DOC_P2 = '3a3a3a3a-0000-4000-8000-0000000000ac'
+const key = (id: string) => `${PET}/${id}.jpg`
+
+async function call(state: FakeState, body: unknown, status = 200) {
+  const m = fakeModel(SEP16_FAITHFUL, status)
+  const handler = makeHandler({ clients: () => ({ user: fakeClient(state), admin: fakeClient(state) }), fetchImpl: m.fetchImpl })
+  const res = await handler(request(body))
+  return { body: await res.json() as Json, sent: m.sent }
+}
+
+const read = (state: FakeState) => call(state, { action: 'read', visit_id: VISIT })
+
+function withPhoto(): FakeState {
+  return scene({
+    notes: SEP16_NOTES,
+    questions: SEP16_QUESTIONS,
+    documents: [docRow({ id: DOC })],
+    storage: { [key(DOC)]: { raw: jpeg('raw'), transformed: jpeg('stripped') } },
+  })
+}
+
+function link(state: FakeState, id: string, over: Record<string, unknown> = {}) {
+  state.tables.vet_documents.push(docRow({ id, ...over }))
+  state.storage[key(id)] = { raw: jpeg(`raw ${id}`), transformed: jpeg(`stripped ${id}`) }
+}
+
+function visit(state: FakeState): Json {
+  return state.tables.vet_visits[0]
+}
+
+Deno.test('acceptance 5 · a file added marks it out of date; Update reads it; the earlier one survives until the update succeeds', async () => {
+  const state = withPhoto()
+  const first = await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] } })
+  assertEquals(first.body.ok, true)
+  assertEquals(first.body.summary.stale, undefined)
+  assertEquals((await read(state)).body.summary.stale, undefined, 'nothing changed, nothing said')
+
+  link(state, LAB, { title: 'Nyx - Lab results', kind: 'lab_result' })
+  const stale = await read(state)
+  assertEquals(stale.body.summary.stale, { kind: 'file', title: 'Nyx - Lab results' })
+  assertEquals(stale.body.summary.headline.text, first.body.summary.headline.text, 'the earlier summary stays readable')
+  assertEquals(stale.body.summary.previous, { notes: true, questions: true, read: [DOC], left_out: [] })
+  const earlier = structuredClone(state.tables.vet_visit_summaries[0])
+
+  // A failed update: the earlier row, byte for byte, and still out of date.
+  const failed = await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC, LAB] } }, 529)
+  assertEquals(failed.body, { ok: false, reason: 'model_failed' })
+  assertEquals(state.tables.vet_visit_summaries, [earlier])
+  assertEquals((await read(state)).body.summary.stale, { kind: 'file', title: 'Nyx - Lab results' })
+
+  // The update reads the new file, and the summary is current again.
+  const updated = await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC, LAB] } })
+  assertEquals(updated.body.ok, true)
+  assert(updated.sent[0].includes('stripped ' + LAB) || state.downloads.some((d) => d.path === key(LAB) && d.transform), 'the new file was read')
+  assertEquals(state.tables.vet_visit_summaries.length, 1)
+  assertEquals((state.tables.vet_visit_summaries[0] as Json).read_document_ids, [DOC, LAB])
+  const after = await read(state)
+  assertEquals(after.body.summary.stale, undefined)
+  assertEquals(after.body.summary.previous.read, [DOC, LAB])
+  // An update counts against the cap like a first summary (§4.3): three taps, three units.
+  assertEquals(state.rpcs.length, 3)
+})
+
+Deno.test('Done · an edit that removes a quoted line deletes the row, and the read says there is no summary', async () => {
+  const state = withPhoto()
+  await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] } })
+  const row = state.tables.vet_visit_summaries[0] as Json
+  const quoted = 'Lungs sound good.'
+  assert(row.lines.some((l: Json) => l.source === 'notes' && l.quote.includes(quoted)), 'the fixture quotes the line it removes')
+
+  visit(state).notes = SEP16_NOTES.replace(`${quoted} `, '')
+  const r = await read(state)
+  assertEquals(r.body, { ok: true, summary: null })
+  assertEquals(state.tables.vet_visit_summaries.length, 0)
+  const del = state.calls.filter((c) => c.table === 'vet_visit_summaries' && c.op === 'delete')
+  assertEquals(del.length, 1)
+  assert(del[0].filters.some(([op, col]) => op === 'eq' && col === 'updated_at'), 'the delete names the version it judged')
+  assertEquals(r.sent.length, 0)
+})
+
+Deno.test('Done · a question whose quoted text is edited away deletes the row; a changed answer only marks it out of date', async () => {
+  const removed = withPhoto()
+  await call(removed, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [] } })
+  visit(removed).questions = [{ ...SEP16_QUESTIONS[0], text: 'Which ear?' }, SEP16_QUESTIONS[1]]
+  assertEquals((await read(removed)).body, { ok: true, summary: null })
+  assertEquals(removed.tables.vet_visit_summaries.length, 0)
+
+  const answered = withPhoto()
+  await call(answered, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [] } })
+  visit(answered).questions = [{ ...SEP16_QUESTIONS[0], answer: 'Left, both times' }, SEP16_QUESTIONS[1]]
+  const r = await read(answered)
+  assertEquals(r.body.summary.stale, { kind: 'questions' })
+  assertEquals(answered.tables.vet_visit_summaries.length, 1)
+})
+
+Deno.test('stale · an edit that keeps every quoted word marks it out of date and keeps the row', async () => {
+  const state = withPhoto()
+  await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] } })
+  visit(state).notes = `${SEP16_NOTES}\nPicked up the cleaner on Friday.`
+  const r = await read(state)
+  assertEquals(r.body.summary.stale, { kind: 'notes' })
+  assertEquals(state.tables.vet_visit_summaries.length, 1)
+})
+
+Deno.test('stale · notes the owner left out still count: a change to them marks it out of date', async () => {
+  const state = withPhoto()
+  await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: false, questions: true, document_ids: [DOC] } })
+  visit(state).notes = `${SEP16_NOTES}\nOne more line.`
+  assertEquals((await read(state)).body.summary.stale, { kind: 'notes' })
+})
+
+Deno.test('stale · a booking linked or moved off the visit marks it out of date', async () => {
+  const state = withPhoto()
+  await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] } })
+  state.tables.vet_appointments.push({ id: '5a5a5a5a-0000-4000-8000-000000000001', vet_visit_id: VISIT, pet_id: PET, deleted_at: null, questions: [] })
+  assertEquals((await read(state)).body.summary.stale, { kind: 'questions' })
+})
+
+Deno.test('stale · a file the owner left out never marks it out of date, nor does a page added to it', async () => {
+  const state = withPhoto()
+  const r = await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [] } })
+  assertEquals(r.body.summary.previous, { notes: true, questions: true, read: [], left_out: [DOC] })
+  assertEquals((await read(state)).body.summary.stale, undefined)
+
+  link(state, DOC_P2, { document_group_id: DOC, page_index: 1 })
+  assertEquals((await read(state)).body.summary.stale, undefined, 'a page added to a file left out is that file, left out')
+})
+
+Deno.test('stale · a page added to a file that was read marks it out of date, by the file\'s title', async () => {
+  const state = withPhoto()
+  await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] } })
+  link(state, LAB_P2, { document_group_id: DOC, page_index: 1 })
+  assertEquals((await read(state)).body.summary.stale, { kind: 'file', title: 'Invoice' })
+})
+
+Deno.test('stale · a new file outranks a notes edit: the card names what was added', async () => {
+  const state = withPhoto()
+  await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] } })
+  visit(state).notes = `${SEP16_NOTES}\nOne more line.`
+  link(state, LAB, { title: null, kind: 'lab_result' })
+  const r = await read(state)
+  assertEquals(r.body.summary.stale.kind, 'file')
+  assert(typeof r.body.summary.stale.title === 'string' && r.body.summary.stale.title.length > 0)
+})
