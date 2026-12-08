@@ -116,7 +116,7 @@ Deno.test('checkedDownload — the real key reaches Storage unchanged', async ()
 
 const ROOT = new URL('../', import.meta.url) // supabase/functions/
 const HELPER = '_shared/storageKey.ts'
-const STORAGE_READ = /\.\s*download\s*\(|\[\s*['\"`]download['\"`]\s*\]|\{[^{}]*\bdownload\b[^{}]*\}\s*=|\bcreateSignedUrls?\b|\bgetPublicUrl\b|storage\/v1\/object/g
+const STORAGE_READ = /\.\s*download\b|\[\s*['\"`]download['\"`]\s*\]|\{[^{}]*\bdownload\b[^{}]*\}\s*=|\bcreateSignedUrls?\b|\bgetPublicUrl\b|storage\/v1\/object/g
 
 function storageReadsIn(src: string): number {
   return (blankComments(src).match(STORAGE_READ) ?? []).length
@@ -129,6 +129,7 @@ Deno.test('storageKey guard — the scan sees a direct read when there is one (t
   assertEquals(storageReadsIn("// bucket.download(path) in a comment"), 0)
   assertEquals(storageReadsIn("await checkedDownload(admin, 'b', path, shape)"), 0)
   assertEquals(storageReadsIn("await bucket['download'](path)"), 1)
+  assertEquals(storageReadsIn("const dl = bucket.download; await dl(path)"), 1)
   assertEquals(storageReadsIn("const { download } = admin.storage.from('b')"), 1)
   assertEquals(storageReadsIn("await fetch(`${url}/storage/v1/object/b/${path}`)"), 1)
 })
