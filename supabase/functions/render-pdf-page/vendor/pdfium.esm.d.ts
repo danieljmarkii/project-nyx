@@ -36,6 +36,11 @@ export interface PdfiumModule {
     flags: number,
   ): void;
 
+  _FPDFText_LoadPage(page: number): number;
+  _FPDFText_CountChars(textPage: number): number;
+  _FPDFText_GetLooseCharBox(textPage: number, index: number, rectPtr: number): number;
+  _FPDFText_ClosePage(textPage: number): void;
+
   _FPDFPage_GetAnnotCount(page: number): number;
   _FPDFPage_GetAnnot(page: number, index: number): number;
   _FPDFPage_CloseAnnot(annot: number): void;

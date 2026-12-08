@@ -9,6 +9,7 @@ import { assert, assertEquals, assertRejects } from 'https://deno.land/std@0.224
 import {
   inspectPdf,
   MAX_PDF_BYTES,
+  SMALL_GLYPHS_TO_FLAG,
   SMALL_PRINT_PX_PER_PT,
   type PdfPageRgba,
   renderPdfPage,
@@ -255,4 +256,33 @@ Deno.test('a page whose type the long edge shrinks past reading is flagged small
   // page's shape, not only the edge chosen.
   const wideLarge = rendered(await renderPdfPageRgba(await fixture('adv-wide-page.pdf'), 1, 2576));
   assert(wideLarge.scale.smallPrint);
+});
+
+// ── the second adversarial pass's breaks (CUL-3028), each pinned loud ────────────────
+
+Deno.test('a FreeText note whose appearance draws nothing still counts', async () => {
+  assertEquals(await unseenOf('adv2-freetext-empty-appearance.pdf'), { comments: 1, attachments: 0 });
+});
+
+Deno.test('a popup with words different from its counted parent counts as well', async () => {
+  assertEquals(await unseenOf('adv2-popup-different-words.pdf'), { comments: 2, attachments: 0 });
+});
+
+Deno.test('an XFA form is refused whether /NeedsRendering is indirect or absent', async () => {
+  for (const name of ['adv2-xfa-indirect-needsrendering.pdf', 'adv2-xfa-static.pdf']) {
+    assertEquals(await inspectPdf(await fixture(name)), { ok: false, refusal: 'xfa_form' }, name);
+  }
+});
+
+Deno.test('type shrunk to fit on a letter page is flagged smallPrint by its glyphs; the 7 pt lab is not', async () => {
+  const shrunk = rendered(await renderPdfPageRgba(await fixture('adv2-shrunk-to-fit.pdf'), 1));
+  assert(shrunk.scale.pxPerPt >= SMALL_PRINT_PX_PER_PT, 'the page size alone would pass');
+  assert(shrunk.scale.smallGlyphs >= SMALL_GLYPHS_TO_FLAG, `${shrunk.scale.smallGlyphs} small glyphs`);
+  assert(shrunk.scale.smallPrint);
+  const lab = rendered(await renderPdfPageRgba(await fixture('f01-lab-2p.pdf'), 1));
+  assertEquals([lab.scale.smallGlyphs, lab.scale.smallPrint], [0, false]);
+});
+
+Deno.test('a media annotation counts as an attachment: its poster is drawn, its media is not', async () => {
+  assertEquals(await unseenOf('adv2-screen-media.pdf'), { comments: 0, attachments: 1 });
 });

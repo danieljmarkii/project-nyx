@@ -17,8 +17,9 @@
 // target, an embedded file, the document's metadata, and any text that lives only in
 // the text layer. renderPdfPage counts the first two kinds per page, and inspectPdf
 // counts embedded files, so the summary can name what it did not read. A page whose type
-// shrinks past reading is flagged (`scale.smallPrint`), and a dynamic XFA form, which
-// this build can only draw as a "please wait" page, is refused.
+// is too small to read, by its size or by its glyphs, is flagged (`scale.smallPrint`),
+// and an XFA form, which this build may only draw as a "please wait" page, is refused.
+// Every doubtful case errs loud: an extra flag costs a line, a missing one costs a note.
 //
 // ONE PAGE PER CALL. The Edge Function CPU limit is 2 s. Measured in this session
 // (Deno, a 2.1 GHz Xeon): render 10 to 55 ms a page at 1,568 px, mozjpeg 190 ms colour
@@ -48,7 +49,7 @@ export type LongEdge = (typeof LONG_EDGES)[number];
  *  locked     a password is needed to open it, or its security scheme is unsupported
  *  broken     PDFium cannot parse it, or a page in it cannot be loaded
  *  empty      it parses and has no pages
- *  xfa_form   a dynamic XFA form: its pages exist only as a script this build cannot run,
+ *  xfa_form   an XFA form: a dynamic one exists only as a script this build cannot run,
  *             so PDFium draws a "please wait" page instead of the document
  */
 export type PdfRefusal = 'not_pdf' | 'too_large' | 'locked' | 'broken' | 'empty' | 'xfa_form';
@@ -75,13 +76,17 @@ export interface PageUnseen {
 }
 
 /**
- * Pixels per point on the rendered page, and whether that is under the floor at which
- * 7 pt type stays legible. A very wide or very long page is scaled by its long edge, so
- * its type can shrink past reading (a 2,400 pt wide page read "28" as "20"). Flagged,
- * never silently sent as if it were fine; what a caller does with the flag is open.
+ * Whether the page's type may be too small to read in its picture. A very wide or very
+ * long page is scaled by its long edge, so its type shrinks (a 2,400 pt wide page read
+ * "28" as "20"); a letter page can also carry type shrunk to fit. `smallPrint` is set by
+ * either: the page under SMALL_PRINT_PX_PER_PT, or SMALL_GLYPHS_TO_FLAG characters in
+ * the text layer drawn under SMALL_GLYPH_PX. A scan with no text layer is judged by its
+ * page size only. What a caller does with the flag is the open ruling (CUL-3046).
  */
 export interface PageScale {
   pxPerPt: number;
+  /** Text layer characters drawn under SMALL_GLYPH_PX tall. */
+  smallGlyphs: number;
   smallPrint: boolean;
 }
 
@@ -91,6 +96,15 @@ export interface PageScale {
  * 2.10 at 2,576. Provisional until the spec rules how a page too small to read is handled.
  */
 export const SMALL_PRINT_PX_PER_PT = 1.5;
+
+/**
+ * The same floor for one character: a character's loose box is about its type size, so
+ * 7 pt at 1.5 px per pt is 10.5 px. Provisional with the page floor above.
+ */
+export const SMALL_GLYPH_PX = 10.5;
+
+/** Enough small characters to be content rather than one stray superscript. */
+export const SMALL_GLYPHS_TO_FLAG = 10;
 
 export type PdfPagePicture =
   | {
@@ -139,6 +153,7 @@ const FPDF_ERR_PASSWORD = 4;
 const FPDF_ERR_SECURITY = 5;
 
 const FORMTYPE_XFA_FULL = 2;
+const FORMTYPE_XFA_FOREGROUND = 3;
 
 const ANNOT_TEXT = 1; // a sticky note: only its icon is ever drawn
 const ANNOT_LINK = 2; // the link's words are page content; its target is never drawn
@@ -151,6 +166,8 @@ const ANNOT_WIDGET = 20; // a form field: drawn by the form pass
  * (measured by the adversarial pass: Square, Highlight, StrikeOut drawn; Stamp, Line,
  * Polygon not). Anything else with no appearance is counted as unseen.
  */
+/** Sound, Movie, Screen, 3D and RichMedia: what is drawn is a poster; the media is unseen. */
+const MEDIA = new Set([18, 19, 21, 25, 26]);
 const DRAWN_WITHOUT_APPEARANCE = new Set([
   5, // Square
   6, // Circle
@@ -304,17 +321,63 @@ interface AnnotKeys {
 
 function hasWords(m: PdfiumModule, annot: number, keys: AnnotKeys): boolean {
   // With no buffer PDFium returns the bytes needed, UTF-16LE plus a 2 byte terminator,
-  // so more than 2 means some text. The text itself is never read out: it is not sent.
+  // so more than 2 means some text.
   return m._FPDFAnnot_GetStringValue(annot, keys.contents, 0, 0) > 2 ||
     m._FPDFAnnot_GetStringValue(annot, keys.richText, 0, 0) > 2;
 }
 
-/** Whether a popup's parent is counted on its own, so the popup would count it twice. */
-function parentCounted(m: PdfiumModule, popup: number, keys: AnnotKeys): boolean {
-  const parent = m._FPDFAnnot_GetLinkedAnnot(popup, keys.parent);
-  if (parent === 0) return false;
+/** An annotation's /Contents as raw UTF-16LE, read only to compare; never sent anywhere. */
+function contentsBytes(m: PdfiumModule, annot: number, keys: AnnotKeys): Uint8Array {
+  const length = m._FPDFAnnot_GetStringValue(annot, keys.contents, 0, 0);
+  if (length <= 2) return new Uint8Array();
+  const buffer = m.wasmExports.malloc(length);
+  if (buffer === 0) throw new Error('render-pdf-page: out of memory for an annotation string');
   try {
-    return m._FPDFAnnot_GetSubtype(parent) === ANNOT_TEXT || hasWords(m, parent, keys);
+    m._FPDFAnnot_GetStringValue(annot, keys.contents, buffer, length);
+    return m.HEAPU8.slice(buffer, buffer + length);
+  } finally {
+    m.wasmExports.free(buffer);
+  }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+type AnnotKind = 'comment' | 'attachment' | 'none';
+
+/**
+ * The one rule for what a non-popup annotation adds to `unseen`. A popup asks the same
+ * rule of its parent, so the two can never disagree (the second adversarial pass found
+ * a popup dropped because its parent was judged by a different test).
+ *
+ * Loud by construction: every sticky note and every FreeText note with words counts,
+ * drawn or not, because an appearance that exists can still draw nothing (an empty
+ * stream, a zero box, a state with no /AS), and the words are in a viewer's comment list.
+ */
+function kindOf(m: PdfiumModule, annot: number, subtype: number, keys: AnnotKeys): AnnotKind {
+  if (subtype === ANNOT_FILEATTACHMENT || MEDIA.has(subtype)) return 'attachment';
+  if (subtype === ANNOT_WIDGET || subtype === ANNOT_LINK) return 'none';
+  if (subtype === ANNOT_TEXT) return 'comment';
+  if (hasWords(m, annot, keys)) return 'comment';
+  if (subtype === ANNOT_FREETEXT) return 'none'; // no words: nothing to miss
+  const drawn = m._FPDFAnnot_HasKey(annot, keys.appearance) !== 0;
+  return !drawn && !DRAWN_WITHOUT_APPEARANCE.has(subtype) ? 'comment' : 'none';
+}
+
+/**
+ * A popup with words counts unless its parent already counts as a comment AND carries
+ * the same words: then the popup only repeats it. Different words, or a parent that
+ * counts as an attachment or not at all, and the popup counts on its own.
+ */
+function popupCounts(m: PdfiumModule, popup: number, keys: AnnotKeys): boolean {
+  if (!hasWords(m, popup, keys)) return false;
+  const parent = m._FPDFAnnot_GetLinkedAnnot(popup, keys.parent);
+  if (parent === 0) return true;
+  try {
+    const parentType = m._FPDFAnnot_GetSubtype(parent);
+    if (parentType === ANNOT_POPUP || kindOf(m, parent, parentType, keys) !== 'comment') return true;
+    return !sameBytes(contentsBytes(m, popup, keys), contentsBytes(m, parent, keys));
   } finally {
     m._FPDFPage_CloseAnnot(parent);
   }
@@ -337,17 +400,13 @@ function countUnseen(m: PdfiumModule, page: number): PageUnseen {
       if (annot === 0) continue;
       try {
         const subtype = m._FPDFAnnot_GetSubtype(annot);
-        const drawn = m._FPDFAnnot_HasKey(annot, keys.appearance) !== 0;
-        if (subtype === ANNOT_FILEATTACHMENT) unseen.attachments++;
-        else if (subtype === ANNOT_WIDGET || subtype === ANNOT_LINK) continue;
-        else if (subtype === ANNOT_TEXT) unseen.comments++;
-        else if (subtype === ANNOT_POPUP) {
-          if (hasWords(m, annot, keys) && !parentCounted(m, annot, keys)) unseen.comments++;
-        } else if (subtype === ANNOT_FREETEXT) {
-          if (!drawn && hasWords(m, annot, keys)) unseen.comments++;
-        } else if (hasWords(m, annot, keys) || (!drawn && !DRAWN_WITHOUT_APPEARANCE.has(subtype))) {
-          unseen.comments++;
+        if (subtype === ANNOT_POPUP) {
+          if (popupCounts(m, annot, keys)) unseen.comments++;
+          continue;
         }
+        const kind = kindOf(m, annot, subtype, keys);
+        if (kind === 'comment') unseen.comments++;
+        else if (kind === 'attachment') unseen.attachments++;
       } finally {
         m._FPDFPage_CloseAnnot(annot);
       }
@@ -356,6 +415,36 @@ function countUnseen(m: PdfiumModule, page: number): PageUnseen {
     for (const ptr of allocated) m.wasmExports.free(ptr);
   }
   return unseen;
+}
+
+/**
+ * Characters in the text layer drawn smaller than the legible floor once scaled. Page
+ * size alone misses a page whose content was shrunk to fit (a wide history printed onto
+ * letter at a third of its size). A scan has no text layer, so this sees nothing there;
+ * an OCR layer, where present, is placed over the glyphs and counts.
+ */
+function countSmallGlyphs(m: PdfiumModule, page: number, pxPerPt: number): number {
+  const textPage = m._FPDFText_LoadPage(page);
+  if (textPage === 0) return 0;
+  const box = m.wasmExports.malloc(16); // FS_RECTF: left, top, right, bottom, float32
+  if (box === 0) {
+    m._FPDFText_ClosePage(textPage);
+    throw new Error('render-pdf-page: out of memory for a character box');
+  }
+  try {
+    let small = 0;
+    const chars = m._FPDFText_CountChars(textPage);
+    for (let i = 0; i < chars; i++) {
+      if (!m._FPDFText_GetLooseCharBox(textPage, i, box)) continue;
+      const rect = new DataView(m.HEAPU8.buffer, box, 16); // read fresh: the heap may grow
+      const height = Math.abs(rect.getFloat32(4, true) - rect.getFloat32(12, true));
+      if (height > 0 && height * pxPerPt < SMALL_GLYPH_PX) small++;
+    }
+    return small;
+  } finally {
+    m.wasmExports.free(box);
+    m._FPDFText_ClosePage(textPage);
+  }
 }
 
 // ── one page to pixels ──────────────────────────────────────────────────────────────
@@ -409,7 +498,11 @@ function drawPage(m: PdfiumModule, doc: number, page: number, width: number, hei
 
 /** The refusals an opened document can still earn, or its page count. */
 function documentPages(m: PdfiumModule, doc: number): { ok: true; pageCount: number } | { ok: false; refusal: PdfRefusal } {
-  if (m._FPDF_GetFormType(doc) === FORMTYPE_XFA_FULL) return { ok: false, refusal: 'xfa_form' };
+  // Both XFA kinds are refused. A dynamic form draws only a "please wait" page, and this
+  // build cannot always tell the two apart (an indirect /NeedsRendering reads as static),
+  // so a static XFA form with a real fallback is refused too: loud, never silent.
+  const formType = m._FPDF_GetFormType(doc);
+  if (formType === FORMTYPE_XFA_FULL || formType === FORMTYPE_XFA_FOREGROUND) return { ok: false, refusal: 'xfa_form' };
   const pageCount = m._FPDF_GetPageCount(doc);
   if (pageCount <= 0) return { ok: false, refusal: 'empty' };
   return { ok: true, pageCount };
@@ -460,7 +553,12 @@ export async function renderPdfPageRgba(
       if (!(widthPt > 0) || !(heightPt > 0)) return { ok: false, refusal: 'broken' };
       const { width, height } = pixelSize(widthPt, heightPt, longEdge);
       const pxPerPt = longEdge / Math.max(widthPt, heightPt);
-      const scale: PageScale = { pxPerPt, smallPrint: pxPerPt < SMALL_PRINT_PX_PER_PT };
+      const smallGlyphs = countSmallGlyphs(m, page, pxPerPt);
+      const scale: PageScale = {
+        pxPerPt,
+        smallGlyphs,
+        smallPrint: pxPerPt < SMALL_PRINT_PX_PER_PT || smallGlyphs >= SMALL_GLYPHS_TO_FLAG,
+      };
       const unseen = countUnseen(m, page);
       const rgba = drawPage(m, doc, page, width, height);
       return { ok: true, pageNumber, pageCount, width, height, rgba, unseen, scale };

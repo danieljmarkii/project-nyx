@@ -273,4 +273,68 @@ c.showPage()
 c.save()
 write("adv-wide-page.pdf", buf.getvalue())
 
+# ── the second adversarial pass's breaks, each pinned loud (CUL-3028) ──────────────
+
+
+def form_xobject(w, data, bbox):
+    x = StreamObject()
+    x.set_data(data)
+    x.update({N("/Type"): N("/XObject"), N("/Subtype"): N("/Form"), N("/BBox"): rect(*bbox)})
+    return w._add_object(x)
+
+
+NOTE = TextStringObject("Recheck K+ in 48h")
+
+# P2-B1 · a FreeText note whose appearance exists and draws nothing (an empty stream)
+w, _ = annotated("")
+w.pages[0][N("/Annots")] = ArrayObject([w._add_object(DictionaryObject({
+    N("/Type"): N("/Annot"), N("/Subtype"): N("/FreeText"), N("/Rect"): rect(300, 300, 500, 340), N("/Contents"): NOTE,
+    N("/DA"): TextStringObject("/Helv 14 Tf 0 0 1 rg"),
+    N("/AP"): DictionaryObject({N("/N"): form_xobject(w, b"", (0, 0, 200, 40))})}))])
+save(w, "adv2-freetext-empty-appearance.pdf")
+
+# P2-B2 · a drawn FreeText note whose open popup holds different words: 2 unseen
+w, _ = annotated("")
+note = w._add_object(DictionaryObject({
+    N("/Type"): N("/Annot"), N("/Subtype"): N("/FreeText"), N("/Rect"): rect(300, 300, 500, 340), N("/Contents"): NOTE,
+    N("/DA"): TextStringObject("/Helv 14 Tf 0 0 1 rg")}))
+pop = w._add_object(DictionaryObject({
+    N("/Type"): N("/Annot"), N("/Subtype"): N("/Popup"), N("/Rect"): rect(320, 500, 500, 600), N("/Parent"): note,
+    N("/Contents"): TextStringObject("Owner asked: is 4.1 kidney failure?"), N("/Open"): BooleanObject(True)}))
+note.get_object()[N("/Popup")] = pop
+w.pages[0][N("/Annots")] = ArrayObject([note, pop])
+save(w, "adv2-popup-different-words.pdf")
+
+# P2-B3 · a dynamic XFA form whose /NeedsRendering is an indirect object, and a static one
+for name, indirect, needs in (("adv2-xfa-indirect-needsrendering.pdf", True, True), ("adv2-xfa-static.pdf", False, None)):
+    w, _ = annotated("")
+    data = StreamObject()
+    data.set_data(xdp)
+    w._root_object[N("/AcroForm")] = w._add_object(DictionaryObject({N("/Fields"): ArrayObject(), N("/XFA"): w._add_object(data)}))
+    if needs is not None:
+        flag = BooleanObject(needs)
+        w._root_object[N("/NeedsRendering")] = w._add_object(flag) if indirect else flag
+    save(w, name)
+
+# P2-B4 · a letter page whose table was shrunk to a third to fit: 12 pt drawn as 4 pt
+buf = io.BytesIO()
+c = canvas.Canvas(buf, pagesize=letter, invariant=1)
+c.setFont("Helvetica", 12)
+c.drawString(54, 740, "Synthetic history, shrunk to fit")
+c.saveState()
+c.scale(0.33, 0.33)
+for r in range(40):
+    c.drawString(200, 1500 - r * 14, f"K+ 6.8 mmol/L  Phos 9.2  BUN 88  row {r}")
+c.restoreState()
+c.showPage()
+c.save()
+write("adv2-shrunk-to-fit.pdf", buf.getvalue())
+
+# P2 residual · a Screen annotation: a poster is drawn, the media behind it is not
+w, _ = annotated("")
+w.pages[0][N("/Annots")] = ArrayObject([w._add_object(DictionaryObject({
+    N("/Type"): N("/Annot"), N("/Subtype"): N("/Screen"), N("/Rect"): rect(300, 300, 500, 400),
+    N("/AP"): DictionaryObject({N("/N"): form_xobject(w, b"0 0 0 rg 0 0 200 100 re f", (0, 0, 200, 100))})}))])
+save(w, "adv2-screen-media.pdf")
+
 print("\n".join(sorted(os.listdir(OUT))))
