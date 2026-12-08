@@ -118,6 +118,16 @@ export function buildRequest(notes: string | null, images: readonly ModelImage[]
   }
 }
 
+/** The key, read without throwing: a test runner without env permission gets '' and the
+ *  injected fetch never needs it. */
+function apiKey(): string {
+  try {
+    return Deno.env.get('ANTHROPIC_API_KEY') ?? ''
+  } catch {
+    return ''
+  }
+}
+
 /** The tool input, or null on any failure. Never throws; never returns text from an error. */
 export async function callModel(
   notes: string | null,
@@ -130,7 +140,7 @@ export async function callModel(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': Deno.env.get('ANTHROPIC_API_KEY') ?? '',
+        'x-api-key': apiKey(),
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify(buildRequest(notes, images)),
