@@ -1,0 +1,251 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Modal, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Check } from 'lucide-react-native';
+import { colorRoles, theme } from '../../constants/theme';
+import { PrimaryButton } from '../ui/PrimaryButton';
+import { ThemedText } from '../ui/ThemedText';
+import { useSheetCap } from '../../hooks/useLayoutClass';
+import {
+  REASON_NOT_UPLOADED,
+  REASON_PDF,
+  REASON_SIX_FILES,
+  REASON_UNSUPPORTED,
+  SHEET_CANCEL,
+  SHEET_LEAD,
+  SHEET_NONE_TICKED,
+  SHEET_SUMMARIZE,
+  TICK_NOTES,
+  TICK_STATE_DIMMED,
+  TICK_STATE_OFF,
+  TICK_STATE_ON,
+  notesDetail,
+  photoDetail,
+  pictureLimitReason,
+  questionsDetail,
+  questionsTitle,
+  sentToLine,
+} from '../../constants/visitSummaryCopy';
+import {
+  blockOf,
+  defaultTicks,
+  sendSetOf,
+  sendsAnything,
+  type RowBlock,
+  type SendSet,
+  type TickRowModel,
+} from '../../lib/visitSummary';
+
+// The Summarize sheet (round 6: B2, B3; spec §4.1 step 3, §4.4; R1).
+//
+// EVERY ROW TICKED BY DEFAULT, AND A TICK ALWAYS MEANS SENT. A file the server cannot read today
+// (a PDF until PR-08b, a file still uploading) or one past a limit is drawn unticked with its
+// reason, read in the same VoiceOver stop (the PM's reaction to round 6: A). The foot is built
+// from the send set (build rule 2) by the same value the request is built from, so the two can
+// never disagree. Untick everything and Summarize is disabled, with its reason in the foot.
+//
+// The reasons take no line limit (build rule 3). C-14: one Modal; nothing here opens another.
+
+export interface SummarizeSheetProps {
+  visible: boolean;
+  title: string;
+  rows: readonly TickRowModel[];
+  notesLength: number;
+  questions: { total: number; asked: number };
+  onSummarize: (send: SendSet) => void;
+  onCancel: () => void;
+}
+
+function reasonOf(block: RowBlock): string | null {
+  if (!block) return null;
+  if (block.kind === 'six_files') return REASON_SIX_FILES;
+  if (block.kind === 'pictures') return pictureLimitReason(block.pages);
+  if (block.reason === 'pdf') return REASON_PDF;
+  if (block.reason === 'not_uploaded') return REASON_NOT_UPLOADED;
+  return REASON_UNSUPPORTED;
+}
+
+export function SummarizeSheet({ visible, title, rows, notesLength, questions, onSummarize, onCancel }: SummarizeSheetProps) {
+  const sheetCap = useSheetCap();
+  const insets = useSafeAreaInsets();
+  const [ticked, setTicked] = useState<Set<string>>(() => defaultTicks(rows));
+
+  // Every open starts from R1's default: everything that can be sent, ticked.
+  useEffect(() => {
+    if (visible) setTicked(defaultTicks(rows));
+  }, [visible, rows]);
+
+  const send = useMemo(() => sendSetOf(rows, ticked), [rows, ticked]);
+  const any = sendsAnything(send);
+  const foot = any ? sentToLine({ notes: send.notes, questions: send.questions, files: send.fileTitles }) : SHEET_NONE_TICKED;
+
+  function toggle(key: string) {
+    setTicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onCancel}>
+      <View style={styles.backdrop}>
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]} accessibilityViewIsModal testID="summarize-sheet">
+          <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+            <ThemedText variant="heading" style={styles.title} accessibilityRole="header">{title}</ThemedText>
+            <ThemedText variant="note" style={styles.lead}>{SHEET_LEAD}</ThemedText>
+            {rows.map((row) => {
+              const isTicked = ticked.has(row.key);
+              const block = isTicked ? null : blockOf(row, rows, ticked);
+              const { title: rowTitle, detail } = rowText(row, notesLength, questions);
+              return (
+                <TickRow
+                  key={row.key}
+                  testID={`tick-${row.key}`}
+                  title={rowTitle}
+                  detail={detail}
+                  reason={reasonOf(block)}
+                  ticked={isTicked}
+                  dimmed={block !== null}
+                  onToggle={() => toggle(row.key)}
+                />
+              );
+            })}
+            <ThemedText variant="note" style={styles.foot} testID="summarize-sheet-foot">{foot}</ThemedText>
+            <View style={styles.buttons}>
+              <PrimaryButton
+                label={SHEET_SUMMARIZE}
+                onPress={() => onSummarize(send)}
+                disabled={!any}
+                testID="summarize-sheet-go"
+              />
+              <PrimaryButton label={SHEET_CANCEL} variant="plain" onPress={onCancel} testID="summarize-sheet-cancel" />
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function rowText(row: TickRowModel, notesLength: number, q: { total: number; asked: number }): { title: string; detail: string } {
+  if (row.kind === 'notes') return { title: TICK_NOTES, detail: notesDetail(notesLength) };
+  if (row.kind === 'questions') return { title: questionsTitle(q.total), detail: questionsDetail(q.asked, q.total) };
+  const f = row.file!;
+  return { title: f.title, detail: f.kind === 'photo' ? photoDetail(f.pages) : '' };
+}
+
+interface TickRowProps {
+  title: string;
+  detail: string;
+  reason: string | null;
+  ticked: boolean;
+  dimmed: boolean;
+  onToggle: () => void;
+  testID?: string;
+}
+
+/**
+ * One stop, a checkbox (E13): title, then the detail or the reason, then ticked, not ticked or
+ * dimmed. A dimmed row is a real control that cannot be ticked now, and says why (C-7).
+ */
+export function TickRow({ title, detail, reason, ticked, dimmed, onToggle, testID }: TickRowProps) {
+  const second = reason ?? detail;
+  const state = dimmed ? TICK_STATE_DIMMED : ticked ? TICK_STATE_ON : TICK_STATE_OFF;
+  return (
+    <TouchableOpacity
+      onPress={onToggle}
+      disabled={dimmed}
+      style={styles.tickRow}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: ticked, disabled: dimmed }}
+      accessibilityLabel={[title, second, state].filter((s) => s.length > 0).join(', ')}
+      testID={testID}
+    >
+      <View style={[styles.box, ticked && styles.boxOn, dimmed && styles.boxDimmed]}>
+        {ticked ? <Check size={theme.textMD} color={colorRoles.action.labelOnFill} strokeWidth={3} /> : null}
+      </View>
+      <View style={styles.tickText}>
+        <ThemedText variant="bodyStrong" style={dimmed ? styles.dimmedText : styles.tickTitle}>{title}</ThemedText>
+        {second ? (
+          <ThemedText variant="note" style={reason ? styles.reason : styles.tickDetail}>{second}</ThemedText>
+        ) : null}
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: theme.colorScrim,
+  },
+  sheet: {
+    maxHeight: '92%',
+    backgroundColor: theme.colorSurface,
+    borderTopLeftRadius: theme.radiusLarge,
+    borderTopRightRadius: theme.radiusLarge,
+    paddingHorizontal: theme.space3,
+    paddingTop: theme.space3,
+  },
+  title: {
+    color: theme.colorTextPrimary,
+  },
+  lead: {
+    color: theme.colorTextSecondary,
+    paddingTop: theme.space1,
+    paddingBottom: theme.space1,
+  },
+  tickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.space1_5,
+    minHeight: theme.hitTarget,
+    paddingVertical: theme.space1,
+    borderTopWidth: 1,
+    borderTopColor: theme.colorBorder,
+  },
+  box: {
+    width: theme.space3,
+    height: theme.space3,
+    borderRadius: theme.radiusXS,
+    borderWidth: 1,
+    borderColor: theme.colorBorderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  boxOn: {
+    backgroundColor: colorRoles.action.fill,
+    borderColor: colorRoles.action.fill,
+  },
+  boxDimmed: {
+    borderColor: theme.colorBorder,
+  },
+  tickText: {
+    flex: 1,
+    minWidth: 0,
+    gap: theme.spaceMicro,
+  },
+  tickTitle: {
+    color: theme.colorTextPrimary,
+  },
+  tickDetail: {
+    color: theme.colorTextSecondary,
+  },
+  dimmedText: {
+    color: theme.colorTextTertiary,
+  },
+  reason: {
+    color: theme.colorAttentionInk,
+  },
+  foot: {
+    color: theme.colorTextSecondary,
+    paddingTop: theme.space1_5,
+  },
+  buttons: {
+    paddingTop: theme.space2,
+    gap: theme.space1,
+  },
+});

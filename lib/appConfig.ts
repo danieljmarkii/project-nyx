@@ -122,6 +122,10 @@ export const ALLOWLIST_FLAG_KEYS = [
   // on `channel` whatever this says, so a contact from an allowlisted device can never
   // anchor a window on any device (spec §5.2).
   'vet_contacts_enabled',
+  // CUL-3026 Visit summary — the screens. An allowlist, the PM's account only until PR-10
+  // (spec §9); the server resolves the same row for every request (summarize-visit's gate).
+  // With it off no row, no card and no request: acceptance 7.
+  'visit_summary',
 ] as const;
 export type AllowlistFlagKey = (typeof ALLOWLIST_FLAG_KEYS)[number];
 
@@ -143,6 +147,7 @@ export const ALLOWLIST_FLAGS_UNSET: AllowlistFlagValues = {
   report_composer_v2: undefined,
   report_document_v2: undefined,
   vet_contacts_enabled: undefined,
+  visit_summary: undefined,
 };
 
 // The pure primitive. `userId` is the signed-in caller's uid (null when unknown /

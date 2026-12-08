@@ -1,0 +1,238 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { theme } from '../../constants/theme';
+import { ThemedText } from '../ui/ThemedText';
+import { SummarizeRow, type SummarizeRowState } from './SummarizeRow';
+import { SummarizeSheet } from './SummarizeSheet';
+import { VisitSummaryCard } from './VisitSummaryCard';
+import { VisitSummaryPermissionSheet } from './VisitSummaryPermissionSheet';
+import { useVisitSummary } from '../../hooks/useVisitSummary';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
+import { useAuthStore } from '../../store/authStore';
+import { useAiConsentStore } from '../../store/aiConsentState';
+import { consentDoorState } from '../../store/aiConsentStore';
+import { rowHoldFor, type RowHold } from '../../store/visitSummaryStore';
+import { grantVisitSummaryConsent, readVisitSummaryConsent } from '../../lib/visitSummaryConsent';
+import {
+  readVisitFiles,
+  tickRowsFor,
+  type DrawnSummary,
+  type LocalVisitFile,
+  type SendSet,
+  type SummaryPointer,
+} from '../../lib/visitSummary';
+import {
+  ROW_CHECK_FAILED,
+  VISIT_SUMMARY_PERMISSION,
+  rowDetail,
+  sheetTitle,
+} from '../../constants/visitSummaryCopy';
+
+// The visit summary's place on the visit page (CUL-3026; round 6: A1 to A4, B1, B2, E1, E3, E5 to
+// E8, E12; spec §4.1, §4.5, §7.1). It sits under the shipped VisitPageHeader, above Notes
+// (build rule 9), and draws exactly one of: nothing, the row, or the card.
+//
+// FLAG OFF, NOTHING (acceptance 7). The flag is read first; off, this returns null and the hook
+// makes no request, and the visit's files are not even read from the phone.
+//
+// A VISIT WITH NOTHING TO READ SHOWS NOTHING (§4.1 step 1, E1). No notes, no question and no
+// linked file: no row, and no read either, since every way a summary loses its last source
+// deletes it (§7.4).
+//
+// THE TWO PERMISSIONS, IN ORDER (§7.1). The shipped AI permission first, read through the shipped
+// door's state. Never answered: the row sends the owner to Settings, where the shipped words ask
+// it (team call, CUL-3026). A no: E6. A yes: this feature's own permission (B1), asked once, and
+// then the sheet. A failed read of either stops and says so; it never asks and never proceeds.
+//
+// The host routes: every door is a callback, so this file renders from a fixture.
+
+export interface VisitSummarySlotProps {
+  visitId: string;
+  petId: string;
+  /** The RECORD's pet (C-9), never the active one. */
+  petName: string;
+  notes: string | null;
+  questions: { total: number; asked: number };
+  /** "Sep 16": the sheet's title. */
+  dateShort: string;
+  titleOfDocument: (d: { title: string | null; kind: string; documentDate: string | null }) => string;
+  onOpenSummary: (open: { mode: 'read' } | { mode: 'write'; send: SendSet }) => void;
+  onOpenQuote: (summary: DrawnSummary, pointer: SummaryPointer) => void;
+  onOpenSettings: () => void;
+}
+
+export function VisitSummarySlot(props: VisitSummarySlotProps) {
+  const flagOn = useAllowlistFlag('visit_summary');
+  if (!flagOn) return null;
+  return <VisitSummarySlotOn {...props} />;
+}
+
+function VisitSummarySlotOn({
+  visitId, petId, petName, notes, questions, dateShort, titleOfDocument,
+  onOpenSummary, onOpenQuote, onOpenSettings,
+}: VisitSummarySlotProps) {
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const aiRow = useAiConsentStore((s) => (userId && s.userId === userId ? s.row : undefined));
+  const [files, setFiles] = useState<LocalVisitFile[] | null>(null);
+  const [hold, setHold] = useState<RowHold | null>(() => rowHoldFor(userId, visitId));
+  const [rowOverride, setRowOverride] = useState<'off' | 'not_asked' | null>(null);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [permission, setPermission] = useState<{ visible: boolean; saving: boolean; error: string | null }>({ visible: false, saving: false, error: null });
+  const [sheetOpen, setSheetOpen] = useState(false);
+
+  const titleRef = useRef(titleOfDocument);
+  titleRef.current = titleOfDocument;
+  const loadFiles = useCallback(async () => {
+    try {
+      setFiles(await readVisitFiles(visitId, petId, titleRef.current));
+    } catch {
+      // The phone's own table failed: offer the notes and questions; a file is never guessed at.
+      setFiles([]);
+    }
+  }, [visitId, petId]);
+
+  const hasText = (notes ?? '').trim().length > 0 || questions.total > 0;
+  const hasContent = files === null ? null : hasText || files.length > 0;
+  const { read, reload } = useVisitSummary(hasContent ? visitId : null);
+
+  // Re-read on every return to the page (a summary written or deleted elsewhere), but not on the
+  // first focus, which the mount already covers.
+  const focused = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (focused.current) {
+        setHold(rowHoldFor(userId, visitId));
+        void loadFiles();
+        reload();
+      }
+      focused.current = true;
+    }, [userId, visitId, loadFiles, reload]),
+  );
+  useEffect(() => {
+    void loadFiles();
+  }, [loadFiles]);
+
+  const rows = useMemo(
+    () => tickRowsFor({ notes, questionCount: questions.total, files: files ?? [] }),
+    [notes, questions.total, files],
+  );
+
+  async function startSummary() {
+    if (busy || !userId) return;
+    setBusy(true);
+    setCheckFailed(false);
+    try {
+      const boundary = await consentDoorState(userId);
+      if (boundary === 'ask') return setRowOverride('not_asked');
+      if (boundary === 'declined') return setRowOverride('off');
+      if (boundary !== 'proceed') return setCheckFailed(true);
+      const own = await readVisitSummaryConsent(userId);
+      if (own === 'granted') return setSheetOpen(true);
+      if (own === 'declined') return setRowOverride('off');
+      if (own === 'ask') return setPermission({ visible: true, saving: false, error: null });
+      setCheckFailed(true);
+    } catch {
+      setCheckFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function allow() {
+    if (!userId || permission.saving) return;
+    setPermission({ visible: true, saving: true, error: null });
+    const saved = await grantVisitSummaryConsent(userId);
+    if (saved !== 'saved') {
+      setPermission({ visible: true, saving: false, error: VISIT_SUMMARY_PERMISSION.writeFailed });
+      return;
+    }
+    setPermission({ visible: false, saving: false, error: null });
+    setSheetOpen(true);
+  }
+
+  if (hasContent === null || hasContent === false || read.status === 'off') return null;
+
+  let body: ReactNode;
+  if (read.status === 'loading') {
+    body = <VisitSummaryCard state={{ kind: 'loading' }} />;
+  } else if (read.status === 'failed') {
+    body = <VisitSummaryCard state={{ kind: 'failed', onRetry: reload }} />;
+  } else if (read.status === 'summary') {
+    const summary = read.summary;
+    body = (
+      <VisitSummaryCard
+        state={{
+          kind: 'summary',
+          summary,
+          petName,
+          onRead: () => onOpenSummary({ mode: 'read' }),
+          onOpenQuote: () => {
+            if (summary.headline.pointer) onOpenQuote(summary, summary.headline.pointer);
+          },
+        }}
+      />
+    );
+  } else {
+    body = (
+      <View>
+        <SummarizeRow state={rowState()} />
+        {checkFailed ? <ThemedText variant="note" style={styles.error} accessibilityRole="alert">{ROW_CHECK_FAILED}</ThemedText> : null}
+      </View>
+    );
+  }
+
+  function rowState(): SummarizeRowState {
+    if (read.status === 'offline') return { kind: 'offline' };
+    if (rowOverride === 'off' || aiRow?.granted === false) return { kind: 'off', onSettings: onOpenSettings };
+    if (rowOverride === 'not_asked') return { kind: 'not_asked', onSettings: onOpenSettings };
+    if (hold === 'cap') return { kind: 'cap' };
+    if (hold === 'not_entitled') return { kind: 'not_entitled' };
+    const sendable = rows.filter((r) => !r.fixedReason);
+    return {
+      kind: 'ready',
+      busy,
+      detail: rowDetail({
+        notes: sendable.some((r) => r.kind === 'notes'),
+        questions: sendable.some((r) => r.kind === 'questions') ? questions.total : 0,
+        files: (files ?? []).length,
+      }),
+      onPress: () => void startSummary(),
+    };
+  }
+
+  return (
+    <View style={styles.slot} testID="visit-summary-slot">
+      {body}
+      <VisitSummaryPermissionSheet
+        visible={permission.visible}
+        saving={permission.saving}
+        error={permission.error}
+        onAllow={() => void allow()}
+        onNotNow={() => setPermission({ visible: false, saving: false, error: null })}
+      />
+      <SummarizeSheet
+        visible={sheetOpen}
+        title={sheetTitle(dateShort)}
+        rows={rows}
+        notesLength={(notes ?? '').length}
+        questions={questions}
+        onCancel={() => setSheetOpen(false)}
+        onSummarize={(send) => {
+          setSheetOpen(false);
+          onOpenSummary({ mode: 'write', send });
+        }}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  slot: {
+    gap: theme.space1,
+  },
+  error: {
+    color: theme.colorDestructive,
+  },
+});

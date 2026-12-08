@@ -206,6 +206,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
         report_composer_v2: undefined,
         report_document_v2: undefined,
         vet_contacts_enabled: undefined,
+        visit_summary: undefined,
       },
     });
     expect(await loadCachedAppConfig()).not.toBeNull();

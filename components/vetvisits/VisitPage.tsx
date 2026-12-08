@@ -127,6 +127,11 @@ export interface VisitPageProps {
   onOpenPaperwork?: (document: { groupId: string; title: string }) => void;
   /** Each plan and paperwork row's node, so the host can return focus to the row a sheet opened from. */
   registerLinkRow?: (key: string, node: HostInstance | null) => void;
+  /**
+   * The visit summary's place (CUL-3026, build rule 9): under the header, above Notes. Drawn by
+   * the host (`VisitSummarySlot` reads for itself and draws nothing with its flag off).
+   */
+  summary?: ReactNode;
   /** The recheck's sheet (row 06, CV-06.1): change the date or clear it, or set one where
    *  the visit names none. */
   onOpenRecheck: () => void;
@@ -162,7 +167,7 @@ export function VisitPage(props: VisitPageProps) {
     concernsToAnswer = [], concernBusySign = null, onTalkedAbout,
     courseDoor, trialDoor, onOpenDocument, onResultsArrived, pdfAvailable, resultsBusy, onAddQuestion,
     onToggleQuestion, onOpenQuestion, registerQuestionRow, reports,
-    onAddToVisit, onOpenLinkedItem, onOpenPaperwork, registerLinkRow, onOpenRecheck, onBookRecheck,
+    onAddToVisit, onOpenLinkedItem, onOpenPaperwork, registerLinkRow, onOpenRecheck, onBookRecheck, summary: summarySlot,
   } = props;
   const linkRef = (key: string) => (registerLinkRow ? (node: HostInstance | null) => registerLinkRow(key, node) : undefined);
   const { visit } = detail;
@@ -438,6 +443,8 @@ export function VisitPage(props: VisitPageProps) {
         petName={petName}
         subtitle={subtitle}
       />
+
+      {summarySlot ? <View style={styles.block} testID="visit-block-summary">{summarySlot}</View> : null}
 
       {bare ? <ThemedText style={styles.bare}>{VISIT_BARE_LINE}</ThemedText> : null}
 

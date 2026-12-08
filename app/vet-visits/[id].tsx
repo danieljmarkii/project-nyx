@@ -10,7 +10,8 @@ import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { AddMedicationModal } from '../../components/profile/AddMedicationModal';
 import { StartTrialModal } from '../../components/profile/StartTrialModal';
 import { TodayVisit } from '../../components/vetvisits/TodayVisit';
-import { VisitDetailBody } from '../../components/vetvisits/VisitDetailBody';
+import { VisitDetailBody, visitDocumentLabel } from '../../components/vetvisits/VisitDetailBody';
+import { VisitSummarySlot } from '../../components/visitSummary/VisitSummarySlot';
 import { linkRowKey, RECHECK_ROW_KEY, VisitPage, type VisitFactField, type VisitLinkedItemRef } from '../../components/vetvisits/VisitPage';
 import { VisitReports } from '../../components/vetvisits/VisitReports';
 import { VisitSheet, isPanelKind, type VisitSheetKind } from '../../components/vetvisits/VisitSheet';
@@ -34,6 +35,7 @@ import {
   readRecheckBooking,
   readRecheckBookingsToName,
   type NamedRecheckBooking,
+  formatVisitDate,
   readVetVisitDetail,
   readVisitConsequence,
   updateVisitDetails,
@@ -78,6 +80,7 @@ import { forgetDayPlan, readDayPlan } from '../../lib/visitDayPlan';
 import { forgetHeldSwitch, heldSwitchAction, heldSwitchNotice, readHeldSwitch } from '../../lib/visitHeldSwitch';
 import { getActiveTrialForPet } from '../../lib/dietTrialSetup';
 import { visitToPlainText } from '../../lib/visitShareText';
+import { sourceParams } from '../../lib/visitSummarySource';
 import { isRemoteChannel, recordNoun } from '../../lib/vetContacts';
 import { HOME_KEEPS_ASKING, turnVisitIntoContact } from '../../lib/visitChannel';
 import {
@@ -899,6 +902,39 @@ export default function VetVisitScreen() {
   // exam's plan over a phone consult.
   const editsAsContact = detail !== null && isRemoteChannel(channelOf(detail.visit.channel));
 
+  // The visit summary (CUL-3026): one slot under the header, above Notes. It reads its own flag
+  // and draws nothing, and requests nothing, with it off (acceptance 7).
+  const summaryNode = detail ? (
+    <VisitSummarySlot
+      visitId={detail.visit.id}
+      petId={detail.visit.pet_id}
+      petName={petName}
+      notes={detail.visit.notes}
+      questions={{ total: detail.questions.length, asked: detail.questions.filter((q) => !!q.asked_at).length }}
+      dateShort={formatVisitDate(detail.visit.visited_at)}
+      titleOfDocument={visitDocumentLabel}
+      onOpenSummary={(open) => {
+        const id = detail.visit.id;
+        if (open.mode === 'read') router.push({ pathname: '/vet-visits/summary/[id]', params: { id, mode: 'read' } });
+        else router.push({
+          pathname: '/vet-visits/summary/[id]',
+          params: {
+            id,
+            mode: 'write',
+            notes: open.send.notes ? '1' : '0',
+            questions: open.send.questions ? '1' : '0',
+            docs: open.send.document_ids.join(','),
+          },
+        });
+      }}
+      onOpenQuote={(summary, pointer) => router.push({
+        pathname: '/vet-visits/summary/source',
+        params: sourceParams(detail.visit.id, { heading: 'When to call', text: summary.headline.text, pointer }, false),
+      })}
+      onOpenSettings={() => router.push('/settings/ai-reading')}
+    />
+  ) : null;
+
   async function handleShare(read: VetVisitDetail) {
     try {
       const channel = channelOf(read.visit.channel);
@@ -1049,6 +1085,7 @@ export default function VetVisitScreen() {
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           {editsAsContact ? (
             <>
+              {summaryNode}
               <VisitDetailBody
                 detail={detail}
                 petName={petName}
@@ -1093,6 +1130,7 @@ export default function VetVisitScreen() {
                 else questionRows.current.delete(questionId);
               }}
               reports={reportsNode}
+              summary={summaryNode}
               onAddToVisit={() => openLinkSheet({ kind: 'add' })}
               onOpenLinkedItem={(item) => openLinkSheet({ kind: 'item', item })}
               onOpenPaperwork={(document) => openLinkSheet({ kind: 'document', document })}
