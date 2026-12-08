@@ -10,8 +10,8 @@ The CI Deno job runs `--cached-only` with `--allow-read=supabase/functions`, and
 |---|---|---|---|
 | `vendor/pdfium.esm.js` | `@hyzyla/pdfium` 3.0.1, `dist/index.esm.js` | MIT (`vendor/LICENSE.pdfium-wrapper.md`) | `de147635…5b2ca6` |
 | `static/pdfium.wasm` | the same package, `dist/pdfium.wasm`: PDFium `chromium/8046`, V8 and XFA off | BSD-3-Clause and others (`vendor/THIRD_PARTY_NOTICES.pdfium.md`) | `beeaf5bb…08fe7c` |
-| `vendor/mozjpeg_enc.js` | `@jsquash/jpeg` 1.6.0, `codec/enc/mozjpeg_enc.js` | Apache-2.0 (`vendor/LICENSE.jsquash-jpeg`) | `93d3b28a…7694` |
-| `static/mozjpeg_enc.wasm` | the same package, `codec/enc/mozjpeg_enc.wasm` | IJG, BSD-3-Clause, zlib (`vendor/LICENSE.mozjpeg-codec.md`) | `24d4177f…49326` |
+| `vendor/mozjpeg_enc.js` | `@jsquash/jpeg` 1.6.0, `codec/enc/mozjpeg_enc.js` | Apache-2.0 (`vendor/LICENSE.jsquash-jpeg`) | `93d3b28a…747694` |
+| `static/mozjpeg_enc.wasm` | the same package, `codec/enc/mozjpeg_enc.wasm` | IJG, BSD-3-Clause, zlib (`vendor/LICENSE.mozjpeg-codec.md`) | `24d4177f…b49326` |
 
 The `.d.ts` files beside them are ours: they declare only what `pdfPages.ts` calls. To bump a version, replace the file, update this table and rerun the tests.
 
