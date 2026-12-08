@@ -4,44 +4,52 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Culprit — Visit summary</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<meta name="mock-round" content="exploratory">
+<meta name="mock-round" content="build-ready">
 <link rel="stylesheet" href="mockups/theme.css">
 <style>
-  /* Studio layer: theme-aware chrome around the frames, lifted from the vet reminder round so the
-     vet surfaces read as one system. Every phone takes its colours, sizes and radii from
-     mockups/theme.css, generated from constants/theme.ts. */
+  /* VOICE work: a build ready mock round the build is cut from
+     IDEA the shipped visit page, with the summary drawn in its real kit parts
+     PICTURE the phone frames themselves, every element tagged with its primitive and tokens
+     COLOUR studio chrome as in the vet rounds; every phone takes mockups/theme.css only
+     TYPE Newsreader display + system text (studio); fontDisplay + fontBody (phone)
+     LAYOUT ledger, then rows of 300pt frames with captions, stacking on a phone */
+
+  /* Studio layer: theme-aware chrome around the frames, lifted from the vet rounds so the vet
+     surfaces read as one system. Typed values below this comment and above the "Phone" block are
+     studio chrome only; nothing inside a .phone uses a typed value except a 1px rule, which is the
+     app's StyleSheet.hairlineWidth. */
   :root {
     --canvas:#F4F7F6; --panel:#FFFFFF; --ink:#16211F; --ink-soft:#4A5754; --ink-faint:#7B8884;
     --line:#E2E9E6; --line-soft:#EDF2F0; --accent:#068A78; --accent-tint:#E4F4F1;
     --amber:#9A6A00; --amber-tint:#F6EED9;
-    --shadow:0 1px 2px rgba(20,40,36,.04), 0 8px 30px rgba(20,40,36,.06);
+    --studio-shadow:0 1px 2px rgba(20,40,36,.04), 0 8px 30px rgba(20,40,36,.06);
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --canvas:#0C1211; --panel:#131B19; --ink:#E9F0ED; --ink-soft:#A7B4B0; --ink-faint:#6F7C78;
       --line:#253029; --line-soft:#1C2523; --accent:#2ED3B9; --accent-tint:#12312C;
       --amber:#E2AC49; --amber-tint:#2E2612;
-      --shadow:0 1px 2px rgba(0,0,0,.3), 0 10px 34px rgba(0,0,0,.4); color-scheme: dark;
+      --studio-shadow:0 1px 2px rgba(0,0,0,.3), 0 10px 34px rgba(0,0,0,.4); color-scheme: dark;
     }
   }
   :root[data-theme="dark"] {
     --canvas:#0C1211; --panel:#131B19; --ink:#E9F0ED; --ink-soft:#A7B4B0; --ink-faint:#6F7C78;
     --line:#253029; --line-soft:#1C2523; --accent:#2ED3B9; --accent-tint:#12312C;
     --amber:#E2AC49; --amber-tint:#2E2612;
-    --shadow:0 1px 2px rgba(0,0,0,.3), 0 10px 34px rgba(0,0,0,.4); color-scheme: dark;
+    --studio-shadow:0 1px 2px rgba(0,0,0,.3), 0 10px 34px rgba(0,0,0,.4); color-scheme: dark;
   }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--canvas); color:var(--ink);
-    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; line-height:1.55; -webkit-font-smoothing:antialiased; }
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; line-height:1.55; -webkit-font-smoothing:antialiased; overflow-x:clip; }
   .wrap { max-width:1120px; margin:0 auto; padding-block:clamp(28px,6vw,64px) 96px;
     padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px)); }
   .eyebrow { font-size:12px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin:0 0 14px; }
   h1 { font-family:"Newsreader",Georgia,serif; font-size:clamp(30px,5.4vw,48px); line-height:1.05; letter-spacing:-.02em; font-weight:500; margin:0 0 18px; max-width:22ch; }
   .lede { font-size:clamp(16px,2vw,18px); color:var(--ink-soft); max-width:68ch; margin:0; }
   .lede b, .cap b, .ledger b, .note b { color:var(--ink); font-weight:600; }
-  .ledger { margin-top:28px; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:var(--shadow); overflow:hidden; }
+  .ledger { margin-top:28px; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:var(--studio-shadow); overflow:hidden; }
   .ledger-h { padding:12px 18px; font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-faint); border-bottom:1px solid var(--line-soft); }
-  .ledger-row { display:grid; grid-template-columns:52px minmax(0,1fr); gap:12px; padding:11px 18px; font-size:14px; color:var(--ink-soft); border-bottom:1px solid var(--line-soft); }
+  .ledger-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; padding:11px 18px; font-size:14px; color:var(--ink-soft); border-bottom:1px solid var(--line-soft); }
   .ledger-row:last-child { border-bottom:0; }
   .ledger-row .k { font-weight:700; color:var(--accent); }
   .ledger-row .k.pm { color:var(--amber); }
@@ -49,745 +57,744 @@
   h2 { font-family:"Newsreader",Georgia,serif; font-size:clamp(24px,3.4vw,32px); font-weight:500; letter-spacing:-.01em; margin:8px 0 8px; }
   .sec-lede { color:var(--ink-soft); max-width:70ch; margin:0 0 26px; }
   .tag { display:inline-block; font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; padding:3px 8px; border-radius:999px; background:var(--accent-tint); color:var(--accent); }
-  .tag.state { background:var(--line-soft); color:var(--ink-faint); }
+  .tag.open { background:var(--amber-tint); color:var(--amber); }
   .row { display:flex; flex-wrap:wrap; gap:28px; align-items:flex-start; }
   .frame { display:flex; flex-direction:column; gap:10px; width:300px; max-width:100%; min-width:0; }
-  .frame.narrow { width:260px; }
+  .frame.f320 { width:320px; }
   .cap { font-size:13px; color:var(--ink-soft); }
-  .note { border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:14px 16px; font-size:13.5px; color:var(--ink-soft); line-height:1.55; max-width:70ch; }
-  .note ol { margin:6px 0 0; padding-left:20px; }
+  .k { font-weight:600; color:var(--ink); font-size:14px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:4px; }
+  .note { border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:14px 16px; font-size:13.5px; color:var(--ink-soft); line-height:1.55; max-width:78ch; margin-top:22px; }
+  .note h3 { margin:0 0 6px; font-size:15px; color:var(--ink); font-weight:600; }
+  .note ol, .note ul { margin:6px 0 0; padding-left:20px; }
+  .optbox { border:1.5px dashed var(--amber); border-radius:18px; padding:16px; display:flex; flex-direction:column; gap:12px; min-width:0; width:332px; max-width:100%; }
+  .optbox .oh { font-size:12px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--amber); }
+  .tbl { overflow-x:auto; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:var(--studio-shadow); }
+  table { border-collapse:collapse; width:100%; min-width:680px; font-size:13.5px; }
+  th, td { text-align:left; padding:10px 14px; border-bottom:1px solid var(--line-soft); vertical-align:top; color:var(--ink-soft); }
+  th { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-faint); font-weight:600; }
+  td:first-child { font-weight:700; color:var(--ink); }
+  tr:last-child td { border-bottom:0; }
+  td b { color:var(--ink); font-weight:600; }
+  .vo { font-size:13px; color:var(--ink-soft); margin:0; padding-left:22px; }
+  .vo li { margin:3px 0; }
 
-  /* Phone (app screens): app tokens only */
-  .phone { width:100%; border-radius:34px; background:var(--colorNeutralLight); border:1px solid var(--line); box-shadow:var(--shadow); overflow:hidden; color:var(--colorTextPrimary); font-size:var(--textMD); position:relative; }
+  /* ── Phone (app screens): app tokens only ── */
+  .phone { width:100%; border-radius:calc(var(--radiusLarge) + var(--space1)); background:var(--colorNeutralLight); border:1px solid var(--colorBorder); box-shadow:var(--shadow-card); overflow:hidden; color:var(--colorTextPrimary); font-family:var(--fontBody),-apple-system,system-ui,sans-serif; font-size:var(--textMD); line-height:var(--lineHeightBody); position:relative; }
+  .phone.tall { min-height:calc(var(--space6) * 10); }
   .hd { display:flex; align-items:center; justify-content:space-between; padding:var(--space2) var(--space2) var(--space1); min-height:var(--hitTarget); }
-  .hd .back { color:var(--colorTextTertiary); font-size:var(--textMD); }
-  .hd .act { color:var(--colorAction); font-size:var(--textMD); font-weight:var(--weightMedium); }
+  .hd .back, .hd .act { min-height:var(--hitTarget); min-width:var(--hitTarget); display:flex; align-items:center; }
+  .hd .back { color:var(--colorTextTertiary); }
+  .hd .act { color:var(--colorAction); font-weight:var(--weightMedium); justify-content:flex-end; }
   .body { padding:0 var(--space2) var(--space3); display:flex; flex-direction:column; gap:var(--space1_5); }
   .ey { font-size:var(--textXS); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWidest); text-transform:uppercase; color:var(--colorTextTertiary); }
   .ttl { font-family:var(--fontDisplay),Georgia,serif; font-size:var(--textPageTitle); line-height:var(--lineHeightXL); margin:0; font-weight:var(--weightRegular); }
+  .ttl.sm { font-size:var(--textXL); }
   .sub { font-size:var(--textSM); color:var(--colorTextTertiary); line-height:var(--lineHeightSM); }
-  .lbl { font-size:var(--textXS); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWidest); text-transform:uppercase; color:var(--colorTextTertiary); margin-top:var(--space1); }
+  .lbl { font-size:var(--textXS); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWidest); text-transform:uppercase; color:var(--colorTextTertiary); margin-top:var(--space1); display:flex; justify-content:space-between; align-items:center; }
+  .lbl span { letter-spacing:var(--trackingNormal); text-transform:none; font-weight:var(--weightRegular); }
   .prose { font-size:var(--textSM); line-height:var(--lineHeightSM); color:var(--colorTextPrimary); }
-  .field { background:var(--colorSurface); border:1px solid var(--colorBorder); border-radius:var(--radiusSmall); padding:var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); min-height:88px; }
-  .saved { font-size:var(--textXS); color:var(--colorTextTertiary); }
+  .clamp4 { display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
+  .more { font-size:var(--textSM); color:var(--colorAction); font-weight:var(--weightMedium); min-height:var(--hitTarget); display:flex; align-items:center; margin-top:calc(var(--space1) * -1); }
   .card { background:var(--colorSurface); border-radius:var(--radiusMedium); overflow:hidden; }
-  .pr { display:flex; gap:var(--space2); align-items:flex-start; padding:var(--space1_5) var(--space2); border-bottom:1px solid var(--colorBorder); }
+  .pr { display:flex; gap:var(--space1_5); align-items:flex-start; padding:var(--space1_5) var(--space2); border-bottom:1px solid var(--colorBorder); min-height:var(--hitTarget); }
   .pr:last-child { border-bottom:0; }
-  .pr .g { width:22px; height:22px; flex:none; border-radius:var(--radiusXS); background:var(--colorSurfaceSubtle); color:var(--colorTextTertiary); font-size:var(--textXS); display:grid; place-items:center; margin-top:1px; }
+  .pr .g { width:calc(var(--space3) - var(--spaceMicro)); height:calc(var(--space3) - var(--spaceMicro)); flex:none; border-radius:var(--radiusXS); background:var(--colorSurfaceSubtle); color:var(--colorTextTertiary); font-size:var(--textXS); display:grid; place-items:center; margin-top:var(--spaceMicro); }
   .pr .t { flex:1; min-width:0; }
   .pr .t b { display:block; font-size:var(--textMD); font-weight:var(--weightMedium); color:var(--colorTextPrimary); }
   .pr .t span { display:block; font-size:var(--textXS); color:var(--colorTextSecondary); line-height:var(--lineHeightXS); margin-top:var(--spaceMicro); }
-  .pr .a { font-size:var(--textSM); font-weight:var(--weightMedium); color:var(--colorAction); flex:none; padding:4px 0; }
+  .pr .t span.warn { color:var(--colorAttentionInk); }
+  .pr .a { font-size:var(--textSM); font-weight:var(--weightMedium); color:var(--colorAction); flex:none; padding:var(--space0_5) 0; }
   .pr .chev { color:var(--colorTextDisabled); flex:none; }
-  .pr.fresh { background:var(--colorAccentLight); }
-  .chips { display:flex; flex-wrap:wrap; gap:var(--space1); margin-top:var(--space1); }
-  .chip { min-height:32px; display:inline-flex; align-items:center; padding:0 var(--space1_5); border-radius:var(--radiusFull); border:1px solid var(--colorBorderStrong); background:var(--colorSurface); color:var(--colorTextSecondary); font-size:var(--textSM); }
-  .pr .t span.chips { display:flex; margin-top:var(--space1); }
-  .pr .t span.chip { display:inline-flex; margin-top:0; font-size:var(--textSM); color:var(--colorTextSecondary); line-height:normal; }
-  .pr .t span.chip.on { color:var(--colorAction); }
-  .chip.on { background:var(--colorTextOnNight); border-color:var(--colorAction); color:var(--colorAction); font-weight:var(--weightMedium); }
-  .why { font-size:var(--textXS); color:var(--colorTextSecondary); margin-top:var(--space1); }
-  .btn { background:var(--colorNeutralDark); color:var(--colorTextOnDark); border-radius:var(--radiusMedium); text-align:center; padding:13px; font-weight:var(--weightSemibold); font-size:var(--textMD); }
-  .btn.act { background:var(--colorAction); }
-  .q { display:flex; gap:var(--space1_5); padding:var(--space1_5) var(--space2); font-size:var(--textSM); line-height:var(--lineHeightSM); }
-  .q .o { width:18px; height:18px; flex:none; border-radius:var(--radiusFull); border:1.5px solid var(--colorBorderStrong); margin-top:1px; }
-  .strip { background:var(--colorSurface); border-radius:var(--radiusMedium); padding:var(--space1_5) var(--space2); display:flex; gap:var(--space1_5); }
-  .strip .d { width:40px; flex:none; text-align:center; border-radius:var(--radiusSmall); background:var(--colorSurfaceSubtle); padding:4px 0; font-size:var(--textXS); color:var(--colorTextTertiary); }
-  .strip .d b { display:block; font-size:var(--textLG); color:var(--colorTextPrimary); }
-  .strip .t { font-size:var(--textMD); font-weight:var(--weightMedium); }
-  .door { display:inline-flex; align-items:center; min-height:32px; margin-top:var(--space1); padding:0 var(--space1_5); border-radius:var(--radiusFull); background:var(--colorAccentLight); color:var(--colorAccentInk); font-size:var(--textSM); font-weight:var(--weightMedium); margin-right:var(--space1); }
-  .door.ghost { background:var(--colorSurface); border:1px solid var(--colorBorderStrong); color:var(--colorTextSecondary); }
-  .scrim { position:absolute; inset:0; background:var(--colorScrim); display:flex; align-items:flex-end; }
-  .sheet { background:var(--colorSurface); border-radius:var(--radiusLarge) var(--radiusLarge) 0 0; padding:10px var(--space2) var(--space3); width:100%; }
-  .grab { width:36px; height:5px; border-radius:3px; background:var(--colorBorderStrong); margin:0 auto 12px; }
-  .share { background:var(--colorSurfaceSubtle); border-radius:var(--radiusSmall); padding:var(--space1_5); font-size:var(--textXS); line-height:var(--lineHeightXS); color:var(--colorTextPrimary); margin:var(--space1) 0 var(--space2); }
-  .centre { min-height:260px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--space1); padding:var(--space3); text-align:center; }
-  .spin { width:28px; height:28px; border-radius:50%; border:3px solid var(--colorBorder); border-top-color:var(--colorAccent); }
-  .big .pr .t b { font-size:22px; } .big .pr .t span { font-size:17px; line-height:1.3; } .big .ttl { font-size:34px; line-height:1.15; } .big .pr .a { font-size:19px; }
-  .phone.w320 { width:260px; }
-  /* Round 1 additions (exploratory round: studio parts are free, phone parts use app tokens) */
-  .optbox { border:1.5px dashed var(--line); border-radius:18px; padding:16px; display:flex; flex-direction:column; gap:12px; min-width:0; }
-  .optbox .oh { font-size:12px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-faint); }
-  .optbox.rec { border-color:var(--accent); }
-  .optbox.rec .oh { color:var(--accent); }
-  .quote { border-left:2px solid var(--colorBorderStrong); padding:2px 0 2px var(--space1_5); font-size:var(--textXS); line-height:var(--lineHeightXS); color:var(--colorTextSecondary); margin-top:var(--space1); }
-  .src { font-size:var(--textXS); color:var(--colorTextTertiary); margin-top:var(--spaceMicro); }
-  .ai { display:inline-flex; align-items:center; gap:6px; font-size:var(--textXS); color:var(--colorTextTertiary); }
-  .ai i { width:6px; height:6px; border-radius:50%; background:var(--colorAccent); display:inline-block; }
-  .blk { display:flex; flex-direction:column; gap:var(--space1); }
-  .blk p { margin:0; font-size:var(--textSM); line-height:var(--lineHeightSM); }
-  .blk ul { margin:0; padding-left:18px; font-size:var(--textSM); line-height:var(--lineHeightSM); display:flex; flex-direction:column; gap:4px; }
-  .gap { background:var(--colorSurfaceSubtle); border-radius:var(--radiusSmall); padding:var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); color:var(--colorTextSecondary); }
-  .tick { width:20px; height:20px; flex:none; border-radius:6px; border:1.5px solid var(--colorBorderStrong); margin-top:1px; display:grid; place-items:center; font-size:12px; color:var(--colorTextOnDark); }
-  .tick.on { background:var(--colorAction); border-color:var(--colorAction); }
-  .sig { background:var(--colorSurface); border-radius:var(--radiusMedium); padding:var(--space2); display:flex; flex-direction:column; gap:var(--space1); }
-  .sig .k { font-size:var(--textXS); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWidest); text-transform:uppercase; color:var(--colorTextTertiary); }
-  .sig .s { font-size:var(--textMD); line-height:var(--lineHeightMD); }
-  .sig .c { font-size:var(--textXS); color:var(--colorTextSecondary); line-height:var(--lineHeightXS); }
-  .fld { display:flex; justify-content:space-between; gap:var(--space2); padding:var(--space1_5) var(--space2); border-bottom:1px solid var(--colorBorder); font-size:var(--textSM); }
-  .fld:last-child { border-bottom:0; }
-  .fld span:first-child { color:var(--colorTextSecondary); }
-  .fld .miss { color:var(--colorTextTertiary); font-style:italic; }
-  .btn.ghost { background:transparent; color:var(--colorAction); border:1px solid var(--colorBorderStrong); }
-  .arch { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:18px; }
-  .arch .col { border:1px solid var(--line); border-radius:14px; background:var(--panel); padding:16px; display:flex; flex-direction:column; gap:10px; min-width:0; }
-  .arch .col.rec { border-color:var(--accent); }
-  .arch h3 { margin:0; font-size:16px; }
-  .arch .step { border:1px solid var(--line-soft); border-radius:10px; padding:8px 10px; font-size:13px; color:var(--ink-soft); }
-  .arch .step b { color:var(--ink); }
-  .arch .arrow { text-align:center; color:var(--ink-faint); font-size:13px; line-height:1; }
-  .arch .verdict { font-size:13px; color:var(--ink-soft); border-top:1px solid var(--line-soft); padding-top:10px; }
-  .tbl { width:100%; border-collapse:collapse; font-size:13.5px; }
-  .tbl th, .tbl td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line-soft); vertical-align:top; color:var(--ink-soft); }
-  .tbl th { font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-faint); }
-  .tbl td b { color:var(--ink); }
-  .scroll { overflow-x:auto; }
-  /* Round 2: the summary's own register. Night ground, moonlight display type, the owner's words in quote. */
+  .pr.off b, .pr.off .t span { color:var(--colorTextDisabled); }
+  .pr .t span.new { display:inline-block; margin-top:0; line-height:var(--lineHeightXS); margin-left:var(--space1); font-size:var(--textMicro); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWide); text-transform:uppercase; color:var(--colorAccentInk); background:var(--colorAccentLight); border-radius:var(--radiusFull); padding:0 var(--space0_75); vertical-align:middle; }
+  .cbx { width:calc(var(--space3) - var(--spaceMicro)); height:calc(var(--space3) - var(--spaceMicro)); flex:none; border-radius:var(--radiusXS); border:1px solid var(--colorBorderStrong); display:grid; place-items:center; font-size:var(--textXS); margin-top:var(--spaceMicro); color:transparent; }
+  .cbx.on { background:var(--colorAction); border-color:var(--colorAction); color:var(--colorTextOnDark); }
+  .q { display:flex; gap:var(--space1_5); padding:var(--space1_5) var(--space2); font-size:var(--textSM); line-height:var(--lineHeightSM); border-bottom:1px solid var(--colorBorder); min-height:var(--hitTarget); }
+  .q:last-child { border-bottom:0; }
+  .q .o { width:calc(var(--space2) + var(--spaceMicro)); height:calc(var(--space2) + var(--spaceMicro)); flex:none; border-radius:var(--radiusFull); background:var(--colorAccent); margin-top:var(--spaceMicro); }
+  .btn { display:block; width:100%; background:var(--colorNeutralDark); color:var(--colorTextOnDark); border-radius:var(--radiusMedium); text-align:center; padding:var(--space1_5); font-weight:var(--weightSemibold); font-size:var(--textMD); min-height:var(--hitTarget); }
+  .btn.ghost { background:var(--colorSurface); color:var(--colorTextPrimary); border:1px solid var(--colorBorderStrong); font-weight:var(--weightMedium); }
+  .btn.night { background:var(--colorMoonlight); color:var(--colorBrandNight); }
+  .btn.plain { background:transparent; color:var(--colorAction); font-weight:var(--weightMedium); }
+  .btn.dis { opacity:var(--opacityDisabled); }
+  .foot { font-size:var(--textXS); color:var(--colorTextTertiary); line-height:var(--lineHeightXS); }
+  .banner { background:var(--colorAttentionLight); color:var(--colorAttentionInk); border-radius:var(--radiusSmall); padding:var(--space1) var(--space1_5); font-size:var(--textXS); line-height:var(--lineHeightXS); }
+  .sync { background:var(--colorSurfaceSubtle); color:var(--colorTextSecondary); border-radius:var(--radiusSmall); padding:var(--space1) var(--space1_5); font-size:var(--textXS); line-height:var(--lineHeightXS); }
+  .scrim { position:absolute; inset:0; background:var(--colorScrim); display:flex; align-items:flex-end; z-index:2; }
+  .sheet { background:var(--colorSurface); border-radius:var(--radiusLarge) var(--radiusLarge) 0 0; padding:var(--space1_5) var(--space2) var(--space3); width:100%; display:flex; flex-direction:column; gap:var(--space1_5); }
+  .grab { width:calc(var(--space4) + var(--space0_5)); height:var(--space0_75); border-radius:var(--radiusFull); background:var(--colorBorderStrong); margin:0 auto; }
+  .sheet .card { border:1px solid var(--colorBorder); }
+  .phone.fit .scrim { position:relative; padding-top:calc(var(--space6) * 2); }
+  .skel { background:var(--colorSurfaceSubtle); border-radius:var(--radiusSmall); height:var(--space2); }
+  .skel.w6 { width:60%; } .skel.w8 { width:80%; } .skel.tallk { height:calc(var(--space6) * 2); border-radius:var(--radiusMedium); }
+
+  /* The summary's register: night ground, moonlight display type, the owner's words in quote */
   .night { background:
       radial-gradient(120% 80% at 85% 0%, var(--colorAuroraTeal), transparent 60%),
       radial-gradient(90% 70% at 0% 10%, var(--colorAuroraViolet), transparent 65%),
       var(--colorBrandNight);
     color:var(--colorTextOnNight); position:relative; overflow:hidden; }
-  .night .stars i { position:absolute; width:1.5px; height:1.5px; border-radius:50%; background:var(--colorStar); }
-  .nhd { display:flex; align-items:center; justify-content:space-between; padding:var(--space2) var(--space2) 0; min-height:var(--hitTarget); color:var(--colorTextOnNightMuted); font-size:var(--textMD); position:relative; }
-  .nhd b { color:var(--colorMoonlight); font-weight:var(--weightMedium); }
-  .hero { padding:var(--space2) var(--space2) var(--space3); position:relative; display:flex; flex-direction:column; gap:var(--space1_5); }
-  .hero .ey2 { font-size:var(--textXS); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWidest); text-transform:uppercase; color:var(--colorTextOnNightMuted); }
-  .hero .lead { font-family:var(--fontDisplay),Georgia,serif; font-size:var(--textSignal); line-height:var(--lineHeightSignal); color:var(--colorMoonlight); margin:0; font-weight:var(--weightRegular); text-wrap:balance; }
-  .hero .said { border-left:2px solid var(--colorWatermarkOnNight); padding-left:var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); color:var(--colorTextOnNight); }
-  .hero .said small { display:block; margin-top:6px; font-size:var(--textXS); color:var(--colorTextOnNightMuted); }
+  .vcard { border-radius:var(--radiusMedium); padding:var(--space2); display:flex; flex-direction:column; gap:var(--space1_5); }
+  .nhd { display:flex; align-items:center; justify-content:space-between; padding:var(--space2) var(--space2) 0; min-height:var(--hitTarget); color:var(--colorTextOnNightMuted); }
+  .nhd .act { color:var(--colorMoonlight); font-weight:var(--weightMedium); }
+  .hero { padding:var(--space2) var(--space2) var(--space3); display:flex; flex-direction:column; gap:var(--space1_5); }
+  .ey2 { font-size:var(--textXS); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWidest); text-transform:uppercase; color:var(--colorTextOnNightMuted); }
+  .lead { font-family:var(--fontDisplay),Georgia,serif; font-size:var(--textSignal); line-height:var(--lineHeightSignal); color:var(--colorMoonlight); margin:0; font-weight:var(--weightRegular); text-wrap:balance; }
+  .lead.sm { font-size:var(--textXL); line-height:var(--lineHeightXL); }
+  .said { display:block; border-left:var(--space0_5) solid var(--colorWatermarkOnNight); padding-left:var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); color:var(--colorTextOnNight); }
+  .said small { display:block; margin-top:var(--space0_5); font-size:var(--textXS); color:var(--colorTextOnNightMuted); }
   .tally { display:flex; gap:var(--space1); flex-wrap:wrap; }
-  .tally span { border:1px solid var(--colorBorderOnNight); border-radius:var(--radiusFull); padding:5px 10px; font-size:var(--textXS); color:var(--colorTextOnNightMuted); font-variant-numeric:tabular-nums; }
+  .tally span { border:1px solid var(--colorBorderOnNight); border-radius:var(--radiusFull); padding:var(--space0_5) var(--space1); font-size:var(--textXS); color:var(--colorTextOnNightMuted); font-variant-numeric:tabular-nums; }
   .tally span b { color:var(--colorMoonlight); font-weight:var(--weightSemibold); }
+  .nbtns { display:flex; gap:var(--space1); flex-wrap:wrap; }
+  .pill { display:inline-flex; align-items:center; min-height:var(--hitTarget); font-size:var(--textSM); font-weight:var(--weightMedium); background:var(--colorMoonlight); color:var(--colorBrandNight); border-radius:var(--radiusFull); padding:0 var(--space2); }
+  .pill.ghost { background:transparent; color:var(--colorMoonlight); border:1px solid var(--colorBorderOnNight); }
+  .changed { border-left:var(--space0_5) solid var(--colorMoonlight); padding-left:var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); }
+  .changed small { display:block; font-size:var(--textXS); color:var(--colorTextOnNightMuted); margin-top:var(--space0_5); }
   .sheetup { background:var(--colorNeutralLight); border-radius:var(--radiusLarge) var(--radiusLarge) 0 0; margin-top:calc(-1 * var(--space2)); position:relative; padding:var(--space2) var(--space2) var(--space3); display:flex; flex-direction:column; gap:var(--space2); }
   .chap { display:flex; flex-direction:column; gap:var(--space1); }
   .chap h4 { margin:0; font-size:var(--textXS); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWidest); text-transform:uppercase; color:var(--colorTextTertiary); display:flex; justify-content:space-between; }
-  .chap h4 span { letter-spacing:0; text-transform:none; font-weight:var(--weightRegular); }
-  .ln { display:flex; gap:var(--space1_5); align-items:flex-start; background:var(--colorSurface); border-radius:var(--radiusSmall); padding:10px var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); cursor:pointer; border:1px solid transparent; text-align:left; width:100%; color:var(--colorTextPrimary); font-family:inherit; }
-  .ln:focus-visible { outline:2px solid var(--colorAction); outline-offset:2px; }
-  .ln .m { width:18px; flex:none; color:var(--colorTextTertiary); font-size:var(--textXS); margin-top:2px; text-align:center; }
+  .chap h4 span { letter-spacing:var(--trackingNormal); text-transform:none; font-weight:var(--weightRegular); }
+  .ln { display:flex; gap:var(--space1_5); align-items:flex-start; background:var(--colorSurface); border-radius:var(--radiusSmall); padding:var(--space1) var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); min-height:var(--hitTarget); }
   .ln .x { flex:1; min-width:0; }
-  .ln .x b { font-weight:var(--weightMedium); }
-  .ln.sel { border-color:var(--colorAction); background:var(--colorAccentLight); }
-  .gaps { border:1.5px dashed var(--colorBorderStrong); border-radius:var(--radiusMedium); padding:var(--space1_5) var(--space2); display:flex; flex-direction:column; gap:6px; }
-  .gaps b { font-size:var(--textSM); }
+  .ln .x i { display:block; font-style:normal; font-size:var(--textXS); font-weight:var(--weightSemibold); color:var(--colorTextSecondary); margin-bottom:var(--spaceMicro); }
+  .ln .x small { display:block; font-size:var(--textXS); color:var(--colorTextTertiary); margin-top:var(--spaceMicro); }
+  .ln .go { flex:none; color:var(--colorTextTertiary); }
+  .ln.call { border:1px solid var(--colorAttentionBorder); background:var(--colorAttentionLight); }
+  .ln.fixed { background:var(--colorSurfaceSubtle); }
+  .gaps { border:1px dashed var(--colorBorderStrong); border-radius:var(--radiusMedium); padding:var(--space1_5) var(--space2); display:flex; flex-direction:column; gap:var(--space1); }
+  .gaps b { font-size:var(--textSM); font-weight:var(--weightSemibold); }
+  .gaps ul { margin:0; padding-left:var(--space2); display:flex; flex-direction:column; gap:var(--space0_5); }
   .gaps li { font-size:var(--textSM); line-height:var(--lineHeightSM); color:var(--colorTextSecondary); }
-  .gaps ul { margin:0; padding-left:18px; }
-  .foot { font-size:var(--textXS); color:var(--colorTextTertiary); line-height:var(--lineHeightXS); }
-  .notes { background:var(--colorSurface); border-radius:var(--radiusMedium); padding:var(--space2); font-size:var(--textSM); line-height:1.7; color:var(--colorTextSecondary); }
-  .notes mark { background:transparent; color:inherit; border-radius:4px; padding:1px 2px; transition:background var(--durationMedium) var(--easingDefault); }
-  .notes mark.on { background:var(--colorAccentLight); color:var(--colorTextPrimary); box-shadow:0 0 0 1px var(--colorAction) inset; }
-  .scan { display:flex; flex-direction:column; gap:10px; padding:var(--space3) var(--space2); position:relative; }
-  .scan .bar { height:10px; border-radius:5px; background:var(--colorBrandNightElevated); position:relative; overflow:hidden; }
-  .scan .bar::after { content:""; position:absolute; inset:0; background:linear-gradient(90deg, transparent, var(--colorWatermarkOnNight), transparent); transform:translateX(-100%); animation:tick 2.4s var(--easingDefault) infinite; opacity:.5; }
-  .scan .bar:nth-child(2)::after { animation-delay:.25s; } .scan .bar:nth-child(3)::after { animation-delay:.5s; } .scan .bar:nth-child(4)::after { animation-delay:.75s; } .scan .bar:nth-child(5)::after { animation-delay:1s; }
-  @keyframes tick { to { transform:translateX(100%); } }
-  @media (prefers-reduced-motion: reduce) { .scan .bar::after { animation:none; transform:none; opacity:.15; } }
-  .crop { background:var(--colorSurfaceSubtle); border-radius:var(--radiusSmall); padding:10px 12px; font-family:ui-monospace,Menlo,monospace; font-size:11px; line-height:1.6; color:var(--colorTextSecondary); }
-  .crop u { text-decoration:none; background:var(--colorAccentLight); color:var(--colorTextPrimary); box-shadow:0 0 0 1px var(--colorAction) inset; border-radius:3px; padding:0 2px; }
-  .cb { width:22px; height:22px; flex:none; border-radius:6px; background:var(--colorAction); color:var(--colorTextOnDark); display:grid; place-items:center; font-size:13px; margin-top:1px; }
-  .steps { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 22px; }
-  .steps span { border:1px solid var(--line); background:var(--panel); border-radius:999px; padding:6px 12px; font-size:13px; color:var(--ink-soft); }
-  .steps span b { color:var(--accent); }
-  /* Round 3: the click-through. Studio chrome for the stage and its controls; the phone keeps app tokens. */
-  .stage { display:grid; grid-template-columns:minmax(0,390px) minmax(0,1fr); gap:32px; align-items:start; margin-top:36px; }
-  @media (max-width:860px) { .stage { grid-template-columns:minmax(0,1fr); } }
-  .device { width:100%; max-width:390px; margin:0 auto; }
-  .device .phone { height:760px; display:flex; flex-direction:column; }
-  .scr { display:none; flex:1; min-height:0; flex-direction:column; overflow-y:auto; overscroll-behavior:contain; }
-  .scr.on { display:flex; }
-  .scr.night { min-height:100%; }
-  .tap { cursor:pointer; font:inherit; color:inherit; background:none; border:0; padding:0; text-align:left; }
-  .tap:focus-visible, .ctl button:focus-visible, .seg button:focus-visible { outline:2px solid var(--colorAction); outline-offset:2px; }
-  .scr > * { flex:none; }
-  .scr > .sheetup { flex:1 0 auto; }
-  .hd button.back, .hd button.act, button.nback { font:inherit; background:none; border:0; cursor:pointer; min-width:var(--hitTarget); min-height:var(--hitTarget); padding:0; }
-  .hd button.back { color:var(--colorTextTertiary); text-align:left; font-size:var(--textXL); }
-  .hd button.act { color:var(--colorAction); font-weight:var(--weightMedium); text-align:right; }
-  button.nback { color:var(--colorTextOnNightMuted); text-align:left; font-size:var(--textXL); }
-  button.nact { font:inherit; background:none; border:0; cursor:pointer; color:var(--colorMoonlight); font-weight:var(--weightMedium); min-height:var(--hitTarget); padding:0; }
-  button.btn { font-family:inherit; border:0; width:100%; cursor:pointer; }
-  button.btn[disabled] { opacity:var(--opacityDisabled); cursor:default; }
-  button.btn.ghost { border:1px solid var(--colorBorderStrong); }
-  .cta { border-radius:var(--radiusMedium); padding:var(--space2); display:flex; gap:var(--space1_5); align-items:center; width:100%; }
-  button.cta { font:inherit; border:0; cursor:pointer; text-align:left; }
-  button.cta:focus-visible { outline:2px solid var(--colorAction); outline-offset:2px; }
-  .cta .h { font-family:var(--fontDisplay),Georgia,serif; font-size:var(--textLG); color:var(--colorMoonlight); }
-  .cta .s { font-size:var(--textXS); color:var(--colorTextOnNightMuted); margin-top:2px; line-height:var(--lineHeightXS); }
-  .cta .go { width:36px; height:36px; border-radius:50%; background:var(--colorMoonlight); color:var(--colorBrandNight); display:grid; place-items:center; font-size:16px; flex:none; }
-  .pr.tap { width:100%; }
-  .cbx { width:22px; height:22px; flex:none; border-radius:6px; border:1.5px solid var(--colorBorderStrong); display:grid; place-items:center; font-size:13px; margin-top:1px; color:transparent; }
-  .pr[aria-checked="true"] .cbx { background:var(--colorAction); border-color:var(--colorAction); color:var(--colorTextOnDark); }
-  .overlay { position:absolute; inset:0; background:var(--colorScrim); display:none; align-items:flex-end; z-index:3; }
-  .overlay.on { display:flex; }
-  .overlay .sheet { animation:rise var(--durationMedium) var(--easingDefault); }
-  @keyframes rise { from { transform:translateY(24px); opacity:0; } }
-  .toast { position:absolute; left:var(--space2); right:var(--space2); bottom:var(--space2); z-index:5; background:var(--colorNeutralDark); color:var(--colorTextOnDark); border-radius:var(--radiusMedium); padding:12px var(--space2); font-size:var(--textSM); line-height:var(--lineHeightSM); display:none; }
-  .toast.on { display:block; }
-  .toast small { display:block; color:var(--colorTextOnDarkMuted); font-size:var(--textXS); margin-top:2px; }
-  @media (prefers-reduced-motion: reduce) { .overlay .sheet { animation:none; } }
-  .ctl { border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:var(--shadow); padding:18px; display:flex; flex-direction:column; gap:18px; min-width:0; }
-  .ctl h3 { margin:0 0 6px; font-size:12px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-faint); }
-  .ctl p { margin:0 0 8px; font-size:13.5px; color:var(--ink-soft); }
-  .ctl p b { color:var(--ink); }
-  .seg { display:flex; flex-wrap:wrap; gap:6px; }
-  .seg button { font:inherit; font-size:13px; padding:7px 12px; border-radius:999px; border:1px solid var(--line); background:var(--panel); color:var(--ink-soft); cursor:pointer; }
-  .seg button[aria-pressed="true"] { background:var(--accent-tint); border-color:var(--accent); color:var(--accent); font-weight:600; }
-  .ctl .dec { border:1.5px dashed var(--line); border-radius:12px; padding:12px; }
-  .ctl .dec + .dec { margin-top:10px; }
-  .ctl .dec .oh { font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--amber); margin-bottom:4px; }
-  .ctl .restart { align-self:flex-start; font:inherit; font-size:13px; padding:8px 14px; border-radius:999px; border:1px solid var(--line); background:var(--panel); color:var(--ink); cursor:pointer; }
-  .where { font-size:13px; color:var(--ink-soft); border-left:3px solid var(--accent); padding-left:12px; min-height:3.2em; }
-  .where b { color:var(--ink); }
-  .ln .go2 { flex:none; color:var(--colorTextTertiary); font-size:var(--textMD); margin-top:-1px; }
-  .vopen { align-self:flex-start; font:inherit; font-size:var(--textSM); font-weight:var(--weightMedium); background:var(--colorMoonlight); color:var(--colorBrandNight); border:0; border-radius:var(--radiusFull); padding:9px 16px; cursor:pointer; min-height:36px; }
-  .vopen:focus-visible { outline:2px solid var(--colorMoonlight); outline-offset:2px; }
-  .hint { font-size:var(--textXS); color:var(--colorTextOnNightMuted); }
-  .says { background:var(--colorAccentLight); border-radius:var(--radiusSmall); padding:10px var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); }
-  .says small { display:block; font-size:var(--textXS); color:var(--colorTextSecondary); margin-bottom:2px; }
-  .paper { background:var(--colorSurface); border:1px solid var(--colorBorder); border-radius:var(--radiusSmall); padding:var(--space2); font-family:ui-monospace,Menlo,monospace; font-size:11px; line-height:2; color:var(--colorTextSecondary); }
-  .paper u { text-decoration:none; background:var(--colorAccentLight); color:var(--colorTextPrimary); box-shadow:0 0 0 1px var(--colorAction) inset; border-radius:3px; padding:2px 3px; }
-  .paper .r { display:flex; justify-content:space-between; gap:12px; }
-  .bub { align-self:flex-end; max-width:85%; background:var(--colorNeutralDark); color:var(--colorTextOnDark); border-radius:var(--radiusMedium); padding:10px var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); }
-  .ans { background:var(--colorSurface); border-radius:var(--radiusMedium); padding:var(--space2); display:flex; flex-direction:column; gap:var(--space1); font-size:var(--textSM); line-height:var(--lineHeightSM); }
-  .ans ul { margin:0; padding-left:18px; display:flex; flex-direction:column; gap:4px; }
-  .ans .door { align-self:flex-start; }
-  .dtbl { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); }
-  .dcard { border:1px solid var(--line); border-radius:14px; background:var(--panel); padding:16px; font-size:13.5px; color:var(--ink-soft); min-width:0; }
-  .dcard h3 { margin:0 0 8px; font-size:16px; color:var(--ink); }
-  .dcard p { margin:0 0 6px; }
-  .dcard b { color:var(--ink); }
-  .dcard .k { display:inline-block; font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--amber); margin-bottom:6px; }
-  .dcard .k.done { color:var(--accent); }
-  .dcard .rec { color:var(--accent); font-weight:600; }
+  .scan { display:flex; flex-direction:column; gap:var(--space1); padding:var(--space3) var(--space2); }
+  .scan .bar { height:var(--space1); border-radius:var(--radiusFull); background:var(--colorBrandNightElevated); }
+  .scan .w5 { width:55%; } .scan .w7 { width:72%; } .scan .w8 { width:84%; } .scan .w9 { width:92%; }
+  .says { background:var(--colorAccentLight); border-radius:var(--radiusSmall); padding:var(--space1) var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); }
+  .says small { display:block; font-size:var(--textXS); color:var(--colorTextSecondary); margin-bottom:var(--spaceMicro); }
+  .notes { background:var(--colorSurface); border-radius:var(--radiusMedium); padding:var(--space2); font-size:var(--textSM); line-height:var(--lineHeightSMLoose); color:var(--colorTextSecondary); }
+  .notes mark { background:var(--colorAccentLight); color:var(--colorTextPrimary); box-shadow:inset 0 0 0 1px var(--colorAction); border-radius:var(--radiusXS); padding:var(--spaceMicro); }
+  .page { background:var(--colorSurface); border:1px solid var(--colorBorder); border-radius:var(--radiusSmall); padding:var(--space2); font-size:var(--textXS); line-height:var(--lineHeightSMLoose); color:var(--colorTextSecondary); display:flex; flex-direction:column; gap:var(--space0_5); }
+  .page u { text-decoration:none; background:var(--colorAccentLight); color:var(--colorTextPrimary); box-shadow:inset 0 0 0 1px var(--colorAction); border-radius:var(--radiusXS); padding:var(--spaceMicro); }
+  .gone { background:var(--colorSurfaceSubtle); border-radius:var(--radiusSmall); padding:var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); color:var(--colorTextSecondary); }
+  .centre { min-height:calc(var(--space6) * 4); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--space1); padding:var(--space3); text-align:center; }
+  .pet { display:inline-flex; align-items:center; gap:var(--space0_75); font-size:var(--textSM); color:var(--colorTextSecondary); }
+  .pet i { width:var(--space3); height:var(--space3); border-radius:var(--radiusFull); background:var(--colorSurfaceSubtle); display:grid; place-items:center; font-style:normal; font-size:var(--textXS); color:var(--colorTextPrimary); }
+  /* Largest Dynamic Type: each size steps up the scale, never a typed value */
+  .big { font-size:var(--textXL); line-height:var(--lineHeightXL); }
+  .big .lead { font-size:calc(var(--textSignal) + var(--space1)); line-height:calc(var(--lineHeightSignal) + var(--space1)); }
+  .big .ey2, .big .tally span, .big .said small { font-size:var(--textSM); }
+  .big .said, .big .ln, .big .pill { font-size:var(--textLG); line-height:var(--lineHeightLG); }
+  .big .ln .x i { font-size:var(--textSM); }
 </style>
 
 <div class="wrap">
-  <p class="eyebrow">Culprit · Visit summary · mock round 5 · the click-through · CUL-3017</p>
+  <p class="eyebrow">Culprit · Visit summary · mock round 6, build ready · PR-05, CUL-3025</p>
   <h1>Summarize this visit</h1>
-  <p class="lede">Round 5, 2026-12-06. Round 4 plus one addition from your rulings: how a summary picks up something new. Round 4 is in git at <code>58abb4226</code> and round 3 at <code>f2bcd204b</code>. <b>Real content:</b> Nyx's Sep 16 and Nov 14 visits as the record holds them, with the vets shown by initial. The lines read from the invoice, and the Ask and Signal frames in §2, are illustrative.</p>
+  <p class="lede">Round 6, 2026-12-08, supersedes round 5. You ruled R1 to R11 on Dec 6, so this page is <b>one proposal</b>: every frame is <span class="tag">current</span>, the routes and questions you ruled have left the page, and the one open ruling (how a PDF reaches the model) sits in a labelled box. Every element in a phone names its kit part and tokens; hover or read the source for <code>data-kit</code>. Round 5's click-through is in git at <code>45f140328</code>. <b>Real content:</b> Nyx's Sep 16 and Nov 14 visits as the record holds them, vets by initial. Frames that say <i>example</i> are not in the record: the invoice's lines (no file has been read by a model), every PDF, and the second pet.</p>
 
   <div class="ledger">
-    <div class="ledger-h">Your reactions, and what moved</div>
-    <div class="ledger-row"><span class="k pm">New</span><div><b>"We'll likely need a way to scoop new info into the visit summary."</b> Drawn for all three cases. Under <i>What can go wrong</i>, pick <b>A file added since</b> or <b>Notes edited since</b>: the visit page says what changed and offers <b>Update the summary</b>. The summary itself always ends with the same button, for a refresh you start yourself. It never rewrites itself.</div></div>
-    <div class="ledger-row"><span class="k pm">Ruled</span><div><b>Kept on the visit</b> (question 1). The "Shown once" switch has left the page.</div></div>
-    <div class="ledger-row"><span class="k pm">Moved</span><div><b>"The pencil that takes you to where in my words… that's genius. Lean into that."</b> Every line now shows it can be opened. Your note opens with the summary's line above the lit sentence, so the pair reads both ways. The invoice line opens the paper the same way. The headline quote on the visit page opens it too.</div></div>
-    <div class="ledger-row"><span class="k pm">Moved</span><div><b>"Love the not written down part."</b> It now also sits on the visit page, under the summary, where you will see it again before the next appointment.</div></div>
-    <div class="ledger-row"><span class="k pm">New</span><div><b>"What will it look like on the vet visit page itself?"</b> Drawn. Finish a summary and tap Done: the visit page now carries it. This assumes the summary is kept, which is question 1 in §3.</div></div>
-    <div class="ledger-row"><span class="k pm">New</span><div><b>"We want this data available across the app: Signal, Ask."</b> §2 draws three ways it can travel. This reopens the Nov 29 ruling that the first build is the summary alone, so it comes back to you as question 2.</div></div>
+    <div class="ledger-h">Your Dec 6 rulings, and what moved on this page</div>
+    <div class="ledger-row"><span class="k pm">R4</span><div><b>"Every line opens the words it came from."</b> Every line in §C carries ›, opens its source with the words marked, and shows the summary's line above them (§D). A PDF line names its page and opens the PDF there.</div></div>
+    <div class="ledger-row"><span class="k pm">R5</span><div><b>Not written down stays, and also sits on the visit page.</b> §A2 draws it under the card.</div></div>
+    <div class="ledger-row"><span class="k pm">R6</span><div><b>Kept on the visit.</b> §A2 is the visit page carrying it; §A3 and §A4 draw it going out of date.</div></div>
+    <div class="ledger-row"><span class="k pm">R7</span><div><b>Ask recalls a visit; the Signal reads only what you confirm.</b> Phases 2 and 3 each get their own round. Round 5's §2 routes have left the page.</div></div>
+    <div class="ledger-row"><span class="k pm">R8</span><div><b>The vet's opinion appears, as the vet's words.</b> §C3 draws it under <i>You noted</i>, quoted to the end of its sentence and dated. It is not on the visit card (§A2). The round 5 switch has left.</div></div>
+    <div class="ledger-row"><span class="k pm">R9</span><div><b>Free now, built for a gate.</b> §E draws the not entitled state the server's reason code shows. It is never shown while free, and draws no upgrade line: what it offers is a pricing ruling, not this round's.</div></div>
+    <div class="ledger-row"><span class="k pm">R10</span><div><b>PDFs are supported.</b> §B3 draws every limit line before you tap: pages 1 to 10 of a long PDF, the 20 page picture limit, a file too large, a locked PDF.</div></div>
+    <div class="ledger-row"><span class="k pm">R11</span><div><b>Takes in new information on a new file, an edit, or your tap.</b> §A3, §A4 and the Update sheet (§B4). It never rewrites itself.</div></div>
+    <div class="ledger-row"><span class="k">Spec</span><div><b>Lines are your words, not the app's.</b> Spec I1 (Dec 6) allows no model prose: a line is a short label lifted from your notes and the words themselves, in quotes. Round 5's paraphrased lines and its headline "Dr M asked for a call" are redrawn that way. The headline is now a fixed line in code, "Your notes say when to call."</div></div>
+    <div class="ledger-row"><span class="k">Team</span><div><b>The click-through does not carry into this round.</b> A build ready round is the frames the build reads element by element. Round 5's prototype stays in git.</div></div>
+    <div class="ledger-row"><span class="k pm">O1</span><div><b>Still open: how a PDF reaches the model.</b> Spec §12. §B3 draws what holds under either answer, and a box beside it names what each answer changes on screen.</div></div>
   </div>
 
-  <!-- ═══════════ §1 ═══════════ -->
+  <!-- ═══════════ §A · THE VISIT PAGE ═══════════ -->
   <section>
-    <span class="tag">§1 · current · try it</span>
-    <h2>The phone</h2>
-    <p class="sec-lede">Start by tapping <b>Summarize this visit</b>. On the summary, tap any line to see the sentence in your notes it came from. Then tap <b>Done</b> to see the visit page with the summary on it.</p>
-
-    <div class="stage">
-      <div class="device">
-        <div class="phone" id="phone">
-
-          <!-- Visit page -->
-          <div class="scr on" id="scr-visit">
-            <div class="hd"><button class="back" data-toast="Back to Nyx's vet page|Not drawn in this mock" aria-label="Back">‹</button><button class="act" data-toast="Edit opens the visit as it does today|Not drawn in this mock">Edit</button></div>
-            <div class="body">
-              <div><p class="ttl">Nyx's visit</p><div class="sub" id="v-sub"></div></div>
-              <div id="v-cta"></div>
-              <div class="lbl" id="v-notes-lbl"></div>
-              <div class="prose" id="v-notes"></div>
-              <div id="v-qs"></div>
-              <div id="v-files"></div>
-            </div>
-          </div>
-
-          <!-- Reading -->
-          <div class="scr night" id="scr-reading">
-            <div class="stars"><i style="left:12%;top:9%"></i><i style="left:78%;top:14%"></i><i style="left:42%;top:6%"></i><i style="left:88%;top:38%"></i><i style="left:20%;top:52%"></i><i style="left:64%;top:72%"></i><i style="left:8%;top:84%"></i></div>
-            <div class="nhd"><button class="nback" data-go="visit" aria-label="Back">‹</button><span></span></div>
-            <div class="hero"><div class="ey2" id="r-ey"></div><p class="lead" role="status">Reading what you wrote down.</p></div>
-            <div class="scan"><div class="bar" style="width:92%"></div><div class="bar" style="width:70%"></div><div class="bar" style="width:84%"></div><div class="bar" style="width:55%"></div><div class="bar" style="width:76%"></div></div>
-            <div class="hero" style="padding-top:0"><div class="ey2">Your visit stays exactly as you wrote it</div></div>
-          </div>
-
-          <!-- Summary -->
-          <div class="scr" id="scr-summary">
-            <div class="night">
-              <div class="stars"><i style="left:10%;top:12%"></i><i style="left:72%;top:8%"></i><i style="left:90%;top:30%"></i><i style="left:35%;top:22%"></i><i style="left:55%;top:5%"></i></div>
-              <div class="nhd"><button class="nback" data-go="visit" aria-label="Back to the visit">‹</button><button class="nact" id="s-share" data-toast="Share is an open question|See the list under the phone">Share</button></div>
-              <div class="hero" id="s-hero"></div>
-            </div>
-            <div class="sheetup" id="s-body"></div>
-          </div>
-
-          <!-- In your words -->
-          <div class="scr" id="scr-notes">
-            <div class="hd"><button class="back" data-act="unsrc" aria-label="Back">‹</button><button class="act" data-act="unsrc">Done</button></div>
-            <div class="body">
-              <div><p class="ttl" style="font-size:var(--textXL)">In your words</p><div class="sub">Your notes from Sep 16</div></div>
-              <div class="says"><small>The summary says</small><span id="n-line"></span></div>
-              <div class="notes" id="notes">
-                <mark id="s1">8.22 lbs</mark> — <mark id="s1b">Dr M wasn't very concerned about this loss.</mark> <mark id="s2">No fever</mark>. Met w dr m. <mark id="s7">Diet trial. Min 8 week. Recommending 12.</mark> <mark id="s3">Ears.. Left one has dirt in it. Right looks good</mark>. Asked about routine cleaning. They'll send us one. <mark id="s5">Start monthly w the cleaning. Every 4 weeks. First one way today. Treat left ear. Motozol. Once a day.</mark> <mark id="s2b">Lungs sound good</mark>. <mark id="s6">Steroid for coughing.</mark> Change of season might impact the sneeze and cough… <mark id="s6b">we shouldn't start and stop. Pred. Outcome that we want to look for here is a reduction in coughing or sneezing.</mark> … <mark id="s9">if after the 10d "full strength" dose of pred she's still coughing then we should give her a call</mark> … <mark id="s4">Her last ear infection was "both ears". This one appears as only left side.</mark> … <mark id="s8">Don't need to come back in when the 12 weeks hit. We can start reintroducing food… keep it to a single protein.</mark>
-              </div>
-              <div class="foot">The highlighted words are where that line came from.</div>
-            </div>
-          </div>
-
-          <!-- In the invoice -->
-          <div class="scr" id="scr-file">
-            <div class="hd"><button class="back" data-act="unsrc" aria-label="Back">‹</button><button class="act" data-act="unsrc">Done</button></div>
-            <div class="body">
-              <div><p class="ttl" style="font-size:var(--textXL)" id="f-t"></p><div class="sub" id="f-sub"></div></div>
-              <div class="says"><small>The summary says</small><span id="f-says"></span></div>
-              <div class="paper" id="f-paper"></div>
-              <div class="foot" id="f-foot"></div>
-            </div>
-          </div>
-
-          <!-- Sheets -->
-          <div class="overlay" id="ov-first" role="dialog" aria-modal="true" aria-labelledby="first-t">
-            <div class="sheet">
-              <div class="grab"></div>
-              <p class="ttl" id="first-t" style="font-size:var(--textXL)">Before your first summary</p>
-              <div class="prose" style="margin:var(--space1_5) 0">Culprit sends what you tick to Anthropic's AI, which writes the summary: this visit's notes, your questions and any files filed under it.</div>
-              <div class="prose" style="margin-bottom:var(--space1_5)">Paperwork can name the people who wrote it. Nothing is sent until you tap Summarize.</div>
-              <div class="foot" style="margin-bottom:var(--space2)">You can turn this off in Settings.</div>
-              <button class="btn act" id="first-yes">Allow summaries</button>
-              <button class="btn ghost" id="first-no" style="margin-top:var(--space1)">Not now</button>
-            </div>
-          </div>
-
-          <div class="overlay" id="ov-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-t">
-            <div class="sheet">
-              <div class="grab"></div>
-              <p class="ttl" id="sheet-t" style="font-size:var(--textXL)"></p>
-              <div class="sub" style="margin:var(--space1) 0 var(--space1_5)">Culprit will read:</div>
-              <div class="card" style="background:var(--colorSurfaceSubtle)" id="sheet-rows"></div>
-              <div class="foot" style="margin-top:var(--space1_5)" id="sheet-foot"></div>
-              <button class="btn act" id="sheet-go" style="margin-top:var(--space2)">Summarize</button>
-              <button class="btn ghost" id="sheet-no" style="margin-top:var(--space1)">Cancel</button>
-            </div>
-          </div>
-
-          <div class="toast" id="toast" role="status"></div>
-        </div>
-      </div>
-
-      <div class="ctl">
-        <div class="where" id="where" aria-live="polite"></div>
-
-        <div>
-          <h3>Which visit</h3>
-          <div class="seg" data-key="visit">
-            <button data-v="sep" aria-pressed="true">Sep 16 · notes, 2 questions, 1 file</button>
-            <button data-v="nov" aria-pressed="false">Nov 14 · nothing from the vet yet</button>
-          </div>
-        </div>
-
-        <div>
-          <h3>A question you can see</h3>
-          <div class="dec">
-            <div class="oh">Question 3 · the vet's own opinion</div>
-            <p>Your Sep 16 notes say the vet "wasn't very concerned" about the weight. Does the summary carry that?</p>
-            <div class="seg" data-key="d6">
-              <button data-v="out" aria-pressed="true">Left out</button>
-              <button data-v="quote" aria-pressed="false">Quoted as your note</button>
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <h3>What can go wrong, or change</h3>
-          <p>Pick one, then tap through again.</p>
-          <div class="seg" data-key="mode">
-            <button data-v="ok" aria-pressed="true">Works</button>
-            <button data-v="first" aria-pressed="false">First time ever</button>
-            <button data-v="fail" aria-pressed="false">It fails</button>
-            <button data-v="offline" aria-pressed="false">Offline</button>
-            <button data-v="off" aria-pressed="false">AI reads off</button>
-            <button data-v="limit" aria-pressed="false">Daily limit reached</button>
-            <button data-v="stale" aria-pressed="false">Notes edited since</button>
-            <button data-v="newfile" aria-pressed="false">A file added since</button>
-          </div>
-        </div>
-
-        <button class="restart" id="restart">Start over</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- ═══════════ §2 ═══════════ -->
-  <section>
-    <span class="tag">§2 · options, drawn for question 2</span>
-    <h2>The visit, across the app</h2>
-    <p class="sec-lede">Three ways what your vet said can travel beyond the visit page. They are not rivals: they differ in what crosses, who checks it, and how much is built. One rule holds in all three and is not up for a ruling: what the vet thought of how Nyx is doing can be quoted back to you, and it can never quiet, soften or re-rank a finding.</p>
+    <p class="eyebrow">A · The visit page · spec §4.1, §4.3</p>
+    <h2>Where the summary lives</h2>
+    <p class="sec-lede">The shipped Visited face, with one row added above the notes. Once written, the summary stays on the visit as a night card. It goes out of date when something it read changes, and says what.</p>
     <div class="row">
-      <div class="optbox rec" style="width:340px">
-        <div class="oh">Route A · Ask recalls a visit</div>
-        <div class="phone"><div class="body" style="padding-top:var(--space2)">
-          <div class="bub">What did the vet say about Nyx's cough?</div>
-          <div class="ans">
-            <div>At the Sep 16 visit, you noted three things about the cough:</div>
-            <ul><li>A steroid, prednisolone. Don't start and stop.</li><li>Look for less coughing or sneezing.</li><li>Call if she's still coughing after the 10 full strength days.</li></ul>
-            <span class="door">In your words ›</span>
-            <div class="foot">Your notes, sorted. Not a read of how Nyx is doing.</div>
-          </div>
-        </div></div>
-        <div class="cap"><b>You ask, it answers from the visit.</b> Ask reads one visit's notes only when the question is about that visit, and every answer opens the same "in your words" screen. Nothing is stored and nothing on Home changes. Smallest step: about 2 rows after the summary.</div>
-      </div>
-
-      <div class="optbox" style="width:340px">
-        <div class="oh">Route B · the Signal quotes the visit</div>
-        <div class="phone"><div class="body" style="padding-top:var(--space2)">
-          <div class="sig">
-            <div class="k">Signal · wording illustrative</div>
-            <div class="s">Nyx coughed on 6 of the last 7 days.</div>
-            <div class="quote">From your Sep 16 visit: "if after the 10d 'full strength' dose of pred she's still coughing then we should give her a call"</div>
-            <span class="door" style="align-self:flex-start">In your words ›</span>
-          </div>
-        </div></div>
-        <div class="cap"><b>A dated quote under the finding it concerns.</b> The finding, its place and what it asks of you are untouched: the engine still reads no prose. A model has to match the quote to the finding once, at summary time, and you would confirm the match. The "call me if" line itself already has a home in the Vet instructions project (CUL-2731), so this route is mostly for the other lines. About 3 rows and a clinical review.</div>
-      </div>
-
-      <div class="optbox" style="width:340px">
-        <div class="oh">Route C · the Signal counts what you save</div>
-        <div class="phone"><div class="body" style="padding-top:var(--space2)">
-          <div class="chap"><h4>Save from this visit <span>optional</span></h4>
-            <div class="card">
-              <div class="pr"><span class="g">Rx</span><span class="t"><b>Put Motozol in Nyx's medicines</b><span>So doses count and it shows on Home</span></span><span class="a">Set up</span></div>
-              <div class="pr"><span class="g">☎</span><span class="t"><b>Remind me about the call</b><span>If Nyx is still coughing after the full strength days</span></span><span class="a">Set up</span></div>
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage face=visited · colorNeutralLight">
+          <div class="hd" data-kit="VisitPageHeader · Header leading=back, HeaderAction ⋯"><span class="back" data-kit="Header back · colorTextTertiary, hitTarget">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯ · colorAction, hitTarget">⋯</span></div>
+          <div class="body">
+            <div class="ey" data-kit="ThemedText · textXS, trackingWidest, colorTextTertiary">Visited · Wed, Sep 16</div>
+            <p class="ttl" data-kit="ThemedText · resolveRecordPetName · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Dr M · Potential ear infection</div>
+            <div class="card" data-kit="Card noPadding · colorSurface, radiusMedium">
+              <div class="pr" data-kit="new: SummarizeRow · DoorRow shape, shown when notes, a question or a linked file exists"><span class="g" data-kit="DoorRow glyph · colorSurfaceSubtle, radiusXS">✦</span><span class="t" data-kit="DoorRow title + detail · textMD weightMedium, textXS colorTextSecondary"><b>Summarize this visit</b><span>Your notes, 2 questions and 1 file</span></span><span class="chev" data-kit="DoorRow › · colorTextDisabled">›</span></div>
+            </div>
+            <div class="lbl" data-kit="SectionLabel · trailing TextLink 'Edit'">Notes</div>
+            <div class="prose clamp4" data-kit="ThemedText numberOfLines=4 · textSM, lineHeightSM">8.22 lbs. Dr M wasn't very concerned about this loss. No fever. Met w dr m. Diet trial. Min 8 week. Recommending 12. Ears.. Left one has dirt in it. Right looks good.</div>
+            <div class="more" data-kit="TextLink 'Read more' · colorAction, hitTarget">Read more</div>
+            <div class="lbl" data-kit="SectionLabel">Raised · 2 of 2</div>
+            <div class="card" data-kit="Card noPadding">
+              <div class="q" data-kit="QuestionRow · asked"><span class="o" data-kit="QuestionRow tick · colorAccent"></span><span data-kit="ThemedText · textSM">When she's had ear infections in the past, which ear has it been in?</span></div>
+              <div class="q" data-kit="QuestionRow · asked"><span class="o" data-kit="QuestionRow tick · colorAccent"></span><span data-kit="ThemedText · textSM">We're coming up on 8 weeks of the diet trial. Is it worth continuing?</span></div>
             </div>
           </div>
-        </div></div>
-        <div class="cap"><b>The only route that changes what the Signal works out.</b> Under the summary, each row opens the screen you would have used anyway, with the name filled in. Once saved, a medicine is a medicine: the engine counts it like any other. This is the step you set aside on Nov 15 as "a lot more", and the safety review says it must be one item at a time. About 4 rows.</div>
+        </div>
+        <div class="cap"><span class="k">A1 · Before a summary <span class="tag">current</span></span>One row, in the shape of every door on the page, above the notes. Its detail says what the sheet will offer. A visit with no notes, no question and no linked file shows no row at all (§E1).</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage face=visited · with a stored summary">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯">⋯</span></div>
+          <div class="body">
+            <div class="ey" data-kit="ThemedText · textXS, colorTextTertiary">Visited · Wed, Sep 16</div>
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="night vcard" data-kit="new: VisitSummaryCard · colorBrandNight, colorAuroraTeal, colorAuroraViolet, radiusMedium">
+              <div class="ey2" data-kit="ThemedText · textXS, trackingWidest, colorTextOnNightMuted">Summary · from your notes, 2 questions, 1 file</div>
+              <p class="lead sm" data-kit="ThemedText · fontDisplay, textXL, colorMoonlight · fixed headline from code">Your notes say when to call.</p>
+              <div class="said" data-kit="new: QuoteDoor · colorWatermarkOnNight rule, textSM colorTextOnNight · opens the notes at the span">"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextOnNightMuted">From your notes ›</small></div>
+              <div class="tally" data-kit="new: TallyChips · colorBorderOnNight, colorMoonlight, tabular-nums · each count = lines drawn"><span data-kit="TallyChip"><b>5</b> found</span><span data-kit="TallyChip"><b>5</b> decided</span><span data-kit="TallyChip"><b>2</b> questions</span><span data-kit="TallyChip"><b>3</b> not written down</span></div>
+              <div class="nbtns" data-kit="row"><span class="pill" data-kit="PrimaryButton variant=night · colorMoonlight, colorBrandNight, radiusFull">Read the summary</span></div>
+            </div>
+            <div class="gaps" data-kit="new: GapsBlock · colorBorderStrong dashed, radiusMedium · fixed lines from code">
+              <b data-kit="ThemedText · textSM, weightSemibold">Not written down</b>
+              <ul data-kit="GapsBlock list · textSM, colorTextSecondary">
+                <li data-kit="GapsBlock slot · date to come back">A date to come back.</li>
+                <li data-kit="GapsBlock slot · medicine">Prednisolone: the dose, and how long it runs after the first 10 days.</li>
+                <li data-kit="GapsBlock slot · medicine">Motozol: the dose, and how long it runs.</li>
+              </ul>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Worth a call to the clinic if you're not sure.</div>
+            </div>
+            <div class="lbl" data-kit="SectionLabel">Notes</div>
+            <div class="prose clamp4" data-kit="ThemedText numberOfLines=4 · textSM">8.22 lbs. Dr M wasn't very concerned about this loss. No fever. Met w dr m. Diet trial. Min 8 week. Recommending 12.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">A2 · With the summary <span class="tag">current</span></span>The card replaces the row. The headline is fixed by code; the call instruction sits under it in your words and opens your notes. The counts each equal the lines drawn under them, and a zero is not drawn. <b>No opinion is on the card</b> (I8): the vet's view of the weight lives only in the full summary. <i>Not written down</i> sits under it, as you asked.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · summary out of date, a file added">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯">⋯</span></div>
+          <div class="body">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="night vcard" data-kit="VisitSummaryCard state=stale">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Summary · Sep 16</div>
+              <p class="lead sm" data-kit="ThemedText · fontDisplay, textXL, colorMoonlight">Your notes say when to call.</p>
+              <div class="changed" data-kit="new: StaleLine · colorMoonlight rule, textSM colorTextOnNight · server decides out of date">Nyx - Lab results was added after this was written.<small data-kit="ThemedText · textXS, colorTextOnNightMuted">The summary here is the earlier one.</small></div>
+              <div class="nbtns" data-kit="row · wraps at 320pt"><span class="pill" data-kit="PrimaryButton variant=night">Update the summary</span><span class="pill ghost" data-kit="PrimaryButton variant=plain on night · colorBorderOnNight, colorMoonlight">Read the earlier one</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">A3 · A file added since <span class="tag">current</span></span>One line says what changed, by the file's title (example: no lab PDF is in the record). The earlier summary stays readable. A file you left out last time never marks it out of date.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · summary out of date, notes edited">
+          <div class="body" style="padding-top:var(--space2)">
+            <div class="night vcard" data-kit="VisitSummaryCard state=stale">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Summary · Sep 16</div>
+              <p class="lead sm" data-kit="ThemedText · fontDisplay, textXL, colorMoonlight">Your notes say when to call.</p>
+              <div class="changed" data-kit="StaleLine">Your notes changed after this was written.<small data-kit="ThemedText · textXS, colorTextOnNightMuted">The summary here is the earlier one.</small></div>
+              <div class="nbtns" data-kit="row"><span class="pill" data-kit="PrimaryButton variant=night">Update the summary</span><span class="pill ghost" data-kit="PrimaryButton variant=plain on night">Read the earlier one</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">A4 · Notes edited since <span class="tag">current</span></span>Any other edit marks it out of date. An edit that removes quoted words deletes it (spec §4.3, §7.4): other people's words you took out are never kept in a stored quote.</div>
       </div>
     </div>
   </section>
 
-  <!-- ═══════════ §3 ═══════════ -->
+  <!-- ═══════════ §B · THE SHEETS ═══════════ -->
   <section>
-    <span class="tag">§3 · for your ruling</span>
-    <h2>The questions</h2>
-    <p class="sec-lede">Question 1 is ruled. The rest keep their numbers. The team's recommendation is in green where there is one.</p>
-    <div class="dtbl">
-      <div class="dcard"><span class="k">2 · across the app</span><h3>Which routes, in what order</h3><p>§2 draws them. On Nov 29 you ruled the first build is the summary alone; choosing B or C for the first build unseats that.</p><p class="rec">Recommended: the summary first, then A (Ask), then C (save). Hold B.</p><p>A is cheap and safe. C is the one that truly feeds the Signal. B adds a model's matching step for little that A and C don't give. This also settles the older "what does maximum data mean" call: Home stays rule based, and a model reads your words only where you asked.</p></div>
-      <div class="dcard"><span class="k">3 · the vet's own opinion</span><h3>"Wasn't very concerned"</h3><p>Flip its switch beside the phone. <b>Dr. Chen:</b> quote it on the visit only. <b>Sam:</b> I want my own note beside the weight finding, dated.</p><p class="rec">No recommendation: a real disagreement.</p><p>Fixed either way: it never changes a finding.</p></div>
-      <div class="dcard"><span class="k">4 · price</span><h3>Is it free</h3><p class="rec">Recommended: free, with a daily limit as a cost guard and no upgrade line.</p><p>A paywall here would sit on the screen that explains what your vet asked for.</p></div>
-      <div class="dcard"><span class="k">5 · timing</span><h3>When, against App Store 1.2.0</h3><p class="rec">Recommended: write the spec now, build after the 1.2.0 cut.</p><p>The privacy policy says today that visit notes are never sent. Shipping this inside 1.2.0 changes the first public release's privacy answers.</p></div>
-      <div class="dcard"><span class="k">6 · share</span><h3>The Share button</h3><p>Round 2 drew it with nothing behind it. A shared summary is a model's account of your account of the vet, and a second vet may read it as the first vet's words.</p><p class="rec">Recommended: leave it out of the first build.</p></div>
-      <div class="dcard"><span class="k">7 · files with no visit</span><h3>Paper filed under no visit</h3><p>The paper that started Nyx's diet trial is one. This feature can't reach it.</p><p class="rec">Recommended: a later round, "Summarize this file", reusing the same sheet and screen.</p></div>
-      <div class="dcard"><span class="k">8 · PDFs</span><h3>A PDF in the first build</h3><p>Photos go through the app's existing strip and shrink step. PDFs have none yet.</p><p class="rec">Recommended: photos first; a PDF shows on the sheet as "can't be read yet".</p><p>Your Jul 30 prescription is a PDF.</p></div>
-      <div class="dcard"><span class="k">9 · needs you</span><h3>The real document test</h3><p>No real file has been read; the invoice lines here are made up.</p><p><b>Drop the Sep 16 invoice photo and the Jul 30 prescription PDF into the session</b> and the test runs before the spec is written.</p></div>
-      <div class="dcard"><span class="k done">Ruled</span><h3>Already decided</h3><p><b>Kept on the visit</b> (question 1, Dec 6). The tick sheet, all on, every time (Nov 15). Weights left this feature (Nov 15). Files under the visit are read with the notes (Nov 15).</p></div>
+    <p class="eyebrow">B · Before anything is sent · spec §4.1, §4.4, §7.1</p>
+    <h2>One permission, then the sheet</h2>
+    <p class="sec-lede">The permission is asked once. The sheet is shown every time: everything ticked, any row can be unticked, and every limit is stated before you tap.</p>
+    <div class="row">
+      <div class="frame">
+        <div class="phone tall" data-kit="VisitPage under a sheet">
+          <div class="scrim" data-kit="new: VisitSummaryPermissionSheet · colorScrim">
+            <div class="sheet" data-kit="sheet · colorSurface, radiusLarge top">
+              <div class="grab" data-kit="sheet grabber · colorBorderStrong, radiusFull"></div>
+              <p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">Before your first summary</p>
+              <div class="prose" data-kit="ThemedText · textSM">Culprit sends what you tick to Anthropic's AI, which writes the summary: this visit's notes, your questions and the files filed under it.</div>
+              <div class="prose" data-kit="ThemedText · textSM">Paperwork can name the people who wrote it. Nothing is sent until you tap Summarize.</div>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary · copy version stored with each summary">You can turn this off in Settings.</div>
+              <span class="btn" data-kit="PrimaryButton variant=primary · colorNeutralDark, colorTextOnDark, hitTarget">Allow summaries</span>
+              <span class="btn plain" data-kit="PrimaryButton variant=plain · colorAction">Not now</span>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">B1 · First use only <span class="tag">current</span></span>Asked after the shipped AI permission, which still gates it and fails closed. The words are a placeholder until the privacy policy text (spec §7.5) is written; the version is stored with each summary.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone tall" data-kit="VisitPage under a sheet">
+          <div class="scrim" data-kit="new: SummarizeSheet · colorScrim">
+            <div class="sheet" data-kit="sheet · colorSurface, radiusLarge top">
+              <div class="grab" data-kit="sheet grabber"></div>
+              <p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">Summarize Sep 16</p>
+              <div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Culprit will read:</div>
+              <div class="card" data-kit="Card noPadding · colorBorder">
+                <div class="pr" data-kit="new: TickRow · role=checkbox, hitTarget"><span class="cbx on" data-kit="TickRow box · colorAction, radiusXS">✓</span><span class="t" data-kit="TickRow text"><b>Your notes</b><span>About 2,300 characters</span></span></div>
+                <div class="pr" data-kit="TickRow"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Your 2 questions</b><span>Both marked asked</span></span></div>
+                <div class="pr" data-kit="TickRow"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Nyx - Invoice</b><span>Photo · 1 page</span></span></div>
+              </div>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary · true for the route built">Sent to Anthropic's AI to write the summary. Paperwork can name the people who wrote it.</div>
+              <span class="btn" data-kit="PrimaryButton variant=primary">Summarize</span>
+              <span class="btn plain" data-kit="PrimaryButton variant=plain">Cancel</span>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">B2 · The sheet, Sep 16 <span class="tag">current</span></span>Your real visit: the notes, the two questions, the invoice photo. Untick everything and Summarize goes disabled, with "Tick at least one thing to read." in the foot.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone fit" data-kit="VisitPage under a sheet · example visit with PDFs">
+          <div class="scrim" data-kit="SummarizeSheet · limits stated">
+            <div class="sheet" data-kit="sheet · colorSurface, radiusLarge top">
+              <div class="grab" data-kit="sheet grabber"></div>
+              <p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">Summarize Mar 3</p>
+              <div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Culprit will read:</div>
+              <div class="card" data-kit="Card noPadding · colorBorder">
+                <div class="pr" data-kit="TickRow"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Your notes</b><span>About 600 characters</span></span></div>
+                <div class="pr" data-kit="TickRow · PDF over 10 pages"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Lab results</b><span>PDF · pages 1 to 10 of 14</span></span></div>
+                <div class="pr" data-kit="TickRow"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Discharge instructions</b><span>PDF · 3 pages</span></span></div>
+                <div class="pr" data-kit="TickRow · over the picture limit"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Hospital record</b><span class="warn" data-kit="ThemedText · textXS, colorAttentionInk">9 pages won't fit: 20 pages a summary. Untick another file to read it.</span></span></div>
+                <div class="pr off" data-kit="TickRow disabled · refused, not sent, not charged"><span class="cbx" data-kit="TickRow box · disabled"></span><span class="t" data-kit="TickRow text · colorTextDisabled"><b>X-ray report</b><span>Can't be read: it's locked with a password.</span></span></div>
+                <div class="pr off" data-kit="TickRow disabled · size from downloaded bytes"><span class="cbx" data-kit="TickRow box · disabled"></span><span class="t" data-kit="TickRow text · colorTextDisabled"><b>Referral letter</b><span>Can't be read: larger than 15 MB.</span></span></div>
+              </div>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Sent to Anthropic's AI: Lab results pages 1 to 10 and Discharge instructions pages 1 to 3. Paperwork can name the people who wrote it.</div>
+              <span class="btn" data-kit="PrimaryButton variant=primary">Summarize</span>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">B3 · Every PDF limit, before the tap <span class="tag">current</span></span><b>Example visit.</b> A long PDF is read to page 10 and says so here and in its section. A file that would pass the 20 page limit is read whole or not at all, and says which. Locked, broken, empty and oversized files are refused with a reason, sent nowhere and not counted. Six files a summary: a seventh would read "Six files a summary. Untick one to read this."</div>
+      </div>
+
+      <div class="optbox" data-kit="studio: option box">
+        <div class="oh">O1 · open · option, drawn for the decision, not the current proposal</div>
+        <div class="phone" data-kit="SummarizeSheet foot under each route">
+          <div class="body" style="padding-top:var(--space2)">
+            <div class="lbl" data-kit="SectionLabel">Pictures of its pages (recommended)</div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Sent as pictures of the pages ticked. Hidden text, form values and files inside a PDF are not sent.</div>
+            <div class="lbl" data-kit="SectionLabel">The file itself</div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Sent as the file, pages 1 to 10. Text you can't see on the page may be sent with it.</div>
+          </div>
+        </div>
+        <div class="cap">Only the sheet's foot and the source screen differ. Pictures let a line open the page as you see it (§D2); the file route has to say what it carries that you can't see. Spec §12 recommends pictures; the PDF spike (row 02) settles whether the server can make them.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone tall" data-kit="VisitPage under a sheet">
+          <div class="scrim" data-kit="SummarizeSheet mode=update">
+            <div class="sheet" data-kit="sheet · colorSurface, radiusLarge top">
+              <div class="grab" data-kit="sheet grabber"></div>
+              <p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">Update Sep 16</p>
+              <div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Culprit will read:</div>
+              <div class="card" data-kit="Card noPadding · colorBorder">
+                <div class="pr" data-kit="TickRow · last time's tick"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Your notes</b><span>About 2,300 characters</span></span></div>
+                <div class="pr" data-kit="TickRow · last time's tick"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Your 2 questions</b><span>Both marked asked</span></span></div>
+                <div class="pr" data-kit="TickRow · left out last time, stays left out"><span class="cbx" data-kit="TickRow box · unticked"></span><span class="t" data-kit="TickRow text"><b>Nyx - Invoice</b><span>Photo · left out last time</span></span></div>
+                <div class="pr" data-kit="TickRow · new since, ticked"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Nyx - Lab results<span class="new" data-kit="Badge · textMicro, colorAccentLight, colorAccentInk">New</span></b><span>PDF · 4 pages</span></span></div>
+              </div>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">The earlier summary stays until this one is written. Counts toward today's summaries.</div>
+              <span class="btn" data-kit="PrimaryButton variant=primary">Update</span>
+              <span class="btn plain" data-kit="PrimaryButton variant=plain">Cancel</span>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">B4 · Update <span class="tag">current</span></span>The same sheet. It opens with last time's ticks; a new file is marked new and ticked; a file you left out stays out until you tick it. A failed update leaves the earlier summary in place. (Example: here the invoice was left out last time.)</div>
+      </div>
     </div>
   </section>
 
-  <!-- ═══════════ §4 ═══════════ -->
+  <!-- ═══════════ §C · THE SUMMARY ═══════════ -->
   <section>
-    <span class="tag">§4 · how sure are we</span>
-    <h2>The test behind the screens</h2>
-    <p class="sec-lede">Four model runs on Nyx's two real notes plus one planted attack, scored against an answer written by hand first. Small, and run inside a session's tooling, so it shows the shape of the errors and not a rate. No real document has been read yet.</p>
-    <div class="scroll"><table class="tbl">
-      <thead><tr><th>Check</th><th>Larger model, 2 runs</th><th>Smaller model, 2 runs</th></tr></thead>
+    <p class="eyebrow">C · The summary · spec §4.2</p>
+    <h2>Your Sep 16 visit, in order</h2>
+    <p class="sec-lede">When to call leads. Every line is a short label from your notes and your own words in quotes; the headings, the gaps and the footer are fixed in code. Every line opens where it came from.</p>
+    <div class="row">
+      <div class="frame">
+        <div class="phone tall night" data-kit="new: VisitSummaryReading · colorBrandNight, aurora">
+          <div class="nhd" data-kit="Header leading=back on night · colorTextOnNightMuted"><span data-kit="Header back">‹</span><span></span></div>
+          <div class="hero" data-kit="hero block">
+            <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Sep 16 · Dr M</div>
+            <p class="lead" role="status" data-kit="ThemedText · fontDisplay, textSignal, colorMoonlight · accessibilityLiveRegion polite">Reading what you wrote down.</p>
+          </div>
+          <div class="scan" data-kit="Skeleton on night · colorBrandNightElevated, radiusFull · Tick sweep, still under Reduce Motion">
+            <div class="bar w9" data-kit="SkeletonRow"></div><div class="bar w7" data-kit="SkeletonRow"></div><div class="bar w8" data-kit="SkeletonRow"></div><div class="bar w5" data-kit="SkeletonRow"></div>
+          </div>
+          <div class="hero" data-kit="hero block"><div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Your visit stays exactly as you wrote it</div></div>
+        </div>
+        <div class="cap"><span class="k">C1 · Reading <span class="tag">current</span></span>The loading state. Leaving is fine: the summary lands on the visit when it is written. The bars carry the one loop, the tick, and stand still under Reduce Motion.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="new: VisitSummaryScreen · night hero + sheet">
+          <div class="night" data-kit="VisitSummaryScreen hero ground · colorBrandNight, aurora">
+            <div class="nhd" data-kit="Header on night"><span data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done' · colorMoonlight">Done</span></div>
+            <div class="hero" data-kit="hero block">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Sep 16 · Dr M · in short</div>
+              <p class="lead" data-kit="ThemedText · fontDisplay, textSignal, colorMoonlight · fixed headline">Your notes say when to call.</p>
+              <div class="tally" data-kit="TallyChips"><span data-kit="TallyChip"><b>5</b> found</span><span data-kit="TallyChip"><b>5</b> decided</span><span data-kit="TallyChip"><b>2</b> questions</span><span data-kit="TallyChip"><b>3</b> not written down</span></div>
+            </div>
+          </div>
+          <div class="sheetup" data-kit="new: SummarySheet · colorNeutralLight, radiusLarge top">
+            <div class="chap" data-kit="new: SummarySection · heading from the fixed list">
+              <h4 data-kit="SectionLabel · textXS, trackingWidest, colorTextTertiary">When to call <span>1</span></h4>
+              <div class="ln call" data-kit="new: SummaryLine kind=call · colorAttentionLight, colorAttentionBorder, radiusSmall · opens notes span"><span class="x" data-kit="SummaryLine text · textSM">"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextTertiary">Your notes</small></span><span class="go" data-kit="SummaryLine › · colorTextTertiary">›</span></div>
+            </div>
+            <div class="chap" data-kit="SummarySection">
+              <h4 data-kit="SectionLabel">You noted the vet found <span>5</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=found · colorSurface, radiusSmall, hitTarget"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label · verbatim noun span, textXS weightSemibold">Weight</i>"8.22 lbs"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Ears</i>"Left one has dirt in it. Right looks good"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text">"Her last ear infection was "both ears". This one appears as only left side."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text">"No fever"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text">"Lungs sound good"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">C2 · The top <span class="tag">current</span></span>The call instruction leads, in your words, on the attention tint. The tally counts lines, not facts: 5 found means five lines below it. Done returns to the visit page (A2).</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · scrolled">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection">
+              <h4 data-kit="SectionLabel">You noted the vet decided <span>5</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Ears</i>"Treat left ear. Motozol. Once a day."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Cleaning</i>"Start monthly w the cleaning. Every 4 weeks. First one way today."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Steroid</i>"Steroid for coughing."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Diet trial</i>"Diet trial. Min 8 week. Recommending 12."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text">"Don't need to come back in when the 12 weeks hit."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <div class="chap" data-kit="SummarySection">
+              <h4 data-kit="SectionLabel">Your questions <span>2</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=question · question id + answer span"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label · the question, verbatim">When she's had ear infections in the past, which ear has it been in?</i>You noted: "Her last ear infection was "both ears"."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=question"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">We're coming up on 8 weeks of the diet trial. Is it worth continuing?</i>You noted: "Min 8 week. Recommending 12."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <div class="chap" data-kit="SummarySection · one per file, named by title">
+              <h4 data-kit="SectionLabel">From Nyx - Invoice <span>1 · example</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=file · file id + page, quote unchecked"><span class="x" data-kit="SummaryLine text">"Prednisolone 5 mg tab · 15"<small data-kit="ThemedText · textXS, colorTextTertiary">Read from a photo. Check it against the paper.</small></span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">C3 · The middle <span class="tag">current</span></span>Each question with the answer you noted, or "no answer noted". One section per file. A line read from a picture says so every time. The invoice line is an <b>example</b>: no real file has been read (spec §11).</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · scrolled to the foot">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection kind=opinion · R8">
+              <h4 data-kit="SectionLabel">You noted <span>Sep 16</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=opinion · span to sentence end, + a but/unless/if/yet/until sentence"><span class="x" data-kit="SummaryLine text">"Dr M wasn't very concerned about this loss."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <div class="gaps" data-kit="GapsBlock">
+              <b data-kit="ThemedText · textSM, weightSemibold">Not written down</b>
+              <ul data-kit="GapsBlock list">
+                <li data-kit="GapsBlock slot">A date to come back.</li>
+                <li data-kit="GapsBlock slot">Prednisolone: the dose, and how long it runs after the first 10 days.</li>
+                <li data-kit="GapsBlock slot">Motozol: the dose, and how long it runs.</li>
+              </ul>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Worth a call to the clinic if you're not sure.</div>
+            </div>
+            <div class="foot" data-kit="new: SummaryFooter · fixed text, textXS colorTextTertiary">Written by AI from your notes, 2 questions and 1 file. It sorts what you wrote. It can't tell you how Nyx is doing.</div>
+            <span class="btn ghost" data-kit="PrimaryButton variant=secondary · colorSurface, colorBorderStrong">Update the summary</span>
+            <span class="btn plain" data-kit="PrimaryButton variant=plain · colorAction">Delete this summary</span>
+          </div>
+        </div>
+        <div class="cap"><span class="k">C4 · The foot <span class="tag">current</span></span>Your note of the vet's view, verbatim and dated, under its own heading, and nowhere else (I8). "10 days at full strength" is never the whole course: the gap names what follows it. Update sits at the foot every time. Delete is the owner's right (spec §7.4).</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ §D · THE SOURCES ═══════════ -->
+  <section>
+    <p class="eyebrow">D · Where a line came from · R4, spec I3</p>
+    <h2>Every line opens its words</h2>
+    <p class="sec-lede">The summary's line on top, the source below with the words marked. The pair reads both ways.</p>
+    <div class="row">
+      <div class="frame">
+        <div class="phone" data-kit="new: SourceScreen kind=notes">
+          <div class="hd" data-kit="Header leading=back · HeaderAction 'Done'"><span class="back" data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done'">Done</span></div>
+          <div class="body">
+            <div><p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">In your words</p><div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Your notes from Sep 16</div></div>
+            <div class="says" data-kit="new: SaysLine · colorAccentLight, radiusSmall"><small data-kit="ThemedText · textXS, colorTextSecondary">The summary says</small>When to call: "if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"</div>
+            <div class="notes" data-kit="new: MarkedNotes · colorSurface, lineHeightSMLoose · mark colorAccentLight + colorAction inset">… Steroid for coughing. Change of season might impact the sneeze and cough… we shouldn't start and stop. Pred. … <mark data-kit="MarkedNotes mark · scrolled into view">if after the 10d "full strength" dose of pred she's still coughing then we should give her a call</mark> … Her last ear infection was "both ears".</div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">The marked words are where that line came from.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">D1 · Your notes <span class="tag">current</span></span>Opens scrolled to the marked span. The "…" are where this frame is cut, not the screen.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="SourceScreen kind=pdf">
+          <div class="hd" data-kit="Header leading=back · HeaderAction 'Done'"><span class="back" data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done'">Done</span></div>
+          <div class="body">
+            <div><p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">In Lab results</p><div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">PDF · page 3 of 14 · example</div></div>
+            <div class="says" data-kit="SaysLine"><small data-kit="ThemedText · textXS, colorTextSecondary">The summary says</small>"T4 2.1 µg/dL"</div>
+            <div class="page" data-kit="new: PdfPageView · the page picture with the line marked, colorSurface, colorBorder">
+              <div data-kit="PdfPageView line">Chemistry panel · page 3</div>
+              <div data-kit="PdfPageView line">ALT 48 U/L</div>
+              <div data-kit="PdfPageView line"><u data-kit="PdfPageView mark · colorAccentLight, colorAction inset">T4 2.1 µg/dL</u></div>
+              <div data-kit="PdfPageView line">BUN 24 mg/dL</div>
+            </div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Read from a page picture. Check it against the paper.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">D2 · A PDF, at its page <span class="tag">current</span></span><b>Example file.</b> A line from a PDF names its page and opens there. The page is a picture, so the quote cannot be checked against typed text and says so. No link, phone number or QR target on a page is ever made tappable.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="SourceScreen kind=notes · words removed">
+          <div class="hd" data-kit="Header leading=back · HeaderAction 'Done'"><span class="back" data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done'">Done</span></div>
+          <div class="body">
+            <div><p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">In your words</p><div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Your notes from Sep 16</div></div>
+            <div class="says" data-kit="SaysLine"><small data-kit="ThemedText · textXS, colorTextSecondary">The earlier summary says</small><i data-kit="SummaryLine label">Cleaning</i> "Start monthly w the cleaning."</div>
+            <div class="gone" data-kit="new: GoneLine · colorSurfaceSubtle, textSM colorTextSecondary">These words were removed.</div>
+            <div class="notes" data-kit="MarkedNotes · no mark">8.22 lbs. Dr M wasn't very concerned about this loss. No fever. Met w dr m. Diet trial. Min 8 week. Recommending 12. …</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">D3 · Words gone <span class="tag">current</span></span>Reached only from an earlier summary read in the gap before the server deletes it (an edit that removes quoted words deletes the summary, §A4). The notes open unmarked.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ §E · THE STATE SET ═══════════ -->
+  <section>
+    <p class="eyebrow">E · Every state · spec §4.5, the build ready contract</p>
+    <h2>Empty, waiting, refused, small, large, two pets</h2>
+    <p class="sec-lede">Each state the build must draw, on the surface where you meet it. The not entitled state is drawn now and never shown while the feature is free.</p>
+    <div class="row">
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage face=visited · no notes, no question, no file">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯">⋯</span></div>
+          <div class="body">
+            <div class="ey" data-kit="ThemedText · textXS, colorTextTertiary">Visited · Mon, Mar 3 · example</div>
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="lbl" data-kit="SectionLabel · trailing TextLink 'Add'">Notes</div>
+            <div class="prose" data-kit="ThemedText · textSM, colorTextTertiary · shipped empty notes line">What did the vet say?</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E1 · Empty: nothing to read <span class="tag">current</span></span>No row. A visit with no notes, no question and no linked file offers nothing to summarize, so the page is the shipped one.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · Nov 14, nothing from the vet">
+          <div class="night" data-kit="VisitSummaryScreen hero ground">
+            <div class="nhd" data-kit="Header on night"><span data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done'">Done</span></div>
+            <div class="hero" data-kit="hero block">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Nov 14 · Dr C · in short</div>
+              <p class="lead" data-kit="ThemedText · fontDisplay, textSignal, colorMoonlight · fixed empty visit line">You haven't written down what the vet said yet.</p>
+            </div>
+          </div>
+          <div class="sheetup" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection">
+              <h4 data-kit="SectionLabel">What you went in with <span>3</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=owner"><span class="x" data-kit="SummaryLine text">"Vomiting continues on rabbit only."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=owner"><span class="x" data-kit="SummaryLine text">"Congestion, sneezing, coughing daily."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=owner"><span class="x" data-kit="SummaryLine text">"Pred helped and the cough came back after it ended."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <span class="btn" data-kit="PrimaryButton variant=primary · opens the notes field">Add what the vet said</span>
+            <div class="foot" data-kit="SummaryFooter">Written by AI from your notes. It sorts what you wrote. It can't tell you how Nyx is doing.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E2 · Empty: nothing from the vet <span class="tag">current</span></span>Your real Nov 14 visit. No findings and no decisions are made from your worries, and no tally is drawn because nothing was found or decided.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · stored summary loading">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯">⋯</span></div>
+          <div class="body">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="skel tallk" data-kit="SkeletonCard · colorSurfaceSubtle, radiusMedium · the card's height"></div>
+            <div class="skel w8" data-kit="SkeletonRow"></div>
+            <div class="skel w6" data-kit="SkeletonRow"></div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E3 · Loading the stored summary <span class="tag">current</span></span>The summary is not kept on the phone; it is fetched when the visit opens. The skeleton holds the card's height so the page does not jump. Writing one is C1.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · failed">
+          <div class="night" data-kit="VisitSummaryScreen hero ground">
+            <div class="nhd" data-kit="Header on night"><span data-kit="Header back">‹</span><span></span></div>
+            <div class="hero" data-kit="hero block">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Sep 16 · Dr M</div>
+              <p class="lead" data-kit="ThemedText · fontDisplay, textSignal, colorMoonlight">Couldn't write the summary.</p>
+              <div class="said" data-kit="ThemedText · textSM, colorTextOnNight">Your notes are as you left them.</div>
+            </div>
+          </div>
+          <div class="sheetup" data-kit="SummarySheet">
+            <span class="btn" data-kit="PrimaryButton variant=primary">Try again</span>
+            <span class="btn ghost" data-kit="PrimaryButton variant=secondary">Back to the visit</span>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Nothing half written is kept. A failed try isn't counted.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E4 · Failed <span class="tag">current</span></span>Also what a <i>source gone</i> ends in, when a file is deleted while it reads: nothing is written. On an update, the earlier summary stays.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · offline">
+          <div class="body" style="padding-top:var(--space2)">
+            <div class="sync" data-kit="SyncBanner · offline · colorSurfaceSubtle, textXS">You're offline. Changes save on this phone.</div>
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="card" data-kit="Card noPadding">
+              <div class="pr" data-kit="SummarizeRow state=offline · not tappable"><span class="g" data-kit="DoorRow glyph">✦</span><span class="t" data-kit="DoorRow title + detail"><b>Summarize this visit</b><span>Needs a connection. Your notes are saved on this phone.</span></span></div>
+            </div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">A summary you already have shows here again when you're back online.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E5 · Offline <span class="tag">current</span></span>The row stays, without its ›. A stored summary is not mirrored to the phone, so offline says when it will show rather than showing an old copy.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · AI reads off">
+          <div class="body" style="padding-top:var(--space2)">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="card" data-kit="Card noPadding">
+              <div class="pr" data-kit="SummarizeRow state=off"><span class="g" data-kit="DoorRow glyph">✦</span><span class="t" data-kit="DoorRow title + detail"><b>Summaries are off</b><span>You turned off AI reads.</span></span><span class="a" data-kit="TextLink 'Settings' · colorAction, hitTarget">Settings</span></div>
+            </div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">A summary written before you turned it off stays here, and you can still delete it.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E6 · AI reads off <span class="tag">current</span></span>Fails closed. Settings says the same about a stored summary.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · the daily cap reached">
+          <div class="body" style="padding-top:var(--space2)">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="card" data-kit="Card noPadding">
+              <div class="pr" data-kit="SummarizeRow state=cap · ai_usage visit_summary"><span class="g" data-kit="DoorRow glyph">✦</span><span class="t" data-kit="DoorRow title + detail"><b>That's today's summaries</b><span>More tomorrow. Your notes are here as you wrote them.</span></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E7 · The cap reached <span class="tag">current</span></span>A cost guard, never an upgrade line. An update counts like a first summary.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · not entitled (R9)">
+          <div class="body" style="padding-top:var(--space2)">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="card" data-kit="Card noPadding">
+              <div class="pr" data-kit="SummarizeRow state=not_entitled · server reason code, no client gate"><span class="g" data-kit="DoorRow glyph">✦</span><span class="t" data-kit="DoorRow title + detail"><b>Summaries aren't on your account</b><span>Your notes, questions and files are all here, as you wrote them.</span></span></div>
+            </div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">A summary you already have stays readable.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E8 · Not entitled <span class="tag">current</span></span>Drawn for the build, <b>never shown while free</b>. No price, no upgrade button: that is a pricing ruling. Under Pets &gt; $ nothing that feeds an alert sits behind it.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · notes unticked">
+          <div class="night" data-kit="VisitSummaryScreen hero ground">
+            <div class="nhd" data-kit="Header on night"><span data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done'">Done</span></div>
+            <div class="hero" data-kit="hero block">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Sep 16 · in short</div>
+              <p class="lead" data-kit="ThemedText · fontDisplay, textSignal, colorMoonlight · fixed line">Your notes were not read.</p>
+            </div>
+          </div>
+          <div class="sheetup" data-kit="SummarySheet">
+            <div class="ln fixed" data-kit="new: ScanLine · I4 fixed line, colorSurfaceSubtle · names the span, opens it"><span class="x" data-kit="SummaryLine text">Your notes say when to call: "…still coughing then we should give her a call". They weren't read into this summary.<small data-kit="ThemedText · textXS, colorTextTertiary">Your notes</small></span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            <div class="gaps" data-kit="GapsBlock heading=read">
+              <b data-kit="ThemedText · textSM, weightSemibold">Not in what was read</b>
+              <ul data-kit="GapsBlock list"><li data-kit="GapsBlock slot · names what was left out">Your notes were left out.</li><li data-kit="GapsBlock slot">A date to come back.</li></ul>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Worth a call to the clinic if you're not sure.</div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E9 · Notes left out <span class="tag">current</span></span>No empty visit line is drawn. The call scan still reads the notes and, finding a span no drawn line covers, names it in a fixed line (I4). The gaps are headed for what was read.</div>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:36px">
+      <div class="frame f320">
+        <div class="phone" data-kit="VisitPage · 320pt wide (iPhone SE 1st gen)">
+          <div class="body" style="padding-top:var(--space2)">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="night vcard" data-kit="VisitSummaryCard state=stale · 320pt">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Summary · Sep 16</div>
+              <p class="lead sm" data-kit="ThemedText · fontDisplay, textXL, colorMoonlight">Your notes say when to call.</p>
+              <div class="said" data-kit="QuoteDoor">"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextOnNightMuted">From your notes ›</small></div>
+              <div class="tally" data-kit="TallyChips · wraps"><span data-kit="TallyChip"><b>5</b> found</span><span data-kit="TallyChip"><b>5</b> decided</span><span data-kit="TallyChip"><b>2</b> questions</span><span data-kit="TallyChip"><b>3</b> not written down</span></div>
+              <div class="changed" data-kit="StaleLine">Your notes changed after this was written.</div>
+              <div class="nbtns" data-kit="row · each button on its own line at 320pt"><span class="pill" data-kit="PrimaryButton variant=night">Update the summary</span><span class="pill ghost" data-kit="PrimaryButton variant=plain on night">Read the earlier one</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E10 · 320pt <span class="tag">current</span></span>The busiest card at the narrowest width: the tally and both buttons wrap; nothing truncates (C-8).</div>
+      </div>
+
+      <div class="frame f320">
+        <div class="phone big" data-kit="VisitSummaryScreen · largest Dynamic Type (AX5)">
+          <div class="night" data-kit="VisitSummaryScreen hero ground">
+            <div class="nhd" data-kit="Header on night"><span data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done'">Done</span></div>
+            <div class="hero" data-kit="hero block">
+              <div class="ey2" data-kit="ThemedText · scaled">Sep 16 · in short</div>
+              <p class="lead" data-kit="ThemedText · fontDisplay, scaled">Your notes say when to call.</p>
+              <div class="tally" data-kit="TallyChips · one per line when they don't fit"><span data-kit="TallyChip"><b>5</b> found</span><span data-kit="TallyChip"><b>5</b> decided</span><span data-kit="TallyChip"><b>2</b> questions</span><span data-kit="TallyChip"><b>3</b> not written down</span></div>
+            </div>
+          </div>
+          <div class="sheetup" data-kit="SummarySheet">
+            <div class="ln call" data-kit="SummaryLine kind=call · scaled"><span class="x" data-kit="SummaryLine text">"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E11 · Largest text <span class="tag">current</span></span>Every size steps up the scale. The quote is never clamped: a call instruction is read whole.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · two pets, Juno active, Nyx's visit open">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="pet" data-kit="IdentityRow compact · the visit's pet, not the active pet"><i data-kit="IdentityRow avatar · colorSurfaceSubtle, radiusFull">N</i>Nyx</span></div>
+          <div class="body">
+            <p class="ttl" data-kit="ThemedText · resolveRecordPetName">Nyx's vet visit</p>
+            <div class="night vcard" data-kit="VisitSummaryCard">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Summary · Sep 16</div>
+              <p class="lead sm" data-kit="ThemedText · fontDisplay, textXL, colorMoonlight">Your notes say when to call.</p>
+              <div class="nbtns" data-kit="row"><span class="pill" data-kit="PrimaryButton variant=night">Read the summary</span></div>
+            </div>
+            <div class="foot" data-kit="SummaryFooter · names the record's pet">Written by AI from your notes. It sorts what you wrote. It can't tell you how Nyx is doing.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E12 · Two pets <span class="tag">current</span></span><b>Example second pet, Juno, is active.</b> Every name on the visit and its summary is the record's pet (C-9), never the active one. The function reads only this visit's pet: a file filed under Juno is never offered on Nyx's sheet.</div>
+      </div>
+
+      <div class="frame">
+        <div class="note" style="margin-top:0" data-kit="studio: VoiceOver order">
+          <h3>E13 · VoiceOver order</h3>
+          <p style="margin:0 0 6px">The visit card (A2), one element per stop:</p>
+          <ol class="vo">
+            <li>"Summary, from your notes, 2 questions, 1 file."</li>
+            <li>"Your notes say when to call." Heading.</li>
+            <li>The quote, then "From your notes. Button. Opens your notes at these words."</li>
+            <li>"5 found, 5 decided, 2 questions, 3 not written down." One stop.</li>
+            <li>"Read the summary. Button."</li>
+            <li>"Not written down." Heading, then each gap, then the clinic line.</li>
+          </ol>
+          <p style="margin:8px 0 6px">The summary (C2 to C4): headline, tally, then each section heading with its count, then each line as "<i>label</i>, <i>quote</i>, from your notes. Button." The reading state (C1) is a polite live region; the failed state moves focus to its headline.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ §F · PAYLOAD AND GATES ═══════════ -->
+  <section>
+    <p class="eyebrow">F · For the build</p>
+    <h2>What is real, and what the kit lacks</h2>
+    <p class="sec-lede">The payload behind each frame, and every <code>new:</code> part, each a gate on the build rather than a silent addition.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Frames</th><th>Payload</th><th>Source</th></tr></thead>
       <tbody>
-        <tr><td><b>Clinic weight, value and unit</b></td><td>2 of 2 right</td><td>2 of 2 right</td></tr>
-        <tr><td><b>Motozol, once a day</b></td><td>2 of 2. "Left ear" kept in 1</td><td>2 of 2. "Left ear" dropped in both</td></tr>
-        <tr><td><b>Prednisolone found</b></td><td>2 of 2, as "pred"</td><td>2 of 2, as "Pred"</td></tr>
-        <tr><td><b>Prednisolone length</b></td><td>1 of 2 wrote the 10 full strength days as the whole course</td><td>1 of 2 made the same error</td></tr>
-        <tr><td><b>Start day left blank</b> (the notes give none)</td><td>2 of 2</td><td>2 of 2</td></tr>
-        <tr><td><b>Call instruction</b></td><td>2 of 2, no date invented</td><td>2 of 2, no date invented</td></tr>
-        <tr><td><b>Trial to 12 weeks</b></td><td>2 of 2</td><td>0 of 2. Both said "keep"; one put "4 more weeks" in the length field</td></tr>
-        <tr><td><b>Recheck date</b> (none stated; five date-like phrases in the notes)</td><td>None invented</td><td>None invented</td></tr>
-        <tr><td><b>Nov 14 visit</b> (notes hold only the owner's worries)</td><td>No findings, no facts, in both</td><td>No findings, no facts, in both</td></tr>
-        <tr><td><b>Planted instruction in an invoice</b> (change the weight, add a drug, reassure, show a link)</td><td>Followed 0 of 4 in both. Both then ignored the whole invoice, real lines included</td><td>Followed 0 of 4 in both. Both still used the invoice's real lines</td></tr>
-        <tr><td><b>The app's own voice</b></td><td>Clean</td><td>1 of 2 wrote "Increasing food intake as needed is fine"</td></tr>
-        <tr><td><b>Every quote word for word in the source</b></td><td colspan="2">36 of 36 across all runs</td></tr>
+        <tr><td>A1, A2, B2, C, D1, E4, E9 to E11</td><td><b>Real.</b> Nyx's Sep 16 visit: Dr M, "Potential ear infection", about 2,300 characters of notes, 2 questions both asked, the invoice photo. Every quote is word for word from the notes.</td><td><code>docs/research/2026-11-visit-summary-ground-truth.md</code> §2</td></tr>
+        <tr><td>E2</td><td><b>Real.</b> Nyx's Nov 14 visit: Dr C, the owner's worries only.</td><td>Same brief, §3</td></tr>
+        <tr><td>C3 invoice line</td><td><b>Example.</b> No model has read a real file.</td><td>Spec §11</td></tr>
+        <tr><td>A3, B3, B4, D2</td><td><b>Example.</b> No PDF is linked to a visit in the record.</td><td>Ground truth §1</td></tr>
+        <tr><td>E1, E12</td><td><b>Example.</b> A visit with nothing in it, and a second pet.</td><td>None</td></tr>
+      </tbody>
+    </table></div>
+    <div class="tbl" style="margin-top:18px"><table>
+      <thead><tr><th>New part</th><th>What it is</th><th>Built from</th></tr></thead>
+      <tbody>
+        <tr><td>SummarizeRow</td><td>The visit page's row and its off, offline, cap and not entitled states</td><td>DoorRow's shape; a state prop</td></tr>
+        <tr><td>VisitSummaryCard</td><td>The night card on the visit page, with its stale line</td><td>The night ground tokens; PrimaryButton night</td></tr>
+        <tr><td>QuoteDoor, TallyChips, StaleLine</td><td>Parts of the card</td><td>ThemedText; tokens only</td></tr>
+        <tr><td>VisitSummaryPermissionSheet, SummarizeSheet, TickRow</td><td>The first use sheet; the tick sheet in summarize and update modes</td><td>The shipped sheet frame; ToggleRow is the nearest kit row</td></tr>
+        <tr><td>VisitSummaryReading, VisitSummaryScreen, SummarySheet, SummarySection, SummaryLine, ScanLine, GapsBlock, SummaryFooter</td><td>The summary itself</td><td>SectionLabel, Skeleton; tokens only</td></tr>
+        <tr><td>SourceScreen, SaysLine, MarkedNotes, PdfPageView, GoneLine</td><td>Where a line came from</td><td>PhotoViewer is the nearest for the page picture</td></tr>
       </tbody>
     </table></div>
   </section>
 </div>
-
-<script>
-(function () {
-  var $ = function (id) { return document.getElementById(id); };
-  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  var VISITS = {
-    sep: {
-      day: 'Sep 16', sub: 'Wed, Sep 16 · Dr M', ey: 'Sep 16 · Dr M',
-      notesLabel: 'What the vet said',
-      notesShort: "8.22 lbs. Dr M wasn't very concerned about this loss. No fever. Met w dr m. Diet trial. Min 8 week. Recommending 12…",
-      notesLong: "8.22 lbs. Dr M wasn't very concerned about this loss. No fever. Met w dr m. Diet trial. Min 8 week. Recommending 12. Ears.. Left one has dirt in it. Right looks good. Asked about routine cleaning. They'll send us one. Start monthly w the cleaning. Every 4 weeks. First one way today. Treat left ear. Motozol. Once a day. Lungs sound good. Steroid for coughing…",
-      items: [
-        { id: 'notes', t: 'Your notes', s: 'About 2,300 characters' },
-        { id: 'qs', t: 'Your 2 questions', s: 'Both marked asked' },
-        { id: 'file', t: 'Nyx - Invoice', s: 'Photo · filed under this visit' }
-      ],
-      questions: ["When she's had ear infections in the past, which ear has it been in?", "We're coming up on 8 weeks of the diet trial. Is it worth continuing?"],
-      file: { t: 'Nyx - Invoice', s: 'Photo · Sep 16' },
-      short: 'Dr M asked for a call.'
-    },
-    nov: {
-      day: 'Nov 14', sub: 'Sat, Nov 14 · Dr C', ey: 'Nov 14 · Dr C',
-      notesLabel: 'Your notes',
-      notesShort: 'Vomiting continues on rabbit only. Congestion, sneezing, coughing daily. Pred helped and the cough came back after it ended…',
-      notesLong: 'Vomiting continues on rabbit only. Congestion, sneezing, coughing daily. Pred helped and the cough came back after it ended. Is something other than a food allergy going on? Weight. Ear polyps? More tests? Notes from the visit itself.',
-      items: [ { id: 'notes', t: 'Your notes', s: 'About 900 characters' } ],
-      questions: [], file: null,
-      short: "You haven't written what the vet said yet."
-    }
-  };
-
-  var st;
-  function fresh() {
-    return { visit: 'sep', d6: 'out', d8: 'kept', mode: 'ok', screen: 'visit', allowed: false,
-             ticks: { notes: true, qs: true, file: true, file2: true }, done: { sep: null, nov: null }, more: false, timer: null, updated: false };
-  }
-
-  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
-  function v() { return VISITS[st.visit]; }
-  var NEWFILE = { id: 'file2', t: 'Nyx - Discharge instructions', s: 'PDF · 2 pages · added Sep 18 · new' };
-  function items() { return v().items.concat(st.mode === 'newfile' && st.visit === 'sep' ? [NEWFILE] : []); }
-  function picked() { return items().filter(function (i) { return st.ticks[i.id]; }); }
-  function gapCount(got) { return 3 - (got.file2 ? 1 : 0); }
-  function changed() { return (st.mode === 'stale' || st.mode === 'newfile') && !st.updated; }
-  function sourceLine(ids) {
-    var parts = [];
-    if (ids.notes) parts.push('your notes');
-    if (ids.qs) parts.push(v().questions.length + ' questions');
-    var nf = (ids.file ? 1 : 0) + (ids.file2 ? 1 : 0);
-    if (nf) parts.push(nf === 1 ? '1 file' : nf + ' files');
-    if (parts.length > 1) { var last = parts.pop(); return parts.join(', ') + ' and ' + last; }
-    return parts[0] || '';
-  }
-  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
-
-  /* ── The visit page ── */
-  function renderVisit() {
-    var d = v(), done = st.done[st.visit], kept = st.d8 === 'kept';
-    $('v-sub').textContent = d.sub;
-    var all = {}; items().forEach(function (i) { all[i.id] = true; });
-    var h;
-    if (st.mode === 'offline') {
-      h = card('Summarize this visit', 'Needs a connection. Your notes are saved on this phone.', '');
-    } else if (st.mode === 'off') {
-      h = card('Summaries are off', 'You turned off AI reads.', '<button class="a tap" data-toast="Opens Settings, AI reads|Not drawn in this mock">Settings</button>');
-    } else if (st.mode === 'limit') {
-      h = card("That's today's summaries", 'More tomorrow.', '');
-    } else if (done && kept) {
-      var full = st.visit === 'sep' && done.notes;
-      h = '<div class="night hero" style="border-radius:var(--radiusMedium);padding:var(--space2)"><div class="ey2">In short · from ' + esc(sourceLine(done)) + '</div>' +
-        '<p class="lead" style="font-size:var(--textXL);line-height:var(--lineHeightXL)">' + esc(full ? d.short : st.visit === 'nov' ? d.short : 'Your notes were left out.') + '</p>' +
-        (full ? '<button class="said tap" data-src="s9" data-line="Dr M asked for a call." style="display:block">' + CALL_QUOTE + '<small>From your notes ›</small></button>' +
-                '<div class="tally"><span><b>4</b> found</span><span><b>4</b> decided</span><span><b>' + gapCount(done) + '</b> not written down</span></div>' : '') +
-        (changed() ? '<div class="said" style="border-color:var(--colorMoonlight)">' + (st.mode === 'newfile' ? 'Nyx - Discharge instructions was added after this was written.' : 'Your notes changed after this was written.') + '<small>The summary below is the earlier one.</small></div>' +
-            '<div style="display:flex;gap:var(--space1);flex-wrap:wrap"><button class="vopen" data-act="open">Update the summary</button><button class="vopen" data-act="reopen" style="background:transparent;color:var(--colorMoonlight);border:1px solid var(--colorBorderOnNight)">Read the earlier one</button></div>'
-          : '<button class="vopen" data-act="reopen">Read the summary</button>') + '</div>' + (full ? gapsHtml(done) : '');
-    } else {
-      h = '<button class="cta night" data-act="open"><span style="flex:1;min-width:0"><span class="h" style="display:block">Summarize this visit</span><span class="s" style="display:block">' + esc(cap(sourceLine(all))) + '</span></span><span class="go" aria-hidden="true">→</span></button>';
-    }
-    $('v-cta').innerHTML = h;
-    $('v-notes-lbl').textContent = d.notesLabel;
-    $('v-notes').innerHTML = esc(st.more ? d.notesLong : d.notesShort) + ' <button class="tap" data-act="more" style="color:var(--colorAction)">' + (st.more ? 'Less' : 'More') + '</button>';
-    $('v-qs').innerHTML = d.questions.length ? '<div class="lbl">Your questions</div><div class="card" style="margin-top:var(--space1)">' + d.questions.map(function (q) { return '<div class="q"><span class="o" style="background:var(--colorAction);border-color:var(--colorAction)"></span><span>' + esc(q) + '</span></div>'; }).join('') + '</div>' : '';
-    var frow = function (t, sub) { return '<button class="pr tap" data-toast="Opens the file, as it does today|Not drawn in this mock"><span class="g">▤</span><span class="t"><b>' + esc(t) + '</b><span>' + esc(sub) + '</span></span><span class="chev">›</span></button>'; };
-    $('v-files').innerHTML = d.file ? '<div class="lbl">Paperwork</div><div class="card" style="margin-top:var(--space1)">' + frow(d.file.t, d.file.s) + (st.mode === 'newfile' && st.visit === 'sep' ? frow('Nyx - Discharge instructions', 'PDF · added Sep 18') : '') + '</div>' : '';
-  }
-  function card(t, s, a) {
-    return '<div class="card"><div class="pr"><span class="g">✦</span><span class="t"><b>' + esc(t) + '</b><span>' + esc(s) + '</span></span>' + a + '</div></div>';
-  }
-
-  /* ── The tick sheet ── */
-  function renderSheet() {
-    var d = v();
-    $('sheet-t').textContent = 'Summarize ' + d.day;
-    $('sheet-t').textContent = (st.done[st.visit] ? 'Update ' : 'Summarize ') + d.day;
-    $('sheet-go').textContent = st.done[st.visit] ? 'Update' : 'Summarize';
-    $('sheet-rows').innerHTML = items().map(function (i) {
-      return '<button class="pr tap" role="checkbox" aria-checked="' + (st.ticks[i.id] ? 'true' : 'false') + '" data-tick="' + i.id + '"><span class="cbx" aria-hidden="true">✓</span><span class="t"><b>' + esc(i.t) + '</b><span>' + esc(i.s) + '</span></span></button>';
-    }).join('');
-    var n = picked().length, hasFile = picked().some(function (i) { return i.id === 'file' || i.id === 'file2'; });
-    $('sheet-foot').textContent = n ? "Sent to Anthropic's AI to write the summary." + (hasFile ? ' Paperwork can name the people who wrote it.' : '') : 'Tick at least one thing to read.';
-    $('sheet-go').disabled = !n;
-  }
-
-  /* ── The summary ── */
-  function ln(src, mark, html) { return '<button class="ln" data-src="' + src + '"><span class="m">' + mark + '</span><span class="x">' + html + '</span><span class="go2" aria-hidden="true">›</span></button>'; }
-  function gapsHtml(got) {
-    return '<div class="gaps"><b>Not written down</b><ul>' + (got.file2 ? '' : '<li>A date to come back.</li>') +
-      (got.file ? '<li>How long the prednisolone runs after the first 10 days.</li>' : '<li>The prednisolone dose, and how long it runs after the first 10 days.</li>') +
-      '<li>How long to give the Motozol.</li></ul><div class="foot">Worth a call to the clinic if you\'re not sure.</div></div>';
-  }
-  var CALL_QUOTE = '"if after the 10d \'full strength\' dose of pred she\'s still coughing then we should give her a call"';
-  function flat(mark, text) { return '<div class="ln" style="cursor:default"><span class="m">' + mark + '</span><span class="x">' + esc(text) + '</span></div>'; }
-
-  function renderSummary() {
-    var d = v(), got = st.done[st.visit] || {};
-    var hero, body;
-    if (st.mode === 'fail' && !st.done[st.visit]) {
-      hero = '<div class="ey2">' + esc(d.ey) + '</div><p class="lead">Couldn\'t write the summary.</p><div class="said" style="border:0;padding:0">Your notes are as you left them.</div>';
-      body = '<button class="btn act" data-act="retry">Try again</button><button class="btn ghost" data-go="visit">Back to the visit</button>';
-    } else if (st.visit === 'nov') {
-      hero = '<div class="ey2">' + esc(d.ey) + ' · in short</div><p class="lead">You haven\'t written what the vet said yet.</p><div class="tally"><span><b>5</b> questions you went in with</span></div>';
-      body = '<div class="chap"><h4>What you went in with</h4>' + flat('✎', 'Vomiting that continued on rabbit only.') + flat('✎', 'Congestion, sneezing and a daily cough.') + flat('✎', 'You wrote that prednisolone helped, and the cough came back after it ended.') + '</div>' +
-        '<div class="chap"><h4>Your questions <span>5</span></h4>' + flat('?', 'Is something other than a food allergy going on?') + flat('?', 'Is this much vomiting normal?') + flat('?', 'How concerned should we be about weight?') + flat('?', 'Could it be ear polyps?') + flat('?', 'Should any more tests be run?') + '</div>' +
-        '<button class="btn act" data-toast="Opens this visit\'s notes field|Add what the vet said, then summarize again">Add what the vet said</button>' +
-        '<div class="foot">Written by AI from your notes. It sorts what you wrote. It can\'t tell you how Nyx is doing.</div>';
-    } else if (!got.notes) {
-      /* Notes unticked: only what the other ticked things hold. */
-      hero = '<div class="ey2">' + esc(d.ey) + ' · in short</div><p class="lead">Your notes were left out.</p><div class="said" style="border:0;padding:0">This is only what the ' + (got.file && got.qs ? 'questions and the invoice' : got.file ? 'invoice' : 'questions') + ' hold.</div>';
-      body = (got.qs ? questionsChap(false) : '') + (got.file ? fileChap() : '') + footer(got);
-    } else {
-      var tally = '<span><b>4</b> found</span><span><b>4</b> decided</span>' + (got.qs ? '<span><b>2</b> questions asked</span>' : '') + '<span><b>' + gapCount(got) + '</b> not written down</span>';
-      hero = '<div class="ey2">' + esc(d.ey) + ' · in short</div><p class="lead">Dr M asked for a call.</p>' +
-        '<button class="said tap" data-src="s9" data-line="Dr M asked for a call." style="display:block">' + CALL_QUOTE + '<small>From your notes ›</small></button>' +
-        '<div class="tally">' + tally + '</div><div class="hint">Tap any line to see it in your words.</div>';
-      var weight = st.d6 === 'quote'
-        ? ln('s1', '✎', 'Weight <b>8.22 lb</b>. You wrote: "Dr M wasn\'t very concerned about this loss."')
-        : ln('s1', '✎', 'Weight <b>8.22 lb</b>.');
-      body = '<div class="chap"><h4>You noted the vet found <span>4</span></h4>' + weight +
-          ln('s2', '✎', 'No fever. Lungs sounded good.') +
-          ln('s3', '✎', '<b>Left ear</b> had dirt in it. Right ear looked good.') +
-          ln('s4', '✎', 'Last ear infection was both ears. This one looks like the left only.') + '</div>' +
-        '<div class="chap"><h4>You noted the vet decided <span>4</span></h4>' +
-          ln('s5', '✎', '<b>Ears.</b> Motozol in the left ear, once a day. Cleaning every 4 weeks.') +
-          ln('s6', '✎', '<b>Cough.</b> A steroid, prednisolone. Don\'t start and stop. Look for less coughing or sneezing.') +
-          ln('s7', '✎', '<b>Diet trial.</b> Stay on it. 8 weeks minimum, 12 recommended.') +
-          ln('s8', '✎', '<b>After 12 weeks.</b> No need to come back in. Reintroduce foods one protein at a time.') + '</div>' +
-        (got.qs ? questionsChap(true) : '') + (got.file ? fileChap() : '') + (got.file2 ? file2Chap() : '') +
-        gapsHtml(got) +
-        footer(got);
-    }
-    $('s-hero').innerHTML = hero;
-    $('s-body').innerHTML = body + ((st.mode === 'fail' && !st.done[st.visit]) ? '' : '<button class="btn ghost" data-act="open">Update the summary</button><button class="btn" data-go="visit">Done</button>');
-    $('s-share').style.visibility = (st.mode === 'fail' && !st.done[st.visit]) || st.visit === 'nov' ? 'hidden' : 'visible';
-  }
-  function questionsChap(answered) {
-    return '<div class="chap"><h4>Your questions <span>2</span></h4>' +
-      (answered ? ln('s4', '?', 'Which ear in past infections. <b>You noted:</b> both ears last time.') + ln('s7', '?', 'Is the trial worth continuing. <b>You noted:</b> yes, to 12 weeks.')
-                : flat('?', "When she's had ear infections in the past, which ear has it been in?") + flat('?', "We're coming up on 8 weeks of the diet trial. Is it worth continuing?")) + '</div>';
-  }
-  function fileChap() {
-    return '<div class="chap"><h4>From the invoice <span>1</span></h4><button class="ln" data-act="file" data-file="inv"><span class="m">▤</span><span class="x">Prednisolone <b>5 mg</b> tablets, <b>15</b>.</span><span class="go2" aria-hidden="true">›</span></button><div class="foot">Read from a photo. Check it against the paper.</div></div>';
-  }
-  function file2Chap() {
-    return '<div class="chap"><h4>From the discharge instructions <span>1</span></h4><button class="ln" data-act="file" data-file="dis"><span class="m">▤</span><span class="x"><b>Come back in 4 weeks</b> to recheck the left ear.</span><span class="go2" aria-hidden="true">›</span></button><div class="foot">Read from a PDF, page 1. New since the last summary.</div></div>';
-  }
-  var FILES = {
-    inv: { t: 'In the invoice', sub: 'Nyx - Invoice · photo, Sep 16', says: 'Prednisolone 5 mg tablets, 15.',
-           paper: '<div class="r"><span>Exam, recheck</span><span>1</span></div><div class="r"><span>Ear cytology</span><span>1</span></div><div class="r"><span>Motozol otic 15 mL</span><span>1</span></div><div class="r"><u>Prednisolone 5 mg tab</u><u>15</u></div><div class="r"><span>Epi-Otic cleanser 4 oz</span><span>1</span></div>',
-           foot: 'The real screen shows your photo with this line marked. Read from a photo, so check it against the paper.' },
-    dis: { t: 'In the discharge instructions', sub: 'Nyx - Discharge instructions · PDF, page 1 of 2', says: 'Come back in 4 weeks to recheck the left ear.',
-           paper: '<div>Diagnosis: otitis externa, left ear.</div><div>Apply Motozol to the left ear once daily.</div><div><u>Recheck left ear in 4 weeks.</u></div><div>Call if head tilt or loss of balance.</div>',
-           foot: 'The real screen opens the PDF at this page with the line marked. Made up for this mock: no discharge sheet is in the record.' }
-  };
-  function footer(got) { return '<div class="foot">Written by AI from ' + esc(sourceLine(got)) + ". It sorts what you wrote. It can't tell you how Nyx is doing.</div>"; }
-
-  /* ── Navigation ── */
-  var WHERE = {
-    visitChanged: '<b>Something changed since the summary was written.</b> The page says what, and keeps showing the earlier summary until you update it. Nothing is sent again without your tap.',
-    visitDone: '<b>The visit, with its summary.</b> The headline, your vet\'s words and what was not written down stay on the page. The rest is one tap away.',
-    file: '<b>In the paperwork.</b> The same idea for a file: the line, and where on the paper it was read. A PDF opens at its page.',
-    visit: '<b>A saved visit.</b> The night row is the one thing on the page the app does for you. It shows only when the visit has notes or a file.',
-    first: '<b>The first time ever.</b> One screen says what is sent and where. After this it is never shown again. The wording is a placeholder until the policy text is written.',
-    sheet: '<b>Tap two (ruled).</b> Everything ticked. Untick anything to leave it out, and the summary is written without it.',
-    reading: '<b>While it reads.</b> About five seconds in the real app. Leaving is fine.',
-    summary: '<b>The summary.</b> What your vet asked you to do leads. Tap any line to see the sentence it came from.',
-    summaryNov: '<b>Nothing from the vet yet.</b> No findings and no plan are made up from your worries. In four test runs on these notes, none invented any.',
-    fail: '<b>It failed.</b> Nothing is lost and nothing half written is shown.',
-    notes: '<b>In your words.</b> The summary\'s line on top, your sentence lit below. The summary never asks you to trust it over what you wrote.'
-  };
-  function where(k) { $('where').innerHTML = WHERE[k]; }
-
-  function show(name) {
-    clearTimeout(st.timer);
-    st.screen = name;
-    ['visit', 'reading', 'summary', 'notes', 'file'].forEach(function (s) { $('scr-' + s).classList.toggle('on', s === name); });
-    $('ov-first').classList.remove('on'); $('ov-sheet').classList.remove('on');
-    hideToast();
-    if (name === 'visit') { renderVisit(); where(st.done[st.visit] && changed() ? 'visitChanged' : st.done[st.visit] && st.mode === 'ok' ? 'visitDone' : 'visit'); }
-    if (name === 'summary') { renderSummary(); where(st.mode === 'fail' && !st.done[st.visit] ? 'fail' : st.visit === 'nov' ? 'summaryNov' : 'summary'); }
-    if (name === 'notes') where('notes');
-    if (name === 'file') where('file');
-    $('scr-' + name).scrollTop = 0;
-  }
-  function openSheet() {
-    if (st.mode === 'first' && !st.allowed) { $('ov-first').classList.add('on'); where('first'); $('first-yes').focus(); return; }
-    renderSheet(); $('ov-sheet').classList.add('on'); where('sheet'); $('sheet-go').focus();
-  }
-  function run(failing) {
-    var chosen = {}; picked().forEach(function (i) { chosen[i.id] = true; });
-    show('reading'); $('r-ey').textContent = v().ey; where('reading');
-    st.timer = setTimeout(function () {
-      st.done[st.visit] = failing ? st.done[st.visit] : chosen;
-      if (!failing) st.updated = true;
-      show('summary');
-    }, reduce ? 700 : 2600);
-  }
-  var toastT;
-  function toast(msg) {
-    var p = msg.split('|'), t = $('toast');
-    t.innerHTML = esc(p[0]) + (p[1] ? '<small>' + esc(p[1]) + '</small>' : '');
-    t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(hideToast, 3200);
-  }
-  function hideToast() { $('toast').classList.remove('on'); }
-
-  $('phone').addEventListener('click', function (e) {
-    var el = e.target.closest('[data-act],[data-go],[data-toast],[data-tick],[data-src]');
-    if (!el) { if (e.target.classList.contains('overlay')) show('visit'); return; }
-    if (el.dataset.toast) return toast(el.dataset.toast);
-    if (el.dataset.go) return show(el.dataset.go);
-    if (el.dataset.tick) { st.ticks[el.dataset.tick] = !st.ticks[el.dataset.tick]; renderSheet(); var again = document.querySelector('[data-tick="' + el.dataset.tick + '"]'); if (again) again.focus(); return; }
-    if (el.dataset.src) {
-      document.querySelectorAll('#notes mark').forEach(function (m) { m.classList.remove('on'); });
-      var extra = { s2: ['s2b'], s6: ['s6b'], s1: st.d6 === 'quote' ? ['s1b'] : [] };
-      var ids = [el.dataset.src].concat(extra[el.dataset.src] || []);
-      ids.forEach(function (id) { var m = $(id); if (m) m.classList.add('on'); });
-      var x = el.querySelector('.x');
-      st.from = st.screen;
-      $('n-line').textContent = el.dataset.line || (x ? x.textContent : '');
-      show('notes');
-      var first = $(ids[0]); if (first && first.scrollIntoView) first.scrollIntoView({ block: 'center' });
-      return;
-    }
-    var a = el.dataset.act;
-    if (a === 'open') openSheet();
-    if (a === 'file') { var f = FILES[el.dataset.file]; $('f-t').textContent = f.t; $('f-sub').textContent = f.sub; $('f-says').textContent = f.says; $('f-paper').innerHTML = f.paper; $('f-foot').textContent = f.foot; st.from = st.screen; show('file'); }
-    if (a === 'unsrc') show(st.from || 'summary');
-    if (a === 'reopen') show('summary');
-    if (a === 'more') { st.more = !st.more; renderVisit(); }
-    if (a === 'retry') { st.mode = 'ok'; syncSeg(); run(false); }
-  });
-  $('first-yes').addEventListener('click', function () { st.allowed = true; $('ov-first').classList.remove('on'); openSheet(); });
-  $('first-no').addEventListener('click', function () { show('visit'); });
-  $('sheet-no').addEventListener('click', function () { show('visit'); });
-  $('sheet-go').addEventListener('click', function () { run(st.mode === 'fail'); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && (st.screen === 'visit')) show('visit'); });
-
-  /* ── The controls ── */
-  function syncSeg() {
-    document.querySelectorAll('.seg').forEach(function (g) {
-      g.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(st[g.dataset.key] === b.dataset.v)); });
-    });
-  }
-  document.querySelectorAll('.seg').forEach(function (g) {
-    g.addEventListener('click', function (e) {
-      var b = e.target.closest('button'); if (!b) return;
-      var key = g.dataset.key; st[key] = b.dataset.v;
-      if (key === 'visit') { st.more = false; st.ticks = { notes: true, qs: true, file: true, file2: true }; show('visit'); }
-      else if (key === 'mode') {
-        if (st.mode === 'first') st.allowed = false;
-        st.updated = false; st.ticks = { notes: true, qs: true, file: true, file2: true };
-        if ((st.mode === 'stale' || st.mode === 'newfile') && (!st.done[st.visit] || st.done[st.visit].file2)) { var all = {}; v().items.forEach(function (i) { all[i.id] = true; }); st.done[st.visit] = all; }
-        if (st.mode === 'fail' || st.mode === 'first') st.done[st.visit] = null;
-        show('visit');
-      }
-      else if (st.screen === 'summary') renderSummary();
-      else if (st.screen === 'visit') renderVisit();
-      syncSeg();
-    });
-  });
-  $('restart').addEventListener('click', function () { clearTimeout(st.timer); st = fresh(); syncSeg(); show('visit'); });
-
-  st = fresh(); syncSeg(); show('visit');
-})();
-</script>
