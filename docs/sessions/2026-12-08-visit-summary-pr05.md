@@ -14,6 +14,10 @@ Round 6 of `docs/culprit-visit-summary-mockups.html`, republished over round 5 a
 - **Not entitled draws no upgrade line.** What it offers is a pricing ruling; the frame names it as one.
 - O1 (the PDF route) stays open, drawn as a labelled box beside the sheet.
 
+## Verification
+
+`/design-critique` light, the contract lens, two passes (the cap). Pass 1 at `66154a4`: READY_WITH_CONDITIONS. Its five redraws were folded in at `394439c`: one card shape, a tick always means sent, shipped button and label tokens, four kit extensions listed, AX5 on the card. Pass 2 at `394439c`: READY_WITH_CONDITIONS with no redraw. Tags, tokens, the theme and the state set all hold. Eleven build rules for PR-06 are on CUL-3025. Three choices are left for the PM's reaction: the over-limit tick, the AI footer on the visit page, and the card's night ground.
+
 ## Along the way
 
 - The live artifact was refused on first publish because this session had not read it; the live version was round 5 verbatim, so nothing was merged in.
