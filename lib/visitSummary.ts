@@ -69,9 +69,9 @@ export async function deleteVisitSummary(visitId: string, petId: string): Promis
       .eq('pet_id', petId)
       .select('vet_visit_id');
     if (error) return 'failed';
-    // Zero rows: already gone (a trigger removed it, or another phone did). The owner asked for
-    // it gone and it is gone; the screen re-reads and draws the row again.
-    return Array.isArray(data) ? 'deleted' : 'failed';
+    // Zero rows is never "deleted" (rls-privacy-reviewer residual): the phone's pet can differ
+    // from the server row's while a move waits to sync, and the summary would still be there.
+    return Array.isArray(data) && data.length > 0 ? 'deleted' : 'failed';
   } catch {
     return 'failed';
   }

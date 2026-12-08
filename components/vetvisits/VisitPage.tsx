@@ -444,7 +444,9 @@ export function VisitPage(props: VisitPageProps) {
         subtitle={subtitle}
       />
 
-      {summarySlot ? <View style={styles.block} testID="visit-block-summary">{summarySlot}</View> : null}
+      {/* No wrapper: the slot carries its own margin, so a slot that draws nothing leaves the
+          shipped page unchanged (acceptance 7). */}
+      {summarySlot ?? null}
 
       {bare ? <ThemedText style={styles.bare}>{VISIT_BARE_LINE}</ThemedText> : null}
 

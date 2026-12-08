@@ -2,7 +2,7 @@
 // opens its source; the test walks every line button and checks it hands over its own pointer.
 
 import { fireEvent, render } from '@testing-library/react-native';
-import { SummaryView } from './SummaryView';
+import { SummaryHero, SummaryView } from './SummaryView';
 import { emptyVisitFixture, notesLeftOutFixture, SEP16_NOTES, summaryFixture } from './fixtures.testutil';
 import { findQuoteSpan, type OpenedLine } from '../../lib/visitSummaryModel';
 
@@ -35,13 +35,15 @@ describe('SummaryView', () => {
     expect(UNSAFE_queryAllByProps({ accessibilityRole: 'button' }).length).toBeGreaterThanOrEqual(drawn);
   });
 
-  it('C2: When to call leads, its heading speaks its count, and the tally is one stop', () => {
-    const { getByTestId, getByLabelText } = render(
+  it('C2: When to call leads, its heading speaks its count; the hero carries the fixed headline and the tally as one stop', () => {
+    const { getByLabelText } = render(
       <SummaryView summary={summaryFixture()} onOpenLine={jest.fn()} onDelete={jest.fn()} />,
     );
     expect(getByLabelText('When to call, 1')).toBeTruthy();
-    expect(getByTestId('summary-tally').props.accessibilityLabel).toBe('2 found, 1 decided, 1 question, 2 not written down.');
-    expect(getByTestId('summary-headline').props.children).toBe('Your notes say when to call.');
+    const hero = render(<SummaryHero summary={summaryFixture()} eyebrow="Sep 16 · Dr M · in short" />);
+    expect(hero.getByTestId('summary-tally').props.accessibilityLabel).toBe('2 found, 1 decided, 1 question, 2 not written down.');
+    expect(hero.getByTestId('summary-headline').props.children).toBe('Your notes say when to call.');
+    expect(hero.getByText('Sep 16 · Dr M · in short')).toBeTruthy();
   });
 
   it('C3, C4: the opinion appears once, under You noted, and the photo line says it was read from a photo', () => {

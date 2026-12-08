@@ -134,6 +134,23 @@ describe('the visit page\'s states (§4.5)', () => {
   );
 });
 
+describe('what the sheet could send decides the row (pm-feature-review)', () => {
+  it('a visit whose only file is a PDF offers nothing to tick: no row and no read, as E1', async () => {
+    mockGetAll.mockResolvedValue([{ ...photoRow, mime_type: 'application/pdf' }]);
+    const { toJSON } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    await act(async () => { await Promise.resolve(); });
+    expect(toJSON()).toBeNull();
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('a PDF beside notes is not counted on the row', async () => {
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+    mockGetAll.mockResolvedValue([{ ...photoRow, mime_type: 'application/pdf' }]);
+    const { findByTestId } = slot({ questions: { total: 0, asked: 0 } });
+    expect((await findByTestId('summarize-row')).props.accessibilityLabel).toBe('Summarize this visit. Your notes');
+  });
+});
+
 describe('the two permissions, in order (§7.1)', () => {
   beforeEach(() => mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null }));
 
@@ -194,6 +211,9 @@ describe('the card on the page', () => {
   it('the quote opens the notes at its words through the host', async () => {
     const { findByTestId, props } = slot();
     fireEvent.press(await findByTestId('summary-card-quote'));
-    expect(props.onOpenQuote).toHaveBeenCalledWith(expect.objectContaining({ card: expect.any(Object) }), expect.objectContaining({ source: 'notes' }));
+    expect(props.onOpenQuote).toHaveBeenCalledWith(expect.objectContaining({
+      heading: 'When to call',
+      pointer: expect.objectContaining({ source: 'notes' }),
+    }));
   });
 });

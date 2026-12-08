@@ -34,8 +34,13 @@ import { summaryFixture } from '../../../components/visitSummary/fixtures.testut
 import { useAuthStore } from '../../../store/authStore';
 import { rowHoldFor, useVisitSummaryStore } from '../../../store/visitSummaryStore';
 import { READING } from '../../../constants/visitSummaryCopy';
+import { stashSend } from '../../../lib/visitSummaryHandoff';
 
-const WRITE = { id: 'v1', mode: 'write', notes: '1', questions: '0', docs: 'd1,d2' };
+const SEND = { notes: true, questions: false, document_ids: ['d1', 'd2'], fileTitles: ['Nyx - Invoice'] };
+/** What the visit page hands over: an opaque key to the stashed send set, never the set itself. */
+function writeParams(): Record<string, string> {
+  return { id: 'v1', mode: 'write', h: stashSend('v1', SEND) };
+}
 
 beforeEach(() => {
   mockFlag = true;
@@ -46,18 +51,40 @@ beforeEach(() => {
   useVisitSummaryStore.getState().reset();
 });
 
-it('acceptance 7: the flag off renders nothing and sends nothing, even with a send set in the link', async () => {
+it('acceptance 7: the flag off draws only a way back and sends nothing, even with a send set stashed', async () => {
   mockFlag = false;
-  mockParams = WRITE;
+  mockParams = writeParams();
   mockInvoke.mockResolvedValue({ data: { ok: true, summary: summaryFixture() }, error: null });
-  const { toJSON } = render(<VisitSummaryScreen />);
+  const { getByTestId, queryByTestId } = render(<VisitSummaryScreen />);
   await act(async () => { await Promise.resolve(); });
-  expect(toJSON()).toBeNull();
+  expect(getByTestId('summary-flag-off')).toBeTruthy();
+  expect(queryByTestId('summary-view')).toBeNull();
   expect(mockInvoke).not.toHaveBeenCalled();
 });
 
+it('rls-privacy-reviewer B1: a write link from outside the app (no stash) never sends; it reads', async () => {
+  mockParams = { id: 'v1', mode: 'write', notes: '1', questions: '1', docs: 'd1', h: 'forged' };
+  mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+  render(<VisitSummaryScreen />);
+  await act(async () => { await Promise.resolve(); });
+  expect(mockInvoke).toHaveBeenCalledTimes(1);
+  expect(mockInvoke).toHaveBeenCalledWith('summarize-visit', { body: { action: 'read', visit_id: 'v1' } });
+});
+
+it('B1: a stash is taken once; the same key a second time reads', async () => {
+  const params = writeParams();
+  mockParams = params;
+  mockInvoke.mockResolvedValue({ data: { ok: true, summary: summaryFixture() }, error: null });
+  const first = render(<VisitSummaryScreen />);
+  await act(async () => { await Promise.resolve(); });
+  first.unmount();
+  render(<VisitSummaryScreen />);
+  await act(async () => { await Promise.resolve(); });
+  expect(mockInvoke.mock.calls.map((c) => c[1].body.action)).toEqual(['summarize', 'read']);
+});
+
 it('C1 then C2: reads, announces the reading state (build rule 5), writes once with the ticked set, then draws', async () => {
-  mockParams = WRITE;
+  mockParams = writeParams();
   let resolve: (v: unknown) => void = () => {};
   mockInvoke.mockReturnValue(new Promise((r) => { resolve = r; }));
   const { getByTestId, findByTestId, rerender } = render(<VisitSummaryScreen />);
@@ -73,7 +100,7 @@ it('C1 then C2: reads, announces the reading state (build rule 5), writes once w
 });
 
 it('E4 failed: nothing half written, Try again re-sends the same set', async () => {
-  mockParams = WRITE;
+  mockParams = writeParams();
   mockInvoke.mockResolvedValueOnce({ data: { ok: false, reason: 'model_failed' }, error: null });
   const { findByTestId, getByText } = render(<VisitSummaryScreen />);
   expect(await findByTestId('summary-failed-model_failed')).toBeTruthy();
@@ -85,7 +112,7 @@ it('E4 failed: nothing half written, Try again re-sends the same set', async () 
 });
 
 it('E7 the cap: no Try again, and the refusal is held for the visit\'s row', async () => {
-  mockParams = WRITE;
+  mockParams = writeParams();
   mockInvoke.mockResolvedValueOnce({ data: { ok: false, reason: 'cap_reached' }, error: null });
   const { findByTestId, queryByTestId } = render(<VisitSummaryScreen />);
   expect(await findByTestId('summary-failed-cap_reached')).toBeTruthy();
@@ -116,4 +143,6 @@ it('failedCopy: every reason says the notes are untouched or what to do, and onl
   expect(failedCopy('model_failed', true).retry).toBe(true);
   expect(failedCopy('not_entitled', true).retry).toBe(false);
   expect(failedCopy('offline', false).retry).toBe(true);
+  // A changed AI setting would refuse forever: back to the row, which reads both answers again.
+  expect(failedCopy('consent_needed', true)).toEqual(expect.objectContaining({ retry: false, title: 'Summaries need your yes again' }));
 });

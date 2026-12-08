@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
@@ -17,10 +17,9 @@ import { grantVisitSummaryConsent, readVisitSummaryConsent } from '../../lib/vis
 import {
   readVisitFiles,
   tickRowsFor,
-  type DrawnSummary,
   type LocalVisitFile,
+  type OpenedLine,
   type SendSet,
-  type SummaryPointer,
 } from '../../lib/visitSummary';
 import {
   ROW_CHECK_FAILED,
@@ -58,7 +57,7 @@ export interface VisitSummarySlotProps {
   dateShort: string;
   titleOfDocument: (d: { title: string | null; kind: string; documentDate: string | null }) => string;
   onOpenSummary: (open: { mode: 'read' } | { mode: 'write'; send: SendSet }) => void;
-  onOpenQuote: (summary: DrawnSummary, pointer: SummaryPointer) => void;
+  onOpenQuote: (line: OpenedLine) => void;
   onOpenSettings: () => void;
 }
 
@@ -81,6 +80,11 @@ function VisitSummarySlotOn({
   const [busy, setBusy] = useState(false);
   const [permission, setPermission] = useState<{ visible: boolean; saving: boolean; error: string | null }>({ visible: false, saving: false, error: null });
   const [sheetOpen, setSheetOpen] = useState(false);
+  const pendingSheet = useRef(false);
+  const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (pendingTimer.current) clearTimeout(pendingTimer.current);
+  }, []);
 
   const titleRef = useRef(titleOfDocument);
   titleRef.current = titleOfDocument;
@@ -93,8 +97,14 @@ function VisitSummarySlotOn({
     }
   }, [visitId, petId]);
 
-  const hasText = (notes ?? '').trim().length > 0 || questions.total > 0;
-  const hasContent = files === null ? null : hasText || files.length > 0;
+  const rows = useMemo(
+    () => tickRowsFor({ notes, questionCount: questions.total, files: files ?? [] }),
+    [notes, questions.total, files],
+  );
+  // What the sheet could send. A visit whose only file is one the server cannot read yet (a PDF,
+  // until PR-08b) offers nothing to tick, so it shows no row, as E1 (pm-feature-review).
+  const sendable = rows.filter((r) => !r.fixedReason);
+  const hasContent = files === null ? null : sendable.length > 0;
   const { read, reload } = useVisitSummary(hasContent ? visitId : null);
 
   // Re-read on every return to the page (a summary written or deleted elsewhere), but not on the
@@ -113,11 +123,6 @@ function VisitSummarySlotOn({
   useEffect(() => {
     void loadFiles();
   }, [loadFiles]);
-
-  const rows = useMemo(
-    () => tickRowsFor({ notes, questionCount: questions.total, files: files ?? [] }),
-    [notes, questions.total, files],
-  );
 
   async function startSummary() {
     if (busy || !userId) return;
@@ -148,7 +153,21 @@ function VisitSummarySlotOn({
       setPermission({ visible: true, saving: false, error: VISIT_SUMMARY_PERMISSION.writeFailed });
       return;
     }
+    // C-14: iOS will not present the sheet while the permission sheet is still sliding away,
+    // so the sheet opens on its onDismiss (or a fallback, so it can never hang).
+    pendingSheet.current = true;
     setPermission({ visible: false, saving: false, error: null });
+    if (Platform.OS !== 'ios') openPendingSheet();
+    else pendingTimer.current = setTimeout(openPendingSheet, DISMISS_FALLBACK_MS);
+  }
+
+  function openPendingSheet() {
+    if (pendingTimer.current) {
+      clearTimeout(pendingTimer.current);
+      pendingTimer.current = null;
+    }
+    if (!pendingSheet.current) return;
+    pendingSheet.current = false;
     setSheetOpen(true);
   }
 
@@ -168,9 +187,7 @@ function VisitSummarySlotOn({
           summary,
           petName,
           onRead: () => onOpenSummary({ mode: 'read' }),
-          onOpenQuote: () => {
-            if (summary.headline.pointer) onOpenQuote(summary, summary.headline.pointer);
-          },
+          onOpenQuote,
         }}
       />
     );
@@ -189,14 +206,13 @@ function VisitSummarySlotOn({
     if (rowOverride === 'not_asked') return { kind: 'not_asked', onSettings: onOpenSettings };
     if (hold === 'cap') return { kind: 'cap' };
     if (hold === 'not_entitled') return { kind: 'not_entitled' };
-    const sendable = rows.filter((r) => !r.fixedReason);
     return {
       kind: 'ready',
       busy,
       detail: rowDetail({
         notes: sendable.some((r) => r.kind === 'notes'),
         questions: sendable.some((r) => r.kind === 'questions') ? questions.total : 0,
-        files: (files ?? []).length,
+        files: sendable.filter((r) => r.kind === 'file').length,
       }),
       onPress: () => void startSummary(),
     };
@@ -211,6 +227,7 @@ function VisitSummarySlotOn({
         error={permission.error}
         onAllow={() => void allow()}
         onNotNow={() => setPermission({ visible: false, saving: false, error: null })}
+        onDismissed={openPendingSheet}
       />
       <SummarizeSheet
         visible={sheetOpen}
@@ -228,8 +245,14 @@ function VisitSummarySlotOn({
   );
 }
 
+/** How long the sheet waits for the permission sheet's onDismiss before opening anyway. */
+const DISMISS_FALLBACK_MS = 700;
+
 const styles = StyleSheet.create({
+  // The slot carries its own top margin, so when it draws nothing the visit page is the shipped
+  // one, byte for byte (acceptance 7 on the page; pm-feature-review blocking 2).
   slot: {
+    marginTop: theme.space3,
     gap: theme.space1,
   },
   error: {

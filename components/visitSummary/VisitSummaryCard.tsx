@@ -20,7 +20,7 @@ import {
   cardFooter,
   staleLine,
 } from '../../constants/visitSummaryCopy';
-import type { DrawnSummary } from '../../lib/visitSummaryModel';
+import { quotedWords, type DrawnSummary, type OpenedLine, type SummaryPointer } from '../../lib/visitSummaryModel';
 import { cardHeadline, readCounts, tallySpoken, tallyText } from './summaryText';
 
 // The visit page's summary card (round 6: A2 to A4, E3, E10 to E12; spec §4.1 step 5, §4.3).
@@ -40,6 +40,9 @@ import { cardHeadline, readCounts, tallySpoken, tallyText } from './summaryText'
 // The night ground is NightGround's shipped recipe (the PM's reaction to round 6), sized to the
 // card's own laid out box. The quote and the call line take no line limit (build rule 3).
 
+/** The section the card's call lines belong to, as the summary heads it. */
+const CALL_HEADING = 'When to call';
+
 /** The row chevron's size, as the visit page's own rows draw it. */
 const CHEVRON_SIZE = 18;
 
@@ -51,7 +54,8 @@ export type VisitSummaryCardState =
       summary: DrawnSummary;
       petName: string;
       onRead: () => void;
-      onOpenQuote: () => void;
+      /** The call quote, or a scan line standing in for it, opens its words (R4). */
+      onOpenQuote: (line: OpenedLine) => void;
       /** PR-07 passes it. Absent, no Update button is drawn (C-7). */
       onUpdate?: () => void;
     };
@@ -102,6 +106,12 @@ export function VisitSummaryCard({ state }: { state: VisitSummaryCardState }) {
   const fromFile = summary.headline.pointer?.source === 'file';
   const tally = tallyText(card.tally);
   const stale = summary.stale ? staleLine(summary.stale) : null;
+  // I4 on the card (pm-feature-review blocking 1): with no call line the model drew, every span
+  // the deterministic scan matched is named here too, each opening its words. Never dropped to
+  // a deeper screen, so the card never shows the gap "When to call" alone over notes that say it.
+  const scanDoors = card.callQuote
+    ? []
+    : summary.scan.filter((l): l is { text: string; pointer: SummaryPointer } => !!l.pointer);
 
   return (
     <View testID="summary-card-block">
@@ -114,7 +124,9 @@ export function VisitSummaryCard({ state }: { state: VisitSummaryCardState }) {
           </ThemedText>
           {card.callQuote ? (
             <TouchableOpacity
-              onPress={onOpenQuote}
+              onPress={() => {
+                if (summary.headline.pointer) onOpenQuote({ heading: CALL_HEADING, text: card.callQuote!, pointer: summary.headline.pointer });
+              }}
               accessibilityRole="button"
               accessibilityLabel={`“${card.callQuote}” ${fromFile ? CARD_FROM_FILE : CARD_FROM_NOTES}.`}
               accessibilityHint={fromFile ? undefined : CARD_QUOTE_HINT}
@@ -130,6 +142,24 @@ export function VisitSummaryCard({ state }: { state: VisitSummaryCardState }) {
               </View>
             </TouchableOpacity>
           ) : null}
+          {scanDoors.map((l, i) => (
+            <TouchableOpacity
+              key={`scan-${i}`}
+              onPress={() => onOpenQuote({ heading: CALL_HEADING, text: l.text, pointer: l.pointer, words: quotedWords(l.text) ?? undefined })}
+              accessibilityRole="button"
+              accessibilityLabel={`${l.text} ${l.pointer.source === 'file' ? CARD_FROM_FILE : CARD_FROM_NOTES}.`}
+              style={styles.quote}
+              testID={`summary-card-scan-${i}`}
+            >
+              <View style={styles.quoteText}>
+                <ThemedText variant="body" style={styles.quoteWords}>{l.text}</ThemedText>
+                <ThemedText variant="note" style={styles.quoteFrom}>{l.pointer.source === 'file' ? CARD_FROM_FILE : CARD_FROM_NOTES}</ThemedText>
+              </View>
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <ChevronRight size={CHEVRON_SIZE} color={colorRoles.action.onNight} strokeWidth={2} />
+              </View>
+            </TouchableOpacity>
+          ))}
           {tally ? (
             <View accessible accessibilityLabel={tallySpoken(card.tally)} testID="summary-card-tally">
               <ThemedText variant="note" style={styles.tally}>{tally}</ThemedText>
@@ -161,7 +191,7 @@ export function VisitSummaryCard({ state }: { state: VisitSummaryCardState }) {
           <ThemedText variant="note" style={styles.gapEnd}>{summary.gaps.end}</ThemedText>
         </View>
       ) : null}
-      <ThemedText variant="note" style={styles.footer} testID="summary-card-footer">{cardFooter(petName)}</ThemedText>
+      <ThemedText variant="note" style={styles.footer} testID="summary-card-footer">{cardFooter(petName, readCounts(summary))}</ThemedText>
     </View>
   );
 }

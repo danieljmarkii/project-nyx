@@ -80,7 +80,7 @@ import { forgetDayPlan, readDayPlan } from '../../lib/visitDayPlan';
 import { forgetHeldSwitch, heldSwitchAction, heldSwitchNotice, readHeldSwitch } from '../../lib/visitHeldSwitch';
 import { getActiveTrialForPet } from '../../lib/dietTrialSetup';
 import { visitToPlainText } from '../../lib/visitShareText';
-import { sourceParams } from '../../lib/visitSummarySource';
+import { stashLine, stashSend, takeNotesEdit } from '../../lib/visitSummaryHandoff';
 import { isRemoteChannel, recordNoun } from '../../lib/vetContacts';
 import { HOME_KEEPS_ASKING, turnVisitIntoContact } from '../../lib/visitChannel';
 import {
@@ -406,6 +406,8 @@ export default function VetVisitScreen() {
       // A new open: a switch still held is named once more.
       namedFor.current = null;
       load();
+      // E2's *Add what the vet said* on the visit summary (CUL-3026): its Notes sheet, once.
+      if (takeNotesEdit(id)) openSheet('notes');
       // A cleared recheck's *Undo* goes with the page that can show its result (row 06).
       return () => dismissRecheckUndo();
     }, [load, openTrialSetup]),
@@ -915,22 +917,11 @@ export default function VetVisitScreen() {
       titleOfDocument={visitDocumentLabel}
       onOpenSummary={(open) => {
         const id = detail.visit.id;
+        // The send set stays in memory (rls-privacy-reviewer B1): the route carries an opaque key.
         if (open.mode === 'read') router.push({ pathname: '/vet-visits/summary/[id]', params: { id, mode: 'read' } });
-        else router.push({
-          pathname: '/vet-visits/summary/[id]',
-          params: {
-            id,
-            mode: 'write',
-            notes: open.send.notes ? '1' : '0',
-            questions: open.send.questions ? '1' : '0',
-            docs: open.send.document_ids.join(','),
-          },
-        });
+        else router.push({ pathname: '/vet-visits/summary/[id]', params: { id, mode: 'write', h: stashSend(id, open.send) } });
       }}
-      onOpenQuote={(summary, pointer) => router.push({
-        pathname: '/vet-visits/summary/source',
-        params: sourceParams(detail.visit.id, { heading: 'When to call', text: summary.headline.text, pointer }, false),
-      })}
+      onOpenQuote={(line) => router.push({ pathname: '/vet-visits/summary/source', params: { h: stashLine(detail.visit.id, line, false) } })}
       onOpenSettings={() => router.push('/settings/ai-reading')}
     />
   ) : null;

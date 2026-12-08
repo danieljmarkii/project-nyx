@@ -22,6 +22,7 @@ import { useSyncStore } from '../store/syncStore';
 import { useAiConsentStore } from '../store/aiConsentStore';
 import { useMealScreenFlagStore } from '../store/mealScreenFlagStore';
 import { useVisitSummaryStore } from '../store/visitSummaryStore';
+import { clearVisitSummaryHandoffs } from './visitSummaryHandoff';
 import { clearTrialContextCache, clearTrialHeadsUpLedger } from './trialContaminant';
 import { clearCachedAppConfig } from './appConfig';
 import { clearBetaOptIns } from './betaFeatures';
@@ -385,6 +386,8 @@ export async function wipeLocalSession(): Promise<void> {
     ['meal screen heads-up', () => useMealScreenFlagStore.getState().reset()],
     // CUL-3026: a visit summary refusal held for a visit's row names that account's visits.
     ['visit summary holds', () => useVisitSummaryStore.getState().reset()],
+    // CUL-3026: a stashed summary line or send set holds that account's words.
+    ['visit summary handoffs', () => clearVisitSummaryHandoffs()],
   ];
   for (const [what, clear] of inMemory) wipeStep(`clearing ${what} from memory`, clear);
   // Clear any half-finished onboarding entry (a typed pet name/type) so it can't

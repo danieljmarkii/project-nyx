@@ -60,8 +60,13 @@ export const CARD_QUOTE_HINT = 'Opens your notes at these words.';
 export const CARD_LOAD_FAILED = "Couldn't load the summary.";
 export const CARD_TRY_AGAIN = 'Try again';
 /** E12: the disclosure under the card (the PM's reaction to round 6: B). */
-export function cardFooter(petName: string): string {
-  return `Written by AI from your notes. It sorts what you wrote. It can't tell you how ${petName} is doing.`;
+export function cardFooter(petName: string, read: { notes: boolean; questions: number; files: number }): string {
+  const bits: string[] = [];
+  if (read.notes) bits.push('your notes');
+  if (read.questions > 0) bits.push('your questions');
+  if (read.files > 0) bits.push(read.files === 1 ? '1 file' : `${read.files} files`);
+  const from = bits.length === 0 ? '' : ` from ${bits.length === 1 ? bits[0] : `${bits.slice(0, -1).join(', ')} and ${bits[bits.length - 1]}`}`;
+  return `Written by AI${from}. It sorts what you wrote. It can't tell you how ${petName} is doing.`;
 }
 
 /** The stale line always carries both of its sentences (build rule 7). */
@@ -190,3 +195,18 @@ export const SOURCE_OPEN_FILE = 'Open the file';
 export const HEADLINE_CALL_NOTES = 'Your notes say when to call.';
 export const HEADLINE_CALL_FILE = 'Your paperwork says when to call.';
 export const ROW_CHECK_FAILED = "Couldn't check your AI setting. Try again.";
+
+/** The source screen's eyebrow and title, by where the line came from (D1, D2). A clinic's paper
+ *  is never headed as the owner's own words (pm-feature-review blocking 3). */
+export function sourceHeads(
+  source: 'notes' | 'question' | 'file',
+  dateShort: string,
+  fileTitle: string | null,
+): { eyebrow: string; title: string } {
+  if (source === 'file') return { eyebrow: fileTitle ? `In ${fileTitle}` : 'In the file', title: 'Photo' };
+  if (source === 'question') return { eyebrow: SOURCE_IN_YOUR_WORDS, title: dateShort ? `Your questions for ${dateShort}` : 'Your questions' };
+  return { eyebrow: SOURCE_IN_YOUR_WORDS, title: dateShort ? sourceNotesTitle(dateShort) : 'Your notes' };
+}
+export const CONSENT_CHANGED_TITLE = 'Summaries need your yes again';
+export const CONSENT_CHANGED_BODY = 'Your AI setting changed. Go back to the visit and tap Summarize this visit to check it.';
+export const DELETE_UNAVAILABLE = "Couldn't read this visit on the phone, so the summary can't be deleted from here yet.";

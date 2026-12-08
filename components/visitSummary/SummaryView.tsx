@@ -51,23 +51,10 @@ const SECTION = {
 } as const;
 
 export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, onAddNotes, onUpdate }: SummaryViewProps) {
-  const tally = tallyText(summary.tally);
   const callCount = summary.calls.length + summary.scan.length;
 
   return (
     <View style={styles.wrap} testID="summary-view">
-      <ThemedText variant="heading" style={styles.headline} accessibilityRole="header" testID="summary-headline">
-        {cardHeadline(summary)}
-      </ThemedText>
-      {summary.headline.reason ? (
-        <ThemedText variant="body" style={styles.muted}>{summary.headline.reason}</ThemedText>
-      ) : null}
-      {tally ? (
-        <View accessible accessibilityLabel={tallySpoken(summary.tally)} testID="summary-tally">
-          <ThemedText variant="note" style={styles.muted}>{tally}</ThemedText>
-        </View>
-      ) : null}
-
       {summary.empty ? (
         <ThemedText variant="subheading" style={styles.empty} testID="summary-empty">{summary.empty}</ThemedText>
       ) : null}
@@ -150,6 +137,30 @@ export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, o
         {onUpdate ? <PrimaryButton label={CARD_UPDATE} variant="secondary" onPress={onUpdate} testID="summary-update" /> : null}
         <PrimaryButton label={DELETE_SUMMARY} variant="destructive" onPress={onDelete} loading={deleting} testID="summary-delete" />
       </View>
+    </View>
+  );
+}
+
+/**
+ * C2's hero, on the night ground the screen paints (round 6: "VisitSummaryScreen · night hero
+ * + sheet"): the eyebrow, the fixed headline and the tally, one VoiceOver stop for the tally.
+ */
+export function SummaryHero({ summary, eyebrow }: { summary: DrawnSummary; eyebrow: string | null }) {
+  const tally = tallyText(summary.tally);
+  return (
+    <View style={styles.hero} testID="summary-hero">
+      {eyebrow ? <ThemedText variant="label" style={styles.heroEyebrow}>{eyebrow}</ThemedText> : null}
+      <ThemedText variant="heading" style={styles.heroHeadline} accessibilityRole="header" testID="summary-headline">
+        {cardHeadline(summary)}
+      </ThemedText>
+      {summary.headline.reason ? (
+        <ThemedText variant="body" style={styles.heroMuted}>{summary.headline.reason}</ThemedText>
+      ) : null}
+      {tally ? (
+        <View accessible accessibilityLabel={tallySpoken(summary.tally)} testID="summary-tally">
+          <ThemedText variant="note" style={styles.heroMuted}>{tally}</ThemedText>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -238,8 +249,17 @@ const styles = StyleSheet.create({
   wrap: {
     gap: theme.space2,
   },
-  headline: {
-    color: theme.colorTextPrimary,
+  hero: {
+    gap: theme.space1,
+  },
+  heroEyebrow: {
+    color: theme.colorTextOnNightMuted,
+  },
+  heroHeadline: {
+    color: theme.colorMoonlight,
+  },
+  heroMuted: {
+    color: theme.colorTextOnNightMuted,
   },
   muted: {
     color: theme.colorTextSecondary,

@@ -3,7 +3,7 @@
 
 import { fireEvent, render } from '@testing-library/react-native';
 import { VisitSummaryCard } from './VisitSummaryCard';
-import { emptyVisitFixture, summaryFixture } from './fixtures.testutil';
+import { emptyVisitFixture, notesLeftOutFixture, summaryFixture } from './fixtures.testutil';
 import { CARD_LOAD_FAILED, HEADLINE_CALL_NOTES, cardFooter } from '../../constants/visitSummaryCopy';
 
 const base = { petName: 'Nyx', onRead: jest.fn(), onOpenQuote: jest.fn() };
@@ -44,7 +44,7 @@ describe('VisitSummaryCard', () => {
     expect(queryByText(/wasn't very concerned/)).toBeNull();
     expect(getByTestId('summary-card-gaps')).toBeTruthy();
     expect(getByText('A date to come back.')).toBeTruthy();
-    expect(getByTestId('summary-card-footer').props.children).toBe(cardFooter('Nyx'));
+    expect(getByTestId('summary-card-footer').props.children).toBe(cardFooter('Nyx', { notes: true, questions: 1, files: 1 }));
   });
 
   it('a visit with nothing from the vet: the server\'s headline, no quote', () => {
@@ -78,5 +78,29 @@ describe('VisitSummaryCard', () => {
     );
     expect(getByTestId('summary-card-quote')).toBeTruthy();
     expect(getByTestId('summary-card-tally')).toBeTruthy();
+  });
+
+  it('I4 on the card (pm-feature-review blocking 1): with no model call line, every scan line is drawn and opens its words', () => {
+    const onOpenQuote = jest.fn();
+    const s = notesLeftOutFixture();
+    const { getByTestId, getByText } = render(
+      <VisitSummaryCard state={{ kind: 'summary', summary: s, petName: 'Nyx', onRead: jest.fn(), onOpenQuote }} />,
+    );
+    expect(getByText(s.scan[0].text)).toBeTruthy();
+    fireEvent.press(getByTestId('summary-card-scan-0'));
+    expect(onOpenQuote).toHaveBeenCalledWith(expect.objectContaining({ words: 'give her a call', pointer: s.scan[0].pointer }));
+  });
+
+  it('a card with a call quote draws no scan door beside it', () => {
+    const s = summaryFixture({ scan: [{ text: 'Your notes mention “ER”. Check what they say about when to call.', pointer: { source: 'notes', start: 0, end: 2 } }] });
+    const { queryByTestId } = render(<VisitSummaryCard state={{ kind: 'summary', summary: s, ...base }} />);
+    expect(queryByTestId('summary-card-scan-0')).toBeNull();
+  });
+
+  it('the AI line names only what was read: notes left out are not claimed', () => {
+    const { getByTestId } = render(
+      <VisitSummaryCard state={{ kind: 'summary', summary: notesLeftOutFixture(), ...base }} />,
+    );
+    expect(getByTestId('summary-card-footer').props.children).toBe("Written by AI. It sorts what you wrote. It can't tell you how Nyx is doing.");
   });
 });

@@ -9,25 +9,42 @@ import { SourceView, type SourceViewProps } from '../../../components/visitSumma
 import { useAllowlistFlag } from '../../../hooks/useAppConfig';
 import { formatVisitDate, readVetVisitDetail, type VetVisitDetail } from '../../../lib/vetVisits';
 import { fileSourceHref, groupOfDocument } from '../../../lib/visitSummary';
-import { parseSourceParams } from '../../../lib/visitSummarySource';
+import { peekLine } from '../../../lib/visitSummaryHandoff';
+import { FlagOffScreen } from './[id]';
 import { reducedMotionNow } from '../../../store/reducedMotionStore';
-import { SOURCE_IN_YOUR_WORDS, SOURCE_REMOVED, sourceNotesTitle } from '../../../constants/visitSummaryCopy';
+import { SOURCE_REMOVED, sourceHeads } from '../../../constants/visitSummaryCopy';
+import { visitDocumentLabel } from '../../../components/vetvisits/VisitDetailBody';
 
 // Where a summary line came from (CUL-3026; round 6: D1 to D3; R4, I3; acceptance 4).
 //
 // The notes, the question and the file are read from the phone's own copy of the visit, the
 // record the owner edits, so the marked words are the words they would see on the visit page.
-// The flag is read here too: off, nothing renders (acceptance 7). This screen makes no request.
+// The flag is read here too: off, a way back and nothing else (acceptance 7). This screen makes
+// no request.
+//
+// THE LINE COMES FROM MEMORY, NEVER THE URL (rls-privacy-reviewer residual on B1). The route
+// carries an opaque key to a line the summary screen stashed; a link from outside the app carries
+// a key with nothing behind it, and the screen draws no "The summary says" at all.
 
 export default function VisitSummarySourceScreen() {
   const flagOn = useAllowlistFlag('visit_summary');
-  if (!flagOn) return null;
+  if (!flagOn) return <FlagOffScreen />;
   return <SourceScreenOn />;
 }
 
 function SourceScreenOn() {
-  const raw = useLocalSearchParams<Record<string, string>>();
-  const parsed = parseSourceParams(raw);
+  const { h } = useLocalSearchParams<{ h?: string }>();
+  const stash = peekLine(h);
+  const parsed = stash
+    ? {
+        visitId: stash.visitId,
+        heading: stash.line.heading,
+        says: stash.line.text,
+        words: stash.line.words ?? stash.line.text,
+        pointer: stash.line.pointer,
+        near: stash.line.pointer.source === 'notes' ? stash.line.pointer.start : undefined,
+      }
+    : null;
   const [detail, setDetail] = useState<VetVisitDetail | null | undefined>(undefined);
   const [groupId, setGroupId] = useState<string | null | undefined>(undefined);
   const scrollRef = useRef<ScrollViewInstance | null>(null);
@@ -54,6 +71,8 @@ function SourceScreenOn() {
 
   const back = () => router.back();
   const date = detail ? formatVisitDate(detail.visit.visited_at.slice(0, 10)) : '';
+  const fileDoc = groupId && detail ? detail.documents.find((d) => d.groupId === groupId) ?? null : null;
+  const heads = sourceHeads(parsed?.pointer.source ?? 'notes', date, fileDoc ? visitDocumentLabel(fileDoc) : null);
 
   let view: SourceViewProps | null = null;
   if (parsed && detail) {
@@ -81,8 +100,8 @@ function SourceScreenOn() {
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Header leading="back" onLeadingPress={back} />
       <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <ThemedText variant="label" style={styles.eyebrow}>{SOURCE_IN_YOUR_WORDS}</ThemedText>
-        {date ? <ThemedText variant="heading" style={styles.title} accessibilityRole="header">{sourceNotesTitle(date)}</ThemedText> : null}
+        <ThemedText variant="label" style={styles.eyebrow}>{heads.eyebrow}</ThemedText>
+        <ThemedText variant="heading" style={styles.title} accessibilityRole="header" testID="source-title">{heads.title}</ThemedText>
         {view ? <SourceView {...view} /> : null}
         {!parsed || detail === null ? (
           <ThemedText variant="bodyStrong" style={styles.title} testID="source-removed">{SOURCE_REMOVED}</ThemedText>

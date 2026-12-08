@@ -17,13 +17,15 @@ export interface VisitSummaryPermissionSheetProps {
   error: string | null;
   onAllow: () => void;
   onNotNow: () => void;
+  /** iOS: the sheet finished sliding away, so the next one may present (C-14). */
+  onDismissed?: () => void;
 }
 
-export function VisitSummaryPermissionSheet({ visible, saving, error, onAllow, onNotNow }: VisitSummaryPermissionSheetProps) {
+export function VisitSummaryPermissionSheet({ visible, saving, error, onAllow, onNotNow, onDismissed }: VisitSummaryPermissionSheetProps) {
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={saving ? () => {} : onNotNow}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={saving ? () => {} : onNotNow} onDismiss={onDismissed}>
       <View style={styles.backdrop}>
         <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]} accessibilityViewIsModal testID="visit-summary-permission">
           <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
