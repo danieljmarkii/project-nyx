@@ -93,6 +93,14 @@ export function savedCopyShape(petId: string): KeyShape {
   return { segments: [petId, UUID_SEGMENT], extensions: ['html'] }
 }
 
+/** `nyx-vet-documents`: `{petId}/{documentId}.{ext}` (migration 044's contract: the key is
+ *  derived from the document id, `lib/vetDocuments.ts` buildVetDocumentPath). Both segments
+ *  are bound: the verified pet, and the row's own id, so a row cannot name another row's
+ *  object (CUL-3024, spec §7.2 step 5). */
+export function vetDocumentShape(petId: string, documentId: string): KeyShape {
+  return { segments: [petId, documentId], extensions: ['jpg', 'jpeg', 'png', 'pdf'] }
+}
+
 // ── The download ─────────────────────────────────────────────────────────────
 
 type Bucket = ReturnType<SupabaseClient['storage']['from']>
