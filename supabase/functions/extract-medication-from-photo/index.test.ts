@@ -17,6 +17,7 @@ import {
   parseMedicationToolResult,
   normaliseConfidence,
   buildLabelPath,
+  downloadLabel,
   detectImageMediaType,
   MEDICATION_FORM_ENUM,
   MEDICATION_ROUTE_ENUM,
@@ -256,4 +257,45 @@ Deno.test('detectImageMediaType — sniffs jpeg and png magic bytes', () => {
   assertStrictEquals(detectImageMediaType(new Uint8Array([0x89, 0x50, 0x4e, 0x47])), 'image/png')
   // Unknown defaults to jpeg (Claude surfaces a clear 400 if truly unreadable).
   assertStrictEquals(detectImageMediaType(new Uint8Array([0x00, 0x01])), 'image/jpeg')
+})
+
+// CUL-1456: a recording fake for the service-role Storage client.
+function storageRecorder() {
+  const calls: string[] = []
+  const client = {
+    storage: {
+      from: (_b: string) => ({
+        download: (path: string) => {
+          calls.push(path)
+          return Promise.resolve({ data: new Blob([new Uint8Array(4)]), error: null })
+        },
+      }),
+    },
+  }
+  // deno-lint-ignore no-explicit-any
+  return { client: client as any, calls }
+}
+const K_OWN = '11111111-1111-4111-8111-111111111111'
+const K_OTHER = '44444444-4444-4444-8444-444444444444'
+
+for (const key of [
+  `${K_OWN}/../${K_OTHER}/item/0-label.jpg`,
+  `${K_OWN}/%2e%2e/${K_OTHER}/0-label.jpg`,
+  `${K_OWN}/item%2f..%2f/0-label.jpg`,
+  `${K_OTHER}/item/0-label.jpg`,
+]) {
+  Deno.test(`CUL-1456 — downloadLabel refuses ${key.replace(/[0-9a-f-]{36}/g, 'ID')} with no Storage call`, async () => {
+    const { client, calls } = storageRecorder()
+    const r = await downloadLabel(client, K_OWN, key)
+    assertStrictEquals(r.refused, true)
+    assertEquals(calls, [])
+  })
+}
+
+Deno.test('CUL-1456 — downloadLabel reads the key buildLabelPath builds', async () => {
+  const { client, calls } = storageRecorder()
+  const key = buildLabelPath(K_OWN, K_OTHER)
+  const r = await downloadLabel(client, K_OWN, key)
+  assertStrictEquals(r.refused, false)
+  assertEquals(calls, [key])
 })

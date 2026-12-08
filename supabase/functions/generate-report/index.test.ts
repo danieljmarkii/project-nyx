@@ -888,11 +888,15 @@ function jpegBlob(size = 1024): Blob {
   return new Blob([bytes], { type: 'image/jpeg' })
 }
 
+const RPET = '11111111-1111-4111-8111-111111111111'
+const RATT = '33333333-3333-4333-8333-333333333333'
+const ROTHER = '44444444-4444-4444-8444-444444444444'
+
 function mkPhoto(over: Partial<IncidentPhoto> & { eventId: string }): IncidentPhoto {
   return {
     attachmentId: over.attachmentId ?? `att-${over.eventId}`,
     eventId: over.eventId,
-    storagePath: over.storagePath ?? `pet/${over.eventId}.jpg`,
+    storagePath: over.storagePath ?? `${RPET}/${over.eventId}/${RATT}.jpg`,
     type: over.type ?? 'vomit',
     occurredAt: over.occurredAt ?? '2026-06-20T14:00:00Z',
     occurredAtConfidence: 'witnessed',
@@ -908,7 +912,7 @@ function mkPhoto(over: Partial<IncidentPhoto> & { eventId: string }): IncidentPh
 Deno.test('embedIncidentPhotos: ALWAYS fetches through the EXIF-stripping transform, never the raw original', async () => {
   const { client, calls } = fakeAdmin(() => ({ data: jpegBlob(), error: null }))
   const photos = [mkPhoto({ eventId: 'v1' })]
-  const stats = await embedIncidentPhotos(client, photos)
+  const stats = await embedIncidentPhotos(client, photos, RPET)
   assert.equal(stats.embedded, 1)
   assert.ok(photos[0].dataUri?.startsWith('data:image/jpeg;base64,'), 'embedded as a data URI')
   // The load-bearing privacy control: EVERY download carries a transform (imgproxy re-encode strips
@@ -923,7 +927,7 @@ Deno.test('embedIncidentPhotos: ALWAYS fetches through the EXIF-stripping transf
 Deno.test('embedIncidentPhotos: a transform failure yields a null dataUri (placeholder), NEVER a raw fallback', async () => {
   const { client, calls } = fakeAdmin(() => ({ data: null, error: { message: 'transform add-on unavailable' } }))
   const photos = [mkPhoto({ eventId: 'v1' })]
-  const stats = await embedIncidentPhotos(client, photos)
+  const stats = await embedIncidentPhotos(client, photos, RPET)
   assert.equal(stats.embedded, 0)
   assert.equal(stats.omitted, 1)
   assert.equal(photos[0].dataUri, null, 'never embeds the un-stripped original as a fallback')
@@ -935,7 +939,7 @@ Deno.test('embedIncidentPhotos: a transform failure yields a null dataUri (place
 Deno.test('embedIncidentPhotos: an oversize transformed blob is skipped, not embedded', async () => {
   const { client } = fakeAdmin(() => ({ data: jpegBlob(4_000_000), error: null })) // > MAX_EMBED_IMAGE_BYTES
   const photos = [mkPhoto({ eventId: 'v1' })]
-  const stats = await embedIncidentPhotos(client, photos)
+  const stats = await embedIncidentPhotos(client, photos, RPET)
   assert.equal(stats.embedded, 0)
   assert.equal(photos[0].dataUri, null)
 })
@@ -948,16 +952,16 @@ Deno.test('embedIncidentPhotos: safety-flagged photos are attempted FIRST so the
   })
   // A plain photo first in manifest order, then a blood-flagged one — the flagged one must be fetched first.
   const photos = [
-    mkPhoto({ eventId: 'plain', storagePath: 'pet/plain.jpg' }),
-    mkPhoto({ eventId: 'blood', storagePath: 'pet/blood.jpg', safety: 'blood' }),
+    mkPhoto({ eventId: 'plain' }),
+    mkPhoto({ eventId: 'blood', safety: 'blood' }),
   ]
-  await embedIncidentPhotos(client, photos)
-  assert.equal(seen[0], 'pet/blood.jpg', 'the safety-flagged photo is embedded before the plain one')
+  await embedIncidentPhotos(client, photos, RPET)
+  assert.equal(seen[0], `${RPET}/blood/${RATT}.jpg`, 'the safety-flagged photo is embedded before the plain one')
 })
 
 Deno.test('embedIncidentPhotos: empty manifest is a no-op (no Storage calls)', async () => {
   const { client, calls } = fakeAdmin(() => ({ data: jpegBlob(), error: null }))
-  const stats = await embedIncidentPhotos(client, [])
+  const stats = await embedIncidentPhotos(client, [], RPET)
   assert.deepEqual(stats, { total: 0, embedded: 0, omitted: 0 })
   assert.equal(calls.length, 0)
 })
@@ -1756,8 +1760,8 @@ function photoTables(flag: Record<string, unknown>) {
     events: { list: [vomit('ev-a', 3), vomit('ev-b', 6)] },
     event_attachments: {
       list: [
-        { id: PH_A, event_id: 'ev-a', storage_path: 'p1/ev-a/left-out.jpg', mime_type: 'image/jpeg', sort_order: 0 },
-        { id: PH_B, event_id: 'ev-b', storage_path: 'p1/ev-b/kept.jpg', mime_type: 'image/jpeg', sort_order: 0 },
+        { id: PH_A, event_id: 'ev-a', storage_path: 'p1/ev-a/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg', mime_type: 'image/jpeg', sort_order: 0 },
+        { id: PH_B, event_id: 'ev-b', storage_path: 'p1/ev-b/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg', mime_type: 'image/jpeg', sort_order: 0 },
       ],
     },
     ...DOC_FLAG(flag),
@@ -1802,7 +1806,7 @@ Deno.test('PR-23b R1/R2: on v2, a photo left out is never fetched, and the saved
   const saver = recordingSaver()
   const res = await generateReportForPet(client, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt', admin.client, null, 'v2', saver.save, [PH_A])
   assert.equal(res.body.report_version, 'v2')
-  assert.deepEqual(admin.downloads, ['p1/ev-b/kept.jpg'], 'only the kept photo is downloaded (R1)')
+  assert.deepEqual(admin.downloads, ['p1/ev-b/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg'], 'only the kept photo is downloaded (R1)')
 
   const input = saver.seen.input
   assert.ok(input)
@@ -1811,8 +1815,8 @@ Deno.test('PR-23b R1/R2: on v2, a photo left out is never fetched, and the saved
   assert.deepEqual(snap.incidentPhotos.map((p) => p.attachmentId), [PH_B], 'the saver gets the post-split snapshot (R2)')
   assert.deepEqual(snap.incidentPhotosLeftOut.map((r) => [r.attachmentId, r.eventId]), [[PH_A, 'ev-a']])
   for (const where of [JSON.stringify(input.snapshot), saver.seen.html ?? '', String(res.body.html), String(res.body.phone_html)]) {
-    assert.ok(!where.includes('p1/ev-a/left-out.jpg'), 'never the left-out path')
-    assert.ok(!where.includes(btoa('p1/ev-a/left-out.jpg').slice(0, 12)), 'never a data URI of its bytes')
+    assert.ok(!where.includes('p1/ev-a/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg'), 'never the left-out path')
+    assert.ok(!where.includes(btoa('p1/ev-a/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg').slice(0, 12)), 'never a data URI of its bytes')
   }
   assert.equal(saver.seen.html, res.body.html, 'the stored HTML is the one returned')
   assert.match(String(res.body.html), /1 photo left out by the owner\./)
@@ -1827,7 +1831,7 @@ Deno.test('PR-23b R4/R7: the response lists every photo for the picker, with no 
   for (const p of photos) assert.deepEqual(Object.keys(p).sort(), ['attachmentId', 'eventId', 'occurredAt', 'safety', 'type'])
   const body = JSON.stringify(res.body)
   assert.ok(!body.includes(PH_STRANGER), 'an id outside the manifest is never echoed')
-  assert.ok(!body.includes('left-out.jpg') && !body.includes('kept.jpg'), 'no storage path')
+  assert.ok(!body.includes('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg') && !body.includes('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg'), 'no storage path')
   assert.ok(!/token=|\/sign\//.test(body), 'no signed URL')
 })
 
@@ -1842,7 +1846,7 @@ Deno.test('PR-23b R5 / CUL-2590 guard 2: v1, and v2 behind a closed flag, ignore
     const saver = recordingSaver()
     const res = await generateReportForPet(client, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt', admin.client, null, asked, saver.save, [PH_A])
     assert.equal(res.body.report_version, 'v1', name)
-    assert.deepEqual(admin.downloads.sort(), ['p1/ev-a/left-out.jpg', 'p1/ev-b/kept.jpg'], `${name}: both photos embed`)
+    assert.deepEqual(admin.downloads.sort(), ['p1/ev-a/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg', 'p1/ev-b/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg'], `${name}: both photos embed`)
     assert.equal(saver.seen.input, null, `${name}: v1 saves no copy`)
     assert.equal(res.body.photo_count, 2, name)
     assert.equal(res.body.photos, null, `${name}: no picker list on v1`)
@@ -1911,3 +1915,23 @@ Deno.test('CUL-2370 stopgap: a past window renders as v1 on every surface, with 
     assert.deepEqual(on.downloads, off.downloads, `${name}: the same photos as flag-off`)
   }
 })
+
+// CUL-1456: an attachment row whose key walks out of the verified pet's folder, or names another
+// pet or another event, is never sent to Storage. It reads as a failed transform: the disclosed
+// placeholder, never another account's photo in this report.
+for (const key of [
+  `${RPET}/../${ROTHER}/v1/${RATT}.jpg`,
+  `${RPET}/%2e%2e/${ROTHER}/${RATT}.jpg`,
+  `${RPET}/v1/..%2f${RATT}.jpg`,
+  `${ROTHER}/v1/${RATT}.jpg`,
+  `${RPET}/another-event/${RATT}.jpg`,
+]) {
+  Deno.test(`embedIncidentPhotos: refuses ${key.replace(/[0-9a-f-]{36}/g, 'ID')} with no Storage call (CUL-1456)`, async () => {
+    const { client, calls } = fakeAdmin(() => ({ data: jpegBlob(), error: null }))
+    const photos = [mkPhoto({ eventId: 'v1', storagePath: key })]
+    const stats = await embedIncidentPhotos(client, photos, RPET)
+    assert.equal(calls.length, 0)
+    assert.equal(stats.embedded, 0)
+    assert.equal(photos[0].dataUri, null)
+  })
+}

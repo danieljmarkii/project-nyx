@@ -258,7 +258,10 @@ describe('CUL-975 / CUL-989 — every pull in the covered functions paginates or
     // floor above is 0 by design, so this is what reds if the extractor stops seeing it.
     expect(found.filter((x) => fnOf(x) === 'reap-report-drafts').length).toBe(2);
     expect(found.length).toBe(plain.filter((m) => !m.storage && !m.write).length);
-    expect(plain.filter((m) => m.storage).length).toBe(1); // the report's incident-photo bucket
+    // 0 since CUL-1456: the report's incident-photo read moved into `_shared/storageKey.ts`'s
+    // checkedDownload, which takes the bucket as an argument, so no covered file names a bucket
+    // literal any more. A new `storage.from('<literal>')` here reds this line.
+    expect(plain.filter((m) => m.storage).length).toBe(0);
     // The Signal's cache replace (delete + insert), and the report's saved copy (CUL-2300:
     // savedCopy.ts's draft insert, its three updates (hash stamp, keep, departure stamp) and
     // its two draft deletes), and the scheduled sweep's draft delete (CUL-2437; in

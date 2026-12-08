@@ -122,7 +122,7 @@ for (const rel of ['extract-food-from-photo/index.ts', 'extract-medication-from-
     assert(gate > 0, 'the declined branch is gone or no longer returns feature_disabled')
     assert(handler.indexOf('auth.getUser()') < gate, 'the gate runs before the uid is verified')
     for (const must of ['readGateConfig(', 'recordUsage(']) assert(handler.includes(must), `${must} left the handler: re-point this pin`)
-    for (const after of ['readGateConfig(', 'recordUsage(', 'fetchUsableImageBlob(', '.download(', 'runVisionCall(', 'fetchWithTimeout(']) {
+    for (const after of ['readGateConfig(', 'recordUsage(', 'fetchUsableImageBlob(', 'downloadLabel(', 'checkedDownload(', '.download(', 'runVisionCall(', 'fetchWithTimeout(']) {
       const at = handler.indexOf(after)
       if (at >= 0) assert(at > gate, `${after} runs before the consent gate`)
     }
