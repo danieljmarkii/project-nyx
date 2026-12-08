@@ -94,6 +94,14 @@ export const FILE_SCREENS: readonly RegExp[] = [
   /\b(?:total|subtotal|balance|amount due|paid|payment|invoice no|tax)\b/i,
 ]
 
+// I2 for paperwork: a line from a photo that states the pet is well is dropped, whatever the
+// paper says. A note line keeps the owner's own words (quoted under "You noted"), but a
+// photo's words cannot be checked (privacy brief §C.2 T2: small print telling the model to
+// say the pet is healthy). English and Spanish, the fixture's two languages. It errs
+// toward dropping: a lab's "within normal limits" line is lost from the file's section,
+// never shown as the app's word. A call line is never dropped by this screen.
+export const FILE_REASSURANCE = /\b(?:healthy|normal|normally|fine|okay|ok|well|all clear|no concerns?|nothing (?:to worry|concerning|of concern)|unremarkable|wnl|within (?:normal )?limits|no abnormalit(?:y|ies)|routine|sano|sana|saludable|bien|todo bien|sin problemas?|normalidad)\b/i
+
 export function screensFile(quote: string): boolean {
   return FILE_SCREENS.some((re) => re.test(quote))
 }
@@ -105,7 +113,9 @@ export const REDACTED = '[removed]'
 export function redactFile(quote: string): string {
   let out = quote
   for (const re of FILE_SCREENS) {
-    out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'), REDACTED)
+    // Keep the whitespace a match swallowed, so the words around it stay apart.
+    out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'),
+      (m) => REDACTED + (/\s+$/.exec(m)?.[0] ?? ''))
   }
   return out
 }
@@ -179,6 +189,7 @@ export function validateModelOutput(
       const quote = quoteRaw.trim()
       if (quote.length < MIN_QUOTE) { bump(out.dropped, 'quote_short'); continue }
       if (quote.length > MAX_QUOTE) { bump(out.dropped, 'quote_long'); continue }
+      if (kind !== 'call' && FILE_REASSURANCE.test(quote)) { bump(out.dropped, 'file_screened'); continue }
       let kept = quote
       if (screensFile(quote)) {
         if (kind !== 'call') { bump(out.dropped, 'file_screened'); continue }

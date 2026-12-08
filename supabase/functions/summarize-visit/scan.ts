@@ -34,7 +34,7 @@ export const CALL_PATTERNS: readonly RegExp[] = [
   /\bseek (?:care|help|(?:veterinary|vet) (?:care|attention))\b/gi,
   /\bif\b[^.!?\n]{0,120}?\bstill\b/gi,
   /\bif (?:she|he|it|they|things|the \w+)?(?:'s|’s| is| are|'re)? ?not (?:getting |any )?better\b/gi,
-  /\bif\b[^.!?\n]{0,60}?\b(?:gets?|getting|is|are|seems?) worse\b/gi,
+  /\bif\b[^.!?\n]{0,60}?\bworse\b/gi,
   /\bif\b[^.!?\n]{0,40}?\bworsens?\b/gi,
   /\bif\b[^.!?\n]{0,120}?\b(?:stops?|stopped|won'?t start|isn'?t|not) eating\b/gi,
   /\bER\b/g,
