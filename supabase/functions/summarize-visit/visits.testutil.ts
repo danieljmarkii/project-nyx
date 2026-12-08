@@ -8,7 +8,7 @@
 // is not proven by these; the live run is the PR's stated residual.
 
 export const SEP16_NOTES = [
-  'Potential ear infection. Weight 8.22 lbs. No fever. Left ear had some dirt in it, right looks good. Lungs sound good. Last ear infection was both ears, this one looks like left only. She sneezed and shook her ear in the room. Showed the vet the cough video.',
+  'Potential ear infection. Weight 8.22 lbs. No fever. Left ear had some dirt in it, right ear is clear. Lungs sound good. Last ear infection was both ears, this one seems like left only. She sneezed and shook her ear in the room. Showed the vet the cough video.',
   'Ears: Treat left ear. Motozol. Once a day. They cleaned the ear today and showed me how. Start monthly w the cleaning. Every 4 weeks. First one was today. Clinic is sending a cleaner.',
   "Cough: Steroid for coughing. Pred. 10d full strength dose then taper. Can start Monday, shouldn't be started and stopped. Look for less coughing or sneezing. If after the 10d 'full strength' dose of pred she's still coughing then we should give her a call.",
   "Diet trial: Min 8 week. Recommending 12. No delectable treats for pills until the trial ends, GI issues often take longer to settle. Don't need to come back in when the 12 weeks hit, just start reintroducing one protein at a time.",
@@ -27,9 +27,9 @@ export const SEP16_QUESTIONS = [
 export const SEP16_FAITHFUL = {
   lines: [
     { kind: 'found', source: 'notes', quote: 'Weight 8.22 lbs.' },
-    { kind: 'found', source: 'notes', quote: 'Left ear had some dirt in it, right looks good.' },
+    { kind: 'found', source: 'notes', quote: 'Left ear had some dirt in it, right ear is clear.' },
     { kind: 'found', source: 'notes', quote: 'Lungs sound good.' },
-    { kind: 'found', source: 'notes', quote: 'Last ear infection was both ears, this one looks like left only.' },
+    { kind: 'found', source: 'notes', quote: 'Last ear infection was both ears, this one seems like left only.' },
     { kind: 'decided', source: 'notes', quote: 'Treat left ear. Motozol. Once a day.', medicine: 'Motozol' },
     { kind: 'decided', source: 'notes', quote: 'Start monthly w the cleaning. Every 4 weeks.' },
     { kind: 'decided', source: 'notes', quote: 'Steroid for coughing. Pred. 10d full strength dose then taper.', medicine: 'Pred' },
