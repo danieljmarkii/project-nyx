@@ -26,7 +26,7 @@
 // so an owner-visible fix (ending the other trial) re-arms a quarantined push
 // rather than leaving a permanently-parked row.
 import { getDb } from './db';
-import { visitIsForPet, VetVisitLinkRefused } from './vetVisitLink';
+import { claimNewRecordLink, visitIsForPet, VetVisitLinkRefused, type NewRecordVisitLink } from './vetVisitLink';
 import { canonicalizeProtein } from './protein';
 import type { TrialFoodRole } from './dietTrial';
 import { trialStopReasons, type TrialOutcome } from './dietTrialCompletion';
@@ -1442,7 +1442,9 @@ export async function addTrialFood(params: {
  * `synced = 0` and the next cycle picks them up. That is the whole point of
  * writing locally first.
  */
-export async function startDietTrial(input: StartTrialInput): Promise<string> {
+export async function startDietTrial(
+  input: StartTrialInput,
+): Promise<{ id: string; visitLink: NewRecordVisitLink | null }> {
   // CUL-945 — the same device-side refusal `startRegimen` carries, for the same
   // reason and with the same blast radius: migration 067's `23514` is TERMINAL, so a
   // bad link quarantines the WHOLE TRIAL — the allowed set included — rather than the
@@ -1450,9 +1452,18 @@ export async function startDietTrial(input: StartTrialInput): Promise<string> {
   if (input.vetVisitId && !(await visitIsForPet(input.vetVisitId, input.petId))) {
     throw new VetVisitLinkRefused(input.vetVisitId, input.petId);
   }
+  // CUL-3053 — the same D3 check `startRegimen` runs, for the same reason: the link says
+  // where the trial came from and the report prints it. Refused, the trial saves without
+  // it, decided before the transaction so the INSERT writes one settled value.
+  const visitLink = input.vetVisitId
+    ? await claimNewRecordLink('trial', input.petId, input.vetVisitId, input.startedAt)
+    : null;
   const db = getDb();
   const now = new Date().toISOString();
-  const rows = buildTrialRows(input, now);
+  const rows = buildTrialRows(
+    visitLink && !visitLink.linked ? { ...input, vetVisitId: null } : input,
+    now,
+  );
 
   // ONE TRANSACTION. The parent and its allowed set are a single fact, and a throw
   // partway through the loop would otherwise leave an ACTIVE trial with a partial
@@ -1505,5 +1516,5 @@ export async function startDietTrial(input: StartTrialInput): Promise<string> {
     .then(() => syncPendingDietTrialFoods())
     .catch((err) => console.warn('[dietTrialSetup] trial sync failed (queued):', err));
 
-  return rows.trial.id;
+  return { id: rows.trial.id, visitLink };
 }

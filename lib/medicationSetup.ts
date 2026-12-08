@@ -33,7 +33,7 @@
 // nothing anywhere says so. `handleEndRegimen` failed loudly on the same row.
 // One table, one queue, one write path (PM-ruled, 2026-09-11).
 import { getDb } from './db';
-import { visitIsForPet, VetVisitLinkRefused } from './vetVisitLink';
+import { claimNewRecordLink, visitIsForPet, VetVisitLinkRefused, type NewRecordVisitLink } from './vetVisitLink';
 import { syncPendingMedications } from './sync';
 import { useSyncStore } from '../store/syncStore';
 import { uuid } from './utils';
@@ -150,7 +150,9 @@ export interface StartRegimenInput {
  * statement is already atomic, so a transaction here would assert a guarantee it is
  * not providing.
  */
-export async function startRegimen(input: StartRegimenInput): Promise<{ id: string }> {
+export async function startRegimen(
+  input: StartRegimenInput,
+): Promise<{ id: string; visitLink: NewRecordVisitLink | null }> {
   // CUL-945 — THE DEVICE ANSWERS FIRST. A link across pets or accounts is refused by
   // migration 067 with `23514`, which is TERMINAL, so the first push quarantines and
   // what is lost is the WHOLE PRESCRIPTION rather than the link. The owner is
@@ -159,6 +161,13 @@ export async function startRegimen(input: StartRegimenInput): Promise<{ id: stri
   if (input.vetVisitId && !(await visitIsForPet(input.vetVisitId, input.petId))) {
     throw new VetVisitLinkRefused(input.vetVisitId, input.petId);
   }
+  // CUL-3053 — the link is a clinical claim, so it passes D3 like every other writer of
+  // it. Refused, the course saves WITHOUT it: the owner keeps the prescription, the report
+  // stops printing it under a visit it did not come from, and the caller says why.
+  const visitLink = input.vetVisitId
+    ? await claimNewRecordLink('course', input.petId, input.vetVisitId, input.payload.started_at)
+    : null;
+  const vetVisitId = visitLink?.linked ? input.vetVisitId ?? null : null;
   const db = getDb();
   const id = uuid();
   // ISO/UTC TEXT, like every other mirror timestamp, so LWW compares these on one
@@ -179,7 +188,7 @@ export async function startRegimen(input: StartRegimenInput): Promise<{ id: stri
       id, input.petId, p.medication_item_id, p.drug_name, p.dose_amount, p.route,
       p.doses_per_day, p.schedule_notes, p.indication, p.prescribed_by, p.started_at,
       p.target_duration_days, p.target_duration_doses,
-      input.vetVisitId ?? null,
+      vetVisitId,
       now, now,
     ],
   );
@@ -193,7 +202,7 @@ export async function startRegimen(input: StartRegimenInput): Promise<{ id: stri
   void surfaceOfferForValueMoment('med_course');
 
   flushMedications('regimen');
-  return { id };
+  return { id, visitLink };
 }
 
 /**

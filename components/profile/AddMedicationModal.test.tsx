@@ -19,6 +19,11 @@
 jest.mock('../../lib/db', () => ({ getLibraryMedications: jest.fn().mockResolvedValue([]) }));
 
 const mockStartRegimen = jest.fn();
+const VISIT_LINK = {
+  linked: false,
+  visitDay: '2026-09-16',
+  verdict: { allowed: false, reason: 'started_after_visit', startedOn: '2026-12-01', afterDay: '2026-11-14' },
+};
 const mockUpdateRegimen = jest.fn();
 jest.mock('../../lib/medicationSetup', () => ({
   startRegimen: (...a: unknown[]) => mockStartRegimen(...a),
@@ -100,7 +105,7 @@ beforeAll(() => {
 }, 60000);
 
 beforeEach(() => {
-  mockStartRegimen.mockClear().mockResolvedValue({ id: 'regimen-9' });
+  mockStartRegimen.mockClear().mockResolvedValue({ id: 'regimen-9', visitLink: VISIT_LINK });
   mockUpdateRegimen.mockClear().mockResolvedValue(undefined);
   mockFrom.mockClear();
   usePetStore.setState({
@@ -134,6 +139,8 @@ describe('adding a medication', () => {
           status: 'active',
           ended_at: null,
         }),
+        // CUL-3053: what the writer did with the visit link reaches the host unchanged.
+        VISIT_LINK,
       ),
     );
   });
