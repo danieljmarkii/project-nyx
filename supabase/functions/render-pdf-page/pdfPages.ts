@@ -71,8 +71,10 @@ export interface PageUnseen {
    * annotation PDFium cannot draw for want of an appearance (a named stamp, a line).
    */
   comments: number;
-  /** File attachment annotations. */
+  /** File attachment and media annotations. */
   attachments: number;
+  /** Text fields and combo boxes holding a value, which the picture clips to the field's box. */
+  filledFields: number;
 }
 
 /**
@@ -154,6 +156,8 @@ const FPDF_ERR_SECURITY = 5;
 
 const FORMTYPE_XFA_FULL = 2;
 const FORMTYPE_XFA_FOREGROUND = 3;
+const FPDF_FORMFIELD_COMBOBOX = 4;
+const FPDF_FORMFIELD_TEXTFIELD = 6;
 
 const ANNOT_TEXT = 1; // a sticky note: only its icon is ever drawn
 const ANNOT_LINK = 2; // the link's words are page content; its target is never drawn
@@ -344,6 +348,19 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((byte, i) => byte === b[i]);
 }
 
+/**
+ * A text field or combo box holding a value. Its picture shows only what fits the box: a
+ * long entry is clipped, as in a viewer until the field is focused, and nothing here can
+ * measure the overflow. So every filled one is counted, and the caller can say a long
+ * entry may be cut off (CUL-3046 rules what it says).
+ */
+function filledField(m: PdfiumModule, form: number, annot: number): boolean {
+  if (form === 0) return false;
+  const type = m._FPDFAnnot_GetFormFieldType(form, annot);
+  return (type === FPDF_FORMFIELD_TEXTFIELD || type === FPDF_FORMFIELD_COMBOBOX) &&
+    m._FPDFAnnot_GetFormFieldValue(form, annot, 0, 0) > 2;
+}
+
 type AnnotKind = 'comment' | 'attachment' | 'none';
 
 /**
@@ -383,8 +400,8 @@ function popupCounts(m: PdfiumModule, popup: number, keys: AnnotKeys): boolean {
   }
 }
 
-function countUnseen(m: PdfiumModule, page: number): PageUnseen {
-  const unseen: PageUnseen = { comments: 0, attachments: 0 };
+function countUnseen(m: PdfiumModule, page: number, form: number): PageUnseen {
+  const unseen: PageUnseen = { comments: 0, attachments: 0, filledFields: 0 };
   const count = m._FPDFPage_GetAnnotCount(page);
   if (count <= 0) return unseen;
   const allocated: number[] = [];
@@ -402,6 +419,10 @@ function countUnseen(m: PdfiumModule, page: number): PageUnseen {
         const subtype = m._FPDFAnnot_GetSubtype(annot);
         if (subtype === ANNOT_POPUP) {
           if (popupCounts(m, annot, keys)) unseen.comments++;
+          continue;
+        }
+        if (subtype === ANNOT_WIDGET) {
+          if (filledField(m, form, annot)) unseen.filledFields++;
           continue;
         }
         const kind = kindOf(m, annot, subtype, keys);
@@ -457,25 +478,36 @@ function pixelSize(widthPt: number, heightPt: number, longEdge: LongEdge): { wid
   };
 }
 
-function drawPage(m: PdfiumModule, doc: number, page: number, width: number, height: number): Uint8Array {
-  const stride = width * 4;
-  const pixels = m.wasmExports.malloc(stride * height);
-  if (pixels === 0) throw new Error('render-pdf-page: out of memory for the page bitmap');
+/**
+ * The form environment for one page: FPDF_FORMFILLINFO version 2, every callback null, so
+ * forms are drawn and read and nothing is scripted (this PDFium build has V8 and XFA off).
+ * Returns 0 for the form handle when the document has none to fill.
+ */
+function withForm<T>(m: PdfiumModule, doc: number, page: number, use: (form: number) => T): T {
   const formInfo = m.wasmExports.malloc(FORM_INFO_BYTES);
-  if (formInfo === 0) {
-    m.wasmExports.free(pixels);
-    throw new Error('render-pdf-page: out of memory for the form environment');
-  }
-  let bitmap = 0;
+  if (formInfo === 0) throw new Error('render-pdf-page: out of memory for the form environment');
   let form = 0;
   try {
-    // FPDF_FORMFILLINFO version 2, every callback null: forms drawn, nothing scripted
-    // (this PDFium build has V8 and XFA off).
     m.HEAPU8.fill(0, formInfo, formInfo + FORM_INFO_BYTES);
     new DataView(m.HEAPU8.buffer).setUint32(formInfo, 2, true);
     form = m._FPDFDOC_InitFormFillEnvironment(doc, formInfo);
     if (form !== 0) m._FORM_OnAfterLoadPage(page, form);
+    return use(form);
+  } finally {
+    if (form !== 0) {
+      m._FORM_OnBeforeClosePage(page, form);
+      m._FPDFDOC_ExitFormFillEnvironment(form);
+    }
+    m.wasmExports.free(formInfo);
+  }
+}
 
+function drawPage(m: PdfiumModule, page: number, form: number, width: number, height: number): Uint8Array {
+  const stride = width * 4;
+  const pixels = m.wasmExports.malloc(stride * height);
+  if (pixels === 0) throw new Error('render-pdf-page: out of memory for the page bitmap');
+  let bitmap = 0;
+  try {
     bitmap = m._FPDFBitmap_CreateEx(width, height, FPDFBITMAP_BGRA, pixels, stride);
     if (bitmap === 0) throw new Error('render-pdf-page: PDFium could not create the bitmap');
     m._FPDFBitmap_FillRect(bitmap, 0, 0, width, height, WHITE);
@@ -485,11 +517,6 @@ function drawPage(m: PdfiumModule, doc: number, page: number, width: number, hei
     return m.HEAPU8.slice(pixels, pixels + stride * height);
   } finally {
     if (bitmap !== 0) m._FPDFBitmap_Destroy(bitmap);
-    if (form !== 0) {
-      m._FORM_OnBeforeClosePage(page, form);
-      m._FPDFDOC_ExitFormFillEnvironment(form);
-    }
-    m.wasmExports.free(formInfo);
     m.wasmExports.free(pixels);
   }
 }
@@ -559,8 +586,10 @@ export async function renderPdfPageRgba(
         smallGlyphs,
         smallPrint: pxPerPt < SMALL_PRINT_PX_PER_PT || smallGlyphs >= SMALL_GLYPHS_TO_FLAG,
       };
-      const unseen = countUnseen(m, page);
-      const rgba = drawPage(m, doc, page, width, height);
+      const { unseen, rgba } = withForm(m, doc, page, (form) => ({
+        unseen: countUnseen(m, page, form),
+        rgba: drawPage(m, page, form, width, height),
+      }));
       return { ok: true, pageNumber, pageCount, width, height, rgba, unseen, scale };
     } finally {
       m._FPDF_ClosePage(page);

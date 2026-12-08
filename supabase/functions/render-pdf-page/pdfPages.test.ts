@@ -55,7 +55,7 @@ Deno.test('fixture 1: a 2 page digital lab result counts 2 pages and renders bot
     assert(pic.ok);
     assertEquals([pic.pageNumber, pic.pageCount, pic.width, pic.height], [pageNumber, 2, LETTER_1568.width, LETTER_1568.height]);
     assert(isJpeg(pic.jpeg), 'a whole JPEG, start and end markers');
-    assertEquals(pic.unseen, { comments: 0, attachments: 0 });
+    assertEquals(pic.unseen, { comments: 0, attachments: 0, filledFields: 0 });
   }
 });
 
@@ -155,6 +155,8 @@ Deno.test('forms on: a filled field with no appearance stream still draws its va
   // The field's box is x 54 to 354 pt, y 640 to 680 pt, with no border.
   const value = inkIn(page, Math.round(54 * s), Math.round((792 - 680) * s), Math.round(354 * s), Math.round((792 - 640) * s));
   assert(value > 500, `the field drew ${value} dark pixels; forms are off if this is 0`);
+  // A long entry would be clipped to the box, so a filled text field is counted too.
+  assertEquals(page.unseen, { comments: 0, attachments: 0, filledFields: 1 });
 });
 
 Deno.test('annotations on: a FreeText note is drawn', async () => {
@@ -169,7 +171,7 @@ Deno.test('annotations on: a FreeText note is drawn', async () => {
 Deno.test('a sticky note is counted as unseen, because its words never reach a picture', async () => {
   const pic = await renderPdfPage(await fixture('f10-sticky-note.pdf'), 1);
   assert(pic.ok);
-  assertEquals(pic.unseen, { comments: 1, attachments: 0 });
+  assertEquals(pic.unseen, { comments: 1, attachments: 0, filledFields: 0 });
 });
 
 // ── the byte checks ─────────────────────────────────────────────────────────────────
@@ -214,30 +216,30 @@ async function unseenOf(name: string) {
 }
 
 Deno.test('words held only as rich text (/RC) count, on a sticky note and on other markup', async () => {
-  assertEquals(await unseenOf('adv-note-rich-text-only.pdf'), { comments: 2, attachments: 0 });
+  assertEquals(await unseenOf('adv-note-rich-text-only.pdf'), { comments: 2, attachments: 0, filledFields: 0 });
 });
 
 Deno.test('a popup holding the words its parent lacks counts once; a note and its popup count once', async () => {
-  assertEquals(await unseenOf('adv-popup-holds-words.pdf'), { comments: 1, attachments: 0 });
-  assertEquals(await unseenOf('adv-note-with-popup.pdf'), { comments: 1, attachments: 0 });
+  assertEquals(await unseenOf('adv-popup-holds-words.pdf'), { comments: 1, attachments: 0, filledFields: 0 });
+  assertEquals(await unseenOf('adv-note-with-popup.pdf'), { comments: 1, attachments: 0, filledFields: 0 });
 });
 
 Deno.test('a FreeText note with no appearance of its own counts, since it may draw as an empty box', async () => {
-  assertEquals(await unseenOf('adv-freetext-rich-no-appearance.pdf'), { comments: 1, attachments: 0 });
+  assertEquals(await unseenOf('adv-freetext-rich-no-appearance.pdf'), { comments: 1, attachments: 0, filledFields: 0 });
 });
 
 Deno.test('an annotation PDFium cannot draw without an appearance counts: a named stamp, a line', async () => {
-  assertEquals(await unseenOf('adv-stamp-line-no-appearance.pdf'), { comments: 2, attachments: 0 });
+  assertEquals(await unseenOf('adv-stamp-line-no-appearance.pdf'), { comments: 2, attachments: 0, filledFields: 0 });
 });
 
 Deno.test('a comment on a shape counts; a drawn highlight with no comment does not', async () => {
-  assertEquals(await unseenOf('adv-square-comment.pdf'), { comments: 1, attachments: 0 });
+  assertEquals(await unseenOf('adv-square-comment.pdf'), { comments: 1, attachments: 0, filledFields: 0 });
 });
 
 Deno.test('a file attachment annotation and an embedded file are both counted', async () => {
   const bytes = await fixture('adv-attachments.pdf');
   assertEquals(await inspectPdf(bytes), { ok: true, pageCount: 1, embeddedFiles: 1 });
-  assertEquals(await unseenOf('adv-attachments.pdf'), { comments: 0, attachments: 1 });
+  assertEquals(await unseenOf('adv-attachments.pdf'), { comments: 0, attachments: 1, filledFields: 0 });
 });
 
 Deno.test('a dynamic XFA form is refused, not read as its "please wait" page', async () => {
@@ -261,11 +263,11 @@ Deno.test('a page whose type the long edge shrinks past reading is flagged small
 // ── the second adversarial pass's breaks (CUL-3028), each pinned loud ────────────────
 
 Deno.test('a FreeText note whose appearance draws nothing still counts', async () => {
-  assertEquals(await unseenOf('adv2-freetext-empty-appearance.pdf'), { comments: 1, attachments: 0 });
+  assertEquals(await unseenOf('adv2-freetext-empty-appearance.pdf'), { comments: 1, attachments: 0, filledFields: 0 });
 });
 
 Deno.test('a popup with words different from its counted parent counts as well', async () => {
-  assertEquals(await unseenOf('adv2-popup-different-words.pdf'), { comments: 2, attachments: 0 });
+  assertEquals(await unseenOf('adv2-popup-different-words.pdf'), { comments: 2, attachments: 0, filledFields: 0 });
 });
 
 Deno.test('an XFA form is refused whether /NeedsRendering is indirect or absent', async () => {
@@ -284,5 +286,5 @@ Deno.test('type shrunk to fit on a letter page is flagged smallPrint by its glyp
 });
 
 Deno.test('a media annotation counts as an attachment: its poster is drawn, its media is not', async () => {
-  assertEquals(await unseenOf('adv2-screen-media.pdf'), { comments: 0, attachments: 1 });
+  assertEquals(await unseenOf('adv2-screen-media.pdf'), { comments: 0, attachments: 1, filledFields: 0 });
 });

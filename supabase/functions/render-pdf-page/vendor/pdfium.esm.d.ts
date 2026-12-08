@@ -47,6 +47,8 @@ export interface PdfiumModule {
   _FPDFAnnot_GetSubtype(annot: number): number;
   _FPDFAnnot_GetStringValue(annot: number, keyPtr: number, buffer: number, bufferLength: number): number;
   _FPDFAnnot_HasKey(annot: number, keyPtr: number): number;
+  _FPDFAnnot_GetFormFieldType(form: number, annot: number): number;
+  _FPDFAnnot_GetFormFieldValue(form: number, annot: number, buffer: number, bufferLength: number): number;
   _FPDFAnnot_GetLinkedAnnot(annot: number, keyPtr: number): number;
 }
 
