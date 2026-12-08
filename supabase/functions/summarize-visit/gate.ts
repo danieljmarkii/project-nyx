@@ -116,7 +116,8 @@ export async function readOwnership(
 ): Promise<Owned | 'not_found'> {
   if (typeof visitId !== 'string' || !UUID.test(visitId)) return 'not_found'
   try {
-    const v = await admin.from('vet_visits').select('id, pet_id, deleted_at').eq('id', visitId).maybeSingle()
+    // visit-read: anyContact — the one visit the owner tapped, by id, whatever its channel: a call's notes are summarized too
+    const v = await admin.from('vet_visits').select('id, pet_id, deleted_at').eq('id', visitId).is('deleted_at', null).maybeSingle()
     const visit = v.data as { id?: string; pet_id?: string; deleted_at?: string | null } | null
     if (v.error || !visit || visit.deleted_at !== null || typeof visit.pet_id !== 'string') return 'not_found'
     const p = await admin.from('pets').select('id, user_id, name').eq('id', visit.pet_id).eq('user_id', uid).maybeSingle()

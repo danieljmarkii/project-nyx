@@ -391,6 +391,28 @@ const ALLOWED: Record<string, { kinds: readonly Kind[]; why: string }> = {
       'the kept copy and the target are each checked to be the caller\'s and the same pet\'s. ' +
       'Provenance only (113\'s freeze lets nothing else move); it counts nothing.',
   },
+  // ── The visit summary (CUL-3024; visit summary spec §7.2, §7.4; vet visits AC 10 as
+  //    amended by ruling O2, 2026-12-08: "except on the owner's tap, by the visit summary") ──
+  'supabase/functions/summarize-visit/gate.ts': {
+    kinds: ['table'],
+    why:
+      'Ownership before permission (§7.2 step 1): the tapped visit by id, `id, pet_id, deleted_at` ' +
+      'only, live only. An id check that answers yes or no; no visit field reaches anything.',
+  },
+  'supabase/functions/summarize-visit/sources.ts': {
+    kinds: ['table', 'column'],
+    why:
+      'The one excused READER of a visit\'s words (AC 10 as amended, O2): after permission, the ' +
+      'tapped visit\'s notes, questions, date and reason, its live bookings\' questions, and the ' +
+      'vet_documents linked to it (`vet_visit_id`), each by the pinned columns below. The words ' +
+      'go to the model and back as quotes; nothing is counted and no engine reads the result (I6).',
+  },
+  'supabase/functions/summarize-visit/index.ts': {
+    kinds: ['column'],
+    why:
+      'Writes, reads and deletes vet_visit_summaries by its key, `vet_visit_id`. The key of the ' +
+      'summary row, never a read of a visit table.',
+  },
   'supabase/functions/report-visit-link/io.ts': {
     kinds: ['table'],
     why:
@@ -557,7 +579,9 @@ function walk(dir: string, out: string[] = []): string[] {
     if (SKIP_DIRS.has(e.name)) continue;
     const abs = path.join(dir, e.name);
     if (e.isDirectory()) walk(abs, out);
-    else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) out.push(abs);
+    // `*.testutil.ts` is a test-only helper (no shipping file imports one: the Deno suites'
+    // fakes and fixtures, CUL-3024), so it is skipped like a test file.
+    else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name) && !/\.testutil\.ts$/.test(e.name)) out.push(abs);
   }
   return out;
 }
@@ -1502,5 +1526,193 @@ describe('the tombstone and hard-delete detectors, proven by planted violations 
       '',
     ].join('\n'));
     expect(scanVisitHardDeletes(root).sort()).toEqual(['lib/a.ts', 'lib/b.ts', 'lib/d.ts']);
+  });
+});
+
+
+// ── The visit summary's sources: one reader, pinned (CUL-3024; spec §7.4, I6) ─────────────
+//
+// §7.4: this guard "gains `vet_documents` and the new table, names `summarize-visit` as their one
+// reader with pinned columns, and gains column pins for `generate-report` and `report-visit-link`,
+// which today may add `notes` to a select without failing the build." So:
+//   1. `vet_visit_summaries` is read, written or deleted by ONE file in the whole product tree.
+//      (PR-06's screens fetch through the function; a client read would register here first.)
+//   2. On the server, `vet_documents` is read only by the summary's source module and by the
+//      report's link-only pull. A third server reader of a clinic's paperwork reds.
+//   3. Every server read of a visit, a booking or a document names its columns, and each read
+//      matches ONE of its file's sanctioned sets exactly. `notes`, `questions`, `title` and
+//      `storage_path` appear only in summarize-visit's sets.
+//   4. The engines, the report and the share links never name the summary table at all (I6).
+//
+// Blind spots, stated (C-38): the extractor's (vetTableSelects' shape: the first literal
+// `.select(` before the next `.from(`); an embed from another table is invisible; a read through
+// a variable table name is DYNAMIC_FROM_ALLOWED's to judge; Storage is not a table and the key
+// shape check is `_shared/storageKey.ts`'s guard.
+
+const SUMMARY_TABLES = 'vet_documents|vet_visit_summaries';
+const SUMMARY_TABLE_RE = new RegExp(`\\.from\\(\\s*['"\`](${SUMMARY_TABLES})['"\`]\\s*\\)|\\b(?:FROM|INTO|JOIN|UPDATE)\\s+(${SUMMARY_TABLES})\\b`, 'g');
+
+/** Which of the two tables each product file reaches, by shape (comments blanked). */
+export function scanSummaryTables(root: string, dirs: readonly string[]): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const abs of dirs.flatMap((d) => walk(path.join(root, d)))) {
+    const src = blankComments(fs.readFileSync(abs, 'utf8'));
+    const tables = new Set<string>();
+    for (const m of src.matchAll(SUMMARY_TABLE_RE)) tables.add(m[1] ?? m[2]);
+    if (tables.size > 0) out[path.relative(root, abs).split(path.sep).join('/')] = [...tables].sort();
+  }
+  return out;
+}
+
+const SUMMARY_TABLE_READERS: Record<string, readonly string[]> = {
+  'supabase/functions/summarize-visit/index.ts': ['vet_visit_summaries'],
+};
+const SERVER_DOCUMENT_READERS: Record<string, readonly string[]> = {
+  'supabase/functions/summarize-visit/sources.ts': ['vet_documents'],
+  'supabase/functions/summarize-visit/index.ts': ['vet_visit_summaries'],
+  'supabase/functions/generate-report/index.ts': ['vet_documents'],
+};
+
+/** Every `.from('<table>')` for the pinned tables, with its op and its select list. */
+export function pinnedReads(src: string): { table: string; op: string; columns: string | null }[] {
+  const out: { table: string; op: string; columns: string | null }[] = [];
+  const re = /\.from\(\s*['"`](vet_visits|vet_appointments|vet_documents|vet_visit_summaries)['"`]\s*\)/g;
+  for (const m of src.matchAll(re)) {
+    const rest = src.slice((m.index ?? 0) + m[0].length);
+    const next = rest.search(/\.from\(/);
+    const chain = next === -1 ? rest : rest.slice(0, next);
+    const op = /^\s*\.(select|upsert|insert|update|delete)\(/.exec(chain)?.[1] ?? 'select';
+    const sel = op === 'select' ? /\.select\(\s*(['"`])([^'"`]*)\1/.exec(chain) : null;
+    out.push({ table: m[1], op, columns: sel ? sel[2] : null });
+  }
+  return out;
+}
+
+const sorted = (cols: string) => cols.split(',').map((c) => c.trim()).filter(Boolean).sort();
+
+/** Each file's sanctioned column sets per table. A read must equal ONE set. */
+const PINNED_COLUMNS: Record<string, Record<string, readonly (readonly string[])[]>> = {
+  'supabase/functions/summarize-visit/gate.ts': {
+    vet_visits: [['id', 'pet_id', 'deleted_at']],
+  },
+  'supabase/functions/summarize-visit/sources.ts': {
+    // The clinic and vet name columns are never selected (§7.2 step 3).
+    vet_visits: [['notes', 'questions', 'visited_at', 'reason']],
+    vet_appointments: [['id', 'questions']],
+    vet_documents: [['id', 'document_group_id', 'title', 'kind', 'storage_path', 'mime_type', 'page_index']],
+  },
+  'supabase/functions/summarize-visit/index.ts': {
+    vet_visit_summaries: [['lines', 'manifest', 'read_document_ids', 'updated_at']],
+  },
+  // §7.4's two pins: the report and the share link's write, which may never add notes.
+  'supabase/functions/generate-report/index.ts': {
+    vet_visits: [['id', 'visited_at', 'channel', 'reason', 'clinic_name', 'vet_name']],
+    vet_documents: [['id', 'vet_visit_id']],
+  },
+  'supabase/functions/report-visit-link/io.ts': {
+    vet_visits: [['id']],
+    vet_appointments: [['id']],
+  },
+};
+
+const OWNER_WORD_COLUMNS = ['notes', 'questions', 'title', 'storage_path'];
+
+/** The engines, the report and every share link never name the summary table (I6). */
+const NEVER_NAMES_SUMMARY = [
+  'supabase/functions/generate-signal',
+  'supabase/functions/generate-report',
+  'supabase/functions/report-visit-link',
+  'supabase/functions/ask',
+];
+
+describe('CUL-3024 §7.4 — the visit summary\'s sources have one reader, by pinned columns', () => {
+  const all = scanSummaryTables(ROOT, SCAN_DIRS);
+  const server = scanSummaryTables(ROOT, ['supabase/functions']);
+
+  it('finds the readers it must find (non-vacuity)', () => {
+    expect(all['supabase/functions/summarize-visit/index.ts']).toEqual(['vet_visit_summaries']);
+    expect(server['supabase/functions/summarize-visit/sources.ts']).toEqual(['vet_documents']);
+    expect(server['supabase/functions/generate-report/index.ts']).toEqual(['vet_documents']);
+  });
+
+  it('vet_visit_summaries has exactly one reader in the product tree', () => {
+    const readers = Object.entries(all).filter(([, t]) => t.includes('vet_visit_summaries')).map(([f]) => f).sort();
+    expect(readers).toEqual(Object.keys(SUMMARY_TABLE_READERS).sort());
+  });
+
+  it('on the server, vet_documents is read only where registered', () => {
+    expect(server).toEqual(SERVER_DOCUMENT_READERS);
+  });
+
+  it('every pinned file\'s read names one sanctioned column set, never `*` and never none', () => {
+    for (const [file, pins] of Object.entries(PINNED_COLUMNS)) {
+      const reads = pinnedReads(blankComments(fs.readFileSync(path.join(ROOT, file), 'utf8'))).filter((r) => r.op === 'select');
+      expect(reads.length).toBeGreaterThan(0);
+      for (const r of reads) {
+        expect({ file, table: r.table, columns: r.columns }).toEqual(expect.objectContaining({ columns: expect.any(String) }));
+        const sets = (pins[r.table] ?? []).map((s) => [...s].sort());
+        expect({ file, table: r.table, cols: sorted(r.columns as string) }).toEqual({
+          file, table: r.table, cols: sets.find((s) => JSON.stringify(s) === JSON.stringify(sorted(r.columns as string))) ?? ['<not a sanctioned set>'],
+        });
+      }
+    }
+  });
+
+  it('every server read of a visit, booking or document is pinned, so a new one must be argued here', () => {
+    const unpinned: string[] = [];
+    for (const abs of walk(path.join(ROOT, 'supabase/functions'))) {
+      const rel = path.relative(ROOT, abs).split(path.sep).join('/');
+      if (rel === SHELL) continue; // the Signal shell has its own pin above
+      const reads = pinnedReads(blankComments(fs.readFileSync(abs, 'utf8'))).filter((r) => r.op === 'select');
+      if (reads.length > 0 && !(rel in PINNED_COLUMNS)) unpinned.push(rel);
+    }
+    expect(unpinned).toEqual([]);
+  });
+
+  it('owner words (notes, questions, titles, paths) are selected only by the summary\'s source module', () => {
+    for (const [file, pins] of Object.entries(PINNED_COLUMNS)) {
+      if (file === 'supabase/functions/summarize-visit/sources.ts') continue;
+      for (const sets of Object.values(pins)) {
+        for (const set of sets) for (const c of OWNER_WORD_COLUMNS) expect({ file, has: set.includes(c) }).toEqual({ file, has: false });
+      }
+    }
+  });
+
+  it('the engines, the report and the share links never name the summary table (I6)', () => {
+    const offenders: string[] = [];
+    for (const dir of NEVER_NAMES_SUMMARY) {
+      for (const abs of walk(path.join(ROOT, dir))) {
+        if (/vet_visit_summaries/.test(blankComments(fs.readFileSync(abs, 'utf8')))) {
+          offenders.push(path.relative(ROOT, abs));
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('the extractor sees a widened list, a star, a write and a missing select (proven)', () => {
+    expect(pinnedReads(`a.from('vet_visits').select('id, notes')`)).toEqual([{ table: 'vet_visits', op: 'select', columns: 'id, notes' }]);
+    expect(pinnedReads(`a.from('vet_documents').select('*')`)).toEqual([{ table: 'vet_documents', op: 'select', columns: '*' }]);
+    expect(pinnedReads(`a.from('vet_visit_summaries').delete().eq('x', 1)`)).toEqual([{ table: 'vet_visit_summaries', op: 'delete', columns: null }]);
+    expect(pinnedReads(`a.from('vet_documents').eq('x', 1); b.from('events').select('id')`)).toEqual([{ table: 'vet_documents', op: 'select', columns: null }]);
+  });
+
+  describe('the table scan, proven on a fixture tree (C-18)', () => {
+    let root: string;
+    beforeEach(() => {
+      root = createFixtureRoot('summary-readers', ['lib', 'supabase/functions/generate-signal', 'supabase/functions/ask']);
+    });
+    afterEach(() => removeFixtureRoot(root));
+
+    it('FLAGS a client read and an engine read of the summary table, and a server read of documents', () => {
+      writeFixture(root, 'lib/visitSummary.ts', `export const r = (sb) => sb.from('vet_visit_summaries').select('lines')\n`);
+      writeFixture(root, 'supabase/functions/generate-signal/x.ts', `const r = sb.from('vet_documents').select('id')\n`);
+      writeFixture(root, 'supabase/functions/ask/y.ts', `// vet_visit_summaries in a comment is not a read\nconst t = 'select * FROM vet_visit_summaries'\n`);
+      expect(scanSummaryTables(root, SCAN_DIRS)).toEqual({
+        'lib/visitSummary.ts': ['vet_visit_summaries'],
+        'supabase/functions/ask/y.ts': ['vet_visit_summaries'],
+        'supabase/functions/generate-signal/x.ts': ['vet_documents'],
+      });
+    });
   });
 });

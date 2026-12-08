@@ -128,6 +128,8 @@ Deno.test('log capture · no shipping file of this function calls console but lo
     if (!name.endsWith('.ts') || name.endsWith('.test.ts') || name.endsWith('.testutil.ts') || name === 'log.ts') continue
     const src = blankComments(Deno.readTextFileSync(dir + name))
     if (/\bconsole\s*\./.test(src)) offenders.push(name)
+    // A test helper is skipped by guards/visitReaders.test.ts; no shipping file may import one.
+    if (/testutil/.test(src)) offenders.push(`${name} imports a testutil`)
   }
   assertEquals(offenders, [])
 })

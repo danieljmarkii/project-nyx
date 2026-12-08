@@ -50,6 +50,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** The visit's notes, date, reason and questions. Read only after permission (§7.1). */
 export async function readVisitText(admin: SupabaseClient, visitId: string, petId: string): Promise<VisitText | 'not_found'> {
   try {
+    // visit-read: anyContact — the one visit the owner tapped, read after permission, whatever its channel
     const v = await admin.from('vet_visits').select('notes, questions, visited_at, reason')
       .eq('id', visitId).eq('pet_id', petId).is('deleted_at', null).maybeSingle()
     const visit = v.data as { notes?: unknown; questions?: unknown; visited_at?: unknown; reason?: unknown } | null
@@ -88,13 +89,13 @@ export interface FileRow {
   page_index: number
 }
 
-const FILE_COLUMNS = 'id, document_group_id, title, kind, storage_path, mime_type, page_index'
-
+// Both file reads name the same seven columns, as literals so guards/visitReaders.test.ts
+// can pin them.
 /** Every live file linked to this visit, of this pet: for the left-out list and group
  *  expansion. */
 export async function readLinkedFiles(admin: SupabaseClient, visitId: string, petId: string): Promise<FileRow[] | null> {
   try {
-    const r = await admin.from('vet_documents').select(FILE_COLUMNS)
+    const r = await admin.from('vet_documents').select('id, document_group_id, title, kind, storage_path, mime_type, page_index')
       .eq('vet_visit_id', visitId).eq('pet_id', petId).is('deleted_at', null)
       .order('document_group_id', { ascending: true }).order('page_index', { ascending: true })
     if (r.error || !Array.isArray(r.data)) return null
@@ -115,7 +116,7 @@ export async function readTickedFiles(
   const ids = ticked.filter((id) => typeof id === 'string' && UUID.test(id))
   if (ids.length === 0) return []
   try {
-    const r = await admin.from('vet_documents').select(FILE_COLUMNS)
+    const r = await admin.from('vet_documents').select('id, document_group_id, title, kind, storage_path, mime_type, page_index')
       .in('id', ids).eq('vet_visit_id', visitId).eq('pet_id', petId).is('deleted_at', null)
     if (r.error || !Array.isArray(r.data)) return null
     const rows = (r.data as FileRow[]).filter((d) => isStorageKeyFor(petId, d))
