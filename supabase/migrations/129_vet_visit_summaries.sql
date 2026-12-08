@@ -37,7 +37,9 @@
 -- A line may carry ONLY these keys (rls-privacy-reviewer pass 1, residual 1:
 -- a word stored under any other key was invisible to the triggers):
 --   source       'notes' | 'question' | 'file'
---   kind         a token, ^[a-z_]{1,32}$ (the line type; never prose)
+--   kind         one of 'call', 'found', 'decided', 'question', 'answer',
+--                'opinion', 'file' (the line type; a closed list, so it can
+--                never carry words)
 --   quote        the verbatim span, 3 to 2,000 characters; required on notes
 --                and question lines
 --   label        a verbatim noun span (I1: a group's label), 3 to 200
@@ -45,16 +47,21 @@
 --                like the quote
 --   start, end   numbers (a character span in the notes)
 --   page         a number (a PDF page)
---   question_id  ^[A-Za-z0-9_-]{1,64}$
---   document_id  a uuid in read_document_ids
+--   question_id  the id of a question the visit holds (on the visit or a live
+--                booking of its pet), matched exactly at write
+--   document_id  a uuid in read_document_ids; on file lines only
 --   unchecked    a boolean (read from a picture; §7.3)
 -- Fixed lines (the gaps, I4's line, the empty visit line, the footer) are
 -- drawn by code and never stored (I3). note_quotes and question_quotes are
 -- DERIVED from every notes or question line's quote AND label by §2 on every
 -- write, so a writer cannot store owner words the removal triggers do not
--- watch. The manifest holds no free text: every string in it is an id, a hash
--- or a token (^[A-Za-z0-9_:./+=-]{0,128}$), so a title or a note can never
--- ride there.
+-- watch. The manifest holds no free text (rls-privacy-reviewer pass 2): at
+-- every depth, every object key is one of a closed list (MANIFEST_KEYS in §2)
+-- and every string is a uuid, a lowercase hex hash (optionally 'sha256:') or
+-- one of a closed list of status tokens. A title or a note cannot ride there
+-- in the clear. Words deliberately ENCODED as hex by a server writer are not
+-- caught by any pattern; the server is trusted not to do that, and its
+-- validator (PR-04) writes only hashes of bytes it read.
 --
 -- WHY QUESTIONS COUNT TOO (the PM's go, choice 1)
 -- ------------------------------------------------------------
@@ -316,7 +323,10 @@ COMMENT ON FUNCTION public.visit_summary_quotes_found(uuid, text[], text[]) IS
 --   (a) The key never moves: vet_visit_id and pet_id are fixed on UPDATE.
 --   (b) The lines are well formed (the shape in the header), and note_quotes
 --       and question_quotes are rebuilt from them; the writer's arrays are
---       ignored. A line carries only the header's keys, each of its type;
+--       ignored. A line carries only the header's keys, each of its type
+--       (kind from a closed list, document_id on file lines only,
+--       question_id on question lines only, naming a question the visit
+--       holds);
 --       a quote is 3 to 2,000 characters and a label 3 to 200 (short quotes,
 --       §7.4; a one-character quote would match any later notes). Every
 --       manifest string is an id, a hash or a token.
@@ -375,7 +385,11 @@ BEGIN
                               'page', 'question_id', 'document_id', 'unchecked'))
         OR coalesce(l ->> 'source', '') NOT IN ('notes', 'question', 'file')
         OR (l ? 'kind' AND NOT CASE WHEN jsonb_typeof(l -> 'kind') = 'string'
-                                    THEN (l ->> 'kind') ~ '^[a-z_]{1,32}$' ELSE false END)
+                                    THEN (l ->> 'kind') IN ('call', 'found', 'decided', 'question',
+                                                            'answer', 'opinion', 'file')
+                                    ELSE false END)
+        OR (l ? 'document_id' AND l ->> 'source' IS DISTINCT FROM 'file')
+        OR (l ? 'question_id' AND l ->> 'source' IS DISTINCT FROM 'question')
         OR (l ? 'quote' AND NOT CASE WHEN jsonb_typeof(l -> 'quote') = 'string'
                                      THEN length(btrim(l ->> 'quote')) >= 3 AND length(l ->> 'quote') <= 2000
                                      ELSE false END)
@@ -387,7 +401,7 @@ BEGIN
         OR (l ? 'page' AND jsonb_typeof(l -> 'page') IS DISTINCT FROM 'number')
         OR (l ? 'unchecked' AND jsonb_typeof(l -> 'unchecked') IS DISTINCT FROM 'boolean')
         OR (l ? 'question_id' AND NOT CASE WHEN jsonb_typeof(l -> 'question_id') = 'string'
-                                           THEN (l ->> 'question_id') ~ '^[A-Za-z0-9_-]{1,64}$' ELSE false END)
+                                           THEN length(l ->> 'question_id') BETWEEN 1 AND 64 ELSE false END)
         OR (l ->> 'source' IN ('notes', 'question') AND NOT (l ? 'quote'))
         -- The cast sits behind a CASE: OR does not promise its order, and a
         -- bad string must refuse here, not throw a cast error that quotes it.
@@ -399,11 +413,19 @@ BEGIN
               ELSE false
             END)
   ) OR EXISTS (
-    -- The manifest carries ids, hashes and tokens, never free text.
+    -- The manifest carries ids, hashes and closed tokens, never free text:
+    -- every value at every depth (strict $.** reaches nested arrays and
+    -- objects) and every object key at every depth.
     SELECT 1
-      FROM jsonb_path_query(NEW.manifest, 'strict $.**') leaf
-     WHERE jsonb_typeof(leaf) = 'string'
-       AND (leaf #>> '{}') !~ '^[A-Za-z0-9_:./+=-]{0,128}$'
+      FROM jsonb_path_query(NEW.manifest, 'strict $.**') node
+     WHERE (jsonb_typeof(node) = 'string'
+            AND (node #>> '{}') !~ '^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(sha256:)?[0-9a-f]{16,128})$'
+            AND (node #>> '{}') NOT IN ('read', 'left_out', 'new', 'cut', 'refused', 'notes', 'questions', 'photo', 'pdf'))
+        OR (jsonb_typeof(node) = 'object'
+            AND EXISTS (SELECT 1 FROM jsonb_object_keys(node) k
+                         WHERE k NOT IN ('notes', 'questions', 'appointment', 'files', 'id', 'hash',
+                                         'status', 'kind', 'pages', 'pages_read', 'page_count',
+                                         'bytes', 'version')))
   ) INTO v_bad;
   IF v_bad THEN
     RAISE EXCEPTION 'vet_visit_summaries: a line is malformed'
@@ -462,6 +484,30 @@ BEGIN
     ORDER BY a.id
       FOR SHARE;
   IF NOT public.visit_summary_quotes_found(NEW.vet_visit_id, NEW.note_quotes, NEW.question_quotes) THEN
+    RAISE EXCEPTION 'vet_visit_summaries: source_gone'
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  -- Every question_id names a question the visit holds now, on the visit or a
+  -- live booking of its pet, so the field can carry an id and nothing else.
+  IF EXISTS (
+    SELECT 1
+      FROM jsonb_array_elements(NEW.lines) l
+     WHERE l ? 'question_id'
+       AND NOT EXISTS (
+         SELECT 1
+           FROM (
+             SELECT v.questions FROM public.vet_visits v WHERE v.id = NEW.vet_visit_id
+             UNION ALL
+             SELECT a.questions FROM public.vet_appointments a
+              WHERE a.vet_visit_id = NEW.vet_visit_id
+                AND a.deleted_at IS NULL
+                AND a.pet_id = NEW.pet_id
+           ) src
+           CROSS JOIN LATERAL jsonb_array_elements(
+             CASE WHEN jsonb_typeof(src.questions) = 'array' THEN src.questions ELSE '[]'::jsonb END) q
+          WHERE q ->> 'id' = l ->> 'question_id')
+  ) THEN
     RAISE EXCEPTION 'vet_visit_summaries: source_gone'
       USING ERRCODE = 'check_violation';
   END IF;

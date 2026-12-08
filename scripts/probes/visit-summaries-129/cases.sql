@@ -327,7 +327,7 @@ SELECT probe('W24 a manifest of ids, hashes and tokens is accepted', 'service_ro
   $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
      VALUES ('aaaaaaaa-1111-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-0000000000a1',
              '[{"source":"notes","kind":"decided","quote":"two weeks","start":10,"end":19,"unchecked":false}]',
-             '{"notes":{"hash":"sha256:9f86d081884c7d65","read":true},"files":[{"id":"aaaaaaaa-3333-4000-8000-0000000000f4","pages":10,"status":"left_out"}]}', 'm', 'v1')$s$,
+             '{"notes":{"hash":"sha256:9f86d081884c7d65","status":"read"},"files":[{"id":"aaaaaaaa-3333-4000-8000-0000000000f4","pages":10,"status":"left_out"}]}', 'm', 'v1')$s$,
   $c$SELECT left_on('aaaaaaaa-1111-4000-8000-000000000003')$c$, 'ok:1');
 SELECT probe('W25 another pet''s booking linked to the visit cannot keep a quote alive', 'postgres', NULL,
   $s$INSERT INTO public.vet_appointments (id, pet_id, vet_visit_id, reason, questions) VALUES
@@ -340,6 +340,45 @@ SELECT probe('W25 another pet''s booking linked to the visit cannot keep a quote
 SELECT probe('W26 the booking moved to another pet', 'service_role', NULL,
   $s$UPDATE public.vet_appointments SET pet_id = 'aaaaaaaa-0000-4000-8000-0000000000a2' WHERE id = 'aaaaaaaa-2222-4000-8000-000000000002'$s$,
   $c$SELECT left_on('aaaaaaaa-1111-4000-8000-000000000002')$c$, 'ok:0');
+
+-- rls-privacy-reviewer pass 2: words in fields the triggers do not track.
+SELECT probe('W27 document_id on a notes line is refused', 'service_role', NULL,
+  $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
+     VALUES ('aaaaaaaa-1111-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-0000000000a1',
+             '[{"source":"notes","quote":"two weeks","document_id":"Recheck in two weeks"}]', '{}', 'm', 'v1')$s$,
+  $c$SELECT 'x'$c$, '23514');
+SELECT probe('W28 a manifest key carrying words is refused', 'service_role', NULL,
+  $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
+     VALUES ('aaaaaaaa-1111-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-0000000000a1',
+             '[{"source":"notes","quote":"two weeks"}]', '{"files":[{"Recheck in two weeks":1}]}', 'm', 'v1')$s$,
+  $c$SELECT 'x'$c$, '23514');
+SELECT probe('W29 a kind of joined words is refused', 'service_role', NULL,
+  $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
+     VALUES ('aaaaaaaa-1111-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-0000000000a1',
+             '[{"source":"notes","quote":"two weeks","kind":"recheck_in_two_weeks"}]', '{}', 'm', 'v1')$s$,
+  $c$SELECT 'x'$c$, '23514');
+SELECT probe('W30 a manifest token of joined words is refused', 'service_role', NULL,
+  $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
+     VALUES ('aaaaaaaa-1111-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-0000000000a1',
+             '[{"source":"notes","quote":"two weeks"}]', '{"notes":{"status":"Recheck_in_two_weeks"}}', 'm', 'v1')$s$,
+  $c$SELECT 'x'$c$, '23514');
+SELECT probe('W31 a question_id the visit does not hold is refused', 'service_role', NULL,
+  $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
+     VALUES ('aaaaaaaa-1111-4000-8000-000000000002', 'aaaaaaaa-0000-4000-8000-0000000000a1',
+             '[{"source":"question","quote":"Probably food","question_id":"Start-metronidazole-twice-daily"}]', '{}', 'm', 'v1')
+     ON CONFLICT (vet_visit_id) DO UPDATE SET lines = EXCLUDED.lines, read_document_ids = '{}'$s$,
+  $c$SELECT 'x'$c$, '23514');
+SELECT probe('W32 a question_id the booking holds is accepted', 'service_role', NULL,
+  $s$UPDATE public.vet_visit_summaries
+        SET lines = '[{"source":"question","kind":"answer","quote":"Probably food","question_id":"q2"}]', read_document_ids = '{}'
+      WHERE vet_visit_id = 'aaaaaaaa-1111-4000-8000-000000000002'$s$,
+  $c$SELECT lines->0->>'question_id' FROM public.vet_visit_summaries WHERE vet_visit_id = 'aaaaaaaa-1111-4000-8000-000000000002'$c$, 'ok:q2');
+-- q1 is a question V really holds, so only the notes-line rule can refuse this.
+SELECT probe('W33 question_id on a notes line is refused', 'service_role', NULL,
+  $s$UPDATE public.vet_visit_summaries
+        SET lines = '[{"source":"notes","quote":"Call if she stops eating","question_id":"q1"}]', read_document_ids = '{}'
+      WHERE vet_visit_id = 'aaaaaaaa-1111-4000-8000-000000000001'$s$,
+  $c$SELECT 'x'$c$, '23514');
 
 -- ── C: clients ──────────────────────────────────────────────────────────
 SELECT probe('C1 the owner cannot insert', 'authenticated', :A,

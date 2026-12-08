@@ -19,7 +19,9 @@ Dispatched BUILD row, [CUL-3023](https://linear.app/projectnyx/issue/CUL-3023), 
 
 ## Proof
 
-A PG16 replay in `scripts/probes/visit-summaries-129/`: 64 cases, the five Done-when attacks among them, plus eight two-session races (four sources, each order). The mutation set killed all 42 mutants. The first run left four survivors, and each one exposed a case too weak to tell the mutant apart; those cases were tightened. `guards/visitSummaryRemoval.test.ts` is CI's half: it pins the triggers and arms as text, and reds when a later migration undoes any of them.
+A PG16 replay in `scripts/probes/visit-summaries-129/`: 79 cases, the five Done-when attacks among them, plus eight two-session races (four sources, each order). The mutation set kills all 53 mutants. Each surviving mutant along the way exposed a case too weak to tell it apart, and the case was tightened.
+
+The `rls-privacy-reviewer` ran its two passes, the cap, and returned PASS with residuals both times; none of the five attacks ever left a row. Pass 1 found that words could be stored outside the tracked quote, and that another pet's booking could keep a quote alive. Pass 2 found four more fields that could carry words (`document_id` on a non-file line, manifest keys, and the free-form tokens). All of these are closed in this PR: a fixed key list, closed value lists, question ids that must exist, and a manifest of ids and hashes only. What stays open is stated in the file and filed: replacing a file's stored bytes ([CUL-3043](https://linear.app/projectnyx/issue/CUL-3043), PR-04's to close), the server role's TRUNCATE ([CUL-3044](https://linear.app/projectnyx/issue/CUL-3044)), words a server deliberately hex-encodes, and very short quotes (a 3-character floor here; PR-04 may raise it). `guards/visitSummaryRemoval.test.ts` is CI's half: it pins the triggers and arms as text, and reds when a later migration undoes any of them.
 
 ## Teach
 
