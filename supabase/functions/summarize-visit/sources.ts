@@ -171,15 +171,46 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** Raw bytes through the checked door, for measuring, sniffing and hashing only. Never sent. */
-export async function rawBytes(admin: SupabaseClient, petId: string, d: FileRow): Promise<Uint8Array | null> {
+/** Raw bytes through the checked door, for measuring, sniffing and hashing only. Never sent.
+ *  `gone` is a CERTAIN absence: the key fails its shape, or Storage answers not found. Any
+ *  other failure is `unknown`, which never deletes a stored summary (rls-privacy-reviewer,
+ *  CUL-3024 finding 1: a Storage blip must not cost the owner a summary). */
+export type Raw = { bytes: Uint8Array } | { gone: true } | { unknown: true }
+
+function isNotFound(err: unknown): boolean {
+  const e = err as { status?: unknown; statusCode?: unknown; message?: unknown } | null
+  const code = String(e?.statusCode ?? e?.status ?? '')
+  return code === '404' || code === '400' || /not.?found/i.test(String(e?.message ?? ''))
+}
+
+export async function rawBytes(admin: SupabaseClient, petId: string, d: FileRow): Promise<Raw> {
   try {
     const r = await checkedDownload(admin, VET_DOCUMENTS_BUCKET, d.storage_path, vetDocumentShape(petId, d.id))
-    if (r.error || !r.data) return null
-    return new Uint8Array(await r.data.arrayBuffer())
+    if (r.refused) return { gone: true }
+    if (r.error || !r.data) return isNotFound(r.error) ? { gone: true } : { unknown: true }
+    return { bytes: new Uint8Array(await r.data.arrayBuffer()) }
   } catch {
-    return null
+    return { unknown: true }
   }
+}
+
+// What a metadata-stripping transform must not hand back: a JPEG APP1 Exif segment, or a
+// PNG eXIf / text chunk. The strip rests on the platform's transform; this refuses the file
+// in code if the platform ever returns metadata (rls-privacy-reviewer residual, CUL-3024).
+const EXIF_JPEG = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00] // "Exif\0\0"
+const PNG_META = ['eXIf', 'tEXt', 'iTXt', 'zTXt']
+
+function indexOfBytes(hay: Uint8Array, needle: readonly number[]): number {
+  outer: for (let i = 0; i + needle.length <= hay.length; i++) {
+    for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer
+    return i
+  }
+  return -1
+}
+
+export function carriesMetadata(bytes: Uint8Array): boolean {
+  if (indexOfBytes(bytes, EXIF_JPEG) >= 0) return true
+  return PNG_META.some((t) => indexOfBytes(bytes, [...t].map((c) => c.charCodeAt(0))) >= 0)
 }
 
 export interface Picture {
@@ -194,8 +225,9 @@ export async function readPicture(admin: SupabaseClient, petId: string, d: FileR
   // The stored type routes nothing; it must agree with the bytes, and only the two types
   // the transform takes are read in this row.
   if (d.mime_type !== 'image/jpeg' && d.mime_type !== 'image/png') return 'file_unsupported'
-  const raw = await rawBytes(admin, petId, d)
-  if (!raw || raw.length === 0) return 'file_unreadable'
+  const got = await rawBytes(admin, petId, d)
+  if (!('bytes' in got) || got.bytes.length === 0) return 'file_unreadable'
+  const raw = got.bytes
   if (raw.length > MAX_FILE_BYTES) return 'file_limit'
   const kind = sniff(raw)
   if (kind !== d.mime_type) return 'file_unsupported'
@@ -208,6 +240,7 @@ export async function readPicture(admin: SupabaseClient, petId: string, d: FileR
     const out = new Uint8Array(await t.data.arrayBuffer())
     const sent = sniff(out)
     if (sent !== 'image/jpeg' && sent !== 'image/png' && sent !== 'image/webp') return 'file_unreadable'
+    if (carriesMetadata(out)) return 'file_unreadable'
     const data = bytesToBase64(out)
     if (data.length > MAX_IMAGE_BASE64) return 'file_unreadable'
     return { document_id: d.id, hash, bytes: raw.length, image: { data, mediaType: sent } }
@@ -216,10 +249,13 @@ export async function readPicture(admin: SupabaseClient, petId: string, d: FileR
   }
 }
 
-/** The hash of a file's bytes as they are now, or null when it cannot be read. */
-export async function currentHash(admin: SupabaseClient, petId: string, d: FileRow): Promise<string | null> {
-  const raw = await rawBytes(admin, petId, d)
-  return raw && raw.length > 0 ? `sha256:${await sha256Hex(raw)}` : null
+/** The hash of a file's bytes as they are now; 'gone' when certainly absent; null when the
+ *  read failed for any other reason (unknown, never a reason to delete). */
+export async function currentHash(admin: SupabaseClient, petId: string, d: FileRow): Promise<string | 'gone' | null> {
+  const r = await rawBytes(admin, petId, d)
+  if ('gone' in r) return 'gone'
+  if ('unknown' in r) return null
+  return r.bytes.length > 0 ? `sha256:${await sha256Hex(r.bytes)}` : 'gone'
 }
 
 const KIND_TITLES: Record<string, string> = {

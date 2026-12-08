@@ -27,6 +27,13 @@ function isTerminalPeriod(text: string, i: number): boolean {
   const prev = text[i - 1] ?? ''
   const next = text[i + 1] ?? ''
   if (/\d/.test(prev) && /\d/.test(next)) return false
+  // Inside a dotted abbreviation ("p.m", "e.r", "a.m"): a letter right after the period.
+  if (/[A-Za-z]/.test(next)) return false
+  // A period followed by a lowercase word does not start a new sentence ("5 p.m. today",
+  // "go to the e.r. right away", "ok. then give it"). Treating it as one sentence can only
+  // widen a span, never cut a clock off a call (adversarial pass 1, B3).
+  const after = /^[\s"'”’)\]]*([^\s"'”’)\]])/.exec(text.slice(i + 1))
+  if (after && /[a-z0-9]/.test(after[1])) return false
   // The word before the period, letters only.
   let j = i - 1
   while (j >= 0 && /[A-Za-z.]/.test(text[j])) j--
@@ -55,15 +62,34 @@ export function sentenceStart(text: string, pos: number): number {
   return Math.min(s, pos)
 }
 
-/** The end (exclusive) of the sentence holding `pos`: its terminator and any closer after it. */
+/** The end (exclusive) of the sentence holding `pos`: its terminator and any closer after it.
+ *  A line that ends in a colon runs on through the list under it ("Call if:" then "- not
+ *  eating for 24 hrs"), so the list is the sentence (adversarial pass 1, B6). */
 export function sentenceEnd(text: string, pos: number): number {
   let i = Math.max(pos, 0)
   while (i < text.length && !endsAt(text, i)) i++
   if (i >= text.length) return text.length
-  if (text[i] === '\n') return i
+  if (text[i] === '\n') return runOnList(text, i)
   i++
   while (i < text.length && CLOSERS.has(text[i])) i++
   return i
+}
+
+const LIST_ITEM = /^[ \t]*(?:[-*•–]|\d{1,2}[.)])[ \t]+\S/
+
+/** From a line break at `nl`: if the line before ends in ':' take every list line after it. */
+function runOnList(text: string, nl: number): number {
+  if (!/:[ \t]*$/.test(text.slice(text.lastIndexOf('\n', nl - 1) + 1, nl))) return nl
+  let end = nl
+  let at = nl
+  while (at < text.length && text[at] === '\n') {
+    const next = text.indexOf('\n', at + 1)
+    const line = text.slice(at + 1, next === -1 ? text.length : next)
+    if (!LIST_ITEM.test(line)) break
+    end = next === -1 ? text.length : next
+    at = end
+  }
+  return end
 }
 
 /** The next sentence after `end`, or null when the text has none. */
@@ -74,7 +100,10 @@ export function nextSentence(text: string, end: number): { start: number; end: n
   return { start: s, end: sentenceEnd(text, s) }
 }
 
-const CAVEAT_OPENERS = /^(but|unless|if|yet|until)\b/i
+// The spec's five (but, unless, if, yet, until), and the other ways a caveat opens
+// (adversarial pass 1, B7: "However, it should be rechecked" was cut off its opinion).
+// A wider list only keeps more of the owner's words beside an opinion.
+const CAVEAT_OPENERS = /^[(\["'“‘\s]*(?:but|unless|if|yet|until|however|though|although|still|otherwise|except|and if|and but|so if|only if|as long as)\b/i
 
 /**
  * Widen [start, end) to whole sentences. With `caveats`, also take in every following

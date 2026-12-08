@@ -21,7 +21,7 @@ export const CODES = new Set([
   'write_refused', 'bad_request', 'no_summary', 'storage', 'config', 'consent', 'usage',
   'model', 'validate', 'write', 'recheck', 'delete',
   'malformed', 'notes_not_read', 'quote_short', 'quote_long', 'quote_unfound',
-  'file_unknown', 'file_screened', 'opinion_from_file', 'duplicate', 'over_limit',
+  'file_unknown', 'file_screened', 'opinion_from_file', 'duplicate', 'over_limit', 'hearsay',
 ])
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

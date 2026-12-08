@@ -27,6 +27,8 @@ export interface FakeState {
   upsertGuard?: (values: Row) => string | null
   /** Run after each download, so a test can swap bytes mid-request. */
   afterDownload?: (path: string, count: number) => void
+  /** Paths whose download fails with a transient (non-404) error. */
+  flaky?: Set<string>
   uid: string | null
   failTables?: Set<string>
 }
@@ -46,9 +48,9 @@ class Query {
   private op: Call['op'] = 'select'
   private columns = '*'
   private payload: unknown
-  private single = false
+  private one = false
   constructor(private state: FakeState, private table: string) {}
-  select(columns = '*') { this.columns = columns; return this }
+  select(columns = '*') { if (this.op === 'select') this.columns = columns; return this }
   upsert(values: unknown) { this.op = 'upsert'; this.payload = values; return this }
   delete() { this.op = 'delete'; return this }
   eq(col: string, val: unknown) { this.filters.push(['eq', col, val]); return this }
@@ -57,7 +59,8 @@ class Query {
   not() { return this }
   order() { return this }
   range() { return this }
-  maybeSingle() { this.single = true; return this.run() }
+  maybeSingle() { this.one = true; return this.run() }
+  single() { this.one = true; return this.run() }
   then<T>(resolve: (v: { data: unknown; error: unknown }) => T, reject?: (e: unknown) => T) {
     return this.run().then(resolve, reject)
   }
@@ -74,14 +77,14 @@ class Query {
       const stamped = { ...v, updated_at: new Date(1_800_000_000_000 + this.state.calls.length).toISOString() }
       if (i >= 0) rows[i] = stamped
       else rows.push(stamped)
-      return Promise.resolve({ data: null, error: null })
+      return Promise.resolve({ data: this.one ? { updated_at: stamped.updated_at } : null, error: null })
     }
     if (this.op === 'delete') {
       this.state.tables[this.table] = rows.filter((r) => !matches(r, this.filters))
       return Promise.resolve({ data: null, error: null })
     }
     const hit = rows.filter((r) => matches(r, this.filters))
-    if (this.single) return Promise.resolve({ data: hit[0] ?? null, error: null })
+    if (this.one) return Promise.resolve({ data: hit[0] ?? null, error: null })
     return Promise.resolve({ data: hit, error: null })
   }
 }
@@ -108,7 +111,8 @@ export function fakeClient(state: FakeState): SupabaseClient {
           const bytes = obj ? (transform ? obj.transformed ?? obj.raw : obj.raw) : null
           downloads++
           state.afterDownload?.(path, downloads)
-          if (!bytes) return Promise.resolve({ data: null, error: { message: 'not found' } })
+          if (state.flaky?.has(path)) return Promise.resolve({ data: null, error: { message: 'upstream timeout', statusCode: '503' } })
+          if (!bytes) return Promise.resolve({ data: null, error: { message: 'Object not found', statusCode: '404' } })
           return Promise.resolve({ data: new Blob([bytes as Uint8Array<ArrayBuffer>]), error: null })
         },
       }),

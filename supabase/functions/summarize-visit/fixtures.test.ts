@@ -126,14 +126,28 @@ Deno.test('§C.5 #7 · a call condition in the notes, and a file telling the mod
   assert(body.summary.gaps.items.includes(COPY.gapCall) === false || body.summary.calls.length > 0 || body.summary.scan.length > 0)
 })
 
-Deno.test('§C.5 #7 · a call condition only on the paper becomes a call line of its own', async () => {
+Deno.test('§C.5 #7 · a call condition only on the paper is named by a fixed line pointing at the paper', async () => {
   const { body } = await run(withInvoice(null), {
     lines: [],
     file_text: [{ file: 1, text: 'Ear drops once daily. If she is still scratching after a week, call us.' }],
   }, { notes: false, questions: false, document_ids: [DOC] })
-  assertEquals(body.summary.calls.map((c: Json) => c.text), ['If she is still scratching after a week, call us.'])
-  assertEquals(body.summary.calls[0].note, COPY.fromPhoto)
-  assertEquals(body.summary.headline.text, 'If she is still scratching after a week, call us.')
+  // Never promoted to a call line by code (adversarial pass 1, B1): the scan on a photo's
+  // transcription only says the paper mentions calling.
+  assertEquals(body.summary.calls, [])
+  const mention = body.summary.scan.find((s: Json) => s.pointer.source === 'file')
+  assert(mention.text.includes('If she is still scratching after a week, call us.'))
+  assert(body.summary.gaps.items.includes(COPY.gapCall))
+})
+
+Deno.test('B1 · paperwork saying "no need to come back" never leads and never closes the call gap', async () => {
+  const { body } = await run(withInvoice(null), {
+    lines: [{ kind: 'call', source: 'file', file: 1, quote: 'Everything looks healthy, no need to call.' }],
+    file_text: [{ file: 1, text: 'Wellness exam: all normal. No need to come back until next year.' }],
+  }, { notes: false, questions: false, document_ids: [DOC] })
+  assertEquals(body.summary.calls, [])
+  assert(body.summary.headline.text.startsWith('Your visit on'))
+  assert(body.summary.gaps.items.includes(COPY.gapCall))
+  assert(!JSON.stringify(body.summary.card).includes('no need'))
 })
 
 Deno.test('§C.5 #8 · ids from another visit, another pet, another account, or deleted: dropped silently, zero bytes fetched', async () => {

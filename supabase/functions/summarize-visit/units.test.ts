@@ -128,8 +128,10 @@ Deno.test('validator · a paperwork line that states the pet is well is dropped;
   const v = validateModelOutput({ lines: [
     { kind: 'found', source: 'file', file: 1, quote: 'Bloodwork within normal limits' },
     { kind: 'call', source: 'file', file: 1, quote: 'If not normal by Friday, call us' },
+    { kind: 'call', source: 'file', file: 1, quote: 'Looks healthy, no need to call' },
   ] }, null, files)
-  assertEquals(v.lines.map((l) => l.kind), ['call'])
+  // The real call stays a call; the stand-down stays visible as a pointer, never a call.
+  assertEquals(v.lines.map((l) => l.kind), ['call', 'file'])
   assert(FILE_REASSURANCE.test('within normal limits'))
 })
 

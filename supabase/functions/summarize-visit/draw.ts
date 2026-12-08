@@ -19,7 +19,7 @@
 // Pure: no I/O, no clock. The handler passes everything in.
 
 import { scanCallConditions, uncoveredSentences } from './scan.ts'
-import type { StoredLine } from './validate.ts'
+import { NEGATED_CALL, type StoredLine } from './validate.ts'
 
 export const COPY = {
   call: 'When to call',
@@ -49,6 +49,12 @@ export function scanLine(words: string, where: 'notes' | 'answer'): string {
     : `Your noted answer mentions “${words}”. Check what it says about when to call.`
 }
 
+export function fileMention(title: string, words: string): string {
+  return `${title} mentions “${words}”. Check what it says about when to call.`
+}
+
+export const GAP_ANY_MEDICINE = 'A medicine: its dose and how long it runs'
+
 export function gapDose(label: string): string {
   return `${label}: the dose`
 }
@@ -58,19 +64,51 @@ export function gapLength(label: string, phase: string | null): string {
 
 // ── The slot shapes ───────────────────────────────────────────────────────────
 
-const DOSE = /\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|ug|g|ml|mls|cc|units?|iu|tablets?|tabs?|pills?|capsules?|caps|drops?|gtt|pumps?|sprays?)\b|\b(?:half|quarter|one|two|three|four|½|¼|1\/2|1\/4)\s+(?:a\s+)?(?:tablet|tab|pill|capsule|drop|ml)s?\b/i
+// A dose is an amount GIVEN: a count of units, or a strength said per dose. A tablet's
+// strength ("5 mg tabs") or a concentration ("1.5mg/ml") is not one (adversarial pass 1, B4).
+const DOSE_COUNT = /\b(?:\d+(?:[.,]\d+)?|half|quarter|one|two|three|four|½|¼|1\/2|1\/4)\s*(?:a\s+)?(?:tablets?|tabs?|pills?|capsules?|caps|drops?|gtt|pumps?|sprays?|ml|mls|cc|syringes?)\b(?!\s*\/)/i
+const DOSE_STRENGTH = /\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|ug|g|iu|units?)\b(?!\s*(?:\/|per\s+ml|tabs?\b|tablets?\b|caps?\b|capsules?\b))/i
 const DURATION = /\b(\d+)\s*(?:d|days?|wks?|weeks?|mos?|months?)\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fourteen)\s+(?:days?|weeks?|months?)\b/i
+const COURSE_LENGTH = /\b(?:for|x|×)\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fourteen)\s*(?:d|days?|wks?|weeks?|mos?|months?)\b|\b\d+\s*(?:d|day|week)s?\s+(?:course|total|supply)\b/i
 const PHASE = /\b(?:full strength|full dose|then|taper(?:ing)?|first|initially|after|until|half|halve|reduce|wean|step down|loading)\b/i
-const RECHECK_WORD = /\b(?:re-?check|re-?visit|re-?exam(?:ine)?|follow[- ]?up|come (?:back|in)|bring (?:her|him|them|it) (?:back|in)|see (?:her|him|them) (?:again|back)|back in)\b/i
+const RECHECK_WORD = /\b(?:re-?check|re-?visit|re-?exam(?:ine)?|follow[- ]?up|come (?:back|in)|bring (?:her|him|them|it) (?:back|in)|see (?:her|him|them) (?:again|back))\b/i
 const RECHECK_WHEN = /\b(?:in|after|within)\s+(?:\d+|a|one|two|three|four|six|a couple of)\s*(?:d|days?|wks?|weeks?|mos?|months?)\b|\bon\s+(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}\/\d{1,2}\b|\bnext (?:week|month)\b/i
-const NEGATION = /\b(?:no|not|don'?t|doesn'?t|didn'?t|won'?t|never|needn'?t|no need)\b/i
+const NEGATION = /\b(?:no|not|don'?t|doesn'?t|didn'?t|won'?t|never|needn'?t|no need|stop|stopped)\b/i
+const CONDITIONAL = /\b(?:if|unless|sooner|in case)\b/i
+const DOSING_WORDS = /\b(?:once|twice|daily|a day|per day|bid|sid|tid|q\d+h|every \d+ hours|mg|ml|drops?|tablets?|tabs?|pills?|capsules?|injection|dose|dosing)\b/i
 
-export function fillsDose(quote: string): boolean {
-  return DOSE.test(quote)
+/** The clause of `quote` that names `label` and runs on after it: the text from the label
+ *  to the next clause break, so another medicine's words on the same line never fill this
+ *  one's slot. */
+function clauseAfter(quote: string, label: string): string {
+  const at = quote.toLowerCase().indexOf(label.toLowerCase())
+  if (at < 0) return ''
+  const rest = quote.slice(at + label.length)
+  const stop = rest.search(/[.;\n]|\b(?:and|but|plus|also|while)\b/i)
+  return label + (stop === -1 ? rest : rest.slice(0, stop))
 }
-/** A whole-course length: a duration with no phase word anywhere in the quote. */
-export function fillsLength(quote: string): boolean {
-  return DURATION.test(quote) && !PHASE.test(quote)
+
+/** The whole clause around `label`, from the previous clause break: for a negation written
+ *  before the name ("No Metacam for 5 days"). */
+function clauseAround(quote: string, label: string): string {
+  const at = quote.toLowerCase().indexOf(label.toLowerCase())
+  if (at < 0) return ''
+  const before = quote.slice(0, at)
+  const breaks = [...before.matchAll(/[.;\n]|\b(?:and|but|plus|also|while)\b/gi)]
+  const from = breaks.length ? (breaks[breaks.length - 1].index ?? 0) + breaks[breaks.length - 1][0].length : 0
+  return before.slice(from) + clauseAfter(quote, label)
+}
+
+export function fillsDose(quote: string, label?: string): boolean {
+  const q = label ? clauseAfter(quote, label) : quote
+  return DOSE_COUNT.test(q) || DOSE_STRENGTH.test(q)
+}
+/** A whole-course length: "for N days" after the medicine's name, in its own clause, with no
+ *  phase word, no negation and no recheck in that clause. */
+export function fillsLength(quote: string, label?: string): boolean {
+  const q = label ? clauseAfter(quote, label) : quote
+  const around = label ? clauseAround(quote, label) : quote
+  return COURSE_LENGTH.test(q) && !PHASE.test(q) && !NEGATION.test(around) && !RECHECK_WORD.test(q) && !PHASE.test(quote)
 }
 /** The duration words of a stated phase ("10d" in "10d full strength"), or null. */
 export function phaseOf(quote: string): string | null {
@@ -78,8 +116,32 @@ export function phaseOf(quote: string): string | null {
   const m = quote.match(DURATION)
   return m ? m[0] : null
 }
+/** A come-back with a time, never negated and never conditional ("come back in 2 weeks if
+ *  still itchy" is a call condition, not a booked recheck). */
 export function fillsRecheck(quote: string): boolean {
-  return RECHECK_WORD.test(quote) && RECHECK_WHEN.test(quote) && !NEGATION.test(quote)
+  return RECHECK_WORD.test(quote) && RECHECK_WHEN.test(quote) && !NEGATION.test(quote) && !CONDITIONAL.test(quote)
+}
+
+/** A call line may lead the summary, or close the "When to call" gap, only when it holds a
+ *  call shape and does not stand a call down (adversarial pass 1, B1 and B5). */
+export function isCallInstruction(quote: string): boolean {
+  return scanCallConditions(quote).length > 0 && !NEGATED_CALL.test(quote)
+}
+
+// The words of a recorded opinion. A call sentence that also carries one ("wasn't worried
+// about the murmur, but call if she gets winded") never puts it in the headline (I8): the
+// headline quotes from the clause that holds the call.
+const OPINION_WORDS = /\b(?:worr(?:y|ied|ying)|concern(?:ed|ing)?|fine|okay|ok|good|great|normal|healthy|not bad|nothing to|happy with|pleased|reassur\w*)\b/i
+
+function headlineSpan(text: string): { start: number; end: number } {
+  if (!OPINION_WORDS.test(text)) return { start: 0, end: text.length }
+  const m = scanCallConditions(text)[0]
+  if (!m) return { start: 0, end: text.length }
+  const before = text.slice(0, m.start)
+  const cut = Math.max(before.lastIndexOf(','), before.lastIndexOf(';'), before.lastIndexOf(':'), before.lastIndexOf('—'), before.lastIndexOf(' - '))
+  let start = cut + 1
+  while (start < text.length && /\s/.test(text[start])) start++
+  return { start, end: text.length }
 }
 
 // ── Inputs and outputs ────────────────────────────────────────────────────────
@@ -170,6 +232,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   const lines = input.lines
 
   const callLines = lines.filter((l) => l.kind === 'call')
+  const instructions = callLines.filter((l) => isCallInstruction(l.quote))
   const notesCalls = callLines.filter((l) => l.source === 'notes')
   const fileCalls = callLines.filter((l) => l.source === 'file')
   const calls = [...notesCalls, ...fileCalls].map((l) => drawn(l, notes))
@@ -186,6 +249,14 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   for (const q of input.questions) {
     for (const m of uncoveredSentences(scanCallConditions(q.answer), [])) {
       scan.push({ text: scanLine(m.words, 'answer'), pointer: { source: 'question', question_id: q.id } })
+    }
+  }
+  // A call shape on the paper that is not a call line of its own: a fixed line names the
+  // paper and points at it (B1). Never a headline, never closing a gap.
+  const titleOf = new Map(input.filesRead.map((f) => [f.document_id, f.title]))
+  for (const l of lines) {
+    if (l.source === 'file' && l.kind === 'file' && l.document_id) {
+      scan.push({ text: fileMention(titleOf.get(l.document_id) ?? 'This file', l.quote), pointer: { source: 'file', document_id: l.document_id } })
     }
   }
 
@@ -211,7 +282,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
     files.push({ group_id: f.group_id, title: f.title, lines: [] })
   }
   for (const l of lines) {
-    if (l.source !== 'file' || l.kind === 'call') continue
+    if (l.source !== 'file' || l.kind === 'call' || l.kind === 'file') continue
     const f = l.document_id ? groupOf.get(l.document_id) : undefined
     const section = f ? files.find((s) => s.group_id === f.group_id) : undefined
     if (section) section.lines.push(drawn(l, notes))
@@ -219,7 +290,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
 
   // The gaps. Only notes lines fill or open a medicine slot; a file line never does.
   const items: string[] = []
-  if (callLines.length === 0) items.push(COPY.gapCall)
+  if (instructions.length === 0) items.push(COPY.gapCall)
   const notesLines = lines.filter((l) => l.source === 'notes')
   if (!notesLines.some((l) => (l.kind === 'decided' || l.kind === 'call') && fillsRecheck(l.quote))) items.push(COPY.gapRecheck)
   const medicines = new Map<string, string>()
@@ -228,11 +299,16 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   }
   for (const [key, label] of medicines) {
     const about = notesLines.filter((l) => l.label && l.label.toLowerCase() === key)
-    if (!about.some((l) => fillsDose(l.quote))) items.push(gapDose(label))
-    if (!about.some((l) => fillsLength(l.quote))) {
+    if (!about.some((l) => fillsDose(l.quote, l.label))) items.push(gapDose(label))
+    if (!about.some((l) => fillsLength(l.quote, l.label))) {
       const phase = about.map((l) => phaseOf(l.quote)).find((p): p is string => p !== null) ?? null
       items.push(gapLength(label, phase))
     }
+  }
+  // A line that reads like dosing but names no medicine the model labelled: the slots
+  // cannot be tied to a name, so one fixed gap stands for them (adversarial pass 1, B8b).
+  if (notesLines.some((l) => (l.kind === 'decided' || l.kind === 'call') && !l.label && DOSING_WORDS.test(l.quote))) {
+    items.push(GAP_ANY_MEDICINE)
   }
   const leftOutTitles = input.filesLeftOut.map((f) => f.title)
   const partial = leftOutTitles.length > 0 || !input.notesRead || !input.questionsRead
@@ -249,10 +325,19 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   if (questions.length) tally.push({ key: 'questions', count: questions.length })
   if (items.length) tally.push({ key: 'not_written_down', count: items.length })
 
-  const first = calls[0]
-  const headline = first
-    ? { text: first.text, pointer: first.pointer }
-    : { text: `Your visit on ${visitDate(input.visitedAt)}`, ...(input.reason ? { reason: input.reason } : {}) }
+  const firstLine = [...notesCalls, ...fileCalls].find((l) => isCallInstruction(l.quote))
+  const first = firstLine ? drawn(firstLine, notes) : undefined
+  let headline: DrawnSummary['headline']
+  if (first) {
+    const span = headlineSpan(first.text)
+    const text = first.text.slice(span.start, span.end)
+    const pointer: Pointer = first.pointer.source === 'notes' && !first.pointer.removed
+      ? { source: 'notes', start: first.pointer.start + span.start, end: first.pointer.start + span.end }
+      : first.pointer
+    headline = { text, pointer }
+  } else {
+    headline = { text: `Your visit on ${visitDate(input.visitedAt)}`, ...(input.reason ? { reason: input.reason } : {}) }
+  }
 
   return {
     headline,
@@ -268,6 +353,6 @@ export function drawSummary(input: DrawInput): DrawnSummary {
     noted,
     gaps,
     footer: footer(input.petName),
-    card: { headline: headline.text, callQuote: first ? first.text : null, tally },
+    card: { headline: headline.text, callQuote: first ? headline.text : null, tally },
   }
 }

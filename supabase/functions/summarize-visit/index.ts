@@ -102,6 +102,21 @@ async function deleteSummary(admin: SupabaseClient, visitId: string, petId: stri
 }
 
 export function makeHandler(deps: Deps) {
+  const inner = handle(deps)
+  // Every unexpected throw lands here and is logged through log.ts as a code, never left to
+  // the runtime's default handler, which would print the error itself (rls-privacy-reviewer
+  // residual, CUL-3024).
+  return async (req: Request): Promise<Response> => {
+    try {
+      return await inner(req)
+    } catch {
+      logEvent({ event: 'failed', reason: 'failed' })
+      return json({ ok: false, reason: 'failed' }, 500)
+    }
+  }
+}
+
+function handle(deps: Deps) {
   return async (req: Request): Promise<Response> => {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS })
     if (req.method !== 'POST') return refuse('bad_request', null, 405)
@@ -211,15 +226,28 @@ export function makeHandler(deps: Deps) {
       ],
     }
 
-    const write = await writeSummary(admin, owned.visitId, owned.petId, lines, manifest, readIds)
-    if (write !== 'ok') return refuse(write, owned.visitId)
-
-    // The bytes could have been replaced between the read and the commit; the row is
-    // judged against the bytes as they are after it (CUL-3043).
+    // The bytes are hashed again BEFORE the write, so a file replaced during the model call
+    // refuses with the earlier summary untouched (§4.3; rls-privacy-reviewer finding 2). A
+    // read that fails for any other reason also refuses, and also leaves it untouched.
     for (const p of pictures) {
       const d = files.find((f) => f.id === p.document_id)!
-      if ((await currentHash(admin, owned.petId, d)) !== p.hash) {
-        await deleteSummary(admin, owned.visitId, owned.petId)
+      const now = await currentHash(admin, owned.petId, d)
+      if (now === null) return refuse('file_unreadable', owned.visitId)
+      if (now !== p.hash) return refuse('source_gone', owned.visitId)
+    }
+
+    const write = await writeSummary(admin, owned.visitId, owned.petId, lines, manifest, readIds)
+    if (write.status !== 'ok') return refuse(write.status, owned.visitId)
+
+    // ... and once more after the commit, for the window the first check cannot see
+    // (CUL-3043). The delete names the version this request wrote, so a newer summary
+    // written meanwhile by another phone is never removed by this one (finding 3). A read
+    // that fails here keeps the row: the next read action re-checks every file.
+    for (const p of pictures) {
+      const d = files.find((f) => f.id === p.document_id)!
+      const now = await currentHash(admin, owned.petId, d)
+      if (now !== null && now !== p.hash) {
+        await deleteSummary(admin, owned.visitId, owned.petId, write.updatedAt)
         return refuse('source_gone', owned.visitId)
       }
     }
@@ -261,9 +289,9 @@ async function writeSummary(
   lines: StoredLine[],
   manifest: Record<string, unknown>,
   readIds: string[],
-): Promise<'ok' | 'source_gone' | 'write_refused'> {
+): Promise<{ status: 'ok'; updatedAt?: string } | { status: 'source_gone' | 'write_refused' }> {
   try {
-    const { error } = await admin.from('vet_visit_summaries').upsert({
+    const { data, error } = await admin.from('vet_visit_summaries').upsert({
       vet_visit_id: visitId,
       pet_id: petId,
       lines,
@@ -271,13 +299,16 @@ async function writeSummary(
       read_document_ids: readIds,
       model: SUMMARY_MODEL,
       copy_version: VISIT_SUMMARY_COPY_VERSION,
-    }, { onConflict: 'vet_visit_id' })
-    if (!error) return 'ok'
+    }, { onConflict: 'vet_visit_id' }).select('updated_at').single()
+    if (!error) {
+      const at = (data as { updated_at?: unknown } | null)?.updated_at
+      return { status: 'ok', ...(typeof at === 'string' ? { updatedAt: at } : {}) }
+    }
     // 129's messages are constants (C-31); the code is read, never logged.
     const message = typeof error.message === 'string' ? error.message : ''
-    return message.includes('source_gone') ? 'source_gone' : 'write_refused'
+    return { status: message.includes('source_gone') ? 'source_gone' : 'write_refused' }
   } catch {
-    return 'write_refused'
+    return { status: 'write_refused' }
   }
 }
 
@@ -309,12 +340,16 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
     .filter((f) => f && f.status === 'read' && typeof f.id === 'string' && typeof f.hash === 'string')
     .map((f) => [f.id as string, f.hash as string]))
 
-  // CUL-3043: every file read must still be here, linked, and hold the same bytes.
+  // CUL-3043: every file read must still be here, linked, and hold the same bytes. Only a
+  // CERTAIN answer deletes: the row gone or unlinked, the object not found, or different
+  // bytes. A read that fails for any other reason keeps the summary and says so
+  // (rls-privacy-reviewer finding 1: with AI off, a deleted summary cannot be rewritten).
   for (const id of readIds) {
     const d = linked.find((f) => f.id === id)
     const expected = hashes.get(id)
-    const now = d ? await currentHash(admin, petId, d) : null
-    if (!d || !expected || now !== expected) {
+    const now = d && expected ? await currentHash(admin, petId, d) : 'gone'
+    if (now === null) return refuse('file_unreadable', visitId)
+    if (now !== expected) {
       await deleteSummary(admin, visitId, petId, updatedAt)
       return refuse('source_gone', visitId)
     }
