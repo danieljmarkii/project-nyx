@@ -31,6 +31,11 @@ export interface FakeState {
   flaky?: Set<string>
   uid: string | null
   failTables?: Set<string>
+  /** Every delete fails with an error. */
+  failDelete?: boolean
+  /** Run before each select on this table, so a test can change a row between the read and
+   *  the delete (another phone's write). */
+  beforeSelect?: (table: string) => void
 }
 
 function matches(row: Row, filters: [string, string, unknown][]): boolean {
@@ -50,7 +55,8 @@ class Query {
   private payload: unknown
   private one = false
   constructor(private state: FakeState, private table: string) {}
-  select(columns = '*') { if (this.op === 'select') this.columns = columns; return this }
+  private returning = false
+  select(columns = '*') { if (this.op === 'select') this.columns = columns; else this.returning = true; return this }
   upsert(values: unknown) { this.op = 'upsert'; this.payload = values; return this }
   delete() { this.op = 'delete'; return this }
   eq(col: string, val: unknown) { this.filters.push(['eq', col, val]); return this }
@@ -80,10 +86,13 @@ class Query {
       return Promise.resolve({ data: this.one ? { updated_at: stamped.updated_at } : null, error: null })
     }
     if (this.op === 'delete') {
+      if (this.state.failDelete) return Promise.resolve({ data: null, error: { message: 'boom' } })
+      const removed = rows.filter((r) => matches(r, this.filters))
       this.state.tables[this.table] = rows.filter((r) => !matches(r, this.filters))
-      return Promise.resolve({ data: null, error: null })
+      return Promise.resolve({ data: this.returning ? removed : null, error: null })
     }
     const hit = rows.filter((r) => matches(r, this.filters))
+    this.state.beforeSelect?.(this.table)
     if (this.one) return Promise.resolve({ data: hit[0] ?? null, error: null })
     return Promise.resolve({ data: hit, error: null })
   }

@@ -163,6 +163,10 @@ export interface SendSet {
   document_ids: string[];
   /** The ticked files' titles, in order, for the foot. */
   fileTitles: string[];
+  /** What the owner unticked and could have ticked (CUL-3027). A row the sheet could not offer
+   *  (still uploading, a PDF, past a limit) is never here: the server stores it as new, so it
+   *  marks the summary out of date and is ticked on Update. */
+  leftOut: { notes: boolean; questions: boolean; document_ids: string[] };
 }
 
 // ── Build rule 1: a quote is found again by its words ─────────────────────────
@@ -304,11 +308,17 @@ export function updateTicks(rows: readonly TickRowModel[], history: ReadonlyMap<
 export function sendSetOf(rows: readonly TickRowModel[], ticked: ReadonlySet<string>): SendSet {
   const on = rows.filter((r) => ticked.has(r.key) && !r.fixedReason);
   const files = on.filter((r) => r.kind === 'file' && r.file).map((r) => r.file!);
+  const off = rows.filter((r) => !ticked.has(r.key) && blockOf(r, rows, ticked) === null);
   return {
     notes: on.some((r) => r.kind === 'notes'),
     questions: on.some((r) => r.kind === 'questions'),
     document_ids: files.flatMap((f) => f.ids),
     fileTitles: files.map((f) => f.title),
+    leftOut: {
+      notes: off.some((r) => r.kind === 'notes'),
+      questions: off.some((r) => r.kind === 'questions'),
+      document_ids: off.filter((r) => r.kind === 'file' && r.file).flatMap((r) => r.file!.ids),
+    },
   };
 }
 

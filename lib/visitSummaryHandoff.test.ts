@@ -12,7 +12,7 @@ import {
   takeUpdate,
 } from './visitSummaryHandoff';
 
-const SEND = { notes: true, questions: false, document_ids: ['d1'], fileTitles: ['x'] };
+const SEND = { notes: true, questions: false, document_ids: ['d1'], fileTitles: ['x'], leftOut: { notes: false, questions: false, document_ids: [] } };
 const LINE = { heading: 'When to call', text: 'call us', pointer: { source: 'notes' as const, start: 0, end: 7 } };
 
 beforeEach(() => clearVisitSummaryHandoffs());

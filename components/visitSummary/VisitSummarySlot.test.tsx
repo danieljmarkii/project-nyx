@@ -214,7 +214,7 @@ describe('the two permissions, in order (§7.1)', () => {
     fireEvent.press(getByTestId('summarize-sheet-go'));
     expect(props.onOpenSummary).toHaveBeenCalledWith({
       mode: 'write',
-      send: { notes: true, questions: true, document_ids: ['d1'], fileTitles: ['Nyx - Invoice'] },
+      send: { notes: true, questions: true, document_ids: ['d1'], fileTitles: ['Nyx - Invoice'], leftOut: { notes: false, questions: false, document_ids: [] } },
     });
   });
 
@@ -279,7 +279,7 @@ describe('updating (CUL-3027; §4.3, A3, A4, B4)', () => {
     expect(props.onOpenSummary).toHaveBeenCalledWith({
       mode: 'write',
       update: true,
-      send: { notes: true, questions: true, document_ids: ['d2'], fileTitles: ['Nyx - Lab results'] },
+      send: { notes: true, questions: true, document_ids: ['d2'], fileTitles: ['Nyx - Lab results'], leftOut: { notes: false, questions: false, document_ids: ['d1'] } },
     });
   });
 

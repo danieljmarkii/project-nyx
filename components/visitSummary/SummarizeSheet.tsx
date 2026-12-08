@@ -82,26 +82,31 @@ function reasonOf(block: RowBlock): string | null {
 export function SummarizeSheet({ visible, title, rows, notesLength, questions, onSummarize, onCancel, history }: SummarizeSheetProps) {
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
-  const opening = () => (history ? updateTicks(rows, history) : defaultTicks(rows));
-  const [ticked, setTicked] = useState<Set<string>>(opening);
-
-  // Every open starts from R1's default (everything that can be sent, ticked), or on an update
-  // from last time's ticks (B4).
+  // The opening ticks follow the rows (R1's default, or B4's last time's ticks), and the owner's
+  // own taps are kept on top of them. A file list that reloads while the sheet is open (the visit
+  // page's focus re-reads it) then never wipes a tick the owner just changed, and a row that
+  // arrives late still opens by the rule (adversarial pass 1, residual 1). Every open starts clean.
+  const [taps, setTaps] = useState<ReadonlyMap<string, boolean>>(new Map());
   useEffect(() => {
-    if (visible) setTicked(history ? updateTicks(rows, history) : defaultTicks(rows));
-  }, [visible, rows, history]);
+    if (visible) setTaps(new Map());
+  }, [visible]);
+  const ticked = useMemo(() => {
+    const next = history ? updateTicks(rows, history) : defaultTicks(rows);
+    for (const [key, on] of taps) {
+      if (!rows.some((r) => r.key === key)) continue;
+      if (on) next.add(key);
+      else next.delete(key);
+    }
+    return next;
+  }, [rows, history, taps]);
 
   const send = useMemo(() => sendSetOf(rows, ticked), [rows, ticked]);
   const any = sendsAnything(send);
   const foot = any ? sentToLine({ notes: send.notes, questions: send.questions, files: send.fileTitles }) : SHEET_NONE_TICKED;
 
   function toggle(key: string) {
-    setTicked((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+    const on = !ticked.has(key);
+    setTaps((prev) => new Map(prev).set(key, on));
   }
 
   return (

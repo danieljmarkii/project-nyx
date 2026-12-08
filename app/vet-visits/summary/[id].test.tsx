@@ -37,7 +37,10 @@ import { READING } from '../../../constants/visitSummaryCopy';
 import { stashSend, takeNotesEdit, takeUpdate } from '../../../lib/visitSummaryHandoff';
 import { emptyVisitFixture } from '../../../components/visitSummary/fixtures.testutil';
 
-const SEND = { notes: true, questions: false, document_ids: ['d1', 'd2'], fileTitles: ['Nyx - Invoice'] };
+const SEND = {
+  notes: true, questions: false, document_ids: ['d1', 'd2'], fileTitles: ['Nyx - Invoice'],
+  leftOut: { notes: false, questions: true, document_ids: ['d3'] },
+};
 /** What the visit page hands over: an opaque key to the stashed send set, never the set itself. */
 function writeParams(): Record<string, string> {
   return { id: 'v1', mode: 'write', h: stashSend('v1', SEND) };
@@ -96,7 +99,11 @@ it('C1 then C2: reads, announces the reading state (build rule 5), writes once w
   expect(await findByTestId('summary-view')).toBeTruthy();
   expect(mockInvoke).toHaveBeenCalledTimes(1);
   expect(mockInvoke).toHaveBeenCalledWith('summarize-visit', {
-    body: { action: 'summarize', visit_id: 'v1', read: { notes: true, questions: false, document_ids: ['d1', 'd2'] } },
+    body: {
+      action: 'summarize', visit_id: 'v1',
+      read: { notes: true, questions: false, document_ids: ['d1', 'd2'] },
+      left_out: { notes: false, questions: true, document_ids: ['d3'] },
+    },
   });
 });
 
@@ -190,5 +197,7 @@ describe('updating (CUL-3027; §4.3, C4)', () => {
     expect(failedCopy('model_failed', true, true).foot).toBe('The earlier summary is still here.');
     expect(failedCopy('model_failed', true, false).foot).toBe("Nothing half written is kept. A failed try isn't counted.");
     expect(failedCopy('cap_reached', true, true).foot).toBeNull();
+    // A removed source may have taken the earlier summary with it: never claim it is still here.
+    expect(failedCopy('source_gone', true, true).foot).toBe("Nothing half written is kept. A failed try isn't counted.");
   });
 });

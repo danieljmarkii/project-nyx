@@ -290,7 +290,9 @@ export function failedCopy(reason: SummaryRefusal | 'offline' | 'unknown', writi
 } {
   const copy = failedCopyFor(reason, writing);
   // A failed update never touched the stored summary (§4.3): say the earlier one is still here.
-  return updating && writing && copy.foot !== null ? { ...copy, foot: FAILED_UPDATE_FOOT } : copy;
+  // Not on source_gone: a removed source the earlier summary read took that one with it
+  // (rls-privacy-reviewer pass 1, residual 1).
+  return updating && writing && copy.foot !== null && reason !== 'source_gone' ? { ...copy, foot: FAILED_UPDATE_FOOT } : copy;
 }
 
 function failedCopyFor(reason: SummaryRefusal | 'offline' | 'unknown', writing: boolean): {

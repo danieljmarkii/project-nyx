@@ -54,7 +54,7 @@ describe('SummarizeSheet', () => {
     fireEvent.press(getByTestId('tick-file:g1'));
     expect(getByTestId('summarize-sheet-foot').props.children).not.toContain('Nyx - Invoice');
     fireEvent.press(getByTestId('summarize-sheet-go'));
-    expect(onSummarize).toHaveBeenCalledWith({ notes: true, questions: true, document_ids: [], fileTitles: [] });
+    expect(onSummarize).toHaveBeenCalledWith({ notes: true, questions: true, document_ids: [], fileTitles: [], leftOut: { notes: false, questions: false, document_ids: ['g1-1'] } });
   });
 
   it('untick everything: Summarize is disabled and the foot says why', () => {
@@ -102,7 +102,7 @@ describe('SummarizeSheet · Update (B4, CUL-3027)', () => {
       .toBe("The earlier summary stays until this one is written. Counts toward today's summaries.");
     expect(getByText('Update')).toBeTruthy();
     fireEvent.press(getByTestId('summarize-sheet-go'));
-    expect(onSummarize).toHaveBeenCalledWith({ notes: true, questions: true, document_ids: ['g2-1'], fileTitles: ['Nyx - Lab results'] });
+    expect(onSummarize).toHaveBeenCalledWith({ notes: true, questions: true, document_ids: ['g2-1'], fileTitles: ['Nyx - Lab results'], leftOut: { notes: false, questions: false, document_ids: ['g1-1'] } });
   });
 
   it('a left out row can be ticked back in', () => {
@@ -111,7 +111,7 @@ describe('SummarizeSheet · Update (B4, CUL-3027)', () => {
     fireEvent.press(getByTestId('tick-notes'));
     fireEvent.press(getByTestId('tick-file:g1'));
     fireEvent.press(getByTestId('summarize-sheet-go'));
-    expect(onSummarize).toHaveBeenCalledWith({ notes: true, questions: true, document_ids: ['g1-1', 'g2-1'], fileTitles: ['Nyx - Invoice', 'Nyx - Lab results'] });
+    expect(onSummarize).toHaveBeenCalledWith({ notes: true, questions: true, document_ids: ['g1-1', 'g2-1'], fileTitles: ['Nyx - Invoice', 'Nyx - Lab results'], leftOut: { notes: false, questions: false, document_ids: [] } });
   });
 
   it('notes that were empty when it was written are new, never left out', () => {
@@ -129,5 +129,34 @@ describe('SummarizeSheet · Update (B4, CUL-3027)', () => {
     const { queryByTestId, getByText } = renderSheet(files);
     expect(queryByTestId('summarize-sheet-update-foot')).toBeNull();
     expect(getByText('Summarize')).toBeTruthy();
+  });
+});
+
+describe('SummarizeSheet · the owner\'s taps survive a reload (adversarial pass 1, residual 1)', () => {
+  it('rows rebuilt while open keep a tick the owner changed, and a late row opens by the rule', () => {
+    const onSummarize = jest.fn();
+    const first = tickRowsFor({ notes: 'x'.repeat(2290), questionCount: 2, files: [file('g1', 'Nyx - Invoice')] });
+    const props = {
+      visible: true, title: 'Update Sep 16', notesLength: 2290, questions: { total: 2, asked: 2 },
+      onSummarize, onCancel: jest.fn(),
+    };
+    const { getByTestId, rerender } = render(
+      <SummarizeSheet {...props} rows={first} history={rowHistory(first, { notes: 'read', questions: 'read', read: [], left_out: ['g1-1'] })} />,
+    );
+    fireEvent.press(getByTestId('tick-file:g1'));
+    expect(getByTestId('tick-file:g1').props.accessibilityState.checked).toBe(true);
+    // The visit page's focus re-reads the files: a new array, and a file that has since arrived.
+    const second = tickRowsFor({ notes: 'x'.repeat(2290), questionCount: 2, files: [file('g1', 'Nyx - Invoice'), file('g2', 'Nyx - Lab results')] });
+    rerender(<SummarizeSheet {...props} rows={second} history={rowHistory(second, { notes: 'read', questions: 'read', read: [], left_out: ['g1-1'] })} />);
+    expect(getByTestId('tick-file:g1').props.accessibilityState.checked).toBe(true);
+    expect(getByTestId('tick-file:g2').props.accessibilityState.checked).toBe(true);
+  });
+});
+
+describe('SummarizeSheet · only the owner\'s own untick is left out (adversarial pass 1, blocking 1)', () => {
+  it('a file still uploading is never sent as left out', () => {
+    const { getByTestId, onSummarize } = renderSheet([file('g1', 'Nyx - Invoice'), file('g2', 'Discharge sheet', { uploaded: false })]);
+    fireEvent.press(getByTestId('summarize-sheet-go'));
+    expect(onSummarize.mock.calls[0][0].leftOut).toEqual({ notes: false, questions: false, document_ids: [] });
   });
 });

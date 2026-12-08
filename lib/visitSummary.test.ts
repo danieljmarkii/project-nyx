@@ -133,6 +133,8 @@ describe('the sheet: a tick always means sent (the PM\'s reaction to round 6: A)
     const ticked = new Set(['notes', 'file:a', 'file:c']);
     expect(sendSetOf(rows, ticked)).toEqual({
       notes: true, questions: false, document_ids: ['a-p0', 'a-p1'], fileTitles: ['File a'],
+      // The owner unticked the questions and file b; the PDF could never be sent, so it is not theirs.
+      leftOut: { notes: false, questions: true, document_ids: ['b-p0'] },
     });
   });
 });
@@ -193,10 +195,17 @@ describe('the one call', () => {
 
   it('summarize sends exactly the send set', async () => {
     mockInvoke.mockResolvedValueOnce({ data: { ok: false, reason: 'cap_reached' }, error: null });
-    const r = await callSummarizeVisit('summarize', 'v1', { notes: true, questions: false, document_ids: ['d1'], fileTitles: ['x'] });
+    const r = await callSummarizeVisit('summarize', 'v1', {
+      notes: true, questions: false, document_ids: ['d1'], fileTitles: ['x'],
+      leftOut: { notes: false, questions: true, document_ids: ['d2'] },
+    });
     expect(r).toEqual({ kind: 'refused', reason: 'cap_reached' });
     expect(mockInvoke).toHaveBeenCalledWith('summarize-visit', {
-      body: { action: 'summarize', visit_id: 'v1', read: { notes: true, questions: false, document_ids: ['d1'] } },
+      body: {
+        action: 'summarize', visit_id: 'v1',
+        read: { notes: true, questions: false, document_ids: ['d1'] },
+        left_out: { notes: false, questions: true, document_ids: ['d2'] },
+      },
     });
   });
 

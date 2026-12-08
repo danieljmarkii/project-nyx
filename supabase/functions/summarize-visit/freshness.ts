@@ -13,7 +13,9 @@
 //          readable and the card says what changed in one line. In order: a file linked
 //          since (named by its title); the notes changed; the questions or the booking
 //          holding them changed. A file the owner left out never makes it stale, and a page
-//          added to a file left out is still that file, left out.
+//          added to a file left out is still that file, left out. A file linked but not
+//          offered when it was written (still uploading, past a limit: manifest status `new`)
+//          is not the owner's choice, so it counts as linked since.
 //
 // THE SERVER DECIDES (§4.3). The phone draws `stale` as sent and never works it out itself.
 
@@ -66,16 +68,20 @@ function fileIds(m: Manifest, status: 'read' | 'left_out'): string[] {
 
 function standing(part: { status?: unknown; hash?: unknown } | undefined, emptyHash: string): SourceStanding {
   if (part?.status === 'read') return 'read'
-  return part?.hash === emptyHash ? 'none' : 'left_out'
+  // Only the owner's own untick is left out; empty then, or not offered (`new`), is none.
+  return part?.status === 'left_out' && part.hash !== emptyHash ? 'left_out' : 'none'
 }
 
-/** `empty` is the hash of empty notes and of no questions, exactly as the write hashes them. */
-export function previousOf(m: Manifest, empty: { notes: string; questions: string }): Previous {
+/** `empty` is the hash of empty notes and of no questions, exactly as the write hashes them.
+ *  `linkedIds` are the pages linked to this visit and pet now: an id echoed back is always one
+ *  of them, never a page since unlinked or moved (rls-privacy-reviewer pass 1, residual 3). */
+export function previousOf(m: Manifest, empty: { notes: string; questions: string }, linkedIds: readonly string[]): Previous {
+  const linked = new Set(linkedIds)
   return {
     notes: standing(m.notes, empty.notes),
     questions: standing(m.questions, empty.questions),
-    read: fileIds(m, 'read'),
-    left_out: fileIds(m, 'left_out'),
+    read: fileIds(m, 'read').filter((id) => linked.has(id)),
+    left_out: fileIds(m, 'left_out').filter((id) => linked.has(id)),
   }
 }
 

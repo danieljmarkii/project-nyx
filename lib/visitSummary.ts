@@ -45,6 +45,11 @@ export async function callSummarizeVisit(
           action,
           visit_id: visitId,
           read: { notes: !!send?.notes, questions: !!send?.questions, document_ids: send?.document_ids ?? [] },
+          left_out: {
+            notes: !!send?.leftOut?.notes,
+            questions: !!send?.leftOut?.questions,
+            document_ids: send?.leftOut?.document_ids ?? [],
+          },
         };
     const { data, error } = await supabase.functions.invoke('summarize-visit', { body });
     if (error) return { kind: 'failed' };

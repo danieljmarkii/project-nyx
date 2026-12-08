@@ -101,7 +101,7 @@ Deno.test('Done · a question whose quoted text is edited away deletes the row; 
   assertEquals(removed.tables.vet_visit_summaries.length, 0)
 
   const answered = withPhoto()
-  await call(answered, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [] } })
+  await call(answered, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [] }, left_out: { document_ids: [DOC] } })
   visit(answered).questions = [{ ...SEP16_QUESTIONS[0], answer: 'Left, both times' }, SEP16_QUESTIONS[1]]
   const r = await read(answered)
   assertEquals(r.body.summary.stale, { kind: 'questions' })
@@ -133,7 +133,7 @@ Deno.test('stale · a booking linked or moved off the visit marks it out of date
 
 Deno.test('stale · a file the owner left out never marks it out of date, nor does a page added to it', async () => {
   const state = withPhoto()
-  const r = await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [] } })
+  const r = await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [] }, left_out: { document_ids: [DOC] } })
   assertEquals(r.body.summary.previous, { notes: 'read', questions: 'read', read: [], left_out: [DOC] })
   assertEquals((await read(state)).body.summary.stale, undefined)
 
@@ -168,6 +168,70 @@ Deno.test('previous · a source empty when it was written is none, never left ou
   assertEquals(after.body.summary.previous.notes, 'none')
 
   const leftOut = withPhoto()
-  const l = await call(leftOut, { action: 'summarize', visit_id: VISIT, read: { notes: false, questions: true, document_ids: [DOC] } })
+  const l = await call(leftOut, { action: 'summarize', visit_id: VISIT, read: { notes: false, questions: true, document_ids: [DOC] }, left_out: { notes: true } })
   assertEquals(l.body.summary.previous.notes, 'left_out')
+
+  // Notes the phone never offered (empty there, written on another phone): not the owner's choice.
+  const unoffered = withPhoto()
+  const u = await call(unoffered, { action: 'summarize', visit_id: VISIT, read: { notes: false, questions: true, document_ids: [DOC] } })
+  assertEquals(u.body.summary.previous.notes, 'none')
+})
+
+Deno.test('Done · a quote gone, but the delete matched nothing (a newer summary from another phone): failed, never "no summary" over it', async () => {
+  const state = withPhoto()
+  await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] } })
+  visit(state).notes = SEP16_NOTES.replace('Lungs sound good. ', '')
+  // Between this read's select and its delete, another phone writes a newer version.
+  let once = false
+  state.beforeSelect = (table) => {
+    if (table !== 'vet_visit_summaries' || once) return
+    once = true
+    // A new row object, as a write is: the read already holds the old version.
+    state.tables.vet_visit_summaries[0] = { ...state.tables.vet_visit_summaries[0], updated_at: '2030-01-01T00:00:00.000Z' }
+  }
+  const r = await read(state)
+  assertEquals(r.body, { ok: false, reason: 'failed' })
+  assertEquals(state.tables.vet_visit_summaries.length, 1, 'the newer summary stands')
+})
+
+Deno.test('Done · a quote gone and the delete fails: failed, never drawn and never "no summary"', async () => {
+  const state = withPhoto()
+  await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] } })
+  visit(state).notes = SEP16_NOTES.replace('Lungs sound good. ', '')
+  state.failDelete = true
+  const r = await read(state)
+  assertEquals(r.body, { ok: false, reason: 'failed' })
+})
+
+Deno.test('previous · ids echo back only while the page is still linked to this visit', async () => {
+  const state = withPhoto()
+  link(state, LAB)
+  await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] }, left_out: { document_ids: [LAB] } })
+  assertEquals((await read(state)).body.summary.previous.left_out, [LAB])
+  // The left-out file is unlinked: no removal trigger fires for a file never read.
+  state.tables.vet_documents = state.tables.vet_documents.filter((d) => d.id !== LAB)
+  assertEquals((await read(state)).body.summary.previous.left_out, [])
+})
+
+Deno.test('adversarial pass 1 · a file still uploading when it was written is not "left out": it marks the summary out of date and is new on Update', async () => {
+  const state = withPhoto()
+  link(state, LAB, { title: 'Discharge sheet' })
+  // The phone could not offer the discharge sheet (its photo was still uploading), so it sent the
+  // invoice only and left nothing out by the owner's hand.
+  const r = await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] } })
+  assertEquals(r.body.summary.previous.left_out, [])
+  const after = await read(state)
+  assertEquals(after.body.summary.stale, { kind: 'file', title: 'Discharge sheet' })
+  assertEquals(after.body.summary.previous.read, [DOC])
+  assertEquals(after.body.summary.previous.left_out, [])
+  // And the full summary still names it under what was not read.
+  assert(JSON.stringify(after.body.summary.gaps ?? {}).includes('Discharge sheet'))
+})
+
+Deno.test('request · left_out must be booleans and a list of ids', async () => {
+  for (const left_out of [{ notes: 'yes' }, { document_ids: 'x' }, { document_ids: [1] }]) {
+    const state = withPhoto()
+    const r = await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] }, left_out })
+    assertEquals(r.body.reason, 'bad_request')
+  }
 })
