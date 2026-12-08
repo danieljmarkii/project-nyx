@@ -13,9 +13,9 @@
 // The source screen's line is stashed the same way and peeked (it re-renders), never consumed.
 // Nothing here is persisted; a killed app forgets it, which costs one tap.
 
-import type { OpenedLine, SendSet } from './visitSummaryModel';
+import type { OpenedLine, SendSet, SummaryPrevious } from './visitSummaryModel';
 
-interface SendStash { visitId: string; send: SendSet }
+interface SendStash { visitId: string; send: SendSet; update: boolean }
 interface LineStash { visitId: string; line: OpenedLine; earlier: boolean }
 
 const sends = new Map<string, SendStash>();
@@ -29,19 +29,20 @@ function key(): string {
   return `${Date.now().toString(36)}-${seq.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function stashSend(visitId: string, send: SendSet): string {
+export function stashSend(visitId: string, send: SendSet, update = false): string {
   const k = key();
   sends.clear();
-  sends.set(k, { visitId, send });
+  sends.set(k, { visitId, send, update });
   return k;
 }
 
-/** The send set the sheet stashed for this visit under this key, once. Anything else is null. */
-export function takeSend(k: string | undefined, visitId: string): SendSet | null {
+/** The send set the sheet stashed for this visit under this key, once, and whether it updates a
+ *  stored summary (its failed state then says the earlier one is still here). Anything else is null. */
+export function takeSend(k: string | undefined, visitId: string): { send: SendSet; update: boolean } | null {
   if (!k) return null;
   const s = sends.get(k);
   sends.delete(k);
-  return s && s.visitId === visitId ? s.send : null;
+  return s && s.visitId === visitId ? { send: s.send, update: s.update } : null;
 }
 
 export function stashLine(visitId: string, line: OpenedLine, earlier: boolean): string {
@@ -64,6 +65,7 @@ export function clearVisitSummaryHandoffs(): void {
   sends.clear();
   lines.clear();
   notesRequest = null;
+  updateRequest = null;
 }
 
 // E2's *Add what the vet said*: the summary screen goes back to the visit and asks it to open its
@@ -78,4 +80,21 @@ export function takeNotesEdit(visitId: string): boolean {
   if (notesRequest !== visitId) return false;
   notesRequest = null;
   return true;
+}
+
+// C4's *Update the summary* at the foot of the summary (CUL-3027): the screen goes back to the
+// visit and asks its summary slot to open the Update sheet once, with the ticks the summary it was
+// showing read. Taken on the slot's next focus (C-22). Ids only, never words.
+let updateRequest: { visitId: string; previous: SummaryPrevious | undefined } | null = null;
+
+export function requestUpdate(visitId: string, previous: SummaryPrevious | undefined): void {
+  updateRequest = { visitId, previous };
+}
+
+/** The request for this visit, once; null when there is none. */
+export function takeUpdate(visitId: string): { previous: SummaryPrevious | undefined } | null {
+  if (!updateRequest || updateRequest.visitId !== visitId) return null;
+  const { previous } = updateRequest;
+  updateRequest = null;
+  return { previous };
 }

@@ -28,8 +28,26 @@ export interface DrawnSummary {
   gaps: { heading: string; items: string[]; leftOut: string[]; end: string } | null;
   footer: string;
   card: { headline: string; callQuote: string | null; tally: { key: TallyKey; count: number }[] };
-  /** PR-07 adds the server's out of date verdict. Absent until then, and the card draws none. */
-  stale?: { kind: 'file'; title: string } | { kind: 'notes' };
+  /** The server's out of date verdict (CUL-3027, §4.3). Absent when current; the phone draws it
+   *  as sent and never works it out itself. */
+  stale?: SummaryStale;
+  /** What this summary read and left out, by page id, so Update reopens with those ticks. Absent
+   *  (an older server, or a malformed one), the update sheet falls back to everything ticked. */
+  previous?: SummaryPrevious;
+}
+
+export type SummaryStale = { kind: 'file'; title: string } | { kind: 'notes' } | { kind: 'questions' };
+
+/** 'none': there was nothing to read then, so what is there now is new, never "left out". */
+export type SourceStanding = 'read' | 'left_out' | 'none';
+
+export interface SummaryPrevious {
+  notes: SourceStanding;
+  questions: SourceStanding;
+  /** Page ids read. */
+  read: string[];
+  /** Page ids the owner left out. */
+  left_out: string[];
 }
 
 /** What a drawn line hands its source screen (R4). */
@@ -104,7 +122,25 @@ export function decodeSummary(v: unknown): DrawnSummary | null {
   if (!Array.isArray(v.files) || !v.files.every((f) => isObj(f) && typeof f.title === 'string' && lines(f.lines) !== null)) return null;
   if (v.gaps !== null && !(isObj(v.gaps) && typeof v.gaps.heading === 'string' && Array.isArray(v.gaps.items) && Array.isArray(v.gaps.leftOut))) return null;
   if (typeof v.footer !== 'string' || !isObj(v.card) || typeof v.card.headline !== 'string') return null;
-  return v as unknown as DrawnSummary;
+  // An out of date verdict the phone cannot read is a failure, never dropped (build rule 8): a
+  // summary drawn as current when the server said otherwise is the quiet answer.
+  if (v.stale !== undefined && !isStale(v.stale)) return null;
+  const { previous, ...rest } = v;
+  return { ...(rest as unknown as DrawnSummary), ...(isPrevious(previous) ? { previous } : {}) };
+}
+
+function isStale(v: unknown): v is SummaryStale {
+  if (!isObj(v)) return false;
+  if (v.kind === 'file') return typeof v.title === 'string' && v.title.length > 0;
+  return v.kind === 'notes' || v.kind === 'questions';
+}
+
+const isIds = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+const STANDINGS: ReadonlySet<unknown> = new Set<SourceStanding>(['read', 'left_out', 'none']);
+
+function isPrevious(v: unknown): v is SummaryPrevious {
+  return isObj(v) && STANDINGS.has(v.notes) && STANDINGS.has(v.questions) && isIds(v.read) && isIds(v.left_out);
 }
 
 export function decodeResponse(data: unknown): SummaryResult {
@@ -216,6 +252,50 @@ export function blockOf(row: TickRowModel, rows: readonly TickRowModel[], ticked
 export function defaultTicks(rows: readonly TickRowModel[]): Set<string> {
   const ticked = new Set<string>();
   for (const r of rows) {
+    if (blockOf(r, rows, ticked) === null) ticked.add(r.key);
+  }
+  return ticked;
+}
+
+// ── B4: the Update sheet opens with last time's ticks (§4.3) ──────────────────
+
+/** How a row stood in the summary being updated: read, left out, or not there at all (new). */
+export type RowHistory = 'read' | 'left_out' | 'new';
+
+/**
+ * Each row's standing in the earlier summary. A file is read when any of its pages was read
+ * (a page added to it since is the same file); left out when every page it had then was left
+ * out (a page added to a file left out leaves it left out); new when none of its pages was there.
+ * The notes and the questions are read or left out as the earlier manifest says. With no record
+ * of the earlier ticks, every row is new: everything ticked, as a first summary.
+ */
+export function rowHistory(rows: readonly TickRowModel[], previous: SummaryPrevious | undefined): Map<string, RowHistory> {
+  const out = new Map<string, RowHistory>();
+  for (const r of rows) {
+    if (!previous) {
+      out.set(r.key, 'new');
+    } else if (r.kind === 'notes' || r.kind === 'questions') {
+      const was = r.kind === 'notes' ? previous.notes : previous.questions;
+      out.set(r.key, was === 'none' ? 'new' : was);
+    } else {
+      const ids = r.file?.ids ?? [];
+      if (ids.some((id) => previous.read.includes(id))) out.set(r.key, 'read');
+      else if (ids.some((id) => previous.left_out.includes(id))) out.set(r.key, 'left_out');
+      else out.set(r.key, 'new');
+    }
+  }
+  return out;
+}
+
+/**
+ * B4's opening ticks: last time's, a new file ticked, a file left out unticked until the owner
+ * ticks it. Taken in order and held to the same limits as a first summary, so a tick still always
+ * means sent.
+ */
+export function updateTicks(rows: readonly TickRowModel[], history: ReadonlyMap<string, RowHistory>): Set<string> {
+  const ticked = new Set<string>();
+  for (const r of rows) {
+    if (history.get(r.key) === 'left_out') continue;
     if (blockOf(r, rows, ticked) === null) ticked.add(r.key);
   }
   return ticked;

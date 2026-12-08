@@ -54,7 +54,7 @@ Deno.test('acceptance 5 · a file added marks it out of date; Update reads it; t
   const stale = await read(state)
   assertEquals(stale.body.summary.stale, { kind: 'file', title: 'Nyx - Lab results' })
   assertEquals(stale.body.summary.headline.text, first.body.summary.headline.text, 'the earlier summary stays readable')
-  assertEquals(stale.body.summary.previous, { notes: true, questions: true, read: [DOC], left_out: [] })
+  assertEquals(stale.body.summary.previous, { notes: 'read', questions: 'read', read: [DOC], left_out: [] })
   const earlier = structuredClone(state.tables.vet_visit_summaries[0])
 
   // A failed update: the earlier row, byte for byte, and still out of date.
@@ -134,7 +134,7 @@ Deno.test('stale · a booking linked or moved off the visit marks it out of date
 Deno.test('stale · a file the owner left out never marks it out of date, nor does a page added to it', async () => {
   const state = withPhoto()
   const r = await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [] } })
-  assertEquals(r.body.summary.previous, { notes: true, questions: true, read: [], left_out: [DOC] })
+  assertEquals(r.body.summary.previous, { notes: 'read', questions: 'read', read: [], left_out: [DOC] })
   assertEquals((await read(state)).body.summary.stale, undefined)
 
   link(state, DOC_P2, { document_group_id: DOC, page_index: 1 })
@@ -156,4 +156,18 @@ Deno.test('stale · a new file outranks a notes edit: the card names what was ad
   const r = await read(state)
   assertEquals(r.body.summary.stale.kind, 'file')
   assert(typeof r.body.summary.stale.title === 'string' && r.body.summary.stale.title.length > 0)
+})
+
+Deno.test('previous · a source empty when it was written is none, never left out: notes added since are new', async () => {
+  const state = scene({ notes: null, questions: SEP16_QUESTIONS })
+  const r = await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: false, questions: true, document_ids: [] } })
+  assertEquals(r.body.summary.previous.notes, 'none')
+  visit(state).notes = SEP16_NOTES
+  const after = await read(state)
+  assertEquals(after.body.summary.stale, { kind: 'notes' })
+  assertEquals(after.body.summary.previous.notes, 'none')
+
+  const leftOut = withPhoto()
+  const l = await call(leftOut, { action: 'summarize', visit_id: VISIT, read: { notes: false, questions: true, document_ids: [DOC] } })
+  assertEquals(l.body.summary.previous.notes, 'left_out')
 })

@@ -919,7 +919,7 @@ export default function VetVisitScreen() {
         const id = detail.visit.id;
         // The send set stays in memory (rls-privacy-reviewer B1): the route carries an opaque key.
         if (open.mode === 'read') router.push({ pathname: '/vet-visits/summary/[id]', params: { id, mode: 'read' } });
-        else router.push({ pathname: '/vet-visits/summary/[id]', params: { id, mode: 'write', h: stashSend(id, open.send) } });
+        else router.push({ pathname: '/vet-visits/summary/[id]', params: { id, mode: 'write', h: stashSend(id, open.send, open.update === true) } });
       }}
       onOpenQuote={(line) => router.push({ pathname: '/vet-visits/summary/source', params: { h: stashLine(detail.visit.id, line, false) } })}
       onOpenSettings={() => router.push('/settings/ai-reading')}

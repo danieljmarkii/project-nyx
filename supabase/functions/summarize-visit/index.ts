@@ -101,6 +101,11 @@ async function hashText(text: string): Promise<string> {
   return `sha256:${await sha256Hex(new TextEncoder().encode(text))}`
 }
 
+/** The hashes of nothing to read, as the manifest writes them: empty notes, no questions. */
+async function emptyHashes(): Promise<{ notes: string; questions: string }> {
+  return { notes: await hashText(''), questions: await hashText(JSON.stringify([])) }
+}
+
 function fileInfo(d: FileRow): FileInfo {
   return { document_id: d.id, group_id: d.document_group_id, title: fileTitle(d) }
 }
@@ -273,7 +278,7 @@ function handle(deps: Deps) {
     const summary = draw(lines, text, read.notes, read.questions,
       files.map(fileInfo), linked.filter((d) => !readIds.includes(d.id)).map(fileInfo), owned.petName)
     logEvent({ event: 'done', step: 'summarize', visit: owned.visitId, lines: lines.length, files: pictures.length, scan: summary.scan.length })
-    return json({ ok: true, summary: { ...summary, previous: previousOf(manifest as Manifest) } })
+    return json({ ok: true, summary: { ...summary, previous: previousOf(manifest as Manifest, await emptyHashes()) } })
   }
 }
 
@@ -396,7 +401,7 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
     petName,
   )
   logEvent({ event: 'done', step: 'read', visit: visitId, lines: lines.length, scan: summary.scan.length, ...(stale ? { status: 'stale' } : {}) })
-  return json({ ok: true, summary: { ...summary, ...(stale ? { stale } : {}), previous: previousOf(manifest) } })
+  return json({ ok: true, summary: { ...summary, ...(stale ? { stale } : {}), previous: previousOf(manifest, await emptyHashes()) } })
 }
 
 if (import.meta.main) {

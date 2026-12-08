@@ -20,6 +20,8 @@ import {
   blockOf,
   callSummarizeVisit,
   decodeResponse,
+  rowHistory,
+  updateTicks,
   defaultTicks,
   deleteVisitSummary,
   fileSourceHref,
@@ -229,5 +231,54 @@ describe('build rule 11: the one seam for a file line', () => {
   it('opens the file\'s page in Vet Files, or nothing when the file is gone', () => {
     expect(fileSourceHref({ source: 'file', document_id: 'd' }, 'g1')).toBe('/vet-document/g1');
     expect(fileSourceHref({ source: 'file', document_id: 'd', page: 3 }, null)).toBeNull();
+  });
+});
+
+describe('out of date and last time\'s ticks (CUL-3027, §4.3)', () => {
+  const previous = { notes: 'read', questions: 'none', read: ['d1'], left_out: ['d2'] };
+
+  it('the server\'s verdict and last time\'s ticks are decoded as sent', () => {
+    const r = decodeResponse({ ok: true, summary: { ...summaryFixture(), stale: { kind: 'file', title: 'Lab' }, previous } });
+    expect(r.kind === 'summary' && r.summary.stale).toEqual({ kind: 'file', title: 'Lab' });
+    expect(r.kind === 'summary' && r.summary.previous).toEqual(previous);
+    const q = decodeResponse({ ok: true, summary: { ...summaryFixture(), stale: { kind: 'questions' } } });
+    expect(q.kind === 'summary' && q.summary.stale).toEqual({ kind: 'questions' });
+  });
+
+  it('a verdict the phone cannot read is a failure, never a summary drawn as current', () => {
+    for (const stale of [{ kind: 'pages' }, { kind: 'file' }, { kind: 'file', title: '' }, 'notes', null]) {
+      expect(decodeResponse({ ok: true, summary: { ...summaryFixture(), stale } })).toEqual({ kind: 'failed' });
+    }
+  });
+
+  it('malformed earlier ticks are dropped, so Update falls back to everything ticked', () => {
+    for (const bad of [{ ...previous, notes: true }, { ...previous, read: 'd1' }, { ...previous, left_out: [1] }]) {
+      const r = decodeResponse({ ok: true, summary: { ...summaryFixture(), previous: bad } });
+      expect(r.kind).toBe('summary');
+      expect(r.kind === 'summary' && r.summary.previous).toBeUndefined();
+    }
+  });
+
+  it('rowHistory: a file is read by any page, left out only if every page it had was, else new; a page added keeps its file\'s standing', () => {
+    const rows = tickRowsFor({
+      notes: 'n',
+      questionCount: 1,
+      files: [
+        { groupId: 'g1', title: 'A', ids: ['d1', 'd1b'], pages: 2, kind: 'photo', uploaded: true },
+        { groupId: 'g2', title: 'B', ids: ['d2', 'd2b'], pages: 2, kind: 'photo', uploaded: true },
+        { groupId: 'g3', title: 'C', ids: ['d3'], pages: 1, kind: 'photo', uploaded: true },
+      ],
+    });
+    const h = rowHistory(rows, previous as never);
+    expect(Object.fromEntries(h)).toEqual({ notes: 'read', questions: 'new', 'file:g1': 'read', 'file:g2': 'left_out', 'file:g3': 'new' });
+    expect([...updateTicks(rows, h)]).toEqual(['notes', 'questions', 'file:g1', 'file:g3']);
+  });
+
+  it('updateTicks keeps the first summary\'s limits: a new file past six is drawn unticked', () => {
+    const files = Array.from({ length: 7 }, (_, i) => ({ groupId: `g${i}`, title: `F${i}`, ids: [`d${i}`], pages: 1, kind: 'photo' as const, uploaded: true }));
+    const rows = tickRowsFor({ notes: null, questionCount: 0, files });
+    const ticked = updateTicks(rows, rowHistory(rows, { notes: 'none', questions: 'none', read: [], left_out: [] }));
+    expect(ticked.size).toBe(6);
+    expect(ticked.has('file:g6')).toBe(false);
   });
 });

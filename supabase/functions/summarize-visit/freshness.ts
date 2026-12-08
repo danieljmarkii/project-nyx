@@ -25,11 +25,14 @@ export type Stale = { kind: 'file'; title: string } | { kind: 'notes' } | { kind
 /** What the last summary read and left out, by page id, so the Update sheet reopens with
  *  the owner's own ticks (§4.3). Ids only: the phone already holds every one of them. */
 export interface Previous {
-  notes: boolean
-  questions: boolean
+  /** 'none' when there was nothing to read then: notes added since are new, never "left out". */
+  notes: SourceStanding
+  questions: SourceStanding
   read: string[]
   left_out: string[]
 }
+
+export type SourceStanding = 'read' | 'left_out' | 'none'
 
 export interface Manifest {
   notes?: { status?: unknown; hash?: unknown }
@@ -61,10 +64,16 @@ function fileIds(m: Manifest, status: 'read' | 'left_out'): string[] {
     .map((f) => f.id as string)
 }
 
-export function previousOf(m: Manifest): Previous {
+function standing(part: { status?: unknown; hash?: unknown } | undefined, emptyHash: string): SourceStanding {
+  if (part?.status === 'read') return 'read'
+  return part?.hash === emptyHash ? 'none' : 'left_out'
+}
+
+/** `empty` is the hash of empty notes and of no questions, exactly as the write hashes them. */
+export function previousOf(m: Manifest, empty: { notes: string; questions: string }): Previous {
   return {
-    notes: m.notes?.status === 'read',
-    questions: m.questions?.status === 'read',
+    notes: standing(m.notes, empty.notes),
+    questions: standing(m.questions, empty.questions),
     read: fileIds(m, 'read'),
     left_out: fileIds(m, 'left_out'),
   }

@@ -11,12 +11,14 @@ const mockGetAll = jest.fn();
 const mockDoorState = jest.fn();
 const mockReadOwn = jest.fn();
 const mockGrant = jest.fn();
+let mockFocus: (() => void) | null = null;
 
 jest.mock('../../hooks/useAppConfig', () => ({ useAllowlistFlag: (key: string) => (key === 'visit_summary' ? mockFlag : false) }));
 jest.mock('../../hooks/useIsOnline', () => ({ useIsOnline: () => mockOnline }));
 jest.mock('../../lib/supabase', () => ({ supabase: { functions: { invoke: (...a: unknown[]) => mockInvoke(...a) } } }));
 jest.mock('../../lib/db', () => ({ getDb: () => ({ getAllAsync: (...a: unknown[]) => mockGetAll(...a) }) }));
-jest.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
+// The focus callback is kept, so a test can return to the page (C4's Update request).
+jest.mock('expo-router', () => ({ useFocusEffect: (cb: () => void) => { mockFocus = cb; } }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('../../store/aiConsentStore', () => ({ consentDoorState: (...a: unknown[]) => mockDoorState(...a) }));
 jest.mock('../../lib/visitSummaryConsent', () => ({
@@ -29,6 +31,7 @@ import { summaryFixture } from './fixtures.testutil';
 import { useAuthStore } from '../../store/authStore';
 import { useAiConsentStore } from '../../store/aiConsentState';
 import { useVisitSummaryStore } from '../../store/visitSummaryStore';
+import { clearVisitSummaryHandoffs, requestUpdate } from '../../lib/visitSummaryHandoff';
 
 const photoRow = { id: 'd1', document_group_id: 'g1', title: 'Nyx - Invoice', kind: 'invoice', document_date: null, mime_type: 'image/jpeg', synced: 1, pet_id: 'nyx' };
 
@@ -63,6 +66,8 @@ beforeEach(() => {
   useAuthStore.setState({ user: { id: 'u1' } } as never);
   useAiConsentStore.getState().reset();
   useVisitSummaryStore.getState().reset();
+  clearVisitSummaryHandoffs();
+  mockFocus = null;
 });
 
 describe('acceptance 7: the flag off', () => {
@@ -241,5 +246,79 @@ describe('the card on the page', () => {
       heading: 'When to call',
       pointer: expect.objectContaining({ source: 'notes' }),
     }));
+  });
+});
+
+describe('updating (CUL-3027; §4.3, A3, A4, B4)', () => {
+  const labRow = { id: 'd2', document_group_id: 'g2', title: 'Nyx - Lab results', kind: 'lab', document_date: null, mime_type: 'image/jpeg', synced: 1, pet_id: 'nyx' };
+  const invoiceLeftOut = { notes: 'read' as const, questions: 'read' as const, read: [], left_out: ['d1'] };
+
+  beforeEach(() => {
+    mockDoorState.mockResolvedValue('proceed');
+    mockReadOwn.mockResolvedValue('granted');
+    mockGetAll.mockResolvedValue([photoRow, labRow]);
+  });
+
+  it('A3: the server says a file was added: one line names it, and Update opens the Update sheet with last time\'s ticks', async () => {
+    mockInvoke.mockResolvedValue({
+      data: { ok: true, summary: summaryFixture({ stale: { kind: 'file', title: 'Nyx - Lab results' }, previous: invoiceLeftOut }) },
+      error: null,
+    });
+    const { findByTestId, getByTestId, getByText, props } = slot();
+    expect((await findByTestId('summary-card-stale')).props.children)
+      .toBe('Nyx - Lab results was added after this was written. The summary here is the earlier one.');
+    fireEvent.press(getByTestId('summary-card-update'));
+    expect(await findByTestId('summarize-sheet')).toBeTruthy();
+    expect(getByText('Update Sep 16')).toBeTruthy();
+    // The invoice was left out last time: it stays out, and says so.
+    expect(getByTestId('tick-file:g1').props.accessibilityLabel).toBe('Nyx - Invoice, Photo · 1 page · left out last time, not ticked');
+    // The lab results are new: marked and ticked.
+    expect(getByTestId('tick-file:g2').props.accessibilityLabel).toBe('Nyx - Lab results, New, Photo · 1 page, ticked');
+    expect(getByTestId('tick-notes').props.accessibilityState.checked).toBe(true);
+    fireEvent.press(getByTestId('summarize-sheet-go'));
+    expect(props.onOpenSummary).toHaveBeenCalledWith({
+      mode: 'write',
+      update: true,
+      send: { notes: true, questions: true, document_ids: ['d2'], fileTitles: ['Nyx - Lab results'] },
+    });
+  });
+
+  it('A4: notes edited since: the notes line, and the earlier one stays readable', async () => {
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: summaryFixture({ stale: { kind: 'notes' } }) }, error: null });
+    const { findByTestId, getByTestId, props } = slot();
+    expect((await findByTestId('summary-card-stale')).props.children)
+      .toBe('Your notes changed after this was written. The summary here is the earlier one.');
+    fireEvent.press(getByTestId('summary-card-read'));
+    expect(props.onOpenSummary).toHaveBeenCalledWith({ mode: 'read' });
+  });
+
+  it('a current summary draws no stale line and no Update on the card', async () => {
+    const { findByTestId, queryByTestId } = slot();
+    expect(await findByTestId('summary-card')).toBeTruthy();
+    expect(queryByTestId('summary-card-stale')).toBeNull();
+    expect(queryByTestId('summary-card-update')).toBeNull();
+  });
+
+  it('C4: the summary\'s foot asked for an update: the next focus opens the Update sheet once, through the same checks', async () => {
+    const { findByTestId, getByText, getByTestId, queryByTestId } = slot();
+    expect(await findByTestId('summary-card')).toBeTruthy();
+    requestUpdate('visit-1', invoiceLeftOut);
+    await act(async () => { mockFocus?.(); });
+    await act(async () => { mockFocus?.(); });
+    expect(await findByTestId('summarize-sheet')).toBeTruthy();
+    expect(mockDoorState).toHaveBeenCalledTimes(1);
+    expect(getByText('Update Sep 16')).toBeTruthy();
+    expect(getByTestId('tick-file:g1').props.accessibilityState.checked).toBe(false);
+    fireEvent.press(getByTestId('summarize-sheet-cancel'));
+    expect(queryByTestId('summarize-sheet')).toBeNull();
+  });
+
+  it('an update with AI reading since turned off never opens the sheet', async () => {
+    mockDoorState.mockResolvedValue('declined');
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: summaryFixture({ stale: { kind: 'notes' } }) }, error: null });
+    const { findByTestId, queryByTestId } = slot();
+    fireEvent.press(await findByTestId('summary-card-update'));
+    await waitFor(() => expect(mockDoorState).toHaveBeenCalled());
+    expect(queryByTestId('summarize-sheet')).toBeNull();
   });
 });
