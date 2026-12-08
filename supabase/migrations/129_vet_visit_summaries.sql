@@ -32,12 +32,29 @@
 --   'notes'     a span of vet_visits.notes; `quote` is its verbatim words.
 --   'question'  a question or its noted answer; `quote` is its verbatim words.
 --   'file'      a vet_documents row; `document_id` names it, and it must be in
---               read_document_ids. Its quote (if any) is of a file's text,
---               which no owner edit can change, so it is not tracked here.
+--               read_document_ids. Its quote and label (if any) are of the
+--               file's text, tracked by the file's id, never by text.
+-- A line may carry ONLY these keys (rls-privacy-reviewer pass 1, residual 1:
+-- a word stored under any other key was invisible to the triggers):
+--   source       'notes' | 'question' | 'file'
+--   kind         a token, ^[a-z_]{1,32}$ (the line type; never prose)
+--   quote        the verbatim span, 3 to 2,000 characters; required on notes
+--                and question lines
+--   label        a verbatim noun span (I1: a group's label), 3 to 200
+--                characters; on a notes or question line it is tracked exactly
+--                like the quote
+--   start, end   numbers (a character span in the notes)
+--   page         a number (a PDF page)
+--   question_id  ^[A-Za-z0-9_-]{1,64}$
+--   document_id  a uuid in read_document_ids
+--   unchecked    a boolean (read from a picture; §7.3)
 -- Fixed lines (the gaps, I4's line, the empty visit line, the footer) are
--- drawn by code and never stored (I3). Everything else in a line is PR-04's.
--- note_quotes and question_quotes are DERIVED from `lines` by §2 on every
--- write, so a writer cannot store a quote the removal triggers do not watch.
+-- drawn by code and never stored (I3). note_quotes and question_quotes are
+-- DERIVED from every notes or question line's quote AND label by §2 on every
+-- write, so a writer cannot store owner words the removal triggers do not
+-- watch. The manifest holds no free text: every string in it is an id, a hash
+-- or a token (^[A-Za-z0-9_:./+=-]{0,128}$), so a title or a note can never
+-- ride there.
 --
 -- WHY QUESTIONS COUNT TOO (the PM's go, choice 1)
 -- ------------------------------------------------------------
@@ -80,8 +97,15 @@
 --   * Quotes are matched as text, not by position. A quote removed in one
 --     place but still present elsewhere in the notes keeps the summary; it is
 --     then out of date (the server's hash check, PR-04), not deleted.
---   * A file line's quote is not tracked: a file's bytes are not owner text
---     and the file row's removal or unlink deletes the summary by id.
+--   * A file line's quote is not tracked as text: the file row's removal or
+--     unlink deletes the summary by id. Its BYTES are not frozen, though: 044's
+--     Storage policy lets the owner upload new bytes under the same key
+--     without touching the row (rls-privacy-reviewer pass 1, residual 3). The
+--     manifest's hash of the bytes read is the only witness, so PR-04 must
+--     treat a hash mismatch on a read file as source gone (delete the row),
+--     never as merely out of date.
+--   * A file line could quote text that is also in the notes; nothing here can
+--     tell. PR-04's validator checks each quote against the source it names.
 --   * vet_documents.document_group_id is not watched: a page ADDED to a group
 --     makes the summary out of date (PR-04), it removes no words. A page that
 --     was read and is deleted or unlinked is caught by its own id.
@@ -89,7 +113,15 @@
 --     visit; §2 still refuses a pet that is not the visit's, a dead visit and
 --     a dead or foreign file. Ownership of the CALLER is the function's check
 --     (§7.2 step 1), not this file's.
---   * TRUNCATE by the table owner (postgres) is not guarded, as everywhere.
+--   * TRUNCATE fires no row trigger. The table owner (postgres) holds it
+--     everywhere, and service_role still holds it on vet_visits, vet_documents
+--     and vet_appointments (127 revoked it from the client roles only), so a
+--     TRUNCATE there would strand summaries. No code path truncates any of
+--     them; it is the standing TRUNCATE class, not new here.
+--   * Question quotes are read only from bookings of the visit's own pet
+--     (rls-privacy-reviewer pass 1, residual 2), so another pet's booking
+--     wrongly linked to the visit cannot keep a row alive. 066 / 109's
+--     same-pet guard refuses that link anyway; this does not rely on it.
 --
 -- RLS (§7.4): SELECT and DELETE for the owner of the row's pet; no INSERT or
 -- UPDATE policy, and the client grants are only SELECT and DELETE, so a client
@@ -214,7 +246,8 @@ COMMENT ON COLUMN public.vet_visit_summaries.copy_version IS
 -- True when every note quote is in the visit's notes and every question quote
 -- is in one question's text or noted answer, on the visit (124) or on a live
 -- booking linked to it (066). Each quote is matched against ONE field, so a
--- quote cannot be stitched across two questions. A missing visit is false.
+-- quote cannot be stitched across two questions. Only bookings of the visit's
+-- own pet count. A missing visit is false.
 -- STABLE, INVOKER, search_path empty, EXECUTE closed to clients: its callers
 -- are §2 (the service role) and §3 (DEFINER, as the table owner).
 CREATE FUNCTION public.visit_summary_quotes_found(
@@ -229,7 +262,7 @@ SECURITY INVOKER
 SET search_path = ''
 AS $$
   WITH visit AS (
-    SELECT v.notes, v.questions
+    SELECT v.notes, v.questions, v.pet_id
       FROM public.vet_visits v
      WHERE v.id = p_visit
   ),
@@ -242,6 +275,7 @@ AS $$
           FROM public.vet_appointments a
          WHERE a.vet_visit_id = p_visit
            AND a.deleted_at IS NULL
+           AND a.pet_id = (SELECT pet_id FROM visit)
       ) src
       CROSS JOIN LATERAL jsonb_array_elements(
         CASE WHEN jsonb_typeof(src.questions) = 'array' THEN src.questions ELSE '[]'::jsonb END
@@ -282,8 +316,10 @@ COMMENT ON FUNCTION public.visit_summary_quotes_found(uuid, text[], text[]) IS
 --   (a) The key never moves: vet_visit_id and pet_id are fixed on UPDATE.
 --   (b) The lines are well formed (the shape in the header), and note_quotes
 --       and question_quotes are rebuilt from them; the writer's arrays are
---       ignored. Each quote is non-empty and at most 2,000 characters (short
---       quotes, §7.4).
+--       ignored. A line carries only the header's keys, each of its type;
+--       a quote is 3 to 2,000 characters and a label 3 to 200 (short quotes,
+--       §7.4; a one-character quote would match any later notes). Every
+--       manifest string is an id, a hash or a token.
 --   (c) The visit is locked FOR SHARE and must be live and of NEW.pet_id
 --       ("another pet's visit" lands here).
 --   (d) Every file read is locked FOR SHARE and must be live, linked to this
@@ -324,18 +360,35 @@ BEGIN
       USING ERRCODE = 'check_violation';
   END IF;
 
-  -- One pass over the lines. A line is bad when it is not an object, its
-  -- source is outside the closed set, a quoted line has no usable quote, or a
-  -- file line names no document read.
+  -- One pass over the lines. A line is bad when it is not an object, carries
+  -- a key outside the closed set (header), its source is outside the closed
+  -- set, a key holds the wrong type, a quoted line has no usable quote, or a
+  -- file line names no document read. Every test is a CASE or a type check
+  -- first, so no value is ever cast or compared before its type is known.
   SELECT EXISTS (
     SELECT 1
       FROM jsonb_array_elements(NEW.lines) l
      WHERE jsonb_typeof(l) <> 'object'
+        OR EXISTS (
+             SELECT 1 FROM jsonb_object_keys(CASE WHEN jsonb_typeof(l) = 'object' THEN l ELSE '{}'::jsonb END) k
+              WHERE k NOT IN ('source', 'kind', 'quote', 'label', 'start', 'end',
+                              'page', 'question_id', 'document_id', 'unchecked'))
         OR coalesce(l ->> 'source', '') NOT IN ('notes', 'question', 'file')
-        OR (l ->> 'source' IN ('notes', 'question')
-            AND (jsonb_typeof(l -> 'quote') IS DISTINCT FROM 'string'
-              OR length(btrim(l ->> 'quote')) = 0
-              OR length(l ->> 'quote') > 2000))
+        OR (l ? 'kind' AND NOT CASE WHEN jsonb_typeof(l -> 'kind') = 'string'
+                                    THEN (l ->> 'kind') ~ '^[a-z_]{1,32}$' ELSE false END)
+        OR (l ? 'quote' AND NOT CASE WHEN jsonb_typeof(l -> 'quote') = 'string'
+                                     THEN length(btrim(l ->> 'quote')) >= 3 AND length(l ->> 'quote') <= 2000
+                                     ELSE false END)
+        OR (l ? 'label' AND NOT CASE WHEN jsonb_typeof(l -> 'label') = 'string'
+                                     THEN length(btrim(l ->> 'label')) >= 3 AND length(l ->> 'label') <= 200
+                                     ELSE false END)
+        OR (l ? 'start' AND jsonb_typeof(l -> 'start') IS DISTINCT FROM 'number')
+        OR (l ? 'end' AND jsonb_typeof(l -> 'end') IS DISTINCT FROM 'number')
+        OR (l ? 'page' AND jsonb_typeof(l -> 'page') IS DISTINCT FROM 'number')
+        OR (l ? 'unchecked' AND jsonb_typeof(l -> 'unchecked') IS DISTINCT FROM 'boolean')
+        OR (l ? 'question_id' AND NOT CASE WHEN jsonb_typeof(l -> 'question_id') = 'string'
+                                           THEN (l ->> 'question_id') ~ '^[A-Za-z0-9_-]{1,64}$' ELSE false END)
+        OR (l ->> 'source' IN ('notes', 'question') AND NOT (l ? 'quote'))
         -- The cast sits behind a CASE: OR does not promise its order, and a
         -- bad string must refuse here, not throw a cast error that quotes it.
         OR (l ->> 'source' = 'file'
@@ -345,18 +398,27 @@ BEGIN
               THEN (l ->> 'document_id')::uuid = ANY (NEW.read_document_ids)
               ELSE false
             END)
+  ) OR EXISTS (
+    -- The manifest carries ids, hashes and tokens, never free text.
+    SELECT 1
+      FROM jsonb_path_query(NEW.manifest, 'strict $.**') leaf
+     WHERE jsonb_typeof(leaf) = 'string'
+       AND (leaf #>> '{}') !~ '^[A-Za-z0-9_:./+=-]{0,128}$'
   ) INTO v_bad;
   IF v_bad THEN
     RAISE EXCEPTION 'vet_visit_summaries: a line is malformed'
       USING ERRCODE = 'check_violation';
   END IF;
 
+  -- Every owner word a notes or question line stores: its quote and its label.
   NEW.note_quotes := ARRAY(
-    SELECT l ->> 'quote' FROM jsonb_array_elements(NEW.lines) l
-     WHERE l ->> 'source' = 'notes');
+    SELECT w FROM jsonb_array_elements(NEW.lines) l,
+           LATERAL (VALUES (l ->> 'quote'), (l ->> 'label')) f(w)
+     WHERE l ->> 'source' = 'notes' AND w IS NOT NULL);
   NEW.question_quotes := ARRAY(
-    SELECT l ->> 'quote' FROM jsonb_array_elements(NEW.lines) l
-     WHERE l ->> 'source' = 'question');
+    SELECT w FROM jsonb_array_elements(NEW.lines) l,
+           LATERAL (VALUES (l ->> 'quote'), (l ->> 'label')) f(w)
+     WHERE l ->> 'source' = 'question' AND w IS NOT NULL);
 
   -- (c) The visit, locked so a tombstone, a pet move or a notes edit either
   -- landed already (and is seen here) or waits for this write to commit (and
@@ -396,6 +458,7 @@ BEGIN
      FROM public.vet_appointments a
     WHERE a.vet_visit_id = NEW.vet_visit_id
       AND a.deleted_at IS NULL
+      AND a.pet_id = NEW.pet_id
     ORDER BY a.id
       FOR SHARE;
   IF NOT public.visit_summary_quotes_found(NEW.vet_visit_id, NEW.note_quotes, NEW.question_quotes) THEN
@@ -512,7 +575,7 @@ CREATE TRIGGER trg_vet_documents_summary_removal_delete
   EXECUTE FUNCTION public.vet_visit_summaries_on_document_change();
 
 -- §3c. vet_appointments: a visit with a booking keeps its questions on the
--- booking (124). An edit of them, the booking's tombstone, or its link moving
+-- booking (124). An edit of them, the booking's tombstone, its link or pet moving
 -- re-checks the question quotes of the visit it left (and the one it joined,
 -- which can only gain words). A hard delete (service role or cascade) the same.
 CREATE FUNCTION public.vet_visit_summaries_on_booking_change()
@@ -548,7 +611,8 @@ CREATE TRIGGER trg_vet_appointments_summary_removal
   FOR EACH ROW
   WHEN (NEW.questions    IS DISTINCT FROM OLD.questions
      OR NEW.deleted_at   IS DISTINCT FROM OLD.deleted_at
-     OR NEW.vet_visit_id IS DISTINCT FROM OLD.vet_visit_id)
+     OR NEW.vet_visit_id IS DISTINCT FROM OLD.vet_visit_id
+     OR NEW.pet_id       IS DISTINCT FROM OLD.pet_id)
   EXECUTE FUNCTION public.vet_visit_summaries_on_booking_change();
 
 CREATE TRIGGER trg_vet_appointments_summary_removal_delete

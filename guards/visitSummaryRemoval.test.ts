@@ -52,7 +52,7 @@ export const TRIGGERS: Readonly<Record<string, string>> = {
   trg_vet_documents_summary_removal_delete:
     'CREATE TRIGGER trg_vet_documents_summary_removal_delete AFTER DELETE ON public.vet_documents FOR EACH ROW EXECUTE FUNCTION public.vet_visit_summaries_on_document_change()',
   trg_vet_appointments_summary_removal:
-    'CREATE TRIGGER trg_vet_appointments_summary_removal AFTER UPDATE ON public.vet_appointments FOR EACH ROW WHEN (NEW.questions IS DISTINCT FROM OLD.questions OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at OR NEW.vet_visit_id IS DISTINCT FROM OLD.vet_visit_id) EXECUTE FUNCTION public.vet_visit_summaries_on_booking_change()',
+    'CREATE TRIGGER trg_vet_appointments_summary_removal AFTER UPDATE ON public.vet_appointments FOR EACH ROW WHEN (NEW.questions IS DISTINCT FROM OLD.questions OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at OR NEW.vet_visit_id IS DISTINCT FROM OLD.vet_visit_id OR NEW.pet_id IS DISTINCT FROM OLD.pet_id) EXECUTE FUNCTION public.vet_visit_summaries_on_booking_change()',
   trg_vet_appointments_summary_removal_delete:
     'CREATE TRIGGER trg_vet_appointments_summary_removal_delete AFTER DELETE ON public.vet_appointments FOR EACH ROW EXECUTE FUNCTION public.vet_visit_summaries_on_booking_change()',
 };
@@ -65,8 +65,12 @@ export const ARMS: Readonly<Record<string, readonly string[]>> = {
     "OR NEW.pet_id IS DISTINCT FROM OLD.pet_id) THEN RAISE EXCEPTION 'vet_visit_summaries: a summary''s visit and pet never change'",
     "NOT IN ('notes', 'question', 'file')",
     'THEN (l ->> \'document_id\')::uuid = ANY (NEW.read_document_ids)',
-    'NEW.note_quotes := ARRAY( SELECT l ->> \'quote\'',
-    'NEW.question_quotes := ARRAY( SELECT l ->> \'quote\'',
+    "NEW.note_quotes := ARRAY( SELECT w FROM jsonb_array_elements(NEW.lines) l, LATERAL (VALUES (l ->> 'quote'), (l ->> 'label')) f(w) WHERE l ->> 'source' = 'notes'",
+    "NEW.question_quotes := ARRAY( SELECT w FROM jsonb_array_elements(NEW.lines) l, LATERAL (VALUES (l ->> 'quote'), (l ->> 'label')) f(w) WHERE l ->> 'source' = 'question'",
+    "WHERE k NOT IN ('source', 'kind', 'quote', 'label', 'start', 'end', 'page', 'question_id', 'document_id', 'unchecked')",
+    "THEN length(btrim(l ->> 'quote')) >= 3",
+    "THEN (l ->> 'kind') ~ '^[a-z_]{1,32}$'",
+    "AND (leaf #>> '{}') !~ '^[A-Za-z0-9_:./+=-]{0,128}$'",
     'WHERE v.id = NEW.vet_visit_id FOR SHARE;',
     'IF NOT FOUND OR v_deleted IS NOT NULL OR v_pet IS DISTINCT FROM NEW.pet_id THEN',
     'AND d.deleted_at IS NULL AND d.vet_visit_id = NEW.vet_visit_id AND d.pet_id = NEW.pet_id ORDER BY d.id FOR SHARE',
@@ -87,7 +91,7 @@ export const ARMS: Readonly<Record<string, readonly string[]>> = {
     'IF TG_OP = \'UPDATE\' AND NEW.vet_visit_id IS DISTINCT FROM OLD.vet_visit_id THEN',
   ],
   visit_summary_quotes_found: [
-    'AND a.deleted_at IS NULL',
+    'AND a.deleted_at IS NULL AND a.pet_id = (SELECT pet_id FROM visit)',
     "WHERE strpos(coalesce((SELECT notes FROM visit), ''), nq.quote) = 0",
     'SELECT 1 FROM question_fields qf WHERE strpos(qf.body, qq.quote) > 0',
   ],
@@ -186,7 +190,11 @@ describe('migration 129 guard: mutants, each killed', () => {
     ['the guard ignores a deleted file', 'AND d.deleted_at IS NULL', 'AND true'],
     ['the guard skips the quote check', 'IF NOT public.visit_summary_quotes_found(NEW.vet_visit_id, NEW.note_quotes, NEW.question_quotes) THEN', 'IF false THEN'],
     ['the visit removal runs as invoker', /(vet_visit_summaries_on_visit_change\(\)\nRETURNS trigger\nLANGUAGE plpgsql\n)SECURITY DEFINER/, '$1SECURITY INVOKER'],
-    ['the quote check reads deleted bookings', 'AND a.deleted_at IS NULL', ''],
+    ['the quote check reads deleted bookings', '\n           AND a.deleted_at IS NULL\n           AND a.pet_id', '\n           AND a.pet_id'],
+    ['the quote check reads another pet\'s booking', '\n           AND a.pet_id = (SELECT pet_id FROM visit)', ''],
+    ['a label is not tracked', "LATERAL (VALUES (l ->> 'quote'), (l ->> 'label')) f(w)\n     WHERE l ->> 'source' = 'notes'", "LATERAL (VALUES (l ->> 'quote')) f(w)\n     WHERE l ->> 'source' = 'notes'"],
+    ['a line may carry any key', "WHERE k NOT IN ('source',", "WHERE false AND k NOT IN ('source',"],
+    ['the booking trigger ignores a pet move', '\n     OR NEW.pet_id       IS DISTINCT FROM OLD.pet_id)\n  EXECUTE FUNCTION public.vet_visit_summaries_on_booking_change', ')\n  EXECUTE FUNCTION public.vet_visit_summaries_on_booking_change'],
     ['the client keeps INSERT', 'GRANT SELECT, DELETE ON public.vet_visit_summaries TO authenticated;', 'GRANT SELECT, INSERT, DELETE ON public.vet_visit_summaries TO authenticated;'],
     ['authenticated keeps every verb', 'REVOKE ALL ON public.vet_visit_summaries FROM authenticated;\n', ''],
     ['an UPDATE policy is added', 'ALTER TABLE public.vet_visit_summaries ENABLE ROW LEVEL SECURITY;', 'ALTER TABLE public.vet_visit_summaries ENABLE ROW LEVEL SECURITY;\nCREATE POLICY "x" ON public.vet_visit_summaries FOR UPDATE TO authenticated USING (true);'],

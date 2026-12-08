@@ -218,7 +218,7 @@ SELECT probe('W7 a question quote found on no question', 'service_role', NULL,
 SELECT probe('W8 a source outside the closed set', 'service_role', NULL,
   $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
      VALUES ('aaaaaaaa-1111-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-0000000000a1',
-             '[{"source":"opinion","text":"She is fine"}]', '{}', 'm', 'v1')$s$,
+             '[{"source":"opinion","quote":"She is fine"}]', '{}', 'm', 'v1')$s$,
   $c$SELECT 'x'$c$, '23514');
 SELECT probe('W9 a file line naming a file not read', 'service_role', NULL,
   $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
@@ -291,6 +291,55 @@ INSERT INTO probe_results (label, who, want, got, msg)
 SELECT 'W17 is refused by the summary''s own key', 'catalog', 'vet_visit_summaries_vet_visit_id_fkey',
        substring(msg from 'constraint "([a-z_]+)"'), msg
   FROM probe_results WHERE label LIKE 'W17 %';
+
+-- rls-privacy-reviewer pass 1: words outside `quote`, and a booking of another pet.
+SELECT probe('W19 a notes line''s label is tracked like its quote', 'postgres', NULL,
+  $s$SET LOCAL ROLE service_role;
+     UPDATE public.vet_visit_summaries
+        SET lines = '[{"source":"notes","kind":"decided","quote":"Call if she stops eating","label":"metronidazole"}]', read_document_ids = '{}'
+      WHERE vet_visit_id = 'aaaaaaaa-1111-4000-8000-000000000001';
+     RESET ROLE;
+     SELECT set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001', true);
+     SET LOCAL ROLE authenticated;
+     UPDATE public.vet_visits SET notes = 'Call if she stops eating. Start the antibiotic.' WHERE id = 'aaaaaaaa-1111-4000-8000-000000000001'$s$,
+  $c$SELECT left_on('aaaaaaaa-1111-4000-8000-000000000001')$c$, 'ok:0');
+SELECT probe('W20 a one-character quote is refused', 'service_role', NULL,
+  $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
+     VALUES ('aaaaaaaa-1111-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-0000000000a1',
+             '[{"source":"notes","quote":"."}]', '{}', 'm', 'v1')$s$,
+  $c$SELECT 'x'$c$, '23514');
+SELECT probe('W21 a key outside the closed set is refused', 'service_role', NULL,
+  $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
+     VALUES ('aaaaaaaa-1111-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-0000000000a1',
+             '[{"source":"notes","quote":"two weeks","heading":"Recheck in two weeks"}]', '{}', 'm', 'v1')$s$,
+  $c$SELECT 'x'$c$, '23514');
+SELECT probe('W22 a kind that is prose is refused', 'service_role', NULL,
+  $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
+     VALUES ('aaaaaaaa-1111-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-0000000000a1',
+             '[{"source":"notes","quote":"two weeks","kind":"Recheck in two weeks"}]', '{}', 'm', 'v1')$s$,
+  $c$SELECT 'x'$c$, '23514');
+SELECT probe('W23 free text in the manifest is refused', 'service_role', NULL,
+  $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
+     VALUES ('aaaaaaaa-1111-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-0000000000a1',
+             '[{"source":"notes","quote":"two weeks"}]', '{"files":[{"title":"Recheck in two weeks"}]}', 'm', 'v1')$s$,
+  $c$SELECT 'x'$c$, '23514');
+SELECT probe('W24 a manifest of ids, hashes and tokens is accepted', 'service_role', NULL,
+  $s$INSERT INTO public.vet_visit_summaries (vet_visit_id, pet_id, lines, manifest, model, copy_version)
+     VALUES ('aaaaaaaa-1111-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-0000000000a1',
+             '[{"source":"notes","kind":"decided","quote":"two weeks","start":10,"end":19,"unchecked":false}]',
+             '{"notes":{"hash":"sha256:9f86d081884c7d65","read":true},"files":[{"id":"aaaaaaaa-3333-4000-8000-0000000000f4","pages":10,"status":"left_out"}]}', 'm', 'v1')$s$,
+  $c$SELECT left_on('aaaaaaaa-1111-4000-8000-000000000003')$c$, 'ok:1');
+SELECT probe('W25 another pet''s booking linked to the visit cannot keep a quote alive', 'postgres', NULL,
+  $s$INSERT INTO public.vet_appointments (id, pet_id, vet_visit_id, reason, questions) VALUES
+       ('aaaaaaaa-2222-4000-8000-0000000000a2', 'aaaaaaaa-0000-4000-8000-0000000000a2',
+        'aaaaaaaa-1111-4000-8000-000000000002', 'x', '[{"id":"q9","text":"x","answer":"Probably food"}]');
+     SELECT set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001', true);
+     SET LOCAL ROLE authenticated;
+     UPDATE public.vet_appointments SET questions = '[{"id":"q2","text":"Is the rash allergic?"}]' WHERE id = 'aaaaaaaa-2222-4000-8000-000000000002'$s$,
+  $c$SELECT left_on('aaaaaaaa-1111-4000-8000-000000000002')$c$, 'ok:0');
+SELECT probe('W26 the booking moved to another pet', 'service_role', NULL,
+  $s$UPDATE public.vet_appointments SET pet_id = 'aaaaaaaa-0000-4000-8000-0000000000a2' WHERE id = 'aaaaaaaa-2222-4000-8000-000000000002'$s$,
+  $c$SELECT left_on('aaaaaaaa-1111-4000-8000-000000000002')$c$, 'ok:0');
 
 -- ── C: clients ──────────────────────────────────────────────────────────
 SELECT probe('C1 the owner cannot insert', 'authenticated', :A,
