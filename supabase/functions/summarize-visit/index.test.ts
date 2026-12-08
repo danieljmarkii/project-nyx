@@ -267,3 +267,57 @@ Deno.test('request · a bad body is refused before any read', async () => {
     assert(!notesRead(state))
   }
 })
+
+// CUL-3049: the deploy check (scripts/edge-deploy/verify.ts judgeAnon) reads a 4xx as the
+// function talking only when its JSON body has a string `error` and no `code`. Every 4xx
+// this function sends must pass that read, or each deploy run ends red at verify.
+Deno.test('response · every 4xx carries a string error and no code, beside ok and reason', async () => {
+  const handlerFor = (state: FakeState, getUserThrows = false) => makeHandler({
+    clients: () => {
+      const user = fakeClient(state)
+      if (getUserThrows) (user.auth as Json).getUser = () => Promise.reject(new Error('down'))
+      return { user, admin: fakeClient(state) }
+    },
+  })
+  const raw = (body: string, init: RequestInit = {}) => new Request('http://localhost/summarize-visit', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' },
+    body,
+    ...init,
+  })
+  const goneAppointments = () => {
+    const s = withPhoto()
+    s.failTables = new Set(['vet_appointments'])
+    return s
+  }
+  const noUser = () => {
+    const s = withPhoto()
+    s.uid = null
+    return s
+  }
+  const cases: { name: string; state: () => FakeState; req: () => Request; status: number; reason: string; throws?: boolean }[] = [
+    { name: 'GET', state: withPhoto, req: () => new Request('http://localhost/summarize-visit', { method: 'GET', headers: { Authorization: 'Bearer test' } }), status: 405, reason: 'bad_request' },
+    { name: 'no Authorization', state: withPhoto, req: () => raw('{}', { headers: { 'Content-Type': 'application/json' } }), status: 401, reason: 'unauthorized' },
+    { name: 'not JSON', state: withPhoto, req: () => raw('not json'), status: 400, reason: 'bad_request' },
+    { name: 'no action (the deploy check\'s own call)', state: withPhoto, req: () => request({}), status: 400, reason: 'bad_request' },
+    { name: 'no user', state: noUser, req: () => request({ action: 'read', visit_id: VISIT }), status: 401, reason: 'unauthorized' },
+    { name: 'auth throws', state: withPhoto, req: () => request({ action: 'read', visit_id: VISIT }), status: 401, reason: 'unauthorized', throws: true },
+    { name: 'not the caller\'s visit', state: withPhoto, req: () => request({ action: 'read', visit_id: 'nope' }), status: 404, reason: 'not_found' },
+    { name: 'a bad read', state: withPhoto, req: () => request({ action: 'summarize', visit_id: VISIT, read: { notes: 'yes', questions: true, document_ids: [] } }), status: 400, reason: 'bad_request' },
+    { name: 'visit text gone', state: goneAppointments, req: () => request({ action: 'summarize', visit_id: VISIT, read: READ_ALL }), status: 404, reason: 'not_found' },
+  ]
+  for (const c of cases) {
+    const res = await handlerFor(c.state(), c.throws)(c.req())
+    const body = await res.json() as Json
+    assertEquals(res.status, c.status, c.name)
+    assertEquals(body, { ok: false, reason: c.reason, error: c.reason }, c.name)
+    assert(typeof body.error === 'string' && !('code' in body), c.name)
+  }
+})
+
+Deno.test('response · a 200 refusal keeps its shape (no error field)', async () => {
+  const state = withPhoto()
+  state.tables.app_config = [{ key: 'visit_summary', value: { enabled: false, allowlist: [] } }]
+  const r = await call(state, { action: 'summarize', visit_id: VISIT, read: READ_ALL })
+  assertEquals([r.status, r.body], [200, { ok: false, reason: 'flag_off' }])
+})

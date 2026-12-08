@@ -70,9 +70,18 @@ function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: CORS_HEADERS })
 }
 
+// A 4xx also carries the reason as `error`: the deploy check reads a JSON body with a
+// string `error` and no `code` as the function itself answering, and anything else as the
+// gateway (scripts/edge-deploy/verify.ts functionError; CUL-3049). `ok` and `reason` are
+// what the app reads, so they stay as they were.
+function refusal(reason: string, status: number): Response {
+  const clientError = status >= 400 && status < 500
+  return json(clientError ? { ok: false, reason, error: reason } : { ok: false, reason }, status)
+}
+
 function refuse(reason: string, visit: string | null, status = 200): Response {
   logEvent({ event: 'refused', reason, ...(visit ? { visit } : {}) })
-  return json({ ok: false, reason }, status)
+  return refusal(reason, status)
 }
 
 interface Body {
@@ -120,7 +129,7 @@ function handle(deps: Deps) {
     if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS })
     if (req.method !== 'POST') return refuse('bad_request', null, 405)
     const authHeader = req.headers.get('Authorization')
-    if (!authHeader) return json({ ok: false, reason: 'unauthorized' }, 401)
+    if (!authHeader) return refusal('unauthorized', 401)
 
     let body: Body
     try {
@@ -135,10 +144,10 @@ function handle(deps: Deps) {
     let uid: string
     try {
       const { data, error } = await user.auth.getUser()
-      if (error || !data?.user?.id) return json({ ok: false, reason: 'unauthorized' }, 401)
+      if (error || !data?.user?.id) return refusal('unauthorized', 401)
       uid = data.user.id
     } catch {
-      return json({ ok: false, reason: 'unauthorized' }, 401)
+      return refusal('unauthorized', 401)
     }
 
     // 0. The flag, before any read of the owner's.
