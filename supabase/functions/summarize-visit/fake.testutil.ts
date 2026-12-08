@@ -45,11 +45,11 @@ class Query {
   private filters: [string, string, unknown][] = []
   private op: Call['op'] = 'select'
   private columns = '*'
-  private values: unknown
+  private payload: unknown
   private single = false
   constructor(private state: FakeState, private table: string) {}
   select(columns = '*') { this.columns = columns; return this }
-  upsert(values: unknown) { this.op = 'upsert'; this.values = values; return this }
+  upsert(values: unknown) { this.op = 'upsert'; this.payload = values; return this }
   delete() { this.op = 'delete'; return this }
   eq(col: string, val: unknown) { this.filters.push(['eq', col, val]); return this }
   is(col: string, val: unknown) { this.filters.push(['is', col, val]); return this }
@@ -62,12 +62,12 @@ class Query {
     return this.run().then(resolve, reject)
   }
   private run(): Promise<{ data: unknown; error: unknown }> {
-    const call: Call = { table: this.table, op: this.op, columns: this.columns, filters: [...this.filters], values: this.values }
+    const call: Call = { table: this.table, op: this.op, columns: this.columns, filters: [...this.filters], values: this.payload }
     this.state.calls.push(call)
     if (this.state.failTables?.has(this.table)) return Promise.resolve({ data: null, error: { message: 'boom' } })
     const rows = (this.state.tables[this.table] ??= [])
     if (this.op === 'upsert') {
-      const v = this.values as Row
+      const v = this.payload as Row
       const refusal = this.state.upsertGuard?.(v) ?? null
       if (refusal) return Promise.resolve({ data: null, error: { message: refusal } })
       const i = rows.findIndex((r) => r.vet_visit_id === v.vet_visit_id)
