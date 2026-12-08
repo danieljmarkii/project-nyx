@@ -178,9 +178,14 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 export type Raw = { bytes: Uint8Array } | { gone: true } | { unknown: true }
 
 function isNotFound(err: unknown): boolean {
-  const e = err as { status?: unknown; statusCode?: unknown; message?: unknown } | null
+  // Only the object's own absence: Storage's 404 with "Object not found". A bare 400, a
+  // gateway error or "Tenant not found" / "Bucket not found" is a platform fault, which is
+  // unknown and never deletes a summary (rls-privacy-reviewer pass 2, finding 1).
+  const e = err as { status?: unknown; statusCode?: unknown; message?: unknown; error?: unknown; code?: unknown } | null
   const code = String(e?.statusCode ?? e?.status ?? '')
-  return code === '404' || code === '400' || /not.?found/i.test(String(e?.message ?? ''))
+  const msg = String(e?.message ?? '')
+  const tag = String(e?.error ?? e?.code ?? '')
+  return (code === '404' && /object not found/i.test(msg)) || /^(?:not_found|NoSuchKey)$/.test(tag) && /object/i.test(msg)
 }
 
 export async function rawBytes(admin: SupabaseClient, petId: string, d: FileRow): Promise<Raw> {
@@ -197,20 +202,54 @@ export async function rawBytes(admin: SupabaseClient, petId: string, d: FileRow)
 // What a metadata-stripping transform must not hand back: a JPEG APP1 Exif segment, or a
 // PNG eXIf / text chunk. The strip rests on the platform's transform; this refuses the file
 // in code if the platform ever returns metadata (rls-privacy-reviewer residual, CUL-3024).
-const EXIF_JPEG = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00] // "Exif\0\0"
-const PNG_META = ['eXIf', 'tEXt', 'iTXt', 'zTXt']
-
-function indexOfBytes(hay: Uint8Array, needle: readonly number[]): number {
-  outer: for (let i = 0; i + needle.length <= hay.length; i++) {
-    for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer
-    return i
-  }
-  return -1
+function u32(b: Uint8Array, i: number, little: boolean): number {
+  return little
+    ? (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0
+    : ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0
 }
+const tag4 = (b: Uint8Array, i: number) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3])
 
-export function carriesMetadata(bytes: Uint8Array): boolean {
-  if (indexOfBytes(bytes, EXIF_JPEG) >= 0) return true
-  return PNG_META.some((t) => indexOfBytes(bytes, [...t].map((c) => c.charCodeAt(0))) >= 0)
+/** True when a picture still carries metadata: a JPEG APP1 (Exif or XMP) or APP13 segment
+ *  before its scan, a PNG eXIf or text chunk, or a WebP EXIF or XMP chunk. Walked by
+ *  structure, not searched by bytes (rls-privacy-reviewer pass 2: XMP and WebP EXIF passed
+ *  a byte search). An unparseable structure counts as carrying metadata. */
+export function carriesMetadata(b: Uint8Array): boolean {
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2
+    while (i + 4 <= b.length) {
+      if (b[i] !== 0xff) return true
+      const marker = b[i + 1]
+      if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) { i += 2; continue }
+      if (marker === 0xda || marker === 0xd9) return false
+      if (marker === 0xe1 || marker === 0xed) return true
+      const len = (b[i + 2] << 8) | b[i + 3]
+      if (len < 2) return true
+      i += 2 + len
+    }
+    return false
+  }
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50) {
+    let i = 8
+    while (i + 8 <= b.length) {
+      const len = u32(b, i, false)
+      const type = tag4(b, i + 4)
+      if (['eXIf', 'tEXt', 'iTXt', 'zTXt'].includes(type)) return true
+      if (type === 'IEND') return false
+      i += 12 + len
+    }
+    return false
+  }
+  if (b.length >= 12 && tag4(b, 0) === 'RIFF' && tag4(b, 8) === 'WEBP') {
+    let i = 12
+    while (i + 8 <= b.length) {
+      const type = tag4(b, i)
+      if (type === 'EXIF' || type === 'XMP ') return true
+      const len = u32(b, i + 4, true)
+      i += 8 + len + (len % 2)
+    }
+    return false
+  }
+  return true
 }
 
 export interface Picture {

@@ -29,11 +29,13 @@ function isTerminalPeriod(text: string, i: number): boolean {
   if (/\d/.test(prev) && /\d/.test(next)) return false
   // Inside a dotted abbreviation ("p.m", "e.r", "a.m"): a letter right after the period.
   if (/[A-Za-z]/.test(next)) return false
-  // A period followed by a lowercase word does not start a new sentence ("5 p.m. today",
-  // "go to the e.r. right away", "ok. then give it"). Treating it as one sentence can only
-  // widen a span, never cut a clock off a call (adversarial pass 1, B3).
-  const after = /^[\s"'”’)\]]*([^\s"'”’)\]])/.exec(text.slice(i + 1))
-  if (after && /[a-z0-9]/.test(after[1])) return false
+  // The END of a dotted abbreviation ("5 p.m. today", "the e.r. right away") followed by a
+  // lowercase word. Only this shape: a general "lowercase next" rule merged whole runs of
+  // lowercase notes into one sentence (adversarial pass 2, R3).
+  if (/(?:^|[^A-Za-z])[A-Za-z]\.[A-Za-z]$/.test(text.slice(Math.max(0, i - 4), i))) {
+    const after = /^[\s"'”’)\]]*([^\s"'”’)\]])/.exec(text.slice(i + 1))
+    if (after && /[a-z0-9]/.test(after[1])) return false
+  }
   // The word before the period, letters only.
   let j = i - 1
   while (j >= 0 && /[A-Za-z.]/.test(text[j])) j--
@@ -85,6 +87,8 @@ function runOnList(text: string, nl: number): number {
   while (at < text.length && text[at] === '\n') {
     const next = text.indexOf('\n', at + 1)
     const line = text.slice(at + 1, next === -1 ? text.length : next)
+    // A blank line between a header and its list does not end the list (pass 2, S3).
+    if (line.trim() === '' && next !== -1) { at = next; continue }
     if (!LIST_ITEM.test(line)) break
     end = next === -1 ? text.length : next
     at = end

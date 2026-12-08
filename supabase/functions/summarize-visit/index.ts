@@ -90,11 +90,10 @@ function fileInfo(d: FileRow): FileInfo {
 }
 
 /** Delete a summary, but only the version this request judged (a newer write is kept). */
-async function deleteSummary(admin: SupabaseClient, visitId: string, petId: string, updatedAt?: string): Promise<void> {
+async function deleteSummary(admin: SupabaseClient, visitId: string, petId: string, updatedAt: string): Promise<void> {
   try {
-    let q = admin.from('vet_visit_summaries').delete().eq('vet_visit_id', visitId).eq('pet_id', petId)
-    if (updatedAt) q = q.eq('updated_at', updatedAt)
-    const { error } = await q
+    const { error } = await admin.from('vet_visit_summaries').delete()
+      .eq('vet_visit_id', visitId).eq('pet_id', petId).eq('updated_at', updatedAt)
     logEvent({ event: 'delete', visit: visitId, status: error ? 'failed' : 'done' })
   } catch {
     logEvent({ event: 'delete', visit: visitId, status: 'failed' })
@@ -247,7 +246,8 @@ function handle(deps: Deps) {
       const d = files.find((f) => f.id === p.document_id)!
       const now = await currentHash(admin, owned.petId, d)
       if (now !== null && now !== p.hash) {
-        await deleteSummary(admin, owned.visitId, owned.petId, write.updatedAt)
+        // No version to name: delete nothing (a newer row may stand); the next read re-checks.
+        if (write.updatedAt) await deleteSummary(admin, owned.visitId, owned.petId, write.updatedAt)
         return refuse('source_gone', owned.visitId)
       }
     }
@@ -350,7 +350,7 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
     const now = d && expected ? await currentHash(admin, petId, d) : 'gone'
     if (now === null) return refuse('file_unreadable', visitId)
     if (now !== expected) {
-      await deleteSummary(admin, visitId, petId, updatedAt)
+      if (updatedAt) await deleteSummary(admin, visitId, petId, updatedAt)
       return refuse('source_gone', visitId)
     }
   }

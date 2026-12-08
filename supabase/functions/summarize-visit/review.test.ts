@@ -6,7 +6,7 @@ import { DOC, docRow, fakeClient, fakeModel, type FakeState, jpeg, PET, request,
 import { COPY, drawSummary, fillsDose, fillsLength, fillsRecheck, GAP_ANY_MEDICINE } from './draw.ts'
 import { scanCallConditions } from './scan.ts'
 import { widen } from './text.ts'
-import { type StoredLine, validateModelOutput } from './validate.ts'
+import { screensFile, type StoredLine, validateModelOutput } from './validate.ts'
 import { carriesMetadata } from './sources.ts'
 import { NOV14_NOTES, SEP16_FAITHFUL, SEP16_NOTES } from './visits.testutil.ts'
 
@@ -104,7 +104,11 @@ Deno.test('B8b · a dosing line with no medicine label still opens a medicine ga
 Deno.test('B8d · a call widened past the cap keeps the words the model pointed at', () => {
   const notes = 'word '.repeat(500) + 'if she is still coughing give us a call ' + 'word '.repeat(10)
   const s = drawNotes(notes, { lines: [{ kind: 'call', source: 'notes', quote: 'if she is still coughing give us a call' }] })
-  assertEquals(s.calls[0].text, 'if she is still coughing give us a call')
+  // Starts at the words pointed at (no clause break before them), runs on to the sentence
+  // end, and stays within the cap: verbatim, never cut before the call.
+  assert(s.calls[0].text.startsWith('if she is still coughing give us a call'))
+  assert(s.calls[0].text.length <= 2000)
+  assert(notes.includes(s.calls[0].text))
 })
 
 Deno.test('residual · a file call keeps its threshold and its clock through the screens', () => {
@@ -192,4 +196,134 @@ Deno.test('residual · an unexpected throw is a logged code, never the runtime\'
   const res = await makeHandler({ clients: () => { throw new Error('PLANT-SECRET') } })(request({ action: 'read', visit_id: VISIT }))
   assertEquals(await res.json(), { ok: false, reason: 'failed' })
   assertEquals(res.status, 500)
+})
+
+Deno.test('privacy pass 2 · a platform fault ("Tenant not found", a bare 400) is never "gone"', async () => {
+  for (const err of [
+    { message: 'Tenant not found', statusCode: '404' },
+    { message: 'Bucket not found', statusCode: '404' },
+    { message: 'Bad Request', statusCode: '400' },
+  ]) {
+    const state = withPhoto()
+    await call(state, { action: 'summarize', visit_id: VISIT, read: READ_ALL })
+    const admin = fakeClient(state)
+    // deno-lint-ignore no-explicit-any
+    ;(admin as any).storage.from = () => ({ download: () => Promise.resolve({ data: null, error: err }) })
+    const res = await makeHandler({ clients: () => ({ user: fakeClient(state), admin }) })(request({ action: 'read', visit_id: VISIT }))
+    assertEquals(await res.json(), { ok: false, reason: 'file_unreadable' })
+    assertEquals(state.tables.vet_visit_summaries.length, 1, err.message)
+  }
+})
+
+Deno.test('privacy pass 2 · phone numbers in any country\'s shape are screened; measured thresholds are kept', () => {
+  for (const q of [
+    'Si vomita, llame al 912 345 678', 'Llame al 91 234 56 78', 'Call +33 1 42 68 53 00 if worse',
+    'Ring 0412 345 678 if worse', 'Call 07700 900123 if worse', 'call 5551234 if worse', 'Call (555)123-4567',
+  ]) assert(screensFile(q), q)
+  assert(!screensFile('Call if temp over 103.5 (39.7 C) tonight'))
+  assert(!screensFile('Give 2.5 ml twice a day for 14 days'))
+})
+
+Deno.test('privacy pass 2 · metadata is found by structure: JPEG XMP, WebP EXIF, PNG text', () => {
+  const xmp = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x08, 0x68, 0x74, 0x74, 0x70, 0x3a, 0x2f, 0xff, 0xda, 0, 2])
+  assert(carriesMetadata(xmp))
+  const clean = new Uint8Array([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x04, 1, 2, 0xff, 0xda, 0, 2, 9, 9])
+  assert(!carriesMetadata(clean))
+  const webp = new TextEncoder().encode('RIFF\x00\x00\x00\x00WEBPEXIF\x04\x00\x00\x00abcd')
+  assert(carriesMetadata(webp))
+})
+
+// ── Adversarial pass 2 (the cap): every regression and open class, pinned ─────
+
+Deno.test('pass 2 R1 · a call the model labelled stays the headline even with no pattern match or a "no reason"', () => {
+  for (const q of [
+    'If she vomits for no reason, call us.',
+    "Call if she's had nothing to drink all day.",
+    "If her resting breathing rate goes over 40, we want to hear from you.",
+  ]) {
+    const s = drawNotes(q, { lines: [{ kind: 'call', source: 'notes', quote: q }] })
+    assertEquals(s.headline.text, q, q)
+    assert(!s.gaps!.items.includes(COPY.gapCall), q)
+  }
+  const q = "Don't need to wait for the recheck: go to the ER if she collapses."
+  const s = drawNotes(q, { lines: [{ kind: 'call', source: 'notes', quote: q }] })
+  assertEquals(s.headline.text, q)
+})
+
+Deno.test('pass 2 R2 · a condition with an ordinary clinical word keeps its whole sentence on the card', () => {
+  for (const q of [
+    "If the ear doesn't look good in a week, call us.",
+    "If her gums aren't pink and healthy, go to the ER.",
+    "If she isn't acting normal by Friday, bring her in.",
+  ]) {
+    const s = drawNotes(q, { lines: [{ kind: 'call', source: 'notes', quote: q }] })
+    assertEquals(s.headline.text, q, q)
+    assertEquals(s.card.callQuote, q, q)
+  }
+})
+
+Deno.test('pass 2 R3 · lowercase notes keep their sentences; I8 holds', () => {
+  const notes = "lungs sound good. vet wasn't worried about the weight. call if she's still coughing after 10d."
+  const s = drawNotes(notes, { lines: [
+    { kind: 'call', source: 'notes', quote: "call if she's still coughing after 10d" },
+    { kind: 'opinion', source: 'notes', quote: "vet wasn't worried about the weight" },
+  ] })
+  assertEquals(s.headline.text, "call if she's still coughing after 10d.")
+  assertEquals(s.noted[0].text, "vet wasn't worried about the weight.")
+  assert(!JSON.stringify(s.card).includes('worried'))
+})
+
+Deno.test('pass 2 R4 · a plan above an "After the visit:" list is never dropped', () => {
+  const notes = 'Pred. 10d full strength dose then taper.\nCall if worse.\nAfter the visit:\n- she ate dinner'
+  const s = drawNotes(notes, { lines: [{ kind: 'decided', source: 'notes', quote: 'Pred. 10d full strength dose then taper.', medicine: 'Pred' }] })
+  assertEquals(s.decided.length, 1)
+  assert(s.gaps!.items.includes('Pred: the dose'))
+  assertEquals(s.empty, null)
+})
+
+Deno.test('pass 2 S1 · an owner question without "?" never takes the vet\'s instruction\'s place', () => {
+  const notes = "My question was what to do if she's still vomiting next week.\nVet: if she's still vomiting next week, call us today."
+  const s = drawNotes(notes, { lines: [{ kind: 'call', source: 'notes', quote: "if she's still vomiting next week" }] })
+  assertEquals(s.headline.text, "Vet: if she's still vomiting next week, call us today.")
+})
+
+Deno.test('pass 2 S2 · pills, a bracket, a supply, a results call and an errand fill nothing; an unlabelled drug opens a gap', () => {
+  assertEquals(fillsDose('Pred 5 mg pills', 'Pred'), false)
+  assertEquals(fillsDose('Pred 5mg (tablets)', 'Pred'), false)
+  assertEquals(fillsDose('Clavamox 14 tablets dispensed', 'Clavamox'), false)
+  assertEquals(fillsDose('Motozol 15 ml bottle', 'Motozol'), false)
+  assertEquals(fillsDose('Pred 1 tablet twice a day', 'Pred'), true)
+  assertEquals(fillsRecheck('Follow-up call in 2 days with results.'), false)
+  assertEquals(fillsRecheck('Come in on Monday to pick up the cleaner.'), false)
+  const s = drawNotes('Steroid for coughing. Pred.', { lines: [{ kind: 'decided', source: 'notes', quote: 'Steroid for coughing. Pred.' }] })
+  assert(s.gaps!.items.includes(GAP_ANY_MEDICINE))
+})
+
+Deno.test('pass 2 S3 · bring her back, can\'t pee, we want to know, and a list after a blank line', () => {
+  for (const t of [
+    "If she can't keep food down tomorrow, bring her back.",
+    "If he can't pee within 12 hours, get him over here.",
+    'If there\'s blood in her urine, we want to know.',
+  ]) assert(scanCallConditions(t).length > 0, t)
+  const notes = 'Call if:\n\n- hiding under the bed\n- pale gums'
+  const s = drawNotes(notes, { lines: [{ kind: 'call', source: 'notes', quote: 'Call if:' }] })
+  assertEquals(s.headline.text, notes)
+})
+
+Deno.test('pass 2 S4 · a reassurance before the call sentence never reaches the headline', () => {
+  const notes = 'The vet was happy with her weight. Call if she stops eating.'
+  const s = drawNotes(notes, { lines: [{ kind: 'call', source: 'notes', quote: notes }] })
+  assertEquals(s.headline.text, 'Call if she stops eating.')
+  const murmur = "The vet wasn't worried about the murmur, but call if she gets winded."
+  const m = drawNotes(murmur, { lines: [{ kind: 'call', source: 'notes', quote: 'call if she gets winded' }] })
+  assertEquals(m.headline.text, 'but call if she gets winded.')
+})
+
+Deno.test('pass 2 residuals · a weight threshold survives the screens; a mid-line "?" keeps a vet line; Sep 16 draws no extra gap', () => {
+  const v = validateModelOutput({ lines: [{ kind: 'call', source: 'file', file: 1, quote: 'Call if her weight drops below 8.25 lbs.' }] }, null, [{ index: 1, document_id: 'd' }])
+  assertEquals(v.lines[0].quote, 'Call if her weight drops below 8.25 lbs.')
+  const n = drawNotes('Pred 5 mg (or 2.5?) once daily.', { lines: [{ kind: 'decided', source: 'notes', quote: 'Pred 5 mg (or 2.5?) once daily.', medicine: 'Pred' }] })
+  assertEquals(n.decided.length, 1)
+  const sep = drawNotes(SEP16_NOTES, SEP16_FAITHFUL)
+  assert(!sep.gaps!.items.includes(GAP_ANY_MEDICINE))
 })

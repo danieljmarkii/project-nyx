@@ -39,7 +39,10 @@ export const CALL_PATTERNS: readonly RegExp[] = [
   /\bif\b[^.!?\n]{0,120}?\b(?:stops?|stopped|won'?t start|isn'?t|not) eating\b/gi,
   // Appetite, urination, breathing and "be seen" (adversarial pass 1, B6: the 48-hour feline
   // appetite window and an obstructed male cat matched nothing).
-  /\b(?:hasn'?t|has not|doesn'?t|does not|won'?t|will not|isn'?t|is not|not|didn'?t|stops?|stopped) (?:eat(?:en|ing|s)?|ate|drink(?:ing|s)?|pee(?:d|ing)?|urinat(?:e|ed|ing))\b/gi,
+  /\b(?:hasn'?t|has not|doesn'?t|does not|won'?t|will not|isn'?t|is not|not|didn'?t|can'?t|cannot|can not|stops?|stopped) (?:eat(?:en|ing|s)?|ate|drink(?:ing|s)?|pee(?:d|ing)?|urinat(?:e|ed|ing)|keep (?:food|water|anything) down)\b/gi,
+  /\bbring (?:her|him|them|it) back\b/gi,
+  /\b(?:want|need)s? to (?:know|hear)\b|\bhear from you\b/gi,
+  /\bget (?:her|him|them|it) (?:over|in|here|back)\b/gi,
   /\brefus(?:es|ed|ing) (?:food|to eat|her food|his food|meals?)\b/gi,
   /\boff (?:her|his|their|its)? ?food\b/gi,
   /\btake (?:her|him|them|it) in\b/gi,

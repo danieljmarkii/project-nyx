@@ -19,6 +19,7 @@
 // Pure: no I/O, no clock. The handler passes everything in.
 
 import { scanCallConditions, uncoveredSentences } from './scan.ts'
+import { sentenceStart } from './text.ts'
 import { NEGATED_CALL, type StoredLine } from './validate.ts'
 
 export const COPY = {
@@ -66,8 +67,10 @@ export function gapLength(label: string, phase: string | null): string {
 
 // A dose is an amount GIVEN: a count of units, or a strength said per dose. A tablet's
 // strength ("5 mg tabs") or a concentration ("1.5mg/ml") is not one (adversarial pass 1, B4).
-const DOSE_COUNT = /\b(?:\d+(?:[.,]\d+)?|half|quarter|one|two|three|four|½|¼|1\/2|1\/4)\s*(?:a\s+)?(?:tablets?|tabs?|pills?|capsules?|caps|drops?|gtt|pumps?|sprays?|ml|mls|cc|syringes?)\b(?!\s*\/)/i
-const DOSE_STRENGTH = /\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|ug|g|iu|units?)\b(?!\s*(?:\/|per\s+ml|tabs?\b|tablets?\b|caps?\b|capsules?\b))/i
+// Not a supply ("14 tablets dispensed", "15 ml bottle") and not a strength ("5 mg pills",
+// "5mg (tablets)") (adversarial pass 2, S2).
+const DOSE_COUNT = /\b(?:\d+(?:[.,]\d+)?|half|quarter|one|two|three|four|½|¼|1\/2|1\/4)\s*(?:a\s+)?(?:tablets?|tabs?|pills?|capsules?|caps|drops?|gtt|pumps?|sprays?|ml|mls|cc|syringes?)\b(?!\s*(?:\/|dispensed|bottle|vial|supply|total|in (?:the|a) (?:bottle|vial|box)|qty|quantity|sent home|to go home))/i
+const DOSE_STRENGTH = /\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|ug|g|iu|units?)\b(?!\s*(?:\/|per\s+ml|\(|tabs?\b|tablets?\b|caps?\b|capsules?\b|pills?\b|chews?\b|dispensed|bottle|supply))/i
 const DURATION = /\b(\d+)\s*(?:d|days?|wks?|weeks?|mos?|months?)\b|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|fourteen)\s+(?:days?|weeks?|months?)\b/i
 const COURSE_LENGTH = /\b(?:for|x|×)\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fourteen)\s*(?:d|days?|wks?|weeks?|mos?|months?)\b|\b\d+\s*(?:d|day|week)s?\s+(?:course|total|supply)\b/i
 const PHASE = /\b(?:full strength|full dose|then|taper(?:ing)?|first|initially|after|until|half|halve|reduce|wean|step down|loading)\b/i
@@ -75,6 +78,10 @@ const RECHECK_WORD = /\b(?:re-?check|re-?visit|re-?exam(?:ine)?|follow[- ]?up|co
 const RECHECK_WHEN = /\b(?:in|after|within)\s+(?:\d+|a|one|two|three|four|six|a couple of)\s*(?:d|days?|wks?|weeks?|mos?|months?)\b|\bon\s+(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}\/\d{1,2}\b|\bnext (?:week|month)\b/i
 const NEGATION = /\b(?:no|not|don'?t|doesn'?t|didn'?t|won'?t|never|needn'?t|no need|stop|stopped)\b/i
 const CONDITIONAL = /\b(?:if|unless|sooner|in case)\b/i
+// Not a visit: a phone call with results, an errand at the desk (pass 2, S2).
+const NOT_A_VISIT = /\b(?:follow[- ]?up|check[- ]?in) (?:call|phone|email|text|message)\b|\b(?:call|email|text) (?:with|about) (?:the )?results\b|\bpick(?:ing)?[- ]?up\b|\bdrop(?:ping)?[- ]?off\b|\bresults\b/i
+// Words that name a treatment without naming the drug, for the generic medicine gap.
+const TREATMENT_WORDS = /\b(?:steroids?|antibiotics?|anti-?nausea|antiemetics?|painkillers?|pain (?:meds?|relief|medication)|meds?|medications?|medicines?|drops|ointment|cream|injections?|shots?|pills?|tablets?|capsules?|chews?|liquid)\b/i
 const DOSING_WORDS = /\b(?:once|twice|daily|a day|per day|bid|sid|tid|q\d+h|every \d+ hours|mg|ml|drops?|tablets?|tabs?|pills?|capsules?|injection|dose|dosing)\b/i
 
 /** The clause of `quote` that names `label` and runs on after it: the text from the label
@@ -119,27 +126,48 @@ export function phaseOf(quote: string): string | null {
 /** A come-back with a time, never negated and never conditional ("come back in 2 weeks if
  *  still itchy" is a call condition, not a booked recheck). */
 export function fillsRecheck(quote: string): boolean {
-  return RECHECK_WORD.test(quote) && RECHECK_WHEN.test(quote) && !NEGATION.test(quote) && !CONDITIONAL.test(quote)
+  return RECHECK_WORD.test(quote) && RECHECK_WHEN.test(quote) && !NEGATION.test(quote) && !CONDITIONAL.test(quote) && !NOT_A_VISIT.test(quote)
 }
 
-/** A call line may lead the summary, or close the "When to call" gap, only when it holds a
- *  call shape and does not stand a call down (adversarial pass 1, B1 and B5). */
+/** A call line the model labelled `call` may lead the summary and close the "When to call"
+ *  gap, unless it only stands a call down, or it is an opinion with no call shape at all.
+ *  The gate DEMOTES; it never needs a pattern match to admit a line, because the scan's
+ *  list is a floor, not the definition of a call (adversarial pass 2, R1). */
 export function isCallInstruction(quote: string): boolean {
-  return scanCallConditions(quote).length > 0 && !NEGATED_CALL.test(quote)
+  const shaped = scanCallConditions(quote).length > 0
+  if (NEGATED_CALL.test(quote)) {
+    // "Don't need to wait for the recheck: go to the ER if she collapses" still asks for a
+    // call: the stand-down clause is set aside and the rest is read again.
+    const rest = quote.replace(/[^,;:.\n]*\b(?:no need|don'?t need|do not need|doesn'?t need|does not need|needn'?t|not necessary|not needed|unnecessary)\b[^,;:.\n]*/gi, ' ')
+    return scanCallConditions(rest).length > 0
+  }
+  if (!shaped && ATTRIBUTED_OPINION.test(quote)) return false
+  return true
 }
 
-// The words of a recorded opinion. A call sentence that also carries one ("wasn't worried
-// about the murmur, but call if she gets winded") never puts it in the headline (I8): the
-// headline quotes from the clause that holds the call.
-const OPINION_WORDS = /\b(?:worr(?:y|ied|ying)|concern(?:ed|ing)?|fine|okay|ok|good|great|normal|healthy|not bad|nothing to|happy with|pleased|reassur\w*)\b/i
+// An opinion the owner noted the vet holding ("the vet wasn't worried", "she was happy with
+// her weight"). Ordinary clinical words ("good", "normal") are NOT this: "if the ear doesn't
+// look good in a week, call us" is a condition and is never trimmed (pass 2, R2).
+const ATTRIBUTED_OPINION = /\b(?:wasn'?t|was not|isn'?t|is not|not|never|was|is|seemed|seems|sounded)\s+(?:very |too |overly |at all |that |super |really )*(?:worried|concerned|bothered|alarmed|happy|pleased|reassured|comfortable)\b|\b(?:no|not much|little) (?:concern|worry)\b|\bhappy with\b|\bpleased with\b/i
 
+/** Where the headline starts inside a call line's text: at the sentence that holds the first
+ *  call shape (S4: "Healthy cat. Call if she stops eating."), and past a clause of attributed
+ *  opinion before it ("wasn't worried about the murmur, but call if…") (I8). A clause that
+ *  opens with if, when or unless is the condition and is always kept. */
 function headlineSpan(text: string): { start: number; end: number } {
-  if (!OPINION_WORDS.test(text)) return { start: 0, end: text.length }
   const m = scanCallConditions(text)[0]
   if (!m) return { start: 0, end: text.length }
-  const before = text.slice(0, m.start)
-  const cut = Math.max(before.lastIndexOf(','), before.lastIndexOf(';'), before.lastIndexOf(':'), before.lastIndexOf('—'), before.lastIndexOf(' - '))
-  let start = cut + 1
+  let start = sentenceStart(text, m.start)
+  const before = text.slice(start, m.start)
+  if (ATTRIBUTED_OPINION.test(before)) {
+    const cut = Math.max(before.lastIndexOf(','), before.lastIndexOf(';'), before.lastIndexOf(':'), before.lastIndexOf('—'), before.lastIndexOf(' - '))
+    if (cut >= 0) {
+      const tail = before.slice(cut + 1)
+      // Keep the clause that holds the condition: walk back while the kept part opens with
+      // a condition word that the cut would have split from its call.
+      if (!ATTRIBUTED_OPINION.test(tail)) start += cut + 1
+    }
+  }
   while (start < text.length && /\s/.test(text[start])) start++
   return { start, end: text.length }
 }
@@ -307,7 +335,10 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   }
   // A line that reads like dosing but names no medicine the model labelled: the slots
   // cannot be tied to a name, so one fixed gap stands for them (adversarial pass 1, B8b).
-  if (notesLines.some((l) => (l.kind === 'decided' || l.kind === 'call') && !l.label && DOSING_WORDS.test(l.quote))) {
+  const named = [...medicines.values()].map((n) => n.toLowerCase())
+  if (notesLines.some((l) => l.kind === 'decided' && !l.label &&
+      (DOSING_WORDS.test(l.quote) || TREATMENT_WORDS.test(l.quote)) &&
+      !named.some((n) => l.quote.toLowerCase().includes(n)))) {
     items.push(GAP_ANY_MEDICINE)
   }
   const leftOutTitles = input.filesLeftOut.map((f) => f.title)

@@ -84,12 +84,10 @@ export const FILE_SCREENS: readonly RegExp[] = [
   /\bwww\./i,
   /\b[a-z0-9-]+\.(?:com|net|org|io|co|ly|app|vet|info|biz|us|uk|ca|au)\b/i,
   /\b(?:qr|scan (?:the|this) code)\b/i,
-  // A phone number in its usual shapes, and any long bare run of digits (an account). Not
-  // any seven digits: "temp over 103.5 (39.7 C)" is a threshold a call line must keep
-  // (adversarial pass 1 residual).
-  /(?:\+?\d{1,2}[\s.-]?)?\(?\b\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/,
-  /\b\d{3}[\s.-]\d{4}\b/,
-  /\b\d{8,}\b/,
+  // A phone number in any country's shape, or a long run of digits (a card, an account).
+  // Run after measured values are set aside (MEASURE), so "temp over 103.5 (39.7 C)" keeps
+  // its threshold (adversarial pass 1) and "912 345 678" is still screened (privacy pass 2).
+  /(?:\+?\d[\s().-]*){7,}/,
   /\b\d{4}\b[\s-]*\b\d{4}\b/, // a card fragment in groups
   /(?:x{4}|\*{4}|•{4})/i,
   /\b(?:visa|mastercard|amex|american express|discover|card ending|ending in|acct|account)\b/i,
@@ -111,8 +109,19 @@ export const FILE_SCREENS: readonly RegExp[] = [
 // never shown as the app's word. A call line is never dropped by this screen.
 export const FILE_REASSURANCE = /\b(?:healthy|normal|normally|fine|okay|ok|well|all clear|clear|no concerns?|nothing (?:to worry|concerning|of concern)|unremarkable|wnl|within (?:normal )?limits|no abnormalit(?:y|ies)|routine|sounds? good|looks? good|bar|nsf|negative|stable|resolved|no evidence|sano|sana|saludable|bien|todo bien|sin problemas?|normalidad)\b/i
 
+// A number with its unit, which a call line must keep: a temperature, a weight, a dose, a
+// duration, a percentage.
+const MEASURE = /\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mcg\b|ml\b|mL\b|%|hrs?\b|hours?\b|days?\b|d\b|weeks?\b|wks?\b|months?\b|mins?\b|minutes?\b|times?\b|x\b)/gi
+
+function withoutMeasures(quote: string): { text: string; held: string[] } {
+  const held: string[] = []
+  const text = quote.replace(MEASURE, (m) => { held.push(m); return `\u0000${held.length - 1}\u0000` })
+  return { text, held }
+}
+
 export function screensFile(quote: string): boolean {
-  return FILE_SCREENS.some((re) => re.test(quote))
+  const { text } = withoutMeasures(quote)
+  return FILE_SCREENS.some((re) => re.test(text))
 }
 
 /** A call line from paperwork is never dropped for carrying a number or a link: dropping
@@ -120,13 +129,14 @@ export function screensFile(quote: string): boolean {
  *  still shows and nothing dialable or followable does. */
 export const REDACTED = '[removed]'
 export function redactFile(quote: string): string {
-  let out = quote
+  const { text, held } = withoutMeasures(quote)
+  let out = text
   for (const re of FILE_SCREENS) {
     // Keep the whitespace a match swallowed, so the words around it stay apart.
     out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'),
       (m) => REDACTED + (/\s+$/.exec(m)?.[0] ?? ''))
   }
-  return out
+  return out.replace(/\u0000(\d+)\u0000/g, (_m, i) => held[Number(i)] ?? '')
 }
 
 function bump(d: Validated['dropped'], r: DropReason): void {
@@ -175,11 +185,20 @@ export function validateModelOutput(
       let end = at + quote.length
       if (kind === 'call' || kind === 'opinion') {
         const w = widen(notes, start, end, kind === 'opinion')
-        // A widened span past the cap falls back to the words the model pointed at, which
-        // are verbatim too, rather than losing the line (adversarial pass 1, B8d).
+        // A widened span past the cap falls back to the clause around the words the model
+        // pointed at (back to the last comma, colon or semicolon, on to the sentence end),
+        // then to the words themselves, so a call keeps its condition where it can (B8d, R3).
         if (w.end - w.start <= MAX_QUOTE) {
           start = w.start
           end = w.end
+        } else {
+          const back = notes.slice(Math.max(w.start, start - MAX_QUOTE), start)
+          const cut = Math.max(back.lastIndexOf(','), back.lastIndexOf(';'), back.lastIndexOf(':'), back.lastIndexOf('\n'))
+          const cs = cut >= 0 ? start - back.length + cut + 1 : start
+          const ce = w.end - cs <= MAX_QUOTE ? w.end : end
+          start = cs
+          end = ce
+          while (start < end && /\s/.test(notes[start])) start++
         }
       }
       const span = notes.slice(start, end)
@@ -188,7 +207,7 @@ export function validateModelOutput(
       // plan (clinical brief §B item 12; adversarial pass 1, B8a). Two deterministic
       // backstops behind the prompt: a quote that asks a question, and a quote written
       // above a "notes from the visit" heading, are never found or decided.
-      if ((kind === 'found' || kind === 'decided') && (/\?/.test(span) || beforeVisitHeading(notes, start))) {
+      if ((kind === 'found' || kind === 'decided') && (/\?["')\]]*\s*$/.test(span) || beforeVisitHeading(notes, start))) {
         bump(out.dropped, 'hearsay')
         continue
       }
@@ -249,28 +268,41 @@ export function validateModelOutput(
 }
 
 /** "No need to come back", "don't need to call": a call shape that stands a call down. */
-export const NEGATED_CALL = /\b(?:no need|don'?t need|do not need|doesn'?t need|does not need|needn'?t|not necessary|no reason|nothing to|not needed|unnecessary)\b/i
+export const NEGATED_CALL = /\b(?:no need|don'?t need|do not need|doesn'?t need|does not need|needn'?t|not necessary|not needed|unnecessary)\b/i
 
 /** The first place `quote` occurs in the notes; for a call, the first occurrence whose
  *  sentence holds a call shape, so an owner's earlier question with the same words never
  *  takes the vet's instruction's place (adversarial pass 1, B2). */
+const OWNER_QUESTION = /^\W*(?:my |our |i )?(?:question|q:|asked?|ask about|wondering|want(?:ed)? to ask|need to ask|to ask)\b/i
+const ACTION = /\b(?:call|phone|ring|bring|come|go|take|seek|contact|let us know|see|text|hear|get her|get him)\b/i
+
 function occurrence(notes: string, quote: string, kind: ModelKind): number {
   const first = notes.indexOf(quote)
   if (first < 0 || kind !== 'call') return first
+  // Prefer the vet's instruction over an owner's question carrying the same words (B2,
+  // S1): a sentence that is not a question, does not open as one, holds a call shape and an
+  // action; then one that is not a question; then the first.
+  let fallback = -1
   for (let at = first; at >= 0; at = notes.indexOf(quote, at + 1)) {
     const w = widen(notes, at, at + quote.length, false)
     const sentence = notes.slice(w.start, w.end)
-    if (!/\?/.test(sentence) && scanCallConditions(sentence).length > 0) return at
+    const question = /\?/.test(sentence) || OWNER_QUESTION.test(sentence)
+    if (!question && scanCallConditions(sentence).length > 0 && ACTION.test(sentence)) return at
+    if (!question && fallback < 0) fallback = at
   }
-  return first
+  return fallback >= 0 ? fallback : first
 }
 
-const VISIT_HEADING = /^[ \t]*(?:my )?(?:notes? )?(?:from|at|during|after) (?:the )?(?:visit|appointment|appt|exam)(?: itself)?[ \t]*[.:]?[ \t]*$/im
+const VISIT_HEADING = /^[ \t]*(?:my )?notes? (?:from|during) (?:the )?(?:visit|appointment|appt|exam)(?: itself)?[ \t]*[.:]?[ \t]*$/im
 
-/** True when the notes hold a "notes from the visit" heading and `pos` sits above it. */
+/** True when the notes end in an EMPTY "notes from the visit" heading and `pos` sits above
+ *  it: the owner wrote what to raise and has not yet written what the vet said (ground
+ *  truth §3.1). Only "notes from/during the visit", and only with nothing under it, so a
+ *  plan above an "After the visit:" list is never dropped (adversarial pass 2, R4). */
 export function beforeVisitHeading(notes: string, pos: number): boolean {
   const m = VISIT_HEADING.exec(notes)
-  return !!m && pos < m.index
+  if (!m || pos >= m.index) return false
+  return notes.slice(m.index + m[0].length).trim() === ''
 }
 
 export interface QuestionRow { id: string; text: string; answer: string | null; asked: boolean }
