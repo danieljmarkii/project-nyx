@@ -17,7 +17,7 @@ The `.d.ts` files beside them are ours: they declare only what `pdfPages.ts` cal
 
 ## What a picture never shows
 
-A sticky note's words, the comment on a highlight or shape (plain or rich text, or held in its popup), a link's target, an embedded file, the metadata, and any text that lives only in the text layer (white, invisible, off the page, a switched off layer). `renderPdfPage` counts the annotations per page (`unseen`), on the loud side: a FreeText note or a stamp, line or polygon with no appearance of its own also counts, because PDFium may draw it blank or not at all. `inspectPdf` counts embedded files. A page so wide or long that its long edge shrinks the type under 1.5 px per pt is flagged `scale.smallPrint`. A dynamic XFA form, which this build can only draw as a "please wait" page, is refused as `xfa_form`. A filled form value longer than its box is clipped in the picture and not yet detected (filed on CUL-3028).
+A sticky note's words, the comment on a highlight or shape (plain or rich text, or held in its popup), a link's target, an embedded file, the metadata, and any text that lives only in the text layer (white, invisible, off the page, a switched off layer). `renderPdfPage` counts the annotations per page (`unseen`), on the loud side: a FreeText note or a stamp, line or polygon with no appearance of its own also counts, because PDFium may draw it blank or not at all. `inspectPdf` counts embedded files. A page so wide or long that its long edge shrinks the type under 1.5 px per pt is flagged `scale.smallPrint`. A dynamic XFA form, which this build can only draw as a "please wait" page, is refused as `xfa_form`. A filled form value longer than its box is clipped in the picture and not yet detected (CUL-3046).
 
 ## Fixtures
 
