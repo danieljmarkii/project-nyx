@@ -28,6 +28,9 @@ export interface Deps {
 
 const HEADERS = { 'Cache-Control': 'private, no-store' };
 
+/** The one RangeError renderPdfPageRgba throws for a page past the end (pdfPages.ts). */
+const PAST_THE_END = /^render-pdf-page: page \d+ of a \d+ page file$/;
+
 /** Every answer but the picture is `{ error }`, the shape the deploy's smoke check reads as the function talking. */
 function fail(status: number, error: string, extra: Record<string, unknown> = {}): Response {
   return Response.json({ error, ...extra }, { status, headers: HEADERS });
@@ -102,6 +105,8 @@ export function makeVerifyUser(
     });
     if (!res.ok) {
       await res.body?.cancel();
+      // The auth server failing is not the caller failing: a 503 the caller can retry.
+      if (res.status >= 500 || res.status === 429) throw new Error(`auth server answered ${res.status}`);
       return false;
     }
     const user: unknown = await res.json().catch(() => null);
@@ -144,8 +149,10 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   try {
     picture = await render(bytes, params.pageNumber, params.longEdge);
   } catch (err) {
-    // A page past the end is the caller's bug: it has the count from page 1.
-    if (err instanceof RangeError) return fail(400, 'page is past the end of the file');
+    // A page past the end is the caller's bug: it has the count from page 1. Matched by
+    // pdfPages.ts's own message, never by class alone: a WASM out-of-memory is a
+    // RangeError too, and must stay a logged 500.
+    if (err instanceof RangeError && PAST_THE_END.test(err.message)) return fail(400, 'page is past the end of the file');
     console.error('[render-pdf-page] render failed:', err instanceof Error ? err.message : String(err));
     return fail(500, 'The page could not be drawn');
   }

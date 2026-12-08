@@ -122,6 +122,12 @@ Deno.test('a renderer crash is a 500 with no detail', async () => {
     render: () => Promise.reject(new Error('wasm trap at 0xdeadbeef')),
   });
   assertEquals([res.status, await res.json()], [500, { error: 'The page could not be drawn' }]);
+  // A WASM out-of-memory is a RangeError too; it is a 500, not "past the end".
+  const oom = await handle(post('?page=1', new Uint8Array([1])), {
+    ...signedIn,
+    render: () => Promise.reject(new RangeError('WebAssembly.Memory.grow(): Maximum memory size exceeded')),
+  });
+  assertEquals(oom.status, 500);
 });
 
 Deno.test('parseParams defaults the long edge to 1,568', () => {
@@ -157,4 +163,15 @@ Deno.test('makeVerifyUser passes a user with an id and nothing else', async () =
   assertEquals(seen[0].headers.get('apikey'), 'anon');
   assertEquals(await makeVerifyUser('https://p', 'anon', reply(401, { msg: 'no' }))('jwt'), false);
   assertEquals(await makeVerifyUser('https://p', 'anon', reply(200, {}))('jwt'), false);
+  // An auth server in trouble throws, which handle() answers 503, never 401.
+  for (const status of [500, 503, 429]) {
+    const verify = makeVerifyUser('https://p', 'anon', reply(status, {}));
+    let threw = false;
+    try {
+      await verify('jwt');
+    } catch {
+      threw = true;
+    }
+    assertEquals(threw, true, String(status));
+  }
 });
