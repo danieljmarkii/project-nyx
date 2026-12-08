@@ -1,0 +1,24 @@
+# render-pdf-page
+
+One page of a PDF as a JPEG, for the visit summary's PDF read (CUL-3028, PR-08a). The seam is `pdfPages.ts`; `pdfPages.test.ts` runs the PDF brief's fixtures 1, 2, 6, 11 and 12 and pins the render flags. There is no `index.ts` yet, so nothing here deploys: the HTTP entry and its deploy path (local CLI bundle with `static/` as static files, never `--use-api`, PM ruling 2026-12-08) arrive with the first caller.
+
+## Vendored, and why
+
+The CI Deno job runs `--cached-only` with `--allow-read=supabase/functions`, and a WASM file reaches an Edge Function worker only as a static file beside it. So the engines live here, unmodified, rather than behind an `npm:` import.
+
+| File | From | Licence | sha256 |
+|---|---|---|---|
+| `vendor/pdfium.esm.js` | `@hyzyla/pdfium` 3.0.1, `dist/index.esm.js` | MIT (`vendor/LICENSE.pdfium-wrapper.md`) | `de147635…5b2ca6` |
+| `static/pdfium.wasm` | the same package, `dist/pdfium.wasm`: PDFium `chromium/8046`, V8 and XFA off | BSD-3-Clause and others (`vendor/THIRD_PARTY_NOTICES.pdfium.md`) | `beeaf5bb…08fe7c` |
+| `vendor/mozjpeg_enc.js` | `@jsquash/jpeg` 1.6.0, `codec/enc/mozjpeg_enc.js` | Apache-2.0 (`vendor/LICENSE.jsquash-jpeg`) | `93d3b28a…7694` |
+| `static/mozjpeg_enc.wasm` | the same package, `codec/enc/mozjpeg_enc.wasm` | IJG, BSD-3-Clause, zlib (`vendor/LICENSE.mozjpeg-codec.md`) | `24d4177f…49326` |
+
+The `.d.ts` files beside them are ours: they declare only what `pdfPages.ts` calls. To bump a version, replace the file, update this table and rerun the tests.
+
+## What a picture never shows
+
+A sticky note's words, the comment on a highlight or shape, a link's target, an embedded file, the metadata, and any text that lives only in the text layer (white, invisible, off the page, a switched off layer). `renderPdfPage` counts the first two kinds per page (`unseen`) and `inspectPdf` counts embedded files, so a caller can name what it did not read.
+
+## Fixtures
+
+All synthetic. `python3 fixtures/make_fixtures.py supabase/functions/render-pdf-page/fixtures` rewrites them (reportlab, pypdf, Pillow, pypdfium2). The tests pin behaviour, not bytes: the encrypted files differ on every run.

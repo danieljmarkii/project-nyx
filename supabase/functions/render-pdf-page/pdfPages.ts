@@ -1,0 +1,387 @@
+// Turn one page of a PDF into a picture (Visit summary PR-08a, CUL-3028).
+//
+// WHY PICTURES. Ruling O1 (PM, 2026-12-06): a PDF reaches the model as pictures of its
+// pages, never as the file, so the model reads the same pixels the owner sees. Hidden
+// text (white, invisible, off the page, a switched off layer) never reaches a picture
+// on any engine the spike measured (docs/research/2026-12-visit-summary-pdf-spike.md §5).
+//
+// WHY THIS ENGINE AND THESE FLAGS. The PM's renderer ruling (2026-12-08, on CUL-3028):
+// PDFium (permissive licence), one page per request, a WASM JPEG encoder, forms and
+// annotations on. The flags are pinned HERE, not left to the wrapper, because what a
+// picture shows depends on them (spike §5.2): without FPDF_ANNOT a FreeText note and a
+// highlight vanish; without the form pass a filled-in value vanishes. A picture that
+// silently drops a value the owner can see in another viewer is the quiet failure.
+//
+// WHAT A PICTURE NEVER SHOWS, recorded so a caller can say so rather than stay silent:
+// the body of a sticky note, the comment on a highlight or other markup, a link's
+// target, an embedded file, the document's metadata, and any text that lives only in
+// the text layer. renderPdfPage counts the first two kinds per page, and inspectPdf
+// counts embedded files, so the summary can name what it did not read.
+//
+// ONE PAGE PER CALL. The Edge Function CPU limit is 2 s. Measured in this session
+// (Deno, a 2.1 GHz Xeon): render 10 to 55 ms a page at 1,568 px, mozjpeg 190 ms colour
+// at 1,568 px and 450 ms at 2,576 px, engine start 60 ms. A whole 10 page file in one
+// request does not fit at 2,576 px (spike §2.3); one page per request does, with room.
+//
+// This module is the seam. It reads no table, no bucket and no secret: bytes in,
+// a picture or a refusal out. The HTTP entry and its deploy path come with the row
+// that first calls it (PR-08b).
+
+// @ts-types="./vendor/pdfium.esm.d.ts"
+import { PDFiumModule, type PdfiumModule } from './vendor/pdfium.esm.js';
+// @ts-types="./vendor/mozjpeg_enc.d.ts"
+import mozjpegFactory, { type MozJpegEncodeOptions, type MozJpegModule } from './vendor/mozjpeg_enc.js';
+
+/** The bucket's own limit (migration 044), measured here on the bytes, never the stored size. */
+export const MAX_PDF_BYTES = 15 * 1024 * 1024;
+
+/** The two long edges the spec prices: 2,576 px for a 4.7-or-later model, 1,568 px otherwise. */
+export const LONG_EDGES = [1568, 2576] as const;
+export type LongEdge = (typeof LONG_EDGES)[number];
+
+/**
+ * Why a file is not read. Each is refused before anything is sent, and never charged.
+ *  not_pdf    the bytes are not a PDF, whatever the stored type says
+ *  too_large  over MAX_PDF_BYTES
+ *  locked     a password is needed to open it, or its security scheme is unsupported
+ *  broken     PDFium cannot parse it, or a page in it cannot be loaded
+ *  empty      it parses and has no pages
+ */
+export type PdfRefusal = 'not_pdf' | 'too_large' | 'locked' | 'broken' | 'empty';
+
+export type PdfInspection =
+  | { ok: true; pageCount: number; embeddedFiles: number }
+  | { ok: false; refusal: PdfRefusal };
+
+/** What sits on a page that its picture cannot show. */
+export interface PageUnseen {
+  /** Annotations carrying words a picture never shows: sticky notes, and comments on highlights, shapes, ink or stamps. */
+  comments: number;
+  /** File attachment annotations. */
+  attachments: number;
+}
+
+export type PdfPagePicture =
+  | {
+    ok: true;
+    pageNumber: number;
+    pageCount: number;
+    width: number;
+    height: number;
+    jpeg: Uint8Array;
+    unseen: PageUnseen;
+  }
+  | { ok: false; refusal: PdfRefusal };
+
+/** The same page before encoding: RGBA, row major, 4 bytes a pixel. The tests read it. */
+export type PdfPageRgba =
+  | { ok: true; pageNumber: number; pageCount: number; width: number; height: number; rgba: Uint8Array; unseen: PageUnseen }
+  | { ok: false; refusal: PdfRefusal };
+
+// ── PDFium constants (fpdfview.h, fpdf_annot.h) ─────────────────────────────────────
+
+const FPDF_ANNOT = 0x01;
+const FPDF_REVERSE_BYTE_ORDER = 0x10;
+/**
+ * The pinned render flags. FPDF_ANNOT draws annotations' appearances (FreeText, stamps,
+ * highlights). FPDF_REVERSE_BYTE_ORDER makes the bitmap RGBA for the encoder. No
+ * FPDF_LCD_TEXT: subpixel text puts coloured fringes on every glyph of a picture that a
+ * model, not an LCD, reads. Forms are drawn by a second pass, FPDF_FFLDraw, below.
+ */
+export const RENDER_FLAGS = FPDF_ANNOT | FPDF_REVERSE_BYTE_ORDER;
+const FORM_FLAGS = RENDER_FLAGS & ~FPDF_ANNOT;
+
+const FPDFBITMAP_BGRA = 4;
+const WHITE = 0xffffffff;
+
+const FPDF_ERR_PASSWORD = 4;
+const FPDF_ERR_SECURITY = 5;
+
+const ANNOT_LINK = 2; // the link's words are page content; its target is never drawn
+const ANNOT_FREETEXT = 3; // drawn in full with FPDF_ANNOT on
+const ANNOT_POPUP = 16; // the window of another annotation: counted through its parent
+const ANNOT_FILEATTACHMENT = 17;
+const ANNOT_WIDGET = 20; // a form field: drawn by the form pass
+
+/** FPDF_FORMFILLINFO is 34 pointer-sized slots in a wasm32 build; 256 bytes covers it. */
+const FORM_INFO_BYTES = 256;
+
+const JPEG_OPTIONS: MozJpegEncodeOptions = {
+  quality: 80,
+  baseline: false,
+  arithmetic: false,
+  progressive: false,
+  optimize_coding: false,
+  smoothing: 0,
+  color_space: 3, // YCbCr: lab results flag values in colour, so pages stay in colour
+  quant_table: 3,
+  trellis_multipass: false,
+  trellis_opt_zero: false,
+  trellis_opt_table: false,
+  trellis_loops: 1,
+  auto_subsample: true,
+  chroma_subsample: 2,
+  separate_chroma_quality: false,
+  chroma_quality: 75,
+};
+
+// ── the engines, started once per worker ────────────────────────────────────────────
+
+interface Engines {
+  pdfium: PdfiumModule;
+  jpeg: MozJpegModule;
+}
+
+let engines: Promise<Engines> | null = null;
+
+/**
+ * The WASM files ship beside this module under static/, which is how a static file
+ * reaches an Edge Function worker (spike §3). A failed start is not cached, so the next
+ * call tries again rather than every call failing for the life of the worker.
+ */
+function startEngines(): Promise<Engines> {
+  if (engines) return engines;
+  const started = (async (): Promise<Engines> => {
+    const [pdfiumWasm, jpegWasm] = await Promise.all([
+      Deno.readFile(new URL('./static/pdfium.wasm', import.meta.url)),
+      Deno.readFile(new URL('./static/mozjpeg_enc.wasm', import.meta.url)),
+    ]);
+    const pdfium = await PDFiumModule({ wasmBinary: pdfiumWasm, locateFile: () => '' });
+    pdfium._FPDF_InitLibrary();
+    const jpeg = await mozjpegFactory({ wasmBinary: jpegWasm, locateFile: () => '', noInitialRun: true });
+    return { pdfium, jpeg };
+  })();
+  engines = started;
+  started.catch(() => {
+    if (engines === started) engines = null;
+  });
+  return started;
+}
+
+// ── the byte checks, before PDFium sees anything ────────────────────────────────────
+
+const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // "%PDF-"
+/** Readers accept a header within the first 1,024 bytes; so does this sniff. */
+const SNIFF_WINDOW = 1024;
+
+function looksLikePdf(bytes: Uint8Array): boolean {
+  const last = Math.min(bytes.length, SNIFF_WINDOW) - PDF_MAGIC.length;
+  for (let i = 0; i <= last; i++) {
+    let match = true;
+    for (let j = 0; j < PDF_MAGIC.length; j++) {
+      if (bytes[i + j] !== PDF_MAGIC[j]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return true;
+  }
+  return false;
+}
+
+function byteRefusal(bytes: Uint8Array): PdfRefusal | null {
+  if (bytes.length > MAX_PDF_BYTES) return 'too_large';
+  if (!looksLikePdf(bytes)) return 'not_pdf';
+  return null;
+}
+
+// ── an open document, always closed ─────────────────────────────────────────────────
+
+type Opened = { ok: true; doc: number } | { ok: false; refusal: PdfRefusal };
+
+/**
+ * Opens the bytes with no password, runs `use`, and frees everything whatever happens.
+ * PDFium reads the buffer lazily, so it stays allocated until the document closes.
+ */
+async function withDocument<T>(
+  bytes: Uint8Array,
+  use: (m: PdfiumModule, doc: number) => T,
+): Promise<T | { ok: false; refusal: PdfRefusal }> {
+  const refused = byteRefusal(bytes);
+  if (refused) return { ok: false, refusal: refused };
+  const { pdfium: m } = await startEngines();
+  const dataPtr = m.wasmExports.malloc(bytes.length);
+  if (dataPtr === 0) throw new Error('render-pdf-page: out of memory for the file');
+  try {
+    m.HEAPU8.set(bytes, dataPtr);
+    const opened = openDocument(m, dataPtr, bytes.length);
+    if (!opened.ok) return opened;
+    try {
+      return use(m, opened.doc);
+    } finally {
+      m._FPDF_CloseDocument(opened.doc);
+    }
+  } finally {
+    m.wasmExports.free(dataPtr);
+  }
+}
+
+function openDocument(m: PdfiumModule, dataPtr: number, size: number): Opened {
+  const doc = m._FPDF_LoadMemDocument(dataPtr, size, 0);
+  if (doc !== 0) return { ok: true, doc };
+  const error = m._FPDF_GetLastError();
+  // An owner-only password (no user password) opens without asking, as in every viewer,
+  // and is read. Only a file that asks for a password to open it is refused.
+  if (error === FPDF_ERR_PASSWORD || error === FPDF_ERR_SECURITY) return { ok: false, refusal: 'locked' };
+  return { ok: false, refusal: 'broken' };
+}
+
+// ── what a page holds that its picture cannot show ──────────────────────────────────
+
+function hasContents(m: PdfiumModule, annot: number, keyPtr: number): boolean {
+  // With no buffer PDFium returns the bytes needed, UTF-16LE plus a 2 byte terminator,
+  // so more than 2 means some text. The text itself is never read out: it is not sent.
+  return m._FPDFAnnot_GetStringValue(annot, keyPtr, 0, 0) > 2;
+}
+
+function countUnseen(m: PdfiumModule, page: number): PageUnseen {
+  const unseen: PageUnseen = { comments: 0, attachments: 0 };
+  const count = m._FPDFPage_GetAnnotCount(page);
+  if (count <= 0) return unseen;
+  const keyPtr = m.wasmExports.malloc(9);
+  if (keyPtr === 0) throw new Error('render-pdf-page: out of memory for an annotation key');
+  try {
+    m.HEAPU8.set([0x43, 0x6f, 0x6e, 0x74, 0x65, 0x6e, 0x74, 0x73, 0], keyPtr); // "Contents\0"
+    for (let i = 0; i < count; i++) {
+      const annot = m._FPDFPage_GetAnnot(page, i);
+      if (annot === 0) continue;
+      try {
+        const subtype = m._FPDFAnnot_GetSubtype(annot);
+        // A sticky note (Text) is the commonest case and needs no branch of its own:
+        // its words are its Contents, and the icon is all a picture shows of it.
+        if (subtype === ANNOT_FILEATTACHMENT) unseen.attachments++;
+        else if (
+          subtype !== ANNOT_LINK && subtype !== ANNOT_FREETEXT && subtype !== ANNOT_POPUP &&
+          subtype !== ANNOT_WIDGET && hasContents(m, annot, keyPtr)
+        ) unseen.comments++;
+      } finally {
+        m._FPDFPage_CloseAnnot(annot);
+      }
+    }
+  } finally {
+    m.wasmExports.free(keyPtr);
+  }
+  return unseen;
+}
+
+// ── one page to pixels ──────────────────────────────────────────────────────────────
+
+function pixelSize(widthPt: number, heightPt: number, longEdge: LongEdge): { width: number; height: number } {
+  const scale = longEdge / Math.max(widthPt, heightPt);
+  return {
+    width: Math.max(1, Math.round(widthPt * scale)),
+    height: Math.max(1, Math.round(heightPt * scale)),
+  };
+}
+
+function drawPage(m: PdfiumModule, doc: number, page: number, width: number, height: number): Uint8Array {
+  const stride = width * 4;
+  const pixels = m.wasmExports.malloc(stride * height);
+  if (pixels === 0) throw new Error('render-pdf-page: out of memory for the page bitmap');
+  const formInfo = m.wasmExports.malloc(FORM_INFO_BYTES);
+  if (formInfo === 0) {
+    m.wasmExports.free(pixels);
+    throw new Error('render-pdf-page: out of memory for the form environment');
+  }
+  let bitmap = 0;
+  let form = 0;
+  try {
+    // FPDF_FORMFILLINFO version 2, every callback null: forms drawn, nothing scripted
+    // (this PDFium build has V8 and XFA off).
+    m.HEAPU8.fill(0, formInfo, formInfo + FORM_INFO_BYTES);
+    new DataView(m.HEAPU8.buffer).setUint32(formInfo, 2, true);
+    form = m._FPDFDOC_InitFormFillEnvironment(doc, formInfo);
+    if (form !== 0) m._FORM_OnAfterLoadPage(page, form);
+
+    bitmap = m._FPDFBitmap_CreateEx(width, height, FPDFBITMAP_BGRA, pixels, stride);
+    if (bitmap === 0) throw new Error('render-pdf-page: PDFium could not create the bitmap');
+    m._FPDFBitmap_FillRect(bitmap, 0, 0, width, height, WHITE);
+    m._FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, RENDER_FLAGS);
+    if (form !== 0) {
+      m._FPDF_FFLDraw(form, bitmap, page, 0, 0, width, height, 0, FORM_FLAGS);
+      m._FORM_OnBeforeClosePage(page, form);
+    }
+    // A copy, so the picture survives the next call growing or reusing the heap.
+    return m.HEAPU8.slice(pixels, pixels + stride * height);
+  } finally {
+    if (bitmap !== 0) m._FPDFBitmap_Destroy(bitmap);
+    if (form !== 0) m._FPDFDOC_ExitFormFillEnvironment(form);
+    m.wasmExports.free(formInfo);
+    m.wasmExports.free(pixels);
+  }
+}
+
+// ── the seam ────────────────────────────────────────────────────────────────────────
+
+/** Page count, and the refusals, without drawing anything. */
+export function inspectPdf(bytes: Uint8Array): Promise<PdfInspection> {
+  return withDocument(bytes, (m, doc): PdfInspection => {
+    const pageCount = m._FPDF_GetPageCount(doc);
+    if (pageCount <= 0) return { ok: false, refusal: 'empty' };
+    return { ok: true, pageCount, embeddedFiles: Math.max(0, m._FPDFDoc_GetAttachmentCount(doc)) };
+  });
+}
+
+function assertArgs(pageNumber: number, longEdge: LongEdge): void {
+  if (!Number.isInteger(pageNumber) || pageNumber < 1) {
+    throw new RangeError(`render-pdf-page: page ${pageNumber} is not a page number (they start at 1)`);
+  }
+  if (!(LONG_EDGES as readonly number[]).includes(longEdge)) {
+    throw new RangeError(`render-pdf-page: long edge ${longEdge} is not one of ${LONG_EDGES.join(', ')}`);
+  }
+}
+
+/**
+ * One page, 1-based, as RGBA. A page number past the end is the caller's bug (it has the
+ * count from inspectPdf) and throws; a file that cannot be read is a refusal.
+ */
+export async function renderPdfPageRgba(
+  bytes: Uint8Array,
+  pageNumber: number,
+  longEdge: LongEdge = 1568,
+): Promise<PdfPageRgba> {
+  assertArgs(pageNumber, longEdge);
+  return await withDocument(bytes, (m, doc): PdfPageRgba => {
+    const pageCount = m._FPDF_GetPageCount(doc);
+    if (pageCount <= 0) return { ok: false, refusal: 'empty' };
+    if (pageNumber > pageCount) {
+      throw new RangeError(`render-pdf-page: page ${pageNumber} of a ${pageCount} page file`);
+    }
+    const page = m._FPDF_LoadPage(doc, pageNumber - 1);
+    if (page === 0) return { ok: false, refusal: 'broken' };
+    try {
+      // Both sizes already account for the page's /Rotate, so a rotated page comes out
+      // the way a viewer shows it.
+      const widthPt = m._FPDF_GetPageWidthF(page);
+      const heightPt = m._FPDF_GetPageHeightF(page);
+      if (!(widthPt > 0) || !(heightPt > 0)) return { ok: false, refusal: 'broken' };
+      const { width, height } = pixelSize(widthPt, heightPt, longEdge);
+      const unseen = countUnseen(m, page);
+      const rgba = drawPage(m, doc, page, width, height);
+      return { ok: true, pageNumber, pageCount, width, height, rgba, unseen };
+    } finally {
+      m._FPDF_ClosePage(page);
+    }
+  });
+}
+
+/** One page, 1-based, as a JPEG at the given long edge. */
+export async function renderPdfPage(
+  bytes: Uint8Array,
+  pageNumber: number,
+  longEdge: LongEdge = 1568,
+): Promise<PdfPagePicture> {
+  const page = await renderPdfPageRgba(bytes, pageNumber, longEdge);
+  if (!page.ok) return page;
+  const { jpeg } = await startEngines();
+  const encoded = jpeg.encode(page.rgba, page.width, page.height, JPEG_OPTIONS);
+  return {
+    ok: true,
+    pageNumber: page.pageNumber,
+    pageCount: page.pageCount,
+    width: page.width,
+    height: page.height,
+    jpeg: encoded,
+    unseen: page.unseen,
+  };
+}
