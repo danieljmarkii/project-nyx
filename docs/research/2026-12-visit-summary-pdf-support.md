@@ -28,7 +28,7 @@
 - The Claude API reads PDFs natively, on every active model, with no beta header. Each page reaches the model as a page image plus the page's extracted text. `[E pdf]`
 - Native citations return a page number and the exact quoted text for a PDF. They quote the **text layer**, never the pixels, and they do not work on scans. `[E cite]`
 - That is the problem. A hidden or mismatched text layer is the one thing the owner cannot see, and it is the thing a native citation would mark as traced. The privacy brief already rated this "High. Blocks." `[C docs/research/2026-11-visit-summary-privacy.md:139]`
-- Rendering pages inside the Edge Function looks infeasible on paper: 2 s of CPU, 256 MB, no Web Workers, and the one edge-friendly PDF library says its renderer does not run there. Not measured. `[E sb-limits]` `[E unpdf]`
+- Rendering pages inside the Edge Function looks infeasible on paper: 2 s of CPU, 256 MB, no Web Workers, and the one edge-friendly PDF library says its renderer does not run there. Not measured. `[E sb-limits]` `[E unpdf]` **(⚠ corrected 2026-12-08, §V.1: measured, it works within the limits for 2 page files and 10 pages at 1,568 px, and one page per request at 2,576 px; the deploy path and a licence are the conditions)**
 - The option that keeps "the model and the owner read the same pixels" is rendering pages **on the device** and sending them down the existing image path. It costs a native module and a new build. `[A]`
 - Input cost is small either way: about 1 to 3 cents for a short lab result and 5 to 14 cents for a ten page record on the Sonnet tier. `[A]`, §5
 
@@ -138,7 +138,7 @@ Supabase Edge Function limits: "Maximum memory: 256MB"; "CPU time: 2s" (not coun
 | Option | Runs where | Feasible | Why |
 |---|---|---|---|
 | (a) Native `document` block | Edge Function, as today | **Yes.** | Download, base64, send. No library. A 15 MiB PDF is 20 MiB of base64 held in a 256 MB isolate; the repo already hit one out-of-memory failure on large images, so the chunked encoder must be reused. `[C supabase/functions/_shared/incident-analysis.ts:1602-1612]` `[A]` |
-| (b) Rasterize in the Edge Function | Edge Function | **Doubtful. Unmeasured.** | `unpdf` says of `renderPageAsImage`: "This method will only work in Node.js and browser environments." `[E unpdf]` MuPDF and PDFium WASM builds are each about 14 MB unpacked, inside the 20 MB CLI bundle limit and over the 5 MB server-side one. `[E npm]` Rendering and JPEG-encoding several pages in 2 s of single-threaded CPU is the open risk. `[A]` Storage image transformation cannot do it (§2.1). |
+| (b) Rasterize in the Edge Function | Edge Function | **Doubtful. Unmeasured.** **(⚠ measured 2026-12-08, §V.1)** | `unpdf` says of `renderPageAsImage`: "This method will only work in Node.js and browser environments." `[E unpdf]` MuPDF and PDFium WASM builds are each about 14 MB unpacked, inside the 20 MB CLI bundle limit and over the 5 MB server-side one. `[E npm]` Rendering and JPEG-encoding several pages in 2 s of single-threaded CPU is the open risk. `[A]` Storage image transformation cannot do it (§2.1). |
 | (b') Rasterize in another service | New infrastructure | Yes, at a cost. | A second processor for clinic paperwork, a new secret, and a new privacy disclosure. `[A]` |
 | (c) Text layer only | Edge Function | **Probably.** | `unpdf` ships "a serverless build of Mozilla's PDF.js" and `extractText` returns one string per page; the package is 3.1 MB unpacked. `[E unpdf]` `[E npm]` CPU for a long file is unmeasured. `[A]` |
 | (d) Rasterize on the device | The app | **Yes, with a native module.** | iOS PDFKit and Android PdfRenderer render pages. Community wrappers exist with small adoption. `[E]` https://www.pkgstats.com/pkg:expo-pdf-to-image · https://github.com/jesusbmx/react-native-pdf-page-image The app already uses a dev client, so a native module fits the managed workflow through a config plugin and needs no ejection. `[C package.json:27]` `[A]` It needs a new binary, not an over-the-air update. `[A]` |
@@ -233,12 +233,12 @@ Input cost per document, PDF content only `[A]`:
 
 1. What Anthropic's PDF ingestion does with metadata, embedded files, form values, annotations, link targets and JavaScript. The docs describe only the page image and the page text. This was open in November and is still open.
 2. Whether `document` blocks and citations work under `anthropic-version: 2023-06-01`, which every function sends.
-3. Whether any WASM PDF renderer fits the Edge Function's 2 s CPU and 256 MB for even one page. Nothing was run.
+3. Whether any WASM PDF renderer fits the Edge Function's 2 s CPU and 256 MB for even one page. Nothing was run. **(⚠ answered 2026-12-08, §V.1)**
 4. Whether `unpdf` text extraction runs on the Supabase runtime, and its CPU cost. Supabase's WASM page says "currently use Deno 1.46", which may be stale. `[E sb-wasm]`
 5. Whether imgproxy strips EXIF. Supabase's page is silent; the repo asserts it in a comment and a test that this pass did not run.
-6. What iOS PDFKit and Android PdfRenderer draw for annotations, form fields and optional layers.
+6. What iOS PDFKit and Android PdfRenderer draw for annotations, form fields and optional layers. **(⚠ Android answered 2026-12-08, §V.3; iOS still open)**
 7. The Edge Function request body limit, which decides whether page images can travel in the request. Not found on the limits page.
-8. How Edge Functions are deployed in this repo (CLI or API). It matters because `static_files` cannot deploy through the API flag.
+8. How Edge Functions are deployed in this repo (CLI or API). It matters because `static_files` cannot deploy through the API flag. **(⚠ answered 2026-12-08, §V.2: API)**
 9. Model accuracy on real veterinary lab PDFs. Not found in November, not searched again.
 10. Competitors (question 4): skipped. The November competitive brief covers who reads documents; none of it says how.
 
@@ -255,7 +255,7 @@ Reasoning:
 - It works on scans, which the extraction brief expects to be common, and on which native citations return nothing. `[C docs/research/2026-11-visit-summary-extraction.md:177]` `[E cite]`
 - On a 4.7-or-later model it gives the model a sharper page than native PDF does (§3).
 - It keeps one read path. A PDF page and a photographed page become the same thing, with the same "unchecked quote" treatment the discovery already designed.
-- Server-side rasterization would be simpler to ship (no new binary) but looks infeasible. A half-day spike should settle that before the spec closes, because it removes the native module if it works.
+- Server-side rasterization would be simpler to ship (no new binary) but looks infeasible. **(⚠ corrected 2026-12-08, §V.1)** A half-day spike should settle that before the spec closes, because it removes the native module if it works.
 - Native `document` blocks with citations are the cheapest build and give the best-looking trace. They are not recommended for v1 because the trace is to the layer the owner cannot see, and because item 1 in §7 is still unknown. If the PM prefers native anyway, the floor is: inline base64 only, `%PDF-` sniffed, PDF-sourced lines show-only and never proposed as facts, `cited_text` shown beside the page, and the hidden-text fixture recorded as a known failure, not a pass.
 - Later, and optional: extract the text layer server-side and use it only to **check** a quote the model read from pixels (§4.3). That would restore a checked quote for digital PDFs without letting the layer reach the model.
 
@@ -300,3 +300,16 @@ Rough size, in PRs `[A]`:
 - If the spike shows server rendering works, PR 1 becomes a server module and the new binary goes away.
 - If the PM picks native instead: PRs 1 and 3 shrink, and the build is about 3 PRs. The whole build then moves to text output with citations parsed in code, away from the forced tool call every sibling function uses.
 - Where page images live (request body only, or stored as derived objects) is a spec call. Storing them is a schema change and breaks "nothing new persisted". `[C docs/nyx-vet-files-requirements.md:163]`
+
+---
+
+## §V. Verification pass, 2026-12-08 (the PR-02 spike, [CUL-3022](https://linear.app/projectnyx/issue/CUL-3022))
+
+Measured in `docs/research/2026-12-visit-summary-pdf-spike.md`, on synthetic files, in Supabase's Edge Runtime image with the hosted 2 s CPU and 256 MB limits. The claims above keep their published wording; these rows correct them.
+
+| Row | Claim above | What the spike measured |
+|---|---|---|
+| V.1 | §1, §4.1 (b), §7 item 3, §8: server rendering "looks infeasible", "Doubtful. Unmeasured." | **Works, with conditions.** MuPDF renders a 2 page file in 0.3 to 1.2 s wall (needs 500 ms of CPU at 1,568 px, 1,000 ms at 2,576 px) and a 10 page file at 1,568 px (needs 1,500 to 1,750 ms of the 2,000). A 10 page file at 2,576 px in one request does not fit (needs 4,000 ms or more), but fits one page per request (20 of 20 passed, slowest 0.63 s). Memory peaks needed 64 to 128 MB. The CPU figures are from one 2.1 GHz Xeon, not the hosted fleet. |
+| V.2 | §7 item 8: deploy method unknown | **API.** `scripts/deploy-edge.sh` deploys with `--use-api`, which cannot ship static files, so a WASM renderer needs a deploy path change or a runtime fetch. The MuPDF function bundles to 10.55 MB with its WASM, inside the 20 MB local CLI limit, over the 5 MB server-side one. MuPDF is AGPL-3.0-or-later; PDFium (through an MIT wrapper) is the permissive alternative. |
+| V.3 | §7 item 6: what phone renderers draw | **Android measured, iOS not.** Android 14 and older (PDFium, no annotation or form flags) draws no annotations and no form values; Android 15 draws form values by default. No engine tested drew white, invisible, off page or switched off text, all of which sat in the text layer. iOS PDFKit needs a Mac or device and remains open. |
+

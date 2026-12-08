@@ -206,7 +206,7 @@ All [E]. The pricing page also states Claude 4.7 and later models use a tokenize
 Rough cost per document page (my arithmetic from the figures above, all [A]):
 
 - Digital PDF page, Haiku 4.5: 1,500 to 3,000 text tokens + up to 1,568 image tokens = about 3,000 to 4,600 input tokens = **$0.003 to $0.005 per page**.
-- Digital PDF page, Sonnet 5.5: text about 1.3x (2,000 to 3,900) + up to 4,784 image tokens = about 6,700 to 8,700 tokens = **$0.013 to $0.017 per page**.
+- Digital PDF page, Sonnet 5.5: text about 1.3x (2,000 to 3,900) + up to 4,784 image tokens = about 6,700 to 8,700 tokens = **$0.013 to $0.017 per page**. **(⚠ corrected 2026-12-08, §V.1: a native PDF page's image is at most 1,568 tokens on every model)**
 - One phone photo: Haiku 4.5 up to 1,568 tokens = about $0.0016; Sonnet 5.5 up to 4,784 tokens = about $0.0096.
 - Output of roughly 500 tokens of JSON: Haiku 4.5 $0.0025; Sonnet 5.5 $0.005.
 - A typical visit (3 pages + notes): about 1 to 2 cents on Haiku 4.5, about 5 to 6 cents on Sonnet 5.5, before any second pass. Use the token counting endpoint on real documents for actual figures.
@@ -310,3 +310,14 @@ Bands are deliberately coarse. Where no study measures the cell, it says so; do 
 | Conditional instruction | Photo / handwriting | No direct evidence | Partial read presented as complete | Show crop; do not create reminders from it without owner confirm |
 | Lab values | Digital lab PDF | 97.2% value accuracy for OCR + GPT-4o on hospital reports (ChatSchema 2024); no Claude or veterinary figure [E] | Row/column misalignment in dense tables; reference range taken as result; unit dropped | Use the PDF text layer + API citations (page_location); keep units verbatim |
 | Lab values | Photo of printout | No direct evidence; best table score 47% on long sparse tables (IDP leaderboard, GPT-4.1) [E] | Table structure lost; small print | Prefer the PDF; if photo only, do not extract values |
+
+---
+
+## §V. Verification pass, 2026-12-08 ([CUL-3022](https://linear.app/projectnyx/issue/CUL-3022))
+
+The claim above keeps its published wording; this row corrects it.
+
+| Row | Claim above | Correction |
+|---|---|---|
+| V.1 | §3: a digital PDF page on Sonnet 5.5 costs "up to 4,784 image tokens", about 6,700 to 8,700 tokens, **$0.013 to $0.017 per page** | The PDF support page says each page's image is at most 1,568 tokens on every model (`docs/research/2026-12-visit-summary-pdf-support.md` §3, fetched 2026-12-06). So a native PDF page on Sonnet 5.5 is about 2,000 to 3,900 text + up to 1,568 image = about 3,600 to 5,500 tokens, **about $0.007 to $0.011 per page** at $2 per million `[A]`. 4,784 tokens remains right for a page sent as an image block at 2,576 px; the PR-02 spike measured those pictures at about 220 to 230 KB each as JPEG quality 80 (`docs/research/2026-12-visit-summary-pdf-spike.md` §2.1). No token count was measured: no model was called. |
+
