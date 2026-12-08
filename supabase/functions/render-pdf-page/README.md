@@ -1,6 +1,31 @@
 # render-pdf-page
 
-One page of a PDF as a JPEG, for the visit summary's PDF read (CUL-3028, PR-08a). The seam is `pdfPages.ts`; `pdfPages.test.ts` runs the PDF brief's fixtures 1, 2, 6, 11 and 12 and pins the render flags. There is no `index.ts` yet, so nothing here deploys: the HTTP entry and its deploy path (local CLI bundle with `static/` as static files, never `--use-api`, PM ruling 2026-12-08) arrive with the first caller.
+One page of a PDF as a JPEG, for the visit summary's PDF read (CUL-3028, PR-08a). The seam is `pdfPages.ts`; `pdfPages.test.ts` runs the PDF brief's fixtures 1, 2, 6, 11 and 12 and pins the render flags.
+
+## The entry (CUL-3045, PR-08c)
+
+`index.ts` is a shell around `handler.ts` (tested in `handler.test.ts`). One page per request:
+
+```
+POST /functions/v1/render-pdf-page?page=N[&longEdge=1568|2576]
+Authorization: Bearer <a signed-in user's JWT>
+Content-Type: application/pdf
+<the PDF's bytes, at most 15 MB>
+```
+
+| Status | Body |
+|---|---|
+| 200 | `{ pageNumber, pageCount, width, height, jpeg (base64), unseen, scale }` |
+| 422 | `{ error: "refused", refusal }`, one of `not_pdf`, `too_large`, `locked`, `broken`, `empty`, `xfa_form` |
+| 400 | a page past the end, or a bad `page` or `longEdge` |
+| 401 | no JWT, or one that is not a signed-in user (the anon key and the service role key are not) |
+| 415 | not `application/pdf` |
+
+The function reads no table, bucket or secret: the caller already holds the file. A server caller forwards the owner's own JWT. Ask for page 1 first; its `pageCount` says how many more there are.
+
+## Deploy
+
+On merge, like every function, but not the usual way. `scripts/deploy-edge.sh` stages `static/` beside the bundle, names it in the staged `config.toml` as `static_files`, and deploys with Docker bundling, never `--use-api` (PM ruling, 2026-12-08). The pinned CLI falls back to the API in silence when Docker is down, so the script refuses to deploy this function unless `docker info` answers. The deploy fingerprint (`scripts/edge-deploy/fingerprint.ts`) counts every `static/` file by its bytes, so a WASM bump redeploys.
 
 ## Vendored, and why
 
