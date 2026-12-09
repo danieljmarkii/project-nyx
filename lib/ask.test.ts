@@ -58,10 +58,10 @@ describe('parseAskResponse — the visit block (CUL-3033)', () => {
     expect(v?.quotes.map((q) => [q.quote, q.pointer])).toEqual([['Call if she coughs.', null], ['Call if she coughs.', null]]);
   });
 
-  it('an unknown kind reads as a found line; a quote with no words is the one thing skipped', () => {
+  it('an unknown kind reads as a call line (the louder heading); a quote with no words is the one thing skipped', () => {
     const v = parse({ quotes: [{ ...quote, kind: 'opinion' }, { ...quote, quote: '' }], notes: [] });
     expect(v?.quotes).toHaveLength(1);
-    expect(v?.quotes[0].kind).toBe('found');
+    expect(v?.quotes[0].kind).toBe('call');
   });
 
   it('a question pointer keeps its question id', () => {

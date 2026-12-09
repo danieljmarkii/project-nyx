@@ -9,6 +9,7 @@ import {
   CARD_UPDATE,
   DELETE_SUMMARY,
   LINE_FROM_NOTES,
+  LINE_FROM_QUESTION,
   LINE_YOU_NOTED,
   PAGES_NOT_READ,
   SUMMARY_SECTION,
@@ -168,7 +169,7 @@ export function SummaryHero({ summary, eyebrow }: { summary: DrawnSummary; eyebr
 
 function fromWhere(p: SummaryPointer): string {
   if (p.source === 'notes') return LINE_FROM_NOTES;
-  if (p.source === 'question') return 'Your question';
+  if (p.source === 'question') return LINE_FROM_QUESTION;
   return typeof p.page === 'number' ? `The file, page ${p.page}` : 'The file';
 }
 
@@ -224,7 +225,6 @@ function LineSection({ title, lines, onOpenLine, idPrefix, notes = [] }: {
     </Section>
   );
 }
-
 
 const styles = StyleSheet.create({
   wrap: {

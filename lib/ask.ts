@@ -244,7 +244,7 @@ function coerceAnswerBody(d: Record<string, unknown>): AskAnswerBody {
 const VISIT_KINDS: readonly AskVisitLineKind[] = ['call', 'decided', 'found', 'question'];
 
 /** The visit block, kept whole. A line the server drew is never dropped for a bad field: a quote
- *  with no readable pointer renders as text, an unknown kind reads as a found line. Only a quote
+ *  with no readable pointer renders as text, an unknown kind reads as a call line (the louder heading). Only a quote
  *  with no words is skipped, since there is nothing to show. Exported for unit tests. */
 export function coerceVisitBlock(v: unknown): AskVisitBlock | null {
   if (!v || typeof v !== 'object') return null;
@@ -257,7 +257,7 @@ export function coerceVisitBlock(v: unknown): AskVisitBlock | null {
     quotes.push({
       visitedOn: typeof q.visitedOn === 'string' ? q.visitedOn : '',
       visitedLabel: typeof q.visitedLabel === 'string' ? q.visitedLabel : '',
-      kind: VISIT_KINDS.includes(q.kind as AskVisitLineKind) ? (q.kind as AskVisitLineKind) : 'found',
+      kind: VISIT_KINDS.includes(q.kind as AskVisitLineKind) ? (q.kind as AskVisitLineKind) : 'call',
       quote: q.quote,
       pointer: coerceVisitPointer(q.pointer),
     });

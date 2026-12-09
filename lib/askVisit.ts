@@ -29,8 +29,9 @@ export function openedLineForAskQuote(q: AskVisitQuote): { visitId: string; line
   if (p.source === 'question') {
     return { visitId: p.visit_id, line: { heading: HEADING[q.kind], text: q.quote, pointer: { source: 'question', question_id: p.question_id } } };
   }
+  // An end with no start is never trusted: the span is the quote's own length from the start.
   const start = p.start ?? 0;
-  const end = p.end ?? start + q.quote.length;
+  const end = typeof p.start === 'number' && typeof p.end === 'number' ? p.end : start + q.quote.length;
   return { visitId: p.visit_id, line: { heading: HEADING[q.kind], text: q.quote, pointer: { source: 'notes', start, end } } };
 }
 

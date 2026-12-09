@@ -200,6 +200,7 @@ export function summaryEyebrow(dateShort: string, vet: string | null): string {
   return vet ? `${dateShort} · ${vet} · in short` : `${dateShort} · in short`;
 }
 export const LINE_FROM_NOTES = 'Your notes';
+export const LINE_FROM_QUESTION = 'Your question';
 export const LINE_YOU_NOTED = 'You noted:';
 export const ADD_WHAT_VET_SAID = 'Add what the vet said';
 export const DELETE_SUMMARY = 'Delete this summary';

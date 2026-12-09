@@ -2,7 +2,7 @@ import { StyleSheet, View } from 'react-native';
 import { theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
 import { QuoteLine } from '../visitSummary/QuoteLine';
-import { LINE_FROM_NOTES } from '../../constants/visitSummaryCopy';
+import { LINE_FROM_NOTES, LINE_FROM_QUESTION } from '../../constants/visitSummaryCopy';
 import type { AskVisitBlock as AskVisitBlockBody, AskVisitQuote } from '../../lib/ask';
 import { askQuoteFrom } from '../../lib/askVisit';
 
@@ -17,8 +17,6 @@ import { askQuoteFrom } from '../../lib/askVisit';
 // EACH QUOTE OPENS ITS SOURCE (R4) through PR-06's source screen, the same row the summary draws.
 // A quote whose source this client cannot read still renders, as text that does not open.
 
-const FROM_QUESTION = 'Your question';
-
 interface Props {
   block: AskVisitBlockBody;
   onOpenQuote: (quote: AskVisitQuote) => void;
@@ -29,7 +27,7 @@ export function AskVisitBlock({ block, onOpenQuote }: Props) {
   return (
     <View style={styles.wrap} testID="ask-visit">
       {block.quotes.map((q, i) => {
-        const note = askQuoteFrom(q, LINE_FROM_NOTES, FROM_QUESTION);
+        const note = askQuoteFrom(q, LINE_FROM_NOTES, LINE_FROM_QUESTION);
         const text = `“${q.quote}”`;
         const spoken = `${text} ${note}.`;
         if (!q.pointer) {
