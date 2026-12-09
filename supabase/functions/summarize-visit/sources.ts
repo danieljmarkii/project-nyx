@@ -321,11 +321,12 @@ const KIND_TITLES: Record<string, string> = {
   other: 'Paperwork',
 }
 
-/** Whether this function can read a page at all today: a photo, by its stored type. The read
- *  itself still checks the bytes (readPicture). A page it cannot read is stored `refused` in the
- *  manifest, and marks a summary out of date only once this answers yes for it (PR-08b's PDFs). */
+/** Whether this function can read a page at all, by its stored type: a photo, or a PDF since
+ *  PR-08b. The read itself still checks the bytes (readPicture, pdf.ts readPdfHead). A page an
+ *  older summary could not read is stored `refused` with no kind, and marks that summary out of
+ *  date once this answers yes for it (freshness.ts). */
 export function sendable(d: Pick<FileRow, 'mime_type'>): boolean {
-  return d.mime_type === 'image/jpeg' || d.mime_type === 'image/png'
+  return d.mime_type === 'image/jpeg' || d.mime_type === 'image/png' || d.mime_type === 'application/pdf'
 }
 
 /** A file's section title: the owner's own title, else a word for its kind. */

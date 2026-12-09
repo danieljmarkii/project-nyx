@@ -16,7 +16,8 @@
 //          added to a file left out is still that file, left out. A file linked but not
 //          offered when it was written (still uploading, past a limit: manifest status `new`)
 //          is not the owner's choice, so it counts as linked since. One this function could
-//          not read at all (`refused`, a PDF until PR-08b) counts only once it can be read.
+//          not read at all (`refused`, a PDF until PR-08b) counts only once it can be read; one
+//          it opened and refused (a locked PDF, `kind: 'pdf'`) never counts.
 //
 // THE SERVER DECIDES (§4.3). The phone draws `stale` as sent and never works it out itself.
 
@@ -41,7 +42,7 @@ export interface Manifest {
   notes?: { status?: unknown; hash?: unknown }
   questions?: { status?: unknown; hash?: unknown }
   appointment?: { id?: unknown }
-  files?: { id?: unknown; status?: unknown; hash?: unknown }[]
+  files?: { id?: unknown; status?: unknown; hash?: unknown; kind?: unknown }[]
 }
 
 function words(line: StoredLine): string[] {
@@ -100,9 +101,12 @@ export function judgeStale(
   const read = new Set(fileIds(m, 'read'))
   const leftOut = new Set(fileIds(m, 'left_out'))
   // A page that could not be read when it was written stays unremarkable until it can be.
-  for (const id of fileIds(m, 'refused')) {
-    const d = now.linked.find((p) => p.id === id)
-    if (d && !sendable(d)) leftOut.add(id)
+  // One this function opened and refused itself (a locked or broken PDF: `kind` set, PR-08b)
+  // stays unremarkable: it still cannot be read, and the sheet still holds it back.
+  for (const f of Array.isArray(m.files) ? m.files : []) {
+    if (!f || f.status !== 'refused' || typeof f.id !== 'string') continue
+    const d = now.linked.find((p) => p.id === f.id)
+    if (d && (f.kind === 'pdf' || !sendable(d))) leftOut.add(f.id)
   }
   const groups = new Map<string, FileRow[]>()
   for (const d of now.linked) groups.set(d.document_group_id, [...(groups.get(d.document_group_id) ?? []), d])

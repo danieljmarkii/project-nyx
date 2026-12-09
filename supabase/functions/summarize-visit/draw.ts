@@ -21,6 +21,7 @@
 import { scanCallConditions, uncoveredSentences } from './scan.ts'
 import { sentenceStart } from './text.ts'
 import { NEGATED_CALL, type StoredLine } from './validate.ts'
+import type { PdfInfo } from './pdf.ts'
 
 export const COPY = {
   call: 'When to call',
@@ -50,8 +51,55 @@ export function scanLine(words: string, where: 'notes' | 'answer'): string {
     : `Your noted answer mentions “${words}”. Check what it says about when to call.`
 }
 
-export function fileMention(title: string, words: string): string {
-  return `${title} mentions “${words}”. Check what it says about when to call.`
+export function fileMention(title: string, words: string, page?: number): string {
+  return typeof page === 'number'
+    ? `${title} mentions “${words}” on page ${page}. Check what it says about when to call.`
+    : `${title} mentions “${words}”. Check what it says about when to call.`
+}
+
+// ── A PDF's fixed lines (CUL-3029). Each names what the summary did not or could not read,
+// so nothing about a PDF is silent: a page past 10, small print, a form box, a note. ──
+
+export function fromPdfPage(page: number): string {
+  return `From page ${page}. Read from a picture of the page, so check it against the paper.`
+}
+export function pdfPagesRead(read: number, count: number): string {
+  return `Pages 1 to ${read} of ${count} were read.`
+}
+function pageList(pages: readonly number[]): string {
+  if (pages.length === 1) return `Page ${pages[0]} has`
+  return `Pages ${pages.slice(0, -1).join(', ')} and ${pages[pages.length - 1]} have`
+}
+export function pdfSmallPrint(pages: readonly number[]): string {
+  return `${pageList(pages)} print too small to read with confidence. Check it against the paper.`
+}
+export function pdfFilledFields(n: number): string {
+  return n === 1
+    ? '1 filled-in box may hold more words than the page shows. Open the file to read it in full.'
+    : `${n} filled-in boxes may hold more words than the page shows. Open the file to read them in full.`
+}
+export function pdfComments(n: number): string {
+  return n === 1
+    ? '1 note or comment in this file was not read. Open the file to see it.'
+    : `${n} notes or comments in this file were not read. Open the file to see them.`
+}
+export function pdfAttachments(n: number): string {
+  return n === 1 ? '1 file attached inside this one was not read.' : `${n} files attached inside this one were not read.`
+}
+export function pdfPagesLeftOut(title: string, read: number, count: number): string {
+  return read + 1 === count ? `${title}, page ${count}` : `${title}, pages ${read + 1} to ${count}`
+}
+
+/** The fixed lines a PDF's section carries, in a fixed order. Empty for a photo. */
+export function pdfLines(info: PdfInfo | undefined): string[] {
+  if (!info) return []
+  const out: string[] = []
+  if (info.pagesRead < info.pageCount) out.push(pdfPagesRead(info.pagesRead, info.pageCount))
+  if (info.smallPrintPages.length > 0) out.push(pdfSmallPrint(info.smallPrintPages))
+  if (info.filledFields > 0) out.push(pdfFilledFields(info.filledFields))
+  if (info.comments > 0) out.push(pdfComments(info.comments))
+  if (info.attachments + info.embeddedFiles > 0) out.push(pdfAttachments(info.attachments + info.embeddedFiles))
+  return out
 }
 
 export const GAP_ANY_MEDICINE = 'A medicine: its dose and how long it runs'
@@ -175,7 +223,7 @@ function headlineSpan(text: string): { start: number; end: number } {
 // ── Inputs and outputs ────────────────────────────────────────────────────────
 
 export interface LiveQuestion { id: string; text: string; answer: string | null }
-export interface FileInfo { document_id: string; group_id: string; title: string }
+export interface FileInfo { document_id: string; group_id: string; title: string; pdf?: PdfInfo }
 
 export interface DrawInput {
   lines: readonly StoredLine[]
@@ -209,7 +257,8 @@ export interface DrawnSummary {
   empty: string | null
   notesNotRead: string | null
   questions: { question_id: string; text: string; answer: string; pointer: Pointer }[]
-  files: { group_id: string; title: string; lines: DrawnLine[] }[]
+  /** `notes` are fixed lines about what a PDF's pictures could not carry (pdfLines). */
+  files: { group_id: string; title: string; lines: DrawnLine[]; notes: string[] }[]
   noted: DrawnLine[]
   gaps: { heading: string; items: string[]; leftOut: string[]; end: string } | null
   footer: string
@@ -246,10 +295,12 @@ function drawn(line: StoredLine, notes: string | null): DrawnLine {
     return { text: line.quote, pointer, ...(pointer.source === 'notes' && pointer.removed ? { note: COPY.wordsRemoved } : {}), ...(line.label ? { label: line.label } : {}) }
   }
   if (line.source === 'file') {
+    const paged = typeof line.page === 'number'
     return {
       text: line.quote,
-      pointer: { source: 'file', document_id: line.document_id!, ...(typeof line.page === 'number' ? { page: line.page } : {}) },
-      ...(line.unchecked ? { note: COPY.fromPhoto } : {}),
+      pointer: { source: 'file', document_id: line.document_id!, ...(paged ? { page: line.page } : {}) },
+      // Every line from a PDF names its page (§4.4); a photo's says it was read from a photo.
+      ...(paged ? { note: fromPdfPage(line.page!) } : line.unchecked ? { note: COPY.fromPhoto } : {}),
     }
   }
   return { text: line.quote, pointer: { source: 'question', question_id: line.question_id! } }
@@ -284,7 +335,10 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   const titleOf = new Map(input.filesRead.map((f) => [f.document_id, f.title]))
   for (const l of lines) {
     if (l.source === 'file' && l.kind === 'file' && l.document_id) {
-      scan.push({ text: fileMention(titleOf.get(l.document_id) ?? 'This file', l.quote), pointer: { source: 'file', document_id: l.document_id } })
+      scan.push({
+        text: fileMention(titleOf.get(l.document_id) ?? 'This file', l.quote, l.page),
+        pointer: { source: 'file', document_id: l.document_id, ...(typeof l.page === 'number' ? { page: l.page } : {}) },
+      })
     }
   }
 
@@ -307,7 +361,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   const files: DrawnSummary['files'] = []
   for (const f of input.filesRead) {
     if (files.some((s) => s.group_id === f.group_id)) continue
-    files.push({ group_id: f.group_id, title: f.title, lines: [] })
+    files.push({ group_id: f.group_id, title: f.title, lines: [], notes: pdfLines(f.pdf) })
   }
   for (const l of lines) {
     if (l.source !== 'file' || l.kind === 'call' || l.kind === 'file') continue
@@ -341,7 +395,12 @@ export function drawSummary(input: DrawInput): DrawnSummary {
       !named.some((n) => l.quote.toLowerCase().includes(n)))) {
     items.push(GAP_ANY_MEDICINE)
   }
-  const leftOutTitles = input.filesLeftOut.map((f) => f.title)
+  // Left out: every file not read, and the pages past 10 of every PDF that was (§4.2 item 7).
+  const leftOutTitles = [
+    ...input.filesLeftOut.map((f) => f.title),
+    ...input.filesRead.filter((f) => f.pdf && f.pdf.pagesRead < f.pdf.pageCount)
+      .map((f) => pdfPagesLeftOut(f.title, f.pdf!.pagesRead, f.pdf!.pageCount)),
+  ]
   const partial = leftOutTitles.length > 0 || !input.notesRead || !input.questionsRead
   const gaps = items.length > 0 || leftOutTitles.length > 0
     ? { heading: partial ? COPY.gapsPartial : COPY.gaps, items, leftOut: leftOutTitles, end: COPY.gapEnd }

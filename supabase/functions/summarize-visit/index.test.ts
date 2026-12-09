@@ -107,9 +107,10 @@ Deno.test('gate · the cap is the visit_summary row, scoped to the pet, through 
   assertEquals(state.rpcs, [{ name: 'record_ai_usage', args: { p_function: 'visit_summary', p_scope_id: PET } }])
 })
 
-Deno.test('files · a PDF, a HEIC, or a row whose stored type disagrees with its bytes is refused before the cap', async () => {
+Deno.test('files · a HEIC, or a row whose stored type disagrees with its bytes, is refused before the cap', async () => {
   const cases: [Record<string, unknown>, Uint8Array][] = [
-    [{ mime_type: 'application/pdf', storage_path: `${PET}/${DOC}.pdf` }, pdfBytes()],
+    // A JPEG stored as a PDF (the PDF brief's fixture 9; its other half is below).
+    [{ mime_type: 'application/pdf', storage_path: `${PET}/${DOC}.pdf` }, jpeg('x')],
     [{ mime_type: 'image/heic' }, jpeg('x')],
     [{ mime_type: 'image/jpeg' }, pdfBytes()],
   ]

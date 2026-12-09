@@ -10,7 +10,7 @@
 // call anywhere in this function's shipping files but here.
 
 const FIELDS = new Set([
-  'event', 'reason', 'visit', 'pet', 'files', 'pages', 'lines', 'dropped', 'kept',
+  'event', 'reason', 'visit', 'pet', 'files', 'pages', 'pictures', 'lines', 'dropped', 'kept',
   'calls', 'scan', 'status', 'step', 'ms', 'code', 'model_status',
 ])
 
@@ -22,6 +22,7 @@ export const CODES = new Set([
   'model', 'validate', 'write', 'recheck', 'delete', 'quote_gone', 'stale',
   'malformed', 'notes_not_read', 'quote_short', 'quote_long', 'quote_unfound',
   'file_unknown', 'file_screened', 'opinion_from_file', 'duplicate', 'over_limit', 'hearsay',
+  'page_unknown', 'pdf_locked', 'pdf_broken', 'pdf_empty', 'pdf_unsupported', 'plan', 'render',
 ])
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

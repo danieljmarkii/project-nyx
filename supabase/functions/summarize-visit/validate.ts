@@ -67,14 +67,24 @@ export type DropReason =
   | 'duplicate'
   | 'over_limit'
   | 'hearsay'
+  | 'page_unknown'
 
-export interface ReadFile { index: number; document_id: string }
+/** A file as the model saw it. `pages` is set for a PDF: the pages read, the only pages a
+ *  line may point at. A photo has none. */
+export interface ReadFile { index: number; document_id: string; pages?: readonly number[] }
+
+/** One file's transcription, or one PDF page's, for I4's scan only. Never stored or logged. */
+export interface FileText { document_id: string; page?: number; text: string }
 
 export interface Validated {
   lines: StoredLine[]
-  /** The model's transcription of each photo, for I4's scan only. Never stored or logged. */
-  fileText: Map<string, string>
+  /** Keyed `document_id` for a photo and `document_id|page` for a PDF page (fileTextKey). */
+  fileText: Map<string, FileText>
   dropped: Partial<Record<DropReason, number>>
+}
+
+export function fileTextKey(documentId: string, page?: number): string {
+  return typeof page === 'number' ? `${documentId}|${page}` : documentId
 }
 
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
@@ -226,6 +236,10 @@ export function validateModelOutput(
       if (kind === 'opinion') { bump(out.dropped, 'opinion_from_file'); continue }
       const f = typeof r.file === 'number' ? fileByIndex.get(r.file) : undefined
       if (!f) { bump(out.dropped, 'file_unknown'); continue }
+      // A line from a PDF names a page that was read, or it is dropped: a pointer to a page
+      // the model never saw would open the owner on the wrong words (spec §4.4, I3).
+      const page = f.pages ? r.page : undefined
+      if (f.pages && (typeof page !== 'number' || !f.pages.includes(page))) { bump(out.dropped, 'page_unknown'); continue }
       const quote = quoteRaw.trim()
       if (quote.length < MIN_QUOTE) { bump(out.dropped, 'quote_short'); continue }
       if (quote.length > MAX_QUOTE) { bump(out.dropped, 'quote_long'); continue }
@@ -240,10 +254,10 @@ export function validateModelOutput(
       // headline and never closing the "When to call" gap (adversarial pass 1, B1).
       const asCall = kind === 'call' && scanCallConditions(kept).length > 0 && !NEGATED_CALL.test(kept)
       const k: StoredLine['kind'] = kind === 'call' && !asCall ? 'file' : (kind as ModelKind)
-      line = { source: 'file', kind: k, quote: kept, document_id: f.document_id, unchecked: true }
+      line = { source: 'file', kind: k, quote: kept, document_id: f.document_id, ...(typeof page === 'number' ? { page } : {}), unchecked: true }
     }
 
-    const key = `${line.source}|${line.kind}|${line.document_id ?? ''}|${line.quote}`
+    const key = `${line.source}|${line.kind}|${line.document_id ?? ''}|${line.page ?? ''}|${line.quote}`
     if (seen.has(key)) { bump(out.dropped, 'duplicate'); continue }
     seen.add(key)
     out.lines.push(line)
@@ -254,8 +268,17 @@ export function validateModelOutput(
     const r = asRecord(item)
     const f = r && typeof r.file === 'number' ? fileByIndex.get(r.file) : undefined
     if (f && typeof r?.text === 'string') {
-      const prev = out.fileText.get(f.document_id) ?? ''
-      out.fileText.set(f.document_id, (prev ? prev + '\n' : '') + r.text.slice(0, 20_000))
+      // A PDF page's text keeps its page when the page was read. Text the model gave without
+      // one (or with a page never shown) is still scanned, under the file with no page: I4
+      // must never lose a call span to a missing page number.
+      const page = f.pages && typeof r.page === 'number' && f.pages.includes(r.page) ? r.page : undefined
+      const key = fileTextKey(f.document_id, page)
+      const prev = out.fileText.get(key)?.text ?? ''
+      out.fileText.set(key, {
+        document_id: f.document_id,
+        ...(page !== undefined ? { page } : {}),
+        text: (prev ? prev + '\n' : '') + r.text.slice(0, 20_000),
+      })
     }
   }
 
@@ -351,8 +374,11 @@ export function fileCallLines(
   matches: readonly { sentenceStart: number; sentenceEnd: number }[],
   text: string,
   existing: readonly StoredLine[],
+  page?: number,
 ): StoredLine[] {
   const out: StoredLine[] = []
+  // Any drawn call or pointer line from this file covers the sentence, whatever its page:
+  // the same words on two pages are one mention, and an extra line costs nothing quiet.
   const have = new Set(existing.filter((l) => l.source === 'file' && (l.kind === 'call' || l.kind === 'file') && l.document_id === documentId).map((l) => l.quote))
   for (const m of matches) {
     const sentence = text.slice(m.sentenceStart, m.sentenceEnd).trim()
@@ -366,7 +392,7 @@ export function fileCallLines(
     // transcription only says the paper mentions calling. A call line made by code could
     // carry "No need to come back until next year" into the headline (adversarial pass 1,
     // B1). draw.ts draws it as a fixed line naming the paper.
-    out.push({ source: 'file', kind: 'file', quote, document_id: documentId, unchecked: true })
+    out.push({ source: 'file', kind: 'file', quote, document_id: documentId, ...(typeof page === 'number' ? { page } : {}), unchecked: true })
   }
   return out
 }
