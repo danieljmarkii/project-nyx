@@ -101,15 +101,32 @@ const capitalised = WORD_ENDINGS.map(cap).join('|')
 // "247.clinic" and "4paws.Clinic" are web addresses (privacy review, CUL-3029). Measured values
 // with a unit ("103.5F", "10d") are set aside before any screen runs.
 const NOT_AFTER_DECIMAL = '(?<!\\d[.,])'
-const HARD_ENDINGS = ['com', 'net', 'org', 'io', 'co', 'ly', 'app', 'vet', 'info', 'biz', 'us', 'uk', 'ca', 'au', 'nz', 'ie', 'test']
+// A label with a letter in it is never a decimal's fraction, so it may open straight after one:
+// "9-5,4paws.clinic" is clinic hours and a web address with a lost space (CUL-3065). Glued
+// tablet counts are measures (MEASURE), so "0.5tab.Dog" is never read as "0." and a host.
+const OPENER = `(?:${NOT_AFTER_DECIMAL}|(?=[A-Za-z0-9_-]*[A-Za-z_]))`
+// An underscore is a label character a browser follows (CUL-3065).
+const L = '[a-z0-9_-]'
+// `dev` onward are endings on no English word list, so one dot is enough (CUL-3065). Endings that
+// are words in the fixture's languages ("de", "se", "es") are left to the multi-dot screen.
+const HARD_ENDINGS = ['com', 'net', 'org', 'io', 'co', 'ly', 'app', 'vet', 'info', 'biz', 'us', 'uk', 'ca', 'au', 'nz', 'ie', 'test',
+  'dev', 'xyz', 'gov', 'edu', 'fr', 'nl', 'ch', 'dk', 'br', 'mx', 'jp', 'eu', 'tv', 'pl', 'cz']
 const WORD_ENDING_HOSTS: readonly RegExp[] = [
   // Two or more dots, or a path: a web address in any case.
-  new RegExp(`\\b${NOT_AFTER_DECIMAL}(?!\\d+[.,]\\d+\\.)[a-z0-9-]+\\.(?:[a-z0-9-]+\\.)+(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
-  new RegExp(`\\b${NOT_AFTER_DECIMAL}[a-z0-9-]+\\.(?:${anyCase})\\/\\S*`, 'i'),
+  new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)${L}+\\.(?:${L}+\\.)+(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
+  new RegExp(`\\b${OPENER}${L}+\\.(?:${anyCase})\\/\\S*`, 'i'),
   // One dot: an ending in lowercase or capitals, after any label.
-  new RegExp(`\\b${NOT_AFTER_DECIMAL}[A-Za-z0-9-]+\\.(?:${lowerOrUpper})\\b`),
+  new RegExp(`\\b${OPENER}[A-Za-z0-9_-]+\\.(?:${lowerOrUpper})\\b`),
   // One dot, Capitalised ending: only after a label that starts with a capital or a digit.
-  new RegExp(`\\b${NOT_AFTER_DECIMAL}[A-Z0-9][A-Za-z0-9-]*\\.(?:${capitalised})\\b`),
+  new RegExp(`\\b${OPENER}[A-Z0-9][A-Za-z0-9_-]*\\.(?:${capitalised})\\b`),
+]
+// An ending on neither list (CUL-3065), screened where only a web address takes the shape: a
+// path, or two or more dots with a first label of two characters or more ("e.g.the" and
+// "p.m.call" are a missing space). A Capitalised last label is a sentence start ("vs.Dr.Lee").
+// One dot and an unlisted ending ("better.then", "q12h.then") stays: it is a missing space.
+const UNLISTED_HOSTS: readonly RegExp[] = [
+  new RegExp(`\\b${OPENER}(?:${L}+\\.)+[a-z]{2,24}\\/\\S*`, 'i'),
+  new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)[A-Za-z0-9_-]{2,}\\.(?:[A-Za-z0-9_-]+\\.)+(?:[a-z]{2,24}|[A-Z]{2,24})\\b`),
 ]
 
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
@@ -125,8 +142,9 @@ export const HOST_SCREENS: readonly RegExp[] = [
   // GLUED_TAIL cuts what follows (CUL-3062). A label with a letter in it is never a
   // fraction, so "9-5,happypaws.com" and "9-5,4paws.com" are still screened (privacy review,
   // CUL-3062).
-  new RegExp(`\\b(?:${NOT_AFTER_DECIMAL}|(?=[a-z0-9-]*[a-z]))(?!\\d+[.,]\\d+\\.)(?:[a-z0-9-]+\\.)+(?:${HARD_ENDINGS.join('|')})\\b(?:\\/\\S*)?`, 'i'),
+  new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)(?:${L}+\\.)+(?:${HARD_ENDINGS.join('|')})\\b(?:\\/\\S*)?`, 'i'),
   ...WORD_ENDING_HOSTS,
+  ...UNLISTED_HOSTS,
 ]
 
 export const FILE_SCREENS: readonly RegExp[] = [
@@ -158,13 +176,18 @@ export const FILE_SCREENS: readonly RegExp[] = [
 export const FILE_REASSURANCE = /\b(?:healthy|normal|normally|fine|okay|ok|well|all clear|clear|no concerns?|nothing (?:to worry|concerning|of concern)|unremarkable|wnl|within (?:normal )?limits|no abnormalit(?:y|ies)|routine|sounds? good|looks? good|bar|nsf|negative|stable|resolved|no evidence|sano|sana|saludable|bien|todo bien|sin problemas?|normalidad)\b/i
 
 // A number with its unit, which a call line must keep: a temperature, a weight, a dose, a
-// duration, a percentage.
-const MEASURE = /\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mcg\b|ml\b|mL\b|%|hrs?\b|hours?\b|days?\b|d\b|weeks?\b|wks?\b|months?\b|mins?\b|minutes?\b|times?\b|x\b)/gi
+// duration, a percentage. A tablet count is held only when glued ("0.5tab"), so a spaced
+// count never hides a phone number's last digits from the phone screen.
+const MEASURE = /\d+(?:[.,]\d+)?(?:\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mcg\b|ml\b|mL\b|%|hrs?\b|hours?\b|days?\b|d\b|weeks?\b|wks?\b|months?\b|mins?\b|minutes?\b|times?\b|x\b)|(?:tabs?|tablets?|pills?|caps?|capsules?)\b)/gi
+
+// A web address an OCR pass broke after its dot ("24hr. com"). Only the three endings that are
+// no sentence's opening word, in lowercase or capitals (CUL-3065).
+const SPACED_ENDING = /(?<=[A-Za-z0-9_\u0000-])\.\s(?=(?:com|org|net|COM|ORG|NET)\b)/g
 
 function withoutMeasures(quote: string): { text: string; held: string[] } {
   const held: string[] = []
   const text = quote.replace(MEASURE, (m) => { held.push(m); return `\u0000${held.length - 1}\u0000` })
-  return { text, held }
+  return { text: text.replace(SPACED_ENDING, '.'), held }
 }
 
 // A host glued by a dot to a held measure or a bare number ("24hr.com", "7days.vet",
@@ -176,7 +199,9 @@ function withoutMeasures(quote: string): { text: string; held: string[] } {
 // screens ("247.clinic", CUL-3029). The number is read whole (an atomic lookahead), so
 // "0.5tab.dog" is never cut to "0": it falls to the host screens, which take it whole.
 // The cost: "24hr.Clinic" is let through like "10d.Health".
-const GLUED_TAIL = /(\u0000(\d+)\u0000|(?<!\d)(?<!\d[.,])(?=(\d+(?:[.,]\d+)*))\3)((?:\.[a-z0-9-]+)+)(\/\S*)?/gi
+// Letters glued in front of a measure make it part of a label ("happy24hr.com"): a cut there
+// takes the whole label, since the prefix alone names the host (CUL-3065).
+const GLUED_TAIL = /(?:((?:[a-z0-9_-]+\.)*[a-z0-9_-]*[a-z_][a-z0-9_-]*)?(\u0000(\d+)\u0000)|(?<!\d)(?<!\d[.,])(?=(\d+(?:[.,]\d+)*))\4)((?:\.[a-z0-9_-]+)+)(\/\S*)?/gi
 const HARD_ENDING = new RegExp(`^(?:${HARD_ENDINGS.join('|')})$`, 'i')
 const WORD_ENDING = new RegExp(`^(?:${WORD_ENDINGS.join('|')})$`, 'i')
 
@@ -201,12 +226,13 @@ function gluedCut(head: string, held: string[], heldIndex: string | undefined, t
 
 function cutGluedTails(text: string, held: string[]): { out: string; cut: boolean } {
   let cut = false
-  const out = text.replace(GLUED_TAIL, (m, head: string, heldIndex: string | undefined, _whole: string | undefined, tail: string, path: string | undefined) => {
+  const out = text.replace(GLUED_TAIL, (m, prefix: string | undefined, heldToken: string | undefined, heldIndex: string | undefined, bare: string | undefined, tail: string, path: string | undefined) => {
+    const head = heldToken ?? bare ?? ''
     const n = gluedCut(head, held, heldIndex, tail, path)
     if (n === 0) return m
     cut = true
     // A path belongs to the host, so it goes when the whole tail does.
-    return head + REDACTED + (n === tail.length ? '' : tail.slice(n) + (path ?? ''))
+    return (prefix ? '' : head) + REDACTED + (n === tail.length ? '' : tail.slice(n) + (path ?? ''))
   })
   return { out, cut }
 }
@@ -220,6 +246,11 @@ export function screensFile(quote: string): boolean {
  *  it would lose a warning (I4). The screened words are cut out instead, so the condition
  *  still shows and nothing dialable or followable does. */
 export const REDACTED = '[removed]'
+// What a screen left glued to a cut: the rest of a host ("[removed].evil/book") or its path. A
+// label in lowercase or capitals goes; a Capitalised one stays unless a path follows, since it
+// reads as the next sentence after a missing space (CUL-3065).
+const LEFT_LABEL = '(?:[a-z0-9_-]+|[A-Z0-9_-]+)(?![A-Za-z0-9_-])'
+const LEFT_TAIL = new RegExp(`\\[removed\\](?:(?:\\.[A-Za-z0-9_-]+)+\\/\\S*|(?:\\.${LEFT_LABEL})+(?:\\/\\S*)?|\\/\\S*)`, 'g')
 export function redactFile(quote: string): string {
   // Measured values are set aside first, so a threshold glued to a word ("103.5F.Dog") is never
   // read as a host and cut from a call line (privacy review, CUL-3029). A host glued to a
@@ -231,6 +262,7 @@ export function redactFile(quote: string): string {
     out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'),
       (m) => REDACTED + (/\s+$/.exec(m)?.[0] ?? ''))
   }
+  out = out.replace(LEFT_TAIL, REDACTED)
   return out.replace(/\u0000(\d+)\u0000/g, (_m, i) => held[Number(i)] ?? '')
 }
 

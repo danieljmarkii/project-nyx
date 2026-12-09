@@ -376,7 +376,8 @@ Deno.test('a web address that starts like a measurement is screened, and the mea
     ['Open 9-5,4paws.com', 'Open 9-5,[removed]'],
     ['Open 9-5,24hrvet.com', 'Open 9-5,[removed]'],
     // A number glued to letters that are no unit is never shown shortened: it goes whole.
-    ['Give 0.5tab.dog if vomiting', 'Give [removed] if vomiting'],
+    // A glued tablet count is a measure, so it keeps its dose (CUL-3065).
+    ['Give 0.5tab.dog if vomiting', 'Give 0.5tab[removed] if vomiting'],
     ['temp over 103.5e.com', 'temp over [removed]'],
     // A whole number and one ending is a web address, cut whole (CUL-3029).
     ['ER: 247.clinic', 'ER: [removed]'],
@@ -393,6 +394,54 @@ Deno.test('a web address that starts like a measurement is screened, and the mea
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
+})
+
+Deno.test('the web address shapes the paperwork screen let through are screened; a threshold keeps its number (CUL-3065)', () => {
+  for (const [q, out] of [
+    // A word ending host after clinic hours and a lost space.
+    ['Open 9-5,4paws.clinic', 'Open 9-5,[removed]'],
+    ['Open 9-5,4paws.Clinic', 'Open 9-5,[removed]'],
+    // Letters glued in front of a measure: the whole label goes, never its prefix.
+    ['Call happy24hr.com now', 'Call [removed] now'],
+    ['Call happy24hr.com/book now', 'Call [removed] now'],
+    // An OCR space after the dot.
+    ['call 24hr. com tonight', 'call 24hr[removed] tonight'],
+    ['see happypaws. com', 'see [removed]'],
+    ['ER: 24HR. COM', 'ER: 24HR[removed]'],
+    // Endings on neither list: a path, two dots, or an ending no English word shares.
+    ['see happypaws.qq/book', 'see [removed]'],
+    ['book at portal.happypaws.qq tonight', 'book at [removed] tonight'],
+    ['see happypaws.xyz', 'see [removed]'],
+    ['see HAPPYPAWS.DEV', 'see [removed]'],
+    ['see happypaws.vet.br', 'see [removed]'],
+    // An underscore in a label.
+    ['see happy_paws.com', 'see [removed]'],
+    ['see portal.happy_paws.clinic', 'see [removed]'],
+    // The tail after the last ending goes with the host; the threshold stays.
+    ['Call if temp 103.5.happypaws.com.evil/book', 'Call if temp 103.5[removed]'],
+    ['see happypaws.com.evil', 'see [removed]'],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
+  }
+  // A threshold glued to the next sentence keeps its number and its words.
+  for (const q of [
+    'Call if her temp is over 103.5F.Dog may pant.', 'Call if over 39.7C.CLINIC open late.',
+    'Call if not better in 10d.Health check after.', 'Give 2.5mg.Care: call us if vomiting persists.',
+    'Give 0.5tab.Dog if vomiting', 'Call if temp over 103.5.Dog may pant.',
+    // The accepted residual: a Capitalised word ending after a measure reads as a sentence.
+    'ER 24hr.Clinic',
+    // Missing spaces and abbreviations an unlisted ending must never cut.
+    'Call if not better.then call us', 'give q12h.then recheck', 'e.g.the cat', 'Recheck p.m.call us',
+    'Ask vs.Dr.Lee about it', 'x-ray.then call', 'cada 12 h.de la tarde',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+  // A Capitalised word after a cut host is the next sentence, kept.
+  assertEquals(redactFile('Call 24hr.com.Then call us'), 'Call 24hr[removed].Then call us')
+  // A spaced tablet count never hides a phone number's digits.
+  assert(screensFile('Call 555-123-4567 tabs'))
 })
 
 Deno.test('a call sentence past the quote cap is cut on a space, never through a number (CUL-3029)', async () => {
