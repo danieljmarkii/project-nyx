@@ -285,8 +285,25 @@ Deno.test('FIXTURE — notes left out of the summary: the call pointer reaches t
     { name: 'visit_summary', input: {} },
     { name: 'provide_answer', input: { headline: "Here's what was written down at the Sep 16 visit.", detail: '' } },
   ])
-  for (const req of sent) assert.doesNotMatch(req, /call instruction I can't show|An answer noted/)
+  for (const req of sent) assert.doesNotMatch(req, POINTER_WORDS)
   assert.ok(body.visit?.notes.includes("The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."))
+})
+
+const POINTER_WORDS = /I can't show here|An answer noted at the visit|Open the visit's summary to read it/
+
+Deno.test('FIXTURE — notes left out, summary FRESH: the pointer reaches the owner, never the model, through decline and answer', async () => {
+  for (const terminal of [
+    { name: 'decline', input: { reason: 'unsupported' } },
+    { name: 'provide_answer', input: { headline: "Here's what was written down at the Sep 16 visit.", detail: '' } },
+  ]) {
+    const world = await septemberWorld()
+    const notes = `${NOTES} Bring her back if she is not eating by Monday.`
+    world.notes[SEP] = notes
+    world.summaries[SEP] = { lines: [], manifest: { ...(await manifestFor(notes)), notes: { status: 'left_out', hash: await hash(notes) } } }
+    const { body, sent } = await ask(world, [{ name: 'visit_summary', input: {} }, terminal])
+    for (const req of sent) assert.doesNotMatch(req, POINTER_WORDS, terminal.name)
+    assert.equal(body.visit?.notes[0], "The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it.")
+  }
 })
 
 Deno.test('FIXTURE — prose naming wellness after a visit read is refused (adversarial B1 paraphrase)', async () => {
