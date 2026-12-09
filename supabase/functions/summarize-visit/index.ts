@@ -135,8 +135,14 @@ async function emptyHashes(): Promise<{ notes: string; questions: string }> {
   return { notes: await hashText(''), questions: await hashText(JSON.stringify([])) }
 }
 
-function fileInfo(d: FileRow, pdf?: PdfInfo | null): FileInfo {
-  return { document_id: d.id, group_id: d.document_group_id, title: fileTitle(d), ...(pdf ? { pdf } : {}) }
+/** `linked` gives the file its place among every file linked to the visit, in the read's
+ *  order (the app's, per group): a PDF the owner left out still holds its number (CUL-3068). */
+function fileInfo(d: FileRow, linked: readonly FileRow[], pdf?: PdfInfo | null): FileInfo {
+  return {
+    document_id: d.id, group_id: d.document_group_id, title: fileTitle(d),
+    position: linked.findIndex((l) => l.id === d.id),
+    ...(d.mime_type === 'application/pdf' ? { isPdf: true } : {}), ...(pdf ? { pdf } : {}),
+  }
 }
 
 function pdfInfoOfRead(read: PdfRead, unscanned?: ReadonlySet<number>): PdfInfo | null {
@@ -388,9 +394,9 @@ function handle(deps: Deps) {
     const summary = draw(lines, text, read.notes, read.questions,
       files.map((f) => {
         const pdf = pdfs.find((r) => r.head.document_id === f.id)
-        return fileInfo(f, pdf ? pdfInfoOfRead(pdf, unscanned.get(pdf.head.document_id)) : null)
+        return fileInfo(f, linked, pdf ? pdfInfoOfRead(pdf, unscanned.get(pdf.head.document_id)) : null)
       }),
-      linked.filter((d) => !readIds.includes(d.id)).map((d) => fileInfo(d)), owned.petName)
+      linked.filter((d) => !readIds.includes(d.id)).map((d) => fileInfo(d, linked)), owned.petName)
     logEvent({ event: 'done', step: 'summarize', visit: owned.visitId, lines: lines.length, files: reads.length, pictures: images.length, scan: summary.scan.length })
     return json({ ok: true, summary: { ...summary, previous: previousOf(manifest as Manifest, await emptyHashes(), linked.map((d) => d.id)) } })
   }
@@ -544,8 +550,8 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
     text,
     manifest.notes?.status === 'read',
     manifest.questions?.status === 'read',
-    linked.filter((d) => readIds.includes(d.id)).map((d) => fileInfo(d, pdfInfoOf(entries.find((e) => e && e.id === d.id)))),
-    linked.filter((d) => leftOutIds.has(d.id)).map((d) => fileInfo(d)),
+    linked.filter((d) => readIds.includes(d.id)).map((d) => fileInfo(d, linked, pdfInfoOf(entries.find((e) => e && e.id === d.id)))),
+    linked.filter((d) => leftOutIds.has(d.id)).map((d) => fileInfo(d, linked)),
     petName,
   )
   logEvent({ event: 'done', step: 'read', visit: visitId, lines: lines.length, scan: summary.scan.length, ...(stale ? { status: 'stale' } : {}) })

@@ -109,6 +109,11 @@ export async function readLinkedFiles(admin: SupabaseClient, visitId: string, pe
     const r = await admin.from('vet_documents').select('id, document_group_id, title, kind, storage_path, mime_type, page_index')
       .eq('vet_visit_id', visitId).eq('pet_id', petId).is('deleted_at', null)
       .order('document_group_id', { ascending: true }).order('page_index', { ascending: true })
+      // The app's order within a group (lib/vetDocumentDetail.ts: page_index, created_at),
+      // then id so a tie cannot flip between reads. Two PDFs regrouped into one entry both
+      // sit at page_index 0, and the summary's "PDF 2" must be the second the owner sees
+      // (CUL-3068 adversarial pass 1).
+      .order('created_at', { ascending: true }).order('id', { ascending: true })
     if (r.error || !Array.isArray(r.data)) return null
     return r.data as FileRow[]
   } catch {

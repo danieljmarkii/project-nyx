@@ -106,26 +106,51 @@ export function pdfComments(n: number): string {
 export function pdfAttachments(n: number): string {
   return n === 1 ? '1 file attached inside this one was not read.' : `${n} files attached inside this one were not read.`
 }
-export function pdfPagesLeftOut(title: string, read: number, count: number): string {
-  return read + 1 === count ? `${title}, page ${count}` : `${title}, pages ${read + 1} to ${count}`
+export function pdfPagesLeftOut(title: string, read: number, count: number, label?: string): string {
+  const name = label ? `${title}, ${label}` : title
+  return read + 1 === count ? `${name}, page ${count}` : `${name}, pages ${read + 1} to ${count}`
+}
+
+/** Which PDF a line means when one paperwork entry holds more than one (CUL-3068): its
+ *  order among the entry's PDFs, in the order the app pages through them (the server reads
+ *  a group by page_index, created_at, id). One PDF in an entry carries no label. */
+export function pdfLabel(n: number): string {
+  return `PDF ${n}`
 }
 
 /** The fixed lines a paperwork section carries, in a fixed order. A photo's is the call
- *  line alone; a PDF's adds what its pictures could not carry. */
-export function fileLines(info: PdfInfo | undefined): string[] {
+ *  line alone; a PDF's adds what its pictures could not carry. `label` names the PDF when
+ *  its section holds more than one (CUL-3068): every line the PDF adds leads with it, so two
+ *  PDFs' "Page 2 ..." stay two lines that each say which file, and stay distinct text
+ *  (SummaryView keys notes by text). The check line is the section's, so it never does. */
+export function fileLines(info: PdfInfo | undefined, label?: string): string[] {
   const out: string[] = []
+  const own = (line: string) => out.push(label ? `${label}: ${line}` : line)
   // A page I4 never read leads: it is the one about when to call.
-  if (info && info.unscannedPages.length > 0) out.push(pdfUnscanned(info.unscannedPages))
+  if (info && info.unscannedPages.length > 0) own(pdfUnscanned(info.unscannedPages))
   // Unconditional (CUL-3047): no scan result, empty or full, can stand this line down,
   // because every scan of paperwork reads the model's own transcription.
   out.push(COPY.checkPaperForCall)
   if (!info) return out
-  if (info.pagesRead < info.pageCount) out.push(pdfPagesRead(info.pagesRead, info.pageCount))
-  if (info.smallPrintPages.length > 0) out.push(pdfSmallPrint(info.smallPrintPages))
-  if (info.splitPages.length > 0) out.push(pdfSplit(info.splitPages))
-  if (info.filledFields > 0) out.push(pdfFilledFields(info.filledFields))
-  if (info.comments > 0) out.push(pdfComments(info.comments))
-  if (info.attachments + info.embeddedFiles > 0) out.push(pdfAttachments(info.attachments + info.embeddedFiles))
+  if (info.pagesRead < info.pageCount) own(pdfPagesRead(info.pagesRead, info.pageCount))
+  if (info.smallPrintPages.length > 0) own(pdfSmallPrint(info.smallPrintPages))
+  if (info.splitPages.length > 0) own(pdfSplit(info.splitPages))
+  if (info.filledFields > 0) own(pdfFilledFields(info.filledFields))
+  if (info.comments > 0) own(pdfComments(info.comments))
+  if (info.attachments + info.embeddedFiles > 0) own(pdfAttachments(info.attachments + info.embeddedFiles))
+  return out
+}
+
+/** Each PDF's label, by document id, for the entries that hold more than one. Counted over
+ *  the files read AND the files left out, in their linked order, so a PDF the owner left out
+ *  of an entry still holds its number and "PDF 2" is the second PDF the entry shows. */
+function pdfLabels(read: readonly FileInfo[], leftOut: readonly FileInfo[]): Map<string, string> {
+  const files = [...read, ...leftOut].map((f, i) => ({ f, at: f.position ?? i }))
+    .sort((a, b) => a.at - b.at).map(({ f }) => f)
+  const byGroup = new Map<string, FileInfo[]>()
+  for (const f of files) if (f.pdf || f.isPdf) byGroup.set(f.group_id, [...(byGroup.get(f.group_id) ?? []), f])
+  const out = new Map<string, string>()
+  for (const pdfs of byGroup.values()) if (pdfs.length > 1) pdfs.forEach((f, i) => out.set(f.document_id, pdfLabel(i + 1)))
   return out
 }
 
@@ -250,7 +275,18 @@ function headlineSpan(text: string): { start: number; end: number } {
 // ── Inputs and outputs ────────────────────────────────────────────────────────
 
 export interface LiveQuestion { id: string; text: string; answer: string | null }
-export interface FileInfo { document_id: string; group_id: string; title: string; pdf?: PdfInfo }
+export interface FileInfo {
+  document_id: string
+  group_id: string
+  title: string
+  /** A PDF, whether or not its facts were read (CUL-3068): one whose stored facts are
+   *  malformed still holds its place in the count, so "PDF 2" never shifts onto the next. */
+  isPdf?: true
+  /** Its place among every file linked to the visit, read or left out, in the server read's
+   *  order (CUL-3068 adversarial pass 2): "PDF n" counts what the owner sees in the entry. */
+  position?: number
+  pdf?: PdfInfo
+}
 
 export interface DrawInput {
   lines: readonly StoredLine[]
@@ -394,15 +430,17 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   // From each file: one section per group, in the order read.
   const groupOf = new Map(input.filesRead.map((f) => [f.document_id, f]))
   const files: DrawnSummary['files'] = []
+  const labelOf = pdfLabels(input.filesRead, input.filesLeftOut)
   for (const f of input.filesRead) {
     const section = files.find((s) => s.group_id === f.group_id)
     // Every file in a group adds its lines, so a PDF grouped after a photo keeps its pages'
-    // lines (adversarial pass 1, finding 2); each fixed line is said once per section.
+    // lines (adversarial pass 1, finding 2). A PDF's own lines carry its label when the group
+    // holds more than one, so the dedupe below only ever merges the shared check line.
     if (section) {
-      for (const n of fileLines(f.pdf)) if (!section.notes.includes(n)) section.notes.push(n)
+      for (const n of fileLines(f.pdf, labelOf.get(f.document_id))) if (!section.notes.includes(n)) section.notes.push(n)
       continue
     }
-    files.push({ group_id: f.group_id, title: f.title, lines: [], notes: fileLines(f.pdf) })
+    files.push({ group_id: f.group_id, title: f.title, lines: [], notes: fileLines(f.pdf, labelOf.get(f.document_id)) })
     // ...and leads the attention section too, louder than the section's own muted note.
     scan.push({ text: checkFileForCall(f.title), pointer: { source: 'file', document_id: f.document_id } })
   }
@@ -442,7 +480,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   // (§4.2 item 7: "names it whenever a file was left out or a PDF was cut at page 10").
   const leftOutTitles = input.filesLeftOut.map((f) => f.title)
   const pagesNotRead = input.filesRead.filter((f) => f.pdf && f.pdf.pagesRead < f.pdf.pageCount)
-    .map((f) => pdfPagesLeftOut(f.title, f.pdf!.pagesRead, f.pdf!.pageCount))
+    .map((f) => pdfPagesLeftOut(f.title, f.pdf!.pagesRead, f.pdf!.pageCount, labelOf.get(f.document_id)))
   const partial = leftOutTitles.length > 0 || pagesNotRead.length > 0 || !input.notesRead || !input.questionsRead
   const gaps = items.length > 0 || leftOutTitles.length > 0 || pagesNotRead.length > 0
     ? { heading: partial ? COPY.gapsPartial : COPY.gaps, items, leftOut: leftOutTitles, pagesNotRead, end: COPY.gapEnd }

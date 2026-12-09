@@ -237,6 +237,18 @@ describe('DETAIL_VET_DOCUMENT_QUERY', () => {
     raw.close();
   });
 
+  it('breaks a page_index and created_at tie by id, as summarize-visit does (CUL-3068)', async () => {
+    // Two PDFs regrouped into one entry both sit at page_index 0; a copy to another pet
+    // stamps them with one created_at. Inserted in reverse so insertion order cannot pass it.
+    const raw = freshDb([
+      { id: 'pdf-b', group: 'g1', page_index: 0 },
+      { id: 'pdf-a', group: 'g1', page_index: 0 },
+    ]);
+    const rows = raw.prepare(DETAIL_VET_DOCUMENT_QUERY).all('g1') as unknown as VetDocumentPageRow[];
+    expect(rows.map((r) => r.id)).toEqual(['pdf-a', 'pdf-b']);
+    raw.close();
+  });
+
   it('hides soft-deleted pages, so a deleted document reads as gone', async () => {
     const raw = freshDb([
       { id: 'p1', group: 'g1', page_index: 0, deleted_at: '2026-07-25T00:00:00.000Z' },

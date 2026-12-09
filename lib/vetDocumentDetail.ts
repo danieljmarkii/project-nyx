@@ -41,13 +41,15 @@ import {
 // than carried with a flag: the detail screen is only ever reached from the live
 // library, and an empty result IS the "this document is gone" state (deleted here,
 // or deleted on another device and hydrated in while this screen was open).
+// `id` breaks a created_at tie (a copy to another pet stamps every row alike) the way
+// summarize-visit's group read does, so a summary's "PDF 2" is the second PDF here (CUL-3068).
 export const DETAIL_VET_DOCUMENT_QUERY =
   `SELECT id, pet_id, document_group_id, kind, title, document_date, notes,
           vet_visit_id, source_filename,
           local_uri, storage_path, mime_type, page_index, created_at
    FROM vet_documents
    WHERE document_group_id = ? AND deleted_at IS NULL
-   ORDER BY page_index, created_at`;
+   ORDER BY page_index, created_at, id`;
 
 /** One row of the group, straight off SQLite. */
 export interface VetDocumentPageRow {
