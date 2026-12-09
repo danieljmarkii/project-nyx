@@ -110,3 +110,47 @@ describe('SummaryView · PDFs (CUL-3029)', () => {
   });
 });
 
+
+describe('SummaryView · same-named paperwork (CUL-3071)', () => {
+  // Two entries can draw the same line: the fallback title is the kind name, and two PDFs cut at
+  // page 10 read alike. Each line points at paperwork the summary did not read, so each must show.
+  const END = "Worth a call to the clinic if you're not sure.";
+  function twins() {
+    const s = summaryFixture();
+    return {
+      ...s,
+      files: [
+        { group_id: 'g-a', title: 'Lab results', lines: [], notes: ['Pages 1 to 10 of 40 were read.', 'Pages 1 to 10 of 40 were read.'] },
+        { group_id: 'g-b', title: 'Lab results', lines: [], notes: ['Pages 1 to 10 of 40 were read.'] },
+      ],
+      gaps: {
+        heading: 'Not in what was read',
+        items: ['When to call', 'When to call'],
+        leftOut: ['Lab results', 'Lab results'],
+        pagesNotRead: ['Lab results, pages 11 to 40', 'Lab results, pages 11 to 40'],
+        end: END,
+      },
+    };
+  }
+
+  it('draws both left-out lines, both cut lines, and every repeated fixed line, with no duplicate-key warning', () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const view = render(<SummaryView summary={twins()} onOpenLine={jest.fn()} onDelete={jest.fn()} />);
+      const check = () => {
+        expect(view.getAllByText('Lab results was left out.')).toHaveLength(2);
+        expect(view.getAllByText('Lab results, pages 11 to 40 were not read.')).toHaveLength(2);
+        expect(view.getAllByText('When to call.')).toHaveLength(2);
+        expect(view.getAllByText('Pages 1 to 10 of 40 were read.')).toHaveLength(3);
+      };
+      check();
+      // A re-render is where a shared key lets React reuse one row and drop the other.
+      view.rerender(<SummaryView summary={twins()} onOpenLine={jest.fn()} onDelete={jest.fn()} />);
+      check();
+      const keyWarnings = error.mock.calls.filter((c) => c.some((a) => typeof a === 'string' && /same key/i.test(a)));
+      expect(keyWarnings).toEqual([]);
+    } finally {
+      error.mockRestore();
+    }
+  });
+});
