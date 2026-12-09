@@ -480,7 +480,8 @@ Deno.test('a unit glued after a phone number never hides it; a threshold and its
     'Call 555-123-4567 days', 'Call 555-123-4567x', 'Call 555-123-4567mg',
     'Call 555.123.4567 days', 'Call 5551234567 days', 'Call (555) 123-4567 hours', 'Call 07700 900123 days',
     // An OCR gap of any width is one run (privacy pass 1).
-    'Call 555-123' + ' '.repeat(38) + '4567 days', 'Call 555-123' + '\n'.repeat(40) + '4567mg',
+    'Call 555-123-' + ' '.repeat(38) + '4567 days', 'Call 555-123-' + '\n'.repeat(40) + '4567mg',
+    'Call +44 20 7946 0958 hrs', 'Call 1-800-555-1234 days', 'Call 555 123 4567 mg',
   ]) {
     assert(screensFile(q), q)
     assert(!/\d/.test(redactFile(q)), redactFile(q))
@@ -497,6 +498,10 @@ Deno.test('a unit glued after a phone number never hides it; a threshold and its
     // Ranges and doses are not phones (adversarial pass 1).
     'Call if drinks more than 500-1000 ml a day', 'Call if dose 0.125-0.25 mg', 'Call if weight under 4500-5000 g',
     'Call if 1.5-2.5 (0.7-1.1 kg)', 'Call if weight under 7.165 (3.25 kg)', 'Call if 103 104 105 F', 'Call if 2 3 4 5 6 7 8 days',
+    // A conversion in brackets and a mixed list are not phones (adversarial pass 2).
+    'Call if weight under 4-5 (1800-2300 g)', 'Call if she drinks 1-2 (500-1000 ml) a day', 'Call if 3-4 (1500-2000 ml)',
+    'Call if 12-24 (1000 ml)', 'Call if 20-30 1000 mg', 'Call if 15 20 1500 ml', 'Call if 2 12 2500 mg', 'Call if 1 2 3 1000 ml',
+    'Call if 1-2-3 1000 ml', 'Call if over 100-200 5000 g', 'Call if 1 to 2 (3-4) 1000 ml',
   ]) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)

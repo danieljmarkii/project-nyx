@@ -185,16 +185,14 @@ const SPACED_ENDING = /(?<=[A-Za-z0-9_\u0000-])\.\s(?=(?:com|org)\b)/g
 // A unit glued after a phone number ("555-123-4567 days", "…4567mg", "…4567x") must not set its
 // last digits aside, or the phone screen counts too few (CUL-3066). So a measure's number is
 // joined to the digit run right before it, and left for the phone screen (which takes the
-// digits and leaves the unit word) only when the run has a phone's shape: whole numbers only, a
-// last group of three digits or more, and ten digits or more, or three groups ending in four
-// ("555-123-4567", "5551234567", "07700 900123"). A lookbehind on every unit would cut a
+// digits and leaves the unit word) only when the run has a phone's shape (`looksLikePhone`:
+// "555-123-4567", "5551234567", "07700 900123"), whole numbers only. A lookbehind on every unit would cut a
 // threshold's conversion (adversarial pass 1, CUL-3029), and a plain digit count cut ranges and
-// doses ("500-1000 ml", "0.125-0.25 mg", "4500-5000 g": adversarial pass 1, CUL-3066). A run
-// that is a phone without the measure is screened by itself, so the measure stays held
-// ("Call 555-123-4567 250 mg" keeps its dose). The cost: a seven- to nine-digit phone in two
-// groups ("555-1234 days") still looks like a range and is not screened, as before.
+// doses ("500-1000 ml", "0.125-0.25 mg", "4500-5000 g": adversarial pass 1, CUL-3066). A measure
+// after a whole phone breaks its separators, so it stays held ("Call 555-123-4567 250 mg" keeps
+// its dose). The cost: a seven- to nine-digit phone in two groups ("555-1234 days") still looks
+// like a range and is not screened, as before.
 const RUN_CHAR = /[\d\s().+-]/
-const PHONE_DIGITS = 7
 const DECIMAL_TOKEN = /(?:^|[\s()+-])\d+[.,]\d+(?=$|[\s()+-])/
 function digitRunBefore(quote: string, offset: number): string {
   // Walked back over the whole quote, never a window: an OCR gap of any width stays one run
@@ -204,14 +202,23 @@ function digitRunBefore(quote: string, offset: number): string {
   return quote.slice(i, offset).replace(/^[^\d]+/, '')
 }
 function holdsAsMeasure(m: string, before: string): boolean {
-  if ((before.match(/\d/g) ?? []).length >= PHONE_DIGITS) return true
   const joined = before + (/^\d+(?:[.,]\d+)?/.exec(m)?.[0] ?? '')
   if (DECIMAL_TOKEN.test(joined)) return true
-  const groups = joined.split(/\D+/).filter(Boolean)
-  const last = groups[groups.length - 1] ?? ''
-  if (last.length < 3) return true
-  const digits = groups.join('').length
-  return !(digits >= 10 || (groups.length >= 3 && last.length >= 4))
+  return !looksLikePhone(joined)
+}
+// Ten digits or more, in groups of two or more (a leading country code may be one digit), the
+// last of three or more, joined by one separator throughout; an area code may close with ")"
+// ("555) 123-4567"). A bracket opening mid-run is a conversion, and mixed separators a list:
+// "4-5 (1800-2300 g)" and "100-200 5000 g" are thresholds (adversarial pass 2, CUL-3066).
+function looksLikePhone(run: string): boolean {
+  const groups = run.split(/\D+/).filter(Boolean)
+  // A separator's spaces are part of it, so an OCR gap after a hyphen is still a hyphen.
+  const seps = run.split(/\d+/).slice(1, -1).map((s) => s.trim() || ' ')
+  if (groups.join('').length < 10 || run.includes('(')) return false
+  if ((groups[groups.length - 1] ?? '').length < 3) return false
+  if (groups.slice(1).some((g) => g.length < 2)) return false
+  const rest = seps[0]?.startsWith(')') ? seps.slice(1) : seps
+  return rest.every((s) => s === rest[0])
 }
 
 function withoutMeasures(quote: string): { text: string; held: string[] } {
