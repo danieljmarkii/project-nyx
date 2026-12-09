@@ -62,21 +62,28 @@ export function scanLine(words: string, where: 'notes' | 'answer'): string {
 /** The attention section's copy of the paperwork line (CUL-3047 adversarial pass 1): a sheet
  *  whose call line the model left out leaves "When to call" otherwise empty, so each
  *  paperwork section's check also leads there, naming the paper and pointing at it. */
-export function checkFileForCall(title: string): string {
+export function checkFileForCall(title: string, pdfCount = 1): string {
+  // CUL-3081 (PM ruling C2, 2026-12-09): an entry holding two or more PDFs says how many, so an
+  // owner who checks PDF 1 is not done. The line lands on the entry, whose Files in this entry
+  // list (CUL-3075) shows each one. One PDF, or an entry whose files cannot be counted, reads
+  // exactly as before.
+  if (pdfCount === 2) return `Check both PDFs in ${title} for when to call.`
+  if (pdfCount > 2) return `Check all ${pdfCount} PDFs in ${title} for when to call.`
   return `Check ${title} for when to call.`
 }
 
-export function fileMention(title: string, words: string, page?: number): string {
+export function fileMention(title: string, words: string, page?: number, label?: string): string {
+  const name = label ? `${title}, ${label}` : title
   return typeof page === 'number'
-    ? `${title} mentions “${words}” on page ${page}. Check what it says about when to call.`
-    : `${title} mentions “${words}”. Check what it says about when to call.`
+    ? `${name} mentions “${words}” on page ${page}. Check what it says about when to call.`
+    : `${name} mentions “${words}”. Check what it says about when to call.`
 }
 
 // ── A PDF's fixed lines (CUL-3029). Each names what the summary did not or could not read,
 // so nothing about a PDF is silent: a page past 10, small print, a form box, a note. ──
 
-export function fromPdfPage(page: number): string {
-  return `From page ${page}. Read from a picture of the page, so check it against the paper.`
+export function fromPdfPage(page: number, label?: string): string {
+  return `From ${label ? `${label}, page` : 'page'} ${page}. Read from a picture of the page, so check it against the paper.`
 }
 export function pdfPagesRead(read: number, count: number): string {
   return `Pages 1 to ${read} of ${count} were read.`
@@ -165,6 +172,21 @@ function pdfLabels(read: readonly FileInfo[], leftOut: readonly FileInfo[]): Map
   for (const f of files) if (f.pdf || f.isPdf) byGroup.set(f.group_id, [...(byGroup.get(f.group_id) ?? []), f])
   const out = new Map<string, string>()
   for (const pdfs of byGroup.values()) if (pdfs.length > 1) pdfs.forEach((f, i) => out.set(f.document_id, pdfLabel(i + 1)))
+  return out
+}
+
+/** How many PDFs an entry's check line counts (CUL-3081), by group id. Over the same files the
+ *  labels count, read and left out, so "both PDFs" is PDF 1 and PDF 2. An entry holding any file
+ *  that is not a PDF is left out: the app shows a run of photo pages as one file, which the
+ *  server cannot count, so that entry keeps the line that names it whole. */
+function pdfCounts(read: readonly FileInfo[], leftOut: readonly FileInfo[]): Map<string, number> {
+  const out = new Map<string, number>()
+  const mixed = new Set<string>()
+  for (const f of [...read, ...leftOut]) {
+    if (f.pdf || f.isPdf) out.set(f.group_id, (out.get(f.group_id) ?? 0) + 1)
+    else mixed.add(f.group_id)
+  }
+  for (const g of mixed) out.delete(g)
   return out
 }
 
@@ -371,22 +393,28 @@ function notesPointer(line: StoredLine, notes: string | null): Pointer {
   return { source: 'notes', start: 0, end: 0, removed: true }
 }
 
-function drawn(line: StoredLine, notes: string | null, pdfIds: ReadonlySet<string> = new Set()): DrawnLine {
+function drawn(
+  line: StoredLine, notes: string | null, pdfIds: ReadonlySet<string> = new Set(),
+  labelOf: ReadonlyMap<string, string> = new Map(),
+): DrawnLine {
   if (line.source === 'notes') {
     const pointer = notesPointer(line, notes)
     return { text: line.quote, pointer, ...(pointer.source === 'notes' && pointer.removed ? { note: COPY.wordsRemoved } : {}), ...(line.label ? { label: line.label } : {}) }
   }
   if (line.source === 'file') {
     const paged = typeof line.page === 'number'
+    // In an entry holding more than one PDF the note names which (CUL-3081), so a line from
+    // PDF 2 never reads as PDF 1's to an owner who comes back to it.
+    const label = line.document_id ? labelOf.get(line.document_id) : undefined
     return {
       text: line.quote,
       pointer: { source: 'file', document_id: line.document_id!, ...(paged ? { page: line.page } : {}) },
       // Every line from a PDF names its page (§4.4); a photo's says it was read from a photo.
       // A PDF line with no page (a call line kept although its page was not given) says PDF.
       ...(paged
-        ? { note: fromPdfPage(line.page!) }
+        ? { note: fromPdfPage(line.page!, label) }
         : line.document_id && pdfIds.has(line.document_id)
-        ? { note: COPY.fromPdf }
+        ? { note: label ? `${label}: ${COPY.fromPdf}` : COPY.fromPdf }
         : line.unchecked ? { note: COPY.fromPhoto } : {}),
     }
   }
@@ -402,7 +430,8 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   const notesCalls = callLines.filter((l) => l.source === 'notes')
   const fileCalls = callLines.filter((l) => l.source === 'file')
   const pdfIds = new Set(input.filesRead.filter((f) => f.pdf || f.isPdf).map((f) => f.document_id))
-  const calls = [...notesCalls, ...fileCalls].map((l) => drawn(l, notes, pdfIds))
+  const labelOf = pdfLabels(input.filesRead, input.filesLeftOut)
+  const calls = [...notesCalls, ...fileCalls].map((l) => drawn(l, notes, pdfIds, labelOf))
 
   // I4 on the current notes, read or not, every time (spec §4.1 step 6: an unticked
   // notes field is still scanned).
@@ -424,7 +453,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   for (const l of lines) {
     if (l.source === 'file' && l.kind === 'file' && l.document_id) {
       scan.push({
-        text: fileMention(titleOf.get(l.document_id) ?? 'This file', l.quote, l.page),
+        text: fileMention(titleOf.get(l.document_id) ?? 'This file', l.quote, l.page, labelOf.get(l.document_id)),
         pointer: { source: 'file', document_id: l.document_id, ...(typeof l.page === 'number' ? { page: l.page } : {}) },
       })
     }
@@ -447,7 +476,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   // From each file: one section per group, in the order read.
   const groupOf = new Map(input.filesRead.map((f) => [f.document_id, f]))
   const files: DrawnSummary['files'] = []
-  const labelOf = pdfLabels(input.filesRead, input.filesLeftOut)
+  const countOf = pdfCounts(input.filesRead, input.filesLeftOut)
   for (const f of input.filesRead) {
     const section = files.find((s) => s.group_id === f.group_id)
     // Every file in a group adds its lines, so a PDF grouped after a photo keeps its pages'
@@ -459,13 +488,14 @@ export function drawSummary(input: DrawInput): DrawnSummary {
     }
     files.push({ group_id: f.group_id, title: f.title, lines: [], notes: fileLines(f.pdf, labelOf.get(f.document_id), f.isPdf) })
     // ...and leads the attention section too, louder than the section's own muted note.
-    scan.push({ text: checkFileForCall(f.title), pointer: { source: 'file', document_id: f.document_id } })
+    // Its pointer names no page, so it opens the entry, not a viewer on this one file.
+    scan.push({ text: checkFileForCall(f.title, countOf.get(f.group_id)), pointer: { source: 'file', document_id: f.document_id } })
   }
   for (const l of lines) {
     if (l.source !== 'file' || l.kind === 'call' || l.kind === 'file') continue
     const f = l.document_id ? groupOf.get(l.document_id) : undefined
     const section = f ? files.find((s) => s.group_id === f.group_id) : undefined
-    if (section) section.lines.push(drawn(l, notes, pdfIds))
+    if (section) section.lines.push(drawn(l, notes, pdfIds, labelOf))
   }
 
   // The gaps. Only notes lines fill or open a medicine slot; a file line never does.
@@ -515,7 +545,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   if (items.length) tally.push({ key: 'not_written_down', count: items.length })
 
   const firstLine = [...notesCalls, ...fileCalls].find((l) => isCallInstruction(l.quote))
-  const first = firstLine ? drawn(firstLine, notes, pdfIds) : undefined
+  const first = firstLine ? drawn(firstLine, notes, pdfIds, labelOf) : undefined
   let headline: DrawnSummary['headline']
   if (first) {
     const span = headlineSpan(first.text)
