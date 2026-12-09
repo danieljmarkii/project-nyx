@@ -42,6 +42,8 @@ const CLASS = [
   'diuretic', 'laxative', 'stool', 'softener', 'prevention', 'preventive', 'preventative',
 ];
 // A sign, a diagnosis, a body part or a parasite is not a drug.
+// symptom-list-ok: words a medicine NAME may not be, read only to refuse a proposal's label; no
+// count, lane or membership reads it, so a sign missing here can only let a non-drug word open a form.
 const CONDITION = [
   'infection', 'infections', 'allergy', 'allergies', 'disease', 'syndrome', 'cancer', 'tumor',
   'tumour', 'mass', 'ibd', 'ibs', 'fever', 'cough', 'coughing', 'vomit', 'vomiting', 'diarrhea',
