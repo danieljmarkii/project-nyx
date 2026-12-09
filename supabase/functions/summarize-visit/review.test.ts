@@ -333,5 +333,23 @@ Deno.test('a word that is also a domain ending, after a missing space, never cut
   assert(!screensFile(quote), quote)
   // A real link is still screened whole, its host included.
   assert(screensFile('Book at www.synthetic-clinic.test or ring'))
+  // Endings that are words are screened as a web address writes them.
+  for (const q of ['book at portal.happypaws.clinic tonight', 'sunnyvets.ie or happypaws.health', 'mybooking.pets/abc', 'see x.hospital']) {
+    assert(screensFile(q), q)
+  }
   assert(redactFile('Book at www.synthetic-clinic.test now').indexOf('synthetic') < 0)
+})
+
+Deno.test('a call sentence past the quote cap is cut on a space, never through a number (CUL-3029)', async () => {
+  const { scanFileTexts } = await import('./validate.ts')
+  for (let pad = 0; pad < 9; pad++) {
+    const filler = 'fax 5550123 ok '.repeat(140)
+    const text = 'x'.repeat(pad) + ' ' + filler + 'so call us if she stops eating ' + filler + 'end.'
+    const lines = scanFileTexts([{ document_id: 'd', page: 1, text }], [])
+    assert(lines.length >= 1, `pad ${pad}`)
+    for (const l of lines) {
+      // Every digit run left is a whole number the screens took out, never a cut fragment.
+      assert(!/(^|[^\d])\d{1,6}([^\d]|$)/.test(l.quote), `pad ${pad}: ${l.quote.slice(0, 40)} … ${l.quote.slice(-40)}`)
+    }
+  }
 })

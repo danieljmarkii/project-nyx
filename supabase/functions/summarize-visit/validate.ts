@@ -94,9 +94,12 @@ export const FILE_SCREENS: readonly RegExp[] = [
   // typed into a browser (CUL-3029 fixture 5: "www.synthetic-clinic.test" kept its host).
   /https?:\/\/\S+/i,
   /\bwww\.\S+/i,
-  // The endings main screened, plus `.test`: a word that is also an ending ("better.Clinic",
-  // a missing space) must never cut words out of a call line (adversarial pass 1 residual).
-  /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|ly|app|vet|info|biz|us|uk|ca|au|test)\b(?:\/\S*)?/i,
+  // A host and its path. The endings that are also English words (clinic, health, care, pet,
+  // dog, cat, hospital, vets) match in lowercase only, as a web address is written, so a
+  // missing space before a capital ("not better.Clinic closes") never cuts words out of a call
+  // line, while "portal.happypaws.clinic" is still screened (privacy review, CUL-3029).
+  /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|ly|app|vet|info|biz|us|uk|ca|au|nz|ie|test)\b(?:\/\S*)?/i,
+  /\b(?:[a-z0-9-]+\.)+(?:clinic|health|care|pets?|dog|cat|hospital|vets)\b(?:\/\S*)?/,
   /\b(?:qr|scan (?:the|this) code)\b/i,
   // A phone number in any country's shape, or a long run of digits (a card, an account).
   // Run after measured values are set aside (MEASURE), so "temp over 103.5 (39.7 C)" keeps
@@ -407,9 +410,23 @@ export function scanFileTexts(texts: Iterable<FileText>, existing: readonly Stor
       let e = sentenceEnd(raw, m.end - 1)
       // A sentence past the quote cap is cut to a window around the match, never dropped.
       if (e - s > MAX_QUOTE) {
-        const room = Math.floor((MAX_QUOTE - (m.end - m.start)) / 2)
-        s = Math.max(s, m.start - room)
-        e = Math.min(e, m.end + room)
+        // Cut on a space, never through a number or a host, so the screens see whole words
+        // (privacy review residual: a cut could leave "23 4567" or ".com/book"). The window
+        // shrinks until its REDACTED form fits the cap: "[removed]" is longer than the number it
+        // replaces, and a quote over the cap is dropped (fileCallLines), which loses the call.
+        const s0 = s
+        const e0 = e
+        let room = Math.floor((MAX_QUOTE - (m.end - m.start)) / 2)
+        for (;;) {
+          let ws = Math.max(s0, m.start - room)
+          let we = Math.min(e0, m.end + room)
+          while (ws > s0 && ws < m.start && flat[ws - 1] !== ' ') ws++
+          while (we < e0 && we > m.end && flat[we] !== ' ') we--
+          s = ws
+          e = we
+          if (room <= 0 || redactFile(flat.slice(s, e).trim()).length <= MAX_QUOTE) break
+          room = Math.floor(room * 0.8) - 1
+        }
       }
       let page: number | undefined
       for (const st of starts) if (st.at <= m.start) page = st.page
