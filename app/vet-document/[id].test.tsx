@@ -180,6 +180,11 @@ it('the line\'s file removed while its page waits: no other file opens at that p
   mockDetail = buildVetDocumentDetail([row('pdf-a', A)]);
   await refocus();
   expect(opened()).toEqual([]);
+  // A later pass, with the remaining file ready to open, still opens nothing: the page belonged to
+  // the gone file, and the request went with it (adversarial pass 2).
+  mockDetail = buildVetDocumentDetail([row('pdf-a', A)]);
+  await refocus();
+  expect(opened()).toEqual([]);
   // The entry is still there to read.
   expect(getByText('Bloodwork')).toBeTruthy();
 });
