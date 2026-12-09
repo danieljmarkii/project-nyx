@@ -407,19 +407,16 @@ Deno.test('the web address shapes the paperwork screen let through are screened;
     // An OCR space after the dot.
     ['call 24hr. com tonight', 'call 24hr[removed] tonight'],
     ['see happypaws. com', 'see [removed]'],
-    // Endings on neither list: two dots and a country ending, or an ending no English word shares.
-    ['see portal.happypaws.qq/book', 'see [removed]'],
-    ['book at portal.happypaws.qq tonight', 'book at [removed] tonight'],
-    ['BOOK AT PORTAL.HAPPYPAWS.QQ', 'BOOK AT [removed]'],
+    // Endings on neither list before, that no English or Spanish word shares, in lowercase.
     ['see happypaws.xyz', 'see [removed]'],
-    ['see HAPPYPAWS.DEV', 'see [removed]'],
-    ['see happypaws.vet.br', 'see [removed]'],
+    ['book at portal.happypaws.br/book tonight', 'book at [removed] tonight'],
+    ['Happypaws.fr', '[removed]'],
     // An underscore in a label.
     ['see happy_paws.com', 'see [removed]'],
     ['see portal.happy_paws.clinic', 'see [removed]'],
     // The tail after the last ending goes with the host; the threshold stays.
     ['Call if temp 103.5.happypaws.com.evil/book', 'Call if temp 103.5[removed]'],
-    ['see happypaws.com.evil', 'see [removed]'],
+    ['Call if temp 103.5.happypaws.com.evil/book now', 'Call if temp 103.5[removed] now'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
@@ -439,12 +436,21 @@ Deno.test('the web address shapes the paperwork screen let through are screened;
     'Call if limp.Sore/swollen', 'Call if gums pale.grey/blue', 'Call if vomiting.i.e.blood', 'Call ER if pale gums.e.g.white/grey',
     'Call if not eating by 8a.m.tomorrow', 'Give at 8a.m.call if vomits', 'Call if lethargic.vomiting.diarrhea',
     'CALL IF VOMITING. NET WEIGHT LOSS 2KG', 'CALL IF VOMITING. COM', 'Call if not eating. net weight dropped',
+    // Privacy review pass 2: two missing spaces before a short word, clinical abbreviations.
+    'Signs: lethargy.vomiting.or seizures, call us', 'Call if bloated.retching.or collapse', 'CALL IF VOMITING.BLOOD.IN STOOL',
+    'Call if not eating.vomiting.no improvement', 'CALL IF GUMS.PALE.OR BLUE', 'Call if temp 103.5F.vomiting.blood.in stool',
+    'Llamar si vomita.sangre.en heces', 'Llamar si fiebre.letargo.no come', 'Recheck in 10.days.or sooner if vomiting',
+    'Call if 12.episodes.in a day', 'Call if 24.hours.no urine', 'Call if dog under 10.kg.or not eating',
+    'Call if vomiting.PL low', 'Lab: Na.CH within limits', 'Call if pale.gums or ES.FR high',
   ]) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
-  // A Capitalised word after a cut host is the next sentence, kept.
+  // A word after a cut host, with no path, is the next sentence: it is kept.
   assertEquals(redactFile('Call 24hr.com.Then call us'), 'Call 24hr[removed].Then call us')
+  assertEquals(redactFile('Visit happypaws.com.vomiting blood needs a vet'), 'Visit [removed].vomiting blood needs a vet')
+  assertEquals(redactFile('CALL ERVETS.COM.SEIZURES ARE AN EMERGENCY'), 'CALL [removed].SEIZURES ARE AN EMERGENCY')
+  assertEquals(redactFile('Call if 103.5.happypaws.com.vomiting blood'), 'Call if 103.5[removed].vomiting blood')
   // A tablet count never hides a phone number's or a card's digits.
   for (const q of [
     'Call 555-123-4567 tabs', 'Call 555-123-4567tabs today', 'Call 555.123.4567tabs', 'Call 5551234567tabs',

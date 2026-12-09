@@ -107,10 +107,12 @@ const NOT_AFTER_DECIMAL = '(?<!\\d[.,])'
 const OPENER = `(?:${NOT_AFTER_DECIMAL}|(?=[A-Za-z0-9_-]*[A-Za-z_]))`
 // An underscore is a label character a browser follows (CUL-3065).
 const L = '[a-z0-9_-]'
-// `dev` onward are endings on no English word list, so one dot is enough (CUL-3065). Endings that
-// are words in the fixture's languages ("de", "se", "es") are left to the multi-dot screen.
-const HARD_ENDINGS = ['com', 'net', 'org', 'io', 'co', 'ly', 'app', 'vet', 'info', 'biz', 'us', 'uk', 'ca', 'au', 'nz', 'ie', 'test',
-  'dev', 'xyz', 'gov', 'edu', 'fr', 'nl', 'ch', 'dk', 'br', 'mx', 'jp', 'eu', 'tv', 'pl', 'cz']
+const HARD_ENDINGS = ['com', 'net', 'org', 'io', 'co', 'ly', 'app', 'vet', 'info', 'biz', 'us', 'uk', 'ca', 'au', 'nz', 'ie', 'test']
+// Endings on neither list before CUL-3065 that no English or Spanish word shares. Lowercase only:
+// in capitals several are lab and clinical abbreviations ("Na.CH", "vomiting.PL") (privacy
+// review pass 2). An ending that is a word ("or", "in", "no", "en") is never screened alone:
+// "vomiting.blood.in stool" is two missing spaces, not a web address.
+const LOWER_ENDINGS = ['xyz', 'gov', 'edu', 'fr', 'nl', 'dk', 'br', 'mx', 'jp', 'eu', 'cz']
 const WORD_ENDING_HOSTS: readonly RegExp[] = [
   // Two or more dots, or a path: a web address in any case.
   new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)${L}+\\.(?:${L}+\\.)+(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
@@ -120,13 +122,8 @@ const WORD_ENDING_HOSTS: readonly RegExp[] = [
   // One dot, Capitalised ending: only after a label that starts with a capital or a digit.
   new RegExp(`\\b${OPENER}[A-Z0-9][A-Za-z0-9_-]*\\.(?:${capitalised})\\b`),
 ]
-// An ending on neither list (CUL-3065), screened only where a missing space cannot take the shape:
-// two or more dots, every label two characters or more ("i.e.blood", "8a.m.tomorrow" are words),
-// and a two-letter country ending in lowercase or capitals ("vs.Dr.Lee" is a sentence). One dot
-// and an unlisted ending stays, path or not: "vomiting.blood/mucus" is a missing space before a
-// list, and "lethargic.vomiting.diarrhea" ends on a word, not a country.
 const UNLISTED_HOSTS: readonly RegExp[] = [
-  new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)[A-Za-z0-9_-]{2,}\\.(?:[A-Za-z0-9_-]{2,}\\.)+(?:[a-z]{2}|[A-Z]{2})\\b(?:\\/\\S*)?`),
+  new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)(?:[A-Za-z0-9_-]+\\.)+(?:${LOWER_ENDINGS.join('|')})\\b(?:\\/\\S*)?`),
 ]
 
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
@@ -204,20 +201,24 @@ function withoutMeasures(quote: string): { text: string; held: string[] } {
 // takes the whole label, since the prefix alone names the host (CUL-3065).
 const GLUED_TAIL = /(?:((?:[a-z0-9_-]+\.)*[a-z0-9_-]*[a-z_][a-z0-9_-]*)?(\u0000(\d+)\u0000)|(?<!\d)(?<!\d[.,])(?=(\d+(?:[.,]\d+)*))\4)((?:\.[a-z0-9_-]+)+)(\/\S*)?/gi
 const HARD_ENDING = new RegExp(`^(?:${HARD_ENDINGS.join('|')})$`, 'i')
+const LOWER_ENDING = new RegExp(`^(?:${LOWER_ENDINGS.join('|')})$`)
+const isHard = (l: string) => HARD_ENDING.test(l) || LOWER_ENDING.test(l)
 const WORD_ENDING = new RegExp(`^(?:${WORD_ENDINGS.join('|')})$`, 'i')
 
 /** The length of the dotted tail to cut, 0 when it is kept. */
 function gluedCut(head: string, held: string[], heldIndex: string | undefined, tail: string, path: string | undefined): number {
   const labels = tail.slice(1).split('.')
   let last = -1
-  labels.forEach((l, i) => { if (HARD_ENDING.test(l) || WORD_ENDING.test(l)) last = i })
+  labels.forEach((l, i) => { if (isHard(l) || WORD_ENDING.test(l)) last = i })
   if (last < 0) return 0
   const cutLen = labels.slice(0, last + 1).reduce((n, l) => n + 1 + l.length, 0)
-  if (last > 0) return cutLen
+  // Labels after the last ending go with it only when a path follows: that is the rest of the
+  // address ("103.5.happypaws.com.evil/book"). Without one they read as the next sentence.
+  if (last > 0) return path ? tail.length : cutLen
   if (heldIndex === undefined && !/[.,]/.test(head)) return 0
   if (path && last === labels.length - 1) return cutLen
   const ending = labels[0]
-  if (HARD_ENDING.test(ending)) return cutLen
+  if (isHard(ending)) return path && last < labels.length - 1 ? tail.length : cutLen
   if (heldIndex === undefined) return 0
   if (ending === ending.toLowerCase()) return cutLen
   if (ending === cap(ending.toLowerCase())) return 0
@@ -233,7 +234,7 @@ function cutGluedTails(text: string, held: string[]): { out: string; cut: boolea
     if (n === 0) return m
     cut = true
     // A path belongs to the host, so it goes when the whole tail does.
-    return (prefix ? '' : head) + REDACTED + (n === tail.length ? '' : tail.slice(n) + (path ?? ''))
+    return (prefix ? '' : head) + REDACTED + (n >= tail.length ? '' : tail.slice(n) + (path ?? ''))
   })
   return { out, cut }
 }
@@ -247,11 +248,6 @@ export function screensFile(quote: string): boolean {
  *  it would lose a warning (I4). The screened words are cut out instead, so the condition
  *  still shows and nothing dialable or followable does. */
 export const REDACTED = '[removed]'
-// What a screen left glued to a cut: the rest of a host ("[removed].evil/book") or its path. A
-// label in lowercase or capitals goes; a Capitalised one stays unless a path follows, since it
-// reads as the next sentence after a missing space (CUL-3065).
-const LEFT_LABEL = '(?:[a-z0-9_-]+|[A-Z0-9_-]+)(?![A-Za-z0-9_-])'
-const LEFT_TAIL = new RegExp(`\\[removed\\](?:(?:\\.[A-Za-z0-9_-]+)+\\/\\S*|(?:\\.${LEFT_LABEL})+(?:\\/\\S*)?|\\/\\S*)`, 'g')
 export function redactFile(quote: string): string {
   // Measured values are set aside first, so a threshold glued to a word ("103.5F.Dog") is never
   // read as a host and cut from a call line (privacy review, CUL-3029). A host glued to a
@@ -263,7 +259,6 @@ export function redactFile(quote: string): string {
     out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'),
       (m) => REDACTED + (/\s+$/.exec(m)?.[0] ?? ''))
   }
-  out = out.replace(LEFT_TAIL, REDACTED)
   return out.replace(/\u0000(\d+)\u0000/g, (_m, i) => held[Number(i)] ?? '')
 }
 
