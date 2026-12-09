@@ -599,26 +599,39 @@ export default function VetDocumentDetailScreen() {
 
   useEffect(() => {
     if (!detail) return;
+    // The file is checked on EVERY pass until the page opens, never once (adversarial pass 1):
+    // a reload while the page waits for its address (a file removed on another device) shifts or
+    // clamps `page`, and a page number applied to whatever file sits there by then is the wrong
+    // paper. So the request names its file until the viewer opens on that file.
     const want = fileRequest.current;
     if (want !== null) {
-      fileRequest.current = null;
       const index = detail.pages.findIndex((p) => p.id === want);
       if (index < 0) {
-        // The file is gone from the entry. The entry still opens, on its first file, but the
-        // page belonged to the gone file: opening another file at that number would show the
+        // The file is gone from the entry. The entry still opens, on the file `page` holds, but
+        // the page belonged to the gone file: opening another file at that number would show the
         // owner the wrong paper as if it were the source.
+        fileRequest.current = null;
         pdfPageRequest.current = null;
         return;
       }
       if (index !== page) {
         setPage(index);
         setViewerStart(index);
-        // The page opens on the next pass, once the cover is this file's.
+        // The page opens on a later pass, once the cover is this file's.
         return;
       }
     }
     const at = pdfPageRequest.current;
-    if (at === null || !detail.pages[page]?.isPdf || !coverUri) return;
+    if (at === null || !detail.pages[page]?.isPdf) {
+      // Nothing more to open here (no page, or a file that is not a PDF): the request is spent,
+      // so a later swipe is never pulled back to it.
+      fileRequest.current = null;
+      pdfPageRequest.current = null;
+      return;
+    }
+    // Waits for this file's address; the file is checked again when it comes.
+    if (!coverUri) return;
+    fileRequest.current = null;
     pdfPageRequest.current = null;
     setPdfAtPage(at);
     setPdfViewer(true);
