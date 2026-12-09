@@ -212,13 +212,13 @@ function gluedCut(head: string, held: string[], heldIndex: string | undefined, t
   labels.forEach((l, i) => { if (isHard(l) || WORD_ENDING.test(l)) last = i })
   if (last < 0) return 0
   const cutLen = labels.slice(0, last + 1).reduce((n, l) => n + 1 + l.length, 0)
-  // Labels after the last ending go with it only when a path follows: that is the rest of the
-  // address ("103.5.happypaws.com.evil/book"). Without one they read as the next sentence.
-  if (last > 0) return path ? tail.length : cutLen
+  // Labels after the last ending are kept, path or not: "103.5.happypaws.com.vomiting/diarrhea"
+  // keeps its condition, and "103.5[removed].evil/book" is not followable (PM ruling, CUL-3067).
+  if (last > 0) return cutLen
   if (heldIndex === undefined && !/[.,]/.test(head)) return 0
   if (path && last === labels.length - 1) return cutLen
   const ending = labels[0]
-  if (isHard(ending)) return path && last < labels.length - 1 ? tail.length : cutLen
+  if (isHard(ending)) return cutLen
   if (heldIndex === undefined) return 0
   if (ending === ending.toLowerCase()) return cutLen
   if (ending === cap(ending.toLowerCase())) return 0
@@ -234,7 +234,7 @@ function cutGluedTails(text: string, held: string[]): { out: string; cut: boolea
     if (n === 0) return m
     cut = true
     // A path belongs to the host, so it goes when the whole tail does.
-    return (prefix ? '' : head) + REDACTED + (n >= tail.length ? '' : tail.slice(n) + (path ?? ''))
+    return (prefix ? '' : head) + REDACTED + (n === tail.length ? '' : tail.slice(n) + (path ?? ''))
   })
   return { out, cut }
 }

@@ -414,9 +414,9 @@ Deno.test('the web address shapes the paperwork screen let through are screened;
     // An underscore in a label.
     ['see happy_paws.com', 'see [removed]'],
     ['see portal.happy_paws.clinic', 'see [removed]'],
-    // The tail after the last ending goes with the host; the threshold stays.
-    ['Call if temp 103.5.happypaws.com.evil/book', 'Call if temp 103.5[removed]'],
-    ['Call if temp 103.5.happypaws.com.evil/book now', 'Call if temp 103.5[removed] now'],
+    // The host after a threshold goes; the threshold stays. What follows the last ending is kept
+    // (PM ruling, CUL-3067): it is not followable alone, and it may be a condition.
+    ['Call if temp 103.5.happypaws.com.evil/book', 'Call if temp 103.5[removed].evil/book'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
@@ -451,6 +451,8 @@ Deno.test('the web address shapes the paperwork screen let through are screened;
   assertEquals(redactFile('Visit happypaws.com.vomiting blood needs a vet'), 'Visit [removed].vomiting blood needs a vet')
   assertEquals(redactFile('CALL ERVETS.COM.SEIZURES ARE AN EMERGENCY'), 'CALL [removed].SEIZURES ARE AN EMERGENCY')
   assertEquals(redactFile('Call if 103.5.happypaws.com.vomiting blood'), 'Call if 103.5[removed].vomiting blood')
+  // The symptom list after a host glued to a threshold is kept whole (CUL-3067).
+  assertEquals(redactFile('Call if temp 103.5.happypaws.com.vomiting/diarrhea'), 'Call if temp 103.5[removed].vomiting/diarrhea')
   // A tablet count never hides a phone number's or a card's digits.
   for (const q of [
     'Call 555-123-4567 tabs', 'Call 555-123-4567tabs today', 'Call 555.123.4567tabs', 'Call 5551234567tabs',
