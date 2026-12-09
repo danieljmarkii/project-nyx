@@ -198,6 +198,25 @@ describe('withOwnTransactionAsync past its ceiling', () => {
     expect(rows('SELECT id FROM pulled ORDER BY id').map((r) => r.id)).toEqual(['pulled-1', 'pulled-2']);
   });
 
+  it('two waiters behind one pull take turns: neither rolls the other back', async () => {
+    const pull = holdPull();
+    await tick(1);
+    const write = (id: string) =>
+      withOwnTransactionAsync(async () => {
+        await getDb().runAsync(`INSERT INTO pulled (id) VALUES (?)`, [`${id}-a`]);
+        await tick(5);
+        await getDb().runAsync(`INSERT INTO pulled (id) VALUES (?)`, [`${id}-b`]);
+      });
+    const both = Promise.all([write('one'), write('two')]);
+    await tick();
+    pull.release();
+    await expect(both).resolves.toBeDefined();
+    await pull.done;
+    expect(rows('SELECT id FROM pulled ORDER BY id').map((r) => r.id)).toEqual([
+      'one-a', 'one-b', 'pulled-1', 'pulled-2', 'two-a', 'two-b',
+    ]);
+  });
+
   it('with nothing open, begins at once', async () => {
     await withOwnTransactionAsync(async () => {
       await getDb().runAsync(`INSERT INTO pulled (id) VALUES ('own')`);

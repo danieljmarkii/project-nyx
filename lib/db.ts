@@ -121,8 +121,12 @@ export const OWN_TRANSACTION_WAIT_MS = 5000;
 /** Thrown when the connection stayed busy past `OWN_TRANSACTION_WAIT_MS`. Nothing was
  *  written and nothing else was rolled back. */
 export class TransactionBusyError extends Error {
-  constructor(open: number) {
-    super(`[db] ${open} transaction(s) still open after ${OWN_TRANSACTION_WAIT_MS}ms: nothing was written`);
+  constructor(open: number, waitedMs: number) {
+    super(
+      open > 0
+        ? `[db] ${open} transaction(s) still open after ${waitedMs}ms: nothing was written`
+        : `[db] a sign-out wipe still running after ${waitedMs}ms: nothing was written`,
+    );
     this.name = 'TransactionBusyError';
   }
 }
@@ -136,7 +140,7 @@ export async function withOwnTransactionAsync(
   const deadline = Date.now() + waitMs;
   while (wipeInProgress || openTransactions.size > 0) {
     const left = deadline - Date.now();
-    if (left <= 0) throw new TransactionBusyError(openTransactions.size);
+    if (left <= 0) throw new TransactionBusyError(openTransactions.size, waitMs);
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Neither promise rejects: `wipeInProgress` never does, and the set holds settled twins.
     await Promise.race([
