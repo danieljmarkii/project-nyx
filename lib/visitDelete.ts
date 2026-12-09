@@ -272,14 +272,22 @@ export async function deleteVetVisit(visitId: string, now: Date = new Date()): P
       [nowIso, nowIso, visitId],
     );
     if (tomb.changes === 0) throw new VisitDeleteRefused(visitId);
-    for (const table of ['medications', 'diet_trials', 'vet_documents'] as const) {
+    // CUL-3037: the origin marker leaves with the link (migration 130's rule, held here too).
+    for (const table of ['medications', 'diet_trials'] as const) {
       await db.runAsync(
         `UPDATE ${table}
-            SET vet_visit_id = NULL, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+            SET vet_visit_id = NULL, visit_origin = NULL,
+                updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
           WHERE vet_visit_id = ?`,
         [nowIso, visitId],
       );
     }
+    await db.runAsync(
+      `UPDATE vet_documents
+          SET vet_visit_id = NULL, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+        WHERE vet_visit_id = ?`,
+      [nowIso, visitId],
+    );
     const booking = await db.getFirstAsync<{ id: string }>(
       `SELECT id FROM vet_appointments
         WHERE vet_visit_id = ? AND deleted_at IS NULL

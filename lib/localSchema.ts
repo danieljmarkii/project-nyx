@@ -935,6 +935,10 @@ export const COLUMN_UPGRADES: readonly ColumnUpgrade[] = [
   { table: 'vet_visits', column: 'deleted_at', type: 'TEXT' },
   { table: 'medications', column: 'vet_visit_id', type: 'TEXT', rehydrate: true },
   { table: 'diet_trials', column: 'vet_visit_id', type: 'TEXT', rehydrate: true },
+  // CUL-3037 / migration 130 — the visit summary origin marker. `rehydrate`: another device
+  // may already have pushed a marker this phone has never seen.
+  { table: 'medications', column: 'visit_origin', type: 'TEXT', rehydrate: true },
+  { table: 'diet_trials', column: 'visit_origin', type: 'TEXT', rehydrate: true },
   // CUL-2765 Vet contacts PR-03 / migration 122 — the contact's channel and optional time.
   // `rehydrate` on both: an older build may have pulled another device's phone contact without
   // the column. The re-pull plus hydrateVetVisits' fill (synced rows) learns its channel; an

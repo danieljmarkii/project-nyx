@@ -553,6 +553,7 @@ describe('row → Supabase upsert mappers', () => {
     target_duration_days_initial: null, target_duration_set_at: null,
     target_duration_vet_directed: null,
     vet_visit_id: null, // CUL-899 — no writer until VV-3, so null is the steady state
+    visit_origin: null,
     created_at: '2026-07-01T00:00:00.000Z', updated_at: '2026-07-01T00:00:00.000Z',
   };
 

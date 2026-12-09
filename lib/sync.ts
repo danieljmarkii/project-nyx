@@ -4112,6 +4112,7 @@ interface RemoteMedication {
   status: string;
   ended_at: string | null; notes: string | null;
   vet_visit_id: string | null; // CUL-899 VV-1 — provenance only (migration 066)
+  visit_origin?: string | null; // CUL-3037 (migration 130)
   created_at: string; updated_at: string;
 }
 interface RemoteMedicationAdministration {
@@ -4139,6 +4140,7 @@ interface RemoteDietTrial {
   target_duration_set_at: string | null;
   target_duration_vet_directed: boolean | null;
   vet_visit_id: string | null; // CUL-899 VV-1 — provenance only (migration 066)
+  visit_origin?: string | null; // CUL-3037 (migration 130)
   created_at: string; updated_at: string;
 }
 interface RemoteDietTrialFood {
@@ -5030,7 +5032,7 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
     'medications',
     'id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day, ' +
       'schedule_notes, indication, prescribed_by, started_at, target_duration_days, ' +
-      'target_duration_doses, status, ended_at, notes, vet_visit_id, created_at, updated_at',
+      'target_duration_doses, status, ended_at, notes, vet_visit_id, visit_origin, created_at, updated_at',
     floor ? { column: 'updated_at', value: floor } : null,
   );
   if (!rows || rows.length === 0) return;
@@ -5045,8 +5047,9 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
       `INSERT INTO medications
         (id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day,
          schedule_notes, indication, prescribed_by, started_at, target_duration_days,
-         target_duration_doses, status, ended_at, notes, vet_visit_id, created_at, updated_at, synced)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
+         target_duration_doses, status, ended_at, notes, vet_visit_id, visit_origin,
+         created_at, updated_at, synced)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
        ON CONFLICT(id) DO UPDATE SET
          pet_id=excluded.pet_id, medication_item_id=excluded.medication_item_id,
          drug_name=excluded.drug_name, dose_amount=excluded.dose_amount, route=excluded.route,
@@ -5055,7 +5058,7 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
          started_at=excluded.started_at, target_duration_days=excluded.target_duration_days,
          target_duration_doses=excluded.target_duration_doses,
          status=excluded.status, ended_at=excluded.ended_at, notes=excluded.notes,
-         vet_visit_id=excluded.vet_visit_id,
+         vet_visit_id=excluded.vet_visit_id, visit_origin=excluded.visit_origin,
          created_at=excluded.created_at, updated_at=excluded.updated_at, synced=1
        WHERE medications.synced = 1 AND medications.updated_at IS ?`,
       [
@@ -5064,6 +5067,7 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
         m.prescribed_by ?? null, m.started_at, m.target_duration_days ?? null,
         m.target_duration_doses ?? null,
         m.status, m.ended_at ?? null, m.notes ?? null, m.vet_visit_id ?? null,
+        m.vet_visit_id ? m.visit_origin ?? null : null,
         m.created_at, m.updated_at,
         // CUL-2821 — the local version last-write-wins JUDGED (see `judgedVersion`).
         judgedVersion(localById, m.id),
@@ -5088,9 +5092,9 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
     if (!gate || !gate.fill) continue;
     if (stale()) break; // again after the gate's read: the write is what must not land
     await db.runAsync(
-      `UPDATE medications SET vet_visit_id = ?
+      `UPDATE medications SET vet_visit_id = ?, visit_origin = ?
        WHERE id = ? AND vet_visit_id IS NULL AND updated_at IS ? AND synced = 1`,
-      [m.vet_visit_id, m.id, gate.localUpdatedAt],
+      [m.vet_visit_id, m.visit_origin ?? null, m.id, gate.localUpdatedAt],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
@@ -5173,7 +5177,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
       'vet_name, notes, food_label, indication, phase, outcome, outcome_notes, ' +
       'stopped_reason, ended_at, transition_started_at, target_protein, ' +
       'target_protein_set_at, target_duration_days_initial, target_duration_set_at, ' +
-      'target_duration_vet_directed, vet_visit_id, created_at, updated_at',
+      'target_duration_vet_directed, vet_visit_id, visit_origin, created_at, updated_at',
     floor ? { column: 'updated_at', value: floor } : null,
   );
   if (!rows || rows.length === 0) return;
@@ -5190,8 +5194,8 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
          vet_name, notes, food_label, indication, phase, outcome, outcome_notes,
          stopped_reason, ended_at, transition_started_at, target_protein, target_protein_set_at,
          target_duration_days_initial, target_duration_set_at, target_duration_vet_directed,
-         vet_visit_id, created_at, updated_at, synced, sync_error)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,NULL)
+         vet_visit_id, visit_origin, created_at, updated_at, synced, sync_error)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,NULL)
        ON CONFLICT(id) DO UPDATE SET
          pet_id=excluded.pet_id, food_item_id=excluded.food_item_id,
          started_at=excluded.started_at, target_duration_days=excluded.target_duration_days,
@@ -5204,7 +5208,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
          target_duration_days_initial=excluded.target_duration_days_initial,
          target_duration_set_at=excluded.target_duration_set_at,
          target_duration_vet_directed=excluded.target_duration_vet_directed,
-         vet_visit_id=excluded.vet_visit_id,
+         vet_visit_id=excluded.vet_visit_id, visit_origin=excluded.visit_origin,
          updated_at=excluded.updated_at, synced=1, sync_error=NULL
        WHERE diet_trials.synced = 1 AND diet_trials.updated_at IS ?`,
       [
@@ -5222,6 +5226,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
         t.target_duration_days_initial ?? null, t.target_duration_set_at ?? null,
         t.target_duration_vet_directed == null ? null : t.target_duration_vet_directed ? 1 : 0,
         t.vet_visit_id ?? null,
+        t.vet_visit_id ? t.visit_origin ?? null : null,
         t.created_at, t.updated_at,
         // CUL-2821 — the local version last-write-wins JUDGED (see `judgedVersion`).
         judgedVersion(localById, t.id),
@@ -5253,10 +5258,17 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
          target_duration_days_initial = COALESCE(target_duration_days_initial, ?),
          target_duration_set_at = COALESCE(target_duration_set_at, ?),
          target_duration_vet_directed = COALESCE(target_duration_vet_directed, ?),
-         vet_visit_id = COALESCE(vet_visit_id, ?)
+         vet_visit_id = COALESCE(vet_visit_id, ?),
+         -- CUL-3037: the origin fills with the link it belongs to, and only where the local
+         -- link is that same visit (an origin never sits under another link).
+         visit_origin = CASE WHEN visit_origin IS NULL AND COALESCE(vet_visit_id, ?) IS ?
+                             THEN ? ELSE visit_origin END
        WHERE id = ? AND updated_at IS ? AND synced = 1`,
       [t.target_duration_days_initial ?? null, t.target_duration_set_at ?? null, vetDirected,
-       gate.fill ? t.vet_visit_id ?? null : null, t.id, gate.localUpdatedAt],
+       gate.fill ? t.vet_visit_id ?? null : null,
+       gate.fill ? t.vet_visit_id ?? null : null, t.vet_visit_id ?? null,
+       gate.fill && t.vet_visit_id ? t.visit_origin ?? null : null,
+       t.id, gate.localUpdatedAt],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);

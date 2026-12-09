@@ -543,3 +543,38 @@ describe('the queue predicate this suite leans on', () => {
     expect(queued()).toEqual([]);
   });
 });
+
+// ── CUL-3037: the visit summary origin marker rides the same INSERT, only with its link ──
+
+describe('startRegimen — the origin marker (CUL-3037)', () => {
+  it('writes summary_made beside the link the claim allowed', async () => {
+    const { id, visitLink } = await startRegimen({
+      petId: 'pet-1', payload: payload(), vetVisitId: 'visit-7', visitOrigin: 'summary_made',
+    });
+    expect(visitLink?.linked).toBe(true);
+    expect(rowById(id)).toMatchObject({ vet_visit_id: 'visit-7', visit_origin: 'summary_made' });
+  });
+
+  it('writes neither when the claim refuses the link: the course saves on its own', async () => {
+    // A course started after a LATER visit cannot claim the earlier one (CUL-3053).
+    mockDb.prepare('INSERT INTO vet_visits (id, pet_id, visited_at, deleted_at) VALUES (?, ?, ?, ?)')
+      .run('visit-later', 'pet-1', '2026-09-20', null);
+    const { id, visitLink } = await startRegimen({
+      petId: 'pet-1', payload: payload({ started_at: '2026-09-25' }), vetVisitId: 'visit-7', visitOrigin: 'summary_made',
+    });
+    expect(visitLink?.linked).toBe(false);
+    expect(rowById(id)).toMatchObject({ vet_visit_id: null, visit_origin: null });
+  });
+
+  it('writes no origin when no visit is passed, whatever the caller asked', async () => {
+    const { id } = await startRegimen({ petId: 'pet-1', payload: payload(), visitOrigin: 'summary_made' });
+    expect(rowById(id)?.visit_origin).toBeNull();
+  });
+
+  it('a course already over saves completed with its end day', async () => {
+    const { id } = await startRegimen({
+      petId: 'pet-1', payload: payload(), vetVisitId: 'visit-7', visitOrigin: 'summary_made', endedAt: '2026-09-20',
+    });
+    expect(rowById(id)).toMatchObject({ status: 'completed', ended_at: '2026-09-20' });
+  });
+});
