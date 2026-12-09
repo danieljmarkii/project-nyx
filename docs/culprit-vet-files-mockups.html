@@ -347,27 +347,34 @@
   .brief b { color: var(--ink); }
   .brief ul { margin: 6px 0 0; padding-left: 20px; }
   .r3-head { margin-top: 0; }
+  .sendopts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 18px; margin-top: 26px; }
+  .sendopt { --a-accent:#00C2A8; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 14px 16px; }
+  .sendopt h4 { margin: 0 0 4px; font-size: 14px; color: var(--ink); }
+  .sendopt p { margin: 0 0 10px; font-size: 12.5px; color: var(--ink-soft); line-height: 1.5; }
+  .sendopt .st { font-size: 11px; color: var(--ink-faint); margin: 8px 0 4px; }
+  .sendopt .r4-send { margin: 0; padding: 12px; font-size: 14px; }
 </style>
 
 <div class="wrap">
   <p class="eyebrow">Culprit · design review · Vet Files · round 4 · every PDF in an entry</p>
   <h1 class="title serif">Two PDFs in one entry. The owner can open one.</h1>
-  <p class="lede">An entry can hold two PDFs: the discharge summary and the lab results the clinic sent beside it. The document screen only ever shows the first. A summary line from the second PDF now opens it, but an owner who comes in from Vet Files, or from a line that just says <i>check the paper</i>, has no way to reach PDF 2. Round 4 draws three ways to fix that, side by side, on a real 390pt phone. Real content throughout: Nyx, the Dec 4 visit at Lakeview. Round 3 is shipped and sits below as reference; rounds 1–2 below that.</p>
+  <p class="lede">An entry can hold two PDFs: the discharge summary and the lab results the clinic sent beside it. The document screen only ever shows the first. A summary line from the second PDF now opens it, but an owner who comes in from Vet Files, or from the line that says <i>check this paper for when to call</i>, has no way to reach PDF 2. Round 4 draws the ways in, side by side, on a real 390pt phone, with the team’s recommendation marked. Real content throughout: Nyx, the Dec 4 visit at Lakeview. Round 3 is shipped and sits below as reference; rounds 1–2 below that.</p>
 
   <div class="ledger">
     <div class="ledger-h">What round 4 draws, and the principle under each call</div>
-    <div class="ledger-row"><span class="ledger-who">Gap</span><div><b>The dots look like a pager and are paint.</b> The hero draws one dot per file, but they don't respond to touch, and a PDF never reaches the photo viewer that moves them. So PDF 2 exists on the screen as a grey dot and nothing else. The summary tells the owner to check a paper the app won't show them.</div></div>
-    <div class="ledger-row"><span class="ledger-who">B · rec</span><div><b>Name every file, and open each in one tap.</b> A short <b>Files in this entry</b> list under the title, one row per file, labelled <b>PDF 1</b> and <b>PDF 2</b>, the same words the summary already uses, each carrying its own filename. Nothing to discover, nothing to swipe. <i>Zero decisions at the moment of need</i> (Principle 1): the owner holding the summary sees “PDF 2” on both screens.</div></div>
-    <div class="ledger-row"><span class="ledger-who">A</span><div><b>Page the hero between files.</b> Familiar, and it costs no extra space. But there are no PDF thumbnails (D5), so both pages of the pager are the same glyph. The only difference is a label and a swipe nobody knows to try.</div></div>
-    <div class="ledger-row"><span class="ledger-who">C</span><div><b>Give each PDF its own check line in the summary.</b> It fixes the summary route and only that: an owner opening the entry from Vet Files is still stuck. It also adds a line to <i>When to call</i> for every extra PDF. A companion to B at most, never a substitute.</div></div>
-    <div class="ledger-row"><span class="ledger-who">Hold</span><div><b>A one-PDF entry, and a photo-only entry, don't change.</b> The list renders only when an entry holds a PDF <i>and</i> another file. A three-page photo still swipes in the photo viewer as it does today.</div></div>
+    <div class="ledger-row"><span class="ledger-who">Gap</span><div><b>The dots look like a pager and are paint.</b> The hero draws one dot per file, but they don’t respond to touch, and a PDF never reaches the photo viewer that moves them. PDF 2 exists on the screen as a grey dot and nothing else.</div></div>
+    <div class="ledger-row"><span class="ledger-who">B · rec</span><div><b>Name every file, and open each in one tap.</b> A <b>Files in this entry</b> list under the title, one row per file, each with its own filename. PDFs are numbered the way the summary numbers them, <b>PDF 1</b> and <b>PDF 2</b>. It works from Vet Files as well as from the summary, and changes nothing for a one-PDF entry. Honest limit: today only the summary’s muted page notes say “PDF 2”; a quoted line says “From page 2”. A companion summary row makes those lines name their PDF too (named in the brief).</div></div>
+    <div class="ledger-row"><span class="ledger-who">A</span><div><b>Page the hero between files.</b> No extra space. But there are no PDF thumbnails (D5), so both pages of the pager are the same glyph; the label is the only difference, and the swipe is a gesture the owner has to guess.</div></div>
+    <div class="ledger-row"><span class="ledger-who">C</span><div><b>The summary’s check line, aimed at every PDF.</b> Today the loud <i>Check Discharge papers for when to call</i> line opens PDF 1 only, even when PDF 2 holds the unchecked pages. That is a clinical routing gap of its own, not a way into the document screen: drawn here two ways (C1, C2), ruled separately, and it pairs with B rather than replacing it.</div></div>
+    <div class="ledger-row"><span class="ledger-who">Rules</span><div><b>One count, one mark.</b> A number on a row, the hero or Send counts <b>PDFs only</b>, the way the summary does; a lone PDF gets no number. Photos are one row per run of photo pages. The file on screen is marked once, by the row’s bar; the hero carries no label once the list shows. Rows show the filename only: the app has no page count for a PDF.</div></div>
+    <div class="ledger-row"><span class="ledger-who">Hold</span><div><b>A one-PDF entry, and a photo-only entry, don’t change.</b> The list renders only when an entry holds a PDF <i>and</i> another file. A three-page photo still swipes in the photo viewer as it does today.</div></div>
   </div>
 
   <!-- ═══════════════ R4a · THE OPTIONS ═══════════════ -->
   <section>
-    <p class="sec-eyebrow">R4a · The entry as shipped, then the three ways in</p>
+    <p class="sec-eyebrow">R4a · The entry as shipped, then the ways in</p>
     <h2 class="serif">Where is PDF 2?</h2>
-    <p class="sec-lede">Same entry in every frame: <b>Discharge papers</b>, Dec 4, two PDFs. <i>discharge-nyx.pdf</i> (5 pages) is PDF 1; <i>lab-results-dec4.pdf</i> (3 pages) is PDF 2.</p>
+    <p class="sec-lede">Same entry in every frame: <b>Discharge papers</b>, Dec 4, two PDFs. <i>lakeview-discharge-summary-nyx-1204.pdf</i> is PDF 1; <i>lab-results-dec4.pdf</i> is PDF 2. The Send wording in these frames is a placeholder: it is a live persona conflict, drawn three ways under R4b.</p>
 
     <div class="rail" style="margin-top:30px; grid-template-columns:minmax(0,1fr)">
       <div class="opt">
@@ -376,7 +383,7 @@
           <div class="r4-status"><span>9:41</span><span>●●●</span></div>
           <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
           <div class="r4-hero"><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span><div class="dots"><i class="on"></i><i></i></div></div>
-          <div><div class="r4-title">Discharge papers</div><div class="r4-file">discharge-nyx.pdf</div></div>
+          <div><div class="r4-title">Discharge papers</div><div class="r4-file">lakeview-discharge-summary-nyx-1204.pdf</div></div>
           <div class="r4-meta">
             <div class="row"><span class="k">Type</span><span class="v"><span class="kind">Discharge</span></span><span class="chev">›</span></div>
             <div class="row"><span class="k">Date</span><span class="v">Dec 4, 2026</span><span class="chev">›</span></div>
@@ -400,7 +407,7 @@
               <div class="peek"></div>
               <div class="dots-big"><i class="on"></i><i></i></div>
             </div>
-            <div style="margin-top:14px"><div class="r4-title">Discharge papers</div><div class="r4-file">discharge-nyx.pdf</div></div>
+            <div style="margin-top:14px"><div class="r4-title">Discharge papers</div><div class="r4-file">lakeview-discharge-summary-nyx-1204.pdf</div></div>
             <div class="r4-meta">
               <div class="row"><span class="k">Type</span><span class="v"><span class="kind">Discharge</span></span><span class="chev">›</span></div>
               <div class="row"><span class="k">Date</span><span class="v">Dec 4, 2026</span><span class="chev">›</span></div>
@@ -408,7 +415,7 @@
             </div>
             <div class="r4-send">Send PDF 1 of 2</div>
           </div></div>
-          <div class="opt-cap"><span class="k">A · The hero pages between files <span class="tag open">option, drawn for the decision</span></span><p>Swipe the hero, or tap a dot (now real, 44pt targets), to put PDF 2 on screen; the filename line and Send follow. <b>Against it:</b> with no PDF thumbnails (D5) both pages are the same glyph, so the label is the only difference, and the swipe is a gesture the owner has to guess.</p></div>
+          <div class="opt-cap"><span class="k">A · The hero pages between files <span class="tag open">option, drawn for the decision</span></span><p>Swipe the hero, or tap a dot (now real, 44pt targets), to put PDF 2 on screen; the filename line and Send follow. <b>Against it:</b> with no PDF thumbnails (D5) both pages are the same glyph, so the label is the only difference, and the swipe is a gesture the owner has to guess. A mix is possible: B’s list with these live dots added. The team sees no gain in two controls for one choice.</p></div>
         </div>
 
         <!-- B -->
@@ -416,12 +423,12 @@
           <div class="phone r4"><div class="ph-screen">
             <div class="r4-status"><span>9:41</span><span>●●●</span></div>
             <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
-            <div class="r4-hero"><span class="which">PDF 1 of 2</span><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span></div>
+            <div class="r4-hero"><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span></div>
             <div class="r4-title">Discharge papers</div>
             <div class="files">
               <div class="files-h">2 files in this entry</div>
-              <div class="frow on"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 1 <span class="fstate">· on screen</span></div><div class="fname">discharge-nyx.pdf · 5 pages</div></div><span class="fopen">Open</span></div>
-              <div class="frow"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 2</div><div class="fname">lab-results-dec4.pdf · 3 pages</div></div><span class="fopen">Open</span></div>
+              <div class="frow on"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 1</div><div class="fname">lakeview-discharge-…-nyx-1204.pdf</div></div><span class="fopen">Open</span></div>
+              <div class="frow"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 2</div><div class="fname">lab-results-dec4.pdf</div></div><span class="fopen">Open</span></div>
             </div>
             <div class="r4-meta">
               <div class="row"><span class="k">Type</span><span class="v"><span class="kind">Discharge</span></span><span class="chev">›</span></div>
@@ -430,10 +437,10 @@
             </div>
             <div class="r4-send">Send PDF 1 of 2</div>
           </div></div>
-          <div class="opt-cap"><span class="k">B · Files in this entry <span class="tag rec">team recommendation</span></span><p>One row per file, labelled the way the summary labels them, each with <b>its own</b> filename (the line under the title moves into the rows, so a second file never wears the first one’s name). Tapping a row opens that file and puts it on screen, so the hero, its label and Send all follow it. Rows are 56pt and read as “Open PDF 2, lab-results-dec4.pdf” to VoiceOver.</p></div>
+          <div class="opt-cap"><span class="k">B · Files in this entry <span class="tag rec">team recommendation</span></span><p>One row per file, each with <b>its own</b> filename, middle-truncated so two clinic exports stay apart. The whole 56pt row is the button: it opens that file and puts it on screen, so the hero and Send follow it; the pill is its label. The file on screen is marked once, by the bar (VoiceOver: “PDF 1, selected”). <b>Cost:</b> about 130pt of height, so the meta card starts lower; Send stays pinned, and a long list scrolls, never caps.</p></div>
         </div>
 
-        <!-- C -->
+        <!-- C1 -->
         <div class="opt">
           <div class="phone r4"><div class="ph-screen">
             <div class="r4-status"><span>9:41</span><span>●●●</span></div>
@@ -441,16 +448,35 @@
             <div><div class="sum-h">What the vet said</div><div class="sum-sub">Dec 4 · Lakeview Animal Clinic</div></div>
             <div class="sum-sec attn">
               <div class="sum-sec-h"><span>When to call</span><span>3</span></div>
-              <div class="qline"><div class="q">“Call us if she vomits more than twice in a day.”<span class="from">The file, page 1</span></div><span class="chev">›</span></div>
-              <div class="qline"><div class="q">Check Discharge papers for when to call.<span class="from">The file</span></div><span class="chev">›</span></div>
-              <div class="qline new"><div class="q">Check PDF 2 of Discharge papers for when to call.<span class="from">PDF 2</span></div><span class="chev">›</span></div>
+              <div class="qline"><div class="q">“Call us if she vomits more than twice in a day.”<span class="from">From page 1. Read from a picture of the page, so check it against the paper.</span></div><span class="chev">›</span></div>
+              <div class="qline"><div class="q">Check Discharge papers, PDF 1, for when to call.<span class="from">The file</span></div><span class="chev">›</span></div>
+              <div class="qline new"><div class="q">Check Discharge papers, PDF 2, for when to call.<span class="from">The file</span></div><span class="chev">›</span></div>
             </div>
             <div class="sum-sec">
               <div class="sum-sec-h"><span>From Discharge papers</span><span></span></div>
               <div class="muted-note">PDF 2: Pages 2 and 3 could not be checked for when to call. Check it against the paper.</div>
             </div>
           </div></div>
-          <div class="opt-cap"><span class="k">C · A check line per PDF <span class="tag open">companion, not a fix</span></span><p>The highlighted line is new: each PDF in an entry gets its own check line, pointing at that PDF. It closes the summary route and nothing else: an owner who opens the entry from Vet Files still can’t reach PDF 2. It also makes <i>When to call</i> one line longer for every extra PDF, which is noise where Principle 3 wants the loudest section the shortest.</p></div>
+          <div class="opt-cap"><span class="k">C1 · A check line per PDF <span class="tag open">option, drawn for the decision</span></span><p>Each PDF gets its own check line, pointing at that PDF. It closes the summary’s routing gap, but <i>When to call</i> grows one line for every extra PDF, the loudest section getting longer. It does nothing for an owner who opens the entry from Vet Files: that is B’s job.</p></div>
+        </div>
+
+        <!-- C2 -->
+        <div class="opt">
+          <div class="phone r4"><div class="ph-screen">
+            <div class="r4-status"><span>9:41</span><span>●●●</span></div>
+            <div class="r4-head"><span class="back">‹</span><span class="t"></span><span class="more"></span></div>
+            <div><div class="sum-h">What the vet said</div><div class="sum-sub">Dec 4 · Lakeview Animal Clinic</div></div>
+            <div class="sum-sec attn">
+              <div class="sum-sec-h"><span>When to call</span><span>2</span></div>
+              <div class="qline"><div class="q">“Call us if she vomits more than twice in a day.”<span class="from">From page 1. Read from a picture of the page, so check it against the paper.</span></div><span class="chev">›</span></div>
+              <div class="qline new"><div class="q">Check both PDFs in Discharge papers for when to call.<span class="from">The file</span></div><span class="chev">›</span></div>
+            </div>
+            <div class="sum-sec">
+              <div class="sum-sec-h"><span>From Discharge papers</span><span></span></div>
+              <div class="muted-note">PDF 2: Pages 2 and 3 could not be checked for when to call. Check it against the paper.</div>
+            </div>
+          </div></div>
+          <div class="opt-cap"><span class="k">C2 · The one check line counts them <span class="tag rec">team recommendation, clinical: yours to rule</span></span><p>The existing line stays one line but says there are two papers to check, and lands on the entry, where B’s list shows both. It never reads as done after PDF 1 and keeps <i>When to call</i> short. Its own summary row, after B.</p></div>
         </div>
       </div>
     </div>
@@ -460,7 +486,7 @@
   <section>
     <p class="sec-eyebrow">R4b · The recommendation, in the states it has to survive</p>
     <h2 class="serif">The list appears only when there is something to choose</h2>
-    <p class="sec-lede">A one-PDF entry stays exactly as shipped. A photo followed by a PDF gets the list, with the PDF drawn as a PDF once it’s on screen. And a summary line from PDF 2 lands with PDF 2 on screen and named.</p>
+    <p class="sec-lede">A one-PDF entry stays exactly as shipped. A photo beside a PDF gets the list in both of its states. Three files list as three rows. And a summary line from PDF 2 lands with PDF 2 on screen and named.</p>
 
     <div class="bleed">
       <div class="rail rail-3" style="margin-top:30px">
@@ -478,20 +504,41 @@
             </div>
             <div class="r4-send">Send this document</div>
           </div></div>
-          <div class="opt-cap"><span class="k">One PDF · unchanged <span class="tag rec">current</span></span><p>No list, no label on the hero, the filename stays under the title, Send says “Send this document”. The common case looks exactly as it does today.</p></div>
+          <div class="opt-cap"><span class="k">One PDF · unchanged <span class="tag rec">current</span></span><p>No list, no label, the filename stays under the title, Send says “Send this document”. The common case looks exactly as it does today.</p></div>
         </div>
 
-        <!-- photo then PDF -->
+        <!-- photo then PDF, photo on screen -->
         <div class="opt">
           <div class="phone r4"><div class="ph-screen">
             <div class="r4-status"><span>9:41</span><span>●●●</span></div>
             <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
-            <div class="r4-hero"><span class="which">2 of 2 · PDF</span><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span></div>
+            <div class="r4-hero photo"><div class="paper"></div><span class="open">Open</span></div>
+            <div class="r4-title">Recheck visit</div>
+            <div class="files">
+              <div class="files-h">2 files in this entry</div>
+              <div class="frow on"><div class="fico photo"></div><div class="fmain"><div class="flabel">Photo</div><div class="fname">Taken Dec 4</div></div><span class="fopen">Open</span></div>
+              <div class="frow"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF</div><div class="fname">bloodwork-dec4.pdf</div></div><span class="fopen">Open</span></div>
+            </div>
+            <div class="r4-meta">
+              <div class="row"><span class="k">Type</span><span class="v"><span class="kind">Lab result</span></span><span class="chev">›</span></div>
+              <div class="row"><span class="k">Date</span><span class="v">Dec 4, 2026</span><span class="chev">›</span></div>
+            </div>
+            <div class="r4-send">Send the photo</div>
+          </div></div>
+          <div class="opt-cap"><span class="k">A photo, then a PDF · as it opens <span class="tag rec">current</span></span><p>The entry opens on its first file, the photo. The photo viewer pages through photos only: a PDF is never handed to it. One PDF needs no number, so the row says “PDF”.</p></div>
+        </div>
+
+        <!-- photo then PDF, PDF on screen -->
+        <div class="opt">
+          <div class="phone r4"><div class="ph-screen">
+            <div class="r4-status"><span>9:41</span><span>●●●</span></div>
+            <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
+            <div class="r4-hero"><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span></div>
             <div class="r4-title">Recheck visit</div>
             <div class="files">
               <div class="files-h">2 files in this entry</div>
               <div class="frow"><div class="fico photo"></div><div class="fmain"><div class="flabel">Photo</div><div class="fname">Taken Dec 4</div></div><span class="fopen">Open</span></div>
-              <div class="frow on"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF <span class="fstate">· on screen</span></div><div class="fname">bloodwork-dec4.pdf · 2 pages</div></div><span class="fopen">Open</span></div>
+              <div class="frow on"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF</div><div class="fname">bloodwork-dec4.pdf</div></div><span class="fopen">Open</span></div>
             </div>
             <div class="r4-meta">
               <div class="row"><span class="k">Type</span><span class="v"><span class="kind">Lab result</span></span><span class="chev">›</span></div>
@@ -499,7 +546,25 @@
             </div>
             <div class="r4-send">Send the PDF</div>
           </div></div>
-          <div class="opt-cap"><span class="k">A photo, then a PDF <span class="tag rec">current</span></span><p>The entry opened on the photo; the owner tapped the PDF row. The hero now draws the PDF <i>as a PDF</i> and Open opens the PDF viewer: the hero reads the file on screen, not the entry’s first file (the photo-then-PDF instance on this issue). One PDF needs no number, so the row says “PDF”, and Send says what goes.</p></div>
+          <div class="opt-cap"><span class="k">A photo, then a PDF · PDF on screen <span class="tag rec">current</span></span><p>After a tap on the PDF row, the hero draws the PDF <i>as a PDF</i>, Open opens the PDF viewer, and Send sends a PDF. Every choice follows the file on screen, never the entry’s first file (the photo-then-PDF instance on this issue).</p></div>
+        </div>
+
+        <!-- photo + two PDFs -->
+        <div class="opt">
+          <div class="phone r4"><div class="ph-screen">
+            <div class="r4-status"><span>9:41</span><span>●●●</span></div>
+            <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
+            <div class="r4-hero photo"><div class="paper"></div><span class="open">Open</span><div class="dots"><i class="on"></i><i></i></div></div>
+            <div class="r4-title">Discharge papers</div>
+            <div class="files">
+              <div class="files-h">3 files in this entry</div>
+              <div class="frow on"><div class="fico photo"></div><div class="fmain"><div class="flabel">Photo · 2 pages</div><div class="fname">Taken Dec 4</div></div><span class="fopen">Open</span></div>
+              <div class="frow"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 1</div><div class="fname">lakeview-discharge-…-nyx-1204.pdf</div></div><span class="fopen">Open</span></div>
+              <div class="frow"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 2</div><div class="fname">lab-results-dec4.pdf</div></div><span class="fopen">Open</span></div>
+            </div>
+            <div class="r4-send">Send photo page 1 of 2</div>
+          </div></div>
+          <div class="opt-cap"><span class="k">A photo, then two PDFs <span class="tag rec">current</span></span><p>Three rows. The two photo pages are one row, and the hero’s dots page through that run only. The PDFs keep the summary’s numbers, PDF 1 and PDF 2, because only PDFs are counted.</p></div>
         </div>
 
         <!-- landing -->
@@ -509,7 +574,7 @@
             <div class="r4-head"><span class="back">‹</span><span class="t"></span><span class="more"></span></div>
             <div class="sum-sec">
               <div class="sum-sec-h"><span>From Discharge papers</span><span></span></div>
-              <div class="qline tap"><div class="q">“Recheck bloodwork in 10 days.”<span class="from">The file, page 2</span></div><span class="chev">›</span></div>
+              <div class="qline tap"><div class="q">“Recheck bloodwork in 10 days.”<span class="from">From page 2. Read from a picture of the page, so check it against the paper.</span></div><span class="chev">›</span></div>
               <div class="muted-note">PDF 2: Pages 2 and 3 could not be checked for when to call. Check it against the paper.</div>
             </div>
           </div></div>
@@ -517,27 +582,49 @@
           <div class="phone r4"><div class="ph-screen">
             <div class="r4-status"><span>9:41</span><span>●●●</span></div>
             <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
-            <div class="r4-hero"><span class="which">PDF 2 of 2</span><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span></div>
+            <div class="r4-hero"><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span></div>
             <div class="r4-title">Discharge papers</div>
             <div class="files">
               <div class="files-h">2 files in this entry</div>
-              <div class="frow"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 1</div><div class="fname">discharge-nyx.pdf · 5 pages</div></div><span class="fopen">Open</span></div>
-              <div class="frow on"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 2 <span class="fstate">· on screen</span></div><div class="fname">lab-results-dec4.pdf · 3 pages</div></div><span class="fopen">Open</span></div>
+              <div class="frow"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 1</div><div class="fname">lakeview-discharge-…-nyx-1204.pdf</div></div><span class="fopen">Open</span></div>
+              <div class="frow on"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 2</div><div class="fname">lab-results-dec4.pdf</div></div><span class="fopen">Open</span></div>
             </div>
             <div class="r4-send">Send PDF 2 of 2</div>
           </div></div>
-          <div class="opt-cap"><span class="k">From the summary, PDF 2 <span class="tag rec">current</span></span><p>The jump itself shipped (CUL-3072): the line opens PDF 2 in the viewer at page 2. What’s new is what the owner finds on closing it: PDF 2 on screen, named, its own filename, and Send saying which file goes. The muted note’s “PDF 2” now matches a row they can tap.</p></div>
+          <div class="opt-cap"><span class="k">From the summary, PDF 2 <span class="tag rec">current</span></span><p>The jump shipped (CUL-3072): the line opens PDF 2 in the viewer at page 2. New is what the owner finds on closing it: PDF 2 on screen, its own filename, Send naming it. The line’s own note is shipped copy and says only “page 2”; the companion summary row in the brief makes it say “From PDF 2, page 2”.</p></div>
         </div>
       </div>
     </div>
 
+    <!-- Send label: the live conflict -->
+    <p class="sec-eyebrow" style="margin-top:44px">R4c · The Send label: a persona conflict, drawn three ways</p>
+    <div class="sendopts">
+      <div class="sendopt">
+        <h4>1 · Name the row</h4>
+        <p><b>Designer, Engineering:</b> the list header already says how many files there are; “of 2” repeats it and reads like step 2 of a two-part send.</p>
+        <div class="st">Two PDFs, PDF 2 on screen</div><div class="r4-send">Send PDF 2</div>
+        <div class="st">Photo then PDF, photo on screen</div><div class="r4-send">Send the photo</div>
+      </div>
+      <div class="sendopt">
+        <h4>2 · Keep a denominator</h4>
+        <p><b>Jordan:</b> Send ships one file, and the list can scroll away while the button stays. The shipped “of N” exists so nobody believes the whole entry went (VF-6).</p>
+        <div class="st">Two PDFs, PDF 2 on screen</div><div class="r4-send">Send PDF 2 of 2</div>
+        <div class="st">Photo then PDF, photo on screen</div><div class="r4-send">Send the photo · 1 of 2 files</div>
+      </div>
+      <div class="sendopt">
+        <h4>3 · Hybrid</h4>
+        <p>Name the row; add the count only while the list header is scrolled out of view. Two labels for one button, chosen by scroll position.</p>
+        <div class="st">List header in view</div><div class="r4-send">Send PDF 2</div>
+        <div class="st">List header scrolled away</div><div class="r4-send">Send PDF 2 of 2</div>
+      </div>
+    </div>
+
     <div class="brief">
-      <b>Decision brief · CUL-3075</b>
+      <b>Decision briefs · CUL-3075</b>
       <ul>
-        <li><b>Deciding:</b> how an owner reaches the second PDF of an entry from its document screen.</li>
-        <li><b>Options:</b> <b>B, the Files in this entry list (recommended):</b> visible, named in the summary’s own words, one tap, and it carries each file’s own filename. <b>A, the hero pager:</b> no new space, but two identical glyphs and a hidden swipe. <b>C, a check line per PDF:</b> fixes the summary route only. A companion at most.</li>
-        <li><b>Consequence:</b> B unblocks one build row on the document screen (the list, the hero and Send reading the file on screen). It folds in the photo-then-PDF hero fix and gives CUL-3076’s per-file filenames a place to show. C stays unbuilt unless you want it too.</li>
-        <li><b>Forecast:</b> 1 row.</li>
+        <li><b>1 · The way in. Deciding:</b> how an owner reaches the second PDF from the document screen. <b>Options:</b> <b>B, the Files in this entry list (recommended):</b> visible, named, one tap, works from Vet Files. <b>A, the hero pager:</b> no new space, but two identical glyphs and a hidden swipe. <b>B plus A’s live dots:</b> two controls for one choice. <b>Consequence:</b> unblocks the document-screen row. <b>Forecast:</b> 1 row, after CUL-3076’s per-file filename lands (both edit Send and the filename).</li>
+        <li><b>2 · The check line (clinical). Deciding:</b> whether the loud <i>Check … for when to call</i> line sends the owner to every PDF, not only PDF 1. <b>Options:</b> <b>C2, the one line counts the PDFs (recommended):</b> closes the gap and keeps <i>When to call</i> short. <b>C1, a line per PDF:</b> it closes the gap too, but the loudest section grows. <b>Neither:</b> an owner can stop after PDF 1. <b>Consequence:</b> its own summary row. <b>Forecast:</b> 1 row, plus 1 for the companion that makes a quoted line say “From PDF 2, page 2”.</li>
+        <li><b>3 · The Send label (persona conflict, R4c). Deciding:</b> whether the Send button keeps a count in a multi-file entry. <b>Designer, Engineering:</b> name the row; the header carries the count. <b>Jordan:</b> keep “of N”; one file ships and the header can scroll away. <b>PM decision needed:</b> which protection wins. <b>Consequence:</b> fixes the one Send label rule the screen row builds and tests.</li>
       </ul>
     </div>
   </section>
