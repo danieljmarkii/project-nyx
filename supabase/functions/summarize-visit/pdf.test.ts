@@ -18,7 +18,7 @@ import { assert, assertEquals, assertStringIncludes } from 'https://deno.land/st
 import { handle as renderHandle } from '../render-pdf-page/handler.ts'
 import { renderPdfPageRgba } from '../render-pdf-page/pdfPages.ts'
 import { makeHandler } from './index.ts'
-import { COPY, fromPdfPage, pdfAttachments, pdfComments, pdfFilledFields, fileLines, pdfPagesRead, pdfSmallPrint, pdfSplit, pdfUnscanned } from './draw.ts'
+import { checkFileForCall, COPY, fromPdfPage, pdfAttachments, pdfComments, pdfFilledFields, fileLines, pdfPagesRead, pdfSmallPrint, pdfSplit, pdfUnscanned } from './draw.ts'
 import { makeRenderer, parseInspection, parsePiece, pdfInfoOf } from './pdf.ts'
 import { docRow, fakeClient, fakeModel, type FakeState, jpeg, OTHER_PET, OTHER_VISIT, PET, request, scene, VISIT } from './fake.testutil.ts'
 import { SEP16_CALL, SEP16_FAITHFUL, SEP16_NOTES } from './visits.testutil.ts'
@@ -545,7 +545,7 @@ Deno.test('adv 2: a call span cut by a page break, or wrapped onto a new line, i
   for (const [name, fileText] of cases) {
     const state = withPdf(await fixture('f01-lab-2p.pdf'), {}, 'Ear check. Clean weekly.')
     const r = await summarize(state, { lines: [], file_text: fileText })
-    const mentions = r.body.summary.scan.filter((l: Json) => l.pointer?.source === 'file')
+    const mentions = r.body.summary.scan.filter((l: Json) => l.pointer?.source === 'file' && l.text !== checkFileForCall('Lab results'))
     assertEquals(mentions.length, 1, name)
     assertStringIncludes(mentions[0].text, 'let us know', name)
     assertEquals(mentions[0].pointer.page, 1, `${name}: points at the page the sentence starts on`)
@@ -590,7 +590,7 @@ Deno.test('adv2 B1: a call line buried in a dense page of unpunctuated rows is s
   const page = [...rows(25), 'Call us if she stops eating for 24 hours', ...rows(25)].join('\n')
   const state = withPdf(await fixture('f01-lab-2p.pdf'), {}, 'Ear check. Clean weekly.')
   const r = await summarize(state, { lines: [], file_text: [{ file: 1, page: 1, text: 'Synthetic Lab' }, { file: 1, page: 2, text: page }] })
-  const mentions = r.body.summary.scan.filter((l: Json) => l.pointer?.source === 'file')
+  const mentions = r.body.summary.scan.filter((l: Json) => l.pointer?.source === 'file' && l.text !== checkFileForCall('Lab results'))
   assertEquals(mentions.length, 1)
   // The sentence is the call's own line, not a window of the rows around it.
   assertStringIncludes(mentions[0].text, '“Call us if she stops eating for 24 hours”')
@@ -601,7 +601,7 @@ Deno.test('adv2 B1: a sentence past the quote cap is cut to a window around the 
   const long = 'Notes ' + 'and more words '.repeat(200) + 'so call us if she stops eating ' + 'and words '.repeat(200) + 'end.'
   const state = withPdf(await fixture('f01-lab-2p.pdf'), {}, 'Ear check. Clean weekly.')
   const r = await summarize(state, { lines: [], file_text: [{ file: 1, page: 1, text: long }, { file: 1, page: 2, text: 'Synthetic Lab' }] })
-  const mentions = r.body.summary.scan.filter((l: Json) => l.pointer?.source === 'file')
+  const mentions = r.body.summary.scan.filter((l: Json) => l.pointer?.source === 'file' && l.text !== checkFileForCall('Lab results'))
   assert(mentions.length >= 1)
   assertStringIncludes(mentions[0].text, 'call us if she stops eating')
 })
@@ -663,7 +663,8 @@ Deno.test('CUL-3047: a photo whose transcription omits its call sentence carries
     const r = await photoSummary(state, model, [PHOTO])
     assertEquals(r.body.ok, true, JSON.stringify(model))
     assertEquals(r.body.summary.calls, [], 'no call line')
-    assertEquals(r.body.summary.scan, [], 'no scan line')
+    // The attention section is never empty: the paper's check leads it, pointing at the paper.
+    assertEquals(r.body.summary.scan, [{ text: checkFileForCall('Invoice'), pointer: { source: 'file', document_id: PHOTO } }], 'the check leads When to call')
     assertEquals(r.body.summary.files.map((f: Json) => f.notes), [[COPY.checkPaperForCall]], JSON.stringify(model))
     const again = await call(state, { action: 'read', visit_id: VISIT })
     assertEquals(again.body.summary.files[0].notes, [COPY.checkPaperForCall], 'read back')
@@ -674,7 +675,7 @@ Deno.test('CUL-3047: a PDF whose page transcriptions omit the call sentence carr
   const state = withPdf(await fixture('f01-lab-2p.pdf'), {}, PLAIN_NOTES)
   const r = await summarize(state, { lines: [], file_text: [{ file: 1, page: 1, text: 'Synthetic Lab' }, { file: 1, page: 2, text: 'Synthetic Lab' }] })
   assertEquals(r.body.ok, true)
-  assertEquals(r.body.summary.scan, [])
+  assertEquals(r.body.summary.scan, [{ text: checkFileForCall('Lab results'), pointer: { source: 'file', document_id: PDF } }])
   assertEquals(r.body.summary.files[0].notes, [COPY.checkPaperForCall])
   const again = await call(state, { action: 'read', visit_id: VISIT })
   assertEquals(again.body.summary.files[0].notes, [COPY.checkPaperForCall], 'read back')
@@ -705,4 +706,40 @@ Deno.test('CUL-3047: a notes-only visit carries no such line anywhere', async ()
     assertEquals(r.body.summary.files, [])
     assert(!everyString(r.body.summary).includes(COPY.checkPaperForCall), notes)
   }
+})
+
+Deno.test('CUL-3047 adv 1: a PDF with every page unscanned names them and still says to check the paper', async () => {
+  const state = withPdf(await fixture('f01-lab-2p.pdf'), {}, PLAIN_NOTES)
+  const r = await summarize(state, { lines: [], file_text: [] })
+  assertEquals(r.body.summary.files[0].notes, [pdfUnscanned([1, 2]), COPY.checkPaperForCall])
+  assertEquals(r.body.summary.scan.map((l: Json) => l.text), [checkFileForCall('Lab results')])
+  const again = await call(state, { action: 'read', visit_id: VISIT })
+  assertEquals(again.body.summary.files[0].notes, [pdfUnscanned([1, 2]), COPY.checkPaperForCall], 'read back')
+})
+
+Deno.test('CUL-3047 adv 1: a file whose only line is a call, beside a line for a file that does not exist, keeps its section and its check', async () => {
+  const state = withPhotos([PHOTO])
+  const r = await photoSummary(state, {
+    lines: [
+      { kind: 'call', source: 'file', file: 1, quote: 'Call us if she stops eating for more than a day.' },
+      { kind: 'found', source: 'file', file: 9, quote: 'Nothing on this paper needs a call.' },
+    ],
+    file_text: [{ file: 9, text: 'Nothing on this paper needs a call.' }],
+  }, [PHOTO])
+  assertEquals(r.body.summary.files.map((f: Json) => [f.lines, f.notes]), [[[], [COPY.checkPaperForCall]]])
+  assert(r.body.summary.scan.some((l: Json) => l.text === checkFileForCall('Invoice')))
+})
+
+Deno.test('CUL-3047 adv 2: a photo grouped with a PDF keeps the PDF\'s page lines, and the check once', async () => {
+  const photo = docRow({ id: PHOTO, document_group_id: PHOTO })
+  const pdf = docRow({ id: PDF, document_group_id: PHOTO, title: 'Lab results', kind: 'lab_result', mime_type: 'application/pdf', storage_path: `${PET}/${PDF}.pdf` })
+  const state = scene({
+    notes: PLAIN_NOTES,
+    documents: [photo, pdf],
+    storage: { [`${PET}/${PHOTO}.jpg`]: { raw: jpeg('raw'), transformed: jpeg('stripped') }, [`${PET}/${PDF}.pdf`]: { raw: await fixture('f01-lab-2p.pdf') } },
+  })
+  const r = await summarize(state, { lines: [], file_text: [{ file: 2, page: 1, text: 'Synthetic Lab' }] }, [PHOTO, PDF])
+  assertEquals(r.body.ok, true)
+  assertEquals(r.body.summary.files.map((f: Json) => f.notes), [[COPY.checkPaperForCall, pdfUnscanned([2])]])
+  assertEquals(r.body.summary.scan.map((l: Json) => l.text), [checkFileForCall('Invoice')], 'one check per section')
 })

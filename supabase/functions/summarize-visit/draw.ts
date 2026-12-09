@@ -58,6 +58,13 @@ export function scanLine(words: string, where: 'notes' | 'answer'): string {
     : `Your noted answer mentions “${words}”. Check what it says about when to call.`
 }
 
+/** The attention section's copy of the paperwork line (CUL-3047 adversarial pass 1): a sheet
+ *  whose call line the model left out leaves "When to call" otherwise empty, so each
+ *  paperwork section's check also leads there, naming the paper and pointing at it. */
+export function checkFileForCall(title: string): string {
+  return `Check ${title} for when to call.`
+}
+
 export function fileMention(title: string, words: string, page?: number): string {
   return typeof page === 'number'
     ? `${title} mentions “${words}” on page ${page}. Check what it says about when to call.`
@@ -388,8 +395,16 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   const groupOf = new Map(input.filesRead.map((f) => [f.document_id, f]))
   const files: DrawnSummary['files'] = []
   for (const f of input.filesRead) {
-    if (files.some((s) => s.group_id === f.group_id)) continue
+    const section = files.find((s) => s.group_id === f.group_id)
+    // Every file in a group adds its lines, so a PDF grouped after a photo keeps its pages'
+    // lines (adversarial pass 1, finding 2); each fixed line is said once per section.
+    if (section) {
+      for (const n of fileLines(f.pdf)) if (!section.notes.includes(n)) section.notes.push(n)
+      continue
+    }
     files.push({ group_id: f.group_id, title: f.title, lines: [], notes: fileLines(f.pdf) })
+    // ...and leads the attention section too, louder than the section's own muted note.
+    scan.push({ text: checkFileForCall(f.title), pointer: { source: 'file', document_id: f.document_id } })
   }
   for (const l of lines) {
     if (l.source !== 'file' || l.kind === 'call' || l.kind === 'file') continue
