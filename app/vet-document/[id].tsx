@@ -418,7 +418,9 @@ export default function VetDocumentDetailScreen() {
   async function handleShare() {
     if (!detail) return;
     const p = detail.pages[page];
-    if (!p) return;
+    // The file on screen, not the cover: a PDF after a photo is still a PDF (CUL-3076).
+    const facts = vetDocumentPageShareFacts(documentPet?.name ?? '', detail, page);
+    if (!p || !facts) return;
     setSaving(true);
     try {
       if (!(await Sharing.isAvailableAsync())) {
@@ -456,9 +458,6 @@ export default function VetDocumentDetailScreen() {
       // THROWS rather than send an original) and the asymmetry is deliberate — a
       // silent permanent copy in a bucket is a different risk from one file the owner
       // is deliberately handing to a clinician in front of them.
-      // The file on screen, not the cover: a PDF after a photo is still a PDF (CUL-3076).
-      const facts = vetDocumentPageShareFacts(documentPet?.name ?? '', detail, page);
-      if (!facts) return;
       let sendUri = uri;
       if (!facts.isPdf) {
         try {
