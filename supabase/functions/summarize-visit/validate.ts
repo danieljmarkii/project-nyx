@@ -217,6 +217,10 @@ function looksLikePhone(run: string): boolean {
   if (groups.join('').length < 10 || run.includes('(')) return false
   if ((groups[groups.length - 1] ?? '').length < 3) return false
   if (groups.slice(1).some((g) => g.length < 2)) return false
+  // Every group round is a dose ladder or a range ("250 500 1000 mg", "15000-20000 g"), digit
+  // for digit a phone's shape; the warning keeps its number (PM ruling A, CUL-3066). The leak
+  // left is an all-round phone ("800-500-1000 days").
+  if (groups.every((g) => g.endsWith('0'))) return false
   const rest = seps[0]?.startsWith(')') ? seps.slice(1) : seps
   return rest.every((s) => s === rest[0])
 }

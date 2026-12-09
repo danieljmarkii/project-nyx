@@ -502,6 +502,9 @@ Deno.test('a unit glued after a phone number never hides it; a threshold and its
     'Call if weight under 4-5 (1800-2300 g)', 'Call if she drinks 1-2 (500-1000 ml) a day', 'Call if 3-4 (1500-2000 ml)',
     'Call if 12-24 (1000 ml)', 'Call if 20-30 1000 mg', 'Call if 15 20 1500 ml', 'Call if 2 12 2500 mg', 'Call if 1 2 3 1000 ml',
     'Call if 1-2-3 1000 ml', 'Call if over 100-200 5000 g', 'Call if 1 to 2 (3-4) 1000 ml',
+    // Round groups are a measure, whatever their shape (PM ruling A).
+    'Call if dose 250 500 1000 mg', 'Call if weight under 15000-20000 g', 'Call if 12000 15000 ml',
+    'Call if 10 100 1000 mg', 'Call if 100 200 3000 ml',
   ]) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
