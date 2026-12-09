@@ -41,6 +41,12 @@ export function askQuoteFrom(q: AskVisitQuote, notesLabel: string, questionLabel
   return q.visitedLabel ? `${q.visitedLabel} · ${where}` : where;
 }
 
+/** The route a call pointer opens (CUL-3064): that visit's summary, read only, the route the visit
+ *  page pushes. The id is the only thing in the URL; the screen reads the summary under RLS. */
+export function askVisitSummaryHref(visitId: string): { pathname: '/vet-visits/summary/[id]'; params: { id: string; mode: 'read' } } {
+  return { pathname: '/vet-visits/summary/[id]', params: { id: visitId, mode: 'read' } };
+}
+
 /** The route that opens this quote's source: the line stashed in memory, only its opaque key in
  *  the URL (the source screen's B1 rule). Null when the quote has no source to open. */
 export function askQuoteSourceHref(q: AskVisitQuote): { pathname: '/vet-visits/summary/source'; params: { h: string } } | null {

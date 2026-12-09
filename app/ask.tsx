@@ -35,7 +35,7 @@ import {
   type AskSuggestions,
   type AskVisitQuote,
 } from '../lib/ask';
-import { askQuoteSourceHref } from '../lib/askVisit';
+import { askQuoteSourceHref, askVisitSummaryHref } from '../lib/askVisit';
 import { askCapCopy } from '../constants/monetizationCopy';
 import { useAiConsentDoor, type ConsentDoorOutcome } from '../hooks/useAiConsentDoor';
 import { cachedAiConsent } from '../store/aiConsentStore';
@@ -436,7 +436,7 @@ function Conversation({
             <Text style={styles.qText}>{m.text}</Text>
           </View>
         ) : (
-          <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} onOpenVisitQuote={openVisitQuote} />
+          <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} onOpenVisitQuote={openVisitQuote} onOpenVisitSummary={openVisitSummary} />
         ),
       )}
       {thinking ? <Thinking petName={petName} /> : null}
@@ -449,6 +449,11 @@ function Conversation({
 function openVisitQuote(q: AskVisitQuote) {
   const href = askQuoteSourceHref(q);
   if (href) router.push(href);
+}
+
+/** A call pointer opens its visit's summary (CUL-3064). */
+function openVisitSummary(visitId: string) {
+  router.push(askVisitSummaryHref(visitId));
 }
 
 // ── Thinking (mock §2) — whorl + honest narration + card-shaped skeleton ────────────
