@@ -54,6 +54,8 @@ jest.mock('./db', () => ({
   getDb: () => ({
     runAsync: mockRunAsync,
     getAllAsync: mockGetAllAsync,
+    // CUL-3053: the claim's read and the INSERT share one transaction; run inline.
+    withTransactionAsync: async (cb: () => Promise<void>) => { await cb(); },
   }),
 }));
 
@@ -146,10 +148,13 @@ beforeEach(() => {
   // not testing the visit model, it is testing what the regimen write does with its
   // answer. 'visit-7' is pet-1's; 'visit-other' belongs to another pet, which is the
   // shape migration 067 refuses with a TERMINAL 23514 (CUL-945).
-  mockDb.exec('CREATE TABLE vet_visits (id TEXT PRIMARY KEY, pet_id TEXT, deleted_at TEXT);');
-  mockDb.prepare('INSERT INTO vet_visits (id, pet_id, deleted_at) VALUES (?, ?, NULL)').run('visit-7', 'pet-1');
-  mockDb.prepare('INSERT INTO vet_visits (id, pet_id, deleted_at) VALUES (?, ?, NULL)').run('visit-other', 'pet-2');
-  mockDb.prepare('INSERT INTO vet_visits (id, pet_id, deleted_at) VALUES (?, ?, ?)').run('visit-gone', 'pet-1', '2026-09-01T00:00:00.000Z');
+  // `visited_at` joined for CUL-3053: the D3 claim orders the new course against every
+  // visit of the pet. 'visit-7' is the day before `payload()`'s start, nothing between.
+  mockDb.exec('CREATE TABLE vet_visits (id TEXT PRIMARY KEY, pet_id TEXT, visited_at TEXT, deleted_at TEXT);');
+  const addVisit = mockDb.prepare('INSERT INTO vet_visits (id, pet_id, visited_at, deleted_at) VALUES (?, ?, ?, ?)');
+  addVisit.run('visit-7', 'pet-1', '2026-09-10', null);
+  addVisit.run('visit-other', 'pet-2', '2026-09-10', null);
+  addVisit.run('visit-gone', 'pet-1', '2026-09-01', '2026-09-01T00:00:00.000Z');
 });
 
 afterEach(() => mockDb.close());
@@ -206,6 +211,7 @@ describe('startRegimen — offline', () => {
     mockSyncMedications.mockRejectedValue(new Error('Network request failed'));
     await expect(startRegimen({ petId: 'pet-1', payload: payload() })).resolves.toEqual({
       id: 'regimen-1',
+      visitLink: null,
     });
   });
 
@@ -392,6 +398,104 @@ describe('startRegimen — a visit link that is not this pet\'s (CUL-945)', () =
       petId: 'pet-1', payload: payload(), vetVisitId: 'visit-7',
     });
     expect(rowById(id)?.vet_visit_id).toBe('visit-7');
+  });
+});
+
+// ── CUL-3053: the link passes the same D3 claim as every other writer of it ─────
+
+describe('startRegimen — the visit claim (CUL-3053)', () => {
+  function addVisit(id: string, day: string, deletedAt: string | null = null) {
+    mockDb.prepare('INSERT INTO vet_visits (id, pet_id, visited_at, deleted_at) VALUES (?, ?, ?, ?)')
+      .run(id, 'pet-1', day, deletedAt);
+  }
+
+  it('saves a course started after the NEXT visit without the link, and says why', async () => {
+    // The issue's counterexample: Sep 16 opened in December, Nov 14 between, start Dec 1.
+    addVisit('visit-sep', '2026-09-16');
+    addVisit('visit-nov', '2026-11-14');
+    const { id, visitLink } = await startRegimen({
+      petId: 'pet-1', payload: payload({ started_at: '2026-12-01' }), vetVisitId: 'visit-sep',
+    });
+    expect(rowById(id)).toBeDefined();
+    expect(rowById(id)?.vet_visit_id).toBeNull();
+    expect(visitLink).toEqual({
+      kind: 'course',
+      linked: false,
+      visitDay: '2026-09-16',
+      verdict: { allowed: false, reason: 'started_after_visit', startedOn: '2026-12-01', afterDay: '2026-11-14' },
+    });
+  });
+
+  it('a start ON the next visit\'s day is that visit\'s, not this one\'s', async () => {
+    addVisit('visit-sep', '2026-09-16');
+    addVisit('visit-nov', '2026-11-14');
+    const { id } = await startRegimen({
+      petId: 'pet-1', payload: payload({ started_at: '2026-11-14' }), vetVisitId: 'visit-sep',
+    });
+    expect(rowById(id)?.vet_visit_id).toBeNull();
+  });
+
+  it('links a course started the day before the next visit', async () => {
+    addVisit('visit-sep', '2026-09-16');
+    addVisit('visit-nov', '2026-11-14');
+    const { id, visitLink } = await startRegimen({
+      petId: 'pet-1', payload: payload({ started_at: '2026-11-13' }), vetVisitId: 'visit-sep',
+    });
+    expect(rowById(id)?.vet_visit_id).toBe('visit-sep');
+    expect(visitLink?.linked).toBe(true);
+  });
+
+  it('links a back-dated start: it is running on the visit\'s day (O1)', async () => {
+    addVisit('visit-sep', '2026-09-16');
+    const { id } = await startRegimen({
+      petId: 'pet-1', payload: payload({ started_at: '2026-09-01' }), vetVisitId: 'visit-sep',
+    });
+    expect(rowById(id)?.vet_visit_id).toBe('visit-sep');
+  });
+
+  it('a DELETED later visit bounds nothing', async () => {
+    addVisit('visit-sep', '2026-09-16');
+    addVisit('visit-nov', '2026-11-14', '2026-11-20T00:00:00.000Z');
+    const { id } = await startRegimen({
+      petId: 'pet-1', payload: payload({ started_at: '2026-12-01' }), vetVisitId: 'visit-sep',
+    });
+    expect(rowById(id)?.vet_visit_id).toBe('visit-sep');
+  });
+
+  it('another pet\'s later visit bounds nothing', async () => {
+    addVisit('visit-sep', '2026-09-16');
+    mockDb.prepare('INSERT INTO vet_visits (id, pet_id, visited_at, deleted_at) VALUES (?, ?, ?, NULL)')
+      .run('visit-pet2', 'pet-2', '2026-11-14');
+    const { id } = await startRegimen({
+      petId: 'pet-1', payload: payload({ started_at: '2026-12-01' }), vetVisitId: 'visit-sep',
+    });
+    expect(rowById(id)?.vet_visit_id).toBe('visit-sep');
+  });
+
+  it('an unreadable start saves the course without the link', async () => {
+    addVisit('visit-sep', '2026-09-16');
+    const { id, visitLink } = await startRegimen({
+      petId: 'pet-1', payload: payload({ started_at: 'not a date' }), vetVisitId: 'visit-sep',
+    });
+    expect(rowById(id)?.vet_visit_id).toBeNull();
+    expect(visitLink?.verdict).toEqual({ allowed: false, reason: 'start_unreadable' });
+  });
+
+  it('reads an instant start as its LOCAL day, as the attach path does', async () => {
+    addVisit('visit-sep', '2026-09-16');
+    addVisit('visit-nov', '2026-11-14');
+    // Local noon, built from components: its day is Dec 1 in every zone the suite runs.
+    const instant = new Date(2026, 11, 1, 12, 0, 0).toISOString();
+    const { id, visitLink } = await startRegimen({
+      petId: 'pet-1', payload: payload({ started_at: instant }), vetVisitId: 'visit-sep',
+    });
+    expect(rowById(id)?.vet_visit_id).toBeNull();
+    expect(visitLink?.verdict).toMatchObject({ reason: 'started_after_visit', startedOn: '2026-12-01' });
+  });
+
+  it('returns no verdict when no visit was passed', async () => {
+    const { visitLink } = await startRegimen({ petId: 'pet-1', payload: payload() });
+    expect(visitLink).toBeNull();
   });
 });
 

@@ -15,6 +15,7 @@
 // write. C-33's rule, arrived at from the other side: scope by measurement.
 
 import { getDb } from './db';
+import { visitClaim, type ClaimItemKind, type ClaimVerdict, type ClaimVisit } from './visitClaim';
 
 /**
  * A visit link this device can see is not this pet's.
@@ -60,4 +61,76 @@ export async function visitIsForPet(visitId: string, petId: string): Promise<boo
     [visitId, petId],
   );
   return rows.length > 0;
+}
+
+/**
+ * Every `vet_visits` row for a pet as the claim rule needs it, DELETED ONES INCLUDED: a
+ * link to a deleted visit is no tie, and only the deleted row tells that apart from a link
+ * to a visit this phone has not received (`visitClaim`). Lives here, not in
+ * `lib/vetVisits.ts`, for the reason at the top of this file: the two start writers need
+ * it, and it is one SELECT.
+ */
+export async function readClaimVisits(petId: string): Promise<ClaimVisit[]> {
+  // visit-read: anyContact — the claim rule orders an item against every contact for the pet.
+  const rows = await getDb().getAllAsync<{ id: string; visited_at: string; deleted_at: string | null }>(
+    `SELECT id, visited_at, deleted_at FROM vet_visits WHERE pet_id = ?`,
+    [petId],
+  );
+  return rows.map((v) => ({ id: v.id, day: v.visited_at, deleted: v.deleted_at != null }));
+}
+
+/**
+ * A start as a LOCAL day key: a day key as it is, an instant read in the device's zone, as
+ * the attach path's `startDayOf` does (both writers pass day keys today). Kept here rather
+ * than imported so this module stays one SELECT and the pure rule.
+ */
+function localDayOf(raw: string | null): string | null {
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const t = new Date(raw).getTime();
+  if (Number.isNaN(t)) return null;
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** What a start writer did with the visit it was handed. */
+export interface NewRecordVisitLink {
+  kind: ClaimItemKind;
+  /** True when the new row names the visit. */
+  linked: boolean;
+  /** The rule's answer. On a refusal the caller says why with `claimLine`. */
+  verdict: ClaimVerdict;
+  /** The visit's own day, which `claimLine` takes. */
+  visitDay: string;
+}
+
+/**
+ * May a course or trial being STARTED now name this visit (CUL-3053)?
+ *
+ * THE SAME RULE AS ATTACH. A start from a visit writes the link in its own INSERT, which
+ * made it the one path that set `vet_visit_id` without D3 (`lib/visitClaim.ts`): an owner
+ * reopening the Sep 16 visit in December and starting a course dated Dec 1 tied it to
+ * Sep 16 although Nov 14 sat between, and the report printed "Started:" under the wrong
+ * visit. The new record has no link yet, is running, and has no end, so the rule reduces
+ * to: began on or after the visit's day and before the next live visit's day, or began
+ * earlier (a back-dated start) and is running on it.
+ *
+ * Run AFTER `visitIsForPet`: a visit that is not this pet's stays a refusal that writes
+ * nothing (CUL-945, whose cost is the whole prescription). A claim this rule refuses costs
+ * only the link, so the record saves without it and the caller says why.
+ */
+export async function claimNewRecordLink(
+  kind: ClaimItemKind,
+  petId: string,
+  visitId: string,
+  startedOn: string | null,
+): Promise<NewRecordVisitLink> {
+  const visits = await readClaimVisits(petId);
+  const verdict = visitClaim(
+    { kind, id: '', startedOn: localDayOf(startedOn), endedOn: null, active: true, vetVisitId: null },
+    visitId,
+    visits,
+  );
+  const visitDay = visits.find((v) => v.id === visitId)?.day ?? '';
+  return { kind, linked: verdict.allowed, verdict, visitDay };
 }

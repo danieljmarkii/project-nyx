@@ -46,6 +46,7 @@ import { TrialProteinPicker } from './TrialProteinPicker';
 import { TrialProteinMismatchNote } from './TrialProteinMismatchNote';
 import { PickerFood } from '../../lib/db';
 import { localDayIndexOf, toLocalDayKey } from '../../lib/utils';
+import type { NewRecordVisitLink } from '../../lib/vetVisitLink';
 import { trialTargetProtein, trialFoodProteinMismatches } from '../../lib/trialProtein';
 import { proteinSourceBase } from '../../lib/proteinRelation';
 import {
@@ -75,8 +76,11 @@ interface Props {
   onClose: () => void;
   /** A trial now exists — the card reloads. Carries the new trial's id (CUL-901):
    *  `startDietTrial` has always returned it and this host discarded it, which VV-4
-   *  cannot do — the after-visit screen has to name what it just linked. */
-  onStarted: (trialId: string) => void;
+   *  cannot do — the after-visit screen has to name what it just linked.
+   *  `visitLink` is what the writer did with `vetVisitId` (CUL-3053): null when none was
+   *  passed; `linked: false` when D3 refused it and the trial saved on its own, which the
+   *  host says (it owns the visit's day formatting). */
+  onStarted: (trialId: string, visitLink: NewRecordVisitLink | null) => void;
   /** The owner wants to capture a food that isn't in the library yet. The host
    *  dismisses this sheet, routes to `/food-capture`, AND re-opens it when the
    *  tab regains focus (B-535) — the form's state survives because this
@@ -354,7 +358,7 @@ export function StartTrialModal({
         setPendingEnd(null);
         setExisting(null);
       }
-      const trialId = await startDietTrial({
+      const { id: trialId, visitLink } = await startDietTrial({
         petId,
         vetVisitId,
         primaryFoods,
@@ -379,7 +383,7 @@ export function StartTrialModal({
         ),
       });
       setStep('done');
-      onStarted(trialId);
+      onStarted(trialId, visitLink);
     } catch (e) {
       console.error('[StartTrialModal] start trial failed:', e);
       // Covers the end too: if endActiveTrial threw, startDietTrial was never

@@ -34,6 +34,7 @@ import {
   resolveDurationColumns, type RegimenFormValues,
 } from '../../lib/medications';
 import { startRegimen, updateRegimen } from '../../lib/medicationSetup';
+import type { NewRecordVisitLink } from '../../lib/vetVisitLink';
 import { MedicationNameChips } from '../medication/MedicationNameChips';
 import { ChipGroup } from '../ui/ChipGroup';
 import { ThemedText } from '../ui/ThemedText';
@@ -112,7 +113,10 @@ interface Props {
    *  count stay the course's own. */
   vetVisitId?: string | null;
   onClose: () => void;
-  onAdded: (regimen: Regimen) => void;
+  /** `visitLink` is what the writer did with `vetVisitId` (CUL-3053): null when none was
+   *  passed; `linked: false` when D3 refused it and the course saved on its own, which the
+   *  host says (it owns the visit's day formatting). */
+  onAdded: (regimen: Regimen, visitLink: NewRecordVisitLink | null) => void;
   onUpdated?: (regimen: Regimen) => void;
 }
 
@@ -276,9 +280,9 @@ export function AddMedicationModal({
       } else {
         // pet_id is the ACTIVE pet's (never free input); RLS re-validates
         // `pet_id IN (pets owned by auth.uid())` when the queued row is pushed.
-        const { id } = await startRegimen({ petId, payload, vetVisitId });
+        const { id, visitLink } = await startRegimen({ petId, payload, vetVisitId });
         onClose();
-        onAdded({ id, pet_id: petId, ...payload, status: 'active', ended_at: null });
+        onAdded({ id, pet_id: petId, ...payload, status: 'active', ended_at: null }, visitLink);
       }
     } catch (e) {
       // This is NO LONGER the offline path. An unreachable server now leaves the row

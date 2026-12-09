@@ -1,4 +1,5 @@
 import { getDb } from './db';
+import { readClaimVisits, type NewRecordVisitLink } from './vetVisitLink';
 import { dayKeyToLocalDate, uuid } from './utils';
 import { ANSWER_MAX_LENGTH, readQuestionsRaw } from './visitQuestions';
 import {
@@ -2833,17 +2834,25 @@ function toClaimItemRow(
 }
 
 /**
- * Every `vet_visits` row for a pet as the rule needs it, DELETED ONES INCLUDED: a link to
- * a deleted visit is no tie, and only the deleted row tells that apart from a link to a
- * visit this phone has not received (`visitClaim`).
+ * What a visit screen says when a course or trial it started was saved WITHOUT the visit
+ * link (CUL-3053): the shipped `claimLine` reason, the same words *Add to this visit* puts
+ * under a row it will not attach. Null when the link landed or none was asked for.
  */
-async function readClaimVisits(petId: string): Promise<ClaimVisit[]> {
-  // visit-read: anyContact — the claim rule orders an item against every contact for the pet.
-  const rows = await getDb().getAllAsync<{ id: string; visited_at: string; deleted_at: string | null }>(
-    `SELECT id, visited_at, deleted_at FROM vet_visits WHERE pet_id = ?`,
-    [petId],
-  );
-  return rows.map((v) => ({ id: v.id, day: v.visited_at, deleted: v.deleted_at != null }));
+export function newRecordNotLinkedCopy(
+  link: NewRecordVisitLink | null,
+  now: Date = new Date(),
+): { title: string; body: string } | null {
+  if (!link || link.linked) return null;
+  // `visit_gone` cannot mean gone here (the writer confirmed the visit first): it is a
+  // visit whose own day cannot be read, and the owner is looking at it.
+  const why =
+    !link.verdict.allowed && link.verdict.reason === 'visit_gone'
+      ? 'This visit has no date on record'
+      : claimLine(link.verdict, link.visitDay, (day) => formatVisitDate(day, now));
+  return {
+    title: 'Saved, not linked to this visit',
+    body: `${why}, so the ${link.kind === 'course' ? 'medication' : 'diet trial'} is saved on its own. The vet report won’t list it under this visit.`,
+  };
 }
 
 async function writeLink(

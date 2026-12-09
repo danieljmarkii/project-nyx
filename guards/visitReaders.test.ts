@@ -1412,11 +1412,17 @@ const TOMBSTONE_READS: Record<string, { count: number; why: string }> = {
     count: 3,
     why: 'The push-order gates read only sync state; a tombstone waiting to land must still hold what waits on it.',
   },
-  'lib/vetVisits.ts': {
-    count: 3,
+  'lib/vetVisitLink.ts': {
+    count: 1,
     why:
-      'readClaimVisits returns `deleted` per visit for the claim rule; readVisitConsequence\'s own ' +
-      'channel by id (a live row the page holds); visitMovedNearBuild looks FOR a deleted visit.',
+      'readClaimVisits returns `deleted` per visit for the claim rule (moved here from ' +
+      'lib/vetVisits.ts by CUL-3053 so the start writers can run the claim).',
+  },
+  'lib/vetVisits.ts': {
+    count: 2,
+    why:
+      'readVisitConsequence\'s own channel by id (a live row the page holds); ' +
+      'visitMovedNearBuild looks FOR a deleted visit.',
   },
   'supabase/functions/generate-signal/index.ts': {
     count: 1,

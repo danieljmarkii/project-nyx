@@ -45,6 +45,7 @@ import {
   type VetVisitDetail,
   type VisitDateCrossing,
   type VisitDetailsPatch,
+  newRecordNotLinkedCopy,
 } from '../../lib/vetVisits';
 import { syncPendingDietTrials, syncPendingMedications, syncPendingVetVisits } from '../../lib/sync';
 import {
@@ -1285,8 +1286,11 @@ export default function VetVisitScreen() {
           petId={detail.visit.pet_id}
           vetVisitId={detail.visit.id}
           onClose={() => setMedicationSetup(false)}
-          onAdded={() => {
+          onAdded={(_regimen, visitLink) => {
             setMedicationSetup(false);
+            // CUL-3053: a start day this visit may not claim saves the course on its own.
+            const notLinked = newRecordNotLinkedCopy(visitLink);
+            if (notLinked) Alert.alert(notLinked.title, notLinked.body);
             syncPendingMedications().catch(console.error);
             void load();
           }}
@@ -1306,11 +1310,14 @@ export default function VetVisitScreen() {
             // After a start it is already dropped, so this says nothing.
             void nameHeldSwitch(detail.visit.id, detail.visit.pet_id, false, true).catch(console.error);
           }}
-          onStarted={() => {
+          onStarted={(_trialId, visitLink) => {
             // A trial started: the switch is on the record, so it is held no longer. Queued
             // ahead of the re-read, which then finds nothing held.
             void forgetHeldSwitch(detail.visit.id);
             openTrialSetup(false);
+            // CUL-3053: a start day this visit may not claim saves the trial on its own.
+            const notLinked = newRecordNotLinkedCopy(visitLink);
+            if (notLinked) Alert.alert(notLinked.title, notLinked.body);
             void load();
           }}
           onAddFood={() => {

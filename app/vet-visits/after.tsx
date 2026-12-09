@@ -113,7 +113,9 @@ import {
   type RecheckBooking,
   type VetVisitDetail,
   type VisitChannel,
+  newRecordNotLinkedCopy,
 } from '../../lib/vetVisits';
+import type { NewRecordVisitLink } from '../../lib/vetVisitLink';
 import { forgetHeldSwitch, holdSwitch } from '../../lib/visitHeldSwitch';
 
 /**
@@ -1439,12 +1441,17 @@ function ContactAfterScreen() {
     }
   }
 
-  async function handleRegimenAdded(regimen: Regimen) {
+  async function handleRegimenAdded(regimen: Regimen, visitLink: NewRecordVisitLink | null) {
     setSheet(null);
-    // ASKED OF THE RECORD, not asserted (CUL-825). `startRegimen` throws when the
-    // link is refused, so reaching here should mean the link landed — but "should"
-    // is the word this rule exists to delete, and a line claiming provenance the row
-    // does not hold would be the moment lying about where a prescription came from.
+    // CUL-3053: a start day this visit may not claim saves the course on its own, and
+    // the owner is told why (the line below then reads "started", from the record).
+    const notLinked = newRecordNotLinkedCopy(visitLink);
+    if (notLinked) Alert.alert(notLinked.title, notLinked.body);
+    // ASKED OF THE RECORD, not asserted (CUL-825). `startRegimen` throws for another
+    // pet's or a deleted visit, and since CUL-3053 saves the course unlinked when D3
+    // refuses the claim, so the link may or may not have landed. A line claiming
+    // provenance the row does not hold would be the moment lying about where a
+    // prescription came from.
     //
     // `readActiveCourses` rather than `loadPlan`, because adding a medication cannot
     // have changed the trial — and the list it returns is the one this row is about,
@@ -1453,7 +1460,9 @@ function ContactAfterScreen() {
     if (!petId) return;
     const courses = await readActiveCourses(petId);
     const written = courses.find((c) => c.id === regimen.id);
-    setStartedHere((prev) => new Set([...prev, regimen.id]));
+    // Only a course that carries the link is "started here": on a contact that set renders
+    // the inert "linked to this call" row, which a course D3 refused does not earn (CUL-3053).
+    if (written?.vetVisitId) setStartedHere((prev) => new Set([...prev, regimen.id]));
     if (scopedReopen) {
       // The new course names this visit, so it joins the reopened plan; nothing else does.
       const own = ownCourses(courses);
@@ -1476,8 +1485,11 @@ function ContactAfterScreen() {
     setCourses((prev) => mergePlanCourses(prev, courses, settledCourseIds.current));
   }
 
-  async function handleTrialStarted(trialId: string) {
+  async function handleTrialStarted(trialId: string, visitLink: NewRecordVisitLink | null) {
     setSheet(null);
+    // CUL-3053: as for a course above.
+    const notLinked = newRecordNotLinkedCopy(visitLink);
+    if (notLinked) Alert.alert(notLinked.title, notLinked.body);
     // The switch is on the record now; nothing is held for the visit page to name.
     if (visitIdRef.current) void forgetHeldSwitch(visitIdRef.current);
     setTrialVerdict((prev) => prev ?? 'keep');

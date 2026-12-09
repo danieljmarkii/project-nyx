@@ -155,7 +155,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockedGetActive.mockResolvedValue(null);
   mockedEnd.mockResolvedValue(undefined);
-  mockedStart.mockResolvedValue('trial-new');
+  mockedStart.mockResolvedValue({ id: 'trial-new', visitLink: null });
   // Default: the cache holds no protein for the picked foods, so the row renders
   // its empty state. Tests that need a derived value or a mismatch override this.
   mockedProteins.mockResolvedValue({});
@@ -198,7 +198,7 @@ describe('StartTrialModal — starting a fresh trial', () => {
     // returned it and this modal dropped it on the floor; VV-4's after-visit screen
     // has to name the trial it just linked to the visit, and cannot go looking for
     // "the active one" (a second trial started elsewhere would answer that query).
-    expect(screen.props.onStarted).toHaveBeenCalledWith('trial-new');
+    expect(screen.props.onStarted).toHaveBeenCalledWith('trial-new', null);
 
     // Real day math: a trial started today is day 1 (the inclusive convention).
     expect(screen.getByText('Pixel is on day 1')).toBeTruthy();
@@ -296,7 +296,7 @@ describe('StartTrialModal — end-and-continue ordering', () => {
     expect(mockedEnd).toHaveBeenCalledTimes(1);
     // The record was asked again before starting — not assumed free.
     expect(mockedGetActive).toHaveBeenCalledTimes(2);
-    expect(screen.props.onStarted).toHaveBeenCalledWith('trial-new');
+    expect(screen.props.onStarted).toHaveBeenCalledWith('trial-new', null);
     // CUL-2012 — the other phone COMPLETED it; the owner's stopped-early reason is
     // not on the record, so it is said once rather than dropped.
     expect(alertSpy).toHaveBeenCalledTimes(1);
