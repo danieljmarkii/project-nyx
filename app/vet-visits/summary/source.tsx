@@ -91,6 +91,7 @@ function SourceScreenOn() {
   const heads = sourceHeads(parsed?.pointer.source ?? 'notes', date, fileDoc ? visitDocumentLabel(fileDoc) : null, filePage);
 
   let view: SourceViewProps | null = null;
+  let questionUnread = false;
   if (parsed && detail) {
     const p = parsed.pointer;
     if (p.source === 'notes') {
@@ -104,9 +105,15 @@ function SourceScreenOn() {
         onMarkLayout: (y) => scrollRef.current?.scrollTo({ y, animated: !reducedMotionNow() }),
       };
     } else if (p.source === 'question') {
-      if (questions) {
-        const q = questions.find((x) => x.id === p.question_id) ?? null;
+      // Every list the summary read first; the visit page's list (a subset of it) second, which
+      // is also all a failed read leaves. A failed read that cannot find it never says removed.
+      const q = questions?.find((x) => x.id === p.question_id)
+        ?? detail.questions.find((x) => x.id === p.question_id)
+        ?? null;
+      if (q || questions) {
         view = { kind: 'question', heading: parsed.heading, says: parsed.says, question: q?.text ?? null, answer: q?.answer?.trim() ? q.answer : null };
+      } else if (questions === null) {
+        questionUnread = true;
       }
     } else if (groupId !== undefined) {
       const href = fileSourceHref(p, groupId);
@@ -127,7 +134,7 @@ function SourceScreenOn() {
         <ThemedText variant="label" style={styles.eyebrow}>{heads.eyebrow}</ThemedText>
         <ThemedText variant="heading" style={styles.title} accessibilityRole="header" testID="source-title">{heads.title}</ThemedText>
         {view ? <SourceView {...view} /> : null}
-        {!parsed || questions === null ? (
+        {!parsed || questionUnread ? (
           <ThemedText variant="bodyStrong" style={styles.title} testID="source-reopen">{SOURCE_REOPEN}</ThemedText>
         ) : null}
         {parsed && detail === null ? (
