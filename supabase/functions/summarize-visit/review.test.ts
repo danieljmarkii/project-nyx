@@ -407,10 +407,10 @@ Deno.test('the web address shapes the paperwork screen let through are screened;
     // An OCR space after the dot.
     ['call 24hr. com tonight', 'call 24hr[removed] tonight'],
     ['see happypaws. com', 'see [removed]'],
-    ['ER: 24HR. COM', 'ER: 24HR[removed]'],
-    // Endings on neither list: a path, two dots, or an ending no English word shares.
-    ['see happypaws.qq/book', 'see [removed]'],
+    // Endings on neither list: two dots and a country ending, or an ending no English word shares.
+    ['see portal.happypaws.qq/book', 'see [removed]'],
     ['book at portal.happypaws.qq tonight', 'book at [removed] tonight'],
+    ['BOOK AT PORTAL.HAPPYPAWS.QQ', 'BOOK AT [removed]'],
     ['see happypaws.xyz', 'see [removed]'],
     ['see HAPPYPAWS.DEV', 'see [removed]'],
     ['see happypaws.vet.br', 'see [removed]'],
@@ -434,14 +434,23 @@ Deno.test('the web address shapes the paperwork screen let through are screened;
     // Missing spaces and abbreviations an unlisted ending must never cut.
     'Call if not better.then call us', 'give q12h.then recheck', 'e.g.the cat', 'Recheck p.m.call us',
     'Ask vs.Dr.Lee about it', 'x-ray.then call', 'cada 12 h.de la tarde',
+    // Privacy review pass 1: a list after a missing space, one-letter abbreviations, capitals.
+    'Call if vomiting.blood/mucus appears', 'Call if lethargic.vomiting/diarrhea', 'CALL IF SEIZURE.COLLAPSE/PALE GUMS',
+    'Call if limp.Sore/swollen', 'Call if gums pale.grey/blue', 'Call if vomiting.i.e.blood', 'Call ER if pale gums.e.g.white/grey',
+    'Call if not eating by 8a.m.tomorrow', 'Give at 8a.m.call if vomits', 'Call if lethargic.vomiting.diarrhea',
+    'CALL IF VOMITING. NET WEIGHT LOSS 2KG', 'CALL IF VOMITING. COM', 'Call if not eating. net weight dropped',
   ]) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
   // A Capitalised word after a cut host is the next sentence, kept.
   assertEquals(redactFile('Call 24hr.com.Then call us'), 'Call 24hr[removed].Then call us')
-  // A spaced tablet count never hides a phone number's digits.
-  assert(screensFile('Call 555-123-4567 tabs'))
+  // A tablet count never hides a phone number's or a card's digits.
+  for (const q of [
+    'Call 555-123-4567 tabs', 'Call 555-123-4567tabs today', 'Call 555.123.4567tabs', 'Call 5551234567tabs',
+    'Call 555 123 4567tab', 'Call 555-123-4567caps', 'Card 4111 1111 1111 1111tabs',
+  ]) assert(screensFile(q), q)
+  assertEquals(redactFile('Call +44 20 7946 0958tabs today'), 'Call [removed]tabs today')
 })
 
 Deno.test('a call sentence past the quote cap is cut on a space, never through a number (CUL-3029)', async () => {

@@ -120,13 +120,13 @@ const WORD_ENDING_HOSTS: readonly RegExp[] = [
   // One dot, Capitalised ending: only after a label that starts with a capital or a digit.
   new RegExp(`\\b${OPENER}[A-Z0-9][A-Za-z0-9_-]*\\.(?:${capitalised})\\b`),
 ]
-// An ending on neither list (CUL-3065), screened where only a web address takes the shape: a
-// path, or two or more dots with a first label of two characters or more ("e.g.the" and
-// "p.m.call" are a missing space). A Capitalised last label is a sentence start ("vs.Dr.Lee").
-// One dot and an unlisted ending ("better.then", "q12h.then") stays: it is a missing space.
+// An ending on neither list (CUL-3065), screened only where a missing space cannot take the shape:
+// two or more dots, every label two characters or more ("i.e.blood", "8a.m.tomorrow" are words),
+// and a two-letter country ending in lowercase or capitals ("vs.Dr.Lee" is a sentence). One dot
+// and an unlisted ending stays, path or not: "vomiting.blood/mucus" is a missing space before a
+// list, and "lethargic.vomiting.diarrhea" ends on a word, not a country.
 const UNLISTED_HOSTS: readonly RegExp[] = [
-  new RegExp(`\\b${OPENER}(?:${L}+\\.)+[a-z]{2,24}\\/\\S*`, 'i'),
-  new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)[A-Za-z0-9_-]{2,}\\.(?:[A-Za-z0-9_-]+\\.)+(?:[a-z]{2,24}|[A-Z]{2,24})\\b`),
+  new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)[A-Za-z0-9_-]{2,}\\.(?:[A-Za-z0-9_-]{2,}\\.)+(?:[a-z]{2}|[A-Z]{2})\\b(?:\\/\\S*)?`),
 ]
 
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
@@ -176,13 +176,14 @@ export const FILE_SCREENS: readonly RegExp[] = [
 export const FILE_REASSURANCE = /\b(?:healthy|normal|normally|fine|okay|ok|well|all clear|clear|no concerns?|nothing (?:to worry|concerning|of concern)|unremarkable|wnl|within (?:normal )?limits|no abnormalit(?:y|ies)|routine|sounds? good|looks? good|bar|nsf|negative|stable|resolved|no evidence|sano|sana|saludable|bien|todo bien|sin problemas?|normalidad)\b/i
 
 // A number with its unit, which a call line must keep: a temperature, a weight, a dose, a
-// duration, a percentage. A tablet count is held only when glued ("0.5tab"), so a spaced
-// count never hides a phone number's last digits from the phone screen.
-const MEASURE = /\d+(?:[.,]\d+)?(?:\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mcg\b|ml\b|mL\b|%|hrs?\b|hours?\b|days?\b|d\b|weeks?\b|wks?\b|months?\b|mins?\b|minutes?\b|times?\b|x\b)|(?:tabs?|tablets?|pills?|caps?|capsules?)\b)/gi
+// duration, a percentage. A tablet count is held only glued, two digits at most and never
+// continuing a run of digits ("0.5tab"), so "555-123-4567tabs" stays in view of the phone
+// screen (privacy review, CUL-3065).
+const MEASURE = /\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mcg\b|ml\b|mL\b|%|hrs?\b|hours?\b|days?\b|d\b|weeks?\b|wks?\b|months?\b|mins?\b|minutes?\b|times?\b|x\b)|(?<!\d[\s().+-]*)\d{1,2}(?:[.,]\d+)?(?:tabs?|tablets?|pills?|caps?|capsules?)\b/gi
 
-// A web address an OCR pass broke after its dot ("24hr. com"). Only the three endings that are
-// no sentence's opening word, in lowercase or capitals (CUL-3065).
-const SPACED_ENDING = /(?<=[A-Za-z0-9_\u0000-])\.\s(?=(?:com|org|net|COM|ORG|NET)\b)/g
+// A web address an OCR pass broke after its dot ("24hr. com"). Only `com` and `org`, and only in
+// lowercase: capitals and "net" open sentences ("VOMITING. NET WEIGHT LOSS") (CUL-3065).
+const SPACED_ENDING = /(?<=[A-Za-z0-9_\u0000-])\.\s(?=(?:com|org)\b)/g
 
 function withoutMeasures(quote: string): { text: string; held: string[] } {
   const held: string[] = []
