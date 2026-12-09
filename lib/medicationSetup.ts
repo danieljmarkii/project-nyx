@@ -146,7 +146,8 @@ export interface StartRegimenInput {
  * A regimen is one row, so the INSERT is atomic on its own. The transaction (CUL-3053)
  * puts the visit claim's read and the INSERT back to back in one unit, and it waits for
  * any transaction already open (a sync pull) instead of colliding with it
- * (`withOwnTransactionAsync`, CUL-3057), so the save rides through a pull. It does NOT
+ * (`withOwnTransactionAsync`, CUL-3057), so the save rides through a pull already open. A
+ * writer that BEGINs while this one is open still rolls it back (`lib/db.ts`, CUL-2955). It does NOT
  * isolate the read: expo-sqlite's transaction is not exclusive, so a visit a hydration
  * writes outside a transaction between the read and the INSERT is not seen. The window is
  * the two statements, and a link once written is not re-judged (`lib/visitClaim.ts`).

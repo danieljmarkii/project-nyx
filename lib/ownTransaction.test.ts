@@ -185,6 +185,31 @@ describe('startDietTrial while a sync pull holds a transaction', () => {
   });
 });
 
+describe('the claim reads the rows the pull committed', () => {
+  it('a pull that lands the NEXT visit while the save waits: the link is refused', async () => {
+    mockEngine.raw!.exec(`DELETE FROM vet_visits WHERE id = 'visit-nov'`);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const pull = getDb().withTransactionAsync(async () => {
+      await held;
+      await getDb().runAsync(
+        `INSERT INTO vet_visits (id, pet_id, visited_at, deleted_at) VALUES ('visit-nov', 'pet-1', '2026-11-14', NULL)`,
+      );
+    });
+    const course = startRegimen({ petId: 'pet-1', payload: regimen('2026-12-01'), vetVisitId: 'visit-sep' });
+    const diet = startDietTrial(trial('2026-12-01', 'visit-sep'));
+    await tick();
+    release();
+    await pull;
+    const [c, d] = await Promise.all([course, diet]);
+
+    expect(c.visitLink).toMatchObject({ linked: false, verdict: { reason: 'started_after_visit' } });
+    expect(d.visitLink).toMatchObject({ linked: false, verdict: { reason: 'started_after_visit' } });
+    expect(rows('SELECT vet_visit_id FROM medications WHERE id = ?', c.id)).toEqual([{ vet_visit_id: null }]);
+    expect(rows('SELECT vet_visit_id FROM diet_trials WHERE id = ?', d.id)).toEqual([{ vet_visit_id: null }]);
+  });
+});
+
 describe('withOwnTransactionAsync past its ceiling', () => {
   it('throws, writes nothing, and leaves the open transaction alone', async () => {
     const pull = holdPull();
