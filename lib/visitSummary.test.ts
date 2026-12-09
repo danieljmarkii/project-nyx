@@ -31,6 +31,9 @@ import {
   sendSetOf,
   tickRowsFor,
   type LocalVisitFile,
+  type PdfPlan,
+  decodePlan,
+  mayOffer,
 } from './visitSummary';
 import { sentToLine } from '../constants/visitSummaryCopy';
 import { summaryFixture } from '../components/visitSummary/fixtures.testutil';
@@ -96,7 +99,7 @@ describe('findQuoteSpan: a quote is found again by its words, never its stored o
 });
 
 describe('the sheet: a tick always means sent (the PM\'s reaction to round 6: A)', () => {
-  it('ticks everything sendable by default; a PDF and an unuploaded file are unticked with a fixed reason', () => {
+  it('ticks everything sendable by default; a PDF the plan has not answered and an unuploaded file are unticked with a fixed reason', () => {
     const rows = tickRowsFor({
       notes: 'Some notes',
       questionCount: 2,
@@ -104,8 +107,48 @@ describe('the sheet: a tick always means sent (the PM\'s reaction to round 6: A)
     });
     const ticked = defaultTicks(rows);
     expect([...ticked]).toEqual(['notes', 'questions', 'file:a']);
-    expect(blockOf(rows[3], rows, ticked)).toEqual({ kind: 'fixed', reason: 'pdf' });
+    expect(blockOf(rows[3], rows, ticked)).toEqual({ kind: 'fixed', reason: 'pdf_checking' });
     expect(blockOf(rows[4], rows, ticked)).toEqual({ kind: 'fixed', reason: 'not_uploaded' });
+  });
+
+  it('a PDF the plan clears is ticked by the same rule as a photo; a refused one keeps its reason (CUL-3029)', () => {
+    const files = [photo('a'), photo('b', 1, { kind: 'pdf' }), photo('c', 1, { kind: 'pdf' })];
+    const pdfPlans = new Map<string, PdfPlan>([
+      ['b-p0', { pictures: 10, pageCount: 40, pagesRead: 10 }],
+      ['c-p0', { refusal: 'pdf_locked' }],
+    ]);
+    const rows = tickRowsFor({ notes: null, questionCount: 0, files, pdfPlans });
+    const ticked = defaultTicks(rows);
+    expect([...ticked]).toEqual(['file:a', 'file:b']);
+    expect(blockOf(rows[2], rows, ticked)).toEqual({ kind: 'fixed', reason: 'pdf_locked' });
+    // The foot names the pages sent.
+    expect(sendSetOf(rows, ticked).fileTitles).toEqual(['File a', 'File b pages 1 to 10']);
+    expect(mayOffer(rows[1])).toBe(true);
+    expect(mayOffer(rows[2])).toBe(false);
+  });
+
+  it('a PDF counts its pictures, pieces included, against the 20, and is held back whole past it', () => {
+    const files = [photo('a', 14), photo('b', 1, { kind: 'pdf' })];
+    const pdfPlans = new Map<string, PdfPlan>([['b-p0', { pictures: 9, pageCount: 3, pagesRead: 3 }]]);
+    const rows = tickRowsFor({ notes: null, questionCount: 0, files, pdfPlans });
+    const ticked = defaultTicks(rows);
+    expect([...ticked]).toEqual(['file:a']);
+    expect(blockOf(rows[1], rows, ticked)).toEqual({ kind: 'pictures', pages: 9, pieces: true });
+  });
+
+  it('the plan decoder fails closed on a body it does not recognise', () => {
+    expect(decodePlan({ ok: true, plan: { pdfs: [{ document_id: 'x', pictures: 2, page_count: 2, pages_read: 2 }] } }))
+      .toEqual(new Map([['x', { pictures: 2, pageCount: 2, pagesRead: 2 }]]));
+    expect(decodePlan({ ok: true, plan: { pdfs: [{ document_id: 'x', refusal: 'something_new' }] } }))
+      .toEqual(new Map([['x', { refusal: 'file_unreadable' }]]));
+    expect(decodePlan({ ok: true, plan: { pdfs: [{ document_id: 'x', pictures: 0, page_count: 2, pages_read: 2 }] } })).toBeNull();
+    expect(decodePlan({ ok: false, reason: 'consent_needed' })).toBeNull();
+  });
+
+  it('a file line from a PDF opens the document at its page', () => {
+    expect(fileSourceHref({ source: 'file', document_id: 'd', page: 3 }, 'g')).toBe('/vet-document/g?page=3');
+    expect(fileSourceHref({ source: 'file', document_id: 'd' }, 'g')).toBe('/vet-document/g');
+    expect(fileSourceHref({ source: 'file', document_id: 'd', page: 0 }, 'g')).toBe('/vet-document/g');
   });
 
   it('offers no notes row for empty notes and no questions row for none', () => {
@@ -116,7 +159,7 @@ describe('the sheet: a tick always means sent (the PM\'s reaction to round 6: A)
     const rows = tickRowsFor({ notes: null, questionCount: 0, files: [photo('a', 14), photo('b', 9)] });
     const ticked = defaultTicks(rows);
     expect([...ticked]).toEqual(['file:a']);
-    expect(blockOf(rows[1], rows, ticked)).toEqual({ kind: 'pictures', pages: 9 });
+    expect(blockOf(rows[1], rows, ticked)).toEqual({ kind: 'pictures', pages: 9, pieces: false });
     expect(blockOf(rows[1], rows, new Set())).toBeNull();
   });
 

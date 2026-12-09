@@ -250,11 +250,11 @@ Deno.test('fixture 7: a 40 page record sends pages 1 to 10, and the sheet and th
   assertEquals(labels.at(-1), 'File 1, page 10:')
   assertEquals(r.body.summary.files[0].notes, [pdfPagesRead(10, 40)])
   assertEquals(r.body.summary.gaps.heading, 'Not in what was read')
-  assert(r.body.summary.gaps.leftOut.includes('History, pages 11 to 40'))
+  assertEquals(r.body.summary.gaps.pagesNotRead, ['History, pages 11 to 40'])
   // A later read draws the same, from the stored manifest alone.
   const again = await call(state, { action: 'read', visit_id: VISIT })
   assertEquals(again.body.summary.files[0].notes, [pdfPagesRead(10, 40)])
-  assert(again.body.summary.gaps.leftOut.includes('History, pages 11 to 40'))
+  assertEquals(again.body.summary.gaps.pagesNotRead, ['History, pages 11 to 40'])
   assertEquals(again.renders.length, 0, 'reading a stored summary renders nothing')
 })
 

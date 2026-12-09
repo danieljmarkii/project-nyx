@@ -260,7 +260,8 @@ export interface DrawnSummary {
   /** `notes` are fixed lines about what a PDF's pictures could not carry (pdfLines). */
   files: { group_id: string; title: string; lines: DrawnLine[]; notes: string[] }[]
   noted: DrawnLine[]
-  gaps: { heading: string; items: string[]; leftOut: string[]; end: string } | null
+  /** `leftOut`: files not read. `pagesNotRead`: a long PDF's pages past 10, "History, pages 11 to 40". */
+  gaps: { heading: string; items: string[]; leftOut: string[]; pagesNotRead: string[]; end: string } | null
   footer: string
   /** What the visit page's card may show. Never an opinion (I8). */
   card: { headline: string; callQuote: string | null; tally: DrawnSummary['tally'] }
@@ -395,15 +396,14 @@ export function drawSummary(input: DrawInput): DrawnSummary {
       !named.some((n) => l.quote.toLowerCase().includes(n)))) {
     items.push(GAP_ANY_MEDICINE)
   }
-  // Left out: every file not read, and the pages past 10 of every PDF that was (§4.2 item 7).
-  const leftOutTitles = [
-    ...input.filesLeftOut.map((f) => f.title),
-    ...input.filesRead.filter((f) => f.pdf && f.pdf.pagesRead < f.pdf.pageCount)
-      .map((f) => pdfPagesLeftOut(f.title, f.pdf!.pagesRead, f.pdf!.pageCount)),
-  ]
-  const partial = leftOutTitles.length > 0 || !input.notesRead || !input.questionsRead
-  const gaps = items.length > 0 || leftOutTitles.length > 0
-    ? { heading: partial ? COPY.gapsPartial : COPY.gaps, items, leftOut: leftOutTitles, end: COPY.gapEnd }
+  // Not in what was read: every file not read, and the pages past 10 of every PDF that was
+  // (§4.2 item 7: "names it whenever a file was left out or a PDF was cut at page 10").
+  const leftOutTitles = input.filesLeftOut.map((f) => f.title)
+  const pagesNotRead = input.filesRead.filter((f) => f.pdf && f.pdf.pagesRead < f.pdf.pageCount)
+    .map((f) => pdfPagesLeftOut(f.title, f.pdf!.pagesRead, f.pdf!.pageCount))
+  const partial = leftOutTitles.length > 0 || pagesNotRead.length > 0 || !input.notesRead || !input.questionsRead
+  const gaps = items.length > 0 || leftOutTitles.length > 0 || pagesNotRead.length > 0
+    ? { heading: partial ? COPY.gapsPartial : COPY.gaps, items, leftOut: leftOutTitles, pagesNotRead, end: COPY.gapEnd }
     : null
 
   const empty = input.notesRead && found.length === 0 && decided.length === 0 ? COPY.empty : null

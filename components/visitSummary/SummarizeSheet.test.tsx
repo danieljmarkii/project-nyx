@@ -3,7 +3,7 @@
 
 import { fireEvent, render } from '@testing-library/react-native';
 import { SummarizeSheet } from './SummarizeSheet';
-import { rowHistory, tickRowsFor, type LocalVisitFile, type SummaryPrevious } from '../../lib/visitSummaryModel';
+import { rowHistory, tickRowsFor, type LocalVisitFile, type PdfPlan, type SummaryPrevious } from '../../lib/visitSummaryModel';
 
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
@@ -11,8 +11,8 @@ const file = (groupId: string, title: string, extra: Partial<LocalVisitFile> = {
   groupId, title, ids: [`${groupId}-1`], pages: 1, kind: 'photo', uploaded: true, ...extra,
 });
 
-function renderSheet(files: LocalVisitFile[], onSummarize = jest.fn()) {
-  const rows = tickRowsFor({ notes: 'x'.repeat(2290), questionCount: 2, files });
+function renderSheet(files: LocalVisitFile[], onSummarize = jest.fn(), pdfPlans?: ReadonlyMap<string, PdfPlan>) {
+  const rows = tickRowsFor({ notes: 'x'.repeat(2290), questionCount: 2, files, pdfPlans });
   const utils = render(
     <SummarizeSheet
       visible
@@ -41,12 +41,27 @@ describe('SummarizeSheet', () => {
     );
   });
 
-  it('a PDF is drawn unticked and dimmed, its reason read in the same stop, and left out of the foot', () => {
+  it('a PDF the plan has not answered is drawn unticked and dimmed, "Checking", and left out of the foot', () => {
     const { getByTestId } = renderSheet([file('g1', 'Lab results', { kind: 'pdf' })]);
     const row = getByTestId('tick-file:g1');
     expect(row.props.accessibilityState).toEqual({ checked: false, disabled: true });
-    expect(row.props.accessibilityLabel).toBe("Lab results, Can't be read yet: PDFs are coming., dimmed");
+    expect(row.props.accessibilityLabel).toBe('Lab results, Checking this PDF., dimmed');
     expect(getByTestId('summarize-sheet-foot').props.children).not.toContain('Lab results');
+  });
+
+  it('B3: a long PDF says pages 1 to 10 of N before the tap, in its row and in the foot (CUL-3029)', () => {
+    const plans = new Map<string, PdfPlan>([['g1-1', { pictures: 10, pageCount: 14, pagesRead: 10 }]]);
+    const { getByTestId } = renderSheet([file('g1', 'Lab results', { kind: 'pdf' })], jest.fn(), plans);
+    expect(getByTestId('tick-file:g1').props.accessibilityLabel).toBe('Lab results, PDF · pages 1 to 10 of 14, ticked');
+    expect(getByTestId('summarize-sheet-foot').props.children).toContain('Lab results pages 1 to 10');
+  });
+
+  it('B3: a locked PDF is held back with its reason, sent nowhere', () => {
+    const plans = new Map<string, PdfPlan>([['g1-1', { refusal: 'pdf_locked' }]]);
+    const { getByTestId, onSummarize } = renderSheet([file('g1', 'X-ray report', { kind: 'pdf' })], jest.fn(), plans);
+    expect(getByTestId('tick-file:g1').props.accessibilityLabel).toBe("X-ray report, Can't be read: it's locked with a password., dimmed");
+    fireEvent.press(getByTestId('summarize-sheet-go'));
+    expect(onSummarize.mock.calls[0][0].document_ids).toEqual([]);
   });
 
   it('unticking a row takes it out of the foot and out of what Summarize sends', () => {
@@ -68,8 +83,8 @@ describe('SummarizeSheet', () => {
   });
 
   it('a reason takes no line limit (build rule 3)', () => {
-    const { getByText } = renderSheet([file('g1', 'Lab results', { kind: 'pdf' })]);
-    expect(getByText("Can't be read yet: PDFs are coming.").props.numberOfLines).toBeUndefined();
+    const { getByText } = renderSheet([file('g1', 'Lab results', { kind: 'pdf' })], jest.fn(), new Map([['g1-1', { refusal: 'pdf_unsupported' }]]));
+    expect(getByText("Can't be read: this kind of PDF form isn't supported.").props.numberOfLines).toBeUndefined();
   });
 });
 

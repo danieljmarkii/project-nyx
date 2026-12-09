@@ -1,6 +1,6 @@
 # Visit summary: requirements
 
-**Version:** 1.0 · **Last Updated:** 2026-12-08 · 🌱 living
+**Version:** 1.1 · **Last Updated:** 2026-12-09 · 🌱 living
 **Status:** ruled for build, dark. One ruling open (§12).
 **Mock:** `docs/culprit-visit-summary-mockups.html` (round 5, exploratory). A build ready round is row 05's first deliverable.
 **Discovery:** `docs/visit-summary-discovery-2026-11.md` and the briefs it names in `docs/research/`. Rulings: [CUL-2782](https://linear.app/projectnyx/issue/CUL-2782).
@@ -94,6 +94,7 @@ Evidence: `docs/research/2026-12-visit-summary-pdf-support.md`. The route is §1
 
 - A file is routed by what its bytes are, never by its stored type. A mismatch is refused.
 - Limits, enforced before anything is sent and apart from the usage cap: 15 MiB per PDF; 10 pages read per PDF; 20 page pictures per summary; 6 files per summary.
+- **A page too small to read is read in pieces** (the PM's ruling (a) on [CUL-3046](https://linear.app/projectnyx/issue/CUL-3046), 2026-12-08). A page the renderer flags as small print is drawn closer and cut into overlapping pieces, and **each piece counts as one of the 20 pictures**. A page still small at the closest scale is read and named on the sheet as small print. Every filled form box is counted and named, since a picture clips a long value. The usage cap stays one count per summary; the 20 is what is counted per page and piece, and an unknown count refuses the summary (the PM's go on [CUL-3029](https://linear.app/projectnyx/issue/CUL-3029), reading a).
 - A longer PDF is read to page 10 and the sheet and the file's section both say "pages 1 to 10 of *N*". Never silent.
 - Password protected, broken and empty PDFs are refused with a reason and plain words, nothing is sent, and the cap is not charged.
 - A line from a PDF names its page, and opens the PDF at that page.
@@ -101,7 +102,7 @@ Evidence: `docs/research/2026-12-visit-summary-pdf-support.md`. The route is §1
 - Only the pages read are sent. Nothing is sent through a file upload API; content travels inline in the one request.
 - When the picture limit is reached before every ticked file is read, the sheet says which files and pages will be read, before the owner taps.
 - A multi page group is read whole or not at all.
-- The sheet's "what is sent" line is true for the route built, and the spec for that route names what happens to a PDF's metadata, embedded files, form values and hidden text: dropped, or sent.
+- The sheet's "what is sent" line is true for the route built, and the spec for that route names what happens to a PDF's metadata, embedded files, form values and hidden text: dropped, or sent. **Built (PR-08b): pictures of the pages only.** Metadata, embedded files, a sticky note's words and any text that lives only in the text layer (white, invisible, off the page) are never sent; form values are sent only as far as the picture shows them. The summary names the embedded files, notes and filled boxes it could not read.
 
 ### 4.5 States
 

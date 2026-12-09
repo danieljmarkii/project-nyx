@@ -11,6 +11,7 @@ import {
   DELETE_SUMMARY,
   LINE_FROM_NOTES,
   LINE_YOU_NOTED,
+  PAGES_NOT_READ,
 } from '../../constants/visitSummaryCopy';
 import { quotedWords, type DrawnSummary, type OpenedLine, type SummaryPointer } from '../../lib/visitSummaryModel';
 
@@ -109,7 +110,7 @@ export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, o
       ) : null}
 
       {summary.files.map((f, fi) => (
-        <LineSection key={f.group_id} title={`From ${f.title}`} lines={f.lines} onOpenLine={onOpenLine} idPrefix={`file-${fi}`} />
+        <LineSection key={f.group_id} title={`From ${f.title}`} lines={f.lines} notes={f.notes} onOpenLine={onOpenLine} idPrefix={`file-${fi}`} />
       ))}
 
       <LineSection title={SECTION.noted} lines={summary.noted} onOpenLine={onOpenLine} idPrefix="noted" />
@@ -119,6 +120,9 @@ export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, o
           <SectionLabel label={summary.gaps.heading} header />
           {summary.gaps.leftOut.map((t) => (
             <ThemedText key={`left-${t}`} variant="body" style={styles.fixed}>{`${t} was left out.`}</ThemedText>
+          ))}
+          {(summary.gaps.pagesNotRead ?? []).map((t) => (
+            <ThemedText key={`cut-${t}`} variant="body" style={styles.fixed}>{`${t} ${PAGES_NOT_READ}`}</ThemedText>
           ))}
           {summary.gaps.items.map((g) => (
             <ThemedText key={g} variant="body" style={styles.fixed}>{`${g}.`}</ThemedText>
@@ -195,15 +199,20 @@ function Section({ title, count, children, testID, attention = false }: {
   );
 }
 
-function LineSection({ title, lines, onOpenLine, idPrefix }: {
+function LineSection({ title, lines, onOpenLine, idPrefix, notes = [] }: {
   title: string;
   lines: DrawnSummary['found'];
   onOpenLine: (l: OpenedLine) => void;
   idPrefix: string;
+  /** A PDF's fixed lines (CUL-3029): what its pictures could not carry. Drawn even with no line. */
+  notes?: readonly string[];
 }) {
-  if (lines.length === 0) return null;
+  if (lines.length === 0 && notes.length === 0) return null;
   return (
     <Section title={title} count={lines.length} testID={`summary-section-${idPrefix}`}>
+      {notes.map((n) => (
+        <ThemedText key={n} variant="note" style={styles.muted} testID={`summary-file-note-${idPrefix}`}>{n}</ThemedText>
+      ))}
       {lines.map((l, i) => (
         <LineButton
           key={`${idPrefix}-${i}`}

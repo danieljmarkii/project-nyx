@@ -12,6 +12,8 @@ import {
   SOURCE_QUESTION,
   SOURCE_REMOVED,
   SOURCE_SAYS,
+  sourceOpenPdfAt,
+  sourcePdfPage,
 } from '../../constants/visitSummaryCopy';
 import { findQuoteSpan } from '../../lib/visitSummaryModel';
 
@@ -25,7 +27,8 @@ import { findQuoteSpan } from '../../lib/visitSummaryModel';
 // are no longer there draw "These words were removed." over the notes, unmarked (D3).
 //
 // A FILE LINE does not mark words: the page is a picture, so the line says so and opens the file
-// through the one seam (`fileSourceHref`, build rule 11; PR-08b's PDF page view replaces it).
+// through the one seam (`fileSourceHref`, build rule 11). A line from a PDF names its page and
+// opens the PDF there (D2, CUL-3029).
 
 export type SourceViewProps =
   | {
@@ -41,7 +44,14 @@ export type SourceViewProps =
       onMarkLayout?: (y: number) => void;
     }
   | { kind: 'question'; heading: string; says: string; question: string | null; answer: string | null }
-  | { kind: 'file'; heading: string; says: string; onOpenFile: (() => void) | null };
+  | {
+      kind: 'file';
+      heading: string;
+      says: string;
+      /** A line from a PDF: its page, which the button opens the PDF at (D2, CUL-3029). */
+      page?: number;
+      onOpenFile: (() => void) | null;
+    };
 
 export function SourceView(props: SourceViewProps) {
   return (
@@ -132,12 +142,13 @@ function QuestionSource({ question, answer }: Extract<SourceViewProps, { kind: '
   );
 }
 
-function FileSource({ onOpenFile }: Extract<SourceViewProps, { kind: 'file' }>) {
+function FileSource({ onOpenFile, page }: Extract<SourceViewProps, { kind: 'file' }>) {
+  const paged = typeof page === 'number';
   return (
     <View style={styles.block}>
-      <ThemedText variant="note" style={styles.muted}>{SOURCE_FILE_PHOTO}</ThemedText>
+      <ThemedText variant="note" style={styles.muted}>{paged ? sourcePdfPage(page) : SOURCE_FILE_PHOTO}</ThemedText>
       {onOpenFile ? (
-        <PrimaryButton label={SOURCE_OPEN_FILE} variant="secondary" onPress={onOpenFile} testID="source-open-file" />
+        <PrimaryButton label={paged ? sourceOpenPdfAt(page) : SOURCE_OPEN_FILE} variant="secondary" onPress={onOpenFile} testID="source-open-file" />
       ) : (
         <ThemedText variant="bodyStrong" style={styles.removed} testID="source-removed">{SOURCE_REMOVED}</ThemedText>
       )}

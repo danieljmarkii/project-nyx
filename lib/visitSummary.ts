@@ -20,11 +20,19 @@
 // and treats "not found" as removed (§7.4).
 //
 // FILE LINES GO THROUGH ONE SEAM (build rule 11). `fileSourceHref` is the only place a file
-// pointer becomes a route. PR-08b replaces its body with the PDF page view when ruling O1 lands.
+// pointer becomes a route; a PDF line's route carries its page (CUL-3029).
 
 import { supabase } from './supabase';
 import { getDb } from './db';
-import { decodeResponse, type LocalVisitFile, type SendSet, type SummaryPointer, type SummaryResult } from './visitSummaryModel';
+import {
+  decodePlan,
+  decodeResponse,
+  type LocalVisitFile,
+  type PdfPlan,
+  type SendSet,
+  type SummaryPointer,
+  type SummaryResult,
+} from './visitSummaryModel';
 
 export * from './visitSummaryModel';
 
@@ -56,6 +64,21 @@ export async function callSummarizeVisit(
     return decodeResponse(data);
   } catch {
     return { kind: 'failed' };
+  }
+}
+
+/**
+ * The sheet's plan (CUL-3029, B3): each linked PDF's pictures and pages, or why it cannot be read,
+ * by document id, before the tap. The server reads the PDFs; the phone has no PDF reader. Null on
+ * any failure: the sheet then holds every PDF back with its reason, never ticks one on a guess.
+ */
+export async function callSummarizePlan(visitId: string): Promise<Map<string, PdfPlan> | null> {
+  try {
+    const { data, error } = await supabase.functions.invoke('summarize-visit', { body: { action: 'plan', visit_id: visitId } });
+    if (error) return null;
+    return decodePlan(data);
+  } catch {
+    return null;
   }
 }
 
@@ -138,11 +161,14 @@ export async function groupOfDocument(documentId: string, petId: string): Promis
 }
 
 /**
- * Where a file line opens. Today: the file's own page in Vet Files, which shows the photo the
- * line was read from. PR-08b (ruling O1) replaces this with the PDF page view at `page`.
+ * Where a file line opens: the file's own page in Vet Files. A line from a PDF carries its page,
+ * and the document screen opens the PDF there (D2, CUL-3029).
  */
 export function fileSourceHref(pointer: Extract<SummaryPointer, { source: 'file' }>, groupId: string | null): string | null {
-  void pointer.page;
-  return groupId ? `/vet-document/${groupId}` : null;
+  if (!groupId) return null;
+  const page = pointer.page;
+  return typeof page === 'number' && Number.isInteger(page) && page >= 1
+    ? `/vet-document/${groupId}?page=${page}`
+    : `/vet-document/${groupId}`;
 }
 

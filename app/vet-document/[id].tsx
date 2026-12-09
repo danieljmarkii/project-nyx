@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -87,7 +87,11 @@ import { ThemedText } from '../../components/ui/ThemedText';
 //    effect, its library thumbnail) reads with no network from then on. Every
 //    unreachable state on this screen is an honest sentence, never a spinner.
 export default function VetDocumentDetailScreen() {
-  const { id: groupId } = useLocalSearchParams<{ id: string }>();
+  const { id: groupId, page: pageParam } = useLocalSearchParams<{ id: string; page?: string }>();
+  // A visit summary line read from a PDF opens the PDF at its page (D2, CUL-3029). A one-shot
+  // request, consumed in a ref (C-22): it opens the viewer once, never again on a reload.
+  const pdfPageRequest = useRef<number | null>(pdfPageOf(pageParam));
+  const [pdfAtPage, setPdfAtPage] = useState<number | null>(null);
   const pets = usePetStore((s) => s.pets);
   const activePet = usePetStore((s) => s.activePet);
 
@@ -589,6 +593,14 @@ export default function VetDocumentDetailScreen() {
 
   const coverUri = uriFor(detail?.pages[page]);
 
+  useEffect(() => {
+    const at = pdfPageRequest.current;
+    if (at === null || !detail?.isPdf || !coverUri) return;
+    pdfPageRequest.current = null;
+    setPdfAtPage(at);
+    setPdfViewer(true);
+  }, [detail, coverUri]);
+
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Header
@@ -725,14 +737,18 @@ export default function VetDocumentDetailScreen() {
 
           <DocumentPdfViewer
             visible={pdfViewer}
-            uri={coverUri}
+            // The PDF open fragment: the platform viewer starts at the page a summary line names.
+            uri={coverUri && pdfAtPage ? `${coverUri}#page=${pdfAtPage}` : coverUri}
             // B-550 continued. The header fix above is invisible from inside this
             // Modal, and this IS the handover surface for the PDF case — a lab
             // result full-screen is the thing actually turned around to face a vet.
             // So the pet rides in the bar's title too, same resolve-or-stay-silent
             // rule as the header.
             title={documentPet ? `${documentPet.name} · ${detail.title}` : detail.title}
-            onClose={() => setPdfViewer(false)}
+            onClose={() => {
+              setPdfViewer(false);
+              setPdfAtPage(null);
+            }}
           />
 
           <DocumentMoreMenu
@@ -855,3 +871,9 @@ const styles = StyleSheet.create({
     marginTop: theme.space1,
   },
 });
+
+/** A page number from the route, or null: only a whole number from 1 opens at a page. */
+function pdfPageOf(raw: string | string[] | undefined): number | null {
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  return typeof v === 'string' && /^[1-9][0-9]{0,4}$/.test(v) ? Number(v) : null;
+}
