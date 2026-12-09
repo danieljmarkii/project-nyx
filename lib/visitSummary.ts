@@ -20,7 +20,7 @@
 // and treats "not found" as removed (§7.4).
 //
 // FILE LINES GO THROUGH ONE SEAM (build rule 11). `fileSourceHref` is the only place a file
-// pointer becomes a route; a PDF line's route carries its page (CUL-3029).
+// pointer becomes a route; a PDF line's route carries its file and its page (CUL-3029, CUL-3072).
 
 import { supabase } from './supabase';
 import { getDb } from './db';
@@ -163,12 +163,17 @@ export async function groupOfDocument(documentId: string, petId: string): Promis
 /**
  * Where a file line opens: the file's own page in Vet Files. A line from a PDF carries its page,
  * and the document screen opens the PDF there (D2, CUL-3029).
+ *
+ * The route names the FILE as well as the entry (CUL-3072). An entry can hold two PDFs, and a
+ * page number alone is a page of the entry's first one; `doc` is the pointer's own file, which
+ * the document screen finds in the entry before it opens any page.
  */
 export function fileSourceHref(pointer: Extract<SummaryPointer, { source: 'file' }>, groupId: string | null): string | null {
   if (!groupId) return null;
+  const doc = `doc=${encodeURIComponent(pointer.document_id)}`;
   const page = pointer.page;
   return typeof page === 'number' && Number.isInteger(page) && page >= 1
-    ? `/vet-document/${groupId}?page=${page}`
-    : `/vet-document/${groupId}`;
+    ? `/vet-document/${groupId}?${doc}&page=${page}`
+    : `/vet-document/${groupId}?${doc}`;
 }
 

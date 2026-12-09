@@ -146,9 +146,19 @@ describe('the sheet: a tick always means sent (the PM\'s reaction to round 6: A)
   });
 
   it('a file line from a PDF opens the document at its page', () => {
-    expect(fileSourceHref({ source: 'file', document_id: 'd', page: 3 }, 'g')).toBe('/vet-document/g?page=3');
-    expect(fileSourceHref({ source: 'file', document_id: 'd' }, 'g')).toBe('/vet-document/g');
-    expect(fileSourceHref({ source: 'file', document_id: 'd', page: 0 }, 'g')).toBe('/vet-document/g');
+    expect(fileSourceHref({ source: 'file', document_id: 'd', page: 3 }, 'g')).toBe('/vet-document/g?doc=d&page=3');
+    expect(fileSourceHref({ source: 'file', document_id: 'd' }, 'g')).toBe('/vet-document/g?doc=d');
+    expect(fileSourceHref({ source: 'file', document_id: 'd', page: 0 }, 'g')).toBe('/vet-document/g?doc=d');
+  });
+
+  it('names the pointer\'s own file, so the second PDF in an entry is never read as the first (CUL-3072)', () => {
+    const first = fileSourceHref({ source: 'file', document_id: 'pdf-1', page: 2 }, 'g');
+    const second = fileSourceHref({ source: 'file', document_id: 'pdf-2', page: 2 }, 'g');
+    expect(first).toBe('/vet-document/g?doc=pdf-1&page=2');
+    expect(second).toBe('/vet-document/g?doc=pdf-2&page=2');
+    expect(first).not.toBe(second);
+    // An id is a value in the query, never a second parameter.
+    expect(fileSourceHref({ source: 'file', document_id: 'a&page=9' }, 'g')).toBe('/vet-document/g?doc=a%26page%3D9');
   });
 
   it('offers no notes row for empty notes and no questions row for none', () => {
@@ -284,7 +294,7 @@ describe('the owner\'s delete (§7.4)', () => {
 
 describe('build rule 11: the one seam for a file line', () => {
   it('opens the file\'s page in Vet Files, or nothing when the file is gone', () => {
-    expect(fileSourceHref({ source: 'file', document_id: 'd' }, 'g1')).toBe('/vet-document/g1');
+    expect(fileSourceHref({ source: 'file', document_id: 'd' }, 'g1')).toBe('/vet-document/g1?doc=d');
     expect(fileSourceHref({ source: 'file', document_id: 'd', page: 3 }, null)).toBeNull();
   });
 });
