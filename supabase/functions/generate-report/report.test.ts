@@ -14,6 +14,7 @@
 
 import { strict as assert } from 'node:assert'
 import { kgToLbsNum, lbsToKg } from '../../../lib/weightUnits.ts'
+import type { EngineFlags } from '../_shared/engineFlags.ts'
 import {
   assembleReport,
   burdenTierFromCard,
@@ -7087,4 +7088,39 @@ Deno.test('CUL-2715 adv 2 — a trial-diet treat logged before the first meal da
   assert.ok(!grades.some((g) => g.rating === 'some'), `the early treat is outside the fact's range: ${JSON.stringify(grades)}`)
   const box = refusalCallout(snap)
   assert.ok(!/ate some/.test(box), box)
+})
+
+// ── Visit summary PR-15 (CUL-3036): the S4 split in the report's own detection (CUL-3054) ──
+// The report runs its own detection, so it takes the Signal's rule on the same key: a course a
+// summary made with no dose logged builds no confounder window; every other section still reads
+// it. Flag off (or a dose pull that did not read to the end) is the shipped report.
+Deno.test('Visit summary PR-15 — a dose-less summary course builds no confounder window under engines_v3_visit_origin', () => {
+  const VO: EngineFlags = { on: ['engines_v3_visit_origin'], readOk: true }
+  const made = apoCourse({ visitOrigin: 'summary_made', endedAt: null, status: 'active' })
+  const windows = (over: Partial<ReportInput>) =>
+    (buildDetectionInput(baseInput({ medications: [made], lifetimeDoses: [], ...over }), resolveScope(baseInput()), [], new Set()).medicationWindows ?? [])
+      .filter((w) => w.activeFrom === made.startedAt).length
+
+  assert.equal(windows({}), 1, 'flag off: the course is a confounder, as shipped')
+  assert.equal(windows({ engineFlags: VO }), 0, 'flag on, no dose logged: no window')
+  assert.equal(windows({ engineFlags: VO, lifetimeDoses: [apoDose('2026-01-03', 'given')] }), 1, 'a dose logged, at any date: a confounder again')
+  assert.equal(windows({ engineFlags: VO, lifetimeDoses: [apoDose('2026-06-12', 'partial')] }), 1, 'a partial dose credits the course')
+  assert.equal(windows({ engineFlags: VO, lifetimeDoses: [apoDose('2026-06-12', 'missed'), apoDose('2026-06-13', 'refused')] }), 0, 'missed and refused are no evidence it was given')
+  assert.equal(windows({ engineFlags: VO, lifetimeDoses: [apoDose('2026-06-12', 'given', { regimen: null })] }), 0, 'a loose dose credits no course')
+  assert.equal(windows({ engineFlags: VO, incompletePulls: ['medication_administrations'] }), 1, 'a dose pull short of the end excludes nothing')
+  assert.equal(windows({ engineFlags: VO, lifetimeDoses: undefined }), 1, 'no dose history handed in excludes nothing')
+  assert.equal(
+    windows({ engineFlags: VO, medications: [apoCourse({ visitOrigin: 'summary_added', endedAt: null, status: 'active' })] }),
+    1,
+    'a course added from a summary confounds as before',
+  )
+})
+
+Deno.test('Visit summary PR-15 — the excluded course still reaches the report\'s medication sections', () => {
+  const VO: EngineFlags = { on: ['engines_v3_visit_origin'], readOk: true }
+  const made = apoCourse({ visitOrigin: 'summary_made' })
+  const snap = assembleReport(baseInput({ medications: [made], lifetimeDoses: [], engineFlags: VO }))
+  assert.equal(snap.medications.some((m) => m.regimenId === made.id), true)
+  const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url))
+  assert.match(src, /'status, ended_at, vet_visit_id, visit_origin, medication_items\(is_prescription, strength\)'/)
 })
