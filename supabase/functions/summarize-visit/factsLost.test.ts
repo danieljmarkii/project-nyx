@@ -32,7 +32,8 @@ Deno.test('CUL-3073: a read PDF with no facts leads with the check-all line and 
   assertEquals(s.files[0].notes[0], 'Which pages of this PDF were read could not be shown. Check all of it against the paper.')
   assertEquals(s.gaps!.heading, COPY.gapsPartial)
   assertEquals(s.gaps!.pagesNotRead, [pdfFactsLostGap('Lab results')])
-  assertEquals(s.gaps!.pagesNotRead[0], 'Lab results, which pages were read is not known')
+  // The app appends "were not read." (constants/visitSummaryCopy.ts PAGES_NOT_READ); the entry reads with it.
+  assertEquals(`${s.gaps!.pagesNotRead[0]} were not read.`, 'Lab results, any pages past page 10 were not read.')
   // Nothing it said before goes: the attention line and the call gap stand.
   assert(s.scan.some((l) => l.text === 'Check Lab results for when to call.'))
   assert(s.gaps!.items.includes(COPY.gapCall))
@@ -44,7 +45,7 @@ Deno.test('CUL-3073: in an entry with two PDFs the line and the gap lead with it
     { document_id: 'b', group_id: 'g', title: 'Lab results', isPdf: true },
   ])
   assertEquals(s.files[0].notes, [`PDF 1: ${pdfUnscanned([2])}`, COPY.checkPaperForCall, `${pdfLabel(2)}: ${PDF_FACTS_LOST}`])
-  assertEquals(s.gaps!.pagesNotRead, ['Lab results, PDF 2, which pages were read is not known'])
+  assertEquals(s.gaps!.pagesNotRead, ['Lab results, PDF 2, any pages past page 10'])
 })
 
 Deno.test('CUL-3073: a PDF with sound facts, and a photo, draw exactly as before', () => {

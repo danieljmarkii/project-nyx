@@ -21,7 +21,7 @@
 import { scanCallConditions, uncoveredSentences } from './scan.ts'
 import { sentenceStart } from './text.ts'
 import { NEGATED_CALL, type StoredLine } from './validate.ts'
-import type { PdfInfo } from './pdf.ts'
+import { type PdfInfo, PDF_PAGES_READ } from './pdf.ts'
 
 export const COPY = {
   call: 'When to call',
@@ -109,8 +109,11 @@ export function pdfAttachments(n: number): string {
 /** A PDF read whose stored page facts cannot be read back (CUL-3073): which pages were read,
  *  and which carried a warning, is lost, so the whole file goes back to the paper. */
 export const PDF_FACTS_LOST = 'Which pages of this PDF were read could not be shown. Check all of it against the paper.'
+/** Its entry under "Not in what was read". The app appends "were not read." to every entry
+ *  (SummaryView, PAGES_NOT_READ), so this names pages, not a sentence: which pages were read
+ *  is lost, and only pages past the read cap can go unread in a PDF that was read. */
 export function pdfFactsLostGap(title: string, label?: string): string {
-  return `${label ? `${title}, ${label}` : title}, which pages were read is not known`
+  return `${label ? `${title}, ${label}` : title}, any pages past page ${PDF_PAGES_READ}`
 }
 export function pdfPagesLeftOut(title: string, read: number, count: number, label?: string): string {
   const name = label ? `${title}, ${label}` : title
@@ -132,8 +135,9 @@ export function pdfLabel(n: number): string {
 export function fileLines(info: PdfInfo | undefined, label?: string, isPdf?: boolean): string[] {
   const out: string[] = []
   const own = (line: string) => out.push(label ? `${label}: ${line}` : line)
-  // A PDF with no facts lost every page warning it had (CUL-3073): it leads, as the
-  // unscanned line would, because a page never checked for when to call may be among them.
+  // A PDF with no facts lost every page warning it had (CUL-3073): it leads its own PDF's
+  // lines, as the unscanned line would, because a page never checked for when to call may be
+  // among them. In a section a photo opened, it follows the section's check line.
   if (!info && isPdf) own(PDF_FACTS_LOST)
   // A page I4 never read leads: it is the one about when to call.
   if (info && info.unscannedPages.length > 0) own(pdfUnscanned(info.unscannedPages))

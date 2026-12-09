@@ -488,10 +488,32 @@ Deno.test('a renderer that fails mid file refuses the summary before the cap; no
 })
 
 Deno.test('the stored PDF facts read back exactly, and a malformed entry reads as none', () => {
-  const entry = { id: PDF, status: 'read', kind: 'pdf', page_count: 14, pages_read: 10, pages: [[1, 0, 1, 0, 2, 1, 0], [3, 1, 0, 0, 0, 0, 1], [0, 0, 0, 1, 0, 0, 0]] }
+  // The shape pdfFacts writes: a row per page read, 1 to pages_read, then page 0.
+  const quiet = (page: number) => [page, 0, 0, 0, 0, 0, 0]
+  const entry = { id: PDF, status: 'read', kind: 'pdf', page_count: 14, pages_read: 10, pages: [[1, 0, 1, 0, 2, 1, 0], quiet(2), [3, 1, 0, 0, 0, 0, 1], ...[4, 5, 6, 7, 8, 9, 10].map(quiet), [0, 0, 0, 1, 0, 0, 0]] }
   assertEquals(pdfInfoOf(entry), { pageCount: 14, pagesRead: 10, smallPrintPages: [3], splitPages: [3], unscannedPages: [1], comments: 1, attachments: 0, filledFields: 2, embeddedFiles: 1 })
   assertEquals(pdfInfoOf({ ...entry, pages: [[1, 0, 1]] }), null)
   assertEquals(pdfInfoOf({ ...entry, kind: 'photo' }), null)
+})
+
+Deno.test('CUL-3073 adv 1: a damaged entry that still type-checks reads as none, so its warnings are never dropped silently', () => {
+  const entry = { id: PDF, status: 'read', kind: 'pdf', page_count: 3, pages_read: 3, pages: [[1, 0, 0, 0, 0, 1, 0], [2, 1, 0, 0, 0, 0, 0], [3, 0, 0, 0, 0, 0, 1], [0, 0, 0, 0, 0, 0, 0]] }
+  assert(pdfInfoOf(entry) !== null, 'the shape pdfFacts writes reads back')
+  for (const [why, bad] of [
+    ['no page rows', { ...entry, pages: [] }],
+    ['a page row missing', { ...entry, pages: [entry.pages[0], entry.pages[2], entry.pages[3]] }],
+    ['pages out of order', { ...entry, pages: [entry.pages[1], entry.pages[0], entry.pages[2], entry.pages[3]] }],
+    ['no page-0 row', { ...entry, pages: entry.pages.slice(0, 3) }],
+    ['an unscanned flag of 2', { ...entry, pages: [[1, 0, 0, 0, 0, 2, 0], ...entry.pages.slice(1)] }],
+    ['a small print flag of 2', { ...entry, pages: [[1, 2, 0, 0, 0, 1, 0], ...entry.pages.slice(1)] }],
+    ['a split flag of 2', { ...entry, pages: [[1, 0, 0, 0, 0, 1, 2], ...entry.pages.slice(1)] }],
+    ['pages_read past page_count', { ...entry, page_count: 2 }],
+    ['page_count raised past the cut, pages_read kept', { ...entry, page_count: 40 }],
+    ['page_count 0', { ...entry, page_count: 0, pages_read: 0, pages: [[0, 0, 0, 0, 0, 0, 0]] }],
+  ] as const) assertEquals(pdfInfoOf(bad), null, why)
+  // A 40 page record cut at page 10 is the shape it should be.
+  const cut = { ...entry, page_count: 40, pages_read: 10, pages: [...Array.from({ length: 10 }, (_, i) => [i + 1, 0, 0, 0, 0, 0, 0]), [0, 0, 0, 0, 0, 0, 0]] }
+  assertEquals(pdfInfoOf(cut)?.pagesRead, 10)
 })
 
 // ── the privacy boundary on the PDF path (rls-privacy-reviewer, CUL-3029: its attacks, pinned) ──

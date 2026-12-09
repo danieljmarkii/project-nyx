@@ -284,6 +284,14 @@ export interface PdfInfo {
 export function pdfInfoOf(entry: unknown): PdfInfo | null {
   const e = entry && typeof entry === 'object' ? entry as Record<string, unknown> : null
   if (!e || e.kind !== 'pdf' || !isCount(e.page_count) || !isCount(e.pages_read) || !Array.isArray(e.pages)) return null
+  // Exactly the shape pdfFacts writes, or none (CUL-3073 adversarial pass 1): a damaged entry
+  // that still type-checks (a missing page row, a flag of 2, pages_read past page_count) would
+  // drop its page warnings silently; read as none, the PDF draws its check-all line instead.
+  if (e.page_count < 1 || e.pages_read !== Math.min(e.page_count, PDF_PAGES_READ) || e.pages.length !== e.pages_read + 1) return null
+  const flagsAt = [1, 5, 6] // small_print, unscanned, split: 0 or 1
+  const rowsSound = e.pages.every((row, i) => Array.isArray(row) && row.length === PAGE_TUPLE.length &&
+    row[0] === (i < (e.pages_read as number) ? i + 1 : 0) && flagsAt.every((k) => row[k] === 0 || row[k] === 1))
+  if (!rowsSound) return null
   const info: PdfInfo = {
     pageCount: e.page_count,
     pagesRead: e.pages_read,
