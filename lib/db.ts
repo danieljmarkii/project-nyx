@@ -97,6 +97,60 @@ function sealTransactionsAgainstWipe(database: SQLite.SQLiteDatabase): void {
   };
 }
 
+// ── A transaction that waits its turn (CUL-3057) ──────────────────────────────────────────
+//
+// A BEGIN issued while another transaction is open is refused, and expo-sqlite's
+// `withTransactionAsync` answers its own refused BEGIN with a ROLLBACK, which ends the OTHER
+// transaction: its earlier statements are undone, its later ones autocommit, its COMMIT
+// throws. So a writer that tries and falls back to riding the open transaction (the shape
+// `runOwingCheck` takes) has already rolled back whatever it collided with.
+//
+// This one never tries while a transaction is open. It waits for the open ones to settle and
+// then begins, with no await between its last check and the seal's wrapper counting it, so no
+// other transaction opened through `withTransactionAsync` can start in between. It is not
+// exclusive: a single statement on the connection still runs inside it, and a writer that
+// does not wait can still BEGIN into it and roll it back (the class this row did not fix).
+// Never call it from inside another transaction's task: it would wait on itself to the
+// ceiling and then throw.
+
+/** How long a waiting transaction gives the open ones. A pull's transaction and an owner
+ *  write are each a handful of statements, so past this one is stuck, and the owner hears
+ *  "Could not save" rather than waiting on a spinner. */
+export const OWN_TRANSACTION_WAIT_MS = 5000;
+
+/** Thrown when the connection stayed busy past `OWN_TRANSACTION_WAIT_MS`. Nothing was
+ *  written and nothing else was rolled back. */
+export class TransactionBusyError extends Error {
+  constructor(open: number) {
+    super(`[db] ${open} transaction(s) still open after ${OWN_TRANSACTION_WAIT_MS}ms: nothing was written`);
+    this.name = 'TransactionBusyError';
+  }
+}
+
+/** `withTransactionAsync`, begun only once no other transaction is open on the connection. */
+export async function withOwnTransactionAsync(
+  task: () => Promise<void>,
+  waitMs: number = OWN_TRANSACTION_WAIT_MS,
+): Promise<void> {
+  const database = getDb();
+  const deadline = Date.now() + waitMs;
+  while (wipeInProgress || openTransactions.size > 0) {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new TransactionBusyError(openTransactions.size);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Neither promise rejects: `wipeInProgress` never does, and the set holds settled twins.
+    await Promise.race([
+      wipeInProgress ?? Promise.all([...openTransactions]),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, left);
+      }),
+    ]);
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  // No await from the check above to the seal's wrapper adding this one to the set.
+  return database.withTransactionAsync(task);
+}
+
 /** Resolves once no transaction is open on the connection, or the ceiling passes. */
 async function waitForOpenTransactions(): Promise<void> {
   if (openTransactions.size === 0) return;

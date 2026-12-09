@@ -57,6 +57,8 @@ jest.mock('./db', () => ({
     // CUL-3053: the claim's read and the INSERT share one transaction; run inline.
     withTransactionAsync: async (cb: () => Promise<void>) => { await cb(); },
   }),
+  // CUL-3057: the waiting is driven on a real engine in `ownTransaction.test.ts`.
+  withOwnTransactionAsync: async (cb: () => Promise<void>) => { await cb(); },
 }));
 
 // THE OFFLINE CLIENT. `syncPendingMedications` is the whole network surface this

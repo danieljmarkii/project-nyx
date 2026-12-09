@@ -42,6 +42,9 @@ jest.mock('./db', () => ({
     getAllAsync: mockGetAllAsync,
     withTransactionAsync: mockWithTransactionAsync,
   }),
+  // CUL-3057: the waiting is driven on a real engine in `ownTransaction.test.ts`; here it
+  // is the same transactional path the assertions below count.
+  withOwnTransactionAsync: (cb: () => Promise<void>) => mockWithTransactionAsync(cb),
 }));
 
 const mockSyncTrials = jest.fn().mockResolvedValue(undefined);
