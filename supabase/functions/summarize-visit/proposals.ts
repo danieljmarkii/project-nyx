@@ -74,17 +74,18 @@ const START = /\b(?:start(?:s|ed|ing)?|begin(?:s|ning)?|began|prescrib\w*|treat(
 const NO = /\b(?:not|no|never|none|instead|against|declin\w*|refus\w*|skip\w*|hold(?:ing)? off|held off|on hold|stop\w*|discontinu\w*|off of|(?:take|took|taking|takes|came|come|coming|go|going|went) (?:her |him |them |it )?off|wean\w*|avoid\w*|allerg\w*|reaction|react\w*|cancel\w*|nope|replac\w*|switch\w*|previous\w*|prior|formerly|used to|was on|were on|been on|back-?up|plan b|pric(?:ey|ier)|expensive|cost\w*|afford\w*|next)\b|n['’]t\b/i
 
 // A maybe: the drug was raised, not decided.
-const HEDGE = /\b(?:if|unless|might|may|maybe|could|would|consider\w*|discuss\w*|mention\w*|talk(?:ed|ing)? about|option\w*|possibl\w*|perhaps|suggest\w*|recommend\w*|alternativ\w*|wait\w*|later|eventually|future|next time|down the road|think(?:ing)? about|thought about|or)\b|\?/i
+const HEDGE = /\b(?:if|unless|might|may|maybe|could|would|consider\w*|discuss\w*|mention\w*|talk(?:ed|ing)? about|option\w*|possibl\w*|perhaps|suggest\w*|recommend\w*|alternativ\w*|wait\w*|later|eventually|future|next time|down the road|think(?:ing)? about|thought about|or|when|after|until|pending|once(?! (?:a|daily|per|every|weekly|monthly|or twice)\b))\b|\?/i
 
 // Given at the visit, by needle or by hand: out of v1 (discovery §3.2: it must never narrow the
 // 42 day visit span).
 const IN_CLINIC = /\b(?:inject\w*|shot|shots|jab|vaccin\w*|booster|sub-?q|subcutaneous\w*|in[- ]clinic|in the clinic|at the clinic|in the room|at the visit|gave|given)\b/i
 
 // A deferral that needs no name: "Update: holding off for now." held every drug after it.
-const DEFER = /\b(?:on hold|hold(?:ing)? off|held off|not (?:start\w*|giv\w*|going to (?:start|give))|won['’]?t (?:start|give)|decided (?:against|not)|cancel\w*|changed (?:our |her |his |their |my )?mind|never (?:started|gave|given))\b/i
+const DEFER = /\b(?:on hold|hold(?:ing)? off|held off|not (?:start\w*|giv\w*|going to (?:start|give))|won['’]?t (?:start|give)|decided (?:against|not)|cancel\w*|changed (?:our |her |his |their |my )?mind|never (?:started|gave|given)|not yet|do not want|never \w+|scra(?:tch|p) that|never ?mind|out of stock|was out|ran out)\b|n['’]t (?:start|give|fill|get|got|pick|want)\w*/i
 
-// The name sits as the object of "treat"/"for": a condition, not a drug ("Started treating giardia").
-const CONDITION_BEFORE = /(?:\btreat(?:s|ed|ing)?|\bfor)\s+(?:(?:the|her|his|their|its|a|an|of)\s+)?$/i
+// The name sits as the object of "treat"/"manage"/"for", up to two words on: a condition, not a
+// drug ("Started treating giardia", "treating her nasty tapeworms").
+const CONDITION_BEFORE = /(?:\btreat(?:s|ed|ing)?|\bmanag\w*|\bcontrol\w*|\bfor)\s+(?:[\p{L}'-]+\s+){0,2}$/iu
 
 // Where one clause ends and the next begins: a sentence end inside the line's quote too, so a
 // start in one sentence never vouches for a drug in the next except by the shorthand rule.
@@ -140,9 +141,10 @@ function occurrences(text: string, key: string): number[] {
  */
 function mentions(text: string, key: string): boolean {
   if (occurrences(text, key).length > 0) return true
-  if (key.length < 5) return false
+  if (key.length < 4) return false
   const stem = key.slice(0, 4)
-  return (folded(text).match(/\p{L}+/gu) ?? []).some((w) => w.length >= 4 && (w.startsWith(stem) || key.startsWith(w)))
+  // A short name matches its long form ("pred" in "prednisolone"), a long one its abbreviation.
+  return (folded(text).match(/\p{L}+/gu) ?? []).some((w) => w.length >= 4 && (key.startsWith(w) || w.startsWith(stem)))
 }
 
 /** The clause of `text` holding `[at, at + len)`: from the cut before it to the cut after it. */
@@ -190,7 +192,9 @@ export function heldReason(
     if (mentions(text, key)) {
       if (NO.test(text)) return 'said_no'
       if (IN_CLINIC.test(text)) return 'in_clinic'
-    } else if (s.start >= e0 && DEFER.test(text) && !others.some((o) => mentions(text, o))) {
+    } else if (s.start >= e0 && DEFER.test(text)) {
+      // Pass 2: a deferral holds every drug the summary proposes, whether or not it names
+      // another one ("decided against it, wants Cytopoint instead").
       return 'deferred'
     }
   }

@@ -58,6 +58,11 @@ const CONDITION = [
   'urine', 'blood', 'murmur', 'lump', 'cyst', 'wound', 'abscess', 'sneezing', 'sneeze', 'congestion',
   'limp', 'limping', 'lethargy', 'appetite', 'thirst', 'gas', 'hairball', 'hairballs', 'crystals',
   'stones', 'reflux', 'colic', 'dermatitis', 'atopy', 'leptospirosis', 'lyme', 'heartworms',
+  // Adversarial pass 2 (2026-12-09).
+  'hypertension', 'thyroid', 'pyoderma', 'tapeworm', 'tapeworms', 'hookworm', 'hookworms',
+  'roundworm', 'roundworms', 'whipworm', 'whipworms', 'flutd', 'renal', 'hepatic', 'cardiac',
+  'diabetic', 'arthritic', 'allergic', 'workup', 'bloodwork', 'scrape', 'biopsy', 'xray', 'x-ray',
+  'ultrasound', 'surgery', 'dental', 'cleaning', 'recheck',
 ];
 // A number, an amount, a time, a schedule or an opinion is not a name.
 const NOT_NAME = [
@@ -72,11 +77,14 @@ const NOT_NAME = [
   'more', 'less', 'extra', 'new', 'same', 'current', 'previous', 'taper', 'tapering', 'full',
   'strength', 'fine', 'good', 'normal', 'okay', 'ok', 'concerned', 'worried', 'healthy', 'great',
   'better', 'worse', 'well', 'clear', 'stable', 'improving', 'it', 'this', 'that', 'them', 'her',
-  'him', 'something', 'anything', 'nothing',
+  'him', 'something', 'anything', 'nothing', 'thirteen', 'fourteen', 'sixteen', 'eighteen',
+  'mon', 'tue', 'tues', 'wed', 'thu', 'thur', 'thurs', 'fri', 'sat', 'sun', 'jan', 'feb', 'mar',
+  'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec', 'tab', 'tabs', 'caps', 'wk',
+  'wks', 'hr', 'hrs', 'q', 'am', 'pm',
 ];
 const NOT_A_DRUG = new Set([...CLASS, ...CONDITION, ...NOT_NAME]);
 // Endings that name a condition, not a drug.
-const CONDITION_ENDING = /(?:itis|osis|emia|aemia|oma|pathy|iasis|algia|plasia|uria|ism|isms|itides)$/;
+const CONDITION_ENDING = /(?:itis|osis|emia|aemia|oma|pathy|iasis|algia|plasia|uria|ism|isms|itides|derma|tension|worms?)$/;
 // Given only by needle at the clinic: out of v1 (discovery §3.2).
 export const INJECTION_ONLY: ReadonlySet<string> = new Set([
   'cytopoint', 'convenia', 'depo-medrol', 'depomedrol', 'solensia', 'librela', 'proheart', 'adequan',
@@ -90,6 +98,10 @@ export function isMedicineNameOnly(label: string | null | undefined): boolean {
   // One word: letters, with an inner hyphen or apostrophe. No space, digit, period or symbol.
   if (!/^\p{L}+(?:['-]\p{L}+)*$/u.test(key)) return false;
   if (NOT_A_DRUG.has(key) || INJECTION_ONLY.has(key)) return false;
-  if (key.length > 5 && CONDITION_ENDING.test(key)) return false;
+  // Each part of a hyphenated or possessive word is screened too: "pred-taper", "Apoquel-BID".
+  for (const part of [key, ...key.split(/['-]/)]) {
+    if (NOT_A_DRUG.has(part)) return false;
+    if (part.length > 5 && CONDITION_ENDING.test(part)) return false;
+  }
   return true;
 }

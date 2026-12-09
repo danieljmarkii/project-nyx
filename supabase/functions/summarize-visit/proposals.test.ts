@@ -323,6 +323,72 @@ Deno.test('pass 1 · isNameOnly refuses each one-word non-drug the review found'
   }
 })
 
+// ── Adversarial pass 2's counterexamples (2026-12-09), each now a fixture ─────
+
+Deno.test('pass 2 · a later deferral in any wording holds the drug, even one naming another drug', async () => {
+  const head = 'Start Apoquel for the itch.\nFood same.\n'
+  for (const tail of [
+    "Update: didn't start it, too expensive.",
+    'Update: not yet.',
+    'I do not want her on it.',
+    'Pharmacy was out so we never got it.',
+    'Update: vet called back, decided against it, wants Cytopoint instead.',
+  ]) {
+    assertEquals(track(await propose(head + tail, [decided('Start Apoquel for the itch.', 'Apoquel')])), [], tail)
+  }
+  const scratch = 'Start Apoquel. Scratch that, vet wants bloodwork back first.'
+  assertEquals(track(await propose(scratch, [decided('Start Apoquel.', 'Apoquel')])), [])
+  const shorthand = 'Treat left ear. Motozol.\nFood same.\nWeight same.\nNever picked it up.'
+  assertEquals(track(await propose(shorthand, [decided('Treat left ear. Motozol.', 'Motozol')])), [])
+})
+
+Deno.test('pass 2 · a deferral naming another labelled drug still holds the first', () => {
+  const notes = 'Start Apoquel for the itch.\nFood same.\nUpdate: decided against it, Cytopoint instead next month. Start Cytopoint later.'
+  const at = (q: string) => ({ source: 'notes' as const, start: notes.indexOf(q), end: notes.indexOf(q) + q.length })
+  assertEquals(track(proposalsFor([
+    { text: 'Start Apoquel for the itch.', pointer: at('Start Apoquel for the itch.'), label: 'Apoquel' },
+    { text: 'Start Cytopoint later.', pointer: at('Start Cytopoint later.'), label: 'Cytopoint' },
+  ], notes, true)), [])
+})
+
+Deno.test('pass 2 · an unlisted condition two words after "treating" is held by position alone', async () => {
+  const notes = 'Started treating her nasty sarcoptes.'
+  assertEquals(track(await propose(notes, [decided(notes, 'sarcoptes')])), [])
+})
+
+Deno.test('pass 2 · a short name is matched by its long form in a later no', async () => {
+  const notes = 'Start pred for the itch.\nFood same.\nUpdate: no more prednisolone, liver values up.'
+  assertEquals(track(await propose(notes, [decided('Start pred for the itch.', 'pred')])), [])
+})
+
+Deno.test('pass 2 · a condition two words after treat, manage or for; a hyphen carrying a schedule; a diagnosis word', async () => {
+  const cases: [string, string][] = [
+    ['Started treating her nasty tapeworms.', 'tapeworms'],
+    ['Started managing hypertension.', 'hypertension'],
+    ['Started her thyroid meds.', 'thyroid'],
+    ['Start the pyoderma workup.', 'pyoderma'],
+    ['Start pred-taper.', 'pred-taper'],
+    ['Start Apoquel-daily.', 'Apoquel-daily'],
+    ['Start Apoquel-BID.', 'Apoquel-BID'],
+  ]
+  for (const [notes, med] of cases) assertEquals(track(await propose(notes, [decided(notes, med)])), [], med)
+  for (const no of ['hookworms', 'FLUTD', 'renal', 'hepatic', 'cardiac', 'diabetic', 'arthritic', 'fourteen', 'Tues', 'tabs']) {
+    assert(!isNameOnly(no), no)
+  }
+})
+
+Deno.test('pass 2 · a start that waits on something (once, when, after, until, pending) proposes nothing', async () => {
+  for (const notes of [
+    'Start Apoquel once the bloodwork is back.',
+    'Start Apoquel in two weeks after the skin scrape results.',
+    'Start Apoquel when the itch flares.',
+    'Start Apoquel pending the culture.',
+  ]) {
+    assertEquals(track(await propose(notes, [decided(notes, 'Apoquel')])), [], notes)
+  }
+  // "Once a day" is a schedule, not a wait: Sep 16's Motozol line keeps its proposal (fixture above).
+})
+
 // ── The Done when line, over every proposal this file produced ───────────────
 
 Deno.test('Done when: every proposal above carries a name only (no digit, no dose, no date, no length, no class, no diagnosis)', () => {
