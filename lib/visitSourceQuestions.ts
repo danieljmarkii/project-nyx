@@ -11,7 +11,8 @@ import { parseAppointmentQuestions, type AppointmentQuestion } from './vetVisits
  * `assembleQuestions` in `supabase/functions/ask/visits.ts` and the read in
  * `supabase/functions/summarize-visit/sources.ts`, so a quoted question from any booking is
  * found here. NOT the visit page's list: `readVetVisitDetail` keeps one home per visit, the one
- * its writers edit, and this read never feeds a writer. Pure, for the test.
+ * its writers edit, and this read never feeds a writer. One known divergence: the phone's parser
+ * drops a blank-text question the server keeps, which no quote can point at. Pure, for the test.
  */
 export function assembleSourceQuestions(
   bookings: readonly { id: string; questions: string | null }[],

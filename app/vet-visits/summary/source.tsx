@@ -7,10 +7,9 @@ import { Header } from '../../../components/ui';
 import { ThemedText } from '../../../components/ui/ThemedText';
 import { SourceView, type SourceViewProps } from '../../../components/visitSummary/SourceView';
 import { useAllowlistFlag } from '../../../hooks/useAppConfig';
-import { formatVisitDate, readVetVisitDetail, type VetVisitDetail } from '../../../lib/vetVisits';
+import { formatVisitDate, readVetVisitDetail, type AppointmentQuestion, type VetVisitDetail } from '../../../lib/vetVisits';
 import { fileSourceHref, groupOfDocument } from '../../../lib/visitSummary';
 import { readSourceQuestions } from '../../../lib/visitSourceQuestions';
-import type { AppointmentQuestion } from '../../../lib/vetVisits';
 import { peekLine } from '../../../lib/visitSummaryHandoff';
 import { FlagOffScreen } from './[id]';
 import { reducedMotionNow } from '../../../store/reducedMotionStore';
@@ -49,7 +48,7 @@ function SourceScreenOn() {
     : null;
   const [detail, setDetail] = useState<VetVisitDetail | null | undefined>(undefined);
   const [groupId, setGroupId] = useState<string | null | undefined>(undefined);
-  const [questions, setQuestions] = useState<AppointmentQuestion[] | undefined>(undefined);
+  const [questions, setQuestions] = useState<AppointmentQuestion[] | null | undefined>(undefined);
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const visitId = parsed?.visitId ?? null;
   const documentId = parsed?.pointer.source === 'file' ? parsed.pointer.document_id : null;
@@ -80,8 +79,8 @@ function SourceScreenOn() {
     let live = true;
     readSourceQuestions(visitId, detail.visit.pet_id)
       .then((qs) => { if (live) setQuestions(qs); })
-      // A failed read falls back to the visit page's list, the screen's read before CUL-3063.
-      .catch(() => { if (live) setQuestions(detail.questions); });
+      // A failed read is not a removal: the screen asks for the line again instead.
+      .catch(() => { if (live) setQuestions(null); });
     return () => { live = false; };
   }, [wantsQuestions, visitId, detail]);
 
@@ -105,7 +104,7 @@ function SourceScreenOn() {
         onMarkLayout: (y) => scrollRef.current?.scrollTo({ y, animated: !reducedMotionNow() }),
       };
     } else if (p.source === 'question') {
-      if (questions !== undefined) {
+      if (questions) {
         const q = questions.find((x) => x.id === p.question_id) ?? null;
         view = { kind: 'question', heading: parsed.heading, says: parsed.says, question: q?.text ?? null, answer: q?.answer?.trim() ? q.answer : null };
       }
@@ -128,7 +127,7 @@ function SourceScreenOn() {
         <ThemedText variant="label" style={styles.eyebrow}>{heads.eyebrow}</ThemedText>
         <ThemedText variant="heading" style={styles.title} accessibilityRole="header" testID="source-title">{heads.title}</ThemedText>
         {view ? <SourceView {...view} /> : null}
-        {!parsed ? (
+        {!parsed || questions === null ? (
           <ThemedText variant="bodyStrong" style={styles.title} testID="source-reopen">{SOURCE_REOPEN}</ThemedText>
         ) : null}
         {parsed && detail === null ? (

@@ -10,6 +10,7 @@ jest.mock('../../../hooks/useIsOnline', () => ({ useIsOnline: () => true }));
 jest.mock('../../../lib/supabase', () => ({ supabase: { functions: { invoke: jest.fn() }, from: jest.fn() } }));
 // One fake SQLite: the file lookup, and the question lists `readSourceQuestions` reads
 // (two bookings naming the visit, then the visit's own list).
+let mockBookingsFail = false;
 const mockBookings = [
   { id: 'b1', questions: JSON.stringify([{ id: 'q1', text: 'Is the itch seasonal?', answer: 'Probably' }]) },
   { id: 'b2', questions: JSON.stringify([{ id: 'q2', text: 'Which ear is worse?', answer: 'The left one' }]) },
@@ -17,7 +18,7 @@ const mockBookings = [
 jest.mock('../../../lib/db', () => ({
   getDb: () => ({
     getAllAsync: jest.fn((sql: string) => {
-      if (sql.includes('FROM vet_appointments')) return Promise.resolve(mockBookings);
+      if (sql.includes('FROM vet_appointments')) return mockBookingsFail ? Promise.reject(new Error('db')) : Promise.resolve(mockBookings);
       if (sql.includes('FROM vet_visits')) return Promise.resolve([{ questions: null }]);
       return Promise.resolve([{ document_group_id: 'g1' }]);
     }),
@@ -44,6 +45,7 @@ import { clearVisitSummaryHandoffs, stashLine } from '../../../lib/visitSummaryH
 
 beforeEach(() => {
   mockFlag = true;
+  mockBookingsFail = false;
   clearVisitSummaryHandoffs();
 });
 
@@ -95,4 +97,12 @@ it('CUL-3063: a question in no list still reads "These words were removed."', as
   mockParams = { h: stashLine('v1', { heading: 'Your questions', text: 'Gone?', pointer: { source: 'question', question_id: 'q-gone' } }, false) };
   const { findByTestId } = render(<SourceScreen />);
   expect((await findByTestId('source-removed')).props.children).toBe('These words were removed.');
+});
+
+it('CUL-3063: a failed read never claims the words were removed', async () => {
+  mockBookingsFail = true;
+  mockParams = { h: stashLine('v1', { heading: 'Your questions', text: 'Which ear is worse?', pointer: { source: 'question', question_id: 'q2' } }, false) };
+  const { findByTestId, queryByTestId } = render(<SourceScreen />);
+  expect((await findByTestId('source-reopen')).props.children).toBe('Open this line from the summary again.');
+  expect(queryByTestId('source-removed')).toBeNull();
 });
