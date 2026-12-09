@@ -40,6 +40,12 @@ export const COPY = {
   gapCall: 'When to call',
   gapRecheck: 'A date to come back',
   wordsRemoved: 'These words were removed.',
+  // CUL-3047 (PM ruling a, 2026-12-09). The server holds no text of its own for any file: a
+  // photo's words and a PDF page's words both come from the model's transcription, so I4's
+  // second reader on paperwork is only as good as the first. A sheet that tells the model to
+  // leave its call line out, or a model that skips it, leaves no trace. So every paperwork
+  // section carries this line, always, whatever the scan found: fixed text, never the model's.
+  checkPaperForCall: 'Check this paper for when to call.',
 } as const
 
 export function footer(petName: string): string {
@@ -50,6 +56,13 @@ export function scanLine(words: string, where: 'notes' | 'answer'): string {
   return where === 'notes'
     ? `Your notes mention “${words}”. Check what they say about when to call.`
     : `Your noted answer mentions “${words}”. Check what it says about when to call.`
+}
+
+/** The attention section's copy of the paperwork line (CUL-3047 adversarial pass 1): a sheet
+ *  whose call line the model left out leaves "When to call" otherwise empty, so each
+ *  paperwork section's check also leads there, naming the paper and pointing at it. */
+export function checkFileForCall(title: string): string {
+  return `Check ${title} for when to call.`
 }
 
 export function fileMention(title: string, words: string, page?: number): string {
@@ -97,12 +110,16 @@ export function pdfPagesLeftOut(title: string, read: number, count: number): str
   return read + 1 === count ? `${title}, page ${count}` : `${title}, pages ${read + 1} to ${count}`
 }
 
-/** The fixed lines a PDF's section carries, in a fixed order. Empty for a photo. */
-export function pdfLines(info: PdfInfo | undefined): string[] {
-  if (!info) return []
+/** The fixed lines a paperwork section carries, in a fixed order. A photo's is the call
+ *  line alone; a PDF's adds what its pictures could not carry. */
+export function fileLines(info: PdfInfo | undefined): string[] {
   const out: string[] = []
   // A page I4 never read leads: it is the one about when to call.
-  if (info.unscannedPages.length > 0) out.push(pdfUnscanned(info.unscannedPages))
+  if (info && info.unscannedPages.length > 0) out.push(pdfUnscanned(info.unscannedPages))
+  // Unconditional (CUL-3047): no scan result, empty or full, can stand this line down,
+  // because every scan of paperwork reads the model's own transcription.
+  out.push(COPY.checkPaperForCall)
+  if (!info) return out
   if (info.pagesRead < info.pageCount) out.push(pdfPagesRead(info.pagesRead, info.pageCount))
   if (info.smallPrintPages.length > 0) out.push(pdfSmallPrint(info.smallPrintPages))
   if (info.splitPages.length > 0) out.push(pdfSplit(info.splitPages))
@@ -267,7 +284,8 @@ export interface DrawnSummary {
   empty: string | null
   notesNotRead: string | null
   questions: { question_id: string; text: string; answer: string; pointer: Pointer }[]
-  /** `notes` are fixed lines about what a PDF's pictures could not carry (pdfLines). */
+  /** `notes` are the section's fixed lines (fileLines): the call line every paperwork section
+   *  carries, and what a PDF's pictures could not carry. */
   files: { group_id: string; title: string; lines: DrawnLine[]; notes: string[] }[]
   noted: DrawnLine[]
   /** `leftOut`: files not read. `pagesNotRead`: a long PDF's pages past 10, "History, pages 11 to 40". */
@@ -377,8 +395,16 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   const groupOf = new Map(input.filesRead.map((f) => [f.document_id, f]))
   const files: DrawnSummary['files'] = []
   for (const f of input.filesRead) {
-    if (files.some((s) => s.group_id === f.group_id)) continue
-    files.push({ group_id: f.group_id, title: f.title, lines: [], notes: pdfLines(f.pdf) })
+    const section = files.find((s) => s.group_id === f.group_id)
+    // Every file in a group adds its lines, so a PDF grouped after a photo keeps its pages'
+    // lines (adversarial pass 1, finding 2); each fixed line is said once per section.
+    if (section) {
+      for (const n of fileLines(f.pdf)) if (!section.notes.includes(n)) section.notes.push(n)
+      continue
+    }
+    files.push({ group_id: f.group_id, title: f.title, lines: [], notes: fileLines(f.pdf) })
+    // ...and leads the attention section too, louder than the section's own muted note.
+    scan.push({ text: checkFileForCall(f.title), pointer: { source: 'file', document_id: f.document_id } })
   }
   for (const l of lines) {
     if (l.source !== 'file' || l.kind === 'call' || l.kind === 'file') continue
