@@ -446,6 +446,19 @@ describe('Files in this entry', () => {
     expect(opened().some((u) => u.includes('pdf-c'))).toBe(false);
   });
 
+  it('landed offline on PDF 2, a tap on PDF 2 itself keeps the cited page for when it arrives', async () => {
+    mockDetail = buildVetDocumentDetail([pdfAt('pdf-a', 0), pdfAt('pdf-b', 1, false)]);
+    mockParams = paramsFrom(fileSourceHref({ source: 'file', document_id: 'pdf-b', page: 3 }, 'g1')!);
+    const { getByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    await tap('PDF 2, Needs a connection to open this PDF', getByLabelText);
+    expect(opened()).toEqual([]);
+    // The signal returns: the copy is on the phone now, and the line's page opens.
+    mockDetail = buildVetDocumentDetail([pdfAt('pdf-a', 0), pdfAt('pdf-b', 1)]);
+    await refocus();
+    expect(opened()).toEqual(['file:///pdf-b.pdf#page=3']);
+  });
+
   it('a file with no copy and no signal says so on its row, and opens no blank viewer', async () => {
     mockDetail = buildVetDocumentDetail([row('pdf-a', A), row('pdf-b', B, false)]);
     const { getByLabelText, getByText } = render(<VetDocumentDetailScreen />);
