@@ -4,7 +4,9 @@
 // before this, the route carried only the page, and the screen opened the entry's FIRST PDF at
 // that number. These drive the real route string from `fileSourceHref` into the real screen.
 
-import { act, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
+import * as Sharing from 'expo-sharing';
+import { stageForShare } from '../../lib/storage';
 
 let mockParams: Record<string, string> = {};
 const mockPdfViewer = jest.fn();
@@ -207,4 +209,69 @@ it('a mixed entry (a photo first, then a PDF) opens the PDF a line came from at 
   render(<VetDocumentDetailScreen />);
   await settle();
   expect(opened()).toEqual(['file:///pdf-b.pdf#page=2']);
+});
+
+// CUL-3076 — the screen names and sends the file on screen by its own facts. The entry's title,
+// kind and date name it; the file's filename line, share filename, extension and type are its own.
+describe('the file on screen names and sends itself', () => {
+  const photo = (): VetDocumentPageRow => ({
+    ...row('img-a', A),
+    mime_type: 'image/jpeg',
+    local_uri: 'file:///img-a.jpg',
+    storage_path: 'nyx/img-a.jpg',
+    source_filename: 'IMG_4471.jpg',
+    // Untitled, so the share filename is built from the file's own name.
+    title: null,
+  });
+  const untitledPdf = (id: string, at: string): VetDocumentPageRow => ({ ...row(id, at), title: null });
+
+  beforeEach(() => {
+    (stageForShare as jest.Mock).mockReset().mockImplementation((_uri: string, name: string) => `file:///share/${name}`);
+    (Sharing.shareAsync as jest.Mock).mockReset();
+  });
+
+  async function send(label: string, getByText: (t: string) => unknown) {
+    await act(async () => { fireEvent.press(getByText(label) as never); });
+    await settle();
+  }
+
+  function shared(): { name: string; mimeType: string; UTI: string } {
+    const staged = (stageForShare as jest.Mock).mock.calls;
+    const opts = (Sharing.shareAsync as jest.Mock).mock.calls;
+    expect(staged).toHaveLength(1);
+    expect(opts).toHaveLength(1);
+    return { name: staged[0][1], mimeType: opts[0][1].mimeType, UTI: opts[0][1].UTI };
+  }
+
+  it('a photo then a PDF: the PDF shows its own filename and goes out as a PDF', async () => {
+    mockDetail = buildVetDocumentDetail([photo(), untitledPdf('pdf-b', B)]);
+    mockParams = paramsFrom(fileSourceHref({ source: 'file', document_id: 'pdf-b' }, 'g1')!);
+    const { getByText, queryByText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    expect(getByText('pdf-b.pdf')).toBeTruthy();
+    expect(queryByText('IMG_4471.jpg')).toBeNull();
+    await send('Send page 2 of 2', getByText);
+    expect(shared()).toEqual({ name: 'pet-pdf-b-2026-11-30-p2.pdf', mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
+  });
+
+  it('two PDFs: the second shows and goes out under its own name', async () => {
+    mockDetail = buildVetDocumentDetail([untitledPdf('pdf-a', A), untitledPdf('pdf-b', B)]);
+    mockParams = paramsFrom(fileSourceHref({ source: 'file', document_id: 'pdf-b' }, 'g1')!);
+    const { getByText, queryByText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    expect(getByText('pdf-b.pdf')).toBeTruthy();
+    expect(queryByText('pdf-a.pdf')).toBeNull();
+    await send('Send page 2 of 2', getByText);
+    expect(shared()).toEqual({ name: 'pet-pdf-b-2026-11-30-p2.pdf', mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
+  });
+
+  it('a one-file entry is unchanged', async () => {
+    mockDetail = buildVetDocumentDetail([untitledPdf('pdf-a', A)]);
+    mockParams = { id: 'g1' };
+    const { getByText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    expect(getByText('pdf-a.pdf')).toBeTruthy();
+    await send('Send this document', getByText);
+    expect(shared()).toEqual({ name: 'pet-pdf-a-2026-11-30.pdf', mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
+  });
 });
