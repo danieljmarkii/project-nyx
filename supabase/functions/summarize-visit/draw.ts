@@ -180,13 +180,15 @@ function pdfLabels(read: readonly FileInfo[], leftOut: readonly FileInfo[]): Map
  *  that is not a PDF is left out: the app shows a run of photo pages as one file, which the
  *  server cannot count, so that entry keeps the line that names it whole. */
 function pdfCounts(read: readonly FileInfo[], leftOut: readonly FileInfo[]): Map<string, number> {
-  const out = new Map<string, number>()
+  const pdfs = new Map<string, Set<string>>()
   const mixed = new Set<string>()
   for (const f of [...read, ...leftOut]) {
-    if (f.pdf || f.isPdf) out.set(f.group_id, (out.get(f.group_id) ?? 0) + 1)
+    if (f.pdf || f.isPdf) pdfs.set(f.group_id, (pdfs.get(f.group_id) ?? new Set()).add(f.document_id))
     else mixed.add(f.group_id)
   }
-  for (const g of mixed) out.delete(g)
+  const out = new Map<string, number>()
+  // Distinct ids: a file is counted once, so the count never claims a PDF the entry lacks.
+  for (const [g, ids] of pdfs) if (!mixed.has(g)) out.set(g, ids.size)
   return out
 }
 

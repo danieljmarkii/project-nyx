@@ -224,3 +224,14 @@ Deno.test('CUL-3081: every line from a multi-PDF entry names its PDF; one PDF re
   assertEquals(one.calls[0].note, fromPdfPage(2))
   assert(one.scan.some((l) => l.text === fileMention('Discharge papers', 'lethargy', 3)))
 })
+
+Deno.test('CUL-3081 adv 1: a file in both lists is counted once', () => {
+  const a: FileInfo = { document_id: 'a', group_id: 'g', title: 'Discharge papers', isPdf: true, position: 0, pdf: pdf() }
+  const b: FileInfo = { document_id: 'b', group_id: 'g', title: 'Discharge papers', isPdf: true, position: 1, pdf: pdf() }
+  const s = drawSummary({
+    lines: [], notes: null, notesRead: true, questionsRead: true, questions: [],
+    filesRead: [a, b], filesLeftOut: [{ ...a, pdf: undefined }],
+    visitedAt: '2026-12-01', reason: null, petName: 'Nyx',
+  })
+  assertEquals(checks(s).map((l) => l.text), ['Check both PDFs in Discharge papers for when to call.'])
+})
