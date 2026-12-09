@@ -19,6 +19,7 @@
 // counts embedded files, so the summary can name what it did not read. A page whose type
 // is too small to read, by its size or by its glyphs, is flagged (`scale.smallPrint`),
 // and an XFA form, which this build may only draw as a "please wait" page, is refused.
+// A small print page is read in pieces, drawn closer (CUL-3046, ruling a; pieceGrid).
 // Every doubtful case errs loud: an extra flag costs a line, a missing one costs a note.
 //
 // ONE PAGE PER CALL. The Edge Function CPU limit is 2 s. Measured in this session
@@ -55,7 +56,17 @@ export type LongEdge = (typeof LONG_EDGES)[number];
 export type PdfRefusal = 'not_pdf' | 'too_large' | 'locked' | 'broken' | 'empty' | 'xfa_form';
 
 export type PdfInspection =
-  | { ok: true; pageCount: number; embeddedFiles: number }
+  | {
+    ok: true;
+    pageCount: number;
+    embeddedFiles: number;
+    /**
+     * The first PAGES_READ pages: how many pieces each is read in, at the long edge asked;
+     * small print left at the closest scale; and `split`, a page cut into side by side
+     * pieces, where a line of type can be cut across two pieces and whole in neither.
+     */
+    pages: { pageNumber: number; pieces: number; smallPrint: boolean; split: boolean }[];
+  }
   | { ok: false; refusal: PdfRefusal };
 
 /**
@@ -83,11 +94,26 @@ export interface PageUnseen {
  * "28" as "20"); a letter page can also carry type shrunk to fit. `smallPrint` is set by
  * either: the page under SMALL_PRINT_PX_PER_PT, or SMALL_GLYPHS_TO_FLAG characters in
  * the text layer drawn under SMALL_GLYPH_PX. A scan with no text layer is judged by its
- * page size only. What a caller does with the flag is the open ruling (CUL-3046).
+ * page size only. A flagged page is read in pieces (CUL-3046, ruling a; `pieces`).
  */
 export interface PageScale {
   pxPerPt: number;
   /** Text layer characters drawn under SMALL_GLYPH_PX tall. */
+  smallGlyphs: number;
+  smallPrint: boolean;
+  /** How many pieces the page is read in: 1 unless it is small print (CUL-3046). */
+  pieces: number;
+}
+
+/**
+ * The piece a picture holds. `scale` above judges the whole page at its long edge, as a
+ * single picture would draw it; this judges the piece as drawn. `smallPrint` here is the
+ * residual: a page still too small at MAX_PX_PER_PT, which the summary names.
+ */
+export interface PieceInfo {
+  index: number;
+  count: number;
+  pxPerPt: number;
   smallGlyphs: number;
   smallPrint: boolean;
 }
@@ -95,7 +121,7 @@ export interface PageScale {
 /**
  * The provisional floor for `smallPrint`, 1.5 px per pt: 7 pt type is then 10.5 px tall.
  * A letter or A4 page at 1,568 px is 1.86 to 1.98; legal 1.56; tabloid 1.28 at 1,568 and
- * 2.10 at 2,576. Provisional until the spec rules how a page too small to read is handled.
+ * 2.10 at 2,576. A page under it is read in pieces (CUL-3046, ruling a).
  */
 export const SMALL_PRINT_PX_PER_PT = 1.5;
 
@@ -105,8 +131,38 @@ export const SMALL_PRINT_PX_PER_PT = 1.5;
  */
 export const SMALL_GLYPH_PX = 10.5;
 
+/**
+ * PDFium's loose character box against the type it holds, measured (adversarial passes 1 and 2
+ * on CUL-3029): Helvetica 1.169, Carlito, DejaVu and FreeSans 1.00, Liberation Sans 0.94,
+ * Liberation Mono 0.86, Caladea 1.12, JetBrains Mono 1.32. Heights are divided by the LARGEST
+ * seen, with room, so no measured font's small print reads as larger than it is; a font whose
+ * box is closer to its size reads as smaller type here, which errs loud (an extra piece or an
+ * extra "small print" line). Per character font size would need a PDFium rebuild.
+ */
+export const LOOSE_BOX_PER_PT = 1.35;
+
 /** Enough small characters to be content rather than one stray superscript. */
 export const SMALL_GLYPHS_TO_FLAG = 10;
+
+/**
+ * The closest a small print page is drawn (CUL-3046, ruling a). A letter page at 4 px per
+ * pt is 2,448 x 3,168 px, six pieces at 1,568: 2.6 pt type reaches the 10.5 px floor.
+ * Smaller type than that is read at this scale and flagged, never dropped.
+ */
+export const MAX_PX_PER_PT = 4;
+
+/** Every piece counts against the summary's 20 pictures, so one page never takes more. */
+export const MAX_PIECES_PER_PAGE = 20;
+
+/**
+ * Neighbouring pieces share this many px. Pieces stacked top to bottom then hold every line
+ * whole in at least one; pieces side by side do NOT (a line runs across them), so a page cut
+ * into columns reports `split` and the summary names it (adversarial pass 1 on CUL-3029).
+ */
+export const PIECE_OVERLAP_PX = 96;
+
+/** Pages read per PDF (spec §4.4): `inspectPdf` reports the pieces of these only. */
+export const PAGES_READ = 10;
 
 export type PdfPagePicture =
   | {
@@ -118,6 +174,7 @@ export type PdfPagePicture =
     jpeg: Uint8Array;
     unseen: PageUnseen;
     scale: PageScale;
+    piece: PieceInfo;
   }
   | { ok: false; refusal: PdfRefusal };
 
@@ -132,6 +189,7 @@ export type PdfPageRgba =
     rgba: Uint8Array;
     unseen: PageUnseen;
     scale: PageScale;
+    piece: PieceInfo;
   }
   | { ok: false; refusal: PdfRefusal };
 
@@ -157,6 +215,7 @@ const FPDF_ERR_SECURITY = 5;
 const FORMTYPE_XFA_FULL = 2;
 const FORMTYPE_XFA_FOREGROUND = 3;
 const FPDF_FORMFIELD_COMBOBOX = 4;
+const FPDF_FORMFIELD_LISTBOX = 5; // a selection can sit scrolled out of the drawn box
 const FPDF_FORMFIELD_TEXTFIELD = 6;
 
 const ANNOT_TEXT = 1; // a sticky note: only its icon is ever drawn
@@ -357,7 +416,7 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 function filledField(m: PdfiumModule, form: number, annot: number): boolean {
   if (form === 0) return false;
   const type = m._FPDFAnnot_GetFormFieldType(form, annot);
-  return (type === FPDF_FORMFIELD_TEXTFIELD || type === FPDF_FORMFIELD_COMBOBOX) &&
+  return (type === FPDF_FORMFIELD_TEXTFIELD || type === FPDF_FORMFIELD_COMBOBOX || type === FPDF_FORMFIELD_LISTBOX) &&
     m._FPDFAnnot_GetFormFieldValue(form, annot, 0, 0) > 2;
 }
 
@@ -439,44 +498,128 @@ function countUnseen(m: PdfiumModule, page: number, form: number): PageUnseen {
 }
 
 /**
- * Characters in the text layer drawn smaller than the legible floor once scaled. Page
- * size alone misses a page whose content was shrunk to fit (a wide history printed onto
- * letter at a third of its size). A scan has no text layer, so this sees nothing there;
- * an OCR layer, where present, is placed over the glyphs and counts.
+ * The type size, in pt, of every character in the text layer, smallest first (its loose box
+ * height over LOOSE_BOX_PER_PT). Page size
+ * alone misses a page whose content was shrunk to fit (a wide history printed onto letter
+ * at a third of its size). A scan has no text layer, so this sees nothing there; an OCR
+ * layer, where present, is placed over the glyphs and counts.
  */
-function countSmallGlyphs(m: PdfiumModule, page: number, pxPerPt: number): number {
+function glyphHeights(m: PdfiumModule, page: number): number[] {
   const textPage = m._FPDFText_LoadPage(page);
-  if (textPage === 0) return 0;
+  if (textPage === 0) return [];
   const box = m.wasmExports.malloc(16); // FS_RECTF: left, top, right, bottom, float32
   if (box === 0) {
     m._FPDFText_ClosePage(textPage);
     throw new Error('render-pdf-page: out of memory for a character box');
   }
   try {
-    let small = 0;
+    const heights: number[] = [];
     const chars = m._FPDFText_CountChars(textPage);
     for (let i = 0; i < chars; i++) {
       if (!m._FPDFText_GetLooseCharBox(textPage, i, box)) continue;
       const rect = new DataView(m.HEAPU8.buffer, box, 16); // read fresh: the heap may grow
       const height = Math.abs(rect.getFloat32(4, true) - rect.getFloat32(12, true));
-      if (height > 0 && height * pxPerPt < SMALL_GLYPH_PX) small++;
+      if (height > 0) heights.push(height / LOOSE_BOX_PER_PT);
     }
-    return small;
+    return heights.sort((a, b) => a - b);
   } finally {
     m.wasmExports.free(box);
     m._FPDFText_ClosePage(textPage);
   }
 }
 
-// ── one page to pixels ──────────────────────────────────────────────────────────────
-
-function pixelSize(widthPt: number, heightPt: number, longEdge: LongEdge): { width: number; height: number } {
-  const scale = longEdge / Math.max(widthPt, heightPt);
-  return {
-    width: Math.max(1, Math.round(widthPt * scale)),
-    height: Math.max(1, Math.round(heightPt * scale)),
-  };
+/** Characters drawn under SMALL_GLYPH_PX tall at this scale. */
+function smallAt(heights: readonly number[], pxPerPt: number): number {
+  let n = 0;
+  for (const h of heights) {
+    if (h * pxPerPt < SMALL_GLYPH_PX) n++;
+    else break; // sorted: every later one is taller
+  }
+  return n;
 }
+
+function isSmallPrint(heights: readonly number[], pxPerPt: number): { smallGlyphs: number; smallPrint: boolean } {
+  const smallGlyphs = smallAt(heights, pxPerPt);
+  return { smallGlyphs, smallPrint: pxPerPt < SMALL_PRINT_PX_PER_PT || smallGlyphs >= SMALL_GLYPHS_TO_FLAG };
+}
+
+/**
+ * Small print LEFT on a piece as drawn: the page still under the floor, or ANY character
+ * under it. Tiling waits for SMALL_GLYPHS_TO_FLAG (one stray superscript must not cut a
+ * page up), but naming does not: a two character "ER" in 2 pt type is a warning the picture
+ * may not carry, so the summary says so (the loud stopgap while the threshold is ruled).
+ */
+function smallPrintLeft(heights: readonly number[], pxPerPt: number): { smallGlyphs: number; smallPrint: boolean } {
+  const smallGlyphs = smallAt(heights, pxPerPt);
+  return { smallGlyphs, smallPrint: pxPerPt < SMALL_PRINT_PX_PER_PT || smallGlyphs > 0 };
+}
+
+// ── pieces: a page too small to read is read in parts (CUL-3046, ruling a) ──────────
+
+/**
+ * The scale a small print page is read at: the floor for the page (1.5 px per pt) and the
+ * scale at which the SMALL_GLYPHS_TO_FLAG-th smallest character reaches SMALL_GLYPH_PX, so
+ * fewer than SMALL_GLYPHS_TO_FLAG stay small. Capped at MAX_PX_PER_PT: a stray 0.5 pt mark
+ * must not cut a letter page into dozens of pieces. A page still small at the cap is read
+ * at the cap and says so (`piece.smallPrint`), never dropped.
+ */
+function targetScale(heights: readonly number[]): number {
+  const kth = heights.length >= SMALL_GLYPHS_TO_FLAG ? heights[SMALL_GLYPHS_TO_FLAG - 1] : 0;
+  // A hair over, so the k-th character lands on the floor, not a float's width under it.
+  const byGlyph = kth > 0 ? (SMALL_GLYPH_PX / kth) * (1 + 1e-6) : 0;
+  return Math.min(MAX_PX_PER_PT, Math.max(SMALL_PRINT_PX_PER_PT, byGlyph));
+}
+
+/** One axis cut into `n` spans of at most `edge` px, each overlapping the next by PIECE_OVERLAP_PX. */
+function spans(total: number, edge: number): { count: number; size: number; starts: number[] } {
+  if (total <= edge) return { count: 1, size: total, starts: [0] };
+  const count = Math.ceil((total - PIECE_OVERLAP_PX) / (edge - PIECE_OVERLAP_PX));
+  const size = Math.min(edge, Math.ceil((total + (count - 1) * PIECE_OVERLAP_PX) / count));
+  const starts = Array.from({ length: count }, (_, i) => Math.round((i * (total - size)) / (count - 1)));
+  return { count, size, starts };
+}
+
+export interface PieceGrid {
+  /** The scale the pieces are drawn at, px per pt. */
+  pxPerPt: number;
+  /** The whole page at that scale. */
+  fullWidth: number;
+  fullHeight: number;
+  cols: number;
+  rows: number;
+  width: number;
+  height: number;
+  xs: number[];
+  ys: number[];
+}
+
+/**
+ * How a page is cut. A page that is not small print is one piece: the whole page at its
+ * long edge, as before. A small print page is drawn at targetScale and cut into a grid of
+ * pieces no longer than the long edge, overlapping; a line is whole in at least one piece
+ * only when the grid is one column wide (`split` names the other case). The grid never passes MAX_PIECES_PER_PAGE: past it the scale steps down,
+ * and a page still small at that scale says so.
+ */
+export function pieceGrid(widthPt: number, heightPt: number, heights: readonly number[], longEdge: LongEdge): PieceGrid {
+  const whole = longEdge / Math.max(widthPt, heightPt);
+  const make = (pxPerPt: number): PieceGrid => {
+    const fullWidth = Math.max(1, Math.round(widthPt * pxPerPt));
+    const fullHeight = Math.max(1, Math.round(heightPt * pxPerPt));
+    const x = spans(fullWidth, longEdge);
+    const y = spans(fullHeight, longEdge);
+    return { pxPerPt, fullWidth, fullHeight, cols: x.count, rows: y.count, width: x.size, height: y.size, xs: x.starts, ys: y.starts };
+  };
+  if (!isSmallPrint(heights, whole).smallPrint) return make(whole);
+  let t = Math.max(whole, targetScale(heights));
+  let grid = make(t);
+  while (grid.cols * grid.rows > MAX_PIECES_PER_PAGE && t > whole) {
+    t = Math.max(whole, t * 0.9);
+    grid = make(t);
+  }
+  return grid;
+}
+
+// ── one page to pixels ──────────────────────────────────────────────────────────────
 
 /**
  * The form environment for one page: FPDF_FORMFILLINFO version 2, every callback null, so
@@ -502,7 +645,19 @@ function withForm<T>(m: PdfiumModule, doc: number, page: number, use: (form: num
   }
 }
 
-function drawPage(m: PdfiumModule, page: number, form: number, width: number, height: number): Uint8Array {
+/**
+ * One piece of the page: the page drawn at fullWidth x fullHeight, of which the bitmap
+ * holds the width x height window at (x, y). PDFium clips to the bitmap, so the whole page
+ * is never allocated. A single piece is the whole page at (0, 0).
+ */
+function drawPage(
+  m: PdfiumModule,
+  page: number,
+  form: number,
+  width: number,
+  height: number,
+  window: { x: number; y: number; fullWidth: number; fullHeight: number } = { x: 0, y: 0, fullWidth: width, fullHeight: height },
+): Uint8Array {
   const stride = width * 4;
   const pixels = m.wasmExports.malloc(stride * height);
   if (pixels === 0) throw new Error('render-pdf-page: out of memory for the page bitmap');
@@ -511,8 +666,9 @@ function drawPage(m: PdfiumModule, page: number, form: number, width: number, he
     bitmap = m._FPDFBitmap_CreateEx(width, height, FPDFBITMAP_BGRA, pixels, stride);
     if (bitmap === 0) throw new Error('render-pdf-page: PDFium could not create the bitmap');
     m._FPDFBitmap_FillRect(bitmap, 0, 0, width, height, WHITE);
-    m._FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, RENDER_FLAGS);
-    if (form !== 0) m._FPDF_FFLDraw(form, bitmap, page, 0, 0, width, height, 0, FORM_FLAGS);
+    const { x, y, fullWidth, fullHeight } = window;
+    m._FPDF_RenderPageBitmap(bitmap, page, -x, -y, fullWidth, fullHeight, 0, RENDER_FLAGS);
+    if (form !== 0) m._FPDF_FFLDraw(form, bitmap, page, -x, -y, fullWidth, fullHeight, 0, FORM_FLAGS);
     // A copy, so the picture survives the next call growing or reusing the heap.
     return m.HEAPU8.slice(pixels, pixels + stride * height);
   } finally {
@@ -535,18 +691,56 @@ function documentPages(m: PdfiumModule, doc: number): { ok: true; pageCount: num
   return { ok: true, pageCount };
 }
 
-/** Page count, and the refusals, without drawing anything. */
-export function inspectPdf(bytes: Uint8Array): Promise<PdfInspection> {
+/** A loaded page's size in pt (after /Rotate) and its glyph heights, or null when it is broken. */
+function measure(m: PdfiumModule, page: number): { widthPt: number; heightPt: number; heights: number[] } | null {
+  // Both sizes already account for the page's /Rotate, so a rotated page comes out the
+  // way a viewer shows it.
+  const widthPt = m._FPDF_GetPageWidthF(page);
+  const heightPt = m._FPDF_GetPageHeightF(page);
+  if (!(widthPt > 0) || !(heightPt > 0)) return null;
+  return { widthPt, heightPt, heights: glyphHeights(m, page) };
+}
+
+/**
+ * Page count, embedded files, the refusals, and how many pieces each of the first
+ * PAGES_READ pages is read in, without drawing anything. The caller plans its picture
+ * budget from this before a single picture is made (spec §4.4).
+ */
+export function inspectPdf(bytes: Uint8Array, longEdge: LongEdge = 1568): Promise<PdfInspection> {
+  if (!(LONG_EDGES as readonly number[]).includes(longEdge)) {
+    throw new RangeError(`render-pdf-page: long edge ${longEdge} is not one of ${LONG_EDGES.join(', ')}`);
+  }
   return withDocument(bytes, (m, doc): PdfInspection => {
     const pages = documentPages(m, doc);
     if (!pages.ok) return pages;
-    return { ok: true, pageCount: pages.pageCount, embeddedFiles: Math.max(0, m._FPDFDoc_GetAttachmentCount(doc)) };
+    const read: { pageNumber: number; pieces: number; smallPrint: boolean; split: boolean }[] = [];
+    for (let n = 1; n <= Math.min(pages.pageCount, PAGES_READ); n++) {
+      const page = m._FPDF_LoadPage(doc, n - 1);
+      if (page === 0) return { ok: false, refusal: 'broken' };
+      try {
+        const size = measure(m, page);
+        if (!size) return { ok: false, refusal: 'broken' };
+        const grid = pieceGrid(size.widthPt, size.heightPt, size.heights, longEdge);
+        read.push({
+          pageNumber: n,
+          pieces: grid.cols * grid.rows,
+          smallPrint: smallPrintLeft(size.heights, grid.pxPerPt).smallPrint,
+          split: grid.cols > 1,
+        });
+      } finally {
+        m._FPDF_ClosePage(page);
+      }
+    }
+    return { ok: true, pageCount: pages.pageCount, embeddedFiles: Math.max(0, m._FPDFDoc_GetAttachmentCount(doc)), pages: read };
   });
 }
 
-function assertArgs(pageNumber: number, longEdge: LongEdge): void {
+function assertArgs(pageNumber: number, longEdge: LongEdge, piece: number): void {
   if (!Number.isInteger(pageNumber) || pageNumber < 1) {
     throw new RangeError(`render-pdf-page: page ${pageNumber} is not a page number (they start at 1)`);
+  }
+  if (!Number.isInteger(piece) || piece < 1) {
+    throw new RangeError(`render-pdf-page: piece ${piece} is not a piece number (they start at 1)`);
   }
   if (!(LONG_EDGES as readonly number[]).includes(longEdge)) {
     throw new RangeError(`render-pdf-page: long edge ${longEdge} is not one of ${LONG_EDGES.join(', ')}`);
@@ -554,15 +748,17 @@ function assertArgs(pageNumber: number, longEdge: LongEdge): void {
 }
 
 /**
- * One page, 1-based, as RGBA. A page number past the end is the caller's bug (it has the
- * count from inspectPdf) and throws; a file that cannot be read is a refusal.
+ * One piece of one page, 1-based, as RGBA. A page that is not small print is one piece,
+ * the whole page. A page or piece number past the end is the caller's bug (it has the
+ * counts from inspectPdf) and throws; a file that cannot be read is a refusal.
  */
 export async function renderPdfPageRgba(
   bytes: Uint8Array,
   pageNumber: number,
   longEdge: LongEdge = 1568,
+  pieceNumber = 1,
 ): Promise<PdfPageRgba> {
-  assertArgs(pageNumber, longEdge);
+  assertArgs(pageNumber, longEdge, pieceNumber);
   return await withDocument(bytes, (m, doc): PdfPageRgba => {
     const pages = documentPages(m, doc);
     if (!pages.ok) return pages;
@@ -573,37 +769,40 @@ export async function renderPdfPageRgba(
     const page = m._FPDF_LoadPage(doc, pageNumber - 1);
     if (page === 0) return { ok: false, refusal: 'broken' };
     try {
-      // Both sizes already account for the page's /Rotate, so a rotated page comes out
-      // the way a viewer shows it.
-      const widthPt = m._FPDF_GetPageWidthF(page);
-      const heightPt = m._FPDF_GetPageHeightF(page);
-      if (!(widthPt > 0) || !(heightPt > 0)) return { ok: false, refusal: 'broken' };
-      const { width, height } = pixelSize(widthPt, heightPt, longEdge);
-      const pxPerPt = longEdge / Math.max(widthPt, heightPt);
-      const smallGlyphs = countSmallGlyphs(m, page, pxPerPt);
-      const scale: PageScale = {
-        pxPerPt,
-        smallGlyphs,
-        smallPrint: pxPerPt < SMALL_PRINT_PX_PER_PT || smallGlyphs >= SMALL_GLYPHS_TO_FLAG,
-      };
+      const size = measure(m, page);
+      if (!size) return { ok: false, refusal: 'broken' };
+      const whole = longEdge / Math.max(size.widthPt, size.heightPt);
+      const grid = pieceGrid(size.widthPt, size.heightPt, size.heights, longEdge);
+      const count = grid.cols * grid.rows;
+      if (pieceNumber > count) {
+        throw new RangeError(`render-pdf-page: piece ${pieceNumber} of a ${count} piece page`);
+      }
+      const scale: PageScale = { pxPerPt: whole, ...isSmallPrint(size.heights, whole), pieces: count };
+      const piece: PieceInfo = { index: pieceNumber, count, pxPerPt: grid.pxPerPt, ...smallPrintLeft(size.heights, grid.pxPerPt) };
+      // Row by row, left to right: the order a reader takes the page in.
+      const col = (pieceNumber - 1) % grid.cols;
+      const row = Math.floor((pieceNumber - 1) / grid.cols);
+      const window = { x: grid.xs[col], y: grid.ys[row], fullWidth: grid.fullWidth, fullHeight: grid.fullHeight };
+      const { width, height } = grid;
       const { unseen, rgba } = withForm(m, doc, page, (form) => ({
         unseen: countUnseen(m, page, form),
-        rgba: drawPage(m, page, form, width, height),
+        rgba: drawPage(m, page, form, width, height, window),
       }));
-      return { ok: true, pageNumber, pageCount, width, height, rgba, unseen, scale };
+      return { ok: true, pageNumber, pageCount, width, height, rgba, unseen, scale, piece };
     } finally {
       m._FPDF_ClosePage(page);
     }
   });
 }
 
-/** One page, 1-based, as a JPEG at the given long edge. */
+/** One piece of one page, 1-based, as a JPEG at the given long edge. */
 export async function renderPdfPage(
   bytes: Uint8Array,
   pageNumber: number,
   longEdge: LongEdge = 1568,
+  pieceNumber = 1,
 ): Promise<PdfPagePicture> {
-  const page = await renderPdfPageRgba(bytes, pageNumber, longEdge);
+  const page = await renderPdfPageRgba(bytes, pageNumber, longEdge, pieceNumber);
   if (!page.ok) return page;
   const { jpeg } = await startEngines();
   const encoded = jpeg.encode(page.rgba, page.width, page.height, JPEG_OPTIONS);
@@ -616,5 +815,6 @@ export async function renderPdfPage(
     jpeg: encoded,
     unseen: page.unseen,
     scale: page.scale,
+    piece: page.piece,
   };
 }

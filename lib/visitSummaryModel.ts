@@ -1,3 +1,5 @@
+import { pdfSentTitle } from '../constants/visitSummaryCopy';
+
 // The visit summary's pure model (CUL-3026): the drawn summary's shape, the decoder, build rules
 // 1, 2 and 4's logic, and the sheet's limits. No I/O here, so a screen can import it without the
 // Supabase client; `lib/visitSummary.ts` holds the reads and writes and re-exports all of this.
@@ -23,9 +25,12 @@ export interface DrawnSummary {
   empty: string | null;
   notesNotRead: string | null;
   questions: { question_id: string; text: string; answer: string; pointer: SummaryPointer }[];
-  files: { group_id: string; title: string; lines: SummaryLine[] }[];
+  /** `notes`: fixed lines about what a PDF's pictures could not carry (a page past 10, small
+   *  print, a form box, a note). Absent from an older server. */
+  files: { group_id: string; title: string; lines: SummaryLine[]; notes?: string[] }[];
   noted: SummaryLine[];
-  gaps: { heading: string; items: string[]; leftOut: string[]; end: string } | null;
+  /** `pagesNotRead`: a long PDF's pages past 10 (CUL-3029), absent from an older server. */
+  gaps: { heading: string; items: string[]; leftOut: string[]; pagesNotRead?: string[]; end: string } | null;
   footer: string;
   card: { headline: string; callQuote: string | null; tally: { key: TallyKey; count: number }[] };
   /** The server's out of date verdict (CUL-3027, §4.3). Absent when current; the phone draws it
@@ -71,6 +76,10 @@ export type SummaryRefusal =
   | 'file_limit'
   | 'file_unsupported'
   | 'file_unreadable'
+  | 'pdf_locked'
+  | 'pdf_broken'
+  | 'pdf_empty'
+  | 'pdf_unsupported'
   | 'model_failed'
   | 'write_refused'
   | 'bad_request'
@@ -78,8 +87,8 @@ export type SummaryRefusal =
 
 const REFUSALS: ReadonlySet<string> = new Set<SummaryRefusal>([
   'flag_off', 'not_found', 'consent_needed', 'not_entitled', 'cap_reached', 'cap_unknown',
-  'source_gone', 'file_limit', 'file_unsupported', 'file_unreadable', 'model_failed',
-  'write_refused', 'bad_request', 'failed',
+  'source_gone', 'file_limit', 'file_unsupported', 'file_unreadable', 'pdf_locked', 'pdf_broken',
+  'pdf_empty', 'pdf_unsupported', 'model_failed', 'write_refused', 'bad_request', 'failed',
 ]);
 
 export type SummaryResult =
@@ -119,7 +128,8 @@ export function decodeSummary(v: unknown): DrawnSummary | null {
   if (!Array.isArray(v.scan) || !v.scan.every((s) => isObj(s) && typeof s.text === 'string')) return null;
   if (!Array.isArray(v.tally) || !v.tally.every((t) => isObj(t) && typeof t.key === 'string' && typeof t.count === 'number')) return null;
   if (!Array.isArray(v.questions) || !v.questions.every((q) => isObj(q) && typeof q.text === 'string' && typeof q.answer === 'string' && isPointer(q.pointer))) return null;
-  if (!Array.isArray(v.files) || !v.files.every((f) => isObj(f) && typeof f.title === 'string' && lines(f.lines) !== null)) return null;
+  if (!Array.isArray(v.files) || !v.files.every((f) => isObj(f) && typeof f.title === 'string' && lines(f.lines) !== null &&
+      (f.notes === undefined || (Array.isArray(f.notes) && f.notes.every((n) => typeof n === 'string'))))) return null;
   if (v.gaps !== null && !(isObj(v.gaps) && typeof v.gaps.heading === 'string' && Array.isArray(v.gaps.items) && Array.isArray(v.gaps.leftOut))) return null;
   if (typeof v.footer !== 'string' || !isObj(v.card) || typeof v.card.headline !== 'string') return null;
   // An out of date verdict the phone cannot read is a failure, never dropped (build rule 8): a
@@ -213,33 +223,102 @@ export interface LocalVisitFile {
   uploaded: boolean;
 }
 
-/** Why a file can never be sent today, whatever else is ticked. */
-export type FixedReason = 'pdf' | 'not_uploaded' | 'unsupported';
+// ── A PDF on the sheet (CUL-3029; spec §4.4, mock B3) ─────────────────────────
+
+/**
+ * What the server's `plan` says of one PDF before the tap: the pictures it takes from the 20 (a
+ * small print page is read in pieces, CUL-3046), its pages and how many are read, or why it
+ * cannot be read. The phone never works any of this out: it has no PDF reader.
+ */
+export type PdfPlan =
+  | { pictures: number; pageCount: number; pagesRead: number }
+  | { refusal: PdfRefusalCode };
+
+export type PdfRefusalCode = 'pdf_locked' | 'pdf_broken' | 'pdf_empty' | 'pdf_unsupported' | 'file_limit' | 'file_unsupported' | 'file_unreadable';
+
+const PDF_REFUSALS: ReadonlySet<string> = new Set<PdfRefusalCode>([
+  'pdf_locked', 'pdf_broken', 'pdf_empty', 'pdf_unsupported', 'file_limit', 'file_unsupported', 'file_unreadable',
+]);
+
+const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0;
+
+/** The plan's body, by document id; null when any part is not what the server promises. */
+export function decodePlan(data: unknown): Map<string, PdfPlan> | null {
+  if (!isObj(data) || data.ok !== true || !isObj(data.plan) || !Array.isArray(data.plan.pdfs)) return null;
+  const out = new Map<string, PdfPlan>();
+  for (const p of data.plan.pdfs) {
+    if (!isObj(p) || typeof p.document_id !== 'string') return null;
+    if (typeof p.refusal === 'string') {
+      // An unknown reason is still a reason not to read it: held back, never ticked on a guess.
+      out.set(p.document_id, { refusal: PDF_REFUSALS.has(p.refusal) ? p.refusal as PdfRefusalCode : 'file_unreadable' });
+    } else if (isCount(p.pictures) && p.pictures > 0 && isCount(p.page_count) && isCount(p.pages_read) && p.pages_read <= p.page_count) {
+      out.set(p.document_id, { pictures: p.pictures, pageCount: p.page_count, pagesRead: p.pages_read });
+    } else {
+      return null;
+    }
+  }
+  return out;
+}
+
+/** Why a file can never be sent now, whatever else is ticked. `pdf_checking`: the plan has not
+ *  answered yet (or could not), so the sheet cannot say what a tick would send. */
+export type FixedReason = 'pdf_checking' | 'not_uploaded' | 'unsupported' | PdfRefusalCode;
 
 export interface TickRowModel {
   key: string;
   kind: 'notes' | 'questions' | 'file';
   file?: LocalVisitFile;
   fixedReason: FixedReason | null;
+  /** A PDF the plan can read: what it takes and what of it is read. */
+  pdf?: { pictures: number; pageCount: number; pagesRead: number };
 }
 
-/** The rows the sheet offers, in the order B2 draws them. Only this visit's pet's files reach here. */
-export function tickRowsFor(input: { notes: string | null; questionCount: number; files: readonly LocalVisitFile[] }): TickRowModel[] {
+/** The rows the sheet offers, in the order B2 draws them. Only this visit's pet's files reach here.
+ *  `pdfPlans` is the server's plan by document id; without it every PDF is still being checked. */
+export function tickRowsFor(input: {
+  notes: string | null;
+  questionCount: number;
+  files: readonly LocalVisitFile[];
+  pdfPlans?: ReadonlyMap<string, PdfPlan> | null;
+}): TickRowModel[] {
   const rows: TickRowModel[] = [];
   if ((input.notes ?? '').trim().length > 0) rows.push({ key: 'notes', kind: 'notes', fixedReason: null });
   if (input.questionCount > 0) rows.push({ key: 'questions', kind: 'questions', fixedReason: null });
   for (const f of input.files) {
-    const fixedReason: FixedReason | null = f.kind === 'pdf' ? 'pdf' : f.kind !== 'photo' ? 'unsupported' : !f.uploaded ? 'not_uploaded' : null;
-    rows.push({ key: `file:${f.groupId}`, kind: 'file', file: f, fixedReason });
+    const key = `file:${f.groupId}`;
+    if (!f.uploaded) {
+      rows.push({ key, kind: 'file', file: f, fixedReason: 'not_uploaded' });
+    } else if (f.kind === 'pdf') {
+      // One PDF is one page row (Vet Files §4.4). A group holding two is not a file the
+      // server reads as one, so it is held back rather than half read.
+      const plan = f.ids.length === 1 ? input.pdfPlans?.get(f.ids[0]) : undefined;
+      if (f.ids.length !== 1) rows.push({ key, kind: 'file', file: f, fixedReason: 'unsupported' });
+      else if (!plan) rows.push({ key, kind: 'file', file: f, fixedReason: 'pdf_checking' });
+      else if ('refusal' in plan) rows.push({ key, kind: 'file', file: f, fixedReason: plan.refusal });
+      else rows.push({ key, kind: 'file', file: f, fixedReason: null, pdf: plan });
+    } else {
+      rows.push({ key, kind: 'file', file: f, fixedReason: f.kind === 'photo' ? null : 'unsupported' });
+    }
   }
   return rows;
+}
+
+/** Pictures a row takes from the 20: a photo's pages, a PDF's pages read and their pieces. */
+export function picturesOf(row: TickRowModel): number {
+  return row.pdf ? row.pdf.pictures : (row.file?.pages ?? 0);
+}
+
+/** Whether a row could be sent once the sheet knows enough: a PDF still being checked counts,
+ *  so a visit whose only file is a PDF still offers its row (E1). */
+export function mayOffer(row: TickRowModel): boolean {
+  return row.fixedReason === null || row.fixedReason === 'pdf_checking';
 }
 
 /** Why a row cannot be ticked now: a fixed reason, or a limit the ticks already spent. */
 export type RowBlock =
   | { kind: 'fixed'; reason: FixedReason }
   | { kind: 'six_files' }
-  | { kind: 'pictures'; pages: number }
+  | { kind: 'pictures'; pages: number; pieces: boolean }
   | null;
 
 export function blockOf(row: TickRowModel, rows: readonly TickRowModel[], ticked: ReadonlySet<string>): RowBlock {
@@ -247,8 +326,10 @@ export function blockOf(row: TickRowModel, rows: readonly TickRowModel[], ticked
   if (row.kind !== 'file' || !row.file || ticked.has(row.key)) return null;
   const others = rows.filter((r) => r.kind === 'file' && ticked.has(r.key) && r.key !== row.key && r.file);
   if (others.length + 1 > MAX_FILES) return { kind: 'six_files' };
-  const pages = others.reduce((n, r) => n + (r.file?.pages ?? 0), 0);
-  if (pages + row.file.pages > MAX_PICTURES) return { kind: 'pictures', pages: row.file.pages };
+  const pictures = others.reduce((n, r) => n + picturesOf(r), 0);
+  const mine = picturesOf(row);
+  // A file is read whole or not at all (mock B3): past the 20 it is held back, never cut.
+  if (pictures + mine > MAX_PICTURES) return { kind: 'pictures', pages: mine, pieces: !!row.pdf && row.pdf.pictures > row.pdf.pagesRead };
   return null;
 }
 
@@ -317,7 +398,8 @@ export interface OwnerChoice {
 
 export function sendSetOf(rows: readonly TickRowModel[], ticked: ReadonlySet<string>, choice?: OwnerChoice): SendSet {
   const on = rows.filter((r) => ticked.has(r.key) && !r.fixedReason);
-  const files = on.filter((r) => r.kind === 'file' && r.file).map((r) => r.file!);
+  const fileRows = on.filter((r) => r.kind === 'file' && r.file);
+  const files = fileRows.map((r) => r.file!);
   // Left out is the owner's act: tapped off, or left out last time and not tapped back on. A row
   // the sheet held back (a fixed reason, or a limit, at any time) is never theirs. With no record
   // of the owner's taps, nothing is left out: the loud reading.
@@ -330,7 +412,8 @@ export function sendSetOf(rows: readonly TickRowModel[], ticked: ReadonlySet<str
     notes: on.some((r) => r.kind === 'notes'),
     questions: on.some((r) => r.kind === 'questions'),
     document_ids: files.flatMap((f) => f.ids),
-    fileTitles: files.map((f) => f.title),
+    // The foot names a PDF's pages as they are sent (mock B3: "Lab results pages 1 to 10").
+    fileTitles: fileRows.map((r) => (r.pdf ? pdfSentTitle(r.file!.title, r.pdf.pagesRead) : r.file!.title)),
     leftOut: {
       notes: off.some((r) => r.kind === 'notes'),
       questions: off.some((r) => r.kind === 'questions'),

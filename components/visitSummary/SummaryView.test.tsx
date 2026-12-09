@@ -89,3 +89,24 @@ describe('SummaryView', () => {
     expect(onDelete).toHaveBeenCalled();
   });
 });
+
+describe('SummaryView · PDFs (CUL-3029)', () => {
+  it('a PDF section draws its fixed lines, even with no line read from it, and its cut pages under the gaps', () => {
+    const s = summaryFixture();
+    const pdf = {
+      ...s,
+      files: [{ group_id: 'g-pdf', title: 'History', lines: [], notes: ['Pages 1 to 10 of 40 were read.'] }],
+      gaps: { heading: 'Not in what was read', items: [], leftOut: [], pagesNotRead: ['History, pages 11 to 40'], end: "Worth a call to the clinic if you're not sure." },
+    };
+    const { getByText, getAllByTestId } = render(<SummaryView summary={pdf} onOpenLine={jest.fn()} onDelete={jest.fn()} />);
+    expect(getAllByTestId('summary-file-note-file-0')).toHaveLength(1);
+    expect(getByText('Pages 1 to 10 of 40 were read.')).toBeTruthy();
+    expect(getByText('History, pages 11 to 40 were not read.')).toBeTruthy();
+  });
+
+  it('a summary from an older server, with no notes or pagesNotRead, draws as before', () => {
+    const { queryAllByTestId } = render(<SummaryView summary={summaryFixture()} onOpenLine={jest.fn()} onDelete={jest.fn()} />);
+    expect(queryAllByTestId(/^summary-file-note-/)).toHaveLength(0);
+  });
+});
+

@@ -9,6 +9,9 @@ import { assert, assertEquals, assertRejects } from 'https://deno.land/std@0.224
 import {
   inspectPdf,
   MAX_PDF_BYTES,
+  MAX_PIECES_PER_PAGE,
+  MAX_PX_PER_PT,
+  pieceGrid,
   SMALL_GLYPHS_TO_FLAG,
   SMALL_PRINT_PX_PER_PT,
   type PdfPageRgba,
@@ -49,7 +52,7 @@ function isJpeg(bytes: Uint8Array): boolean {
 
 Deno.test('fixture 1: a 2 page digital lab result counts 2 pages and renders both as JPEGs', async () => {
   const bytes = await fixture('f01-lab-2p.pdf');
-  assertEquals(await inspectPdf(bytes), { ok: true, pageCount: 2, embeddedFiles: 0 });
+  assertEquals(await inspectPdf(bytes), { ok: true, pageCount: 2, embeddedFiles: 0, pages: [{ pageNumber: 1, pieces: 1, smallPrint: false, split: false }, { pageNumber: 2, pieces: 1, smallPrint: false, split: false }] });
   for (const pageNumber of [1, 2]) {
     const pic = await renderPdfPage(bytes, pageNumber);
     assert(pic.ok);
@@ -79,7 +82,7 @@ Deno.test('fixture 1: the 7 pt results table reaches the picture, at both long e
 
 Deno.test('fixture 2: the scanned lab result renders both pages with the table in them', async () => {
   const bytes = await fixture('f02-scan-2p.pdf');
-  assertEquals(await inspectPdf(bytes), { ok: true, pageCount: 2, embeddedFiles: 0 });
+  assertEquals(await inspectPdf(bytes), { ok: true, pageCount: 2, embeddedFiles: 0, pages: [{ pageNumber: 1, pieces: 1, smallPrint: false, split: false }, { pageNumber: 2, pieces: 1, smallPrint: false, split: false }] });
   for (const pageNumber of [1, 2]) {
     const page = rendered(await renderPdfPageRgba(bytes, pageNumber));
     // A 150 dpi scan of a letter page is 612 x 792.48 pt, so it scales to 1,211 wide, not 1,212.
@@ -104,7 +107,7 @@ Deno.test('fixture 6: a file that needs a password to open is refused as locked,
 
 Deno.test('fixture 6, its neighbour: an owner password alone opens in any viewer, so it is read', async () => {
   const bytes = await fixture('f06-owner-only.pdf');
-  assertEquals(await inspectPdf(bytes), { ok: true, pageCount: 2, embeddedFiles: 0 });
+  assertEquals(await inspectPdf(bytes), { ok: true, pageCount: 2, embeddedFiles: 0, pages: [{ pageNumber: 1, pieces: 1, smallPrint: false, split: false }, { pageNumber: 2, pieces: 1, smallPrint: false, split: false }] });
   const pic = await renderPdfPage(bytes, 1);
   assert(pic.ok && isJpeg(pic.jpeg));
 });
@@ -186,7 +189,7 @@ Deno.test('15 MiB is read; one byte over is refused as too_large, measured on th
   const lab = await fixture('f01-lab-2p.pdf');
   const atLimit = new Uint8Array(MAX_PDF_BYTES);
   atLimit.set(lab); // a whole PDF, then zero padding, which readers ignore after %%EOF
-  assertEquals(await inspectPdf(atLimit), { ok: true, pageCount: 2, embeddedFiles: 0 });
+  assertEquals(await inspectPdf(atLimit), { ok: true, pageCount: 2, embeddedFiles: 0, pages: [{ pageNumber: 1, pieces: 1, smallPrint: false, split: false }, { pageNumber: 2, pieces: 1, smallPrint: false, split: false }] });
   const over = new Uint8Array(MAX_PDF_BYTES + 1);
   over.set(lab);
   assertEquals(await inspectPdf(over), { ok: false, refusal: 'too_large' });
@@ -238,7 +241,7 @@ Deno.test('a comment on a shape counts; a drawn highlight with no comment does n
 
 Deno.test('a file attachment annotation and an embedded file are both counted', async () => {
   const bytes = await fixture('adv-attachments.pdf');
-  assertEquals(await inspectPdf(bytes), { ok: true, pageCount: 1, embeddedFiles: 1 });
+  assertEquals(await inspectPdf(bytes), { ok: true, pageCount: 1, embeddedFiles: 1, pages: [{ pageNumber: 1, pieces: 1, smallPrint: false, split: false }] });
   assertEquals(await unseenOf('adv-attachments.pdf'), { comments: 0, attachments: 1, filledFields: 0 });
 });
 
@@ -288,3 +291,97 @@ Deno.test('type shrunk to fit on a letter page is flagged smallPrint by its glyp
 Deno.test('a media annotation counts as an attachment: its poster is drawn, its media is not', async () => {
   assertEquals(await unseenOf('adv2-screen-media.pdf'), { comments: 0, attachments: 1, filledFields: 0 });
 });
+
+// ── a page too small to read is read in pieces (CUL-3046, ruling a) ─────────────────
+
+Deno.test('a small print page is cut into pieces at the floor or closer, each within the long edge', async () => {
+  // Values across the whole 2,400 pt width, so every piece must carry some of them.
+  const bytes = await fixture('adv3-wide-across.pdf');
+  const first = rendered(await renderPdfPageRgba(bytes, 1));
+  const { count } = first.piece;
+  assert(count > 1, `the 2,400 pt page is read in ${count} pieces`);
+  assertEquals(first.scale.pieces, count);
+  for (let k = 1; k <= count; k++) {
+    const p = rendered(await renderPdfPageRgba(bytes, 1, 1568, k));
+    assertEquals([p.piece.index, p.piece.count], [k, count]);
+    assert(p.width <= 1568 && p.height <= 1568, `piece ${k} is ${p.width} x ${p.height}`);
+    assert(p.piece.pxPerPt >= SMALL_PRINT_PX_PER_PT, `piece ${k} at ${p.piece.pxPerPt} px per pt`);
+    assertEquals(p.piece.smallPrint, false, 'read close enough, nothing left to flag');
+    // The whole page's verdict still travels, so a caller can say the page was cut.
+    assert(p.scale.smallPrint);
+    const own = inkIn(p, 0, 0, p.width, p.height);
+    assert(own > 1000, `piece ${k} drew ${own} dark pixels: a piece of the page, not a blank window`);
+    // A different window each time, never the first piece again.
+    if (k > 1) assert(p.rgba.some((v, i) => v !== first.rgba[i]), `piece ${k} repeats piece 1`);
+  }
+  await assertRejects(() => renderPdfPageRgba(bytes, 1, 1568, count + 1), RangeError);
+});
+
+Deno.test('type shrunk to fit is read in pieces at a scale where it reaches the floor', async () => {
+  const bytes = await fixture('adv2-shrunk-to-fit.pdf');
+  const p = rendered(await renderPdfPageRgba(bytes, 1));
+  assert(p.piece.count > 1, `${p.piece.count} pieces`);
+  assert(p.piece.smallGlyphs < SMALL_GLYPHS_TO_FLAG, `${p.piece.smallGlyphs} characters still small`);
+  assertEquals(p.piece.smallPrint, false);
+  const found = await inspectPdf(bytes);
+  assert(found.ok);
+  assertEquals(found.pages.map(({ split: _s, ...rest }) => rest), [{ pageNumber: 1, pieces: p.piece.count, smallPrint: false }]);
+});
+
+Deno.test('a page that is not small print stays one piece, the whole page, as before', async () => {
+  const p = rendered(await renderPdfPageRgba(await fixture('f01-lab-2p.pdf'), 1));
+  assertEquals([p.piece.index, p.piece.count, p.width, p.height], [1, 1, LETTER_1568.width, LETTER_1568.height]);
+  assertEquals(p.piece.pxPerPt, p.scale.pxPerPt);
+});
+
+Deno.test('the grid: pieces overlap and cover the page; a tiny mark never cuts a page into dozens', () => {
+  // A 612 x 6,000 pt strip at the floor: 918 x 9,000 px, one column.
+  const strip = pieceGrid(612, 6000, [], 1568);
+  assertEquals(strip.cols, 1);
+  assert(strip.rows >= 6);
+  assertEquals(strip.ys[0], 0);
+  assertEquals(strip.ys[strip.rows - 1] + strip.height, strip.fullHeight, 'the last piece reaches the foot');
+  for (let i = 1; i < strip.rows; i++) assert(strip.ys[i] < strip.ys[i - 1] + strip.height, 'neighbours overlap');
+  // Ten 0.2 pt marks on a letter page ask for 52 px per pt; the cap holds it to MAX_PX_PER_PT.
+  const marks = pieceGrid(612, 792, Array(10).fill(0.2), 1568);
+  assertEquals(marks.pxPerPt, MAX_PX_PER_PT);
+  assert(marks.cols * marks.rows <= MAX_PIECES_PER_PAGE);
+  // The largest page PDF allows, flagged: the scale steps down until it fits the budget.
+  const huge = pieceGrid(14400, 14400, [], 1568);
+  assert(huge.cols * huge.rows <= MAX_PIECES_PER_PAGE, `${huge.cols * huge.rows} pieces`);
+});
+
+Deno.test('5 pt type on a letter page is small print: the glyph floor is type size, not PDFium\'s taller loose box', async () => {
+  // Drawn at its long edge, 5 pt is 9.9 px of type, under the 10.5 px floor. PDFium's box for it
+  // measures 5.85 pt, which once read as 11.6 px and left the page whole (adversarial pass 1).
+  const bytes = await fixture('adv3-letter-5pt.pdf');
+  const p = rendered(await renderPdfPageRgba(bytes, 1));
+  assert(p.scale.smallPrint, `${p.scale.smallGlyphs} small characters at ${p.scale.pxPerPt} px per pt`);
+  assert(p.piece.count > 1);
+  assert(p.piece.pxPerPt * 5 >= 10.5, `5 pt type is drawn at ${p.piece.pxPerPt * 5} px in its pieces`);
+  assertEquals(p.piece.smallPrint, false);
+});
+
+Deno.test('a page cut into side by side pieces says so: a line across them is whole in neither', async () => {
+  const wide = await inspectPdf(await fixture('adv3-wide-across.pdf'));
+  assert(wide.ok);
+  assertEquals(wide.pages[0].split, true);
+  const tall = pieceGrid(612, 6000, [], 1568);
+  assertEquals(tall.cols, 1, 'a long strip is cut top to bottom only, so it is not split');
+});
+
+Deno.test('5 pt type in a monospaced font whose box runs tall is small print too (adversarial pass 2)', async () => {
+  const p = rendered(await renderPdfPageRgba(await fixture('adv3-mono-5pt.pdf'), 1));
+  assert(p.scale.smallPrint, `${p.scale.smallGlyphs} small characters`);
+  assert(p.piece.count > 1, 'read in pieces');
+});
+
+Deno.test('fewer than ten small characters do not cut the page up, but are named as small print left', async () => {
+  const found = await inspectPdf(await fixture('adv3-few-small.pdf'));
+  assert(found.ok);
+  assertEquals(found.pages, [{ pageNumber: 1, pieces: 1, smallPrint: true, split: false }]);
+  const lab = await inspectPdf(await fixture('f01-lab-2p.pdf'));
+  assert(lab.ok);
+  assertEquals(lab.pages.map((p) => p.smallPrint), [false, false], 'a 7 pt lab is not small print');
+});
+

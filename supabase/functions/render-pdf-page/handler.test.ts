@@ -65,7 +65,38 @@ Deno.test('a file the renderer refuses is a 422 naming the refusal', async () =>
 Deno.test('a page past the end is a 400, not a 500', async () => {
   const res = await handle(post('?page=3', await fixture('f01-lab-2p.pdf')), signedIn);
   assertEquals(res.status, 400);
-  assertEquals((await res.json()).error, 'page is past the end of the file');
+  assertEquals((await res.json()).error, 'page or piece is past the end of the file');
+});
+
+Deno.test('a piece past the end of its page is a 400 too', async () => {
+  const res = await handle(post('?page=1&piece=2', await fixture('f01-lab-2p.pdf')), signedIn);
+  assertEquals(res.status, 400);
+  assertEquals((await res.json()).error, 'page or piece is past the end of the file');
+});
+
+Deno.test('inspect answers the page count and each read page\'s pieces, and draws nothing', async () => {
+  const res = await handle(post('?inspect=1', await fixture('adv-wide-page.pdf')), signedIn);
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(body.pageCount, 1);
+  assertEquals(body.embeddedFiles, 0);
+  assertEquals(body.pages.length, 1);
+  assert(body.pages[0].pieces > 1, `a 2,400 pt page is read in ${body.pages[0].pieces} pieces`);
+  assertEquals(body.jpeg, undefined);
+});
+
+Deno.test('inspect refuses a locked file the same way a page request does', async () => {
+  const res = await handle(post('?inspect=1', await fixture('f06-locked-aes.pdf')), signedIn);
+  assertEquals(res.status, 422);
+  assertEquals(await res.json(), { error: 'refused', refusal: 'locked' });
+});
+
+Deno.test('inspect takes no page or piece, and a piece must be a number', () => {
+  assertEquals(parseParams(new URL('https://x/?inspect=1&page=2')).ok, false);
+  assertEquals(parseParams(new URL('https://x/?inspect=yes')).ok, false);
+  assertEquals(parseParams(new URL('https://x/?page=1&piece=0')).ok, false);
+  assertEquals(parseParams(new URL('https://x/?inspect=1')), { ok: true, inspect: true, longEdge: 1568 });
+  assertEquals(parseParams(new URL('https://x/?page=2&piece=3&longEdge=2576')), { ok: true, inspect: false, pageNumber: 2, piece: 3, longEdge: 2576 });
 });
 
 Deno.test('a file over the bucket limit is refused as too_large, declared or not', async () => {
@@ -131,7 +162,7 @@ Deno.test('a renderer crash is a 500 with no detail', async () => {
 });
 
 Deno.test('parseParams defaults the long edge to 1,568', () => {
-  assertEquals(parseParams(new URL('https://x/?page=4')), { ok: true, pageNumber: 4, longEdge: 1568 });
+  assertEquals(parseParams(new URL('https://x/?page=4')), { ok: true, inspect: false, pageNumber: 4, piece: 1, longEdge: 1568 });
 });
 
 Deno.test('readCapped stops one byte past the limit', async () => {

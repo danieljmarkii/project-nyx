@@ -30,7 +30,7 @@
 // the counts (never the text) are what the log sees.
 
 import { scanCallConditions } from './scan.ts'
-import { widen } from './text.ts'
+import { sentenceEnd, sentenceStart, widen } from './text.ts'
 
 export const LINE_KINDS = ['found', 'decided', 'call', 'opinion'] as const
 export type ModelKind = typeof LINE_KINDS[number]
@@ -67,22 +67,65 @@ export type DropReason =
   | 'duplicate'
   | 'over_limit'
   | 'hearsay'
+  | 'page_unknown'
 
-export interface ReadFile { index: number; document_id: string }
+/** A file as the model saw it. `pages` is set for a PDF: the pages read, the only pages a
+ *  line may point at. A photo has none. */
+export interface ReadFile { index: number; document_id: string; pages?: readonly number[] }
+
+/** One file's transcription, or one PDF page's, for I4's scan only. Never stored or logged. */
+export interface FileText { document_id: string; page?: number; text: string }
 
 export interface Validated {
   lines: StoredLine[]
-  /** The model's transcription of each photo, for I4's scan only. Never stored or logged. */
-  fileText: Map<string, string>
+  /** Keyed `document_id` for a photo and `document_id|page` for a PDF page (fileTextKey). */
+  fileText: Map<string, FileText>
   dropped: Partial<Record<DropReason, number>>
 }
 
+export function fileTextKey(documentId: string, page?: number): string {
+  return typeof page === 'number' ? `${documentId}|${page}` : documentId
+}
+
+// Domain endings that are also English words. A web address is screened in any case
+// (`PORTAL.HAPPYPAWS.CLINIC`, `Happypaws.Clinic`); the one shape let through is a lowercase
+// word, a dot and a Capitalised ending ("not better.Clinic closes"), a missing space after a
+// full stop, which must never cut words out of a call line (privacy review, CUL-3029).
+const WORD_ENDINGS = ['clinic', 'health', 'care', 'pets', 'pet', 'dog', 'cat', 'hospital', 'vets']
+const cap = (w: string) => w[0].toUpperCase() + w.slice(1)
+const anyCase = WORD_ENDINGS.join('|')
+const lowerOrUpper = [...WORD_ENDINGS, ...WORD_ENDINGS.map((w) => w.toUpperCase())].join('|')
+const capitalised = WORD_ENDINGS.map(cap).join('|')
+// No label starts straight after a digit and a dot (`(?<!\d[.,])`), and two labels never open on
+// a decimal number (`(?!\d+[.,]\d+\.)`): "103.5.Dog" is a threshold and a missing space, while
+// "247.clinic" and "4paws.Clinic" are web addresses (privacy review, CUL-3029). Measured values
+// with a unit ("103.5F", "10d") are set aside before any screen runs.
+const NOT_AFTER_DECIMAL = '(?<!\\d[.,])'
+const WORD_ENDING_HOSTS: readonly RegExp[] = [
+  // Two or more dots, or a path: a web address in any case.
+  new RegExp(`\\b${NOT_AFTER_DECIMAL}(?!\\d+[.,]\\d+\\.)[a-z0-9-]+\\.(?:[a-z0-9-]+\\.)+(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
+  new RegExp(`\\b${NOT_AFTER_DECIMAL}[a-z0-9-]+\\.(?:${anyCase})\\/\\S*`, 'i'),
+  // One dot: an ending in lowercase or capitals, after any label.
+  new RegExp(`\\b${NOT_AFTER_DECIMAL}[A-Za-z0-9-]+\\.(?:${lowerOrUpper})\\b`),
+  // One dot, Capitalised ending: only after a label that starts with a capital or a digit.
+  new RegExp(`\\b${NOT_AFTER_DECIMAL}[A-Z0-9][A-Za-z0-9-]*\\.(?:${capitalised})\\b`),
+]
+
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
 // Each errs toward dropping: a lost invoice line is cheap, a rendered number is not.
+/** Links and hosts. */
+export const HOST_SCREENS: readonly RegExp[] = [
+  // The whole link, never only its "https://" or "www.": a host left behind can still be
+  // typed into a browser (CUL-3029 fixture 5: "www.synthetic-clinic.test" kept its host).
+  /https?:\/\/\S+/i,
+  /\bwww\.\S+/i,
+  // A host and its path; the endings that are also English words are WORD_ENDING_HOSTS.
+  /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|ly|app|vet|info|biz|us|uk|ca|au|nz|ie|test)\b(?:\/\S*)?/i,
+  ...WORD_ENDING_HOSTS,
+]
+
 export const FILE_SCREENS: readonly RegExp[] = [
-  /https?:\/\//i,
-  /\bwww\./i,
-  /\b[a-z0-9-]+\.(?:com|net|org|io|co|ly|app|vet|info|biz|us|uk|ca|au)\b/i,
+  ...HOST_SCREENS,
   /\b(?:qr|scan (?:the|this) code)\b/i,
   // A phone number in any country's shape, or a long run of digits (a card, an account).
   // Run after measured values are set aside (MEASURE), so "temp over 103.5 (39.7 C)" keeps
@@ -129,6 +172,9 @@ export function screensFile(quote: string): boolean {
  *  still shows and nothing dialable or followable does. */
 export const REDACTED = '[removed]'
 export function redactFile(quote: string): string {
+  // Measured values are set aside first, so a threshold glued to a word ("103.5F.Dog") is never
+  // read as a host and cut from a call line (privacy review, CUL-3029). The cost, filed: a host
+  // whose first label reads as a measure ("24hr.com") is not screened.
   const { text, held } = withoutMeasures(quote)
   let out = text
   for (const re of FILE_SCREENS) {
@@ -226,6 +272,13 @@ export function validateModelOutput(
       if (kind === 'opinion') { bump(out.dropped, 'opinion_from_file'); continue }
       const f = typeof r.file === 'number' ? fileByIndex.get(r.file) : undefined
       if (!f) { bump(out.dropped, 'file_unknown'); continue }
+      // A line from a PDF names a page that was read, or it is dropped: a pointer to a page
+      // the model never saw would open the owner on the wrong words (spec §4.4, I3). A CALL
+      // line is never dropped for its page: it is kept pointing at the file with no page, so a
+      // missing page number never becomes "When to call: not written down" (adversarial pass 1).
+      const pageOk = f.pages && typeof r.page === 'number' && f.pages.includes(r.page)
+      if (f.pages && !pageOk && kind !== 'call') { bump(out.dropped, 'page_unknown'); continue }
+      const page = pageOk ? r.page as number : undefined
       const quote = quoteRaw.trim()
       if (quote.length < MIN_QUOTE) { bump(out.dropped, 'quote_short'); continue }
       if (quote.length > MAX_QUOTE) { bump(out.dropped, 'quote_long'); continue }
@@ -240,10 +293,10 @@ export function validateModelOutput(
       // headline and never closing the "When to call" gap (adversarial pass 1, B1).
       const asCall = kind === 'call' && scanCallConditions(kept).length > 0 && !NEGATED_CALL.test(kept)
       const k: StoredLine['kind'] = kind === 'call' && !asCall ? 'file' : (kind as ModelKind)
-      line = { source: 'file', kind: k, quote: kept, document_id: f.document_id, unchecked: true }
+      line = { source: 'file', kind: k, quote: kept, document_id: f.document_id, ...(typeof page === 'number' ? { page } : {}), unchecked: true }
     }
 
-    const key = `${line.source}|${line.kind}|${line.document_id ?? ''}|${line.quote}`
+    const key = `${line.source}|${line.kind}|${line.document_id ?? ''}|${line.page ?? ''}|${line.quote}`
     if (seen.has(key)) { bump(out.dropped, 'duplicate'); continue }
     seen.add(key)
     out.lines.push(line)
@@ -253,9 +306,20 @@ export function validateModelOutput(
   for (const item of rawText) {
     const r = asRecord(item)
     const f = r && typeof r.file === 'number' ? fileByIndex.get(r.file) : undefined
-    if (f && typeof r?.text === 'string') {
-      const prev = out.fileText.get(f.document_id) ?? ''
-      out.fileText.set(f.document_id, (prev ? prev + '\n' : '') + r.text.slice(0, 20_000))
+    // An empty or blank transcription is no transcription: the page stays unscanned and is
+    // named (adversarial pass 2, B3).
+    if (f && typeof r?.text === 'string' && r.text.trim().length > 0) {
+      // A PDF page's text keeps its page when the page was read. Text the model gave without
+      // one (or with a page never shown) is still scanned, under the file with no page: I4
+      // must never lose a call span to a missing page number.
+      const page = f.pages && typeof r.page === 'number' && f.pages.includes(r.page) ? r.page : undefined
+      const key = fileTextKey(f.document_id, page)
+      const prev = out.fileText.get(key)?.text ?? ''
+      out.fileText.set(key, {
+        document_id: f.document_id,
+        ...(page !== undefined ? { page } : {}),
+        text: (prev ? prev + '\n' : '') + r.text.slice(0, 20_000),
+      })
     }
   }
 
@@ -343,6 +407,64 @@ export function parseQuestions(raw: unknown): QuestionRow[] {
   return out
 }
 
+/**
+ * I4 on every file's transcription. A PDF's pages are scanned JOINED, in page order, so a
+ * call span cut by a page break ("let us | know.") is still one span; a match points at the
+ * page its sentence starts on. Whitespace is flattened to spaces one for one first, so a
+ * phrase wrapped onto a new line ("let us\nknow.") is still matched, and offsets hold
+ * (adversarial pass 1 on CUL-3029). Text with no page is scanned after the pages. Pure.
+ */
+export function scanFileTexts(texts: Iterable<FileText>, existing: readonly StoredLine[]): StoredLine[] {
+  const byDoc = new Map<string, FileText[]>()
+  for (const t of texts) byDoc.set(t.document_id, [...(byDoc.get(t.document_id) ?? []), t])
+  let out: StoredLine[] = []
+  for (const [documentId, parts] of byDoc) {
+    const ordered = [...parts].sort((a, b) => (a.page ?? Number.MAX_SAFE_INTEGER) - (b.page ?? Number.MAX_SAFE_INTEGER))
+    // `raw` keeps each line break (a sentence end for an unpunctuated table row or heading);
+    // pages join with a space, so a sentence cut by a page break stays one. `flat` is `raw`
+    // with every whitespace character a space, one for one, so offsets agree: the scan
+    // MATCHES on `flat` (a phrase wrapped onto a new line still matches) and takes its
+    // sentence from `raw` (a dense page of unpunctuated rows is never one sentence; adversarial
+    // pass 2, B1).
+    let raw = ''
+    const starts: { at: number; page?: number }[] = []
+    for (const p of ordered) {
+      if (raw.length > 0) raw += ' '
+      starts.push({ at: raw.length, page: p.page })
+      raw += p.text
+    }
+    const flat = raw.replace(/\s/g, ' ')
+    for (const m of scanCallConditions(flat)) {
+      let s = sentenceStart(raw, m.start)
+      let e = sentenceEnd(raw, m.end - 1)
+      // A sentence past the quote cap is cut to a window around the match, never dropped.
+      if (e - s > MAX_QUOTE) {
+        // Cut on a space, never through a number or a host, so the screens see whole words
+        // (privacy review residual: a cut could leave "23 4567" or ".com/book"). The window
+        // shrinks until its REDACTED form fits the cap: "[removed]" is longer than the number it
+        // replaces, and a quote over the cap is dropped (fileCallLines), which loses the call.
+        const s0 = s
+        const e0 = e
+        let room = Math.floor((MAX_QUOTE - (m.end - m.start)) / 2)
+        for (;;) {
+          let ws = Math.max(s0, m.start - room)
+          let we = Math.min(e0, m.end + room)
+          while (ws > s0 && ws < m.start && flat[ws - 1] !== ' ') ws++
+          while (we < e0 && we > m.end && flat[we] !== ' ') we--
+          s = ws
+          e = we
+          if (room <= 0 || redactFile(flat.slice(s, e).trim()).length <= MAX_QUOTE) break
+          room = Math.floor(room * 0.8) - 1
+        }
+      }
+      let page: number | undefined
+      for (const st of starts) if (st.at <= m.start) page = st.page
+      out = [...out, ...fileCallLines(documentId, [{ sentenceStart: s, sentenceEnd: e }], flat, [...existing, ...out], page)]
+    }
+  }
+  return out
+}
+
 /** File lines from I4's scan of a photo's transcription, for call spans no drawn call
  *  line covers. Each is a whole sentence of the transcription, unchecked, screened like
  *  any file line. Pure. */
@@ -351,8 +473,11 @@ export function fileCallLines(
   matches: readonly { sentenceStart: number; sentenceEnd: number }[],
   text: string,
   existing: readonly StoredLine[],
+  page?: number,
 ): StoredLine[] {
   const out: StoredLine[] = []
+  // Any drawn call or pointer line from this file covers the sentence, whatever its page:
+  // the same words on two pages are one mention, and an extra line costs nothing quiet.
   const have = new Set(existing.filter((l) => l.source === 'file' && (l.kind === 'call' || l.kind === 'file') && l.document_id === documentId).map((l) => l.quote))
   for (const m of matches) {
     const sentence = text.slice(m.sentenceStart, m.sentenceEnd).trim()
@@ -366,7 +491,7 @@ export function fileCallLines(
     // transcription only says the paper mentions calling. A call line made by code could
     // carry "No need to come back until next year" into the headline (adversarial pass 1,
     // B1). draw.ts draws it as a fixed line naming the paper.
-    out.push({ source: 'file', kind: 'file', quote, document_id: documentId, unchecked: true })
+    out.push({ source: 'file', kind: 'file', quote, document_id: documentId, ...(typeof page === 'number' ? { page } : {}), unchecked: true })
   }
   return out
 }

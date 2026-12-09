@@ -138,14 +138,36 @@ export function questionsDetail(asked: number, total: number): string {
 export function photoDetail(pages: number): string {
   return pages === 1 ? 'Photo · 1 page' : `Photo · ${pages} pages`;
 }
-// A file the server cannot read today is drawn unticked with its reason (the PM's reaction to
-// round 6: A), so a tick always means sent. PDFs arrive with PR-08b.
-export const REASON_PDF = "Can't be read yet: PDFs are coming.";
+// A file the server cannot read is drawn unticked with its reason (the PM's reaction to round 6:
+// A), so a tick always means sent. A PDF's reason comes from the server's plan (CUL-3029, mock B3).
 export const REASON_NOT_UPLOADED = "Can't be read yet: it hasn't finished uploading.";
 export const REASON_UNSUPPORTED = "Can't be read: this kind of file isn't supported.";
 export const REASON_SIX_FILES = 'Six files a summary. Untick one to read this.';
-export function pictureLimitReason(pages: number): string {
-  return `${pages} pages won't fit: 20 pages a summary. Untick another file to make room.`;
+export const REASON_PDF_CHECKING = 'Checking this PDF.';
+export const REASON_PDF_LOCKED = "Can't be read: it's locked with a password.";
+export const REASON_PDF_BROKEN = "Can't be read: the file looks damaged.";
+export const REASON_PDF_EMPTY = "Can't be read: the file has no pages.";
+export const REASON_PDF_FORM = "Can't be read: this kind of PDF form isn't supported.";
+export const REASON_TOO_LARGE = "Can't be read: larger than 15 MB.";
+export const REASON_NOT_WHAT_IT_SAYS = "Can't be read: the file isn't the kind it says it is.";
+export const REASON_PDF_UNCHECKED = "Couldn't check this PDF. Close this and open it again to retry.";
+export function pictureLimitReason(pages: number, pieces = false): string {
+  // A small print page is read in parts (CUL-3046), so a PDF can take more of the 20 than its
+  // page count: say so, never claim a page count the file doesn't have.
+  return pieces
+    ? "Won't fit: its small print is read up close, in parts, and that passes 20 pages a summary. Untick another file to make room."
+    : `${pages} pages won't fit: 20 pages a summary. Untick another file to make room.`;
+}
+/** B3: a PDF's row detail. A long one says it is read to page 10, before the tap. */
+export function pdfDetail(pagesRead: number, pageCount: number): string {
+  if (pagesRead < pageCount) return `PDF · pages 1 to ${pagesRead} of ${pageCount}`;
+  return pageCount === 1 ? 'PDF · 1 page' : `PDF · ${pageCount} pages`;
+}
+/** "Not in what was read": a long PDF's pages past 10 ("History, pages 11 to 40 were not read."). */
+export const PAGES_NOT_READ = 'were not read.';
+/** The foot's name for a PDF as it is sent (B3: "Lab results pages 1 to 10"). */
+export function pdfSentTitle(title: string, pagesRead: number): string {
+  return pagesRead === 1 ? `${title} page 1` : `${title} pages 1 to ${pagesRead}`;
 }
 
 /** B3's foot: built from the send set itself (build rule 2), so it can never name what isn't sent. */
@@ -205,6 +227,13 @@ export const SOURCE_ANSWER = 'Your noted answer';
 export const SOURCE_NO_ANSWER = 'No answer noted';
 export const SOURCE_FILE_PHOTO = 'Read from a photo. Check it against the paper.';
 export const SOURCE_OPEN_FILE = 'Open the file';
+/** D2: a line from a PDF names its page and opens there. */
+export function sourcePdfPage(page: number): string {
+  return `Read from a picture of page ${page}. Check it against the paper.`;
+}
+export function sourceOpenPdfAt(page: number): string {
+  return `Open the PDF at page ${page}`;
+}
 
 // ── The headline (round 6: "The headline is now a fixed line in code") ────────
 // The server's headline is the call instruction itself (draw.ts); the screens lead with this fixed
@@ -219,8 +248,9 @@ export function sourceHeads(
   source: 'notes' | 'question' | 'file',
   dateShort: string,
   fileTitle: string | null,
+  page?: number,
 ): { eyebrow: string; title: string } {
-  if (source === 'file') return { eyebrow: fileTitle ? `In ${fileTitle}` : 'In the file', title: 'Photo' };
+  if (source === 'file') return { eyebrow: fileTitle ? `In ${fileTitle}` : 'In the file', title: page ? `PDF · page ${page}` : 'Photo' };
   if (source === 'question') return { eyebrow: SOURCE_IN_YOUR_WORDS, title: dateShort ? `Your questions for ${dateShort}` : 'Your questions' };
   return { eyebrow: SOURCE_IN_YOUR_WORDS, title: dateShort ? sourceNotesTitle(dateShort) : 'Your notes' };
 }

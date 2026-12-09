@@ -72,7 +72,8 @@ function SourceScreenOn() {
   const back = () => router.back();
   const date = detail ? formatVisitDate(detail.visit.visited_at.slice(0, 10)) : '';
   const fileDoc = groupId && detail ? detail.documents.find((d) => d.groupId === groupId) ?? null : null;
-  const heads = sourceHeads(parsed?.pointer.source ?? 'notes', date, fileDoc ? visitDocumentLabel(fileDoc) : null);
+  const filePage = parsed?.pointer.source === 'file' ? parsed.pointer.page : undefined;
+  const heads = sourceHeads(parsed?.pointer.source ?? 'notes', date, fileDoc ? visitDocumentLabel(fileDoc) : null, filePage);
 
   let view: SourceViewProps | null = null;
   if (parsed && detail) {
@@ -92,7 +93,13 @@ function SourceScreenOn() {
       view = { kind: 'question', heading: parsed.heading, says: parsed.says, question: q?.text ?? null, answer: q?.answer?.trim() ? q.answer : null };
     } else if (groupId !== undefined) {
       const href = fileSourceHref(p, groupId);
-      view = { kind: 'file', heading: parsed.heading, says: parsed.says, onOpenFile: href ? () => router.push(href) : null };
+      view = {
+        kind: 'file',
+        heading: parsed.heading,
+        says: parsed.says,
+        ...(typeof p.page === 'number' ? { page: p.page } : {}),
+        onOpenFile: href ? () => router.push(href) : null,
+      };
     }
   }
 

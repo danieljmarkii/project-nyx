@@ -2,7 +2,9 @@
 // summary where every line opens the words it came from (CUL-3024; spec
 // docs/nyx-visit-summary-requirements.md §3, §4.2, §7.2, §7.3, §8, §10).
 //
-// TWO ACTIONS
+// THREE ACTIONS
+//   plan       What the sheet says before the tap (CUL-3029): each linked PDF's pages and
+//              pictures, or why it cannot be read. Gated to entitlement; never the cap.
 //   summarize  The owner's tap (I5: nothing runs by itself). Gate (gate.ts), then the
 //              reads (sources.ts), the cap, one model call (model.ts), the validator
 //              (validate.ts), the write, a hash re-check, and the drawn summary (draw.ts).
@@ -43,8 +45,19 @@ import {
 } from './gate.ts'
 import { judgeStale, type Manifest, previousOf, quotesGone } from './freshness.ts'
 import { logEvent } from './log.ts'
-import { callModel, SUMMARY_MODEL } from './model.ts'
-import { scanCallConditions } from './scan.ts'
+import { callModel, type ModelImage, SUMMARY_MODEL } from './model.ts'
+import {
+  drawPdf,
+  isPdfRow,
+  makeRenderer,
+  type PdfHead,
+  pdfFacts,
+  type PdfInfo,
+  pdfInfoOf,
+  type PdfRead,
+  readPdfHead,
+  type Renderer,
+} from './pdf.ts'
 import {
   currentHash,
   type FileRow,
@@ -61,7 +74,7 @@ import {
   sha256Hex,
   type VisitText,
 } from './sources.ts'
-import { fileCallLines, questionLines, type StoredLine, validateModelOutput } from './validate.ts'
+import { fileTextKey, questionLines, type ReadFile, scanFileTexts, type StoredLine, validateModelOutput } from './validate.ts'
 
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -71,8 +84,18 @@ export const CORS_HEADERS = {
 export interface Deps {
   /** The caller's client (carries the JWT) and the service-role client. */
   clients(authHeader: string): { user: SupabaseClient; admin: SupabaseClient }
+  /** render-pdf-page, called as the owner (pdf.ts). Absent: every PDF fails closed as
+   *  unreadable, never read short. */
+  renderer?(authHeader: string): Renderer
   fetchImpl?: typeof fetch
 }
+
+/** Most PDFs a plan opens: the sheet offers six files a summary, so twelve leaves room for
+ *  the ones it holds back, and bounds the work one tap can start. Past it, a PDF is reported
+ *  unchecked and the sheet holds it back (loud: never ticked on a guess). */
+export const MAX_PLAN_PDFS = 12
+
+const NO_RENDERER: Renderer = { inspect: () => Promise.resolve('failed'), piece: () => Promise.resolve('failed') }
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: CORS_HEADERS })
@@ -112,8 +135,12 @@ async function emptyHashes(): Promise<{ notes: string; questions: string }> {
   return { notes: await hashText(''), questions: await hashText(JSON.stringify([])) }
 }
 
-function fileInfo(d: FileRow): FileInfo {
-  return { document_id: d.id, group_id: d.document_group_id, title: fileTitle(d) }
+function fileInfo(d: FileRow, pdf?: PdfInfo | null): FileInfo {
+  return { document_id: d.id, group_id: d.document_group_id, title: fileTitle(d), ...(pdf ? { pdf } : {}) }
+}
+
+function pdfInfoOfRead(read: PdfRead, unscanned?: ReadonlySet<number>): PdfInfo | null {
+  return pdfInfoOf({ kind: 'pdf', ...pdfFacts(read, unscanned) })
 }
 
 /** Delete a summary, but only the version this request judged (a newer write is kept).
@@ -161,7 +188,10 @@ function handle(deps: Deps) {
     } catch {
       return refuse('bad_request', null, 400)
     }
-    const action = body?.action === 'read' ? 'read' : body?.action === 'summarize' ? 'summarize' : null
+    const action = body?.action === 'read' ? 'read'
+      : body?.action === 'summarize' ? 'summarize'
+      : body?.action === 'plan' ? 'plan'
+      : null
     if (!action) return refuse('bad_request', null, 400)
 
     const { user, admin } = deps.clients(authHeader)
@@ -190,6 +220,9 @@ function handle(deps: Deps) {
     // 3. Entitlement (§8). A failed config read never reaches here (the flag fails closed).
     if (config.entitled !== true) return refuse('not_entitled', owned.visitId)
 
+    const renderer = deps.renderer ? deps.renderer(authHeader) : NO_RENDERER
+    if (action === 'plan') return await planAction(admin, owned.visitId, owned.petId, renderer)
+
     const read = body.read ?? {}
     if (typeof read.notes !== 'boolean' || typeof read.questions !== 'boolean' ||
         !Array.isArray(read.document_ids) || read.document_ids.length > 64) {
@@ -212,49 +245,99 @@ function handle(deps: Deps) {
     if (!files) return refuse('source_gone', owned.visitId)
     if (groupCount(files) > MAX_FILES || files.length > MAX_PICTURES) return refuse('file_limit', owned.visitId)
 
-    // Every picture is checked, hashed and transformed before the cap is charged, so a
-    // refused file costs the owner nothing and nothing is sent (§4.4).
-    const pictures: Picture[] = []
+    // Every file is checked, hashed and drawn before the cap is charged, so a refused file
+    // costs the owner nothing and nothing is sent (§4.4). A PDF is inspected first and its
+    // pictures counted per page and piece against the 20 (CUL-3046 ruling a); a count that
+    // cannot be had refuses the summary (fails closed), never sends it short.
+    const heads = new Map<string, PdfHead>()
+    let pictureCount = 0
     for (const f of files) {
-      const p = await readPicture(admin, owned.petId, f)
-      if (typeof p === 'string') return refuse(p, owned.visitId)
-      pictures.push(p)
+      if (!isPdfRow(f)) { pictureCount += 1; continue }
+      const h = await readPdfHead(admin, owned.petId, f, renderer)
+      if (typeof h === 'string') return refuse(h, owned.visitId)
+      heads.set(f.id, h)
+      pictureCount += h.pictures
+    }
+    if (pictureCount > MAX_PICTURES) return refuse('file_limit', owned.visitId)
+
+    const pictures: Picture[] = []
+    const pdfs: PdfRead[] = []
+    for (const f of files) {
+      const h = heads.get(f.id)
+      if (h) {
+        const r = await drawPdf(h, renderer)
+        if (typeof r === 'string') return refuse(r, owned.visitId)
+        pdfs.push(r)
+      } else {
+        const p = await readPicture(admin, owned.petId, f)
+        if (typeof p === 'string') return refuse(p, owned.visitId)
+        pictures.push(p)
+      }
+    }
+    // One file number per row, in the order read; a PDF's pages and pieces share its number.
+    const reads: { document_id: string; hash: string }[] = files.map((f) => {
+      const h = heads.get(f.id)
+      return h ? { document_id: f.id, hash: h.hash } : { document_id: f.id, hash: pictures.find((p) => p.document_id === f.id)!.hash }
+    })
+    const images: ModelImage[] = []
+    const readFiles: ReadFile[] = []
+    files.forEach((f, i) => {
+      const pdf = pdfs.find((r) => r.head.document_id === f.id)
+      if (pdf) {
+        for (const piece of pdf.pieces) {
+          images.push({ index: i + 1, data: piece.data, mediaType: 'image/jpeg', page: piece.page, piece: piece.piece, pieces: piece.pieces })
+        }
+        readFiles.push({ index: i + 1, document_id: f.id, pages: pdf.pages.map((p) => p.page) })
+      } else {
+        const p = pictures.find((x) => x.document_id === f.id)!
+        images.push({ index: i + 1, data: p.image.data, mediaType: p.image.mediaType })
+        readFiles.push({ index: i + 1, document_id: f.id })
+      }
+    })
+
+    // A linked PDF not read and not left out by the owner: the sheet held it back. One this
+    // function cannot read (locked, broken, too large) is `refused` with its kind, so it never
+    // makes this summary out of date; one held back only by a limit is `new` (CUL-3027). Asked
+    // before the cap, and bounded like the plan: past MAX_PLAN_PDFS a PDF is `new`, the loud
+    // reading (rls-privacy-reviewer residual 1).
+    const unreadStatus = new Map<string, 'refused' | 'new'>()
+    let unreadChecked = 0
+    for (const d of linked) {
+      if (files.some((f) => f.id === d.id) || ownerOut.has(d.id) || !isPdfRow(d)) continue
+      if (unreadChecked++ >= MAX_PLAN_PDFS) { unreadStatus.set(d.id, 'new'); continue }
+      const h = await readPdfHead(admin, owned.petId, d, renderer)
+      unreadStatus.set(d.id, typeof h === 'string' && h !== 'file_unreadable' ? 'refused' : 'new')
     }
 
     const notes = read.notes ? text.notes : null
     let lines: StoredLine[] = []
-    if (notes !== null || pictures.length > 0) {
-      // 4. The cap, last, because it increments.
+    const unscanned = new Map<string, Set<number>>()
+    if (notes !== null || images.length > 0) {
+      // 4. The cap, last, because it increments. One count per summary (the PM's go on
+      // CUL-3029, reading a): the 20 picture budget above is what is counted per page.
       const cap = await recordUsage(user, owned.petId, config.caps)
       if (cap !== 'ok') return refuse(cap, owned.visitId)
 
-      const result = await callModel(
-        notes,
-        pictures.map((p, i) => ({ index: i + 1, data: p.image.data, mediaType: p.image.mediaType })),
-        deps.fetchImpl,
-      )
+      const result = await callModel(notes, images, deps.fetchImpl)
       if ('failed' in result) {
         logEvent({ event: 'failed', reason: 'model_failed', visit: owned.visitId, model_status: typeof result.failed === 'number' ? result.failed : 0 })
         return json({ ok: false, reason: 'model_failed' })
       }
-      const validated = validateModelOutput(
-        result.input,
-        notes,
-        pictures.map((p, i) => ({ index: i + 1, document_id: p.document_id })),
-      )
+      const validated = validateModelOutput(result.input, notes, readFiles)
       lines = validated.lines
-      // I4 on each photo's transcription: a call span no drawn call line covers becomes
-      // a call line of its own, unchecked like every file line (§3 I4).
-      for (const p of pictures) {
-        const t = validated.fileText.get(p.document_id)
-        if (!t) continue
-        lines = [...lines, ...fileCallLines(p.document_id, scanCallConditions(t), t, lines)]
+      // I4 on each file's transcription, a PDF's pages joined in order: a call span no drawn
+      // call line covers becomes a pointer line of its own, unchecked like every file line (§3 I4).
+      lines = [...lines, ...scanFileTexts(validated.fileText.values(), lines)]
+      // A page read with no transcription was never scanned for when to call: named (pdfLines).
+      for (const r of pdfs) {
+        unscanned.set(r.head.document_id, new Set(r.pages.map((p) => p.page)
+          .filter((page) => !validated.fileText.has(fileTextKey(r.head.document_id, page)))))
       }
       logEvent({ event: 'done', step: 'validate', visit: owned.visitId, kept: lines.length, dropped: validated.dropped, calls: lines.filter((l) => l.kind === 'call').length })
     }
     if (read.questions) lines = [...lines, ...questionLines(text.questions)]
 
-    const readIds = pictures.map((p) => p.document_id)
+    const readIds = reads.map((r) => r.document_id)
     const manifest = {
       version: 1,
       // `left_out` only for what the owner unticked; anything else not read is `new` (CUL-3027,
@@ -265,23 +348,24 @@ function handle(deps: Deps) {
       ...(text.appointmentId ? { appointment: { id: text.appointmentId } } : {}),
       files: [
         ...pictures.map((p) => ({ id: p.document_id, status: 'read', kind: 'photo', hash: p.hash, bytes: p.bytes })),
-        // A page this function cannot read today (a PDF until PR-08b) is `refused`, so a summary
-        // is not out of date the moment it is written (adversarial pass 2, residual 1).
-        ...linked.filter((d) => !readIds.includes(d.id)).map((d) => ({
-          id: d.id,
-          status: ownerOut.has(d.id) ? 'left_out' : sendable(d) ? 'new' : 'refused',
-        })),
+        ...pdfs.map((r) => ({ id: r.head.document_id, status: 'read', kind: 'pdf', hash: r.head.hash, bytes: r.head.size, ...pdfFacts(r, unscanned.get(r.head.document_id)) })),
+        ...linked.filter((d) => !readIds.includes(d.id)).map((d) => {
+          if (ownerOut.has(d.id)) return { id: d.id, status: 'left_out' }
+          const held = unreadStatus.get(d.id)
+          if (held === 'refused') return { id: d.id, status: 'refused', kind: 'pdf' }
+          return { id: d.id, status: sendable(d) ? 'new' : 'refused' }
+        }),
       ],
     }
 
     // The bytes are hashed again BEFORE the write, so a file replaced during the model call
     // refuses with the earlier summary untouched (§4.3; rls-privacy-reviewer finding 2). A
     // read that fails for any other reason also refuses, and also leaves it untouched.
-    for (const p of pictures) {
-      const d = files.find((f) => f.id === p.document_id)!
+    for (const r of reads) {
+      const d = files.find((f) => f.id === r.document_id)!
       const now = await currentHash(admin, owned.petId, d)
       if (now === null) return refuse('file_unreadable', owned.visitId)
-      if (now !== p.hash) return refuse('source_gone', owned.visitId)
+      if (now !== r.hash) return refuse('source_gone', owned.visitId)
     }
 
     const write = await writeSummary(admin, owned.visitId, owned.petId, lines, manifest, readIds)
@@ -291,10 +375,10 @@ function handle(deps: Deps) {
     // (CUL-3043). The delete names the version this request wrote, so a newer summary
     // written meanwhile by another phone is never removed by this one (finding 3). A read
     // that fails here keeps the row: the next read action re-checks every file.
-    for (const p of pictures) {
-      const d = files.find((f) => f.id === p.document_id)!
+    for (const r of reads) {
+      const d = files.find((f) => f.id === r.document_id)!
       const now = await currentHash(admin, owned.petId, d)
-      if (now !== null && now !== p.hash) {
+      if (now !== null && now !== r.hash) {
         // No version to name: delete nothing (a newer row may stand); the next read re-checks.
         if (write.updatedAt) await deleteSummary(admin, owned.visitId, owned.petId, write.updatedAt)
         return refuse('source_gone', owned.visitId)
@@ -302,8 +386,12 @@ function handle(deps: Deps) {
     }
 
     const summary = draw(lines, text, read.notes, read.questions,
-      files.map(fileInfo), linked.filter((d) => !readIds.includes(d.id)).map(fileInfo), owned.petName)
-    logEvent({ event: 'done', step: 'summarize', visit: owned.visitId, lines: lines.length, files: pictures.length, scan: summary.scan.length })
+      files.map((f) => {
+        const pdf = pdfs.find((r) => r.head.document_id === f.id)
+        return fileInfo(f, pdf ? pdfInfoOfRead(pdf, unscanned.get(pdf.head.document_id)) : null)
+      }),
+      linked.filter((d) => !readIds.includes(d.id)).map((d) => fileInfo(d)), owned.petName)
+    logEvent({ event: 'done', step: 'summarize', visit: owned.visitId, lines: lines.length, files: reads.length, pictures: images.length, scan: summary.scan.length })
     return json({ ok: true, summary: { ...summary, previous: previousOf(manifest as Manifest, await emptyHashes(), linked.map((d) => d.id)) } })
   }
 }
@@ -359,6 +447,35 @@ async function writeSummary(
   } catch {
     return { status: 'write_refused' }
   }
+}
+
+/**
+ * What the sheet needs before the tap (spec §4.4: "the sheet says which files and pages will
+ * be read, before the owner taps"; mock B3). For each live PDF linked to this visit: how many
+ * pictures it takes from the 20, how many pages it has and how many are read, or why it
+ * cannot be read. Gated like a summary up to entitlement (flag, ownership, permission,
+ * entitlement) and never the cap: it sends nothing to the model and stores nothing. Ids,
+ * counts and codes only; never a byte, a title or a path.
+ */
+async function planAction(admin: SupabaseClient, visitId: string, petId: string, renderer: Renderer): Promise<Response> {
+  const linked = await readLinkedFiles(admin, visitId, petId)
+  if (!linked) return refuse('failed', visitId)
+  // Through the five predicates and the key shape check, exactly as a summary reads them.
+  const rows = await readTickedFiles(admin, visitId, petId, linked.filter(isPdfRow).map((d) => d.id), linked)
+  if (!rows) return refuse('failed', visitId)
+  const pdfs: Record<string, unknown>[] = []
+  for (const d of rows.filter(isPdfRow)) {
+    if (pdfs.length >= MAX_PLAN_PDFS) {
+      pdfs.push({ document_id: d.id, refusal: 'file_unreadable' })
+      continue
+    }
+    const h = await readPdfHead(admin, petId, d, renderer)
+    pdfs.push(typeof h === 'string'
+      ? { document_id: d.id, refusal: h }
+      : { document_id: d.id, pictures: h.pictures, page_count: h.inspection.pageCount, pages_read: h.pagesRead })
+  }
+  logEvent({ event: 'done', step: 'plan', visit: visitId, files: pdfs.length })
+  return json({ ok: true, plan: { pdfs } })
 }
 
 async function readAction(admin: SupabaseClient, visitId: string, petId: string, petName: string): Promise<Response> {
@@ -421,13 +538,14 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
   // "Not in what was read" names every linked file this summary did not read, whether the owner
   // left it out or it could not be sent (§4.2 item 7).
   const leftOutIds = new Set(linked.map((d) => d.id).filter((id) => !readIds.includes(id)))
+  const entries = Array.isArray(manifest.files) ? manifest.files : []
   const summary = draw(
     lines,
     text,
     manifest.notes?.status === 'read',
     manifest.questions?.status === 'read',
-    linked.filter((d) => readIds.includes(d.id)).map(fileInfo),
-    linked.filter((d) => leftOutIds.has(d.id)).map(fileInfo),
+    linked.filter((d) => readIds.includes(d.id)).map((d) => fileInfo(d, pdfInfoOf(entries.find((e) => e && e.id === d.id)))),
+    linked.filter((d) => leftOutIds.has(d.id)).map((d) => fileInfo(d)),
     petName,
   )
   logEvent({ event: 'done', step: 'read', visit: visitId, lines: lines.length, scan: summary.scan.length, ...(stale ? { status: 'stale' } : {}) })
@@ -436,6 +554,9 @@ async function readAction(admin: SupabaseClient, visitId: string, petId: string,
 
 if (import.meta.main) {
   Deno.serve(makeHandler({
+    renderer(authHeader: string) {
+      return makeRenderer(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, authHeader)
+    },
     clients(authHeader: string) {
       return {
         user: createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {

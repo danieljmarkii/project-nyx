@@ -16,10 +16,13 @@ import { rowHoldFor, type RowHold } from '../../store/visitSummaryStore';
 import { grantVisitSummaryConsent, readVisitSummaryConsent } from '../../lib/visitSummaryConsent';
 import { takeUpdate } from '../../lib/visitSummaryHandoff';
 import {
+  callSummarizePlan,
+  mayOffer,
   readVisitFiles,
   rowHistory,
   tickRowsFor,
   type LocalVisitFile,
+  type PdfPlan,
   type OpenedLine,
   type SendSet,
   type SummaryPrevious,
@@ -113,13 +116,41 @@ function VisitSummarySlotOn({
     }
   }, [visitId, petId]);
 
-  const rows = useMemo(
-    () => tickRowsFor({ notes, questionCount: questions.total, files: files ?? [] }),
-    [notes, questions.total, files],
+  // The server's plan for this visit's PDFs (CUL-3029, B3), asked each time the sheet opens, after
+  // both permissions: it opens the files. Until it answers every PDF reads "Checking"; a plan that
+  // fails holds every PDF back with its reason. Never cached past the sheet: a file can change.
+  const [pdfPlans, setPdfPlans] = useState<ReadonlyMap<string, PdfPlan> | null>(null);
+  const pdfIds = useMemo(
+    () => (files ?? []).filter((f) => f.kind === 'pdf' && f.uploaded && f.ids.length === 1).map((f) => f.ids[0]),
+    [files],
   );
-  // What the sheet could send. A visit whose only file is one the server cannot read yet (a PDF,
-  // until PR-08b) offers nothing to tick, so it shows no row, as E1 (pm-feature-review).
-  const sendable = rows.filter((r) => !r.fixedReason);
+  const pdfKey = pdfIds.join(',');
+  useEffect(() => {
+    if (!sheetOpen) {
+      setPdfPlans(null);
+      return;
+    }
+    if (pdfIds.length === 0) return;
+    let live = true;
+    void callSummarizePlan(visitId).then((plan) => {
+      if (!live) return;
+      setPdfPlans(plan ?? new Map(pdfIds.map((id) => [id, { refusal: 'file_unreadable' } as PdfPlan])));
+    });
+    return () => {
+      live = false;
+    };
+    // pdfKey stands for pdfIds: a new PDF linked while the sheet is open asks again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheetOpen, visitId, pdfKey]);
+
+  const rows = useMemo(
+    () => tickRowsFor({ notes, questionCount: questions.total, files: files ?? [], pdfPlans }),
+    [notes, questions.total, files, pdfPlans],
+  );
+  // What the sheet could send. A visit whose only file is one the server cannot read (a file still
+  // uploading, another kind of file) offers nothing to tick, so it shows no row, as E1
+  // (pm-feature-review). A PDF still being checked counts: the plan is asked when the sheet opens.
+  const sendable = rows.filter(mayOffer);
   // Two questions, kept apart (both reviewers, pass 2): whether a STORED summary may exist is
   // decided by any source at all, sendable today or not (a file still uploading, a PDF, or a
   // phone read that failed), so a summary and its call line never vanish while a file syncs.

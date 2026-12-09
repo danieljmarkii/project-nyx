@@ -236,14 +236,17 @@ Deno.test('request · left_out must be booleans and a list of ids', async () => 
   }
 })
 
-Deno.test('adversarial pass 2 · a PDF it cannot read yet never makes a fresh summary out of date; once it can be read, it does', async () => {
+Deno.test('adversarial pass 2 · a page an older summary could not read goes out of date once it can be', async () => {
+  // Before PR-08b a PDF was stored `refused` with no kind. PDFs are read now, so that summary
+  // is out of date (the loud reading). A PDF this function opened and refused itself carries
+  // `kind: 'pdf'` and never does: pdf.test.ts pins that half with the real renderer.
   const state = withPhoto()
   state.tables.vet_documents.push(docRow({ id: LAB, title: 'Discharge PDF', mime_type: 'application/pdf', storage_path: `${PET}/${LAB}.pdf` }))
-  await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] } })
-  const stored = (state.tables.vet_visit_summaries[0] as Json).manifest.files
-  assertEquals(stored.find((f: Json) => f.id === LAB).status, 'refused')
-  assertEquals((await read(state)).body.summary.stale, undefined)
-  // The same page, now of a kind the function reads (as PR-08b will make PDFs): out of date.
-  ;(state.tables.vet_documents.find((d) => d.id === LAB) as Json).mime_type = 'image/jpeg'
+  await call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [DOC] }, left_out: { document_ids: [LAB] } })
+  const row = state.tables.vet_visit_summaries[0] as Json
+  row.manifest.files = row.manifest.files.map((f: Json) => (f.id === LAB ? { id: LAB, status: 'refused' } : f))
   assertEquals((await read(state)).body.summary.stale, { kind: 'file', title: 'Discharge PDF' })
+  // The same entry on a page still of a kind nothing reads (a HEIC) stays unremarkable.
+  ;(state.tables.vet_documents.find((d) => d.id === LAB) as Json).mime_type = 'image/heic'
+  assertEquals((await read(state)).body.summary.stale, undefined)
 })

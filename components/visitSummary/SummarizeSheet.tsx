@@ -9,8 +9,15 @@ import { ThemedText } from '../ui/ThemedText';
 import { useSheetCap } from '../../hooks/useLayoutClass';
 import {
   REASON_NOT_UPLOADED,
-  REASON_PDF,
+  REASON_NOT_WHAT_IT_SAYS,
+  REASON_PDF_BROKEN,
+  REASON_PDF_CHECKING,
+  REASON_PDF_EMPTY,
+  REASON_PDF_FORM,
+  REASON_PDF_LOCKED,
+  REASON_PDF_UNCHECKED,
   REASON_SIX_FILES,
+  REASON_TOO_LARGE,
   REASON_UNSUPPORTED,
   SHEET_CANCEL,
   SHEET_LEAD,
@@ -25,6 +32,7 @@ import {
   TICK_STATE_OFF,
   TICK_STATE_ON,
   notesDetail,
+  pdfDetail,
   photoDetail,
   pictureLimitReason,
   questionsDetail,
@@ -45,9 +53,10 @@ import {
 
 // The Summarize sheet (round 6: B2, B3; spec §4.1 step 3, §4.4; R1).
 //
-// EVERY ROW TICKED BY DEFAULT, AND A TICK ALWAYS MEANS SENT. A file the server cannot read today
-// (a PDF until PR-08b, a file still uploading) or one past a limit is drawn unticked with its
-// reason, read in the same VoiceOver stop (the PM's reaction to round 6: A). The foot is built
+// EVERY ROW TICKED BY DEFAULT, AND A TICK ALWAYS MEANS SENT. A file the server cannot read (a file
+// still uploading, a locked or broken PDF, one the plan has not checked yet) or one past a limit is
+// drawn unticked with its reason; a PDF's pages and reasons come from the server's plan (CUL-3029,
+// B3), and a PDF the plan clears ticks itself by the same rule as a photo, read in the same VoiceOver stop (the PM's reaction to round 6: A). The foot is built
 // from the send set (build rule 2) by the same value the request is built from, so the two can
 // never disagree. Untick everything and Summarize is disabled, with its reason in the foot.
 //
@@ -73,10 +82,19 @@ export interface SummarizeSheetProps {
 function reasonOf(block: RowBlock): string | null {
   if (!block) return null;
   if (block.kind === 'six_files') return REASON_SIX_FILES;
-  if (block.kind === 'pictures') return pictureLimitReason(block.pages);
-  if (block.reason === 'pdf') return REASON_PDF;
-  if (block.reason === 'not_uploaded') return REASON_NOT_UPLOADED;
-  return REASON_UNSUPPORTED;
+  if (block.kind === 'pictures') return pictureLimitReason(block.pages, block.pieces);
+  switch (block.reason) {
+    case 'not_uploaded': return REASON_NOT_UPLOADED;
+    case 'pdf_checking': return REASON_PDF_CHECKING;
+    case 'pdf_locked': return REASON_PDF_LOCKED;
+    case 'pdf_broken': return REASON_PDF_BROKEN;
+    case 'pdf_empty': return REASON_PDF_EMPTY;
+    case 'pdf_unsupported': return REASON_PDF_FORM;
+    case 'file_limit': return REASON_TOO_LARGE;
+    case 'file_unsupported': return REASON_NOT_WHAT_IT_SAYS;
+    case 'file_unreadable': return REASON_PDF_UNCHECKED;
+    default: return REASON_UNSUPPORTED;
+  }
 }
 
 export function SummarizeSheet({ visible, title, rows, notesLength, questions, onSummarize, onCancel, history }: SummarizeSheetProps) {
@@ -159,6 +177,7 @@ function rowText(row: TickRowModel, notesLength: number, q: { total: number; ask
   if (row.kind === 'notes') return { title: TICK_NOTES, detail: notesDetail(notesLength) };
   if (row.kind === 'questions') return { title: questionsTitle(q.total), detail: questionsDetail(q.asked, q.total) };
   const f = row.file!;
+  if (row.pdf) return { title: f.title, detail: pdfDetail(row.pdf.pagesRead, row.pdf.pageCount) };
   return { title: f.title, detail: f.kind === 'photo' ? photoDetail(f.pages) : '' };
 }
 

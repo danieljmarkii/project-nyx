@@ -2,9 +2,11 @@
 // shell; everything that decides an answer lives here, so the tests drive it with real
 // Requests and the fixtures, and no network.
 //
-// ONE PAGE PER REQUEST (the PM's renderer ruling on CUL-3028): the Edge CPU limit is 2 s
-// and a whole file does not fit at 2,576 px. The caller asks for page 1, learns the page
-// count from the reply, and asks for the rest one at a time.
+// ONE PICTURE PER REQUEST (the PM's renderer ruling on CUL-3028): the Edge CPU limit is 2 s
+// and a whole file does not fit at 2,576 px. The caller asks `?inspect=1` first, which
+// draws nothing and answers the page count and how many pieces each of the first ten
+// pages is read in (CUL-3046: a small print page is read in pieces), then asks for each
+// `?page=N&piece=K` one at a time.
 //
 // BYTES IN, PICTURE OUT (team call on CUL-3045). The PDF arrives in the body. This
 // function reads no table, no bucket and no secret, so it opens no path to anyone's
@@ -13,23 +15,33 @@
 // role key is not a user either; a server caller forwards the owner's own JWT.
 //
 // What a picture cannot show travels with it unchanged: `unseen` (notes, attachments,
-// filled form fields) and `scale.smallPrint`. What the summary does with them is the
-// caller's (CUL-3046's ruling rides with PR-08b).
+// filled form fields), `scale` (the whole page) and `piece` (what this picture holds,
+// with any small print left at the closest scale). The summary names them (PR-08b).
 
-import { LONG_EDGES, type LongEdge, MAX_PDF_BYTES, type PdfPagePicture, renderPdfPage } from './pdfPages.ts';
+import {
+  inspectPdf,
+  LONG_EDGES,
+  type LongEdge,
+  MAX_PDF_BYTES,
+  type PdfInspection,
+  type PdfPagePicture,
+  renderPdfPage,
+} from './pdfPages.ts';
 
 export type VerifyUser = (jwt: string) => Promise<boolean>;
-export type Render = (bytes: Uint8Array, pageNumber: number, longEdge: LongEdge) => Promise<PdfPagePicture>;
+export type Render = (bytes: Uint8Array, pageNumber: number, longEdge: LongEdge, piece: number) => Promise<PdfPagePicture>;
+export type Inspect = (bytes: Uint8Array, longEdge: LongEdge) => Promise<PdfInspection>;
 
 export interface Deps {
   verifyUser: VerifyUser;
   render?: Render;
+  inspect?: Inspect;
 }
 
 const HEADERS = { 'Cache-Control': 'private, no-store' };
 
-/** The one RangeError renderPdfPageRgba throws for a page past the end (pdfPages.ts). */
-const PAST_THE_END = /^render-pdf-page: page \d+ of a \d+ page file$/;
+/** The RangeErrors renderPdfPageRgba throws for a page or piece past the end (pdfPages.ts). */
+const PAST_THE_END = /^render-pdf-page: (?:page \d+ of a \d+ page file|piece \d+ of a \d+ piece page)$/;
 
 /** Every answer but the picture is `{ error }`, the shape the deploy's smoke check reads as the function talking. */
 function fail(status: number, error: string, extra: Record<string, unknown> = {}): Response {
@@ -77,19 +89,32 @@ export async function readCapped(body: ReadableStream<Uint8Array> | null, limit:
   return out;
 }
 
-type Params = { ok: true; pageNumber: number; longEdge: LongEdge } | { ok: false; error: string };
+type Params =
+  | { ok: true; inspect: true; longEdge: LongEdge }
+  | { ok: true; inspect: false; pageNumber: number; piece: number; longEdge: LongEdge }
+  | { ok: false; error: string };
 
 export function parseParams(url: URL): Params {
-  const page = url.searchParams.get('page');
-  if (page === null || !/^[1-9][0-9]{0,4}$/.test(page)) {
-    return { ok: false, error: 'page must be a page number, starting at 1' };
-  }
   const edge = url.searchParams.get('longEdge') ?? '1568';
   const longEdge = Number(edge);
   if (!/^[0-9]+$/.test(edge) || !(LONG_EDGES as readonly number[]).includes(longEdge)) {
     return { ok: false, error: `longEdge must be one of ${LONG_EDGES.join(', ')}` };
   }
-  return { ok: true, pageNumber: Number(page), longEdge: longEdge as LongEdge };
+  // Inspect: page count, embedded files and each read page's piece count, no picture.
+  const inspect = url.searchParams.get('inspect');
+  if (inspect !== null) {
+    if (inspect !== '1' || url.searchParams.has('page') || url.searchParams.has('piece')) {
+      return { ok: false, error: 'inspect=1 takes no page or piece' };
+    }
+    return { ok: true, inspect: true, longEdge: longEdge as LongEdge };
+  }
+  const page = url.searchParams.get('page');
+  if (page === null || !/^[1-9][0-9]{0,4}$/.test(page)) {
+    return { ok: false, error: 'page must be a page number, starting at 1' };
+  }
+  const piece = url.searchParams.get('piece') ?? '1';
+  if (!/^[1-9][0-9]{0,2}$/.test(piece)) return { ok: false, error: 'piece must be a piece number, starting at 1' };
+  return { ok: true, inspect: false, pageNumber: Number(page), piece: Number(piece), longEdge: longEdge as LongEdge };
 }
 
 /** A signed-in user, asked of the project's own auth server with the caller's JWT. */
@@ -144,15 +169,31 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
   }
   const bytes = await readCapped(req.body, MAX_PDF_BYTES);
 
+  if (params.inspect) {
+    const inspect = deps.inspect ?? inspectPdf;
+    let found: PdfInspection;
+    try {
+      found = await inspect(bytes, params.longEdge);
+    } catch (err) {
+      console.error('[render-pdf-page] inspect failed:', err instanceof Error ? err.message : String(err));
+      return fail(500, 'The file could not be read');
+    }
+    if (!found.ok) return fail(422, 'refused', { refusal: found.refusal });
+    return Response.json(
+      { pageCount: found.pageCount, embeddedFiles: found.embeddedFiles, pages: found.pages },
+      { status: 200, headers: HEADERS },
+    );
+  }
+
   const render = deps.render ?? renderPdfPage;
   let picture: PdfPagePicture;
   try {
-    picture = await render(bytes, params.pageNumber, params.longEdge);
+    picture = await render(bytes, params.pageNumber, params.longEdge, params.piece);
   } catch (err) {
     // A page past the end is the caller's bug: it has the count from page 1. Matched by
     // pdfPages.ts's own message, never by class alone: a WASM out-of-memory is a
     // RangeError too, and must stay a logged 500.
-    if (err instanceof RangeError && PAST_THE_END.test(err.message)) return fail(400, 'page is past the end of the file');
+    if (err instanceof RangeError && PAST_THE_END.test(err.message)) return fail(400, 'page or piece is past the end of the file');
     console.error('[render-pdf-page] render failed:', err instanceof Error ? err.message : String(err));
     return fail(500, 'The page could not be drawn');
   }
@@ -167,6 +208,7 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
       jpeg: toBase64(picture.jpeg),
       unseen: picture.unseen,
       scale: picture.scale,
+      piece: picture.piece,
     },
     { status: 200, headers: HEADERS },
   );

@@ -6,7 +6,7 @@ import { DOC, docRow, fakeClient, fakeModel, type FakeState, jpeg, PET, request,
 import { COPY, drawSummary, fillsDose, fillsLength, fillsRecheck, GAP_ANY_MEDICINE } from './draw.ts'
 import { scanCallConditions } from './scan.ts'
 import { widen } from './text.ts'
-import { screensFile, type StoredLine, validateModelOutput } from './validate.ts'
+import { redactFile, screensFile, type StoredLine, validateModelOutput } from './validate.ts'
 import { carriesMetadata } from './sources.ts'
 import { NOV14_NOTES, SEP16_FAITHFUL, SEP16_NOTES } from './visits.testutil.ts'
 
@@ -326,4 +326,42 @@ Deno.test('pass 2 residuals · a weight threshold survives the screens; a mid-li
   assertEquals(n.decided.length, 1)
   const sep = drawNotes(SEP16_NOTES, SEP16_FAITHFUL)
   assert(!sep.gaps!.items.includes(GAP_ANY_MEDICINE))
+})
+
+Deno.test('a word that is also a domain ending, after a missing space, never cuts words out of a call line (CUL-3029)', () => {
+  const quote = 'Call us if she is not better.Clinic closes at six.'
+  assert(!screensFile(quote), quote)
+  // A real link is still screened whole, its host included.
+  assert(screensFile('Book at www.synthetic-clinic.test or ring'))
+  // Endings that are words are screened as a web address writes them.
+  for (const q of [
+    'book at portal.happypaws.clinic tonight', 'sunnyvets.ie or happypaws.health', 'mybooking.pets/abc', 'see x.hospital',
+    'Book at PORTAL.HAPPYPAWS.CLINIC tonight, call us', 'Call us, Portal.Happypaws.Clinic', 'HAPPYPAWS.CLINIC/BOOK',
+    'Visit Happypaws.Clinic', 'ER: 247.clinic', 'or 24-7.clinic', 'see 4paws.Clinic', 'ask 1stVet.Clinic', 'try 247vets.Care', 'visit HAPPYPAWS.CLINIC', 'happypaws.Clinic/book', 'book at portal.happypaws.Clinic',
+  ]) {
+    assert(screensFile(q), q)
+  }
+  assert(redactFile('Book at www.synthetic-clinic.test now').indexOf('synthetic') < 0)
+  // A measured value in a call line keeps its number, glued to the next word or not.
+  for (const q of [
+    'Call if her temp is over 103.5 F', 'Call if her temp is over 103.5F.Dog may pant.', 'Call if over 39.7C.CLINIC open late.',
+    'Call if not better in 10d.Health check after.', 'Give 2.5mg.Care: call us if vomiting persists.', 'Call if temp over 103.5.Dog may pant.',
+    'call if over 40c.dog may pant',
+  ]) {
+    assertEquals(redactFile(q), q, q)
+  }
+})
+
+Deno.test('a call sentence past the quote cap is cut on a space, never through a number (CUL-3029)', async () => {
+  const { scanFileTexts } = await import('./validate.ts')
+  for (let pad = 0; pad < 9; pad++) {
+    const filler = 'fax 5550123 ok '.repeat(140)
+    const text = 'x'.repeat(pad) + ' ' + filler + 'so call us if she stops eating ' + filler + 'end.'
+    const lines = scanFileTexts([{ document_id: 'd', page: 1, text }], [])
+    assert(lines.length >= 1, `pad ${pad}`)
+    for (const l of lines) {
+      // Every digit run left is a whole number the screens took out, never a cut fragment.
+      assert(!/(^|[^\d])\d{1,6}([^\d]|$)/.test(l.quote), `pad ${pad}: ${l.quote.slice(0, 40)} … ${l.quote.slice(-40)}`)
+    }
+  }
 })

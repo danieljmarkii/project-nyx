@@ -61,3 +61,19 @@ describe('SourceView', () => {
     ]);
   });
 });
+
+describe('SourceView · a line from a PDF (D2, CUL-3029)', () => {
+  it('names its page and opens the PDF there', () => {
+    const onOpenFile = jest.fn();
+    const { getByText, getByTestId } = render(
+      <SourceView kind="file" heading="From Lab results" says="T4 2.1 µg/dL" page={3} onOpenFile={onOpenFile} />,
+    );
+    expect(getByText('Read from a picture of page 3. Check it against the paper.')).toBeTruthy();
+    const open = getByTestId('source-open-file');
+    expect(open.props.accessibilityLabel ?? '').not.toBe('Open the file');
+    fireEvent.press(open);
+    expect(onOpenFile).toHaveBeenCalledTimes(1);
+    expect(getByText('Open the PDF at page 3')).toBeTruthy();
+  });
+});
+

@@ -140,21 +140,27 @@ describe('the visit page\'s states (§4.5)', () => {
 });
 
 describe('what the sheet could send decides the row (pm-feature-review)', () => {
-  it('a visit whose only file is a PDF, with no summary: nothing to tick, so no row', async () => {
+  it('a visit whose only file is a PDF offers the row: PDFs are read since CUL-3029, checked when the sheet opens', async () => {
     mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
     mockGetAll.mockResolvedValue([{ ...photoRow, mime_type: 'application/pdf' }]);
-    const { toJSON } = slot({ notes: null, questions: { total: 0, asked: 0 } });
-    // The read still runs (a stored summary may exist: N1); with none, nothing is drawn.
-    await waitFor(() => expect(mockInvoke).toHaveBeenCalled());
-    await act(async () => { await Promise.resolve(); });
-    expect(toJSON()).toBeNull();
+    const { findByTestId } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    expect((await findByTestId('summarize-row')).props.accessibilityLabel).toBe('Summarize this visit. Your 1 file');
   });
 
-  it('a PDF beside notes is not counted on the row', async () => {
+  it('a PDF beside notes is counted on the row', async () => {
     mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
     mockGetAll.mockResolvedValue([{ ...photoRow, mime_type: 'application/pdf' }]);
     const { findByTestId } = slot({ questions: { total: 0, asked: 0 } });
-    expect((await findByTestId('summarize-row')).props.accessibilityLabel).toBe('Summarize this visit. Your notes');
+    expect((await findByTestId('summarize-row')).props.accessibilityLabel).toBe('Summarize this visit. Your notes and 1 file');
+  });
+
+  it('a visit whose only file is another kind of file still offers nothing to tick, so no row', async () => {
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+    mockGetAll.mockResolvedValue([{ ...photoRow, mime_type: 'image/heic' }]);
+    const { toJSON } = slot({ notes: null, questions: { total: 0, asked: 0 } });
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(toJSON()).toBeNull();
   });
 });
 
