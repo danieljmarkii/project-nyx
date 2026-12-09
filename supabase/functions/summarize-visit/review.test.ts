@@ -373,6 +373,11 @@ Deno.test('a web address that starts like a measurement is screened, and the mea
     ['Mon-Fri 9-5,happypaws.com/book', 'Mon-Fri 9-5,[removed]'],
     ['Call if over 103.5,happypaws.com', 'Call if over 103.5,[removed]'],
     ['Call ER,103.5.happypaws.com', 'Call ER,103.5[removed]'],
+    ['Open 9-5,4paws.com', 'Open 9-5,[removed]'],
+    ['Open 9-5,24hrvet.com', 'Open 9-5,[removed]'],
+    // A number glued to letters that are no unit is never shown shortened: it goes whole.
+    ['Give 0.5tab.dog if vomiting', 'Give [removed] if vomiting'],
+    ['temp over 103.5e.com', 'temp over [removed]'],
     // A whole number and one ending is a web address, cut whole (CUL-3029).
     ['ER: 247.clinic', 'ER: [removed]'],
   ]) {

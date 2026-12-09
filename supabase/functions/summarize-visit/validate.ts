@@ -122,9 +122,10 @@ export const HOST_SCREENS: readonly RegExp[] = [
   /\bwww\.\S+/i,
   // A host and its path; the endings that are also English words are WORD_ENDING_HOSTS.
   // Never opens on a decimal or its fraction, so "103.5.happypaws.com" keeps its 103.5 and
-  // GLUED_TAIL cuts what follows (CUL-3062). A label that starts with a letter is never a
-  // fraction, so "9-5,happypaws.com" is still screened (privacy review, CUL-3062).
-  new RegExp(`\\b(?:${NOT_AFTER_DECIMAL}|(?=[a-z]))(?!\\d+[.,]\\d+\\.)(?:[a-z0-9-]+\\.)+(?:${HARD_ENDINGS.join('|')})\\b(?:\\/\\S*)?`, 'i'),
+  // GLUED_TAIL cuts what follows (CUL-3062). A label with a letter in it is never a
+  // fraction, so "9-5,happypaws.com" and "9-5,4paws.com" are still screened (privacy review,
+  // CUL-3062).
+  new RegExp(`\\b(?:${NOT_AFTER_DECIMAL}|(?=[a-z0-9-]*[a-z]))(?!\\d+[.,]\\d+\\.)(?:[a-z0-9-]+\\.)+(?:${HARD_ENDINGS.join('|')})\\b(?:\\/\\S*)?`, 'i'),
   ...WORD_ENDING_HOSTS,
 ]
 
@@ -172,8 +173,10 @@ function withoutMeasures(quote: string): { text: string; held: string[] } {
 // let through where it reads as a missing space before a sentence: Capitalised after a measure
 // ("10d.Health", "103.5F.Dog"), capitals after a decimal measure ("39.7C.CLINIC"), anything
 // after a bare decimal ("103.5.Dog"). A whole number and one ending is a host left to the host
-// screens ("247.clinic", CUL-3029). The cost: "24hr.Clinic" is let through like "10d.Health".
-const GLUED_TAIL = /(\u0000(\d+)\u0000|(?<!\d)(?<!\d[.,])\d+(?:[.,]\d+)*)((?:\.[a-z0-9-]+)+)(\/\S*)?/gi
+// screens ("247.clinic", CUL-3029). The number is read whole (an atomic lookahead), so
+// "0.5tab.dog" is never cut to "0": it falls to the host screens, which take it whole.
+// The cost: "24hr.Clinic" is let through like "10d.Health".
+const GLUED_TAIL = /(\u0000(\d+)\u0000|(?<!\d)(?<!\d[.,])(?=(\d+(?:[.,]\d+)*))\3)((?:\.[a-z0-9-]+)+)(\/\S*)?/gi
 const HARD_ENDING = new RegExp(`^(?:${HARD_ENDINGS.join('|')})$`, 'i')
 const WORD_ENDING = new RegExp(`^(?:${WORD_ENDINGS.join('|')})$`, 'i')
 
@@ -198,7 +201,7 @@ function gluedCut(head: string, held: string[], heldIndex: string | undefined, t
 
 function cutGluedTails(text: string, held: string[]): { out: string; cut: boolean } {
   let cut = false
-  const out = text.replace(GLUED_TAIL, (m, head: string, heldIndex: string | undefined, tail: string, path: string | undefined) => {
+  const out = text.replace(GLUED_TAIL, (m, head: string, heldIndex: string | undefined, _whole: string | undefined, tail: string, path: string | undefined) => {
     const n = gluedCut(head, held, heldIndex, tail, path)
     if (n === 0) return m
     cut = true
