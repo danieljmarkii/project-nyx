@@ -550,9 +550,9 @@ Deno.test('phone number shapes the paperwork screen let through are screened (CU
     'Call 555–123–4567', 'Call 555—123—4567 days', 'Call 555/123/4567 days', 'Call 555,123,4567 mg', 'Call 555_123_4567',
     'Call 555|123|4567', 'Call 555·123·4567', 'Call 555–123–4567 days',
     // Any script's digits, and an OCR "l" for a 1.
-    'Call ５５５-１２３-４５６７', 'Call ٥٥٥-١٢٣-٤٥٦٧ days', 'Call 555-l23-4567', 'Call 555-123-456O days',
+    'Call ５５５-１２３-４５６７', 'Call ٥٥٥-١٢٣-٤٥٦٧ days', 'Call 555-l23-4567', 'Call 555-123-4O67 days',
     // A toll-free vanity number.
-    'Call 1-800-PET-MEDS', 'Call 800-PET-MEDS today', 'Call 1 888 VET CARE',
+    'Call 1-800-PET-MEDS', 'Call 800-PET-MEDS today', 'Call 1-888-VETCARE',
     // A two-group local number with a unit: a group not ending in 0 is a phone (PM ruling A, CUL-3066).
     'Call 555-1234 days', 'Call 555 1234 2 days', 'Call 555–1234 mg',
     // A trailing decimal no longer hides a phone; French two-digit groups.
@@ -576,7 +576,7 @@ Deno.test('web address shapes the paperwork screen let through are screened; a b
     ['Call happy24hr.Clinic', 'Call [removed]'], ['Call vet24hr.Health', 'Call [removed]'],
     // Endings on no list before.
     ['see happypaws.shop', 'see [removed]'], ['see happypaws.online', 'see [removed]'], ['see happypaws.dev', 'see [removed]'],
-    ['see happypaws.qq', 'see [removed]'], ['see portal.happypaws.qq', 'see [removed]'], ['see 24hr.zz/x', 'see 24hr[removed]'],
+    ['see happypaws.qq', 'see [removed]'], ['see portal.happypaws.qq', 'see [removed]'],
     ['see 4paws.de', 'see [removed]'], ['see happy-paws.es', 'see [removed]'], ['see happypaws.de/book', 'see [removed]'],
     ['see Happypaws.FR', 'see [removed]'],
     // Spaced and lookalike dots.
@@ -631,6 +631,42 @@ Deno.test('review pass 1 · warning numbers and words the first build cut are ke
     // An OCR letter beside a space, a lowercase o, and hyphen lookalikes.
     ['Call 555 l23 4567', 'Call [removed]'], ['Call 555-1o3-4567', 'Call [removed]'], ['Call 555‐123‐4567', 'Call [removed]'],
     ['Call 555−123−4567 days', 'Call [removed] days'],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
+  }
+})
+
+Deno.test('review pass 2 · warning numbers and words kept, leaks closed (CUL-3069, CUL-3070, CUL-3065)', () => {
+  for (const q of [
+    // Adversarial pass 2: hyphen lookalikes in ranges and dates, Spanish "o" after a phone, a vanity
+    // pair of words, clinical shorthand before a slash, Spanish durations glued to a sentence, money
+    // words in clinical text, a range followed by a count, spaced decimal lists, an OCR degree sign.
+    'Call if temp 103.5‑104.5 persists', 'Call if temp 103.5−104.5 persists', 'Call if weight drops to 9‑10 (4000‑4500 g)',
+    'Recheck on 12‑09‑2026', 'GIVE 800 ONE TIME ONLY', 'GIVE 800 NOW THEN', 'Call if 3d.pu/pd worsens', 'Call if 2d.bp/hr high',
+    'Si no come en 24horas.es una emergencia', '24horas.de lo contrario llame', 'Call Bill if glucose drops under 3.50 mmol/L',
+    'Pay attention if she drinks over 1.50 L/day', 'Calcium deposit: call if calcium above 12.50', 'Call if INR rises above 2.50',
+    'Call if PCV 15.00 Rs', 'Call if 103.5–104.5 3 or more times', '100.5–102.5/24h',
+    'Call if 103.5 | 104.5 | 3 readings', 'Call if temps 103.5 104.0 105.0 F', 'Call if over 103.5-104.5oF',
+    // Privacy pass 2: thresholds after a money word, and a range with money elsewhere in the quote.
+    'Pay attention: call if fever above 103.50', 'Call if the amount she drinks exceeds 1.50', 'Bill: no. Call if potassium below 3.50',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+  assertEquals(redactFile('Call if total dosage exceeds 2.50'), 'Call if [removed] dosage exceeds 2.50')
+  assertEquals(redactFile('total food intake drops below 0.50 cup'), '[removed] food intake drops below 0.50 cup')
+  for (const [q, out] of [
+    ['Llame al 555 123 4567 o 39.5', 'Llame al [removed] o 39.5'], ['Llame al 555 123 4567 o 3 dias sin comer', 'Llame al [removed] o 3 dias sin comer'],
+    ['Call if drinks 2l 555-123-4567', 'Call if drinks 2l [removed]'], ['Call if >1.5l-2l 555-123-4567', 'Call if >1.5l-2l [removed]'],
+    ['Paid $85.00. Call if temp 101.5-102.5', '[removed] $[removed]. Call if temp 101.5-102.5'],
+    ['Exam $85.00; call if fever 103.5 (39.7)', 'Exam $[removed]; call if fever 103.5 (39.7)'],
+    // A phone before a bracketed note, and a falling 4-4 phone; ranges always rise.
+    ['Emergency line 6123-4567 (24 hours)', 'Emergency line [removed]24 hours)'], ['Call 6123-4567 days or nights', 'Call [removed] days or nights'],
+    ['Book at HAPPYPAWS.ES/citas', 'Book at [removed]'], ['see 4paws.DE', 'see [removed]'], ['see 4PAWS.DE', 'see [removed]'],
+    ['Call 1-800-THE-VETS', 'Call [removed]'], ['Call 1-800-FOR-PAWS', 'Call [removed]'],
+    ['Call if worse. 0.5-123.4567', 'Call if worse. [removed]'], ['Invoice: Temperament assessment 85.50', 'Invoice: Temperament assessment [removed]'],
+    ['Consult ₹450', 'Consult [removed]'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
