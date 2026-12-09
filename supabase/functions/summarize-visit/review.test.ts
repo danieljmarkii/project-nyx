@@ -346,8 +346,51 @@ Deno.test('a word that is also a domain ending, after a missing space, never cut
   for (const q of [
     'Call if her temp is over 103.5 F', 'Call if her temp is over 103.5F.Dog may pant.', 'Call if over 39.7C.CLINIC open late.',
     'Call if not better in 10d.Health check after.', 'Give 2.5mg.Care: call us if vomiting persists.', 'Call if temp over 103.5.Dog may pant.',
-    'call if over 40c.dog may pant',
   ]) {
+    assertEquals(redactFile(q), q, q)
+  }
+})
+
+Deno.test('a web address that starts like a measurement is screened, and the measurement keeps its number (CUL-3062)', () => {
+  // PM ruling a: keep the measurement, cut only what follows it.
+  for (const [q, out] of [
+    ['Call 24hr.com if she vomits', 'Call 24hr[removed] if she vomits'],
+    ['ER line: 7days.vet', 'ER line: 7days[removed]'],
+    ['or try 24hr.hospital tonight', 'or try 24hr[removed] tonight'],
+    ['book 24hr.com/er now', 'book 24hr[removed] now'],
+    ['ER: 24HR.CLINIC', 'ER: 24HR[removed]'],
+    ['or 24hr.happypaws.clinic', 'or 24hr[removed]'],
+    // A host glued to a bare decimal by a missing space: the decimal stays, the host goes.
+    ['Call if temp 103.5.happypaws.clinic', 'Call if temp 103.5[removed]'],
+    ['Call if temp 103.5.happypaws.com/book', 'Call if temp 103.5[removed]'],
+    // A lowercase word ending after a measure is cut; the number stays.
+    ['call if over 40c.dog may pant', 'call if over 40c[removed] may pant'],
+    // A whole number glued to a host keeps its number.
+    ['Call if temp over 103.happypaws.clinic', 'Call if temp over 103[removed]'],
+    ['1,103.5.happypaws.com', '1,103.5[removed]'],
+    // A comma, a lost space: a host that starts with a letter is never a number's fraction.
+    ['Open 9-5,happypaws.com', 'Open 9-5,[removed]'],
+    ['Mon-Fri 9-5,happypaws.com/book', 'Mon-Fri 9-5,[removed]'],
+    ['Call if over 103.5,happypaws.com', 'Call if over 103.5,[removed]'],
+    ['Call ER,103.5.happypaws.com', 'Call ER,103.5[removed]'],
+    ['Open 9-5,4paws.com', 'Open 9-5,[removed]'],
+    ['Open 9-5,24hrvet.com', 'Open 9-5,[removed]'],
+    // A number glued to letters that are no unit is never shown shortened: it goes whole.
+    ['Give 0.5tab.dog if vomiting', 'Give [removed] if vomiting'],
+    ['temp over 103.5e.com', 'temp over [removed]'],
+    // A whole number and one ending is a web address, cut whole (CUL-3029).
+    ['ER: 247.clinic', 'ER: [removed]'],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
+  }
+  // A threshold glued to the next sentence keeps its number and its words.
+  for (const q of [
+    'Call if her temp is over 103.5F.Dog may pant.', 'Call if over 39.7C.CLINIC open late.',
+    'Call if not better in 10d.Health check after.', 'Give 2.5mg.Care: call us if vomiting persists.',
+    'Call if temp over 103.5.Dog may pant.', 'Recheck in 7days.Then call us.',
+  ]) {
+    assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
 })

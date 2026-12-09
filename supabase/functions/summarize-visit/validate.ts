@@ -101,6 +101,7 @@ const capitalised = WORD_ENDINGS.map(cap).join('|')
 // "247.clinic" and "4paws.Clinic" are web addresses (privacy review, CUL-3029). Measured values
 // with a unit ("103.5F", "10d") are set aside before any screen runs.
 const NOT_AFTER_DECIMAL = '(?<!\\d[.,])'
+const HARD_ENDINGS = ['com', 'net', 'org', 'io', 'co', 'ly', 'app', 'vet', 'info', 'biz', 'us', 'uk', 'ca', 'au', 'nz', 'ie', 'test']
 const WORD_ENDING_HOSTS: readonly RegExp[] = [
   // Two or more dots, or a path: a web address in any case.
   new RegExp(`\\b${NOT_AFTER_DECIMAL}(?!\\d+[.,]\\d+\\.)[a-z0-9-]+\\.(?:[a-z0-9-]+\\.)+(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
@@ -120,7 +121,11 @@ export const HOST_SCREENS: readonly RegExp[] = [
   /https?:\/\/\S+/i,
   /\bwww\.\S+/i,
   // A host and its path; the endings that are also English words are WORD_ENDING_HOSTS.
-  /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|ly|app|vet|info|biz|us|uk|ca|au|nz|ie|test)\b(?:\/\S*)?/i,
+  // Never opens on a decimal or its fraction, so "103.5.happypaws.com" keeps its 103.5 and
+  // GLUED_TAIL cuts what follows (CUL-3062). A label with a letter in it is never a
+  // fraction, so "9-5,happypaws.com" and "9-5,4paws.com" are still screened (privacy review,
+  // CUL-3062).
+  new RegExp(`\\b(?:${NOT_AFTER_DECIMAL}|(?=[a-z0-9-]*[a-z]))(?!\\d+[.,]\\d+\\.)(?:[a-z0-9-]+\\.)+(?:${HARD_ENDINGS.join('|')})\\b(?:\\/\\S*)?`, 'i'),
   ...WORD_ENDING_HOSTS,
 ]
 
@@ -162,9 +167,53 @@ function withoutMeasures(quote: string): { text: string; held: string[] } {
   return { text, held }
 }
 
+// A host glued by a dot to a held measure or a bare number ("24hr.com", "7days.vet",
+// "103.5.happypaws.clinic", "103.happypaws.clinic"). The number stays and only what follows it
+// is cut (PM ruling a, CUL-3062), so a warning's threshold is never lost. A lone word ending is
+// let through where it reads as a missing space before a sentence: Capitalised after a measure
+// ("10d.Health", "103.5F.Dog"), capitals after a decimal measure ("39.7C.CLINIC"), anything
+// after a bare decimal ("103.5.Dog"). A whole number and one ending is a host left to the host
+// screens ("247.clinic", CUL-3029). The number is read whole (an atomic lookahead), so
+// "0.5tab.dog" is never cut to "0": it falls to the host screens, which take it whole.
+// The cost: "24hr.Clinic" is let through like "10d.Health".
+const GLUED_TAIL = /(\u0000(\d+)\u0000|(?<!\d)(?<!\d[.,])(?=(\d+(?:[.,]\d+)*))\3)((?:\.[a-z0-9-]+)+)(\/\S*)?/gi
+const HARD_ENDING = new RegExp(`^(?:${HARD_ENDINGS.join('|')})$`, 'i')
+const WORD_ENDING = new RegExp(`^(?:${WORD_ENDINGS.join('|')})$`, 'i')
+
+/** The length of the dotted tail to cut, 0 when it is kept. */
+function gluedCut(head: string, held: string[], heldIndex: string | undefined, tail: string, path: string | undefined): number {
+  const labels = tail.slice(1).split('.')
+  let last = -1
+  labels.forEach((l, i) => { if (HARD_ENDING.test(l) || WORD_ENDING.test(l)) last = i })
+  if (last < 0) return 0
+  const cutLen = labels.slice(0, last + 1).reduce((n, l) => n + 1 + l.length, 0)
+  if (last > 0) return cutLen
+  if (heldIndex === undefined && !/[.,]/.test(head)) return 0
+  if (path && last === labels.length - 1) return cutLen
+  const ending = labels[0]
+  if (HARD_ENDING.test(ending)) return cutLen
+  if (heldIndex === undefined) return 0
+  if (ending === ending.toLowerCase()) return cutLen
+  if (ending === cap(ending.toLowerCase())) return 0
+  if (ending === ending.toUpperCase() && /\d[.,]\d/.test(held[Number(heldIndex)] ?? '')) return 0
+  return cutLen
+}
+
+function cutGluedTails(text: string, held: string[]): { out: string; cut: boolean } {
+  let cut = false
+  const out = text.replace(GLUED_TAIL, (m, head: string, heldIndex: string | undefined, _whole: string | undefined, tail: string, path: string | undefined) => {
+    const n = gluedCut(head, held, heldIndex, tail, path)
+    if (n === 0) return m
+    cut = true
+    // A path belongs to the host, so it goes when the whole tail does.
+    return head + REDACTED + (n === tail.length ? '' : tail.slice(n) + (path ?? ''))
+  })
+  return { out, cut }
+}
+
 export function screensFile(quote: string): boolean {
-  const { text } = withoutMeasures(quote)
-  return FILE_SCREENS.some((re) => re.test(text))
+  const { text, held } = withoutMeasures(quote)
+  return cutGluedTails(text, held).cut || FILE_SCREENS.some((re) => re.test(text))
 }
 
 /** A call line from paperwork is never dropped for carrying a number or a link: dropping
@@ -173,10 +222,10 @@ export function screensFile(quote: string): boolean {
 export const REDACTED = '[removed]'
 export function redactFile(quote: string): string {
   // Measured values are set aside first, so a threshold glued to a word ("103.5F.Dog") is never
-  // read as a host and cut from a call line (privacy review, CUL-3029). The cost, filed: a host
-  // whose first label reads as a measure ("24hr.com") is not screened.
+  // read as a host and cut from a call line (privacy review, CUL-3029). A host glued to a
+  // measure ("24hr.com") loses only what follows the number (CUL-3062).
   const { text, held } = withoutMeasures(quote)
-  let out = text
+  let out = cutGluedTails(text, held).out
   for (const re of FILE_SCREENS) {
     // Keep the whitespace a match swallowed, so the words around it stay apart.
     out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'),
