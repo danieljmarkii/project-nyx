@@ -90,9 +90,11 @@ export function fileTextKey(documentId: string, page?: number): string {
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
 // Each errs toward dropping: a lost invoice line is cheap, a rendered number is not.
 export const FILE_SCREENS: readonly RegExp[] = [
-  /https?:\/\//i,
-  /\bwww\./i,
-  /\b[a-z0-9-]+\.(?:com|net|org|io|co|ly|app|vet|info|biz|us|uk|ca|au)\b/i,
+  // The whole link, never only its "https://" or "www.": a host left behind can still be
+  // typed into a browser (CUL-3029 fixture 5: "www.synthetic-clinic.test" kept its host).
+  /https?:\/\/\S+/i,
+  /\bwww\.\S+/i,
+  /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|ly|app|vet|vets|info|biz|us|uk|ca|au|nz|ie|test|clinic|health|care|pet|pets|dog|cat|hospital)\b(?:\/\S*)?/i,
   /\b(?:qr|scan (?:the|this) code)\b/i,
   // A phone number in any country's shape, or a long run of digits (a card, an account).
   // Run after measured values are set aside (MEASURE), so "temp over 103.5 (39.7 C)" keeps
