@@ -365,6 +365,16 @@ Deno.test('a web address that starts like a measurement is screened, and the mea
     ['Call if temp 103.5.happypaws.com/book', 'Call if temp 103.5[removed]'],
     // A lowercase word ending after a measure is cut; the number stays.
     ['call if over 40c.dog may pant', 'call if over 40c[removed] may pant'],
+    // A whole number glued to a host keeps its number.
+    ['Call if temp over 103.happypaws.clinic', 'Call if temp over 103[removed]'],
+    ['1,103.5.happypaws.com', '1,103.5[removed]'],
+    // A comma, a lost space: a host that starts with a letter is never a number's fraction.
+    ['Open 9-5,happypaws.com', 'Open 9-5,[removed]'],
+    ['Mon-Fri 9-5,happypaws.com/book', 'Mon-Fri 9-5,[removed]'],
+    ['Call if over 103.5,happypaws.com', 'Call if over 103.5,[removed]'],
+    ['Call ER,103.5.happypaws.com', 'Call ER,103.5[removed]'],
+    // A whole number and one ending is a web address, cut whole (CUL-3029).
+    ['ER: 247.clinic', 'ER: [removed]'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)

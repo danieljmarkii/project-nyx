@@ -121,9 +121,10 @@ export const HOST_SCREENS: readonly RegExp[] = [
   /https?:\/\/\S+/i,
   /\bwww\.\S+/i,
   // A host and its path; the endings that are also English words are WORD_ENDING_HOSTS.
-  // The decimal guards the word ending screens carry, so "103.5.happypaws.com" never takes
-  // the 103.5 with it; GLUED_TAIL cuts what follows the number instead (CUL-3062).
-  new RegExp(`\\b${NOT_AFTER_DECIMAL}(?!\\d+[.,]\\d+\\.)(?:[a-z0-9-]+\\.)+(?:${HARD_ENDINGS.join('|')})\\b(?:\\/\\S*)?`, 'i'),
+  // Never opens on a decimal or its fraction, so "103.5.happypaws.com" keeps its 103.5 and
+  // GLUED_TAIL cuts what follows (CUL-3062). A label that starts with a letter is never a
+  // fraction, so "9-5,happypaws.com" is still screened (privacy review, CUL-3062).
+  new RegExp(`\\b(?:${NOT_AFTER_DECIMAL}|(?=[a-z]))(?!\\d+[.,]\\d+\\.)(?:[a-z0-9-]+\\.)+(?:${HARD_ENDINGS.join('|')})\\b(?:\\/\\S*)?`, 'i'),
   ...WORD_ENDING_HOSTS,
 ]
 
@@ -165,24 +166,27 @@ function withoutMeasures(quote: string): { text: string; held: string[] } {
   return { text, held }
 }
 
-// A host glued by a dot to a held measure or a bare decimal ("24hr.com", "7days.vet",
-// "103.5.happypaws.clinic"). The number stays and only what follows it is cut (PM ruling a,
-// CUL-3062), so a warning's threshold is never lost. A lone word ending is let through where it
-// reads as a missing space before a sentence: Capitalised after a measure ("10d.Health",
-// "103.5F.Dog"), capitals after a decimal measure ("39.7C.CLINIC"), anything after a bare
-// decimal ("103.5.Dog"). The cost: "24hr.Clinic" is let through like "10d.Health".
-const GLUED_TAIL = /(\u0000(\d+)\u0000|(?<![\d.,])\d+[.,]\d+)((?:\.[a-z0-9-]+)+)(\/\S*)?/gi
+// A host glued by a dot to a held measure or a bare number ("24hr.com", "7days.vet",
+// "103.5.happypaws.clinic", "103.happypaws.clinic"). The number stays and only what follows it
+// is cut (PM ruling a, CUL-3062), so a warning's threshold is never lost. A lone word ending is
+// let through where it reads as a missing space before a sentence: Capitalised after a measure
+// ("10d.Health", "103.5F.Dog"), capitals after a decimal measure ("39.7C.CLINIC"), anything
+// after a bare decimal ("103.5.Dog"). A whole number and one ending is a host left to the host
+// screens ("247.clinic", CUL-3029). The cost: "24hr.Clinic" is let through like "10d.Health".
+const GLUED_TAIL = /(\u0000(\d+)\u0000|(?<!\d)(?<!\d[.,])\d+(?:[.,]\d+)*)((?:\.[a-z0-9-]+)+)(\/\S*)?/gi
 const HARD_ENDING = new RegExp(`^(?:${HARD_ENDINGS.join('|')})$`, 'i')
 const WORD_ENDING = new RegExp(`^(?:${WORD_ENDINGS.join('|')})$`, 'i')
 
 /** The length of the dotted tail to cut, 0 when it is kept. */
-function gluedCut(held: string[], heldIndex: string | undefined, tail: string, path: string | undefined): number {
+function gluedCut(head: string, held: string[], heldIndex: string | undefined, tail: string, path: string | undefined): number {
   const labels = tail.slice(1).split('.')
   let last = -1
   labels.forEach((l, i) => { if (HARD_ENDING.test(l) || WORD_ENDING.test(l)) last = i })
   if (last < 0) return 0
   const cutLen = labels.slice(0, last + 1).reduce((n, l) => n + 1 + l.length, 0)
-  if (last > 0 || (path && last === labels.length - 1)) return cutLen
+  if (last > 0) return cutLen
+  if (heldIndex === undefined && !/[.,]/.test(head)) return 0
+  if (path && last === labels.length - 1) return cutLen
   const ending = labels[0]
   if (HARD_ENDING.test(ending)) return cutLen
   if (heldIndex === undefined) return 0
@@ -195,7 +199,7 @@ function gluedCut(held: string[], heldIndex: string | undefined, tail: string, p
 function cutGluedTails(text: string, held: string[]): { out: string; cut: boolean } {
   let cut = false
   const out = text.replace(GLUED_TAIL, (m, head: string, heldIndex: string | undefined, tail: string, path: string | undefined) => {
-    const n = gluedCut(held, heldIndex, tail, path)
+    const n = gluedCut(head, held, heldIndex, tail, path)
     if (n === 0) return m
     cut = true
     // A path belongs to the host, so it goes when the whole tail does.
