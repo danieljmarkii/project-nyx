@@ -184,24 +184,40 @@ const SPACED_ENDING = /(?<=[A-Za-z0-9_\u0000-])\.\s(?=(?:com|org)\b)/g
 
 // A unit glued after a phone number ("555-123-4567 days", "…4567mg", "…4567x") must not set its
 // last digits aside, or the phone screen counts too few (CUL-3066). So a measure's number is
-// joined to the digit run right before it; at the phone screen's seven digits it is held only
-// when the run is a threshold and its conversion, or a range: two decimals, each with a one- or
-// two-digit fraction ("103.5 (39.7 C)", "103.5-104.0F"). A lookbehind on every unit would cut
-// the conversion (adversarial pass 1, CUL-3029). Anything else is left for the phone screen,
-// which takes the digits and leaves the unit word.
-const DIGIT_RUN_BEFORE = /(?:\d[\s().+-]*)+$/
+// joined to the digit run right before it, and left for the phone screen (which takes the
+// digits and leaves the unit word) only when the run has a phone's shape: whole numbers only, a
+// last group of three digits or more, and ten digits or more, or three groups ending in four
+// ("555-123-4567", "5551234567", "07700 900123"). A lookbehind on every unit would cut a
+// threshold's conversion (adversarial pass 1, CUL-3029), and a plain digit count cut ranges and
+// doses ("500-1000 ml", "0.125-0.25 mg", "4500-5000 g": adversarial pass 1, CUL-3066). A run
+// that is a phone without the measure is screened by itself, so the measure stays held
+// ("Call 555-123-4567 250 mg" keeps its dose). The cost: a seven- to nine-digit phone in two
+// groups ("555-1234 days") still looks like a range and is not screened, as before.
+const RUN_CHAR = /[\d\s().+-]/
 const PHONE_DIGITS = 7
-const THRESHOLD_PAIR = /^\d{1,3}[.,]\d{1,2}[\s().+-]+\d{1,3}[.,]\d{1,2}$/
+const DECIMAL_TOKEN = /(?:^|[\s()+-])\d+[.,]\d+(?=$|[\s()+-])/
+function digitRunBefore(quote: string, offset: number): string {
+  // Walked back over the whole quote, never a window: an OCR gap of any width stays one run
+  // (privacy pass 1, CUL-3066). Linear, unlike a `$`-anchored search.
+  let i = offset
+  while (i > 0 && RUN_CHAR.test(quote[i - 1])) i--
+  return quote.slice(i, offset).replace(/^[^\d]+/, '')
+}
 function holdsAsMeasure(m: string, before: string): boolean {
-  const joined = (DIGIT_RUN_BEFORE.exec(before)?.[0] ?? '') + (/^\d+(?:[.,]\d+)?/.exec(m)?.[0] ?? '')
-  if ((joined.match(/\d/g) ?? []).length < PHONE_DIGITS) return true
-  return THRESHOLD_PAIR.test(joined)
+  if ((before.match(/\d/g) ?? []).length >= PHONE_DIGITS) return true
+  const joined = before + (/^\d+(?:[.,]\d+)?/.exec(m)?.[0] ?? '')
+  if (DECIMAL_TOKEN.test(joined)) return true
+  const groups = joined.split(/\D+/).filter(Boolean)
+  const last = groups[groups.length - 1] ?? ''
+  if (last.length < 3) return true
+  const digits = groups.join('').length
+  return !(digits >= 10 || (groups.length >= 3 && last.length >= 4))
 }
 
 function withoutMeasures(quote: string): { text: string; held: string[] } {
   const held: string[] = []
   const text = quote.replace(MEASURE, (m: string, offset: number) => {
-    if (!holdsAsMeasure(m, quote.slice(Math.max(0, offset - 40), offset))) return m
+    if (!holdsAsMeasure(m, digitRunBefore(quote, offset))) return m
     held.push(m)
     return `\u0000${held.length - 1}\u0000`
   })
