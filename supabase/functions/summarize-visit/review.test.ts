@@ -474,3 +474,23 @@ Deno.test('a call sentence past the quote cap is cut on a space, never through a
     }
   }
 })
+
+Deno.test('a unit glued after a phone number never hides it; a threshold and its conversion keep both numbers (CUL-3066)', () => {
+  for (const q of [
+    'Call 555-123-4567 days', 'Call 555-123-4567x', 'Call 555-123-4567mg',
+    'Call 555.123.4567 days', 'Call 5551234567 days', 'Call (555) 123-4567 hours', 'Ring 555-1234 days',
+  ]) {
+    assert(screensFile(q), q)
+    assert(!/\d/.test(redactFile(q)), redactFile(q))
+  }
+  assertEquals(redactFile('Call 555-123-4567mg'), 'Call [removed]mg')
+  // Every warning number stays, glued or not.
+  for (const q of [
+    'Call if temp over 103.5 (39.7 C) tonight', 'Call if temp over 103.5F.Dog seems weak',
+    'Call if over 2.5mg.Care team on call', 'Call if no better in 10 days', 'Call if temp 103.5-104.0F',
+    'Call if weight under 22.5 (10.2 kg)',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+})

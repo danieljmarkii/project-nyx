@@ -182,9 +182,29 @@ const MEASURE = /\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mc
 // lowercase: capitals and "net" open sentences ("VOMITING. NET WEIGHT LOSS") (CUL-3065).
 const SPACED_ENDING = /(?<=[A-Za-z0-9_\u0000-])\.\s(?=(?:com|org)\b)/g
 
+// A unit glued after a phone number ("555-123-4567 days", "…4567mg", "…4567x") must not set its
+// last digits aside, or the phone screen counts too few (CUL-3066). So a measure's number is
+// joined to the digit run right before it; at the phone screen's seven digits it is held only
+// when the run is a threshold and its conversion, or a range: two decimals, each with a one- or
+// two-digit fraction ("103.5 (39.7 C)", "103.5-104.0F"). A lookbehind on every unit would cut
+// the conversion (adversarial pass 1, CUL-3029). Anything else is left for the phone screen,
+// which takes the digits and leaves the unit word.
+const DIGIT_RUN_BEFORE = /(?:\d[\s().+-]*)+$/
+const PHONE_DIGITS = 7
+const THRESHOLD_PAIR = /^\d{1,3}[.,]\d{1,2}[\s().+-]+\d{1,3}[.,]\d{1,2}$/
+function holdsAsMeasure(m: string, before: string): boolean {
+  const joined = (DIGIT_RUN_BEFORE.exec(before)?.[0] ?? '') + (/^\d+(?:[.,]\d+)?/.exec(m)?.[0] ?? '')
+  if ((joined.match(/\d/g) ?? []).length < PHONE_DIGITS) return true
+  return THRESHOLD_PAIR.test(joined)
+}
+
 function withoutMeasures(quote: string): { text: string; held: string[] } {
   const held: string[] = []
-  const text = quote.replace(MEASURE, (m) => { held.push(m); return `\u0000${held.length - 1}\u0000` })
+  const text = quote.replace(MEASURE, (m: string, offset: number) => {
+    if (!holdsAsMeasure(m, quote.slice(Math.max(0, offset - 40), offset))) return m
+    held.push(m)
+    return `\u0000${held.length - 1}\u0000`
+  })
   return { text: text.replace(SPACED_ENDING, '.'), held }
 }
 
