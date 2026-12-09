@@ -1447,10 +1447,11 @@ function ContactAfterScreen() {
     // the owner is told why (the line below then reads "started", from the record).
     const notLinked = newRecordNotLinkedCopy(visitLink);
     if (notLinked) Alert.alert(notLinked.title, notLinked.body);
-    // ASKED OF THE RECORD, not asserted (CUL-825). `startRegimen` throws when the
-    // link is refused, so reaching here should mean the link landed — but "should"
-    // is the word this rule exists to delete, and a line claiming provenance the row
-    // does not hold would be the moment lying about where a prescription came from.
+    // ASKED OF THE RECORD, not asserted (CUL-825). `startRegimen` throws for another
+    // pet's or a deleted visit, and since CUL-3053 saves the course unlinked when D3
+    // refuses the claim, so the link may or may not have landed. A line claiming
+    // provenance the row does not hold would be the moment lying about where a
+    // prescription came from.
     //
     // `readActiveCourses` rather than `loadPlan`, because adding a medication cannot
     // have changed the trial — and the list it returns is the one this row is about,

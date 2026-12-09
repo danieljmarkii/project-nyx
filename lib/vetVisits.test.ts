@@ -845,6 +845,15 @@ describe('newRecordNotLinkedCopy', () => {
     });
   });
 
+  it('never says a visit the owner is looking at is gone: its day is what is missing', () => {
+    expect(newRecordNotLinkedCopy({
+      kind: 'course', linked: false, visitDay: '',
+      verdict: { allowed: false, reason: 'visit_gone' },
+    }, now)?.body).toBe(
+      'This visit has no date on record, so the medication is saved on its own. The vet report won’t list it under this visit.',
+    );
+  });
+
   it('names a diet trial as a diet trial', () => {
     expect(newRecordNotLinkedCopy({
       kind: 'trial', linked: false, visitDay: '2026-09-16',

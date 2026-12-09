@@ -1452,18 +1452,10 @@ export async function startDietTrial(
   if (input.vetVisitId && !(await visitIsForPet(input.vetVisitId, input.petId))) {
     throw new VetVisitLinkRefused(input.vetVisitId, input.petId);
   }
-  // CUL-3053 — the same D3 check `startRegimen` runs, for the same reason: the link says
-  // where the trial came from and the report prints it. Refused, the trial saves without
-  // it, decided before the transaction so the INSERT writes one settled value.
-  const visitLink = input.vetVisitId
-    ? await claimNewRecordLink('trial', input.petId, input.vetVisitId, input.startedAt)
-    : null;
   const db = getDb();
   const now = new Date().toISOString();
-  const rows = buildTrialRows(
-    visitLink && !visitLink.linked ? { ...input, vetVisitId: null } : input,
-    now,
-  );
+  let rows = buildTrialRows(input, now);
+  let visitLink: NewRecordVisitLink | null = null;
 
   // ONE TRANSACTION. The parent and its allowed set are a single fact, and a throw
   // partway through the loop would otherwise leave an ACTIVE trial with a partial
@@ -1472,6 +1464,13 @@ export async function startDietTrial(
   // shared predicate would compute the sanctioned set from a partial diet — which
   // classifies the MISSING trial food's every meal as an off-diet exposure.
   await db.withTransactionAsync(async () => {
+    // CUL-3053 — the same D3 check `startRegimen` runs, for the same reason: the link says
+    // where the trial came from and the report prints it. Refused, the trial saves without
+    // it. Read inside the transaction, so a visit hydrated meanwhile cannot slip past it.
+    if (input.vetVisitId) {
+      visitLink = await claimNewRecordLink('trial', input.petId, input.vetVisitId, input.startedAt);
+      if (!visitLink.linked) rows = { ...rows, trial: { ...rows.trial, vet_visit_id: null } };
+    }
     await db.runAsync(
       `INSERT INTO diet_trials
          (id, pet_id, food_item_id, started_at, target_duration_days, status,

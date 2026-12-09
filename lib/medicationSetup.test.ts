@@ -54,6 +54,8 @@ jest.mock('./db', () => ({
   getDb: () => ({
     runAsync: mockRunAsync,
     getAllAsync: mockGetAllAsync,
+    // CUL-3053: the claim's read and the INSERT share one transaction; run inline.
+    withTransactionAsync: async (cb: () => Promise<void>) => { await cb(); },
   }),
 }));
 
@@ -473,10 +475,22 @@ describe('startRegimen — the visit claim (CUL-3053)', () => {
   it('an unreadable start saves the course without the link', async () => {
     addVisit('visit-sep', '2026-09-16');
     const { id, visitLink } = await startRegimen({
-      petId: 'pet-1', payload: payload({ started_at: 'Sept 1' }), vetVisitId: 'visit-sep',
+      petId: 'pet-1', payload: payload({ started_at: 'not a date' }), vetVisitId: 'visit-sep',
     });
     expect(rowById(id)?.vet_visit_id).toBeNull();
     expect(visitLink?.verdict).toEqual({ allowed: false, reason: 'start_unreadable' });
+  });
+
+  it('reads an instant start as its LOCAL day, as the attach path does', async () => {
+    addVisit('visit-sep', '2026-09-16');
+    addVisit('visit-nov', '2026-11-14');
+    // Local noon, built from components: its day is Dec 1 in every zone the suite runs.
+    const instant = new Date(2026, 11, 1, 12, 0, 0).toISOString();
+    const { id, visitLink } = await startRegimen({
+      petId: 'pet-1', payload: payload({ started_at: instant }), vetVisitId: 'visit-sep',
+    });
+    expect(rowById(id)?.vet_visit_id).toBeNull();
+    expect(visitLink?.verdict).toMatchObject({ reason: 'started_after_visit', startedOn: '2026-12-01' });
   });
 
   it('returns no verdict when no visit was passed', async () => {

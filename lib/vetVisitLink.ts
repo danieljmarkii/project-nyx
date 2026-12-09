@@ -79,6 +79,20 @@ export async function readClaimVisits(petId: string): Promise<ClaimVisit[]> {
   return rows.map((v) => ({ id: v.id, day: v.visited_at, deleted: v.deleted_at != null }));
 }
 
+/**
+ * A start as a LOCAL day key: a day key as it is, an instant read in the device's zone, as
+ * the attach path's `startDayOf` does (both writers pass day keys today). Kept here rather
+ * than imported so this module stays one SELECT and the pure rule.
+ */
+function localDayOf(raw: string | null): string | null {
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const t = new Date(raw).getTime();
+  if (Number.isNaN(t)) return null;
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 /** What a start writer did with the visit it was handed. */
 export interface NewRecordVisitLink {
   kind: ClaimItemKind;
@@ -113,7 +127,7 @@ export async function claimNewRecordLink(
 ): Promise<NewRecordVisitLink> {
   const visits = await readClaimVisits(petId);
   const verdict = visitClaim(
-    { kind, id: '', startedOn, endedOn: null, active: true, vetVisitId: null },
+    { kind, id: '', startedOn: localDayOf(startedOn), endedOn: null, active: true, vetVisitId: null },
     visitId,
     visits,
   );

@@ -2843,7 +2843,12 @@ export function newRecordNotLinkedCopy(
   now: Date = new Date(),
 ): { title: string; body: string } | null {
   if (!link || link.linked) return null;
-  const why = claimLine(link.verdict, link.visitDay, (day) => formatVisitDate(day, now));
+  // `visit_gone` cannot mean gone here (the writer confirmed the visit first): it is a
+  // visit whose own day cannot be read, and the owner is looking at it.
+  const why =
+    !link.verdict.allowed && link.verdict.reason === 'visit_gone'
+      ? 'This visit has no date on record'
+      : claimLine(link.verdict, link.visitDay, (day) => formatVisitDate(day, now));
   return {
     title: 'Saved, not linked to this visit',
     body: `${why}, so the ${link.kind === 'course' ? 'medication' : 'diet trial'} is saved on its own. The vet report won’t list it under this visit.`,

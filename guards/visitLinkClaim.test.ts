@@ -19,7 +19,7 @@ import { join, relative } from 'path';
 const ROOT = join(__dirname, '..');
 const SCANNED = ['app', 'components', 'hooks', 'lib', 'store'];
 const MIRRORS = new Set(['lib/sync.ts#hydrateMedications', 'lib/sync.ts#hydrateDietTrials']);
-const INSERT = /`[^`]*INSERT\s+INTO\s+(medications|diet_trials)\b[^`]*`/g;
+const INSERT = /`[^`]*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(medications|diet_trials)\b[^`]*`/g;
 
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -83,7 +83,9 @@ describe('a new course or trial names a visit only through the D3 claim (CUL-305
   it.each(sites.map((s) => [`${s.file} (${s.table})`, s] as const))(
     '%s runs claimNewRecordLink before its INSERT',
     (_label, site) => {
-      expect(site.before).toMatch(/\bclaimNewRecordLink\(/);
+      // Comments stripped first, so a mention in prose is not a call.
+      const code = site.before.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+      expect(code).toMatch(/\bclaimNewRecordLink\(/);
     },
   );
 });

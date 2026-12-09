@@ -147,8 +147,10 @@ export interface StartRegimenInput {
  * wraps its INSERT because a trial and its allowed-food set are a single fact split
  * across a parent and N children, and a throw mid-loop leaves an active trial whose
  * partial diet mis-scores every meal. A regimen is one row. A single SQLite
- * statement is already atomic, so a transaction here would assert a guarantee it is
- * not providing.
+ * statement is already atomic. The transaction it does open (CUL-3053) holds the visit
+ * claim's read and the INSERT together, so a visit hydrated between them cannot let the
+ * row claim a visit the rule would now refuse (`lib/visitClaim.ts`: writers re-run the
+ * rule inside their transaction).
  */
 export async function startRegimen(
   input: StartRegimenInput,
@@ -161,13 +163,6 @@ export async function startRegimen(
   if (input.vetVisitId && !(await visitIsForPet(input.vetVisitId, input.petId))) {
     throw new VetVisitLinkRefused(input.vetVisitId, input.petId);
   }
-  // CUL-3053 — the link is a clinical claim, so it passes D3 like every other writer of
-  // it. Refused, the course saves WITHOUT it: the owner keeps the prescription, the report
-  // stops printing it under a visit it did not come from, and the caller says why.
-  const visitLink = input.vetVisitId
-    ? await claimNewRecordLink('course', input.petId, input.vetVisitId, input.payload.started_at)
-    : null;
-  const vetVisitId = visitLink?.linked ? input.vetVisitId ?? null : null;
   const db = getDb();
   const id = uuid();
   // ISO/UTC TEXT, like every other mirror timestamp, so LWW compares these on one
@@ -175,23 +170,33 @@ export async function startRegimen(
   // keyed from LOCAL components by the caller (B-441); these two are instants.
   const now = new Date().toISOString();
   const p = input.payload;
+  let visitLink: NewRecordVisitLink | null = null;
 
-  await db.runAsync(
-    `INSERT INTO medications
-       (id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day,
-        schedule_notes, indication, prescribed_by, started_at,
-        target_duration_days, target_duration_doses,
-        status, ended_at, notes, vet_visit_id,
-        created_at, updated_at, synced, sync_attempts, sync_error)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, NULL, ?, ?, ?, 0, 0, NULL)`,
-    [
-      id, input.petId, p.medication_item_id, p.drug_name, p.dose_amount, p.route,
-      p.doses_per_day, p.schedule_notes, p.indication, p.prescribed_by, p.started_at,
-      p.target_duration_days, p.target_duration_doses,
-      vetVisitId,
-      now, now,
-    ],
-  );
+  await db.withTransactionAsync(async () => {
+    // CUL-3053 — the link is a clinical claim, so it passes D3 like every other writer of
+    // it. Refused, the course saves WITHOUT it: the owner keeps the prescription, the report
+    // stops printing it under a visit it did not come from, and the caller says why.
+    visitLink = input.vetVisitId
+      ? await claimNewRecordLink('course', input.petId, input.vetVisitId, p.started_at)
+      : null;
+    const vetVisitId = visitLink?.linked ? input.vetVisitId ?? null : null;
+    await db.runAsync(
+      `INSERT INTO medications
+         (id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day,
+          schedule_notes, indication, prescribed_by, started_at,
+          target_duration_days, target_duration_doses,
+          status, ended_at, notes, vet_visit_id,
+          created_at, updated_at, synced, sync_attempts, sync_error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, NULL, ?, ?, ?, 0, 0, NULL)`,
+      [
+        id, input.petId, p.medication_item_id, p.drug_name, p.dose_amount, p.route,
+        p.doses_per_day, p.schedule_notes, p.indication, p.prescribed_by, p.started_at,
+        p.target_duration_days, p.target_duration_doses,
+        vetVisitId,
+        now, now,
+      ],
+    );
+  });
 
   notifyMedicationsChanged();
 
