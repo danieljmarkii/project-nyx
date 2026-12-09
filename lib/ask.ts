@@ -177,13 +177,28 @@ export async function askQuestion(params: {
         refused_rows: refusedRows,
         // CUL-3033: this client draws the answer's visit block (quotes, then every fixed line), so
         // the server may offer its visit tool (Ask spec §6.6's gate; still behind ask_visit_recall).
-        renders_visit: true,
+        // Said only while this phone has the summary on too: a quote opens the summary's source
+        // screen, which a phone with the flag off draws as a way back and nothing else.
+        renders_visit: visitSummaryOnNow(),
       },
     });
     if (error) return { ok: false, error: error.message };
     return parseAskResponse(data);
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** The phone's own `visit_summary` flag, read lazily (as lib/pdf.ts does: the hook module pulls
+ *  the auth store into every importer). A module that cannot load reads as off: Ask then answers
+ *  as it did before visit recall, never with a quote that opens nothing. */
+function visitSummaryOnNow(): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { allowlistFlagNow } = require('../hooks/useAppConfig') as typeof import('../hooks/useAppConfig');
+    return allowlistFlagNow('visit_summary');
+  } catch {
+    return false;
   }
 }
 

@@ -27,6 +27,8 @@ jest.mock('./sync', () => ({ syncPendingEvents: jest.fn(), syncPendingMeals: jes
 // getDeviceTimezone (B-443) rides the request; pin it to a fixed zone so the body assertion is
 // deterministic under any runner clock (the non-UTC CI job runs jest in Kiritimati/Chatham/Honolulu).
 jest.mock('./profile', () => ({ getDeviceTimezone: jest.fn(() => 'America/Chicago') }));
+let mockVisitSummaryOn = true;
+jest.mock('../hooks/useAppConfig', () => ({ allowlistFlagNow: (key: string) => key === 'visit_summary' && mockVisitSummaryOn }));
 
 const mockedInvoke = supabase.functions.invoke as jest.Mock;
 const mockedGetDb = getDb as jest.Mock;
@@ -209,10 +211,20 @@ describe('askQuestion — the network call', () => {
   });
 
   it('CUL-3033: says it draws the visit block, so the server may offer its visit tool', async () => {
+    mockVisitSummaryOn = true;
     mockedInvoke.mockResolvedValue(deflected);
     await askQuestion({ petId: 'p1', question: 'what did the vet say?', conversation: [] });
     const body = (mockedInvoke.mock.calls[0][1] as { body: { renders_visit?: unknown } }).body;
     expect(body.renders_visit).toBe(true);
+  });
+
+  it('CUL-3033: with this phone\'s summary flag off, it does not (a quote would open nothing)', async () => {
+    mockVisitSummaryOn = false;
+    mockedInvoke.mockResolvedValue(deflected);
+    await askQuestion({ petId: 'p1', question: 'what did the vet say?', conversation: [] });
+    const body = (mockedInvoke.mock.calls[0][1] as { body: { renders_visit?: unknown } }).body;
+    expect(body.renders_visit).toBe(false);
+    mockVisitSummaryOn = true;
   });
 
   it('resolves to !ok when invoke itself throws', async () => {

@@ -76,6 +76,16 @@ function pressQuote(body: AskAnswerBody, i: number) {
   return opened as ReturnType<typeof askQuoteSourceHref>;
 }
 
+type Node = { props?: { testID?: string }; children?: (Node | string)[] | null } | Node[] | string | null;
+
+/** Each place the call sentence is drawn, in document order: marked, or plain notes text. */
+function callsInOrder(node: Node): ('plain' | 'marked')[] {
+  if (!node || typeof node === 'string') return [];
+  if (Array.isArray(node)) return node.flatMap(callsInOrder);
+  if (node.props?.testID === 'source-mark') return ['marked'];
+  return (node.children ?? []).flatMap((c) => (c === CALL ? ['plain' as const] : callsInOrder(c)));
+}
+
 beforeEach(() => {
   clearVisitSummaryHandoffs();
   mockParams = {};
@@ -108,6 +118,20 @@ it('with no offset from the server, the words are still found and marked', async
   mockParams = pressQuote(answer(block), 0)!.params;
   const screen = render(<SourceScreen />);
   expect((await screen.findAllByTestId('source-mark'))[0].props.children).toBe(CALL);
+});
+
+it('the same words twice in the notes: the server offset picks which one is marked', async () => {
+  const { readVetVisitDetail } = jest.requireMock('../../lib/vetVisits') as { readVetVisitDetail: jest.Mock };
+  const notes = `${CALL}\nRecheck in two weeks.\n${CALL}`;
+  const second = notes.lastIndexOf(CALL);
+  readVetVisitDetail.mockResolvedValueOnce({ visit: { id: 'v1', pet_id: 'nyx', visited_at: '2026-09-16', notes }, questions: [], documents: [] });
+  const block = { ...SERVER_BLOCK, quotes: [{ ...SERVER_BLOCK.quotes[0], pointer: { source: 'notes', visit_id: 'v1', start: second, end: second + CALL.length } }] };
+  mockParams = pressQuote(answer(block), 0)!.params;
+  const screen = render(<SourceScreen />);
+  // Paragraphs: the call, the recheck, the call. Walking the drawn tree in order, the first
+  // call reads as plain text and the second carries the one mark.
+  expect(await screen.findAllByTestId('source-mark')).toHaveLength(1);
+  expect(callsInOrder(screen.toJSON())).toEqual(['plain', 'marked']);
 });
 
 it('every quote is dated and every fixed line renders, in the order the server drew them', () => {
