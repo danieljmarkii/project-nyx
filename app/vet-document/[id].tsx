@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -11,6 +11,7 @@ import { DocumentHero } from '../../components/vetfiles/DocumentHero';
 import { DocumentMetaCard, type MetaRow } from '../../components/vetfiles/DocumentMetaCard';
 import { DocumentMoreMenu } from '../../components/vetfiles/DocumentMoreMenu';
 import { DocumentPdfViewer } from '../../components/vetfiles/DocumentPdfViewer';
+import { EntryFilesList, type EntryFileRow } from '../../components/vetfiles/EntryFilesList';
 import {
   NameDocumentSheet,
   DocumentKindSheet,
@@ -37,6 +38,9 @@ import {
   readVetVisitOptions,
   cacheVetDocumentPage,
   vetDocumentPageShareFacts,
+  entryFiles,
+  entryFileAt,
+  entryFileDetail,
   type VetDocumentDetail,
   type VetDocumentPage,
   type VetVisitOption,
@@ -100,6 +104,8 @@ export default function VetDocumentDetailScreen() {
   const activePet = usePetStore((s) => s.activePet);
 
   const [detail, setDetail] = useState<VetDocumentDetail | null>(null);
+  // The entry's files: each PDF one, each run of photo pages one (CUL-3075).
+  const files = useMemo(() => (detail ? entryFiles(detail.pages) : []), [detail]);
   const [loading, setLoading] = useState(true);
   const [visits, setVisits] = useState<VetVisitOption[]>([]);
 
@@ -224,18 +230,33 @@ export default function VetDocumentDetailScreen() {
     }
   }
 
-  function openViewer() {
+  // Opens the file holding page `index`, at that page (CUL-3075). The index is explicit, never
+  // "the page on screen": a row in Files in this entry hands its own file's index, and the
+  // viewer must open what the owner tapped, not what was on screen a moment before. Every
+  // choice reads THAT page's type, never the cover's: in a photo-then-PDF entry the PDF opens
+  // in the PDF viewer, and the photo viewer is handed only the run of photos it belongs to.
+  function openViewerAt(index: number) {
     if (!detail) return;
-    if (detail.isPdf) {
+    const p = detail.pages[index];
+    if (!p) return;
+    setPage(index);
+    // Not reachable yet (no bytes, no signed URL): the file is on screen, and its hero says
+    // why it cannot open. Opening a viewer here would hand the owner a blank one.
+    if (!uriFor(p)) return;
+    if (p.isPdf) {
       setPdfViewer(true);
     } else {
-      setViewerStart(page);
+      setViewerStart(index - (entryFileAt(files, index)?.start ?? 0));
       setImageViewer(true);
     }
-    // The open succeeded as far as this screen can tell (there is a URI, or the
-    // hero wouldn't have been tappable); caching runs alongside the viewer rather
-    // than in front of it, so the owner never waits on a background copy.
-    cacheOpenedPage(page);
+    // The open succeeded as far as this screen can tell (there is a URI); caching runs
+    // alongside the viewer rather than in front of it, so the owner never waits on a
+    // background copy.
+    cacheOpenedPage(index);
+  }
+
+  function openViewer() {
+    openViewerAt(page);
   }
 
   // ── Edits ───────────────────────────────────────────────────────────────────
@@ -303,7 +324,7 @@ export default function VetDocumentDetailScreen() {
   // topmost view controller, stable while this Modal is up and ambiguous mid-dismiss);
   // it closes once the picker returns, before the write.
   async function handleAddPage() {
-    if (!detail || detail.isPdf || capturing) return;
+    if (!detail || !detail.pages[page] || detail.pages[page].isPdf || capturing) return;
     setCapturing(true);
     try {
       const picked = await pickVetImages('camera');
@@ -595,8 +616,30 @@ export default function VetDocumentDetailScreen() {
     : [];
 
   const coverUri = uriFor(detail?.pages[page]);
+  const shownPage = detail?.pages[page];
+  // The file on screen (CUL-3075): a PDF, or the run of photo pages the hero's dots and the photo
+  // viewer page through. A PDF is never handed to the photo viewer.
+  const shownFile = entryFileAt(files, page);
+  const shownRun = shownFile && !shownFile.isPdf && detail
+    ? detail.pages.slice(shownFile.start, shownFile.start + shownFile.count)
+    : [];
+  // Files in this entry renders only when there is something to choose (R4b); a one-file entry
+  // is unchanged, its filename under the title.
+  const listed = files.length > 1;
   // The file on screen names itself: the second file of an entry is not the first (CUL-3076).
-  const shownFilename = detail?.pages[page]?.sourceFilename ?? null;
+  // With the list showing, every file's own name is on its row instead (R4a, frame B).
+  const shownFilename = listed ? null : shownPage?.sourceFilename ?? null;
+  const fileRows: EntryFileRow[] = listed && detail
+    ? files.map((file) => {
+        const first = detail.pages[file.start];
+        return {
+          file,
+          detail: entryFileDetail(first),
+          reachable: uriFor(first) != null,
+          pending: signing,
+        };
+      })
+    : [];
 
   useEffect(() => {
     if (!detail) return;
@@ -617,7 +660,6 @@ export default function VetDocumentDetailScreen() {
       }
       if (index !== page) {
         setPage(index);
-        setViewerStart(index);
         // The page opens on a later pass, once the cover is this file's.
         return;
       }
@@ -685,9 +727,12 @@ export default function VetDocumentDetailScreen() {
           <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
             <DocumentHero
               uri={coverUri}
-              isPdf={detail.isPdf}
-              pageCount={detail.pages.length}
-              pageIndex={page}
+              // The file on screen, never the cover: a PDF after a photo is drawn as a PDF and
+              // opens in the PDF viewer (CUL-3075).
+              isPdf={shownPage?.isPdf ?? false}
+              // The dots page the photo run on screen; a PDF has none (D5).
+              pageCount={shownRun.length}
+              pageIndex={shownFile ? page - shownFile.start : 0}
               loading={signing}
               onOpen={openViewer}
             />
@@ -708,6 +753,10 @@ export default function VetDocumentDetailScreen() {
                 </ThemedText>
               ) : null}
             </View>
+
+            {listed ? (
+              <EntryFilesList rows={fileRows} onScreen={shownFile?.start ?? 0} onOpen={openViewerAt} />
+            ) : null}
 
             <DocumentMetaCard rows={metaRows} />
           </ScrollView>
@@ -752,7 +801,8 @@ export default function VetDocumentDetailScreen() {
         <>
           <PhotoViewer
             visible={imageViewer}
-            uris={detail.pages.map((p) => uriFor(p))}
+            // The photo run on screen only (CUL-3075): a PDF page here would be a black slide.
+            uris={shownRun.map((p) => uriFor(p))}
             initialIndex={viewerStart}
             // B-590 — the pet rides into the lightbox the same way it rides into the
             // PDF viewer's bar just below: an image document is the primary capture
@@ -768,7 +818,12 @@ export default function VetDocumentDetailScreen() {
             // A swipe inside the viewer is what the hero's dots, the Share action
             // and the AC-12 cache all follow — a page the owner never looked at is
             // not a page worth downloading in full.
-            onPageChange={(index) => { setPage(index); cacheOpenedPage(index); }}
+            // The viewer's index is within the run; the screen's is within the entry.
+            onPageChange={(index) => {
+              const at = (shownFile?.start ?? 0) + index;
+              setPage(at);
+              cacheOpenedPage(at);
+            }}
             onClose={() => setImageViewer(false)}
           />
 
@@ -792,7 +847,8 @@ export default function VetDocumentDetailScreen() {
             visible={menuOpen}
             onClose={() => setMenuOpen(false)}
             // B-549 — image documents only (a PDF group is one page per PDF, §4.4).
-            onAddPage={detail.isPdf ? undefined : handleAddPage}
+            // Read off the file on screen (CUL-3075): a photo beside a PDF can still gain a page.
+            onAddPage={shownPage && !shownPage.isPdf ? handleAddPage : undefined}
             // B-547 / D13 — one line per other pet; empty ⇒ nothing renders.
             alsoAdd={alsoAddTargets}
             onAlsoAdd={handleAlsoAdd}
