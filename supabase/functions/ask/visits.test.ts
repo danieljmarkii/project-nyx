@@ -591,6 +591,7 @@ for (const outOfDate of [false, true]) {
     for (const req of sent) {
       for (const p of pointers) assert.ok(!req.includes(p.text), `pointer text sent: ${p.text}`)
       assert.ok(!req.includes('pointers'), 'a pointers field was sent')
+      assert.ok(!req.includes(SEP), 'the visit id was sent')
       assert.ok(!req.includes(PAPERWORK_CALL), 'the paperwork call was sent')
       assert.ok(!req.includes(SCREENED_CALL), 'the screened call was sent')
     }
