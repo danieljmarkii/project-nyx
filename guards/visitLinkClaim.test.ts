@@ -110,16 +110,22 @@ const UPDATE_EXEMPT = new Set([
   'lib/vetVisits.ts#undoTakeOff',
   'lib/vetVisits.ts#writeLink',
 ]);
-const UPDATE = /`[^`]*UPDATE\s+(medications|diet_trials|\$\{[^}]+\})\s+SET\b[^`]*`/g;
+// Found in the code with comments blanked, whatever quote holds it, `UPDATE OR <conflict>`
+// included (the review's dodges); the SET clause is read up to its WHERE or closing quote.
+const UPDATE = /\bUPDATE\s+(?:OR\s+\w+\s+)?(medications|diet_trials|\$\{[^}]+\})\s+SET\b([^`'"]*?)(?=\bWHERE\b|[`'"]|$)/g;
 // A value, not NULL: `vet_visit_id = ?`, `= COALESCE(vet_visit_id, ?)`, `= 'x'`, …
 const SETS_VALUE = /\bvet_visit_id\s*=\s*(?!NULL\b)[^,\s]/i;
 
 function enclosing(src: string, at: number): { fn: string; before: string } {
   const head = src.slice(0, at);
-  const starts = [...head.matchAll(/^(?:export\s+)?(?:async\s+)?function\s/gm)];
-  const from = starts.length ? starts[starts.length - 1].index ?? 0 : 0;
-  const before = src.slice(from, at);
-  return { fn: /function\s+(\w+)/.exec(before)?.[1] ?? '', before };
+  // A top-level function or a top-level `const name = (async) (…) =>` / `function`: an arrow
+  // writer is its own scope, never credited to the function declared above it.
+  const starts = [
+    ...head.matchAll(/^(?:export\s+)?(?:async\s+)?function\s+(\w+)|^(?:export\s+)?const\s+(\w+)\s*(?::[^=]+)?=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|\w+\s*=>)/gm),
+  ];
+  const last = starts[starts.length - 1];
+  const from = last ? last.index ?? 0 : 0;
+  return { fn: last ? last[1] ?? last[2] ?? '' : '', before: src.slice(from, at) };
 }
 
 const stripComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
@@ -128,11 +134,13 @@ function linkUpdates(): Site[] {
   const sites: Site[] = [];
   for (const dir of SCANNED) {
     for (const file of sourceFiles(join(ROOT, dir))) {
-      const src = readFileSync(file, 'utf8');
+      // Comments blanked with their length kept, so positions still index the source.
+      const src = readFileSync(file, 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+        .replace(/(^|[^:])\/\/.*$/gm, (c, pre: string) => pre + ' '.repeat(c.length - pre.length));
       for (const m of src.matchAll(UPDATE)) {
         // Only the SET clause: a `WHERE vet_visit_id = ?` is a compare, not a write.
-        const set = m[0].split(/\bWHERE\b/i)[0];
-        if (!SETS_VALUE.test(set)) continue;
+        if (!SETS_VALUE.test(m[2])) continue;
         const { fn, before } = enclosing(src, m.index ?? 0);
         sites.push({ file: relative(ROOT, file), fn, table: m[1], before });
       }

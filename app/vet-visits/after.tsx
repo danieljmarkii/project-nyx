@@ -129,8 +129,9 @@ const FIELDS_DEBOUNCE_MS = 600;
  * Which sheet is up. At most ONE is ever mounted — see the CUL-662 note below.
  *
  * *Changed*'s editor carries `linkedNow`, whether the verdict's own link write landed.
- * `linkCourseToVisit` is first-wins, so a course prescribed at an earlier visit keeps
- * that visit, and the line the saved edit leaves must not claim this one (F5).
+ * `linkCourseToVisit` is first-wins and claim-checked (CUL-3055), so a course prescribed at
+ * an earlier visit keeps that visit, one this visit may not claim stays untied, and the line
+ * the saved edit leaves must not claim this one (F5).
  */
 type Sheet =
   | { kind: 'med'; editing: null }
