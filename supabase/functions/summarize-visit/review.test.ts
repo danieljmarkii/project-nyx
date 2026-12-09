@@ -482,6 +482,9 @@ Deno.test('a unit glued after a phone number never hides it; a threshold and its
     // An OCR gap of any width is one run (privacy pass 1).
     'Call 555-123-' + ' '.repeat(38) + '4567 days', 'Call 555-123-' + '\n'.repeat(40) + '4567mg',
     'Call +44 20 7946 0958 hrs', 'Call 1-800-555-1234 days', 'Call 555 123 4567 mg',
+    // One unbroken run ending in 0 is no ladder; a 3-3-4 phone is one whatever its separators (privacy pass 3).
+    'Call 5551234560 days', 'Call 555 123-4567 days', 'Call (555) 123.4567 days', 'Call +1 555-123-4567 days',
+    'Call +1 (555) 123-4567 days',
   ]) {
     assert(screensFile(q), q)
     assert(!/\d/.test(redactFile(q)), redactFile(q))
