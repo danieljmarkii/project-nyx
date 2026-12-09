@@ -87,10 +87,14 @@ import { ThemedText } from '../../components/ui/ThemedText';
 //    effect, its library thumbnail) reads with no network from then on. Every
 //    unreachable state on this screen is an honest sentence, never a spinner.
 export default function VetDocumentDetailScreen() {
-  const { id: groupId, page: pageParam } = useLocalSearchParams<{ id: string; page?: string }>();
+  const { id: groupId, page: pageParam, doc: docParam } = useLocalSearchParams<{ id: string; page?: string; doc?: string }>();
   // A visit summary line read from a PDF opens the PDF at its page (D2, CUL-3029). A one-shot
   // request, consumed in a ref (C-22): it opens the viewer once, never again on a reload.
   const pdfPageRequest = useRef<number | null>(pdfPageOf(pageParam));
+  // The file the line came from (CUL-3072). An entry can hold two PDFs, and its page number is a
+  // page of THAT file, so the entry moves to the file before any page opens. One-shot, like the
+  // page: a reload never moves the owner back.
+  const fileRequest = useRef<string | null>(docIdOf(docParam));
   const [pdfAtPage, setPdfAtPage] = useState<number | null>(null);
   const pets = usePetStore((s) => s.pets);
   const activePet = usePetStore((s) => s.activePet);
@@ -594,12 +598,44 @@ export default function VetDocumentDetailScreen() {
   const coverUri = uriFor(detail?.pages[page]);
 
   useEffect(() => {
+    if (!detail) return;
+    // The file is checked on EVERY pass until the page opens, never once (adversarial pass 1):
+    // a reload while the page waits for its address (a file removed on another device) shifts or
+    // clamps `page`, and a page number applied to whatever file sits there by then is the wrong
+    // paper. So the request names its file until the viewer opens on that file.
+    const want = fileRequest.current;
+    if (want !== null) {
+      const index = detail.pages.findIndex((p) => p.id === want);
+      if (index < 0) {
+        // The file is gone from the entry. The entry still opens, on the file `page` holds, but
+        // the page belonged to the gone file: opening another file at that number would show the
+        // owner the wrong paper as if it were the source.
+        fileRequest.current = null;
+        pdfPageRequest.current = null;
+        return;
+      }
+      if (index !== page) {
+        setPage(index);
+        setViewerStart(index);
+        // The page opens on a later pass, once the cover is this file's.
+        return;
+      }
+    }
     const at = pdfPageRequest.current;
-    if (at === null || !detail?.isPdf || !coverUri) return;
+    if (at === null || !detail.pages[page]?.isPdf) {
+      // Nothing more to open here (no page, or a file that is not a PDF): the request is spent,
+      // so a later swipe is never pulled back to it.
+      fileRequest.current = null;
+      pdfPageRequest.current = null;
+      return;
+    }
+    // Waits for this file's address; the file is checked again when it comes.
+    if (!coverUri) return;
+    fileRequest.current = null;
     pdfPageRequest.current = null;
     setPdfAtPage(at);
     setPdfViewer(true);
-  }, [detail, coverUri]);
+  }, [detail, coverUri, page]);
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
@@ -871,6 +907,12 @@ const styles = StyleSheet.create({
     marginTop: theme.space1,
   },
 });
+
+/** A file id from the route, or null. */
+function docIdOf(raw: string | string[] | undefined): string | null {
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  return typeof v === 'string' && v.length > 0 ? v : null;
+}
 
 /** A page number from the route, or null: only a whole number from 1 opens at a page. */
 function pdfPageOf(raw: string | string[] | undefined): number | null {
