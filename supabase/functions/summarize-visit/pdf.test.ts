@@ -532,6 +532,7 @@ Deno.test('adv 1: a call line from a PDF with no page, or a page never shown, is
     const r = await summarize(state, model)
     assertEquals(r.body.ok, true)
     assertEquals(r.body.summary.calls.map((c: Json) => c.pointer), [{ source: 'file', document_id: PDF }], `page ${page}`)
+    assertEquals(r.body.summary.calls[0].note, 'Read from a picture of the PDF. Check it against the paper.', 'never "from a photo"')
     assert(!r.body.summary.gaps?.items.includes('When to call'), `page ${page}: the call is not written off`)
   }
 })
@@ -580,5 +581,39 @@ Deno.test('adv 4: a page read in side by side pieces is named, since a line acro
   assertEquals(r.body.summary.files[0].notes, [pdfSplit([1])])
   assertEquals(pdfSplit([1]), 'Page 1 was read in parts side by side, so a line across them may be cut. Check it against the paper.')
   assertEquals(pdfUnscanned([2, 4]), 'Pages 2 and 4 could not be checked for when to call. Check it against the paper.')
+})
+
+// ── adversarial pass 2 (CUL-3029): each QUIET break, pinned ─────────────────────────
+
+Deno.test('adv2 B1: a call line buried in a dense page of unpunctuated rows is still caught, and its pointer kept', async () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => `ANALYTE-${String(i).padStart(2, '0')} 4.2 mg/dL 1.0 to 9.0`)
+  const page = [...rows(25), 'Call us if she stops eating for 24 hours', ...rows(25)].join('\n')
+  const state = withPdf(await fixture('f01-lab-2p.pdf'), {}, 'Ear check. Clean weekly.')
+  const r = await summarize(state, { lines: [], file_text: [{ file: 1, page: 1, text: 'Synthetic Lab' }, { file: 1, page: 2, text: page }] })
+  const mentions = r.body.summary.scan.filter((l: Json) => l.pointer?.source === 'file')
+  assertEquals(mentions.length, 1)
+  // The sentence is the call's own line, not a window of the rows around it.
+  assertStringIncludes(mentions[0].text, '“Call us if she stops eating for 24 hours”')
+  assertEquals(mentions[0].pointer.page, 2)
+})
+
+Deno.test('adv2 B1: a sentence past the quote cap is cut to a window around the call, never dropped', async () => {
+  const long = 'Notes ' + 'and more words '.repeat(200) + 'so call us if she stops eating ' + 'and words '.repeat(200) + 'end.'
+  const state = withPdf(await fixture('f01-lab-2p.pdf'), {}, 'Ear check. Clean weekly.')
+  const r = await summarize(state, { lines: [], file_text: [{ file: 1, page: 1, text: long }, { file: 1, page: 2, text: 'Synthetic Lab' }] })
+  const mentions = r.body.summary.scan.filter((l: Json) => l.pointer?.source === 'file')
+  assert(mentions.length >= 1)
+  assertStringIncludes(mentions[0].text, 'call us if she stops eating')
+})
+
+Deno.test('adv2 B3: an empty or blank transcription is no transcription: the page is named as never checked', async () => {
+  const state = withPdf(await fixture('f01-lab-2p.pdf'))
+  const r = await summarize(state, { ...SEP16_FAITHFUL, file_text: [{ file: 1, page: 1, text: 'Synthetic Lab' }, { file: 1, page: 2, text: '  \n ' }] })
+  assertEquals(r.body.summary.files[0].notes, [pdfUnscanned([2])])
+})
+
+Deno.test('a few characters of small print, too few to cut the page up, are named on the summary', async () => {
+  const r = await summarize(withPdf(await fixture('adv3-few-small.pdf')))
+  assertEquals(r.body.summary.files[0].notes, [pdfSmallPrint([1])])
 })
 

@@ -35,6 +35,7 @@ export const COPY = {
   notesNotRead: 'Your notes were not read.',
   noAnswer: 'No answer noted',
   fromPhoto: 'Read from a photo. Check it against the paper.',
+  fromPdf: 'Read from a picture of the PDF. Check it against the paper.',
   gapEnd: "Worth a call to the clinic if you're not sure.",
   gapCall: 'When to call',
   gapRecheck: 'A date to come back',
@@ -299,7 +300,7 @@ function notesPointer(line: StoredLine, notes: string | null): Pointer {
   return { source: 'notes', start: 0, end: 0, removed: true }
 }
 
-function drawn(line: StoredLine, notes: string | null): DrawnLine {
+function drawn(line: StoredLine, notes: string | null, pdfIds: ReadonlySet<string> = new Set()): DrawnLine {
   if (line.source === 'notes') {
     const pointer = notesPointer(line, notes)
     return { text: line.quote, pointer, ...(pointer.source === 'notes' && pointer.removed ? { note: COPY.wordsRemoved } : {}), ...(line.label ? { label: line.label } : {}) }
@@ -310,7 +311,12 @@ function drawn(line: StoredLine, notes: string | null): DrawnLine {
       text: line.quote,
       pointer: { source: 'file', document_id: line.document_id!, ...(paged ? { page: line.page } : {}) },
       // Every line from a PDF names its page (§4.4); a photo's says it was read from a photo.
-      ...(paged ? { note: fromPdfPage(line.page!) } : line.unchecked ? { note: COPY.fromPhoto } : {}),
+      // A PDF line with no page (a call line kept although its page was not given) says PDF.
+      ...(paged
+        ? { note: fromPdfPage(line.page!) }
+        : line.document_id && pdfIds.has(line.document_id)
+        ? { note: COPY.fromPdf }
+        : line.unchecked ? { note: COPY.fromPhoto } : {}),
     }
   }
   return { text: line.quote, pointer: { source: 'question', question_id: line.question_id! } }
@@ -324,7 +330,8 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   const instructions = callLines.filter((l) => isCallInstruction(l.quote))
   const notesCalls = callLines.filter((l) => l.source === 'notes')
   const fileCalls = callLines.filter((l) => l.source === 'file')
-  const calls = [...notesCalls, ...fileCalls].map((l) => drawn(l, notes))
+  const pdfIds = new Set(input.filesRead.filter((f) => f.pdf).map((f) => f.document_id))
+  const calls = [...notesCalls, ...fileCalls].map((l) => drawn(l, notes, pdfIds))
 
   // I4 on the current notes, read or not, every time (spec §4.1 step 6: an unticked
   // notes field is still scanned).
@@ -377,7 +384,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
     if (l.source !== 'file' || l.kind === 'call' || l.kind === 'file') continue
     const f = l.document_id ? groupOf.get(l.document_id) : undefined
     const section = f ? files.find((s) => s.group_id === f.group_id) : undefined
-    if (section) section.lines.push(drawn(l, notes))
+    if (section) section.lines.push(drawn(l, notes, pdfIds))
   }
 
   // The gaps. Only notes lines fill or open a medicine slot; a file line never does.
@@ -425,7 +432,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   if (items.length) tally.push({ key: 'not_written_down', count: items.length })
 
   const firstLine = [...notesCalls, ...fileCalls].find((l) => isCallInstruction(l.quote))
-  const first = firstLine ? drawn(firstLine, notes) : undefined
+  const first = firstLine ? drawn(firstLine, notes, pdfIds) : undefined
   let headline: DrawnSummary['headline']
   if (first) {
     const span = headlineSpan(first.text)

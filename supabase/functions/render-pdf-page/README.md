@@ -53,3 +53,5 @@ A sticky note's words, the comment on a highlight or shape (plain or rich text, 
 ## Fixtures
 
 All synthetic. `python3 fixtures/make_fixtures.py supabase/functions/render-pdf-page/fixtures` rewrites them (reportlab, pypdf, Pillow, pypdfium2). The tests pin behaviour, not bytes: the encrypted files differ on every run.
+
+`adv3-mono-5pt.pdf` embeds a subset of JetBrains Mono (SIL Open Font License 1.1) to pin the glyph floor on a font whose loose box is 1.32 times its size.

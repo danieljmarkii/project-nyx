@@ -6,7 +6,7 @@ import { DOC, docRow, fakeClient, fakeModel, type FakeState, jpeg, PET, request,
 import { COPY, drawSummary, fillsDose, fillsLength, fillsRecheck, GAP_ANY_MEDICINE } from './draw.ts'
 import { scanCallConditions } from './scan.ts'
 import { widen } from './text.ts'
-import { screensFile, type StoredLine, validateModelOutput } from './validate.ts'
+import { redactFile, screensFile, type StoredLine, validateModelOutput } from './validate.ts'
 import { carriesMetadata } from './sources.ts'
 import { NOV14_NOTES, SEP16_FAITHFUL, SEP16_NOTES } from './visits.testutil.ts'
 
@@ -326,4 +326,12 @@ Deno.test('pass 2 residuals · a weight threshold survives the screens; a mid-li
   assertEquals(n.decided.length, 1)
   const sep = drawNotes(SEP16_NOTES, SEP16_FAITHFUL)
   assert(!sep.gaps!.items.includes(GAP_ANY_MEDICINE))
+})
+
+Deno.test('a word that is also a domain ending, after a missing space, never cuts words out of a call line (CUL-3029)', () => {
+  const quote = 'Call us if she is not better.Clinic closes at six.'
+  assert(!screensFile(quote), quote)
+  // A real link is still screened whole, its host included.
+  assert(screensFile('Book at www.synthetic-clinic.test or ring'))
+  assert(redactFile('Book at www.synthetic-clinic.test now').indexOf('synthetic') < 0)
 })

@@ -461,3 +461,28 @@ for r in range(60):
 c.showPage()
 c.save()
 write("adv3-letter-5pt.pdf", buf.getvalue())
+
+# CUL-3029 adversarial pass 2 · 5 pt type in an embedded monospaced font whose loose box is
+# 1.32 times its size (JetBrains Mono, SIL OFL): it must read as small print, like Helvetica
+from reportlab.pdfbase import pdfmetrics  # noqa: E402
+from reportlab.pdfbase.ttfonts import TTFont  # noqa: E402
+pdfmetrics.registerFont(TTFont("JBMono", "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf"))
+buf = io.BytesIO()
+c = canvas.Canvas(buf, pagesize=letter, invariant=1)
+c.setFont("JBMono", 5)
+for r in range(30):
+    c.drawString(54, 740 - r * 7, f"ROW {r:02d}  K+ 6.8 mmol/L  If she stops eating, call us.")
+c.showPage()
+c.save()
+write("adv3-mono-5pt.pdf", buf.getvalue())
+
+# CUL-3029 adversarial pass 1 · fewer than ten small characters: 12 pt body and a 2 pt
+# "Call ER!" footnote. Too few to cut the page into pieces, but the summary must name it
+buf = io.BytesIO()
+c = canvas.Canvas(buf, pagesize=letter, invariant=1)
+plain_page(c, ["Synthetic Clinic, discharge note", "Recheck in two weeks."], size=12)
+c.setFont("Helvetica", 2)
+c.drawString(54, 60, "Call ER!")
+c.showPage()
+c.save()
+write("adv3-few-small.pdf", buf.getvalue())

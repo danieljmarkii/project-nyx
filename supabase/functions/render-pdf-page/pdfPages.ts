@@ -132,12 +132,14 @@ export const SMALL_PRINT_PX_PER_PT = 1.5;
 export const SMALL_GLYPH_PX = 10.5;
 
 /**
- * PDFium's loose character box is taller than the type it holds: measured on Helvetica at 4,
- * 5 and 7 pt, 1.169 times the type size (adversarial pass 1 on CUL-3029). Heights are divided
- * by this before they are judged, so the glyph floor means the same 10.5 px of TYPE as the page
- * floor. A font whose box is closer to its size reads as smaller type here: loud.
+ * PDFium's loose character box against the type it holds, measured (adversarial passes 1 and 2
+ * on CUL-3029): Helvetica 1.169, Carlito, DejaVu and FreeSans 1.00, Liberation Sans 0.94,
+ * Liberation Mono 0.86, Caladea 1.12, JetBrains Mono 1.32. Heights are divided by the LARGEST
+ * seen, with room, so no measured font's small print reads as larger than it is; a font whose
+ * box is closer to its size reads as smaller type here, which errs loud (an extra piece or an
+ * extra "small print" line). Per character font size would need a PDFium rebuild.
  */
-export const LOOSE_BOX_PER_PT = 1.169;
+export const LOOSE_BOX_PER_PT = 1.35;
 
 /** Enough small characters to be content rather than one stray superscript. */
 export const SMALL_GLYPHS_TO_FLAG = 10;
@@ -541,6 +543,17 @@ function isSmallPrint(heights: readonly number[], pxPerPt: number): { smallGlyph
   return { smallGlyphs, smallPrint: pxPerPt < SMALL_PRINT_PX_PER_PT || smallGlyphs >= SMALL_GLYPHS_TO_FLAG };
 }
 
+/**
+ * Small print LEFT on a piece as drawn: the page still under the floor, or ANY character
+ * under it. Tiling waits for SMALL_GLYPHS_TO_FLAG (one stray superscript must not cut a
+ * page up), but naming does not: a two character "ER" in 2 pt type is a warning the picture
+ * may not carry, so the summary says so (the loud stopgap while the threshold is ruled).
+ */
+function smallPrintLeft(heights: readonly number[], pxPerPt: number): { smallGlyphs: number; smallPrint: boolean } {
+  const smallGlyphs = smallAt(heights, pxPerPt);
+  return { smallGlyphs, smallPrint: pxPerPt < SMALL_PRINT_PX_PER_PT || smallGlyphs > 0 };
+}
+
 // ── pieces: a page too small to read is read in parts (CUL-3046, ruling a) ──────────
 
 /**
@@ -711,7 +724,7 @@ export function inspectPdf(bytes: Uint8Array, longEdge: LongEdge = 1568): Promis
         read.push({
           pageNumber: n,
           pieces: grid.cols * grid.rows,
-          smallPrint: isSmallPrint(size.heights, grid.pxPerPt).smallPrint,
+          smallPrint: smallPrintLeft(size.heights, grid.pxPerPt).smallPrint,
           split: grid.cols > 1,
         });
       } finally {
@@ -765,7 +778,7 @@ export async function renderPdfPageRgba(
         throw new RangeError(`render-pdf-page: piece ${pieceNumber} of a ${count} piece page`);
       }
       const scale: PageScale = { pxPerPt: whole, ...isSmallPrint(size.heights, whole), pieces: count };
-      const piece: PieceInfo = { index: pieceNumber, count, pxPerPt: grid.pxPerPt, ...isSmallPrint(size.heights, grid.pxPerPt) };
+      const piece: PieceInfo = { index: pieceNumber, count, pxPerPt: grid.pxPerPt, ...smallPrintLeft(size.heights, grid.pxPerPt) };
       // Row by row, left to right: the order a reader takes the page in.
       const col = (pieceNumber - 1) % grid.cols;
       const row = Math.floor((pieceNumber - 1) / grid.cols);

@@ -370,3 +370,18 @@ Deno.test('a page cut into side by side pieces says so: a line across them is wh
   assertEquals(tall.cols, 1, 'a long strip is cut top to bottom only, so it is not split');
 });
 
+Deno.test('5 pt type in a monospaced font whose box runs tall is small print too (adversarial pass 2)', async () => {
+  const p = rendered(await renderPdfPageRgba(await fixture('adv3-mono-5pt.pdf'), 1));
+  assert(p.scale.smallPrint, `${p.scale.smallGlyphs} small characters`);
+  assert(p.piece.count > 1, 'read in pieces');
+});
+
+Deno.test('fewer than ten small characters do not cut the page up, but are named as small print left', async () => {
+  const found = await inspectPdf(await fixture('adv3-few-small.pdf'));
+  assert(found.ok);
+  assertEquals(found.pages, [{ pageNumber: 1, pieces: 1, smallPrint: true, split: false }]);
+  const lab = await inspectPdf(await fixture('f01-lab-2p.pdf'));
+  assert(lab.ok);
+  assertEquals(lab.pages.map((p) => p.smallPrint), [false, false], 'a 7 pt lab is not small print');
+});
+

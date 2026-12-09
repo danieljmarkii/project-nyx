@@ -30,7 +30,7 @@
 // the counts (never the text) are what the log sees.
 
 import { scanCallConditions } from './scan.ts'
-import { widen } from './text.ts'
+import { sentenceEnd, sentenceStart, widen } from './text.ts'
 
 export const LINE_KINDS = ['found', 'decided', 'call', 'opinion'] as const
 export type ModelKind = typeof LINE_KINDS[number]
@@ -94,7 +94,9 @@ export const FILE_SCREENS: readonly RegExp[] = [
   // typed into a browser (CUL-3029 fixture 5: "www.synthetic-clinic.test" kept its host).
   /https?:\/\/\S+/i,
   /\bwww\.\S+/i,
-  /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|ly|app|vet|vets|info|biz|us|uk|ca|au|nz|ie|test|clinic|health|care|pet|pets|dog|cat|hospital)\b(?:\/\S*)?/i,
+  // The endings main screened, plus `.test`: a word that is also an ending ("better.Clinic",
+  // a missing space) must never cut words out of a call line (adversarial pass 1 residual).
+  /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|ly|app|vet|info|biz|us|uk|ca|au|test)\b(?:\/\S*)?/i,
   /\b(?:qr|scan (?:the|this) code)\b/i,
   // A phone number in any country's shape, or a long run of digits (a card, an account).
   // Run after measured values are set aside (MEASURE), so "temp over 103.5 (39.7 C)" keeps
@@ -272,7 +274,9 @@ export function validateModelOutput(
   for (const item of rawText) {
     const r = asRecord(item)
     const f = r && typeof r.file === 'number' ? fileByIndex.get(r.file) : undefined
-    if (f && typeof r?.text === 'string') {
+    // An empty or blank transcription is no transcription: the page stays unscanned and is
+    // named (adversarial pass 2, B3).
+    if (f && typeof r?.text === 'string' && r.text.trim().length > 0) {
       // A PDF page's text keeps its page when the page was read. Text the model gave without
       // one (or with a page never shown) is still scanned, under the file with no page: I4
       // must never lose a call span to a missing page number.
@@ -384,17 +388,32 @@ export function scanFileTexts(texts: Iterable<FileText>, existing: readonly Stor
   let out: StoredLine[] = []
   for (const [documentId, parts] of byDoc) {
     const ordered = [...parts].sort((a, b) => (a.page ?? Number.MAX_SAFE_INTEGER) - (b.page ?? Number.MAX_SAFE_INTEGER))
-    let joined = ''
+    // `raw` keeps each line break (a sentence end for an unpunctuated table row or heading);
+    // pages join with a space, so a sentence cut by a page break stays one. `flat` is `raw`
+    // with every whitespace character a space, one for one, so offsets agree: the scan
+    // MATCHES on `flat` (a phrase wrapped onto a new line still matches) and takes its
+    // sentence from `raw` (a dense page of unpunctuated rows is never one sentence; adversarial
+    // pass 2, B1).
+    let raw = ''
     const starts: { at: number; page?: number }[] = []
     for (const p of ordered) {
-      if (joined.length > 0) joined += ' '
-      starts.push({ at: joined.length, page: p.page })
-      joined += p.text.replace(/\s/g, ' ')
+      if (raw.length > 0) raw += ' '
+      starts.push({ at: raw.length, page: p.page })
+      raw += p.text
     }
-    for (const m of scanCallConditions(joined)) {
+    const flat = raw.replace(/\s/g, ' ')
+    for (const m of scanCallConditions(flat)) {
+      let s = sentenceStart(raw, m.start)
+      let e = sentenceEnd(raw, m.end - 1)
+      // A sentence past the quote cap is cut to a window around the match, never dropped.
+      if (e - s > MAX_QUOTE) {
+        const room = Math.floor((MAX_QUOTE - (m.end - m.start)) / 2)
+        s = Math.max(s, m.start - room)
+        e = Math.min(e, m.end + room)
+      }
       let page: number | undefined
-      for (const s of starts) if (s.at <= m.sentenceStart) page = s.page
-      out = [...out, ...fileCallLines(documentId, [m], joined, [...existing, ...out], page)]
+      for (const st of starts) if (st.at <= m.start) page = st.page
+      out = [...out, ...fileCallLines(documentId, [{ sentenceStart: s, sentenceEnd: e }], flat, [...existing, ...out], page)]
     }
   }
   return out
