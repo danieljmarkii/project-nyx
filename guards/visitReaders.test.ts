@@ -235,6 +235,15 @@ const ALLOWED: Record<string, { kinds: readonly Kind[]; why: string }> = {
       'column read keyed on the visit the owner is looking at; it counts nothing and ' +
       'feeds no engine. It reads no vet_visits row.',
   },
+  'lib/visitSourceQuestions.ts': {
+    kinds: ['table', 'column'],
+    why:
+      'CUL-3063: the summary source screen opens ONE quoted question, so it reads the ' +
+      'question lists of ONE visit the owner tapped (every live booking naming it by ' +
+      'vet_appointments.vet_visit_id, and vet_visits.questions by id, both on its pet), the ' +
+      'way the summary assembled them. Owner text keyed on one visit; it counts nothing, ' +
+      'returns no date or number, and feeds no coverage line or engine.',
+  },
   'lib/vetDocumentCapture.ts': {
     kinds: ['column'],
     why:
