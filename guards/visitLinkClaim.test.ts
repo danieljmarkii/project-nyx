@@ -89,3 +89,88 @@ describe('a new course or trial names a visit only through the D3 claim (CUL-305
     },
   );
 });
+
+// CUL-3055: the same claim on the UPDATE side. *Keep* on How did it go? linked a running
+// course or trial with a first-wins UPDATE that checked only the pet, so a Sep 16 visit
+// logged in December tied in a course begun Dec 1 although Nov 14 sat between. The rule:
+// every UPDATE that sets a course's or trial's `vet_visit_id` to a VALUE (taking one off,
+// `= NULL`, claims nothing) sits in a function that runs `visitClaim(` before it.
+//
+// UPDATE_EXEMPT is an EXEMPTION, named per function with its reason (C-32):
+//   - the hydration mirrors copy the server's link and make no claim of their own;
+//   - `undoTakeOff` restores the link the record held seconds ago, deliberately not
+//     re-judged (its header says why: *Undo* that refused would lie);
+//   - `writeLink` is the shared compare-and-set; it makes no decision, so every call that
+//     hands it a visit is held to the rule below instead.
+// A templated table (`UPDATE ${…}`) is scanned too: the link writers are written that way.
+
+const UPDATE_EXEMPT = new Set([
+  'lib/sync.ts#hydrateMedications',
+  'lib/sync.ts#hydrateDietTrials',
+  'lib/vetVisits.ts#undoTakeOff',
+  'lib/vetVisits.ts#writeLink',
+]);
+const UPDATE = /`[^`]*UPDATE\s+(medications|diet_trials|\$\{[^}]+\})\s+SET\b[^`]*`/g;
+// A value, not NULL: `vet_visit_id = ?`, `= COALESCE(vet_visit_id, ?)`, `= 'x'`, …
+const SETS_VALUE = /\bvet_visit_id\s*=\s*(?!NULL\b)[^,\s]/i;
+
+function enclosing(src: string, at: number): { fn: string; before: string } {
+  const head = src.slice(0, at);
+  const starts = [...head.matchAll(/^(?:export\s+)?(?:async\s+)?function\s/gm)];
+  const from = starts.length ? starts[starts.length - 1].index ?? 0 : 0;
+  const before = src.slice(from, at);
+  return { fn: /function\s+(\w+)/.exec(before)?.[1] ?? '', before };
+}
+
+const stripComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+
+function linkUpdates(): Site[] {
+  const sites: Site[] = [];
+  for (const dir of SCANNED) {
+    for (const file of sourceFiles(join(ROOT, dir))) {
+      const src = readFileSync(file, 'utf8');
+      for (const m of src.matchAll(UPDATE)) {
+        // Only the SET clause: a `WHERE vet_visit_id = ?` is a compare, not a write.
+        const set = m[0].split(/\bWHERE\b/i)[0];
+        if (!SETS_VALUE.test(set)) continue;
+        const { fn, before } = enclosing(src, m.index ?? 0);
+        sites.push({ file: relative(ROOT, file), fn, table: m[1], before });
+      }
+    }
+  }
+  return sites;
+}
+
+describe('a course or trial is linked to a visit by UPDATE only through the D3 claim (CUL-3055)', () => {
+  const all = linkUpdates();
+  const sites = all.filter((s) => !UPDATE_EXEMPT.has(`${s.file}#${s.fn}`));
+
+  it('finds every exempt writer, so an exemption cannot outlive its function (non-vacuity)', () => {
+    expect([...new Set(all.filter((s) => UPDATE_EXEMPT.has(`${s.file}#${s.fn}`)).map((s) => `${s.file}#${s.fn}`))].sort())
+      .toEqual([...UPDATE_EXEMPT].sort());
+  });
+
+  // Empty today (every value write goes through `writeLink`); a new writer lands here and
+  // must run the rule, or it is named above with its reason.
+  it('every other UPDATE that links runs visitClaim before it', () => {
+    const offenders = sites
+      .filter((s) => !/\bvisitClaim\(/.test(stripComments(s.before)))
+      .map((s) => `${s.file}#${s.fn} (${s.table})`);
+    expect(offenders).toEqual([]);
+  });
+
+  // The helper's callers. `writeLink(kind, id, to, expected, now)`: a `to` of `null` takes a
+  // link off and claims nothing; any other `to` is a link and needs the rule first.
+  const src = readFileSync(join(ROOT, 'lib/vetVisits.ts'), 'utf8');
+  const calls = [...src.matchAll(/(?<!function\s)\bwriteLink\(\s*[^,]+,\s*[^,]+,\s*([^,]+),/g)]
+    .filter((m) => m[1].trim() !== 'null')
+    .map((m) => enclosing(src, m.index ?? 0));
+
+  it('finds the writeLink callers that hand it a visit (non-vacuity)', () => {
+    expect(calls.map((c) => c.fn).sort()).toEqual(['attachToVisit', 'linkFirstIfClaimed', 'moveToVisit']);
+  });
+
+  it.each(calls.map((c) => [c.fn, c] as const))('%s runs visitClaim before writeLink', (_fn, call) => {
+    expect(stripComments(call.before)).toMatch(/\bvisitClaim\(/);
+  });
+});

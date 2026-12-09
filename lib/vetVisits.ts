@@ -2735,33 +2735,48 @@ export async function restoreVisitRecheck(visitId: string, dayKey: string): Prom
  * whether it wrote, so the caller's line can say which of the two happened rather
  * than assert one (CUL-825).
  *
- * Guarded by `visitIsForPet` at the call site rather than here, because the caller
- * holds the pet the screen is about.
+ * THE CLAIM RULE HOLDS HERE TOO (CUL-3055). A first-wins write still made a claim: a new
+ * visit's plan offers every running course, and its day is the owner's pick, so logging a
+ * Sep 16 visit in December and tapping *Keep* tied in a course that began Dec 1, though
+ * Nov 14 sat between, and the vet report printed it as started at Sep 16. So the write
+ * runs `visitClaim` (`lib/visitClaim.ts`) against the rows as they stand inside its
+ * transaction, the attach path's discipline, and leaves the course untied on a refusal.
+ * A refusal costs only the link: the verdict the owner tapped is not a link write, and the
+ * caller's line already reads `false` as "not linked here". The rule also holds the pet:
+ * a visit that is not this course's pet's is not in the list the rule reads, so it is
+ * refused as gone, beneath the `visitIsForPet` check the caller makes.
  */
 export async function linkCourseToVisit(medicationId: string, visitId: string): Promise<boolean> {
-  const now = new Date().toISOString();
-  const res = await getDb().runAsync(
-    `UPDATE medications
-        SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-      WHERE id = ? AND vet_visit_id IS NULL`,
-    [visitId, now, medicationId],
-  );
-  // No zero-row throw: zero rows is the ORDINARY outcome for an already-linked course,
-  // and is indistinguishable here from a missing one. The caller is the after-visit
-  // screen, which read the course from the local mirror a moment ago.
-  return res.changes > 0;
+  return linkFirstIfClaimed('course', medicationId, visitId);
 }
 
-/** The same for a running trial, and first-wins for the same reason. */
+/** The same for a running trial: first-wins, and claim-checked, for the same reasons. */
 export async function linkTrialToVisit(trialId: string, visitId: string): Promise<boolean> {
-  const now = new Date().toISOString();
-  const res = await getDb().runAsync(
-    `UPDATE diet_trials
-        SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-      WHERE id = ? AND vet_visit_id IS NULL`,
-    [visitId, now, trialId],
-  );
-  return res.changes > 0;
+  return linkFirstIfClaimed('trial', trialId, visitId);
+}
+
+/**
+ * The *Keep* chips' write: link an UNTIED item to this visit when D3 allows it. Returns
+ * whether it wrote.
+ *
+ * FIRST WINS is kept exactly as the old `WHERE vet_visit_id IS NULL` had it: an item with
+ * any link, a deleted visit's included, is left alone (only *Add to this visit* re-ties
+ * one whose visit was deleted, and says so). Zero rows from the compare-and-set is a link
+ * made since the read: also first wins, also `false`.
+ *
+ * No zero-row throw for a missing item: zero rows is the ORDINARY outcome for an
+ * already-linked one, and the callers read the item from the local mirror a moment ago.
+ */
+async function linkFirstIfClaimed(kind: ClaimItemKind, itemId: string, visitId: string): Promise<boolean> {
+  let wrote = false;
+  await getDb().withTransactionAsync(async () => {
+    const item = await readClaimItem(kind, itemId);
+    if (!item || item.vetVisitId !== null) return;
+    const verdict = visitClaim(item, visitId, await readClaimVisits(item.petId));
+    if (!verdict.allowed) return;
+    wrote = (await writeLink(kind, itemId, visitId, null, new Date().toISOString())) > 0;
+  });
+  return wrote;
 }
 
 // ── Attach, take off and move (Correct the visit, CUL-2821; spec §4.5 D3 with O1) ──

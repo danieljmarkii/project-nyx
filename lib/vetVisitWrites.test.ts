@@ -763,11 +763,77 @@ describe('linkCourseToVisit / linkTrialToVisit', () => {
   }
   const course = (id: string) => mockDb.prepare('SELECT * FROM medications WHERE id = ?').all(id)[0];
 
+  function seedTrial(id: string, startedAt: string, vetVisitId: string | null): void {
+    mockDb
+      .prepare(
+        `INSERT INTO diet_trials (id, pet_id, food_item_id, started_at, target_duration_days,
+                                  status, vet_visit_id, created_at, updated_at, synced)
+         VALUES (?, ?, 'f1', ?, 56, 'active', ?, 'c', 'u', 1)`,
+      )
+      .run(id, PET, startedAt, vetVisitId);
+  }
+  const trial = (id: string) => mockDb.prepare('SELECT * FROM diet_trials WHERE id = ?').all(id)[0];
+
   it('writes the link on a course that has none, and says it did', async () => {
+    seedVisit('visit-sep');
     seedCourse('m1', null);
     expect(await linkCourseToVisit('m1', 'visit-sep')).toBe(true);
     expect(course('m1').vet_visit_id).toBe('visit-sep');
     expect(course('m1').synced).toBe(0);
+  });
+
+  // CUL-3055, the issue's counterexample as a record: Nov 14 is on the record, a course and
+  // a trial that began Dec 1 carry no link, and the owner logs a Sep 16 visit afterwards and
+  // taps *Keep*. D3 says `started_after_visit`; the first-wins write linked them regardless,
+  // and the vet report printed them as started at Sep 16.
+  it('leaves a course untied when the visit may not claim it (started after a later visit)', async () => {
+    seedVisit('visit-sep', { visited_at: '2026-09-16' });
+    seedVisit('visit-nov', { visited_at: '2026-11-14' });
+    mockDb
+      .prepare(
+        `INSERT INTO medications (id, pet_id, drug_name, started_at, status, vet_visit_id,
+                                  created_at, updated_at, synced)
+         VALUES ('m-dec', ?, 'apoquel', '2026-12-01', 'active', NULL, 'c', 'u', 1)`,
+      )
+      .run(PET);
+    expect(await linkCourseToVisit('m-dec', 'visit-sep')).toBe(false);
+    expect(course('m-dec').vet_visit_id).toBeNull();
+    // Nothing written, so nothing re-queued.
+    expect(course('m-dec').synced).toBe(1);
+    // The visit that may claim it still can: the rule refuses the wrong visit, not the link.
+    expect(await linkCourseToVisit('m-dec', 'visit-nov')).toBe(true);
+    expect(course('m-dec').vet_visit_id).toBe('visit-nov');
+  });
+
+  it('leaves a trial untied when the visit may not claim it', async () => {
+    seedVisit('visit-sep', { visited_at: '2026-09-16' });
+    seedVisit('visit-nov', { visited_at: '2026-11-14' });
+    seedTrial('t-dec', '2026-12-01', null);
+    expect(await linkTrialToVisit('t-dec', 'visit-sep')).toBe(false);
+    expect(trial('t-dec').vet_visit_id).toBeNull();
+    expect(trial('t-dec').synced).toBe(1);
+  });
+
+  it('still links a course begun before the visit and running on its day (O1)', async () => {
+    seedVisit('visit-sep', { visited_at: '2026-09-16' });
+    seedVisit('visit-nov', { visited_at: '2026-11-14' });
+    seedCourse('m1', null); // started 2026-03-04, active
+    expect(await linkCourseToVisit('m1', 'visit-sep')).toBe(true);
+  });
+
+  it('refuses a visit that is another pet\'s, beneath the caller\'s own check', async () => {
+    seedVisit('visit-other', { pet_id: 'pet-other' });
+    seedCourse('m1', null);
+    expect(await linkCourseToVisit('m1', 'visit-other')).toBe(false);
+    expect(course('m1').vet_visit_id).toBeNull();
+  });
+
+  it('keeps first wins over a deleted visit\'s link, as the old IS NULL write did', async () => {
+    seedVisit('visit-gone', { deleted_at: '2026-10-01T00:00:00.000Z' });
+    seedVisit('visit-sep');
+    seedCourse('m1', 'visit-gone');
+    expect(await linkCourseToVisit('m1', 'visit-sep')).toBe(false);
+    expect(course('m1').vet_visit_id).toBe('visit-gone');
   });
 
   it('NEVER relocates a link an earlier visit already holds', async () => {
@@ -784,13 +850,9 @@ describe('linkCourseToVisit / linkTrialToVisit', () => {
   });
 
   it('a trial link is first-wins too', async () => {
-    mockDb
-      .prepare(
-        `INSERT INTO diet_trials (id, pet_id, food_item_id, started_at, target_duration_days,
-                                  status, vet_visit_id, created_at, updated_at, synced)
-         VALUES ('t1', ?, 'f1', '2026-03-04', 56, 'active', 'visit-march', 'c', 'u', 1)`,
-      )
-      .run(PET);
+    seedVisit('visit-march', { visited_at: '2026-03-04' });
+    seedVisit('visit-sep');
+    seedTrial('t1', '2026-03-04', 'visit-march');
     expect(await linkTrialToVisit('t1', 'visit-sep')).toBe(false);
     expect(mockDb.prepare('SELECT * FROM diet_trials WHERE id = ?').all('t1')[0].vet_visit_id)
       .toBe('visit-march');
