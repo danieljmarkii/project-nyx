@@ -724,3 +724,27 @@ Deno.test('the schedule hold reads a rising list of one small step, never after 
     ['10 34 58 82 106', false], ['21 23 26 28 30', false], ['20 18 16 14 12', false], ['12 14,16 18 20', false], ['0047 48 49 50', false],
   ] as const) assert(!holdsStepList(r, plus), r)
 })
+
+Deno.test('review pass 2 · a "+" across a wide gap, money before a conversion and a quote at the cap (CUL-3077)', async () => {
+  for (const [q, out] of [
+    // A "+" anywhere in the gap before a schedule-shaped run, or a fullwidth one, is a country code.
+    ['+   47 48 49 50 51 days', '+   [removed] 51 days'], ['+-47 48 49 50 51 days', '+-[removed] 51 days'],
+    ['＋47 48 49 50 51 days', '[removed] 51 days'],
+    // Money before a conversion or a decimal makes it a price.
+    ['Subtotal 120 (99.99)', '[removed] [removed]'], ['Total 2500 (31.25)', '[removed] [removed]'], ['Cost: 45.5 1234567', 'Cost: [removed]'],
+    // Digits after a conversion's bracket, and a trunk prefix before a phone, are a phone.
+    ['47 (412.34) - 5678', '[removed]'], ['47 (412.34). 5678 9012', '[removed]'], ['tel 089.12 3456789', 'tel [removed]'],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
+  }
+  // A sentence just under the cap whose redacted form is over it is cut to a window, never dropped.
+  const { scanFileTexts } = await import('./validate.ts')
+  const core = 'Call your vet if she vomits at 12 14 16 18 20 hours after the dose or her weight drops under 2500 (5.51) or ring 555-1234'
+  for (let pad = 0; pad < 9; pad++) {
+    const len = 2000 - core.length + pad
+    const filler = 'she may be quiet and sleep more than usual '.repeat(60).slice(0, len - 1).replace(/\s+$/, 'x')
+    const lines = scanFileTexts([{ document_id: 'd', page: 1, text: filler + ' ' + core }], [])
+    assert(lines.some((l) => l.quote.includes('2500 (5.51)')), `pad ${pad}`)
+  }
+})

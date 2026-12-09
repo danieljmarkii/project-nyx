@@ -250,6 +250,8 @@ function readable(quote: string): string {
   let out = quote
   // deno-lint-ignore no-control-regex
   if (/[^\u0000-\u007f]/.test(out)) {
+    // A fullwidth or small plus is a country code's "+" (privacy pass 2).
+    out = out.replace(/[＋﹢⁺]/g, '+')
     out = out.replace(/\p{Nd}/gu, (c) => {
       if (c >= '0' && c <= '9') return c
       // Unicode lays each script's digits out as runs of ten from zero.
@@ -294,10 +296,10 @@ const RANGE = `${NUM}(?:${RANGE_SEP}${NUM})?`
 // three digits a side at most, so "6123-4567 (24 hours)" is a phone and its note (privacy pass 2).
 const REAL_RANGE = `(?:\\d{1,5}[.,]\\d{1,3}(?:${RANGE_SEP}${NUM})?|\\d{1,3}${RANGE_SEP}\\d{1,3})`
 // A whole number may open a conversion when its bracket holds a decimal of two places at most and
-// closes the run ("2500 (5.51)", CUL-3077). A bracket of a whole number is an area code ("+351 (21)
+// closes the run ("2500 (5.51)", CUL-3077), with no digit after it and no money before it. A bracket of a whole number is an area code ("+351 (21)
 // 234-567"), and one of three places, or with digits after it, is a dotted phone ("5551 (234.567)",
 // "+39 (02.12) 4567": adversarial pass 1). A leading zero is a trunk prefix, never a measure.
-const WHOLE_CONVERSION = `[1-9]\\d{0,4}\\s*\\(\\s*\\d{1,3}[.,]\\d{1,2}(?:\\s*\\))?`
+const WHOLE_CONVERSION = `[1-9]\\d{0,4}\\s*\\(\\s*\\d{1,3}[.,]\\d{1,2}(?:${RANGE_SEP}\\d{1,3}[.,]\\d{1,2})?(?:\\s*\\))?`
 // Only a conversion that closes its run: digits after the bracket make "91 (234.56) 78" a phone.
 const WHOLE_CONVERSION_RUN = new RegExp(`^${WHOLE_CONVERSION}$`)
 const MEASURE_RUN = new RegExp(`^(?:${RANGE}|${REAL_RANGE}\\s*\\(\\s*${RANGE}(?:\\s*\\)\\s*${RANGE})?|${WHOLE_CONVERSION})$`)
@@ -429,6 +431,10 @@ function priceTouches(all: string, off: number, len: number): boolean {
   }
   return false
 }
+// A money word or a currency symbol shortly before a run makes it an amount, never a measure to hold:
+// "Subtotal 120 (99.99)" is a price (privacy pass 2, CUL-3077).
+const MONEY_BEFORE = new RegExp(`(?:[$£€¥₹]|\\b(?:${MONEY_WORDS}|${NEAR_MONEY_WORDS})\\b)[^\\n]{0,32}$`, 'i')
+const moneyBefore = (all: string, off: number) => MONEY_BEFORE.test(all.slice(Math.max(0, off - 48), off))
 const dayOrMonth = (a: number, b: number) => a >= 1 && b >= 1 && a <= 31 && b <= 31 && (a <= 12 || b <= 12)
 
 function withoutMeasures(raw: string): { text: string; held: string[] } {
@@ -441,8 +447,11 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     const off = m.index ?? 0
     if (off < at) continue
     const before = digitRunBefore(quote, off)
-    const runStart = off - before.length
-    const from = measureHold(m[0], before, /\+\s*$/.test(quote.slice(Math.max(0, runStart - 3), runStart)))
+    // A "+" anywhere in the separators before the run is a country code, however wide the gap
+    // ("+   47 48 49 50 51 days", "+-47 …": privacy pass 2).
+    let runStart = off - before.length
+    while (runStart > 0 && RUN_CHAR.test(quote[runStart - 1]) && !/\d/.test(quote[runStart - 1])) runStart--
+    const from = measureHold(m[0], before, quote.slice(runStart, off - before.length).includes('+'))
     if (from === null) continue
     const start = Math.max(at, off - before.length + from)
     text += quote.slice(at, start) + hold(quote.slice(start, off + m[0].length))
@@ -461,14 +470,16 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     // glued after it ("9-5,4paws.com" is clinic hours and a host).
     if (!win && /\d[.,]\d/.test(run) && /\d\D+\d/.test(run.replace(/\d[.,]\d/g, '0')) &&
       (MEASURE_RUN.test(run) || MEASURE_LIST.test(run)) && !/[A-Za-z_]/.test(all[off + run.length] ?? '') &&
-      !(WHOLE_CONVERSION_RUN.test(run) && /^\s*\)?\s*[\d\u0000]/.test(all.slice(off + run.length))) &&
+      !(WHOLE_CONVERSION_RUN.test(run) && (/\d/.test(rest) || /^\s*\)?\s*[\d\u0000]/.test(all.slice(off + run.length)) || moneyBefore(all, off))) &&
       !priceTouches(all, off, run.length)) return hold(run) + rest
     // A decimal before a run the phone screen takes, in a shape no phone window knows, is a threshold
     // ("Call if over 103.5 91 234 56 78 days", CUL-3077). Only a space joins them: "0.5-123.4567" is a
     // phone. A threshold's decimal is short, so "4111.111 1111 1111" shows no card's head, and a date
-    // after it is screened as before ("39.5 20 12 2019": privacy pass 1).
-    if (!win && /^\d{1,3}[.,]\d{1,2}$/.test(run) && /^\s+\d/.test(rest) && NUMBER_SCREENS[0].test(rest) &&
-      !new RegExp(DATE.source).test(rest.trim()) &&
+    // after it is screened as before ("39.5 20 12 2019": privacy pass 1). A leading zero is a trunk
+    // prefix ("089.12 3456789"), and money before it makes it a price ("Cost: 45.5 1234567": privacy
+    // pass 2).
+    if (!win && /^(?:0|[1-9]\d{0,2})[.,]\d{1,2}$/.test(run) && /^\s+\d/.test(rest) && NUMBER_SCREENS[0].test(rest) &&
+      !new RegExp(DATE.source).test(rest.trim()) && !moneyBefore(all, off) &&
       !priceTouches(all, off, run.length)) return hold(run) + rest
     if (!win || win.start === 0) return whole
     const dec = /(?:^|[^\d.,])(\d+[.,]\d+)[^\d]*$/.exec(run.slice(0, win.start))
@@ -815,8 +826,10 @@ export function scanFileTexts(texts: Iterable<FileText>, existing: readonly Stor
     for (const m of scanCallConditions(flat)) {
       let s = sentenceStart(raw, m.start)
       let e = sentenceEnd(raw, m.end - 1)
-      // A sentence past the quote cap is cut to a window around the match, never dropped.
-      if (e - s > MAX_QUOTE) {
+      // A sentence past the quote cap is cut to a window around the match, never dropped. The cap is
+      // read on the redacted form too: a kept "2500 (5.51)" beside a cut "555-1234" can push a sentence
+      // under the cap over it (adversarial pass 2, CUL-3077).
+      if (e - s > MAX_QUOTE || redactFile(flat.slice(s, e).trim()).length > MAX_QUOTE) {
         // Cut on a space, never through a number or a host, so the screens see whole words
         // (privacy review residual: a cut could leave "23 4567" or ".com/book"). The window
         // shrinks until its REDACTED form fits the cap: "[removed]" is longer than the number it
