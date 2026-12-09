@@ -618,8 +618,8 @@ Deno.test('review pass 1 · warning numbers and words the first build cut are ke
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
-  // A dose after a money word keeps its number; only the money word goes.
-  assertEquals(redactFile('Call if total dose exceeds 2.50'), 'Call if [removed] dose exceeds 2.50')
+  // A dose after a money word keeps its number and the word (CUL-3077).
+  assertEquals(redactFile('Call if total dose exceeds 2.50'), 'Call if total dose exceeds 2.50')
   for (const [q, out] of [
     // Privacy pass 1: amounts in other currencies and further from their money word.
     ['Call if worse. Consult 45,00 €', 'Call if worse. Consult [removed]'], ['Call us 45.00$', 'Call us [removed]'],
@@ -654,8 +654,8 @@ Deno.test('review pass 2 · warning numbers and words kept, leaks closed (CUL-30
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
-  assertEquals(redactFile('Call if total dosage exceeds 2.50'), 'Call if [removed] dosage exceeds 2.50')
-  assertEquals(redactFile('total food intake drops below 0.50 cup'), '[removed] food intake drops below 0.50 cup')
+  assertEquals(redactFile('Call if total dosage exceeds 2.50'), 'Call if total dosage exceeds 2.50')
+  assertEquals(redactFile('total food intake drops below 0.50 cup'), 'total food intake drops below 0.50 cup')
   for (const [q, out] of [
     ['Llame al 555 123 4567 o 39.5', 'Llame al [removed] o 39.5'], ['Llame al 555 123 4567 o 3 dias sin comer', 'Llame al [removed] o 3 dias sin comer'],
     ['Call if drinks 2l 555-123-4567', 'Call if drinks 2l [removed]'], ['Call if >1.5l-2l 555-123-4567', 'Call if >1.5l-2l [removed]'],
@@ -667,6 +667,38 @@ Deno.test('review pass 2 · warning numbers and words kept, leaks closed (CUL-30
     ['Call 1-800-THE-VETS', 'Call [removed]'], ['Call 1-800-FOR-PAWS', 'Call [removed]'],
     ['Call if worse. 0.5-123.4567', 'Call if worse. [removed]'], ['Invoice: Temperament assessment 85.50', 'Invoice: Temperament assessment [removed]'],
     ['Consult ₹450', 'Consult [removed]'],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
+  }
+})
+
+Deno.test('a warning keeps its money word, a whole number before its conversion, a step list and a decimal before an unknown phone shape (CUL-3077)', () => {
+  // The four instances.
+  for (const q of [
+    'Call if total dose exceeds 2.50', 'Call if weight under 2500 (5.51)', 'Call if 12 14 16 18 20 hours',
+    // Neighbours of each: no amount after a money word, a conversion with a unit or a range, a comma list.
+    'Call if total T4 above 4.0', 'Paid in full. Call if temp over 103', 'Call if total protein over 9.5',
+    'Call if weight under 2500 (5.51 lb)', 'Call if 2500 (5.51-6.61) tonight', 'Call if 12, 14, 16, 18, 20 hours',
+    'Call if 10 12 14 16 18 20 22 24 days', 'Recheck at 6 12 18 24 30 36 hours',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+  for (const [q, out] of [
+    // A decimal before a phone shape no window knows keeps its number; the phone is still screened.
+    ['Call if over 103.5 91 234 56 78 days', 'Call if over 103.5 [removed] 78 days'],
+    ['Call if over 103.5 91 234 56 78', 'Call if over 103.5 [removed]'],
+    // Money words with an amount after them are still cut, with the amount.
+    ['Total 45.00 call us', '[removed] [removed] call us'], ['Paid $120.00', '[removed] $[removed]'],
+    ["Call us. Total for today's visit 120.00", "Call us. [removed] for today's visit [removed]"],
+    ['Invoice no 4471, call if worse', '[removed] 4471, call if worse'],
+    // A bracket of a whole number is an area code, never a conversion; a dash joins a decimal to a phone.
+    ['Call +351 (21) 234-567 days', 'Call [removed]567 days'], ['Call if worse. 0.5-123.4567', 'Call if worse. [removed]'],
+    // A list rising by a step past twelve, or not by one step, is left to the phone screen.
+    ['Call 10 34 58 82 106 days', 'Call [removed] days'], ['Call 21 23 26 28 30 days', 'Call [removed] 30 days'],
+    // A list falling, or mixing separators, is no schedule.
+    ['Call 20 18 16 14 12 hours', 'Call [removed] 12 hours'], ['Call 12 14 16-18 20 hours', 'Call [removed] 20 hours'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)

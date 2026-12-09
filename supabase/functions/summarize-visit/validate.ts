@@ -208,7 +208,10 @@ export const FILE_SCREENS: readonly RegExp[] = [
   PRICE,
   /[$£€¥₹]\s?\d[\d.,]*/, // the whole amount, never "[removed]50"
   /\b(?:usd|eur|gbp|cad|aud)\b/i,
-  /\b(?:total|subtotal|balance|amount due|paid|payment|invoice no|tax)\b/i,
+  // A money word alone is cut only with an amount after it: "Call if total dose exceeds 2.50" keeps
+  // "total", whose loss would read the threshold per dose (CUL-3077). A digit glued to a letter is no
+  // amount ("total T4 above 4.0"). The price screen runs first, so an amount it cut counts.
+  new RegExp(`\\b(?:total|subtotal|balance|amount due|paid|payment|invoice no|tax)\\b(?=(?:${NOT_MONEY}[^\\d\\n]){0,32}(?:(?<![A-Za-z])[\\d$£€¥₹]|\\[removed\\]))`, 'i'),
 ]
 
 // I2 for paperwork: a line from a photo that states the pet is well is dropped, whatever the
@@ -290,7 +293,10 @@ const RANGE = `${NUM}(?:${RANGE_SEP}${NUM})?`
 // range or a decimal before its bracket (privacy pass 1); a whole-number range before a bracket is
 // three digits a side at most, so "6123-4567 (24 hours)" is a phone and its note (privacy pass 2).
 const REAL_RANGE = `(?:\\d{1,5}[.,]\\d{1,3}(?:${RANGE_SEP}${NUM})?|\\d{1,3}${RANGE_SEP}\\d{1,3})`
-const MEASURE_RUN = new RegExp(`^(?:${RANGE}|${REAL_RANGE}\\s*\\(\\s*${RANGE}(?:\\s*\\)\\s*${RANGE})?)$`)
+// A whole number may open a conversion when its bracket holds a decimal ("2500 (5.51)", CUL-3077): an
+// area code's bracket holds a whole number, so "+351 (21) 234-567" is still a phone.
+const WHOLE_CONVERSION = `\\d{1,5}\\s*\\(\\s*\\d{1,3}[.,]\\d{1,3}(?:${RANGE_SEP}${NUM})?`
+const MEASURE_RUN = new RegExp(`^(?:${RANGE}|(?:${REAL_RANGE}\\s*\\(\\s*${RANGE}|${WHOLE_CONVERSION})(?:\\s*\\)\\s*${RANGE})?)$`)
 // Decimals joined by a bar, a middle dot or spaces ("103.5 104.0 105.0 F") ("103.5 | 104.0 | 105.0", "103.5\u00b7104.0").
 const MEASURE_LIST = /^\d{1,5}[.,]\d{1,3}(?:(?:\s*[|\u00b7_]\s*|\s+)\d{1,5}[.,]\d{1,3})+$/
 /** Where in `before` the held span starts; null leaves the measure to the phone screen. */
@@ -303,10 +309,22 @@ function measureHold(m: string, before: string): number | null {
     return lead < 0 ? before.length : win.end + lead
   }
   const groups = joined.split(/\D+/).filter(Boolean)
+  if (isStepList(joined)) return 0
   // A round ladder is a measure under ruling A only at a phone's length: sixteen round digits are a
   // card's (privacy pass 1).
   if (MEASURE_RUN.test(joined) || MEASURE_LIST.test(joined) || (isRoundLadder(groups) && groups.join('').length <= 12)) return 0
   return before.length
+}
+// A list of whole numbers rising by one step of twelve at most, one separator throughout, is a
+// schedule ("12 14 16 18 20 hours", CUL-3077). A phone's groups almost never rise by a constant small
+// step; a larger one is held to the phone screen, so "12 34 56 78 days" is still screened.
+function isStepList(run: string): boolean {
+  if (!/^\d{1,3}(?:(?:\s*,\s*|\s+)\d{1,3}){2,}$/.test(run)) return false
+  const seps = run.split(/\d+/).slice(1, -1).map((s) => s.replace(/\s+/g, ' '))
+  if (!seps.every((s) => s === seps[0])) return false
+  const n = run.split(/\D+/).map(Number)
+  const step = n[1] - n[0]
+  return step >= 1 && step <= 12 && n.every((v, i) => i === 0 || v - n[i - 1] === step)
 }
 // Ten digits or more, in groups of two or more (a leading country code may be one digit), the
 // last of three or more, joined by one separator throughout; an area code may close with ")"
@@ -432,6 +450,11 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     // glued after it ("9-5,4paws.com" is clinic hours and a host).
     if (!win && /\d[.,]\d/.test(run) && /\d\D+\d/.test(run.replace(/\d[.,]\d/g, '0')) &&
       (MEASURE_RUN.test(run) || MEASURE_LIST.test(run)) && !/[A-Za-z_]/.test(all[off + run.length] ?? '') &&
+      !priceTouches(all, off, run.length)) return hold(run) + rest
+    // A decimal before a run the phone screen takes, in a shape no phone window knows, is a threshold
+    // ("Call if over 103.5 91 234 56 78 days", CUL-3077). Only a space joins them: "0.5-123.4567" is a
+    // phone.
+    if (!win && /^\d{1,5}[.,]\d{1,3}$/.test(run) && /^\s+\d/.test(rest) && NUMBER_SCREENS[0].test(rest) &&
       !priceTouches(all, off, run.length)) return hold(run) + rest
     if (!win || win.start === 0) return whole
     const dec = /(?:^|[^\d.,])(\d+[.,]\d+)[^\d]*$/.exec(run.slice(0, win.start))
