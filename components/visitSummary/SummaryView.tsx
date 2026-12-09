@@ -116,14 +116,16 @@ export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, o
       {summary.gaps ? (
         <View style={styles.section} testID="summary-gaps">
           <SectionLabel label={summary.gaps.heading} header />
-          {summary.gaps.leftOut.map((t) => (
-            <ThemedText key={`left-${t}`} variant="body" style={styles.fixed}>{`${t} was left out.`}</ThemedText>
+          {/* Keyed by position, never by the line's words (CUL-3071): two same-named entries draw
+              the same line, and a text key lets React drop one pointer to paperwork not read. */}
+          {summary.gaps.leftOut.map((t, i) => (
+            <ThemedText key={`left-${i}`} variant="body" style={styles.fixed}>{`${t} was left out.`}</ThemedText>
           ))}
-          {(summary.gaps.pagesNotRead ?? []).map((t) => (
-            <ThemedText key={`cut-${t}`} variant="body" style={styles.fixed}>{`${t} ${PAGES_NOT_READ}`}</ThemedText>
+          {(summary.gaps.pagesNotRead ?? []).map((t, i) => (
+            <ThemedText key={`cut-${i}`} variant="body" style={styles.fixed}>{`${t} ${PAGES_NOT_READ}`}</ThemedText>
           ))}
-          {summary.gaps.items.map((g) => (
-            <ThemedText key={g} variant="body" style={styles.fixed}>{`${g}.`}</ThemedText>
+          {summary.gaps.items.map((g, i) => (
+            <ThemedText key={`gap-${i}`} variant="body" style={styles.fixed}>{`${g}.`}</ThemedText>
           ))}
           <ThemedText variant="note" style={styles.muted}>{summary.gaps.end}</ThemedText>
         </View>
@@ -208,8 +210,8 @@ function LineSection({ title, lines, onOpenLine, idPrefix, notes = [] }: {
   if (lines.length === 0 && notes.length === 0) return null;
   return (
     <Section title={title} count={lines.length} testID={`summary-section-${idPrefix}`}>
-      {notes.map((n) => (
-        <ThemedText key={n} variant="note" style={styles.muted} testID={`summary-file-note-${idPrefix}`}>{n}</ThemedText>
+      {notes.map((n, i) => (
+        <ThemedText key={`note-${i}`} variant="note" style={styles.muted} testID={`summary-file-note-${idPrefix}`}>{n}</ThemedText>
       ))}
       {lines.map((l, i) => (
         <QuoteLine
