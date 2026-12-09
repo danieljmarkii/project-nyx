@@ -449,3 +449,15 @@ w._root_object["/AcroForm"][NameObject("/NeedAppearances")] = BooleanObject(True
 b = io.BytesIO()
 w.write(b)
 write("e1-multiline-overflow.pdf", b.getvalue())
+
+# CUL-3029 adversarial pass 1 · a letter page in 5 pt type: drawn at its long edge the type is
+# 9.9 px, under the 10.5 px floor, so it must be read in pieces (PDFium's loose box is 17%
+# taller than the type, which once hid it)
+buf = io.BytesIO()
+c = canvas.Canvas(buf, pagesize=letter, invariant=1)
+c.setFont("Helvetica", 5)
+for r in range(60):
+    c.drawString(54, 740 - r * 7, f"ROW {r:02d}  ALT 48 U/L  BUN 24 mg/dL  If vomiting continues past Friday, call us.")
+c.showPage()
+c.save()
+write("adv3-letter-5pt.pdf", buf.getvalue())

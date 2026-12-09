@@ -58,7 +58,6 @@ import {
   readPdfHead,
   type Renderer,
 } from './pdf.ts'
-import { scanCallConditions } from './scan.ts'
 import {
   currentHash,
   type FileRow,
@@ -75,7 +74,7 @@ import {
   sha256Hex,
   type VisitText,
 } from './sources.ts'
-import { fileCallLines, questionLines, type ReadFile, type StoredLine, validateModelOutput } from './validate.ts'
+import { fileTextKey, questionLines, type ReadFile, scanFileTexts, type StoredLine, validateModelOutput } from './validate.ts'
 
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -140,8 +139,8 @@ function fileInfo(d: FileRow, pdf?: PdfInfo | null): FileInfo {
   return { document_id: d.id, group_id: d.document_group_id, title: fileTitle(d), ...(pdf ? { pdf } : {}) }
 }
 
-function pdfInfoOfRead(read: PdfRead): PdfInfo | null {
-  return pdfInfoOf({ kind: 'pdf', ...pdfFacts(read) })
+function pdfInfoOfRead(read: PdfRead, unscanned?: ReadonlySet<number>): PdfInfo | null {
+  return pdfInfoOf({ kind: 'pdf', ...pdfFacts(read, unscanned) })
 }
 
 /** Delete a summary, but only the version this request judged (a newer write is kept).
@@ -312,6 +311,7 @@ function handle(deps: Deps) {
 
     const notes = read.notes ? text.notes : null
     let lines: StoredLine[] = []
+    const unscanned = new Map<string, Set<number>>()
     if (notes !== null || images.length > 0) {
       // 4. The cap, last, because it increments. One count per summary (the PM's go on
       // CUL-3029, reading a): the 20 picture budget above is what is counted per page.
@@ -325,10 +325,13 @@ function handle(deps: Deps) {
       }
       const validated = validateModelOutput(result.input, notes, readFiles)
       lines = validated.lines
-      // I4 on each file's transcription, a PDF's page by page: a call span no drawn call line
-      // covers becomes a pointer line of its own, unchecked like every file line (§3 I4).
-      for (const t of validated.fileText.values()) {
-        lines = [...lines, ...fileCallLines(t.document_id, scanCallConditions(t.text), t.text, lines, t.page)]
+      // I4 on each file's transcription, a PDF's pages joined in order: a call span no drawn
+      // call line covers becomes a pointer line of its own, unchecked like every file line (§3 I4).
+      lines = [...lines, ...scanFileTexts(validated.fileText.values(), lines)]
+      // A page read with no transcription was never scanned for when to call: named (pdfLines).
+      for (const r of pdfs) {
+        unscanned.set(r.head.document_id, new Set(r.pages.map((p) => p.page)
+          .filter((page) => !validated.fileText.has(fileTextKey(r.head.document_id, page)))))
       }
       logEvent({ event: 'done', step: 'validate', visit: owned.visitId, kept: lines.length, dropped: validated.dropped, calls: lines.filter((l) => l.kind === 'call').length })
     }
@@ -345,7 +348,7 @@ function handle(deps: Deps) {
       ...(text.appointmentId ? { appointment: { id: text.appointmentId } } : {}),
       files: [
         ...pictures.map((p) => ({ id: p.document_id, status: 'read', kind: 'photo', hash: p.hash, bytes: p.bytes })),
-        ...pdfs.map((r) => ({ id: r.head.document_id, status: 'read', kind: 'pdf', hash: r.head.hash, bytes: r.head.size, ...pdfFacts(r) })),
+        ...pdfs.map((r) => ({ id: r.head.document_id, status: 'read', kind: 'pdf', hash: r.head.hash, bytes: r.head.size, ...pdfFacts(r, unscanned.get(r.head.document_id)) })),
         ...linked.filter((d) => !readIds.includes(d.id)).map((d) => {
           if (ownerOut.has(d.id)) return { id: d.id, status: 'left_out' }
           const held = unreadStatus.get(d.id)
@@ -385,7 +388,7 @@ function handle(deps: Deps) {
     const summary = draw(lines, text, read.notes, read.questions,
       files.map((f) => {
         const pdf = pdfs.find((r) => r.head.document_id === f.id)
-        return fileInfo(f, pdf ? pdfInfoOfRead(pdf) : null)
+        return fileInfo(f, pdf ? pdfInfoOfRead(pdf, unscanned.get(pdf.head.document_id)) : null)
       }),
       linked.filter((d) => !readIds.includes(d.id)).map((d) => fileInfo(d)), owned.petName)
     logEvent({ event: 'done', step: 'summarize', visit: owned.visitId, lines: lines.length, files: reads.length, pictures: images.length, scan: summary.scan.length })

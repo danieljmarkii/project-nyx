@@ -48,6 +48,8 @@ export interface PageRead {
   pieces: number
   /** Small print left at the closest scale the renderer draws: named on the summary. */
   smallPrint: boolean
+  /** Cut into side by side pieces: a line across them is whole in neither. Named. */
+  split: boolean
 }
 
 export interface Inspection { pageCount: number; embeddedFiles: number; pages: PageRead[] }
@@ -77,8 +79,9 @@ export function parseInspection(raw: unknown): Inspection | null {
   const pages: PageRead[] = []
   for (let i = 0; i < want; i++) {
     const p = r.pages[i] as Record<string, unknown> | null
-    if (!p || p.pageNumber !== i + 1 || !isCount(p.pieces) || p.pieces < 1 || typeof p.smallPrint !== 'boolean') return null
-    pages.push({ page: i + 1, pieces: p.pieces, smallPrint: p.smallPrint })
+    if (!p || p.pageNumber !== i + 1 || !isCount(p.pieces) || p.pieces < 1 || typeof p.smallPrint !== 'boolean' ||
+        typeof p.split !== 'boolean') return null
+    pages.push({ page: i + 1, pieces: p.pieces, smallPrint: p.smallPrint, split: p.split })
   }
   return { pageCount: r.pageCount, embeddedFiles: r.embeddedFiles, pages }
 }
@@ -207,8 +210,9 @@ export interface PdfPiece { page: number; piece: number; pieces: number; data: s
 export interface PdfRead {
   head: PdfHead
   pieces: PdfPiece[]
-  /** Per page read: small print left at the closest scale, and what its picture cannot show. */
-  pages: { page: number; smallPrint: boolean; unseen: PageUnseen }[]
+  /** Per page read: small print left at the closest scale, a side by side cut, and what its
+   *  picture cannot show. */
+  pages: { page: number; smallPrint: boolean; split: boolean; unseen: PageUnseen }[]
 }
 
 /** Every piece of every page read, in page order. Any failure refuses the whole file. */
@@ -228,7 +232,7 @@ export async function drawPdf(head: PdfHead, renderer: Renderer): Promise<PdfRea
       small = small || got.smallPrint
       pieces.push({ page: p.page, piece: k, pieces: p.pieces, data: got.jpeg })
     }
-    pages.push({ page: p.page, smallPrint: small || p.smallPrint, unseen })
+    pages.push({ page: p.page, smallPrint: small || p.smallPrint, split: p.split, unseen })
   }
   return { head, pieces, pages }
 }
@@ -237,20 +241,26 @@ export async function drawPdf(head: PdfHead, renderer: Renderer): Promise<PdfRea
 
 /**
  * What a summary keeps about one PDF it read, in 129's closed keys. `pages` holds one
- * tuple of numbers per page read, [page, small print left (0/1), comments, attachments,
- * filled fields], and a final [0, 0, 0, embedded files, 0] for the document itself: numbers
- * because 129 allows no new key and no free string, so the counts the summary names survive
- * a later read without a migration.
+ * tuple of numbers per page read, PAGE_TUPLE in order, and a final row with page 0 for the
+ * document itself, whose attachments slot is its embedded files: numbers because 129 allows
+ * no new key and no free string, so what the summary names survives a later read without a
+ * migration. `unscanned`: pages the model gave no transcription for, so I4 never read them.
  */
+export const PAGE_TUPLE = ['page', 'small_print', 'comments', 'attachments', 'filled_fields', 'unscanned', 'split'] as const
+
 export interface PdfManifestFacts { page_count: number; pages_read: number; pages: number[][] }
 
-export function pdfFacts(read: PdfRead): PdfManifestFacts {
+export function pdfFacts(read: PdfRead, unscanned: ReadonlySet<number> = new Set()): PdfManifestFacts {
+  const flag = (b: boolean) => (b ? 1 : 0)
   return {
     page_count: read.head.inspection.pageCount,
     pages_read: read.head.pagesRead,
     pages: [
-      ...read.pages.map((p) => [p.page, p.smallPrint ? 1 : 0, p.unseen.comments, p.unseen.attachments, p.unseen.filledFields]),
-      [0, 0, 0, read.head.inspection.embeddedFiles, 0],
+      ...read.pages.map((p) => [
+        p.page, flag(p.smallPrint), p.unseen.comments, p.unseen.attachments, p.unseen.filledFields,
+        flag(unscanned.has(p.page)), flag(p.split),
+      ]),
+      [0, 0, 0, read.head.inspection.embeddedFiles, 0, 0, 0],
     ],
   }
 }
@@ -260,6 +270,10 @@ export interface PdfInfo {
   pageCount: number
   pagesRead: number
   smallPrintPages: number[]
+  /** Cut into side by side pieces. */
+  splitPages: number[]
+  /** Never transcribed, so never scanned for a call instruction. */
+  unscannedPages: number[]
   comments: number
   attachments: number
   filledFields: number
@@ -274,19 +288,23 @@ export function pdfInfoOf(entry: unknown): PdfInfo | null {
     pageCount: e.page_count,
     pagesRead: e.pages_read,
     smallPrintPages: [],
+    splitPages: [],
+    unscannedPages: [],
     comments: 0,
     attachments: 0,
     filledFields: 0,
     embeddedFiles: 0,
   }
   for (const row of e.pages) {
-    if (!Array.isArray(row) || row.length !== 5 || !row.every(isCount)) return null
-    const [page, small, comments, attachments, filled] = row as number[]
+    if (!Array.isArray(row) || row.length !== PAGE_TUPLE.length || !row.every(isCount)) return null
+    const [page, small, comments, attachments, filled, unscanned, split] = row as number[]
     if (page === 0) {
       info.embeddedFiles += attachments
       continue
     }
     if (small === 1) info.smallPrintPages.push(page)
+    if (unscanned === 1) info.unscannedPages.push(page)
+    if (split === 1) info.splitPages.push(page)
     info.comments += comments
     info.attachments += attachments
     info.filledFields += filled

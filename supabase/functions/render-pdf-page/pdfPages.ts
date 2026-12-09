@@ -60,8 +60,12 @@ export type PdfInspection =
     ok: true;
     pageCount: number;
     embeddedFiles: number;
-    /** The first PAGES_READ pages: how many pieces each is read in, at the long edge asked. */
-    pages: { pageNumber: number; pieces: number; smallPrint: boolean }[];
+    /**
+     * The first PAGES_READ pages: how many pieces each is read in, at the long edge asked;
+     * small print left at the closest scale; and `split`, a page cut into side by side
+     * pieces, where a line of type can be cut across two pieces and whole in neither.
+     */
+    pages: { pageNumber: number; pieces: number; smallPrint: boolean; split: boolean }[];
   }
   | { ok: false; refusal: PdfRefusal };
 
@@ -127,6 +131,14 @@ export const SMALL_PRINT_PX_PER_PT = 1.5;
  */
 export const SMALL_GLYPH_PX = 10.5;
 
+/**
+ * PDFium's loose character box is taller than the type it holds: measured on Helvetica at 4,
+ * 5 and 7 pt, 1.169 times the type size (adversarial pass 1 on CUL-3029). Heights are divided
+ * by this before they are judged, so the glyph floor means the same 10.5 px of TYPE as the page
+ * floor. A font whose box is closer to its size reads as smaller type here: loud.
+ */
+export const LOOSE_BOX_PER_PT = 1.169;
+
 /** Enough small characters to be content rather than one stray superscript. */
 export const SMALL_GLYPHS_TO_FLAG = 10;
 
@@ -140,7 +152,11 @@ export const MAX_PX_PER_PT = 4;
 /** Every piece counts against the summary's 20 pictures, so one page never takes more. */
 export const MAX_PIECES_PER_PAGE = 20;
 
-/** Neighbouring pieces share this many px, so a line of type is whole in at least one. */
+/**
+ * Neighbouring pieces share this many px. Pieces stacked top to bottom then hold every line
+ * whole in at least one; pieces side by side do NOT (a line runs across them), so a page cut
+ * into columns reports `split` and the summary names it (adversarial pass 1 on CUL-3029).
+ */
 export const PIECE_OVERLAP_PX = 96;
 
 /** Pages read per PDF (spec §4.4): `inspectPdf` reports the pieces of these only. */
@@ -197,6 +213,7 @@ const FPDF_ERR_SECURITY = 5;
 const FORMTYPE_XFA_FULL = 2;
 const FORMTYPE_XFA_FOREGROUND = 3;
 const FPDF_FORMFIELD_COMBOBOX = 4;
+const FPDF_FORMFIELD_LISTBOX = 5; // a selection can sit scrolled out of the drawn box
 const FPDF_FORMFIELD_TEXTFIELD = 6;
 
 const ANNOT_TEXT = 1; // a sticky note: only its icon is ever drawn
@@ -397,7 +414,7 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 function filledField(m: PdfiumModule, form: number, annot: number): boolean {
   if (form === 0) return false;
   const type = m._FPDFAnnot_GetFormFieldType(form, annot);
-  return (type === FPDF_FORMFIELD_TEXTFIELD || type === FPDF_FORMFIELD_COMBOBOX) &&
+  return (type === FPDF_FORMFIELD_TEXTFIELD || type === FPDF_FORMFIELD_COMBOBOX || type === FPDF_FORMFIELD_LISTBOX) &&
     m._FPDFAnnot_GetFormFieldValue(form, annot, 0, 0) > 2;
 }
 
@@ -479,7 +496,8 @@ function countUnseen(m: PdfiumModule, page: number, form: number): PageUnseen {
 }
 
 /**
- * The height, in pt, of every character in the text layer, smallest first. Page size
+ * The type size, in pt, of every character in the text layer, smallest first (its loose box
+ * height over LOOSE_BOX_PER_PT). Page size
  * alone misses a page whose content was shrunk to fit (a wide history printed onto letter
  * at a third of its size). A scan has no text layer, so this sees nothing there; an OCR
  * layer, where present, is placed over the glyphs and counts.
@@ -499,7 +517,7 @@ function glyphHeights(m: PdfiumModule, page: number): number[] {
       if (!m._FPDFText_GetLooseCharBox(textPage, i, box)) continue;
       const rect = new DataView(m.HEAPU8.buffer, box, 16); // read fresh: the heap may grow
       const height = Math.abs(rect.getFloat32(4, true) - rect.getFloat32(12, true));
-      if (height > 0) heights.push(height);
+      if (height > 0) heights.push(height / LOOSE_BOX_PER_PT);
     }
     return heights.sort((a, b) => a - b);
   } finally {
@@ -565,8 +583,8 @@ export interface PieceGrid {
 /**
  * How a page is cut. A page that is not small print is one piece: the whole page at its
  * long edge, as before. A small print page is drawn at targetScale and cut into a grid of
- * pieces no longer than the long edge, overlapping so a line of type is whole in at least
- * one piece. The grid never passes MAX_PIECES_PER_PAGE: past it the scale steps down,
+ * pieces no longer than the long edge, overlapping; a line is whole in at least one piece
+ * only when the grid is one column wide (`split` names the other case). The grid never passes MAX_PIECES_PER_PAGE: past it the scale steps down,
  * and a page still small at that scale says so.
  */
 export function pieceGrid(widthPt: number, heightPt: number, heights: readonly number[], longEdge: LongEdge): PieceGrid {
@@ -682,7 +700,7 @@ export function inspectPdf(bytes: Uint8Array, longEdge: LongEdge = 1568): Promis
   return withDocument(bytes, (m, doc): PdfInspection => {
     const pages = documentPages(m, doc);
     if (!pages.ok) return pages;
-    const read: { pageNumber: number; pieces: number; smallPrint: boolean }[] = [];
+    const read: { pageNumber: number; pieces: number; smallPrint: boolean; split: boolean }[] = [];
     for (let n = 1; n <= Math.min(pages.pageCount, PAGES_READ); n++) {
       const page = m._FPDF_LoadPage(doc, n - 1);
       if (page === 0) return { ok: false, refusal: 'broken' };
@@ -690,7 +708,12 @@ export function inspectPdf(bytes: Uint8Array, longEdge: LongEdge = 1568): Promis
         const size = measure(m, page);
         if (!size) return { ok: false, refusal: 'broken' };
         const grid = pieceGrid(size.widthPt, size.heightPt, size.heights, longEdge);
-        read.push({ pageNumber: n, pieces: grid.cols * grid.rows, smallPrint: isSmallPrint(size.heights, grid.pxPerPt).smallPrint });
+        read.push({
+          pageNumber: n,
+          pieces: grid.cols * grid.rows,
+          smallPrint: isSmallPrint(size.heights, grid.pxPerPt).smallPrint,
+          split: grid.cols > 1,
+        });
       } finally {
         m._FPDF_ClosePage(page);
       }

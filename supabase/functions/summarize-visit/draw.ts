@@ -73,6 +73,12 @@ function pageList(pages: readonly number[]): string {
 export function pdfSmallPrint(pages: readonly number[]): string {
   return `${pageList(pages)} print too small to read with confidence. Check it against the paper.`
 }
+export function pdfSplit(pages: readonly number[]): string {
+  return `${pages.length === 1 ? `Page ${pages[0]} was` : `${pageList(pages).replace(/ have$/, '')} were`} read in parts side by side, so a line across them may be cut. Check it against the paper.`
+}
+export function pdfUnscanned(pages: readonly number[]): string {
+  return `${pages.length === 1 ? `Page ${pages[0]}` : pageList(pages).replace(/ have$/, '')} could not be checked for when to call. Check it against the paper.`
+}
 export function pdfFilledFields(n: number): string {
   return n === 1
     ? '1 filled-in box may hold more words than the page shows. Open the file to read it in full.'
@@ -94,8 +100,11 @@ export function pdfPagesLeftOut(title: string, read: number, count: number): str
 export function pdfLines(info: PdfInfo | undefined): string[] {
   if (!info) return []
   const out: string[] = []
+  // A page I4 never read leads: it is the one about when to call.
+  if (info.unscannedPages.length > 0) out.push(pdfUnscanned(info.unscannedPages))
   if (info.pagesRead < info.pageCount) out.push(pdfPagesRead(info.pagesRead, info.pageCount))
   if (info.smallPrintPages.length > 0) out.push(pdfSmallPrint(info.smallPrintPages))
+  if (info.splitPages.length > 0) out.push(pdfSplit(info.splitPages))
   if (info.filledFields > 0) out.push(pdfFilledFields(info.filledFields))
   if (info.comments > 0) out.push(pdfComments(info.comments))
   if (info.attachments + info.embeddedFiles > 0) out.push(pdfAttachments(info.attachments + info.embeddedFiles))

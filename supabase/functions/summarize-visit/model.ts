@@ -25,8 +25,16 @@ import { fetchWithTimeout } from '../_shared/http.ts'
 // out of an owner's notes is a precision task, and a missed call line is the costly
 // error. Team call, Dir. of Engineering, CUL-3024 plan.
 export const SUMMARY_MODEL = 'claude-sonnet-5-5'
-export const MODEL_TIMEOUT_MS = 90_000
+export const MODEL_TIMEOUT_MS = 120_000
 export const MAX_TOKENS = 4096
+/** Each picture's transcription needs room: a dense lab page is 2,000 to 6,000 tokens
+ *  (adversarial pass 1 on CUL-3029). A cut answer is refused, never read short (callModel). */
+export const TOKENS_PER_PICTURE = 1536
+export const MAX_TOKENS_CEILING = 16_384
+
+export function maxTokensFor(pictures: number): number {
+  return Math.min(MAX_TOKENS_CEILING, MAX_TOKENS + TOKENS_PER_PICTURE * pictures)
+}
 
 export const SORT_TOOL = {
   name: 'sort_visit',
@@ -122,7 +130,7 @@ export function buildRequest(notes: string | null, images: readonly ModelImage[]
   content.push({ type: 'text', text: 'Sort this visit with the sort_visit tool.' })
   return {
     model: SUMMARY_MODEL,
-    max_tokens: MAX_TOKENS,
+    max_tokens: maxTokensFor(images.length),
     system: SYSTEM_PROMPT,
     tools: [SORT_TOOL],
     tool_choice: { type: 'tool', name: SORT_TOOL.name },
@@ -145,7 +153,7 @@ export async function callModel(
   notes: string | null,
   images: readonly ModelImage[],
   fetchImpl: typeof fetch = fetch,
-): Promise<{ input: unknown } | { failed: number | 'network' | 'shape' }> {
+): Promise<{ input: unknown } | { failed: number | 'network' | 'shape' | 'truncated' }> {
   let res: Response
   try {
     res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
@@ -166,7 +174,10 @@ export async function callModel(
     return { failed: res.status }
   }
   try {
-    const json = await res.json() as { content?: { type?: string; name?: string; input?: unknown }[] }
+    const json = await res.json() as { stop_reason?: unknown; content?: { type?: string; name?: string; input?: unknown }[] }
+    // An answer cut at the token ceiling is a tool call missing its tail: later lines and later
+    // pages' transcriptions, which I4 reads. Refused whole, never validated as if complete.
+    if (json.stop_reason === 'max_tokens') return { failed: 'truncated' }
     const block = json.content?.find((b) => b?.type === 'tool_use' && b.name === SORT_TOOL.name)
     return block ? { input: block.input } : { failed: 'shape' }
   } catch {

@@ -18,7 +18,7 @@ import { assert, assertEquals, assertStringIncludes } from 'https://deno.land/st
 import { handle as renderHandle } from '../render-pdf-page/handler.ts'
 import { renderPdfPageRgba } from '../render-pdf-page/pdfPages.ts'
 import { makeHandler } from './index.ts'
-import { fromPdfPage, pdfAttachments, pdfComments, pdfFilledFields, pdfLines, pdfPagesRead, pdfSmallPrint } from './draw.ts'
+import { fromPdfPage, pdfAttachments, pdfComments, pdfFilledFields, pdfLines, pdfPagesRead, pdfSmallPrint, pdfSplit, pdfUnscanned } from './draw.ts'
 import { makeRenderer, parseInspection, parsePiece, pdfInfoOf } from './pdf.ts'
 import { docRow, fakeClient, fakeModel, type FakeState, jpeg, OTHER_PET, OTHER_VISIT, PET, request, scene, VISIT } from './fake.testutil.ts'
 import { SEP16_CALL, SEP16_FAITHFUL, SEP16_NOTES } from './visits.testutil.ts'
@@ -64,7 +64,14 @@ async function call(state: FakeState, body: unknown, model: unknown = SEP16_FAIT
   return { status: res.status, body: await res.json() as Json, sent: m.sent, renders: log.calls }
 }
 
-const summarize = (state: FakeState, model: unknown = SEP16_FAITHFUL, ids = [PDF]) =>
+/** A careful sorter that also transcribes every page of file 1 (prompt rule 9), as the real
+ *  model is asked to: a page it does not transcribe is named as never checked for when to call. */
+const PDF_FAITHFUL = {
+  ...SEP16_FAITHFUL,
+  file_text: Array.from({ length: 10 }, (_, i) => ({ file: 1, page: i + 1, text: 'Synthetic page.' })),
+}
+
+const summarize = (state: FakeState, model: unknown = PDF_FAITHFUL, ids = [PDF]) =>
   call(state, { action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: ids } }, model)
 
 /** The image labels and pictures in what was sent to the model. */
@@ -353,7 +360,8 @@ Deno.test('small print: a wide page is sent in pieces, each counted against the 
   const { labels } = sentImages(r.sent)
   assertEquals(labels.length, pictures)
   assertEquals(labels[0], `File 1, page 1, piece 1 of ${pictures}:`)
-  assertEquals(r.body.summary.files[0].notes, [], 'read close enough: no small print left to name')
+  // Read close enough: no small print left to name, but cut side by side, which is named.
+  assertEquals(r.body.summary.files[0].notes, [pdfSplit([1])])
 })
 
 Deno.test('small print: pieces that would pass the 20 pictures refuse the summary before the cap', async () => {
@@ -363,21 +371,21 @@ Deno.test('small print: pieces that would pass the 20 pictures refuse the summar
   const b = docRow({ id: PDF2, mime_type: 'application/pdf', storage_path: `${PET}/${PDF2}.pdf` })
   const state = scene({ notes: SEP16_NOTES, documents: [a, b], storage: { [`${PET}/${PDF}.pdf`]: { raw: record }, [`${PET}/${PDF2}.pdf`]: { raw: record } } })
   // 10 + 10 is exactly 20: read.
-  assertEquals((await summarize(state, SEP16_FAITHFUL, [PDF, PDF2])).body.ok, true)
+  assertEquals((await summarize(state, PDF_FAITHFUL, [PDF, PDF2])).body.ok, true)
   // 10 + 10 + one page in pieces is over: refused, uncharged, nothing drawn but inspections.
   const PDF3 = '3c3c3c3c-0000-4000-8000-000000000003'
   state.tables.vet_documents.push(docRow({ id: PDF3, mime_type: 'application/pdf', storage_path: `${PET}/${PDF3}.pdf` }))
   state.storage[`${PET}/${PDF3}.pdf`] = { raw: wide }
   state.tables.vet_visit_summaries = []
   const rpcsBefore = state.rpcs.length
-  const r = await summarize(state, SEP16_FAITHFUL, [PDF, PDF2, PDF3])
+  const r = await summarize(state, PDF_FAITHFUL, [PDF, PDF2, PDF3])
   assertEquals(r.body, { ok: false, reason: 'file_limit' })
   assertEquals([state.rpcs.length - rpcsBefore, r.sent.length], [0, 0])
   assert(r.renders.every((c) => c.query === '?inspect=1'))
 })
 
 Deno.test('small print left at the closest scale is named on the page it is on', () => {
-  assertEquals(pdfLines({ pageCount: 3, pagesRead: 3, smallPrintPages: [2], comments: 0, attachments: 0, filledFields: 0, embeddedFiles: 0 }), [pdfSmallPrint([2])])
+  assertEquals(pdfLines({ pageCount: 3, pagesRead: 3, smallPrintPages: [2], splitPages: [], unscannedPages: [], comments: 0, attachments: 0, filledFields: 0, embeddedFiles: 0 }), [pdfSmallPrint([2])])
   assertEquals(pdfSmallPrint([2, 5, 7]), 'Pages 2, 5 and 7 have print too small to read with confidence. Check it against the paper.')
 })
 
@@ -415,7 +423,7 @@ Deno.test('a locked PDF the sheet held back never makes the summary out of date'
       [`${PET}/${PDF2}.pdf`]: { raw: await fixture('f06-locked-aes.pdf') },
     },
   })
-  const r = await summarize(state, SEP16_FAITHFUL, [String(photo.id)])
+  const r = await summarize(state, PDF_FAITHFUL, [String(photo.id)])
   assertEquals(r.body.ok, true)
   const entry = storedManifest(state).files.find((f: Json) => f.id === PDF2)
   assertEquals(entry, { id: PDF2, status: 'refused', kind: 'pdf' })
@@ -442,7 +450,7 @@ Deno.test('a renderer answer that is not what it promises fails closed', () => {
 
 Deno.test('a renderer that fails mid file refuses the summary before the cap; nothing is sent short', async () => {
   const state = withPdf(await fixture('f07-record-40p.pdf'))
-  const m = fakeModel(SEP16_FAITHFUL)
+  const m = fakeModel(PDF_FAITHFUL)
   let pieces = 0
   const real = inProcessRenderer({ calls: [] })
   const handler = makeHandler({
@@ -459,8 +467,8 @@ Deno.test('a renderer that fails mid file refuses the summary before the cap; no
 })
 
 Deno.test('the stored PDF facts read back exactly, and a malformed entry reads as none', () => {
-  const entry = { id: PDF, status: 'read', kind: 'pdf', page_count: 14, pages_read: 10, pages: [[1, 0, 1, 0, 2], [3, 1, 0, 0, 0], [0, 0, 0, 1, 0]] }
-  assertEquals(pdfInfoOf(entry), { pageCount: 14, pagesRead: 10, smallPrintPages: [3], comments: 1, attachments: 0, filledFields: 2, embeddedFiles: 1 })
+  const entry = { id: PDF, status: 'read', kind: 'pdf', page_count: 14, pages_read: 10, pages: [[1, 0, 1, 0, 2, 1, 0], [3, 1, 0, 0, 0, 0, 1], [0, 0, 0, 1, 0, 0, 0]] }
+  assertEquals(pdfInfoOf(entry), { pageCount: 14, pagesRead: 10, smallPrintPages: [3], splitPages: [3], unscannedPages: [1], comments: 1, attachments: 0, filledFields: 2, embeddedFiles: 1 })
   assertEquals(pdfInfoOf({ ...entry, pages: [[1, 0, 1]] }), null)
   assertEquals(pdfInfoOf({ ...entry, kind: 'photo' }), null)
 })
@@ -510,5 +518,67 @@ Deno.test('privacy: a PDF\'s bytes replaced during the model call, or after the 
     assertEquals(r.body, { ok: false, reason: 'source_gone' }, `swapped after download ${swapAfter}`)
     assertEquals(state.tables.vet_visit_summaries.length, 0, `swapped after download ${swapAfter}`)
   }
+})
+
+// ── adversarial pass 1 (CUL-3029): each QUIET break, pinned ─────────────────────────
+
+Deno.test('adv 1: a call line from a PDF with no page, or a page never shown, is kept, never "When to call: not written down"', async () => {
+  for (const page of [undefined, 3]) {
+    const state = withPdf(await fixture('f01-lab-2p.pdf'), {}, 'Ear check. Clean weekly.')
+    const model = {
+      lines: [{ kind: 'call', source: 'file', file: 1, ...(page ? { page } : {}), quote: 'Call us if she stops eating for more than a day.' }],
+      file_text: [{ file: 1, page: 1, text: 'Synthetic Lab' }, { file: 1, page: 2, text: 'Synthetic Lab' }],
+    }
+    const r = await summarize(state, model)
+    assertEquals(r.body.ok, true)
+    assertEquals(r.body.summary.calls.map((c: Json) => c.pointer), [{ source: 'file', document_id: PDF }], `page ${page}`)
+    assert(!r.body.summary.gaps?.items.includes('When to call'), `page ${page}: the call is not written off`)
+  }
+})
+
+Deno.test('adv 2: a call span cut by a page break, or wrapped onto a new line, is still caught by I4', async () => {
+  const cases: [string, Json[]][] = [
+    ['a page break', [{ file: 1, page: 1, text: 'Plan: bland diet. If the vomiting continues past Friday, let us' }, { file: 1, page: 2, text: 'know. Recheck in May.' }]],
+    ['a line wrap', [{ file: 1, page: 1, text: 'If the vomiting continues past Friday, let us\nknow.' }, { file: 1, page: 2, text: 'Recheck in May.' }]],
+  ]
+  for (const [name, fileText] of cases) {
+    const state = withPdf(await fixture('f01-lab-2p.pdf'), {}, 'Ear check. Clean weekly.')
+    const r = await summarize(state, { lines: [], file_text: fileText })
+    const mentions = r.body.summary.scan.filter((l: Json) => l.pointer?.source === 'file')
+    assertEquals(mentions.length, 1, name)
+    assertStringIncludes(mentions[0].text, 'let us know', name)
+    assertEquals(mentions[0].pointer.page, 1, `${name}: points at the page the sentence starts on`)
+  }
+})
+
+Deno.test('adv 3: an answer cut at the token ceiling is refused, never read short; the ceiling grows with the pictures', async () => {
+  const state = withPdf(await fixture('f07-record-40p.pdf'))
+  const fetchImpl = (() => Promise.resolve(Response.json({
+    stop_reason: 'max_tokens',
+    content: [{ type: 'tool_use', name: 'sort_visit', input: PDF_FAITHFUL }],
+  }))) as typeof fetch
+  const handler = makeHandler({ clients: () => ({ user: fakeClient(state), admin: fakeClient(state) }), renderer: inProcessRenderer({ calls: [] }), fetchImpl })
+  const res = await handler(new Request(request({ action: 'summarize', visit_id: VISIT, read: { notes: true, questions: true, document_ids: [PDF] } }), { headers: { Authorization: OWNER_JWT } }))
+  assertEquals(await res.json(), { ok: false, reason: 'model_failed' })
+  assertEquals(state.tables.vet_visit_summaries.length, 0)
+  const ok = await summarize(withPdf(await fixture('f07-record-40p.pdf')))
+  assert(JSON.parse(ok.sent[0]).max_tokens >= 4096 + 10 * 1024, `${JSON.parse(ok.sent[0]).max_tokens} tokens for 10 pages`)
+})
+
+Deno.test('adv 3: a page the model gave no transcription for is named as never checked for when to call', async () => {
+  const state = withPdf(await fixture('f01-lab-2p.pdf'))
+  const r = await summarize(state, { ...SEP16_FAITHFUL, file_text: [{ file: 1, page: 1, text: 'Synthetic Lab' }] })
+  assertEquals(r.body.summary.files[0].notes, [pdfUnscanned([2])])
+  const again = await call(state, { action: 'read', visit_id: VISIT })
+  assertEquals(again.body.summary.files[0].notes, [pdfUnscanned([2])])
+  assertManifestFits129(storedManifest(state))
+})
+
+Deno.test('adv 4: a page read in side by side pieces is named, since a line across them is whole in neither', async () => {
+  const r = await summarize(withPdf(await fixture('adv3-wide-across.pdf')))
+  assertEquals(r.body.ok, true)
+  assertEquals(r.body.summary.files[0].notes, [pdfSplit([1])])
+  assertEquals(pdfSplit([1]), 'Page 1 was read in parts side by side, so a line across them may be cut. Check it against the paper.')
+  assertEquals(pdfUnscanned([2, 4]), 'Pages 2 and 4 could not be checked for when to call. Check it against the paper.')
 })
 

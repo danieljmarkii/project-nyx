@@ -239,9 +239,12 @@ export function validateModelOutput(
       const f = typeof r.file === 'number' ? fileByIndex.get(r.file) : undefined
       if (!f) { bump(out.dropped, 'file_unknown'); continue }
       // A line from a PDF names a page that was read, or it is dropped: a pointer to a page
-      // the model never saw would open the owner on the wrong words (spec §4.4, I3).
-      const page = f.pages ? r.page : undefined
-      if (f.pages && (typeof page !== 'number' || !f.pages.includes(page))) { bump(out.dropped, 'page_unknown'); continue }
+      // the model never saw would open the owner on the wrong words (spec §4.4, I3). A CALL
+      // line is never dropped for its page: it is kept pointing at the file with no page, so a
+      // missing page number never becomes "When to call: not written down" (adversarial pass 1).
+      const pageOk = f.pages && typeof r.page === 'number' && f.pages.includes(r.page)
+      if (f.pages && !pageOk && kind !== 'call') { bump(out.dropped, 'page_unknown'); continue }
+      const page = pageOk ? r.page as number : undefined
       const quote = quoteRaw.trim()
       if (quote.length < MIN_QUOTE) { bump(out.dropped, 'quote_short'); continue }
       if (quote.length > MAX_QUOTE) { bump(out.dropped, 'quote_long'); continue }
@@ -364,6 +367,35 @@ export function parseQuestions(raw: unknown): QuestionRow[] {
       answer: typeof r.answer === 'string' && r.answer.trim().length > 0 ? r.answer : null,
       asked: typeof r.asked_at === 'string' && r.asked_at.length > 0,
     })
+  }
+  return out
+}
+
+/**
+ * I4 on every file's transcription. A PDF's pages are scanned JOINED, in page order, so a
+ * call span cut by a page break ("let us | know.") is still one span; a match points at the
+ * page its sentence starts on. Whitespace is flattened to spaces one for one first, so a
+ * phrase wrapped onto a new line ("let us\nknow.") is still matched, and offsets hold
+ * (adversarial pass 1 on CUL-3029). Text with no page is scanned after the pages. Pure.
+ */
+export function scanFileTexts(texts: Iterable<FileText>, existing: readonly StoredLine[]): StoredLine[] {
+  const byDoc = new Map<string, FileText[]>()
+  for (const t of texts) byDoc.set(t.document_id, [...(byDoc.get(t.document_id) ?? []), t])
+  let out: StoredLine[] = []
+  for (const [documentId, parts] of byDoc) {
+    const ordered = [...parts].sort((a, b) => (a.page ?? Number.MAX_SAFE_INTEGER) - (b.page ?? Number.MAX_SAFE_INTEGER))
+    let joined = ''
+    const starts: { at: number; page?: number }[] = []
+    for (const p of ordered) {
+      if (joined.length > 0) joined += ' '
+      starts.push({ at: joined.length, page: p.page })
+      joined += p.text.replace(/\s/g, ' ')
+    }
+    for (const m of scanCallConditions(joined)) {
+      let page: number | undefined
+      for (const s of starts) if (s.at <= m.sentenceStart) page = s.page
+      out = [...out, ...fileCallLines(documentId, [m], joined, [...existing, ...out], page)]
+    }
   }
   return out
 }
