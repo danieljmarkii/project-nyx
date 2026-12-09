@@ -9,7 +9,7 @@ import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.t
 import {
   COPY, drawSummary, type FileInfo, fileLines, PDF_FACTS_LOST, pdfFactsLostGap, pdfLabel, pdfUnscanned,
 } from './draw.ts'
-import type { PdfInfo } from './pdf.ts'
+import { type PdfInfo, PDF_PAGES_READ } from './pdf.ts'
 import type { StoredLine } from './validate.ts'
 
 function pdf(over: Partial<PdfInfo> = {}): PdfInfo {
@@ -68,4 +68,13 @@ Deno.test('CUL-3073: a page-less line from a fact-less PDF says it was read from
     [{ kind: 'found', source: 'file', document_id: 'a', quote: 'ANALYTE 4.9', unchecked: true } as StoredLine],
   )
   assertEquals(s.files[0].lines[0].note, COPY.fromPdf)
+})
+
+Deno.test('CUL-3073 adv 2: the read cap is 10; raising it needs the stored entries and the lost-facts gap to move with it', () => {
+  // A stored entry carries pages_read = min(page_count, cap) for the cap it was written under,
+  // and pdfInfoOf checks it against today's cap; pdfFactsLostGap names pages past today's cap.
+  // Raise PDF_PAGES_READ and older summaries would say "past page 20" over a read that stopped
+  // at 10. Change this test only alongside a manifest version that keeps each entry's own cap.
+  assertEquals(PDF_PAGES_READ, 10)
+  assertEquals(pdfFactsLostGap('Lab results'), 'Lab results, any pages past page 10')
 })
