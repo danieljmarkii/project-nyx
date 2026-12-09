@@ -106,3 +106,12 @@ it('CUL-3063: a failed read never claims the words were removed', async () => {
   expect((await findByTestId('source-reopen')).props.children).toBe('Open this line from the summary again.');
   expect(queryByTestId('source-removed')).toBeNull();
 });
+
+it('CUL-3063: a failed read still opens a question the visit page holds', async () => {
+  mockBookingsFail = true;
+  mockParams = { h: stashLine('v1', { heading: 'Your questions', text: 'Is the itch seasonal?', pointer: { source: 'question', question_id: 'q1' } }, false) };
+  const { findByText, queryByTestId } = render(<SourceScreen />);
+  expect(await findByText('Is the itch seasonal?')).toBeTruthy();
+  expect(queryByTestId('source-removed')).toBeNull();
+  expect(queryByTestId('source-reopen')).toBeNull();
+});
