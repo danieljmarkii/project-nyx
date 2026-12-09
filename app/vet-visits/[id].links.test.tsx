@@ -99,6 +99,8 @@ jest.mock('../../lib/vetVisits', () => {
     readAttachCandidates: (...a: unknown[]) => mockCandidates(...a),
     attachToVisit: (...a: unknown[]) => mockAttach(...a),
     takeOffVisit: (...a: unknown[]) => mockTakeOff(...a),
+    // CUL-3037: the take off reads the origin first so its Undo can put it back.
+    readVisitOrigin: async () => null,
     readMoveTargets: jest.fn(async () => []),
   };
 });
