@@ -45,9 +45,12 @@
 //
 // Blind spots, stated (C-38): a file whose BYTES were replaced under the same key is not detected
 // here (summarize-visit's read action is the one place that re-hashes bytes); Ask quotes no file
-// line. Visits are matched by the stored DATE (`visited_at` is a DATE, 001), so of two visits on
-// one day the one first in the newest-first order (the higher id) is read, and every other visit
-// that day is named beside it. A screen is words: a reassurance phrased in none of them reaches the
+// line. Visits are matched by the stored DATE (`visited_at` is a DATE, 001), so every visit on the
+// day is read and merged into one result under that date (CUL-3056); each line and pointer keeps
+// its own visit id, and every other visit that day is still named beside it. A visit with no
+// summary (on the day, or any later one) gets I4's scan of its notes and noted answers; a hit is a
+// plain call line for the owner, never a door (there is no summary to open) and never the model's.
+// A screen is words: a reassurance phrased in none of them reaches the
 // model, which is why the prose may not restate a line and every quote carries the caveat.
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -136,6 +139,9 @@ export interface VisitRecallResult {
 export interface VisitCallPointer {
   visit_id: string
   text: string
+  /** False for a visit with no summary (CUL-3056): its line renders as plain text, since a door
+   *  opens the visit's summary and there is none. Absent means a door. */
+  door?: false
 }
 
 // ── Pure ────────────────────────────────────────────────────────────────────────────────
@@ -161,6 +167,8 @@ export const VISIT_COPY = {
   sameDayNoSummary: (d: string) => `There's another visit on ${d}, with no summary yet.`,
   sameDayWithSummary: (d: string) => `There's another visit on ${d}, with its own summary.`,
   paperwork: (d: string) => `The paperwork from the visit on ${d} has a call instruction. Open the visit's summary to read it.`,
+  noSummaryNotesCall: (d: string) => `The notes from the visit on ${d} have a call instruction. Open the visit to read them.`,
+  noSummaryAnswerCall: (d: string) => `An answer noted at the visit on ${d} has a call instruction. Open the visit to read it.`,
   notesCall: (d: string) => `The notes from the visit on ${d} have a call instruction I can't show here. Open the visit's summary to read it.`,
   answerCall: (d: string) => `An answer noted at the visit on ${d} has a call instruction. Open the visit's summary to read it.`,
   withheld: (d: string) => `Some of what was written at the visit on ${d} isn't shown here. Open the visit's summary to read all of it.`,
@@ -172,8 +180,9 @@ export const VISIT_COPY = {
 
 export interface VisitListRow { id: string; visited_at: string }
 
-/** Which visit a call is about: the one on `visitedOn` (the latest that day), else the latest
- *  visit that HAS a summary, else the latest visit. `visits` is newest first. */
+/** Which visit a call is about: the one on `visitedOn` (the first that day; readVisitRecall then
+ *  reads every other visit that day too), else the latest visit that HAS a summary, else the latest
+ *  visit. `visits` is newest first. */
 export function pickVisit(
   visits: readonly VisitListRow[],
   summarized: ReadonlySet<string>,
@@ -352,15 +361,18 @@ export function buildVisitBlock(results: readonly VisitRecallResult[], pickedIds
   }
   const caveats = [...new Set(quotes.map((q) => q.visitedLabel))]
     .map((d) => VISIT_COPY.caveat(d, petName))
-  const pointers: VisitCallPointer[] = []
+  const calls: VisitCallPointer[] = []
   const seenPointer = new Set<string>()
   for (const p of results.flatMap((r) => r.pointers ?? [])) {
     const key = `${p.visit_id}\u0000${p.text}`
     if (seenPointer.has(key)) continue
     seenPointer.add(key)
-    pointers.push(p)
+    calls.push(p)
   }
-  const notes = [...new Set([...pointers.map((p) => p.text), ...caveats, ...results.flatMap((r) => r.notes)])]
+  // Every call line leads the notes; only a door is a pointer (CUL-3056: a visit with no summary
+  // has no summary to open, so its line is plain text).
+  const pointers = calls.filter((p) => p.door !== false).map((p) => ({ visit_id: p.visit_id, text: p.text }))
+  const notes = [...new Set([...calls.map((p) => p.text), ...caveats, ...results.flatMap((r) => r.notes)])]
   return { quotes, notes, pointers }
 }
 
@@ -404,9 +416,154 @@ export function assembleQuestions(
 
 const DATE_PARAM = /^\d{4}-\d{2}-\d{2}$/
 
+/** One visit's share of a call. A day can hold several visits (CUL-3056); each is read the same way
+ *  and the parts merge into the one result the tool returns. */
+interface VisitPart {
+  status: 'summary' | 'no_summary' | 'out_of_date'
+  calls: AskVisitLine[]
+  lines: AskVisitLine[]
+  paperworkCall: boolean
+  /** Fixed lines the model may see too. */
+  notes: string[]
+  pointers: VisitCallPointer[]
+}
+
+/** A visit's current words, for hashing, quote search and I4's scan only (header). Null: the read
+ *  failed or the visit is gone, which the caller turns into `unavailable`. */
+interface VisitText {
+  notesText: string | null
+  answers: string[]
+  questions: QuestionRow[]
+  questionFields: string[]
+  appointmentId: string | null
+}
+
+async function readVisitText(client: SupabaseClient, petId: string, visitId: string): Promise<VisitText | null> {
+  // visit-read: anyContact — the visits already picked by date, whatever their channel; their words are hashed and scanned, never sent
+  const v = await client
+    .from('vet_visits')
+    .select('notes, questions')
+    .eq('id', visitId)
+    .eq('pet_id', petId)
+    .is('deleted_at', null)
+    .maybeSingle()
+  if (v.error || !v.data) return null
+  const visitText = v.data as { notes?: unknown; questions?: unknown }
+  const bookingsPull = await fetchAll<{ id: string; questions: unknown; scheduled_at: string }>('vet_appointments', (r) => r.id, (from, to) =>
+    client
+      .from('vet_appointments')
+      .select('id, questions, scheduled_at', { count: 'exact' })
+      .eq('vet_visit_id', visitId)
+      .eq('pet_id', petId)
+      .is('deleted_at', null)
+      .order('scheduled_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, to))
+  if (!bookingsPull.complete) return null
+  const q = assembleQuestions(bookingsPull.rows, visitText.questions)
+  return {
+    notesText: typeof visitText.notes === 'string' && visitText.notes.length > 0 ? visitText.notes : null,
+    // I4 on the visit's current words, whatever the summary's state: answers are never quoted.
+    answers: q.questions.map((x) => x.answer).filter((a): a is string => typeof a === 'string'),
+    questions: q.questions,
+    questionFields: q.questionFields,
+    appointmentId: q.appointmentId,
+  }
+}
+
+/** A visit with no summary (CUL-3056): I4's scan over its notes and noted answers. Nothing of it
+ *  reaches the model; a hit is a call line for the owner. It is plain text, not a door: a door opens
+ *  the visit's summary, and this visit has none (`door: false`). */
+async function readUnsummarized(client: SupabaseClient, petId: string, visitId: string, label: string): Promise<VisitPart | null> {
+  const t = await readVisitText(client, petId, visitId)
+  if (!t) return null
+  const p = callPointers(t.notesText, t.answers, [])
+  return {
+    status: 'no_summary',
+    calls: [],
+    lines: [],
+    paperworkCall: false,
+    notes: [VISIT_COPY.noSummary(label)],
+    pointers: [
+      ...(p.notes ? [VISIT_COPY.noSummaryNotesCall(label)] : []),
+      ...(p.answers ? [VISIT_COPY.noSummaryAnswerCall(label)] : []),
+    ].map((text) => ({ visit_id: visitId, text, door: false as const })),
+  }
+}
+
+/** A visit with a summary: the freshness test, the screens and I4, as the header states. */
+async function readSummarized(client: SupabaseClient, petId: string, visitId: string, label: string, prefix: string): Promise<VisitPart | null> {
+  const s = await client
+    .from('vet_visit_summaries')
+    .select('lines, manifest')
+    .eq('vet_visit_id', visitId)
+    .eq('pet_id', petId)
+    .maybeSingle()
+  if (s.error) return null
+  const row = s.data as { lines?: unknown; manifest?: unknown } | null
+  // Removed between the two reads (a trigger fired): there is no summary now, so its words get
+  // I4's scan like any visit without one.
+  if (!row) return readUnsummarized(client, petId, visitId, label)
+  const stored = (Array.isArray(row.lines) ? row.lines : []) as StoredLine[]
+  const manifest = (row.manifest && typeof row.manifest === 'object' ? row.manifest : {}) as Manifest
+
+  // The freshness reads: text for hashing and quote search only (header).
+  const t = await readVisitText(client, petId, visitId)
+  if (!t) return null
+  const filesPull = await fetchAll<{ id: string; document_group_id: string; mime_type: string; created_at: string }>('vet_documents', (r) => r.id, (from, to) =>
+    client
+      .from('vet_documents')
+      .select('id, document_group_id, mime_type, created_at', { count: 'exact' })
+      .eq('vet_visit_id', visitId)
+      .eq('pet_id', petId)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(from, to))
+  if (!filesPull.complete) return null
+
+  const pointerNotes = (calls: readonly AskVisitLine[], paperworkCall: boolean, screenedCall = false): VisitCallPointer[] => {
+    const p = callPointers(t.notesText, t.answers, calls)
+    return [
+      ...(paperworkCall ? [VISIT_COPY.paperwork(label)] : []),
+      ...(p.notes || screenedCall ? [VISIT_COPY.notesCall(label)] : []),
+      ...(p.answers ? [VISIT_COPY.answerCall(label)] : []),
+    ].map((text) => ({ visit_id: visitId, text }))
+  }
+  const whole = projectLines(stored, visitId)
+  const outOfDate = (): VisitPart => ({
+    status: 'out_of_date',
+    calls: [],
+    lines: [],
+    paperworkCall: whole.paperworkCall,
+    notes: [VISIT_COPY.outOfDate(label)],
+    // Nothing is quoted, so any stored call (clean or screened) is a pointer here.
+    pointers: pointerNotes([], whole.paperworkCall, whole.screenedCall || whole.calls.length > 0),
+  })
+  if (quotesGone(stored, { notes: t.notesText, questionFields: t.questionFields })) return outOfDate()
+  const linked = filesPull.rows.map((f) => ({ ...f, title: null, kind: '', storage_path: '', page_index: 0 }) as FileRow)
+  const stale = judgeStale(manifest, {
+    appointmentId: t.appointmentId,
+    linked,
+    hashes: { notes: await hashText(t.notesText ?? ''), questions: await hashText(JSON.stringify(t.questions)) },
+  }, () => '', sendable)
+  if (stale) return outOfDate()
+
+  const p = projectLines(stored, visitId, prefix)
+  return {
+    status: 'summary',
+    calls: p.calls,
+    lines: p.lines,
+    paperworkCall: p.paperworkCall,
+    notes: p.withheld > 0 ? [VISIT_COPY.withheld(label)] : [],
+    pointers: pointerNotes(p.calls, p.paperworkCall, p.screenedCall),
+  }
+}
+
 /**
- * One visit's summary, as Ask may see it. `visitedOn` is the model's optional 'YYYY-MM-DD'.
- * Never throws: every failure is `unavailable`.
+ * The visit asked about, as Ask may see it: every visit on its day (CUL-3056), merged into one
+ * result. `visitedOn` is the model's optional 'YYYY-MM-DD'. Never throws: every failure, on any
+ * visit read, is `unavailable`.
  */
 export async function readVisitRecall(
   client: SupabaseClient,
@@ -449,103 +606,52 @@ export async function readVisitRecall(
     const target = pickVisit(visits, summarized, visitedOn)
     if (!target) return emptyResult('no_visit', [VISIT_COPY.noVisitThatDay(visitLabel(visitedOn ?? '', nowMs))])
     const label = visitLabel(target.visited_at, nowMs)
-    const base = { kind: 'visit_summary' as const, visitId: target.id, visitedOn: target.visited_at, visitedLabel: label, paperworkCall: false }
-    const later = laterVisitNotes(visits, target, summarized, nowMs)
-    if (!summarized.has(target.id)) {
-      return { ...base, status: 'no_summary', calls: [], lines: [], notes: [VISIT_COPY.noSummary(label), ...later] }
+
+    // Every visit on the day, the picked one first (CUL-3056: a same-day sibling is read, never
+    // only named). Same date, same label; each line and pointer keeps its own visit id.
+    const day = [target, ...visits.filter((v) => v.id !== target.id && v.visited_at === target.visited_at)]
+    const parts: VisitPart[] = []
+    for (const [k, v] of day.entries()) {
+      const prefix = k === 0 ? `v${callIndex}` : `v${callIndex}s${k}`
+      const part = summarized.has(v.id)
+        ? await readSummarized(client, petId, v.id, label, prefix)
+        : await readUnsummarized(client, petId, v.id, label)
+      if (!part) return UNAVAILABLE
+      parts.push(part)
     }
 
-    const s = await client
-      .from('vet_visit_summaries')
-      .select('lines, manifest')
-      .eq('vet_visit_id', target.id)
-      .eq('pet_id', petId)
-      .maybeSingle()
-    if (s.error) return UNAVAILABLE
-    const row = s.data as { lines?: unknown; manifest?: unknown } | null
-    // Removed between the two reads (a trigger fired): there is no summary now.
-    if (!row) return { ...base, status: 'no_summary', calls: [], lines: [], notes: [VISIT_COPY.noSummary(label), ...later] }
-    const stored = (Array.isArray(row.lines) ? row.lines : []) as StoredLine[]
-    const manifest = (row.manifest && typeof row.manifest === 'object' ? row.manifest : {}) as Manifest
-
-    // The freshness reads: text for hashing and quote search only (header).
-    // visit-read: anyContact — the one visit already picked above, whatever its channel
-    const v = await client
-      .from('vet_visits')
-      .select('notes, questions')
-      .eq('id', target.id)
-      .eq('pet_id', petId)
-      .is('deleted_at', null)
-      .maybeSingle()
-    if (v.error || !v.data) return UNAVAILABLE
-    const visitText = v.data as { notes?: unknown; questions?: unknown }
-    const bookingsPull = await fetchAll<{ id: string; questions: unknown; scheduled_at: string }>('vet_appointments', (r) => r.id, (from, to) =>
-      client
-        .from('vet_appointments')
-        .select('id, questions, scheduled_at', { count: 'exact' })
-        .eq('vet_visit_id', target.id)
-        .eq('pet_id', petId)
-        .is('deleted_at', null)
-        .order('scheduled_at', { ascending: false })
-        .order('id', { ascending: false })
-        .range(from, to))
-    if (!bookingsPull.complete) return UNAVAILABLE
-    const filesPull = await fetchAll<{ id: string; document_group_id: string; mime_type: string; created_at: string }>('vet_documents', (r) => r.id, (from, to) =>
-      client
-        .from('vet_documents')
-        .select('id, document_group_id, mime_type, created_at', { count: 'exact' })
-        .eq('vet_visit_id', target.id)
-        .eq('pet_id', petId)
-        .is('deleted_at', null)
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
-        .range(from, to))
-    if (!filesPull.complete) return UNAVAILABLE
-
-    const notesText = typeof visitText.notes === 'string' && visitText.notes.length > 0 ? visitText.notes : null
-    const q = assembleQuestions(bookingsPull.rows, visitText.questions)
-    // I4 on the visit's current words, whatever the summary's state: answers are never quoted.
-    const answers = q.questions.map((x) => x.answer).filter((a): a is string => typeof a === 'string')
-    const pointerNotes = (calls: readonly AskVisitLine[], paperworkCall: boolean, screenedCall = false): VisitCallPointer[] => {
-      const p = callPointers(notesText, answers, calls)
-      return [
-        ...(paperworkCall ? [VISIT_COPY.paperwork(label)] : []),
-        ...(p.notes || screenedCall ? [VISIT_COPY.notesCall(label)] : []),
-        ...(p.answers ? [VISIT_COPY.answerCall(label)] : []),
-      ].map((text) => ({ visit_id: target.id, text }))
+    // Every later visit with no summary gets I4's scan too (CUL-3056): named beside the one read,
+    // its call instruction is drawn rather than hidden behind "no summary yet". Oldest first, the
+    // order laterVisitNotes names them in. A later visit WITH a summary is named and readable by
+    // its own call.
+    const laterPointers: VisitCallPointer[] = []
+    const laterUnsummarized = visits.filter((v) => v.visited_at > target.visited_at && !summarized.has(v.id)).reverse()
+    for (const v of laterUnsummarized) {
+      const part = await readUnsummarized(client, petId, v.id, visitLabel(v.visited_at, nowMs))
+      if (!part) return UNAVAILABLE
+      laterPointers.push(...part.pointers)
     }
-    const whole = projectLines(stored, target.id)
-    const outOfDate = (): VisitRecallResult => ({
-      ...base,
-      status: 'out_of_date',
-      calls: [],
-      lines: [],
-      paperworkCall: whole.paperworkCall,
-      notes: [VISIT_COPY.outOfDate(label), ...later],
-      // Nothing is quoted, so any stored call (clean or screened) is a pointer here.
-      pointers: pointerNotes([], whole.paperworkCall, whole.screenedCall || whole.calls.length > 0),
-    })
-    if (quotesGone(stored, { notes: notesText, questionFields: q.questionFields })) return outOfDate()
-    const linked = filesPull.rows.map((f) => ({ ...f, title: null, kind: '', storage_path: '', page_index: 0 }) as FileRow)
-    const stale = judgeStale(manifest, {
-      appointmentId: q.appointmentId,
-      linked,
-      hashes: { notes: await hashText(notesText ?? ''), questions: await hashText(JSON.stringify(q.questions)) },
-    }, () => '', sendable)
-    if (stale) return outOfDate()
 
-    const p = projectLines(stored, target.id, `v${callIndex}`)
+    const [first, ...siblings] = parts
+    const status: VisitStatus = parts.some((p) => p.status === 'summary') ? 'summary' : first.status
+    const pointers = [...parts.flatMap((p) => p.pointers), ...laterPointers]
     return {
-      ...base,
-      status: 'summary',
-      calls: p.calls,
-      lines: p.lines,
-      paperworkCall: p.paperworkCall,
-      notes: [
-        ...(p.withheld > 0 ? [VISIT_COPY.withheld(label)] : []),
-        ...later,
-      ],
-      pointers: pointerNotes(p.calls, p.paperworkCall, p.screenedCall),
+      kind: 'visit_summary',
+      status,
+      visitId: target.id,
+      visitedOn: target.visited_at,
+      visitedLabel: label,
+      calls: parts.flatMap((p) => p.calls),
+      lines: parts.flatMap((p) => p.lines),
+      paperworkCall: parts.some((p) => p.paperworkCall),
+      notes: [...new Set([
+        ...first.notes,
+        // A sibling with no summary is already named by laterVisitNotes' same-day line.
+        ...siblings.flatMap((p) => (p.status === 'no_summary' ? [] : p.notes)),
+        ...laterVisitNotes(visits, target, summarized, nowMs),
+      ])],
+      // A lone visit with no summary and no call words reads exactly as before.
+      ...(pointers.length > 0 || status !== 'no_summary' ? { pointers } : {}),
     }
   } catch {
     return UNAVAILABLE
