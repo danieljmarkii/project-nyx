@@ -72,7 +72,7 @@ export type DayPlanOutcome =
   | { kind: 'kept' }
   | { kind: 'extended' }
   | { kind: 'ended' }
-  /** The visit is saved and the trial linked; the host opens the trial setup next. */
+  /** The visit is saved and the trial linked where the visit may claim it (CUL-3055); the host opens the trial setup next. */
   | { kind: 'switch_pending' }
   | { kind: 'extend_refused'; refusal: TrialWindowRefused }
   | { kind: 'end_refused'; refusal: TrialEndRefused; ownerReason: TrialStopReason | 'completed' }
@@ -208,7 +208,8 @@ async function applyPlan(
     // A choice that does not fit the trial is never written, link included: an end day
     // before the trial began or after today would put an impossible date on a clinical page.
     if (!planFitsTrial(plan, running.startedAt, now)) return { kind: 'not_written' };
-    // The link first, for every verdict: the trial was talked about at this visit.
+    // The link first, for every verdict: the trial was talked about at this visit. It lands
+    // only where the visit may claim the trial and nothing linked it first (CUL-3055).
     await linkTrialToVisit(plan.trialId, visitId);
     switch (plan.verdict) {
       case 'keep':

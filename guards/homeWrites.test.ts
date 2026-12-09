@@ -193,7 +193,7 @@ const NOT_RECORD_WRITES: Record<string, string> = {
  * screens write in exactly those shapes. The first regex saw none of them.
  */
 const RAW_MUTATION =
-  /\b(INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE\s+(?:OR\s+\w+\s+)?[\w.${}]+\s+SET|DELETE\s+FROM)\b/i;
+  /\b(INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE\s+(?:OR\s+\w+\s+)?[\w.${}[\]]+\s+SET|DELETE\s+FROM)\b/i;
 
 /**
  * The two write classes Home carries, keyed by the file that owns each.
@@ -1087,6 +1087,16 @@ describe('the derived write helpers (CUL-1154)', () => {
       'updateMealFood', 'updateDoseAdherence', 'updateDoseHowGiven', 'startDietTrial',
       'endActiveTrial', 'addTrialFood', 'archiveFood', 'linkCourseToVisit', 'softDeleteVetDocument',
     ]) {
+      expect([helper, names.has(helper)]).toEqual([helper, true]);
+    }
+  });
+
+  it('sees a write through an indexed table name, `UPDATE ${LINK_TABLE[kind]} SET` (CUL-3055)', () => {
+    // The visit link writers share one compare-and-set whose table is a lookup. The
+    // pattern stopped at `[`, so the helper read as no write at all, and with it every
+    // caller: attach, take off, move and, once it routed there, *Keep*'s link.
+    const names = liveWriters().names;
+    for (const helper of ['attachToVisit', 'takeOffVisit', 'moveToVisit', 'linkTrialToVisit']) {
       expect([helper, names.has(helper)]).toEqual([helper, true]);
     }
   });
