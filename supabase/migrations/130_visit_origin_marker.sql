@@ -55,15 +55,21 @@
 -- makes the origin follow the link:
 --   * the link ends NULL                        -> the origin is NULL;
 --   * UPDATE, the link changed, and the same write did not change the origin
---                                               -> the origin is NULL.
+--                                               -> the origin is NULL;
+--   * UPDATE, the link did not change, and the write sent no origin
+--                                               -> the stored origin stays.
+-- An origin leaves only with its link. The third rule is the reviewer's F1
+-- (2026-12-09): a stale phone's whole row, or 128 restoring the stored link
+-- under a stale one, would otherwise drop the origin while the course stays
+-- on the visit, and under the S4 split a lost origin is the quiet direction.
 -- A write that changes both (PR-15 adding a course to a visit with its
 -- origin, or Undo clearing both) keeps what it sent. The CHECK is then
 -- unreachable through these paths and stays as the floor for any path that
 -- skips triggers.
 --
--- Last write wins, as on every synced column: a stale phone that sends the
--- whole old row (link and origin as they were) restores both. That is the
--- shipped behaviour of vet_visit_id itself, unchanged here.
+-- Otherwise last write wins, as on every synced column: a stale phone that
+-- sends the whole old row (link and origin as they were) restores both. That
+-- is the shipped behaviour of vet_visit_id itself, unchanged here.
 --
 -- ORDER. Row triggers of one timing fire in name order (byte order). Today's
 -- BEFORE triggers on these tables (production, read 2026-12-09):
@@ -103,6 +109,12 @@
 --     read of the dose log (CUL-3054), never stored here.
 --   * An origin set on a row whose link is unchanged (a row already linked by
 --     hand) is accepted. PR-15 decides whether a proposal ever does that.
+--   * An origin cannot be cleared while the link stays: a write that sends
+--     NULL with the same link keeps the stored origin. Undo and take off clear
+--     the link too, so no writer needs it. Swapping one value for the other
+--     with the link unchanged is accepted.
+--   * An origin sent on a row with no link is dropped without an error
+--     (first rule). PR-15's writer sends the link and the origin together.
 --   * The primary key is not frozen (125, 126, 128 state the same).
 --
 -- ------------------------------------------------------------
@@ -172,6 +184,16 @@ BEGIN
     NEW.visit_origin := NULL;
   END IF;
 
+  -- The link stands and the write sent no origin: keep the stored one. An
+  -- origin leaves only with its link (Undo, take off, move). Without this a
+  -- stale phone's whole row, or 128 restoring the stored link under a stale
+  -- one, would drop the origin while the course stays on the visit.
+  IF TG_OP = 'UPDATE'
+     AND NEW.vet_visit_id IS NOT DISTINCT FROM OLD.vet_visit_id
+     AND NEW.visit_origin IS NULL THEN
+    NEW.visit_origin := OLD.visit_origin;
+  END IF;
+
   RETURN NEW;
 END;
 $$;
@@ -180,7 +202,7 @@ REVOKE ALL ON FUNCTION public.visit_origin_follows_link() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.visit_origin_follows_link() FROM anon, authenticated;
 
 COMMENT ON FUNCTION public.visit_origin_follows_link() IS
-  'CUL-3035 (130), bound to medications and diet_trials: keeps visit_origin from outliving or travelling with vet_visit_id. Clears the origin when the link ends NULL, and on UPDATE when the link changed while the origin was sent unchanged. A write that changes both keeps both. Bound under trg_<table>_zz_visit_origin so it fires after every other BEFORE trigger on the table (128''s release included) and sees the final link. Reads no other row and raises nothing, so SECURITY INVOKER; search_path pinned to ''''; EXECUTE revoked from PUBLIC/anon/authenticated.';
+  'CUL-3035 (130), bound to medications and diet_trials: keeps visit_origin from outliving or travelling with vet_visit_id. Clears the origin when the link ends NULL, and on UPDATE when the link changed while the origin was sent unchanged; keeps the stored origin on UPDATE when the link is unchanged and no origin was sent. A write that changes both keeps both. Bound under trg_<table>_zz_visit_origin so it fires after every other BEFORE trigger on the table (128''s release included) and sees the final link. Reads no other row and raises nothing, so SECURITY INVOKER; search_path pinned to ''''; EXECUTE revoked from PUBLIC/anon/authenticated.';
 
 -- `zz_` sorts each after the table's other BEFORE triggers. See the header.
 CREATE TRIGGER trg_medications_zz_visit_origin

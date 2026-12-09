@@ -16,6 +16,7 @@ mutants=(
   'the trigger fires before the others|s/_zz_visit_origin/_aa_visit_origin/g'
   'the trigger is UPDATE only|s/BEFORE INSERT OR UPDATE ON public\.(\w+)/BEFORE UPDATE ON public.$1/g'
   'the trigger is INSERT only|s/BEFORE INSERT OR UPDATE ON public\.(\w+)/BEFORE INSERT ON public.$1/g'
+  'an origin is dropped when the link stays and none is sent|s/NEW\.visit_origin := OLD\.visit_origin;/NULL;/'
   'no trigger on medications|s/CREATE TRIGGER trg_medications_zz_visit_origin.*?;\n//s'
   'no trigger on diet_trials|s/CREATE TRIGGER trg_diet_trials_zz_visit_origin.*?;\n//s'
   'no needs-link CHECK|s/\n  ADD CONSTRAINT \w+_visit_origin_needs_link\n    CHECK \(visit_origin IS NULL OR vet_visit_id IS NOT NULL\)//g'

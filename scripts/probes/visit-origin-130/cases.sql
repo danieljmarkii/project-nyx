@@ -44,11 +44,14 @@ END;
 $$;
 
 -- Account A: pet a1 with live visits L and M and a visit D deleted after the
--- seed; pet a2 with live visit P.
-INSERT INTO auth.users (id) VALUES ('aaaaaaaa-0000-4000-8000-000000000001');
+-- seed; pet a2 with live visit P. Account B: pet b1 and its own unlinked row,
+-- for the cross-account cases (C-31's shape).
+INSERT INTO auth.users (id) VALUES ('aaaaaaaa-0000-4000-8000-000000000001'),
+  ('bbbbbbbb-0000-4000-8000-000000000002');
 INSERT INTO public.pets (id, user_id) VALUES
   ('aaaaaaaa-0000-4000-8000-0000000000a1', 'aaaaaaaa-0000-4000-8000-000000000001'),
-  ('aaaaaaaa-0000-4000-8000-0000000000a2', 'aaaaaaaa-0000-4000-8000-000000000001');
+  ('aaaaaaaa-0000-4000-8000-0000000000a2', 'aaaaaaaa-0000-4000-8000-000000000001'),
+  ('bbbbbbbb-0000-4000-8000-0000000000b1', 'bbbbbbbb-0000-4000-8000-000000000002');
 INSERT INTO public.vet_visits (id, pet_id) VALUES
   ('aaaaaaaa-1111-4000-8000-00000000011e', 'aaaaaaaa-0000-4000-8000-0000000000a1'),  -- L
   ('aaaaaaaa-1111-4000-8000-0000000000aa', 'aaaaaaaa-0000-4000-8000-0000000000a1'),  -- M
@@ -62,7 +65,7 @@ INSERT INTO probe_tables VALUES ('medications', '0b'), ('diet_trials', '0c');
 -- summary; n1 unlinked; x1 a new id no row holds.
 CREATE FUNCTION rid(tag text, kind text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
   SELECT ('aaaaaaaa-2222-4000-8000-0000000' || tag
-          || CASE kind WHEN 'o1' THEN '01' WHEN 'o2' THEN '02' WHEN 'n1' THEN '03' ELSE '04' END || '0')::uuid
+          || CASE kind WHEN 'o1' THEN '01' WHEN 'o2' THEN '02' WHEN 'n1' THEN '03' WHEN 'b1' THEN '05' ELSE '04' END || '0')::uuid
 $$;
 
 -- The phone's whole-row upsert (lib/sync.ts). `origin` NULL means a build
@@ -86,6 +89,7 @@ DO $$ DECLARE pt probe_tables; BEGIN
     EXECUTE up(pt.tbl, rid(pt.tag, 'o1'), 'aaaaaaaa-0000-4000-8000-0000000000a1', quote_literal('aaaaaaaa-1111-4000-8000-00000000011e'), quote_literal('summary_made'), 'o1');
     EXECUTE up(pt.tbl, rid(pt.tag, 'o2'), 'aaaaaaaa-0000-4000-8000-0000000000a1', quote_literal('aaaaaaaa-1111-4000-8000-000000000dea'), quote_literal('summary_added'), 'o2');
     EXECUTE up(pt.tbl, rid(pt.tag, 'n1'), 'aaaaaaaa-0000-4000-8000-0000000000a1', 'NULL', 'NULL', 'n1');
+    EXECUTE up(pt.tbl, rid(pt.tag, 'b1'), 'bbbbbbbb-0000-4000-8000-0000000000b1', 'NULL', 'NULL', 'b1');
   END LOOP;
 END $$;
 UPDATE public.vet_visits SET deleted_at = '2026-12-01T09:00:00Z'
@@ -102,12 +106,13 @@ DECLARE
   M  constant text := 'aaaaaaaa-1111-4000-8000-0000000000aa';
   D  constant text := 'aaaaaaaa-1111-4000-8000-000000000dea';
   P  constant text := 'aaaaaaaa-1111-4000-8000-0000000000a2';
-  o1 uuid; o2 uuid; n1 uuid; x1 uuid;
+  o1 uuid; o2 uuid; n1 uuid; x1 uuid; b1 uuid;
+  B  constant uuid := 'bbbbbbbb-0000-4000-8000-000000000002';
   au constant text := 'authenticated';
 BEGIN
   FOR pt IN SELECT * FROM probe_tables LOOP
     t := pt.tbl;
-    o1 := rid(pt.tag, 'o1'); o2 := rid(pt.tag, 'o2'); n1 := rid(pt.tag, 'n1'); x1 := rid(pt.tag, 'x1');
+    o1 := rid(pt.tag, 'o1'); o2 := rid(pt.tag, 'o2'); n1 := rid(pt.tag, 'n1'); x1 := rid(pt.tag, 'x1'); b1 := rid(pt.tag, 'b1');
 
     -- The seed itself.
     PERFORM probe(t, 'S1 seed: o1 holds L and summary_made', 'postgres', NULL, 'SELECT 1', o1, L, 'summary_made', 'ok');
@@ -151,6 +156,8 @@ BEGIN
       up(t, x1, a1, quote_literal(D), quote_literal('summary_made'), 'new'), x1, NULL, NULL, 'ok');
     PERFORM probe(t, 'W6d move o1 to deleted D with a new origin: 128 keeps L, origin as sent', au, A,
       format('UPDATE public.%I SET vet_visit_id = %L, visit_origin = %L WHERE id = %L', t, D, 'summary_added', o1), o1, L, 'summary_added', 'ok');
+    PERFORM probe(t, 'W6e stale link to deleted D sending no origin: 128 keeps L, origin kept (F1)', au, A,
+      format('UPDATE public.%I SET vet_visit_id = %L, visit_origin = NULL WHERE id = %L', t, D, o1), o1, L, 'summary_made', 'ok');
     -- The FK's ON DELETE SET NULL (a hard delete of the visit; clients hold none since 126).
     PERFORM probe(t, 'W7 FK SET NULL: origin follows, delete not refused', 'postgres', NULL,
       format('DELETE FROM public.vet_visits WHERE id = %L', L), o1, NULL, NULL, 'ok');
@@ -160,6 +167,19 @@ BEGIN
     PERFORM probe(t, 'W8b stale upsert restoring link and origin after a take off: both kept (LWW)', au, A,
       format('UPDATE public.%I SET vet_visit_id = NULL, visit_origin = NULL WHERE id = %L; ', t, o1)
       || up(t, o1, a1, quote_literal(L), quote_literal('summary_made'), 'stale'), o1, L, 'summary_made', 'ok');
+    PERFORM probe(t, 'W9 stale new-build upsert, link unchanged, no origin: origin kept (F1)', au, A,
+      up(t, o1, a1, quote_literal(L), 'NULL', 'stale'), o1, L, 'summary_made', 'ok');
+    PERFORM probe(t, 'W9b an origin cannot be cleared while the link stays', au, A,
+      format('UPDATE public.%I SET visit_origin = NULL WHERE id = %L', t, o1), o1, L, 'summary_made', 'ok');
+    -- Another account (C-31): one refusal, whatever A's visit is.
+    PERFORM probe(t, 'X1 B links its row to A''s live visit with an origin: refused', au, B,
+      format('UPDATE public.%I SET vet_visit_id = %L, visit_origin = %L WHERE id = %L', t, L, 'summary_made', b1), NULL, NULL, NULL, '23514');
+    PERFORM probe(t, 'X2 B links its row to A''s deleted visit with an origin: refused', au, B,
+      format('UPDATE public.%I SET vet_visit_id = %L, visit_origin = %L WHERE id = %L', t, D, 'summary_made', b1), NULL, NULL, NULL, '23514');
+    PERFORM probe(t, 'X3 B links its row to no visit at all with an origin: refused', au, B,
+      format('UPDATE public.%I SET vet_visit_id = %L, visit_origin = %L WHERE id = %L', t, 'aaaaaaaa-1111-4000-8000-0000000000ff', 'summary_made', b1), NULL, NULL, NULL, '23514');
+    PERFORM probe(t, 'X4 B writes the origin on A''s row: no row', au, B,
+      format('DO $x$ DECLARE n int; BEGIN UPDATE public.%I SET visit_origin = NULL, vet_visit_id = NULL WHERE id = %L; GET DIAGNOSTICS n = ROW_COUNT; IF n <> 0 THEN RAISE EXCEPTION %L; END IF; END $x$', t, o1, 'B reached A''s row'), o1, L, 'summary_made', 'ok');
     -- Ordinary edits never judge the row (C-38).
     PERFORM probe(t, 'E1 name edit on o1: origin kept', au, A,
       format('UPDATE public.%I SET name = %L WHERE id = %L', t, 'e', o1), o1, L, 'summary_made', 'ok');
@@ -181,6 +201,13 @@ BEGIN
       format('SET LOCAL session_replication_role = replica; UPDATE public.%I SET vet_visit_id = NULL WHERE id = %L', t, o1), NULL, NULL, NULL, '23514');
   END LOOP;
 END $$;
+
+-- C-31: the three cross-account refusals carry one message, with the visit
+-- id B sent masked, so none tells B whether A's visit exists or is deleted.
+INSERT INTO probe_results (tbl, label, want, got, msg)
+SELECT tbl, 'X5 X1-X3 carry one message', '1',
+       count(DISTINCT regexp_replace(msg, '[0-9a-f]{8}-[0-9a-f-]{27}', 'ID', 'g'))::text, ''
+  FROM probe_results WHERE label LIKE 'X_ B links%' GROUP BY tbl;
 
 -- Order: the origin trigger is the last BEFORE row trigger on each table,
 -- checked against this probe's bindings (production's names, 2026-12-09).
