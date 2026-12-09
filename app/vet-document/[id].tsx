@@ -239,6 +239,12 @@ export default function VetDocumentDetailScreen() {
     if (!detail) return;
     const p = detail.pages[index];
     if (!p) return;
+    // The owner chose a file: a summary line's landing request is spent (pm-feature-review B1).
+    // Left armed, a landing on a file still waiting for its address pulls the screen back to it
+    // on every page change, so offline the owner could never put another file on screen or send
+    // the one already on the phone, and the request would open its viewer by itself later.
+    fileRequest.current = null;
+    pdfPageRequest.current = null;
     setPage(index);
     // Not reachable yet (no bytes, no signed URL): the file is on screen, and its hero says
     // why it cannot open. Opening a viewer here would hand the owner a blank one.

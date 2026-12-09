@@ -420,6 +420,32 @@ describe('Files in this entry', () => {
     expect(lastPhotoViewer()).toEqual(expect.objectContaining({ visible: true, initialIndex: 1 }));
   });
 
+  it('landed offline on an uncached PDF 2, a tap on another file stays there and can send it', async () => {
+    (stageForShare as jest.Mock).mockReset().mockImplementation((_uri: string, name: string) => `file:///share/${name}`);
+    (Sharing.shareAsync as jest.Mock).mockReset();
+    mockDetail = buildVetDocumentDetail([photo('img-a', 0), pdfAt('pdf-b', 1), pdfAt('pdf-c', 2, false)]);
+    mockParams = paramsFrom(fileSourceHref({ source: 'file', document_id: 'pdf-c', page: 2 }, 'g1')!);
+    const { getByText, getByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    expect(getByText('Send page 3 of 3')).toBeTruthy();
+
+    await tap('PDF 1, pdf-b.pdf', getByLabelText);
+    expect(getByLabelText('PDF 1, pdf-b.pdf').props.accessibilityState).toEqual({ selected: true });
+    expect(getByText('Send page 2 of 3')).toBeTruthy();
+
+    await tap('Photo, Taken Dec 1', getByLabelText);
+    expect(lastPhotoViewer()).toEqual(expect.objectContaining({ visible: true, uris: ['file:///img-a.jpg'] }));
+    expect(getByText('Send page 1 of 3')).toBeTruthy();
+
+    // Back to PDF 1 and send it: the file on the phone goes out, not the one waiting on a signal.
+    await tap('PDF 1, pdf-b.pdf', getByLabelText);
+    await act(async () => { fireEvent.press(getByText('Send page 2 of 3')); });
+    await settle();
+    expect((stageForShare as jest.Mock).mock.calls).toEqual([['file:///pdf-b.pdf', 'pet-Bloodwork-2026-11-30-p2.pdf']]);
+    // The spent request never opens PDF 2's viewer by itself.
+    expect(opened().some((u) => u.includes('pdf-c'))).toBe(false);
+  });
+
   it('a file with no copy and no signal says so on its row, and opens no blank viewer', async () => {
     mockDetail = buildVetDocumentDetail([row('pdf-a', A), row('pdf-b', B, false)]);
     const { getByLabelText, getByText } = render(<VetDocumentDetailScreen />);
