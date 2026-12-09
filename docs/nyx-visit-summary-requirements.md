@@ -1,6 +1,6 @@
 # Visit summary: requirements
 
-**Version:** 1.1 · **Last Updated:** 2026-12-09 · 🌱 living
+**Version:** 1.2 · **Last Updated:** 2026-12-09 · 🌱 living
 **Status:** ruled for build, dark. One ruling open (§12).
 **Mock:** `docs/culprit-visit-summary-mockups.html` (round 5, exploratory). A build ready round is row 05's first deliverable.
 **Discovery:** `docs/visit-summary-discovery-2026-11.md` and the briefs it names in `docs/research/`. Rulings: [CUL-2782](https://linear.app/projectnyx/issue/CUL-2782).
@@ -135,7 +135,7 @@ The summary gains proposals. Each shows the words it came from and opens the rea
 
 - A proposal that matches something already on the record is labelled as already there.
 - A confirmed row carries an origin marker and a pointer to the visit. It holds no quote.
-- A course with no dose logged does not feed the care question or the correlation cap.
+- A course saved from a visit with no dose logged is excluded from correlation suppression and the tier cap, and kept for zero withholding and masking (`careContext`, `lib/maskingSpans.ts`), so "0 episodes" is never shown while a steroid could be on board. Re-ruled 2026-12-08 (S4 split, [CUL-3054](https://linear.app/projectnyx/issue/CUL-3054)) from "does not feed the care question or the correlation cap", whose protection held only for the quieting uses. "Saved from a visit" is `visit_origin = 'summary_made'`; a course added to the visit from a proposal confounds as before. "A dose logged" is a dose linked to the course, any date, not missed or refused. Behind `engines_v3_visit_origin` (PR-15).
 - Proposals are disabled while the summary is out of date.
 - Before build: a mock round the PM reacts to (this flow left the mock on 2026-11-29), then an `adversarial-reviewer` pass on each fact rule. This phase is the only place a misread can become a record.
 

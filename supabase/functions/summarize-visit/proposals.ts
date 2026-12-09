@@ -41,6 +41,7 @@
 
 import { sentenceEnd, sentenceStart } from './text.ts'
 import type { DrawnLine } from './draw.ts'
+import { medicineNameKey } from '../../../lib/medicineNameKey.ts'
 
 export interface Proposal {
   kind: 'medicine'
@@ -105,16 +106,9 @@ const DIAGNOSIS_NAMES = new Set([
 export const MAX_NAME = 40
 export const MAX_NAME_WORDS = 4
 
-/** Lower case, accents off, spaces collapsed, edge punctuation off: the key two spellings share. */
-export function nameKey(name: string): string {
-  return name
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[’']/g, "'")
-    .replace(/\s+/g, ' ')
-    .replace(/^[\s.,;:'"()-]+|[\s.,;:'"()-]+$/g, '')
-}
+/** Lower case, accents off, spaces collapsed, edge punctuation off: the key two spellings share
+ *  (lib/medicineNameKey.ts, the one the phone matches courses by). */
+export const nameKey = medicineNameKey
 
 /** A label that is a medicine's name and nothing else, or null. Refused, never trimmed. */
 export function isNameOnly(label: string | undefined): boolean {
