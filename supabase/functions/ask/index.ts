@@ -94,7 +94,21 @@ import {
   type ComponentDescriptor,
   type PhotoReadResult,
   type PhotoReadIncident,
+  modelTools,
+  VISIT_RULE,
 } from './answer.ts'
+// CUL-3032 (§6.6): the visit summary, read by visits.ts with this caller's own client. This file
+// names no vet table (guards/visitReaders.test.ts MUST_STAY_CLEAN).
+import {
+  ASK_VISIT_FLAG,
+  MAX_VISIT_CALLS_PER_MESSAGE,
+  buildVisitBlock,
+  readVisitRecall,
+  visitHeadline,
+  visitResultForModel,
+  type VisitRecallResult,
+} from './visits.ts'
+import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -246,7 +260,7 @@ interface LoopResult {
 // failure yields the honest llm_unavailable deflection (non-substantive). `alreadyCredited`
 // governs whether a substantive answer commits a new credit at the end (D9, decided by the
 // caller after this returns).
-async function runAskLoop(
+export async function runAskLoop(
   client: SupabaseClient,
   ctx: AskDataContext,
   question: string,
@@ -254,8 +268,21 @@ async function runAskLoop(
   generalEnabled: boolean,
   apiKey: string,
   model: string,
+  visit: { on: boolean; petId: string } = { on: false, petId: '' },
 ): Promise<LoopResult> {
+  const visitRecall = visit.on && visit.petId.length > 0
   const petName = ctx.petName
+  // CUL-3032: every visit read this turn, whole (pointers included), for the server-built block.
+  const visitResults: VisitRecallResult[] = []
+  let visitCalls = 0
+  // Every path out of the loop carries the visit block: a deflection keeps the fixed lines (a
+  // paperwork call pointer, a later visit) and never a quote.
+  // With no visit read the body is exactly what it was before this feature: no `visit` key.
+  const done = (body: AskAnswerBody): LoopResult => {
+    const { visit: v, ...rest } = body
+    if (visitResults.length === 0) return { body: rest }
+    return { body: v ? body : { ...rest, visit: buildVisitBlock(visitResults, [], petName) } }
+  }
   // Prior turns (last ~6, S2) as plain text — the server holds no transcript; the client
   // passes the in-memory context (D8). Each turn is DELIMITED data, never an instruction
   // (§5.4 / §6.3 — the question AND any quoted note are untrusted input).
@@ -291,25 +318,25 @@ async function runAskLoop(
         body: JSON.stringify({
           model,
           max_tokens: VISION_MAX_TOKENS,
-          system: generalEnabled ? GENERAL_SYSTEM_PROMPT : SYSTEM_PROMPT,
-          tools: MODEL_TOOLS,
+          system: (generalEnabled ? GENERAL_SYSTEM_PROMPT : SYSTEM_PROMPT) + (visitRecall ? VISIT_RULE : ''),
+          tools: modelTools(visitRecall),
           tool_choice: { type: 'any' }, // force a tool call each turn — never free prose
           messages,
         }),
       })
     } catch (err) {
       console.warn('ask: Claude fetch failed:', err instanceof Error ? err.message : String(err))
-      return { body: buildDeflection('llm_unavailable', petName) }
+      return done(buildDeflection('llm_unavailable', petName))
     }
     if (!res.ok) {
       console.warn(`ask: Claude API ${res.status}`)
-      return { body: buildDeflection('llm_unavailable', petName) }
+      return done(buildDeflection('llm_unavailable', petName))
     }
     const data = (await res.json()) as ClaudeResponse
     const blocks = (data.content ?? []).filter((b) => b.type === 'tool_use')
     if (blocks.length === 0) {
       // The model returned no tool call (shouldn't happen with tool_choice=any) → unsupported.
-      return { body: buildDeflection('unsupported', petName) }
+      return done(buildDeflection('unsupported', petName))
     }
 
     // Terminal tools win: if the model asked to answer or decline, handle that now.
@@ -318,12 +345,10 @@ async function runAskLoop(
       if (terminal.name === 'decline') {
         const reason = String((terminal.input?.reason as string) ?? 'unsupported')
         const clarifier = typeof terminal.input?.clarifier === 'string' ? (terminal.input.clarifier as string) : null
-        return { body: buildDeflection(normalizeDeclineReason(reason), petName, clarifier) }
+        return done(buildDeflection(normalizeDeclineReason(reason), petName, clarifier))
       }
       // provide_answer — validate → maybe re-phrase → maybe template fallback.
-      return {
-        body: finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question),
-      }
+      return done(finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults))
     }
 
     // Otherwise execute the data tools and feed the results back for the next iteration.
@@ -333,7 +358,20 @@ async function runAskLoop(
     for (const b of blocks) {
       const name = b.name ?? ''
       let result: unknown
-      if (name === 'read_photo') {
+      if (name === 'visit_summary') {
+        // CUL-3032 (§6.6). Offered only when visitRecall is on; a call without it is refused like
+        // any unknown tool. One visit per call, MAX_VISIT_CALLS_PER_MESSAGE per question.
+        if (!visitRecall) {
+          result = { error: `Unknown tool: ${name}` }
+        } else if (visitCalls >= MAX_VISIT_CALLS_PER_MESSAGE) {
+          result = { error: 'visit budget for this question is exhausted', budget_exhausted: true }
+        } else {
+          visitCalls++
+          const read = await readVisitRecall(client, visit.petId, b.input?.visited_on, ctx.nowMs, visitCalls)
+          visitResults.push(read)
+          result = read
+        }
+      } else if (name === 'read_photo') {
         // Live photo read (§6.2/§7.7, A8) — the one tool that isn't pure to dispatch. The
         // PURE plan (run-or-read-cache; no photo / wrong type / budget) is answer.ts's; only
         // the `run` branch does I/O (invoke the shipped machinery → re-read → project).
@@ -372,7 +410,9 @@ async function runAskLoop(
       // The MODEL sees a REDACTED read_photo result (no benign clinical details to
       // editorialize — §7.7 structural fix); the owner-facing read content is built
       // deterministically server-side (buildReadLine) from the full captured result.
-      const modelResult = name === 'read_photo' ? redactReadForModel(result as PhotoReadResult) : result
+      const modelResult = name === 'read_photo'
+        ? redactReadForModel(result as PhotoReadResult)
+        : isVisitResult(result) ? visitResultForModel(result) : result
       toolResultBlocks.push({
         type: 'tool_result',
         // @ts-ignore — tool_result carries tool_use_id + content (Anthropic shape)
@@ -384,7 +424,7 @@ async function runAskLoop(
   }
 
   // Ran out of iterations without a terminal decision → honest unsupported (never a guess).
-  return { body: buildDeflection('unsupported', petName) }
+  return done(buildDeflection('unsupported', petName))
 }
 
 // Validate the model's provide_answer against the captured tool results; on failure, fall
@@ -399,6 +439,7 @@ function finalizeAnswer(
   generalEnabled: boolean,
   sawSafetyFinding: boolean,
   question: string,
+  visitResults: readonly VisitRecallResult[] = [],
 ): AskAnswerBody {
   const petName = ctx.petName
   const input = terminal.input ?? {}
@@ -422,7 +463,9 @@ function finalizeAnswer(
   const mode: 'data' | 'general' = isGeneral ? 'general' : 'data'
   // The allowed-numeral union across ALL captured results (D2/§5.4).
   const allowedNumerals = new Set<string>()
-  for (const c of captured) collectNumerals(c.result, allowedNumerals)
+  // A visit result lends the answer no number (CUL-3032); beside a visit the answer's words are
+  // code-drawn anyway (visitHeadline).
+  for (const c of captured) if (!isVisitResult(c.result)) collectNumerals(c.result, allowedNumerals)
 
   // Structural bar (the §7.7 re-review fix): when a NON-ESCALATING read_photo was featured
   // (a no-flag read, OR a capped/unavailable/no-photo read where there is no read at all), the
@@ -447,8 +490,15 @@ function finalizeAnswer(
     safety: sawSafetyFinding,
     care,
   })
-  if (!verdict.ok) {
-    console.warn(`ask: answer failed validation (${verdict.reason}) — using deflection fallback`)
+  // CUL-3032: the answer's own prose never restates a visit line (it renders apart, dated).
+  // Once a visit was read the prose may only point at it: no run of a line's words (headline,
+  // detail or a chip) and no wellness or absence word (adversarial pass 1, B1).
+  // CUL-3032 pass 2, B1: once a visit was read, no model words reach the owner (visitHeadline
+  // replaces them below), so the restate and wellness screens no longer gate the answer.
+  if (!verdict.ok && visitResults.length === 0) {
+    // The reason CODE only: `unverified_number:<n>` carries a number the model wrote, which after a
+    // visit read can be a value from the owner's notes (rls-privacy-reviewer, CUL-3032 blocking 1).
+    console.warn(`ask: answer failed validation (${verdict.ok ? 'ok' : verdict.reason.split(':')[0]}) — using deflection fallback`)
     // A failed model sentence never reaches the owner (never blank, never unguarded). Route to
     // a designed deflection (drives the wedge). A live safety finding does NOT vanish here: the
     // handler attaches it STRUCTURALLY as `safetyLead` on EVERY model-path response, deflections
@@ -470,6 +520,26 @@ function finalizeAnswer(
   const readLine = photoRead ? buildReadLine(photoRead as PhotoReadResult, ctx.petName) : null
 
   const outcome: AskOutcome = isGeneral ? 'general' : sawSafetyFinding ? 'relayed_safety' : 'answer'
+  if (visitResults.length > 0) {
+    // The model's words are dropped whole: headline, detail, chips and any provenance or component
+    // built from what it featured. Only code-drawn text stands beside a visit (pass 2, B1).
+    const visit = buildVisitBlock(visitResults, Array.isArray(input.visit_line_ids) ? input.visit_line_ids : [], petName)
+    return {
+      outcome,
+      substantive: isSubstantiveOutcome(outcome),
+      headline: visitHeadline(visitResults, (visit?.quotes.length ?? 0) > 0, petName),
+      detail: '',
+      component: null,
+      provenance: null,
+      safetyLead: null,
+      // A photo read's line is code-drawn and may carry a red flag: it stays.
+      readLine,
+      followups: [],
+      conversationCredited: false,
+      generalMode: false,
+      visit,
+    }
+  }
   return {
     outcome,
     substantive: isSubstantiveOutcome(outcome),
@@ -485,6 +555,15 @@ function finalizeAnswer(
   }
 }
 
+/** 6b's composition, exported so the visit fixture runs the handler's own step (CUL-3032). */
+export function withSafetyLead(body: AskAnswerBody, ctx: Pick<AskDataContext, 'engineFindingsRaw' | 'petName'>): AskAnswerBody {
+  return { ...body, safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName) }
+}
+
+function isVisitResult(r: unknown): r is VisitRecallResult {
+  return !!r && typeof r === 'object' && (r as { kind?: unknown }).kind === 'visit_summary'
+}
+
 // Pick the captured result the model featured (by tool name, most recent), or fall back to
 // the most recent data result that has a natural provenance/component.
 function pickFeatured(featureName: string | null, captured: { name: string; result: unknown }[]): unknown {
@@ -494,7 +573,7 @@ function pickFeatured(featureName: string | null, captured: { name: string; resu
     }
   }
   for (let i = captured.length - 1; i >= 0; i--) {
-    if (captured[i].name !== 'engine_findings') return captured[i].result
+    if (captured[i].name !== 'engine_findings' && captured[i].name !== 'visit_summary') return captured[i].result
   }
   return null
 }
@@ -963,7 +1042,7 @@ const handler = async (req: Request): Promise<Response> => {
   const authHeader = req.headers.get('Authorization')
   if (!authHeader) return Response.json({ error: 'Unauthorized' }, { status: 401, headers: CORS_HEADERS })
 
-  let body: { pet_id?: string; question?: string; conversation?: AskTurn[]; timezone?: string; unsent_rows?: unknown; refused_rows?: unknown }
+  let body: { pet_id?: string; question?: string; conversation?: AskTurn[]; timezone?: string; unsent_rows?: unknown; refused_rows?: unknown; renders_visit?: unknown }
   try {
     body = (await req.json()) as typeof body
   } catch {
@@ -974,6 +1053,11 @@ const handler = async (req: Request): Promise<Response> => {
   // garbage or spoofed value is simply ignored in favour of the stored zone, never trusted.
   const requestTimezone = typeof body.timezone === 'string' ? body.timezone : null
   const unsentRows = body.unsent_rows
+  // CUL-3032 (adversarial pass 2, B5): the visit block is drawn only by an app that says it can
+  // draw it (visit summary PR-12 sends this). Any other app is never offered the tool, so a flag
+  // switched on early can never put a bare pointer headline in front of an owner with the calls,
+  // the caveat and the fixed lines missing beneath it.
+  const clientDrawsVisit = body.renders_visit === true
   const question = typeof body.question === 'string' ? body.question.trim() : ''
   const conversation: AskTurn[] = Array.isArray(body.conversation)
     ? (body.conversation as unknown[])
@@ -1006,11 +1090,15 @@ const handler = async (req: Request): Promise<Response> => {
 
     // 2. Flags (§8) — fail CLOSED (a missing/unreachable/malformed row hides the feature).
     //    ask_enabled gates the whole surface; ask_general_enabled is the general-mode sub-gate.
-    const { data: cfg } = await client.from('app_config').select('key, value').in('key', [ASK_FLAG, GENERAL_FLAG, 'ai_caps'])
+    const { data: cfg } = await client.from('app_config').select('key, value').in('key', [ASK_FLAG, GENERAL_FLAG, 'ai_caps', ASK_VISIT_FLAG, VISIT_SUMMARY_FLAG])
     const cfgRows = (cfg ?? []) as { key: string; value: unknown }[]
     const askEnabled = resolveAllowlistFlagFromRows(cfgRows, ASK_FLAG, user.id, false)
     if (!askEnabled) return featureDisabledResponse()
     const generalEnabled = resolveAllowlistFlagFromRows(cfgRows, GENERAL_FLAG, user.id, false)
+    // CUL-3032 (§6.6): visit recall needs its own flag AND the summary's (phase 1), both failing
+    // closed; the permission is read below, after the shipped AI permission.
+    const visitFlagsOn = resolveAllowlistFlagFromRows(cfgRows, ASK_VISIT_FLAG, user.id, false) &&
+      resolveAllowlistFlagFromRows(cfgRows, VISIT_SUMMARY_FLAG, user.id, false)
 
     // 2b. CUL-552 PR 2 (D10, the whole boundary): no recorded yes, no model call. Read through
     //     service_role for the uid step 0 verified, failing closed (a missing row or a failed
@@ -1027,6 +1115,9 @@ const handler = async (req: Request): Promise<Response> => {
       return answerResponse(await refusedRowsAnswer(client, petId, pet.name || 'your pet', conversationAlreadyCredited(conversation)))
     }
     const caps = resolveAskCaps(cfgRows.find((r) => r.key === 'ai_caps')?.value)
+    // 2d. CUL-3032: the visit summary permission (both scopes, the summary's current copy), read
+    //     the way summarize-visit reads it, failing closed. Off ⇒ the tool is never offered.
+    const visitRecall = clientDrawsVisit && visitFlagsOn && (await readVisitSummaryConsent(serviceClient(), user.id))
 
     // 3. PRE-model cap gate (§9 / D9). Computed from the client-passed in-memory conversation
     //    (D8) + a READ (not increment) of the monthly conversation total — the credit only
@@ -1082,7 +1173,7 @@ const handler = async (req: Request): Promise<Response> => {
       })
     }
 
-    const { body: loopBody } = await runAskLoop(client, ctx, question, conversation, generalEnabled, apiKey, model)
+    const { body: loopBody } = await runAskLoop(client, ctx, question, conversation, generalEnabled, apiKey, model, { on: visitRecall, petId })
 
     // 6b. STRUCTURALLY attach a live engine SAFETY finding as the leading card (§7.2 — safety
     //     leads, never dropped). This is NOT model-discretionary: whatever the model did (a
@@ -1090,7 +1181,7 @@ const handler = async (req: Request): Promise<Response> => {
     //     cached findings is surfaced beside the answer. The engine is the only minter (relay-
     //     only), so this can never fabricate an escalation; it only refuses to hide one (the A4
     //     adversarial #6 fix). Engine silent ⇒ null (silence ≠ wellness).
-    const answerBody = { ...loopBody, safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName) }
+    const answerBody = withSafetyLead(loopBody, ctx)
 
     // 7. Commit the VALUE grain (D9): ONLY on a substantive answer in a not-yet-credited
     //    conversation. A deflection / floor / fallback is free on this grain; a follow-up in

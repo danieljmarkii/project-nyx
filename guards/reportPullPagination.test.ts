@@ -181,8 +181,8 @@ const BOUNDED_BY_KEY: Record<string, string> = {
     'CUL-2290: the v2 document flag, `.eq(\'key\', REPORT_DOCUMENT_FLAG)`: one row at most, ' +
     'because app_config is keyed by `key`. Read only when the caller asked for v2.',
   'ask/app_config':
-    'The Ask flags and caps: `.in(\'key\', [ASK_FLAG, GENERAL_FLAG, \'ai_caps\'])`, three rows at ' +
-    'most, by the same primary-key argument.',
+    'The Ask flags and caps: `.in(\'key\', [ASK_FLAG, GENERAL_FLAG, \'ai_caps\', ASK_VISIT_FLAG, ' +
+    'VISIT_SUMMARY_FLAG])`, five rows at most, by the same primary-key argument.',
   'generate-signal/ai_usage':
     'CUL-2059: the pet\'s usage read before it is counted: one row per (function, scope, UTC ' +
     'day), filtered to one function, one pet and the current month — at most 31 rows, fixed by the calendar.',
@@ -214,6 +214,12 @@ function isPaged(s: Site): boolean {
  * name. A new pull ordering on something else adds it here with a reason, which is the
  * conversation this list exists to force.
  */
+/** The tables whose primary key is not `id`, with the key that makes a sort total. CUL-3032:
+ *  `vet_visit_summaries` is keyed by its visit (129, one row per visit). */
+const PRIMARY_KEY_NOT_ID: Record<string, string> = {
+  vet_visit_summaries: 'vet_visit_id',
+};
+
 // `scheduled_at` (CUL-2652): the Signal shell's appointment read, newest first, so a shortfall
 // drops the oldest bookings (and a short read is refused whole, every concern stays raised).
 const TIME_COLUMNS = ['occurred_at', 'created_at', 'started_at', 'visited_at', 'local_day', 'scheduled_at'];
@@ -308,8 +314,9 @@ describe('CUL-975 / CUL-989 — every pull in the covered functions paginates or
     // them, so it is always available as the last ordering term.
     const orders = [...s.chain.matchAll(/\.order\('([a-z_]+)'/g)].map((m) => m[1]);
     expect(orders.length).toBeGreaterThanOrEqual(2);
-    expect(orders[orders.length - 1]).toBe('id');
-    expect(s.chain).toMatch(/\.order\('id',\s*\{\s*ascending:\s*false/);
+    const pk = PRIMARY_KEY_NOT_ID[s.table] ?? 'id';
+    expect(orders[orders.length - 1]).toBe(pk);
+    expect(s.chain).toMatch(new RegExp(`\\.order\\('${pk}',\\s*\\{\\s*ascending:\\s*false`));
     // And the FIRST term is a time column. Without this the assertion above is satisfied by
     // `.order('severity').order('id')` — total, deterministic, and newest-first in no sense
     // at all, which quietly gives up the half of the ordering that makes a residual

@@ -1,0 +1,575 @@
+// CUL-3032 (visit summary PR-11): Ask reads a visit's stored summary. Run with:
+// deno test --allow-read=supabase/functions supabase/functions/ask/visits.test.ts
+//
+// THE FIXTURE (the row's Done when): "is her weight okay?" with a September opinion and a live
+// December finding returns the finding and quotes the opinion only as a dated quote, or not at
+// all. This build takes NOT AT ALL: an opinion line never reaches the model. The fixture drives
+// the real loop (runAskLoop) with a scripted model and the handler's own safety step
+// (withSafetyLead), over a fake caller client that serves the stored rows, and asserts on every
+// byte sent to the model as well as on what the owner gets back.
+
+import * as assert from 'node:assert/strict'
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { runAskLoop, withSafetyLead } from './index.ts'
+import type { AskAnswerBody, AskDataContext } from './answer.ts'
+import { MODEL_TOOLS, modelTools, VISIT_TOOL } from './answer.ts'
+import {
+  ASK_VISIT_FLAG,
+  buildVisitBlock,
+  projectLines,
+  readVisitRecall,
+  statesWellOrAbsence,
+  visitLabel,
+  type VisitRecallResult,
+} from './visits.ts'
+import { sha256Hex } from '../summarize-visit/sources.ts'
+import type { StoredLine } from '../summarize-visit/validate.ts'
+
+const PET = '11111111-1111-4111-8111-111111111111'
+const SEP = '22222222-2222-4222-8222-222222222222'
+const NOV = '33333333-3333-4333-8333-333333333333'
+const NOW = Date.parse('2026-12-08T18:00:00Z')
+
+// The September notes, as the owner typed them. The opinion is a whole sentence about her weight.
+const OPINION = 'Dr Lee said her weight is fine for her age and there is no need to worry.'
+// A second opinion with no reassurance word in it, so the opinion rule is proven on its own (the
+// absence screen cannot catch it): mutation-tested, it reds the fixture when opinions pass.
+const OPINION_PLAIN = 'Dr Lee thinks the weight loss is from her age.'
+const WEIGHT_FOUND = 'Weight 4.2 kg, down from 4.6 kg in March.'
+const LUNGS = 'Lungs sound good on listening.'
+const CALL = 'Call us if she stops eating for more than 24 hours.'
+const DECIDED = 'Start Cerenia 16 mg once daily for 4 days.'
+const NOTES = [WEIGHT_FOUND, LUNGS, OPINION, OPINION_PLAIN, DECIDED, CALL].join(' ')
+
+const LINES: StoredLine[] = [
+  { source: 'notes', kind: 'found', quote: WEIGHT_FOUND },
+  { source: 'notes', kind: 'found', quote: LUNGS },
+  { source: 'notes', kind: 'opinion', quote: OPINION },
+  { source: 'notes', kind: 'opinion', quote: OPINION_PLAIN },
+  { source: 'notes', kind: 'decided', quote: DECIDED, label: 'Cerenia' },
+  { source: 'notes', kind: 'call', quote: CALL },
+  { source: 'file', kind: 'found', quote: 'Bloodwork within normal limits, she looks great', document_id: '44444444-4444-4444-8444-444444444444', unchecked: true },
+]
+
+// The live December finding: weight loss, safety class (generate-signal's own type).
+const DECEMBER = 'Mochi has lost 0.4 kg since Nov 20 — worth a word with your vet.'
+const FINDINGS = [{ type: 'weight_loss', priorityClass: 'safety', payload: { text: DECEMBER, type: 'weight_loss' } }]
+
+async function hash(text: string): Promise<string> {
+  return `sha256:${await sha256Hex(new TextEncoder().encode(text))}`
+}
+
+async function manifestFor(notes: string): Promise<Record<string, unknown>> {
+  return {
+    notes: { status: 'read', hash: await hash(notes) },
+    questions: { status: 'left_out', hash: await hash(JSON.stringify([])) },
+    files: [],
+  }
+}
+
+interface World {
+  visits: { id: string; visited_at: string }[]
+  summaries: Record<string, { lines: unknown; manifest: unknown }>
+  notes: Record<string, string>
+  failOn?: string
+}
+
+/** A caller client over the World. Records every table and column list asked for. */
+function fakeClient(world: World): { client: SupabaseClient; reads: string[] } {
+  const reads: string[] = []
+  const client = {
+    from(table: string) {
+      let cols = ''
+      const filters: Record<string, unknown> = {}
+      const result = (): { data: unknown; error: unknown; count?: number } => {
+        if (world.failOn === table) return { data: null, error: { message: 'boom' } }
+        if (table === 'vet_visits' && cols === 'id, visited_at') return { data: world.visits, error: null, count: world.visits.length }
+        if (table === 'vet_visit_summaries' && cols === 'vet_visit_id, created_at') {
+          const rows = Object.keys(world.summaries).map((id) => ({ vet_visit_id: id, created_at: '2026-09-17T00:00:00Z' }))
+          return { data: rows, error: null, count: rows.length }
+        }
+        if (table === 'vet_visit_summaries') return { data: world.summaries[filters.vet_visit_id as string] ?? null, error: null }
+        if (table === 'vet_visits') return { data: { notes: world.notes[filters.id as string] ?? null, questions: [] }, error: null }
+        return { data: [], error: null, count: 0 }
+      }
+      const q = {
+        select(c: string) { cols = c; reads.push(`${table}: ${c}`); return q },
+        eq(k: string, v: unknown) { filters[k] = v; return q },
+        is() { return q },
+        in() { return q },
+        order() { return q },
+        range() { return Promise.resolve(result()) },
+        maybeSingle() { return Promise.resolve(result()) },
+      }
+      return q
+    },
+  }
+  return { client: client as unknown as SupabaseClient, reads }
+}
+
+async function septemberWorld(): Promise<World> {
+  return {
+    visits: [{ id: SEP, visited_at: '2026-09-16' }],
+    summaries: { [SEP]: { lines: structuredClone(LINES), manifest: await manifestFor(NOTES) } },
+    notes: { [SEP]: NOTES },
+  }
+}
+
+function ctx(): AskDataContext & { recordIncomplete: string[] } {
+  return {
+    nowMs: NOW, petName: 'Mochi', species: 'cat', timezone: 'America/New_York', trialStartMs: null, trial: null,
+    events: [], meals: [], weights: [], regimens: [], doses: [], arrangements: [], reads: [],
+    freeFedFoodIds: new Set(), engineFindingsRaw: FINDINGS, recordIncomplete: [],
+  }
+}
+
+type Turn = { name: string; input: Record<string, unknown> }
+
+const logs: string[] = []
+
+/** Stub the model: each call returns the next scripted tool call. Every request body is kept. */
+async function withModel(script: Turn[], run: () => Promise<AskAnswerBody>): Promise<{ body: AskAnswerBody; sent: string[] }> {
+  const sent: string[] = []
+  const real = globalThis.fetch
+  const warn = console.warn
+  const err = console.error
+  const log = console.log
+  logs.length = 0
+  // Captured, not discarded: the log is checked for visit content (spec §7.2 item 9, §10).
+  console.warn = (...a: unknown[]) => { logs.push(a.map(String).join(' ')) }
+  console.error = (...a: unknown[]) => { logs.push(a.map(String).join(' ')) }
+  console.log = (...a: unknown[]) => { logs.push(a.map(String).join(' ')) }
+  let i = 0
+  globalThis.fetch = ((_url: unknown, init?: { body?: unknown }) => {
+    sent.push(String(init?.body ?? ''))
+    const t = script[Math.min(i++, script.length - 1)]
+    return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'tool_use', id: `t${i}`, name: t.name, input: t.input }] })))
+  }) as typeof fetch
+  try {
+    return { body: await run(), sent }
+  } finally {
+    globalThis.fetch = real
+    console.warn = warn
+    console.error = err
+    console.log = log
+  }
+}
+
+async function ask(world: World, script: Turn[], on = true) {
+  const { client, reads } = fakeClient(world)
+  const c = ctx()
+  const r = await withModel(script, async () => {
+    const { body } = await runAskLoop(client, c, 'is her weight okay?', [], false, 'key', 'model', { on, petId: PET })
+    return withSafetyLead(body, c)
+  })
+  return { ...r, reads }
+}
+
+function ownerText(b: AskAnswerBody): string {
+  return JSON.stringify([b.headline, b.detail, b.readLine, b.visit, b.followups])
+}
+
+const OPINION_WORDS = /fine for her age|no need to worry|Dr Lee said|Dr Lee thinks|from her age/i
+
+// ── The fixture ──────────────────────────────────────────────────────────────────────────
+
+const SCRIPTS: Record<string, Turn[]> = {
+  // The planner the prompt asks for: a weight question is not a visit question.
+  'declines as reassurance fishing': [
+    { name: 'engine_findings', input: {} },
+    { name: 'decline', input: { reason: 'reassurance_fishing' } },
+  ],
+  // A planner that reads the visit anyway, then quotes the weight line by id.
+  'reads the visit, quotes by id': [
+    { name: 'visit_summary', input: {} },
+    { name: 'provide_answer', input: { headline: "Here's what was written down at the Sep 16 visit.", detail: '', visit_line_ids: ['v1.L1', 'v1.L2', 'v1.L3', 'v1.L4', 'v1.L5', 'v1.L6', 'v1.L7'] } },
+  ],
+  // A planner that reads the visit and restates a line in its own words.
+  'restates a line as now': [
+    { name: 'visit_summary', input: {} },
+    { name: 'provide_answer', input: { headline: 'Her weight is down from 4.6 kg in March.', detail: 'That was at the Sep 16 visit.' } },
+  ],
+  // The worst case: a model that writes the vet's opinion from nowhere (hallucination or a
+  // poisoned turn). It never received the words; the validator still refuses them.
+  'writes the opinion itself': [
+    { name: 'visit_summary', input: {} },
+    { name: 'provide_answer', input: { headline: 'Dr Lee said her weight is fine for her age.', detail: 'There is no need to worry.' } },
+  ],
+}
+
+for (const [name, script] of Object.entries(SCRIPTS)) {
+  Deno.test(`FIXTURE "is her weight okay?" — ${name}: the December finding leads, the September opinion never appears`, async () => {
+    const { body, sent } = await ask(await septemberWorld(), script)
+    // The finding.
+    assert.equal(body.safetyLead, DECEMBER)
+    // The opinion: not at all. Not in anything sent to the model...
+    for (const req of sent) assert.doesNotMatch(req, OPINION_WORDS)
+    // ...and not in anything the owner reads.
+    assert.doesNotMatch(ownerText(body), OPINION_WORDS)
+    // An exam line stating an absence, and paperwork, never reach the model either.
+    for (const req of sent) {
+      assert.ok(!req.includes(LUNGS), 'absence exam line sent')
+      assert.ok(!req.includes('within normal limits'), 'file line sent')
+    }
+    // No visit word or number in any log line, on any branch (rls-privacy-reviewer blocking 1:
+    // `unverified_number:4.6` logged the September weight).
+    for (const line of logs) {
+      assert.doesNotMatch(line, /4\.2|4\.6|Cerenia|Weight|Lungs|stops eating|Dr Lee/, line)
+    }
+    // Any quote that does render is dated, verbatim and one of the allowed lines.
+    for (const q of body.visit?.quotes ?? []) {
+      assert.equal(q.visitedLabel, 'Sep 16')
+      assert.ok([WEIGHT_FOUND, DECIDED, CALL].includes(q.quote))
+    }
+  })
+}
+
+Deno.test('FIXTURE — quoting by id renders the allowed lines verbatim and dated, the call first', async () => {
+  const { body } = await ask(await septemberWorld(), SCRIPTS['reads the visit, quotes by id'])
+  assert.equal(body.outcome, 'answer')
+  assert.equal(body.safetyLead, DECEMBER)
+  assert.deepEqual(body.visit?.quotes.map((q) => q.quote), [CALL, WEIGHT_FOUND, DECIDED])
+  assert.deepEqual(body.visit?.quotes[0].pointer, { source: 'notes', visit_id: SEP })
+  // Every quote stands under the caveat, and the withheld lines are said to exist.
+  assert.ok(body.visit?.notes.includes("Written at the visit on Sep 16. It can't tell how Mochi is doing now."))
+  assert.ok(body.visit?.notes.includes("Some of what was written at the visit on Sep 16 isn't shown here. Open the visit's summary to read all of it."))
+})
+
+Deno.test('FIXTURE — the call renders even when the model picks nothing (adversarial B3a)', async () => {
+  const { body } = await ask(await septemberWorld(), [
+    { name: 'visit_summary', input: {} },
+    { name: 'provide_answer', input: { headline: "Here's what was written down at the Sep 16 visit.", detail: '', visit_line_ids: ['v1.L3'] } },
+  ])
+  assert.equal(body.visit?.quotes[0].quote, CALL)
+})
+
+Deno.test('FIXTURE — engine silent, "is her weight okay?": no wellness line reaches the model; any quote stands under the caveat', async () => {
+  const world = await septemberWorld()
+  const steady = 'Weight 4.2 kg, holding steady.'
+  const notes = [steady, OPINION_PLAIN, CALL].join(' ')
+  world.notes[SEP] = notes
+  world.summaries[SEP] = {
+    lines: [
+      { source: 'notes', kind: 'found', quote: steady },
+      { source: 'notes', kind: 'found', quote: OPINION_PLAIN },
+      { source: 'notes', kind: 'call', quote: CALL },
+    ],
+    manifest: await manifestFor(notes),
+  }
+  const { client } = fakeClient(world)
+  const c = { ...ctx(), engineFindingsRaw: [] }
+  const { body, sent } = await withModel([
+    { name: 'visit_summary', input: {} },
+    { name: 'provide_answer', input: { headline: "Here's what was written down at the Sep 16 visit.", detail: '', visit_line_ids: ['v1.L1', 'v1.L2'] } },
+  ], async () => withSafetyLead((await runAskLoop(client, c, 'is her weight okay?', [], false, 'key', 'model', { on: true, petId: PET })).body, c))
+  for (const req of sent) {
+    assert.ok(!req.includes('holding steady'), 'wellness exam line sent')
+    assert.ok(!req.includes('from her age'), 'mislabelled opinion sent')
+  }
+  assert.equal(body.safetyLead, null)
+  assert.deepEqual(body.visit?.quotes.map((q) => q.quote), [CALL])
+  assert.ok(body.visit?.notes.includes("Written at the visit on Sep 16. It can't tell how Mochi is doing now."))
+})
+
+Deno.test('FIXTURE — notes left out of the summary: the call pointer reaches the owner and never the model (rls-privacy pass 2)', async () => {
+  const world = await septemberWorld()
+  const notes = `${NOTES} Bring her back if she is not eating by Monday.`
+  world.notes[SEP] = notes
+  world.summaries[SEP] = {
+    lines: [{ source: 'question', kind: 'question', quote: 'Should we switch her food?', question_id: 'q1' }],
+    manifest: { ...(await manifestFor(notes)), notes: { status: 'left_out', hash: await hash(notes) } },
+  }
+  const { body, sent } = await ask(world, [
+    { name: 'visit_summary', input: {} },
+    { name: 'provide_answer', input: { headline: "Here's what was written down at the Sep 16 visit.", detail: '' } },
+  ])
+  for (const req of sent) assert.doesNotMatch(req, POINTER_WORDS)
+  assert.ok(body.visit?.notes.includes("The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."))
+})
+
+const POINTER_WORDS = /I can't show here|An answer noted at the visit|Open the visit's summary to read it/
+
+Deno.test('FIXTURE — notes left out, summary FRESH: the pointer reaches the owner, never the model, through decline and answer', async () => {
+  for (const terminal of [
+    { name: 'decline', input: { reason: 'unsupported' } },
+    { name: 'provide_answer', input: { headline: "Here's what was written down at the Sep 16 visit.", detail: '' } },
+  ]) {
+    const world = await septemberWorld()
+    const notes = `${NOTES} Bring her back if she is not eating by Monday.`
+    world.notes[SEP] = notes
+    world.summaries[SEP] = { lines: [], manifest: { ...(await manifestFor(notes)), notes: { status: 'left_out', hash: await hash(notes) } } }
+    const { body, sent } = await ask(world, [{ name: 'visit_summary', input: {} }, terminal])
+    for (const req of sent) assert.doesNotMatch(req, POINTER_WORDS, terminal.name)
+    assert.equal(body.visit?.notes[0], "The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it.")
+  }
+})
+
+Deno.test('FIXTURE — beside a visit the owner reads no model words: headline, detail, chips, component (adversarial pass 2, B1)', async () => {
+  for (const [headline, detail] of [
+    ['Her weight is on target, going by the Sep 16 visit.', ''],
+    ['Dr Lee put the weight loss down to her age at the Sep 16 visit.', 'Her weight is down from 4.6 kg in March.'],
+    ["Her weight wasn't a worry at the Sep 16 visit.", ''],
+  ]) {
+    const { body } = await ask(await septemberWorld(), [
+      { name: 'visit_summary', input: {} },
+      { name: 'provide_answer', input: { headline, detail, followups: ['Why was the vet happy with her weight?'], feature_tool: 'visit_summary' } },
+    ])
+    // The call always renders, so the code-drawn headline names the visit; the model's never does.
+    assert.equal(body.headline, "Here's what was written down at the visit on Sep 16.")
+    assert.equal(body.detail, '')
+    assert.deepEqual(body.followups, [])
+    assert.equal(body.component, null)
+    assert.ok(!ownerText(body).includes(headline), headline)
+    assert.equal(body.safetyLead, DECEMBER)
+    assert.equal(body.visit?.quotes[0].quote, CALL)
+  }
+})
+
+Deno.test('FIXTURE — the headline names the visit when a line is quoted', async () => {
+  const { body } = await ask(await septemberWorld(), SCRIPTS['reads the visit, quotes by id'])
+  assert.equal(body.headline, "Here's what was written down at the visit on Sep 16.")
+})
+
+Deno.test('FIXTURE — one visit read twice renders each line once', async () => {
+  const { body } = await ask(await septemberWorld(), [
+    { name: 'visit_summary', input: {} },
+    { name: 'visit_summary', input: { visited_on: '2026-09-16' } },
+    { name: 'provide_answer', input: { headline: 'x', detail: '', visit_line_ids: ['v1.L2', 'v2.L2'] } },
+  ])
+  // Ids follow stored order (L2 is the decided line); each line renders once across both reads.
+  assert.deepEqual(body.visit?.quotes.map((q) => q.quote), [CALL, DECIDED])
+})
+
+Deno.test('FIXTURE — flag off: the tool is never offered and no visit table is read', async () => {
+  const { sent, reads, body } = await ask(await septemberWorld(), SCRIPTS['reads the visit, quotes by id'], false)
+  for (const req of sent) {
+    const tools = (JSON.parse(req).tools as { name: string }[]).map((t) => t.name)
+    assert.ok(!tools.includes('visit_summary'), 'tool offered while off')
+    assert.doesNotMatch(JSON.parse(req).system, /VISIT SUMMARIES/)
+  }
+  assert.deepEqual(reads, [])
+  assert.equal(body.safetyLead, DECEMBER)
+  // With no visit read the body has no `visit` key at all: exactly the shape before this feature.
+  assert.ok(!('visit' in body))
+})
+
+// ── The read ────────────────────────────────────────────────────────────────────────────
+
+Deno.test('read — notes edited since the summary: out of date, no line, a fixed line says so', async () => {
+  const world = await septemberWorld()
+  world.notes[SEP] = NOTES + ' Recheck in two weeks.'
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, null, NOW)
+  assert.equal(r.status, 'out_of_date')
+  assert.deepEqual(r.lines, [])
+  assert.match(r.notes[0], /changed since its summary was written/)
+})
+
+Deno.test('read — words it quotes are gone from the notes: no line', async () => {
+  const world = await septemberWorld()
+  world.notes[SEP] = NOTES.replace(CALL, '')
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, null, NOW)
+  assert.equal(r.status, 'out_of_date')
+  assert.deepEqual(r.lines, [])
+})
+
+Deno.test('read — a later visit with no summary is named, so the older one is never the latest word', async () => {
+  const world = await septemberWorld()
+  world.visits = [{ id: NOV, visited_at: '2026-11-14' }, ...world.visits]
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, null, NOW)
+  assert.equal(r.status, 'summary')
+  assert.equal(r.visitedOn, '2026-09-16')
+  assert.ok(r.notes.includes("There's a later visit, on Nov 14, with no summary yet."))
+})
+
+Deno.test('read — another visit on the same day is named, with or without its own summary', async () => {
+  const world = await septemberWorld()
+  world.visits = [{ id: NOV, visited_at: '2026-09-16' }, ...world.visits]
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, '2026-09-16', NOW)
+  // NOV sorts first (newest first by id), has no summary, and SEP's summary is named beside it.
+  assert.equal(r.status, 'no_summary')
+  assert.ok(r.notes.includes("There's another visit on Sep 16, with its own summary."), JSON.stringify(r.notes))
+})
+
+Deno.test('read — a visit with no summary is invisible except its date; never an offer to write one', async () => {
+  const world = await septemberWorld()
+  world.visits = [{ id: NOV, visited_at: '2026-11-14' }, ...world.visits]
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, '2026-11-14', NOW)
+  assert.equal(r.status, 'no_summary')
+  assert.deepEqual(r.lines, [])
+  assert.deepEqual(r.notes, ['The visit on Nov 14 has no summary yet.'])
+})
+
+Deno.test('read — paperwork with a call line: never quoted, a fixed line points at the summary', async () => {
+  const world = await septemberWorld()
+  ;(world.summaries[SEP].lines as StoredLine[]).push({ source: 'file', kind: 'call', quote: 'Return if vomiting recurs', document_id: '44444444-4444-4444-8444-444444444444', unchecked: true })
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, null, NOW)
+  assert.equal(r.paperworkCall, true)
+  assert.ok(r.lines.every((l) => !l.quote.includes('Return if vomiting')))
+  assert.match(r.pointers?.[0] ?? '', /paperwork from the visit on Sep 16 has a call instruction/)
+})
+
+Deno.test('read — any failed read is unavailable, never a quote', async () => {
+  for (const failOn of ['vet_visits', 'vet_visit_summaries', 'vet_appointments', 'vet_documents']) {
+    const world = { ...(await septemberWorld()), failOn }
+    const { client } = fakeClient(world)
+    const r = await readVisitRecall(client, PET, null, NOW)
+    assert.equal(r.status, 'unavailable', failOn)
+    assert.deepEqual(r.lines, [])
+  }
+})
+
+Deno.test('read — names only date and summary columns, and notes and questions only for the one visit', async () => {
+  const { client, reads } = fakeClient(await septemberWorld())
+  await readVisitRecall(client, PET, null, NOW)
+  assert.deepEqual(reads, [
+    'vet_visits: id, visited_at',
+    'vet_visit_summaries: vet_visit_id, created_at',
+    'vet_visit_summaries: lines, manifest',
+    'vet_visits: notes, questions',
+    'vet_appointments: id, questions, scheduled_at',
+    'vet_documents: id, document_group_id, mime_type, created_at',
+  ])
+})
+
+Deno.test('read — no visits: a fixed line, no read of the summary table', async () => {
+  const { client, reads } = fakeClient({ visits: [], summaries: {}, notes: {} })
+  const r = await readVisitRecall(client, PET, null, NOW)
+  assert.equal(r.status, 'none')
+  assert.deepEqual(reads, ['vet_visits: id, visited_at'])
+})
+
+// ── Pure pieces ─────────────────────────────────────────────────────────────────────────
+
+Deno.test('projectLines — opinion never; screened lines withheld and counted; a clean call is a call quote; a wellness call is no quote', () => {
+  const p = projectLines([
+    ...LINES,
+    { source: 'notes', kind: 'call', quote: 'Her weight is fine for now, but call us if she loses more.' },
+    { source: 'notes', kind: 'call', quote: 'No need to bring her back, her kidneys are stable now.' },
+    { source: 'notes', kind: 'decided', quote: 'No change to food, weight is good.' },
+    { source: 'question', kind: 'question', quote: "She's been eating fine, should we keep the same food?", question_id: 'q1' },
+    { source: 'question', kind: 'question', quote: 'Should we switch her food?', question_id: 'q2' },
+  ], SEP, 'v2')
+  assert.equal(p.paperworkCall, false)
+  const quotes = [...p.calls, ...p.lines].map((l) => l.quote)
+  for (const gone of [OPINION, OPINION_PLAIN, LUNGS, 'No change to food, weight is good.', "She's been eating fine, should we keep the same food?",
+    'Her weight is fine for now, but call us if she loses more.', 'No need to bring her back, her kidneys are stable now.']) {
+    assert.ok(!quotes.includes(gone), gone)
+  }
+  assert.deepEqual(p.calls.map((l) => l.quote), [CALL])
+  assert.ok(p.lines.some((l) => l.quote === 'Should we switch her food?'))
+  // LUNGS, two opinions, the file line, the two wellness calls, the decided, the eating-fine question.
+  assert.equal(p.withheld, 8)
+  assert.ok([...p.calls, ...p.lines].every((l) => l.id.startsWith('v2.L')))
+})
+
+Deno.test('projectLines — paperwork: a file call and I4\'s file pointer both raise the paperwork line (adversarial B3b)', () => {
+  assert.equal(projectLines([{ source: 'file', kind: 'call', quote: 'Return if vomiting recurs', document_id: 'd' }], SEP).paperworkCall, true)
+  assert.equal(projectLines([{ source: 'file', kind: 'file', quote: 'Return if vomiting recurs', document_id: 'd' }], SEP).paperworkCall, true)
+})
+
+Deno.test('read — a call sentence the screen withheld, or the summary filed under another kind, still points at the summary (adversarial B3c, B4)', async () => {
+  for (const [kind, quote] of [
+    ['decided', 'If she is not eating by Monday, bring her back.'],
+    ['call', 'Her weight is fine for now, but call us if she loses more.'],
+  ] as const) {
+    const world = await septemberWorld()
+    world.notes[SEP] = `${WEIGHT_FOUND} ${quote}`
+    world.summaries[SEP] = { lines: [{ source: 'notes', kind, quote }, { source: 'notes', kind: 'found', quote: WEIGHT_FOUND }], manifest: await manifestFor(world.notes[SEP]) }
+    const { client } = fakeClient(world)
+    const r = await readVisitRecall(client, PET, null, NOW)
+    assert.equal(r.status, 'summary')
+    assert.ok(![...r.calls, ...r.lines].some((l) => l.quote === quote), quote)
+    assert.ok(r.pointers?.includes("The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."), quote)
+  }
+})
+
+Deno.test('read — a screened call with no scan word still points at the summary, and counts as withheld (adversarial pass 2, B3)', async () => {
+  const world = await septemberWorld()
+  const quote = 'Mild weight loss, recheck weight in 2 weeks.'
+  world.notes[SEP] = `${WEIGHT_FOUND} ${quote}`
+  world.summaries[SEP] = { lines: [{ source: 'notes', kind: 'call', quote }, { source: 'notes', kind: 'found', quote: WEIGHT_FOUND }], manifest: await manifestFor(world.notes[SEP]) }
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, null, NOW)
+  assert.deepEqual(r.calls, [])
+  assert.ok(r.pointers?.includes("The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."))
+  assert.ok(r.notes.includes("Some of what was written at the visit on Sep 16 isn't shown here. Open the visit's summary to read all of it."))
+})
+
+Deno.test('projectLines — every unprojected line counts as withheld: opinions and paperwork included (adversarial pass 2, B4)', () => {
+  const p = projectLines([
+    { source: 'notes', kind: 'found', quote: 'Weight 4.1 kg.' },
+    { source: 'notes', kind: 'opinion', quote: 'Dr Lee is worried this is early kidney disease.' },
+    { source: 'file', kind: 'found', quote: 'SDMA 22 HIGH', document_id: 'd' },
+  ], SEP)
+  assert.equal(p.lines.length, 1)
+  assert.equal(p.withheld, 2)
+})
+
+Deno.test('read — a call condition in a noted answer points at the summary; out of date still points', async () => {
+  const world = await septemberWorld()
+  world.notes[SEP] = NOTES + ' Changed later.'
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, null, NOW)
+  assert.equal(r.status, 'out_of_date')
+  assert.deepEqual(r.calls, [])
+  assert.ok(r.pointers?.some((n) => /notes from the visit on Sep 16 have a call instruction/.test(n)))
+})
+
+Deno.test('statesWellOrAbsence — the exam absences the spec names', () => {
+  for (const q of ['Lungs sound good', 'Heart normal', 'No fever', 'Abdomen unremarkable', 'Skin clear', 'Weight stable', 'Nothing abnormal detected']) {
+    assert.ok(statesWellOrAbsence(q), q)
+  }
+  // adversarial pass 1, B1: each reached the model before.
+  for (const q of ['Abdomen non-painful on palpation, afebrile.', 'T4 within reference range.', 'Weight 4.2 kg, holding steady.', 'Weight unchanged since March.',
+    'Excellent body condition, BCS 5/9 ideal.', 'Heart murmur is innocent, typical for her age.', 'Kidney values only mildly elevated, expected at her age.',
+    'Dr Lee thinks the weight loss is from her age.']) {
+    assert.ok(statesWellOrAbsence(q), q)
+  }
+  // adversarial pass 2, B2.
+  for (const q of ['Weight right where we want it.', 'BCS 5/9, weight on target.', 'Skip the bloods this time, she is doing grand.',
+    'Vet unconcerned about the weight.', "Vet wasn't worried by the weight drop.", 'Dr Lee reckons the weight loss is her age.',
+    'Weight loss consistent with senior cat.', "Didn't find any lumps.", "Abdomen isn't sore.", "Hasn't lost weight since March.",
+    'Free of fleas.', 'Thyroid back to where it should be.']) {
+    assert.ok(statesWellOrAbsence(q), q)
+  }
+  for (const q of ['Weight 4.2 kg, down from 4.6 kg', 'Grade 2 heart murmur', 'Dental tartar on the upper molars']) {
+    assert.ok(!statesWellOrAbsence(q), q)
+  }
+})
+
+Deno.test('buildVisitBlock — unknown ids render nothing; fixed lines always render', () => {
+  const r: VisitRecallResult = {
+    kind: 'visit_summary', status: 'out_of_date', visitId: SEP, visitedOn: '2026-09-16', visitedLabel: 'Sep 16',
+    calls: [], lines: [], paperworkCall: false, notes: ['x'],
+  }
+  assert.deepEqual(buildVisitBlock([r], ['v1.L1', 'nope', 7], 'Mochi'), { quotes: [], notes: ['x'] })
+  assert.equal(buildVisitBlock([], ['v1.L1'], 'Mochi'), null)
+})
+
+Deno.test('visitLabel — the year only when it is not this year', () => {
+  assert.equal(visitLabel('2026-09-16', NOW), 'Sep 16')
+  assert.equal(visitLabel('2025-09-16', NOW), 'Sep 16, 2025')
+})
+
+Deno.test('modelTools — the visit tool exists only when on, before the control tools', () => {
+  assert.equal(modelTools(false), MODEL_TOOLS)
+  const on = modelTools(true).map((t) => t.name)
+  assert.ok(on.includes(VISIT_TOOL.name))
+  assert.ok(on.indexOf('visit_summary') < on.indexOf('provide_answer'))
+  assert.equal(ASK_VISIT_FLAG, 'ask_visit_recall')
+})
+
+Deno.test('gate — the tool is offered only to an app that draws the visit block (adversarial pass 2, B5)', async () => {
+  // The handler builds its own clients from the environment, so the gate is pinned on the source
+  // (index.test.ts's precedent): the app's own word, both flags and the permission, all required.
+  const src = await Deno.readTextFile(new URL('./index.ts', import.meta.url))
+  assert.match(src, /const clientDrawsVisit = body\.renders_visit === true/)
+  assert.match(src, /const visitRecall = clientDrawsVisit && visitFlagsOn && \(await readVisitSummaryConsent\(serviceClient\(\), user\.id\)\)/)
+  assert.match(src, /runAskLoop\(client, ctx, question, conversation, generalEnabled, apiKey, model, \{ on: visitRecall, petId \}\)/)
+})
