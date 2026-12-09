@@ -337,7 +337,7 @@ Deno.test('a word that is also a domain ending, after a missing space, never cut
   for (const q of [
     'book at portal.happypaws.clinic tonight', 'sunnyvets.ie or happypaws.health', 'mybooking.pets/abc', 'see x.hospital',
     'Book at PORTAL.HAPPYPAWS.CLINIC tonight, call us', 'Call us, Portal.Happypaws.Clinic', 'HAPPYPAWS.CLINIC/BOOK',
-    'Visit Happypaws.Clinic', 'visit HAPPYPAWS.CLINIC', 'happypaws.Clinic/book', 'book at portal.happypaws.Clinic',
+    'Visit Happypaws.Clinic', 'ER: 247.clinic', 'or 24-7.clinic', 'see 4paws.Clinic', 'ask 1stVet.Clinic', 'try 247vets.Care', 'visit HAPPYPAWS.CLINIC', 'happypaws.Clinic/book', 'book at portal.happypaws.Clinic',
   ]) {
     assert(screensFile(q), q)
   }

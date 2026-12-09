@@ -96,16 +96,19 @@ const cap = (w: string) => w[0].toUpperCase() + w.slice(1)
 const anyCase = WORD_ENDINGS.join('|')
 const lowerOrUpper = [...WORD_ENDINGS, ...WORD_ENDINGS.map((w) => w.toUpperCase())].join('|')
 const capitalised = WORD_ENDINGS.map(cap).join('|')
+// No label starts straight after a digit and a dot (`(?<!\d[.,])`), and two labels never open on
+// a decimal number (`(?!\d+[.,]\d+\.)`): "103.5.Dog" is a threshold and a missing space, while
+// "247.clinic" and "4paws.Clinic" are web addresses (privacy review, CUL-3029). Measured values
+// with a unit ("103.5F", "10d") are set aside before any screen runs.
+const NOT_AFTER_DECIMAL = '(?<!\\d[.,])'
 const WORD_ENDING_HOSTS: readonly RegExp[] = [
   // Two or more dots, or a path: a web address in any case.
-  // Every label pattern needs a letter in its first label: "103.5.Dog" is a number.
-  new RegExp(`\\b(?=[a-z0-9-]*[a-z])[a-z0-9-]+\\.(?:[a-z0-9-]+\\.)+(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
-  new RegExp(`\\b(?=[a-z0-9-]*[a-z])[a-z0-9-]+\\.(?:${anyCase})\\/\\S*`, 'i'),
-  // One dot: an ending in lowercase or capitals, after a label holding a letter (never a
-  // number: "103.5.Dog" is a threshold and a missing space).
-  new RegExp(`\\b(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]+\\.(?:${lowerOrUpper})\\b`),
-  // One dot, Capitalised ending: only after a label that starts with a capital letter.
-  new RegExp(`\\b[A-Z][A-Za-z0-9-]*\\.(?:${capitalised})\\b`),
+  new RegExp(`\\b${NOT_AFTER_DECIMAL}(?!\\d+[.,]\\d+\\.)[a-z0-9-]+\\.(?:[a-z0-9-]+\\.)+(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
+  new RegExp(`\\b${NOT_AFTER_DECIMAL}[a-z0-9-]+\\.(?:${anyCase})\\/\\S*`, 'i'),
+  // One dot: an ending in lowercase or capitals, after any label.
+  new RegExp(`\\b${NOT_AFTER_DECIMAL}[A-Za-z0-9-]+\\.(?:${lowerOrUpper})\\b`),
+  // One dot, Capitalised ending: only after a label that starts with a capital or a digit.
+  new RegExp(`\\b${NOT_AFTER_DECIMAL}[A-Z0-9][A-Za-z0-9-]*\\.(?:${capitalised})\\b`),
 ]
 
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
