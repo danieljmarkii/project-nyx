@@ -337,11 +337,14 @@ Deno.test('a word that is also a domain ending, after a missing space, never cut
   for (const q of [
     'book at portal.happypaws.clinic tonight', 'sunnyvets.ie or happypaws.health', 'mybooking.pets/abc', 'see x.hospital',
     'Book at PORTAL.HAPPYPAWS.CLINIC tonight, call us', 'Call us, Portal.Happypaws.Clinic', 'HAPPYPAWS.CLINIC/BOOK',
-    'Visit Happypaws.Clinic', 'visit HAPPYPAWS.CLINIC', 'happypaws.Clinic/book', 'book at portal.happypaws.Clinic',
+    'open 24hr.com tonight', 'see 24hr.hospital', 'book 7days.vet now', 'Visit Happypaws.Clinic', 'visit HAPPYPAWS.CLINIC', 'happypaws.Clinic/book', 'book at portal.happypaws.Clinic',
   ]) {
     assert(screensFile(q), q)
   }
   assert(redactFile('Book at www.synthetic-clinic.test now').indexOf('synthetic') < 0)
+  assertEquals(redactFile('Call if worse, or open 24hr.com tonight'), 'Call if worse, or open [removed] tonight')
+  // A measured value in a call line still keeps its number.
+  assertEquals(redactFile('Call if her temp is over 103.5 F'), 'Call if her temp is over 103.5 F')
 })
 
 Deno.test('a call sentence past the quote cap is cut on a space, never through a number (CUL-3029)', async () => {

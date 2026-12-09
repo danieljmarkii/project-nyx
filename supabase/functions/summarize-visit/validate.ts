@@ -108,17 +108,21 @@ const WORD_ENDING_HOSTS: readonly RegExp[] = [
 
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
 // Each errs toward dropping: a lost invoice line is cheap, a rendered number is not.
-export const FILE_SCREENS: readonly RegExp[] = [
+/** Links and hosts. Matched on the quote AS WRITTEN, before measured values are set aside,
+ *  so a host whose first label reads as a measurement ("24hr.com", "7days.vet") is still a
+ *  host (privacy review residual, CUL-3029). */
+export const HOST_SCREENS: readonly RegExp[] = [
   // The whole link, never only its "https://" or "www.": a host left behind can still be
   // typed into a browser (CUL-3029 fixture 5: "www.synthetic-clinic.test" kept its host).
   /https?:\/\/\S+/i,
   /\bwww\.\S+/i,
-  // A host and its path. The endings that are also English words (clinic, health, care, pet,
-  // dog, cat, hospital, vets) match in lowercase only, as a web address is written, so a
-  // missing space before a capital ("not better.Clinic closes") never cuts words out of a call
-  // line, while "portal.happypaws.clinic" is still screened (privacy review, CUL-3029).
+  // A host and its path; the endings that are also English words are WORD_ENDING_HOSTS.
   /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|ly|app|vet|info|biz|us|uk|ca|au|nz|ie|test)\b(?:\/\S*)?/i,
   ...WORD_ENDING_HOSTS,
+]
+
+export const FILE_SCREENS: readonly RegExp[] = [
+  ...HOST_SCREENS,
   /\b(?:qr|scan (?:the|this) code)\b/i,
   // A phone number in any country's shape, or a long run of digits (a card, an account).
   // Run after measured values are set aside (MEASURE), so "temp over 103.5 (39.7 C)" keeps
@@ -156,6 +160,7 @@ function withoutMeasures(quote: string): { text: string; held: string[] } {
 }
 
 export function screensFile(quote: string): boolean {
+  if (HOST_SCREENS.some((re) => re.test(quote))) return true
   const { text } = withoutMeasures(quote)
   return FILE_SCREENS.some((re) => re.test(text))
 }
@@ -164,8 +169,18 @@ export function screensFile(quote: string): boolean {
  *  it would lose a warning (I4). The screened words are cut out instead, so the condition
  *  still shows and nothing dialable or followable does. */
 export const REDACTED = '[removed]'
+function redactWith(text: string, screens: readonly RegExp[]): string {
+  let out = text
+  for (const re of screens) {
+    out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'),
+      (m) => REDACTED + (/\s+$/.exec(m)?.[0] ?? ''))
+  }
+  return out
+}
+
 export function redactFile(quote: string): string {
-  const { text, held } = withoutMeasures(quote)
+  // Hosts first, on the words as written (HOST_SCREENS), then the rest around the measures.
+  const { text, held } = withoutMeasures(redactWith(quote, HOST_SCREENS))
   let out = text
   for (const re of FILE_SCREENS) {
     // Keep the whitespace a match swallowed, so the words around it stay apart.
