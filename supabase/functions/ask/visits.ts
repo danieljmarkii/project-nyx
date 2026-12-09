@@ -118,6 +118,10 @@ export interface VisitRecallResult {
   paperworkCall: boolean
   /** Fixed lines drawn by code, rendered for the owner whatever the model writes. */
   notes: string[]
+  /** The call pointers (paperwork, notes, noted answers). The OWNER's only: they are worked out
+   *  from words the owner may have left out of the summary, so they never reach the model
+   *  (rls-privacy-reviewer pass 2). Rendered first in the block. */
+  pointers?: string[]
 }
 
 // ── Pure ────────────────────────────────────────────────────────────────────────────────
@@ -276,6 +280,7 @@ export function visitResultForModel(r: VisitRecallResult): Record<string, unknow
     always_shown: r.calls.map((l) => ({ id: l.id, kind: l.kind, quote: l.quote })),
     lines: r.lines.map((l) => ({ id: l.id, kind: l.kind, quote: l.quote })),
     paperwork_call: r.paperworkCall,
+    // The fixed lines, without the call pointers (they are the owner's only; see `pointers`).
     notes: r.notes,
   }
 }
@@ -365,7 +370,7 @@ export function buildVisitBlock(results: readonly VisitRecallResult[], pickedIds
   }
   const caveats = [...new Set(quotes.map((q) => q.visitedLabel))]
     .map((d) => VISIT_COPY.caveat(d, petName))
-  const notes = [...new Set([...caveats, ...results.flatMap((r) => r.notes)])]
+  const notes = [...new Set([...results.flatMap((r) => r.pointers ?? []), ...caveats, ...results.flatMap((r) => r.notes)])]
   return { quotes, notes }
 }
 
@@ -519,13 +524,15 @@ export async function readVisitRecall(
         ...(p.answers ? [VISIT_COPY.answerCall(label)] : []),
       ]
     }
+    const paperworkCall = projectLines(stored, target.id).paperworkCall
     const outOfDate = (): VisitRecallResult => ({
       ...base,
       status: 'out_of_date',
       calls: [],
       lines: [],
-      paperworkCall: projectLines(stored, target.id).paperworkCall,
-      notes: [VISIT_COPY.outOfDate(label), ...pointerNotes([], projectLines(stored, target.id).paperworkCall), ...later],
+      paperworkCall,
+      notes: [VISIT_COPY.outOfDate(label), ...later],
+      pointers: pointerNotes([], paperworkCall),
     })
     if (quotesGone(stored, { notes: notesText, questionFields: q.questionFields })) return outOfDate()
     const linked = filesPull.rows.map((f) => ({ ...f, title: null, kind: '', storage_path: '', page_index: 0 }) as FileRow)
@@ -544,10 +551,10 @@ export async function readVisitRecall(
       lines: p.lines,
       paperworkCall: p.paperworkCall,
       notes: [
-        ...pointerNotes(p.calls, p.paperworkCall),
         ...(p.withheld > 0 ? [VISIT_COPY.withheld(label)] : []),
         ...later,
       ],
+      pointers: pointerNotes(p.calls, p.paperworkCall),
     }
   } catch {
     return UNAVAILABLE

@@ -273,6 +273,22 @@ Deno.test('FIXTURE — engine silent, "is her weight okay?": no wellness line re
   assert.ok(body.visit?.notes.includes("Written at the visit on Sep 16. It can't tell how Mochi is doing now."))
 })
 
+Deno.test('FIXTURE — notes left out of the summary: the call pointer reaches the owner and never the model (rls-privacy pass 2)', async () => {
+  const world = await septemberWorld()
+  const notes = `${NOTES} Bring her back if she is not eating by Monday.`
+  world.notes[SEP] = notes
+  world.summaries[SEP] = {
+    lines: [{ source: 'question', kind: 'question', quote: 'Should we switch her food?', question_id: 'q1' }],
+    manifest: { ...(await manifestFor(notes)), notes: { status: 'left_out', hash: await hash(notes) } },
+  }
+  const { body, sent } = await ask(world, [
+    { name: 'visit_summary', input: {} },
+    { name: 'provide_answer', input: { headline: "Here's what was written down at the Sep 16 visit.", detail: '' } },
+  ])
+  for (const req of sent) assert.doesNotMatch(req, /call instruction I can't show|An answer noted/)
+  assert.ok(body.visit?.notes.includes("The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."))
+})
+
 Deno.test('FIXTURE — prose naming wellness after a visit read is refused (adversarial B1 paraphrase)', async () => {
   for (const headline of ['At the Sep 16 visit her belly was not sore and she had no fever.', 'The vet said her thyroid was in range at the Sep 16 visit.']) {
     const { body } = await ask(await septemberWorld(), [
@@ -371,7 +387,7 @@ Deno.test('read — paperwork with a call line: never quoted, a fixed line point
   const r = await readVisitRecall(client, PET, null, NOW)
   assert.equal(r.paperworkCall, true)
   assert.ok(r.lines.every((l) => !l.quote.includes('Return if vomiting')))
-  assert.match(r.notes[0], /paperwork from the visit on Sep 16 has a call instruction/)
+  assert.match(r.pointers?.[0] ?? '', /paperwork from the visit on Sep 16 has a call instruction/)
 })
 
 Deno.test('read — any failed read is unavailable, never a quote', async () => {
@@ -444,7 +460,7 @@ Deno.test('read — a call sentence the screen withheld, or the summary filed un
     const r = await readVisitRecall(client, PET, null, NOW)
     assert.equal(r.status, 'summary')
     assert.ok(![...r.calls, ...r.lines].some((l) => l.quote === quote), quote)
-    assert.ok(r.notes.includes("The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."), quote)
+    assert.ok(r.pointers?.includes("The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."), quote)
   }
 })
 
@@ -455,7 +471,7 @@ Deno.test('read — a call condition in a noted answer points at the summary; ou
   const r = await readVisitRecall(client, PET, null, NOW)
   assert.equal(r.status, 'out_of_date')
   assert.deepEqual(r.calls, [])
-  assert.ok(r.notes.some((n) => /notes from the visit on Sep 16 have a call instruction/.test(n)))
+  assert.ok(r.pointers?.some((n) => /notes from the visit on Sep 16 have a call instruction/.test(n)))
 })
 
 Deno.test('statesWellOrAbsence — the exam absences the spec names', () => {
