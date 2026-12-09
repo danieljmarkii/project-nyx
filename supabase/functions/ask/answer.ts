@@ -90,6 +90,7 @@ import {
 } from '../../../lib/careClaimScreens.ts'
 import { assessCourse, MASK_TAIL_DAYS } from '../../../lib/maskingSpans.ts'
 import { localDayIndex } from '../../../lib/utils.ts'
+import type { VisitBlock } from './visits.ts'
 import { TIER_WORDS, type TierDisplay } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 
@@ -223,6 +224,10 @@ export interface AskAnswerBody {
   conversationCredited: boolean
   /** True for a fenced general-mode answer (§7.5). */
   generalMode: boolean
+  /** CUL-3032 (§6.6): the visit lines the answer quotes, verbatim and dated, and the fixed lines
+   *  of every visit read this turn. Built by the server from the captured visit_summary results
+   *  and the ids the model picked; never model prose. Absent when no visit was read. */
+  visit?: VisitBlock | null
 }
 
 // ══════════════════════════════════════════════════════════════════════════════════
@@ -428,6 +433,12 @@ export const MODEL_TOOLS: Record<string, unknown>[] = [
           items: { type: 'string' },
           description: 'Up to 3 short follow-up question chips the owner might tap next.',
         },
+        visit_line_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            "Only after visit_summary: the ids of the visit lines (e.g. 'L1') that answer the question. They are shown to the owner word for word with the visit's date, under your text. Never repeat their words yourself.",
+        },
       },
       required: ['headline', 'detail'],
     },
@@ -449,6 +460,38 @@ export const MODEL_TOOLS: Record<string, unknown>[] = [
     },
   },
 ]
+
+// CUL-3032 (§6.6): the visit recall tool. Offered ONLY when `ask_visit_recall`, the phase 1
+// `visit_summary` flag and the visit summary permission are all on (index.ts); otherwise the
+// model never learns it exists. Its I/O is index.ts's (visits.ts readVisitRecall); it is not in
+// dispatchTool, which is pure.
+export const VISIT_TOOL: Record<string, unknown> = {
+  name: 'visit_summary',
+  description:
+    "What was written down at ONE vet visit, from the visit's stored summary: dated lines (call instructions, what was decided, exam notes, the owner's questions) each with an id. Use ONLY when the owner asks what was said, decided, prescribed or asked at a vet visit. NEVER use it to answer how the pet is doing now. Omit visited_on for the latest visit with a summary.",
+  input_schema: {
+    type: 'object',
+    properties: {
+      visited_on: { type: 'string', description: "Optional: the visit's date as YYYY-MM-DD, when the owner names one." },
+    },
+  },
+}
+
+export function modelTools(visitRecall: boolean): Record<string, unknown>[] {
+  if (!visitRecall) return MODEL_TOOLS
+  // Before the control tools, so the data tools stay together.
+  const at = MODEL_TOOLS.findIndex((t) => t.name === 'provide_answer')
+  return [...MODEL_TOOLS.slice(0, at), VISIT_TOOL, ...MODEL_TOOLS.slice(at)]
+}
+
+/** Appended to the system prompt only when the visit tool is offered. */
+export const VISIT_RULE =
+  " (12) VISIT SUMMARIES: visit_summary returns what was written down at ONE past visit, by date. It is the past, never the pet's state now. " +
+  "Never answer 'how is she', 'is her weight okay' or any question about how the pet is doing from a visit: answer those from the record as usual, and at most say that the visit on its date has notes the owner can open. " +
+  "To use a visit line, put its id in visit_line_ids: the owner sees the line word for word with its date under your text. NEVER repeat, paraphrase or summarize a line's words yourself, and never state a number from a line. " +
+  "Your own text may only say which visit the lines come from (e.g. 'Here's what was written down at the Sep 16 visit.'). " +
+  "If the result says the summary needs updating, has no summary, or names a later visit, do not quote anything it lacks and do not offer to write a summary; its notes are shown to the owner for you. " +
+  "Never say a visit settled, cleared or answered a concern."
 
 // ══════════════════════════════════════════════════════════════════════════════════
 // dispatchTool — pure execution of a model tool call against the fetched context

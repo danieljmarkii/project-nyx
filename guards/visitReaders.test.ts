@@ -421,6 +421,17 @@ const ALLOWED: Record<string, { kinds: readonly Kind[]; why: string }> = {
       'Writes, reads and deletes vet_visit_summaries by its key, `vet_visit_id`. The key of the ' +
       'summary row, never a read of a visit table.',
   },
+  // CUL-3032 (visit summary PR-11; spec §5; Ask spec §6.6): Ask is the summary's second reader.
+  'supabase/functions/ask/visits.ts': {
+    kinds: ['table', 'column'],
+    why:
+      'Ask recalls a visit (§5): the pet\'s live visits by `id, visited_at` (dates only, to pick ' +
+      'the visit asked about and name any later one), then for that ONE visit its notes and ' +
+      'questions and its bookings\' questions and linked file ids (`vet_visit_id`), read only to ' +
+      'hash them and search for the stored quotes (the summary\'s own out of date test). That ' +
+      'text never reaches the model, a log or the response; what reaches the model is the stored ' +
+      'summary\'s screened lines. Nothing is counted and no engine reads the result (I6).',
+  },
   'supabase/functions/report-visit-link/io.ts': {
     kinds: ['table'],
     why:
@@ -1578,11 +1589,18 @@ const SUMMARY_TABLE_READERS: Record<string, readonly string[]> = {
   // visit and its pet. It selects back only `vet_visit_id` to count the delete; the summary
   // itself reaches the phone through summarize-visit, never this table.
   'lib/visitSummary.ts': ['vet_visit_summaries'],
+  // CUL-3032: Ask's visit recall (spec §5, "the one excused reader" of phase 2), by the pinned
+  // columns below: which visits have a summary (the key and its time, for paging), then one row's
+  // lines and manifest.
+  'supabase/functions/ask/visits.ts': ['vet_documents', 'vet_visit_summaries'],
 };
 const SERVER_DOCUMENT_READERS: Record<string, readonly string[]> = {
   'supabase/functions/summarize-visit/sources.ts': ['vet_documents'],
   'supabase/functions/summarize-visit/index.ts': ['vet_visit_summaries'],
   'supabase/functions/generate-report/index.ts': ['vet_documents'],
+  // CUL-3032: the one visit's linked file ids and types, for the summary's own staleness test.
+  // No title, no storage path: Ask reads no file.
+  'supabase/functions/ask/visits.ts': ['vet_documents', 'vet_visit_summaries'],
 };
 
 /** Every `.from('<table>')` for the pinned tables, with its op and its select list. */
@@ -1625,9 +1643,25 @@ const PINNED_COLUMNS: Record<string, Record<string, readonly (readonly string[])
     vet_visits: [['id']],
     vet_appointments: [['id']],
   },
+  // CUL-3032: Ask's visit recall. The clinic, vet, reason and channel are never selected; a file's
+  // title and storage path never are.
+  'supabase/functions/ask/visits.ts': {
+    vet_visits: [['id', 'visited_at'], ['notes', 'questions']],
+    vet_appointments: [['id', 'questions', 'scheduled_at']],
+    vet_documents: [['id', 'document_group_id', 'mime_type', 'created_at']],
+    vet_visit_summaries: [['vet_visit_id', 'created_at'], ['lines', 'manifest', 'updated_at']],
+  },
 };
 
 const OWNER_WORD_COLUMNS = ['notes', 'questions', 'title', 'storage_path'];
+
+/** CUL-3032: the one other file that may select an owner word column, and which ones. Ask hashes
+ *  the asked-about visit's notes and questions for the out of date test and sends neither
+ *  anywhere (ask/visits.ts header; the PM's go on CUL-3032's plan, option A). Never a title or
+ *  a storage path. */
+const OWNER_WORD_EXCEPTIONS: Record<string, readonly string[]> = {
+  'supabase/functions/ask/visits.ts': ['notes', 'questions'],
+};
 
 /** The engines, the report and every share link never name the summary table (I6). */
 const NEVER_NAMES_SUMMARY = [
@@ -1636,6 +1670,10 @@ const NEVER_NAMES_SUMMARY = [
   'supabase/functions/report-visit-link',
   'supabase/functions/ask',
 ];
+
+/** CUL-3032: inside those trees, the one file excused from I6's ban (spec §5: "Ask is the one
+ *  excused reader of the table"). Every other Ask file still may not name the table. */
+const NAMES_SUMMARY_EXCUSED = new Set(['supabase/functions/ask/visits.ts']);
 
 describe('CUL-3024 §7.4 — the visit summary\'s sources have one reader, by pinned columns', () => {
   const all = scanSummaryTables(ROOT, SCAN_DIRS);
@@ -1693,8 +1731,9 @@ describe('CUL-3024 §7.4 — the visit summary\'s sources have one reader, by pi
   it('owner words (notes, questions, titles, paths) are selected only by the summary\'s source module', () => {
     for (const [file, pins] of Object.entries(PINNED_COLUMNS)) {
       if (file === 'supabase/functions/summarize-visit/sources.ts') continue;
+      const excused = OWNER_WORD_EXCEPTIONS[file] ?? [];
       for (const sets of Object.values(pins)) {
-        for (const set of sets) for (const c of OWNER_WORD_COLUMNS) expect({ file, has: set.includes(c) }).toEqual({ file, has: false });
+        for (const set of sets) for (const c of OWNER_WORD_COLUMNS) expect({ file, c, has: set.includes(c) }).toEqual({ file, c, has: excused.includes(c) && set.includes(c) });
       }
     }
   });
@@ -1703,6 +1742,7 @@ describe('CUL-3024 §7.4 — the visit summary\'s sources have one reader, by pi
     const offenders: string[] = [];
     for (const dir of NEVER_NAMES_SUMMARY) {
       for (const abs of walk(path.join(ROOT, dir))) {
+        if (NAMES_SUMMARY_EXCUSED.has(path.relative(ROOT, abs).split(path.sep).join('/'))) continue;
         if (/vet_visit_summaries/.test(blankComments(fs.readFileSync(abs, 'utf8')))) {
           offenders.push(path.relative(ROOT, abs));
         }

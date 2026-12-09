@@ -1,5 +1,5 @@
 # Ask — Requirements & Build Plan
-**Version:** 2.4 — §7.7: a photo read's escalation is relayed in its own register, the clinical voice floor (CUL-2666). v2.3 — §3.3a: the rundown's second door (Get ready, CUL-903) | **Date:** 2026-11-08 | **Status:** **Build-ready — no PM blockers**
+**Version:** 2.5 — §6.6: a visit's stored summary joins the boundary (ruling O2, 2026-12-08; visit summary spec §5, CUL-3032). v2.4 — §7.7: a photo read's escalation is relayed in its own register, the clinical voice floor (CUL-2666). v2.3 — §3.3a: the rundown's second door (Get ready, CUL-903) | **Date:** 2026-12-09 | **Status:** **Build-ready — no PM blockers**
 **Backlog anchor:** **B-228** (promoted — next main project; absorbs **B-088**, whose tier model this version resolves) · **B-089** (the AI-ready export escape-hatch — still separate, §11)
 **Session record:** divergent/convergent product-team session 2026-07-18 (PR #394) — full persona pass, UX-landscape research (`docs/research/2026-07-ask-ai-ux-landscape.md`), PM rulings D1–D7, design-mock review (`docs/ask-mockups.html`, design-locked at PM review). **v2.1 (same day):** PM ratified D2 with an *expanded* boundary (notes + photos in scope — overriding the team's tier-2 recommendation; conflict recorded §6/§15) and deferred the D7 name workshop ("Ask" placeholder ships). **v2.2 (spec-review pass, same day):** the product team's review of the build-ready spec caught two conversation-grain blockers in the cap/lifetime model — the free credit collided with D6's provenance tap-through. PM ruled **D8** (the conversation survives in-app navigation, incl. the tap-through — great UX, keep it) and deferred **D9** to the team (the free credit commits on the first *substantive answer*, never on surface-open or a deflection/floor). See §2 D8/D9, §3.2, §5.3, §9.1, §10, §13 AC-15/16, §14 S7.
 **Rides:** the shipped Track-2 infra (`app_config` #347, `ai_usage`/`record_ai_usage` #348, typed `cap_reached`/`feature_disabled` contract #353) — rev 1's hard prerequisite ("B-001 must land first") is now **satisfied**.
@@ -151,6 +151,17 @@ Owner identity beyond what auth requires · raw un-transformed photo bytes / EXI
 
 ### 6.5 Disclosure & persistence
 Nothing new is persisted (§10; the one write is §6.2's read-cache write through the shipped path). Privacy-policy line at A5 updates to: *"your logged data — including your notes, and photos when your question needs them."* Photos-to-Anthropic is already disclosed for the read/extraction surfaces; this extends the same disclosure to Ask.
+
+### 6.6 Visit summaries (v2.5; ruling O2, 2026-12-08; `docs/nyx-visit-summary-requirements.md` §5)
+A visit's **stored summary** joins the boundary: the validated lines, their quotes and the visit's date. Never the raw notes, questions or files as data for the model. The rules, each structural (`supabase/functions/ask/visits.ts`):
+- **Gate.** The `visit_summary` tool is offered only when `ask_visit_recall` (an allowlist, missing = off) and the summary's own `visit_summary` flag are on, and the owner has given the visit summary permission at its current copy. Otherwise the model never learns the tool exists.
+- **Scoped.** One visit per call (a named date, else the latest with a summary), at most two calls per question. The caller's own client under RLS, keyed on the pet, live visits only.
+- **What the model sees.** Call lines and the owner's questions from the notes, always. Found and decided lines only when they state nothing well, normal or absent. **Never** an opinion line (I8), an exam line that states an absence, or a line from paperwork (unchecked; when paperwork holds a call line a fixed line points at the summary instead).
+- **Verbatim and dated.** The model picks line ids; the server renders those lines word for word with the visit's date (`visit` on the answer body). A number inside a quote is never the answer's, and an answer whose own prose repeats four words of a line falls back to a deflection.
+- **Never out of date.** For the one visit read, the server re-hashes its notes and questions and checks its linked files with the summary's own tests (`quotesGone`, `judgeStale`). That text is read only for this and goes nowhere. Out of date or gone: no quote, a fixed line says the summary needs updating.
+- **Never the latest word by accident.** Every later visit is named; a visit with no summary is named by its date only, and Ask never offers to write one.
+- **Not the pet's state.** Asked how the pet is doing, Ask answers from the record as before; a live safety finding still leads every answer (§7.2).
+- Tapping a quote opens its source: visit summary PR-12.
 
 ---
 
