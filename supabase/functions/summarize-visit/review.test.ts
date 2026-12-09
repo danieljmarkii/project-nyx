@@ -376,7 +376,8 @@ Deno.test('a web address that starts like a measurement is screened, and the mea
     ['Open 9-5,4paws.com', 'Open 9-5,[removed]'],
     ['Open 9-5,24hrvet.com', 'Open 9-5,[removed]'],
     // A number glued to letters that are no unit is never shown shortened: it goes whole.
-    ['Give 0.5tab.dog if vomiting', 'Give [removed] if vomiting'],
+    // A glued tablet count is a measure, so it keeps its dose (CUL-3065).
+    ['Give 0.5tab.dog if vomiting', 'Give 0.5tab[removed] if vomiting'],
     ['temp over 103.5e.com', 'temp over [removed]'],
     // A whole number and one ending is a web address, cut whole (CUL-3029).
     ['ER: 247.clinic', 'ER: [removed]'],
@@ -393,6 +394,71 @@ Deno.test('a web address that starts like a measurement is screened, and the mea
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
+})
+
+Deno.test('the web address shapes the paperwork screen let through are screened; a threshold keeps its number (CUL-3065)', () => {
+  for (const [q, out] of [
+    // A word ending host after clinic hours and a lost space.
+    ['Open 9-5,4paws.clinic', 'Open 9-5,[removed]'],
+    ['Open 9-5,4paws.Clinic', 'Open 9-5,[removed]'],
+    // Letters glued in front of a measure: the whole label goes, never its prefix.
+    ['Call happy24hr.com now', 'Call [removed] now'],
+    ['Call happy24hr.com/book now', 'Call [removed] now'],
+    // An OCR space after the dot.
+    ['call 24hr. com tonight', 'call 24hr[removed] tonight'],
+    ['see happypaws. com', 'see [removed]'],
+    // Endings on neither list before, that no English or Spanish word shares, in lowercase.
+    ['see happypaws.xyz', 'see [removed]'],
+    ['book at portal.happypaws.br/book tonight', 'book at [removed] tonight'],
+    ['Happypaws.fr', '[removed]'],
+    // An underscore in a label.
+    ['see happy_paws.com', 'see [removed]'],
+    ['see portal.happy_paws.clinic', 'see [removed]'],
+    // The host after a threshold goes; the threshold stays. What follows the last ending is kept
+    // (PM ruling, CUL-3067): it is not followable alone, and it may be a condition.
+    ['Call if temp 103.5.happypaws.com.evil/book', 'Call if temp 103.5[removed].evil/book'],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
+  }
+  // A threshold glued to the next sentence keeps its number and its words.
+  for (const q of [
+    'Call if her temp is over 103.5F.Dog may pant.', 'Call if over 39.7C.CLINIC open late.',
+    'Call if not better in 10d.Health check after.', 'Give 2.5mg.Care: call us if vomiting persists.',
+    'Give 0.5tab.Dog if vomiting', 'Call if temp over 103.5.Dog may pant.',
+    // The accepted residual: a Capitalised word ending after a measure reads as a sentence.
+    'ER 24hr.Clinic',
+    // Missing spaces and abbreviations an unlisted ending must never cut.
+    'Call if not better.then call us', 'give q12h.then recheck', 'e.g.the cat', 'Recheck p.m.call us',
+    'Ask vs.Dr.Lee about it', 'x-ray.then call', 'cada 12 h.de la tarde',
+    // Privacy review pass 1: a list after a missing space, one-letter abbreviations, capitals.
+    'Call if vomiting.blood/mucus appears', 'Call if lethargic.vomiting/diarrhea', 'CALL IF SEIZURE.COLLAPSE/PALE GUMS',
+    'Call if limp.Sore/swollen', 'Call if gums pale.grey/blue', 'Call if vomiting.i.e.blood', 'Call ER if pale gums.e.g.white/grey',
+    'Call if not eating by 8a.m.tomorrow', 'Give at 8a.m.call if vomits', 'Call if lethargic.vomiting.diarrhea',
+    'CALL IF VOMITING. NET WEIGHT LOSS 2KG', 'CALL IF VOMITING. COM', 'Call if not eating. net weight dropped',
+    // Privacy review pass 2: two missing spaces before a short word, clinical abbreviations.
+    'Signs: lethargy.vomiting.or seizures, call us', 'Call if bloated.retching.or collapse', 'CALL IF VOMITING.BLOOD.IN STOOL',
+    'Call if not eating.vomiting.no improvement', 'CALL IF GUMS.PALE.OR BLUE', 'Call if temp 103.5F.vomiting.blood.in stool',
+    'Llamar si vomita.sangre.en heces', 'Llamar si fiebre.letargo.no come', 'Recheck in 10.days.or sooner if vomiting',
+    'Call if 12.episodes.in a day', 'Call if 24.hours.no urine', 'Call if dog under 10.kg.or not eating',
+    'Call if vomiting.PL low', 'Lab: Na.CH within limits', 'Call if pale.gums or ES.FR high',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+  // A word after a cut host, with no path, is the next sentence: it is kept.
+  assertEquals(redactFile('Call 24hr.com.Then call us'), 'Call 24hr[removed].Then call us')
+  assertEquals(redactFile('Visit happypaws.com.vomiting blood needs a vet'), 'Visit [removed].vomiting blood needs a vet')
+  assertEquals(redactFile('CALL ERVETS.COM.SEIZURES ARE AN EMERGENCY'), 'CALL [removed].SEIZURES ARE AN EMERGENCY')
+  assertEquals(redactFile('Call if 103.5.happypaws.com.vomiting blood'), 'Call if 103.5[removed].vomiting blood')
+  // The symptom list after a host glued to a threshold is kept whole (CUL-3067).
+  assertEquals(redactFile('Call if temp 103.5.happypaws.com.vomiting/diarrhea'), 'Call if temp 103.5[removed].vomiting/diarrhea')
+  // A tablet count never hides a phone number's or a card's digits.
+  for (const q of [
+    'Call 555-123-4567 tabs', 'Call 555-123-4567tabs today', 'Call 555.123.4567tabs', 'Call 5551234567tabs',
+    'Call 555 123 4567tab', 'Call 555-123-4567caps', 'Card 4111 1111 1111 1111tabs',
+  ]) assert(screensFile(q), q)
+  assertEquals(redactFile('Call +44 20 7946 0958tabs today'), 'Call [removed]tabs today')
 })
 
 Deno.test('a call sentence past the quote cap is cut on a space, never through a number (CUL-3029)', async () => {

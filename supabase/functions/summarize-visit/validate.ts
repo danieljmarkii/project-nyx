@@ -101,15 +101,29 @@ const capitalised = WORD_ENDINGS.map(cap).join('|')
 // "247.clinic" and "4paws.Clinic" are web addresses (privacy review, CUL-3029). Measured values
 // with a unit ("103.5F", "10d") are set aside before any screen runs.
 const NOT_AFTER_DECIMAL = '(?<!\\d[.,])'
+// A label with a letter in it is never a decimal's fraction, so it may open straight after one:
+// "9-5,4paws.clinic" is clinic hours and a web address with a lost space (CUL-3065). Glued
+// tablet counts are measures (MEASURE), so "0.5tab.Dog" is never read as "0." and a host.
+const OPENER = `(?:${NOT_AFTER_DECIMAL}|(?=[A-Za-z0-9_-]*[A-Za-z_]))`
+// An underscore is a label character a browser follows (CUL-3065).
+const L = '[a-z0-9_-]'
 const HARD_ENDINGS = ['com', 'net', 'org', 'io', 'co', 'ly', 'app', 'vet', 'info', 'biz', 'us', 'uk', 'ca', 'au', 'nz', 'ie', 'test']
+// Endings on neither list before CUL-3065 that no English or Spanish word shares. Lowercase only:
+// in capitals several are lab and clinical abbreviations ("Na.CH", "vomiting.PL") (privacy
+// review pass 2). An ending that is a word ("or", "in", "no", "en") is never screened alone:
+// "vomiting.blood.in stool" is two missing spaces, not a web address.
+const LOWER_ENDINGS = ['xyz', 'gov', 'edu', 'fr', 'nl', 'dk', 'br', 'mx', 'jp', 'eu', 'cz']
 const WORD_ENDING_HOSTS: readonly RegExp[] = [
   // Two or more dots, or a path: a web address in any case.
-  new RegExp(`\\b${NOT_AFTER_DECIMAL}(?!\\d+[.,]\\d+\\.)[a-z0-9-]+\\.(?:[a-z0-9-]+\\.)+(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
-  new RegExp(`\\b${NOT_AFTER_DECIMAL}[a-z0-9-]+\\.(?:${anyCase})\\/\\S*`, 'i'),
+  new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)${L}+\\.(?:${L}+\\.)+(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
+  new RegExp(`\\b${OPENER}${L}+\\.(?:${anyCase})\\/\\S*`, 'i'),
   // One dot: an ending in lowercase or capitals, after any label.
-  new RegExp(`\\b${NOT_AFTER_DECIMAL}[A-Za-z0-9-]+\\.(?:${lowerOrUpper})\\b`),
+  new RegExp(`\\b${OPENER}[A-Za-z0-9_-]+\\.(?:${lowerOrUpper})\\b`),
   // One dot, Capitalised ending: only after a label that starts with a capital or a digit.
-  new RegExp(`\\b${NOT_AFTER_DECIMAL}[A-Z0-9][A-Za-z0-9-]*\\.(?:${capitalised})\\b`),
+  new RegExp(`\\b${OPENER}[A-Z0-9][A-Za-z0-9_-]*\\.(?:${capitalised})\\b`),
+]
+const UNLISTED_HOSTS: readonly RegExp[] = [
+  new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)(?:[A-Za-z0-9_-]+\\.)+(?:${LOWER_ENDINGS.join('|')})\\b(?:\\/\\S*)?`),
 ]
 
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
@@ -125,8 +139,9 @@ export const HOST_SCREENS: readonly RegExp[] = [
   // GLUED_TAIL cuts what follows (CUL-3062). A label with a letter in it is never a
   // fraction, so "9-5,happypaws.com" and "9-5,4paws.com" are still screened (privacy review,
   // CUL-3062).
-  new RegExp(`\\b(?:${NOT_AFTER_DECIMAL}|(?=[a-z0-9-]*[a-z]))(?!\\d+[.,]\\d+\\.)(?:[a-z0-9-]+\\.)+(?:${HARD_ENDINGS.join('|')})\\b(?:\\/\\S*)?`, 'i'),
+  new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)(?:${L}+\\.)+(?:${HARD_ENDINGS.join('|')})\\b(?:\\/\\S*)?`, 'i'),
   ...WORD_ENDING_HOSTS,
+  ...UNLISTED_HOSTS,
 ]
 
 export const FILE_SCREENS: readonly RegExp[] = [
@@ -158,13 +173,19 @@ export const FILE_SCREENS: readonly RegExp[] = [
 export const FILE_REASSURANCE = /\b(?:healthy|normal|normally|fine|okay|ok|well|all clear|clear|no concerns?|nothing (?:to worry|concerning|of concern)|unremarkable|wnl|within (?:normal )?limits|no abnormalit(?:y|ies)|routine|sounds? good|looks? good|bar|nsf|negative|stable|resolved|no evidence|sano|sana|saludable|bien|todo bien|sin problemas?|normalidad)\b/i
 
 // A number with its unit, which a call line must keep: a temperature, a weight, a dose, a
-// duration, a percentage.
-const MEASURE = /\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mcg\b|ml\b|mL\b|%|hrs?\b|hours?\b|days?\b|d\b|weeks?\b|wks?\b|months?\b|mins?\b|minutes?\b|times?\b|x\b)/gi
+// duration, a percentage. A tablet count is held only glued, two digits at most and never
+// continuing a run of digits ("0.5tab"), so "555-123-4567tabs" stays in view of the phone
+// screen (privacy review, CUL-3065).
+const MEASURE = /\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mcg\b|ml\b|mL\b|%|hrs?\b|hours?\b|days?\b|d\b|weeks?\b|wks?\b|months?\b|mins?\b|minutes?\b|times?\b|x\b)|(?<!\d[\s().+-]*)\d{1,2}(?:[.,]\d+)?(?:tabs?|tablets?|pills?|caps?|capsules?)\b/gi
+
+// A web address an OCR pass broke after its dot ("24hr. com"). Only `com` and `org`, and only in
+// lowercase: capitals and "net" open sentences ("VOMITING. NET WEIGHT LOSS") (CUL-3065).
+const SPACED_ENDING = /(?<=[A-Za-z0-9_\u0000-])\.\s(?=(?:com|org)\b)/g
 
 function withoutMeasures(quote: string): { text: string; held: string[] } {
   const held: string[] = []
   const text = quote.replace(MEASURE, (m) => { held.push(m); return `\u0000${held.length - 1}\u0000` })
-  return { text, held }
+  return { text: text.replace(SPACED_ENDING, '.'), held }
 }
 
 // A host glued by a dot to a held measure or a bare number ("24hr.com", "7days.vet",
@@ -176,22 +197,28 @@ function withoutMeasures(quote: string): { text: string; held: string[] } {
 // screens ("247.clinic", CUL-3029). The number is read whole (an atomic lookahead), so
 // "0.5tab.dog" is never cut to "0": it falls to the host screens, which take it whole.
 // The cost: "24hr.Clinic" is let through like "10d.Health".
-const GLUED_TAIL = /(\u0000(\d+)\u0000|(?<!\d)(?<!\d[.,])(?=(\d+(?:[.,]\d+)*))\3)((?:\.[a-z0-9-]+)+)(\/\S*)?/gi
+// Letters glued in front of a measure make it part of a label ("happy24hr.com"): a cut there
+// takes the whole label, since the prefix alone names the host (CUL-3065).
+const GLUED_TAIL = /(?:((?:[a-z0-9_-]+\.)*[a-z0-9_-]*[a-z_][a-z0-9_-]*)?(\u0000(\d+)\u0000)|(?<!\d)(?<!\d[.,])(?=(\d+(?:[.,]\d+)*))\4)((?:\.[a-z0-9_-]+)+)(\/\S*)?/gi
 const HARD_ENDING = new RegExp(`^(?:${HARD_ENDINGS.join('|')})$`, 'i')
+const LOWER_ENDING = new RegExp(`^(?:${LOWER_ENDINGS.join('|')})$`)
+const isHard = (l: string) => HARD_ENDING.test(l) || LOWER_ENDING.test(l)
 const WORD_ENDING = new RegExp(`^(?:${WORD_ENDINGS.join('|')})$`, 'i')
 
 /** The length of the dotted tail to cut, 0 when it is kept. */
 function gluedCut(head: string, held: string[], heldIndex: string | undefined, tail: string, path: string | undefined): number {
   const labels = tail.slice(1).split('.')
   let last = -1
-  labels.forEach((l, i) => { if (HARD_ENDING.test(l) || WORD_ENDING.test(l)) last = i })
+  labels.forEach((l, i) => { if (isHard(l) || WORD_ENDING.test(l)) last = i })
   if (last < 0) return 0
   const cutLen = labels.slice(0, last + 1).reduce((n, l) => n + 1 + l.length, 0)
+  // Labels after the last ending are kept, path or not: "103.5.happypaws.com.vomiting/diarrhea"
+  // keeps its condition, and "103.5[removed].evil/book" is not followable (PM ruling, CUL-3067).
   if (last > 0) return cutLen
   if (heldIndex === undefined && !/[.,]/.test(head)) return 0
   if (path && last === labels.length - 1) return cutLen
   const ending = labels[0]
-  if (HARD_ENDING.test(ending)) return cutLen
+  if (isHard(ending)) return cutLen
   if (heldIndex === undefined) return 0
   if (ending === ending.toLowerCase()) return cutLen
   if (ending === cap(ending.toLowerCase())) return 0
@@ -201,12 +228,13 @@ function gluedCut(head: string, held: string[], heldIndex: string | undefined, t
 
 function cutGluedTails(text: string, held: string[]): { out: string; cut: boolean } {
   let cut = false
-  const out = text.replace(GLUED_TAIL, (m, head: string, heldIndex: string | undefined, _whole: string | undefined, tail: string, path: string | undefined) => {
+  const out = text.replace(GLUED_TAIL, (m, prefix: string | undefined, heldToken: string | undefined, heldIndex: string | undefined, bare: string | undefined, tail: string, path: string | undefined) => {
+    const head = heldToken ?? bare ?? ''
     const n = gluedCut(head, held, heldIndex, tail, path)
     if (n === 0) return m
     cut = true
     // A path belongs to the host, so it goes when the whole tail does.
-    return head + REDACTED + (n === tail.length ? '' : tail.slice(n) + (path ?? ''))
+    return (prefix ? '' : head) + REDACTED + (n === tail.length ? '' : tail.slice(n) + (path ?? ''))
   })
   return { out, cut }
 }
