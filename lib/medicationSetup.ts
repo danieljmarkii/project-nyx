@@ -185,7 +185,7 @@ export async function startRegimen(
     // it. Refused, the course saves WITHOUT it: the owner keeps the prescription, the report
     // stops printing it under a visit it did not come from, and the caller says why.
     visitLink = input.vetVisitId
-      ? await claimNewRecordLink('course', input.petId, input.vetVisitId, p.started_at)
+      ? await claimNewRecordLink('course', input.petId, input.vetVisitId, p.started_at, input.endedAt ?? null)
       : null;
     const vetVisitId = visitLink?.linked ? input.vetVisitId ?? null : null;
     const visitOrigin = vetVisitId !== null ? input.visitOrigin ?? null : null;

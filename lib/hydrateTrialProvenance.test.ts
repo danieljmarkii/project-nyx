@@ -234,6 +234,31 @@ describe('hydrate fills provenance on rows last-write-wins skips (CUL-1459, the 
   });
 });
 
+// CUL-3037 — the visit summary origin fills with its link, including on a phone that already
+// holds the link (upgraded from a build that never pulled the column). Without it, a take off
+// and Undo there pushed NULL over the server's summary_made (adversarial pass 1, blocking 2).
+describe('hydrate fills the visit summary origin with its link (CUL-3037)', () => {
+  it('fills the origin where the phone already holds the same link', async () => {
+    mockServerRows.medications = [{ ...SERVER_COURSE, visit_origin: 'summary_made' }];
+    mockLocal.db!.prepare('UPDATE medications SET vet_visit_id = ? WHERE id = ?').run('visit-1', 'm-cerenia');
+    await hydrateFromCloud();
+    expect(localRow('medications', 'm-cerenia')).toMatchObject({ vet_visit_id: 'visit-1', visit_origin: 'summary_made', updated_at: UPDATED_AT, synced: 1 });
+  });
+
+  it('fills link and origin together where the phone holds neither', async () => {
+    mockServerRows.medications = [{ ...SERVER_COURSE, visit_origin: 'summary_made' }];
+    await hydrateFromCloud();
+    expect(localRow('medications', 'm-cerenia')).toMatchObject({ vet_visit_id: 'visit-1', visit_origin: 'summary_made' });
+  });
+
+  it('never fills an origin under a different local link', async () => {
+    mockServerRows.medications = [{ ...SERVER_COURSE, visit_origin: 'summary_made' }];
+    mockLocal.db!.prepare('UPDATE medications SET vet_visit_id = ? WHERE id = ?').run('visit-other', 'm-cerenia');
+    await hydrateFromCloud();
+    expect(localRow('medications', 'm-cerenia')).toMatchObject({ vet_visit_id: 'visit-other', visit_origin: null });
+  });
+});
+
 // CUL-2821 — the fill is refused when the phone's NULL is the NEWER fact.
 //
 // The sequence: the owner takes a course off its visit (NULL, a moved `updated_at`,
@@ -318,7 +343,7 @@ describe('hydrate does not put back a link the owner took off (CUL-2821)', () =>
   it('a take off that lands between the fill gate’s read and the fill statement is not filled over', async () => {
     // Same version on both sides, so the gate says fill. The take off then lands before
     // the statement runs: the version it read is gone, so `updated_at IS ?` matches nothing.
-    mockLocal.interleave = { before: /UPDATE medications SET vet_visit_id = \?/, run: () => takeOff('medications', 'm-cerenia') };
+    mockLocal.interleave = { before: /UPDATE medications SET vet_visit_id = COALESCE/, run: () => takeOff('medications', 'm-cerenia') };
     await hydrateFromCloud();
     expect(mockLocal.interleave).toBeNull();
     expect(localRow('medications', 'm-cerenia')).toMatchObject({ vet_visit_id: null, updated_at: TAKEN_OFF_AT });

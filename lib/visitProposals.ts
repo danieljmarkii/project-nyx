@@ -132,8 +132,12 @@ export function proposalRows(input: ProposalInput): ProposalRowModel[] {
   const rows: ProposalRowModel[] = [];
   const disabled = input.stale ? ('stale' as const) : null;
 
+  const seen = new Set<string>();
   for (const p of input.proposals) {
     const key = medicineNameKey(p.name);
+    // One row per name key (the server sends one per normalised name; a row key must be unique).
+    if (seen.has(key)) continue;
+    seen.add(key);
     const base = { key: `medicine:${key}`, kind: 'course' as const, name: p.name, quote: p.quote, pointer: p.pointer, disabled };
     if (input.courses === null) {
       rows.push({ ...base, itemId: null, badge: null, action: null, verdict: null, ambiguous: false, waiting: true });

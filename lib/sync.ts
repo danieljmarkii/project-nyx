@@ -5092,9 +5092,15 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
     if (!gate || !gate.fill) continue;
     if (stale()) break; // again after the gate's read: the write is what must not land
     await db.runAsync(
-      `UPDATE medications SET vet_visit_id = ?, visit_origin = ?
-       WHERE id = ? AND vet_visit_id IS NULL AND updated_at IS ? AND synced = 1`,
-      [m.vet_visit_id, m.visit_origin ?? null, m.id, gate.localUpdatedAt],
+      `UPDATE medications SET vet_visit_id = COALESCE(vet_visit_id, ?),
+         -- CUL-3037: the origin fills with its link where the local link is NULL or already the
+         -- server's (an upgraded phone holds the link but never pulled the column). Never under
+         -- another link. Without this, a take off and Undo on that phone pushed NULL over the
+         -- server's summary_made (adversarial pass 1).
+         visit_origin = CASE WHEN visit_origin IS NULL AND COALESCE(vet_visit_id, ?) IS ?
+                             THEN ? ELSE visit_origin END
+       WHERE id = ? AND (vet_visit_id IS NULL OR vet_visit_id IS ?) AND updated_at IS ? AND synced = 1`,
+      [m.vet_visit_id, m.vet_visit_id, m.vet_visit_id, m.visit_origin ?? null, m.id, m.vet_visit_id, gate.localUpdatedAt],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);

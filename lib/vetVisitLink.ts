@@ -124,10 +124,14 @@ export async function claimNewRecordLink(
   petId: string,
   visitId: string,
   startedOn: string | null,
+  /** CUL-3037: a record saved already over (a course from a visit summary with its end day).
+   *  It reaches the rule, so one that ended before the visit is refused (`ended_before`) like
+   *  every other writer's, and never prints under a visit it did not run on. Absent: running. */
+  endedOn: string | null = null,
 ): Promise<NewRecordVisitLink> {
   const visits = await readClaimVisits(petId);
   const verdict = visitClaim(
-    { kind, id: '', startedOn: localDayOf(startedOn), endedOn: null, active: true, vetVisitId: null },
+    { kind, id: '', startedOn: localDayOf(startedOn), endedOn: localDayOf(endedOn), active: endedOn === null, vetVisitId: null },
     visitId,
     visits,
   );

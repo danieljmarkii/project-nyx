@@ -574,6 +574,15 @@ describe('startRegimen — the origin marker (CUL-3037)', () => {
     expect(rowById(id)?.visit_origin).toBeNull();
   });
 
+  it('a course that ended BEFORE the visit never claims it: saved on its own, with no origin (adversarial pass 1)', async () => {
+    // visit-7 is Sep 10; the course ran Sep 1 to Sep 5.
+    const { id, visitLink } = await startRegimen({
+      petId: 'pet-1', payload: payload({ started_at: '2026-09-01' }), vetVisitId: 'visit-7', visitOrigin: 'summary_made', endedAt: '2026-09-05',
+    });
+    expect(visitLink).toMatchObject({ linked: false, verdict: { allowed: false, reason: 'ended_before' } });
+    expect(rowById(id)).toMatchObject({ vet_visit_id: null, visit_origin: null, status: 'completed', ended_at: '2026-09-05' });
+  });
+
   it('a course already over saves completed with its end day', async () => {
     const { id } = await startRegimen({
       petId: 'pet-1', payload: payload(), vetVisitId: 'visit-7', visitOrigin: 'summary_made', endedAt: '2026-09-20',
