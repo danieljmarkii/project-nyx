@@ -7,8 +7,9 @@ import { Header } from '../../../components/ui';
 import { ThemedText } from '../../../components/ui/ThemedText';
 import { SourceView, type SourceViewProps } from '../../../components/visitSummary/SourceView';
 import { useAllowlistFlag } from '../../../hooks/useAppConfig';
-import { formatVisitDate, readVetVisitDetail, type VetVisitDetail } from '../../../lib/vetVisits';
+import { formatVisitDate, readVetVisitDetail, type AppointmentQuestion, type VetVisitDetail } from '../../../lib/vetVisits';
 import { fileSourceHref, groupOfDocument } from '../../../lib/visitSummary';
+import { readSourceQuestions } from '../../../lib/visitSourceQuestions';
 import { peekLine } from '../../../lib/visitSummaryHandoff';
 import { FlagOffScreen } from './[id]';
 import { reducedMotionNow } from '../../../store/reducedMotionStore';
@@ -47,9 +48,11 @@ function SourceScreenOn() {
     : null;
   const [detail, setDetail] = useState<VetVisitDetail | null | undefined>(undefined);
   const [groupId, setGroupId] = useState<string | null | undefined>(undefined);
+  const [questions, setQuestions] = useState<AppointmentQuestion[] | null | undefined>(undefined);
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const visitId = parsed?.visitId ?? null;
   const documentId = parsed?.pointer.source === 'file' ? parsed.pointer.document_id : null;
+  const wantsQuestions = parsed?.pointer.source === 'question';
 
   useEffect(() => {
     if (!visitId) return;
@@ -69,6 +72,18 @@ function SourceScreenOn() {
     return () => { live = false; };
   }, [documentId, detail]);
 
+  // A quoted question is looked up in every list the summary read (CUL-3063), never only the
+  // visit page's one home: a question from a second booking is not a removed one.
+  useEffect(() => {
+    if (!wantsQuestions || !visitId || !detail) return;
+    let live = true;
+    readSourceQuestions(visitId, detail.visit.pet_id)
+      .then((qs) => { if (live) setQuestions(qs); })
+      // A failed read is not a removal: the screen asks for the line again instead.
+      .catch(() => { if (live) setQuestions(null); });
+    return () => { live = false; };
+  }, [wantsQuestions, visitId, detail]);
+
   const back = () => router.back();
   const date = detail ? formatVisitDate(detail.visit.visited_at.slice(0, 10)) : '';
   const fileDoc = groupId && detail ? detail.documents.find((d) => d.groupId === groupId) ?? null : null;
@@ -76,6 +91,7 @@ function SourceScreenOn() {
   const heads = sourceHeads(parsed?.pointer.source ?? 'notes', date, fileDoc ? visitDocumentLabel(fileDoc) : null, filePage);
 
   let view: SourceViewProps | null = null;
+  let questionUnread = false;
   if (parsed && detail) {
     const p = parsed.pointer;
     if (p.source === 'notes') {
@@ -89,8 +105,16 @@ function SourceScreenOn() {
         onMarkLayout: (y) => scrollRef.current?.scrollTo({ y, animated: !reducedMotionNow() }),
       };
     } else if (p.source === 'question') {
-      const q = detail.questions.find((x) => x.id === p.question_id) ?? null;
-      view = { kind: 'question', heading: parsed.heading, says: parsed.says, question: q?.text ?? null, answer: q?.answer?.trim() ? q.answer : null };
+      // Every list the summary read first; the visit page's list (a subset of it) second, which
+      // is also all a failed read leaves. A failed read that cannot find it never says removed.
+      const q = questions?.find((x) => x.id === p.question_id)
+        ?? detail.questions.find((x) => x.id === p.question_id)
+        ?? null;
+      if (q || questions) {
+        view = { kind: 'question', heading: parsed.heading, says: parsed.says, question: q?.text ?? null, answer: q?.answer?.trim() ? q.answer : null };
+      } else if (questions === null) {
+        questionUnread = true;
+      }
     } else if (groupId !== undefined) {
       const href = fileSourceHref(p, groupId);
       view = {
@@ -110,7 +134,7 @@ function SourceScreenOn() {
         <ThemedText variant="label" style={styles.eyebrow}>{heads.eyebrow}</ThemedText>
         <ThemedText variant="heading" style={styles.title} accessibilityRole="header" testID="source-title">{heads.title}</ThemedText>
         {view ? <SourceView {...view} /> : null}
-        {!parsed ? (
+        {!parsed || questionUnread ? (
           <ThemedText variant="bodyStrong" style={styles.title} testID="source-reopen">{SOURCE_REOPEN}</ThemedText>
         ) : null}
         {parsed && detail === null ? (
