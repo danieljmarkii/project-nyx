@@ -10,6 +10,8 @@ import {
   pdfSmallPrint, pdfSplit, pdfUnscanned,
 } from './draw.ts'
 import type { PdfInfo } from './pdf.ts'
+import { readLinkedFiles } from './sources.ts'
+import { fakeClient, type FakeState, PET, VISIT } from './fake.testutil.ts'
 
 function pdf(over: Partial<PdfInfo> = {}): PdfInfo {
   return {
@@ -98,4 +100,21 @@ Deno.test('CUL-3068: two PDFs in two entries stay unlabelled; the label is per e
     { document_id: 'b', group_id: 'g2', title: 'Discharge', pdf: PAGE2 },
   ])
   assertEquals(s.files.map((f) => f.notes), [fileLines(PAGE2), fileLines(PAGE2)])
+})
+
+Deno.test('CUL-3068 adv 1: the server reads a group in the app\'s order, with a tiebreak, so "PDF 2" is the second the owner sees', async () => {
+  const state: FakeState = { uid: null, tables: { vet_documents: [] }, storage: {}, calls: [], downloads: [], rpcs: [], rpcResult: { data: null, error: null } }
+  await readLinkedFiles(fakeClient(state), VISIT, PET)
+  const read = state.calls.find((c) => c.table === 'vet_documents')!
+  // lib/vetDocumentDetail.ts orders a group by page_index, created_at; regrouped PDFs tie on
+  // page_index 0, so created_at decides, and id keeps a tie from flipping between reads.
+  assertEquals(read.orders, ['document_group_id', 'page_index', 'created_at', 'id'])
+})
+
+Deno.test('CUL-3068 adv 1: a PDF whose page facts are missing keeps its place, so the next PDF is still "PDF 2"', () => {
+  const s = draw([
+    { document_id: 'a', group_id: 'g', title: 'Lab results', isPdf: true },
+    { document_id: 'b', group_id: 'g', title: 'Lab results', isPdf: true, pdf: pdf({ unscannedPages: [2] }) },
+  ])
+  assertEquals(s.files[0].notes, [COPY.checkPaperForCall, `PDF 2: ${pdfUnscanned([2])}`])
 })

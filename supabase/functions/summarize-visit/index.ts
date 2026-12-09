@@ -136,7 +136,10 @@ async function emptyHashes(): Promise<{ notes: string; questions: string }> {
 }
 
 function fileInfo(d: FileRow, pdf?: PdfInfo | null): FileInfo {
-  return { document_id: d.id, group_id: d.document_group_id, title: fileTitle(d), ...(pdf ? { pdf } : {}) }
+  return {
+    document_id: d.id, group_id: d.document_group_id, title: fileTitle(d),
+    ...(d.mime_type === 'application/pdf' ? { isPdf: true } : {}), ...(pdf ? { pdf } : {}),
+  }
 }
 
 function pdfInfoOfRead(read: PdfRead, unscanned?: ReadonlySet<number>): PdfInfo | null {

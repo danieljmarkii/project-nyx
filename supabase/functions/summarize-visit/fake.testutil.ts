@@ -10,6 +10,8 @@ export interface Call {
   table: string
   op: 'select' | 'upsert' | 'delete'
   columns?: string
+  /** The `order` columns in call order (CUL-3068): the fake does not sort, so a test reads these. */
+  orders?: string[]
   filters: [string, string, unknown][]
   values?: unknown
 }
@@ -50,6 +52,7 @@ function matches(row: Row, filters: [string, string, unknown][]): boolean {
 
 class Query {
   private filters: [string, string, unknown][] = []
+  private orders: string[] = []
   private op: Call['op'] = 'select'
   private columns = '*'
   private payload: unknown
@@ -63,7 +66,7 @@ class Query {
   is(col: string, val: unknown) { this.filters.push(['is', col, val]); return this }
   in(col: string, val: unknown[]) { this.filters.push(['in', col, val]); return this }
   not() { return this }
-  order() { return this }
+  order(col: string) { this.orders.push(col); return this }
   range() { return this }
   maybeSingle() { this.one = true; return this.run() }
   single() { this.one = true; return this.run() }
@@ -71,7 +74,7 @@ class Query {
     return this.run().then(resolve, reject)
   }
   private run(): Promise<{ data: unknown; error: unknown }> {
-    const call: Call = { table: this.table, op: this.op, columns: this.columns, filters: [...this.filters], values: this.payload }
+    const call: Call = { table: this.table, op: this.op, columns: this.columns, filters: [...this.filters], orders: [...this.orders], values: this.payload }
     this.state.calls.push(call)
     if (this.state.failTables?.has(this.table)) return Promise.resolve({ data: null, error: { message: 'boom' } })
     const rows = (this.state.tables[this.table] ??= [])

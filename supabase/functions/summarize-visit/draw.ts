@@ -112,7 +112,8 @@ export function pdfPagesLeftOut(title: string, read: number, count: number, labe
 }
 
 /** Which PDF a line means when one paperwork entry holds more than one (CUL-3068): its
- *  order among the entry's PDFs that were read. One PDF in an entry carries no label. */
+ *  order among the entry's PDFs, in the order the app pages through them (the server reads
+ *  a group by page_index, created_at, id). One PDF in an entry carries no label. */
 export function pdfLabel(n: number): string {
   return `PDF ${n}`
 }
@@ -143,7 +144,7 @@ export function fileLines(info: PdfInfo | undefined, label?: string): string[] {
 /** Each read PDF's label, by document id, for the entries that hold more than one. */
 function pdfLabels(files: readonly FileInfo[]): Map<string, string> {
   const byGroup = new Map<string, FileInfo[]>()
-  for (const f of files) if (f.pdf) byGroup.set(f.group_id, [...(byGroup.get(f.group_id) ?? []), f])
+  for (const f of files) if (f.pdf || f.isPdf) byGroup.set(f.group_id, [...(byGroup.get(f.group_id) ?? []), f])
   const out = new Map<string, string>()
   for (const pdfs of byGroup.values()) if (pdfs.length > 1) pdfs.forEach((f, i) => out.set(f.document_id, pdfLabel(i + 1)))
   return out
@@ -270,7 +271,15 @@ function headlineSpan(text: string): { start: number; end: number } {
 // ── Inputs and outputs ────────────────────────────────────────────────────────
 
 export interface LiveQuestion { id: string; text: string; answer: string | null }
-export interface FileInfo { document_id: string; group_id: string; title: string; pdf?: PdfInfo }
+export interface FileInfo {
+  document_id: string
+  group_id: string
+  title: string
+  /** A PDF, whether or not its facts were read (CUL-3068): one whose stored facts are
+   *  malformed still holds its place in the count, so "PDF 2" never shifts onto the next. */
+  isPdf?: true
+  pdf?: PdfInfo
+}
 
 export interface DrawInput {
   lines: readonly StoredLine[]
