@@ -337,14 +337,19 @@ Deno.test('a word that is also a domain ending, after a missing space, never cut
   for (const q of [
     'book at portal.happypaws.clinic tonight', 'sunnyvets.ie or happypaws.health', 'mybooking.pets/abc', 'see x.hospital',
     'Book at PORTAL.HAPPYPAWS.CLINIC tonight, call us', 'Call us, Portal.Happypaws.Clinic', 'HAPPYPAWS.CLINIC/BOOK',
-    'open 24hr.com tonight', 'see 24hr.hospital', 'book 7days.vet now', 'Visit Happypaws.Clinic', 'visit HAPPYPAWS.CLINIC', 'happypaws.Clinic/book', 'book at portal.happypaws.Clinic',
+    'Visit Happypaws.Clinic', 'visit HAPPYPAWS.CLINIC', 'happypaws.Clinic/book', 'book at portal.happypaws.Clinic',
   ]) {
     assert(screensFile(q), q)
   }
   assert(redactFile('Book at www.synthetic-clinic.test now').indexOf('synthetic') < 0)
-  assertEquals(redactFile('Call if worse, or open 24hr.com tonight'), 'Call if worse, or open [removed] tonight')
-  // A measured value in a call line still keeps its number.
-  assertEquals(redactFile('Call if her temp is over 103.5 F'), 'Call if her temp is over 103.5 F')
+  // A measured value in a call line keeps its number, glued to the next word or not.
+  for (const q of [
+    'Call if her temp is over 103.5 F', 'Call if her temp is over 103.5F.Dog may pant.', 'Call if over 39.7C.CLINIC open late.',
+    'Call if not better in 10d.Health check after.', 'Give 2.5mg.Care: call us if vomiting persists.', 'Call if temp over 103.5.Dog may pant.',
+    'call if over 40c.dog may pant',
+  ]) {
+    assertEquals(redactFile(q), q, q)
+  }
 })
 
 Deno.test('a call sentence past the quote cap is cut on a space, never through a number (CUL-3029)', async () => {

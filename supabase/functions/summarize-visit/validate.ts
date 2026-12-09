@@ -98,19 +98,19 @@ const lowerOrUpper = [...WORD_ENDINGS, ...WORD_ENDINGS.map((w) => w.toUpperCase(
 const capitalised = WORD_ENDINGS.map(cap).join('|')
 const WORD_ENDING_HOSTS: readonly RegExp[] = [
   // Two or more dots, or a path: a web address in any case.
-  new RegExp(`\\b(?:[a-z0-9-]+\\.){2,}(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
-  new RegExp(`\\b[a-z0-9-]+\\.(?:${anyCase})\\/\\S*`, 'i'),
-  // One dot: an ending in lowercase or capitals, after any label.
-  new RegExp(`\\b[A-Za-z0-9-]+\\.(?:${lowerOrUpper})\\b`),
-  // One dot, Capitalised ending: only after a label that starts with a capital or a digit.
-  new RegExp(`\\b[A-Z0-9][A-Za-z0-9-]*\\.(?:${capitalised})\\b`),
+  // Every label pattern needs a letter in its first label: "103.5.Dog" is a number.
+  new RegExp(`\\b(?=[a-z0-9-]*[a-z])[a-z0-9-]+\\.(?:[a-z0-9-]+\\.)+(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
+  new RegExp(`\\b(?=[a-z0-9-]*[a-z])[a-z0-9-]+\\.(?:${anyCase})\\/\\S*`, 'i'),
+  // One dot: an ending in lowercase or capitals, after a label holding a letter (never a
+  // number: "103.5.Dog" is a threshold and a missing space).
+  new RegExp(`\\b(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]+\\.(?:${lowerOrUpper})\\b`),
+  // One dot, Capitalised ending: only after a label that starts with a capital letter.
+  new RegExp(`\\b[A-Z][A-Za-z0-9-]*\\.(?:${capitalised})\\b`),
 ]
 
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
 // Each errs toward dropping: a lost invoice line is cheap, a rendered number is not.
-/** Links and hosts. Matched on the quote AS WRITTEN, before measured values are set aside,
- *  so a host whose first label reads as a measurement ("24hr.com", "7days.vet") is still a
- *  host (privacy review residual, CUL-3029). */
+/** Links and hosts. */
 export const HOST_SCREENS: readonly RegExp[] = [
   // The whole link, never only its "https://" or "www.": a host left behind can still be
   // typed into a browser (CUL-3029 fixture 5: "www.synthetic-clinic.test" kept its host).
@@ -160,7 +160,6 @@ function withoutMeasures(quote: string): { text: string; held: string[] } {
 }
 
 export function screensFile(quote: string): boolean {
-  if (HOST_SCREENS.some((re) => re.test(quote))) return true
   const { text } = withoutMeasures(quote)
   return FILE_SCREENS.some((re) => re.test(text))
 }
@@ -169,18 +168,11 @@ export function screensFile(quote: string): boolean {
  *  it would lose a warning (I4). The screened words are cut out instead, so the condition
  *  still shows and nothing dialable or followable does. */
 export const REDACTED = '[removed]'
-function redactWith(text: string, screens: readonly RegExp[]): string {
-  let out = text
-  for (const re of screens) {
-    out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'),
-      (m) => REDACTED + (/\s+$/.exec(m)?.[0] ?? ''))
-  }
-  return out
-}
-
 export function redactFile(quote: string): string {
-  // Hosts first, on the words as written (HOST_SCREENS), then the rest around the measures.
-  const { text, held } = withoutMeasures(redactWith(quote, HOST_SCREENS))
+  // Measured values are set aside first, so a threshold glued to a word ("103.5F.Dog") is never
+  // read as a host and cut from a call line (privacy review, CUL-3029). The cost, filed: a host
+  // whose first label reads as a measure ("24hr.com") is not screened.
+  const { text, held } = withoutMeasures(quote)
   let out = text
   for (const re of FILE_SCREENS) {
     // Keep the whitespace a match swallowed, so the words around it stay apart.
