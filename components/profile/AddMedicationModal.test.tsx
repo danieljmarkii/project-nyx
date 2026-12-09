@@ -335,6 +335,11 @@ describe('visitAnswered (round 7 rule 2)', () => {
     expect(visitAnswered({ ...base, durationMode: 'fixed', targetDuration: '0' })).toBe(false);
     expect(visitAnswered({ ...base, durationMode: 'fixed', targetDuration: '10' })).toBe(true);
   });
+  it('an end day answers the length: a course already over needs no Ongoing or Set an end', () => {
+    expect(visitAnswered({ ...base, durationMode: null, endedOn: '2026-09-26' })).toBe(true);
+    expect(visitAnswered({ ...base, durationMode: null, endedOn: null })).toBe(false);
+  });
+
   it('an end day before the start is refused', () => {
     expect(visitAnswered({ ...base, endedOn: '2026-09-10' })).toBe(false);
     expect(visitAnswered({ ...base, endedOn: '2026-09-20' })).toBe(true);

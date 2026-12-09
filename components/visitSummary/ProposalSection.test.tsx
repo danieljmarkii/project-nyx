@@ -1,6 +1,7 @@
 // Save from this visit (CUL-3037): the state table and the CUL-3085 b confirm step.
 
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import type { ReactElement } from 'react';
 import { ProposalSection, type ProposalSectionProps } from './ProposalSection';
 import { PROPOSALS_FOOT } from '../../constants/visitSummaryCopy';
 import type { ProposalRowModel } from '../../lib/visitProposals';
@@ -78,6 +79,24 @@ describe('the confirm step (CUL-3085 b)', () => {
     expect(p.onConfirmStarted).not.toHaveBeenCalled();
     expect(screen.getByText('“Treat left ear. Motozol. Once a day.”')).toBeTruthy();
     expect(screen.getByTestId('proposal-stale')).toBeTruthy();
+  });
+});
+
+describe('a row that goes stale while its step is open (code review)', () => {
+  it('shows its disabled action, and the step does not reopen once current again', () => {
+    const base: ProposalSectionProps = {
+      rows: [row({})], contexts: {}, petName: 'Nyx', staleLine: null, readFailed: false, busyKey: null,
+      onConfirmStarted: jest.fn(), onAdd: jest.fn(), doorFor: () => null,
+    };
+    const el = (rows: ProposalRowModel[]): ReactElement => <ProposalSection {...base} rows={rows} />;
+    const view = render(el([row({})]));
+    fireEvent.press(screen.getByTestId('proposal-medicine:motozol-make'));
+    expect(screen.getByTestId('proposal-medicine:motozol-confirm')).toBeTruthy();
+    view.rerender(el([row({ disabled: 'stale' })]));
+    expect(screen.queryByTestId('proposal-medicine:motozol-confirm')).toBeNull();
+    expect(screen.getByTestId('proposal-medicine:motozol-make').props.accessibilityState?.disabled).toBe(true);
+    view.rerender(el([row({})]));
+    expect(screen.queryByTestId('proposal-medicine:motozol-confirm')).toBeNull();
   });
 });
 

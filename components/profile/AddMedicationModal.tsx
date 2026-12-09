@@ -41,6 +41,8 @@ import { formatVisitDate } from '../../lib/vetVisits';
 import {
   VISIT_FORM_ADD_END,
   VISIT_FORM_ENDED,
+  VISIT_FORM_PICK_FREQUENCY,
+  VISIT_FORM_PICK_LENGTH,
   VISIT_FORM_PICK_START,
   VISIT_FORM_REMOVE_END,
   looseDosesLine,
@@ -148,10 +150,14 @@ export function visitAnswered(a: {
   startedOn: string;
   endedOn: string | null;
 }): boolean {
-  if (!a.frequencyPicked || !a.startPicked || a.durationMode === null) return false;
+  if (!a.frequencyPicked || !a.startPicked) return false;
+  if (a.endedOn !== null && a.endedOn < a.startedOn) return false;
+  // An end day answers the length question: a course already over is not ongoing (the end
+  // day is its length), so Course length is optional then (pm-feature-review).
+  if (a.durationMode === null) return a.endedOn !== null;
   // "Set an end" with no number would resolve to ongoing: unanswered, never saved as ongoing.
   if (a.durationMode === 'fixed' && !(Number(a.targetDuration) > 0)) return false;
-  return a.endedOn === null || a.endedOn >= a.startedOn;
+  return true;
 }
 
 interface Props {
@@ -514,6 +520,9 @@ export function AddMedicationModal({
               allowDeselect={false}
               accessibilityLabel="Frequency"
             />
+            {visitMode && !frequencyPicked ? (
+              <ThemedText style={styles.pickHint} testID="medication-pick-frequency">{VISIT_FORM_PICK_FREQUENCY}</ThemedText>
+            ) : null}
 
             <ThemedText style={styles.label}>Route (optional)</ThemedText>
             {/* Optional field — a second tap clears it (ChipGroup's default), so an
@@ -557,6 +566,8 @@ export function AddMedicationModal({
                   if (date) {
                     setStartedAt(date);
                     setStartPicked(true);
+                    // An end day is never before the start: it follows a start moved past it.
+                    setEndedAt((end) => (end && toLocalDayKey(end) < toLocalDayKey(date) ? date : end));
                   }
                 }}
               />
@@ -568,10 +579,7 @@ export function AddMedicationModal({
                 <ThemedText style={styles.label}>{VISIT_FORM_ENDED}</ThemedText>
                 <TouchableOpacity
                   style={styles.fieldBtn}
-                  onPress={() => {
-                    if (!endedAt) setEndedAt(startedAt);
-                    setShowEndPicker(!showEndPicker);
-                  }}
+                  onPress={() => setShowEndPicker(!showEndPicker)}
                   activeOpacity={0.7}
                   testID="medication-ended"
                 >
@@ -592,9 +600,9 @@ export function AddMedicationModal({
                     <ThemedText style={styles.changeLabel}>{VISIT_FORM_REMOVE_END}</ThemedText>
                   </TouchableOpacity>
                 ) : null}
-                {showEndPicker && endedAt ? (
+                {showEndPicker ? (
                   <DateTimePicker
-                    value={endedAt}
+                    value={endedAt ?? startedAt}
                     mode="date"
                     display="spinner"
                     themeVariant="light"
@@ -622,6 +630,9 @@ export function AddMedicationModal({
               allowDeselect={false}
               accessibilityLabel="Course length"
             />
+            {visitMode && durationMode === null && endedAt === null ? (
+              <ThemedText style={styles.pickHint} testID="medication-pick-length">{VISIT_FORM_PICK_LENGTH}</ThemedText>
+            ) : null}
             {/* Only a fixed course needs a number — an ongoing med stays null (no fake
                 duration), and the card reads "Started …" rather than "Day X of Y". */}
             {durationMode === 'fixed' && (
@@ -823,6 +834,10 @@ const styles = StyleSheet.create({
     minHeight: theme.hitTarget,
     justifyContent: 'center',
     alignSelf: 'flex-start',
+  },
+  pickHint: {
+    fontSize: theme.textXS,
+    color: theme.colorTextSecondary,
   },
   visitFoot: {
     fontSize: theme.textXS,

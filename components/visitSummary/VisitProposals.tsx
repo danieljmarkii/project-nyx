@@ -3,7 +3,14 @@ import { Alert } from 'react-native';
 import { router } from 'expo-router';
 import { AddMedicationModal, type VisitModeInput } from '../profile/AddMedicationModal';
 import { ProposalSection } from './ProposalSection';
-import { PROPOSAL_ADD_FAILED, proposalAddedMessage, staleLine } from '../../constants/visitSummaryCopy';
+import {
+  PROPOSAL_ADD_FAILED,
+  PROPOSAL_ADD_REFUSED,
+  proposalAddedMessage,
+  proposalSavedMessage,
+  proposalUndoFailed,
+  staleLine,
+} from '../../constants/visitSummaryCopy';
 import { attachToVisit, formatVisitDate, newRecordNotLinkedCopy, takeOffVisit, VisitClaimRefused } from '../../lib/vetVisits';
 import { LINK_SNACKBAR_DELAY_MS, pushLinkWrite } from '../../lib/visitLinkActions';
 import { visitCourseHref, visitTrialHref } from '../../lib/visitPlanDoors';
@@ -90,10 +97,13 @@ export function VisitProposals({ visitId, summary }: VisitProposalsProps) {
           message: proposalAddedMessage(petName, title, formatVisitDate(record.visitDay)),
           actionLabel: 'Undo',
           onAction: async () => {
+            // A failed Undo is said (C-12): the visit and the report still carry the link.
             try {
               if (await takeOffVisit(kind, itemId, visitId)) pushLinkWrite(kind);
+              else show({ message: proposalUndoFailed(title) });
             } catch (err) {
               console.warn('[visit-proposals] undo failed:', err);
+              show({ message: proposalUndoFailed(title) });
             }
             void load();
           },
@@ -101,8 +111,12 @@ export function VisitProposals({ visitId, summary }: VisitProposalsProps) {
         { delayMs: LINK_SNACKBAR_DELAY_MS },
       );
     } catch (err) {
-      if (!(err instanceof VisitClaimRefused)) console.warn('[visit-proposals] add failed:', err);
-      Alert.alert(PROPOSAL_ADD_FAILED);
+      if (err instanceof VisitClaimRefused) {
+        Alert.alert(PROPOSAL_ADD_REFUSED);
+      } else {
+        console.warn('[visit-proposals] add failed:', err);
+        Alert.alert(PROPOSAL_ADD_FAILED);
+      }
     } finally {
       if (live.current) setBusyKey(null);
       void load();
@@ -159,9 +173,17 @@ export function VisitProposals({ visitId, summary }: VisitProposalsProps) {
             setForm(null);
             void load();
           }}
-          onAdded={(_regimen, visitLink) => {
+          onAdded={(regimen, visitLink) => {
             const refused = newRecordNotLinkedCopy(visitLink);
-            if (refused) Alert.alert(refused.title, refused.body);
+            if (refused) {
+              Alert.alert(refused.title, refused.body);
+              return;
+            }
+            // The bigger write gets its completion too (C-17: it names the pet and the record).
+            useSnackbarStore.getState().show(
+              { message: proposalSavedMessage(form.input.petName, regimen.drug_name, formatVisitDate(form.input.visitDay)) },
+              { delayMs: LINK_SNACKBAR_DELAY_MS },
+            );
           }}
         />
       ) : null}

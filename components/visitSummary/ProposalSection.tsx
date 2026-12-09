@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Pill, Utensils } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
@@ -10,6 +10,7 @@ import {
   PROPOSALS_FOOT,
   PROPOSALS_HEADING,
   PROPOSALS_HEADING_DONE,
+  PROPOSALS_STALE_HINT,
   PROPOSAL_ADD,
   PROPOSAL_ADD_NOTE,
   PROPOSAL_BADGE,
@@ -66,12 +67,17 @@ export interface ProposalSectionProps {
 export function ProposalSection(props: ProposalSectionProps) {
   const { rows, staleLine, readFailed } = props;
   const [confirming, setConfirming] = useState<string | null>(null);
+  // A row that goes out of date (or loses its make action) while its step is open closes the
+  // step, so it never reopens on its own once the summary is current again (code review).
+  const open = confirming === null ? null : rows.find((r) => r.key === confirming) ?? null;
+  const closeStep = confirming !== null && (open === null || open.action !== 'make' || open.disabled !== null);
+  useEffect(() => { if (closeStep) setConfirming(null); }, [closeStep]);
   if (rows.length === 0) return null;
   const acting = anyActionLeft(rows);
   return (
     <View style={styles.section} testID="proposal-section">
       <SectionLabel label={acting ? PROPOSALS_HEADING : PROPOSALS_HEADING_DONE} header />
-      {staleLine ? <ThemedText variant="note" style={styles.muted} testID="proposal-stale">{staleLine}</ThemedText> : null}
+      {staleLine ? <ThemedText variant="note" style={styles.muted} testID="proposal-stale">{`${staleLine} ${PROPOSALS_STALE_HINT}`}</ThemedText> : null}
       {readFailed ? <ThemedText variant="note" style={styles.muted} testID="proposal-read-failed">{PROPOSAL_READ_FAILED}</ThemedText> : null}
       {rows.map((row) => (
         <ProposalRow
@@ -101,6 +107,7 @@ function ProposalRow({
   const stale = row.disabled === 'stale';
   const Icon = row.kind === 'course' ? Pill : Utensils;
   const door = row.action === null && !row.waiting ? doorFor(row) : null;
+  const stepOpen = confirming && row.action === 'make' && !stale;
   const id = `proposal-${row.key}`;
 
   return (
@@ -114,7 +121,7 @@ function ProposalRow({
           {row.badge ? <Badge label={PROPOSAL_BADGE[row.badge]} variant={row.badge === 'saved_here' || row.badge === 'linked' ? 'accent' : 'muted'} /> : null}
         </View>
 
-        {confirming && row.action === 'make' && !stale ? (
+        {stepOpen ? (
           <View style={styles.confirm} testID={`${id}-confirm`}>
             <ThemedText variant="note" style={styles.muted}>{proposalStartedQuestion(petName, row.name)}</ThemedText>
             <TouchableOpacity
@@ -142,7 +149,7 @@ function ProposalRow({
           <ThemedText variant="note" style={styles.muted} testID={`${id}-waiting`}>{PROPOSAL_WAITING}</ThemedText>
         ) : null}
 
-        {row.action === 'make' && !confirming ? (
+        {row.action === 'make' && !stepOpen ? (
           <PrimaryButton
             label={PROPOSAL_MAKE}
             variant="secondary"

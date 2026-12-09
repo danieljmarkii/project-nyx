@@ -123,3 +123,22 @@ it('a failed record read keeps every row waiting and says so', async () => {
   await waitFor(() => screen.getByTestId('proposal-read-failed'));
   expect(screen.queryByTestId('proposal-medicine:motozol-make')).toBeNull();
 });
+
+it('a failed Undo is said, never silent: the link is still on the visit', async () => {
+  const { useSnackbarStore } = jest.requireActual('../../store/snackbarStore');
+  const show = jest.spyOn(useSnackbarStore.getState(), 'show');
+  mockRead.mockResolvedValue(record({
+    courses: [{ kind: 'course', id: 'c1', names: ['Motozol'], startedOn: '2026-09-17', endedOn: null, active: true, vetVisitId: null, visitOrigin: null }],
+    facts: new Map([['c1', { title: 'Motozol', startedOn: '2026-09-17', endedOn: null, active: true, medicationItemId: null }]]),
+  }));
+  render(<VisitProposals visitId={VISIT} summary={summary()} />);
+  await waitFor(() => screen.getByTestId('proposal-medicine:motozol-add'));
+  fireEvent.press(screen.getByTestId('proposal-medicine:motozol-add'));
+  await waitFor(() => expect(show).toHaveBeenCalled());
+  const [{ message, onAction }] = show.mock.calls[0] as [{ message: string; onAction: () => Promise<void> }];
+  expect(message).toBe('Nyx’s Motozol added to the Sep 16 visit.');
+  mockTakeOff.mockResolvedValue(false);
+  await onAction();
+  expect(show).toHaveBeenLastCalledWith({ message: 'Motozol is still on this visit. Take it off from the visit.' });
+  show.mockRestore();
+});

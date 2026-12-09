@@ -286,7 +286,19 @@ export const PROPOSAL_READ_FAILED = 'Your record didn’t load, so nothing here 
 export const PROPOSAL_AMBIGUOUS = 'More than one of your courses has this name. Add the right one from the visit.';
 export const PROPOSAL_NOT_STARTED = 'Not started';
 export const PROPOSAL_STARTED_CONFIRM = 'Yes, this was started';
-export const PROPOSAL_ADD_FAILED = 'That didn’t save. Try again from the visit.';
+export const PROPOSAL_ADD_FAILED = 'That didn’t save. Give it another try in a moment.';
+/** The claim rule refused the add: the record changed since the row was drawn. */
+export const PROPOSAL_ADD_REFUSED = 'That can’t go on this visit now. Your record changed since this loaded, so the list has been read again.';
+/** The snackbar's Undo could not take the add back off. */
+export function proposalUndoFailed(title: string): string {
+  return `${title} is still on this visit. Take it off from the visit.`;
+}
+/** Rule 6's way forward: a stale summary's actions wait for an update. */
+export const PROPOSALS_STALE_HINT = 'Update the summary to save from it.';
+/** Flow 1's completion: the course the form saved, on the visit it came from. */
+export function proposalSavedMessage(petName: string, name: string, visitDate: string): string {
+  return `${petName}’s ${name} saved from the ${visitDate} visit.`;
+}
 
 /** Round 7 rule 4: one badge value per state. */
 export const PROPOSAL_BADGE: Record<'on_record' | 'linked' | 'saved_here' | 'you_set_it', string> = {
@@ -339,7 +351,7 @@ export function visitFormFoot(visitDate: string): string {
 }
 export const VISIT_FORM_PICK_START = 'Pick the day you started';
 export const VISIT_FORM_PICK_FREQUENCY = 'Pick how often';
-export const VISIT_FORM_PICK_LENGTH = 'Pick one';
+export const VISIT_FORM_PICK_LENGTH = 'Pick one, or add the day it ended';
 export const VISIT_FORM_ENDED = 'Ended (optional)';
 export const VISIT_FORM_ADD_END = 'Add the day it ended';
 export const VISIT_FORM_REMOVE_END = 'Remove';
