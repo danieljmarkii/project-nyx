@@ -87,6 +87,25 @@ export function fileTextKey(documentId: string, page?: number): string {
   return typeof page === 'number' ? `${documentId}|${page}` : documentId
 }
 
+// Domain endings that are also English words. A web address is screened in any case
+// (`PORTAL.HAPPYPAWS.CLINIC`, `Happypaws.Clinic`); the one shape let through is a lowercase
+// word, a dot and a Capitalised ending ("not better.Clinic closes"), a missing space after a
+// full stop, which must never cut words out of a call line (privacy review, CUL-3029).
+const WORD_ENDINGS = ['clinic', 'health', 'care', 'pets', 'pet', 'dog', 'cat', 'hospital', 'vets']
+const cap = (w: string) => w[0].toUpperCase() + w.slice(1)
+const anyCase = WORD_ENDINGS.join('|')
+const lowerOrUpper = [...WORD_ENDINGS, ...WORD_ENDINGS.map((w) => w.toUpperCase())].join('|')
+const capitalised = WORD_ENDINGS.map(cap).join('|')
+const WORD_ENDING_HOSTS: readonly RegExp[] = [
+  // Two or more dots, or a path: a web address in any case.
+  new RegExp(`\\b(?:[a-z0-9-]+\\.){2,}(?:${anyCase})\\b(?:\\/\\S*)?`, 'i'),
+  new RegExp(`\\b[a-z0-9-]+\\.(?:${anyCase})\\/\\S*`, 'i'),
+  // One dot: an ending in lowercase or capitals, after any label.
+  new RegExp(`\\b[A-Za-z0-9-]+\\.(?:${lowerOrUpper})\\b`),
+  // One dot, Capitalised ending: only after a label that starts with a capital or a digit.
+  new RegExp(`\\b[A-Z0-9][A-Za-z0-9-]*\\.(?:${capitalised})\\b`),
+]
+
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
 // Each errs toward dropping: a lost invoice line is cheap, a rendered number is not.
 export const FILE_SCREENS: readonly RegExp[] = [
@@ -99,7 +118,7 @@ export const FILE_SCREENS: readonly RegExp[] = [
   // missing space before a capital ("not better.Clinic closes") never cuts words out of a call
   // line, while "portal.happypaws.clinic" is still screened (privacy review, CUL-3029).
   /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|ly|app|vet|info|biz|us|uk|ca|au|nz|ie|test)\b(?:\/\S*)?/i,
-  /\b(?:[a-z0-9-]+\.)+(?:clinic|health|care|pets?|dog|cat|hospital|vets)\b(?:\/\S*)?/,
+  ...WORD_ENDING_HOSTS,
   /\b(?:qr|scan (?:the|this) code)\b/i,
   // A phone number in any country's shape, or a long run of digits (a card, an account).
   // Run after measured values are set aside (MEASURE), so "temp over 103.5 (39.7 C)" keeps

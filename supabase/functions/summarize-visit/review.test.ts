@@ -334,7 +334,11 @@ Deno.test('a word that is also a domain ending, after a missing space, never cut
   // A real link is still screened whole, its host included.
   assert(screensFile('Book at www.synthetic-clinic.test or ring'))
   // Endings that are words are screened as a web address writes them.
-  for (const q of ['book at portal.happypaws.clinic tonight', 'sunnyvets.ie or happypaws.health', 'mybooking.pets/abc', 'see x.hospital']) {
+  for (const q of [
+    'book at portal.happypaws.clinic tonight', 'sunnyvets.ie or happypaws.health', 'mybooking.pets/abc', 'see x.hospital',
+    'Book at PORTAL.HAPPYPAWS.CLINIC tonight, call us', 'Call us, Portal.Happypaws.Clinic', 'HAPPYPAWS.CLINIC/BOOK',
+    'Visit Happypaws.Clinic', 'visit HAPPYPAWS.CLINIC', 'happypaws.Clinic/book', 'book at portal.happypaws.Clinic',
+  ]) {
     assert(screensFile(q), q)
   }
   assert(redactFile('Book at www.synthetic-clinic.test now').indexOf('synthetic') < 0)
