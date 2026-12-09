@@ -61,6 +61,10 @@ import {
   POPULATED_CARE_CONTEXT_FACTS,
   POPULATED_CARE_RECORD,
   SIGNAL_PIPELINE_CORPUS,
+  SUMMARY_COURSE_CAP_CASE,
+  SUMMARY_COURSE_CAP_ID,
+  SUMMARY_COURSE_CASE,
+  SUMMARY_COURSE_ID,
   type SignalPipelineCase,
 } from './signalPipeline.corpus.ts'
 
@@ -164,6 +168,7 @@ const EN10 = 'engines_v3_en10'
 const EN9 = 'engines_v3_en9'
 const EN8 = 'engines_v3_en8'
 const EN5 = 'engines_v3_en5'
+const VISIT_ORIGIN = 'engines_v3_visit_origin'
 // EN-10's guards hold EN-9 off: EN-9 reads the same facts and has its own guard (c-en9), so a
 // state with it on would compare two steps at once.
 const NO_EN9 = Object.entries(FLAG_STATES).map(([l, f]) => [l, { ...f, on: f.on.filter((k) => k !== EN9) }] as const)
@@ -178,7 +183,7 @@ Deno.test('(c) tripwire: the Signal keys are exactly the ones with an absence gu
   // tests (the row changes only by its field); a new one needs its own absence guard beside
   // them, and a key that changes what is detected goes in SIGNAL_ENGINE_KEYS instead.
   assertEquals([...SIGNAL_DECORATING_KEYS], [EN10], 'a new decorating key needs its own absence guard beside (c)')
-  assertEquals([...SIGNAL_ENGINE_KEYS], [EN5, EN8, EN9, EN11], 'a Signal key that changes a sentence or a rank needs its own absence guard beside (c-en5) / (c-en8) / (c-en9) / (c-en11)')
+  assertEquals([...SIGNAL_ENGINE_KEYS], [EN5, EN8, EN9, EN11, VISIT_ORIGIN], 'a Signal key that changes a sentence or a rank needs its own absence guard beside (c-en5) / (c-en8) / (c-en9) / (c-en11) / (c-visit-origin)')
   assertStrictEquals(ON_STATES.length >= 2 && OFF_STATES.length >= 3, true, 'the flag states lost a side')
 })
 
@@ -268,6 +273,91 @@ const THROWING_CONFIG = new Proxy({} as DetectionConfig, {
 const EN11 = 'engines_v3_en11'
 const EN11_OFF_STATES = Object.entries(FLAG_STATES).filter(([, f]) => !f.on.includes(EN11))
 const EN11_ON_STATES = Object.entries(FLAG_STATES).filter(([, f]) => f.on.includes(EN11))
+
+// ── (c-visit-origin) Visit summary PR-15 (CUL-3036): the S4 split (CUL-3054) ─────────────
+// A course a summary made with no dose logged builds no confounder window under the key, and is
+// still every care step's course. The absence the flag-off run must equal is the feature's: no
+// row marked, no dose credit handed in. An EMPTY credit is what would exclude the course were the
+// gate open, so it is the input that makes a leak visible.
+const VO_OFF_STATES = Object.entries(FLAG_STATES).filter(([, f]) => !f.on.includes(VISIT_ORIGIN))
+const VO_ON_STATES = Object.entries(FLAG_STATES).filter(([, f]) => f.on.includes(VISIT_ORIGIN))
+const unmarked = (c: SignalPipelineCase): SignalPipelineCase => ({
+  ...c,
+  rows: { ...c.rows, regimens: c.rows.regimens.map(({ visit_origin: _gone, ...r }) => r) },
+})
+const withCredit = (c: SignalPipelineCase, flags: EngineFlags, credit: ReadonlySet<string> | null, step: CareContextStep = EN10_CONTEXT_STEP, facts: CareContextFacts | null = null) =>
+  runSignalPipeline(
+    { rows: c.rows, incompletePulls: [], prior: c.prior, priorReadFailed: false, nowMs: Date.parse(c.nowIso), engineFlags: flags, careRecord: EMPTY_CARE_RECORD, careContextFacts: facts, weightFacts: null, courseDoseCredit: credit },
+    step,
+  )
+const summaryCase = (name: string) => SIGNAL_PIPELINE_CORPUS.find((c) => c.name === name)!
+const beefTier = (r: ReturnType<typeof runSignalPipeline>) => {
+  const f = r.findings.find((x) => x.finding.type === 'food_symptom_correlation')
+  return f ? (f.finding as { tier?: string }).tier ?? null : null
+}
+
+Deno.test('(c-visit-origin) flag off: the row is the one with no course marked and no dose credit read', () => {
+  assertStrictEquals(VO_ON_STATES.length >= 2 && VO_OFF_STATES.length >= 3, true, 'the flag states lost a side')
+  let marked = 0
+  for (const c of SIGNAL_PIPELINE_CORPUS) {
+    if (c.rows.regimens.some((r) => r.visit_origin === 'summary_made')) marked++
+    for (const [label, flags] of VO_OFF_STATES) {
+      assertEquals(withCredit(c, flags, new Set()), run(unmarked(c), flags), `${c.name}: ${label}`)
+    }
+  }
+  // Non-vacuity: the corpus holds courses the gate would exclude, so equality above is a claim.
+  assertStrictEquals(marked >= 2, true, `only ${marked} cases carry a summary course`)
+})
+
+Deno.test('(c-visit-origin) the gate opens: under the key a dose-less summary course stops suppressing a correlation', () => {
+  const c = summaryCase(SUMMARY_COURSE_CASE)
+  const off = run(c, OFF)
+  assertStrictEquals(off.findings.some((r) => r.finding.type === 'food_symptom_correlation'), false, 'premise: flag off the course suppresses beef')
+  for (const [label, flags] of VO_ON_STATES.filter(([, f]) => !f.on.includes(EN11))) {
+    const on = withCredit(c, flags, new Set())
+    assertStrictEquals(on.findings.some((r) => r.finding.type === 'food_symptom_correlation'), true, `${label}: beef did not surface`)
+    assertStrictEquals(on.input.medicationWindows?.length ?? 0, 0, `${label}: the course still built a window`)
+  }
+})
+
+Deno.test('(c-visit-origin) the gate opens on the tier cap: a dose-less summary course no longer caps Established', () => {
+  const c = summaryCase(SUMMARY_COURSE_CAP_CASE)
+  assertEquals(beefTier(run(c, OFF)), 'early', 'premise: flag off the concordant course caps beef at Early')
+  assertEquals(beefTier(withCredit(c, { on: [VISIT_ORIGIN], readOk: true }, new Set())), 'established')
+})
+
+Deno.test('(c-visit-origin) a dose logged against the course, or a dose read that did not answer, keeps it a confounder', () => {
+  const ON: EngineFlags = { on: [VISIT_ORIGIN], readOk: true }
+  for (const [name, id] of [[SUMMARY_COURSE_CASE, SUMMARY_COURSE_ID], [SUMMARY_COURSE_CAP_CASE, SUMMARY_COURSE_CAP_ID]]) {
+    const c = summaryCase(name)
+    assertEquals(withCredit(c, ON, new Set([id])), run(unmarked(c), ON), `${name}: dosed`)
+    assertEquals(withCredit(c, ON, null), run(unmarked(c), ON), `${name}: the read did not answer`)
+  }
+})
+
+Deno.test('(c-visit-origin) only summary_made is excluded: a course added from a summary confounds as before', () => {
+  const ON: EngineFlags = { on: [VISIT_ORIGIN], readOk: true }
+  for (const name of [SUMMARY_COURSE_CASE, SUMMARY_COURSE_CAP_CASE]) {
+    const c = summaryCase(name)
+    const added: SignalPipelineCase = { ...c, rows: { ...c.rows, regimens: c.rows.regimens.map((r) => ({ ...r, visit_origin: 'summary_added' })) } }
+    assertEquals(withCredit(added, ON, new Set()), run(unmarked(c), ON), name)
+  }
+})
+
+Deno.test('(c-visit-origin) the course stays every care step\'s course: zero withholding and masking still see it', () => {
+  // The S4 split's other half. EN-10's lines (and EN-9's care state, which reads the same
+  // `regimenRows`) withhold a zero while a masking course could be on board; the excluded course
+  // must still reach them. A spy step records the courses it is handed.
+  const c = summaryCase(SUMMARY_COURSE_CASE)
+  const seen: string[][] = []
+  const spy: CareContextStep = (findings, args) => {
+    seen.push(args.courses.map((k) => k.drugLabel))
+    return findings
+  }
+  withCredit(c, { on: [VISIT_ORIGIN, EN10], readOk: true }, new Set(), spy, POPULATED_CARE_CONTEXT_FACTS)
+  assertStrictEquals(seen.length, 1, 'the context step ran')
+  assertEquals(seen[0], ['Motozol'], 'the dose-less summary course reaches the zero-withholding step')
+})
 
 Deno.test('(c-en11) flag off never reads EN-11\'s config: the row is the one with it absent', () => {
   assertStrictEquals(EN11_ON_STATES.length >= 2 && EN11_OFF_STATES.length >= 3, true, 'the flag states lost a side')

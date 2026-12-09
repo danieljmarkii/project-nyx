@@ -560,11 +560,11 @@ const READ_BY_SIGNAL = ['engines_v3_en0']
 const gated = (prior: PriorEntry[], priorFlags: unknown, current: EngineFlags, signalKeys: readonly string[]) =>
   resolve(priorForStandDowns(prior, standDownMintAllowed(priorFlags, current, signalKeys)), stoodDownInput())
 
-Deno.test('EN-F — the real key set: a flip of a key the Signal never reads mints as shipped; EN-5\'s, EN-8\'s, EN-9\'s and EN-11\'s do not', () => {
+Deno.test('EN-F — the real key set: a flip of a key the Signal never reads mints as shipped; EN-5\'s, EN-8\'s, EN-9\'s, EN-11\'s and visit_origin\'s do not', () => {
   const prior = [priorChronicity('vomit', 'firm')]
   const shipped = resolve(prior, stoodDownInput())
   assert.equal(shipped.length, 1, 'fixture premise: the golden shape mints')
-  assert.deepEqual([...SIGNAL_ENGINE_KEYS], ['engines_v3_en5', 'engines_v3_en8', 'engines_v3_en9', 'engines_v3_en11'], 'a Signal key was added or removed: restate this test')
+  assert.deepEqual([...SIGNAL_ENGINE_KEYS], ['engines_v3_en5', 'engines_v3_en8', 'engines_v3_en9', 'engines_v3_en11', 'engines_v3_visit_origin'], 'a Signal key was added or removed: restate this test')
   // engines_v3_en0 changes the vomit read, never the Signal, so its flip still mints.
   for (const [priorFlags, current] of [
     [[], FLAGS_OFF], [null, FLAGS_OFF], [[], FLAGS_ON], [['engines_v3_en0'], FLAGS_OFF],
@@ -572,6 +572,7 @@ Deno.test('EN-F — the real key set: a flip of a key the Signal never reads min
     [['engines_v3_en9'], { on: ['engines_v3_en9'], readOk: true }],
     [['engines_v3_en8'], { on: ['engines_v3_en8'], readOk: true }],
     [['engines_v3_en5'], { on: ['engines_v3_en5'], readOk: true }],
+    [['engines_v3_visit_origin'], { on: ['engines_v3_visit_origin'], readOk: true }],
   ] as [unknown, EngineFlags][]) {
     assert.deepEqual(gated(prior, priorFlags, current, SIGNAL_ENGINE_KEYS), shipped, JSON.stringify([priorFlags, current]))
   }
@@ -584,6 +585,9 @@ Deno.test('EN-F — the real key set: a flip of a key the Signal never reads min
     [[], { on: ['engines_v3_en8'], readOk: true }], [['engines_v3_en8'], FLAGS_OFF],
     // EN-5 (PR-30s): an intake card that vanishes because I5 went dark is not her eating again.
     [[], { on: ['engines_v3_en5'], readOk: true }], [['engines_v3_en5'], FLAGS_OFF],
+    // visit_origin (Visit summary PR-15): a food card that vanishes because a dose-less course
+    // suppresses it again is the rule going dark, never the pet changing.
+    [[], { on: ['engines_v3_visit_origin'], readOk: true }], [['engines_v3_visit_origin'], FLAGS_OFF],
   ] as [unknown, EngineFlags][]) {
     assert.deepEqual(gated(prior, priorFlags, current, SIGNAL_ENGINE_KEYS), [], JSON.stringify([priorFlags, current]))
   }

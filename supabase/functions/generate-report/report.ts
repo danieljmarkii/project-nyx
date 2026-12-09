@@ -170,6 +170,8 @@ import {
 import { carriesTrialDiet, COVERAGE_FLOOR, REFUSAL_MIN_RATED, REFUSAL_MIN_SPAN_MS, VEHICLE_HOW_GIVEN, type TrialDietRefusal, type TrialSpecies } from '../../../lib/dietTrial.ts'
 import { countedWeighIns, WEIGHT_RULES, weightStory, type WeightPoint, type WeightReading } from '../../../lib/weightStory.ts'
 import { isEngineKeyOn, type EngineFlags } from '../_shared/engineFlags.ts'
+// Visit summary PR-15: the S4 split's predicate, shared with generate-signal (pure).
+import { doseCreditOf, mayConfound } from '../_shared/visitOriginCourses.ts'
 export type {
   TrialBlock,
   TrialExposure,
@@ -578,6 +580,12 @@ export interface ReportMedicationInput {
   endedAt: string | null // DATE
   isPrescription?: boolean | null // false ⇒ treated as a supplement (concurrent intervention)
   strength?: string | null
+  /**
+   * Visit summary PR-15 (CUL-3036, migration 130): 'summary_made', 'summary_added' or null. Read
+   * ONLY by the confounder windows under `engines_v3_visit_origin` (the S4 split,
+   * `_shared/visitOriginCourses.ts`). Optional: every fixture before it is a course with none.
+   */
+  visitOrigin?: string | null
   /** CUL-2770 — `medications.vet_visit_id`: the visit or contact the course was started from.
    *  Provenance only (guards/visitReaders.test.ts): it names a source line and moves no date. */
   vetVisitId?: string | null
@@ -4251,6 +4259,16 @@ export interface DetectionExtract {
  *  priority-band promotion, and its only other observable is the ABSENCE of a
  *  finding — which is exactly why B-422 sat here unnoticed. A test that has to
  *  construct a correlation to observe a missing one is a test nobody writes. */
+/**
+ * Visit summary PR-15: the ids of courses with a dose logged, off the untrimmed dose history, or
+ * null when that history is absent or its pull did not read to the end (then no course is
+ * excluded). Exported for its test.
+ */
+export function reportCourseDoseCredit(input: Pick<ReportInput, 'lifetimeDoses' | 'incompletePulls'>): Set<string> | null {
+  if (!input.lifetimeDoses || (input.incompletePulls ?? []).includes('medication_administrations')) return null
+  return doseCreditOf(input.lifetimeDoses.map((d) => ({ medication_id: d.medicationId, adherence: d.adherence })))
+}
+
 export function buildDetectionInput(
   input: ReportInput,
   scope: ReportScope,
@@ -4372,8 +4390,17 @@ export function buildDetectionInput(
   // Medication confounder windows — regimen spans + administered dose POINTS in the
   // window (spec §8 / B-117 PR 9). Regimen DATE end pushed to end-of-day-inclusive,
   // and refused/missed/in-doubt-combo doses dropped, exactly as index.ts does.
+  //
+  // Visit summary PR-15 (S4 split, CUL-3054), the same rule as the Signal: under
+  // `engines_v3_visit_origin`, a course a summary made with no dose logged builds no window, so it
+  // neither suppresses a correlation nor caps its tier. "Logged" is read off the untrimmed dose
+  // history, and a dose pull that did not read to the end excludes nothing (the shipped report).
+  // Every other section still reads `input.medications` whole.
+  const visitOriginOn = isEngineKeyOn(input.engineFlags, 'engines_v3_visit_origin')
+  const dosed = visitOriginOn ? reportCourseDoseCredit(input) : null
   const medicationWindows: MedicationWindow[] = []
   for (const m of input.medications) {
+    if (!mayConfound(m.id, m.visitOrigin, visitOriginOn, dosed)) continue
     medicationWindows.push({
       medicationItemId: m.medicationItemId,
       activeFrom: m.startedAt,

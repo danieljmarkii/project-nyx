@@ -339,6 +339,8 @@ interface MedicationRow {
   medication_items: MedItemJoin | MedItemJoin[] | null
   // CUL-2770 — the visit or contact the course was started from (migration 066). Provenance only.
   vet_visit_id?: string | null
+  // Visit summary PR-15 (migration 130): read only by the S4 split under engines_v3_visit_origin.
+  visit_origin?: string | null
 }
 
 /** `diet_trial_foods` (migration 040 §3.2) embedded under its parent trial — the
@@ -831,6 +833,7 @@ export function mapMedicationRows(rows: MedicationRow[]): ReportMedicationInput[
       isPrescription: item?.is_prescription ?? null,
       strength: item?.strength ?? null,
       vetVisitId: r.vet_visit_id ?? null,
+      visitOrigin: r.visit_origin ?? null,
     }
   })
 }
@@ -1679,7 +1682,7 @@ export async function buildReportSnapshotForPet(
       .select(
         'id, medication_item_id, drug_name, dose_amount, route, doses_per_day, schedule_notes, ' +
           'indication, prescribed_by, started_at, target_duration_days, target_duration_doses, ' +
-          'status, ended_at, vet_visit_id, medication_items(is_prescription, strength)',
+          'status, ended_at, vet_visit_id, visit_origin, medication_items(is_prescription, strength)',
         { count: 'exact' },
       )
       .eq('pet_id', petId)

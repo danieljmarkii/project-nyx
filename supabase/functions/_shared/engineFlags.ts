@@ -65,7 +65,13 @@ import { resolveAllowlistFlag } from './flags.ts'
 // it reaches a stored read through EN-4's refloor, so it raises only while engines_v3_en4 and
 // engines_v3_en3 are on. The flip waits on EN-8 live ("ships only with EN-8"), EN-4 and EN-3 on,
 // the real-vet review (CUL-1312) and the client half reaching a build.
-export const ENGINE_KEYS = ['engines_v3_en0', 'engines_v3_en3', 'engines_v3_en4', 'engines_v3_en5', 'engines_v3_en8', 'engines_v3_en9', 'engines_v3_en10', 'engines_v3_en11'] as const
+// engines_v3_visit_origin: the S4 split (Visit summary PR-15, CUL-3036; PM ruling CUL-3054). A
+// course saved from a visit summary with no dose logged stops building the medication confounder
+// windows (correlation suppression and the tier cap) and still feeds zero withholding and masking
+// (_shared/visitOriginCourses.ts). Read by the Signal and the vet report. It can add a food finding
+// a dose-less course was suppressing, so it is a SIGNAL key. NOT SEEDED, like en3: absent reads as
+// off. No row carries `visit_origin` until PR-16's confirm writer ships, so it is dark twice over.
+export const ENGINE_KEYS = ['engines_v3_en0', 'engines_v3_en3', 'engines_v3_en4', 'engines_v3_en5', 'engines_v3_en8', 'engines_v3_en9', 'engines_v3_en10', 'engines_v3_en11', 'engines_v3_visit_origin'] as const
 export type EngineKey = typeof ENGINE_KEYS[number]
 
 // The keys the SIGNAL engine (generate-signal) reads that can change WHAT IT DETECTS. A Signal
@@ -83,7 +89,10 @@ export type EngineKey = typeof ENGINE_KEYS[number]
 // vanishes across its flip vanished because the lane went dark, never because the pet regained.
 // EN-5 (engines_v3_en5, PR-30s) is the fourth: I5 adds an intake card, so one that vanishes across
 // its flip vanished because the rule went dark, never because she started eating.
-export const SIGNAL_ENGINE_KEYS: readonly EngineKey[] = ['engines_v3_en5', 'engines_v3_en8', 'engines_v3_en9', 'engines_v3_en11']
+// engines_v3_visit_origin (Visit summary PR-15) is the fifth: a food card that appears across its
+// flip appeared because a dose-less course stopped suppressing it, and one that vanishes across a
+// flip back vanished because the rule went dark, never because the pet changed.
+export const SIGNAL_ENGINE_KEYS: readonly EngineKey[] = ['engines_v3_en5', 'engines_v3_en8', 'engines_v3_en9', 'engines_v3_en11', 'engines_v3_visit_origin']
 
 // The keys the Signal reads that only DECORATE a finding it already made: they add a field,
 // and change no finding's presence, rank or sentence. Proven per key by the corpus guard
