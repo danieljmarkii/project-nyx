@@ -216,6 +216,16 @@ export const SOURCE_IN_YOUR_WORDS = 'In your words';
 export function sourceNotesTitle(dateShort: string): string {
   return `Your notes from ${dateShort}`;
 }
+/** The summary's section headings (SummaryView), also the source screen's "The summary says
+ *  {heading}:" for a quote opened from Ask (CUL-3033). */
+export const SUMMARY_SECTION = {
+  call: 'When to call',
+  found: 'What you noted the vet found',
+  decided: 'What you noted the vet decided',
+  questions: 'Your questions',
+  noted: 'You noted',
+} as const;
+
 export const SOURCE_SAYS = 'The summary says';
 export const SOURCE_SAYS_EARLIER = 'The earlier summary says';
 export const SOURCE_MARKED = 'The marked words are where that line came from.';

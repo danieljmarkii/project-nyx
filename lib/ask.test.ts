@@ -31,6 +31,49 @@ jest.mock('./profile', () => ({ getDeviceTimezone: jest.fn(() => 'America/Chicag
 const mockedInvoke = supabase.functions.invoke as jest.Mock;
 const mockedGetDb = getDb as jest.Mock;
 
+describe('parseAskResponse — the visit block (CUL-3033)', () => {
+  const quote = { visitedOn: '2026-09-16', visitedLabel: 'Sep 16', kind: 'call', quote: 'Call if she coughs.', pointer: { source: 'notes', visit_id: 'v1', start: 4, end: 23 } };
+  const parse = (visit: unknown) => {
+    const res = parseAskResponse({ outcome: 'answer', headline: 'x', detail: '', visit });
+    if (!res.ok || !('answer' in res)) throw new Error('expected an answer');
+    return res.answer.visit;
+  };
+
+  it('keeps every quote and fixed line, in order, with the pointer', () => {
+    const v = parse({ quotes: [quote], notes: ['A', 'B'] });
+    expect(v).toEqual({ quotes: [quote], notes: ['A', 'B'] });
+  });
+
+  it('no visit read: null', () => {
+    expect(parse(undefined)).toBeNull();
+    expect(parse({ quotes: [], notes: [] })).toBeNull();
+  });
+
+  it('a fixed line alone still arrives (a call pointer may be the only one)', () => {
+    expect(parse({ quotes: [], notes: ['The paperwork has a call instruction.'] })).toEqual({ quotes: [], notes: ['The paperwork has a call instruction.'] });
+  });
+
+  it('a quote with an unreadable pointer is kept, with no pointer, never dropped', () => {
+    const v = parse({ quotes: [{ ...quote, pointer: { source: 'file', visit_id: 'v1' } }, { ...quote, pointer: null }], notes: [] });
+    expect(v?.quotes.map((q) => [q.quote, q.pointer])).toEqual([['Call if she coughs.', null], ['Call if she coughs.', null]]);
+  });
+
+  it('an unknown kind reads as a found line; a quote with no words is the one thing skipped', () => {
+    const v = parse({ quotes: [{ ...quote, kind: 'opinion' }, { ...quote, quote: '' }], notes: [] });
+    expect(v?.quotes).toHaveLength(1);
+    expect(v?.quotes[0].kind).toBe('found');
+  });
+
+  it('a question pointer keeps its question id', () => {
+    const p = { source: 'question', visit_id: 'v1', question_id: 'q1' };
+    expect(parse({ quotes: [{ ...quote, kind: 'question', pointer: p }], notes: [] })?.quotes[0].pointer).toEqual(p);
+  });
+
+  it('the offline deflection has no visit block', () => {
+    expect(buildOfflineDeflection('Nyx').visit).toBeNull();
+  });
+});
+
 describe('parseAskResponse — the typed response contract', () => {
   it('discriminates a successful answer body', () => {
     const res = parseAskResponse({
@@ -121,7 +164,7 @@ describe('askQuestion — the network call', () => {
     mockedInvoke.mockResolvedValue({ data: { outcome: 'answer', headline: 'ok', detail: '', followups: [] }, error: null });
     const res = await askQuestion({ petId: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }] });
     expect(mockedInvoke).toHaveBeenCalledWith('ask', {
-      body: { pet_id: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }], timezone: 'America/Chicago', unsent_rows: false, refused_rows: false },
+      body: { pet_id: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }], timezone: 'America/Chicago', unsent_rows: false, refused_rows: false, renders_visit: true },
     });
     expect(res.ok).toBe(true);
   });
@@ -163,6 +206,13 @@ describe('askQuestion — the network call', () => {
     mockedInvoke.mockResolvedValue({ data: null, error: { message: 'network' } });
     const res = await askQuestion({ petId: 'p1', question: 'q', conversation: [] });
     expect(res.ok).toBe(false);
+  });
+
+  it('CUL-3033: says it draws the visit block, so the server may offer its visit tool', async () => {
+    mockedInvoke.mockResolvedValue(deflected);
+    await askQuestion({ petId: 'p1', question: 'what did the vet say?', conversation: [] });
+    const body = (mockedInvoke.mock.calls[0][1] as { body: { renders_visit?: unknown } }).body;
+    expect(body.renders_visit).toBe(true);
   });
 
   it('resolves to !ok when invoke itself throws', async () => {

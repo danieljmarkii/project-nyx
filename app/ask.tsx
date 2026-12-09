@@ -33,7 +33,9 @@ import {
   formatResetLabel,
   type AskNav,
   type AskSuggestions,
+  type AskVisitQuote,
 } from '../lib/ask';
+import { askQuoteSourceHref } from '../lib/askVisit';
 import { askCapCopy } from '../constants/monetizationCopy';
 import { useAiConsentDoor, type ConsentDoorOutcome } from '../hooks/useAiConsentDoor';
 import { cachedAiConsent } from '../store/aiConsentStore';
@@ -434,12 +436,19 @@ function Conversation({
             <Text style={styles.qText}>{m.text}</Text>
           </View>
         ) : (
-          <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} />
+          <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} onOpenVisitQuote={openVisitQuote} />
         ),
       )}
       {thinking ? <Thinking petName={petName} /> : null}
     </View>
   );
+}
+
+/** A visit quote opens the words it came from (CUL-3033): PR-06's source screen, the line in
+ *  memory and only its key in the URL. The conversation stays in the store, so back returns here. */
+function openVisitQuote(q: AskVisitQuote) {
+  const href = askQuoteSourceHref(q);
+  if (href) router.push(href);
 }
 
 // ── Thinking (mock §2) — whorl + honest narration + card-shaped skeleton ────────────
