@@ -705,6 +705,7 @@ Deno.test('CUL-3047: a notes-only visit carries no such line anywhere', async ()
     assertEquals(r.body.ok, true)
     assertEquals(r.body.summary.files, [])
     assert(!everyString(r.body.summary).includes(COPY.checkPaperForCall), notes)
+    assert(!r.body.summary.scan.some((l: Json) => l.pointer?.source === 'file'), `${notes}: no paper line in When to call`)
   }
 })
 
