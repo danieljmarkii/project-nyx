@@ -474,3 +474,42 @@ Deno.test('a call sentence past the quote cap is cut on a space, never through a
     }
   }
 })
+
+Deno.test('a unit glued after a phone number never hides it; a threshold and its conversion keep both numbers (CUL-3066)', () => {
+  for (const q of [
+    'Call 555-123-4567 days', 'Call 555-123-4567x', 'Call 555-123-4567mg',
+    'Call 555.123.4567 days', 'Call 5551234567 days', 'Call (555) 123-4567 hours', 'Call 07700 900123 days',
+    // An OCR gap of any width is one run (privacy pass 1).
+    'Call 555-123-' + ' '.repeat(38) + '4567 days', 'Call 555-123-' + '\n'.repeat(40) + '4567mg',
+    'Call +44 20 7946 0958 hrs', 'Call 1-800-555-1234 days', 'Call 555 123 4567 mg',
+    // One unbroken run ending in 0 is no ladder; a 3-3-4 phone is one whatever its separators (privacy pass 3).
+    'Call 5551234560 days', 'Call 555 123-4567 days', 'Call (555) 123.4567 days', 'Call +1 555-123-4567 days',
+    'Call +1 (555) 123-4567 days',
+  ]) {
+    assert(screensFile(q), q)
+    assert(!/\d/.test(redactFile(q)), redactFile(q))
+  }
+  assertEquals(redactFile('Call 555-123-4567mg'), 'Call [removed]mg')
+  // A phone screened by itself leaves the measure after it held.
+  assertEquals(redactFile('Call 555-123-4567 250 mg'), 'Call [removed] 250 mg')
+  assertEquals(redactFile('Call if temp over 103.5 (39.7) 24 hours'), 'Call if temp over [removed] 24 hours')
+  // Every warning number stays, glued or not.
+  for (const q of [
+    'Call if temp over 103.5 (39.7 C) tonight', 'Call if temp over 103.5F.Dog seems weak',
+    'Call if over 2.5mg.Care team on call', 'Call if no better in 10 days', 'Call if temp 103.5-104.0F',
+    'Call if weight under 22.5 (10.2 kg)',
+    // Ranges and doses are not phones (adversarial pass 1).
+    'Call if drinks more than 500-1000 ml a day', 'Call if dose 0.125-0.25 mg', 'Call if weight under 4500-5000 g',
+    'Call if 1.5-2.5 (0.7-1.1 kg)', 'Call if weight under 7.165 (3.25 kg)', 'Call if 103 104 105 F', 'Call if 2 3 4 5 6 7 8 days',
+    // A conversion in brackets and a mixed list are not phones (adversarial pass 2).
+    'Call if weight under 4-5 (1800-2300 g)', 'Call if she drinks 1-2 (500-1000 ml) a day', 'Call if 3-4 (1500-2000 ml)',
+    'Call if 12-24 (1000 ml)', 'Call if 20-30 1000 mg', 'Call if 15 20 1500 ml', 'Call if 2 12 2500 mg', 'Call if 1 2 3 1000 ml',
+    'Call if 1-2-3 1000 ml', 'Call if over 100-200 5000 g', 'Call if 1 to 2 (3-4) 1000 ml',
+    // Round groups are a measure, whatever their shape (PM ruling A).
+    'Call if dose 250 500 1000 mg', 'Call if weight under 15000-20000 g', 'Call if 12000 15000 ml',
+    'Call if 10 100 1000 mg', 'Call if 100 200 3000 ml',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+})

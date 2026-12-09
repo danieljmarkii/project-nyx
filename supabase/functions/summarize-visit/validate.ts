@@ -182,9 +182,69 @@ const MEASURE = /\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mc
 // lowercase: capitals and "net" open sentences ("VOMITING. NET WEIGHT LOSS") (CUL-3065).
 const SPACED_ENDING = /(?<=[A-Za-z0-9_\u0000-])\.\s(?=(?:com|org)\b)/g
 
+// A unit glued after a phone number ("555-123-4567 days", "…4567mg", "…4567x") must not set its
+// last digits aside, or the phone screen counts too few (CUL-3066). So a measure's number is
+// joined to the digit run right before it, and left for the phone screen (which takes the
+// digits and leaves the unit word) only when the run has a phone's shape (`looksLikePhone`:
+// "555-123-4567", "5551234567", "07700 900123"), whole numbers only. A lookbehind on every unit would cut a
+// threshold's conversion (adversarial pass 1, CUL-3029), and a plain digit count cut ranges and
+// doses ("500-1000 ml", "0.125-0.25 mg", "4500-5000 g": adversarial pass 1, CUL-3066). A measure
+// after a whole phone breaks its separators, so it stays held ("Call 555-123-4567 250 mg" keeps
+// its dose). The cost: a seven- to nine-digit phone in two groups ("555-1234 days") still looks
+// like a range and is not screened, as before.
+const RUN_CHAR = /[\d\s().+-]/
+const DECIMAL_TOKEN = /(?:^|[\s()+-])\d+[.,]\d+(?=$|[\s()+-])/
+function digitRunBefore(quote: string, offset: number): string {
+  // Walked back over the whole quote, never a window: an OCR gap of any width stays one run
+  // (privacy pass 1, CUL-3066). Linear, unlike a `$`-anchored search.
+  let i = offset
+  while (i > 0 && RUN_CHAR.test(quote[i - 1])) i--
+  return quote.slice(i, offset).replace(/^[^\d]+/, '')
+}
+function holdsAsMeasure(m: string, before: string): boolean {
+  const joined = before + (/^\d+(?:[.,]\d+)?/.exec(m)?.[0] ?? '')
+  // A 3-3-4 phone first: its dots read as a decimal ("(555) 123.4567 days", privacy pass 3).
+  if (isNanp(joined)) return false
+  if (DECIMAL_TOKEN.test(joined)) return true
+  return !looksLikePhone(joined)
+}
+// Ten digits or more, in groups of two or more (a leading country code may be one digit), the
+// last of three or more, joined by one separator throughout; an area code may close with ")"
+// ("555) 123-4567"). A bracket opening mid-run is a conversion, and mixed separators a list:
+// "4-5 (1800-2300 g)" and "100-200 5000 g" are thresholds (adversarial pass 2, CUL-3066). A
+// 3-3-4 grouping, with or without a country code, is a phone whatever its separators
+// ("555 123-4567", "+1 (555) 123-4567": privacy pass 3).
+const NANP = /^(?:\d{1,3},)?\d{3},\d{3},\d{4}$/
+const isRoundLadder = (groups: string[]) => groups.length > 1 && groups.every((g) => g.endsWith('0'))
+function isNanp(run: string): boolean {
+  const groups = run.split(/\D+/).filter(Boolean)
+  return NANP.test(groups.join(',')) && !isRoundLadder(groups)
+}
+function looksLikePhone(run: string): boolean {
+  const groups = run.split(/\D+/).filter(Boolean)
+  // A separator's spaces are part of it, so an OCR gap after a hyphen is still a hyphen.
+  const seps = run.split(/\d+/).slice(1, -1).map((s) => s.trim() || ' ')
+  if (groups.join('').length < 10) return false
+  // Every group round is a dose ladder or a range ("250 500 1000 mg", "15000-20000 g"), digit
+  // for digit a phone's shape; the warning keeps its number (PM ruling A, CUL-3066). The leak
+  // left is an all-round phone ("800-500-1000 days"). One unbroken run is never a ladder, so
+  // "5551234560 days" is screened (privacy pass 3).
+  if (isRoundLadder(groups)) return false
+  if (isNanp(run)) return true
+  if (run.includes('(')) return false
+  if ((groups[groups.length - 1] ?? '').length < 3) return false
+  if (groups.slice(1).some((g) => g.length < 2)) return false
+  const rest = seps[0]?.startsWith(')') ? seps.slice(1) : seps
+  return rest.every((s) => s === rest[0])
+}
+
 function withoutMeasures(quote: string): { text: string; held: string[] } {
   const held: string[] = []
-  const text = quote.replace(MEASURE, (m) => { held.push(m); return `\u0000${held.length - 1}\u0000` })
+  const text = quote.replace(MEASURE, (m: string, offset: number) => {
+    if (!holdsAsMeasure(m, digitRunBefore(quote, offset))) return m
+    held.push(m)
+    return `\u0000${held.length - 1}\u0000`
+  })
   return { text: text.replace(SPACED_ENDING, '.'), held }
 }
 
