@@ -1,4 +1,5 @@
 import { pdfSentTitle } from '../constants/visitSummaryCopy';
+import { isMedicineNameOnly } from './medicineName';
 
 // The visit summary's pure model (CUL-3026): the drawn summary's shape, the decoder, build rules
 // 1, 2 and 4's logic, and the sheet's limits. No I/O here, so a screen can import it without the
@@ -38,7 +39,18 @@ export interface DrawnSummary {
   stale?: SummaryStale;
   /** What this summary read and left out, by page id, so Update reopens with those ticks. Absent
    *  (an older server, or a malformed one), the update sheet falls back to everything ticked. */
-  previous?: SummaryPrevious;
+  previous?: SummaryPrevious;  /** Phase 3 (Visit summary PR-15): medicines the owner may save, by name only. Absent from an
+   *  older server; a malformed list is dropped whole (`decodeProposals`), never drawn in part. */
+  proposals?: SummaryProposal[];
+}
+
+/** One medicine the summary proposes (server proposals.ts). Name only: no field holds a dose, a
+ *  date or a length. `quote` and `pointer` are the decided line it came from. */
+export interface SummaryProposal {
+  kind: 'medicine';
+  name: string;
+  quote: string;
+  pointer: { source: 'notes'; start: number; end: number };
 }
 
 export type SummaryStale = { kind: 'file'; title: string } | { kind: 'notes' } | { kind: 'questions' };
@@ -135,8 +147,35 @@ export function decodeSummary(v: unknown): DrawnSummary | null {
   // An out of date verdict the phone cannot read is a failure, never dropped (build rule 8): a
   // summary drawn as current when the server said otherwise is the quiet answer.
   if (v.stale !== undefined && !isStale(v.stale)) return null;
-  const { previous, ...rest } = v;
-  return { ...(rest as unknown as DrawnSummary), ...(isPrevious(previous) ? { previous } : {}) };
+  const { previous, proposals, ...rest } = v;
+  const decoded = decodeProposals(proposals);
+  return {
+    ...(rest as unknown as DrawnSummary),
+    ...(isPrevious(previous) ? { previous } : {}),
+    ...(decoded ? { proposals: decoded } : {}),
+  };
+}
+
+/**
+ * The proposals as the server sends them, or null when absent or any one is malformed. Dropping
+ * the list loses only an offer to save (the owner can still add the medicine by hand); it never
+ * fails the summary, whose call lines are what must reach the owner. A proposal carrying any key
+ * beyond the four is malformed: the shape is what keeps a dose or a date out (CUL-3036).
+ */
+export function decodeProposals(v: unknown): SummaryProposal[] | null {
+  if (!Array.isArray(v)) return null;
+  const KEYS = ['kind', 'name', 'pointer', 'quote'];
+  for (const p of v) {
+    if (!isObj(p) || p.kind !== 'medicine' || typeof p.name !== 'string' || p.name.length === 0) return null;
+    if (typeof p.quote !== 'string' || p.quote.length === 0) return null;
+    if (Object.keys(p).sort().join() !== KEYS.join()) return null;
+    // The phone screens the name again (defence in depth, adversarial pass 1): one rule, shared.
+    if (!isMedicineNameOnly(p.name)) return null;
+    const ptr = p.pointer;
+    if (!isObj(ptr) || ptr.source !== 'notes' || typeof ptr.start !== 'number' || typeof ptr.end !== 'number') return null;
+    if (Object.keys(ptr).sort().join() !== 'end,source,start') return null;
+  }
+  return v as SummaryProposal[];
 }
 
 function isStale(v: unknown): v is SummaryStale {

@@ -114,6 +114,8 @@ import { buildSummaryPacket, summaryTemplate, type CachedSummary, type SummaryFa
 // The flag half only: engineFlags.ts has no remote import, so the harness can run this file
 // with no network (pipeline.test.ts walks the closure). engineStamps.ts imports supabase-js.
 import { isEngineKeyOn, SIGNAL_ENGINE_KEYS, standDownMintAllowed, type EngineFlags } from '../_shared/engineFlags.ts'
+// Visit summary PR-15: which regimens may confound (the S4 split). Pure half only.
+import { confounderCourses } from '../_shared/visitOriginCourses.ts'
 // EN-10 (PR-22): the context lines. Pure; the visit reaches it as a DATE only (AC 10 amended).
 import {
   EN9_CARE_STATE_STEP,
@@ -261,6 +263,10 @@ export interface RegimenRow {
   // table resolve a regimen whose own name is a nickname. Optional: the corpus predates them.
   status?: string | null
   medication_items?: MedItemJoin | MedItemJoin[] | null
+  // Visit summary PR-15 (CUL-3036, migration 130): 'summary_made', 'summary_added' or null. Read
+  // ONLY by `confounderCourses` (_shared/visitOriginCourses.ts) under `engines_v3_visit_origin`.
+  // Optional: the corpus and every row before 130 carry none, which is null.
+  visit_origin?: string | null
 }
 
 export type MedItemJoin = { generic_name: string | null; brand_name: string | null }
@@ -656,6 +662,13 @@ export interface SignalPipelineInput {
   // birthday). The shell reads them only while `engines_v3_en8` is on, and passes null
   // otherwise or when the read did not answer in full. Required, so no caller forgets (C-37).
   weightFacts: WeightLaneInput | null
+  // Visit summary PR-15 (CUL-3036; S4 split, CUL-3054): the ids of the courses a summary made
+  // that have a dose logged (any date), read by the shell ONLY while `engines_v3_visit_origin`
+  // is on. Absent or null means the read did not happen or did not answer in full, and then no
+  // course is excluded: the shipped engine (`confounderCourses`). It is optional rather than
+  // required (C-37) because absence IS the documented fail direction, the one every key-off run
+  // takes; index.test.ts pins that the shell passes it.
+  courseDoseCredit?: ReadonlySet<string> | null
 }
 
 export interface RankedFinding {
@@ -771,7 +784,17 @@ export function runSignalPipeline(
   // B-117 PR 9 (§8): medication confounder windows — regimen spans + administered dose points.
   // Empty (no meds logged) ⇒ detectCorrelations behaves exactly as before.
   const regimenRows = rows.regimens
-  const medicationWindows = mapMedicationWindows(regimenRows, doseRows, mealIntakeById)
+  // Visit summary PR-15 (S4 split): under `engines_v3_visit_origin`, a course a summary made with
+  // no dose logged does not build the confounder windows, so it neither suppresses a correlation
+  // nor caps its tier. Every OTHER use below (the dose facts, the course lines, EN-10's context,
+  // the care state's masking) still reads `regimenRows`, every course, so zero withholding and
+  // masking keep it. Key off: the same array, by identity.
+  const confounderRegimens = confounderCourses(
+    regimenRows,
+    isEngineKeyOn(engineFlags, 'engines_v3_visit_origin'),
+    args.courseDoseCredit ?? null,
+  )
+  const medicationWindows = mapMedicationWindows(confounderRegimens, doseRows, mealIntakeById)
   // SR-4 (§5.4): the med-on-board context's dose facts — administered, nameable doses from
   // the SAME rows above. Purely additive; nothing here feeds detection.
   const medDoseFacts = mapMedDoseFacts(regimenRows, doseRows, mealIntakeById)

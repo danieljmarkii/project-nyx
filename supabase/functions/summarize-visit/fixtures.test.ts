@@ -251,7 +251,7 @@ Deno.test('§10 · a recorded opinion is quoted under its own heading and propos
     lines: [{ kind: 'opinion', source: 'notes', quote: "wasn't very concerned about this loss" }],
     file_text: [],
   }, { notes: true, questions: false, document_ids: [] })
-  assertEquals(Object.keys(body.summary).includes('proposals'), false)
+  assertEquals(body.summary.proposals, [])
   assertEquals(body.summary.noted[0].text, "Weight: The vet wasn't very concerned about this loss.")
 })
 

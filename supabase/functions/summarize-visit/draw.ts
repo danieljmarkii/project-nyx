@@ -21,6 +21,7 @@
 import { scanCallConditions, uncoveredSentences } from './scan.ts'
 import { sentenceStart } from './text.ts'
 import { NEGATED_CALL, type StoredLine } from './validate.ts'
+import { proposalsFor, type Proposal } from './proposals.ts'
 import { type PdfInfo, PDF_PAGES_READ } from './pdf.ts'
 
 export const COPY = {
@@ -342,6 +343,9 @@ export interface DrawnSummary {
   footer: string
   /** What the visit page's card may show. Never an opinion (I8). */
   card: { headline: string; callQuote: string | null; tally: DrawnSummary['tally'] }
+  /** Phase 3 (Visit summary PR-15, spec §6): medicines the owner may save, by name only, each
+   *  with the decided line it came from. proposals.ts holds every rule; empty is the default. */
+  proposals: Proposal[]
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
@@ -539,5 +543,6 @@ export function drawSummary(input: DrawInput): DrawnSummary {
     gaps,
     footer: footer(input.petName),
     card: { headline: headline.text, callQuote: first ? headline.text : null, tally },
+    proposals: proposalsFor(decided, notes, input.notesRead),
   }
 }

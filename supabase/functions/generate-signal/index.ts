@@ -96,6 +96,9 @@ import { type CachedEntry } from './standDown.ts'
 // the one writer of the cache row's stamps and the shown log.
 import { readEngineFlags } from '../_shared/engineFlagsRead.ts'
 import { isEngineKeyOn } from '../_shared/engineFlags.ts'
+// Visit summary PR-15 (S4 split): the summary courses' dose read, under engines_v3_visit_origin.
+import { summaryMadeIds } from '../_shared/visitOriginCourses.ts'
+import { readCourseDoseCredit } from '../_shared/visitOriginCoursesRead.ts'
 // EN-10 (PR-22): the owner's local day, for the visit read's upper bound.
 import { dayKeyFromIndex, localDayIndex } from '../../../lib/utils.ts'
 import type { CareContextFacts } from './careContext.ts'
@@ -137,7 +140,7 @@ const PHRASING_MODEL = 'claude-haiku-4-5'
 // DEFAULT_CONFIG, the phrasing model and the Engines flags; engineStamps.ts). Bump it with
 // any change to detection, curation, decoration or phrasing that can change what a pet's
 // Signal says: the fingerprint cannot see a code change this number does not record.
-export const SIGNAL_ENGINE_VERSION = 'signal.13' // signal.13: CUL-2793, a booking with reason "recheck" (one the old wheel may have made up) never quiets a concern or the weight card, but still spends ruling A's quiet window. signal.12: CUL-2652, a booked visit within 30 days quiets a raised concern and the weight card behind engines_v3_en9 (flag off unchanged). signal.11: CUL-2037, a device with refused rows makes the run an incomplete read (PM ruling (a)); CUL-2059, a log's rebuild over the cap runs on templates. signal.10: PR-24 (CUL-772, Q14), a device with unsent rows makes the run an incomplete read. signal.9: PR-30s (CUL-1725), I5's refused-then-vomited intake card behind engines_v3_en5 (flag off unchanged). signal.8: PR-19 (CUL-1413), EN-8's weight lane behind engines_v3_en8 (flag off unchanged). signal.7: PR-23 (CUL-1417), EN-9's care state behind engines_v3_en9 (flag off unchanged). signal.6: PR-32 (CUL-1141), EN-11 behind engines_v3_en11 (flag off unchanged). signal.5: PR-14e (CUL-1195), the long band carries and says its refused-bowl subset. signal.4: PR-22 (CUL-1420), Ask's rule 10 in the phrasing prompt and EN-10's context lines behind engines_v3_en10. signal.3: CUL-989, paged newest-first reads and the incomplete-read rule. signal.2: CUL-1086, the intake lane excludes free-fed bowls by date (and PR-14's refusal rule, CUL-1190, which shipped under signal.1)
+export const SIGNAL_ENGINE_VERSION = 'signal.14' // signal.14: Visit summary PR-15 (CUL-3036), a course saved from a visit summary with no dose logged builds no confounder window behind engines_v3_visit_origin (flag off unchanged). signal.13: CUL-2793, a booking with reason "recheck" (one the old wheel may have made up) never quiets a concern or the weight card, but still spends ruling A's quiet window. signal.12: CUL-2652, a booked visit within 30 days quiets a raised concern and the weight card behind engines_v3_en9 (flag off unchanged). signal.11: CUL-2037, a device with refused rows makes the run an incomplete read (PM ruling (a)); CUL-2059, a log's rebuild over the cap runs on templates. signal.10: PR-24 (CUL-772, Q14), a device with unsent rows makes the run an incomplete read. signal.9: PR-30s (CUL-1725), I5's refused-then-vomited intake card behind engines_v3_en5 (flag off unchanged). signal.8: PR-19 (CUL-1413), EN-8's weight lane behind engines_v3_en8 (flag off unchanged). signal.7: PR-23 (CUL-1417), EN-9's care state behind engines_v3_en9 (flag off unchanged). signal.6: PR-32 (CUL-1141), EN-11 behind engines_v3_en11 (flag off unchanged). signal.5: PR-14e (CUL-1195), the long band carries and says its refused-bowl subset. signal.4: PR-22 (CUL-1420), Ask's rule 10 in the phrasing prompt and EN-10's context lines behind engines_v3_en10. signal.3: CUL-989, paged newest-first reads and the incomplete-read rule. signal.2: CUL-1086, the intake lane excludes free-fed bowls by date (and PR-14's refusal rule, CUL-1190, which shipped under signal.1)
 
 const MS_PER_DAY = 86_400_000
 
@@ -770,8 +773,9 @@ const handler = async (req: Request): Promise<Response> => {
         supabase
         .from('medications')
         // `status` and the library item's names feed EN-10's course lines only (PR-22). One FK
-        // from medications to medication_items, so the embed needs no hint.
-        .select('id, drug_name, medication_item_id, started_at, ended_at, status, medication_items(generic_name, brand_name)', { count: 'exact' })
+        // from medications to medication_items, so the embed needs no hint. `visit_origin`
+        // (migration 130) is read only under engines_v3_visit_origin (Visit summary PR-15).
+        .select('id, drug_name, medication_item_id, started_at, ended_at, status, visit_origin, medication_items(generic_name, brand_name)', { count: 'exact' })
         .eq('pet_id', petId)
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
@@ -901,6 +905,16 @@ const handler = async (req: Request): Promise<Response> => {
       unsentRows,
       refusedRows,
     )
+    // 1g. Visit summary PR-15 (S4 split, CUL-3054): which courses a summary made have a dose
+    //     logged, read ONLY while the key is on and only for those courses, so flag-off makes no
+    //     read. Null (a failed or partial read) excludes nothing: the shipped engine, logged.
+    const visitOriginOn = isEngineKeyOn(engineFlags, 'engines_v3_visit_origin')
+    const courseDoseCredit = visitOriginOn
+      ? await readCourseDoseCredit(supabase, petId, summaryMadeIds(regimensPull.rows))
+      : null
+    if (visitOriginOn && courseDoseCredit === null) {
+      console.warn('generate-signal: course dose read did not answer in full; no summary course excluded:', petId)
+    }
     const fingerprint = await engineFingerprint({
       engine: 'generate-signal',
       version: SIGNAL_ENGINE_VERSION,
@@ -962,6 +976,7 @@ const handler = async (req: Request): Promise<Response> => {
       careRecord,
       careContextFacts,
       weightFacts,
+      courseDoseCredit,
     })
     // 4. Phrase — one sentence per finding, in parallel, each falling back to
     //    its template independently. The set is never blank because the LLM
