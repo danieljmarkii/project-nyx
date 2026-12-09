@@ -532,7 +532,7 @@ Deno.test('a warning number beside a long run, a two-place decimal or a date kee
   }
   // An amount near money is still screened whole.
   for (const [q, out] of [
-    ['Total 45.00 call us', '[removed] call us'], ['Exam fee: 85.50', 'Exam [removed]'], ['Paid $120.00', '[removed]'], ['45.00 USD', '[removed]'],
+    ['Total 45.00 call us', '[removed] [removed] call us'], ['Exam fee: 85.50', 'Exam fee: [removed]'], ['Paid $120.00', '[removed] $[removed]'], ['45.00 USD', '[removed]'],
     // A decimal before a phone is a threshold: the phone goes, the number stays (CUL-3070).
     ['Call if over 103.5 555-123-4567 days', 'Call if over 103.5 [removed] days'],
     ['Call if 103.5 (555) 123-4567 days', 'Call if 103.5 ([removed] days'],
@@ -599,5 +599,40 @@ Deno.test('web address shapes the paperwork screen let through are screened; a b
   ]) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
+  }
+})
+
+Deno.test('review pass 1 · warning numbers and words the first build cut are kept; the leaks it opened are screened (CUL-3069, CUL-3070, CUL-3065)', () => {
+  for (const q of [
+    // Adversarial pass 1: unit-less decimal ranges and conversions, litres, Spanish sentences after a
+    // missing space, clinical abbreviations before a slash, round slash ladders, dosing words, doses
+    // near a money word, and a weight's conversion.
+    'Normal temp 100.5–102.5. Call if above 103.', 'Call if temp ≥ 103.5 – 104.5', 'Call if temp 103.5·104.0',
+    'Call if temp 103.5 | 104.0 | 105.0', 'Call if temp over 103.5 (39.7)', 'Call if temp 101.5-102.5 (38.6-39.2)',
+    'Call if temp >39.5 (103.1) on 12/15/2026 or 3 days', 'Call if drinks more than 1.5l-2l a day', 'Llame si bebe más de 1l-2l al día',
+    'Llame si no come en 24horas.Es una emergencia en gatos.', 'Llamar si no come en 2-3dias.Es grave',
+    'Llamar si tiene diarrea post-operatoria.Es urgente', 'Call if vomiting more than 2x.GI/diarrhea signs',
+    'Recheck in 2wks.UA/urine culture, call if straining', 'Call if glucose 250/300/1000', 'GIVE 800 TID THEN',
+    'Next dose due 0.25 tab', 'Call if weight drops below 5-6 lb (2268-2722 g)',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+  // A dose after a money word keeps its number; only the money word goes.
+  assertEquals(redactFile('Call if total dose exceeds 2.50'), 'Call if [removed] dose exceeds 2.50')
+  for (const [q, out] of [
+    // Privacy pass 1: amounts in other currencies and further from their money word.
+    ['Call if worse. Consult 45,00 €', 'Call if worse. Consult [removed]'], ['Call us 45.00$', 'Call us [removed]'],
+    ['Call us. CHF 45.00', 'Call us. CHF [removed]'], ['Call us. Consult ₹450.00', 'Call us. Consult ₹[removed]'],
+    ["Call us. Total for today's visit 120.00", "Call us. [removed] for today's visit [removed]"], ['Fee 45.00-60.00', 'Fee [removed]'],
+    // A bracketed area code is no conversion; a date never hides the phone before it; sixteen round digits are a card's.
+    ['Call +351 (21) 234-567 days', 'Call [removed]567 days'], ['Call 030—12 12 2034', 'Call [removed]'], ['Call +12 12 2034', 'Call [removed]'],
+    ['Call 5550 1230 4560 7890 days', 'Call [removed] 7890 days'],
+    // An OCR letter beside a space, a lowercase o, and hyphen lookalikes.
+    ['Call 555 l23 4567', 'Call [removed]'], ['Call 555-1o3-4567', 'Call [removed]'], ['Call 555‐123‐4567', 'Call [removed]'],
+    ['Call 555−123−4567 days', 'Call [removed] days'],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
   }
 })

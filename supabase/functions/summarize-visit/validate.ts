@@ -125,7 +125,8 @@ const WORD_ENDING_HOSTS: readonly RegExp[] = [
 // "de" and "es" are Spanish words ("Llamar si vomita.de noche"), so a bare "word.de" is never
 // screened: a screen never cuts words out of a call line (CUL-3029). One is screened when its
 // label holds three letters and a digit, a hyphen or an underscore ("4paws.de", never "12h.de"),
-// or a path follows (CUL-3065). The bare word form is the accepted residual.
+// or a path follows (CUL-3065). Lowercase only: "24horas.Es una emergencia" is a duration and the
+// next sentence (adversarial pass 1). The bare word form is the accepted residual.
 const SPANISH_WORD_ENDINGS = '(?:de|es)'
 // A Capitalised label of four or more characters and a country ending in capitals
 // ("Happypaws.FR"). Two-letter labels and lowercase ones are lab and clinical shorthand
@@ -133,8 +134,8 @@ const SPANISH_WORD_ENDINGS = '(?:de|es)'
 const CAPS_COUNTRIES = ['FR', 'DE', 'ES', 'NL', 'CH', 'DK', 'SE', 'CZ', 'PL', 'BR', 'MX', 'JP', 'EU', 'PT', 'IE']
 const UNLISTED_HOSTS: readonly RegExp[] = [
   new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)(?:[A-Za-z0-9_-]+\\.)+(?:${LOWER_ENDINGS.join('|')})\\b(?:\\/\\S*)?`),
-  new RegExp(`\\b${OPENER}(?:${L}+\\.)*(?=(?:[0-9_-]*[a-z]){3})${L}*[0-9_-]${L}*\\.${SPANISH_WORD_ENDINGS}\\b(?:\\/\\S*)?`, 'i'),
-  new RegExp(`\\b${OPENER}(?:${L}+\\.)+${SPANISH_WORD_ENDINGS}\\/\\S*`, 'i'),
+  new RegExp(`\\b${OPENER}(?:${L}+\\.)*(?=(?:[0-9_-]*[a-z]){3})${L}*[0-9_-]${L}*\\.${SPANISH_WORD_ENDINGS}\\b(?:\\/\\S*)?`),
+  new RegExp(`\\b${OPENER}(?:${L}+\\.)+${SPANISH_WORD_ENDINGS}\\/\\S*`),
   new RegExp(`\\b[A-Z][a-z][A-Za-z0-9_-]{2,}\\.(?:${CAPS_COUNTRIES.join('|')})\\b`),
 ]
 
@@ -157,8 +158,9 @@ export const HOST_SCREENS: readonly RegExp[] = [
 ]
 
 // A phone number's separators: OCR and typesetting give en and em dashes, underscores, bars and
-// middle dots as well as spaces, dots and hyphens (CUL-3070).
-const SEP = '[\\s().\\-–—_|·]'
+// middle dots, and hyphen lookalikes (U+2010, U+2011, U+2212, U+FF0D) as well as spaces, dots and
+// hyphens (CUL-3070).
+const SEP = '[\\s().\\-–—‐‑−－_|·]'
 // Phones and cards run before the host screens, so a host glued to a phone's last group
 // ("555 123 4567.com") never takes digits the phone screen needs to count (CUL-3065).
 const NUMBER_SCREENS: readonly RegExp[] = [
@@ -167,19 +169,24 @@ const NUMBER_SCREENS: readonly RegExp[] = [
   // its threshold (adversarial pass 1) and "912 345 678" is still screened (privacy pass 2).
   new RegExp(`(?:\\+?\\d${SEP}*){7,}`),
   // Slashes and commas join numbers in lists and ranges, so they make a phone only in the
-  // 3-3-4 shape ("555/123/4567", "555,123,4567") (CUL-3070).
-  /(?<!\d)(?:\+?\d{1,3}\s?[/,]\s?)?\d{3}\s?[/,]\s?\d{3}\s?[/,]\s?\d{4}(?!\d)/,
-  // A toll-free vanity number ("1-800-PET-MEDS"). Capitals only, so "give 800 tab dose" is a dose.
-  /(?<![\w])(?:\+?1[\s.\-–]?)?\(?8(?:00|88|77|66|55|44|33)\)?[\s.\-–]?[A-Z0-9]{3}[\s.\-–]?[A-Z0-9]{4}(?![A-Za-z0-9])/,
+  // 3-3-4 shape ("555/123/4567", "555,123,4567") (CUL-3070), and never when every group is
+  // round ("250/300/1000"), as PM ruling A keeps (CUL-3066).
+  /(?<!\d)(?:\+?\d{1,3}\s?[/,]\s?)?(?!\d\d0\s?[/,]\s?\d\d0\s?[/,]\s?\d{3}0(?!\d))\d{3}\s?[/,]\s?\d{3}\s?[/,]\s?\d{4}(?!\d)/,
+  // A toll-free vanity number ("1-800-PET-MEDS"). Capitals only, so "give 800 tab dose" is a dose,
+  // and never a dosing word after the number ("GIVE 800 TID THEN", adversarial pass 1).
+  /(?<![\w])(?:\+?1[\s.\-–]?)?\(?8(?:00|88|77|66|55|44|33)\)?[\s.\-–]?(?!(?:BID|TID|QID|SID|EOD|QOD|PRN|TAB|CAP|DAY|MCG|AND|THE|FOR|PER|AMP|AMT|TOT)\b)[A-Z0-9]{3}[\s.\-–]?[A-Z0-9]{4}(?![A-Za-z0-9])/,
   /\b\d{4}\b[\s-]*\b\d{4}\b/, // a card fragment in groups
   /(?:x{4}|\*{4}|•{4})/i,
 ]
 
 // An amount is a two-place decimal near money: a symbol or a money word a few characters
 // before it, or a currency after. A bare two-place decimal is a dose or a temperature
-// ("0.25-0.50 mg", "103.50 (39.72 C)") and keeps its number (CUL-3069).
-const MONEY_WORDS = 'usd|eur|gbp|cad|aud|total|subtotal|balance|due|paid|payment|price|cost|fees?|charges?|invoice|amount'
-const PRICE = new RegExp(`(?:[$£€¥]|\\b(?:${MONEY_WORDS})\\b)[^\\d\\n]{0,16}\\d+[.,]\\d{2}\\b|\\b\\d+[.,]\\d{2}\\s?(?:usd|eur|gbp|cad|aud|dollars?|euros?)\\b`, 'i')
+// ("0.25-0.50 mg", "103.50 (39.72 C)") and keeps its number (CUL-3069). Only the amount is cut,
+// and a dose or a temperature between the money word and the number makes it no amount ("Call if
+// total dose exceeds 2.50"; "due" is no money word: "Next dose due 0.25 tab": adversarial pass 1).
+const CURRENCY_CODES = 'usd|eur|gbp|cad|aud|chf|inr|sek|nok|dkk|mxn|kr|rs|dollars?|euros?'
+const MONEY_WORDS = `${CURRENCY_CODES}|total|subtotal|balance|paid|payment|pay|price|cost|fees?|charges?|invoice|amount|bill|deposit|owed?`
+const PRICE = new RegExp(`(?<=(?:[$£€¥₹]|\\b(?:${MONEY_WORDS})\\b)(?:(?!dose|dosis|temp|weight|peso)[^\\d\\n]){0,32})\\d+[.,]\\d{2}\\b|\\b\\d+[.,]\\d{2}\\s?(?:[$£€¥₹]|(?:${CURRENCY_CODES})\\b)`, 'i')
 
 export const FILE_SCREENS: readonly RegExp[] = [
   ...NUMBER_SCREENS,
@@ -226,7 +233,7 @@ const SPACED_ENDINGS: readonly RegExp[] = [
 // Digits as a phone screen must see them: any script's digits read as ASCII ("５５５", "٥٥٥"),
 // and an OCR "l", "I" or "O" between digits reads as a digit ("555-l23-4567") (CUL-3070). The
 // quote shown after a screen carries the ASCII digits.
-const OCR_DIGIT = /(?<=\d[.\-–]?)[lIO](?=[.\-–]?\d)/g
+const OCR_DIGIT = /(?<=\d[\s.\-–—_|·]?)[lIOo](?=[\s.\-–—_|·]?\d)/g
 function readable(quote: string): string {
   let out = quote
   // deno-lint-ignore no-control-regex
@@ -240,8 +247,13 @@ function readable(quote: string): string {
       return String(n % 10)
     })
   }
-  return out.replace(OCR_DIGIT, (c) => (c === 'O' ? '0' : '1'))
+  // The OCR reading is kept only where it makes a phone: "1.5l-2l" is litres (adversarial pass 1).
+  return out.replace(OCR_RUN, (run: string) => {
+    const mapped = run.replace(OCR_DIGIT, (c) => (c === 'O' || c === 'o' ? '0' : '1'))
+    return mapped !== run && phoneWindow(mapped) ? mapped : run
+  })
 }
+const OCR_RUN = /\d[\d\s().+\-–—‐‑−－_|·lIOo]*\d/g
 
 // A unit glued after a phone number ("555-123-4567 days", "…4567mg", "…4567x") must not set its
 // last digits aside, or the phone screen counts too few (CUL-3066). So a measure's number is
@@ -252,7 +264,7 @@ function readable(quote: string): string {
 // in it, a run shaped like a threshold, a range or a conversion is held whole with its unit, so
 // the phone screen never cuts its first half ("9-10 (4000-4500 g)", "103.5 (39.7) 24 hours",
 // "500 1000 1500 ml": CUL-3069). Any other run holds only the measure, as before.
-const RUN_CHAR = /[\d\s().+\-–—_|·/,]/
+const RUN_CHAR = /[\d\s().+\-–—‐‑−－_|·/,]/
 function digitRunBefore(quote: string, offset: number): string {
   // Walked back over the whole quote, never a window: an OCR gap of any width stays one run
   // (privacy pass 1, CUL-3066). Linear, unlike a `$`-anchored search.
@@ -264,7 +276,12 @@ function digitRunBefore(quote: string, offset: number): string {
 // conversion in brackets: "0.25-0.50", "103-104 (39.4-40", "25-50 (1000", "103.5 (39.7) 24".
 const NUM = '\\d{1,5}(?:[.,]\\d+)?'
 const RANGE = `${NUM}(?:\\s*[-–—]\\s*${NUM})?`
-const MEASURE_RUN = new RegExp(`^${RANGE}(?:\\s*\\(\\s*${RANGE}(?:\\s*\\)\\s*${RANGE})?)?$`)
+// A bracket after a bare whole number is an area code ("+351 (21) 234-567"), so a conversion needs a
+// range or a decimal before its bracket (privacy pass 1).
+const REAL_RANGE = `(?:\\d{1,5}[.,]\\d+(?:\\s*[-–—]\\s*${NUM})?|${NUM}\\s*[-–—]\\s*${NUM})`
+const MEASURE_RUN = new RegExp(`^(?:${RANGE}|${REAL_RANGE}\\s*\\(\\s*${RANGE}(?:\\s*\\)\\s*${RANGE})?)$`)
+// Decimals joined by a bar or a middle dot ("103.5 | 104.0 | 105.0", "103.5\u00b7104.0").
+const MEASURE_LIST = /^\d{1,5}[.,]\d+(?:\s*[|\u00b7_]\s*\d{1,5}[.,]\d+)+$/
 /** Where in `before` the held span starts; null leaves the measure to the phone screen. */
 function measureHold(m: string, before: string): number | null {
   const joined = before + (/^\d+(?:[.,]\d+)?/.exec(m)?.[0] ?? '')
@@ -274,7 +291,10 @@ function measureHold(m: string, before: string): number | null {
     const lead = before.slice(win.end).search(/\d/)
     return lead < 0 ? before.length : win.end + lead
   }
-  if (MEASURE_RUN.test(joined) || isRoundLadder(joined.split(/\D+/).filter(Boolean))) return 0
+  const groups = joined.split(/\D+/).filter(Boolean)
+  // A round ladder is a measure under ruling A only at a phone's length: sixteen round digits are a
+  // card's (privacy pass 1).
+  if (MEASURE_RUN.test(joined) || (isRoundLadder(groups) && groups.join('').length <= 12)) return 0
   return before.length
 }
 // Ten digits or more, in groups of two or more (a leading country code may be one digit), the
@@ -310,13 +330,14 @@ function looksLikePhone(run: string): boolean {
   const rest = seps[0]?.startsWith(')') ? seps.slice(1) : seps
   return rest.every((s) => s === rest[0])
 }
-// A local number in two groups, three to five digits and then four ("555-1234"), is a phone
-// unless both groups are round: "500-1000 ml" is a range (PM ruling A, CUL-3066). A dot, a comma
-// or a slash between them reads as a decimal or a list, so those stay measures.
+// A local number in two groups, three digits and then four ("555-1234"), is a phone unless both
+// groups are round: "500-1000 ml" is a range (PM ruling A, CUL-3066). Four and four is a weight's
+// conversion far more often than a phone ("5-6 lb (2268-2722 g)", adversarial pass 1), so it stays
+// a measure. A dot, a comma or a slash between them reads as a decimal or a list.
 function isLocalPhone(run: string): boolean {
   const groups = run.split(/\D+/).filter(Boolean)
   const seps = run.split(/\d+/).slice(1, -1)
-  return groups.length === 2 && /^\d{3,5}$/.test(groups[0]) && /^\d{4}$/.test(groups[1]) &&
+  return groups.length === 2 && /^\d{3}$/.test(groups[0]) && /^\d{4}$/.test(groups[1]) &&
     /^\s*[-–—_|·]?\s*$/.test(seps[0] ?? '') && !isRoundLadder(groups)
 }
 /** The widest stretch of a run's groups with a phone's shape. It never opens inside a decimal's
@@ -341,11 +362,11 @@ function phoneWindow(run: string): { start: number; end: number } | null {
 
 // A decimal right before a phone is a threshold ("Call if over 103.5 555-123-4567"): it is held,
 // so the phone screen takes the phone and never the number (CUL-3070).
-const DIGIT_RUN = /\d[\d\s().+\-–—_|·/,]*\d/g
+const DIGIT_RUN = /\d[\d\s().+\-–—‐‑−－_|·/,]*\d/g
 // A date is held before the phone screen counts its digits ("12 09 2026", "2026-12-15",
 // "12.15.2026"): one separator throughout, a year from 1900 to 2099, and no digits running on
 // past it (CUL-3069).
-const DATE = /(?<![\d.,/–-]|\d[\s().–-]+)(?:(\d{1,2})([./ \-–])(\d{1,2})\2((?:19|20)\d{2})|((?:19|20)\d{2})([./\-–])(\d{1,2})\6(\d{1,2}))(?![\s().,/–-]*\d)/g
+const DATE = /(?<![\d.,/–—‐‑−－_|·+-]|\d[\s().–—‐‑−－_|·+-]+)(?:(\d{1,2})([./ \-–])(\d{1,2})\2((?:19|20)\d{2})|((?:19|20)\d{2})([./\-–])(\d{1,2})\6(\d{1,2}))(?![\s().,/–—‐‑−－_|·+-]*\d)/g
 const dayOrMonth = (a: number, b: number) => a >= 1 && b >= 1 && a <= 31 && b <= 31 && (a <= 12 || b <= 12)
 
 function withoutMeasures(raw: string): { text: string; held: string[] } {
@@ -365,8 +386,15 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     at = off + m[0].length
   }
   text += quote.slice(at)
-  text = text.replace(DIGIT_RUN, (run: string) => {
+  text = text.replace(DIGIT_RUN, (run: string, off: number, all: string) => {
     const win = phoneWindow(run)
+    // A threshold range or a conversion with a decimal in it and no unit after it is held whole,
+    // whatever joins it ("100.5–102.5", "103.5 (39.7)", "101.5-102.5 (38.6-39.2)": adversarial
+    // pass 1, CUL-3069), unless money is near it ("Fee 45.00-60.00": privacy pass 1) or a label is
+    // glued after it ("9-5,4paws.com" is clinic hours and a host).
+    if (!win && /\d[.,]\d/.test(run) && /\d\D+\d/.test(run.replace(/\d[.,]\d/g, '0')) &&
+      (MEASURE_RUN.test(run) || MEASURE_LIST.test(run)) && !/[A-Za-z_]/.test(all[off + run.length] ?? '') &&
+      !PRICE.test(all.slice(Math.max(0, off - 40), off + run.length + 6))) return hold(run)
     if (!win || win.start === 0) return run
     const dec = /(?:^|[^\d.,])(\d+[.,]\d+)[^\d]*$/.exec(run.slice(0, win.start))
     if (!dec) return run
@@ -397,7 +425,7 @@ const HARD_ENDING = new RegExp(`^(?:${HARD_ENDINGS.join('|')})$`, 'i')
 const LOWER_ENDING = new RegExp(`^(?:${LOWER_ENDINGS.join('|')})$`)
 const isHard = (l: string) => HARD_ENDING.test(l) || LOWER_ENDING.test(l)
 const WORD_ENDING = new RegExp(`^(?:${WORD_ENDINGS.join('|')})$`, 'i')
-const TWO_LETTER_WORD = /^(?:an|as|at|be|by|do|go|he|if|in|is|it|me|my|no|of|oh|ok|on|or|so|to|up|us|we|am|de|en|el|la|lo|se|si|ya|mi|tu|un|al|ml|mg|kg|iv|im|po|sq|sc|qd|hr|pm|vs|eg|ie)$/i
+const TWO_LETTER_WORD = /^(?:an|as|at|be|by|do|go|he|if|in|is|it|me|my|no|of|oh|ok|on|or|so|to|up|us|we|am|de|en|el|la|lo|se|si|ya|mi|tu|un|al|ml|mg|kg|iv|im|po|sq|sc|qd|hr|pm|vs|eg|ie|gi|ua|od|os|ou|bm|ui|tx|rx|dx|hx|sx|fx|ct|cc)$/i
 
 /** The length of the dotted tail to cut, 0 when it is kept. */
 function gluedCut(prefix: string | undefined, head: string, held: string[], heldIndex: string | undefined, tail: string, path: string | undefined): number {
@@ -405,8 +433,8 @@ function gluedCut(prefix: string | undefined, head: string, held: string[], held
   let last = -1
   labels.forEach((l, i) => { if (isHard(l) || WORD_ENDING.test(l)) last = i })
   // A two-letter ending on no list with a path after it is a link ("24hr.zz/x"), unless the
-  // ending is a word or a dosing abbreviation ("2x.or/3x", "1x.po/day") (CUL-3065).
-  if (last < 0) return path && labels.length === 1 && /^[a-z]{2}$/i.test(labels[0]) && !TWO_LETTER_WORD.test(labels[0]) ? tail.length : 0
+  // ending is a word or a clinical abbreviation ("2x.or/3x", "1x.po/day", "2x.GI/diarrhea") (CUL-3065).
+  if (last < 0) return path && labels.length === 1 && /^[a-z]{2}$/.test(labels[0]) && !TWO_LETTER_WORD.test(labels[0]) ? tail.length : 0
   const cutLen = labels.slice(0, last + 1).reduce((n, l) => n + 1 + l.length, 0)
   // Labels after the last ending are kept, path or not: "103.5.happypaws.com.vomiting/diarrhea"
   // keeps its condition, and "103.5[removed].evil/book" is not followable (PM ruling, CUL-3067).
