@@ -208,7 +208,10 @@ export const FILE_SCREENS: readonly RegExp[] = [
   PRICE,
   /[$£€¥₹]\s?\d[\d.,]*/, // the whole amount, never "[removed]50"
   /\b(?:usd|eur|gbp|cad|aud)\b/i,
-  /\b(?:total|subtotal|balance|amount due|paid|payment|invoice no|tax)\b/i,
+  // A money word alone is cut only with an amount after it: "Call if total dose exceeds 2.50" keeps
+  // "total", whose loss would read the threshold per dose (CUL-3077). A digit glued to a letter is no
+  // amount ("total T4 above 4.0"). The price screen runs first, so an amount it cut counts.
+  new RegExp(`\\b(?:total|subtotal|balance|amount due|paid|payment|invoice no|tax)\\b(?=(?:${NOT_MONEY}[^\\d\\n]){0,32}(?:(?<![A-Za-z])[\\d$£€¥₹]|\\[removed\\]))`, 'i'),
 ]
 
 // I2 for paperwork: a line from a photo that states the pet is well is dropped, whatever the
@@ -247,6 +250,8 @@ function readable(quote: string): string {
   let out = quote
   // deno-lint-ignore no-control-regex
   if (/[^\u0000-\u007f]/.test(out)) {
+    // A fullwidth or small plus is a country code's "+" (privacy pass 2).
+    out = out.replace(/[＋﹢⁺]/g, '+')
     out = out.replace(/\p{Nd}/gu, (c) => {
       if (c >= '0' && c <= '9') return c
       // Unicode lays each script's digits out as runs of ten from zero.
@@ -290,11 +295,18 @@ const RANGE = `${NUM}(?:${RANGE_SEP}${NUM})?`
 // range or a decimal before its bracket (privacy pass 1); a whole-number range before a bracket is
 // three digits a side at most, so "6123-4567 (24 hours)" is a phone and its note (privacy pass 2).
 const REAL_RANGE = `(?:\\d{1,5}[.,]\\d{1,3}(?:${RANGE_SEP}${NUM})?|\\d{1,3}${RANGE_SEP}\\d{1,3})`
-const MEASURE_RUN = new RegExp(`^(?:${RANGE}|${REAL_RANGE}\\s*\\(\\s*${RANGE}(?:\\s*\\)\\s*${RANGE})?)$`)
+// A whole number may open a conversion when its bracket holds a decimal of two places at most and
+// closes the run ("2500 (5.51)", CUL-3077), with no digit after it and no money before it. A bracket of a whole number is an area code ("+351 (21)
+// 234-567"), and one of three places, or with digits after it, is a dotted phone ("5551 (234.567)",
+// "+39 (02.12) 4567": adversarial pass 1). A leading zero is a trunk prefix, never a measure.
+const WHOLE_CONVERSION = `[1-9]\\d{0,4}\\s*\\(\\s*\\d{1,3}[.,]\\d{1,2}(?:${RANGE_SEP}\\d{1,3}[.,]\\d{1,2})?(?:\\s*\\))?`
+// Only a conversion that closes its run: digits after the bracket make "91 (234.56) 78" a phone.
+const WHOLE_CONVERSION_RUN = new RegExp(`^${WHOLE_CONVERSION}$`)
+const MEASURE_RUN = new RegExp(`^(?:${RANGE}|${REAL_RANGE}\\s*\\(\\s*${RANGE}(?:\\s*\\)\\s*${RANGE})?|${WHOLE_CONVERSION})$`)
 // Decimals joined by a bar, a middle dot or spaces ("103.5 104.0 105.0 F") ("103.5 | 104.0 | 105.0", "103.5\u00b7104.0").
 const MEASURE_LIST = /^\d{1,5}[.,]\d{1,3}(?:(?:\s*[|\u00b7_]\s*|\s+)\d{1,5}[.,]\d{1,3})+$/
 /** Where in `before` the held span starts; null leaves the measure to the phone screen. */
-function measureHold(m: string, before: string): number | null {
+function measureHold(m: string, before: string, plus = false): number | null {
   const joined = before + (/^\d+(?:[.,]\d+)?/.exec(m)?.[0] ?? '')
   const win = phoneWindow(joined)
   if (win) {
@@ -303,10 +315,28 @@ function measureHold(m: string, before: string): number | null {
     return lead < 0 ? before.length : win.end + lead
   }
   const groups = joined.split(/\D+/).filter(Boolean)
+  if (STEP_LIST_HOLD && holdsStepList(joined, plus)) return 0
   // A round ladder is a measure under ruling A only at a phone's length: sixteen round digits are a
   // card's (privacy pass 1).
   if (MEASURE_RUN.test(joined) || MEASURE_LIST.test(joined) || (isRoundLadder(groups) && groups.join('').length <= 12)) return 0
   return before.length
+}
+// A list of whole numbers rising by one step of twelve at most, one separator throughout, is a
+// schedule ("12 14 16 18 20 hours", CUL-3077). A phone's groups rarely rise by a constant small step; a
+// larger one is held to the phone screen, so "12 34 56 78 days" is still screened, and a "+" before the
+// run makes it a phone ("+47 48 49 50 51 days"). Without the "+" a phone can still take this shape
+// ("Tlf 47 48 49 50 51 hours": privacy pass 1); the PM accepted that residual (ruling A on CUL-3077,
+// 2026-12-09), as for round ladders under CUL-3066.
+export const STEP_LIST_HOLD = true
+/** Whether a run before a unit is a schedule to hold; `plus` is a "+" right before the run. */
+export const holdsStepList = (run: string, plus: boolean) => !plus && isStepList(run)
+function isStepList(run: string): boolean {
+  if (!/^\d{1,3}(?:(?:\s*,\s*|\s+)\d{1,3}){2,}$/.test(run)) return false
+  const seps = run.split(/\d+/).slice(1, -1).map((s) => s.replace(/\s+/g, ' '))
+  if (!seps.every((s) => s === seps[0])) return false
+  const n = run.split(/\D+/).map(Number)
+  const step = n[1] - n[0]
+  return step >= 1 && step <= 12 && n.every((v, i) => i === 0 || v - n[i - 1] === step)
 }
 // Ten digits or more, in groups of two or more (a leading country code may be one digit), the
 // last of three or more, joined by one separator throughout; an area code may close with ")"
@@ -401,6 +431,10 @@ function priceTouches(all: string, off: number, len: number): boolean {
   }
   return false
 }
+// A money word or a currency symbol shortly before a run makes it an amount, never a measure to hold:
+// "Subtotal 120 (99.99)" is a price (privacy pass 2, CUL-3077).
+const MONEY_BEFORE = new RegExp(`(?:[$£€¥₹]|\\b(?:${MONEY_WORDS}|${NEAR_MONEY_WORDS})\\b)[^\\n]{0,32}$`, 'i')
+const moneyBefore = (all: string, off: number) => MONEY_BEFORE.test(all.slice(Math.max(0, off - 48), off))
 const dayOrMonth = (a: number, b: number) => a >= 1 && b >= 1 && a <= 31 && b <= 31 && (a <= 12 || b <= 12)
 
 function withoutMeasures(raw: string): { text: string; held: string[] } {
@@ -413,7 +447,11 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     const off = m.index ?? 0
     if (off < at) continue
     const before = digitRunBefore(quote, off)
-    const from = measureHold(m[0], before)
+    // A "+" anywhere in the separators before the run is a country code, however wide the gap
+    // ("+   47 48 49 50 51 days", "+-47 …": privacy pass 2).
+    let runStart = off - before.length
+    while (runStart > 0 && RUN_CHAR.test(quote[runStart - 1]) && !/\d/.test(quote[runStart - 1])) runStart--
+    const from = measureHold(m[0], before, quote.slice(runStart, off - before.length).includes('+'))
     if (from === null) continue
     const start = Math.max(at, off - before.length + from)
     text += quote.slice(at, start) + hold(quote.slice(start, off + m[0].length))
@@ -432,6 +470,16 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     // glued after it ("9-5,4paws.com" is clinic hours and a host).
     if (!win && /\d[.,]\d/.test(run) && /\d\D+\d/.test(run.replace(/\d[.,]\d/g, '0')) &&
       (MEASURE_RUN.test(run) || MEASURE_LIST.test(run)) && !/[A-Za-z_]/.test(all[off + run.length] ?? '') &&
+      !(WHOLE_CONVERSION_RUN.test(run) && (/\d/.test(rest) || /^\s*\)?\s*[\d\u0000]/.test(all.slice(off + run.length)) || moneyBefore(all, off))) &&
+      !priceTouches(all, off, run.length)) return hold(run) + rest
+    // A decimal before a run the phone screen takes, in a shape no phone window knows, is a threshold
+    // ("Call if over 103.5 91 234 56 78 days", CUL-3077). Only a space joins them: "0.5-123.4567" is a
+    // phone. A threshold's decimal is short, so "4111.111 1111 1111" shows no card's head, and a date
+    // after it is screened as before ("39.5 20 12 2019": privacy pass 1). A leading zero is a trunk
+    // prefix ("089.12 3456789"), and money before it makes it a price ("Cost: 45.5 1234567": privacy
+    // pass 2).
+    if (!win && /^(?:0|[1-9]\d{0,2})[.,]\d{1,2}$/.test(run) && /^\s+\d/.test(rest) && NUMBER_SCREENS[0].test(rest) &&
+      !new RegExp(DATE.source).test(rest.trim()) && !moneyBefore(all, off) &&
       !priceTouches(all, off, run.length)) return hold(run) + rest
     if (!win || win.start === 0) return whole
     const dec = /(?:^|[^\d.,])(\d+[.,]\d+)[^\d]*$/.exec(run.slice(0, win.start))
@@ -778,8 +826,10 @@ export function scanFileTexts(texts: Iterable<FileText>, existing: readonly Stor
     for (const m of scanCallConditions(flat)) {
       let s = sentenceStart(raw, m.start)
       let e = sentenceEnd(raw, m.end - 1)
-      // A sentence past the quote cap is cut to a window around the match, never dropped.
-      if (e - s > MAX_QUOTE) {
+      // A sentence past the quote cap is cut to a window around the match, never dropped. The cap is
+      // read on the redacted form too: a kept "2500 (5.51)" beside a cut "555-1234" can push a sentence
+      // under the cap over it (adversarial pass 2, CUL-3077).
+      if (e - s > MAX_QUOTE || redactFile(flat.slice(s, e).trim()).length > MAX_QUOTE) {
         // Cut on a space, never through a number or a host, so the screens see whole words
         // (privacy review residual: a cut could leave "23 4567" or ".com/book"). The window
         // shrinks until its REDACTED form fits the cap: "[removed]" is longer than the number it

@@ -618,8 +618,8 @@ Deno.test('review pass 1 · warning numbers and words the first build cut are ke
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
-  // A dose after a money word keeps its number; only the money word goes.
-  assertEquals(redactFile('Call if total dose exceeds 2.50'), 'Call if [removed] dose exceeds 2.50')
+  // A dose after a money word keeps its number and the word (CUL-3077).
+  assertEquals(redactFile('Call if total dose exceeds 2.50'), 'Call if total dose exceeds 2.50')
   for (const [q, out] of [
     // Privacy pass 1: amounts in other currencies and further from their money word.
     ['Call if worse. Consult 45,00 €', 'Call if worse. Consult [removed]'], ['Call us 45.00$', 'Call us [removed]'],
@@ -654,8 +654,8 @@ Deno.test('review pass 2 · warning numbers and words kept, leaks closed (CUL-30
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
-  assertEquals(redactFile('Call if total dosage exceeds 2.50'), 'Call if [removed] dosage exceeds 2.50')
-  assertEquals(redactFile('total food intake drops below 0.50 cup'), '[removed] food intake drops below 0.50 cup')
+  assertEquals(redactFile('Call if total dosage exceeds 2.50'), 'Call if total dosage exceeds 2.50')
+  assertEquals(redactFile('total food intake drops below 0.50 cup'), 'total food intake drops below 0.50 cup')
   for (const [q, out] of [
     ['Llame al 555 123 4567 o 39.5', 'Llame al [removed] o 39.5'], ['Llame al 555 123 4567 o 3 dias sin comer', 'Llame al [removed] o 3 dias sin comer'],
     ['Call if drinks 2l 555-123-4567', 'Call if drinks 2l [removed]'], ['Call if >1.5l-2l 555-123-4567', 'Call if >1.5l-2l [removed]'],
@@ -670,5 +670,81 @@ Deno.test('review pass 2 · warning numbers and words kept, leaks closed (CUL-30
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
+  }
+})
+
+Deno.test('a warning keeps its money word, a whole number before its conversion, a step list and a decimal before an unknown phone shape (CUL-3077)', () => {
+  // The four instances.
+  for (const q of [
+    'Call if total dose exceeds 2.50', 'Call if weight under 2500 (5.51)', 'Call if 12 14 16 18 20 hours',
+    // The accepted residual (PM ruling A, CUL-3077): a phone in a schedule's shape.
+    'Tlf 47 48 49 50 51 hours', 'Call if 12, 14, 16, 18, 20 hours', 'Recheck at 6 12 18 24 30 36 hours',
+    // Neighbours of each: no amount after a money word, a conversion with a unit or a range, a comma list.
+    'Call if total T4 above 4.0', 'Paid in full. Call if temp over 103', 'Call if total protein over 9.5',
+    'Call if weight under 2500 (5.51 lb)', 'Call if 2500 (5.51-6.61) tonight',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+  for (const [q, out] of [
+    // A decimal before a phone shape no window knows keeps its number; the phone is still screened.
+    ['Call if over 103.5 91 234 56 78 days', 'Call if over 103.5 [removed] 78 days'],
+    ['Call if over 103.5 91 234 56 78', 'Call if over 103.5 [removed]'],
+    // Money words with an amount after them are still cut, with the amount.
+    ['Total 45.00 call us', '[removed] [removed] call us'], ['Paid $120.00', '[removed] $[removed]'],
+    ["Call us. Total for today's visit 120.00", "Call us. [removed] for today's visit [removed]"],
+    ['Invoice no 4471, call if worse', '[removed] 4471, call if worse'],
+    // A bracket of a whole number is an area code, never a conversion; a dash joins a decimal to a phone.
+    ['Call +351 (21) 234-567 days', 'Call [removed]567 days'], ['Call if worse. 0.5-123.4567', 'Call if worse. [removed]'],
+    // A dotted phone in a bracket is never a conversion: three places, a leading zero, or digits after it
+    // (adversarial pass 1).
+    ['Call 5551 (234.567)', 'Call [removed]'], ['Call +39 (02.123) 4567', 'Call [removed]'], ['Call 0412 (34.56)', 'Call [removed]'],
+    ['Call 91 (234.56) 78', 'Call [removed]'], ['Call 91 (234.56) 78 days', 'Call [removed] 78 days'],
+    // A threshold's decimal is short, and a date after it is screened (privacy pass 1).
+    ['Card 4111.111 1111 1111', 'Card [removed]'], ['Call 39.5 20 12 2019', 'Call [removed]'],
+    // A "+" before a schedule-shaped run makes it a phone; a step past twelve, an uneven step, a falling
+    // list or mixed separators are left to the phone screen.
+    ['Call +47 48 49 50 51 days', 'Call [removed] 51 days'], ['Call 10 34 58 82 106 days', 'Call [removed] days'],
+    ['Call 21 23 26 28 30 days', 'Call [removed] 30 days'], ['Call 20 18 16 14 12 hours', 'Call [removed] 12 hours'],
+    ['Call 12 14 16-18 20 hours', 'Call [removed] 20 hours'],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
+  }
+})
+
+Deno.test('the schedule hold reads a rising list of one small step, never after a "+" (CUL-3077, PM ruling A)', async () => {
+  const { holdsStepList, STEP_LIST_HOLD } = await import('./validate.ts')
+  assertEquals(STEP_LIST_HOLD, true)
+  for (const r of ['12 14 16 18 20', '12, 14, 16, 18, 20', '10 12 14 16 18 20 22 24', '6 12 18 24 30 36']) assert(holdsStepList(r, false), r)
+  for (const [r, plus] of [
+    // A "+" before the run is a country code.
+    ['47 48 49 50 51', true],
+    // A step past twelve, an uneven step, a falling list, mixed separators, a group of four digits.
+    ['10 34 58 82 106', false], ['21 23 26 28 30', false], ['20 18 16 14 12', false], ['12 14,16 18 20', false], ['0047 48 49 50', false],
+  ] as const) assert(!holdsStepList(r, plus), r)
+})
+
+Deno.test('review pass 2 · a "+" across a wide gap, money before a conversion and a quote at the cap (CUL-3077)', async () => {
+  for (const [q, out] of [
+    // A "+" anywhere in the gap before a schedule-shaped run, or a fullwidth one, is a country code.
+    ['+   47 48 49 50 51 days', '+   [removed] 51 days'], ['+-47 48 49 50 51 days', '+-[removed] 51 days'],
+    ['＋47 48 49 50 51 days', '[removed] 51 days'],
+    // Money before a conversion or a decimal makes it a price.
+    ['Subtotal 120 (99.99)', '[removed] [removed]'], ['Total 2500 (31.25)', '[removed] [removed]'], ['Cost: 45.5 1234567', 'Cost: [removed]'],
+    // Digits after a conversion's bracket, and a trunk prefix before a phone, are a phone.
+    ['47 (412.34) - 5678', '[removed]'], ['47 (412.34). 5678 9012', '[removed]'], ['tel 089.12 3456789', 'tel [removed]'],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
+  }
+  // A sentence just under the cap whose redacted form is over it is cut to a window, never dropped.
+  const { scanFileTexts } = await import('./validate.ts')
+  const core = 'Call your vet if she vomits at 12 14 16 18 20 hours after the dose or her weight drops under 2500 (5.51) or ring 555-1234'
+  for (let pad = 0; pad < 9; pad++) {
+    const len = 2000 - core.length + pad
+    const filler = 'she may be quiet and sleep more than usual '.repeat(60).slice(0, len - 1).replace(/\s+$/, 'x')
+    const lines = scanFileTexts([{ document_id: 'd', page: 1, text: filler + ' ' + core }], [])
+    assert(lines.some((l) => l.quote.includes('2500 (5.51)')), `pad ${pad}`)
   }
 })
