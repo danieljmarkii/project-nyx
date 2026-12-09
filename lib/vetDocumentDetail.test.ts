@@ -36,6 +36,7 @@ import {
   readVetVisitOptions,
   formatVetVisitOption,
   vetDocumentShareFilename,
+  vetDocumentPageShareFacts,
   adoptVetDocumentLocalUri,
   cacheVetDocumentPage,
   type VetDocumentPageRow,
@@ -686,5 +687,82 @@ describe('buildVetDocumentDetail — the created_at fallback reads the LOCAL day
       now,
     );
     expect(d?.title).toBe('Document — Jul 20');
+  });
+});
+
+// CUL-3076 — each file in an entry names and sends itself. An entry can hold a photo and then a
+// PDF, or two PDFs (#1700); the cover's filename and type are wrong for every file after the first.
+describe('vetDocumentPageShareFacts — the file on screen, not the cover', () => {
+  const now = new Date('2026-07-26T12:00:00Z');
+  const photo = pageRow({ id: 'img-a', source_filename: 'IMG_4471.jpg' });
+  const pdfA = pageRow({
+    id: 'pdf-a', mime_type: 'application/pdf', storage_path: 'pet-1/pdf-a.pdf', source_filename: 'CBC.pdf',
+  });
+  const pdfB = pageRow({
+    id: 'pdf-b', mime_type: 'application/pdf', storage_path: 'pet-1/pdf-b.pdf', source_filename: 'urinalysis.pdf',
+  });
+
+  it('carries each page\'s own filename and type', () => {
+    const d = buildVetDocumentDetail([photo, pdfB], now)!;
+    expect(d.pages.map((p) => [p.sourceFilename, p.isPdf])).toEqual([
+      ['IMG_4471.jpg', false],
+      ['urinalysis.pdf', true],
+    ]);
+    // A blank filename is no filename, on a page as on the cover.
+    expect(buildVetDocumentDetail([pageRow({ source_filename: '  ' })], now)!.pages[0].sourceFilename)
+      .toBeNull();
+  });
+
+  it('a photo then a PDF: the PDF goes out as a PDF under its own name', () => {
+    const d = buildVetDocumentDetail([photo, pdfB], now)!;
+    expect(vetDocumentPageShareFacts('Pixel', d, 1)).toEqual({
+      filename: 'Pixel-urinalysis-2026-07-20-p2.pdf',
+      mimeType: 'application/pdf',
+      uti: 'com.adobe.pdf',
+      isPdf: true,
+    });
+    // And the photo, still the cover, goes out as the photo it is.
+    expect(vetDocumentPageShareFacts('Pixel', d, 0)).toEqual({
+      filename: 'Pixel-IMG-4471-2026-07-20-p1.jpg',
+      mimeType: 'image/jpeg',
+      uti: 'public.jpeg',
+      isPdf: false,
+    });
+  });
+
+  it('a PDF then a photo: the photo goes out as a photo', () => {
+    const d = buildVetDocumentDetail([pdfA, photo], now)!;
+    expect(vetDocumentPageShareFacts('Pixel', d, 1)).toEqual(expect.objectContaining({
+      filename: 'Pixel-IMG-4471-2026-07-20-p2.jpg', mimeType: 'image/jpeg', uti: 'public.jpeg',
+    }));
+  });
+
+  it('two PDFs: the second goes out under its own name, not the first one\'s', () => {
+    const d = buildVetDocumentDetail([pdfA, pdfB], now)!;
+    expect(vetDocumentPageShareFacts('Pixel', d, 0)?.filename).toBe('Pixel-CBC-2026-07-20-p1.pdf');
+    expect(vetDocumentPageShareFacts('Pixel', d, 1)?.filename).toBe('Pixel-urinalysis-2026-07-20-p2.pdf');
+  });
+
+  it('a titled entry keeps its title on every file; only the type follows the file', () => {
+    const d = buildVetDocumentDetail(
+      [{ ...photo, title: 'Discharge' }, { ...pdfB, title: 'Discharge' }],
+      now,
+    )!;
+    expect(vetDocumentPageShareFacts('Pixel', d, 1)?.filename).toBe('Pixel-Discharge-2026-07-20-p2.pdf');
+  });
+
+  it('a one-file entry is unchanged: the same name the document-level call gives', () => {
+    for (const only of [pdfA, photo, pageRow()]) {
+      const d = buildVetDocumentDetail([only], now)!;
+      const facts = vetDocumentPageShareFacts('Pixel', d, 0)!;
+      expect(facts.filename).toBe(vetDocumentShareFilename('Pixel', d, 0, 1));
+      expect(facts.isPdf).toBe(d.isPdf);
+      expect(d.pages[0].sourceFilename).toBe(d.sourceFilename);
+    }
+  });
+
+  it('a page that is not there has no facts', () => {
+    const d = buildVetDocumentDetail([pdfA], now)!;
+    expect(vetDocumentPageShareFacts('Pixel', d, 1)).toBeNull();
   });
 });

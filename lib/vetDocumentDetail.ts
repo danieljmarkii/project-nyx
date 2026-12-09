@@ -75,7 +75,13 @@ export interface VetDocumentPage {
   storagePath: string;
   /** '' for a hydrated page whose bytes live only in Storage (VF-1 convention). */
   localUri: string;
+  /**
+   * This FILE's own type and name (CUL-3076). An entry can hold a photo and then a PDF, or two
+   * PDFs (#1700), so the cover's facts are wrong for every file after the first: the screen
+   * reads these off the page it shows, never off the document.
+   */
   isPdf: boolean;
+  sourceFilename: string | null;
 }
 
 export interface VetDocumentDetail {
@@ -103,7 +109,10 @@ export interface VetDocumentDetail {
    * a typed name can't answer.
    */
   sourceFilename: string | null;
-  /** The cover's type. A group is homogeneous by construction (§4.4 grouping). */
+  /**
+   * The cover's type. A per-file read (the filename line, the share) takes the page's own
+   * `isPdf` and `sourceFilename` instead: an entry can mix a photo and a PDF (CUL-3076).
+   */
   isPdf: boolean;
   pages: VetDocumentPage[];
 }
@@ -112,6 +121,10 @@ function asKind(raw: string): VetDocumentKind {
   return (VET_DOCUMENT_KINDS as readonly string[]).includes(raw)
     ? (raw as VetDocumentKind)
     : VET_DOCUMENT_DEFAULT_KIND;
+}
+
+function filenameOf(row: VetDocumentPageRow): string | null {
+  return row.source_filename?.trim() ? row.source_filename.trim() : null;
 }
 
 // Rows in, one document out. Returns null for an empty group, which the screen
@@ -148,7 +161,7 @@ export function buildVetDocumentDetail(
     dateLabel,
     notes,
     vetVisitId: cover.vet_visit_id,
-    sourceFilename: cover.source_filename?.trim() ? cover.source_filename.trim() : null,
+    sourceFilename: filenameOf(cover),
     isPdf: cover.mime_type === 'application/pdf',
     pages: rows.map((r) => ({
       id: r.id,
@@ -156,6 +169,7 @@ export function buildVetDocumentDetail(
       storagePath: r.storage_path,
       localUri: r.local_uri ?? '',
       isPdf: r.mime_type === 'application/pdf',
+      sourceFilename: filenameOf(r),
     })),
   };
 }
@@ -319,6 +333,35 @@ export function vetDocumentShareFilename(
   const page = pageCount > 1 ? `-p${pageIndex + 1}` : '';
   const ext = detail.isPdf ? 'pdf' : 'jpg';
   return `${prefix}${what}${when}${page}.${ext}`;
+}
+
+// The share inputs for the file on screen (CUL-3076). The document's own facts (title, kind,
+// date) name it; the FILE's facts (its filename stem, its type) come from the page, because the
+// second file of an entry is not the first: a PDF after a photo sent with the cover's type went
+// out as `.jpg` / `image/jpeg`, and a second PDF went out under the first one's filename.
+export interface VetDocumentShareFacts {
+  filename: string;
+  mimeType: 'application/pdf' | 'image/jpeg';
+  uti: 'com.adobe.pdf' | 'public.jpeg';
+  isPdf: boolean;
+}
+
+export function vetDocumentPageShareFacts(
+  petName: string,
+  detail: VetDocumentDetail,
+  pageIndex: number,
+): VetDocumentShareFacts | null {
+  const page = detail.pages[pageIndex];
+  if (!page) return null;
+  const filename = vetDocumentShareFilename(
+    petName,
+    { ...detail, isPdf: page.isPdf, sourceFilename: page.sourceFilename },
+    pageIndex,
+    detail.pages.length,
+  );
+  return page.isPdf
+    ? { filename, mimeType: 'application/pdf', uti: 'com.adobe.pdf', isPdf: true }
+    : { filename, mimeType: 'image/jpeg', uti: 'public.jpeg', isPdf: false };
 }
 
 // ── AC 12 — the offline read ─────────────────────────────────────────────────

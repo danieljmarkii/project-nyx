@@ -36,7 +36,7 @@ import {
   readVetDocumentDetail,
   readVetVisitOptions,
   cacheVetDocumentPage,
-  vetDocumentShareFilename,
+  vetDocumentPageShareFacts,
   type VetDocumentDetail,
   type VetDocumentPage,
   type VetVisitOption,
@@ -456,8 +456,11 @@ export default function VetDocumentDetailScreen() {
       // THROWS rather than send an original) and the asymmetry is deliberate — a
       // silent permanent copy in a bucket is a different risk from one file the owner
       // is deliberately handing to a clinician in front of them.
+      // The file on screen, not the cover: a PDF after a photo is still a PDF (CUL-3076).
+      const facts = vetDocumentPageShareFacts(documentPet?.name ?? '', detail, page);
+      if (!facts) return;
       let sendUri = uri;
-      if (!detail.isPdf) {
+      if (!facts.isPdf) {
         try {
           sendUri = await compressForUpload(uri);
         } catch (e) {
@@ -476,13 +479,10 @@ export default function VetDocumentDetailScreen() {
       // The header above already degrades this way (plain "Vet Files" rather than
       // "your pet’s Vet Files"); the filename had been left behind.
       // (pm-feature-review on B-550.)
-      const shareUri = stageForShare(
-        sendUri,
-        vetDocumentShareFilename(documentPet?.name ?? '', detail, page, detail.pages.length),
-      );
+      const shareUri = stageForShare(sendUri, facts.filename);
       await Sharing.shareAsync(shareUri, {
-        mimeType: detail.isPdf ? 'application/pdf' : 'image/jpeg',
-        UTI: detail.isPdf ? 'com.adobe.pdf' : 'public.jpeg',
+        mimeType: facts.mimeType,
+        UTI: facts.uti,
         dialogTitle: `Send ${petName}’s document`,
       });
     } catch (e) {
@@ -596,6 +596,8 @@ export default function VetDocumentDetailScreen() {
     : [];
 
   const coverUri = uriFor(detail?.pages[page]);
+  // The file on screen names itself: the second file of an entry is not the first (CUL-3076).
+  const shownFilename = detail?.pages[page]?.sourceFilename ?? null;
 
   useEffect(() => {
     if (!detail) return;
@@ -697,13 +699,13 @@ export default function VetDocumentDetailScreen() {
               </ThemedText>
               {/* B-546 — the name the file arrived with. Shown here whatever the
                   title is (the library row drops it once a name exists; this screen
-                  does not — see VetDocumentDetail.sourceFilename), and shown as
+                  does not — see VetDocumentPage.sourceFilename), and shown as
                   provenance rather than as a heading: it is the answer to "is this
                   the right PDF" in the seconds before Send. Middle-truncated so the
                   extension and the distinguishing stem both survive. */}
-              {detail.sourceFilename ? (
+              {shownFilename ? (
                 <ThemedText style={styles.file} numberOfLines={1} ellipsizeMode="middle">
-                  {detail.sourceFilename}
+                  {shownFilename}
                 </ThemedText>
               ) : null}
             </View>
