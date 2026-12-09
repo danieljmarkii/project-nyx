@@ -908,10 +908,11 @@ const handler = async (req: Request): Promise<Response> => {
     // 1g. Visit summary PR-15 (S4 split, CUL-3054): which courses a summary made have a dose
     //     logged, read ONLY while the key is on and only for those courses, so flag-off makes no
     //     read. Null (a failed or partial read) excludes nothing: the shipped engine, logged.
-    const courseDoseCredit = isEngineKeyOn(engineFlags, 'engines_v3_visit_origin')
+    const visitOriginOn = isEngineKeyOn(engineFlags, 'engines_v3_visit_origin')
+    const courseDoseCredit = visitOriginOn
       ? await readCourseDoseCredit(supabase, petId, summaryMadeIds(regimensPull.rows))
       : null
-    if (isEngineKeyOn(engineFlags, 'engines_v3_visit_origin') && courseDoseCredit === null) {
+    if (visitOriginOn && courseDoseCredit === null) {
       console.warn('generate-signal: course dose read did not answer in full; no summary course excluded:', petId)
     }
     const fingerprint = await engineFingerprint({
