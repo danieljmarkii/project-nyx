@@ -8,6 +8,7 @@ import { PrimaryButton } from '../../../components/ui/PrimaryButton';
 import { ThemedText } from '../../../components/ui/ThemedText';
 import { Tick } from '../../../components/surfaces/waits/Tick';
 import { SummaryHero, SummaryView, type OpenedLine } from '../../../components/visitSummary/SummaryView';
+import { VisitProposals } from '../../../components/visitSummary/VisitProposals';
 import { NightGround } from '../../../components/brand/NightGround';
 import { useAllowlistFlag } from '../../../hooks/useAppConfig';
 import { useIsOnline } from '../../../hooks/useIsOnline';
@@ -276,6 +277,7 @@ function VisitSummaryScreenOn() {
                 requestUpdate(visitId, state.summary.previous);
                 back();
               }}
+              proposals={<VisitProposals visitId={visitId} summary={state.summary} />}
             />
           </View>
         ) : null}

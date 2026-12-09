@@ -522,3 +522,36 @@ describe('every reader shows the item under the visit it names now (CV-05.5)', (
     expect(count('diet_trials')).toBe(1);
   });
 });
+
+// ── CUL-3037: the visit summary origin follows the link on the phone (migration 130's rule) ──
+describe('the origin marker rides every link write (CUL-3037)', () => {
+  it('Add to this visit from a proposal writes summary_added with the link', async () => {
+    seedCourse('m-pred', 'Prednisolone', '2026-09-16');
+    await attachToVisit('course', 'm-pred', SEP, 'summary_added');
+    expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: SEP, visit_origin: 'summary_added' });
+  });
+
+  it('a take off clears it, and the Undo puts back the origin it is handed', async () => {
+    seedCourse('m-pred', 'Prednisolone', '2026-09-16');
+    await attachToVisit('course', 'm-pred', SEP, 'summary_added');
+    expect(await takeOffVisit('course', 'm-pred', SEP)).toBe(true);
+    expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: null, visit_origin: null });
+    expect(await undoTakeOff('course', 'm-pred', SEP, 'summary_added')).toBe(true);
+    expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: SEP, visit_origin: 'summary_added' });
+  });
+
+  it('the QUIET case: a course taken off and later linked by hand carries no stale origin', async () => {
+    seedCourse('m-pred', 'Prednisolone', '2026-09-16');
+    mockDb.prepare(`UPDATE medications SET vet_visit_id = ?, visit_origin = 'summary_made' WHERE id = 'm-pred'`).run(SEP);
+    await takeOffVisit('course', 'm-pred', SEP);
+    await attachToVisit('course', 'm-pred', SEP); // by hand: no origin
+    expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: SEP, visit_origin: null });
+  });
+
+  it('a move clears it, as the server trigger does', async () => {
+    seedCourse('m-pred', 'Prednisolone', '2026-09-16', { visit: SEP });
+    mockDb.prepare(`UPDATE medications SET visit_origin = 'summary_made' WHERE id = 'm-pred'`).run();
+    await moveToVisit('course', 'm-pred', SEP, NOV);
+    expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: NOV, visit_origin: null });
+  });
+});

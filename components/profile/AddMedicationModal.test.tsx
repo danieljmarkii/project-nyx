@@ -16,7 +16,10 @@
 // `supabase.from('medications').insert(...)` branch) reds "saves a new regimen
 // through the local-first write path" and "never touches the network directly".
 
-jest.mock('../../lib/db', () => ({ getLibraryMedications: jest.fn().mockResolvedValue([]) }));
+const mockLibrary = jest.fn().mockResolvedValue([]);
+jest.mock('../../lib/db', () => ({ getLibraryMedications: () => mockLibrary() }));
+const mockLooseDoses = jest.fn().mockResolvedValue(null);
+jest.mock('../../lib/visitProposalRecord', () => ({ readLooseDoses: (...a: unknown[]) => mockLooseDoses(...a) }));
 
 const mockStartRegimen = jest.fn();
 const VISIT_LINK = {
@@ -44,7 +47,7 @@ jest.mock('@react-native-community/datetimepicker', () => 'DateTimePicker');
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Alert } from 'react-native';
-import { AddMedicationModal, type Regimen } from './AddMedicationModal';
+import { AddMedicationModal, visitAnswered, type Regimen } from './AddMedicationModal';
 import { usePetStore } from '../../store/petStore';
 
 const PET = 'pet-1';
@@ -240,5 +243,100 @@ describe('editing a medication', () => {
     expect(onUpdated).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     alert.mockRestore();
+  });
+});
+
+
+// ── CUL-3037: visit mode (round 7 rules 1 and 2, mock G4) ──────────────────────────────────
+//
+// Opened from a summary's proposal after the owner tapped the quote (CUL-3085 b). The name is
+// set and NOTHING ELSE from the vet's words; Frequency, Started and Course length hold Add off
+// until answered; the save carries the visit and the origin marker.
+describe('visit mode (CUL-3037)', () => {
+  const VISIT = { visitId: 'visit-sep16', visitDay: '2026-09-16', name: 'Motozol', quote: 'Treat left ear. Motozol. Once a day.', petName: 'Nyx' };
+
+  beforeEach(() => {
+    mockLibrary.mockReset().mockResolvedValue([]);
+    mockLooseDoses.mockReset().mockResolvedValue(null);
+  });
+
+  it('opens with the name and the quote, and nothing else filled, even where the notes say "Once a day"', async () => {
+    renderModal({ visit: VISIT, petId: PET });
+    expect(screen.getByText('Add Nyx’s medication')).toBeTruthy();
+    expect(screen.getByDisplayValue('Motozol')).toBeTruthy();
+    expect(screen.getByText('“Treat left ear. Motozol. Once a day.”')).toBeTruthy();
+    expect(screen.getByPlaceholderText('e.g. 1 tablet, 5 mg, 0.5 mL').props.value).toBe('');
+    expect(screen.getByText('Pick the day you started')).toBeTruthy();
+    // No frequency chip is selected: "Once a day" is not lit, and no length is chosen.
+    const lit = screen.queryAllByRole('radio').filter((n) => n.props.accessibilityState?.checked || n.props.accessibilityState?.selected);
+    expect(lit).toEqual([]);
+    await waitFor(() => expect(mockLooseDoses).toHaveBeenCalledWith(PET, 'Motozol'));
+  });
+
+  it('holds Add off until frequency, start and length are answered: an unanswered length never reaches startRegimen', async () => {
+    renderModal({ visit: VISIT, petId: PET });
+    fireEvent.press(screen.getByTestId('medication-save'));
+    fireEvent.press(screen.getByText('Once a day'));
+    fireEvent.press(screen.getByTestId('medication-started'));
+    fireEvent.press(screen.getByTestId('medication-started')); // closed on the day shown: answered
+    fireEvent.press(screen.getByTestId('medication-save'));
+    await Promise.resolve();
+    expect(mockStartRegimen).not.toHaveBeenCalled();
+
+    fireEvent.press(screen.getByText('Ongoing'));
+    fireEvent.press(screen.getByTestId('medication-save'));
+    await waitFor(() => expect(mockStartRegimen).toHaveBeenCalledTimes(1));
+    const [input] = mockStartRegimen.mock.calls[0];
+    expect(input).toMatchObject({ petId: PET, vetVisitId: 'visit-sep16', visitOrigin: 'summary_made', endedAt: null });
+    expect(input.payload).toMatchObject({ drug_name: 'Motozol', dose_amount: null, doses_per_day: 1, target_duration_days: null });
+  });
+
+  it('binds the name to a library item with the same name key, and fills no route from it (S3)', async () => {
+    mockLibrary.mockResolvedValue([{ id: 'item-moto', generic_name: 'Motozol', brand_name: null, default_route: 'otic' }]);
+    renderModal({ visit: { ...VISIT, name: 'MOTOZOL' }, petId: PET });
+    await waitFor(() => expect(screen.getByDisplayValue('Motozol')).toBeTruthy());
+    fireEvent.press(screen.getByText('Twice a day'));
+    fireEvent.press(screen.getByTestId('medication-started'));
+    fireEvent.press(screen.getByTestId('medication-started'));
+    fireEvent.press(screen.getByText('Ongoing'));
+    fireEvent.press(screen.getByTestId('medication-save'));
+    await waitFor(() => expect(mockStartRegimen).toHaveBeenCalledTimes(1));
+    expect(mockStartRegimen.mock.calls[0][0].payload).toMatchObject({ medication_item_id: 'item-moto', route: null });
+  });
+
+  it('shows doses already logged with no course, and never moves them (S3)', async () => {
+    mockLooseDoses.mockResolvedValue({ count: 3, firstOn: '2026-11-10' });
+    renderModal({ visit: VISIT, petId: PET });
+    await waitFor(() => expect(screen.getByTestId('medication-loose-doses')).toBeTruthy());
+    expect(screen.getByTestId('medication-loose-doses').props.children).toMatch(/^3 doses of Motozol logged with no course, first Nov 10/);
+  });
+
+  it('the shipped form is unchanged without a visit: Started defaults to today, Once a day lit, Add on with a name', () => {
+    renderModal();
+    expect(screen.queryByText('Pick the day you started')).toBeNull();
+    expect(screen.queryByTestId('medication-visit-quote')).toBeNull();
+    expect(screen.queryByTestId('medication-ended')).toBeNull();
+    // The non-vacuity floor for visit mode's "nothing lit": the shipped form lights its defaults.
+    const lit = screen.queryAllByRole('radio').filter((n) => n.props.accessibilityState?.checked || n.props.accessibilityState?.selected);
+    expect(lit.length).toBeGreaterThan(0);
+  });
+});
+
+describe('visitAnswered (round 7 rule 2)', () => {
+  const base = { frequencyPicked: true, startPicked: true, durationMode: 'ongoing' as const, targetDuration: '', startedOn: '2026-09-16', endedOn: null };
+  it('needs every answer', () => {
+    expect(visitAnswered(base)).toBe(true);
+    expect(visitAnswered({ ...base, frequencyPicked: false })).toBe(false);
+    expect(visitAnswered({ ...base, startPicked: false })).toBe(false);
+    expect(visitAnswered({ ...base, durationMode: null })).toBe(false);
+  });
+  it('"Set an end" with no number is unanswered, never ongoing', () => {
+    expect(visitAnswered({ ...base, durationMode: 'fixed', targetDuration: '' })).toBe(false);
+    expect(visitAnswered({ ...base, durationMode: 'fixed', targetDuration: '0' })).toBe(false);
+    expect(visitAnswered({ ...base, durationMode: 'fixed', targetDuration: '10' })).toBe(true);
+  });
+  it('an end day before the start is refused', () => {
+    expect(visitAnswered({ ...base, endedOn: '2026-09-10' })).toBe(false);
+    expect(visitAnswered({ ...base, endedOn: '2026-09-20' })).toBe(true);
   });
 });

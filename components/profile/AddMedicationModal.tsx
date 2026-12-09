@@ -34,7 +34,20 @@ import {
   resolveDurationColumns, type RegimenFormValues,
 } from '../../lib/medications';
 import { startRegimen, updateRegimen } from '../../lib/medicationSetup';
+import { medicineNameKey } from '../../lib/medicineName';
 import type { NewRecordVisitLink } from '../../lib/vetVisitLink';
+import { readLooseDoses, type LooseDoses } from '../../lib/visitProposalRecord';
+import { formatVisitDate } from '../../lib/vetVisits';
+import {
+  VISIT_FORM_ADD_END,
+  VISIT_FORM_ENDED,
+  VISIT_FORM_PICK_START,
+  VISIT_FORM_REMOVE_END,
+  looseDosesLine,
+  visitFormFoot,
+  visitFormQuoteLabel,
+  visitFormTitle,
+} from '../../constants/visitSummaryCopy';
 import { MedicationNameChips } from '../medication/MedicationNameChips';
 import { ChipGroup } from '../ui/ChipGroup';
 import { ThemedText } from '../ui/ThemedText';
@@ -101,10 +114,52 @@ const DURATION_UNIT_OPTIONS: { value: 'days' | 'doses'; label: string }[] = [
   { value: 'doses', label: 'Doses' },
 ];
 
+/**
+ * CUL-3037 (Visit summary PR-16) — VISIT MODE: the form opened from a summary's proposal, after
+ * the owner tapped the quote to confirm the medicine was started (CUL-3085 b). Round 7 rule 1,
+ * a diff on the shipped form and nothing else:
+ *   - the RECORD's pet in the title (C-9), and the quote above the fields;
+ *   - the name set, and NOTHING ELSE from the vet's words: no dose, frequency, day or length;
+ *   - Frequency, Started and Course length start empty and hold Add off until answered (an
+ *     unanswered length never saves as ongoing, rule 2);
+ *   - an optional end day for a course already over;
+ *   - S3: the name binds to a library item with the same name key, and doses already logged
+ *     with no course are shown with their first day, never moved;
+ *   - the save carries the visit through the claim check on the day picked and the origin
+ *     marker beside it; a refused claim saves the course on its own (the host says so).
+ * It reads nothing about the summary, so an out of date or deleted summary never blocks it.
+ */
+export interface VisitModeInput {
+  visitId: string;
+  /** 'YYYY-MM-DD'. */
+  visitDay: string;
+  name: string;
+  quote: string;
+  /** The visit's own pet's name. */
+  petName: string;
+}
+
+/** Visit mode's three required answers (round 7 rules 1 and 2). Pure, so a test pins it. */
+export function visitAnswered(a: {
+  frequencyPicked: boolean;
+  startPicked: boolean;
+  durationMode: 'ongoing' | 'fixed' | null;
+  targetDuration: string;
+  startedOn: string;
+  endedOn: string | null;
+}): boolean {
+  if (!a.frequencyPicked || !a.startPicked || a.durationMode === null) return false;
+  // "Set an end" with no number would resolve to ongoing: unanswered, never saved as ongoing.
+  if (a.durationMode === 'fixed' && !(Number(a.targetDuration) > 0)) return false;
+  return a.endedOn === null || a.endedOn >= a.startedOn;
+}
+
 interface Props {
   visible: boolean;
   petId: string;
   existingRegimen?: Regimen;
+  /** CUL-3037: open in visit mode (see `VisitModeInput`). Ignored while editing. */
+  visit?: VisitModeInput | null;
   /** CUL-902 (VV-4) — PROVENANCE: the visit this course was prescribed at, when the
    *  after-visit screen is the host. Absent on the Pet-tab path, which is every
    *  other caller. It rides `startRegimen`'s own INSERT (spec §5.1 — never a
@@ -121,9 +176,10 @@ interface Props {
 }
 
 export function AddMedicationModal({
-  visible, petId, existingRegimen, vetVisitId, onClose, onAdded, onUpdated,
+  visible, petId, existingRegimen, vetVisitId, visit = null, onClose, onAdded, onUpdated,
 }: Props) {
   const isEditing = existingRegimen != null;
+  const visitMode = !isEditing && visit !== null;
 
   // Species for the name-chip ordering (B-160). The modal only gets petId, so resolve
   // the pet from the store; petId is always the active pet (profile.tsx), so activePet
@@ -142,7 +198,14 @@ export function AddMedicationModal({
   const [prescribedBy, setPrescribedBy] = useState('');
   const [startedAt, setStartedAt] = useState<Date>(new Date());
   const [targetDuration, setTargetDuration] = useState('');
-  const [durationMode, setDurationMode] = useState<'ongoing' | 'fixed'>('ongoing');
+  // Null only in visit mode, before the owner answers (rule 2: never saved as ongoing unasked).
+  const [durationMode, setDurationMode] = useState<'ongoing' | 'fixed' | null>('ongoing');
+  // Visit mode: which of the required answers the owner has given (always true otherwise).
+  const [frequencyPicked, setFrequencyPicked] = useState(true);
+  const [startPicked, setStartPicked] = useState(true);
+  const [endedAt, setEndedAt] = useState<Date | null>(null);
+  const [showEndPicker, setShowEndPicker] = useState(false);
+  const [looseDoses, setLooseDoses] = useState<LooseDoses | null>(null);
   const [durationUnit, setDurationUnit] = useState<'days' | 'doses'>('days');
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -191,9 +254,44 @@ export function AddMedicationModal({
       setTargetDuration('');
       setDurationMode('ongoing');
       setDurationUnit('days'); // B-618 — days is the default unit for a new course (D2)
+      if (visit) {
+        // Visit mode: the name, and nothing else (round 7 rule 1).
+        setDrugName(visit.name);
+        setDosesPerDay(null);
+        setDurationMode(null);
+      }
     }
+    const asking = !existingRegimen && visit != null;
+    setFrequencyPicked(!asking);
+    setStartPicked(!asking);
+    setEndedAt(null);
+    setShowEndPicker(false);
     setShowDatePicker(false);
-  }, [visible, existingRegimen]);
+  }, [visible, existingRegimen, visit]);
+
+  // S3: bind the proposal's name to the medicine list when an item there has the same name key.
+  // Only the link and the library's name: no route, no strength (nothing filled but the name).
+  useEffect(() => {
+    if (!visible || !visitMode || !visit) return;
+    const key = medicineNameKey(visit.name);
+    const item = library.find((m) => medicineNameKey(m.generic_name) === key
+      || (m.brand_name != null && medicineNameKey(m.brand_name) === key));
+    if (item) {
+      setMedicationItemId(item.id);
+      setDrugName(item.generic_name);
+    }
+  }, [visible, visitMode, visit, library]);
+
+  // S3: doses already logged with no course, shown, never moved.
+  useEffect(() => {
+    if (!visible || !visitMode || !visit) return;
+    let cancelled = false;
+    setLooseDoses(null);
+    readLooseDoses(petId, visit.name)
+      .then((d) => { if (!cancelled) setLooseDoses(d); })
+      .catch((err) => console.warn('[AddMedicationModal] loose dose read failed:', err));
+    return () => { cancelled = true; };
+  }, [visible, visitMode, visit, petId]);
 
   // Load "your medications" (the local library cache) so the owner can link a drug
   // they've already captured — that medication_item_id is what keeps PR 9's Signal
@@ -234,7 +332,8 @@ export function AddMedicationModal({
     // as inline modal logic. The DB's medications_one_duration_denomination CHECK is
     // the backstop; the form can't set both because both columns branch on `durationUnit`.
     const duration = resolveDurationColumns({
-      mode: durationMode,
+      // Visit mode cannot reach here unanswered (`visitAnswered`); elsewhere it is never null.
+      mode: durationMode ?? 'ongoing',
       unit: durationUnit,
       value: targetDuration,
     });
@@ -259,7 +358,7 @@ export function AddMedicationModal({
   }
 
   async function handleSave() {
-    if (!canSaveRegimen({ drugName })) return;
+    if (!canSave) return;
     setSaving(true);
     try {
       const payload = buildRegimenPayload(formValues());
@@ -280,9 +379,12 @@ export function AddMedicationModal({
       } else {
         // pet_id is the ACTIVE pet's (never free input); RLS re-validates
         // `pet_id IN (pets owned by auth.uid())` when the queued row is pushed.
-        const { id, visitLink } = await startRegimen({ petId, payload, vetVisitId });
+        const ended = visitMode && endedAt ? toLocalDayKey(endedAt) : null;
+        const { id, visitLink } = visitMode && visit
+          ? await startRegimen({ petId, payload, vetVisitId: visit.visitId, visitOrigin: 'summary_made', endedAt: ended })
+          : await startRegimen({ petId, payload, vetVisitId });
         onClose();
-        onAdded({ id, pet_id: petId, ...payload, status: 'active', ended_at: null }, visitLink);
+        onAdded({ id, pet_id: petId, ...payload, status: ended ? 'completed' : 'active', ended_at: ended }, visitLink);
       }
     } catch (e) {
       // This is NO LONGER the offline path. An unreachable server now leaves the row
@@ -296,14 +398,19 @@ export function AddMedicationModal({
     }
   }
 
-  const canSave = canSaveRegimen({ drugName });
+  const canSave = canSaveRegimen({ drugName }) && (!visitMode || visitAnswered({
+    frequencyPicked, startPicked, durationMode, targetDuration,
+    startedOn: toLocalDayKey(startedAt), endedOn: endedAt ? toLocalDayKey(endedAt) : null,
+  }));
 
   // doses_per_day → the chip that represents it. A regimen saved with an off-preset
   // frequency (the column is NUMERIC — an imported 6× a day, a half dose) resolves to
   // null, i.e. no chip highlighted, which is honest: none of these five describes it.
   // It stays saved as-is unless the owner taps a preset, exactly as before.
-  const selectedFrequency =
-    FREQUENCY_OPTIONS.find((o) => o.dosesPerDay === dosesPerDay)?.value ?? null;
+  const selectedFrequency = frequencyPicked
+    ? FREQUENCY_OPTIONS.find((o) => o.dosesPerDay === dosesPerDay)?.value ?? null
+    : null;
+  const visitDate = visit ? formatVisitDate(visit.visitDay) : '';
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -312,8 +419,10 @@ export function AddMedicationModal({
           <TouchableOpacity onPress={onClose} hitSlop={8}>
             <ThemedText style={styles.cancelText}>Cancel</ThemedText>
           </TouchableOpacity>
-          <ThemedText style={styles.headerTitle}>{isEditing ? 'Edit medication' : 'Add medication'}</ThemedText>
-          <TouchableOpacity onPress={handleSave} disabled={saving || !canSave} hitSlop={8}>
+          <ThemedText style={styles.headerTitle}>
+            {isEditing ? 'Edit medication' : visitMode && visit ? visitFormTitle(visit.petName) : 'Add medication'}
+          </ThemedText>
+          <TouchableOpacity onPress={handleSave} disabled={saving || !canSave} hitSlop={8} accessibilityRole="button" testID="medication-save">
             {saving
               ? <WhorlSpinner size="sm" ground="day" />
               : <ThemedText style={[styles.saveText, !canSave && styles.saveTextDisabled]}>
@@ -324,6 +433,19 @@ export function AddMedicationModal({
 
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+
+            {/* Visit mode: the owner's own words, above everything (G4). */}
+            {visitMode && visit ? (
+              <View style={styles.says} testID="medication-visit-quote">
+                <ThemedText style={styles.saysLabel}>{visitFormQuoteLabel(visitDate)}</ThemedText>
+                <ThemedText style={styles.saysQuote}>{`“${visit.quote}”`}</ThemedText>
+                {looseDoses ? (
+                  <ThemedText style={styles.saysLabel} testID="medication-loose-doses">
+                    {looseDosesLine(looseDoses.count, visit.name, formatVisitDate(looseDoses.firstOn))}
+                  </ThemedText>
+                ) : null}
+              </View>
+            ) : null}
 
             {/* Drug — link a library drug (keeps the medication_item_id) or type one. */}
             {!isEditing && library.length > 0 && (
@@ -384,7 +506,10 @@ export function AddMedicationModal({
               value={selectedFrequency}
               onChange={(next) => {
                 const opt = FREQUENCY_OPTIONS.find((o) => o.value === next);
-                if (opt) setDosesPerDay(opt.dosesPerDay);
+                if (opt) {
+                  setDosesPerDay(opt.dosesPerDay);
+                  setFrequencyPicked(true);
+                }
               }}
               allowDeselect={false}
               accessibilityLabel="Frequency"
@@ -404,11 +529,18 @@ export function AddMedicationModal({
             <ThemedText style={styles.label}>Started</ThemedText>
             <TouchableOpacity
               style={styles.fieldBtn}
-              onPress={() => setShowDatePicker(!showDatePicker)}
+              onPress={() => {
+                // Closing the picker on the day it shows is an answer too (visit mode).
+                if (showDatePicker) setStartPicked(true);
+                setShowDatePicker(!showDatePicker);
+              }}
               activeOpacity={0.7}
+              testID="medication-started"
             >
               <ThemedText style={styles.fieldBtnText}>
-                {startedAt.toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' })}
+                {startPicked
+                  ? startedAt.toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' })
+                  : VISIT_FORM_PICK_START}
               </ThemedText>
               <ThemedText style={styles.changeLabel}>{showDatePicker ? 'Done' : 'Change'}</ThemedText>
             </TouchableOpacity>
@@ -422,10 +554,61 @@ export function AddMedicationModal({
                 maximumDate={new Date()}
                 onChange={(_e: unknown, date?: Date) => {
                   if (Platform.OS === 'android') setShowDatePicker(false);
-                  if (date) setStartedAt(date);
+                  if (date) {
+                    setStartedAt(date);
+                    setStartPicked(true);
+                  }
                 }}
               />
             )}
+
+            {/* Visit mode: an end day for a course already over (round 7 rule 1). Optional. */}
+            {visitMode ? (
+              <>
+                <ThemedText style={styles.label}>{VISIT_FORM_ENDED}</ThemedText>
+                <TouchableOpacity
+                  style={styles.fieldBtn}
+                  onPress={() => {
+                    if (!endedAt) setEndedAt(startedAt);
+                    setShowEndPicker(!showEndPicker);
+                  }}
+                  activeOpacity={0.7}
+                  testID="medication-ended"
+                >
+                  <ThemedText style={styles.fieldBtnText}>
+                    {endedAt
+                      ? endedAt.toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' })
+                      : VISIT_FORM_ADD_END}
+                  </ThemedText>
+                  <ThemedText style={styles.changeLabel}>{showEndPicker ? 'Done' : 'Change'}</ThemedText>
+                </TouchableOpacity>
+                {endedAt ? (
+                  <TouchableOpacity
+                    style={styles.removeEnd}
+                    onPress={() => { setEndedAt(null); setShowEndPicker(false); }}
+                    accessibilityRole="button"
+                    testID="medication-ended-remove"
+                  >
+                    <ThemedText style={styles.changeLabel}>{VISIT_FORM_REMOVE_END}</ThemedText>
+                  </TouchableOpacity>
+                ) : null}
+                {showEndPicker && endedAt ? (
+                  <DateTimePicker
+                    value={endedAt}
+                    mode="date"
+                    display="spinner"
+                    themeVariant="light"
+                    accentColor={colorRoles.action.onLight}
+                    minimumDate={startedAt}
+                    maximumDate={new Date()}
+                    onChange={(_e: unknown, date?: Date) => {
+                      if (Platform.OS === 'android') setShowEndPicker(false);
+                      if (date) setEndedAt(date);
+                    }}
+                  />
+                ) : null}
+              </>
+            ) : null}
 
             <ThemedText style={styles.label}>Course length</ThemedText>
             {/* allowDeselect off: one of the two is always true of a course. */}
@@ -514,6 +697,10 @@ export function AddMedicationModal({
               autoCapitalize="words"
               returnKeyType="done"
             />
+
+            {visitMode && visit ? (
+              <ThemedText style={styles.visitFoot} testID="medication-visit-foot">{visitFormFoot(visitDate)}</ThemedText>
+            ) : null}
 
           </ScrollView>
         </KeyboardAvoidingView>
@@ -616,5 +803,30 @@ const styles = StyleSheet.create({
   durationUnit: {
     fontSize: 16,
     color: theme.colorTextSecondary,
+  },
+  says: {
+    gap: theme.space0_5,
+    padding: theme.space1_5,
+    borderRadius: theme.radiusSmall,
+    backgroundColor: theme.colorSurfaceSubtle,
+  },
+  saysLabel: {
+    fontSize: theme.textXS,
+    color: theme.colorTextSecondary,
+  },
+  saysQuote: {
+    fontSize: theme.textMD,
+    color: theme.colorTextPrimary,
+  },
+  removeEnd: {
+    // Its own row under the end day, at the 44pt floor, so the two never share a hit area (C-5).
+    minHeight: theme.hitTarget,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+  },
+  visitFoot: {
+    fontSize: theme.textXS,
+    color: theme.colorTextSecondary,
+    marginTop: theme.space2,
   },
 });

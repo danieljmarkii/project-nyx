@@ -83,7 +83,10 @@ jest.mock('./utils', () => {
   return { ...actual, uuid: () => `regimen-${++mockIdSeq}` };
 });
 
-import { MEDICATION_SCHEMA_SQL, type RegimenWritePayload } from './medications';
+import { MEDICATION_SCHEMA_SQL, medicationRowToRemote, type LocalMedication, type RegimenWritePayload } from './medications';
+import { confounderCourses, mayConfound } from '../supabase/functions/_shared/visitOriginCourses';
+import { maskingSpansFor } from './maskingSpans';
+import { localDayIndexOf } from './utils';
 import { NOT_QUARANTINED_SQL } from './syncQueue';
 import { endRegimen, startRegimen, updateRegimen } from './medicationSetup';
 import { VetVisitLinkRefused } from './vetVisitLink';
@@ -576,5 +579,60 @@ describe('startRegimen — the origin marker (CUL-3037)', () => {
       petId: 'pet-1', payload: payload(), vetVisitId: 'visit-7', visitOrigin: 'summary_made', endedAt: '2026-09-20',
     });
     expect(rowById(id)).toMatchObject({ status: 'completed', ended_at: '2026-09-20' });
+  });
+});
+
+
+// ── CUL-3037 Done line: the S4 split (CUL-3054), from the row this form actually writes ─────
+//
+// "A course confirmed with no dose logged feeds no correlation suppression or tier cap while
+// zero withholding and masking still count it." The engine half shipped in PR-15 behind
+// `engines_v3_visit_origin`. What this PR owns is the WRITE: so these tests take the row the
+// visit-mode save lands, push it through the same mapper the sync queue uses, and hand THAT to
+// the engine's one predicate and to the shared masking reader. A writer that dropped or
+// misspelt the marker would leave the course confounding with the key on, and go red here.
+describe('a course saved from a visit, through the engine (CUL-3037 Done line)', () => {
+  async function savedFromVisit(): Promise<ReturnType<typeof medicationRowToRemote>> {
+    const { id } = await startRegimen({
+      petId: 'pet-1',
+      payload: payload({ drug_name: 'Prednisolone', started_at: '2026-09-11' }),
+      vetVisitId: 'visit-7',
+      visitOrigin: 'summary_made',
+    });
+    return medicationRowToRemote(rowById(id) as unknown as LocalMedication);
+  }
+
+  it('with the key on and no dose logged, it builds no confounder window (no suppression, no tier cap)', async () => {
+    const pushed = await savedFromVisit();
+    expect(pushed.visit_origin).toBe('summary_made');
+    const noDoses = new Set<string>();
+    expect(confounderCourses([pushed], true, noDoses)).toEqual([]);
+    expect(mayConfound(pushed.id, pushed.visit_origin, true, noDoses)).toBe(false);
+  });
+
+  it('confounds as before once a dose is logged, with the key off, or when the dose read did not answer', async () => {
+    const pushed = await savedFromVisit();
+    expect(confounderCourses([pushed], true, new Set([pushed.id]))).toEqual([pushed]);
+    expect(confounderCourses([pushed], false, new Set())).toEqual([pushed]);
+    expect(confounderCourses([pushed], true, null)).toEqual([pushed]);
+  });
+
+  it('a course saved WITHOUT the marker (any other path) confounds with the key on: the test can tell them apart', async () => {
+    const { id } = await startRegimen({ petId: 'pet-1', payload: payload({ drug_name: 'Prednisolone' }), vetVisitId: 'visit-7' });
+    const plain = medicationRowToRemote(rowById(id) as unknown as LocalMedication);
+    expect(confounderCourses([plain], true, new Set())).toEqual([plain]);
+  });
+
+  it('zero withholding and masking still count it: the same row masks every sign while on board', async () => {
+    const pushed = await savedFromVisit();
+    const today = localDayIndexOf('2026-09-15', undefined) as number;
+    const spans = maskingSpansFor('vomit', {
+      courses: [{ drugLabel: pushed.drug_name, names: [pushed.drug_name], startedOn: pushed.started_at, endedOn: pushed.ended_at, status: pushed.status }],
+      visitsOn: [],
+      todayIndex: today,
+      timeZone: undefined,
+    });
+    expect(spans).toHaveLength(1);
+    expect(spans[0]).toMatchObject({ kind: 'course', fromDay: localDayIndexOf('2026-09-11', undefined) });
   });
 });

@@ -2964,13 +2964,11 @@ export async function undoTakeOff(
   origin: VisitOrigin | null = null,
 ): Promise<boolean> {
   const table = LINK_TABLE[kind];
-  // visit-read: anyContact — the link goes back to the record it named, whatever its channel.
-  // CUL-3037: and the origin it had, so an Undo restores the state exactly (a course saved
+  // CUL-3037: the origin goes back too, so an Undo restores the state exactly (a course saved
   // from a summary stays one; losing it would let it quiet findings again).
+  // visit-read: anyContact — the link goes back to the record it named, whatever its channel.
   const res = await getDb().runAsync(
-    `UPDATE ${table}
-        SET vet_visit_id = ?, visit_origin = ?,
-            updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+    `UPDATE ${table} SET vet_visit_id = ?, visit_origin = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
       WHERE id = ? AND vet_visit_id IS NULL
         AND EXISTS (SELECT 1 FROM vet_visits v
                      WHERE v.id = ? AND v.pet_id = ${table}.pet_id AND v.deleted_at IS NULL)`,

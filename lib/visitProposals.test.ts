@@ -79,11 +79,27 @@ describe('proposalRows: a medicine against the courses on record', () => {
     }
   });
 
-  it('a course the claim rule refuses: no action, no badge, and the reason claimLine prints', () => {
+  it('G1: a course that ended before the visit is named and never reopened; the row offers a new one', () => {
+    // Team call, CUL-3037: mock G1 (ratified) on the real Sep 16 record. Was "no action" in PR-15.
     const courses = [course({ id: 'c1', names: ['Motozol'], startedOn: '2026-06-01', endedOn: '2026-07-01', active: false })];
     const [r] = proposalRows(input({ proposals: [proposal('Motozol')], courses }));
-    expect(r).toMatchObject({ action: null, badge: null, itemId: 'c1' });
+    expect(r).toMatchObject({ action: 'make', badge: null, itemId: 'c1' });
     expect(r.verdict && claimLine(r.verdict, '2026-09-16', (d) => d)).toBe('Started 2026-06-01, ended before this visit');
+  });
+
+  it('an ended course beside one the rule refuses for another reason: nothing is offered', () => {
+    const courses = [
+      course({ id: 'c1', names: ['Motozol'], startedOn: '2026-06-01', endedOn: '2026-07-01', active: false }),
+      course({ id: 'c2', names: ['Motozol'], vetVisitId: 'visit-nov14', startedOn: '2026-11-14' }),
+    ];
+    const [r] = proposalRows(input({ proposals: [proposal('Motozol')], courses }));
+    expect(r.action).toBeNull();
+  });
+
+  it('a trial is never made, even when its only match ended before the visit', () => {
+    const trials = [trial({ id: 't1', foodNames: ['Hydrolyzed Diet HA'], startedOn: '2026-05-01', endedOn: '2026-06-01', active: false })];
+    const rows = proposalRows(input({ decided: [line('Keep feeding Hydrolyzed Diet HA.')], trials }));
+    expect(rows[0]?.action ?? null).toBeNull();
   });
 
   it('a course on another visit is refused, never moved by a proposal', () => {
