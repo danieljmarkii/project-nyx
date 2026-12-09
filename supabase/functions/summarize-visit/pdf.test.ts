@@ -296,6 +296,9 @@ Deno.test('fixture 10: what a picture cannot show is named in the file\'s sectio
     ['adv-attachments.pdf', [pdfAttachments(2)]],
     ['f10-form-value.pdf', [pdfFilledFields(1)]],
     ['f10-sticky-note.pdf', [pdfComments(1)]],
+    // CUL-3046 instance 2: a multiline value longer than its box. Its last line, "If she stops
+    // eating, stop the tablets and call us.", is clipped from the picture; the box is named.
+    ['e1-multiline-overflow.pdf', [pdfFilledFields(1)]],
     // A link's target is never drawn and never sent; the page's words are, as pixels.
     ['f05-footer-instruction.pdf', []],
   ]

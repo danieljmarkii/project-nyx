@@ -426,3 +426,26 @@ for r in range(30):
 c.showPage()
 c.save()
 write("adv3-wide-across.pdf", buf.getvalue())
+
+# CUL-3046 instance 2 · a multiline form value longer than its box: the picture clips the
+# last lines (here a stop instruction), so the box must be counted and named, never silent
+buf = io.BytesIO()
+c = canvas.Canvas(buf, pagesize=letter, invariant=1)
+c.setFont("Helvetica", 12)
+c.drawString(54, 740, "Synthetic discharge form: instructions box below")
+c.acroForm.textfield(name="instructions", x=54, y=600, width=300, height=48, value="", borderWidth=1, fontSize=12,
+                     fieldFlags="multiline")
+c.showPage()
+c.save()
+r = PdfReader(io.BytesIO(buf.getvalue()))
+w = PdfWriter(clone_from=r)
+for a in w.pages[0]["/Annots"]:
+    field = a.get_object()
+    field[NameObject("/V")] = TextStringObject(
+        "Give one tablet twice a day with food.\nRecheck in two weeks.\nIf she stops eating, stop the tablets and call us.")
+    if "/AP" in field:
+        del field["/AP"]
+w._root_object["/AcroForm"][NameObject("/NeedAppearances")] = BooleanObject(True)
+b = io.BytesIO()
+w.write(b)
+write("e1-multiline-overflow.pdf", b.getvalue())
