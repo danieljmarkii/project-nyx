@@ -6,7 +6,7 @@
 
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import {
-  COPY, drawSummary, type FileInfo, fileLines, pdfComments, pdfLabel, pdfPagesLeftOut, pdfPagesRead,
+  checkFileForCall, COPY, drawSummary, type FileInfo, fileLines, fileMention, fromPdfPage, pdfComments, pdfLabel, pdfPagesLeftOut, pdfPagesRead,
   pdfSmallPrint, pdfSplit, pdfUnscanned, PDF_FACTS_LOST,
 } from './draw.ts'
 import type { PdfInfo } from './pdf.ts'
@@ -46,8 +46,9 @@ Deno.test('CUL-3068: a group of two PDFs, each with a page 2 warning, draws two 
   assert(!notes.some((n) => n.endsWith(COPY.checkPaperForCall) && n !== COPY.checkPaperForCall))
   // Distinct text, so SummaryView's text keys never collide.
   assertEquals(new Set(notes).size, notes.length)
-  // The attention section still points at the paperwork, and the call gap stays open.
-  assert(s.scan.some((l) => l.text === `Check Lab results for when to call.`))
+  // The attention section still points at the paperwork, counting its PDFs (CUL-3081), and
+  // the call gap stays open.
+  assert(s.scan.some((l) => l.text === `Check both PDFs in Lab results for when to call.`))
   assert(s.gaps!.items.includes(COPY.gapCall))
   // The cut at page 10 names each PDF too, instead of one line twice.
   assertEquals(s.gaps!.pagesNotRead, [
@@ -141,4 +142,96 @@ Deno.test('CUL-3068 adv 2: one PDF read beside one left out in the same entry is
     visitedAt: '2026-12-01', reason: null, petName: 'Nyx',
   })
   assertEquals(s.files[0].notes, [`PDF 2: ${pdfUnscanned([2])}`, COPY.checkPaperForCall])
+})
+
+// ── CUL-3081 (PM ruling C2, 2026-12-09): the summary sends the owner to every PDF in the entry ──
+
+const checks = (s: ReturnType<typeof draw>) => s.scan.filter((l) => /^Check .* for when to call\.$/.test(l.text))
+
+Deno.test('CUL-3081: an entry of two PDFs carries one check line that counts both and lands on the entry', () => {
+  const s = draw([
+    { document_id: 'a', group_id: 'g', title: 'Discharge papers', isPdf: true, pdf: pdf() },
+    { document_id: 'b', group_id: 'g', title: 'Discharge papers', isPdf: true, pdf: pdf({ unscannedPages: [2, 3] }) },
+  ])
+  assertEquals(checks(s), [{ text: 'Check both PDFs in Discharge papers for when to call.', pointer: { source: 'file', document_id: 'a' } }])
+  // No page on the pointer: it opens the entry, where Files in this entry lists both PDFs.
+  assertEquals('page' in checks(s)[0].pointer!, false)
+  // PDF 2's own warning is still drawn in the section, under its label.
+  assert(s.files[0].notes.includes(`PDF 2: ${pdfUnscanned([2, 3])}`))
+})
+
+Deno.test('CUL-3081: three PDFs, one left out, are all counted; the left-out one is still on the paper', () => {
+  const s = drawSummary({
+    lines: [], notes: null, notesRead: true, questionsRead: true, questions: [],
+    filesRead: [
+      { document_id: 'a', group_id: 'g', title: 'Discharge papers', isPdf: true, position: 0, pdf: pdf() },
+      { document_id: 'c', group_id: 'g', title: 'Discharge papers', isPdf: true, position: 2, pdf: pdf() },
+    ],
+    filesLeftOut: [{ document_id: 'b', group_id: 'g', title: 'Discharge papers', isPdf: true, position: 1 }],
+    visitedAt: '2026-12-01', reason: null, petName: 'Nyx',
+  })
+  assertEquals(checks(s).map((l) => l.text), ['Check all 3 PDFs in Discharge papers for when to call.'])
+})
+
+Deno.test('CUL-3081: an entry with one PDF reads exactly as today, and so does one holding a photo', () => {
+  const one = draw([{ document_id: 'a', group_id: 'g', title: 'Discharge papers', isPdf: true, pdf: pdf() }])
+  assertEquals(checks(one), [{ text: 'Check Discharge papers for when to call.', pointer: { source: 'file', document_id: 'a' } }])
+  assertEquals(checkFileForCall('Discharge papers'), 'Check Discharge papers for when to call.')
+  // A photo run is one file to the app and uncountable here: the line names the entry whole.
+  const mixed = draw([
+    { document_id: 'p', group_id: 'g', title: 'Discharge papers' },
+    { document_id: 'a', group_id: 'g', title: 'Discharge papers', isPdf: true, pdf: pdf() },
+    { document_id: 'b', group_id: 'g', title: 'Discharge papers', isPdf: true, pdf: pdf() },
+  ])
+  assertEquals(checks(mixed).map((l) => l.text), ['Check Discharge papers for when to call.'])
+  // Two one-PDF entries each keep their own uncounted line.
+  const two = draw([
+    { document_id: 'a', group_id: 'g1', title: 'Lab results', isPdf: true, pdf: pdf() },
+    { document_id: 'b', group_id: 'g2', title: 'Discharge papers', isPdf: true, pdf: pdf() },
+  ])
+  assertEquals(checks(two).map((l) => l.text), ['Check Lab results for when to call.', 'Check Discharge papers for when to call.'])
+})
+
+Deno.test('CUL-3081: every line from a multi-PDF entry names its PDF; one PDF reads as today', () => {
+  const lines = [
+    { source: 'file' as const, kind: 'found' as const, quote: 'Bloodwork within range', document_id: 'b', page: 2 },
+    { source: 'file' as const, kind: 'call' as const, quote: 'Call us if vomiting returns', document_id: 'b', page: 2 },
+    { source: 'file' as const, kind: 'found' as const, quote: 'Weight steady today', document_id: 'b' },
+    { source: 'file' as const, kind: 'file' as const, quote: 'lethargy', document_id: 'b', page: 3 },
+  ]
+  const two = drawSummary({
+    lines, notes: null, notesRead: true, questionsRead: true, questions: [],
+    filesRead: [
+      { document_id: 'a', group_id: 'g', title: 'Discharge papers', isPdf: true, pdf: pdf() },
+      { document_id: 'b', group_id: 'g', title: 'Discharge papers', isPdf: true, pdf: pdf() },
+    ],
+    filesLeftOut: [], visitedAt: '2026-12-01', reason: null, petName: 'Nyx',
+  })
+  assertEquals(two.files[0].lines[0].note, 'From PDF 2, page 2. Read from a picture of the page, so check it against the paper.')
+  assertEquals(two.files[0].lines[0].note, fromPdfPage(2, 'PDF 2'))
+  assertEquals(two.files[0].lines[1].note, `PDF 2: ${COPY.fromPdf}`)
+  assertEquals(two.calls[0].note, fromPdfPage(2, 'PDF 2'))
+  assertEquals(two.calls[0].pointer, { source: 'file', document_id: 'b', page: 2 })
+  assert(two.scan.some((l) => l.text === 'Discharge papers, PDF 2 mentions “lethargy” on page 3. Check what it says about when to call.'))
+
+  const one = drawSummary({
+    lines, notes: null, notesRead: true, questionsRead: true, questions: [],
+    filesRead: [{ document_id: 'b', group_id: 'g', title: 'Discharge papers', isPdf: true, pdf: pdf() }],
+    filesLeftOut: [], visitedAt: '2026-12-01', reason: null, petName: 'Nyx',
+  })
+  assertEquals(one.files[0].lines[0].note, 'From page 2. Read from a picture of the page, so check it against the paper.')
+  assertEquals(one.files[0].lines[1].note, COPY.fromPdf)
+  assertEquals(one.calls[0].note, fromPdfPage(2))
+  assert(one.scan.some((l) => l.text === fileMention('Discharge papers', 'lethargy', 3)))
+})
+
+Deno.test('CUL-3081 adv 1: a file in both lists is counted once', () => {
+  const a: FileInfo = { document_id: 'a', group_id: 'g', title: 'Discharge papers', isPdf: true, position: 0, pdf: pdf() }
+  const b: FileInfo = { document_id: 'b', group_id: 'g', title: 'Discharge papers', isPdf: true, position: 1, pdf: pdf() }
+  const s = drawSummary({
+    lines: [], notes: null, notesRead: true, questionsRead: true, questions: [],
+    filesRead: [a, b], filesLeftOut: [{ ...a, pdf: undefined }],
+    visitedAt: '2026-12-01', reason: null, petName: 'Nyx',
+  })
+  assertEquals(checks(s).map((l) => l.text), ['Check both PDFs in Discharge papers for when to call.'])
 })
