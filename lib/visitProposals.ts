@@ -29,7 +29,7 @@
 // OUT OF DATE (rule 6): every action stays, marked `disabled: 'stale'`, so the row dims its
 // action and keeps its words.
 
-import { medicineNameKey } from './medicineNameKey';
+import { medicineNameKey } from './medicineName';
 import { visitClaim, type ClaimItem, type ClaimVerdict, type ClaimVisit } from './visitClaim';
 import type { SummaryLine, SummaryProposal } from './visitSummaryModel';
 

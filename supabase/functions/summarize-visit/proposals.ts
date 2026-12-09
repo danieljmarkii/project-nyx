@@ -19,29 +19,34 @@
 //
 // THE NEVER-GIVEN SCREEN (the spec's "discussed and never given" fixture). The model sorts a
 // sentence as `decided` whether the vet started a drug or only raised it. So code reads the
-// owner's own words around it, in three tests, and any one failing proposes nothing:
-//   1. A START word in the line's own sentences ("start", "prescribed", "treat", "sent home
-//      with"). A drug only named ("Pred.") is not a start.
+// owner's own words around it, and any test failing proposes nothing:
+//   1. A START word in the drug's own CLAUSE ("start", "prescribed", "treat", "sent home with"),
+//      or the drug alone as a sentence right after one that starts a treatment and names no other
+//      drug. A drug only named ("Pred.") is not a start; nor is one in a list ("Start Apoquel,
+//      Atopica as a backup") or beside a second drug in its clause.
 //   2. No HEDGE or NO word in the line's sentences or the sentence after ("if", "might",
-//      "discussed", "decided against", "not", "stop"): the owner's next sentence is where a
-//      "but we're holding off" lands.
-//   3. No NO word in ANY sentence of the notes that names the drug ("Apoquel was not started",
-//      "she's allergic to cefpodoxime"), wherever it sits.
-// An injection at the visit is out of v1 (discovery §3.2: it must never narrow the 42 day
-// visit span), so an injection word in the line's sentences, or a drug given only by
-// injection, proposes nothing.
+//      "discussed", "decided against", "not", "stop", "replacing", "previously", "next").
+//   3. No NO word in ANY sentence of the notes that names the drug, by name or by an
+//      abbreviation sharing its first four letters ("holding off on the pred"), and no later
+//      sentence that defers with no other drug named ("Update: on hold for now.").
+//   4. The drug is not the object of "treat"/"for" ("Started treating giardia": a condition).
+// Given at the visit is out of v1 (discovery §3.2: it must never narrow the 42 day visit span):
+// an injection word, or "gave"/"given", in a sentence about the drug proposes nothing.
+// The name is screened as ONE word, shared with the phone (lib/medicineName.ts).
 //
-// BLIND SPOTS, stated (C-38). A pronoun two sentences on ("Talked about Apoquel. It's pricey.
-// We'll skip it.") is caught only when the first sentence carries its own hedge ("talked
-// about"). A typed misspelling of a drug is proposed as typed: the form shows it and the owner
-// corrects it. A brand-new drug word that is really a diagnosis passes the suffix screen only
-// when it ends unlike one (-itis, -osis, -emia, ...); the proposal still only opens a form.
+// BLIND SPOTS, stated (C-38). The library's generic or brand name for the drug is not known
+// here, so "Start Apoquel. Update: oclacitinib is not happening." is caught only by the deferral
+// test, and only when that sentence holds a deferral phrase. A pronoun two sentences on with a
+// soft word ("It's pricey" is caught; "We'll see" is not). A typed misspelling is proposed as
+// typed: the form shows it and the owner corrects it. A one-word condition missing from the lists
+// and ending unlike one (-itis, -osis, -ism, ...) passes the name screen; it is never the object
+// of "treat" or "for", or test 4 holds it. Every residual only ever opens a form the owner fills.
 //
 // Pure: no I/O.
 
 import { sentenceEnd, sentenceStart } from './text.ts'
 import type { DrawnLine } from './draw.ts'
-import { medicineNameKey } from '../../../lib/medicineNameKey.ts'
+import { isMedicineNameOnly, medicineNameKey } from '../../../lib/medicineName.ts'
 
 export interface Proposal {
   kind: 'medicine'
@@ -54,83 +59,49 @@ export interface Proposal {
 }
 
 // ── The word screens ─────────────────────────────────────────────────────────
+//
+// Pass 2 (adversarial review, 2026-12-09) moved the start test from the sentence to the CLAUSE:
+// one "start" vouched for every drug in "Start Apoquel, Atopica as a backup". A sentence is cut
+// into clauses at commas, semicolons, colons, brackets, dashes and the joining words below, and
+// a drug's own clause must hold the start word (or the drug stands alone as a sentence right after
+// one that does and names no other drug: the owner's shorthand "Treat left ear. Motozol.").
 
-// Each list is matched as whole words, case-insensitive, against the owner's text.
-const START = /\b(?:start(?:s|ed|ing)?|begin(?:s|ning)?|began|prescrib\w*|treat(?:s|ed|ing)?|give|giving|gave|put (?:her |him |them |it )?on|sent home with|going home with|went home with|dispens\w*|rx)\b/i
+// Each list is matched as whole words, case-insensitive, against the owner's text. "gave" and
+// "given" are not starts: a past dose is one given at the visit (see IN_CLINIC).
+const START = /\b(?:start(?:s|ed|ing)?|begin(?:s|ning)?|began|prescrib\w*|treat(?:s|ed|ing)?|give|giving|put (?:her |him |them |it )?on|sent home with|going home with|went home with|dispens\w*|rx)\b/i
 
-// A no: the drug was not, or will not be, given.
-const NO = /\b(?:not|no|never|none|instead|against|declin\w*|refus\w*|skip\w*|hold(?:ing)? off|held off|stop\w*|discontinu\w*|off of|(?:take|took|taking|takes|came|come|coming|go|going|went) (?:her |him |them |it )?off|wean\w*|avoid\w*|allerg\w*|reaction|react\w*|cancel\w*|nope)\b|n['’]t\b/i
+// A no: the drug was not, will not be, or is no longer given; or it was the past.
+const NO = /\b(?:not|no|never|none|instead|against|declin\w*|refus\w*|skip\w*|hold(?:ing)? off|held off|on hold|stop\w*|discontinu\w*|off of|(?:take|took|taking|takes|came|come|coming|go|going|went) (?:her |him |them |it )?off|wean\w*|avoid\w*|allerg\w*|reaction|react\w*|cancel\w*|nope|replac\w*|switch\w*|previous\w*|prior|formerly|used to|was on|were on|been on|back-?up|plan b|pric(?:ey|ier)|expensive|cost\w*|afford\w*|next)\b|n['’]t\b/i
 
 // A maybe: the drug was raised, not decided.
-const HEDGE = /\b(?:if|unless|might|may|maybe|could|would|consider\w*|discuss\w*|mention\w*|talk(?:ed|ing)? about|option\w*|possibl\w*|perhaps|suggest\w*|recommend\w*|alternativ\w*|wait\w*|later|eventually|future|next time|down the road|think(?:ing)? about|thought about|if needed|or)\b|\?/i
+const HEDGE = /\b(?:if|unless|might|may|maybe|could|would|consider\w*|discuss\w*|mention\w*|talk(?:ed|ing)? about|option\w*|possibl\w*|perhaps|suggest\w*|recommend\w*|alternativ\w*|wait\w*|later|eventually|future|next time|down the road|think(?:ing)? about|thought about|or)\b|\?/i
 
-// Given at the visit, by needle: out of v1 (discovery §3.2).
-const INJECTION = /\b(?:inject\w*|shot|shots|jab|vaccin\w*|booster|sub-?q|subcutaneous\w*|in[- ]clinic|in the clinic|at the clinic|in the room|at the visit)\b/i
-const INJECTION_ONLY = new Set(['cytopoint', 'convenia', 'depo-medrol', 'depomedrol', 'depo medrol', 'solensia', 'librela', 'proheart', 'adequan', 'cerenia injection'])
+// Given at the visit, by needle or by hand: out of v1 (discovery §3.2: it must never narrow the
+// 42 day visit span).
+const IN_CLINIC = /\b(?:inject\w*|shot|shots|jab|vaccin\w*|booster|sub-?q|subcutaneous\w*|in[- ]clinic|in the clinic|at the clinic|in the room|at the visit|gave|given)\b/i
 
-// A name holds no number, unit, schedule, length or amount.
-const NOT_A_NAME_WORD = new Set([
-  'mg', 'mcg', 'ml', 'cc', 'g', 'kg', 'lb', 'lbs', 'tab', 'tabs', 'tablet', 'tablets', 'pill', 'pills',
-  'capsule', 'capsules', 'cap', 'caps', 'drop', 'drops', 'dose', 'doses', 'dosage', 'daily', 'once',
-  'twice', 'thrice', 'sid', 'bid', 'tid', 'qid', 'eod', 'prn', 'q', 'day', 'days', 'week', 'weeks',
-  'wk', 'wks', 'month', 'months', 'hour', 'hours', 'hr', 'hrs', 'until', 'morning', 'evening',
-  'night', 'am', 'pm', 'half', 'quarter', 'full', 'strength', 'taper', 'tapering', 'every', 'per',
-  'times', 'x', 'for', 'then', 'with', 'and', 'of', 'to', 'in', 'at', 'on', 'a', 'an', 'the',
-  // An opinion or a state is never a name.
-  'fine', 'good', 'normal', 'okay', 'ok', 'concerned', 'worried', 'healthy', 'great', 'better',
-  'worse', 'well', 'clear',
-])
+// A deferral that needs no name: "Update: holding off for now." held every drug after it.
+const DEFER = /\b(?:on hold|hold(?:ing)? off|held off|not (?:start\w*|giv\w*|going to (?:start|give))|won['’]?t (?:start|give)|decided (?:against|not)|cancel\w*|changed (?:our |her |his |their |my )?mind|never (?:started|gave|given))\b/i
 
-// A class of drug is not a drug: "steroid" never resolves to one course (round 7 rule 2, G1).
-const CLASS_NAMES = new Set([
-  'steroid', 'steroids', 'antibiotic', 'antibiotics', 'antihistamine', 'antihistamines',
-  'antifungal', 'antifungals', 'anti-inflammatory', 'anti-inflammatories', 'nsaid', 'nsaids',
-  'pain med', 'pain meds', 'pain medication', 'pain medicine', 'pain reliever', 'painkiller',
-  'painkillers', 'probiotic', 'probiotics', 'dewormer', 'wormer', 'flea', 'tick', 'flea and tick',
-  'heartworm', 'heartworm prevention', 'eye drops', 'ear drops', 'ear cleaner', 'cleaner',
-  'medicine', 'medicines', 'medication', 'medications', 'med', 'meds', 'supplement', 'supplements',
-  'cream', 'ointment', 'shampoo', 'spray', 'vaccine', 'vaccines', 'injection', 'antacid',
-  'anti-nausea', 'antinausea', 'appetite stimulant', 'sedative', 'antiparasitic', 'dewormers',
-  'ear med', 'ear meds', 'eye med', 'eye meds', 'drops', 'topical', 'oral',
-])
+// The name sits as the object of "treat"/"for": a condition, not a drug ("Started treating giardia").
+const CONDITION_BEFORE = /(?:\btreat(?:s|ed|ing)?|\bfor)\s+(?:(?:the|her|his|their|its|a|an|of)\s+)?$/i
 
-// A diagnosis or a sign is not a drug.
-const DIAGNOSIS_WORD = /(?:itis|osis|emia|aemia|oma|pathy|iasis|algia|plasia|uria)$/i
-const DIAGNOSIS_NAMES = new Set([
-  'infection', 'infections', 'allergy', 'allergies', 'disease', 'syndrome', 'cancer', 'tumor',
-  'tumour', 'mass', 'ibd', 'ibs', 'fever', 'cough', 'coughing', 'vomiting', 'diarrhea',
-  'diarrhoea', 'polyp', 'polyps', 'ulcer', 'ulcers', 'parasites', 'worms', 'mites', 'yeast',
-  'bacteria', 'virus', 'fracture', 'lesion', 'rash', 'hotspot', 'hot spot',
-])
+// Where one clause ends and the next begins: a sentence end inside the line's quote too, so a
+// start in one sentence never vouches for a drug in the next except by the shorthand rule.
+const CLAUSE_CUT = /[,;:()[\]\n]|[.!?](?=\s|$)|\s[-–—]\s|\b(?:and|but|then|plus|while|whereas|so|also|too)\b/i
 
-export const MAX_NAME = 40
-export const MAX_NAME_WORDS = 4
+export const MAX_NAME = 30
 
 /** Lower case, accents off, spaces collapsed, edge punctuation off: the key two spellings share
- *  (lib/medicineNameKey.ts, the one the phone matches courses by). */
+ *  (lib/medicineName.ts, the one the phone matches courses by). */
 export const nameKey = medicineNameKey
 
-/** A label that is a medicine's name and nothing else, or null. Refused, never trimmed. */
+/** A label that is a medicine's name and nothing else (lib/medicineName.ts). Refused, never trimmed. */
 export function isNameOnly(label: string | undefined): boolean {
-  if (!label) return false
-  const key = nameKey(label)
-  if (key.length < 3 || key.length > MAX_NAME) return false
-  // Letters, spaces, hyphens, apostrophes and an inner period only: no digit, no symbol.
-  if (!/^[\p{L}][\p{L} '.-]*$/u.test(key)) return false
-  const words = key.split(/[ ]+/)
-  if (words.length > MAX_NAME_WORDS) return false
-  if (CLASS_NAMES.has(key) || DIAGNOSIS_NAMES.has(key) || INJECTION_ONLY.has(key)) return false
-  for (const w of words) {
-    const bare = w.replace(/\./g, '')
-    if (NOT_A_NAME_WORD.has(bare) || DIAGNOSIS_NAMES.has(bare)) return false
-    if (bare.length > 4 && DIAGNOSIS_WORD.test(bare)) return false
-  }
-  // Every word a class word ("ear drops", "steroid cream") is a class.
-  if (words.every((w) => CLASS_NAMES.has(w.replace(/\./g, '')))) return false
-  return true
+  return isMedicineNameOnly(label)
 }
 
-// ── Sentences ─────────────────────────────────────────────────────────────────
+// ── Sentences and clauses ─────────────────────────────────────────────────────
 
 interface Span { start: number; end: number }
 
@@ -148,43 +119,101 @@ export function sentencesOf(text: string): Span[] {
   return out
 }
 
-function namesIn(sentence: string, key: string): boolean {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')
-  return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, 'iu').test(nameKeyLoose(sentence))
+/** The text in the spelling `nameKey` makes, so a name is found as it is keyed. Length-preserving. */
+function folded(text: string): string {
+  return [...text].map((c) => c.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[’']/g, "'").slice(0, 1) || c).join('')
 }
 
-/** The sentence's text in the same spelling `nameKey` makes, so a name is found as it is keyed. */
-function nameKeyLoose(text: string): string {
-  return text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[’']/g, "'")
+/** Where `key` occurs in `text` as whole words. */
+function occurrences(text: string, key: string): number[] {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu')
+  const out: number[] = []
+  for (const m of folded(text).matchAll(re)) out.push(m.index ?? 0)
+  return out
+}
+
+/**
+ * Whether a sentence names the drug, by its key or by an abbreviation of it: any word sharing its
+ * first four letters ("pred" for prednisolone, "metro" for metronidazole). Wider than a match on
+ * purpose: it is only ever used to HOLD a proposal, never to make one.
+ */
+function mentions(text: string, key: string): boolean {
+  if (occurrences(text, key).length > 0) return true
+  if (key.length < 5) return false
+  const stem = key.slice(0, 4)
+  return (folded(text).match(/\p{L}+/gu) ?? []).some((w) => w.length >= 4 && (w.startsWith(stem) || key.startsWith(w)))
+}
+
+/** The clause of `text` holding `[at, at + len)`: from the cut before it to the cut after it. */
+function clauseAt(text: string, at: number, len: number): string {
+  let start = 0
+  let end = text.length
+  for (const m of text.matchAll(new RegExp(CLAUSE_CUT.source, 'gi'))) {
+    const i = m.index ?? 0
+    if (i + m[0].length <= at) start = i + m[0].length
+    else if (i >= at + len) {
+      end = i
+      break
+    }
+  }
+  return text.slice(start, end)
 }
 
 /** Why a decided line proposes nothing, or null when it may propose. */
-export type HeldReason = 'not_a_name' | 'no_start' | 'hedged' | 'said_no' | 'injection'
+export type HeldReason = 'not_a_name' | 'no_start' | 'hedged' | 'said_no' | 'in_clinic' | 'condition' | 'two_drugs' | 'deferred'
 
-/** The line's whole sentences, and the one after: where its start and its maybe are read. */
-function windowOf(notes: string, at: Span, sentences: readonly Span[]): { own: string; after: string } {
-  const s = sentenceStart(notes, at.start)
-  const e = sentenceEnd(notes, Math.max(at.end - 1, at.start))
-  const next = sentences.find((x) => x.start >= e)
-  return { own: notes.slice(s, e), after: next ? notes.slice(next.start, next.end) : '' }
-}
-
-export function heldReason(line: DrawnLine, notes: string, sentences: readonly Span[] = sentencesOf(notes)): HeldReason | null {
+export function heldReason(
+  line: DrawnLine,
+  notes: string,
+  sentences: readonly Span[] = sentencesOf(notes),
+  otherLabels: readonly string[] = [],
+): HeldReason | null {
   if (!isNameOnly(line.label)) return 'not_a_name'
   const p = line.pointer
   if (p.source !== 'notes' || p.removed) return 'not_a_name'
-  const { own, after } = windowOf(notes, p, sentences)
-  if (INJECTION.test(own)) return 'injection'
-  if (NO.test(own) || NO.test(after) || HEDGE.test(own) || HEDGE.test(after)) return 'hedged'
   const key = nameKey(line.label!)
+  const s0 = sentenceStart(notes, p.start)
+  const e0 = sentenceEnd(notes, Math.max(p.end - 1, p.start))
+  const own = notes.slice(s0, e0)
+  const next = sentences.find((x) => x.start >= e0)
+  const after = next ? notes.slice(next.start, next.end) : ''
+
+  if (IN_CLINIC.test(own)) return 'in_clinic'
+  if (NO.test(own) || NO.test(after) || HEDGE.test(own) || HEDGE.test(after)) return 'hedged'
+
+  // Anywhere in the notes: a no about the drug, by name or abbreviation; a given-at-the-visit about
+  // it; and any later sentence that defers with no other drug named.
+  const others = otherLabels.map(nameKey).filter((k) => k !== key && k.length > 0)
   for (const s of sentences) {
     const text = notes.slice(s.start, s.end)
-    if (!namesIn(text, key)) continue
-    if (NO.test(text)) return 'said_no'
-    if (INJECTION.test(text)) return 'injection'
+    if (mentions(text, key)) {
+      if (NO.test(text)) return 'said_no'
+      if (IN_CLINIC.test(text)) return 'in_clinic'
+    } else if (s.start >= e0 && DEFER.test(text) && !others.some((o) => mentions(text, o))) {
+      return 'deferred'
+    }
   }
-  if (!START.test(own)) return 'no_start'
-  return null
+
+  // The drug's own clause, at each place the line names it.
+  const at = occurrences(own, key)
+  if (at.length === 0) return 'no_start'
+  for (const i of at) {
+    const clause = clauseAt(own, i, key.length)
+    if (others.some((o) => occurrences(clause, o).length > 0)) return 'two_drugs'
+    if (CONDITION_BEFORE.test(folded(own.slice(0, i)))) return 'condition'
+  }
+  if (at.some((i) => START.test(clauseAt(own, i, key.length)))) return null
+  // The owner's shorthand: the name alone as its sentence, right after a sentence that starts a
+  // treatment and names no other drug ("Treat left ear. Motozol. Once a day.").
+  for (const s of sentences) {
+    const text = notes.slice(s.start, s.end)
+    if (s.start < s0 || s.end > e0 || medicineNameKey(text) !== key) continue
+    const prev = [...sentences].reverse().find((x) => x.end <= s.start)
+    const prevText = prev ? notes.slice(prev.start, prev.end) : ''
+    if (prev && START.test(prevText) && !others.some((o) => mentions(prevText, o)) && !NO.test(prevText) && !HEDGE.test(prevText)) return null
+  }
+  return 'no_start'
 }
 
 /**
@@ -195,12 +224,14 @@ export function heldReason(line: DrawnLine, notes: string, sentences: readonly S
 export function proposalsFor(decided: readonly DrawnLine[], notes: string | null, notesRead: boolean): Proposal[] {
   if (!notesRead || !notes) return []
   const sentences = sentencesOf(notes)
+  // Every drug the summary names, so a clause naming two can hold both (pass 2).
+  const labels = decided.flatMap((l) => (l.label ? [l.label] : []))
   const byName = new Map<string, { held: boolean; first: Proposal | null }>()
   for (const line of decided) {
     if (!line.label) continue
     const key = nameKey(line.label)
     const entry = byName.get(key) ?? { held: false, first: null }
-    const reason = heldReason(line, notes, sentences)
+    const reason = heldReason(line, notes, sentences, labels)
     if (reason !== null) entry.held = true
     else if (entry.first === null && line.pointer.source === 'notes' && !line.pointer.removed) {
       entry.first = {

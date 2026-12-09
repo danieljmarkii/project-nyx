@@ -1,4 +1,5 @@
 import { pdfSentTitle } from '../constants/visitSummaryCopy';
+import { isMedicineNameOnly } from './medicineName';
 
 // The visit summary's pure model (CUL-3026): the drawn summary's shape, the decoder, build rules
 // 1, 2 and 4's logic, and the sheet's limits. No I/O here, so a screen can import it without the
@@ -168,8 +169,11 @@ export function decodeProposals(v: unknown): SummaryProposal[] | null {
     if (!isObj(p) || p.kind !== 'medicine' || typeof p.name !== 'string' || p.name.length === 0) return null;
     if (typeof p.quote !== 'string' || p.quote.length === 0) return null;
     if (Object.keys(p).sort().join() !== KEYS.join()) return null;
+    // The phone screens the name again (defence in depth, adversarial pass 1): one rule, shared.
+    if (!isMedicineNameOnly(p.name)) return null;
     const ptr = p.pointer;
-    if (!isObj(ptr) || ptr.source !== 'notes' || typeof ptr.start !== 'number' || typeof ptr.end !== 'number' || ptr.removed !== undefined) return null;
+    if (!isObj(ptr) || ptr.source !== 'notes' || typeof ptr.start !== 'number' || typeof ptr.end !== 'number') return null;
+    if (Object.keys(ptr).sort().join() !== 'end,source,start') return null;
   }
   return v as SummaryProposal[];
 }

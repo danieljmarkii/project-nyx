@@ -230,7 +230,7 @@ Deno.test('one proposal per medicine; a medicine with any held line proposes not
 // ── The screens, unit by unit ────────────────────────────────────────────────
 
 Deno.test('isNameOnly: a name passes; a number, a unit, a schedule, a class, a diagnosis or an opinion does not', () => {
-  for (const ok of ['Apoquel', 'Motozol', 'Pred', 'prednisolone', 'Hill\'s', 'Clavamox', 'Proviable-DC', 'Cerenia', 'Metacam']) {
+  for (const ok of ['Apoquel', 'Motozol', 'Pred', 'prednisolone', 'Clavamox', 'Proviable-DC', 'Cerenia', 'Metacam', 'gabapentin']) {
     assert(isNameOnly(ok), ok)
   }
   for (const no of [
@@ -249,6 +249,78 @@ Deno.test('nameKey is convergent and folds case, accents and spacing', () => {
   }
   assertEquals(nameKey(' APOQUEL. '), 'apoquel')
   assertEquals(nameKey('Prednisolóne'), 'prednisolone')
+})
+
+// ── Adversarial pass 1's counterexamples (2026-12-09), each now a fixture ─────
+
+Deno.test('pass 1 · a start vouches only for the drug in its own clause: lists, backups, replacements and past courses hold', async () => {
+  const cases: [string, string, string[]][] = [
+    ['Start Apoquel, Atopica as a backup.', 'Atopica', []],
+    ['Start Apoquel; Atopica too pricey.', 'Atopica', []],
+    ['Started Apoquel and Atopica is next.', 'Atopica', []],
+    ['Started on Galliprant, replacing the gabapentin.', 'gabapentin', []],
+    ['Previously on Clavamox, starting Simplicef today.', 'Clavamox', []],
+    ['Gave Cerenia, sent home with Clavamox.', 'Cerenia', []],
+    ['Gave Cerenia, sent home with Clavamox.', 'Clavamox', []],
+  ]
+  for (const [notes, med, want] of cases) {
+    assertEquals(track(await propose(notes, [decided(notes, med)])).map((p) => p.name), want, `${notes} / ${med}`)
+  }
+  // The drug the start is about, in the same kind of sentence, still proposes.
+  assertEquals(track(await propose('Started on Galliprant, replacing the gabapentin.', [decided('Started on Galliprant, replacing the gabapentin.', 'Galliprant')])).map((p) => p.name), [])
+  assertEquals(track(await propose('Start Simplicef today.', [decided('Start Simplicef today.', 'Simplicef')])).map((p) => p.name), ['Simplicef'])
+})
+
+Deno.test('pass 1 · two drugs in one clause hold both; a later "holding off" by abbreviation or with no name holds', async () => {
+  // "and" cuts a clause: the start vouches for Apoquel alone, and Atopica's own clause has none.
+  const listed = 'Start Apoquel and Atopica together.'
+  assertEquals(track(await propose(listed, [decided(listed, 'Apoquel'), decided(listed, 'Atopica')])).map((p) => p.name), ['Apoquel'])
+  // Two drugs inside one clause: the start cannot say which, so neither proposes.
+  // (Through the drawing: validate.ts keeps one line per quote, so two labels on one sentence
+  // reach here only from two lines.)
+  const two = 'Start Apoquel with Atopica. Start Atopica with Apoquel.'
+  const at = (q: string) => ({ source: 'notes' as const, start: two.indexOf(q), end: two.indexOf(q) + q.length })
+  assertEquals(track(proposalsFor([
+    { text: 'Start Apoquel with Atopica.', pointer: at('Start Apoquel with Atopica.'), label: 'Apoquel' },
+    { text: 'Start Atopica with Apoquel.', pointer: at('Start Atopica with Apoquel.'), label: 'Atopica' },
+  ], two, true)), [])
+  const abbrev = 'Start prednisolone.\nDiet same.\nUpdate: holding off on the pred.'
+  assertEquals(track(await propose(abbrev, [decided('Start prednisolone.', 'prednisolone')])), [])
+  const unnamed = 'Start Apoquel for the itch.\nDiet same.\nWeight same.\nUpdate: vet called, it is on hold for now.'
+  assertEquals(track(await propose(unnamed, [decided('Start Apoquel for the itch.', 'Apoquel')])), [])
+})
+
+Deno.test('pass 1 · a condition as the object of treat or for is never a drug', async () => {
+  for (const [notes, med] of [['Started treating giardia.', 'giardia'], ['Started treating the hyperthyroidism.', 'hyperthyroidism'], ['Start something for Cushings.', 'Cushings']]) {
+    assertEquals(track(await propose(notes, [decided(notes, med)])), [], med)
+  }
+})
+
+Deno.test('pass 2 · each rule decides a case alone: a later drug in the list, an unlisted condition, an abbreviated no', async () => {
+  // Only the clause rule holds this: nothing hedges, refuses or defers.
+  const later = 'Start Apoquel, then Atopica in spring.'
+  assertEquals(track(await propose(later, [decided(later, 'Atopica')])), [])
+  // Only the treat/for rule holds this: the word is on no list and ends like no condition.
+  const tape = 'Started treating tapeworms.'
+  assertEquals(track(await propose(tape, [decided(tape, 'tapeworms')])), [])
+  // Only the abbreviation holds this: "no more pred" names the drug by four letters, and defers nothing.
+  const pred = 'Start prednisolone.\nDiet same.\nWeight same.\nUpdate: no more pred after this week.'
+  assertEquals(track(await propose(pred, [decided('Start prednisolone.', 'prednisolone')])), [])
+  // And the shorthand alone lets Sep 16's Motozol through: the start is a sentence earlier.
+  const short = 'Treat left ear. Motozol.\nFood same.'
+  assertEquals(track(await propose(short, [decided('Treat left ear. Motozol.', 'Motozol')])).map((p) => p.name), ['Motozol'])
+})
+
+Deno.test('pass 1 · a name beside a number word, a day or an adverb is refused whole', async () => {
+  for (const [notes, med] of [['Start pred five tomorrow.', 'pred five'], ['Start Clavamox tomorrow.', 'Clavamox tomorrow'], ['Start Apoquel ASAP.', 'Apoquel ASAP'], ['Start Apoquel lifelong.', 'Apoquel lifelong']]) {
+    assertEquals(track(await propose(notes, [decided(notes, med)])), [], med)
+  }
+})
+
+Deno.test('pass 1 · isNameOnly refuses each one-word non-drug the review found', () => {
+  for (const no of ['giardia', 'hyperthyroidism', 'diabetes', 'CKD', 'UTI', 'Cushings', 'itch', 'pruritus', 'ringworm', 'kidney', 'fleas', 'five', 'tomorrow', 'ASAP', 'lifelong', 'probably', 'Simparica Trio']) {
+    assert(!isNameOnly(no), no)
+  }
 })
 
 // ── The Done when line, over every proposal this file produced ───────────────

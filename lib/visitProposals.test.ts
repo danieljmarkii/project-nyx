@@ -1,4 +1,4 @@
-import { medicineNameKey } from './medicineNameKey';
+import { medicineNameKey } from './medicineName';
 import { claimLine } from './visitClaim';
 import { anyActionLeft, proposalRows, type ProposalCourse, type ProposalInput, type ProposalTrial } from './visitProposals';
 import { decodeProposals, decodeResponse, type SummaryLine, type SummaryProposal } from './visitSummaryModel';
@@ -161,6 +161,10 @@ describe('decodeProposals', () => {
       [{ ...ok, name: '' }],
       [{ ...ok, pointer: { source: 'file', document_id: 'd' } }],
       [{ ...ok, pointer: { ...ok.pointer, removed: true } }],
+      [{ ...ok, pointer: { ...ok.pointer, page: 2 } }],
+      [{ ...ok, name: 'Pred 5 mg' }],
+      [{ ...ok, name: 'steroid' }],
+      [{ ...ok, name: 'Clavamox tomorrow' }],
       [ok, null],
       'Motozol',
     ]) {

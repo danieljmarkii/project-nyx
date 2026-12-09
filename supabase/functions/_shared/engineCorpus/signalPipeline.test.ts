@@ -359,6 +359,23 @@ Deno.test('(c-visit-origin) the course stays every care step\'s course: zero wit
   assertEquals(seen[0], ['Motozol'], 'the dose-less summary course reaches the zero-withholding step')
 })
 
+Deno.test('(c-visit-origin) the course stays the care state\'s course too (EN-9 masking)', () => {
+  const c = summaryCase(SUMMARY_COURSE_CASE)
+  const seen: string[][] = []
+  const spy: CareStateStep = (findings, args) => {
+    seen.push(args.courses.map((k) => k.drugLabel))
+    return findings
+  }
+  runSignalPipeline(
+    { rows: c.rows, incompletePulls: [], prior: c.prior, priorReadFailed: false, nowMs: Date.parse(c.nowIso), engineFlags: { on: [VISIT_ORIGIN, EN9], readOk: true }, careRecord: EMPTY_CARE_RECORD, careContextFacts: POPULATED_CARE_CONTEXT_FACTS, weightFacts: null, courseDoseCredit: new Set() },
+    EN10_CONTEXT_STEP,
+    EN11_CONFIG,
+    spy,
+  )
+  assertStrictEquals(seen.length, 1, 'the care-state step ran')
+  assertEquals(seen[0], ['Motozol'], 'the dose-less summary course reaches the masking step')
+})
+
 Deno.test('(c-en11) flag off never reads EN-11\'s config: the row is the one with it absent', () => {
   assertStrictEquals(EN11_ON_STATES.length >= 2 && EN11_OFF_STATES.length >= 3, true, 'the flag states lost a side')
   for (const c of SIGNAL_PIPELINE_CORPUS) {
