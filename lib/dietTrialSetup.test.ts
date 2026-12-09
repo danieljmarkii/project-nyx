@@ -1138,6 +1138,7 @@ describe('startDietTrial — the vet-visit link', () => {
     expect(sql).toMatch(/^\s*INSERT INTO diet_trials/);
     expect(params).not.toContain('visit-7');
     expect(visitLink).toEqual({
+      kind: 'trial',
       linked: false,
       visitDay: '2026-07-02',
       verdict: { allowed: false, reason: 'started_after_visit', startedOn: '2026-07-03', afterDay: '2026-07-03' },

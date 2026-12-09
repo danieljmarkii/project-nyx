@@ -20,6 +20,7 @@ import {
   cancelledKeptLine,
   cancelledSnackCopy,
   removeAppointmentCopy,
+  newRecordNotLinkedCopy,
   type AppointmentDetail,
   type LocalVetVisit,
   type VisitLinks,
@@ -818,5 +819,38 @@ describe('recheckBookingFor', () => {
       expect(isPhantomRecheckBooking({ reason: 'recheck with bloods' })).toBe(false);
       expect(recheckBookingFor(visit0, [appt({ reason: 'Dental cleaning' })])?.id).toBe('a1');
     });
+  });
+});
+
+// CUL-3053 — what a visit screen says when a course or trial it started saved without
+// the link. The reason is the shipped `claimLine`; this pins the sentence around it.
+describe('newRecordNotLinkedCopy', () => {
+  const now = new Date(2026, 11, 8);
+
+  it('says nothing when the link landed or none was asked for', () => {
+    expect(newRecordNotLinkedCopy(null, now)).toBeNull();
+    expect(newRecordNotLinkedCopy({
+      kind: 'course', linked: true, visitDay: '2026-09-16',
+      verdict: { allowed: true, how: 'started_on_or_after', startedOn: '2026-09-20' },
+    }, now)).toBeNull();
+  });
+
+  it('names the later visit for a medication started after it', () => {
+    expect(newRecordNotLinkedCopy({
+      kind: 'course', linked: false, visitDay: '2026-09-16',
+      verdict: { allowed: false, reason: 'started_after_visit', startedOn: '2026-12-01', afterDay: '2026-11-14' },
+    }, now)).toEqual({
+      title: 'Saved, not linked to this visit',
+      body: 'Started Dec 1, after the Nov 14 visit, so the medication is saved on its own. The vet report won’t list it under this visit.',
+    });
+  });
+
+  it('names a diet trial as a diet trial', () => {
+    expect(newRecordNotLinkedCopy({
+      kind: 'trial', linked: false, visitDay: '2026-09-16',
+      verdict: { allowed: false, reason: 'start_unreadable' },
+    }, now)?.body).toBe(
+      'No start date on record, so the diet trial is saved on its own. The vet report won’t list it under this visit.',
+    );
   });
 });

@@ -1459,7 +1459,9 @@ function ContactAfterScreen() {
     if (!petId) return;
     const courses = await readActiveCourses(petId);
     const written = courses.find((c) => c.id === regimen.id);
-    setStartedHere((prev) => new Set([...prev, regimen.id]));
+    // Only a course that carries the link is "started here": on a contact that set renders
+    // the inert "linked to this call" row, which a course D3 refused does not earn (CUL-3053).
+    if (written?.vetVisitId) setStartedHere((prev) => new Set([...prev, regimen.id]));
     if (scopedReopen) {
       // The new course names this visit, so it joins the reopened plan; nothing else does.
       const own = ownCourses(courses);

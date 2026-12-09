@@ -417,6 +417,7 @@ describe('startRegimen — the visit claim (CUL-3053)', () => {
     expect(rowById(id)).toBeDefined();
     expect(rowById(id)?.vet_visit_id).toBeNull();
     expect(visitLink).toEqual({
+      kind: 'course',
       linked: false,
       visitDay: '2026-09-16',
       verdict: { allowed: false, reason: 'started_after_visit', startedOn: '2026-12-01', afterDay: '2026-11-14' },

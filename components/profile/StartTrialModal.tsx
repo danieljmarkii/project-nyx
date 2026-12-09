@@ -76,8 +76,8 @@ interface Props {
   onClose: () => void;
   /** A trial now exists — the card reloads. Carries the new trial's id (CUL-901):
    *  `startDietTrial` has always returned it and this host discarded it, which VV-4
-   *  cannot do — the after-visit screen has to name what it just linked. */
-  /** `visitLink` is what the writer did with `vetVisitId` (CUL-3053): null when none was
+   *  cannot do — the after-visit screen has to name what it just linked.
+   *  `visitLink` is what the writer did with `vetVisitId` (CUL-3053): null when none was
    *  passed; `linked: false` when D3 refused it and the trial saved on its own, which the
    *  host says (it owns the visit's day formatting). */
   onStarted: (trialId: string, visitLink: NewRecordVisitLink | null) => void;

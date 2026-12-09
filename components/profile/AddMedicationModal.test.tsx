@@ -20,6 +20,7 @@ jest.mock('../../lib/db', () => ({ getLibraryMedications: jest.fn().mockResolved
 
 const mockStartRegimen = jest.fn();
 const VISIT_LINK = {
+  kind: 'course',
   linked: false,
   visitDay: '2026-09-16',
   verdict: { allowed: false, reason: 'started_after_visit', startedOn: '2026-12-01', afterDay: '2026-11-14' },

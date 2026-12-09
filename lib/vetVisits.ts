@@ -2846,7 +2846,7 @@ export function newRecordNotLinkedCopy(
   const why = claimLine(link.verdict, link.visitDay, (day) => formatVisitDate(day, now));
   return {
     title: 'Saved, not linked to this visit',
-    body: `${why}, so it’s saved on its own. The report won’t list it under this visit.`,
+    body: `${why}, so the ${link.kind === 'course' ? 'medication' : 'diet trial'} is saved on its own. The vet report won’t list it under this visit.`,
   };
 }
 

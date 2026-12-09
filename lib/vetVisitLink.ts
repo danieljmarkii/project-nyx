@@ -81,6 +81,7 @@ export async function readClaimVisits(petId: string): Promise<ClaimVisit[]> {
 
 /** What a start writer did with the visit it was handed. */
 export interface NewRecordVisitLink {
+  kind: ClaimItemKind;
   /** True when the new row names the visit. */
   linked: boolean;
   /** The rule's answer. On a refusal the caller says why with `claimLine`. */
@@ -117,5 +118,5 @@ export async function claimNewRecordLink(
     visits,
   );
   const visitDay = visits.find((v) => v.id === visitId)?.day ?? '';
-  return { linked: verdict.allowed, verdict, visitDay };
+  return { kind, linked: verdict.allowed, verdict, visitDay };
 }
