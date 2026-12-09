@@ -328,7 +328,7 @@ function handle(deps: Deps) {
       // I4 on each file's transcription, a PDF's pages joined in order: a call span no drawn
       // call line covers becomes a pointer line of its own, unchecked like every file line (§3 I4).
       lines = [...lines, ...scanFileTexts(validated.fileText.values(), lines)]
-      // A page read with no transcription was never scanned for when to call: named (pdfLines).
+      // A page read with no transcription was never scanned for when to call: named (fileLines).
       for (const r of pdfs) {
         unscanned.set(r.head.document_id, new Set(r.pages.map((p) => p.page)
           .filter((page) => !validated.fileText.has(fileTextKey(r.head.document_id, page)))))

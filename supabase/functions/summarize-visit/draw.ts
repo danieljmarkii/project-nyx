@@ -40,6 +40,12 @@ export const COPY = {
   gapCall: 'When to call',
   gapRecheck: 'A date to come back',
   wordsRemoved: 'These words were removed.',
+  // CUL-3047 (PM ruling a, 2026-12-09). The server holds no text of its own for any file: a
+  // photo's words and a PDF page's words both come from the model's transcription, so I4's
+  // second reader on paperwork is only as good as the first. A sheet that tells the model to
+  // leave its call line out, or a model that skips it, leaves no trace. So every paperwork
+  // section carries this line, always, whatever the scan found: fixed text, never the model's.
+  checkPaperForCall: 'Check this paper for when to call.',
 } as const
 
 export function footer(petName: string): string {
@@ -97,12 +103,16 @@ export function pdfPagesLeftOut(title: string, read: number, count: number): str
   return read + 1 === count ? `${title}, page ${count}` : `${title}, pages ${read + 1} to ${count}`
 }
 
-/** The fixed lines a PDF's section carries, in a fixed order. Empty for a photo. */
-export function pdfLines(info: PdfInfo | undefined): string[] {
-  if (!info) return []
+/** The fixed lines a paperwork section carries, in a fixed order. A photo's is the call
+ *  line alone; a PDF's adds what its pictures could not carry. */
+export function fileLines(info: PdfInfo | undefined): string[] {
   const out: string[] = []
   // A page I4 never read leads: it is the one about when to call.
-  if (info.unscannedPages.length > 0) out.push(pdfUnscanned(info.unscannedPages))
+  if (info && info.unscannedPages.length > 0) out.push(pdfUnscanned(info.unscannedPages))
+  // Unconditional (CUL-3047): no scan result, empty or full, can stand this line down,
+  // because every scan of paperwork reads the model's own transcription.
+  out.push(COPY.checkPaperForCall)
+  if (!info) return out
   if (info.pagesRead < info.pageCount) out.push(pdfPagesRead(info.pagesRead, info.pageCount))
   if (info.smallPrintPages.length > 0) out.push(pdfSmallPrint(info.smallPrintPages))
   if (info.splitPages.length > 0) out.push(pdfSplit(info.splitPages))
@@ -267,7 +277,8 @@ export interface DrawnSummary {
   empty: string | null
   notesNotRead: string | null
   questions: { question_id: string; text: string; answer: string; pointer: Pointer }[]
-  /** `notes` are fixed lines about what a PDF's pictures could not carry (pdfLines). */
+  /** `notes` are the section's fixed lines (fileLines): the call line every paperwork section
+   *  carries, and what a PDF's pictures could not carry. */
   files: { group_id: string; title: string; lines: DrawnLine[]; notes: string[] }[]
   noted: DrawnLine[]
   /** `leftOut`: files not read. `pagesNotRead`: a long PDF's pages past 10, "History, pages 11 to 40". */
@@ -378,7 +389,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   const files: DrawnSummary['files'] = []
   for (const f of input.filesRead) {
     if (files.some((s) => s.group_id === f.group_id)) continue
-    files.push({ group_id: f.group_id, title: f.title, lines: [], notes: pdfLines(f.pdf) })
+    files.push({ group_id: f.group_id, title: f.title, lines: [], notes: fileLines(f.pdf) })
   }
   for (const l of lines) {
     if (l.source !== 'file' || l.kind === 'call' || l.kind === 'file') continue
