@@ -2,6 +2,7 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { AskAnswerComponent } from './AskAnswerComponent';
 import { AskChip } from './AskChip';
+import { AskVisitBlock } from './AskVisitBlock';
 import {
   resolveTapThrough,
   tapThroughLabel,
@@ -9,6 +10,7 @@ import {
   type AskAnswerBody,
   type AskHistoryReach,
   type AskNav,
+  type AskVisitQuote,
 } from '../../lib/ask';
 import { useHistoryTrialOffered } from '../../hooks/useHistoryTrialOffered';
 
@@ -35,9 +37,13 @@ interface Props {
   onAsk: (question: string) => void;
   /** Open a provenance tap-through target (resolved to a router nav descriptor). */
   onTapThrough: (nav: AskNav) => void;
+  /** Open a visit quote's source (CUL-3033). Absent, the quotes still render. */
+  onOpenVisitQuote?: (quote: AskVisitQuote) => void;
 }
 
-export function AskAnswerCard({ body, petName, onAsk, onTapThrough }: Props) {
+const NO_OPEN = () => undefined;
+
+export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQuote = NO_OPEN }: Props) {
   const prov = body.provenance;
   const trialWindowOffered = useHistoryTrialOffered(tapThroughNeedsTrialWindow(prov?.tapThrough));
   const reach: AskHistoryReach = { trialWindowOffered };
@@ -75,6 +81,10 @@ export function AskAnswerCard({ body, petName, onAsk, onTapThrough }: Props) {
             <Text style={styles.readLineText}>{body.readLine}</Text>
           </View>
         ) : null}
+
+        {/* A visit's quotes and fixed lines (CUL-3033), server-drawn, each quote opening its
+            source. Every line renders: a fixed line can be the only call instruction shown. */}
+        {body.visit ? <AskVisitBlock block={body.visit} onOpenQuote={onOpenVisitQuote} /> : null}
 
         {body.component ? <AskAnswerComponent descriptor={body.component} /> : null}
 

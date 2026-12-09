@@ -88,6 +88,33 @@ export interface AskAnswerBody {
    *  next request so a follow-up in the same conversation doesn't commit a second (D9). */
   conversationCredited: boolean;
   generalMode: boolean;
+  /** CUL-3033: what the server drew from a visit's stored summary (Ask spec §6.6), verbatim and
+   *  dated, each quote opening its source. Absent or null when no visit was read this turn. */
+  visit?: AskVisitBlock | null;
+}
+
+/** Where a visit quote came from, as the server sent it (`supabase/functions/ask/visits.ts`
+ *  `VisitPointer`). Ask never quotes paperwork, so a file pointer never arrives. */
+export type AskVisitPointer =
+  | { source: 'notes'; visit_id: string; start?: number; end?: number }
+  | { source: 'question'; visit_id: string; question_id: string };
+
+export type AskVisitLineKind = 'call' | 'decided' | 'found' | 'question';
+
+/** One quote, word for word, with its visit's date. `pointer` is null only when the server sent
+ *  one this client cannot read: the quote still renders, it just cannot open (never dropped). */
+export interface AskVisitQuote {
+  visitedOn: string;
+  visitedLabel: string;
+  kind: AskVisitLineKind;
+  quote: string;
+  pointer: AskVisitPointer | null;
+}
+
+export interface AskVisitBlock {
+  quotes: AskVisitQuote[];
+  /** Fixed lines drawn by the server (call pointers, the caveat, withheld, a later visit). */
+  notes: string[];
 }
 
 /** The cap-reached body (§9.3). `grain` = which counter tripped; `cap` = its period. */
@@ -148,12 +175,30 @@ export async function askQuestion(params: {
         timezone: getDeviceTimezone(),
         unsent_rows: unsentRows,
         refused_rows: refusedRows,
+        // CUL-3033: this client draws the answer's visit block (quotes, then every fixed line), so
+        // the server may offer its visit tool (Ask spec §6.6's gate; still behind ask_visit_recall).
+        // Said only while this phone has the summary on too: a quote opens the summary's source
+        // screen, which a phone with the flag off draws as a way back and nothing else.
+        renders_visit: visitSummaryOnNow(),
       },
     });
     if (error) return { ok: false, error: error.message };
     return parseAskResponse(data);
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** The phone's own `visit_summary` flag, read lazily (as lib/pdf.ts does: the hook module pulls
+ *  the auth store into every importer). A module that cannot load reads as off: Ask then answers
+ *  as it did before visit recall, never with a quote that opens nothing. */
+function visitSummaryOnNow(): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { allowlistFlagNow } = require('../hooks/useAppConfig') as typeof import('../hooks/useAppConfig');
+    return allowlistFlagNow('visit_summary');
+  } catch {
+    return false;
   }
 }
 
@@ -207,7 +252,53 @@ function coerceAnswerBody(d: Record<string, unknown>): AskAnswerBody {
     followups,
     conversationCredited: d.conversationCredited === true,
     generalMode: d.generalMode === true,
+    visit: coerceVisitBlock(d.visit),
   };
+}
+
+const VISIT_KINDS: readonly AskVisitLineKind[] = ['call', 'decided', 'found', 'question'];
+
+/** The visit block, kept whole. A line the server drew is never dropped for a bad field: a quote
+ *  with no readable pointer renders as text, an unknown kind reads as a call line (the louder heading). Only a quote
+ *  with no words is skipped, since there is nothing to show. Exported for unit tests. */
+export function coerceVisitBlock(v: unknown): AskVisitBlock | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const quotes: AskVisitQuote[] = [];
+  for (const raw of Array.isArray(o.quotes) ? (o.quotes as unknown[]) : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const q = raw as Record<string, unknown>;
+    if (typeof q.quote !== 'string' || q.quote.length === 0) continue;
+    quotes.push({
+      visitedOn: typeof q.visitedOn === 'string' ? q.visitedOn : '',
+      visitedLabel: typeof q.visitedLabel === 'string' ? q.visitedLabel : '',
+      kind: VISIT_KINDS.includes(q.kind as AskVisitLineKind) ? (q.kind as AskVisitLineKind) : 'call',
+      quote: q.quote,
+      pointer: coerceVisitPointer(q.pointer),
+    });
+  }
+  const notes = Array.isArray(o.notes)
+    ? (o.notes as unknown[]).filter((n): n is string => typeof n === 'string' && n.length > 0)
+    : [];
+  return quotes.length > 0 || notes.length > 0 ? { quotes, notes } : null;
+}
+
+function coerceVisitPointer(p: unknown): AskVisitPointer | null {
+  if (!p || typeof p !== 'object') return null;
+  const o = p as Record<string, unknown>;
+  if (typeof o.visit_id !== 'string' || o.visit_id.length === 0) return null;
+  if (o.source === 'notes') {
+    return {
+      source: 'notes',
+      visit_id: o.visit_id,
+      ...(typeof o.start === 'number' ? { start: o.start } : {}),
+      ...(typeof o.end === 'number' ? { end: o.end } : {}),
+    };
+  }
+  if (o.source === 'question' && typeof o.question_id === 'string' && o.question_id.length > 0) {
+    return { source: 'question', visit_id: o.visit_id, question_id: o.question_id };
+  }
+  return null;
 }
 
 function coerceComponent(c: unknown): AskComponentDescriptor | null {
@@ -411,6 +502,7 @@ export function buildOfflineDeflection(petName: string): AskAnswerBody {
     provenance: null,
     safetyLead: null,
     readLine: null,
+    visit: null,
     followups: [RUNDOWN_CTA],
     conversationCredited: false,
     generalMode: false,

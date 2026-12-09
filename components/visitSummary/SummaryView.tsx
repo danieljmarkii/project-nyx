@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
-import { ChevronRight } from 'lucide-react-native';
+import { StyleSheet, View } from 'react-native';
 import { theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { SectionLabel } from '../ui/SectionLabel';
@@ -10,13 +9,16 @@ import {
   CARD_UPDATE,
   DELETE_SUMMARY,
   LINE_FROM_NOTES,
+  LINE_FROM_QUESTION,
   LINE_YOU_NOTED,
   PAGES_NOT_READ,
+  SUMMARY_SECTION,
 } from '../../constants/visitSummaryCopy';
 import { quotedWords, type DrawnSummary, type OpenedLine, type SummaryPointer } from '../../lib/visitSummaryModel';
 
 export type { OpenedLine } from '../../lib/visitSummaryModel';
 import { cardHeadline, tallySpoken, tallyText } from './summaryText';
+import { QuoteLine } from './QuoteLine';
 
 // The summary itself (round 6: C2 to C4, E2, E9; spec §4.2, R4, I3).
 //
@@ -43,13 +45,9 @@ export interface SummaryViewProps {
   onUpdate?: () => void;
 }
 
-const SECTION = {
-  call: 'When to call',
-  found: 'What you noted the vet found',
-  decided: 'What you noted the vet decided',
-  questions: 'Your questions',
-  noted: 'You noted',
-} as const;
+// The headings live in the copy file so Ask's quote (CUL-3033) opens its source under the same
+// words the summary draws.
+const SECTION = SUMMARY_SECTION;
 
 export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, onAddNotes, onUpdate }: SummaryViewProps) {
   const callCount = summary.calls.length + summary.scan.length;
@@ -66,7 +64,7 @@ export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, o
       {callCount > 0 ? (
         <Section title={SECTION.call} count={callCount} testID="summary-section-call" attention>
           {summary.calls.map((l, i) => (
-            <LineButton
+            <QuoteLine
               key={`call-${i}`}
               text={`“${l.text}”`}
               label={l.label}
@@ -77,7 +75,7 @@ export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, o
             />
           ))}
           {summary.scan.map((s, i) => (s.pointer ? (
-            <LineButton
+            <QuoteLine
               key={`scan-${i}`}
               text={s.text}
               note={fromWhere(s.pointer)}
@@ -97,7 +95,7 @@ export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, o
       {summary.questions.length > 0 ? (
         <Section title={SECTION.questions} count={summary.questions.length} testID="summary-section-questions">
           {summary.questions.map((q, i) => (
-            <LineButton
+            <QuoteLine
               key={q.question_id}
               text={q.text}
               note={`${LINE_YOU_NOTED} ${q.answer}`}
@@ -171,7 +169,7 @@ export function SummaryHero({ summary, eyebrow }: { summary: DrawnSummary; eyebr
 
 function fromWhere(p: SummaryPointer): string {
   if (p.source === 'notes') return LINE_FROM_NOTES;
-  if (p.source === 'question') return 'Your question';
+  if (p.source === 'question') return LINE_FROM_QUESTION;
   return typeof p.page === 'number' ? `The file, page ${p.page}` : 'The file';
 }
 
@@ -214,7 +212,7 @@ function LineSection({ title, lines, onOpenLine, idPrefix, notes = [] }: {
         <ThemedText key={n} variant="note" style={styles.muted} testID={`summary-file-note-${idPrefix}`}>{n}</ThemedText>
       ))}
       {lines.map((l, i) => (
-        <LineButton
+        <QuoteLine
           key={`${idPrefix}-${i}`}
           text={`“${l.text}”`}
           label={l.label}
@@ -227,32 +225,6 @@ function LineSection({ title, lines, onOpenLine, idPrefix, notes = [] }: {
     </Section>
   );
 }
-
-function LineButton({ text, label, note, spoken, onPress, testID }: {
-  text: string; label?: string; note: string; spoken: string; onPress: () => void; testID: string;
-}) {
-  return (
-    <TouchableOpacity
-      onPress={onPress}
-      style={styles.line}
-      accessibilityRole="button"
-      accessibilityLabel={spoken}
-      testID={testID}
-    >
-      <View style={styles.lineText}>
-        {label ? <ThemedText variant="bodyStrong" style={styles.lineLabel}>{label}</ThemedText> : null}
-        <ThemedText variant="body" style={styles.lineWords}>{text}</ThemedText>
-        <ThemedText variant="note" style={styles.muted}>{note}</ThemedText>
-      </View>
-      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <ChevronRight size={CHEVRON_SIZE} color={theme.colorTextTertiary} strokeWidth={2} />
-      </View>
-    </TouchableOpacity>
-  );
-}
-
-/** The row chevron's size, as the visit page's own rows draw it. */
-const CHEVRON_SIZE = 18;
 
 const styles = StyleSheet.create({
   wrap: {
@@ -291,26 +263,6 @@ const styles = StyleSheet.create({
   },
   count: {
     color: theme.colorTextSecondary,
-  },
-  line: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.space1,
-    minHeight: theme.hitTarget,
-    paddingVertical: theme.space1,
-    borderTopWidth: 1,
-    borderTopColor: theme.colorBorder,
-  },
-  lineText: {
-    flex: 1,
-    minWidth: 0,
-    gap: theme.spaceMicro,
-  },
-  lineLabel: {
-    color: theme.colorTextPrimary,
-  },
-  lineWords: {
-    color: theme.colorTextPrimary,
   },
   fixed: {
     color: theme.colorTextPrimary,

@@ -200,6 +200,7 @@ export function summaryEyebrow(dateShort: string, vet: string | null): string {
   return vet ? `${dateShort} · ${vet} · in short` : `${dateShort} · in short`;
 }
 export const LINE_FROM_NOTES = 'Your notes';
+export const LINE_FROM_QUESTION = 'Your question';
 export const LINE_YOU_NOTED = 'You noted:';
 export const ADD_WHAT_VET_SAID = 'Add what the vet said';
 export const DELETE_SUMMARY = 'Delete this summary';
@@ -216,6 +217,16 @@ export const SOURCE_IN_YOUR_WORDS = 'In your words';
 export function sourceNotesTitle(dateShort: string): string {
   return `Your notes from ${dateShort}`;
 }
+/** The summary's section headings (SummaryView), also the source screen's "The summary says
+ *  {heading}:" for a quote opened from Ask (CUL-3033). */
+export const SUMMARY_SECTION = {
+  call: 'When to call',
+  found: 'What you noted the vet found',
+  decided: 'What you noted the vet decided',
+  questions: 'Your questions',
+  noted: 'You noted',
+} as const;
+
 export const SOURCE_SAYS = 'The summary says';
 export const SOURCE_SAYS_EARLIER = 'The earlier summary says';
 export const SOURCE_MARKED = 'The marked words are where that line came from.';
