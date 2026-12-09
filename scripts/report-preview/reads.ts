@@ -164,7 +164,10 @@ export const READS: readonly ReadSpec[] = [
       // CUL-2770 — vet_visit_id names a course's source on the report. The harness exports no
       // vet_contacts_enabled row (export.sql reads engines_v3_% keys only), so it renders the
       // flag-off report and the contacts pull is never made here.
-      'status, ended_at, vet_visit_id, medication_items(is_prescription, strength)',
+      // Visit summary PR-15 (CUL-3036): visit_origin is read only under engines_v3_visit_origin.
+      // export.sql does not dump it (its query is pinned behind an rls-privacy-reviewer pass), so a
+      // dumped row carries none: null, the shipped report.
+      'status, ended_at, vet_visit_id, visit_origin, medication_items(is_prescription, strength)',
     order: NEWEST,
     preApplied: [PET],
     single: false,
