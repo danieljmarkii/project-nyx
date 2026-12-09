@@ -127,8 +127,15 @@ export interface VisitRecallResult {
   notes: string[]
   /** The call pointers (paperwork, notes, noted answers). The OWNER's only: they are worked out
    *  from words the owner may have left out of the summary, so they never reach the model
-   *  (rls-privacy-reviewer pass 2). Rendered first in the block. */
-  pointers?: string[]
+   *  (rls-privacy-reviewer pass 2). Rendered first in the block, each a door to its visit's
+   *  summary (CUL-3064). */
+  pointers?: VisitCallPointer[]
+}
+
+/** A call pointer: its fixed line, word for word, and the visit whose summary it opens. */
+export interface VisitCallPointer {
+  visit_id: string
+  text: string
 }
 
 // ── Pure ────────────────────────────────────────────────────────────────────────────────
@@ -310,8 +317,11 @@ export interface VisitQuote {
 
 export interface VisitBlock {
   quotes: VisitQuote[]
-  /** The fixed lines of every visit read this turn, in order, deduplicated. */
+  /** The fixed lines of every visit read this turn, in order, deduplicated. A call pointer's text
+   *  stays here too, so an app without CUL-3064 still renders every call line as plain text. */
   notes: string[]
+  /** Which of `notes` open a visit's summary (CUL-3064): each pointer's text is one of them. */
+  pointers: VisitCallPointer[]
 }
 
 /** Built by the server from the captured results and the ids the model picked. Every call quote
@@ -342,8 +352,16 @@ export function buildVisitBlock(results: readonly VisitRecallResult[], pickedIds
   }
   const caveats = [...new Set(quotes.map((q) => q.visitedLabel))]
     .map((d) => VISIT_COPY.caveat(d, petName))
-  const notes = [...new Set([...results.flatMap((r) => r.pointers ?? []), ...caveats, ...results.flatMap((r) => r.notes)])]
-  return { quotes, notes }
+  const pointers: VisitCallPointer[] = []
+  const seenPointer = new Set<string>()
+  for (const p of results.flatMap((r) => r.pointers ?? [])) {
+    const key = `${p.visit_id}\u0000${p.text}`
+    if (seenPointer.has(key)) continue
+    seenPointer.add(key)
+    pointers.push(p)
+  }
+  const notes = [...new Set([...pointers.map((p) => p.text), ...caveats, ...results.flatMap((r) => r.notes)])]
+  return { quotes, notes, pointers }
 }
 
 // ── The read (the caller's own client, RLS; never the service role) ─────────────────────
@@ -488,13 +506,13 @@ export async function readVisitRecall(
     const q = assembleQuestions(bookingsPull.rows, visitText.questions)
     // I4 on the visit's current words, whatever the summary's state: answers are never quoted.
     const answers = q.questions.map((x) => x.answer).filter((a): a is string => typeof a === 'string')
-    const pointerNotes = (calls: readonly AskVisitLine[], paperworkCall: boolean, screenedCall = false): string[] => {
+    const pointerNotes = (calls: readonly AskVisitLine[], paperworkCall: boolean, screenedCall = false): VisitCallPointer[] => {
       const p = callPointers(notesText, answers, calls)
       return [
         ...(paperworkCall ? [VISIT_COPY.paperwork(label)] : []),
         ...(p.notes || screenedCall ? [VISIT_COPY.notesCall(label)] : []),
         ...(p.answers ? [VISIT_COPY.answerCall(label)] : []),
-      ]
+      ].map((text) => ({ visit_id: target.id, text }))
     }
     const whole = projectLines(stored, target.id)
     const outOfDate = (): VisitRecallResult => ({
