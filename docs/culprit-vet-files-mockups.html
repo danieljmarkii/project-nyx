@@ -268,12 +268,287 @@
   /* the divider that hands off to the shipped rounds below */
   .superseded { margin-top: clamp(50px, 8vw, 84px); text-align: center; border-top: 1px dashed var(--line); padding-top: 24px; }
   .super-note { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-faint); background: var(--line-soft); border-radius: 999px; padding: 5px 13px; }
+
+  /* ============================================================
+     ROUND 4 — every PDF in an entry, reachable (CUL-3075).
+     Frames are a real 390pt phone at 1:1 (Principle 9's fold),
+     not the 300px reference phones the earlier rounds used.
+     ============================================================ */
+  .bleed { width: min(1290px, calc(100vw - 32px)); position: relative; left: 50%; transform: translateX(-50%); }
+  .rail-3 { grid-template-columns: repeat(auto-fit, minmax(min(390px, 100%), 1fr)); align-items: start; }
+  .phone.r4 { width: 390px; border-radius: 44px; }
+  .phone.r4 .ph-screen { padding: 14px 16px 18px; min-height: 0; gap: 14px; }
+  .r4-status { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: var(--a-text); padding: 2px 10px 0; }
+  .r4-head { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; height: 44px; }
+  .r4-head .back { color: var(--a-text2); font-size: 22px; line-height: 1; }
+  .r4-head .t { text-align: center; font-size: 17px; font-weight: 600; letter-spacing: -.2px; }
+  .r4-head .more { text-align: right; color: var(--a-text2); font-size: 18px; letter-spacing: 1px; }
+  .r4-hero { height: 190px; border-radius: 16px; border: 1px solid var(--a-border); background: var(--a-surface); box-shadow: var(--a-shadow); position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+  .r4-hero .glyph { width: 30px; height: 38px; border: 1.5px solid var(--a-text3); border-radius: 4px; position: relative; }
+  .r4-hero .glyph::before { content: ""; position: absolute; left: 6px; right: 6px; top: 9px; height: 1.5px; background: var(--a-text3); box-shadow: 0 6px 0 var(--a-text3), 0 12px 0 var(--a-text3); }
+  .r4-hero .badge { font-size: 11px; font-weight: 600; letter-spacing: .4px; color: var(--a-text2); }
+  .r4-hero .open { margin-top: 4px; font-size: 13px; font-weight: 600; color: var(--a-accent-ink); background: var(--a-accent-light); border-radius: 999px; padding: 6px 14px; }
+  .r4-hero.photo { background: #fff; }
+  .r4-hero.photo .paper { position: absolute; inset: 16px 22px; background: repeating-linear-gradient(180deg, #EDEDED 0 2.5px, transparent 2.5px 11px); }
+  .r4-hero.photo .open { position: absolute; right: 10px; bottom: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+  .r4-hero .dots { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 5px; }
+  .r4-hero .dots i { width: 5px; height: 5px; border-radius: 999px; background: var(--a-border-strong); }
+  .r4-hero .dots i.on { background: var(--a-text); }
+  .r4-hero .which { position: absolute; left: 12px; top: 10px; font-size: 11px; font-weight: 600; letter-spacing: .3px; color: var(--a-text2); background: var(--a-subtle); border: 1px solid var(--a-border); border-radius: 999px; padding: 3px 9px; }
+  /* A — the pager: the next file peeks in from the right edge */
+  .pager { position: relative; height: 190px; }
+  .pager .r4-hero { position: absolute; inset: 0 26px 0 0; }
+  .pager .peek { position: absolute; top: 10px; bottom: 10px; right: -16px; width: 34px; border-radius: 14px 0 0 14px; border: 1px solid var(--a-border); border-right: 0; background: var(--a-surface); }
+  .pager .dots-big { position: absolute; left: 50%; transform: translateX(-50%); bottom: -22px; display: flex; gap: 10px; }
+  .pager .dots-big i { width: 8px; height: 8px; border-radius: 999px; background: var(--a-border-strong); }
+  .pager .dots-big i.on { background: var(--a-text); }
+  .r4-title { font-size: 22px; font-weight: 600; letter-spacing: -.3px; line-height: 1.2; }
+  .r4-file { font-size: 13px; color: var(--a-text3); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .r4-meta { background: var(--a-surface); border: 1px solid var(--a-border); border-radius: 16px; box-shadow: var(--a-shadow); }
+  .r4-meta .row { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 14px; font-size: 15px; }
+  .r4-meta .row + .row { border-top: 1px solid var(--a-border); }
+  .r4-meta .k { width: 78px; flex: none; font-size: 13px; color: var(--a-text3); }
+  .r4-meta .v { flex: 1; }
+  .r4-meta .v.link { color: var(--a-accent-ink); }
+  .r4-meta .chev { color: var(--a-text-dis); }
+  .r4-send { margin-top: 4px; border-radius: 12px; background: var(--a-accent); color: #fff; font-size: 15px; font-weight: 600; text-align: center; padding: 15px; }
+  /* B — the files list */
+  .files { background: var(--a-surface); border: 1px solid var(--a-border); border-radius: 16px; box-shadow: var(--a-shadow); overflow: hidden; }
+  .files-h { font-size: 11px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--a-text3); padding: 11px 14px 4px; }
+  .frow { display: flex; align-items: center; gap: 11px; min-height: 56px; padding: 8px 14px; position: relative; }
+  .frow + .frow { border-top: 1px solid var(--a-border); }
+  .frow.on::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--a-accent); }
+  .fico { width: 30px; height: 38px; border-radius: 5px; border: 1px solid var(--a-border-strong); background: #fff; flex: none; position: relative; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 3px; }
+  .fico::before { content: ""; position: absolute; inset: 6px 6px 15px; background: repeating-linear-gradient(180deg, #E4E4E4 0 1.5px, transparent 1.5px 5px); }
+  .fico b { position: relative; font-size: 7.5px; font-weight: 700; letter-spacing: .04em; color: var(--a-text2); background: var(--a-subtle); border-radius: 3px; padding: 0 3px; }
+  .fico.photo { background: linear-gradient(160deg, rgba(0,194,168,.12), transparent 60%), #fff; }
+  .fmain { flex: 1; min-width: 0; }
+  .flabel { font-size: 15px; font-weight: 600; letter-spacing: -.1px; }
+  .fname { font-size: 13px; color: var(--a-text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+  .fstate { font-size: 11px; font-weight: 600; color: var(--a-accent-ink); }
+  .fopen { font-size: 13px; font-weight: 600; color: var(--a-accent-ink); background: var(--a-accent-light); border-radius: 999px; padding: 6px 13px; flex: none; }
+  /* the summary screen (C, and the landing) */
+  .sum-h { font-size: 24px; font-weight: 600; letter-spacing: -.3px; line-height: 1.2; }
+  .sum-sub { font-size: 13px; color: var(--a-text3); margin-top: 3px; }
+  .sum-sec { border-radius: 16px; background: var(--a-surface); border: 1px solid var(--a-border); padding: 12px 14px; }
+  .sum-sec.attn { border-left: 3px solid var(--a-symptom); }
+  .sum-sec-h { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--a-text2); margin-bottom: 4px; }
+  .qline { display: flex; gap: 10px; align-items: center; padding: 10px 0; }
+  .qline + .qline { border-top: 1px solid var(--a-border); }
+  .qline .q { flex: 1; font-size: 15px; line-height: 1.38; }
+  .qline .from { display: block; font-size: 12px; color: var(--a-text3); margin-top: 3px; }
+  .qline .chev { color: var(--a-text-dis); font-size: 18px; }
+  .qline.new { background: var(--a-accent-light); margin: 0 -14px; padding: 10px 14px; }
+  .qline.tap { outline: 2px solid var(--a-accent); outline-offset: -2px; border-radius: 10px; margin: 0 -8px; padding: 10px 8px; }
+  .muted-note { font-size: 13px; color: var(--a-text3); line-height: 1.4; padding: 4px 0; }
+  .flow-arrow { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-faint); text-align: center; }
+  .callout { font-size: 12px; line-height: 1.45; color: var(--a-accent-ink); background: var(--a-accent-light); border-radius: 10px; padding: 8px 11px; }
+  .brief { border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 12px; background: var(--panel); padding: 16px 18px; margin-top: 28px; font-size: 14px; color: var(--ink-soft); line-height: 1.6; }
+  .brief b { color: var(--ink); }
+  .brief ul { margin: 6px 0 0; padding-left: 20px; }
+  .r3-head { margin-top: 0; }
 </style>
 
 <div class="wrap">
-  <p class="eyebrow">Culprit · design review · B-478 Vet Files · round 3</p>
-  <h1 class="title serif">Vet Files — the populated-state pass</h1>
-  <p class="lede">The feature shipped and works: capture, detail, share and soft-delete are all sound. But the PM flagged the lived-in surfaces as <b>underwhelming</b> — and they are. The reason is specific: the states nobody drew are the ones every owner meets first — a library holding <b>one document</b>. Round 3 redesigns exactly those two frames — the profile card and the library at n=1 — and leaves everything ruled in rounds 1–2 untouched below. Real content throughout: Nyx, one prescription PDF, Jul 30 — the PM’s own screen.</p>
+  <p class="eyebrow">Culprit · design review · Vet Files · round 4 · every PDF in an entry</p>
+  <h1 class="title serif">Two PDFs in one entry. The owner can open one.</h1>
+  <p class="lede">An entry can hold two PDFs: the discharge summary and the lab results the clinic sent beside it. The document screen only ever shows the first. A summary line from the second PDF now opens it, but an owner who comes in from Vet Files, or from a line that just says <i>check the paper</i>, has no way to reach PDF 2. Round 4 draws three ways to fix that, side by side, on a real 390pt phone. Real content throughout: Nyx, the Dec 4 visit at Lakeview. Round 3 is shipped and sits below as reference; rounds 1–2 below that.</p>
+
+  <div class="ledger">
+    <div class="ledger-h">What round 4 draws, and the principle under each call</div>
+    <div class="ledger-row"><span class="ledger-who">Gap</span><div><b>The dots look like a pager and are paint.</b> The hero draws one dot per file, but they don't respond to touch, and a PDF never reaches the photo viewer that moves them. So PDF 2 exists on the screen as a grey dot and nothing else. The summary tells the owner to check a paper the app won't show them.</div></div>
+    <div class="ledger-row"><span class="ledger-who">B · rec</span><div><b>Name every file, and open each in one tap.</b> A short <b>Files in this entry</b> list under the title, one row per file, labelled <b>PDF 1</b> and <b>PDF 2</b>, the same words the summary already uses, each carrying its own filename. Nothing to discover, nothing to swipe. <i>Zero decisions at the moment of need</i> (Principle 1): the owner holding the summary sees “PDF 2” on both screens.</div></div>
+    <div class="ledger-row"><span class="ledger-who">A</span><div><b>Page the hero between files.</b> Familiar, and it costs no extra space. But there are no PDF thumbnails (D5), so both pages of the pager are the same glyph. The only difference is a label and a swipe nobody knows to try.</div></div>
+    <div class="ledger-row"><span class="ledger-who">C</span><div><b>Give each PDF its own check line in the summary.</b> It fixes the summary route and only that: an owner opening the entry from Vet Files is still stuck. It also adds a line to <i>When to call</i> for every extra PDF. A companion to B at most, never a substitute.</div></div>
+    <div class="ledger-row"><span class="ledger-who">Hold</span><div><b>A one-PDF entry, and a photo-only entry, don't change.</b> The list renders only when an entry holds a PDF <i>and</i> another file. A three-page photo still swipes in the photo viewer as it does today.</div></div>
+  </div>
+
+  <!-- ═══════════════ R4a · THE OPTIONS ═══════════════ -->
+  <section>
+    <p class="sec-eyebrow">R4a · The entry as shipped, then the three ways in</p>
+    <h2 class="serif">Where is PDF 2?</h2>
+    <p class="sec-lede">Same entry in every frame: <b>Discharge papers</b>, Dec 4, two PDFs. <i>discharge-nyx.pdf</i> (5 pages) is PDF 1; <i>lab-results-dec4.pdf</i> (3 pages) is PDF 2.</p>
+
+    <div class="rail" style="margin-top:30px; grid-template-columns:minmax(0,1fr)">
+      <div class="opt">
+        <span class="ba-lab was"><span class="dot"></span>Shipped today</span>
+        <div class="phone r4"><div class="ph-screen">
+          <div class="r4-status"><span>9:41</span><span>●●●</span></div>
+          <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
+          <div class="r4-hero"><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span><div class="dots"><i class="on"></i><i></i></div></div>
+          <div><div class="r4-title">Discharge papers</div><div class="r4-file">discharge-nyx.pdf</div></div>
+          <div class="r4-meta">
+            <div class="row"><span class="k">Type</span><span class="v"><span class="kind">Discharge</span></span><span class="chev">›</span></div>
+            <div class="row"><span class="k">Date</span><span class="v">Dec 4, 2026</span><span class="chev">›</span></div>
+            <div class="row"><span class="k">Vet visit</span><span class="v link">Dec 4 · Lakeview Animal Clinic</span><span class="chev">›</span></div>
+          </div>
+          <div class="r4-send">Send page 1 of 2</div>
+        </div></div>
+        <div class="opt-cap"><span class="k">The gap <span class="tag guard">PDF 2 unreachable</span></span><p>Two dots, neither tappable. Open always opens PDF 1. “Send page 1 of 2” calls PDF 2 a <i>page</i>, and nothing on screen says what it is or how to reach it.</p></div>
+      </div>
+    </div>
+
+    <div class="bleed">
+      <div class="rail rail-3" style="margin-top:44px">
+        <!-- A -->
+        <div class="opt">
+          <div class="phone r4"><div class="ph-screen">
+            <div class="r4-status"><span>9:41</span><span>●●●</span></div>
+            <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
+            <div class="pager">
+              <div class="r4-hero"><span class="which">PDF 1 of 2</span><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span></div>
+              <div class="peek"></div>
+              <div class="dots-big"><i class="on"></i><i></i></div>
+            </div>
+            <div style="margin-top:14px"><div class="r4-title">Discharge papers</div><div class="r4-file">discharge-nyx.pdf</div></div>
+            <div class="r4-meta">
+              <div class="row"><span class="k">Type</span><span class="v"><span class="kind">Discharge</span></span><span class="chev">›</span></div>
+              <div class="row"><span class="k">Date</span><span class="v">Dec 4, 2026</span><span class="chev">›</span></div>
+              <div class="row"><span class="k">Vet visit</span><span class="v link">Dec 4 · Lakeview Animal Clinic</span><span class="chev">›</span></div>
+            </div>
+            <div class="r4-send">Send PDF 1 of 2</div>
+          </div></div>
+          <div class="opt-cap"><span class="k">A · The hero pages between files <span class="tag open">option, drawn for the decision</span></span><p>Swipe the hero, or tap a dot (now real, 44pt targets), to put PDF 2 on screen; the filename line and Send follow. <b>Against it:</b> with no PDF thumbnails (D5) both pages are the same glyph, so the label is the only difference, and the swipe is a gesture the owner has to guess.</p></div>
+        </div>
+
+        <!-- B -->
+        <div class="opt">
+          <div class="phone r4"><div class="ph-screen">
+            <div class="r4-status"><span>9:41</span><span>●●●</span></div>
+            <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
+            <div class="r4-hero"><span class="which">PDF 1 of 2</span><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span></div>
+            <div class="r4-title">Discharge papers</div>
+            <div class="files">
+              <div class="files-h">2 files in this entry</div>
+              <div class="frow on"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 1 <span class="fstate">· on screen</span></div><div class="fname">discharge-nyx.pdf · 5 pages</div></div><span class="fopen">Open</span></div>
+              <div class="frow"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 2</div><div class="fname">lab-results-dec4.pdf · 3 pages</div></div><span class="fopen">Open</span></div>
+            </div>
+            <div class="r4-meta">
+              <div class="row"><span class="k">Type</span><span class="v"><span class="kind">Discharge</span></span><span class="chev">›</span></div>
+              <div class="row"><span class="k">Date</span><span class="v">Dec 4, 2026</span><span class="chev">›</span></div>
+              <div class="row"><span class="k">Vet visit</span><span class="v link">Dec 4 · Lakeview Animal Clinic</span><span class="chev">›</span></div>
+            </div>
+            <div class="r4-send">Send PDF 1 of 2</div>
+          </div></div>
+          <div class="opt-cap"><span class="k">B · Files in this entry <span class="tag rec">team recommendation</span></span><p>One row per file, labelled the way the summary labels them, each with <b>its own</b> filename (the line under the title moves into the rows, so a second file never wears the first one’s name). Tapping a row opens that file and puts it on screen, so the hero, its label and Send all follow it. Rows are 56pt and read as “Open PDF 2, lab-results-dec4.pdf” to VoiceOver.</p></div>
+        </div>
+
+        <!-- C -->
+        <div class="opt">
+          <div class="phone r4"><div class="ph-screen">
+            <div class="r4-status"><span>9:41</span><span>●●●</span></div>
+            <div class="r4-head"><span class="back">‹</span><span class="t"></span><span class="more"></span></div>
+            <div><div class="sum-h">What the vet said</div><div class="sum-sub">Dec 4 · Lakeview Animal Clinic</div></div>
+            <div class="sum-sec attn">
+              <div class="sum-sec-h"><span>When to call</span><span>3</span></div>
+              <div class="qline"><div class="q">“Call us if she vomits more than twice in a day.”<span class="from">The file, page 1</span></div><span class="chev">›</span></div>
+              <div class="qline"><div class="q">Check Discharge papers for when to call.<span class="from">The file</span></div><span class="chev">›</span></div>
+              <div class="qline new"><div class="q">Check PDF 2 of Discharge papers for when to call.<span class="from">PDF 2</span></div><span class="chev">›</span></div>
+            </div>
+            <div class="sum-sec">
+              <div class="sum-sec-h"><span>From Discharge papers</span><span></span></div>
+              <div class="muted-note">PDF 2: Pages 2 and 3 could not be checked for when to call. Check it against the paper.</div>
+            </div>
+          </div></div>
+          <div class="opt-cap"><span class="k">C · A check line per PDF <span class="tag open">companion, not a fix</span></span><p>The highlighted line is new: each PDF in an entry gets its own check line, pointing at that PDF. It closes the summary route and nothing else: an owner who opens the entry from Vet Files still can’t reach PDF 2. It also makes <i>When to call</i> one line longer for every extra PDF, which is noise where Principle 3 wants the loudest section the shortest.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════ R4b · B IN EVERY STATE ═══════════════ -->
+  <section>
+    <p class="sec-eyebrow">R4b · The recommendation, in the states it has to survive</p>
+    <h2 class="serif">The list appears only when there is something to choose</h2>
+    <p class="sec-lede">A one-PDF entry stays exactly as shipped. A photo followed by a PDF gets the list, with the PDF drawn as a PDF once it’s on screen. And a summary line from PDF 2 lands with PDF 2 on screen and named.</p>
+
+    <div class="bleed">
+      <div class="rail rail-3" style="margin-top:30px">
+        <!-- one PDF -->
+        <div class="opt">
+          <div class="phone r4"><div class="ph-screen">
+            <div class="r4-status"><span>9:41</span><span>●●●</span></div>
+            <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
+            <div class="r4-hero"><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span></div>
+            <div><div class="r4-title">Senior panel — CBC &amp; chemistry</div><div class="r4-file">lakeview-labs-0714.pdf</div></div>
+            <div class="r4-meta">
+              <div class="row"><span class="k">Type</span><span class="v"><span class="kind">Lab result</span></span><span class="chev">›</span></div>
+              <div class="row"><span class="k">Date</span><span class="v">Jul 14, 2026</span><span class="chev">›</span></div>
+              <div class="row"><span class="k">Vet visit</span><span class="v link">Jul 14 · Lakeview Animal Clinic</span><span class="chev">›</span></div>
+            </div>
+            <div class="r4-send">Send this document</div>
+          </div></div>
+          <div class="opt-cap"><span class="k">One PDF · unchanged <span class="tag rec">current</span></span><p>No list, no label on the hero, the filename stays under the title, Send says “Send this document”. The common case looks exactly as it does today.</p></div>
+        </div>
+
+        <!-- photo then PDF -->
+        <div class="opt">
+          <div class="phone r4"><div class="ph-screen">
+            <div class="r4-status"><span>9:41</span><span>●●●</span></div>
+            <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
+            <div class="r4-hero"><span class="which">2 of 2 · PDF</span><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span></div>
+            <div class="r4-title">Recheck visit</div>
+            <div class="files">
+              <div class="files-h">2 files in this entry</div>
+              <div class="frow"><div class="fico photo"></div><div class="fmain"><div class="flabel">Photo</div><div class="fname">Taken Dec 4</div></div><span class="fopen">Open</span></div>
+              <div class="frow on"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF <span class="fstate">· on screen</span></div><div class="fname">bloodwork-dec4.pdf · 2 pages</div></div><span class="fopen">Open</span></div>
+            </div>
+            <div class="r4-meta">
+              <div class="row"><span class="k">Type</span><span class="v"><span class="kind">Lab result</span></span><span class="chev">›</span></div>
+              <div class="row"><span class="k">Date</span><span class="v">Dec 4, 2026</span><span class="chev">›</span></div>
+            </div>
+            <div class="r4-send">Send the PDF</div>
+          </div></div>
+          <div class="opt-cap"><span class="k">A photo, then a PDF <span class="tag rec">current</span></span><p>The entry opened on the photo; the owner tapped the PDF row. The hero now draws the PDF <i>as a PDF</i> and Open opens the PDF viewer: the hero reads the file on screen, not the entry’s first file (the photo-then-PDF instance on this issue). One PDF needs no number, so the row says “PDF”, and Send says what goes.</p></div>
+        </div>
+
+        <!-- landing -->
+        <div class="opt">
+          <div class="phone r4"><div class="ph-screen">
+            <div class="r4-status"><span>9:41</span><span>●●●</span></div>
+            <div class="r4-head"><span class="back">‹</span><span class="t"></span><span class="more"></span></div>
+            <div class="sum-sec">
+              <div class="sum-sec-h"><span>From Discharge papers</span><span></span></div>
+              <div class="qline tap"><div class="q">“Recheck bloodwork in 10 days.”<span class="from">The file, page 2</span></div><span class="chev">›</span></div>
+              <div class="muted-note">PDF 2: Pages 2 and 3 could not be checked for when to call. Check it against the paper.</div>
+            </div>
+          </div></div>
+          <div class="flow-arrow">↓ the line opens PDF 2 at page 2 · close the viewer ↓</div>
+          <div class="phone r4"><div class="ph-screen">
+            <div class="r4-status"><span>9:41</span><span>●●●</span></div>
+            <div class="r4-head"><span class="back">‹</span><span class="t">Nyx’s Vet Files</span><span class="more">···</span></div>
+            <div class="r4-hero"><span class="which">PDF 2 of 2</span><div class="glyph"></div><span class="badge">PDF</span><span class="open">Open</span></div>
+            <div class="r4-title">Discharge papers</div>
+            <div class="files">
+              <div class="files-h">2 files in this entry</div>
+              <div class="frow"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 1</div><div class="fname">discharge-nyx.pdf · 5 pages</div></div><span class="fopen">Open</span></div>
+              <div class="frow on"><div class="fico"><b>PDF</b></div><div class="fmain"><div class="flabel">PDF 2 <span class="fstate">· on screen</span></div><div class="fname">lab-results-dec4.pdf · 3 pages</div></div><span class="fopen">Open</span></div>
+            </div>
+            <div class="r4-send">Send PDF 2 of 2</div>
+          </div></div>
+          <div class="opt-cap"><span class="k">From the summary, PDF 2 <span class="tag rec">current</span></span><p>The jump itself shipped (CUL-3072): the line opens PDF 2 in the viewer at page 2. What’s new is what the owner finds on closing it: PDF 2 on screen, named, its own filename, and Send saying which file goes. The muted note’s “PDF 2” now matches a row they can tap.</p></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="brief">
+      <b>Decision brief · CUL-3075</b>
+      <ul>
+        <li><b>Deciding:</b> how an owner reaches the second PDF of an entry from its document screen.</li>
+        <li><b>Options:</b> <b>B, the Files in this entry list (recommended):</b> visible, named in the summary’s own words, one tap, and it carries each file’s own filename. <b>A, the hero pager:</b> no new space, but two identical glyphs and a hidden swipe. <b>C, a check line per PDF:</b> fixes the summary route only. A companion at most.</li>
+        <li><b>Consequence:</b> B unblocks one build row on the document screen (the list, the hero and Send reading the file on screen). It folds in the photo-then-PDF hero fix and gives CUL-3076’s per-file filenames a place to show. C stays unbuilt unless you want it too.</li>
+        <li><b>Forecast:</b> 1 row.</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="superseded">
+    <span class="super-note">Round 3 — ratified &amp; shipped 2026-08-06 · reference</span>
+  </div>
+
+  <section class="r3-head">
+    <h2 class="serif">Vet Files: the populated-state pass</h2>
+    <p class="sec-lede">The feature shipped and works: capture, detail, share and soft-delete are all sound. But the PM flagged the lived-in surfaces as <b>underwhelming</b>, and they were. The states nobody drew are the ones every owner meets first: a library holding <b>one document</b>. Round 3 redesigned the profile card and the library at n=1. Real content throughout: Nyx, one prescription PDF, Jul 30.</p>
 
   <div class="ledger">
     <div class="ledger-h">What round 3 changes — and the principle under each call</div>
@@ -282,6 +557,7 @@
     <div class="ledger-row"><span class="ledger-who">List</span><div><b>One row on a full screen is a void, not a state.</b> Principle 5 (empty states are features) extended to the <i>young</i> library: a quiet, forward-looking line names what else belongs here and offers the next add — designed space instead of accidental blankness.</div></div>
     <div class="ledger-row"><span class="ledger-who">Hold</span><div><b>The hierarchy is right — leave it.</b> Vet Files stays the quieter sibling of the Vet report: secondary button, calm type, the substrate never louder than the artifact it sits under. Round 3 lifts the card with <b>information</b>, never a louder button.</div></div>
   </div>
+  </section>
 
   <!-- ═══════════════ R3a · THE CARD ═══════════════ -->
   <section>
@@ -666,6 +942,7 @@
   </section>
 
   <div class="foot">
+    <b>Round 4 — drawn 2026-12-09 for CUL-3075; awaiting the PM’s reaction, which gates the build.</b> It touches only the document screen of an entry holding more than one file (R4a / R4b, top). Copy went through nyx-voice. <br><br>
     <b>Round 3 — ratified &amp; shipped 2026-08-06 (#602).</b> This round touched only the populated states the PM flagged as underwhelming: the profile card and the library at one document (R3a / R3b, above). The PM chose the <b>≥2-types</b> filter trigger, and all three changes are built — the card’s latest-document preview (in place of the strip), the filter’s render condition, and the library’s low-count note. Everything below is rounds 1–2, ruled and shipped, kept for reference. Copy went through nyx-voice; <b>pm-feature-review + the on-device pass are owed</b> against the built screens.
   </div>
 </div>
