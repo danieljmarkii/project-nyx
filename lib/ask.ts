@@ -111,10 +111,20 @@ export interface AskVisitQuote {
   pointer: AskVisitPointer | null;
 }
 
+/** A call pointer (CUL-3064): one of the block's fixed lines, word for word, and the visit whose
+ *  summary it opens. */
+export interface AskVisitCallPointer {
+  visitId: string;
+  text: string;
+}
+
 export interface AskVisitBlock {
   quotes: AskVisitQuote[];
   /** Fixed lines drawn by the server (call pointers, the caveat, withheld, a later visit). */
   notes: string[];
+  /** Which of `notes` open a visit's summary. A pointer's text is always also in `notes`, so a
+   *  pointer this client cannot read still renders, as text that does not open. */
+  pointers: AskVisitCallPointer[];
 }
 
 /** The cap-reached body (§9.3). `grain` = which counter tripped; `cap` = its period. */
@@ -280,7 +290,17 @@ export function coerceVisitBlock(v: unknown): AskVisitBlock | null {
   const notes = Array.isArray(o.notes)
     ? (o.notes as unknown[]).filter((n): n is string => typeof n === 'string' && n.length > 0)
     : [];
-  return quotes.length > 0 || notes.length > 0 ? { quotes, notes } : null;
+  // A pointer opens only a line the block renders: one whose text is not in `notes` is dropped,
+  // never drawn as an extra line (the server always sends the text in both).
+  const pointers: AskVisitCallPointer[] = [];
+  for (const raw of Array.isArray(o.pointers) ? (o.pointers as unknown[]) : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const p = raw as Record<string, unknown>;
+    if (typeof p.visit_id !== 'string' || p.visit_id.length === 0) continue;
+    if (typeof p.text !== 'string' || !notes.includes(p.text)) continue;
+    pointers.push({ visitId: p.visit_id, text: p.text });
+  }
+  return quotes.length > 0 || notes.length > 0 ? { quotes, notes, pointers } : null;
 }
 
 function coerceVisitPointer(p: unknown): AskVisitPointer | null {

@@ -20,6 +20,7 @@ import {
   readVisitRecall,
   statesWellOrAbsence,
   visitLabel,
+  VISIT_COPY,
   type VisitRecallResult,
 } from './visits.ts'
 import { sha256Hex } from '../summarize-visit/sources.ts'
@@ -411,7 +412,8 @@ Deno.test('read — paperwork with a call line: never quoted, a fixed line point
   const r = await readVisitRecall(client, PET, null, NOW)
   assert.equal(r.paperworkCall, true)
   assert.ok(r.lines.every((l) => !l.quote.includes('Return if vomiting')))
-  assert.match(r.pointers?.[0] ?? '', /paperwork from the visit on Sep 16 has a call instruction/)
+  assert.equal(r.pointers?.[0]?.visit_id, SEP)
+  assert.match(r.pointers?.[0]?.text ?? '', /paperwork from the visit on Sep 16 has a call instruction/)
 })
 
 Deno.test('read — any failed read is unavailable, never a quote', async () => {
@@ -485,7 +487,7 @@ Deno.test('read — a call sentence the screen withheld, or the summary filed un
     const r = await readVisitRecall(client, PET, null, NOW)
     assert.equal(r.status, 'summary')
     assert.ok(![...r.calls, ...r.lines].some((l) => l.quote === quote), quote)
-    assert.ok(r.pointers?.includes("The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."), quote)
+    assert.ok(r.pointers?.some((p) => p.visit_id === SEP && p.text === "The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."), quote)
   }
 })
 
@@ -497,7 +499,7 @@ Deno.test('read — a screened call with no scan word still points at the summar
   const { client } = fakeClient(world)
   const r = await readVisitRecall(client, PET, null, NOW)
   assert.deepEqual(r.calls, [])
-  assert.ok(r.pointers?.includes("The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."))
+  assert.ok(r.pointers?.some((p) => p.visit_id === SEP && p.text === "The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."))
   assert.ok(r.notes.includes("Some of what was written at the visit on Sep 16 isn't shown here. Open the visit's summary to read all of it."))
 })
 
@@ -518,7 +520,7 @@ Deno.test('read — a call condition in a noted answer points at the summary; ou
   const r = await readVisitRecall(client, PET, null, NOW)
   assert.equal(r.status, 'out_of_date')
   assert.deepEqual(r.calls, [])
-  assert.ok(r.pointers?.some((n) => /notes from the visit on Sep 16 have a call instruction/.test(n)))
+  assert.ok(r.pointers?.some((p) => p.visit_id === SEP && /notes from the visit on Sep 16 have a call instruction/.test(p.text)))
 })
 
 Deno.test('statesWellOrAbsence — the exam absences the spec names', () => {
@@ -548,8 +550,66 @@ Deno.test('buildVisitBlock — unknown ids render nothing; fixed lines always re
     kind: 'visit_summary', status: 'out_of_date', visitId: SEP, visitedOn: '2026-09-16', visitedLabel: 'Sep 16',
     calls: [], lines: [], paperworkCall: false, notes: ['x'],
   }
-  assert.deepEqual(buildVisitBlock([r], ['v1.L1', 'nope', 7], 'Mochi'), { quotes: [], notes: ['x'] })
+  assert.deepEqual(buildVisitBlock([r], ['v1.L1', 'nope', 7], 'Mochi'), { quotes: [], notes: ['x'], pointers: [] })
   assert.equal(buildVisitBlock([], ['v1.L1'], 'Mochi'), null)
+})
+
+// CUL-3064 (PR-12c), the row's Done when: each call pointer carries its visit id, and no pointer
+// reaches the model. Drives the real loop over the two ways a pointer is drawn: a summary whose
+// paperwork and notes hold calls Ask does not quote, and an out-of-date summary (nothing quoted).
+const PAPERWORK_CALL = 'Return if vomiting recurs'
+const SCREENED_CALL = 'Mild weight loss, recheck weight in 2 weeks.'
+async function pointerWorld(outOfDate: boolean): Promise<World> {
+  const world = await septemberWorld()
+  const notes = `${WEIGHT_FOUND} ${SCREENED_CALL}`
+  world.notes[SEP] = outOfDate ? `${notes} Changed later.` : notes
+  world.summaries[SEP] = {
+    lines: [
+      { source: 'notes', kind: 'found', quote: WEIGHT_FOUND },
+      { source: 'notes', kind: 'call', quote: SCREENED_CALL },
+      { source: 'file', kind: 'call', quote: PAPERWORK_CALL, document_id: '44444444-4444-4444-8444-444444444444', unchecked: true },
+    ],
+    manifest: await manifestFor(notes),
+  }
+  return world
+}
+
+for (const outOfDate of [false, true]) {
+  Deno.test(`CUL-3064 — ${outOfDate ? 'out of date' : 'summary'}: each call pointer carries its visit id and is absent from the model's input`, async () => {
+    const { body, sent } = await ask(await pointerWorld(outOfDate), SCRIPTS['reads the visit, quotes by id'])
+    const pointers = body.visit?.pointers ?? []
+    // Both pointers, paperwork first, each naming the visit it opens.
+    assert.deepEqual(pointers, [
+      { visit_id: SEP, text: VISIT_COPY.paperwork('Sep 16') },
+      { visit_id: SEP, text: VISIT_COPY.notesCall('Sep 16') },
+    ])
+    // The text still renders word for word from the fixed lines, first and in order, for an app
+    // that does not read `pointers`.
+    assert.deepEqual(body.visit?.notes.slice(0, 2), pointers.map((p) => p.text))
+    assert.ok(sent.length >= 2, 'the model was called and handed the visit result')
+    assert.ok(sent.some((req) => req.includes('visit_summary') && req.includes('tool_result')), 'the visit result reached the model')
+    for (const req of sent) {
+      for (const p of pointers) assert.ok(!req.includes(p.text), `pointer text sent: ${p.text}`)
+      assert.ok(!req.includes('pointers'), 'a pointers field was sent')
+      assert.ok(!req.includes(SEP), 'the visit id was sent')
+      assert.ok(!req.includes(PAPERWORK_CALL), 'the paperwork call was sent')
+      assert.ok(!req.includes(SCREENED_CALL), 'the screened call was sent')
+    }
+  })
+}
+
+Deno.test('CUL-3064 — buildVisitBlock: two visits\' pointers each keep their own id; one visit read twice draws its pointer once', () => {
+  const r = (visitId: string, label: string): VisitRecallResult => ({
+    kind: 'visit_summary', status: 'out_of_date', visitId, visitedOn: '2026-09-16', visitedLabel: label,
+    calls: [], lines: [], paperworkCall: true, notes: [],
+    pointers: [{ visit_id: visitId, text: VISIT_COPY.paperwork(label) }],
+  })
+  const b = buildVisitBlock([r(SEP, 'Sep 16'), r(NOV, 'Nov 14'), r(SEP, 'Sep 16')], [], 'Mochi')
+  assert.deepEqual(b?.pointers, [
+    { visit_id: SEP, text: VISIT_COPY.paperwork('Sep 16') },
+    { visit_id: NOV, text: VISIT_COPY.paperwork('Nov 14') },
+  ])
+  assert.deepEqual(b?.notes, [VISIT_COPY.paperwork('Sep 16'), VISIT_COPY.paperwork('Nov 14')])
 })
 
 Deno.test('visitLabel — the year only when it is not this year', () => {

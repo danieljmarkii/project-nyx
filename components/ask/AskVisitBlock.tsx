@@ -1,4 +1,5 @@
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ChevronRight } from 'lucide-react-native';
 import { theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
 import { QuoteLine } from '../visitSummary/QuoteLine';
@@ -16,13 +17,19 @@ import { askQuoteFrom } from '../../lib/askVisit';
 //
 // EACH QUOTE OPENS ITS SOURCE (R4) through PR-06's source screen, the same row the summary draws.
 // A quote whose source this client cannot read still renders, as text that does not open.
+//
+// A CALL POINTER IS A DOOR (CUL-3064). A fixed line the server marked as a call pointer opens its
+// visit's summary; its words render exactly as the plain line would. One line can be the pointer
+// of two visits on the same day, so it draws one door per visit.
 
 interface Props {
   block: AskVisitBlockBody;
   onOpenQuote: (quote: AskVisitQuote) => void;
+  /** Open a visit's summary from a call pointer (CUL-3064). */
+  onOpenSummary: (visitId: string) => void;
 }
 
-export function AskVisitBlock({ block, onOpenQuote }: Props) {
+export function AskVisitBlock({ block, onOpenQuote, onOpenSummary }: Props) {
   if (block.quotes.length === 0 && block.notes.length === 0) return null;
   return (
     <View style={styles.wrap} testID="ask-visit">
@@ -49,12 +56,33 @@ export function AskVisitBlock({ block, onOpenQuote }: Props) {
           />
         );
       })}
-      {block.notes.map((n, i) => (
-        <ThemedText key={`n-${i}`} variant="note" style={styles.fixed} testID={`ask-visit-note-${i}`}>{n}</ThemedText>
-      ))}
+      {block.notes.map((n, i) => {
+        const doors = block.pointers.filter((p) => p.text === n);
+        if (doors.length === 0) {
+          return <ThemedText key={`n-${i}`} variant="note" style={styles.fixed} testID={`ask-visit-note-${i}`}>{n}</ThemedText>;
+        }
+        return doors.map((p, j) => (
+          <TouchableOpacity
+            key={`n-${i}-${j}`}
+            onPress={() => onOpenSummary(p.visitId)}
+            style={styles.door}
+            accessibilityRole="button"
+            accessibilityLabel={n}
+            testID={`ask-visit-pointer-${i}-${j}`}
+          >
+            <ThemedText variant="note" style={styles.doorText}>{n}</ThemedText>
+            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              <ChevronRight size={CHEVRON_SIZE} color={theme.colorTextTertiary} strokeWidth={2} />
+            </View>
+          </TouchableOpacity>
+        ));
+      })}
     </View>
   );
 }
+
+/** The row chevron's size, as the quote rows draw it. */
+const CHEVRON_SIZE = 18;
 
 const styles = StyleSheet.create({
   wrap: {
@@ -75,6 +103,20 @@ const styles = StyleSheet.create({
     color: theme.colorTextSecondary,
   },
   fixed: {
+    color: theme.colorTextPrimary,
+  },
+  door: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.space1,
+    minHeight: theme.hitTarget,
+    paddingVertical: theme.space1,
+    borderTopWidth: 1,
+    borderTopColor: theme.colorBorder,
+  },
+  doorText: {
+    flex: 1,
+    minWidth: 0,
     color: theme.colorTextPrimary,
   },
 });

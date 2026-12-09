@@ -43,7 +43,7 @@ describe('parseAskResponse — the visit block (CUL-3033)', () => {
 
   it('keeps every quote and fixed line, in order, with the pointer', () => {
     const v = parse({ quotes: [quote], notes: ['A', 'B'] });
-    expect(v).toEqual({ quotes: [quote], notes: ['A', 'B'] });
+    expect(v).toEqual({ quotes: [quote], notes: ['A', 'B'], pointers: [] });
   });
 
   it('no visit read: null', () => {
@@ -52,7 +52,7 @@ describe('parseAskResponse — the visit block (CUL-3033)', () => {
   });
 
   it('a fixed line alone still arrives (a call pointer may be the only one)', () => {
-    expect(parse({ quotes: [], notes: ['The paperwork has a call instruction.'] })).toEqual({ quotes: [], notes: ['The paperwork has a call instruction.'] });
+    expect(parse({ quotes: [], notes: ['The paperwork has a call instruction.'] })).toEqual({ quotes: [], notes: ['The paperwork has a call instruction.'], pointers: [] });
   });
 
   it('a quote with an unreadable pointer is kept, with no pointer, never dropped', () => {
@@ -69,6 +69,19 @@ describe('parseAskResponse — the visit block (CUL-3033)', () => {
   it('a question pointer keeps its question id', () => {
     const p = { source: 'question', visit_id: 'v1', question_id: 'q1' };
     expect(parse({ quotes: [{ ...quote, kind: 'question', pointer: p }], notes: [] })?.quotes[0].pointer).toEqual(p);
+  });
+
+  it('CUL-3064: a call pointer keeps its visit id and its text stays a fixed line', () => {
+    const text = "The paperwork from the visit on Sep 16 has a call instruction. Open the visit's summary to read it.";
+    expect(parse({ quotes: [], notes: [text, 'B'], pointers: [{ visit_id: 'v1', text }] })).toEqual({
+      quotes: [], notes: [text, 'B'], pointers: [{ visitId: 'v1', text }],
+    });
+  });
+
+  it('CUL-3064: a pointer with no visit id, or whose text is not a fixed line, is dropped; its line still renders', () => {
+    const text = 'Open the summary.';
+    const v = parse({ quotes: [], notes: [text], pointers: [{ visit_id: '', text }, { text }, { visit_id: 'v1', text: 'Not drawn.' }, null, 'x'] });
+    expect(v).toEqual({ quotes: [], notes: [text], pointers: [] });
   });
 
   it('the offline deflection has no visit block', () => {
