@@ -214,14 +214,14 @@ function isPaged(s: Site): boolean {
  * name. A new pull ordering on something else adds it here with a reason, which is the
  * conversation this list exists to force.
  */
-// `scheduled_at` (CUL-2652): the Signal shell's appointment read, newest first, so a shortfall
-// drops the oldest bookings (and a short read is refused whole, every concern stays raised).
 /** The tables whose primary key is not `id`, with the key that makes a sort total. CUL-3032:
  *  `vet_visit_summaries` is keyed by its visit (129, one row per visit). */
 const PRIMARY_KEY_NOT_ID: Record<string, string> = {
   vet_visit_summaries: 'vet_visit_id',
 };
 
+// `scheduled_at` (CUL-2652): the Signal shell's appointment read, newest first, so a shortfall
+// drops the oldest bookings (and a short read is refused whole, every concern stays raised).
 const TIME_COLUMNS = ['occurred_at', 'created_at', 'started_at', 'visited_at', 'local_day', 'scheduled_at'];
 
 /** A site that returns AT MOST ONE ROW cannot truncate. `.limit(1)` is one row by

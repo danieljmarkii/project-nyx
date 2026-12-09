@@ -105,7 +105,8 @@ import {
   buildVisitBlock,
   readVisitRecall,
   restatesVisitLine,
-  visitNumeralSource,
+  proseStatesWell,
+  maskVisitLabels,
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
@@ -278,9 +279,12 @@ export async function runAskLoop(
   let visitCalls = 0
   // Every path out of the loop carries the visit block: a deflection keeps the fixed lines (a
   // paperwork call pointer, a later visit) and never a quote.
-  const done = (body: AskAnswerBody): LoopResult => ({
-    body: body.visit !== undefined ? body : { ...body, visit: buildVisitBlock(visitResults, []) },
-  })
+  // With no visit read the body is exactly what it was before this feature: no `visit` key.
+  const done = (body: AskAnswerBody): LoopResult => {
+    const { visit: v, ...rest } = body
+    if (visitResults.length === 0) return { body: rest }
+    return { body: v ? body : { ...rest, visit: buildVisitBlock(visitResults, [], petName) } }
+  }
   // Prior turns (last ~6, S2) as plain text — the server holds no transcript; the client
   // passes the in-memory context (D8). Each turn is DELIMITED data, never an instruction
   // (§5.4 / §6.3 — the question AND any quoted note are untrusted input).
@@ -365,7 +369,7 @@ export async function runAskLoop(
           result = { error: 'visit budget for this question is exhausted', budget_exhausted: true }
         } else {
           visitCalls++
-          const read = await readVisitRecall(client, visit.petId, b.input?.visited_on, ctx.nowMs)
+          const read = await readVisitRecall(client, visit.petId, b.input?.visited_on, ctx.nowMs, visitCalls)
           visitResults.push(read)
           result = read
         }
@@ -463,7 +467,7 @@ function finalizeAnswer(
   const allowedNumerals = new Set<string>()
   // A visit result lends the answer its DATE only: a number inside a quote is the visit's, and
   // the quote renders apart (CUL-3032).
-  for (const c of captured) collectNumerals(isVisitResult(c.result) ? visitNumeralSource(c.result) : c.result, allowedNumerals)
+  for (const c of captured) if (!isVisitResult(c.result)) collectNumerals(c.result, allowedNumerals)
 
   // Structural bar (the §7.7 re-review fix): when a NON-ESCALATING read_photo was featured
   // (a no-flag read, OR a capped/unavailable/no-photo read where there is no read at all), the
@@ -482,16 +486,23 @@ function finalizeAnswer(
   const combined = `${headlineOut} ${detailOut}`.trim()
   const care = careNamesFrom(captured, { ...ctx, question })
   const verdict = validateAnswer({
-    text: combined,
+    // CUL-3032: a visit's date may be named ("the Sep 16 visit") without lending its digits to the
+    // answer: the label is masked for the check, and no other number of the visit's is allowed.
+    text: maskVisitLabels(combined, visitResults),
     allowedNumerals,
     mode,
     safety: sawSafetyFinding,
     care,
   })
   // CUL-3032: the answer's own prose never restates a visit line (it renders apart, dated).
-  const restated = visitResults.length > 0 && restatesVisitLine(combined, visitResults)
+  // Once a visit was read the prose may only point at it: no run of a line's words (headline,
+  // detail or a chip) and no wellness or absence word (adversarial pass 1, B1).
+  const restated = visitResults.length > 0 &&
+    (restatesVisitLine([combined, ...followups].join(' '), visitResults) || proseStatesWell(combined))
   if (!verdict.ok || restated) {
-    console.warn(`ask: answer failed validation (${verdict.ok ? 'visit_restated' : verdict.reason}) — using deflection fallback`)
+    // The reason CODE only: `unverified_number:<n>` carries a number the model wrote, which after a
+    // visit read can be a value from the owner's notes (rls-privacy-reviewer, CUL-3032 blocking 1).
+    console.warn(`ask: answer failed validation (${verdict.ok ? 'visit_restated' : verdict.reason.split(':')[0]}) — using deflection fallback`)
     // A failed model sentence never reaches the owner (never blank, never unguarded). Route to
     // a designed deflection (drives the wedge). A live safety finding does NOT vanish here: the
     // handler attaches it STRUCTURALLY as `safetyLead` on EVERY model-path response, deflections
@@ -525,7 +536,7 @@ function finalizeAnswer(
     followups,
     conversationCredited: false, // set by the caller when the credit actually commits (D9)
     generalMode: isGeneral,
-    visit: buildVisitBlock(visitResults, Array.isArray(input.visit_line_ids) ? input.visit_line_ids : []),
+    ...(visitResults.length > 0 ? { visit: buildVisitBlock(visitResults, Array.isArray(input.visit_line_ids) ? input.visit_line_ids : [], petName) } : {}),
   }
 }
 

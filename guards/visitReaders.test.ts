@@ -1649,7 +1649,7 @@ const PINNED_COLUMNS: Record<string, Record<string, readonly (readonly string[])
     vet_visits: [['id', 'visited_at'], ['notes', 'questions']],
     vet_appointments: [['id', 'questions', 'scheduled_at']],
     vet_documents: [['id', 'document_group_id', 'mime_type', 'created_at']],
-    vet_visit_summaries: [['vet_visit_id', 'created_at'], ['lines', 'manifest', 'updated_at']],
+    vet_visit_summaries: [['vet_visit_id', 'created_at'], ['lines', 'manifest']],
   },
 };
 
