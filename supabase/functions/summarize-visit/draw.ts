@@ -141,8 +141,12 @@ export function fileLines(info: PdfInfo | undefined, label?: string): string[] {
   return out
 }
 
-/** Each read PDF's label, by document id, for the entries that hold more than one. */
-function pdfLabels(files: readonly FileInfo[]): Map<string, string> {
+/** Each PDF's label, by document id, for the entries that hold more than one. Counted over
+ *  the files read AND the files left out, in their linked order, so a PDF the owner left out
+ *  of an entry still holds its number and "PDF 2" is the second PDF the entry shows. */
+function pdfLabels(read: readonly FileInfo[], leftOut: readonly FileInfo[]): Map<string, string> {
+  const files = [...read, ...leftOut].map((f, i) => ({ f, at: f.position ?? i }))
+    .sort((a, b) => a.at - b.at).map(({ f }) => f)
   const byGroup = new Map<string, FileInfo[]>()
   for (const f of files) if (f.pdf || f.isPdf) byGroup.set(f.group_id, [...(byGroup.get(f.group_id) ?? []), f])
   const out = new Map<string, string>()
@@ -278,6 +282,9 @@ export interface FileInfo {
   /** A PDF, whether or not its facts were read (CUL-3068): one whose stored facts are
    *  malformed still holds its place in the count, so "PDF 2" never shifts onto the next. */
   isPdf?: true
+  /** Its place among every file linked to the visit, read or left out, in the server read's
+   *  order (CUL-3068 adversarial pass 2): "PDF n" counts what the owner sees in the entry. */
+  position?: number
   pdf?: PdfInfo
 }
 
@@ -423,7 +430,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   // From each file: one section per group, in the order read.
   const groupOf = new Map(input.filesRead.map((f) => [f.document_id, f]))
   const files: DrawnSummary['files'] = []
-  const labelOf = pdfLabels(input.filesRead)
+  const labelOf = pdfLabels(input.filesRead, input.filesLeftOut)
   for (const f of input.filesRead) {
     const section = files.find((s) => s.group_id === f.group_id)
     // Every file in a group adds its lines, so a PDF grouped after a photo keeps its pages'

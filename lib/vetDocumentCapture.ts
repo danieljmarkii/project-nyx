@@ -596,7 +596,7 @@ export const LOCAL_VET_DOCUMENT_GROUP_QUERY =
           file_size_bytes, page_index, deleted_at, created_at, updated_at, synced
    FROM vet_documents
    WHERE document_group_id = ? AND deleted_at IS NULL
-   ORDER BY page_index, created_at`;
+   ORDER BY page_index, created_at, id`;
 
 export async function readLocalVetDocumentGroup(groupId: string): Promise<LocalVetDocument[]> {
   const db = getDb();

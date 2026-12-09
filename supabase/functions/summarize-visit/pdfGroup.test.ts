@@ -118,3 +118,26 @@ Deno.test('CUL-3068 adv 1: a PDF whose page facts are missing keeps its place, s
   ])
   assertEquals(s.files[0].notes, [COPY.checkPaperForCall, `PDF 2: ${pdfUnscanned([2])}`])
 })
+
+Deno.test('CUL-3068 adv 2: a PDF the owner left out still holds its number, so the last PDF of three is "PDF 3"', () => {
+  const s = drawSummary({
+    lines: [], notes: null, notesRead: true, questionsRead: true, questions: [],
+    filesRead: [
+      { document_id: 'a', group_id: 'g', title: 'Lab results', isPdf: true, position: 0, pdf: pdf() },
+      { document_id: 'c', group_id: 'g', title: 'Lab results', isPdf: true, position: 2, pdf: pdf({ unscannedPages: [2] }) },
+    ],
+    filesLeftOut: [{ document_id: 'b', group_id: 'g', title: 'Lab results', isPdf: true, position: 1 }],
+    visitedAt: '2026-12-01', reason: null, petName: 'Nyx',
+  })
+  assertEquals(s.files[0].notes, [COPY.checkPaperForCall, `PDF 3: ${pdfUnscanned([2])}`])
+})
+
+Deno.test('CUL-3068 adv 2: one PDF read beside one left out in the same entry is still named', () => {
+  const s = drawSummary({
+    lines: [], notes: null, notesRead: true, questionsRead: true, questions: [],
+    filesRead: [{ document_id: 'b', group_id: 'g', title: 'Lab results', isPdf: true, position: 1, pdf: pdf({ unscannedPages: [2] }) }],
+    filesLeftOut: [{ document_id: 'a', group_id: 'g', title: 'Lab results', isPdf: true, position: 0 }],
+    visitedAt: '2026-12-01', reason: null, petName: 'Nyx',
+  })
+  assertEquals(s.files[0].notes, [`PDF 2: ${pdfUnscanned([2])}`, COPY.checkPaperForCall])
+})
