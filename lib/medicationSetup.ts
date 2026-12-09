@@ -32,7 +32,7 @@
 // error — the modal closes, the owner's correction is silently discarded, and
 // nothing anywhere says so. `handleEndRegimen` failed loudly on the same row.
 // One table, one queue, one write path (PM-ruled, 2026-09-11).
-import { getDb } from './db';
+import { getDb, withOwnTransactionAsync } from './db';
 import { claimNewRecordLink, visitIsForPet, VetVisitLinkRefused, type NewRecordVisitLink } from './vetVisitLink';
 import { syncPendingMedications } from './sync';
 import { useSyncStore } from '../store/syncStore';
@@ -143,14 +143,14 @@ export interface StartRegimenInput {
  * Start a medication course. Writes ONE local row at `synced = 0` and returns its
  * id, then queues the push.
  *
- * No transaction, and the difference from `startDietTrial` is the reason: that one
- * wraps its INSERT because a trial and its allowed-food set are a single fact split
- * across a parent and N children, and a throw mid-loop leaves an active trial whose
- * partial diet mis-scores every meal. A regimen is one row. A single SQLite
- * statement is already atomic. The transaction it does open (CUL-3053) holds the visit
- * claim's read and the INSERT together, so a visit hydrated between them cannot let the
- * row claim a visit the rule would now refuse (`lib/visitClaim.ts`: writers re-run the
- * rule inside their transaction).
+ * A regimen is one row, so the INSERT is atomic on its own. The transaction (CUL-3053)
+ * puts the visit claim's read and the INSERT back to back in one unit, and it waits for
+ * any transaction already open (a sync pull) instead of colliding with it
+ * (`withOwnTransactionAsync`, CUL-3057), so the save rides through a pull already open. A
+ * writer that BEGINs while this one is open still rolls it back (`lib/db.ts`). It does NOT
+ * isolate the read: expo-sqlite's transaction is not exclusive, so a visit a hydration
+ * writes outside a transaction between the read and the INSERT is not seen. The window is
+ * the two statements, and a link once written is not re-judged (`lib/visitClaim.ts`).
  */
 export async function startRegimen(
   input: StartRegimenInput,
@@ -172,7 +172,7 @@ export async function startRegimen(
   const p = input.payload;
   let visitLink: NewRecordVisitLink | null = null;
 
-  await db.withTransactionAsync(async () => {
+  await withOwnTransactionAsync(async () => {
     // CUL-3053 — the link is a clinical claim, so it passes D3 like every other writer of
     // it. Refused, the course saves WITHOUT it: the owner keeps the prescription, the report
     // stops printing it under a visit it did not come from, and the caller says why.

@@ -25,7 +25,7 @@
 // every local mutation sets `synced = 0, sync_attempts = 0, sync_error = NULL` in the same statement,
 // so an owner-visible fix (ending the other trial) re-arms a quarantined push
 // rather than leaving a permanently-parked row.
-import { getDb } from './db';
+import { getDb, withOwnTransactionAsync } from './db';
 import { claimNewRecordLink, visitIsForPet, VetVisitLinkRefused, type NewRecordVisitLink } from './vetVisitLink';
 import { canonicalizeProtein } from './protein';
 import type { TrialFoodRole } from './dietTrial';
@@ -1463,10 +1463,14 @@ export async function startDietTrial(
   // is a real trial, the modal's pre-flight will refuse to start another, and the
   // shared predicate would compute the sanctioned set from a partial diet — which
   // classifies the MISSING trial food's every meal as an off-diet exposure.
-  await db.withTransactionAsync(async () => {
+  //
+  // It waits for a transaction already open (a sync pull) rather than colliding with it
+  // (CUL-3057): a refused BEGIN rolls the OTHER transaction back (`lib/db.ts`).
+  await withOwnTransactionAsync(async () => {
     // CUL-3053 — the same D3 check `startRegimen` runs, for the same reason: the link says
     // where the trial came from and the report prints it. Refused, the trial saves without
-    // it. Read inside the transaction, so a visit hydrated meanwhile cannot slip past it.
+    // it. Read right before the INSERT, in the same unit; not isolated from a visit a
+    // hydration writes in between, since the transaction is not exclusive (`startRegimen`).
     if (input.vetVisitId) {
       visitLink = await claimNewRecordLink('trial', input.petId, input.vetVisitId, input.startedAt);
       if (!visitLink.linked) rows = { ...rows, trial: { ...rows.trial, vet_visit_id: null } };
