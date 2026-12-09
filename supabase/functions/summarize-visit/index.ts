@@ -296,6 +296,20 @@ function handle(deps: Deps) {
       }
     })
 
+    // A linked PDF not read and not left out by the owner: the sheet held it back. One this
+    // function cannot read (locked, broken, too large) is `refused` with its kind, so it never
+    // makes this summary out of date; one held back only by a limit is `new` (CUL-3027). Asked
+    // before the cap, and bounded like the plan: past MAX_PLAN_PDFS a PDF is `new`, the loud
+    // reading (rls-privacy-reviewer residual 1).
+    const unreadStatus = new Map<string, 'refused' | 'new'>()
+    let unreadChecked = 0
+    for (const d of linked) {
+      if (files.some((f) => f.id === d.id) || ownerOut.has(d.id) || !isPdfRow(d)) continue
+      if (unreadChecked++ >= MAX_PLAN_PDFS) { unreadStatus.set(d.id, 'new'); continue }
+      const h = await readPdfHead(admin, owned.petId, d, renderer)
+      unreadStatus.set(d.id, typeof h === 'string' && h !== 'file_unreadable' ? 'refused' : 'new')
+    }
+
     const notes = read.notes ? text.notes : null
     let lines: StoredLine[] = []
     if (notes !== null || images.length > 0) {
@@ -321,15 +335,6 @@ function handle(deps: Deps) {
     if (read.questions) lines = [...lines, ...questionLines(text.questions)]
 
     const readIds = reads.map((r) => r.document_id)
-    // A linked PDF not read and not left out by the owner: the sheet held it back. One this
-    // function cannot read (locked, broken, too large) is `refused` with its kind, so it never
-    // makes this summary out of date; one held back only by a limit is `new` (CUL-3027).
-    const unreadStatus = new Map<string, 'refused' | 'new'>()
-    for (const d of linked) {
-      if (readIds.includes(d.id) || ownerOut.has(d.id) || !isPdfRow(d)) continue
-      const h = await readPdfHead(admin, owned.petId, d, renderer)
-      unreadStatus.set(d.id, typeof h === 'string' && h !== 'file_unreadable' ? 'refused' : 'new')
-    }
     const manifest = {
       version: 1,
       // `left_out` only for what the owner unticked; anything else not read is `new` (CUL-3027,

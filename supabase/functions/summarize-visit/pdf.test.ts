@@ -20,7 +20,7 @@ import { renderPdfPageRgba } from '../render-pdf-page/pdfPages.ts'
 import { makeHandler } from './index.ts'
 import { fromPdfPage, pdfAttachments, pdfComments, pdfFilledFields, pdfLines, pdfPagesRead, pdfSmallPrint } from './draw.ts'
 import { makeRenderer, parseInspection, parsePiece, pdfInfoOf } from './pdf.ts'
-import { docRow, fakeClient, fakeModel, type FakeState, jpeg, PET, request, scene, VISIT } from './fake.testutil.ts'
+import { docRow, fakeClient, fakeModel, type FakeState, jpeg, OTHER_PET, OTHER_VISIT, PET, request, scene, VISIT } from './fake.testutil.ts'
 import { SEP16_CALL, SEP16_FAITHFUL, SEP16_NOTES } from './visits.testutil.ts'
 
 // deno-lint-ignore no-explicit-any
@@ -464,3 +464,51 @@ Deno.test('the stored PDF facts read back exactly, and a malformed entry reads a
   assertEquals(pdfInfoOf({ ...entry, pages: [[1, 0, 1]] }), null)
   assertEquals(pdfInfoOf({ ...entry, kind: 'photo' }), null)
 })
+
+// ── the privacy boundary on the PDF path (rls-privacy-reviewer, CUL-3029: its attacks, pinned) ──
+
+Deno.test('privacy: plan on another account\'s visit is the one not found, with nothing downloaded or rendered', async () => {
+  const state = withPdf(await fixture('f01-lab-2p.pdf'))
+  state.tables.vet_documents.push(docRow({ id: PDF2, pet_id: OTHER_PET, vet_visit_id: OTHER_VISIT, mime_type: 'application/pdf', storage_path: `${OTHER_PET}/${PDF2}.pdf` }))
+  state.storage[`${OTHER_PET}/${PDF2}.pdf`] = { raw: await fixture('f01-lab-2p.pdf') }
+  const r = await call(state, { action: 'plan', visit_id: OTHER_VISIT })
+  assertEquals([r.status, r.body.reason], [404, 'not_found'])
+  assertEquals([state.downloads.length, r.renders.length], [0, 0])
+})
+
+Deno.test('privacy: plan with the flag off reads nothing', async () => {
+  const state = withPdf(await fixture('f01-lab-2p.pdf'))
+  state.tables.app_config = [{ key: 'visit_summary', value: { enabled: false, allowlist: [] } }]
+  const r = await call(state, { action: 'plan', visit_id: VISIT })
+  assertEquals(r.body.reason, 'flag_off')
+  assertEquals([state.downloads.length, r.renders.length], [0, 0])
+})
+
+Deno.test('privacy: a row on this visit carrying another pet\'s storage key is never downloaded, planned or summarized', async () => {
+  const foreign = docRow({ id: PDF, mime_type: 'application/pdf', storage_path: `${OTHER_PET}/${PDF}.pdf` })
+  const state = scene({ notes: SEP16_NOTES, documents: [foreign], storage: { [`${OTHER_PET}/${PDF}.pdf`]: { raw: await fixture('f01-lab-2p.pdf') } } })
+  const plan = await call(state, { action: 'plan', visit_id: VISIT })
+  assertEquals(plan.body.plan.pdfs, [])
+  const r = await summarize(state)
+  assertEquals(r.body.ok, true, 'the notes are still summarized')
+  assertEquals(sentImages(r.sent).images.length, 0)
+  assert(state.downloads.every((d) => !d.path.startsWith(OTHER_PET)), JSON.stringify(state.downloads))
+  assertEquals(r.renders.length, 0)
+})
+
+Deno.test('privacy: a PDF\'s bytes replaced during the model call, or after the write, leave no summary', async () => {
+  const lab = await fixture('f01-lab-2p.pdf')
+  const other = await fixture('f02-scan-2p.pdf')
+  // Download 1 is the read; 2 is the check before the write; 3 the check after it.
+  for (const swapAfter of [1, 2]) {
+    const state = withPdf(lab)
+    const key = `${PET}/${PDF}.pdf`
+    state.afterDownload = (path, n) => {
+      if (path === key && n === swapAfter) state.storage[key] = { raw: other }
+    }
+    const r = await summarize(state)
+    assertEquals(r.body, { ok: false, reason: 'source_gone' }, `swapped after download ${swapAfter}`)
+    assertEquals(state.tables.vet_visit_summaries.length, 0, `swapped after download ${swapAfter}`)
+  }
+})
+
