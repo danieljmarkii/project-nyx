@@ -695,6 +695,10 @@ Deno.test('a warning keeps its money word, a whole number before its conversion,
     ['Invoice no 4471, call if worse', '[removed] 4471, call if worse'],
     // A bracket of a whole number is an area code, never a conversion; a dash joins a decimal to a phone.
     ['Call +351 (21) 234-567 days', 'Call [removed]567 days'], ['Call if worse. 0.5-123.4567', 'Call if worse. [removed]'],
+    // A dotted phone in a bracket is never a conversion: three places, a leading zero, or digits after it
+    // (adversarial pass 1).
+    ['Call 5551 (234.567)', 'Call [removed]'], ['Call +39 (02.123) 4567', 'Call [removed]'], ['Call 0412 (34.56)', 'Call [removed]'],
+    ['Call 91 (234.56) 78', 'Call [removed]'], ['Call 91 (234.56) 78 days', 'Call [removed] 78 days'],
     // A list rising by a step past twelve, or not by one step, is left to the phone screen.
     ['Call 10 34 58 82 106 days', 'Call [removed] days'], ['Call 21 23 26 28 30 days', 'Call [removed] 30 days'],
     // A list falling, or mixing separators, is no schedule.

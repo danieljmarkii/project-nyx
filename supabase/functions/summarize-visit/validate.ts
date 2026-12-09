@@ -293,10 +293,14 @@ const RANGE = `${NUM}(?:${RANGE_SEP}${NUM})?`
 // range or a decimal before its bracket (privacy pass 1); a whole-number range before a bracket is
 // three digits a side at most, so "6123-4567 (24 hours)" is a phone and its note (privacy pass 2).
 const REAL_RANGE = `(?:\\d{1,5}[.,]\\d{1,3}(?:${RANGE_SEP}${NUM})?|\\d{1,3}${RANGE_SEP}\\d{1,3})`
-// A whole number may open a conversion when its bracket holds a decimal ("2500 (5.51)", CUL-3077): an
-// area code's bracket holds a whole number, so "+351 (21) 234-567" is still a phone.
-const WHOLE_CONVERSION = `\\d{1,5}\\s*\\(\\s*\\d{1,3}[.,]\\d{1,3}(?:${RANGE_SEP}${NUM})?`
-const MEASURE_RUN = new RegExp(`^(?:${RANGE}|(?:${REAL_RANGE}\\s*\\(\\s*${RANGE}|${WHOLE_CONVERSION})(?:\\s*\\)\\s*${RANGE})?)$`)
+// A whole number may open a conversion when its bracket holds a decimal of two places at most and
+// closes the run ("2500 (5.51)", CUL-3077). A bracket of a whole number is an area code ("+351 (21)
+// 234-567"), and one of three places, or with digits after it, is a dotted phone ("5551 (234.567)",
+// "+39 (02.12) 4567": adversarial pass 1). A leading zero is a trunk prefix, never a measure.
+const WHOLE_CONVERSION = `[1-9]\\d{0,4}\\s*\\(\\s*\\d{1,3}[.,]\\d{1,2}(?:\\s*\\))?`
+// Only a conversion that closes its run: digits after the bracket make "91 (234.56) 78" a phone.
+const WHOLE_CONVERSION_RUN = new RegExp(`^${WHOLE_CONVERSION}$`)
+const MEASURE_RUN = new RegExp(`^(?:${RANGE}|${REAL_RANGE}\\s*\\(\\s*${RANGE}(?:\\s*\\)\\s*${RANGE})?|${WHOLE_CONVERSION})$`)
 // Decimals joined by a bar, a middle dot or spaces ("103.5 104.0 105.0 F") ("103.5 | 104.0 | 105.0", "103.5\u00b7104.0").
 const MEASURE_LIST = /^\d{1,5}[.,]\d{1,3}(?:(?:\s*[|\u00b7_]\s*|\s+)\d{1,5}[.,]\d{1,3})+$/
 /** Where in `before` the held span starts; null leaves the measure to the phone screen. */
@@ -450,6 +454,7 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     // glued after it ("9-5,4paws.com" is clinic hours and a host).
     if (!win && /\d[.,]\d/.test(run) && /\d\D+\d/.test(run.replace(/\d[.,]\d/g, '0')) &&
       (MEASURE_RUN.test(run) || MEASURE_LIST.test(run)) && !/[A-Za-z_]/.test(all[off + run.length] ?? '') &&
+      !(WHOLE_CONVERSION_RUN.test(run) && /^\s*\)?\s*[\d\u0000]/.test(all.slice(off + run.length))) &&
       !priceTouches(all, off, run.length)) return hold(run) + rest
     // A decimal before a run the phone screen takes, in a shape no phone window knows, is a threshold
     // ("Call if over 103.5 91 234 56 78 days", CUL-3077). Only a space joins them: "0.5-123.4567" is a
