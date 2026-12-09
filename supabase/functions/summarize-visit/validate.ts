@@ -323,9 +323,9 @@ function measureHold(m: string, before: string, plus = false): number | null {
 // schedule ("12 14 16 18 20 hours", CUL-3077). A phone's groups rarely rise by a constant small step; a
 // larger one is held to the phone screen, so "12 34 56 78 days" is still screened, and a "+" before the
 // run makes it a phone ("+47 48 49 50 51 days"). Without the "+" a phone can still take this shape
-// ("Tlf 47 48 49 50 51 hours": privacy pass 1), so the hold waits on the PM's ruling on CUL-3077 and
-// stays off: the list is screened as before until then.
-export const STEP_LIST_HOLD = false
+// ("Tlf 47 48 49 50 51 hours": privacy pass 1); the PM accepted that residual (ruling A on CUL-3077,
+// 2026-12-09), as for round ladders under CUL-3066.
+export const STEP_LIST_HOLD = true
 /** Whether a run before a unit is a schedule to hold; `plus` is a "+" right before the run. */
 export const holdsStepList = (run: string, plus: boolean) => !plus && isStepList(run)
 function isStepList(run: string): boolean {
