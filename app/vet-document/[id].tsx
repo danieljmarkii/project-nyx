@@ -313,10 +313,12 @@ export default function VetDocumentDetailScreen() {
   //
   // The detail-screen home for the append machinery that previously existed only on
   // the saved moment: a discharge sheet whose page 4 was missed at capture is
-  // recovered by adding to the existing group, never by delete-and-recapture. Image
-  // documents only — a PDF group is one page per PDF (§4.4), and buildVetDocumentDetail
-  // reads the group's type from the cover, so appending an image page to a PDF would
-  // break that one-mime assumption; the ⋯ item is simply absent for a PDF.
+  // recovered by adding to the existing group, never by delete-and-recapture. Offered
+  // only while a PHOTO is on screen (CUL-3075): a PDF is one file of its own (§4.4), so
+  // the ⋯ item is absent while a PDF is on screen. The page joins at the entry's end
+  // (max page_index + 1), as it always has: in a photo-then-PDF entry it lands after the
+  // PDF and lists as its own Photo row, never silently inside another file. Placing it
+  // inside the photo run would renumber pages, a write-path change this row does not make.
   //
   // Camera only, matching the saved-moment append and the "snap the page you missed"
   // moment this exists for. The menu stays OPEN across the picker for the same iOS

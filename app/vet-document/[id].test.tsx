@@ -400,6 +400,26 @@ describe('Files in this entry', () => {
     expect(mockPhotoViewer.mock.calls.every(([p]) => p.uris.every((u: string | null) => !String(u).endsWith('.pdf')))).toBe(true);
   });
 
+  it('a photo run after a PDF: the viewer opens within the run, and Send counts the entry', async () => {
+    // [PDF, photo, photo]: the run starts at entry index 1, so the viewer's index (within the
+    // run) and the screen's (within the entry) differ by one.
+    mockDetail = buildVetDocumentDetail([pdfAt('pdf-a', 0), photo('img-b', 1), photo('img-c', 2)]);
+    const { getByText, getByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    await tap('Photo · 2 pages, Taken Dec 1', getByLabelText);
+    expect(lastPhotoViewer()).toEqual(expect.objectContaining({
+      visible: true, uris: ['file:///img-b.jpg', 'file:///img-c.jpg'], initialIndex: 0,
+    }));
+    expect(getByText('Send page 2 of 3')).toBeTruthy();
+    await act(async () => { (lastPhotoViewer() as unknown as { onPageChange: (i: number) => void }).onPageChange(1); });
+    await settle();
+    expect(getByText('Send page 3 of 3')).toBeTruthy();
+    // Closed and reopened from the hero on the run's second page: it opens on that page.
+    await act(async () => { (lastPhotoViewer() as unknown as { onClose: () => void }).onClose(); });
+    await act(async () => { fireEvent.press(getByLabelText('Open this document full screen')); });
+    expect(lastPhotoViewer()).toEqual(expect.objectContaining({ visible: true, initialIndex: 1 }));
+  });
+
   it('a file with no copy and no signal says so on its row, and opens no blank viewer', async () => {
     mockDetail = buildVetDocumentDetail([row('pdf-a', A), row('pdf-b', B, false)]);
     const { getByLabelText, getByText } = render(<VetDocumentDetailScreen />);
