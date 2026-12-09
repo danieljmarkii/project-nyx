@@ -77,6 +77,8 @@ interface World {
   failOn?: string
   /** Fail the notes read for this one visit only (CUL-3056: a sibling's failure). */
   failVisit?: string
+  /** Fail one table's read for one visit only, as a query error (fetchAll throws on it). */
+  failTableFor?: { table: string; visitId: string }
 }
 
 /** A caller client over the World. Records every table and column list asked for. */
@@ -94,6 +96,7 @@ function fakeClient(world: World): { client: SupabaseClient; reads: string[] } {
           return { data: rows, error: null, count: rows.length }
         }
         if (table === 'vet_visit_summaries') return { data: world.summaries[filters.vet_visit_id as string] ?? null, error: null }
+        if (world.failTableFor?.table === table && world.failTableFor.visitId === filters.vet_visit_id) return { data: null, error: { message: 'boom' } }
         if (table === 'vet_visits' && world.failVisit === filters.id) return { data: null, error: { message: 'boom' } }
         if (table === 'vet_visits') return { data: { notes: world.notes[filters.id as string] ?? null, questions: world.questions?.[filters.id as string] ?? [] }, error: null }
         return { data: [], error: null, count: 0 }
@@ -818,4 +821,44 @@ Deno.test('CUL-3056 — a single visit reads exactly as before, with a summary o
     kind: 'visit_summary', status: 'no_summary', visitId: NOV, visitedOn: '2026-11-14', visitedLabel: 'Nov 14',
     paperworkCall: false, calls: [], lines: [], notes: ['The visit on Nov 14 has no summary yet.'],
   })
+})
+
+Deno.test('CUL-3056 — a read that THROWS on another visit never blanks the asked visit\'s call (adversarial pass 2, B1)', async () => {
+  // A sibling's bookings or files pull errors (fetchAll throws).
+  for (const table of ['vet_appointments', 'vet_documents']) {
+    const world = await twoOnOneDay()
+    world.failTableFor = { table, visitId: SEP }
+    const r = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+    assert.equal(r.status, 'summary', table)
+    assert.deepEqual(r.calls.map((c) => c.quote), [SIB_CALL], table)
+    assert.equal(r.notes[0], VISIT_COPY.unreadSameDay('Sep 16'), table)
+  }
+  // A malformed stored line on the sibling.
+  const bad = await twoOnOneDay()
+  ;(bad.summaries[SEP].lines as unknown[]).push(null)
+  const rb = await readVisitRecall(fakeClient(bad).client, PET, '2026-09-16', NOW)
+  assert.deepEqual(rb.calls.map((c) => c.quote), [SIB_CALL])
+  // A later visit's bookings pull errors: the September call still renders (main never read it).
+  const world = await septemberWorld()
+  world.visits = [{ id: NOV, visited_at: '2026-11-14' }, ...world.visits]
+  world.notes[NOV] = 'Nails trimmed.'
+  world.failTableFor = { table: 'vet_appointments', visitId: NOV }
+  const r = await readVisitRecall(fakeClient(world).client, PET, null, NOW)
+  assert.equal(r.status, 'summary')
+  assert.deepEqual(r.calls.map((c) => c.quote), [CALL])
+  assert.equal(r.notes[0], VISIT_COPY.unreadLater('Nov 14'))
+})
+
+Deno.test('CUL-3056 — the picked visit unreadable: the read sibling keeps its own fixed lines (adversarial pass 2, B2)', async () => {
+  const world = await twoOnOneDay()
+  world.failVisit = NOV
+  const r = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+  assert.deepEqual(r.calls.map((c) => c.quote), [CALL])
+  assert.ok(r.notes.includes(VISIT_COPY.withheld('Sep 16')), JSON.stringify(r.notes))
+  // And out of date: its line says why nothing is quoted.
+  const stale = await twoOnOneDay()
+  stale.failVisit = NOV
+  stale.notes[SEP] = NOTES + ' Changed later.'
+  const r2 = await readVisitRecall(fakeClient(stale).client, PET, '2026-09-16', NOW)
+  assert.ok(r2.notes.includes(VISIT_COPY.outOfDate('Sep 16')), JSON.stringify(r2.notes))
 })

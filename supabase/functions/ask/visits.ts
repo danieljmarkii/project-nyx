@@ -41,7 +41,9 @@
 // the model's context, a log or the response (the PM's go on CUL-3032's plan, option A). Either
 // verdict means no quote, only fixed lines.
 //
-// FAIL CLOSED. Any failed or incomplete read returns `unavailable`: a fixed line, no quote.
+// FAIL CLOSED, PER VISIT (CUL-3056). A failed or incomplete read of a visit gives that visit no
+// quote, only a fixed line saying it could not be read; it never removes another visit's calls. A
+// call with nothing readable on the day is `unavailable`, as a lone visit always was.
 //
 // Blind spots, stated (C-38): a file whose BYTES were replaced under the same key is not detected
 // here (summarize-visit's read action is the one place that re-hashes bytes); Ask quotes no file
@@ -627,9 +629,11 @@ export async function readVisitRecall(
     const day = [target, ...visits.filter((v) => v.id !== target.id && v.visited_at === target.visited_at)]
     const dayParts = await Promise.all(day.map((v, k) => {
       const prefix = k === 0 ? `v${callIndex}` : `v${callIndex}s${k}`
-      return summarized.has(v.id)
+      // A throw (fetchAll on a query error, a malformed stored line) is that visit's failure only
+      // (adversarial pass 2, B1).
+      return (summarized.has(v.id)
         ? readSummarized(client, petId, v.id, label, prefix, shared(v))
-        : readUnsummarized(client, petId, v.id, label, shared(v))
+        : readUnsummarized(client, petId, v.id, label, shared(v))).catch(() => null)
     }))
     // Fail closed per visit, never per day (adversarial pass 1, B1): one unread visit says so and
     // the others still render their calls. Only a day with nothing readable is `unavailable`, which
@@ -644,13 +648,12 @@ export async function readVisitRecall(
     // its own call. One that cannot be read says so; it never blanks the visit asked about.
     const laterUnsummarized = visits.filter((v) => v.visited_at > target.visited_at && !summarized.has(v.id)).reverse()
     const laterParts = await Promise.all(laterUnsummarized.map((v) =>
-      readUnsummarized(client, petId, v.id, visitLabel(v.visited_at, nowMs), shared(v))))
+      readUnsummarized(client, petId, v.id, visitLabel(v.visited_at, nowMs), shared(v)).catch(() => null)))
     const laterPointers = laterParts.flatMap((p) => p?.pointers ?? [])
     const unreadLater = laterUnsummarized.filter((_, i) => laterParts[i] === null).map((v) => VISIT_COPY.unreadLater(visitLabel(v.visited_at, nowMs)))
 
     // The picked visit's own status leads when it was read; else the first visit that was.
     const first = dayParts[0] ?? parts[0]
-    const siblings = parts.filter((p) => p !== first)
     const status: VisitStatus = parts.some((p) => p.status === 'summary') ? 'summary' : first.status
     const pointers = [...parts.flatMap((p) => p.pointers), ...laterPointers]
     return {
@@ -665,10 +668,9 @@ export async function readVisitRecall(
       notes: [...new Set([
         ...(unreadDay ? [VISIT_COPY.unreadSameDay(label)] : []),
         ...unreadLater,
-        // The picked visit's own line only when it is the one that was read first.
-        ...(dayParts[0] ? first.notes : []),
-        // A sibling with no summary is already named by laterVisitNotes' same-day line.
-        ...siblings.flatMap((p) => (p.status === 'no_summary' ? [] : p.notes)),
+        // Every read visit's own fixed lines (withheld, out of date: adversarial pass 2, B2), except a
+        // sibling's "no summary yet", which laterVisitNotes' same-day line already says.
+        ...dayParts.flatMap((p, k) => (!p || (k > 0 && p.status === 'no_summary') ? [] : p.notes)),
         ...laterVisitNotes(visits, target, summarized, nowMs),
       ])],
       // A lone visit with no summary and no call words reads exactly as before.
