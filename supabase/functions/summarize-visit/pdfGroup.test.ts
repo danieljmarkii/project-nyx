@@ -7,7 +7,7 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import {
   COPY, drawSummary, type FileInfo, fileLines, pdfComments, pdfLabel, pdfPagesLeftOut, pdfPagesRead,
-  pdfSmallPrint, pdfSplit, pdfUnscanned,
+  pdfSmallPrint, pdfSplit, pdfUnscanned, PDF_FACTS_LOST,
 } from './draw.ts'
 import type { PdfInfo } from './pdf.ts'
 import { readLinkedFiles } from './sources.ts'
@@ -116,7 +116,8 @@ Deno.test('CUL-3068 adv 1: a PDF whose page facts are missing keeps its place, s
     { document_id: 'a', group_id: 'g', title: 'Lab results', isPdf: true },
     { document_id: 'b', group_id: 'g', title: 'Lab results', isPdf: true, pdf: pdf({ unscannedPages: [2] }) },
   ])
-  assertEquals(s.files[0].notes, [COPY.checkPaperForCall, `PDF 2: ${pdfUnscanned([2])}`])
+  // CUL-3073: the fact-less PDF 1 now says so, under its own number.
+  assertEquals(s.files[0].notes, [`PDF 1: ${PDF_FACTS_LOST}`, COPY.checkPaperForCall, `PDF 2: ${pdfUnscanned([2])}`])
 })
 
 Deno.test('CUL-3068 adv 2: a PDF the owner left out still holds its number, so the last PDF of three is "PDF 3"', () => {

@@ -18,7 +18,7 @@ import { assert, assertEquals, assertStringIncludes } from 'https://deno.land/st
 import { handle as renderHandle } from '../render-pdf-page/handler.ts'
 import { renderPdfPageRgba } from '../render-pdf-page/pdfPages.ts'
 import { makeHandler } from './index.ts'
-import { checkFileForCall, COPY, fromPdfPage, pdfAttachments, pdfComments, pdfFilledFields, fileLines, pdfPagesRead, pdfSmallPrint, pdfSplit, pdfUnscanned } from './draw.ts'
+import { checkFileForCall, COPY, fromPdfPage, pdfAttachments, pdfComments, pdfFilledFields, fileLines, PDF_FACTS_LOST, pdfFactsLostGap, pdfPagesRead, pdfSmallPrint, pdfSplit, pdfUnscanned } from './draw.ts'
 import { makeRenderer, parseInspection, parsePiece, pdfInfoOf } from './pdf.ts'
 import { docRow, fakeClient, fakeModel, type FakeState, jpeg, OTHER_PET, OTHER_VISIT, PET, request, scene, VISIT } from './fake.testutil.ts'
 import { SEP16_CALL, SEP16_FAITHFUL, SEP16_NOTES } from './visits.testutil.ts'
@@ -265,6 +265,27 @@ Deno.test('fixture 7: a 40 page record sends pages 1 to 10, and the sheet and th
   assertEquals(again.renders.length, 0, 'reading a stored summary renders nothing')
 })
 
+Deno.test('CUL-3073: a read PDF whose stored page facts are malformed tells the owner to check all of it, and opens its gap', async () => {
+  const state = withPdf(await fixture('f07-record-40p.pdf'), { title: 'History' })
+  const r = await summarize(state)
+  assertEquals(r.body.ok, true)
+  // Sound facts first: drawn exactly as today.
+  const sound = await call(state, { action: 'read', visit_id: VISIT })
+  assertEquals(sound.body.summary.files[0].notes, [COPY.checkPaperForCall, pdfPagesRead(10, 40)])
+  assertEquals(sound.body.summary.gaps.pagesNotRead, ['History, pages 11 to 40'])
+  // Damage the stored entry: a page row of the wrong length, which pdfInfoOf reads as none.
+  const entry = storedManifest(state).files.find((f: Json) => f.id === PDF)
+  entry.pages = [[1, 0, 1]]
+  assertEquals(pdfInfoOf(entry), null)
+  const again = await call(state, { action: 'read', visit_id: VISIT })
+  assertEquals(again.body.ok, true)
+  assertEquals(again.body.summary.files[0].notes, [PDF_FACTS_LOST, COPY.checkPaperForCall])
+  assertEquals(again.body.summary.gaps.heading, 'Not in what was read')
+  assertEquals(again.body.summary.gaps.pagesNotRead, [pdfFactsLostGap('History')])
+  assert(again.body.summary.scan.some((l: Json) => l.text === checkFileForCall('History')))
+  assertEquals(again.renders.length, 0, 'reading a stored summary renders nothing')
+})
+
 // ── 8 · 15 MiB, and one byte over ───────────────────────────────────────────────────
 
 Deno.test('fixture 8: 15 MiB is read; one byte over is refused before the renderer, the cap or the model', async () => {
@@ -467,10 +488,32 @@ Deno.test('a renderer that fails mid file refuses the summary before the cap; no
 })
 
 Deno.test('the stored PDF facts read back exactly, and a malformed entry reads as none', () => {
-  const entry = { id: PDF, status: 'read', kind: 'pdf', page_count: 14, pages_read: 10, pages: [[1, 0, 1, 0, 2, 1, 0], [3, 1, 0, 0, 0, 0, 1], [0, 0, 0, 1, 0, 0, 0]] }
+  // The shape pdfFacts writes: a row per page read, 1 to pages_read, then page 0.
+  const quiet = (page: number) => [page, 0, 0, 0, 0, 0, 0]
+  const entry = { id: PDF, status: 'read', kind: 'pdf', page_count: 14, pages_read: 10, pages: [[1, 0, 1, 0, 2, 1, 0], quiet(2), [3, 1, 0, 0, 0, 0, 1], ...[4, 5, 6, 7, 8, 9, 10].map(quiet), [0, 0, 0, 1, 0, 0, 0]] }
   assertEquals(pdfInfoOf(entry), { pageCount: 14, pagesRead: 10, smallPrintPages: [3], splitPages: [3], unscannedPages: [1], comments: 1, attachments: 0, filledFields: 2, embeddedFiles: 1 })
   assertEquals(pdfInfoOf({ ...entry, pages: [[1, 0, 1]] }), null)
   assertEquals(pdfInfoOf({ ...entry, kind: 'photo' }), null)
+})
+
+Deno.test('CUL-3073 adv 1: a damaged entry that still type-checks reads as none, so its warnings are never dropped silently', () => {
+  const entry = { id: PDF, status: 'read', kind: 'pdf', page_count: 3, pages_read: 3, pages: [[1, 0, 0, 0, 0, 1, 0], [2, 1, 0, 0, 0, 0, 0], [3, 0, 0, 0, 0, 0, 1], [0, 0, 0, 0, 0, 0, 0]] }
+  assert(pdfInfoOf(entry) !== null, 'the shape pdfFacts writes reads back')
+  for (const [why, bad] of [
+    ['no page rows', { ...entry, pages: [] }],
+    ['a page row missing', { ...entry, pages: [entry.pages[0], entry.pages[2], entry.pages[3]] }],
+    ['pages out of order', { ...entry, pages: [entry.pages[1], entry.pages[0], entry.pages[2], entry.pages[3]] }],
+    ['no page-0 row', { ...entry, pages: entry.pages.slice(0, 3) }],
+    ['an unscanned flag of 2', { ...entry, pages: [[1, 0, 0, 0, 0, 2, 0], ...entry.pages.slice(1)] }],
+    ['a small print flag of 2', { ...entry, pages: [[1, 2, 0, 0, 0, 1, 0], ...entry.pages.slice(1)] }],
+    ['a split flag of 2', { ...entry, pages: [[1, 0, 0, 0, 0, 1, 2], ...entry.pages.slice(1)] }],
+    ['pages_read past page_count', { ...entry, page_count: 2 }],
+    ['page_count raised past the cut, pages_read kept', { ...entry, page_count: 40 }],
+    ['page_count 0', { ...entry, page_count: 0, pages_read: 0, pages: [[0, 0, 0, 0, 0, 0, 0]] }],
+  ] as const) assertEquals(pdfInfoOf(bad), null, why)
+  // A 40 page record cut at page 10 is the shape it should be.
+  const cut = { ...entry, page_count: 40, pages_read: 10, pages: [...Array.from({ length: 10 }, (_, i) => [i + 1, 0, 0, 0, 0, 0, 0]), [0, 0, 0, 0, 0, 0, 0]] }
+  assertEquals(pdfInfoOf(cut)?.pagesRead, 10)
 })
 
 // ── the privacy boundary on the PDF path (rls-privacy-reviewer, CUL-3029: its attacks, pinned) ──

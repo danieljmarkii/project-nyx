@@ -21,7 +21,7 @@
 import { scanCallConditions, uncoveredSentences } from './scan.ts'
 import { sentenceStart } from './text.ts'
 import { NEGATED_CALL, type StoredLine } from './validate.ts'
-import type { PdfInfo } from './pdf.ts'
+import { type PdfInfo, PDF_PAGES_READ } from './pdf.ts'
 
 export const COPY = {
   call: 'When to call',
@@ -106,6 +106,15 @@ export function pdfComments(n: number): string {
 export function pdfAttachments(n: number): string {
   return n === 1 ? '1 file attached inside this one was not read.' : `${n} files attached inside this one were not read.`
 }
+/** A PDF read whose stored page facts cannot be read back (CUL-3073): which pages were read,
+ *  and which carried a warning, is lost, so the whole file goes back to the paper. */
+export const PDF_FACTS_LOST = 'Which pages of this PDF were read could not be shown. Check all of it against the paper.'
+/** Its entry under "Not in what was read". The app appends "were not read." to every entry
+ *  (SummaryView, PAGES_NOT_READ), so this names pages, not a sentence: which pages were read
+ *  is lost, and only pages past the read cap can go unread in a PDF that was read. */
+export function pdfFactsLostGap(title: string, label?: string): string {
+  return `${label ? `${title}, ${label}` : title}, any pages past page ${PDF_PAGES_READ}`
+}
 export function pdfPagesLeftOut(title: string, read: number, count: number, label?: string): string {
   const name = label ? `${title}, ${label}` : title
   return read + 1 === count ? `${name}, page ${count}` : `${name}, pages ${read + 1} to ${count}`
@@ -123,9 +132,13 @@ export function pdfLabel(n: number): string {
  *  its section holds more than one (CUL-3068): every line the PDF adds leads with it, so two
  *  PDFs' "Page 2 ..." stay two lines that each say which file, and stay distinct text
  *  (SummaryView keys notes by text). The check line is the section's, so it never does. */
-export function fileLines(info: PdfInfo | undefined, label?: string): string[] {
+export function fileLines(info: PdfInfo | undefined, label?: string, isPdf?: boolean): string[] {
   const out: string[] = []
   const own = (line: string) => out.push(label ? `${label}: ${line}` : line)
+  // A PDF with no facts lost every page warning it had (CUL-3073): it leads its own PDF's
+  // lines, as the unscanned line would, because a page never checked for when to call may be
+  // among them. In a section a photo opened, it follows the section's check line.
+  if (!info && isPdf) own(PDF_FACTS_LOST)
   // A page I4 never read leads: it is the one about when to call.
   if (info && info.unscannedPages.length > 0) own(pdfUnscanned(info.unscannedPages))
   // Unconditional (CUL-3047): no scan result, empty or full, can stand this line down,
@@ -384,7 +397,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   const instructions = callLines.filter((l) => isCallInstruction(l.quote))
   const notesCalls = callLines.filter((l) => l.source === 'notes')
   const fileCalls = callLines.filter((l) => l.source === 'file')
-  const pdfIds = new Set(input.filesRead.filter((f) => f.pdf).map((f) => f.document_id))
+  const pdfIds = new Set(input.filesRead.filter((f) => f.pdf || f.isPdf).map((f) => f.document_id))
   const calls = [...notesCalls, ...fileCalls].map((l) => drawn(l, notes, pdfIds))
 
   // I4 on the current notes, read or not, every time (spec §4.1 step 6: an unticked
@@ -437,10 +450,10 @@ export function drawSummary(input: DrawInput): DrawnSummary {
     // lines (adversarial pass 1, finding 2). A PDF's own lines carry its label when the group
     // holds more than one, so the dedupe below only ever merges the shared check line.
     if (section) {
-      for (const n of fileLines(f.pdf, labelOf.get(f.document_id))) if (!section.notes.includes(n)) section.notes.push(n)
+      for (const n of fileLines(f.pdf, labelOf.get(f.document_id), f.isPdf)) if (!section.notes.includes(n)) section.notes.push(n)
       continue
     }
-    files.push({ group_id: f.group_id, title: f.title, lines: [], notes: fileLines(f.pdf, labelOf.get(f.document_id)) })
+    files.push({ group_id: f.group_id, title: f.title, lines: [], notes: fileLines(f.pdf, labelOf.get(f.document_id), f.isPdf) })
     // ...and leads the attention section too, louder than the section's own muted note.
     scan.push({ text: checkFileForCall(f.title), pointer: { source: 'file', document_id: f.document_id } })
   }
@@ -481,6 +494,8 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   const leftOutTitles = input.filesLeftOut.map((f) => f.title)
   const pagesNotRead = input.filesRead.filter((f) => f.pdf && f.pdf.pagesRead < f.pdf.pageCount)
     .map((f) => pdfPagesLeftOut(f.title, f.pdf!.pagesRead, f.pdf!.pageCount, labelOf.get(f.document_id)))
+  // A PDF read whose facts are lost may have been cut at page 10, so its gap stays open (CUL-3073).
+  for (const f of input.filesRead) if (f.isPdf && !f.pdf) pagesNotRead.push(pdfFactsLostGap(f.title, labelOf.get(f.document_id)))
   const partial = leftOutTitles.length > 0 || pagesNotRead.length > 0 || !input.notesRead || !input.questionsRead
   const gaps = items.length > 0 || leftOutTitles.length > 0 || pagesNotRead.length > 0
     ? { heading: partial ? COPY.gapsPartial : COPY.gaps, items, leftOut: leftOutTitles, pagesNotRead, end: COPY.gapEnd }
