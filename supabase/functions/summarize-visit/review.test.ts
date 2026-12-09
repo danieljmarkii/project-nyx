@@ -676,11 +676,10 @@ Deno.test('review pass 2 · warning numbers and words kept, leaks closed (CUL-30
 Deno.test('a warning keeps its money word, a whole number before its conversion, a step list and a decimal before an unknown phone shape (CUL-3077)', () => {
   // The four instances.
   for (const q of [
-    'Call if total dose exceeds 2.50', 'Call if weight under 2500 (5.51)', 'Call if 12 14 16 18 20 hours',
+    'Call if total dose exceeds 2.50', 'Call if weight under 2500 (5.51)',
     // Neighbours of each: no amount after a money word, a conversion with a unit or a range, a comma list.
     'Call if total T4 above 4.0', 'Paid in full. Call if temp over 103', 'Call if total protein over 9.5',
-    'Call if weight under 2500 (5.51 lb)', 'Call if 2500 (5.51-6.61) tonight', 'Call if 12, 14, 16, 18, 20 hours',
-    'Call if 10 12 14 16 18 20 22 24 days', 'Recheck at 6 12 18 24 30 36 hours',
+    'Call if weight under 2500 (5.51 lb)', 'Call if 2500 (5.51-6.61) tonight',
   ]) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
@@ -699,12 +698,24 @@ Deno.test('a warning keeps its money word, a whole number before its conversion,
     // (adversarial pass 1).
     ['Call 5551 (234.567)', 'Call [removed]'], ['Call +39 (02.123) 4567', 'Call [removed]'], ['Call 0412 (34.56)', 'Call [removed]'],
     ['Call 91 (234.56) 78', 'Call [removed]'], ['Call 91 (234.56) 78 days', 'Call [removed] 78 days'],
-    // A list rising by a step past twelve, or not by one step, is left to the phone screen.
-    ['Call 10 34 58 82 106 days', 'Call [removed] days'], ['Call 21 23 26 28 30 days', 'Call [removed] 30 days'],
-    // A list falling, or mixing separators, is no schedule.
-    ['Call 20 18 16 14 12 hours', 'Call [removed] 12 hours'], ['Call 12 14 16-18 20 hours', 'Call [removed] 20 hours'],
+    // A threshold's decimal is short, and a date after it is screened (privacy pass 1).
+    ['Card 4111.111 1111 1111', 'Card [removed]'], ['Call 39.5 20 12 2019', 'Call [removed]'],
+    // The schedule hold waits on the PM's ruling (privacy pass 1): until then the list screens as before.
+    ['Call if 12 14 16 18 20 hours', 'Call if [removed] 20 hours'], ['Tlf 47 48 49 50 51 hours', 'Tlf [removed] 51 hours'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
   }
+})
+
+Deno.test('the schedule hold reads a rising list of one small step, never after a "+" (CUL-3077, held for the PM)', async () => {
+  const { holdsStepList, STEP_LIST_HOLD } = await import('./validate.ts')
+  assertEquals(STEP_LIST_HOLD, false)
+  for (const r of ['12 14 16 18 20', '12, 14, 16, 18, 20', '10 12 14 16 18 20 22 24', '6 12 18 24 30 36']) assert(holdsStepList(r, false), r)
+  for (const [r, plus] of [
+    // A "+" before the run is a country code.
+    ['47 48 49 50 51', true],
+    // A step past twelve, an uneven step, a falling list, mixed separators, a group of four digits.
+    ['10 34 58 82 106', false], ['21 23 26 28 30', false], ['20 18 16 14 12', false], ['12 14,16 18 20', false], ['0047 48 49 50', false],
+  ] as const) assert(!holdsStepList(r, plus), r)
 })

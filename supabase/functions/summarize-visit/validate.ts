@@ -304,7 +304,7 @@ const MEASURE_RUN = new RegExp(`^(?:${RANGE}|${REAL_RANGE}\\s*\\(\\s*${RANGE}(?:
 // Decimals joined by a bar, a middle dot or spaces ("103.5 104.0 105.0 F") ("103.5 | 104.0 | 105.0", "103.5\u00b7104.0").
 const MEASURE_LIST = /^\d{1,5}[.,]\d{1,3}(?:(?:\s*[|\u00b7_]\s*|\s+)\d{1,5}[.,]\d{1,3})+$/
 /** Where in `before` the held span starts; null leaves the measure to the phone screen. */
-function measureHold(m: string, before: string): number | null {
+function measureHold(m: string, before: string, plus = false): number | null {
   const joined = before + (/^\d+(?:[.,]\d+)?/.exec(m)?.[0] ?? '')
   const win = phoneWindow(joined)
   if (win) {
@@ -313,15 +313,21 @@ function measureHold(m: string, before: string): number | null {
     return lead < 0 ? before.length : win.end + lead
   }
   const groups = joined.split(/\D+/).filter(Boolean)
-  if (isStepList(joined)) return 0
+  if (STEP_LIST_HOLD && holdsStepList(joined, plus)) return 0
   // A round ladder is a measure under ruling A only at a phone's length: sixteen round digits are a
   // card's (privacy pass 1).
   if (MEASURE_RUN.test(joined) || MEASURE_LIST.test(joined) || (isRoundLadder(groups) && groups.join('').length <= 12)) return 0
   return before.length
 }
 // A list of whole numbers rising by one step of twelve at most, one separator throughout, is a
-// schedule ("12 14 16 18 20 hours", CUL-3077). A phone's groups almost never rise by a constant small
-// step; a larger one is held to the phone screen, so "12 34 56 78 days" is still screened.
+// schedule ("12 14 16 18 20 hours", CUL-3077). A phone's groups rarely rise by a constant small step; a
+// larger one is held to the phone screen, so "12 34 56 78 days" is still screened, and a "+" before the
+// run makes it a phone ("+47 48 49 50 51 days"). Without the "+" a phone can still take this shape
+// ("Tlf 47 48 49 50 51 hours": privacy pass 1), so the hold waits on the PM's ruling on CUL-3077 and
+// stays off: the list is screened as before until then.
+export const STEP_LIST_HOLD = false
+/** Whether a run before a unit is a schedule to hold; `plus` is a "+" right before the run. */
+export const holdsStepList = (run: string, plus: boolean) => !plus && isStepList(run)
 function isStepList(run: string): boolean {
   if (!/^\d{1,3}(?:(?:\s*,\s*|\s+)\d{1,3}){2,}$/.test(run)) return false
   const seps = run.split(/\d+/).slice(1, -1).map((s) => s.replace(/\s+/g, ' '))
@@ -435,7 +441,8 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     const off = m.index ?? 0
     if (off < at) continue
     const before = digitRunBefore(quote, off)
-    const from = measureHold(m[0], before)
+    const runStart = off - before.length
+    const from = measureHold(m[0], before, /\+\s*$/.test(quote.slice(Math.max(0, runStart - 3), runStart)))
     if (from === null) continue
     const start = Math.max(at, off - before.length + from)
     text += quote.slice(at, start) + hold(quote.slice(start, off + m[0].length))
@@ -458,8 +465,10 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
       !priceTouches(all, off, run.length)) return hold(run) + rest
     // A decimal before a run the phone screen takes, in a shape no phone window knows, is a threshold
     // ("Call if over 103.5 91 234 56 78 days", CUL-3077). Only a space joins them: "0.5-123.4567" is a
-    // phone.
-    if (!win && /^\d{1,5}[.,]\d{1,3}$/.test(run) && /^\s+\d/.test(rest) && NUMBER_SCREENS[0].test(rest) &&
+    // phone. A threshold's decimal is short, so "4111.111 1111 1111" shows no card's head, and a date
+    // after it is screened as before ("39.5 20 12 2019": privacy pass 1).
+    if (!win && /^\d{1,3}[.,]\d{1,2}$/.test(run) && /^\s+\d/.test(rest) && NUMBER_SCREENS[0].test(rest) &&
+      !new RegExp(DATE.source).test(rest.trim()) &&
       !priceTouches(all, off, run.length)) return hold(run) + rest
     if (!win || win.start === 0) return whole
     const dec = /(?:^|[^\d.,])(\d+[.,]\d+)[^\d]*$/.exec(run.slice(0, win.start))
