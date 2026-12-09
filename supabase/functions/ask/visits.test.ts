@@ -72,7 +72,13 @@ interface World {
   visits: { id: string; visited_at: string }[]
   summaries: Record<string, { lines: unknown; manifest: unknown }>
   notes: Record<string, string>
+  /** A visit's own `questions` column (CUL-3056: noted answers are scanned). */
+  questions?: Record<string, unknown>
   failOn?: string
+  /** Fail the notes read for this one visit only (CUL-3056: a sibling's failure). */
+  failVisit?: string
+  /** Fail one table's read for one visit only, as a query error (fetchAll throws on it). */
+  failTableFor?: { table: string; visitId: string }
 }
 
 /** A caller client over the World. Records every table and column list asked for. */
@@ -90,7 +96,9 @@ function fakeClient(world: World): { client: SupabaseClient; reads: string[] } {
           return { data: rows, error: null, count: rows.length }
         }
         if (table === 'vet_visit_summaries') return { data: world.summaries[filters.vet_visit_id as string] ?? null, error: null }
-        if (table === 'vet_visits') return { data: { notes: world.notes[filters.id as string] ?? null, questions: [] }, error: null }
+        if (world.failTableFor?.table === table && world.failTableFor.visitId === filters.vet_visit_id) return { data: null, error: { message: 'boom' } }
+        if (table === 'vet_visits' && world.failVisit === filters.id) return { data: null, error: { message: 'boom' } }
+        if (table === 'vet_visits') return { data: { notes: world.notes[filters.id as string] ?? null, questions: world.questions?.[filters.id as string] ?? [] }, error: null }
         return { data: [], error: null, count: 0 }
       }
       const q = {
@@ -385,14 +393,18 @@ Deno.test('read — a later visit with no summary is named, so the older one is 
   assert.ok(r.notes.includes("There's a later visit, on Nov 14, with no summary yet."))
 })
 
-Deno.test('read — another visit on the same day is named, with or without its own summary', async () => {
+Deno.test('read — another visit on the same day is named, with or without its own summary, and read', async () => {
   const world = await septemberWorld()
   world.visits = [{ id: NOV, visited_at: '2026-09-16' }, ...world.visits]
   const { client } = fakeClient(world)
   const r = await readVisitRecall(client, PET, '2026-09-16', NOW)
-  // NOV sorts first (newest first by id), has no summary, and SEP's summary is named beside it.
-  assert.equal(r.status, 'no_summary')
+  // NOV sorts first (newest first by id) and has no summary; SEP's summary is named beside it AND
+  // read (CUL-3056: before, it was only named, so its call instruction never showed).
+  assert.equal(r.visitId, NOV)
+  assert.equal(r.status, 'summary')
   assert.ok(r.notes.includes("There's another visit on Sep 16, with its own summary."), JSON.stringify(r.notes))
+  assert.ok(r.notes.includes('The visit on Sep 16 has no summary yet.'), JSON.stringify(r.notes))
+  assert.deepEqual(r.calls.map((c) => [c.quote, c.pointer.visit_id]), [[CALL, SEP]])
 })
 
 Deno.test('read — a visit with no summary is invisible except its date; never an offer to write one', async () => {
@@ -632,4 +644,221 @@ Deno.test('gate — the tool is offered only to an app that draws the visit bloc
   assert.match(src, /const clientDrawsVisit = body\.renders_visit === true/)
   assert.match(src, /const visitRecall = clientDrawsVisit && visitFlagsOn && \(await readVisitSummaryConsent\(serviceClient\(\), user\.id\)\)/)
   assert.match(src, /runAskLoop\(client, ctx, question, conversation, generalEnabled, apiKey, model, \{ on: visitRecall, petId \}\)/)
+})
+
+// ── CUL-3056: every visit Ask names, it can read ────────────────────────────────────────────
+
+const DEC = '55555555-5555-4555-8555-555555555555'
+const SIB_CALL = 'Ring us if the swelling grows.'
+const SIB_FOUND = 'Swelling on the left hind paw, 1 cm.'
+const SIB_NOTES = `${SIB_FOUND} ${SIB_CALL}`
+
+/** September with a second visit on the same day, holding its own summary and its own call. */
+async function twoOnOneDay(): Promise<World> {
+  const world = await septemberWorld()
+  world.visits = [{ id: NOV, visited_at: '2026-09-16' }, ...world.visits]
+  world.summaries[NOV] = {
+    lines: [
+      { source: 'notes', kind: 'found', quote: SIB_FOUND },
+      { source: 'notes', kind: 'call', quote: SIB_CALL },
+    ],
+    manifest: await manifestFor(SIB_NOTES),
+  }
+  world.notes[NOV] = SIB_NOTES
+  return world
+}
+
+Deno.test('CUL-3056 — two visits on one day: each is read, each call is drawn under its own visit id', async () => {
+  for (const visitedOn of ['2026-09-16', null]) {
+    const { client } = fakeClient(await twoOnOneDay())
+    const r = await readVisitRecall(client, PET, visitedOn, NOW)
+    assert.equal(r.status, 'summary')
+    assert.equal(r.visitId, NOV, 'the picked visit is unchanged: the first that day')
+    // Both calls, picked visit first; ids unique across the two visits.
+    assert.deepEqual(r.calls.map((c) => [c.id, c.quote, c.pointer.visit_id]), [
+      ['v1.L2', SIB_CALL, NOV],
+      ['v1s1.L3', CALL, SEP],
+    ])
+    const ids = [...r.calls, ...r.lines].map((l) => l.id)
+    assert.equal(new Set(ids).size, ids.length, JSON.stringify(ids))
+    assert.ok(r.lines.some((l) => l.quote === WEIGHT_FOUND && l.pointer.visit_id === SEP))
+    assert.ok(r.lines.some((l) => l.quote === SIB_FOUND && l.pointer.visit_id === NOV))
+    // Each still names the other, so the owner sees there were two.
+    assert.ok(r.notes.includes("There's another visit on Sep 16, with its own summary."), JSON.stringify(r.notes))
+  }
+})
+
+Deno.test('CUL-3056 — through the loop: the sibling\'s call renders first, uncapped, and no opinion reaches the model', async () => {
+  const { body, sent } = await ask(await twoOnOneDay(), [
+    { name: 'visit_summary', input: { visited_on: '2026-09-16' } },
+    { name: 'provide_answer', input: { headline: 'x', detail: '', visit_line_ids: [] } },
+  ])
+  const quotes = body.visit?.quotes ?? []
+  assert.deepEqual(quotes.slice(0, 2).map((q) => [q.quote, q.pointer.visit_id]), [[SIB_CALL, NOV], [CALL, SEP]])
+  assert.ok(body.visit?.notes.includes(VISIT_COPY.caveat('Sep 16', 'Mochi')))
+  for (const req of sent) assert.ok(!OPINION_WORDS.test(req), 'an opinion reached the model')
+})
+
+Deno.test('CUL-3056 — a failed read of one visit on the day says so and never blanks the other visit\'s call (adversarial pass 1, B1)', async () => {
+  for (const [failVisit, kept] of [[SEP, SIB_CALL], [NOV, CALL]] as const) {
+    const world = await twoOnOneDay()
+    world.failVisit = failVisit
+    const { client } = fakeClient(world)
+    const r = await readVisitRecall(client, PET, '2026-09-16', NOW)
+    assert.equal(r.status, 'summary', failVisit)
+    assert.deepEqual(r.calls.map((c) => c.quote), [kept], failVisit)
+    assert.equal(r.notes[0], VISIT_COPY.unreadSameDay('Sep 16'), failVisit)
+  }
+  // Nothing readable on the day: unavailable, as a lone visit always was.
+  const world = await septemberWorld()
+  world.failVisit = SEP
+  const r = await readVisitRecall(fakeClient(world).client, PET, null, NOW)
+  assert.equal(r.status, 'unavailable')
+})
+
+Deno.test('CUL-3056 — a later visit that cannot be read says so and never blanks the visit asked about (adversarial pass 1, B1)', async () => {
+  const world = await septemberWorld()
+  world.visits = [{ id: NOV, visited_at: '2026-11-14' }, ...world.visits]
+  world.notes[NOV] = 'Nails trimmed.'
+  world.failVisit = NOV
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, null, NOW)
+  assert.equal(r.status, 'summary')
+  assert.deepEqual(r.calls.map((c) => c.quote), [CALL])
+  assert.equal(r.notes[0], VISIT_COPY.unreadLater('Nov 14'))
+})
+
+Deno.test('CUL-3056 — beside another visit that day, a no-summary call line says which visit holds it (adversarial pass 1, B2)', async () => {
+  const world = await septemberWorld()
+  world.visits = [{ id: NOV, visited_at: '2026-09-16' }, ...world.visits]
+  world.notes[NOV] = 'Ear cleaned. Call us if she vomits again.'
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, '2026-09-16', NOW)
+  assert.deepEqual(r.calls.map((c) => [c.quote, c.pointer.visit_id]), [[CALL, SEP]])
+  assert.deepEqual((r.pointers ?? []).filter((p) => p.door === false), [
+    { visit_id: NOV, text: VISIT_COPY.noSummaryNotesCallShared('Sep 16'), door: false },
+  ])
+  assert.match(VISIT_COPY.noSummaryNotesCallShared('Sep 16'), /with no summary yet/)
+})
+
+Deno.test('CUL-3056 — two visits on one day with the same call words: both quotes render, each opening its own visit', async () => {
+  const world = await twoOnOneDay()
+  world.summaries[NOV] = { lines: [{ source: 'notes', kind: 'call', quote: CALL }], manifest: await manifestFor(CALL) }
+  world.notes[NOV] = CALL
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, '2026-09-16', NOW)
+  const b = buildVisitBlock([r], [], 'Mochi')
+  assert.deepEqual(b?.quotes.filter((q) => q.kind === 'call').map((q) => q.pointer.visit_id), [NOV, SEP])
+})
+
+Deno.test('CUL-3056 — a visit with no summary: its notes and answers are scanned, and the call line is plain text', async () => {
+  const world = await septemberWorld()
+  world.visits = [{ id: NOV, visited_at: '2026-11-14' }, ...world.visits]
+  world.notes[NOV] = 'Ear cleaned. Call us if she vomits again.'
+  world.questions = { [NOV]: [{ id: 'q1', text: 'What if the ear is red again?', answer: 'Call if she will not eat.' }] }
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, '2026-11-14', NOW)
+  assert.equal(r.status, 'no_summary')
+  assert.deepEqual(r.lines, [])
+  assert.deepEqual(r.calls, [])
+  assert.deepEqual(r.notes, ['The visit on Nov 14 has no summary yet.'])
+  assert.deepEqual(r.pointers, [
+    { visit_id: NOV, text: VISIT_COPY.noSummaryNotesCall('Nov 14'), door: false },
+    { visit_id: NOV, text: VISIT_COPY.noSummaryAnswerCall('Nov 14'), door: false },
+  ])
+  // The block: the lines lead the notes as text; neither is a door (there is no summary to open).
+  const b = buildVisitBlock([r], [], 'Mochi')
+  assert.deepEqual(b?.pointers, [])
+  assert.deepEqual(b?.notes.slice(0, 2), [VISIT_COPY.noSummaryNotesCall('Nov 14'), VISIT_COPY.noSummaryAnswerCall('Nov 14')])
+})
+
+Deno.test('CUL-3056 — through the loop: a no-summary call line reaches the owner and never the model', async () => {
+  const world = await septemberWorld()
+  world.visits = [{ id: NOV, visited_at: '2026-11-14' }, ...world.visits]
+  world.notes[NOV] = 'Ear cleaned. Call us if she vomits again.'
+  const { body, sent } = await ask(world, [
+    { name: 'visit_summary', input: { visited_on: '2026-11-14' } },
+    { name: 'provide_answer', input: { headline: 'x', detail: '', visit_line_ids: [] } },
+  ])
+  assert.equal(body.visit?.notes[0], VISIT_COPY.noSummaryNotesCall('Nov 14'))
+  assert.deepEqual(body.visit?.pointers, [])
+  for (const req of sent) {
+    assert.ok(!req.includes(VISIT_COPY.noSummaryNotesCall('Nov 14')), 'the call line reached the model')
+    assert.ok(!req.includes('vomits again'), 'the notes reached the model')
+  }
+})
+
+Deno.test('CUL-3056 — a later visit with no summary has its call drawn beside the one read', async () => {
+  const world = await septemberWorld()
+  world.visits = [{ id: DEC, visited_at: '2026-12-02' }, { id: NOV, visited_at: '2026-11-14' }, ...world.visits]
+  world.notes[NOV] = 'Ear cleaned. Call us if she vomits again.'
+  world.notes[DEC] = 'Nails trimmed.'
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, null, NOW)
+  assert.equal(r.status, 'summary')
+  assert.equal(r.visitedOn, '2026-09-16')
+  assert.deepEqual((r.pointers ?? []).filter((p) => p.visit_id !== SEP), [
+    { visit_id: NOV, text: VISIT_COPY.noSummaryNotesCall('Nov 14'), door: false },
+  ])
+  assert.ok(r.notes.includes("There's a later visit, on Nov 14, with no summary yet."))
+  assert.ok(r.notes.includes("There's a later visit, on Dec 2, with no summary yet."))
+})
+
+Deno.test('CUL-3056 — a single visit reads exactly as before, with a summary or without one', async () => {
+  // With a summary: the same result and the same reads as the CUL-3032 build.
+  const { client, reads } = fakeClient(await septemberWorld())
+  const r = await readVisitRecall(client, PET, null, NOW)
+  assert.equal(r.status, 'summary')
+  assert.deepEqual(r.calls.map((c) => c.id), ['v1.L3'])
+  assert.deepEqual(r.lines.map((l) => l.id), ['v1.L1', 'v1.L2'])
+  assert.deepEqual(r.notes, [VISIT_COPY.withheld('Sep 16')])
+  assert.deepEqual(r.pointers, [])
+  assert.equal(reads.length, 6)
+  // Without one and with no call words: no pointers field at all, the shape it always had.
+  const world: World = { visits: [{ id: NOV, visited_at: '2026-11-14' }], summaries: {}, notes: { [NOV]: 'Nails trimmed.' } }
+  const r2 = await readVisitRecall(fakeClient(world).client, PET, null, NOW)
+  assert.deepEqual(r2, {
+    kind: 'visit_summary', status: 'no_summary', visitId: NOV, visitedOn: '2026-11-14', visitedLabel: 'Nov 14',
+    paperworkCall: false, calls: [], lines: [], notes: ['The visit on Nov 14 has no summary yet.'],
+  })
+})
+
+Deno.test('CUL-3056 — a read that THROWS on another visit never blanks the asked visit\'s call (adversarial pass 2, B1)', async () => {
+  // A sibling's bookings or files pull errors (fetchAll throws).
+  for (const table of ['vet_appointments', 'vet_documents']) {
+    const world = await twoOnOneDay()
+    world.failTableFor = { table, visitId: SEP }
+    const r = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+    assert.equal(r.status, 'summary', table)
+    assert.deepEqual(r.calls.map((c) => c.quote), [SIB_CALL], table)
+    assert.equal(r.notes[0], VISIT_COPY.unreadSameDay('Sep 16'), table)
+  }
+  // A malformed stored line on the sibling.
+  const bad = await twoOnOneDay()
+  ;(bad.summaries[SEP].lines as unknown[]).push(null)
+  const rb = await readVisitRecall(fakeClient(bad).client, PET, '2026-09-16', NOW)
+  assert.deepEqual(rb.calls.map((c) => c.quote), [SIB_CALL])
+  // A later visit's bookings pull errors: the September call still renders (main never read it).
+  const world = await septemberWorld()
+  world.visits = [{ id: NOV, visited_at: '2026-11-14' }, ...world.visits]
+  world.notes[NOV] = 'Nails trimmed.'
+  world.failTableFor = { table: 'vet_appointments', visitId: NOV }
+  const r = await readVisitRecall(fakeClient(world).client, PET, null, NOW)
+  assert.equal(r.status, 'summary')
+  assert.deepEqual(r.calls.map((c) => c.quote), [CALL])
+  assert.equal(r.notes[0], VISIT_COPY.unreadLater('Nov 14'))
+})
+
+Deno.test('CUL-3056 — the picked visit unreadable: the read sibling keeps its own fixed lines (adversarial pass 2, B2)', async () => {
+  const world = await twoOnOneDay()
+  world.failVisit = NOV
+  const r = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+  assert.deepEqual(r.calls.map((c) => c.quote), [CALL])
+  assert.ok(r.notes.includes(VISIT_COPY.withheld('Sep 16')), JSON.stringify(r.notes))
+  // And out of date: its line says why nothing is quoted.
+  const stale = await twoOnOneDay()
+  stale.failVisit = NOV
+  stale.notes[SEP] = NOTES + ' Changed later.'
+  const r2 = await readVisitRecall(fakeClient(stale).client, PET, '2026-09-16', NOW)
+  assert.ok(r2.notes.includes(VISIT_COPY.outOfDate('Sep 16')), JSON.stringify(r2.notes))
 })
