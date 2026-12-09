@@ -169,6 +169,14 @@ export const VISIT_COPY = {
   paperwork: (d: string) => `The paperwork from the visit on ${d} has a call instruction. Open the visit's summary to read it.`,
   noSummaryNotesCall: (d: string) => `The notes from the visit on ${d} have a call instruction. Open the visit to read them.`,
   noSummaryAnswerCall: (d: string) => `An answer noted at the visit on ${d} has a call instruction. Open the visit to read it.`,
+  // When the date holds more than one visit, the line names WHICH (adversarial pass 1, B2): beside
+  // another Sep 16 visit's quoted call, a bare "the visit on Sep 16" reads as the one already shown.
+  noSummaryNotesCallShared: (d: string) => `The notes from the visit on ${d} with no summary yet have a call instruction. Open that visit to read them.`,
+  noSummaryAnswerCallShared: (d: string) => `An answer noted at the visit on ${d} with no summary yet has a call instruction. Open that visit to read it.`,
+  // A visit that could not be read beside the one asked about never takes the rest down with it
+  // (adversarial pass 1, B1): the readable visits' calls stay, and this says what was not checked.
+  unreadSameDay: (d: string) => `I couldn't read one of the visits on ${d} just now.`,
+  unreadLater: (d: string) => `I couldn't check the later visit on ${d} just now.`,
   notesCall: (d: string) => `The notes from the visit on ${d} have a call instruction I can't show here. Open the visit's summary to read it.`,
   answerCall: (d: string) => `An answer noted at the visit on ${d} has a call instruction. Open the visit's summary to read it.`,
   withheld: (d: string) => `Some of what was written at the visit on ${d} isn't shown here. Open the visit's summary to read all of it.`,
@@ -343,7 +351,8 @@ export function buildVisitBlock(results: readonly VisitRecallResult[], pickedIds
   const seen = new Set<string>()
   const add = (r: VisitRecallResult, line: AskVisitLine) => {
     // One visit read twice in a question renders each line once.
-    const key = `${r.visitId}\u0000${line.quote}`
+    // Keyed on the line's OWN visit: two visits merged under one day keep their own words.
+    const key = `${line.pointer.visit_id}\u0000${line.quote}`
     if (seen.has(line.id) || seen.has(key)) return
     seen.add(line.id)
     seen.add(key)
@@ -474,7 +483,7 @@ async function readVisitText(client: SupabaseClient, petId: string, visitId: str
 /** A visit with no summary (CUL-3056): I4's scan over its notes and noted answers. Nothing of it
  *  reaches the model; a hit is a call line for the owner. It is plain text, not a door: a door opens
  *  the visit's summary, and this visit has none (`door: false`). */
-async function readUnsummarized(client: SupabaseClient, petId: string, visitId: string, label: string): Promise<VisitPart | null> {
+async function readUnsummarized(client: SupabaseClient, petId: string, visitId: string, label: string, shared: boolean): Promise<VisitPart | null> {
   const t = await readVisitText(client, petId, visitId)
   if (!t) return null
   const p = callPointers(t.notesText, t.answers, [])
@@ -485,14 +494,14 @@ async function readUnsummarized(client: SupabaseClient, petId: string, visitId: 
     paperworkCall: false,
     notes: [VISIT_COPY.noSummary(label)],
     pointers: [
-      ...(p.notes ? [VISIT_COPY.noSummaryNotesCall(label)] : []),
-      ...(p.answers ? [VISIT_COPY.noSummaryAnswerCall(label)] : []),
+      ...(p.notes ? [(shared ? VISIT_COPY.noSummaryNotesCallShared : VISIT_COPY.noSummaryNotesCall)(label)] : []),
+      ...(p.answers ? [(shared ? VISIT_COPY.noSummaryAnswerCallShared : VISIT_COPY.noSummaryAnswerCall)(label)] : []),
     ].map((text) => ({ visit_id: visitId, text, door: false as const })),
   }
 }
 
 /** A visit with a summary: the freshness test, the screens and I4, as the header states. */
-async function readSummarized(client: SupabaseClient, petId: string, visitId: string, label: string, prefix: string): Promise<VisitPart | null> {
+async function readSummarized(client: SupabaseClient, petId: string, visitId: string, label: string, prefix: string, shared: boolean): Promise<VisitPart | null> {
   const s = await client
     .from('vet_visit_summaries')
     .select('lines, manifest')
@@ -503,7 +512,7 @@ async function readSummarized(client: SupabaseClient, petId: string, visitId: st
   const row = s.data as { lines?: unknown; manifest?: unknown } | null
   // Removed between the two reads (a trigger fired): there is no summary now, so its words get
   // I4's scan like any visit without one.
-  if (!row) return readUnsummarized(client, petId, visitId, label)
+  if (!row) return readUnsummarized(client, petId, visitId, label, shared)
   const stored = (Array.isArray(row.lines) ? row.lines : []) as StoredLine[]
   const manifest = (row.manifest && typeof row.manifest === 'object' ? row.manifest : {}) as Manifest
 
@@ -607,32 +616,41 @@ export async function readVisitRecall(
     if (!target) return emptyResult('no_visit', [VISIT_COPY.noVisitThatDay(visitLabel(visitedOn ?? '', nowMs))])
     const label = visitLabel(target.visited_at, nowMs)
 
+    // How many visits share each date: a call line names WHICH visit when its date holds more than one.
+    const perDate = new Map<string, number>()
+    for (const v of visits) perDate.set(v.visited_at, (perDate.get(v.visited_at) ?? 0) + 1)
+    const shared = (v: VisitListRow) => (perDate.get(v.visited_at) ?? 0) > 1
+
     // Every visit on the day, the picked one first (CUL-3056: a same-day sibling is read, never
-    // only named). Same date, same label; each line and pointer keeps its own visit id.
+    // only named). Same date, same label; each line and pointer keeps its own visit id. Read in
+    // parallel, so a busy day costs one round of reads, not one per visit.
     const day = [target, ...visits.filter((v) => v.id !== target.id && v.visited_at === target.visited_at)]
-    const parts: VisitPart[] = []
-    for (const [k, v] of day.entries()) {
+    const dayParts = await Promise.all(day.map((v, k) => {
       const prefix = k === 0 ? `v${callIndex}` : `v${callIndex}s${k}`
-      const part = summarized.has(v.id)
-        ? await readSummarized(client, petId, v.id, label, prefix)
-        : await readUnsummarized(client, petId, v.id, label)
-      if (!part) return UNAVAILABLE
-      parts.push(part)
-    }
+      return summarized.has(v.id)
+        ? readSummarized(client, petId, v.id, label, prefix, shared(v))
+        : readUnsummarized(client, petId, v.id, label, shared(v))
+    }))
+    // Fail closed per visit, never per day (adversarial pass 1, B1): one unread visit says so and
+    // the others still render their calls. Only a day with nothing readable is `unavailable`, which
+    // is what a lone visit always was.
+    const parts = dayParts.filter((p): p is VisitPart => p !== null)
+    if (parts.length === 0) return UNAVAILABLE
+    const unreadDay = parts.length < dayParts.length
 
     // Every later visit with no summary gets I4's scan too (CUL-3056): named beside the one read,
     // its call instruction is drawn rather than hidden behind "no summary yet". Oldest first, the
     // order laterVisitNotes names them in. A later visit WITH a summary is named and readable by
-    // its own call.
-    const laterPointers: VisitCallPointer[] = []
+    // its own call. One that cannot be read says so; it never blanks the visit asked about.
     const laterUnsummarized = visits.filter((v) => v.visited_at > target.visited_at && !summarized.has(v.id)).reverse()
-    for (const v of laterUnsummarized) {
-      const part = await readUnsummarized(client, petId, v.id, visitLabel(v.visited_at, nowMs))
-      if (!part) return UNAVAILABLE
-      laterPointers.push(...part.pointers)
-    }
+    const laterParts = await Promise.all(laterUnsummarized.map((v) =>
+      readUnsummarized(client, petId, v.id, visitLabel(v.visited_at, nowMs), shared(v))))
+    const laterPointers = laterParts.flatMap((p) => p?.pointers ?? [])
+    const unreadLater = laterUnsummarized.filter((_, i) => laterParts[i] === null).map((v) => VISIT_COPY.unreadLater(visitLabel(v.visited_at, nowMs)))
 
-    const [first, ...siblings] = parts
+    // The picked visit's own status leads when it was read; else the first visit that was.
+    const first = dayParts[0] ?? parts[0]
+    const siblings = parts.filter((p) => p !== first)
     const status: VisitStatus = parts.some((p) => p.status === 'summary') ? 'summary' : first.status
     const pointers = [...parts.flatMap((p) => p.pointers), ...laterPointers]
     return {
@@ -645,7 +663,10 @@ export async function readVisitRecall(
       lines: parts.flatMap((p) => p.lines),
       paperworkCall: parts.some((p) => p.paperworkCall),
       notes: [...new Set([
-        ...first.notes,
+        ...(unreadDay ? [VISIT_COPY.unreadSameDay(label)] : []),
+        ...unreadLater,
+        // The picked visit's own line only when it is the one that was read first.
+        ...(dayParts[0] ? first.notes : []),
         // A sibling with no summary is already named by laterVisitNotes' same-day line.
         ...siblings.flatMap((p) => (p.status === 'no_summary' ? [] : p.notes)),
         ...laterVisitNotes(visits, target, summarized, nowMs),
