@@ -45,7 +45,7 @@ import {
 // summarize-visit's group read does, so a summary's "PDF 2" is the second PDF here (CUL-3068).
 export const DETAIL_VET_DOCUMENT_QUERY =
   `SELECT id, pet_id, document_group_id, kind, title, document_date, notes,
-          vet_visit_id, source_filename,
+          vet_visit_id, source, source_filename,
           local_uri, storage_path, mime_type, page_index, created_at
    FROM vet_documents
    WHERE document_group_id = ? AND deleted_at IS NULL
@@ -61,6 +61,8 @@ export interface VetDocumentPageRow {
   document_date: string | null;
   notes: string | null;
   vet_visit_id: string | null;
+  /** D10 provenance: 'camera' | 'photo_library' | 'files'. Absent on rows read before CUL-3075. */
+  source?: string | null;
   source_filename: string | null;
   local_uri: string;
   storage_path: string;
@@ -82,6 +84,10 @@ export interface VetDocumentPage {
    */
   isPdf: boolean;
   sourceFilename: string | null;
+  /** How the file arrived (D10), so a photo row says "Taken" only for a camera capture. */
+  source: string | null;
+  /** When the file was saved (an instant, UTC). */
+  createdAt: string;
 }
 
 export interface VetDocumentDetail {
@@ -170,6 +176,8 @@ export function buildVetDocumentDetail(
       localUri: r.local_uri ?? '',
       isPdf: r.mime_type === 'application/pdf',
       sourceFilename: filenameOf(r),
+      source: r.source ?? null,
+      createdAt: r.created_at,
     })),
   };
 }
@@ -181,6 +189,71 @@ export async function readVetDocumentDetail(
   const db = getDb();
   const rows = await db.getAllAsync<VetDocumentPageRow>(DETAIL_VET_DOCUMENT_QUERY, [groupId]);
   return buildVetDocumentDetail(rows, now);
+}
+
+// ── The files in an entry (CUL-3075) ─────────────────────────────────────────
+//
+// An entry can hold a photo and then a PDF, or two PDFs (#1700), and the document screen lists
+// them so every file can be opened (mock round 4, R4a / R4b, PM ruling B). One rule makes the
+// rows: each PDF is a file of its own, and each unbroken run of photo pages is one file (a
+// three-page discharge sheet is one paper, paged through in the photo viewer).
+//
+// The PDFs are numbered the way the visit summary numbers them, so the "PDF 2" a summary note
+// names is the "PDF 2" row here. summarize-visit counts an entry's PDFs in its read order
+// (page_index, created_at, id: DETAIL_VET_DOCUMENT_QUERY's order) and labels them only when
+// there is more than one; vetDocumentDetail.test.ts drives the server's own drawSummary to hold
+// the two in step. Only PDFs are counted: a photo never takes a PDF's number.
+
+export interface EntryFile {
+  /** The file's first page in `detail.pages`: the index the viewer and the screen move to. */
+  start: number;
+  /** Pages in this file: 1 for a PDF, the run's length for photos. */
+  count: number;
+  isPdf: boolean;
+  /** "PDF 2", "PDF" (the entry's only PDF), "Photo", "Photo · 2 pages". */
+  label: string;
+  /** The first page's row id: a stable key. */
+  id: string;
+}
+
+export function entryFiles(pages: readonly VetDocumentPage[]): EntryFile[] {
+  const pdfCount = pages.filter((p) => p.isPdf).length;
+  const out: EntryFile[] = [];
+  let pdfN = 0;
+  pages.forEach((p, i) => {
+    const last = out[out.length - 1];
+    if (!p.isPdf && last && !last.isPdf && last.start + last.count === i) {
+      last.count += 1;
+      last.label = `Photo · ${last.count} pages`;
+      return;
+    }
+    if (p.isPdf) pdfN += 1;
+    out.push({
+      start: i,
+      count: 1,
+      isPdf: p.isPdf,
+      label: p.isPdf ? (pdfCount > 1 ? `PDF ${pdfN}` : 'PDF') : 'Photo',
+      id: p.id,
+    });
+  });
+  return out;
+}
+
+/** The file holding page `index`, or null for an index past the entry. */
+export function entryFileAt(files: readonly EntryFile[], index: number): EntryFile | null {
+  return files.find((f) => index >= f.start && index < f.start + f.count) ?? null;
+}
+
+/**
+ * A row's second line: a PDF's own filename; a photo's day. "Taken" only for a camera capture:
+ * a photo picked from the library was taken whenever it was, and the app knows only when it was
+ * added (Team call, CUL-3075). A file with neither falls back to the day it was added.
+ */
+export function entryFileDetail(page: VetDocumentPage, now: Date = new Date()): string {
+  if (page.isPdf && page.sourceFilename) return page.sourceFilename;
+  const day = formatVetDocumentDate(localDayStemOf(page.createdAt), now);
+  if (!day) return page.isPdf ? 'PDF' : 'Photo';
+  return !page.isPdf && page.source === 'camera' ? `Taken ${day}` : `Added ${day}`;
 }
 
 // ── The conditional visit link (§4.2, round-2 ruling) ────────────────────────

@@ -37,6 +37,22 @@ jest.mock('../../components/vetfiles/DocumentPdfViewer', () => ({
     return null;
   },
 }));
+// The photo viewer and the ⋯ menu are read by their props: which pages the viewer is handed, and
+// whether Add page is offered for the file on screen (CUL-3075).
+const mockPhotoViewer = jest.fn();
+const mockMoreMenu = jest.fn();
+jest.mock('../../components/ui/PhotoViewer', () => ({
+  PhotoViewer: (props: { visible: boolean; uris: (string | null)[]; initialIndex: number }) => {
+    mockPhotoViewer(props);
+    return null;
+  },
+}));
+jest.mock('../../components/vetfiles/DocumentMoreMenu', () => ({
+  DocumentMoreMenu: (props: { onAddPage?: () => void }) => {
+    mockMoreMenu(props);
+    return null;
+  },
+}));
 jest.mock('../../lib/storage', () => ({
   compressForUpload: jest.fn(),
   getSignedUrls: jest.fn().mockResolvedValue(new Map()),
@@ -257,10 +273,12 @@ describe('the file on screen names and sends itself', () => {
   it('two PDFs: the second shows and goes out under its own name', async () => {
     mockDetail = buildVetDocumentDetail([untitledPdf('pdf-a', A), untitledPdf('pdf-b', B)]);
     mockParams = paramsFrom(fileSourceHref({ source: 'file', document_id: 'pdf-b' }, 'g1')!);
-    const { getByText, queryByText } = render(<VetDocumentDetailScreen />);
+    const { getByText, getByLabelText, queryByText } = render(<VetDocumentDetailScreen />);
     await settle();
+    // Both files are listed by their own names (CUL-3075), and the second is the one on screen.
     expect(getByText('pdf-b.pdf')).toBeTruthy();
-    expect(queryByText('pdf-a.pdf')).toBeNull();
+    expect(getByLabelText('PDF 2, pdf-b.pdf').props.accessibilityState).toEqual({ selected: true });
+    expect(queryByText('pdf-a.pdf')).toBeTruthy();
     await send('Send page 2 of 2', getByText);
     expect(shared()).toEqual({ name: 'pet-pdf-b-2026-11-30-p2.pdf', mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
   });
@@ -273,5 +291,201 @@ describe('the file on screen names and sends itself', () => {
     expect(getByText('pdf-a.pdf')).toBeTruthy();
     await send('Send this document', getByText);
     expect(shared()).toEqual({ name: 'pet-pdf-a-2026-11-30.pdf', mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
+  });
+});
+
+// CUL-3075 — Files in this entry (mock round 4, PM ruling B). Every file of an entry opens from
+// its document screen, and the hero, the viewer, Send and ⋯ Add page read the file on screen.
+describe('Files in this entry', () => {
+  // Ordered by page_index, and taken at a LOCAL 10:00 so "Taken Dec 1" holds in every zone the
+  // non-UTC CI job runs (C-29).
+  const TAKEN = new Date(2026, 11, 1, 10).toISOString();
+  const photo = (id: string, index: number, cached = true): VetDocumentPageRow => ({
+    ...row(id, TAKEN, cached),
+    mime_type: 'image/jpeg',
+    local_uri: cached ? `file:///${id}.jpg` : '',
+    storage_path: `nyx/${id}.jpg`,
+    source_filename: null,
+    source: 'camera',
+    page_index: index,
+  });
+  const pdfAt = (id: string, index: number, cached = true): VetDocumentPageRow => ({ ...row(id, A, cached), page_index: index });
+
+  beforeEach(() => {
+    mockPhotoViewer.mockClear();
+    mockMoreMenu.mockClear();
+    mockParams = { id: 'g1' };
+  });
+
+  function lastPhotoViewer() {
+    const calls = mockPhotoViewer.mock.calls;
+    return calls[calls.length - 1][0] as { visible: boolean; uris: (string | null)[]; initialIndex: number };
+  }
+  function addPageOffered(): boolean {
+    const calls = mockMoreMenu.mock.calls;
+    return typeof calls[calls.length - 1][0].onAddPage === 'function';
+  }
+  async function tap(label: string, getByLabelText: (t: string) => unknown) {
+    await act(async () => { fireEvent.press(getByLabelText(label) as never); });
+    await settle();
+  }
+
+  it('two PDFs: each row opens its own PDF, and Send follows the row', async () => {
+    mockDetail = TWO_PDFS;
+    const { getByText, getByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    expect(getByText('2 files in this entry')).toBeTruthy();
+    expect(getByLabelText('PDF 1, pdf-a.pdf').props.accessibilityState).toEqual({ selected: true });
+
+    await tap('PDF 2, pdf-b.pdf', getByLabelText);
+    expect(lastViewer()).toEqual(expect.objectContaining({ visible: true, uri: 'file:///pdf-b.pdf' }));
+    expect(getByLabelText('PDF 2, pdf-b.pdf').props.accessibilityState).toEqual({ selected: true });
+    expect(getByText('Send page 2 of 2')).toBeTruthy();
+
+    mockPdfViewer.mockClear();
+    await tap('PDF 1, pdf-a.pdf', getByLabelText);
+    expect(lastViewer()).toEqual(expect.objectContaining({ visible: true, uri: 'file:///pdf-a.pdf' }));
+    expect(getByText('Send page 1 of 2')).toBeTruthy();
+    // A PDF is never handed to the photo viewer, and a PDF on screen offers no Add page.
+    expect(mockPhotoViewer.mock.calls.every(([p]) => !p.visible)).toBe(true);
+    expect(addPageOffered()).toBe(false);
+  });
+
+  it('a photo cover then a PDF: the PDF row opens the PDF viewer, and the photo the photo viewer', async () => {
+    mockDetail = buildVetDocumentDetail([photo('img-a', 0), pdfAt('pdf-b', 1)]);
+    const { getByText, getByLabelText, queryByText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    expect(getByText('2 files in this entry')).toBeTruthy();
+    // It opens on the photo, drawn as a photo, with Add page offered.
+    expect(queryByText('PDF', { exact: true })).toBeTruthy(); // the lone PDF's row label
+    expect(addPageOffered()).toBe(true);
+
+    await tap('PDF, pdf-b.pdf', getByLabelText);
+    expect(lastViewer()).toEqual(expect.objectContaining({ visible: true, uri: 'file:///pdf-b.pdf' }));
+    expect(mockPhotoViewer.mock.calls.every(([p]) => !p.visible)).toBe(true);
+    // The hero reads the PDF on screen: it opens as a PDF, not full screen as a photo.
+    expect(getByLabelText('Open this PDF')).toBeTruthy();
+    expect(getByText('Send page 2 of 2')).toBeTruthy();
+    expect(addPageOffered()).toBe(false);
+
+    await tap('Photo, Taken Dec 1', getByLabelText);
+    expect(lastPhotoViewer()).toEqual(expect.objectContaining({ visible: true, uris: ['file:///img-a.jpg'], initialIndex: 0 }));
+    expect(getByLabelText('Open this document full screen')).toBeTruthy();
+    expect(getByText('Send page 1 of 2')).toBeTruthy();
+    expect(addPageOffered()).toBe(true);
+  });
+
+  it('four files: the photo viewer gets its own run only, and every PDF opens', async () => {
+    mockDetail = buildVetDocumentDetail([photo('img-a', 0), photo('img-b', 1), pdfAt('pdf-c', 2), pdfAt('pdf-d', 3)]);
+    const { getByText, getByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    expect(getByText('3 files in this entry')).toBeTruthy();
+
+    await tap('Photo · 2 pages, Taken Dec 1', getByLabelText);
+    expect(lastPhotoViewer()).toEqual(expect.objectContaining({
+      visible: true, uris: ['file:///img-a.jpg', 'file:///img-b.jpg'], initialIndex: 0,
+    }));
+    // A swipe inside the run moves the screen's page, and Send follows it.
+    await act(async () => { (lastPhotoViewer() as unknown as { onPageChange: (i: number) => void }).onPageChange(1); });
+    await settle();
+    expect(getByText('Send page 2 of 4')).toBeTruthy();
+
+    await tap('PDF 1, pdf-c.pdf', getByLabelText);
+    expect(lastViewer()).toEqual(expect.objectContaining({ visible: true, uri: 'file:///pdf-c.pdf' }));
+    expect(getByText('Send page 3 of 4')).toBeTruthy();
+    await tap('PDF 2, pdf-d.pdf', getByLabelText);
+    expect(lastViewer()).toEqual(expect.objectContaining({ visible: true, uri: 'file:///pdf-d.pdf' }));
+    expect(getByText('Send page 4 of 4')).toBeTruthy();
+    // The photo viewer was never handed a PDF.
+    expect(mockPhotoViewer.mock.calls.every(([p]) => p.uris.every((u: string | null) => !String(u).endsWith('.pdf')))).toBe(true);
+  });
+
+  it('a photo run after a PDF: the viewer opens within the run, and Send counts the entry', async () => {
+    // [PDF, photo, photo]: the run starts at entry index 1, so the viewer's index (within the
+    // run) and the screen's (within the entry) differ by one.
+    mockDetail = buildVetDocumentDetail([pdfAt('pdf-a', 0), photo('img-b', 1), photo('img-c', 2)]);
+    const { getByText, getByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    await tap('Photo · 2 pages, Taken Dec 1', getByLabelText);
+    expect(lastPhotoViewer()).toEqual(expect.objectContaining({
+      visible: true, uris: ['file:///img-b.jpg', 'file:///img-c.jpg'], initialIndex: 0,
+    }));
+    expect(getByText('Send page 2 of 3')).toBeTruthy();
+    await act(async () => { (lastPhotoViewer() as unknown as { onPageChange: (i: number) => void }).onPageChange(1); });
+    await settle();
+    expect(getByText('Send page 3 of 3')).toBeTruthy();
+    // Closed and reopened from the hero on the run's second page: it opens on that page.
+    await act(async () => { (lastPhotoViewer() as unknown as { onClose: () => void }).onClose(); });
+    await act(async () => { fireEvent.press(getByLabelText('Open this document full screen')); });
+    expect(lastPhotoViewer()).toEqual(expect.objectContaining({ visible: true, initialIndex: 1 }));
+  });
+
+  it('landed offline on an uncached PDF 2, a tap on another file stays there and can send it', async () => {
+    (stageForShare as jest.Mock).mockReset().mockImplementation((_uri: string, name: string) => `file:///share/${name}`);
+    (Sharing.shareAsync as jest.Mock).mockReset();
+    mockDetail = buildVetDocumentDetail([photo('img-a', 0), pdfAt('pdf-b', 1), pdfAt('pdf-c', 2, false)]);
+    mockParams = paramsFrom(fileSourceHref({ source: 'file', document_id: 'pdf-c', page: 2 }, 'g1')!);
+    const { getByText, getByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    expect(getByText('Send page 3 of 3')).toBeTruthy();
+
+    await tap('PDF 1, pdf-b.pdf', getByLabelText);
+    expect(getByLabelText('PDF 1, pdf-b.pdf').props.accessibilityState).toEqual({ selected: true });
+    expect(getByText('Send page 2 of 3')).toBeTruthy();
+
+    await tap('Photo, Taken Dec 1', getByLabelText);
+    expect(lastPhotoViewer()).toEqual(expect.objectContaining({ visible: true, uris: ['file:///img-a.jpg'] }));
+    expect(getByText('Send page 1 of 3')).toBeTruthy();
+
+    // Back to PDF 1 and send it: the file on the phone goes out, not the one waiting on a signal.
+    await tap('PDF 1, pdf-b.pdf', getByLabelText);
+    await act(async () => { fireEvent.press(getByText('Send page 2 of 3')); });
+    await settle();
+    expect((stageForShare as jest.Mock).mock.calls).toEqual([['file:///pdf-b.pdf', 'pet-Bloodwork-2026-11-30-p2.pdf']]);
+    // The spent request never opens PDF 2's viewer by itself.
+    expect(opened().some((u) => u.includes('pdf-c'))).toBe(false);
+  });
+
+  it('landed offline on PDF 2, a tap on PDF 2 itself keeps the cited page for when it arrives', async () => {
+    mockDetail = buildVetDocumentDetail([pdfAt('pdf-a', 0), pdfAt('pdf-b', 1, false)]);
+    mockParams = paramsFrom(fileSourceHref({ source: 'file', document_id: 'pdf-b', page: 3 }, 'g1')!);
+    const { getByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    await tap('PDF 2, Needs a connection to open this PDF', getByLabelText);
+    expect(opened()).toEqual([]);
+    // The signal returns: the copy is on the phone now, and the line's page opens.
+    mockDetail = buildVetDocumentDetail([pdfAt('pdf-a', 0), pdfAt('pdf-b', 1)]);
+    await refocus();
+    expect(opened()).toEqual(['file:///pdf-b.pdf#page=3']);
+  });
+
+  it('a file with no copy and no signal says so on its row, and opens no blank viewer', async () => {
+    mockDetail = buildVetDocumentDetail([row('pdf-a', A), row('pdf-b', B, false)]);
+    const { getByLabelText, getByText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    await tap('PDF 2, Needs a connection to open this PDF', getByLabelText);
+    expect(mockPdfViewer.mock.calls.every(([p]) => !p.visible)).toBe(true);
+    // The file is still put on screen, where its hero says the same.
+    expect(getByText('Send page 2 of 2')).toBeTruthy();
+  });
+
+  it('a one-file entry is unchanged: no list, its filename under the title', async () => {
+    mockDetail = ONE_PDF;
+    const { getByText, queryByText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    expect(queryByText(/files in this entry/)).toBeNull();
+    expect(getByText('pdf-a.pdf')).toBeTruthy();
+    expect(getByText('Send this document')).toBeTruthy();
+  });
+
+  it('a multi-page photo document is one file: no list, and its viewer pages every page', async () => {
+    mockDetail = buildVetDocumentDetail([photo('img-a', 0), photo('img-b', 1)]);
+    const { getByLabelText, queryByText, getByText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    expect(queryByText(/files in this entry/)).toBeNull();
+    expect(getByText('Send page 1 of 2')).toBeTruthy();
+    await act(async () => { fireEvent.press(getByLabelText('Open this document full screen')); });
+    expect(lastPhotoViewer()).toEqual(expect.objectContaining({ visible: true, uris: ['file:///img-a.jpg', 'file:///img-b.jpg'] }));
+    expect(addPageOffered()).toBe(true);
   });
 });
