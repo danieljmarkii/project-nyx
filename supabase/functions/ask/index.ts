@@ -104,9 +104,7 @@ import {
   MAX_VISIT_CALLS_PER_MESSAGE,
   buildVisitBlock,
   readVisitRecall,
-  restatesVisitLine,
-  proseStatesWell,
-  maskVisitLabels,
+  visitHeadline,
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
@@ -465,8 +463,8 @@ function finalizeAnswer(
   const mode: 'data' | 'general' = isGeneral ? 'general' : 'data'
   // The allowed-numeral union across ALL captured results (D2/§5.4).
   const allowedNumerals = new Set<string>()
-  // A visit result lends the answer its DATE only: a number inside a quote is the visit's, and
-  // the quote renders apart (CUL-3032).
+  // A visit result lends the answer no number (CUL-3032); beside a visit the answer's words are
+  // code-drawn anyway (visitHeadline).
   for (const c of captured) if (!isVisitResult(c.result)) collectNumerals(c.result, allowedNumerals)
 
   // Structural bar (the §7.7 re-review fix): when a NON-ESCALATING read_photo was featured
@@ -486,9 +484,7 @@ function finalizeAnswer(
   const combined = `${headlineOut} ${detailOut}`.trim()
   const care = careNamesFrom(captured, { ...ctx, question })
   const verdict = validateAnswer({
-    // CUL-3032: a visit's date may be named ("the Sep 16 visit") without lending its digits to the
-    // answer: the label is masked for the check, and no other number of the visit's is allowed.
-    text: maskVisitLabels(combined, visitResults),
+    text: combined,
     allowedNumerals,
     mode,
     safety: sawSafetyFinding,
@@ -497,12 +493,12 @@ function finalizeAnswer(
   // CUL-3032: the answer's own prose never restates a visit line (it renders apart, dated).
   // Once a visit was read the prose may only point at it: no run of a line's words (headline,
   // detail or a chip) and no wellness or absence word (adversarial pass 1, B1).
-  const restated = visitResults.length > 0 &&
-    (restatesVisitLine([combined, ...followups].join(' '), visitResults) || proseStatesWell(combined))
-  if (!verdict.ok || restated) {
+  // CUL-3032 pass 2, B1: once a visit was read, no model words reach the owner (visitHeadline
+  // replaces them below), so the restate and wellness screens no longer gate the answer.
+  if (!verdict.ok && visitResults.length === 0) {
     // The reason CODE only: `unverified_number:<n>` carries a number the model wrote, which after a
     // visit read can be a value from the owner's notes (rls-privacy-reviewer, CUL-3032 blocking 1).
-    console.warn(`ask: answer failed validation (${verdict.ok ? 'visit_restated' : verdict.reason.split(':')[0]}) — using deflection fallback`)
+    console.warn(`ask: answer failed validation (${verdict.ok ? 'ok' : verdict.reason.split(':')[0]}) — using deflection fallback`)
     // A failed model sentence never reaches the owner (never blank, never unguarded). Route to
     // a designed deflection (drives the wedge). A live safety finding does NOT vanish here: the
     // handler attaches it STRUCTURALLY as `safetyLead` on EVERY model-path response, deflections
@@ -524,6 +520,26 @@ function finalizeAnswer(
   const readLine = photoRead ? buildReadLine(photoRead as PhotoReadResult, ctx.petName) : null
 
   const outcome: AskOutcome = isGeneral ? 'general' : sawSafetyFinding ? 'relayed_safety' : 'answer'
+  if (visitResults.length > 0) {
+    // The model's words are dropped whole: headline, detail, chips and any provenance or component
+    // built from what it featured. Only code-drawn text stands beside a visit (pass 2, B1).
+    const visit = buildVisitBlock(visitResults, Array.isArray(input.visit_line_ids) ? input.visit_line_ids : [], petName)
+    return {
+      outcome,
+      substantive: isSubstantiveOutcome(outcome),
+      headline: visitHeadline(visitResults, (visit?.quotes.length ?? 0) > 0, petName),
+      detail: '',
+      component: null,
+      provenance: null,
+      safetyLead: null,
+      // A photo read's line is code-drawn and may carry a red flag: it stays.
+      readLine,
+      followups: [],
+      conversationCredited: false,
+      generalMode: false,
+      visit,
+    }
+  }
   return {
     outcome,
     substantive: isSubstantiveOutcome(outcome),
@@ -536,7 +552,6 @@ function finalizeAnswer(
     followups,
     conversationCredited: false, // set by the caller when the credit actually commits (D9)
     generalMode: isGeneral,
-    ...(visitResults.length > 0 ? { visit: buildVisitBlock(visitResults, Array.isArray(input.visit_line_ids) ? input.visit_line_ids : [], petName) } : {}),
   }
 }
 
@@ -1027,7 +1042,7 @@ const handler = async (req: Request): Promise<Response> => {
   const authHeader = req.headers.get('Authorization')
   if (!authHeader) return Response.json({ error: 'Unauthorized' }, { status: 401, headers: CORS_HEADERS })
 
-  let body: { pet_id?: string; question?: string; conversation?: AskTurn[]; timezone?: string; unsent_rows?: unknown; refused_rows?: unknown }
+  let body: { pet_id?: string; question?: string; conversation?: AskTurn[]; timezone?: string; unsent_rows?: unknown; refused_rows?: unknown; renders_visit?: unknown }
   try {
     body = (await req.json()) as typeof body
   } catch {
@@ -1038,6 +1053,11 @@ const handler = async (req: Request): Promise<Response> => {
   // garbage or spoofed value is simply ignored in favour of the stored zone, never trusted.
   const requestTimezone = typeof body.timezone === 'string' ? body.timezone : null
   const unsentRows = body.unsent_rows
+  // CUL-3032 (adversarial pass 2, B5): the visit block is drawn only by an app that says it can
+  // draw it (visit summary PR-12 sends this). Any other app is never offered the tool, so a flag
+  // switched on early can never put a bare pointer headline in front of an owner with the calls,
+  // the caveat and the fixed lines missing beneath it.
+  const clientDrawsVisit = body.renders_visit === true
   const question = typeof body.question === 'string' ? body.question.trim() : ''
   const conversation: AskTurn[] = Array.isArray(body.conversation)
     ? (body.conversation as unknown[])
@@ -1097,7 +1117,7 @@ const handler = async (req: Request): Promise<Response> => {
     const caps = resolveAskCaps(cfgRows.find((r) => r.key === 'ai_caps')?.value)
     // 2d. CUL-3032: the visit summary permission (both scopes, the summary's current copy), read
     //     the way summarize-visit reads it, failing closed. Off ⇒ the tool is never offered.
-    const visitRecall = visitFlagsOn && (await readVisitSummaryConsent(serviceClient(), user.id))
+    const visitRecall = clientDrawsVisit && visitFlagsOn && (await readVisitSummaryConsent(serviceClient(), user.id))
 
     // 3. PRE-model cap gate (§9 / D9). Computed from the client-passed in-memory conversation
     //    (D8) + a READ (not increment) of the monthly conversation total — the credit only

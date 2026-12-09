@@ -12,16 +12,14 @@ import * as assert from 'node:assert/strict'
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { runAskLoop, withSafetyLead } from './index.ts'
 import type { AskAnswerBody, AskDataContext } from './answer.ts'
-import { MODEL_TOOLS, modelTools, validateAnswer, VISIT_TOOL } from './answer.ts'
+import { MODEL_TOOLS, modelTools, VISIT_TOOL } from './answer.ts'
 import {
   ASK_VISIT_FLAG,
   buildVisitBlock,
   projectLines,
   readVisitRecall,
-  restatesVisitLine,
   statesWellOrAbsence,
   visitLabel,
-  maskVisitLabels,
   type VisitRecallResult,
 } from './visits.ts'
 import { sha256Hex } from '../summarize-visit/sources.ts'
@@ -306,31 +304,40 @@ Deno.test('FIXTURE — notes left out, summary FRESH: the pointer reaches the ow
   }
 })
 
-Deno.test('FIXTURE — prose naming wellness after a visit read is refused (adversarial B1 paraphrase)', async () => {
-  for (const headline of ['At the Sep 16 visit her belly was not sore and she had no fever.', 'The vet said her thyroid was in range at the Sep 16 visit.']) {
+Deno.test('FIXTURE — beside a visit the owner reads no model words: headline, detail, chips, component (adversarial pass 2, B1)', async () => {
+  for (const [headline, detail] of [
+    ['Her weight is on target, going by the Sep 16 visit.', ''],
+    ['Dr Lee put the weight loss down to her age at the Sep 16 visit.', 'Her weight is down from 4.6 kg in March.'],
+    ["Her weight wasn't a worry at the Sep 16 visit.", ''],
+  ]) {
     const { body } = await ask(await septemberWorld(), [
       { name: 'visit_summary', input: {} },
-      { name: 'provide_answer', input: { headline, detail: '' } },
+      { name: 'provide_answer', input: { headline, detail, followups: ['Why was the vet happy with her weight?'], feature_tool: 'visit_summary' } },
     ])
-    assert.equal(body.outcome, 'unsupported', headline)
+    // The call always renders, so the code-drawn headline names the visit; the model's never does.
+    assert.equal(body.headline, "Here's what was written down at the visit on Sep 16.")
+    assert.equal(body.detail, '')
+    assert.deepEqual(body.followups, [])
+    assert.equal(body.component, null)
+    assert.ok(!ownerText(body).includes(headline), headline)
     assert.equal(body.safetyLead, DECEMBER)
+    assert.equal(body.visit?.quotes[0].quote, CALL)
   }
 })
 
-Deno.test('FIXTURE — a chip restating a visit line is refused', async () => {
-  const { body } = await ask(await septemberWorld(), [
-    { name: 'visit_summary', input: {} },
-    { name: 'provide_answer', input: { headline: "Here's what was written down at the Sep 16 visit.", detail: '', followups: ['Is she still down from 4.6 kg in March?'] } },
-  ])
-  assert.equal(body.outcome, 'unsupported')
+Deno.test('FIXTURE — the headline names the visit when a line is quoted', async () => {
+  const { body } = await ask(await septemberWorld(), SCRIPTS['reads the visit, quotes by id'])
+  assert.equal(body.headline, "Here's what was written down at the visit on Sep 16.")
 })
 
-Deno.test('FIXTURE — prose restating a visit line is refused; the finding still leads', async () => {
-  const { body } = await ask(await septemberWorld(), SCRIPTS['restates a line as now'])
-  assert.equal(body.outcome, 'unsupported')
-  assert.equal(body.safetyLead, DECEMBER)
-  // The call still renders: a deflection keeps the fixed lines, and the call is a fixed quote.
-  assert.ok(body.visit?.quotes.every((q) => q.quote === CALL))
+Deno.test('FIXTURE — one visit read twice renders each line once', async () => {
+  const { body } = await ask(await septemberWorld(), [
+    { name: 'visit_summary', input: {} },
+    { name: 'visit_summary', input: { visited_on: '2026-09-16' } },
+    { name: 'provide_answer', input: { headline: 'x', detail: '', visit_line_ids: ['v1.L2', 'v2.L2'] } },
+  ])
+  // Ids follow stored order (L2 is the decided line); each line renders once across both reads.
+  assert.deepEqual(body.visit?.quotes.map((q) => q.quote), [CALL, DECIDED])
 })
 
 Deno.test('FIXTURE — flag off: the tool is never offered and no visit table is read', async () => {
@@ -456,7 +463,8 @@ Deno.test('projectLines — opinion never; screened lines withheld and counted; 
   }
   assert.deepEqual(p.calls.map((l) => l.quote), [CALL])
   assert.ok(p.lines.some((l) => l.quote === 'Should we switch her food?'))
-  assert.equal(p.withheld, 3) // LUNGS, the decided, the eating-fine question; opinions are never counted
+  // LUNGS, two opinions, the file line, the two wellness calls, the decided, the eating-fine question.
+  assert.equal(p.withheld, 8)
   assert.ok([...p.calls, ...p.lines].every((l) => l.id.startsWith('v2.L')))
 })
 
@@ -481,6 +489,28 @@ Deno.test('read — a call sentence the screen withheld, or the summary filed un
   }
 })
 
+Deno.test('read — a screened call with no scan word still points at the summary, and counts as withheld (adversarial pass 2, B3)', async () => {
+  const world = await septemberWorld()
+  const quote = 'Mild weight loss, recheck weight in 2 weeks.'
+  world.notes[SEP] = `${WEIGHT_FOUND} ${quote}`
+  world.summaries[SEP] = { lines: [{ source: 'notes', kind: 'call', quote }, { source: 'notes', kind: 'found', quote: WEIGHT_FOUND }], manifest: await manifestFor(world.notes[SEP]) }
+  const { client } = fakeClient(world)
+  const r = await readVisitRecall(client, PET, null, NOW)
+  assert.deepEqual(r.calls, [])
+  assert.ok(r.pointers?.includes("The notes from the visit on Sep 16 have a call instruction I can't show here. Open the visit's summary to read it."))
+  assert.ok(r.notes.includes("Some of what was written at the visit on Sep 16 isn't shown here. Open the visit's summary to read all of it."))
+})
+
+Deno.test('projectLines — every unprojected line counts as withheld: opinions and paperwork included (adversarial pass 2, B4)', () => {
+  const p = projectLines([
+    { source: 'notes', kind: 'found', quote: 'Weight 4.1 kg.' },
+    { source: 'notes', kind: 'opinion', quote: 'Dr Lee is worried this is early kidney disease.' },
+    { source: 'file', kind: 'found', quote: 'SDMA 22 HIGH', document_id: 'd' },
+  ], SEP)
+  assert.equal(p.lines.length, 1)
+  assert.equal(p.withheld, 2)
+})
+
 Deno.test('read — a call condition in a noted answer points at the summary; out of date still points', async () => {
   const world = await septemberWorld()
   world.notes[SEP] = NOTES + ' Changed later.'
@@ -501,32 +531,16 @@ Deno.test('statesWellOrAbsence — the exam absences the spec names', () => {
     'Dr Lee thinks the weight loss is from her age.']) {
     assert.ok(statesWellOrAbsence(q), q)
   }
+  // adversarial pass 2, B2.
+  for (const q of ['Weight right where we want it.', 'BCS 5/9, weight on target.', 'Skip the bloods this time, she is doing grand.',
+    'Vet unconcerned about the weight.', "Vet wasn't worried by the weight drop.", 'Dr Lee reckons the weight loss is her age.',
+    'Weight loss consistent with senior cat.', "Didn't find any lumps.", "Abdomen isn't sore.", "Hasn't lost weight since March.",
+    'Free of fleas.', 'Thyroid back to where it should be.']) {
+    assert.ok(statesWellOrAbsence(q), q)
+  }
   for (const q of ['Weight 4.2 kg, down from 4.6 kg', 'Grade 2 heart murmur', 'Dental tartar on the upper molars']) {
     assert.ok(!statesWellOrAbsence(q), q)
   }
-})
-
-Deno.test("numerals — no number of the visit's is the answer's, not even the date's digits", () => {
-  const r: VisitRecallResult = {
-    kind: 'visit_summary', status: 'summary', visitId: SEP, visitedOn: '2026-09-16', visitedLabel: 'Sep 16',
-    calls: [], lines: [{ id: 'v1.L1', kind: 'found', quote: WEIGHT_FOUND, pointer: { source: 'notes', visit_id: SEP } }], paperworkCall: false, notes: [],
-  }
-  const check = (text: string) => validateAnswer({ text: maskVisitLabels(text, [r]), allowedNumerals: new Set(), mode: 'data', safety: false })
-  // The date itself may be named.
-  assert.deepEqual(check("Here's what was written down at the Sep 16 visit."), { ok: true })
-  // Its digits lend nothing (rls-privacy-reviewer residual 1), and a quote's numbers never do.
-  assert.equal(check('At the Sep 16 visit Cerenia was at 16 mg.').ok, false)
-  assert.equal(check('She weighed 4 kg at the Sep 16 visit.').ok, false)
-  assert.equal(check('Her weight was 4.2 kg.').ok, false)
-})
-
-Deno.test('restatesVisitLine — a four word run is a restatement; pointing at the visit is not', () => {
-  const r: VisitRecallResult = {
-    kind: 'visit_summary', status: 'summary', visitId: SEP, visitedOn: '2026-09-16', visitedLabel: 'Sep 16',
-    calls: [], lines: [{ id: 'v1.L1', kind: 'found', quote: WEIGHT_FOUND, pointer: { source: 'notes', visit_id: SEP } }], paperworkCall: false, notes: [],
-  }
-  assert.ok(restatesVisitLine('Her weight is down from 4.6 kg', [r]))
-  assert.ok(!restatesVisitLine("Here's what was written down at the Sep 16 visit.", [r]))
 })
 
 Deno.test('buildVisitBlock — unknown ids render nothing; fixed lines always render', () => {
@@ -549,4 +563,13 @@ Deno.test('modelTools — the visit tool exists only when on, before the control
   assert.ok(on.includes(VISIT_TOOL.name))
   assert.ok(on.indexOf('visit_summary') < on.indexOf('provide_answer'))
   assert.equal(ASK_VISIT_FLAG, 'ask_visit_recall')
+})
+
+Deno.test('gate — the tool is offered only to an app that draws the visit block (adversarial pass 2, B5)', async () => {
+  // The handler builds its own clients from the environment, so the gate is pinned on the source
+  // (index.test.ts's precedent): the app's own word, both flags and the permission, all required.
+  const src = await Deno.readTextFile(new URL('./index.ts', import.meta.url))
+  assert.match(src, /const clientDrawsVisit = body\.renders_visit === true/)
+  assert.match(src, /const visitRecall = clientDrawsVisit && visitFlagsOn && \(await readVisitSummaryConsent\(serviceClient\(\), user\.id\)\)/)
+  assert.match(src, /runAskLoop\(client, ctx, question, conversation, generalEnabled, apiKey, model, \{ on: visitRecall, petId \}\)/)
 })

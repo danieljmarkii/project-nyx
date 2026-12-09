@@ -12,12 +12,13 @@
 //   * `found`, `decided` and `question` lines: only when they pass both screens below (wellness or
 //     an absence, ABSENCE; an attributed judgement, ATTRIBUTION). Anything withheld is counted, and
 //     a fixed line says some of the visit is not shown and where to read all of it (adversarial
-//     pass 1, B2: a withheld "No appetite since Friday" must never look like the whole list).
+//     pass 1, B2: a withheld "No appetite since Friday" must never look like the whole list). Every
+//     stored line not projected counts, opinions and paperwork included (pass 2, B4).
 //   * `call` lines: never dropped. One that passes the screens is a CALL QUOTE, rendered by code on
 //     every answer that read its visit, first and uncapped, whatever the model picks (B3a). One
 //     that carries a wellness word or a negated call ("Her weight is fine for now, but call us if
-//     she loses more") is never quoted; I4's scan then finds its call words uncovered and a fixed
-//     line points at the summary instead (B4).
+//     she loses more") is never quoted; a fixed line points at the summary instead, whether or not
+//     I4's scan finds a call word in it (B4; pass 2, B3).
 //   * I4's scan runs here too, on the visit's current notes and on the noted answers: a call
 //     sentence the summary filed under another kind, or one this screen withheld, still produces
 //     the fixed pointer (B3c). It runs on an out of date summary too, where nothing is quoted.
@@ -25,11 +26,13 @@
 //     that is a call, or I4's scan pointer on paperwork (stored `kind: 'file'`), gives a fixed
 //     line pointing at the summary (B3b).
 //
-// THE MODEL NEVER WRITES A QUOTE. It picks ids (`visit_line_ids`); the server renders them word
-// for word with the date, under a fixed line saying the visit cannot tell how the pet is doing
-// now (B1). The answer's own prose may name the visit and nothing more: no number of the visit's
-// (maskVisitLabels), no run of a line's words, in the headline, detail or a follow-up chip
-// (restatesVisitLine), and no wellness or absence word (proseStatesWell).
+// THE MODEL WRITES NOTHING THE OWNER READS BESIDE A VISIT (adversarial pass 2, B1). It picks
+// ids (`visit_line_ids`); the server renders those lines word for word with the date, under a
+// fixed line saying the visit cannot tell how the pet is doing now, and draws the headline itself
+// (visitHeadline). The model's headline, detail, chips, component and provenance are dropped
+// whenever a visit was read, so no paraphrase ("her weight is on target, going by the Sep 16
+// visit") can reach the owner whatever words the screens miss. The safety lead and a photo read's
+// line are code-drawn and stay.
 //
 // NEVER AN OUT OF DATE SUMMARY (§5). For the one visit asked about, the server re-reads that
 // visit's notes, questions and linked file ids and asks the summary's OWN two questions, imported
@@ -68,20 +71,24 @@ export const MAX_VISIT_QUOTES = 6
  *  so the two never drift apart); ABSENCE adds the negations and the softer wellness words an exam
  *  line states an absence with (adversarial pass 1, B1: afebrile, non-painful, within reference
  *  range, holding steady, unchanged, ideal, innocent, typical, mildly). Errs toward dropping. */
-const ABSENCE = /(?:\bnon-?[a-z]+|\b(?:no|not|nothing|none|never|without|absent|absence|neg|denies|denied|n\/?a|nad|clear|cleared|unremarkable|good|great|perfect|happy|bright|alert|responsive|comfortable|improv(?:ed|ing|ement)|better|settled|resolved|normal|stable|steady|unchanged|same|maintain(?:ed|ing|s)?|ideal|excellent|innocent|typical|adequate|expected|appropriate|acceptable|mild(?:ly)?|slight(?:ly)?|minor|only|just|benign|reassur\w*|ok|okay|fine|healthy|well|afebrile|(?:with)?in (?:the )?(?:normal |reference |expected )?(?:range|limits)|in range|looks? (?:good|great|fine|well)|sounds? (?:good|great|fine|clear))\b)/i
+const ABSENCE = /(?:\b\w+n['’]t\b|\bnon-?[a-z]+|\b(?:no|not|nothing|none|never|without|absent|absence|neg|denies|denied|n\/?a|nad|clear|cleared|unremarkable|good|great|perfect|happy|bright|alert|responsive|comfortable|improv(?:ed|ing|ement)|better|settled|resolved|normal|stable|steady|unchanged|same|maintain(?:ed|ing|s)?|ideal|excellent|innocent|typical|adequate|expected|appropriate|acceptable|mild(?:ly)?|slight(?:ly)?|minor|only|just|benign|reassur\w*|ok|okay|fine|healthy|well|afebrile|grand|unconcerned|unworried|worr(?:y|ied|ying)|concern(?:ed|s)?|on target|on track|where (?:we|it|she|he|they|you)(?: \w+){0,3} (?:want|wants|wanted|should)|free of|back to|consistent with|senior|(?:with)?in (?:the )?(?:normal |reference |expected )?(?:range|limits)|in range|looks? (?:good|great|fine|well)|sounds? (?:good|great|fine|clear))\b)/i
 
 /** A judgement attributed to someone (an opinion the summary filed under another kind). */
-const ATTRIBUTION = /\b(?:said|says|thinks?|thought|feels?|felt|believes?|suspects?|likely|unlikely|probably|possibly|maybe|might|could be|due to|because|age[- ]related|for (?:her|his|their) age|at (?:her|his|their) age|old age|from (?:her|his|their) age)\b/i
+const ATTRIBUTION = /\b(?:said|says|thinks?|reckons?|thought|feels?|felt|believes?|suspects?|likely|unlikely|probably|possibly|maybe|might|could be|due to|because|age[- ]related|for (?:her|his|their) age|at (?:her|his|their) age|old age|from (?:her|his|their) age|(?:her|his|their) age)\b/i
 
 /** A line may reach the model only when this is false. */
 export function statesWellOrAbsence(quote: string): boolean {
   return FILE_REASSURANCE.test(quote) || ABSENCE.test(quote) || ATTRIBUTION.test(quote)
 }
 
-/** The answer's own prose may not state wellness or an absence once a visit was read. Attribution
- *  words are allowed here ("what the vet said"): the prose points at the visit, it quotes nothing. */
-export function proseStatesWell(text: string): boolean {
-  return FILE_REASSURANCE.test(text) || ABSENCE.test(text)
+/** Once a visit is read, the answer's words are drawn by code (adversarial pass 2, B1): a word
+ *  screen cannot hold a paraphrase ("Her weight is on target, going by the Sep 16 visit"), so the
+ *  model writes nothing the owner reads beside a visit. Its picks choose the quotes; the safety
+ *  lead, the quotes, the caveat and the fixed lines carry the rest. */
+export function visitHeadline(results: readonly VisitRecallResult[], quoted: boolean, petName: string): string {
+  const labels = [...new Set(results.filter((r) => r.status === 'summary').map((r) => r.visitedLabel).filter((l): l is string => !!l))]
+  if (quoted && labels.length > 0) return `Here's what was written down at the visit on ${labels.join(' and the visit on ')}.`
+  return `Here's what I can tell you about ${petName}'s vet visits.`
 }
 
 export type VisitLineKind = 'call' | 'decided' | 'found' | 'question'
@@ -193,8 +200,12 @@ export interface Projected {
   calls: AskVisitLine[]
   lines: AskVisitLine[]
   paperworkCall: boolean
-  /** found, decided or question lines a screen withheld. */
+  /** Every stored line not projected (adversarial pass 2, B4): screened lines, opinions, file
+   *  lines that are not calls, and any kind this module does not know. */
   withheld: number
+  /** A notes call line was screened out of the quotes: its pointer is drawn whatever I4's scan
+   *  finds ("Mild weight loss, recheck weight in 2 weeks" has no scan word; pass 2, B3). */
+  screenedCall: boolean
 }
 
 /** The stored lines, projected by the rules in the header. `prefix` makes every id unique across
@@ -204,19 +215,21 @@ export function projectLines(stored: readonly StoredLine[], visitId: string, pre
   const lines: AskVisitLine[] = []
   let paperworkCall = false
   let withheld = 0
+  let screenedCall = false
   const id = () => `${prefix}.L${calls.length + lines.length + 1}`
   for (const l of stored) {
     if (!l || typeof l !== 'object' || typeof l.quote !== 'string') continue
     if (l.source === 'file') {
       // A call read off the paperwork, or I4's scan pointer on it (stored as kind 'file').
       if (l.kind === 'call' || l.kind === 'file') paperworkCall = true
+      else withheld++
       continue
     }
-    if (l.kind === 'opinion') continue
+    if (l.kind === 'opinion') { withheld++; continue }
     if (l.source === 'notes' && l.kind === 'call') {
       // Never dropped; never quoted when it carries a wellness word or a negated call. I4's scan
       // (callPointers) then finds it uncovered and points at the summary.
-      if (statesWellOrAbsence(l.quote) || NEGATED_CALL.test(l.quote)) continue
+      if (statesWellOrAbsence(l.quote) || NEGATED_CALL.test(l.quote)) { screenedCall = true; withheld++; continue }
       calls.push({ id: id(), kind: 'call', quote: l.quote, pointer: notesPointer(l, visitId) })
       continue
     }
@@ -229,6 +242,7 @@ export function projectLines(stored: readonly StoredLine[], visitId: string, pre
       kind = l.kind
       pointer = notesPointer(l, visitId)
     } else {
+      withheld++
       continue
     }
     if (statesWellOrAbsence(l.quote) || (l.label && statesWellOrAbsence(l.label))) {
@@ -237,7 +251,7 @@ export function projectLines(stored: readonly StoredLine[], visitId: string, pre
     }
     lines.push({ id: id(), kind, quote: l.quote, pointer })
   }
-  return { calls, lines, paperworkCall, withheld }
+  return { calls, lines, paperworkCall, withheld, screenedCall }
 }
 
 function notesPointer(l: StoredLine, visitId: string): VisitPointer {
@@ -285,51 +299,6 @@ export function visitResultForModel(r: VisitRecallResult): Record<string, unknow
   }
 }
 
-/** A visit result lends the answer NO number: not a quote's ("10 days", "4.2 kg") and not its
- *  date's digits, which would otherwise let "16 mg" pass beside "Sep 16" (rls-privacy-reviewer,
- *  CUL-3032 residual 1). The answer may still name the visit by its date: every label is masked
- *  to a word before the validator reads the text, so the label itself is never a stray number. */
-export function maskVisitLabels(text: string, results: readonly VisitRecallResult[]): string {
-  const labels = new Set<string>()
-  for (const r of results) {
-    if (r.visitedLabel) labels.add(r.visitedLabel)
-    for (const n of r.notes) for (const m of n.matchAll(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}(?:, \d{4})?/g)) labels.add(m[0])
-  }
-  let out = text
-  // Longest first, so "Sep 16, 2025" is masked whole before "Sep 16".
-  for (const l of [...labels].sort((a, b) => b.length - a.length)) out = out.split(l).join('that date')
-  return out
-}
-
-function words(text: string): string[] {
-  return text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean)
-}
-
-/** The run length that counts as restating a line. Four words is short enough to catch "weight
- *  down a little" and long enough that "at the visit on" (no line words) never trips it. */
-export const RESTATE_RUN = 4
-
-/** True when the answer's own prose repeats a run of RESTATE_RUN words from any visit line
- *  handed to the model (or the whole of a shorter line). The quote renders apart, dated; the
- *  prose may point at it, never say it. */
-export function restatesVisitLine(text: string, results: readonly VisitRecallResult[]): boolean {
-  const prose = ` ${words(text).join(' ')} `
-  for (const r of results) {
-    for (const l of [...r.calls, ...r.lines]) {
-      const w = words(l.quote)
-      if (w.length === 0) continue
-      if (w.length < RESTATE_RUN) {
-        if (prose.includes(` ${w.join(' ')} `)) return true
-        continue
-      }
-      for (let i = 0; i + RESTATE_RUN <= w.length; i++) {
-        if (prose.includes(` ${w.slice(i, i + RESTATE_RUN).join(' ')} `)) return true
-      }
-    }
-  }
-  return false
-}
-
 /** A quote as the owner sees it: verbatim, dated, with the pointer PR-12 opens. */
 export interface VisitQuote {
   visitedOn: string
@@ -354,8 +323,11 @@ export function buildVisitBlock(results: readonly VisitRecallResult[], pickedIds
   const quotes: VisitQuote[] = []
   const seen = new Set<string>()
   const add = (r: VisitRecallResult, line: AskVisitLine) => {
-    if (seen.has(line.id)) return
+    // One visit read twice in a question renders each line once.
+    const key = `${r.visitId}\u0000${line.quote}`
+    if (seen.has(line.id) || seen.has(key)) return
     seen.add(line.id)
+    seen.add(key)
     quotes.push({ visitedOn: r.visitedOn as string, visitedLabel: r.visitedLabel as string, kind: line.kind, quote: line.quote, pointer: line.pointer })
   }
   const summaries = results.filter((r) => r.status === 'summary')
@@ -516,23 +488,24 @@ export async function readVisitRecall(
     const q = assembleQuestions(bookingsPull.rows, visitText.questions)
     // I4 on the visit's current words, whatever the summary's state: answers are never quoted.
     const answers = q.questions.map((x) => x.answer).filter((a): a is string => typeof a === 'string')
-    const pointerNotes = (calls: readonly AskVisitLine[], paperworkCall: boolean): string[] => {
+    const pointerNotes = (calls: readonly AskVisitLine[], paperworkCall: boolean, screenedCall = false): string[] => {
       const p = callPointers(notesText, answers, calls)
       return [
         ...(paperworkCall ? [VISIT_COPY.paperwork(label)] : []),
-        ...(p.notes ? [VISIT_COPY.notesCall(label)] : []),
+        ...(p.notes || screenedCall ? [VISIT_COPY.notesCall(label)] : []),
         ...(p.answers ? [VISIT_COPY.answerCall(label)] : []),
       ]
     }
-    const paperworkCall = projectLines(stored, target.id).paperworkCall
+    const whole = projectLines(stored, target.id)
     const outOfDate = (): VisitRecallResult => ({
       ...base,
       status: 'out_of_date',
       calls: [],
       lines: [],
-      paperworkCall,
+      paperworkCall: whole.paperworkCall,
       notes: [VISIT_COPY.outOfDate(label), ...later],
-      pointers: pointerNotes([], paperworkCall),
+      // Nothing is quoted, so any stored call (clean or screened) is a pointer here.
+      pointers: pointerNotes([], whole.paperworkCall, whole.screenedCall || whole.calls.length > 0),
     })
     if (quotesGone(stored, { notes: notesText, questionFields: q.questionFields })) return outOfDate()
     const linked = filesPull.rows.map((f) => ({ ...f, title: null, kind: '', storage_path: '', page_index: 0 }) as FileRow)
@@ -554,7 +527,7 @@ export async function readVisitRecall(
         ...(p.withheld > 0 ? [VISIT_COPY.withheld(label)] : []),
         ...later,
       ],
-      pointers: pointerNotes(p.calls, p.paperworkCall),
+      pointers: pointerNotes(p.calls, p.paperworkCall, p.screenedCall),
     }
   } catch {
     return UNAVAILABLE
