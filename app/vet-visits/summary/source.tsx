@@ -9,6 +9,8 @@ import { SourceView, type SourceViewProps } from '../../../components/visitSumma
 import { useAllowlistFlag } from '../../../hooks/useAppConfig';
 import { formatVisitDate, readVetVisitDetail, type VetVisitDetail } from '../../../lib/vetVisits';
 import { fileSourceHref, groupOfDocument } from '../../../lib/visitSummary';
+import { readSourceQuestions } from '../../../lib/visitSourceQuestions';
+import type { AppointmentQuestion } from '../../../lib/vetVisits';
 import { peekLine } from '../../../lib/visitSummaryHandoff';
 import { FlagOffScreen } from './[id]';
 import { reducedMotionNow } from '../../../store/reducedMotionStore';
@@ -47,9 +49,11 @@ function SourceScreenOn() {
     : null;
   const [detail, setDetail] = useState<VetVisitDetail | null | undefined>(undefined);
   const [groupId, setGroupId] = useState<string | null | undefined>(undefined);
+  const [questions, setQuestions] = useState<AppointmentQuestion[] | undefined>(undefined);
   const scrollRef = useRef<ScrollViewInstance | null>(null);
   const visitId = parsed?.visitId ?? null;
   const documentId = parsed?.pointer.source === 'file' ? parsed.pointer.document_id : null;
+  const wantsQuestions = parsed?.pointer.source === 'question';
 
   useEffect(() => {
     if (!visitId) return;
@@ -68,6 +72,18 @@ function SourceScreenOn() {
       .catch(() => { if (live) setGroupId(null); });
     return () => { live = false; };
   }, [documentId, detail]);
+
+  // A quoted question is looked up in every list the summary read (CUL-3063), never only the
+  // visit page's one home: a question from a second booking is not a removed one.
+  useEffect(() => {
+    if (!wantsQuestions || !visitId || !detail) return;
+    let live = true;
+    readSourceQuestions(visitId, detail.visit.pet_id)
+      .then((qs) => { if (live) setQuestions(qs); })
+      // A failed read falls back to the visit page's list, the screen's read before CUL-3063.
+      .catch(() => { if (live) setQuestions(detail.questions); });
+    return () => { live = false; };
+  }, [wantsQuestions, visitId, detail]);
 
   const back = () => router.back();
   const date = detail ? formatVisitDate(detail.visit.visited_at.slice(0, 10)) : '';
@@ -89,8 +105,10 @@ function SourceScreenOn() {
         onMarkLayout: (y) => scrollRef.current?.scrollTo({ y, animated: !reducedMotionNow() }),
       };
     } else if (p.source === 'question') {
-      const q = detail.questions.find((x) => x.id === p.question_id) ?? null;
-      view = { kind: 'question', heading: parsed.heading, says: parsed.says, question: q?.text ?? null, answer: q?.answer?.trim() ? q.answer : null };
+      if (questions !== undefined) {
+        const q = questions.find((x) => x.id === p.question_id) ?? null;
+        view = { kind: 'question', heading: parsed.heading, says: parsed.says, question: q?.text ?? null, answer: q?.answer?.trim() ? q.answer : null };
+      }
     } else if (groupId !== undefined) {
       const href = fileSourceHref(p, groupId);
       view = {
