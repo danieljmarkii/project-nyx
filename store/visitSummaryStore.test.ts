@@ -1,5 +1,5 @@
 // The row's held refusal (CUL-3026; E7, E8): per user, per visit, per local day.
-import { localDay, rowHoldFor, useVisitSummaryStore } from './visitSummaryStore';
+import { isWriting, localDay, rowHoldFor, useVisitSummaryStore } from './visitSummaryStore';
 
 beforeEach(() => useVisitSummaryStore.getState().reset());
 
@@ -24,4 +24,36 @@ it('a different account replaces the holds, and reset clears them', () => {
   expect(rowHoldFor('u2', 'v1', now)).toBeNull();
   useVisitSummaryStore.getState().reset();
   expect(rowHoldFor('u2', 'v2', now)).toBeNull();
+});
+
+describe('a write in flight on this phone (CUL-3051)', () => {
+  const st = () => useVisitSummaryStore.getState();
+
+  it('is set by begin and cleared by end, for that user and visit only', () => {
+    st().beginWrite('u1', 'v1');
+    expect(isWriting(st(), 'u1', 'v1')).toBe(true);
+    expect(isWriting(st(), 'u1', 'v2')).toBe(false);
+    expect(isWriting(st(), 'u2', 'v1')).toBe(false);
+    expect(isWriting(st(), null, 'v1')).toBe(false);
+    st().endWrite('u1', 'v1');
+    expect(isWriting(st(), 'u1', 'v1')).toBe(false);
+  });
+
+  it('counts: one of two writes settling leaves the other in flight', () => {
+    st().beginWrite('u1', 'v1');
+    st().beginWrite('u1', 'v1');
+    st().endWrite('u1', 'v1');
+    expect(isWriting(st(), 'u1', 'v1')).toBe(true);
+    st().endWrite('u1', 'v1');
+    expect(isWriting(st(), 'u1', 'v1')).toBe(false);
+  });
+
+  it('the session wipe clears it, and a write settling after it never goes below nothing', () => {
+    st().beginWrite('u1', 'v1');
+    st().reset();
+    expect(isWriting(st(), 'u1', 'v1')).toBe(false);
+    st().endWrite('u1', 'v1');
+    st().beginWrite('u1', 'v1');
+    expect(isWriting(st(), 'u1', 'v1')).toBe(true);
+  });
 });

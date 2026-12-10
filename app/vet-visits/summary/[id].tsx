@@ -137,26 +137,37 @@ function VisitSummaryScreenOn() {
     }
     setState({ kind: 'reading' });
     const send = sendRef.current;
-    const result = send ? await callSummarizeVisit('summarize', visitId, send) : await callSummarizeVisit('read', visitId);
-    if (result.kind === 'summary') {
-      // A written summary is now the stored one: Try again from here on reads, never re-writes.
-      sendRef.current = null;
-      setState({ kind: 'summary', summary: result.summary });
-      return;
-    }
-    if (result.kind === 'none') {
-      setState({ kind: 'gone' });
-      return;
-    }
-    if (result.kind === 'refused') {
-      const hold = rowStateForRefusal(result.reason);
-      if (userId && (hold === 'cap' || hold === 'not_entitled')) {
-        useVisitSummaryStore.getState().hold(userId, visitId, hold);
+    // A write is marked in flight for the visit page until it settles, even after this screen is
+    // left (CUL-3051): the page then reads it as being written and offers no second Summarize. It
+    // is cleared after any refusal is held, so the page's re-read finds the hold.
+    const marked = send !== null && userId !== null;
+    if (marked) useVisitSummaryStore.getState().beginWrite(userId, visitId);
+    try {
+      const result = send ? await callSummarizeVisit('summarize', visitId, send) : await callSummarizeVisit('read', visitId);
+      if (result.kind === 'summary') {
+        // A written summary is now the stored one: Try again from here on reads, never re-writes.
+        sendRef.current = null;
+        setState({ kind: 'summary', summary: result.summary });
+        return;
       }
-      setState({ kind: 'failed', reason: result.reason });
-      return;
+      if (result.kind === 'none') {
+        setState({ kind: 'gone' });
+        return;
+      }
+      if (result.kind === 'refused') {
+        const hold = rowStateForRefusal(result.reason);
+        if (userId && (hold === 'cap' || hold === 'not_entitled')) {
+          useVisitSummaryStore.getState().hold(userId, visitId, hold);
+        }
+        setState({ kind: 'failed', reason: result.reason });
+        return;
+      }
+      setState({ kind: 'failed', reason: 'unknown' });
+    } catch {
+      setState({ kind: 'failed', reason: 'unknown' });
+    } finally {
+      if (marked) useVisitSummaryStore.getState().endWrite(userId, visitId);
     }
-    setState({ kind: 'failed', reason: 'unknown' });
   }, [online, visitId, userId]);
 
   useEffect(() => {

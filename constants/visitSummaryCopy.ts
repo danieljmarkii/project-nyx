@@ -27,6 +27,9 @@ export const VISIT_SUMMARY_PERMISSION = {
 export const ROW_TITLE = 'Summarize this visit';
 export const ROW_OFFLINE_DETAIL = 'Needs a connection. Your notes are saved on this phone.';
 export const ROW_OFFLINE_FOOT = "A summary you already have shows here again when you're back online.";
+// CUL-3051: a summary this phone asked for is still being written (the owner left C1 early).
+export const ROW_WRITING_TITLE = 'The summary is being written';
+export const ROW_WRITING_DETAIL = "Started on this phone. It shows here when it's done.";
 export const ROW_OFF_TITLE = 'Summaries are off';
 export const ROW_OFF_DETAIL = 'You turned off AI reads.';
 export const ROW_OFF_FOOT = 'A summary written before you turned it off stays here, and you can still delete it.';

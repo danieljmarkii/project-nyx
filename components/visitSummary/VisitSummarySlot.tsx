@@ -12,7 +12,7 @@ import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { useAuthStore } from '../../store/authStore';
 import { useAiConsentStore } from '../../store/aiConsentState';
 import { consentDoorState } from '../../store/aiConsentStore';
-import { rowHoldFor, type RowHold } from '../../store/visitSummaryStore';
+import { isWriting, rowHoldFor, useVisitSummaryStore, type RowHold } from '../../store/visitSummaryStore';
 import { grantVisitSummaryConsent, readVisitSummaryConsent } from '../../lib/visitSummaryConsent';
 import { takeUpdate } from '../../lib/visitSummaryHandoff';
 import {
@@ -57,6 +57,12 @@ import {
 // the sheet in update mode with the ticks the stored summary read. The write is the first
 // summary's: the server replaces the stored one only on success.
 //
+// A WRITE STILL IN FLIGHT (CUL-3051). The summary screen keeps writing after the owner leaves it
+// (C1). While that write is unsettled the row reads as being written, with no door; the card offers
+// no Update and a one-shot Update from the summary's foot is dropped: a second tap would spend a
+// second counted summary. When it settles (written, refused or failed) the slot re-reads, so the
+// page reads as it would have.
+//
 // The host routes: every door is a callback, so this file renders from a fixture.
 
 export interface VisitSummarySlotProps {
@@ -89,6 +95,7 @@ function VisitSummarySlotOn({
   const [files, setFiles] = useState<LocalVisitFile[] | null>(null);
   const [filesFailed, setFilesFailed] = useState(false);
   const [hold, setHold] = useState<RowHold | null>(() => rowHoldFor(userId, visitId));
+  const writing = useVisitSummaryStore((s) => isWriting(s, userId, visitId));
   const [rowOverride, setRowOverride] = useState<'off' | 'not_asked' | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -182,6 +189,17 @@ function VisitSummarySlotOn({
     void loadFiles();
   }, [loadFiles]);
 
+  // A write from this phone settled while the page was up: read again, and pick up any refusal it
+  // held for the row (the screen holds it before it clears the write).
+  const wasWriting = useRef(writing);
+  useEffect(() => {
+    if (wasWriting.current && !writing) {
+      setHold(rowHoldFor(userId, visitId));
+      reload();
+    }
+    wasWriting.current = writing;
+  }, [writing, userId, visitId, reload]);
+
   // The focus callback calls this render's startSummary, never the one it closed over.
   const startRef = useRef(startSummary);
   startRef.current = startSummary;
@@ -189,6 +207,8 @@ function VisitSummarySlotOn({
   /** A first summary, or (handed the earlier ticks) an update. The same checks either way. */
   async function startSummary(asUpdate: { previous: SummaryPrevious | undefined } | null = null) {
     if (busy || !userId) return;
+    // Read from the store, not this render: a focus can run before the page re-renders (CUL-3051).
+    if (isWriting(useVisitSummaryStore.getState(), userId, visitId)) return;
     setUpdate(asUpdate);
     setBusy(true);
     setCheckFailed(false);
@@ -252,11 +272,11 @@ function VisitSummarySlotOn({
           petName,
           onRead: () => onOpenSummary({ mode: 'read' }),
           onOpenQuote,
-          onUpdate: () => void startSummary({ previous: summary.previous }),
+          onUpdate: writing ? undefined : () => void startSummary({ previous: summary.previous }),
         }}
       />
     );
-  } else if (read.status === 'none' && sendable.length === 0) {
+  } else if (read.status === 'none' && sendable.length === 0 && !writing) {
     // No summary, and nothing the sheet could send today (a PDF until PR-08b, a file still
     // uploading): no row, as E1.
     return null;
@@ -270,6 +290,7 @@ function VisitSummarySlotOn({
   }
 
   function rowState(): SummarizeRowState {
+    if (writing) return { kind: 'writing' };
     if (read.status === 'offline') return { kind: 'offline' };
     if (rowOverride === 'off' || aiRow?.granted === false) return { kind: 'off', onSettings: onOpenSettings };
     if (rowOverride === 'not_asked') return { kind: 'not_asked', onSettings: onOpenSettings };

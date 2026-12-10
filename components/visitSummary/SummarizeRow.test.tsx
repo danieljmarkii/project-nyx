@@ -29,6 +29,7 @@ describe('SummarizeRow', () => {
 
   it.each([
     ['offline', 'Needs a connection. Your notes are saved on this phone.'],
+    ['writing', "Started on this phone. It shows here when it's done."],
     ['cap', 'More tomorrow. Your notes are here as you wrote them.'],
     ['not_entitled', 'Your notes, questions and files are all here, as you wrote them.'],
   ] as const)('%s: text, not a button, and nothing offers to pay', (kind, detail) => {
