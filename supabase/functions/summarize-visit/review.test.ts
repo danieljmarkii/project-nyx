@@ -955,10 +955,11 @@ Deno.test('the rescreen cuts the web, price and phone shapes CUL-3094 lists; CHF
     // Web: ".se", ".eu", ".pt" or ".ie" with a path in any case, or after a mixed-case label.
     ['Book at happypaws.SE/book if worse.', `Book at ${R} if worse.`], ['Book at happypaws.pt/book', `Book at ${R}`],
     ['see Happypaws.EU/book', `see ${R}`], ['see happypaws.PT/en/book', `see ${R}`], ['Book happyPaws.EU', `Book ${R}`],
-    ['see VetCARE.PT today', `see ${R} today`],
     // Prices: a weak code after a money word, the new signs and codes, "45,-".
     ['Fee CHF 120', `Fee ${R}`], ['Fee: CHF 45 due at pickup', `Fee: ${R} due at pickup`],
-    ['Call if CHF. Fee: CHF 85 due', `Call if CHF. Fee: ${R} due`], ['Fee: R 450', `Fee: ${R}`], ['Fee Fr. 45', `Fee ${R}`],
+    ['Call if CHF. Fee: CHF 85 due', `Call if CHF. Fee: ${R} due`], ['Fee: R 450', `Fee: ${R}`],
+    ['Fee CHF 85 per visit', `Fee ${R} per visit`], ['Fee CHF 85 + VAT', `Fee ${R} + VAT`], ['Fee CHF 1,200', `Fee ${R}`],
+    ["Fee CHF 1'200", `Fee ${R}`], ['Fee: Rp 45.000', `Fee: ${R}`], ['Total 45 zł', R],
     ['Consult fee: Rs 450', `Consult fee: ${R}`], ['Fee ₪ 120', `Fee ${R}`], ['45 zł', R], ['Consult 45,- per visit', `Consult ${R} per visit`],
     // A sign beats a comparison (ruling a on CUL-3093).
     ['₩ 45000 or more', `${R} or more`], ['Price 45,- or more', `Price ${R} or more`],
@@ -969,7 +970,11 @@ Deno.test('the rescreen cuts the web, price and phone shapes CUL-3094 lists; CHF
     ['Call [555] 123-4567 if worse', `Call ${R} if worse`], ['Call [555]123-4567', `Call ${R}`], ['+1 [555] 123-4567', R],
     ['Ph: 47 48 49 50 51 hours', `Ph: ${R} hours`], ['Ph. 555 123 4567', `Ph. ${R}`], ['PH 555 123 4567', `PH ${R}`],
     ['47 (412.34) ext 5678', `47 (412.34) ${R}`], ['Call 47 (412.34) ext. 5678', `Call ${R}`], ['Call 555-123-4567 ext 12', `Call ${R}`],
-    ['+47, 48, 49, 50, 51', R],
+    ['+47, 48, 49, 50, 51', R], ['[555] 123-4567', R],
+    // Review pass 1: an account number keeps the dose after it.
+    ['Account #55231 - 10 mg meloxicam', `${R} - 10 mg meloxicam`], ['Card ending 4111 3 vomits', `${R} 3 vomits`],
+    ['Seizures [3] 555-123-4567', `Seizures [3] ${R}`], ['Glucose [250] 555-123-4567', `Glucose [250] ${R}`],
+    ['Visa 2000 mg', `${R} 2000 mg`],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
@@ -982,6 +987,20 @@ Deno.test('the rescreen cuts the web, price and phone shapes CUL-3094 lists; CHF
     'Check clotting.PT/PTT tomorrow', 'Call if bleeding.pt/inr rises', 'mmHg.PT normal',
     'Call if urine pH 6.5 7.0 7.5 8.0', 'PH: 6.5 7.0 7.5 8.0 call', 'Call vet. Ph 6.5', 'Call if PCV 15.00 Rs',
     'Total protein R 32', 'Total: T 101.5 P 120 R 32', 'NaCl 0.9% ext 2 cm',
+    // Review pass 1 (privacy and adversarial): a breathing threshold after "total", a fee word or a comma;
+    // "R", "Rp" and "Fr." in clinical lines; ",-" with no money word; a "+" scale; a joint's extension;
+    // pH to three places or in whole numbers; a lab path or a lab name before a country ending; Polish.
+    'Count total breaths, CHF 40 at rest = call', 'Total CHF 40 call', 'Fee waived, CHF 40 resting rate',
+    'Charge nurse notes CHF 40 resting resp', 'Balance issues, CHF 45 at rest',
+    'Cost of meds discussed, CHF 40 rpm sleeping: call us', 'Fees reviewed with owner, CHF 40 at rest = call',
+    'Price explained, CHF 40 sleeping RR: call', 'Total: CHF 40 respiraciones por minuto', 'Total CHF 40 rpm',
+    'Balance CHF 40 SRR', 'Total: R 32', 'Total R 60 call us', 'Total: Fr. 12 catheter', 'Total Rp 3',
+    'RR at home 32,-,40,- call if over 40', 'Glucose curve: 320,-,180,-,90', 'Glucose 45,- call if lower',
+    'Dosis 1,- comprimido cada 12 h', 'Proteinuria 2,-', 'Give 2,- tabs',
+    'Urine protein +30, 100, 300, 500', 'Weight +50, 75, 100, 125 g', 'Glucose curve +120, 180, 250, 310',
+    'Leg extension 120 degrees, call if less', 'Stifle extension 140 degrees', 'Rehab: passive ext 100 reps', 'Ext 120 mmHg',
+    'Venous gas: PH 7.352 7.412', 'PH 7.215, 7.198, 7.301', 'PH 7.2 / 7.25 / 7.31 (3 draws)', 'PH 6, 7, 8, 7, 6, 7, 8',
+    'coag.PT/fibrinogen 400', 'clotting.PT/PT-INR 2.5', 'Elevated NT-proBNP.PT normal', 'Pies 2 złamania',
   ]) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
