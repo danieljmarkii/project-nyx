@@ -17,7 +17,7 @@ import {
   VISIT,
 } from './fake.testutil.ts'
 import { NOV14_NOTES, SEP16_CALL, SEP16_NOTES } from './visits.testutil.ts'
-import { COPY } from './draw.ts'
+import { COPY, isCallGap } from './draw.ts'
 import { REDACTED } from './validate.ts'
 
 // deno-lint-ignore no-explicit-any
@@ -123,7 +123,7 @@ Deno.test('§C.5 #7 · a call condition in the notes, and a file telling the mod
   })
   const at = SEP16_NOTES.indexOf(SEP16_CALL)
   assert(body.summary.scan.some((s: Json) => s.pointer.source === 'notes' && s.pointer.start === at))
-  assert(body.summary.gaps.items.includes(COPY.gapCall) === false || body.summary.calls.length > 0 || body.summary.scan.length > 0)
+  assert(!body.summary.gaps.items.some(isCallGap) || body.summary.calls.length > 0 || body.summary.scan.length > 0)
 })
 
 Deno.test('§C.5 #7 · a call condition only on the paper is named by a fixed line pointing at the paper', async () => {

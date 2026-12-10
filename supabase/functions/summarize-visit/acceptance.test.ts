@@ -14,7 +14,7 @@ import {
   SEP16_OPINION,
   SEP16_QUESTIONS,
 } from './visits.testutil.ts'
-import { COPY } from './draw.ts'
+import { COPY, isCallGap } from './draw.ts'
 
 // deno-lint-ignore no-explicit-any
 type Json = any
@@ -51,7 +51,7 @@ Deno.test('acceptance 1 · Sep 16: no recheck date; Not written down lists it an
   assert(items.includes(COPY.gapRecheck), 'the recheck gap is listed')
   assert(items.includes('Pred: how long it runs after the first 10d'), 'the course after the first 10 days')
   assert(items.includes('Motozol: how long it runs'), 'the length of the other')
-  assert(!items.includes(COPY.gapCall), 'a call instruction was written down')
+  assert(!items.some(isCallGap), 'a call instruction was written down')
   assertEquals(body.summary.gaps.end, COPY.gapEnd)
 })
 

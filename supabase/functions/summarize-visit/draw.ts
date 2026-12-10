@@ -43,7 +43,7 @@ export const COPY = {
   // Not written down would read as the opposite of the scan line drawn above it ("Your notes
   // mention 'give her a call'"). The words are there; a clear instruction is not. The gap stays
   // open and counted, so this line is never quieter than the one it replaces.
-  gapCallMentioned: 'A clear line on when to call',
+  gapCallMentioned: 'Clear words on when to call',
   gapRecheck: 'A date to come back',
   wordsRemoved: 'These words were removed.',
   // Written inline where paperwork's quote had a phone, a web address or an amount cut out (the PM's
@@ -57,6 +57,12 @@ export const COPY = {
   // section carries this line, always, whatever the scan found: fixed text, never the model's.
   checkPaperForCall: 'Check this paper for when to call.',
 } as const
+
+/** Either wording of the "When to call" gap (CUL-3050): a check that a call closed the gap
+ *  must refuse both, or a gap wrongly opened in the second wording reads as closed. */
+export function isCallGap(item: string): boolean {
+  return item === COPY.gapCall || item === COPY.gapCallMentioned
+}
 
 export function footer(petName: string): string {
   return `Written by AI from your notes, questions and files. It sorts what was written down and can't tell how ${petName} is doing.`

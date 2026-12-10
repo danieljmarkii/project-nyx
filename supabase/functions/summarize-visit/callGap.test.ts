@@ -2,12 +2,12 @@
 //
 // When no call line passes isCallInstruction but the scan found call words, the visit card and
 // the summary draw "Your notes mention “give her a call”" in When to call. Listing "When to
-// call" under Not written down beneath it read as a contradiction. The gap now reads "A clear
-// line on when to call": still open, still counted, so nothing about it is quieter. Pure draw
+// call" under Not written down beneath it read as a contradiction. The gap now reads "Clear
+// words on when to call": still open, still counted, so nothing about it is quieter. Pure draw
 // tests; every case drives the real drawSummary.
 
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
-import { checkFileForCall, COPY, drawSummary, type DrawInput } from './draw.ts'
+import { checkFileForCall, COPY, drawSummary, type DrawInput, isCallGap } from './draw.ts'
 import type { StoredLine } from './validate.ts'
 
 function draw(over: Partial<DrawInput> = {}) {
@@ -66,8 +66,7 @@ Deno.test('CUL-3050: a demoted call line (an opinion) with scan words elsewhere 
 
   const call: StoredLine = { source: 'notes', kind: 'call', quote: 'Bring her back in if she stops eating.', start: 24, end: notes.length }
   const closed = draw({ notes, lines: [call] })
-  assert(!closed.gaps?.items.includes(COPY.gapCall))
-  assert(!closed.gaps?.items.includes(COPY.gapCallMentioned))
+  assert(!(closed.gaps?.items ?? []).some(isCallGap), 'a real call closes the gap in both wordings')
 })
 
 Deno.test('CUL-3050: every other gap line reads as today', () => {

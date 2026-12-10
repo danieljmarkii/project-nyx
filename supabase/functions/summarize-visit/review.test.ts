@@ -3,7 +3,7 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { makeHandler } from './index.ts'
 import { DOC, docRow, fakeClient, fakeModel, type FakeState, jpeg, PET, request, scene, VISIT } from './fake.testutil.ts'
-import { COPY, drawSummary, fillsDose, fillsLength, fillsRecheck, GAP_ANY_MEDICINE } from './draw.ts'
+import { COPY, drawSummary, isCallGap, fillsDose, fillsLength, fillsRecheck, GAP_ANY_MEDICINE } from './draw.ts'
 import { scanCallConditions } from './scan.ts'
 import { widen } from './text.ts'
 import { redactFile, screensFile, type StoredLine, validateModelOutput } from './validate.ts'
@@ -243,7 +243,7 @@ Deno.test('pass 2 R1 · a call the model labelled stays the headline even with n
   ]) {
     const s = drawNotes(q, { lines: [{ kind: 'call', source: 'notes', quote: q }] })
     assertEquals(s.headline.text, q, q)
-    assert(!s.gaps!.items.includes(COPY.gapCall), q)
+    assert(!s.gaps!.items.some(isCallGap), q)
   }
   const q = "Don't need to wait for the recheck: go to the ER if she collapses."
   const s = drawNotes(q, { lines: [{ kind: 'call', source: 'notes', quote: q }] })
