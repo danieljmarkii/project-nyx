@@ -120,6 +120,9 @@ export const DIET_TRIAL_SCHEMA_SQL = `
     -- COLUMN_UPGRADES — the upgrade reaches an installed device, this reaches a
     -- fresh one and anything building from the DDL constants (the 048 precedent).
     vet_visit_id          TEXT,
+    -- CUL-3037 / migration 130 — the trial was added to its visit from a summary's
+    -- proposal. Follows the link (guards/visitOriginWriters.test.ts).
+    visit_origin          TEXT,
     created_at            TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at            TEXT NOT NULL DEFAULT (datetime('now')),
     synced                INTEGER NOT NULL DEFAULT 0,
@@ -290,6 +293,8 @@ export interface LocalDietTrial {
   // adherence counts stay the trial's own (CUL-746: one population, one owner;
   // TG-5: a link never moves a date). Nothing writes it until VV-3.
   vet_visit_id: string | null;
+  /** CUL-3037 (migration 130): added to its visit from a summary's proposal. */
+  visit_origin: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -350,6 +355,7 @@ export interface RemoteDietTrialUpsert {
   target_duration_set_at: string | null;
   target_duration_vet_directed: boolean | null;
   vet_visit_id: string | null; // CUL-899 VV-1 — provenance only (migration 066)
+  visit_origin: string | null; // CUL-3037 (migration 130); always sent, see RemoteMedicationUpsert
   created_at: string;
   updated_at: string;
 }
@@ -393,6 +399,7 @@ export function dietTrialRowToRemote(row: LocalDietTrial): RemoteDietTrialUpsert
     target_duration_vet_directed:
       row.target_duration_vet_directed == null ? null : row.target_duration_vet_directed === 1,
     vet_visit_id: row.vet_visit_id, // CUL-899 — forwarded as-is; NULL until VV-3 sets it
+    visit_origin: row.visit_origin ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };

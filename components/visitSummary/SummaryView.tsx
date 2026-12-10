@@ -43,13 +43,16 @@ export interface SummaryViewProps {
   /** C4's Update the summary, on every summary (CUL-3027, §4.3). The host sends the owner back to
    *  the Update sheet with last time's ticks, never re-summarizes from here. Absent, not drawn. */
   onUpdate?: () => void;
+  /** Phase 3 (PR-16, S1 a): *Save from this visit*, drawn right after *What was decided*. The
+   *  screen holds the flag and hands the section in; absent, nothing is drawn. */
+  proposals?: ReactNode;
 }
 
 // The headings live in the copy file so Ask's quote (CUL-3033) opens its source under the same
 // words the summary draws.
 const SECTION = SUMMARY_SECTION;
 
-export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, onAddNotes, onUpdate }: SummaryViewProps) {
+export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, onAddNotes, onUpdate, proposals }: SummaryViewProps) {
   const callCount = summary.calls.length + summary.scan.length;
 
   return (
@@ -91,6 +94,7 @@ export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, o
 
       <LineSection title={SECTION.found} lines={summary.found} onOpenLine={onOpenLine} idPrefix="found" />
       <LineSection title={SECTION.decided} lines={summary.decided} onOpenLine={onOpenLine} idPrefix="decided" />
+      {proposals ?? null}
 
       {summary.questions.length > 0 ? (
         <Section title={SECTION.questions} count={summary.questions.length} testID="summary-section-questions">

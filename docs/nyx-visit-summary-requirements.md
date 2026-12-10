@@ -1,8 +1,8 @@
 # Visit summary: requirements
 
-**Version:** 1.2 · **Last Updated:** 2026-12-09 · 🌱 living
+**Version:** 1.3 · **Last Updated:** 2026-12-09 · 🌱 living
 **Status:** ruled for build, dark. One ruling open (§12).
-**Mock:** `docs/culprit-visit-summary-mockups.html` (round 5, exploratory). A build ready round is row 05's first deliverable.
+**Mock:** `docs/culprit-visit-summary-mockups.html` (round 7, build ready; §G with G3b for phase 3).
 **Discovery:** `docs/visit-summary-discovery-2026-11.md` and the briefs it names in `docs/research/`. Rulings: [CUL-2782](https://linear.app/projectnyx/issue/CUL-2782).
 
 ---
@@ -126,8 +126,8 @@ The summary gains proposals. Each shows the words it came from and opens the rea
 
 | Kind | In | How |
 |---|---|---|
-| Medicine started | Name only | Opens the medicine form with the name set and the quote beside it. No start day, dose or length is ever filled. A duplicate is offered as a link to the existing course |
-| Link a course or trial to the visit | Yes | One tap; a link never moves a date and never implies the vet started the course |
+| Medicine started | Name only | First the owner taps the quote to confirm the medicine was started; only then does the medicine form open, with the name set and the quote beside it. No start day, dose, frequency or length is ever filled. A duplicate is offered as a link to the existing course; a same-named course that ended before the visit is named and never reopened |
+| Link a course or trial to the visit | Yes | One tap, *Add to this visit*, with Undo. A link never moves a date. It means the course came from this visit, in the shipped verb and claim line |
 | Call instruction | Yes, after the Vet instructions project ships its screen | Opens that screen with chips set and the quote shown. It may add a prompt, never stand an ask down |
 | Trial extended, recheck | Show only | Points at the shipped control. Never writes |
 | Weight | Out | R3; its own task |
@@ -136,7 +136,9 @@ The summary gains proposals. Each shows the words it came from and opens the rea
 - A proposal that matches something already on the record is labelled as already there.
 - A confirmed row carries an origin marker and a pointer to the visit. It holds no quote.
 - A course saved from a visit with no dose logged is excluded from correlation suppression and the tier cap, and kept for zero withholding and masking (`careContext`, `lib/maskingSpans.ts`), so "0 episodes" is never shown while a steroid could be on board. Re-ruled 2026-12-08 (S4 split, [CUL-3054](https://linear.app/projectnyx/issue/CUL-3054)) from "does not feed the care question or the correlation cap", whose protection held only for the quieting uses. "Saved from a visit" is `visit_origin = 'summary_made'`; a course added to the visit from a proposal confounds as before. "A dose logged" is a dose linked to the course, any date, not missed or refused. Behind `engines_v3_visit_origin` (PR-15).
-- Proposals are disabled while the summary is out of date.
+- Proposals are disabled while the summary is out of date. A form already open still saves.
+- The quote tap before the medicine form ([CUL-3085](https://linear.app/projectnyx/issue/CUL-3085), ruled b 2026-12-09) is the guard that does not depend on the server's wording rules; the form is the second guard.
+- Doses already logged with no course (S3, 2026-12-08) are shown on the form with their count and first day, and never moved by a save.
 - Before build: a mock round the PM reacts to (this flow left the mock on 2026-11-29), then an `adversarial-reviewer` pass on each fact rule. This phase is the only place a misread can become a record.
 
 ## 7. Privacy and the read path

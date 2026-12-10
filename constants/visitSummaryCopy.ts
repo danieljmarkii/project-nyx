@@ -268,3 +268,98 @@ export function sourceHeads(
 export const CONSENT_CHANGED_TITLE = 'Summaries need your yes again';
 export const CONSENT_CHANGED_BODY = 'Your AI setting changed. Go back to the visit and tap Summarize this visit to check it.';
 export const DELETE_UNAVAILABLE = "Couldn't read this visit on the phone, so the summary can't be deleted from here yet.";
+
+// ── Save from this visit (PR-16, CUL-3037; spec §6; mock §G, round 7 + G3b) ────────────────
+
+/** S1 a: the section after *What was decided*, and its heading once nothing can act (rule 4). */
+export const PROPOSALS_HEADING = 'Save from this visit';
+export const PROPOSALS_HEADING_DONE = 'From this visit';
+/** Round 7 rule 8: the foot line, pinned by a copy test. */
+export const PROPOSALS_FOOT = 'Adding to this visit saves when you tap it, with Undo. Everything else opens its own form.';
+export const PROPOSAL_MAKE = 'Add as a medication';
+export const PROPOSAL_ADD = 'Add to this visit';
+export const PROPOSAL_ADD_NOTE = 'Adding changes what this visit says, never the medication.';
+export const PROPOSAL_OPEN_COURSE = 'Open the course';
+export const PROPOSAL_OPEN_TRIAL = 'Open the trial';
+export const PROPOSAL_WAITING = 'Checking your record.';
+export const PROPOSAL_READ_FAILED = 'Your record didn’t load, so nothing here can be saved yet.';
+export const PROPOSAL_AMBIGUOUS = 'More than one of your courses has this name. Add the right one from the visit.';
+export const PROPOSAL_NOT_STARTED = 'Not started';
+export const PROPOSAL_STARTED_CONFIRM = 'Yes, this was started';
+export const PROPOSAL_ADD_FAILED = 'That didn’t save. Give it another try in a moment.';
+/** The claim rule refused the add: the record changed since the row was drawn. */
+export const PROPOSAL_ADD_REFUSED = 'That can’t go on this visit now. Your record changed since this loaded, so the list has been read again.';
+/** The snackbar's Undo could not take the add back off. */
+export function proposalUndoFailed(title: string): string {
+  return `${title} is still on this visit. Take it off from the visit.`;
+}
+/** Rule 6's way forward: a stale summary's actions wait for an update. */
+export const PROPOSALS_STALE_HINT = 'Update the summary to save from it.';
+/** Flow 1's completion: the course the form saved, on the visit it came from. */
+export function proposalSavedMessage(petName: string, name: string, visitDate: string): string {
+  return `${petName}’s ${name} saved from the ${visitDate} visit.`;
+}
+
+/** Round 7 rule 4: one badge value per state. */
+export const PROPOSAL_BADGE: Record<'on_record' | 'linked' | 'saved_here' | 'you_set_it', string> = {
+  on_record: 'On record',
+  linked: 'Linked',
+  saved_here: 'Saved here',
+  you_set_it: 'You set it',
+};
+
+/** G3b (CUL-3085 b): the confirm step's question, naming the record's pet and the medicine. */
+export function proposalStartedQuestion(petName: string, name: string): string {
+  return `Did ${petName} start ${name}? Tap the words if so.`;
+}
+
+/** G3b: the quote button's spoken label. */
+export function proposalStartedSpoken(petName: string, name: string, quote: string): string {
+  return `“${quote}”. Yes, ${petName} started ${name}.`;
+}
+
+/** G1: the old course named in the shipped claim words, and what the form would make. */
+export function proposalEndedLine(name: string, claim: string): string {
+  return `Your ${name}: ${lowerFirst(claim)}. This would be a new one.`;
+}
+
+/** G2: an item on record not yet on any visit, or on a visit this one may take it from. */
+export function proposalOnRecordLine(claim: string, onNoVisit: boolean): string {
+  return onNoVisit ? `${claim}. Not on any visit yet.` : `${claim}.`;
+}
+
+/** G3, G5: an item on this visit. */
+export function proposalOnThisVisitLine(claim: string | null): string {
+  return claim ? `On this visit. ${claim}.` : 'On this visit.';
+}
+
+/** G3: the snackbar after *Add to this visit*. */
+export function proposalAddedMessage(petName: string, title: string, visitDate: string): string {
+  return `${petName}’s ${title} added to the ${visitDate} visit.`;
+}
+
+// ── The medicine form in visit mode (round 7 rule 1, mock G4) ───────────────────────────────
+
+export function visitFormTitle(petName: string): string {
+  return `Add ${petName}’s medication`;
+}
+export function visitFormQuoteLabel(visitDate: string): string {
+  return `From your ${visitDate} notes`;
+}
+export function visitFormFoot(visitDate: string): string {
+  return `Adds it to the ${visitDate} visit if the day you pick allows it. Your notes stay in the visit.`;
+}
+export const VISIT_FORM_PICK_START = 'Pick the day you started';
+export const VISIT_FORM_PICK_FREQUENCY = 'Pick how often';
+export const VISIT_FORM_PICK_LENGTH = 'Pick one, or add the day it ended';
+export const VISIT_FORM_ENDED = 'Ended (optional)';
+export const VISIT_FORM_ADD_END = 'Add the day it ended';
+export const VISIT_FORM_REMOVE_END = 'Remove';
+/** S3 (PM, 2026-12-08): doses already logged with no course are shown, never moved. */
+export function looseDosesLine(count: number, name: string, firstDate: string): string {
+  return `${count} ${count === 1 ? 'dose' : 'doses'} of ${name} logged with no course, first ${firstDate}. Saving this won’t move them.`;
+}
+
+function lowerFirst(s: string): string {
+  return s.length === 0 ? s : s[0].toLowerCase() + s.slice(1);
+}

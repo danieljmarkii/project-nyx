@@ -109,9 +109,15 @@ function stateFor(
     return { itemId: allowed[0].m.id, badge: 'on_record', action: 'add', verdict: allowed[0].v, ambiguous: false };
   }
   if (allowed.length > 1) return { itemId: null, badge: null, action: null, verdict: null, ambiguous: true };
-  // On record, and the rule refuses every one: the row says why (claimLine) and offers nothing,
-  // never a second course of the same drug.
-  return { itemId: judged[0].m.id, badge: null, action: null, verdict: judged[0].v, ambiguous: false };
+  // On record, and the rule refuses every one. When every match is a course that ENDED before
+  // the visit (mock G1, ratified 2026-12-08: "Your Motozol: started Jul 16, ended before this
+  // visit. This would be a new one."), the vet started a new one: the row offers the form, names
+  // the old course and never reopens it. Team call, CUL-3037 (Data Scientist). Any other refusal
+  // (on another visit, started after a later visit, no start on record) offers nothing, never a
+  // second course of the same drug.
+  const first = judged[0];
+  const allEnded = judged.every((j) => !j.v.allowed && (j.v.reason === 'ended_before' || j.v.reason === 'ended_undated'));
+  return { itemId: first.m.id, badge: null, action: none === 'make' && allEnded ? 'make' : null, verdict: first.v, ambiguous: false };
 }
 
 /** Whole words of `phrase` inside `text`, both keyed: a trial food named in full. */
@@ -126,8 +132,12 @@ export function proposalRows(input: ProposalInput): ProposalRowModel[] {
   const rows: ProposalRowModel[] = [];
   const disabled = input.stale ? ('stale' as const) : null;
 
+  const seen = new Set<string>();
   for (const p of input.proposals) {
     const key = medicineNameKey(p.name);
+    // One row per name key (the server sends one per normalised name; a row key must be unique).
+    if (seen.has(key)) continue;
+    seen.add(key);
     const base = { key: `medicine:${key}`, kind: 'course' as const, name: p.name, quote: p.quote, pointer: p.pointer, disabled };
     if (input.courses === null) {
       rows.push({ ...base, itemId: null, badge: null, action: null, verdict: null, ambiguous: false, waiting: true });

@@ -25,6 +25,8 @@ jest.mock('../../lib/vetVisits', () => {
     moveToVisit: (...a: unknown[]) => mockMove(...a),
     takeOffVisit: (...a: unknown[]) => mockTakeOff(...a),
     undoTakeOff: (...a: unknown[]) => mockUndo(...a),
+    // CUL-3037: the take off reads the origin first so its Undo can put it back.
+    readVisitOrigin: async () => null,
   };
 });
 const mockPushMeds = jest.fn(async () => undefined);
@@ -129,7 +131,7 @@ describe('LinkedItemSheet', () => {
 
       await waitFor(() => expect(props.onChanged).toHaveBeenCalledTimes(2));
       expect(mockUndo).toHaveBeenCalledTimes(1);
-      expect(mockUndo).toHaveBeenCalledWith('course', 'm-zyrtec', 'v-sep-16');
+      expect(mockUndo).toHaveBeenCalledWith('course', 'm-zyrtec', 'v-sep-16', null);
       expect(mockPushMeds).toHaveBeenCalledTimes(2);
     });
 

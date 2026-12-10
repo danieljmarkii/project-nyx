@@ -2449,7 +2449,7 @@ export async function repairRefusedVisitLinks(petId: string): Promise<number> {
   for (const table of ['medications', 'diet_trials'] as const) {
     const res = await db.runAsync(
       `UPDATE ${table}
-          SET vet_visit_id = NULL,
+          SET vet_visit_id = NULL, visit_origin = NULL,
               updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
         WHERE pet_id = ?
           AND vet_visit_id IS NOT NULL
@@ -2870,20 +2870,42 @@ export function newRecordNotLinkedCopy(
   };
 }
 
+/** CUL-3037 (migration 130): how a course or trial reached its visit from a summary. */
+export type VisitOrigin = 'summary_made' | 'summary_added';
+
+/**
+ * Every link write here also writes `visit_origin` (CUL-3037): the origin follows the link,
+ * as migration 130's trigger makes it on the server. A link moved or taken off with a stale
+ * origin left on the phone would ride the NEXT link write up as a changed origin, which the
+ * trigger keeps, so a course linked by hand would read as saved from a summary and stop
+ * quieting findings it should (S4 split). `guards/visitOriginWriters.test.ts` pins it.
+ */
 async function writeLink(
   kind: ClaimItemKind,
   itemId: string,
   to: string | null,
   expected: string | null,
   now: string,
+  origin: VisitOrigin | null = null,
 ): Promise<number> {
   const res = await getDb().runAsync(
     `UPDATE ${LINK_TABLE[kind]}
-        SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+        SET vet_visit_id = ?, visit_origin = ?,
+            updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
       WHERE id = ? AND vet_visit_id IS ?`,
-    [to, now, itemId, expected],
+    [to, to === null ? null : origin, now, itemId, expected],
   );
   return res.changes;
+}
+
+/** The origin a course or trial holds now (CUL-3037), for an Undo that puts it back. */
+export async function readVisitOrigin(kind: ClaimItemKind, itemId: string): Promise<VisitOrigin | null> {
+  const row = await getDb().getFirstAsync<{ visit_origin: string | null }>(
+    `SELECT visit_origin FROM ${LINK_TABLE[kind]} WHERE id = ?`,
+    [itemId],
+  );
+  const v = row?.visit_origin ?? null;
+  return v === 'summary_made' || v === 'summary_added' ? v : null;
 }
 
 /**
@@ -2894,7 +2916,12 @@ async function writeLink(
  * the read saw, so two attaches racing for one item cannot both land and neither can land
  * over a link made in between.
  */
-export async function attachToVisit(kind: ClaimItemKind, itemId: string, visitId: string): Promise<void> {
+export async function attachToVisit(
+  kind: ClaimItemKind,
+  itemId: string,
+  visitId: string,
+  origin: VisitOrigin | null = null,
+): Promise<void> {
   const db = getDb();
   await db.withTransactionAsync(async () => {
     const item = await readClaimItem(kind, itemId);
@@ -2905,7 +2932,7 @@ export async function attachToVisit(kind: ClaimItemKind, itemId: string, visitId
     const verdict = visitClaim(item, visitId, visits);
     if (!verdict.allowed) throw new VisitClaimRefused(verdict.reason);
     if (item.vetVisitId === visitId) return; // already here: nothing to write, nothing to re-queue
-    const changes = await writeLink(kind, itemId, visitId, item.vetVisitId, new Date().toISOString());
+    const changes = await writeLink(kind, itemId, visitId, item.vetVisitId, new Date().toISOString(), origin);
     if (changes === 0) throw new VisitClaimRefused('stale');
   });
 }
@@ -2930,16 +2957,22 @@ export async function takeOffVisit(kind: ClaimItemKind, itemId: string, visitId:
  * made since), and the visit is still live and this pet's (so it cannot point at a deleted
  * visit or across pets). Returns whether it wrote.
  */
-export async function undoTakeOff(kind: ClaimItemKind, itemId: string, visitId: string): Promise<boolean> {
+export async function undoTakeOff(
+  kind: ClaimItemKind,
+  itemId: string,
+  visitId: string,
+  origin: VisitOrigin | null = null,
+): Promise<boolean> {
   const table = LINK_TABLE[kind];
+  // CUL-3037: the origin goes back too, so an Undo restores the state exactly (a course saved
+  // from a summary stays one; losing it would let it quiet findings again).
   // visit-read: anyContact — the link goes back to the record it named, whatever its channel.
   const res = await getDb().runAsync(
-    `UPDATE ${table}
-        SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+    `UPDATE ${table} SET vet_visit_id = ?, visit_origin = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
       WHERE id = ? AND vet_visit_id IS NULL
         AND EXISTS (SELECT 1 FROM vet_visits v
                      WHERE v.id = ? AND v.pet_id = ${table}.pet_id AND v.deleted_at IS NULL)`,
-    [visitId, new Date().toISOString(), itemId, visitId],
+    [visitId, origin, new Date().toISOString(), itemId, visitId],
   );
   return res.changes > 0;
 }
@@ -3178,7 +3211,8 @@ export async function moveVisitDateTakingOff(
       const table = item.kind === 'course' ? 'medications' : 'diet_trials';
       await db.runAsync(
         `UPDATE ${table}
-            SET vet_visit_id = NULL, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+            SET vet_visit_id = NULL, visit_origin = NULL,
+                updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
           WHERE id = ? AND vet_visit_id = ?`,
         [now, item.id, visitId],
       );

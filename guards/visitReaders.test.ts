@@ -293,6 +293,14 @@ const ALLOWED: Record<string, { kinds: readonly Kind[]; why: string }> = {
       'here would be excused as a table access.',
   },
   // ── Deleting a visit (CUL-2826, spec §4.5 D6, CV-10) ──
+  'lib/visitProposalRecord.ts': {
+    kinds: ['table', 'column'],
+    why:
+      'The record a visit summary\'s proposals are judged against (CUL-3037): the one visit by id ' +
+      'for its pet and day, and each course\'s and trial\'s vet_visit_id and visit_origin, handed ' +
+      'to the claim rule and the pure matcher to say which visit an item is on. A LINK reader for ' +
+      'a row\'s badge and action; it counts nothing and feeds no engine or coverage line.',
+  },
   'lib/visitDelete.ts': {
     kinds: ['table', 'column'],
     why:

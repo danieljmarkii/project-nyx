@@ -142,6 +142,7 @@ describe('medicationRowToRemote — regimen upsert payload', () => {
     ended_at: null,
     notes: null,
     vet_visit_id: null, // CUL-899 — no writer until VV-3, so null is the steady state
+    visit_origin: null,
     created_at: '2026-06-01T10:00:00.000Z',
     updated_at: '2026-06-01T10:00:00.000Z',
   };
@@ -152,7 +153,7 @@ describe('medicationRowToRemote — regimen upsert payload', () => {
         'created_at', 'dose_amount', 'doses_per_day', 'drug_name', 'ended_at', 'id',
         'indication', 'medication_item_id', 'notes', 'pet_id', 'prescribed_by', 'route',
         'schedule_notes', 'started_at', 'status', 'target_duration_days',
-        'target_duration_doses', 'vet_visit_id', 'updated_at',
+        'target_duration_doses', 'vet_visit_id', 'visit_origin', 'updated_at',
       ].sort(),
     );
   });
@@ -167,6 +168,12 @@ describe('medicationRowToRemote — regimen upsert payload', () => {
     expect(linked.vet_visit_id).toBe('visit-9');
     expect(linked.started_at).toBe(reg.started_at);
     expect(linked.target_duration_days).toBe(reg.target_duration_days);
+  });
+
+  it('carries the visit summary origin to the server (CUL-3037), so the engine can read it', () => {
+    const made = medicationRowToRemote({ ...reg, vet_visit_id: 'visit-9', visit_origin: 'summary_made' });
+    expect(made).toMatchObject({ vet_visit_id: 'visit-9', visit_origin: 'summary_made' });
+    expect(medicationRowToRemote(reg).visit_origin).toBeNull();
   });
 
   it('passes a PRN regimen (null doses_per_day) and an ad-hoc null item through unchanged', () => {

@@ -14,7 +14,7 @@
 import { useSnackbarStore } from '../store/snackbarStore';
 import { syncPendingDietTrials, syncPendingMedications, syncPendingVetDocuments } from './sync';
 import { refileVetDocumentUnderVisit, takeVetDocumentOffVisit } from './vetDocumentLibrary';
-import { takeOffVisit, undoTakeOff } from './vetVisits';
+import { readVisitOrigin, takeOffVisit, undoTakeOff } from './vetVisits';
 import type { ClaimItemKind } from './visitClaim';
 
 /** A sheet dismisses before its snackbar shows, or the root overlay flashes behind it on iOS. */
@@ -45,6 +45,9 @@ interface TakeOffItem {
  */
 export async function takeItemOffVisit(item: TakeOffItem, visitId: string, onChanged: () => void): Promise<boolean> {
   const show = useSnackbarStore.getState().show;
+  // CUL-3037: the Undo puts back the visit summary origin with the link, or a course saved
+  // from a summary would come back as one linked by hand and quiet findings again.
+  const origin = await readVisitOrigin(item.kind, item.id);
   const took = await takeOffVisit(item.kind, item.id, visitId);
   onChanged();
   if (!took) {
@@ -58,7 +61,7 @@ export async function takeItemOffVisit(item: TakeOffItem, visitId: string, onCha
       actionLabel: 'Undo',
       onAction: async () => {
         try {
-          const back = await undoTakeOff(item.kind, item.id, visitId);
+          const back = await undoTakeOff(item.kind, item.id, visitId, origin);
           if (back) pushLinkWrite(item.kind);
           else show({ message: `${item.title} could not go back on this visit. Add it again from the visit.` });
         } catch (err) {

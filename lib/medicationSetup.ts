@@ -137,6 +137,14 @@ export interface StartRegimenInput {
    *  column a same-pet check on the device and a way to clear it; it is latent only
    *  because no caller passes one yet. */
   vetVisitId?: string | null;
+  /** CUL-3037 — the course was confirmed from a visit summary's proposal (migration 130).
+   *  Written only when the visit claim LANDS: a refused claim saves the course with neither
+   *  the link nor the origin (130's CHECK: an origin never stands without its link). Under the
+   *  S4 split (CUL-3054) the engine reads it, so it is never written on a guess. */
+  visitOrigin?: 'summary_made' | null;
+  /** CUL-3037 — a course already over when it is saved (round 7 rule 1: an end day for a
+   *  past course). A DATE key like `started_at`, never before it. Absent: the course is active. */
+  endedAt?: string | null;
 }
 
 /**
@@ -177,22 +185,25 @@ export async function startRegimen(
     // it. Refused, the course saves WITHOUT it: the owner keeps the prescription, the report
     // stops printing it under a visit it did not come from, and the caller says why.
     visitLink = input.vetVisitId
-      ? await claimNewRecordLink('course', input.petId, input.vetVisitId, p.started_at)
+      ? await claimNewRecordLink('course', input.petId, input.vetVisitId, p.started_at, input.endedAt ?? null)
       : null;
     const vetVisitId = visitLink?.linked ? input.vetVisitId ?? null : null;
+    const visitOrigin = vetVisitId !== null ? input.visitOrigin ?? null : null;
+    const endedAt = input.endedAt ?? null;
     await db.runAsync(
       `INSERT INTO medications
          (id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day,
           schedule_notes, indication, prescribed_by, started_at,
           target_duration_days, target_duration_doses,
-          status, ended_at, notes, vet_visit_id,
+          status, ended_at, notes, vet_visit_id, visit_origin,
           created_at, updated_at, synced, sync_attempts, sync_error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, NULL, ?, ?, ?, 0, 0, NULL)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, 0, NULL)`,
       [
         id, input.petId, p.medication_item_id, p.drug_name, p.dose_amount, p.route,
         p.doses_per_day, p.schedule_notes, p.indication, p.prescribed_by, p.started_at,
         p.target_duration_days, p.target_duration_doses,
-        vetVisitId,
+        endedAt === null ? 'active' : 'completed', endedAt,
+        vetVisitId, visitOrigin,
         now, now,
       ],
     );
