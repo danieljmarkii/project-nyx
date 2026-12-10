@@ -1132,9 +1132,9 @@ export type FailureWrite =
 // The rescue carries the READ fields only (never a structured column), so it cannot
 // null a prior finding or an owner's edit. Over a row with no finished read its status is
 // 'failed' because that is true: the photo read did not finish. Over a finished read the
-// status stands and the error is noted (CUL-2811, CUL-2815; holdsFinishedRead). The client already renders a failed row carrying an
-// escalation as the escalation (`escalationSurvivesFailure`), and CUL-819's disclosure
-// needs the fact that the latest read didn't finish.
+// status stands and the error is noted (CUL-2811, CUL-2815; holdsFinishedRead). The client
+// already renders a failed row carrying an escalation as the escalation
+// (`escalationSurvivesFailure`), and CUL-819's disclosure reads the error beside a call.
 export interface RescueRead<TFlag extends string = string> {
   recommendation: Recommendation
   // Present exactly when the run was under the tier key (withRescueTier); the rescue then
@@ -1240,8 +1240,8 @@ export function rescueRank(rescue: Pick<RescueRead, 'recommendation' | 'tier'>):
 // A rescue written over a stored CALL keeps what the photo read on that row found (CUL-2811).
 // A rescue built from the record alone carries no visual flags and only this run's contextual
 // flags; over a row with no finished read that loses nothing (it holds no finding), but over a
-// call, or a completed calm read that cached a red flag (CUL-2815), it would take "blood" off the card's words and off the cached visual_flags every later
-// floor-only raise leads with. So it is rebuilt the way the floor-only writer builds its own
+// call, or a completed calm read that cached a red flag (CUL-2815), it would take "blood" off
+// the card's words and off the cached visual_flags every later floor-only raise leads with. So it is rebuilt the way the floor-only writer builds its own
 // write over a stored read (storedPhotoFinding): the cached visual flags are written back,
 // the stored contextual flags are kept, and the words lead with the photo finding.
 // A rescue that carries a photo finding of its own (this run read the photo) and was DECIDED
