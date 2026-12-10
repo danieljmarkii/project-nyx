@@ -113,6 +113,7 @@ import {
   type RecheckBooking,
   type VetVisitDetail,
   type VisitChannel,
+  keepRefusedNote,
   newRecordNotLinkedCopy,
 } from '../../lib/vetVisits';
 import type { NewRecordVisitLink } from '../../lib/vetVisitLink';
@@ -131,11 +132,12 @@ const FIELDS_DEBOUNCE_MS = 600;
  * *Changed*'s editor carries `linkedNow`, whether the verdict's own link write landed.
  * `linkCourseToVisit` is first-wins and claim-checked (CUL-3055), so a course prescribed at
  * an earlier visit keeps that visit, one this visit may not claim stays untied, and the line
- * the saved edit leaves must not claim this one (F5).
+ * the saved edit leaves must not claim this one (F5). `refusedNote` is the claim rule's
+ * reason when it refused (CUL-3061), carried so the saved edit's line keeps saying it.
  */
 type Sheet =
   | { kind: 'med'; editing: null }
-  | { kind: 'med'; editing: Regimen; linkedNow: boolean }
+  | { kind: 'med'; editing: Regimen; linkedNow: boolean; refusedNote: string | null }
   | { kind: 'trial' }
   // CUL-1090: *Ended* asks why — before the target always, past it on request. `endOn`
   // is the day the sheet names and the day the write records — one value, from the tap.
@@ -830,6 +832,7 @@ function ContactAfterScreen() {
     if (busyRow) return;
     setBusyRow(course.id);
     let linkedNow = false;
+    let refusedNote: string | null = null;
     try {
       const id = await ensureVisit();
       if (verdict === 'stopped') {
@@ -849,12 +852,16 @@ function ContactAfterScreen() {
         // The RETURN says whether the link landed: it is first-wins, so a course
         // prescribed at an earlier visit keeps saying so, and the line below must not
         // claim otherwise (CUL-825 — ask, never assert).
-        linkedNow = await linkCourseToVisit(course.id, id);
+        const keep = await linkCourseToVisit(course.id, id);
+        linkedNow = keep.linked;
+        // A course this visit may not claim says why, in the claim line's words (CUL-3061);
+        // one another visit already holds keeps today's line.
+        refusedNote = keepRefusedNote(keep);
         // The visit before the course that now names it (see `ensureVisit`).
         syncPendingVetVisits()
           .then(() => syncPendingMedications())
           .catch(console.error);
-        if (verdict === 'changed') setSheet({ kind: 'med', editing: toRegimen(course), linkedNow });
+        if (verdict === 'changed') setSheet({ kind: 'med', editing: toRegimen(course), linkedNow, refusedNote });
       }
       setCourseVerdicts((prev) => ({ ...prev, [course.id]: verdict }));
       note(
@@ -872,7 +879,7 @@ function ContactAfterScreen() {
               title: `${course.drugName} ${courseVerdictLabel(verdict)}`,
               // A course already naming this visit (a reopen) is linked here, though the
               // first-wins write had nothing to do.
-              note: linkedNow || course.vetVisitId === id ? 'linked to this visit' : 'still on it',
+              note: linkedNow || course.vetVisitId === id ? 'linked to this visit' : refusedNote ?? 'still on it',
             },
       );
       if (petId) await loadPlan(petId);
@@ -970,7 +977,8 @@ function ContactAfterScreen() {
       // as an UPDATE (§5.1 — the same-insert rule is about new rows), and doing it
       // before the end means a crash between the two leaves a running trial with its
       // provenance recorded rather than an ended one with none.
-      const linkedNow = await linkTrialToVisit(trial.id, id);
+      const keep = await linkTrialToVisit(trial.id, id);
+      const linkedNow = keep.linked;
       let endedOn = endOn ?? localDateKey(new Date());
       if (verdict === 'ended') {
         try {
@@ -1031,7 +1039,8 @@ function ContactAfterScreen() {
           : {
               key: 'trial',
               title: `${trialMomentTitle(trial.foodLabel)} ${trialVerdictLabel(verdict)}`,
-              note: linkedNow || trialLinkedHere ? 'linked to this visit' : 'still running',
+              // A trial this visit may not claim says why (CUL-3061), as a course does.
+              note: linkedNow || trialLinkedHere ? 'linked to this visit' : keepRefusedNote(keep) ?? 'still running',
             },
       );
       if (petId) await loadPlan(petId);
@@ -1061,7 +1070,8 @@ function ContactAfterScreen() {
     setBusyRow('trial');
     try {
       const id = await ensureVisit();
-      const linkedNow = await linkTrialToVisit(trial.id, id);
+      const keep = await linkTrialToVisit(trial.id, id);
+      const linkedNow = keep.linked;
       try {
         await extendTrial({ trialId: trial.id, targetDurationDays: totalDays, vetDirected: true });
       } catch (e) {
@@ -1097,7 +1107,7 @@ function ContactAfterScreen() {
       note({
         key: 'trial',
         title: `${trialMomentTitle(trial.foodLabel)} ${trialVerdictLabel('extended')}`,
-        note: linkedHereNow ? 'linked to this visit' : 'still running',
+        note: linkedHereNow ? 'linked to this visit' : keepRefusedNote(keep) ?? 'still running',
       });
       if (petId) await loadPlan(petId);
     } catch (err) {
@@ -1679,7 +1689,12 @@ function ContactAfterScreen() {
                   // course's provenance was settled when *Changed* was tapped. This
                   // used to say "linked to this visit" for every course, overwriting the
                   // honest line the verdict had just written.
-                  note: sheet.editing !== null && sheet.linkedNow ? 'linked to this visit' : 'still on it',
+                  note:
+                    sheet.editing === null
+                      ? 'still on it'
+                      : sheet.linkedNow
+                        ? 'linked to this visit'
+                        : sheet.refusedNote ?? 'still on it',
                 });
                 if (petId) void loadPlan(petId);
               }}

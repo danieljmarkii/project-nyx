@@ -2733,7 +2733,8 @@ export async function restoreVisitRecheck(visitId: string, dayKey: string): Prom
  * The diff's argument for *Stopped* was already the argument for this: `vet_visit_id`
  * is where a course CAME FROM, and a course kept here started somewhere else. Returns
  * whether it wrote, so the caller's line can say which of the two happened rather
- * than assert one (CUL-825).
+ * than assert one (CUL-825), and on a claim-rule refusal the verdict, so it can say why
+ * (CUL-3061).
  *
  * THE CLAIM RULE HOLDS HERE TOO (CUL-3055). A first-wins write still made a claim: a new
  * visit's plan offers every running course, and its day is the owner's pick, so logging a
@@ -2742,41 +2743,61 @@ export async function restoreVisitRecheck(visitId: string, dayKey: string): Prom
  * runs `visitClaim` (`lib/visitClaim.ts`) against the rows as they stand inside its
  * transaction, the attach path's discipline, and leaves the course untied on a refusal.
  * A refusal costs only the link: the verdict the owner tapped is not a link write, and the
- * caller's line already reads `false` as "not linked here". The rule also holds the pet:
+ * caller's line says the claim rule's reason (`keepRefusedNote`). The rule also holds the pet:
  * a visit that is not this course's pet's is not in the list the rule reads, so it is
  * refused as gone, beneath the `visitIsForPet` check the caller makes.
  */
-export async function linkCourseToVisit(medicationId: string, visitId: string): Promise<boolean> {
+export async function linkCourseToVisit(medicationId: string, visitId: string): Promise<KeepLink> {
   return linkFirstIfClaimed('course', medicationId, visitId);
 }
 
 /** The same for a running trial: first-wins, and claim-checked, for the same reasons. */
-export async function linkTrialToVisit(trialId: string, visitId: string): Promise<boolean> {
+export async function linkTrialToVisit(trialId: string, visitId: string): Promise<KeepLink> {
   return linkFirstIfClaimed('trial', trialId, visitId);
 }
 
 /**
+ * What a *Keep* chip's link write did (CUL-3061).
+ *
+ * `refused` is set ONLY when the claim rule turned down an untied item: the one case where
+ * the owner is owed a reason, since nothing else holds the link and the vet report will not
+ * list the item under this visit. First wins (a link already there, or one made since the
+ * read) and a missing item leave it null: those rows read as they always have.
+ */
+export interface KeepLink {
+  linked: boolean;
+  refused: { verdict: Extract<ClaimVerdict, { allowed: false }>; visitDay: string } | null;
+}
+
+/**
  * The *Keep* chips' write: link an UNTIED item to this visit when D3 allows it. Returns
- * whether it wrote.
+ * whether it wrote, and D3's verdict when D3 is what refused.
  *
  * FIRST WINS is kept exactly as the old `WHERE vet_visit_id IS NULL` had it: an item with
  * any link, a deleted visit's included, is left alone (only *Add to this visit* re-ties
  * one whose visit was deleted, and says so). Zero rows from the compare-and-set is a link
- * made since the read: also first wins, also `false`.
+ * made since the read: also first wins, also not linked, and never `refused`: the item
+ * is on a visit, so the claim rule had nothing to say about it.
  *
  * No zero-row throw for a missing item: zero rows is the ORDINARY outcome for an
  * already-linked one, and the callers read the item from the local mirror a moment ago.
  */
-async function linkFirstIfClaimed(kind: ClaimItemKind, itemId: string, visitId: string): Promise<boolean> {
-  let wrote = false;
+async function linkFirstIfClaimed(kind: ClaimItemKind, itemId: string, visitId: string): Promise<KeepLink> {
+  let result: KeepLink = { linked: false, refused: null };
   await getDb().withTransactionAsync(async () => {
     const item = await readClaimItem(kind, itemId);
     if (!item || item.vetVisitId !== null) return;
-    const verdict = visitClaim(item, visitId, await readClaimVisits(item.petId));
-    if (!verdict.allowed) return;
-    wrote = (await writeLink(kind, itemId, visitId, null, new Date().toISOString())) > 0;
+    const visits = await readClaimVisits(item.petId);
+    const verdict = visitClaim(item, visitId, visits);
+    if (!verdict.allowed) {
+      // The verdict leaves with the refusal so the caller can say why (CUL-3061). The day is
+      // the visit's own; `visit_gone` has none, and its line does not read one.
+      result = { linked: false, refused: { verdict, visitDay: visits.find((v) => v.id === visitId)?.day ?? '' } };
+      return;
+    }
+    result = { linked: (await writeLink(kind, itemId, visitId, null, new Date().toISOString())) > 0, refused: null };
   });
-  return wrote;
+  return result;
 }
 
 // ── Attach, take off and move (Correct the visit, CUL-2821; spec §4.5 D3 with O1) ──
@@ -2858,16 +2879,33 @@ export function newRecordNotLinkedCopy(
   now: Date = new Date(),
 ): { title: string; body: string } | null {
   if (!link || link.linked) return null;
-  // `visit_gone` cannot mean gone here (the writer confirmed the visit first): it is a
-  // visit whose own day cannot be read, and the owner is looking at it.
-  const why =
-    !link.verdict.allowed && link.verdict.reason === 'visit_gone'
-      ? 'This visit has no date on record'
-      : claimLine(link.verdict, link.visitDay, (day) => formatVisitDate(day, now));
+  const why = notLinkedReason(link.verdict, link.visitDay, now);
   return {
     title: 'Saved, not linked to this visit',
     body: `${why}, so the ${link.kind === 'course' ? 'medication' : 'diet trial'} is saved on its own. The vet report won’t list it under this visit.`,
   };
+}
+
+/**
+ * The shipped `claimLine` reason a visit screen gives for a link the claim rule refused.
+ * `visit_gone` cannot mean gone on a visit screen (each writer confirmed the visit first):
+ * it is a visit whose own day cannot be read, and the owner is looking at it.
+ */
+function notLinkedReason(verdict: ClaimVerdict, visitDay: string, now: Date): string {
+  return !verdict.allowed && verdict.reason === 'visit_gone'
+    ? 'This visit has no date on record'
+    : claimLine(verdict, visitDay, (day) => formatVisitDate(day, now));
+}
+
+/**
+ * The row note *How did it go?* writes when *Keep* (or *Changed*, or *Extend the trial*)
+ * could not tie the item here because this visit may not claim it (CUL-3061): the reason,
+ * in the words *Add to this visit* puts under a row it will not attach. Null when the claim
+ * rule did not refuse, so first wins and a written link keep their own lines.
+ */
+export function keepRefusedNote(link: KeepLink | null, now: Date = new Date()): string | null {
+  if (!link?.refused) return null;
+  return notLinkedReason(link.refused.verdict, link.refused.visitDay, now);
 }
 
 /** CUL-3037 (migration 130): how a course or trial reached its visit from a summary. */
