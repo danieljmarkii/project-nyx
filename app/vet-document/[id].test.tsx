@@ -644,6 +644,24 @@ describe('Add another page on a photo beside a PDF', () => {
     expect(stored.map((r) => r.id)).toEqual(['img-a', added.id, 'pdf-b']);
   });
 
+  // CUL-3095: the visit summary and the visit's file list read pages by their visit link, so a
+  // page added to a linked entry must carry it, or it is in the entry and missing from the visit.
+  it('a page added to an entry linked to a visit carries that visit link', async () => {
+    hold([{ ...photo('img-a', 0), vet_visit_id: 'visit-1' }, { ...pdfAt('pdf-b', 1), vet_visit_id: 'visit-1' }]);
+    render(<VetDocumentDetailScreen />);
+    await settle();
+    await addPage();
+    expect(mockInsert.mock.calls[0][0]).toEqual([expect.objectContaining({ vet_visit_id: 'visit-1', document_group_id: 'g1' })]);
+  });
+
+  it('a page added to an unlinked entry stays unlinked', async () => {
+    hold([photo('img-a', 0)]);
+    render(<VetDocumentDetailScreen />);
+    await settle();
+    await addPage();
+    expect(mockInsert.mock.calls[0][0]).toEqual([expect.objectContaining({ vet_visit_id: null })]);
+  });
+
   it('a photo-only entry is unchanged: the page appends and the document stays one file', async () => {
     hold([photo('img-a', 0)]);
     const { getByText, queryByText } = render(<VetDocumentDetailScreen />);

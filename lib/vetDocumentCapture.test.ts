@@ -477,6 +477,17 @@ describe('buildVetDocumentRows — append inherits the group’s per-document fa
     expect(row.title).toBeNull();
     expect(row.kind).toBe('other');
   });
+
+  // CUL-3095 — the visit summary and the visit's file list read pages by vet_visit_id.
+  it('carries the group\'s visit link onto every appended page', () => {
+    const rows = build([page(), page()], { groupId: 'grp-1', startPageIndex: 1, vetVisitId: 'visit-1' });
+    expect(rows.map((r) => r.vet_visit_id)).toEqual(['visit-1', 'visit-1']);
+  });
+
+  it('leaves a fresh capture unlinked (D7: capture never links)', () => {
+    expect(build([page()]).map((r) => r.vet_visit_id)).toEqual([null]);
+    expect(build([page()], { groupId: 'grp-1', vetVisitId: null })[0].vet_visit_id).toBeNull();
+  });
 });
 
 describe('duplicateVetDocumentRowsForPet', () => {
@@ -760,6 +771,54 @@ describe('insertVetDocumentRows', () => {
     expect(stored.source_filename).toBe('cbc.pdf');
     expect(stored.title).toBeNull();
     db.handle.close();
+  });
+
+  // CUL-3095 — an appended page keeps its entry's visit link only while that visit is
+  // live and this pet's: the server's guard (migration 128) would release a link to a
+  // deleted visit, and the phone must not keep one the server dropped.
+  describe('a page appended to a visit-linked entry', () => {
+    function seedVisit(db: ReturnType<typeof memoryDb>, id: string, petId: string, deletedAt: string | null = null) {
+      db.handle.prepare(
+        'INSERT INTO vet_visits (id, pet_id, visited_at, deleted_at) VALUES (?, ?, ?, ?)',
+      ).run(id, petId, '2026-07-20', deletedAt);
+    }
+    async function insertLinked(db: ReturnType<typeof memoryDb>, visitId: string) {
+      (getDb as jest.Mock).mockReturnValue(db);
+      await insertVetDocumentRows(build([page(), page()], { groupId: 'grp-1', vetVisitId: visitId }));
+      return db.getAllAsync<LocalVetDocument>('SELECT * FROM vet_documents ORDER BY page_index');
+    }
+
+    it('keeps the link to a live visit of this pet, so the visit reads the page', async () => {
+      const db = memoryDb();
+      seedVisit(db, 'visit-1', PET);
+      const stored = await insertLinked(db, 'visit-1');
+      expect(stored.map((r) => r.vet_visit_id)).toEqual(['visit-1', 'visit-1']);
+      // What the visit's file list asks: every page of the entry answers.
+      const read = await db.getAllAsync<{ id: string }>(
+        'SELECT id FROM vet_documents WHERE vet_visit_id = ? AND deleted_at IS NULL', ['visit-1'],
+      );
+      expect(read).toHaveLength(2);
+      db.handle.close();
+    });
+
+    it('drops a link to a soft-deleted visit, so the push never carries it', async () => {
+      const db = memoryDb();
+      seedVisit(db, 'visit-1', PET, '2026-07-25T00:00:00.000Z');
+      const stored = await insertLinked(db, 'visit-1');
+      expect(stored).toHaveLength(2);
+      expect(stored.map((r) => r.vet_visit_id)).toEqual([null, null]);
+      db.handle.close();
+    });
+
+    it('drops a link to another pet\'s visit, and to a visit this phone does not hold', async () => {
+      const db = memoryDb();
+      seedVisit(db, 'visit-2', 'pet-2');
+      expect((await insertLinked(db, 'visit-2')).map((r) => r.vet_visit_id)).toEqual([null, null]);
+      db.handle.close();
+      const empty = memoryDb();
+      expect((await insertLinked(empty, 'visit-x')).map((r) => r.vet_visit_id)).toEqual([null, null]);
+      empty.handle.close();
+    });
   });
 
   it('is a no-op on an empty capture', async () => {

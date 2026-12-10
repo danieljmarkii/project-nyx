@@ -29,6 +29,7 @@ import {
   type VetDocumentSource,
 } from './vetDocuments';
 import { formatVetDocumentDate, defaultVetDocumentTitle, localDayStemOf } from './vetDocumentLibrary';
+import { visitIsForPet } from './vetVisitLink';
 
 // The `nyx-vet-documents` bucket's file_size_limit, mirrored client-side (15 MB,
 // set at creation per §5.2).
@@ -291,6 +292,15 @@ export interface BuildVetDocumentRowsInput {
   kind?: string;
   title?: string | null;
   notes?: string | null;
+  /**
+   * CUL-3095 — the group's visit link when appending. The visit summary and the
+   * visit's file list read pages by `vet_visit_id`, so a page added to a linked
+   * entry without it is in the entry and missing from the visit. A fresh capture
+   * and the saved-moment append omit it (no link exists yet, D7); the copy to
+   * another pet never passes it (D13). `insertVetDocumentRows` drops it if the
+   * visit is no longer live for this pet.
+   */
+  vetVisitId?: string | null;
   now?: Date;
   /** Seams for the test: an id factory and the durable-copy call. */
   newId?: () => string;
@@ -317,6 +327,7 @@ export function buildVetDocumentRows(input: BuildVetDocumentRowsInput): LocalVet
     kind = VET_DOCUMENT_DEFAULT_KIND,
     title = null,
     notes = null,
+    vetVisitId = null,
     now = new Date(),
     newId = uuid,
     persistFile = persistCapture,
@@ -337,9 +348,10 @@ export function buildVetDocumentRows(input: BuildVetDocumentRowsInput): LocalVet
     return {
       id,
       pet_id: petId,
-      // Never set at capture — D7 forbids the upload direction entirely, and §4.2
-      // makes linkage a deferrable detail-screen action (VF-4).
-      vet_visit_id: null,
+      // NULL at capture: D7 forbids the upload direction entirely, and §4.2 makes
+      // linkage a deferrable detail-screen action (VF-4). On append it is the group's
+      // current link (CUL-3095), checked again at insert.
+      vet_visit_id: vetVisitId,
       document_group_id: groupId,
       // Defaults to `other` on a fresh capture (D11); on append it is the group's
       // current kind so every page of one document agrees.
@@ -635,11 +647,29 @@ export function isDocumentPickerAvailable(
 // would leave a 3-page discharge sheet rendering as a 1-page document whose
 // missing pages are on disk but in no row — invisible, and unrecoverable without
 // re-capturing. Rolls back whole on any throw.
+//
+// CUL-3095 — a row carrying a visit link (an appended page) keeps it only while the
+// visit is live and this pet's, asked through the one same-pet check inside this
+// transaction. A visit deleted here NULLs every linked document in its own
+// transaction (lib/visitDelete.ts), so the check and the write cannot straddle it.
+// A dropped link lands the page unlinked, as the delete would have left it, and the
+// server's guard (migration 128) would release it the same way.
 export async function insertVetDocumentRows(rows: LocalVetDocument[]): Promise<void> {
   if (rows.length === 0) return;
   const db = getDb();
   await db.withTransactionAsync(async () => {
-    for (const row of rows) {
+    const live = new Map<string, boolean>();
+    for (const input of rows) {
+      let row = input;
+      if (row.vet_visit_id !== null) {
+        const key = `${row.vet_visit_id}\u0000${row.pet_id}`;
+        let ok = live.get(key);
+        if (ok === undefined) {
+          ok = await visitIsForPet(row.vet_visit_id, row.pet_id);
+          live.set(key, ok);
+        }
+        if (!ok) row = { ...row, vet_visit_id: null };
+      }
       await db.runAsync(
         `INSERT INTO vet_documents
            (id, pet_id, vet_visit_id, document_group_id, kind, title, document_date,
