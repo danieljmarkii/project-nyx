@@ -228,6 +228,8 @@ export const SUMMARY_SECTION = {
   decided: 'What you noted the vet decided',
   questions: 'Your questions',
   noted: 'You noted',
+  /** CUL-3098 (round 6's E2): the owner's own reasons, drawn only when nothing from the vet is noted. */
+  wentInWith: 'What you went in with',
 } as const;
 
 export const SOURCE_SAYS = 'The summary says';

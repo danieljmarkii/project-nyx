@@ -92,6 +92,9 @@ export function SummaryView({ summary, onOpenLine, onDelete, deleting = false, o
         </Section>
       ) : null}
 
+      {/* The owner's own reasons (CUL-3098), drawn only beside the empty line, so they never sit
+          beside anything noted found or decided. The server gates them too; this holds if it slips. */}
+      <LineSection title={SECTION.wentInWith} lines={summary.empty ? summary.wentInWith ?? [] : []} onOpenLine={onOpenLine} idPrefix="went-in-with" />
       <LineSection title={SECTION.found} lines={summary.found} onOpenLine={onOpenLine} idPrefix="found" />
       <LineSection title={SECTION.decided} lines={summary.decided} onOpenLine={onOpenLine} idPrefix="decided" />
       {proposals ?? null}

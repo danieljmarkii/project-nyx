@@ -16,6 +16,14 @@
 // I8: the recorded opinion is drawn under "You noted" in the full summary only. It is
 // never in the headline, the tally, the card, or any call line.
 //
+// CUL-3098 (PM ruling A on CUL-3052; round 6's E2): a `concern` line is the owner's own
+// reason for the visit, quoted. It is drawn under "What you went in with" only when the
+// notes were read and hold nothing found or decided (the `empty` predicate, the one place
+// it is computed), and never anywhere else: not the headline, the tally, the gaps, the
+// card, the calls or proposals. A worry is never a finding (clinical brief §B item 12), so
+// beside anything noted found or decided it is not drawn at all. It may sit below a call:
+// the call still leads, and an owner's "she hasn't eaten in two days" stays on the page.
+//
 // Pure: no I/O, no clock. The handler passes everything in.
 
 import { scanCallConditions, uncoveredSentences } from './scan.ts'
@@ -377,6 +385,8 @@ export interface DrawnSummary {
    *  carries, and what a PDF's pictures could not carry. */
   files: { group_id: string; title: string; lines: DrawnLine[]; notes: string[] }[]
   noted: DrawnLine[]
+  /** The owner's own reasons for the visit (CUL-3098), drawn only when `empty` is set. */
+  wentInWith: DrawnLine[]
   /** `leftOut`: files not read. `pagesNotRead`: a long PDF's pages past 10, "History, pages 11 to 40". */
   gaps: { heading: string; items: string[]; leftOut: string[]; pagesNotRead: string[]; end: string } | null
   footer: string
@@ -523,7 +533,9 @@ export function drawSummary(input: DrawInput): DrawnSummary {
   // counted before the always-on "Check <file> for when to call" lines are added below, which
   // stand whatever the scan found and so never mean call words were seen.
   if (instructions.length === 0) items.push(scanMatched > 0 ? COPY.gapCallMentioned : COPY.gapCall)
-  const notesLines = lines.filter((l) => l.source === 'notes')
+  // A concern line never opens or fills a gap, even one stored with a label (CUL-3098): the
+  // validator keeps none, and this holds if a later writer forgets.
+  const notesLines = lines.filter((l) => l.source === 'notes' && l.kind !== 'concern')
   if (!notesLines.some((l) => (l.kind === 'decided' || l.kind === 'call') && fillsRecheck(l.quote))) items.push(COPY.gapRecheck)
   const medicines = new Map<string, string>()
   for (const l of notesLines) {
@@ -558,6 +570,9 @@ export function drawSummary(input: DrawInput): DrawnSummary {
     : null
 
   const empty = input.notesRead && found.length === 0 && decided.length === 0 ? COPY.empty : null
+  const wentInWith = empty
+    ? lines.filter((l) => l.kind === 'concern' && l.source === 'notes').map((l) => drawn(l, notes))
+    : []
   const notesNotRead = input.notesRead ? null : COPY.notesNotRead
 
   const tally: DrawnSummary['tally'] = []
@@ -592,6 +607,7 @@ export function drawSummary(input: DrawInput): DrawnSummary {
     questions,
     files,
     noted,
+    wentInWith,
     gaps,
     footer: footer(input.petName),
     card: { headline: headline.text, callQuote: first ? headline.text : null, tally },
