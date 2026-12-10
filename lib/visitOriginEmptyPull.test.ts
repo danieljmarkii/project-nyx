@@ -26,6 +26,7 @@ const mockFailing = new Set<string>();
 const mockServerRows = new Map<string, Record<string, unknown>[]>();
 const mockOnPull: { fn: ((table: string) => void) | null } = { fn: null };
 let mockSignedIn = true;
+let mockToken = 'token-1';
 
 function mockQueryFor(table: string): unknown {
   mockOnPull.fn?.(table);
@@ -43,7 +44,7 @@ function mockQueryFor(table: string): unknown {
 jest.mock('./storage', () => ({ uploadPhoto: jest.fn(), compressForUpload: jest.fn() }));
 jest.mock('./supabase', () => ({
   supabase: {
-    auth: { getSession: async () => ({ data: { session: mockSignedIn ? { user: { id: 'u1' } } : null } }) },
+    auth: { getSession: async () => ({ data: { session: mockSignedIn ? { user: { id: 'u1' }, access_token: mockToken } : null } }) },
     from: (table: string) => mockQueryFor(table),
     storage: { from: () => ({ download: async () => ({ data: null, error: { message: 'n/a' } }) }) },
   },
@@ -126,6 +127,7 @@ beforeEach(() => {
   mockServerRows.clear();
   mockOnPull.fn = null;
   mockSignedIn = true;
+  mockToken = 'token-1';
   warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 afterEach(() => {
@@ -180,6 +182,21 @@ describe('an empty full pull is a finished pull (CUL-3101)', () => {
     await hydrateFromCloud();
     expect(watermark('medications')).toBeNull();
     expect(await takeOffVisitKeepingOrigin('course', 'm-pred', SEP)).toEqual({ status: 'syncing' });
+  });
+
+  it('a refresh during the fetch (it may have gone out anon) writes no floor this cycle, and the next one does', async () => {
+    seedLocalCourse();
+    // A retryable refresh failure sends the request anon; the next getSession refreshes fine.
+    mockOnPull.fn = (table) => {
+      if (table === 'medications') mockToken = 'token-2';
+    };
+    await hydrateFromCloud();
+    expect(watermark('medications')).toBeNull();
+    expect(await takeOffVisitKeepingOrigin('course', 'm-pred', SEP)).toEqual({ status: 'syncing' });
+    // A cycle with a steady token finishes the pull.
+    mockOnPull.fn = null;
+    await hydrateFromCloud();
+    expect(watermark('medications')).toBe(EMPTY_PULL_WATERMARK);
   });
 
   it('an incremental pull that answers empty keeps the watermark it had (never rewound to the floor)', async () => {

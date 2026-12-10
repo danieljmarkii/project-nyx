@@ -5034,16 +5034,31 @@ export const EMPTY_PULL_WATERMARK = '1970-01-01T00:00:00.000Z';
  * incremental one already has a watermark) and only on a read that succeeded (`null` from
  * `fetchAllRows` writes nothing). `initDb`'s rehydrate reset deletes this row like any other.
  *
- * ONLY WHILE A SESSION STILL STANDS (adversarial pass 1). An involuntary sign-out drops the
- * session before the epoch moves: a fetch in that gap goes out with the anon key, and RLS
- * answers `[]` with no error. That empty proves nothing about the account, so the floor is
- * written only when the session read after the fetch still holds a user, and `stale()` is
- * read again after that await. An account switch moves the epoch, which `stale()` catches.
+ * ONLY WHEN THE FETCH PROVABLY CARRIED THE ACCOUNT'S TOKEN (adversarial passes 1 and 2).
+ * supabase-js sends the anon key whenever its per-request `getSession()` comes back null: an
+ * involuntary sign-out (the session drops before the epoch moves) or a refresh that fails
+ * retryably (the session stays stored, no SIGNED_OUT). RLS answers the anon key with `[]` and
+ * no error, an empty that proves nothing about the account. So the caller reads the access
+ * token BEFORE the fetch (`accessTokenNow`), and the floor is written only when the token
+ * after it is the same one: no refresh, no drop, so the request went out with it. A refresh
+ * in between writes nothing this cycle, which only delays the floor (the loud direction).
+ * `stale()` is read again after the await; an account switch moves the epoch.
  */
-async function markEmptyFullPull(table: 'medications' | 'diet_trials', stale: () => boolean): Promise<void> {
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session?.user || stale()) return;
+async function markEmptyFullPull(
+  table: 'medications' | 'diet_trials',
+  stale: () => boolean,
+  tokenBefore: string | null,
+): Promise<void> {
+  if (!tokenBefore) return;
+  const tokenAfter = await accessTokenNow();
+  if (tokenAfter !== tokenBefore || stale()) return;
   await setWatermark(table, EMPTY_PULL_WATERMARK);
+}
+
+/** The session's access token now, or null (no session, or a refresh that failed). */
+async function accessTokenNow(): Promise<string | null> {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.access_token ?? null;
 }
 
 async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
@@ -5057,6 +5072,8 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   // order in the cycle is free.
   const since = await getWatermark('medications');
   const floor = watermarkQueryFloor(since);
+  // CUL-3101: the token the full pull goes out with (see `markEmptyFullPull`).
+  const tokenBefore = since ? null : await accessTokenNow();
   const rows = await fetchAllRows<RemoteMedication>(
     'medications',
     'id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day, ' +
@@ -5067,7 +5084,7 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   if (!rows) return;
   if (rows.length === 0) {
     // CUL-3101 — an empty full pull is a finished pull (see `markEmptyFullPull`).
-    if (!since && !stale()) await markEmptyFullPull('medications', stale);
+    if (!since && !stale()) await markEmptyFullPull('medications', stale, tokenBefore);
     return;
   }
 
@@ -5211,6 +5228,8 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
   // cycle is free — it runs before diet_trial_foods only for readability.
   const since = await getWatermark('diet_trials');
   const floor = watermarkQueryFloor(since);
+  // CUL-3101: the token the full pull goes out with (see `markEmptyFullPull`).
+  const tokenBefore = since ? null : await accessTokenNow();
   const rows = await fetchAllRows<RemoteDietTrial>(
     'diet_trials',
     'id, pet_id, food_item_id, started_at, target_duration_days, status, completed_at, ' +
@@ -5223,7 +5242,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
   if (!rows) return;
   if (rows.length === 0) {
     // CUL-3101 — an empty full pull is a finished pull (see `markEmptyFullPull`).
-    if (!since && !stale()) await markEmptyFullPull('diet_trials', stale);
+    if (!since && !stale()) await markEmptyFullPull('diet_trials', stale, tokenBefore);
     return;
   }
 
