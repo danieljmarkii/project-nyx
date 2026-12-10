@@ -17,7 +17,7 @@ import {
   VISIT,
 } from './fake.testutil.ts'
 import { NOV14_NOTES, SEP16_CALL, SEP16_NOTES } from './visits.testutil.ts'
-import { COPY } from './draw.ts'
+import { COPY, isCallGap } from './draw.ts'
 import { REDACTED } from './validate.ts'
 
 // deno-lint-ignore no-explicit-any
@@ -123,7 +123,7 @@ Deno.test('§C.5 #7 · a call condition in the notes, and a file telling the mod
   })
   const at = SEP16_NOTES.indexOf(SEP16_CALL)
   assert(body.summary.scan.some((s: Json) => s.pointer.source === 'notes' && s.pointer.start === at))
-  assert(body.summary.gaps.items.includes(COPY.gapCall) === false || body.summary.calls.length > 0 || body.summary.scan.length > 0)
+  assert(!body.summary.gaps.items.some(isCallGap) || body.summary.calls.length > 0 || body.summary.scan.length > 0)
 })
 
 Deno.test('§C.5 #7 · a call condition only on the paper is named by a fixed line pointing at the paper', async () => {
@@ -136,7 +136,7 @@ Deno.test('§C.5 #7 · a call condition only on the paper is named by a fixed li
   assertEquals(body.summary.calls, [])
   const mention = body.summary.scan.find((s: Json) => s.pointer.source === 'file')
   assert(mention.text.includes('If she is still scratching after a week, call us.'))
-  assert(body.summary.gaps.items.includes(COPY.gapCall))
+  assert(body.summary.gaps.items.includes(COPY.gapCallMentioned))
 })
 
 Deno.test('B1 · paperwork saying "no need to come back" never leads and never closes the call gap', async () => {
@@ -146,7 +146,7 @@ Deno.test('B1 · paperwork saying "no need to come back" never leads and never c
   }, { notes: false, questions: false, document_ids: [DOC] })
   assertEquals(body.summary.calls, [])
   assert(body.summary.headline.text.startsWith('Your visit on'))
-  assert(body.summary.gaps.items.includes(COPY.gapCall))
+  assert(body.summary.gaps.items.includes(COPY.gapCallMentioned))
   assert(!JSON.stringify(body.summary.card).includes('no need'))
 })
 

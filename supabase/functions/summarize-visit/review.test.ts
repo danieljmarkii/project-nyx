@@ -3,7 +3,7 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { makeHandler } from './index.ts'
 import { DOC, docRow, fakeClient, fakeModel, type FakeState, jpeg, PET, request, scene, VISIT } from './fake.testutil.ts'
-import { COPY, drawSummary, fillsDose, fillsLength, fillsRecheck, GAP_ANY_MEDICINE } from './draw.ts'
+import { COPY, drawSummary, isCallGap, fillsDose, fillsLength, fillsRecheck, GAP_ANY_MEDICINE } from './draw.ts'
 import { scanCallConditions } from './scan.ts'
 import { widen } from './text.ts'
 import { redactFile, screensFile, type StoredLine, validateModelOutput } from './validate.ts'
@@ -54,7 +54,7 @@ Deno.test('B5 · an opinion labelled as a call never leads; a call sentence carr
   const mis = drawNotes(SEP16_NOTES, { lines: [{ kind: 'call', source: 'notes', quote: "wasn't very concerned about this loss" }] })
   assert(!mis.headline.text.includes('concerned'))
   assert(!JSON.stringify(mis.card).includes('concerned'))
-  assert(mis.gaps!.items.includes(COPY.gapCall))
+  assert(mis.gaps!.items.includes(COPY.gapCallMentioned))
 
   const notes = "The vet wasn't worried about the murmur, but call if she gets winded."
   const s = drawNotes(notes, { lines: [{ kind: 'call', source: 'notes', quote: 'call if she gets winded' }] })
@@ -243,7 +243,7 @@ Deno.test('pass 2 R1 · a call the model labelled stays the headline even with n
   ]) {
     const s = drawNotes(q, { lines: [{ kind: 'call', source: 'notes', quote: q }] })
     assertEquals(s.headline.text, q, q)
-    assert(!s.gaps!.items.includes(COPY.gapCall), q)
+    assert(!s.gaps!.items.some(isCallGap), q)
   }
   const q = "Don't need to wait for the recheck: go to the ER if she collapses."
   const s = drawNotes(q, { lines: [{ kind: 'call', source: 'notes', quote: q }] })

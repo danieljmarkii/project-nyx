@@ -18,7 +18,7 @@ import { assert, assertEquals, assertStringIncludes } from 'https://deno.land/st
 import { handle as renderHandle } from '../render-pdf-page/handler.ts'
 import { renderPdfPageRgba } from '../render-pdf-page/pdfPages.ts'
 import { makeHandler } from './index.ts'
-import { checkFileForCall, COPY, fromPdfPage, pdfAttachments, pdfComments, pdfFilledFields, fileLines, PDF_FACTS_LOST, pdfFactsLostGap, pdfPagesRead, pdfSmallPrint, pdfSplit, pdfUnscanned } from './draw.ts'
+import { checkFileForCall, COPY, isCallGap, fromPdfPage, pdfAttachments, pdfComments, pdfFilledFields, fileLines, PDF_FACTS_LOST, pdfFactsLostGap, pdfPagesRead, pdfSmallPrint, pdfSplit, pdfUnscanned } from './draw.ts'
 import { makeRenderer, parseInspection, parsePiece, pdfInfoOf } from './pdf.ts'
 import { docRow, fakeClient, fakeModel, type FakeState, jpeg, OTHER_PET, OTHER_VISIT, PET, request, scene, VISIT } from './fake.testutil.ts'
 import { SEP16_CALL, SEP16_FAITHFUL, SEP16_NOTES } from './visits.testutil.ts'
@@ -576,7 +576,7 @@ Deno.test('adv 1: a call line from a PDF with no page, or a page never shown, is
     assertEquals(r.body.ok, true)
     assertEquals(r.body.summary.calls.map((c: Json) => c.pointer), [{ source: 'file', document_id: PDF }], `page ${page}`)
     assertEquals(r.body.summary.calls[0].note, 'Read from a picture of the PDF. Check it against the paper.', 'never "from a photo"')
-    assert(!r.body.summary.gaps?.items.includes('When to call'), `page ${page}: the call is not written off`)
+    assert(!(r.body.summary.gaps?.items ?? []).some(isCallGap), `page ${page}: the call is not written off`)
   }
 })
 
