@@ -29,6 +29,17 @@ const mockRunAsync = jest.fn(async (sql: string, params: unknown[] = []) =>
 const mockGetAllAsync = jest.fn(async (sql: string, params: unknown[] = []) =>
   mockDb.prepare(sql).all(...(params as never[])),
 );
+/** CUL-3089: runs once after the next origin read, so a test can land a write between read and take off. */
+let mockAfterOriginRead: (() => void) | null = null;
+const mockGetFirstAsync = jest.fn(async (sql: string, params: unknown[] = []) => {
+  const row = mockDb.prepare(sql).all(...(params as never[]))[0] ?? null;
+  if (/SELECT visit_origin FROM/.test(sql) && mockAfterOriginRead) {
+    const between = mockAfterOriginRead;
+    mockAfterOriginRead = null;
+    between();
+  }
+  return row;
+});
 const mockWithTransactionAsync = jest.fn(async (cb: () => Promise<void>) => {
   mockDb.exec('BEGIN');
   try {
@@ -44,6 +55,7 @@ jest.mock('./db', () => ({
   getDb: () => ({
     runAsync: mockRunAsync,
     getAllAsync: mockGetAllAsync,
+    getFirstAsync: mockGetFirstAsync,
     withTransactionAsync: mockWithTransactionAsync,
   }),
 }));
@@ -66,6 +78,7 @@ import {
   readVetVisitsHome,
   readVisitLinks,
   takeOffVisit,
+  takeOffVisitKeepingOrigin,
   undoTakeOff,
   VisitClaimRefused,
 } from './vetVisits';
@@ -553,5 +566,68 @@ describe('the origin marker rides every link write (CUL-3037)', () => {
     mockDb.prepare(`UPDATE medications SET visit_origin = 'summary_made' WHERE id = 'm-pred'`).run();
     await moveToVisit('course', 'm-pred', SEP, NOV);
     expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: NOV, visit_origin: null });
+  });
+});
+
+// ── CUL-3089: a take off and Undo never leave a course saved from a visit without its marker ──
+describe('the take off keeps the origin it cleared for the Undo (CUL-3089)', () => {
+  const markCourse = (origin: string | null) =>
+    mockDb.prepare(`UPDATE medications SET vet_visit_id = ?, visit_origin = ? WHERE id = 'm-pred'`).run(SEP, origin);
+  const pulled = () =>
+    mockDb.prepare(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('medications', ?)`).run(SEEDED_AT);
+
+  beforeEach(() => {
+    mockAfterOriginRead = null;
+    seedCourse('m-pred', 'Prednisolone', '2026-09-16');
+  });
+
+  it('instance 2: a fill landing between the read and the take off is the origin the Undo restores', async () => {
+    pulled();
+    markCourse(null);
+    // The hydrate fill teaches the phone the server's marker after the first read.
+    mockAfterOriginRead = () =>
+      mockDb.prepare(`UPDATE medications SET visit_origin = 'summary_made' WHERE id = 'm-pred'`).run();
+    const res = await takeOffVisitKeepingOrigin('course', 'm-pred', SEP);
+    expect(res).toEqual({ took: true, origin: 'summary_made', originKnown: true });
+    expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: null, visit_origin: null, synced: 0 });
+    expect(await undoTakeOff('course', 'm-pred', SEP, res.origin)).toBe(true);
+    expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: SEP, visit_origin: 'summary_made' });
+  });
+
+  it('instance 1: a NULL origin while the re-pull is pending is not known, so no Undo can drop a marker', async () => {
+    markCourse(null); // no watermark: the visit_origin re-pull has not landed
+    const res = await takeOffVisitKeepingOrigin('course', 'm-pred', SEP);
+    expect(res).toEqual({ took: true, origin: null, originKnown: false });
+    expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: null, visit_origin: null });
+  });
+
+  it('a marker the phone already holds is known while the re-pull is pending, and comes back', async () => {
+    markCourse('summary_made');
+    const res = await takeOffVisitKeepingOrigin('course', 'm-pred', SEP);
+    expect(res).toEqual({ took: true, origin: 'summary_made', originKnown: true });
+    expect(await undoTakeOff('course', 'm-pred', SEP, res.origin)).toBe(true);
+    expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: SEP, visit_origin: 'summary_made' });
+  });
+
+  it('a course that never held the marker is unchanged once pulled: the Undo restores no origin', async () => {
+    pulled();
+    markCourse(null);
+    const res = await takeOffVisitKeepingOrigin('course', 'm-pred', SEP);
+    expect(res).toEqual({ took: true, origin: null, originKnown: true });
+    expect(await undoTakeOff('course', 'm-pred', SEP, res.origin)).toBe(true);
+    expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: SEP, visit_origin: null });
+  });
+
+  it('an item no longer on this visit is not taken off and offers nothing to undo', async () => {
+    pulled();
+    mockDb.prepare(`UPDATE medications SET vet_visit_id = ? WHERE id = 'm-pred'`).run(NOV);
+    expect(await takeOffVisitKeepingOrigin('course', 'm-pred', SEP)).toEqual({ took: false, origin: null, originKnown: true });
+    expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: NOV });
+  });
+
+  it('a trial reads its own table\'s re-pull', async () => {
+    seedTrial('t-pending', '2026-09-16', { visit: SEP });
+    pulled(); // medications pulled, diet_trials not
+    expect(await takeOffVisitKeepingOrigin('trial', 't-pending', SEP)).toEqual({ took: true, origin: null, originKnown: false });
   });
 });

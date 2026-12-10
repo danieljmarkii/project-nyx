@@ -2985,6 +2985,80 @@ export async function takeOffVisit(kind: ClaimItemKind, itemId: string, visitId:
   return (await writeLink(kind, itemId, null, visitId, new Date().toISOString())) > 0;
 }
 
+/** What a take off that offers an *Undo* needs back (CUL-3089). */
+export interface TakeOffWithOrigin {
+  /** The link was taken off. `false`: the item no longer named this visit. */
+  took: boolean;
+  /** The origin the take off cleared: the one an *Undo* puts back. */
+  origin: VisitOrigin | null;
+  /**
+   * The phone knows `origin` is the server's. `false` when the origin read NULL while this
+   * table's `visit_origin` re-pull is still pending, or when the compare-and-set never held:
+   * an *Undo* could then put the course back without a marker the server holds.
+   */
+  originKnown: boolean;
+}
+
+/** Compare-and-set tries before the take off stops waiting on a moving origin. */
+const TAKE_OFF_ORIGIN_TRIES = 3;
+
+/**
+ * The re-pull that teaches an upgraded phone `visit_origin` (COLUMN_UPGRADES `rehydrate`):
+ * `initDb` deletes the table's watermark on the launch that adds the column, and the hydrate
+ * sets it again only after every row, the origin fill included, has been written. No row
+ * means the phone may hold a link without the marker the server holds (CUL-3089 instance 1).
+ * It also reads pending before the first pull of an account with no row of this kind on the
+ * server; that costs an *Undo*, never a marker.
+ */
+async function visitOriginPullPending(kind: ClaimItemKind): Promise<boolean> {
+  const row = await getDb().getFirstAsync<{ one: number }>(
+    'SELECT 1 AS one FROM sync_watermarks WHERE table_name = ?',
+    [LINK_TABLE[kind]],
+  );
+  return !row;
+}
+
+/**
+ * *Take off this visit*, keeping the origin it cleared for the *Undo* (CUL-3089).
+ *
+ * The read and the write are one compare-and-set on the origin: the UPDATE lands only while
+ * the row still holds the link AND the origin read. A hydrate fill that teaches the phone the
+ * server's marker between the two (instance 2) makes the write miss; it reads again and
+ * retries. A single statement cannot do it (SQLite's RETURNING gives the NEW values), and
+ * `withTransactionAsync` does not keep the hydrate's statements out of the transaction.
+ */
+export async function takeOffVisitKeepingOrigin(
+  kind: ClaimItemKind,
+  itemId: string,
+  visitId: string,
+): Promise<TakeOffWithOrigin> {
+  const table = LINK_TABLE[kind];
+  // Read BEFORE the origin: a pull that lands between the two only makes this answer the
+  // more careful one.
+  const pullPending = await visitOriginPullPending(kind);
+  for (let attempt = 0; attempt < TAKE_OFF_ORIGIN_TRIES; attempt++) {
+    const origin = await readVisitOrigin(kind, itemId);
+    const res = await getDb().runAsync(
+      `UPDATE ${table}
+          SET vet_visit_id = NULL, visit_origin = NULL,
+              updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+        WHERE id = ? AND vet_visit_id IS ? AND visit_origin IS ?`,
+      [new Date().toISOString(), itemId, visitId, origin],
+    );
+    if (res.changes > 0) return { took: true, origin, originKnown: origin !== null || !pullPending };
+    const now = await getDb().getFirstAsync<{ vet_visit_id: string | null }>(
+      `SELECT vet_visit_id FROM ${table} WHERE id = ?`,
+      [itemId],
+    );
+    if (now?.vet_visit_id !== visitId) return { took: false, origin: null, originKnown: true };
+    // The link stands and the origin moved under the read: read it again.
+  }
+  // The origin kept moving. Take the link off all the same (the owner asked), and say the
+  // origin is not known, so no *Undo* can put the course back without its marker.
+  const took = (await writeLink(kind, itemId, null, visitId, new Date().toISOString())) > 0;
+  return { took, origin: null, originKnown: !took };
+}
+
 /**
  * The snackbar's *Undo* after a take off: put the same link back.
  *

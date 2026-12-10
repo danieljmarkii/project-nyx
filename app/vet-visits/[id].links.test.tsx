@@ -99,8 +99,9 @@ jest.mock('../../lib/vetVisits', () => {
     readAttachCandidates: (...a: unknown[]) => mockCandidates(...a),
     attachToVisit: (...a: unknown[]) => mockAttach(...a),
     takeOffVisit: (...a: unknown[]) => mockTakeOff(...a),
-    // CUL-3037: the take off reads the origin first so its Undo can put it back.
-    readVisitOrigin: async () => null,
+    // CUL-3089: the take off and its origin read are one compare-and-set; these suites drive
+    // only whether it took (the origin cases are lib/visitLinkActions.test.ts).
+    takeOffVisitKeepingOrigin: async (...a: unknown[]) => ({ took: await mockTakeOff(...a), origin: null, originKnown: true }),
     readMoveTargets: jest.fn(async () => []),
   };
 });

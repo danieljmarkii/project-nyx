@@ -14,7 +14,7 @@
 import { useSnackbarStore } from '../store/snackbarStore';
 import { syncPendingDietTrials, syncPendingMedications, syncPendingVetDocuments } from './sync';
 import { refileVetDocumentUnderVisit, takeVetDocumentOffVisit } from './vetDocumentLibrary';
-import { readVisitOrigin, takeOffVisit, undoTakeOff } from './vetVisits';
+import { takeOffVisitKeepingOrigin, undoTakeOff } from './vetVisits';
 import type { ClaimItemKind } from './visitClaim';
 
 /** A sheet dismisses before its snackbar shows, or the root overlay flashes behind it on iOS. */
@@ -29,6 +29,15 @@ export function pushLinkWrite(kind: ClaimItemKind | 'document'): void {
 
 export function offVisitMessage(title: string): string {
   return `Off this visit · ${title}`;
+}
+
+/**
+ * The take off's snackbar when no *Undo* can be offered (CUL-3089): the phone cannot tell
+ * whether the course carried the saved-from-a-visit marker, and an *Undo* that put it back
+ * without one would let it quiet findings again. Adding it again is the way back.
+ */
+export function offVisitNoUndoMessage(title: string): string {
+  return `${offVisitMessage(title)}. Add it again from the visit.`;
 }
 
 interface TakeOffItem {
@@ -46,15 +55,20 @@ interface TakeOffItem {
 export async function takeItemOffVisit(item: TakeOffItem, visitId: string, onChanged: () => void): Promise<boolean> {
   const show = useSnackbarStore.getState().show;
   // CUL-3037: the Undo puts back the visit summary origin with the link, or a course saved
-  // from a summary would come back as one linked by hand and quiet findings again.
-  const origin = await readVisitOrigin(item.kind, item.id);
-  const took = await takeOffVisit(item.kind, item.id, visitId);
+  // from a summary would come back as one linked by hand and quiet findings again. CUL-3089:
+  // the origin is read and cleared in one compare-and-set, and when the phone cannot know it
+  // (the origin re-pull is still pending) the take off offers no Undo at all.
+  const { took, origin, originKnown } = await takeOffVisitKeepingOrigin(item.kind, item.id, visitId);
   onChanged();
   if (!took) {
     show({ message: `${item.title} was already off this visit.` }, { delayMs: LINK_SNACKBAR_DELAY_MS });
     return false;
   }
   pushLinkWrite(item.kind);
+  if (!originKnown) {
+    show({ message: offVisitNoUndoMessage(item.title) }, { delayMs: LINK_SNACKBAR_DELAY_MS });
+    return true;
+  }
   show(
     {
       message: offVisitMessage(item.title),
