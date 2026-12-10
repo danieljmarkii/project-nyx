@@ -8,10 +8,8 @@
 //
 // ONE NET PER DESTRUCTIVE ACTION (C-21). *Take off this visit* acts at once and offers
 // *Undo*; it never confirms. That is earned by O1: an item taken off can always be
-// attached again, so the link is not lost if the snackbar lapses. The saved-from-a-visit
-// marker is: attaching again cannot restore `summary_made` (CUL-3089), so the *Undo* is its
-// only way back, and a take off whose origin the phone cannot know is refused, never done
-// without one. A move is not destructive and carries neither.
+// attached again, so nothing is lost if the snackbar lapses. A move is not destructive
+// and carries neither.
 
 import { useSnackbarStore } from '../store/snackbarStore';
 import { syncPendingDietTrials, syncPendingMedications, syncPendingVetDocuments } from './sync';
