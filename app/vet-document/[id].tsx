@@ -982,15 +982,16 @@ const styles = StyleSheet.create({
   },
 });
 
-/** A file id from the route, or null. */
 // Where a page added to the photo on screen is saved (CUL-3084, PM rulings A then c).
 //
 // Every reader orders an entry's pages by (page_index, created_at, id): this screen's query and
 // summarize-visit's sources.ts alike. So a new page that takes the photo's LAST page_index, stamped
 // after that page, sorts straight after it and before the next file when that file sits at a
 // higher index: it joins the photo with no other row rewritten (renumbering was ruled out, and
-// migration 044 left (group, page_index) non-unique on purpose). The photo at the entry's end
-// takes max + 1, as it always has.
+// migration 044 left (group, page_index) non-unique on purpose). No app path writes a PDF above
+// index 0 today, so this join reaches only an entry regrouped with distinct indices; the tie below
+// is the shape a real photo-then-PDF entry has. The photo at the entry's end takes max + 1, as it
+// always has.
 //
 // The tie: every PDF is saved at page_index 0, so a regrouped photo-then-PDF entry has the PDF on
 // the photo's index, and a page added later would sort after the PDF. It goes to the entry's end
@@ -1025,6 +1026,7 @@ function joinedRows<T extends { page_index: number; created_at: string; updated_
   });
 }
 
+/** A file id from the route, or null. */
 function docIdOf(raw: string | string[] | undefined): string | null {
   const v = Array.isArray(raw) ? raw[0] : raw;
   return typeof v === 'string' && v.length > 0 ? v : null;
