@@ -952,18 +952,17 @@ export async function applyFailureWrite(
     const [quieterVerdict, quieterTier] = quieterRowFilters(decidedOn.quieterThan)
     const { event_id: _e, pet_id: _p, ...decided } = write.values
     const values = decidedOn.raiseOnly ? raiseOnlyValues(decided) : decided
-    const ranked = client
+    // Held to rank and leave to wait only, never to status (CUL-2815, adversarial pass 1): a
+    // status filter is one more reason to miss, and a run of misses spends the bounded tries
+    // and drops the call. So a 'failed' decided over an unfinished row can still land over a
+    // calm read a sibling completed in the gap; the call is what this write exists to keep.
+    const quiet = client
       .from('event_ai_analysis')
       .update(values)
       .eq('event_id', key.eventId)
       .eq('pet_id', key.petId)
       .or(quieterVerdict)
       .or(quieterTier)
-    // A write that names 'failed' was decided over a row holding no finished read (CUL-2815),
-    // so it lands only over a row that still holds none: a sibling's calm read that completed
-    // in the gap is never marked failed. A miss re-reads, and over the completed row the next
-    // decision keeps its status. `not.in` never matches NULL, so NULL is named on its own.
-    const quiet = values.status === 'failed' ? ranked.or('status.is.null,status.not.in.(completed)') : ranked
     // The rescue's may_wait was worked out from the stored one (a stored FALSE is the photo's
     // own evidence and is kept), so a write that names it lands only over the value it read.
     const held = !('may_wait' in values)
@@ -1300,13 +1299,32 @@ export function rescueOverStoredCall<TFlag extends string>(
 }
 
 // The stored row holds a read that finished (CUL-2815): a call, whatever its status (CUL-2811,
-// a rescue's own call included), or a completed read of any verdict. A rescue over one keeps
-// the row's status; over anything else (no row, a failed or pending one) it writes 'failed'.
-// `status` is required on the snapshot, so a caller that forgets it cannot quietly read as
-// "nothing finished" and mark a completed read failed (C-37).
-export function holdsFinishedRead(existing: Pick<StoredAnalysis, 'recommendation' | 'status'> & { tier?: string | null } | null): boolean {
+// a rescue's own call included), or a completed read OF THE PHOTOS THE EVENT HAS NOW. A rescue
+// over one keeps the row's status; over anything else (no row, a failed or pending one, a
+// completed read of a photo since replaced) it writes 'failed'. A completed read of a replaced
+// photo kept 'completed' would count that photo's colour and contents as this event's in the
+// vet report and the Signal, and the rescue's stamps would make it look current (adversarial
+// pass 1). `completedReadIsCurrent` is required for that reason (C-37).
+export function holdsFinishedRead(
+  existing: Pick<StoredAnalysis, 'recommendation' | 'status'> & { tier?: string | null } | null,
+  completedReadIsCurrent: boolean,
+): boolean {
   if (!existing) return false
-  return effectiveTierRank(existing) !== TIER_RANK.quiet || existing.status === 'completed'
+  if (effectiveTierRank(existing) !== TIER_RANK.quiet) return true
+  return existing.status === 'completed' && completedReadIsCurrent
+}
+
+// Whether the stored row's read was of the photo set the event has now. The read's own key
+// (READ_PHOTO_SET_KEY in its payload, written under the tier key) decides when present; else
+// the row's photo_set_key stamp, which a capped write also advances, so it is the weaker
+// proof. No key, or no photo set now, proves nothing: false, and the row is treated as
+// unfinished, which is today's behaviour.
+export function completedReadIsCurrentFor(row: Record<string, unknown> | null, currentPhotoSetKey: string | null): boolean {
+  if (!row || currentPhotoSetKey === null) return false
+  const payload = row.ai_raw_payload
+  const readKey = payload && typeof payload === 'object' ? (payload as Record<string, unknown>)[READ_PHOTO_SET_KEY] : undefined
+  if (typeof readKey === 'string') return readKey === currentPhotoSetKey
+  return typeof row.photo_set_key === 'string' && row.photo_set_key === currentPhotoSetKey
 }
 
 // `existing` is the row read AT THE MOMENT OF THIS DECISION, not at step 3b — see
@@ -1327,6 +1345,9 @@ export function buildFailureWrite(params: {
   // later non-raising floor run would clear it (adversarial pass on CUL-1509). Such a run
   // never writes the error-only shape; the row keeps what it holds. Required (C-37).
   floorOnly: boolean
+  // The stored completed read was of the photos the event has now (completedReadIsCurrentFor).
+  // Only then does a rescue over a calm row keep its status (CUL-2815). Required (C-37).
+  completedReadIsCurrent: boolean
   eventId: string
   petId: string | null
   incidentType: string | null
@@ -1399,7 +1420,7 @@ export function buildFailureWrite(params: {
         // error is noted, and the phone discloses a call whose latest read hit a problem from
         // it (heldCallDisclosureOf); a floor-only run notes none, because it read no photo
         // (CUL-1509).
-        ...(!holdsFinishedRead(params.existing)
+        ...(!holdsFinishedRead(params.existing, params.completedReadIsCurrent)
           ? { status: 'failed', error: params.message }
           : params.floorOnly ? {} : { error: params.message }),
         dismissed_at: null,
@@ -3022,13 +3043,15 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       // status and so still counts as assessed. A record-only rescue there would write
       // `visual_flags: []` over a calm read that cached a red flag.
       const latestRank = latest ? effectiveTierRank(latest) : TIER_RANK.quiet
-      const rescueForRow = rescueRead && latestStoredRow && holdsFinishedRead(latest)
+      const latestReadIsCurrent = completedReadIsCurrentFor(latestStoredRow, stampsForFailure?.photoSetKey ?? null)
+      const rescueForRow = rescueRead && latestStoredRow && holdsFinishedRead(latest, latestReadIsCurrent)
         ? rescueOverStoredCall(descriptor, copyForFailure, rescueRead, latestStoredRow, { petName: petNameForFailure, hasPhoto: hasPhotoForFailure, heldBeforeRow: computedReadIsHeld })
         : rescueRead
       const failureWrite = buildFailureWrite({
         existing: latest,
         existingReadFailed: latestReadFailed,
         floorOnly,
+        completedReadIsCurrent: latestReadIsCurrent,
         tiersOn: tiersOnForFailure,
         eventId,
         petId: petIdForFailure,

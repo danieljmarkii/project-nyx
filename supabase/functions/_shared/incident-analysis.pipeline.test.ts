@@ -17,6 +17,8 @@
 
 import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { photoSetKey } from './engineStamps.ts'
+import { READ_PHOTO_SET_KEY } from './incidentMayWait.ts'
 import { isEscalationVerdict, QUIET_VERDICTS } from '../../../lib/incidentVerdict.ts'
 import { INCIDENT_TIERS, TIER_RANK, tierRank, verdictForTier, verdictRank } from '../../../lib/incidentTier.ts'
 import type { FloorTier } from '../../../lib/incidentFloor.ts'
@@ -463,7 +465,7 @@ Deno.test('pipeline CUL-815 variant — a visual escalation found this run survi
   await run(w)
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertEquals(w.row?.visual_flags, ['blood'])
-  assertStrictEquals(w.row?.status, 'completed') // CUL-2815: the finished calm read still counts; the error discloses the failed run
+  assertStrictEquals(w.row?.status, 'failed')
 })
 
 // ── CUL-817: an unanswered read of the stored row decides nothing ────────────────────
@@ -742,7 +744,7 @@ Deno.test('pipeline CUL-1323 — the rescue over a hidden calm read clears the h
   const r = await run(w)
   assertStrictEquals(r.status, 500)
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
-  assertStrictEquals(w.row?.status, 'completed') // CUL-2815: the calm read under the hide still counts
+  assertStrictEquals(w.row?.status, 'failed')
   assertStrictEquals(w.row?.dismissed_at, null)
 })
 
@@ -1585,7 +1587,7 @@ Deno.test('pipeline CUL-2773 — three misses with the owner\'s correction landi
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertEquals(w.row?.contextual_flags, ['ctx_flag'])
   assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:ctx_flag')
-  assertStrictEquals(w.row?.status, 'completed') // CUL-2815
+  assertStrictEquals(w.row?.status, 'failed')
   assertStrictEquals(w.row?.colour, 'watery')
   assertStrictEquals(w.row?.edited_at, EDITED_AT)
   assertEquals(structuredKeysWritten(w), [])
@@ -1669,7 +1671,7 @@ Deno.test('pipeline CUL-2805 — with nobody in the gap the failed state and the
   const rescued = makeWorld({ row: { ...STORED_CALM }, contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER })
   await run(rescued)
   assertEquals(rescued.writes.map((x) => x.mode), ['update'])
-  assertStrictEquals(rescued.row?.status, 'completed') // CUL-2815: the rescue keeps a completed read counted
+  assertStrictEquals(rescued.row?.status, 'failed')
   assertStrictEquals(rescued.row?.tier, 'call_today')
   // The held update sends no key column (the row's pet is frozen, migration 074), and still
   // re-syncs incident_type as the upsert did.
@@ -1713,7 +1715,7 @@ Deno.test('pipeline CUL-2805 — a row that moves without escalating in the resc
   assertStrictEquals(w.aiWriteAttempts, 2)
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertStrictEquals(w.row?.tier, 'call_today')
-  assertStrictEquals(w.row?.status, 'completed') // CUL-2815
+  assertStrictEquals(w.row?.status, 'failed')
   assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:ctx_flag')
 })
 
@@ -1755,7 +1757,7 @@ Deno.test('pipeline CUL-2805 — a row that keeps moving under the rescue still 
   assertEquals(w.writes.map((x) => x.mode), ['update'])
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertStrictEquals(w.row?.tier, 'call_today')
-  assertStrictEquals(w.row?.status, 'completed') // CUL-2815: the content-held write names no status over a finished read
+  assertStrictEquals(w.row?.status, 'failed')
 })
 
 Deno.test('pipeline CUL-2805 — the last try still decides over a fresh read: an escalation that landed is only noted', async () => {
@@ -1792,7 +1794,7 @@ Deno.test('pipeline CUL-2812 — the fresh stored-row read fails after a blood r
   const r = await run(w)
   assertStrictEquals(r.status, 500)
   assertStrictEquals(w.visionCalls, 1)
-  assertBloodKept(w, 'completed') // CUL-2815: over a completed calm read the status stands
+  assertBloodKept(w)
   // Presence only: nothing else of the parse lands, and the payload is the last finished read's.
   assertStrictEquals(w.row?.colour, 'yellow')
   assertEquals(w.row?.ai_raw_payload, STORED_CALM.ai_raw_payload)
@@ -1814,7 +1816,7 @@ Deno.test('pipeline CUL-2812 — the record\'s late pass throws after a blood re
   const r = await run(w)
   assertStrictEquals(r.status, 500)
   assertStrictEquals(w.contextCalls, 2)
-  assertBloodKept(w, 'completed') // CUL-2815: over a completed calm read the status stands
+  assertBloodKept(w)
   assertStrictEquals(w.row?.tier, 'call_today')
 })
 
@@ -1826,7 +1828,7 @@ Deno.test('pipeline CUL-2812 — the flags\' second look throws after a blood re
   const r = await run(w)
   assertStrictEquals(r.status, 500)
   assertEquals(structuredKeysWritten(w), ['blood_col', 'blood_note']) // no step-9 write landed
-  assertBloodKept(w, 'completed') // CUL-2815: over a completed calm read the status stands
+  assertBloodKept(w)
 })
 
 // Green with or without the hold as well: CUL-1203's refusal is what it pins.
@@ -1876,7 +1878,7 @@ Deno.test('pipeline CUL-2812 — the model\'s own call with no flag is held too,
   await run(w)
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertStrictEquals(w.row?.read_text, 'MODEL: its own call')
-  assertStrictEquals(w.row?.status, 'completed') // CUL-2815: the calm read it was over still counts
+  assertStrictEquals(w.row?.status, 'failed')
   assertEquals(structuredKeysWritten(w), []) // no red flag present, so no column
 })
 
@@ -2648,13 +2650,16 @@ Deno.test('pipeline CUL-2808 — a sibling writing the same finding under the pr
 // Before: over any stored row without a call the rescue wrote status 'failed', so a calm read
 // that had finished (its contents, colour and consistency) left the vet report's assessed set
 // and the Signal's photo composition, which count completed reads only. The call still lands;
-// what changes is that a finished read stays finished. A row with no finished read keeps the
-// retry frame.
+// what changes is that a finished read OF THE PHOTO ON THE EVENT NOW stays finished. A row with
+// no finished read, or one whose read is of a replaced photo or unproven, keeps the retry frame.
 
+const CURRENT_SET = await photoSetKey([ATTACHMENT_ID])
+// STORED_CALM, stamped as a read of the photo the event has now.
+const STORED_CALM_CURRENT = { ...STORED_CALM, photo_set_key: CURRENT_SET }
 const CTX_RUN = { contextFlags: ['ctx_flag'] as Flag[], vision: overloaded }
 
-Deno.test('pipeline CUL-2815 — a failed re-read that escalated over a completed calm read leaves it completed, with the call', async () => {
-  const w = makeWorld({ row: { ...STORED_CALM }, ...CTX_RUN })
+Deno.test('pipeline CUL-2815 — a failed re-read that escalated over a completed calm read of this photo leaves it completed, with the call', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM_CURRENT }, ...CTX_RUN })
   const r = await run(w)
   assertStrictEquals(r.status, 500)
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
@@ -2669,7 +2674,7 @@ Deno.test('pipeline CUL-2815 — a failed re-read that escalated over a complete
 
 Deno.test('pipeline CUL-2815 — the same failure over a row with no finished read still leaves it failed (the retry frame)', async () => {
   for (const status of ['failed', 'pending', null]) {
-    const w = makeWorld({ row: { ...STORED_CALM, status }, ...CTX_RUN })
+    const w = makeWorld({ row: { ...STORED_CALM_CURRENT, status }, ...CTX_RUN })
     await run(w)
     assertStrictEquals(w.row?.recommendation, 'worth_a_call', String(status))
     assertStrictEquals(w.row?.status, 'failed', String(status))
@@ -2681,8 +2686,35 @@ Deno.test('pipeline CUL-2815 — the same failure over a row with no finished re
   assertStrictEquals(fresh.row?.status, 'failed')
 })
 
+Deno.test('pipeline CUL-2815 — a completed calm read of a REPLACED photo is not kept counted: failed, as before', async () => {
+  // The row's read was of photo set A; the event now holds this run's photo. Kept completed, A's
+  // colour and contents would count as this event's in the report, under this run's stamps.
+  const replaced = makeWorld({ row: { ...STORED_CALM, photo_set_key: 'a-photo-since-replaced' }, ...CTX_RUN })
+  await run(replaced)
+  assertStrictEquals(replaced.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(replaced.row?.status, 'failed')
+  // The read's own key outranks the row stamp a capped write advanced over the old payload.
+  const stampedOver = makeWorld({
+    row: { ...STORED_CALM_CURRENT, ai_raw_payload: { ...STORED_CALM.ai_raw_payload, [READ_PHOTO_SET_KEY]: 'a-photo-since-replaced' } },
+    ...CTX_RUN,
+  })
+  await run(stampedOver)
+  assertStrictEquals(stampedOver.row?.status, 'failed')
+  // And a read whose own key is this photo set is current, whatever the row stamp says.
+  const readCurrent = makeWorld({
+    row: { ...STORED_CALM, photo_set_key: 'stale-stamp', ai_raw_payload: { ...STORED_CALM.ai_raw_payload, [READ_PHOTO_SET_KEY]: CURRENT_SET } },
+    ...CTX_RUN,
+  })
+  await run(readCurrent)
+  assertStrictEquals(readCurrent.row?.status, 'completed')
+  // No stamp at all proves nothing: failed, as before.
+  const unstamped = makeWorld({ row: { ...STORED_CALM }, ...CTX_RUN })
+  await run(unstamped)
+  assertStrictEquals(unstamped.row?.status, 'failed')
+})
+
 Deno.test('pipeline CUL-2815 — a calm read that cached a red flag keeps it under the rescue: counted, and still saying blood', async () => {
-  const w = makeWorld({ row: { ...STORED_CALM, visual_flags: ['blood'], contextual_flags: ['stored_flag'] }, ...CTX_RUN, photoFindingCopy: true })
+  const w = makeWorld({ row: { ...STORED_CALM_CURRENT, visual_flags: ['blood'], contextual_flags: ['stored_flag'] }, ...CTX_RUN, photoFindingCopy: true })
   await run(w)
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertStrictEquals(w.row?.status, 'completed')
@@ -2692,7 +2724,7 @@ Deno.test('pipeline CUL-2815 — a calm read that cached a red flag keeps it und
 })
 
 Deno.test('pipeline CUL-2815 — a failed read whose own photo escalated keeps its words over a completed calm read', async () => {
-  const w = makeWorld({ row: { ...STORED_CALM }, vision: () => BLOODY, aiWriteError: (n) => n === 1 })
+  const w = makeWorld({ row: { ...STORED_CALM_CURRENT }, vision: () => BLOODY, aiWriteError: (n) => n === 1 })
   await run(w)
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertEquals(w.row?.visual_flags, ['blood'])
@@ -2700,33 +2732,18 @@ Deno.test('pipeline CUL-2815 — a failed read whose own photo escalated keeps i
   assertStrictEquals(typeof w.row?.error, 'string')
 })
 
-Deno.test('pipeline CUL-2815 — a calm read completing under the last try of a rescue decided over a failed row is never marked failed', async () => {
-  // Decided over a failed row, the rescue carries status 'failed'. A sibling's calm read
-  // completes under its last try: that write must miss, and the next decision, over the
-  // completed row, keeps the status and still lands the call.
+Deno.test('pipeline CUL-2815 — siblings completing calm reads under the last tries never cost the call (adversarial pass 1)', async () => {
+  // The pass-1 repro: decided over a failed row, a sibling's calm read completes under write 4
+  // and again under write 6 (the bounded tries' last). A status-held last try missed both and
+  // dropped the call; held to rank and leave to wait only, it lands.
   const w = makeWorld({
-    row: { ...STORED_CALM, status: 'failed' }, ...CTX_RUN,
+    row: { ...STORED_CALM_CURRENT, status: 'failed', may_wait: null }, ...CTX_RUN, appConfig: EN3_FOR_OWNER,
     beforeAiWrite: (world, n) => {
-      if (n <= 3) commit(world, {})
-      if (n === 4) commit(world, { status: 'completed', read_text: 'SIBLING CALM', error: null })
+      if (n <= 3 || n === 5) commit(world, {})
+      if (n === 4 || n === 6) commit(world, { status: 'completed', read_text: 'SIBLING CALM', error: null })
     },
   })
   await run(w)
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
-  assertStrictEquals(w.row?.status, 'completed')
-  assertStrictEquals(w.writes.some((x) => x.values.status === 'failed'), false)
-})
-
-Deno.test('CUL-2815 — the content-held write that names failed asks for a row with no finished read; one that names no status asks nothing of it', async () => {
-  const base = { event_id: 'evt-1', pet_id: 'pet-1', recommendation: 'worth_a_call', read_text: 'R', visual_flags: [], contextual_flags: ['ctx'], error: 'boom', dismissed_at: null }
-  const held = { quieterThan: TIER_RANK.call_today, mayWait: null, raiseOnly: false }
-  const failed = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: { ...base, status: 'failed' } }, held))
-  assertEquals(failed.params.getAll('or'), [
-    '(recommendation.is.null,recommendation.in.(monitor,not_enough_to_say))',
-    '(tier.is.null,tier.in.(logged,not_enough_to_say))',
-    '(status.is.null,status.not.in.(completed))',
-  ])
-  const kept = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: base }, held))
-  assertStrictEquals(kept.params.getAll('or').length, 2)
-  assertStrictEquals('status' in (kept.body as Row), false)
+  assertStrictEquals(w.row?.tier, 'call_today')
 })

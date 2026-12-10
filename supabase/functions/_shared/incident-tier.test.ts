@@ -137,13 +137,13 @@ Deno.test('EN-3 — the rescue carries a tier only under the key, from the same 
   assertStrictEquals(withRescueTier(rescue, false), rescue)
   assertStrictEquals(withRescueTier(null, true), null)
   const on = buildFailureWrite({
-    existing: null, existingReadFailed: false, floorOnly: false, tiersOn: false, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'x',
+    existing: null, existingReadFailed: false, completedReadIsCurrent: true, floorOnly: false, tiersOn: false, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'x',
     rescue: withRescueTier(rescue, true), stamps: null,
   })
   assertStrictEquals(on.mode, 'rescue')
   assertStrictEquals((on as { values: Record<string, unknown> }).values.tier, 'call_today')
   const off = buildFailureWrite({
-    existing: null, existingReadFailed: false, floorOnly: false, tiersOn: false, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'x',
+    existing: null, existingReadFailed: false, completedReadIsCurrent: true, floorOnly: false, tiersOn: false, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'x',
     rescue, stamps: null,
   })
   assertStrictEquals('tier' in (off as { values: Record<string, unknown> }).values, false)
@@ -152,13 +152,13 @@ Deno.test('EN-3 — the rescue carries a tier only under the key, from the same 
 Deno.test('EN-3 — a stored call tier survives a failed run even beside a lowered verdict', () => {
   const w = buildFailureWrite({
     existing: { recommendation: 'monitor', tier: 'call_today', status: 'completed', presentFlags: [] },
-    existingReadFailed: false, floorOnly: false, tiersOn: false, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom', rescue: null, stamps: null,
+    existingReadFailed: false, completedReadIsCurrent: true, floorOnly: false, tiersOn: false, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom', rescue: null, stamps: null,
   })
   assertEquals(w, { mode: 'error-only', values: { error: 'boom' } })
   // Untiered, today's rule exactly: a calm stored row falls to the retry frame.
   const untiered = buildFailureWrite({
     existing: { recommendation: 'monitor', tier: null, status: 'completed', presentFlags: [] },
-    existingReadFailed: false, floorOnly: false, tiersOn: false, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom', rescue: null, stamps: null,
+    existingReadFailed: false, completedReadIsCurrent: true, floorOnly: false, tiersOn: false, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom', rescue: null, stamps: null,
   })
   assertStrictEquals(untiered.mode, 'upsert')
 })
@@ -203,7 +203,7 @@ const FAILED_RUNS: Array<{ name: string; rescue: RescueRead | null; tiersOn: boo
 ]
 const failureWriteOver = (row: (typeof STORED_STATES)[number]['row'], run: (typeof FAILED_RUNS)[number]) =>
   buildFailureWrite({
-    existing: row, existingReadFailed: false, floorOnly: false, tiersOn: run.tiersOn,
+    existing: row, existingReadFailed: false, completedReadIsCurrent: true, floorOnly: false, tiersOn: run.tiersOn,
     eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom', rescue: run.rescue, stamps: null,
   })
 
@@ -272,7 +272,7 @@ Deno.test('CUL-2811 — the pairs by hand: call now over call today writes; equa
 Deno.test('CUL-2811 — a call now written over a stored call today never carries its leave to wait, and keeps a stored refusal', () => {
   const over = (mayWait: boolean | null) => (buildFailureWrite({
     existing: { recommendation: 'worth_a_call', tier: 'call_today', status: 'completed', presentFlags: [], mayWait },
-    existingReadFailed: false, floorOnly: false, tiersOn: true, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom',
+    existingReadFailed: false, completedReadIsCurrent: true, floorOnly: false, tiersOn: true, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom',
     rescue: { ...RESCUE_BASE, tier: 'call_now' }, stamps: null,
   }) as { values: Record<string, unknown> }).values.may_wait
   assertStrictEquals(over(true), null)
@@ -283,7 +283,7 @@ Deno.test('CUL-2811 — a call now written over a stored call today never carrie
 Deno.test('CUL-2811 — a floor-only run that fails still writes its louder call, and still notes nothing over an equal one', () => {
   const floorOnly = (tier: 'call_today' | 'call_now') => buildFailureWrite({
     existing: { recommendation: 'worth_a_call', tier: 'call_today', status: 'completed', presentFlags: [] },
-    existingReadFailed: false, floorOnly: true, tiersOn: true, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom',
+    existingReadFailed: false, completedReadIsCurrent: true, floorOnly: true, tiersOn: true, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom',
     rescue: { ...RESCUE_BASE, tier }, stamps: null,
   })
   const louder = floorOnly('call_now')

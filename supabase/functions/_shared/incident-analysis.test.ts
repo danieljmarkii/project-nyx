@@ -22,6 +22,7 @@ import {
   buildAnalysisWriteBack,
   buildFailureWrite,
   holdsFinishedRead,
+  completedReadIsCurrentFor,
   buildRescueRead,
   existingRowOrThrow,
   snapshotStoredAnalysis,
@@ -420,7 +421,7 @@ Deno.test('CUL-1323 — the failure write touches the hide ONLY when its rescue 
   // words over a row that held none, so it clears.
   const base = {
     eventId: 'evt-1', petId: 'pet-1', incidentType: 'vomit',
-    message: 'Claude API error 529', existingReadFailed: false, floorOnly: false, tiersOn: false, rescue: null, stamps: null,
+    message: 'Claude API error 529', existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true, rescue: null, stamps: null,
   }
   for (const existing of [{ recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, { recommendation: 'monitor', status: 'completed', presentFlags: [] }, null]) {
     const write = buildFailureWrite({ ...base, existing })
@@ -564,7 +565,7 @@ const FAILURE_BASE = {
   petId: 'pet-1',
   incidentType: 'vomit',
   message: 'Claude API error 529',
-  existingReadFailed: false, floorOnly: false, tiersOn: false,
+  existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true,
   rescue: null,
   // Not about stamps; engineStamps.test.ts pins what a stamped rescue carries.
   stamps: null,
@@ -758,15 +759,41 @@ Deno.test('buildFailureWrite — CUL-2815: a rescue over a row with no finished 
   }
 })
 
-Deno.test('holdsFinishedRead — CUL-2815: a call of any status, or a completed read; nothing else', () => {
-  assertStrictEquals(holdsFinishedRead(null), false)
-  assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'completed' }), true)
-  assertStrictEquals(holdsFinishedRead({ recommendation: null, status: 'completed' }), true)
-  assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'failed' }), false)
-  assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'pending' }), false)
-  assertStrictEquals(holdsFinishedRead({ recommendation: null, status: null }), false)
-  assertStrictEquals(holdsFinishedRead({ recommendation: 'worth_a_call', status: 'failed' }), true)
-  assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', tier: 'call_today', status: 'failed' }), true)
+Deno.test('holdsFinishedRead — CUL-2815: a call of any status, or a completed read of the photos on the event now', () => {
+  for (const current of [true, false]) {
+    assertStrictEquals(holdsFinishedRead(null, current), false)
+    assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'failed' }, current), false)
+    assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'pending' }, current), false)
+    assertStrictEquals(holdsFinishedRead({ recommendation: null, status: null }, current), false)
+    // A call is a finished read whatever its status or photo (CUL-2811).
+    assertStrictEquals(holdsFinishedRead({ recommendation: 'worth_a_call', status: 'failed' }, current), true)
+    assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', tier: 'call_today', status: 'failed' }, current), true)
+    // A completed calm read counts only while it is a read of the photos on the event now.
+    assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'completed' }, current), current)
+    assertStrictEquals(holdsFinishedRead({ recommendation: null, status: 'completed' }, current), current)
+  }
+})
+
+Deno.test('completedReadIsCurrentFor — CUL-2815: the read\'s own key decides, else the row stamp; nothing proves nothing', () => {
+  const k = 'set-now'
+  assertStrictEquals(completedReadIsCurrentFor(null, k), false)
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: k }, null), false)
+  assertStrictEquals(completedReadIsCurrentFor({}, k), false)
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: k }, k), true)
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: 'set-then' }, k), false)
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: k, ai_raw_payload: { read_photo_set_key: 'set-then' } }, k), false)
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: 'set-then', ai_raw_payload: { read_photo_set_key: k } }, k), true)
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: k, ai_raw_payload: { read_photo_set_key: null } }, k), true)
+})
+
+Deno.test('buildFailureWrite — CUL-2815: a rescue over a completed calm read of a replaced photo still writes failed', () => {
+  for (const floorOnly of [false, true]) {
+    const write = buildFailureWrite({ ...FAILURE_BASE, floorOnly, completedReadIsCurrent: false, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, rescue: RESCUE })
+    assertStrictEquals(write.mode, 'rescue')
+    const values = write.mode === 'rescue' ? write.values : {}
+    assertStrictEquals(values.status, 'failed', String(floorOnly))
+    assertStrictEquals(values.error, 'Claude API error 529', String(floorOnly))
+  }
 })
 
 Deno.test('buildFailureWrite — a stored escalation outranks a rescue: error-only, the record keeps its words', () => {
@@ -938,7 +965,7 @@ Deno.test('the error-only failure and the hold round-trip: a failed run then a c
   // buildFailureWrite over a finished call writes the error only; snapshot the row it leaves
   // and hand that to the next calm run's write decision, the order runIncidentAnalysis takes.
   const failure = buildFailureWrite({
-    existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, existingReadFailed: false, floorOnly: false, tiersOn: false,
+    existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true,
     eventId: 'evt', petId: 'pet', incidentType: 'vomit', message: 'Claude API error 529', rescue: null, stamps: null,
   })
   assertEquals(failure, { mode: 'error-only', values: { error: 'Claude API error 529' } })
