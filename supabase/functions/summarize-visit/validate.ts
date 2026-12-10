@@ -138,6 +138,12 @@ const UNLISTED_HOSTS: readonly RegExp[] = [
   new RegExp(`\\b${OPENER}(?:[A-Za-z0-9_-]+\\.)*(?=(?:[0-9_-]*[A-Za-z]){3})[A-Za-z0-9_-]*[0-9_-][A-Za-z0-9_-]*\\.(?:de|es|DE|ES)\\b(?:\\/\\S*)?`),
   new RegExp(`\\b${OPENER}(?:${L}+\\.)+${SPANISH_WORD_ENDINGS}\\/\\S*`, 'i'),
   new RegExp(`\\b[A-Z][a-z][A-Za-z0-9_-]{2,}\\.(?:${CAPS_COUNTRIES.join('|')})\\b`),
+  // CUL-3078: an all-capitals or all-lowercase label of four letters or more before a country ending in
+  // capitals ("HAPPYPAWS.FR", "happypaws.FR"); never CH, PL, DE or ES, which are lab shorthand or Spanish
+  // after a missing space ("vomiting.PL", "VOMITO.ES").
+  /\b(?:[A-Z]{4,}|[a-z]{4,})\.(?:FR|NL|DK|SE|CZ|BR|MX|JP|EU|PT|IE)\b/,
+  // ".me" and ".it" only with a path ("happypaws.me/book"): bare, they are words.
+  new RegExp(`\\b${OPENER}(?:[a-z0-9_-]{3,}\\.)+(?:me|it)\\/\\S+`),
 ]
 
 // §7.3: nothing that could be dialled, followed or charged is ever drawn from paperwork.
@@ -172,12 +178,19 @@ const NUMBER_SCREENS: readonly RegExp[] = [
   // Slashes and commas join numbers in lists and ranges, so they make a phone only in the
   // 3-3-4 shape ("555/123/4567", "555,123,4567") (CUL-3070), and never when every group is
   // round ("250/300/1000"), as PM ruling A keeps (CUL-3066).
-  /(?<!\d)(?:\+?\d{1,3}\s?[/,]\s?)?(?!\d\d0\s?[/,]\s?\d\d0\s?[/,]\s?\d{3}0(?!\d))\d{3}\s?[/,]\s?\d{3}\s?[/,]\s?\d{4}(?!\d)/,
+  // A last group of four is never a thousands separator, so a 3-4-4 or 4-4-4 grouping is a phone too
+  // ("555,1234,5678": CUL-3078).
+  /(?<!\d)(?:\+?\d{1,3}\s?[/,]\s?)?(?!\d*0\s?[/,]\s?\d*0\s?[/,]\s?\d*0(?!\d))\d{2,4}\s?[/,]\s?\d{3,4}\s?[/,]\s?\d{4}(?!\d)/,
   // A toll-free vanity number ("1-800-PET-MEDS", "800-PETMEDS"). Capitals only, so "give 800 tab
   // dose" is a dose; its two letter groups are joined by a hyphen or a dot, or glued, never a space,
   // so "GIVE 800 ONE TIME ONLY" keeps its dose; and never a dosing code ("GIVE 800 TID-THEN")
   // (adversarial passes 1 and 2).
   /(?<![\w])(?:\+?1[\s.\-–]?)?\(?8(?:00|88|77|66|55|44|33)\)?[\s.\-–]?(?!(?:BID|TID|QID|SID|EOD|QOD|PRN)\b)[A-Z0-9]{3}[.\-–]?[A-Z0-9]{4}(?![A-Za-z0-9])/,
+  // The same in mixed case ("1-800-PetMeds"): a capital and a small letter both, so a dose in small
+  // letters ("800 mcg once") is never read as one (CUL-3078).
+  /(?<![\w])(?:\+?1[\s.\-–]?)?\(?8(?:00|88|77|66|55|44|33)\)?[\s.\-–]?(?=[A-Za-z0-9.\-–]{7,8}(?![A-Za-z0-9]))(?=[^\s]*[A-Z])(?=[^\s]*[a-z])[A-Za-z0-9]{3}[.\-–]?[A-Za-z0-9]{4}(?![A-Za-z0-9])/,
+  // A "+" before groups joined by commas or slashes is a country code ("+47,48,49,50,51": CUL-3078).
+  /\+\s*\d{2,4}(?:\s?[,/]\s?\d{2,4}){2,}/,
   /\b\d{4}\b[\s-]*\b\d{4}\b/, // a card fragment in groups
   /(?:x{4}|\*{4}|•{4})/i,
 ]
@@ -194,7 +207,9 @@ const NEAR_MONEY_WORDS = 'bill|pay|deposit|owed?'
 // A clinical word or a comparison between a money word and a number makes it a threshold ("Pay
 // attention if she drinks over 1.50", "total dosage exceeds 2.50": adversarial pass 2).
 const NOT_MONEY = '(?!\\b(?:dos(?:e|is|age)|temp|weight|peso|call|if|si|over|above|below|under|exceeds?|more|less|than|drops?|rises?|falls?)\\b|[<>≥≤])'
-const PRICE = new RegExp(`(?:(?<=(?:[$£€¥₹]|\\b(?:${MONEY_WORDS})\\b)(?:${NOT_MONEY}[^\\d\\n]){0,32})|(?<=\\b(?:${NEAR_MONEY_WORDS})\\b(?:${NOT_MONEY}[^\\d\\n]){0,8}))\\d+[.,]\\d{2}\\b|\\b\\d+[.,]\\d{2}\\s?(?:[$£€¥₹]|(?:${CURRENCY_CODES})\\b)`, 'i')
+const PRICE = new RegExp(`(?:(?<=(?:[$£€¥₹]|\\b(?:${MONEY_WORDS})\\b)(?:${NOT_MONEY}[^\\d\\n]){0,32})|(?<=\\b(?:${NEAR_MONEY_WORDS})\\b(?:${NOT_MONEY}[^\\d\\n]){0,8})|(?<=\\b(?:${MONEY_WORDS})\\b[:\\s]{0,4}\\d{1,3}\\s*\\(\\s*))\\d+[.,]\\d{2}\\b|\\b\\d+(?:[.,]\\d{2})?\\s?(?:[$£€¥₹]|(?:${CURRENCY_CODES}|kr)\\b)`, 'i')
+// A currency code before a number, whole or not ("CHF 45", "kr 45,00"): CUL-3078.
+const CODE_PRICE = new RegExp(`\\b(?:${CURRENCY_CODES}|kr)\\s?\\d+(?:[.,]\\d+)*`, 'i')
 
 export const FILE_SCREENS: readonly RegExp[] = [
   ...NUMBER_SCREENS,
@@ -205,13 +220,15 @@ export const FILE_SCREENS: readonly RegExp[] = [
   // so "in 2 days dr Lee wants a call" keeps its clock.
   /\b\d{1,6}\s+(?:[A-Z][A-Za-z]+\s){1,3}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Ln|Lane|Dr|Drive|Way|Ct|Court|Pl|Place|Pkwy|Hwy|Suite|Ste|Unit|ST|STREET|AVE|RD|BLVD|DR)\b\.?/,
   /\b(?:p\.?o\.? box|zip|postcode|postal code)\b/i,
+  CODE_PRICE,
   PRICE,
   /[$£€¥₹]\s?\d[\d.,]*/, // the whole amount, never "[removed]50"
   /\b(?:usd|eur|gbp|cad|aud)\b/i,
-  // A money word alone is cut only with an amount after it: "Call if total dose exceeds 2.50" keeps
-  // "total", whose loss would read the threshold per dose (CUL-3077). A digit glued to a letter is no
-  // amount ("total T4 above 4.0"). The price screen runs first, so an amount it cut counts.
-  new RegExp(`\\b(?:total|subtotal|balance|amount due|paid|payment|invoice no|tax)\\b(?=(?:${NOT_MONEY}[^\\d\\n]){0,32}(?:(?<![A-Za-z])[\\d$£€¥₹]|\\[removed\\]))`, 'i'),
+  // An invoice number is an identifier: the label goes, so the number reads as no amount.
+  /\binvoice\s*(?:no|#|number)\b\.?(?=\s*[:#]?\s*\d)/i,
+  // A money word goes only when the amount right beside it was cut ("Total 45.00" reads as one cut).
+  // Never alone: "total ingested is 20 mg/kg" and "loss of balance" keep their words (CUL-3087).
+  new RegExp(`\\b(?:total|subtotal|balance|amount due|paid|payment|tax)\\b(?=[\\s:=#\\-–—$£€¥₹(]*\\u0001)`, 'i'),
 ]
 
 // I2 for paperwork: a line from a photo that states the pet is well is dropped, whatever the
@@ -226,7 +243,7 @@ export const FILE_REASSURANCE = /\b(?:healthy|normal|normally|fine|okay|ok|well|
 // duration, a percentage. A tablet count is held only glued, two digits at most and never
 // continuing a run of digits ("0.5tab"), so "555-123-4567tabs" stays in view of the phone
 // screen (privacy review, CUL-3065).
-const MEASURE = /\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mcg\b|ml\b|mL\b|kcal\b|%|hrs?\b|hours?\b|horas?\b|days?\b|d[ií]as?\b|semanas?\b|meses\b|minutos?\b|o\s?[CF]\b|º\s?[CF]?|d\b|weeks?\b|wks?\b|months?\b|mins?\b|minutes?\b|times?\b|x\b)|(?<!\d[\s().+\-\u2013\u2014_|\u00b7/,]*)\d{1,2}(?:[.,]\d+)?(?:tabs?|tablets?|pills?|caps?|capsules?)\b/gi
+const MEASURE = /\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|C\b|F\b|kg\b|lbs?\b|g\b|mg\b|mcg\b|ml\b|mL\b|kcal\b|%|hrs?\b|hours?\b|horas?\b|days?\b|d[ií]as?\b|semanas?\b|meses\b|minutos?\b|o\s?[CF]\b|º\s?[CF]?|d\b|weeks?\b|wks?\b|months?\b|mins?\b|minutes?\b|times?\b|x\b|h\b|oz\b|cups?\b|mmol\b|mEq\b|IU\b|units?\b|tsp\b|tbsp\b)|(?<!\d[\s().+\-\u2013\u2014_|\u00b7/,]*)\d{1,2}(?:[.,]\d+)?(?:tabs?|tablets?|pills?|caps?|capsules?)\b/gi
 
 // A web address written with a broken or lookalike dot is read with a plain one before the host
 // screens run (CUL-3065). Lowercase `com` and `org` after a dot and a space ("24hr. com"); "net"
@@ -239,13 +256,20 @@ const SPACED_ENDINGS: readonly RegExp[] = [
   /(?<=[a-z0-9_-])\.\s(?=(?:COM|NET|ORG)\b(?!\s+[A-Za-z]))/g,
   /(?<=[A-Za-z0-9_\u0000-])\s\.\s?(?=(?:com|org|net)\b)/g,
   /(?<=[A-Za-z0-9_-])\s?(?:[。．｡]|\[\.\]|\(\.\)|\[dot\]|\(dot\))\s?(?=[A-Za-z0-9])/gi,
+  // CUL-3078: "vet", "io" and "co" after a broken dot only at a clause's end ("happypaws. vet"), since
+  // "seen. vet said" and "stopped. co-amoxiclav" are sentences; a middle dot or a bullet glued between a
+  // label and a hard ending ("happypaws·com"), never one with spaces, which is a list; "dot com" in words.
+  /(?<=[a-z0-9_-])\s?\.\s(?=(?:vet|io|co)\b(?![\s-]*[A-Za-z]))/g,
+  /(?<=[a-z0-9_-])\s\.(?=(?:vet|io|co)\b(?![\s-]*[A-Za-z]))/g,
+  new RegExp(`(?<=[A-Za-z0-9_-])[·•](?=(?:${HARD_ENDINGS.join('|')})\\b)`, 'gi'),
+  /(?<=[A-Za-z0-9_-])\s+(?:dot|DOT)\s+(?=(?:com|net|org|vet|io|co)\b)/g,
 ]
 
 // Digits as a phone screen must see them: any script's digits read as ASCII ("５５５", "٥٥٥"),
 // and an OCR "l", "I" or "O" glued to the digit after it reads as a digit ("555-l23-4567",
 // "555 l23 4567"), never one a separator follows ("2l 555…", "4567 o 39.5": privacy and adversarial
 // pass 2) (CUL-3070). The quote shown after a screen carries the ASCII digits.
-const OCR_DIGIT = /(?<=\d[\s.\-–—‐‑−－_|·]?)[lIOo](?=\d)/g
+const OCR_DIGIT = /(?<=\d[\s.\-–—‐‑−－_|·/]?)[lIOo](?=\d)/g
 function readable(quote: string): string {
   let out = quote
   // deno-lint-ignore no-control-regex
@@ -267,7 +291,7 @@ function readable(quote: string): string {
     return mapped !== run && phoneWindow(mapped) ? mapped : run
   })
 }
-const OCR_RUN = /\d[\d\s().+\-–—‐‑−－_|·lIOo]*\d/g
+const OCR_RUN = /\d[\d\s().+\-–—‐‑−－_|·/lIOo]*\d/g
 
 // A unit glued after a phone number ("555-123-4567 days", "…4567mg", "…4567x") must not set its
 // last digits aside, or the phone screen counts too few (CUL-3066). So a measure's number is
@@ -308,6 +332,11 @@ const MEASURE_LIST = /^\d{1,5}[.,]\d{1,3}(?:(?:\s*[|\u00b7_]\s*|\s+)\d{1,5}[.,]\
 /** Where in `before` the held span starts; null leaves the measure to the phone screen. */
 function measureHold(m: string, before: string, plus = false): number | null {
   const joined = before + (/^\d+(?:[.,]\d+)?/.exec(m)?.[0] ?? '')
+  // A schedule or a taper is held before any phone shape is read in it: "24 48 72 96 120 hours" is a
+  // phone's length and grouping (CUL-3087). A "+" before seven digits or more is a phone, whatever joins
+  // them ("+47.48.49.50.51 days", where "50.51" would otherwise read as a decimal: CUL-3078).
+  if (STEP_LIST_HOLD && holdsStepList(joined, plus)) return 0
+  if (plus && joined.replace(/\D/g, '').length >= 7) return null
   const win = phoneWindow(joined)
   if (win) {
     if (win.end > before.length) return null
@@ -315,28 +344,33 @@ function measureHold(m: string, before: string, plus = false): number | null {
     return lead < 0 ? before.length : win.end + lead
   }
   const groups = joined.split(/\D+/).filter(Boolean)
-  if (STEP_LIST_HOLD && holdsStepList(joined, plus)) return 0
   // A round ladder is a measure under ruling A only at a phone's length: sixteen round digits are a
   // card's (privacy pass 1).
   if (MEASURE_RUN.test(joined) || MEASURE_LIST.test(joined) || (isRoundLadder(groups) && groups.join('').length <= 12)) return 0
   return before.length
 }
-// A list of whole numbers rising by one step of twelve at most, one separator throughout, is a
-// schedule ("12 14 16 18 20 hours", CUL-3077). A phone's groups rarely rise by a constant small step; a
-// larger one is held to the phone screen, so "12 34 56 78 days" is still screened, and a "+" before the
-// run makes it a phone ("+47 48 49 50 51 days"). Without the "+" a phone can still take this shape
-// ("Tlf 47 48 49 50 51 hours": privacy pass 1); the PM accepted that residual (ruling A on CUL-3077,
-// 2026-12-09), as for round ladders under CUL-3066.
+// A schedule or a taper is three or more whole numbers of three digits at most, one separator
+// throughout (spaces, commas or hyphens), that only rise or only fall, either by one step of twelve at
+// most ("12 14 16 18 20 hours", "100 105 110 115 mg/dL") or as multiples of the smallest
+// ("24 48 72 96 120 hours", "6 12 24 48 72 hours", "25 20 15 10 5 mg"): the PM's rescreen (CUL-3087)
+// keeps a number beside a unit unless the code recognises a phone. "12 34 56 78 days" is no schedule
+// (22 is past the step, 34 no multiple of 12) and stays screened, and a "+" before the run makes it a
+// phone. A phone in a schedule's shape with no label before it ("47 48 49 50 51 days") is the accepted
+// residual (PM ruling A on CUL-3077); a label ("Tlf", "Call") makes it a phone (labelledPhones).
 export const STEP_LIST_HOLD = true
 /** Whether a run before a unit is a schedule to hold; `plus` is a "+" right before the run. */
 export const holdsStepList = (run: string, plus: boolean) => !plus && isStepList(run)
 function isStepList(run: string): boolean {
-  if (!/^\d{1,3}(?:(?:\s*,\s*|\s+)\d{1,3}){2,}$/.test(run)) return false
+  if (!/^\d{1,3}(?:(?:\s*,\s*|\s+|\s*[-–]\s*)\d{1,3}){2,}$/.test(run)) return false
   const seps = run.split(/\d+/).slice(1, -1).map((s) => s.replace(/\s+/g, ' '))
   if (!seps.every((s) => s === seps[0])) return false
   const n = run.split(/\D+/).map(Number)
-  const step = n[1] - n[0]
-  return step >= 1 && step <= 12 && n.every((v, i) => i === 0 || v - n[i - 1] === step)
+  const diffs = n.slice(1).map((v, i) => v - n[i])
+  if (!(diffs.every((d) => d > 0) || diffs.every((d) => d < 0))) return false
+  const step = diffs[0]
+  if (Math.abs(step) <= 12 && diffs.every((d) => d === step)) return true
+  const least = Math.min(...n)
+  return least >= 2 && n.every((v) => v % least === 0)
 }
 // Ten digits or more, in groups of two or more (a leading country code may be one digit), the
 // last of three or more, joined by one separator throughout; an area code may close with ")"
@@ -376,9 +410,19 @@ function looksLikePhone(run: string): boolean {
 // conversion far more often than a phone ("5-6 lb (2268-2722 g)", adversarial pass 1), so it stays
 // a measure while it rises; a range never falls, so "6123-4567 days" is a phone (privacy pass 2). A
 // dot, a comma or a slash between them reads as a decimal or a list.
+// Two more shapes the code recognises as a phone, from the rescreen (CUL-3087): one unbroken run of
+// seven to fifteen digits not ending in 0 ("5551234 days"; a round one is a dose under ruling A), and a
+// Spanish number of nine digits from a 6 to a 9 in its own grouping ("912 345 678", "91 234 56 78",
+// "612 34 56 78"), one separator throughout.
+const SPANISH_GROUPS = ['3,3,3', '2,3,2,2', '3,2,2,2']
 function isLocalPhone(run: string): boolean {
   const groups = run.split(/\D+/).filter(Boolean)
   const seps = run.split(/\d+/).slice(1, -1)
+  if (groups.length === 1) return /^\d{7,15}$/.test(groups[0]) && !groups[0].endsWith('0')
+  // An area code may close with ")" ("91) 234 56 78").
+  const after = seps[0]?.startsWith(')') ? seps.slice(1) : seps
+  if (SPANISH_GROUPS.includes(groups.map((g) => g.length).join(',')) && /^[6-9]/.test(groups[0]) &&
+    after.every((s) => s === after[0]) && /^\s*[-–—_|·.]?\s*$/.test(after[0] ?? '')) return true
   return groups.length === 2 && (/^\d{3}$/.test(groups[0]) || (/^\d{4,5}$/.test(groups[0]) && Number(groups[0]) > Number(groups[1]))) && /^\d{4}$/.test(groups[1]) &&
     /^\s*[-–—_|·]?\s*$/.test(seps[0] ?? '') && !isRoundLadder(groups)
 }
@@ -437,8 +481,67 @@ const MONEY_BEFORE = new RegExp(`(?:[$£€¥₹]|\\b(?:${MONEY_WORDS}|${NEAR_MO
 const moneyBefore = (all: string, off: number) => MONEY_BEFORE.test(all.slice(Math.max(0, off - 48), off))
 const dayOrMonth = (a: number, b: number) => a >= 1 && b >= 1 && a <= 31 && b <= 31 && (a <= 12 || b <= 12)
 
+// THE RESCREEN (PM, 2026-12-10, CUL-3087 and CUL-3078). The screen keeps a number that sits next to a
+// clinical unit or word, and cuts only a phone, web or price format it positively recognises. Three
+// passes run before any cut, in this order:
+//   1. labelledPhones: digits right after a phone's label ("Call 1234-5678 days", "Tlf 47 48 49 50
+//      51 hours", "Ring 99 98 97 96 days") are a phone, whatever unit follows: the label is the format.
+//   2. MEASURE and measureHold: a number with its unit after it is held, with its range, conversion or
+//      schedule.
+//   3. anchoredNumbers: a number after a comparison or a vital ("temp over 104", "weight under
+//      2500-2600 (5.51-5.73)", "< 39.5"), before "or higher" / "or more", or a schedule after its unit
+//      ("days 7 14 21 28") is held.
+// Every cut then reads CUT_MARK inline, so the owner is pointed back to the paper.
+
+// A phone's label, then the digits. "Call if" and "call us in 2 days" never match: digits must follow
+// the label, with only "us", "on", "at", "al" or a colon between.
+const PHONE_LABEL = /\b(?:call|ring|phone|ph|tel(?:ephone)?|t[eé]l[eé]fono|tlf|tfno|fax|text|sms|mob(?:ile)?|cell|whats\s?app|llam[ae]r?|ll[aá]menos)\b\.?(?:\s+(?:us|me))?(?:\s+(?:on|at|al))?\s*[:#]?\s*(?=[+\d])/gi
+const LABELLED_RUN = /^\+?\d[\d\s().+\-–—‐‑−－_|·/,]*\d/
+const SLASH_DATE = /^\d{1,2}\/\d{1,2}\/(?:19|20)?\d{2}$|^(?:19|20)\d{2}\/\d{1,2}\/\d{1,2}$/
+function labelledPhones(quote: string): string {
+  let out = ''
+  let at = 0
+  for (const m of quote.matchAll(PHONE_LABEL)) {
+    const s = (m.index ?? 0) + m[0].length
+    if (s < at) continue
+    let run = LABELLED_RUN.exec(quote.slice(s))?.[0]
+    if (!run) continue
+    // A run that is a phone in its first clause ends there: "Call 1234-5678, 3 days" keeps its count.
+    const first = /^[^,;]*?(?=[,;]\s|\.\s)/.exec(run)?.[0]
+    if (first && first.replace(/\D/g, '').length >= 7) run = first.replace(/\D+$/, '')
+    if (run.replace(/\D/g, '').length < 7 || SLASH_DATE.test(run)) continue
+    // A phone inside the run is cut to its end, so a dose after it stays ("Call 555-123-4567 250 mg").
+    const win = phoneWindow(run)
+    const end = win && !/^[.,]\d/.test(run.slice(win.end)) ? win.end : run.length
+    out += quote.slice(at, s) + CUT
+    at = s + end
+  }
+  return out + quote.slice(at)
+}
+
+// A number a comparison or a vital names, its range and its conversion. A grouped thousand ("2 500")
+// is one number only when no digit follows it. A number glued to more digits by a hyphen or a dot is
+// part of something else ("over 555-123-4567"), so it is not held.
+const A_NUM = `(?:\\d{1,3}[ \\u00a0]\\d{3}(?![\\s\\-.,]?\\d)|\\d{1,5}(?:[.,]\\d{1,3})?(?!\\d))`
+const A_CONVERSION = `(?:\\s*\\(\\s*\\d{1,3}[.,]\\d{1,2}(?:${RANGE_SEP}\\d{1,3}[.,]\\d{1,2})?\\s*\\)?)?`
+const ANCHOR_BEFORE = new RegExp(`(?:\\b(?:temp(?:erature)?|weight|weighs?|over|above|under|below|exceeds?|exceeding|reach(?:es)?|more than|less than|fewer than|greater than|at least|at most|up to)\\b\\s*(?:is\\s*|of\\s*)?[:=]?\\s*|[<>≥≤]\\s*=?\\s*)(?<![\\d.,])(${A_NUM}(?:${RANGE_SEP}${A_NUM})?${A_CONVERSION})(?![\\-.,/]?\\d|[A-Za-z_])`, 'gi')
+const ANCHOR_AFTER = new RegExp(`(?<![\\d.,+\\u0000])(${A_NUM})(?=\\s*(?:or\\s+(?:more|higher|above|greater|over|less|lower|below|fewer|under)|and\\s+(?:up|above|over))\\b)`, 'gi')
+const UNIT_THEN_LIST = /\b(?:days?|weeks?|hours?|hrs?|months?|d[ií]as|semanas|horas)\s+(\d{1,3}(?:(?:\s*,\s*|\s+|\s*[-–]\s*)\d{1,3}){2,})(?![\d.,]?\d)/gi
+function anchoredNumbers(text: string, hold: (s: string) => string): string {
+  const one = (whole: string, num: string, off: number, all: string) => {
+    const at = whole.lastIndexOf(num)
+    // A "+" before it is a country code; a phone shape inside it is never a threshold.
+    if (all[off + at - 1] === '+' || phoneWindow(num)) return whole
+    return whole.slice(0, at) + hold(num) + whole.slice(at + num.length)
+  }
+  let out = text.replace(ANCHOR_BEFORE, (whole: string, num: string, off: number, all: string) => one(whole, num, off, all))
+  out = out.replace(ANCHOR_AFTER, (whole: string, num: string, off: number, all: string) => one(whole, num, off, all))
+  return out.replace(UNIT_THEN_LIST, (whole: string, list: string, off: number, all: string) =>
+    holdsStepList(list, false) ? one(whole, list, off, all) : whole)
+}
+
 function withoutMeasures(raw: string): { text: string; held: string[] } {
-  const quote = readable(raw)
+  const quote = labelledPhones(readable(raw))
   const held: string[] = []
   const hold = (s: string) => { held.push(s); return `\u0000${held.length - 1}\u0000` }
   let text = ''
@@ -458,6 +561,7 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     at = off + m[0].length
   }
   text += quote.slice(at)
+  text = anchoredNumbers(text, hold)
   text = text.replace(DIGIT_RUN, (whole: string, off: number, all: string) => {
     const win = phoneWindow(whole)
     // The longest measure-shaped start of the run is what may be held ("103.5–104.5 3 or more
@@ -478,10 +582,13 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     // after it is screened as before ("39.5 20 12 2019": privacy pass 1). A leading zero is a trunk
     // prefix ("089.12 3456789"), and money before it makes it a price ("Cost: 45.5 1234567": privacy
     // pass 2).
-    if (!win && /^(?:0|[1-9]\d{0,2})[.,]\d{1,2}$/.test(run) && /^\s+\d/.test(rest) && NUMBER_SCREENS[0].test(rest) &&
+    // A "+" before it makes it a country code ("+44.20 7946 0958").
+    if (!win && all[off - 1] !== '+' && /^(?:0|[1-9]\d{0,2})[.,]\d{1,2}$/.test(run) && /^\s+\d/.test(rest) && NUMBER_SCREENS[0].test(rest) &&
       !new RegExp(DATE.source).test(rest.trim()) && !moneyBefore(all, off) &&
       !priceTouches(all, off, run.length)) return hold(run) + rest
     if (!win || win.start === 0) return whole
+    // Money before it makes the decimal a price, never a threshold ("Fee 1.50 1234567 days").
+    if (moneyBefore(all, off)) return whole
     const dec = /(?:^|[^\d.,])(\d+[.,]\d+)[^\d]*$/.exec(run.slice(0, win.start))
     if (!dec) return whole
     const ds = dec.index + dec[0].indexOf(dec[1])
@@ -546,32 +653,47 @@ function cutGluedTails(text: string, held: string[]): { out: string; cut: boolea
     if (n === 0) return m
     cut = true
     // A path belongs to the host, so it goes when the whole tail does.
-    return (prefix ? '' : head) + REDACTED + (n === tail.length ? '' : tail.slice(n) + (path ?? ''))
+    return (prefix ? '' : head) + CUT + (n === tail.length ? '' : tail.slice(n) + (path ?? ''))
   })
   return { out, cut }
 }
 
-export function screensFile(quote: string): boolean {
-  const { text, held } = withoutMeasures(quote)
-  return cutGluedTails(text, held).cut || FILE_SCREENS.some((re) => re.test(text))
-}
+// Every cut is CUT while the screens run, so a later screen sees it and touching cuts merge; it is
+// written out as REDACTED at the end.
+const CUT = '\u0001'
+/** Where a cut was made: fixed text in the owner's words, pointing them back to the paper (the PM's
+ *  rescreen, CUL-3087). The brackets set it apart from the paper's own words. draw.ts names it. */
+export const REDACTED = '[removed: check the paper]'
+const GLOBAL_SCREENS = FILE_SCREENS.map((re) => new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'))
 
-/** A call line from paperwork is never dropped for carrying a number or a link: dropping
- *  it would lose a warning (I4). The screened words are cut out instead, so the condition
- *  still shows and nothing dialable or followable does. */
-export const REDACTED = '[removed]'
-export function redactFile(quote: string): string {
+/** Screens one quote: the text with every cut marked, and whether anything was cut. */
+function screen(quote: string): { out: string; cut: boolean } {
   // Measured values are set aside first, so a threshold glued to a word ("103.5F.Dog") is never
   // read as a host and cut from a call line (privacy review, CUL-3029). A host glued to a
   // measure ("24hr.com") loses only what follows the number (CUL-3062).
   const { text, held } = withoutMeasures(quote)
   let out = cutGluedTails(text, held).out
-  for (const re of FILE_SCREENS) {
+  for (const re of GLOBAL_SCREENS) {
     // Keep the whitespace a match swallowed, so the words around it stay apart.
-    out = out.replace(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'),
-      (m) => REDACTED + (/\s+$/.exec(m)?.[0] ?? ''))
+    out = out.replace(re, (m) => CUT + (/\s+$/.exec(m)?.[0] ?? ''))
   }
-  return out.replace(/\u0000(\d+)\u0000/g, (_m, i) => held[Number(i)] ?? '')
+  const cut = out.includes(CUT)
+  // Cuts that touch, or sit apart only by separators or a currency sign, read as one.
+  // deno-lint-ignore no-control-regex
+  out = out.replace(/[$£€¥₹]?\u0001(?:[\s\-–—.,()/|·_$£€¥₹]*\u0001)*/g, CUT)
+  out = out.replaceAll(CUT, REDACTED)
+  return { out: out.replace(/\u0000(\d+)\u0000/g, (_m, i) => held[Number(i)] ?? ''), cut }
+}
+
+export function screensFile(quote: string): boolean {
+  return screen(quote).cut
+}
+
+/** A call line from paperwork is never dropped for carrying a number or a link: dropping
+ *  it would lose a warning (I4). The screened words are cut out instead, so the condition
+ *  still shows, nothing dialable or followable does, and each cut says to check the paper. */
+export function redactFile(quote: string): string {
+  return screen(quote).out
 }
 
 function bump(d: Validated['dropped'], r: DropReason): void {
@@ -832,7 +954,7 @@ export function scanFileTexts(texts: Iterable<FileText>, existing: readonly Stor
       if (e - s > MAX_QUOTE || redactFile(flat.slice(s, e).trim()).length > MAX_QUOTE) {
         // Cut on a space, never through a number or a host, so the screens see whole words
         // (privacy review residual: a cut could leave "23 4567" or ".com/book"). The window
-        // shrinks until its REDACTED form fits the cap: "[removed]" is longer than the number it
+        // shrinks until its REDACTED form fits the cap: the marker is longer than the number it
         // replaces, and a quote over the cap is dropped (fileCallLines), which loses the call.
         const s0 = s
         const e0 = e

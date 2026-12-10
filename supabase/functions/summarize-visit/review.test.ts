@@ -120,7 +120,7 @@ Deno.test('residual · a file call keeps its threshold and its clock through the
   assertEquals(v.lines.map((l: StoredLine) => l.quote), [
     'Call if temp over 103.5 (39.7 C) tonight',
     'If not better in 2 days dr Lee wants a call',
-    'Call [removed] if vomiting continues',
+    'Call [removed: check the paper] if vomiting continues',
   ])
 })
 
@@ -354,33 +354,33 @@ Deno.test('a word that is also a domain ending, after a missing space, never cut
 Deno.test('a web address that starts like a measurement is screened, and the measurement keeps its number (CUL-3062)', () => {
   // PM ruling a: keep the measurement, cut only what follows it.
   for (const [q, out] of [
-    ['Call 24hr.com if she vomits', 'Call 24hr[removed] if she vomits'],
-    ['ER line: 7days.vet', 'ER line: 7days[removed]'],
-    ['or try 24hr.hospital tonight', 'or try 24hr[removed] tonight'],
-    ['book 24hr.com/er now', 'book 24hr[removed] now'],
-    ['ER: 24HR.CLINIC', 'ER: 24HR[removed]'],
-    ['or 24hr.happypaws.clinic', 'or 24hr[removed]'],
+    ['Call 24hr.com if she vomits', 'Call 24hr[removed: check the paper] if she vomits'],
+    ['ER line: 7days.vet', 'ER line: 7days[removed: check the paper]'],
+    ['or try 24hr.hospital tonight', 'or try 24hr[removed: check the paper] tonight'],
+    ['book 24hr.com/er now', 'book 24hr[removed: check the paper] now'],
+    ['ER: 24HR.CLINIC', 'ER: 24HR[removed: check the paper]'],
+    ['or 24hr.happypaws.clinic', 'or 24hr[removed: check the paper]'],
     // A host glued to a bare decimal by a missing space: the decimal stays, the host goes.
-    ['Call if temp 103.5.happypaws.clinic', 'Call if temp 103.5[removed]'],
-    ['Call if temp 103.5.happypaws.com/book', 'Call if temp 103.5[removed]'],
+    ['Call if temp 103.5.happypaws.clinic', 'Call if temp 103.5[removed: check the paper]'],
+    ['Call if temp 103.5.happypaws.com/book', 'Call if temp 103.5[removed: check the paper]'],
     // A lowercase word ending after a measure is cut; the number stays.
-    ['call if over 40c.dog may pant', 'call if over 40c[removed] may pant'],
+    ['call if over 40c.dog may pant', 'call if over 40c[removed: check the paper] may pant'],
     // A whole number glued to a host keeps its number.
-    ['Call if temp over 103.happypaws.clinic', 'Call if temp over 103[removed]'],
-    ['1,103.5.happypaws.com', '1,103.5[removed]'],
+    ['Call if temp over 103.happypaws.clinic', 'Call if temp over 103[removed: check the paper]'],
+    ['1,103.5.happypaws.com', '1,103.5[removed: check the paper]'],
     // A comma, a lost space: a host that starts with a letter is never a number's fraction.
-    ['Open 9-5,happypaws.com', 'Open 9-5,[removed]'],
-    ['Mon-Fri 9-5,happypaws.com/book', 'Mon-Fri 9-5,[removed]'],
-    ['Call if over 103.5,happypaws.com', 'Call if over 103.5,[removed]'],
-    ['Call ER,103.5.happypaws.com', 'Call ER,103.5[removed]'],
-    ['Open 9-5,4paws.com', 'Open 9-5,[removed]'],
-    ['Open 9-5,24hrvet.com', 'Open 9-5,[removed]'],
+    ['Open 9-5,happypaws.com', 'Open 9-5,[removed: check the paper]'],
+    ['Mon-Fri 9-5,happypaws.com/book', 'Mon-Fri 9-5,[removed: check the paper]'],
+    ['Call if over 103.5,happypaws.com', 'Call if over 103.5,[removed: check the paper]'],
+    ['Call ER,103.5.happypaws.com', 'Call ER,103.5[removed: check the paper]'],
+    ['Open 9-5,4paws.com', 'Open 9-5,[removed: check the paper]'],
+    ['Open 9-5,24hrvet.com', 'Open 9-5,[removed: check the paper]'],
     // A number glued to letters that are no unit is never shown shortened: it goes whole.
     // A glued tablet count is a measure, so it keeps its dose (CUL-3065).
-    ['Give 0.5tab.dog if vomiting', 'Give 0.5tab[removed] if vomiting'],
-    ['temp over 103.5e.com', 'temp over [removed]'],
+    ['Give 0.5tab.dog if vomiting', 'Give 0.5tab[removed: check the paper] if vomiting'],
+    ['temp over 103.5e.com', 'temp over [removed: check the paper]'],
     // A whole number and one ending is a web address, cut whole (CUL-3029).
-    ['ER: 247.clinic', 'ER: [removed]'],
+    ['ER: 247.clinic', 'ER: [removed: check the paper]'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
@@ -399,24 +399,24 @@ Deno.test('a web address that starts like a measurement is screened, and the mea
 Deno.test('the web address shapes the paperwork screen let through are screened; a threshold keeps its number (CUL-3065)', () => {
   for (const [q, out] of [
     // A word ending host after clinic hours and a lost space.
-    ['Open 9-5,4paws.clinic', 'Open 9-5,[removed]'],
-    ['Open 9-5,4paws.Clinic', 'Open 9-5,[removed]'],
+    ['Open 9-5,4paws.clinic', 'Open 9-5,[removed: check the paper]'],
+    ['Open 9-5,4paws.Clinic', 'Open 9-5,[removed: check the paper]'],
     // Letters glued in front of a measure: the whole label goes, never its prefix.
-    ['Call happy24hr.com now', 'Call [removed] now'],
-    ['Call happy24hr.com/book now', 'Call [removed] now'],
+    ['Call happy24hr.com now', 'Call [removed: check the paper] now'],
+    ['Call happy24hr.com/book now', 'Call [removed: check the paper] now'],
     // An OCR space after the dot.
-    ['call 24hr. com tonight', 'call 24hr[removed] tonight'],
-    ['see happypaws. com', 'see [removed]'],
+    ['call 24hr. com tonight', 'call 24hr[removed: check the paper] tonight'],
+    ['see happypaws. com', 'see [removed: check the paper]'],
     // Endings on neither list before, that no English or Spanish word shares, in lowercase.
-    ['see happypaws.xyz', 'see [removed]'],
-    ['book at portal.happypaws.br/book tonight', 'book at [removed] tonight'],
-    ['Happypaws.fr', '[removed]'],
+    ['see happypaws.xyz', 'see [removed: check the paper]'],
+    ['book at portal.happypaws.br/book tonight', 'book at [removed: check the paper] tonight'],
+    ['Happypaws.fr', '[removed: check the paper]'],
     // An underscore in a label.
-    ['see happy_paws.com', 'see [removed]'],
-    ['see portal.happy_paws.clinic', 'see [removed]'],
+    ['see happy_paws.com', 'see [removed: check the paper]'],
+    ['see portal.happy_paws.clinic', 'see [removed: check the paper]'],
     // The host after a threshold goes; the threshold stays. What follows the last ending is kept
     // (PM ruling, CUL-3067): it is not followable alone, and it may be a condition.
-    ['Call if temp 103.5.happypaws.com.evil/book', 'Call if temp 103.5[removed].evil/book'],
+    ['Call if temp 103.5.happypaws.com.evil/book', 'Call if temp 103.5[removed: check the paper].evil/book'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
@@ -447,18 +447,18 @@ Deno.test('the web address shapes the paperwork screen let through are screened;
     assertEquals(redactFile(q), q, q)
   }
   // A word after a cut host, with no path, is the next sentence: it is kept.
-  assertEquals(redactFile('Call 24hr.com.Then call us'), 'Call 24hr[removed].Then call us')
-  assertEquals(redactFile('Visit happypaws.com.vomiting blood needs a vet'), 'Visit [removed].vomiting blood needs a vet')
-  assertEquals(redactFile('CALL ERVETS.COM.SEIZURES ARE AN EMERGENCY'), 'CALL [removed].SEIZURES ARE AN EMERGENCY')
-  assertEquals(redactFile('Call if 103.5.happypaws.com.vomiting blood'), 'Call if 103.5[removed].vomiting blood')
+  assertEquals(redactFile('Call 24hr.com.Then call us'), 'Call 24hr[removed: check the paper].Then call us')
+  assertEquals(redactFile('Visit happypaws.com.vomiting blood needs a vet'), 'Visit [removed: check the paper].vomiting blood needs a vet')
+  assertEquals(redactFile('CALL ERVETS.COM.SEIZURES ARE AN EMERGENCY'), 'CALL [removed: check the paper].SEIZURES ARE AN EMERGENCY')
+  assertEquals(redactFile('Call if 103.5.happypaws.com.vomiting blood'), 'Call if 103.5[removed: check the paper].vomiting blood')
   // The symptom list after a host glued to a threshold is kept whole (CUL-3067).
-  assertEquals(redactFile('Call if temp 103.5.happypaws.com.vomiting/diarrhea'), 'Call if temp 103.5[removed].vomiting/diarrhea')
+  assertEquals(redactFile('Call if temp 103.5.happypaws.com.vomiting/diarrhea'), 'Call if temp 103.5[removed: check the paper].vomiting/diarrhea')
   // A tablet count never hides a phone number's or a card's digits.
   for (const q of [
     'Call 555-123-4567 tabs', 'Call 555-123-4567tabs today', 'Call 555.123.4567tabs', 'Call 5551234567tabs',
     'Call 555 123 4567tab', 'Call 555-123-4567caps', 'Card 4111 1111 1111 1111tabs',
   ]) assert(screensFile(q), q)
-  assertEquals(redactFile('Call +44 20 7946 0958tabs today'), 'Call [removed]tabs today')
+  assertEquals(redactFile('Call +44 20 7946 0958tabs today'), 'Call [removed: check the paper]tabs today')
 })
 
 Deno.test('a call sentence past the quote cap is cut on a space, never through a number (CUL-3029)', async () => {
@@ -489,9 +489,9 @@ Deno.test('a unit glued after a phone number never hides it; a threshold and its
     assert(screensFile(q), q)
     assert(!/\d/.test(redactFile(q)), redactFile(q))
   }
-  assertEquals(redactFile('Call 555-123-4567mg'), 'Call [removed]mg')
+  assertEquals(redactFile('Call 555-123-4567mg'), 'Call [removed: check the paper]mg')
   // A phone screened by itself leaves the measure after it held.
-  assertEquals(redactFile('Call 555-123-4567 250 mg'), 'Call [removed] 250 mg')
+  assertEquals(redactFile('Call 555-123-4567 250 mg'), 'Call [removed: check the paper] 250 mg')
   // A threshold and its conversion before a duration keep their numbers (CUL-3069).
   assertEquals(redactFile('Call if temp over 103.5 (39.7) 24 hours'), 'Call if temp over 103.5 (39.7) 24 hours')
   // Every warning number stays, glued or not.
@@ -532,12 +532,12 @@ Deno.test('a warning number beside a long run, a two-place decimal or a date kee
   }
   // An amount near money is still screened whole.
   for (const [q, out] of [
-    ['Total 45.00 call us', '[removed] [removed] call us'], ['Exam fee: 85.50', 'Exam fee: [removed]'], ['Paid $120.00', '[removed] $[removed]'], ['45.00 USD', '[removed]'],
+    ['Total 45.00 call us', '[removed: check the paper] call us'], ['Exam fee: 85.50', 'Exam fee: [removed: check the paper]'], ['Paid $120.00', '[removed: check the paper]'], ['45.00 USD', '[removed: check the paper]'],
     // A decimal before a phone is a threshold: the phone goes, the number stays (CUL-3070).
-    ['Call if over 103.5 555-123-4567 days', 'Call if over 103.5 [removed] days'],
-    ['Call if 103.5 (555) 123-4567 days', 'Call if 103.5 ([removed] days'],
+    ['Call if over 103.5 555-123-4567 days', 'Call if over 103.5 [removed: check the paper] days'],
+    ['Call if 103.5 (555) 123-4567 days', 'Call if 103.5 ([removed: check the paper] days'],
     // A phone before a conversion leaves the conversion held.
-    ['Call 555-123-4567 (39.7 C)', 'Call [removed]39.7 C)'],
+    ['Call 555-123-4567 (39.7 C)', 'Call [removed: check the paper] (39.7 C)'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
@@ -571,21 +571,21 @@ Deno.test('phone number shapes the paperwork screen let through are screened (CU
 Deno.test('web address shapes the paperwork screen let through are screened; a bare 24hr.Clinic is kept (CUL-3065)', () => {
   for (const [q, out] of [
     // PM ruling C: a path or another dot makes it a web address.
-    ['Book 24hr.Clinic/book', 'Book 24hr[removed]'], ['Book 24hr.Clinic.com', 'Book 24hr[removed]'],
+    ['Book 24hr.Clinic/book', 'Book 24hr[removed: check the paper]'], ['Book 24hr.Clinic.com', 'Book 24hr[removed: check the paper]'],
     // Letters glued in front of the measure make it a label.
-    ['Call happy24hr.Clinic', 'Call [removed]'], ['Call vet24hr.Health', 'Call [removed]'],
+    ['Call happy24hr.Clinic', 'Call [removed: check the paper]'], ['Call vet24hr.Health', 'Call [removed: check the paper]'],
     // Endings on no list before.
-    ['see happypaws.shop', 'see [removed]'], ['see happypaws.online', 'see [removed]'], ['see happypaws.dev', 'see [removed]'],
-    ['see happypaws.qq', 'see [removed]'], ['see portal.happypaws.qq', 'see [removed]'],
-    ['see 4paws.de', 'see [removed]'], ['see happy-paws.es', 'see [removed]'], ['see happypaws.de/book', 'see [removed]'],
-    ['see Happypaws.FR', 'see [removed]'],
+    ['see happypaws.shop', 'see [removed: check the paper]'], ['see happypaws.online', 'see [removed: check the paper]'], ['see happypaws.dev', 'see [removed: check the paper]'],
+    ['see happypaws.qq', 'see [removed: check the paper]'], ['see portal.happypaws.qq', 'see [removed: check the paper]'],
+    ['see 4paws.de', 'see [removed: check the paper]'], ['see happy-paws.es', 'see [removed: check the paper]'], ['see happypaws.de/book', 'see [removed: check the paper]'],
+    ['see Happypaws.FR', 'see [removed: check the paper]'],
     // Spaced and lookalike dots.
-    ['see happypaws. net', 'see [removed]'], ['see happypaws .com', 'see [removed]'], ['see happypaws. COM', 'see [removed]'],
-    ['see happypaws.\ncom', 'see [removed]'], ['see happypaws。com', 'see [removed]'], ['see happypaws[.]com', 'see [removed]'],
-    ['see happypaws . com', 'see [removed]'], ['see happypaws(dot)com', 'see [removed]'],
+    ['see happypaws. net', 'see [removed: check the paper]'], ['see happypaws .com', 'see [removed: check the paper]'], ['see happypaws. COM', 'see [removed: check the paper]'],
+    ['see happypaws.\ncom', 'see [removed: check the paper]'], ['see happypaws。com', 'see [removed: check the paper]'], ['see happypaws[.]com', 'see [removed: check the paper]'],
+    ['see happypaws . com', 'see [removed: check the paper]'], ['see happypaws(dot)com', 'see [removed: check the paper]'],
     // A host glued to a phone's last group never takes digits the phone screen counts.
-    ['Call 555 123 4567.com', 'Call [removed]com'], ['Call 555 123 4567dog.com', 'Call [removed][removed]'],
-    ['Call 555 123 4567.Dog', 'Call [removed]Dog'],
+    ['Call 555 123 4567.com', 'Call [removed: check the paper].com'], ['Call 555 123 4567dog.com', 'Call [removed: check the paper]'],
+    ['Call 555 123 4567.Dog', 'Call [removed: check the paper].Dog'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
@@ -622,15 +622,15 @@ Deno.test('review pass 1 · warning numbers and words the first build cut are ke
   assertEquals(redactFile('Call if total dose exceeds 2.50'), 'Call if total dose exceeds 2.50')
   for (const [q, out] of [
     // Privacy pass 1: amounts in other currencies and further from their money word.
-    ['Call if worse. Consult 45,00 €', 'Call if worse. Consult [removed]'], ['Call us 45.00$', 'Call us [removed]'],
-    ['Call us. CHF 45.00', 'Call us. CHF [removed]'], ['Call us. Consult ₹450.00', 'Call us. Consult ₹[removed]'],
-    ["Call us. Total for today's visit 120.00", "Call us. [removed] for today's visit [removed]"], ['Fee 45.00-60.00', 'Fee [removed]'],
+    ['Call if worse. Consult 45,00 €', 'Call if worse. Consult [removed: check the paper]'], ['Call us 45.00$', 'Call us [removed: check the paper]'],
+    ['Call us. CHF 45.00', 'Call us. [removed: check the paper]'], ['Call us. Consult ₹450.00', 'Call us. Consult [removed: check the paper]'],
+    ["Call us. Total for today's visit 120.00", "Call us. Total for today's visit [removed: check the paper]"], ['Fee 45.00-60.00', 'Fee [removed: check the paper]'],
     // A bracketed area code is no conversion; a date never hides the phone before it; sixteen round digits are a card's.
-    ['Call +351 (21) 234-567 days', 'Call [removed]567 days'], ['Call 030—12 12 2034', 'Call [removed]'], ['Call +12 12 2034', 'Call [removed]'],
-    ['Call 5550 1230 4560 7890 days', 'Call [removed] 7890 days'],
+    ['Call +351 (21) 234-567 days', 'Call [removed: check the paper] days'], ['Call 030—12 12 2034', 'Call [removed: check the paper]'], ['Call +12 12 2034', 'Call [removed: check the paper]'],
+    ['Call 5550 1230 4560 7890 days', 'Call [removed: check the paper] days'],
     // An OCR letter beside a space, a lowercase o, and hyphen lookalikes.
-    ['Call 555 l23 4567', 'Call [removed]'], ['Call 555-1o3-4567', 'Call [removed]'], ['Call 555‐123‐4567', 'Call [removed]'],
-    ['Call 555−123−4567 days', 'Call [removed] days'],
+    ['Call 555 l23 4567', 'Call [removed: check the paper]'], ['Call 555-1o3-4567', 'Call [removed: check the paper]'], ['Call 555‐123‐4567', 'Call [removed: check the paper]'],
+    ['Call 555−123−4567 days', 'Call [removed: check the paper] days'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
@@ -657,16 +657,16 @@ Deno.test('review pass 2 · warning numbers and words kept, leaks closed (CUL-30
   assertEquals(redactFile('Call if total dosage exceeds 2.50'), 'Call if total dosage exceeds 2.50')
   assertEquals(redactFile('total food intake drops below 0.50 cup'), 'total food intake drops below 0.50 cup')
   for (const [q, out] of [
-    ['Llame al 555 123 4567 o 39.5', 'Llame al [removed] o 39.5'], ['Llame al 555 123 4567 o 3 dias sin comer', 'Llame al [removed] o 3 dias sin comer'],
-    ['Call if drinks 2l 555-123-4567', 'Call if drinks 2l [removed]'], ['Call if >1.5l-2l 555-123-4567', 'Call if >1.5l-2l [removed]'],
-    ['Paid $85.00. Call if temp 101.5-102.5', '[removed] $[removed]. Call if temp 101.5-102.5'],
-    ['Exam $85.00; call if fever 103.5 (39.7)', 'Exam $[removed]; call if fever 103.5 (39.7)'],
+    ['Llame al 555 123 4567 o 39.5', 'Llame al [removed: check the paper] o 39.5'], ['Llame al 555 123 4567 o 3 dias sin comer', 'Llame al [removed: check the paper] o 3 dias sin comer'],
+    ['Call if drinks 2l 555-123-4567', 'Call if drinks 2l [removed: check the paper]'], ['Call if >1.5l-2l 555-123-4567', 'Call if >1.5l-2l [removed: check the paper]'],
+    ['Paid $85.00. Call if temp 101.5-102.5', '[removed: check the paper]. Call if temp 101.5-102.5'],
+    ['Exam $85.00; call if fever 103.5 (39.7)', 'Exam [removed: check the paper]; call if fever 103.5 (39.7)'],
     // A phone before a bracketed note, and a falling 4-4 phone; ranges always rise.
-    ['Emergency line 6123-4567 (24 hours)', 'Emergency line [removed]24 hours)'], ['Call 6123-4567 days or nights', 'Call [removed] days or nights'],
-    ['Book at HAPPYPAWS.ES/citas', 'Book at [removed]'], ['see 4paws.DE', 'see [removed]'], ['see 4PAWS.DE', 'see [removed]'],
-    ['Call 1-800-THE-VETS', 'Call [removed]'], ['Call 1-800-FOR-PAWS', 'Call [removed]'],
-    ['Call if worse. 0.5-123.4567', 'Call if worse. [removed]'], ['Invoice: Temperament assessment 85.50', 'Invoice: Temperament assessment [removed]'],
-    ['Consult ₹450', 'Consult [removed]'],
+    ['Emergency line 6123-4567 (24 hours)', 'Emergency line [removed: check the paper]24 hours)'], ['Call 6123-4567 days or nights', 'Call [removed: check the paper] days or nights'],
+    ['Book at HAPPYPAWS.ES/citas', 'Book at [removed: check the paper]'], ['see 4paws.DE', 'see [removed: check the paper]'], ['see 4PAWS.DE', 'see [removed: check the paper]'],
+    ['Call 1-800-THE-VETS', 'Call [removed: check the paper]'], ['Call 1-800-FOR-PAWS', 'Call [removed: check the paper]'],
+    ['Call if worse. 0.5-123.4567', 'Call if worse. [removed: check the paper]'], ['Invoice: Temperament assessment 85.50', 'Invoice: Temperament assessment [removed: check the paper]'],
+    ['Consult ₹450', 'Consult [removed: check the paper]'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
@@ -677,8 +677,8 @@ Deno.test('a warning keeps its money word, a whole number before its conversion,
   // The four instances.
   for (const q of [
     'Call if total dose exceeds 2.50', 'Call if weight under 2500 (5.51)', 'Call if 12 14 16 18 20 hours',
-    // The accepted residual (PM ruling A, CUL-3077): a phone in a schedule's shape.
-    'Tlf 47 48 49 50 51 hours', 'Call if 12, 14, 16, 18, 20 hours', 'Recheck at 6 12 18 24 30 36 hours',
+    // A schedule keeps its numbers (PM ruling A, CUL-3077).
+    'Call if 12, 14, 16, 18, 20 hours', 'Recheck at 6 12 18 24 30 36 hours',
     // Neighbours of each: no amount after a money word, a conversion with a unit or a range, a comma list.
     'Call if total T4 above 4.0', 'Paid in full. Call if temp over 103', 'Call if total protein over 9.5',
     'Call if weight under 2500 (5.51 lb)', 'Call if 2500 (5.51-6.61) tonight',
@@ -688,52 +688,60 @@ Deno.test('a warning keeps its money word, a whole number before its conversion,
   }
   for (const [q, out] of [
     // A decimal before a phone shape no window knows keeps its number; the phone is still screened.
-    ['Call if over 103.5 91 234 56 78 days', 'Call if over 103.5 [removed] 78 days'],
-    ['Call if over 103.5 91 234 56 78', 'Call if over 103.5 [removed]'],
+    ['Call if over 103.5 91 234 56 78 days', 'Call if over 103.5 [removed: check the paper] days'],
+    ['Call if over 103.5 91 234 56 78', 'Call if over 103.5 [removed: check the paper]'],
     // Money words with an amount after them are still cut, with the amount.
-    ['Total 45.00 call us', '[removed] [removed] call us'], ['Paid $120.00', '[removed] $[removed]'],
-    ["Call us. Total for today's visit 120.00", "Call us. [removed] for today's visit [removed]"],
-    ['Invoice no 4471, call if worse', '[removed] 4471, call if worse'],
+    ['Total 45.00 call us', '[removed: check the paper] call us'], ['Paid $120.00', '[removed: check the paper]'],
+    ["Call us. Total for today's visit 120.00", "Call us. Total for today's visit [removed: check the paper]"],
+    ['Invoice no 4471, call if worse', '[removed: check the paper] 4471, call if worse'],
     // A bracket of a whole number is an area code, never a conversion; a dash joins a decimal to a phone.
-    ['Call +351 (21) 234-567 days', 'Call [removed]567 days'], ['Call if worse. 0.5-123.4567', 'Call if worse. [removed]'],
+    ['Call +351 (21) 234-567 days', 'Call [removed: check the paper] days'], ['Call if worse. 0.5-123.4567', 'Call if worse. [removed: check the paper]'],
     // A dotted phone in a bracket is never a conversion: three places, a leading zero, or digits after it
     // (adversarial pass 1).
-    ['Call 5551 (234.567)', 'Call [removed]'], ['Call +39 (02.123) 4567', 'Call [removed]'], ['Call 0412 (34.56)', 'Call [removed]'],
-    ['Call 91 (234.56) 78', 'Call [removed]'], ['Call 91 (234.56) 78 days', 'Call [removed] 78 days'],
+    ['Call 5551 (234.567)', 'Call [removed: check the paper])'], ['Call +39 (02.123) 4567', 'Call [removed: check the paper]'], ['Call 0412 (34.56)', 'Call [removed: check the paper])'],
+    ['Call 91 (234.56) 78', 'Call [removed: check the paper]'], ['Call 91 (234.56) 78 days', 'Call [removed: check the paper] days'],
     // A threshold's decimal is short, and a date after it is screened (privacy pass 1).
-    ['Card 4111.111 1111 1111', 'Card [removed]'], ['Call 39.5 20 12 2019', 'Call [removed]'],
+    ['Card 4111.111 1111 1111', 'Card [removed: check the paper]'], ['Call 39.5 20 12 2019', 'Call [removed: check the paper]'],
     // A "+" before a schedule-shaped run makes it a phone; a step past twelve, an uneven step, a falling
     // list or mixed separators are left to the phone screen.
-    ['Call +47 48 49 50 51 days', 'Call [removed] 51 days'], ['Call 10 34 58 82 106 days', 'Call [removed] days'],
-    ['Call 21 23 26 28 30 days', 'Call [removed] 30 days'], ['Call 20 18 16 14 12 hours', 'Call [removed] 12 hours'],
-    ['Call 12 14 16-18 20 hours', 'Call [removed] 20 hours'],
+    ['Call +47 48 49 50 51 days', 'Call [removed: check the paper] days'], ['Call 10 34 58 82 106 days', 'Call [removed: check the paper] days'],
+    ['Call 21 23 26 28 30 days', 'Call [removed: check the paper] days'], ['Call 20 18 16 14 12 hours', 'Call [removed: check the paper] hours'],
+    ['Call 12 14 16-18 20 hours', 'Call [removed: check the paper] hours'],
+    // A phone's label before a schedule-shaped run makes it a phone (the rescreen, CUL-3087).
+    ['Tlf 47 48 49 50 51 hours', 'Tlf [removed: check the paper] hours'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
   }
 })
 
-Deno.test('the schedule hold reads a rising list of one small step, never after a "+" (CUL-3077, PM ruling A)', async () => {
+Deno.test('the schedule hold reads a list that only rises or only falls, by a small step or in multiples, never after a "+" (CUL-3077, CUL-3087)', async () => {
   const { holdsStepList, STEP_LIST_HOLD } = await import('./validate.ts')
   assertEquals(STEP_LIST_HOLD, true)
-  for (const r of ['12 14 16 18 20', '12, 14, 16, 18, 20', '10 12 14 16 18 20 22 24', '6 12 18 24 30 36']) assert(holdsStepList(r, false), r)
+  for (const r of [
+    '12 14 16 18 20', '12, 14, 16, 18, 20', '10 12 14 16 18 20 22 24', '6 12 18 24 30 36',
+    // A taper, a schedule in multiples, an uneven doubling and a hyphenated list (CUL-3087).
+    '20 18 16 14 12', '25 20 15 10 5', '24 48 72 96 120', '6 12 24 48 72', '7 14 21 28', '12-14-16-18-20', '100 105 110 115',
+  ]) assert(holdsStepList(r, false), r)
   for (const [r, plus] of [
     // A "+" before the run is a country code.
     ['47 48 49 50 51', true],
-    // A step past twelve, an uneven step, a falling list, mixed separators, a group of four digits.
-    ['10 34 58 82 106', false], ['21 23 26 28 30', false], ['20 18 16 14 12', false], ['12 14,16 18 20', false], ['0047 48 49 50', false],
+    // A step past twelve that is no multiple, an uneven step, a list that turns, mixed separators, a group of
+    // four digits, a phone's four pairs.
+    ['10 34 58 82 106', false], ['21 23 26 28 30', false], ['20 18 19 14 12', false], ['12 14,16 18 20', false], ['0047 48 49 50', false],
+    ['12 34 56 78', false], ['912 345 678', false],
   ] as const) assert(!holdsStepList(r, plus), r)
 })
 
 Deno.test('review pass 2 · a "+" across a wide gap, money before a conversion and a quote at the cap (CUL-3077)', async () => {
   for (const [q, out] of [
     // A "+" anywhere in the gap before a schedule-shaped run, or a fullwidth one, is a country code.
-    ['+   47 48 49 50 51 days', '+   [removed] 51 days'], ['+-47 48 49 50 51 days', '+-[removed] 51 days'],
-    ['＋47 48 49 50 51 days', '[removed] 51 days'],
+    ['+   47 48 49 50 51 days', '+   [removed: check the paper] days'], ['+-47 48 49 50 51 days', '+-[removed: check the paper] days'],
+    ['＋47 48 49 50 51 days', '[removed: check the paper] days'],
     // Money before a conversion or a decimal makes it a price.
-    ['Subtotal 120 (99.99)', '[removed] [removed]'], ['Total 2500 (31.25)', '[removed] [removed]'], ['Cost: 45.5 1234567', 'Cost: [removed]'],
+    ['Subtotal 120 (99.99)', '[removed: check the paper]'], ['Total 2500 (31.25)', '[removed: check the paper]'], ['Cost: 45.5 1234567', 'Cost: [removed: check the paper]'],
     // Digits after a conversion's bracket, and a trunk prefix before a phone, are a phone.
-    ['47 (412.34) - 5678', '[removed]'], ['47 (412.34). 5678 9012', '[removed]'], ['tel 089.12 3456789', 'tel [removed]'],
+    ['47 (412.34) - 5678', '[removed: check the paper]'], ['47 (412.34). 5678 9012', '[removed: check the paper]'], ['tel 089.12 3456789', 'tel [removed: check the paper]'],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
@@ -746,5 +754,76 @@ Deno.test('review pass 2 · a "+" across a wide gap, money before a conversion a
     const filler = 'she may be quiet and sleep more than usual '.repeat(60).slice(0, len - 1).replace(/\s+$/, 'x')
     const lines = scanFileTexts([{ document_id: 'd', page: 1, text: filler + ' ' + core }], [])
     assert(lines.some((l) => l.quote.includes('2500 (5.51)')), `pad ${pad}`)
+  }
+})
+
+Deno.test('the rescreen keeps every number beside a clinical unit or word and marks each cut (CUL-3087)', () => {
+  // Every instance on CUL-3087 keeps its words and numbers.
+  for (const q of [
+    'Call if total ingested is 20 mg/kg or more', 'Call if total dosing reaches 20 mg/kg', 'Call if total chocolate eaten is 1 oz',
+    'Call if she vomits a total of 3 times', 'Call if total calcium 12 or higher', 'Call if loss of balance 2 or more times',
+    'Call if total intake is 0.25 cup or less', 'Call if total bilirubin 0.50 or higher',
+    'Call if weight under 2500-2600 (5.51-5.73)', 'Call if weight under 2 500 (5.51)',
+    'Call if vomiting at 24 48 72 96 120 hours', 'Recheck at 6 12 24 48 72 hours', 'Recheck days 7 14 21 28',
+    'Call if 12 14 16 18 20 h', 'Call if glucose 100 105 110 115 mg/dL', 'Call if 12-14-16-18-20 hours', 'Taper 25 20 15 10 5 mg',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+  // A threshold before a phone keeps its number; the phone goes, and the cut says where to look.
+  for (const [q, out] of [
+    ['Call if temp over 103.5. 91 234 56 78', 'Call if temp over 103.5. [removed: check the paper]'],
+    ['Call if temp over 104 555-123-4567', 'Call if temp over 104 [removed: check the paper]'],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
+  }
+})
+
+Deno.test('the rescreen cuts the phone, web and price shapes CUL-3078 lists; the residuals are pinned as shown (CUL-3078)', () => {
+  for (const [q, out] of [
+    // A phone's label makes the digits after it a phone, whatever unit follows.
+    ['Call 1234-5678 days', 'Call [removed: check the paper] days'], ['Ring 99 98 97 96 days', 'Ring [removed: check the paper] days'],
+    ['Call 611 622 633 days', 'Call [removed: check the paper] days'], ['Call 12 34 56 78 days', 'Call [removed: check the paper] days'],
+    ['Call 612 345 678 days', 'Call [removed: check the paper] days'], ['Call 5551234 days', 'Call [removed: check the paper] days'],
+    ['Call 1.5 5551234 days', 'Call [removed: check the paper] days'], ['Call 20 12 2019', 'Call [removed: check the paper]'],
+    ['Call 06 12 2034', 'Call [removed: check the paper]'], ['Call 47.48.49.50.51 days', 'Call [removed: check the paper] days'],
+    ['Call 47, 48, 49, 50, 51 days', 'Call [removed: check the paper] days'], ['Call 012.34 567 890 days', 'Call [removed: check the paper] days'],
+    ['Call 1234-5678, 3 days', 'Call [removed: check the paper], 3 days'],
+    // Shapes recognised without a label.
+    ['555,1234,5678', '[removed: check the paper]'], ['912 345 678 days', '[removed: check the paper] days'],
+    ['1-800-PetMeds', '[removed: check the paper]'], ['555/l23/4567', '[removed: check the paper]'],
+    ['+47.48.49.50.51 days', '[removed: check the paper] days'], ['+47,48,49,50,51 days', '[removed: check the paper] days'],
+    ['Fee 1.50 1234567 days', 'Fee [removed: check the paper] days'],
+    ['Call if over 103.5 (91) 234 56 78 days', 'Call if over 103.5 ([removed: check the paper] days'],
+    ['103.5 - 91 234 56 78', '103.5 - [removed: check the paper]'], ['+44.20 7946 0958', '+44.20 [removed: check the paper]'],
+    // Web addresses written with a broken, spaced or spelled-out dot, a path, or a capitals ending.
+    ['see happypaws. vet', 'see [removed: check the paper]'], ['see happypaws .io', 'see [removed: check the paper]'],
+    ['see happypaws. co', 'see [removed: check the paper]'], ['see happypaws·com', 'see [removed: check the paper]'],
+    ['see happypaws•com', 'see [removed: check the paper]'], ['see happypaws dot com', 'see [removed: check the paper]'],
+    ['see happypaws.me/book', 'see [removed: check the paper]'], ['see happypaws.it/book', 'see [removed: check the paper]'],
+    ['see HAPPYPAWS.FR', 'see [removed: check the paper]'], ['see happypaws.FR', 'see [removed: check the paper]'],
+    // Amounts: a currency after a whole number, a code before one, a quantity before a bracketed amount.
+    ['Consult 45 €', 'Consult [removed: check the paper]'], ['Consult CHF 45', 'Consult [removed: check the paper]'],
+    ['Consult 45.00 kr', 'Consult [removed: check the paper]'], ['Total 2 (45.00)', 'Total 2 ([removed: check the paper])'],
+    ['Paid 1 (85.50)', 'Paid 1 ([removed: check the paper])'], ['Fee 2 (45.50) 3 x', 'Fee 2 ([removed: check the paper]) 3 x'],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
+  }
+  // Residuals for the PM: each is a shape only a cut of a clinical number, or an unrecognised format,
+  // could screen. Pinned as shown so a change to any of them is seen.
+  for (const q of [
+    // A schedule-shaped run with no label before it (PM ruling A on CUL-3077), and a rising 4-4 pair.
+    '47 48 49 50 51 days', '1234-5678 days',
+    // An amount with no money word beside it, a money word far from it, one decimal place, or a unit after it.
+    'Exam 85.50', 'Payment if not received by Friday: 85.00', 'Cost: 45.5', 'Charge 30 (45.50 kg)',
+    // A whole number before a bracketed conversion (CUL-3077's residual), and an extension.
+    '5551 (234.56)', '91234 (567.89)', '12345 (123.45)', '47 (412.34) ext 5678',
+    // The three shapes the PM ruled kept on 2026-12-09.
+    'Call 24hr.zz/x', 'see happypaws.de', 'happypaws. net or call',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
   }
 })
