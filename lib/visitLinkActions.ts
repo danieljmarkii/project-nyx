@@ -14,7 +14,7 @@
 import { useSnackbarStore } from '../store/snackbarStore';
 import { syncPendingDietTrials, syncPendingMedications, syncPendingVetDocuments } from './sync';
 import { refileVetDocumentUnderVisit, takeVetDocumentOffVisit } from './vetDocumentLibrary';
-import { readVisitOrigin, takeOffVisit, undoTakeOff } from './vetVisits';
+import { takeOffVisitKeepingOrigin, undoTakeOff } from './vetVisits';
 import type { ClaimItemKind } from './visitClaim';
 
 /** A sheet dismisses before its snackbar shows, or the root overlay flashes behind it on iOS. */
@@ -31,6 +31,12 @@ export function offVisitMessage(title: string): string {
   return `Off this visit · ${title}`;
 }
 
+/**
+ * The take off refused (CUL-3089, PM ruling A2): the phone has not yet pulled whether the
+ * course was saved from a visit, and taking it off now could lose that for good.
+ */
+export const TAKE_OFF_SYNCING_MESSAGE = 'Still syncing this visit. Try again in a moment.';
+
 interface TakeOffItem {
   kind: ClaimItemKind;
   id: string;
@@ -46,14 +52,20 @@ interface TakeOffItem {
 export async function takeItemOffVisit(item: TakeOffItem, visitId: string, onChanged: () => void): Promise<boolean> {
   const show = useSnackbarStore.getState().show;
   // CUL-3037: the Undo puts back the visit summary origin with the link, or a course saved
-  // from a summary would come back as one linked by hand and quiet findings again.
-  const origin = await readVisitOrigin(item.kind, item.id);
-  const took = await takeOffVisit(item.kind, item.id, visitId);
+  // from a summary would come back as one linked by hand and quiet findings again. CUL-3089:
+  // the origin is read and cleared in one compare-and-set, and when the phone cannot know it
+  // (the origin re-pull is still pending) nothing is taken off.
+  const res = await takeOffVisitKeepingOrigin(item.kind, item.id, visitId);
   onChanged();
-  if (!took) {
+  if (res.status === 'syncing') {
+    show({ message: TAKE_OFF_SYNCING_MESSAGE }, { delayMs: LINK_SNACKBAR_DELAY_MS });
+    return false;
+  }
+  if (res.status === 'gone') {
     show({ message: `${item.title} was already off this visit.` }, { delayMs: LINK_SNACKBAR_DELAY_MS });
     return false;
   }
+  const origin = res.origin;
   pushLinkWrite(item.kind);
   show(
     {

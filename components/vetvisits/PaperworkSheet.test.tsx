@@ -29,7 +29,7 @@ jest.mock('../../lib/sync', () => ({
   syncPendingDietTrials: jest.fn(async () => undefined),
   syncPendingVetDocuments: () => mockPushDocs(),
 }));
-jest.mock('../../lib/vetVisits', () => ({ takeOffVisit: jest.fn(), undoTakeOff: jest.fn(), readVisitOrigin: jest.fn(async () => null) }));
+jest.mock('../../lib/vetVisits', () => ({ takeOffVisitKeepingOrigin: jest.fn(), undoTakeOff: jest.fn() }));
 
 import { PaperworkSheet } from './PaperworkSheet';
 
