@@ -101,7 +101,9 @@ function VisitSummarySlotOn({
   const [, setLapsed] = useState(0);
   useEffect(() => {
     if (since === null) return;
-    const t = setTimeout(() => setLapsed((n) => n + 1), Math.max(0, since + WRITE_MARK_MS - Date.now()));
+    // A little past the lapse: a timer that fires early would re-render onto the same `since` and
+    // arm nothing, leaving the row shut.
+    const t = setTimeout(() => setLapsed((n) => n + 1), Math.max(0, since + WRITE_MARK_MS - Date.now()) + LAPSE_SLACK_MS);
     return () => clearTimeout(t);
   }, [since]);
   const [rowOverride, setRowOverride] = useState<'off' | 'not_asked' | null>(null);
@@ -343,6 +345,9 @@ function VisitSummarySlotOn({
     </View>
   );
 }
+
+/** The lapse timer's margin past WRITE_MARK_MS (CUL-3051). */
+const LAPSE_SLACK_MS = 250;
 
 /** How long the sheet waits for the permission sheet's onDismiss before opening anyway. */
 const DISMISS_FALLBACK_MS = 700;

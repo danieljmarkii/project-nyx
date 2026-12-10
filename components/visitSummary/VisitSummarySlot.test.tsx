@@ -409,7 +409,10 @@ describe('a summary still being written on this phone (CUL-3051)', () => {
       const { findByTestId } = slot();
       expect(await findByTestId('summarize-row-writing')).toBeTruthy();
       const reads = mockInvoke.mock.calls.length;
-      await act(async () => { jest.advanceTimersByTime(WRITE_MARK_MS); });
+      // Not at the mark itself: the slot waits a little past it, never before.
+      await act(async () => { jest.advanceTimersByTime(WRITE_MARK_MS - 1); });
+      expect(await findByTestId('summarize-row-writing')).toBeTruthy();
+      await act(async () => { jest.advanceTimersByTime(1000); });
       expect(await findByTestId('summarize-row')).toBeTruthy();
       expect(mockInvoke.mock.calls.length).toBe(reads + 1);
     } finally {
