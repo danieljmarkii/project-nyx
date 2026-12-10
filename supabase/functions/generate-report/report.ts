@@ -3090,6 +3090,12 @@ export interface ConfounderExposure {
   /** The food's ingredient panel WAS captured, so a rung-3 verdict means "read, and
    *  nothing in it is outside the trial diet" rather than "we never looked". */
   panelWasRead?: boolean
+  /** CUL-2814 (QUIET) — every off-diet food in this feeding has a COMPLETE protein set on file
+   *  (`mayClaimCompleteProteinSet`: a captured ingredient list read with confidence), and a mixed
+   *  bowl's record holds all of its foods. `panelWasRead` is only "some protein is on file", which a
+   *  product name or an owner's typing satisfies; appendix C's "its label carries nothing the trial
+   *  diet does not" needs this too. Absent counts as NOT complete. */
+  labelComplete?: boolean
   /** B-529/R7(c) — the antigen arm was consulted for this feeding. Absent on a
    *  heuristic (non-trial) report, where there is no arm to be dark. */
   attributionChecked?: boolean
@@ -6521,6 +6527,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   const confounders: ConfounderExposure[] = confounderFeedings.map((e) => {
     const x = trialClassified ? trialExposureByEvent.get(e.id) ?? null : null
     if (e.meal!.bowl) return bowlConfounder(e, e.meal!.bowl, x)
+    const view = proteinView(e.meal!)
     return {
       eventId: e.id,
       occurredAt: e.occurredAt,
@@ -6532,7 +6539,8 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       format: e.meal!.format,
       foodType: e.meal!.foodType,
       note: e.notes,
-      proteinSet: proteinView(e.meal!),
+      proteinSet: view,
+      labelComplete: view.complete,
       rung: x ? (x.classification.rung === 'derived_protein' ? 'derived_protein' : 'unrecognised') : null,
       antigens: x?.classification.antigens ?? [],
       symptomInChallengeWindow: x?.symptomInChallengeWindow ?? false,
@@ -6578,6 +6586,14 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     const views = named.map((n) =>
       proteinView(n, { isTrialDiet: isReportTrialFood({ foodItemId: n.foodItemId, brand: n.brand, productName: n.productName, format: n.format }) }),
     )
+    // CUL-2814: the clean-label sentence speaks for EVERY off-diet food in the bowl, the ones named
+    // and the ones "also off the list", and for a bowl whose record holds all of its foods. Off a
+    // trial (no classification) the named components are the ones the row lists.
+    const offDietParts = c ? [...named, ...alsoOff] : named
+    const labelComplete =
+      bowl.status !== 'incomplete' &&
+      offDietParts.length > 0 &&
+      offDietParts.every((n) => proteinView(n).complete)
     const editedAfter =
       bowl.writtenAtMs !== null && bowl.writtenAtMs - Date.parse(e.occurredAt) > 24 * 60 * 60 * 1000
         ? localDayKey(new Date(bowl.writtenAtMs).toISOString(), tz)
@@ -6597,6 +6613,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
         source: views[0]?.source,
         offTrial: [...new Set(views.flatMap((v) => v.offTrial))],
       },
+      labelComplete,
       rung: x ? (x.classification.rung === 'derived_protein' ? 'derived_protein' : 'unrecognised') : null,
       antigens: x?.classification.antigens ?? [],
       symptomInChallengeWindow: x?.symptomInChallengeWindow ?? false,

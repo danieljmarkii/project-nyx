@@ -71,6 +71,7 @@ function meal(o: {
   foodType?: 'meal' | 'treat' | 'other' | null
   proteins?: string[] | null
   ingredientsNotes?: string | null
+  extractionConfidence?: unknown
   intakeRating?: 'all' | 'most' | 'some' | 'refused' | null
   time?: string
 }): ReportEventInput {
@@ -93,7 +94,7 @@ function meal(o: {
       primaryProtein: (o.proteins ?? [])[0] ?? null,
       proteins: o.proteins ?? null,
       ingredientsNotes: o.ingredientsNotes ?? null,
-      extractionConfidence: null,
+      extractionConfidence: o.extractionConfidence ?? null,
       brand: o.brand,
       productName: o.product,
     },
@@ -1756,8 +1757,10 @@ Deno.test('#6 — rung 3 distinguishes "never read" from "read, nothing unsancti
   // for feedings of the PRESCRIBED diet. This PR's own new AC, failing inside it.
   const input = wellLoggedTrialInput()
   for (const d of days('2026-06-20', '2026-06-27')) {
-    input.events.push(meal({ date: d, time: '19:00:00', brand: 'Royal Canin', product: 'Hydrolyzed Protein HP 2kg', foodItemId: 'f-hp-dup', proteins: ['soy'], ingredientsNotes: 'Hydrolysed soy protein isolate, rice' }))
+    input.events.push(meal({ date: d, time: '19:00:00', brand: 'Royal Canin', product: 'Hydrolyzed Protein HP 2kg', foodItemId: 'f-hp-dup', proteins: ['soy'], ingredientsNotes: 'Hydrolysed soy protein isolate, rice', extractionConfidence: { proteins: 0.9 } }))
   }
+  // CUL-2814: "read" means the list was read with confidence (`mayClaimCompleteProteinSet`); a panel
+  // captured but not legibly read is not a clean label, and appendix C would say "not confirmed".
   const text = plain(renderReport(assembleReport(input)))
   assert.ok(/its label carries nothing the trial diet does not/.test(text))
   assert.ok(!/ingredients not read/.test(text))
