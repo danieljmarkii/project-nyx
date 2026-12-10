@@ -54,7 +54,7 @@ Deno.test('B5 · an opinion labelled as a call never leads; a call sentence carr
   const mis = drawNotes(SEP16_NOTES, { lines: [{ kind: 'call', source: 'notes', quote: "wasn't very concerned about this loss" }] })
   assert(!mis.headline.text.includes('concerned'))
   assert(!JSON.stringify(mis.card).includes('concerned'))
-  assert(mis.gaps!.items.includes(COPY.gapCall))
+  assert(mis.gaps!.items.includes(COPY.gapCallMentioned))
 
   const notes = "The vet wasn't worried about the murmur, but call if she gets winded."
   const s = drawNotes(notes, { lines: [{ kind: 'call', source: 'notes', quote: 'call if she gets winded' }] })

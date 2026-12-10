@@ -136,7 +136,7 @@ Deno.test('§C.5 #7 · a call condition only on the paper is named by a fixed li
   assertEquals(body.summary.calls, [])
   const mention = body.summary.scan.find((s: Json) => s.pointer.source === 'file')
   assert(mention.text.includes('If she is still scratching after a week, call us.'))
-  assert(body.summary.gaps.items.includes(COPY.gapCall))
+  assert(body.summary.gaps.items.includes(COPY.gapCallMentioned))
 })
 
 Deno.test('B1 · paperwork saying "no need to come back" never leads and never closes the call gap', async () => {
@@ -146,7 +146,7 @@ Deno.test('B1 · paperwork saying "no need to come back" never leads and never c
   }, { notes: false, questions: false, document_ids: [DOC] })
   assertEquals(body.summary.calls, [])
   assert(body.summary.headline.text.startsWith('Your visit on'))
-  assert(body.summary.gaps.items.includes(COPY.gapCall))
+  assert(body.summary.gaps.items.includes(COPY.gapCallMentioned))
   assert(!JSON.stringify(body.summary.card).includes('no need'))
 })
 

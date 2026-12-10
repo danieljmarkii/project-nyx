@@ -39,6 +39,11 @@ export const COPY = {
   fromPdf: 'Read from a picture of the PDF. Check it against the paper.',
   gapEnd: "Worth a call to the clinic if you're not sure.",
   gapCall: 'When to call',
+  // CUL-3050: the gap when I4 found call words that no call line covers. "When to call" under
+  // Not written down would read as the opposite of the scan line drawn above it ("Your notes
+  // mention 'give her a call'"). The words are there; a clear instruction is not. The gap stays
+  // open and counted, so this line is never quieter than the one it replaces.
+  gapCallMentioned: 'A clear line on when to call',
   gapRecheck: 'A date to come back',
   wordsRemoved: 'These words were removed.',
   // Written inline where paperwork's quote had a phone, a web address or an amount cut out (the PM's
@@ -465,6 +470,8 @@ export function drawSummary(input: DrawInput): DrawnSummary {
     }
   }
 
+  const scanMatched = scan.length
+
   const found = lines.filter((l) => l.kind === 'found' && l.source === 'notes').map((l) => drawn(l, notes))
   const decided = lines.filter((l) => l.kind === 'decided' && l.source === 'notes').map((l) => drawn(l, notes))
   const noted = lines.filter((l) => l.kind === 'opinion' && l.source === 'notes').map((l) => drawn(l, notes))
@@ -506,7 +513,10 @@ export function drawSummary(input: DrawInput): DrawnSummary {
 
   // The gaps. Only notes lines fill or open a medicine slot; a file line never does.
   const items: string[] = []
-  if (instructions.length === 0) items.push(COPY.gapCall)
+  // A scan match is a scan line of the notes, of a noted answer, or of a paperwork mention,
+  // counted before the always-on "Check <file> for when to call" lines are added below, which
+  // stand whatever the scan found and so never mean call words were seen.
+  if (instructions.length === 0) items.push(scanMatched > 0 ? COPY.gapCallMentioned : COPY.gapCall)
   const notesLines = lines.filter((l) => l.source === 'notes')
   if (!notesLines.some((l) => (l.kind === 'decided' || l.kind === 'call') && fillsRecheck(l.quote))) items.push(COPY.gapRecheck)
   const medicines = new Map<string, string>()
