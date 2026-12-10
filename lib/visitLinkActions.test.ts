@@ -8,7 +8,10 @@ jest.mock('./vetVisits', () => ({
   takeOffVisitKeepingOrigin: (...a: unknown[]) => mockKeep(...a),
   undoTakeOff: (...a: unknown[]) => mockUndo(...a),
 }));
+const mockOnline = jest.fn(async () => true);
+jest.mock('./network', () => ({ getIsOnline: () => mockOnline() }));
 jest.mock('./sync', () => ({
+  syncNow: jest.fn(async () => undefined),
   syncPendingMedications: jest.fn(async () => undefined),
   syncPendingDietTrials: jest.fn(async () => undefined),
   syncPendingVetDocuments: jest.fn(async () => undefined),
@@ -16,7 +19,12 @@ jest.mock('./sync', () => ({
 jest.mock('./vetDocumentLibrary', () => ({ takeVetDocumentOffVisit: jest.fn(), refileVetDocumentUnderVisit: jest.fn() }));
 
 import { useSnackbarStore } from '../store/snackbarStore';
-import { offVisitMessage, TAKE_OFF_SYNCING_MESSAGE, takeItemOffVisit } from './visitLinkActions';
+import {
+  offVisitMessage,
+  TAKE_OFF_OFFLINE_MESSAGE,
+  TAKE_OFF_SYNCING_MESSAGE,
+  takeItemOffVisit,
+} from './visitLinkActions';
 
 const COURSE = { kind: 'course' as const, id: 'm-pred', title: 'Prednisolone' };
 const show = jest.fn();
@@ -24,6 +32,9 @@ const show = jest.fn();
 beforeEach(() => {
   for (const m of [mockKeep, mockUndo, show]) m.mockReset();
   jest.requireMock('./sync').syncPendingMedications.mockClear();
+  jest.requireMock('./sync').syncNow.mockClear();
+  mockOnline.mockReset();
+  mockOnline.mockResolvedValue(true);
   useSnackbarStore.setState({ show });
 });
 
@@ -49,6 +60,39 @@ describe('takeItemOffVisit (CUL-3089)', () => {
     expect(TAKE_OFF_SYNCING_MESSAGE).toBe('Still syncing this visit. Try again in a moment.');
     expect(jest.requireMock('./sync').syncPendingMedications).not.toHaveBeenCalled();
     expect(mockUndo).not.toHaveBeenCalled();
+  });
+
+  it('CUL-3101: a refusal online starts the pull it waits on', async () => {
+    mockKeep.mockResolvedValue({ status: 'syncing' });
+    await takeItemOffVisit(COURSE, 'v-sep', jest.fn());
+    expect(jest.requireMock('./sync').syncNow).toHaveBeenCalledTimes(1);
+    expect(lastPayload()).toEqual({ message: TAKE_OFF_SYNCING_MESSAGE });
+  });
+
+  it('CUL-3101: offline, the refusal says so and starts nothing, so "in a moment" is never said there', async () => {
+    mockOnline.mockResolvedValue(false);
+    mockKeep.mockResolvedValue({ status: 'syncing' });
+    expect(await takeItemOffVisit(COURSE, 'v-sep', jest.fn())).toBe(false);
+    expect(lastPayload()).toEqual({ message: TAKE_OFF_OFFLINE_MESSAGE });
+    expect(TAKE_OFF_OFFLINE_MESSAGE).toBe("This visit hasn't finished syncing. Try again when you're back online.");
+    expect(jest.requireMock('./sync').syncNow).not.toHaveBeenCalled();
+    expect(mockUndo).not.toHaveBeenCalled();
+  });
+
+  it('a sync that fails after a refusal is caught, never thrown at the owner', async () => {
+    jest.requireMock('./sync').syncNow.mockRejectedValueOnce(new Error('boom'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockKeep.mockResolvedValue({ status: 'syncing' });
+    await expect(takeItemOffVisit(COURSE, 'v-sep', jest.fn())).resolves.toBe(false);
+    await new Promise((r) => setImmediate(r));
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('a took or gone answer starts no extra sync', async () => {
+    mockKeep.mockResolvedValue({ status: 'gone' });
+    await takeItemOffVisit(COURSE, 'v-sep', jest.fn());
+    expect(jest.requireMock('./sync').syncNow).not.toHaveBeenCalled();
   });
 
   it('a course that never held the marker keeps its Undo, which restores no origin', async () => {

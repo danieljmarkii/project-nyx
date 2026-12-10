@@ -12,7 +12,8 @@
 // and carries neither.
 
 import { useSnackbarStore } from '../store/snackbarStore';
-import { syncPendingDietTrials, syncPendingMedications, syncPendingVetDocuments } from './sync';
+import { getIsOnline } from './network';
+import { syncNow, syncPendingDietTrials, syncPendingMedications, syncPendingVetDocuments } from './sync';
 import { refileVetDocumentUnderVisit, takeVetDocumentOffVisit } from './vetDocumentLibrary';
 import { takeOffVisitKeepingOrigin, undoTakeOff } from './vetVisits';
 import type { ClaimItemKind } from './visitClaim';
@@ -37,6 +38,23 @@ export function offVisitMessage(title: string): string {
  */
 export const TAKE_OFF_SYNCING_MESSAGE = 'Still syncing this visit. Try again in a moment.';
 
+/**
+ * The same refusal offline (CUL-3101): no pull can land until the phone is back online, so
+ * "in a moment" would be untrue.
+ */
+export const TAKE_OFF_OFFLINE_MESSAGE = "This visit hasn't finished syncing. Try again when you're back online.";
+
+/**
+ * What a refusal says, and the pull it starts (CUL-3101). Online, it starts a sync cycle
+ * (push, then pull: `syncNow` keeps its own one-at-a-time guard), so the re-pull the take off
+ * waits on is under way when the owner tries again. Offline there is nothing to start.
+ */
+async function refusalMessage(): Promise<string> {
+  if (!(await getIsOnline())) return TAKE_OFF_OFFLINE_MESSAGE;
+  syncNow().catch((err: unknown) => console.warn('[visit-links] sync after a refused take off failed:', err));
+  return TAKE_OFF_SYNCING_MESSAGE;
+}
+
 interface TakeOffItem {
   kind: ClaimItemKind;
   id: string;
@@ -58,7 +76,7 @@ export async function takeItemOffVisit(item: TakeOffItem, visitId: string, onCha
   const res = await takeOffVisitKeepingOrigin(item.kind, item.id, visitId);
   onChanged();
   if (res.status === 'syncing') {
-    show({ message: TAKE_OFF_SYNCING_MESSAGE }, { delayMs: LINK_SNACKBAR_DELAY_MS });
+    show({ message: await refusalMessage() }, { delayMs: LINK_SNACKBAR_DELAY_MS });
     return false;
   }
   if (res.status === 'gone') {

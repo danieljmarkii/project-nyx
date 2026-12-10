@@ -5017,6 +5017,27 @@ async function visitLinkFillGate(
   return { fill: !Number.isNaN(fetchedMs) && !Number.isNaN(localMs) && fetchedMs === localMs, localUpdatedAt };
 }
 
+/**
+ * The watermark an empty FULL pull leaves (CUL-3101): the floor of time, so the next pull
+ * still asks for every row and `advanceWatermark` lifts it on the first one.
+ */
+export const EMPTY_PULL_WATERMARK = '1970-01-01T00:00:00.000Z';
+
+/**
+ * Record that a full pull of `table` answered, with no rows.
+ *
+ * `advanceWatermark` keeps a null prior on an empty batch, so an account with no row of a
+ * kind on the server never earned a watermark, and `visitOriginPullPending` (lib/vetVisits.ts)
+ * read "the origin re-pull is still pending" for good: every *Take off this visit* refused.
+ * An empty answer to a full pull proves the server holds no row of the kind for this account,
+ * so there is no `visit_origin` the phone could be missing. Only on a full pull (an
+ * incremental one already has a watermark) and only on a read that succeeded (`null` from
+ * `fetchAllRows` writes nothing). `initDb`'s rehydrate reset deletes this row like any other.
+ */
+async function markEmptyFullPull(table: 'medications' | 'diet_trials'): Promise<void> {
+  await setWatermark(table, EMPTY_PULL_WATERMARK);
+}
+
 async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   // B-117 — a pet-child LWW table reconciled exactly like vet_visits /
   // feeding_arrangements: incremental on updated_at with the commit-skew overlap,
@@ -5035,7 +5056,12 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
       'target_duration_doses, status, ended_at, notes, vet_visit_id, visit_origin, created_at, updated_at',
     floor ? { column: 'updated_at', value: floor } : null,
   );
-  if (!rows || rows.length === 0) return;
+  if (!rows) return;
+  if (rows.length === 0) {
+    // CUL-3101 — an empty full pull is a finished pull (see `markEmptyFullPull`).
+    if (!since && !stale()) await markEmptyFullPull('medications');
+    return;
+  }
 
   const localById = await loadLocalRowMeta(db, 'medications', rows.map((r) => r.id), 'updated_at');
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
@@ -5186,7 +5212,12 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
       'target_duration_vet_directed, vet_visit_id, visit_origin, created_at, updated_at',
     floor ? { column: 'updated_at', value: floor } : null,
   );
-  if (!rows || rows.length === 0) return;
+  if (!rows) return;
+  if (rows.length === 0) {
+    // CUL-3101 — an empty full pull is a finished pull (see `markEmptyFullPull`).
+    if (!since && !stale()) await markEmptyFullPull('diet_trials');
+    return;
+  }
 
   const localById = await loadLocalRowMeta(db, 'diet_trials', rows.map((r) => r.id), 'updated_at');
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
