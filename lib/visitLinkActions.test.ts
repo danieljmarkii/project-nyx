@@ -1,4 +1,4 @@
-// CUL-3089: the take off offers its Undo only when the phone knows the origin it cleared.
+// CUL-3089: the take off goes through only when the phone knows the origin it clears (PM ruling A2).
 // The writer itself (the compare-and-set, the re-pull read) is driven against a real
 // database in lib/visitLinkWrites.test.ts; this suite pins what the owner is offered.
 
@@ -16,13 +16,14 @@ jest.mock('./sync', () => ({
 jest.mock('./vetDocumentLibrary', () => ({ takeVetDocumentOffVisit: jest.fn(), refileVetDocumentUnderVisit: jest.fn() }));
 
 import { useSnackbarStore } from '../store/snackbarStore';
-import { offVisitMessage, offVisitNoUndoMessage, takeItemOffVisit } from './visitLinkActions';
+import { offVisitMessage, TAKE_OFF_SYNCING_MESSAGE, takeItemOffVisit } from './visitLinkActions';
 
 const COURSE = { kind: 'course' as const, id: 'm-pred', title: 'Prednisolone' };
 const show = jest.fn();
 
 beforeEach(() => {
   for (const m of [mockKeep, mockUndo, show]) m.mockReset();
+  jest.requireMock('./sync').syncPendingMedications.mockClear();
   useSnackbarStore.setState({ show });
 });
 
@@ -32,7 +33,7 @@ function lastPayload(): { message: string; actionLabel?: string; onAction?: () =
 
 describe('takeItemOffVisit (CUL-3089)', () => {
   it('a known origin offers the Undo, and the Undo puts that origin back', async () => {
-    mockKeep.mockResolvedValue({ took: true, origin: 'summary_made', originKnown: true });
+    mockKeep.mockResolvedValue({ status: 'took', origin: 'summary_made' });
     mockUndo.mockResolvedValue(true);
     expect(await takeItemOffVisit(COURSE, 'v-sep', jest.fn())).toBe(true);
     const p = lastPayload();
@@ -41,17 +42,17 @@ describe('takeItemOffVisit (CUL-3089)', () => {
     expect(mockUndo).toHaveBeenCalledWith('course', 'm-pred', 'v-sep', 'summary_made');
   });
 
-  it('an origin the phone cannot know offers no Undo and says how to come back', async () => {
-    mockKeep.mockResolvedValue({ took: true, origin: null, originKnown: false });
-    expect(await takeItemOffVisit(COURSE, 'v-sep', jest.fn())).toBe(true);
-    const p = lastPayload();
-    expect(p).toEqual({ message: offVisitNoUndoMessage('Prednisolone') });
-    expect(p.message).toBe('Off this visit · Prednisolone. Add it again from the visit.');
+  it('an origin the phone cannot know takes nothing off, pushes nothing and says to try again', async () => {
+    mockKeep.mockResolvedValue({ status: 'syncing' });
+    expect(await takeItemOffVisit(COURSE, 'v-sep', jest.fn())).toBe(false);
+    expect(lastPayload()).toEqual({ message: TAKE_OFF_SYNCING_MESSAGE });
+    expect(TAKE_OFF_SYNCING_MESSAGE).toBe('Still syncing this visit. Try again in a moment.');
+    expect(jest.requireMock('./sync').syncPendingMedications).not.toHaveBeenCalled();
     expect(mockUndo).not.toHaveBeenCalled();
   });
 
   it('a course that never held the marker keeps its Undo, which restores no origin', async () => {
-    mockKeep.mockResolvedValue({ took: true, origin: null, originKnown: true });
+    mockKeep.mockResolvedValue({ status: 'took', origin: null });
     mockUndo.mockResolvedValue(true);
     await takeItemOffVisit(COURSE, 'v-sep', jest.fn());
     await lastPayload().onAction?.();
@@ -59,7 +60,7 @@ describe('takeItemOffVisit (CUL-3089)', () => {
   });
 
   it('an item already off says so, with no Undo', async () => {
-    mockKeep.mockResolvedValue({ took: false, origin: null, originKnown: true });
+    mockKeep.mockResolvedValue({ status: 'gone' });
     expect(await takeItemOffVisit(COURSE, 'v-sep', jest.fn())).toBe(false);
     expect(lastPayload()).toEqual({ message: 'Prednisolone was already off this visit.' });
   });

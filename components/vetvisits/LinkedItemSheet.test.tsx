@@ -26,7 +26,7 @@ jest.mock('../../lib/vetVisits', () => {
     undoTakeOff: (...a: unknown[]) => mockUndo(...a),
     // CUL-3089: the take off and its origin read are one compare-and-set; these suites drive
     // only whether it took (the origin cases are lib/visitLinkActions.test.ts).
-    takeOffVisitKeepingOrigin: async (...a: unknown[]) => ({ took: await mockTakeOff(...a), origin: null, originKnown: true }),
+    takeOffVisitKeepingOrigin: async (...a: unknown[]) => ((await mockTakeOff(...a)) ? { status: 'took', origin: null } : { status: 'gone' }),
   };
 });
 const mockPushMeds = jest.fn(async () => undefined);
