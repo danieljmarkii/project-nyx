@@ -798,8 +798,7 @@ Deno.test('the rescreen cuts the phone, web and price shapes CUL-3078 lists; the
     ['Call if over 103.5 (91) 234 56 78 days', 'Call if over 103.5 [removed: check the paper] days'],
     ['103.5 - 91 234 56 78', '103.5 - [removed: check the paper]'], ['+44.20 7946 0958', '+44.20 [removed: check the paper]'],
     // Web addresses written with a broken, spaced or spelled-out dot, a path, or a capitals ending.
-    ['see happypaws. vet', 'see [removed: check the paper]'], ['see happypaws .io', 'see [removed: check the paper]'],
-    ['see happypaws. co', 'see [removed: check the paper]'], ['see happypaws·com', 'see [removed: check the paper]'],
+    ['see happypaws·com', 'see [removed: check the paper]'],
     ['see happypaws•com', 'see [removed: check the paper]'], ['see happypaws dot com', 'see [removed: check the paper]'],
     ['see happypaws.me/book', 'see [removed: check the paper]'], ['see happypaws.it/book', 'see [removed: check the paper]'],
     ['see HAPPYPAWS.FR', 'see [removed: check the paper]'], ['see happypaws.FR', 'see [removed: check the paper]'],
@@ -822,6 +821,9 @@ Deno.test('the rescreen cuts the phone, web and price shapes CUL-3078 lists; the
     'Exam 85.50', 'Payment if not received by Friday: 85.00', 'Cost: 45.5', 'Charge 30 (45.50 kg)',
     // A whole number before a bracketed conversion (CUL-3077's residual), and an extension.
     '5551 (234.56)', '91234 (567.89)', '12345 (123.45)', '47 (412.34) ext 5678',
+    // A spaced ".vet", ".io" or ".co": at a quote's end it reads like "stops eating. vet" (adversarial pass 2).
+    'see happypaws. vet', 'see happypaws .io', 'see happypaws. co',
+    // A small-step run after a verb label is a phone, so this schedule goes; listed for the PM.
     // The three shapes the PM ruled kept on 2026-12-09.
     'Call 24hr.zz/x', 'see happypaws.de', 'happypaws. net or call',
   ]) {
@@ -872,4 +874,19 @@ Deno.test('rescreen adversarial pass 1 · a schedule after a verb, a date, a lab
   }
   // An opening bracket left alone by a cut goes with it.
   assertEquals(redactFile('Call (555) 123-4567 24 h if bleeding'), 'Call [removed: check the paper] 24 h if bleeding')
+})
+
+Deno.test('rescreen review pass 2 · a quote ending in a sentence, an hours schedule and a gram conversion keep their words; a card and a long multiples run are cut (CUL-3087)', () => {
+  for (const q of [
+    'Call if she stops eating. vet', 'Call if she stops eating. co', 'Si deja de comer, llame. vet',
+    'Call at 12, 24, 36, 48, 72 hours to report appetite', 'Llame 12, 24, 36, 48, 72 horas después',
+    '5-6 lb (2268 2722 g); call if she loses more', '4-5 lb (1814 2268 g)',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+  for (const q of ['weight 4111 1111 1111 1111', 'Call 125 250 375 500 hours', 'Call 111 222 333 444 hours', '1234 5678 units']) {
+    assert(screensFile(q), q)
+    assert(!/\d/.test(redactFile(q).replace(/ hours| units/, '')), `${q} => ${redactFile(q)}`)
+  }
 })

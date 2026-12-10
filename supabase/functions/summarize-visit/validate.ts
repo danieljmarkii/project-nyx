@@ -260,11 +260,9 @@ const SPACED_ENDINGS: readonly RegExp[] = [
   /(?<=[a-z0-9_-])\.\s(?=(?:COM|NET|ORG)\b(?!\s+[A-Za-z]))/g,
   /(?<=[A-Za-z0-9_\u0000-])\s\.\s?(?=(?:com|org|net)\b)/g,
   /(?<=[A-Za-z0-9_-])\s?(?:[。．｡]|\[\.\]|\(\.\)|\[dot\]|\(dot\))\s?(?=[A-Za-z0-9])/gi,
-  // CUL-3078: "vet", "io" and "co" after a broken dot only at the quote's end ("happypaws. vet"), since
-  // "seen. vet said", "not eating. vet: Dr Lee" and "stopped. co-amoxiclav" are sentences; a middle dot or a bullet glued between a
-  // label and a hard ending ("happypaws·com"), never one with spaces, which is a list; "dot com" in words.
-  /(?<=[a-z0-9_-])\s?\.\s(?=(?:vet|io|co)\s*$)/g,
-  /(?<=[a-z0-9_-])\s\.(?=(?:vet|io|co)\s*$)/g,
+  // CUL-3078: a middle dot or a bullet glued between a label and a hard ending ("happypaws·com"), never one
+  // with spaces, which is a list; "dot com" in words. A spaced ".vet", ".io" or ".co" is the residual: at
+  // a quote's end it cannot be told from "Call if she stops eating. vet" (adversarial pass 2).
   new RegExp(`(?<=[A-Za-z0-9_-])[·•](?=(?:${HARD_ENDINGS.join('|')})\\b)`, 'gi'),
   /(?<=[A-Za-z0-9_-])\s+(?:dot|DOT)\s+(?=(?:com|net|org|vet|io|co)\b)/g,
 ]
@@ -334,7 +332,7 @@ const MEASURE_RUN = new RegExp(`^(?:${RANGE}|${REAL_RANGE}\\s*\\(\\s*${RANGE}(?:
 // Decimals joined by a bar, a middle dot or spaces ("103.5 104.0 105.0 F") ("103.5 | 104.0 | 105.0", "103.5\u00b7104.0").
 const MEASURE_LIST = /^\d{1,5}[.,]\d{1,3}(?:(?:\s*[|\u00b7_]\s*|\s+)\d{1,5}[.,]\d{1,3})+$/
 /** Where in `before` the held span starts; null leaves the measure to the phone screen. */
-function measureHold(m: string, before: string, plus = false): number | null {
+function measureHold(m: string, before: string, plus = false, bracketed = false): number | null {
   const joined = before + (/^\d+(?:[.,]\d+)?/.exec(m)?.[0] ?? '')
   // A schedule or a taper is held before any phone shape is read in it: "24 48 72 96 120 hours" is a
   // phone's length and grouping (CUL-3087). A "+" before seven digits or more is a phone, whatever joins
@@ -342,7 +340,8 @@ function measureHold(m: string, before: string, plus = false): number | null {
   if (STEP_LIST_HOLD && holdsStepList(joined, plus)) return 0
   if (plus && joined.replace(/\D/g, '').length >= 7) return null
   // Two groups of four joined by a space are a card's, never a range ("1234 5678 units": privacy pass 1).
-  if (/^\d{4}\s+\d{4}$/.test(joined) && !isRoundLadder(joined.split(/\s+/))) return null
+  // Inside a bracket they are a conversion ("5-6 lb (2268 2722 g)": adversarial pass 2).
+  if (!bracketed && /^\d{4}\s+\d{4}$/.test(joined) && !isRoundLadder(joined.split(/\s+/))) return null
   const win = phoneWindow(joined)
   if (win) {
     if (win.end > before.length) return null
@@ -366,14 +365,17 @@ function measureHold(m: string, before: string, plus = false): number | null {
 export const STEP_LIST_HOLD = true
 /** Whether a run before a unit is a schedule to hold; `plus` is a "+" right before the run. */
 export const holdsStepList = (run: string, plus: boolean) => !plus && isStepList(run)
-/** A schedule whose numbers are all multiples of the smallest ("6, 12, 24, 48", "24 48 72 96"). */
-function isMultiplesSchedule(run: string): boolean {
-  if (!isStepList(run)) return false
+/** A time to call: a schedule whose numbers are all multiples of the smallest and no more than a week of
+ *  hours ("6, 12, 24, 48", "24 48 72 96"); "Call 125 250 375 500 hours" is a phone (privacy pass 2).
+ *  With hours after it, ten digits or more need no round group ("12, 24, 36, 48, 72 hours": adversarial
+ *  pass 2). */
+function isMultiplesSchedule(run: string, hours: boolean): boolean {
   const n = run.split(/\D+/).filter(Boolean).map(Number)
+  if (Math.max(...n) > 168 || !isStepList(run, hours)) return false
   const least = Math.min(...n)
   return least >= 2 && n.every((v) => v % least === 0)
 }
-function isStepList(run: string): boolean {
+function isStepList(run: string, hours = false): boolean {
   if (!/^\d{1,3}(?:(?:\s*,\s*|\s+|\s*[-–]\s*)\d{1,3}){2,}$/.test(run)) return false
   const seps = run.split(/\d+/).slice(1, -1).map((s) => s.replace(/\s+/g, ' '))
   if (!seps.every((s) => s === seps[0])) return false
@@ -388,7 +390,7 @@ function isStepList(run: string): boolean {
   // "111 222 333 444" and "101 202 303 404 505" are phones (privacy pass 1).
   const least = Math.min(...n)
   const groups = run.split(/\D+/)
-  if (groups.join('').length >= 10 && !groups.some((g) => g.endsWith('0'))) return false
+  if (!hours && groups.join('').length >= 10 && !groups.some((g) => g.endsWith('0'))) return false
   return least >= 2 && n.every((v) => v % least === 0)
 }
 // Ten digits or more, in groups of two or more (a leading country code may be one digit), the
@@ -539,7 +541,7 @@ function labelledPhones(quote: string): string {
     // After a verb ("call", "phone", "llame"), a schedule in multiples is a time to call ("Call at 6,
     // 12, 24, 48 and 72 hours"): adversarial pass 1. A small-step run stays a phone ("Ring 99 98 97 96
     // days"), and a noun label ("Tel", "Tlf", "Fax") always names a phone.
-    if (/^(?:call|ring|phone|text|sms|llam|ll[aá]m)/i.test(m[0]) && isMultiplesSchedule(run)) continue
+    if (/^(?:call|ring|phone|text|sms|llam|ll[aá]m)/i.test(m[0]) && isMultiplesSchedule(run, /^\s*(?:h|hrs?|hours?|horas?)\b/i.test(quote.slice(s + run.length)))) continue
     // A phone inside the run is cut to its end, so a dose after it stays ("Call 555-123-4567 250 mg").
     const win = phoneWindow(run)
     const end = win && !/^[.,]\d/.test(run.slice(win.end)) ? win.end : run.length
@@ -574,6 +576,8 @@ function anchoredNumbers(text: string, hold: (s: string) => string): string {
     if (rest) {
       const digits = rest.replace(/\D/g, '')
       if (digits.length < 7 || (/^\d{3}$/.test(num) && /^\d{7}$/.test(digits))) return whole
+      // A group of four before more groups of four is a card's first group (privacy pass 2).
+      if (/^\d{4}$/.test(num) && /^\d{4}(?:\D|$)/.test(rest)) return whole
     }
     // Money touching it makes it a price ("Deposit $150 or more", "Cost 45.00 or more", "Price up to
     // 45,00 €"): privacy pass 1. A money word with a clinical word between keeps the threshold ("total
@@ -602,7 +606,8 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     // ("+   47 48 49 50 51 days", "+-47 …": privacy pass 2).
     let runStart = off - before.length
     while (runStart > 0 && RUN_CHAR.test(quote[runStart - 1]) && !/\d/.test(quote[runStart - 1])) runStart--
-    const from = measureHold(m[0], before, quote.slice(runStart, off - before.length).includes('+'))
+    const gap = quote.slice(runStart, off - before.length)
+    const from = measureHold(m[0], before, gap.includes('+'), /\(\s*$/.test(quote.slice(0, off - before.length)))
     if (from === null) continue
     const start = Math.max(at, off - before.length + from)
     text += quote.slice(at, start) + hold(quote.slice(start, off + m[0].length))
