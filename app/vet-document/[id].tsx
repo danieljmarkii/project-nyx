@@ -328,9 +328,8 @@ export default function VetDocumentDetailScreen() {
   // recovered by adding to the existing group, never by delete-and-recapture. Offered
   // only while a PHOTO is on screen (CUL-3075): a PDF is one file of its own (§4.4), so
   // the ⋯ item is absent while a PDF is on screen. The page joins the photo it was added to
-  // (CUL-3084, PM ruling A): in a photo-then-PDF entry it reads with that photo, never after
-  // the PDF as a second "Photo" row. No other page is rewritten to make room: see
-  // joinPageIndex below.
+  // where it can, and is otherwise named apart from it (CUL-3084, PM rulings A then c). No
+  // other page is rewritten to make room: see joinPageIndex below.
   //
   // Camera only, matching the saved-moment append and the "snap the page you missed"
   // moment this exists for. The menu stays OPEN across the picker for the same iOS
@@ -368,7 +367,7 @@ export default function VetDocumentDetailScreen() {
         kind: detail.kind,
         title: detail.untitled ? null : detail.title,
         notes: detail.notes,
-      }), joinAt.shared);
+      }), joinAt.after);
       await insertVetDocumentRows(built);
       const doc = await load();
       // The new page is put on screen, so the owner sees where it went.
@@ -984,38 +983,44 @@ const styles = StyleSheet.create({
 });
 
 /** A file id from the route, or null. */
-// Where a page added to the photo on screen is saved (CUL-3084, PM ruling A).
+// Where a page added to the photo on screen is saved (CUL-3084, PM rulings A then c).
 //
 // Every reader orders an entry's pages by (page_index, created_at, id): this screen's query and
-// summarize-visit's sources.ts alike. So a new page that takes the photo's LAST page_index sorts
-// straight after that page (it was added later) and before the next file, which sits at a higher
-// index: it joins the photo with no other row rewritten. Renumbering the PDF behind it would write
-// rows on every device for no visible gain, and migration 044 left (group, page_index) non-unique
-// on purpose. The photo at the entry's end takes max + 1, as it always has. When the next file
-// already shares the photo's last index (a regrouped entry), a tie would sort the page after that
-// file, so the page goes to the end instead: never inside another file.
+// summarize-visit's sources.ts alike. So a new page that takes the photo's LAST page_index, stamped
+// after that page, sorts straight after it and before the next file when that file sits at a
+// higher index: it joins the photo with no other row rewritten (renumbering was ruled out, and
+// migration 044 left (group, page_index) non-unique on purpose). The photo at the entry's end
+// takes max + 1, as it always has.
+//
+// The tie: every PDF is saved at page_index 0, so a regrouped photo-then-PDF entry has the PDF on
+// the photo's index, and a page added later would sort after the PDF. It goes to the entry's end
+// instead, never inside a PDF, and entryFiles numbers the photo runs ("Photo 1", "Photo 2"), so it
+// is named apart from the photo it was added to (ruling c). Where the entry already ends in
+// another photo, it joins that one, under that photo's own number.
 function joinPageIndex(
   pages: readonly VetDocumentPage[],
   run: { start: number; count: number } | null,
-): { pageIndex: number; shared: boolean } {
-  const end = { pageIndex: Math.max(...pages.map((p) => p.pageIndex)) + 1, shared: false };
+): { pageIndex: number; after: string | null } {
+  const end = { pageIndex: Math.max(...pages.map((p) => p.pageIndex)) + 1, after: null };
   if (!run) return end;
   const last = pages[run.start + run.count - 1];
   const next = pages[run.start + run.count];
   if (!last || !next || next.pageIndex <= last.pageIndex) return end;
-  return { pageIndex: last.pageIndex, shared: true };
+  return { pageIndex: last.pageIndex, after: last.createdAt };
 }
 
-// A shared index leaves created_at to order the new pages, so each is stamped a millisecond after
-// the one before it, in the order picked. The camera hands back one page today; this keeps two in
-// order if it ever hands back more.
+// A shared index leaves created_at to order the pages, so each new page is stamped after the
+// photo's last page even when this phone's clock runs behind the one that stamped it, and a
+// millisecond after the new page before it. The camera hands back one page today; this keeps two
+// in order if it ever hands back more.
 function joinedRows<T extends { page_index: number; created_at: string; updated_at: string }>(
   rows: T[],
-  shared: boolean,
+  after: string | null,
 ): T[] {
-  if (!shared) return rows;
+  if (after === null || rows.length === 0) return rows;
+  const base = Math.max(new Date(rows[0].created_at).getTime(), new Date(after).getTime() + 1);
   return rows.map((r, i) => {
-    const at = new Date(new Date(r.created_at).getTime() + i).toISOString();
+    const at = new Date(base + i).toISOString();
     return { ...r, page_index: rows[0].page_index, created_at: at, updated_at: at };
   });
 }

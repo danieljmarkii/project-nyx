@@ -814,11 +814,22 @@ describe('entryFiles — the rows of Files in this entry', () => {
     const rows = [photo('a', 0), photo('b', 1), pdf('c', 2), pdf('d', 3), photo('e', 4)];
     const files = entryFiles(buildVetDocumentDetail(rows, now)!.pages);
     expect(files.map((f) => [f.label, f.start, f.count])).toEqual([
-      ['Photo · 2 pages', 0, 2], ['PDF 1', 2, 1], ['PDF 2', 3, 1], ['Photo', 4, 1],
+      ['Photo 1 · 2 pages', 0, 2], ['PDF 1', 2, 1], ['PDF 2', 3, 1], ['Photo 2', 4, 1],
     ]);
     // Every page belongs to exactly one file, and the file is found from any of its pages.
     expect([0, 1, 2, 3, 4].map((i) => entryFileAt(files, i)?.start)).toEqual([0, 0, 2, 3, 4]);
     expect(entryFileAt(files, 5)).toBeNull();
+  });
+
+  // CUL-3084 (PM ruling c): two photo runs never read the same.
+  it('a photo, a PDF, then a photo: the photos are Photo 1 and Photo 2, and the lone PDF takes no number', () => {
+    expect(shape([photo('a', 0), pdf('b', 1), photo('c', 2)])).toEqual([
+      ['Photo 1', 0, 1, false], ['PDF', 1, 1, true], ['Photo 2', 2, 1, false],
+    ]);
+    // A PDF between two photo runs keeps them two files; the run length rides after the number.
+    expect(shape([pdf('a', 0), photo('b', 1), photo('c', 2), pdf('d', 3), photo('e', 4)]).map((f) => f[0])).toEqual([
+      'PDF 1', 'Photo 1 · 2 pages', 'PDF 2', 'Photo 2',
+    ]);
   });
 
   it('a row names the file by its own filename, and a photo by its day', () => {
