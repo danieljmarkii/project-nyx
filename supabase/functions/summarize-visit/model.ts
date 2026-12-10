@@ -2,7 +2,7 @@
 // clinical-guardrails Pattern 4: the prompt is layer one, never the only layer).
 //
 // One request, `tool_choice` forced to `sort_visit`. The tool's schema is closed: a line
-// is a kind from four, a source from two, a verbatim quote, an optional verbatim medicine
+// is a kind from five, a source from two, a verbatim quote, an optional verbatim medicine
 // name and a file index. There is no prose field anywhere in the schema, so the model has
 // nowhere to write a reassurance, a cause, a dose sum or advice (I1, clinical brief §B).
 // `file_text` is a plain transcription of each photo, used only by I4's scan (scan.ts)
@@ -53,12 +53,13 @@ export const SORT_TOOL = {
           properties: {
             kind: {
               type: 'string',
-              enum: ['found', 'decided', 'call', 'opinion'],
+              enum: ['found', 'decided', 'call', 'opinion', 'concern'],
               description:
                 'found = something the owner noted the vet observed at this visit. ' +
                 'decided = a treatment, plan or instruction the owner noted the vet gave at this visit. ' +
                 'call = a condition under which the owner should call, come back, or seek care. ' +
-                'opinion = the owner noting the vet\'s view or level of concern about something (notes only).',
+                'opinion = the owner noting the vet\'s view or level of concern about something (notes only). ' +
+                'concern = the owner\'s own reason for the visit: what they wanted to raise, worried about or saw before it (notes only).',
             },
             source: { type: 'string', enum: ['notes', 'file'] },
             quote: {
@@ -104,6 +105,7 @@ export const SYSTEM_PROMPT = [
   '(7) For medicine, give the name only as it appears inside that quote. Do not add a medicine that is not named in the quote.',
   '(8) For each photo, put every word you can read in file_text, in reading order, even words you do not use in a line.',
   '(9) Some files are shown as pages ("File 2, page 3"). A line from one of them gives its page. A page may be shown in overlapping pieces ("piece 1 of 4"): they are parts of one page, read them together, and copy a line once even when two pieces both show it. Give file_text once per page, with its page number.',
+  '(10) concern is the owner\'s own reason for the visit: a worry, a question or something they saw before it, in their words. A concern is never found or decided, and is only ever from the notes. Copy it; never restate it.',
 ].join('\n')
 
 /** A photo is one picture; a PDF page is one picture, or several overlapping pieces. */

@@ -18,6 +18,11 @@
 //     takes in a following caveat sentence (text.ts). The model cannot cut a caveat off.
 //   * `opinion` comes only from the notes: a recorded opinion is what the OWNER noted the
 //     vet said (R8). A file cannot carry one into "You noted".
+//   * `concern` (CUL-3098) is the owner's own reason for the visit, from the notes only: a
+//     file's words were never the owner's, so a file concern is dropped. Its span is widened
+//     to whole sentences like a call's, so a cut fragment of a worry ("seem to be helping"
+//     out of "Zyrtec doesn't seem to be helping") never reads as its opposite. It never
+//     carries a medicine label, so a worry never opens or fills a gap.
 //   * `medicine` must be a verbatim span inside its own quote, so a gap slot is only ever
 //     filled by words about that medicine (§4.2 item 7). It is stored as the line's
 //     `label`, the exact slice of the notes, so 129's triggers track it like the quote.
@@ -32,13 +37,13 @@
 import { scanCallConditions } from './scan.ts'
 import { sentenceEnd, sentenceStart, widen } from './text.ts'
 
-export const LINE_KINDS = ['found', 'decided', 'call', 'opinion'] as const
+export const LINE_KINDS = ['found', 'decided', 'call', 'opinion', 'concern'] as const
 export type ModelKind = typeof LINE_KINDS[number]
 
 /** A stored line: exactly migration 129's closed key set, nothing else. */
 export interface StoredLine {
   source: 'notes' | 'question' | 'file'
-  kind: 'call' | 'found' | 'decided' | 'question' | 'answer' | 'opinion' | 'file'
+  kind: 'call' | 'found' | 'decided' | 'question' | 'answer' | 'opinion' | 'file' | 'concern'
   quote: string
   label?: string
   start?: number
@@ -64,6 +69,7 @@ export type DropReason =
   | 'file_unknown'
   | 'file_screened'
   | 'opinion_from_file'
+  | 'concern_from_file'
   | 'duplicate'
   | 'over_limit'
   | 'hearsay'
@@ -961,7 +967,7 @@ export function validateModelOutput(
       if (at < 0) { bump(out.dropped, 'quote_unfound'); continue }
       let start = at
       let end = at + quote.length
-      if (kind === 'call' || kind === 'opinion') {
+      if (kind === 'call' || kind === 'opinion' || kind === 'concern') {
         const w = widen(notes, start, end, kind === 'opinion')
         // A widened span past the cap falls back to the clause around the words the model
         // pointed at (back to the last comma, colon or semicolon, on to the sentence end),
@@ -990,7 +996,7 @@ export function validateModelOutput(
         continue
       }
       line = { source: 'notes', kind: kind as ModelKind, quote: span, start, end }
-      const med = r.medicine
+      const med = kind === 'concern' ? undefined : r.medicine
       if (typeof med === 'string' && med.trim().length >= MIN_LABEL && med.length <= MAX_LABEL) {
         const i = span.toLowerCase().indexOf(med.toLowerCase())
         if (i >= 0) {
@@ -1002,6 +1008,7 @@ export function validateModelOutput(
       }
     } else {
       if (kind === 'opinion') { bump(out.dropped, 'opinion_from_file'); continue }
+      if (kind === 'concern') { bump(out.dropped, 'concern_from_file'); continue }
       const f = typeof r.file === 'number' ? fileByIndex.get(r.file) : undefined
       if (!f) { bump(out.dropped, 'file_unknown'); continue }
       // A line from a PDF names a page that was read, or it is dropped: a pointer to a page

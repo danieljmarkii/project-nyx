@@ -981,3 +981,10 @@ Deno.test('CUL-3083 — later visits WITH a summary never count toward the limit
   assert.ok(!r.notes.some((n) => n.includes("didn't check")), JSON.stringify(r.notes))
   assert.equal((r.pointers ?? []).filter((p) => p.opens === 'visit').length, MAX_LATER_SCAN)
 })
+
+Deno.test('projectLines — a concern line (the owner\'s own worry, CUL-3098) never reaches Ask, and is counted withheld', () => {
+  const worry = 'Vomiting continues on rabbit only.'
+  const p = projectLines([{ source: 'notes', kind: 'concern', quote: worry, start: 0, end: worry.length }], SEP)
+  assert.deepEqual([...p.calls, ...p.lines], [])
+  assert.equal(p.withheld, 1)
+})

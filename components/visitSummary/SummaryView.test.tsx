@@ -4,7 +4,7 @@
 import { fireEvent, render } from '@testing-library/react-native';
 import { SummaryHero, SummaryView } from './SummaryView';
 import { emptyVisitFixture, notesLeftOutFixture, SEP16_NOTES, summaryFixture } from './fixtures.testutil';
-import { findQuoteSpan, type OpenedLine } from '../../lib/visitSummaryModel';
+import { decodeResponse, findQuoteSpan, type OpenedLine } from '../../lib/visitSummaryModel';
 
 describe('SummaryView', () => {
   it('acceptance 4: every drawn line is a button that opens its own source, and its words are found there', () => {
@@ -65,6 +65,43 @@ describe('SummaryView', () => {
     expect(queryByTestId('summary-section-decided')).toBeNull();
     fireEvent.press(getByTestId('summary-add-notes'));
     expect(onAddNotes).toHaveBeenCalled();
+  });
+
+  it('E2 with the owner\'s reasons (CUL-3098): What you went in with, counted, each line opening its words in the notes', () => {
+    const notes = 'Vomiting continues on rabbit only. Zyrtec doesn\'t seem to be helping.';
+    const worry = 'Vomiting continues on rabbit only.';
+    const onOpenLine = jest.fn();
+    const { getByLabelText, getByTestId, queryByTestId } = render(
+      <SummaryView
+        summary={{ ...emptyVisitFixture(), wentInWith: [{ text: worry, pointer: { source: 'notes', start: 0, end: worry.length } }] }}
+        onOpenLine={onOpenLine}
+        onDelete={jest.fn()}
+      />,
+    );
+    expect(getByTestId('summary-empty')).toBeTruthy();
+    expect(getByLabelText('What you went in with, 1')).toBeTruthy();
+    expect(queryByTestId('summary-section-found')).toBeNull();
+    expect(queryByTestId('summary-section-decided')).toBeNull();
+    fireEvent.press(getByTestId('summary-line-went-in-with-0'));
+    const opened = onOpenLine.mock.calls[0][0] as OpenedLine;
+    expect(opened.heading).toBe('What you went in with');
+    expect(opened.pointer.source === 'notes' && notes.slice(opened.pointer.start, opened.pointer.end)).toBe(worry);
+  });
+
+  it('E2 from an older server or stored answer, no wentInWith: decodes and draws exactly as before', () => {
+    const { wentInWith: _absent, ...older } = { ...emptyVisitFixture(), wentInWith: undefined };
+    const decoded = decodeResponse({ ok: true, summary: older });
+    expect(decoded.kind).toBe('summary');
+    const { queryByTestId, getByTestId } = render(
+      <SummaryView summary={decoded.kind === 'summary' ? decoded.summary : emptyVisitFixture()} onOpenLine={jest.fn()} onDelete={jest.fn()} />,
+    );
+    expect(getByTestId('summary-empty')).toBeTruthy();
+    expect(queryByTestId('summary-section-went-in-with')).toBeNull();
+  });
+
+  it('a malformed wentInWith fails the summary whole, never drawn in part', () => {
+    expect(decodeResponse({ ok: true, summary: { ...emptyVisitFixture(), wentInWith: [{ text: 'x' }] } }).kind).toBe('failed');
+    expect(decodeResponse({ ok: true, summary: { ...emptyVisitFixture(), wentInWith: 'Vomiting' } }).kind).toBe('failed');
   });
 
   it('E9 notes left out: no empty line, the scan line still names the call words and opens them', () => {

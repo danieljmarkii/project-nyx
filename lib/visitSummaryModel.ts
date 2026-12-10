@@ -30,6 +30,9 @@ export interface DrawnSummary {
    *  print, a form box, a note). Absent from an older server. */
   files: { group_id: string; title: string; lines: SummaryLine[]; notes?: string[] }[];
   noted: SummaryLine[];
+  /** The owner's own reasons for the visit, quoted from the notes (CUL-3098), drawn only beside
+   *  the empty line. Absent from an older server or an older stored answer. */
+  wentInWith?: SummaryLine[];
   /** `pagesNotRead`: a long PDF's pages past 10 (CUL-3029), absent from an older server. */
   gaps: { heading: string; items: string[]; leftOut: string[]; pagesNotRead?: string[]; end: string } | null;
   footer: string;
@@ -137,6 +140,8 @@ export function decodeSummary(v: unknown): DrawnSummary | null {
   const decided = lines(v.decided);
   const noted = lines(v.noted);
   if (!calls || !found || !decided || !noted) return null;
+  // Optional, so a summary from before CUL-3098 decodes; present and malformed fails like any line list.
+  if (v.wentInWith !== undefined && lines(v.wentInWith) === null) return null;
   if (!Array.isArray(v.scan) || !v.scan.every((s) => isObj(s) && typeof s.text === 'string')) return null;
   if (!Array.isArray(v.tally) || !v.tally.every((t) => isObj(t) && typeof t.key === 'string' && typeof t.count === 'number')) return null;
   if (!Array.isArray(v.questions) || !v.questions.every((q) => isObj(q) && typeof q.text === 'string' && typeof q.answer === 'string' && isPointer(q.pointer))) return null;
