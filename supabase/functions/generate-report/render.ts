@@ -11585,6 +11585,11 @@ interface ConfounderRow {
   /** The food's ingredient panel WAS captured. Rung 3 then means "read, and nothing
    *  in it is outside the trial diet" — not "we never looked" (#6). */
   panelWasRead: boolean
+  /** CUL-2814 (QUIET) — every member's off-diet foods have a COMPLETE protein set on file
+   *  (`mayClaimCompleteProteinSet`) and no member is a bowl with a food missing from the record.
+   *  The second conjunct of the clean-label sentence: `panelWasRead` is only "some protein is on
+   *  file". AND-folded like `panelWasRead`; absent on a stored copy counts as not complete. */
+  labelComplete: boolean
   /** B-529/R7(c) — the antigen arm was consulted for EVERY member of this row.
    *  False disqualifies the affirmative rung-3 reason: `panelWasRead` says a
    *  label existed, this says something actually compared it. Folded with AND
@@ -11633,6 +11638,7 @@ function groupConfounders(conf: ConfounderExposure[]): ConfounderRow[] {
         rung: c.rung ?? null,
         symptomInChallengeWindow: c.symptomInChallengeWindow ?? false,
         panelWasRead: c.panelWasRead ?? false,
+        labelComplete: c.labelComplete === true,
         attributionChecked: c.attributionChecked ?? true,
         permittedLaterFrom: c.permittedLaterFrom ?? null,
       })
@@ -11662,7 +11668,7 @@ function groupConfounders(conf: ConfounderExposure[]): ConfounderRow[] {
     // stop reconciling. Keying on it splits the row, which is what both surfaces need.
     const key = `${cat}||${c.foodLabel ?? ''}||${c.primaryProtein ?? ''}||${c.proteinSet.proteins.join(',')}|${
       c.proteinSet.complete ? 'c' : 'i'
-    }|${c.rung ?? ''}|${c.permittedLaterFrom ?? ''}|${bowlIntake ?? ''}`
+    }|${c.rung ?? ''}|${c.permittedLaterFrom ?? ''}|${bowlIntake ?? ''}|${c.labelComplete === true ? 'L' : ''}`
     let g = groups.get(key)
     if (!g) {
       g = {
@@ -11677,6 +11683,7 @@ function groupConfounders(conf: ConfounderExposure[]): ConfounderRow[] {
         lastDay: day,
         rung: c.rung ?? null,
         panelWasRead: c.panelWasRead ?? false,
+        labelComplete: c.labelComplete === true,
         attributionChecked: true,
         permittedLaterFrom: c.permittedLaterFrom ?? null,
         // ANY member is enough to mark the row: the marker means "at least one of
@@ -11698,6 +11705,8 @@ function groupConfounders(conf: ConfounderExposure[]): ConfounderRow[] {
     // on which was logged first. Same data, different sentence, decided by log
     // order. A row may claim a label was read only if every member's was.
     if (c.panelWasRead !== true) g.panelWasRead = false
+    // CUL-2814: the same AND, for the same sentence.
+    if (c.labelComplete !== true) g.labelComplete = false
     if (g.firstDay === null || (day && day < g.firstDay)) g.firstDay = day
     if (g.lastDay === null || (day && day > g.lastDay)) g.lastDay = day
   }
@@ -11771,11 +11780,17 @@ function confounderRowHtml(
               // whose whole job is naming which check placed the row here started
               // asserting a check that never ran. Worse, both strings appeared in
               // ONE report for the same chew on different dates.
+              // CUL-2814 (QUIET): the clean-label sentence also needs every off-diet food's protein
+              // set COMPLETE (a captured list read with confidence) and the bowl's record whole.
+              // `panelWasRead` alone is "some protein is on file", which a product name satisfies;
+              // short of complete, the headline's words (CUL-2810), never a clearance.
               !r.attributionChecked
               ? 'Not on the trial&rsquo;s list; not checked against it (see above)'
-              : r.panelWasRead
+              : r.panelWasRead && r.labelComplete
                 ? 'Not on the trial&rsquo;s list; its label carries nothing the trial diet does not'
-                : 'Not on the trial&rsquo;s list; ingredients not read'
+                : r.panelWasRead
+                  ? 'Not on the trial&rsquo;s list; protein content not confirmed'
+                  : 'Not on the trial&rsquo;s list; ingredients not read'
       }</td>`
     : ''
   // The Protein column carries the whole captured set, not the primary alone (§9) — the

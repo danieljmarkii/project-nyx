@@ -9616,3 +9616,49 @@ Deno.test('CUL-747 — on an extended trial the coverage named is the reading th
   assert.ok(!/meals logged on 20 of 28 days/.test(tileText), tileText)
   assert.ok(!/\b7 of 8\b|\b7\s*\/\s*8\b/.test(text(html).replace(/&nbsp;/g, ' ')))
 })
+
+// ── CUL-2814: appendix C's clean-label sentence needs a complete protein set ──────────────
+
+Deno.test('CUL-2814 — appendix C: a name-only duck on a duck trial reads "protein content not confirmed"; a stored copy without the field is never the clearance', () => {
+  const b = base()
+  const row = (o: Partial<ConfounderExposure> & { eventId: string }) =>
+    conf({
+      foodLabel: 'Duck Chew',
+      primaryProtein: 'duck',
+      proteinSet: pset(['duck']),
+      rung: 'unrecognised',
+      antigens: [],
+      panelWasRead: true,
+      attributionChecked: true,
+      permittedLaterFrom: null,
+      ...o,
+    })
+  const whyOf = (c: ConfounderExposure) => {
+    const html = renderReport(
+      base({
+        diet: { ...b.diet, trial: { ...DUCK_TRIAL, proteinSet: pset(['duck'], { complete: true }) } },
+        trial: trialBlockFixture({ startedAt: '2026-05-08', allowedSetUnavailable: false }),
+        provenance: { ...b.provenance, confounders: [c] },
+      }),
+    )
+    const r = appendixCRows(html).find((cells) => cells.some((x) => /Duck Chew/.test(x)))
+    assert.ok(r, 'the row renders')
+    return r!.join(' | ')
+  }
+  const CLEAN = /its label carries nothing the trial diet does not/
+  const UNCONFIRMED = /Not on the trial(’|&rsquo;)s list; protein content not confirmed/
+  // Name-only: some protein on file, no list read.
+  const nameOnly = whyOf(row({ eventId: 'd1', labelComplete: false }))
+  assert.match(nameOnly, UNCONFIRMED)
+  assert.doesNotMatch(nameOnly, CLEAN)
+  // A stored copy from before the field: absent is NOT complete.
+  const stored = whyOf(row({ eventId: 'd2' }))
+  assert.match(stored, UNCONFIRMED)
+  assert.doesNotMatch(stored, CLEAN)
+  // Read and complete: the clean sentence stays where the record carries it.
+  const read = whyOf(row({ eventId: 'd3', proteinSet: pset(['duck'], { complete: true }), labelComplete: true }))
+  assert.match(read, CLEAN)
+  // No protein on file at all keeps its own words.
+  const unread = whyOf(row({ eventId: 'd4', proteinSet: pset([]), primaryProtein: null, panelWasRead: false, labelComplete: false }))
+  assert.match(unread, /Not on the trial(’|&rsquo;)s list; ingredients not read/)
+})
