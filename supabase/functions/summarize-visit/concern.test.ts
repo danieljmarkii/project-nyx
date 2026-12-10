@@ -6,7 +6,7 @@ import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.t
 import { makeHandler } from './index.ts'
 import { DOC, fakeClient, fakeModel, type FakeState, request, scene, VISIT } from './fake.testutil.ts'
 import { COPY, drawSummary } from './draw.ts'
-import { LINE_KINDS, type StoredLine, validateModelOutput } from './validate.ts'
+import { LINE_KINDS, MAX_CONCERNS, type StoredLine, validateModelOutput } from './validate.ts'
 import { SORT_TOOL } from './model.ts'
 import { CODES } from './log.ts'
 import { NOV14_NOTES, SEP16_FAITHFUL, SEP16_NOTES } from './visits.testutil.ts'
@@ -170,6 +170,61 @@ Deno.test('adv D · the line cap never pushes a call out: 81 concerns ahead of a
     { kind: 'call', source: 'notes', quote: call },
   ] }, notes, [])
   assert(v.lines.some((l) => l.kind === 'call' && l.quote === call))
-  assertEquals(v.lines.filter((l) => l.kind !== 'call').length, 80)
-  assertEquals(v.dropped.over_limit, 1)
+  assertEquals(v.lines.filter((l) => l.kind !== 'call').length, MAX_CONCERNS)
+  assertEquals(v.dropped.over_limit, 81 - MAX_CONCERNS)
+})
+
+// Adversarial pass 2 on CUL-3098: each counterexample that broke 9d85c9f.
+Deno.test('adv2 · a concern carrying a reassurance, a result or a settled worry is dropped, with or without a name', () => {
+  for (const notes of [
+    "Worried about her weight, she's fine now.",
+    'Worried about her weight but it turned out to be nothing.',
+    'She stopped eating 2 days ago, X-ray was clear so not worried anymore.',
+    "Vomiting, she mentioned it's just hairballs.",
+    "Vomiting — explained it's hairballs, nothing to worry about.",
+    'Vomiting (veterinary team: benign)',
+    'Not eating for 2 days. Bloodwork normal, all good.',
+  ]) {
+    const v = validateModelOutput({ lines: [{ kind: 'concern', source: 'notes', quote: notes }] }, notes, [])
+    assertEquals(v.lines, [], notes)
+    assertEquals(draw(notes, v.lines).wentInWith, [], notes)
+  }
+})
+
+Deno.test('adv2 · a concern widened across a line break (a heading\'s colon list) is dropped', () => {
+  const notes = 'Reasons for going:\n- not eating since Sunday\n- labs came back normal, nothing to worry about'
+  const v = validateModelOutput({ lines: [{ kind: 'concern', source: 'notes', quote: 'Reasons for going:' }] }, notes, [])
+  assertEquals(v.lines, [])
+})
+
+Deno.test('adv2 · the owner\'s plain intake worry is still kept: a decline is never screened as settled', () => {
+  const notes = "She hasn't eaten in two days."
+  const v = validateModelOutput({ lines: [{ kind: 'concern', source: 'notes', quote: notes }] }, notes, [])
+  assertEquals(v.lines.map((l) => l.quote), [notes])
+})
+
+Deno.test('adv2 · 80 concerns listed ahead of a finding and a plan never push them out', () => {
+  const days = Array.from({ length: 80 }, (_, i) => `Day ${i}: she ate less than half her bowl.`)
+  const found = 'Kidney values up, creatinine 3.1.'
+  const decided = 'Recheck bloods in 2 weeks.'
+  const notes = [...days, found, decided].join('\n')
+  const v = validateModelOutput({ lines: [
+    ...days.map((quote) => ({ kind: 'concern', source: 'notes', quote })),
+    { kind: 'found', source: 'notes', quote: found },
+    { kind: 'decided', source: 'notes', quote: decided },
+  ] }, notes, [])
+  assert(v.lines.some((l) => l.kind === 'found' && l.quote === found))
+  assert(v.lines.some((l) => l.kind === 'decided' && l.quote === decided))
+  assertEquals(v.lines.filter((l) => l.kind === 'concern').length, MAX_CONCERNS)
+  const s = draw(notes, v.lines)
+  assertEquals(s.empty, null)
+  assertEquals(s.wentInWith, [])
+})
+
+Deno.test('adv2 · a malformed item past the cap is counted malformed, never over_limit', () => {
+  const v = validateModelOutput({ lines: [
+    ...Array.from({ length: 80 }, (_, i) => ({ kind: 'found', source: 'notes', quote: `Finding number ${i} here.` })),
+    { kind: 'nonsense', source: 'notes', quote: 'whatever words' },
+  ] }, Array.from({ length: 80 }, (_, i) => `Finding number ${i} here.`).join('\n'), [])
+  assertEquals(v.dropped.malformed, 1)
 })

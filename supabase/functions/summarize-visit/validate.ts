@@ -23,12 +23,14 @@
 //     to whole sentences like a call's, so a cut fragment of a worry ("seem to be helping"
 //     out of "Zyrtec doesn't seem to be helping") never reads as its opposite. It never
 //     carries a medicine label, so a worry never opens or fills a gap. A concern is dropped
-//     whole when its sentence reports what someone said or thought ("but the vet said she's
-//     fine"), or when it sits below a "notes from the visit" heading: widening must never pull
-//     the vet's words, a reassurance above all, under the owner's own heading (adversarial
-//     pass 1 on CUL-3098, A and H).
-//   * The line cap counts every kind but `call`: a call is never pushed out by the lines the
-//     model listed before it (adversarial pass 1 on CUL-3098, D; the cap predates it).
+//     whole (concernScreened) when its sentence reports what someone said or thought, carries
+//     a reassurance, a result or a settled worry, widens across a line break, or sits below a
+//     "notes from the visit" heading: the vet's words, a reassurance above all, never read as
+//     the owner's own reason (adversarial passes 1 and 2 on CUL-3098). Every screen errs
+//     toward dropping, which returns the page to how it read before CUL-3098.
+//   * The line cap counts every kind but `call`, so a call is never pushed out (pass 1, D; the
+//     cap predates it). Concern lines are read last and capped at MAX_CONCERNS, so the owner's
+//     reasons never take a found, decided or call line's place (pass 2).
 //   * `medicine` must be a verbatim span inside its own quote, so a gap slot is only ever
 //     filled by words about that medicine (§4.2 item 7). It is stored as the line's
 //     `label`, the exact slice of the notes, so 129's triggers track it like the quote.
@@ -65,6 +67,8 @@ export const MAX_QUOTE = 2000
 export const MIN_LABEL = 3
 export const MAX_LABEL = 200
 export const MAX_LINES = 80
+/** The owner's reasons drawn under "What you went in with" (CUL-3098). Nov 14 holds five. */
+export const MAX_CONCERNS = 12
 
 export type DropReason =
   | 'malformed'
@@ -953,15 +957,25 @@ export function validateModelOutput(
   const seen = new Set<string>()
   const fileByIndex = new Map(files.map((f) => [f.index, f]))
 
-  for (const item of rawLines) {
+  // Concern lines are read last, under their own cap, so the owner's reasons never take a
+  // found, decided or call line's place (adversarial pass 2 on CUL-3098). The output order is
+  // the notes' order whatever the read order (the sort below).
+  const isConcern = (item: unknown) => asRecord(item)?.kind === 'concern'
+  const ordered = [...rawLines.filter((i) => !isConcern(i)), ...rawLines.filter(isConcern)]
+
+  for (const item of ordered) {
     const r = asRecord(item)
     const kind = r?.kind
     const source = r?.source
     const quoteRaw = r?.quote
-    if (kind !== 'call' && out.lines.filter((l) => l.kind !== 'call').length >= MAX_LINES) { bump(out.dropped, 'over_limit'); continue }
     if (!r || typeof kind !== 'string' || !(LINE_KINDS as readonly string[]).includes(kind) ||
         (source !== 'notes' && source !== 'file') || typeof quoteRaw !== 'string') {
       bump(out.dropped, 'malformed')
+      continue
+    }
+    if ((kind !== 'call' && out.lines.filter((l) => l.kind !== 'call').length >= MAX_LINES) ||
+        (kind === 'concern' && out.lines.filter((l) => l.kind === 'concern').length >= MAX_CONCERNS)) {
+      bump(out.dropped, 'over_limit')
       continue
     }
 
@@ -1002,7 +1016,7 @@ export function validateModelOutput(
         bump(out.dropped, 'hearsay')
         continue
       }
-      if (kind === 'concern' && (CONCERN_ATTRIBUTED.test(span) || afterVisitHeading(notes, start))) {
+      if (kind === 'concern' && concernScreened(notes, span, start, at, at + quote.length)) {
         bump(out.dropped, 'concern_attributed')
         continue
       }
@@ -1131,6 +1145,23 @@ export function afterVisitHeading(notes: string, pos: number): boolean {
  *  it would draw the vet's words, or a reassurance, as the owner's (CUL-3098, adversarial A, H).
  *  Errs toward dropping: a dropped concern loses an owner line, never a warning. */
 export const CONCERN_ATTRIBUTED = /\b(?:vets?|veterinarian|dr|doctor|doc|clinic|nurse|tech|said|says|say|told|tells|tell|thinks?|thought|reckons?|according)\b/i
+
+/** Words that say the worry was answered, settled or found clean: a result, a reassurance or a
+ *  report of one. A concern carrying any is dropped whole, beside FILE_REASSURANCE and
+ *  CONCERN_ATTRIBUTED (adversarial pass 2 on CUL-3098: "X-ray was clear so not worried
+ *  anymore", "turned out to be nothing", "she mentioned it's just hairballs"). Errs toward
+ *  dropping: a dropped concern returns the page to how it read before CUL-3098. "came back" is
+ *  left off: "the cough came back after it ended" is a returning symptom, not a clean result. */
+export const CONCERN_SETTLED = /\b(?:nothing|turned out|ruled out|benign|just|not worried|no longer|any ?more|clear(?:ed)?|explained|mentioned|apparently|per|veterinary|dvm|labs?|blood ?work|x-?rays?|ultrasound|results?|better|improv\w*|resolved|gone|settled|all good|good|great|reassur\w*|relieved)\b/i
+
+/** True when a concern must not be drawn as the owner's own reason (CUL-3098). Widening that
+ *  crossed a line break past the model's own words is dropped too: a heading ending in a colon
+ *  runs on through the list under it, and the list may be the visit's results. */
+export function concernScreened(notes: string, span: string, start: number, quoteStart: number, quoteEnd: number): boolean {
+  const widenedAcrossLine = /\n/.test(notes.slice(start, quoteStart)) || /\n/.test(span.slice(quoteEnd - start))
+  return widenedAcrossLine || CONCERN_ATTRIBUTED.test(span) || FILE_REASSURANCE.test(span) ||
+    CONCERN_SETTLED.test(span) || afterVisitHeading(notes, start)
+}
 
 export interface QuestionRow { id: string; text: string; answer: string | null; asked: boolean }
 
