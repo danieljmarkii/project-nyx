@@ -960,21 +960,24 @@ Deno.test('the rescreen cuts the web, price and phone shapes CUL-3094 lists; CHF
     ['Call if CHF. Fee: CHF 85 due', `Call if CHF. Fee: ${R} due`], ['Fee: R 450', `Fee: ${R}`],
     ['Fee CHF 85 per visit', `Fee ${R} per visit`], ['Fee CHF 85 + VAT', `Fee ${R} + VAT`], ['Fee CHF 1,200', `Fee ${R}`],
     ["Fee CHF 1'200", `Fee ${R}`], ['Fee: Rp 45.000', `Fee: ${R}`], ['Total 45 zł', R],
-    ['Consult fee: Rs 450', `Consult fee: ${R}`], ['Fee ₪ 120', `Fee ${R}`], ['45 zł', R], ['Consult 45,- per visit', `Consult ${R} per visit`],
+    ['Consult fee: Rs 450', `Consult fee: ${R}`], ['Fee ₪ 120', `Fee ${R}`], ['45 zł', R], ['Fee 45,- per visit', `Fee ${R} per visit`],
     // A sign beats a comparison (ruling a on CUL-3093).
     ['₩ 45000 or more', `${R} or more`], ['Price 45,- or more', `Price ${R} or more`],
     // A card's or an account's label takes its number; a unit held after it stays.
-    ['Card ending 4111 or more', `${R} or more`], ['Acct 98765 kg', `${R} kg`], ['Card ending in 4111', R],
+    ['Card ending 4111 or more', `${R} or more`], ['Card ending in 4111', R],
     ['Account no: 12345678', R],
     // Phones: a square-bracket area code, "Ph", an extension, a "+" with spaces after its commas.
     ['Call [555] 123-4567 if worse', `Call ${R} if worse`], ['Call [555]123-4567', `Call ${R}`], ['+1 [555] 123-4567', R],
     ['Ph: 47 48 49 50 51 hours', `Ph: ${R} hours`], ['Ph. 555 123 4567', `Ph. ${R}`], ['PH 555 123 4567', `PH ${R}`],
     ['47 (412.34) ext 5678', `47 (412.34) ${R}`], ['Call 47 (412.34) ext. 5678', `Call ${R}`], ['Call 555-123-4567 ext 12', `Call ${R}`],
-    ['+47, 48, 49, 50, 51', R], ['[555] 123-4567', R],
+    ['+47, 48, 49, 50, 51', R], ['Call +47, 48, 49, 50, 51', `Call ${R}`], ['[555] 123-4567', R],
     // Review pass 1: an account number keeps the dose after it.
     ['Account #55231 - 10 mg meloxicam', `${R} - 10 mg meloxicam`], ['Card ending 4111 3 vomits', `${R} 3 vomits`],
     ['Seizures [3] 555-123-4567', `Seizures [3] ${R}`], ['Glucose [250] 555-123-4567', `Glucose [250] ${R}`],
     ['Visa 2000 mg', `${R} 2000 mg`],
+    // Adversarial pass 2: only the label goes before a unit or a year; a bracket with no phone label stays.
+    ['Account: 12000 IU vitamin', `${R}: 12000 IU vitamin`], ['Visa 2026 recheck', `${R} 2026 recheck`],
+    ['At [120] 555-1234 breaths', `At [120] ${R} breaths`], ['Acct 98765 kg', `${R} 98765 kg`],
   ]) {
     assert(screensFile(q), q)
     assertEquals(redactFile(q), out, q)
@@ -1001,6 +1004,19 @@ Deno.test('the rescreen cuts the web, price and phone shapes CUL-3094 lists; CHF
     'Leg extension 120 degrees, call if less', 'Stifle extension 140 degrees', 'Rehab: passive ext 100 reps', 'Ext 120 mmHg',
     'Venous gas: PH 7.352 7.412', 'PH 7.215, 7.198, 7.301', 'PH 7.2 / 7.25 / 7.31 (3 draws)', 'PH 6, 7, 8, 7, 6, 7, 8',
     'coag.PT/fibrinogen 400', 'clotting.PT/PT-INR 2.5', 'Elevated NT-proBNP.PT normal', 'Pies 2 złamania',
+    // Privacy pass 2: two-digit readings after a "+" with no phone label.
+    'RR +32, 36, 40, 44 call if over 44', 'Glucose change +12, 14, 16, 18',
+    // Adversarial pass 2: a breathing threshold after a fee word with anything but a fee after it, ",-" after
+    // "exam" or "consult", a "+" run with a unit, blood-gas pH shorthand, a Spanish symptom or "pt" before a
+    // slash, a bracketed number before a phone with no phone label, a bracketed dose range.
+    'Fee discussed: CHF 40 breathing rate, come in', 'Fee waived: CHF 40 breathing at home means emergency',
+    'Cost of meds discussed: CHF 40 at night, phone us', 'Cost of Vetmedin discussed: CHF 40 = ER visit',
+    'Price of meds reviewed: CHF 40 per minuto', 'Cost reviewed: CHF 40 durmiendo, acudir a urgencias',
+    'Owner paid attention to RR: CHF 40 at night', 'Payment: CHF 2 stage', 'Exam: 38,- temp', 'Consult: 3,- days of vomiting',
+    'Kitten gained +12, 15, 18, 22 g daily', 'HR +15, 20, 25, 35 bpm after exercise', 'PH 7.21/45/18',
+    'Blood gas PH 7.21/45/18/-5', 'PH 7.2, 7.3, 7.1 (15 min apart)', 'Urine PH 6.5 6.0 7.0 (24 h)',
+    'No come.se/vomita', 'anorexia.se/llamar', 'vomiting.se/come poco', 'sangrado.pt/encías pálidas',
+    'Spoke with owner.pt/vomiting x3', 'No come.se/veterinario', '[300] 250-1000 mg/kg',
   ]) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
@@ -1008,7 +1024,10 @@ Deno.test('the rescreen cuts the web, price and phone shapes CUL-3094 lists; CHF
   // Residuals for the PM, pinned as shown: an all-capitals label before ".EU" or ".PT" with no path
   // ("BLEEDING.PT" is a lab line), a money word with a comparison after (ruling a), and an unlabelled
   // rising comma list (readings, CUL-3092).
-  for (const q of ['HAPPYPAWS.EU', 'VETCARE.PT', 'fee 45 or more', 'Fee CHF 45 or more', '555, 1234, 5678']) {
+  // "Fr." is a catheter's French size ("Total: Fr. 12 catheter"), so a franc after it is a residual too, as is
+  // ",-" after "consult", which opens clinical lines ("Consult: 3,- days of vomiting"). "Acct 98765 kg" (above)
+  // keeps its number: a unit after it reads as a dose.
+  for (const q of ['HAPPYPAWS.EU', 'VETCARE.PT', 'fee 45 or more', 'Fee CHF 45 or more', '555, 1234, 5678', 'Fee Fr. 45', 'Consult 45,- per visit']) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
