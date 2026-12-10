@@ -642,6 +642,21 @@ describe('the take off keeps the origin it cleared for the Undo (CUL-3089)', () 
     expect(row('medications', 'm-pred')).toMatchObject({ vet_visit_id: NOV });
   });
 
+  it('a pending phone whose link moved to another visit reads gone, never syncing, and writes nothing', async () => {
+    mockDb.prepare(`UPDATE medications SET vet_visit_id = ? WHERE id = 'm-pred'`).run(NOV);
+    const before = row('medications', 'm-pred');
+    expect(await takeOffVisitKeepingOrigin('course', 'm-pred', SEP)).toEqual({ status: 'gone' });
+    expect(row('medications', 'm-pred')).toEqual(before);
+  });
+
+  it('a pulled trial saved from a summary is taken off with its marker, and the Undo restores it', async () => {
+    mockDb.prepare(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('diet_trials', ?)`).run(SEEDED_AT);
+    mockDb.prepare(`UPDATE diet_trials SET visit_origin = 'summary_made' WHERE id = ?`).run(TRIAL);
+    expect(await takeOffVisitKeepingOrigin('trial', TRIAL, SEP)).toEqual({ status: 'took', origin: 'summary_made' });
+    expect(await undoTakeOff('trial', TRIAL, SEP, 'summary_made')).toBe(true);
+    expect(row('diet_trials', TRIAL)).toMatchObject({ vet_visit_id: SEP, visit_origin: 'summary_made' });
+  });
+
   it('a trial reads its own table\'s re-pull', async () => {
     seedTrial('t-pending', '2026-09-16', { visit: SEP });
     pulled(); // medications pulled, diet_trials not
