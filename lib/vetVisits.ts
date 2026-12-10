@@ -3003,8 +3003,9 @@ const TAKE_OFF_ORIGIN_TRIES = 3;
  * `initDb` deletes the table's watermark on the launch that adds the column, and the hydrate
  * sets it again only after every row, the origin fill included, has been written. No row
  * means the phone may hold a link without the marker the server holds (CUL-3089 instance 1).
- * It also reads pending before the first pull of an account with no row of this kind on the
- * server; that defers a take off, never loses a marker.
+ * An account with no row of this kind on the server earns the row too: an empty full pull
+ * writes the floor watermark (CUL-3101, `markEmptyFullPull` in lib/sync.ts), since an empty
+ * answer proves there is no server marker to miss. Before that it read pending for good.
  *
  * NOT A PROOF THE PHONE HOLDS THE SERVER'S MARKER once a row exists (adversarial pass 1,
  * B1a/B1b): a re-pull can skip a row (a phone clock ahead, an unsynced row) and still set

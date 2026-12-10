@@ -5017,6 +5017,50 @@ async function visitLinkFillGate(
   return { fill: !Number.isNaN(fetchedMs) && !Number.isNaN(localMs) && fetchedMs === localMs, localUpdatedAt };
 }
 
+/**
+ * The watermark an empty FULL pull leaves (CUL-3101): the floor of time, so the next pull
+ * still asks for every row and `advanceWatermark` lifts it on the first one.
+ */
+export const EMPTY_PULL_WATERMARK = '1970-01-01T00:00:00.000Z';
+
+/**
+ * Record that a full pull of `table` answered, with no rows.
+ *
+ * `advanceWatermark` keeps a null prior on an empty batch, so an account with no row of a
+ * kind on the server never earned a watermark, and `visitOriginPullPending` (lib/vetVisits.ts)
+ * read "the origin re-pull is still pending" for good: every *Take off this visit* refused.
+ * An empty answer to a full pull proves the server holds no row of the kind for this account,
+ * so there is no `visit_origin` the phone could be missing. Only on a full pull (an
+ * incremental one already has a watermark) and only on a read that succeeded (`null` from
+ * `fetchAllRows` writes nothing). `initDb`'s rehydrate reset deletes this row like any other.
+ *
+ * ONLY WHEN THE FETCH PROVABLY CARRIED THE ACCOUNT'S TOKEN (adversarial passes 1 and 2).
+ * supabase-js sends the anon key whenever its per-request `getSession()` comes back null: an
+ * involuntary sign-out (the session drops before the epoch moves) or a refresh that fails
+ * retryably (the session stays stored, no SIGNED_OUT). RLS answers the anon key with `[]` and
+ * no error, an empty that proves nothing about the account. So the caller reads the access
+ * token BEFORE the fetch (`accessTokenNow`), and the floor is written only when the token
+ * after it is the same one: no refresh, no drop, so the request went out with it. A refresh
+ * in between writes nothing this cycle, which only delays the floor (the loud direction).
+ * `stale()` is read again after the await; an account switch moves the epoch.
+ */
+async function markEmptyFullPull(
+  table: 'medications' | 'diet_trials',
+  stale: () => boolean,
+  tokenBefore: string | null,
+): Promise<void> {
+  if (!tokenBefore) return;
+  const tokenAfter = await accessTokenNow();
+  if (tokenAfter !== tokenBefore || stale()) return;
+  await setWatermark(table, EMPTY_PULL_WATERMARK);
+}
+
+/** The session's access token now, or null (no session, or a refresh that failed). */
+async function accessTokenNow(): Promise<string | null> {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.access_token ?? null;
+}
+
 async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   // B-117 — a pet-child LWW table reconciled exactly like vet_visits /
   // feeding_arrangements: incremental on updated_at with the commit-skew overlap,
@@ -5028,6 +5072,8 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   // order in the cycle is free.
   const since = await getWatermark('medications');
   const floor = watermarkQueryFloor(since);
+  // CUL-3101: the token the full pull goes out with (see `markEmptyFullPull`).
+  const tokenBefore = since ? null : await accessTokenNow();
   const rows = await fetchAllRows<RemoteMedication>(
     'medications',
     'id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day, ' +
@@ -5035,7 +5081,12 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
       'target_duration_doses, status, ended_at, notes, vet_visit_id, visit_origin, created_at, updated_at',
     floor ? { column: 'updated_at', value: floor } : null,
   );
-  if (!rows || rows.length === 0) return;
+  if (!rows) return;
+  if (rows.length === 0) {
+    // CUL-3101 — an empty full pull is a finished pull (see `markEmptyFullPull`).
+    if (!since && !stale()) await markEmptyFullPull('medications', stale, tokenBefore);
+    return;
+  }
 
   const localById = await loadLocalRowMeta(db, 'medications', rows.map((r) => r.id), 'updated_at');
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
@@ -5177,6 +5228,8 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
   // cycle is free — it runs before diet_trial_foods only for readability.
   const since = await getWatermark('diet_trials');
   const floor = watermarkQueryFloor(since);
+  // CUL-3101: the token the full pull goes out with (see `markEmptyFullPull`).
+  const tokenBefore = since ? null : await accessTokenNow();
   const rows = await fetchAllRows<RemoteDietTrial>(
     'diet_trials',
     'id, pet_id, food_item_id, started_at, target_duration_days, status, completed_at, ' +
@@ -5186,7 +5239,12 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
       'target_duration_vet_directed, vet_visit_id, visit_origin, created_at, updated_at',
     floor ? { column: 'updated_at', value: floor } : null,
   );
-  if (!rows || rows.length === 0) return;
+  if (!rows) return;
+  if (rows.length === 0) {
+    // CUL-3101 — an empty full pull is a finished pull (see `markEmptyFullPull`).
+    if (!since && !stale()) await markEmptyFullPull('diet_trials', stale, tokenBefore);
+    return;
+  }
 
   const localById = await loadLocalRowMeta(db, 'diet_trials', rows.map((r) => r.id), 'updated_at');
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
