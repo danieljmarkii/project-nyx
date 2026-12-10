@@ -20,7 +20,7 @@
 
 import { scanCallConditions, uncoveredSentences } from './scan.ts'
 import { sentenceStart } from './text.ts'
-import { NEGATED_CALL, type StoredLine } from './validate.ts'
+import { NEGATED_CALL, REDACTED, type StoredLine } from './validate.ts'
 import { proposalsFor, type Proposal } from './proposals.ts'
 import { type PdfInfo, PDF_PAGES_READ } from './pdf.ts'
 
@@ -41,6 +41,10 @@ export const COPY = {
   gapCall: 'When to call',
   gapRecheck: 'A date to come back',
   wordsRemoved: 'These words were removed.',
+  // Written inline where paperwork's quote had a phone, a web address or an amount cut out (the PM's
+  // rescreen, CUL-3087): the paper still has it, so the owner is sent back to it. Defined beside the
+  // screen in validate.ts, which writes it.
+  cutMarker: REDACTED,
   // CUL-3047 (PM ruling a, 2026-12-09). The server holds no text of its own for any file: a
   // photo's words and a PDF page's words both come from the model's transcription, so I4's
   // second reader on paperwork is only as good as the first. A sheet that tells the model to
