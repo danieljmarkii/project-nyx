@@ -368,10 +368,10 @@ function measureHold(m: string, before: string, plus = false, bracketed = false,
 export const STEP_LIST_HOLD = true
 /** Whether a run before a unit is a schedule to hold; `plus` is a "+" right before the run. */
 export const holdsStepList = (run: string, plus: boolean, hours = false, clock = false) => !plus && isStepList(run, hours, clock)
-const CLOCK_LEAD = /\bat\s*$/i
+const CLOCK_LEAD = /\bat\s*:?\s*$/i
 // Readings are held only after a word that names what was measured, with no label of an identifier
 // between: "Card 4111 4222 4333 g", "IBAN 4321 4100 4000 ml" are cut (privacy pass 1, CUL-3092).
-const READING_LEAD = /\b(?:weigh\w*|weights?|pesos?|intake|ingesta|eats?|eating|ate|food|meals?|diet|water|drinks?|drinking|urine|output|volume|calories|kcal|energy|bw|comida|agua)\b(?:(?!\b(?:card|acct|account|iban|member|id|no|number|ref|policy|invoice|tel|phone|fax)\b)[^.;\n\d]){0,24}$/i
+const READING_LEAD = /\b(?:weigh\w*|weights?|wt|pesos?|intake|ingesta|eats?|eating|ate|food|meals?|diet|water|drinks?|drinking|urine|output|volume|calories|kcal|energy|bw|comida|agua)\b(?:(?!\b(?:card|acct|account|iban|member|id|no|number|ref|policy|invoice|tel|phone|fax)\b)[^.;\n\d]){0,24}$/i
 // The unit after a run's last number: hours let a schedule read as a clock (CUL-3092).
 const HOURS_UNIT = /^\d+(?:[.,]\d+)?\s*(?:h|hrs?|hours?|horas?)\b/i
 const MASS_UNIT = /^\d+(?:[.,]\d+)?\s*(?:g|kg|kcal|ml)\b/i
@@ -381,7 +381,8 @@ const MASS_UNIT = /^\d+(?:[.,]\d+)?\s*(?:g|kg|kcal|ml)\b/i
  *  adversarial pass 1, CUL-3092). Two fours were a card's (privacy pass 1): the word before must name a
  *  measure, and a card is four groups. */
 function isReadings(run: string): boolean {
-  if (!/^[1-9]\d{1,3}(?: +[1-9]\d{1,3}){1,2}$/.test(run)) return false
+  // Nine digits at most: three fours are a card's length (privacy pass 2).
+  if (!/^[1-9]\d{1,3}(?: +[1-9]\d{1,3}){1,2}$/.test(run) || run.replace(/\D/g, '').length > 9) return false
   const n = run.split(/ +/).map(Number)
   const d = n.slice(1).map((v, i) => v - n[i])
   return (d.every((x) => x > 0) || d.every((x) => x < 0)) && n.every((v) => v >= n[0] / 2 && v <= n[0] * 2)
@@ -598,27 +599,42 @@ function labelledPhones(quote: string): string {
 const A_NUM = `(?:\\d{1,3}[ \\u00a0]\\d{3}(?![\\s\\-.,]?\\d)|\\d{1,5}(?:[.,]\\d{1,3})?(?!\\d))`
 const A_CONVERSION = `(?:\\s*\\(\\s*\\d{1,3}[.,]\\d{1,2}(?:${RANGE_SEP}\\d{1,3}[.,]\\d{1,2})?\\s*\\)?)?`
 const ANCHOR = `(?:\\b(?:temp(?:erature)?|weight|weighs?|over|above|under|below|exceeds?|exceeding|reach(?:es)?|more than|less than|fewer than|greater than|at least|at most|up to)\\b\\s*(?:is\\s*|of\\s*)?[:=]?\\s*|[<>≥≤]\\s*=?\\s*)(?<![\\d.,])`
-// Two grouped thousands joined as a range ("under 2 500-2 600 (5.51-5.73)", CUL-3092); it must rise.
-const A_GROUPED_RANGE = `\\d{1,3}[ \\u00a0]\\d{3}${RANGE_SEP}\\d{1,3}[ \\u00a0]\\d{3}(?![\\s\\-.,]?\\d)`
+// Two grouped thousands joined as a range ("under 2 500-2 600 (5.51-5.73)", CUL-3092); it must rise, each
+// thousands group is one or two digits, and no label sits before it: "Call over 212 555-312 456" and
+// "Account over 123 456-789 012" are a phone and an ID (privacy pass 2).
+const A_GROUPED_RANGE = `\\d{1,2}[ \\u00a0]\\d{3}${RANGE_SEP}\\d{1,2}[ \\u00a0]\\d{3}(?![\\s\\-.,]?\\d)`
+const GROUPED_RANGE_START = /^\d{1,2}[ \u00a0]\d{3}\s*[-–—‐‑−－]/
 const ANCHOR_BEFORE = new RegExp(`${ANCHOR}((?:${A_GROUPED_RANGE}|${A_NUM}(?:${RANGE_SEP}${A_NUM})?)${A_CONVERSION})(?![\\-.,/]?\\d|[A-Za-z_])`, 'gi')
 // A run of three or more after a comparison ("sodium above 160 155 150 trend", CUL-3092), held only when
 // it is a schedule or a taper.
 const A_LIST_NUM = '\\d{1,3}(?:[.,]\\d{1,2})?'
 const ANCHOR_LIST = new RegExp(`${ANCHOR}(${A_LIST_NUM}(?:(?:\\s*,\\s*|\\s+|\\s*[-–]\\s*)${A_LIST_NUM}){2,})(?![\\d.,\\-–]?\\d)`, 'gi')
-// The list itself: nine digits at most, under any phone's length, so "above 47 48 49 50 51" stays cut;
-// only rising or only falling, by any step ("above 160 157 150": adversarial pass 1); none 0-led.
+// The list itself: nine digits at most, so "above 47 48 49 50 51" stays cut; only rising or only falling;
+// none 0-led.
 function isAnchorList(list: string): boolean {
-  if (list.replace(/\D/g, '').length > 9 || /(?:^|[^\d.,])0\d/.test(list)) return false
+  // Whole digits only: a decimal's places are no phone's ("> 103.5 104 104.5": adversarial pass 2).
+  const whole = list.replace(/[.,]\d+/g, '').replace(/\D/g, '').length
+  if (whole > 9 || /(?:^|[^\d.,])0\d/.test(list)) return false
   if (isDecimalTaper(list)) return true
   if (!/^\d{1,3}(?:(?:\s*,\s*|\s+|\s*[-–]\s*)\d{1,3}){2,}$/.test(list)) return false
   const seps = list.split(/\d+/).slice(1, -1).map((s) => s.replace(/\s+/g, ' '))
   const n = list.split(/\D+/).map(Number)
   const d = n.slice(1).map((v, i) => v - n[i])
-  return seps.every((s) => s === seps[0]) && (d.every((x) => x > 0) || d.every((x) => x < 0))
+  // Nine digits is a whole mobile ("612 645 678", "555 666 777": privacy pass 2): a run that long holds
+  // only as a schedule, or as readings that move by twelve or less ("160 157 150").
+  return seps.every((s) => s === seps[0]) && (d.every((x) => x > 0) || d.every((x) => x < 0)) &&
+    (whole <= 6 || holdsStepList(list, false) || d.every((x) => Math.abs(x) <= 12))
 }
 // A phone's or an identifier's label right before the comparison makes the run its number ("Call over
 // 160 155 150", "Card over 4111 4222 g": privacy pass 1, CUL-3092).
-const LABEL_BEFORE_ANCHOR = /\b(?:call|ring|phone|tel(?:ephone)?|t[eé]l[eé]?(?:phone|fono)?|fax|text|sms|mob(?:ile)?|cell|card|acct|account|iban|member|id|number|no)\b\.?[\s:#]*$/i
+// A verb counts only right before the comparison, so "Call if sodium above 160 155 150" keeps its trend; a
+// noun label counts a few words back ("Contact Dr Lee at least …", "Fax number is over …": privacy pass 2).
+const VERB_BEFORE_ANCHOR = /\b(?:call|ring|phone|text|reach|llam\w*)\b\.?[\s:#]*$/i
+const NOUN_BEFORE_ANCHOR = /\b(?:tel(?:ephone)?|t[eé]l[eé]?(?:phone|fono)?|fax|sms|mob(?:ile)?|cell|whats\s?app|pager|contact|card|acct|account|iban|member|id|number|no|ref|policy)\b[^\d\n.;]{0,24}$/i
+const labelBefore = (all: string, off: number) => {
+  const lead = all.slice(Math.max(0, off - 40), off)
+  return VERB_BEFORE_ANCHOR.test(lead) || NOUN_BEFORE_ANCHOR.test(lead)
+}
 const risingGrouped = (num: string) => {
   const m = new RegExp(`^(\\d{1,3})[ \\u00a0](\\d{3})${RANGE_SEP}(\\d{1,3})[ \\u00a0](\\d{3})`).exec(num)
   return !m || Number(m[1] + m[2]) < Number(m[3] + m[4])
@@ -627,8 +643,9 @@ const ANCHOR_AFTER = new RegExp(`(?<![\\d.,+\\u0000])(${A_NUM})(?=\\s*(?:or\\s+(
 // A currency sign or code touching a number, never a money word: after a number, "or less / or more"
 // beats a money word (PM ruling a on CUL-3093), so "amount 0.50 or less" keeps its number and "$150 or
 // more" does not. The accepted leak is a price with a money word and no sign ("Cost 45.00 or more").
-const SIGN_TOUCH_BEFORE = new RegExp(`(?:[$£€¥₹]|\\b(?:${CURRENCY_CODES}|kr)\\b[\\s:=#\\-–—]*(?:(?:up to|over|above|under|below|at least|at most|more than|less than)\\s*)?)\\s*$`, 'i')
-const MONEY_TOUCH_BEFORE = new RegExp(`(?:[$£€¥₹]|\\b(?:${MONEY_WORDS}|${NEAR_MONEY_WORDS})\\b[\\s:=#\\-–—]*(?:(?:up to|over|above|under|below|at least|at most|more than|less than)\\s*)?)\\s*$`, 'i')
+const SIGN_TOUCH_BEFORE = new RegExp(`(?:[$£€¥₹]|\\b(?:${CURRENCY_CODES}|kr)\\b)[\\s:=#\\-–—]*(?:(?:up to|over|above|under|below|at least|at most|more than|less than)\\s*)?\\s*$`, 'i')
+// A sign then a comparison is money too ("Estimate: $ under 2 500-2 600": privacy pass 2).
+const MONEY_TOUCH_BEFORE = new RegExp(`(?:[$£€¥₹]|\\b(?:${MONEY_WORDS}|${NEAR_MONEY_WORDS})\\b)[\\s:=#\\-–—]*(?:(?:up to|over|above|under|below|at least|at most|more than|less than)\\s*)?\\s*$`, 'i')
 const UNIT_THEN_LIST = /\b(?:days?|weeks?|hours?|hrs?|months?|d[ií]as|semanas|horas)\s+(\d{1,3}(?:(?:\s*,\s*|\s+|\s*[-–]\s*)\d{1,3}){2,})(?![\d.,]?\d)/gi
 function anchoredNumbers(text: string, hold: (s: string) => string): string {
   const one = (whole: string, num: string, off: number, all: string, after = false) => {
@@ -657,9 +674,9 @@ function anchoredNumbers(text: string, hold: (s: string) => string): string {
     return whole.slice(0, at) + hold(num) + whole.slice(at + num.length)
   }
   let out = text.replace(ANCHOR_LIST, (whole: string, list: string, off: number, all: string) =>
-    isAnchorList(list) && !LABEL_BEFORE_ANCHOR.test(all.slice(Math.max(0, off - 40), off)) ? one(whole, list, off, all) : whole)
+    isAnchorList(list) && !labelBefore(all, off) ? one(whole, list, off, all) : whole)
   out = out.replace(ANCHOR_BEFORE, (whole: string, num: string, off: number, all: string) =>
-    risingGrouped(num) ? one(whole, num, off, all) : whole)
+    risingGrouped(num) && !(GROUPED_RANGE_START.test(num) && labelBefore(all, off)) ? one(whole, num, off, all) : whole)
   out = out.replace(ANCHOR_AFTER, (whole: string, num: string, off: number, all: string) => one(whole, num, off, all, true))
   return out.replace(UNIT_THEN_LIST, (whole: string, list: string, off: number, all: string) =>
     holdsStepList(list, false) ? one(whole, list, off, all) : whole)

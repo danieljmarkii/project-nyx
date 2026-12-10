@@ -906,6 +906,8 @@ Deno.test('the paperwork screen keeps readings, schedules, spaced thousands and 
     // Adversarial pass 1: a decimal comma or dashes in a taper, an uneven trend, a steep loss, "and under".
     'Prednisolone 20 15 10 7,5 5 mg', 'Prednisolone 20 – 15 – 10 – 7.5 – 5 mg', 'Call if sodium above 160 157 150',
     'Call if sodium < 135 132 130', 'Weights 4500 3315 g', 'Call if amount 0.50 and under',
+    // Adversarial pass 2: a decimal fever trend, "wt", "at:".
+    'Call if > 103.5 104 104.5', 'Call vet if temp over 103.5 104 104.5', 'Wt 3450 3315 g', 'Feed at: 06 10 14 18 22 h',
   ]) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
@@ -919,6 +921,13 @@ Deno.test('the paperwork screen keeps readings, schedules, spaced thousands and 
     ['Call 04 08 12 16 20 h', `Call ${R} h`], ['Tél: 07 11 15 19 23 h', `Tél: ${R} h`], ['Card 4111 4222 4333 g', `Card ${R} g`],
     ['IBAN 4321 4100 4000 ml', `IBAN ${R} ml`], ['Card 1111 1112 1113 g', `Card ${R} g`], ['Call over 160 155 150', `Call over ${R}`],
     ['Card over 4111 4222 g', `Card over ${R} g`],
+    // Privacy pass 2: a label before a grouped range, a sign before the comparison, a whole mobile after a
+    // comparison or a contact's label, and three fours after a measure word.
+    ['Call over 212 555-312 456', `Call over 212 ${R}`], ['Policy up to 100 200-300 400', `Policy up to 100 ${R}`],
+    ['Estimate: $ under 2 500-2 600', `Estimate: $ under ${R}`], ['Fee $ above 120 240 360', `Fee $ above ${R}`],
+    ['Reach 612 645 678', `Reach ${R}`], ['Contact Dr Lee at least 612 645 678', `Contact Dr Lee at least ${R}`],
+    ['Fax number is over 555 666 777', `Fax number is over ${R}`], ['above 555 666 777', `above ${R}`],
+    ['Food 4111 4222 4333 g', `Food ${R} g`], ['Water 6123 6456 6789 ml', `Water ${R} ml`],
     // Multiples past a week of hours, a card before a mass unit, two fours far apart, a falling spaced range.
     ['111 222 333 444 hours', `${R} hours`], ['weight 4111 1111 1111 1111 g', `weight ${R} g`], ['1234 5678 g', `${R} g`],
     ['Call if weight under 2 600-2 500 (5.51)', `Call if weight under ${R}`],
