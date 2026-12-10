@@ -952,13 +952,18 @@ export async function applyFailureWrite(
     const [quieterVerdict, quieterTier] = quieterRowFilters(decidedOn.quieterThan)
     const { event_id: _e, pet_id: _p, ...decided } = write.values
     const values = decidedOn.raiseOnly ? raiseOnlyValues(decided) : decided
-    const quiet = client
+    const ranked = client
       .from('event_ai_analysis')
       .update(values)
       .eq('event_id', key.eventId)
       .eq('pet_id', key.petId)
       .or(quieterVerdict)
       .or(quieterTier)
+    // A write that names 'failed' was decided over a row holding no finished read (CUL-2815),
+    // so it lands only over a row that still holds none: a sibling's calm read that completed
+    // in the gap is never marked failed. A miss re-reads, and over the completed row the next
+    // decision keeps its status. `not.in` never matches NULL, so NULL is named on its own.
+    const quiet = values.status === 'failed' ? ranked.or('status.is.null,status.not.in.(completed)') : ranked
     // The rescue's may_wait was worked out from the stored one (a stored FALSE is the photo's
     // own evidence and is kept), so a write that names it lands only over the value it read.
     const held = !('may_wait' in values)
@@ -1125,8 +1130,9 @@ export type FailureWrite =
 // (clinical-guardrails Pattern 5: the failure path runs the contextual floor anyway).
 //
 // The rescue carries the READ fields only (never a structured column), so it cannot
-// null a prior finding or an owner's edit. Its status is 'failed' because that is true:
-// the photo read did not finish. The client already renders a failed row carrying an
+// null a prior finding or an owner's edit. Over a row with no finished read its status is
+// 'failed' because that is true: the photo read did not finish. Over a finished read the
+// status stands and the error is noted (CUL-2811, CUL-2815; holdsFinishedRead). The client already renders a failed row carrying an
 // escalation as the escalation (`escalationSurvivesFailure`), and CUL-819's disclosure
 // needs the fact that the latest read didn't finish.
 export interface RescueRead<TFlag extends string = string> {
@@ -1233,8 +1239,8 @@ export function rescueRank(rescue: Pick<RescueRead, 'recommendation' | 'tier'>):
 
 // A rescue written over a stored CALL keeps what the photo read on that row found (CUL-2811).
 // A rescue built from the record alone carries no visual flags and only this run's contextual
-// flags; over a quiet row that loses nothing (a quiet row holds no finding), but over a call
-// it would take "blood" off the card's words and off the cached visual_flags every later
+// flags; over a row with no finished read that loses nothing (it holds no finding), but over a
+// call, or a completed calm read that cached a red flag (CUL-2815), it would take "blood" off the card's words and off the cached visual_flags every later
 // floor-only raise leads with. So it is rebuilt the way the floor-only writer builds its own
 // write over a stored read (storedPhotoFinding): the cached visual flags are written back,
 // the stored contextual flags are kept, and the words lead with the photo finding.
@@ -1293,6 +1299,16 @@ export function rescueOverStoredCall<TFlag extends string>(
   }
 }
 
+// The stored row holds a read that finished (CUL-2815): a call, whatever its status (CUL-2811,
+// a rescue's own call included), or a completed read of any verdict. A rescue over one keeps
+// the row's status; over anything else (no row, a failed or pending one) it writes 'failed'.
+// `status` is required on the snapshot, so a caller that forgets it cannot quietly read as
+// "nothing finished" and mark a completed read failed (C-37).
+export function holdsFinishedRead(existing: Pick<StoredAnalysis, 'recommendation' | 'status'> & { tier?: string | null } | null): boolean {
+  if (!existing) return false
+  return effectiveTierRank(existing) !== TIER_RANK.quiet || existing.status === 'completed'
+}
+
 // `existing` is the row read AT THE MOMENT OF THIS DECISION, not at step 3b — see
 // the call site for why the difference matters. `existingReadFailed` says that read
 // itself errored, which is NOT the same as "no row": the caller cannot tell an empty
@@ -1300,7 +1316,7 @@ export function rescueOverStoredCall<TFlag extends string>(
 // a missing retry button, so it fails CLOSED. `rescue` is required, not defaulted: a
 // default on a safety decision is that decision (C-37), and "no rescue" must be said.
 export function buildFailureWrite(params: {
-  existing: Pick<StoredAnalysis, 'recommendation' | 'presentFlags'> & { tier?: string | null; mayWait?: boolean | null } | null
+  existing: Pick<StoredAnalysis, 'recommendation' | 'presentFlags' | 'status'> & { tier?: string | null; mayWait?: boolean | null } | null
   existingReadFailed: boolean
   // The run was under the tier key (EN-3). Its error-only note then also takes back any leave to
   // wait: a row whose latest read hit a problem is not a settled read (CUL-1611). Required (C-37).
@@ -1374,14 +1390,16 @@ export function buildFailureWrite(params: {
         read_text: params.rescue.read_text,
         visual_flags: params.rescue.visual_flags,
         contextual_flags: params.rescue.contextual_flags,
-        // Over a row that held no call the latest read is all the row has, and it failed.
-        // Over a stored call (CUL-2811) the row's status is left as it stands, as the note
-        // left it: a 'failed' written over a completed photo read would take that read's
-        // observations out of everything that counts assessed reads (the vet report's
-        // aggregates, the Signal's composition). The error is noted, and the phone discloses
-        // a call whose latest read hit a problem from it (heldCallDisclosureOf); a
-        // floor-only run notes none, because it read no photo (CUL-1509).
-        ...(storedRank === TIER_RANK.quiet
+        // Over a row that holds no finished read the latest read is all the row has, and it
+        // failed: 'failed', so the retry frame stands where nothing finished.
+        // Over a finished read, a stored call (CUL-2811) or a completed quiet read (CUL-2815),
+        // the row's status is left as it stands, as the note leaves it: a 'failed' written over
+        // a completed photo read would take that read's observations out of everything that
+        // counts assessed reads (the vet report's aggregates, the Signal's composition). The
+        // error is noted, and the phone discloses a call whose latest read hit a problem from
+        // it (heldCallDisclosureOf); a floor-only run notes none, because it read no photo
+        // (CUL-1509).
+        ...(!holdsFinishedRead(params.existing)
           ? { status: 'failed', error: params.message }
           : params.floorOnly ? {} : { error: params.message }),
         dismissed_at: null,
@@ -2999,9 +3017,12 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
         }
       }
 
-      // What this row says now. Over a call, the rescue keeps the stored photo finding.
+      // What this row says now. Over a finished read, the rescue keeps the stored photo finding:
+      // over a call (CUL-2811), and over a completed quiet read (CUL-2815), which now keeps its
+      // status and so still counts as assessed. A record-only rescue there would write
+      // `visual_flags: []` over a calm read that cached a red flag.
       const latestRank = latest ? effectiveTierRank(latest) : TIER_RANK.quiet
-      const rescueForRow = rescueRead && latestStoredRow && latestRank !== TIER_RANK.quiet
+      const rescueForRow = rescueRead && latestStoredRow && holdsFinishedRead(latest)
         ? rescueOverStoredCall(descriptor, copyForFailure, rescueRead, latestStoredRow, { petName: petNameForFailure, hasPhoto: hasPhotoForFailure, heldBeforeRow: computedReadIsHeld })
         : rescueRead
       const failureWrite = buildFailureWrite({

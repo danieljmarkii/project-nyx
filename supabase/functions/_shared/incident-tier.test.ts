@@ -151,13 +151,13 @@ Deno.test('EN-3 — the rescue carries a tier only under the key, from the same 
 
 Deno.test('EN-3 — a stored call tier survives a failed run even beside a lowered verdict', () => {
   const w = buildFailureWrite({
-    existing: { recommendation: 'monitor', tier: 'call_today', presentFlags: [] },
+    existing: { recommendation: 'monitor', tier: 'call_today', status: 'completed', presentFlags: [] },
     existingReadFailed: false, floorOnly: false, tiersOn: false, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom', rescue: null, stamps: null,
   })
   assertEquals(w, { mode: 'error-only', values: { error: 'boom' } })
   // Untiered, today's rule exactly: a calm stored row falls to the retry frame.
   const untiered = buildFailureWrite({
-    existing: { recommendation: 'monitor', tier: null, presentFlags: [] },
+    existing: { recommendation: 'monitor', tier: null, status: 'completed', presentFlags: [] },
     existingReadFailed: false, floorOnly: false, tiersOn: false, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom', rescue: null, stamps: null,
   })
   assertStrictEquals(untiered.mode, 'upsert')
@@ -169,20 +169,29 @@ Deno.test('EN-3 — a stored call tier survives a failed run even beside a lower
 // the shared ranks, and the six pairs the issue is about are also spelled out by hand below,
 // so the table cannot be green by agreeing with a wrong rank.
 // `says` is the rank each row holds, written out by hand rather than asked of the code.
-const STORED_STATES: Array<{ name: string; says: number; row: { recommendation: string | null; tier?: string | null; presentFlags: string[] } | null }> = [
-  { name: 'no row', says: 0, row: null },
-  { name: 'no verdict', says: 0, row: { recommendation: null, tier: null, presentFlags: [] } },
-  { name: 'monitor', says: 0, row: { recommendation: 'monitor', tier: null, presentFlags: [] } },
-  { name: 'monitor/logged', says: 0, row: { recommendation: 'monitor', tier: 'logged', presentFlags: [] } },
-  { name: 'not_enough_to_say', says: 0, row: { recommendation: 'not_enough_to_say', tier: 'not_enough_to_say', presentFlags: [] } },
-  { name: 'monitor over a stored red flag', says: 0, row: { recommendation: 'monitor', tier: 'logged', presentFlags: ['blood'] } },
-  { name: 'worth_a_call, no tier', says: 1, row: { recommendation: 'worth_a_call', presentFlags: [] } },
-  { name: 'call_today', says: 1, row: { recommendation: 'worth_a_call', tier: 'call_today', presentFlags: [] } },
-  { name: 'call_today beside a lowered verdict', says: 1, row: { recommendation: 'monitor', tier: 'call_today', presentFlags: [] } },
-  { name: 'call_now', says: 2, row: { recommendation: 'worth_a_call', tier: 'call_now', presentFlags: [] } },
-  { name: 'call_now beside a lowered verdict', says: 2, row: { recommendation: 'monitor', tier: 'call_now', presentFlags: [] } },
-  { name: 'an unknown verdict', says: 2, row: { recommendation: 'from_a_later_build', tier: null, presentFlags: [] } },
-  { name: 'an unknown tier', says: 2, row: { recommendation: 'worth_a_call', tier: 'from_a_later_build', presentFlags: [] } },
+// `finished` (CUL-2815) is whether the row holds a read that finished, by hand too: a call, or
+// a completed read. A rescue over a finished read keeps its status; over anything else it
+// writes 'failed', so the retry frame stays where nothing finished.
+type StoredState = { recommendation: string | null; tier?: string | null; status: string | null; presentFlags: string[] }
+const STORED_STATES: Array<{ name: string; says: number; finished: boolean; row: StoredState | null }> = [
+  { name: 'no row', says: 0, finished: false, row: null },
+  { name: 'no verdict, pending', says: 0, finished: false, row: { recommendation: null, tier: null, status: 'pending', presentFlags: [] } },
+  { name: 'no verdict, failed', says: 0, finished: false, row: { recommendation: null, tier: null, status: 'failed', presentFlags: [] } },
+  { name: 'no verdict, no status', says: 0, finished: false, row: { recommendation: null, tier: null, status: null, presentFlags: [] } },
+  { name: 'monitor, failed', says: 0, finished: false, row: { recommendation: 'monitor', tier: null, status: 'failed', presentFlags: [] } },
+  { name: 'monitor, completed', says: 0, finished: true, row: { recommendation: 'monitor', tier: null, status: 'completed', presentFlags: [] } },
+  { name: 'monitor/logged, completed', says: 0, finished: true, row: { recommendation: 'monitor', tier: 'logged', status: 'completed', presentFlags: [] } },
+  { name: 'not_enough_to_say, completed', says: 0, finished: true, row: { recommendation: 'not_enough_to_say', tier: 'not_enough_to_say', status: 'completed', presentFlags: [] } },
+  { name: 'monitor over a stored red flag, completed', says: 0, finished: true, row: { recommendation: 'monitor', tier: 'logged', status: 'completed', presentFlags: ['blood'] } },
+  { name: 'monitor over a stored red flag, failed', says: 0, finished: false, row: { recommendation: 'monitor', tier: 'logged', status: 'failed', presentFlags: ['blood'] } },
+  { name: 'worth_a_call, no tier', says: 1, finished: true, row: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] } },
+  { name: 'call_today', says: 1, finished: true, row: { recommendation: 'worth_a_call', tier: 'call_today', status: 'completed', presentFlags: [] } },
+  { name: 'call_today, failed (an earlier rescue)', says: 1, finished: true, row: { recommendation: 'worth_a_call', tier: 'call_today', status: 'failed', presentFlags: [] } },
+  { name: 'call_today beside a lowered verdict', says: 1, finished: true, row: { recommendation: 'monitor', tier: 'call_today', status: 'completed', presentFlags: [] } },
+  { name: 'call_now', says: 2, finished: true, row: { recommendation: 'worth_a_call', tier: 'call_now', status: 'completed', presentFlags: [] } },
+  { name: 'call_now beside a lowered verdict', says: 2, finished: true, row: { recommendation: 'monitor', tier: 'call_now', status: 'completed', presentFlags: [] } },
+  { name: 'an unknown verdict', says: 2, finished: true, row: { recommendation: 'from_a_later_build', tier: null, status: 'completed', presentFlags: [] } },
+  { name: 'an unknown tier', says: 2, finished: true, row: { recommendation: 'worth_a_call', tier: 'from_a_later_build', status: 'completed', presentFlags: [] } },
 ]
 const RESCUE_BASE = { recommendation: 'worth_a_call' as const, read_text: 'RESCUE', visual_flags: [], contextual_flags: ['ctx'] }
 // `says` is the rank each run's call carries, written out here rather than asked of the code.
@@ -214,10 +223,11 @@ Deno.test('CUL-2811 — every stored state by every failed run: a strictly loude
         assertStrictEquals(values.tier, run.rescue?.tier, label)
         assertStrictEquals(values.read_text, 'RESCUE', label)
         assertStrictEquals(values.dismissed_at, null, label)
-        // Over a quiet row the failed read is all the row has. Over a call the row's status
-        // is left as it stands, and the error is noted beside it.
-        assertStrictEquals(values.status, storedRank === TIER_RANK.quiet ? 'failed' : undefined, label)
-        assertStrictEquals('status' in values, storedRank === TIER_RANK.quiet, label)
+        // Over a row with no finished read the failed read is all the row has. Over a finished
+        // one (a call, or a completed calm read, CUL-2815) the row's status is left as it
+        // stands, and the error is noted beside it.
+        assertStrictEquals(values.status, stored.finished ? undefined : 'failed', label)
+        assertStrictEquals('status' in values, !stored.finished, label)
         assertStrictEquals(values.error, 'boom', label)
         // The written row is never quieter than the one it replaces.
         assertEquals(effectiveTierRank(values as { tier?: string; recommendation?: string }) > storedRank, true, label)
@@ -261,7 +271,7 @@ Deno.test('CUL-2811 — the pairs by hand: call now over call today writes; equa
 
 Deno.test('CUL-2811 — a call now written over a stored call today never carries its leave to wait, and keeps a stored refusal', () => {
   const over = (mayWait: boolean | null) => (buildFailureWrite({
-    existing: { recommendation: 'worth_a_call', tier: 'call_today', presentFlags: [], mayWait },
+    existing: { recommendation: 'worth_a_call', tier: 'call_today', status: 'completed', presentFlags: [], mayWait },
     existingReadFailed: false, floorOnly: false, tiersOn: true, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom',
     rescue: { ...RESCUE_BASE, tier: 'call_now' }, stamps: null,
   }) as { values: Record<string, unknown> }).values.may_wait
@@ -272,7 +282,7 @@ Deno.test('CUL-2811 — a call now written over a stored call today never carrie
 
 Deno.test('CUL-2811 — a floor-only run that fails still writes its louder call, and still notes nothing over an equal one', () => {
   const floorOnly = (tier: 'call_today' | 'call_now') => buildFailureWrite({
-    existing: { recommendation: 'worth_a_call', tier: 'call_today', presentFlags: [] },
+    existing: { recommendation: 'worth_a_call', tier: 'call_today', status: 'completed', presentFlags: [] },
     existingReadFailed: false, floorOnly: true, tiersOn: true, eventId: 'e', petId: 'p', incidentType: 'vomit', message: 'boom',
     rescue: { ...RESCUE_BASE, tier }, stamps: null,
   })

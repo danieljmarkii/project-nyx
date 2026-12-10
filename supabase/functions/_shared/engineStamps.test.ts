@@ -193,7 +193,7 @@ Deno.test('the failure write: only the RESCUE (words) is stamped; error-only and
     existingReadFailed: false, floorOnly: false, tiersOn: false, stamps: s,
   }
   const rescue = { recommendation: 'worth_a_call' as const, read_text: 'Worth a call.', visual_flags: [], contextual_flags: ['repeated_vomiting'] }
-  const rescued = buildFailureWrite({ ...base, existing: { recommendation: 'monitor', presentFlags: [] }, rescue })
+  const rescued = buildFailureWrite({ ...base, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, rescue })
   assertStrictEquals(rescued.mode, 'rescue')
   if (rescued.mode === 'rescue') {
     assertEquals(rescued.values.engine_flags, ['engines_v3_en0'])
@@ -201,10 +201,10 @@ Deno.test('the failure write: only the RESCUE (words) is stamped; error-only and
     assertStrictEquals(rescued.values.photo_set_key, UUID_A)
     assertStrictEquals('model_id' in rescued.values, false, 'a rescue writes no payload')
   }
-  const errorOnly = buildFailureWrite({ ...base, existing: { recommendation: 'worth_a_call', presentFlags: [] }, rescue: null })
+  const errorOnly = buildFailureWrite({ ...base, existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, rescue: null })
   assertStrictEquals(errorOnly.mode, 'error-only')
   if (errorOnly.mode === 'error-only') assertEquals(Object.keys(errorOnly.values), ['error'])
-  const plain = buildFailureWrite({ ...base, existing: { recommendation: 'monitor', presentFlags: [] }, rescue: null })
+  const plain = buildFailureWrite({ ...base, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, rescue: null })
   assertStrictEquals(plain.mode, 'upsert')
   if (plain.mode === 'upsert') {
     for (const k of STAMP_KEYS) assertStrictEquals(k in plain.values, false, `the plain failure write carried ${k}`)

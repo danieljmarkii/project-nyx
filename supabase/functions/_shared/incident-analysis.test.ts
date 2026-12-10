@@ -21,6 +21,7 @@ import {
   hasFloorVisual,
   buildAnalysisWriteBack,
   buildFailureWrite,
+  holdsFinishedRead,
   buildRescueRead,
   existingRowOrThrow,
   snapshotStoredAnalysis,
@@ -421,7 +422,7 @@ Deno.test('CUL-1323 — the failure write touches the hide ONLY when its rescue 
     eventId: 'evt-1', petId: 'pet-1', incidentType: 'vomit',
     message: 'Claude API error 529', existingReadFailed: false, floorOnly: false, tiersOn: false, rescue: null, stamps: null,
   }
-  for (const existing of [{ recommendation: 'worth_a_call', presentFlags: [] }, { recommendation: 'monitor', presentFlags: [] }, null]) {
+  for (const existing of [{ recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, { recommendation: 'monitor', status: 'completed', presentFlags: [] }, null]) {
     const write = buildFailureWrite({ ...base, existing })
     assertStrictEquals(write.mode === 'rescue', false)
     const values = write.mode === 'skip' ? {} : write.values
@@ -430,7 +431,7 @@ Deno.test('CUL-1323 — the failure write touches the hide ONLY when its rescue 
   assertStrictEquals(buildFailureWrite({ ...base, existing: null, petId: null }).mode, 'skip')
   const rescued = buildFailureWrite({
     ...base,
-    existing: { recommendation: 'monitor', presentFlags: [] },
+    existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] },
     rescue: { recommendation: 'worth_a_call', read_text: 'Worth a call.', visual_flags: [], contextual_flags: ['repeated_vomiting'] },
   })
   assertStrictEquals(rescued.mode, 'rescue')
@@ -570,7 +571,7 @@ const FAILURE_BASE = {
 }
 
 Deno.test('buildFailureWrite — a worth_a_call already in the record is NEVER overwritten by a failure', () => {
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'worth_a_call', presentFlags: [] } })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] } })
   assertStrictEquals(write.mode, 'error-only')
   // Exactly one key: the error. Nothing that could move the verdict off the card.
   assertEquals(write.mode === 'error-only' ? Object.keys(write.values) : [], ['error'])
@@ -578,13 +579,13 @@ Deno.test('buildFailureWrite — a worth_a_call already in the record is NEVER o
 })
 
 Deno.test('buildFailureWrite — a benign monitor read does NOT survive (it may describe a replaced photo)', () => {
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', presentFlags: [] } })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] } })
   assertStrictEquals(write.mode, 'upsert')
   assertEquals(write.mode === 'upsert' ? write.values.status : null, 'failed')
 })
 
 Deno.test('buildFailureWrite — not_enough_to_say does not survive either (retry is the honest state)', () => {
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'not_enough_to_say', presentFlags: [] } })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'not_enough_to_say', status: 'completed', presentFlags: [] } })
   assertStrictEquals(write.mode, 'upsert')
 })
 
@@ -601,7 +602,7 @@ Deno.test('buildFailureWrite — no prior row: the plain failure upsert, identit
 })
 
 Deno.test('buildFailureWrite — a prior row with a null recommendation (pending/failed) takes the upsert', () => {
-  assertStrictEquals(buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: null, presentFlags: [] } }).mode, 'upsert')
+  assertStrictEquals(buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: null, status: null, presentFlags: [] } }).mode, 'upsert')
 })
 
 Deno.test('buildFailureWrite — failing before the event loads writes NOTHING (pet_id/incident_type NOT NULL)', () => {
@@ -609,7 +610,7 @@ Deno.test('buildFailureWrite — failing before the event loads writes NOTHING (
   assertStrictEquals(buildFailureWrite({ ...FAILURE_BASE, incidentType: null, existing: null }).mode, 'skip')
   // And an escalation still short-circuits to skip rather than a bogus write.
   assertStrictEquals(
-    buildFailureWrite({ ...FAILURE_BASE, petId: null, existing: { recommendation: 'worth_a_call', presentFlags: [] } }).mode,
+    buildFailureWrite({ ...FAILURE_BASE, petId: null, existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] } }).mode,
     'skip',
   )
 })
@@ -622,7 +623,7 @@ Deno.test('buildFailureWrite — an UNREADABLE row fails closed: write nothing r
   assertStrictEquals(write.mode, 'skip')
   // Even when the read came back with a benign row alongside the error.
   assertStrictEquals(
-    buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', presentFlags: [] }, existingReadFailed: true }).mode,
+    buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, existingReadFailed: true }).mode,
     'skip',
   )
 })
@@ -708,12 +709,68 @@ Deno.test('buildFailureWrite — rescue over no row: the escalation lands as fai
 
 Deno.test('buildFailureWrite — rescue over a stored benign read replaces the retry frame with the warning', () => {
   // The CUL-815 variant: the previous read was monitor, this run found an escalation, the write failed.
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', presentFlags: [] }, rescue: RESCUE })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, rescue: RESCUE })
   assertStrictEquals(write.mode, 'rescue')
 })
 
+// CUL-2815. A rescue over a COMPLETED calm read keeps the row's status: 'failed' there took the
+// finished read's contents, colour and consistency out of the vet report and the Signal, which
+// count completed reads only. Over a row with no finished read the retry frame must stay.
+Deno.test('buildFailureWrite — CUL-2815: a photo run\'s rescue over a completed calm read keeps the status and notes the error', () => {
+  for (const recommendation of ['monitor', 'not_enough_to_say']) {
+    const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation, status: 'completed', presentFlags: [] }, rescue: RESCUE })
+    assertStrictEquals(write.mode, 'rescue', recommendation)
+    const values = write.mode === 'rescue' ? write.values : {}
+    assertStrictEquals('status' in values, false, recommendation)
+    assertStrictEquals(values.error, 'Claude API error 529', recommendation)
+    // The call itself still lands.
+    assertStrictEquals(values.recommendation, 'worth_a_call', recommendation)
+  }
+})
+
+Deno.test('buildFailureWrite — CUL-2815: a floor-only rescue over a completed calm read notes neither status nor error', () => {
+  const write = buildFailureWrite({ ...FAILURE_BASE, floorOnly: true, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, rescue: RESCUE })
+  assertStrictEquals(write.mode, 'rescue')
+  const values = write.mode === 'rescue' ? write.values : {}
+  assertStrictEquals('status' in values, false)
+  assertStrictEquals('error' in values, false)
+  assertStrictEquals(values.recommendation, 'worth_a_call')
+})
+
+Deno.test('buildFailureWrite — CUL-2815: a rescue over a row with no finished read still writes failed (the retry frame stays)', () => {
+  const unfinished = [
+    null,
+    { recommendation: null, status: 'pending', presentFlags: [] },
+    { recommendation: null, status: 'failed', presentFlags: [] },
+    { recommendation: null, status: null, presentFlags: [] },
+    { recommendation: 'monitor', status: 'failed', presentFlags: [] },
+    { recommendation: 'monitor', status: 'failed', presentFlags: ['blood'] },
+  ]
+  for (const floorOnly of [false, true]) {
+    for (const existing of unfinished) {
+      const write = buildFailureWrite({ ...FAILURE_BASE, floorOnly, existing, rescue: RESCUE })
+      const label = `${JSON.stringify(existing)} floorOnly=${floorOnly}`
+      assertStrictEquals(write.mode, 'rescue', label)
+      const values = write.mode === 'rescue' ? write.values : {}
+      assertStrictEquals(values.status, 'failed', label)
+      assertStrictEquals(values.error, 'Claude API error 529', label)
+    }
+  }
+})
+
+Deno.test('holdsFinishedRead — CUL-2815: a call of any status, or a completed read; nothing else', () => {
+  assertStrictEquals(holdsFinishedRead(null), false)
+  assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'completed' }), true)
+  assertStrictEquals(holdsFinishedRead({ recommendation: null, status: 'completed' }), true)
+  assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'failed' }), false)
+  assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'pending' }), false)
+  assertStrictEquals(holdsFinishedRead({ recommendation: null, status: null }), false)
+  assertStrictEquals(holdsFinishedRead({ recommendation: 'worth_a_call', status: 'failed' }), true)
+  assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', tier: 'call_today', status: 'failed' }), true)
+})
+
 Deno.test('buildFailureWrite — a stored escalation outranks a rescue: error-only, the record keeps its words', () => {
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'worth_a_call', presentFlags: [] }, rescue: RESCUE })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, rescue: RESCUE })
   assertStrictEquals(write.mode, 'error-only')
 })
 
@@ -726,11 +783,11 @@ Deno.test('buildFailureWrite — a stored red flag under a calm verdict is kept 
   // monitor + fresh red blood (a vomit row whose model left visual_flags empty, CUL-534). The
   // failure frame renders ahead of the card and hides the grid, so writing 'failed' here puts
   // "Couldn't finish reading this one" over "Blood: fresh red".
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', presentFlags: ['blood'] } })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', status: 'completed', presentFlags: ['blood'] } })
   assertStrictEquals(write.mode, 'error-only')
   // A rescue still wins over it: an escalation on the card beats keeping the calm verdict.
   assertStrictEquals(
-    buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', presentFlags: ['blood'] }, rescue: RESCUE }).mode,
+    buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', status: 'completed', presentFlags: ['blood'] }, rescue: RESCUE }).mode,
     'rescue',
   )
 })
@@ -871,7 +928,7 @@ Deno.test('resolveReanalysisWrite — CUL-1509: a held run that did NOT read eve
 
 Deno.test('buildFailureWrite — CUL-1509: a floor-only run never writes the error-only shape (it read no photo)', () => {
   // Over a call, and over a stored red flag under a calm verdict: both error-only branches.
-  for (const existing of [{ recommendation: 'worth_a_call', presentFlags: [] }, { recommendation: 'monitor', presentFlags: ['blood'] }]) {
+  for (const existing of [{ recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, { recommendation: 'monitor', status: 'completed', presentFlags: ['blood'] }]) {
     assertStrictEquals(buildFailureWrite({ ...FAILURE_BASE, existing, floorOnly: false }).mode, 'error-only')
     assertEquals(buildFailureWrite({ ...FAILURE_BASE, existing, floorOnly: true }), { mode: 'skip' })
   }
@@ -881,7 +938,7 @@ Deno.test('the error-only failure and the hold round-trip: a failed run then a c
   // buildFailureWrite over a finished call writes the error only; snapshot the row it leaves
   // and hand that to the next calm run's write decision, the order runIncidentAnalysis takes.
   const failure = buildFailureWrite({
-    existing: { recommendation: 'worth_a_call', presentFlags: [] }, existingReadFailed: false, floorOnly: false, tiersOn: false,
+    existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, existingReadFailed: false, floorOnly: false, tiersOn: false,
     eventId: 'evt', petId: 'pet', incidentType: 'vomit', message: 'Claude API error 529', rescue: null, stamps: null,
   })
   assertEquals(failure, { mode: 'error-only', values: { error: 'Claude API error 529' } })
@@ -944,7 +1001,7 @@ const UNKNOWN_VERDICTS = ['call_now', 'a_verdict_from_the_future'] as const
 
 Deno.test('CUL-1277 buildFailureWrite — an unknown verdict in the record survives a failed re-read (the CUL-812 shape)', () => {
   for (const verdict of UNKNOWN_VERDICTS) {
-    const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: verdict, presentFlags: [] } })
+    const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: verdict, status: 'completed', presentFlags: [] } })
     assertStrictEquals(write.mode, 'error-only', verdict)
     assertEquals(write.mode === 'error-only' ? Object.keys(write.values) : [], ['error'])
   }
