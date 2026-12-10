@@ -12,7 +12,7 @@ import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { useAuthStore } from '../../store/authStore';
 import { useAiConsentStore } from '../../store/aiConsentState';
 import { consentDoorState } from '../../store/aiConsentStore';
-import { isWriting, rowHoldFor, useVisitSummaryStore, type RowHold } from '../../store/visitSummaryStore';
+import { isWriting, rowHoldFor, useVisitSummaryStore, writingSince, WRITE_MARK_MS, type RowHold } from '../../store/visitSummaryStore';
 import { grantVisitSummaryConsent, readVisitSummaryConsent } from '../../lib/visitSummaryConsent';
 import { takeUpdate } from '../../lib/visitSummaryHandoff';
 import {
@@ -95,7 +95,15 @@ function VisitSummarySlotOn({
   const [files, setFiles] = useState<LocalVisitFile[] | null>(null);
   const [filesFailed, setFilesFailed] = useState(false);
   const [hold, setHold] = useState<RowHold | null>(() => rowHoldFor(userId, visitId));
-  const writing = useVisitSummaryStore((s) => isWriting(s, userId, visitId));
+  // Read on every render (the selector is new each time), so the lapse below re-checks the clock.
+  const since = useVisitSummaryStore((s) => writingSince(s, userId, visitId));
+  const writing = since !== null;
+  const [, setLapsed] = useState(0);
+  useEffect(() => {
+    if (since === null) return;
+    const t = setTimeout(() => setLapsed((n) => n + 1), Math.max(0, since + WRITE_MARK_MS - Date.now()));
+    return () => clearTimeout(t);
+  }, [since]);
   const [rowOverride, setRowOverride] = useState<'off' | 'not_asked' | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
   const [busy, setBusy] = useState(false);

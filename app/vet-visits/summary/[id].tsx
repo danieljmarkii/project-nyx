@@ -140,8 +140,7 @@ function VisitSummaryScreenOn() {
     // A write is marked in flight for the visit page until it settles, even after this screen is
     // left (CUL-3051): the page then reads it as being written and offers no second Summarize. It
     // is cleared after any refusal is held, so the page's re-read finds the hold.
-    const marked = send !== null && userId !== null;
-    if (marked) useVisitSummaryStore.getState().beginWrite(userId, visitId);
+    const token = send !== null && userId !== null ? useVisitSummaryStore.getState().beginWrite(userId, visitId) : null;
     try {
       const result = send ? await callSummarizeVisit('summarize', visitId, send) : await callSummarizeVisit('read', visitId);
       if (result.kind === 'summary') {
@@ -166,7 +165,7 @@ function VisitSummaryScreenOn() {
     } catch {
       setState({ kind: 'failed', reason: 'unknown' });
     } finally {
-      if (marked) useVisitSummaryStore.getState().endWrite(userId, visitId);
+      if (token) useVisitSummaryStore.getState().endWrite(token);
     }
   }, [online, visitId, userId]);
 
