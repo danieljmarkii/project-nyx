@@ -83,12 +83,16 @@ describe('buildTodayByClass', () => {
   // found by PARSED time even when the input order and the ISO spellings disagree.
   it('counts refused meals and marks whether the latest bowl was one', () => {
     const events: TodayEventRow[] = [
-      { ...te('meal', '2026-07-24T11:05:00+00:00', 'Kibble'), refused: true },
-      { ...te('meal', '2026-07-24T07:00:00.000Z', 'Kibble'), refused: false },
+      // 09:05-02:00 is 11:05Z, the latest instant, yet sorts BEFORE 11:00Z as text:
+      // a lexical sort would name the eaten bowl as last.
+      { ...te('meal', '2026-07-24T09:05:00-02:00', 'Kibble'), refused: true },
+      { ...te('meal', '2026-07-24T11:00:00.000Z', 'Kibble'), refused: false },
       { ...te('meal', '2026-07-24T09:10:00.000Z', 'Kibble'), refused: true },
     ];
+    expect('2026-07-24T09:05:00-02:00' < '2026-07-24T11:00:00.000Z').toBe(true);
+    expect(Date.parse('2026-07-24T09:05:00-02:00')).toBeGreaterThan(Date.parse('2026-07-24T11:00:00.000Z'));
     const out = buildTodayByClass({ events, nowMs: NOON_UTC, timeZone: 'UTC' });
-    expect(out.meals).toMatchObject({ count: 3, refusedCount: 2, lastRefused: true, lastAt: '2026-07-24T11:05:00+00:00' });
+    expect(out.meals).toMatchObject({ count: 3, refusedCount: 2, lastRefused: true, lastAt: '2026-07-24T09:05:00-02:00' });
 
     const earlier = buildTodayByClass({
       events: [events[0], { ...te('meal', '2026-07-24T11:30:00.000Z', 'Kibble'), refused: false }],

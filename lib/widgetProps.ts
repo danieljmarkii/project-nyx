@@ -256,7 +256,7 @@ function feedingTile(kind: 'meal' | 'treat', label: string, f: WidgetClassFacts)
 /** "2 of 3 refused" (+ " · incl. last" when the latest bowl was refused), or '' on a
  *  day with no refusal. Exported for the copy tests. */
 export function refusalLine(f: WidgetClassFacts): string {
-  const refused = Math.min(f.refusedCount ?? 0, f.count);
+  const refused = f.refusedCount ?? 0;
   if (refused <= 0) return '';
   const head = `${refused} of ${f.count} refused`;
   return f.lastRefused === true ? `${head} · incl. last` : head;
