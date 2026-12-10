@@ -22,7 +22,13 @@
 //     file's words were never the owner's, so a file concern is dropped. Its span is widened
 //     to whole sentences like a call's, so a cut fragment of a worry ("seem to be helping"
 //     out of "Zyrtec doesn't seem to be helping") never reads as its opposite. It never
-//     carries a medicine label, so a worry never opens or fills a gap.
+//     carries a medicine label, so a worry never opens or fills a gap. A concern is dropped
+//     whole when its sentence reports what someone said or thought ("but the vet said she's
+//     fine"), or when it sits below a "notes from the visit" heading: widening must never pull
+//     the vet's words, a reassurance above all, under the owner's own heading (adversarial
+//     pass 1 on CUL-3098, A and H).
+//   * The line cap counts every kind but `call`: a call is never pushed out by the lines the
+//     model listed before it (adversarial pass 1 on CUL-3098, D; the cap predates it).
 //   * `medicine` must be a verbatim span inside its own quote, so a gap slot is only ever
 //     filled by words about that medicine (§4.2 item 7). It is stored as the line's
 //     `label`, the exact slice of the notes, so 129's triggers track it like the quote.
@@ -70,6 +76,7 @@ export type DropReason =
   | 'file_screened'
   | 'opinion_from_file'
   | 'concern_from_file'
+  | 'concern_attributed'
   | 'duplicate'
   | 'over_limit'
   | 'hearsay'
@@ -947,11 +954,11 @@ export function validateModelOutput(
   const fileByIndex = new Map(files.map((f) => [f.index, f]))
 
   for (const item of rawLines) {
-    if (out.lines.length >= MAX_LINES) { bump(out.dropped, 'over_limit'); continue }
     const r = asRecord(item)
     const kind = r?.kind
     const source = r?.source
     const quoteRaw = r?.quote
+    if (kind !== 'call' && out.lines.filter((l) => l.kind !== 'call').length >= MAX_LINES) { bump(out.dropped, 'over_limit'); continue }
     if (!r || typeof kind !== 'string' || !(LINE_KINDS as readonly string[]).includes(kind) ||
         (source !== 'notes' && source !== 'file') || typeof quoteRaw !== 'string') {
       bump(out.dropped, 'malformed')
@@ -993,6 +1000,10 @@ export function validateModelOutput(
       // above a "notes from the visit" heading, are never found or decided.
       if ((kind === 'found' || kind === 'decided') && (/\?["')\]]*\s*$/.test(span) || beforeVisitHeading(notes, start))) {
         bump(out.dropped, 'hearsay')
+        continue
+      }
+      if (kind === 'concern' && (CONCERN_ATTRIBUTED.test(span) || afterVisitHeading(notes, start))) {
+        bump(out.dropped, 'concern_attributed')
         continue
       }
       line = { source: 'notes', kind: kind as ModelKind, quote: span, start, end }
@@ -1107,6 +1118,19 @@ export function beforeVisitHeading(notes: string, pos: number): boolean {
   if (!m || pos >= m.index) return false
   return notes.slice(m.index + m[0].length).trim() === ''
 }
+
+/** True when `pos` sits below a "notes from the visit" heading: what follows it is the visit,
+ *  never the owner's reason for going (CUL-3098, the mirror of beforeVisitHeading). */
+export function afterVisitHeading(notes: string, pos: number): boolean {
+  const m = VISIT_HEADING.exec(notes)
+  return !!m && pos >= m.index
+}
+
+/** A concern sentence that reports someone's words or view: the vet, the clinic, anyone who
+ *  "said" or "thinks". The owner's own reasons never need it, and a widened span that carries
+ *  it would draw the vet's words, or a reassurance, as the owner's (CUL-3098, adversarial A, H).
+ *  Errs toward dropping: a dropped concern loses an owner line, never a warning. */
+export const CONCERN_ATTRIBUTED = /\b(?:vets?|veterinarian|dr|doctor|doc|clinic|nurse|tech|said|says|say|told|tells|tell|thinks?|thought|reckons?|according)\b/i
 
 export interface QuestionRow { id: string; text: string; answer: string | null; asked: boolean }
 

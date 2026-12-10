@@ -99,6 +99,17 @@ describe('SummaryView', () => {
     expect(queryByTestId('summary-section-went-in-with')).toBeNull();
   });
 
+  it('wentInWith beside anything found or decided is never drawn, even if a server sends it', () => {
+    const { queryByTestId } = render(
+      <SummaryView
+        summary={{ ...summaryFixture(), wentInWith: [{ text: 'Vomiting continues on rabbit only.', pointer: { source: 'notes', start: 0, end: 34 } }] }}
+        onOpenLine={jest.fn()}
+        onDelete={jest.fn()}
+      />,
+    );
+    expect(queryByTestId('summary-section-went-in-with')).toBeNull();
+  });
+
   it('a malformed wentInWith fails the summary whole, never drawn in part', () => {
     expect(decodeResponse({ ok: true, summary: { ...emptyVisitFixture(), wentInWith: [{ text: 'x' }] } }).kind).toBe('failed');
     expect(decodeResponse({ ok: true, summary: { ...emptyVisitFixture(), wentInWith: 'Vomiting' } }).kind).toBe('failed');

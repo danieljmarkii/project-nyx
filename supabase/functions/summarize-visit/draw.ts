@@ -21,7 +21,8 @@
 // notes were read and hold nothing found or decided (the `empty` predicate, the one place
 // it is computed), and never anywhere else: not the headline, the tally, the gaps, the
 // card, the calls or proposals. A worry is never a finding (clinical brief §B item 12), so
-// beside the vet's own words it is not drawn at all.
+// beside anything noted found or decided it is not drawn at all. It may sit below a call:
+// the call still leads, and an owner's "she hasn't eaten in two days" stays on the page.
 //
 // Pure: no I/O, no clock. The handler passes everything in.
 

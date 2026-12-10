@@ -136,3 +136,40 @@ Deno.test('end to end · Nov 14: the function returns wentInWith, stores concern
   assert(!/"kind":"concern"[^}]*"label"/.test(stored), 'no concern line is stored with a label')
 })
 
+
+// Adversarial pass 1 on CUL-3098: each counterexample that broke the first build.
+Deno.test('adv A, H · a concern whose sentence reports the vet\'s words or reassurance is dropped, never drawn as the owner\'s', () => {
+  for (const [notes, quote] of [
+    ["Worried about her weight, but the vet said she's fine and not to worry.\nNotes from the visit itself.", 'Worried about her weight'],
+    ['worried about vomiting vet said its hairballs nothing to worry about', 'worried about vomiting'],
+    ['Dr C thinks it is allergies. Still coughing at night.', 'Dr C thinks it is allergies.'],
+  ]) {
+    const v = validateModelOutput({ lines: [{ kind: 'concern', source: 'notes', quote }] }, notes, [])
+    assertEquals(v.lines, [], notes)
+    assertEquals(v.dropped, { concern_attributed: 1 })
+    assertEquals(draw(notes, v.lines).wentInWith, [])
+  }
+})
+
+Deno.test('adv B · a "concern" below a notes from the visit heading is the visit, and is dropped', () => {
+  const notes = 'Vomiting continues on rabbit only.\nNotes from the visit:\nKidney values high, likely CKD.'
+  const v = validateModelOutput({ lines: [
+    { kind: 'concern', source: 'notes', quote: 'Vomiting continues on rabbit only.' },
+    { kind: 'concern', source: 'notes', quote: 'Kidney values high' },
+  ] }, notes, [])
+  assertEquals(v.lines.map((l) => l.quote), ['Vomiting continues on rabbit only.'])
+  assertEquals(v.dropped, { concern_attributed: 1 })
+})
+
+Deno.test('adv D · the line cap never pushes a call out: 81 concerns ahead of a call keep the call', () => {
+  const worries = Array.from({ length: 81 }, (_, i) => `Worry number ${i} about her.`)
+  const call = 'Recheck kidney values in 2 weeks.'
+  const notes = [...worries, call].join('\n')
+  const v = validateModelOutput({ lines: [
+    ...worries.map((quote) => ({ kind: 'concern', source: 'notes', quote })),
+    { kind: 'call', source: 'notes', quote: call },
+  ] }, notes, [])
+  assert(v.lines.some((l) => l.kind === 'call' && l.quote === call))
+  assertEquals(v.lines.filter((l) => l.kind !== 'call').length, 80)
+  assertEquals(v.dropped.over_limit, 1)
+})

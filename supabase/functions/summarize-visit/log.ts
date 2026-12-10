@@ -21,7 +21,7 @@ export const CODES = new Set([
   'write_refused', 'bad_request', 'no_summary', 'storage', 'config', 'consent', 'usage',
   'model', 'validate', 'write', 'recheck', 'delete', 'quote_gone', 'stale',
   'malformed', 'notes_not_read', 'quote_short', 'quote_long', 'quote_unfound',
-  'file_unknown', 'file_screened', 'opinion_from_file', 'concern_from_file', 'duplicate', 'over_limit', 'hearsay',
+  'file_unknown', 'file_screened', 'opinion_from_file', 'concern_from_file', 'concern_attributed', 'duplicate', 'over_limit', 'hearsay',
   'page_unknown', 'pdf_locked', 'pdf_broken', 'pdf_empty', 'pdf_unsupported', 'plan', 'render',
 ])
 
