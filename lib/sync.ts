@@ -5033,8 +5033,16 @@ export const EMPTY_PULL_WATERMARK = '1970-01-01T00:00:00.000Z';
  * so there is no `visit_origin` the phone could be missing. Only on a full pull (an
  * incremental one already has a watermark) and only on a read that succeeded (`null` from
  * `fetchAllRows` writes nothing). `initDb`'s rehydrate reset deletes this row like any other.
+ *
+ * ONLY WHILE A SESSION STILL STANDS (adversarial pass 1). An involuntary sign-out drops the
+ * session before the epoch moves: a fetch in that gap goes out with the anon key, and RLS
+ * answers `[]` with no error. That empty proves nothing about the account, so the floor is
+ * written only when the session read after the fetch still holds a user, and `stale()` is
+ * read again after that await. An account switch moves the epoch, which `stale()` catches.
  */
-async function markEmptyFullPull(table: 'medications' | 'diet_trials'): Promise<void> {
+async function markEmptyFullPull(table: 'medications' | 'diet_trials', stale: () => boolean): Promise<void> {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.user || stale()) return;
   await setWatermark(table, EMPTY_PULL_WATERMARK);
 }
 
@@ -5059,7 +5067,7 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   if (!rows) return;
   if (rows.length === 0) {
     // CUL-3101 — an empty full pull is a finished pull (see `markEmptyFullPull`).
-    if (!since && !stale()) await markEmptyFullPull('medications');
+    if (!since && !stale()) await markEmptyFullPull('medications', stale);
     return;
   }
 
@@ -5215,7 +5223,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
   if (!rows) return;
   if (rows.length === 0) {
     // CUL-3101 — an empty full pull is a finished pull (see `markEmptyFullPull`).
-    if (!since && !stale()) await markEmptyFullPull('diet_trials');
+    if (!since && !stale()) await markEmptyFullPull('diet_trials', stale);
     return;
   }
 

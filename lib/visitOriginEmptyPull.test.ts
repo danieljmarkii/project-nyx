@@ -25,6 +25,7 @@ let mockDb: RawDb;
 const mockFailing = new Set<string>();
 const mockServerRows = new Map<string, Record<string, unknown>[]>();
 const mockOnPull: { fn: ((table: string) => void) | null } = { fn: null };
+let mockSignedIn = true;
 
 function mockQueryFor(table: string): unknown {
   mockOnPull.fn?.(table);
@@ -42,7 +43,7 @@ function mockQueryFor(table: string): unknown {
 jest.mock('./storage', () => ({ uploadPhoto: jest.fn(), compressForUpload: jest.fn() }));
 jest.mock('./supabase', () => ({
   supabase: {
-    auth: { getSession: async () => ({ data: { session: { user: { id: 'u1' } } } }) },
+    auth: { getSession: async () => ({ data: { session: mockSignedIn ? { user: { id: 'u1' } } : null } }) },
     from: (table: string) => mockQueryFor(table),
     storage: { from: () => ({ download: async () => ({ data: null, error: { message: 'n/a' } }) }) },
   },
@@ -124,6 +125,7 @@ beforeEach(() => {
   mockFailing.clear();
   mockServerRows.clear();
   mockOnPull.fn = null;
+  mockSignedIn = true;
   warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 afterEach(() => {
@@ -167,6 +169,17 @@ describe('an empty full pull is a finished pull (CUL-3101)', () => {
     await hydrateFromCloud();
     expect(watermark('medications')).toBeNull();
     expect(watermark('diet_trials')).toBeNull();
+  });
+
+  it('an empty answer after the session dropped (the anon key, an involuntary sign-out) writes no floor', async () => {
+    seedLocalCourse();
+    // The session goes before the epoch moves: RLS answers the anon key with [] and no error.
+    mockOnPull.fn = (table) => {
+      if (table === 'medications') mockSignedIn = false;
+    };
+    await hydrateFromCloud();
+    expect(watermark('medications')).toBeNull();
+    expect(await takeOffVisitKeepingOrigin('course', 'm-pred', SEP)).toEqual({ status: 'syncing' });
   });
 
   it('an incremental pull that answers empty keeps the watermark it had (never rewound to the floor)', async () => {
