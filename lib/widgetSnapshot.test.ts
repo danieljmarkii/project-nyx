@@ -451,6 +451,52 @@ describe('publishWidgetSnapshots — the 7-day pips over the real coverage read'
 
     expect(snapshots[0].lookOnlyToday).toBe(false);
   });
+
+  // CUL-2697 — the Meals tile's refusal comes from the real meal query, which must
+  // select `intake_rating`, and a rating added after the meal changes the next publish.
+  /** Today at a local clock time: the publisher reads the real clock (C-29). */
+  const todayAt = (h: number, m = 0): Date => {
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    return d;
+  };
+  function insertMeal(id: string, at: Date, rating: string | null) {
+    insertEvent(id, 'meal', at);
+    raw
+      .prepare(`INSERT INTO meals (id, event_id, pet_id, food_item_id, intake_rating) VALUES (?, ?, ?, NULL, ?)`)
+      .run(`m-${id}`, id, PET.id, rating);
+  }
+
+  it('reads each meal\'s intake rating: a mixed day with the latest bowl refused', async () => {
+    insertMeal('ate', todayAt(7, 0), 'all');
+    insertMeal('ref-noon', todayAt(12, 10), 'refused');
+    insertMeal('ref-eve', todayAt(18, 5), 'refused');
+
+    const { snapshots } = await publishWidgetSnapshots([PET]);
+
+    expect(snapshots[0].todayByClass?.meals).toMatchObject({ count: 3, refusedCount: 2, lastRefused: true });
+  });
+
+  it('counts only Refused: picked-at and unrated bowls are not refusals', async () => {
+    insertMeal('picked', todayAt(7, 0), 'picked');
+    insertMeal('unrated', todayAt(12, 0), null);
+    insertMeal('ref', todayAt(9, 0), 'refused');
+
+    const { snapshots } = await publishWidgetSnapshots([PET]);
+
+    expect(snapshots[0].todayByClass?.meals).toMatchObject({ count: 3, refusedCount: 1, lastRefused: false });
+  });
+
+  it('a rating added after the meal was logged reaches the next publish', async () => {
+    insertMeal('late', todayAt(7, 42), null);
+    const before = await publishWidgetSnapshots([PET]);
+    expect(before.snapshots[0].todayByClass?.meals).toMatchObject({ count: 1, refusedCount: 0, lastRefused: false });
+
+    raw.prepare(`UPDATE meals SET intake_rating = 'refused' WHERE event_id = 'late'`).run();
+    const after = await publishWidgetSnapshots([PET]);
+
+    expect(after.snapshots[0].todayByClass?.meals).toMatchObject({ count: 1, refusedCount: 1, lastRefused: true });
+  });
 });
 
 // ── CUL-1580 — the widget withholds its ratio whenever Home does ─────────────

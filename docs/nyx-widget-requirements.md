@@ -1,6 +1,6 @@
 # Culprit Home Screen Widget — Requirements
 
-**Version:** 2.0 (build-ready) | **Date:** 2026-08-02 · **Last Updated:** 2026-11-09 (CUL-1580: the trial ratio follows Home's withholding list, §2.5) | **Status:** PM-ratified 2026-08-02 (ideation rounds 4–7 on the round-3 shipped widget; R7-1 "confirm for build" given)
+**Version:** 2.0 (build-ready) | **Date:** 2026-08-02 · **Last Updated:** 2026-12-10 (CUL-2697: the Meals tile names refused meals, §2.3) | **Status:** PM-ratified 2026-08-02 (ideation rounds 4–7 on the round-3 shipped widget; R7-1 "confirm for build" given)
 **Supersedes:** v1.0, preserved verbatim at **`docs/nyx-widget-requirements-v1-frozen.md`** 🧊 (the as-built record of the build-35 capture widget). This file is the living spec; header-versioned per the 2026-07-19 doc-versioning rule.
 **Pairs with:** `docs/culprit-widget-mockups.html` (the design-locked **round-7** mock — the geometry the build copies, screenshot-verified) · `docs/sessions/2026-08-02-widget-redesign-ideation.md` (the full round 4→7 reaction record) · backlog **B-664** (the rebuild track) · B-481 (the on-device pass it absorbs)
 
@@ -53,6 +53,8 @@ In the mock's 364×172 px frame (content = 149 px after 12/11 padding): **header
 **Glyph vocabulary (shape first, color second — iOS 18 tinted mode / iOS 26 glass):** meal = large filled circle (`colorEventMeal`), treat = small filled circle, med = rounded square (`colorEventMedication`), symptom = rotated square (`colorEventSymptom`), learned window = hollow ring. Every distinction must survive monochrome rendering on shape alone.
 
 **Med tile register (B-614 rules, applied to display):** value = confirmation count. **A denominator ("1 of 2 today") renders only when the regimen's cadence is known** — resolved by the same predicate `lib/medStrip.ts` uses, never re-derived. No cadence → count + time only ("1 · 8:00a"). Never "missed", never "due", never a compliance bar, never a cheery line.
+
+**Meals tile register (CUL-2697, PM 2026-11-29, option (a)):** value = every meal logged today (a refused bowl still counts, so the tile never goes silent on the day the pet eats nothing). On a day with a meal rated Refused, the name sub-line leads with the refusal, ahead of the food names: `2 of 3 refused`, plus `· incl. last` when the latest meal was refused, so `last 6:05p` never reads as the time the pet last ate. "Refused" is the one predicate `isRefusedMeal` (`lib/analytics.ts`); picked-at, ate-some and unrated bowls are not counted (residual on CUL-2206).
 
 ### 2.4 The Up-next tile (V2-4)
 - **Presence rule:** renders only while a **learned meal window** (`lib/widgetResolution.ts`, ≥ `SLOT_MIN_DAYS` distinct days) lies **ahead of now and has no logged meal against it today**. No stable window → no tile, never a guessed one. Once the meal is logged, the tile vanishes (the fact moves into the meals tile).

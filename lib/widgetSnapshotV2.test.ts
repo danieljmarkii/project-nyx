@@ -79,9 +79,29 @@ describe('buildTodayByClass', () => {
     expect(out.symptoms.names).toEqual(['Diarrhea', 'Vomiting']);
   });
 
+  // CUL-2697: the refusal rides the meal facts only, and "last" is the bowl `lastAt` names,
+  // found by PARSED time even when the input order and the ISO spellings disagree.
+  it('counts refused meals and marks whether the latest bowl was one', () => {
+    const events: TodayEventRow[] = [
+      { ...te('meal', '2026-07-24T11:05:00+00:00', 'Kibble'), refused: true },
+      { ...te('meal', '2026-07-24T07:00:00.000Z', 'Kibble'), refused: false },
+      { ...te('meal', '2026-07-24T09:10:00.000Z', 'Kibble'), refused: true },
+    ];
+    const out = buildTodayByClass({ events, nowMs: NOON_UTC, timeZone: 'UTC' });
+    expect(out.meals).toMatchObject({ count: 3, refusedCount: 2, lastRefused: true, lastAt: '2026-07-24T11:05:00+00:00' });
+
+    const earlier = buildTodayByClass({
+      events: [events[0], { ...te('meal', '2026-07-24T11:30:00.000Z', 'Kibble'), refused: false }],
+      nowMs: NOON_UTC,
+      timeZone: 'UTC',
+    });
+    expect(earlier.meals).toMatchObject({ count: 2, refusedCount: 1, lastRefused: false });
+  });
+
   it('renders an empty day as zeroed facts with null recency and no leading type', () => {
     const out = buildTodayByClass({ events: [], nowMs: NOON_UTC, timeZone: 'UTC' });
-    expect(out.meals).toEqual({ count: 0, lastAt: null, names: [], times: [] });
+    expect(out.meals).toEqual({ count: 0, lastAt: null, names: [], times: [], refusedCount: 0, lastRefused: false });
+    expect(out.treats).toEqual({ count: 0, lastAt: null, names: [], times: [] });
     expect(out.symptoms.leadingType).toBeNull();
     expect(out.meds.expectedToday).toBeNull();
   });

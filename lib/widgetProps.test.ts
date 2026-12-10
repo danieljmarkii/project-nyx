@@ -108,6 +108,48 @@ describe('buildPetPanel — the tiles (§2.3)', () => {
     });
   });
 
+  // CUL-2697 (PM ruling (a), 2026-11-29): a refused bowl still counts, and the
+  // refusal leads the name line so it is clipped last on the small widget.
+  describe('the Meals tile names refused meals (CUL-2697)', () => {
+    const meals = (count: number, refusedCount: number, lastRefused: boolean, names: string[] = []) =>
+      today({ meals: { ...facts(count, at(18, 5), names, names.map(() => at(18, 5))), refusedCount, lastRefused } });
+    const mealTile = (t: WidgetTodayByClass) => panelFor(t).classTiles.find((x) => x.kind === 'meal');
+
+    it('every bowl refused: the count stays, the tile says so and that the last was one', () => {
+      expect(mealTile(meals(3, 3, true, ["Hill's z/d"]))).toEqual({
+        kind: 'meal',
+        label: 'Meals',
+        value: '3',
+        unit: '· last 6:05p',
+        sub: "3 of 3 refused · incl. last · Hill's z/d",
+      });
+    });
+
+    it('mixed with the latest refused: "incl. last", so "last 6:05p" never reads as last ate', () => {
+      expect(mealTile(meals(3, 2, true))?.sub).toBe('2 of 3 refused · incl. last');
+    });
+
+    it('mixed with an earlier refusal: the refusal, no "incl. last"', () => {
+      expect(mealTile(meals(3, 1, false, ["Hill's z/d"]))?.sub).toBe("1 of 3 refused · Hill's z/d");
+    });
+
+    it('no refusal, or a snapshot published before the field existed: unchanged', () => {
+      expect(mealTile(meals(2, 0, false, ["Hill's z/d"]))?.sub).toBe("Hill's z/d");
+      expect(mealTile(today({ meals: facts(2, at(18, 5), ["Hill's z/d"], [at(18, 5)]) }))?.sub).toBe("Hill's z/d");
+    });
+
+    it('treats never carry a refusal line', () => {
+      const t = today({ treats: { ...facts(1, at(15, 0), ['Greenies'], [at(15, 0)]), refusedCount: 1, lastRefused: true } });
+      expect(panelFor(t).classTiles.find((x) => x.kind === 'treat')?.sub).toBe('Greenies');
+    });
+
+    it('with the longest names, the refusal still leads the line the widget clips from the end', () => {
+      const long = ['Royal Canin Veterinary Diet Hydrolyzed Protein Adult HP', 'Purina Pro Plan Veterinary Diets HA'];
+      const sub = mealTile(meals(3, 2, true, long))?.sub ?? '';
+      expect(sub.startsWith('2 of 3 refused · incl. last · ')).toBe(true);
+    });
+  });
+
   it('a 2+ meal count reads "· last <time>"', () => {
     const p = panelFor(today({ meals: facts(2, at(17, 12), ["Hill's z/d"], [at(17, 12), at(7, 42)]) }));
     expect(p.classTiles[0].unit).toBe('· last 5:12p');
