@@ -298,6 +298,44 @@ describe('migration 131: the write guard re-created with one more kind', () => {
     expect(laterProblems(mutate(from, to), '131')).not.toEqual([]);
   });
 
+  // The arm check proves nothing was lost, not that nothing was added
+  // (rls-privacy-reviewer residual, CUL-3097). So 131 as a whole is pinned:
+  // its function is 129's, word for word, with only the kind list grown, and
+  // the rest of the file is the three REVOKEs.
+  const fnOf = (sql: string, create: string): string =>
+    new RegExp(String.raw`${create} public\.vet_visit_summaries_write_guard\(\)[\s\S]*?\$\$[\s\S]*?\$\$;`).exec(sql)?.[0] ?? '';
+  const exact = (sql: string): string[] => {
+    const own = migrations().find((m) => m.n === NUMBER)?.sql ?? '';
+    const want = squash(fnOf(own, 'CREATE FUNCTION'))
+      .replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION')
+      .replace(KIND_ARM_129, KIND_ARM_131);
+    const fn = fnOf(sql, 'CREATE OR REPLACE FUNCTION');
+    const problems: string[] = [];
+    if (want === '' || !want.includes(KIND_ARM_131)) problems.push('129\'s write guard could not be read');
+    if (squash(fn) !== want) problems.push('131\'s write guard is not 129\'s with the kind list grown');
+    const rest = squash(sql.replace(fn, ''));
+    const revokes = ['PUBLIC', 'anon', 'authenticated']
+      .map((r) => `REVOKE ALL ON FUNCTION public.vet_visit_summaries_write_guard() FROM ${r};`)
+      .join(' ');
+    if (fn === '' || rest !== revokes) problems.push(`131 holds more than the function and its REVOKEs: ${rest}`);
+    return problems;
+  };
+
+  it('131 is 129\'s write guard with only the kind list grown, and nothing else', () => {
+    expect(exact(real)).toEqual([]);
+  });
+
+  it.each([
+    ['an early return is added', "BEGIN\n  -- (a)", 'BEGIN\n  IF true THEN RETURN NEW; END IF;\n  -- (a)'],
+    ['the shape check is bypassed', 'IF v_bad THEN', 'IF v_bad AND false THEN'],
+    ['the kind list is opened', "'concern')", "'concern') OR true"],
+    ['concern words go untracked', "WHERE l ->> 'source' = 'notes' AND w IS NOT NULL", "WHERE l ->> 'source' = 'notes' AND w IS NOT NULL AND l ->> 'kind' IS DISTINCT FROM 'concern'"],
+    ['a client is granted EXECUTE', 'REVOKE ALL ON FUNCTION public.vet_visit_summaries_write_guard() FROM authenticated;', 'REVOKE ALL ON FUNCTION public.vet_visit_summaries_write_guard() FROM authenticated;\nGRANT EXECUTE ON FUNCTION public.vet_visit_summaries_write_guard() TO authenticated;'],
+    ['the guard runs as definer', /(vet_visit_summaries_write_guard\(\)\nRETURNS trigger\nLANGUAGE plpgsql\n)SECURITY INVOKER/, '$1SECURITY DEFINER'],
+  ] as const)('the exact check reds when %s', (_name, from, to) => {
+    expect(exact(mutate(from, to))).not.toEqual([]);
+  });
+
   it('the same text under an unregistered number reds', () => {
     expect(laterProblems(real, '132')).not.toEqual([]);
   });
