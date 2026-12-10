@@ -72,6 +72,7 @@ import {
   readVisitConsequence,
   linkCourseToVisit,
   linkTrialToVisit,
+  keepRefusedNote,
   repairRefusedVisitLinks,
   saveNotesDraft,
   setQuestionAsked,
@@ -777,7 +778,7 @@ describe('linkCourseToVisit / linkTrialToVisit', () => {
   it('writes the link on a course that has none, and says it did', async () => {
     seedVisit('visit-sep');
     seedCourse('m1', null);
-    expect(await linkCourseToVisit('m1', 'visit-sep')).toBe(true);
+    expect((await linkCourseToVisit('m1', 'visit-sep')).linked).toBe(true);
     expect(course('m1').vet_visit_id).toBe('visit-sep');
     expect(course('m1').synced).toBe(0);
   });
@@ -796,12 +797,19 @@ describe('linkCourseToVisit / linkTrialToVisit', () => {
          VALUES ('m-dec', ?, 'apoquel', '2026-12-01', 'active', NULL, 'c', 'u', 1)`,
       )
       .run(PET);
-    expect(await linkCourseToVisit('m-dec', 'visit-sep')).toBe(false);
+    const refused = await linkCourseToVisit('m-dec', 'visit-sep');
+    expect(refused.linked).toBe(false);
+    // CUL-3061: the verdict leaves with the refusal, so the row can say why.
+    expect(refused.refused).toEqual({
+      verdict: { allowed: false, reason: 'started_after_visit', startedOn: '2026-12-01', afterDay: '2026-11-14' },
+      visitDay: '2026-09-16',
+    });
+    expect(keepRefusedNote(refused, new Date(2026, 11, 10))).toBe('Started Dec 1, after the Nov 14 visit');
     expect(course('m-dec').vet_visit_id).toBeNull();
     // Nothing written, so nothing re-queued.
     expect(course('m-dec').synced).toBe(1);
     // The visit that may claim it still can: the rule refuses the wrong visit, not the link.
-    expect(await linkCourseToVisit('m-dec', 'visit-nov')).toBe(true);
+    expect((await linkCourseToVisit('m-dec', 'visit-nov')).linked).toBe(true);
     expect(course('m-dec').vet_visit_id).toBe('visit-nov');
   });
 
@@ -809,7 +817,10 @@ describe('linkCourseToVisit / linkTrialToVisit', () => {
     seedVisit('visit-sep', { visited_at: '2026-09-16' });
     seedVisit('visit-nov', { visited_at: '2026-11-14' });
     seedTrial('t-dec', '2026-12-01', null);
-    expect(await linkTrialToVisit('t-dec', 'visit-sep')).toBe(false);
+    const refused = await linkTrialToVisit('t-dec', 'visit-sep');
+    expect(refused.linked).toBe(false);
+    expect(refused.refused?.verdict.reason).toBe('started_after_visit');
+    expect(keepRefusedNote(refused, new Date(2026, 11, 10))).toBe('Started Dec 1, after the Nov 14 visit');
     expect(trial('t-dec').vet_visit_id).toBeNull();
     expect(trial('t-dec').synced).toBe(1);
   });
@@ -818,13 +829,15 @@ describe('linkCourseToVisit / linkTrialToVisit', () => {
     seedVisit('visit-sep', { visited_at: '2026-09-16' });
     seedVisit('visit-nov', { visited_at: '2026-11-14' });
     seedCourse('m1', null); // started 2026-03-04, active
-    expect(await linkCourseToVisit('m1', 'visit-sep')).toBe(true);
+    const kept = await linkCourseToVisit('m1', 'visit-sep');
+    expect(kept).toEqual({ linked: true, refused: null });
+    expect(keepRefusedNote(kept)).toBeNull();
   });
 
   it('refuses a visit that is another pet\'s, beneath the caller\'s own check', async () => {
     seedVisit('visit-other', { pet_id: 'pet-other' });
     seedCourse('m1', null);
-    expect(await linkCourseToVisit('m1', 'visit-other')).toBe(false);
+    expect((await linkCourseToVisit('m1', 'visit-other')).linked).toBe(false);
     expect(course('m1').vet_visit_id).toBeNull();
   });
 
@@ -832,7 +845,7 @@ describe('linkCourseToVisit / linkTrialToVisit', () => {
     seedVisit('visit-gone', { deleted_at: '2026-10-01T00:00:00.000Z' });
     seedVisit('visit-sep');
     seedCourse('m1', 'visit-gone');
-    expect(await linkCourseToVisit('m1', 'visit-sep')).toBe(false);
+    expect(await linkCourseToVisit('m1', 'visit-sep')).toEqual({ linked: false, refused: null });
     expect(course('m1').vet_visit_id).toBe('visit-gone');
   });
 
@@ -843,7 +856,11 @@ describe('linkCourseToVisit / linkTrialToVisit', () => {
     // started. `vet_visit_id` is where a course CAME FROM, which is exactly the
     // argument the *Stopped* branch already makes for not linking at all.
     seedCourse('m1', 'visit-march');
-    expect(await linkCourseToVisit('m1', 'visit-sep')).toBe(false);
+    const firstWins = await linkCourseToVisit('m1', 'visit-sep');
+    // First wins is not the claim rule refusing: no reason, so the row reads as it did
+    // (CUL-3061).
+    expect(firstWins).toEqual({ linked: false, refused: null });
+    expect(keepRefusedNote(firstWins)).toBeNull();
     expect(course('m1').vet_visit_id).toBe('visit-march');
     // And it did not re-queue a row it did not change.
     expect(course('m1').synced).toBe(1);
@@ -853,7 +870,7 @@ describe('linkCourseToVisit / linkTrialToVisit', () => {
     seedVisit('visit-march', { visited_at: '2026-03-04' });
     seedVisit('visit-sep');
     seedTrial('t1', '2026-03-04', 'visit-march');
-    expect(await linkTrialToVisit('t1', 'visit-sep')).toBe(false);
+    expect(await linkTrialToVisit('t1', 'visit-sep')).toEqual({ linked: false, refused: null });
     expect(mockDb.prepare('SELECT * FROM diet_trials WHERE id = ?').all('t1')[0].vet_visit_id)
       .toBe('visit-march');
   });

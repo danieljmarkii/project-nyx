@@ -3,7 +3,8 @@ import AfterVisitScreen from './after';
 import { clearHeldSwitches, readHeldSwitch } from '../../lib/visitHeldSwitch';
 import { router } from 'expo-router';
 import { AddMedicationModal } from '../../components/profile/AddMedicationModal';
-import type { ActiveCourse, AppointmentDetail, LocalVetVisit, VisitConsequence, VisitLinkedCourse, VisitLinkedTrial } from '../../lib/vetVisits';
+import { formatVisitDate } from '../../lib/vetVisits';
+import type { ActiveCourse, AppointmentDetail, KeepLink, LocalVetVisit, VisitConsequence, VisitLinkedCourse, VisitLinkedTrial } from '../../lib/vetVisits';
 
 // CUL-2754 (After the visit PR-02, §4.4 R1/R3/R5, ACs 14 to 16 and 21): a SAVED visit
 // reopens on How did it go? by its id.
@@ -127,7 +128,7 @@ let mockConsequenceThrows = false;
 let mockDeferred: { promise: Promise<VisitConsequence>; settle: (c: VisitConsequence) => void } | null = null;
 const mockReadConsequence = jest.fn();
 const mockUpdateVisit = jest.fn(async (_id: string, _patch: Record<string, unknown>) => undefined);
-const mockLinkCourse = jest.fn(async (_id: string, _visit: string) => false);
+const mockLinkCourse = jest.fn(async (_id: string, _visit: string): Promise<KeepLink> => ({ linked: false, refused: null }));
 const mockLogVetVisit = jest.fn(async () => 'second-visit');
 const mockLogFromAppointment = jest.fn(async () => 'second-visit');
 
@@ -165,7 +166,7 @@ jest.mock('../../lib/vetVisits', () => {
     logVetVisit: () => mockLogVetVisit(),
     logVisitFromAppointment: () => mockLogFromAppointment(),
     linkCourseToVisit: (id: string, visit: string) => mockLinkCourse(id, visit),
-    linkTrialToVisit: jest.fn(async () => false),
+    linkTrialToVisit: jest.fn(async () => ({ linked: false, refused: null })),
     updateVisitDetails: (id: string, patch: Record<string, unknown>) => mockUpdateVisit(id, patch),
     bookVetAppointment: jest.fn(async () => 'appt-new'),
     readRecheckBooking: (visit: unknown) => mockReadRecheckBooking(visit),
@@ -543,6 +544,51 @@ describe('C1 — a call opens as What did the vet say?', () => {
   });
 });
 
+// CUL-3061: *Keep* on a course the call may not claim (it began after a later visit) leaves
+// it untied, and the saved row says why in the claim line's words, as *Add to this visit*
+// does. First wins (another visit already holds it) is not a refusal and reads as it did.
+describe('CUL-3061 — a Keep the claim rule refused says why', () => {
+  beforeEach(() => {
+    mockContactsOn = true;
+    mockParams = { visit: 'c-nov9', fresh: '1' };
+    mockVisit = savedVisit({ id: 'c-nov9', channel: 'phone', reason: 'Ear', notes: null, visited_at: dayKeyBack(30) });
+    mockCourses = [course({ id: 'probiotic', drugName: 'Probiotic', vetVisitId: null, startedAt: dayKeyBack(3) })];
+  });
+
+  async function keepThenDone() {
+    await openReopen();
+    fireEvent.press(screen.getByText('Keep'));
+    await waitFor(() => expect(mockLinkCourse).toHaveBeenCalledWith('probiotic', 'c-nov9'));
+    await act(async () => {
+      fireEvent.press(screen.getByText('Done'));
+    });
+    await screen.findByText('Probiotic kept');
+  }
+
+  it('the row names the claim rule’s reason, not "still on it"', async () => {
+    mockLinkCourse.mockResolvedValueOnce({
+      linked: false,
+      refused: {
+        verdict: { allowed: false, reason: 'started_after_visit', startedOn: dayKeyBack(3), afterDay: dayKeyBack(10) },
+        visitDay: dayKeyBack(30),
+      },
+    });
+    await keepThenDone();
+    expect(
+      screen.getByText(`Started ${formatVisitDate(dayKeyBack(3))}, after the ${formatVisitDate(dayKeyBack(10))} visit`),
+    ).toBeTruthy();
+    expect(screen.queryByText('still on it')).toBeNull();
+    expect(screen.queryByText('linked to this visit')).toBeNull();
+  });
+
+  it('a course another visit already holds reads as today', async () => {
+    mockLinkCourse.mockResolvedValueOnce({ linked: false, refused: null });
+    await keepThenDone();
+    expect(screen.getByText('still on it')).toBeTruthy();
+    expect(screen.queryByText(/^Started /)).toBeNull();
+  });
+});
+
 describe('C2, C3 — the running trial leads, and Keep going until moves its end (AC 13)', () => {
   beforeEach(() => {
     mockContactsOn = true;
@@ -578,6 +624,34 @@ describe('C2, C3 — the running trial leads, and Keep going until moves its end
     expect(endKey).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     // The row settles to the new end and names the old one.
     await waitFor(() => expect(screen.getByText(/Keep going until .* · was /)).toBeTruthy());
+  });
+
+  it('an extend the claim rule refused says why on the saved row (CUL-3061)', async () => {
+    const { linkTrialToVisit } = jest.requireMock('../../lib/vetVisits') as { linkTrialToVisit: jest.Mock };
+    linkTrialToVisit.mockResolvedValueOnce({
+      linked: false,
+      refused: {
+        verdict: { allowed: false, reason: 'started_after_visit', startedOn: dayKeyBack(22), afterDay: dayKeyBack(25) },
+        visitDay: dayKeyBack(1),
+      },
+    });
+    mockActiveTrial = { id: 't1', startedAt: dayBack(22).toISOString(), targetDurationDays: 42, foodLabel: 'Hydrolyzed salmon' };
+    await openReopen();
+    const line = screen.getByText(/^Keep going until /);
+    fireEvent.press(screen.getByLabelText(`Change — ${line.props.children}`));
+    await act(async () => {
+      fireEvent(screen.getByTestId('picker'), 'pickerPick', { type: 'set' }, dayBack(-(42 - 23 + 7)));
+    });
+    fireEvent.press(screen.getByText('Extend the trial'));
+    await waitFor(() => expect(mockExtendTrial).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText(/Keep going until .* · was /)).toBeTruthy());
+    await act(async () => {
+      fireEvent.press(screen.getByText('Done'));
+    });
+    expect(
+      await screen.findByText(`Started ${formatVisitDate(dayKeyBack(22))}, after the ${formatVisitDate(dayKeyBack(25))} visit`),
+    ).toBeTruthy();
+    expect(screen.queryByText('still running')).toBeNull();
   });
 
   it('a refused end is said, never silent (code review: no panel on a contact)', async () => {

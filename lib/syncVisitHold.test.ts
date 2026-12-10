@@ -523,7 +523,7 @@ describe('a dose correction under a course with an unsent edit', () => {
     mockServer.answers.set('vet_visits', DROPPED);
     const visit = await logVetVisit({ petId: PET, visitedAt: TODAY });
     await syncPendingVetVisits();
-    expect(await linkCourseToVisit(course, visit)).toBe(true);
+    expect((await linkCourseToVisit(course, visit)).linked).toBe(true);
     await syncPendingMedications();
     await settle();
     expect(localRow('medications', course)).toMatchObject({ synced: 0, sync_error: null });

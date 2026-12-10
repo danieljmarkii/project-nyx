@@ -365,9 +365,9 @@ describe('moveToVisit is one compare-and-set, to a visit D3 allows (CV-05.3)', (
 describe('first wins stands for the chips (CV-05.8)', () => {
   it('a trial kept at one visit and ended at another stays with the visit that first linked it', async () => {
     mockDb.prepare('UPDATE diet_trials SET vet_visit_id = NULL WHERE id = ?').run(TRIAL);
-    expect(await linkTrialToVisit(TRIAL, SEP)).toBe(true);
+    expect((await linkTrialToVisit(TRIAL, SEP)).linked).toBe(true);
     // The Nov 14 visit's chip ends the trial and tries to link it: zero rows, Sep 16 keeps it.
-    expect(await linkTrialToVisit(TRIAL, NOV)).toBe(false);
+    expect((await linkTrialToVisit(TRIAL, NOV)).linked).toBe(false);
     expect(row('diet_trials', TRIAL).vet_visit_id).toBe(SEP);
   });
 });
