@@ -182,12 +182,12 @@ export default function VetDocumentDetailScreen() {
     }
   }, []);
 
-  const load = useCallback(async () => {
-    if (!groupId) { setLoading(false); return; }
+  const load = useCallback(async (): Promise<VetDocumentDetail | null> => {
+    if (!groupId) { setLoading(false); return null; }
     try {
       const doc = await readVetDocumentDetail(groupId);
       setDetail(doc);
-      if (!doc) return;
+      if (!doc) return null;
       // Clamp: a page may have gone away between mounts (a soft delete synced in
       // from another device), and a stale index would render an empty hero.
       setPage((prev) => Math.min(prev, Math.max(0, doc.pages.length - 1)));
@@ -196,11 +196,13 @@ export default function VetDocumentDetailScreen() {
       setVisits(await readVetVisitOptions(doc.petId));
       // Fire-and-forget: the document's own text is fully legible without them.
       resolveSignedUrls(doc);
+      return doc;
     } catch (e) {
       // No silent failures in a data path (house rule). This read is local-first,
       // so a failure here is a device problem, not a network one.
       console.warn('[vet-files] detail read failed:', e);
       setDetail(null);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -325,10 +327,9 @@ export default function VetDocumentDetailScreen() {
   // the saved moment: a discharge sheet whose page 4 was missed at capture is
   // recovered by adding to the existing group, never by delete-and-recapture. Offered
   // only while a PHOTO is on screen (CUL-3075): a PDF is one file of its own (§4.4), so
-  // the ⋯ item is absent while a PDF is on screen. The page joins at the entry's end
-  // (max page_index + 1), as it always has: in a photo-then-PDF entry it lands after the
-  // PDF and lists as its own Photo row, never silently inside another file. Placing it
-  // inside the photo run would renumber pages, a write-path change this row does not make.
+  // the ⋯ item is absent while a PDF is on screen. The page joins the photo it was added to
+  // where it can, and is otherwise named apart from it (CUL-3084, PM rulings A then c). No
+  // other page is rewritten to make room: see joinPageIndex below.
   //
   // Camera only, matching the saved-moment append and the "snap the page you missed"
   // moment this exists for. The menu stays OPEN across the picker for the same iOS
@@ -348,7 +349,8 @@ export default function VetDocumentDetailScreen() {
         if (skipped) Alert.alert('Nothing to add', skipped);
         return;
       }
-      const built = buildVetDocumentRows({
+      const joinAt = joinPageIndex(detail.pages, entryFileAt(files, page));
+      const built = joinedRows(buildVetDocumentRows({
         petId: detail.petId,
         source: 'camera',
         pages: screened.accepted,
@@ -356,7 +358,7 @@ export default function VetDocumentDetailScreen() {
         // joins the document, it never starts a second one or re-dates the first.
         groupId: detail.groupId,
         documentDate: detail.documentDate,
-        startPageIndex: Math.max(...detail.pages.map((p) => p.pageIndex)) + 1,
+        startPageIndex: joinAt.pageIndex,
         // Carry the group's per-document facts so the appended page agrees with its
         // siblings. Unlike the saved-moment append (always pre-metadata), this runs
         // after the owner may have set them — `detail.title` is a RENDERED default
@@ -365,9 +367,12 @@ export default function VetDocumentDetailScreen() {
         kind: detail.kind,
         title: detail.untitled ? null : detail.title,
         notes: detail.notes,
-      });
+      }), joinAt.after);
       await insertVetDocumentRows(built);
-      await load();
+      const doc = await load();
+      // The new page is put on screen, so the owner sees where it went.
+      const at = doc ? doc.pages.findIndex((p) => p.id === built[0]?.id) : -1;
+      if (at >= 0) setPage(at);
       syncPendingVetDocuments().catch((e) => console.warn('[vet-files] document push failed:', e));
     } catch (e) {
       console.warn('[vet-files] add page failed:', e);
@@ -976,6 +981,50 @@ const styles = StyleSheet.create({
     marginTop: theme.space1,
   },
 });
+
+// Where a page added to the photo on screen is saved (CUL-3084, PM rulings A then c).
+//
+// Every reader orders an entry's pages by (page_index, created_at, id): this screen's query and
+// summarize-visit's sources.ts alike. So a new page that takes the photo's LAST page_index, stamped
+// after that page, sorts straight after it and before the next file when that file sits at a
+// higher index: it joins the photo with no other row rewritten (renumbering was ruled out, and
+// migration 044 left (group, page_index) non-unique on purpose). No app path writes a PDF above
+// index 0 today, so this join reaches only an entry regrouped with distinct indices; the tie below
+// is the shape a real photo-then-PDF entry has. The photo at the entry's end takes max + 1, as it
+// always has.
+//
+// The tie: every PDF is saved at page_index 0, so a regrouped photo-then-PDF entry has the PDF on
+// the photo's index, and a page added later would sort after the PDF. It goes to the entry's end
+// instead, never inside a PDF, and entryFiles numbers the photo runs ("Photo 1", "Photo 2"), so it
+// is named apart from the photo it was added to (ruling c). Where the entry already ends in
+// another photo, it joins that one, under that photo's own number.
+function joinPageIndex(
+  pages: readonly VetDocumentPage[],
+  run: { start: number; count: number } | null,
+): { pageIndex: number; after: string | null } {
+  const end = { pageIndex: Math.max(...pages.map((p) => p.pageIndex)) + 1, after: null };
+  if (!run) return end;
+  const last = pages[run.start + run.count - 1];
+  const next = pages[run.start + run.count];
+  if (!last || !next || next.pageIndex <= last.pageIndex) return end;
+  return { pageIndex: last.pageIndex, after: last.createdAt };
+}
+
+// A shared index leaves created_at to order the pages, so each new page is stamped after the
+// photo's last page even when this phone's clock runs behind the one that stamped it, and a
+// millisecond after the new page before it. The camera hands back one page today; this keeps two
+// in order if it ever hands back more.
+function joinedRows<T extends { page_index: number; created_at: string; updated_at: string }>(
+  rows: T[],
+  after: string | null,
+): T[] {
+  if (after === null || rows.length === 0) return rows;
+  const base = Math.max(new Date(rows[0].created_at).getTime(), new Date(after).getTime() + 1);
+  return rows.map((r, i) => {
+    const at = new Date(base + i).toISOString();
+    return { ...r, page_index: rows[0].page_index, created_at: at, updated_at: at };
+  });
+}
 
 /** A file id from the route, or null. */
 function docIdOf(raw: string | string[] | undefined): string | null {

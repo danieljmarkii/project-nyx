@@ -66,6 +66,19 @@ jest.mock('../../lib/vetDocumentDetail', () => ({
   cacheVetDocumentPage: jest.fn(),
 }));
 jest.mock('../../lib/db', () => ({ getDb: () => ({ getAllAsync: jest.fn().mockResolvedValue([]) }) }));
+// Add another page (CUL-3084): the camera hands back one shot, and the insert lands in the rows the
+// next read returns. The builder is the shipped one; only its durable-copy seam is stubbed.
+const mockPick = jest.fn();
+const mockInsert = jest.fn();
+jest.mock('../../lib/vetDocumentPickers', () => ({ pickVetImages: (...a: unknown[]) => mockPick(...a) }));
+jest.mock('../../lib/vetDocumentCapture', () => {
+  const actual = jest.requireActual('../../lib/vetDocumentCapture');
+  return {
+    ...actual,
+    buildVetDocumentRows: (input: object) => actual.buildVetDocumentRows({ ...input, persistFile: (uri: string) => uri }),
+    insertVetDocumentRows: (rows: unknown[]) => mockInsert(rows),
+  };
+});
 jest.mock('../../lib/supabase', () => ({ supabase: { from: jest.fn(), storage: { from: jest.fn() } } }));
 
 import VetDocumentDetailScreen from './[id]';
@@ -487,5 +500,157 @@ describe('Files in this entry', () => {
     await act(async () => { fireEvent.press(getByLabelText('Open this document full screen')); });
     expect(lastPhotoViewer()).toEqual(expect.objectContaining({ visible: true, uris: ['file:///img-a.jpg', 'file:///img-b.jpg'] }));
     expect(addPageOffered()).toBe(true);
+  });
+});
+
+// CUL-3084 (PM rulings A then c): a page added to a photo joins that photo where it can, and is
+// named apart from it where it cannot.
+describe('Add another page on a photo beside a PDF', () => {
+  const TAKEN = new Date(2026, 11, 1, 10).toISOString();
+  const photo = (id: string, index: number, createdAt = TAKEN): VetDocumentPageRow => ({
+    ...row(id, createdAt),
+    mime_type: 'image/jpeg',
+    local_uri: `file:///${id}.jpg`,
+    storage_path: `nyx/${id}.jpg`,
+    source_filename: null,
+    source: 'camera',
+    page_index: index,
+  });
+  const pdfAt = (id: string, index: number, createdAt = A): VetDocumentPageRow => ({ ...row(id, createdAt), page_index: index });
+
+  // The rows the phone holds, read back in DETAIL_VET_DOCUMENT_QUERY's order
+  // (page_index, created_at, id), the way the screen's next read returns them.
+  let stored: VetDocumentPageRow[] = [];
+  const byQueryOrder = (a: VetDocumentPageRow, b: VetDocumentPageRow) =>
+    a.page_index - b.page_index || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+  function hold(rows: VetDocumentPageRow[]) {
+    stored = [...rows].sort(byQueryOrder);
+    mockDetail = buildVetDocumentDetail(stored);
+  }
+
+  beforeEach(() => {
+    mockMoreMenu.mockClear();
+    mockParams = { id: 'g1' };
+    mockPick.mockReset().mockResolvedValue([{ localUri: 'file:///shot.jpg', pickedMimeType: 'image/jpeg' }]);
+    mockInsert.mockReset().mockImplementation(async (rows: VetDocumentPageRow[]) => {
+      hold([...stored, ...rows.map((r) => ({ ...r, source: 'camera' }))]);
+    });
+  });
+
+  async function addPage() {
+    const calls = mockMoreMenu.mock.calls;
+    const onAddPage = calls[calls.length - 1][0].onAddPage as () => Promise<void>;
+    await act(async () => { await onAddPage(); });
+    await settle();
+  }
+
+  it('a photo then a PDF: the page joins the photo, the PDF keeps its row, and the new page is on screen', async () => {
+    hold([photo('img-a', 0), pdfAt('pdf-b', 1)]);
+    const { getByText, getByLabelText, queryAllByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    await addPage();
+
+    // One insert, no existing row written: the new page takes the photo's own index.
+    expect(mockInsert).toHaveBeenCalledTimes(1);
+    expect(mockInsert.mock.calls[0][0]).toEqual([expect.objectContaining({ page_index: 0, document_group_id: 'g1' })]);
+    expect(stored.map((r) => r.id)).toEqual(['img-a', mockInsert.mock.calls[0][0][0].id, 'pdf-b']);
+
+    expect(getByText('2 files in this entry')).toBeTruthy();
+    expect(getByLabelText('Photo · 2 pages, Taken Dec 1').props.accessibilityState).toEqual({ selected: true });
+    expect(getByLabelText('PDF, pdf-b.pdf')).toBeTruthy();
+    expect(queryAllByLabelText(/^Photo, /)).toHaveLength(0);
+    // The page on screen is the new one: the photo's second page, the entry's second of three.
+    expect(getByText('Send page 2 of 3')).toBeTruthy();
+  });
+
+  it('a photo then two PDFs: the page joins the photo, and the PDFs keep their numbers and order', async () => {
+    hold([photo('img-a', 0), pdfAt('pdf-b', 1), pdfAt('pdf-c', 2, B)]);
+    const { getByText, getByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    await addPage();
+    expect(getByText('3 files in this entry')).toBeTruthy();
+    expect(getByLabelText('Photo · 2 pages, Taken Dec 1')).toBeTruthy();
+    expect(getByLabelText('PDF 1, pdf-b.pdf')).toBeTruthy();
+    expect(getByLabelText('PDF 2, pdf-c.pdf')).toBeTruthy();
+    expect(stored.slice(2).map((r) => r.id)).toEqual(['pdf-b', 'pdf-c']);
+  });
+
+  it('a photo run of two pages then a PDF: the page joins after the run\'s last page', async () => {
+    hold([photo('img-a', 0), photo('img-b', 1), pdfAt('pdf-c', 2)]);
+    const { getByText, getByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    await addPage();
+    const added = mockInsert.mock.calls[0][0][0];
+    expect(added.page_index).toBe(1);
+    expect(stored.map((r) => r.id)).toEqual(['img-a', 'img-b', added.id, 'pdf-c']);
+    expect(getByLabelText('Photo · 3 pages, Taken Dec 1')).toBeTruthy();
+    expect(getByText('Send page 3 of 4')).toBeTruthy();
+  });
+
+  it('a photo at the entry\'s end: the page takes the next free index, as it always has', async () => {
+    hold([pdfAt('pdf-a', 0), photo('img-b', 1)]);
+    const { getByText, getByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    await act(async () => { fireEvent.press(getByLabelText('Photo, Taken Dec 1')); });
+    await settle();
+    await addPage();
+    expect(mockInsert.mock.calls[0][0]).toEqual([expect.objectContaining({ page_index: 2 })]);
+    expect(getByLabelText('Photo · 2 pages, Taken Dec 1')).toBeTruthy();
+    expect(getByText('Send page 3 of 3')).toBeTruthy();
+  });
+
+  it('a PDF sharing the photo\'s index (every PDF is saved at 0): the page goes last, named apart', async () => {
+    // A tie would sort the new page after the PDF (it was added later), so it goes to the end, and
+    // the two photo rows are numbered so they never read the same.
+    hold([photo('img-a', 0, A), pdfAt('pdf-b', 0, B)]);
+    const { getByText, getByLabelText, queryAllByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    await addPage();
+    const added = mockInsert.mock.calls[0][0][0];
+    expect(added.page_index).toBe(1);
+    expect(stored.map((r) => r.id)).toEqual(['img-a', 'pdf-b', added.id]);
+    expect(getByText('3 files in this entry')).toBeTruthy();
+    expect(getByLabelText(/^Photo 1, /)).toBeTruthy();
+    expect(getByLabelText('PDF, pdf-b.pdf')).toBeTruthy();
+    expect(getByLabelText(/^Photo 2, /).props.accessibilityState).toEqual({ selected: true });
+    expect(queryAllByLabelText(/^Photo, /)).toHaveLength(0);
+    expect(getByText('Send page 3 of 3')).toBeTruthy();
+  });
+
+  it('an entry an earlier build split (photo, PDF, photo): nothing moves, and every row reads apart', async () => {
+    hold([photo('img-a', 0, A), pdfAt('pdf-b', 0, B), photo('img-c', 1, C)]);
+    const { getByLabelText, queryAllByLabelText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    expect(getByLabelText(/^Photo 1, /)).toBeTruthy();
+    expect(getByLabelText(/^Photo 2, /)).toBeTruthy();
+    await addPage();
+    // The tie sends the page last, where it joins the trailing photo under that photo's number.
+    const added = mockInsert.mock.calls[0][0][0];
+    expect(stored.map((r) => r.id)).toEqual(['img-a', 'pdf-b', 'img-c', added.id]);
+    expect(getByLabelText(/^Photo 1, /)).toBeTruthy();
+    expect(getByLabelText(/^Photo 2 · 2 pages, /).props.accessibilityState).toEqual({ selected: true });
+    expect(queryAllByLabelText(/^Photo, /)).toHaveLength(0);
+  });
+
+  it('a clock behind the photo\'s own stamp still files the joined page after it', async () => {
+    // The photo was stamped an hour in this phone's future (another phone's clock, or a skew).
+    const ahead = new Date(Date.now() + 3600_000).toISOString();
+    hold([photo('img-a', 0, ahead), pdfAt('pdf-b', 1)]);
+    render(<VetDocumentDetailScreen />);
+    await settle();
+    await addPage();
+    const added = mockInsert.mock.calls[0][0][0];
+    expect(new Date(added.created_at).getTime()).toBeGreaterThan(new Date(ahead).getTime());
+    expect(stored.map((r) => r.id)).toEqual(['img-a', added.id, 'pdf-b']);
+  });
+
+  it('a photo-only entry is unchanged: the page appends and the document stays one file', async () => {
+    hold([photo('img-a', 0)]);
+    const { getByText, queryByText } = render(<VetDocumentDetailScreen />);
+    await settle();
+    await addPage();
+    expect(mockInsert.mock.calls[0][0]).toEqual([expect.objectContaining({ page_index: 1 })]);
+    expect(queryByText(/files in this entry/)).toBeNull();
+    expect(getByText('Send page 2 of 2')).toBeTruthy();
   });
 });

@@ -202,7 +202,7 @@ export async function readVetDocumentDetail(
 // names is the "PDF 2" row here. summarize-visit counts an entry's PDFs in its read order
 // (page_index, created_at, id: DETAIL_VET_DOCUMENT_QUERY's order) and labels them only when
 // there is more than one; vetDocumentDetail.test.ts drives the server's own drawSummary to hold
-// the two in step. Only PDFs are counted: a photo never takes a PDF's number.
+// the two in step. PDFs and photo runs are counted apart: a photo never takes a PDF's number.
 
 export interface EntryFile {
   /** The file's first page in `detail.pages`: the index the viewer and the screen move to. */
@@ -210,32 +210,40 @@ export interface EntryFile {
   /** Pages in this file: 1 for a PDF, the run's length for photos. */
   count: number;
   isPdf: boolean;
-  /** "PDF 2", "PDF" (the entry's only PDF), "Photo", "Photo · 2 pages". */
+  /** "PDF 2", "PDF" (the entry's only PDF), "Photo", "Photo · 2 pages", "Photo 2" (one of two photo runs). */
   label: string;
   /** The first page's row id: a stable key. */
   id: string;
 }
 
 export function entryFiles(pages: readonly VetDocumentPage[]): EntryFile[] {
-  const pdfCount = pages.filter((p) => p.isPdf).length;
   const out: EntryFile[] = [];
-  let pdfN = 0;
   pages.forEach((p, i) => {
     const last = out[out.length - 1];
     if (!p.isPdf && last && !last.isPdf && last.start + last.count === i) {
       last.count += 1;
-      last.label = `Photo · ${last.count} pages`;
       return;
     }
-    if (p.isPdf) pdfN += 1;
-    out.push({
-      start: i,
-      count: 1,
-      isPdf: p.isPdf,
-      label: p.isPdf ? (pdfCount > 1 ? `PDF ${pdfN}` : 'PDF') : 'Photo',
-      id: p.id,
-    });
+    out.push({ start: i, count: 1, isPdf: p.isPdf, label: '', id: p.id });
   });
+  // Numbers only when there is more than one of a kind, each kind counted apart: a photo never
+  // takes a PDF's number. Two photo runs in one entry are numbered too (CUL-3084, PM ruling c),
+  // so a page added to a photo beside a PDF that could not join it, or an entry an earlier
+  // build split, never shows two rows that read the same.
+  const pdfCount = out.filter((f) => f.isPdf).length;
+  const photoCount = out.length - pdfCount;
+  let pdfN = 0;
+  let photoN = 0;
+  for (const f of out) {
+    if (f.isPdf) {
+      pdfN += 1;
+      f.label = pdfCount > 1 ? `PDF ${pdfN}` : 'PDF';
+    } else {
+      photoN += 1;
+      const name = photoCount > 1 ? `Photo ${photoN}` : 'Photo';
+      f.label = f.count > 1 ? `${name} · ${f.count} pages` : name;
+    }
+  }
   return out;
 }
 
