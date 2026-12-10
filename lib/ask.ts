@@ -125,6 +125,9 @@ export interface AskVisitBlock {
   /** Which of `notes` open a visit's summary. A pointer's text is always also in `notes`, so a
    *  pointer this client cannot read still renders, as text that does not open. */
   pointers: AskVisitCallPointer[];
+  /** Which of `notes` open a visit's page (CUL-3082): a call line from a visit with no summary,
+   *  which has no summary to open. Same rule as `pointers`. */
+  visitDoors: AskVisitCallPointer[];
 }
 
 /** The cap-reached body (§9.3). `grain` = which counter tripped; `cap` = its period. */
@@ -290,17 +293,23 @@ export function coerceVisitBlock(v: unknown): AskVisitBlock | null {
   const notes = Array.isArray(o.notes)
     ? (o.notes as unknown[]).filter((n): n is string => typeof n === 'string' && n.length > 0)
     : [];
-  // A pointer opens only a line the block renders: one whose text is not in `notes` is dropped,
-  // never drawn as an extra line (the server always sends the text in both).
-  const pointers: AskVisitCallPointer[] = [];
-  for (const raw of Array.isArray(o.pointers) ? (o.pointers as unknown[]) : []) {
+  const pointers = coerceDoors(o.pointers, notes);
+  const visitDoors = coerceDoors(o.visit_doors, notes);
+  return quotes.length > 0 || notes.length > 0 ? { quotes, notes, pointers, visitDoors } : null;
+}
+
+/** A door opens only a line the block renders: one whose text is not in `notes` is dropped, never
+ *  drawn as an extra line (the server always sends the text in both). */
+function coerceDoors(v: unknown, notes: readonly string[]): AskVisitCallPointer[] {
+  const doors: AskVisitCallPointer[] = [];
+  for (const raw of Array.isArray(v) ? (v as unknown[]) : []) {
     if (!raw || typeof raw !== 'object') continue;
     const p = raw as Record<string, unknown>;
     if (typeof p.visit_id !== 'string' || p.visit_id.length === 0) continue;
     if (typeof p.text !== 'string' || !notes.includes(p.text)) continue;
-    pointers.push({ visitId: p.visit_id, text: p.text });
+    doors.push({ visitId: p.visit_id, text: p.text });
   }
-  return quotes.length > 0 || notes.length > 0 ? { quotes, notes, pointers } : null;
+  return doors;
 }
 
 function coerceVisitPointer(p: unknown): AskVisitPointer | null {

@@ -20,16 +20,19 @@ import { askQuoteFrom } from '../../lib/askVisit';
 //
 // A CALL POINTER IS A DOOR (CUL-3064). A fixed line the server marked as a call pointer opens its
 // visit's summary; its words render exactly as the plain line would. One line can be the pointer
-// of two visits on the same day, so it draws one door per visit.
+// of two visits on the same day, so it draws one door per visit. A call line from a visit with no
+// summary opens that visit's page instead (CUL-3082): the same row, a different destination.
 
 interface Props {
   block: AskVisitBlockBody;
   onOpenQuote: (quote: AskVisitQuote) => void;
   /** Open a visit's summary from a call pointer (CUL-3064). */
   onOpenSummary: (visitId: string) => void;
+  /** Open a visit's page from a call line of a visit with no summary (CUL-3082). */
+  onOpenVisit: (visitId: string) => void;
 }
 
-export function AskVisitBlock({ block, onOpenQuote, onOpenSummary }: Props) {
+export function AskVisitBlock({ block, onOpenQuote, onOpenSummary, onOpenVisit }: Props) {
   if (block.quotes.length === 0 && block.notes.length === 0) return null;
   return (
     <View style={styles.wrap} testID="ask-visit">
@@ -57,14 +60,17 @@ export function AskVisitBlock({ block, onOpenQuote, onOpenSummary }: Props) {
         );
       })}
       {block.notes.map((n, i) => {
-        const doors = block.pointers.filter((p) => p.text === n);
+        const doors = [
+          ...block.pointers.filter((p) => p.text === n).map((p) => ({ visitId: p.visitId, open: onOpenSummary })),
+          ...block.visitDoors.filter((p) => p.text === n).map((p) => ({ visitId: p.visitId, open: onOpenVisit })),
+        ];
         if (doors.length === 0) {
           return <ThemedText key={`n-${i}`} variant="note" style={styles.fixed} testID={`ask-visit-note-${i}`}>{n}</ThemedText>;
         }
         return doors.map((p, j) => (
           <TouchableOpacity
             key={`n-${i}-${j}`}
-            onPress={() => onOpenSummary(p.visitId)}
+            onPress={() => p.open(p.visitId)}
             style={styles.door}
             accessibilityRole="button"
             accessibilityLabel={n}

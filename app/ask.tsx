@@ -35,7 +35,7 @@ import {
   type AskSuggestions,
   type AskVisitQuote,
 } from '../lib/ask';
-import { askQuoteSourceHref, askVisitSummaryHref } from '../lib/askVisit';
+import { askQuoteSourceHref, askVisitPageHref, askVisitSummaryHref } from '../lib/askVisit';
 import { askCapCopy } from '../constants/monetizationCopy';
 import { useAiConsentDoor, type ConsentDoorOutcome } from '../hooks/useAiConsentDoor';
 import { cachedAiConsent } from '../store/aiConsentStore';
@@ -436,7 +436,7 @@ function Conversation({
             <Text style={styles.qText}>{m.text}</Text>
           </View>
         ) : (
-          <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} onOpenVisitQuote={openVisitQuote} onOpenVisitSummary={openVisitSummary} />
+          <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} onOpenVisitQuote={openVisitQuote} onOpenVisitSummary={openVisitSummary} onOpenVisitPage={openVisitPage} />
         ),
       )}
       {thinking ? <Thinking petName={petName} /> : null}
@@ -454,6 +454,11 @@ function openVisitQuote(q: AskVisitQuote) {
 /** A call pointer opens its visit's summary (CUL-3064). */
 function openVisitSummary(visitId: string) {
   router.push(askVisitSummaryHref(visitId));
+}
+
+/** A call line from a visit with no summary opens the visit's page (CUL-3082). */
+function openVisitPage(visitId: string) {
+  router.push(askVisitPageHref(visitId));
 }
 
 // ── Thinking (mock §2) — whorl + honest narration + card-shaped skeleton ────────────

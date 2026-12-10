@@ -14,6 +14,7 @@ import { SUMMARY_SECTION } from '../constants/visitSummaryCopy';
 import type { AskVisitLineKind, AskVisitQuote } from './ask';
 import type { OpenedLine } from './visitSummaryModel';
 import { stashLine } from './visitSummaryHandoff';
+import { VISIT_PAGE_ROUTE } from './visitPageDoors';
 
 const HEADING: Record<AskVisitLineKind, string> = {
   call: SUMMARY_SECTION.call,
@@ -45,6 +46,12 @@ export function askQuoteFrom(q: AskVisitQuote, notesLabel: string, questionLabel
  *  page pushes. The id is the only thing in the URL; the screen reads the summary under RLS. */
 export function askVisitSummaryHref(visitId: string): { pathname: '/vet-visits/summary/[id]'; params: { id: string; mode: 'read' } } {
   return { pathname: '/vet-visits/summary/[id]', params: { id: visitId, mode: 'read' } };
+}
+
+/** The route a call line from a visit with no summary opens (CUL-3082): the visit's page, which
+ *  is where its notes and noted answers are. The id is the only thing in the URL. */
+export function askVisitPageHref(visitId: string): { pathname: typeof VISIT_PAGE_ROUTE; params: { id: string } } {
+  return { pathname: VISIT_PAGE_ROUTE, params: { id: visitId } };
 }
 
 /** The route that opens this quote's source: the line stashed in memory, only its opaque key in

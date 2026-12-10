@@ -51,7 +51,8 @@
 // day is read and merged into one result under that date (CUL-3056); each line and pointer keeps
 // its own visit id, and every other visit that day is still named beside it. A visit with no
 // summary (on the day, or any later one) gets I4's scan of its notes and noted answers; a hit is a
-// plain call line for the owner, never a door (there is no summary to open) and never the model's.
+// call line for the owner, a door to that visit's page (CUL-3082: there is no summary to open),
+// and never the model's. The later ones are scanned up to MAX_LATER_SCAN, newest first (CUL-3083).
 // A screen is words: a reassurance phrased in none of them reaches the
 // model, which is why the prose may not restate a line and every quote carries the caveat.
 
@@ -137,14 +138,27 @@ export interface VisitRecallResult {
   pointers?: VisitCallPointer[]
 }
 
-/** A call pointer: its fixed line, word for word, and the visit whose summary it opens. */
+/** A call pointer: its fixed line, word for word, and the visit it opens. */
 export interface VisitCallPointer {
   visit_id: string
   text: string
-  /** False for a visit with no summary (CUL-3056): its line renders as plain text, since a door
-   *  opens the visit's summary and there is none. Absent means a door. */
-  door?: false
+  /** 'visit' for a visit with no summary (CUL-3082): its line opens the visit's page, since there
+   *  is no summary to open (CUL-3056). Absent means it opens the visit's summary. */
+  opens?: 'visit'
 }
+
+/** A door on the wire: a fixed line, word for word, and the visit it opens. */
+export interface VisitDoor {
+  visit_id: string
+  text: string
+}
+
+/** How many later visits with no summary get I4's scan, at least (CUL-3083, the PM's go of
+ *  2026-12-10); a date is never split, so a tie on the last date scans the whole date.
+ *  Each costs two reads; with no limit, a pet with many would push the answer past the function's
+ *  time, and a timeout loses the whole answer, safety lead included. The newest are scanned: the
+ *  latest word is the one most likely to still apply. Every later visit is still named. */
+export const MAX_LATER_SCAN = 5
 
 // ── Pure ────────────────────────────────────────────────────────────────────────────────
 
@@ -179,6 +193,11 @@ export const VISIT_COPY = {
   // (adversarial pass 1, B1): the readable visits' calls stay, and this says what was not checked.
   unreadSameDay: (d: string) => `I couldn't read one of the visits on ${d} just now.`,
   unreadLater: (d: string) => `I couldn't check the later visit on ${d} just now.`,
+  // Past MAX_LATER_SCAN (CUL-3083): a fixed count, louder than silence, saying WHICH ones (the
+  // earliest; the newest are scanned) so the owner knows which named visits to open.
+  unscannedLater: (n: number) => n === 1
+    ? "I didn't check the earliest later visit with no summary yet for a call instruction."
+    : `I didn't check the ${n} earliest later visits with no summary yet for a call instruction.`,
   notesCall: (d: string) => `The notes from the visit on ${d} have a call instruction I can't show here. Open the visit's summary to read it.`,
   answerCall: (d: string) => `An answer noted at the visit on ${d} has a call instruction. Open the visit's summary to read it.`,
   withheld: (d: string) => `Some of what was written at the visit on ${d} isn't shown here. Open the visit's summary to read all of it.`,
@@ -340,7 +359,11 @@ export interface VisitBlock {
    *  stays here too, so an app without CUL-3064 still renders every call line as plain text. */
   notes: string[]
   /** Which of `notes` open a visit's summary (CUL-3064): each pointer's text is one of them. */
-  pointers: VisitCallPointer[]
+  pointers: VisitDoor[]
+  /** Which of `notes` open a visit's page (CUL-3082): a call line from a visit with no summary.
+   *  A field of its own, never a kind on `pointers`: an app that predates it ignores it and draws
+   *  the line as plain text, where a kind it could not read would open a summary that is not there. */
+  visit_doors: VisitDoor[]
 }
 
 /** Built by the server from the captured results and the ids the model picked. Every call quote
@@ -380,11 +403,12 @@ export function buildVisitBlock(results: readonly VisitRecallResult[], pickedIds
     seenPointer.add(key)
     calls.push(p)
   }
-  // Every call line leads the notes; only a door is a pointer (CUL-3056: a visit with no summary
-  // has no summary to open, so its line is plain text).
-  const pointers = calls.filter((p) => p.door !== false).map((p) => ({ visit_id: p.visit_id, text: p.text }))
+  // Every call line leads the notes. A visit with a summary opens it; one with no summary opens
+  // the visit's page (CUL-3082), in its own list (VisitBlock.visit_doors says why).
+  const pointers = calls.filter((p) => p.opens !== 'visit').map((p) => ({ visit_id: p.visit_id, text: p.text }))
+  const visit_doors = calls.filter((p) => p.opens === 'visit').map((p) => ({ visit_id: p.visit_id, text: p.text }))
   const notes = [...new Set([...calls.map((p) => p.text), ...caveats, ...results.flatMap((r) => r.notes)])]
-  return { quotes, notes, pointers }
+  return { quotes, notes, pointers, visit_doors }
 }
 
 // ── The read (the caller's own client, RLS; never the service role) ─────────────────────
@@ -483,8 +507,8 @@ async function readVisitText(client: SupabaseClient, petId: string, visitId: str
 }
 
 /** A visit with no summary (CUL-3056): I4's scan over its notes and noted answers. Nothing of it
- *  reaches the model; a hit is a call line for the owner. It is plain text, not a door: a door opens
- *  the visit's summary, and this visit has none (`door: false`). */
+ *  reaches the model; a hit is a call line for the owner. It opens the visit's page, not a summary:
+ *  this visit has none (CUL-3082, `opens: 'visit'`). */
 async function readUnsummarized(client: SupabaseClient, petId: string, visitId: string, label: string, shared: boolean): Promise<VisitPart | null> {
   const t = await readVisitText(client, petId, visitId)
   if (!t) return null
@@ -498,7 +522,7 @@ async function readUnsummarized(client: SupabaseClient, petId: string, visitId: 
     pointers: [
       ...(p.notes ? [(shared ? VISIT_COPY.noSummaryNotesCallShared : VISIT_COPY.noSummaryNotesCall)(label)] : []),
       ...(p.answers ? [(shared ? VISIT_COPY.noSummaryAnswerCallShared : VISIT_COPY.noSummaryAnswerCall)(label)] : []),
-    ].map((text) => ({ visit_id: visitId, text, door: false as const })),
+    ].map((text) => ({ visit_id: visitId, text, opens: 'visit' as const })),
   }
 }
 
@@ -646,7 +670,16 @@ export async function readVisitRecall(
     // its call instruction is drawn rather than hidden behind "no summary yet". Oldest first, the
     // order laterVisitNotes names them in. A later visit WITH a summary is named and readable by
     // its own call. One that cannot be read says so; it never blanks the visit asked about.
-    const laterUnsummarized = visits.filter((v) => v.visited_at > target.visited_at && !summarized.has(v.id)).reverse()
+    // Only the newest MAX_LATER_SCAN are scanned (CUL-3083); the rest are counted in a fixed line.
+    // `visits` is newest first, so the slice is the newest, then reversed to oldest first. The cut
+    // never splits a date (adversarial pass 2): every visit on the last scanned date is scanned
+    // too, so the unchecked ones are strictly earlier and "the earliest" names them, never a
+    // scanned sibling with a door of its own.
+    const laterAll = visits.filter((v) => v.visited_at > target.visited_at && !summarized.has(v.id))
+    let cut = Math.min(MAX_LATER_SCAN, laterAll.length)
+    while (cut < laterAll.length && laterAll[cut].visited_at === laterAll[cut - 1].visited_at) cut++
+    const laterUnsummarized = laterAll.slice(0, cut).reverse()
+    const unscanned = laterAll.length - laterUnsummarized.length
     const laterParts = await Promise.all(laterUnsummarized.map((v) =>
       readUnsummarized(client, petId, v.id, visitLabel(v.visited_at, nowMs), shared(v)).catch(() => null)))
     const laterPointers = laterParts.flatMap((p) => p?.pointers ?? [])
@@ -668,6 +701,7 @@ export async function readVisitRecall(
       notes: [...new Set([
         ...(unreadDay ? [VISIT_COPY.unreadSameDay(label)] : []),
         ...unreadLater,
+        ...(unscanned > 0 ? [VISIT_COPY.unscannedLater(unscanned)] : []),
         // Every read visit's own fixed lines (withheld, out of date: adversarial pass 2, B2), except a
         // sibling's "no summary yet", which laterVisitNotes' same-day line already says.
         ...dayParts.flatMap((p, k) => (!p || (k > 0 && p.status === 'no_summary') ? [] : p.notes)),

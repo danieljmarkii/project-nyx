@@ -15,6 +15,7 @@ import type { AskAnswerBody, AskDataContext } from './answer.ts'
 import { MODEL_TOOLS, modelTools, VISIT_TOOL } from './answer.ts'
 import {
   ASK_VISIT_FLAG,
+  MAX_LATER_SCAN,
   buildVisitBlock,
   projectLines,
   readVisitRecall,
@@ -562,7 +563,7 @@ Deno.test('buildVisitBlock — unknown ids render nothing; fixed lines always re
     kind: 'visit_summary', status: 'out_of_date', visitId: SEP, visitedOn: '2026-09-16', visitedLabel: 'Sep 16',
     calls: [], lines: [], paperworkCall: false, notes: ['x'],
   }
-  assert.deepEqual(buildVisitBlock([r], ['v1.L1', 'nope', 7], 'Mochi'), { quotes: [], notes: ['x'], pointers: [] })
+  assert.deepEqual(buildVisitBlock([r], ['v1.L1', 'nope', 7], 'Mochi'), { quotes: [], notes: ['x'], pointers: [], visit_doors: [] })
   assert.equal(buildVisitBlock([], ['v1.L1'], 'Mochi'), null)
 })
 
@@ -735,8 +736,8 @@ Deno.test('CUL-3056 — beside another visit that day, a no-summary call line sa
   const { client } = fakeClient(world)
   const r = await readVisitRecall(client, PET, '2026-09-16', NOW)
   assert.deepEqual(r.calls.map((c) => [c.quote, c.pointer.visit_id]), [[CALL, SEP]])
-  assert.deepEqual((r.pointers ?? []).filter((p) => p.door === false), [
-    { visit_id: NOV, text: VISIT_COPY.noSummaryNotesCallShared('Sep 16'), door: false },
+  assert.deepEqual((r.pointers ?? []).filter((p) => p.opens === 'visit'), [
+    { visit_id: NOV, text: VISIT_COPY.noSummaryNotesCallShared('Sep 16'), opens: 'visit' },
   ])
   assert.match(VISIT_COPY.noSummaryNotesCallShared('Sep 16'), /with no summary yet/)
 })
@@ -751,7 +752,7 @@ Deno.test('CUL-3056 — two visits on one day with the same call words: both quo
   assert.deepEqual(b?.quotes.filter((q) => q.kind === 'call').map((q) => q.pointer.visit_id), [NOV, SEP])
 })
 
-Deno.test('CUL-3056 — a visit with no summary: its notes and answers are scanned, and the call line is plain text', async () => {
+Deno.test('CUL-3056/CUL-3082 — a visit with no summary: its notes and answers are scanned, and the call line opens the visit\'s page', async () => {
   const world = await septemberWorld()
   world.visits = [{ id: NOV, visited_at: '2026-11-14' }, ...world.visits]
   world.notes[NOV] = 'Ear cleaned. Call us if she vomits again.'
@@ -763,12 +764,17 @@ Deno.test('CUL-3056 — a visit with no summary: its notes and answers are scann
   assert.deepEqual(r.calls, [])
   assert.deepEqual(r.notes, ['The visit on Nov 14 has no summary yet.'])
   assert.deepEqual(r.pointers, [
-    { visit_id: NOV, text: VISIT_COPY.noSummaryNotesCall('Nov 14'), door: false },
-    { visit_id: NOV, text: VISIT_COPY.noSummaryAnswerCall('Nov 14'), door: false },
+    { visit_id: NOV, text: VISIT_COPY.noSummaryNotesCall('Nov 14'), opens: 'visit' },
+    { visit_id: NOV, text: VISIT_COPY.noSummaryAnswerCall('Nov 14'), opens: 'visit' },
   ])
-  // The block: the lines lead the notes as text; neither is a door (there is no summary to open).
+  // The block: the lines lead the notes. Neither opens a summary (there is none); each opens the
+  // visit's page, from its own list, which an app that predates it ignores (CUL-3082).
   const b = buildVisitBlock([r], [], 'Mochi')
   assert.deepEqual(b?.pointers, [])
+  assert.deepEqual(b?.visit_doors, [
+    { visit_id: NOV, text: VISIT_COPY.noSummaryNotesCall('Nov 14') },
+    { visit_id: NOV, text: VISIT_COPY.noSummaryAnswerCall('Nov 14') },
+  ])
   assert.deepEqual(b?.notes.slice(0, 2), [VISIT_COPY.noSummaryNotesCall('Nov 14'), VISIT_COPY.noSummaryAnswerCall('Nov 14')])
 })
 
@@ -782,6 +788,7 @@ Deno.test('CUL-3056 — through the loop: a no-summary call line reaches the own
   ])
   assert.equal(body.visit?.notes[0], VISIT_COPY.noSummaryNotesCall('Nov 14'))
   assert.deepEqual(body.visit?.pointers, [])
+  assert.deepEqual(body.visit?.visit_doors, [{ visit_id: NOV, text: VISIT_COPY.noSummaryNotesCall('Nov 14') }])
   for (const req of sent) {
     assert.ok(!req.includes(VISIT_COPY.noSummaryNotesCall('Nov 14')), 'the call line reached the model')
     assert.ok(!req.includes('vomits again'), 'the notes reached the model')
@@ -798,7 +805,7 @@ Deno.test('CUL-3056 — a later visit with no summary has its call drawn beside 
   assert.equal(r.status, 'summary')
   assert.equal(r.visitedOn, '2026-09-16')
   assert.deepEqual((r.pointers ?? []).filter((p) => p.visit_id !== SEP), [
-    { visit_id: NOV, text: VISIT_COPY.noSummaryNotesCall('Nov 14'), door: false },
+    { visit_id: NOV, text: VISIT_COPY.noSummaryNotesCall('Nov 14'), opens: 'visit' },
   ])
   assert.ok(r.notes.includes("There's a later visit, on Nov 14, with no summary yet."))
   assert.ok(r.notes.includes("There's a later visit, on Dec 2, with no summary yet."))
@@ -861,4 +868,116 @@ Deno.test('CUL-3056 — the picked visit unreadable: the read sibling keeps its 
   stale.notes[SEP] = NOTES + ' Changed later.'
   const r2 = await readVisitRecall(fakeClient(stale).client, PET, '2026-09-16', NOW)
   assert.ok(r2.notes.includes(VISIT_COPY.outOfDate('Sep 16')), JSON.stringify(r2.notes))
+})
+
+// ── CUL-3082: a door to the visit page; CUL-3083: the later-visit scan's limit ─────────
+
+Deno.test('CUL-3082 — a summary\'s call pointer still opens the summary, and never lands in visit_doors', async () => {
+  const world = await septemberWorld()
+  world.visits = [{ id: NOV, visited_at: '2026-11-14' }, ...world.visits]
+  world.notes[NOV] = 'Ear cleaned. Call us if she vomits again.'
+  world.summaries[SEP].lines = [...(world.summaries[SEP].lines as unknown[]), { source: 'file', kind: 'call', quote: 'Call if worse.' }]
+  const r = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+  const b = buildVisitBlock([r], [], 'Mochi')
+  assert.ok(b)
+  // Every summary door is a visit with a summary; every page door a visit without one.
+  assert.ok(b.pointers.every((p) => p.visit_id === SEP), JSON.stringify(b.pointers))
+  assert.ok(b.pointers.length > 0, 'the paperwork pointer is gone')
+  assert.deepEqual(b.visit_doors, [{ visit_id: NOV, text: VISIT_COPY.noSummaryNotesCall('Nov 14') }])
+  // Both kinds are lines the block renders.
+  for (const p of [...b.pointers, ...b.visit_doors]) assert.ok(b.notes.includes(p.text), p.text)
+  // Neither list carries a marker an old app could misread.
+  for (const p of [...b.pointers, ...b.visit_doors]) assert.deepEqual(Object.keys(p).sort(), ['text', 'visit_id'])
+})
+
+/** September, then `n` later visits with no summary, each a month apart from Oct 2026 and each
+ *  holding call words, newest first as the read returns them. */
+async function laterWorld(n: number): Promise<{ world: World; later: { id: string; visited_at: string }[] }> {
+  const world = await septemberWorld()
+  const later = Array.from({ length: n }, (_, i) => {
+    const d = new Date(Date.UTC(2026, 9, 1 + i * 6))
+    return { id: `44444444-4444-4444-8444-${String(i).padStart(12, '0')}`, visited_at: d.toISOString().slice(0, 10) }
+  }).reverse()
+  world.visits = [...later, ...world.visits]
+  for (const v of later) world.notes[v.id] = 'Call us if she vomits again.'
+  return { world, later }
+}
+
+Deno.test(`CUL-3083 — at MAX_LATER_SCAN later visits with no summary, every one is scanned and no count line is drawn`, async () => {
+  const { world, later } = await laterWorld(MAX_LATER_SCAN)
+  const r = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+  const doors = (r.pointers ?? []).filter((p) => p.opens === 'visit').map((p) => p.visit_id)
+  assert.deepEqual(new Set(doors), new Set(later.map((v) => v.id)))
+  assert.ok(!r.notes.some((n) => n.includes("didn't check")), JSON.stringify(r.notes))
+})
+
+Deno.test('CUL-3083 — past the limit, the newest are scanned, the rest are counted in a fixed line, and every one is still named', async () => {
+  for (const extra of [1, 4]) {
+    const { world, later } = await laterWorld(MAX_LATER_SCAN + extra)
+    const r = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+    const doors = (r.pointers ?? []).filter((p) => p.opens === 'visit').map((p) => p.visit_id)
+    // `later` is newest first: the first MAX_LATER_SCAN are the ones scanned.
+    assert.deepEqual(new Set(doors), new Set(later.slice(0, MAX_LATER_SCAN).map((v) => v.id)), String(extra))
+    assert.equal(doors.length, MAX_LATER_SCAN)
+    // The count line, with the visit asked about's own call still first in the calls.
+    assert.ok(r.notes.includes(VISIT_COPY.unscannedLater(extra)), JSON.stringify(r.notes))
+    assert.deepEqual(r.calls.map((c) => c.quote), [CALL])
+    for (const v of later) {
+      assert.ok(r.notes.includes(VISIT_COPY.laterNoSummary(visitLabel(v.visited_at, NOW))), v.visited_at)
+    }
+    // And through the block, the line reaches the owner.
+    const b = buildVisitBlock([r], [], 'Mochi')
+    assert.ok(b?.notes.includes(VISIT_COPY.unscannedLater(extra)))
+  }
+})
+
+Deno.test('CUL-3083 — the count line reads as a count and says which: one, and many', () => {
+  assert.equal(VISIT_COPY.unscannedLater(1), "I didn't check the earliest later visit with no summary yet for a call instruction.")
+  assert.equal(VISIT_COPY.unscannedLater(3), "I didn't check the 3 earliest later visits with no summary yet for a call instruction.")
+})
+
+Deno.test('CUL-3083 — the cut never splits a date: a tie on the last scanned date is scanned too (adversarial pass 2)', async () => {
+  const { world, later } = await laterWorld(MAX_LATER_SCAN)
+  // A second visit on the date of the oldest scanned one, sorting after it (lower id).
+  const tie = { id: '00000000-0000-4000-8000-000000000001', visited_at: later[MAX_LATER_SCAN - 1].visited_at }
+  const at = world.visits.indexOf(later[MAX_LATER_SCAN - 1]) + 1
+  world.visits = [...world.visits.slice(0, at), tie, ...world.visits.slice(at)]
+  world.notes[tie.id] = 'Call us if she vomits again.'
+  const r = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+  const doors = (r.pointers ?? []).filter((p) => p.opens === 'visit').map((p) => p.visit_id)
+  // The owner reaches the tie: its call line is a door of its own, and nothing says it went unchecked.
+  assert.ok(doors.includes(tie.id), JSON.stringify(doors))
+  assert.equal(doors.length, MAX_LATER_SCAN + 1)
+  assert.ok(!r.notes.some((n) => n.includes("didn't check")), JSON.stringify(r.notes))
+  // One more visit, earlier than the tied date: that one is counted, and it is the earliest.
+  const early = { id: '66666666-6666-4666-8666-000000000000', visited_at: '2026-09-20' }
+  world.visits = [...world.visits.filter((v) => v.visited_at > early.visited_at), early, ...world.visits.filter((v) => v.visited_at <= '2026-09-16')]
+  world.notes[early.id] = 'Call us if she vomits again.'
+  const r2 = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+  const doors2 = (r2.pointers ?? []).filter((p) => p.opens === 'visit').map((p) => p.visit_id)
+  assert.ok(doors2.includes(tie.id) && !doors2.includes(early.id), JSON.stringify(doors2))
+  assert.ok(r2.notes.includes(VISIT_COPY.unscannedLater(1)), JSON.stringify(r2.notes))
+  // Every unchecked visit is dated strictly before every scanned one, so "the earliest" is true.
+  const scannedDates = world.visits.filter((v) => doors2.includes(v.id)).map((v) => v.visited_at)
+  assert.ok(scannedDates.every((d) => d > early.visited_at))
+})
+
+Deno.test('CUL-3083 — two visit reads in one question: every count line reaches the owner (louder, never fewer)', async () => {
+  const { world } = await laterWorld(MAX_LATER_SCAN + 2)
+  const { client } = fakeClient(world)
+  const a = await readVisitRecall(client, PET, '2026-09-16', NOW, 1)
+  const b = await readVisitRecall(client, PET, world.visits[MAX_LATER_SCAN + 1].visited_at, NOW, 2)
+  const block = buildVisitBlock([a, b], [], 'Mochi')
+  assert.ok(block?.notes.includes(VISIT_COPY.unscannedLater(2)), JSON.stringify(block?.notes))
+})
+
+Deno.test('CUL-3083 — later visits WITH a summary never count toward the limit or the line', async () => {
+  const { world } = await laterWorld(MAX_LATER_SCAN)
+  // Six more later visits, each with a summary: not scanned by this path, so not counted.
+  const summed = Array.from({ length: 6 }, (_, i) => ({ id: `55555555-5555-4555-8555-${String(i).padStart(12, '0')}`, visited_at: `2026-12-0${i + 1}` })).reverse()
+  world.visits = [...summed, ...world.visits]
+  for (const v of summed) world.summaries[v.id] = { lines: [], manifest: await manifestFor('') }
+  const r = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+  assert.ok(!r.notes.some((n) => n.includes("didn't check")), JSON.stringify(r.notes))
+  assert.equal((r.pointers ?? []).filter((p) => p.opens === 'visit').length, MAX_LATER_SCAN)
 })

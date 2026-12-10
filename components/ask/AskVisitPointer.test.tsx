@@ -31,7 +31,7 @@ jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: jest.fn() }, 
 
 import { AskAnswerCard } from './AskAnswerCard';
 import VisitSummaryScreen from '../../app/vet-visits/summary/[id]';
-import { askVisitSummaryHref } from '../../lib/askVisit';
+import { askVisitPageHref, askVisitSummaryHref } from '../../lib/askVisit';
 import { coerceVisitBlock, type AskAnswerBody } from '../../lib/ask';
 import { useAuthStore } from '../../store/authStore';
 import { useVisitSummaryStore } from '../../store/visitSummaryStore';
@@ -98,5 +98,47 @@ it('an older server (no pointers) still renders the line, as text that does not 
   const onOpen = jest.fn();
   const card = render(<AskAnswerCard body={answer({ quotes: [], notes: [PAPERWORK] })} petName="Nyx" onAsk={jest.fn()} onTapThrough={jest.fn()} onOpenVisitSummary={onOpen} />);
   expect(card.getByTestId('ask-visit-note-0').props.children).toBe(PAPERWORK);
+  expect(card.queryByTestId('ask-visit-pointer-0-0')).toBeNull();
+});
+
+// ── CUL-3082: a call line from a visit with no summary opens that visit's page ──────────
+
+const NO_SUMMARY = 'The notes from the visit on Nov 14 have a call instruction. Open the visit to read them.';
+
+it('CUL-3082: a visit door opens that visit\'s page, not a summary', () => {
+  const onSummary = jest.fn();
+  let href: ReturnType<typeof askVisitPageHref> | null = null;
+  const block = { quotes: [], notes: [NO_SUMMARY, CAVEAT], pointers: [], visit_doors: [{ visit_id: 'v9', text: NO_SUMMARY }] };
+  const card = render(
+    <AskAnswerCard body={answer(block)} petName="Nyx" onAsk={jest.fn()} onTapThrough={jest.fn()}
+      onOpenVisitSummary={onSummary} onOpenVisitPage={(id) => { href = askVisitPageHref(id); }} />,
+  );
+  const door = card.getByTestId('ask-visit-pointer-0-0');
+  expect(door.props.accessibilityRole).toBe('button');
+  expect(card.getByText(NO_SUMMARY)).toBeTruthy();
+  fireEvent.press(door);
+  expect(href).toEqual({ pathname: '/vet-visits/[id]', params: { id: 'v9' } });
+  expect(onSummary).not.toHaveBeenCalled();
+});
+
+it('CUL-3082: beside a summary pointer, each line opens its own destination', () => {
+  const onSummary = jest.fn();
+  const onPage = jest.fn();
+  const block = {
+    quotes: [], notes: [PAPERWORK, NO_SUMMARY, CAVEAT],
+    pointers: [{ visit_id: 'v1', text: PAPERWORK }], visit_doors: [{ visit_id: 'v9', text: NO_SUMMARY }],
+  };
+  const card = render(<AskAnswerCard body={answer(block)} petName="Nyx" onAsk={jest.fn()} onTapThrough={jest.fn()} onOpenVisitSummary={onSummary} onOpenVisitPage={onPage} />);
+  fireEvent.press(card.getByTestId('ask-visit-pointer-0-0'));
+  fireEvent.press(card.getByTestId('ask-visit-pointer-1-0'));
+  expect(onSummary.mock.calls).toEqual([['v1']]);
+  expect(onPage.mock.calls).toEqual([['v9']]);
+  expect(card.getByTestId('ask-visit-note-2').props.children).toBe(CAVEAT);
+});
+
+it('CUL-3082: a server before visit doors leaves the line as text that does not open', () => {
+  const onPage = jest.fn();
+  const card = render(<AskAnswerCard body={answer({ quotes: [], notes: [NO_SUMMARY], pointers: [] })} petName="Nyx" onAsk={jest.fn()} onTapThrough={jest.fn()} onOpenVisitPage={onPage} />);
+  expect(card.getByTestId('ask-visit-note-0').props.children).toBe(NO_SUMMARY);
   expect(card.queryByTestId('ask-visit-pointer-0-0')).toBeNull();
 });
