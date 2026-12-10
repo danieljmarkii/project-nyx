@@ -931,9 +931,33 @@ Deno.test('CUL-3083 — past the limit, the newest are scanned, the rest are cou
   }
 })
 
-Deno.test('CUL-3083 — the count line reads as a count: one, and many', () => {
-  assert.equal(VISIT_COPY.unscannedLater(1), "I didn't check one of the later visits with no summary yet for a call instruction.")
-  assert.equal(VISIT_COPY.unscannedLater(3), "I didn't check 3 of the later visits with no summary yet for a call instruction.")
+Deno.test('CUL-3083 — the count line reads as a count and says which: one, and many', () => {
+  assert.equal(VISIT_COPY.unscannedLater(1), "I didn't check the earliest later visit with no summary yet for a call instruction.")
+  assert.equal(VISIT_COPY.unscannedLater(3), "I didn't check the 3 earliest later visits with no summary yet for a call instruction.")
+})
+
+Deno.test('CUL-3083 — two later visits on one date straddling the cut: one scanned, one counted, the date still named', async () => {
+  const { world, later } = await laterWorld(MAX_LATER_SCAN)
+  // A second visit on the date of the oldest scanned one, sorting after it (lower id): it falls past the cut.
+  const tie = { id: '00000000-0000-4000-8000-000000000001', visited_at: later[MAX_LATER_SCAN - 1].visited_at }
+  const at = world.visits.indexOf(later[MAX_LATER_SCAN - 1]) + 1
+  world.visits = [...world.visits.slice(0, at), tie, ...world.visits.slice(at)]
+  world.notes[tie.id] = 'Call us if she vomits again.'
+  const r = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+  const doors = (r.pointers ?? []).filter((p) => p.opens === 'visit').map((p) => p.visit_id)
+  assert.equal(doors.length, MAX_LATER_SCAN)
+  assert.ok(!doors.includes(tie.id))
+  assert.ok(r.notes.includes(VISIT_COPY.unscannedLater(1)), JSON.stringify(r.notes))
+  assert.ok(r.notes.some((n) => n.includes(visitLabel(tie.visited_at, NOW)) && n.startsWith("There's a later visit")))
+})
+
+Deno.test('CUL-3083 — two visit reads in one question: every count line reaches the owner (louder, never fewer)', async () => {
+  const { world } = await laterWorld(MAX_LATER_SCAN + 2)
+  const { client } = fakeClient(world)
+  const a = await readVisitRecall(client, PET, '2026-09-16', NOW, 1)
+  const b = await readVisitRecall(client, PET, world.visits[MAX_LATER_SCAN + 1].visited_at, NOW, 2)
+  const block = buildVisitBlock([a, b], [], 'Mochi')
+  assert.ok(block?.notes.includes(VISIT_COPY.unscannedLater(2)), JSON.stringify(block?.notes))
 })
 
 Deno.test('CUL-3083 — later visits WITH a summary never count toward the limit or the line', async () => {

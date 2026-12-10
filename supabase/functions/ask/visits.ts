@@ -192,10 +192,11 @@ export const VISIT_COPY = {
   // (adversarial pass 1, B1): the readable visits' calls stay, and this says what was not checked.
   unreadSameDay: (d: string) => `I couldn't read one of the visits on ${d} just now.`,
   unreadLater: (d: string) => `I couldn't check the later visit on ${d} just now.`,
-  // Past MAX_LATER_SCAN (CUL-3083): a fixed count, louder than silence. Each one is still named below.
+  // Past MAX_LATER_SCAN (CUL-3083): a fixed count, louder than silence, saying WHICH ones (the
+  // earliest; the newest are scanned) so the owner knows which named visits to open.
   unscannedLater: (n: number) => n === 1
-    ? "I didn't check one of the later visits with no summary yet for a call instruction."
-    : `I didn't check ${n} of the later visits with no summary yet for a call instruction.`,
+    ? "I didn't check the earliest later visit with no summary yet for a call instruction."
+    : `I didn't check the ${n} earliest later visits with no summary yet for a call instruction.`,
   notesCall: (d: string) => `The notes from the visit on ${d} have a call instruction I can't show here. Open the visit's summary to read it.`,
   answerCall: (d: string) => `An answer noted at the visit on ${d} has a call instruction. Open the visit's summary to read it.`,
   withheld: (d: string) => `Some of what was written at the visit on ${d} isn't shown here. Open the visit's summary to read all of it.`,
