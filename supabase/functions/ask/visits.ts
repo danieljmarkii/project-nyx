@@ -153,7 +153,8 @@ export interface VisitDoor {
   text: string
 }
 
-/** How many later visits with no summary get I4's scan (CUL-3083, the PM's go of 2026-12-10).
+/** How many later visits with no summary get I4's scan, at least (CUL-3083, the PM's go of
+ *  2026-12-10); a date is never split, so a tie on the last date scans the whole date.
  *  Each costs two reads; with no limit, a pet with many would push the answer past the function's
  *  time, and a timeout loses the whole answer, safety lead included. The newest are scanned: the
  *  latest word is the one most likely to still apply. Every later visit is still named. */
@@ -670,9 +671,14 @@ export async function readVisitRecall(
     // order laterVisitNotes names them in. A later visit WITH a summary is named and readable by
     // its own call. One that cannot be read says so; it never blanks the visit asked about.
     // Only the newest MAX_LATER_SCAN are scanned (CUL-3083); the rest are counted in a fixed line.
-    // `visits` is newest first, so the slice is the newest, then reversed to oldest first.
+    // `visits` is newest first, so the slice is the newest, then reversed to oldest first. The cut
+    // never splits a date (adversarial pass 2): every visit on the last scanned date is scanned
+    // too, so the unchecked ones are strictly earlier and "the earliest" names them, never a
+    // scanned sibling with a door of its own.
     const laterAll = visits.filter((v) => v.visited_at > target.visited_at && !summarized.has(v.id))
-    const laterUnsummarized = laterAll.slice(0, MAX_LATER_SCAN).reverse()
+    let cut = Math.min(MAX_LATER_SCAN, laterAll.length)
+    while (cut < laterAll.length && laterAll[cut].visited_at === laterAll[cut - 1].visited_at) cut++
+    const laterUnsummarized = laterAll.slice(0, cut).reverse()
     const unscanned = laterAll.length - laterUnsummarized.length
     const laterParts = await Promise.all(laterUnsummarized.map((v) =>
       readUnsummarized(client, petId, v.id, visitLabel(v.visited_at, nowMs), shared(v)).catch(() => null)))

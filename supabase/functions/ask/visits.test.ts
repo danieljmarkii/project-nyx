@@ -936,19 +936,30 @@ Deno.test('CUL-3083 — the count line reads as a count and says which: one, and
   assert.equal(VISIT_COPY.unscannedLater(3), "I didn't check the 3 earliest later visits with no summary yet for a call instruction.")
 })
 
-Deno.test('CUL-3083 — two later visits on one date straddling the cut: one scanned, one counted, the date still named', async () => {
+Deno.test('CUL-3083 — the cut never splits a date: a tie on the last scanned date is scanned too (adversarial pass 2)', async () => {
   const { world, later } = await laterWorld(MAX_LATER_SCAN)
-  // A second visit on the date of the oldest scanned one, sorting after it (lower id): it falls past the cut.
+  // A second visit on the date of the oldest scanned one, sorting after it (lower id).
   const tie = { id: '00000000-0000-4000-8000-000000000001', visited_at: later[MAX_LATER_SCAN - 1].visited_at }
   const at = world.visits.indexOf(later[MAX_LATER_SCAN - 1]) + 1
   world.visits = [...world.visits.slice(0, at), tie, ...world.visits.slice(at)]
   world.notes[tie.id] = 'Call us if she vomits again.'
   const r = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
   const doors = (r.pointers ?? []).filter((p) => p.opens === 'visit').map((p) => p.visit_id)
-  assert.equal(doors.length, MAX_LATER_SCAN)
-  assert.ok(!doors.includes(tie.id))
-  assert.ok(r.notes.includes(VISIT_COPY.unscannedLater(1)), JSON.stringify(r.notes))
-  assert.ok(r.notes.some((n) => n.includes(visitLabel(tie.visited_at, NOW)) && n.startsWith("There's a later visit")))
+  // The owner reaches the tie: its call line is a door of its own, and nothing says it went unchecked.
+  assert.ok(doors.includes(tie.id), JSON.stringify(doors))
+  assert.equal(doors.length, MAX_LATER_SCAN + 1)
+  assert.ok(!r.notes.some((n) => n.includes("didn't check")), JSON.stringify(r.notes))
+  // One more visit, earlier than the tied date: that one is counted, and it is the earliest.
+  const early = { id: '66666666-6666-4666-8666-000000000000', visited_at: '2026-09-20' }
+  world.visits = [...world.visits.filter((v) => v.visited_at > early.visited_at), early, ...world.visits.filter((v) => v.visited_at <= '2026-09-16')]
+  world.notes[early.id] = 'Call us if she vomits again.'
+  const r2 = await readVisitRecall(fakeClient(world).client, PET, '2026-09-16', NOW)
+  const doors2 = (r2.pointers ?? []).filter((p) => p.opens === 'visit').map((p) => p.visit_id)
+  assert.ok(doors2.includes(tie.id) && !doors2.includes(early.id), JSON.stringify(doors2))
+  assert.ok(r2.notes.includes(VISIT_COPY.unscannedLater(1)), JSON.stringify(r2.notes))
+  // Every unchecked visit is dated strictly before every scanned one, so "the earliest" is true.
+  const scannedDates = world.visits.filter((v) => doors2.includes(v.id)).map((v) => v.visited_at)
+  assert.ok(scannedDates.every((d) => d > early.visited_at))
 })
 
 Deno.test('CUL-3083 — two visit reads in one question: every count line reaches the owner (louder, never fewer)', async () => {
