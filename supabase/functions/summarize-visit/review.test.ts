@@ -840,7 +840,9 @@ Deno.test('rescreen privacy pass 1 · a held number never shelters a phone, a ca
     'Clinic 0800 123 4567 or above', 'temp over 555 1234', 'below 555 1234', '< 555 1234 days', 'After hours up to 555 1234',
     'weight 07700 900123', 'temp over 0412 345 678', 'weight 555 123 4567', 'Card 4111 1111 1111 1111 or more',
     // Money touching a held number.
-    'Deposit $150 or more', 'Owed $45 or more', 'Cost 45.00 or more', 'Pay 45.00 or more at desk', 'Price up to 45,00 €',
+    // "Cost 45.00 or more" and "Pay 45.00 or more at desk" left this list under PM ruling a on CUL-3093: a
+    // money word loses to "or more"; they are pinned as residuals in the CUL-3092 test below.
+    'Deposit $150 or more', 'Owed $45 or more', 'Price up to 45,00 €',
     // A trunk prefix, and multiples at a phone's length with no round group, are no schedule; a card's two fours.
     '06 12 24 48 96 days', '06-12-24-48-96 days', '02 04 06 08 10 hours', '111 222 333 444 days', '101 202 303 404 505 days',
     '1234 5678 units', '1234 5678 oz',
@@ -888,5 +890,43 @@ Deno.test('rescreen review pass 2 · a quote ending in a sentence, an hours sche
   for (const q of ['weight 4111 1111 1111 1111', 'Call 125 250 375 500 hours', 'Call 111 222 333 444 hours', '1234 5678 units']) {
     assert(screensFile(q), q)
     assert(!/\d/.test(redactFile(q).replace(/ hours| units/, '')), `${q} => ${redactFile(q)}`)
+  }
+})
+
+Deno.test('the paperwork screen keeps readings, schedules, spaced thousands and tapers; "or more" beats a money word, never a sign (CUL-3092, CUL-3093)', () => {
+  for (const q of [
+    // CUL-3092: a reading trend after a comparison, schedules, readings before a mass or energy unit, a
+    // spaced thousands range and a decimal taper.
+    'Call if sodium above 160 155 150 trend.', 'Feed at 06 10 14 18 22 h', 'Recheck 6 12 18 24 36 48 72 hours',
+    'Check glucose 12 24 36 48 72 96 hours', 'Weights 3450 3315 g', 'Intake 1250 1125 kcal',
+    'Call if weight under 2 500-2 600 (5.51-5.73).', 'Prednisolone 20 15 10 7.5 5 mg',
+    // CUL-3093, ruling a: a comparison after the number beats a money word touching it.
+    'Food amount: 0.50 or less of normal, call.', 'Call if amount 0.50 or less of usual.',
+    'Call if total: 2.50 or more per day.', 'Call if dose total 0.50 or more ml.',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+  for (const q of [
+    // A trunk prefix: the French phone in days, in hours past 23, and stepping by two hours.
+    '06 12 24 48 96 days', 'Recheck 06 12 24 48 96 days', '06 12 24 48 96 hours', '02 04 06 08 10 h',
+    // Multiples past a week of hours, a card before a mass unit, two fours far apart, a falling spaced range.
+    '111 222 333 444 hours', 'weight 4111 1111 1111 1111 g', '1234 5678 g', 'Call if weight under 2 600-2 500 (5.51)',
+    // A currency sign or code touching the number keeps it a price under ruling a.
+    'Deposit $150 or more', '45,00 € or more', 'Price up to 45,00 € or more', 'usd 45.00 or more', '45.00 USD or more',
+    'Total $2.50 or more', 'EUR 45 or more',
+    // A list after a comparison that ends in a phone's digits loses the phone.
+    'temp over 160 155 150 1234567',
+  ]) {
+    assert(screensFile(q), q)
+    assert(!/\d{4}|\d \d|\d[.,]\d/.test(redactFile(q).replace(/^Call if weight under /, '')) || /^temp over 160 155 150 \[/.test(redactFile(q)),
+      `${q} => ${redactFile(q)}`)
+  }
+  // Residuals for the PM, pinned as shown: a price with a money word and no sign (ruling a's accepted leak),
+  // a phone-shaped clock schedule before "h", two or three near fours before a mass unit, and a
+  // schedule-shaped run after a comparison.
+  for (const q of ['Cost 45.00 or more', 'Pay 45.00 or more at desk', 'Feed at 06 09 12 15 18 h', 'Card 1111 1112 1113 g', 'above 47 48 49 50 51']) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
   }
 })
