@@ -66,6 +66,34 @@ export function tsvRow(r: StoreRecord): string {
   return [r.id, r.name, r.seller, r.version, r.updated, r.firstReleased, r.ratings, stars, r.price, r.genre].join('\t');
 }
 
+function label(node: unknown, key: string): string {
+  if (typeof node !== 'object' || node === null) return '';
+  const inner = (node as Record<string, unknown>)[key];
+  if (typeof inner !== 'object' || inner === null) return '';
+  const v = (inner as Record<string, unknown>).label;
+  return typeof v === 'string' ? v : '';
+}
+
+/**
+ * One page of Apple's customer-review feed as rows: date, stars, version, title,
+ * text (cut at 400 characters). Reviewer names are never kept.
+ *
+ * The feed's `entry` is a list for two or more reviews and a bare object for
+ * exactly one, so a list-only read reports "no reviews" for an app that has one.
+ */
+export function reviewRows(body: unknown): string[] {
+  const feed = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).feed : null;
+  const entry = typeof feed === 'object' && feed !== null ? (feed as Record<string, unknown>).entry : null;
+  const entries: unknown[] = Array.isArray(entry) ? entry : typeof entry === 'object' && entry !== null ? [entry] : [];
+  return entries
+    // An entry with no rating is not a review.
+    .filter((e) => label(e, 'im:rating') !== '')
+    .map((e) => {
+      const text = label(e, 'content').replace(/\s+/g, ' ').slice(0, 400);
+      return [label(e, 'updated').slice(0, 10), label(e, 'im:rating'), label(e, 'im:version'), label(e, 'title'), text].join('\t');
+    });
+}
+
 /**
  * What moved between two snapshots, one line per change. A rival absent from
  * `prev` is not reported as new: only a watchlist entry that had no listing and

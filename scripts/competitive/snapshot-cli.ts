@@ -18,7 +18,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { diffSnapshots, toRecord, tsvRow, TSV_HEADER } from './snapshot.ts';
+import { diffSnapshots, reviewRows, toRecord, tsvRow, TSV_HEADER } from './snapshot.ts';
 import type { Snapshot, StoreRecord, TermHit } from './snapshot.ts';
 
 const CACHE = process.env.COMPETITIVE_CACHE_DIR ?? path.join(os.tmpdir(), 'culprit-competitive-cache');
@@ -97,27 +97,13 @@ async function lookup(id: number): Promise<StoreRecord | null> {
   return found.find((r) => r !== null && r.id === id) ?? null;
 }
 
-function label(node: unknown, key: string): string {
-  if (typeof node !== 'object' || node === null) return '';
-  const inner = (node as Record<string, unknown>)[key];
-  if (typeof inner !== 'object' || inner === null) return '';
-  const v = (inner as Record<string, unknown>).label;
-  return typeof v === 'string' ? v : '';
-}
-
-/** Recent reviews, newest first. Reviewer names are never printed. */
+/** Recent reviews, newest first. */
 async function reviews(id: number, pages: number): Promise<string[]> {
   const out: string[] = [];
   for (let page = 1; page <= pages; page++) {
-    const body = await getJson(`https://itunes.apple.com/${COUNTRY}/rss/customerreviews/page=${page}/id=${id}/sortby=mostrecent/json`);
-    const feed = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).feed : null;
-    const entry = typeof feed === 'object' && feed !== null ? (feed as Record<string, unknown>).entry : null;
-    const entries = Array.isArray(entry) ? entry : [];
-    if (entries.length === 0) break;
-    for (const e of entries) {
-      const text = label(e, 'content').replace(/\s+/g, ' ').slice(0, 400);
-      out.push([label(e, 'updated').slice(0, 10), label(e, 'im:rating'), label(e, 'im:version'), label(e, 'title'), text].join('\t'));
-    }
+    const rows = reviewRows(await getJson(`https://itunes.apple.com/${COUNTRY}/rss/customerreviews/page=${page}/id=${id}/sortby=mostrecent/json`));
+    if (rows.length === 0) break;
+    out.push(...rows);
   }
   return out;
 }
