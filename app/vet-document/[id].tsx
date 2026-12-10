@@ -367,6 +367,10 @@ export default function VetDocumentDetailScreen() {
         kind: detail.kind,
         title: detail.untitled ? null : detail.title,
         notes: detail.notes,
+        // CUL-3095 — the entry's visit link, or the page is in the entry and missing
+        // from the visit's summary and file list. Dropped at insert if the visit is no
+        // longer live for this pet.
+        vetVisitId: detail.vetVisitId,
       }), joinAt.after);
       await insertVetDocumentRows(built);
       const doc = await load();
