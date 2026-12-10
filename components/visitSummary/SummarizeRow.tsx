@@ -17,6 +17,8 @@ import {
   ROW_OFFLINE_FOOT,
   ROW_SETTINGS,
   ROW_TITLE,
+  ROW_WRITING_DETAIL,
+  ROW_WRITING_TITLE,
 } from '../../constants/visitSummaryCopy';
 
 // The visit page's row (round 6: A1, E5 to E8; spec §4.1 step 1, §4.5).
@@ -29,6 +31,8 @@ import {
 export type SummarizeRowState =
   | { kind: 'ready'; detail: string; onPress: () => void; busy?: boolean }
   | { kind: 'offline' }
+  /** A write from this phone is unsettled (CUL-3051): text, never a second door. */
+  | { kind: 'writing' }
   | { kind: 'off'; onSettings: () => void }
   | { kind: 'not_asked'; onSettings: () => void }
   | { kind: 'cap' }
@@ -73,6 +77,8 @@ export function SummarizeRow({ state }: { state: SummarizeRowState }) {
 
 function inertCopy(state: Exclude<SummarizeRowState, { kind: 'ready' }>): { title: string; detail: string; foot: string | null } {
   switch (state.kind) {
+    case 'writing':
+      return { title: ROW_WRITING_TITLE, detail: ROW_WRITING_DETAIL, foot: null };
     case 'offline':
       return { title: ROW_TITLE, detail: ROW_OFFLINE_DETAIL, foot: ROW_OFFLINE_FOOT };
     case 'off':

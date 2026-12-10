@@ -30,7 +30,7 @@ import { VisitSummarySlot } from './VisitSummarySlot';
 import { summaryFixture } from './fixtures.testutil';
 import { useAuthStore } from '../../store/authStore';
 import { useAiConsentStore } from '../../store/aiConsentState';
-import { useVisitSummaryStore } from '../../store/visitSummaryStore';
+import { useVisitSummaryStore, WRITE_MARK_MS } from '../../store/visitSummaryStore';
 import { clearVisitSummaryHandoffs, requestUpdate } from '../../lib/visitSummaryHandoff';
 
 const photoRow = { id: 'd1', document_group_id: 'g1', title: 'Nyx - Invoice', kind: 'invoice', document_date: null, mime_type: 'image/jpeg', synced: 1, pet_id: 'nyx' };
@@ -326,5 +326,97 @@ describe('updating (CUL-3027; §4.3, A3, A4, B4)', () => {
     fireEvent.press(await findByTestId('summary-card-update'));
     await waitFor(() => expect(mockDoorState).toHaveBeenCalled());
     expect(queryByTestId('summarize-sheet')).toBeNull();
+  });
+});
+
+describe('a summary still being written on this phone (CUL-3051)', () => {
+  beforeEach(() => {
+    mockDoorState.mockResolvedValue('proceed');
+    mockReadOwn.mockResolvedValue('granted');
+  });
+
+  it('backing out mid write: the page reads "being written", offers no door, then reads as today when it lands', async () => {
+    const t = useVisitSummaryStore.getState().beginWrite('u1', 'visit-1');
+    // The page's re-read beats the write's commit: the server still says there is none.
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+    const { findByTestId, getByText, queryByTestId, UNSAFE_queryAllByProps } = slot();
+    expect(await findByTestId('summarize-row-writing')).toBeTruthy();
+    expect(getByText('The summary is being written')).toBeTruthy();
+    expect(queryByTestId('summarize-row')).toBeNull();
+    expect(UNSAFE_queryAllByProps({ accessibilityRole: 'button' })).toHaveLength(0);
+
+    // The write lands: the page reads again, without waiting for a focus.
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: summaryFixture() }, error: null });
+    const reads = mockInvoke.mock.calls.length;
+    await act(async () => { useVisitSummaryStore.getState().endWrite(t); });
+    expect(await findByTestId('summary-card')).toBeTruthy();
+    expect(mockInvoke.mock.calls.length).toBe(reads + 1);
+    expect(queryByTestId('summarize-row-writing')).toBeNull();
+  });
+
+  it('a write that fails: the row comes back as it was, and a cap the screen held shows', async () => {
+    const t1 = useVisitSummaryStore.getState().beginWrite('u1', 'visit-1');
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+    const { findByTestId } = slot();
+    expect(await findByTestId('summarize-row-writing')).toBeTruthy();
+    await act(async () => { useVisitSummaryStore.getState().endWrite(t1); });
+    expect(await findByTestId('summarize-row')).toBeTruthy();
+
+    let t2 = '';
+    await act(async () => { t2 = useVisitSummaryStore.getState().beginWrite('u1', 'visit-1'); });
+    expect(await findByTestId('summarize-row-writing')).toBeTruthy();
+    await act(async () => {
+      useVisitSummaryStore.getState().hold('u1', 'visit-1', 'cap');
+      useVisitSummaryStore.getState().endWrite(t2);
+    });
+    expect(await findByTestId('summarize-row-cap')).toBeTruthy();
+  });
+
+  it('another visit\'s write, or another account\'s, leaves this row a door', async () => {
+    useVisitSummaryStore.getState().beginWrite('u1', 'visit-2');
+    useVisitSummaryStore.getState().beginWrite('u2', 'visit-1');
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+    const { findByTestId } = slot();
+    expect(await findByTestId('summarize-row')).toBeTruthy();
+  });
+
+  it('an update in flight: the card keeps the earlier summary and offers no second Update', async () => {
+    const t = useVisitSummaryStore.getState().beginWrite('u1', 'visit-1');
+    mockInvoke.mockResolvedValue({ data: { ok: true, summary: summaryFixture({ stale: { kind: 'notes' } }) }, error: null });
+    const { findByTestId, queryByTestId } = slot();
+    expect(await findByTestId('summary-card')).toBeTruthy();
+    expect(queryByTestId('summary-card-update')).toBeNull();
+    await act(async () => { useVisitSummaryStore.getState().endWrite(t); });
+    expect(await findByTestId('summary-card-update')).toBeTruthy();
+  });
+
+  it('C4\'s one-shot Update asked while a write is in flight is dropped, never a second write', async () => {
+    const { findByTestId, queryByTestId } = slot();
+    expect(await findByTestId('summary-card')).toBeTruthy();
+    await act(async () => { useVisitSummaryStore.getState().beginWrite('u1', 'visit-1'); });
+    requestUpdate('visit-1', undefined);
+    await act(async () => { mockFocus?.(); });
+    await act(async () => { mockFocus?.(); });
+    expect(mockDoorState).not.toHaveBeenCalled();
+    expect(queryByTestId('summarize-sheet')).toBeNull();
+  });
+
+  it('a write that never settles lapses: the page reads again and offers the row (no stuck row)', async () => {
+    jest.useFakeTimers();
+    try {
+      useVisitSummaryStore.getState().beginWrite('u1', 'visit-1');
+      mockInvoke.mockResolvedValue({ data: { ok: true, summary: null }, error: null });
+      const { findByTestId } = slot();
+      expect(await findByTestId('summarize-row-writing')).toBeTruthy();
+      const reads = mockInvoke.mock.calls.length;
+      // Not at the mark itself: the slot waits a little past it, never before.
+      await act(async () => { jest.advanceTimersByTime(WRITE_MARK_MS - 1); });
+      expect(await findByTestId('summarize-row-writing')).toBeTruthy();
+      await act(async () => { jest.advanceTimersByTime(1000); });
+      expect(await findByTestId('summarize-row')).toBeTruthy();
+      expect(mockInvoke.mock.calls.length).toBe(reads + 1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

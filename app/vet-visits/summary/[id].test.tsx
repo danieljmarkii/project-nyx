@@ -32,7 +32,7 @@ jest.mock('expo-router', () => ({
 import VisitSummaryScreen, { failedCopy } from './[id]';
 import { summaryFixture } from '../../../components/visitSummary/fixtures.testutil';
 import { useAuthStore } from '../../../store/authStore';
-import { rowHoldFor, useVisitSummaryStore } from '../../../store/visitSummaryStore';
+import { isWriting, rowHoldFor, useVisitSummaryStore } from '../../../store/visitSummaryStore';
 import { READING } from '../../../constants/visitSummaryCopy';
 import { stashSend, takeNotesEdit, takeUpdate } from '../../../lib/visitSummaryHandoff';
 import { emptyVisitFixture } from '../../../components/visitSummary/fixtures.testutil';
@@ -199,5 +199,49 @@ describe('updating (CUL-3027; §4.3, C4)', () => {
     expect(failedCopy('cap_reached', true, true).foot).toBeNull();
     // A removed source may have taken the earlier summary with it: never claim it is still here.
     expect(failedCopy('source_gone', true, true).foot).toBe("Nothing half written is kept. A failed try isn't counted.");
+  });
+});
+
+describe('a write in flight for the visit page (CUL-3051)', () => {
+  const writingNow = () => isWriting(useVisitSummaryStore.getState(), 'u1', 'v1');
+
+  it('marks the write from the call until it lands, even after the screen is left (C1)', async () => {
+    mockParams = writeParams();
+    let resolve: (v: unknown) => void = () => {};
+    mockInvoke.mockReturnValue(new Promise((r) => { resolve = r; }));
+    const { unmount } = render(<VisitSummaryScreen />);
+    expect(writingNow()).toBe(true);
+    unmount();
+    expect(writingNow()).toBe(true);
+    await act(async () => { resolve({ data: { ok: true, summary: summaryFixture() }, error: null }); });
+    expect(writingNow()).toBe(false);
+  });
+
+  it('clears on a failure, and on a refusal only after the refusal is held for the row', async () => {
+    mockParams = writeParams();
+    const seen: Array<{ writing: boolean; hold: string | null }> = [];
+    const unsub = useVisitSummaryStore.subscribe(() => seen.push({ writing: writingNow(), hold: rowHoldFor('u1', 'v1') }));
+    mockInvoke.mockResolvedValueOnce({ data: { ok: false, reason: 'cap_reached' }, error: null });
+    const { findByTestId } = render(<VisitSummaryScreen />);
+    expect(await findByTestId('summary-failed-cap_reached')).toBeTruthy();
+    unsub();
+    expect(writingNow()).toBe(false);
+    // The first state with no write in flight already carries the hold.
+    expect(seen.find((x) => !x.writing)?.hold).toBe('cap');
+
+    mockParams = writeParams();
+    mockInvoke.mockResolvedValueOnce({ data: null, error: { message: '500' } });
+    render(<VisitSummaryScreen />);
+    await act(async () => { await Promise.resolve(); });
+    expect(writingNow()).toBe(false);
+  });
+
+  it('a read marks nothing', async () => {
+    mockParams = { id: 'v1', mode: 'read' };
+    let resolve: (v: unknown) => void = () => {};
+    mockInvoke.mockReturnValue(new Promise((r) => { resolve = r; }));
+    render(<VisitSummaryScreen />);
+    expect(writingNow()).toBe(false);
+    await act(async () => { resolve({ data: { ok: true, summary: null }, error: null }); });
   });
 });
