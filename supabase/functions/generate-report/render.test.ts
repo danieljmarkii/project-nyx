@@ -9655,6 +9655,10 @@ Deno.test('CUL-2814 — appendix C: a name-only duck on a duck trial reads "prot
   const stored = whyOf(row({ eventId: 'd2' }))
   assert.match(stored, UNCONFIRMED)
   assert.doesNotMatch(stored, CLEAN)
+  // …and on the itemised path (a noted feeding is its own row, no AND-fold behind it).
+  const storedNoted = whyOf(row({ eventId: 'd5', note: 'from the neighbour' }))
+  assert.match(storedNoted, UNCONFIRMED)
+  assert.doesNotMatch(storedNoted, CLEAN)
   // Read and complete: the clean sentence stays where the record carries it.
   const read = whyOf(row({ eventId: 'd3', proteinSet: pset(['duck'], { complete: true }), labelComplete: true }))
   assert.match(read, CLEAN)
