@@ -535,7 +535,7 @@ Deno.test('a warning number beside a long run, a two-place decimal or a date kee
     ['Total 45.00 call us', '[removed: check the paper] call us'], ['Exam fee: 85.50', 'Exam fee: [removed: check the paper]'], ['Paid $120.00', '[removed: check the paper]'], ['45.00 USD', '[removed: check the paper]'],
     // A decimal before a phone is a threshold: the phone goes, the number stays (CUL-3070).
     ['Call if over 103.5 555-123-4567 days', 'Call if over 103.5 [removed: check the paper] days'],
-    ['Call if 103.5 (555) 123-4567 days', 'Call if 103.5 ([removed: check the paper] days'],
+    ['Call if 103.5 (555) 123-4567 days', 'Call if 103.5 [removed: check the paper] days'],
     // A phone before a conversion leaves the conversion held.
     ['Call 555-123-4567 (39.7 C)', 'Call [removed: check the paper] (39.7 C)'],
   ]) {
@@ -795,7 +795,7 @@ Deno.test('the rescreen cuts the phone, web and price shapes CUL-3078 lists; the
     ['1-800-PetMeds', '[removed: check the paper]'], ['555/l23/4567', '[removed: check the paper]'],
     ['+47.48.49.50.51 days', '[removed: check the paper] days'], ['+47,48,49,50,51 days', '[removed: check the paper] days'],
     ['Fee 1.50 1234567 days', 'Fee [removed: check the paper] days'],
-    ['Call if over 103.5 (91) 234 56 78 days', 'Call if over 103.5 ([removed: check the paper] days'],
+    ['Call if over 103.5 (91) 234 56 78 days', 'Call if over 103.5 [removed: check the paper] days'],
     ['103.5 - 91 234 56 78', '103.5 - [removed: check the paper]'], ['+44.20 7946 0958', '+44.20 [removed: check the paper]'],
     // Web addresses written with a broken, spaced or spelled-out dot, a path, or a capitals ending.
     ['see happypaws. vet', 'see [removed: check the paper]'], ['see happypaws .io', 'see [removed: check the paper]'],
@@ -804,8 +804,8 @@ Deno.test('the rescreen cuts the phone, web and price shapes CUL-3078 lists; the
     ['see happypaws.me/book', 'see [removed: check the paper]'], ['see happypaws.it/book', 'see [removed: check the paper]'],
     ['see HAPPYPAWS.FR', 'see [removed: check the paper]'], ['see happypaws.FR', 'see [removed: check the paper]'],
     // Amounts: a currency after a whole number, a code before one, a quantity before a bracketed amount.
-    ['Consult 45 €', 'Consult [removed: check the paper]'], ['Consult CHF 45', 'Consult [removed: check the paper]'],
-    ['Consult 45.00 kr', 'Consult [removed: check the paper]'], ['Total 2 (45.00)', 'Total 2 ([removed: check the paper])'],
+    ['Consult 45 €', 'Consult [removed: check the paper]'], 
+    ['Consult 45.00 kr', 'Consult [removed: check the paper]'], ['Consult CHF 45.00', 'Consult [removed: check the paper]'], ['Total 2 (45.00)', 'Total 2 ([removed: check the paper])'],
     ['Paid 1 (85.50)', 'Paid 1 ([removed: check the paper])'], ['Fee 2 (45.50) 3 x', 'Fee 2 ([removed: check the paper]) 3 x'],
   ]) {
     assert(screensFile(q), q)
@@ -817,6 +817,8 @@ Deno.test('the rescreen cuts the phone, web and price shapes CUL-3078 lists; the
     // A schedule-shaped run with no label before it (PM ruling A on CUL-3077), and a rising 4-4 pair.
     '47 48 49 50 51 days', '1234-5678 days',
     // An amount with no money word beside it, a money word far from it, one decimal place, or a unit after it.
+    // "CHF" before a whole number is congestive heart failure (adversarial pass 1).
+    'Consult CHF 45',
     'Exam 85.50', 'Payment if not received by Friday: 85.00', 'Cost: 45.5', 'Charge 30 (45.50 kg)',
     // A whole number before a bracketed conversion (CUL-3077's residual), and an extension.
     '5551 (234.56)', '91234 (567.89)', '12345 (123.45)', '47 (412.34) ext 5678',
@@ -826,4 +828,48 @@ Deno.test('the rescreen cuts the phone, web and price shapes CUL-3078 lists; the
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
+})
+
+Deno.test('rescreen privacy pass 1 · a held number never shelters a phone, a card or a price beside it (CUL-3087)', () => {
+  for (const q of [
+    // A number after a comparison, or before "or more", that is part of a phone's digit run.
+    'Clinic 555-123-4567 or more info', '555-123-4567 and up', 'Clinic (555) 123-4567 or more info', 'Clinic 555 123 4567 or higher',
+    'Clinic 555-1234 or higher', 'Call if worse. 555 1234 or more', '+1 555 123 4567 or more', '1-800-555-1234 or more',
+    'Clinic 0800 123 4567 or above', 'temp over 555 1234', 'below 555 1234', '< 555 1234 days', 'After hours up to 555 1234',
+    'weight 07700 900123', 'temp over 0412 345 678', 'weight 555 123 4567', 'Card 4111 1111 1111 1111 or more',
+    // Money touching a held number.
+    'Deposit $150 or more', 'Owed $45 or more', 'Cost 45.00 or more', 'Pay 45.00 or more at desk', 'Price up to 45,00 €',
+    // A trunk prefix, and multiples at a phone's length with no round group, are no schedule; a card's two fours.
+    '06 12 24 48 96 days', '06-12-24-48-96 days', '02 04 06 08 10 hours', '111 222 333 444 days', '101 202 303 404 505 days',
+    '1234 5678 units', '1234 5678 oz',
+  ]) {
+    assert(screensFile(q), q)
+    const out = redactFile(q).replace(/ or (?:more|higher|above)| and up| days| hours| units| oz/g, '')
+    assert(!/\d/.test(out), `${q} => ${redactFile(q)}`)
+  }
+})
+
+Deno.test('rescreen adversarial pass 1 · a schedule after a verb, a date, a lab value, a sentence and a reading series keep their numbers (CUL-3087)', () => {
+  for (const q of [
+    // A schedule in multiples after a verb is a time to call; a dotted or hyphenated date is a date.
+    'Call at 6, 12, 24, 48 and 72 hours after the first dose', 'Call 24 48 72 96 hours after surgery if she has not eaten',
+    'Phone 12 24 36 48 hours post-op', 'Call us at 6 12 24 48 hours.', 'Llame 6, 12, 24, 48 y 72 h después',
+    'Call 15.12.2026 for recheck, sooner if she stops eating', 'Call 2026-12-15 if no improvement',
+    // pH is no phone label; Spanish and clinical shorthand after a missing space; "vet" and "co" opening a line.
+    'Urine pH 6.0, 6.5, 7.0, 7.5 recorded; call if 8.0 or higher', 'EL GATO NO COME.SE RECOMIENDA LLAMAR',
+    'Llame si vomita.SE PUEDE DESHIDRATAR', 'CALL IF NOT EATING.PT MAY NEED FEEDING TUBE', 'Call if bleeding.PT above 20 sec',
+    'Call if vomiting. vet 2', 'Call if not eating. vet: Dr Lee', 'Call if she stops eating. co: Dr Lee',
+    // CHF is congestive heart failure before a whole number.
+    'CHF 40+ breaths/min at rest: call.', 'In CHF 35 breaths per minute asleep means call.', '(CHF 30 is the limit)',
+    // A reading series that only rises or only falls, a dipstick scale, litres and spaced tablets.
+    'Glucose curve readings 685 512 398 mg/dL', 'Llame si la glucosa sigue en 612 450 380 mg/dl', 'Doses 800 650 500 mg',
+    'Dose 625 312 156 mg', 'Call if weight keeps dropping (3450, 3380, 3315 g)', 'Weights 4500/4400/4325 g',
+    'Call if urine protein is + 30/100/300 mg/dL', 'Call if she drinks a total of 1.25 L a day', 'Call if amount of water is 1.50 L or more',
+    'Total water 1.25 L per day', 'Call if total ingested 2.50 tablets or more', "Call if she won't eat.it/drink.it at all",
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+  // An opening bracket left alone by a cut goes with it.
+  assertEquals(redactFile('Call (555) 123-4567 24 h if bleeding'), 'Call [removed: check the paper] 24 h if bleeding')
 })
