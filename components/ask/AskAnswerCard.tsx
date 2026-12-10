@@ -41,11 +41,13 @@ interface Props {
   onOpenVisitQuote?: (quote: AskVisitQuote) => void;
   /** Open a visit's summary from a call pointer (CUL-3064). Absent, the pointer still renders. */
   onOpenVisitSummary?: (visitId: string) => void;
+  /** A call line from a visit with no summary opens that visit's page (CUL-3082). */
+  onOpenVisitPage?: (visitId: string) => void;
 }
 
 const NO_OPEN = () => undefined;
 
-export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQuote = NO_OPEN, onOpenVisitSummary = NO_OPEN }: Props) {
+export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQuote = NO_OPEN, onOpenVisitSummary = NO_OPEN, onOpenVisitPage = NO_OPEN }: Props) {
   const prov = body.provenance;
   const trialWindowOffered = useHistoryTrialOffered(tapThroughNeedsTrialWindow(prov?.tapThrough));
   const reach: AskHistoryReach = { trialWindowOffered };
@@ -86,7 +88,7 @@ export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQ
 
         {/* A visit's quotes and fixed lines (CUL-3033), server-drawn, each quote opening its
             source. Every line renders: a fixed line can be the only call instruction shown. */}
-        {body.visit ? <AskVisitBlock block={body.visit} onOpenQuote={onOpenVisitQuote} onOpenSummary={onOpenVisitSummary} /> : null}
+        {body.visit ? <AskVisitBlock block={body.visit} onOpenQuote={onOpenVisitQuote} onOpenSummary={onOpenVisitSummary} onOpenVisit={onOpenVisitPage} /> : null}
 
         {body.component ? <AskAnswerComponent descriptor={body.component} /> : null}
 

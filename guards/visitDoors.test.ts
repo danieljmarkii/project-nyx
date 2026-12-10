@@ -69,6 +69,7 @@ const DOORS: Record<string, string> = {
   'app/medication/[id].tsx': 'A course’s source line, to the visit it came from.',
   'app/rundown.tsx': 'The retired Get ready route’s redirect.',
   'app/vet-visits/after.tsx': 'The retired How did it go? route’s redirect, and the saved moment’s Done.',
+  'lib/askVisit.ts': 'Ask’s call line for a visit with no summary opens that visit (CUL-3082).',
 };
 
 /** CV-13.1, door by door: the file, and the call or literal that makes it a door. */
