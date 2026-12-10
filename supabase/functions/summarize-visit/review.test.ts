@@ -819,8 +819,8 @@ Deno.test('the rescreen cuts the phone, web and price shapes CUL-3078 lists; the
     // "CHF" before a whole number is congestive heart failure (adversarial pass 1).
     'Consult CHF 45',
     'Exam 85.50', 'Payment if not received by Friday: 85.00', 'Cost: 45.5', 'Charge 30 (45.50 kg)',
-    // A whole number before a bracketed conversion (CUL-3077's residual), and an extension.
-    '5551 (234.56)', '91234 (567.89)', '12345 (123.45)', '47 (412.34) ext 5678',
+    // A whole number before a bracketed conversion (CUL-3077's residual); its extension is cut (CUL-3094).
+    '5551 (234.56)', '91234 (567.89)', '12345 (123.45)',
     // A spaced ".vet", ".io" or ".co": at a quote's end it reads like "stops eating. vet" (adversarial pass 2).
     'see happypaws. vet', 'see happypaws .io', 'see happypaws. co',
     // A small-step run after a verb label is a phone, so this schedule goes; listed for the PM.
@@ -944,6 +944,52 @@ Deno.test('the paperwork screen keeps readings, schedules, spaced thousands and 
   // Residuals for the PM, pinned as shown: a price with a money word and no sign (ruling a's accepted
   // leak), and a French phone that reads as a feeding clock right after "at".
   for (const q of ['Cost 45.00 or more', 'Pay 45.00 or more at desk', 'Feed at 06 09 12 15 18 h']) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+})
+
+Deno.test('the rescreen cuts the web, price and phone shapes CUL-3094 lists; CHF in a call line keeps its number', () => {
+  const R = '[removed: check the paper]'
+  for (const [q, out] of [
+    // Web: ".se", ".eu", ".pt" or ".ie" with a path in any case, or after a mixed-case label.
+    ['Book at happypaws.SE/book if worse.', `Book at ${R} if worse.`], ['Book at happypaws.pt/book', `Book at ${R}`],
+    ['see Happypaws.EU/book', `see ${R}`], ['see happypaws.PT/en/book', `see ${R}`], ['Book happyPaws.EU', `Book ${R}`],
+    ['see VetCARE.PT today', `see ${R} today`],
+    // Prices: a weak code after a money word, the new signs and codes, "45,-".
+    ['Fee CHF 120', `Fee ${R}`], ['Fee: CHF 45 due at pickup', `Fee: ${R} due at pickup`],
+    ['Call if CHF. Fee: CHF 85 due', `Call if CHF. Fee: ${R} due`], ['Fee: R 450', `Fee: ${R}`], ['Fee Fr. 45', `Fee ${R}`],
+    ['Consult fee: Rs 450', `Consult fee: ${R}`], ['Fee ₪ 120', `Fee ${R}`], ['45 zł', R], ['Consult 45,- per visit', `Consult ${R} per visit`],
+    // A sign beats a comparison (ruling a on CUL-3093).
+    ['₩ 45000 or more', `${R} or more`], ['Price 45,- or more', `Price ${R} or more`],
+    // A card's or an account's label takes its number; a unit held after it stays.
+    ['Card ending 4111 or more', `${R} or more`], ['Acct 98765 kg', `${R} kg`], ['Card ending in 4111', R],
+    ['Account no: 12345678', R],
+    // Phones: a square-bracket area code, "Ph", an extension, a "+" with spaces after its commas.
+    ['Call [555] 123-4567 if worse', `Call ${R} if worse`], ['Call [555]123-4567', `Call ${R}`], ['+1 [555] 123-4567', R],
+    ['Ph: 47 48 49 50 51 hours', `Ph: ${R} hours`], ['Ph. 555 123 4567', `Ph. ${R}`], ['PH 555 123 4567', `PH ${R}`],
+    ['47 (412.34) ext 5678', `47 (412.34) ${R}`], ['Call 47 (412.34) ext. 5678', `Call ${R}`], ['Call 555-123-4567 ext 12', `Call ${R}`],
+    ['+47, 48, 49, 50, 51', R],
+  ]) {
+    assert(screensFile(q), q)
+    assertEquals(redactFile(q), out, q)
+  }
+  // Kept: CHF with no money word before it, a rate or a comparison after it; a lab slash; pH; "R" in vitals;
+  // "account" as a word; a short extension-like note.
+  for (const q of [
+    'Call if CHF 40+ breaths/min', 'CHF 45 breaths per minute, call us', 'Call if CHF signs worsen over 40 breaths',
+    'Fee review: CHF 45 breaths/min', 'Pay attention: CHF 45', 'Total charges CHF 45 or more', 'Consult CHF 45',
+    'Check clotting.PT/PTT tomorrow', 'Call if bleeding.pt/inr rises', 'mmHg.PT normal',
+    'Call if urine pH 6.5 7.0 7.5 8.0', 'PH: 6.5 7.0 7.5 8.0 call', 'Call vet. Ph 6.5', 'Call if PCV 15.00 Rs',
+    'Total protein R 32', 'Total: T 101.5 P 120 R 32', 'NaCl 0.9% ext 2 cm',
+  ]) {
+    assert(!screensFile(q), q)
+    assertEquals(redactFile(q), q, q)
+  }
+  // Residuals for the PM, pinned as shown: an all-capitals label before ".EU" or ".PT" with no path
+  // ("BLEEDING.PT" is a lab line), a money word with a comparison after (ruling a), and an unlabelled
+  // rising comma list (readings, CUL-3092).
+  for (const q of ['HAPPYPAWS.EU', 'VETCARE.PT', 'fee 45 or more', 'Fee CHF 45 or more', '555, 1234, 5678']) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }

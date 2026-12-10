@@ -137,12 +137,19 @@ const UNLISTED_HOSTS: readonly RegExp[] = [
   new RegExp(`\\b${OPENER}(?!\\d+[.,]\\d+\\.)(?:[A-Za-z0-9_-]+\\.)+(?:${LOWER_ENDINGS.join('|')})\\b(?:\\/\\S*)?`),
   new RegExp(`\\b${OPENER}(?:[A-Za-z0-9_-]+\\.)*(?=(?:[0-9_-]*[A-Za-z]){3})[A-Za-z0-9_-]*[0-9_-][A-Za-z0-9_-]*\\.(?:de|es|DE|ES)\\b(?:\\/\\S*)?`),
   new RegExp(`\\b${OPENER}(?:${L}+\\.)+${SPANISH_WORD_ENDINGS}\\/\\S*`, 'i'),
+  // CUL-3094: ".se", ".eu", ".pt" and ".ie" in any case with a path ("happypaws.SE/book"), after a label
+  // of four characters or more, ahead of the Capitalised rule below so the path goes too; never a lab
+  // panel's slash ("clotting.PT/PTT", "bleeding.PT/INR").
+  new RegExp(`\\b${OPENER}(?:[A-Za-z0-9_-]+\\.)*[A-Za-z0-9_-]{4,}\\.(?:se|eu|pt|ie)\\/(?!(?:a?ptt|inr|aptt)\\b)\\S+`, 'i'),
   new RegExp(`\\b[A-Z][a-z][A-Za-z0-9_-]{2,}\\.(?:${CAPS_COUNTRIES.join('|')})\\b`),
   // CUL-3078: an all-capitals or all-lowercase label of four letters or more before a country ending in
   // capitals ("HAPPYPAWS.FR", "happypaws.FR"); never CH, PL, DE, ES, SE, PT, EU or IE, which are lab
   // shorthand or Spanish after a missing space ("vomiting.PL", "NO COME.SE", "bleeding.PT": adversarial
   // pass 1).
   /\b(?:[A-Z]{4,}|[a-z]{4,})\.(?:FR|NL|DK|CZ|BR|MX|JP)\b/,
+  // A label in mixed case, five characters or more, before one in capitals ("happyPaws.EU"): no lab
+  // abbreviation or Spanish word runs to five with both cases ("mmHg.PT" is four).
+  /\b(?=[A-Za-z0-9_-]*[a-z])(?=[A-Za-z0-9_-]*[A-Z])[A-Za-z0-9_-]{5,}\.(?:SE|EU|PT|IE)\b/,
   // ".me" and ".it" only with a path ("happypaws.me/book"): bare, they are words.
   new RegExp(`\\b${OPENER}(?:[a-z0-9_-]{4,}\\.)+(?:me|it)\\/\\S+`),
 ]
@@ -192,7 +199,8 @@ const NUMBER_SCREENS: readonly RegExp[] = [
   /(?<![\w])(?:\+?1[\s.\-–]?)?\(?8(?:00|88|77|66|55|44|33)\)?[\s.\-–]?(?=[A-Za-z0-9.\-–]{7,8}(?![A-Za-z0-9]))(?=[^\s]*[A-Z])(?=[^\s]*[a-z])[A-Za-z0-9]{3}[.\-–]?[A-Za-z0-9]{4}(?![A-Za-z0-9])/,
   // A "+" glued to seven digits or more in comma or slash groups is a country code ("+47,48,49,50,51":
   // CUL-3078); "+ 30/100/300 mg/dL" is a dipstick scale (adversarial pass 1).
-  /\+(?=(?:\d[,/]?){7})\d{2,4}(?:[,/]\s?\d{2,4}){2,}/,
+  // A space after each comma too ("+47, 48, 49, 50, 51": CUL-3094).
+  /\+(?=(?:\d[,/]?\s?){7})\d{2,4}(?:[,/]\s?\d{2,4}){2,}/,
   /\b\d{4}\b[\s-]*\b\d{4}\b/, // a card fragment in groups
   /(?:x{4}|\*{4}|•{4})/i,
 ]
@@ -203,17 +211,31 @@ const NUMBER_SCREENS: readonly RegExp[] = [
 // and a dose or a temperature between the money word and the number makes it no amount ("Call if
 // total dose exceeds 2.50"; "due" is no money word: "Next dose due 0.25 tab": adversarial pass 1).
 const CURRENCY_CODES = 'usd|eur|gbp|cad|aud|chf|sek|nok|dkk|mxn|dollars?|euros?'
+// CUL-3094: "zł" and the won, shekel, peso and rouble signs are signs. "Rs" and "Rp" are weak codes
+// (WEAK_CODE_PRICE): "Call if PCV 15.00 Rs" is a lab line.
+const SIGN_CHARS = '$£€¥₹₩₪₱₽'
+// "zł" ends on a letter no `\b` sees, so it is a sign, never a code.
+const SIGN = `(?:[${SIGN_CHARS}]|zł)`
 const MONEY_WORDS = `${CURRENCY_CODES}|total|subtotal|balance|paid|payment|price|cost|fees?|charges?|invoice|amount`
 // Words that are money only right before an amount: "Bill 45.00", never "Call Bill if glucose".
 const NEAR_MONEY_WORDS = 'bill|pay|deposit|owed?'
 // A clinical word or a comparison between a money word and a number makes it a threshold ("Pay
 // attention if she drinks over 1.50", "total dosage exceeds 2.50": adversarial pass 2).
 const NOT_MONEY = '(?!\\b(?:dos(?:e|is|age)|temp|weight|peso|call|if|si|over|above|below|under|exceeds?|more|less|than|drops?|rises?|falls?)\\b|[<>≥≤])'
-const PRICE = new RegExp(`(?:(?<=(?:[$£€¥₹]|\\b(?:${MONEY_WORDS})\\b)(?:${NOT_MONEY}[^\\d\\n]){0,32})|(?<=\\b(?:${NEAR_MONEY_WORDS})\\b(?:${NOT_MONEY}[^\\d\\n]){0,8})|(?<=\\b(?:${MONEY_WORDS})\\b[:\\s]{0,4}\\d{1,3}\\s*\\(\\s*))\\d+[.,]\\d{2}\\b|\\b\\d+(?:[.,]\\d{2})?\\s?(?:[$£€¥₹]|(?:${CURRENCY_CODES}|kr)\\b)`, 'i')
+const PRICE = new RegExp(`(?:(?<=(?:${SIGN}|\\b(?:${MONEY_WORDS})\\b)(?:${NOT_MONEY}[^\\d\\n]){0,32})|(?<=\\b(?:${NEAR_MONEY_WORDS})\\b(?:${NOT_MONEY}[^\\d\\n]){0,8})|(?<=\\b(?:${MONEY_WORDS})\\b[:\\s]{0,4}\\d{1,3}\\s*\\(\\s*))\\d+[.,]\\d{2}\\b|\\b\\d+(?:[.,]\\d{2})?\\s?(?:${SIGN}|(?:${CURRENCY_CODES}|kr)\\b)|\\b\\d+,-(?![\\s\\-–]*\\d)`, 'i')
 // A currency code before a number, whole or not ("CHF 45", "kr 45,00"): CUL-3078.
 // "CHF" is congestive heart failure before a whole number ("CHF 40+ breaths/min"), so it is a price
 // only with two places (adversarial pass 1).
 const CODE_PRICE = new RegExp(`\\b(?:(?:${CURRENCY_CODES.replace('chf|', '')}|kr)\\s?\\d+(?:[.,]\\d+)*|chf\\s?\\d+[.,]\\d{2}\\b)`, 'i')
+// CUL-3094: a weak code ("CHF", the rand's "R", the franc's "Fr.", the rupee's "Rs", the rupiah's "Rp") before a whole number is a price only
+// when a money word sits a few words before it ("Fee CHF 120", "Consult fee: R 450"), with no clinical or
+// comparison word between, no rate after ("Fee review: CHF 45 breaths/min" is a respiratory rate) and no
+// comparison after: ruling a on CUL-3093, a comparison beats a money word, and a weak code is no sign.
+// "pay" and "bill" never count ("Pay attention: CHF 45"). "Call if CHF 45 breaths" keeps its number. "R" is
+// a respiratory rate in a vitals line ("Total protein R 32"), so "R" and "Fr." need the money word right
+// before them ("Fee: R 450").
+const STRONG_MONEY_WORDS = MONEY_WORDS.replace(`${CURRENCY_CODES}|`, '')
+const WEAK_CODE_PRICE = new RegExp(`(?:(?<=\\b(?:${STRONG_MONEY_WORDS})\\b(?:${NOT_MONEY}[^\\d\\n.;]){0,24})\\b(?:chf|rs|rp)\\b|(?<=\\b(?:${STRONG_MONEY_WORDS})\\b[:\\s]{1,4})(?:\\br\\b|\\bfr\\.))\\s?\\d+(?:[.,]\\d{1,2})?(?![\\d.,]*\\s*(?:[+/]|(?:breaths?|bpm|beats?|rr|hr|resp|min|per|or\\s+(?:more|less|higher|lower|above|below|over|under|greater|fewer)|and\\s+(?:up|above|over|under|below|less|lower))\\b))`, 'i')
 
 export const FILE_SCREENS: readonly RegExp[] = [
   ...NUMBER_SCREENS,
@@ -224,15 +246,18 @@ export const FILE_SCREENS: readonly RegExp[] = [
   // so "in 2 days dr Lee wants a call" keeps its clock.
   /\b\d{1,6}\s+(?:[A-Z][A-Za-z]+\s){1,3}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Ln|Lane|Dr|Drive|Way|Ct|Court|Pl|Place|Pkwy|Hwy|Suite|Ste|Unit|ST|STREET|AVE|RD|BLVD|DR)\b\.?/,
   /\b(?:p\.?o\.? box|zip|postcode|postal code)\b/i,
+  // An extension of three digits or more (CUL-3094); a shorter one goes only after a phone's cut.
+  /\b(?:ext|extn|extension)\b\.?\s*[:#]?\s*\d{3,6}\b/i,
   CODE_PRICE,
+  WEAK_CODE_PRICE,
   PRICE,
-  /[$£€¥₹]\s?\d[\d.,]*/, // the whole amount, never "[removed]50"
+  new RegExp(`${SIGN}\\s?\\d[\\d.,]*`), // the whole amount, never "[removed]50"
   /\b(?:usd|eur|gbp|cad|aud)\b/i,
   // An invoice number is an identifier: the label goes, so the number reads as no amount.
   /\binvoice\s*(?:no|#|number)\b\.?(?=\s*[:#]?\s*\d)/i,
   // A money word goes only when the amount right beside it was cut ("Total 45.00" reads as one cut).
   // Never alone: "total ingested is 20 mg/kg" and "loss of balance" keep their words (CUL-3087).
-  new RegExp(`\\b(?:total|subtotal|balance|amount due|paid|payment|tax)\\b(?=[\\s:=#\\-–—$£€¥₹(]*\\u0001)`, 'i'),
+  new RegExp(`\\b(?:total|subtotal|balance|amount due|paid|payment|tax)\\b(?=[\\s:=#\\-–—${SIGN_CHARS}(]*\\u0001)`, 'i'),
 ]
 
 // I2 for paperwork: a line from a photo that states the pet is well is dropped, whatever the
@@ -545,7 +570,7 @@ function priceTouches(all: string, off: number, len: number): boolean {
 }
 // A money word or a currency symbol shortly before a run makes it an amount, never a measure to hold:
 // "Subtotal 120 (99.99)" is a price (privacy pass 2, CUL-3077).
-const MONEY_BEFORE = new RegExp(`(?:[$£€¥₹]|\\b(?:${MONEY_WORDS}|${NEAR_MONEY_WORDS})\\b)[^\\n]{0,32}$`, 'i')
+const MONEY_BEFORE = new RegExp(`(?:${SIGN}|\\b(?:${MONEY_WORDS}|${NEAR_MONEY_WORDS})\\b)[^\\n]{0,32}$`, 'i')
 const moneyBefore = (all: string, off: number) => MONEY_BEFORE.test(all.slice(Math.max(0, off - 48), off))
 const dayOrMonth = (a: number, b: number) => a >= 1 && b >= 1 && a <= 31 && b <= 31 && (a <= 12 || b <= 12)
 
@@ -563,7 +588,8 @@ const dayOrMonth = (a: number, b: number) => a >= 1 && b >= 1 && a <= 31 && b <=
 
 // A phone's label, then the digits. "Call if" and "call us in 2 days" never match: digits must follow
 // the label, with only "us", "on", "at", "al" or a colon between.
-const PHONE_LABEL = /\b(?:call|ring|phone|tel(?:ephone)?|t[eé]l[eé]fono|tlf|tfno|fax|text|sms|mob(?:ile)?|cell|whats\s?app|llam[ae]r?|ll[aá]menos)\b\.?(?:\s+(?:us|me))?(?:\s+(?:on|at|al))?\s*[:#]?\s*(?=[+\d])/gi
+const PHONE_LABEL = /\b(?:call|ring|phone|ph|tel(?:ephone)?|t[eé]l[eé]fono|tlf|tfno|fax|text|sms|mob(?:ile)?|cell|whats\s?app|llam[ae]r?|ll[aá]menos)\b\.?(?:\s+(?:us|me))?(?:\s+(?:on|at|al))?\s*[:#]?\s*(?=[+\d])/gi
+const PH_READINGS = /^\d{1,2}[.,]\d{1,2}(?:[\s,/\-–]+\d{1,2}(?:[.,]\d{1,2})?)*$/
 const LABELLED_RUN = /^\+?\d[\d\s().+\-–—‐‑−－_|·/,]*\d/
 function labelledPhones(quote: string): string {
   let out = ''
@@ -577,6 +603,8 @@ function labelledPhones(quote: string): string {
     const first = /^[^,;]*?(?=[,;]\s|\.\s)/.exec(run)?.[0]
     if (first && first.replace(/\D/g, '').length >= 7) run = first.replace(/\D+$/, '')
     if (run.replace(/\D/g, '').length < 7) continue
+    // "Ph" and "PH" label a phone (CUL-3094); "pH" never does, nor a list of pH readings ("PH: 6.5 7.0 7.5").
+    if (/^ph\b/i.test(m[0]) && (m[0].startsWith('pH') || PH_READINGS.test(run))) continue
     // A date written with dots, slashes or hyphens is a date ("Call 15.12.2026 for recheck"); one with
     // spaces is a phone's shape too ("Call 20 12 2019"), so it goes (adversarial pass 1, CUL-3087).
     if (!/\s/.test(run) && new RegExp(`^(?:${DATE.source})$`).test(run)) continue
@@ -643,9 +671,10 @@ const ANCHOR_AFTER = new RegExp(`(?<![\\d.,+\\u0000])(${A_NUM})(?=\\s*(?:or\\s+(
 // A currency sign or code touching a number, never a money word: after a number, "or less / or more"
 // beats a money word (PM ruling a on CUL-3093), so "amount 0.50 or less" keeps its number and "$150 or
 // more" does not. The accepted leak is a price with a money word and no sign ("Cost 45.00 or more").
-const SIGN_TOUCH_BEFORE = new RegExp(`(?:[$£€¥₹]|\\b(?:${CURRENCY_CODES}|kr)\\b)[\\s:=#\\-–—]*(?:(?:up to|over|above|under|below|at least|at most|more than|less than)\\s*)?\\s*$`, 'i')
+const SIGN_TOUCH_BEFORE = new RegExp(`(?:${SIGN}|\\b(?:${CURRENCY_CODES}|kr)\\b)[\\s:=#\\-–—]*(?:(?:up to|over|above|under|below|at least|at most|more than|less than)\\s*)?\\s*$`, 'i')
 // A sign then a comparison is money too ("Estimate: $ under 2 500-2 600": privacy pass 2).
-const MONEY_TOUCH_BEFORE = new RegExp(`(?:[$£€¥₹]|\\b(?:${MONEY_WORDS}|${NEAR_MONEY_WORDS})\\b)[\\s:=#\\-–—]*(?:(?:up to|over|above|under|below|at least|at most|more than|less than)\\s*)?\\s*$`, 'i')
+const MONEY_TOUCH_BEFORE = new RegExp(`(?:${SIGN}|\\b(?:${MONEY_WORDS}|${NEAR_MONEY_WORDS})\\b)[\\s:=#\\-–—]*(?:(?:up to|over|above|under|below|at least|at most|more than|less than)\\s*)?\\s*$`, 'i')
+const SIGN_AFTER = new RegExp(`^\\s?(?:${SIGN}|(?:${CURRENCY_CODES}|kr)\\b)`, 'i')
 const UNIT_THEN_LIST = /\b(?:days?|weeks?|hours?|hrs?|months?|d[ií]as|semanas|horas)\s+(\d{1,3}(?:(?:\s*,\s*|\s+|\s*[-–]\s*)\d{1,3}){2,})(?![\d.,]?\d)/gi
 function anchoredNumbers(text: string, hold: (s: string) => string): string {
   const one = (whole: string, num: string, off: number, all: string, after = false) => {
@@ -670,7 +699,7 @@ function anchoredNumbers(text: string, hold: (s: string) => string): string {
     // 45,00 €"): privacy pass 1. A money word with a clinical word between keeps the threshold ("total
     // bilirubin 0.50 or higher").
     if ((after ? SIGN_TOUCH_BEFORE : MONEY_TOUCH_BEFORE).test(all.slice(Math.max(0, off - 40), off) + whole.slice(0, at)) ||
-      /^\s?(?:[$£€¥₹]|(?:usd|eur|gbp|cad|aud|chf|sek|nok|dkk|mxn|kr|dollars?|euros?)\b)/i.test(all.slice(e))) return whole
+      SIGN_AFTER.test(all.slice(e))) return whole
     return whole.slice(0, at) + hold(num) + whole.slice(at + num.length)
   }
   let out = text.replace(ANCHOR_LIST, (whole: string, list: string, off: number, all: string) =>
@@ -808,6 +837,20 @@ const CUT = '\u0001'
 /** Where a cut was made: fixed text in the owner's words, pointing them back to the paper (the PM's
  *  rescreen, CUL-3087). The brackets set it apart from the paper's own words. draw.ts names it. */
 export const REDACTED = '[removed: check the paper]'
+// Cuts that touch, or sit apart only by separators or a currency sign, read as one.
+const SIGNS_BETWEEN_CUTS = new RegExp(`(?:${SIGN})?\\u0001(?:[\\s\\-–—.,()/|·_${SIGN_CHARS}]*\\u0001)*`, 'g')
+// A square-bracket area code goes with its phone ("[555] 123-4567", "+1 [555] 123-4567"), and an
+// extension after a cut goes with it ("(412.34) ext 5678"): CUL-3094.
+// deno-lint-ignore no-control-regex
+const BRACKET_AREA_CODE = /(?:\+\s?\d{1,3}\s*)?\[\s*\d{1,4}\s*\]\s*[-–.]?\s*\u0001/g
+// deno-lint-ignore no-control-regex
+const EXTENSION_AFTER_CUT = /\u0001\)?\s*,?\s*\b(?:ext|extn|extension)\b\.?\s*[:#]?\s*\d{1,6}\b/gi
+// A card's or an account's label takes the number after it (CUL-3094): "Card ending 4111 or more" and
+// "Acct 98765 kg" would otherwise read as a threshold and a weight once the label alone was cut. Four
+// digits at least, so "Acct 3" is untouched; "account" only with "no", "number", "#" or a colon, so
+// "take into account 1500 mg" keeps its dose; "discover" and a bare "ending in" are verbs.
+// deno-lint-ignore no-control-regex
+const ID_LABEL_NUMBER = /\b(?:(?:visa|mastercard|amex|american express|card ending(?:\s+in)?|acct)(?![a-z])|card\s*(?:no\.?|number|#)|account\s*(?:no\.?|number|#|:))\.?[\s:#.]*(?:(\d(?:[\d\s-]*\d)?)|\u0000(\d+)\u0000)/gi
 const GLOBAL_SCREENS = FILE_SCREENS.map((re) => new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'))
 
 /** Screens one quote: the text with every cut marked, and whether anything was cut. */
@@ -816,18 +859,24 @@ function screen(quote: string): { out: string; cut: boolean } {
   // read as a host and cut from a call line (privacy review, CUL-3029). A host glued to a
   // measure ("24hr.com") loses only what follows the number (CUL-3062).
   const { text, held } = withoutMeasures(quote)
-  let out = cutGluedTails(text, held).out
+  let out = cutGluedTails(text, held).out.replace(ID_LABEL_NUMBER, (whole: string, digits?: string, heldIndex?: string) => {
+    if (digits !== undefined) return digits.replace(/\D/g, '').length >= 4 ? CUT : whole
+    const h = held[Number(heldIndex)] ?? ''
+    const lead = /^\d[\d\s.,-]*\d|^\d/.exec(h)?.[0] ?? ''
+    // Only the identifier goes; a unit the measure screen held after it stays ("Acct 98765 kg").
+    return lead.replace(/\D/g, '').length >= 4 ? CUT + h.slice(lead.length) : whole
+  })
   for (const re of GLOBAL_SCREENS) {
     // Keep the whitespace a match swallowed, so the words around it stay apart.
     out = out.replace(re, (m) => CUT + (/\s+$/.exec(m)?.[0] ?? ''))
   }
   const cut = out.includes(CUT)
   // Cuts that touch, or sit apart only by separators or a currency sign, read as one.
-  // deno-lint-ignore no-control-regex
-  out = out.replace(/[$£€¥₹]?\u0001(?:[\s\-–—.,()/|·_$£€¥₹]*\u0001)*/g, CUT)
+  out = out.replace(SIGNS_BETWEEN_CUTS, CUT)
   // An opening bracket the cut left alone goes with it ("Call (555) 123-4567"); a closed one stays.
   // deno-lint-ignore no-control-regex
   out = out.replace(/\(\s*\u0001(?!\s*\))/g, CUT)
+  out = out.replace(BRACKET_AREA_CODE, CUT).replace(EXTENSION_AFTER_CUT, CUT).replace(SIGNS_BETWEEN_CUTS, CUT)
   out = out.replaceAll(CUT, REDACTED)
   return { out: out.replace(/\u0000(\d+)\u0000/g, (_m, i) => held[Number(i)] ?? ''), cut }
 }
