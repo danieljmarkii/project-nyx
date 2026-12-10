@@ -332,14 +332,16 @@ const MEASURE_RUN = new RegExp(`^(?:${RANGE}|${REAL_RANGE}\\s*\\(\\s*${RANGE}(?:
 // Decimals joined by a bar, a middle dot or spaces ("103.5 104.0 105.0 F") ("103.5 | 104.0 | 105.0", "103.5\u00b7104.0").
 const MEASURE_LIST = /^\d{1,5}[.,]\d{1,3}(?:(?:\s*[|\u00b7_]\s*|\s+)\d{1,5}[.,]\d{1,3})+$/
 /** Where in `before` the held span starts; null leaves the measure to the phone screen. */
-function measureHold(m: string, before: string, plus = false, bracketed = false): number | null {
+function measureHold(m: string, before: string, plus = false, bracketed = false, lead = ''): number | null {
   const joined = before + (/^\d+(?:[.,]\d+)?/.exec(m)?.[0] ?? '')
   // A schedule or a taper is held before any phone shape is read in it: "24 48 72 96 120 hours" is a
   // phone's length and grouping (CUL-3087). A "+" before seven digits or more is a phone, whatever joins
   // them ("+47.48.49.50.51 days", where "50.51" would otherwise read as a decimal: CUL-3078).
-  if (STEP_LIST_HOLD && holdsStepList(joined, plus, HOURS_UNIT.test(m))) return 0
+  // A 0-led clock reads as hours only right after "at" ("Feed at 06 10 14 18 22 h"); a label or nothing
+  // before it leaves a French phone a phone ("Clinique 05 08 11 14 17 h": privacy pass 1, CUL-3092).
+  if (STEP_LIST_HOLD && holdsStepList(joined, plus, HOURS_UNIT.test(m), CLOCK_LEAD.test(lead))) return 0
   if (plus && joined.replace(/\D/g, '').length >= 7) return null
-  if (!plus && MASS_UNIT.test(m) && isReadings(joined)) return 0
+  if (!plus && MASS_UNIT.test(m) && READING_LEAD.test(lead) && isReadings(joined)) return 0
   // Two groups of four joined by a space are a card's, never a range ("1234 5678 units": privacy pass 1).
   // Inside a bracket they are a conversion ("5-6 lb (2268 2722 g)": adversarial pass 2).
   if (!bracketed && /^\d{4}\s+\d{4}$/.test(joined) && !isRoundLadder(joined.split(/\s+/))) return null
@@ -365,19 +367,24 @@ function measureHold(m: string, before: string, plus = false, bracketed = false)
 // residual (PM ruling A on CUL-3077); a label ("Tlf", "Call") makes it a phone (labelledPhones).
 export const STEP_LIST_HOLD = true
 /** Whether a run before a unit is a schedule to hold; `plus` is a "+" right before the run. */
-export const holdsStepList = (run: string, plus: boolean, hours = false) => !plus && isStepList(run, hours)
+export const holdsStepList = (run: string, plus: boolean, hours = false, clock = false) => !plus && isStepList(run, hours, clock)
+const CLOCK_LEAD = /\bat\s*$/i
+// Readings are held only after a word that names what was measured, with no label of an identifier
+// between: "Card 4111 4222 4333 g", "IBAN 4321 4100 4000 ml" are cut (privacy pass 1, CUL-3092).
+const READING_LEAD = /\b(?:weigh\w*|weights?|pesos?|intake|ingesta|eats?|eating|ate|food|meals?|diet|water|drinks?|drinking|urine|output|volume|calories|kcal|energy|bw|comida|agua)\b(?:(?!\b(?:card|acct|account|iban|member|id|no|number|ref|policy|invoice|tel|phone|fax)\b)[^.;\n\d]){0,24}$/i
 // The unit after a run's last number: hours let a schedule read as a clock (CUL-3092).
 const HOURS_UNIT = /^\d+(?:[.,]\d+)?\s*(?:h|hrs?|hours?|horas?)\b/i
 const MASS_UNIT = /^\d+(?:[.,]\d+)?\s*(?:g|kg|kcal|ml)\b/i
 /** Two or three readings of one quantity before a mass or energy unit ("Weights 3450 3315 g", "Intake
  *  1250 1125 kcal"): whole numbers of four digits at most, spaces between, none 0-led, only rising or only
- *  falling, each within a quarter of the first (CUL-3092). Two fours were a card's (privacy pass 1); a
- *  card is four groups, and two groups that far apart ("1234 5678") are still no readings. */
+ *  falling, each within half to double the first, so a steep loss keeps its number ("4500 3315 g":
+ *  adversarial pass 1, CUL-3092). Two fours were a card's (privacy pass 1): the word before must name a
+ *  measure, and a card is four groups. */
 function isReadings(run: string): boolean {
   if (!/^[1-9]\d{1,3}(?: +[1-9]\d{1,3}){1,2}$/.test(run)) return false
   const n = run.split(/ +/).map(Number)
   const d = n.slice(1).map((v, i) => v - n[i])
-  return (d.every((x) => x > 0) || d.every((x) => x < 0)) && n.every((v) => Math.abs(v - n[0]) <= n[0] / 4)
+  return (d.every((x) => x > 0) || d.every((x) => x < 0)) && n.every((v) => v >= n[0] / 2 && v <= n[0] * 2)
 }
 /** A time to call: a schedule whose numbers are all multiples of the smallest and no more than a week of
  *  hours ("6, 12, 24, 48", "24 48 72 96"); "Call 125 250 375 500 hours" is a phone (privacy pass 2).
@@ -385,23 +392,28 @@ function isReadings(run: string): boolean {
  *  pass 2). */
 function isMultiplesSchedule(run: string, hours: boolean): boolean {
   const n = run.split(/\D+/).filter(Boolean).map(Number)
-  if (Math.max(...n) > 168 || !isStepList(run, hours)) return false
+  // A verb label before a 0-led run is a phone's ("Call 04 08 12 16 20 h": privacy pass 1, CUL-3092).
+  if (Math.max(...n) > 168 || /(?:^|\D)0\d/.test(run) || !isStepList(run, hours)) return false
   const least = Math.min(...n)
   return least >= 2 && n.every((v) => v % least === 0)
 }
-// A taper with a decimal in it ("20 15 10 7.5 5 mg", CUL-3092): spaces only between, so a comma or a
-// dot is always the decimal, and every step twelve or less. A 0-led group is a trunk prefix.
-const DECIMAL_LIST = /^\d{1,3}(?:[.,]\d{1,2})?(?: +\d{1,3}(?:[.,]\d{1,2})?){2,}$/
+// A taper with a decimal in it ("20 15 10 7.5 5 mg", "20 15 10 7,5 5 mg", "20 – 15 – 10 – 7.5 – 5": CUL-3092):
+// one separator throughout, spaces or a dash, so a comma or a dot inside a group is its decimal; every step
+// twelve or less. A 0-led group is a trunk prefix. Tried before the whole-number shape, which would read
+// "7,5" as two groups.
+// A decimal comma takes one place ("7,5"): "12 14,16 18 20" is a list with mixed separators.
+const DECIMAL_LIST = /^\d{1,3}(?:\.\d{1,2}|,\d)?( +| *[-–] *)\d{1,3}(?:\.\d{1,2}|,\d)?(?:\1\d{1,3}(?:\.\d{1,2}|,\d)?)+$/
 function isDecimalTaper(run: string): boolean {
   if (!/\d[.,]\d/.test(run) || !DECIMAL_LIST.test(run) || /(?:^| )0\d/.test(run)) return false
-  const n = run.split(/ +/).map((g) => Number(g.replace(',', '.')))
+  const n = run.split(/ *[-–] *| +/).map((g) => Number(g.replace(',', '.')))
   const d = n.slice(1).map((v, i) => v - n[i])
   return (d.every((x) => x > 0) || d.every((x) => x < 0)) && d.every((x) => Math.abs(x) <= 12)
 }
 // A feeding clock steps by 3, 4, 6, 8 or 12 hours; "02 04 06 08 10 hours" is a French phone (privacy pass 1).
 const CLOCK_STEPS = [3, 4, 6, 8, 12]
-function isStepList(run: string, hours = false): boolean {
-  if (!/^\d{1,3}(?:(?:\s*,\s*|\s+|\s*[-–]\s*)\d{1,3}){2,}$/.test(run)) return isDecimalTaper(run)
+function isStepList(run: string, hours = false, clock = false): boolean {
+  if (isDecimalTaper(run)) return true
+  if (!/^\d{1,3}(?:(?:\s*,\s*|\s+|\s*[-–]\s*)\d{1,3}){2,}$/.test(run)) return false
   const seps = run.split(/\d+/).slice(1, -1).map((s) => s.replace(/\s+/g, ' '))
   if (!seps.every((s) => s === seps[0])) return false
   const n = run.split(/\D+/).map(Number)
@@ -410,7 +422,7 @@ function isStepList(run: string, hours = false): boolean {
   const step = diffs[0]
   // A leading zero is a trunk prefix ("06 12 24 48 96" is a French phone): privacy pass 1. Before hours,
   // a clock of hours 00 to 23 in a feeding step is a schedule ("Feed at 06 10 14 18 22 h", CUL-3092).
-  if (/(?:^|\D)0\d/.test(run) && !(hours && n.every((v) => v <= 23) && diffs.every((d) => d === step) &&
+  if (/(?:^|\D)0\d/.test(run) && !(hours && clock && n.every((v) => v <= 23) && diffs.every((d) => d === step) &&
     CLOCK_STEPS.includes(step))) return false
   if (Math.abs(step) <= 12 && diffs.every((d) => d === step)) return true
   // Multiples of the smallest hold at a phone's length only with a round group ("24 48 72 96 120"):
@@ -593,11 +605,25 @@ const ANCHOR_BEFORE = new RegExp(`${ANCHOR}((?:${A_GROUPED_RANGE}|${A_NUM}(?:${R
 // it is a schedule or a taper.
 const A_LIST_NUM = '\\d{1,3}(?:[.,]\\d{1,2})?'
 const ANCHOR_LIST = new RegExp(`${ANCHOR}(${A_LIST_NUM}(?:(?:\\s*,\\s*|\\s+|\\s*[-–]\\s*)${A_LIST_NUM}){2,})(?![\\d.,\\-–]?\\d)`, 'gi')
+// The list itself: nine digits at most, under any phone's length, so "above 47 48 49 50 51" stays cut;
+// only rising or only falling, by any step ("above 160 157 150": adversarial pass 1); none 0-led.
+function isAnchorList(list: string): boolean {
+  if (list.replace(/\D/g, '').length > 9 || /(?:^|[^\d.,])0\d/.test(list)) return false
+  if (isDecimalTaper(list)) return true
+  if (!/^\d{1,3}(?:(?:\s*,\s*|\s+|\s*[-–]\s*)\d{1,3}){2,}$/.test(list)) return false
+  const seps = list.split(/\d+/).slice(1, -1).map((s) => s.replace(/\s+/g, ' '))
+  const n = list.split(/\D+/).map(Number)
+  const d = n.slice(1).map((v, i) => v - n[i])
+  return seps.every((s) => s === seps[0]) && (d.every((x) => x > 0) || d.every((x) => x < 0))
+}
+// A phone's or an identifier's label right before the comparison makes the run its number ("Call over
+// 160 155 150", "Card over 4111 4222 g": privacy pass 1, CUL-3092).
+const LABEL_BEFORE_ANCHOR = /\b(?:call|ring|phone|tel(?:ephone)?|t[eé]l[eé]?(?:phone|fono)?|fax|text|sms|mob(?:ile)?|cell|card|acct|account|iban|member|id|number|no)\b\.?[\s:#]*$/i
 const risingGrouped = (num: string) => {
   const m = new RegExp(`^(\\d{1,3})[ \\u00a0](\\d{3})${RANGE_SEP}(\\d{1,3})[ \\u00a0](\\d{3})`).exec(num)
   return !m || Number(m[1] + m[2]) < Number(m[3] + m[4])
 }
-const ANCHOR_AFTER = new RegExp(`(?<![\\d.,+\\u0000])(${A_NUM})(?=\\s*(?:or\\s+(?:more|higher|above|greater|over|less|lower|below|fewer|under)|and\\s+(?:up|above|over))\\b)`, 'gi')
+const ANCHOR_AFTER = new RegExp(`(?<![\\d.,+\\u0000])(${A_NUM})(?=\\s*(?:or\\s+(?:more|higher|above|greater|over|less|lower|below|fewer|under)|and\\s+(?:up|above|over|under|below|less|lower))\\b)`, 'gi')
 // A currency sign or code touching a number, never a money word: after a number, "or less / or more"
 // beats a money word (PM ruling a on CUL-3093), so "amount 0.50 or less" keeps its number and "$150 or
 // more" does not. The accepted leak is a price with a money word and no sign ("Cost 45.00 or more").
@@ -631,7 +657,7 @@ function anchoredNumbers(text: string, hold: (s: string) => string): string {
     return whole.slice(0, at) + hold(num) + whole.slice(at + num.length)
   }
   let out = text.replace(ANCHOR_LIST, (whole: string, list: string, off: number, all: string) =>
-    holdsStepList(list, false) ? one(whole, list, off, all) : whole)
+    isAnchorList(list) && !LABEL_BEFORE_ANCHOR.test(all.slice(Math.max(0, off - 40), off)) ? one(whole, list, off, all) : whole)
   out = out.replace(ANCHOR_BEFORE, (whole: string, num: string, off: number, all: string) =>
     risingGrouped(num) ? one(whole, num, off, all) : whole)
   out = out.replace(ANCHOR_AFTER, (whole: string, num: string, off: number, all: string) => one(whole, num, off, all, true))
@@ -654,7 +680,8 @@ function withoutMeasures(raw: string): { text: string; held: string[] } {
     let runStart = off - before.length
     while (runStart > 0 && RUN_CHAR.test(quote[runStart - 1]) && !/\d/.test(quote[runStart - 1])) runStart--
     const gap = quote.slice(runStart, off - before.length)
-    const from = measureHold(m[0], before, gap.includes('+'), /\(\s*$/.test(quote.slice(0, off - before.length)))
+    const from = measureHold(m[0], before, gap.includes('+'), /\(\s*$/.test(quote.slice(0, off - before.length)),
+      quote.slice(Math.max(0, runStart - 40), runStart))
     if (from === null) continue
     const start = Math.max(at, off - before.length + from)
     text += quote.slice(at, start) + hold(quote.slice(start, off + m[0].length))

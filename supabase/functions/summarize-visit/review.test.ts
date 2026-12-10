@@ -903,29 +903,38 @@ Deno.test('the paperwork screen keeps readings, schedules, spaced thousands and 
     // CUL-3093, ruling a: a comparison after the number beats a money word touching it.
     'Food amount: 0.50 or less of normal, call.', 'Call if amount 0.50 or less of usual.',
     'Call if total: 2.50 or more per day.', 'Call if dose total 0.50 or more ml.',
+    // Adversarial pass 1: a decimal comma or dashes in a taper, an uneven trend, a steep loss, "and under".
+    'Prednisolone 20 15 10 7,5 5 mg', 'Prednisolone 20 – 15 – 10 – 7.5 – 5 mg', 'Call if sodium above 160 157 150',
+    'Call if sodium < 135 132 130', 'Weights 4500 3315 g', 'Call if amount 0.50 and under',
   ]) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
-  for (const q of [
-    // A trunk prefix: the French phone in days, in hours past 23, and stepping by two hours.
-    '06 12 24 48 96 days', 'Recheck 06 12 24 48 96 days', '06 12 24 48 96 hours', '02 04 06 08 10 h',
+  const R = '[removed: check the paper]'
+  for (const [q, out] of [
+    // A trunk prefix: the French phone in days, in hours past 23, stepping by two hours, or with no "at".
+    ['06 12 24 48 96 days', `${R} days`], ['Recheck 06 12 24 48 96 days', `Recheck ${R} days`],
+    ['06 12 24 48 96 hours', `${R} hours`], ['02 04 06 08 10 h', `${R} h`], ['Clinique 05 08 11 14 17 h', `Clinique ${R} h`],
+    // Privacy pass 1: a label before a clock, a reading pair or a comparison list makes it the label's number.
+    ['Call 04 08 12 16 20 h', `Call ${R} h`], ['Tél: 07 11 15 19 23 h', `Tél: ${R} h`], ['Card 4111 4222 4333 g', `Card ${R} g`],
+    ['IBAN 4321 4100 4000 ml', `IBAN ${R} ml`], ['Card 1111 1112 1113 g', `Card ${R} g`], ['Call over 160 155 150', `Call over ${R}`],
+    ['Card over 4111 4222 g', `Card over ${R} g`],
     // Multiples past a week of hours, a card before a mass unit, two fours far apart, a falling spaced range.
-    '111 222 333 444 hours', 'weight 4111 1111 1111 1111 g', '1234 5678 g', 'Call if weight under 2 600-2 500 (5.51)',
+    ['111 222 333 444 hours', `${R} hours`], ['weight 4111 1111 1111 1111 g', `weight ${R} g`], ['1234 5678 g', `${R} g`],
+    ['Call if weight under 2 600-2 500 (5.51)', `Call if weight under ${R}`],
+    // A list after a comparison is never a phone's length, and one that ends in a phone's digits loses the phone.
+    ['above 47 48 49 50 51', `above 47 ${R}`], ['temp over 160 155 150 1234567', `temp over 160 155 150 ${R}`],
     // A currency sign or code touching the number keeps it a price under ruling a.
-    'Deposit $150 or more', '45,00 € or more', 'Price up to 45,00 € or more', 'usd 45.00 or more', '45.00 USD or more',
-    'Total $2.50 or more', 'EUR 45 or more',
-    // A list after a comparison that ends in a phone's digits loses the phone.
-    'temp over 160 155 150 1234567',
+    ['Deposit $150 or more', `Deposit ${R} or more`], ['45,00 € or more', `${R} or more`],
+    ['Price up to 45,00 € or more', `Price up to ${R} € or more`], ['usd 45.00 or more', `${R} or more`],
+    ['45.00 USD or more', `${R} or more`], ['Total $2.50 or more', `${R} or more`], ['EUR 45 or more', `${R} or more`],
   ]) {
     assert(screensFile(q), q)
-    assert(!/\d{4}|\d \d|\d[.,]\d/.test(redactFile(q).replace(/^Call if weight under /, '')) || /^temp over 160 155 150 \[/.test(redactFile(q)),
-      `${q} => ${redactFile(q)}`)
+    assertEquals(redactFile(q), out, q)
   }
-  // Residuals for the PM, pinned as shown: a price with a money word and no sign (ruling a's accepted leak),
-  // a phone-shaped clock schedule before "h", two or three near fours before a mass unit, and a
-  // schedule-shaped run after a comparison.
-  for (const q of ['Cost 45.00 or more', 'Pay 45.00 or more at desk', 'Feed at 06 09 12 15 18 h', 'Card 1111 1112 1113 g', 'above 47 48 49 50 51']) {
+  // Residuals for the PM, pinned as shown: a price with a money word and no sign (ruling a's accepted
+  // leak), and a French phone that reads as a feeding clock right after "at".
+  for (const q of ['Cost 45.00 or more', 'Pay 45.00 or more at desk', 'Feed at 06 09 12 15 18 h']) {
     assert(!screensFile(q), q)
     assertEquals(redactFile(q), q, q)
   }
