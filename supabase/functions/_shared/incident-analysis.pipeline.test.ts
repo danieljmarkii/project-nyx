@@ -2747,3 +2747,17 @@ Deno.test('pipeline CUL-2815 — siblings completing calm reads under the last t
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertStrictEquals(w.row?.tier, 'call_today')
 })
+
+Deno.test('pipeline CUL-2815 — the model\'s own call beside a record flag keeps "in this photo" over a completed calm read (adversarial pass 2)', async () => {
+  // The model escalated with no visual flag, the record raised a flag, and the write failed.
+  // The rescue is this run's own read: its words lead with the photo, as main wrote them over a
+  // quiet row. Rebuilt off the stored calm row they would read as the record's alone.
+  const w = makeWorld({
+    row: { ...STORED_CALM_CURRENT }, contextFlags: ['ctx_flag'], vision: () => MODEL_ONLY, photoFindingCopy: true,
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(String(w.row?.read_text).startsWith('PHOTO_CTX:'), true)
+  assertStrictEquals(w.row?.status, 'completed')
+})

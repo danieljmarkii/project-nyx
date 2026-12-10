@@ -783,7 +783,8 @@ Deno.test('completedReadIsCurrentFor — CUL-2815: the read\'s own key decides, 
   assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: 'set-then' }, k), false)
   assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: k, ai_raw_payload: { read_photo_set_key: 'set-then' } }, k), false)
   assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: 'set-then', ai_raw_payload: { read_photo_set_key: k } }, k), true)
-  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: k, ai_raw_payload: { read_photo_set_key: null } }, k), true)
+  // Written null, the read did not cover every photo: not current, whatever the row stamp.
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: k, ai_raw_payload: { read_photo_set_key: null } }, k), false)
 })
 
 Deno.test('buildFailureWrite — CUL-2815: a rescue over a completed calm read of a replaced photo still writes failed', () => {

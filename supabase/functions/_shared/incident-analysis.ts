@@ -1324,6 +1324,8 @@ export function completedReadIsCurrentFor(row: Record<string, unknown> | null, c
   const payload = row.ai_raw_payload
   const readKey = payload && typeof payload === 'object' ? (payload as Record<string, unknown>)[READ_PHOTO_SET_KEY] : undefined
   if (typeof readKey === 'string') return readKey === currentPhotoSetKey
+  // A key written as null says the read did not cover every photo: not current.
+  if (payload && typeof payload === 'object' && READ_PHOTO_SET_KEY in (payload as Record<string, unknown>)) return false
   return typeof row.photo_set_key === 'string' && row.photo_set_key === currentPhotoSetKey
 }
 
@@ -3044,7 +3046,12 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       // `visual_flags: []` over a calm read that cached a red flag.
       const latestRank = latest ? effectiveTierRank(latest) : TIER_RANK.quiet
       const latestReadIsCurrent = completedReadIsCurrentFor(latestStoredRow, stampsForFailure?.photoSetKey ?? null)
-      const rescueForRow = rescueRead && latestStoredRow && holdsFinishedRead(latest, latestReadIsCurrent)
+      // Over a calm finished read only a rescue built from the record alone is rebuilt: this
+      // run's own computed escalation (a photo finding, or the model's own call with no flag)
+      // carries the words for the photo, and the rebuild reads "the model escalated" off the
+      // stored calm row, so it would drop "in this photo" (adversarial pass 2).
+      const rescueIsRecordOnly = !(computedRead && isEscalationVerdict(computedRead.recommendation))
+      const rescueForRow = rescueRead && latestStoredRow && (latestRank !== TIER_RANK.quiet || (rescueIsRecordOnly && holdsFinishedRead(latest, latestReadIsCurrent)))
         ? rescueOverStoredCall(descriptor, copyForFailure, rescueRead, latestStoredRow, { petName: petNameForFailure, hasPhoto: hasPhotoForFailure, heldBeforeRow: computedReadIsHeld })
         : rescueRead
       const failureWrite = buildFailureWrite({
