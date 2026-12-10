@@ -235,12 +235,31 @@ export function contextLineFor(snapshot: WidgetSnapshot): string {
 // A meal or treat tile: "N · time" (1 event) / "N · last time" (2+), sub = the
 // distinct food names it can name. A count over an unnamed food still counts;
 // it just contributes no sub-line.
+//
+// Meals carry the refusal ahead of the names (CUL-2697, PM ruling (a) 2026-11-29):
+// "2 of 3 refused · incl. last · Hill's z/d". The count stays every logged bowl, so
+// the tile never goes silent on the day she eats nothing (§2.3: a missing tile is
+// never a claim); the refusal leads the line so a narrow widget clips the food
+// names, never the refusal; and "incl. last" stops "last 6:05p" passing for the
+// time she last ate. Intake is not preference: a refused bowl never reads as an
+// ordinary meal. Picked-at and ate-some bowls are not in the count (CUL-2206).
 function feedingTile(kind: 'meal' | 'treat', label: string, f: WidgetClassFacts): WidgetTile | null {
   if (f.count <= 0) return null;
   const clock = f.lastAt ? formatClock(f.lastAt) : '';
   const unit = clock ? (f.count === 1 ? `· ${clock}` : `· last ${clock}`) : '';
-  const names = distinct(f.names).slice(0, 2);
-  return { kind, label, value: `${f.count}`, unit, sub: names.join(', ') };
+  const names = distinct(f.names).slice(0, 2).join(', ');
+  const refused = kind === 'meal' ? refusalLine(f) : '';
+  const sub = [refused, names].filter(Boolean).join(' · ');
+  return { kind, label, value: `${f.count}`, unit, sub };
+}
+
+/** "2 of 3 refused" (+ " · incl. last" when the latest bowl was refused), or '' on a
+ *  day with no refusal. Exported for the copy tests. */
+export function refusalLine(f: WidgetClassFacts): string {
+  const refused = f.refusedCount ?? 0;
+  if (refused <= 0) return '';
+  const head = `${refused} of ${f.count} refused`;
+  return f.lastRefused === true ? `${head} · incl. last` : head;
 }
 
 // The med tile — confirmation register (§2.3, B-614). A denominator renders ONLY

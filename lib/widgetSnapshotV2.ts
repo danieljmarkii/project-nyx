@@ -76,6 +76,13 @@ export interface WidgetClassFacts {
   names: string[];
   /** ISO instants parallel to `names` (each named event's `occurredAt`). */
   times: string[];
+  /** Meals only (CUL-2697): how many of `count` were rated Refused, by the one
+   *  refused predicate (`isRefusedMeal`). Picked-at, ate-some and unrated bowls are
+   *  not in it. Absent on a snapshot published before CUL-2697 (reads as 0). */
+  refusedCount?: number;
+  /** Meals only: whether the event `lastAt` names was refused, so the tile can say
+   *  "incl. last" and "last 6:05p" can never pass for the time she last ate. */
+  lastRefused?: boolean;
 }
 
 /** Meds add the cadence denominator (§2.3): the expected doses today when the
@@ -107,6 +114,8 @@ export interface TodayEventRow {
   /** The food / drug / symptom-type name, or null when the record has none. */
   name: string | null;
   occurredAt: string;
+  /** Meals only: rated Refused by `isRefusedMeal`, resolved by the loader (CUL-2697). */
+  refused?: boolean;
 }
 
 function classFacts(rows: TodayEventRow[]): WidgetClassFacts {
@@ -119,6 +128,19 @@ function classFacts(rows: TodayEventRow[]): WidgetClassFacts {
     lastAt: sorted[0]?.occurredAt ?? null,
     names: named.map((r) => r.name as string),
     times: named.map((r) => r.occurredAt),
+  };
+}
+
+/** The meal facts plus the refusal (CUL-2697). `lastRefused` reads the SAME parsed-time
+ *  sort `classFacts` uses for `lastAt`, so "incl. last" and "last 6:05p" always name
+ *  the same bowl. */
+function mealFacts(rows: TodayEventRow[]): WidgetClassFacts {
+  const facts = classFacts(rows);
+  const latest = [...rows].sort((a, b) => (Date.parse(b.occurredAt) || 0) - (Date.parse(a.occurredAt) || 0))[0];
+  return {
+    ...facts,
+    refusedCount: rows.filter((r) => r.refused === true).length,
+    lastRefused: latest?.refused === true,
   };
 }
 
@@ -141,7 +163,7 @@ export function buildTodayByClass(input: {
   const symptomRows = byClass('symptom');
   const symptomFacts = classFacts(symptomRows);
   return {
-    meals: classFacts(byClass('meal')),
+    meals: mealFacts(byClass('meal')),
     treats: classFacts(byClass('treat')),
     meds: { ...classFacts(byClass('med')), expectedToday: input.medExpectedToday ?? null },
     symptoms: {

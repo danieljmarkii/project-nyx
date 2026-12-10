@@ -890,7 +890,7 @@ export function isFinishedMeal(m: AnalyticsMeal): boolean {
  *  (`lib/monthReads.ts`'s `refusedMealDays`) and History's day facts (`DayFacts.refusedMeals`),
  *  so the two surfaces name and count the same refusals (CUL-1553, CUL-1559). Picked is not
  *  in it: the month counts it as left some, and so does the strip. */
-export function isRefusedMeal(m: AnalyticsMeal): boolean {
+export function isRefusedMeal(m: Pick<AnalyticsMeal, 'intakeRating'>): boolean {
   return m.intakeRating === 'refused';
 }
 

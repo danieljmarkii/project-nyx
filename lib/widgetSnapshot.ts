@@ -26,7 +26,7 @@
 // counts are pet-centric facts that never decompose per person (T&S).
 
 import { File } from 'expo-file-system';
-import { SYMPTOM_EVENT_TYPES } from './analytics';
+import { SYMPTOM_EVENT_TYPES, isRefusedMeal } from './analytics';
 import { getDb } from './db';
 import { isTrialRunning } from './dietTrial';
 import { withholdingReasons, type TrialCardInput } from './dietTrialCard';
@@ -183,7 +183,9 @@ export interface WidgetSnapshot {
 
 // One row of the publisher's meal query (the resolution lib's input shape —
 // events ⋈ meals ⟕ food_items_cache over the treat-lookback window).
-export type SnapshotMealRow = ResolutionMealRow;
+// `intake_rating` rides along for the Meals tile's refusal line (CUL-2697); optional
+// so the resolution lib's fixtures, which never rate a bowl, still type-check.
+export type SnapshotMealRow = ResolutionMealRow & { intake_rating?: string | null };
 
 // "Hill's z/d" — brand + product, the same label convention as the resolution
 // lib and the food-detail surfaces. Null when the food row has not hydrated (no
@@ -309,6 +311,9 @@ export function buildWidgetSnapshot(
       eventClass: row.food_type === 'treat' ? 'treat' : 'meal',
       name: foodLabelOf(row),
       occurredAt: row.occurred_at,
+      // The one refused predicate (History, Patterns, the timing lane): a refused bowl
+      // still counts as logged, but the tile must say it was refused (CUL-2697).
+      refused: isRefusedMeal({ intakeRating: row.intake_rating ?? null }),
     });
   }
   for (const dose of input.medDoses ?? []) {
@@ -388,7 +393,7 @@ async function readSnapshotInputs(pet: SnapshotPet, now: Date) {
   const bufferMs = 60 * 1000;
   const lookbackStartMs = bounds.startMs - TREAT_LOOKBACK_DAYS * 86_400_000;
   const meals = await db.getAllAsync<SnapshotMealRow>(
-    `SELECT e.occurred_at, m.food_item_id, f.food_type, f.brand, f.product_name
+    `SELECT e.occurred_at, m.food_item_id, m.intake_rating, f.food_type, f.brand, f.product_name
      FROM events e
      JOIN meals m ON m.event_id = e.id
      LEFT JOIN food_items_cache f ON f.id = m.food_item_id
