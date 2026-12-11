@@ -3,7 +3,7 @@
 **Date:** 2026-12-11
 **One thing:** T6 L1 — The report: a "complete" mark has to be judged over everything it speaks for · check: pending
 
-Shipped via #PRNUM ([CUL-3120](https://linear.app/projectnyx/issue/CUL-3120)). Dispatched BUILD row, plan-gated; the PM typed the go in session.
+Shipped via #1737 ([CUL-3120](https://linear.app/projectnyx/issue/CUL-3120)). Dispatched BUILD row, plan-gated; the PM typed the go in session.
 
 ## What shipped
 
