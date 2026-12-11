@@ -550,6 +550,18 @@ describe('the extension weeks of a trial extended past its designed window (CUL-
       expect(broke.ledger).toBeNull();
     });
 
+    it('an end line that falls mid-week checks the drawn half of the last week (adversarial pass)', async () => {
+      // Plain 54-day: the last row is days 50–56, drawn to 54.
+      const plain = { target: 54, mealDays: upTo(57), nowDay: 57 };
+      expect((await load(plain)).ledger).not.toBeNull();
+      expect((await load({ ...plain, extraMeals: refused([54]) })).ledger).toBeNull();
+      // Extended 54/50: designed and new end share the last row (50–56).
+      const ext = { target: 54, targetInitial: 50, mealDays: upTo(57), nowDay: 57 };
+      expect((await load(ext)).ledger).not.toBeNull();
+      expect((await load({ ...ext, extraMeals: refused([50]) })).ledger).toBeNull();
+      expect((await load({ ...ext, extraMeals: refused([54]) })).ledger).toBeNull();
+    });
+
     it('a bowl before the last drawn week, or after the end line, does not withhold', async () => {
       // 56-day trial: the last drawn week is days 50–56.
       const earlier = await load({ target: 56, mealDays: upTo(60), nowDay: 60, extraMeals: refused([48]) });
