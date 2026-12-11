@@ -5002,7 +5002,8 @@ function judgedVersion(localById: Map<string, LocalRowMeta>, id: string): string
  */
 async function visitLinkFillGate(
   db: Db,
-  table: 'medications' | 'diet_trials',
+  // CUL-3118: also the dose vehicle's fill, the same same-version question.
+  table: 'medications' | 'diet_trials' | 'medication_administrations',
   id: string,
   fetchedUpdatedAt: string | null | undefined,
 ): Promise<{ fill: boolean; localUpdatedAt: string | null } | null> {
@@ -5204,6 +5205,27 @@ async function hydrateMedicationAdministrations(db: Db, stale: () => boolean): P
         a.adherence ?? null, a.dose_amount ?? null, a.how_given ?? null, a.paired_event_id ?? null,
         a.logged_via ?? 'app', a.notes ?? null, a.created_at, a.updated_at,
       ],
+    );
+  }
+  // CUL-3118 — fill a local NULL how_given from the server for every row fetched, whether or
+  // not LWW rewrote it. The re-pull after the one-time reset (COLUMN_UPGRADES
+  // `how_given_refill`) returns rows at the updated_at the phone already holds, which
+  // reconcileBatch rightly skips, so without this a dose pulled by a pre-#226 build stayed NULL
+  // here and Home's trial card read a pill-pocket dose as clean. Only a NULL, only a synced
+  // row, only at the version the server sent (`visitLinkFillGate`): setDoseVehicle can clear
+  // how_given, and that clear moves updated_at, so a cleared vehicle is never put back. Touches
+  // no other column and no updated_at, and queues nothing (the CUL-1459 shape).
+  if (stale()) return;
+  for (const a of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
+    if (a.how_given == null) continue;
+    const gate = await visitLinkFillGate(db, 'medication_administrations', a.id, a.updated_at);
+    if (!gate?.fill) continue;
+    if (stale()) break; // again after the gate's read: the write is what must not land
+    await db.runAsync(
+      `UPDATE medication_administrations SET how_given = ?
+       WHERE id = ? AND how_given IS NULL AND synced = 1 AND updated_at IS ?`,
+      [a.how_given, a.id, gate.localUpdatedAt],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
