@@ -86,7 +86,7 @@ import { kgToLbsNum } from '../../../lib/weightUnits.ts'
 import { WEIGHT_RULES } from '../../../lib/weightStory.ts'
 // The ONE intake predicate (CUL-497) — a value import, because both surfaces on this page
 // have to reach the same verdict about the same ratings.
-import { summariseIntake } from './report.ts'
+import { proteinGapsOf, summariseIntake, type ProteinGap } from './report.ts'
 // The ONE change predicate (R-14): the chart's marker set, the marker legend's gate and
 // "Reading the trend"'s count all switch on it, so they cannot disagree about how many
 // changes overlap the window.
@@ -1633,7 +1633,13 @@ export function proteinTimelineSection(snap: ReportSnapshot): string {
         t.incompleteFeedings > 0
           ? ` ${num(t.incompleteFeedings)} feeding${
               t.incompleteFeedings === 1 ? '' : 's'
-            } involved a food whose ingredient panel was never captured, so these bands are a floor.`
+            } involved ${
+              // CUL-3108 (QUIET): the count includes a bowl missing a food, whose lists may all
+              // have been read, so the caption names both reasons the bands are a floor.
+              (t.missingFoodFeedings ?? 0) > 0
+                ? 'a food whose ingredient panel was never captured or a mixed bowl with a food missing from the record'
+                : 'a food whose ingredient panel was never captured'
+            }, so these bands are a floor.`
           : ''
       }${standingBit} Colour is a convenience — every protein also carries a texture, so this reads in black &amp; white. Itemised in appendix&nbsp;C.</div>
     </div>
@@ -3659,6 +3665,7 @@ export function headlineOffDietCarried(t: NonNullable<ReportSnapshot['trial']>):
   const unread: string[] = []
   const unconfirmed: string[] = []
   const partUnread: string[] = []
+  const foodMissing: string[] = []
   for (const x of off) {
     const day = dayKeyOfIndex(x.dayIndex)
     const antigens = [...new Set(x.classification.antigens.map((a) => a.toLowerCase()))]
@@ -3666,6 +3673,9 @@ export function headlineOffDietCarried(t: NonNullable<ReportSnapshot['trial']>):
       if (x.panelWasRead === true) unconfirmed.push(day)
       else unread.push(day)
     } else if (bowlPartUnread(x)) partUnread.push(day)
+    // CUL-2816 (QUIET): a named protein from a bowl missing a food is not the bowl's exposure.
+    // Its own clause, independent of the part-unread one: a bowl can be both.
+    if (antigens.length > 0 && x.incompleteBowl === true) foodMissing.push(day)
     for (const a of antigens) {
       const g = byProtein.get(a) ?? { n: 0, days: [] }
       g.n++
@@ -3678,6 +3688,11 @@ export function headlineOffDietCarried(t: NonNullable<ReportSnapshot['trial']>):
     .map(([p, g]) => `${h(capProtein(p))} (${num(g.n)}) ${dayListText(g.days)}`)
   const clauses: string[] = []
   if (named.length > 0) clauses.push(`carrying ${named.join('; ')}`)
+  // CUL-2816 (cold read): the bowl is named by its date, never by a "(n)" that sums beside the
+  // bold lead as though it were a further feeding, and it follows the protein clause it qualifies.
+  if (foodMissing.length > 0) {
+    clauses.push(`the bowl${foodMissing.length === 1 ? '' : 's'} ${dayListText(foodMissing)} also held a food missing from the record`)
+  }
   if (partUnread.length > 0) {
     clauses.push(`${BOWL_PART_UNREAD} (${num(partUnread.length)}) ${dayListText(partUnread)}`)
   }
@@ -3695,6 +3710,13 @@ export function headlineOffDietCarried(t: NonNullable<ReportSnapshot['trial']>):
  * "ingredients of another food … not read", told a vet the chicken food's list HAD been read).
  */
 const BOWL_PART_UNREAD = 'a second food in the same bowl has no protein on file'
+
+/**
+ * CUL-2816 (QUIET) — the one wording for a bowl whose record lacks a food, beside a named protein:
+ * headline and appendix C's Why column. Appendix B's "+ another food, mixed (record incomplete)"
+ * and appendix C's own label say the same thing; a named protein never stands for the whole bowl.
+ */
+const BOWL_FOOD_MISSING = 'another food in the same bowl is missing from the record'
 
 /**
  * CUL-2813 — a mixed bowl naming an off-trial protein while another off-diet food in it has no
@@ -11602,6 +11624,9 @@ interface ConfounderRow {
    *  (CUL-746): it decides the Why column, so a group spanning members that disagree
    *  on it would hand one member's excuse to the others. */
   permittedLaterFrom: string | null
+  /** CUL-3108 — why the row's protein set is incomplete (`proteinGapsOf`). Decides the
+   *  Protein cell's marker and the Why column's missing-food clause, so it joins the key. */
+  proteinGaps: ProteinGap[]
 }
 
 function confCategory(c: ConfounderExposure): 'human' | 'treat' | 'other' {
@@ -11641,6 +11666,7 @@ function groupConfounders(conf: ConfounderExposure[]): ConfounderRow[] {
         labelComplete: c.labelComplete === true,
         attributionChecked: c.attributionChecked ?? true,
         permittedLaterFrom: c.permittedLaterFrom ?? null,
+        proteinGaps: proteinGapsOf(c),
       })
       continue
     }
@@ -11668,7 +11694,10 @@ function groupConfounders(conf: ConfounderExposure[]): ConfounderRow[] {
     // stop reconciling. Keying on it splits the row, which is what both surfaces need.
     const key = `${cat}||${c.foodLabel ?? ''}||${c.primaryProtein ?? ''}||${c.proteinSet.proteins.join(',')}|${
       c.proteinSet.complete ? 'c' : 'i'
-    }|${c.rung ?? ''}|${c.permittedLaterFrom ?? ''}|${bowlIntake ?? ''}|${c.labelComplete === true ? 'L' : ''}`
+    }|${c.rung ?? ''}|${c.permittedLaterFrom ?? ''}|${bowlIntake ?? ''}|${c.labelComplete === true ? 'L' : ''}|${proteinGapsOf(c)
+      .slice()
+      .sort()
+      .join(',')}`
     let g = groups.get(key)
     if (!g) {
       g = {
@@ -11686,6 +11715,7 @@ function groupConfounders(conf: ConfounderExposure[]): ConfounderRow[] {
         labelComplete: c.labelComplete === true,
         attributionChecked: true,
         permittedLaterFrom: c.permittedLaterFrom ?? null,
+        proteinGaps: proteinGapsOf(c),
         // ANY member is enough to mark the row: the marker means "at least one of
         // these feedings was followed by a symptom in the window", and a grouped row
         // that hid that would drop the only reason a vet reads a grouped row twice.
@@ -11769,7 +11799,10 @@ function confounderRowHtml(
           : reason === 'derived_protein'
             ? // CUL-2813 (QUIET): a bowl row on the protein rung whose other off-diet food was never
               // read says so, in the headline's words; `panelWasRead` is AND-folded over the row.
-              `Protein not in the trial diet${r.bowlIntake != null && !r.panelWasRead ? `; ${BOWL_PART_UNREAD}` : ''}`
+              // CUL-2816 (QUIET): and a bowl missing a food from its record says so, in the same words.
+              `Protein not in the trial diet${r.bowlIntake != null && !r.panelWasRead ? `; ${BOWL_PART_UNREAD}` : ''}${
+                r.proteinGaps.includes('missing_food') ? `; ${BOWL_FOOD_MISSING}` : ''
+              }`
             : // B-529/R7(c). THREE ROUTES REACH RUNG 3, NOT TWO. This branch read
               // "read, and nothing in it is outside the trial diet" whenever a
               // panel existed — an affirmative all-clear. The silence rule added a
@@ -11795,12 +11828,36 @@ function confounderRowHtml(
     : ''
   // The Protein column carries the whole captured set, not the primary alone (§9) — the
   // hidden secondary in a treat is exactly the exposure a vet is scanning this table for.
-  return `<tr><td>${item}</td><td>${h(confCategoryLabel(r.category))}</td>${why}<td>${proteinSetCell(
-    r.proteinSet,
+  return `<tr><td>${item}</td><td>${h(confCategoryLabel(r.category))}</td>${why}<td>${confounderProteinCell(
+    r,
     markOffTrial,
-    r.category === 'human' ? 'home' : 'packaged',
   )}</td><td class="c num">${feedings}</td><td class="num">${span}</td></tr>`
 }
+
+/**
+ * CUL-3108 (QUIET) — appendix C's Protein cell names WHY a set is incomplete. A bowl missing a
+ * food from its record carries read lists for the foods it names, so "list not read" would be
+ * false of it, and a bare list read as the bowl's whole exposure. Its marker shows even when the
+ * named foods carry no protein: the missing food is the one unknown that cell must not drop.
+ */
+function confounderProteinCell(r: ConfounderRow, markOffTrial: boolean): string {
+  const kind: PanelKind = r.category === 'human' ? 'home' : 'packaged'
+  // CUL-2816 (cold read): a bowl whose set names a protein but holds a food with none on file says
+  // so; "list not read" alone read as a front-of-pack protein known for every food in it.
+  const partNoProtein = r.proteinGaps.includes('no_protein') && r.proteinSet.proteins.length > 0
+  if (!r.proteinGaps.includes('missing_food') && !partNoProtein) return proteinSetCell(r.proteinSet, markOffTrial, kind)
+  const off = new Set(markOffTrial ? r.proteinSet.offTrial : [])
+  const list = r.proteinSet.proteins.map((p) => `${h(capProtein(p))}${off.has(p) ? '*' : ''}`).join(', ')
+  const markers = [
+    ...(r.proteinGaps.includes('unread') && list ? [incompleteMarker(kind)] : []),
+    ...(partNoProtein ? [BOWL_PART_UNREAD] : []),
+    ...(r.proteinGaps.includes('missing_food') ? [MISSING_FOOD_MARKER] : []),
+  ]
+  return `${list ? `${list} ` : ''}<span class="rnote">${list ? '&middot; ' : ''}${markers.join('; ')}</span>`
+}
+
+/** CUL-3108 — appendix C's marker for a bowl whose record lacks a food. */
+const MISSING_FOOD_MARKER = 'another food missing from the record'
 
 export function offDietAppendix(snap: ReportSnapshot): string {
   const conf: ConfounderExposure[] = snap.provenance.confounders
@@ -11959,10 +12016,33 @@ export function offDietAppendix(snap: ReportSnapshot): string {
     // ones, so on a record with none it distinguishes nothing and is four letters a vet has
     // to read past on a 60-second scan. The rest of the sentence is unchanged either way.
     const noun = pt.humanFoodFeedings > 0 ? 'packaged off-diet feeding' : 'off-diet feeding'
+    // CUL-2816 (QUIET): "beyond the one on the front of the pack" says one protein is known. A
+    // food with no protein on file has none known, so where one is counted the sentence says so.
+    const noProtein = pt.packagedNoProtein ?? 0
     floorParts.push(
       `${num(packagedIncomplete)} of ${num(packagedTotal)} ${noun}${
         packagedTotal === 1 ? '' : 's'
-      } involved a food whose ingredient panel was never captured (marked &ldquo;list not read&rdquo; below), so proteins beyond the one on the front of the pack would not appear in this tally.`,
+      } involved a food whose ingredient panel was never captured (marked &ldquo;list not read&rdquo; below), so ${
+        noProtein === 0
+          ? 'proteins beyond the one on the front of the pack would not appear in this tally.'
+          : `proteins beyond those named would not appear in this tally, and ${
+              noProtein === packagedIncomplete
+                ? packagedIncomplete === 1
+                  ? 'that feeding'
+                  : 'each of those feedings'
+                : `${num(noProtein)} of ${packagedIncomplete === 1 ? 'it' : 'them'}`
+            } included a food with no protein on file at all, so nothing is known of what it contained.`
+      }`,
+    )
+  }
+  // CUL-3108 (QUIET): a bowl missing a food from its record. Its named foods may be fully read,
+  // so the unread sentence above is false of it, and leaving it out understated the floor.
+  const missingFood = pt.missingFoodFeedings ?? 0
+  if (missingFood > 0) {
+    floorParts.push(
+      `${num(missingFood)} off-diet feeding${missingFood === 1 ? ' was a mixed bowl' : 's were mixed bowls'} with a food missing from the record (marked &ldquo;${MISSING_FOOD_MARKER}&rdquo; below); ${
+        missingFood === 1 ? 'that food&rsquo;s' : 'those foods&rsquo;'
+      } proteins are unknown and do not appear in this tally.`,
     )
   }
   if (pt.humanFoodFeedings > 0) {
@@ -12343,13 +12423,17 @@ export function dietHistoryAppendix(snap: ReportSnapshot): string {
         )})</span></span><span class="ptset">${proteinSetPhrase(f.set, true, f.kind)}</span></div>`,
     )
     .join('')
-  const anyIncomplete = dietFoods.some((f) => !f.set.complete)
+  // CUL-2816 (QUIET): "only the protein on the front of the pack is known" is false of a food with
+  // no protein on file, alone or mixed into a bowl whose other food names one (cold read), so the
+  // sentence claims only the proteins shown; a food with none at all gets its own sentence.
+  const anyIncomplete = dietFoods.some((f) => !f.set.complete && f.set.proteins.length > 0)
+  const anyNoProtein = dietFoods.some((f) => f.set.proteins.length === 0)
   const proteinsBit = proteinRows
     ? `${proteinRows}<p class="note">${proteinProvenanceNote(snap)}${
         anyIncomplete
-          ? ' Where the ingredient list was never captured, only the protein on the front of the pack is known &mdash; those foods may contain proteins not listed here.'
+          ? ' Where the ingredient list was never captured, only the proteins shown are known &mdash; those foods may contain proteins not listed here.'
           : ''
-      }</p>`
+      }${anyNoProtein ? ' Where no protein is recorded, nothing is known of what the food contains.' : ''}</p>`
     : // Never "no proteins" — that is a claim about foods nobody read. Say what is true:
       // there is no named food to attribute a set to. The provenance note still rides
       // along, because appendix C on this same sheet renders label-derived sets whether
