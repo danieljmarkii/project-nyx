@@ -1,5 +1,5 @@
 # Data export: the record, for you and for your AI — Requirements & PR Plan
-**Version:** 0.1 (draft for PM rulings) | **Date:** 2026-12-11 | **Status:** 🌱 DRAFT, R-2 to R-6 ruled 2026-12-11; R-1 ruled pending the product team's critique
+**Version:** 0.1 (draft for PM rulings) | **Date:** 2026-12-11 | **Status:** 🌱 DRAFT, R-1 to R-6 ruled 2026-12-11. The product team's critique (`docs/data-export-critique-2026-12.md`) gates v1.0: GC-1 to GC-3 are rules v1.0 adopts, GC-4 and GC-5 await the PM
 **Issue:** [CUL-232](https://linear.app/projectnyx/issue/CUL-232) (folds in [CUL-85](https://linear.app/projectnyx/issue/CUL-85), [CUL-2435](https://linear.app/projectnyx/issue/CUL-2435), [CUL-2452](https://linear.app/projectnyx/issue/CUL-2452)) | **Mock:** `docs/culprit-data-export-mockups.html`, published at https://claude.ai/artifact/JRqzRW1QnTsnAke38n1eH9 (round 3, exploratory; rounds 1 and 2 are §2 and §3 of `docs/culprit-ask-or-mcp-mockups.html`) | **Evidence:** `docs/research/2026-12-data-export-for-ai.md`, `docs/research/2026-10-ask-or-mcp-landscape.md`, `docs/research/2026-10-vet-report-machine-readers.md`
 
 ---
@@ -24,7 +24,7 @@ Culprit gives owners their pet's whole record as a file they keep. The same file
 | **D4** | **Free forever.** Export is a data right, never a Premium feature (`docs/monetization-and-throttling-requirements.md`, "Data export / CSV: Free forever"). | **RULED** (standing). |
 | **D5** | **The handoff is the phone's share sheet, plus copy to clipboard.** No living link: ChatGPT treats an unindexed private URL as unverified and its scheduled tasks cannot fetch one; no assistant documents a phone link that opens with a file attached. | **RULED** 2026-12-11 (PM: "No need for the living link"; share sheet "was probably what I was envisioning anyway"). |
 | **D6** | **The file is the product: built to be read without derivation.** Precomputed counts with windows and coverage, a dictionary, one entry per line, and an explicit list of what the record can't show. | **RULED** 2026-12-11 (PM: "it's about ensuring that the file itself is uber-readable by AI"). |
-| **R-1** | **One export at two depths, or two products.** | **RULED (a) one export, conditional** 2026-12-11: PM defers to the recommendation "as long as the product team agrees"; the persona critique confirms or reopens it. |
+| **R-1** | **One export at two depths, or two products.** | **RULED (a) one export** 2026-12-11: PM deferred "as long as the product team agrees"; all seven lenses agree, on seven conditions (`docs/data-export-critique-2026-12.md` § R-1 resolves to (a)). |
 | **R-2** | **Where reading guidance lives: declarative in the file, imperative only in what the owner sends or installs.** | **RULED (a)** 2026-12-11 (PM defers to the recommendation). Keeps the 2026-10-30 "the file never instructs" line. |
 | **R-3** | **Where owners find it.** | **RULED: the pet's tab** 2026-12-11 (PM: "I like the concept of the export living on the pet tab"). The account-wide "Everything" entry in Settings › Your data is a team default the PM can veto. |
 | **R-4** | **GA at once, or behind the beta opt-in first.** | **RULED: GA** 2026-12-11. |
@@ -52,7 +52,7 @@ The October convening (CUL-2225) found the record's real value only surfaced whe
 
 ---
 
-## §3 Shape: one export, two depths (R-1 recommended)
+## §3 Shape: one export, two depths (R-1 ruled (a))
 
 | | **For your AI** (default) | **Everything** (your data) |
 |---|---|---|
