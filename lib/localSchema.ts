@@ -837,8 +837,19 @@ export const COLUMN_UPGRADES: readonly ColumnUpgrade[] = [
   { table: 'events', column: 'occurred_at_earliest', type: 'TEXT' },
   { table: 'events', column: 'occurred_at_latest', type: 'TEXT' },
   // B-156 slices B/C — the dose vehicle and the combo link (migrations 022/023).
-  { table: 'medication_administrations', column: 'how_given', type: 'TEXT' },
+  // `rehydrate` on how_given (CUL-3118): a build between #194 (the dose mirror) and #226 (this
+  // column) hydrated doses another phone had already tagged and moved the watermark past them.
+  // That only helps a phone still lacking the column; the marker below covers the rest.
+  { table: 'medication_administrations', column: 'how_given', type: 'TEXT', rehydrate: true },
   { table: 'medication_administrations', column: 'paired_event_id', type: 'TEXT' },
+  // CUL-3118 — a LOCAL-ONLY marker whose one job is to fire the `rehydrate` reset once on every
+  // phone, including the ones that already ran the how_given ALTER above (on those, flagging
+  // that entry fires nothing). It is in no CREATE, so each phone adds it exactly once; that
+  // launch clears the medication_administrations watermark, and hydrateMedicationAdministrations
+  // fills a local NULL how_given from the server copy. Never read, never pushed
+  // (administrationRowToRemote maps its fields by name). Kept out of MEDICATION_SCHEMA_SQL so
+  // the ALTER, and with it the one reset, runs on every phone.
+  { table: 'medication_administrations', column: 'how_given_refill', type: 'INTEGER', rehydrate: true },
   // B-618 / migration 049 — a fixed course denominated in DOSES, the sibling of
   // target_duration_days. `medications` predates this build, so CREATE TABLE IF NOT
   // EXISTS cannot add the column to an already-installed device — only this can.

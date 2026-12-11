@@ -71,7 +71,8 @@ describe('upgrading past migrations 066 / 068 (CUL-1459)', () => {
     }
     const first = await launch(d);
     expect(new Set(first.filter((u) => u.rehydrate).map((u) => u.table))).toEqual(
-      new Set(['diet_trials', 'medications']),
+      // CUL-3118's marker re-pulls the doses once on every phone, this one included.
+      new Set(['diet_trials', 'medications', 'medication_administrations']),
     );
     expect(watermark(d, 'diet_trials')).toBeUndefined();
     expect(watermark(d, 'medications')).toBeUndefined();
