@@ -790,7 +790,7 @@ export function feedingsQuery(bounded: boolean): string {
  *  still clear the dose as on-list, and Home read one off-diet feeding fewer than the
  *  report over the same record. */
 export function dosesQuery(bounded: boolean): string {
-  return `SELECT ma.event_id, e.occurred_at, ma.adherence, ma.paired_event_id,
+  return `SELECT ma.event_id, e.occurred_at, ma.adherence, ma.paired_event_id, ma.how_given,
               mi.generic_name, mi.brand_name, mi.form,
               vm.food_item_id AS vehicle_food_item_id,
               vf.brand AS vehicle_brand, vf.product_name AS vehicle_product_name
@@ -944,6 +944,7 @@ async function readDoses(
       occurred_at: string;
       adherence: string | null;
       paired_event_id: string | null;
+      how_given: string | null;
       generic_name: string | null;
       brand_name: string | null;
       form: string | null;
@@ -963,6 +964,11 @@ async function readDoses(
       form: r.form,
       pairedEventId: r.paired_event_id,
       adherence: r.adherence,
+      // CUL-2921: the vehicle the owner named. An UNPAIRED dose logged in food, in a
+      // treat or in a pill pocket is a rung-4 exposure in `doseRouteOf`; without this
+      // field Home read it as no vehicle while the report (which passes `howGiven`,
+      // `generate-report/trial.ts` `mapDoses`) counted it. One predicate, one input.
+      howGiven: r.how_given,
       vehicleFoodItemId: r.vehicle_food_item_id,
       vehicleFoodKey:
         r.vehicle_brand !== null || r.vehicle_product_name !== null
