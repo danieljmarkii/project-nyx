@@ -238,29 +238,22 @@ async function phraseFinding(finding: Finding, petName: string, phrasingEnabled:
     // Engines v3 PR-19 (EN-8, CUL-1413) — the weight row: two readings, their sources and the
     // tier's ask. Template-only, which also saves the call (validatePhrasing refuses it anyway).
     finding.type === 'weight_loss' ||
-    // The sustained-refusal floor: counts and a call, with no baseline the model could turn into
-    // "less than usual" or soften into "picky". Template-only, like the other intake safety facts.
-    (finding.type === 'intake_decline' && finding.trigger === 'sustained_refusal') ||
-    // CUL-2424: a day of nothing but refusals is worded as refusal; the model's payload says
-    // "days eating less", so it would soften it. Template-only.
-    (finding.type === 'intake_decline' && finding.allRefused === true) ||
-    // Engines v3 PR-30s (I5, CUL-1725): an intake card carrying the refused-then-vomited facts, on
-    // its own card or riding ②'s. The load is a sequence the model would turn into a cause ("because
-    // she refused") or a mechanism ("nausea", "an empty stomach"), and the intake screens catch
-    // neither (adversarial pass D1). validatePhrasing refuses every model sentence here too.
-    (finding.type === 'intake_decline' && finding.refusedThenVomited !== undefined)
+    // CUL-3112 (PM ruling (a), 2026-12-11): EVERY intake card is template-only. It began with the
+    // sustained-refusal floor, the all-refused day (CUL-2424) and refused-then-vomited (I5); the
+    // non-urgent eating-less and refused-usual-food cards followed once a probe showed the intake
+    // screens accept "she may just be choosy" and "usually passes on its own". Intake is not
+    // preference, and a word list cannot hold that line. validatePhrasing refuses them too.
+    finding.type === 'intake_decline'
   ) {
     return fallback
   }
-  // A JOINT correlation candidate (B-351 slice 6) is phrased deterministically too. Its
-  // sentence carries two load-bearing clauses that validatePhrasing structurally cannot
-  // police: that EVERY member of the cluster is named (a paraphrase that drops one credits
-  // the survivor falsely and exonerates the dropped protein by omission — the exact false
-  // attribution the cluster exists to prevent), and the resolving action. The keyword
-  // screen can catch a causal verb; it cannot count proteins or notice a missing one. So
-  // the joint card renders the template, which is correct by construction and tested.
-  // Single-protein correlations are unchanged and still model-phrased.
-  if (finding.type === 'food_symptom_correlation' && finding.jointCandidate) {
+  // Every correlation card is phrased deterministically too. A JOINT candidate (B-351 slice 6)
+  // was first: its sentence must name EVERY member of the cluster, which a keyword screen cannot
+  // count. CUL-3112 (PM ruling (a), 2026-12-11) extended it to the single-protein card: the
+  // causal screen accepted a sentence naming chicken on a beef finding, a count the finding never
+  // held, diet advice and "usually nothing to worry about". The template takes the protein and
+  // every number from the finding, so it is correct by construction. validatePhrasing refuses too.
+  if (finding.type === 'food_symptom_correlation') {
     return fallback
   }
   const apiKey = Deno.env.get('ANTHROPIC_API_KEY')

@@ -71,7 +71,8 @@ Deno.test('CUL-2680: no model sentence stands over a card meeting D3 (it falls b
   const [f] = detectIntakeDecline(issueRecord('cat'))
   const soft = `Kiki has eaten less than usual today — ${SOFT}.`
   assert.equal(validatePhrasing(soft, f), false)
-  assert.equal(validatePhrasing(soft, { ...f, noGoodMeal24h: false }), true, 'the control: the same card with a good meal in the day')
+  // CUL-3112: the same card with a good meal in the day is template-only now too.
+  assert.equal(validatePhrasing(soft, { ...f, noGoodMeal24h: false }), false, 'a good meal in the day takes none either')
 })
 
 Deno.test('CUL-2680: a dog keeps the conditional ask (Pattern 11); a cat who ate Most 23 h ago keeps the card’s own', () => {
