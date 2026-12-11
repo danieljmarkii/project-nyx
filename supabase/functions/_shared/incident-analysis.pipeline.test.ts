@@ -2761,3 +2761,48 @@ Deno.test('pipeline CUL-2815 — the model\'s own call beside a record flag keep
   assertStrictEquals(String(w.row?.read_text).startsWith('PHOTO_CTX:'), true)
   assertStrictEquals(w.row?.status, 'completed')
 })
+
+// ── CUL-3110: the model's own call keeps "in this photo" over a stored call too ───────────
+// The calm-row half is above (adversarial pass 2 on CUL-2815). Over a stored CALL the rescue
+// is rebuilt with the stored finding, and the rebuild read "the model escalated" off the
+// stored row alone: a row with a record flag of its own answered no, so the words became the
+// record's alone. The live read's own call now travels on the rescue.
+
+// A stored call with a record flag and no visual flag: the rebuild's stored-row reading of
+// "the model escalated" is false here, so only the live read can say the photo made the call.
+const STORED_CALL_TODAY_RECORD = { ...STORED_CALL_TODAY, visual_flags: [], blood_col: null, colour: 'yellow', ai_raw_payload: { colour: 'yellow' } }
+
+Deno.test('pipeline CUL-3110 — the model\'s own call beside a record flag keeps "in this photo" over a stored call when the write fails', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY_RECORD }, ...CALL_NOW_RUN, vision: () => MODEL_ONLY,
+    aiWriteError: (n) => n === 1, // the step-9 write
+  })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  // The stored record flag stays beside this run's, and the words lead with the photo.
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertEquals(w.row?.visual_flags, [])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:')
+  assertStrictEquals(w.row?.status, 'completed')
+})
+
+Deno.test('pipeline CUL-3110 — the held read (step 6) keeps "in this photo" over a stored call too', async () => {
+  // The fresh stored-row read fails after the photo was read: the catch carries the read held
+  // before any row was read (CUL-2812), which is added to the stored call's finding.
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY_RECORD }, ...CALL_NOW_RUN, vision: () => MODEL_ONLY, aiReadError: (n) => n === 2 })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:')
+})
+
+Deno.test('pipeline CUL-3110 — a photo that is not the subject never earns "in this photo" over a stored call', async () => {
+  // The model's call on a photo it says is not vomit is no photo finding: the record's words.
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY_RECORD }, ...CALL_NOW_RUN, vision: () => ({ ...MODEL_ONLY, appears: false }),
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(String(w.row?.read_text).startsWith('PHOTO_CTX:'), false)
+})

@@ -1142,6 +1142,11 @@ export interface RescueRead<TFlag extends string = string> {
   read_text: string
   visual_flags: string[]
   contextual_flags: TFlag[]
+  // The LIVE read's own call: the model said worth_a_call on a photo it says shows the subject
+  // (CUL-3110). Set only where this run read the photo; never a column (buildFailureWrite sends
+  // named fields). rescueOverStoredCall reads it so a rebuild over a stored call keeps the
+  // photo's call leading instead of asking the stored row, which cannot know it.
+  modelEscalated?: boolean
 }
 
 // The escalation the catch should keep, or null. `computed` is the run's own post-floor
@@ -1215,6 +1220,7 @@ export function parsedEscalation<TAnalysis extends IncidentAnalysisBase, TFlag e
     }),
     visual_flags: visualFlags,
     contextual_flags: contextualFlags,
+    modelEscalated,
   }
 }
 
@@ -1292,8 +1298,10 @@ export function rescueOverStoredCall<TFlag extends string>(
       modelReadText: null,
       photoUnreadable: false,
       hasPhoto: params.hasPhoto,
-      // A stored call with no flag behind it was the model's own: the photo finding still leads.
-      modelEscalated: !storedRow.edited_at && storedContextual.length === 0 && visualFlags.length === 0 && storedRow.recommendation === 'worth_a_call',
+      // This run's photo call (CUL-3110), or a stored call with no flag behind it, which was the
+      // model's own: either way the photo finding still leads.
+      modelEscalated: rescue.modelEscalated === true
+        || (!storedRow.edited_at && storedContextual.length === 0 && visualFlags.length === 0 && storedRow.recommendation === 'worth_a_call'),
     }),
   }
 }
@@ -2813,6 +2821,10 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       // escalation path; the monitor / no-flag path is a deterministic template, so a
       // single sample can never assert an all-clear (the n=1 invariant, made structural
       // after a denylist proved too leaky to be the net — adversarial review 2026-06-24).
+      // The model's own call counts as a photo finding only on a photo it says shows the
+      // subject: a not-vomit photo is never described as holding one. One value for the words
+      // and the rescue (CUL-3110), so the two cannot drift.
+      const modelEscalated = !!analysis && descriptor.appearsToShowSubject(analysis) && analysis.recommendation === 'worth_a_call'
       const readText = selectReadText(copy, {
         petName,
         recommendation,
@@ -2821,9 +2833,7 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
         modelReadText: analysis?.read_text ?? null,
         photoUnreadable,
         hasPhoto,
-        // The model's own call counts as a photo finding only on a photo it says shows the
-        // subject: a not-vomit photo is never described as holding one.
-        modelEscalated: !!analysis && descriptor.appearsToShowSubject(analysis) && analysis.recommendation === 'worth_a_call',
+        modelEscalated,
       })
 
       // 8b. Post-floor gate on the model's free-text `description` (CUL-152 / B-179 — see
@@ -2848,7 +2858,7 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       // keeps it when it escalates (CUL-815's variant: a visual escalation this run found
       // over a stored 'monitor', lost to a failed write-back).
       computedRead = withRescueTier(
-        { recommendation, read_text: readText, visual_flags: visualFlags, contextual_flags: contextualFlags },
+        { recommendation, read_text: readText, visual_flags: visualFlags, contextual_flags: contextualFlags, modelEscalated },
         tiersOn,
         minTier,
       )
