@@ -1,6 +1,6 @@
 # Culprit Siri Logging — Requirements
 
-**Version:** 1.0 — **BUILD-READY for PR-01, PR-03a and PR-03.** Every decision ruled by the PM on 2026-12-11 ([CUL-3130](https://linear.app/projectnyx/issue/CUL-3130)). PR-04's in-app surfaces (§8.2 to §8.5) need a build-ready mock round first (its `Gate: design`); round 1 is exploratory | **Last Updated:** 2026-12-11 | **Project:** Siri logging: hands-free food, doses and symptoms (P-CUL-47)
+**Version:** 1.1 — **BUILD-READY for PR-01 and PR-03a to PR-03e** (v1.1, 2026-12-11: PR-03 split into four rows on the PM's ruling). Every decision ruled by the PM on 2026-12-11 ([CUL-3130](https://linear.app/projectnyx/issue/CUL-3130)). PR-04's in-app surfaces (§8.2 to §8.5) need a build-ready mock round first (its `Gate: design`); round 1 is exploratory | **Last Updated:** 2026-12-11 | **Project:** Siri logging: hands-free food, doses and symptoms (P-CUL-47)
 
 **Read with:** `docs/research/2026-12-siri-voice-logging.md` (the brief: platform, market, our record; frozen) · `docs/nyx-widget-requirements.md` (the App Group inbox, D2's no-garbage rule, V2-1) · `docs/nyx-beta-features-requirements.md` (the toggle: two gates, D5) · `docs/nyx-diet-trial-requirements.md` (a food's protein) · `docs/nyx-mixed-meals-requirements.md` (mixed bowls) · `docs/nyx-incident-screen-requirements.md` (what follows a vomit or stool log) · mock: `docs/culprit-siri-logging-mockups.html` (round 1, https://claude.ai/artifact/KStPHiUviAye1kED1fybzn)
 
@@ -314,10 +314,14 @@ After the owner's third food logged by hand in the app, the completion beat carr
 | PR-01 | [CUL-3129](https://linear.app/projectnyx/issue/CUL-3129) | Spike: S1 alone, Swift intent, the index file and a `treat` inbox record, built on EAS beside `expo-widgets`; answers G1 to G7 | `Gate: device`, `Gate: privacy` |
 | PR-02 | [CUL-3130](https://linear.app/projectnyx/issue/CUL-3130) | This spec; the widget spec correction (§12); the PM's rulings | — |
 | PR-03a | [CUL-3134](https://linear.app/projectnyx/issue/CUL-3134) | `siri_logging_enabled` seed migration (one `app_config` row; schema stays its own PR) | Migration pre-flight; the PM's `apply` |
-| PR-03 | [CUL-3132](https://linear.app/projectnyx/issue/CUL-3132) | S1 to S6 (every food type), the index publisher, the new inbox kinds and their ingest, undo, the gate, the beta card, the build switch and `testflight-siri` profile (§7.1) | `Gate: device`, `rls-privacy-reviewer`, `clinical-guardrails` |
+| PR-03 | [CUL-3132](https://linear.app/projectnyx/issue/CUL-3132) | The parent of PR-03b to PR-03e; holds no work and no PR names it | — |
+| PR-03b | [CUL-3136](https://linear.app/projectnyx/issue/CUL-3136) | The build switch and the `testflight-siri` profile, with its guard (§7.1). Lands before PR-01 merges | — |
+| PR-03c | [CUL-3137](https://linear.app/projectnyx/issue/CUL-3137) | The `symptom`, `dose` and `undo` inbox kinds, `groupId`, and their ingest (§6.3) | `adversarial-reviewer`, `clinical-guardrails` |
+| PR-03d | [CUL-3138](https://linear.app/projectnyx/issue/CUL-3138) | The Siri index publisher and its sign-out clear, the toggle and the beta card (§6.2, §7) | `rls-privacy-reviewer` |
+| PR-03e | [CUL-3139](https://linear.app/projectnyx/issue/CUL-3139) | S1 to S6 in Swift (every food type): the entities, the questions, the answers, the snippet card, undo and the field-name guard (§2 to §5, §6.1) | `Gate: device`, `adversarial-reviewer`, `rls-privacy-reviewer`, `clinical-guardrails` |
 | PR-04 | [CUL-3133](https://linear.app/projectnyx/issue/CUL-3133) | Say it to Siri page, the one-time tip, the "Logged with Siri" meta line, the measurement read | `Gate: design` |
 
-**Forecast: 5 rows** (the project said 4; the seed migration takes a row because schema never rides with UI).
+**Forecast: 8 rows** (PM, 2026-12-11). The project said 4. The seed migration takes a row because schema never rides with UI, and PR-03 splits four ways so that each review reads its own diff. PR-03a to PR-03d can run beside the spike; PR-03e waits for all of them.
 
 ## 11. Spike gates (only a phone answers these)
 
