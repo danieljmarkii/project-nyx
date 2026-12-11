@@ -1,6 +1,6 @@
 # Diet Trial Lifecycle — Requirements
 
-**Version:** 1.0 — **BUILD-READY. Every gate, conflict and design decision is ruled; mocks are design-locked.** | **Last Updated:** 2026-10-05 (§4.2 routing rewritten at the trial screen's GA, CUL-1307)
+**Version:** 1.0 — **BUILD-READY. Every gate, conflict and design decision is ruled; mocks are design-locked.** | **Last Updated:** 2026-12-11 (§5.3 rung 4 names the unpaired vehicle dose, CUL-2921)
 **Backlog:** B-417 | **Status:** problem, evidence, schema, UX, detection model, vet-report render, PR plan and acceptance criteria — all ratified.
 
 > **Readiness in one line:** **all seven PRs are specified and buildable.** PR 5 sequences after B-351 completes (PM is finishing it now). Two clinical values carry **provisional decisions pending Dr. Chen's ratification** and are named at the PR that consumes them — neither blocks a build.
