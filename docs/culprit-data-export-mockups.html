@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Culprit data export</title>
-<meta name="claude:search" content="Exploratory mock round for a pet health app's data export: one export at two depths, a default file laid out for an owner's own AI assistant (ChatGPT, Claude, Gemini) and an Everything depth for the owner's full data right. Phone frames show where the export lives, the export sheet, the iOS share sheet hand-off and the starter prompt; a rendered page shows the file the AI receives; side-by-side options for where reading guidance lives and one export versus two products.">
+<meta name="claude:search" content="Exploratory mock round 4 for a pet health app's data export, after the PM's rulings and a product team critique: one export at two depths. Phone frames show the export screen on a pet's page leading with an urgent finding, the inline starter question, the share sheet, unsynced and offline states, and the Everything export in Settings; a rendered page shows the file an owner's AI receives.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="mock-round" content="exploratory">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -110,27 +110,39 @@ figcaption b{color:var(--ink);font-weight:600}
 footer{font-size:13px;color:var(--soft)}
 @media(max-width:900px){.grid2{grid-template-columns:1fr}.side{position:static}}
 @media(max-width:600px){figure{width:100%;flex-basis:100%}.opt{flex-basis:100%}.ph{margin:0 auto}}
+.bar{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--colorAction);font-weight:600;margin:2px 0 6px}
+.ttl{font-family:Newsreader,serif;font-size:21px;line-height:1.15;margin:0 0 2px}
+.stamp{font-size:11.5px;color:var(--colorTextTertiary);margin-bottom:10px;line-height:1.35}
+.alert{background:var(--colorAttentionLight);border:1px solid var(--colorAttentionBorder);border-left:4px solid var(--colorAttentionRail);border-radius:12px;padding:9px 11px;margin-bottom:10px;font-size:12.5px;color:var(--colorAttentionInk);line-height:1.38}
+.alert b{display:block;font-size:11px;letter-spacing:.02em;text-transform:uppercase;margin-bottom:2px}
+.banner{background:var(--colorSurfaceSubtle);border:1px solid var(--colorBorder);border-radius:12px;padding:9px 11px;margin-bottom:10px;font-size:12px;color:var(--colorTextSecondary);line-height:1.38}
+.banner .acts2{display:flex;gap:14px;margin-top:6px;font-weight:600;color:var(--colorAction)}
+.ask{border:1px solid var(--colorAction);border-radius:10px;padding:8px 10px;font-size:12px;line-height:1.38;color:var(--colorTextPrimary);margin:4px 0 4px}
+.copied{font-size:11px;color:var(--colorTextTertiary);margin-bottom:6px}
+.sk{height:12px;border-radius:6px;background:var(--colorBorder);margin:9px 0}
+.tree{font:12.5px/1.6 "Geist Mono",monospace;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;white-space:pre;overflow-x:auto}
 </style>
 </head>
 <body>
 
 <section class="band">
- <span class="tag">Exploratory round 3 · CUL-232 · 2026-12-11</span>
+ <span class="tag">Exploratory round 4 · CUL-232 · 2026-12-11 · supersedes round 3</span>
  <h1>Your pet's record, yours to keep, and laid out so your AI reads it right</h1>
- <p class="lede">One export at two depths. The default, <b>For your AI</b>, is a single file an assistant can read without recounting anything: the app's findings first, every number with its window, every term defined, every entry on its own line, and what the record can't show. <b>Everything</b> adds photos, every AI read, saved vet reports and a spreadsheet of every table. The owner sends it through the share sheet; Culprit never sees the conversation. Rounds 1 and 2 were §2 and §3 of the Ask or MCP page (<code>docs/culprit-ask-or-mcp-mockups.html</code>); this page continues them on the export's own track. Spec: <code>docs/nyx-data-export-requirements.md</code>.</p>
+ <p class="lede">One export at two depths, now as one proposal. The AI file lives on the pet's page; Everything lives in Settings › Your data. This round draws spec v1.0 after your rulings and the product team's critique (<code>docs/data-export-critique-2026-12.md</code>). The options you ruled on have left the page; round 3, with its side-by-side options for R-1 and R-2, is in git at <code>5ad9c1b2</code>. The build-ready round, with every state and the final words, is its own row (A-3). Spec: <code>docs/nyx-data-export-requirements.md</code> v1.0.</p>
  <div class="ledger">
-  <div><b>"The plain export is owed"</b>Ruled. Everything is the data right, always free (§4).</div>
-  <div><b>"Ensure the file is uber readable"</b>Ruled. §2 lays the file open section by section; definitions and "what it can't tell" are first-class.</div>
-  <div><b>"The share sheet was what I envisioned"</b>Ruled. §1 frames 3 and 4. No living link.</div>
-  <div><b>"Rules for reading the data"</b>Drawn for R-2 in §3: where the guidance lives, three options.</div>
-  <div><b>Still yours</b>R-1 one export or two products (§4) · R-2 (§3) · R-3 where it lives (§1) · R-4 GA or beta · R-5 default range · R-6 timing.</div>
-  <div><b>Corrected from round 2</b>Episodes merge entries under 3 hours apart, as the app computes them; round 2 said 90 minutes, which was the hand pull in #1340.</div>
+  <div><b>R-1 · one export at two depths</b>Ruled (a); the team agreed, on seven conditions. Everything's <code>README.md</code> is the AI file, byte for byte (§3).</div>
+  <div><b>R-2 · the file describes, your question asks</b>Ruled (a). Round 3's options (b) and (c) left the page. The starter question is now inline (frame 2).</div>
+  <div><b>R-3 · on the pet's tab</b>Ruled. Frame 1. The door no longer says "Ask" or "her whole record" (the in-app Ask is a different thing).</div>
+  <div><b>GC-4 · Settings offers Everything only</b>Ruled (a). Frame 7; the AI file is one pet per share. Round 3's "For your AI" choice in Settings left the page.</div>
+  <div><b>R-4 GA · R-5 all time · GC-5 staged</b>Ruled. No frame changes; the AI file ships first, Everything follows.</div>
+  <div><b>What the critique moved on screen</b>A pushed screen, not a sheet on a sheet. An urgent finding leads, in the app's words. The question is copied before Share, not announced by a toast after. Two stamps, not one "through" time.</div>
+  <div><b>What the critique moved in the file</b>Findings recomputed at export. A zero the app hides is not printed. Eating has its own count. Photo reads carry only what they found. "At least" off-diet, never a clean zero. Offsets, never an IANA zone (§2).</div>
  </div>
 </section>
 
 <section class="band" style="padding-top:0">
- <h2>§1 · The flow, on Nyx's record</h2>
- <p class="lede">Counts are illustrative, from Nyx's record as round 2 drew it on Oct 30.</p>
+ <h2>§1 · The AI file, on Nyx's page</h2>
+ <p class="lede">Counts are illustrative, from Nyx's record as round 2 drew it on Oct 30. The words are draft; the build-ready round fixes them after a voice pass.</p>
  <div class="row">
   <figure>
    <span class="tag">current</span>
@@ -139,47 +151,45 @@ footer{font-size:13px;color:var(--soft)}
     <div class="scr">
      <div class="hd"><div><div class="nm">Nyx</div><div class="sub">Cat · 3 years</div></div><div class="av">N</div></div>
      <div class="card"><div class="t">Vet report</div><div class="d">Everything since her last visit, laid out for her vet.</div><div class="a">Open vet report</div></div>
-     <div class="card"><div class="t">Ask your own AI about Nyx</div><div class="d">Her whole record as one file, laid out so any assistant reads it right. Free, and yours.</div><div class="a">Get Nyx's record</div></div>
+     <div class="card"><div class="t">Nyx's record, for your own AI</div><div class="d">Every count already done, so an assistant doesn't have to recount it. Free, and yours.</div><div class="a">Export Nyx's record</div></div>
      <div class="lbl">Records</div>
      <div class="li">Vet files<span class="s">2 documents</span><span class="chev">›</span></div>
      <div class="li">Medicines<span class="s">1 active</span><span class="chev">›</span></div>
     </div>
    </div>
-   <figcaption><b>1 · Where one pet's record lives (R-3 a).</b> On her tab, beside the vet report: one record, two readers. The account-wide export sits in Settings (§4).</figcaption>
+   <figcaption><b>1 · The door, on her page.</b> Beside the vet report: one record, two readers. Named for what it is, not "Ask" (that's the in-app assistant) and not "her whole record" (Everything is).</figcaption>
   </figure>
 
   <figure>
    <span class="tag">current</span>
-   <div class="ph">
+   <div class="ph" style="background:var(--colorSurface)">
     <div class="sb"><span>9:41</span><span>●●● 5G</span></div>
-    <div class="scrim"></div>
-    <div class="sheet">
-     <div class="grab"></div>
-     <div class="sh-t">Nyx's record, for your AI</div>
-     <div class="sh-s">Through today, 10:15 AM · since May 14</div>
+    <div class="scr">
+     <div class="bar">‹ Nyx</div>
+     <div class="ttl">Nyx's record, for your AI</div>
+     <div class="stamp">Made 10:15 AM · everything synced by 10:14 AM</div>
+     <div class="alert"><b>Call the vet today</b>Vomited 5 times this week, on 3 days in a row.</div>
      <div class="inv">
-      <div><span>What the app flagged, urgent first</span><span>5</span></div>
-      <div><span>Signs: vomiting, coughing and more</span><span>115</span></div>
-      <div><span>Meals, with every food's ingredients</span><span>1,155</span></div>
+      <div><span>Safety findings</span><span>3</span></div>
+      <div><span>Vomit entries</span><span>61</span></div>
+      <div><span>Meals (12 rated)</span><span>1,155</span></div>
       <div><span>Medicine doses</span><span>71</span></div>
-      <div><span>Weights, each with its scale</span><span>2</span></div>
-      <div><span>Diet trial, rabbit</span><span>Jul 26 to Oct 20</span></div>
      </div>
      <div class="set"><span>Add your notes<small>65 notes, each marked as yours</small></span><span class="tg off"></span></div>
-     <div class="set"><span>Add vet documents<small>2 files, sent alongside</small></span><span class="tg off"></span></div>
-     <div class="honest">A day with nothing logged is not a well day. What your AI says is its own.</div>
-     <div class="b p">Share to your AI app</div>
-     <div class="lnk">Save to Files · Preview the file</div>
+     <div class="lbl" style="margin-top:10px">Your question, sent with the file</div>
+     <div class="ask">Help me prepare for a call with Nyx's vet: what would they want from this record, and what's missing from it?</div>
+     <div class="copied">Your question is copied too. Paste it with the file.</div>
+     <div class="b p" style="margin-top:4px">Share to your AI app</div>
+     <div class="lnk">Preview the file · Everything for Nyx</div>
     </div>
    </div>
-   <figcaption><b>2 · The sheet.</b> Says what's inside in plain words and real counts. Nothing to configure by default; two things to add.</figcaption>
+   <figcaption><b>2 · The export screen.</b> A pushed screen, like the vet report. While a safety finding is live it leads, word for word. The counts come from the server, not a recount on the phone. The question is inline and editable, and the screen says it's copied <i>before</i> Share. With a call-today finding, the default question is about preparing for the call; it can't be answered yes or no.</figcaption>
   </figure>
 
   <figure>
    <span class="tag">current</span>
    <div class="ph" style="background:#DCDCE2">
     <div class="sb"><span>9:41</span><span>●●● 5G</span></div>
-    <div class="toast">We copied a starter question. Paste it with the file in your AI app.</div>
     <div class="ios">
      <div class="file"><div class="md">.md</div><div><b>Nyx · record through Dec 11.md</b><br><span style="color:#777">1,359 entries · 214 KB</span></div></div>
      <div class="apps">
@@ -191,7 +201,7 @@ footer{font-size:13px;color:var(--soft)}
      <div class="acts"><div>Copy</div><div>Save to Files</div><div>AirDrop</div></div>
     </div>
    </div>
-   <figcaption><b>3 · The share sheet.</b> The phone's own; whichever assistant apps are installed appear. Culprit pre-selects none. The starter question goes to the clipboard, and the toast says so. App icons are placeholders.</figcaption>
+   <figcaption><b>3 · The share sheet.</b> The phone's own. No toast on top of it, and no separate Save to Files in Culprit: the sheet has one. App icons are placeholders.</figcaption>
   </figure>
 
   <figure>
@@ -201,8 +211,8 @@ footer{font-size:13px;color:var(--soft)}
     <div class="chat">
      <div style="font-size:11px;color:#888;text-align:center">Your AI assistant</div>
      <div class="att"><div class="md" style="width:26px;height:30px;border-radius:5px;background:#E6E6EC;display:grid;place-items:center;font:600 9px Geist Mono,monospace">.md</div>Nyx · record through Dec 11.md</div>
-     <div class="bub">Here is my pet's record from Culprit. Use the counts it already gives; if you calculate something new, show how. What should I ask my vet? Also tell me what the record can't show.</div>
-     <div class="ans"><div class="k">The assistant's answer (illustrative)</div>The record's own findings come first: vomiting 5 times this week on 3 days in a row, which the app marks as worth a call today… It can't show portions, stool, or whether June's 9.7 lb was a clinic weight…</div>
+     <div class="bub">Help me prepare for a call with Nyx's vet: what would they want from this record, and what's missing from it?</div>
+     <div class="ans"><div class="k">The assistant's answer (illustrative)</div>The record's first finding is the one to lead with: 5 vomits this week on 3 days in a row, which the app marks as a call today… Missing: portions, any stool entries, and whether June's 9.7 lb was a clinic weight…</div>
     </div>
    </div>
    <figcaption><b>4 · In the owner's AI app.</b> The file plus the owner's own question. The answer is the assistant's; Culprit never sees it. The chat is drawn neutral, not as any real product.</figcaption>
@@ -212,113 +222,85 @@ footer{font-size:13px;color:var(--soft)}
  <div class="row">
   <figure>
    <span class="tag">current</span>
-   <div class="ph">
+   <div class="ph" style="background:var(--colorSurface)">
     <div class="sb"><span>9:41</span><span>●●● 5G</span></div>
-    <div class="scrim"></div>
-    <div class="sheet" style="top:150px">
-     <div class="grab"></div>
-     <div class="sh-t">Pick a starter question</div>
-     <div class="sh-s">We copy it for you. Change it however you like.</div>
-     <div class="chips">
-      <div class="chip on">What should I ask my vet?</div>
-      <div class="chip">Is anything here worth a call to the vet soon?</div>
-      <div class="chip">What changed since the chicken started?</div>
-      <div class="chip">Write my own</div>
-     </div>
-     <div class="b p">Share to your AI app</div>
+    <div class="scr">
+     <div class="bar">‹ Nyx</div>
+     <div class="ttl">Nyx's record, for your AI</div>
+     <div class="stamp">Made today 10:15 AM · holds everything synced by 9:02 AM</div>
+     <div class="banner">2 entries on this phone haven't synced: a vomit at 9:20 AM and a meal at 8:05 AM. They won't be in the file.<div class="acts2"><span>Sync now</span><span>Export without them</span></div></div>
+     <div class="sk" style="width:80%"></div><div class="sk" style="width:62%"></div><div class="sk" style="width:70%"></div>
     </div>
    </div>
-   <figcaption><b>5 · The starter question.</b> The owner's message is where asks belong (R-2). Each one ends by asking the assistant what the record can't show. The third is built from her record's latest change.</figcaption>
+   <figcaption><b>5 · Unsynced entries.</b> An inline banner, not a sheet over the screen. "Export without them" tells the server what's missing, and the file names it, so a missing vomit never reads as a quiet morning. The second stamp is the server's, never the phone's clock.</figcaption>
   </figure>
 
   <figure>
    <span class="tag">current</span>
-   <div class="ph">
-    <div class="sb"><span>9:41</span><span>●●● 5G</span></div>
-    <div class="scrim"></div>
-    <div class="sheet short" style="top:auto;padding-bottom:22px">
-     <div class="grab"></div>
-     <div class="sh-t">2 entries haven't synced</div>
-     <div class="sh-s">They won't be in the file until they do: a vomit at 9:20 AM and a meal at 8:05 AM.</div>
-     <div class="b p">Sync now</div>
-     <div class="b q">Export without them</div>
-    </div>
-   </div>
-   <figcaption><b>6 · Unsynced entries.</b> The file's "through" time is the server's last synced entry, never the phone's clock, so a missing vomit never reads as a quiet morning.</figcaption>
-  </figure>
-
-  <figure>
-   <span class="tag">current</span>
-   <div class="ph">
+   <div class="ph" style="background:var(--colorSurface)">
     <div class="sb"><span>9:41</span><span>Offline</span></div>
-    <div class="scrim"></div>
-    <div class="sheet short" style="top:auto;padding-bottom:22px">
-     <div class="grab"></div>
-     <div class="sh-t">Export needs a connection</div>
-     <div class="sh-s">Culprit builds the file from her whole record on the server. Logging still works offline; try again when you're back online.</div>
-     <div class="b q">OK</div>
+    <div class="scr">
+     <div class="bar">‹ Nyx</div>
+     <div class="ttl">Nyx's record, for your AI</div>
+     <div class="banner">Export needs a connection: Culprit builds the file from her whole record on the server. Logging still works offline.<div class="acts2"><span>Try again</span></div></div>
     </div>
    </div>
-   <figcaption><b>7 · Offline.</b> No partial file, ever.</figcaption>
+   <figcaption><b>6 · Offline.</b> Inline, and no partial file, ever. Loading shows the skeleton in frame 5 until the server answers.</figcaption>
   </figure>
  </div>
 </section>
 
 <section class="band" style="padding-top:0">
  <h2>§2 · The file your AI receives</h2>
- <p class="lede">Markdown, readable by a person, built for a model. Every number is counted by the app; nothing in it addresses the AI. Entries and figures are illustrative.</p>
+ <p class="lede">Markdown, readable by a person, built for a model. Every number is counted by the app's own code; nothing in it addresses the AI. Entries and figures are illustrative. Whether the entries are a table or key-value lines is decided by the round trip (A-4).</p>
  <div class="grid2">
   <div class="doc">
    <h4 class="top"># Nyx · cat · her record from Culprit</h4>
-   <p>Through Thu Dec 11 2026, 10:15 AM Central (America/Chicago) · 1,359 entries from Thu May 14 2026<br>American Shorthair · female · born Sep 1 2023 (month known, day estimated)</p>
+   <p>Made Thu Dec 11 2026, 10:15 AM UTC−06:00 (US Central Standard Time)<br>Holds every entry synced to Culprit by Thu Dec 11 2026, 10:14 AM UTC−06:00<br>1,359 entries from Thu May 14 2026 · American Shorthair · female · born Sep 2023 (month known)<br>Household: 2 cats</p>
 
    <h4>## About this record</h4>
-   <p>Entries Nyx's owner logged in Culprit, and what the app computed from them. Culprit counted every number in this file. It does not say what causes anything and is not a veterinary record. A day with no entries means nothing was logged that day; it does not mean she was well. Entries made after the time above are not in this file. Every time below is Central time.</p>
+   <p>Entries Nyx's owner logged in Culprit, and what the app computed from them. Culprit counted every number in this file. It does not say what causes anything; it is not a veterinary record or a diagnosis list. A day with no entry for a sign means none was logged that day; it does not mean she was well. Entries made after the second time above are not in this file.</p>
 
-   <h4>## 1 · What the app flagged, urgent first (computed Dec 11, 8:03 AM)</h4>
-   <p>1. An automated read of her latest vomit photo said to call the vet today (Dec 10, 7:40 PM).<br>2. Vomited 5 times this week, on 3 days in a row: worth a call to the vet today.<br>3. Weighed 8.2 lb (3.73 kg) on Sep 16 on a home scale, down from 9.7 lb (4.40 kg) on Jun 15 on a home scale; the June reading was typed in on Oct 9. Worth booking a vet visit.</p>
+   <h4>## 1 · Safety findings, in the app's order (computed when this file was made)</h4>
+   <p>1. Call the vet today. Vomited 5 times this week (Dec 5 to Dec 11), on 3 days in a row (Dec 9, 10, 11). "Today" is Thu Dec 11.<br>2. Book a vet visit. Weighed 3.73 kg (8.2 lb) on Sep 16 on a home scale, down from 4.40 kg (9.7 lb) on Jun 15 on a home scale; the June reading was typed in on Oct 9.<br>3. An automated read of one vomit photo (Dec 10, 7:40 PM) found fresh red blood. One photo; unconfirmed.</p>
 
    <h4>## 2 · Counts, each with its window</h4>
-   <table><tr><th>Sign</th><th>Window</th><th>Days</th><th>Days logged</th><th>Entries</th><th>Episodes</th><th>Days with it</th></tr>
-    <tr><td>Vomiting</td><td>All time, May 14 to Dec 11</td><td>212</td><td>201</td><td>61</td><td>52</td><td>47</td></tr>
-    <tr><td>Vomiting</td><td>Rabbit trial, Jul 26 to Oct 20</td><td>87</td><td>85</td><td>14</td><td>13</td><td>12</td></tr>
-    <tr><td>Vomiting</td><td>Since chicken, Oct 18 to Dec 11</td><td>55</td><td>54</td><td>24</td><td>19</td><td>17</td></tr>
-    <tr><td>Coughing</td><td>Last 8 weeks</td><td>56</td><td>55</td><td>12</td><td>10</td><td>9</td></tr>
-    <tr><td>Stool</td><td>All time</td><td>212</td><td>201</td><td>0</td><td>0</td><td>0</td></tr></table>
-   <p class="mut">Each row stands on its own: the window, how many of its days had any entry, and the count. Episodes merge entries of one sign under 3 hours apart.</p>
+   <table><tr><th>Sign</th><th>Window</th><th>Days</th><th>Any entry</th><th>Could show it</th><th>Entries</th><th>Episodes</th><th>Days with it</th></tr>
+    <tr><td>Vomiting</td><td>All time, May 14 to Dec 11</td><td>212</td><td>201</td><td>201</td><td>61</td><td>52</td><td>47</td></tr>
+    <tr><td>Vomiting</td><td>Before the trial, May 14 to Jul 25</td><td>73</td><td>66</td><td>66</td><td>23</td><td>20</td><td>18</td></tr>
+    <tr><td>Vomiting</td><td>The trial, Jul 26 to Oct 20</td><td>87</td><td>85</td><td>85</td><td>14</td><td>13</td><td>12</td></tr>
+    <tr><td>Vomiting</td><td>Since the diet change, Oct 18 to Dec 11</td><td>55</td><td>54</td><td>54</td><td>24</td><td>19</td><td>17</td></tr>
+    <tr><td>Stool</td><td>All time</td><td colspan="6">none logged</td></tr></table>
+   <p>Eating, the trial: 412 meals; rated 12 (ate 9, partly 0, refused 3); 400 unrated, eating not known.<br>Vomit photos read: 9 of 61. A read that does not mention blood is not a clearance.<br>Trial against before: the app does not compare these two windows for coughing, because too few days in the earlier one could have shown it.</p>
 
    <h4>## 3 · Where things stand</h4>
-   <p>Diet trial: rabbit, Jul 26 to Oct 20 (ended, outcome not recorded). Allowed: Hill's z/d (hydrolyzed chicken liver, cornstarch, soybean oil, …).<br>Medicines: prednisolone 5 mg once daily, Sep 2 to Oct 10; 37 of 39 doses given, 2 missed.<br>Foods since Oct 18: Blue Buffalo Tastefuls Purées with Chicken (chicken broth, chicken, tapioca starch, vegetable oil, guar gum); a second chicken food started the same day.</p>
+   <p>Diet trial: rabbit (protein from the food's label), Jul 26 to Oct 20, ended, outcome not recorded. The allowed-food list decides what is off-diet. At least 4 off-diet feedings; 2 more could not be classified.<br>Medicines: prednisolone 5 mg once daily, Sep 2 to Oct 10; course days split as the vet report splits them (given, partly given, no dose logged).<br>Foods: every food she was fed, each with its full ingredient list (Blue Buffalo Tastefuls Purées with Chicken: chicken broth, chicken, tapioca starch, vegetable oil, guar gum; …). Started Oct 18: two chicken foods, the same day.</p>
 
    <h4>## 4 · What this record can't tell</h4>
-   <p>Portions were never recorded; how much she ate is mostly unrated (1 of 91 recent meals rated).<br>No stool entries at all.<br>Two chicken foods started on the same day, so the record can't separate them.<br>The weight drop stands on two home-scale readings, one typed in 116 days after its date.<br>11 days since May 14 have no entries of any kind.</p>
+   <p>Culprit does not record urination or the litter box, water, vaccinations, or lab values except as uploaded documents.<br>11 days since May 14 have no entries of any kind.<br>Portions were never recorded; most meals are unrated.<br>Two chicken foods started on the same day, so the record can't separate them; no stretch since then is free of chicken.<br>The household has 2 cats; the record can't show which cat a found vomit came from.<br>Not in this file: 65 owner's notes (not added), photos, and 52 photo reads that raised nothing. One photo cannot show a pet is well.</p>
 
    <h4>## 5 · Definitions</h4>
-   <p><b>Seen</b>: the owner watched it happen; the time is when it happened. <b>Found</b>: the owner found it later; the time is when it was found.<br><b>Estimated</b>: the owner gave an approximate time. <b>Window</b>: it happened between two times, both given.<br><b>Episode</b>: entries of one sign under 3 hours apart, counted once.<br><b>Home scale / at the vet / estimate</b>: where a weight came from.<br><b>Automated photo read</b>: software's read of one photo. Only reads that raised a concern appear here. One photo cannot show a pet is well.<br><b>Owner's note</b>: text written by the owner or their household, quoted as written.</p>
+   <p><b>Seen</b>: the owner watched it happen; the time is when it happened. <b>Found</b>: found later; a found entry with a time window is placed at its latest possible time.<br><b>Episode</b>: entries of one sign each 3 hours or less after the one before are one episode, however long the run; it counts in the window where it began.<br><b>Any entry / could show it</b>: days with any entry at all, and days whose entries could have shown this sign. A logged day is not a watched day.<br><b>Automated photo read</b>: software's read of one photo. Only what it found appears here.</p>
 
    <h4>## 6 · Entries, one per line</h4>
-   <table><tr><th>#</th><th>Date</th><th>Time</th><th>Zone</th><th>Type</th><th>Detail</th><th>How known</th></tr>
-    <tr><td>1188</td><td>Sun Oct 18 2026</td><td>3:12 PM</td><td>CDT</td><td>Meal</td><td>Blue Buffalo Tastefuls Purées with Chicken · full bowl</td><td>seen</td></tr>
-    <tr><td>1190</td><td>Sun Oct 18 2026</td><td>3:39 PM</td><td>CDT</td><td>Vomit</td><td>foamy, white, partly digested food</td><td>seen</td></tr>
-    <tr><td>1302</td><td>Fri Oct 23 2026</td><td>7:00 AM</td><td>CDT</td><td>Vomit</td><td>found, between 11:00 PM and 7:00 AM</td><td>found · window</td></tr>
-    <tr><td>1340</td><td>Tue Oct 27 2026</td><td>7:40 PM</td><td>CDT</td><td>Vomit</td><td>automated photo read, unconfirmed: call the vet today</td><td>seen</td></tr>
-    <tr><td>1351</td><td>Tue Dec 1 2026</td><td>8:10 AM</td><td>CST</td><td>Weight</td><td>3.71 kg (8.2 lb) · home scale</td><td>seen</td></tr></table>
-
-   <h4>## 7 · Owner's notes (added by the owner)</h4>
-   <div class="fence">Owner's note on entry 1190, written by a person, quoted as written:<br>"right after the new food, ate fast"</div>
+   <table><tr><th>#</th><th>Instant</th><th>Local</th><th>Type</th><th>Detail</th><th>How known</th><th>Source</th></tr>
+    <tr><td>1188</td><td>2026-10-18T15:12-05:00</td><td>Sun Oct 18 2026, 3:12 PM</td><td>Meal</td><td>Tastefuls Purées with Chicken · served: full bowl · ate: not rated</td><td>seen</td><td>owner</td></tr>
+    <tr><td>1302</td><td>2026-10-23T07:00-05:00</td><td>Fri Oct 23 2026, 7:00 AM</td><td>Vomit</td><td>found, between 11:00 PM and 7:00 AM</td><td>found · window</td><td>owner</td></tr>
+    <tr><td>1355</td><td>2026-12-10T19:40-06:00</td><td>Wed Dec 10 2026, 7:40 PM</td><td>Vomit</td><td>photo read: fresh red blood (read)</td><td>seen</td><td>owner · automated read</td></tr></table>
 
    <h4>## Totals check</h4>
-   <p>Entries in section 6: 61 vomit · 33 cough · 15 sneeze · 1,155 meals · 71 medicine doses · 3 weights. Each equals its count in section 2.</p>
+   <p>Entries in section 6 by type: 61 vomit · 33 cough · 15 sneeze · 1,155 meals · 71 doses · 3 weights · 21 Noticed days = 1,359, the count above. Each type equals its all-time count in section 2.</p>
   </div>
   <div class="side">
    <ul>
-    <li><b>Counts first.</b> An assistant never has to recount a long list; the 2026 evidence says that's where models fail.</li>
-    <li><b>Each row self-contained.</b> Window, coverage and count on one line, so a model reading out of order can't detach a number from its scope.</li>
-    <li><b>"What it can't tell" is computed,</b> not boilerplate. It's the section an assistant most needs.</li>
-    <li><b>Definitions</b> come from the app's own constants; a new event type can't ship without one.</li>
-    <li><b>Zone on every row,</b> year on every date: long tables lose their header.</li>
-    <li><b>The entries table parses as data,</b> so an assistant that runs code can recompute anything from this one file.</li>
-    <li><b>Notes are fenced</b> and opt-in: text a person wrote is quoted, never mixed into the counts.</li>
+    <li><b>Recomputed, not copied.</b> Findings are run fresh when the file is made, so a vomit logged after the app's last card still leads.</li>
+    <li><b>Two stamps.</b> When it was made, and what the server had by then. A phone's unsynced entries are named.</li>
+    <li><b>Two denominators.</b> "Any entry" and "could show it", so a lapse in one sign can't hide behind a busy meal log.</li>
+    <li><b>No zero the app hides.</b> A sign never logged reads "none logged".</li>
+    <li><b>Eating has its own count,</b> with how many meals were rated.</li>
+    <li><b>Photo reads carry what they found,</b> never "no blood visible", which a model can add up into a clean bill.</li>
+    <li><b>"At least" off-diet,</b> because the count is a floor.</li>
+    <li><b>Offsets, not a city.</b> The zone is a UTC offset, on every instant.</li>
     <li><b>Never</b> a sentence addressed to the AI.</li>
    </ul>
   </div>
@@ -326,84 +308,70 @@ footer{font-size:13px;color:var(--soft)}
 </section>
 
 <section class="band" style="padding-top:0">
- <h2>§3 · R-2: where the reading rules live</h2>
- <p class="lede">You agreed the 2027 idea is shipping the rules for reading the data, not just the data. The catch: instructions written inside a file are the shape of a prompt injection, and assistants are built to ignore or flag them. So the rules go where instructions legitimately come from.</p>
- <div class="row">
-  <div class="opt" style="border-style:solid;border-color:var(--line)">
-   <span class="tag" style="color:var(--head)">current · (a) recommended</span>
-   <h3>Describe in the file, ask in the prompt, instruct only in a skill you install</h3>
-   <table class="cmp"><tr><th>Where</th><th>What it says</th></tr>
-    <tr><td>The file</td><td>"A day with no entries means nothing was logged; it does not mean she was well." Definitions and limits, stated as facts.</td></tr>
-    <tr><td>Your starter question</td><td>"Use the counts it gives… tell me what the record can't show." Your words, so the AI follows them.</td></tr>
-    <tr><td>Later: a skill you install</td><td>"Culprit record reader": the full reading rules, imperative, once assistants let people share skills.</td></tr></table>
-  </div>
-  <div class="opt">
-   <span class="tag">(b) option, drawn for the decision, not the current proposal</span>
-   <h3 style="color:var(--soft)">Rules to the AI at the top of the file</h3>
-   <div class="doc" style="font-size:12px;padding:14px;box-shadow:none">## Instructions for AI assistants<br>Do not recount entries; use section 2.<br>Never tell the owner the pet is fine…</div>
-   <p class="anno" style="margin-top:8px">Reads as an injection. Anthropic's docs say instructions inside content "may be ignored or flagged", and a well-built assistant warns the owner the file is trying to steer it.</p>
-  </div>
-  <div class="opt">
-   <span class="tag">(c) option, drawn for the decision, not the current proposal</span>
-   <h3 style="color:var(--soft)">No guidance beyond the counts</h3>
-   <p class="anno">The file stays a clean data dump with counts. Simplest; leaves the quiet-day trap and the intake trap to each assistant's defaults, which the October evidence shows fail both ways.</p>
-  </div>
- </div>
-</section>
-
-<section class="band" style="padding-top:0">
- <h2>§4 · R-1: one export at two depths, or two products</h2>
- <p class="lede">The account-wide export lives in Settings. In (a) it's the same export at its full depth; the AI file rides inside it unchanged as the README.</p>
+ <h2>§3 · Everything, in Settings › Your data</h2>
+ <p class="lede">The full data right: one pet or the whole account. It never leads with AI sharing, and says plainly what it carries.</p>
  <div class="row">
   <figure>
-   <span class="tag">current · (a) recommended</span>
+   <span class="tag">current</span>
    <div class="ph">
     <div class="sb"><span>9:41</span><span>●●● 5G</span></div>
     <div class="scr">
      <div class="hd"><div class="nm" style="font-size:22px">Your data</div></div>
      <div class="card">
-      <div class="t">Export</div>
-      <div class="d">Choose how much. Always free.</div>
-      <div class="set" style="border-top:1px solid var(--colorBorder)"><span><b>For your AI</b><small>One file per pet, laid out for an assistant</small></span><span style="color:var(--colorAction);font-weight:700">●</span></div>
-      <div class="set"><span><b>Everything</b><small>Adds photos, every AI read, saved vet reports, a spreadsheet of every table</small></span><span style="color:var(--colorBorderStrong)">○</span></div>
-      <div class="set" style="border:0"><span>Pets<small>Nyx, Biscuit</small></span><span class="chev">›</span></div>
-      <div class="b p">Export</div>
+      <div class="t">Everything</div>
+      <div class="d">A zip of every entry, photo, AI read, vet document and saved vet report, with a spreadsheet for each kind of record. Always free.</div>
+      <div class="set" style="border-top:1px solid var(--colorBorder)"><span>For<small>Nyx and Biscuit (the whole account)</small></span><span class="chev">›</span></div>
+      <div class="set" style="border:0"><span>It includes<small>your name and email, clinic names, and vet documents as the clinic printed them</small></span></div>
+      <div class="b p">Build the zip</div>
      </div>
      <div class="li">Delete account<span class="chev" style="margin-left:auto">›</span></div>
     </div>
    </div>
-   <figcaption><b>(a) One export, two depths.</b> One layout to keep honest; the data right arrives with the AI file. Everything takes a minute and arrives as a zip you save or share.</figcaption>
+   <figcaption><b>7 · Settings offers Everything only (GC-4).</b> The AI file is one pet per share, from that pet's page. Identifiers are named before anything is built.</figcaption>
   </figure>
-  <div class="opt">
-   <span class="tag">(b) option, drawn for the decision, not the current proposal</span>
-   <figure style="width:300px">
-    <div class="ph">
-     <div class="sb"><span>9:41</span><span>●●● 5G</span></div>
-     <div class="scr">
-      <div class="hd"><div class="nm" style="font-size:22px">Your data</div></div>
-      <div class="li">Download my data (CSV)<span class="chev" style="margin-left:auto">›</span></div>
-      <div class="li">Copy for your AI<span class="chev" style="margin-left:auto">›</span></div>
-      <div class="li">Delete account<span class="chev" style="margin-left:auto">›</span></div>
+
+  <figure>
+   <span class="tag">current</span>
+   <div class="ph">
+    <div class="sb"><span>9:43</span><span>●●● 5G</span></div>
+    <div class="scr">
+     <div class="hd"><div class="nm" style="font-size:22px">Your data</div></div>
+     <div class="card">
+      <div class="t">Everything is ready</div>
+      <div class="d">Nyx and Biscuit · 1.4 GB · deleted 24 hours after it was ready, at 9:43 AM tomorrow.</div>
+      <div class="b p">Download</div>
      </div>
+     <div class="li">Delete account<span class="chev" style="margin-left:auto">›</span></div>
     </div>
-   </figure>
-   <p class="anno" style="margin-top:8px"><b>Two products.</b> A short AI copy and a separate spreadsheet export. Two writers that drift, and the spreadsheet is the format assistants read worst.</p>
+   </div>
+   <figcaption><b>8 · Ready.</b> Built in the background on the server; downloaded with the owner's own sign-in; deleted on a timer. Building, expired and failed states are drawn in the build-ready round.</figcaption>
+  </figure>
+
+  <div style="flex:1 1 320px;max-width:420px">
+   <span class="tag">current</span>
+   <div class="tree">Culprit export · Dec 11 2026/
+  README.md           which pet is in which folder
+  Nyx/
+    README.md         the AI file, byte for byte
+    events.csv        deleted_at · counted_in_readme
+    meals.csv         source · owner_edited
+    photo_reads.csv   read_status · "a read is not
+                      a clearance"
+    …one per table
+    photos/           named by entry number
+    vet_documents/
+    vet_reports/      as saved (HTML or PDF)
+  Biscuit/
+    …
+  account/
+    consent.csv · legal.csv · reminders.csv</div>
+   <p class="anno" style="margin-top:10px">Every CSV marks deleted rows and says where each row came from. Whether rows you deleted are included is decided when this milestone starts (PMD-3).</p>
   </div>
-  <div class="opt">
-   <span class="tag">(c) option, drawn for the decision, not the current proposal</span>
-   <p class="anno"><b>Everything, always.</b> Every export is the full zip with photos. Simplest choice, heaviest file; sends photos and every note to an assistant by default, which Trust &amp; Safety and counsel asked us not to do.</p>
-  </div>
- </div>
- <div class="brief"><b>What "Everything" holds, beyond the AI file:</b>
-  <ul><li>A spreadsheet (CSV) for every table the owner's data lives in, with the same column names the file's definitions use.</li>
-  <li>Every photo, named by its entry number; vet documents; every saved vet report as a PDF.</li>
-  <li>Every automated photo read, each labelled as one photo's automated read; visit summaries; consent and legal history; reminder settings.</li>
-  <li>Built on the server, held for 24 hours, then deleted. Nothing about an export is kept but a log line: when, which depth, which pet.</li></ul>
  </div>
 </section>
 
 <section class="band" style="padding-top:0">
- <footer>Sample content is Nyx's record as of round 2 (Oct 30), with dates moved to Dec 11 and figures illustrative; a second pet, Biscuit, is invented. Copy is draft and gets a nyx-voice pass at build. Assistant icons and the chat are neutral placeholders, not any company's design. Phones use Culprit tokens from <code>docs/mockups/theme.css</code>; this round is exploratory, not build ready. Rounds 1 and 2: <code>docs/culprit-ask-or-mcp-mockups.html</code> (on PR #1341).</footer>
+ <footer>Sample content is Nyx's record as of round 2 (Oct 30), with dates moved to Dec 11 and figures illustrative; a second pet, Biscuit, is invented. Copy is draft and gets a nyx-voice pass in the build-ready round (A-3). Assistant icons and the chat are neutral placeholders, not any company's design. Phones use Culprit tokens from <code>docs/mockups/theme.css</code>; this round is exploratory, not build ready. Round 3 is in git at <code>5ad9c1b2</code>; rounds 1 and 2 are in <code>docs/culprit-ask-or-mcp-mockups.html</code>.</footer>
 </section>
 </body>
 </html>
