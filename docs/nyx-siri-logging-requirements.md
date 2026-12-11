@@ -1,6 +1,6 @@
 # Culprit Siri Logging — Requirements
 
-**Version:** 0.2 — **DRAFT, not build ready.** (0.2: every food type, not only treats, PM 2026-12-11.) D2, D3, D4, D6, D7 and D8 are provisional until the PM rules them on [CUL-3130](https://linear.app/projectnyx/issue/CUL-3130) | **Last Updated:** 2026-12-11 | **Project:** Siri logging: hands-free treats and doses (P-CUL-47)
+**Version:** 0.2 — **DRAFT, not build ready.** (0.2: every food type, not only treats, PM 2026-12-11.) D2, D3, D4, D6 and D7 are provisional (D8 ruled 2026-12-11) until the PM rules them on [CUL-3130](https://linear.app/projectnyx/issue/CUL-3130) | **Last Updated:** 2026-12-11 | **Project:** Siri logging: hands-free food, doses and symptoms (P-CUL-47)
 
 **Read with:** `docs/research/2026-12-siri-voice-logging.md` (the brief: platform, market, our record; frozen) · `docs/nyx-widget-requirements.md` (the App Group inbox, D2's no-garbage rule, V2-1) · `docs/nyx-beta-features-requirements.md` (the toggle: two gates, D5) · `docs/nyx-diet-trial-requirements.md` (a food's protein) · `docs/nyx-mixed-meals-requirements.md` (mixed bowls) · `docs/nyx-incident-screen-requirements.md` (what follows a vomit or stool log) · mock: `docs/culprit-siri-logging-mockups.html` (round 1, https://claude.ai/artifact/KStPHiUviAye1kED1fybzn)
 
@@ -10,7 +10,7 @@
 
 An owner says "Log a Greenie in Culprit" or "Log salmon kibble in Culprit," Siri answers "Logged a Greenie for Biscuit at 7:12 pm," and the food is on the record without the app ever opening. Any food in the owner's library works by name: meals, treats and everything else. The same works for a dose, a vomit and loose stool, and "Log Biscuit's dinner" logs the usual dinner. It runs from Siri, the Action Button or an NFC sticker. Siri never comments on what was logged; it confirms the write and stops. When Siri cannot tell which food, which pet or which medicine, it asks once from a short list, and it never guesses.
 
-It ships behind an experimental toggle on the Beta features page, on for the PM's account first. Nothing changes in the database. Six calls are the PM's (§0.2); the biggest is whether the voice phrases are in the App Store 1.2.0 binary at all (D6), because iOS shows an app's Siri phrases to every user whatever a toggle says.
+It ships behind an experimental toggle on the Beta features page, on for the PM's account first. Nothing changes in the database. Five calls are the PM's (§0.2); the biggest is whether the voice phrases are in the App Store 1.2.0 binary at all (D6), because iOS shows an app's Siri phrases to every user whatever a toggle says.
 
 ---
 
@@ -24,6 +24,7 @@ It ships behind an experimental toggle on the Beta features page, on for the PM'
 | **Sequencing** Spec now, ready to run; may run before the 1.2.0 submission (not decided) | 2026-12-11 PM, on CUL-3130 | The project's "not before 1.2.0" line is lifted. D6 decides what the submission binary carries. |
 | **Toggle** Behind an experimental per-account feature toggle | 2026-12-11 PM | §7. The existing Beta features program: server allowlist plus local opt-in. |
 | **Every food type** Siri logs any food in the owner's library by name: `meal`, `treat` and `other`, not only treats | 2026-12-11 PM | §2 S1, §3.2. D2 now governs every food; a mixed bowl is D8; spoken names are spike gate G8. |
+| **D8 = (a)** One food per voice log; a mixed bowl is logged in the app | 2026-12-11 PM | §3.2, §3.4, §8.3. Brief kept below for the record. |
 | **Multi-pet** Treats are sometimes for one dog, sometimes for all | 2026-12-11 PM | §3.1. Both shapes are needed; D7 picks how. |
 | **Doses** "Log a dose" logs the only running course; with several, Siri asks which, by drug name | 2026-12-11 PM | §3.3. Replaces the brief's dose-by-slot shape (medications store no structured dose times, only free-text `schedule_notes`) and its "no drug name through Siri" line. |
 | **Widget precedent** Capture belongs where the trigger names the event | 2026-08 PM, widget V2-1 | Voice names the event, so voice may write. |
@@ -55,7 +56,7 @@ It ships behind an experimental toggle on the Beta features page, on for the PM'
 *Options:* **(a) Ask once, "For which pet?", with "All of them" first for a treat; plus a "for everyone" phrase that skips the question (recommended:** the PM gives treats both ways, so any default is wrong part of the time, and a wrong pet poisons the trial record silently**)**; (b) default to the pets who got that treat last time, say their names, and rely on undo; (c) make the pet the phrase's parameter ("Log a treat for Biscuit") and ask which treat.
 *Consequence:* (a) adds one spoken question to every multi-pet log, the minimum that is honest (Principle 1 holds: the question is a closed list, never entry). (b) is fastest but wrong whenever the pattern changes. (c) moves the question to the treat, so D2's named-treat phrase is lost. A one-pet household never hears a pet question under any option. Mock: D7 band.
 
-**D8. A mixed bowl by voice** (scope and data, kept). New with the every-food ruling.
+**D8. A mixed bowl by voice** (scope and data, kept). New with the every-food ruling. **Ruled (a), PM 2026-12-11.**
 *Deciding:* what happens when the bowl holds two foods (kibble plus a topper), since a phrase can name only one.
 *Options:* **(a) One food per voice log; a mixed bowl is logged in the app, and the how-to says so (recommended:** two voice logs would write two meals where the app writes one mixed bowl, which bends intake and the trial's view of the bowl**)**; (b) the slot phrase ("Log Biscuit's dinner") logs the slot's usual bowl, mix included, which needs the learned-slot resolver to learn mixes; (c) a second voice food within a few minutes joins the first as one mixed bowl.
 *Consequence:* (a) leaves owners who mix every meal with the app for meals, and voice for treats and single foods. (b) adds a resolver change to PR-03, about one row. (c) is merge logic at ingest, and a mistimed second log silently changes a bowl.
@@ -77,7 +78,7 @@ It ships behind an experimental toggle on the Beta features page, on for the PM'
 
 The brief is the evidence: the platform in December 2026, the market and 3,161 reviews, our own record (55 treats in 120 days, on 41 of 142 pet-days; zero writes outside the app, ever). This spec is the build contract. It names each phrase, what it writes, what Siri says for success and for every failure, how undo works, how the toggle gates it, and what the app shows afterwards.
 
-**Not this project:** a mixed bowl in one phrase (D8); free speech ("Biscuit just threw up after dinner"); reading anything back over Siri ("When did Biscuit last eat?"); a Watch app; a Control Center control; Android.
+**Not this project:** a mixed bowl in one phrase (D8 (a)); free speech ("Biscuit just threw up after dinner"); reading anything back over Siri ("When did Biscuit last eat?"); a Watch app; a Control Center control; Android.
 
 ## 2. The phrase set
 
@@ -122,7 +123,7 @@ One rule governs all of it: **resolve silently when exactly one answer exists; a
 - "Log a treat" with no name: "Which treat? Greenie, chicken jerky or peanut butter." The three newest treats.
 - A spoken name not in the library: Siri's own "I didn't find that", then "Which one?" with the three newest foods. Never a new food created by voice.
 - A food name Siri can't match because it is a long product name ("Hydrolyzed Protein HA Chicken Flavor") is spike gate G8. Each food carries its full name plus shorter spoken forms (the name without the brand, the first two words) as synonyms. If that fails on a device, a "what you call it" field is a later schema row, not this project.
-- One food per log. A mixed bowl is D8.
+- One food per log. A mixed bowl is logged in the app (D8 (a)).
 - No foods yet: fail (§4.2, F3).
 
 ### 3.3 The dose (PM ruling)
@@ -139,7 +140,7 @@ One rule governs all of it: **resolve silently when exactly one answer exists; a
 - The slot is the learned slot (W4 resolution: recurring times over 14 days) nearest the time of the log, or the one the phrase names ("breakfast").
 - The food is that slot's named usual food; during an active diet trial, the trial food. This is the widget's D2 rule unchanged: only a named food is logged.
 - No learned slot, or a slot without a stable usual food: Siri asks "Which food?" from the three newest meal foods (D2 (a)). Only an empty library fails (§4.2, F3). Never a guessed food.
-- A slot whose usual bowl is a mix is a slot without a single usual food under D8 (a), so Siri asks.
+- A slot whose usual bowl is a mix has no single usual food (D8 (a)), so Siri asks.
 - Intake is never recorded. The meal is unrated, and the app's completion card picks it up on the next open. **A voice meal never says "ate it all".**
 
 ## 4. What Siri says
@@ -271,7 +272,7 @@ One card on the existing shelf (§7). Below the switch, a line that opens the ho
 A page under Settings, reached from the beta card and from Settings → Logging:
 
 - The phrases, written with the owner's own foods ("Log salmon kibble in Culprit", "Log a Greenie in Culprit"), from the same index.
-- One line on mixed bowls, per D8 (under (a): "A bowl with two foods is logged in the app.").
+- One line on mixed bowls (D8 (a)): "A bowl with two foods is logged in the app."
 - The Action Button: one sentence and a link to iPhone Settings.
 - An NFC sticker on the treat jar: three steps in the Shortcuts app, with "Ask Before Running" off.
 - A plain note: "Siri hears your pets' names, your foods and, for a dose, the medicine's name." (Wording follows D4.)
@@ -329,7 +330,7 @@ And a dated note at the foot of `docs/logging-capture-discovery.md` (frozen): "2
 
 1. Each of S1 to S6 writes exactly the record in §2, with `logged_via = 'intent'`, the right pet, and `occurredAt` in UTC.
 2. Every case in §3 resolves as written: no question when one answer exists; one closed question when several do; a spoken failure when none does.
-3. No intent can write an unnamed food, a guessed meal food, a mixed bowl (under D8 (a)), an intake rating, or a dose without a course.
+3. No intent can write an unnamed food, a guessed meal food, a mixed bowl, an intake rating, or a dose without a course.
 4. Every §4.2 failure is spoken; nothing fails silently; nothing partial is written.
 5. Undo removes every record of the log, before and after ingest, by soft delete.
 6. With the toggle off, every phrase answers F1 and writes nothing.
