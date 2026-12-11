@@ -1222,22 +1222,40 @@ describe('loadTrialPredicateFacts — an unpaired vehicle dose (CUL-2921)', () =
       Promise.resolve(real.prepare(sql).all(...params)),
   });
 
-  /** The doses, in the report's source shape (`TrialDoseSource`): one per vehicle,
-   *  the two non-vehicle answers, and a pill pocket paired to a trial-diet meal. */
-  const DOSES: Array<{ eventId: string; day: string; howGiven: string | null; paired: string | null }> = [
+  type DoseRow = {
+    eventId: string;
+    day: string;
+    howGiven: string | null;
+    paired: string | null;
+    adherence?: string | null;
+  };
+
+  /** The doses, in the report's source shape (`TrialDoseSource`): one per vehicle, the
+   *  non-vehicle answers, every adherence value, a pairing to a removed meal and a pill
+   *  pocket paired to a trial-diet meal. */
+  const DOSES: DoseRow[] = [
     { eventId: 'dose-pocket', day: '03', howGiven: 'in_pill_pocket', paired: null },
     { eventId: 'dose-treat', day: '04', howGiven: 'in_treat', paired: null },
     { eventId: 'dose-food', day: '05', howGiven: 'in_food', paired: null },
     { eventId: 'dose-direct', day: '06', howGiven: 'direct', paired: null },
     { eventId: 'dose-unsaid', day: '07', howGiven: null, paired: null },
     { eventId: 'dose-linked', day: '08', howGiven: 'in_pill_pocket', paired: 'meal-08' },
+    { eventId: 'dose-other', day: '09', howGiven: 'other', paired: null },
+    { eventId: 'dose-removed-meal', day: '10', howGiven: 'in_pill_pocket', paired: 'meal-gone' },
+    { eventId: 'dose-missed', day: '11', howGiven: 'in_treat', paired: null, adherence: 'missed' },
+    { eventId: 'dose-refused', day: '11', howGiven: 'in_food', paired: null, adherence: 'refused' },
+    { eventId: 'dose-partial', day: '12', howGiven: 'in_food', paired: null, adherence: 'partial' },
+    { eventId: 'dose-unrated', day: '12', howGiven: 'in_pill_pocket', paired: null, adherence: null },
   ];
-  const VEHICLE_DOSES = ['dose-food', 'dose-pocket', 'dose-treat'];
+  const adherenceOf = (d: DoseRow) => (d.adherence === undefined ? 'given' : d.adherence);
 
-  function record() {
+  function record(doses: readonly DoseRow[]) {
     const db = freshDb();
     addTrial(db, { id: 'trial-1', status: 'active', started_at: '2026-10-01', food_item_id: 'f-kib' });
     addFood(db, 'f-kib', 'RC', 'Duck kibble');
+    // Light the antigen arm: a primary diet with a known protein, so no reason but the
+    // doses can withhold the all-clear (a dark arm withholds it whatever the doses are).
+    db.prepare('UPDATE food_items_cache SET primary_protein = ? WHERE id = ?').run('duck', 'f-kib');
     db.prepare(
       'INSERT INTO diet_trial_foods (id, diet_trial_id, food_item_id, role, food_label, allowed_from, allowed_until) VALUES (?,?,?,?,?,?,?)',
     ).run('tf-kib', 'trial-1', 'f-kib', 'primary_diet', 'RC Duck kibble', '2026-10-01', null);
@@ -1248,19 +1266,22 @@ describe('loadTrialPredicateFacts — an unpaired vehicle dose (CUL-2921)', () =
       addEvent(db, `meal-${day}`, `2026-10-${day}T12:50:00Z`);
       addMeal(db, `meal-${day}`, 'f-kib', 'finished');
     }
-    for (const d of DOSES) {
+    // A duplicate of Oct 10's meal, removed (CUL-1917's shape).
+    addEvent(db, 'meal-gone', '2026-10-10T12:50:30Z', '2026-10-10T13:30:00Z');
+    addMeal(db, 'meal-gone', 'f-kib', 'finished');
+    for (const d of doses) {
       addEvent(db, d.eventId, `2026-10-${d.day}T12:51:00Z`);
       db.prepare(
         `INSERT INTO medication_administrations
            (id, event_id, pet_id, medication_item_id, adherence, paired_event_id, how_given)
          VALUES (?,?,?,?,?,?,?)`,
-      ).run(`d-${d.eventId}`, d.eventId, PET, 'mi-1', 'given', d.paired, d.howGiven);
+      ).run(`d-${d.eventId}`, d.eventId, PET, 'mi-1', adherenceOf(d), d.paired, d.howGiven);
     }
     return db;
   }
 
-  async function load() {
-    const db = record();
+  async function load(doses: readonly DoseRow[] = DOSES) {
+    const db = record(doses);
     jest.resetModules();
     jest.doMock('./db', () => ({ getDb: () => asyncAdapter(db) }));
     jest.doMock('./analytics', () => ({
@@ -1295,44 +1316,61 @@ describe('loadTrialPredicateFacts — an unpaired vehicle dose (CUL-2921)', () =
     return { facts: out!.facts!, input: input! };
   }
 
-  it('counts an unpaired pill-pocket, treat or food dose, and only those', async () => {
-    const { facts } = await load();
-    expect(facts.oralRoute.map((x) => x.eventId).sort()).toEqual(VEHICLE_DOSES);
-    for (const x of facts.oralRoute) expect(x.trigger).toBe('food_vehicle');
-    // An oral-route exposure withholds the all-clear (one of its five reasons).
-    const real = jest.requireActual('./dietTrial') as typeof import('./dietTrial');
-    expect(real.mayClaimAllMatched(facts)).toBe(false);
-  });
+  const real = () => jest.requireActual('./dietTrial') as typeof import('./dietTrial');
+  const byId = <T extends { eventId: string }>(xs: readonly T[]) =>
+    [...xs].sort((a, b) => a.eventId.localeCompare(b.eventId));
 
-  it('a pill pocket paired to a trial-diet meal stays on-list and is not counted twice', async () => {
+  it('counts an unpaired pill-pocket, treat or food dose', async () => {
     const { facts } = await load();
     const ids = facts.oralRoute.map((x) => x.eventId);
-    expect(ids).not.toContain('dose-linked');
-    expect(ids.filter((id) => id === 'dose-pocket')).toHaveLength(1);
+    for (const id of ['dose-pocket', 'dose-treat', 'dose-food', 'dose-partial', 'dose-unrated']) {
+      expect(ids).toContain(id);
+      expect(facts.oralRoute.find((x) => x.eventId === id)?.trigger).toBe('food_vehicle');
+    }
+    // Given directly, or a dose that did not go in, carried nothing with it.
+    for (const id of ['dose-direct', 'dose-missed', 'dose-refused']) expect(ids).not.toContain(id);
+  });
+
+  // The control: the same record with only a dose given directly keeps the all-clear,
+  // so the withholding below is the vehicle doses' doing and not a dark arm's.
+  it('withholds the all-clear for a vehicle dose, and only then', async () => {
+    const vehicle = await load([DOSES[0]]);
+    expect(vehicle.facts.oralRoute.map((x) => x.eventId)).toEqual(['dose-pocket']);
+    expect(real().mayClaimAllMatched(vehicle.facts)).toBe(false);
+    const direct = await load([DOSES[3]]);
+    expect(direct.facts.oralRoute).toEqual([]);
+    expect(real().mayClaimAllMatched(direct.facts)).toBe(true);
+  });
+
+  it('counts each dose at most once', async () => {
+    const { facts } = await load();
+    const ids = facts.oralRoute.map((x) => x.eventId);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it('matches the report row for row', async () => {
     const { facts, input } = await load();
-    const real = jest.requireActual('./dietTrial') as typeof import('./dietTrial');
     // The report's doses, built the way `generate-report/trial.ts` `mapDoses` builds
-    // them: the paired meal resolved from live events, `howGiven` passed through.
-    const reportDoses = DOSES.map((d) => ({
-      eventId: d.eventId,
-      occurredAt: `2026-10-${d.day}T12:51:00Z`,
-      drugLabel: 'prednisolone',
-      form: 'tablet',
-      pairedEventId: d.paired,
-      adherence: 'given',
-      howGiven: d.howGiven,
-      vehicleFoodItemId: d.paired ? 'f-kib' : null,
-      vehicleFoodKey: d.paired ? real.trialFoodKey('RC', 'Duck kibble') : null,
-    }));
-    const report = real.computeTrialFacts({ ...input, doses: reportDoses });
-    const byId = <T extends { eventId: string }>(xs: readonly T[]) =>
-      [...xs].sort((a, b) => a.eventId.localeCompare(b.eventId));
+    // them: the paired meal resolved from LIVE events only, `howGiven` passed through.
+    const liveMeals = new Set(Array.from({ length: 12 }, (_, i) => `meal-${String(i + 1).padStart(2, '0')}`));
+    const reportDoses = DOSES.map((d) => {
+      const vehicle = d.paired !== null && liveMeals.has(d.paired);
+      return {
+        eventId: d.eventId,
+        occurredAt: `2026-10-${d.day}T12:51:00Z`,
+        drugLabel: 'prednisolone',
+        form: 'tablet',
+        pairedEventId: d.paired,
+        adherence: adherenceOf(d),
+        howGiven: d.howGiven,
+        vehicleFoodItemId: vehicle ? 'f-kib' : null,
+        vehicleFoodKey: vehicle ? real().trialFoodKey('RC', 'Duck kibble') : null,
+      };
+    });
+    const report = real().computeTrialFacts({ ...input, doses: reportDoses });
     expect(byId(facts.oralRoute)).toEqual(byId(report.oralRoute));
     expect(facts.exposures).toEqual(report.exposures);
-    expect(real.mayClaimAllMatched(facts)).toBe(real.mayClaimAllMatched(report));
+    expect(real().mayClaimAllMatched(facts)).toBe(real().mayClaimAllMatched(report));
     // The doses themselves agree on every field the predicate reads.
     expect(byId(input.doses ?? [])).toEqual(byId(reportDoses));
   });
