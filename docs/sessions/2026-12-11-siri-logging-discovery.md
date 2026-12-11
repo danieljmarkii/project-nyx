@@ -29,6 +29,12 @@ The brief is `docs/research/2026-12-siri-voice-logging.md`. In short:
 
 The widget spec's intents line (Tier 2), a dated note on the July capture discovery, and the October landscape's Everkin Siri claim. All in the brief's §8.
 
+## Widened: what is next-gen here
+
+The PM asked what AI changes about the core problem. The answer given in session: the next step is the record drafting itself and the owner confirming, ranked camera-roll drafting first, an in-app "say what happened" parser second, passive sensors third, general assistants last; treats stay a physical one-press problem. The PM asked for depth on camera-roll drafting, technical and owner-facing.
+
+Second pass: two more isolated lanes (technical; UX precedents) and a read of our own photo record. The brief is `docs/research/2026-12-camera-roll-drafting.md`; the exploratory mock is `docs/culprit-camera-roll-drafts-mockups.html` (https://claude.ai/artifact/5JUvbnnmGyNTFPeW1aEYWc). Headlines: 98 of 109 logged vomits carry a photo, 16 of the 72 timed ones were logged an hour or more after it; Full Photos access and scan-on-open are the honest model; the on-device classifier is the risk, and the PM's own labelled photos make a one-row spike that measures it. Found along the way: `exifDateToISO` reads a naive EXIF time as phone-local, noted on [CUL-1149](https://linear.app/projectnyx/issue/CUL-1149).
+
 ## Outcome
 
 Shipped via the session's PR. The decision round is on [CUL-3115](https://linear.app/projectnyx/issue/CUL-3115).

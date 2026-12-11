@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Culprit camera roll drafts</title>
+<meta name="claude:search" content="Exploratory mock round for a pet health app feature that notices new photos of vomit or stool in the phone's camera roll and offers one-tap draft logs. Phone frames show the Today row, the review sheet, the opt-in and settings states, and side-by-side options for where drafts sit and how the photo is shown. Also called photo drafts or camera roll suggestions.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="mock-round" content="exploratory">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="mockups/theme.css">
+<style>
+/* VOICE: calm product studio, clinical restraint; the phones are the subject.
+   IDEA: a design review wall: rows of phone frames pinned under a ruling ledger.
+   PICTURE: the current flow, three phones, first on the page.
+   COLOUR and TYPE: page chrome in quiet teal-grey; phones use only Culprit tokens (mockups/theme.css). Geist body, Newsreader titles.
+   LAYOUT: ledger, then bands of phone rows that wrap; options sit in labelled amber boxes. */
+:root{color-scheme:light dark;--bg:light-dark(#F4F7F6,#0C1211);--panel:light-dark(#FFFFFF,#131B19);--ink:light-dark(#16211F,#E9F0ED);--soft:light-dark(#4A5754,#A7B4B0);--line:light-dark(#E2E9E6,#253029);--acc:light-dark(#068A78,#2ED3B9);--amber:light-dark(#9A6A00,#E2AC49);--amberT:light-dark(#F6EED9,#2E2612)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1,h2{font-family:Newsreader,Georgia,serif;font-weight:500;line-height:1.08;text-wrap:balance;margin:0 0 10px}
+h1{font-size:clamp(32px,4.4vw,48px)}h2{font-size:clamp(24px,2.6vw,32px);margin-top:8px}
+p.lede{color:var(--soft);max-width:68ch;margin:0 0 18px}
+.ledger{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 28px;font-size:14px}
+.ledger b{display:block;font-size:13px;color:var(--acc);font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:22px}
+figure{margin:0;width:300px;flex:0 1 300px}
+figcaption{font-size:13px;color:var(--soft);margin-top:10px;max-width:300px}
+figcaption b{color:var(--ink);font-weight:600}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:light-dark(#E4F4F1,#12312C);color:var(--acc);margin-bottom:8px}
+.opt{background:var(--amberT);border-radius:18px;padding:10px;flex:0 1 320px}
+.opt .tag{background:transparent;color:var(--amber);padding:0}
+.opt figure{width:300px}
+/* phone: app tokens only */
+.ph{width:300px;height:600px;border-radius:38px;border:8px solid #1b1f1e;background:var(--colorSurfaceSubtle);overflow:hidden;position:relative;font-family:Geist,system-ui,sans-serif;color:var(--colorTextPrimary);box-shadow:0 10px 30px rgba(10,20,18,.12)}
+.sb{height:30px;display:flex;justify-content:space-between;padding:8px 20px 0;font-size:11px;font-weight:600}
+.scr{padding:6px 16px}
+.hd{display:flex;justify-content:space-between;align-items:center;margin:4px 0 12px}
+.hd .nm{font-family:Newsreader,serif;font-size:24px}
+.av{width:30px;height:30px;border-radius:999px;background:var(--colorAccentLight);color:var(--colorAccentInk);display:grid;place-items:center;font-size:12px;font-weight:600}
+.sig{background:var(--colorSurface);border-radius:var(--radiusMedium);box-shadow:var(--shadow-card);padding:14px;margin-bottom:12px}
+.sig .k{font-size:11px;color:var(--colorTextTertiary);font-weight:500}
+.sig .t{font-family:Newsreader,serif;font-size:17px;line-height:1.25;margin-top:4px}
+.lbl{font-size:12px;color:var(--colorTextTertiary);font-weight:500;margin:14px 0 6px}
+.li{display:flex;gap:10px;align-items:center;background:var(--colorSurface);border-radius:12px;padding:10px 12px;margin-bottom:6px;font-size:13px}
+.li .s{color:var(--colorTextTertiary);font-size:12px;margin-left:auto;white-space:nowrap}
+.gl{width:28px;height:28px;border-radius:999px;display:grid;place-items:center;flex:none}
+.gl.sym{background:var(--colorEventSymptomLight);color:var(--colorEventSymptomInk)}
+.gl.meal{background:var(--colorEventMealLight);color:var(--colorAccentInk)}
+.gl.ph2{background:var(--colorAccentLight);color:var(--colorAccentInk)}
+.draft{border:1.5px dashed var(--colorAccentSoft);background:var(--colorSurface)}
+.draft .go{margin-left:auto;color:var(--colorAccentInk);font-weight:600;font-size:12px;white-space:nowrap}
+.strip{background:var(--colorAccentLight);color:var(--colorAccentInk);border-radius:12px;padding:9px 12px;font-size:12.5px;display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--colorSurface);border-radius:22px 22px 0 0;padding:10px 16px 18px;box-shadow:0 -6px 24px rgba(0,0,0,.12)}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.28)}
+.grab{width:36px;height:4px;border-radius:9px;background:var(--colorBorderStrong);margin:0 auto 10px}
+.sh-t{font-family:Newsreader,serif;font-size:19px;margin:0 0 2px}
+.sh-s{font-size:12px;color:var(--colorTextTertiary);margin-bottom:10px}
+.card{border:1px solid var(--colorBorder);border-radius:14px;padding:10px;margin-bottom:10px}
+.cov{height:92px;border-radius:10px;display:grid;place-items:center;text-align:center;font-size:11.5px;color:var(--colorTextSecondary);background:repeating-linear-gradient(135deg,var(--colorSurfaceSubtle) 0 8px,#EDEDED 8px 16px)}
+.blur{height:92px;border-radius:10px;background:radial-gradient(circle at 35% 45%,#c9b48f,transparent 45%),radial-gradient(circle at 65% 60%,#a98d64,transparent 40%),#ddd4c4;filter:blur(6px)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 6px}
+.chip{font-size:12px;padding:5px 10px;border-radius:999px;border:1px solid var(--colorBorder);color:var(--colorTextSecondary)}
+.chip.on{background:var(--colorEventSymptomLight);border-color:var(--colorEventSymptomBorder);color:var(--colorEventSymptomInk);font-weight:600}
+.meta{font-size:12px;color:var(--colorTextSecondary);display:flex;justify-content:space-between;gap:8px}
+.btns{display:flex;gap:8px;margin-top:8px}
+.b{flex:1;text-align:center;font-size:13px;font-weight:600;padding:9px 0;border-radius:10px}
+.b.p{background:var(--colorAccentInk);color:#fff}.b.q{background:var(--colorSurfaceSubtle);color:var(--colorTextSecondary)}
+.note{font-size:11px;color:var(--colorTextTertiary);margin-top:6px}
+.prime{padding:40px 22px 0;text-align:left}
+.prime h3{font-family:Newsreader,serif;font-weight:500;font-size:24px;line-height:1.15;margin:14px 0 10px}
+.prime p{font-size:13.5px;color:var(--colorTextSecondary);margin:0 0 10px}
+.prime ul{padding-left:18px;font-size:13px;color:var(--colorTextSecondary);margin:0 0 14px}
+.set{background:var(--colorSurface);border-radius:12px;padding:12px;font-size:13px;margin-bottom:8px}
+.set .r{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.tg{width:38px;height:22px;border-radius:999px;background:var(--colorAccent);position:relative;flex:none}
+.tg::after{content:"";position:absolute;right:2px;top:2px;width:18px;height:18px;border-radius:999px;background:#fff}
+.tg.off{background:var(--colorBorderStrong)}.tg.off::after{right:auto;left:2px}
+.set .d{font-size:12px;color:var(--colorTextTertiary);margin-top:6px}
+.set .a{font-size:12px;color:var(--colorAccentInk);font-weight:600;margin-top:6px}
+footer{font-size:13px;color:var(--soft)}
+@media(max-width:600px){figure,.opt figure{width:100%;flex-basis:100%}.opt{flex-basis:100%}.ph{margin:0 auto}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="vom" viewBox="0 0 24 24"><path d="M5 9c2-3 5-4 7-4s5 1 7 4M8 13c0 3 2 6 4 6s4-3 4-6c0-1.5-1.8-2.5-4-2.5S8 11.5 8 13z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+ <symbol id="cam" viewBox="0 0 24 24"><path d="M4 8h3l2-2h6l2 2h3v11H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+ <symbol id="bowl" viewBox="0 0 24 24"><path d="M3 11h18a9 6 0 0 1-18 0zM8 8c1-1 3-1 4 0s3 1 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+ <symbol id="eye" viewBox="0 0 24 24"><path d="M3 12s3-6 9-6 9 6 9 6-3 6-9 6-9-6-9-6zM4 4l16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+</svg>
+
+<section class="band">
+ <span class="tag">Exploratory round 1 · CUL-3115 · 2026-12-11</span>
+ <h1>Camera roll drafts: the photo you already took becomes the log</h1>
+ <p class="lede">Culprit notices new photos that look like vomit or stool, on the phone, and offers a one-tap draft the next time the app opens. Nothing is logged or sent anywhere until the owner taps Log it. Evidence: <code>docs/research/2026-12-camera-roll-drafting.md</code>.</p>
+ <div class="ledger">
+  <div><b>Current proposal</b>One quiet row in Today, a review sheet with the photo covered, honest time from the photo, merge into an existing log.</div>
+  <div><b>Drawn for decision D3</b>Where drafts sit: Today row, a strip above Today, or a sheet on open.</div>
+  <div><b>Drawn for decision D4</b>The picture outside the sheet: glyph only, blurred, or the plain photo behind a tap.</div>
+  <div><b>Team calls on the page</b>Opt-in after the first manual photo attach; 48-hour window; no push; bowl photos left out of v1.</div>
+ </div>
+</section>
+
+<section class="band" style="padding-top:0">
+ <h2>The flow</h2>
+ <div class="row" id="flow"></div>
+</section>
+
+<section class="band" style="padding-top:0">
+ <h2>D3. Where drafts sit</h2>
+ <p class="lede">Options drawn for the decision. The first is the current proposal; the boxed ones are not.</p>
+ <div class="row" id="d3"></div>
+</section>
+
+<section class="band" style="padding-top:0">
+ <h2>D4. The picture outside the review sheet</h2>
+ <p class="lede">Home is seen by whoever is next to the owner. Inside the sheet the photo is always covered until tapped.</p>
+ <div class="row" id="d4"></div>
+</section>
+
+<section class="band" style="padding-top:0">
+ <h2>Opt-in and states</h2>
+ <div class="row" id="states"></div>
+</section>
+
+<section class="band" style="padding-top:0">
+ <footer>Sample content: a dog named Biscuit, times invented. Copy is draft and gets a nyx-voice pass at build. Phones use Culprit tokens from <code>docs/mockups/theme.css</code>; this round is exploratory, not build ready.</footer>
+</section>
+
+<script>
+{
+const g=(id,c)=>`<span class="gl ${c}"><svg width="16" height="16"><use href="#${id}"/></svg></span>`;
+const sb=`<div class="sb"><span>7:41</span><span>●●● ▮</span></div>`;
+const head=`<div class="hd"><span class="nm">Today</span><span class="av">Bi</span></div>`;
+const signal=`<div class="sig"><div class="k">Biscuit · Signal</div><div class="t">Two vomits this week, both within 20 minutes of a meal.</div></div>`;
+const logged=`<div class="li">${g('bowl','meal')}Breakfast<span class="s">7:05 am</span></div>`;
+const draftRow=(t,c='draft')=>`<div class="li ${c}">${g('cam','ph2')}${t}<span class="go">Review</span></div>`;
+const phone=(inner)=>`<div class="ph">${sb}${inner}</div>`;
+const today=(extra,top='')=>`<div class="scr">${head}${top}${signal}<div class="lbl">Today</div>${extra}${logged}</div>`;
+const fig=(cap,p,tag='')=>`<figure>${tag?`<span class="tag">${tag}</span>`:''}${p}<figcaption>${cap}</figcaption></figure>`;
+const opt=(label,cap,p)=>`<div class="opt"><span class="tag">${label}</span>${fig(cap,p)}</div>`;
+const cover=`<div class="cov"><div><svg width="18" height="18"><use href="#eye"/></svg><br>Photo · 3:12 pm<br>Tap to show</div></div>`;
+const draftCard=(pic,chips,meta,btns,note='')=>`<div class="card">${pic}<div class="chips">${chips}</div><div class="meta">${meta}</div><div class="btns">${btns}</div>${note}</div>`;
+const typeChips=`<span class="chip on">Vomit</span><span class="chip">Stool</span><span class="chip">Something else</span>`;
+const sheet=(body)=>`<div class="scr" style="filter:saturate(.7)">${head}${signal}</div><div class="scrim"></div><div class="sheet"><div class="grab"></div>${body}</div>`;
+const reviewBody=`<p class="sh-t">Photos that might be Biscuit's</p><div class="sh-s">Found on this phone. Nothing is logged until you tap Log it.</div>
+ ${draftCard(cover,typeChips,`<span>3:12 pm · from the photo</span><span>Biscuit ▾</span>`,`<span class="b p">Log it</span><span class="b q">Not this</span>`,`<div class="note">Culprit's AI will read this photo after you log it.</div>`)}
+ <div class="card"><div class="meta"><span>A second photo, 3:19 pm</span><span>Biscuit</span></div><div class="btns"><span class="b p">Add to the 3:12 pm vomit</span></div></div>`;
+
+document.getElementById('flow').innerHTML=[
+ fig('<b>1. Today, on open.</b> One row with the camera glyph and a count. No picture, no badge, no push. It sits with Today\'s logs, below the Signal, and leaves when answered.',phone(today(draftRow('2 photos from this afternoon. Log them?'))),'current'),
+ fig('<b>2. The review sheet.</b> One draft per episode. Photo covered until tapped; the top guess selected; time printed as "from the photo"; pet defaults to the active pet. A second photo within 30 minutes offers to join the first.',phone(sheet(reviewBody)),'current'),
+ fig('<b>3. After Log it.</b> The draft becomes an ordinary log that says where it came from. The per-incident read follows the usual consent rules.',phone(today(`<div class="li">${g('vom','sym')}Vomit<span class="s">3:12 pm · from a photo</span></div>`)),'current')
+].join('');
+
+document.getElementById('d3').innerHTML=[
+ fig('<b>(a) A row in Today.</b> Principle 3\'s one-tap confirmation; it waits quietly.',phone(today(draftRow('2 photos from this afternoon. Log them?'))),'current proposal'),
+ opt('Option (b), drawn for the decision','<b>(b) A strip above Today.</b> More visible; it sits above the Signal, which no capture row has done before.',phone(today('',`<div class="strip"><svg width="16" height="16"><use href="#cam"/></svg>2 photos might be Biscuit's. Review</div>`))),
+ opt('Option (c), drawn for the decision','<b>(c) A sheet on open.</b> Fastest to answer, and the pattern a Ramp reviewer called interrupting "every action I\'m taking".',phone(sheet(reviewBody)))
+].join('');
+
+const homeRow=(pic)=>`<div class="li draft" style="align-items:center">${pic}<span>Vomit? 3:12 pm</span><span class="go">Review</span></div>`;
+document.getElementById('d4').innerHTML=[
+ fig('<b>(a) Glyph only.</b> Nothing to see over a shoulder.',phone(today(homeRow(g('cam','ph2')))),'current proposal'),
+ opt('Option (b), drawn for the decision','<b>(b) A blurred thumbnail.</b> Says "a photo" at a glance; colour still shows through.',phone(today(homeRow(`<span class="gl" style="overflow:hidden;border-radius:8px"><span class="blur" style="display:block;width:28px;height:28px"></span></span>`)))),
+ opt('Option (c), drawn for the decision','<b>(c) The plain photo, behind a tap.</b> Most informative, least kind on a shared screen.',phone(today(homeRow(`<span class="gl" style="background:#cfc3ac;border-radius:8px"></span>`))))
+].join('');
+
+const prime=`<div class="prime"><span class="gl ph2" style="width:44px;height:44px"><svg width="22" height="22"><use href="#cam"/></svg></span><h3>Log from the photos you already take</h3><p>Culprit can notice new photos of vomit or stool and offer to log them for you.</p><ul><li>It looks on your phone. Photos are not uploaded to look.</li><li>Nothing is logged or sent until you tap Log it.</li><li>Turn it off any time in Settings.</li></ul><div class="btns"><span class="b p">Continue</span></div><div class="btns"><span class="b q">Not now</span></div><p class="note" style="margin-top:10px">Next, iPhone asks to allow full photo access. This needs it; logging by hand never does.</p></div>`;
+const attach=`<div class="scr">${head}<div class="li">${g('vom','sym')}Vomit<span class="s">just now · 1 photo</span></div><div class="strip" style="margin-top:8px">Culprit can notice photos like this one so you don't log them twice. <b style="margin-left:auto">How</b></div>${signal}</div>`;
+const settings=`<div class="scr"><div class="hd"><span class="nm">Photos</span></div>
+ <div class="set"><div class="r"><span>Notice new photos</span><span class="tg"></span></div><div class="d">Vomit and stool photos from the last 48 hours, checked on this phone when you open Culprit.</div></div>
+ <div class="set"><div class="r"><span>Suggest stool photos</span><span class="tg"></span></div></div>
+ <div class="lbl">If you chose limited access</div>
+ <div class="set"><div class="r"><span>Notice new photos</span><span class="tg off"></span></div><div class="d">Needs full photo access. You can still add photos to any log.</div><div class="a">Change in iPhone Settings</div></div>
+ <div class="lbl">On an older iPhone</div>
+ <div class="set"><div class="r"><span>Notice new photos</span><span class="tg off"></span></div><div class="d">Needs an iPhone with Apple Intelligence.</div></div></div>`;
+document.getElementById('states').innerHTML=[
+ fig('<b>The offer.</b> Shown once, the first time the owner attaches a photo by hand. Never in onboarding.',phone(attach),'team call'),
+ fig('<b>Priming, before Apple\'s prompt.</b> Says what is read, where, and what never happens without a tap.',phone(prime),'current'),
+ fig('<b>Settings and the quiet states.</b> On, limited access, and phones without Apple Intelligence (decision D2).',phone(settings),'current')
+].join('');
+}
+</script>
+</body>
+</html>
