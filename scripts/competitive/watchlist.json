@@ -1,0 +1,911 @@
+{
+  "note": "Watchlist for the competitive snapshot (scripts/competitive/snapshot-cli.ts). US App Store ids only. `lane` names the December 2026 research lane that recorded the product. Add a rival here when a pass finds one; never add our own app.",
+  "apps": [
+    {
+      "name": "11pets",
+      "id": 1232470530,
+      "lane": "M2"
+    },
+    {
+      "name": "Airvet for Pet Parents",
+      "id": 1448478595,
+      "lane": "M3"
+    },
+    {
+      "name": "Allergy Log: Intolerance Diary",
+      "id": 6738300083,
+      "lane": "M6"
+    },
+    {
+      "name": "AllTails Care: Pet Log Tracker",
+      "id": 6737822424,
+      "lane": "M6"
+    },
+    {
+      "name": "AlphaTrak",
+      "id": 6443684500,
+      "lane": "M3"
+    },
+    {
+      "name": "Amaeru: Dog & Cat Diary",
+      "id": 6769683155,
+      "lane": "M1"
+    },
+    {
+      "name": "Barkwell",
+      "id": 6776345175,
+      "lane": "M1"
+    },
+    {
+      "name": "Beagly: Pet Food Scanner",
+      "id": 6833544135,
+      "lane": "M1"
+    },
+    {
+      "name": "Bearable - Symptom Tracker",
+      "id": 1482581097,
+      "lane": "M1"
+    },
+    {
+      "name": "BooBoo Buddy",
+      "id": 6757439053,
+      "lane": "M2"
+    },
+    {
+      "name": "Booply",
+      "id": 6824658509,
+      "lane": "M2"
+    },
+    {
+      "name": "Bridge Pet Health",
+      "id": 6828239668,
+      "lane": "M2"
+    },
+    {
+      "name": "Cat Food & Vomit Tracker",
+      "id": 6760874055,
+      "lane": "M1"
+    },
+    {
+      "name": "Cat360",
+      "id": 6761681633,
+      "lane": "M2"
+    },
+    {
+      "name": "Catwise",
+      "id": 6758862706,
+      "lane": "M2"
+    },
+    {
+      "name": "Chewy - Pet Care & Pharmacy",
+      "id": 1149449468,
+      "lane": "M3"
+    },
+    {
+      "name": "Chronicat: Cat Health Tracker",
+      "id": 6816118706,
+      "lane": "M6"
+    },
+    {
+      "name": "CompanAIn",
+      "id": 6747678727,
+      "lane": "M2"
+    },
+    {
+      "name": "Cosmi Dog Feeding Tracker",
+      "id": 6837894495,
+      "lane": "M1"
+    },
+    {
+      "name": "CoVet - Veterinary CoPilot",
+      "id": 6474273908,
+      "lane": "M3"
+    },
+    {
+      "name": "Critter Chart: Pet Health Log",
+      "id": 6818260801,
+      "lane": "M2"
+    },
+    {
+      "name": "CULLPRIT - Deduction Puzzles",
+      "id": 6814499079,
+      "lane": "M6"
+    },
+    {
+      "name": "CULPRIT",
+      "id": 6448399003,
+      "lane": "M6"
+    },
+    {
+      "name": "Culprit: Acne Trigger Finder",
+      "id": 6774243376,
+      "lane": "M1"
+    },
+    {
+      "name": "Culprit: Daily Mystery Game",
+      "id": 6802933996,
+      "lane": "M6"
+    },
+    {
+      "name": "Culprit: Pattern Finder",
+      "id": 6763222521,
+      "lane": "M1"
+    },
+    {
+      "name": "Culprit: Skincare Diary",
+      "id": 6783813841,
+      "lane": "M1"
+    },
+    {
+      "name": "Digestly: Food Allergy Diary",
+      "id": 6817486156,
+      "lane": "M1"
+    },
+    {
+      "name": "Digitail - Smarter Pet Care",
+      "id": 1473042508,
+      "lane": "M3"
+    },
+    {
+      "name": "Dog Better",
+      "id": 6817146618,
+      "lane": "M1"
+    },
+    {
+      "name": "Dog Care Assistant AI - MyDog",
+      "id": 6800336611,
+      "lane": "M1"
+    },
+    {
+      "name": "Dog Food Check",
+      "id": 6836507313,
+      "lane": "M1"
+    },
+    {
+      "name": "DogCat",
+      "id": 1551003273,
+      "lane": "M2"
+    },
+    {
+      "name": "DogLog",
+      "id": 1229529595,
+      "lane": "M2"
+    },
+    {
+      "name": "DogMD",
+      "id": 6759178584,
+      "lane": "M2"
+    },
+    {
+      "name": "DogNote",
+      "id": 1527756855,
+      "lane": "M2"
+    },
+    {
+      "name": "DogPulse: Dog Health & Med Log",
+      "id": 6824267981,
+      "lane": "M1"
+    },
+    {
+      "name": "Dr. Meow",
+      "id": 6782707242,
+      "lane": "M2"
+    },
+    {
+      "name": "Dr.Tail",
+      "id": 1591575192,
+      "lane": "M2"
+    },
+    {
+      "name": "Dutch Vet - Online vet 24/7",
+      "id": 6745529739,
+      "lane": "M3"
+    },
+    {
+      "name": "Everwell: Health Tracker",
+      "id": 6477316510,
+      "lane": "M6"
+    },
+    {
+      "name": "Every Wag",
+      "id": 6747091313,
+      "lane": "M2"
+    },
+    {
+      "name": "FarminaGenius",
+      "id": 1519252874,
+      "lane": "M4"
+    },
+    {
+      "name": "Fi",
+      "id": 1438036784,
+      "lane": "M4"
+    },
+    {
+      "name": "Find Culprit - Mystery puzzle",
+      "id": 1504231986,
+      "lane": "M6"
+    },
+    {
+      "name": "Find The Culprit",
+      "id": 1603222659,
+      "lane": "M6"
+    },
+    {
+      "name": "FitFido",
+      "id": 6760243353,
+      "lane": "M1"
+    },
+    {
+      "name": "Food Allergy Tracker - Lergy",
+      "id": 6760373418,
+      "lane": "M1"
+    },
+    {
+      "name": "Food Symptom Detective",
+      "id": 6760271034,
+      "lane": "M1"
+    },
+    {
+      "name": "Furbo",
+      "id": 999707163,
+      "lane": "M4"
+    },
+    {
+      "name": "Goodest",
+      "id": 6824940815,
+      "lane": "M2"
+    },
+    {
+      "name": "Hau",
+      "id": 6797011878,
+      "lane": "M2"
+    },
+    {
+      "name": "Healthy Pet Connect",
+      "id": 6474350805,
+      "lane": "M3"
+    },
+    {
+      "name": "Hoomanely",
+      "id": 6479221078,
+      "lane": "M6"
+    },
+    {
+      "name": "IDEXX Vello",
+      "id": 6471983227,
+      "lane": "M3"
+    },
+    {
+      "name": "iKnowMyCat",
+      "id": 6701986806,
+      "lane": "M1"
+    },
+    {
+      "name": "Intol4Pets Animal Food Allergy",
+      "id": 6459450304,
+      "lane": "M1"
+    },
+    {
+      "name": "Invoxia for DocuPet",
+      "id": 6648773198,
+      "lane": "M4"
+    },
+    {
+      "name": "Joii",
+      "id": 1436958921,
+      "lane": "M2"
+    },
+    {
+      "name": "K9 Cookbook: Homemade Dog Food",
+      "id": 6818381372,
+      "lane": "M1"
+    },
+    {
+      "name": "KittyPal",
+      "id": 6809156270,
+      "lane": "M1"
+    },
+    {
+      "name": "KoruIn: Food & Symptom Tracker",
+      "id": 6756243511,
+      "lane": "M6"
+    },
+    {
+      "name": "KOTrol - Cat's health Journal",
+      "id": 6763902585,
+      "lane": "M1"
+    },
+    {
+      "name": "Kovan",
+      "id": 6762416438,
+      "lane": "M2"
+    },
+    {
+      "name": "Lapka",
+      "id": 6813030153,
+      "lane": "M2"
+    },
+    {
+      "name": "Little Paws: Pet Journal",
+      "id": 6822516922,
+      "lane": "M1"
+    },
+    {
+      "name": "LittlePetApp",
+      "id": 6790611066,
+      "lane": "M1"
+    },
+    {
+      "name": "Luccy: Pet Care & Vet Reports",
+      "id": 6743310046,
+      "lane": "M6"
+    },
+    {
+      "name": "Mamapaw pet check",
+      "id": 6760563312,
+      "lane": "M1"
+    },
+    {
+      "name": "Maven: 24/7 Pet Care",
+      "id": 1635378840,
+      "lane": "M4"
+    },
+    {
+      "name": "Meal Time For Pets",
+      "id": 1523239569,
+      "lane": "M2"
+    },
+    {
+      "name": "Modern Animal",
+      "id": 1458555809,
+      "lane": "M3"
+    },
+    {
+      "name": "Monash FODMAP Diet",
+      "id": 586149216,
+      "lane": "M1"
+    },
+    {
+      "name": "Murder Sudoku: Cozy Culprits",
+      "id": 6789290128,
+      "lane": "M6"
+    },
+    {
+      "name": "My Little Lupo",
+      "id": 6759678645,
+      "lane": "M1"
+    },
+    {
+      "name": "MyPetID",
+      "id": 6814711909,
+      "lane": "M2"
+    },
+    {
+      "name": "myPurina",
+      "id": 1658539065,
+      "lane": "M4"
+    },
+    {
+      "name": "mySymptoms Food Diary & IBS",
+      "id": 405231632,
+      "lane": "M1"
+    },
+    {
+      "name": "myVCA",
+      "id": 1172429469,
+      "lane": "M3"
+    },
+    {
+      "name": "nuzlo",
+      "id": 6755413014,
+      "lane": "M2"
+    },
+    {
+      "name": "Ollie",
+      "id": 1614301164,
+      "lane": "M4"
+    },
+    {
+      "name": "Otto: Your Pet's App",
+      "id": 1622613509,
+      "lane": "M3"
+    },
+    {
+      "name": "Paw Relief",
+      "id": 6757600850,
+      "lane": "M1"
+    },
+    {
+      "name": "Pawbably: Dog Allergy Scanner",
+      "id": 6761328543,
+      "lane": "M1"
+    },
+    {
+      "name": "PawChart",
+      "id": 6758589104,
+      "lane": "M2"
+    },
+    {
+      "name": "PawCheck: Animal Health & Food",
+      "id": 6757938882,
+      "lane": "M1"
+    },
+    {
+      "name": "Pawlaris: Pet Food Scanner",
+      "id": 6791094403,
+      "lane": "M1"
+    },
+    {
+      "name": "Pawlio",
+      "id": 6802189189,
+      "lane": "V-M2"
+    },
+    {
+      "name": "PawMD",
+      "id": 6751971689,
+      "lane": "M2"
+    },
+    {
+      "name": "PawNouri: Homemade Dog Food",
+      "id": 6780498264,
+      "lane": "M1"
+    },
+    {
+      "name": "Pawp: 24/7 Vet & Pet Care",
+      "id": 1594794194,
+      "lane": "M3"
+    },
+    {
+      "name": "PawRelief Tracker",
+      "id": 6761960965,
+      "lane": "M1"
+    },
+    {
+      "name": "Paws and Patterns",
+      "id": 6758968514,
+      "lane": "M1"
+    },
+    {
+      "name": "Pawsitive: Pet Health Tracker",
+      "id": 6759310183,
+      "lane": "M1"
+    },
+    {
+      "name": "PawSkin",
+      "id": 6762316899,
+      "lane": "M1"
+    },
+    {
+      "name": "PawSolids: Cat & Dog Training",
+      "id": 6760619350,
+      "lane": "M1"
+    },
+    {
+      "name": "Pawtient AI",
+      "id": 6756168872,
+      "lane": "M2"
+    },
+    {
+      "name": "Pawtio",
+      "id": 6791683099,
+      "lane": "M2"
+    },
+    {
+      "name": "PawTriage: Pet Symptoms",
+      "id": 6776353336,
+      "lane": "M1"
+    },
+    {
+      "name": "PawTrial",
+      "id": 6793021377,
+      "lane": "M1"
+    },
+    {
+      "name": "PawVitals",
+      "id": 6787036531,
+      "lane": "M2"
+    },
+    {
+      "name": "Perfect Poop Challenge",
+      "id": 6477729595,
+      "lane": "M6"
+    },
+    {
+      "name": "Pet Care Tracker Log: Everkin",
+      "id": 6751292489,
+      "lane": "M1"
+    },
+    {
+      "name": "Pet Check AI",
+      "id": 6749246922,
+      "lane": "M2"
+    },
+    {
+      "name": "Pet Health & Vaccine Tracker",
+      "id": 6737129774,
+      "lane": "M2"
+    },
+    {
+      "name": "Petalife",
+      "id": 6748324822,
+      "lane": "M2"
+    },
+    {
+      "name": "PetCare AI",
+      "id": 6775739913,
+      "lane": "M2"
+    },
+    {
+      "name": "PetCheck : Dog & Cat Health",
+      "id": 6816435543,
+      "lane": "M2"
+    },
+    {
+      "name": "Petco",
+      "id": 1368715736,
+      "lane": "M3"
+    },
+    {
+      "name": "Petcube",
+      "id": 720151500,
+      "lane": "M4"
+    },
+    {
+      "name": "PetDesk",
+      "id": 631377773,
+      "lane": "M2"
+    },
+    {
+      "name": "PetDesk Scribe",
+      "id": 6738145140,
+      "lane": "M3"
+    },
+    {
+      "name": "Petfetti",
+      "id": 6471319447,
+      "lane": "M2"
+    },
+    {
+      "name": "Pethls: Pet Care & Food Scan",
+      "id": 6763381663,
+      "lane": "M1"
+    },
+    {
+      "name": "PetHubble: Pet Health Records",
+      "id": 6808660462,
+      "lane": "M1"
+    },
+    {
+      "name": "Petivity Dog Tracker",
+      "id": 6752275763,
+      "lane": "M4"
+    },
+    {
+      "name": "Petivity: Smart Cat Health",
+      "id": 1500596230,
+      "lane": "M4"
+    },
+    {
+      "name": "PETKIT",
+      "id": 994053492,
+      "lane": "M4"
+    },
+    {
+      "name": "Petlibro",
+      "id": 1586120661,
+      "lane": "M4"
+    },
+    {
+      "name": "Petlog",
+      "id": 6777201030,
+      "lane": "M2"
+    },
+    {
+      "name": "PetLog",
+      "id": 6747721421,
+      "lane": "M2"
+    },
+    {
+      "name": "PetLog",
+      "id": 6756508276,
+      "lane": "M2"
+    },
+    {
+      "name": "PetLog - Pet Tracker",
+      "id": 6759348549,
+      "lane": "M2"
+    },
+    {
+      "name": "PetMeds",
+      "id": 1195712445,
+      "lane": "M3"
+    },
+    {
+      "name": "PetNutriPal",
+      "id": 6758894597,
+      "lane": "M1"
+    },
+    {
+      "name": "PetPace Health",
+      "id": 1639544096,
+      "lane": "M4"
+    },
+    {
+      "name": "PetPage",
+      "id": 6443568264,
+      "lane": "M3"
+    },
+    {
+      "name": "PetRoot: Pet Food Scanner",
+      "id": 6793643416,
+      "lane": "M1"
+    },
+    {
+      "name": "Pets Food – Pet Health Tracker",
+      "id": 6742744386,
+      "lane": "M1"
+    },
+    {
+      "name": "PetSage",
+      "id": 6760517275,
+      "lane": "V-M2"
+    },
+    {
+      "name": "PetSmart",
+      "id": 1175467091,
+      "lane": "M3"
+    },
+    {
+      "name": "PickyCat",
+      "id": 6798067059,
+      "lane": "M1"
+    },
+    {
+      "name": "Pumpkin Health",
+      "id": 6752793189,
+      "lane": "M2"
+    },
+    {
+      "name": "Pup Tracker",
+      "id": 6826747896,
+      "lane": "M1"
+    },
+    {
+      "name": "PupGut — Dog Health",
+      "id": 6764790348,
+      "lane": "M1"
+    },
+    {
+      "name": "Puplytics: Dog Poop Tracker",
+      "id": 6767871361,
+      "lane": "M1"
+    },
+    {
+      "name": "Purr & Wag: Cozy Pet Diary",
+      "id": 6813292425,
+      "lane": "M1"
+    },
+    {
+      "name": "Purrla",
+      "id": 6742116156,
+      "lane": "M2"
+    },
+    {
+      "name": "Purrlyze: Cat Health Tracker",
+      "id": 6835338837,
+      "lane": "M1"
+    },
+    {
+      "name": "Rootsy",
+      "id": 6761250136,
+      "lane": "M2"
+    },
+    {
+      "name": "SavvyPet: Pet Health Records",
+      "id": 6809627818,
+      "lane": "M2"
+    },
+    {
+      "name": "ScribbleVet – the AI Scribe",
+      "id": 6461720107,
+      "lane": "M3"
+    },
+    {
+      "name": "Scribenote",
+      "id": 6738748386,
+      "lane": "M3"
+    },
+    {
+      "name": "Sereno",
+      "id": 6776119195,
+      "lane": "M2"
+    },
+    {
+      "name": "Sirrius",
+      "id": 6760633823,
+      "lane": "M2"
+    },
+    {
+      "name": "Small Door",
+      "id": 1479720592,
+      "lane": "M3"
+    },
+    {
+      "name": "Sniffr Pack",
+      "id": 6775519852,
+      "lane": "M1"
+    },
+    {
+      "name": "Sure Petcare",
+      "id": 1036175339,
+      "lane": "M4"
+    },
+    {
+      "name": "Sure Petcare - Animo",
+      "id": 1318123810,
+      "lane": "M4"
+    },
+    {
+      "name": "Tails: Dog Walk & Poop Tracker",
+      "id": 6751291846,
+      "lane": "M6"
+    },
+    {
+      "name": "Talli",
+      "id": 6818637362,
+      "lane": "M2"
+    },
+    {
+      "name": "TELUS Health MyPet",
+      "id": 1610392294,
+      "lane": "M6"
+    },
+    {
+      "name": "Tend & Mend: Calm",
+      "id": 6762703094,
+      "lane": "M1"
+    },
+    {
+      "name": "Tend & Mend: Canine",
+      "id": 6761289493,
+      "lane": "M1"
+    },
+    {
+      "name": "The Pack by Zoetis",
+      "id": 1633459819,
+      "lane": "M4"
+    },
+    {
+      "name": "Thrive Pet Healthcare",
+      "id": 1481473756,
+      "lane": "M3"
+    },
+    {
+      "name": "Tractive GPS",
+      "id": 921588809,
+      "lane": "M4"
+    },
+    {
+      "name": "Vet2Pet",
+      "id": 6473753859,
+      "lane": "M3"
+    },
+    {
+      "name": "Vetara",
+      "id": 6775695043,
+      "lane": "M2"
+    },
+    {
+      "name": "VetBasic",
+      "id": 6741678633,
+      "lane": "M2"
+    },
+    {
+      "name": "VetGPT",
+      "id": 6757766151,
+      "lane": "M2"
+    },
+    {
+      "name": "VetRec",
+      "id": 6503432800,
+      "lane": "M3"
+    },
+    {
+      "name": "Vetster – Online Vets 24/7",
+      "id": 1551831515,
+      "lane": "M3"
+    },
+    {
+      "name": "Vetster for Vets",
+      "id": 1608373477,
+      "lane": "M3"
+    },
+    {
+      "name": "Vetta: Healthy Food Scanner",
+      "id": 6798060522,
+      "lane": "M1"
+    },
+    {
+      "name": "Virbac DailyDerma Monitoring",
+      "id": 1633198174,
+      "lane": "M4"
+    },
+    {
+      "name": "VitusVet Pet Medical Records",
+      "id": 955252538,
+      "lane": "M3"
+    },
+    {
+      "name": "Voyage",
+      "id": 6748588390,
+      "lane": "M2"
+    },
+    {
+      "name": "WagLog: Puppy & Dog Tracker",
+      "id": 6839046953,
+      "lane": "M1"
+    },
+    {
+      "name": "WagWatch",
+      "id": 6787262395,
+      "lane": "M1"
+    },
+    {
+      "name": "Whisker",
+      "id": 1475805212,
+      "lane": "M4"
+    },
+    {
+      "name": "Who is the culprit?",
+      "id": 6814802398,
+      "lane": "M6"
+    },
+    {
+      "name": "Wonderdog",
+      "id": 6802365685,
+      "lane": "M2"
+    },
+    {
+      "name": "WoofLog: Dog Health Diary",
+      "id": 6760972616,
+      "lane": "M6"
+    },
+    {
+      "name": "Zavro",
+      "id": 6778914431,
+      "lane": "M2"
+    }
+  ],
+  "terms": [
+    "pet health tracker",
+    "dog health tracker",
+    "cat health tracker",
+    "track symptoms",
+    "symptom diary",
+    "stool tracker",
+    "dog poop tracker",
+    "pet medication tracker",
+    "elimination diet",
+    "elimination diet dog",
+    "food trial",
+    "dog food trial",
+    "food trial dog",
+    "dog allergy",
+    "dog food sensitivity",
+    "novel protein",
+    "hydrolyzed",
+    "cat vomiting",
+    "cat vomiting tracker",
+    "dog itch",
+    "vet report",
+    "find triggers",
+    "pet symptom tracker",
+    "culprit",
+    "dog diet trial",
+    "cat food tracker",
+    "pet diary",
+    "pet log",
+    "ai vet"
+  ]
+}
