@@ -35,6 +35,12 @@ The PM asked what AI changes about the core problem. The answer given in session
 
 Second pass: two more isolated lanes (technical; UX precedents) and a read of our own photo record. The brief is `docs/research/2026-12-camera-roll-drafting.md`; the exploratory mock is `docs/culprit-camera-roll-drafts-mockups.html` (https://claude.ai/artifact/5JUvbnnmGyNTFPeW1aEYWc). Headlines: 98 of 109 logged vomits carry a photo, 16 of the 72 timed ones were logged an hour or more after it; Full Photos access and scan-on-open are the honest model; the on-device classifier is the risk, and the PM's own labelled photos make a one-row spike that measures it. Found along the way: `exifDateToISO` reads a naive EXIF time as phone-local, noted on [CUL-1149](https://linear.app/projectnyx/issue/CUL-1149).
 
+## Into Linear, and the artifact branding
+
+The PM asked for both ideas as projects, which rules D1 for each. 📸 *Camera-roll drafts: the photo is already taken* holds five rows ([CUL-3124](https://linear.app/projectnyx/issue/CUL-3124) to [CUL-3128](https://linear.app/projectnyx/issue/CUL-3128)); 🎙️ *Siri logging: hands-free treats and doses* holds four ([CUL-3129](https://linear.app/projectnyx/issue/CUL-3129), [CUL-3130](https://linear.app/projectnyx/issue/CUL-3130), [CUL-3132](https://linear.app/projectnyx/issue/CUL-3132), [CUL-3133](https://linear.app/projectnyx/issue/CUL-3133)) with the free-speech trip-wire parked as [CUL-3131](https://linear.app/projectnyx/issue/CUL-3131). Each starts with a spike on the PM's phone after the 1.2.0 submission. Forecasts moved one row each for a spec row (and the camera-roll migration); the remaining kept rulings sit on each project's PR-02.
+
+The PM disliked the green artifacts. Cause: the house mock template sets a teal page accent, copied on top of the app's teal. The camera-roll mock now wears Culprit night chrome, and its phones use indigo for controls per the brand's action-colour rule; republished to the same URL. A rule in `.claude/rules/docs.md` makes night chrome the default, paid for by trimming two citations in the same file.
+
 ## Outcome
 
 Shipped via the session's PR. The decision round is on [CUL-3115](https://linear.app/projectnyx/issue/CUL-3115).

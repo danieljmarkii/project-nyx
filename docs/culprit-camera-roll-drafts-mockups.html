@@ -11,30 +11,31 @@
 <link rel="stylesheet" href="mockups/theme.css">
 <style>
 /* VOICE: calm product studio, clinical restraint; the phones are the subject.
-   IDEA: a design review wall: rows of phone frames pinned under a ruling ledger.
+   IDEA: a design review wall at night: rows of phone frames pinned under a ruling ledger.
    PICTURE: the current flow, three phones, first on the page.
-   COLOUR and TYPE: page chrome in quiet teal-grey; phones use only Culprit tokens (mockups/theme.css). Geist body, Newsreader titles.
-   LAYOUT: ledger, then bands of phone rows that wrap; options sit in labelled amber boxes. */
-:root{color-scheme:light dark;--bg:light-dark(#F4F7F6,#0C1211);--panel:light-dark(#FFFFFF,#131B19);--ink:light-dark(#16211F,#E9F0ED);--soft:light-dark(#4A5754,#A7B4B0);--line:light-dark(#E2E9E6,#253029);--acc:light-dark(#068A78,#2ED3B9);--amber:light-dark(#9A6A00,#E2AC49);--amberT:light-dark(#F6EED9,#2E2612)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+   COLOUR and TYPE: page chrome is Culprit night (colorBrandNight ground with the aurora, text on night, moonlight headlines);
+   never a teal or green chrome. Phones keep the light app as it ships. Geist body, Newsreader titles.
+   LAYOUT: ledger, then bands of phone rows that wrap; options sit in labelled elevated boxes. */
+:root{color-scheme:dark;--bg:var(--colorBrandNight);--panel:var(--colorBrandNightElevated);--ink:var(--colorTextOnNight);--soft:var(--colorTextOnNightMuted);--faint:var(--colorTextOnNightFaint);--line:var(--colorBorderOnNight);--head:var(--colorMoonlight)}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+body{margin:0;background:radial-gradient(1100px 620px at 12% -8%,var(--colorAuroraViolet),transparent 62%),radial-gradient(900px 560px at 96% 4%,var(--colorAuroraTeal),transparent 60%),radial-gradient(1200px 800px at 50% 110%,var(--colorAuroraIndigo),transparent 70%),var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
 .band{padding:clamp(28px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
-h1,h2{font-family:Newsreader,Georgia,serif;font-weight:500;line-height:1.08;text-wrap:balance;margin:0 0 10px}
+h1,h2{font-family:Newsreader,Georgia,serif;font-weight:500;line-height:1.08;text-wrap:balance;margin:0 0 10px;color:var(--head)}
 h1{font-size:clamp(32px,4.4vw,48px)}h2{font-size:clamp(24px,2.6vw,32px);margin-top:8px}
 p.lede{color:var(--soft);max-width:68ch;margin:0 0 18px}
-.ledger{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 28px;font-size:14px}
-.ledger b{display:block;font-size:13px;color:var(--acc);font-weight:600}
+code{font-size:.9em;color:var(--ink);background:rgba(196,190,255,.08);padding:1px 5px;border-radius:5px}
+.ledger{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 28px;font-size:14px;color:var(--soft)}
+.ledger b{display:block;font-size:13px;color:var(--head);font-weight:600;margin-bottom:2px}
 .row{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:22px}
 figure{margin:0;width:300px;flex:0 1 300px}
 figcaption{font-size:13px;color:var(--soft);margin-top:10px;max-width:300px}
 figcaption b{color:var(--ink);font-weight:600}
-.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:light-dark(#E4F4F1,#12312C);color:var(--acc);margin-bottom:8px}
-.opt{background:var(--amberT);border-radius:18px;padding:10px;flex:0 1 320px}
-.opt .tag{background:transparent;color:var(--amber);padding:0}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;background:rgba(242,238,228,.10);border:1px solid var(--line);color:var(--head);margin-bottom:8px}
+.opt{background:var(--panel);border:1px dashed rgba(196,190,255,.34);border-radius:18px;padding:10px;flex:0 1 320px}
+.opt .tag{background:transparent;border:0;color:var(--faint);padding:0}
 .opt figure{width:300px}
 /* phone: app tokens only */
-.ph{width:300px;height:600px;border-radius:38px;border:8px solid #1b1f1e;background:var(--colorSurfaceSubtle);overflow:hidden;position:relative;font-family:Geist,system-ui,sans-serif;color:var(--colorTextPrimary);box-shadow:0 10px 30px rgba(10,20,18,.12)}
+.ph{color-scheme:light;width:300px;height:600px;border-radius:38px;border:8px solid #0A0920;background:var(--colorSurfaceSubtle);overflow:hidden;position:relative;font-family:Geist,system-ui,sans-serif;color:var(--colorTextPrimary);box-shadow:0 14px 40px rgba(0,0,0,.45)}
 .sb{height:30px;display:flex;justify-content:space-between;padding:8px 20px 0;font-size:11px;font-weight:600}
 .scr{padding:6px 16px}
 .hd{display:flex;justify-content:space-between;align-items:center;margin:4px 0 12px}
@@ -49,10 +50,10 @@ figcaption b{color:var(--ink);font-weight:600}
 .gl{width:28px;height:28px;border-radius:999px;display:grid;place-items:center;flex:none}
 .gl.sym{background:var(--colorEventSymptomLight);color:var(--colorEventSymptomInk)}
 .gl.meal{background:var(--colorEventMealLight);color:var(--colorAccentInk)}
-.gl.ph2{background:var(--colorAccentLight);color:var(--colorAccentInk)}
-.draft{border:1.5px dashed var(--colorAccentSoft);background:var(--colorSurface)}
-.draft .go{margin-left:auto;color:var(--colorAccentInk);font-weight:600;font-size:12px;white-space:nowrap}
-.strip{background:var(--colorAccentLight);color:var(--colorAccentInk);border-radius:12px;padding:9px 12px;font-size:12.5px;display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.gl.ph2{background:var(--colorSurfaceSubtle);color:var(--colorAction)}
+.draft{border:1.5px dashed var(--colorBorderStrong);background:var(--colorSurface)}
+.draft .go{margin-left:auto;color:var(--colorAction);font-weight:600;font-size:12px;white-space:nowrap}
+.strip{background:var(--colorSurface);border:1px solid var(--colorBorder);color:var(--colorTextSecondary);border-radius:12px;padding:9px 12px;font-size:12.5px;display:flex;gap:8px;align-items:center;margin-bottom:12px}
 .sheet{position:absolute;left:0;right:0;bottom:0;background:var(--colorSurface);border-radius:22px 22px 0 0;padding:10px 16px 18px;box-shadow:0 -6px 24px rgba(0,0,0,.12)}
 .scrim{position:absolute;inset:0;background:rgba(0,0,0,.28)}
 .grab{width:36px;height:4px;border-radius:9px;background:var(--colorBorderStrong);margin:0 auto 10px}
@@ -67,7 +68,7 @@ figcaption b{color:var(--ink);font-weight:600}
 .meta{font-size:12px;color:var(--colorTextSecondary);display:flex;justify-content:space-between;gap:8px}
 .btns{display:flex;gap:8px;margin-top:8px}
 .b{flex:1;text-align:center;font-size:13px;font-weight:600;padding:9px 0;border-radius:10px}
-.b.p{background:var(--colorAccentInk);color:#fff}.b.q{background:var(--colorSurfaceSubtle);color:var(--colorTextSecondary)}
+.b.p{background:var(--colorAction);color:#fff}.b.q{background:var(--colorSurfaceSubtle);color:var(--colorTextSecondary)}
 .note{font-size:11px;color:var(--colorTextTertiary);margin-top:6px}
 .prime{padding:40px 22px 0;text-align:left}
 .prime h3{font-family:Newsreader,serif;font-weight:500;font-size:24px;line-height:1.15;margin:14px 0 10px}
@@ -75,11 +76,11 @@ figcaption b{color:var(--ink);font-weight:600}
 .prime ul{padding-left:18px;font-size:13px;color:var(--colorTextSecondary);margin:0 0 14px}
 .set{background:var(--colorSurface);border-radius:12px;padding:12px;font-size:13px;margin-bottom:8px}
 .set .r{display:flex;justify-content:space-between;align-items:center;gap:10px}
-.tg{width:38px;height:22px;border-radius:999px;background:var(--colorAccent);position:relative;flex:none}
+.tg{width:38px;height:22px;border-radius:999px;background:var(--colorAction);position:relative;flex:none}
 .tg::after{content:"";position:absolute;right:2px;top:2px;width:18px;height:18px;border-radius:999px;background:#fff}
 .tg.off{background:var(--colorBorderStrong)}.tg.off::after{right:auto;left:2px}
 .set .d{font-size:12px;color:var(--colorTextTertiary);margin-top:6px}
-.set .a{font-size:12px;color:var(--colorAccentInk);font-weight:600;margin-top:6px}
+.set .a{font-size:12px;color:var(--colorAction);font-weight:600;margin-top:6px}
 footer{font-size:13px;color:var(--soft)}
 @media(max-width:600px){figure,.opt figure{width:100%;flex-basis:100%}.opt{flex-basis:100%}.ph{margin:0 auto}}
 </style>
@@ -127,7 +128,7 @@ footer{font-size:13px;color:var(--soft)}
 </section>
 
 <section class="band" style="padding-top:0">
- <footer>Sample content: a dog named Biscuit, times invented. Copy is draft and gets a nyx-voice pass at build. Phones use Culprit tokens from <code>docs/mockups/theme.css</code>; this round is exploratory, not build ready.</footer>
+ <footer>Sample content: a dog named Biscuit, times invented. Copy is draft and gets a nyx-voice pass at build. Phones use Culprit tokens from <code>docs/mockups/theme.css</code>; this round is exploratory, not build ready. The page chrome is Culprit night; the phones show the light app as it ships.</footer>
 </section>
 
 <script>
@@ -170,7 +171,7 @@ document.getElementById('d4').innerHTML=[
 ].join('');
 
 const prime=`<div class="prime"><span class="gl ph2" style="width:44px;height:44px"><svg width="22" height="22"><use href="#cam"/></svg></span><h3>Log from the photos you already take</h3><p>Culprit can notice new photos of vomit or stool and offer to log them for you.</p><ul><li>It looks on your phone. Photos are not uploaded to look.</li><li>Nothing is logged or sent until you tap Log it.</li><li>Turn it off any time in Settings.</li></ul><div class="btns"><span class="b p">Continue</span></div><div class="btns"><span class="b q">Not now</span></div><p class="note" style="margin-top:10px">Next, iPhone asks to allow full photo access. This needs it; logging by hand never does.</p></div>`;
-const attach=`<div class="scr">${head}<div class="li">${g('vom','sym')}Vomit<span class="s">just now · 1 photo</span></div><div class="strip" style="margin-top:8px">Culprit can notice photos like this one so you don't log them twice. <b style="margin-left:auto">How</b></div>${signal}</div>`;
+const attach=`<div class="scr">${head}<div class="li">${g('vom','sym')}Vomit<span class="s">just now · 1 photo</span></div><div class="strip" style="margin-top:8px">Culprit can notice photos like this one so you don't log them twice. <b style="margin-left:auto;color:var(--colorAction)">How</b></div>${signal}</div>`;
 const settings=`<div class="scr"><div class="hd"><span class="nm">Photos</span></div>
  <div class="set"><div class="r"><span>Notice new photos</span><span class="tg"></span></div><div class="d">Vomit and stool photos from the last 48 hours, checked on this phone when you open Culprit.</div></div>
  <div class="set"><div class="r"><span>Suggest stool photos</span><span class="tg"></span></div></div>
