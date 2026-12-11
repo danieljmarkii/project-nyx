@@ -529,3 +529,50 @@ Deno.test('CUL-3108 — the same incomplete bowl read and unread are two rows, n
     'Chicken* · list not read; another food missing from the record',
   ])
 })
+
+// ── CUL-3120: a food "also off the list" counts toward its row's completeness and the floor ──
+// A bowl of read chicken (rung: protein not in the trial diet) beside a food with no protein on file
+// (rung: not on the list): two off-diet foods on two verdicts. The row names the second as "also off
+// the list"; its protein set must not read complete, and both floors must say so.
+const CHICKEN_LIST = { ingredientsNotes: 'Chicken, chicken broth, rice', extractionConfidence: { proteins: 0.9 } }
+const alsoOffBowl = (mystery: ReportMealComponent) =>
+  mixMeal('2026-06-20', [{ ...part(CHICKEN, 0.5), ...CHICKEN_LIST }, mystery], { time: '18:00:00' })
+
+Deno.test('CUL-3120 — read chicken beside an also-off-list food with no protein: incomplete set, gap and both floors', () => {
+  const events = [...dailyTrial(), alsoOffBowl(mysteryPart(0.5))]
+  const snap = assembleReport(trialInput(events))
+  const row = snap.provenance.confounders.find((c) => c.eventId === events[events.length - 1].id)
+  assert.ok(row, 'the bowl is in appendix C')
+  assert.equal(row!.foodLabel, 'Fancy Chicken Pâté; also off the list: Acme Mystery Stew, in a mixed bowl', 'the second food sits on another verdict')
+  assert.equal(row!.proteinSet.complete, false, 'the also-off-list food is unread, so the bowl’s set is not complete')
+  assert.deepEqual(row!.proteinGaps, ['no_protein'])
+  // The list and the tally stay on the named food until the tally question is ruled.
+  assert.deepEqual(row!.proteinSet.proteins, ['chicken'])
+  assert.equal(snap.proteinTimeline.packagedUnread, 1)
+  assert.equal(snap.proteinTimeline.packagedNoProtein, 1)
+  const html = renderReport(snap)
+  const rows = rowsOf(html, 'Fancy Chicken Pâté; also off the list')
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].protein, 'Chicken* · a second food in the same bowl has no protein on file', 'never a bare, complete Chicken*')
+  assert.match(
+    appendixC(html),
+    /1 of 1 off-diet feeding involved a food whose ingredient panel was never captured .*that feeding included a food with no protein on file at all/,
+    'appendix C’s floor sentence',
+  )
+  assert.match(plain(html), /these bands are a floor/, 'page 1’s floor clause')
+})
+
+Deno.test('CUL-3120 — the same bowl with the also-off-list food read stays complete and prints no floor', () => {
+  // A soy food read with confidence: on the not-on-the-list rung beside the chicken, its list complete.
+  const SOY_OTHER = { foodItemId: 'f-soy2', brand: 'Acme', productName: 'Soy Bites', proteins: ['soy'] }
+  const events = [...dailyTrial(), alsoOffBowl({ ...part(SOY_OTHER, 0.5), ...READ })]
+  const snap = assembleReport(trialInput(events))
+  const row = snap.provenance.confounders.find((c) => c.eventId === events[events.length - 1].id)
+  assert.equal(row!.foodLabel, 'Fancy Chicken Pâté; also off the list: Acme Soy Bites, in a mixed bowl')
+  assert.equal(row!.proteinSet.complete, true)
+  assert.deepEqual(row!.proteinGaps, [])
+  assert.equal(snap.proteinTimeline.packagedUnread, 0)
+  const html = renderReport(snap)
+  assert.ok(!appendixC(html).includes('off-diet feeding involved a food whose ingredient panel was never captured'), 'no floor sentence')
+  assert.ok(!plain(html).includes('these bands are a floor'))
+})

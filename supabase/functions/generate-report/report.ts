@@ -6636,6 +6636,14 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       bowl.status !== 'incomplete' &&
       offDietParts.length > 0 &&
       offDietParts.every((n) => proteinView(n).complete)
+    // CUL-3120 (QUIET): the row's completeness and gaps speak for every off-diet food in the bowl,
+    // the same population `labelComplete` folds over. Judged on `named` alone, a bowl of read
+    // chicken beside an "also off the list" food with nothing on file printed a bare, complete
+    // "Chicken*" and no floor. The protein LIST and the antigen tally stay on `named` (`views`):
+    // whether an also-off-list food's proteins join them is an open question, not this fix.
+    const gapViews = offDietParts.map((n) =>
+      proteinView(n, { isTrialDiet: isReportTrialFood({ foodItemId: n.foodItemId, brand: n.brand, productName: n.productName, format: n.format }) }),
+    )
     const editedAfter =
       bowl.writtenAtMs !== null && bowl.writtenAtMs - Date.parse(e.occurredAt) > 24 * 60 * 60 * 1000
         ? localDayKey(new Date(bowl.writtenAtMs).toISOString(), tz)
@@ -6653,12 +6661,12 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
         proteins: [...new Set(views.flatMap((v) => v.proteins))],
         // CUL-3108 (QUIET): the named foods' sets are not the bowl's when the record lacks a
         // food. The same conjunct `labelComplete` uses; `proteinGaps` says which reason.
-        complete: !incomplete && views.every((v) => v.complete),
+        complete: !incomplete && gapViews.every((v) => v.complete),
         source: views[0]?.source,
         offTrial: [...new Set(views.flatMap((v) => v.offTrial))],
       },
       proteinGaps: [
-        ...new Set<ProteinGap>([...views.flatMap(viewGaps), ...(incomplete ? (['missing_food'] as const) : [])]),
+        ...new Set<ProteinGap>([...gapViews.flatMap(viewGaps), ...(incomplete ? (['missing_food'] as const) : [])]),
       ],
       labelComplete,
       rung: x ? (x.classification.rung === 'derived_protein' ? 'derived_protein' : 'unrecognised') : null,
