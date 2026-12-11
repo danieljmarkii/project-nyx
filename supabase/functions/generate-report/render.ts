@@ -3688,11 +3688,13 @@ export function headlineOffDietCarried(t: NonNullable<ReportSnapshot['trial']>):
     .map(([p, g]) => `${h(capProtein(p))} (${num(g.n)}) ${dayListText(g.days)}`)
   const clauses: string[] = []
   if (named.length > 0) clauses.push(`carrying ${named.join('; ')}`)
+  // CUL-2816 (cold read): the bowl is named by its date, never by a "(n)" that sums beside the
+  // bold lead as though it were a further feeding, and it follows the protein clause it qualifies.
+  if (foodMissing.length > 0) {
+    clauses.push(`the bowl${foodMissing.length === 1 ? '' : 's'} ${dayListText(foodMissing)} also held a food missing from the record`)
+  }
   if (partUnread.length > 0) {
     clauses.push(`${BOWL_PART_UNREAD} (${num(partUnread.length)}) ${dayListText(partUnread)}`)
-  }
-  if (foodMissing.length > 0) {
-    clauses.push(`${BOWL_FOOD_MISSING} (${num(foodMissing.length)}) ${dayListText(foodMissing)}`)
   }
   if (unread.length > 0) clauses.push(`ingredients not read for ${num(unread.length)} ${dayListText(unread)}`)
   if (unconfirmed.length > 0) {
@@ -11840,11 +11842,17 @@ function confounderRowHtml(
  */
 function confounderProteinCell(r: ConfounderRow, markOffTrial: boolean): string {
   const kind: PanelKind = r.category === 'human' ? 'home' : 'packaged'
-  if (!r.proteinGaps.includes('missing_food')) return proteinSetCell(r.proteinSet, markOffTrial, kind)
-  const listGap = r.proteinGaps.includes('unread') || r.proteinGaps.includes('no_protein')
+  // CUL-2816 (cold read): a bowl whose set names a protein but holds a food with none on file says
+  // so; "list not read" alone read as a front-of-pack protein known for every food in it.
+  const partNoProtein = r.proteinGaps.includes('no_protein') && r.proteinSet.proteins.length > 0
+  if (!r.proteinGaps.includes('missing_food') && !partNoProtein) return proteinSetCell(r.proteinSet, markOffTrial, kind)
   const off = new Set(markOffTrial ? r.proteinSet.offTrial : [])
   const list = r.proteinSet.proteins.map((p) => `${h(capProtein(p))}${off.has(p) ? '*' : ''}`).join(', ')
-  const markers = [...(listGap && list ? [incompleteMarker(kind)] : []), MISSING_FOOD_MARKER]
+  const markers = [
+    ...(r.proteinGaps.includes('unread') && list ? [incompleteMarker(kind)] : []),
+    ...(partNoProtein ? [BOWL_PART_UNREAD] : []),
+    ...(r.proteinGaps.includes('missing_food') ? [MISSING_FOOD_MARKER] : []),
+  ]
   return `${list ? `${list} ` : ''}<span class="rnote">${list ? '&middot; ' : ''}${markers.join('; ')}</span>`
 }
 
@@ -12416,13 +12424,14 @@ export function dietHistoryAppendix(snap: ReportSnapshot): string {
     )
     .join('')
   // CUL-2816 (QUIET): "only the protein on the front of the pack is known" is false of a food with
-  // no protein on file, where nothing is known; each case gets its own true sentence.
+  // no protein on file, alone or mixed into a bowl whose other food names one (cold read), so the
+  // sentence claims only the proteins shown; a food with none at all gets its own sentence.
   const anyIncomplete = dietFoods.some((f) => !f.set.complete && f.set.proteins.length > 0)
   const anyNoProtein = dietFoods.some((f) => f.set.proteins.length === 0)
   const proteinsBit = proteinRows
     ? `${proteinRows}<p class="note">${proteinProvenanceNote(snap)}${
         anyIncomplete
-          ? ' Where the ingredient list was never captured, only the protein on the front of the pack is known &mdash; those foods may contain proteins not listed here.'
+          ? ' Where the ingredient list was never captured, only the proteins shown are known &mdash; those foods may contain proteins not listed here.'
           : ''
       }${anyNoProtein ? ' Where no protein is recorded, nothing is known of what the food contains.' : ''}</p>`
     : // Never "no proteins" — that is a claim about foods nobody read. Say what is true:

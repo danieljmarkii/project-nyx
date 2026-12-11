@@ -420,11 +420,9 @@ Deno.test('CUL-3108 — a two-food bowl with one food missing: protein set, labe
   )
   // CUL-2816 instance 2: the Why column, in the headline's words.
   assert.match(c, /Protein not in the trial diet; another food in the same bowl is missing from the record/)
-  // CUL-2816 instance 1: the headline.
-  assert.match(
-    headlineOf(html),
-    /carrying Chicken \(1\) on Jun 20, 2026; another food in the same bowl is missing from the record \(1\) on Jun 20, 2026/,
-  )
+  // CUL-2816 instance 1: the headline, tied to the chicken by the bowl's date, with no "(n)" that
+  // would sum beside the bold lead as a further feeding (cold read).
+  assert.match(headlineOf(html), /carrying Chicken \(1\) on Jun 20, 2026; the bowl on Jun 20, 2026 also held a food missing from the record/)
   assert.match(plain(html), /or a mixed bowl with a food missing from the record, so these bands are a floor/, 'page 1 caption')
 })
 
@@ -467,8 +465,13 @@ Deno.test('CUL-2816 — a counted food with no protein on file is never "one pro
   const snap = assembleReport(trialInput(events))
   assert.equal(snap.proteinTimeline.packagedUnread, 1)
   assert.equal(snap.proteinTimeline.packagedNoProtein, 1)
-  const c = appendixC(renderReport(snap))
+  const html = renderReport(snap)
+  const c = appendixC(html)
   assert.ok(!c.includes('beyond the one on the front of the pack'), 'that phrase claims one protein is known')
+  // The row itself names the food with nothing on file (cold read), in CUL-2813's words.
+  assert.match(c, /Soy · list not read; a second food in the same bowl has no protein on file/)
+  // Appendix B never claims a front-of-pack protein for it.
+  assert.ok(!plain(html).includes('only the protein on the front of the pack is known'))
   assert.match(
     c,
     /1 of 1 off-diet feeding involved a food whose ingredient panel was never captured \(marked “list not read” below\), so proteins beyond those named would not appear in this tally, and that feeding included a food with no protein on file at all, so nothing is known of what it contained\./,
