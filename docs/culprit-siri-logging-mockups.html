@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Culprit Siri logging</title>
-<meta name="claude:search" content="Exploratory mock round for logging pet health events by voice with Siri in the Culprit app: what Siri says and shows for a treat, a dose, a vomit and a meal, the questions it asks in a multi-pet household, the spoken failures, and the in-app beta toggle, how-to page and provenance. Also called voice logging or App Shortcuts.">
+<meta name="claude:search" content="Exploratory mock round for logging pet health events by voice with Siri in the Culprit app: what Siri says and shows for any food, a dose, a vomit and a meal, the questions it asks in a multi-pet household, the spoken failures, and the in-app beta toggle, how-to page and provenance. Also called voice logging or App Shortcuts.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="mock-round" content="exploratory">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -107,15 +107,16 @@ footer{font-size:13px;color:var(--soft)}
 </svg>
 
 <section class="band">
- <span class="tag">Exploratory round 1 · CUL-3130 · 2026-12-11</span>
+ <span class="tag">Exploratory round 1, revised for every food type · CUL-3130 · 2026-12-11</span>
  <h1>Siri logging: say it, and it's on the record</h1>
- <p class="lede">An owner says "Log a Greenie in Culprit" with their hands full, Siri confirms the write, and the app never opens. Siri never comments on what was logged. When it can't tell which treat, which pet or which medicine, it asks once from a short list. Spec: <code>docs/nyx-siri-logging-requirements.md</code>. Evidence: <code>docs/research/2026-12-siri-voice-logging.md</code>.</p>
+ <p class="lede">An owner says "Log a Greenie in Culprit" or "Log salmon kibble in Culprit" with their hands full, Siri confirms the write, and the app never opens. Siri never comments on what was logged. Any food in the library works by name, not only treats. When it can't tell which food, which pet or which medicine, it asks once from a short list. Spec: <code>docs/nyx-siri-logging-requirements.md</code>. Evidence: <code>docs/research/2026-12-siri-voice-logging.md</code>.</p>
  <div class="ledger">
-  <div><b>Current proposal</b>Six phrases (treat, treat for everyone, dose, vomit, loose stool, meal). Silent when one answer exists, one question when several do, a spoken failure when none does.</div>
-  <div><b>Drawn for D2</b>How a treat is named: ask which, or log the usual one and say its name.</div>
+  <div><b>Revised, same day</b>The PM widened the scope to every food type. Frame 2 is new; the how-to, the beta card and the tip now say "food". No frame was retired.</div>
+  <div><b>Current proposal</b>Six phrases (any food by name, food for everyone, dose, vomit, loose stool, the usual meal). Silent when one answer exists, one question when several do, a spoken failure when none does.</div>
+  <div><b>Drawn for D2</b>A food log with no food named: ask which, or log the usual one and say its name.</div>
   <div><b>Drawn for D7</b>Which pet in a three-dog home: ask with "All of them", default to last time, or make the pet the phrase.</div>
   <div><b>Drawn for D4</b>A dose from a locked phone: speak the medicine names, or ask for Face ID first.</div>
-  <div><b>Not drawn</b>D3 (the phrase set) and D6 (what the 1.2.0 binary carries) have no visual; their briefs are in the spec §0.2.</div>
+  <div><b>Not drawn</b>D3 (the phrase set), D6 (what the 1.2.0 binary carries) and D8 (a mixed bowl by voice) have no visual; their briefs are in the spec §0.2.</div>
  </div>
 </section>
 
@@ -171,15 +172,16 @@ const ask=(said,q,choices)=>siri(said,`${q}<div class="opts">${choices.map(c=>`<
 
 document.getElementById('flow').innerHTML=[
  fig('<b>1. A named treat, locked.</b> No question: the treat is in the phrase and there is one pet (or the phrase said "for everyone"). Siri says the write and stops.',siri('Log a Greenie in Culprit','Logged a Greenie for Biscuit at 7:12 pm.',snip('treat','meal','Greenie','Biscuit · 7:12 pm')),'current'),
- fig('<b>2. Three dogs, one question.</b> "All of them" leads, because a shared treat is the common case. Choosing it writes three treats that undo as one.',ask('Log a Greenie in Culprit','For which pet?',['All of them','Biscuit','Juno','Pepper'])),
- fig('<b>3. A dose, two courses running.</b> Pet and medicine fold into one question, by name (the PM\'s ruling). With one course running there is no question.',ask('Log a dose in Culprit','Which one?',["Biscuit's Apoquel","Juno's Galliprant"])),
- fig('<b>4. A vomit.</b> A timestamp, nothing weighed. The second sentence invites a photo; it never reads the event.',siri('Biscuit threw up, log it in Culprit','Logged a vomit for Biscuit at 3:40 pm. You can add a photo in Culprit.',snip('vom','sym','Vomit','Biscuit · 3:40 pm'),'3:40'),'current'),
- fig('<b>5. A meal.</b> The learned slot\'s named food; during a trial, the trial food. Unrated: the app asks how much was eaten on the next open.',siri("Log Biscuit's dinner in Culprit","Logged Biscuit's dinner, salmon kibble, at 6:02 pm.",snip('bowl','meal','Dinner · salmon kibble','Biscuit · 6:02 pm'),'6:02'),'current')
+ fig('<b>2. Any food, by name.</b> The same phrase works for every food in the library. A meal food writes a meal and gets the usual "how much did Biscuit eat?" on the next open; Siri never asks it.',siri('Log salmon kibble in Culprit','Logged salmon kibble for Biscuit at 7:05 am.',snip('bowl','meal','Salmon kibble','Biscuit · 7:05 am'),'7:05'),'current'),
+ fig('<b>3. Three dogs, one question.</b> "All of them" leads, because a shared treat is the common case. Choosing it writes three treats that undo as one.',ask('Log a Greenie in Culprit','For which pet?',['All of them','Biscuit','Juno','Pepper'])),
+ fig('<b>4. A dose, two courses running.</b> Pet and medicine fold into one question, by name (the PM\'s ruling). With one course running there is no question.',ask('Log a dose in Culprit','Which one?',["Biscuit's Apoquel","Juno's Galliprant"])),
+ fig('<b>5. A vomit.</b> A timestamp, nothing weighed. The second sentence invites a photo; it never reads the event.',siri('Biscuit threw up, log it in Culprit','Logged a vomit for Biscuit at 3:40 pm. You can add a photo in Culprit.',snip('vom','sym','Vomit','Biscuit · 3:40 pm'),'3:40'),'current'),
+ fig('<b>6. The usual meal.</b> The learned slot\'s named food; during a trial, the trial food. With no usual food, Siri asks which. Unrated: the app asks how much was eaten on the next open.',siri("Log Biscuit's dinner in Culprit","Logged Biscuit's dinner, salmon kibble, at 6:02 pm.",snip('bowl','meal','Dinner · salmon kibble','Biscuit · 6:02 pm'),'6:02'),'current')
 ].join('');
 
 document.getElementById('fail').innerHTML=[
  fig('<b>F1. The toggle is off on this phone.</b> Under D6 (b), everyone outside the cohort would hear the "not available yet" form of this line.',siri('Log a Greenie in Culprit',"Logging with Siri isn't on in Culprit. You can turn it on in Settings, under Beta features.")),
- fig('<b>F3. No treats yet.</b> Never a new food made up by voice.',siri('Log a treat in Culprit',"You haven't logged a treat in Culprit yet. Log one in the app, and next time you can say its name.")),
+ fig('<b>F3. No treats yet</b> (for "Log a treat"). Never a new food made up by voice.',siri('Log a treat in Culprit',"You haven't logged a treat in Culprit yet. Log one in the app, and next time you can say its name.")),
  fig('<b>F4. No medicine running.</b> Never a dose without a course.',siri("Log Biscuit's dose in Culprit","Biscuit has no medicine running in Culprit. You can add one in the app.")),
  fig('<b>F6. The write failed.</b> Out loud, never silent.',siri('Log a vomit in Culprit',"That didn't save. Try again, or log it in Culprit."))
 ].join('');
@@ -202,16 +204,16 @@ document.getElementById('d4').innerHTML=[
 
 const head=t=>`<div class="hd"><span class="nm">${t}</span></div>`;
 const beta=`<div class="scr">${head('Beta features')}
- <div class="set"><div class="r"><span>Log with Siri</span><span class="tg"></span></div><div class="d">Log a treat, a dose, a vomit or a meal by voice, without opening Culprit.</div><div class="a">What to say</div></div>
+ <div class="set"><div class="r"><span>Log with Siri</span><span class="tg"></span></div><div class="d">Log any food, a dose, a vomit or loose stool by voice, without opening Culprit.</div><div class="a">What to say</div></div>
  <div class="set"><div class="r"><span>New report flow</span><span class="tg off"></span></div><div class="d">A new way to put a report together and send it to your vet.</div></div></div>`;
 const howto=`<div class="scr">${head('Say it to Siri')}
- <div class="set"><p class="say">"Log a Greenie in Culprit"</p><div class="d">Also chicken jerky and peanut butter. Add "for everyone" to log all three dogs.</div></div>
+ <div class="set"><p class="say">"Log salmon kibble in Culprit"</p><div class="d">Any food you've logged before: Greenie, pumpkin, chicken jerky. Add "for everyone" to log all three dogs. A bowl with two foods is logged in the app.</div></div>
  <div class="set"><p class="say">"Log a dose in Culprit"</p><div class="d">Siri asks which medicine when more than one is running.</div></div>
  <div class="set"><p class="say">"Log a vomit in Culprit"</p><div class="d">Also loose stool, and "Log Biscuit's dinner".</div></div>
  <div class="lbl">Without speaking</div>
  <div class="set"><div class="r"><span>Action Button</span><span class="s" style="color:var(--colorAction);font-size:12px;font-weight:600">Set up</span></div></div>
  <div class="set"><div class="r"><span>A sticker on the treat jar</span><span class="s" style="color:var(--colorAction);font-size:12px;font-weight:600">How</span></div></div>
- <div class="note">Siri hears your pets' names, your treats, and the medicine's name for a dose.</div></div>`;
+ <div class="note">Siri hears your pets' names, your foods, and the medicine's name for a dose.</div></div>`;
 const today=(rows,extra='')=>`<div class="scr">${head('Today')}${extra}<div class="lbl">Today</div>${rows}</div>`;
 const tipFrame=today(`<div class="li">${g('treat','meal')}Chicken jerky<span class="s">just now</span></div>`,`<div class="sig"><div class="k">Logged</div><div class="t">Chicken jerky for Biscuit</div><div class="tip">Next time, say "Log a chicken jerky in Culprit".</div></div>`);
 const voiceRows=`<div class="li">${g('vom','sym')}Vomit<span class="s">3:40 pm</span></div><div class="li">${g('treat','meal')}Greenie<span class="s">7:12 am</span></div>`;
@@ -220,7 +222,7 @@ const markRows=`<div class="li">${g('vom','sym')}Vomit<span class="s"><svg width
 document.getElementById('app').innerHTML=[
  fig('<b>The beta card.</b> One switch on the existing shelf, off by default, per phone. "What to say" opens the how-to.',phone(beta),'current'),
  fig('<b>Say it to Siri (PR-04).</b> The phrases in the owner\'s own words, then the Action Button and an NFC sticker. The last line follows D4.',phone(howto),'current'),
- fig('<b>The one-time tip.</b> After the third treat logged by hand, the completion beat carries one line. Once per phone, never a modal or a push.',phone(tipFrame),'current'),
+ fig('<b>The one-time tip.</b> After the third food logged by hand, the completion beat carries one line. Once per phone, never a modal or a push.',phone(tipFrame),'current'),
  fig('<b>Afterwards: no mark on the row.</b> A voice log is an ordinary row. The incident screen\'s photo prompt says "Logged with Siri" in its meta line.',phone(today(voiceRows,photoPrompt)),'team call'),
  opt('Alternative, drawn for the team call','<b>A microphone on every voice row.</b> Honest, but nothing the owner acts on, and it splits one record into two kinds.',phone(today(markRows)))
 ].join('');
