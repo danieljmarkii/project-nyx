@@ -1,6 +1,7 @@
 # Siri logging discovery: the free rail that was never there, and a shape that is
 
 **Date:** 2026-12-11
+**One thing:** P4 L2 — A kill criterion only works if the measurement ships with the feature: the widget's 20% bar was never read because nothing it wrote said where it came from · check: pending
 
 A DISCOVERY session on [CUL-3115](https://linear.app/projectnyx/issue/CUL-3115), filed this session from the December competitive pass's table-stakes finding ([CUL-3105](https://linear.app/projectnyx/issue/CUL-3105)). No app code, no schema, no deploy, no database write.
 
@@ -43,4 +44,4 @@ The PM disliked the green artifacts. Cause: the house mock template sets a teal 
 
 ## Outcome
 
-Shipped via the session's PR. The decision round is on [CUL-3115](https://linear.app/projectnyx/issue/CUL-3115).
+Shipped via #1731. The decision round is on [CUL-3115](https://linear.app/projectnyx/issue/CUL-3115); the work continues in the two new projects.
