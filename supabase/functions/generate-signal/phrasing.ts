@@ -954,6 +954,16 @@ export function validatePhrasing(text: string, finding: Finding): boolean {
     // read (adversarial pass D1). index.ts routes the card to its template; this is the backstop.
     return false
   }
+  if ((finding.type === 'intake_decline' || finding.type === 'food_symptom_correlation') && finding.carriedFrom === undefined) {
+    // CUL-3112 (PM ruling (a), 2026-12-11): NO MODEL SENTENCE IS EVER ACCEPTED on an intake or a
+    // correlation card. The screens below are word lists: they accepted "she may just be choosy",
+    // "common and usually passes on its own", a sentence naming chicken on a beef finding, "9 of
+    // his 12" on a 4-of-4 one and "try switching foods". None can check that the food and the
+    // counts are the finding's. index.ts routes both types to their templates; this is the
+    // backstop. A CARRIED line is never model-phrased (pipeline.ts templates it), so it still
+    // reaches the screens, which is how the corpus guard reads it.
+    return false
+  }
   if (finding.type === 'weight_loss') {
     // Engines v3 PR-19 (EN-8, CUL-1413): NO MODEL SENTENCE IS EVER ACCEPTED, for the burden card's
     // reason below: the load is two readings, their sources and the tier's ask, and no screen over

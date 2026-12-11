@@ -249,10 +249,8 @@ Deno.test('the sentence: counts over the named window, a call today, never "less
 Deno.test('the floor never reaches the model: the shell routes it to its template, and the validator refuses any sentence', () => {
   const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url))
   const fn = src.slice(src.indexOf('async function phraseFinding('))
-  // The template-only `if`, which the I5 clause closes (pinned in detection.en5.test.ts).
-  const end = fn.indexOf("finding.refusedThenVomited !== undefined)\n  ) {")
-  assert.ok(end > 0)
-  assert.match(fn.slice(0, end), /\(finding\.type === 'intake_decline' && finding\.trigger === 'sustained_refusal'\) \|\|/)
+  // The template-only `if`, closed by every intake card since CUL-3112 (pinned in detection.en5.test.ts).
+  assert.match(fn, /\|\|\s*(?:\/\/[^\n]*\n\s*)*finding\.type === 'intake_decline'\s*\)\s*\{\s*return fallback/)
   const f = detectIntakeDecline(input('cat', p2bCat()))[0]
   assert.equal(validatePhrasing(templateIntakeDecline(f, 'Nyx'), f), false)
 })

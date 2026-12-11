@@ -212,7 +212,8 @@ Deno.test('I5 — template-only: no model sentence is accepted while a card carr
   // And ②'s card riding the facts is held the same way; without them it is ②'s card as before.
   // (With a good meal in the last day: CUL-2680 holds a card meeting D3 template-only too.)
   const plain = { ...f, trigger: 'consecutive_low' as const, refusedThenVomited: undefined, noGoodMeal24h: false }
-  assert.equal(validatePhrasing('Pixel has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.', plain), true)
+  // CUL-3112: every intake card is template-only now, so ②'s plain card takes none either.
+  assert.equal(validatePhrasing('Pixel has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.', plain), false)
 })
 
 Deno.test('I5 — when ② fires, the facts ride as a line on its leading card and add no second card', () => {
@@ -274,5 +275,6 @@ Deno.test('I5 — the shell routes a card carrying the facts to its template, ne
   const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url))
   const fn = src.slice(src.indexOf('async function phraseFinding('))
   // The clause closes the template-only `if (...)`, whose body is `return fallback`.
-  assert.match(fn, /\|\|\s*(?:\/\/[^\n]*\n\s*)*\(finding\.type === 'intake_decline' && finding\.refusedThenVomited !== undefined\)\s*\)\s*\{\s*return fallback/)
+  // CUL-3112: the clause is now every intake card, which covers a card carrying the facts.
+  assert.match(fn, /\|\|\s*(?:\/\/[^\n]*\n\s*)*finding\.type === 'intake_decline'\s*\)\s*\{\s*return fallback/)
 })
