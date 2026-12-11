@@ -522,9 +522,45 @@ describe('the extension weeks of a trial extended past its designed window (CUL-
     expect(broke.ledger).toBeNull();
     // The plain overrun's sibling (never extended) takes the same withhold.
     expect((await load({ ...rec, targetInitial: null })).ledger).toBeNull();
-    // A week past the drawn grid is not today's drawn week: nothing to withhold over.
+    // Past the drawn grid, the last drawn week is checked instead (CUL-1875).
     const later = await load({ ...rec, nowDay: 88, mealDays: upTo(88) });
-    if (later.ledger) assertInvariants(later.ledger, later.facts!, later.input);
+    expect(later.ledger).toBeNull();
+  });
+
+  describe('past the grid: the last drawn week is checked (CUL-1875)', () => {
+    const refused = (days: number[]) => days.map((day) => ({ day, hour: 18, rating: 'refused' }));
+
+    it('a plain 56-day trial on day 57 with bowls refused on days 55–56 withholds', async () => {
+      const base = { target: 56, mealDays: upTo(57), nowDay: 57 };
+      const clean = await load(base);
+      expect(clean.ledger).not.toBeNull();
+      assertInvariants(clean.ledger!, clean.facts!, clean.input);
+      const broke = await load({ ...base, extraMeals: refused([55, 56]) });
+      expect(broke.facts!.unfinishedMealDayIndices).toEqual(expect.arrayContaining([idx(55), idx(56)]));
+      expect(broke.ledger).toBeNull();
+    });
+
+    it('an extended 80/56 trial on day 85 with bowls refused on days 79–80 withholds', async () => {
+      const base = { target: 80, targetInitial: 56, mealDays: upTo(85), nowDay: 85 };
+      const clean = await load(base);
+      expect(clean.ledger).not.toBeNull();
+      assertInvariants(clean.ledger!, clean.facts!, clean.input);
+      const broke = await load({ ...base, extraMeals: refused([79, 80]) });
+      expect(broke.facts!.unfinishedMealDayIndices).toEqual(expect.arrayContaining([idx(79), idx(80)]));
+      expect(broke.ledger).toBeNull();
+    });
+
+    it('a bowl before the last drawn week, or after the end line, does not withhold', async () => {
+      // 56-day trial: the last drawn week is days 50–56.
+      const earlier = await load({ target: 56, mealDays: upTo(60), nowDay: 60, extraMeals: refused([48]) });
+      expect(earlier.ledger).not.toBeNull();
+      const firstDayOfLastWeek = await load({ target: 56, mealDays: upTo(60), nowDay: 60, extraMeals: refused([50]) });
+      expect(firstDayOfLastWeek.ledger).toBeNull();
+      // Undrawn days past the end line paint nothing, so they never hold the ledger hidden.
+      const afterEnd = await load({ target: 56, mealDays: upTo(60), nowDay: 60, extraMeals: refused([58]) });
+      expect(afterEnd.facts!.unfinishedMealDayIndices).toContain(idx(58));
+      expect(afterEnd.ledger).not.toBeNull();
+    });
   });
 
   it('keeps the band off an ended trial, and off a trial past its new end too', async () => {

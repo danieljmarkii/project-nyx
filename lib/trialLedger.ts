@@ -176,7 +176,8 @@ export interface BuildTrialLedgerArgs {
  *  • the two reads disagree about coverage;
  *  • a rated, unfinished bowl of the refusal lane's population sits in today's
  *    trial week, below the refusal fact's floors (CUL-1344) — the extension weeks
- *    included (CUL-1855).
+ *    included (CUL-1855) — or, on an un-ended trial whose today is past the grid,
+ *    in the last drawn week (CUL-1875).
  */
 export function buildTrialLedger(args: BuildTrialLedgerArgs): TrialLedger | null {
   const { input, facts, timeZone } = args;
@@ -333,11 +334,20 @@ export function buildTrialLedger(args: BuildTrialLedgerArgs): TrialLedger | null
   // drawn). The adversarial pass painted two refused bowls there as logged days. So the
   // check runs on today's row whenever that row is drawn at all, the plain overrun
   // included. The wide set already reaches the evidence end (`tallyRefusal` walks to it).
-  const refusalRowIndex =
-    currentRowIndex ?? (!ended && rowOf(todayIndex) <= rowOf(lastIndex) ? rowOf(todayIndex) : null);
+  // PAST THE GRID (CUL-1875, PM ruling 2026-11-29): once today's week is past the last
+  // drawn row (plain 56-day trial on day 57; extended 80/56 on day 85), there is no
+  // "today's week" on the grid, yet the last drawn week can still hold a refused bowl
+  // that would paint as a logged day. An un-ended trial then checks that last row,
+  // over its DRAWN days only (to the end line): an undrawn day past the end paints
+  // nothing, and counting it would keep the ledger hidden for good. Only ever withholds more.
+  const todayRow = rowOf(todayIndex);
+  const lastRow = rowOf(lastIndex);
+  const pastGrid = currentRowIndex === null && !ended && todayRow > lastRow;
+  const refusalRowIndex = currentRowIndex ?? (!ended ? Math.min(todayRow, lastRow) : null);
   if (refusalRowIndex !== null) {
     const weekStart = startIndex + refusalRowIndex * 7;
-    if (facts.unfinishedMealDayIndices.some((d) => d >= weekStart && d <= todayIndex)) return null;
+    const weekEnd = pastGrid ? lastIndex : todayIndex;
+    if (facts.unfinishedMealDayIndices.some((d) => d >= weekStart && d <= weekEnd)) return null;
   }
 
   const drawn = rows.flatMap((r) => r.days);
