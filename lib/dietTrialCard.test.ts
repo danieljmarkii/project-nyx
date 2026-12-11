@@ -39,6 +39,7 @@ import {
   type TrialCardLineRole,
   type TrialCardRegister,
   type TrialCardState,
+  SUB_FLOOR_NO_FEEDINGS_LINE,
 } from './dietTrialCard';
 import { getDietTrialProgress } from './analytics';
 import { localDayIndexOf } from './utils';
@@ -2612,9 +2613,31 @@ describe('B-533 PR A — round 9 regressions', () => {
       exposures: { mayStateRecordClean: false, totalFeedings: 0, offDiet: 0 },
     }));
     const all = allStrings(m).join(' ');
-    expect(all).toContain('Nothing is on the record for this trial yet.');
+    expect(all).toContain('No meals or treats are on the record for this trial yet.');
     expect(all).not.toMatch(/meals on 0 of \d+ days/);
     expect(all).not.toContain('0 feedings in total');
+  });
+
+  // CUL-1567: every input the line reads is a feeding population, and the card
+  // cannot see a symptom or a look logged during the trial. So no route to
+  // the empty line may claim the whole record.
+  it('the sub-floor empty line names what it counted, over zeroed or absent inputs', () => {
+    const early = resolveTrialCard(activeInput({
+      belowCoverageFloor: true,
+      coverage: { daysLogged: 0, daysElapsed: 12 },
+      exposures: { mayStateRecordClean: false, totalFeedings: 0, offDiet: 0 },
+    }));
+    const fallback = resolveTrialCard(activeInput({
+      belowCoverageFloor: true,
+      coverage: null,
+      exposures: null,
+    }));
+    for (const m of [early, fallback]) {
+      const all = allStrings(m).join(' ');
+      expect(all).toContain(SUB_FLOOR_NO_FEEDINGS_LINE);
+      expect(all).not.toMatch(/Nothing is on the record/);
+    }
+    expect(SUB_FLOOR_NO_FEEDINGS_LINE).toMatch(/meals or treats/);
   });
 
   // The app declining to answer a question nobody asked. There is nothing to
@@ -3782,6 +3805,55 @@ describe('the Design v2 trial line (CUL-1526)', () => {
     expect(resolveTrialStrip(activeInput({
       exposures: { mayStateRecordClean: true, totalFeedings: 68, offDiet: 0 },
     }))!.cardLine).toBe('Ends Aug 27 · off-diet check incomplete');
+  });
+
+  // CUL-1818 — the legacy `line` (Get ready's trial row quotes it) owes the same clause.
+  // The ratio is withheld on a thin record, and the count shows only above zero, so
+  // before this the line was "food · ends date" and nothing else.
+  describe('the legacy line says the check is incomplete wherever cardLine does (CUL-1818)', () => {
+    const thin = { mayStateRecordClean: true, mayImplyRecordClean: false, totalFeedings: 40, offDiet: 0 };
+
+    it('zero off-diet over a record not clean enough to imply clean', () => {
+      expect(resolveTrialStrip(activeInput({
+        coverage: { daysLogged: 12, daysElapsed: 23 }, belowCoverageFloor: true, exposures: thin,
+      }))!.line).toBe(`${FOOD} · ends Aug 27 · off-diet check incomplete`);
+      // With the ratio stated, the clause still follows it.
+      expect(resolveTrialStrip(activeInput({
+        coverage: { daysLogged: 30, daysElapsed: 56 }, exposures: thin,
+      }))!.line).toBe(`${FOOD} · ends Aug 27 · meals logged on 30 of 56 days · off-diet check incomplete`);
+    });
+
+    it('an absent implied-clean gate, an unread classification, an unusable permit set, a dark arm', () => {
+      for (const over of [
+        { exposures: { mayStateRecordClean: true, totalFeedings: 68, offDiet: 0 } },
+        { exposures: null },
+        { allowedSetUnavailable: true, exposures: offDiet(68) },
+        { antigenArmDark: true },
+      ] as Partial<TrialCardInput>[]) {
+        expect(resolveTrialStrip(activeInput(over))!.line).toMatch(/ · off-diet check incomplete$/);
+      }
+    });
+
+    it('stays bare of the clause only when the record may imply clean', () => {
+      const line = resolveTrialStrip(activeInput())!.line!;
+      expect(line).toBe(`${FOOD} · ends Aug 27 · meals logged on 22 of 23 days`);
+      expect(line).not.toMatch(/incomplete/);
+    });
+
+    it('a logged count still leads, and never reads "No off-diet foods logged"', () => {
+      const line = resolveTrialStrip(activeInput({ antigenArmDark: true, exposures: offDiet(2) }))!.line!;
+      expect(line).toMatch(/ · 2 outside the trial diet · off-diet check incomplete$/);
+      expect(line).not.toMatch(/no off-diet/i);
+    });
+
+    it('line and cardLine never disagree about the clause', () => {
+      for (const [, state] of everyState) {
+        const strip = resolveTrialStrip(state);
+        if (!strip || strip.line === null || strip.cardLine === null) continue;
+        expect(strip.line.endsWith('off-diet check incomplete'))
+          .toBe(strip.cardLine.endsWith('off-diet check incomplete'));
+      }
+    });
   });
 
   // The reviewer's property: an unknown count and a clean count never render alike.

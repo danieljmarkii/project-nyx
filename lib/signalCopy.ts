@@ -23,6 +23,7 @@ import type {
   IncidentRedFlagFinding,
   IntakeDeclineFinding,
   RefusedThenVomitedFacts,
+  SustainedRefusalFacts,
   MedOnBoardContext,
   PhotoComposition,
   PostprandialTimingFinding,
@@ -45,6 +46,7 @@ import type { BackBecauseReason } from './signalFold';
 import { formatTimingBandLabel } from './timingBandLabels';
 import { careClaimReason } from './careClaimScreens';
 import { correlationCluster } from './findingIdentity';
+import { DEFERENTIAL_ASK, FLOOR_ASK, WORD_STRIP_ASKS } from './incidentAskWords';
 import { TIER_WORDS } from './incidentTierWords';
 import { callNowIsDated, CALL_NOW_ASK, datedCallNowAsk, localCallDay } from './callNowDated';
 
@@ -187,7 +189,9 @@ export function datedCallNowIsoOf(finding: IncidentRedFlagFinding, nowMs: number
  *  is the dated form ("on Oct 3, the read said: call your vet now", PR-30c). */
 export function incidentRedFlagAsk(finding: IncidentRedFlagFinding, nowMs?: number): string {
   const call = incidentCallOf(finding);
-  if (call === null) return 'worth a call to your vet';
+  // CUL-2675 (a): an earlier-rule card is a photo flag (blood or foreign material, or a flag the
+  // cache cannot name), so it is the floor and says the floor's words.
+  if (call === null) return FLOOR_ASK.inline;
   const saidIso = datedCallNowIsoOf(finding, nowMs);
   if (saidIso !== null) {
     const d = localCallDay(saidIso);
@@ -278,13 +282,13 @@ export function incidentRedFlagSentenceAt(finding: SignalFinding, petName: strin
   }
   const symptom = INCIDENT_NOUN[finding.incidentType];
   const phrase = incidentFlagPhrase(finding.flags);
-  const when = shortDateUTC(finding.mostRecentFlaggedIso);
+  const when = redFlagDay(finding.mostRecentFlaggedIso);
   const lead =
     finding.flaggedIncidentCount === 1 && (finding as { countIsFloor?: unknown }).countIsFloor !== true
       ? `A photo you logged of ${petName}'s ${symptom} showed ${phrase}, on ${when}`
       : `Photos you logged of ${petName}'s ${symptom} have shown ${phrase}, most recently on ${when}`;
-  // Always the said-at day, in the phone's local day: the lead's photo day is UTC (the shipped
-  // sentence), and a reader must not have to infer when the call was said from it.
+  // Always the said-at day, in the phone's local day like the lead's photo day (CUL-2232), so a
+  // reader never has to infer when the call was said from it.
   const call = `On ${day}, ${callFromOtherRead(finding) ? 'a' : 'the'} read said: ${CALL_NOW_ASK}.`;
   return `${lead}. ${call}${later} ${tail}`;
 }
@@ -679,11 +683,21 @@ export function sampleLine(finding: SignalFinding): string {
       ? `Compared with ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}`
       : 'Compared with what you usually log';
   }
+  if (finding.trigger === 'sustained_refusal') {
+    // The floor: no baseline is compared, so the line says what was counted.
+    const r = sustainedRefusalOf(finding);
+    return r
+      ? `${count(r.meals, 'rated meal', 'rated meals')} on ${count(r.days, 'day', 'days')}, none eaten well`
+      : 'Rated meals, none eaten well';
+  }
   if (finding.trigger === 'refused_then_vomited') {
     // I5: no baseline is compared, so the line says what was counted and where it came from.
     const r = refusedThenVomitedOf(finding);
     return r ? `${count(r.episodeCount, 'episode', 'episodes')} you saw, each soon after a refused meal` : 'Episodes you saw, soon after a refused meal';
   }
+  // CUL-2405: only the consecutive-low card compares with a usual; an unknown trigger never does.
+  if (finding.trigger !== 'consecutive_low') return UNKNOWN_INTAKE_COPY.sample;
+  if (intakeAllRefused(finding)) return allRefusedSample(finding.daysBelowBaseline, finding.ratedMealsConsidered);
   return `${count(finding.daysBelowBaseline, 'day', 'days')} below the usual, across ${count(
     finding.ratedMealsConsidered,
     'recent meal',
@@ -890,7 +904,8 @@ export function evidenceText(
         : '';
     const tail =
       incidentCallOf(finding) === null
-        ? `It's still worth a call to your vet, who can look at what you logged and tell you what it means.`
+        // CUL-2675 (a): the earlier-rule card's photo flag is a floor sign: the floor's words.
+        ? `${capitalize(FLOOR_ASK.inline)}: they can look at what you logged and tell you what it means.`
         : otherRead
           ? `${otherRead}Your vet can look at what you logged and tell you what it means.`
           : `${capitalize(ask)}: they can look at what you logged and tell you what it means.${laterCallTodaySentence(finding)}`;
@@ -1178,18 +1193,53 @@ export function evidenceText(
   // reason, as a sentence of their own (empty when the cache carries none).
   const i5 = refusedThenVomitedLine(finding, petName);
   const i5Tail = i5 ? ` ${i5}` : '';
+  if (finding.trigger === 'sustained_refusal') {
+    // The floor's whole claim: the counts, what is counted, and why there is no comparison. A
+    // free-fed bowl and an unrated meal are not counted; neither is said to be eaten.
+    const r = sustainedRefusalOf(finding);
+    return r
+      ? `${sustainedRefusalSentence(r, petName, finding.species)} Only meals you watched and rated are counted, and none in that time was rated "ate most" or better, so there's no recent normal to compare with.${i5Tail}`
+      : `${petName} hasn't eaten well at any meal you watched and rated lately${sustainedRefusalAsk(finding.species)}${i5Tail}`;
+  }
   if (finding.trigger === 'refused_then_vomited') {
     // Only witnessed vomits count (a found pile's time is a guess), and nothing is said of the
     // nights she refused and did not vomit: ratings are exception-only, so no rate is honest.
+    const floorTail = intakeMeetsCatFloor(finding, nowMs) ? ` ${petName} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.` : '';
     return i5
-      ? `${i5} Only vomiting you saw is counted, each time measured from a meal you marked Refused.`
-      : `${petName} vomited soon after turning down a meal. That's worth mentioning to your vet.`;
+      ? `${i5} Only vomiting you saw is counted, each time measured from a meal you marked Refused.${floorTail}`
+      : `${petName} vomited soon after turning down a meal. That's worth mentioning to your vet.${floorTail}`;
   }
   if (finding.trigger === 'refused_normal_food') {
     const food = finding.refusedFoodLabel ?? 'a food they normally finish';
+    // CUL-2680: the mirror of phrasing.ts's floor sentence for this trigger.
+    if (intakeMeetsCatFloor(finding, nowMs)) {
+      return `${petName} just turned down ${food}, which is normally eaten, and ${NO_GOOD_MEAL_CLAUSE}. Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.${i5Tail}`;
+    }
     return (
       `${petName} just turned down ${food}, which is normally eaten. Eating less can be an early sign ` +
       `something's off, so it's worth keeping an eye on — and a word with your vet if it carries on.${i5Tail}`
+    );
+  }
+  // CUL-2405: an unknown trigger reads at its most cautious, never as the consecutive-low card.
+  if (finding.trigger !== 'consecutive_low') return `${unknownIntakeSentence(petName)}${i5Tail}`;
+  if (intakeAllRefused(finding)) {
+    // CUL-2424: the mirror of phrasing.ts templateIntakeDecline's all-refused sentence, with the
+    // comparison this card's expanded text always carries.
+    return (
+      `${petName} refused every meal you rated ${allRefusedSpan(finding.daysBelowBaseline)}, compared with ` +
+      `${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}. Refusing food can be an early sign ` +
+      (intakeMeetsCatFloor(finding, nowMs)
+        ? `something's off, so ${FLOOR_ASK.inline}.${i5Tail}`
+        : `something's off, so it's worth keeping an eye on — and a word with your vet if it carries on.${i5Tail}`)
+    );
+  }
+  if (intakeMeetsCatFloor(finding, nowMs)) {
+    // CUL-2680: a cat (any species but a dog) with no meal eaten well in 24 h is the floor,
+    // whatever the card's trigger. The mirror of phrasing.ts templateIntakeDecline.
+    return (
+      `${petName} has eaten less than usual for ${count(finding.daysBelowBaseline, 'day', 'days')}, ` +
+      `compared with ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}, and ${NO_GOOD_MEAL_CLAUSE}. ` +
+      `Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.${i5Tail}`
     );
   }
   return (
@@ -1851,6 +1901,32 @@ export function timingStoryClockLaneModel(f: TimingStoryLike): DotLaneModel | nu
 // the Patterns panel cannot drift; the terse Home row omits it because it opens the card.
 export const REFUSAL_VET_TAIL = "That's worth mentioning to your vet.";
 
+// CUL-2405: an intake trigger this build does not know. The server can ship a new trigger before
+// the app build that names it, and every switch below once fell through to the consecutive-low
+// copy: "eaten less than usual … compared with 6 recent meals … if it carries on" on a card
+// whose own claim may be "call your vet today". So the consecutive-low copy is named, never
+// defaulted to, and the default is the most cautious intake wording this build has: no baseline
+// ("less than usual", "below the usual", "compared with"), no "if it carries on", and the
+// loudest vet ask any intake card carries (the sustained-refusal floor's call today). It can
+// out-ask the unknown card's own sentence; that residual errs loud, by design (clinical-guardrails).
+// A client default protects only builds that carry it.
+export const UNKNOWN_INTAKE_COPY = {
+  /** The strip's name line, and so Home's headline (`signalTitle`). */
+  name: 'Something in recent meals',
+  /** The sample line and the strip's count line: where the facts came from, no count it cannot back. */
+  sample: 'From the meals you logged',
+  /** The ask, verbatim, as Home and the evidence text say it. A trigger this build does not know
+   *  is the floor (CUL-2667), so it is the floor's own words. */
+  ask: FLOOR_ASK.inline,
+  /** The evidence row's concern. */
+  concern: 'something in recent meals',
+} as const;
+
+/** The cautious evidence sentence for an unknown intake trigger. */
+export function unknownIntakeSentence(petName: string): string {
+  return `Something in ${petName}'s recent meals stood out in what you logged. ${capitalize(UNKNOWN_INTAKE_COPY.ask)}.`;
+}
+
 /** I5 (Engines v3 PR-30s): the refused-then-vomited facts on an intake card, or null. Present only
  *  on caches written under `engines_v3_en5`; a malformed count reads as absent, never as a zero. */
 export function refusedThenVomitedOf(finding: SignalFinding): RefusedThenVomitedFacts | null {
@@ -1880,6 +1956,181 @@ export function refusedThenVomitedLine(finding: SignalFinding, petName: string):
 export function intakeRefusedThenVomitedFaceLine(finding: SignalFinding, petName: string): string | null {
   if (finding.type !== 'intake_decline' || finding.trigger === 'refused_then_vomited') return null;
   return refusedThenVomitedLine(finding, petName);
+}
+
+/** The sustained-refusal floor's facts off a cached card, or null when the card is another trigger
+ *  or the cache is malformed (a malformed cache never prints "NaN meals"). */
+export function sustainedRefusalOf(finding: SignalFinding): SustainedRefusalFacts | null {
+  if (finding.type !== 'intake_decline' || finding.trigger !== 'sustained_refusal') return null;
+  const r = finding.sustainedRefusal;
+  if (!r) return null;
+  const ok = (n: number) => Number.isFinite(n) && n >= 1;
+  const okZero = (n: number) => Number.isFinite(n) && n >= 0;
+  return ok(r.meals) && ok(r.days) && ok(r.windowHours) && okZero(r.refused) && okZero(r.picked) && (r.some === undefined || okZero(r.some)) ? r : null;
+}
+
+/**
+ * CUL-2424 (PM ruling (a) + option 1, 2026-11-05): a consecutive-low card whose recent rated meals
+ * were all refused. The engine sets the fact (`allRefused`); no surface infers it from a score.
+ * Such a card is worded as refusal on every surface, never "eating less".
+ */
+export function intakeAllRefused(finding: SignalFinding): boolean {
+  return finding.type === 'intake_decline' && finding.trigger === 'consecutive_low' && finding.allRefused === true;
+}
+
+/**
+ * CUL-2593 (PM ruling option (1), 2026-11-06): an all-refused card asks for a call today unless the
+ * pet is a dog (a cat's liver window is about 48 hours). A cat, `'other'` or a missing species asks
+ * the louder one. The mirror of generate-signal detection.ts `allRefusedCallsToday`; keep the two in sync.
+ */
+export function intakeAllRefusedCallsToday(finding: SignalFinding): boolean {
+  return intakeAllRefused(finding) && finding.type === 'intake_decline' && finding.species !== 'dog';
+}
+
+/** D3's window (clinical-guardrails line 85): no meal rated Most or All in this many hours.
+ *  The mirror of detection.ts `NO_GOOD_MEAL_HOURS`. */
+export const NO_GOOD_MEAL_HOURS = 24;
+
+/** Why a partial intake card takes the floor. The mirror of phrasing.ts `NO_GOOD_MEAL_CLAUSE`. */
+export const NO_GOOD_MEAL_CLAUSE = "hasn't eaten most of any meal you rated in the last 24 hours";
+
+/**
+ * CUL-2680 (adversarial pass 1, F4): an intake card's SENTENCE at the moment of showing. The
+ * server wrote it at its last run; a cat who crossed 24 h without a good meal since then has a
+ * stored sentence that still says "a word with your vet if it carries on" while Home's own ask,
+ * the banner and the strip (all on the clock, `intakeMeetsCatFloor`) say the floor. So when the
+ * clock says the floor and the stored sentence does not, the sentence is re-phrased here in the
+ * server's floor form (phrasing.ts templateIntakeDecline). Every other card, and an intake card
+ * whose sentence already says the floor, returns the server's sentence verbatim. Read by the
+ * card's face, the Signal screen and Home's arrival speech, the places the sentence is said.
+ */
+export function intakeSentenceAt(finding: SignalFinding, petName: string | null | undefined, serverText: string, nowMs?: number): string {
+  if (finding.type !== 'intake_decline' || !intakeMeetsCatFloor(finding, nowMs)) return serverText;
+  // Every use opens a sentence, so a pet with no name on file is "Your pet" (pass 2, B4).
+  const name = petName?.trim() || 'Your pet';
+  // The all-refused card and the sustained-refusal floor are floored by their own trigger, which
+  // the server's template already words; only a card raised by the clock is re-phrased here.
+  if (intakeAllRefusedCallsToday(finding) || finding.trigger === 'sustained_refusal') return serverText;
+  if (serverText.toLowerCase().includes(FLOOR_ASK.inline)) return serverText;
+  if (finding.trigger === 'refused_normal_food') {
+    const food = finding.refusedFoodLabel ?? 'a food they usually finish';
+    return `${name} just turned down ${food}, which ${name} normally eats, and ${NO_GOOD_MEAL_CLAUSE} — ${FLOOR_ASK.inline}.`;
+  }
+  if (finding.trigger === 'consecutive_low' && !intakeAllRefused(finding)) {
+    const span = finding.daysBelowBaseline <= 1 ? 'today' : `for ${count(finding.daysBelowBaseline, 'day', 'days')}`;
+    return `${name} has eaten less than usual ${span}, and ${NO_GOOD_MEAL_CLAUSE} — ${FLOOR_ASK.inline}.`;
+  }
+  // Any other shape (the refused-then-vomited sentence, a model sentence, a trigger this build
+  // does not know): the server's words stand, and the floor follows them, as phrasing.ts does
+  // for the refused-then-vomited card.
+  return `${serverText.trim()} ${name} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.`;
+}
+
+/** `intakeSentenceAt` over a list of cached rows, for a page that quotes the cached sentences
+ *  (Get ready's "Worth raising", pass 2 B3). Each finding stays the same object, so a key built
+ *  from it (`screenSentenceKey`) still finds it. */
+export function withIntakeSentencesAt<T extends { finding: SignalFinding; text: string }>(
+  rows: readonly T[],
+  petName: string | null | undefined,
+  nowMs?: number,
+): T[] {
+  return rows.map((r) => {
+    const text = intakeSentenceAt(r.finding, petName, r.text, nowMs);
+    return text === r.text ? r : { ...r, text };
+  });
+}
+
+/**
+ * CUL-2680 (D3, clinical-guardrails line 85: the predicate wins over the card type): whether an
+ * intake card meets the floor, for any species but a dog. An all-refused card does; so does a
+ * card whose pet has had no meal rated Most or All for 24 hours, by the engine's fact OR by the
+ * clock since its last good meal (`lastGoodMealIso`), so a cat crossing the 24 hours after the
+ * run firms up without waiting for one. The mirror of detection.ts `intakeMeetsCatFloor`, plus
+ * the clock.
+ *
+ * Fails toward the floor: a cache written before `lastGoodMealIso` counts as met until the engine
+ * runs again. Its `lastFullMealIso` is no stand-in: it counts a free-fed bowl rated All, which D3
+ * does not (adversarial pass 1, F5). `liveCheck` is a caller's own meal check (the strip's
+ * `catNoGoodMeal24h`); it can only add the floor.
+ */
+export function intakeMeetsCatFloor(finding: SignalFinding, nowMs: number = Date.now(), liveCheck?: boolean): boolean {
+  if (finding.type !== 'intake_decline' || finding.species === 'dog') return false;
+  if (intakeAllRefusedCallsToday(finding) || finding.noGoodMeal24h === true || liveCheck === true) return true;
+  const anchor = finding.lastGoodMealIso;
+  if (anchor === undefined || anchor === null) return true;
+  const t = Date.parse(anchor);
+  return !Number.isFinite(t) || !Number.isFinite(nowMs) || nowMs - t >= NO_GOOD_MEAL_HOURS * 3_600_000;
+}
+
+/**
+ * CUL-2604: how loud a non-incident safety card's ask is, inside its own lane: 0 is the lane's
+ * softest ask. An intake card asking for a call today (an all-refused card, the sustained-refusal
+ * floor) is 1 over "if it carries on"; a burden card's "today" is 1 over "soon"; a chronicity or
+ * worsening tier counts up to `firm`. It never compares two lanes: the lane order does that. The
+ * spoken arrival re-speaks a card whose level rises (lib/signalSafetySpeech.ts), and the cross-pet
+ * banner breaks a same-lane tie by it (`bannerRankOf`).
+ */
+export function safetyAskLevel(finding: SignalFinding): number {
+  switch (finding.type) {
+    case 'intake_decline':
+      return finding.trigger === 'sustained_refusal' || intakeMeetsCatFloor(finding) ? 1 : 0;
+    case 'symptom_burden':
+      return finding.tier === 'today' ? 1 : 0;
+    case 'symptom_chronicity':
+      return finding.tier === 'firm' ? 1 : 0;
+    case 'symptom_worsening':
+      return finding.tier === 'firm' ? 2 : finding.tier === 'standard' ? 1 : 0;
+    default:
+      return 0;
+  }
+}
+
+/** CUL-2604: a red-flag card's call, as a level: a call now 2, a call today 1, no call 0. Speech only;
+ *  the banner keeps the incident order PR-30a and PR-30c ruled. */
+export function incidentAskLevel(finding: IncidentRedFlagFinding): number {
+  const call = incidentCallOf(finding);
+  return call === 'call_now' ? 2 : call === 'call_today' ? 1 : 0;
+}
+
+/** "today" or "over the last two days": the span an all-refused card names. */
+function allRefusedSpan(days: number): string {
+  return days <= 1 ? 'today' : `over the last ${days} days`;
+}
+
+/** The sample and count lines of an all-refused card: the days of refusals, and what they were compared with. */
+function allRefusedSample(days: number, compared: number): string {
+  return `${count(days, 'day', 'days')} of refused meals, against ${count(compared, 'recent meal', 'recent meals')}`;
+}
+
+/** The window, the mirror of phrasing.ts `sustainedRefusalSpan`. */
+function sustainedRefusalSpan(r: SustainedRefusalFacts): string {
+  return r.anchoredToLastRating && r.endLocalDay
+    ? `the ${r.windowHours} hours to ${shortDateUTC(r.endLocalDay)}`
+    : `the last ${r.windowHours} hours`;
+}
+
+/** The counts, the mirror of phrasing.ts `sustainedRefusalCounts`. */
+function sustainedRefusalCounts(r: SustainedRefusalFacts): string {
+  const some = r.some ?? 0;
+  const parts = [
+    r.refused > 0 ? `${r.refused} refused` : null,
+    r.picked > 0 ? `${r.picked} picked at` : null,
+    some > 0 ? `${some} ate some` : null,
+  ].filter((p): p is string => p !== null);
+  return `${r.meals} meals on ${r.days} days (${parts.join(', ')})`;
+}
+
+/** The sustained-refusal card's ask, with its lead-in: the floor for every species but a dog (the
+ *  cat floor, CUL-2654 D3, D4; a species the cache does not carry is the floor), a dog's the
+ *  deferential call today. The mirror of phrasing.ts `sustainedRefusalSentence`'s tail (CUL-2668). */
+function sustainedRefusalAsk(species: string | null | undefined): string {
+  return species === 'dog' ? `. That's ${DEFERENTIAL_ASK.inline}.` : ` — ${FLOOR_ASK.inline}.`;
+}
+
+/** The mirror of `sustainedRefusalSentence` in generate-signal/phrasing.ts (keep the two in sync;
+ *  signalCopy.sustainedRefusal.test.ts pins them). Counts over the named window and the call. */
+export function sustainedRefusalSentence(r: SustainedRefusalFacts, petName: string, species?: string | null): string {
+  return `${petName} hasn't eaten well at any meal you watched and rated in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}${sustainedRefusalAsk(species)}`;
 }
 
 function refusalCountOf(f: TimingStoryLike): number {
@@ -1932,15 +2183,17 @@ export function photoCompositionLines(f: TimingStoryLike): string[] {
 }
 
 /** The for-your-vet relay (§4.1 — descriptors, never labels): one plain sentence the owner can
- *  say to the vet. It LEADS with the fact the face hasn't already shown — the early-morning
+ *  say to the vet. It LEADS with the fact the face hasn't already shown — the clock-time
  *  clustering — rather than reprinting the band counts a fourth time (pm-feature-review S10). No
- *  mechanism word, no syndrome — the timing itself is the useful detail. With no clock cluster to
- *  add, the relay ask itself is the content (never a re-count). */
+ *  mechanism word, no syndrome — the timing itself is the useful detail. No daypart word either:
+ *  the band can sit at any hour (a 10pm–2am cluster is not "early-morning", CUL-1191), so the
+ *  band's own hours are the only name the cluster gets. With no clock cluster to add, the relay
+ *  ask itself is the content (never a re-count). */
 export function timingStoryVetLine(f: TimingStoryLike): string {
   const { band, count: inBand } = clockOf(f);
   const photoTail = f.photoComposition ? ' Photos are attached to some of these.' : '';
   if (band && inBand != null) {
-    return `The early-morning timing is worth flagging to your vet — ${inBand} of the ${count(longCountOf(f), 'episode', 'episodes')} ${f.longGapHours}h or more after eating fell ${localHourBand(band.startLocalHour, band.windowHours)}.${photoTail}`;
+    return `The time of day is worth flagging to your vet — ${inBand} of the ${count(longCountOf(f), 'episode', 'episodes')} ${f.longGapHours}h or more after eating fell ${localHourBand(band.startLocalHour, band.windowHours)}.${photoTail}`;
   }
   return `The timing here — how long after eating these come — is the useful detail to mention to your vet.${photoTail}`;
 }
@@ -2174,6 +2427,12 @@ export type PhoneScriptCounting =
 
 // UTC short date for a recency fact ("August 6") — matches onsetMonth's UTC bucketing
 // (the engine days-bucket in UTC), so it stays pinnable in a fixture per B-514.
+/** A red flag instant's day as the owner lived it ("October 27"); the UTC day only when the
+ *  phone cannot read the instant locally (CUL-2232: the strip, the sentence and the script agree). */
+function redFlagDay(iso: string): string {
+  return localCallDay(iso)?.long ?? shortDateUTC(iso);
+}
+
 function shortDateUTC(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'recently';
@@ -2356,14 +2615,14 @@ function phoneScriptFacts(
       return [
         { label: 'What says to call', value: `a read of ${petName}'s ${readNoun}` },
         { label: 'From', value: count(finding.flaggedIncidentCount, `${readNoun} read`, `${readNoun} reads`) },
-        { label: 'Most recent', value: shortDateUTC(finding.tierIso ?? finding.mostRecentFlaggedIso) },
+        { label: 'Most recent', value: redFlagDay(finding.tierIso ?? finding.mostRecentFlaggedIso) },
       ];
     }
     const noun = INCIDENT_NOUN[finding.incidentType];
     return [
       { label: 'What a photo showed', value: `${incidentFlagPhrase(finding.flags)} in ${petName}'s ${noun}` },
       { label: 'From', value: count(finding.flaggedIncidentCount, 'logged photo', 'logged photos') },
-      { label: 'Most recent', value: shortDateUTC(finding.mostRecentFlaggedIso) },
+      { label: 'Most recent', value: redFlagDay(finding.mostRecentFlaggedIso) },
     ];
   }
   if (finding.type === 'intake_decline') {
@@ -2380,6 +2639,19 @@ function phoneScriptFacts(
     if (finding.trigger === 'refused_then_vomited') {
       return [{ label: 'Concern', value: 'vomited soon after a refused meal' }, ...i5Rows];
     }
+    if (finding.trigger === 'sustained_refusal') {
+      const sr = sustainedRefusalOf(finding);
+      return [
+        { label: 'Concern', value: 'no meal eaten well' },
+        ...(sr
+          ? [
+              { label: 'Meals', value: sustainedRefusalCounts(sr) },
+              { label: 'Over', value: sustainedRefusalSpan(sr) },
+            ]
+          : []),
+        ...i5Rows,
+      ];
+    }
     if (finding.trigger === 'refused_normal_food') {
       const food = truncateFoodLabel(finding.refusedFoodLabel);
       return [
@@ -2392,6 +2664,18 @@ function phoneScriptFacts(
               ? count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')
               : 'what you usually log',
         },
+        ...i5Rows,
+      ];
+    }
+    if (finding.trigger !== 'consecutive_low') {
+      // CUL-2405: an unknown trigger states no duration and no comparison it cannot back.
+      return [{ label: 'Concern', value: UNKNOWN_INTAKE_COPY.concern }, ...i5Rows];
+    }
+    if (intakeAllRefused(finding)) {
+      return [
+        { label: 'Concern', value: 'refused every meal you rated' },
+        { label: 'How long', value: count(finding.daysBelowBaseline, 'day', 'days') },
+        { label: 'Compared with', value: count(finding.ratedMealsConsidered, 'recent meal', 'recent meals') },
         ...i5Rows,
       ];
     }
@@ -2471,8 +2755,14 @@ function bannerRankOf(f: BannerSafetyFinding, nowMs: number | undefined): number
     return laterCallTodayIsoOf(f) !== null || callTodaySaidSinceCallNow(f) ? BANNER_SAFETY_PRIORITY.incident_red_flag : 0.5;
   }
   if (f.type === 'intake_decline' && f.trigger === 'refused_then_vomited') return 2.5;
-  return BANNER_SAFETY_PRIORITY[f.type];
+  // CUL-2604: inside a lane the louder ask leads, so a pet earlier in the list never takes the
+  // banner with "if it carries on" from a pet whose same-lane card asks for a call today. A tenth
+  // per level: never across a lane (the deepest is worsening's firm, 3.8, still under chronicity
+  // at 3), never past I5 (2.5) or a dated call now (0.5).
+  return BANNER_SAFETY_PRIORITY[f.type] - BANNER_ASK_STEP * safetyAskLevel(f);
 }
+
+const BANNER_ASK_STEP = 0.1;
 
 export type BannerSafetyFinding =
   | IncidentRedFlagFinding
@@ -2629,12 +2919,24 @@ function bannerRest(finding: BannerSafetyFinding, food: string | null, nowMs: nu
     }
     const phrase = incidentFlagPhrase(finding.flags);
     const noun = finding.flaggedIncidentCount === 1 ? 'a logged photo' : 'logged photos';
-    return ` has ${noun} showing ${phrase} — worth a look.`;
+    // CUL-2667 (D4 ruled (a)): blood or foreign material is the floor, and the floor firms up
+    // where today's words were softer ("worth a look" over a blood photo).
+    return ` has ${noun} showing ${phrase} — ${FLOOR_ASK.inline}.`;
   }
   if (finding.type === 'intake_decline') {
+    if (finding.trigger === 'sustained_refusal') {
+      // The floor: what was rated, never "less than usual" (there is no usual to fall from).
+      // CUL-2667 (D3, D4): a non-dog's sustained refusal meets the cat floor and firms up; a
+      // dog's is deferential and keeps the banner's calm ask.
+      return finding.species === 'dog'
+        ? ` hasn't eaten well at any meal you watched and rated lately — worth a look.`
+        : ` hasn't eaten well at any meal you watched and rated lately — ${FLOOR_ASK.inline}.`;
+    }
+    // CUL-2680: a pet (not a dog) with no meal eaten well in 24 h is the floor on every trigger.
+    const look = intakeMeetsCatFloor(finding, nowMs) ? FLOOR_ASK.inline : 'worth a look';
     if (finding.trigger === 'refused_then_vomited') {
       // I5 (PR-30s): the sequence, never a cause; the banner's own calm ask.
-      return ` vomited soon after turning down a meal on more than one day — worth a look.`;
+      return ` vomited soon after turning down a meal on more than one day — ${look}.`;
     }
     if (finding.trigger === 'refused_normal_food') {
       // Names the refused food (intake, not a timing-only finding — naming it is
@@ -2642,12 +2944,21 @@ function bannerRest(finding: BannerSafetyFinding, food: string | null, nowMs: nu
       // label, drop the trailing clause so the sentence doesn't read "a meal they
       // usually finish, which they usually finish" (code-review fix).
       return food
-        ? ` turned down ${food}, which they usually finish — worth a look.`
-        : ` turned down a meal they usually finish — worth a look.`;
+        ? ` turned down ${food}, which they usually finish — ${look}.`
+        : ` turned down a meal they usually finish — ${look}.`;
+    }
+    if (finding.trigger !== 'consecutive_low') {
+      // CUL-2405: an unknown trigger; no "less than usual", and the ask kept on the banner.
+      return `: something in recent meals stood out — ${UNKNOWN_INTAKE_COPY.ask}.`;
+    }
+    if (intakeAllRefused(finding)) {
+      // CUL-2424: a refusal reads as one on the banner too.
+      // CUL-2667 (D4): an all-refused card for any species but a dog is floor.
+      return ` refused every meal you rated ${allRefusedSpan(finding.daysBelowBaseline)} — ${look}.`;
     }
     const span =
       finding.daysBelowBaseline <= 1 ? 'today' : `for ${finding.daysBelowBaseline} days`;
-    return ` has eaten less than usual ${span} — worth a look.`;
+    return ` has eaten less than usual ${span} — ${look}.`;
   }
   if (finding.type === 'symptom_burden') {
     // Engines v3 PR-14d (CUL-1410) — the run or the count, the card's own words; the ask lives
@@ -2755,11 +3066,14 @@ export const STRIP_ASKS = {
   /** The card says "worth booking a vet visit" (chronicity firm; worsening firm). */
   visit: 'Worth a vet visit',
   /** The card says "worth a word with your vet" (chronicity standard; worsening standard). */
-  tell: 'Tell your vet',
-  /** The card says "a word with your vet if it carries on" (intake decline, both triggers; worsening soft). */
-  check: 'Check with your vet',
-  /** The card says "worth a call to your vet" (a photo red flag). */
-  call: 'Call your vet',
+  tell: WORD_STRIP_ASKS.tell,
+  /** The card says "a word with your vet if it carries on" (intake decline's conditional cards; worsening soft). */
+  check: WORD_STRIP_ASKS.check,
+  /** A floor finding (CUL-2667): a photo red flag, a call-only card, a cat's sustained refusal or
+   *  all-refused card, a cat meeting the 24 h predicate, and any trigger this build does not know. */
+  call: FLOOR_ASK.strip,
+  /** A deferential call today: burden today, a dog's sustained refusal or all-refused card. */
+  callToday: DEFERENTIAL_ASK.strip,
 } as const;
 
 /**
@@ -2772,6 +3086,11 @@ export const STRIP_ASKS = {
  */
 export interface StripContext {
   lastEpisodeIso?: string | null;
+  /** CUL-2667: the live D3 predicate for this pet (no meal rated Most or All in 24 h, for an
+   *  owner who rates meals). Only ever adds the floor. */
+  catNoGoodMeal24h?: boolean;
+  /** CUL-2680: the clock the 24 hours are read against; absent, the device's. */
+  nowMs?: number;
 }
 
 /** A year-less day for the strip: the short form printed, the spoken form for VoiceOver. */
@@ -2796,11 +3115,10 @@ export function stripDayLocal(iso: string): StripDay | null {
 }
 
 /**
- * The UTC calendar day, year-less — for the red flag's `mostRecentFlaggedIso` ONLY, because
- * the server sentence ("most recently on August 6") and the phone script's "Most recent"
- * row both print that instant's UTC day, and the strip must not disagree with the card it
- * compresses (S10, one source per fact). The standing strips read the local record and
- * take the local day above.
+ * The UTC calendar day, year-less — for a date-only `YYYY-MM-DD` the engine already put on the
+ * owner's calendar (`firstLocalDay`), which parses as UTC midnight. Never for an instant: the red
+ * flag's dates are the owner's local day (`stripDayLocal`), as the server sentence now names them
+ * (CUL-2232; it once printed the UTC day, a day late for an evening west of UTC).
  */
 export function stripDayUTC(iso: string): StripDay | null {
   const d = new Date(iso);
@@ -2857,7 +3175,13 @@ export function stripNameLine(finding: SignalFinding): string | null {
         ? 'Refused the usual food'
         : finding.trigger === 'refused_then_vomited'
           ? 'Vomited after a refused meal'
-          : 'Eating less than usual';
+          : finding.trigger === 'sustained_refusal'
+            ? 'No meal eaten well'
+            : finding.trigger === 'consecutive_low'
+              ? intakeAllRefused(finding)
+                ? 'Refused every meal you rated'
+                : 'Eating less than usual'
+              : UNKNOWN_INTAKE_COPY.name;
     case 'incident_red_flag':
       // Blood leads when both flags are set (the engine's own stable order, and the more
       // urgent read); the sentence and the expand still name both. The noun is the family
@@ -2896,11 +3220,12 @@ export function stripNameLine(finding: SignalFinding): string | null {
  * one short line so it can never wrap mid-phrase. Null for every benign type: an ask on a
  * benign strip would be the escalation the S1 plainness rule reserves for the safety lane.
  */
-export function stripAskLine(finding: SignalFinding): string | null {
+export function stripAskLine(finding: SignalFinding, ctx: StripContext = {}): string | null {
   switch (finding.type) {
     case 'symptom_burden':
-      // templateBurden: today → "worth a call to your vet today"; soon → "worth booking a vet visit soon".
-      return finding.tier === 'today' ? STRIP_ASKS.call : STRIP_ASKS.visit;
+      // templateBurden: today → "worth a call to your vet today" (deferential, CUL-2667); soon →
+      // "worth booking a vet visit soon".
+      return finding.tier === 'today' ? STRIP_ASKS.callToday : STRIP_ASKS.visit;
     case 'symptom_chronicity':
       // templateChronicity: firm → "worth booking a vet visit", else "worth a word with your vet".
       return finding.tier === 'firm' ? STRIP_ASKS.visit : STRIP_ASKS.tell;
@@ -2912,11 +3237,19 @@ export function stripAskLine(finding: SignalFinding): string | null {
       // pm-feature-review's catch — `Tell your vet` hardened a conditional into an imperative).
       return finding.tier === 'firm' ? STRIP_ASKS.visit : finding.tier === 'soft' ? STRIP_ASKS.check : STRIP_ASKS.tell;
     case 'intake_decline':
-      // templateIntakeDecline: ② ends "a word with your vet if it carries on"; I5 (PR-30s) ends
-      // "That's worth mentioning to your vet.", an unconditional tell.
-      return finding.trigger === 'refused_then_vomited' ? STRIP_ASKS.tell : STRIP_ASKS.check;
+      // CUL-2667 (D3 ruled (a)): the floor is a cat with no meal rated Most or All in 24 h. Every
+      // non-dog sustained refusal and all-refused card meets it (a dog's sustained refusal is deferential); a cat meeting the live check
+      // wins over its card type; a trigger this build does not know is floor.
+      if (finding.trigger === 'sustained_refusal') return finding.species === 'dog' ? STRIP_ASKS.callToday : STRIP_ASKS.call;
+      // CUL-2593: an all-refused card asks for a call today for every species but a dog, whose
+      // card keeps its conditional ask (the strip never out-escalates its card).
+      // CUL-2680: and a pet (not a dog) with no meal eaten well in 24 h, by the engine's fact or
+      // the clock since its last good meal, or by a caller's own live check.
+      if (intakeMeetsCatFloor(finding, ctx.nowMs, ctx.catNoGoodMeal24h)) return STRIP_ASKS.call;
+      if (finding.trigger === 'refused_then_vomited') return STRIP_ASKS.tell;
+      return finding.trigger === 'consecutive_low' || finding.trigger === 'refused_normal_food' ? STRIP_ASKS.check : STRIP_ASKS.call;
     case 'incident_red_flag':
-      // templateIncidentRedFlag: "worth a call to your vet".
+      // A photo flag is floor; a call-only card cannot name its reason, so it is floor too.
       return STRIP_ASKS.call;
     default:
       return null;
@@ -2958,6 +3291,10 @@ function stripCount(finding: SignalFinding, ctx: StripContext, spoken: boolean):
           ? `Compared with ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}`
           : 'Compared with what you usually log';
       }
+      if (finding.trigger === 'sustained_refusal') {
+        const r = sustainedRefusalOf(finding);
+        return r ? `${count(r.meals, 'rated meal', 'rated meals')} on ${count(r.days, 'day', 'days')}, none eaten well` : 'None eaten well';
+      }
       if (finding.trigger === 'refused_then_vomited') {
         // I5 (PR-30s): the count and the days, with the first one's date as the recency.
         const r = refusedThenVomitedOf(finding);
@@ -2968,11 +3305,13 @@ function stripCount(finding: SignalFinding, ctx: StripContext, spoken: boolean):
         const body = r.episodeCount === r.dayCount ? `On ${days}` : `${count(r.episodeCount, 'time', 'times')}, on ${days}`;
         return `${body}${since}`;
       }
+      if (finding.trigger !== 'consecutive_low') return UNKNOWN_INTAKE_COPY.sample;
+      if (intakeAllRefused(finding)) return allRefusedSample(finding.daysBelowBaseline, finding.ratedMealsConsidered);
       return `${count(finding.daysBelowBaseline, 'day', 'days')} below the usual, ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}`;
     case 'incident_red_flag':
       // "AI read" keeps it an unconfirmed read (the detail-screen register); the date is the
-      // photo record's own, UTC like the sentence and the phone script.
-      return `AI read of ${count(finding.flaggedIncidentCount, 'logged photo', 'logged photos')}${suffix(stripDayUTC(finding.mostRecentFlaggedIso))}`;
+      // photo record's own, the owner's local day like the sentence and the phone script (CUL-2232).
+      return `AI read of ${count(finding.flaggedIncidentCount, 'logged photo', 'logged photos')}${suffix(stripDayLocal(finding.mostRecentFlaggedIso))}`;
     case 'postprandial_timing':
       return `${finding.rapidCount} of ${finding.eligibleCount} timed within ${finding.rapidWindowMinutes} min of eating`;
     case 'empty_stomach_timing':

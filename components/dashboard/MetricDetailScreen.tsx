@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { View, Pressable, StyleSheet, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, useWindowDimensions } from 'react-native';
+import { useColumnWidth } from '../../hooks/useLayoutClass';
 import { theme } from '../../constants/theme';
 import { Sparkline } from './Sparkline';
 import { deltaToneColor } from './cardTokens';
@@ -15,6 +16,8 @@ import { ArrowUp, ArrowDown } from 'lucide-react-native';
 // here so existing importers (this component's test, the detail route) keep their import.
 import type { MetricDetailWindowData } from '../../lib/metricDetail';
 import { ThemedText } from '../ui/ThemedText';
+import { SegmentedControl, type SegmentOption } from '../ui/SegmentedControl';
+import { STACK_FONT_SCALE } from '../ui/IdentityRow';
 export type { MetricDetailWindowData } from '../../lib/metricDetail';
 
 // MetricDetailScreen — a card's "doorway" destination (§4.2 / §8). One metric across a
@@ -29,15 +32,15 @@ export type { MetricDetailWindowData } from '../../lib/metricDetail';
 // local selection. Below the sample floor a window shows the calibration state (§10),
 // never a fabricated line.
 
-const WINDOW_ORDER: AnalyticsWindow[] = ['week', 'month', '3month'];
-const WINDOW_UI_LABEL: Record<AnalyticsWindow, string> = {
-  week: 'Week',
-  month: 'Month',
-  '3month': '3 Months',
-};
+// The ranges in their order, on the shared control (CUL-2278).
+const WINDOW_OPTIONS: ReadonlyArray<SegmentOption<AnalyticsWindow>> = [
+  { value: 'week', label: 'Week' },
+  { value: 'month', label: 'Month' },
+  { value: '3month', label: '3 Months' },
+];
 
 // A sparkline-style band sized for glance legibility, deliberately off the 8pt grid;
-// width is derived per-render from the live window (useWindowDimensions) so it survives
+// width is derived per-render from the live column (useColumnWidth) so it survives
 // rotation rather than being frozen at module load.
 const CHART_HEIGHT = 120;
 
@@ -59,7 +62,10 @@ export function MetricDetailScreen({
   calibrationUnit = 'sample',
 }: Props) {
   const [active, setActive] = useState<AnalyticsWindow>(initialWindow);
-  const { width } = useWindowDimensions();
+  // At the accessibility sizes three ranges cannot share one row (at 320, Week, Month and
+  // 3 Months drew over each other), so the shared control stacks them.
+  const stacked = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
+  const width = useColumnWidth();
   const chartWidth = width - theme.space3 * 4;
   const data = windows[active];
   const state = data.state ?? { kind: 'populated' };
@@ -72,26 +78,13 @@ export function MetricDetailScreen({
     <View style={styles.container}>
       <ThemedText style={styles.title}>{title}</ThemedText>
 
-      <View style={styles.segmentedControl} accessibilityRole="tablist">
-        {WINDOW_ORDER.map((w) => {
-          const isActive = w === active;
-          return (
-            <Pressable
-              key={w}
-              onPress={() => setActive(w)}
-              hitSlop={6}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: isActive }}
-              accessibilityLabel={WINDOW_UI_LABEL[w]}
-              style={[styles.segment, isActive && styles.segmentActive]}
-            >
-              <ThemedText style={[styles.segmentLabel, isActive && styles.segmentLabelActive]}>
-                {WINDOW_UI_LABEL[w]}
-              </ThemedText>
-            </Pressable>
-          );
-        })}
-      </View>
+      <SegmentedControl
+        options={WINDOW_OPTIONS}
+        value={active}
+        onChange={setActive}
+        stacked={stacked}
+        testID="metric-window"
+      />
 
       {state.kind === 'calibrating' ? (
         <ThemedText style={styles.calibration}>
@@ -138,31 +131,6 @@ const styles = StyleSheet.create({
     fontWeight: theme.weightSemibold,
     color: theme.colorTextPrimary,
   },
-  segmentedControl: {
-    flexDirection: 'row',
-    backgroundColor: theme.colorSurfaceSubtle,
-    borderRadius: theme.radiusSmall,
-    padding: 3,
-    gap: 3,
-  },
-  segment: {
-    flex: 1,
-    minHeight: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radiusSmall - 2,
-  },
-  segmentActive: {
-    backgroundColor: theme.colorSurface,
-  },
-  segmentLabel: {
-    fontSize: theme.textSM,
-    fontWeight: theme.weightMedium,
-    color: theme.colorTextSecondary,
-  },
-  segmentLabelActive: {
-    color: theme.colorTextPrimary,
-  },
   baselineRead: {
     fontSize: theme.textLG,
     color: theme.colorTextPrimary,
@@ -180,14 +148,18 @@ const styles = StyleSheet.create({
     color: theme.colorTextPrimary,
     letterSpacing: theme.trackingTight,
   },
+  // The delta yields beside the number, so a long label wraps at 320 rather than running
+  // past the screen's edge (CUL-2244).
   deltaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    flexShrink: 1,
   },
   deltaText: {
     fontSize: theme.textMD,
     fontWeight: theme.weightMedium,
+    flexShrink: 1,
   },
   chart: {
     marginTop: theme.space1,

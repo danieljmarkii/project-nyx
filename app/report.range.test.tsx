@@ -40,9 +40,13 @@ jest.mock('../store/petStore', () => {
     ),
   };
 });
+// The composer's flag read (CUL-2296) reaches app_config through the Supabase client; unset, the
+// flag fails closed and this screen is the pre-composer one these tests pin.
+jest.mock('../lib/supabase', () => ({ supabase: { functions: { invoke: jest.fn() }, from: jest.fn() } }));
 jest.mock('../lib/pdf', () => ({
   flushBeforeReport: jest.fn(async () => ({ pending: 0, quarantined: 0 })),
   reportFreshnessLine: () => null,
+  reportVersionFor: (eligible: boolean, optedIn: boolean) => (eligible && optedIn ? 'v2' : null),
   generateVetReport: jest.fn(),
   shareReportPdf: jest.fn(async () => true),
 }));
@@ -58,12 +62,15 @@ const mockedGenerate = generateVetReport as jest.Mock;
 
 const report: VetReport = {
   html: '<html>Mochi</html>',
+  phoneHtml: null,
   petName: 'Mochi',
   startDate: '2026-06-22',
   endDate: '2026-07-02',
   scopeBasis: 'diet_trial',
   photoCount: 0,
   trialAllowedListMissing: false,
+  reportVersion: 'v1',
+  ownerSurname: null,
 };
 
 const settle = () => new Promise<void>((r) => setTimeout(r, CUSTOM_RANGE_SETTLE_MS + 100));

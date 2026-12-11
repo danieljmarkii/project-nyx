@@ -196,6 +196,11 @@ const stoppedCourse = (): Omit<SignalRows, 'pet'> => ({
 })
 
 const vehicleMealId = 'meal-vehicle'
+// Visit summary PR-15: the case and course the S4 split's guard reads by name.
+export const SUMMARY_COURSE_CASE = 'a course saved from a visit with no dose logged, over a flare (S4 split)'
+export const SUMMARY_COURSE_ID = 'reg-summary-1'
+export const SUMMARY_COURSE_CAP_CASE = 'a course saved from a visit with no dose logged, running throughout (S4 split, the tier cap)'
+export const SUMMARY_COURSE_CAP_ID = 'reg-summary-2'
 
 export const SIGNAL_PIPELINE_CORPUS: SignalPipelineCase[] = [
   {
@@ -383,6 +388,46 @@ export const SIGNAL_PIPELINE_CORPUS: SignalPipelineCase[] = [
     // The regimen span plus the given dose; the refused dose is dropped.
     expect: { vehicleMealIds: [vehicleMealId], medicationWindowCount: 2 },
   },
+  // ── Visit summary PR-15 (CUL-3036; S4 split, CUL-3054) ──
+  // A course the owner saved from a visit summary, with no dose ever logged against it, running
+  // exactly over a four-day vomit flare on which a beef treat was the only new food. Flag off it
+  // is a case-enriched confounder and suppresses "beef -> vomit", as any course does. Under
+  // engines_v3_visit_origin, with no dose credited, it builds no window and beef surfaces; a dose
+  // logged against it puts it back (signalPipeline.test.ts (c-visit-origin)).
+  {
+    name: SUMMARY_COURSE_CASE,
+    nowIso: NOW,
+    rows: {
+      pet: dog,
+      ...EMPTY,
+      meals: [...mealsDaily(0, 20), ...[11, 12, 13, 14].map((d) => meal(d, 'all', TREAT, 10))],
+      symptoms: [11, 12, 13, 14].map((d) => symptom('vomit', d)),
+      regimens: [
+        { id: SUMMARY_COURSE_ID, drug_name: 'Motozol', medication_item_id: null, started_at: ago(14, 0).slice(0, 10), ended_at: ago(11, 0).slice(0, 10), visit_origin: 'summary_made' },
+      ],
+    },
+    prior: null,
+    expectedTypes: [],
+    expect: { medicationWindowCount: 1 },
+  },
+  // The tier cap half: the same kind of course, running the whole time (concordant), over six clean
+  // beef pairs. Flag off it caps the beef correlation at Early; under the key, undosed, it does not.
+  {
+    name: SUMMARY_COURSE_CAP_CASE,
+    nowIso: NOW,
+    rows: {
+      pet: dog,
+      ...EMPTY,
+      meals: [...mealsDaily(0, 12), ...[1, 2, 3, 4, 5, 6].map((d) => meal(d, 'all', TREAT, 10))],
+      symptoms: [1, 2, 3, 4, 5, 6].map((d) => symptom('vomit', d)),
+      regimens: [
+        { id: SUMMARY_COURSE_CAP_ID, drug_name: 'Motozol', medication_item_id: null, started_at: ago(30, 0).slice(0, 10), ended_at: null, visit_origin: 'summary_made' },
+      ],
+    },
+    prior: null,
+    expectedTypes: ['symptom_burden', 'food_symptom_correlation'],
+    expect: { medicationWindowCount: 1 },
+  },
   // ── Engines v3 PR-09 (CUL-989): the shapes the incomplete-read rule acts on ──
   // Before these the corpus fired no reflection, no worsening and no trial response, so the
   // with-and-without diff (signalPipeline.test.ts (g)–(i)) would have withheld nothing and
@@ -463,16 +508,16 @@ export const SIGNAL_PIPELINE_CORPUS: SignalPipelineCase[] = [
 ]
 
 // A populated care record (EN-9, PR-23): a "My vet knows" answer about vomiting three days ago,
-// a retracted answer about diarrhea, lethargy rows, and an appointment about vomiting. The
+// a retracted answer about diarrhea, lethargy rows, and an appointment four days out. The
 // flag-off guard hands it in with every flag state, so a gate that leaked would show.
 export const POPULATED_CARE_RECORD: CareRecord = {
   acknowledgements: [
-    { id: 'ack-1', sign: 'vomit', source: 'my_vet_knows', anchorOn: ago(3).slice(0, 10), createdAt: ago(3, 19), retracts: null, trial: null, course: null },
-    { id: 'ack-2', sign: 'diarrhea', source: 'my_vet_knows', anchorOn: ago(9).slice(0, 10), createdAt: ago(9, 19), retracts: null, trial: null, course: null },
-    { id: 'ack-3', sign: 'diarrhea', source: 'my_vet_knows', anchorOn: ago(8).slice(0, 10), createdAt: ago(8, 19), retracts: 'ack-2', trial: null, course: null },
+    { id: 'ack-1', sign: 'vomit', source: 'my_vet_knows', anchorOn: ago(3).slice(0, 10), createdAt: ago(3, 19), retracts: null, trial: null, course: null, visit: null },
+    { id: 'ack-2', sign: 'diarrhea', source: 'my_vet_knows', anchorOn: ago(9).slice(0, 10), createdAt: ago(9, 19), retracts: null, trial: null, course: null, visit: null },
+    { id: 'ack-3', sign: 'diarrhea', source: 'my_vet_knows', anchorOn: ago(8).slice(0, 10), createdAt: ago(8, 19), retracts: 'ack-2', trial: null, course: null, visit: null },
   ],
   appointments: [
-    { id: 'appt-1', scheduledAt: ago(-4, 15), cancelledAt: null, deletedAt: null, aboutSigns: ['vomit'] },
+    { id: 'appt-1', scheduledAt: ago(-4, 15), cancelledAt: null, deletedAt: null, possibleRecheckPhantom: false, attendance: 'unlinked' },
   ],
   lethargyAt: [ago(2, 9), ago(1, 9)],
   history: null,
@@ -484,6 +529,8 @@ export { EMPTY_CARE_RECORD }
 // flag-off guard hands these in with every flag state, so a gate that leaked would show.
 export const POPULATED_CARE_CONTEXT_FACTS: CareContextFacts = {
   lastVisitOn: ago(10).slice(0, 10),
+  // The visit is a contact too (CUL-2765): the last contact of any channel is the same day.
+  lastContactOn: ago(10).slice(0, 10),
   loggedAt: Array.from({ length: 170 }, (_, i) => ago(i, 8)),
   readSinceIso: new Date(NOW_MS - 180 * DAY).toISOString(),
 }

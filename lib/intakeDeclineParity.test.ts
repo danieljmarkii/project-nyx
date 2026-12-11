@@ -127,6 +127,11 @@ function generate(seed: number): Rec {
   return { species, nowMs, bowls, meals, zone: pick(ZONES) };
 }
 
+function pick3(r: () => number): IntakeRating {
+  const xs: IntakeRating[] = ['some', 'most', 'all'];
+  return xs[Math.floor(r() * xs.length)];
+}
+
 const labelOf = (id: string | null): string | null => (id === null ? null : `Food ${id}`);
 
 function phoneVerdict(rec: Rec): Verdict[] {
@@ -184,7 +189,7 @@ function serverVerdict(rec: Rec, withBowls: boolean): Verdict[] {
 type Verdict = Pick<
   IntakeDeclineFlag,
   'baselineScore' | 'recentScore' | 'daysBelowBaseline' | 'refusedFoodLabel' | 'ratedMealsConsidered'
-> & { trigger: IntakeDeclineFinding['trigger'] };
+> & { trigger: IntakeDeclineFinding['trigger']; allRefused: boolean | null };
 
 function verdictOf(f: IntakeDeclineFlag | IntakeDeclineFinding): Verdict {
   return {
@@ -194,6 +199,8 @@ function verdictOf(f: IntakeDeclineFlag | IntakeDeclineFinding): Verdict {
     daysBelowBaseline: f.daysBelowBaseline,
     refusedFoodLabel: f.refusedFoodLabel,
     ratedMealsConsidered: f.ratedMealsConsidered,
+    // CUL-2424: the refusal fact the copy words from; both detectors must agree on it.
+    allRefused: f.allRefused ?? null,
   };
 }
 
@@ -228,6 +235,35 @@ describe('intake-decline parity: phone and server over the same meals (CUL-1086)
     // decided 434 and the zone 304. Fired rose from 352 mostly because a low day now holds its
     // card until the next day's first rated meal (ruling (a) on CUL-94).
     expect(zoneDecided).toBeGreaterThan(100);
+  });
+
+  it('the sustained-refusal floor: both surfaces agree on records with no good meals', () => {
+    // The stopgap's floor runs below the coverage floor and needs no baseline, so the general
+    // generator rarely reaches it. Here every known rating is re-drawn from the refusal class with
+    // an occasional Some or better, so the agreement is measured where the floor decides.
+    let floorFired = 0;
+    let floorStoodDown = 0;
+    for (let seed = 1; seed <= 2000; seed++) {
+      const base = generate(seed);
+      const r = rng(seed * 7919);
+      const rec: Rec = {
+        ...base,
+        meals: base.meals.map((m) => ({
+          ...m,
+          rating: m.rating === null ? null : r() < 0.93 ? (r() < 0.5 ? 'refused' : 'picked') : pick3(r),
+        })),
+      };
+      const phone = phoneVerdict(rec);
+      const server = serverVerdict(rec, true);
+      if (JSON.stringify(server) !== JSON.stringify(phone)) {
+        throw new Error(`seed ${seed} disagrees\nphone:  ${JSON.stringify(phone)}\nserver: ${JSON.stringify(server)}`);
+      }
+      if (server.some((v) => v.trigger === 'sustained_refusal')) floorFired++;
+      else if (rec.meals.some((m) => m.rating === 'some' || m.rating === 'most' || m.rating === 'all')) floorStoodDown++;
+    }
+    // Non-vacuity, measured at authoring: the floor fired on several hundred of 2000 records.
+    expect(floorFired).toBeGreaterThan(100);
+    expect(floorStoodDown).toBeGreaterThan(100);
   });
 
   it('both surfaces free the masked drop: the free-fed "ate it all" bowl no longer hides it', () => {
@@ -281,10 +317,55 @@ describe('CUL-94 property: an evening refusal on the buffer day never quiets the
       const after = { ...rec, meals: [...rec.meals, { ms: t, foodItemId: 'f1', foodType: 'meal', rating: 'refused' as const }] };
       const phone = phoneVerdict(after);
       expect(serverVerdict(after, true)).toEqual(phone);
-      expect({ seed, triggers: phone.map((v) => v.trigger) }).toEqual({ seed, triggers: expect.arrayContaining(['consecutive_low']) });
+      // The day-count card, or the sustained-refusal floor that replaces it when every rated meal in
+      // 72 hours was refused or picked at: the louder card, so the property still holds.
+      const card = phone.some((v) => v.trigger === 'consecutive_low' || v.trigger === 'sustained_refusal');
+      expect({ seed, card }).toEqual({ seed, card: true });
       checked++;
     }
     // Non-vacuity (C-36). Reverting to whole-day readings of the buffer reds this test (measured).
     expect(checked).toBeGreaterThan(PROPERTY_FLOOR);
+  });
+});
+
+// Measured at CUL-1797: 669 of 8000 records fire and carry a meal on the day before the buffer.
+const DECLINE_PROPERTY_FLOOR = 300;
+
+describe('CUL-1797 property: refusing harder on the days before the buffer never quiets the card', () => {
+  // The issue's shape: refusals on a day older than the buffer stayed in the normal, so ONE more
+  // refusal there could silence a card (the cat at n = 4, the dog at n = 3). The detectors now read
+  // the normal at every split back through the decline, so a refusal appended after the last meal
+  // of the day before the buffer either joins the decline (left out of the normal) or sits on the
+  // day it may have begun (read at every split). Driven over the generator, both detectors.
+  it('holds on every generated record that fires, in every zone', () => {
+    let checked = 0;
+    for (let seed = 1; seed <= RECORDS_FOR_PROPERTY; seed++) {
+      const rec = generate(seed);
+      const before = serverVerdict(rec, true);
+      if (!before.some((v) => v.trigger === 'consecutive_low' || v.trigger === 'sustained_refusal')) continue;
+      const dayOf = (ms: number) => localDayIndex(ms, rec.zone);
+      const today = dayOf(rec.nowMs);
+      const rated = rec.meals.filter((m) => m.foodType === 'meal' && m.rating !== null && m.ms <= rec.nowMs);
+      const anchor = rated.some((m) => dayOf(m.ms) === today) ? today : today - 1;
+      const n = rec.species === 'cat' ? 1 : 2;
+      const target = anchor - n - 1; // the day before the buffer
+      const onTarget = rated.filter((m) => dayOf(m.ms) === target);
+      if (onTarget.length === 0) continue;
+      let after = rec;
+      // One, then three more: refusing harder is the shape the issue broke on.
+      for (let k = 1; k <= 4; k++) {
+        const t = Math.max(...onTarget.map((m) => m.ms)) + k * 60_000;
+        if (dayOf(t) !== target) break;
+        after = { ...after, meals: [...after.meals, { ms: t, foodItemId: 'f1', foodType: 'meal', rating: 'refused' as const }] };
+        const phone = phoneVerdict(after);
+        expect(serverVerdict(after, true)).toEqual(phone);
+        const card = phone.some((v) => v.trigger === 'consecutive_low' || v.trigger === 'sustained_refusal');
+        expect({ seed, k, card }).toEqual({ seed, k, card: true });
+      }
+      checked++;
+    }
+    // Non-vacuity (C-36). Reverting to the buffer-only readings reds this test (seed 26), and so
+    // does reading the earlier splits without the buffer's prefixes (seed 1744): both measured.
+    expect(checked).toBeGreaterThan(DECLINE_PROPERTY_FLOOR);
   });
 });

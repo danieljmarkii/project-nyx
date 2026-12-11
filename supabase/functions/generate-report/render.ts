@@ -58,11 +58,14 @@ import type {
   StoolPeriodCounts,
   StoolShortcutSplit,
   WeightSection,
+  WeightChangeEnd,
+  WeightChangeView,
   DietSummary,
   MedicationAdherence,
   UnlinkedMedicationGroup,
   MedicationHistoryEntry,
   CorrelationSummary,
+  EstablishedCorrelation,
   ConcurrentChange,
   SymptomLogEntry,
   IntakeLogEntry,
@@ -70,6 +73,7 @@ import type {
   ScopeInfo,
   Signalment,
   AtAGlance,
+  RecordEdge,
   IncidentPhoto,
   SymptomLogPhenotype,
   ProteinSetView,
@@ -79,34 +83,38 @@ import type {
   WeightFlagReading,
 } from './report.ts'
 import { kgToLbsNum } from '../../../lib/weightUnits.ts'
+import { WEIGHT_RULES } from '../../../lib/weightStory.ts'
 // The ONE intake predicate (CUL-497) — a value import, because both surfaces on this page
 // have to reach the same verdict about the same ratings.
-import { summariseIntake } from './report.ts'
+import { proteinGapsOf, summariseIntake, type ProteinGap } from './report.ts'
 // The ONE change predicate (R-14): the chart's marker set, the marker legend's gate and
 // "Reading the trend"'s count all switch on it, so they cannot disagree about how many
 // changes overlap the window.
 import { drawsStopMark, isWindowChange } from './report.ts'
 // The symptom chart's week floor and the late-log line's threshold (CUL-1995, CUL-2001): value
 // imports, so the chart, the half trend and the copy read the number the snapshot was built on.
-import { LATE_LOG_MIN_HOURS, SYMPTOM_WEEK_MIN_LOGGED_DAYS, UNLOGGED_TAIL_MIN_DAYS, type SafetyCheck, type ThinWeek } from './report.ts'
+import { LATE_LOG_MIN_HOURS, SYMPTOM_WEEK_MIN_LOGGED_DAYS, unloggedTailFloor, type SafetyCheck, type ThinWeek } from './report.ts'
 import { NOTICED_STRIP_DAYS } from './noticed.ts'
 // §5.5's standing contamination fact, shared with the trial block. Imported from the
 // adapter rather than re-declared: the render must not hold its own idea of what a
 // contamination finding is.
-import type { ContaminationFact, TrialBlock } from './trial.ts'
+import type { ContaminationFact, TrialBlock, TrialMaskingTail, TrialMedicationOverlap } from './trial.ts'
 // Same list formatter the owner-facing contaminant copy uses — one spelling of
 // "chicken, salmon and beef" across the product (B-351 slice 5).
 import { proteinList } from '../../../lib/trialProtein.ts'
 // The off-diet chart's per-week floor mirrors the trial coverage floor (CUL-1779) — the same
 // question ("is this record dense enough to read an absence of off-diet food?"), one constant.
-import { CHALLENGE_WINDOW_DAYS, COVERAGE_FLOOR } from '../../../lib/dietTrial.ts'
+import { CHALLENGE_WINDOW_DAYS, COVERAGE_FLOOR, offDietBreakOnRecord, refusalDocumentedOn } from '../../../lib/dietTrial.ts'
 import { dateTimeFormat } from '../../../lib/utils.ts'
+import { MASK_TAIL_DAYS } from '../../../lib/maskingSpans.ts'
+import { adHocRecordStartOf, withRecordOverlaps, type AdHocRecordStart } from './medicationFacts.ts'
+import { CHANNEL_KEY, CONSULT_NOUN, DOCUMENTS_NOUN, type ContactSource, type VetContactRow } from './vetContacts.ts'
 
 // ── HTML escaping — EVERY interpolated data string flows through here ────────────
 // The snapshot carries owner-entered free text (pet name, food labels, notes, drug
 // names). Unescaped, a `<` breaks the markup and a token-served page becomes an XSS
 // sink. `h()` escapes text nodes AND attribute values (quotes included).
-function h(v: string | number | null | undefined): string {
+export function h(v: string | number | null | undefined): string {
   if (v === null || v === undefined) return ''
   return String(v)
     .replace(/&/g, '&amp;')
@@ -149,17 +157,140 @@ function dayParts(dayKey: string): { y: number; m: number; d: number } | null {
 }
 
 /** 'YYYY-MM-DD' → "Mon D" (no year). */
-function fmtDay(dayKey: string | null): string {
+export function fmtDay(dayKey: string | null): string {
   if (!dayKey) return '—'
   const p = dayParts(dayKey)
   return p ? `${MONTHS[p.m - 1]} ${p.d}` : h(dayKey)
 }
 
 /** 'YYYY-MM-DD' → "Mon D, YYYY". */
-function fmtDayYear(dayKey: string | null): string {
+export function fmtDayYear(dayKey: string | null): string {
   if (!dayKey) return '—'
   const p = dayParts(dayKey)
   return p ? `${MONTHS[p.m - 1]} ${p.d}, ${p.y}` : h(dayKey)
+}
+
+/**
+ * "doses on record since Jul 1, 2026" for an ad-hoc drug whose record reaches before its window
+ * (CUL-2440). Record-scoped, so the year is stamped (C-19). When the date is the medication
+ * history read's own floor it says so: dosing may predate it (C-37).
+ */
+function recordSinceBit(rec: AdHocRecordStart, brief = false): string {
+  const floor = brief
+    ? ', the earliest day this report reads'
+    : ', the earliest day this report&rsquo;s medication history reads, so dosing may have begun earlier'
+  return `doses on record since ${h(fmtDayYear(rec.firstDoseDay))}${rec.atHistoryFloor ? floor : ''}`
+}
+
+/** Doses the trial's oral-route detector read as given inside a food (CUL-2440). */
+function vehicleDosesOf(snap: ReportSnapshot): number {
+  return snap.trial?.oralRoute.filter((o) => o.trigger === 'food_vehicle').length ?? 0
+}
+
+/**
+ * CUL-2525 — appendix B's vehicle row quotes page 1's two counts over the trial days, so the
+ * row's window-wide feedings cannot read as page 1's population, or the reverse. Empty when
+ * the trial block counts no dose given in food.
+ */
+function trialVehicleSplit(snap: ReportSnapshot): string {
+  const t = snap.trial
+  if (!t) return ''
+  const on = onListDosesOf(snap)
+  const noFood = t.oralRoute.filter((o) => o.trigger === 'food_vehicle' && o.noFoodRecorded).length
+  const off = vehicleDosesOf(snap) - noFood
+  if (on + off + noFood === 0) return ''
+  const doses = (n: number): string => `${num(n)} dose${n === 1 ? '' : 's'}`
+  const parts = [
+    ...(on > 0 ? [`${doses(on)} given inside a food on the allowed list`] : []),
+    ...(off > 0 ? [`${doses(off)} given in a food off the list or not identified`] : []),
+    ...(noFood > 0 ? [`${doses(noFood)} logged as given in food with no food recorded`] : []),
+  ]
+  // COLD READ, 22cae53: the row's feedings and page 1's doses read as two unexplained numbers (20
+  // beside 18 + 1), and a chicken-treat vehicle dosed after the trial read as an in-trial exposure. The
+  // row says its own span first, so the difference is visibly a window, not a disagreement.
+  const scope = trialCountScope(t)
+  return ` This row counts the whole report window, ${h(fmtSpanFromTo(snap.scope.startDate, snap.scope.endDate))}; ${scope} (to ${h(
+    fmtDayYear(t.rangeEndDate),
+  )}), page&nbsp;1 counts ${parts.join(' and ')}.`
+}
+
+/** CUL-2525 — doses the same detector read as given inside a food ON the allowed list. */
+function onListDosesOf(snap: ReportSnapshot): number {
+  return snap.trial?.oralRouteOnList?.length ?? 0
+}
+
+/**
+ * CUL-2525 — the doses given inside an ALLOWED food, page 1's words for them. Not an exposure
+ * (the pill hidden in the prescribed diet), and still stated: a page silent about it read as
+ * "no dose went in food" beside an appendix B that counted twenty dosed feedings. The same
+ * `doseRouteOf` decision feeds this and the oral-route sentence, so the two partition the doses
+ * given in food in the trial days (C-4), and appendix B's split quotes both counts.
+ */
+function onListDosesSentence(t: NonNullable<ReportSnapshot['trial']>, tz: string | null): string | null {
+  const on = t.oralRouteOnList ?? []
+  if (on.length === 0) return null
+  // The owner's local day (C-10), never the UTC slice of the instant.
+  const days = on.map((o) => localDayKeyOf(o.occurredAt, tz)).sort()
+  const byFood = new Map<string, number>()
+  for (const o of on) byFood.set(o.vehicleLabel, (byFood.get(o.vehicleLabel) ?? 0) + 1)
+  const foods = [...byFood.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([label, n]) => `${h(label)} &times;&nbsp;${num(n)}`)
+    .join('; ')
+  const drugs = [...new Set(on.map((o) => o.drugLabel ?? 'a medication'))].map((d) => h(d)).join(', ')
+  const span = days[0] === days[days.length - 1] ? `on ${h(fmtDayYear(days[0]))}` : h(fmtSpanFromTo(days[0], days[days.length - 1]))
+  // NO CLAIM ABOUT THE VEHICLE'S PROTEIN (adversarial pass 1, QUIET). The first cut closed on "a
+  // food on the list carries no protein the trial excludes": false beside a permitted jerky whose
+  // label lists chicken, a trial diet whose label does, or a diet nobody read. Being on the list is
+  // what keeps a dose out of the count; whether the list is clean is the contamination fact's
+  // question, so where a vehicle is named there the sentence points at it, and otherwise says
+  // nothing about protein at all.
+  const flagged = [...byFood.keys()].filter((label) => t.contamination.some((c) => c.food.label === label))
+  const flaggedBit =
+    flagged.length > 0
+      ? ` <b>${flagged.map((l) => h(l)).join(', ')} ${flagged.length === 1 ? 'is' : 'are'} named above as listing a protein beyond the trial&rsquo;s</b>, so the doses given in ${
+          flagged.length === 1 ? 'it' : 'them'
+        } went in with that protein.`
+      : ''
+  // COLD READ, 22cae53 (QUIET): on Nyx both vehicles were foods whose ingredient panel was never
+  // captured, and the sentence said "on the list" with nothing beside it, so "on the list" read as
+  // "clean". The same test as the trial block's own "panel read for N of M" line (`panelComplete`);
+  // a vehicle with no matching entry is unread, the louder reading.
+  const unread = [...byFood.keys()].filter(
+    (label) => !flagged.includes(label) && t.permittedFoods.find((f) => f.label === label)?.panelComplete !== true,
+  )
+  const unreadBit =
+    unread.length > 0
+      ? ` <b>The ingredient panel${unread.length === 1 ? '' : 's'} of ${unread.map((l) => h(l)).join(' and ')} ${unread.length === 1 ? 'was' : 'were'} never captured</b>, so this record cannot say what else the doses given in ${
+          unread.length === 1 ? 'it' : 'them'
+        } went in with.`
+      : ''
+  return `<b>${num(on.length)} dose${on.length === 1 ? '' : 's'} by mouth</b> ${
+    on.length === 1 ? 'was' : 'were'
+  } logged as given inside a food on the allowed list (${foods}), ${span} (${drugs}). Being on the list, ${on.length === 1 ? 'it is' : 'they are'} not counted as ${
+    on.length === 1 ? 'an exposure' : 'exposures'
+  }.${flaggedBit}${unreadBit}`
+}
+
+/**
+ * The partial doses behind a course's count (CUL-2440): every section that counts a course's
+ * doses says how many were partial, or a vet reads the bare count as full dosing. The window's
+ * count is exact for the whole course only when every dose on record falls inside the window;
+ * otherwise the figure is scoped to the window, never stretched over the course.
+ */
+function partialOf(
+  m: Pick<MedicationAdherence, 'partialDoses' | 'windowDosesLogged' | 'lifetimeDosesLogged' | 'lifetimePartialDoses'>,
+): {
+  n: number
+  wholeCourse: boolean
+} | null {
+  // CUL-2480 instance 3: the whole record's partial count, where the snapshot carries it. Without
+  // it, a course whose partial doses all fell outside the window printed no partial count at all.
+  if (m.lifetimePartialDoses !== undefined) {
+    return m.lifetimePartialDoses > 0 ? { n: m.lifetimePartialDoses, wholeCourse: true } : null
+  }
+  if (!m.partialDoses) return null
+  return { n: m.partialDoses, wholeCourse: m.windowDosesLogged >= m.lifetimeDosesLogged }
 }
 
 /** 'YYYY-MM-DD' → "Mon YYYY" — month + year, for the lifetime-coverage note (§4.4). */
@@ -170,7 +301,7 @@ function fmtMonthYear(dayKey: string | null): string {
 }
 
 /** Inclusive window "Mon D – Mon D, YYYY" (single year) or full both-years form. */
-function fmtRange(start: string, end: string): string {
+export function fmtRange(start: string, end: string): string {
   const s = dayParts(start)
   const e = dayParts(end)
   if (!s || !e) return `${h(start)} – ${h(end)}`
@@ -215,7 +346,7 @@ function fmtLocalDayScoped(iso: string, tz: string | null, windowEndDayKey: stri
 }
 
 /** An ISO instant → the owner-local "Mon D" (falls back to UTC slice on a bad tz). */
-function fmtLocalDay(iso: string, tz: string | null): string {
+export function fmtLocalDay(iso: string, tz: string | null): string {
   const ms = Date.parse(iso)
   if (Number.isNaN(ms)) return h(iso)
   if (tz) {
@@ -235,8 +366,31 @@ function fmtLocalDay(iso: string, tz: string | null): string {
   return fmtDay(new Date(ms).toISOString().slice(0, 10))
 }
 
-/** An ISO instant → owner-local "HH:MM" 24h (falls back to UTC on a bad tz). */
-function fmtLocalTime(iso: string, tz: string | null): string {
+/**
+ * CUL-2391 — whether `tz` is a zone this report can print in. Null and a name `Intl` rejects both
+ * fall back to UTC, and every surface that falls back says so: an unlabelled UTC minute reads as
+ * local, so a 09:00 New York meal printed as "13:00" and a refusing cat's last meal read hours off.
+ */
+export function zoneUsable(tz: string | null): boolean {
+  if (!tz) return false
+  try {
+    dateTimeFormat('en-GB', { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** " (UTC)" when `tz` is not usable (CUL-2391), else ''. The one marker both renderers use. */
+export function utcMarker(tz: string | null): string {
+  return zoneUsable(tz) ? '' : ' (UTC)'
+}
+
+/**
+ * An ISO instant → owner-local "HH:MM" 24h. With no usable zone it prints UTC AND SAYS SO
+ * ("13:00 (UTC)", CUL-2391): the fallback used to be silent.
+ */
+export function fmtLocalTime(iso: string, tz: string | null): string {
   const ms = Date.parse(iso)
   if (Number.isNaN(ms)) return '—'
   if (tz) {
@@ -251,7 +405,7 @@ function fmtLocalTime(iso: string, tz: string | null): string {
       /* invalid IANA zone → UTC fallback */
     }
   }
-  return new Date(ms).toISOString().slice(11, 16)
+  return `${new Date(ms).toISOString().slice(11, 16)} (UTC)`
 }
 
 /**
@@ -272,7 +426,7 @@ function humanizeGap(hours: number): string {
 // ── Display-label maps ───────────────────────────────────────────────────────────
 
 /** Owner-recorded intake, as a clinical label for the meal appendix (B-213). */
-function intakeLabel(rating: string): string {
+export function intakeLabel(rating: string): string {
   switch (rating) {
     case 'all':
       return 'Ate it all'
@@ -289,7 +443,7 @@ function intakeLabel(rating: string): string {
   }
 }
 
-function symptomLabel(type: string): string {
+export function symptomLabel(type: string): string {
   switch (type) {
     case 'vomit':
       return 'Vomiting'
@@ -478,6 +632,18 @@ const MARKER_FACE: Record<ConcurrentChange['kind'], { start: string; stop: strin
   // item was a chicken-bearing treat, i.e. the thing invalidating the elimination. "Permitted" is
   // the word §7's own allowed list already teaches the reader two inches below.
   diet_allowed: { start: 'permitted', stop: 'permit ended' },
+  // CUL-2512: "new food", never "diet change" — the record shows a first logged feeding, not that
+  // the diet was switched. No stop: a food is not a course.
+  new_food: { start: 'new food', stop: 'new food' },
+}
+
+/**
+ * CUL-2512 — every change the window's three change surfaces list (chart markers, the marker
+ * legend, "Reading the trend"): the builder's interventions plus the foods first logged in this
+ * window. One accessor, so the three cannot disagree about whether a new food is a change.
+ */
+export function windowChangesOf(snap: ReportSnapshot): ConcurrentChange[] {
+  return [...snap.concurrentChanges, ...(snap.windowNewFoods ?? [])]
 }
 
 /**
@@ -984,8 +1150,10 @@ export const OFF_DIET_ZERO_MIN_MEAL_DAYS = Math.ceil(COVERAGE_FLOOR * 7)
  *   • `unread`  — no off-diet feeding, but the week cannot be read as clean: too few meal-days, or
  *                 page one withholds the clean-record statement (`zeroWithheld`).
  */
-type OffDietWeek = 'outside' | 'bar' | 'zero' | 'unread'
-function offDietWeek(t: import('./report.ts').ProteinTimeline, w: number): OffDietWeek {
+export type OffDietWeek = 'outside' | 'bar' | 'zero' | 'unread'
+// Exported for v2's sheet 1 (CUL-2588 ruling (b)): its off-diet notes name the weeks this same
+// classifier leaves unread, so the words and v1's chart can never disagree.
+export function offDietWeek(t: import('./report.ts').ProteinTimeline, w: number): OffDietWeek {
   if ((t.scopeDaysByBucket[w] ?? 0) === 0 && proteinWeekTotal(t, w) === 0) return 'outside'
   if (proteinWeekTotal(t, w) > 0) return 'bar'
   if (!t.zeroWithheld && (t.mealDaysByBucket[w] ?? 0) >= OFF_DIET_ZERO_MIN_MEAL_DAYS) return 'zero'
@@ -1190,7 +1358,7 @@ function trialCountScope(t: NonNullable<ReportSnapshot['trial']>): string {
 }
 
 /** The off-trial marker. Present-only and explicitly non-causal; defined once per sheet. */
-function offTrialFootnote(targetProtein: string | null): string {
+export function offTrialFootnote(targetProtein: string | null): string {
   return targetProtein
     ? `<p class="note"><b>*</b> a protein other than the trial protein (${h(
         capProtein(targetProtein),
@@ -1373,7 +1541,7 @@ function incompleteMarker(kind: PanelKind): string {
   return kind === 'home' ? 'home food &mdash; other ingredients not recorded' : 'list not read'
 }
 
-function proteinTimelineSection(snap: ReportSnapshot): string {
+export function proteinTimelineSection(snap: ReportSnapshot): string {
   const t = snap.proteinTimeline
   if (t.proteins.length === 0 && !t.hasUnknown) return '' // nothing off-diet to chart
   // A chart that counts DISCRETE feedings sat directly above a diet line saying a protein
@@ -1465,7 +1633,13 @@ function proteinTimelineSection(snap: ReportSnapshot): string {
         t.incompleteFeedings > 0
           ? ` ${num(t.incompleteFeedings)} feeding${
               t.incompleteFeedings === 1 ? '' : 's'
-            } involved a food whose ingredient panel was never captured, so these bands are a floor.`
+            } involved ${
+              // CUL-3108 (QUIET): the count includes a bowl missing a food, whose lists may all
+              // have been read, so the caption names both reasons the bands are a floor.
+              (t.missingFoodFeedings ?? 0) > 0
+                ? 'a food whose ingredient panel was never captured or a mixed bowl with a food missing from the record'
+                : 'a food whose ingredient panel was never captured'
+            }, so these bands are a floor.`
           : ''
       }${standingBit} Colour is a convenience — every protein also carries a texture, so this reads in black &amp; white. Itemised in appendix&nbsp;C.</div>
     </div>
@@ -1607,7 +1781,22 @@ function letterhead(snap: ReportSnapshot): string {
     </div>
   </div>
   <div class="rule-brand"></div>
-  <div class="orient">Clinical summary first; appendices A&ndash;${lastAppendix} and a legend follow: the reference record behind every figure.</div>`
+  <div class="orient">Clinical summary first; appendices A&ndash;${lastAppendix} and a legend follow: the reference record behind every figure.</div>${
+    // CUL-2391 (cold read at the bundle's head): a grey clause in the orient line went unseen, so
+    // the no-zone notice is its own bordered line, the page-1 disclosure register.
+    zoneUsable(snap.timezone) ? '' : `<div class="cherry">${utcNotice(snap.timezone).trim()}</div>`
+  }`
+}
+
+/**
+ * CUL-2391 — the one line that covers every DATE on the page when no usable zone is on record.
+ * Clock times carry their own "(UTC)"; a bare day cannot, and an evening event west of UTC lands
+ * on the next day. Said once, at the top, where a reader meets the first date.
+ */
+export function utcNotice(tz: string | null): string {
+  return zoneUsable(tz)
+    ? ''
+    : ' <b>Every date and time on this report is in UTC:</b> no usable time zone is on record for this pet, so a time can be hours off the owner\'s local clock and an evening event can fall on the next day.'
 }
 
 /**
@@ -1632,8 +1821,44 @@ function daysBetweenDayKeys(fromKey: string, toKey: string): number {
   return Math.round((b - a) / 86_400_000)
 }
 
+/** `YYYY-MM-DD` shifted by `days` whole days (UTC arithmetic on a calendar key). */
+function shiftDayKey(dayKey: string, days: number): string | null {
+  const ms = Date.parse(`${dayKey}T00:00:00Z`)
+  if (Number.isNaN(ms)) return null
+  return new Date(ms + days * 86_400_000).toISOString().slice(0, 10)
+}
+
+/**
+ * CUL-2357 — the chronicity span IN THE CALENDAR DAYS A READER COUNTS.
+ *
+ * The engine's `spanDays` is `floor((lastOnset − firstOnset) / 24h)` over instants, so an episode at
+ * 18:00 on Sep 17 and one at 09:00 on Oct 31 make 43, while the row's own dates ("first logged
+ * Sep 17 … most recent 0 days ago" on an Oct 31 report) make 44. A vet who checks the arithmetic
+ * finds the band a day short, on the axis the flag exists for.
+ *
+ * SAME TWO ONSETS, NEVER WIDER (CUL-69, §10 #4). This restates the engine's span between its own
+ * first and last onset as local days; it does not reach to the record's earlier entries, which is
+ * the widening the chronicity arm's long note forbids. The last onset's day is read back from the
+ * window end and `daysSinceLastEpisode`, which is a local-day count when the report's episode set
+ * matches the engine's and the engine's UTC count when it does not. So the result is CLAMPED to
+ * [spanDays, spanDays + 1]: the calendar difference of two instants is never below the floor of
+ * their elapsed days, and never more than one above it, so any value outside that band is the
+ * fallback's skew, and the clamp keeps the engine's floor as the minimum (never quieter).
+ */
+export function chronicitySpanDaysShown(
+  f: Extract<SafetyFlag, { kind: 'chronicity' }>,
+  snap: Pick<ReportSnapshot, 'timezone' | 'scope'>,
+): number {
+  const firstKey = localDayKeyOf(f.firstOnsetIso, snap.timezone)
+  const lastKey = shiftDayKey(snap.scope.endDate, -f.daysSinceLastEpisode)
+  if (lastKey === null || !/^\d{4}-\d{2}-\d{2}$/.test(firstKey)) return f.spanDays
+  const calendar = daysBetweenDayKeys(firstKey, lastKey)
+  if (!Number.isFinite(calendar)) return f.spanDays
+  return Math.min(f.spanDays + 1, Math.max(f.spanDays, calendar))
+}
+
 /** The generated-at day, localized (for the letterhead stamp). */
-function localDayKeyOf(iso: string, tz: string | null): string {
+export function localDayKeyOf(iso: string, tz: string | null): string {
   const ms = Date.parse(iso)
   if (Number.isNaN(ms)) return iso.slice(0, 10)
   if (tz) {
@@ -1648,7 +1873,7 @@ function localDayKeyOf(iso: string, tz: string | null): string {
   return new Date(ms).toISOString().slice(0, 10)
 }
 
-function scopeBasisLabel(scope: ScopeInfo): string {
+export function scopeBasisLabel(scope: ScopeInfo): string {
   switch (scope.basis) {
     case 'since_visit':
       return 'Since last vet visit'
@@ -1733,7 +1958,7 @@ function signalmentBlock(snap: ReportSnapshot): string {
   ].join(' &middot; ')
   const ownerBit = s.ownerName ? `Owner: ${h(s.ownerName)}` : 'Owner: not recorded'
   const weightBit = s.latestWeight
-    ? ` &middot; latest weight ${num(s.latestWeight.kg.toFixed(1))}&nbsp;kg (${h(fmtDay(s.latestWeight.date))})`
+    ? ` &middot; latest weight ${weightReadingText(s.latestWeight.kg)} on ${h(fmtDay(s.latestWeight.date))}`
     : ' &middot; no weigh-in recorded'
 
   // THE ACTIVE PROBLEM LIST BELONGS WITH THE SIGNALMENT (B-532, cold-read blocking).
@@ -1771,9 +1996,10 @@ function signalmentBlock(snap: ReportSnapshot): string {
     <div class="rangebox">
       <div class="win num">${h(fmtRange(scope.startDate, scope.endDate))}</div>
       <div class="days">${num(scope.windowDays)}&nbsp;days &middot; ${num(snap.atAGlance.loggedDays)}&nbsp;days with a log</div>
+      <div class="days">${lastEntryLine(snap)}</div>
       <div class="basis">${h(scopeBasisLabel(scope))}</div>
     </div>
-  </div>${cherryPickDisclosure(snap)}${truncationDisclosure(snap)}`
+  </div>${cherryPickDisclosure(snap)}${recordEdgeDisclosure(snap)}${truncationDisclosure(snap)}`
 }
 
 /**
@@ -1806,7 +2032,7 @@ function signalmentBlock(snap: ReportSnapshot): string {
  * never "the full record was read". A clean bill of health nobody asked for is the
  * B-494 / G2 failure, and here it would also be the one sentence a reader would trust.
  */
-function truncationDisclosure(snap: ReportSnapshot): string {
+export function truncationDisclosure(snap: ReportSnapshot): string {
   if (snap.incompletePulls.length === 0) return ''
   // Table names are OUR vocabulary, not a clinician's. An unmapped table falls back to
   // its own name rather than being dropped: a disclosure that silently omits what it
@@ -1831,6 +2057,10 @@ const TRUNCATION_NOUNS: Record<string, string> = {
   conditions: 'recorded conditions',
   diet_trials: 'diet trials',
   vet_visits: 'vet visits',
+  // CUL-2770 — the contacts list's two pulls. A short read here can drop a "no exam" line, so it
+  // is disclosed like any other (the section also says so in place).
+  vet_contacts: 'vet contacts',
+  vet_documents: 'vet document links',
   // CUL-979 — the household pull. A short read here is not an under-count of anything on
   // the page, it is a MISSING CONFOUNDER (the second animal), which is exactly the class the
   // sentence above names as "context which would qualify a finding".
@@ -1843,8 +2073,161 @@ function joinList(items: string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
 }
 
+/**
+ * CUL-2283 — THE RECORD'S LAST ENTRY, ON EVERY REPORT, WHATEVER THE WINDOW.
+ *
+ * The range box said how many of the window's days had a log and nothing about the days after it.
+ * On a hand-picked window closing Jun 19, made Jul 2, the box read "19 days · 19 days with a log"
+ * and the thirteen days nobody logged anything were nowhere on the page. The last entry and its
+ * distance from the REPORT date are a fact about the record, not the window, so they print on
+ * every report: a window that runs to today and was logged today says "the day of this report".
+ * Present on every report on purpose: a line that appears only when something is wrong teaches the
+ * reader that its absence means all is well, and a record with no entry at all says so in words.
+ */
+export function lastEntryLine(snap: ReportSnapshot): string {
+  const e = snap.atAGlance.recordEdge
+  if (e.lastEntryDate === null || e.lastEntryDaysBeforeReport === null) return `No entry in the record read${futureNote(e)}`
+  const d = e.lastEntryDaysBeforeReport
+  const when = d === 0 ? 'the day of this report' : `${num(d)}&nbsp;day${d === 1 ? '' : 's'} before this report`
+  // A daily look is not an entry in any count (CUL-891), but it is the owner writing something down:
+  // a later one is named so "last entry" cannot read as "last word from the owner" (pass 1, finding 2).
+  const look =
+    e.lastLookDate !== null && e.lastLookDate > e.lastEntryDate
+      ? `; last daily look ${h(fmtDayScopedTo(e.lastLookDate, snap.scope.endDate))}`
+      : ''
+  return `Last entry ${h(fmtDayScopedTo(e.lastEntryDate, snap.scope.endDate))}, ${when}${look}${futureNote(e)}`
+}
+
+/**
+ * Rows dated after the report date, on every report (adversarial pass 2, R3): the window can run to
+ * today and still not reach them, so without this a vomit dated two days ahead printed nowhere.
+ */
+function futureNote(e: RecordEdge): string {
+  if (e.futureDatedEntries === 0) return ''
+  // Its symptoms named on every basis (pass 3): on a default window this is the row's only trace.
+  const sym =
+    e.futureDatedSymptomEntries > 0
+      ? `, ${num(e.futureDatedSymptomEntries)} of them ${e.futureDatedSymptomEntries === 1 ? 'a symptom' : 'symptoms'}`
+      : ''
+  return `; <b>${num(e.futureDatedEntries)} dated after this report${sym}</b>`
+}
+
+/** "Jun 19", or "Jan 3, 2027" when the day falls in another year than the range box states. */
+export function fmtDayScopedTo(dayKey: string, windowEndKey: string): string {
+  const y = dayParts(dayKey)?.y
+  return y !== undefined && y !== dayParts(windowEndKey)?.y ? fmtDayYear(dayKey) : fmtDay(dayKey)
+}
+
+/**
+ * CUL-2283 — A WINDOW THAT ENDS BEFORE THE REPORT DATE SAYS WHAT CAME AFTER IT.
+ *
+ * Only a hand-picked window can end before the report date (every default basis runs to today), and
+ * the cherry-pick guard above it speaks only when SYMPTOM entries fall outside: a window closing on
+ * the last day anyone logged had no line at all. Three records, three sentences, never one:
+ *   - nothing logged after the window: the silence runs to the report, and is named in days;
+ *   - entries after it, none a symptom entry: said as exactly that, and followed by "not read on this
+ *     report", because a meal logged as refused is not a symptom entry and "no symptoms after it"
+ *     alone would read as quiet days for a cat who stopped eating;
+ *   - symptom entries after it: their count, beside the guard that names the most recent.
+ * Present-only: a window that runs to the report date renders nothing here.
+ */
+export function recordEdgeDisclosure(snap: ReportSnapshot): string {
+  const e = snap.atAGlance.recordEdge
+  if (e.windowEndDaysBeforeReport <= 0) return ''
+  const end = snap.scope.endDate
+  // The close date carries its year when the report falls in another year (pass 1, finding 6).
+  const lead = `<b>Window ends before this report.</b> It closes ${h(fmtDayScopedTo(end, e.reportDate))}, ${dayCount(
+    e.windowEndDaysBeforeReport,
+  )} before the report date.`
+  // "Counted or flagged", not "read": the header's latest weight can be after the window (pass 3).
+  const notRead = ` Nothing after ${h(fmtDay(end))} is counted or flagged on this report.`
+  const parts: string[] = [lead]
+  if (e.afterWindowEntries === 0) {
+    if (e.lastEntryDate === null || e.lastEntryDaysBeforeReport === null) {
+      parts.push(' Nothing is logged in the record read for this report.')
+    } else {
+      const what = e.lastLookDate !== null && e.lastLookDate > e.lastEntryDate ? 'no meal, symptom or other entry' : 'no entry of any kind'
+      parts.push(
+        ` Nothing logged after ${h(fmtDayScopedTo(e.lastEntryDate, end))}: ${what} in the ${dayCount(
+          e.lastEntryDaysBeforeReport,
+        )} before this report.`,
+      )
+    }
+  } else {
+    const through = e.afterWindowLastDate === null ? '' : `, through ${h(fmtDayScopedTo(e.afterWindowLastDate, end))}`
+    parts.push(
+      ` ${num(e.afterWindowEntries)} entr${e.afterWindowEntries === 1 ? 'y was' : 'ies were'} logged after it${through}.`,
+    )
+    // INTAKE FIRST, in bold, over its whole denominator (adversarial passes 1 and 2): a refused meal
+    // is not a symptom entry, and an unrated meal is not an eaten one.
+    if (e.afterWindowMeals > 0) {
+      const short =
+        e.afterWindowMealsNotFinished > 0
+          ? `<b>${num(e.afterWindowMealsNotFinished)} not finished${
+              e.afterWindowMealsRefused > 0 ? `, ${num(e.afterWindowMealsRefused)} of them refused` : ''
+            }</b>`
+          : e.afterWindowMeals > e.afterWindowMealsUnrated
+            ? `${num(e.afterWindowMeals - e.afterWindowMealsUnrated)} rated finished`
+            : 'none with an intake rating'
+      const unrated =
+        e.afterWindowMealsUnrated > 0 && e.afterWindowMeals > e.afterWindowMealsUnrated
+          ? `; ${num(e.afterWindowMealsUnrated)} with no intake rating`
+          : ''
+      parts.push(` Of ${num(e.afterWindowMeals)} meal${e.afterWindowMeals === 1 ? '' : 's'}: ${short}${unrated}.`)
+    }
+    if (e.afterWindowDosesNotGiven > 0) {
+      parts.push(
+        ` <b>${num(e.afterWindowDosesNotGiven)} dose${e.afterWindowDosesNotGiven === 1 ? ' was' : 's were'} missed, refused or partly given.</b>`,
+      )
+    }
+    if (e.afterWindowObservations > 0) {
+      // The owner's own observations lead the symptom count (pass 3): "none is a symptom entry" over
+      // a logged collapse read as "nothing clinical".
+      parts.push(
+        ` <b>${num(e.afterWindowObservations)} ${
+          e.afterWindowObservations === 1 ? 'is an observation' : 'are observations'
+        } the owner wrote in their own words.</b>`,
+      )
+    }
+    parts.push(
+      e.afterWindowSymptomEntries === 0
+        ? ` None is ${e.afterWindowObservations > 0 ? 'on the report&rsquo;s symptom list' : 'a symptom entry'}.`
+        : ` <b>${num(e.afterWindowSymptomEntries)} ${e.afterWindowSymptomEntries === 1 ? 'is a symptom entry' : 'are symptom entries'}.</b>`,
+    )
+  }
+  if (e.afterWindowLookDays > 0) {
+    // The answers, not just the days (pass 2, R1): "answered on 11 days" over eleven days of "hiding,
+    // won't touch food" read as an owner who watched and saw nothing.
+    const marked =
+      e.afterWindowLookDaysMarked > 0
+        ? ` <b>On ${dayCount(e.afterWindowLookDaysMarked)} the owner marked something.</b>`
+        : ''
+    const unread = e.afterWindowLookDaysUnread > 0 ? ` On ${dayCount(e.afterWindowLookDaysUnread)} the answer could not be read.` : ''
+    parts.push(` Daily looks were answered on ${dayCount(e.afterWindowLookDays)} after ${h(fmtDay(end))}.${marked}${unread}`)
+  }
+  if (e.futureDatedEntries > 0) {
+    parts.push(
+      ` <b>${num(e.futureDatedEntries)} entr${e.futureDatedEntries === 1 ? 'y is' : 'ies are'} dated after the report date${
+        e.futureDatedLastDate === null ? '' : ` (latest ${h(fmtDayScopedTo(e.futureDatedLastDate, end))})`
+      }${e.futureDatedSymptomEntries > 0 ? `, ${num(e.futureDatedSymptomEntries)} of them ${e.futureDatedSymptomEntries === 1 ? 'a symptom entry' : 'symptom entries'}` : ''}.</b>`,
+    )
+  }
+  if (e.afterWindowEntries > 0 || e.afterWindowLookDays > 0 || e.futureDatedEntries > 0) parts.push(notRead)
+  return cherry(parts.join(''))
+}
+
+/** "1 day", "13 days" — the number in the report's numeral span. */
+function dayCount(n: number): string {
+  return `${num(n)} day${n === 1 ? '' : 's'}`
+}
+
+function cherry(body: string): string {
+  return `
+  <div class="cherry">${body}</div>`
+}
+
 /** §6 cherry-pick guard — only on a custom window with out-of-window events. */
-function cherryPickDisclosure(snap: ReportSnapshot): string {
+export function cherryPickDisclosure(snap: ReportSnapshot): string {
   const sc = snap.scope
   if (!sc.isCustomOverride || sc.outOfWindowSymptomCount <= 0) return ''
   // B-613 — THE TYPE, NOT JUST THE DATE. Two cold reads ranked its absence top of the
@@ -2008,7 +2391,7 @@ function trialCropUnloggedDays(snap: ReportSnapshot): number {
 }
 
 /** Does the trial-crop disclosure put ANYTHING on the page? The legend gate reads this. */
-function trialCropDisclosureRenders(snap: ReportSnapshot): boolean {
+export function trialCropDisclosureRenders(snap: ReportSnapshot): boolean {
   const c = snap.scope.trialCropSymptoms
   return c !== null && (c.count > 0 || trialCropUnloggedDays(snap) > 0)
 }
@@ -2061,7 +2444,7 @@ function trialCropDensitySentence(snap: ReportSnapshot): string {
  * with the floor it applies, and every one carries "not ruled out" in the same sentence:
  * absence ≠ wellness (§5.3), so this line is never a clearance. Null when nothing ran.
  */
-function safetyChecksText(snap: ReportSnapshot): { lead: string | null; rest: string[] } | null {
+export function safetyChecksText(snap: ReportSnapshot): { lead: string | null; rest: string[] } | null {
   const checks = snap.safetyChecks
   if (checks.length === 0) return null
   const lower = (t: string): string => h(symptomLabel(t).toLowerCase())
@@ -2074,6 +2457,29 @@ function safetyChecksText(snap: ReportSnapshot): { lead: string | null; rest: st
   // quiet course. The tail is named inside the count it qualifies.
   const tail = unloggedTailOf(snap.atAGlance)
   const seenTail = tail === null ? '' : `; ${nothingLoggedFor(tail)}`
+  // CUL-2348: the getting-worse windows run back from the report's `now`, not from the record's
+  // last day, so each names the day it ends on; its numbers are logged days, never episodes.
+  // CUL-2368: and both instants. Each window is `windowDays` × 24h back from the detection `now`,
+  // so it starts partway through a day; "the 7 days to Jul 2" alone reads as Jun 26 to Jul 2, and a
+  // vet counting those calendar days can see a rise the check never measured under "did not
+  // trigger". Naming only the end is not enough either: across a clock change the start sits an
+  // hour off the end's wall-clock time (adversarial pass 1), so every window is named start to end,
+  // each instant formatted on its own. Copy-only stopgap; whether the engine moves to owner-local
+  // calendar weeks is the PM's ruling. Null instants (an unparseable `now`) keep the date alone.
+  const at = (iso: string): string =>
+    `${h(fmtLocalTime(iso, snap.timezone))} on ${h(fmtDayScopedTo(localDayKeyOf(iso, snap.timezone), snap.scope.endDate))}`
+  const weekOf = (
+    c: Extract<SafetyCheck, { kind: 'worsening' }>,
+    startIso: string | null,
+    endIso: string | null,
+    endKey: string,
+  ): string =>
+    startIso && endIso
+      ? `the ${num(c.windowDays)} days from ${at(startIso)} to ${at(endIso)}`
+      : `the ${num(c.windowDays)} days to ${h(fmtDayScopedTo(endKey, snap.scope.endDate))}`
+  const current = (c: Extract<SafetyCheck, { kind: 'worsening' }>): string => weekOf(c, c.priorEndIso, c.endIso, c.endDate)
+  const prior = (c: Extract<SafetyCheck, { kind: 'worsening' }>): string =>
+    weekOf(c, c.priorStartIso, c.priorEndIso, c.priorEndDate)
   for (const c of checks) {
     if (c.kind === 'ongoing') {
       const floors = `it triggers at ${num(c.minEpisodes)} or more episodes over ${span(c.minSpanDays)}, in ${num(
@@ -2093,9 +2499,15 @@ function safetyChecksText(snap: ReportSnapshot): { lead: string | null; rest: st
           ? `none of ${
               c.windowDays < c.lookbackDays ? `this ${num(c.windowDays)}-day report` : `the last ${weeks(c.lookbackDays)}`
             } was logged: ${nothingLoggedFor(tail)}`
-          : (c.windowDays < c.lookbackDays
-              ? `${num(c.episodes)} episode${c.episodes === 1 ? '' : 's'} in this ${num(c.windowDays)}-day report, all the check could see`
-              : `${num(c.episodes)} episode${c.episodes === 1 ? '' : 's'} in the last ${weeks(c.lookbackDays)}`) + seenTail
+          : // CUL-2348: the count names the logged days it covers, so a record that began four
+            // days ago never reads as eight weeks of watching.
+            `${num(c.episodes)} episode${c.episodes === 1 ? '' : 's'} in ${num(c.loggedDays)} logged day${
+              c.loggedDays === 1 ? '' : 's'
+            } of ${
+              c.windowDays < c.lookbackDays
+                ? `this ${num(c.windowDays)}-day report, all the check could see`
+                : `the last ${weeks(c.lookbackDays)}`
+            }` + seenTail
       if (c.state === 'not_triggered') notTriggered.push(`ongoing ${lower(c.symptomType)} (${seen}; ${floors})`)
       else if (c.state === 'window_short')
         rest.push(
@@ -2109,21 +2521,23 @@ function safetyChecksText(snap: ReportSnapshot): { lead: string | null; rest: st
         )
     } else if (c.state === 'not_flagged') {
       notTriggered.push(
-        `${lower(c.symptomType)} getting worse (it triggers at ${num(c.minEpisodes)} or more in the last ${num(
-          c.windowDays,
-        )} days, and more, or on more days, than the ${num(c.windowDays)} before${seenTail})`,
+        `${lower(c.symptomType)} getting worse (it triggers at ${num(c.minEpisodes)} or more in ${current(
+          c,
+        )}, and more, or on more days (counted in UTC), than ${prior(c)}${seenTail})`,
       )
     } else if (c.state === 'below_card_floor') {
       rest.push(
-        `${h(symptomLabel(c.symptomType))} getting worse: did not trigger, but a sign on this record rose over the last ${num(
-          c.windowDays,
-        )} days below the ${num(c.minEpisodes)} the flag needs${seenTail}.`,
+        `${h(symptomLabel(c.symptomType))} getting worse: did not trigger, but a sign on this record rose over ${current(c)} below the ${num(c.minEpisodes)} the flag needs${seenTail}.`,
       )
     } else if (c.state === 'too_few_days') {
       rest.push(
-        `${h(symptomLabel(c.symptomType))} getting worse: not checked, too few days logged to compare (${num(c.currentLoggingDays)} of the last ${num(
-          c.windowDays,
-        )}, ${num(c.priorLoggingDays)} of the ${num(c.windowDays)} before; it needs ${num(c.minLoggingDays)} in each).`,
+        // Logged days here are the engine's UTC days too (`loggingDaysInWindow`), and the ongoing
+        // clause beside it counts local days: the unit is said (adversarial pass 2).
+        `${h(symptomLabel(c.symptomType))} getting worse: not checked, too few days logged to compare, counted in UTC (${num(
+          c.currentLoggingDays,
+        )} of ${current(c)} logged, ${num(c.priorLoggingDays)} of ${prior(c)}; it needs ${num(
+          c.minLoggingDays,
+        )} logged days in each).`,
       )
     } else {
       rest.push(
@@ -2168,7 +2582,7 @@ function safetyBand(snap: ReportSnapshot): string {
     return `
   <div class="limit checked">${body}</div>`
   }
-  const rows = flags.map((f) => safetyFlagRow(f, snap)).join('') + (body === null ? '' : flagRow('Not triggered', body))
+  const rows = flags.map((f) => safetyFlagRow(f, snap, flagRow, V1_FLAG_POINTERS, true)).join('') + (body === null ? '' : flagRow('Not triggered', body))
   const warnIcon = `<svg viewBox="0 0 24 24" fill="#16181d" aria-hidden="true"><path d="M12 2 L23 21 H1 Z"/><rect x="11" y="9" width="2" height="6" fill="#fff"/><rect x="11" y="16.5" width="2" height="2" fill="#fff"/></svg>`
   return `
   <div class="safetyband">
@@ -2219,7 +2633,7 @@ function safetyBandThumbs(snap: ReportSnapshot, eventIds: string[]): string {
  * class, which this report has paid for before; a row gaining a year it did not need is merely
  * more explicit.
  */
-function chronicityRecordPrecedesCounts(snap: ReportSnapshot): boolean {
+export function chronicityRecordPrecedesCounts(snap: ReportSnapshot): boolean {
   return snap.safetyFlags.some(
     (f) =>
       f.kind === 'chronicity' &&
@@ -2229,7 +2643,65 @@ function chronicityRecordPrecedesCounts(snap: ReportSnapshot): boolean {
   )
 }
 
-function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
+// CUL-2290 — exported for v2 sheet 1 (`documentV2.ts`), which prints every band finding through
+// THIS function so the v2 band can never word a flag differently from v1 (the superset invariant,
+// spec v2 §12). `row` lays the (tag, body) pair out; v1 passes its own `flagRow`, so v1's bytes are
+// unchanged.
+/**
+ * Where a flag row sends the reader for the detail behind it (CUL-2350). Each value is a whole
+ * phrase, so a document that prints the detail under another name swaps the phrase and keeps
+ * every other word of the row. v1 names its appendices (`V1_FLAG_POINTERS`, the default, so the
+ * v1 page is byte-identical); v2 names the sheet that prints the same table
+ * (`documentV2.ts` `v2FlagPointersOf`). The superset test swaps exactly these phrases and nothing
+ * else, so no other word of a v1 flag can differ on v2.
+ */
+export interface FlagPointers {
+  /** Where the intake ratings are: "Intake ratings in appendix E." */
+  mealsIn: string
+  /** Where the meal-by-meal rows are: "Meal-by-meal detail in appendix E (meals & intake)." */
+  mealsDetailIn: string
+  /** Who lists the window's entries: "appendix A lists this window's entries, including those before then". */
+  logLists: string
+  /** The incident red flag's pointer, or null where the document prints no incident photos. */
+  incidents: string | null
+}
+
+export const V1_FLAG_POINTERS: FlagPointers = {
+  mealsIn: 'in appendix&nbsp;E',
+  mealsDetailIn: 'in appendix&nbsp;E (meals &amp; intake)',
+  logLists: 'appendix&nbsp;A lists',
+  incidents: 'see the incident appendix',
+}
+
+/**
+ * The same idea for the detail sections v2's back sheets reuse word for word (CUL-2293): the
+ * characteristics, the meals introduction and the photo introduction each point at an appendix
+ * by letter. v1 passes `V1_SECTION_POINTERS` (byte-identical); v2 passes null for an appendix it
+ * does not print yet, and the sentence that pointed there is left out whole, never re-pointed at
+ * a page that is not in the document.
+ */
+export interface SectionPointers {
+  /** The event log: "Per-incident detail in appendix A." Null where no event log prints. */
+  eventLog: string | null
+  /** "Free-fed food is in appendix B and treats in appendix C". Null where neither prints. */
+  freeFedAndTreats: string | null
+}
+
+export const V1_SECTION_POINTERS: SectionPointers = {
+  eventLog: 'appendix&nbsp;A',
+  freeFedAndTreats: 'Free-fed food is in appendix&nbsp;B and treats in appendix&nbsp;C',
+}
+
+export function safetyFlagRow(
+  f: SafetyFlag,
+  snap: ReportSnapshot,
+  row: (tag: string, body: string) => string = flagRow,
+  ptr: FlagPointers = V1_FLAG_POINTERS,
+  // CUL-2529: v1's band only. The weight flag's recency and intake coverage, and the refusal flag's
+  // named feedings, are v1 sheet-1 fixes; v2's sheet 1 and the AI lead's fact table read this same
+  // row and stay byte-identical until v2 adopts them (filed against v2's go-live).
+  v1FirstSheet = false,
+): string {
   const tz = snap.timezone
   switch (f.kind) {
     case 'present_blood': {
@@ -2259,7 +2731,7 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
             : 'possible blood (fresh and/or digested)'
           : 'possible coffee-ground (digested) blood'
       }
-      return flagRow(
+      return row(
         'Possible blood',
         // R2-6 — attribute to the mechanism ("automated photo analysis"), never the brand ("a photo
         // Culprit flagged"). This originally guarded an app-name/patient-name collision (both "Nyx");
@@ -2279,9 +2751,31 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
       // The stored note usually ends with its own terminal punctuation — appending an
       // unconditional "." printed "…is notable.." on the first real artifact.
       const note0 = notes.length ? notes[0].trim() : ''
-      const noteBit = note0 ? ` Owner/AI note: ${h(note0)}${/[.!?\u2026]$/.test(note0) ? '' : '.'}` : ''
+      // CUL-2357 — WHOSE WORDS. `foreign_material_note` is written by `analyze-vomit`, and the
+      // owner can overwrite it from the incident screen ("What was it?", `saveVomitFieldEdits`),
+      // which stamps `edited_at`. "Owner/AI note" left a vet unable to tell which they were reading;
+      // calling every note the model's (this PR's first cut, adversarial pass 1) printed an owner's
+      // "just grass, he's fine" with the machine's authority on the safety band. So the label
+      // follows the incident's own `edited` bit, and where the record cannot say, it says both.
+      const noteIncident = f.incidents.find((i) => !!i.note && i.note.trim() === note0)
+      // A COLLAPSED BOUT IS UNKNOWN (adversarial pass 2, QUIET). `edited` is the best-status
+      // member's (`pickIncidentAnalysis`) while the note is the first member that read foreign
+      // material (`unionPresentFlags`), so on a twin log the two can be different rows: an owner's
+      // "just grass, he is fine" on one twin printed as the photo analysis's. Until the note
+      // carries its own member's provenance, a bout of more than one entry names both.
+      const noteEntry = noteIncident
+        ? snap.provenance.symptomLog.find((e) => e.eventId === noteIncident.eventId)
+        : undefined
+      const noteEdited = noteEntry && noteEntry.dupCount <= 1 ? noteEntry.phenotype?.edited : undefined
+      const noteLabel =
+        noteEdited === false
+          ? 'The photo analysis describes'
+          : noteEdited === true
+            ? 'The owner&rsquo;s edit of the photo analysis reads'
+            : 'Photo analysis note, which the owner may have edited'
+      const noteBit = note0 ? ` ${noteLabel}: ${h(note0)}${/[.!?\u2026]$/.test(note0) ? '' : '.'}` : ''
       const dates = f.incidents.map((i) => fmtLocalDay(i.occurredAt, tz)).join(', ')
-      return flagRow(
+      return row(
         'Foreign material',
         // R2-6 mechanism-not-brand + R2-4 badge (see present_blood above). PR 7 — thumbnail leads the band.
         `<b>${num(n)} vomiting incident${n === 1 ? '' : 's'} (${h(dates)})</b> — possible foreign material on automated photo analysis.${noteBit} ${aiBadge()}${safetyBandThumbs(
@@ -2304,16 +2798,61 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
         // THE DENOMINATOR IS NOT OPTIONAL. "38 feedings refused" reads the same whether the
         // owner rated 38 or 380, and the vet's first question is how much of the record this is.
         const r = f.refusal
+        // CUL-2357 (cold reads 1–3) — THE FINDING LEADS, AND IT NAMES ITS OWN POPULATION. The lead
+        // used to open on every `primary_diet` label (six food names on Nyx) before its point, and
+        // it counted "rated feedings" of the trial diet, a treat carrying the diet included (Nyx:
+        // 4), one line from a meals count over entries logged as meals (3), with nothing naming
+        // the difference. The narrow lead now says what it counts; the food names follow it.
         const noun = wide ? 'rated meal' : 'rated feeding'
-        const of = wide
-          ? ''
-          : f.trialDietLabels.length > 0
-            ? ` of ${h(f.trialDietLabels.join(' / '))}`
-            : ' of the trial diet'
+        const of = wide ? '' : ' carrying the trial diet'
+        const population = wide ? '' : ' (entries with the diet in them, treats included)'
+        // THE UNFINISHED DAYS, DATED, where the range fact carries them; the evidence range
+        // below stays as the window the counts were taken over, which is a different fact.
+        const hist = r.history
+        const dayKeyOfIndex = (i: number): string => new Date(i * 86_400_000).toISOString().slice(0, 10)
+        // NEVER A RANGE THAT READS AS ENDED WHILE FOOD IS STILL GOING UNEATEN (adversarial pass 1,
+        // QUIET). The dated range is the trial diet's alone; refused bowls of a re-photographed bag
+        // land in the meal record, not here, so "between Jul 1 and Jul 2" over a cat refusing every
+        // bowl since read as a refusal that stopped. The card dates its range only when nothing was
+        // left unfinished after it (`refusalIsPastTense`); the band dates it either way and says so.
+        //
+        // AND NEVER A RANGE THAT READS AS ENDED BECAUSE THE RATINGS STOPPED (adversarial pass 2,
+        // QUIET). Refusals Jun 2–9, then three weeks of one-tap meals nobody rated: no other food
+        // went uneaten, so the clause above stays silent, and the dated range read as a refusal
+        // that ended on Jun 9 — unrated scored as eaten. The card says "Nothing rated since shows
+        // whether that has changed" (`lib/dietTrialCard.ts`); the band says the same, from the same
+        // two fields, whenever the evidence runs past the last unfinished day.
+        const lastUnfinishedKey = hist ? new Date(hist.lastUnfinishedDayIndex * 86_400_000).toISOString().slice(0, 10) : null
+        const evidenceRunsPast = lastUnfinishedKey !== null && lastUnfinishedKey < f.evidenceEndDate
+        const since = hist?.unfinishedSinceElsewhere
+          ? ', and food has been left unfinished again since'
+          : hist && evidenceRunsPast && hist.ratedSinceLastUnfinished === 0
+            ? (hist.ratedMealsSinceLastUnfinished ?? 0) > 0
+              ? `; no ${wide ? 'meal' : 'trial-diet feeding'} rated since shows whether that has changed`
+              : '; nothing rated since shows whether that has changed'
+            : ''
+        const when =
+          hist && Number.isFinite(hist.firstUnfinishedDayIndex) && Number.isFinite(hist.lastUnfinishedDayIndex)
+            ? hist.firstUnfinishedDayIndex === hist.lastUnfinishedDayIndex
+              ? ` on ${h(fmtDay(dayKeyOfIndex(hist.firstUnfinishedDayIndex)))}`
+              : ` on ${num(r.days)} day${r.days === 1 ? '' : 's'} between ${h(
+                  fmtDay(dayKeyOfIndex(hist.firstUnfinishedDayIndex)),
+                )} and ${h(fmtDay(dayKeyOfIndex(hist.lastUnfinishedDayIndex)))}`
+            : ` on ${num(r.days)} day${r.days === 1 ? '' : 's'}`
         bits.push(
           `<b>${num(r.refusedFeedings)} of ${num(r.ratedFeedings)} ${noun}${
             r.ratedFeedings === 1 ? '' : 's'
-          }${of} left unfinished</b> across ${num(r.days)} day${r.days === 1 ? '' : 's'}.`,
+          }${of} left unfinished</b>${population}${when}${wide || !v1FirstSheet ? '' : refusalUnfinishedNamed(snap, r.refusedFeedings, r.ratedFeedings)}${since}.`,
+        )
+      }
+      // The food names, after the finding, never under a `meal_record` population (B-530).
+      // CUL-2529 (PM ruling (a), 2026-11-05): past two foods the list moves to the diet-trial block,
+      // which leads with the same names, so the drugs and the off-diet protein fit on sheet 1.
+      if (!wide && f.trialDietLabels.length > 0) {
+        bits.push(
+          f.trialDietLabels.length <= 2 || !v1FirstSheet
+            ? `Trial diet: ${h(f.trialDietLabels.join(' / '))}.`
+            : `Trial diet: the ${num(f.trialDietLabels.length)} trial-diet foods named in the diet-trial block.`,
         )
       }
       // ⚠️ NO SENTENCE HERE ABOUT WHAT THE RECORD DOES NOT CONTAIN. A repair pass added
@@ -2375,10 +2914,10 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
         } is a clinical finding in its own right</b>, not a preference.${feline} Shown because it is present in the log; it is not a measure of how much was eaten overall.${
           // Only where appendix E is printed: a refusal-stopped trial with no meals
           // logged has none, and the pointer dangled (release QA, 2026-10-02).
-          mealsAppendixVisible(snap) ? ' Intake ratings in appendix&nbsp;E.' : ''
+          mealsAppendixVisible(snap) ? ` Intake ratings ${ptr.mealsIn}.` : ''
         }`,
       )
-      return flagRow('Diet not eaten', bits.join(' '))
+      return row('Diet not eaten', bits.join(' '))
     }
     case 'intake_decline': {
       const feline =
@@ -2397,7 +2936,7 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
       const recent = snap.provenance.intakeLog.filter((e) => !e.notCountedFreeFed).slice(0, 4).reverse() // chronological, up to 4
       const trajectoryBit =
         recent.length >= 2
-          ? ` Recent rated meals declined: ${h(recent.map((e) => intakeLabel(e.intakeRating).toLowerCase()).join(' → '))}.`
+          ? ` Recent rated meals${f.trigger === 'sustained_refusal' ? '' : ' declined'}: ${h(recent.map((e) => intakeLabel(e.intakeRating).toLowerCase()).join(' → '))}.`
           : ''
       // "How long off food?" — time since the last FULLY-eaten meal, the number that places a pet
       // in (or before) the feline window above. Worded "without a full meal" (NOT "of reduced
@@ -2431,8 +2970,8 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
       ).length
       const bowlAfterPointer =
         bowlAfterShown >= bowlAfter
-          ? '(dated in appendix&nbsp;E)'
-          : `(the most recent ${num(bowlAfterShown)} dated in appendix&nbsp;E)`
+          ? `(dated ${ptr.mealsIn})`
+          : `(the most recent ${num(bowlAfterShown)} dated ${ptr.mealsIn})`
       const freeFedBit =
         bowlRatings > 0
           ? ` ${num(bowlRatings)} rating${bowlRatings === 1 ? '' : 's'} of a free-fed bowl ${
@@ -2444,18 +2983,41 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
             }.`
           : ''
       const appendixBit =
-        snap.provenance.intakeLog.length > 0 ? ' Meal-by-meal detail in appendix&nbsp;E (meals &amp; intake).' : ''
-      const detail =
-        f.trigger === 'refused_normal_food'
+        snap.provenance.intakeLog.length > 0 ? ` Meal-by-meal detail ${ptr.mealsDetailIn}.` : ''
+      // The sustained-refusal floor (the stopgap for a record with no good meals): no baseline was
+      // read, so the row states the counts and says why no comparison is offered, never "below
+      // baseline". The counts are the engine's, over the window it names.
+      const sr = f.trigger === 'sustained_refusal' ? f.sustainedRefusal : null
+      // CUL-2589 (PM ruling (1) on CUL-2424, 2026-11-05): a run where every recent rated meal was
+      // refused is said as refusal, never "reduced intake" or "below baseline", which read as a pet
+      // eating less when she ate nothing anyone saw. The engine's fact, never re-derived here.
+      const refusedAll = f.trigger === 'consecutive_low' && f.allRefused === true
+      const detail = sr
+        ? `<b>No watched meal rated in the ${num(sr.windowHours)}&nbsp;h to ${
+            sr.endIso ? h(fmtLocalDay(sr.endIso, tz)) : 'the end of this window'
+          } was eaten well</b>: ${num(sr.meals)} meal${sr.meals === 1 ? '' : 's'} (${[
+            sr.refused > 0 ? `${num(sr.refused)} refused` : null,
+            sr.picked > 0 ? `${num(sr.picked)} picked at` : null,
+            (sr.some ?? 0) > 0 ? `${num(sr.some ?? 0)} ate some` : null,
+          ]
+            .filter((p): p is string => p !== null)
+            .join(', ')}) on ${num(sr.days)} day${sr.days === 1 ? '' : 's'}. None was rated &ldquo;ate most&rdquo; or better, so there is no recent baseline to compare against; the flag is raised on these ratings alone.${
+            sr.anchoredToLastRating ? ' The window ends at the last rated meal; no watched meal has been rated since.' : ''
+          }`
+        : f.trigger === 'refused_normal_food'
           ? `This pet <b>refused a food it normally eats</b>${
               f.refusedFoodLabel ? ` (${h(f.refusedFoodLabel)})` : ''
             }.${baselineBit}`
-          : `Intake has been <b>below this pet's baseline for ${num(f.daysBelowBaseline)} consecutive day${
-              f.daysBelowBaseline === 1 ? '' : 's'
-            }</b>.${baselineBit}`
-      return flagRow(
+          : refusedAll
+            ? `<b>Every recent rated meal was refused</b>, on ${num(f.daysBelowBaseline)} consecutive day${
+                f.daysBelowBaseline === 1 ? '' : 's'
+              }.${baselineBit}`
+            : `Intake has been <b>below this pet's baseline for ${num(f.daysBelowBaseline)} consecutive day${
+                f.daysBelowBaseline === 1 ? '' : 's'
+              }</b>.${baselineBit}`
+      return row(
         'Intake',
-        `<b>Reduced intake.</b> ${detail}${trajectoryBit}${durationBit}${freeFedBit}${feline} Recorded as a health signal — not &ldquo;picky.&rdquo;${appendixBit}`,
+        `<b>${refusedAll ? 'Refused every rated meal.' : 'Reduced intake.'}</b> ${detail}${trajectoryBit}${durationBit}${freeFedBit}${feline} Recorded as a health signal — not &ldquo;picky.&rdquo;${appendixBit}`,
       )
     }
     case 'chronicity': {
@@ -2569,7 +3131,32 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
       //     THAT as a duration is first-pass finding 1 arriving through the censor. The window
       //     fact is stated without attaching any duration to it — which is also the honest
       //     reading, since what the window edge bounds here is the record, not the span.
-      const censorBit = !leftCensored
+      const spanShown = chronicitySpanDaysShown(f, snap)
+      // CUL-2510 (QUIET): THE REPORT ITSELF SHOWS THE SIGN BEFORE THIS WINDOW. "44 days is a floor"
+      // dated a course to the window while the trial section, on the same report, counts the same
+      // sign in the trial days before it. Said as a DATE, never as a longer duration (C-19), and
+      // placed last in the row with its year stamped, so no bare date follows a stamped one.
+      const crop = snap.scope.trialCropSymptoms
+      const cropType = crop?.byType.find(
+        (b) => b.type === f.symptomType && (b.beforeWindow ?? 0) > 0 && typeof b.earliestBeforeWindowIso === 'string',
+      )
+      // Adversarial pass 1: a floor whenever the trial section's own count is one (a short events pull
+      // too), and the earliest date then scoped to what was read (C-37). Named as the record's count,
+      // not the trial section's: with both ends cropped that section prints a combined figure.
+      const cropFloor = !!crop && (crop.countIsFloor || (snap.incompletePulls ?? []).includes('events'))
+      const cropBit =
+        crop && cropType && cropType.earliestBeforeWindowIso
+          ? ` This window opens ${h(scopeStartDay)}, but the record holds ${cropFloor ? 'at least ' : ''}<b>${num(
+              cropType.beforeWindow ?? 0,
+            )} ${h(symptomLabel(f.symptomType).toLowerCase())} episode${
+              cropType.beforeWindow === 1 ? '' : 's'
+            } in the trial days before it, the earliest ${cropFloor ? 'of those read ' : ''}on ${h(
+              fmtLocalDay(cropType.earliestBeforeWindowIso, tz),
+            )}, ${h(localDayKeyOf(cropType.earliestBeforeWindowIso, tz).slice(0, 4))}</b>: the sign runs back at least that far.`
+          : null
+      const censorBit = cropBit !== null
+        ? cropBit
+        : !leftCensored
         ? ''
         : hasUncountedRecord
           // NOT "the record's first entry sits at that edge" — CHRONICITY_LEFT_CENSOR_DAYS is a
@@ -2579,7 +3166,7 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
           // where the entry sits; this is that clause with the indefensible number removed, and
           // nothing else added.
           ? ` This window opens ${h(scopeStartDay)}, so the record cannot show how long the sign predates it.`
-          : ` This window opens ${h(scopeStartDay)}, so ${num(f.spanDays)} days is a floor &mdash; the record cannot show how long the sign predates it.`
+          : ` This window opens ${h(scopeStartDay)}, so ${num(spanShown)} days is a floor &mdash; the record cannot show how long the sign predates it.`
       // DISCLOSURE BESIDE THE NUMBER, never a re-derivation (the C5 logging-density precedent).
       // It names the date the counts actually begin at, never a day COUNT: the lookback is measured
       // back from the window END, so "the most recent 56 days" is not a portion of a 43-day span —
@@ -2608,7 +3195,7 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
       // ruling is that the safety band must stand without the legend, and this sentence's whole job
       // is to say what the counts leave out.
       const appendixTail =
-        ' &mdash; appendix&nbsp;A lists this window&rsquo;s entries, including those before then; they are not in the numbers above.'
+        ` &mdash; ${ptr.logLists} this window&rsquo;s entries, including those before then; they are not in the numbers above.`
       const recordBit = !hasUncountedRecord
         ? ''
         : firstLoggedKey === localDayKeyOf(f.firstOnsetIso, tz)
@@ -2633,11 +3220,21 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
       // of the safety band. The day count rides only where it fits inside the recency: on the
       // engine's UTC fallback it can exceed it by a day, and the date alone is then the honest half.
       const tail = unloggedTailOf(snap.atAGlance)
+      // CUL-2357 — "most recent 0 days ago" read as a glitch on the lead line. Zero days is the
+      // window's last day: "today" only when that day IS today; on a past window, the date, since
+      // "today" would put a finding from weeks ago in the present tense.
+      const endsToday = snap.scope.endDate === localDayKeyOf(snap.generatedAt, tz)
+      const recencyText =
+        f.daysSinceLastEpisode > 0
+          ? `most recent ${num(f.daysSinceLastEpisode)} day${f.daysSinceLastEpisode === 1 ? '' : 's'} ago`
+          : endsToday
+            ? 'most recent today'
+            : `most recent on ${h(withYear && yearsUsable ? fmtDayYear(snap.scope.endDate) : fmtDay(snap.scope.endDate))}`
       const recencyTail =
         tail === null
           ? ''
-          : `; ${nothingLoggedAfter(tail)}${tail.days <= f.daysSinceLastEpisode ? ` (the last ${num(tail.days)} days)` : ''}`
-      return flagRow(
+          : `; ${nothingLoggedAfter(tail)}${tail.days <= f.daysSinceLastEpisode ? ` (${tailSpan(tail)})` : ''}`
+      return row(
         'Chronicity',
         // "SPANS", not "has been ongoing" (CUL-687, adversarial pass 2026-08-28). This is the
         // BOLD LEAD of the safety band — the zone the legend teaches a vet to scan first — and
@@ -2651,37 +3248,56 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
         // The "(first logged …)" parenthetical is dropped where the record reaches back past the
         // counts: glued to "spans N days" it reads as the span's start, so it would assert a
         // duration nobody measured. `recordBit` then carries both dates in their own sentence.
-        `<b>${h(symptomLabel(f.symptomType))} spans ${num(f.spanDays)} day${
-          f.spanDays === 1 ? '' : 's'
-        }</b>${hasUncountedRecord ? '' : ` (first logged ${h(onsetDay)})`}: ${num(f.episodeCount)} episode${
+        // CUL-2510, cold read: where the trial section shows the sign before this window, "first
+        // logged Sep 17" is false and the span reads as the course. The span is scoped to the window
+        // (never widened, C-19) and the record's earlier date follows in `cropBit`.
+        `<b>${h(symptomLabel(f.symptomType))} spans ${num(spanShown)} day${
+          spanShown === 1 ? '' : 's'
+        }${cropBit !== null ? ' in this window' : ''}</b>${hasUncountedRecord || cropBit !== null ? '' : ` (first logged ${h(onsetDay)})`}: ${num(f.episodeCount)} episode${
           f.episodeCount === 1 ? '' : 's'
-        } on ${num(f.symptomDays)} day${f.symptomDays === 1 ? '' : 's'}; most recent ${num(
-          f.daysSinceLastEpisode,
-        )} day${f.daysSinceLastEpisode === 1 ? '' : 's'} ago${recencyTail}. A sustained pattern over many samples, not a single incident.${adjacencyBit}${recordBit}${censorBit}`,
+        } on ${num(f.symptomDays)} day${f.symptomDays === 1 ? '' : 's'}; ${recencyText}${recencyTail}. A sustained pattern over many samples, not a single incident.${adjacencyBit}${recordBit}${censorBit}`,
       )
     }
     case 'symptom_burden': {
       // CUL-1410's card, now on the report (adversarial pass 2 of CUL-1995's row). Counts only:
       // no cause, no severity word. The tier is what the owner was told, stated as such.
+      // The ask is QUOTED from the card the owner read (templateBurden, phrasing.ts), the weight
+      // row's pattern below: "your vet" becomes "the vet", nothing else moves. It printed "to call
+      // the vet soon" while the owner's soon card says "worth booking a vet visit soon", so the
+      // vet got a wrong record of the advice (CUL-2664). report.test.ts pins both tiers to the card.
       const label = h(symptomLabel(f.symptomType).toLowerCase())
       const run = f.runDays >= 2 ? `, on ${num(f.runDays)} days in a row` : ''
-      const told = f.tier === 'today' ? 'to call the vet today' : 'to call the vet soon'
-      return flagRow(
+      const ask = f.tier === 'today' ? 'worth a call to the vet today' : 'worth booking a vet visit soon'
+      // CUL-2676: the tier is the owner's card's when Home held it louder than this report's run
+      // (the counts beside it are the report's, so the row says whose the ask is, and from which
+      // day's read, since Home shows the card whatever its age); and a card that
+      // could not be read is never vouched for: the row states the check's own ask and says so.
+      const told =
+        f.tierSource === 'card'
+          ? `The owner was told it is ${ask}; the app's card kept that ask from ${
+              f.cardReadDay ? `its read of ${h(fmtDayYear(f.cardReadDay))}` : 'an earlier read'
+            }.`
+          : f.tierSource === 'card_unread'
+            ? `The app's check reads it as ${ask}. The owner's card could not be read for this report, so what they were shown is not confirmed here.`
+            : `The owner was told it is ${ask}.`
+      return row(
         'Burden',
-        `<b>${num(f.count)} ${label} ${f.count === 1 ? 'entry' : 'entries'} in the last ${num(f.windowDays)} days${run}.</b> A high count on its own, with no earlier week needed to compare. The owner was told ${told}.`,
+        `<b>${num(f.count)} ${label} ${f.count === 1 ? 'entry' : 'entries'} in the last ${num(f.windowDays)} days${run}.</b> A high count on its own, with no earlier week needed to compare. ${told}`,
       )
     }
     case 'weight_loss': {
       // CUL-2026 — Home's weight card on the report, in the card's own facts: the latest reading
       // and the highest before it, their days, where each was taken, whether either stands alone,
-      // and the ask. Readings only: no percentage (WG-4), no cause. kg to the column's 2 dp, so a
-      // small pet's loss never prints as "1.9 kg, down from 1.9 kg" (adversarial pass); lb, what
-      // the owner read on Home, rides beside.
-      const where: Record<WeightFlagReading['source'], string> = { clinic: 'at the vet', home_scale: 'on a home scale' }
+      // and the ask. No cause. kg to the column's 2 dp, so a small pet's loss never prints as
+      // "1.9 kg, down from 1.9 kg" (adversarial pass); lb, what the owner read on Home, rides beside.
+      //
+      // THE PERCENT IS ON THE FLAG (CUL-2357, ruling W, spec v2 §5.8, 2026-10-31). WG-4's "no
+      // percentage" is an APP-screen rule; the report states the change as a whole percent. The
+      // row printed two weights and left the arithmetic to the vet (Nyx: 4.00 → 3.40 kg, 15%),
+      // though the size of a loss is what sets its urgency, and the refusal row beside it already
+      // stated one. Leaving it out softened the louder of the two rows.
       const reading = (r: WeightFlagReading): string =>
-        `${weightKgText(r.kg)}&nbsp;kg (${num(kgToLbsNum(r.kg).toFixed(1))}&nbsp;lb) on ${fmtDayYear(r.day)} ${where[r.source]}${
-          r.single ? ', a single reading' : ''
-        }`
+        `${weightReadingText(r.kg)} on ${fmtDayYear(r.day)} ${WEIGHT_WHERE[r.source]}${r.single ? ', a single reading' : ''}`
       const plan = f.planned ? ', faster or further than the weight plan allows' : ''
       // Home's lane already widened its noise band for a clinic-vs-home pair; the vet is told the
       // scales differ so the drop is not read at a single scale's precision (cold read, CUL-2026).
@@ -2696,28 +3312,37 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
       // A window-end row says "not today" only when no row from today stands beside it; when one
       // does, that row is today's reading and says so itself.
       const todayRow = snap.safetyFlags.some((x) => x.kind === 'weight_loss' && x.asOf === 'now')
+      // CUL-2274: "The owner was told" is a claim about a surface, and Home draws no weight_loss row
+      // yet (`HOME_DRAWS_WEIGHT_ROW`), so today's finding is the app's read, stated as the record's.
       const told =
         f.asOf === 'now'
-          ? `The owner was told it is ${ask}.`
+          ? HOME_DRAWS_WEIGHT_ROW
+            ? `The owner was told it is ${ask}.`
+            : `The app's weight check reads it as ${ask}.`
           : `As of this window's end the app's weight check reads it as ${ask}${todayRow ? '' : '; it does not read so today'}.`
-      return flagRow(
+      return row(
         'Weight',
-        `<b>Weighed ${reading(f.latest)}, down from ${reading(f.highBefore)}${plan}.</b> The latest reading against the highest before it in the last ${num(
+        `<b>Weighed ${reading(f.latest)}, down from ${reading(f.highBefore)} &mdash; ${weightLossPctText(
+          f.latest.kg,
+          f.highBefore.kg,
+        )}${plan}.</b>${v1FirstSheet ? weightFlagRecency(f, snap) : ''} The latest reading against the highest before it in the last ${num(
           f.windowDays,
-        )} days, not a diagnosis; body condition was not assessed.${scales}${after} ${told}`,
+        )} days, not a diagnosis; body condition was not assessed.${scales}${after} ${told}${v1FirstSheet && (f.asOf === 'now' || !todayRow) ? weightFlagIntakeBit(snap) : ''}`,
       )
     }
     case 'weight_unchecked':
-      return flagRow(
+      return row(
         'Weight',
         `<b>The weigh-in record did not load in full</b>, so the app&rsquo;s weight-loss check ran on part of it and may have missed a loss. Weigh the patient.`,
       )
     case 'engine_other': {
       const words: Record<string, string> = {
-        incident_red_flag: 'a red flag on a photographed incident (see the incident appendix)',
+        incident_red_flag: `a red flag on a photographed incident${ptr.incidents === null ? '' : ` (${ptr.incidents})`}`,
       }
-      const named = f.findingTypes.map((t) => h(words[t] ?? t.replace(/_/g, ' ')))
-      return flagRow('Also flagged', `The app's checks also flagged ${named.join('; ')}. This report does not detail ${f.findingTypes.length === 1 ? 'it' : 'them'} here.`)
+      // The words are this file's own markup (v2's pointer carries &ldquo; entities), so they are
+      // not escaped again; an unnamed type is engine text and is (CUL-2455: v2 printed "&ldquo;").
+      const named = f.findingTypes.map((t) => words[t] ?? h(t.replace(/_/g, ' ')))
+      return row('Also flagged', `The app's checks also flagged ${named.join('; ')}. This report does not detail ${f.findingTypes.length === 1 ? 'it' : 'them'} here.`)
     }
     case 'symptom_worsening': {
       // windowDays is the comparison-window LENGTH (7 = week-over-week); priorDays/
@@ -2737,7 +3362,7 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
           : `${sym} rose from ${num(f.priorCount)} episode${f.priorCount === 1 ? '' : 's'} in the prior ${num(
               w,
             )} days to ${num(f.currentCount)} in the recent ${num(w)} days.`
-      return flagRow('Worsening', `<b>Rising frequency.</b> ${detail}`)
+      return row('Worsening', `<b>Rising frequency.</b> ${detail}`)
     }
     case 'protein_mismatch': {
       // B-704 §6 — the wrong-primary trial food, made a lead safety line rather than a
@@ -2749,7 +3374,7 @@ function safetyFlagRow(f: SafetyFlag, snap: ReportSnapshot): string {
       const labels = f.trialDietLabels.length ? h(f.trialDietLabels.join(' / ')) : 'the trial food'
       const recorded = h(capProtein(f.recordedProtein))
       const food = h(capProtein(f.foodProtein))
-      return flagRow(
+      return row(
         'Trial protein',
         `<b>The recorded trial protein is not the protein on the trial food&rsquo;s label.</b> The owner recorded <b>${recorded}</b> as this trial&rsquo;s protein; ${labels} lists <b>${food}</b> as its main protein. This record cannot resolve which is the elimination antigen. The exposure figures on this report are measured against ${food} (the food&rsquo;s label); <b>if ${recorded} is the intended antigen, every feeding of the trial diet is itself off-target and the elimination cannot be confirmed from this record.</b> Worth confirming the bag against the prescription.`,
       )
@@ -2803,7 +3428,19 @@ function lateLoggedNote(snap: ReportSnapshot): string {
 function headline(snap: ReportSnapshot): string {
   const q = snap.clinicalQuestion
   const prim = snap.atAGlance.primarySymptom
-  const primPhrase = prim ? `${h(symptomLabel(prim.type).toLowerCase())} (${num(prim.count)} logged)` : 'the logged observations'
+  // CUL-2718 (QUIET): with no symptom logged this fell back to "the logged observations", which
+  // reads as a sign being tracked and quiet. Absence is the record's, never the patient's: both
+  // branches below say none was logged, in the monitoring tile's words.
+  const primPhrase = prim ? `${h(symptomLabel(prim.type).toLowerCase())} (${num(prim.count)} logged)` : null
+  // Adversarial pass 1 (QUIET, both): the sentence is scoped to what it counted. "Other" entries and
+  // the owner's daily looks sit outside the symptom count, so they are named beside it, and the
+  // trial days outside the window carry their own count where the window is named (below).
+  const uncat = snap.provenance.uncategorisedObservations
+  const noneLogged = `<b>No symptom entry was logged in this window</b>: an absence in the record, not a finding that there were none.${
+    uncat > 0
+      ? ` ${uncat === 1 ? 'One observation' : `${num(uncat)} observations`} logged as &ldquo;other&rdquo; ${uncat === 1 ? 'is' : 'are'} not in that count.`
+      : ''
+  }${snap.noticed !== null ? ' The owner&rsquo;s daily looks are reported separately and are not in it.' : ''}`
   if (q.question === 'diet_trial_working' && snap.diet.trial) {
     const t = snap.diet.trial
     const food = t.foodLabel ? h(t.foodLabel) : 'a diet trial'
@@ -2867,13 +3504,18 @@ function headline(snap: ReportSnapshot): string {
     const availabilityBit = breach.freeFed.length
       ? ` (some of it${breach.fromSharedBowl ? ' in a bowl shared with another pet' : ' free-fed'}; intake not directly observed)`
       : ''
-    const breachBit = breachNames.length
+    const breachBitBase = breachNames.length
       ? ` <b>The record shows ${h(proteinList(breachNames.map(capProtein)))} in ${h(
           snap.signalment.name,
         )}&rsquo;s diet during the trial${availabilityBit}</b> — see the diet section before reading the trial as a result.`
       : breach.targetUnknown
         ? ` <b>No main protein is recorded for the trial food, so its other proteins cannot be checked against the trial.</b> Its full set is in appendix&nbsp;B.`
         : ''
+    // CUL-2581 (stopgap; cold read at the bundle's head, QUIET): intact protein beside a hydrolysed
+    // trial diet is the breach such a trial cares about, and it sat only in the diet section while
+    // this line named a different protein. Said here too; no count moves.
+    const intact = hydrolysedIntactText(snap)
+    const breachBit = `${breachBitBase}${intact ? ` <b>${h(intact.lead)}</b> See the diet section.` : ''}`
     // PRESENT TENSE IS A CLAIM. A trial the owner completed or stopped still
     // describes this report (§7's day-after-completion AC), and "Tracking X as a
     // diet trial — day 19 of 28" over a diet the cat came off three weeks ago is
@@ -2942,26 +3584,309 @@ function headline(snap: ReportSnapshot): string {
       outsideHere > 0 && tb
         ? ` <b>This report covers ${h(fmtRange(snap.scope.startDate, snap.scope.endDate))} &mdash; ${num(
             outsideHere,
-          )} of the trial&rsquo;s ${num(tb.trialDaysElapsed)} days fall outside it</b>, so the count above is over that window, not over the trial.`
+          )} of the trial&rsquo;s ${num(tb.trialDaysElapsed)} days fall outside it</b>${
+            // The absence must not outrun the trial days it does not cover: their count rides here.
+            primPhrase ? '' : trialCropSymptomClause(snap, outsideHere)
+          }, so ${primPhrase ? 'the count above' : 'that absence'} is over that window, not over the trial.`
         : ''
     // CUL-1978 — THE DISCRETE BREACHES RIDE THE HEADLINE TOO. `breachBit` names proteins the
     // record shows inside a food or a bowl; a beef dinner logged four times is neither, so
     // the demo's headline read "Tracking … day 19 of 42" over four off-diet feedings that only
     // the exposure tile mentioned. Same count and span as that tile, so the two cannot differ.
     const offDiet = tb && !tb.allowedSetUnavailable ? tb.exposures.offDiet : 0
+    // CUL-2529 instance 2 (QUIET) — NAME WHAT THEY CARRIED, AND WHEN. Nyx's sheet 1 read "11 of 167
+    // … did not match" and never said chicken, while the vomiting that rose after chicken came back
+    // (Oct 18–19) sat on printed pages 3–4. Read off the same items appendix C lists, so the two
+    // cannot disagree; a feeding carrying no recorded off-trial protein is counted, never dropped.
+    const carriedBit = tb && offDiet > 0 ? headlineOffDietCarried(tb) : ''
+    // CUL-2714 (QUIET): beside a documented refusal "1 of 22 … did not match" counted 21 refused bowls
+    // as feedings of the diet, and "before reading the trial as a result" framed one treat as the
+    // reason the result is in doubt. There the count stands bare, as a fact, with its days.
+    // Adversarial pass 1 (QUIET): only where the refusal band already leads page 1 above this line.
+    // A refusal the band does not raise (one bout of a few rated bowls) has no warning above the
+    // headline, so the ratio and its pointer stay: the louder form, never a line with no warning.
+    const refused =
+      !!tb && trialRefusalDocumented(tb) && snap.safetyFlags.some((f) => f.kind === 'trial_diet_refusal')
     const offDietBit =
       offDiet > 0 && tb
-        ? ` <b>${num(offDiet)} of ${num(tb.exposures.totalFeedings)} logged feedings did not match the trial diet</b> (${h(
-            fmtRange(tb.evidenceStartDate, tb.evidenceEndDate),
-          )}; a floor)${breachBit ? '.' : ' — see the diet section before reading the trial as a result.'}`
+        ? refused
+          ? ` <b>Fed off the trial diet: ${num(offDiet)} feeding${offDiet === 1 ? '' : 's'}</b>${carriedBit} (a floor).`
+          : tb.belowCoverageFloor
+          ? // CUL-747: below the coverage floor the count stands bare with its coverage, never "N of M".
+            ` <b>Fed off the trial diet: ${num(offDiet)} feeding${offDiet === 1 ? '' : 's'}</b>${carriedBit} (${h(
+              fmtRange(tb.evidenceStartDate, tb.evidenceEndDate),
+            )}; ${belowFloorCoverageText(tb)}; a floor)${breachBit ? '.' : ' — see the diet section before reading the trial as a result.'}`
+          : ` <b>${num(offDiet)} of ${num(tb.exposures.totalFeedings)} logged feedings did not match the trial diet</b>${carriedBit} (${h(
+              fmtRange(tb.evidenceStartDate, tb.evidenceEndDate),
+            )}; a floor)${breachBit ? '.' : ' — see the diet section before reading the trial as a result.'}`
         : ''
+    const medsBit = tb ? headlineMedicationBit(snap, tb) : ''
     return `
-  <div class="headline">${lead} &mdash; ${trialDayPhrase(tb, t.targetDurationDays)}${windowMovedBit}. Primary sign logged: <b>${primPhrase}</b>.${windowBit}${offDietBit}${breachBit}</div>`
+  <div class="headline">${lead} &mdash; ${trialDayPhrase(tb, t.targetDurationDays)}${windowMovedBit}. ${
+      primPhrase
+        ? `Primary sign logged: <b>${primPhrase}</b>.`
+        : noneLogged
+    }${windowBit}${offDietBit}${breachBit}${medsBit}</div>`
   }
   const hasChronic = snap.safetyFlags.some((f) => f.kind === 'chronicity')
   const chronicBit = hasChronic ? ' Ongoing pattern — see the safety flags above.' : ''
   return `
-  <div class="headline">Owner monitoring <b>${primPhrase}</b> over this window — no diet trial; symptom monitoring only.${chronicBit}</div>`
+  <div class="headline">${
+    primPhrase
+      ? `Owner monitoring <b>${primPhrase}</b> over this window — no diet trial; symptom monitoring only.`
+      : `${noneLogged} No diet trial; symptom monitoring only.`
+  }${chronicBit}</div>`
+}
+
+/**
+ * CUL-2529 instance 2 — the off-diet feedings' proteins, each with its count and days: ", carrying
+ * Chicken (11) on Oct 18, Oct 19 and Oct 20". A food carrying several proteins counts once for each,
+ * as the antigen tally does.
+ *
+ * CUL-2810 (QUIET) — a feeding with no off-trial protein on file is never described by that absence:
+ * "7 with no off-trial protein recorded" read as seven feedings checked and found harmless, over a
+ * food nobody read the label of. No panel on file says "ingredients not read". Proteins on file with
+ * none flagged says only "protein content not confirmed": `panelWasRead` is "some protein is on
+ * file", which a product name or an owner's typing also satisfies, and a bowl can be missing a food,
+ * so no wording here may say a list was read and came back clean (cold read + adversarial pass 1).
+ * "carrying" opens the clause only when a protein is named, so an unread food carries nothing in print.
+ *
+ * CUL-2813 (QUIET) — a named protein never hides an off-diet food with no protein on file beside it
+ * (a food MISSING from an incomplete bowl is not covered here). A mixed bowl with one food's
+ * protein flagged and another off-diet food never read printed only "carrying Chicken". It counts
+ * under its protein AND under its own clause, worded as a second food so the two do not read as one
+ * feeding described twice, with its count in the protein clause's own form; the bold lead takes `exposures.offDiet`, so no total doubles. Bowls only:
+ * a plain feeding with a flagged protein has proteins on file by construction.
+ */
+export function headlineOffDietCarried(t: NonNullable<ReportSnapshot['trial']>): string {
+  const off = t.exposures.items.filter((x) => x.classification.offDiet)
+  if (off.length === 0) return ''
+  const byProtein = new Map<string, { n: number; days: string[] }>()
+  const unread: string[] = []
+  const unconfirmed: string[] = []
+  const partUnread: string[] = []
+  const foodMissing: string[] = []
+  for (const x of off) {
+    const day = dayKeyOfIndex(x.dayIndex)
+    const antigens = [...new Set(x.classification.antigens.map((a) => a.toLowerCase()))]
+    if (antigens.length === 0) {
+      if (x.panelWasRead === true) unconfirmed.push(day)
+      else unread.push(day)
+    } else if (bowlPartUnread(x)) partUnread.push(day)
+    // CUL-2816 (QUIET): a named protein from a bowl missing a food is not the bowl's exposure.
+    // Its own clause, independent of the part-unread one: a bowl can be both.
+    if (antigens.length > 0 && x.incompleteBowl === true) foodMissing.push(day)
+    for (const a of antigens) {
+      const g = byProtein.get(a) ?? { n: 0, days: [] }
+      g.n++
+      g.days.push(day)
+      byProtein.set(a, g)
+    }
+  }
+  const named = [...byProtein.entries()]
+    .sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]))
+    .map(([p, g]) => `${h(capProtein(p))} (${num(g.n)}) ${dayListText(g.days)}`)
+  const clauses: string[] = []
+  if (named.length > 0) clauses.push(`carrying ${named.join('; ')}`)
+  // CUL-2816 (cold read): the bowl is named by its date, never by a "(n)" that sums beside the
+  // bold lead as though it were a further feeding, and it follows the protein clause it qualifies.
+  if (foodMissing.length > 0) {
+    clauses.push(`the bowl${foodMissing.length === 1 ? '' : 's'} ${dayListText(foodMissing)} also held a food missing from the record`)
+  }
+  if (partUnread.length > 0) {
+    clauses.push(`${BOWL_PART_UNREAD} (${num(partUnread.length)}) ${dayListText(partUnread)}`)
+  }
+  if (unread.length > 0) clauses.push(`ingredients not read for ${num(unread.length)} ${dayListText(unread)}`)
+  if (unconfirmed.length > 0) {
+    clauses.push(`protein content not confirmed for ${num(unconfirmed.length)} ${dayListText(unconfirmed)}`)
+  }
+  return `, ${clauses.join('; ')}`
+}
+
+/**
+ * CUL-2813 — the one wording for a bowl's unknown food beside a named protein: headline, refusal
+ * line, appendix C. It states what the record holds (no protein on file) and never contrasts it with
+ * the named food as "not read": a protein on file is not a label read (cold read: the first wording,
+ * "ingredients of another food … not read", told a vet the chicken food's list HAD been read).
+ */
+const BOWL_PART_UNREAD = 'a second food in the same bowl has no protein on file'
+
+/**
+ * CUL-2816 (QUIET) — the one wording for a bowl whose record lacks a food, beside a named protein:
+ * headline and appendix C's Why column. Appendix B's "+ another food, mixed (record incomplete)"
+ * and appendix C's own label say the same thing; a named protein never stands for the whole bowl.
+ */
+const BOWL_FOOD_MISSING = 'another food in the same bowl is missing from the record'
+
+/**
+ * CUL-2813 — a mixed bowl naming an off-trial protein while another off-diet food in it has no
+ * ingredients on file (`panelWasRead` on a bowl is "every off-diet component's were", trial.ts).
+ * Absent on a stored copy counts as not read: the louder reading.
+ */
+function bowlPartUnread(x: {
+  classification: { antigens: readonly string[]; components?: unknown }
+  panelWasRead?: boolean
+}): boolean {
+  return x.classification.antigens.length > 0 && !!x.classification.components && x.panelWasRead !== true
+}
+
+/**
+ * CUL-2529 instance 1 (QUIET) — THE DRUGS ON THE FIRST SHEET. Nyx's sheet 1 printed the trial result
+ * with no steroid in view: prednisolone Sep 21–Oct 11 first appeared on printed page 3, and a steroid
+ * course and a working elimination draw the same improving curve. One clause per drug, from the same
+ * overlap rows the trial block's "Medication during the trial" row prints, so the two cannot differ;
+ * the partial-dose count rides with a course that has one (CUL-2440), so a vet never reads full dosing.
+ */
+export function headlineMedicationBit(snap: ReportSnapshot, t: NonNullable<ReportSnapshot['trial']>): string {
+  const groups = new Map<string, { rows: TrialMedicationOverlap[]; supplement: boolean }>()
+  for (const m of t.medicationOverlap) {
+    const g = groups.get(m.drugName)
+    if (g) g.rows.push(m)
+    else groups.set(m.drugName, { rows: [m], supplement: m.isSupplement })
+  }
+  const clauses: string[] = []
+  for (const [name, g] of groups) {
+    const route = routeOfOverlap(snap, g.rows[0])
+    const bits: string[] = []
+    if (route) bits.push(h(routeLabel(route)))
+    if (g.rows.length > 1) bits.push(`${num(g.rows.length)} courses`)
+    else {
+      const m = g.rows[0]
+      if (m.recordStart || m.adHocDoses) bits.push('ad-hoc doses')
+      else {
+        const start = m.startedAt !== null && m.startedAt.slice(0, 10) < m.fromDate ? m.startedAt.slice(0, 10) : m.fromDate
+        const still = m.activeAtWindowEnd ? ', still running' : ''
+        bits.push(`${h(fmtDay(start))}&ndash;${h(fmtDay(m.toDate))}${still}`)
+      }
+    }
+    // Each overlap row's OWN regimen (same name and start day, as `routeOfOverlap` matches), never a
+    // same-name course that did not overlap (adversarial pass 1); an ad-hoc row has no course to count.
+    const matched = g.rows
+      .filter((m) => !m.recordStart && !m.adHocDoses && m.startedAt !== null)
+      .map((m) => snap.medications.find((r) => r.drugName === name && r.startedAt.slice(0, 10) === m.startedAt!.slice(0, 10)))
+      .filter((r): r is MedicationAdherence => r !== undefined)
+    // Cold read at f8acadc: what the drug was for, from its own course(s) — a steroid given for the
+    // cough the trial is also measuring is the confound a vet weighs first.
+    const withInd = matched.filter((r) => !!r.indication?.trim())
+    const indications = [...new Set(withInd.map((r) => r.indication!.trim().toLowerCase()))]
+    // Every course carries it → "for X"; only some → say how many, so one course's indication is
+    // never lent to another (final cold read: Motozol's second course has none on record).
+    if (indications.length > 0 && withInd.length === g.rows.length) {
+      bits.splice(route ? 1 : 0, 0, `for ${h(indications.join(' and '))}`)
+    } else if (indications.length > 0) {
+      const at = bits.findIndex((b) => b.endsWith(' courses'))
+      const note = `${num(withInd.length)} for ${h(indications.join(' and '))}`
+      if (at >= 0) bits[at] = `${bits[at]}, ${note}`
+      else bits.push(`${note} of ${num(g.rows.length)}`)
+    }
+    const parts = matched.map((r) => ({ r, p: partialOf(r) })).filter((x) => x.p !== null)
+    if (parts.length > 0) {
+      const n = parts.reduce((a, x) => a + x.p!.n, 0)
+      const whole = parts.every((x) => x.p!.wholeCourse) && matched.length === g.rows.length
+      bits.push(
+        whole
+          ? `${num(n)} of ${num(matched.reduce((a, r) => a + r.lifetimeDosesLogged, 0))} doses partial`
+          : `${num(n)} partial doses in this window`,
+      )
+    }
+    if (g.supplement) bits.unshift('entered as a supplement')
+    clauses.push(`${h(name)}${bits.length ? ` (${bits.join(', ')})` : ''}`)
+  }
+  for (const r of t.recordOnlyOverlap ?? []) {
+    if (groups.has(r.drugName)) continue
+    const bits = [
+      r.isSupplement ? 'entered as a supplement' : null,
+      r.route ? h(routeLabel(r.route)) : null,
+      'ad-hoc doses on record across the trial',
+    ].filter(Boolean)
+    clauses.push(`${h(r.drugName)} (${bits.join(', ')})`)
+  }
+  // CUL-1919 (QUIET): a course that ended before the trial but inside its masking tail. Sheet 1 is
+  // where a vet reads the result, so the steroid stopped two days before Day 1 is named here too.
+  const tailClauses = (t.maskingTailOverlap ?? []).map((m) => `${tailName(m)} (${tailEndedBit(m)})`)
+  const join = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
+  if (clauses.length === 0 && tailClauses.length === 0) return ''
+  const tailPart = tailClauses.length > 0 ? `ended before the trial but may still have been acting: ${join(tailClauses)}` : ''
+  const lead =
+    clauses.length === 0
+      ? `Medication ${tailPart}`
+      : `Medication overlapping the trial: ${join(clauses)}${tailPart ? `; ${tailPart}` : ''}`
+  return ` <b>${lead}</b>, so a change in the signs cannot be attributed to the diet alone (diet-trial block).`
+}
+
+/** Days from one 'YYYY-MM-DD' to a later one; null when either does not parse. */
+function daysBetweenKeys(from: string, to: string): number | null {
+  const a = Date.parse(`${from.slice(0, 10)}T00:00:00Z`)
+  const b = Date.parse(`${to.slice(0, 10)}T00:00:00Z`)
+  return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 86_400_000) : null
+}
+
+/** Past this, the Weight flag says how old its latest reading is (CUL-2529 instance 6). */
+export const WEIGHT_STALE_DAYS = 14
+
+/**
+ * CUL-2529 instance 6 (QUIET) — HOW OLD THE LATEST READING IS, ON THE FLAG. Nyx's 15% loss rested on
+ * one weigh-in, 50 days before the report, and only the trial block's prose said none followed. A vet
+ * reads "3.73 kg" as her weight today. Record-anchored dates, so a date may reach outside the window
+ * (C-19); the gap is days between two named dates, never a duration re-derived from a detector.
+ *
+ * The anchor is the row's own tense (adversarial pass 1): a row about today counts to the day the
+ * report was generated (a past custom window silenced the line on a 50-day-old reading), and a
+ * window-end row counts to the window's end. "No weigh-in after it" is said only when this reading is
+ * the latest on record; otherwise the line names the gap and that a later reading exists.
+ */
+export function weightRecencyBit(
+  latestDay: string,
+  anchorDay: string,
+  anchor: 'generated' | 'window_end',
+  latestOnRecord: boolean,
+): string {
+  const gap = daysBetweenKeys(latestDay, anchorDay)
+  if (gap === null || gap <= WEIGHT_STALE_DAYS) return ''
+  const weeks = Math.floor(gap / 7)
+  const span = `${num(gap)} days (${num(weeks)} week${weeks === 1 ? '' : 's'}) before ${h(fmtDayYear(anchorDay))}, ${
+    anchor === 'generated' ? 'when this report was generated' : 'the end of this report&rsquo;s window'
+  }`
+  return latestOnRecord
+    ? ` <b>No weigh-in is recorded after it:</b> it is ${span}.`
+    : ` <b>This reading is ${span}</b>; a later weigh-in is on record.`
+}
+
+/**
+ * CUL-2274 — does Home draw the weight_loss finding as a row the owner reads? Not yet: SignalZone has
+ * no title rule for it until PR-37 (CUL-1414), so the set stays live without being drawn. The weight
+ * row says "The owner was told" only when this is true; PR-37 flips it in the PR that draws the row.
+ * A vet reads "the owner was told" as a warning the owner had and acted on, or declined to.
+ */
+export const HOME_DRAWS_WEIGHT_ROW = false
+
+function weightFlagRecency(f: Extract<SafetyFlag, { kind: 'weight_loss' }>, snap: ReportSnapshot): string {
+  const generated = localDayKeyOf(snap.generatedAt, snap.timezone)
+  const latestOnRecord = !snap.weight.latest || snap.weight.latest.date <= f.latest.day
+  // Adversarial pass 2 (QUIET): a window-end row whose reading is still the latest on record counts
+  // to the generation day too, or a 93-day-old reading on a past window printed no age beside "it
+  // does not read so today". Only a reading a later one superseded is counted to the window's end.
+  const toGenerated = f.asOf === 'now' || latestOnRecord
+  return weightRecencyBit(f.latest.day, toGenerated ? generated : snap.scope.endDate, toGenerated ? 'generated' : 'window_end', latestOnRecord)
+}
+
+/**
+ * CUL-2529 instance 8 (QUIET) — INTAKE COVERAGE WHERE THE WEIGHT LOSS IS READ. "Intake recorded for 3
+ * of 241 meals" sat in the Feeding row on printed page 7 and in appendix E, while the 15% loss led
+ * sheet 1: a vet weighing inadequate intake read the loss with no word that intake was barely
+ * recorded. Same counts as the Feeding row (`mealCounts`), so the two cannot differ. Silent only when
+ * every meal carries a rating, or none was logged (the Feeding row says that).
+ */
+export function weightFlagIntakeBit(snap: ReportSnapshot): string {
+  const { logged, rated } = mealCounts(snap.diet)
+  // Adversarial pass 2 (QUIET): no meal logged at all is the extreme case, never a silence.
+  if (logged === 0) {
+    return ` <b>No meal is logged in this window</b>, so this record cannot show how much ${h(snap.signalment.name)} is eating.`
+  }
+  if (rated >= logged) return ''
+  return ` <b>Intake was recorded for ${num(rated)} of ${num(logged)} meal${logged === 1 ? '' : 's'} logged in this window</b>, so this record cannot show how much ${h(
+    snap.signalment.name,
+  )} is eating.`
 }
 
 // ── The diet-trial block (B-417 §7) ──────────────────────────────────────────
@@ -2989,7 +3914,35 @@ function headline(snap: ReportSnapshot): string {
 //     structurally incapable of reading as one that was followed (the round-1b
 //     Jordan finding: "All 54 matched the trial diet" three lines above "wouldn't
 //     eat it").
-function dietTrialSection(snap: ReportSnapshot): string {
+/**
+ * CUL-2581 (stopgap; the wording and whether these foods count as off-diet await a clinical
+ * ruling) — the foods listing the trial's protein INTACT beside a hydrolysed trial diet, as plain
+ * text both renderers share (v1's trial block escapes it, v2's record line is escaped by its
+ * renderer). Null when the trial is not read as hydrolysed or no such food was fed.
+ *
+ * LOUD BY CONSTRUCTION: it names every such food and says plainly that the report's counts do not
+ * include them, so a clean off-diet tally beside it cannot read as a clean trial.
+ */
+export function hydrolysedIntactText(snap: ReportSnapshot): { lead: string; rest: string } | null {
+  const ht = snap.diet.hydrolysedTrial
+  if (!ht || ht.intactFoods.length === 0) return null
+  const p = ht.protein
+  const list = ht.intactFoods
+    .map((f) =>
+      f.kind === 'free_fed'
+        ? `${f.foodLabel} (free-fed bowl)`
+        : `${f.foodLabel} ×${f.feedings}`,
+    )
+    .join(', ')
+  return {
+    lead: `${capProtein(p)} fed intact beside a hydrolysed ${p} trial diet.`,
+    rest: `${ht.intactFoods.length === 1 ? 'This food is' : 'These foods are'} recorded with ${p}, with nothing saying it is hydrolysed: ${list}. Intact ${p} is the exposure a hydrolysed ${p} trial is meant to exclude; ${
+      ht.intactFoods.length === 1 ? 'it is' : 'they are'
+    } not counted as off-diet anywhere on this report.`,
+  }
+}
+
+export function dietTrialSection(snap: ReportSnapshot): string {
   const t = snap.trial
   if (!t) return ''
   const pet = h(snap.signalment.name)
@@ -3011,13 +3964,35 @@ function dietTrialSection(snap: ReportSnapshot): string {
   // form, never a bare "Elimination diet trial —" with nothing after the dash.
   const protein = snap.diet.trialTargetProtein
   const prov = snap.diet.trialProteinProvenance
+  // CUL-2492: "CONFIRMED" AND "READ FROM THE LABEL" ARE CLAIMS ABOUT THE PANEL. The owner's word
+  // corroborates the label only where the panel was captured and read (`panelComplete`, the same
+  // verdict behind every "ingredient list not captured" in the appendices); over a trial diet whose
+  // panel nobody captured, the protein is the owner's entry and nothing checked it. Cooper's row read
+  // "owner-confirmed protein" over a panel nobody captured. Absent is not read (a frozen snapshot).
+  // With several trial-diet foods, some read and some not, neither word is true of the set, so the
+  // line says how many were read. COLD READ, pass 1: a photo-sourced protein is not a read panel
+  // (nyx-live's RC Wet carries photo-read proteins and no captured panel), so `source` is not the test.
+  const primaryFoods = t.permittedFoods.filter((f) => f.role === 'primary_diet')
+  const unreadPrimary = primaryFoods.filter((f) => f.panelComplete !== true)
+  const readCount = primaryFoods.length - unreadPrimary.length
+  const labelRead = primaryFoods.length > 0 && unreadPrimary.length === 0
+  const partRead = !labelRead && readCount > 0
+  const partWord = `ingredient panel read for ${num(readCount)} of the ${num(primaryFoods.length)} trial-diet foods`
   const provWord = !prov
     ? ''
     : prov.source === 'owner'
-      ? prov.confirmedDay != null
-        ? `owner-confirmed protein &middot; recorded on day ${num(prov.confirmedDay)}`
-        : 'owner-confirmed protein'
-      : 'protein read from the trial diet&rsquo;s label'
+      ? `${
+          labelRead
+            ? 'owner-confirmed protein'
+            : partRead
+              ? `owner-entered protein; ${partWord}`
+              : 'owner-entered protein; label not read'
+        }${prov.confirmedDay != null ? ` &middot; recorded on day ${num(prov.confirmedDay)}` : ''}`
+      : labelRead
+        ? 'protein read from the trial diet&rsquo;s label'
+        : partRead
+          ? `protein from the trial diet&rsquo;s food records; ${partWord}`
+          : 'protein as entered on the trial diet&rsquo;s food record; label not read'
   // (declared above `identity` so the day phrase can take the same decision)
   // THE TRIAL'S OWN DATES TAKE THE BAND'S YEAR DECISION TOO (CUL-746 pass 4). These sit
   // twelve words from the Allowed list and the exposure clause, so leaving them bare is
@@ -3035,7 +4010,7 @@ function dietTrialSection(snap: ReportSnapshot): string {
     // one, which is why no artifact was blocked by it — and why one delimiter fixes it
     // on all four.
     protein
-      ? `Elimination diet trial &mdash; <b>${h(capProtein(protein))}</b> &middot; ${trialDayPhrase(
+      ? `Elimination diet trial &mdash; <b>${h(capProtein(protein))}${snap.diet.hydrolysedTrial ? ' (hydrolysed)' : ''}</b> &middot; ${trialDayPhrase(
           t,
           t.targetDurationDays,
           identityDay === fmtDayYear,
@@ -3083,6 +4058,10 @@ function dietTrialSection(snap: ReportSnapshot): string {
   if (t.vetName) identity.push(`Trial directed by ${h(t.vetName)}.`)
   if (t.stoppedReason) identity.push(`<b>${h(stoppedReasonLine(snap.signalment.name, t.stoppedReason, t))}</b>`)
   rows.push(kv('Trial', identity.join(' ')))
+  // CUL-2581 (stopgap): intact protein beside a hydrolysed trial diet, said directly under the
+  // trial it threatens. Display only; the ruling on counting it is the PM's.
+  const intactLine = hydrolysedIntactText(snap)
+  if (intactLine) rows.push(kv('Intact protein', `<b>${h(intactLine.lead)}</b> ${h(intactLine.rest)}`))
   // ── ITS OWN ROW, AND AFTER THE NAME — THE FOURTH COLD READ'S FINDING ────────
   //
   // Three rounds of copy repair fought this as a wording problem and it was a LAYOUT
@@ -3121,8 +4100,10 @@ function dietTrialSection(snap: ReportSnapshot): string {
   // identity, on the window-change precedent: it qualifies the date above it.
   const switchLine = trialSwitchLine(t, identityDay)
   if (switchLine) rows.push(kv('Switch onto the diet', switchLine))
-  const newFoodsLine = trialNewFoodsLine(t, identityDay, (type) => symptomLabel(type))
-  if (newFoodsLine) rows.push(kv('New foods after the trial', newFoodsLine))
+  const newFoodsLine = trialNewFoodsLine(t, identityDay, (type) => symptomLabel(type), (snap.incompletePulls ?? []).includes('events'))
+  // CUL-2481: never "new". The list is the foods off the trial's list fed after it, and one of them
+  // may also have been fed during it (the line says so, per food).
+  if (newFoodsLine) rows.push(kv('Off-list foods after the trial', newFoodsLine))
 
   // B-704 §6 — the target-vs-label tension does NOT render a second disclosure line here.
   // It leads the SAFETY BAND above (a `protein_mismatch` flag), because a disclosure line
@@ -3274,6 +4255,9 @@ function dietTrialSection(snap: ReportSnapshot): string {
     )
   }
   recordBits.push(...exposureSentences(t, mealsAppendixVisible(snap)))
+  // CUL-2479 (PM ruling (a)): the intake flag's own count, on the trial diet, in the trial block.
+  const intakeOnTrial = trialIntakeFlagSentence(snap)
+  if (intakeOnTrial) recordBits.push(intakeOnTrial.html)
   // ── B-530: THE WEIGHT FACT IS NO LONGER A PASSENGER ON THE REFUSAL BRANCH ───
   //
   // It used to be pushed from INSIDE `exposureSentences`' refusal branch, so the
@@ -3291,6 +4275,14 @@ function dietTrialSection(snap: ReportSnapshot): string {
   if (trialWeight && !snap.safetyFlags.some((f) => f.kind === 'trial_diet_refusal')) {
     recordBits.push(trialWeight)
   }
+  // CUL-2511 — the change across the trial's start, on every trial branch. Not twice: when the
+  // owner's read prints, "From the record" carries it (`trialWeightClause`).
+  const acrossStart = acrossTrialStartSentence(snap)
+  const ownerReadPrints =
+    !!t.outcome ||
+    !!t.outcomeNotes ||
+    (t.stoppedReason !== null && t.stoppedReason !== undefined && t.stoppedReason !== 'completed')
+  if (acrossStart && !ownerReadPrints) recordBits.push(acrossStart)
   // The blind-spot qualifier is INLINE and permanent on the claim itself, never a
   // page-level legend (§5.2). It names flavoured NON-chewables specifically because
   // C3 ruled the chewable lane INTO v1 — rung 4 detects those, and the pre-C3
@@ -3439,9 +4431,13 @@ function dietTrialSection(snap: ReportSnapshot): string {
     const items = t.contamination
       .map(
         (c) =>
-          `<b>${h(c.food.label)}</b>${
-            c.food.role === 'primary_diet' ? ' (the trial diet)' : ''
-          } also lists ${h(proteinList(c.extraProteins.map(capProtein)))}`,
+          // CUL-2513: an extra's proteins are measured against the trial, so it "lists X, which
+          // the trial diet does not"; the trial diet's own row is measured against its front.
+          c.food.role === 'primary_diet'
+            ? `<b>${h(c.food.label)}</b> (the trial diet) also lists ${h(proteinList(c.extraProteins.map(capProtein)))}`
+            : c.measuredAgainst === 'trial'
+              ? `<b>${h(c.food.label)}</b> lists ${h(proteinList(c.extraProteins.map(capProtein)))}, which the trial diet does not`
+              : `<b>${h(c.food.label)}</b> also lists ${h(proteinList(c.extraProteins.map(capProtein)))}`,
       )
       .join('; ')
     const onlyPrimary = t.contamination.every((c) => c.food.role === 'primary_diet')
@@ -3477,11 +4473,18 @@ function dietTrialSection(snap: ReportSnapshot): string {
       // sentence exists to disclose an antigen channel the tally CANNOT hold, so
       // halving it and labelling it "during the trial" halves the one disclosure that
       // has no other home.
-      `<b>${num(t.oralRoute.length)} dose${t.oralRoute.length === 1 ? '' : 's'} by mouth</b> carried a flavour into ${pet} (${drugs
-        .map((d) => h(d))
-        .join(', ')}) &mdash; a chewable, or a dose given inside food. <b>The flavouring&rsquo;s protein is not recorded anywhere</b>, so these exposures are not in the antigen tally above and that tally does not describe them. Dosing should continue exactly as prescribed.`,
+      //
+      // CUL-2443: EACH DOSE BY ITS OWN TRIGGER, AND NO INSTRUCTION. The sentence said "a chewable,
+      // or a dose given inside food" over 18 doses that were all food-vehicle pairs, and closed on
+      // "Dosing should continue exactly as prescribed", a treatment instruction in a document that
+      // states it makes none. The instruction is removed, not softened: §6.8's rule (never a
+      // reason to skip a dose) is kept by saying nothing about the next dose at all.
+      oralRouteSentence(t.oralRoute, pet, drugs, snap.timezone),
     )
   }
+  // CUL-2525: the doses given inside an ALLOWED food, beside the ones that were exposures.
+  const onList = onListDosesSentence(t, snap.timezone)
+  if (onList) blind.push(onList)
   if (t.arrangementExposures.length > 0) {
     // §5.6. A free-choice bowl of something off the list is a CONTINUOUS exposure
     // that emits no meal events at all, so it is invisible to every count above.
@@ -3591,17 +4594,13 @@ function dietTrialSection(snap: ReportSnapshot): string {
     rows.push(
       kv(
         'Symptoms vs logging',
-        `Days a meal was logged: ${num(m.firstHalf.daysLogged)} of ${num(
-          m.firstHalf.days,
-        )} in the first half of ${h(
-          fmtRange(snap.trial!.evidenceStartDate, snap.trial!.evidenceEndDate),
-        )}, ${num(m.lastHalf.daysLogged)} of ${num(m.lastHalf.days)} in the second.${scope} <span class="qual">Meal logging is prompted and habitual, so this tracks whether the owner kept logging at all &mdash; read the symptom counts below with it in view. Culprit does not judge whether a change in one explains a change in the other.</span>`,
+        `Days a meal was logged: ${halvesLine(snap.trial!, m, rangeDays)}${scope} <span class="qual">Meal logging is prompted and habitual, so this tracks whether the owner kept logging at all &mdash; read the symptom counts below with it in view. Culprit does not judge whether a change in one explains a change in the other.</span>`,
       ),
     )
   }
 
   // ── Element 1: the medication overlap ───────────────────────────────────────
-  rows.push(kv('Medication during the trial', medicationOverlapLine(t)))
+  rows.push(kv('Medication during the trial', medicationOverlapLine(t, snap)))
 
   // ── The owner's read, AS the owner's ────────────────────────────────────────
   if (t.outcome) {
@@ -3632,6 +4631,13 @@ function dietTrialSection(snap: ReportSnapshot): string {
       ),
     )
   }
+  // CUL-2441 (PM ruling (a)): the record, under the owner's words, wherever they print. A stop
+  // reason is the owner's words too (adversarial pass 1): "stopped because the symptoms had
+  // resolved" collects no verdict by construction (`lib/dietTrialCompletion.ts`), so gating on the
+  // verdict alone printed that claim with nothing beside it. Every owner reason counts; `completed`
+  // is the milestone tap, a fact about when the trial ended rather than the owner's account of it.
+  const ownerStopReason = t.stoppedReason !== null && t.stoppedReason !== undefined && t.stoppedReason !== 'completed'
+  if (t.outcome || t.outcomeNotes || ownerStopReason) rows.push(kv('From the record', trialRecordLine(snap)))
 
   // ── Element 2: the interpretability statement (§7.2) ────────────────────────
   //
@@ -3667,6 +4673,9 @@ function dietTrialSection(snap: ReportSnapshot): string {
   // moves the rungs next. It still counts toward suppressing the affirmative.
   const caveats: string[] = []
   let refusalCaveat: string | null = null
+  // CUL-2707: set only where the bottom line documents a refusal that the whole-range ratings carry;
+  // the off-diet sentence beside it then drops its denominator and its elimination verdict.
+  let refusalDocumented = false
   // CUL-1978 — A FEEDING OFF THE DIET IS A REASON THE RECORD CANNOT CARRY A CLEAN RESULT, and
   // it was the one this list never named. The demo cold read: four beef feedings in nineteen
   // days, the exposure tile said so, and this callout still opened "covers 19 of 19 days … and
@@ -3674,11 +4683,27 @@ function dietTrialSection(snap: ReportSnapshot): string {
   // ranks first. `mayClaimAllMatched`'s other two reasons (a feeding naming no food, a dose by
   // mouth) are the same class and get their own sentences beside it.
   const countScope = trialCountScope(t)
-  if (t.exposures.offDiet > 0 && !t.allowedSetUnavailable) {
+  // Adversarial pass 1 (LOUD): a feeding of a food permitted later is a record gap, not a breach, so a
+  // trial whose only off-diet rows are those keeps the uncertain sentence.
+  const onlyPermittedLater = t.exposures.offDiet > 0 && t.exposures.fedBeforePermitted >= t.exposures.offDiet
+  if (t.exposures.offDiet > 0 && !t.allowedSetUnavailable && onlyPermittedLater) {
+    // Adversarial pass 2 (QUIET): the uncertain sentence keeps the days and the timing counts. A later
+    // permission does not stop beef being the protein the timing line names.
+    const d = offDietDetail(snap)
+    // CUL-2714: beside a documented refusal the denominator counts the refused bowls as fed; the count
+    // stands bare, and the uncertainty it carries stays.
+    // CUL-747: and below the coverage floor, where a denominator is a rate the record cannot carry.
+    const ofTotal = offDietRatioWithheld(t) ? '' : ` of ${num(t.exposures.totalFeedings)}`
     caveats.push(
-      `${num(t.exposures.offDiet)} of ${num(t.exposures.totalFeedings)} feedings ${countScope} did not match the trial diet (dates in appendix&nbsp;C; a floor, not a total), so this record cannot establish that the elimination was clean.`,
+      `${num(t.exposures.offDiet)}${ofTotal} feeding${!ofTotal && t.exposures.offDiet === 1 ? '' : 's'} ${countScope} did not match the trial diet${d.when} (dates in appendix&nbsp;C; a floor, not a total), so this record cannot establish that the elimination was clean.${d.timing}`,
     )
   }
+  // CUL-2516 (QUIET): A BREAK THE RECORD SHOWS IS NOT AN UNCERTAINTY. "Cannot establish that the
+  // elimination was clean" read eleven chicken feedings as a question about the record; they are
+  // a fact in it. The bottom line says the diet was not fed exclusively, with the days, and points
+  // at the timing line when a protein those feedings carried is named there. Composed below, once
+  // the refusal sentence is known (CUL-2707), and put back at the head of the caveats.
+  const offDietBroken = offDietBreakOnRecord(t)
   if (t.exposures.unclassifiable > 0) {
     caveats.push(
       `${num(t.exposures.unclassifiable)} logged feeding${t.exposures.unclassifiable === 1 ? '' : 's'} ${countScope} name${
@@ -3692,8 +4717,12 @@ function dietTrialSection(snap: ReportSnapshot): string {
     )
   }
   if (t.belowCoverageFloor) {
+    // CUL-2809 (QUIET): the two-sided sentence is about absence. Beside a logged break it hedged
+    // the break; there it names the unlogged days only.
     caveats.push(
-      'A record this sparse cannot distinguish a clean elimination from an untracked one, in either direction.',
+      offDietBroken
+        ? 'Sparse logging leaves the unlogged days unknown; it does not make the logged off-diet feedings uncertain.'
+        : 'A record this sparse cannot distinguish a clean elimination from an untracked one, in either direction.',
     )
   }
   const refusalFact = t.rangeRefusal ?? t.trialDietRefusal
@@ -3712,13 +4741,63 @@ function dietTrialSection(snap: ReportSnapshot): string {
     // The error runs in the alarming direction so it costs no patient anything; it costs the
     // page credibility at the exact point it is being verified, and "took some on four days"
     // does modestly change the lipidosis urgency.
-    const eaten = total
-      ? `Not one rated feeding of the trial diet was finished (${num(refusalFact!.refusedFeedings)} of ${num(
-          refusalFact!.ratedFeedings,
-        )})`
-      : 'The trial diet was largely not eaten'
-    refusalCaveat =
-      `${eaten}, so this record documents a refusal rather than an elimination &mdash; the coverage figure describes how completely it was tracked, not whether the diet was fed exclusively.`
+    //
+    // CUL-2307 — AND NEVER "LARGELY" ON A PARTIAL ONE. The fact fires at 3 rated feedings and
+    // a 0.5 share, so 2 of 4 rated is enough; on the live record those 4 sat among ~167
+    // feedings, and "largely" described the ~163 nobody rated. The sentence states the rated
+    // count it rests on, in the noun the population allows (B-530: over `meal_record` the
+    // trial diet was not identified, so naming it would be a fabricated attribution). With
+    // no fact at all, only the owner's recorded stop reason is stated.
+    const noun = refusalFact?.population === 'meal_record' ? 'meal' : 'feeding of the trial diet'
+    const nouns = refusalFact?.population === 'meal_record' ? 'meals' : 'feedings of the trial diet'
+    const eaten = !refusalFact
+      ? 'The trial was recorded as stopped because the diet was refused'
+      : total
+        ? // CUL-1823: "(21 of 21)" after "not one was finished" read as 21 of 21 finished. The
+          // bracket counts what the sentence counts, and names it.
+          `Not one rated ${noun} was finished (0 of ${num(refusalFact.ratedFeedings)} finished)${refusalGradeBit(snap, refusalFact)}`
+        : `${num(refusalFact.refusedFeedings)} of ${num(refusalFact.ratedFeedings)} rated ${nouns} were not finished`
+    // CUL-2443: "DOCUMENTS A REFUSAL" ONLY WHERE THE RATINGS CAN CARRY IT. On 4 rated feedings
+    // among ~167 the record cannot document a refusal, but it cannot show the diet was eaten
+    // either, and that is the reading that stays (intake is not preference: the unfinished
+    // feedings are never softened). A total refusal, or no fact at all, keeps the old sentence.
+    // ADVERSARIAL PASS 1 (QUIET): any non-total refusal took this branch, so 37 of 38 refused, with
+    // the owner's own stop reason "refused", read "cannot show the diet was eaten". It applies
+    // only where the ratings are too thin to carry the claim: at most half the rated feedings
+    // unfinished, the ratings under a tenth of the feedings, and no owner-recorded refusal.
+    // ADVERSARIAL PASS 2 (QUIET): only the whole-range fact. The 14-day `trialDietRefusal`
+    // fallback is the RECENT-ONSET decline (weeks of eating, then half the recent bowls left), and
+    // its count is not "the feedings that carry a rating": 3 of 6 printed "only 6 carry a rating"
+    // over 23 rated, softening exactly the case that must stay loud.
+    const partialRefusal =
+      !!refusalFact &&
+      refusalFact === t.rangeRefusal &&
+      !total &&
+      t.stoppedReason !== 'refused' &&
+      refusalFact.refusedFeedings * 2 <= refusalFact.ratedFeedings &&
+      // Off-diet feedings out of the denominator (pass 2: treats diluted it); stricter, so louder.
+      refusalFact.ratedFeedings * 10 < t.exposures.totalFeedings - t.exposures.offDiet
+    // Adversarial pass 1 (QUIET): only where the whole-range ratings show most of the trial diet left.
+    // The owner's stop reason alone, or the 14-day recent-onset fact over weeks of eating, does not
+    // make the refused bowls the denominator's bulk, and there the break stays the record's verdict.
+    refusalDocumented = trialRefusalDocumented(t)
+    refusalCaveat = partialRefusal
+      ? `${eaten}; only ${num(refusalFact!.ratedFeedings)} ${nouns} carry a rating, so this record cannot show the diet was eaten as fed &mdash; the coverage figure describes how completely it was tracked, not whether the diet was fed exclusively.`
+      : `${eaten}, so this record documents a refusal rather than an elimination &mdash; the coverage figure describes how completely it was tracked, not whether the diet was fed exclusively.`
+    // CUL-2715 (Dr. Chen cold read): beside a refusal, a missing weigh-in is the fact that sizes it, and
+    // a box silent on weight reads as weight not being a concern. Stated only where the record holds
+    // no reading at all, or none since the trial began (the latest predates it).
+    // Adversarial pass 1 (LOUD): against the trial's own start, never the window-clipped span's, and
+    // "scale" when the only weights are owner estimates (listed beside the Weight block, never counted).
+    const scale = snap.weight.notCounted.length > 0 ? 'scale ' : ''
+    const noWeight = snap.weight.isEmpty
+      ? `No ${scale}weigh-in is recorded, so any weight change during the refusal is unknown here.`
+      : snap.weight.latest && snap.weight.latest.date < t.startedAt.slice(0, 10)
+        ? `No ${scale}weigh-in is recorded since the trial began (the latest is from ${h(
+            fmtDayYear(snap.weight.latest.date),
+          )}), so any weight change during the refusal is unknown here.`
+        : null
+    if (noWeight) refusalCaveat = `${refusalCaveat} ${noWeight}`
   }
   if (t.arrangementExposures.length > 0) {
     caveats.push(
@@ -3733,8 +4812,51 @@ function dietTrialSection(snap: ReportSnapshot): string {
     // the allowed list carrying a second protein is as trial-invalidating as a
     // contaminated primary diet. A record with one is not a record that supports reading
     // an elimination result, whatever its coverage.
+    // CUL-2505: NAME THE FOOD, AND SAY WHEN IT IS THE TRIAL DIET. The fixed sentence ("a food fed
+    // during the trial lists a protein the trial diet does not") printed over the trial diet's OWN
+    // label too, pointing a vet at the treats and away from the elimination diet the cat ate 93
+    // times, and contradicting the "Label contamination" row it pointed to.
+    const extras = (c: (typeof t.contamination)[number]): string =>
+      h(proteinList(c.extraProteins.map(capProtein)))
+    const own = t.contamination.filter((c) => c.food.role === 'primary_diet')
+    const others = t.contamination.filter((c) => c.food.role !== 'primary_diet')
+    const clauses: string[] = []
+    for (const c of own) {
+      clauses.push(`the trial diet&rsquo;s own label (<b>${h(c.food.label)}</b>) also lists ${extras(c)}`)
+    }
+    for (const c of others) {
+      // CUL-2513: `extraProteins` is now measured against the trial (it was the food's own primary,
+      // which named a duck trial's duck as the extra), so the clause pass 1 (B4) removed is true
+      // again. The words match the Label contamination row they point to.
+      // Adversarial pass 1 (CUL-2513): only a fact measured against the trial says so; a dark trial
+      // set falls back to the food's own front, where B4's reason for dropping the clause still holds.
+      clauses.push(
+        c.measuredAgainst === 'trial'
+          ? `<b>${h(c.food.label)}</b>, fed during the trial, lists ${extras(c)}, which the trial diet does not`
+          : `<b>${h(c.food.label)}</b>, fed during the trial, also lists ${extras(c)}`,
+      )
+    }
+    const joined = clauses.join('; and ')
     caveats.push(
-      'A food fed during the trial lists a protein the trial diet does not (above), so this record cannot establish that the elimination was clean.',
+      `${joined.charAt(0).toUpperCase()}${joined.slice(1)} (above), so this record cannot establish that the elimination was clean.`,
+    )
+  }
+  // CUL-2492, from the cold read (Cooper and nyx-live): an unread trial-diet panel is the commonest
+  // contamination route on an over-the-counter diet, and the identity row's "label not read" never
+  // reached the section a vet reads to judge the trial. Said here, by food.
+  if (unreadPrimary.length > 0 && !t.allowedSetUnavailable) {
+    const shown = unreadPrimary.slice(0, 3).map((f) => `<b>${h(f.label)}</b>`)
+    // Semicolons: product labels carry their own commas ("Royal Canin Selected Protein PR, Wet").
+    const list = shown.join('; ')
+    const more = unreadPrimary.length > 3 ? `; and ${num(unreadPrimary.length - 3)} more` : ''
+    const subject =
+      primaryFoods.length === 1
+        ? `The trial diet&rsquo;s ingredient panel (${list}) was not read`
+        : `The ingredient panel${unreadPrimary.length === 1 ? '' : 's'} of ${num(unreadPrimary.length)} of the ${num(
+            primaryFoods.length,
+          )} trial-diet foods (${list}${more}) ${unreadPrimary.length === 1 ? 'was' : 'were'} not read`
+    caveats.push(
+      `${subject}, so a protein in ${unreadPrimary.length === 1 ? 'it' : 'them'} beyond the one recorded would appear nowhere in this record, and the elimination cannot be confirmed clean from it.`,
     )
   }
   // §7, verbatim: "without it a derm trial is unreadable — a steroid course and a
@@ -3743,11 +4865,47 @@ function dietTrialSection(snap: ReportSnapshot): string {
   // about whether the RECORD can be read, and a drug that suppresses the trial's only
   // endpoint belongs in it. The cold read's residual: §7.2 named the exposure caveat and
   // left the continuous oclacitinib out of the one line a reader lifts.
-  const drugs = t.medicationOverlap.filter((m) => !m.isSupplement)
+  // CUL-2440: SUPPLEMENTS INCLUDED. This line filtered them out, so on the live record the
+  // antihistamine the trial block lists as overlapping was the one drug the line a reader lifts
+  // left out: the quieter of two sections. Each drug is named once, with its course count.
+  const drugs = t.medicationOverlap
   if (drugs.length > 0) {
-    const names = drugs.map((m) => h(m.drugName)).join(', ')
+    const byName = new Map<string, { courses: number; supplement: boolean }>()
+    for (const m of drugs) {
+      const g = byName.get(m.drugName)
+      if (g) g.courses++
+      else byName.set(m.drugName, { courses: 1, supplement: m.isSupplement })
+    }
+    const named = [...byName.entries()].map(
+      ([name, g]) =>
+        `${h(name)}${g.courses > 1 ? ` (${num(g.courses)} courses)` : ''}${g.supplement ? ' (entered as a supplement)' : ''}`,
+    )
+    const names = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`
     caveats.push(
       `${names} overlapped the trial, so a change in the signs the trial is measuring cannot be attributed to the diet alone.`,
+    )
+  }
+  // CUL-1919 (QUIET): a course that ended before Day 1 but inside the masking tail the Signal uses
+  // (`lib/maskingSpans.ts`). Without it, prednisolone stopped two days before the trial left this
+  // callout reading "supports interpreting it". Like every caveat here it withholds the affirmative.
+  for (const m of t.maskingTailOverlap ?? []) {
+    caveats.push(
+      `${tailName(m)} ${tailEndedBit(m)}, and ${tailRuleBit(m)}, so a change in the signs the trial is measuring cannot be attributed to the diet alone.`,
+    )
+  }
+  // CUL-1919 adversarial pass 2 (QUIET): the drug a short pull dropped cannot be named, so the
+  // gap is, and the affirmative is withheld beside it.
+  if (medicationPullShort(snap)) {
+    caveats.push(
+      'The medication record could not be read in full, so a drug given before or during the trial may be missing here, and a change in the signs the trial is measuring cannot be attributed to the diet alone.',
+    )
+  }
+  // CUL-2480 instance 4: a drug whose doses on record cross the trial but which no overlap row holds.
+  for (const r of t.recordOnlyOverlap ?? []) {
+    caveats.push(
+      `Doses of ${h(r.drugName)}${r.isSupplement ? ' (entered as a supplement)' : ''} are on record from ${h(
+        fmtDayYear(r.firstDoseDay),
+      )} to ${h(fmtDayYear(r.lastDoseDay))}, a span that crosses the trial, and this report does not count which fell in it, so a change in the signs the trial is measuring cannot be attributed to the diet alone.`,
     )
   }
   // CUL-979 — THE HOUSEHOLD, AS THE FIFTH ITEM ON THIS LIST. The central compliance
@@ -3817,6 +4975,29 @@ function dietTrialSection(snap: ReportSnapshot): string {
         : 'For part of this window no trial diet was recorded on the allowed list, so proteins fed then could not be checked against it — the elimination cannot be confirmed clean from this record.',
     )
   }
+  // CUL-2479, cold read: the record row carried the flag's count and the callout a vet reads for
+  // the bottom line still led with coverage. Where no refusal fact speaks, the flag on the trial diet
+  // takes the refusal sentence's place, in the same terms: the record cannot show the diet was eaten.
+  if (refusalCaveat === null) {
+    const intake = trialIntakeFlagSentence(snap)
+    if (intake) {
+      refusalCaveat = `${
+        intake.onTrialDiet
+          ? 'The reduced-intake flag fires on the trial diet (above)'
+          : 'The reduced-intake flag fires over meals inside the trial (above)'
+      }, so this record cannot show the diet was eaten as fed &mdash; the coverage figure describes how completely it was tracked, not whether the diet was fed exclusively.`
+    }
+  }
+  // CUL-2707 (QUIET): A REFUSAL IS NOT A BROKEN ELIMINATION. Beside "this record documents a refusal
+  // rather than an elimination", "so this record shows an elimination that was broken" recast three
+  // weeks of partial eating as a compliance slip on the box's last line, and "1 of 22 feedings did
+  // not match it" counted the refused bowls as feedings of the diet. There the off-diet feedings are
+  // a fact (count, days, timing) with no denominator and no elimination verdict. Only there: beside
+  // the thin-ratings sentence or the intake flag (the diet partly eaten), the break is still the
+  // record's verdict and stays loud (Cooper's beef jerky on the vomit days).
+  if (offDietBroken) {
+    caveats.unshift(refusalDocumented ? offDietBesideRefusal(snap) : offDietBottomLine(snap, countScope))
+  }
   const suppressStatement =
     (caveats.length > 0 || refusalCaveat !== null) && t.interpretability === 'supports'
   const shown = suppressStatement ? null : statement
@@ -3835,9 +5016,20 @@ function dietTrialSection(snap: ReportSnapshot): string {
     shown !== null && t.status !== 'active' && t.trialDaysElapsed < t.targetDurationDays
       ? `The trial ran ${num(t.trialDaysElapsed)} of a planned ${num(t.targetDurationDays)} days.`
       : null
-  // Refusal first, then the run's length, then the record-quality statement, then the
-  // remaining caveats.
-  const body = [refusalCaveat, ranShort, shown ? h(shown) : null, ...caveats].filter(
+  // CUL-2511 (QUIET): a LOSS across the trial's start sits beside the refusal on the bottom line,
+  // where unfinished trial-diet meals are read. Not a caveat on the record, so it never suppresses
+  // the statement; a gain is left to the trial section.
+  const across = acrossTrialStartOf(snap)
+  const weightLine =
+    // Adversarial pass 1 (LOUD): under 1% is scale noise on the bottom line; the trial section keeps it.
+    across && across.highBefore && across.deltaKg !== null && across.deltaKg < 0 && (across.pct ?? 0) >= 1
+      ? `Weight is down <b>${weightPctText(across)}</b> across the trial&rsquo;s start (${h(
+          fmtDayYear(across.highBefore.day),
+        )} &rarr; ${h(fmtDayYear(across.latest.day))}; above).`
+      : null
+  // Refusal first, then the weight across the start, then the run's length, then the
+  // record-quality statement, then the remaining caveats.
+  const body = [refusalCaveat, weightLine, ranShort, shown ? h(shown) : null, ...caveats].filter(
     (p): p is string => p !== null,
   )
   const callout =
@@ -3883,61 +5075,505 @@ function dietTrialSection(snap: ReportSnapshot): string {
  */
 function weightDuringTrial(snap: ReportSnapshot): string | null {
   const t = snap.trial
-  const tr = snap.weight.trend
-  if (!t || !tr || tr.deltaKg === null || tr.readingCount < 2) return null
-  // #10a — THE SERIES IS WINDOW-SCOPED AND THIS SENTENCE IS TRIAL-SCOPED. The
-  // adversarial pass rendered "Weight fell 4.6 → 4.1 kg over May 21 – Jun 19 — 10.9%
-  // of body weight" as the refusal's companion fact on a trial that ran 10–19 Jun,
-  // with 20 of the 29 days of loss predating it entirely. A number offered as evidence
-  // about the trial has to be measured over the trial. If the span is not inside the
-  // trial's range, say nothing here — the weight tile and its trend still render the
-  // window-scoped figure, correctly labelled.
-  if (
-    !tr.earliestDate ||
-    !tr.latestDate ||
-    tr.earliestDate < t.evidenceStartDate ||
-    tr.latestDate > t.evidenceEndDate
-  ) {
-    return null
-  }
-  const first = tr.seriesKg[0]
-  if (!first || first <= 0) return null
-  const dir = tr.deltaKg < 0 ? 'fell' : tr.deltaKg > 0 ? 'rose' : 'flat'
-  if (dir === 'flat') return null
-  // #10b — PRECISION THE INSTRUMENT SUPPORTS, via the shared `weightDeltaPct`: it drops a
-  // sub-0.15 kg delta (one 0.1 kg tick on a 2.0 kg cat is a single scale increment, and
-  // "5.0% of body weight" would claim a resolution the reading does not have) and a sub-1%
-  // result, and rounds to a whole percent. The tile reads the same helper, so the figure
-  // can never differ between two renderings of the same fall.
-  const pct = weightDeltaPct(tr.deltaKg, first)
-  if (pct === null) return null
-  return `Weight ${dir} ${num(first.toFixed(1))}&nbsp;&rarr;&nbsp;${num(
-    (first + tr.deltaKg).toFixed(1),
-  )}&nbsp;kg over ${h(fmtRange(tr.earliestDate, tr.latestDate))} &mdash; <b>about ${num(
-    pct,
-  )}% of body weight</b> (owner home-scale readings; ${num(tr.readingCount)} weigh-ins).`
+  // #10a — THE SENTENCE IS TRIAL-SCOPED. The adversarial pass rendered "Weight fell 4.6 → 4.1 kg
+  // over May 21 – Jun 19 — 10.9% of body weight" as the refusal's companion fact on a trial that
+  // ran 10–19 Jun, with 20 of the 29 days of loss predating it entirely. So `trialChange` is the
+  // story over the trial's evidence range only (report.ts `weightChangeOf`), and a loss before the
+  // trial is not offered as trial evidence.
+  //
+  // CUL-2286 (VR2-6) — and it is `weightStory()`'s change (spec §5.8): the latest reading against
+  // the HIGHEST before it, both named with day and source, as a whole percent. No 0.15 kg floor:
+  // on a 2 kg cat that floor hid a 7% loss (BRK-12), and the lane's noise state carries the caveat
+  // instead (WG-6) in the Weight block only.
+  //
+  // NEVER THE NOISE CAVEAT HERE (adversarial pass 1, QUIET). `trialChange` runs the story over the
+  // trial's days only, so its noise state is not the lane's: a refusing cat whose record held a
+  // firm 4.80 → 4.12 kg loss read 4.30 → 4.12 inside the trial as "a home scale moves about that
+  // much on its own", in the safety band's refusal row, above the firm Weight flag. A day-bounded
+  // subset can only ever discount a loss the whole record supports, so it says nothing of noise.
+  const c = snap.weight.trialChange
+  if (!t || !c || !c.highBefore || c.deltaKg === null || c.deltaKg === 0) return null
+  const dir = c.deltaKg < 0 ? 'fell' : 'rose'
+  return `Weight ${dir} to ${weightEndText(c.latest, snap)}, from ${weightEndText(c.highBefore, snap)} &mdash; <b>${weightPctText(
+    c,
+  )}</b> (the latest reading against the highest before it in the trial).`
 }
 
 /**
- * The weight change as a percent of body weight — ONE derivation, shared by the trial
- * sentence (`weightDuringTrial`) and the page-1 At-a-glance weight tile (`weightTile`), so
- * a Labrador's −0.3 kg and a cat's −0.3 kg can never render the same magnitude on one
- * surface and a different one on another (B-495; the diet-trial §5.3 one-predicate rule,
- * applied to weight).
+ * CUL-2441 (PM ruling (a), 2026-11-02) — the record, printed under the owner's trial read.
  *
- * `firstKg` is the EARLIEST reading of whatever series the caller scoped — the window for
- * the tile, the trial range for the sentence — and the percent is the change relative to
- * it. The guardrails are the instrument's, not a clinical threshold: a home scale resolves
- * ~0.1 kg, so a sub-0.15 kg delta is one tick of noise and yields no percent, and the
- * figure rounds to a whole number because a decimal would claim a resolution the reading
- * does not have. The species sets what magnitude reads as notable; this invents no
- * threshold and states no verdict. Returns null when no honest percent can be stated.
+ * The owner's "better at the end of the trial" sat with nothing from the record beside it, on a
+ * page whose record held vomiting through the trial's last week and after it. This line prints
+ * whenever the owner's words print, whatever they said, and never refers to them: it states counts
+ * and weights, and leaves the comparison to the vet. "Better" and "worse" never appear in it.
+ *
+ * ONLY FACTS THE REPORT ALREADY PRINTS. The signs are appendix A's log (every in-window symptom
+ * incident), the logged days are the trial's meal days (the "Symptoms vs logging" row's series), and the weight is
+ * `weightDuringTrial`'s change and the Weight flag.
+ *
+ * Three readings the PM's go covered, each the louder one:
+ *   1. EVERY SIGN, not the indication's. Nothing maps an indication to its signs, and a GI trial
+ *      that drops the cough the vet would want is the quieter page.
+ *   2. AFTER THE TRIAL, TOO. The owner's read is given at the end; when the window runs past it,
+ *      what followed is counted. On Nyx's record every one of the last week's vomits came after.
+ *   3. THE TRIAL'S OWN WEIGHT CHANGE, never "since it began", which nothing measures. A trial with
+ *      one weigh-in says so, and the Weight flag's loss is restated beside it: on Nyx's record the
+ *      trial measures no change and the flag reads 15%.
+ *
+ * A COUNT ALWAYS CARRIES ITS MEAL-LESS DAYS (C-3): stated whenever any day of the span holds no
+ * meal log, whatever the count, and never when every day does. An unknown is said, never dropped.
  */
-function weightDeltaPct(deltaKg: number | null, firstKg: number | null): number | null {
-  if (deltaKg === null || firstKg === null || firstKg <= 0) return null
-  if (Math.abs(deltaKg) < 0.15) return null
-  const pct = Math.round(Math.abs(deltaKg / firstKg) * 100)
-  return pct < 1 ? null : pct
+function trialRecordLine(snap: ReportSnapshot): string {
+  const t = snap.trial!
+  const end = t.evidenceEndDate
+  const start = maxDayKey(t.evidenceStartDate, shiftDayKey(end, -6) ?? end)
+  const spanDays = Math.max(1, daysBetweenDayKeys(start, end) + 1)
+  const endedOn = t.endedAt ? t.endedAt.slice(0, 10) : null
+  const endsWithTrial = endedOn !== null && endedOn === end
+  const dayWord = (n: number): string => (n === 1 ? 'day' : `${num(n)} days`)
+  const span =
+    endsWithTrial && spanDays === 7
+      ? `the trial&rsquo;s last 7 days`
+      : endsWithTrial
+        ? `the trial&rsquo;s last ${dayWord(spanDays)} this report covers`
+        : `the last ${dayWord(spanDays)} of the trial this report covers`
+  const parts = [`${signsClause(snap, start, end, span)}.${offDietInSpanClause(snap, start, end)}${looksInSpanSentence(snap, start, end)}`]
+  // CUL-2460 (PM ruling (a), instances 1 and 6): A COMPARATOR, AS COUNTS. The last week alone left the
+  // owner's verdict as the only comparison on the row, and a quiet final week read as agreement. The
+  // first 7 trial days this report covers sit beside it, per sign, as a pair of counts and nothing
+  // more; only where the two weeks do not overlap, because an overlapping pair counts a day twice.
+  const firstEnd = shiftDayKey(t.evidenceStartDate, 6)
+  const fromTrialStart = t.evidenceStartDate === t.startedAt.slice(0, 10)
+  if (firstEnd !== null && firstEnd < start) {
+    const firstSpan = fromTrialStart ? 'the trial&rsquo;s first 7 days' : 'the first 7 trial days this report covers'
+    parts.push(
+      `${signsClause(snap, t.evidenceStartDate, firstEnd, firstSpan)}.${offDietInSpanClause(snap, t.evidenceStartDate, firstEnd)}${looksInSpanSentence(
+        snap,
+        t.evidenceStartDate,
+        firstEnd,
+      )}`,
+    )
+    const pair = signPairSentence(snap, t.evidenceStartDate, firstEnd, start, end, firstSpan, span)
+    if (pair) parts.push(pair)
+  } else if (t.evidenceStartDate < start) {
+    parts.push(
+      `The trial days this report covers are too few for a first week to be set beside the last without counting a day twice, so no earlier week is shown.`,
+    )
+  }
+  const crop = trialCropComparison(snap)
+  if (crop) parts.push(crop)
+  // The window runs on past the trial's end: what the record holds after it, its length said, so
+  // two spans of different lengths are never read as one scale (cold read, finding 7).
+  const afterStart = endsWithTrial ? shiftDayKey(end, 1) : null
+  if (afterStart !== null && afterStart <= snap.scope.endDate) {
+    const afterDays = daysBetweenDayKeys(afterStart, snap.scope.endDate) + 1
+    const after = afterDays === 1 ? 'the day after the trial ended' : `the ${num(afterDays)} days after the trial ended`
+    parts.push(`${signsClause(snap, afterStart, snap.scope.endDate, after)}.`)
+  }
+  // `other` is outside the report's symptom allow-list, so it is in neither count above. The
+  // snapshot carries only the window's total, so the line says how many and where, never a date.
+  const uncat = snap.provenance.uncategorisedObservations
+  if (uncat > 0) {
+    parts.push(
+      `${uncat === 1 ? 'One further observation' : `${num(uncat)} further observations`} in this window ${
+        uncat === 1 ? 'was' : 'were'
+      } logged as &ldquo;other&rdquo; and ${uncat === 1 ? 'is' : 'are'} in neither count.`,
+    )
+  }
+  // CUL-2460 instance 7: "better" and "resolved" compare against BEFORE the trial, and a report whose
+  // window holds no pre-trial day cannot show that comparison. Said, never left for the reader to
+  // assume the report checked it.
+  const trialStart = t.startedAt.slice(0, 10)
+  if (snap.scope.startDate >= trialStart) {
+    parts.push(
+      `${
+        snap.scope.startDate === trialStart
+          ? 'This report&rsquo;s window opens on the trial&rsquo;s first day'
+          : 'This report&rsquo;s window opens after the trial began'
+      }, so the comparison with before the trial cannot be made from this report.`,
+    )
+  }
+  // The weight sentence names its scope as the signs do (adversarial pass 2): `trialChange` is
+  // bounded to the evidence span, so where that span is not the whole trial it says so.
+  const wholeTrial = endsWithTrial && t.evidenceStartDate === t.startedAt.slice(0, 10)
+  parts.push(trialWeightClause(snap, wholeTrial ? 'the trial' : 'the trial days this report covers'))
+  return parts.join(' ')
+}
+
+/**
+ * CUL-2491 (PM ruling (a), 2026-11-03): THE CROPPED TRIAL DAYS, SET BESIDE THE ONES THIS REPORT COVERS.
+ *
+ * Where the window opens after the trial began, the in-window first week is days 53–59 of the trial,
+ * and "vomiting 4 and 3" read as flat over a record whose earlier trial days ran lower. The cropped
+ * span's count was already on the page (the Record row), but never against the in-window one. So, per
+ * sign, two counts and their days, and nothing else: "vomiting 10 in the 52 earlier trial days, 10 in
+ * the 35 this report covers". No rate is computed; the reader divides. No events are pulled outside
+ * the window: the cropped side is `scope.trialCropSymptoms`, counted in the snapshot builder.
+ *
+ * ONE SPAN EACH SIDE, WITH ITS OWN DAYS (C-3). The cropped side's days are `cropDays`, built in the
+ * same pass as its count; the covered side's days are the trial's elapsed days inside the window,
+ * the span its count is taken over. A floor on either side says "at least" on that side's numbers.
+ * "Earlier" only when every cropped day is before the window; a tail crop is "outside this report".
+ * The un-logged-days sentence on the Record row stays the cropped side's denominator caveat.
+ */
+function trialCropComparison(snap: ReportSnapshot): string | null {
+  const t = snap.trial!
+  const c = snap.scope.trialCropSymptoms
+  if (!c || c.cropDays <= 0) return null
+  const trialFirst = dayKeyOfIndex(t.elapsedStartDayIndex)
+  const trialLast = dayKeyOfIndex(t.elapsedEndDayIndex)
+  const from = maxDayKey(trialFirst, snap.scope.startDate)
+  const to = trialLast < snap.scope.endDate ? trialLast : snap.scope.endDate
+  if (to < from) return null
+  const coveredDays = daysBetweenDayKeys(from, to) + 1
+  const inside = new Map<string, number>()
+  for (const e of snap.provenance.symptomLog) {
+    const d = localDayKeyOf(e.occurredAt, snap.timezone)
+    if (d >= from && d <= to) inside.set(e.type, (inside.get(e.type) ?? 0) + 1)
+  }
+  const outside = new Map<string, number>(c.byType.map((x) => [x.type, x.count]))
+  const types = [...new Set([...outside.keys(), ...inside.keys()])]
+  if (types.length === 0) return null
+  const total = (k: string): number => (outside.get(k) ?? 0) + (inside.get(k) ?? 0)
+  // ADVERSARIAL PASS 1 (B6): a short newest-first events pull loses the OLDEST rows, the cropped
+  // head, so it floors that side too.
+  const shortPull = (snap.incompletePulls ?? []).includes('events')
+  const outFloor = c.countIsFloor || shortPull ? 'at least ' : ''
+  const inFloor = shortPull ? 'at least ' : ''
+  const tailCropped = t.trialDaysOutsideRange.after > 0
+  const outName = `${num(c.cropDays)} ${tailCropped ? 'trial days outside this report' : 'earlier trial days'}`
+  const pairs = types
+    .sort((x, y) => total(y) - total(x) || symptomLabel(x).localeCompare(symptomLabel(y)))
+    .map(
+      (k) =>
+        `${h(symptomLabel(k).toLowerCase())} ${outFloor}${num(outside.get(k) ?? 0)} in the ${outName}, ${inFloor}${num(
+          inside.get(k) ?? 0,
+        )} in the ${num(coveredDays)} this report covers`,
+    )
+  // COLD READ RECHECK: not "over the whole trial". The Record row says "No count below is measured
+  // over the trial as a whole", and this line is two counts beside each other, not one trial figure.
+  return `Beside the trial days outside this report, per sign: ${pairs.join('; ')}.`
+}
+
+/**
+ * CUL-2460 instance 2: " <b>11 feedings in those days were off the trial diet</b> (dated in appendix C).",
+ * or "" when none. The trial's own off-diet itemisation, by its local day. A count over the span the
+ * signs are counted in, so a week that reads as the on-diet end state says it was not. Nothing when
+ * no allowed list was recorded: the record could not be checked, and the trial block says so.
+ */
+function offDietInSpanClause(snap: ReportSnapshot, start: string, end: string): string {
+  const t = snap.trial!
+  if (t.allowedSetUnavailable) return ''
+  let n = 0
+  for (const x of t.exposures.items) {
+    if (!x.classification.offDiet) continue
+    const d = dayKeyOfIndex(x.dayIndex)
+    if (d >= start && d <= end) n += 1
+  }
+  if (n === 0) return ''
+  // Meals are events: a short events pull makes this a floor, as it does the signs (adversarial pass 1).
+  const floor = (snap.incompletePulls ?? []).includes('events') ? 'At least ' : ''
+  return ` <b>${floor}${num(n)} feeding${n === 1 ? '' : 's'} in those days ${n === 1 ? 'was' : 'were'} off the trial diet</b> (dated in appendix&nbsp;C).`
+}
+
+/**
+ * CUL-2460 instance 12: a POINTER, never a count. A daily look is counted in no figure on this report
+ * (§10.5, CUL-891), so the row does not count looks; it says on how many of the span's days the owner
+ * marked a concern (or a word this copy cannot read), and where they are listed.
+ */
+function looksInSpanSentence(snap: ReportSnapshot, start: string, end: string): string {
+  const n = snap.noticed
+  if (!n || n.days.length === 0) return ''
+  const concern = new Set(n.concernWords.map((w) => w.key))
+  let marked = 0
+  for (const d of n.days) {
+    if (d.day < start || d.day > end) continue
+    const hit = d.entries.some(
+      (e) => e.words.some((w) => concern.has(w.key)) || (e.outcome !== 'nothing_unusual' && e.words.length === 0) || e.unknownWords > 0,
+    )
+    if (hit) marked += 1
+  }
+  if (marked === 0) return ''
+  return ` The owner&rsquo;s daily look marks a concern on ${n.windowTruncated ? 'at least ' : ''}${num(marked)} of those days (appendix&nbsp;${noticedAppendixLetter(
+    snap,
+  )}); looks are counted in no figure on this report.`
+}
+
+/**
+ * CUL-2460 instances 1 and 6: "Per sign, the first 7 trial days this report covers against the trial's
+ * last 7 days: vomiting 4 and 3, sneezing 0 and 1." Each span by the name its own clause gives it, so a
+ * cropped window's first week is never read as the trial's (cold read).
+ * Counts only, in the order the two spans are named; no arrow, no direction, no reading. Null when
+ * neither span holds a sign (each clause above already says so).
+ */
+function signPairSentence(
+  snap: ReportSnapshot,
+  aStart: string,
+  aEnd: string,
+  bStart: string,
+  bEnd: string,
+  aName: string,
+  bName: string,
+): string | null {
+  const a = new Map<string, number>()
+  const b = new Map<string, number>()
+  for (const e of snap.provenance.symptomLog) {
+    const d = localDayKeyOf(e.occurredAt, snap.timezone)
+    if (d >= aStart && d <= aEnd) a.set(e.type, (a.get(e.type) ?? 0) + 1)
+    else if (d >= bStart && d <= bEnd) b.set(e.type, (b.get(e.type) ?? 0) + 1)
+  }
+  const types = [...new Set([...a.keys(), ...b.keys()])]
+  if (types.length === 0) return null
+  const total = (k: string): number => (a.get(k) ?? 0) + (b.get(k) ?? 0)
+  const pairs = types
+    .sort((x, y) => total(y) - total(x) || symptomLabel(x).localeCompare(symptomLabel(y)))
+    .map((k) => `${h(symptomLabel(k).toLowerCase())} ${num(a.get(k) ?? 0)} and ${num(b.get(k) ?? 0)}`)
+  const floor = (snap.incompletePulls ?? []).includes('events') ? ' (each count at least: part of the event record could not be read)' : ''
+  return `Per sign, ${aName} against ${bName}${floor}: ${pairs.join(', ')}.`
+}
+
+/**
+ * CUL-2479 (PM ruling (a), 2026-11-03) — WHEREVER THE INTAKE FLAG FIRES ON THE TRIAL DIET INSIDE THE
+ * TRIAL SPAN, THE TRIAL BLOCK CARRIES ITS COUNT.
+ *
+ * Cooper's record: four rated trial-diet meals in a row unfinished (some, picked, some, picked), about
+ * 50 hours without a full meal. The page-1 Intake flag fired; the trial block said nothing, because its
+ * refusal facts need half the rated trial-diet feedings unfinished (`REFUSAL_SHARE`) over the trial or
+ * its last 14 days, and four of ~36 clears neither, while `some` breaks the refusal run. The flag is the
+ * detection engine's, over every meal. So the count here is the FLAG'S population: the rated meals it
+ * counted after its last-full-meal anchor (every listed one when there is none), the ones of them that
+ * were feedings of the trial diet inside the trial span. No new threshold: it prints when the flag
+ * fired and at least one of its meals was the trial diet. Intake is not preference: never "picky",
+ * never a reassurance, and a later full meal elsewhere is not a retraction.
+ */
+function trialIntakeFlagSentence(snap: ReportSnapshot): { html: string; onTrialDiet: boolean } | null {
+  const t = snap.trial
+  const f = snap.safetyFlags.find((x) => x.kind === 'intake_decline')
+  if (!t || !f || f.kind !== 'intake_decline') return null
+  const tz = snap.timezone
+  const trialStart = t.startedAt.slice(0, 10)
+  const trialEnd = t.endedAt ? t.endedAt.slice(0, 10) : snap.scope.endDate
+  const anchorMs = f.lastFullMealIso ? Date.parse(f.lastFullMealIso) : NaN
+  // A short events pull: meals are events, so every count below is a floor (adversarial pass 2).
+  const pullFloor = (snap.incompletePulls ?? []).includes('events')
+  const since = Number.isFinite(anchorMs)
+    ? `inside the trial since the most recent fully-eaten meal (${h(fmtLocalDay(f.lastFullMealIso!, tz))})`
+    : 'inside the trial in this window, which records no fully-eaten meal'
+  const gap =
+    Number.isFinite(anchorMs) && f.hoursSinceLastFullMeal !== null
+      ? ` About ${humanizeGap(f.hoursSinceLastFullMeal)} without a full meal.`
+      : ''
+  const tail = (others: number, after: number, floor: string): string =>
+    `${
+      others > 0
+        ? ` ${floor}${num(others)} other rated meal${others === 1 ? '' : 's'} in that span ${others === 1 ? 'was' : 'were'} not identified as the trial diet.`
+        : ''
+    }${
+      after > 0
+        ? ` ${floor}${num(after)} more rated meal${after === 1 ? '' : 's'} after the trial ended ${after === 1 ? 'was' : 'were'} not finished either.`
+        : ''
+    } Recorded as a health signal, not &ldquo;picky.&rdquo;`
+  // THE COUNT IS THE SNAPSHOT'S, over every meal the flag counted (report.ts), never off the capped
+  // appendix list: forty post-trial rows filled that list and the trial diet's decline vanished
+  // (adversarial pass 2).
+  const full = snap.provenance.intakeFlagTrialMeals
+  if (full) {
+    const unfinished = full.trialDietUnfinished
+    if (unfinished.length === 0) return null
+    const floor = pullFloor ? 'at least ' : ''
+    const first = localDayKeyOf(unfinished[0].occurredAt, tz)
+    const last = localDayKeyOf(unfinished[unfinished.length - 1].occurredAt, tz)
+    const dates = h(first === last ? fmtDayYear(first) : fmtRange(first, last))
+    const ratings =
+      unfinished.length <= 8 ? `: ${h(unfinished.map((e) => intakeLabel(e.intakeRating).toLowerCase()).join(' → '))}` : ''
+    const n = unfinished.length
+    return {
+      html: `<b>The reduced-intake flag above fires on the trial diet: ${floor}${num(n)} rated meal${n === 1 ? '' : 's'} of it ${since} ${
+        n === 1 ? 'was' : 'were'
+      } not finished</b>, ${dates}${ratings}.${gap}${tail(full.otherInTrial, full.afterTrialUnfinished, pullFloor ? 'At least ' : '')}`,
+      onTrialDiet: true,
+    }
+  }
+  // AN OLDER STORED COPY, without the count: what its capped list shows, always a floor where the
+  // list may not hold every meal (the cap fields themselves may be absent: unknown is a floor), and
+  // which meals were the trial diet is unknown. Never silence while the flag's listed meals fall in
+  // the trial.
+  const listed = snap.provenance.intakeLog.filter(
+    (e) => !e.notCountedFreeFed && !e.isLastFullMeal && !(Number.isFinite(anchorMs) && Date.parse(e.occurredAt) <= anchorMs),
+  )
+  const counted = listed.filter((e) => {
+    const d = localDayKeyOf(e.occurredAt, tz)
+    return d >= trialStart && d <= trialEnd
+  })
+  if (counted.length === 0) return null
+  const anchorListed = snap.provenance.intakeLog.some((e) => e.isLastFullMeal && e.pinned === false)
+  const maybeTruncated = pullFloor || !(snap.provenance.intakeLogHiddenOlder === 0 || anchorListed)
+  return {
+    html: `<b>The reduced-intake flag above counts ${maybeTruncated ? 'at least ' : ''}${num(counted.length)} rated meal${
+      counted.length === 1 ? '' : 's'
+    } ${since}</b>; which of them were the trial diet is not recorded in this copy.${gap} Recorded as a health signal, not &ldquo;picky.&rdquo;`,
+    onTrialDiet: false,
+  }
+}
+
+/** Later of two day keys. */
+function maxDayKey(a: string, b: string): string {
+  return a > b ? a : b
+}
+
+/**
+ * "Logged in <span>, Oct 14 – Oct 20, 2026: 3 vomiting, 1 sneezing", with its meal-less days. The
+ * signs lead, by type (cold read, finding 7): a lumped total mixes a sneeze into a GI trial's count.
+ */
+function signsClause(snap: ReportSnapshot, start: string, end: string, span: string): string {
+  const byType = new Map<string, number>()
+  for (const e of snap.provenance.symptomLog) {
+    const d = localDayKeyOf(e.occurredAt, snap.timezone)
+    if (d < start || d > end) continue
+    byType.set(e.type, (byType.get(e.type) ?? 0) + 1)
+  }
+  // A short events pull makes every count a floor (the page's partial-record banner says why).
+  const floor = (snap.incompletePulls ?? []).includes('events')
+    ? ' (at least: part of the event record could not be read)'
+    : ''
+  const dates = h(start === end ? fmtDayYear(start) : fmtRange(start, end))
+  const mix = [...byType.entries()]
+    .sort((a, b) => b[1] - a[1] || symptomLabel(a[0]).localeCompare(symptomLabel(b[0])))
+    .map(([type, n]) => `${num(n)} ${h(symptomLabel(type).toLowerCase())}`)
+    .join(', ')
+  const counted = mix
+    ? `Logged in ${span}, ${dates}${floor}: <b>${mix}</b>`
+    : `No symptom event logged in ${span}, ${dates}${floor}`
+  return `${counted}${mealLessDaysClause(snap, start, end)}`
+}
+
+/**
+ * "; no meal was logged on 2 of those 7 days", or "" when every day holds one. MEAL days, the
+ * predicate of the "Symptoms vs logging" row beside it (C-3; adversarial pass 1: a dose-only week
+ * read as fully logged under the any-log set, beside a row saying meals stopped).
+ */
+function mealLessDaysClause(snap: ReportSnapshot, start: string, end: string): string {
+  const keys = snap.trial?.mealLoggedDayKeys
+  // An older stored snapshot lacks the set: say the coverage is unknown, never imply it was full.
+  if (!Array.isArray(keys)) return '; which of those days had a meal logged is not recorded in this copy'
+  const logged = new Set(keys)
+  const days = daysBetweenDayKeys(start, end) + 1
+  let without = 0
+  for (let i = 0; i < days; i++) {
+    const d = shiftDayKey(start, i)
+    if (d !== null && !logged.has(d)) without += 1
+  }
+  if (without === 0) return ''
+  const meals =
+    without === days
+      ? `; no meal was logged on ${days === 1 ? 'that day' : `any of those ${num(days)} days`}`
+      : `; no meal was logged on ${num(without)} of those ${num(days)} days`
+  // And how many held no log of ANY kind (cold read 2): a count over days nobody logged is a floor,
+  // and the meal predicate alone does not say that. Never stated without the any-log set.
+  const anyKeys = snap.v2?.loggedDayKeys
+  if (!Array.isArray(anyKeys)) return meals
+  const anyLogged = new Set(anyKeys)
+  let silent = 0
+  for (let i = 0; i < days; i++) {
+    const d = shiftDayKey(start, i)
+    if (d !== null && !anyLogged.has(d)) silent += 1
+  }
+  if (silent === 0) return meals
+  return `${meals}, and nothing at all on ${silent === without ? (without === 1 ? 'it' : 'them') : `${num(silent)} of them`}`
+}
+
+/**
+ * The trial's weight, as readings: a change, one weigh-in, or none; then any later weigh-in on the
+ * report, read as the Weight block reads it; then the Weight flag's loss.
+ *
+ * A LATER WEIGH-IN IS NEVER LEFT OUT (adversarial pass 2, QUIET): the row reaches past the trial for
+ * signs, so it does for weight. "Up about 2% over the trial" printed under "better" while the Weight
+ * block read a reading four days later as down about 8%, because only the flag (which a single new
+ * reading does not fire) carried it.
+ */
+/**
+ * CUL-2511 (QUIET) — the weight change ACROSS the trial's start, or null. `trialChange` is bounded
+ * to the trial, so a loss measured from a pre-trial reading never reached the trial read or its
+ * bottom line. Both ends are dated with the year; the earlier one is said to be before the trial.
+ */
+export function acrossTrialStartOf(snap: ReportSnapshot): WeightChangeView | null {
+  if (snap.weight.acrossTrialStart !== undefined) return snap.weight.acrossTrialStart
+  // A copy stored before the field: the report's own change says the same thing when its two ends
+  // straddle the trial's start and its latest is inside the trial. Read, never re-derived.
+  // Failing that, the Weight flag's own pair (nyx-live's capture holds no `change`, and its flag reads
+  // Jun 15 → Sep 16 across a Jul 26 start).
+  const t = snap.trial
+  if (!t) return null
+  const start = t.startedAt.slice(0, 10)
+  const straddles = (lo: { day: string }, hi: { day: string }): boolean =>
+    lo.day < start && hi.day >= start && hi.day <= t.evidenceEndDate
+  const ch = snap.weight.change
+  if (ch && ch.highBefore && straddles(ch.highBefore, ch.latest)) return ch
+  const f = weightFlagOf(snap)
+  if (f && straddles(f.highBefore, f.latest)) {
+    const deltaKg = Math.round((f.latest.kg - f.highBefore.kg) * 100) / 100
+    const end = (e: typeof f.latest): WeightChangeEnd => ({ ...e, lbs: kgToLbsNum(e.kg) })
+    return {
+      latest: end(f.latest),
+      highBefore: end(f.highBefore),
+      deltaKg,
+      deltaLbs: Math.round((kgToLbsNum(f.latest.kg) - kgToLbsNum(f.highBefore.kg)) * 10) / 10,
+      pct: Math.round((Math.abs(deltaKg) / f.highBefore.kg) * 100),
+      withinNoise: false,
+    }
+  }
+  return null
+}
+
+export function acrossTrialStartSentence(snap: ReportSnapshot): string | null {
+  const c = acrossTrialStartOf(snap)
+  if (!c || !c.highBefore || c.deltaKg === null || c.deltaKg === 0) return null
+  // Adversarial pass 1: each end with its source and "a single reading", as every other weight line.
+  return `Across the trial&rsquo;s start, weight is ${c.deltaKg < 0 ? 'down' : 'up'} <b>${weightPctText(c)}</b>: ${weightEndText(
+    c.highBefore,
+    snap,
+  ).replace(/, before this window$/, '')}, before the trial began, &rarr; ${weightEndText(c.latest, snap)}.`
+}
+
+function trialWeightClause(snap: ReportSnapshot, scope: string): string {
+  const c = snap.weight.trialChange
+  const at = (e: WeightChangeEnd): string => `${weightReadingText(e.kg)} on ${h(fmtDayYear(e.day))}`
+  const latest = snap.weight.latest
+  let s: string
+  // `undefined` is a stored copy assembled before the field existed: unknown, never "none".
+  if (c === undefined) s = 'The weight over the trial is not recorded in this copy.'
+  else if (c === null) s = `No weight recorded in ${scope}.`
+  else if (!c.highBefore || c.deltaKg === null)
+    // NOT "so no change is measured", which reads aloud as "no change" (cold read, finding 8).
+    s = `Weight change over ${scope} cannot be measured: one weigh-in in ${scope}, ${at(c.latest)}.${
+      latest && latest.date === c.latest.day ? ' None is recorded after it.' : ''
+    }`
+  else if (c.deltaKg === 0) s = `Weight unchanged over ${scope}: ${at(c.highBefore)}; ${at(c.latest)}.`
+  else
+    s = `Weight ${c.deltaKg < 0 ? 'down' : 'up'} <b>${weightPctText(c)}</b> over ${scope}: ${at(
+      c.highBefore,
+    )} &rarr; ${at(c.latest)}.`
+  // The report's latest weigh-in, when it falls after every reading named above.
+  const namedUpTo = c ? c.latest.day : null
+  if (latest && c !== undefined && (namedUpTo === null || latest.date > namedUpTo)) {
+    const ch = snap.weight.change
+    const read =
+      ch && ch.latest.day === latest.date && ch.highBefore && ch.deltaKg !== null && ch.deltaKg !== 0
+        ? `: ${ch.deltaKg < 0 ? 'down' : 'up'} <b>${weightPctText(ch)}</b> from ${at(ch.highBefore)}`
+        : ''
+    s += ` The latest weigh-in on this report is ${weightReadingText(latest.kg)} on ${h(fmtDayYear(latest.date))}${read}.`
+  }
+  const across = acrossTrialStartSentence(snap)
+  if (across) s += ` ${across}`
+  if ((snap.incompletePulls ?? []).includes('weight_checks')) s += ' The weigh-in record did not load in full.'
+  const f = weightFlagOf(snap)
+  if (f) {
+    s += ` The report&rsquo;s Weight flag reads a loss of <b>${weightLossPctText(
+      f.latest.kg,
+      f.highBefore.kg,
+    )}</b> against the highest reading in the last ${num(f.windowDays)} days.`
+  }
+  return s
 }
 
 /** "a 56-day" but "an 84-day" — English takes the article from how the number is
@@ -4121,8 +5757,30 @@ function trialWindowChangeLine(
   // clinician reading two reports should meet the same construction and see only the
   // unknown differ. A test pins that, and it caught the first cut of this very change
   // breaking it.
+  //
+  // ⚠️ THE ATTESTED ARM CREDITS THE LAST MOVE, NEVER THE SPAN (CUL-2796). The vet flag
+  // is PER-CHANGE (re-stamped on every move) while `fromDays` is the FIRST window, so
+  // "Window extended from 42 days" beside "a vet asked for the change" handed the vet the
+  // whole 42 → 84 on a trial whose owner moved it to 56 alone and recorded only the
+  // second step as the vet's. The record cannot tell one move from five (D2(a) kept three
+  // columns, no history), so the sentence cannot switch on "moved more than once": it has
+  // to be true under both. "That last move" binds to the fact's own "last moved <date>".
+  //
+  // AND IT SAYS IN WORDS THAT THE SPAN MAY NOT BE THE VET'S. Scoping alone did not hold
+  // on two cold reads (2026-11-15, NOT READY at ~80% and ~70%): with "from 42 days" in
+  // the bold fact, a reader sized the attested move as 42 → 84 and credited the trial's
+  // named vet with all of it, and an abstract "where that move started" was skimmed.
+  // So the clause names the from-number and denies it the attribution outright.
+  //
+  // ⚠️ IT NAMES NO END-NUMBER, though one was tried. "to <current target> days" assumes
+  // every writer re-stamps `set_at` and the flag with the target, and builds shipped
+  // 2026-07-26 → 2026-09-17 extend the target ALONE (adversarial pass 2): a vet's 56 → 84
+  // followed by an old phone's +14 printed "a vet asked for that last move, to 98 days".
+  // Without the number the same record reads as the vet's dated move plus a stated doubt
+  // about the span, which errs toward scepticism (CUL-2801 repairs the record itself).
+  const spanDoubt = fromBit ? `, so the change${fromBit} may not all be a vet’s` : ''
   const attribution = wc.vetDirected
-    ? ' Owner reports a vet asked for the change; Culprit cannot say which.'
+    ? ` Owner reports a vet asked for that last move; Culprit cannot say which vet, or what the window was just before it${spanDoubt}.`
     : ' A trial\u2019s window can be changed by its owner; Culprit cannot say who asked for this one.'
   return `${fact}${attribution}`
 }
@@ -4567,6 +6225,15 @@ function exposureSentences(t: NonNullable<ReportSnapshot['trial']>, mealsAppendi
         })`,
       )
     }
+    if (t.belowCoverageFloor) {
+      // CUL-747: no "N matched, K did not" below the coverage floor; that pair is a rate. The count
+      // stands with its coverage, and the breakdown of those K is unchanged.
+      return [
+        `<b>${num(offDiet)} feeding${offDiet === 1 ? '' : 's'} counted over ${feedingRange} did not match the trial diet</b>, on ${belowFloorCoverageText(
+          t,
+        )}. Of those ${num(offDiet)}: ${parts.join('; ')}. Dates in appendix&nbsp;C. <b>This is a floor, not a total.</b>`,
+      ]
+    }
     return [
       `<b>${num(totalFeedings)} ${feedingScope} &mdash; ${num(totalFeedings - offDiet)} matched, ${num(
         offDiet,
@@ -4643,7 +6310,150 @@ function withheldClaimReason(t: NonNullable<ReportSnapshot['trial']>): string {
 
 /** §7's first element. Descriptive throughout; the ONE additive judgement is the
  *  GI-trial antibacterial note, and it is presence-only. */
-function medicationOverlapLine(t: NonNullable<ReportSnapshot['trial']>): string {
+/**
+ * The two halves, by their own dates, and the middle day an odd span leaves in neither
+ * (CUL-2443). "16 of 17 in the first half … 17 of 17 in the second" on a 35-day range did not
+ * reconcile with "34 of 35 days" two rows up, because the middle day went unsaid. Its logged
+ * state is derived only when the coverage count spans the same range; otherwise only its date is
+ * named, never a guess.
+ */
+function halvesLine(
+  t: NonNullable<ReportSnapshot['trial']>,
+  m: { firstHalf: { daysLogged: number; days: number }; lastHalf: { daysLogged: number; days: number } },
+  rangeDays: number,
+): string {
+  // The range stays named in the sentence (B-600: the halves are the RANGE's, not the trial's).
+  const halves = `${num(m.firstHalf.daysLogged)} of ${num(m.firstHalf.days)} in the first half of ${h(
+    fmtRange(t.evidenceStartDate, t.evidenceEndDate),
+  )}, ${num(m.lastHalf.daysLogged)} of ${num(m.lastHalf.days)} in the second`
+  const middleDays = rangeDays - m.firstHalf.days - m.lastHalf.days
+  if (middleDays !== 1) return `${halves}.`
+  const middle = shiftDayKey(t.evidenceStartDate, m.firstHalf.days)
+  if (!middle) return `${halves}.`
+  const cov = t.coverage
+  const middleLogged =
+    cov && cov.daysElapsed === rangeDays ? cov.daysLogged - m.firstHalf.daysLogged - m.lastHalf.daysLogged : null
+  // Only the positive state is derivable: coverage leaves treat-only days out while the halves
+  // count them, so a difference of 0 can hide a meal on the middle day (adversarial pass 1).
+  const known = middleLogged === 1
+  const state = known ? ' and had a meal logged' : ''
+  const total = known ? ` (${num(cov!.daysLogged)} of ${num(rangeDays)} in all)` : ''
+  return `${halves}; the middle day, ${h(fmtDay(middle))}, is in neither half${state}${total}.`
+}
+
+/** The oral-route disclosure (C3), each trigger in its own words (CUL-2443). */
+function oralRouteSentence(
+  oral: NonNullable<ReportSnapshot['trial']>['oralRoute'],
+  pet: string,
+  drugs: readonly string[],
+  tz: string | null,
+): string {
+  const chew = oral.filter((o) => o.trigger === 'chewable').length
+  // CUL-2525 (cold read): a dose logged in food with NO food recorded is said as exactly that, and
+  // dated. "Off the allowed list or not identified" left a chicken treat dosed after the trial open
+  // as its vehicle; the record says no food, so the page says no food.
+  const noFood = oral.filter((o) => o.trigger === 'food_vehicle' && o.noFoodRecorded)
+  const offList = oral.length - chew - noFood.length
+  const doses = (n: number): string => `${num(n)} dose${n === 1 ? '' : 's'}`
+  const was = (n: number): string => (n === 1 ? 'was' : 'were')
+  const noFoodDays = [...new Set(noFood.map((o) => localDayKeyOf(o.occurredAt, tz)))].sort()
+  const noFoodWhen =
+    noFoodDays.length <= 3 ? noFoodDays.map((d) => h(fmtDay(d))).join(', ') : h(fmtSpanFromTo(noFoodDays[0], noFoodDays[noFoodDays.length - 1]))
+  const parts: Array<{ n: number; text: string }> = [
+    ...(chew > 0 ? [{ n: chew, text: `${chew === 1 ? 'was a chewable, which carries' : 'were chewables, which carry'} a flavour` }] : []),
+    ...(offList > 0 ? [{ n: offList, text: `${was(offList)} logged as given inside a food off the allowed list or not identified` }] : []),
+    ...(noFood.length > 0
+      ? [{ n: noFood.length, text: `${was(noFood.length)} logged as given in food with no food recorded (${noFoodWhen})` }]
+      : []),
+  ]
+  const how = parts.length === 1 ? parts[0].text : parts.map((p) => `${doses(p.n)} ${p.text}`).join(', and ')
+  const lead = parts.length > 1 ? `<b>${doses(oral.length)} by mouth</b> reached ${pet}: ${how}` : `<b>${doses(oral.length)} by mouth</b> ${how}`
+  return `${lead} (${drugs.map((d) => h(d)).join(', ')}). <b>The protein ${
+    oral.length === 1 ? 'it' : 'they'
+  } carried is not recorded anywhere</b>, so ${
+    oral.length === 1 ? 'this exposure is' : 'these exposures are'
+  } not in the antigen tally above and that tally does not describe ${oral.length === 1 ? 'it' : 'them'}.`
+}
+
+/**
+ * The route of the record an overlap row was built from, or null (ADVERSARIAL PASS 1, B1, QUIET).
+ * Read off the row's OWN record, never pooled by name: a route-less oral steroid beside a same-name
+ * eye-drop item printed "in the eye" and discounted a systemic steroid. A regimen row is the regimen
+ * of its name starting on its start day; an ad-hoc row (re-dated or not) is the one unlinked group of
+ * its name. More than one candidate, or none, or no route on it: nothing is printed.
+ */
+function routeOfOverlap(snap: ReportSnapshot, m: TrialMedicationOverlap): string | null {
+  const start = m.startedAt?.slice(0, 10) ?? null
+  const groups = snap.unlinkedMedications.filter((u) => u.drugName === m.drugName)
+  const regimens = snap.medications.filter((r) => r.drugName === m.drugName && r.startedAt !== null && r.startedAt.slice(0, 10) === start)
+  if (m.recordStart || m.adHocDoses) return groups.length === 1 ? groups[0].route?.trim().toLowerCase() || null : null
+  const adHocHere = groups.filter((u) => u.firstDate === start)
+  const hits = [...regimens.map((r) => r.route), ...adHocHere.map((u) => u.route)]
+  return hits.length === 1 ? hits[0]?.trim().toLowerCase() || null : null
+}
+
+/** CUL-1919 — "ended Jul 24, 2 days before the trial". The real dates, never a clipped overlap:
+ *  the course did not overlap the trial on the calendar, and saying when it stopped is the fact. */
+function tailEndedBit(m: TrialMaskingTail): string {
+  return `ended ${h(fmtDay(m.endedOn))}, ${num(m.daysBeforeTrial)} day${m.daysBeforeTrial === 1 ? '' : 's'} before the trial`
+}
+
+/** The rule, stated as the report's rule and not as a property of the drug (adversarial pass 1):
+ *  famotidine does not act for six weeks, but the Signal counts every drug that can hide a sign
+ *  that long (`MASK_TAIL_DAYS`, sized for a depot steroid), and the report says the same thing. */
+function tailRuleBit(m: TrialMaskingTail): string {
+  const weeks = `${num(MASK_TAIL_DAYS / 7)} weeks`
+  return m.unresolved
+    ? `this report cannot tell what it is, so it counts it as a drug that may hide signs for up to ${weeks} after the last dose`
+    : `this report counts a drug that can hide signs as possibly acting for up to ${weeks} after the last dose`
+}
+
+/** CUL-1919 adversarial pass 2 (QUIET): a short medication pull keeps the NEWEST rows (CUL-975), so
+ *  the course that ended before the trial is the first one lost, and the row read clean. */
+function medicationPullShort(snap: ReportSnapshot): boolean {
+  const short = snap.incompletePulls ?? []
+  return short.includes('medication_administrations') || short.includes('medications')
+}
+
+/** One drug name, as the overlap lines print it. */
+function tailName(m: TrialMaskingTail): string {
+  return `${h(m.drugName)}${m.isSupplement ? ' (entered as a supplement)' : ''}`
+}
+
+/** The trial block's row for a course that ended before the trial inside its masking tail. */
+function maskingTailRow(m: TrialMaskingTail): string {
+  const span = m.startedAt ? `${h(fmtDay(m.startedAt))}&ndash;${h(fmtDay(m.endedOn))} &middot; ` : ''
+  return `${tailName(m)} &middot; ${span}<b>${tailEndedBit(m)}</b>; ${tailRuleBit(m)}, so its effect may reach into the trial.`
+}
+
+function medicationOverlapLine(t: NonNullable<ReportSnapshot['trial']>, snap: ReportSnapshot): string {
+  // CUL-1919 (QUIET): a steroid stopped two days before Day 1 overlaps nothing on the calendar, so
+  // this row read "No medication … overlapping" over the confound a vet most needs named.
+  const tails = (t.maskingTailOverlap ?? []).map(maskingTailRow)
+  // CUL-2480 instance 4: a drug whose doses on record cross the trial, with no overlap row, is never
+  // left under "No medication or supplement is recorded as overlapping".
+  const recordOnly = (t.recordOnlyOverlap ?? []).map((r) => {
+    const route = r.route ? ` &middot; ${h(routeLabel(r.route))}` : ''
+    return `${h(r.drugName)}${r.isSupplement ? ' (entered as a supplement)' : ''}${route} &middot; ad-hoc doses on record ${h(
+      fmtDayYear(r.firstDoseDay),
+    )}&ndash;${h(fmtDayYear(r.lastDoseDay))}${
+      r.atHistoryFloor ? ' (the first is the earliest day this report reads)' : ''
+    }, a span that crosses the trial; ${num(r.dosesOnRecord)} dose${
+      r.dosesOnRecord === 1 ? '' : 's'
+    } on record in all, and this report does not count which fell in the trial.${
+      r.antibacterialInGiTrial
+        ? ' <b>An antibacterial on record across a GI trial:</b> a steroid&rsquo;s effect withdraws when it stops, a course&rsquo;s effect on the microbiome does not.'
+        : ''
+    }`
+  })
+  if (t.medicationOverlap.length === 0 && recordOnly.length === 0 && tails.length > 0) {
+    return `${tails.join(' ')} <span class="qual">Dates are the course as recorded. It bears directly on reading the symptom trend; see &ldquo;Interpreting this record&rdquo; below.</span>`
+  }
+  if (t.medicationOverlap.length === 0 && recordOnly.length > 0) {
+    return `${[...recordOnly, ...tails].join(' ')} <span class="qual">No regimen is recorded for ${
+      recordOnly.length === 1 ? 'it' : 'them'
+    }, so ${recordOnly.length === 1 ? 'its' : 'their'} span is the first and last logged dose, not a continuous course. It bears directly on reading the symptom trend; see &ldquo;Interpreting this record&rdquo; below.</span>`
+  }
   if (t.medicationOverlap.length === 0) {
     // NOT "no medications were given" — the report knows only what was logged, and
     // an absence claim here would be the same reassurance-on-absence G2 deletes one
@@ -4655,6 +6465,9 @@ function medicationOverlapLine(t: NonNullable<ReportSnapshot['trial']>): string 
     // with a prednisolone course in the excluded tail, the document was byte-identical
     // to one with no medication, and §7.2 kept its affirmative because the drug caveat
     // never fired.
+    if (medicationPullShort(snap)) {
+      return 'The medication record could not be read in full, so a course before or during the trial may be missing from this row &mdash; not checked with the owner.'
+    }
     const scope = trialCountScope(t)
     return `No medication or supplement is recorded as overlapping ${
       scope === 'during the trial' ? 'the trial window' : scope.replace(/^in /, '')
@@ -4671,10 +6484,19 @@ function medicationOverlapLine(t: NonNullable<ReportSnapshot['trial']>): string 
     // the clipped date silently picked the confounded reading.
     const startedBefore =
       m.startedAt !== null && m.startedAt.slice(0, 10) < m.fromDate ? m.startedAt.slice(0, 10) : null
-    const span = startedBefore
+    const rec = m.recordStart
+    const span = rec
+      ? `${recordSinceBit(rec)}, overlapping ${h(fmtDay(m.fromDate))}&ndash;${h(fmtDay(m.toDate))}`
+      : startedBefore
       ? `since ${h(fmtDay(startedBefore))}, overlapping ${h(fmtDay(m.fromDate))}&ndash;${h(fmtDay(m.toDate))}`
       : `${h(fmtDay(m.fromDate))}&ndash;${h(fmtDay(m.toDate))}`
-    const still = m.activeAtWindowEnd
+    // CUL-2440: an ad-hoc drug has no course to be "still running"; its last logged dose is the
+    // fact, and when it falls after the trial ended the sentence says so.
+    // ADVERSARIAL PASS 2 (QUIET): only when the last dose falls AFTER the trial does that louder
+    // fact replace "still running"; otherwise the row keeps the builder's own warnings.
+    const still = rec && m.endedAt && m.endedAt.slice(0, 10) > m.toDate
+      ? ` (<b>last dose logged ${h(fmtDay(m.endedAt.slice(0, 10)))}, after the trial ended</b>)`
+      : m.activeAtWindowEnd
       ? ' <b>still running at the end of this window</b>'
       : m.overlapsLast7Days
         ? ' (ran into the last 7 days)'
@@ -4682,9 +6504,44 @@ function medicationOverlapLine(t: NonNullable<ReportSnapshot['trial']>): string 
     const abx = m.antibacterialInGiTrial
       ? ' <b>An antibacterial course overlaps a GI trial:</b> a steroid&rsquo;s effect withdraws when it stops, a course&rsquo;s effect on the microbiome does not.'
       : ''
-    return `${h(m.drugName)}${m.isSupplement ? ' (supplement)' : ''} &middot; ${span} &middot; ${num(
-      m.daysOverlapping,
-    )}&nbsp;d${still}.${abx}`
+    // An ad-hoc drug re-dated from the record (CUL-2440) is not a continuous course: say what
+    // the span is made of, so the louder date is not read as a prescription.
+    const adHoc = rec
+      ? ' Ad-hoc doses, no regimen recorded: the span runs from the first logged dose, not a continuous course.'
+      : ''
+    // From #1428's cold read: the route, so a topical otic product does not sit beside an oral
+    // steroid as an equal GI confounder; and an ad-hoc row's length is its doses, never "87 d",
+    // which reads as continuous cover.
+    const route = routeOfOverlap(snap, m)
+    const routeBit = route ? ` &middot; ${h(routeLabel(route))}` : ''
+    // CUL-2529 (final cold read): what the course was for, from the same regimen the headline reads,
+    // so the first sheet's "for ear infection" has a row to trace to (appendix B lists indications of
+    // courses inside the window only, and this course can sit before it).
+    const ownCourse =
+      !m.recordStart && !m.adHocDoses && m.startedAt !== null
+        ? snap.medications.find((r) => r.drugName === m.drugName && r.startedAt.slice(0, 10) === m.startedAt!.slice(0, 10))
+        : undefined
+    const forBit = ownCourse?.indication?.trim() ? ` &middot; for ${h(ownCourse.indication.trim().toLowerCase())}` : ''
+    const length = m.adHocDoses
+      ? `ad-hoc, dosed on ${num(m.adHocDoses.inTrialInWindowDays)} of the trial days this report covers; ${num(
+          m.adHocDoses.onRecord,
+        )} dose${m.adHocDoses.onRecord === 1 ? '' : 's'} on record in all`
+      : `${num(m.daysOverlapping)}&nbsp;d`
+    // CUL-2509 instance 3 (QUIET): the earlier trial days this report leaves out. Cetirizine read
+    // "dosed on 4 of the trial days this report covers" over 52 earlier trial days holding 21 coughs,
+    // and its dosing there was counted nowhere. Days dosed, never doses (B2).
+    const before = snap.trial?.trialDaysOutsideRange.before ?? 0
+    // Adversarial pass 2 (QUIET): a count the builder could not take (null, not a stored copy's absent
+    // field) is said, never left out.
+    const earlier =
+      before <= 0
+        ? ''
+        : typeof m.adHocEarlierTrialDoseDays === 'number'
+          ? `; dosed on <b>${m.adHocEarlierTrialDoseDaysIsFloor ? 'at least ' : ''}${num(m.adHocEarlierTrialDoseDays)} of the ${num(before)} earlier trial days</b> this report leaves out`
+          : m.adHocEarlierTrialDoseDays === null
+            ? `; its dosing in the ${num(before)} earlier trial days this report leaves out <b>could not be counted</b>`
+            : ''
+    return `${h(m.drugName)}${m.isSupplement ? ' (entered as a supplement)' : ''}${routeBit}${forBit} &middot; ${span} &middot; ${length}${earlier}${still}.${adHoc}${abx}`
   })
   // EXPLICITLY NOT JUDGED, and the sentence saying so is not optional: antipruritics
   // are permitted throughout a trial and a 2–3 week prednisolone course is a
@@ -4693,18 +6550,21 @@ function medicationOverlapLine(t: NonNullable<ReportSnapshot['trial']>): string 
   // trial is unreadable without them — a steroid course and a successful elimination
   // produce the identical improving curve.
   // SAY WHICH KIND OF PROBLEM IT IS NOT. "Not a problem with the trial" was doing two
-  // jobs and only one of them was true: these are not a COMPLIANCE problem — routinely
-  // prescribed alongside a trial, and flagging them would scold an owner for following
-  // their vet — but they are very much a problem for READING the result, which is what
-  // §7.2 says two lines below. The cold read caught the downplaying clause sitting as
-  // the weaker of two adjacent statements, and the assertive one should be the caveat.
+  // jobs and only one of them was true: these are not a COMPLIANCE problem — flagging them
+  // would scold an owner for following their vet — but they are very much a problem for
+  // READING the result, which is what §7.2 says two lines below. The cold read caught the
+  // downplaying clause sitting as the weaker of two adjacent statements, and the assertive
+  // one should be the caveat.
+  // CUL-2478 (PM ruling (a), 2026-11-03): NO CLAIM ABOUT WHAT IS ROUTINE. "Routinely prescribed
+  // alongside a trial" is false for a glucocorticoid on a GI trial and for an OTC antihistamine
+  // the record says no one prescribed, and it softened the biggest confounder on the page.
   // NAME THE SOURCE OF THE SPAN. These dates come from the regimen the owner recorded,
   // not from logged doses — a course can read "still running" with zero doses logged
   // against it, in a document whose own appendix D closes with "Nothing is counted that
   // the owner did not log." Round 4 read that as duration inferred from two ad-hoc
   // doses. It is not inferred, but nothing on the page said so, and the fix is to cite
   // where it comes from and where the per-regimen adherence lives.
-  return `${rows.join(' ')} <span class="qual">Spans are the courses as recorded, not evidence of administration &mdash; per-regimen adherence is in appendix&nbsp;D. Routinely prescribed alongside a trial, so this is not a compliance problem &mdash; but it does bear on reading the symptom trend; see &ldquo;Interpreting this record&rdquo; below.</span>`
+  return `${[...rows, ...recordOnly, ...tails].join(' ')} <span class="qual">Spans are the courses as recorded, not evidence of administration &mdash; per-regimen adherence is in appendix&nbsp;D. It bears directly on reading the symptom trend; see &ldquo;Interpreting this record&rdquo; below.</span>`
 }
 
 function indicationLabel(indication: 'skin' | 'gi' | 'other'): string {
@@ -4840,7 +6700,7 @@ function weightFlagNote(snap: ReportSnapshot): string {
     f.highBefore.day >= t.earliestDate && f.highBefore.day <= t.latestDate
   return ` <b>See the Weight flag above:</b> it compares the latest reading with the highest in the last ${num(
     f.windowDays,
-  )} days (${weightKgText(f.highBefore.kg)}&nbsp;kg on ${fmtDayYear(f.highBefore.day)})${plotted ? '.' : ', which this block does not plot.'}`
+  )} days (${weightReadingText(f.highBefore.kg)} on ${fmtDayYear(f.highBefore.day)})${plotted ? '.' : ', which this block does not plot.'}`
 }
 
 /** A weight-flag kilogram: the column's 2 dp (NUMERIC(5,2)), so two readings that differ never print alike. */
@@ -4848,7 +6708,102 @@ function weightKgText(kg: number): string {
   return num(kg.toFixed(2))
 }
 
-function weightBlock(snap: ReportSnapshot): string {
+/**
+ * EVERY weight reading on the report prints through this (ruling W, spec §5.8, CUL-2326): kg first
+ * at the stored 2 dp, lb at 0.1 beside it (what the owner read on Home). No template calls
+ * `toFixed(1)` on a kilogram: at 1 dp a 1.95 → 1.86 kg cat printed "1.9 → 1.9" (BRK-11).
+ */
+function weightReadingText(kg: number): string {
+  return `${weightKgText(kg)}&nbsp;kg (${num(kgToLbsNum(kg).toFixed(1))}&nbsp;lb)`
+}
+
+const WEIGHT_WHERE: Record<WeightChangeEnd['source'], string> = { clinic: 'at the vet', home_scale: 'on a home scale' }
+
+/** The weight lane's shipped caveat, printed ONLY in the story's `within_noise` state (WG-6, lane §5.4). */
+const WEIGHT_NOISE_CAVEAT = 'a home scale moves about that much on its own'
+
+/**
+ * The ONE gate on the noise caveat, for the Weight block and the tile alike. It discounts a change,
+ * so every condition errs loud: the story's own `within_noise` state, no safety flag anywhere on the
+ * page (WG-6; adversarial pass 1), and a weigh-in record that loaded in full. A partial pull reads
+ * newest-first and loses the oldest rows, which are the highs a loss is measured from, so the story
+ * over it can call a 14% loss 4% and noise (adversarial pass 2; `weight_unchecked` only flags this
+ * with the engine key on). Never the trial-bounded change: `weightDuringTrial` never calls this.
+ */
+function weightNoiseCaveatShows(c: WeightChangeView, snap: ReportSnapshot): boolean {
+  return c.withinNoise && snap.safetyFlags.length === 0 && !(snap.incompletePulls ?? []).includes('weight_checks')
+}
+
+/** One end of a change, named as the flag row names its readings (WG-5): value, day, where, one reading. */
+function weightEndText(e: WeightChangeEnd, snap: ReportSnapshot): string {
+  const before = e.day < snap.scope.startDate ? ', before this window' : ''
+  return `${weightReadingText(e.kg)} on ${fmtDayYear(e.day)} ${WEIGHT_WHERE[e.source]}${e.single ? ', a single reading' : ''}${before}`
+}
+
+/** A change in kg at the stored 2 dp. Both ends are 2 dp, so a real change is at least 0.01 and never prints "±0.00". */
+function signedKgText(d: number): string {
+  return `${d > 0 ? '+' : ''}${(d === 0 ? 0 : d).toFixed(2)}`
+}
+
+/** A change in lb, the difference of the two ends' 0.1 lb values; a kg change the lb rounding swallows says so. */
+function signedLbText(c: WeightChangeView): string {
+  const d = c.deltaLbs ?? 0
+  if (d === 0) return c.deltaKg !== null && c.deltaKg !== 0 ? 'under 0.1&nbsp;lb' : '0.0&nbsp;lb'
+  return `${d > 0 ? '+' : ''}${num(d.toFixed(1))}&nbsp;lb`
+}
+
+/**
+ * The change as a WHOLE percent of the higher end (spec §5.8, GAP-21). Never an interval, never a
+ * decimal, never a floor that drops it: a real change under 1% says "under 1%", not nothing.
+ */
+/**
+ * CUL-2357 — the weight FLAG's whole percent, from the flag's own two readings. MIRRORS
+ * `weightChangeOf`'s `pct` (report.ts: |latest − highBefore| / highBefore, rounded to the whole
+ * number) because it answers the same question over the same pair: the latest reading against the
+ * highest before it. The flag carries the engine's pair, which can differ from the Weight block's
+ * story window, so the number is computed here rather than read off `snap.weight`.
+ */
+export function weightLossPct(latestKg: number, highBeforeKg: number): number | null {
+  if (!Number.isFinite(latestKg) || !Number.isFinite(highBeforeKg) || highBeforeKg <= 0) return null
+  return Math.round((Math.abs(latestKg - highBeforeKg) / highBeforeKg) * 100)
+}
+
+/** "about 15% of body weight"; "under 1% of body weight" below a whole percent (never "no change"). */
+function weightLossPctText(latestKg: number, highBeforeKg: number): string {
+  const pct = weightLossPct(latestKg, highBeforeKg)
+  if (pct === null) return 'a loss whose percent could not be computed'
+  return pct < 1 ? 'under 1% of body weight' : `about ${num(pct)}% of body weight`
+}
+
+function weightPctText(c: WeightChangeView): string {
+  if (c.pct === null || c.deltaKg === null || c.deltaKg === 0) return 'no change'
+  return c.pct < 1 ? 'under 1% of body weight' : `about ${num(c.pct)}% of body weight`
+}
+
+/**
+ * The change line every surface but the flag reads (weight lane §6.5): latest, from the highest
+ * before it, the change. The lane's noise caveat rides it only in the story's `within_noise` state
+ * AND only when the page carries no safety flag at all (WG-6: the caveat and a raised row never
+ * render together; beside a refusal or any other flag, a line discounting a weight change only
+ * ever softens the page, so it errs loud and stays off). Adversarial pass 1: on a past window the block's story read 5.02 → 4.85 as noise
+ * while the flag as of today read the same loss, continued to 4.42, as firm.
+ */
+function weightChangeSentence(c: WeightChangeView, snap: ReportSnapshot): string {
+  if (!c.highBefore || c.deltaKg === null) return `${weightEndText(c.latest, snap)}`
+  const dir = c.deltaKg < 0 ? 'down from' : c.deltaKg > 0 ? 'up from' : 'level with'
+  return `${weightEndText(c.latest, snap)}, ${dir} ${weightEndText(c.highBefore, snap)} &middot; ${num(signedKgText(c.deltaKg))}&nbsp;kg (${signedLbText(
+    c,
+  )}), ${weightPctText(c)}${weightNoiseCaveatShows(c, snap) ? `; ${WEIGHT_NOISE_CAVEAT}` : ''}`
+}
+
+/** In-window owner estimates, listed and never counted (weight lane §4.2): the vet sees them, nothing reads them as a weigh-in. */
+function weightEstimatesNote(w: WeightSection): string {
+  if (w.notCounted.length === 0) return ''
+  const list = w.notCounted.map((e) => `${weightReadingText(e.kg)} on ${fmtDayYear(e.day)}`).join('; ')
+  return `<br/><span class="l">Owner estimate${w.notCounted.length === 1 ? '' : 's'}, not a scale reading and not counted above: ${list}.</span>`
+}
+
+export function weightBlock(snap: ReportSnapshot): string {
   const w: WeightSection = snap.weight
   const flagNote = weightFlagNote(snap)
   // Empty state when there is genuinely nothing to draw. Belt-and-suspenders on `latest`
@@ -4861,7 +6816,7 @@ function weightBlock(snap: ReportSnapshot): string {
     return `
   <div class="weight weight-empty">
     <div class="wt-read"><span class="v">No home weigh-ins recorded.</span><br/>
-    <span class="l">No weight trend can be shown; body condition not assessed.${flagNote}</span></div>
+    <span class="l">No weight trend can be shown; body condition not assessed.${flagNote}</span>${weightEstimatesNote(w)}</div>
   </div>`
   }
   const t = w.trend
@@ -4883,18 +6838,27 @@ function weightBlock(snap: ReportSnapshot): string {
         : 'before this window'
     return `
   <div class="weight">
-    <div class="wt-read"><span class="v num">${h(latest.kg.toFixed(1))}&nbsp;kg</span> <span class="l">&middot; latest weigh-in ${h(
+    <div class="wt-read"><span class="v num">${weightReadingText(latest.kg)}</span> <span class="l">&middot; latest weigh-in ${h(
       fmtDay(latest.date),
     )} (${latestSide})</span><br/>
-    <span class="l">No weigh-ins fell inside this window. Descriptive — not a diagnosis; body condition not assessed.${flagNote}</span></div>
+    <span class="l">No weigh-ins fell inside this window. Descriptive — not a diagnosis; body condition not assessed.${flagNote}</span>${weightEstimatesNote(w)}</div>
   </div>`
   }
-  const first = t.seriesKg[0]
   const last = t.latestKg ?? t.seriesKg[t.seriesKg.length - 1]
-  const trajectory =
-    t.readingCount >= 2
-      ? `${num(first.toFixed(1))} &rarr; ${num(last.toFixed(1))}&nbsp;kg`
-      : `${num(last.toFixed(1))}&nbsp;kg`
+  // EVERY KILOGRAM HERE PRINTS AT THE COLUMN'S 2 DP WITH LB BESIDE IT (CUL-2284, ruling W). At
+  // 1 dp a small cat going 1.95 → 1.86 kg printed "1.9 → 1.9 kg": a 4.6% loss read as steady.
+  //
+  // THE CHANGE IS THE STORY'S, NOT THE SERIES' (CUL-2286, VR2-6). The block used to state
+  // first → last in the window, the anchor the weight lane retired (§5.2): a kitten that grew
+  // then fell read as a gain. It now prints `weightStory()`'s latest reading against the highest
+  // before it in the lane's 12 months, both named (WG-5); the sparkline still draws the window.
+  const c = w.change
+  const changeLine =
+    c && c.highBefore
+      ? `<br/><span class="l">The latest reading against the highest before it in the last ${num(
+        WEIGHT_RULES.windowDays,
+      )} days: ${weightChangeSentence(c, snap)}.</span>`
+      : ''
   const dateSpan =
     t.earliestDate && t.latestDate && t.readingCount >= 2
       ? `${h(fmtDay(t.earliestDate))} &ndash; ${h(fmtDay(t.latestDate))}`
@@ -4910,16 +6874,16 @@ function weightBlock(snap: ReportSnapshot): string {
   const hi = Math.max(...t.seriesKg)
   const scaleBit =
     t.readingCount >= 2 && hi > lo
-      ? ` <span class="l">&middot; chart spans ${num(lo.toFixed(1))}&ndash;${num(hi.toFixed(1))}&nbsp;kg</span>`
+      ? ` <span class="l">&middot; chart spans ${weightReadingText(lo)} to ${weightReadingText(hi)}</span>`
       : ''
   return `
   <div class="weight">
     ${weightSpark(t.seriesKg)}
     <div class="wt-read">
-      <span class="v num">${trajectory}</span> <span class="l">&middot; ${num(t.readingCount)} owner weigh-in${
+      <span class="v num">${weightReadingText(last)}</span> <span class="l">&middot; latest of ${num(t.readingCount)} weigh-in${
         t.readingCount === 1 ? '' : 's'
-      }, ${dateSpan}</span>${scaleBit}<br/>
-      <span class="l">A home-scale weight trend, read as a trajectory rather than a single point. Descriptive — not a diagnosis, and body condition was not assessed.${flagNote}</span>
+      } in this window, ${dateSpan}</span>${scaleBit}${changeLine}<br/>
+      <span class="l">A weight trend, read as a trajectory rather than a single point. Descriptive — not a diagnosis, and body condition was not assessed.${flagNote}</span>${weightEstimatesNote(w)}
     </div>
   </div>`
 }
@@ -5166,7 +7130,7 @@ function noticedBlindIntakeSentence(snap: ReportSnapshot, n: NoticedBlock): stri
  * multi-select and reads as an arithmetic error to a cold reader. It is also stated in
  * BOTH directions — see `activityOnlyDays`.
  */
-function noticedLine(snap: ReportSnapshot): string {
+export function noticedLine(snap: ReportSnapshot): string {
   const n = snap.noticed
   if (!n) return ''
   const parts: string[] = [`Answered on ${num(n.answeredDays)} of ${num(n.windowDays)} days`]
@@ -5262,7 +7226,7 @@ function noticedLine(snap: ReportSnapshot): string {
  * from a self-selected sample of four; the line and the strip carry the same facts with
  * their denominators visible, so nothing is lost but the misreading.
  */
-function noticedGraph(snap: ReportSnapshot): string {
+export function noticedGraph(snap: ReportSnapshot): string {
   const n = snap.noticed
   if (!n) return ''
   const bars = noticedBars(snap, n)
@@ -5359,11 +7323,23 @@ function noticedStrip(snap: ReportSnapshot, n: NoticedBlock): string {
   const spoken = s.wordDaysInSpan
     .map((w) => `${h(w.label)} on ${num(w.dayCount)} of the ${num(s.answeredDays)} answered here`)
     .join(' &middot; ')
+  // CUL-2444: "Scratching more falls entirely before this span" read as "the scratching stopped"
+  // (to a hurried reader and to a clinic's summariser), from absence over ANSWERED days. It now
+  // says what the record holds: marked before the span, on none of the answered days in it, and
+  // nothing either way on the days nobody answered. No decline word, so the extraction check's
+  // decline detector has nothing to cut.
+  const unanswered = s.days.length - s.answeredDays
   const absent =
     s.wordsAbsentInSpan.length > 0
-      ? `${s.wordDaysInSpan.length > 0 ? ' &middot; ' : ''}${s.wordsAbsentInSpan
-          .map((w) => h(w.label))
-          .join(', ')} ${s.wordsAbsentInSpan.length === 1 ? 'falls' : 'fall'} entirely before this span`
+      ? `${s.wordDaysInSpan.length > 0 ? ' &middot; ' : ''}${s.wordsAbsentInSpan.map((w) => h(w.label)).join(', ')}: marked before this span${
+          s.answeredDays > 0
+            ? `, on none of the ${num(s.answeredDays)} day${s.answeredDays === 1 ? '' : 's'} answered in it${
+                unanswered > 0
+                  ? `; the ${num(unanswered)} day${unanswered === 1 ? '' : 's'} not answered say nothing either way`
+                  : ''
+              }`
+            : '; no day in it was answered'
+        }`
       : ''
   const reconcile = spoken || absent ? `<div class="ns-words">${spoken}${absent}.</div>` : ''
   // BOTH sides of this count are answered days (§6.11's lesson, applied to a caption):
@@ -5399,8 +7375,38 @@ function noticedStrip(snap: ReportSnapshot, n: NoticedBlock): string {
  * The unlogged tail a claim spans, or null when there is none worth naming (CUL-2101). Every caller
  * renders nothing on null, which is what keeps a report without a tail byte-identical.
  */
-function unloggedTailOf(ag: AtAGlance): { days: number; after: string | null } | null {
-  return ag.unloggedTailDays >= UNLOGGED_TAIL_MIN_DAYS ? { days: ag.unloggedTailDays, after: ag.lastLoggedDate } : null
+function unloggedTailOf(ag: AtAGlance): UnloggedTail | null {
+  if (ag.unloggedTailDays < unloggedTailFloor(ag.recordEdge)) return null
+  return {
+    days: ag.unloggedTailDays,
+    after: ag.lastLoggedDate,
+    windowEndsEarly: ag.recordEdge.windowEndDaysBeforeReport > 0,
+    // A look after the window is the owner writing something down: the record continues (pass 3).
+    recordContinues: ag.recordEdge.afterWindowEntries > 0 || ag.recordEdge.afterWindowLookDays > 0,
+    toReport: ag.recordEdge.lastEntryDaysBeforeReport,
+    looksAfter: ag.lastLoggedDate !== null && ag.recordEdge.lastLookDate !== null && ag.recordEdge.lastLookDate > ag.lastLoggedDate,
+  }
+}
+
+/**
+ * The tail and the two facts that decide how it may be said (CUL-2283). On a window that ends before
+ * the report date, "the last 7 days" reads as the seven days before the report, so the count is
+ * scoped to the window; and when the record goes on past the window end, "no event of any kind
+ * logged after Jun 25" is false (entries exist after it), so the date is scoped to the window too.
+ * On a window that runs to the report date both are false and every sentence is unchanged.
+ */
+interface UnloggedTail {
+  days: number
+  after: string | null
+  windowEndsEarly: boolean
+  recordContinues: boolean
+  /** The record's silence to the report date, when the tail is the record's (adversarial pass 1). */
+  toReport: number | null
+  /**
+   * A daily look was answered after the tail's date. A look is a `check_in` event, so "no event of
+   * any kind" over it is false, and on the intake flag it hid looks marked "not eating" (pass 3).
+   */
+  looksAfter: boolean
 }
 
 /**
@@ -5408,13 +7414,26 @@ function unloggedTailOf(ag: AtAGlance): { days: number; after: string | null } |
  * unlogged" glued to an itching sentence read as seven itch-free days, so it names "of any kind",
  * and a date cannot overstate any window or lookback it sits beside.
  */
-function nothingLoggedAfter(t: { after: string | null }): string {
-  return t.after === null ? 'no event of any kind logged in this window' : `no event of any kind logged after ${fmtDay(t.after)}`
+function nothingLoggedAfter(t: UnloggedTail): string {
+  if (t.after === null) return 'no event of any kind logged in this window'
+  const what = t.looksAfter ? 'no meal, symptom or other entry' : 'no event of any kind'
+  return `${what} logged ${t.recordContinues ? 'in this window ' : ''}after ${fmtDay(t.after)}`
 }
 
 /** The same, with its length: a date alone left the reader to turn it into days (cold read 2). */
-function nothingLoggedFor(t: { days: number; after: string | null }): string {
-  return t.after === null ? nothingLoggedAfter(t) : `${nothingLoggedAfter(t)} (the last ${num(t.days)} days)`
+function nothingLoggedFor(t: UnloggedTail): string {
+  return t.after === null ? nothingLoggedAfter(t) : `${nothingLoggedAfter(t)} (${tailSpan(t)})`
+}
+
+/** "the last 7 days", or "the window's last 7 days" when the window ends before the report date. */
+function tailSpan(t: UnloggedTail): string {
+  const whose = t.windowEndsEarly ? 'window&rsquo;s ' : ''
+  const span = t.days === 1 ? `the ${whose}last day` : `the ${whose}last ${num(t.days)} days`
+  // A window closing early with nothing logged after it: the window's tail is only the start of the
+  // silence, so its length to the report rides in the same clause (adversarial pass 1, finding 5).
+  return t.windowEndsEarly && !t.recordContinues && t.toReport !== null && t.toReport > t.days
+    ? `${span}; ${num(t.toReport)} days before this report`
+    : span
 }
 
 /** The diet-trial At-a-glance tiles (the pre-round-2 set — appropriate only when a trial is active). */
@@ -5435,12 +7454,24 @@ function trialTiles(snap: ReportSnapshot): string[] {
       ? ''
       : tail.after === null
         ? '<br/>nothing logged in this window'
-        : `<br/>${num(ag.loggedDays)} of ${num(ag.windowDays)} days logged; no event logged after ${fmtDay(tail.after)}`
+        : `<br/>${num(ag.loggedDays)} of ${num(ag.windowDays)} days logged; ${tail.looksAfter ? 'no meal, symptom or other entry' : 'no event'} logged ${tail.recordContinues ? 'in this window ' : ''}after ${fmtDay(tail.after)}`
+  // CUL-2718 (QUIET): a bare "0 / 32 d" read as 32 observed symptom-free days. A zero says none was
+  // logged, in the monitoring tile's words, and names the days anything was logged at all. Cold read
+  // of the first cut: "0 / 32 d logged" read as nothing logged, and "32 of 32 days had an entry"
+  // under this label read as a daily symptom check that found none. So the zero stands bare and the
+  // days are said to be entries of any kind.
+  const none = ag.totalSymptomIncidents === 0
+  const empty = none && ag.loggedDays === 0
+  const noneLine = !none
+    ? ''
+    : empty
+      ? '<br/>nothing logged in this window'
+      : `<br/>none logged in this window${tailLine || `<br/>an entry of any kind on ${num(ag.loggedDays)} of ${num(ag.windowDays)} days &mdash; not a symptom check`}`
   tiles.push(
     tile(
       `${ag.totalSymptomIncidents}`,
-      `<small>&nbsp;/&nbsp;${ag.windowDays}&nbsp;d</small>`,
-      `Symptom events${breakdown ? `<br/>${breakdown}` : ''}${tailLine}`,
+      none ? '' : `<small>&nbsp;/&nbsp;${ag.windowDays}&nbsp;d</small>`,
+      `Symptom events${breakdown ? `<br/>${breakdown}` : ''}${none ? noneLine : tailLine}`,
     ),
   )
 
@@ -5473,12 +7504,23 @@ function trialTiles(snap: ReportSnapshot): string[] {
         `Days a meal was logged &middot; ${span}<br/>record coverage &mdash; not intake, not a clean-elimination count${overrunNote}`,
       ),
     )
+  } else if (intake && intake.kind === 'intake_decline' && intake.trigger === 'sustained_refusal' && intake.sustainedRefusal) {
+    const sr = intake.sustainedRefusal
+    tiles.push(
+      tile(
+        `${sr.meals}`,
+        `<small>&nbsp;/&nbsp;${sr.meals}</small>`,
+        `Rated meals not eaten well, ${sr.windowHours}&nbsp;h to ${sr.endIso ? h(fmtLocalDay(sr.endIso, snap.timezone)) : 'window end'}<br/>a health signal, not preference`,
+      ),
+    )
   } else if (intake && intake.kind === 'intake_decline' && intake.trigger === 'consecutive_low') {
     tiles.push(
       tile(
         `${intake.daysBelowBaseline}`,
         `<small>&nbsp;d</small>`,
-        `Consecutive days below intake baseline<br/>a health signal, not preference`,
+        intake.allRefused === true
+          ? `Consecutive days every rated meal was refused<br/>a health signal, not preference`
+          : `Consecutive days below intake baseline<br/>a health signal, not preference`,
       ),
     )
   } else if (snap.diet.mealCompletion) {
@@ -5552,6 +7594,27 @@ function trialExposureTile(t: NonNullable<ReportSnapshot['trial']>): string {
     // then showed the app cannot establish that claim (see `exposureSentences`). A tile
     // is the worst possible place to put a sentence the record does not support, so
     // until CUL-758 rules, this cell carries its count and its span and nothing else.
+    // CUL-2714 (QUIET): beside a documented refusal "/ 22" counted the refused bowls as feedings of
+    // the diet. The count stands bare, with its days; a scan reads it beside the refusal, not as 21
+    // of 22 adherent.
+    if (trialRefusalDocumented(t)) {
+      const days = t.exposures.items.filter((x) => x.classification.offDiet).map((x) => dayKeyOfIndex(x.dayIndex))
+      return tile(
+        `${t.exposures.offDiet}`,
+        '',
+        `Fed off the trial diet<br/>${dayListText(days)} &middot; a floor, not a total &mdash; appendix&nbsp;C`,
+      )
+    }
+    // CUL-747: below the coverage floor the count stands bare beside its coverage, never as `/ N`.
+    if (t.belowCoverageFloor) {
+      return tile(
+        `${t.exposures.offDiet}`,
+        '',
+        `Fed off the trial diet<br/>${h(fmtRange(t.evidenceStartDate, t.evidenceEndDate))} &middot; ${belowFloorCoverageText(
+          t,
+        )} &middot; a floor, not a total &mdash; dates in appendix&nbsp;C`,
+      )
+    }
     return tile(
       `${t.exposures.offDiet}`,
       `<small>&nbsp;/&nbsp;${t.exposures.totalFeedings}</small>`,
@@ -5730,52 +7793,47 @@ function tileHtml(valueHtml: string, label: string): string {
   return `<div class="tile"><div class="v num">${valueHtml}</div><div class="l">${label}</div></div>`
 }
 
-/** §3.4 weight tile (trend delta / single reading / empty) — shared by both tile sets. */
+/** §3.4 weight tile (the story's change / single reading / empty) — shared by both tile sets. */
 function weightTile(snap: ReportSnapshot): string {
-  // CUL-2026 cold read: with a Weight flag the tile states the flag's change, never the window's
-  // own delta, which can read flat beside the loss on the line a vet scans first.
+  // CUL-2026 cold read: with a Weight flag the tile states the flag's change, never a calmer one
+  // of its own, on the line a vet scans first.
   const flag = weightFlagOf(snap)
   if (flag) {
-    const d = flag.latest.kg - flag.highBefore.kg
+    const d = Math.round((flag.latest.kg - flag.highBefore.kg) * 100) / 100
+    const lb = Math.round((kgToLbsNum(flag.latest.kg) - kgToLbsNum(flag.highBefore.kg)) * 10) / 10
     return tile(
-      `${d > 0 ? '+' : ''}${d.toFixed(2)}`,
+      signedKgText(d),
       `<small>&nbsp;kg</small>`,
-      `Weight since ${fmtDayYear(flag.highBefore.day)}<br/><b>see the Weight flag</b>`,
+      `Weight since ${fmtDayYear(flag.highBefore.day)} (${lb > 0 ? '+' : ''}${num(lb.toFixed(1))}&nbsp;lb)<br/><b>see the Weight flag</b>`,
     )
   }
   if (snap.weight.isEmpty) {
     return tile('—', '', `Weight<br/>no weigh-ins yet — a useful trend to log`)
   }
+  // IN-WINDOW only: the tile speaks for this window, so its LATEST end must be a reading inside it.
+  // weight.latest may be a stale, out-of-window reading — the Weight block discloses it as "(before
+  // this window)", but a bare tile cannot carry that caveat (code-review find). The HIGHER end may
+  // sit before the window: it is a date, named on the tile (C-37), never a count.
   const tr = snap.weight.trend
-  if (tr && tr.readingCount >= 2 && tr.deltaKg !== null) {
-    const d = tr.deltaKg
-    const sign = d > 0 ? '+' : ''
-    // % OF BODY WEIGHT, ALONGSIDE THE ABSOLUTE (B-495). `-0.3 kg` is species-blind — ~1% on
-    // a Labrador, ~7% on a cat, where on a refusing animal it is the most action-forcing
-    // number on the page and no percentage appeared anywhere in the report. Computed against
-    // the earliest in-window weigh-in by the shared `weightDeltaPct` (the same helper the
-    // trial sentence uses), and stated ONLY when the home scale supports one: a one-tick
-    // wobble leaves `pct` null and the tile falls back to the absolute-only label rather
-    // than manufacturing precision. Descriptive, never reassuring — a loss is the danger
-    // direction (B-186 guardrail), so the percent is never softened by magnitude.
-    const pct = weightDeltaPct(d, tr.seriesKg[0] ?? null)
-    const trend =
-      pct === null
-        ? `home-scale trajectory (descriptive)`
-        : `<b>&asymp;${pct}% of body weight</b> &middot; home-scale (descriptive)`
+  const c = snap.weight.change
+  const inWindow = tr !== null && c !== null && c.latest.day >= snap.scope.startDate && c.latest.day <= snap.scope.endDate
+  if (inWindow && c.highBefore && c.deltaKg !== null) {
+    // CUL-2286 (VR2-6) / CUL-2326 — the story's change at the stored 2 dp, so a 0.04 kg loss
+    // prints "-0.04", never "-0.0"; and its WHOLE percent with no floor, so a 2 kg cat's 0.14 kg
+    // loss states its 7% (B-495: `-0.3 kg` is species-blind). Descriptive, never reassuring.
+    const noise = weightNoiseCaveatShows(c, snap) ? ' &middot; inside a home scale&rsquo;s noise' : ''
+    const pct =
+      c.deltaKg === 0 ? 'no change' : `<b>${c.pct !== null && c.pct >= 1 ? `&asymp;${c.pct}%` : 'under 1%'} of body weight</b>`
     return tile(
-      `${sign}${d.toFixed(1)}`,
+      signedKgText(c.deltaKg),
       `<small>&nbsp;kg</small>`,
-      `Weight over ${tr.readingCount} weigh-ins<br/>${trend}`,
+      `Weight since ${fmtDayYear(c.highBefore.day)} (${signedLbText(c)})<br/>${pct}${noise} &middot; descriptive`,
     )
   }
-  // IN-WINDOW readings only (weight.trend). weight.latest may be a stale, out-of-window reading —
-  // the Weight block discloses it as "(before this window)", but a bare tile cannot carry that
-  // caveat, so a months-old weight would read as current in the 60-second scan (code-review find).
-  const kg = tr?.latestKg ?? null
+  const kg = inWindow ? c.latest.kg : tr?.latestKg ?? null
   return kg === null
     ? tile('—', '', `Weight<br/>no reading in this window`)
-    : tile(`${kg.toFixed(1)}`, `<small>&nbsp;kg</small>`, `Latest weigh-in<br/>single reading — no trend yet`)
+    : tile(kg.toFixed(2), `<small>&nbsp;kg</small>`, `Latest weigh-in (${num(kgToLbsNum(kg).toFixed(1))}&nbsp;lb)<br/>single reading — no trend yet`)
 }
 
 /** §3.4 logging-coverage tile — shared by both tile sets. */
@@ -5836,7 +7894,7 @@ function symptomTrend(snap: ReportSnapshot): string {
   // only its start, so `markedSpan` names only its start, and a change that draws nothing at all
   // is not in this list. B-599's rule runs in both directions — the legend may not explain a line
   // the page does not carry, nor leave one it does carry unexplained.
-  const marked = snap.concurrentChanges
+  const marked = windowChangesOf(snap)
     .filter((c) => (c.bucketIndex !== null && c.startDate !== null) || drawsStopMark(c))
     .map((c) => ({ c, at: (c.bucketIndex !== null ? c.startDate : null) ?? c.endInWindow ?? '' }))
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
@@ -6031,7 +8089,7 @@ function symptomPanel(s: SymptomAggregate, snap: ReportSnapshot): string {
         snap.atAGlance.secondHalfLoggedDays,
       )} of ${num(halves.days)} d logged)`
     : ''
-  const markers = snap.concurrentChanges
+  const markers = windowChangesOf(snap)
   return `
     <div class="trend">
       <div class="top">
@@ -6060,7 +8118,7 @@ function symptomPanel(s: SymptomAggregate, snap: ReportSnapshot): string {
  * with its start date, states the co-attribution caution, and calls out logging gaps.
  */
 function readingTheTrend(snap: ReportSnapshot): string {
-  const changes = snap.concurrentChanges
+  const changes = windowChangesOf(snap)
   const gapDays = snap.atAGlance.windowDays - snap.atAGlance.loggedDays
   const gapBit =
     gapDays > 0
@@ -6163,6 +8221,12 @@ function changeTiming(c: ConcurrentChange): string {
   // a food challenge with a negative result over zero trials, which a vet can rationally read as
   // "those were fine, keep them" — and if that food is the trigger, the next real feeding is an
   // unrecorded relapse. So this lane gets its own verb and never borrows the exposure one.
+  // CUL-2512: a first logged feeding, and how often it was logged here. "First logged" is the
+  // record's, never a claim the food was never fed before (C-37: scoped to what was read).
+  if (c.kind === 'new_food') {
+    const fed = c.fedDays !== undefined ? `; logged as fed on ${num(c.fedDays)} day${c.fedDays === 1 ? '' : 's'} in this window` : ''
+    return `first logged ${start}, none earlier in the record this report read${fed}`
+  }
   if (c.kind === 'diet_allowed') {
     if (!c.ongoing) return end ? `permitted ${start} to ${end}` : `permitted from ${start}`
     return end ? `permitted before this window, until ${end}` : `permitted before this window`
@@ -6174,6 +8238,12 @@ function changeTiming(c: ConcurrentChange): string {
   // recorded, not one still under way"). This is the sentence that has to agree with it.
   const stopClause = (d: string): string => (c.endIsDeclared ? `stopped ${d}` : `last dose logged ${d}`)
   if (!c.ongoing) {
+    // An ad-hoc drug whose record reaches before this window (CUL-2440) did not START here: its
+    // first dose in the window did. Saying "started" dated it eleven weeks late on the live record.
+    if (c.recordStart && start) {
+      const first = `first dose in this window ${start}; ${recordSinceBit(c.recordStart, true)}`
+      return end ? `${first}; ${stopClause(end)}` : first
+    }
     // Started in-window.
     return end ? `started ${start}, ${stopClause(end)}` : `started ${start}`
   }
@@ -6203,12 +8273,16 @@ function legendLabel(c: ConcurrentChange): string {
       return `the trial diet ${h(c.label)}`
     case 'medication':
       return `the medication ${h(c.label)}`
+    // CUL-2480 instance 2: "supplement" is how the owner filed it, not a drug class (cetirizine is
+    // an antihistamine), so it is never said bare.
     case 'supplement':
-      return `the supplement ${h(c.label)}`
+      return `${h(c.label)} (entered as a supplement)`
     case 'free_fed':
       return `free-fed ${h(c.label)}`
     case 'diet_allowed':
       return `the allowed food ${h(c.label)}`
+    case 'new_food':
+      return `the food ${h(c.label)}, first logged in this window`
   }
 }
 
@@ -6227,13 +8301,17 @@ function markedSpan(c: ConcurrentChange): string {
   // The enumeration hangs off a sentence whose only verbs are "started" and "stopped", so a bare
   // " on Jun 8" after a permission row is read as "Dentastix started Jun 8" — which the report's
   // own page 1 refutes ("1 was fed before that food was permitted"). The verb comes with it.
+  if (c.kind === 'new_food') return start ? `, from ${start}` : ''
   if (c.kind === 'diet_allowed') {
     if (start && stop) return `, permitted ${start} to ${stop}`
     if (start) return `, permitted from ${start}`
     return stop ? `, permit ended ${stop}` : ''
   }
-  if (start && stop) return ` from ${start} to ${stop}`
-  if (start) return ` on ${start}`
+  // The marker sits on the first dose IN this window; an ad-hoc drug's record can reach further
+  // back (CUL-2440), and the legend must not read the marker as its start.
+  const firstHere = c.recordStart ? ` (its first dose in this window; ${recordSinceBit(c.recordStart, true)})` : ''
+  if (start && stop) return ` from ${start}${firstHere} to ${stop}`
+  if (start) return ` on ${start}${firstHere}`
   return stop ? `, stopped ${stop}` : ''
 }
 
@@ -6244,13 +8322,15 @@ function changeLabel(c: ConcurrentChange): string {
     case 'medication':
       return `${h(c.label)} (medication)`
     case 'supplement':
-      return `${h(c.label)} (a supplement)`
+      return `${h(c.label)} (entered as a supplement)`
     case 'free_fed':
       return `free-fed ${h(c.label)}`
     case 'diet_allowed':
       // Named for the PERMISSION, not the diet: "the trial diet (Greenies)" would be a false
       // sentence about a treat, and the §7 allowed list is where the vet meets this food again.
       return `${h(c.label)} (an allowed food)`
+    case 'new_food':
+      return `${h(c.label)} (a food first logged in this window)`
   }
 }
 
@@ -6261,7 +8341,39 @@ function legibleReadCount(n: number): string {
 }
 
 /** Vomit characteristics (§3.6) — assessed denominators + present-only blood/foreign. */
-function vomitCharacteristics(snap: ReportSnapshot): string {
+/**
+ * CUL-2390 instance 2 — the not-a-clearance caveat beside a PRESENT finding. One finding shown
+ * (foreign material, say) used to drop the caveat for the other (blood), even with most incidents
+ * unread. The sentence is scoped to what is not listed, so it never asserts an absence and never
+ * becomes a "0 of N"; its reasons are the nothing-seen branch's, word for word.
+ */
+// The cold read on the first cut: a caveat naming only bleeding left the OTHER finding (a foreign
+// body beside a blood flag, or blood beside a foreign-material flag) unguarded, and nothing tied it
+// to the incidents nobody read. So it covers every finding, and names the unread count when there is
+// one. A zero is never printed: "0 of 7 … no legible read" would put a "0 of" beside a finding.
+function notListedCaveat(unread: number, total: number, noun: string, reasons: string): string {
+  const unreadBit =
+    unread > 0
+      ? ` ${num(unread)} of ${num(total)} ${noun}${total === 1 ? '' : 's'} had no legible read.`
+      : ''
+  return `What is not listed here is <b>not</b> a clearance for any finding.${unreadBit} ${reasons}`
+}
+const vomitNotListedCaveat = (unread: number, total: number) =>
+  notListedCaveat(
+    unread,
+    total,
+    'incident',
+    'A photo cannot exclude bleeding or a swallowed object, digested (coffee-ground) blood photographs poorly, and these are AI reads.',
+  )
+const stoolNotListedCaveat = (unread: number, total: number) =>
+  notListedCaveat(
+    unread,
+    total,
+    'stool event',
+    'A photo cannot exclude bleeding or mucus, digested (melena) blood darkens the whole stool rather than showing as red, and these are AI reads. Fresh blood or dark tarry stool warrants a vet conversation regardless of a photo.',
+  )
+
+export function vomitCharacteristics(snap: ReportSnapshot, ptr: SectionPointers = V1_SECTION_POINTERS): string {
   const p = snap.vomitPhenotype
   if (!p) return ''
   const assessed = p.assessedCount
@@ -6290,6 +8402,9 @@ function vomitCharacteristics(snap: ReportSnapshot): string {
           }${h(contentsLabel(c))} &times;${p.contentsMix[c]}`,
       )
       .join('&nbsp;&middot;&nbsp; ')
+    // CUL-2412 instance 1: the bar spans the full width over the legible reads only, under a line
+    // that counts every incident. The key now names the bar's own population first.
+    keyHtml = `Contents, from ${assessed === 1 ? 'the one legible read' : `the ${num(assessed)} legible reads`}: ${keyHtml}`
   } else {
     mixHtml = `<div class="seg" style="flex:1;background:#c7c9ce;color:#16181d">no legible read yet</div>`
   }
@@ -6297,7 +8412,17 @@ function vomitCharacteristics(snap: ReportSnapshot): string {
   // Consistency: name the most-common deterministically (no average). On a TIE for the
   // top count, say so rather than picking one — asserting "most often foamy" when foamy
   // and watery are 2–2 is a false majority (cold-read).
-  const consistBit = predominantBit(p.consistencyDistribution, 'Consistency, where legible,', (k) => k.replace(/_/g, ' '))
+  // CUL-2412 instance 3: a tally, every value with its count, never "most often X" (which dropped
+  // the minority reading a vet needs), over the field's own denominator (`distributionBit`'s rule).
+  // 'unsure' is the model declining to read the field, never a consistency (the colour tally drops it
+  // in report.ts); it is left out here and its read out of the denominator.
+  const consistDist = Object.fromEntries(Object.entries(p.consistencyDistribution).filter(([k]) => k !== 'unsure'))
+  const consistReads = Object.values(consistDist).reduce((a, b) => a + b, 0)
+  const consistBit = distributionBit(
+    consistDist,
+    `Consistency, from ${consistReads === 1 ? 'the one read' : `the ${num(consistReads)} reads`} where it was legible:`,
+    (k) => k.replace(/_/g, ' '),
+  )
 
   // COLOUR, TALLIED — the field the box was aggregating everything BUT (CUL-981). It sits here,
   // beside the blood caveat, because that is the sentence a clinician reads immediately before
@@ -6314,13 +8439,15 @@ function vomitCharacteristics(snap: ReportSnapshot): string {
   const noPhoto = p.totalIncidents - p.withAnalysis
   const stateBits: string[] = []
   if (p.states.uncertain) stateBits.push(`${p.states.uncertain} uncertain`)
-  if (p.states.failed) stateBits.push(`${p.states.failed} not legible`)
+  if (p.states.failed) stateBits.push(`${p.states.failed} not read (analysis did not complete)`)
   if (p.states.pending) stateBits.push(`${p.states.pending} still processing`)
-  if (noPhoto > 0) stateBits.push(`${noPhoto} without a photo`)
+  if (noPhoto > 0) stateBits.push(`${noPhoto} with no photo read on record`)
   const stateDisclosure = stateBits.length ? ` (${stateBits.join(', ')})` : ''
   const denom = `Across ${p.totalIncidents === 1 ? 'the' : 'all'} ${num(p.totalIncidents)} vomiting incident${
     p.totalIncidents === 1 ? '' : 's'
-  }; ${legibleReadCount(assessed)} a legible AI read${stateDisclosure}.${consistBit}${colourBit} Per-incident detail in appendix&nbsp;A.`
+  }; ${legibleReadCount(assessed)} a legible AI read${stateDisclosure}.${consistBit}${colourBit}${
+    ptr.eventLog === null ? '' : ` Per-incident detail in ${ptr.eventLog}.`
+  }`
 
   // COLLAPSE THE EMPTY BLOCK TO A LINE (B-502). With nothing photographed the section said
   // "no photo" three ways — a lead describing a read that never happened, a chart-shaped grey
@@ -6371,7 +8498,7 @@ function vomitCharacteristics(snap: ReportSnapshot): string {
         <span class="h">Present findings</span>
         ${lines.join('<br/>')}<br/>Shown because present. ${aiBadge()} ${
       blood.length > 0 || foreign.length > 0 ? 'These lead the flags for review above.' : ''
-    }
+    }<br/>${vomitNotListedCaveat(p.totalIncidents - assessed, p.totalIncidents)}
       </div>`
   }
 
@@ -6395,28 +8522,9 @@ function vomitCharacteristics(snap: ReportSnapshot): string {
 }
 
 /**
- * Predominant-category line with a tie-safe majority (mirrors vomitCharacteristics). Names the
- * single most-common entry, or says "no single predominant" on a tie — never asserts a false
- * majority. `label` maps the enum key to display text. Empty distribution ⇒ ''.
- */
-function predominantBit(
-  dist: Record<string, number>,
-  lead: string,
-  label: (k: string) => string,
-): string {
-  const entries = Object.entries(dist).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-  if (entries.length === 0) return ''
-  const maxN = entries[0][1]
-  const tied = entries.filter(([, n]) => n === maxN).map(([k]) => label(k))
-  return tied.length === 1
-    ? ` ${lead} was most often ${h(tied[0])}.`
-    : ` ${lead} had no single predominant reading (${h(tied.slice(0, 3).join(', '))}).`
-}
-
-/**
  * The same distribution, TALLIED rather than ranked — `lead: a ×6 · b ×1 · c ×1.`
  *
- * WHY NOT `predominantBit` (CUL-981). Its sibling above states a majority, which is a claim about
+ * WHY NOT A MAJORITY LINE (CUL-981; the stool and consistency lines followed, CUL-2412). A modal line states a majority, which is a claim about
  * which reading dominates; the colour tally is explicitly forbidden from ranking, interpreting or
  * flagging, and "was most often tan" is a ranking with the other three readings deleted. A vet
  * reaching for colour after the blood caveat wants the whole spread — one green in nine is the
@@ -6443,7 +8551,7 @@ function distributionBit(dist: Record<string, number>, lead: string, label: (k: 
  * the four-state denominator disclosure (§5.10). Mucus is surfaced but framed as monitor-tier, not
  * an escalation (D5). When no stool photo was read, the pre-AI-source limitation note stands.
  */
-function stoolCharacteristics(snap: ReportSnapshot): string {
+export function stoolCharacteristics(snap: ReportSnapshot, ptr: SectionPointers = V1_SECTION_POINTERS): string {
   const st: StoolCharacteristics | null = snap.stool
   if (!st) return ''
   const allCats = [
@@ -6456,7 +8564,18 @@ function stoolCharacteristics(snap: ReportSnapshot): string {
   // with no second part, which three cold-read lenses each named. One category prints as its
   // count line; the swatch goes with the bar it keyed.
   const single = cats.length === 1
-  const barHtml = single
+  // CUL-2390 instance 3 — A SHARE NEEDS A COUNTED DENOMINATOR. Normal stools are logged now and
+  // then, so "Normal ×7 · Loose ×5" from 12 logs in 30 days drew a bar that read as "mostly
+  // formed" when it is a share of LOGS, not of stools passed. Below one normal stool a day across
+  // the window the bar goes and the two numbers print as counts, with the reason beside them. The
+  // adversarial pass found the floor alone still drew a 60 / 40 bar from normal logs bunched onto
+  // 12 of 30 days, so any day with no log at all also drops it: a share is drawn only when every
+  // day carries some log (of any kind; `loggedDays` is not a stool-day count, so stools bunched
+  // onto some of those days can still draw a bar, which errs toward a larger loose share) and the
+  // normal logs reach one a day. Both conditions only remove the bar.
+  const countsOnly = st.normalCount < st.windowDays || st.loggedDays < st.windowDays
+  const noBar = single || countsOnly
+  const barHtml = noBar
     ? ''
     : `<div class="barmix">${cats
         .map((c) => `<div class="seg" style="flex:${c.n};background:${c.bg}">${c.n}</div>`)
@@ -6477,8 +8596,11 @@ function stoolCharacteristics(snap: ReportSnapshot): string {
     thinLead +
     allCats
       .filter((c) => !(thinStool && c.n === 0))
-      .map((c) => `${single ? '' : `<span class="sw" style="background:${c.bg}"></span>`}${c.label} &times;${c.n}`)
-      .join('&nbsp;&middot;&nbsp; ')
+      .map((c) => `${noBar ? '' : `<span class="sw" style="background:${c.bg}"></span>`}${c.label} &times;${c.n}`)
+      .join('&nbsp;&middot;&nbsp; ') +
+    (countsOnly && st.total > 0
+      ? '<br/>Normal stools are logged now and then, so a count here is a count of logs, not a share of stools passed.'
+      : '')
 
   // CUL-1658 (FAB PR-29c) — the day a normal stool got its own shortcut in the owner's fan, when
   // it reaches into the window. Easier logging moves what gets RECORDED, not what the pet did, so
@@ -6513,7 +8635,7 @@ function stoolCharacteristics(snap: ReportSnapshot): string {
     : ns.kind === 'on'
     ? `<br/><b>Logging changed on ${nsDay(ns.at)}:</b> the owner's app added a dedicated normal-stool entry, so normal stools before that date are under-recorded and the normal to loose ratio is not comparable across it.${splitLine(nsDay(ns.at), ns.split)}${shortcutTail}`
     : ns.kind === 'since'
-    ? `<br/><b>Logging changed ${ns.exact ? 'on' : 'by'} ${nsDay(ns.at)}, before this window:</b> the owner's app added a dedicated normal-stool entry. Within this window the counts are comparable; against a report covering any period before ${nsDay(ns.at)}, which under-records normal stools, the normal share here will look better from the change alone.${shortcutTail}`
+    ? `<br/><b>Logging changed ${ns.exact ? 'on' : 'by'} ${nsDay(ns.at)}, before this window:</b> the owner's app added a dedicated normal-stool entry. Within this window the counts are comparable; against a report covering any period before ${nsDay(ns.at)}, which under-records normal stools, the normal ${countsOnly ? 'count' : 'share'} here will look better from the change alone.${shortcutTail}`
     : ns.kind === 'between'
     ? `<br/><b>Logging changed between ${nsDay(ns.from)} and ${nsDay(ns.to)}:</b> the owner's app added a dedicated normal-stool entry in that span (the phone's and the server's clocks disagree on the day), so normal stools before it are under-recorded and the normal to loose ratio is not comparable across it.${shortcutTail}`
     : ns.kind === 'by'
@@ -6523,9 +8645,10 @@ function stoolCharacteristics(snap: ReportSnapshot): string {
     : `<br/><b>Logging change not checked:</b> whether the owner's app added a dedicated normal-stool entry during this window could not be read, so the normal to loose ratio may shift for that reason. If it did, a fall in loose stools may partly reflect borderline stools now logged as normal.`
 
   const ai = st.ai
-  const aiTag = ai
-    ? '<span class="aitag">Automated photo analysis &middot; owner-reviewable</span>'
-    : `<span class="aside">${num(st.total)} stool event${st.total === 1 ? '' : 's'} · owner-described</span>`
+  // CUL-2412 instance 2: the heading is the owner-logged bar's, so it always says owner-described.
+  // The AI badge used to replace it whenever any stool photo was read, which put the owner's own
+  // normal / loose counts under "Automated photo analysis". The badge now heads the photo-read line.
+  const aiTag = `<span class="aside">${num(st.total)} stool event${st.total === 1 ? '' : 's'} · owner-described</span>`
 
   // The right-hand column: present-only blood/mucus when a photo was read; else the pre-AI limitation.
   let sideHtml: string
@@ -6569,35 +8692,51 @@ function stoolCharacteristics(snap: ReportSnapshot): string {
     }
     if (ai.mucusPresent.length > 0) {
       const dates = ai.mucusPresent.map((m) => fmtLocalDay(m.occurredAt, snap.timezone)).join(', ')
-      // D5: mucus alone is monitor-tier — surfaced, never dropped, never framed as an escalation.
+      // Surfaced, never dropped, present-only, and never glossed (CUL-2390, PM ruling (a),
+      // 2026-11-02, superseding D5's "common and often benign" framing for this sentence): one
+      // unconfirmed AI read cannot carry a reassurance, and the mucus can sit days before a
+      // fresh-blood read in a large-bowel picture. Not bolded as a red flag either; the line
+      // says only what the record shows.
       lines.push(
         `<b>Mucus — ${num(ai.mucusPresent.length)} incident${
           ai.mucusPresent.length === 1 ? '' : 's'
-        }:</b> ${h(dates)}. Common and often benign on its own; shown because present.`,
+        }:</b> ${h(dates)}. Shown because present.`,
       )
     }
+    // CUL-2390 instance 2: a present finding is not a clearance for the rest. With mucus shown
+    // and most photos unread, nothing said blood was not excluded; the nothing-seen branch's
+    // caveat now prints here too, scoped to what is not listed (never "not seen", never "0 of N").
     sideHtml = `
       <div class="present">
         <span class="h">Present findings</span>
-        ${lines.join('<br/>')}<br/>${aiBadge()}
+        ${lines.join('<br/>')}<br/>${aiBadge()}<br/>${stoolNotListedCaveat(ai.totalIncidents - ai.assessedCount, ai.totalIncidents)}
       </div>`
   }
 
   // The automated descriptive line (Bristol + colour + four-state denominator), when a photo was read.
   let aiLine = ''
   if (ai) {
-    const bristolBit = predominantBit(ai.consistencyDistribution, 'Consistency, where legible,', (k) => BRISTOL_LABEL[k] ?? k.replace(/_/g, ' '))
-    const colourBit = predominantBit(ai.colourDistribution, 'Colour, where legible,', (k) => STOOL_COLOUR_LABEL[k] ?? k.replace(/_/g, ' '))
+    // CUL-2412 instances 3 and 4: every Bristol type and colour TALLIED with its count over the
+    // field's own reads (a modal "most often Type 6" hid the one Type 7, red-streaked stool), and the
+    // line counted over the PHOTOGRAPHED events, never "all 12 stool events": that pooled normal
+    // and loose logs into one denominator under a counts-only line, inviting a share.
+    const tally = (dist: Record<string, number>, field: string, label: (k: string) => string): string => {
+      const reads = Object.values(dist).reduce((a, b) => a + b, 0)
+      return distributionBit(dist, `${field}, from ${reads === 1 ? 'the one read' : `the ${num(reads)} reads`} where it was legible:`, label)
+    }
+    const bristolBit = tally(ai.consistencyDistribution, 'Consistency', (k) => BRISTOL_LABEL[k] ?? k.replace(/_/g, ' '))
+    const colourBit = tally(ai.colourDistribution, 'Colour', (k) => STOOL_COLOUR_LABEL[k] ?? k.replace(/_/g, ' '))
     const noPhoto = ai.totalIncidents - ai.withAnalysis
     const stateBits: string[] = []
     if (ai.states.uncertain) stateBits.push(`${ai.states.uncertain} uncertain`)
-    if (ai.states.failed) stateBits.push(`${ai.states.failed} not legible`)
+    if (ai.states.failed) stateBits.push(`${ai.states.failed} not read (analysis did not complete)`)
     if (ai.states.pending) stateBits.push(`${ai.states.pending} still processing`)
-    if (noPhoto > 0) stateBits.push(`${noPhoto} without a photo`)
     const stateDisclosure = stateBits.length ? ` (${stateBits.join(', ')})` : ''
-    aiLine = `<br/>Across ${ai.totalIncidents === 1 ? 'the' : 'all'} ${num(ai.totalIncidents)} stool event${
-      ai.totalIncidents === 1 ? '' : 's'
-    }; ${legibleReadCount(ai.assessedCount)} a legible AI read${stateDisclosure}.${bristolBit}${colourBit} Bristol type is the AI's read of the photo, for the owner to confirm; it is not a diagnosis.`
+    aiLine = `<br/><span class="aitag">Automated photo analysis &middot; owner-reviewable</span> Photo reads cover ${num(ai.withAnalysis)} of the ${num(
+      ai.totalIncidents,
+    )} stool event${ai.totalIncidents === 1 ? '' : 's'}${noPhoto > 0 ? ` (${num(noPhoto)} with no photo read on record)` : ''}; of those, ${legibleReadCount(
+      ai.assessedCount,
+    )} a legible AI read${stateDisclosure}.${bristolBit}${colourBit} Bristol type is the AI's read of the photo, for the owner to confirm; it is not a diagnosis.`
   }
 
   return `
@@ -6618,7 +8757,11 @@ function stoolCharacteristics(snap: ReportSnapshot): string {
           st.windowDays,
         )} days, so a stool on those days is not in this count`
       : ''
-  }. Loose-stool events are itemised in the symptom log (appendix&nbsp;A); normal stools are counted from the owner's logs, not itemised.${aiLine}</div>
+  }.${
+    ptr.eventLog === null
+      ? ' Normal stools are counted from the owner\'s logs, not itemised.'
+      : ` Loose-stool events are itemised in the symptom log (${ptr.eventLog}); normal stools are counted from the owner's logs, not itemised.`
+  }${aiLine}</div>
       </div>
       ${sideHtml}
     </div>
@@ -6643,7 +8786,7 @@ function distinctLabels(items: ReadonlyArray<{ label: string | null }>, cap: num
 }
 
 /** Diet, feeding, medications & supplements (§3.8) — B-040, B-102, B-117, timing. */
-function dietMeds(snap: ReportSnapshot): string {
+export function dietMeds(snap: ReportSnapshot): string {
   const d: DietSummary = snap.diet
   const left: string[] = []
   const right: string[] = []
@@ -6682,9 +8825,13 @@ function dietMeds(snap: ReportSnapshot): string {
       // so a vet following it to see what else the chew carries lands on a table the
       // chew is not in. An allowed-list treat's set is in appendix C, with its rung.
       contamBits.push(
-        `${h(c.food.label)}, on the allowed list, also lists ${h(
-          proteinList(c.extraProteins.map(capProtein)),
-        )} (its full set is in appendix&nbsp;C).`,
+        c.measuredAgainst === 'trial'
+          ? `${h(c.food.label)}, on the allowed list, lists ${h(
+              proteinList(c.extraProteins.map(capProtein)),
+            )}, which the trial diet does not (its full set is in appendix&nbsp;C).`
+          : `${h(c.food.label)}, on the allowed list, also lists ${h(
+              proteinList(c.extraProteins.map(capProtein)),
+            )} (its full set is in appendix&nbsp;C).`,
       )
     }
     const freeFedOff = breach.freeFed
@@ -6986,14 +9133,17 @@ function dietMeds(snap: ReportSnapshot): string {
   for (const m of supps) {
     right.push(
       kv(
-        'Supplement',
+        'Entered as a supplement',
         // "a concurrent intervention over this window" is self-contained; the old copy claimed
         // "named in the trend note above," but that note only renders when symptom events exist
         // (else it points at nothing) — adversarial finding A1 sibling. The note DOES name every
         // overlapping supplement now, so the phrasing holds when it renders without asserting it.
         `${h(m.drugName)}${m.scheduleNotes ? ` &middot; ${h(m.scheduleNotes)}` : ''} &middot; started ${h(
           fmtDay(m.startedAt),
-        )} (owner-reported, OTC) — a concurrent change over this window.`,
+        )} (owner-reported, OTC)${
+          // CUL-2770 — a supplement started from a call names it too (pass 1 residual 4).
+          m.sourceContact ? `, ${courseSourceClause(m.sourceContact)}` : ''
+        } — a concurrent change over this window.`,
       ),
     )
   }
@@ -7012,6 +9162,74 @@ function dietMeds(snap: ReportSnapshot): string {
       mealsAppendixVisible(snap) ? ', medications &amp; meals: appendices A&ndash;E' : ' &amp; medications: appendices A&ndash;D'
     }.</p>
   </div>`
+}
+
+/**
+ * CUL-2770 — "started after the Nov 9 phone consult". The year rule is `courseSourceOf`'s
+ * (`stampYear`): outside the window, a window crossing a year, or a course from another year.
+ */
+function courseSourceClause(src: ContactSource): string {
+  return `started after the ${h(src.stampYear ? fmtDayYear(src.date) : fmtDay(src.date))} ${CONSULT_NOUN[src.channel]}`
+}
+
+/** A sentence from an owner-typed fragment: trimmed, with one closing full stop when it has none. */
+function asSentence(text: string): string {
+  return /[.!?]$/.test(text) ? h(text) : `${h(text)}.`
+}
+
+/** One row of the contacts list, as the plain-HTML fragment both layouts print. */
+export function vetContactRowHtml(r: VetContactRow, stampYear: boolean): string {
+  const lead = r.channel === 'in_clinic' ? 'Exam.' : 'Consult, no exam.'
+  const parts = [lead]
+  if (r.reason) parts.push(asSentence(r.reason))
+  if (r.channel === 'in_clinic') {
+    const who = [r.clinicName, r.vetName].filter((x): x is string => x !== null).map(h).join(', ')
+    if (who) parts.push(`${who}.`)
+  }
+  // Each name as stored, never re-cased (the record's spelling is the vet's own).
+  if (r.started.length > 0) parts.push(`Started: ${r.started.map(h).join(', ')}.`)
+  // Documents never render (Vet Files D14); the line says where they are instead.
+  if (r.hasDocuments) parts.push(`${DOCUMENTS_NOUN[r.channel]} on the owner&rsquo;s phone, not attached.`)
+  const day = stampYear ? fmtDayYear(r.date) : fmtDay(r.date)
+  return kv(h(day), `<b>${CHANNEL_KEY[r.channel]}</b> &middot; ${parts.join(' ')}`)
+}
+
+/**
+ * CUL-2770 (spec §4.7, F1) — "Vet contacts in this period": every exam, call, text and email inside
+ * the window, in date order. Empty when the flag is off (no block) or the window holds none, except
+ * that a short read says so: an empty list over a pull that did not finish is not "none".
+ */
+export function vetContactsSection(snap: ReportSnapshot): string {
+  const body = vetContactsBody(snap)
+  if (body === '') return ''
+  return `
+  <div class="sec">
+    <h2>${VET_CONTACTS_HEADING}</h2>
+    ${body}
+  </div>`
+}
+
+export const VET_CONTACTS_HEADING = 'Vet contacts in this period'
+
+/** The section's body without its heading: v2's Medications sheet prints it under its own. */
+export function vetContactsBody(snap: ReportSnapshot): string {
+  const b = snap.vetContacts
+  if (!b) return ''
+  if (b.rows.length === 0 && b.complete) return ''
+  const stampYear = snap.scope.startDate.slice(0, 4) !== snap.scope.endDate.slice(0, 4)
+  const rows = b.rows.map((r) => vetContactRowHtml(r, stampYear))
+  // Names what was short: a contact, a course it started, or the note that documents exist.
+  const shortWhat = [
+    snap.incompletePulls.includes('vet_contacts') ? 'a contact in this window' : null,
+    snap.incompletePulls.includes('medications') ? 'a course a contact started' : null,
+    snap.incompletePulls.includes('vet_documents') ? 'a note that the vet sent documents' : null,
+  ].filter((x): x is string => x !== null)
+  const short = b.complete
+    ? ''
+    : `<p class="ref">The vet contact record could not be read in full; ${
+        shortWhat.length > 0 ? joinList(shortWhat) : 'a contact in this window'
+      } may be missing.</p>`
+  return `<div class="kvcol">${rows.join('')}</div>${short}`
 }
 
 function kv(k: string, v: string): string {
@@ -7077,6 +9295,7 @@ function medicationLine(m: MedicationAdherence): string {
     m.dosesPerDay != null ? `${m.dosesPerDay}×/day` : 'as needed',
     m.indication ? `for ${h(m.indication)}` : null,
     regimenDates(m),
+    m.sourceContact ? courseSourceClause(m.sourceContact) : null,
   ]
     .filter(Boolean)
     .join(' &middot; ')
@@ -7129,7 +9348,7 @@ function medicationLine(m: MedicationAdherence): string {
             m.courseDays.given > 0 ? `, on ${courseDaysGiven(m, false)}` : `; ${courseDaysNoneGiven(m, false)}`
           }${courseDaysTail(m)}.${outsideCourseNote(m)} Other doses against this course in this window: ${extras.join(', ')}.`
 
-  return `${regimen}. ${adherenceClaim(m)}${dosingSpan(m)} ${windowClause}`
+  return `${regimen}. ${adherenceClaim(m)}${partialVehicleSentence(m)}${dosingSpan(m)} ${windowClause}`
 }
 
 /**
@@ -7223,12 +9442,30 @@ function dosingSpan(m: MedicationAdherence): string {
       : `(${num(n)} prescribed dose${n === 1 ? '' : 's'} at ${rate}×/day take${n === 1 ? 's' : ''} ${num(need)} day${
           need === 1 ? '' : 's'
         })`
+  // CUL-2443: A PACE THE SCHEDULE NOTE CONTRADICTS IS NOT THE YARDSTICK. "15 prescribed doses at
+  // 1×/day take 15 days" beside a note reading "every 24 hours for 10 days, then every 48 hours"
+  // made the course's undosed days read as missed. The arithmetic stays; the note is quoted
+  // beside any span with gaps, so the vet reads them against the schedule the owner entered.
+  const notes = m.scheduleNotes?.trim()
   if (given === 1) return ` That dose was administered on ${h(fmtDayYear(first))} ${needBit}.`
   const subject = `The ${num(given)} administered doses`
   if (days === 1) return ` ${subject} all fell on ${h(fmtDayYear(first))} ${needBit}.`
   const span = daysBetweenDayKeys(first, last) + 1
   if (days >= span) return ` ${subject} fell on all ${num(days)} days, ${h(fmtRange(first, last))} ${needBit}.`
-  return ` ${subject} fell on ${num(days)} of the ${num(span)} days ${h(fmtSpanFromTo(first, last))} ${needBit}.`
+  // Only a span with undosed days inside it needs the note beside it.
+  const schedule = notes ? ` ${scheduleNoteBit(notes)}` : ''
+  // CUL-2443: THE DENOMINATOR NAMES ITSELF. This span runs first dose to last dose, while the
+  // window clause beside it counts the course's recorded days ("15 of 21 days of the course"), so
+  // a bare "15 of the 20 days" read as a second, irreconcilable count of the same course.
+  return ` ${subject} fell on ${num(days)} of the ${num(span)} days from the first dose to the last, ${h(
+    fmtRange(first, last),
+  )} ${needBit}.${schedule}`
+}
+
+/** The owner's schedule note, quoted as theirs, beside a count of undosed days (CUL-2443). */
+function scheduleNoteBit(notes: string): string {
+  // Neutral on purpose: it neither calls the gaps missed doses nor excuses them as the schedule.
+  return `The schedule note reads &ldquo;${h(notes)}&rdquo;; read the days with no dose against it.`
 }
 
 /** "from Mon D to Mon D, YYYY" (one year) or "from Mon D, YYYY to Mon D, YYYY" — the year once per pair (C-19). */
@@ -7425,7 +9662,7 @@ function adherenceClaim(m: MedicationAdherence): string {
     const planned = m.prescribedDoses!
     return `Adherence: ${n} of ${num(planned)} prescribed dose${
       planned === 1 ? '' : 's'
-    } administered across the whole course.`
+    } administered across the whole course${partialClause(m)}.`
   }
   // No ratio is available, so the count is stated with the REASON the frame is absent — an empty
   // return with several causes makes the reader guess, and they guess "undertreated" (C-37).
@@ -7438,7 +9675,51 @@ function adherenceClaim(m: MedicationAdherence): string {
       : m.lifetimeDosesLogged > m.prescribedDoses
         ? `more than the ${num(m.prescribedDoses)} prescribed`
         : `course under way, ${num(m.prescribedDoses)} prescribed`
-  return `Adherence: ${n} dose${m.lifetimeDosesLogged === 1 ? '' : 's'} administered across the whole course; ${why}.`
+  return `Adherence: ${n} dose${m.lifetimeDosesLogged === 1 ? '' : 's'} administered across the whole course${partialClause(
+    m,
+  )}; ${why}.`
+}
+
+/**
+ * CUL-2529 instance 5 (QUIET) — the partial doses, joined to the meal each rode in and that meal's
+ * intake. Nyx's prednisolone read "15 of 15 … 11 of them partial" in a cat down 15%, with nothing
+ * saying the dosed food's intake was unrecorded: a vet could not tell an owner's split tablet from a
+ * cat leaving the dosed food. Absent on a stored copy: nothing, never a zero. The buckets partition
+ * the partial doses, so the sentence never names more doses than it counts.
+ */
+export function partialVehicleSentence(m: Pick<MedicationAdherence, 'partialDoseVehicles'>): string {
+  const v = m.partialDoseVehicles
+  if (!v || v.partial === 0) return ''
+  const doses = (n: number): string => `${num(n)} dose${n === 1 ? '' : 's'}`
+  const parts: string[] = []
+  if (v.inMeal > 0) {
+    const inner: string[] = []
+    if (v.unrated > 0) inner.push(`not recorded for ${num(v.unrated)}`)
+    for (const r of v.rated) inner.push(`rated &ldquo;${h(intakeLabel(r.rating).toLowerCase())}&rdquo; for ${num(r.n)}`)
+    const joined = inner.length === 1 ? inner[0] : `${inner.slice(0, -1).join(', ')} and ${inner[inner.length - 1]}`
+    parts.push(`${doses(v.inMeal)} given inside a meal or treat, whose intake was ${joined}`)
+  }
+  if (v.notPaired > 0) parts.push(`${doses(v.notPaired)} not logged with a meal`)
+  if (v.pairedUnread > 0) parts.push(`${doses(v.pairedUnread)} logged with a meal this report did not read`)
+  const unknownIntake = v.unrated + v.pairedUnread
+  // Below "ate most", the threshold the flag and appendix E use (`feedingWasFinished`).
+  const notFinished = v.rated.filter((r) => flagCountsUnfinished(r.rating)).reduce((a, r) => a + r.n, 0)
+  const why =
+    notFinished > 0 || unknownIntake > 0
+      ? ` A partial dose inside food that was ${
+          notFinished > 0 ? 'left unfinished' : v.unrated > 0 ? 'never rated' : 'not read by this report'
+        } may be the food going uneaten, not a smaller dose${
+          notFinished > 0 && unknownIntake > 0 ? '; where intake was not recorded, this record cannot tell the two apart' : ''
+        }.`
+      : ''
+  return ` <b>Of the ${doses(v.partial)} logged as partial:</b> ${parts.join('; ')}.${why}`
+}
+
+/** ", 11 of them partial" / "; 3 partial in this window" (CUL-2440, `partialOf`). */
+function partialClause(m: MedicationAdherence): string {
+  const p = partialOf(m)
+  if (!p) return ''
+  return p.wholeCourse ? `, ${num(p.n)} of them partial` : ` (${num(p.n)} partial in this window)`
 }
 
 /** Date range for an unlinked-dose group — "on Jul 10" for a single day, else "Jul 2 – Jul 10". */
@@ -7523,11 +9804,15 @@ function timingLine(c: CorrelationSummary, snap: ReportSnapshot): string {
     // Each count names its denominator and its window (cold read: "0 controls" alone could
     // not be read). A matched pair is one episode and its time-matched control window; each
     // arm counts the pairs where the protein fell in the window before it.
-    `${h(capProtein(e.protein))} ${e.proteins && e.proteins.length > 1 ? 'show' : 'shows'} an early association with ${h(
+    // CUL-2443: THE COUNTS, NOT A VERDICT. "Beef shows an early association with vomiting" led
+    // in bold as if it were a finding; the clause now states only what the record shows, and the
+    // status that governs it ("Not confirmed") is the one thing in bold, ahead of it.
+    `${h(capProtein(e.protein))} ${e.proteins && e.proteins.length > 1 ? 'were' : 'was'} in the ${num(
+      e.correlationWindowHours,
+    )}&nbsp;h before ${num(e.caseExposed)} of ${num(e.matchedPairs)} ${h(
       symptomLabel(e.symptomType).toLowerCase(),
-    )} (${h(capProtein(e.protein))} in the ${num(e.correlationWindowHours)}&nbsp;h before ${num(e.caseExposed)} of ${num(
-      e.matchedPairs,
-    )} episodes, vs ${num(e.controlExposed)} of ${num(e.matchedPairs)} matched control windows)`
+    )} episodes, vs ${num(e.controlExposed)} of ${num(e.matchedPairs)} matched control windows`
+  const EARLY_LEAD = '<b>Not confirmed, an early signal short of the established threshold:</b>'
   // A joint candidate caps at Early (§7 #4), so this is where it actually lands: the clause the
   // established branch keeps for it applies here first.
   const earlyJoint = earlies.some((e) => e.proteins && e.proteins.length > 1)
@@ -7543,7 +9828,7 @@ function timingLine(c: CorrelationSummary, snap: ReportSnapshot): string {
     )
     const earlyTail =
       earlies.length > 0
-        ? ` <b>${earlies.map(earlyClause).join('; and ')} &mdash; short of the established threshold, so not confirmed.</b>${earlyJoint}`
+        ? ` ${EARLY_LEAD} ${earlies.map(earlyClause).join('; and ')}.${earlyJoint}`
         : ''
     return `${established.map((e) => establishedSentence(e)).join(' ')}${earlyTail}`
   }
@@ -7595,7 +9880,7 @@ function timingLine(c: CorrelationSummary, snap: ReportSnapshot): string {
   // negative clause where a scan stops, ahead of the association it then names.
   const lead =
     earlies.length > 0
-      ? `<b>${earlies.map(earlyClause).join('; and ')} &mdash; short of the established threshold, so not confirmed; no food or protein reached that threshold over this window. Not a negative result.</b>`
+      ? `${EARLY_LEAD} ${earlies.map(earlyClause).join('; and ')}; no food or protein reached that threshold over this window. <b>Not a negative result.</b>`
       : `<b>No food or protein reached the established association threshold over this window</b> &mdash; not a negative result: a record this size cannot rule a food out.`
   return `${lead}${staple}${earlyJoint}${timingBit}`
 }
@@ -7658,7 +9943,7 @@ function footer(snap: ReportSnapshot, sectionLabel: string): string {
  * own guard never drift apart — the exact copy-paste-boolean drift class that produced round-2's
  * dangling-appendix bug (code-reviewer catch).
  */
-function mealsAppendixVisible(snap: ReportSnapshot): boolean {
+export function mealsAppendixVisible(snap: ReportSnapshot): boolean {
   return snap.diet.mealItems.length > 0 || snap.provenance.intakeLog.length > 0
 }
 
@@ -7887,10 +10172,10 @@ function mealsAppendixPointer(snap: ReportSnapshot): string {
  * "every photographed incident" claim never silently contradicts the analysis-scoped counts on
  * page 1 / Appendix A — vet-report-cold-read finding, PR 7).
  */
-function hasIncidentPhotos(snap: ReportSnapshot): boolean {
+export function hasIncidentPhotos(snap: ReportSnapshot): boolean {
   return snap.incidentPhotos.length > 0 || snap.incidentPhotosRemoved.length > 0
 }
-function photosAppendixLetter(snap: ReportSnapshot): string {
+export function photosAppendixLetter(snap: ReportSnapshot): string {
   return mealsAppendixVisible(snap) ? 'F' : 'E'
 }
 
@@ -7912,10 +10197,10 @@ function photosAppendixLetter(snap: ReportSnapshot): string {
  * the record, and because appending keeps every existing letter where a reader of an
  * earlier report expects it.
  */
-function hasNoticed(snap: ReportSnapshot): boolean {
+export function hasNoticed(snap: ReportSnapshot): boolean {
   return snap.noticed !== null && snap.noticed.days.length > 0
 }
-function noticedAppendixLetter(snap: ReportSnapshot): string {
+export function noticedAppendixLetter(snap: ReportSnapshot): string {
   if (hasIncidentPhotos(snap)) return mealsAppendixVisible(snap) ? 'G' : 'F'
   return mealsAppendixVisible(snap) ? 'F' : 'E'
 }
@@ -7940,7 +10225,7 @@ function appendixDivider(snap: ReportSnapshot): string {
   // position the only address it has.
   const medHistBit =
     snap.medicationHistory && snap.medicationHistory.entries.length > 0
-      ? ' &middot; medication history (lifetime) &mdash; un-lettered, immediately before D'
+      ? ' &middot; medication history (as far back as the record reads) &mdash; un-lettered, immediately before D'
       : ''
   return `
   <div class="divider">
@@ -7968,15 +10253,28 @@ function appendixDivider(snap: ReportSnapshot): string {
  * of them, including the witnessed ones: there the tag on a `seen` row is what makes the one
  * `est` row visible by contrast, which is what the July cold read valued about the column.
  */
-function allTimesWitnessed(snap: ReportSnapshot): boolean {
+export function allTimesWitnessed(snap: ReportSnapshot): boolean {
   const log = snap.provenance.symptomLog
   return log.length > 0 && log.every((e) => timeConfidence(e) === 'seen')
 }
 
-function appendixA(snap: ReportSnapshot): string {
+/**
+ * Appendix A's parts, so v2's event log sheet (VR2-14) prints the same sentences and the same table
+ * under its own heading. `appendixA` composes them into v1's page, byte for byte as before.
+ */
+export interface EventLogParts {
+  /** The preamble: occurred vs logged, the time-confidence gloss, the uncategorised count. */
+  subHtml: string
+  /** The table of every symptom event in the window. */
+  tableHtml: string
+  /** "Why a range and not a time", the closing note. */
+  noteHtml: string
+}
+
+export function eventLogParts(snap: ReportSnapshot, stateWords = false): EventLogParts {
   const uniformSeen = allTimesWitnessed(snap)
   const rows = snap.provenance.symptomLog
-    .map((e) => symptomLogRow(e, snap.timezone, uniformSeen))
+    .map((e) => symptomLogRow(e, snap.timezone, uniformSeen, stateWords))
     .join('')
   const count = snap.provenance.symptomLog.length
   // Counted over the rows below with the predicate that tags them (`timeConfidence`), never
@@ -8031,12 +10329,8 @@ function appendixA(snap: ReportSnapshot): string {
           uncat === 1 ? 'for it' : 'for them'
         } is in the Culprit app.`
       : ''
-  return `
-<section class="page">
-  ${appendixDivider(snap)}
-  <p class="appx-title serif">Appendix A — Symptom event log</p>
-  <p class="appx-sub">Every symptom event in the window, in order. &ldquo;Occurred&rdquo; is the owner's best account of when it happened; for events found later it is a time range, not the time it was noticed. &ldquo;Logged&rdquo; is when the owner recorded it, and carries a date whenever that fell on a different day from the event; a gap between the two is expected and is itself information, since the longer it is, the more of the reported time is recall.${estBit}${glossBit}${uncatBit} For photographed incidents the automated photo-analysis fields are shown beneath the note (owner-reviewable).</p>
-  <table>
+  const subHtml = `Every symptom event in the window, in order. &ldquo;Occurred&rdquo; is the owner's best account of when it happened; for events found later it is a time range, not the time it was noticed. &ldquo;Logged&rdquo; is when the owner recorded it, and carries a date whenever that fell on a different day from the event; a gap between the two is expected and is itself information, since the longer it is, the more of the reported time is recall.${estBit}${glossBit}${uncatBit} For photographed incidents the automated photo-analysis fields are shown beneath the note (owner-reviewable).`
+  const tableHtml = `<table>
     <caption>${num(count)} symptom event${count === 1 ? '' : 's'} &middot; ${h(fmtRange(snap.scope.startDate, snap.scope.endDate))}</caption>
     <thead>
       <tr>
@@ -8048,9 +10342,21 @@ function appendixA(snap: ReportSnapshot): string {
       </tr>
     </thead>
     <tbody>${rows || `<tr><td colspan="5">No symptom events in this window.</td></tr>`}</tbody>
-  </table>
+  </table>`
+  const noteHtml = `<b>Why a range and not a time:</b> an event found at 07:44 but occurring around 04:00 changes the interval from the prior meal from minutes to hours — a clinically different picture. Where the owner did not witness the event, the window it occurred in is shown, not the time it was noticed. Photo findings are Culprit's read of the owner's photo, owner-reviewable; they never carry a diagnosis or a single-incident verdict (that stays in the app, off this report).`
+  return { subHtml, tableHtml, noteHtml }
+}
+
+function appendixA(snap: ReportSnapshot): string {
+  const { subHtml, tableHtml, noteHtml } = eventLogParts(snap)
+  return `
+<section class="page">
+  ${appendixDivider(snap)}
+  <p class="appx-title serif">Appendix A — Symptom event log</p>
+  <p class="appx-sub">${subHtml}</p>
+  ${tableHtml}
   ${sectionTail(
-    `<p class="note" style="margin-top:9px"><b>Why a range and not a time:</b> an event found at 07:44 but occurring around 04:00 changes the interval from the prior meal from minutes to hours — a clinically different picture. Where the owner did not witness the event, the window it occurred in is shown, not the time it was noticed. Photo findings are Culprit's read of the owner's photo, owner-reviewable; they never carry a diagnosis or a single-incident verdict (that stays in the app, off this report).</p>`,
+    `<p class="note" style="margin-top:9px">${noteHtml}</p>`,
     footer(snap, 'Appendix A — event log'),
   )}
 </section>`
@@ -8060,45 +10366,78 @@ function appendixA(snap: ReportSnapshot): string {
  * The owner-reviewable, PRESENT-only photo-analysis fields as one inline string — shared by
  * Appendix A's symptom log AND Appendix E's incident-photo caption, so the two can never phrase the
  * same read differently. Completed → colour · contents · consistency · (present-only) blood/foreign;
- * a non-completed state → the honest "not clear enough to read" (never a positive "no", §5.9).
+ * a failed read → "photo not read", an uncertain one → "findings not shown" (CUL-2416); a pending one → "still processing" (never a
+ * positive "no", §5.9).
  * Returns '' when there is no phenotype. NEVER an n=1 verdict/recommendation.
  */
-function phenotypeFieldBits(ph: SymptomLogPhenotype | null): string {
+function phenotypeFieldBits(ph: SymptomLogPhenotype | null, stateWords = false): string {
   if (!ph) return ''
   if (ph.status === 'completed') {
     // PRESENT-only (§5.9): render blood/foreign/mucus ONLY when present; silence otherwise.
-    const bits =
-      ph.kind === 'stool'
+    const bits = [
+      ...(ph.kind === 'stool'
         ? [
             ph.bristol ? `consistency ${h(BRISTOL_LABEL[ph.bristol] ?? ph.bristol.replace(/_/g, ' '))}` : null,
             ph.stoolColour ? `colour ${h(STOOL_COLOUR_LABEL[ph.stoolColour] ?? ph.stoolColour.replace(/_/g, ' '))}` : null,
-            ph.stoolBlood
-              ? `<b>blood ${
-                  ph.stoolBlood === 'fresh_red'
-                    ? 'possible fresh red (haematochezia)'
-                    : ph.stoolBlood === 'dark_tarry'
-                    ? 'possible black/tarry (melena)'
-                    : 'possible (subtype unread)'
-                } (AI, unconfirmed)</b>`
-              : null,
-            // Mucus is monitor-tier (D5) — surfaced, present-only, but NOT bolded like a red flag.
-            ph.mucusPresent ? `mucus present (AI, unconfirmed)` : null,
-          ].filter(Boolean)
+          ]
         : [
             ph.colour ? `colour ${h(ph.colour)}` : null,
             ph.contentsCategory ? `contents ${h(contentsLabel(ph.contentsCategory).toLowerCase())}` : null,
             ph.consistency ? `consistency ${h(ph.consistency.replace(/_/g, ' '))}` : null,
-            ph.bloodPresent ? `<b>blood ${ph.bloodPresent === 'fresh_red' ? 'possible fresh red' : 'possible coffee-ground'} (AI, unconfirmed)</b>` : null,
-            ph.foreignPresent ? `<b>foreign material possible (AI, unconfirmed)${ph.foreignNote ? ` — ${h(ph.foreignNote)}` : ''}</b>` : null,
-          ].filter(Boolean)
-    return bits.join(' &middot; ')
+          ]
+      ).filter((x): x is string => x !== null),
+      // Mucus is monitor-tier (D5): surfaced, present-only, not bolded like a red flag.
+      ...presentFlagBits(ph),
+    ]
+    // v2's event log names every read's state in words, completed included (spec §6.1, GAP-32):
+    // a completed read with no present field otherwise prints "Photo:" and nothing, which a
+    // reader cannot tell from a read that never ran. v1 keeps its own row.
+    return (stateWords ? ['read completed', ...bits] : bits).join(' &middot; ')
   }
-  const stateWord =
-    ph.status === 'failed' ? 'present but not legible' : ph.status === 'uncertain' ? 'read uncertain' : 'still processing'
-  return `${h(stateWord)} — not clear enough to read`
+  // CUL-2390 instance 4: a pending read was never read, so "not clear enough to read" told a vet
+  // there was nothing worth asking to see. Pending says pending, anchored to the report so a vet
+  // does not wait on a read that may never come; failed and uncertain were read
+  // and keep the legibility wording.
+  // CUL-2416: uncertain and failed shared "not clear enough to read", so a hedged read (which may
+  // have hinted at blood) read the same as no read, and "present" read as "finding present". Each
+  // now says what happened to that photo, and both send the vet to the photo itself.
+  //
+  // A PRESENT red flag still prints first (adversarial pass 1, QUIET, pre-existing): the bout's
+  // blood / foreign / mucus flags are unioned over every member, so the band could say "Possible
+  // blood, Oct 11" while this row, its own source, said only "findings not shown".
+  const present = presentFlagBits(ph)
+  const lead = present.length > 0 ? `${present.join(' &middot; ')} &middot; ` : ''
+  if (ph.status === 'failed') return `${lead}photo not read (the analysis did not complete); ask to see the photo`
+  if (ph.status === 'uncertain') return `${lead}read uncertain, findings not shown; ask to see the photo`
+  return `${lead}still processing — not read as of this report`
 }
 
-function symptomLogRow(e: SymptomLogEntry, tz: string | null, uniformSeen = false): string {
+/** The PRESENT-only red flags a phenotype carries (§5.9), whatever its read state. */
+function presentFlagBits(ph: SymptomLogPhenotype): string[] {
+  const out: string[] = []
+  if (ph.kind === 'stool') {
+    if (ph.stoolBlood)
+      out.push(
+        `<b>blood ${
+          ph.stoolBlood === 'fresh_red'
+            ? 'possible fresh red (haematochezia)'
+            : ph.stoolBlood === 'dark_tarry'
+              ? 'possible black/tarry (melena)'
+              : 'possible (subtype unread)'
+        } (AI, unconfirmed)</b>`,
+      )
+    if (ph.mucusPresent) out.push('mucus present (AI, unconfirmed)')
+  } else {
+    if (ph.bloodPresent) out.push(`<b>blood ${ph.bloodPresent === 'fresh_red' ? 'possible fresh red' : 'possible coffee-ground'} (AI, unconfirmed)</b>`)
+    if (ph.foreignPresent) out.push(`<b>foreign material possible (AI, unconfirmed)${ph.foreignNote ? ` — ${h(ph.foreignNote)}` : ''}</b>`)
+  }
+  return out
+}
+
+/** The incident types the owner can photograph for a read (vomit, stool); a cough row has none. */
+const PHOTO_BEARING_TYPES: ReadonlySet<string> = new Set(['vomit', 'stool_normal', 'diarrhea'])
+
+function symptomLogRow(e: SymptomLogEntry, tz: string | null, uniformSeen = false, stateWords = false): string {
   const dateCell = fmtLocalDay(e.occurredAt, tz)
   const occCell = occurredCell(e, tz, uniformSeen)
   const logged = loggedCell(e, tz)
@@ -8109,7 +10448,19 @@ function symptomLogRow(e: SymptomLogEntry, tz: string | null, uniformSeen = fals
     // over a photo that no longer exists. Said HERE, beside the findings it qualifies,
     // rather than only as a count on the photos sheet: the findings are what a vet acts on.
     const gone = e.photoRemoved ? ` <span class="conf">photo no longer retained</span>` : ''
-    noteCell += `<span class="fields"><b>Photo:</b> ${phenotypeFieldBits(e.phenotype)}${gone}</span>`
+    noteCell += `<span class="fields"><b>Photo:</b> ${phenotypeFieldBits(e.phenotype, stateWords)}${gone}</span>`
+  } else if (PHOTO_BEARING_TYPES.has(e.type)) {
+    // CUL-2442: a vomit or stool row with no read printed a bare dash, which a vet cannot tell from
+    // a read gone missing. Said in words, like every read state above; beside a note too, since a
+    // note alone says nothing about a photo. `photoAttached` absent (an older snapshot) says the
+    // record cannot tell, never "no photo".
+    const said =
+      e.photoAttached === true
+        ? 'photo attached, no read on record'
+        : e.photoAttached === false
+          ? 'no photo'
+          : 'no photo read'
+    noteCell += `<span class="fields"><b>Photo:</b> ${said}</span>`
   }
   return `<tr><td class="num">${h(dateCell)}</td><td>${h(symptomLabel(e.type))}</td><td>${occCell}${dup}</td><td class="num">${h(
     logged,
@@ -8188,7 +10539,9 @@ function loggedCell(e: SymptomLogEntry, tz: string | null): string {
  *                cell already said (CUL-634)
  *   unspecified  logged before B-010, no confidence recorded
  */
-function timeConfidence(e: SymptomLogEntry): 'seen' | 'est' | 'range' | 'bound' | 'unspecified' {
+export function timeConfidence(
+  e: Pick<SymptomLogEntry, 'occurredAtConfidence' | 'occurredAtEarliest' | 'occurredAtLatest'>,
+): 'seen' | 'est' | 'range' | 'bound' | 'unspecified' {
   const conf = e.occurredAtConfidence
   if (conf === 'window') {
     if (e.occurredAtEarliest && e.occurredAtLatest) return 'range'
@@ -8249,6 +10602,16 @@ function occurredCell(e: SymptomLogEntry, tz: string | null, uniformSeen = false
  * a report with no logged meals runs A–D with no gap (a hardcoded "F" read as a missing page on
  * the first real artifact).
  */
+/** Appendix E's opening paragraph, shared with v2's intake sheet (CUL-2293); only the pointer to
+ *  the free-fed and treat appendices varies, and with none printed that clause is left out whole. */
+export function mealsIntroHtml(ptr: SectionPointers = V1_SECTION_POINTERS): string {
+  const listed =
+    ptr.freeFedAndTreats === null
+      ? 'A food logged as a meal is listed here even where its format also counts it as a treat or as human food.'
+      : `${ptr.freeFedAndTreats}; a food logged as a meal is listed here even where its format also counts it as a treat or as human food.`
+  return `The meals the owner logged in this window: the foods fed as discrete meals. ${listed} &ldquo;Intake&rdquo; is what the owner recorded after each meal; a declined or barely-touched meal is a possible health signal, never &ldquo;picky.&rdquo; A meal logged with no intake recorded is counted and shown as &ldquo;not recorded&rdquo;: its intake is unknown, neither eaten nor refused. Free-fed food is not directly observed and is not rated, so it does not appear here. Meals are grouped by food below; the time of each individual meal is in the Culprit app.`
+}
+
 function mealsAppendix(snap: ReportSnapshot): string {
   const items = snap.diet.mealItems
   const log: IntakeLogEntry[] = snap.provenance.intakeLog
@@ -8266,7 +10629,7 @@ function mealsAppendix(snap: ReportSnapshot): string {
   return `
 <section class="page">
   <p class="appx-title serif">Appendix E — Meals &amp; intake</p>
-  <p class="appx-sub">The meals the owner logged in this window: the foods fed as discrete meals. Free-fed food is in appendix&nbsp;B and treats in appendix&nbsp;C; a food logged as a meal is listed here even where its format also counts it as a treat or as human food. &ldquo;Intake&rdquo; is what the owner recorded after each meal; a declined or barely-touched meal is a possible health signal, never &ldquo;picky.&rdquo; A meal logged with no intake recorded is counted and shown as &ldquo;not recorded&rdquo;: its intake is unknown, neither eaten nor refused. Free-fed food is not directly observed and is not rated, so it does not appear here. Meals are grouped by food below; the time of each individual meal is in the Culprit app.</p>
+  <p class="appx-sub">${mealsIntroHtml()}</p>
   ${
     // The intake table can be a sheet tall, so it is never the anchor: measured on the
     // `refused` fixture, wrapping it whole pushed it to a fresh sheet and cost a page. Its
@@ -8274,8 +10637,94 @@ function mealsAppendix(snap: ReportSnapshot): string {
     // table (a few rows) does.
     log.length > 0 ? mealItemsBlock : sectionTail(mealItemsBlock, foot)
   }
-  ${log.length > 0 ? intakeDetailTable(snap, log, foot) : ''}
+  ${log.length > 0 ? intakeDetailTable(snap, log, foot) : trialDietRatingsBlock(snap, [])}
 </section>`
+}
+
+/** The narrow Diet-not-eaten flag's refusal fact, when one leads the band (CUL-2529). */
+function narrowTrialRefusal(snap: ReportSnapshot): { refused: number; rated: number } | null {
+  for (const f of snap.safetyFlags) {
+    if (f.kind !== 'trial_diet_refusal' || !f.refusal || f.refusal.population === 'meal_record') continue
+    return { refused: f.refusal.refusedFeedings, rated: f.refusal.ratedFeedings }
+  }
+  return null
+}
+
+/** Below "ate most": the flag's unfinished threshold (`feedingWasFinished` reads most/all as finished). */
+function flagCountsUnfinished(r: string): boolean {
+  const k = r.trim().toLowerCase()
+  return k !== 'all' && k !== 'most'
+}
+
+/**
+ * CUL-2529 instance 7 (QUIET) — THE FLAG'S POPULATION, TRACEABLE. "2 of 4 rated feedings carrying the
+ * trial diet" pointed at this appendix, whose intake table lists meals only: Nyx's two treat ratings
+ * (Sep 28, and Oct 8, one of the two unfinished) appeared nowhere. This lists the rated trial-diet
+ * feedings the table above does not show, and says how the two add up to the flag's count, or that
+ * they do not (different spans), never hiding the gap. Printed only beside a narrow Diet-not-eaten
+ * flag; part of the shared intake table, so v2's reprint carries it too.
+ */
+function trialDietRatingsBlock(snap: ReportSnapshot, log: readonly IntakeLogEntry[]): string {
+  const fact = narrowTrialRefusal(snap)
+  const all = snap.provenance.trialDietRatings
+  if (!fact || !all || all.length === 0) return ''
+  const shown = new Set(log.map((e) => e.eventId))
+  const extra = all.filter((r) => !shown.has(r.eventId))
+  if (extra.length === 0) return ''
+  const tz = snap.timezone
+  const inTable = all.length - extra.length
+  const unfinished = all.filter((r) => flagCountsUnfinished(r.intakeRating)).length
+  const reconciles = all.length === fact.rated && unfinished === fact.refused
+  const body = extra
+    .map((r) => {
+      const cell = flagCountsUnfinished(r.intakeRating)
+        ? `<b>${h(intakeLabel(r.intakeRating))}</b>`
+        : h(intakeLabel(r.intakeRating))
+      return `<tr><td class="num">${h(fmtLocalDay(r.occurredAt, tz))}</td><td class="num">${h(
+        fmtLocalTime(r.occurredAt, tz),
+      )}</td><td>${r.foodLabel ? h(r.foodLabel) : '&mdash;'}${r.isTreat ? ' <span class="conf">treat</span>' : ''}</td><td>${cell}</td></tr>`
+    })
+    .join('')
+  const sum = inTable > 0
+    ? `With the ${num(inTable)} trial-diet ${inTable === 1 ? 'meal' : 'meals'} in the table above, these are`
+    : 'These are'
+  const note = reconciles
+    ? `${sum} the ${num(fact.rated)} rated feedings behind the Diet not eaten flag; it counts the ${num(
+        fact.refused,
+      )} rated below &ldquo;ate most&rdquo; (${all
+        .filter((r) => flagCountsUnfinished(r.intakeRating))
+        .map((r) => h(fmtLocalDay(r.occurredAt, tz)))
+        .join(', ')}) as left unfinished, and ${num(
+        all.filter((r) => r.intakeRating.trim().toLowerCase() === 'all').length,
+      )} of the ${num(fact.rated)} were rated &ldquo;ate it all&rdquo;.`
+    : `The Diet not eaten flag counts ${num(fact.refused)} of ${num(
+        fact.rated,
+      )} rated feedings over the trial days it covers; these rows and the trial-diet meals above are the rated feedings of the trial diet in this report&rsquo;s window. The two are taken over different spans, so their counts can differ.`
+  return `
+  <p class="note lead" style="margin-top:16px"><b>Rated feedings carrying the trial diet, not in the table above</b> &mdash; treats included, oldest first. ${note}</p>
+  <table>
+    <thead><tr><th style="width:64px">Date</th><th style="width:58px">Time</th><th>Food</th><th style="width:150px">Intake</th></tr></thead>
+    <tbody>${body}</tbody>
+  </table>`
+}
+
+/**
+ * CUL-2529 instance 7 — the flag's unfinished feedings, named by day and kind, when the listed rows
+ * reconcile with its count and there are at most three. Otherwise nothing: appendix E lists them.
+ */
+export function refusalUnfinishedNamed(snap: ReportSnapshot, refused: number, rated: number): string {
+  const rows = snap.provenance.trialDietRatings
+  if (!rows || rows.length !== rated) return ''
+  const un = rows.filter((r) => flagCountsUnfinished(r.intakeRating))
+  if (un.length !== refused || un.length === 0 || un.length > 3) return ''
+  const tz = snap.timezone
+  // Cold read at f8acadc (QUIET stopgap, filed for a ruling): the flag counts "ate most" as finished,
+  // so "2 of 4 left unfinished" stood over a record where none of the 4 was eaten in full. The
+  // fully-eaten count rides beside it; the flag's own count and threshold are unchanged.
+  const full = rows.filter((r) => r.intakeRating.trim().toLowerCase() === 'all').length
+  return ` (${un
+    .map((r) => `${h(fmtLocalDay(r.occurredAt, tz))}, ${r.isTreat ? 'a treat' : 'a meal'}, ${h(intakeLabel(r.intakeRating).toLowerCase())}`)
+    .join('; ')}; ${num(full)} of the ${num(rated)} rated &ldquo;ate it all&rdquo;)`
 }
 
 /** A share the record holds only as a proportion (§6): a common fraction when it is one,
@@ -8339,9 +10788,12 @@ export function trialNewFoodsLine(
   t: TrialBlock,
   day: (d: string) => string,
   symptomName: (type: string) => string,
+  /** A short events pull: feedings are events, so the in-trial count is a floor. */
+  eventsIncomplete = false,
 ): string | null {
   const newFoods = t.newFoods ?? []
   if (newFoods.length === 0) return null
+  const atLeast = eventsIncomplete ? 'at least ' : ''
   const windowDays = CHALLENGE_WINDOW_DAYS[t.species]
   const foods = newFoods.map((f) => {
     const first = dayKeyOfIndex(f.firstFedDayIndex)
@@ -8349,9 +10801,13 @@ export function trialNewFoodsLine(
     const span = first === last ? h(day(first)) : `${h(day(first))} &ndash; ${h(day(last))}`
     const firstShare = f.ramp[0]?.share ?? null
     const lastShare = f.ramp[f.ramp.length - 1]?.share ?? null
+    // Cold read: "on its own of what went into the bowl → about ⅓" could not be parsed. Each end
+    // says what it is: fed on its own, or a share of the bowl.
+    const shareText = (x: number | null): string =>
+      x !== null && x >= 0.999 ? 'fed on its own' : `${proportionWord(x)} of what went into the bowl`
     const ramp =
       f.ramp.length > 1 && firstShare !== lastShare
-        ? `, ${h(proportionWord(firstShare))} of what went into the bowl &rarr; ${h(proportionWord(lastShare))} (owner&rsquo;s estimate, not what was eaten)`
+        ? `, ${h(shareText(firstShare))} at first, then ${h(shareText(lastShare))} (owner&rsquo;s estimate, not what was eaten)`
         : firstShare !== null && firstShare < 0.999
           ? `, ${h(proportionWord(firstShare))} of what went into the bowl (owner&rsquo;s estimate, not what was eaten)`
           : ''
@@ -8363,13 +10819,246 @@ export function trialNewFoodsLine(
         : '0 logged'
     // The denominator rides with the count: a quiet window over unlogged days is not a
     // clean one (cold read, CUL-2052).
-    const coverage = `anything logged on ${num(f.windowDaysLogged)} of the ${num(f.windowDaysElapsed)} window day${
+    // "Anything logged on 10 of 10" read as symptoms on 10 of 10 (cold read): it is coverage, and says so.
+    const coverage = `the record holds an entry of any kind on ${num(f.windowDaysLogged)} of the ${num(f.windowDaysElapsed)} window day${
       f.windowDaysElapsed === 1 ? '' : 's'
     } so far`
     const fed = `${num(f.ramp.length)} feeding${f.ramp.length === 1 ? '' : 's'} on ${num(f.fedDays)} day${f.fedDays === 1 ? '' : 's'}`
-    return `${h(f.label)}: ${fed}, ${span}${ramp}. Symptoms logged within ${num(windowDays)} days after a feeding: ${symptoms} (${coverage}).`
+    // CUL-2481: FED DURING THE TRIAL TOO, said beside it. The derivation reads only the days after
+    // the end, so on Nyx's record a chicken food fed on the trial's last two days printed with its
+    // first post-trial day as if it were new. A stored copy without `inTrial` falls back to the
+    // trial's own off-diet itemisation, by the same label.
+    const inTrial = f.inTrial !== undefined ? f.inTrial : inTrialFromExposures(t, f.label)
+    // A window cropped at the trial's start sees only part of it (adversarial pass 1): scoped, never whole.
+    const cropped = t.trialDaysOutsideRange.before > 0 ? ' in the trial days this report covers' : ''
+    const during = inTrial
+      ? ` <b>Also fed during the trial</b>${cropped}: ${atLeast}${num(inTrial.feedings)} feeding${inTrial.feedings === 1 ? '' : 's'} from ${h(
+          day(inTrial.firstDate),
+        )}, off the trial diet (dated in appendix&nbsp;C).`
+      : ''
+    return `${h(f.label)}: ${fed} after the trial, ${span}${ramp}.${during} Symptoms logged within ${num(windowDays)} days after a feeding: ${symptoms} (${coverage}).`
   })
   return `${foods.join(' ')} Shown side by side with the feedings, not as a cause.`
+}
+
+/** A stored copy's in-trial feedings of an off-list food, from the trial's off-diet itemisation (the
+ *  only place such a feeding can sit: a food never on the list is off-diet whenever it is fed). A
+ *  mixed bowl is matched by its component names. */
+function inTrialFromExposures(t: TrialBlock, label: string): { feedings: number; firstDate: string } | null {
+  let feedings = 0
+  let first: string | null = null
+  for (const x of t.exposures.items) {
+    const names = x.label?.endsWith(', mixed') ? x.label.slice(0, -', mixed'.length).split(' + ') : [x.label]
+    if (!names.includes(label)) continue
+    feedings += 1
+    const d = dayKeyOfIndex(x.dayIndex)
+    if (first === null || d < first) first = d
+  }
+  return first === null ? null : { feedings, firstDate: first }
+}
+
+/**
+ * The off-diet days as a reader checks them: up to four named, otherwise the count and the span. The
+ * year is stamped once per band (C-19), on both ends only when the band crosses a year.
+ */
+export function dayListText(days: readonly string[]): string {
+  const ordered = [...new Set(days)].sort()
+  if (ordered.length === 0) return ''
+  const first = ordered[0]
+  const last = ordered[ordered.length - 1]
+  const crossesYear = first.slice(0, 4) !== last.slice(0, 4)
+  if (ordered.length === 1) return `on ${h(fmtDayYear(first))}`
+  if (ordered.length <= 4) {
+    const named = ordered.map((d, i) =>
+      i === ordered.length - 1 || crossesYear ? h(fmtDayYear(d)) : h(fmtDay(d)),
+    )
+    return `on ${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}`
+  }
+  return `on ${num(ordered.length)} days between ${h(crossesYear ? fmtDayYear(first) : fmtDay(first))} and ${h(
+    fmtDayYear(last),
+  )}`
+}
+
+/**
+ * CUL-2516 — "Interpreting this record"'s off-diet sentence. States the break (the trial diet was not
+ * fed exclusively), its count and its days, and names the timing finding when one of its proteins is
+ * among the proteins those feedings carried (Cooper: beef jerky on the vomit days). The count stays a
+ * floor: an unlogged feeding is always possible, never the other way round.
+ */
+function offDietBottomLine(snap: ReportSnapshot, countScope: string): string {
+  const t = snap.trial!
+  const { when, timing } = offDietDetail(snap)
+  // CUL-747: below the coverage floor the count stands bare, never "N of M".
+  const n = t.exposures.offDiet
+  const counted = t.belowCoverageFloor
+    ? `${num(n)} feeding${n === 1 ? '' : 's'}`
+    : `${num(n)} of ${num(t.exposures.totalFeedings)} feedings`
+  return `<b>The trial diet was not fed exclusively:</b> ${counted} ${countScope} did not match it${when} (appendix&nbsp;C; a floor, not a total), so this record shows an elimination that was broken, not a clean one.${timing}`
+}
+
+/**
+ * CUL-2707 — the off-diet sentence when the refusal sentence leads the box. The refusal is the bottom
+ * line, so this one states the off-diet feedings as a fact: their count (no denominator, which would
+ * count the refused bowls as feedings of the diet), their days and the timing counts, and no verdict
+ * on the elimination.
+ */
+function offDietBesideRefusal(snap: ReportSnapshot): string {
+  const n = snap.trial!.exposures.offDiet
+  const { when, timing } = offDietDetail(snap)
+  return `<b>Also fed off the trial diet:</b> ${num(n)} feeding${n === 1 ? '' : 's'}${offDietFoodsBit(snap)}${when} (appendix&nbsp;C; a floor, not a total).${timing}`
+}
+
+/**
+ * CUL-2715 — WHAT the off-diet feedings were, beside the refusal: "1 feeding on May 10" left the vet to
+ * guess whether it was a treat or a second diet. Each food by its label with the proteins the record
+ * read from it, or "ingredient list not read" where none was. Named only when the listed feedings are
+ * the whole count, so a name never stands for feedings it does not cover; three foods, then a count.
+ */
+function offDietFoodsBit(snap: ReportSnapshot): string {
+  const t = snap.trial!
+  const off = t.exposures.items.filter((x) => x.classification.offDiet)
+  if (off.length === 0 || off.length !== t.exposures.offDiet) return ''
+  // CUL-2813 (QUIET): a named protein never hides an off-diet food with nothing on file. `partUnread` is a bowl's other food;
+  // `wholeUnread` counts feedings under this label with nothing read, which a sibling's protein hid.
+  const groups = new Map<
+    string,
+    { label: string | null; count: number; proteins: Set<string>; unread: boolean; partUnread: boolean; wholeUnread: number }
+  >()
+  for (const x of off) {
+    const key = x.label ?? ''
+    const g =
+      groups.get(key) ??
+      { label: x.label, count: 0, proteins: new Set<string>(), unread: false, partUnread: false, wholeUnread: 0 }
+    g.count += 1
+    for (const a of x.classification.antigens) g.proteins.add(a.toLowerCase())
+    if (!x.panelWasRead) g.unread = true
+    if (bowlPartUnread(x)) g.partUnread = true
+    if (x.classification.antigens.length === 0 && !x.panelWasRead) g.wholeUnread += 1
+    groups.set(key, g)
+  }
+  const ordered = [...groups.values()].sort((a, b) => b.count - a.count)
+  const food = (g: (typeof ordered)[number], times: boolean): string => {
+    const what = g.label ? h(g.label) : 'a food with no name logged'
+    const carried =
+      g.proteins.size > 0
+        ? `, carrying ${h(proteinList([...g.proteins].sort()))}${g.partUnread ? `; ${BOWL_PART_UNREAD}` : ''}${
+            g.wholeUnread > 0 ? `; ingredient list not read for ${num(g.wholeUnread)} of these feedings` : ''
+          }`
+        : g.unread
+          ? ', ingredient list not read'
+          : ''
+    return `${what}${times ? ` &times;${num(g.count)}` : ''}${carried}`
+  }
+  // One food reads as a phrase; several as a list beside the count, each with its own count.
+  if (ordered.length === 1) {
+    const one = food(ordered[0], false)
+    // The closing comma pairs the carrying clause's opening one; a bare name takes none.
+    return ` of ${one}${one.includes(', ') ? ',' : ''}`
+  }
+  const named = ordered.slice(0, 3).map((g) => food(g, true))
+  const rest = ordered.length - named.length
+  return ` (${named.join('; ')}${rest > 0 ? `; and ${num(rest)} other food${rest === 1 ? '' : 's'}` : ''})`
+}
+
+/**
+ * CUL-2715 (Dr. Chen cold read) — on a total refusal, HOW MUCH was eaten. "0 of 21 finished" reads as
+ * starvation or as nothing logged, and partial intake against none changes the lipidosis urgency. The
+ * grades are the trial diet's own feedings' (`trialDietIntakeGrades`, by classification, never a label
+ * or a count match against another food), stated only where they are exactly the refusal fact: over
+ * the trial diet, adding up to its rated count, and holding no finished grade (adversarial pass 1,
+ * QUIET: a rival food's "ate it all" matched by count alone stood beside a total refusal). Otherwise
+ * the sentence stands as it was; the ratings stay in appendix E.
+ */
+function refusalGradeBit(
+  snap: ReportSnapshot,
+  fact: NonNullable<NonNullable<ReportSnapshot['trial']>['rangeRefusal']>,
+): string {
+  const grades = snap.trial?.trialDietIntakeGrades
+  if (fact.population !== 'trial_diet' || !grades || grades.length === 0) return ''
+  if (grades.reduce((a, g) => a + g.count, 0) !== fact.ratedFeedings) return ''
+  if (grades.some((g) => g.rating === 'all' || g.rating === 'most')) return ''
+  if (grades.length === 1) {
+    return `; the owner rated every one &ldquo;${h(intakeLabel(grades[0].rating).toLowerCase())}&rdquo;`
+  }
+  return `; the owner rated them ${grades
+    .map((g) => `&ldquo;${h(intakeLabel(g.rating).toLowerCase())}&rdquo; &times;${num(g.count)}`)
+    .join(' &middot; ')}`
+}
+
+/**
+ * CUL-2707 / CUL-2714 — the record documents a refusal: over the whole range, most of the trial diet's
+ * RATED feedings were left unfinished (a share of the rated bowls, not of every bowl), and the off-diet feedings are not the majority. There the refused bowls are not
+ * feedings of the diet, so no off-diet count on any surface (box, headline, tile) takes them as its
+ * denominator. One predicate for all three, so they cannot disagree.
+ *
+ * Adversarial pass 1 (QUIET): only the whole-range fact. The owner's stop reason alone, or the 14-day
+ * recent-onset fact over weeks of eating, does not make the refused bowls the denominator's bulk.
+ * Adversarial pass 2 (LOUD): five refused bowls beside 43 kibble feedings out of 64 are not a
+ * denominator of refused bowls; where off-diet feedings are the majority the ratio stays.
+ */
+export function trialRefusalDocumented(t: NonNullable<ReportSnapshot['trial']>): boolean {
+  return refusalDocumentedOn(t)
+}
+
+/**
+ * CUL-747 — §5.2 IS TWO-SIDED, AND THE ACCUSING SIDE IS THE ONE EVERY SURFACE MUST ASK TOO.
+ * Below the coverage floor the report already refuses "clean"; on 8 of 28 logged days it still
+ * printed `7 / 8` in the scan grid. A ratio over a record that sparse is a rate the record cannot
+ * carry, so the denominator goes and the count stands bare beside the coverage it was read on
+ * (ruling sheet §1.4, 2026-09-23). The count is a floor and is never withheld. The refusal reason
+ * (CUL-2714) is the other case where the denominator lies; both live here so every site that
+ * prints `offDiet` over `totalFeedings` switches on one predicate.
+ */
+export function offDietRatioWithheld(t: NonNullable<ReportSnapshot['trial']>): boolean {
+  return trialRefusalDocumented(t) || t.belowCoverageFloor
+}
+
+/**
+ * CUL-747 — the coverage reading that TRIPPED the floor, or '' above it. `belowCoverageFloor` is the
+ * less reassuring of `coverage` (the report's range) and `gateCoverage` (the whole elapsed trial, wider
+ * on an extended one), so printing `coverage` alone could name a reading above the floor as the reason
+ * (adversarial pass 1, QUIET: 20 of 28 shown while 22 of 56 tripped it). The range reading leads when
+ * it is the one below; the trial-wide one is named as the trial's.
+ */
+function belowFloorCoverageText(t: NonNullable<ReportSnapshot['trial']>): string {
+  if (!t.belowCoverageFloor) return ''
+  const below = (c: { daysLogged: number; daysElapsed: number } | null): boolean =>
+    !!c && c.daysElapsed > 0 && c.daysLogged / c.daysElapsed < COVERAGE_FLOOR
+  if (t.coverage && (below(t.coverage) || !below(t.gateCoverage))) {
+    return `meals logged on ${num(t.coverage.daysLogged)} of ${num(t.coverage.daysElapsed)} days`
+  }
+  if (t.gateCoverage && below(t.gateCoverage)) {
+    return `meals logged on ${num(t.gateCoverage.daysLogged)} of the trial&rsquo;s ${num(t.gateCoverage.daysElapsed)} days`
+  }
+  return 'a record below the coverage floor'
+}
+
+/** The off-diet feedings' days and the timing counts of the proteins they carried, for either sentence. */
+function offDietDetail(snap: ReportSnapshot): { when: string; timing: string } {
+  const t = snap.trial!
+  const off = t.exposures.items.filter((x) => x.classification.offDiet)
+  const days = off.map((x) => dayKeyOfIndex(x.dayIndex))
+  const when = days.length > 0 ? ` ${dayListText(days)}` : ''
+  const carried = new Set(off.flatMap((x) => x.classification.antigens.map((a) => a.toLowerCase())))
+  // The timing counts are stated here rather than pointed to: this block is reprinted on v2's diet
+  // sheet, where a pointer to page 1 would dangle. Same words as the timing line; the tier rides with
+  // each, so an Early finding never reads as confirmed.
+  const c = snap.correlation
+  const carries = (f: EstablishedCorrelation): boolean =>
+    (f.proteins && f.proteins.length > 0 ? f.proteins : [f.protein]).some((p) => carried.has(p.toLowerCase()))
+  const clauses = [
+    ...(c.established ?? []).filter(carries).map((f) => ({ f, tier: 'reached the established association threshold' })),
+    ...(c.early ?? []).filter(carries).map((f) => ({ f, tier: 'an early signal, not confirmed' })),
+  ].map(
+    ({ f, tier }) =>
+      `${h(capProtein(f.protein))} ${f.proteins && f.proteins.length > 1 ? 'were' : 'was'} in the ${num(
+        f.correlationWindowHours,
+      )}&nbsp;h before ${num(f.caseExposed)} of ${num(f.matchedPairs)} ${h(
+        symptomLabel(f.symptomType).toLowerCase(),
+      )} episodes (${tier})`,
+  )
+  const timing = clauses.length > 0 ? ` Of the proteins those feedings carried: ${clauses.join('; ')}.` : ''
+  return { when, timing }
 }
 
 /** 'YYYY-MM-DD' for an epoch-day index (UTC read, the inverse of `localDayIndexOf`). */
@@ -8408,7 +11097,7 @@ export function mixRampText(mix: MixRow): string {
 }
 
 /** The grouped meal-item summary — one row per food fed as meals (label · protein · feedings · span · intake recorded). */
-function mealItemsTable(snap: ReportSnapshot, items: DietSummary['mealItems']): string {
+export function mealItemsTable(snap: ReportSnapshot, items: DietSummary['mealItems']): string {
   const { logged: total, rated } = mealCounts(snap.diet)
   const markOffTrial = snap.diet.trialTargetProtein != null
   const rows = items
@@ -8482,7 +11171,7 @@ function mealItemsTable(snap: ReportSnapshot, items: DietSummary['mealItems']): 
  * reduced-intake flag. Most-recent-first; the last fully-eaten meal is tagged so the page-1
  * "last full meal" number has an unambiguous home, pinned back in past the cap when needed.
  */
-function intakeDetailTable(snap: ReportSnapshot, log: IntakeLogEntry[], foot: string): string {
+export function intakeDetailTable(snap: ReportSnapshot, log: IntakeLogEntry[], foot: string): string {
   const hidden = snap.provenance.intakeLogHiddenOlder
   // B-532 — the two populations, named. `unfinished` means no reduced-intake flag fired,
   // so there is no page-1 figure for these rows to trace to: they are here because the
@@ -8586,7 +11275,7 @@ function intakeDetailTable(snap: ReportSnapshot, log: IntakeLogEntry[], foot: st
     <thead><tr><th style="width:64px">Date</th><th style="width:58px">Time</th><th>Food</th><th style="width:150px">Intake</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>
-  ${sectionTail(`<p class="note" style="margin-top:9px">${readingBit}</p>`, foot)}`
+  ${sectionTail(`<p class="note" style="margin-top:9px">${readingBit}</p>${trialDietRatingsBlock(snap, log)}`, foot)}`
 }
 
 function intakeLogRow(e: IntakeLogEntry, tz: string | null): string {
@@ -8615,9 +11304,9 @@ function intakeLogRow(e: IntakeLogEntry, tz: string | null): string {
  * so this appendix's "every photographed incident" claim never silently contradicts the
  * analysis-scoped "Photo:" lines in Appendix A / the phenotype counts on page 1.
  */
-function incidentPhotosAppendix(snap: ReportSnapshot): string {
-  if (!hasIncidentPhotos(snap)) return ''
-  const letter = photosAppendixLetter(snap)
+/** The incident-photo appendix's opening paragraph, shared with v2's photo strip (CUL-2293).
+ *  Only the pointer to the event log varies; with none printed, that sentence is left out whole. */
+export function incidentPhotosIntroHtml(snap: ReportSnapshot, ptr: SectionPointers = V1_SECTION_POINTERS): string {
   const photos = snap.incidentPhotos
   const n = photos.length
   const missing = photos.filter((p) => !p.dataUri).length
@@ -8642,16 +11331,36 @@ function incidentPhotosAppendix(snap: ReportSnapshot): string {
     removed > 0
       ? ` ${num(removed)} further incident${removed === 1 ? ' was' : 's were'} photographed and read but ${
           removed === 1 ? 'its' : 'their'
-        } photo is no longer retained (removed by the owner): ${removedNames}. The read${
-          removed === 1 ? '' : 's'
-        } ${removed === 1 ? 'remains' : 'remain'} in appendix&nbsp;A, marked there.`
+        } photo is no longer retained (removed by the owner): ${removedNames}.${
+          ptr.eventLog === null
+            ? ''
+            : ` The read${removed === 1 ? '' : 's'} ${removed === 1 ? 'remains' : 'remain'} in ${ptr.eventLog}, marked there.`
+        }`
       : ''
-  const lead =
-    n > 0
+  // R-10 (CUL-2455): a photo the owner left out of this report is still retained, so the lead
+  // names what THIS report holds once any was left out. No number for the left-out photos here:
+  // v2's strip counts them on the line below, and the lead must not be a second count of them.
+  // Absent on a snapshot frozen before PR-23: nothing could be left out then.
+  const leftOut = (snap.incidentPhotosLeftOut ?? []).length > 0
+  const lead = !leftOut
+    ? n > 0
       ? `<span class="num">${n}</span> photographed incident${
           n === 1 ? '' : 's'
         } with a retained photo in this window, most recent first`
       : `No photographed incident in this window still has a retained photo`
+    : n > 0
+      ? `<span class="num">${n}</span> photographed incident${
+          n === 1 ? '' : 's'
+        } with a photo in this report, most recent first; the owner left further photos out of this report`
+      : `No photo is in this report: the owner left every retained photo out of it`
+  return `${lead} — the owner's own photos, attached when the event was logged. For analyzed incidents the automated photo-analysis fields are shown beneath (owner-reviewable, unconfirmed); a photo flagged for possible blood or foreign material also leads the safety flags on page&nbsp;1. Photo metadata (location, device, capture time) is removed before embedding. A clear photo is never an all-clear and these never carry a diagnosis.${missingNote}${removedNote}`
+}
+
+function incidentPhotosAppendix(snap: ReportSnapshot): string {
+  if (!hasIncidentPhotos(snap)) return ''
+  const letter = photosAppendixLetter(snap)
+  const photos = snap.incidentPhotos
+  const n = photos.length
   // The grid's LAST ROW is the footer's anchor (CUL-993 A.1): the two-column grid is split so
   // its final one or two cards sit in the tail container with the footer, and the rest of the
   // grid breaks between cards as it always has. Wrapping the whole grid would push a nearly
@@ -8663,13 +11372,13 @@ function incidentPhotosAppendix(snap: ReportSnapshot): string {
   return `
 <section class="page">
   <p class="appx-title serif">Appendix ${letter} — Incident photos</p>
-  <p class="appx-sub">${lead} — the owner's own photos, attached when the event was logged. For analyzed incidents the automated photo-analysis fields are shown beneath (owner-reviewable, unconfirmed); a photo flagged for possible blood or foreign material also leads the safety flags on page&nbsp;1. Photo metadata (location, device, capture time) is removed before embedding. A clear photo is never an all-clear and these never carry a diagnosis.${missingNote}${removedNote}</p>
+  <p class="appx-sub">${incidentPhotosIntroHtml(snap)}</p>
   ${headGrid}
   ${sectionTail(tailGrid, footer(snap, `Appendix ${letter} — incident photos`))}
 </section>`
 }
 
-function incidentPhotoCard(p: IncidentPhoto, tz: string | null): string {
+export function incidentPhotoCard(p: IncidentPhoto, tz: string | null): string {
   const date = fmtLocalDay(p.occurredAt, tz)
   const typeLabel = symptomLabel(p.type)
   const safetyTag = p.safety
@@ -8679,7 +11388,9 @@ function incidentPhotoCard(p: IncidentPhoto, tz: string | null): string {
     ? `<img class="phimg" src="${p.dataUri}" alt="Owner photo of a ${h(typeLabel.toLowerCase())} incident on ${h(date)}" />`
     : `<div class="phimg phimg-missing">Photo could not be embedded</div>`
   const readBits = phenotypeFieldBits(p.phenotype)
-  const readLine = readBits ? `<div class="phread"><b>Photo:</b> ${readBits} ${aiBadge()}</div>` : ''
+  // An unread photo carries no AI badge (CUL-2390 cold read): the badge claims a read exists.
+  const badge = p.phenotype && p.phenotype.status !== 'pending' ? ` ${aiBadge()}` : ''
+  const readLine = readBits ? `<div class="phread"><b>Photo:</b> ${readBits}${badge}</div>` : ''
   const note = p.notes ? `<div class="phnote">${h(p.notes)}</div>` : ''
   return `
   <figure class="phcard">
@@ -8739,10 +11450,20 @@ function noticedNoteHtml(note: string, petName: string): string {
  * `<script>…` in one), and the note itself whenever this is not the owner's own render
  * (§9 rule 4 — an unauthenticated mint carries no notes decision to inherit).
  */
-function noticedAppendix(snap: ReportSnapshot): string {
+/**
+ * The Noticed appendix's parts (VR2-14 prints them on v2's Noticed sheet under its own heading);
+ * `noticedAppendix` composes v1's page from them, byte for byte as before. Null where no look
+ * prints. `stripPointer` is the sentence's pointer to the four-week strip: v1's "page 1" by default.
+ */
+export interface NoticedAppendixParts {
+  subHtml: string
+  tableHtml: string
+  footHtml: string
+}
+
+export function noticedAppendixParts(snap: ReportSnapshot, stripPointer = 'page&nbsp;1&rsquo;s four-week strip'): NoticedAppendixParts | null {
   const n = snap.noticed
-  if (!n || !hasNoticed(snap)) return ''
-  const letter = noticedAppendixLetter(snap)
+  if (!n || !hasNoticed(snap)) return null
   const petName = snap.signalment.name
   // The WINDOW's vomit days, from the block — not the strip's, which is a 28-day slice.
   // This appendix spans the whole window, so reading the strip would have left every day
@@ -8794,6 +11515,23 @@ function noticedAppendix(snap: ReportSnapshot): string {
     : n.notesWithheld > 0
       ? ` ${num(n.notesWithheld)} of these entries carr${n.notesWithheld === 1 ? 'ies' : 'y'} a written note, not printed on this copy.`
       : ''
+  const subHtml = `A once-a-day check the owner answers from a fixed list of words, grouped by the day she answered. Two entries on one day are two lines under that day &mdash; they are not two episodes. These are the owner&rsquo;s observations of ${h(
+    petName,
+  )}, not examination findings, and they are counted nowhere else on this report: no symptom total, no frequency chart and no flag reads them. Days she did not answer are not listed; ${stripPointer} shows them as days.${noteState}`
+  const tableHtml = `<table class="tbl ng">
+    <thead><tr><th>Time</th><th>What she recorded</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`
+  const footHtml = `There is no observer column: the app records one account per pet today, so every entry here is the account holder&rsquo;s. ${h(
+    petName,
+  )}&rsquo;s record keeps the full list of words available to her; a word she was never offered cannot appear.`
+  return { subHtml, tableHtml, footHtml }
+}
+
+function noticedAppendix(snap: ReportSnapshot): string {
+  const parts = noticedAppendixParts(snap)
+  if (!parts) return ''
+  const letter = noticedAppendixLetter(snap)
   // The running footer every other sheet carries (§3.9) — this appendix shipped without one,
   // and it is the sheet holding the owner's verbatim notes, the one a filing clerk most needs
   // to be able to put back with its patient.
@@ -8801,17 +11539,10 @@ function noticedAppendix(snap: ReportSnapshot): string {
   return `
 <section class="page">
   <p class="appx-title serif">Appendix ${h(letter)} &mdash; Noticed (owner&rsquo;s observations)</p>
-  <p class="appx-sub">A once-a-day check the owner answers from a fixed list of words, grouped by the day she answered. Two entries on one day are two lines under that day &mdash; they are not two episodes. These are the owner&rsquo;s observations of ${h(
-    petName,
-  )}, not examination findings, and they are counted nowhere else on this report: no symptom total, no frequency chart and no flag reads them. Days she did not answer are not listed; page&nbsp;1&rsquo;s four-week strip shows them as days.${noteState}</p>
-  <table class="tbl ng">
-    <thead><tr><th>Time</th><th>What she recorded</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table>
+  <p class="appx-sub">${parts.subHtml}</p>
+  ${parts.tableHtml}
   ${sectionTail(
-    `<p class="appx-foot">There is no observer column: the app records one account per pet today, so every entry here is the account holder&rsquo;s. ${h(
-      petName,
-    )}&rsquo;s record keeps the full list of words available to her; a word she was never offered cannot appear.</p>`,
+    `<p class="appx-foot">${parts.footHtml}</p>`,
     noticedFoot,
   )}
 </section>`
@@ -8876,6 +11607,11 @@ interface ConfounderRow {
   /** The food's ingredient panel WAS captured. Rung 3 then means "read, and nothing
    *  in it is outside the trial diet" — not "we never looked" (#6). */
   panelWasRead: boolean
+  /** CUL-2814 (QUIET) — every member's off-diet foods have a COMPLETE protein set on file
+   *  (`mayClaimCompleteProteinSet`) and no member is a bowl with a food missing from the record.
+   *  The second conjunct of the clean-label sentence: `panelWasRead` is only "some protein is on
+   *  file". AND-folded like `panelWasRead`; absent on a stored copy counts as not complete. */
+  labelComplete: boolean
   /** B-529/R7(c) — the antigen arm was consulted for EVERY member of this row.
    *  False disqualifies the affirmative rung-3 reason: `panelWasRead` says a
    *  label existed, this says something actually compared it. Folded with AND
@@ -8888,6 +11624,9 @@ interface ConfounderRow {
    *  (CUL-746): it decides the Why column, so a group spanning members that disagree
    *  on it would hand one member's excuse to the others. */
   permittedLaterFrom: string | null
+  /** CUL-3108 — why the row's protein set is incomplete (`proteinGapsOf`). Decides the
+   *  Protein cell's marker and the Why column's missing-food clause, so it joins the key. */
+  proteinGaps: ProteinGap[]
 }
 
 function confCategory(c: ConfounderExposure): 'human' | 'treat' | 'other' {
@@ -8924,8 +11663,10 @@ function groupConfounders(conf: ConfounderExposure[]): ConfounderRow[] {
         rung: c.rung ?? null,
         symptomInChallengeWindow: c.symptomInChallengeWindow ?? false,
         panelWasRead: c.panelWasRead ?? false,
+        labelComplete: c.labelComplete === true,
         attributionChecked: c.attributionChecked ?? true,
         permittedLaterFrom: c.permittedLaterFrom ?? null,
+        proteinGaps: proteinGapsOf(c),
       })
       continue
     }
@@ -8953,7 +11694,10 @@ function groupConfounders(conf: ConfounderExposure[]): ConfounderRow[] {
     // stop reconciling. Keying on it splits the row, which is what both surfaces need.
     const key = `${cat}||${c.foodLabel ?? ''}||${c.primaryProtein ?? ''}||${c.proteinSet.proteins.join(',')}|${
       c.proteinSet.complete ? 'c' : 'i'
-    }|${c.rung ?? ''}|${c.permittedLaterFrom ?? ''}|${bowlIntake ?? ''}`
+    }|${c.rung ?? ''}|${c.permittedLaterFrom ?? ''}|${bowlIntake ?? ''}|${c.labelComplete === true ? 'L' : ''}|${proteinGapsOf(c)
+      .slice()
+      .sort()
+      .join(',')}`
     let g = groups.get(key)
     if (!g) {
       g = {
@@ -8968,8 +11712,10 @@ function groupConfounders(conf: ConfounderExposure[]): ConfounderRow[] {
         lastDay: day,
         rung: c.rung ?? null,
         panelWasRead: c.panelWasRead ?? false,
+        labelComplete: c.labelComplete === true,
         attributionChecked: true,
         permittedLaterFrom: c.permittedLaterFrom ?? null,
+        proteinGaps: proteinGapsOf(c),
         // ANY member is enough to mark the row: the marker means "at least one of
         // these feedings was followed by a symptom in the window", and a grouped row
         // that hid that would drop the only reason a vet reads a grouped row twice.
@@ -8989,6 +11735,8 @@ function groupConfounders(conf: ConfounderExposure[]): ConfounderRow[] {
     // on which was logged first. Same data, different sentence, decided by log
     // order. A row may claim a label was read only if every member's was.
     if (c.panelWasRead !== true) g.panelWasRead = false
+    // CUL-2814: the same AND, for the same sentence.
+    if (c.labelComplete !== true) g.labelComplete = false
     if (g.firstDay === null || (day && day < g.firstDay)) g.firstDay = day
     if (g.lastDay === null || (day && day > g.lastDay)) g.lastDay = day
   }
@@ -9049,7 +11797,12 @@ function confounderRowHtml(
         reason === 'fed_before_permitted'
           ? `Fed before it was permitted (allowed from ${h(day(r.permittedLaterFrom!))})`
           : reason === 'derived_protein'
-            ? 'Protein not in the trial diet'
+            ? // CUL-2813 (QUIET): a bowl row on the protein rung whose other off-diet food was never
+              // read says so, in the headline's words; `panelWasRead` is AND-folded over the row.
+              // CUL-2816 (QUIET): and a bowl missing a food from its record says so, in the same words.
+              `Protein not in the trial diet${r.bowlIntake != null && !r.panelWasRead ? `; ${BOWL_PART_UNREAD}` : ''}${
+                r.proteinGaps.includes('missing_food') ? `; ${BOWL_FOOD_MISSING}` : ''
+              }`
             : // B-529/R7(c). THREE ROUTES REACH RUNG 3, NOT TWO. This branch read
               // "read, and nothing in it is outside the trial diet" whenever a
               // panel existed — an affirmative all-clear. The silence rule added a
@@ -9060,23 +11813,53 @@ function confounderRowHtml(
               // whose whole job is naming which check placed the row here started
               // asserting a check that never ran. Worse, both strings appeared in
               // ONE report for the same chew on different dates.
+              // CUL-2814 (QUIET): the clean-label sentence also needs every off-diet food's protein
+              // set COMPLETE (a captured list read with confidence) and the bowl's record whole.
+              // `panelWasRead` alone is "some protein is on file", which a product name satisfies;
+              // short of complete, the headline's words (CUL-2810), never a clearance.
               !r.attributionChecked
               ? 'Not on the trial&rsquo;s list; not checked against it (see above)'
-              : r.panelWasRead
+              : r.panelWasRead && r.labelComplete
                 ? 'Not on the trial&rsquo;s list; its label carries nothing the trial diet does not'
-                : 'Not on the trial&rsquo;s list; ingredients not read'
+                : r.panelWasRead
+                  ? 'Not on the trial&rsquo;s list; protein content not confirmed'
+                  : 'Not on the trial&rsquo;s list; ingredients not read'
       }</td>`
     : ''
   // The Protein column carries the whole captured set, not the primary alone (§9) — the
   // hidden secondary in a treat is exactly the exposure a vet is scanning this table for.
-  return `<tr><td>${item}</td><td>${h(confCategoryLabel(r.category))}</td>${why}<td>${proteinSetCell(
-    r.proteinSet,
+  return `<tr><td>${item}</td><td>${h(confCategoryLabel(r.category))}</td>${why}<td>${confounderProteinCell(
+    r,
     markOffTrial,
-    r.category === 'human' ? 'home' : 'packaged',
   )}</td><td class="c num">${feedings}</td><td class="num">${span}</td></tr>`
 }
 
-function offDietAppendix(snap: ReportSnapshot): string {
+/**
+ * CUL-3108 (QUIET) — appendix C's Protein cell names WHY a set is incomplete. A bowl missing a
+ * food from its record carries read lists for the foods it names, so "list not read" would be
+ * false of it, and a bare list read as the bowl's whole exposure. Its marker shows even when the
+ * named foods carry no protein: the missing food is the one unknown that cell must not drop.
+ */
+function confounderProteinCell(r: ConfounderRow, markOffTrial: boolean): string {
+  const kind: PanelKind = r.category === 'human' ? 'home' : 'packaged'
+  // CUL-2816 (cold read): a bowl whose set names a protein but holds a food with none on file says
+  // so; "list not read" alone read as a front-of-pack protein known for every food in it.
+  const partNoProtein = r.proteinGaps.includes('no_protein') && r.proteinSet.proteins.length > 0
+  if (!r.proteinGaps.includes('missing_food') && !partNoProtein) return proteinSetCell(r.proteinSet, markOffTrial, kind)
+  const off = new Set(markOffTrial ? r.proteinSet.offTrial : [])
+  const list = r.proteinSet.proteins.map((p) => `${h(capProtein(p))}${off.has(p) ? '*' : ''}`).join(', ')
+  const markers = [
+    ...(r.proteinGaps.includes('unread') && list ? [incompleteMarker(kind)] : []),
+    ...(partNoProtein ? [BOWL_PART_UNREAD] : []),
+    ...(r.proteinGaps.includes('missing_food') ? [MISSING_FOOD_MARKER] : []),
+  ]
+  return `${list ? `${list} ` : ''}<span class="rnote">${list ? '&middot; ' : ''}${markers.join('; ')}</span>`
+}
+
+/** CUL-3108 — appendix C's marker for a bowl whose record lacks a food. */
+const MISSING_FOOD_MARKER = 'another food missing from the record'
+
+export function offDietAppendix(snap: ReportSnapshot): string {
   const conf: ConfounderExposure[] = snap.provenance.confounders
   const hasTrial = !!snap.diet.trial
   // TRIAL-DERIVED means every row here came from `classifyFeeding` against this
@@ -9233,10 +12016,33 @@ function offDietAppendix(snap: ReportSnapshot): string {
     // ones, so on a record with none it distinguishes nothing and is four letters a vet has
     // to read past on a 60-second scan. The rest of the sentence is unchanged either way.
     const noun = pt.humanFoodFeedings > 0 ? 'packaged off-diet feeding' : 'off-diet feeding'
+    // CUL-2816 (QUIET): "beyond the one on the front of the pack" says one protein is known. A
+    // food with no protein on file has none known, so where one is counted the sentence says so.
+    const noProtein = pt.packagedNoProtein ?? 0
     floorParts.push(
       `${num(packagedIncomplete)} of ${num(packagedTotal)} ${noun}${
         packagedTotal === 1 ? '' : 's'
-      } involved a food whose ingredient panel was never captured (marked &ldquo;list not read&rdquo; below), so proteins beyond the one on the front of the pack would not appear in this tally.`,
+      } involved a food whose ingredient panel was never captured (marked &ldquo;list not read&rdquo; below), so ${
+        noProtein === 0
+          ? 'proteins beyond the one on the front of the pack would not appear in this tally.'
+          : `proteins beyond those named would not appear in this tally, and ${
+              noProtein === packagedIncomplete
+                ? packagedIncomplete === 1
+                  ? 'that feeding'
+                  : 'each of those feedings'
+                : `${num(noProtein)} of ${packagedIncomplete === 1 ? 'it' : 'them'}`
+            } included a food with no protein on file at all, so nothing is known of what it contained.`
+      }`,
+    )
+  }
+  // CUL-3108 (QUIET): a bowl missing a food from its record. Its named foods may be fully read,
+  // so the unread sentence above is false of it, and leaving it out understated the floor.
+  const missingFood = pt.missingFoodFeedings ?? 0
+  if (missingFood > 0) {
+    floorParts.push(
+      `${num(missingFood)} off-diet feeding${missingFood === 1 ? ' was a mixed bowl' : 's were mixed bowls'} with a food missing from the record (marked &ldquo;${MISSING_FOOD_MARKER}&rdquo; below); ${
+        missingFood === 1 ? 'that food&rsquo;s' : 'those foods&rsquo;'
+      } proteins are unknown and do not appear in this tally.`,
     )
   }
   if (pt.humanFoodFeedings > 0) {
@@ -9294,9 +12100,9 @@ function offDietAppendix(snap: ReportSnapshot): string {
     trialDerived && daggerRows > 0
       ? `<p class="note"><b>&dagger;</b> a symptom was logged in the ${num(
           snap.trial!.challengeWindowDays,
-        )} days after this feeding — the published time-to-flare window in ${h(
+        )} days after this feeding — the published time-to-flare window for skin signs in ${h(
           speciesPlural(snap.signalment.species),
-        )} (Olivry &amp; Mueller). <b>Timing only.</b> It is not an attribution, and not the association test on page&nbsp;1: an unlogged exposure is always possible, so no pairing here can be exclusive, and this marker deliberately excludes same-day pairs. It marks ${num(
+        )} (Olivry &amp; Mueller); this marker counts any logged symptom, including signs that window was not measured on. <b>Timing only.</b> It is not an attribution, and not the association test on page&nbsp;1: an unlogged exposure is always possible, so no pairing here can be exclusive, and this marker deliberately excludes same-day pairs. It marks ${num(
           daggerRows,
         )} of ${num(grouped.length)} row${grouped.length === 1 ? '' : 's'} here &mdash; but on this record <b>${num(
           markerBaseRate,
@@ -9357,9 +12163,9 @@ function offDietAppendix(snap: ReportSnapshot): string {
         )} feedings logged ${h(
           fmtRange(snap.trial!.evidenceStartDate, snap.trial!.evidenceEndDate),
         )} matched the trial diet or a permitted food. This describes the record and is a floor, not a total.`
-      : 'No feeding in this window is listed here. See the diet-trial block on page 1 before reading that as a clean elimination.'
+      : 'No feeding in this window is listed here. See the diet-trial block on page&nbsp;1 before reading that as a clean elimination.'
     : hasTrial
-      ? 'Nothing is listed here. This report has no allowed-food list for the trial, so no feeding has been checked against one &mdash; see the diet-trial block on page 1.'
+      ? 'Nothing is listed here. This report has no allowed-food list for the trial, so no feeding has been checked against one &mdash; see the diet-trial block on page&nbsp;1.'
       : 'No treats or table food are recorded in this window.'
   return `
   <p class="appx-title serif">Appendix C — ${
@@ -9465,7 +12271,16 @@ function supplementsNamedOnReport(snap: ReportSnapshot): string[] {
   for (const u of snap.unlinkedMedications) {
     // No regimen means no start date to state — the honest anchor is the first dose logged,
     // and saying which it is stops the date reading as a prescribed start.
-    if (u.isSupplement) push(u.drugName, ` (no regimen recorded; doses logged from ${h(fmtDay(u.firstDate))})`)
+    if (!u.isSupplement) continue
+    // CUL-2440: the window's first dose is not the record's. Where the record reaches further
+    // back, that earlier date leads and the window's count follows.
+    const rec = adHocRecordStartOf(snap, u, u.firstDate)
+    push(
+      u.drugName,
+      rec
+        ? ` (no regimen recorded; ${recordSinceBit(rec, true)}; ${num(u.totalDoses)} logged in this window, from ${h(fmtDay(u.firstDate))})`
+        : ` (no regimen recorded; doses logged from ${h(fmtDay(u.firstDate))})`,
+    )
   }
   for (const c of snap.concurrentChanges) {
     if (c.kind === 'supplement') push(c.label, ' (named among the concurrent changes on page&nbsp;1)')
@@ -9494,7 +12309,7 @@ function indicationsNamedOnReport(snap: ReportSnapshot): Array<{ indication: str
   return out
 }
 
-function dietHistoryAppendix(snap: ReportSnapshot): string {
+export function dietHistoryAppendix(snap: ReportSnapshot): string {
   const d = snap.diet
   // "NONE RECORDED" IS ABOUT THE LOG, AND ON A TRIAL REPORT IT IS LOAD-BEARING (B-532,
   // cold-read finding). Appendix D goes to real trouble to say a medication's absence is not
@@ -9608,13 +12423,17 @@ function dietHistoryAppendix(snap: ReportSnapshot): string {
         )})</span></span><span class="ptset">${proteinSetPhrase(f.set, true, f.kind)}</span></div>`,
     )
     .join('')
-  const anyIncomplete = dietFoods.some((f) => !f.set.complete)
+  // CUL-2816 (QUIET): "only the protein on the front of the pack is known" is false of a food with
+  // no protein on file, alone or mixed into a bowl whose other food names one (cold read), so the
+  // sentence claims only the proteins shown; a food with none at all gets its own sentence.
+  const anyIncomplete = dietFoods.some((f) => !f.set.complete && f.set.proteins.length > 0)
+  const anyNoProtein = dietFoods.some((f) => f.set.proteins.length === 0)
   const proteinsBit = proteinRows
     ? `${proteinRows}<p class="note">${proteinProvenanceNote(snap)}${
         anyIncomplete
-          ? ' Where the ingredient list was never captured, only the protein on the front of the pack is known &mdash; those foods may contain proteins not listed here.'
+          ? ' Where the ingredient list was never captured, only the proteins shown are known &mdash; those foods may contain proteins not listed here.'
           : ''
-      }</p>`
+      }${anyNoProtein ? ' Where no protein is recorded, nothing is known of what the food contains.' : ''}</p>`
     : // Never "no proteins" — that is a claim about foods nobody read. Say what is true:
       // there is no named food to attribute a set to. The provenance note still rides
       // along, because appendix C on this same sheet renders label-derived sets whether
@@ -9648,22 +12467,55 @@ function dietHistoryAppendix(snap: ReportSnapshot): string {
   // tally needs to know whether it is inside that number. Nothing here widens the tally —
   // `countedInTally` is a count of what the off-diet member set already holds.
   const veh = d.medicationVehicles
-  const vehicleBit = veh
-    ? `${distinctLabels(
-        veh.labels.map((label) => ({ label })),
-        4,
-      )} (${num(veh.feedings)} feeding${veh.feedings === 1 ? '' : 's'} carried a dose). ${
-        veh.countedInTally === 0
+  // CUL-2509 instance 2: doses given in food whose food this row cannot name. Said beside the named
+  // ones, or on their own; never dropped for want of a meal to point at.
+  const unresolved = veh?.unresolvedDoses ?? 0
+  const unresolvedBit = `${num(unresolved)} dose${unresolved === 1 ? ' was' : 's were'} logged in this window as given in food or a treat that does not resolve to a meal logged here, so the food is not named.`
+  const named = veh && veh.feedings > 0 ? veh : null
+  // CUL-2525 (cold read): each vehicle with its count and dates, so a chicken treat dosed after the
+  // trial can be placed against the trial's last day, which the split below names.
+  const byFoodBit = (v: NonNullable<typeof named>): string => {
+    if (!v.byFood || v.byFood.length === 0) return distinctLabels(v.labels.map((label) => ({ label })), 4)
+    const shown = v.byFood.slice(0, 4).map((f) => {
+      const a = localDayKeyOf(f.firstAt, snap.timezone)
+      const b = localDayKeyOf(f.lastAt, snap.timezone)
+      return `${h(f.label)} &times;&nbsp;${num(f.feedings)} (${a === b ? h(fmtDayYear(a)) : h(fmtSpanFromTo(a, b))})`
+    })
+    return `${shown.join('; ')}${v.byFood.length > 4 ? `; +${v.byFood.length - 4} more` : ''}`
+  }
+  const vehicleBit = named
+    ? `${byFoodBit(named)} (${num(named.feedings)} feeding${named.feedings === 1 ? '' : 's'} carried a dose). ${
+        named.countedInTally === 0
           ? 'Not counted among the off-diet exposures in appendix&nbsp;C, so the protein tally there does not describe them.'
-          : veh.countedInTally === veh.feedings
+          : named.countedInTally === named.feedings
             ? 'Counted among the off-diet exposures in appendix&nbsp;C.'
-            : `${num(veh.countedInTally)} of these ${
-                veh.countedInTally === 1 ? 'is' : 'are'
+            : `${num(named.countedInTally)} of these ${
+                named.countedInTally === 1 ? 'is' : 'are'
               } counted among the off-diet exposures in appendix&nbsp;C; the rest are not, so the protein tally there does not describe those.`
-      }`
+      }${unresolved > 0 ? ` ${unresolvedBit}` : ''}${trialVehicleSplit(snap)}`
     : // An absence here means different things depending on whether there was anything to
       // give, and the vet is reading this row to decide whether a pill vehicle is in play.
-      snap.medications.length > 0 || snap.unlinkedMedications.length > 0
+      // CUL-2440: NOT WHILE THE TRIAL BLOCK COUNTS ONE. The oral-route detector reads each dose's
+      // paired food directly, including a pairing to a meal this row cannot resolve, so on the
+      // live record page 1 counted 18 doses given inside a food while this row said none was.
+      // The louder of the two stands.
+      // CUL-2525: on a tie the row keeps its own window's words and quotes page 1's count after them.
+      // The two are different populations (this row: the report window, any adherence; page 1: the
+      // trial days, missed and refused excluded), so both numbers are printed and neither replaces
+      // the other.
+      unresolved > 0 && unresolved >= vehicleDosesOf(snap)
+      ? `${unresolvedBit}${trialVehicleSplit(snap)}`
+      : vehicleDosesOf(snap) > 0
+      ? `${num(vehicleDosesOf(snap))} dose${vehicleDosesOf(snap) === 1 ? ' was' : 's were'} logged ${
+          // The trial block's own scope phrase, so the two counts cannot read as two populations
+          // ("during the trial" read as the whole 87-day trial beside "the 35 trial days").
+          snap.trial ? trialCountScope(snap.trial) : 'during the trial'
+        } as given inside a food off the allowed list or not identified, which does not resolve to a meal logged in this window, so the food is not named here (counted among the trial&rsquo;s doses by mouth).${
+          onListDosesOf(snap) > 0 ? trialVehicleSplit(snap) : ''
+        }`
+      : onListDosesOf(snap) > 0
+      ? trialVehicleSplit(snap).trim()
+      : snap.medications.length > 0 || snap.unlinkedMedications.length > 0
       ? 'Not recorded &mdash; no dose in this window was logged as given in food.'
       : 'Not recorded.'
 
@@ -9702,14 +12554,14 @@ function dietHistoryAppendix(snap: ReportSnapshot): string {
       <tr><th>Treats</th><td>${treatBit}</td></tr>
       <tr><th>Human food</th><td>${humanBit}</td></tr>
       <tr><th>Food used to give medication</th><td>${vehicleBit}</td></tr>
-      <tr><th>Supplements</th><td>${suppBit}</td></tr>
+      <tr><th>Entered as supplements</th><td>${suppBit}</td></tr>
       <tr><th>Active conditions</th><td>${condBit}</td></tr>
       <tr><th>Nutritional status</th><td>${weightBit}</td></tr>
     </tbody>
   </table>`
 }
 
-function medicationAppendix(snap: ReportSnapshot): string {
+export function medicationAppendix(snap: ReportSnapshot): string {
   const meds = snap.medications.filter((m) => !m.isSupplement && m.overlapsWindow)
   const unlinked = snap.unlinkedMedications
   const regimenRows = meds
@@ -9725,7 +12577,12 @@ function medicationAppendix(snap: ReportSnapshot): string {
       // which made it the document's THIRD adherence figure and its second basis. The table is
       // the windowed dose-level detail; the one adherence claim is stated on page 1 against the
       // prescription, and this column now says how many of those doses landed in the window.
-      const logged = m.adherenceState === 'not_tracked' ? '0' : num(m.windowDosesLogged)
+      // The partial count rides beside the count it is part of (CUL-2440): the column says
+      // "incl. partial", and a bare 15 beside an ad-hoc row's "2 partial" read as full dosing.
+      const logged =
+        m.adherenceState === 'not_tracked'
+          ? '0'
+          : `${num(m.windowDosesLogged)}${m.partialDoses ? ` (${num(m.partialDoses)} partial)` : ''}`
       // THE SAME THREE REGISTERS PAGE 1 CARRIES (CUL-976 pass 3). This cell had two, and the
       // missing one was the empty window — where every extra it prints is a count of zero over a
       // population the window does not contain. On a course refused in its entirety BEFORE the
@@ -9758,7 +12615,9 @@ function medicationAppendix(snap: ReportSnapshot): string {
                   : `No dose given against this course on ${
                       m.elapsedDaysInWindow === 1 ? 'its 1 day' : `any of its ${num(m.elapsedDaysInWindow)} days`
                     } in this window`
-              }${courseDaysTail(m)}.${outsideCourseNote(m)} Other doses against this course in this window: ${doseCounts.join(', ')}.`
+              }${courseDaysTail(m)}.${outsideCourseNote(m)} Other doses against this course in this window: ${doseCounts.join(
+                ', ',
+              )}.${m.scheduleNotes?.trim() && m.courseDays.nothingLogged > 0 ? ` ${scheduleNoteBit(m.scheduleNotes.trim())}` : ''}`
       return `<tr><td>${h(m.drugName)}${m.strength ? ` ${h(m.strength)}` : ''}</td><td>${regimen}${
         m.indication ? ` — for ${h(m.indication)}` : ''
       } &middot; ${regimenDates(m)}</td><td class="c num">${logged}</td><td class="num">${doseDatesCell(
@@ -9940,14 +12799,36 @@ function statesPrescriptionRatio(x: {
 }
 
 /** The Doses-given cell. H4: the count is `dosesLogged` (given + partial), never re-summed. */
-function medHistoryDoses(e: MedicationHistoryEntry): string {
-  return statesPrescriptionRatio({
+function medHistoryDoses(e: MedicationHistoryEntry, snap: ReportSnapshot): string {
+  const count = statesPrescriptionRatio({
     courseEnded: e.ended,
     plannedDoses: e.plannedDoses,
     dosesLogged: e.dosesLogged,
   })
     ? `${num(e.dosesLogged)} of ${num(e.plannedDoses!)}`
     : num(e.dosesLogged)
+  return `${count}${medHistoryPartial(e, snap)}`
+}
+
+/**
+ * The partial count beside a lifetime row (CUL-2440). The history entry carries no partial
+ * count, so it is read from the window's view of the same course: exact over the course when
+ * every dose on record falls in the window, otherwise scoped to the window in words. A course
+ * with no doses in the window says nothing, as before: the header still reads "incl. partial".
+ */
+function medHistoryPartial(e: MedicationHistoryEntry, snap: ReportSnapshot): string {
+  // CUL-2480 instance 3: the course's own partial count, from the same tally as the dose count this
+  // cell prints, over the whole record. Window counts below are the fallback for a frozen snapshot.
+  if (e.partialDoses !== undefined) return e.partialDoses > 0 ? ` (${num(e.partialDoses)} partial)` : ''
+  if (e.source === 'regimen') {
+    const m = snap.medications.find((x) => x.regimenId === e.key)
+    const p = m ? partialOf(m) : null
+    if (!p) return ''
+    return p.wholeCourse ? ` (${num(p.n)} partial)` : ` (${num(p.n)} partial in this window)`
+  }
+  const u = snap.unlinkedMedications.find((x) => x.itemId !== null && e.key === `item:${x.itemId}`)
+  if (!u || !u.partialDoses) return ''
+  return u.administeredDoses >= e.dosesLogged ? ` (${num(u.partialDoses)} partial)` : ` (${num(u.partialDoses)} partial in this window)`
 }
 
 /**
@@ -9957,21 +12838,31 @@ function medHistoryDoses(e: MedicationHistoryEntry): string {
  * data — a deliberate refinement of the mock's bottom footnote, per the B-494 rule that a load-
  * bearing disclosure a reader must apply to the table cannot sit where a skimmer never reaches it.
  */
-function medicationHistoryTable(snap: ReportSnapshot): string {
+export function medicationHistoryTable(snap: ReportSnapshot): string {
   const mh = snap.medicationHistory
   if (!mh || mh.entries.length === 0) return ''
   const rows = mh.entries
     .map(
       (e) =>
-        `<tr><td>${h(e.drugName)}</td><td>${medHistoryDates(e)}</td><td>${medHistoryCourse(
+        `<tr><td>${h(e.drugName)}</td><td>${medHistoryDates(e)}${
+          // The dose on the history's floor day is the read's edge, not a known start (C-37).
+          e.source === 'doses' && e.firstDoseDay !== null && e.firstDoseDay === mh.sinceDay && !e.singleDay
+            ? ' <span class="rnote">(first dose on the earliest day read)</span>'
+            : ''
+        }</td><td>${medHistoryCourse(
           e,
-        )}</td><td class="c num">${medHistoryDoses(e)}</td></tr>`,
+        )}</td><td class="c num">${medHistoryDoses(e, snap)}</td></tr>`,
     )
     .join('')
-  const since = mh.sinceDay ? ` (since ${h(fmtMonthYear(mh.sinceDay))})` : ''
+  // CUL-2480 (cold-read recheck): "Lifetime of the record (since Jul 2026)" read as the record's own
+  // start, over a record whose meals go back to May. `sinceDay` is the earliest MEDICATION entry the
+  // history reads, so it is named as that, and a drug given before it would not appear.
+  const since = mh.sinceDay
+    ? ` from ${h(fmtMonthYear(mh.sinceDay))}, the earliest medication entry this report reads; a medication given before it would not appear`
+    : ''
   return `
   <p class="appx-title serif" style="margin-top:22px">Medication history</p>
-  <p class="appx-sub">Lifetime of the record${since} — the medications logged in Culprit, including courses that ended before this report&rsquo;s window; dose-level detail for the report window is in appendix&nbsp;D below. Dates are each course&rsquo;s span: a regimen&rsquo;s own start and end where one was recorded, otherwise the first and last logged dose. A course shown with no end date is one whose end the owner never recorded &mdash; not one still under way. <b>This lists only what the owner entered in Culprit</b> — a medication prescribed or given elsewhere and never logged does not appear here, and its absence is not evidence it was not given.</p>
+  <p class="appx-sub">Medications on record${since} — the medications logged in Culprit, including courses that ended before this report&rsquo;s window; dose-level detail for the report window is in appendix&nbsp;D below. Dates are each course&rsquo;s span: a regimen&rsquo;s own start and end where one was recorded, otherwise the first and last logged dose. A course shown with no end date is one whose end the owner never recorded &mdash; not one still under way. <b>This lists only what the owner entered in Culprit</b> — a medication prescribed or given elsewhere and never logged does not appear here, and its absence is not evidence it was not given.</p>
   <table>
     <thead><tr><th>Medication</th><th style="width:118px">Dates</th><th style="width:186px">Course</th><th class="c" style="width:118px">Doses given (incl. partial)</th></tr></thead>
     <tbody>${rows}</tbody>
@@ -10075,6 +12966,34 @@ function appendixF(snap: ReportSnapshot): string {
 </section>`
 }
 
+// ── "Page 1" is a section, not a sheet (CUL-2529 instance 3) ──────────────────────
+
+/**
+ * The phrases v1's shared fragments use for the clinical summary, each with the words a reader can
+ * find. The summary the fragments call "page 1" runs to seven printed pages on Nyx's record, so a
+ * vet sent to "page 1" for Timing vs symptoms turned to the first sheet and found the safety band.
+ * Applied to v1's document ONLY, after assembly: v2 reprints the same fragments and rewrites "page 1"
+ * by exact phrase (`backSheetsV2.ts`), so the fragments themselves stay byte-identical. Specific
+ * phrases first, then the grammatical forms; the render test pins that none survives.
+ */
+export const V1_SUMMARY_POINTER_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
+  // The one plain-space phrase, kept because v2 rewrites it by this exact text; no owner writes it.
+  [/only an activity word, which page 1 never lists/g, 'only an activity word, which this line never lists'],
+  [/A page-1 &ldquo;time since/g, 'The clinical summary&rsquo;s &ldquo;time since'],
+  // The &nbsp; form only: the code writes every remaining pointer that way, and an owner's own note
+  // (escaped, with an ordinary space) is never rewritten.
+  [/\bon page&nbsp;1\b/g, 'in the clinical summary'],
+  [/\bpage&nbsp;1&rsquo;s/g, 'the clinical summary&rsquo;s'],
+  [/\bpage&nbsp;1\b/g, 'the clinical summary'],
+]
+
+/** v1's "page 1" pointers, renamed to the section they mean (CUL-2529). */
+export function v1SummaryPointers(html: string): string {
+  let out = html
+  for (const [re, to] of V1_SUMMARY_POINTER_REWRITES) out = out.replace(re, to)
+  return out
+}
+
 // ── The document ─────────────────────────────────────────────────────────────────
 
 /**
@@ -10082,7 +13001,9 @@ function appendixF(snap: ReportSnapshot): string {
  * deterministic — the ONLY entry point. Emits a complete standalone document (the
  * served/printed report), self-contained (zero third-party subresources).
  */
-export function renderReport(snap: ReportSnapshot): string {
+export function renderReport(input: ReportSnapshot): string {
+  // One medication fact per drug, read the same way by every section below (CUL-2440).
+  const snap = withRecordOverlaps(input)
   const title = `Owner-reported summary — ${h(snap.signalment.name)} · ${h(
     fmtRange(snap.scope.startDate, snap.scope.endDate),
   )}`
@@ -10105,7 +13026,9 @@ export function renderReport(snap: ReportSnapshot): string {
     // on the `completed` fixture, a one-line anchor still opened a sheet holding that line and
     // the footer, which is the thin sheet with one more line on it. The block is bounded (a
     // key-value list), so the white it can leave behind is bounded too.
-    sectionTail(dietMeds(snap), footer(snap, 'Clinical summary'))
+    // CUL-2770 — the contacts list sits directly above the block whose courses it names. Joined
+    // into this expression, not given a line of its own, so a flag-off page is byte-identical.
+    vetContactsSection(snap) + sectionTail(dietMeds(snap), footer(snap, 'Clinical summary'))
   }
 </section>`
 
@@ -10124,13 +13047,13 @@ export function renderReport(snap: ReportSnapshot): string {
 <style>${SHIPPED_STYLE}</style>
 </head>
 <body>
-${page1}
+${v1SummaryPointers(`${page1}
 ${appendixA(snap)}
 ${appendixBCD(snap)}
 ${mealsAppendix(snap)}
 ${incidentPhotosAppendix(snap)}
 ${noticedAppendix(snap)}
-${appendixF(snap)}
+${appendixF(snap)}`)}
 </body>
 </html>`
 }
@@ -10164,7 +13087,13 @@ const STYLE = `
        single line is left alone at a fold. */
     orphans:3;widows:3;
   }
-  .num{font-variant-numeric:tabular-nums;}
+  /* No font-variant-numeric on the sheet: its tnum glyphs drop out of the PDF text layer (CUL-2385). */
+  /* The text layer, part two (CUL-2386, measured 2026-11-02, Chromium page.pdf, pypdf and pdfminer):
+     the runner's sans (Inter) swaps punctuation beside a digit for a contextual alternate with no
+     ToUnicode entry, so ":" "(" "×" "–" next to a number left the extracted text ("48–72 h" read
+     "4872 h"). Off, every one of them extracts; the list marker's UA tnum goes with it. */
+  *{font-feature-settings:"calt" 0,"case" 0;}
+  ::marker{font-variant-numeric:normal;}
   .serif{font-family:"Newsreader",Georgia,"Iowan Old Style","Palatino Linotype",serif;}
 
   /* The page's radius and shadow are the IN-APP PREVIEW's, not the sheet's: they draw a

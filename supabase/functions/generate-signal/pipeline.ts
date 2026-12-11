@@ -37,7 +37,9 @@
 
 import {
   chronicSymptomTypes,
+  compareSafetyFindings,
   detectSignals,
+  foldedWorsening,
   detectWorsening,
   detectCoverage,
   chronicityFloorsFor,
@@ -84,6 +86,7 @@ import {
 // (photoComposition.test.ts); attaches retained-food/hair/bile counts (present-only, tristate) onto
 // the vomit timing findings AFTER detection, so the engine's output is untouched.
 import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposition.ts'
+import { stampAskSince } from './askSince.ts'
 import { findingIdentity } from '../../../lib/findingIdentity.ts'
 import { isTieredRow, tierDisplayOf } from '../../../lib/incidentTierWords.ts'
 // B-422's effective end, from the ONE module that owns it. Imported across the
@@ -111,6 +114,8 @@ import { buildSummaryPacket, summaryTemplate, type CachedSummary, type SummaryFa
 // The flag half only: engineFlags.ts has no remote import, so the harness can run this file
 // with no network (pipeline.test.ts walks the closure). engineStamps.ts imports supabase-js.
 import { isEngineKeyOn, SIGNAL_ENGINE_KEYS, standDownMintAllowed, type EngineFlags } from '../_shared/engineFlags.ts'
+// Visit summary PR-15: which regimens may confound (the S4 split). Pure half only.
+import { confounderCourses } from '../_shared/visitOriginCourses.ts'
 // EN-10 (PR-22): the context lines. Pure; the visit reaches it as a DATE only (AC 10 amended).
 import {
   EN9_CARE_STATE_STEP,
@@ -119,6 +124,7 @@ import {
   concernSignOf,
   isWatched,
   latchOf,
+  priorCareCarry,
   readPriorMarkers,
   type CareRecord,
   type CareStateStep,
@@ -257,6 +263,10 @@ export interface RegimenRow {
   // table resolve a regimen whose own name is a nickname. Optional: the corpus predates them.
   status?: string | null
   medication_items?: MedItemJoin | MedItemJoin[] | null
+  // Visit summary PR-15 (CUL-3036, migration 130): 'summary_made', 'summary_added' or null. Read
+  // ONLY by `confounderCourses` (_shared/visitOriginCourses.ts) under `engines_v3_visit_origin`.
+  // Optional: the corpus and every row before 130 carry none, which is null.
+  visit_origin?: string | null
 }
 
 export type MedItemJoin = { generic_name: string | null; brand_name: string | null }
@@ -652,6 +662,13 @@ export interface SignalPipelineInput {
   // birthday). The shell reads them only while `engines_v3_en8` is on, and passes null
   // otherwise or when the read did not answer in full. Required, so no caller forgets (C-37).
   weightFacts: WeightLaneInput | null
+  // Visit summary PR-15 (CUL-3036; S4 split, CUL-3054): the ids of the courses a summary made
+  // that have a dose logged (any date), read by the shell ONLY while `engines_v3_visit_origin`
+  // is on. Absent or null means the read did not happen or did not answer in full, and then no
+  // course is excluded: the shipped engine (`confounderCourses`). It is optional rather than
+  // required (C-37) because absence IS the documented fail direction, the one every key-off run
+  // takes; index.test.ts pins that the shell passes it.
+  courseDoseCredit?: ReadonlySet<string> | null
 }
 
 export interface RankedFinding {
@@ -767,7 +784,17 @@ export function runSignalPipeline(
   // B-117 PR 9 (§8): medication confounder windows — regimen spans + administered dose points.
   // Empty (no meds logged) ⇒ detectCorrelations behaves exactly as before.
   const regimenRows = rows.regimens
-  const medicationWindows = mapMedicationWindows(regimenRows, doseRows, mealIntakeById)
+  // Visit summary PR-15 (S4 split): under `engines_v3_visit_origin`, a course a summary made with
+  // no dose logged does not build the confounder windows, so it neither suppresses a correlation
+  // nor caps its tier. Every OTHER use below (the dose facts, the course lines, EN-10's context,
+  // the care state's masking) still reads `regimenRows`, every course, so zero withholding and
+  // masking keep it. Key off: the same array, by identity.
+  const confounderRegimens = confounderCourses(
+    regimenRows,
+    isEngineKeyOn(engineFlags, 'engines_v3_visit_origin'),
+    args.courseDoseCredit ?? null,
+  )
+  const medicationWindows = mapMedicationWindows(confounderRegimens, doseRows, mealIntakeById)
   // SR-4 (§5.4): the med-on-board context's dose facts — administered, nameable doses from
   // the SAME rows above. Purely additive; nothing here feeds detection.
   const medDoseFacts = mapMedDoseFacts(regimenRows, doseRows, mealIntakeById)
@@ -916,6 +943,7 @@ export function runSignalPipeline(
         loggedAt: careFacts.loggedAt,
         readSinceIso: careFacts.readSinceIso,
         lastVisitOn: careFacts.lastVisitOn,
+        lastContactOn: careFacts.lastContactOn,
         courses: regimenRows.map(courseFactOf),
         timezone,
         nowMs,
@@ -926,6 +954,8 @@ export function runSignalPipeline(
         priorGeneratedAtMs: priorMs(priorSignal),
         priorReadFailed: args.priorReadFailed,
         wasChronicAt: chronicAsOf(input, config),
+        // CUL-2898: a chronicity card whose sign is rising on its own stats keeps its ask past a booking.
+        risingOnSign: (sign) => foldedWorsening(input, config, sign),
       })
       : withContext
   // CUL-1600: a run that skips the step under the key still writes the row the next run reads.
@@ -940,12 +970,33 @@ export function runSignalPipeline(
     const m = sign === null ? undefined : priorLatches?.get(sign)
     return m ? ({ ...f, raisedAgainLatch: latchOf(m) } as unknown as Finding) : f
   }
-  const decorated = priorLatches && priorLatches.size > 0 ? stepped.map((r) => ({ ...r, finding: withLatch(r.finding) })) : stepped
+  // CUL-2662 (ruled A): and every concern card it DETECTED keeps the prior row's answer state as a
+  // bare `careCarry` (no state, so this card is not quieter), when that prior vouched for the
+  // sign. The next full run then reads continuity as intact instead of lapsing every answer. A
+  // card carried from the prior row (below) gets none: this read did not see that concern.
+  const priorCarry = en9On && !careStepRuns
+    ? priorCareCarry(priorSignal?.findings ?? null, priorMs(priorSignal), args.priorReadFailed)
+    : null
+  const withCarry = (f: Finding): Finding => {
+    const sign = priorCarry ? concernSignOf(f) : null
+    const c = sign === null ? undefined : priorCarry?.get(sign)
+    return c ? ({ ...f, careCarry: c } as unknown as Finding) : f
+  }
+  // CUL-2834 (ruling A): each safety card's `askSinceIso`, stamped LAST, on the card as this row
+  // will show it: after the tier hold, the care state, the latch and the carry (adversarial pass 1,
+  // B1: a care state that returns the ask is a louder ask too). Read by the phone's contact line
+  // only (lib/vetContactLine.ts); nothing here or downstream computes a sentence, count, ask or
+  // rank from it.
+  const priorRowFindings = priorSignal?.findings ?? null
+  const decorated = stampAskSince((priorLatches && priorLatches.size > 0) || (priorCarry && priorCarry.size > 0)
+    ? stepped.map((r) => ({ ...r, finding: withCarry(withLatch(r.finding)) }))
+    : stepped, priorRowFindings, nowMs)
   // CUL-989: and no safety card the previous Signal showed disappears on an incomplete read.
   // Its absence here may be the rows the read did not reach, which is the resolution the ruling
-  // withholds, so the prior card is carried forward as it was shown.
+  // withholds, so the prior card is carried forward as it was shown. It drops its care state
+  // (EN-9 D1), so its stamp is taken again against the card as now shown (CUL-2834 B1).
   const carried: CachedFinding[] = readIncomplete
-    ? carryPriorSafety(priorSafety, decorated.map((r) => r.finding), petName).map((c) => ({ ...c, finding: withLatch(c.finding) }))
+    ? stampAskSince(carryPriorSafety(priorSafety, decorated.map((r) => r.finding), petName).map((c) => ({ ...c, finding: withLatch(c.finding) })), priorRowFindings, nowMs)
     : []
 
   // 4a. AI summary (B-023 PR 4). Assemble a DETERMINISTIC fact packet from the curated
@@ -1071,23 +1122,27 @@ function chronicAsOf(input: DetectionInput, config: DetectionConfig): (sign: Sym
 // to your vet". The head only: the card's own sentence runs to three (the source and the since
 // line), and two watched signs would then overrun the summary's cap (adversarial pass); the
 // detail stays on the card. The head is cut from the card's text, never re-spelled here, and a
-// text without it is said whole (still not an ask). Keyed on the SIGN, since the state is one
-// per sign and `curated` holds the undecorated finding. Null for every other finding, `raised`
+// text without it is said whole (still not an ask). Keyed on the card's type and sign, since
+// `curated` holds the undecorated finding and CUL-2652 can quiet one card of a sign but not the other. Null for every other finding, `raised`
 // and `raised_again` included: those cards still ask, and so does the summary. Flag off, no
 // finding carries a care state, so this is null for all of them.
 export const WATCHED_HEAD_END = ', your vet knows.'
 export function watchedSentenceLookup(rows: { finding: Finding }[]): (f: Finding) => string | null {
-  const bySign = new Map<SymptomType, string>()
+  // Keyed on the CARD (type and sign), not the sign alone (CUL-2652's adversarial pass): a booked
+  // visit quiets the chronicity card and leaves the worsening card for the same sign asking, so a
+  // sign-keyed lookup handed the worsening card's summary clause the quiet sentence, ask and all gone.
+  const byCard = new Map<string, string>()
+  const key = (f: Finding, sign: SymptomType) => `${f.type}:${sign}`
   for (const r of rows) {
     const sign = concernSignOf(r.finding)
     const care = careStateOf(r.finding)
     if (sign === null || care === null || !isWatched(care.state) || !care.text) continue
     const end = care.text.indexOf(WATCHED_HEAD_END)
-    bySign.set(sign, end < 0 ? care.text : care.text.slice(0, end + WATCHED_HEAD_END.length))
+    byCard.set(key(r.finding, sign), end < 0 ? care.text : care.text.slice(0, end + WATCHED_HEAD_END.length))
   }
   return (f) => {
     const sign = concernSignOf(f)
-    return sign === null ? null : bySign.get(sign) ?? null
+    return sign === null ? null : byCard.get(key(f, sign)) ?? null
   }
 }
 
@@ -1306,7 +1361,10 @@ function carryPriorSafety(prior: readonly PriorSafetyEntry[], current: readonly 
       // EN-9 (PR-23, adversarial D1): a carried card never carries a care state. It is the
       // previous row's, owner-writable, and over an incomplete read no answer may quiet anything:
       // the card comes back asking.
-      const { careState: _dropped, ...rest } = p.finding as Finding & { careState?: unknown }
+      // Nor a care carry (CUL-2662): the carry vouches that a read saw the concern, and this one did not.
+      // Nor a booked visit (CUL-2794): the date is the prior read's, and a booking since cancelled,
+      // or a phantom, would sit beside the ask for up to CARRY_MAX_DAYS. A fresh read restores it.
+      const { careState: _dropped, careCarry: _carry, bookedVisit: _booked, ...rest } = p.finding as Finding & { careState?: unknown; careCarry?: unknown; bookedVisit?: unknown }
       const finding = { ...rest, carriedFrom: p.carriedFromIso } as Finding
       return { rank: i, text: templateCarried(finding, petName, p.carriedFromIso), finding }
     })
@@ -1381,11 +1439,14 @@ export function assembleSignal(
     text: texts[i],
     finding: r.finding,
   }))
-  // Carried cards (CUL-989) sit after this run's safety cards and before its insight cards.
+  // Carried cards (CUL-989) sit inside this run's safety band and before its insight cards. Each
+  // takes its place by the band's own order (CUL-2605): a carried call today goes ahead of a fresh
+  // "if it carries on", so Home's lead and Ask's safety line never drop the louder ask for a card
+  // the read reproduced. A fresh card is never moved, and the carried keep their prior order.
   const safetyCount = cachedFindings.filter((f) => f.finding.priorityClass === 'safety').length
   const withCarried: CachedFinding[] = result.carried.length === 0
     ? cachedFindings
-    : [...cachedFindings.slice(0, safetyCount), ...result.carried, ...cachedFindings.slice(safetyCount)]
+    : [...placeCarried(cachedFindings.slice(0, safetyCount), result.carried), ...cachedFindings.slice(safetyCount)]
         .map((f, i) => ({ ...f, rank: i }))
   // The headline. Over an incomplete read with nothing to show it is the disclosure, never the
   // "still getting to know" line: Home's one sentence must not describe an unread record as new.
@@ -1403,6 +1464,36 @@ export function assembleSignal(
     }
   }
   return { signalText, isBuilding: result.isBuilding, findings: entries, coverage: result.coverage, summary, standDownError }
+}
+
+/**
+ * CUL-2605: the safety band with the carried cards placed in it. The carried are put in the band's
+ * order first (`compareSafetyFindings`, the ranker's own rule; the prior row's order breaks a tie),
+ * since a row written before a rank change can hold them softest-first. Each then goes in front of
+ * the first fresh card it strictly outranks, and never in front of a carried card placed before it;
+ * with nothing to outrank it goes last. A tie leaves the fresh card first. The fresh cards keep
+ * their order: the merge only inserts.
+ */
+export function placeCarried(fresh: readonly CachedFinding[], carried: readonly CachedFinding[]): CachedFinding[] {
+  const out: CachedFinding[] = [...fresh]
+  const ordered = carried
+    .map((c, i) => ({ c, i }))
+    .sort((a, b) => compareSafetyFindings(a.c.finding as Finding, b.c.finding as Finding) || a.i - b.i)
+    .map((x) => x.c)
+  let floor = 0
+  for (const c of ordered) {
+    let at = out.length
+    for (let i = floor; i < out.length; i++) {
+      if (carried.includes(out[i])) continue
+      if (compareSafetyFindings(c.finding as Finding, out[i].finding as Finding) < 0) {
+        at = i
+        break
+      }
+    }
+    out.splice(at, 0, c)
+    floor = at + 1
+  }
+  return out
 }
 
 // Every card's deterministic sentence: what the shell writes when the model is off, fails

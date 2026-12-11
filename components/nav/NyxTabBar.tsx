@@ -1,4 +1,6 @@
-import { View, TouchableOpacity, StyleSheet, Platform, useWindowDimensions } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import { TAB_RAIL_WIDTH, useColumn, useSafeBottom, useTabRail } from '../../hooks/useLayoutClass';
+import { fabBottomFor, FAB_DISC } from '../../lib/fanBudget';
 import { colorRoles, theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
 import { PetAvatar } from '../pet/PetAvatar';
@@ -45,12 +47,15 @@ export interface TabBarProps {
       options: { title?: string; tabBarAccessibilityLabel?: string };
     }
   >;
-  navigation: {
-    emit: (event: { type: string; target: string; canPreventDefault: boolean }) => {
+  // expo-router 58 hands a bar the tab view's emitter and a by-key navigate, not the
+  // navigator prop (CUL-2236): the layout passes its props through uncast, so tsc
+  // holds this shape to the router's.
+  emitter: {
+    emit: (event: { type: 'tabPress'; target: string; canPreventDefault: true }) => {
       defaultPrevented: boolean;
     };
-    navigate: (name: string) => void;
   };
+  navigateToTab: (routeKey: string) => void;
 }
 
 /**
@@ -111,21 +116,56 @@ const TAB_BOTTOM_PAD = Platform.OS === 'ios' ? theme.space3 : theme.space1;
  */
 export const TAB_HEIGHT = TAB_CONTENT_HEIGHT + TAB_TOP_PAD + TAB_BOTTOM_PAD;
 
-export function NyxTabBar({ state, descriptors, navigation }: TabBarProps) {
+// The rail (CUL-2242, re-seated by CUL-2703). Each tab is the bottom bar's tab turned on
+// its side: the same slot, label and tick, in a box with the bar's own top and bottom
+// padding, so a tab reads the same whichever edge it stands on.
+//
+// The rail IS the strip iOS stands its own bars in, so the top of it is the system's: the
+// camera, the clock and the battery, and a Live Activity growing down from the camera.
+// iOS reports no line where its part ends (the top inset is 0 there), so the tabs stand
+// at the rail's FOOT, above the +, which is where Apple's own tab bar stays in the strip.
+// The room between is the system's to grow into.
+export const RAIL_TAB_HEIGHT = TAB_CONTENT_HEIGHT + TAB_TOP_PAD * 2;
+const RAIL_PLUS_GAP = theme.space2;
+
+/** The rail's foot: the +'s seat (`fabBottomFor`), its disc, and the gap the tabs keep above it. */
+export function railFootFor(safeBottom: number): number {
+  return fabBottomFor(true, safeBottom) + FAB_DISC + RAIL_PLUS_GAP;
+}
+
+export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBarProps) {
   // Subscribed, not read once: switching pets must re-title the tab, and the
   // selector keeps that to the two fields the bar actually draws.
   const petName = usePetStore((s) => s.activePet?.name ?? null);
   const petPhotoPath = usePetStore((s) => s.activePet?.photo_path ?? null);
 
-  // The ladder is a function of the tab's width, and the tab's width is the window
+  // The ladder is a function of the tab's width, and the tab's width is the column
   // split between the routes — so it re-resolves on rotation and on a foldable,
-  // rather than baking in the width the app happened to launch at.
-  const { width } = useWindowDimensions();
-  const labelBudget = tabLabelBudget(width, state.routes.length);
+  // rather than baking in the width the app happened to launch at. Where the bar is a
+  // rail (CUL-2242) every tab is one rail tab wide, so the ladder fits the name to that.
+  // The bottom bar spans the window and holds its tabs to the column (CUL-2703).
+  const { width, gutters } = useColumn();
+  const rail = useTabRail();
+  const safeBottom = useSafeBottom();
+  const held = gutters.left > 0 || gutters.right > 0;
+  const labelBudget = rail
+    ? tabLabelBudget(TAB_RAIL_WIDTH, 1)
+    : tabLabelBudget(width, state.routes.length);
   const petLabel = resolvePetTabLabel(petName, labelBudget);
 
   return (
-    <View style={styles.tabBar}>
+    <View
+      testID="nyx-tab-bar"
+      style={
+        rail
+          ? [
+              styles.rail,
+              rail.edge === 'left' ? styles.railOnLeft : styles.railOnRight,
+              { width: rail.width, paddingBottom: railFootFor(safeBottom) },
+            ]
+          : [styles.tabBar, held && { paddingLeft: gutters.left, paddingRight: gutters.right }]
+      }
+    >
       {state.routes.map((route, index) => {
         const { options } = descriptors[route.key];
         const isFocused = state.index === index;
@@ -149,15 +189,15 @@ export function NyxTabBar({ state, descriptors, navigation }: TabBarProps) {
         return (
           <TouchableOpacity
             key={route.key}
-            style={styles.tab}
+            style={[styles.tab, rail ? styles.railTab : styles.barTab]}
             onPress={() => {
-              const event = navigation.emit({
+              const event = emitter.emit({
                 type: 'tabPress',
                 target: route.key,
                 canPreventDefault: true,
               });
               if (!isFocused && !event.defaultPrevented) {
-                navigation.navigate(route.name);
+                navigateToTab(route.key);
               }
             }}
             activeOpacity={0.7}
@@ -212,8 +252,31 @@ const styles = StyleSheet.create({
     paddingBottom: TAB_BOTTOM_PAD,
     paddingTop: TAB_TOP_PAD,
   },
-  tab: {
+  // Down the system's strip, the tabs at its foot and the + beneath them (the FAB places
+  // itself there). The divider stands on the edge that faces the content.
+  rail: {
+    flexDirection: 'column',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    backgroundColor: theme.colorSurface,
+    borderColor: theme.colorBorder,
+  },
+  railOnRight: {
+    borderLeftWidth: 1,
+  },
+  railOnLeft: {
+    borderRightWidth: 1,
+  },
+  // A fixed box, never `flex: 0`: react-native-web spells that with a zero basis, which
+  // beats the height and lays every tab out zero tall.
+  railTab: {
+    width: TAB_RAIL_WIDTH,
+    height: RAIL_TAB_HEIGHT,
+  },
+  barTab: {
     flex: 1,
+  },
+  tab: {
     alignItems: 'center',
     justifyContent: 'center',
     // The same 6pt the ladder's budget subtracts. It was missing here while the

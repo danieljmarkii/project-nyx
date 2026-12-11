@@ -1,9 +1,15 @@
 import { supabase } from './supabase';
-import { getDb, getWatermark, setWatermark } from './db';
+import {
+  VET_VISIT_DIRTY_TRIGGERS, VET_VISIT_FIELDS_TRIGGERS, VET_VISIT_RECHECK_TRIGGERS,
+  getDb, getWatermark, setWatermark,
+} from './db';
+import { VISIT_FIELD, VISIT_FIELDS_ALL, VISIT_FIELD_COLUMNS, type VisitFieldColumn } from './visitFieldFlags';
+import { beginVisitPush, markSignalUnseen, markSignalUnseenIfAbsent } from './signalUnseen';
 import { markRecordHydrated } from './coldStart';
 import { isUploadInFlight, markAttachmentSyncedIfLive, purgeRemovedAttachment } from './attachments';
 import { LATEST_WEIGHT_KG_QUERY } from './weightQueries';
-import { uploadPhoto, compressForUpload } from './storage';
+import { uploadPhoto, compressForUpload, MEDICATION_PHOTOS_BUCKET, FOOD_PHOTOS_BUCKET } from './storage';
+import { foodSlotFilled, foodPathsWith } from './captureUploads';
 import {
   reconcileBatch,
   advanceWatermark,
@@ -46,6 +52,7 @@ import {
   parentLandedSql,
   parentCausedRefusalSql,
   visitLandedSql,
+  visitReleasedSql,
   incidentFloorPushQueueSql,
   mealComponentsPushQueueSql,
   PARENT_LINKS,
@@ -71,6 +78,7 @@ import {
 import { pullReadCopies, pullReadCopyFor } from './readCopy';
 import { useAuthStore } from '../store/authStore';
 import { currentSignOutEpoch } from './signOutEpoch';
+import { useSyncStore } from '../store/syncStore';
 
 type Db = ReturnType<typeof getDb>;
 
@@ -137,6 +145,8 @@ type QueueTable =
   | 'feeding_arrangements'
   | 'medications'
   | 'medication_administrations'
+  | 'medication_label_uploads'
+  | 'food_photo_uploads'
   | 'diet_trials'
   | 'diet_trial_foods'
   | 'notification_preferences'
@@ -165,6 +175,8 @@ type QueueTable =
 export const INSERT_ONLY_QUEUE_TABLES = [
   'event_attachments',
   'vet_visit_attachments',
+  'medication_label_uploads',
+  'food_photo_uploads',
   'care_acknowledgements',
   'vet_calls',
   'vet_call_follow_ups',
@@ -1227,6 +1239,31 @@ export function syncPendingMeals(): Promise<void> {
   return serializeQueuePush('meals', drainMealsQueue);
 }
 
+/**
+ * CUL-2846: before a push, owe each pet a Signal rebuild unless one is owed already (a kept
+ * token stays settleable by the rebuild that captured it). The write that queued the row armed
+ * one, but its marker is written a moment after the row; this closes the window where an app
+ * kill between the two leaves a landed row nobody owes a rebuild for. Best effort: a failure
+ * leaves the time checks as the backstop.
+ */
+async function oweSignalBeforePush(petIds: readonly string[], table: string): Promise<string[]> {
+  try {
+    return await markSignalUnseenIfAbsent(petIds);
+  } catch (e) {
+    console.warn(`[sync] could not record the owed Signal rebuild before the ${table} push:`, e);
+    return [];
+  }
+}
+
+/**
+ * CUL-2846 pass 1 (B3): rows that landed for a pet nothing had armed a rebuild for (the write's
+ * own mark was lost to a kill, so `oweSignalBeforePush` owed it here). Nudge Home to re-read, so
+ * its backstop finds the debt now rather than at the next focus.
+ */
+function nudgeSignalForNewlyOwed(newlyOwed: readonly string[], landedPets: readonly string[]): void {
+  if (newlyOwed.some((p) => landedPets.includes(p))) useSyncStore.getState().bumpSignalTick();
+}
+
 async function drainMealsQueue(): Promise<void> {
   // Ensure the JWT is fresh before writing. getSession() triggers a refresh
   // if the access token has expired, and returns null if the session is gone.
@@ -1280,7 +1317,8 @@ async function drainMealsQueue(): Promise<void> {
   await presyncFoodItems(db, session.user.id, foodIds, 'meals');
 
   const childCtx = await childPushContext(db, 'meals', unsyncedMeals, mark);
-  await pushRows(db, 'meals', unsyncedMeals, (m) => ({
+  const mealsNewlyOwed = await oweSignalBeforePush(unsyncedMeals.map((m) => m.pet_id), 'meals');
+  const landedMeals = await pushRows(db, 'meals', unsyncedMeals, (m) => ({
     id: m.id,
     event_id: m.event_id,
     pet_id: m.pet_id,
@@ -1301,6 +1339,8 @@ async function drainMealsQueue(): Promise<void> {
     // Migration 105: NULL = one food, 2+ = a mix (whose food_item_id is NULL, T2).
     component_count: m.component_count ?? null,
   }), childCtx);
+  const mealIds = new Set(landedMeals);
+  nudgeSignalForNewlyOwed(mealsNewlyOwed, unsyncedMeals.filter((m) => mealIds.has(m.id)).map((m) => m.pet_id));
 
   await drainMealComponents(db, session.user.id);
 }
@@ -1604,6 +1644,7 @@ async function drainEventsQueue(): Promise<void> {
 
   if (unsyncedEvents.length === 0) return;
 
+  const eventsNewlyOwed = await oweSignalBeforePush(unsyncedEvents.map((e) => e.pet_id), 'events');
   const landedEvents = await pushRows(db, 'events', unsyncedEvents, (e) => ({
     id: e.id,
     pet_id: e.pet_id,
@@ -1623,6 +1664,8 @@ async function drainEventsQueue(): Promise<void> {
     // B-289 — capture-surface provenance (see the meals payload note).
     logged_via: e.logged_via ?? 'app',
   }));
+  const eventIds = new Set(landedEvents);
+  nudgeSignalForNewlyOwed(eventsNewlyOwed, unsyncedEvents.filter((e) => eventIds.has(e.id)).map((e) => e.pet_id));
 
   // CUL-1986 / CUL-2032 — a log that lands gives its parked children a fresh try: markSynced
   // re-arms them (`rearmChildrenOf`), before the children's drains run in pushAllQueues.
@@ -1775,31 +1818,613 @@ function sendWhatWaitedOnVisits(): void {
   syncPendingCareAcknowledgements().catch(queued('care_acknowledgements'));
 }
 
+/**
+ * A visit's two facts the server's care read depends on, as the server holds them, plus the raw
+ * values (CUL-2843) a push that leaves them out copies back onto this phone once it lands.
+ */
+type VisitCareFacts = {
+  channel: string | null; deleted: boolean;
+  contactedAt: string | null; deletedAt: string | null;
+  /** CUL-2944: the server's recheck, copied back over a push that left this phone's out. */
+  nextVisitAt: string | null;
+  /**
+   * CUL-2978: the server's other columns, copied back over a push that left this phone's out.
+   * `visited_at` is also what a push that left the date out sends in its place: the column is
+   * NOT NULL with no default, and Postgres checks that on an upsert's insert tuple before
+   * ON CONFLICT, so it can never be absent from a payload.
+   */
+  fields: {
+    notes: string | null; clinic_name: string | null; vet_name: string | null;
+    reason: string | null; visited_at: string | null; questions: unknown;
+  };
+};
+
+/**
+ * CUL-2842: the server's `channel` and `deleted_at` for these visits, read just before the push.
+ * `null` when the read failed: the caller then cannot tell what moved and rebuilds every pet
+ * whose visit landed (the louder of the two). A visit absent from the answer is new on the server.
+ */
+async function readServerVisitCareFacts(ids: readonly string[]): Promise<Map<string, VisitCareFacts> | null> {
+  if (ids.length === 0) return new Map();
+  try {
+    // visit-read: anyContact — what the server holds for the rows about to be pushed, of every channel, to see which moved.
+    const { data, error } = await supabase
+      .from('vet_visits')
+      .select('id, channel, contacted_at, deleted_at, next_visit_at, notes, clinic_name, vet_name, reason, visited_at, questions')
+      .in('id', [...ids]);
+    if (error || !Array.isArray(data)) {
+      console.warn('[sync] vet_visits care-fact read failed (rebuilding every landed pet):', error?.message);
+      return null;
+    }
+    const facts = new Map<string, VisitCareFacts>();
+    for (const r of data as {
+      id: unknown; channel: unknown; contacted_at: unknown; deleted_at: unknown; next_visit_at?: unknown;
+      notes?: unknown; clinic_name?: unknown; vet_name?: unknown; reason?: unknown;
+      visited_at?: unknown; questions?: unknown;
+    }[]) {
+      const text = (x: unknown): string | null => (typeof x === 'string' ? x : null);
+      facts.set(String(r.id), {
+        channel: typeof r.channel === 'string' ? r.channel : null,
+        // Presence, never the text: the server spells an instant `+00:00`, this phone `.000Z` (C-40).
+        deleted: r.deleted_at !== null && r.deleted_at !== undefined,
+        contactedAt: typeof r.contacted_at === 'string' ? r.contacted_at : null,
+        deletedAt: typeof r.deleted_at === 'string' ? r.deleted_at : null,
+        nextVisitAt: typeof r.next_visit_at === 'string' ? r.next_visit_at : null,
+        fields: {
+          notes: text(r.notes), clinic_name: text(r.clinic_name), vet_name: text(r.vet_name),
+          reason: text(r.reason), visited_at: text(r.visited_at), questions: r.questions ?? null,
+        },
+      });
+    }
+    return facts;
+  } catch (e) {
+    console.warn('[sync] vet_visits care-fact read threw (rebuilding every landed pet):', e);
+    return null;
+  }
+}
+
+/**
+ * CUL-2842: did this push move a fact `generate-signal`'s care read depends on? Since PR-09 the
+ * server refuses a "Talked about it" answer whose visit is not an exam or is deleted, but that
+ * refusal only reaches Home when something rebuilds the Signal. The visit is what moved, so the
+ * visit's landing is what rebuilds, and it is judged against the SERVER'S prior row, never this
+ * phone's answers: a visit corrected on a phone that holds none of its answers (written on another
+ * phone, or before a reinstall) still differs from the server, so its pet still rebuilds.
+ *
+ *   · prior read failed → true: what moved is unknown, so rebuild (a spent phrasing call is the
+ *     cost; a "with your vet" left standing over a phone call is the alternative);
+ *   · absent on the server → false: a new visit, and no answer can name it there until it lands;
+ *     the answers that then land arm their own rebuild;
+ *   · a column the push leaves out cannot move: a channel this phone does not know (NULL), and
+ *     since CUL-2843 a channel or delete this phone did not change itself (`sent` says which);
+ *   · a call corrected back to an exam rebuilds too: the answer on it counts again.
+ *
+ * A notes, reason or date edit moves neither fact and spends nothing against the owner's AI cap.
+ */
+function visitCareFactMoved(
+  v: { id: string; channel: string | null; deleted_at: string | null },
+  sent: VisitPushColumns,
+  prior: Map<string, VisitCareFacts> | null,
+): boolean {
+  if (!sent.channel && !sent.deleted) return false;
+  if (prior === null) return true;
+  const was = prior.get(v.id);
+  if (was === undefined) return false;
+  // Exam-ness, not the raw channel: the care read asks only "is it an exam", so a call
+  // corrected to a text moves nothing it reads and spends nothing.
+  if (sent.channel && (v.channel === 'in_clinic') !== (was.channel === 'in_clinic')) return true;
+  return sent.deleted && (v.deleted_at !== null) !== was.deleted;
+}
+
+/**
+ * CUL-2843: which of a visit's guarded column groups this push carries; CUL-2944 adds the recheck;
+ * CUL-2978 the other columns, as `VISIT_FIELD` bits: a set bit carries this phone's value.
+ */
+type VisitPushColumns = { channel: boolean; deleted: boolean; recheck: boolean; fields: number };
+
+/**
+ * CUL-2843 (PM ruling A, 2026-11-20): a visit's push carries `channel` (with `contacted_at`, the
+ * one fact "how the vet was reached") and `deleted_at` ONLY when this phone changed them, or when
+ * the server does not hold the row yet (an insert takes the server's default for anything left
+ * out, and no other phone can have a value there). Every other column stays whole-row
+ * last-write-wins. Without this, a second phone still holding 'in_clinic' saved a notes edit and
+ * its whole row overwrote the first phone's correction to a call, and a stale save would restore
+ * a deleted visit.
+ *
+ *   · `prior` null (the server read failed) → the flags alone decide: a stale value is never sent
+ *     on a guess. A row queued before the flags existed was marked dirty at upgrade (initDb);
+ *   · a channel this phone never learned (NULL) is never sent, dirty or not (CUL-2765).
+ */
+export function visitPushColumns(
+  v: {
+    id: string; channel: string | null;
+    channel_dirty?: number; deleted_dirty?: number; recheck_dirty?: number; fields_dirty?: number;
+  },
+  prior: ReadonlyMap<string, unknown> | null,
+): VisitPushColumns {
+  const newOnServer = prior !== null && !prior.has(v.id);
+  // `!== 0`, not `=== 1`: a flag this phone cannot read (its column upgrade failed, so the row has
+  // none) is unknown, and unknown sends, as the whole-row push it replaced did (installVisitDirtyFlags).
+  return {
+    channel: v.channel !== null && (v.channel_dirty !== 0 || newOnServer),
+    deleted: v.deleted_dirty !== 0 || newOnServer,
+    // CUL-2944: the recheck the same way. The drain overrides this to true while the recheck's
+    // own triggers are missing (visitRecheckFlagLive): a flag nothing writes reads 0.
+    recheck: v.recheck_dirty !== 0 || newOnServer,
+    // CUL-2978: the other columns the same way, one bit each. The drain overrides this to every
+    // bit while the field flag's own triggers are missing (visitFieldsFlagLive).
+    fields: newOnServer || v.fields_dirty === undefined ? VISIT_FIELDS_ALL : v.fields_dirty & VISIT_FIELDS_ALL,
+  };
+}
+
+/**
+ * CUL-2931 (CV-03.5): a push never sends a NULL `deleted_at`. Sent over a row the server holds
+ * as deleted it would restore the visit, and with it the "talked about" answers that quiet
+ * Home; migration 124 now refuses that write with a terminal 23514, which would quarantine the
+ * row and leave this phone showing a visit the record no longer has. Left out, a new row takes
+ * the server's default (NULL, the same value), and a row the server holds deleted keeps its
+ * tombstone, which settleLandedVisits then copies onto this phone. Nothing in the app clears a
+ * tombstone, so no real change is lost.
+ */
+export function neverRestores(
+  v: { deleted_at: string | null },
+  columns: VisitPushColumns,
+): VisitPushColumns {
+  return columns.deleted && v.deleted_at === null ? { ...columns, deleted: false } : columns;
+}
+
+/**
+ * CUL-2931: a visit's local `questions` TEXT as the list its push sends, or null to leave the
+ * column out. Never a NULL on the wire: a local NULL is "this phone holds none", which is also
+ * what a row pulled by a build without the column reads, and sending it would erase a list
+ * another phone wrote. The owner emptying a list is stored and sent as `[]`.
+ *
+ * A list `parseQuestionsForPush` refuses (not JSON, not an array, past the bound) is left out
+ * too: the server keeps what it has rather than lose it. CUL-2937: a booking's push uses the
+ * same rule (`bookingQuestionsForPush`).
+ */
+export function visitQuestionsForPush(raw: string | null | undefined): unknown[] | null {
+  return raw == null ? null : parseQuestionsForPush(raw);
+}
+
+/**
+ * CUL-2937: a booking's `questions` as its push sends them, or null to leave the column out.
+ * The visit's rule, for the same reasons: a refused list (past the bound, not JSON, not an
+ * array) sent as NULL erased the server's list, so another phone's questions were lost. A
+ * local NULL is safe to leave out too: no owner write stores one (every writer stores JSON, an
+ * emptied list as `'[]'`), so it means "never had any" on a new row, whose server default is
+ * NULL, or "the server held none" on a pulled one.
+ */
+export const bookingQuestionsForPush = visitQuestionsForPush;
+
+/**
+ * True only when every trigger named exists; a failed read answers false (the louder push).
+ * CUL-2843 / CUL-2985: the channel and delete flags, their three triggers and the ready marker
+ * (installVisitDirtyFlags, lib/db.ts). CUL-2978: the field flag the same way.
+ */
+async function visitTriggersAllPresent(db: Db, names: readonly string[], what: string): Promise<boolean> {
+  try {
+    const row = await db.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name IN
+         (${names.map(() => '?').join(', ')})`,
+      [...names],
+    );
+    return (row?.n ?? 0) === names.length;
+  } catch (e) {
+    console.warn(`[sync] could not read the visit ${what} triggers (sending every value):`, e);
+    return false;
+  }
+}
+
+const visitDirtyFlagsLive = (db: Db) => visitTriggersAllPresent(db, VET_VISIT_DIRTY_TRIGGERS, 'dirty-flag');
+const visitFieldsFlagLive = (db: Db) => visitTriggersAllPresent(db, VET_VISIT_FIELDS_TRIGGERS, 'field-flag');
+
+/**
+ * CUL-2944: is the recheck flag being written, and was every row queued before it marked? True
+ * only when its two triggers and the install's ready marker all exist (installVisitRecheckFlag,
+ * lib/db.ts); a failed read answers false, and every push then sends the recheck, as before.
+ * Read BEFORE the drain reads its rows (adversarial pass 2).
+ */
+async function visitRecheckFlagLive(db: Db): Promise<boolean> {
+  try {
+    const row = await db.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name IN
+         (${VET_VISIT_RECHECK_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_RECHECK_TRIGGERS],
+    );
+    return (row?.n ?? 0) === VET_VISIT_RECHECK_TRIGGERS.length;
+  } catch (e) {
+    console.warn('[sync] could not read the visit recheck-flag triggers (sending the recheck):', e);
+    return false;
+  }
+}
+
+/**
+ * CUL-2843: after a visit push lands, clear its "this phone changed it" flags on the values sent,
+ * and copy the server's channel / delete back over any the push left out. The copy is matched on
+ * the pushed version and `synced = 1`, like markSynced (C-23): a row edited mid-push is still
+ * queued, and its own values stay. Best-effort: a failure leaves a flag set (this phone re-sends its own last
+ * value) or a stale local copy (the next pull corrects it), never a value it did not hold.
+ */
+async function settleLandedVisits(
+  db: Db,
+  landed: readonly {
+    id: string; updated_at: string;
+    channel: string | null; contacted_at: string | null; deleted_at: string | null;
+    next_visit_at: string | null;
+    notes: string | null; clinic_name: string | null; vet_name: string | null;
+    reason: string | null; visited_at: string; questions?: string | null;
+  }[],
+  sends: ReadonlyMap<string, VisitPushColumns>,
+  prior: ReadonlyMap<string, VisitCareFacts> | null,
+  questionsSent: ReadonlyMap<string, unknown[] | null>,
+): Promise<void> {
+  for (const v of landed) {
+    try {
+      const sent = sends.get(v.id);
+      if (!sent) continue;
+      // CUL-2978: clear each field bit on the value that landed, like the flags below. A list
+      // the push refused to send (questionsSent null) keeps its bit: nothing of it landed. The
+      // compares mirror the trigger's (VET_VISIT_FIELDS_TRIGGERS_SQL): the date as a day, every
+      // other column as text; the two must stay equivalent.
+      for (const col of VISIT_FIELD_COLUMNS) {
+        const bit = VISIT_FIELD[col];
+        if ((sent.fields & bit) === 0) continue;
+        if (col === 'questions' && !questionsSent.get(v.id)) continue;
+        try {
+          await db.runAsync(
+            col === 'visited_at'
+              ? `UPDATE vet_visits SET fields_dirty = fields_dirty & ~${bit}
+                  WHERE id = ? AND (visited_at IS ? OR julianday(visited_at) = julianday(?))`
+              : `UPDATE vet_visits SET fields_dirty = fields_dirty & ~${bit} WHERE id = ? AND ${col} IS ?`,
+            col === 'visited_at' ? [v.id, v.visited_at, v.visited_at] : [v.id, v[col] ?? null],
+          );
+        } catch (e) {
+          console.warn(`[sync] could not clear a landed visit's ${col} flag (it re-sends its own value):`, e);
+        }
+      }
+      // A flag clears on the VALUE that landed, not the version (adversarial pass 1): a notes edit
+      // typed while the push was in flight moved updated_at, and a version-keyed clear left the
+      // flag set, so the next push re-sent a correction this phone had already delivered, over a
+      // later one from another phone. The value matches only while this phone still holds what
+      // the server now holds; a later change of its own has re-set the flag through the trigger.
+      if (sent.channel) {
+        await db.runAsync(
+          // The time as an INSTANT, like the trigger (pass 2): a re-spelled `.000Z` of the
+          // `+00:00` that landed is the same value, and a text match would keep the flag.
+          `UPDATE vet_visits SET channel_dirty = 0
+            WHERE id = ? AND channel IS ?
+              AND (contacted_at IS ? OR julianday(contacted_at) = julianday(?))`,
+          [v.id, v.channel, v.contacted_at, v.contacted_at],
+        );
+      }
+      if (sent.deleted) {
+        await db.runAsync(
+          `UPDATE vet_visits SET deleted_dirty = 0
+            WHERE id = ? AND (deleted_at IS ? OR julianday(deleted_at) = julianday(?))`,
+          [v.id, v.deleted_at, v.deleted_at],
+        );
+      }
+      if (sent.recheck) {
+        // CUL-2944: its own try, so a phone without the column (its upgrade failed) still runs
+        // the copy-back below. The date as an instant, like the trigger.
+        try {
+          await db.runAsync(
+            `UPDATE vet_visits SET recheck_dirty = 0
+              WHERE id = ? AND (next_visit_at IS ? OR julianday(next_visit_at) = julianday(?))`,
+            [v.id, v.next_visit_at, v.next_visit_at],
+          );
+        } catch (e) {
+          console.warn('[sync] could not clear a landed visit\'s recheck flag (it re-sends its own value):', e);
+        }
+      }
+      const was = prior?.get(v.id);
+      if (!was) continue;
+      // CUL-2978: every field this push did not carry from this phone is the server's; copy it
+      // onto the landed version, so this phone stops showing a clinic, reason, date or list
+      // another phone changed. A bit still set (a list refused above) is this phone's: kept.
+      const back = VISIT_FIELD_COLUMNS.filter((col) => (sent.fields & VISIT_FIELD[col]) === 0)
+        .filter((col) => col !== 'visited_at' || was.fields.visited_at !== null);
+      if (back.length > 0) {
+        await db.runAsync(
+          `UPDATE vet_visits SET ${back.map((col) => `${col} = ?`).join(', ')}
+            WHERE id = ? AND updated_at IS ? AND synced = 1`,
+          [
+            ...back.map((col) => (col === 'questions'
+              ? serialiseQuestionsForLocal(was.fields.questions)
+              : was.fields[col])),
+            v.id, v.updated_at,
+          ],
+        );
+      }
+      // CUL-2944: a recheck this push left out is the server's; copy it onto the landed version,
+      // so this phone stops showing a date another phone cleared or changed.
+      if (!sent.recheck) {
+        await db.runAsync(
+          `UPDATE vet_visits SET next_visit_at = ? WHERE id = ? AND updated_at IS ? AND synced = 1`,
+          [was.nextVisitAt, v.id, v.updated_at],
+        );
+      }
+      if (!sent.channel && was.channel !== null) {
+        await db.runAsync(
+          `UPDATE vet_visits SET channel = ?, contacted_at = ?
+            WHERE id = ? AND updated_at IS ? AND synced = 1`,
+          [was.channel, was.contactedAt, v.id, v.updated_at],
+        );
+      }
+      if (!sent.deleted) {
+        await db.runAsync(
+          `UPDATE vet_visits SET deleted_at = ? WHERE id = ? AND updated_at IS ? AND synced = 1`,
+          [was.deletedAt, v.id, v.updated_at],
+        );
+      }
+    } catch (e) {
+      console.warn('[sync] settling a landed visit failed (the next pull corrects it):', e);
+    }
+  }
+}
+
+/**
+ * CUL-2826 (CV-10.7): the server's tombstone beats this phone's unsent change to a visit.
+ *
+ * Another phone deleted the visit; this one still holds it live with an edit not yet pushed.
+ * Pushed, the edit would land on a deleted row (migration 124 refuses only the revival, so the
+ * row stays deleted and the edit is written to nothing anyone reads), and the owner would never
+ * learn it went nowhere. So the tombstone is taken here, before the push, matched on the version
+ * read (C-23: an edit typed meanwhile moved `updated_at` and is judged on the next pass), the
+ * row is marked synced, and the owner is told (`noteVisitChangesNotKept`). Never quarantined.
+ *
+ * Only when the server's read answered: with `prior` null this phone cannot tell, and the push
+ * goes as before (124 still refuses a revival). Returns the ids taken.
+ */
+async function adoptServerVisitTombstones(
+  db: Db,
+  rows: readonly { id: string; pet_id: string; deleted_at: string | null; updated_at: string }[],
+  prior: ReadonlyMap<string, VisitCareFacts> | null,
+  epoch: number,
+): Promise<Set<string>> {
+  const taken = new Set<string>();
+  if (prior === null) return taken;
+  const pets: string[] = [];
+  for (const v of rows) {
+    const was = prior.get(v.id);
+    if (v.deleted_at !== null || !was?.deleted || was.deletedAt === null) continue;
+    try {
+      const res = await db.runAsync(
+        `UPDATE vet_visits
+            SET deleted_at = ?, synced = 1, sync_attempts = 0, sync_error = NULL,
+                channel_dirty = 0, deleted_dirty = 0
+          WHERE id = ? AND deleted_at IS NULL AND updated_at IS ?`,
+        [was.deletedAt, v.id, v.updated_at],
+      );
+      if (res.changes > 0) {
+        taken.add(v.id);
+        pets.push(v.pet_id);
+      }
+    } catch (e) {
+      // Left queued: the push then lands on the deleted row, and the next pull takes the tombstone.
+      console.warn('[sync] could not take a deleted visit\'s tombstone (pushing as before):', e);
+    }
+  }
+  noteVisitChangesNotKept(pets, epoch);
+  if (pets.length > 0) useSyncStore.getState().bumpSignalTick();
+  return taken;
+}
+
+/** Tell the owner a visit change made on this phone was not kept. Never after a sign-out. */
+function noteVisitChangesNotKept(petIds: readonly string[], epoch: number): void {
+  if (petIds.length === 0 || epoch !== currentSignOutEpoch()) return;
+  useSyncStore.getState().noteVisitChangesNotKept(petIds);
+}
+
 async function drainVetVisitsQueue(): Promise<void> {
+  const epoch = currentSignOutEpoch();
   const db = getDb();
+  // Adversarial pass 2 (CUL-2843): a flag nothing writes reads 0, which would mean "unchanged" and
+  // drop this phone's own correction. So the flags count only while every trigger that writes
+  // them is present; otherwise every row goes whole, as before ruling A. Read BEFORE the rows
+  // (CUL-2944 adversarial pass 2): the install runs unawaited at launch, and a row read before
+  // it marked the queue carries a 0 nothing wrote; judged live afterwards, that 0 was trusted.
+  const flagsLive = await visitDirtyFlagsLive(db);
+  // CUL-2944: the recheck's flag the same way, over its own triggers and ready marker.
+  const recheckLive = await visitRecheckFlagLive(db);
+  // CUL-2978: the other fields' flag the same way.
+  const fieldsLive = await visitFieldsFlagLive(db);
 
   const unsyncedVisits = await db.getAllAsync<{
     id: string; pet_id: string; visited_at: string;
     clinic_name: string | null; vet_name: string | null;
     reason: string | null; notes: string | null;
     next_visit_at: string | null; deleted_at: string | null;
+    channel: string | null; contacted_at: string | null;
+    // CUL-2931: JSON TEXT, or NULL where this phone holds none. Absent where the column
+    // upgrade failed, which reads the same: nothing to send.
+    questions?: string | null;
+    // Absent only where the column upgrade failed (installVisitDirtyFlags): read as dirty.
+    channel_dirty?: number; deleted_dirty?: number;
+    // CUL-2944: the same, for the recheck (installVisitRecheckFlag).
+    recheck_dirty?: number;
+    // CUL-2978: the same, for the other fields (installVisitFieldsFlag).
+    fields_dirty?: number;
     created_at: string; updated_at: string;
-  }>(`SELECT * FROM vet_visits WHERE synced = 0 AND ${NOT_QUARANTINED_SQL} LIMIT 50`);
+  }>(
+    // visit-read: anyContact — the push moves every unsynced row verbatim; it decides nothing about exams.
+    `SELECT * FROM vet_visits WHERE synced = 0 AND ${NOT_QUARANTINED_SQL} LIMIT 50`,
+  );
 
   if (unsyncedVisits.length > 0) {
-    const landed = await pushRows(db, 'vet_visits', unsyncedVisits, (v) => ({
-      id: v.id, pet_id: v.pet_id, visited_at: v.visited_at,
-      clinic_name: v.clinic_name, vet_name: v.vet_name,
-      reason: v.reason, notes: v.notes, next_visit_at: v.next_visit_at,
-      // CUL-899 VV-1 — the push ENUMERATES its columns, so a column absent from
-      // this literal can never travel no matter what the local row holds. Nothing
-      // writes it yet (the delete control is VV-6, gated on CUL-19); it is here now
-      // so that when a writer lands it does not also have to find this line.
-      deleted_at: v.deleted_at,
-      created_at: v.created_at, updated_at: v.updated_at,
-    }));
-    // Before the photos below: what waits on the visit should not also wait on them.
-    if (landed.size > 0) sendWhatWaitedOnVisits();
+    // CUL-2842: read what the server holds BEFORE the push, so the landing can tell which rows
+    // moved a fact the care read depends on (see visitCareFactMoved). CUL-2843: the same read
+    // says which rows are new on the server, and so must carry every column.
+    const prior = await readServerVisitCareFacts(unsyncedVisits.map((v) => v.id));
+    // CUL-2826 (CV-10.7): a visit another phone deleted, still live here with an unsent change.
+    // The tombstone wins: the change is dropped, never pushed over a deleted row, never
+    // quarantined, and the owner is told.
+    const tombstoned = await adoptServerVisitTombstones(db, unsyncedVisits, prior, epoch);
+    type QueuedVisit = (typeof unsyncedVisits)[number];
+    const sends = new Map<string, VisitPushColumns>(
+      unsyncedVisits.map((v) => {
+        const cols = visitPushColumns(v, prior);
+        return [
+          v.id,
+          neverRestores(v, {
+            ...(flagsLive ? cols : { channel: v.channel !== null, deleted: true }),
+            recheck: recheckLive ? cols.recheck : true,
+            fields: fieldsLive ? cols.fields : VISIT_FIELDS_ALL,
+          }),
+        ];
+      }),
+    );
+    // CUL-2978: a visit whose date this phone did not change sends the server's date in its
+    // place (VisitCareFacts.fields). Where the read failed there is none to send, so the row
+    // waits for the next drain, unattempted; it is never sent with this phone's stale date.
+    const serverDate = (id: string): string | null => prior?.get(id)?.fields.visited_at ?? null;
+    const heldForDate = unsyncedVisits.filter(
+      (v) => ((sends.get(v.id)?.fields ?? VISIT_FIELDS_ALL) & VISIT_FIELD.visited_at) === 0
+        && serverDate(v.id) === null,
+    );
+    if (heldForDate.length > 0) {
+      console.warn(`[sync] holding ${heldForDate.length} visit(s) until the server's date can be read`);
+    }
+    const pushable = unsyncedVisits.filter(
+      (v) => !tombstoned.has(v.id) && !heldForDate.includes(v),
+    );
+    // CUL-2931: the list each row sends, or null to leave `questions` out of its payload.
+    const questionsSent = new Map<string, unknown[] | null>(
+      pushable.map((v) => [v.id, visitQuestionsForPush(v.questions)]),
+    );
+    // Built from the same rows, so a miss is a bug; it throws rather than send a guessed shape.
+    const sendsFor = (v: { id: string }): VisitPushColumns => {
+      const sent = sends.get(v.id);
+      if (!sent) throw new Error(`drainVetVisitsQueue: no push columns for visit ${v.id}`);
+      return sent;
+    };
+    const toRemote = (v: QueuedVisit) => {
+      const sent = sendsFor(v);
+      const own = (col: VisitFieldColumn) => (sent.fields & VISIT_FIELD[col]) !== 0;
+      const questions = own('questions') ? questionsSent.get(v.id) ?? null : null;
+      const visitedAt = own('visited_at') ? v.visited_at : serverDate(v.id);
+      if (visitedAt === null) throw new Error(`drainVetVisitsQueue: no date to send for visit ${v.id}`);
+      return {
+        id: v.id, pet_id: v.pet_id,
+        // CUL-2978 — every other column travels only when this phone changed it, so a notes edit
+        // on a phone that has not caught up never restores another phone's older clinic, vet,
+        // reason, date or list. The date is NOT NULL on the server and so always present: this
+        // phone's when it changed it, else the server's own (a write of what is there).
+        visited_at: visitedAt,
+        ...(own('clinic_name') ? { clinic_name: v.clinic_name } : {}),
+        ...(own('vet_name') ? { vet_name: v.vet_name } : {}),
+        ...(own('reason') ? { reason: v.reason } : {}),
+        ...(own('notes') ? { notes: v.notes } : {}),
+        // CUL-2944 — the recheck travels only when this phone set, changed or cleared it, so a
+        // notes edit on a phone that has not caught up never restores a cleared recheck or undoes
+        // a newer one. A clear this phone made is sent as null.
+        ...(sent.recheck ? { next_visit_at: v.next_visit_at } : {}),
+        // CUL-899 VV-1 — the push ENUMERATES its columns, so a column absent from this literal
+        // can never travel. CUL-2843 — and the tombstone travels only when this phone set or
+        // cleared it (visitPushColumns): a stale whole-row save never restores a deleted visit.
+        ...(sent.deleted ? { deleted_at: v.deleted_at } : {}),
+        // CUL-2765 — both columns, or the server keeps its default and a phone contact becomes an
+        // EXAM there. A NULL channel (pulled by an older build) is never sent, so a contact is
+        // never re-stamped as an exam. CUL-2843 — nor is a channel this phone did not change, so a
+        // correction to a call made on another phone survives this phone's stale notes edit.
+        // Pinned by lib/vetContacts.test.ts.
+        ...(sent.channel ? { channel: v.channel, contacted_at: v.contacted_at } : {}),
+        // CUL-2931 — only a list this phone holds. A NULL is left out, never sent: on a phone
+        // that has not re-pulled since the column arrived it would erase another phone's list.
+        // CUL-2978 — and only one this phone changed.
+        ...(questions ? { questions } : {}),
+        created_at: v.created_at, updated_at: v.updated_at,
+      };
+    };
+    // One batch per set of keys, never one (adversarial pass 2 on CUL-2765): PostgREST builds a
+    // batch's column list from the union of every row's keys and sends a missing key as NULL, so
+    // a row that OMITS its channel, batched beside one that names it, would be sent
+    // `channel: null` (a 23502 today; under `missing=default` it would write 'in_clinic' over the
+    // server's 'phone'). CUL-2843 makes `deleted_at` optional too, so a NULL there would undo a
+    // delete. CUL-2931: `questions` is optional the same way, and a NULL there would erase a
+    // list. CUL-2944: `next_visit_at` too, where a NULL would
+    // clear another phone's recheck. CUL-2978: every other column too. Grouped by the payload's
+    // own key set, so no optional column can be added without joining the key.
+    // Built once per row (code review): the batch key and the payload sent are the same object.
+    const payloads = new Map(pushable.map((v) => [v.id, toRemote(v)]));
+    const payloadFor = (v: QueuedVisit) => {
+      const p = payloads.get(v.id);
+      if (!p) throw new Error(`drainVetVisitsQueue: no payload for visit ${v.id}`);
+      return p;
+    };
+    const batches = new Map<string, QueuedVisit[]>();
+    for (const v of pushable) {
+      const key = Object.keys(payloadFor(v)).sort().join(',');
+      batches.set(key, [...(batches.get(key) ?? []), v]);
+    }
+    // CUL-2846: a row that may quiet Home once it lands (a contact, an unknown channel, a
+    // delete) is owed a rebuild BEFORE it goes, so a kill between the landing and the rebuild
+    // armed below still leaves the debt on disk. An exam's own edit owes nothing here.
+    // Kept if already owed, so a push that keeps failing mints no new rebuild each cycle
+    // (adversarial pass 2, CUL-2845's class). And while this push runs, no rebuild may settle
+    // a debt (`beginVisitPush`): none flushes visits, so one that read before a row landed
+    // could settle it after (passes 1 and 2, B1). Not after a sign-out: the outgoing
+    // account's pet must not be owed under the next.
+    const owesSignal = (v: QueuedVisit): boolean =>
+      v.channel === null || v.channel !== 'in_clinic' || v.deleted_at !== null;
+    const owedVisitPets = [...new Set(pushable.filter(owesSignal).map((v) => v.pet_id))];
+    const endVisitPush = beginVisitPush();
+    try {
+      for (const petId of owedVisitPets) {
+        if (epoch !== currentSignOutEpoch()) break;
+        await oweSignalBeforePush([petId], 'vet_visits');
+      }
+      const landed = new Set<string>();
+      for (const batch of batches.values()) {
+        for (const id of await pushRows(db, 'vet_visits', batch, payloadFor)) landed.add(id);
+      }
+      // CUL-2843: what landed has spoken for this phone's changes; clear the flags on THAT version
+      // only (an edit made while the push was in flight moved updated_at and keeps its flag). Then a
+      // column this push left out is the server's: copy the value read just before the push onto
+      // the landed row, so this phone stops showing an exam the server holds as a call. Its
+      // updated_at stays, so the next pull still overwrites it with anything newer.
+      await settleLandedVisits(db, pushable.filter((v) => landed.has(v.id)), sends, prior, questionsSent);
+      if (epoch === currentSignOutEpoch()) {
+        const moved = [...new Set(
+          pushable
+            .filter((v) => landed.has(v.id) && visitCareFactMoved(v, sendsFor(v), prior))
+            .map((v) => v.pet_id),
+        )];
+        // CUL-2846 pass 2: a fresh token for every pet whose care fact moved, written and awaited
+        // BEFORE this push ends, so a rebuild that read before the landing cannot settle it.
+        for (const petId of moved) {
+          try {
+            await markSignalUnseen(petId);
+          } catch (e) {
+            console.warn('[sync] could not record the owed Signal rebuild after a visit landed:', e);
+          }
+        }
+        rebuildSignalsForBookings(moved);
+        // CUL-2846 pass 1 (B1b): a row owed above that landed and armed nothing here (a retry of a
+        // push that committed but lost its response reads the new channel as the server's
+        // already) still holds a debt; nudge Home to re-read, so its backstop rebuilds now.
+        const landedOwed = pushable.filter(
+          (v) => landed.has(v.id) && owesSignal(v) && !moved.includes(v.pet_id),
+        );
+        if (landedOwed.length > 0) useSyncStore.getState().bumpSignalTick();
+      }
+      const unknown = pushable.filter((v) => v.channel === null);
+      // A row that landed without its channel still reads NULL here. Re-arm the full re-pull, so
+      // the next hydrate's fill learns it from the server (its updated_at may sit below the
+      // watermark, where an incremental pull would never fetch it again).
+      if (unknown.some((v) => landed.has(v.id))) {
+        try {
+          await db.runAsync('DELETE FROM sync_watermarks WHERE table_name = ?', ['vet_visits']);
+        } catch (e) {
+          console.warn('[sync] could not re-arm the vet_visits re-pull after an unknown-channel push:', e);
+        }
+      }
+      // Before the photos below: what waits on the visit should not also wait on them.
+      if (landed.size > 0) sendWhatWaitedOnVisits();
+    } finally {
+      endVisitPush();
+    }
   }
 
   // Sync vet visit attachments
@@ -1811,6 +2436,19 @@ async function drainVetVisitsQueue(): Promise<void> {
 
   for (const att of unsyncedAtts) {
     try {
+      // CUL-2826: a photo of a deleted visit is never uploaded. The owner confirmed it lost with
+      // the visit (O2), and nothing reads it; marked synced so it stops occupying the queue.
+      const parentDeleted = await db.getFirstAsync<{ id: string }>(
+        // visit-read: anyContact — only whether the photo's own visit is a tombstone.
+        `SELECT id FROM vet_visits WHERE id = ? AND deleted_at IS NOT NULL LIMIT 1`,
+        [att.vet_visit_id],
+      );
+      if (parentDeleted) {
+        await markSyncedInsertOnly(db, 'vet_visit_attachments', [att.id]);
+        // A photo taken here before this phone learned of the delete is a change not kept (CV-10.7).
+        noteVisitChangesNotKept([att.pet_id], epoch);
+        continue;
+      }
       // Compress + EXIF/GPS-strip before (re)upload — parity with the event
       // attachment path below. A vet attachment is a camera photo of a document
       // whose GPS EXIF would otherwise reach storage untouched; prepareAttachmentUpload
@@ -2001,9 +2639,129 @@ export function syncPendingVetAppointments(): Promise<void> {
   return serializeQueuePush('vet_appointments', drainVetAppointmentsQueue);
 }
 
+// CUL-2797: THE CARE STATE READS BOOKINGS SERVER-SIDE (`readCareRecord`, generate-signal), so a
+// concern card quieted by "Visit booked" is only as fresh as the last Signal run. Every booking
+// write (book, cancel, reschedule, the visit logged from an appointment) reaches the server
+// through this drain, so this is the one place that can rebuild the Signal for it: each pet
+// whose row LANDED gets a regen, run after the landing so the server reads the synced row. A
+// row that did not land arms nothing (the server would read the old booking). Sign-out: the
+// regen is armed after a network round trip, so the drain captures the sign-out epoch and arms
+// nothing once it moves (the care-answers drain's rule, CUL-642's class).
 async function drainVetAppointmentsQueue(): Promise<void> {
+  const epoch = currentSignOutEpoch();
   const db = getDb();
+  // CUL-2940: a refusal this pass settles can re-queue a row (the move's own new booking,
+  // tombstoned), so one more pass sends it now rather than a cycle later. Bounded at two.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const requeued = await drainVetAppointmentsOnce(db, epoch);
+    if (!requeued || epoch !== currentSignOutEpoch()) return;
+  }
+}
 
+/**
+ * CUL-2826 (adversarial pass 1, B1): a booking this phone still holds LINKED to a visit, with an
+ * unsent change, after another phone deleted that visit and released the booking.
+ *
+ * Pushed, the stale row would carry `vet_visit_id` back to the deleted visit. Migration 125
+ * refuses an unlink, not a re-link (its trigger fires only while the server's row is linked),
+ * so it would land: the booking would vanish from every list on both phones and the deleted
+ * visit's notes, written to `notes_draft` by the release (O3), would be overwritten. So before
+ * the push this phone asks the server whether the visits its queued bookings name are deleted;
+ * for each that is, and whose booking the server already holds released, the server's row is
+ * taken over the local one (matched on the version read, C-23) and the owner is told, the
+ * CUL-2940 rule. A booking the server still holds linked goes up as before: it moves nothing.
+ *
+ * Adversarial pass 2: a failed read, a row edited during the reads, and a booking the server
+ * never held are each kept out of the push (held, or released here), never pushed on a guess.
+ * Residual, stated: a release that lands between these reads and the push is not seen; the
+ * server-side guard that closes it (refuse a link to a deleted visit) is CUL-2968.
+ */
+async function adoptReleasedBookings(
+  db: Db,
+  rows: readonly { id: string; pet_id: string; vet_visit_id: string | null; deleted_at: string | null; updated_at: string }[],
+  epoch: number,
+): Promise<Set<string>> {
+  // Every id returned is kept out of this pass's push: taken from the server, released here, or
+  // held to be judged again next pass (adversarial pass 2: never push a stale link on a guess).
+  const out = new Set<string>();
+  const linked = rows.filter((a) => a.vet_visit_id !== null && a.deleted_at === null);
+  if (linked.length === 0) return out;
+  const holdAll = () => {
+    for (const a of linked) out.add(a.id);
+    return out;
+  };
+  try {
+    const visitIds = [...new Set(linked.map((a) => a.vet_visit_id as string))];
+    // visit-read: anyContact — only whether a queued booking's visit is a tombstone on the server.
+    const visits = await supabase.from('vet_visits').select('id, deleted_at').in('id', visitIds);
+    // X2: a failed read holds every linked booking for one cycle rather than push a link blind.
+    if (visits.error || !Array.isArray(visits.data)) return holdAll();
+    const deleted = new Set(
+      (visits.data as { id: unknown; deleted_at: unknown }[])
+        .filter((v) => v.deleted_at !== null && v.deleted_at !== undefined)
+        .map((v) => String(v.id)),
+    );
+    const suspects = linked.filter((a) => deleted.has(a.vet_visit_id as string));
+    if (suspects.length === 0) return out;
+    const { data, error } = await supabase
+      .from('vet_appointments')
+      .select(VET_APPOINTMENT_PULL_COLUMNS)
+      .in('id', suspects.map((a) => a.id));
+    if (error || !data) {
+      for (const a of suspects) out.add(a.id);
+      return out;
+    }
+    if (epoch !== currentSignOutEpoch()) return holdAll();
+    const serverById = new Map((data as unknown as RemoteVetAppointment[]).map((a) => [a.id, a]));
+    const pets: string[] = [];
+    for (const local of suspects) {
+      const server = serverById.get(local.id);
+      // Still linked on the server: the push moves no link (125 lets the later release through).
+      if (server && server.pet_id === local.pet_id && server.vet_visit_id != null) continue;
+      // Every other suspect stays out of this push, whatever happens below.
+      out.add(local.id);
+      if (!server) {
+        // X3: the server never held this booking, and its visit is deleted there. Release it here
+        // as deleteVetVisit does, so it goes up released once the visit's state allows.
+        // visit-read: anyContact — the deleted visit's notes, moved to the booking as O3 says.
+        await db.runAsync(
+          `UPDATE vet_appointments
+              SET notes_draft = COALESCE(
+                    (SELECT NULLIF(TRIM(v.notes), '') FROM vet_visits v WHERE v.id = vet_appointments.vet_visit_id),
+                    notes_draft),
+                  released_from_visit_id = vet_visit_id, vet_visit_id = NULL,
+                  updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+            WHERE id = ? AND vet_visit_id IS ? AND updated_at IS ?`,
+          [new Date().toISOString(), local.id, local.vet_visit_id, local.updated_at],
+        );
+        continue;
+      }
+      if (server.pet_id !== local.pet_id) continue; // never on a real pair (067); held, never pushed
+      const res = await db.runAsync(
+        `UPDATE vet_appointments
+            SET scheduled_at = ?, clinic_name = ?, vet_name = ?, reason = ?, questions = ?,
+                notes_draft = ?, vet_visit_id = ?, cancelled_at = ?, deleted_at = ?,
+                updated_at = ?, synced = 1, sync_attempts = 0, sync_error = NULL
+          WHERE id = ? AND synced = 0 AND updated_at IS ?`,
+        [server.scheduled_at, server.clinic_name ?? null, server.vet_name ?? null,
+         server.reason ?? null, serialiseQuestionsForLocal(server.questions),
+         server.notes_draft ?? null, null, server.cancelled_at ?? null,
+         server.deleted_at ?? null, server.updated_at,
+         local.id, local.updated_at],
+      );
+      // X1: edited during the reads (changes 0): held, and judged again on the next pass.
+      if (res.changes > 0) pets.push(local.pet_id);
+    }
+    noteBookingChangesNotKept(pets, epoch);
+  } catch (e) {
+    console.warn('[sync] could not check queued bookings against deleted visits (held for the next pass):', e);
+    return holdAll();
+  }
+  return out;
+}
+
+/** One pass of the bookings drain. True when settling a refusal queued another row. */
+async function drainVetAppointmentsOnce(db: Db, epoch: number): Promise<boolean> {
   const mark = landingMark();
   const unsynced = await db.getAllAsync<{
     id: string; pet_id: string; scheduled_at: string;
@@ -2013,26 +2771,213 @@ async function drainVetAppointmentsQueue(): Promise<void> {
     deleted_at: string | null; created_at: string; updated_at: string;
   }>(
     `SELECT * FROM vet_appointments WHERE synced = 0 AND ${NOT_QUARANTINED_SQL}
-       AND ${visitLandedSql('vet_appointments')} LIMIT 50`,
+       AND ${visitLandedSql('vet_appointments')}
+       AND ${visitReleasedSql()} LIMIT 50`,
   );
 
-  if (unsynced.length === 0) return;
+  // CUL-2826 (adversarial pass 1, B1): a booking another phone released by deleting its visit
+  // is taken as the server holds it, never pushed back over the release.
+  const released = await adoptReleasedBookings(db, unsynced, epoch);
+  const pushable = unsynced.filter((a) => !released.has(a.id));
+  if (epoch !== currentSignOutEpoch()) return false;
+  // No early return on an empty queue: a booking refused in an earlier cycle (or by an
+  // earlier build) is out of the queue read above and still owed its settling below.
+  const childCtx = pushable.length > 0 ? await childPushContext(db, 'vet_appointments', pushable, mark) : null;
+  type QueuedBooking = (typeof unsynced)[number];
+  // CUL-2937: the list each row sends, or null to leave `questions` out of its payload.
+  const questionsSent = new Map<string, unknown[] | null>(
+    pushable.map((a) => [a.id, bookingQuestionsForPush(a.questions)]),
+  );
+  const toRemote = (a: QueuedBooking) => {
+    const questions = questionsSent.get(a.id) ?? null;
+    return {
+      id: a.id, pet_id: a.pet_id, scheduled_at: a.scheduled_at,
+      clinic_name: a.clinic_name, vet_name: a.vet_name, reason: a.reason,
+      // `questions` is JSONB server-side and TEXT locally. Parsed here rather than
+      // forwarded as a string: PostgREST would store a JSON STRING containing the
+      // array, not the array — so `jsonb_typeof(questions) = 'array'` (migration 066)
+      // would reject it, quarantining the row. CUL-2937: a list the parse refuses, and a
+      // local NULL, are LEFT OUT rather than sent as null, which erased the server's list;
+      // the rest of the row still lands and the queue never wedges on a 23514.
+      ...(questions ? { questions } : {}),
+      notes_draft: a.notes_draft,
+      vet_visit_id: a.vet_visit_id,
+      cancelled_at: a.cancelled_at, deleted_at: a.deleted_at,
+      created_at: a.created_at, updated_at: a.updated_at,
+    };
+  };
+  // One batch per shape: PostgREST builds a batch's column list from the union of its rows'
+  // keys and sends a missing key as NULL, so a row that leaves `questions` out, batched beside
+  // one that sends a list, would erase its server list after all (the visit push's rule).
+  const withList = pushable.filter((a) => questionsSent.get(a.id));
+  const withoutList = pushable.filter((a) => !questionsSent.get(a.id));
+  const landed = new Set<string>();
+  for (const batch of [withList, withoutList]) {
+    if (batch.length === 0) continue;
+    for (const id of await pushRows(db, 'vet_appointments', batch, toRemote, childCtx)) landed.add(id);
+    if (epoch !== currentSignOutEpoch()) return false;
+  }
+  if (epoch !== currentSignOutEpoch()) return false;
+  const settled = await settleRefusedBookings(db, epoch);
+  if (epoch !== currentSignOutEpoch()) return false;
+  rebuildSignalsForBookings([
+    ...unsynced.filter((a) => landed.has(a.id)).map((a) => a.pet_id),
+    ...settled.petIds,
+  ]);
+  return settled.requeued;
+}
 
-  const childCtx = await childPushContext(db, 'vet_appointments', unsynced, mark);
-  await pushRows(db, 'vet_appointments', unsynced, (a) => ({
-    id: a.id, pet_id: a.pet_id, scheduled_at: a.scheduled_at,
-    clinic_name: a.clinic_name, vet_name: a.vet_name, reason: a.reason,
-    // `questions` is JSONB server-side and TEXT locally. Parsed here rather than
-    // forwarded as a string: PostgREST would store a JSON STRING containing the
-    // array, not the array — so `jsonb_typeof(questions) = 'array'` (migration 066)
-    // would reject it, quarantining the row. A row whose local text is unparseable
-    // sends null rather than wedging the queue on a 23514 it can never satisfy.
-    questions: parseQuestionsForPush(a.questions),
-    notes_draft: a.notes_draft,
-    vet_visit_id: a.vet_visit_id,
-    cancelled_at: a.cancelled_at, deleted_at: a.deleted_at,
-    created_at: a.created_at, updated_at: a.updated_at,
-  }), childCtx);
+// ── CUL-2940: the server's booking beats this phone's unsent change ─────────────
+//
+// Two phones, one booking. One phone moves it to another pet (a tombstone here, a new row
+// there), removes it, or logs the visit; the other still holds an unsent change to the row
+// as it was. Whole-row last-write-wins would let the stale phone undo that, so migration 125
+// refuses it, and without this the refused row would sit quarantined on the stale phone,
+// which would go on showing a booking the record no longer has, under a banner that sends
+// the owner to History for a row that is not there.
+//
+// So for these two facts the server wins outright, on both paths that can learn them:
+//
+//   • the PULL (`hydrateVetAppointments`): a pulled tombstone is written over the local row
+//     whatever its `synced`, `sync_error` or `updated_at`;
+//   • the PUSH (`settleRefusedBookings`): a row refused with one of 125's two sentences is
+//     replaced by the server's row. The pull alone is not enough: it skips a row over an
+//     unsent edit and still moves the watermark past it, so a phone already in that state
+//     never pulls the tombstone again, and `syncNow` pushes before it pulls anyway.
+//
+// The unsent change is DROPPED ON PURPOSE (PM, 2026-11-30, Option 1 on CUL-2824) and the
+// owner is told (`noteBookingChangeNotKept`, the sync banner). Never retried: it would be
+// refused again.
+
+/** Migration 125's two refusals. Matched on the sentence, never the bare 23514 (C-31): the
+ *  table has other checks, and taking the server's row over one of those would hide it. */
+export const BOOKING_REFUSED_DELETED = 'vet_appointments: a deleted booking is not restored';
+export const BOOKING_REFUSED_LOGGED = 'vet_appointments: a logged booking keeps its visit';
+
+const VET_APPOINTMENT_PULL_COLUMNS =
+  'id, pet_id, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft, ' +
+  'vet_visit_id, cancelled_at, deleted_at, created_at, updated_at';
+
+/** Tell the owner a change made on this phone was not kept. Never after a sign-out. */
+function noteBookingChangesNotKept(petIds: readonly string[], epoch: number): void {
+  if (petIds.length === 0 || epoch !== currentSignOutEpoch()) return;
+  useSyncStore.getState().noteBookingChangesNotKept(petIds);
+}
+
+/**
+ * Replace each booking the server refused (125's two sentences) with the server's row.
+ *
+ * ERRS LOUD: a row is settled only when the server's row for it was read, belongs to the same
+ * pet, and the local row is still the refused version (its `sync_error` and `updated_at`
+ * unchanged, C-23). Anything else leaves it quarantined and counted, as before this existed.
+ *
+ * THE MOVE'S OWN NEW ROW. A move is a new booking under the second pet plus a tombstone on
+ * the old one, and the server cannot tie the two: when the tombstone is refused because the
+ * old booking was logged on another phone, the new row still lands, and the second pet would
+ * show a booking for a visit that already happened. The new row names the one it replaced in
+ * the local-only `moved_from_id`, so it is tombstoned here and the next pass sends that.
+ */
+async function settleRefusedBookings(
+  db: Db, epoch: number,
+): Promise<{ petIds: string[]; requeued: boolean }> {
+  const out = { petIds: [] as string[], requeued: false };
+  const refused = await db.getAllAsync<{
+    id: string; pet_id: string; deleted_at: string | null; updated_at: string; sync_error: string;
+  }>(
+    `SELECT id, pet_id, deleted_at, updated_at, sync_error FROM vet_appointments
+      WHERE synced = 0 AND sync_error LIKE '23514:%'
+        AND (sync_error LIKE ? OR sync_error LIKE ?)
+      LIMIT 50`,
+    [`%${BOOKING_REFUSED_DELETED}%`, `%${BOOKING_REFUSED_LOGGED}%`],
+  );
+  if (refused.length === 0) return out;
+
+  const { data, error } = await supabase
+    .from('vet_appointments')
+    .select(VET_APPOINTMENT_PULL_COLUMNS)
+    .in('id', refused.map((r) => r.id));
+  if (error || !data) {
+    console.warn('[sync] could not read the refused bookings (left for the next cycle):', error?.message);
+    return out;
+  }
+  if (epoch !== currentSignOutEpoch()) return out;
+  const serverById = new Map((data as unknown as RemoteVetAppointment[]).map((a) => [a.id, a]));
+
+  const notKept: string[] = [];
+  for (const local of refused) {
+    const server = serverById.get(local.id);
+    if (!server || server.pet_id !== local.pet_id) continue;
+    try {
+      const res = await db.runAsync(
+        `UPDATE vet_appointments
+            SET scheduled_at = ?, clinic_name = ?, vet_name = ?, reason = ?, questions = ?,
+                notes_draft = ?, vet_visit_id = ?, cancelled_at = ?, deleted_at = ?,
+                updated_at = ?, synced = 1, sync_attempts = 0, sync_error = NULL
+          WHERE id = ? AND synced = 0 AND sync_error IS ? AND updated_at IS ?`,
+        [server.scheduled_at, server.clinic_name ?? null, server.vet_name ?? null,
+         server.reason ?? null, serialiseQuestionsForLocal(server.questions),
+         server.notes_draft ?? null, server.vet_visit_id ?? null, server.cancelled_at ?? null,
+         server.deleted_at ?? null, server.updated_at,
+         local.id, local.sync_error, local.updated_at],
+      );
+      if (res.changes === 0) continue; // edited since the refusal: that edit takes its own answer
+      out.petIds.push(local.pet_id);
+      const bothGone = local.deleted_at !== null && server.deleted_at != null;
+      if (!bothGone) notKept.push(local.pet_id);
+      // This phone's tombstone was refused and the booking is still live on the server: if the
+      // tombstone was a move, take its new row back.
+      if (local.deleted_at !== null && server.deleted_at == null) {
+        const now = new Date().toISOString();
+        // THE WHOLE CHAIN, to its live end (adversarial pass 1): moved again before this
+        // settle (offline, or after one failed read), the row naming the refused booking is
+        // itself a tombstone and the live booking names THAT one. Only an unlogged booking is
+        // taken back: one the owner has since logged a visit from is a visit, and stays.
+        const chain = `WITH RECURSIVE chain(id) AS (
+            SELECT id FROM vet_appointments WHERE moved_from_id = ?
+            UNION
+            SELECT a.id FROM vet_appointments a JOIN chain c ON a.moved_from_id = c.id
+          )`;
+        const moved = await db.getAllAsync<{ pet_id: string }>(
+          `${chain} SELECT pet_id FROM vet_appointments
+            WHERE id IN (SELECT id FROM chain) AND deleted_at IS NULL AND vet_visit_id IS NULL`,
+          [local.id],
+        );
+        const undone = await db.runAsync(
+          `${chain} UPDATE vet_appointments
+              SET deleted_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+            WHERE id IN (SELECT id FROM chain) AND deleted_at IS NULL AND vet_visit_id IS NULL`,
+          [local.id, now, now],
+        );
+        if (undone.changes > 0) {
+          out.requeued = true;
+          out.petIds.push(...moved.map((m) => m.pet_id));
+          // The second pet loses a booking the owner saw there, with anything typed on it
+          // since the move: said under that pet too.
+          notKept.push(...moved.map((m) => m.pet_id));
+        }
+      }
+    } catch (e) {
+      console.warn(`[sync] settling refused booking ${local.id} failed (left quarantined):`, e);
+    }
+  }
+  noteBookingChangesNotKept(notKept, epoch);
+  return out;
+}
+
+/**
+ * CUL-2797: a Signal regen for each pet whose booking just moved on the server (pushed from
+ * here) or on this phone (pulled from another device), and (CUL-2842) each pet whose visit's
+ * channel or deletion just landed (`visitCareFactMoved`). One regen per pet, however many of its
+ * rows moved; the regen is debounced, so a burst collapses further.
+ */
+function rebuildSignalsForBookings(petIds: readonly string[]): void {
+  const pets = new Set(petIds.filter((p) => typeof p === 'string' && p.length > 0));
+  if (pets.size === 0) return;
+  // Required lazily: lib/signal.ts imports this module, so a top-level import would be a
+  // cycle. By the time a row has landed, both modules are long loaded.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { triggerSignalRegenDebounced } = require('./signal') as typeof import('./signal');
+  for (const petId of pets) triggerSignalRegenDebounced(petId);
 }
 
 /**
@@ -2059,8 +3004,13 @@ const APPOINTMENT_QUESTIONS_PUSH_BOUND = 60000;
  * `TERMINAL_SYNC_ERROR_CODES`, so the client quarantines the row IMMEDIATELY with no
  * retry. Sending a payload the server will refuse does not lose the questions, it
  * loses the whole appointment: the row stops syncing, and with it the scheduled
- * time, the in-room draft and every future edit. Dropping the list is the smaller
- * loss, and it is the only one that is recoverable.
+ * time, the in-room draft and every future edit. Leaving the list out of the push
+ * is the smaller loss, and it is the only one that is recoverable.
+ *
+ * ⚠ NULL MEANS "LEAVE THE COLUMN OUT", NEVER "SEND NULL" (CUL-2937). Both callers
+ * (`visitQuestionsForPush`, `bookingQuestionsForPush`) spread the column in only for
+ * a list. A NULL on the wire overwrites the server's list, so a refused list here
+ * would erase the questions another phone wrote.
  *
  * ⚠ AND THE LENGTH HALF IS NOT BELT-AND-BRACES. 066's header called the 64 KB bound
  * reachable "only by a bug or an attacker"; the VV-1 rls-privacy-reviewer MEASURED
@@ -2078,7 +3028,7 @@ function parseQuestionsForPush(raw: string | null): unknown[] | null {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    console.warn('[sync] vet_appointment questions were not valid JSON — sent as null');
+    console.warn('[sync] a questions list was not valid JSON, so it was not sent');
     return null;
   }
   if (!Array.isArray(parsed)) return null;
@@ -2087,8 +3037,8 @@ function parseQuestionsForPush(raw: string | null): unknown[] | null {
     // server's own limit (see the constant), so this fires first and the CHECK
     // stays unreachable.
     console.warn(
-      `[sync] vet_appointment questions exceed ${APPOINTMENT_QUESTIONS_PUSH_BOUND} chars ` +
-        '— sent as null rather than wedging the appointment on a terminal 23514',
+      `[sync] a questions list exceeds ${APPOINTMENT_QUESTIONS_PUSH_BOUND} chars, so it was not sent ` +
+        '(the row would otherwise be refused with a terminal 23514)',
     );
     return null;
   }
@@ -2103,8 +3053,17 @@ function parseQuestionsForPush(raw: string | null): unknown[] | null {
 // that bypass silently clobbered the compressed object with the multi-MB original,
 // which then OOM'd analyze-vomit (a 546 memory kill) and left the read stuck.
 // Non-images (e.g. a vet-visit PDF) and already-remote rows ('' / non-file
-// local_uri) pass through untouched; a compression failure falls back to the
-// original so a re-upload is never blocked. Exported for unit testing.
+// local_uri) pass through untouched.
+//
+// CUL-2708 — a failed re-encode THROWS; it never falls back to the original. The
+// re-encode is also what strips the photo's EXIF, GPS included, so the original
+// carries the place the owner took it, and an event photo can reach a shared vet
+// report. The queue drains catch the throw into recordUploadFailure, which reads a
+// local (non-Storage) throw as 'rejected': the row spends its retry budget and then
+// quarantines with this message as its reason, and the original never goes up.
+// ensureEventAttachmentsSynced skips the upload on the same throw and, for a row
+// not yet synced, leaves it queued rather than marking it. Same rule the
+// capture paths and the medication label drain already follow. Exported for tests.
 export async function prepareAttachmentUpload(
   localUri: string,
   mimeType: string,
@@ -2113,7 +3072,8 @@ export async function prepareAttachmentUpload(
     try {
       return { uri: await compressForUpload(localUri), mimeType: 'image/jpeg' };
     } catch (e) {
-      console.warn('[sync] attachment compress failed, uploading original:', e);
+      const reason = e instanceof Error ? e.message : String(e);
+      throw new Error(`attachment re-encode failed: ${reason}`);
     }
   }
   return { uri: localUri, mimeType };
@@ -2230,6 +3190,12 @@ export async function ensureEventAttachmentsSynced(eventId: string): Promise<voi
       await uploadPhoto('nyx-event-attachments', att.storage_path, prep.uri, prep.mimeType);
     } catch (e) {
       console.warn('[sync] attachment re-upload skipped:', e);
+      // CUL-2708 — an unsynced photo has no object on the server yet, so writing
+      // its row and marking it synced would leave a row with no photo behind it
+      // and lift a quarantine the drain set. Leave it to the drain, which charges
+      // the failure. Only a row already synced (its object is up) gets the
+      // row-only recovery below.
+      if (att.synced === 0) continue;
     }
     const { error } = await supabase.from('event_attachments').upsert({
       id: att.id, event_id: att.event_id, pet_id: att.pet_id,
@@ -2265,6 +3231,11 @@ function serializeConfidence(value: unknown): string | null {
 
 export async function refreshFoodCache(): Promise<void> {
   const db = getDb();
+  // FR-9, per row (CUL-2947): this is a pull into a table the sign-out wipe empties, and it
+  // had no fence at all. The cache has no owner column, so a row written after the wipe was
+  // the previous account's food in the next account's picker. Taken BEFORE the first await.
+  const epoch = currentSignOutEpoch();
+  const stale = () => currentSignOutEpoch() !== epoch;
 
   // FR-5 (B-354) — scope the catalog pull to this account. Belt-and-braces with
   // the per-account RLS: the SELECT already returns only the caller's own foods,
@@ -2297,6 +3268,7 @@ export async function refreshFoodCache(): Promise<void> {
 
   const now = new Date().toISOString();
   for (const item of data) {
+    if (stale()) break; // FR-9, per row (CUL-2947)
     const photoPath = Array.isArray(item.photo_paths) && item.photo_paths.length > 0
       ? item.photo_paths[0]
       : null;
@@ -2428,6 +3400,9 @@ export async function reapStalePendingFoods(): Promise<void> {
 // ever bites, paginate both caches together).
 export async function refreshMedicationCache(): Promise<void> {
   const db = getDb();
+  // FR-9, per row (CUL-2947): as refreshFoodCache. Taken BEFORE the first await.
+  const epoch = currentSignOutEpoch();
+  const stale = () => currentSignOutEpoch() !== epoch;
 
   // FR-5 (B-354, D2) — same per-account scoping as refreshFoodCache: the drug
   // catalog is now account-owned too, so pull only this account's medication_items.
@@ -2449,6 +3424,7 @@ export async function refreshMedicationCache(): Promise<void> {
 
   const now = new Date().toISOString();
   for (const item of data) {
+    if (stale()) break; // FR-9, per row (CUL-2947)
     const photoPath = Array.isArray(item.photo_paths) && item.photo_paths.length > 0
       ? item.photo_paths[0]
       : null;
@@ -2613,6 +3589,251 @@ async function drainMedicationAdministrationsQueue(): Promise<void> {
 
   await pushRows(db, 'medication_administrations', unsynced, administrationRowToRemote,
     rearmOnlyPushContext('medication_administrations', unsynced, mark));
+}
+
+// CUL-1920 / CUL-2704: push the capture photos that failed to upload at capture
+// (offline). One drain, two queues: the medicine label (medication_label_uploads,
+// one slot per drug) and the food package photos (food_photo_uploads, front /
+// ingredients / barcode). Each queue supplies only what differs: its table, its
+// bucket, the item it fills, how to tell a row is this account's, the pre-sync, and
+// its slot rule.
+//
+// Shaped like the vet-visit attachment loop: the object first, the row second, and
+// the row marked only once both landed. What every queue shares:
+//
+//   • The item row may not be on the server yet (capture's own upsert is fire-and-
+//     forget, and an offline save loses it), so the drain pre-syncs it first, the
+//     same ignoreDuplicates pre-sync the dose and meal pushes use. For food this is
+//     also what lets Storage take the upload: the bucket's INSERT policy resolves
+//     {foodId}/… to the food's owner, so no row means a refused upload.
+//   • photo_paths is written by a targeted UPDATE, never an upsert, so it cannot
+//     clobber the owner's confirmed fields. Capture leaves photo_paths out of its own
+//     upsert while anything is queued, so a late capture upsert cannot wipe what this
+//     wrote either.
+//   • A row that is not this account's is never sent. The sign-out wipe deletes both
+//     tables, so the only way to reach one is a wipe that failed; Storage would
+//     refuse it with a 403, which reads as transient and would retry for ever, so it
+//     is parked here as terminal.
+//   • A photo the server already holds for the slot wins. The detail screens'
+//     "replace" fills the same slot, and an older queued photo must never land over
+//     the owner's choice. Each queued photo has its own storage key (capture builds
+//     it), so its upload can never overwrite another object; and the photo_paths
+//     update is a compare-and-set on the list this pass read, so it applies only if
+//     nothing changed since. Lost to a replace that landed first (read or update),
+//     the row is retired unsent, and where the bucket grants the owner a DELETE (the
+//     label bucket; not the food bucket, see canRemove) the object it uploaded is
+//     removed. The
+//     detail screens also retire the row themselves for a replace made on this
+//     phone. (rls-privacy-reviewer, CUL-1920.) A compare-and-set lost to some OTHER
+//     change (a photo added to another slot) costs nothing: the next pass reads again.
+//   • The photo is re-encoded with compressForUpload, never prepareAttachmentUpload:
+//     that helper uploads the ORIGINAL when compression fails, which would carry the
+//     photo's EXIF into the bucket. Here a failed re-encode throws, and the upload
+//     classifier spends the budget instead.
+//   • A sign-out mid-pass stops it before any further write (the epoch check the
+//     pulls use), so nothing the pass learned lands in the next account's store.
+
+interface CapturePhotoRow {
+  id: string;
+  item_id: string;
+  slot: string;
+  owner: string;
+  local_uri: string;
+  storage_path: string;
+}
+
+interface CapturePhotoQueue {
+  table: 'medication_label_uploads' | 'food_photo_uploads';
+  bucket: string;
+  /** The upload itself, written per queue so each call names its bucket constant
+   *  (lib/storagePolicies.test.ts resolves every uploadPhoto bucket to a literal). */
+  send: (storagePath: string, compressedUri: string) => Promise<void>;
+  itemTable: 'medication_items' | 'food_items';
+  cacheTable: 'medication_items_cache' | 'food_items_cache';
+  /** Selects the pending rows as CapturePhotoRow, oldest first. */
+  pendingSql: string;
+  /** Whether the row is the signed-in account's, and what a row that is not is parked with. */
+  owns: (row: CapturePhotoRow, uid: string) => boolean;
+  foreignReason: string;
+  presync: (db: Db, uid: string, itemIds: string[]) => Promise<void>;
+  slotFilled: (held: readonly string[], row: CapturePhotoRow) => boolean;
+  /**
+   * Whether the bucket lets the owner delete an object, so a photo that lost to a
+   * replace can be taken back. nyx-medication-photos grants an owner DELETE (021);
+   * nyx-food-photos deliberately does not (046), and a remove there is refused with
+   * no error, so the food drain never claims it took anything back.
+   */
+  canRemove: boolean;
+  pathsWith: (held: readonly string[], row: CapturePhotoRow) => string[];
+}
+
+const MEDICATION_LABEL_QUEUE: CapturePhotoQueue = {
+  table: 'medication_label_uploads',
+  bucket: MEDICATION_PHOTOS_BUCKET,
+  send: (path, uri) => uploadPhoto(MEDICATION_PHOTOS_BUCKET, path, uri, 'image/jpeg'),
+  itemTable: 'medication_items',
+  cacheTable: 'medication_items_cache',
+  // Keyed by the drug it labels; the path's {uid}/ prefix is the account.
+  pendingSql: `SELECT id, id AS item_id, 'label' AS slot, '' AS owner, local_uri, storage_path
+                 FROM medication_label_uploads
+                WHERE synced = 0 AND ${NOT_QUARANTINED_SQL} ORDER BY created_at LIMIT 20`,
+  owns: (row, uid) => row.storage_path.startsWith(`${uid}/`),
+  foreignReason: 'label belongs to another account',
+  presync: presyncMedicationItems,
+  // One label per drug: any label held fills the slot.
+  slotFilled: (held) => held.length > 0,
+  canRemove: true,
+  pathsWith: (_held, row) => [row.storage_path],
+};
+
+const FOOD_PHOTO_QUEUE: CapturePhotoQueue = {
+  table: 'food_photo_uploads',
+  bucket: FOOD_PHOTOS_BUCKET,
+  send: (path, uri) => uploadPhoto(FOOD_PHOTOS_BUCKET, path, uri, 'image/jpeg'),
+  itemTable: 'food_items',
+  cacheTable: 'food_items_cache',
+  // A food path ({foodId}/…) names no account, so the row carries the one that took it.
+  pendingSql: `SELECT id, food_item_id AS item_id, slot, owner_user_id AS owner, local_uri, storage_path
+                 FROM food_photo_uploads
+                WHERE synced = 0 AND ${NOT_QUARANTINED_SQL} ORDER BY created_at LIMIT 20`,
+  owns: (row, uid) => row.owner === uid,
+  foreignReason: 'photo belongs to another account',
+  presync: (db, uid, itemIds) => presyncFoodItems(db, uid, itemIds, 'capture photos'),
+  slotFilled: (held, row) => foodSlotFilled(held, row.slot),
+  // The lost photo stays in the owner's own {foodId}/ prefix, named by no row, until the
+  // account's deletion sweeps the prefix.
+  canRemove: false,
+  pathsWith: (held, row) => foodPathsWith(held, row.storage_path),
+};
+
+export function syncPendingMedicationLabels(): Promise<void> {
+  return serializeQueuePush('medication_label_uploads', () => drainCapturePhotoQueue(MEDICATION_LABEL_QUEUE));
+}
+
+export function syncPendingFoodPhotos(): Promise<void> {
+  return serializeQueuePush('food_photo_uploads', () => drainCapturePhotoQueue(FOOD_PHOTO_QUEUE));
+}
+
+// A text[] as the literal PostgREST compares it against: `{a,b}`. Each element is
+// double-quoted (with " and \ escaped) so a path holding a comma or brace still
+// names one element.
+export function pgTextArrayLiteral(values: readonly string[]): string {
+  return `{${values.map((v) => `"${v.replace(/[\\"]/g, (c) => `\\${c}`)}"`).join(',')}}`;
+}
+
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+async function drainCapturePhotoQueue(q: CapturePhotoQueue): Promise<void> {
+  const epoch = currentSignOutEpoch();
+  const stale = () => currentSignOutEpoch() !== epoch;
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) return;
+  const uid = session.user.id;
+
+  const db = getDb();
+  const pending = await db.getAllAsync<CapturePhotoRow>(q.pendingSql);
+  if (pending.length === 0) return;
+
+  const own = pending.filter((r) => q.owns(r, uid));
+  for (const r of pending) {
+    if (stale()) return;
+    if (!own.includes(r)) {
+      await applyFailurePolicy(db, q.table, r, 'terminal', q.foreignReason);
+    }
+  }
+  if (own.length === 0) return;
+
+  await q.presync(db, uid, [...new Set(own.map((r) => r.item_id))]);
+
+  const readHeld = async (itemId: string) => {
+    const res = await supabase.from(q.itemTable).select('photo_paths').eq('id', itemId).maybeSingle();
+    const raw = (res.data as { photo_paths?: unknown[] | null } | null)?.photo_paths ?? [];
+    // A non-text element (a NULL inside the array) would throw in the slot check and
+    // abort every sync cycle. Read past it: the compare-and-set then never matches the
+    // real array, which costs an attempt per pass, so the row parks rather than loops.
+    const held = raw.filter((p): p is string => typeof p === 'string');
+    return { error: res.error, visible: res.data != null, held };
+  };
+
+  for (const row of own) {
+    if (stale()) return;
+
+    const current = await readHeld(row.item_id);
+    if (current.error) {
+      console.warn(`[sync] ${q.table} read failed:`, current.error.message);
+      await recordPushFailure(db, q.table, row, current.error);
+      continue;
+    }
+    if (q.slotFilled(current.held, row)) {
+      // The slot is filled (a replace on a detail screen, here or on another phone,
+      // or this drain's own earlier pass): retire the row unsent.
+      if (stale()) return;
+      await markSyncedInsertOnly(db, q.table, [row.id]);
+      continue;
+    }
+
+    try {
+      const compressed = await compressForUpload(row.local_uri);
+      await q.send(row.storage_path, compressed);
+    } catch (e) {
+      // A network throw costs nothing (the offline case); a permanent one, or a
+      // re-encode that failed, spends the budget and quarantines (B-586).
+      console.warn(`[sync] ${q.table} upload failed:`, e);
+      if (stale()) return;
+      await recordUploadFailure(db, q.table, row, e);
+      continue;
+    }
+    if (stale()) return;
+
+    const next = q.pathsWith(current.held, row);
+    const { data, error } = await supabase
+      .from(q.itemTable)
+      .update({ photo_paths: next })
+      .eq('id', row.item_id)
+      .eq('photo_paths', pgTextArrayLiteral(current.held))
+      .select('id');
+    if (stale()) return;
+    if (error) {
+      console.warn(`[sync] ${q.table} photo_paths update failed:`, error.message);
+      await recordPushFailure(db, q.table, row, error);
+      continue;
+    }
+    if (!data || data.length === 0) {
+      // No row matched: a replace filled the slot after the read above (the photo
+      // lost; retire it and take back its object), the list changed some other way
+      // (the next pass reads it again), or the update was refused or the row is not
+      // visible to this account (an honest failure that costs an attempt).
+      const after = await readHeld(row.item_id);
+      if (stale()) return;
+      if (!after.error && q.slotFilled(after.held, row)) {
+        if (q.canRemove) {
+          const { error: removeErr } = await supabase.storage.from(q.bucket).remove([row.storage_path]);
+          if (removeErr) console.warn(`[sync] superseded ${q.table} photo not removed:`, removeErr.message);
+        }
+        await markSyncedInsertOnly(db, q.table, [row.id]);
+        continue;
+      }
+      // Visible, unfilled, and the list MOVED: the compare-and-set lost to another
+      // change, which costs nothing, and the next pass reads again. Visible and
+      // UNCHANGED means the update itself was refused: that costs an attempt like an
+      // RLS-hidden row, so the budget still bounds it.
+      if (!after.error && after.visible && !sameList(after.held, current.held)) continue;
+      await recordPushFailure(db, q.table, row, RLS_FILTERED_ERROR);
+      continue;
+    }
+
+    // The photo is on the server and the row names it: only now does the cache claim
+    // it, as the list's first photo (every reader's picture). A cache row that is gone
+    // (changes 0) is left to the cache refresh, which pulls the row this update just
+    // wrote at the end of the same sync cycle.
+    await db.runAsync(
+      `UPDATE ${q.cacheTable} SET photo_path = ? WHERE id = ?`,
+      [next[0] ?? null, row.item_id],
+    );
+    await markSyncedInsertOnly(db, q.table, [row.id]);
+  }
 }
 
 // ── Diet-trial mirror push (B-417 PR 2) ──────────────────────────────────────
@@ -2848,6 +4069,12 @@ interface RemoteVetVisit {
   id: string; pet_id: string; visited_at: string; clinic_name: string | null;
   vet_name: string | null; reason: string | null; notes: string | null;
   next_visit_at: string | null; deleted_at: string | null; // CUL-899 (migration 066)
+  // CUL-2765 (migration 122). NOT NULL server-side. A row arriving without it is stored NULL,
+  // "unknown", which every exam reader skips: never defaulted to an exam.
+  channel: string | null; contacted_at: string | null;
+  // CUL-2931 (migration 124). JSONB server-side, so PostgREST hands back the parsed value;
+  // `unknown` because an array is the only shape hydration will store.
+  questions?: unknown;
   created_at: string; updated_at: string;
 }
 interface RemoteVetAppointment {
@@ -2885,6 +4112,7 @@ interface RemoteMedication {
   status: string;
   ended_at: string | null; notes: string | null;
   vet_visit_id: string | null; // CUL-899 VV-1 — provenance only (migration 066)
+  visit_origin?: string | null; // CUL-3037 (migration 130)
   created_at: string; updated_at: string;
 }
 interface RemoteMedicationAdministration {
@@ -2912,6 +4140,7 @@ interface RemoteDietTrial {
   target_duration_set_at: string | null;
   target_duration_vet_directed: boolean | null;
   vet_visit_id: string | null; // CUL-899 VV-1 — provenance only (migration 066)
+  visit_origin?: string | null; // CUL-3037 (migration 130)
   created_at: string; updated_at: string;
 }
 interface RemoteDietTrialFood {
@@ -2953,6 +4182,7 @@ async function hydrateEvents(db: Db, stale: () => boolean): Promise<boolean> {
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return false; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const e of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO events
         (id, pet_id, event_type, occurred_at, severity, notes, source,
@@ -3016,6 +4246,7 @@ async function hydrateMeals(db: Db, stale: () => boolean): Promise<void> {
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const m of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // DO UPDATE refreshes the mutable fields only; identity columns (event_id,
     // pet_id) are immutable and left untouched. The `WHERE meals.synced = 1`
     // backstop (B-055) is defense-in-depth: the pure reconcile already protects a
@@ -3065,6 +4296,7 @@ async function hydrateMealComponents(db: Db, stale: () => boolean): Promise<void
   if (stale()) return;
   const num = (v: number | string | null) => (v === null || v === undefined ? null : Number(v));
   for (const r of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // The mutable fields only (105 freezes id, pet_id, event_id and position). The
     // `WHERE ...synced = 1` backstop never clobbers a row with an unpushed local edit.
     await db.runAsync(
@@ -3114,6 +4346,7 @@ async function hydrateWeightChecks(db: Db, stale: () => boolean): Promise<void> 
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const w of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // DO UPDATE refreshes the mutable fields only (weight_kg, notes, and 081's
     // source + source_basis, which an owner correction changes); identity
     // columns (event_id, pet_id) and created_at are immutable and deliberately
@@ -3145,6 +4378,7 @@ async function hydrateWeightChecks(db: Db, stale: () => boolean): Promise<void> 
   // `updated_at` write, nothing queued.
   if (stale()) return;
   for (const w of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     if (!w.source || !w.source_basis) continue;
     await db.runAsync(
       `UPDATE weight_checks SET source = ?, source_basis = ?
@@ -3186,6 +4420,7 @@ async function hydrateLooks(db: Db, stale: () => boolean): Promise<void> {
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const l of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // DO UPDATE refreshes the mutable fields only (outcome, local_day, words,
     // vocab_version, notes — all four are editable on the record, N-3); identity
     // columns and created_at are immutable and deliberately omitted from the SET.
@@ -3230,6 +4465,7 @@ async function hydrateIntakeChecks(db: Db, stale: () => boolean): Promise<void> 
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return;
   for (const r of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // The mutable fields only (097 freezes id, pet_id, event_id, since and form). The
     // `WHERE ...synced = 1` backstop never clobbers a row with an unpushed local edit.
     await db.runAsync(
@@ -3267,6 +4503,7 @@ async function hydrateEventAttachments(db: Db, stale: () => boolean): Promise<vo
   const { toWrite } = reconcileBatch(rows, localById, 'insert-if-absent');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const a of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO event_attachments
         (id, event_id, pet_id, local_uri, storage_path, mime_type, taken_at, sort_order, synced, created_at)
@@ -3295,31 +4532,114 @@ async function hydrateVetVisits(db: Db, stale: () => boolean): Promise<boolean> 
   // (lib/rundown.ts, lib/vetDocumentDetail.ts, generate-report).
   const rows = await fetchAllRows<RemoteVetVisit>(
     'vet_visits',
-    'id, pet_id, visited_at, clinic_name, vet_name, reason, notes, next_visit_at, deleted_at, created_at, updated_at',
+    'id, pet_id, visited_at, clinic_name, vet_name, reason, notes, next_visit_at, deleted_at, channel, contacted_at, questions, created_at, updated_at',
     floor ? { column: 'updated_at', value: floor } : null,
   );
   if (!rows) return false;
   if (rows.length === 0) return true; // read, and the server holds none: still a pull
 
+  const pullEpoch = currentSignOutEpoch();
   const localById = await loadLocalRowMeta(db, 'vet_visits', rows.map((r) => r.id), 'updated_at');
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return false; // FR-9: signed out during the fetch — don't write to a wiped store.
   await rearmChildrenOfServerParents(db, 'vet_visits', rows);
   for (const v of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO vet_visits
-        (id, pet_id, visited_at, clinic_name, vet_name, reason, notes, next_visit_at, deleted_at, created_at, updated_at, synced)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,1)
+        (id, pet_id, visited_at, clinic_name, vet_name, reason, notes, next_visit_at, deleted_at,
+         channel, contacted_at, questions, created_at, updated_at, synced, channel_dirty, deleted_dirty)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,0)
        ON CONFLICT(id) DO UPDATE SET
          pet_id=excluded.pet_id, visited_at=excluded.visited_at, clinic_name=excluded.clinic_name,
          vet_name=excluded.vet_name, reason=excluded.reason, notes=excluded.notes,
          next_visit_at=excluded.next_visit_at, deleted_at=excluded.deleted_at,
+         channel=excluded.channel, contacted_at=excluded.contacted_at,
+         questions=excluded.questions,
          created_at=excluded.created_at,
-         updated_at=excluded.updated_at, synced=1
+         updated_at=excluded.updated_at, synced=1,
+         -- CUL-2843: the row is now the server's, so nothing on it is this phone's change.
+         channel_dirty=0, deleted_dirty=0
        WHERE vet_visits.synced = 1`,
       [v.id, v.pet_id, v.visited_at, v.clinic_name ?? null, v.vet_name ?? null, v.reason ?? null,
-       v.notes ?? null, v.next_visit_at ?? null, v.deleted_at ?? null, v.created_at, v.updated_at],
+       v.notes ?? null, v.next_visit_at ?? null, v.deleted_at ?? null,
+       v.channel, v.contacted_at ?? null, serialiseQuestionsForLocal(v.questions),
+       v.created_at, v.updated_at],
     );
+  }
+  // CUL-2944: a row just written from the server holds nothing of this phone's, so its recheck
+  // flag is zeroed too (only a settle that failed leaves one set on a synced row). Its own
+  // statement, never in the upsert's column list: a phone whose column upgrade failed must still
+  // hydrate every visit, and there the flag does not exist to zero.
+  if (toWrite.length > 0 && !stale()) {
+    try {
+      // Every synced row, not an id list: a full re-pull can hand back more ids than SQLite's
+      // variable limit, and a flag means nothing on a row with no unsent change.
+      await db.runAsync(`UPDATE vet_visits SET recheck_dirty = 0 WHERE synced = 1 AND recheck_dirty = 1`);
+    } catch (e) {
+      console.warn('[sync] could not zero the recheck flag on pulled visits (it re-sends the server\'s own value):', e);
+    }
+    // CUL-2978: the field flag the same way, in its own statement for the same reason.
+    try {
+      await db.runAsync(`UPDATE vet_visits SET fields_dirty = 0 WHERE synced = 1 AND fields_dirty <> 0`);
+    } catch (e) {
+      console.warn('[sync] could not zero the field flag on pulled visits (it re-sends the server\'s own values):', e);
+    }
+  }
+  // CUL-2826 (CV-10.7): a pulled tombstone is written over a local row that is still live with
+  // an unsent change (the insert above skips any row with `synced = 0`). The change is dropped
+  // and the owner told, never pushed over the deleted row and never left quarantined; the
+  // push path does the same (adoptServerVisitTombstones), since a pull that skipped the row
+  // still moves the watermark past it.
+  const notKept: string[] = [];
+  for (const v of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
+    if (!v.deleted_at) continue;
+    const res = await db.runAsync(
+      `UPDATE vet_visits
+          SET deleted_at = ?, synced = 1, sync_attempts = 0, sync_error = NULL,
+              channel_dirty = 0, deleted_dirty = 0
+        WHERE id = ? AND deleted_at IS NULL AND synced = 0`,
+      [v.deleted_at, v.id],
+    );
+    if (res.changes > 0) notKept.push(v.pet_id);
+  }
+  if (notKept.length > 0) noteVisitChangesNotKept(notKept, pullEpoch);
+  // CUL-2765 — the CUL-1396 shape: the re-pull after the channel column upgrade
+  // (COLUMN_UPGRADES `rehydrate`) returns rows whose updated_at equals the local copy, which
+  // reconcileBatch leaves alone, so an upgraded phone would keep NULL ("unknown") on every row
+  // an older build pulled: an exam the window then skips, and a contact it cannot name. So every fetched
+  // row's channel and time are copied onto a SYNCED local row (its content is the server's);
+  // an unpushed edit is never touched, nothing is queued, updated_at is not written.
+  if (stale()) return false;
+  for (const v of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
+    // A row without a channel stays as it is: the fill never stamps a value it did not read.
+    if (typeof v.channel !== 'string') continue;
+    await db.runAsync(
+      `UPDATE vet_visits SET channel = ?, contacted_at = ? WHERE id = ? AND synced = 1`,
+      [v.channel, v.contacted_at ?? null, v.id],
+    );
+  }
+  // CUL-2931 — the same fill for `questions` (COLUMN_UPGRADES `rehydrate`): a visit an older
+  // build pulled comes back at the version this phone holds, which reconcileBatch leaves alone,
+  // so its questions would stay NULL here. Copied onto a SYNCED row only, and only when the
+  // server holds a list: a NULL is never stamped over what this phone has.
+  for (const v of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
+    const questions = serialiseQuestionsForLocal(v.questions);
+    if (questions === null) continue;
+    await db.runAsync(
+      `UPDATE vet_visits SET questions = ? WHERE id = ? AND synced = 1`,
+      [questions, v.id],
+    );
+  }
+  // CUL-2842 pass 2 (B4): a pulled visit that is a contact or deleted may be a correction whose
+  // rebuild was lost on the phone that made it. Home's backstop (`landedReadRebuildKey`) only
+  // runs when it re-reads, so nudge that re-read now rather than at the next focus. The keys
+  // stop it from rebuilding twice for one row.
+  if (toWrite.some((v) => v.channel !== 'in_clinic' || v.deleted_at)) {
+    useSyncStore.getState().bumpSignalTick();
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
   if (stale()) return false;
@@ -3342,6 +4662,7 @@ async function hydrateVetVisitAttachments(db: Db, stale: () => boolean): Promise
   const { toWrite } = reconcileBatch(rows, localById, 'insert-if-absent');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const a of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO vet_visit_attachments
         (id, vet_visit_id, pet_id, local_uri, storage_path, mime_type, taken_at, sort_order, synced, created_at)
@@ -3381,6 +4702,7 @@ async function hydrateVetDocuments(db: Db, stale: () => boolean): Promise<void> 
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const d of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // ⚠ local_uri is ABSENT from both the SELECT and the DO UPDATE SET, and that is
     // the load-bearing asymmetry of this whole function. It is device state — this
     // phone's copy of the bytes — and the server has no column for it and no opinion
@@ -3414,7 +4736,7 @@ async function hydrateVetDocuments(db: Db, stale: () => boolean): Promise<void> 
          mime_type=excluded.mime_type,
          file_size_bytes=excluded.file_size_bytes, page_index=excluded.page_index,
          deleted_at=excluded.deleted_at, updated_at=excluded.updated_at, synced=1
-       WHERE vet_documents.synced = 1`,
+       WHERE vet_documents.synced = 1 AND vet_documents.updated_at IS ?`,
       // B-546 — source_filename rides in BOTH branches, unlike local_uri and
       // storage_path. It is a server-owned fact (it round-trips through the push
       // payload), so a device that captured a document pre-047 and a device that
@@ -3423,7 +4745,10 @@ async function hydrateVetDocuments(db: Db, stale: () => boolean): Promise<void> 
       [d.id, d.pet_id, d.vet_visit_id ?? null, d.document_group_id, d.kind, d.title ?? null,
        d.document_date ?? null, d.notes ?? null, d.source, d.source_filename ?? null,
        d.storage_path, d.mime_type,
-       d.file_size_bytes ?? null, d.page_index ?? 0, d.deleted_at ?? null, d.created_at, d.updated_at],
+       d.file_size_bytes ?? null, d.page_index ?? 0, d.deleted_at ?? null, d.created_at, d.updated_at,
+       // CUL-2821 — the local version last-write-wins JUDGED (see `judgedVersion`): a document
+       // taken off its visit inside this hydrate is not filed back by it, whole or page by page.
+       judgedVersion(localById, d.id)],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
@@ -3451,10 +4776,19 @@ async function hydrateVetAppointments(db: Db, stale: () => boolean): Promise<voi
   );
   if (!rows || rows.length === 0) return;
 
+  const epoch = currentSignOutEpoch();
   const localById = await loadLocalRowMeta(db, 'vet_appointments', rows.map((r) => r.id), 'updated_at');
-  const { toWrite } = reconcileBatch(rows, localById, 'lww');
+  // CUL-2940: a tombstone does not go through last-write-wins (see settleRefusedBookings'
+  // header). Every other row does, exactly as before.
+  const tombstones = rows.filter((r) => r.deleted_at != null);
+  const { toWrite: lww } = reconcileBatch(rows.filter((r) => r.deleted_at == null), localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
-  for (const a of toWrite) {
+  const taken = await takePulledBookingTombstones(db, tombstones, stale);
+  if (stale()) return;
+  noteBookingChangesNotKept(taken.notKept, epoch);
+  const toWrite = [...lww, ...taken.written];
+  for (const a of lww) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO vet_appointments
         (id, pet_id, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft,
@@ -3489,6 +4823,65 @@ async function hydrateVetAppointments(db: Db, stale: () => boolean): Promise<voi
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
   if (stale()) return;
   if (wm) await setWatermark('vet_appointments', wm);
+  // CUL-2797: another device's booking change, now on this phone. That device's own drain
+  // rebuilds the Signal once its row lands, but an older build does not, and its timer dies
+  // with the app; the server already holds the row this pull read, so a rebuild here reads
+  // it. Only the rows LWW wrote here (`toWrite`). That includes the echo of this phone's own
+  // push (migration 107 stamps server time, so the echo reads as newer) and a notes-only edit:
+  // one extra debounced rebuild per pet, accepted rather than a field-by-field filter whose
+  // mistake would be a missed rebuild. A cold-start pull arms one rebuild per pet with bookings.
+  if (stale()) return;
+  rebuildSignalsForBookings(toWrite.map((a) => a.pet_id));
+}
+
+/**
+ * CUL-2940: write each pulled tombstone over this phone's row, whatever the row holds.
+ *
+ * `written` is the rows that changed something here (a row already a synced tombstone is
+ * left alone, so the watermark overlap's re-pull is not a rebuild per booking). `notKept` is
+ * the pets whose row held an unsent change to a LIVE booking: that change is gone, and the
+ * owner is told. An unsent tombstone meeting the server's is nothing lost: it is gone on both.
+ *
+ * The local-only `moved_from_id` is never written here, so a row keeps the one it has.
+ */
+async function takePulledBookingTombstones(
+  db: Db, tombstones: readonly RemoteVetAppointment[], stale: () => boolean,
+): Promise<{ written: RemoteVetAppointment[]; notKept: string[] }> {
+  const written: RemoteVetAppointment[] = [];
+  const notKept: string[] = [];
+  for (const a of tombstones) {
+    // FR-9, per row: this loop awaits twice a row, and a sign-out's wipe landing between
+    // two rows must not have the rest written into the next account's table
+    // (rls-privacy-reviewer, CUL-2940).
+    if (stale()) break;
+    const local = await db.getFirstAsync<{ pet_id: string; synced: number; deleted_at: string | null }>(
+      'SELECT pet_id, synced, deleted_at FROM vet_appointments WHERE id = ?', [a.id],
+    );
+    if (local && local.synced === 1 && local.deleted_at !== null) continue;
+    if (stale()) break; // again after the read's await: the write is what must not land
+    await db.runAsync(
+      `INSERT INTO vet_appointments
+        (id, pet_id, scheduled_at, clinic_name, vet_name, reason, questions, notes_draft,
+         vet_visit_id, cancelled_at, deleted_at, created_at, updated_at, synced,
+         sync_attempts, sync_error)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,0,NULL)
+       ON CONFLICT(id) DO UPDATE SET
+         scheduled_at=excluded.scheduled_at,
+         clinic_name=excluded.clinic_name, vet_name=excluded.vet_name,
+         reason=excluded.reason, questions=excluded.questions,
+         notes_draft=excluded.notes_draft, vet_visit_id=excluded.vet_visit_id,
+         cancelled_at=excluded.cancelled_at, deleted_at=excluded.deleted_at,
+         updated_at=excluded.updated_at, synced=1, sync_attempts=0, sync_error=NULL`,
+      [a.id, a.pet_id, a.scheduled_at, a.clinic_name ?? null, a.vet_name ?? null,
+       a.reason ?? null, serialiseQuestionsForLocal(a.questions), a.notes_draft ?? null,
+       a.vet_visit_id ?? null, a.cancelled_at ?? null, a.deleted_at ?? null,
+       a.created_at, a.updated_at],
+    );
+    if (stale()) break;
+    written.push(a);
+    if (local && local.synced === 0 && local.deleted_at === null) notKept.push(local.pet_id);
+  }
+  return { written, notKept };
 }
 
 /**
@@ -3525,6 +4918,7 @@ async function hydrateFeedingArrangements(db: Db, stale: () => boolean): Promise
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const a of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO feeding_arrangements
         (id, pet_id, food_item_id, method, active_from, active_until, ended_at, is_shared, notes,
@@ -3550,6 +4944,7 @@ async function hydrateFeedingArrangements(db: Db, stale: () => boolean): Promise
   // it records a value the server already has, and queues nothing.
   if (stale()) return;
   for (const a of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     if (!a.ended_at) continue;
     await db.runAsync(
       `UPDATE feeding_arrangements SET ended_at = ?
@@ -3560,6 +4955,111 @@ async function hydrateFeedingArrangements(db: Db, stale: () => boolean): Promise
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
   if (stale()) return;
   if (wm) await setWatermark('feeding_arrangements', wm);
+}
+
+/**
+ * The local `updated_at` that `reconcileBatch` compared a fetched row against, for the
+ * upsert's conflict clause (`AND <table>.updated_at IS ?`) (CUL-2821).
+ *
+ * Last-write-wins is decided from a read (`loadLocalRowMeta`) and applied by a later
+ * statement, with awaits between. A local write that lands in that gap, is pushed and is
+ * marked synced passes the `synced = 1` backstop, and the upsert then puts the fetched,
+ * OLDER row over it. For a visit link that is a take off silently undone: the old link is
+ * back on a synced row, and the course's next edit pushes it over the server's NULL. So
+ * the upsert writes only over the version the decision was made about; a row that moved
+ * is left for the next hydrate, which fetches what the server holds by then. Null for a
+ * row the phone did not hold: the conflict arm is then not taken, and if the row was
+ * created meanwhile `updated_at IS NULL` matches nothing, which is the same protection.
+ */
+function judgedVersion(localById: Map<string, LocalRowMeta>, id: string): string | null {
+  return localById.get(id)?.updated_at ?? null;
+}
+
+/**
+ * Whether a fetched row may fill this device's NULL visit link (CUL-2821), and the local
+ * version the fill statement must still find.
+ *
+ * The CUL-1459 fill assumed a local NULL meant "this phone never received the link". Once an
+ * owner can take an item off a visit, a NULL can also be the newer fact, and the fetched row
+ * can be the older one: fetched before the take off pushed, applied after the push marked the
+ * row synced. So the fill runs only when the two rows are the SAME VERSION: the fetched
+ * `updated_at` is the instant the phone's copy carries. That is exactly the case the fill
+ * exists for (an upgraded phone re-pulling rows it already holds, which last-write-wins
+ * skips), and a fetched row that is newer is not this step's to apply: last-write-wins
+ * rewrites it, link included.
+ *
+ * EQUAL, NOT "NOT OLDER". The first cut filled when the fetched stamp was at or after the
+ * local one, and the adversarial pass broke it with a phone 30 seconds behind the server:
+ * a take off stamped by the phone's clock read as OLDER than the server's pre-take-off
+ * version, and the link came back. A server stamp and a phone stamp cannot be ordered;
+ * they can only be the same instant (a hydrated row carries the server's own) or not.
+ * Both are parsed, never compared as text (C-40: `…000Z` and `…+00:00` are one instant
+ * and differ as strings). An unreadable stamp on either side refuses: a link left NULL
+ * costs provenance the owner can set from the visit, a link put back is a report line.
+ * `localUpdatedAt` goes back into the statement (`updated_at IS ?`), so a write that lands
+ * between this read and the fill moves the version and the fill matches nothing.
+ * Null when the phone holds no such row.
+ */
+async function visitLinkFillGate(
+  db: Db,
+  // CUL-3118: also the dose vehicle's fill, the same same-version question.
+  table: 'medications' | 'diet_trials' | 'medication_administrations',
+  id: string,
+  fetchedUpdatedAt: string | null | undefined,
+): Promise<{ fill: boolean; localUpdatedAt: string | null } | null> {
+  const local = await db.getAllAsync<{ updated_at: string | null }>(
+    `SELECT updated_at FROM ${table} WHERE id = ?`,
+    [id],
+  );
+  if (local.length === 0) return null;
+  const localUpdatedAt = local[0].updated_at ?? null;
+  const fetchedMs = fetchedUpdatedAt ? new Date(fetchedUpdatedAt).getTime() : NaN;
+  const localMs = localUpdatedAt ? new Date(localUpdatedAt).getTime() : NaN;
+  return { fill: !Number.isNaN(fetchedMs) && !Number.isNaN(localMs) && fetchedMs === localMs, localUpdatedAt };
+}
+
+/**
+ * The watermark an empty FULL pull leaves (CUL-3101): the floor of time, so the next pull
+ * still asks for every row and `advanceWatermark` lifts it on the first one.
+ */
+export const EMPTY_PULL_WATERMARK = '1970-01-01T00:00:00.000Z';
+
+/**
+ * Record that a full pull of `table` answered, with no rows.
+ *
+ * `advanceWatermark` keeps a null prior on an empty batch, so an account with no row of a
+ * kind on the server never earned a watermark, and `visitOriginPullPending` (lib/vetVisits.ts)
+ * read "the origin re-pull is still pending" for good: every *Take off this visit* refused.
+ * An empty answer to a full pull proves the server holds no row of the kind for this account,
+ * so there is no `visit_origin` the phone could be missing. Only on a full pull (an
+ * incremental one already has a watermark) and only on a read that succeeded (`null` from
+ * `fetchAllRows` writes nothing). `initDb`'s rehydrate reset deletes this row like any other.
+ *
+ * ONLY WHEN THE FETCH PROVABLY CARRIED THE ACCOUNT'S TOKEN (adversarial passes 1 and 2).
+ * supabase-js sends the anon key whenever its per-request `getSession()` comes back null: an
+ * involuntary sign-out (the session drops before the epoch moves) or a refresh that fails
+ * retryably (the session stays stored, no SIGNED_OUT). RLS answers the anon key with `[]` and
+ * no error, an empty that proves nothing about the account. So the caller reads the access
+ * token BEFORE the fetch (`accessTokenNow`), and the floor is written only when the token
+ * after it is the same one: no refresh, no drop, so the request went out with it. A refresh
+ * in between writes nothing this cycle, which only delays the floor (the loud direction).
+ * `stale()` is read again after the await; an account switch moves the epoch.
+ */
+async function markEmptyFullPull(
+  table: 'medications' | 'diet_trials',
+  stale: () => boolean,
+  tokenBefore: string | null,
+): Promise<void> {
+  if (!tokenBefore) return;
+  const tokenAfter = await accessTokenNow();
+  if (tokenAfter !== tokenBefore || stale()) return;
+  await setWatermark(table, EMPTY_PULL_WATERMARK);
+}
+
+/** The session's access token now, or null (no session, or a refresh that failed). */
+async function accessTokenNow(): Promise<string | null> {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.access_token ?? null;
 }
 
 async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
@@ -3573,26 +5073,35 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   // order in the cycle is free.
   const since = await getWatermark('medications');
   const floor = watermarkQueryFloor(since);
+  // CUL-3101: the token the full pull goes out with (see `markEmptyFullPull`).
+  const tokenBefore = since ? null : await accessTokenNow();
   const rows = await fetchAllRows<RemoteMedication>(
     'medications',
     'id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day, ' +
       'schedule_notes, indication, prescribed_by, started_at, target_duration_days, ' +
-      'target_duration_doses, status, ended_at, notes, vet_visit_id, created_at, updated_at',
+      'target_duration_doses, status, ended_at, notes, vet_visit_id, visit_origin, created_at, updated_at',
     floor ? { column: 'updated_at', value: floor } : null,
   );
-  if (!rows || rows.length === 0) return;
+  if (!rows) return;
+  if (rows.length === 0) {
+    // CUL-3101 — an empty full pull is a finished pull (see `markEmptyFullPull`).
+    if (!since && !stale()) await markEmptyFullPull('medications', stale, tokenBefore);
+    return;
+  }
 
   const localById = await loadLocalRowMeta(db, 'medications', rows.map((r) => r.id), 'updated_at');
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   await rearmChildrenOfServerParents(db, 'medications', rows);
   for (const m of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO medications
         (id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day,
          schedule_notes, indication, prescribed_by, started_at, target_duration_days,
-         target_duration_doses, status, ended_at, notes, vet_visit_id, created_at, updated_at, synced)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
+         target_duration_doses, status, ended_at, notes, vet_visit_id, visit_origin,
+         created_at, updated_at, synced)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
        ON CONFLICT(id) DO UPDATE SET
          pet_id=excluded.pet_id, medication_item_id=excluded.medication_item_id,
          drug_name=excluded.drug_name, dose_amount=excluded.dose_amount, route=excluded.route,
@@ -3601,16 +5110,19 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
          started_at=excluded.started_at, target_duration_days=excluded.target_duration_days,
          target_duration_doses=excluded.target_duration_doses,
          status=excluded.status, ended_at=excluded.ended_at, notes=excluded.notes,
-         vet_visit_id=excluded.vet_visit_id,
+         vet_visit_id=excluded.vet_visit_id, visit_origin=excluded.visit_origin,
          created_at=excluded.created_at, updated_at=excluded.updated_at, synced=1
-       WHERE medications.synced = 1`,
+       WHERE medications.synced = 1 AND medications.updated_at IS ?`,
       [
         m.id, m.pet_id, m.medication_item_id ?? null, m.drug_name, m.dose_amount ?? null,
         m.route ?? null, m.doses_per_day ?? null, m.schedule_notes ?? null, m.indication ?? null,
         m.prescribed_by ?? null, m.started_at, m.target_duration_days ?? null,
         m.target_duration_doses ?? null,
         m.status, m.ended_at ?? null, m.notes ?? null, m.vet_visit_id ?? null,
+        m.vet_visit_id ? m.visit_origin ?? null : null,
         m.created_at, m.updated_at,
+        // CUL-2821 — the local version last-write-wins JUDGED (see `judgedVersion`).
+        judgedVersion(localById, m.id),
       ],
     );
   }
@@ -3619,12 +5131,28 @@ async function hydrateMedications(db: Db, stale: () => boolean): Promise<void> {
   // holds the link, and the next edit to the course pushed it over the server's). Only a
   // NULL, only on a synced row, no updated_at: it queues nothing.
   if (stale()) return;
+  //
+  // CUL-2821 — and only at the VERSION the server sent. Since a link can be taken off
+  // (`takeOffVisit`), a local NULL is no longer only "never filled": a hydrate that fetched
+  // the row before the take off pushed would put the old link back on the now-synced row,
+  // queue nothing, and let the course's next edit push it over the server's NULL. See
+  // `visitLinkFillGate`.
   for (const m of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     if (!m.vet_visit_id) continue;
+    const gate = await visitLinkFillGate(db, 'medications', m.id, m.updated_at);
+    if (!gate || !gate.fill) continue;
+    if (stale()) break; // again after the gate's read: the write is what must not land
     await db.runAsync(
-      `UPDATE medications SET vet_visit_id = ?
-       WHERE id = ? AND vet_visit_id IS NULL AND synced = 1`,
-      [m.vet_visit_id, m.id],
+      `UPDATE medications SET vet_visit_id = COALESCE(vet_visit_id, ?),
+         -- CUL-3037: the origin fills with its link where the local link is NULL or already the
+         -- server's (an upgraded phone holds the link but never pulled the column). Never under
+         -- another link. Without this, a take off and Undo on that phone pushed NULL over the
+         -- server's summary_made (adversarial pass 1).
+         visit_origin = CASE WHEN visit_origin IS NULL AND COALESCE(vet_visit_id, ?) IS ?
+                             THEN ? ELSE visit_origin END
+       WHERE id = ? AND (vet_visit_id IS NULL OR vet_visit_id IS ?) AND updated_at IS ? AND synced = 1`,
+      [m.vet_visit_id, m.vet_visit_id, m.vet_visit_id, m.visit_origin ?? null, m.id, m.vet_visit_id, gate.localUpdatedAt],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
@@ -3654,6 +5182,7 @@ async function hydrateMedicationAdministrations(db: Db, stale: () => boolean): P
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const a of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // DO UPDATE refreshes the mutable fields only (incl. how_given + paired_event_id so
     // a cross-device vehicle edit or a combo (un)link propagates); identity columns
     // (event_id, pet_id) and created_at are immutable and deliberately omitted from the
@@ -3678,6 +5207,27 @@ async function hydrateMedicationAdministrations(db: Db, stale: () => boolean): P
       ],
     );
   }
+  // CUL-3118 — fill a local NULL how_given from the server for every row fetched, whether or
+  // not LWW rewrote it. The re-pull after the one-time reset (COLUMN_UPGRADES
+  // `how_given_refill`) returns rows at the updated_at the phone already holds, which
+  // reconcileBatch rightly skips, so without this a dose pulled by a pre-#226 build stayed NULL
+  // here and Home's trial card read a pill-pocket dose as clean. Only a NULL, only a synced
+  // row, only at the version the server sent (`visitLinkFillGate`): setDoseVehicle can clear
+  // how_given, and that clear moves updated_at, so a cleared vehicle is never put back. Touches
+  // no other column and no updated_at, and queues nothing (the CUL-1459 shape).
+  if (stale()) return;
+  for (const a of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
+    if (a.how_given == null) continue;
+    const gate = await visitLinkFillGate(db, 'medication_administrations', a.id, a.updated_at);
+    if (!gate?.fill) continue;
+    if (stale()) break; // again after the gate's read: the write is what must not land
+    await db.runAsync(
+      `UPDATE medication_administrations SET how_given = ?
+       WHERE id = ? AND how_given IS NULL AND synced = 1 AND updated_at IS ?`,
+      [a.how_given, a.id, gate.localUpdatedAt],
+    );
+  }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
   if (stale()) return;
   if (wm) await setWatermark('medication_administrations', wm);
@@ -3700,30 +5250,38 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
   // cycle is free — it runs before diet_trial_foods only for readability.
   const since = await getWatermark('diet_trials');
   const floor = watermarkQueryFloor(since);
+  // CUL-3101: the token the full pull goes out with (see `markEmptyFullPull`).
+  const tokenBefore = since ? null : await accessTokenNow();
   const rows = await fetchAllRows<RemoteDietTrial>(
     'diet_trials',
     'id, pet_id, food_item_id, started_at, target_duration_days, status, completed_at, ' +
       'vet_name, notes, food_label, indication, phase, outcome, outcome_notes, ' +
       'stopped_reason, ended_at, transition_started_at, target_protein, ' +
       'target_protein_set_at, target_duration_days_initial, target_duration_set_at, ' +
-      'target_duration_vet_directed, vet_visit_id, created_at, updated_at',
+      'target_duration_vet_directed, vet_visit_id, visit_origin, created_at, updated_at',
     floor ? { column: 'updated_at', value: floor } : null,
   );
-  if (!rows || rows.length === 0) return;
+  if (!rows) return;
+  if (rows.length === 0) {
+    // CUL-3101 — an empty full pull is a finished pull (see `markEmptyFullPull`).
+    if (!since && !stale()) await markEmptyFullPull('diet_trials', stale, tokenBefore);
+    return;
+  }
 
   const localById = await loadLocalRowMeta(db, 'diet_trials', rows.map((r) => r.id), 'updated_at');
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   await rearmChildrenOfServerParents(db, 'diet_trials', rows);
   for (const t of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     await db.runAsync(
       `INSERT INTO diet_trials
         (id, pet_id, food_item_id, started_at, target_duration_days, status, completed_at,
          vet_name, notes, food_label, indication, phase, outcome, outcome_notes,
          stopped_reason, ended_at, transition_started_at, target_protein, target_protein_set_at,
          target_duration_days_initial, target_duration_set_at, target_duration_vet_directed,
-         vet_visit_id, created_at, updated_at, synced, sync_error)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,NULL)
+         vet_visit_id, visit_origin, created_at, updated_at, synced, sync_error)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,NULL)
        ON CONFLICT(id) DO UPDATE SET
          pet_id=excluded.pet_id, food_item_id=excluded.food_item_id,
          started_at=excluded.started_at, target_duration_days=excluded.target_duration_days,
@@ -3736,9 +5294,9 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
          target_duration_days_initial=excluded.target_duration_days_initial,
          target_duration_set_at=excluded.target_duration_set_at,
          target_duration_vet_directed=excluded.target_duration_vet_directed,
-         vet_visit_id=excluded.vet_visit_id,
+         vet_visit_id=excluded.vet_visit_id, visit_origin=excluded.visit_origin,
          updated_at=excluded.updated_at, synced=1, sync_error=NULL
-       WHERE diet_trials.synced = 1`,
+       WHERE diet_trials.synced = 1 AND diet_trials.updated_at IS ?`,
       [
         t.id, t.pet_id, t.food_item_id ?? null, t.started_at, t.target_duration_days,
         t.status, t.completed_at ?? null, t.vet_name ?? null, t.notes ?? null,
@@ -3754,7 +5312,10 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
         t.target_duration_days_initial ?? null, t.target_duration_set_at ?? null,
         t.target_duration_vet_directed == null ? null : t.target_duration_vet_directed ? 1 : 0,
         t.vet_visit_id ?? null,
+        t.vet_visit_id ? t.visit_origin ?? null : null,
         t.created_at, t.updated_at,
+        // CUL-2821 — the local version last-write-wins JUDGED (see `judgedVersion`).
+        judgedVersion(localById, t.id),
       ],
     );
   }
@@ -3768,18 +5329,32 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
   // shape.
   if (stale()) return;
   for (const t of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     const vetDirected = t.target_duration_vet_directed == null ? null : t.target_duration_vet_directed ? 1 : 0;
     if (t.target_duration_days_initial == null && t.target_duration_set_at == null
       && vetDirected == null && t.vet_visit_id == null) continue;
+    // CUL-2821 — the link fills only at the version the server sent (`visitLinkFillGate`): a
+    // trial taken off its visit holds a NULL the owner chose. The window's provenance has no
+    // writer that clears it, so it keeps filling whatever the version.
+    const gate = await visitLinkFillGate(db, 'diet_trials', t.id, t.updated_at);
+    if (!gate) continue;
+    if (stale()) break; // again after the gate's read: the write is what must not land
     await db.runAsync(
       `UPDATE diet_trials SET
          target_duration_days_initial = COALESCE(target_duration_days_initial, ?),
          target_duration_set_at = COALESCE(target_duration_set_at, ?),
          target_duration_vet_directed = COALESCE(target_duration_vet_directed, ?),
-         vet_visit_id = COALESCE(vet_visit_id, ?)
-       WHERE id = ? AND synced = 1`,
+         vet_visit_id = COALESCE(vet_visit_id, ?),
+         -- CUL-3037: the origin fills with the link it belongs to, and only where the local
+         -- link is that same visit (an origin never sits under another link).
+         visit_origin = CASE WHEN visit_origin IS NULL AND COALESCE(vet_visit_id, ?) IS ?
+                             THEN ? ELSE visit_origin END
+       WHERE id = ? AND updated_at IS ? AND synced = 1`,
       [t.target_duration_days_initial ?? null, t.target_duration_set_at ?? null, vetDirected,
-       t.vet_visit_id ?? null, t.id],
+       gate.fill ? t.vet_visit_id ?? null : null,
+       gate.fill ? t.vet_visit_id ?? null : null, t.vet_visit_id ?? null,
+       gate.fill && t.vet_visit_id ? t.visit_origin ?? null : null,
+       t.id, gate.localUpdatedAt],
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
@@ -3816,6 +5391,7 @@ async function hydrateDietTrialFoods(db: Db, stale: () => boolean): Promise<void
   // observes a partial set: it sees the set as it was, or the set as it is.
   await db.withTransactionAsync(async () => {
     for (const f of toWrite) {
+      if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
       // NATURAL-KEY COLLISION RESOLUTION, and it is not optional — without it a
       // single colliding local row throws and aborts the rest of the table's
       // hydration. Full argument (and the proof that the `synced = 0` guard is both
@@ -3823,6 +5399,10 @@ async function hydrateDietTrialFoods(db: Db, stale: () => boolean): Promise<void
       await db.runAsync(DIET_TRIAL_FOOD_COLLISION_SQL, [
         f.diet_trial_id, f.food_item_id, f.role, f.allowed_from, f.id,
       ]);
+      // A break, never a throw: nothing is wrong, the owner signed out. (The wipe waits for
+      // this transaction to end before it deletes, lib/db.ts, so a rollback here could no
+      // longer undo it either way: CUL-2953.)
+      if (stale()) break;
       // identity columns (diet_trial_id, pet_id, food_item_id) and created_at are
       // immutable and deliberately omitted from the SET — created_at appears in the
       // column list for the INSERT branch only, so that asymmetry is correct, not
@@ -3880,6 +5460,7 @@ async function hydrateNotificationPreferences(db: Db, stale: () => boolean): Pro
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const p of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // created_at is immutable and appears in the column list for the INSERT branch
     // only (the hydrateMeals asymmetry, not B-057 drift). enabled + use_pet_name (the
     // DR-6 warmth opt-in) coerce boolean → 0/1. fire_local_time rides as-is — wall-
@@ -3994,6 +5575,7 @@ async function reconcileByAbsence(db: Db, table: 'meals' | 'meal_components', st
   if (toDelete.length === 0) return;
   if (stale()) return;
   for (let i = 0; i < toDelete.length; i += CHUNK) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     const chunk = toDelete.slice(i, i + CHUNK);
     // `synced = 1` again: a row re-queued by an edit since the snapshot is pending, not a ghost.
     await db.runAsync(`DELETE FROM ${table} WHERE synced = 1 AND id IN (${chunk.map(() => '?').join(',')})`, chunk);
@@ -4016,14 +5598,25 @@ async function runHydrationStep(label: string, fn: () => Promise<void>): Promise
 }
 
 export async function hydrateFromCloud(): Promise<void> {
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session) return;
-
   // FR-9: capture the sign-out epoch; each step re-checks it before writing so a
   // sign-out + local wipe landing mid-cycle aborts the rest instead of
-  // re-populating the just-cleared store.
+  // re-populating the just-cleared store. Captured BEFORE the session read (CUL-2947): a
+  // sign-out landing during that await, while auth still hands back the old session, would
+  // otherwise be taken as the starting point and the whole pull would write unfenced.
+  // PER ROW, not per step (CUL-2947, rls-privacy-reviewer): every write loop below checks
+  // `stale()` as the first thing each iteration does, and again after any read it awaits
+  // before its write. A check once before the loop let a wipe landing between two rows have
+  // the rest inserted into the emptied table as `synced = 1` rows of the account that left.
+  // The check sits right against the write on purpose: `notifySignedOut()` moves the epoch
+  // before the wipe's first await, so the one write that can still be in flight was issued
+  // before the wipe began. Wherever it lands, the wipe removes it: `clearLocalData`
+  // (lib/db.ts) reads every table back after its deletes and clears again whatever is not
+  // empty (CUL-2953), so this no longer leans on the wipe reading before it deletes.
+  // `lib/syncSignOutFence.test.ts` fails on a loop added without a fence.
   const epoch = currentSignOutEpoch();
   const stale = () => currentSignOutEpoch() !== epoch;
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session || stale()) return;
 
   const db = getDb();
   // CUL-1214 — whether this cycle READ the two record tables (an empty answer counts).
@@ -4166,12 +5759,17 @@ export async function refreshReadCopyOutcome(eventId: string): Promise<ReadCopyO
   // event id into the next one (CUL-1127's class).
   let epoch: number | null = null;
   const failed = (): ReadCopyOutcome => (epoch !== null && currentSignOutEpoch() === epoch ? 'failed' : 'skipped');
+  // Taken BEFORE the session read (CUL-2953, as CUL-2947 did for the main pull): a sign-out
+  // landing during that await, while both sessions still name the account that is leaving,
+  // would otherwise be taken as the starting point and the save would land in the wiped copy.
+  // The app's session is still read after the await (R1 above); only the marker moved.
+  const asked = currentSignOutEpoch();
   try {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return 'skipped';
     const appSession = useAuthStore.getState().session;
     if (!appSession || appSession.user.id !== session.user.id) return 'skipped';
-    const asked = currentSignOutEpoch();
+    if (currentSignOutEpoch() !== asked) return 'skipped';
     epoch = asked;
     const changed = await pullReadCopyFor(getDb(), eventId, () => currentSignOutEpoch() !== asked);
     if (changed === null) return failed();
@@ -4716,6 +6314,8 @@ async function pushAllQueues(): Promise<void> {
   await syncPendingFeedingArrangements();
   await syncPendingMedications();
   await syncPendingMedicationAdministrations();
+  // CUL-1920: after the doses, whose push pre-syncs the drug row the label names.
+  await syncPendingMedicationLabels();
   // B-417: trials before their allowed set — diet_trial_foods.diet_trial_id
   // FKs to diet_trials server-side, and 041's same-pet trigger refuses a child whose
   // trial is not there with a TERMINAL 23514. The foods drain holds such a child
@@ -4739,6 +6339,12 @@ async function pushAllQueues(): Promise<void> {
   // account-wide, pet_id NULL), so its position is free — last, after the
   // pet-scoped queues.
   await syncPendingNotificationPreferences();
+  // CUL-2704: a food capture's photos queued offline. LAST on purpose: up to twenty
+  // serial uploads on a weak link must never hold up the queues above (EN-4's
+  // re-checks among them), and nothing above depends on it (every food-referencing
+  // drain pre-syncs its own food row). Its own pre-sync puts the food row up first,
+  // which the bucket's owner policy needs before it takes the upload.
+  await syncPendingFoodPhotos();
 }
 
 export async function syncNow(): Promise<void> {

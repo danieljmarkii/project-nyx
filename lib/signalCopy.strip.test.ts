@@ -47,6 +47,9 @@ import type {
   TrialResponseFinding,
 } from './signal';
 
+// CUL-2680: one instant per file, so two fixtures built a millisecond apart stay equal.
+const ATE_WELL_2H_AGO = new Date(Date.now() - 2 * 3_600_000).toISOString();
+
 // The §4 veto list — never on any fold surface.
 const VETOED = /\b(resolved|cleared|all clear|settled|better|improving|quieter|down|dismissed|hidden|snoozed|reminder|seen|nothing new)\b|↓|%|days? (clear|free)|streak/i;
 
@@ -202,6 +205,8 @@ const intake = (over: Partial<IntakeDeclineFinding> = {}): IntakeDeclineFinding 
   daysBelowBaseline: 1,
   refusedFoodLabel: null,
   ratedMealsConsidered: 9,
+  // CUL-2680: ate well 2 h ago, so only a card's own trigger can raise the floor.
+  lastGoodMealIso: ATE_WELL_2H_AGO,
   ...over,
 });
 const redFlag = (over: Partial<IncidentRedFlagFinding> = {}): IncidentRedFlagFinding => ({
@@ -209,7 +214,8 @@ const redFlag = (over: Partial<IncidentRedFlagFinding> = {}): IncidentRedFlagFin
   priorityClass: 'safety',
   incidentType: 'vomit',
   flags: ['blood'],
-  mostRecentFlaggedIso: '2026-09-01T08:00:00.000Z',
+  // Built from LOCAL components (C-29): the strip prints the owner's local day (CUL-2232).
+  mostRecentFlaggedIso: new Date(2026, 8, 1, 8, 0).toISOString(),
   flaggedIncidentCount: 2,
   windowDays: 14,
   ...over,
@@ -289,7 +295,7 @@ describe('the safety strips — verbatim per type, the ask is the card’s own v
   it('chronicity, firm: `Worth a vet visit`; standard: `Tell your vet` — the tier the card phrases on', () => {
     expect(stripNameLine(chronicity())).toBe('Recurring vomiting');
     expect(stripAskLine(chronicity({ tier: 'firm' }))).toBe('Worth a vet visit');
-    expect(stripAskLine(chronicity({ tier: 'standard' }))).toBe('Tell your vet');
+    expect(stripAskLine(chronicity({ tier: 'standard' }))).toBe('Worth telling a vet');
     expect(stripCountLine(chronicity(), LAST)).toBe('14 episodes, 5 of 8 weeks · last Aug 26');
     expect(stripCountLine(chronicity({ episodeCount: 1, activeWeeks: 1 }), LAST)).toBe('1 episode, 1 of 8 weeks · last Aug 26');
   });
@@ -307,9 +313,9 @@ describe('the safety strips — verbatim per type, the ask is the card’s own v
       '5 days this week, 3 last week · last Aug 26',
     );
     expect(stripAskLine(worsening({ tier: 'firm' }))).toBe('Worth a vet visit');
-    expect(stripAskLine(worsening({ tier: 'standard' }))).toBe('Tell your vet');
+    expect(stripAskLine(worsening({ tier: 'standard' }))).toBe('Worth telling a vet');
     // soft says "a word with your vet if it carries on" — the conditional register, intake's verb.
-    expect(stripAskLine(worsening({ tier: 'soft' }))).toBe('Check with your vet');
+    expect(stripAskLine(worsening({ tier: 'soft' }))).toBe('Worth asking a vet');
   });
 
   it('a `New` worsening (zero prior) drops the "0 last week" pair, exactly as the face does (S10)', () => {
@@ -321,18 +327,18 @@ describe('the safety strips — verbatim per type, the ask is the card’s own v
     expect(stripNameLine(intake())).toBe('Eating less than usual');
     expect(stripCountLine(intake({ daysBelowBaseline: 2, ratedMealsConsidered: 12 }))).toBe('2 days below the usual, 12 recent meals');
     expect(stripCountLine(intake())).toBe('1 day below the usual, 9 recent meals');
-    expect(stripAskLine(intake())).toBe('Check with your vet');
+    expect(stripAskLine(intake())).toBe('Worth asking a vet');
     const refused = intake({ trigger: 'refused_normal_food', refusedFoodLabel: 'Royal Canin Renal', daysBelowBaseline: 0, ratedMealsConsidered: 7 });
     expect(stripNameLine(refused)).toBe('Refused the usual food');
     expect(stripCountLine(refused)).toBe('Compared with 7 recent meals');
     expect(stripCountLine(intake({ ...refused, ratedMealsConsidered: 0 }))).toBe('Compared with what you usually log');
-    expect(stripAskLine(refused)).toBe('Check with your vet');
+    expect(stripAskLine(refused)).toBe('Worth asking a vet');
     // No food name on a strip (§4: no pet name, no free text) — the label lives on the card.
     expect(stripNameLine(refused)).not.toMatch(/Royal/);
     expect(stripCountLine(refused)).not.toMatch(/Royal/);
   });
 
-  it('the red flag: what the photo showed, the family noun, an AI read of N, the photo record’s own UTC day', () => {
+  it('the red flag: what the photo showed, the family noun, an AI read of N, the photo record’s own LOCAL day (CUL-2232)', () => {
     expect(stripNameLine(redFlag())).toBe('Blood in a vomit photo');
     expect(stripNameLine(redFlag({ flags: ['foreign_material'], incidentType: 'stool' }))).toBe('Something unusual in a stool photo');
     // Blood leads when both are flagged — the engine's stable order and the more urgent read.
@@ -340,29 +346,32 @@ describe('the safety strips — verbatim per type, the ask is the card’s own v
     expect(stripAskLine(redFlag())).toBe('Call your vet');
     expect(stripCountLine(redFlag())).toBe('AI read of 2 logged photos · last Sep 1');
     expect(stripCountLine(redFlag({ flaggedIncidentCount: 1 }))).toBe('AI read of 1 logged photo · last Sep 1');
-    // The strip's day is the SAME day the sentence and the phone script print (UTC), so the
-    // three surfaces on one card agree — and it ignores the local-record context entirely.
+    // The strip's day is the SAME day the sentence and the phone script print (the owner's
+    // local day), so the three surfaces on one card agree — and it ignores the local-record
+    // context entirely.
     expect(stripCountLine(redFlag(), LAST)).toBe('AI read of 2 logged photos · last Sep 1');
-    expect(stripCountLine(redFlag({ mostRecentFlaggedIso: '2026-08-31T23:30:00.000Z' }))).toBe('AI read of 2 logged photos · last Aug 31');
+    // CUL-2232: an evening photo is the evening's day, wherever the UTC date has already turned.
+    expect(stripCountLine(redFlag({ mostRecentFlaggedIso: new Date(2026, 7, 31, 23, 30).toISOString() }))).toBe('AI read of 2 logged photos · last Aug 31');
+    expect(stripCountLine(redFlag({ mostRecentFlaggedIso: new Date(2026, 9, 27, 19, 40).toISOString() }))).toBe('AI read of 2 logged photos · last Oct 27');
   });
 
   it('the spoken sentence says the ask and expands the month (§7)', () => {
     expect(stripA11yLabel(chronicity(), LAST)).toBe('Recurring vomiting. Worth a vet visit. 14 episodes, 5 of 8 weeks, last August 26.');
-    expect(stripA11yLabel(worsening({ tier: 'standard' }), LAST)).toBe('Vomiting up this week. Tell your vet. 5 this week, 2 last week, last August 26.');
-    expect(stripA11yLabel(intake())).toBe('Eating less than usual. Check with your vet. 1 day below the usual, 9 recent meals.');
+    expect(stripA11yLabel(worsening({ tier: 'standard' }), LAST)).toBe('Vomiting up this week. Worth telling a vet. 5 this week, 2 last week, last August 26.');
+    expect(stripA11yLabel(intake())).toBe('Eating less than usual. Worth asking a vet. 1 day below the usual, 9 recent meals.');
     expect(stripA11yLabel(redFlag())).toBe('Blood in a vomit photo. Call your vet. AI read of 2 logged photos, last September 1.');
     expect(stripA11yLabel(chronicity())).toBe('Recurring vomiting. Worth a vet visit. 14 episodes, 5 of 8 weeks.');
   });
 });
 
-describe('the strip day (§3.4 / B-514) — the device-zone day for the record, the UTC day for the photo', () => {
+describe('the strip day (§3.4 / B-514) — the device-zone day for every instant, the UTC reading only for a date-only day', () => {
   it('reads the local calendar day off local components, year-less', () => {
     expect(stripDayLocal(AUG_26_LOCAL_NOON)).toEqual({ short: 'Aug 26', spoken: 'August 26' });
     // Just after local midnight is still that local day, whatever the UTC string says.
     expect(stripDayLocal(new Date(2026, 8, 30, 0, 5).toISOString())).toEqual({ short: 'Sep 30', spoken: 'September 30' });
     expect(stripDayLocal(new Date(2026, 11, 31, 23, 55).toISOString())).toEqual({ short: 'Dec 31', spoken: 'December 31' });
   });
-  it('reads the UTC day for the photo record, matching the phone script', () => {
+  it('reads a date-only local day (the engine’s firstLocalDay) as that day, at any zone', () => {
     expect(stripDayUTC('2026-08-06T23:59:00.000Z')).toEqual({ short: 'Aug 6', spoken: 'August 6' });
     expect(stripDayUTC('2026-08-07T00:01:00.000Z')).toEqual({ short: 'Aug 7', spoken: 'August 7' });
   });
@@ -453,7 +462,8 @@ describe('FS-3 build guard — every safety strip says its ask, and only a ratif
   });
 
   it('the ratified set is exactly the four strings Dr. Chen signed, each under the ask cap', () => {
-    expect(Object.values(STRIP_ASKS)).toEqual(['Worth a vet visit', 'Tell your vet', 'Check with your vet', 'Call your vet']);
+    // CUL-2667 (signal-home spec strip row, Dr. Chen signed via CUL-2666): five verbs.
+    expect(Object.values(STRIP_ASKS)).toEqual(['Worth a vet visit', 'Worth telling a vet', 'Worth asking a vet', 'Call your vet', 'Worth a call today']);
     for (const a of Object.values(STRIP_ASKS)) {
       expect(a.length).toBeLessThanOrEqual(STRIP_ASK_LINE_MAX);
       expect(a).not.toMatch(/\n/);

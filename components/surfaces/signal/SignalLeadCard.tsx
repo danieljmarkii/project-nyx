@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { type ViewInstance, Pressable, StyleSheet, View } from 'react-native';
 import { theme } from '../../../constants/theme';
 import { signalRailStyle } from './railTint';
 import { useReducedMotion } from '../../../hooks/useReducedMotion';
@@ -58,10 +58,10 @@ import { DOOR_A11Y_HINT, SignalRow } from './SignalRow';
 // door, D2-3's rise.
 
 /**
- * The chart's width on Home, from the window's: the page's padding (`app/(tabs)/index.tsx`
- * `styles.scroll`) and the zone's `HomeCard` inset. The rail hangs in the card's gutter
- * (CUL-1525, G1 A), so it and the row's gap no longer take width from the chart: the chart
- * runs the full text column. The screen's hero is this layout scaled (one aspect for both
+ * The chart's width on Home, from the window's: the page's padding (Home's scroll,
+ * `components/home/homeFeedLayout.ts`) and the zone's `HomeCard` inset. The rail hangs in
+ * the card's gutter (CUL-1525, G1 A), so it and the row's gap no longer take width from the
+ * chart: the chart runs the full text column. The screen's hero is this layout scaled (one aspect for both
  * charts — the flight's contract), so the formula lives here with the card that owns the
  * layout, and `SignalLeadCard.test.tsx` pins every term against the rendered styles.
  */
@@ -105,7 +105,7 @@ export function SignalLeadCard({ cached, petId, onOpen, withholdFallingVomit, ge
   const reducedMotion = useReducedMotion();
   const flightState = useFlightState();
   const flightLive = flightActiveFor(flightState, identity);
-  const chartRef = useRef<View>(null);
+  const chartRef = useRef<ViewInstance>(null);
   const drawFact = useColdStartDrawFact();
 
   // On the way back the chart may not be where it was (a re-ranked Home, a scroll): tell

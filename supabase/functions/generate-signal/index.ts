@@ -44,12 +44,16 @@ import { WEIGHT_RULES } from '../../../lib/weightStory.ts'
 // Engines v3 PR-11b (CUL-1267): every step between the reads and the phrasing, pure. This
 // file reads, phrases and writes; ./pipeline.ts decides what the Signal says.
 import {
+  BOOKED_VISIT_AFTER_DAYS,
   CARE_HISTORY_MAX_DAYS,
   CARE_STATE_CONFIG,
   careStateText,
   EMPTY_CARE_RECORD,
+  isPossibleRecheckPhantom,
   type AckFact,
   type AckSource,
+  type AppointmentAttendance,
+  type AppointmentFact,
   type CareHistory,
   type CareRecord,
 } from './careState.ts'
@@ -92,6 +96,9 @@ import { type CachedEntry } from './standDown.ts'
 // the one writer of the cache row's stamps and the shown log.
 import { readEngineFlags } from '../_shared/engineFlagsRead.ts'
 import { isEngineKeyOn } from '../_shared/engineFlags.ts'
+// Visit summary PR-15 (S4 split): the summary courses' dose read, under engines_v3_visit_origin.
+import { summaryMadeIds } from '../_shared/visitOriginCourses.ts'
+import { readCourseDoseCredit } from '../_shared/visitOriginCoursesRead.ts'
 // EN-10 (PR-22): the owner's local day, for the visit read's upper bound.
 import { dayKeyFromIndex, localDayIndex } from '../../../lib/utils.ts'
 import type { CareContextFacts } from './careContext.ts'
@@ -133,7 +140,7 @@ const PHRASING_MODEL = 'claude-haiku-4-5'
 // DEFAULT_CONFIG, the phrasing model and the Engines flags; engineStamps.ts). Bump it with
 // any change to detection, curation, decoration or phrasing that can change what a pet's
 // Signal says: the fingerprint cannot see a code change this number does not record.
-export const SIGNAL_ENGINE_VERSION = 'signal.11' // signal.11: CUL-2037, a device with refused rows makes the run an incomplete read (PM ruling (a)); CUL-2059, a log's rebuild over the cap runs on templates. signal.10: PR-24 (CUL-772, Q14), a device with unsent rows makes the run an incomplete read. signal.9: PR-30s (CUL-1725), I5's refused-then-vomited intake card behind engines_v3_en5 (flag off unchanged). signal.8: PR-19 (CUL-1413), EN-8's weight lane behind engines_v3_en8 (flag off unchanged). signal.7: PR-23 (CUL-1417), EN-9's care state behind engines_v3_en9 (flag off unchanged). signal.6: PR-32 (CUL-1141), EN-11 behind engines_v3_en11 (flag off unchanged). signal.5: PR-14e (CUL-1195), the long band carries and says its refused-bowl subset. signal.4: PR-22 (CUL-1420), Ask's rule 10 in the phrasing prompt and EN-10's context lines behind engines_v3_en10. signal.3: CUL-989, paged newest-first reads and the incomplete-read rule. signal.2: CUL-1086, the intake lane excludes free-fed bowls by date (and PR-14's refusal rule, CUL-1190, which shipped under signal.1)
+export const SIGNAL_ENGINE_VERSION = 'signal.14' // signal.14: Visit summary PR-15 (CUL-3036), a course saved from a visit summary with no dose logged builds no confounder window behind engines_v3_visit_origin (flag off unchanged). signal.13: CUL-2793, a booking with reason "recheck" (one the old wheel may have made up) never quiets a concern or the weight card, but still spends ruling A's quiet window. signal.12: CUL-2652, a booked visit within 30 days quiets a raised concern and the weight card behind engines_v3_en9 (flag off unchanged). signal.11: CUL-2037, a device with refused rows makes the run an incomplete read (PM ruling (a)); CUL-2059, a log's rebuild over the cap runs on templates. signal.10: PR-24 (CUL-772, Q14), a device with unsent rows makes the run an incomplete read. signal.9: PR-30s (CUL-1725), I5's refused-then-vomited intake card behind engines_v3_en5 (flag off unchanged). signal.8: PR-19 (CUL-1413), EN-8's weight lane behind engines_v3_en8 (flag off unchanged). signal.7: PR-23 (CUL-1417), EN-9's care state behind engines_v3_en9 (flag off unchanged). signal.6: PR-32 (CUL-1141), EN-11 behind engines_v3_en11 (flag off unchanged). signal.5: PR-14e (CUL-1195), the long band carries and says its refused-bowl subset. signal.4: PR-22 (CUL-1420), Ask's rule 10 in the phrasing prompt and EN-10's context lines behind engines_v3_en10. signal.3: CUL-989, paged newest-first reads and the incomplete-read rule. signal.2: CUL-1086, the intake lane excludes free-fed bowls by date (and PR-14's refusal rule, CUL-1190, which shipped under signal.1)
 
 const MS_PER_DAY = 86_400_000
 
@@ -231,23 +238,22 @@ async function phraseFinding(finding: Finding, petName: string, phrasingEnabled:
     // Engines v3 PR-19 (EN-8, CUL-1413) — the weight row: two readings, their sources and the
     // tier's ask. Template-only, which also saves the call (validatePhrasing refuses it anyway).
     finding.type === 'weight_loss' ||
-    // Engines v3 PR-30s (I5, CUL-1725): an intake card carrying the refused-then-vomited facts, on
-    // its own card or riding ②'s. The load is a sequence the model would turn into a cause ("because
-    // she refused") or a mechanism ("nausea", "an empty stomach"), and the intake screens catch
-    // neither (adversarial pass D1). validatePhrasing refuses every model sentence here too.
-    (finding.type === 'intake_decline' && finding.refusedThenVomited !== undefined)
+    // CUL-3112 (PM ruling (a), 2026-12-11): EVERY intake card is template-only. It began with the
+    // sustained-refusal floor, the all-refused day (CUL-2424) and refused-then-vomited (I5); the
+    // non-urgent eating-less and refused-usual-food cards followed once a probe showed the intake
+    // screens accept "she may just be choosy" and "usually passes on its own". Intake is not
+    // preference, and a word list cannot hold that line. validatePhrasing refuses them too.
+    finding.type === 'intake_decline'
   ) {
     return fallback
   }
-  // A JOINT correlation candidate (B-351 slice 6) is phrased deterministically too. Its
-  // sentence carries two load-bearing clauses that validatePhrasing structurally cannot
-  // police: that EVERY member of the cluster is named (a paraphrase that drops one credits
-  // the survivor falsely and exonerates the dropped protein by omission — the exact false
-  // attribution the cluster exists to prevent), and the resolving action. The keyword
-  // screen can catch a causal verb; it cannot count proteins or notice a missing one. So
-  // the joint card renders the template, which is correct by construction and tested.
-  // Single-protein correlations are unchanged and still model-phrased.
-  if (finding.type === 'food_symptom_correlation' && finding.jointCandidate) {
+  // Every correlation card is phrased deterministically too. A JOINT candidate (B-351 slice 6)
+  // was first: its sentence must name EVERY member of the cluster, which a keyword screen cannot
+  // count. CUL-3112 (PM ruling (a), 2026-12-11) extended it to the single-protein card: the
+  // causal screen accepted a sentence naming chicken on a beef finding, a count the finding never
+  // held, diet advice and "usually nothing to worry about". The template takes the protein and
+  // every number from the finding, so it is correct by construction. validatePhrasing refuses too.
+  if (finding.type === 'food_symptom_correlation') {
     return fallback
   }
   const apiKey = Deno.env.get('ANTHROPIC_API_KEY')
@@ -303,7 +309,11 @@ async function phraseFinding(finding: Finding, petName: string, phrasingEnabled:
 // in the packet, any reassurance/causal/disease/preference drift, and (on a safety summary)
 // the silent removal of vet-routing. Any failure → the deterministic template. Never throws,
 // never reassures, never blank.
-async function phraseSummaryText(packet: SummaryFactPacket, phrasingEnabled: boolean): Promise<CachedSummary> {
+async function phraseSummaryText(
+  packet: SummaryFactPacket,
+  phrasingEnabled: boolean,
+  consentNow: () => Promise<boolean>,
+): Promise<CachedSummary> {
   // The deterministic form lives in ./pipeline.ts, so the harness and this function build it
   // one way. Every return below is it except the one validated model sentence.
   const templated = templateSummary(packet)
@@ -324,6 +334,9 @@ async function phraseSummaryText(packet: SummaryFactPacket, phrasingEnabled: boo
     console.warn('generate-signal: ANTHROPIC_API_KEY unset — summary using template')
     return templated
   }
+  // CUL-2900: the owner's yes is read again right before this send, after the detection
+  // pipeline and the finding phrasing ran. A no (or a failed read) is the template.
+  if (!(await consentNow())) return templated
   try {
     const res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -753,8 +766,9 @@ const handler = async (req: Request): Promise<Response> => {
         supabase
         .from('medications')
         // `status` and the library item's names feed EN-10's course lines only (PR-22). One FK
-        // from medications to medication_items, so the embed needs no hint.
-        .select('id, drug_name, medication_item_id, started_at, ended_at, status, medication_items(generic_name, brand_name)', { count: 'exact' })
+        // from medications to medication_items, so the embed needs no hint. `visit_origin`
+        // (migration 130) is read only under engines_v3_visit_origin (Visit summary PR-15).
+        .select('id, drug_name, medication_item_id, started_at, ended_at, status, visit_origin, medication_items(generic_name, brand_name)', { count: 'exact' })
         .eq('pet_id', petId)
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
@@ -884,6 +898,16 @@ const handler = async (req: Request): Promise<Response> => {
       unsentRows,
       refusedRows,
     )
+    // 1g. Visit summary PR-15 (S4 split, CUL-3054): which courses a summary made have a dose
+    //     logged, read ONLY while the key is on and only for those courses, so flag-off makes no
+    //     read. Null (a failed or partial read) excludes nothing: the shipped engine, logged.
+    const visitOriginOn = isEngineKeyOn(engineFlags, 'engines_v3_visit_origin')
+    const courseDoseCredit = visitOriginOn
+      ? await readCourseDoseCredit(supabase, petId, summaryMadeIds(regimensPull.rows))
+      : null
+    if (visitOriginOn && courseDoseCredit === null) {
+      console.warn('generate-signal: course dose read did not answer in full; no summary course excluded:', petId)
+    }
     const fingerprint = await engineFingerprint({
       engine: 'generate-signal',
       version: SIGNAL_ENGINE_VERSION,
@@ -945,13 +969,18 @@ const handler = async (req: Request): Promise<Response> => {
       careRecord,
       careContextFacts,
       weightFacts,
+      courseDoseCredit,
     })
     // 4. Phrase — one sentence per finding, in parallel, each falling back to
     //    its template independently. The set is never blank because the LLM
     //    failed (§2): a failed call yields the template, not a dropped card.
     //    CUL-989: over an incomplete read every card is its template, which is where the
     //    "at least N" lives; a model sentence could restate a floor as a total.
-    const phraseWithModel = phrasingEnabled && result.incompleteDisclosure === null
+    // CUL-2900: the yes read at 0b is as old as the detection pipeline. It is read again here,
+    // right before the phrasing calls (they start together, so one read covers them), and a no
+    // or a failed read puts every card on its template, as a decline at 0b does.
+    const consentNow = () => readAiBoundaryConsent(serviceClient(), user.id)
+    const phraseWithModel = phrasingEnabled && result.incompleteDisclosure === null && (await consentNow())
     const texts = await Promise.all(
       result.findings.map((r) => phraseFinding(r.finding, result.petName, phraseWithModel)),
     )
@@ -960,7 +989,7 @@ const handler = async (req: Request): Promise<Response> => {
     //     Over an incomplete read the pipeline hands the disclosure instead (CUL-989 step 3:
     //     it withholds and SAYS SO), and there is no packet to phrase.
     const summary: CachedSummary | null = result.incompleteDisclosure
-      ?? (result.summaryPacket ? await phraseSummaryText(result.summaryPacket, phrasingEnabled) : null)
+      ?? (result.summaryPacket ? await phraseSummaryText(result.summaryPacket, phrasingEnabled, consentNow) : null)
 
     // 5. Cache. Empty findings = building/stale (§3.3), NEVER an all-clear (§9).
     const payload = assembleSignal(result, texts, summary)
@@ -975,6 +1004,12 @@ const handler = async (req: Request): Promise<Response> => {
     await supabase.from('ai_signals').delete().eq('pet_id', petId)
     const { error: insertError } = await supabase.from('ai_signals').insert({
       pet_id: petId,
+      // CUL-2844: stamped with the instant taken BEFORE the build's first read, never the column's
+      // NOW() at this insert. Home's backstops (`landedReadRebuildKey`, `visitMovedNearBuild`,
+      // `petHasOpenWarning`) treat a change at or after this stamp as unseen; an end-of-build
+      // stamp let a change landing early in a slow build (over LANDED_READ_RACE_MS) sort as seen.
+      // It is also the instant the pipeline counted at (`nowMs`), which every other reader means.
+      generated_at: new Date(nowMs).toISOString(),
       signal_text: signalText,
       is_building: isBuilding,
       findings: cachedEntries,
@@ -1060,14 +1095,25 @@ export async function readCareContextFacts(
   todayKey: string,
 ): Promise<CareContextFacts | null> {
   try {
-    const [visitRes, loggedPull] = await Promise.all([
+    const [visitRes, contactRes, loggedPull] = await Promise.all([
+      // visit-read: exam — CUL-2765 AC 10: a call, text or email sets no visit date.
       supabase
         .from('vet_visits')
         .select('visited_at')
         .eq('pet_id', petId)
         .is('deleted_at', null)
+        .eq('channel', 'in_clinic')
         // Strictly before today: a visit dated today opens no window yet, and must not hide the
         // one before it (a recheck today over a Depo-Medrol visit ten days ago).
+        .lt('visited_at', todayKey)
+        .order('visited_at', { ascending: false })
+        .limit(1),
+      // visit-read: anyContact — masking only (CUL-2765, R5): a call can start an unrecorded drug.
+      supabase
+        .from('vet_visits')
+        .select('visited_at')
+        .eq('pet_id', petId)
+        .is('deleted_at', null)
         .lt('visited_at', todayKey)
         .order('visited_at', { ascending: false })
         .limit(1),
@@ -1087,6 +1133,12 @@ export async function readCareContextFacts(
       console.warn('generate-signal: vet_visits read failed, no context lines:', visitRes.error.message)
       return null
     }
+    if (contactRes.error) {
+      // No lines rather than lines without the contact's masking: a zero beside a phoned-in drug
+      // is the line this read exists to withhold.
+      console.warn('generate-signal: vet contact read failed, no context lines:', contactRes.error.message)
+      return null
+    }
     if (incompletePullNames({ logged: loggedPull }).length > 0) {
       console.warn('generate-signal: the logging pull was incomplete, no context lines:', petId)
       return null
@@ -1095,6 +1147,10 @@ export async function readCareContextFacts(
     const visit = (visitRes.data as { visited_at: string | null }[] | null)?.[0]
     return {
       lastVisitOn: typeof visit?.visited_at === 'string' ? visit.visited_at : null,
+      lastContactOn: (() => {
+        const c = (contactRes.data as { visited_at: string | null }[] | null)?.[0]
+        return typeof c?.visited_at === 'string' ? c.visited_at : null
+      })(),
       loggedAt: loggedPull.rows.map((r) => r.occurred_at),
       readSinceIso: lookbackIso,
     }
@@ -1107,19 +1163,36 @@ export async function readCareContextFacts(
 // ── EN-9's reads (Engines v3 PR-23, CUL-1417) ──────────────────────────────────
 //
 // Behind `engines_v3_en9`. Every read names its columns (guards/careRecord.test.ts): the owner's
-// answers (never a visit id, a clinic or a note: the answer's ANCHOR is the date it names), the
+// answers (never a clinic or a note: the answer's ANCHOR is the date it names; the visit id only
+// to read that visit's `channel` and `deleted_at`, CUL-2841, so an answer about a call, text or
+// email never stands a concern down), the
 // trial or course an answer is scoped to (dates, status and whether it has a target), the newest
-// given or partial dose of each such course, and the lethargy rows in the lookback (C1a source
-// 2). No appointment is read: whether one is ABOUT a sign needs its reason or questions, which
-// AC 10 as amended keeps from every engine (CUL-1531). Caller's JWT, so RLS scopes every read.
+// given or partial dose of each such course, the lethargy rows in the lookback (C1a source 2),
+// and the pet's appointments by DATE (CUL-2652: `scheduled_at`, `cancelled_at`, `deleted_at`, the
+// three AC 10 as amended allows) plus `reason`, which CUL-2793 (PM go, 2026-11-15) reads only to
+// reduce it at once to one boolean, `possibleRecheckPhantom`: the reason text never leaves the
+// mapping line, never reaches careState.ts, never is stored or printed. And `vet_visit_id`, the
+// attendance link (CUL-2829, PM go 2026-11-20): read only to resolve that visit's `channel` and
+// `deleted_at` in the same visits read, reduced at once to `attendance`; the id goes no further.
+// Never a question, a clinic or a note. Caller's JWT, so RLS scopes every read.
 //
 // Fails toward RAISED: any failure returns EMPTY_CARE_RECORD, so no answer quiets a concern on a
 // read that did not answer.
 const ACK_SOURCES: ReadonlySet<string> = new Set<AckSource>(['at_vet_tick', 'visit_answer', 'my_vet_knows', 'vet_started_trial', 'vet_started_course'])
 
-type AckRow = { id: string; symptom_type: string; source: string; anchor_on: string; diet_trial_id: string | null; medication_id: string | null; retracts: string | null; created_at: string }
+type AckRow = { id: string; symptom_type: string; source: string; anchor_on: string; vet_visit_id: string | null; diet_trial_id: string | null; medication_id: string | null; retracts: string | null; created_at: string }
+type AckVisitRow = { id: string; channel: string | null; deleted_at: string | null; visited_at: string | null }
+/** CUL-2829: an appointment's attendance link, as careState reads it. No link is 'unlinked'; only a
+ *  live `in_clinic` visit of this pet is 'exam'; anything else the link names (a call, text or
+ *  email, a deleted visit, a NULL channel, a row the pet-scoped read did not return) is 'not_exam'. */
+export function attendanceOf(visitId: string | null, visits: ReadonlyMap<string, AckVisitRow>): AppointmentAttendance {
+  if (visitId === null) return 'unlinked'
+  const v = visits.get(visitId)
+  return v && v.deleted_at === null && v.channel === 'in_clinic' ? 'exam' : 'not_exam'
+}
 type AckTrialRow = { id: string; started_at: string; ended_at: string | null; target_duration_days: number | null; target_duration_days_initial: number | null }
 type AckMedRow = { id: string; drug_name: string | null; started_at: string | null; ended_at: string | null; status: string | null; target_duration_days: number | null; target_duration_doses: number | null }
+type AppointmentRow = { id: string; scheduled_at: string; cancelled_at: string | null; deleted_at: string | null; reason: string | null; vet_visit_id: string | null }
 type AckDoseRow = { id: string; occurred_at: string; medication_administrations: { medication_id: string | null } | { medication_id: string | null }[] | null }
 
 // EN-8 (PR-19, CUL-1413): the weight lane's facts. Every weigh-in in the predicate's window
@@ -1163,11 +1236,17 @@ export async function readCareRecord(supabase: SupabaseClient, petId: string, lo
   try {
     // Every read pages to the end (CUL-975): a capped read could drop the newest retraction and
     // leave the answer it takes back live. An incomplete one is refused, below.
-    const [ackPull, lethargyPull] = await Promise.all([
+    // CUL-2652: every appointment from the Signal's lookback on (or a week back, a day of slack for
+    // the zone, if that is earlier): the quiet window looks back a week, and ruling A's "one quiet
+    // window per course" looks back to the course's first onset, which is inside the lookback.
+    // Cancelled and deleted rows are read and refused in the rule.
+    const weekBackMs = nowMs - (BOOKED_VISIT_AFTER_DAYS + 1) * 86_400_000
+    const apptSinceIso = new Date(Math.min(weekBackMs, Date.parse(lookbackIso) || weekBackMs)).toISOString()
+    const [ackPull, lethargyPull, apptPull] = await Promise.all([
       fetchAll<AckRow>('care_acknowledgements', (r) => r.id, (from, to) =>
         supabase
           .from('care_acknowledgements')
-          .select('id, symptom_type, source, anchor_on, diet_trial_id, medication_id, retracts, created_at', { count: 'exact' })
+          .select('id, symptom_type, source, anchor_on, vet_visit_id, diet_trial_id, medication_id, retracts, created_at', { count: 'exact' })
           .eq('pet_id', petId)
           .order('created_at', { ascending: false })
           .order('id', { ascending: false })
@@ -1183,13 +1262,30 @@ export async function readCareRecord(supabase: SupabaseClient, petId: string, lo
           .order('occurred_at', { ascending: false })
           .order('id', { ascending: false })
           .range(from, to)),
+      fetchAll<AppointmentRow>('vet_appointments', (r) => r.id, (from, to) =>
+        supabase
+          .from('vet_appointments')
+          .select('id, scheduled_at, cancelled_at, deleted_at, reason, vet_visit_id', { count: 'exact' })
+          .eq('pet_id', petId)
+          .gte('scheduled_at', apptSinceIso)
+          .order('scheduled_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to)),
     ])
     const rows = ackPull.rows
     const trialIds = [...new Set(rows.map((r) => r.diet_trial_id).filter((x): x is string => typeof x === 'string'))]
     const medIds = [...new Set(rows.map((r) => r.medication_id).filter((x): x is string => typeof x === 'string'))]
+    // CUL-2841: the visits the visit answers name, so careState can refuse one whose visit is not
+    // an exam (`answerStandsOnAnExam`). Only the two visit sources may carry a link (082's CHECK).
+    // CUL-2829: and the visit each appointment's attendance link names, so a passed booking whose
+    // visit was a call never stands as "the visit has passed" (careState `passedBookingCanQuiet`).
+    const visitIds = [...new Set([
+      ...rows.filter((r) => r.source === 'at_vet_tick' || r.source === 'visit_answer').map((r) => r.vet_visit_id),
+      ...apptPull.rows.map((a) => a.vet_visit_id),
+    ].filter((x): x is string => typeof x === 'string'))]
     // No answer names a trial or a course: nothing to read, and an empty read is complete.
     const none = <T>(): Promise<Pull<T>> => Promise.resolve({ rows: [], complete: true })
-    const [trialPull, medPull, dosePull] = await Promise.all([
+    const [trialPull, medPull, dosePull, visitPull] = await Promise.all([
       trialIds.length === 0 ? none<AckTrialRow>() : fetchAll<AckTrialRow>('diet_trials', (r) => r.id, (from, to) =>
         supabase
           .from('diet_trials')
@@ -1223,14 +1319,27 @@ export async function readCareRecord(supabase: SupabaseClient, petId: string, lo
           .order('occurred_at', { ascending: false })
           .order('id', { ascending: false })
           .range(from, to)),
+      visitIds.length === 0 ? none<AckVisitRow>() : fetchAll<AckVisitRow>('vet_visits', (r) => r.id, (from, to) =>
+        // visit-read: anyContact — resolves an answer's source: a call, text or email must be seen to be refused
+        supabase
+          .from('vet_visits')
+          .select('id, channel, deleted_at, visited_at', { count: 'exact' })
+          .eq('pet_id', petId)
+          .in('id', visitIds)
+          .order('visited_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to)),
     ])
-    const short = incompletePullNames({ acknowledgements: ackPull, lethargy: lethargyPull, trials: trialPull, medications: medPull, doses: dosePull })
+    // A short appointment read refuses the whole record, the louder reading: no booking is
+    // assumed and no answer is taken, so every concern keeps its ask.
+    const short = incompletePullNames({ acknowledgements: ackPull, lethargy: lethargyPull, appointments: apptPull, trials: trialPull, medications: medPull, doses: dosePull, visits: visitPull })
     if (short.length > 0) {
       console.warn('generate-signal: the care-record reads were incomplete, every concern stays raised:', petId, short.join(', '))
       return EMPTY_CARE_RECORD
     }
     const trials = new Map(trialPull.rows.map((t) => [t.id, t]))
     const meds = new Map(medPull.rows.map((m) => [m.id, m]))
+    const visits = new Map(visitPull.rows.map((v) => [v.id, v]))
     const lastDose = new Map<string, string>()
     for (const d of dosePull.rows) {
       const admins = Array.isArray(d.medication_administrations) ? d.medication_administrations : d.medication_administrations ? [d.medication_administrations] : []
@@ -1243,6 +1352,7 @@ export async function readCareRecord(supabase: SupabaseClient, petId: string, lo
       if (!ACK_SOURCES.has(r.source)) continue
       const t = r.diet_trial_id ? trials.get(r.diet_trial_id) : undefined
       const m = r.medication_id ? meds.get(r.medication_id) : undefined
+      const v = r.vet_visit_id ? visits.get(r.vet_visit_id) : undefined
       acknowledgements.push({
         id: r.id,
         sign: r.symptom_type as AckFact['sign'],
@@ -1263,10 +1373,18 @@ export async function readCareRecord(supabase: SupabaseClient, petId: string, lo
             lastDoseAt: lastDose.get(m.id) ?? null,
           }
           : null,
+        // A visit the read did not return (no link, hard-deleted, another pet's) is null, and
+        // careState refuses the answer (`not_an_exam`): the louder reading.
+        // CUL-2934 A: and the visit's day as it stands now, so an answer stamped with a day the
+        // visit no longer has is refused (`answerStandsOnAnExam`).
+        visit: v
+          ? { channel: typeof v.channel === 'string' ? v.channel : null, deleted: v.deleted_at !== null, visitedOn: typeof v.visited_at === 'string' ? v.visited_at : null }
+          : null,
       })
     }
     const history = await readCareHistory(supabase, petId, lookbackIso, nowMs, acknowledgements)
-    return { acknowledgements, appointments: [], lethargyAt: lethargyPull.rows.map((r) => r.occurred_at), history }
+    const appointments: AppointmentFact[] = apptPull.rows.map((a) => ({ id: a.id, scheduledAt: a.scheduled_at, cancelledAt: a.cancelled_at, deletedAt: a.deleted_at, possibleRecheckPhantom: isPossibleRecheckPhantom(a.reason), attendance: attendanceOf(a.vet_visit_id, visits) }))
+    return { acknowledgements, appointments, lethargyAt: lethargyPull.rows.map((r) => r.occurred_at), history }
   } catch (err) {
     console.warn('generate-signal: care-record reads failed, every concern stays raised:', err instanceof Error ? err.message : String(err))
     return EMPTY_CARE_RECORD

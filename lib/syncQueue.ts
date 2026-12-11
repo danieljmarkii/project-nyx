@@ -344,6 +344,10 @@ export const SYNC_QUEUES: readonly SyncQueue[] = [
   { table: 'feeding_arrangements', pendingSince: 'updated_at' },
   { table: 'medications', pendingSince: 'updated_at' },
   { table: 'medication_administrations', pendingSince: 'updated_at' },
+  // CUL-1920: a label photo that failed to upload at capture. Insert-only.
+  { table: 'medication_label_uploads', pendingSince: 'created_at' },
+  // CUL-2704: a food capture's photo that failed to upload at capture. Insert-only.
+  { table: 'food_photo_uploads', pendingSince: 'created_at' },
   { table: 'diet_trials', pendingSince: 'updated_at' },
   { table: 'diet_trial_foods', pendingSince: 'updated_at' },
   // B-661 — the per-account notification-preferences mirror (LWW, updated_at).
@@ -442,9 +446,36 @@ export type VisitLinkedTable = (typeof VISIT_LINKED_TABLES)[number];
  * no visit, or a visit this phone does not hold, is unaffected.
  */
 export function visitLandedSql(table: VisitLinkedTable): string {
+  // visit-read: anyContact — the push-order gate reads only the parent's sync state.
   return `NOT EXISTS (SELECT 1 FROM vet_visits gate_v
      WHERE gate_v.id = ${table}.vet_visit_id
        AND gate_v.synced = 0 AND gate_v.sync_error IS NULL)`;
+}
+
+/**
+ * A booking released by a deleted visit waits for that visit's tombstone (CUL-2826).
+ *
+ * Deleting a visit clears its booking's `vet_visit_id`, and migration 125 refuses that unlink
+ * while the visit it names is still live on the server (`vet_appointments: a logged booking
+ * keeps its visit`, a TERMINAL 23514). `visitLandedSql` cannot hold the booking: the released
+ * row names no visit any more. So the delete writes the visit's id to the local-only
+ * `released_from_visit_id`, and the booking waits here while that visit is unsent. The visits
+ * drain pushes before the bookings drain, but a visit push that FAILS (offline mid-cycle, a
+ * transient error) would otherwise let the booking go ahead of it, and the refusal would
+ * replace the released booking with the server's linked one (`settleRefusedBookings`).
+ *
+ * UNLIKE `visitLandedSql`, a QUARANTINED visit still holds its booking (`rls-privacy-reviewer`,
+ * CUL-2826): sent anyway, the release would be refused, `settleRefusedBookings` would take the
+ * server's row back (linked to a visit this phone shows deleted), and the booking would vanish
+ * from every list with the visit's notes dropped. Held, it stays in *Waiting on you* here and
+ * waits, unsent and clean, for the visit to land. The outer statement must read
+ * `vet_appointments` unaliased.
+ */
+export function visitReleasedSql(): string {
+  // visit-read: anyContact — the push-order gate reads only the released visit's sync state.
+  return `NOT EXISTS (SELECT 1 FROM vet_visits gate_rv
+     WHERE gate_rv.id = vet_appointments.released_from_visit_id
+       AND gate_rv.synced = 0)`;
 }
 
 /**
@@ -464,6 +495,7 @@ export function visitLandedSql(table: VisitLinkedTable): string {
  * The outer statement must read `diet_trials` unaliased, as `visitLandedSql`'s must.
  */
 export function petTrialsVisitLandedSql(): string {
+  // visit-read: anyContact — the push-order gate reads only the parent's sync state.
   return `NOT EXISTS (SELECT 1 FROM diet_trials gate_t
      JOIN vet_visits gate_tv ON gate_tv.id = gate_t.vet_visit_id
      WHERE gate_t.pet_id = diet_trials.pet_id

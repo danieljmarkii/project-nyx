@@ -20,6 +20,7 @@ import type {
   CorrelationFinding,
   IntakeDeclineFinding,
   RefusedThenVomitedFacts,
+  SustainedRefusalFacts,
   ReflectionFinding,
   SymptomWorseningFinding,
   SymptomBurdenFinding,
@@ -37,9 +38,11 @@ import type {
   RankedFinding,
   SymptomType,
 } from './detection.ts'
+import { allRefusedCallsToday, intakeMeetsCatFloor } from './detection.ts'
 import { careClaimReason } from '../../../lib/careClaimScreens.ts'
 import { kgToLbsNum } from '../../../lib/weightUnits.ts'
 import { TIER_WORDS } from '../../../lib/incidentTierWords.ts'
+import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 
 // §3.2 visible-card cap: governs the LOW/MEDIUM-priority insight set only.
 // Safety/concern findings are exempt — never withheld to honor the cap.
@@ -128,17 +131,85 @@ export function refusedThenVomitedSentence(r: RefusedThenVomitedFacts, petName: 
   return `${petName} vomited within ${r.windowMinutes} minutes of turning down a meal ${times}on ${r.dayCount} days since ${onsetDay(r.firstLocalDay)}. That's worth mentioning to your vet.`
 }
 
+/**
+ * The sustained-refusal floor's sentence (the stopgap for a record with no good meals). It says
+ * what the owner rated, as counts over a named window, and asks for the call: three days of no
+ * meal eaten is the feline liver window's far edge, so this is not a "keep an eye on it" card.
+ * Never "less than usual" (there is no usual to compare with), never "picky". Mirrored on the
+ * client (`sustainedRefusalSentence`, lib/signalCopy.ts); keep the two in sync.
+ *
+ * CUL-2668 (CUL-2654 D3, D4): for every species but a dog the card meets the cat floor (no meal
+ * rated Most or All in 24 h, and this card's window is 72), so it ends on the floor's words; a
+ * species the caller does not hand is the floor too. A dog's keeps the deferential call today.
+ */
+export function sustainedRefusalSentence(r: SustainedRefusalFacts, petName: string, species?: string | null): string {
+  // The window is named in HOURS: 72 hours can touch four of the owner's days (adversarial pass 1,
+  // B6). "Watched and rated": a free-fed bowl is not counted (B7). "Hasn't eaten well": since
+  // CUL-2404 (a) an "ate some" no longer clears the floor, so "picked at or refused every meal"
+  // could be false; the counts say which. A window anchored to an earlier day's last rating names it.
+  const facts = `${petName} hasn't eaten well at any meal you watched and rated in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
+  return species === 'dog' ? `${facts}. That's ${DEFERENTIAL_ASK.inline}.` : `${facts} — ${FLOOR_ASK.inline}.`
+}
+
+/** "the last 72 hours", or "the 72 hours to July 30" when the window ends at an earlier day's rating. */
+function sustainedRefusalSpan(r: SustainedRefusalFacts): string {
+  return r.anchoredToLastRating ? `the ${r.windowHours} hours to ${onsetDay(r.endLocalDay)}` : `the last ${r.windowHours} hours`
+}
+
+/** "6 meals on 3 days (4 refused, 2 picked at)": every non-zero part, in the scale's order. */
+function sustainedRefusalCounts(r: SustainedRefusalFacts): string {
+  const parts = [
+    r.refused > 0 ? `${r.refused} refused` : null,
+    r.picked > 0 ? `${r.picked} picked at` : null,
+    r.some > 0 ? `${r.some} ate some` : null,
+  ].filter((p): p is string => p !== null)
+  return `${r.meals} meals on ${r.days} days (${parts.join(', ')})`
+}
+
+// CUL-2593: the predicate lives with the ranker that also reads it (detection.ts); re-exported here.
+export { allRefusedCallsToday, intakeMeetsCatFloor }
+
+/**
+ * CUL-2680: why a partial decline takes the floor, said as the record says it (an owner's
+ * ratings, a named window), before the floor's words. Mirrored on the client
+ * (`NO_GOOD_MEAL_CLAUSE`, lib/signalCopy.ts); keep the two in sync.
+ */
+export const NO_GOOD_MEAL_CLAUSE = "hasn't eaten most of any meal you rated in the last 24 hours"
+
+/** The vet clause of an all-refused card: the floor's call today (every species but a dog, which
+ *  meets the cat floor, CUL-2668 / CUL-2654 D3, D4), or (a dog) the conditional word. */
+function allRefusedAsk(f: IntakeDeclineFinding): string {
+  return intakeMeetsCatFloor(f)
+    ? FLOOR_ASK.inline
+    : 'worth keeping an eye on, and a word with your vet if it carries on'
+}
+
 export function templateIntakeDecline(f: IntakeDeclineFinding, petName: string): string {
   // Safety finding: calm, clear, points toward keeping an eye on it + the vet.
   // Never reassures, never frames reduced eating as fussiness.
+  // CUL-2680: a partial card for a pet (not a dog) with no meal eaten well in 24 h is the floor.
+  const floor = intakeMeetsCatFloor(f)
   if (f.trigger === 'refused_then_vomited' && f.refusedThenVomited) {
-    return refusedThenVomitedSentence(f.refusedThenVomited, petName)
+    const sentence = refusedThenVomitedSentence(f.refusedThenVomited, petName)
+    return floor ? `${sentence} ${petName} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.` : sentence
+  }
+  if (f.trigger === 'sustained_refusal' && f.sustainedRefusal) {
+    return sustainedRefusalSentence(f.sustainedRefusal, petName, f.species)
   }
   if (f.trigger === 'refused_normal_food') {
     const food = f.refusedFoodLabel ?? 'a food they usually finish'
+    if (floor) return `${petName} just turned down ${food}, which ${petName} normally eats, and ${NO_GOOD_MEAL_CLAUSE} — ${FLOOR_ASK.inline}.`
     return `${petName} just turned down ${food}, which ${petName} normally eats — worth keeping an eye on, and a word with your vet if it carries on.`
   }
   const span = f.daysBelowBaseline <= 1 ? 'today' : `the last ${numWord(f.daysBelowBaseline)} days`
+  if (f.allRefused === true) {
+    // CUL-2424 (PM ruling (a) + option 1, 2026-11-05): a day of nothing but refusals is a refusal,
+    // never "eating less". "You rated" scopes it to the record; it never claims an unrated meal.
+    // Mirrored on the client (`evidenceText` and `bannerRest`, lib/signalCopy.ts); keep them in sync.
+    const when = f.daysBelowBaseline <= 1 ? 'today' : `over ${span}`
+    return `${petName} refused every meal you rated ${when} — ${allRefusedAsk(f)}.`
+  }
+  if (floor) return `${petName} has eaten less than usual ${span}, and ${NO_GOOD_MEAL_CLAUSE} — ${FLOOR_ASK.inline}.`
   return `${petName} has eaten less than usual ${span} — worth keeping an eye on, and a word with your vet if it carries on.`
 }
 
@@ -287,13 +358,27 @@ function onsetMonth(iso: string): string {
   return Number.isNaN(d.getTime()) ? 'then' : MONTH_NAMES[d.getUTCMonth()]
 }
 
-// A concrete "Month Day" anchor (UTC, matching onsetMonth's UTC bucketing) for the red-flag card.
-// UTC here can be off-by-one from the owner's local date at the day boundary; the PR-2 copy pass
-// (with the pet's timezone in hand) localizes it — this template ships the safe, honest UTC day.
+// A concrete "Month Day" anchor (UTC, matching onsetMonth's UTC bucketing). Handed a local
+// YYYY-MM-DD it prints that day as is (a date-only string parses as UTC midnight).
 function onsetDay(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return 'a recent day'
   return `${MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCDate()}`
+}
+
+// CUL-2232: the red flag card's day is the OWNER'S calendar day (detection stamps it from
+// `user_profiles.timezone`), so an evening vomit west of UTC is not dated tomorrow in the stored
+// sentence that Ask relays word for word. With no stored zone (or a cache from before the stamp)
+// it is the UTC day, as before: nothing new is said.
+function incidentDay(iso: string, localDay: string | undefined): string {
+  return isCalendarDay(localDay) ? onsetDay(localDay) : onsetDay(iso)
+}
+
+/** A real YYYY-MM-DD: the shape AND a day that exists (no 2026-13-01, no 2026-02-30 rolling over). */
+function isCalendarDay(s: string | undefined): s is string {
+  if (s === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
+  const d = new Date(s)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
 }
 
 // Plain, calm phrasing for each visible red-flag kind — "possible" because these are AI reads of
@@ -313,11 +398,13 @@ const INCIDENT_NOUN: Record<IncidentCategory, string> = {
 }
 
 // Engines v3 PR-30a (CUL-1511; docs/nyx-incident-tiers-requirements.md §2, §4). A card whose
-// family holds a NEW-RULE call asks in the tier-word map's own words, lower-cased mid-sentence
-// ("call your vet now" / "call your vet today"); every other card keeps the shipped "worth a call
-// to your vet" to the byte, because an earlier-rule call is never relabelled (spec §5). The words
-// are read from the map, never restated, so Home, the banner and the record cannot drift apart.
-const RED_FLAG_LEGACY_ASK = 'worth a call to your vet'
+// family holds a NEW-RULE call now asks in the tier-word map's own words, lower-cased
+// mid-sentence ("call your vet now"). Every other card asks in the floor's words ("call your
+// vet today", lib/incidentAskWords.ts): a new-rule call today, because the card cannot name the
+// call's reason and an unseen reason is the floor (CUL-2667); and an earlier-rule card, because
+// it is a photo flag, blood or foreign material, which is the floor whenever the read was written
+// (CUL-2675 (a); CUL-2668 mirrors the phone, `lib/signalCopy.ts` incidentRedFlagAsk). The words are
+// read from the modules, never restated, so Home, the banner and the record cannot drift apart.
 
 function lowerFirst(s: string): string {
   return s.charAt(0).toLowerCase() + s.slice(1)
@@ -325,7 +412,7 @@ function lowerFirst(s: string): string {
 
 /** The red-flag card's ask, verbatim as its sentence says it. */
 export function incidentRedFlagAsk(f: Pick<IncidentRedFlagFinding, 'tier'>): string {
-  return f.tier === 'call_now' || f.tier === 'call_today' ? lowerFirst(TIER_WORDS[f.tier].label) : RED_FLAG_LEGACY_ASK
+  return f.tier === 'call_now' ? lowerFirst(TIER_WORDS.call_now.label) : FLOOR_ASK.inline
 }
 
 /** A read's noun by family ("a vomit read", "a stool read"), for the card a record call raised. */
@@ -348,7 +435,7 @@ export function templateIncidentRedFlag(f: IncidentRedFlagFinding, petName: stri
     // cleared, so any source named here could be false (adversarial pass, #1/#2). The record's
     // card says why. Dated by the read whose words the ask is (`tierIso`).
     const noun = INCIDENT_READ_NOUN[f.incidentType]
-    return `The read of ${petName}'s ${noun} on ${onsetDay(f.tierIso ?? f.mostRecentFlaggedIso)} says to ${ask}.${laterCallTodayClause(f)} This is a read of your logs, not a diagnosis.`
+    return `The read of ${petName}'s ${noun} on ${f.tierIso !== undefined ? incidentDay(f.tierIso, f.tierLocalDay) : incidentDay(f.mostRecentFlaggedIso, f.mostRecentFlaggedLocalDay)} says to ${ask}.${laterCallTodayClause(f)} This is a read of your logs, not a diagnosis.`
   }
   return templateIncidentRedFlagPhoto(f, petName, ask)
 }
@@ -366,7 +453,7 @@ function templateIncidentRedFlagPhoto(f: IncidentRedFlagFinding, petName: string
     f.flags.length === 2
       ? `${INCIDENT_FLAG_PHRASE.blood} and ${INCIDENT_FLAG_PHRASE.foreign_material}`
       : INCIDENT_FLAG_PHRASE[f.flags[0]]
-  const when = onsetDay(f.mostRecentFlaggedIso)
+  const when = incidentDay(f.mostRecentFlaggedIso, f.mostRecentFlaggedLocalDay)
   // CUL-989 — over an incomplete read "a photo" may be one of several; the plural lead is true
   // of one flagged photo or many, and it names the most recent date either way.
   const lead =
@@ -377,7 +464,7 @@ function templateIncidentRedFlagPhoto(f: IncidentRedFlagFinding, petName: string
   // and dates it, rather than pinning the call on the older photo (adversarial pass, #3).
   // Instants compared parsed, never as text (C-40).
   if (f.tierIso !== undefined && Date.parse(f.tierIso) !== Date.parse(f.mostRecentFlaggedIso)) {
-    return `${lead}. A read on ${onsetDay(f.tierIso)} says to ${ask}.${laterCallTodayClause(f)} This is a read of your logs, not a diagnosis.`
+    return `${lead}. A read on ${incidentDay(f.tierIso, f.tierLocalDay)} says to ${ask}.${laterCallTodayClause(f)} This is a read of your logs, not a diagnosis.`
   }
   return `${lead} — ${ask}.${laterCallTodayClause(f)} This is a read of your logs, not a diagnosis.`
 }
@@ -386,7 +473,7 @@ function templateIncidentRedFlagPhoto(f: IncidentRedFlagFinding, petName: string
  *  leading space), or nothing. The words are the map's, like the card's own ask. */
 function laterCallTodayClause(f: IncidentRedFlagFinding): string {
   if (f.tier !== 'call_now' || f.laterCallTodayIso === undefined) return ''
-  return ` A later read, on ${onsetDay(f.laterCallTodayIso)}, says to ${lowerFirst(TIER_WORDS.call_today.label)}.`
+  return ` A later read, on ${incidentDay(f.laterCallTodayIso, f.laterCallTodayLocalDay)}, says to ${FLOOR_ASK.inline}.`
 }
 
 // The §9 adjacency note opens by naming the sign the card is NOT about, so an owner reading
@@ -659,7 +746,11 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
             ? 'turning down a food they usually eat'
             : f.trigger === 'refused_then_vomited'
               ? 'vomiting soon after turning down a meal'
-              : 'eating less than usual'
+              : f.trigger === 'sustained_refusal'
+                ? 'no rated meal eaten in the last few days'
+                : f.allRefused === true
+                  ? 'refusing every meal you rated'
+                  : 'eating less than usual'
           : f.type === 'incident_red_flag'
             ? isCallOnly(f)
               ? `a ${INCIDENT_READ_NOUN[f.incidentType]} read that called for your vet`
@@ -670,7 +761,7 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
       ? incidentRedFlagAsk(f)
       : f.type === 'symptom_burden'
         ? f.tier === 'today'
-          ? 'worth a call to your vet'
+          ? DEFERENTIAL_ASK.inline
           : 'worth booking a vet visit'
         : f.type === 'weight_loss'
           ? f.tier === 'firm'
@@ -678,6 +769,12 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
             : 'worth raising with your vet'
         : (f.type === 'symptom_chronicity' || f.type === 'symptom_worsening') && f.tier === 'firm'
           ? 'worth booking a vet visit'
+        : f.type === 'intake_decline' && (f.trigger === 'sustained_refusal' || intakeMeetsCatFloor(f))
+          ? // CUL-2668: the carried card keeps the live card's clock and register: the floor for
+            // every species but a dog, a dog's sustained refusal the deferential call today.
+            f.trigger === 'sustained_refusal' && f.species === 'dog'
+            ? DEFERENTIAL_ASK.inline
+            : FLOOR_ASK.inline
           : 'worth a word with your vet'
   return `An earlier read of ${petName}'s record, on ${onsetDay(carriedFromIso)}, showed ${what} — ${ask}. Part of the record didn't load for this update, so it hasn't been checked again yet.`
 }
@@ -832,11 +929,39 @@ export function validatePhrasing(text: string, finding: Finding): boolean {
     // Never reassure on a safety flag; never reframe a decline as fussiness.
     if (REASSURANCE_RE.test(t) || DISMISSIVE_RE.test(t)) return false
   }
+  if (finding.type === 'intake_decline' && finding.trigger === 'sustained_refusal') {
+    // The sustained-refusal floor: NO MODEL SENTENCE IS EVER ACCEPTED. Its load is counts and a
+    // call; a free sentence has no baseline to anchor and slides to "less than usual" or "picky".
+    // index.ts routes the card to its template; this is the backstop.
+    return false
+  }
+  if (finding.type === 'intake_decline' && finding.allRefused === true) {
+    // CUL-2424: NO MODEL SENTENCE IS EVER ACCEPTED on a day of nothing but refusals. The model is
+    // handed "days eating less" and words it as less; the template says refused. index.ts routes
+    // the card to its template; this is the backstop.
+    return false
+  }
+  if (finding.type === 'intake_decline' && intakeMeetsCatFloor(finding)) {
+    // CUL-2680: NO MODEL SENTENCE IS EVER ACCEPTED on a card that meets the floor. The model's
+    // payload has no 24-hour fact, so it words a partial card conditionally ("if it carries on");
+    // the template says the floor. The rejected sentence falls back to that template.
+    return false
+  }
   if (finding.type === 'intake_decline' && finding.refusedThenVomited !== undefined) {
     // Engines v3 PR-30s (I5): NO MODEL SENTENCE IS EVER ACCEPTED while the card carries the
     // refused-then-vomited facts. A free sentence over "she vomited soon after refusing" slides to
     // "because she refused" or "a sign of nausea", which REASSURANCE_RE and DISMISSIVE_RE do not
     // read (adversarial pass D1). index.ts routes the card to its template; this is the backstop.
+    return false
+  }
+  if ((finding.type === 'intake_decline' || finding.type === 'food_symptom_correlation') && finding.carriedFrom === undefined) {
+    // CUL-3112 (PM ruling (a), 2026-12-11): NO MODEL SENTENCE IS EVER ACCEPTED on an intake or a
+    // correlation card. The screens below are word lists: they accepted "she may just be choosy",
+    // "common and usually passes on its own", a sentence naming chicken on a beef finding, "9 of
+    // his 12" on a 4-of-4 one and "try switching foods". None can check that the food and the
+    // counts are the finding's. index.ts routes both types to their templates; this is the
+    // backstop. A CARRIED line is never model-phrased (pipeline.ts templates it), so it still
+    // reaches the screens, which is how the corpus guard reads it.
     return false
   }
   if (finding.type === 'weight_loss') {
@@ -1188,7 +1313,7 @@ export function phrasingPayload(finding: Finding, petName: string): Record<strin
   return {
     insight_type: 'intake_decline',
     pet_name: petName,
-    // 'refused_then_vomited' (I5) never reaches the model: it is template-only (index.ts).
+    // 'refused_then_vomited' (I5) and 'sustained_refusal' never reach the model: template-only (index.ts).
     trigger: finding.trigger, // 'consecutive_low' | 'refused_normal_food'
     species: finding.species,
     days_eating_less: finding.daysBelowBaseline,
@@ -1230,7 +1355,9 @@ export const PHRASING_SYSTEM =
   'leave one unmentioned, and close by saying that feeding one without the other would tell them ' +
   'apart. ' +
   '(5) For an intake_decline: surface it calmly and clearly and point toward keeping an eye on it ' +
-  'and a word with the vet. NEVER reassure, NEVER say the pet is fine/okay/healthy, NEVER call the ' +
+  'and a word with the vet. The one exception is the floor: a cat with no meal rated Most or All in ' +
+  `the last 24 hours gets the plain words "${FLOOR_ASK.inline}", never a softer ask. ` +
+  'NEVER reassure, NEVER say the pet is fine/okay/healthy, NEVER call the ' +
   'pet "picky" or frame eating less as fussiness. ' +
   '(6) For a reflection: state the COUNT of episodes this week and compare it to last week as a plain ' +
   'fact — "about the same as last week" when direction is "flat", "fewer than last week" when ' +

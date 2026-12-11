@@ -26,24 +26,30 @@
 // from the user-scoped, RLS-gated `event_attachments` enumeration of the ALREADY-verified
 // owner's pet (RLS binds each row to `pet_id IN (owner's pets)`; ownership is re-checked →
 // 404 before the pull) — never a request-supplied path. NB the RLS binds the attachment
-// ROW to the pet, not the free-text `storage_path` column to a `${pet_id}/` prefix, so the
-// path itself is not cryptographically pet-bound; today that is not exploitable (paths are
-// 3×UUIDv4 and unguessable, and the bucket's own read policy is already broader), but a
-// prefix-binding CHECK is a backlog hardening (rls-privacy-reviewer, PR 7). Photos are
+// ROW to the pet, not the free-text `storage_path` column, and migration 025's prefix CHECK does
+// not bind the object either: storage-js puts the key in the URL unencoded, so a `..` or `%2e%2e`
+// segment after a valid `${pet_id}/` prefix walks the service role into another account's folder
+// (CUL-1456, which corrected the earlier "not exploitable" note here). So every download goes
+// through `_shared/storageKey.ts`, which refuses any key that is not exactly
+// `{verified pet}/{folder}/{uuid}.{ext}` before Storage is called. Photos are
 // fetched through the EXIF-stripping/downscaling image transform (never the raw original)
 // and embedded as data: URIs; NO signed URL is minted or persisted, and there is still NO
 // Storage write. The service-role Storage WRITE (immutable snapshot) arrives in PR 6.
 
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { readEngineFlags } from '../_shared/engineFlagsRead.ts'
+import { checkedDownload, eventPhotoShape, type KeyShape } from '../_shared/storageKey.ts'
+import { resolveAllowlistFlagFromRows } from '../_shared/flags.ts'
+import { isVetChannel, type ReportVetContactInput } from './vetContacts.ts'
 // CUL-975's paged reader, lifted to _shared/ by Engines v3 PR-09 (CUL-989) so generate-signal
 // and ask read their records the same way. Re-exported for index.test.ts, which drives it.
-import { fetchAll, rowsOrThrow } from '../_shared/pull.ts'
+import { fetchAll, rowsOrThrow, type Pull } from '../_shared/pull.ts'
 import { bowlFoodType, bowlOf, MEAL_BOWL_SELECT, type MealComponentJoin } from '../_shared/mealBowl.ts'
 export { fetchAll, PULL_MAX_PAGES, PULL_PAGE } from '../_shared/pull.ts'
 import {
   assembleReport,
   resolveScope,
+  type OwnerSignalRead,
   type ReportInput,
   type ReportScope,
   type ReportPetInput,
@@ -65,10 +71,31 @@ import {
   type ReportAudience,
   type ReportLookInput,
   type Household,
+  type ReportSnapshot,
   TRIAL_ANCHOR_GRACE_DAYS,
   FAB_STOOL_SPLIT_KEY,
 } from './report.ts'
 import { renderReport } from './render.ts'
+import { applyPhotosLeftOut, parsePhotosLeftOut, photoManifestOf } from './photoLeaveOut.ts'
+import {
+  addDays,
+  afterOf,
+  composerWindowsOf,
+  countsOf,
+  liveOf,
+  liveWindowOf,
+  localDayOf,
+  parseComposerRequest,
+  validWindow,
+  type ComposerPart,
+} from './composer.ts'
+import { buildDocumentV2, type DocumentV2 } from './documentV2.ts'
+import { draftLeadIO, leadSourceOf, parseAiLeadRequest, runAiLeadForDraft, settleLeadForKeep } from './aiLead/run.ts'
+import { isUuid, keepCopy, openCopy, parseKeepRequest, parseOpenRequest, reapStaleDrafts, saveDraft, savedCopyIO, type DraftInput, type Rendered, type KeepRequest, type SaveResult, type SharedVia } from './savedCopy.ts'
+import { renderPrintV2 } from './renderPrintV2.ts'
+import { renderPhoneV2 } from './renderPhoneV2.ts'
+import { REPORT_DOCUMENT_FLAG, reportDocumentV2On } from './documentFlag.ts'
+import { v1FallbackOf } from './v2Predicates.ts'
 // B-613 — the ONE "which trial is this report about?" predicate. Imported rather than
 // re-implemented so the pull is stretched for exactly the trial the block describes; two
 // copies of this test are what once anchored a window on an abandoned trial.
@@ -277,6 +304,8 @@ interface DoseRow {
   adherence: string | null
   dose_amount: string | null
   paired_event_id: string | null
+  /** CUL-2509 — migration 022's `dose_route_vehicle`; optional so an older fixture still maps. */
+  how_given?: string | null
   events: ParentEventJoin | ParentEventJoin[] | null
 }
 
@@ -308,6 +337,10 @@ interface MedicationRow {
   status: string
   ended_at: string | null
   medication_items: MedItemJoin | MedItemJoin[] | null
+  // CUL-2770 — the visit or contact the course was started from (migration 066). Provenance only.
+  vet_visit_id?: string | null
+  // Visit summary PR-15 (migration 130): read only by the S4 split under engines_v3_visit_origin.
+  visit_origin?: string | null
 }
 
 /** `diet_trial_foods` (migration 040 §3.2) embedded under its parent trial — the
@@ -365,6 +398,9 @@ interface VetVisitRow {
   clinic_name: string | null
   vet_name: string | null
   reason: string | null
+  // CUL-2765 (migration 122) — selected so `mapVetVisitRows` can refuse a non-exam row a
+  // second time, behind the query's own filter.
+  channel: string | null
 }
 
 type ArrangementFoodJoin = FoodProteinCols & { brand: string; product_name: string; format: string | null }
@@ -758,6 +794,7 @@ export function mapDoseRows(rows: DoseRow[], lookbackMs?: number): ReportDoseInp
       adherence: r.adherence ?? null,
       doseAmount: r.dose_amount ?? null,
       pairedEventId: r.paired_event_id ?? null,
+      howGiven: r.how_given ?? null,
     })
   }
   return out
@@ -795,6 +832,8 @@ export function mapMedicationRows(rows: MedicationRow[]): ReportMedicationInput[
       endedAt: r.ended_at ?? null,
       isPrescription: item?.is_prescription ?? null,
       strength: item?.strength ?? null,
+      vetVisitId: r.vet_visit_id ?? null,
+      visitOrigin: r.visit_origin ?? null,
     }
   })
 }
@@ -852,13 +891,110 @@ export function mapDietTrialRows(rows: DietTrialRow[]): ReportDietTrialInput[] {
   })
 }
 
+/**
+ * The scope cascade's rung-1 input: EXAMS ONLY (CUL-2765, R8). A call, text or email the
+ * owner logged is not an exam and must never become "since the last visit", so a row whose
+ * channel is anything but 'in_clinic' (a missing one included: it fails closed, the window
+ * falls to the next rung rather than shortening to a contact) is dropped here, behind the
+ * pull's own `.eq('channel', 'in_clinic')`. Two filters on purpose: the query is what the
+ * visit-readers guard can see, and this is what the Deno suite can drive.
+ */
 export function mapVetVisitRows(rows: VetVisitRow[]): ReportVetVisitInput[] {
-  return rows.map((r) => ({
+  return rows.filter((r) => r.channel === 'in_clinic').map((r) => ({
     visitedAt: r.visited_at,
     clinicName: r.clinic_name ?? null,
     vetName: r.vet_name ?? null,
     reason: r.reason ?? null,
   }))
+}
+
+/** CUL-2770 — a `vet_visits` row of ANY channel, for the contacts list (never the window). */
+export interface VetContactRowIn {
+  id: string
+  visited_at: string
+  channel: string | null
+  reason: string | null
+  clinic_name: string | null
+  vet_name: string | null
+}
+
+/** CUL-2770 — a `vet_documents` link, and only the link: no title, date, path or file (Vet Files D14). */
+export interface VetDocumentLinkRow {
+  id: string
+  vet_visit_id: string | null
+}
+
+/**
+ * CUL-2770 — the contacts list's rows. A channel outside migration 122's CHECK cannot exist on the
+ * server; one that somehow did is dropped rather than printed as anything, because printing it as
+ * an exam is the one error this feature exists to prevent and printing it as a contact names a
+ * channel the record does not hold.
+ */
+export function mapVetContactRows(rows: VetContactRowIn[], docs: VetDocumentLinkRow[]): ReportVetContactInput[] {
+  const linked = new Set(docs.map((d) => d.vet_visit_id).filter((v): v is string => typeof v === 'string'))
+  const out: ReportVetContactInput[] = []
+  for (const r of rows) {
+    if (!isVetChannel(r.channel)) continue
+    out.push({
+      id: r.id,
+      visitedAt: r.visited_at,
+      channel: r.channel,
+      reason: r.reason ?? null,
+      clinicName: r.clinic_name ?? null,
+      vetName: r.vet_name ?? null,
+      hasDocuments: linked.has(r.id),
+    })
+  }
+  return out
+}
+
+/** The rollout flag (migration 122's seed; `lib/appConfig.ts` holds the client's copy of the key). */
+export const VET_CONTACTS_FLAG = 'vet_contacts_enabled'
+
+/**
+ * CUL-2770 — the contacts list's two pulls, only when `vet_contacts_enabled` resolves on for the
+ * pet's OWNER (the verified row's user_id, never a body value). Fails CLOSED: a failed read, a
+ * missing key or a malformed value is "off", and off is the report every owner got before PR-08
+ * (spec AC 1). `contacts: null` is off; an empty array is on with nothing to list.
+ */
+export async function pullVetContacts(
+  supabase: SupabaseClient,
+  petId: string,
+  ownerUid: string,
+): Promise<{ contacts: ReportVetContactInput[] | null; incomplete: string[] }> {
+  let on = false
+  try {
+    const res = await supabase.from('app_config').select('key, value').eq('key', VET_CONTACTS_FLAG)
+    on = !res.error && resolveAllowlistFlagFromRows(res.data as { key: string; value: unknown }[] | null, VET_CONTACTS_FLAG, ownerUid, false)
+  } catch {
+    on = false
+  }
+  if (!on) return { contacts: null, incomplete: [] }
+  // A failed read is DISCLOSED, never thrown: it is not one of the window's pulls, so it cannot move
+  // the window, and refusing a clinic its report over a provenance list is the wrong trade. The
+  // section then says in place that the record could not be read in full (render.ts).
+  const settle = <T,>(p: Promise<Pull<T>>): Promise<{ rows: T[]; complete: boolean }> =>
+    p.catch((e: unknown) => {
+      console.error('generate-report vet contacts pull failed:', e instanceof Error ? e.message : String(e))
+      return { rows: [] as T[], complete: false }
+    })
+  const [contactsPull, docsPull] = await Promise.all([
+    // visit-read: anyContact — the "Vet contacts in this period" list and a course's source line name every call, text and email as such; the window never reads this pull (it reads the exam-only one above).
+    settle(fetchAll<VetContactRowIn>('vet_visits', (r) => r.id, (from, to) =>
+      supabase.from('vet_visits').select('id, visited_at, channel, reason, clinic_name, vet_name', { count: 'exact' })
+        .eq('pet_id', petId).is('deleted_at', null)
+        .order('visited_at', { ascending: false }).order('id', { ascending: false })
+        .range(from, to))),
+    settle(fetchAll<VetDocumentLinkRow>('vet_documents', (r) => r.id, (from, to) =>
+      supabase.from('vet_documents').select('id, vet_visit_id', { count: 'exact' })
+        .eq('pet_id', petId).is('deleted_at', null).not('vet_visit_id', 'is', null)
+        .order('created_at', { ascending: false }).order('id', { ascending: false })
+        .range(from, to))),
+  ])
+  const incomplete: string[] = []
+  if (!contactsPull.complete) incomplete.push('vet_contacts')
+  if (!docsPull.complete) incomplete.push('vet_documents')
+  return { contacts: mapVetContactRows(contactsPull.rows, docsPull.rows), incomplete }
 }
 
 export function mapFeedingArrangementRows(rows: ArrangementRow[]): ReportFeedingArrangementInput[] {
@@ -890,6 +1026,7 @@ export function mapConditionRows(rows: ConditionRow[]): ReportConditionInput[] {
 
 export function mapAttachmentRows(rows: AttachmentRow[]): ReportAttachmentInput[] {
   return rows.map((r) => ({
+    id: r.id,
     eventId: r.event_id,
     storagePath: r.storage_path,
     mimeType: r.mime_type ?? null,
@@ -949,9 +1086,11 @@ export function bytesToBase64(bytes: Uint8Array): string {
  * from an RLS-scoped enumeration of the VERIFIED owner's pet (event_attachments, RLS by ownership),
  * never a request-supplied path. No signed URL is minted or persisted (AC-7). Paths are never logged.
  */
-async function fetchStrippedPhotoDataUri(adminClient: SupabaseClient, path: string): Promise<string | null> {
+async function fetchStrippedPhotoDataUri(adminClient: SupabaseClient, path: string, shape: KeyShape): Promise<string | null> {
   try {
-    const { data, error } = await adminClient.storage.from('nyx-event-attachments').download(path, {
+    // CUL-1456: only a key of exactly this pet's photo shape reaches Storage. A refused
+    // key reads as a failed transform: the disclosed placeholder, never another account's photo.
+    const { data, error } = await checkedDownload(adminClient, 'nyx-event-attachments', path, shape, {
       transform: {
         width: PHOTO_EMBED_EDGE_PX,
         height: PHOTO_EMBED_EDGE_PX,
@@ -986,6 +1125,7 @@ async function fetchStrippedPhotoDataUri(adminClient: SupabaseClient, path: stri
 export async function embedIncidentPhotos(
   adminClient: SupabaseClient,
   photos: IncidentPhoto[],
+  petId: string,
 ): Promise<{ total: number; embedded: number; omitted: number }> {
   const total = photos.length
   if (total === 0) return { total: 0, embedded: 0, omitted: 0 }
@@ -996,7 +1136,7 @@ export async function embedIncidentPhotos(
   for (const p of order) {
     if (attempts >= MAX_EMBEDDED_PHOTOS) break
     attempts++
-    const uri = await fetchStrippedPhotoDataUri(adminClient, p.storagePath)
+    const uri = await fetchStrippedPhotoDataUri(adminClient, p.storagePath, eventPhotoShape(petId))
     if (uri) {
       p.dataUri = uri
       embedded++
@@ -1114,7 +1254,150 @@ export async function generateReportForPet(
   // report's trial "Day N" buckets by the same clock the owner's card does. Default null ⇒
   // stored zone (the pre-B-443 behaviour), so every existing call site is unaffected.
   requestTimezone: string | null = null,
+  // CUL-2290 (PM ruling (a)): the layout the caller ASKED for. v2 renders only when this is 'v2'
+  // AND `report_document_v2` resolves on for the JWT-verified caller; anything else is v1. The
+  // default is v1, the layout every caller already gets, so omitting it changes nothing.
+  documentRequest: 'v1' | 'v2' = 'v1',
+  // VR2-20 (CUL-2300): keeps the v2 render as a draft saved copy (savedCopy.ts). Null ⇒ nothing is
+  // saved and the colophon carries no short id, the render every caller before PR-20 got. Only the
+  // handler passes one, bound to the JWT-verified uid; it runs only on the v2 document.
+  saveCopy: SaveCopy | null = null,
+  // PR-23b (CUL-2454): the attachment ids the owner left out, already parsed (`parsePhotosLeftOut`).
+  // Honoured on the v2 document only; see `applyPhotosLeftOut`. Default none, every caller before.
+  photosLeftOut: readonly string[] = [],
 ): Promise<{ status: number; body: Record<string, unknown> }> {
+  const built = await buildReportSnapshotForPet(supabase, petId, nowMs, requestedWindow, audience, callerJwt, requestTimezone)
+  if (built.kind === 'response') return { status: built.status, body: built.body }
+  const { timezone } = built
+
+  // CUL-2290 — which document. v2 needs BOTH the request and the flag; the flag is read only when
+  // v2 was asked for, so a v1 request costs no extra read. PR-23b (R5): read BEFORE the embed, so
+  // the owner's choice is applied (v2) or dropped (v1) before any photo is fetched.
+  const documentV2On = documentRequest === 'v2' ? await reportDocumentV2On(supabase, callerJwt) : null
+  // The past-window stopgap (PM ruling (a) on CUL-2370, past windows only by ruling (b)): a past window renders as
+  // v1 even with the flag on, exactly as a flag-off account gets it. Decided here and only here, so
+  // print, phone, preview, exam room and saved copy all follow this one response.
+  const v1Fallback = documentV2On === true ? v1FallbackOf(built.snapshot) : null
+  const renderV2 = documentV2On === true && v1Fallback === null
+  // PR-23b (CUL-2454): the picker's list is every photo the report held before the owner's choice,
+  // so a photo left out can be offered back. v2 only: v1 has no picker.
+  const photos = renderV2 ? photoManifestOf(built.snapshot.incidentPhotos) : null
+  // The split, on the assembled manifest, before the embed (R1): a left-out photo is never fetched
+  // and never takes an embed slot. v1 gets the snapshot back untouched (CUL-2590 guard 2).
+  const { snapshot, leftOutCount } = applyPhotosLeftOut(built.snapshot, photosLeftOut, renderV2)
+
+  // 4. (PR 7) embed the incident-photo bytes → pure render.
+  //    assembleReport built the photo MANIFEST (which incidents, order, safety class); the ONE I/O
+  //    step is fetching each photo through the EXIF-stripping/downscaling transform (never the raw
+  //    original) and setting its data: URI in place; renderReport then bakes them into the HTML/PDF.
+  let photoStats = { total: snapshot.incidentPhotos.length, embedded: 0, omitted: snapshot.incidentPhotos.length }
+  if (adminClient && snapshot.incidentPhotos.length > 0) {
+    photoStats = await embedIncidentPhotos(adminClient, snapshot.incidentPhotos, petId)
+  }
+  // VR2-17 (CUL-2297): the v2 path builds ONE document and lays it out twice, the printed page
+  // (`html`, what the PDF and every caller before the preview read) and the phone reflow
+  // (`phone_html`, the preview's main frame). One build, so the two can never disagree on a word,
+  // a flag or an order (spec §3.4, §10.2). v1 has no phone layout: `phone_html` is null there.
+  // VR2-20 (CUL-2300): with a saver, the draft row is written first so its short id prints in the
+  // colophon, and the print HTML stored is byte-for-byte the `html` returned (the copy that is sent).
+  let saved: SaveResult<DocumentV2> | null = null
+  if (renderV2) {
+    // The surname ONLY from `last_name` (spec §5.7): never the email fallback `ownerName` takes.
+    const owner = await readOwnerNames(supabase)
+    const render = (shortId: string | null): Rendered<DocumentV2> => {
+      const d = buildDocumentV2(snapshot, { owner, shortId, questions: [] })
+      return { doc: d, html: renderPrintV2(d) }
+    }
+    saved = saveCopy !== null
+      ? await saveCopy({
+          petId,
+          startDate: snapshot.scope.startDate,
+          endDate: snapshot.scope.endDate,
+          scopeBasis: snapshot.scope.basis,
+          params: {
+            requested_window: requestedWindow,
+            timezone: requestTimezone,
+            include_look_notes: audience.kind === 'owner' ? audience.includeLookNotes : false,
+          },
+          snapshot,
+          photosLeftOut: leftOutCount,
+        }, render)
+      : { saved: false, rendered: render(null) }
+  }
+  const doc = saved !== null ? saved.rendered.doc : null
+  const html = saved !== null ? saved.rendered.html : renderReport(snapshot)
+  const phoneHtml = doc !== null ? renderPhoneV2(doc) : null
+
+  return {
+    status: 200,
+    body: {
+      html,
+      phone_html: phoneHtml,
+      // Spec §3.6: which renderer ran and the flag it read (null: not read, because v1 was asked for).
+      report_version: renderV2 ? 'v2' : 'v1',
+      report_flags_read: { [REPORT_DOCUMENT_FLAG]: documentV2On },
+      // Why a v2 request with the flag on got v1 (the past-window stopgap); null otherwise.
+      report_v1_fallback: v1Fallback,
+      // VR2-20 (CUL-2300): the draft saved copy this render is, for `mode: 'keep'` at send. Null:
+      // not saved (v1, or the save failed), and the report still sends.
+      report_id: saved !== null && saved.saved ? saved.reportId : null,
+      pet_name: snapshot.signalment.name,
+      start_date: snapshot.scope.startDate,
+      end_date: snapshot.scope.endDate,
+      scope_basis: snapshot.scope.basis,
+      // Owner-visibility (spec §8 "the mitigation is owner visibility"): the app surfaces the count
+      // so the owner knows how many of their photos this report hands to the vet. The interactive
+      // "tap to exclude any" review is the deferred fast-follow (B-243) that builds on this count.
+      // PR-23b: the photos THIS report hands over, after the owner's choice.
+      photo_count: photoStats.total,
+      photo_embedded: photoStats.embedded,
+      photo_omitted: photoStats.omitted,
+      // PR-23b (CUL-2454, R7, R4): the picker's list, v2 only, null on v1. Every photo held before
+      // the owner's choice; no storage path, no URL, no mark of which were left out.
+      photos,
+      // R-16 (CUL-998 / CUL-861) — the report's own verdict that its trial has no
+      // allowed-food list, returned so the owner hears it on the report screen BEFORE
+      // Send, with a door to set the list up, rather than reading it in front of the vet.
+      // Scoped to a running trial and to the list's absence (never the unhydrated-set
+      // heuristic) — the reasons are on `trialAllowedListMissing`. The app treats an
+      // absent field as false, so a client built before this deploys shows nothing.
+      trial_allowed_list_missing: trialAllowedListMissing(snapshot.trial, nowMs, timezone),
+    },
+  }
+}
+
+/** VR2-20 (CUL-2300) — saves the v2 render as a draft copy; see `saveDraft`. */
+export type SaveCopy = (input: DraftInput, render: (shortId: string | null) => Rendered<DocumentV2>) => Promise<SaveResult<DocumentV2>>
+
+/** What `buildReportSnapshotForPet` hands back: the assembled snapshot, or the response to send. */
+export type BuiltReportSnapshot =
+  | {
+      kind: 'snapshot'
+      snapshot: ReportSnapshot
+      timezone: string | null
+      vetVisits: ReportVetVisitInput[]
+      dietTrials: ReportDietTrialInput[]
+      /** The §6 cascade's own window, resolved when no window was requested; null otherwise. */
+      defaultScope: ReportScope | null
+    }
+  | { kind: 'response'; status: number; body: Record<string, unknown> }
+
+/**
+ * Steps 1 to 4 of the report: the ownership re-check, the window, the pulls and the pure assembly,
+ * stopping before any photo byte is fetched or any HTML is written. `generateReportForPet` renders
+ * from it; the composer (VR2-16, `composer.ts`) reads its counts and flags. One build, so the
+ * composer's numbers are the report's numbers (spec §3.1).
+ */
+export async function buildReportSnapshotForPet(
+  supabase: SupabaseClient,
+  petId: string,
+  nowMs: number,
+  requestedWindow: { startDate: string; endDate: string } | null,
+  /** Required, no default: the same rule as `generateReportForPet`'s (CUL-875). */
+  audience: ReportAudience,
+  callerJwt: string | null,
+  requestTimezone: string | null,
+): Promise<BuiltReportSnapshot> {
   const nowIso = new Date(nowMs).toISOString()
 
   // 1. Ownership re-check (confused-deputy guard) + signalment + the window-
@@ -1140,9 +1423,10 @@ export async function generateReportForPet(
     // which gains this reader as a third rider. That inertness is exactly why the
     // delete CONTROL waits for VV-6: shipping the control first would hide a visit
     // in the app while the deployed report still counted it.
+    // visit-read: exam — rung 1 and the composer's since-visit window (CUL-2765, R8).
     fetchAll<VetVisitRow>('vet_visits', (r) => r.id, (from, to) =>
-      supabase.from('vet_visits').select('id, visited_at, clinic_name, vet_name, reason', { count: 'exact' })
-        .eq('pet_id', petId).is('deleted_at', null)
+      supabase.from('vet_visits').select('id, visited_at, clinic_name, vet_name, reason, channel', { count: 'exact' })
+        .eq('pet_id', petId).is('deleted_at', null).eq('channel', 'in_clinic')
         .order('visited_at', { ascending: false }).order('id', { ascending: false })
         .range(from, to)),
     // A NOTE FOR WHOEVER ADDS THE NEXT COMMENT TO THIS CHAIN, not about the columns
@@ -1216,7 +1500,7 @@ export async function generateReportForPet(
   const petRow = petRes.data as PetRow | null
   if (!petRow) {
     // Not found OR not owned — indistinguishable by design (no ownership oracle).
-    return { status: 404, body: { error: 'Pet not found' } }
+    return { kind: 'response', status: 404, body: { error: 'Pet not found' } }
   }
   if (profileRes.error) throw new Error(`user_profiles read failed: ${profileRes.error.message}`)
 
@@ -1224,6 +1508,41 @@ export async function generateReportForPet(
   // user_id, never a body value), failing closed. Required on ReportInput and read by
   // nothing yet, so the report is unchanged; see ReportInput.engineFlags.
   const engineFlags = await readEngineFlags(supabase, petRow.user_id)
+  // CUL-2770 — started here, awaited after the main pulls: it reads nothing they need.
+  const vetContactsP = pullVetContacts(supabase, petId, petRow.user_id)
+
+  // CUL-2676 — the card Home showed: the pet's latest Signal row, read with the caller's JWT
+  // like every read here (RLS scopes it to the owner), the query generate-signal reads its prior
+  // row with. Home holds a burden card at the previous Signal's tier over an incomplete read, and
+  // the report's burden row states the louder of that tier and its own (report.ts
+  // `burdenTierFromCard`). Logged, never thrown: the card can only raise a tier or qualify the
+  // row, so a failed read costs the report a confirmation, never the report.
+  // JWT CLIENT ONLY; never the admin client. The read is scoped by RLS alone (ai_signals_owner):
+  // a service-role caller (a future share-link view) must pair it with the verified pet's owner,
+  // or skip it and state the computed tier (rls-privacy-reviewer, CUL-2676).
+  let ownerSignal: OwnerSignalRead | null = null
+  // A failed read is unknown, never "no card": the burden row then says it could not check the
+  // ask against the card (adversarial pass, CUL-2676).
+  try {
+    const { data: signalRow, error: signalError } = await supabase
+      .from('ai_signals')
+      .select('findings, generated_at')
+      .eq('pet_id', petId)
+      .order('expires_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (signalError) {
+      ownerSignal = { readFailed: true }
+      console.warn('generate-report: ai_signals read failed; the burden row says so:', signalError.message)
+    } else if (signalRow) {
+      const row = signalRow as { findings: unknown; generated_at: string | null }
+      ownerSignal = { findings: row.findings, generatedAt: row.generated_at }
+    }
+  } catch (signalErr) {
+    ownerSignal = { readFailed: true }
+    const detail = signalErr instanceof Error ? signalErr.message : String(signalErr)
+    console.warn('generate-report: ai_signals read failed; the burden row says so:', detail)
+  }
 
   const profile = profileRes.data as { display_name: string | null; timezone: string | null } | null
   const pet = mapPet(petRow)
@@ -1346,7 +1665,7 @@ export async function generateReportForPet(
       supabase
       .from('medication_administrations')
       .select(
-        'event_id, medication_id, medication_item_id, adherence, dose_amount, paired_event_id, ' +
+        'event_id, medication_id, medication_item_id, adherence, dose_amount, paired_event_id, how_given, ' +
           'events!medication_administrations_event_id_fkey(occurred_at, deleted_at)',
         { count: 'exact' },
       )
@@ -1363,7 +1682,7 @@ export async function generateReportForPet(
       .select(
         'id, medication_item_id, drug_name, dose_amount, route, doses_per_day, schedule_notes, ' +
           'indication, prescribed_by, started_at, target_duration_days, target_duration_doses, ' +
-          'status, ended_at, medication_items(is_prescription, strength)',
+          'status, ended_at, vet_visit_id, visit_origin, medication_items(is_prescription, strength)',
         { count: 'exact' },
       )
       .eq('pet_id', petId)
@@ -1552,6 +1871,8 @@ export async function generateReportForPet(
   )
     .filter(([, complete]) => !complete)
     .map(([table]) => table)
+  const vetContactsRead = await vetContactsP
+  incompletePulls.push(...vetContactsRead.incomplete)
 
   if (incompletePulls.length > 0) {
     // Server-side only: the owner sees the page-1 disclosure, and we see WHICH pull, which
@@ -1600,6 +1921,7 @@ export async function generateReportForPet(
     // that can say more than "something went wrong" — today's client renders its own line
     // for any non-2xx, so nothing here is owner-facing.
     return {
+      kind: 'response',
       status: 503,
       body: {
         error: 'record_incomplete',
@@ -1632,6 +1954,8 @@ export async function generateReportForPet(
     medicationItems,
     dietTrials,
     vetVisits,
+    // CUL-2770 — absent (not null) when the flag is off, so the input is key-for-key the old one.
+    ...(vetContactsRead.contacts ? { vetContacts: vetContactsRead.contacts } : {}),
     feedingArrangements: mapFeedingArrangementRows(arrangementsPull.rows),
     conditions: mapConditionRows(conditionsPull.rows),
     attachments: mapAttachmentRows(attachmentsPull.rows),
@@ -1656,40 +1980,104 @@ export async function generateReportForPet(
     incompletePulls,
     audience,
     engineFlags,
+    ownerSignal,
   }
 
-  // 4. Pure assembly → (PR 7) embed the incident-photo bytes → pure render.
-  //    assembleReport builds the photo MANIFEST (which incidents, order, safety class); the ONE I/O
-  //    step is fetching each photo through the EXIF-stripping/downscaling transform (never the raw
-  //    original) and setting its data: URI in place; renderReport then bakes them into the HTML/PDF.
-  const snapshot = assembleReport(input)
-  let photoStats = { total: snapshot.incidentPhotos.length, embedded: 0, omitted: snapshot.incidentPhotos.length }
-  if (adminClient && snapshot.incidentPhotos.length > 0) {
-    photoStats = await embedIncidentPhotos(adminClient, snapshot.incidentPhotos)
+  // 4. Pure assembly. The I/O after it (photo bytes, the render) is the caller's: the report
+  //    route embeds and renders; the composer (VR2-16) reads counts and flags and renders nothing.
+  return {
+    kind: 'snapshot',
+    snapshot: assembleReport(input),
+    timezone,
+    vetVisits,
+    dietTrials,
+    defaultScope: requestedWindow ? null : scope,
   }
-  const html = renderReport(snapshot)
+}
 
+
+
+// ── The composer (VR2-16, CUL-2296) ─────────────────────────────────────────
+
+/**
+ * The composer's outline, built from the report's own snapshots (`composer.ts` explains each).
+ * `open`: the 56-day live-flag set first, then the windows it offers, then the first window's
+ * counts. `window`: one window's counts, and the days after it when it ends before today.
+ */
+export async function composeForPet(
+  supabase: SupabaseClient,
+  petId: string,
+  nowMs: number,
+  part: ComposerPart,
+  requestedWindow: { startDate: string; endDate: string } | null,
+  /** The handler's one owner arm (§9 rule 4): the composer prints nothing, so it is handed one
+   *  that pulls no notes. */
+  audience: ReportAudience,
+  callerJwt: string | null,
+  requestTimezone: string | null,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const build = (w: { startDate: string; endDate: string }) =>
+    buildReportSnapshotForPet(supabase, petId, nowMs, w, audience, callerJwt, requestTimezone)
+
+  // The window first, then the days after it: "today" is the window build's own report date, the
+  // zone the build resolved, so a window and its tail can never disagree about where today is
+  // (adversarial pass 1, F7).
+  const countsFor = async (w: { startDate: string; endDate: string }) => {
+    const inWindow = await build(w)
+    if (inWindow.kind === 'response') return inWindow
+    const today = inWindow.snapshot.atAGlance.recordEdge.reportDate
+    const end = inWindow.snapshot.scope.endDate
+    if (end >= today) return { kind: 'counts' as const, counts: countsOf(inWindow.snapshot), after: null }
+    const after = await build({ startDate: addDays(end, 1), endDate: today })
+    if (after.kind === 'response') return after
+    return { kind: 'counts' as const, counts: countsOf(inWindow.snapshot), after: afterOf(after.snapshot, inWindow.snapshot) }
+  }
+
+  if (part === 'window') {
+    if (!requestedWindow || !validWindow(requestedWindow)) {
+      return { status: 400, body: { error: 'window required' } }
+    }
+    const r = await countsFor(requestedWindow)
+    if (r.kind === 'response') return { status: r.status, body: r.body }
+    return { status: 200, body: { composer: { counts: r.counts, after: r.after } } }
+  }
+
+  // Today in the device zone the request names, only to place the live window; the live build's
+  // own report date then anchors every window offered.
+  const guessToday = localDayOf(new Date(nowMs).toISOString(), resolveIanaZone(requestTimezone, null)) ??
+    new Date(nowMs).toISOString().slice(0, 10)
+  const live = await build(liveWindowOf(guessToday))
+  if (live.kind === 'response') return { status: live.status, body: live.body }
+  const today = live.snapshot.atAGlance.recordEdge.reportDate
+  const windows = composerWindowsOf({
+    today,
+    timezone: live.timezone,
+    vetVisits: live.vetVisits,
+    dietTrials: live.dietTrials,
+    firstEntryDate: live.snapshot.v2.firstEntryDate,
+    // The cascade exactly as the report resolves it with no override: same rows, same zone, same now.
+    defaultScope: resolveScope({
+      now: new Date(nowMs).toISOString(),
+      timezone: live.timezone,
+      requestedWindow: null,
+      dietTrials: live.dietTrials,
+      vetVisits: live.vetVisits,
+    }),
+  })
+  const first = windows[0]
+  const r = await countsFor({ startDate: first.startDate, endDate: first.endDate })
+  if (r.kind === 'response') return { status: r.status, body: r.body }
   return {
     status: 200,
     body: {
-      html,
-      pet_name: snapshot.signalment.name,
-      start_date: snapshot.scope.startDate,
-      end_date: snapshot.scope.endDate,
-      scope_basis: snapshot.scope.basis,
-      // Owner-visibility (spec §8 "the mitigation is owner visibility"): the app surfaces the count
-      // so the owner knows how many of their photos this report hands to the vet. The interactive
-      // "tap to exclude any" review is the deferred fast-follow (B-243) that builds on this count.
-      photo_count: photoStats.total,
-      photo_embedded: photoStats.embedded,
-      photo_omitted: photoStats.omitted,
-      // R-16 (CUL-998 / CUL-861) — the report's own verdict that its trial has no
-      // allowed-food list, returned so the owner hears it on the report screen BEFORE
-      // Send, with a door to set the list up, rather than reading it in front of the vet.
-      // Scoped to a running trial and to the list's absence (never the unhydrated-set
-      // heuristic) — the reasons are on `trialAllowedListMissing`. The app treats an
-      // absent field as false, so a client built before this deploys shows nothing.
-      trial_allowed_list_missing: trialAllowedListMissing(snapshot.trial, nowMs, timezone),
+      composer: {
+        today,
+        petName: live.snapshot.signalment.name,
+        live: liveOf(live.snapshot),
+        windows,
+        counts: r.counts,
+        after: r.after,
+      },
     },
   }
 }
@@ -1710,6 +2098,12 @@ const handler = async (req: Request): Promise<Response> => {
   let requestedWindow: { startDate: string; endDate: string } | null = null
   let requestTimezone: string | null = null
   let includeNotes = false
+  let composer: { part: ComposerPart } | null = null
+  let documentRequest: 'v1' | 'v2' = 'v1'
+  let aiLead: { reportId: string | null; leaveOut: boolean } | null = null
+  let keep: KeepRequest | null = null
+  let open: { reportId: string | null } | null = null
+  let photosLeftOut: string[] = []
   try {
     const body = (await req.json()) as {
       petId?: string
@@ -1726,13 +2120,42 @@ const handler = async (req: Request): Promise<Response> => {
       // look notes appear in the report's Noticed appendix. Read by `parseIncludeNotes`.
       includeNotes?: boolean
       include_notes?: boolean
+      // VR2-16 — the composer's outline instead of a report (`composer.ts`).
+      mode?: string
+      part?: string
+      // CUL-2290 — 'v2' asks for the v2 document; the server still checks the flag.
+      reportVersion?: string
+      // VR2-25 (CUL-2305) — `mode: 'ai_lead'` writes the AI lead onto this draft (aiLead/run.ts).
+      reportId?: string
+      report_id?: string
+      leaveOut?: boolean
+      leave_out?: boolean
+      // VR2-20 (CUL-2300) — `mode: 'keep'` keeps this draft as sent (savedCopy.ts).
+      // VR2-21 (CUL-2301) — `mode: 'open'` returns one kept copy's stored HTML (savedCopy.ts).
+      sharedVia?: string
+      shared_via?: string
+      sharedAt?: string
+      // PR-23b (CUL-2454) — the attachment ids the owner left out of this preview. Read only by
+      // the report path, and honoured only on the v2 document (`applyPhotosLeftOut`); `keep`,
+      // `open`, the AI lead and the composer never see it (R6).
+      photosLeftOut?: unknown
+      photos_left_out?: unknown
     }
+    keep = parseKeepRequest(body)
+    open = parseOpenRequest(body)
+    aiLead = parseAiLeadRequest(body)
+    composer = parseComposerRequest(body)
     petId = body.petId ?? ''
     const start = body.startDate ?? body.start_date
     const end = body.endDate ?? body.end_date
     if (start && end) requestedWindow = { startDate: start, endDate: end }
     requestTimezone = typeof body.timezone === 'string' ? body.timezone : null
     includeNotes = parseIncludeNotes(body)
+    // The composer prints nothing, so it never pulls the owner's notes, whatever the body says.
+    // Nor does the AI lead: owner words never reach its fact table (R-12, spec §9.1).
+    if (composer !== null || aiLead !== null) includeNotes = false
+    documentRequest = body.reportVersion === 'v2' ? 'v2' : 'v1'
+    photosLeftOut = documentRequest === 'v2' ? parsePhotosLeftOut(body) : []
   } catch {
     return Response.json({ error: 'Invalid JSON body' }, { status: 400, headers: CORS_HEADERS })
   }
@@ -1747,10 +2170,14 @@ const handler = async (req: Request): Promise<Response> => {
     Deno.env.get('SUPABASE_ANON_KEY')!,
     { global: { headers: { Authorization: authHeader } } },
   )
-  // PR 7 — service-role client, used SOLELY to download incident-photo bytes from the private
-  // nyx-event-attachments bucket for the paths RLS already scoped to the verified owner's pet (the
-  // enumeration above runs on the user-scoped client; ownership is re-checked before any pull). It
-  // never issues a data query — it only reads the exact object paths the RLS-scoped rows named.
+  // Service-role client, for three things only, each scoped without RLS's help:
+  //   · PR 7: incident-photo bytes from nyx-event-attachments, at the exact paths the RLS-scoped
+  //     rows named (ownership is re-checked before any pull);
+  //   · VR2-25 (CUL-2305): the AI lead's read and write of one draft (aiLead/run.ts);
+  //   · VR2-20 (CUL-2300): the saved copy's rows and its nyx-vet-reports object (savedCopy.ts);
+  //   · VR2-21 (CUL-2301): one kept copy's stored object, opened for its owner (savedCopy.ts).
+  // Every vet_reports query names its row by id PAIRED WITH its pet and the uid auth.getUser()
+  // verified on the request JWT (C-27); 113's trigger refuses a maker who does not own the pet.
   const adminClient: SupabaseClient = createClient(
     Deno.env.get('SUPABASE_URL')!,
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
@@ -1758,18 +2185,45 @@ const handler = async (req: Request): Promise<Response> => {
 
   try {
     const callerJwt = authHeader.replace(/^Bearer\s+/i, '').trim() || null
+    // This route is authenticated and owner-facing; PR 6's public `view-report` route is a
+    // different entry point and must construct the `shared_link` arm, which has no notes field to
+    // carry (§9 rule 4).
+    const ownerArm: ReportAudience = { kind: 'owner', includeLookNotes: includeNotes }
+    if (open !== null) {
+      // The Reports library: no report is built, nothing is written, no model is called.
+      const out = await openForPet(supabase, adminClient, petId, open, callerJwt)
+      return Response.json(out.body, { status: out.status, headers: { ...CORS_HEADERS, 'Cache-Control': 'private, no-store' } })
+    }
+    if (keep !== null) {
+      // After the report left the phone: no report is built and no model is called.
+      const out = await keepForPet(supabase, adminClient, petId, keep, callerJwt)
+      return Response.json(out.body, { status: out.status, headers: { ...CORS_HEADERS, 'Cache-Control': 'private, no-store' } })
+    }
+    if (aiLead !== null) {
+      // Its own request, after Preview; the report and Send never wait on it (spec §9.2).
+      const out = await aiLeadForPet(supabase, adminClient, petId, aiLead, ownerArm, callerJwt, requestTimezone)
+      return Response.json(out.body, { status: out.status, headers: { ...CORS_HEADERS, 'Cache-Control': 'private, no-store' } })
+    }
+    if (composer !== null) {
+      // No photo bytes and no render: the composer never needs the service-role client.
+      const outline = await composeForPet(supabase, petId, Date.now(), composer.part, requestedWindow, ownerArm, callerJwt, requestTimezone)
+      return Response.json(outline.body, {
+        status: outline.status,
+        headers: { ...CORS_HEADERS, 'Cache-Control': 'private, no-store' },
+      })
+    }
     const { status, body } = await generateReportForPet(
       supabase,
       petId,
       Date.now(),
       requestedWindow,
-      // This route is authenticated and owner-facing; PR 6's public `view-report` route
-      // is a different entry point and must construct the `shared_link` arm, which has no
-      // notes field to carry (§9 rule 4).
-      { kind: 'owner', includeLookNotes: includeNotes },
+      ownerArm,
       callerJwt,
       adminClient,
       requestTimezone,
+      documentRequest,
+      documentRequest === 'v2' ? draftSaver(supabase, adminClient, petId, callerJwt) : null,
+      photosLeftOut,
     )
     return Response.json(body, {
       status,
@@ -1786,6 +2240,135 @@ const handler = async (req: Request): Promise<Response> => {
       { error: 'Report generation failed' },
       { status: 500, headers: CORS_HEADERS },
     )
+  }
+}
+
+/**
+ * VR2-25 (CUL-2305) — the AI lead for one draft. The uid is the one `auth.getUser()` verifies on
+ * the request JWT, never a body value. The draft is read first (CUL-2628): its facts come from the
+ * draft's own copy, never from the request body's window (`leadSourceOf`): its stored snapshot when
+ * it was saved with notes off, else a rebuild, notes off, over the window the draft was requested
+ * with; and the copy's own record rule refuses a lead whatever the facts say (`copyRefusalOf`, in
+ * `runAiLeadForDraft`). aiLead/ builds the lead's own document (no incident notes, no questions),
+ * so no owner words reach the fact table (R-12). The gate, the model calls and the write are aiLead/'s.
+ */
+async function aiLeadForPet(
+  supabase: SupabaseClient,
+  adminClient: SupabaseClient,
+  petId: string,
+  req: { reportId: string | null; leaveOut: boolean },
+  /** The handler's one owner arm, notes already forced off for this mode. */
+  audience: ReportAudience,
+  callerJwt: string | null,
+  requestTimezone: string | null,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (req.reportId === null) return { status: 400, body: { error: 'reportId required' } }
+  const { data: userData, error: userErr } = await supabase.auth.getUser(callerJwt ?? undefined)
+  const user = userData?.user
+  if (userErr || !user) return { status: 401, body: { error: 'Unauthorized' } }
+  const io = draftLeadIO(adminClient, supabase, { reportId: req.reportId, petId, uid: user.id })
+  const draft = await io.readDraft()
+  if (!draft.found) return { status: 404, body: { error: 'Draft not found' } }
+  const source = leadSourceOf(draft.copy)
+  let snapshot: ReportSnapshot
+  let includeLookNotes: boolean
+  if (source.kind === 'stored') {
+    snapshot = source.snapshot
+    includeLookNotes = false // leadSourceOf takes the stored copy only when it was saved with notes off
+  } else {
+    const built = await buildReportSnapshotForPet(supabase, petId, Date.now(), source.window, audience, callerJwt, requestTimezone)
+    if (built.kind === 'response') return { status: built.status, body: built.body }
+    snapshot = built.snapshot
+    // Fails closed: anything but an owner arm without notes reads as notes on, which is refused.
+    includeLookNotes = audience.kind === 'shared_link' ? true : audience.includeLookNotes
+  }
+  const result = await runAiLeadForDraft(io, snapshot, includeLookNotes, req.leaveOut, draft.copy)
+  if (result.outcome === 'draft_not_found') return { status: 404, body: { error: 'Draft not found' } }
+  return { status: 200, body: { ...result } }
+}
+
+/**
+ * VR2-20 (CUL-2300) — the Preview's saver, bound to the uid `auth.getUser()` verifies on the
+ * request JWT (never a body value). An unverifiable caller gets an unsaved render, never a row.
+ * After a save it reaps this owner's stale drafts of this pet; a failed reap costs nothing.
+ */
+function draftSaver(supabase: SupabaseClient, adminClient: SupabaseClient, petId: string, callerJwt: string | null): SaveCopy {
+  return async (input, render) => {
+    const { data, error } = await supabase.auth.getUser(callerJwt ?? undefined)
+    const uid = data?.user?.id
+    if (error || !uid) return { saved: false, rendered: render(null) }
+    const io = savedCopyIO(adminClient, { petId, uid })
+    const result = await saveDraft(io, input, render)
+    try {
+      await reapStaleDrafts(io)
+    } catch (e) {
+      console.warn('vet_reports draft reap failed:', e instanceof Error ? e.message : String(e))
+    }
+    return result
+  }
+}
+
+/**
+ * VR2-20 (CUL-2300) — keep a draft as sent. The uid is the verified one; the row is named by id,
+ * pet and maker (savedCopy.ts), and the lead's columns are settled in the keep's one write
+ * (aiLead/run.ts builds them, CUL-2436).
+ */
+async function keepForPet(
+  supabase: SupabaseClient,
+  adminClient: SupabaseClient,
+  petId: string,
+  req: KeepRequest,
+  callerJwt: string | null,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (req.reportId === null || req.sharedVia === null) return { status: 400, body: { error: 'reportId and sharedVia required' } }
+  const { data: userData, error: userErr } = await supabase.auth.getUser(callerJwt ?? undefined)
+  const user = userData?.user
+  if (userErr || !user) return { status: 401, body: { error: 'Unauthorized' } }
+  const reportId = req.reportId
+  const leadIO = draftLeadIO(adminClient, supabase, { reportId, petId, uid: user.id })
+  const out = await keepCopy(savedCopyIO(adminClient, { petId, uid: user.id }), req, (html) => settleLeadForKeep(leadIO, html))
+  return { status: out.status, body: out.body }
+}
+
+/**
+ * VR2-21 (CUL-2301) — open one kept copy for its owner. Three locks, each sufficient alone for the
+ * pet half: the uid is the one `auth.getUser()` verifies on the request JWT; the pet must be one
+ * the caller's own RLS-scoped client can read (a pet that is not theirs answers 404, exactly as a
+ * missing id does); and the service-role row read pairs the id with that pet AND that maker (C-27).
+ * Only a kept copy opens, and only bytes that still match its frozen hash (savedCopy.ts).
+ */
+export async function openForPet(
+  supabase: SupabaseClient,
+  adminClient: SupabaseClient,
+  petId: string,
+  req: { reportId: string | null },
+  callerJwt: string | null,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (req.reportId === null || !isUuid(petId)) return { status: 400, body: { error: 'petId and reportId required' } }
+  const { data: userData, error: userErr } = await supabase.auth.getUser(callerJwt ?? undefined)
+  const user = userData?.user
+  if (userErr || !user) return { status: 401, body: { error: 'Unauthorized' } }
+  const { data: pet, error: petErr } = await supabase.from('pets').select('id').eq('id', petId).maybeSingle()
+  if (petErr) return { status: 500, body: { error: 'Saved copy could not be read' } }
+  if (!pet) return { status: 404, body: { error: 'Saved copy not found' } }
+  const out = await openCopy(savedCopyIO(adminClient, { petId: petId.toLowerCase(), uid: user.id }), req)
+  return { status: out.status, body: out.body }
+}
+
+/**
+ * CUL-2290 — the v2 colophon's owner, read only on the v2 path (a v1 request never reads these
+ * columns). The surname comes ONLY from `last_name` (spec §5.7), never the email fallback v1's
+ * owner line takes. RLS scopes the row to the caller. A failed read prints "Kept by the owner":
+ * the name is omitted, never guessed, and the report still renders.
+ */
+async function readOwnerNames(supabase: SupabaseClient): Promise<{ firstName: string | null; lastName: string | null } | null> {
+  try {
+    const { data, error } = await supabase.from('user_profiles').select('first_name, last_name').maybeSingle()
+    if (error || !data) return null
+    const row = data as { first_name: string | null; last_name: string | null }
+    return { firstName: row.first_name ?? null, lastName: row.last_name ?? null }
+  } catch {
+    return null
   }
 }
 

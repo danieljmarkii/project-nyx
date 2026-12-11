@@ -16,8 +16,21 @@
 // are written on conflict.
 
 import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { photoSetKey } from './engineStamps.ts'
+import { READ_PHOTO_SET_KEY } from './incidentMayWait.ts'
+import { isEscalationVerdict, QUIET_VERDICTS } from '../../../lib/incidentVerdict.ts'
+import { INCIDENT_TIERS, TIER_RANK, tierRank, verdictForTier, verdictRank } from '../../../lib/incidentTier.ts'
+import type { FloorTier } from '../../../lib/incidentFloor.ts'
 import {
+  applyFailureWrite,
+  KNOWN_VERDICTS,
+  parsedEscalation,
+  presentRedFlagColumns,
+  quieterRowFilters,
   runIncidentAnalysis,
+  WRITE_ATTEMPTS,
+  writePresentRedFlags,
   type IncidentAnalysisBase,
   type IncidentCopy,
   type IncidentDescriptor,
@@ -31,12 +44,18 @@ type Flag = 'ctx_flag'
 interface TestAnalysis extends IncidentAnalysisBase {
   appears: boolean
   blood: 'yes' | 'no' | null
+  // What kind of blood: a column that describes the red-flag column (redFlagCompanions).
+  bloodNote?: string | null
+  // A second red flag, so one read can drop a stored flag while re-asserting another.
+  foreign?: 'yes' | 'no' | null
   colour: string | null
 }
 
 interface World {
   row: Row | null
   contextFlags: Flag[]
+  // The least call tier the record earns (ContextualRun.minTier, EN-4's floor).
+  minTier?: FloorTier
   dayCount: number
   // What the model returns (or throws) for this run.
   vision: () => TestAnalysis | null
@@ -46,6 +65,20 @@ interface World {
   aiWriteError?: (n: number) => boolean
   // Runs inside the vision call: a sibling run landing in the 10-60s window.
   duringVision?: (w: World) => void
+  // Runs as the nth write to event_ai_analysis arrives (1-based), before it is matched
+  // against the row: another writer committing between this run's read of the stored row
+  // and its write (CUL-2773). Use `commit` so the row's version moves as production's does.
+  beforeAiWrite?: (w: World, n: number) => void
+  // The flags' second look, once the photo is read (ContextualRun.afterRead): which of the
+  // record's flags stand, given the read and the stored row. Every flag is withdrawable.
+  afterRead?: (analysis: TestAnalysis | null, stored: Row | null) => Flag[]
+  // The nth run of the record's contextual rules throws (1-based; the 2nd is the late pass
+  // after the photo read, which runs only with the floor on).
+  contextError?: (n: number) => boolean
+  contextCalls?: number
+  // The descriptor has a floor key (and the late pass with it). A key of its own, so "may
+  // wait" (engines_v3_en4) stays off and these runs read nothing this harness does not serve.
+  floorKey?: boolean
   // What app_config returns (Engines v3 flag + the gate config), or a read error.
   appConfig?: Row[] | 'error'
   // CUL-552 PR 2: the owner's ai_consent row as the service-role read sees it. Absent from
@@ -81,8 +114,18 @@ interface World {
   writes: Array<{ mode: 'update' | 'upsert'; values: Row }>
 }
 
-// A stored row is this event's own unless a test says otherwise (CUL-1203).
-const OWN = { id: 'a1', event_id: 'evt-1', pet_id: 'pet-1' }
+// A stored row is this event's own unless a test says otherwise (CUL-1203), and carries a
+// version: migration 075's trigger moves updated_at strictly forward on every UPDATE.
+const OWN = { id: 'a1', event_id: 'evt-1', pet_id: 'pet-1', updated_at: '2026-09-26T08:00:00.000000+00:00' }
+let versionTick = 0
+const nextVersion = (): string => `2026-09-26T09:00:00.${String(++versionTick).padStart(6, '0')}+00:00`
+
+// Another writer's UPDATE landing on the row (an owner's edit, a sibling run): the fields
+// change and so does the version, as the trigger guarantees.
+function commit(w: World, fields: Row): void {
+  if (!w.row) throw new Error('commit: no row to update')
+  Object.assign(w.row, fields, { updated_at: nextVersion() })
+}
 // The event's one photo (an attachment id is a UUID; photo_set_key is built from it).
 const ATTACHMENT_ID = '0f8e7d6c-5b4a-4938-8271-605f4e3d2c1b'
 
@@ -103,25 +146,78 @@ function makeWorld(o: Partial<World> & Pick<World, 'vision'>): World {
   }
 }
 
+// What a row says, as the shared module ranks it (kept apart from the code under test's import).
+const effectiveTierRankOf = (row: { recommendation: string | null; tier: string | null }): number =>
+  Math.max(verdictRank(row.recommendation), tierRank(row.tier))
+
 // ── The fake client ────────────────────────────────────────────────────────────────
+
+// A PostgREST `or` string, split on its top-level commas (an `in.(a,b)` list keeps its own).
+function splitTopLevel(filters: string): string[] {
+  const out: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < filters.length; i++) {
+    if (filters[i] === '(') depth++
+    if (filters[i] === ')') depth--
+    if (filters[i] === ',' && depth === 0) { out.push(filters.slice(start, i)); start = i + 1 }
+  }
+  out.push(filters.slice(start))
+  return out
+}
+
+// One `or` term: `col.is.null`, `col.in.(a,b)` or `col.not.in.(a,b)`. Anything else throws, so a filter this
+// fake cannot evaluate is never green by being ignored (C-39). Neither `in` nor `not.in`
+// matches NULL, as in SQL.
+function parseOrTerm(term: string): (row: Row) => boolean {
+  const isNull = /^(\w+)\.is\.null$/.exec(term)
+  if (isNull) return (row) => (row[isNull[1]] ?? null) === null
+  const notIn = /^(\w+)\.not\.in\.\((.*)\)$/.exec(term)
+  if (notIn) {
+    const values = notIn[2].split(',')
+    return (row) => typeof row[notIn[1]] === 'string' && !values.includes(row[notIn[1]] as string)
+  }
+  const inList = /^(\w+)\.in\.\((.*)\)$/.exec(term)
+  if (inList) {
+    const values = inList[2].split(',')
+    return (row) => typeof row[inList[1]] === 'string' && values.includes(row[inList[1]] as string)
+  }
+  throw new Error(`fake client: unsupported or-term ${term}`)
+}
 
 class FakeQuery {
   private mode: 'select' | 'update' | 'upsert' = 'select'
+  private ignoreDuplicates = false
+  private returning = false
   private cols = '*'
   private values: Row = {}
   private filters: Row = {}
   constructor(private w: World, private table: string, private who: 'user' | 'admin') {}
-  select(cols = '*') { if (this.mode === 'select') this.cols = cols; return this }
+  select(cols = '*') { if (this.mode === 'select') this.cols = cols; else this.returning = true; return this }
   eq(column: string, value: unknown) { this.filters[column] = value; return this }
-  is() { return this }
+  // `is` and `or` are honoured on an event_ai_analysis UPDATE, as PostgREST honours them
+  // (CUL-2808: the presence write and the content-held rescue are decided by these filters).
+  // The request they build is pinned against the real client at the foot of this file.
+  private predicates: Array<(row: Row) => boolean> = []
+  is(column: string, value: unknown) { this.predicates.push((row) => (row[column] ?? null) === value); return this }
   in() { return this }
+  or(filters: string) {
+    const terms = splitTopLevel(filters).map(parseOrTerm)
+    this.predicates.push((row) => terms.some((t) => t(row)))
+    return this
+  }
   private orderArgs: unknown[] = []
   private limitArg: unknown = undefined
   order(...args: unknown[]) { this.orderArgs = args; return this }
   limit(n: unknown) { this.limitArg = n; return this }
   maybeSingle() { return this }
   update(values: Row) { this.mode = 'update'; this.values = values; return this }
-  upsert(values: Row) { this.mode = 'upsert'; this.values = values; return this }
+  upsert(values: Row, options?: { ignoreDuplicates?: boolean }) {
+    this.mode = 'upsert'
+    this.values = values
+    this.ignoreDuplicates = options?.ignoreDuplicates === true
+    return this
+  }
   then<T>(resolve: (r: { data: unknown; error: { message: string } | null }) => T, reject?: (e: unknown) => T) {
     return Promise.resolve().then(() => this.run()).then(resolve, reject)
   }
@@ -139,7 +235,7 @@ class FakeQuery {
     }
     if (this.table === 'event_attachments') {
       const created_at = w.photoUploadedAt === undefined ? '2026-09-26T08:00:30+00:00' : w.photoUploadedAt
-      return { data: w.noPhoto ? [] : [{ id: ATTACHMENT_ID, storage_path: 'pet-1/evt-1/a.jpg', created_at }], error: null }
+      return { data: w.noPhoto ? [] : [{ id: ATTACHMENT_ID, storage_path: 'pet-1/evt-1/0f8e7d6c-5b4a-4938-8271-605f4e3d2caa.jpg', created_at }], error: null }
     }
     if (this.table === 'app_config') {
       return w.appConfig === 'error' ? { data: null, error: { message: 'app_config unreachable' } } : { data: w.appConfig ?? [], error: null }
@@ -172,14 +268,16 @@ class FakeQuery {
       return { data: out, error: null }
     }
     w.aiWriteAttempts++
+    w.beforeAiWrite?.(w, w.aiWriteAttempts)
     if (w.aiWriteError?.(w.aiWriteAttempts)) return { data: null, error: { message: `write failed #${w.aiWriteAttempts}` } }
     if (this.mode === 'update') {
       // PostgREST: an UPDATE touches only rows matching every filter, and returns them
       // (updateAnalysisRow keys on the event's pet and reads the count back, CUL-1203).
-      const matches = !!w.row && Object.entries(this.filters).every(([k, v]) => w.row?.[k] === v)
+      const matches = !!w.row && Object.entries(this.filters).every(([k, v]) => w.row?.[k] === v) &&
+        this.predicates.every((p) => p(w.row!))
       if (!matches) return { data: [], error: null }
       w.writes.push({ mode: this.mode, values: structuredClone(this.values) })
-      Object.assign(w.row!, this.values)
+      Object.assign(w.row!, this.values, { updated_at: nextVersion() })
       return { data: [{ id: w.row!.id }], error: null }
     }
     // Migration 074: a row's pet is frozen on update, and an insert must be the event's
@@ -191,13 +289,16 @@ class FakeQuery {
     if (!w.row && this.values.pet_id !== OWN.pet_id) {
       return { data: null, error: { message: '23514: analysis row must be the event\'s pet' } }
     }
+    // ON CONFLICT DO NOTHING: a row already there is left alone and nothing comes back.
+    if (w.row && this.ignoreDuplicates) return { data: this.returning ? [] : null, error: null }
     w.writes.push({ mode: this.mode, values: structuredClone(this.values) })
     if (w.row) {
-      Object.assign(w.row, this.values) // PostgREST: only the sent columns change on conflict
+      // PostgREST: only the sent columns change on conflict
+      Object.assign(w.row, this.values, { updated_at: nextVersion() })
     } else {
-      w.row = { edited_at: null, ...this.values }
+      w.row = { id: OWN.id, edited_at: null, ...this.values, updated_at: nextVersion() }
     }
-    return { data: null, error: null }
+    return { data: this.returning ? [{ id: w.row.id }] : null, error: null }
   }
 }
 
@@ -259,18 +360,35 @@ function descriptorFor(w: World): IncidentDescriptor<TestAnalysis, Flag> {
     ruleVersion: 'test1',
   parseToolResult: () => null, // the model is injected as a parsed result
     appearsToShowSubject: (a) => a.appears,
-    computeContextualFlags: () => Promise.resolve(w.contextFlags),
+    ...(w.floorKey ? { floorEngineKey: 'engines_v3_en5' as const } : {}),
+    computeContextualFlags: () => (w.contextCalls = (w.contextCalls ?? 0) + 1, w.contextError?.(w.contextCalls))
+      ? Promise.reject(new Error(`context read failed #${w.contextCalls}`))
+      : Promise.resolve(
+      w.afterRead
+        ? { flags: w.contextFlags, copy: COPY, withdrawable: w.contextFlags, afterRead: (a, stored) => ({ flags: w.afterRead!(a, stored), copy: COPY }) }
+        : w.minTier ? { flags: w.contextFlags, copy: w.photoFindingCopy ? { ...COPY, contextualWithPhotoFinding: (pet, flags, visual) => `PHOTO_CTX:${pet}:${flags.join(',')}:${visual.join(',')}` } : COPY, minTier: w.minTier }
+        : w.contextFlags,
+    ),
     copy: w.photoFindingCopy
       ? { ...COPY, contextualWithPhotoFinding: (pet, flags, visual) => `PHOTO_CTX:${pet}:${flags.join(',')}:${visual.join(',')}` }
       : COPY,
     buildStructuredValues: (a) => ({
       ai_raw_payload: a,
       blood_col: a?.blood ?? null,
+      blood_note: a?.bloodNote ?? null,
+      foreign_col: a?.foreign ?? null,
       colour: a?.colour ?? null,
       description: a?.description ?? null,
     }),
-    redFlagColumns: ['blood_col'],
-    presentFlagsFromStructured: (row) => (row.blood_col === 'yes' ? ['blood'] : []),
+    redFlagColumns: ['blood_col', 'foreign_col'],
+    redFlagCompanions: { blood_col: ['blood_note'] },
+    // 'yes' and 'old' both read as blood, as vomit's fresh_red and coffee_ground do: a stored
+    // kind the run did not see must survive a presence write.
+    redFlagPresentValues: { blood_col: ['yes', 'old'], foreign_col: ['yes'] },
+    presentFlagsFromStructured: (row) => [
+      ...(row.blood_col === 'yes' || row.blood_col === 'old' ? ['blood'] : []),
+      ...(row.foreign_col === 'yes' ? ['foreign_material'] : []),
+    ],
   }
 }
 
@@ -645,7 +763,8 @@ Deno.test('pipeline CUL-1323 — a HOLD clears a hide the owner may never have s
   const r = await run(w)
   assertStrictEquals(r.body.held, true)
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
-  assertStrictEquals(w.row?.read_text, 'MODEL: blood')
+  // The escalation's words, as its run stored them: over blood, the floor template (CUL-2682).
+  assertStrictEquals(w.row?.read_text, 'VISUAL:Mochi:blood')
   assertStrictEquals(w.row?.dismissed_at, null)
   assertEquals(w.writes, [{ mode: 'update', values: { dismissed_at: null } }])
 })
@@ -791,6 +910,7 @@ const MODEL_ONLY: TestAnalysis = {
   appears: true, blood: 'no', colour: 'yellow', visual_flags: [], recommendation: 'worth_a_call', read_text: 'MODEL: its own call', description: null,
 }
 const NOT_SUBJECT: TestAnalysis = { ...CLEAN, appears: false }
+const EN3_AND_FLOOR = [...EN3_FOR_OWNER, { key: 'engines_v3_en5', value: { enabled: false, allowlist: ['owner-1'] } }]
 const tierWritten = (w: World) => w.writes.filter((x) => 'tier' in x.values).map((x) => x.values.tier)
 
 Deno.test('pipeline EN-3 — flag-on, the full write-back carries the mapped tier beside the verdict', async () => {
@@ -1212,4 +1332,1477 @@ Deno.test('pipeline CUL-1835 — a photoless event never reads the history', asy
   const w = makeWorld({ noPhoto: true, consentHistory: yesFrom(YES_AT), contextFlags: ['ctx_flag'], vision: () => CLEAN })
   await run(w)
   assertEquals(w.historyReads, [])
+})
+
+// ── CUL-2773: a write lands only over the row it decided on ───────────────────────────
+// The run reads the stored row, awaits, then writes. Another writer can commit inside
+// that gap; `beforeAiWrite` puts one there, as the write arrives. Before CUL-2773 the
+// full write was an unconditional upsert: it wrote the read's own observations over an
+// owner's just-saved correction and left edited_at standing, so the AI's values printed
+// as owner-reviewed.
+
+const STORED_CALM = {
+  recommendation: 'monitor', status: 'completed', read_text: 'OLD READ', edited_at: null,
+  blood_col: 'no', colour: 'yellow', ai_raw_payload: { blood: 'no', colour: 'yellow' },
+}
+const EDITED_AT = '2026-09-26T08:30:00Z'
+// The owner's correction as the phone writes it: the fields, and the stamp.
+const OWNER_EDIT = { blood_col: 'yes', colour: 'red', edited_at: EDITED_AT }
+const STRUCTURED = ['blood_col', 'blood_note', 'foreign_col', 'colour', 'description', 'ai_raw_payload']
+const structuredKeysWritten = (w: World): string[] =>
+  w.writes.flatMap((x) => Object.keys(x.values)).filter((k) => STRUCTURED.includes(k))
+
+Deno.test('pipeline CUL-2773 — an owner edit between the stored-row read and the write survives, with edited_at', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    vision: () => CLEAN, // reads blood: no — the value the owner is correcting
+    beforeAiWrite: (world, n) => { if (n === 1) commit(world, OWNER_EDIT) },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 200)
+  // The owner's values, the stamp, and the payload the edit is diffed against all stand.
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertStrictEquals(w.row?.colour, 'red')
+  assertStrictEquals(w.row?.edited_at, EDITED_AT)
+  assertEquals(w.row?.ai_raw_payload, STORED_CALM.ai_raw_payload)
+  // The first write matched nothing; the second is the read-fields-only one, so the run's
+  // words still land and no structured column was sent at all.
+  assertStrictEquals(w.aiWriteAttempts, 2)
+  assertEquals(w.writes.map((x) => x.mode), ['update'])
+  assertEquals(structuredKeysWritten(w), [])
+  assertStrictEquals(w.row?.read_text, 'MONITOR:Mochi')
+})
+
+Deno.test('pipeline CUL-2773 — with nobody in the gap the same re-read still lands in full (the hook is the difference)', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM, colour: 'green' }, vision: () => CLEAN })
+  await run(w)
+  assertStrictEquals(w.aiWriteAttempts, 1)
+  assertStrictEquals(w.row?.colour, 'yellow')
+  assertStrictEquals(w.row?.edited_at, null)
+})
+
+Deno.test('pipeline CUL-2773 — an edit that lands on a FIRST read\'s freshly made row is not written over', async () => {
+  // No row when the run decided; a sibling's read and the owner's correction of it both
+  // commit before this run's write. Insert-only: the run must not upsert over them.
+  const w = makeWorld({
+    vision: () => CLEAN,
+    beforeAiWrite: (world, n) => {
+      if (n === 1) world.row = { ...OWN, ...STORED_CALM, ...OWNER_EDIT, updated_at: '2026-09-26T08:30:00.000001+00:00' }
+    },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 200)
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertStrictEquals(w.row?.edited_at, EDITED_AT)
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-2773 — a sibling\'s escalation landing in the gap is held, not lowered by this run\'s calm write', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    vision: () => CLEAN,
+    beforeAiWrite: (world, n) => {
+      if (n === 1) commit(world, { recommendation: 'worth_a_call', read_text: 'SIBLING: blood', blood_col: 'yes', visual_flags: ['blood'] })
+    },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.body.held, true)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.read_text, 'SIBLING: blood')
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertEquals(w.writes, [])
+})
+
+Deno.test('pipeline CUL-2773 — a row that keeps moving ends the run failed: no structured column is ever written', async () => {
+  let edits = 0
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    vision: () => CLEAN,
+    beforeAiWrite: (world) => { commit(world, { ...OWNER_EDIT, colour: `red-${++edits}` }) },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  // Three attempts, each missed; then the catch's own write, which carries state only.
+  assertStrictEquals(edits, 4)
+  assertEquals(structuredKeysWritten(w), [])
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertStrictEquals(w.row?.colour, 'red-4')
+  assertStrictEquals(w.row?.edited_at, EDITED_AT)
+  assertEquals(w.row?.ai_raw_payload, STORED_CALM.ai_raw_payload)
+})
+
+Deno.test('pipeline CUL-2773 — a hold\'s settle is held to the version too: an edit in its gap survives and the hold still lands', async () => {
+  const w = makeWorld({
+    // A stored escalation the owner hid: a calmer run holds, and the hold clears the hide.
+    row: { ...STORED_CALM, recommendation: 'worth_a_call', blood_col: 'yes', dismissed_at: '2026-09-25T00:00:00Z' },
+    vision: () => CLEAN,
+    beforeAiWrite: (world, n) => { if (n === 1) commit(world, { colour: 'brown', edited_at: EDITED_AT }) },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.body.held, true)
+  assertStrictEquals(w.aiWriteAttempts, 2)
+  assertStrictEquals(w.row?.colour, 'brown')
+  assertStrictEquals(w.row?.edited_at, EDITED_AT)
+  assertStrictEquals(w.row?.dismissed_at, null)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+})
+
+Deno.test('pipeline CUL-2773 — the capped escalation: a row that appears in its gap keeps its observations', async () => {
+  // Capped, a contextual flag, no row at step 3b: the write is a full one with NULL
+  // structured columns. A read and the owner's correction land before it.
+  const w = makeWorld({
+    contextFlags: ['ctx_flag'],
+    dayCount: 11,
+    vision: () => CLEAN,
+    beforeAiWrite: (world, n) => {
+      if (n === 1) world.row = { ...OWN, ...STORED_CALM, ...OWNER_EDIT, updated_at: '2026-09-26T08:30:00.000002+00:00' }
+    },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 200)
+  assertStrictEquals(w.visionCalls, 0)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call') // the escalation still lands
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertStrictEquals(w.row?.colour, 'red')
+  assertStrictEquals(w.row?.edited_at, EDITED_AT)
+  assertEquals(w.row?.ai_raw_payload, STORED_CALM.ai_raw_payload)
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-2773 — a stored row with no version is refused, never written unconditionally', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM, updated_at: null }, vision: () => CLEAN })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertEquals(structuredKeysWritten(w), [])
+  assertStrictEquals(w.row?.colour, 'yellow')
+})
+
+Deno.test('pipeline CUL-2773 — the capped STATE write never lands over a read that arrived in its gap', async () => {
+  // Capped, no flag, no row at step 3b: the run would record the capped state. A
+  // sibling's escalation lands first; the state must not replace its status.
+  const w = makeWorld({
+    dayCount: 11,
+    vision: () => CLEAN,
+    beforeAiWrite: (world, n) => {
+      if (n === 1) world.row = { ...OWN, ...STORED_CALM, recommendation: 'worth_a_call', blood_col: 'yes', updated_at: '2026-09-26T08:30:00.000003+00:00' }
+    },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 200)
+  assertStrictEquals(w.row?.status, 'completed')
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.writes, [])
+})
+
+Deno.test('pipeline CUL-2773 — the capped STATE over a failed row that becomes a real read in its gap is not written', async () => {
+  const w = makeWorld({
+    row: { status: 'failed', recommendation: null, error: 'boom', blood_col: null },
+    dayCount: 11,
+    vision: () => CLEAN,
+    beforeAiWrite: (world, n) => {
+      if (n === 1) commit(world, { status: 'completed', recommendation: 'worth_a_call', error: null, blood_col: 'yes' })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.status, 'completed')
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.writes, [])
+})
+
+Deno.test('pipeline CUL-2773 — the capped STATE still lands over a failed row nobody touched', async () => {
+  const w = makeWorld({ row: { status: 'failed', recommendation: null, error: 'boom' }, dayCount: 11, vision: () => CLEAN })
+  await run(w)
+  assertEquals(w.writes.map((x) => x.mode), ['update'])
+  assertStrictEquals(w.row?.error, null)
+  assertStrictEquals(w.row?.status === 'failed', false)
+})
+
+// Adversarial pass 1 (ADV3): the flags' second look ran once, over the first fresh read,
+// and its answer was replayed on every retry. An owner's correction landing in the gap
+// then got the read-fields-only write of a withdrawal it should have blocked.
+Deno.test('pipeline CUL-2773 — a retry re-runs the flags\' second look over the owner\'s edit: the call a correction keeps is kept', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'],
+    vision: () => CLEAN,
+    // The read withdraws the record's flag unless the owner has corrected the colour away
+    // from what the model saw (EN-7's shape: an owner's "watery" outranks a formed read).
+    afterRead: (_a, stored) => (stored?.edited_at && stored.colour !== 'yellow' ? ['ctx_flag'] : []),
+    beforeAiWrite: (world, n) => { if (n === 1) commit(world, { colour: 'watery', edited_at: EDITED_AT }) },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 200)
+  assertStrictEquals(w.aiWriteAttempts, 2)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.contextual_flags, ['ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:ctx_flag')
+  assertStrictEquals(w.row?.colour, 'watery')
+  assertStrictEquals(w.row?.edited_at, EDITED_AT)
+})
+
+Deno.test('pipeline CUL-2773 — with nobody in the gap the same read withdraws (the retry is the difference)', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'],
+    vision: () => CLEAN,
+    afterRead: (_a, stored) => (stored?.edited_at && stored.colour !== 'yellow' ? ['ctx_flag'] : []),
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'monitor')
+  assertEquals(w.row?.contextual_flags, [])
+})
+
+Deno.test('pipeline CUL-2773 — a retry that escalates over an edited row leaves the stored description alone', async () => {
+  // The owner's edit in the gap keeps the flag on attempt 2, which escalates on context.
+  // The row is edited by then, so no structured column is written at all: the stored
+  // description stands, whatever either attempt decided about the model's.
+  const w = makeWorld({
+    row: { ...STORED_CALM, description: 'STORED' },
+    contextFlags: ['ctx_flag'],
+    vision: () => ({ ...CLEAN, description: 'MODEL' }),
+    afterRead: (_a, stored) => (stored?.edited_at ? ['ctx_flag'] : []),
+    beforeAiWrite: (world, n) => { if (n === 1) commit(world, { edited_at: EDITED_AT }) },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.description, 'STORED')
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+})
+
+// Adversarial pass 2: every attempt withdrew the flag over a row that then moved, and the
+// catch rescued from the last attempt's withdrawal. The owner's correction landed last, so
+// the failed frame carried no call over a row that warrants one.
+Deno.test('pipeline CUL-2773 — three misses with the owner\'s correction landing last: the catch keeps the record\'s call', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'],
+    vision: () => CLEAN,
+    afterRead: (_a, stored) => (stored?.edited_at && stored.colour !== 'yellow' ? ['ctx_flag'] : []),
+    beforeAiWrite: (world, n) => {
+      if (n <= 2) commit(world, {}) // a sibling moves the version and nothing else
+      if (n === 3) commit(world, { colour: 'watery', edited_at: EDITED_AT })
+    },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.contextual_flags, ['ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:ctx_flag')
+  assertStrictEquals(w.row?.status, 'failed')
+  assertStrictEquals(w.row?.colour, 'watery')
+  assertStrictEquals(w.row?.edited_at, EDITED_AT)
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-2773 — a write that FAILS after a withdrawal still rescues nothing (only a miss gives the flags back)', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'],
+    vision: () => CLEAN,
+    afterRead: () => [],
+    aiWriteError: (n) => n === 1,
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertStrictEquals(w.row?.recommendation === 'worth_a_call', false)
+})
+
+// ── CUL-2805: the catch's failure write lands only over the row the catch read ─────────
+// The catch re-reads the row, decides, then writes. A sibling's read can commit inside that
+// gap; `beforeAiWrite` puts one there. Before CUL-2805 the rescue and the plain failed state
+// were unconditional upserts: a sibling's call now came back as this run's call today, and a
+// sibling's calm read with blood got the failure frame over its blood row.
+
+const SIBLING_CALL_NOW = {
+  recommendation: 'worth_a_call', tier: 'call_now', status: 'completed', read_text: 'SIBLING CALL NOW', error: null,
+}
+
+Deno.test('pipeline CUL-2805 — a sibling\'s call now landing in the rescue\'s gap is not lowered to call today', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER,
+    beforeAiWrite: (world, n) => { if (n === 1) commit(world, SIBLING_CALL_NOW) },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  // The held rescue missed; the re-decision over the call now writes the error note only.
+  assertEquals(w.writes.map((x) => Object.keys(x.values).sort()), [['error', 'may_wait']])
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.read_text, 'SIBLING CALL NOW')
+  assertStrictEquals(w.row?.status, 'completed')
+})
+
+Deno.test('pipeline CUL-2805 — a sibling row that appears in the rescue\'s gap over no row is not written over', async () => {
+  const w = makeWorld({
+    contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER,
+    beforeAiWrite: (world, n) => {
+      if (n === 1) world.row = { ...OWN, ...STORED_CALM, ...SIBLING_CALL_NOW, updated_at: '2026-09-26T08:30:00.000004+00:00' }
+    },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertEquals(w.writes.map((x) => Object.keys(x.values).sort()), [['error', 'may_wait']])
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertStrictEquals(w.row?.read_text, 'SIBLING CALL NOW')
+})
+
+Deno.test('pipeline CUL-2805 — a sibling\'s calm read with blood landing in the failed write\'s gap keeps its frame', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    vision: overloaded,
+    beforeAiWrite: (world, n) => { if (n === 1) commit(world, { status: 'completed', blood_col: 'yes', read_text: 'SIBLING: blood', error: null }) },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertStrictEquals(w.aiWriteAttempts, 1)
+  assertEquals(w.writes, [])
+  assertStrictEquals(w.row?.status, 'completed')
+  assertStrictEquals(w.row?.error, null)
+  assertStrictEquals(w.row?.blood_col, 'yes')
+})
+
+Deno.test('pipeline CUL-2805 — with nobody in the gap the failed state and the rescue still land (the hook is the difference)', async () => {
+  const failed = makeWorld({ row: { ...STORED_CALM }, vision: overloaded })
+  await run(failed)
+  assertEquals(failed.writes.map((x) => x.mode), ['update'])
+  assertStrictEquals(failed.row?.status, 'failed')
+  assertStrictEquals(failed.row?.blood_col, 'no')
+
+  const rescued = makeWorld({ row: { ...STORED_CALM }, contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER })
+  await run(rescued)
+  assertEquals(rescued.writes.map((x) => x.mode), ['update'])
+  assertStrictEquals(rescued.row?.status, 'failed')
+  assertStrictEquals(rescued.row?.tier, 'call_today')
+  // The held update sends no key column (the row's pet is frozen, migration 074), and still
+  // re-syncs incident_type as the upsert did.
+  assertEquals(Object.keys(rescued.writes[0].values).filter((k) => ['event_id', 'pet_id'].includes(k)), [])
+  assertStrictEquals(rescued.writes[0].values.incident_type, 'vomit')
+
+  const fresh = makeWorld({ contextFlags: ['ctx_flag'], vision: overloaded })
+  await run(fresh)
+  assertEquals(fresh.writes.map((x) => x.mode), ['upsert'])
+  assertStrictEquals(fresh.row?.recommendation, 'worth_a_call')
+})
+
+Deno.test('pipeline CUL-2805 — a catch read with no version writes nothing, never an unconditional failure', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM }, vision: overloaded })
+  // Step 3b's read keeps its version; the catch's (the second read) comes back without one.
+  const real = w.row!
+  let reads = 0
+  const orig = Object.getOwnPropertyDescriptor(real, 'updated_at')!.value
+  Object.defineProperty(real, 'updated_at', {
+    configurable: true, enumerable: true,
+    get: () => (++reads >= 2 ? null : orig),
+    set: () => {},
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertEquals(w.writes, [])
+  assertStrictEquals(real.status, 'completed')
+})
+
+// Adversarial pass 1 on CUL-2805: a miss that skipped dropped this run's computed escalation
+// whenever the row moved WITHOUT escalating. A missed rescue now re-reads and decides again.
+Deno.test('pipeline CUL-2805 — a row that moves without escalating in the rescue\'s gap still gets the rescue', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM, may_wait: true },
+    contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER,
+    // A neighbour's run lowers this row's leave to wait: the version moves, the read does not.
+    beforeAiWrite: (world, n) => { if (n === 1) commit(world, { may_wait: null }) },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertStrictEquals(w.aiWriteAttempts, 2)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.tier, 'call_today')
+  assertStrictEquals(w.row?.status, 'failed')
+  assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:ctx_flag')
+})
+
+Deno.test('pipeline CUL-2805 — an owner\'s edit in the rescue\'s gap keeps its fields and the rescue still lands', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'], vision: overloaded,
+    beforeAiWrite: (world, n) => { if (n === 1) commit(world, { colour: 'green', edited_at: EDITED_AT }) },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.colour, 'green')
+  assertStrictEquals(w.row?.edited_at, EDITED_AT)
+})
+
+Deno.test('pipeline CUL-2805 — a sibling call now on the rescue\'s re-decision becomes the error-only note', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER,
+    beforeAiWrite: (world, n) => { if (n === 1) commit(world, SIBLING_CALL_NOW) },
+  })
+  await run(w)
+  // Missed once, re-read, saw the call now: the note only, held nothing over the sibling.
+  assertEquals(w.writes.map((x) => Object.keys(x.values).sort()), [['error', 'may_wait']])
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertStrictEquals(w.row?.read_text, 'SIBLING CALL NOW')
+})
+
+Deno.test('pipeline CUL-2805 — a row that keeps moving under the rescue still gets it: the last try is held to its content, not its version', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER,
+    // The version moves under every held try AND under the last one: only a version-free
+    // write can land here.
+    beforeAiWrite: (world, n) => { if (n <= 4) commit(world, {}) },
+  })
+  await run(w)
+  assertStrictEquals(w.aiWriteAttempts, 4)
+  assertEquals(w.writes.map((x) => x.mode), ['update'])
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.tier, 'call_today')
+  assertStrictEquals(w.row?.status, 'failed')
+})
+
+Deno.test('pipeline CUL-2805 — the last try still decides over a fresh read: an escalation that landed is only noted', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER,
+    beforeAiWrite: (world, n) => {
+      if (n <= 2) commit(world, {})
+      if (n === 3) commit(world, SIBLING_CALL_NOW)
+    },
+  })
+  await run(w)
+  assertEquals(w.writes.map((x) => Object.keys(x.values).sort()), [['error', 'may_wait']])
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertStrictEquals(w.row?.read_text, 'SIBLING CALL NOW')
+})
+
+// ── CUL-2812: a read that fails after the photo was read keeps what the photo showed ──
+// The parse stands, then a later step throws before the write loop has a verdict of its own.
+// Before, the catch held nothing of the photo for those steps and wrote the plain failed
+// state. One test per step; each ends with the present red-flag column written and a call.
+
+const assertBloodKept = (w: World, status: 'failed' | 'completed' = 'failed') => {
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.read_text, 'VISUAL:Mochi:blood')
+  assertStrictEquals(w.row?.status, status)
+  assertStrictEquals(w.row?.blood_col, 'yes')
+}
+
+Deno.test('pipeline CUL-2812 — the fresh stored-row read fails after a blood read: the call and the blood column are written', async () => {
+  // Read 1 is step 3b, read 2 the fresh read after the photo; the catch's own read answers.
+  const w = makeWorld({ row: { ...STORED_CALM }, vision: () => BLOODY, aiReadError: (n) => n === 2 })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertStrictEquals(w.visionCalls, 1)
+  assertBloodKept(w)
+  // Presence only: nothing else of the parse lands, and the payload is the last finished read's.
+  assertStrictEquals(w.row?.colour, 'yellow')
+  assertEquals(w.row?.ai_raw_payload, STORED_CALM.ai_raw_payload)
+  assertEquals(structuredKeysWritten(w), ['blood_col', 'blood_note'])
+})
+
+Deno.test('pipeline CUL-2812 — the same failure on a first read leaves a row that says blood', async () => {
+  const w = makeWorld({ vision: () => BLOODY, aiReadError: (n) => n === 2 })
+  await run(w)
+  assertBloodKept(w)
+  assertStrictEquals(w.row?.ai_raw_payload ?? null, null)
+})
+
+Deno.test('pipeline CUL-2812 — the record\'s late pass throws after a blood read: the call and the blood column are written', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM }, vision: () => BLOODY, floorKey: true, appConfig: EN3_AND_FLOOR,
+    contextError: (n) => n === 2,
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertStrictEquals(w.contextCalls, 2)
+  assertBloodKept(w)
+  assertStrictEquals(w.row?.tier, 'call_today')
+})
+
+Deno.test('pipeline CUL-2812 — the flags\' second look throws after a blood read: the call and the blood column are written', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM }, vision: () => BLOODY,
+    afterRead: () => { throw new Error('second look failed') },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertEquals(structuredKeysWritten(w), ['blood_col', 'blood_note']) // no step-9 write landed
+  assertBloodKept(w)
+})
+
+// Green with or without the hold as well: CUL-1203's refusal is what it pins.
+Deno.test('pipeline CUL-2812 — a row that turned into another pet\'s mid-run takes nothing, and nothing is made beside it', async () => {
+  // The fourth step of the class. The finding is held, but there is no row of this event's
+  // to put it on: every write is keyed on the event's own pet (CUL-1203), so none lands.
+  const w = makeWorld({
+    vision: () => BLOODY,
+    duringVision: (world) => {
+      world.row = { ...OWN, pet_id: 'someone-elses-pet', recommendation: 'monitor', status: 'completed', blood_col: 'no' }
+    },
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertEquals(w.writes, [])
+  assertStrictEquals(w.row?.blood_col, 'no')
+})
+
+Deno.test('pipeline CUL-2812 — the held read carries the record\'s flags and its tier with the photo finding', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM }, vision: () => BLOODY, contextFlags: ['ctx_flag'], minTier: 'call_now',
+    photoFindingCopy: true, appConfig: EN3_FOR_OWNER, aiReadError: (n) => n === 2,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertEquals(w.row?.contextual_flags, ['ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:ctx_flag:blood')
+  assertStrictEquals(w.row?.blood_col, 'yes')
+})
+
+Deno.test('pipeline CUL-2812 — a flag the late pass added reaches the held read when a later step throws', async () => {
+  // The late pass answers with a new flag and a louder tier; the second look then throws.
+  const w = makeWorld({
+    row: { ...STORED_CALM }, vision: () => BLOODY, floorKey: true, appConfig: EN3_AND_FLOOR,
+    afterRead: () => { throw new Error('second look failed') },
+  })
+  w.duringVision = (world) => { world.contextFlags = ['ctx_flag'] }
+  await run(w)
+  assertEquals(w.row?.contextual_flags, ['ctx_flag'])
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.blood_col, 'yes')
+})
+
+Deno.test('pipeline CUL-2812 — the model\'s own call with no flag is held too, in its own words', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM }, vision: () => MODEL_ONLY, aiReadError: (n) => n === 2 })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.read_text, 'MODEL: its own call')
+  assertStrictEquals(w.row?.status, 'failed')
+  assertEquals(structuredKeysWritten(w), []) // no red flag present, so no column
+})
+
+Deno.test('pipeline CUL-2812 — over a stored call for another reason the note is written and the blood still reaches the column', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM, recommendation: 'worth_a_call', read_text: 'STORED CTX', contextual_flags: ['stored_flag'] },
+    vision: () => BLOODY, aiReadError: (n) => n === 2,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.read_text, 'STORED CTX')
+  assertStrictEquals(w.row?.status, 'completed')
+  assertStrictEquals(typeof w.row?.error, 'string')
+  assertStrictEquals(w.row?.blood_col, 'yes')
+})
+
+Deno.test('pipeline CUL-2812 — an owner\'s edit keeps its columns: the call lands, the presence write does not', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM, colour: 'brown', edited_at: EDITED_AT }, vision: () => BLOODY, aiReadError: (n) => n === 2,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.blood_col, 'no')
+  assertStrictEquals(w.row?.colour, 'brown')
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+// The three below are green with or without the hold: they pin what it must NOT do.
+Deno.test('pipeline CUL-2812 — absence is never held: a clean read that fails at the same steps is the plain failed state', async () => {
+  for (const world of [
+    makeWorld({ row: { ...STORED_CALM }, vision: () => CLEAN, aiReadError: (n) => n === 2 }),
+    makeWorld({ row: { ...STORED_CALM }, vision: () => CLEAN, afterRead: () => { throw new Error('second look failed') } }),
+    // A photo the model says is not the subject, with its own call beside it: not a finding.
+    makeWorld({ row: { ...STORED_CALM }, vision: () => ({ ...MODEL_ONLY, appears: false }), aiReadError: (n) => n === 2 }),
+  ]) {
+    await run(world)
+    assertStrictEquals(world.row?.status, 'failed')
+    assertStrictEquals(world.row?.recommendation, 'monitor') // the failed write names no verdict
+    assertStrictEquals(world.row?.read_text, 'OLD READ')
+    assertEquals(structuredKeysWritten(world), [])
+  }
+})
+
+Deno.test('pipeline CUL-2812 — a model failure holds nothing of a photo it never read', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM }, vision: overloaded })
+  await run(w)
+  assertStrictEquals(w.row?.status, 'failed')
+  assertEquals(w.row?.visual_flags ?? null, null)
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-2812 — a held finding over a stored call is added to what the row holds, never written in its place', async () => {
+  // The stored call today holds a foreign-material finding and a record reason. This run's
+  // record earns call now, its photo reads blood, and the fresh read then fails. The louder
+  // call is written; the stored finding and reason stay in the flags and the words.
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY, blood_col: 'no', foreign_col: 'yes', visual_flags: ['suspected_foreign_material'] },
+    ...CALL_NOW_RUN, vision: () => BLOODY, aiReadError: (n) => n === 2,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertEquals(w.row?.visual_flags, ['blood', 'suspected_foreign_material'])
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:blood,suspected_foreign_material')
+  assertStrictEquals(w.row?.status, 'completed')
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertStrictEquals(w.row?.foreign_col, 'yes')
+})
+
+Deno.test('pipeline CUL-2812 — a missed write gives the withdrawn flag back to the verdict the catch keeps, too', async () => {
+  // The second look withdraws the record's flag over a blood read; the write misses (the row
+  // moved), and the re-read that follows fails. The catch keeps the photo finding with the
+  // record's flag, never the missed attempt's withdrawal.
+  const w = makeWorld({
+    row: { ...STORED_CALM }, vision: () => BLOODY, contextFlags: ['ctx_flag'],
+    afterRead: () => [],
+    beforeAiWrite: moveVersionOnly(1),
+    aiReadError: (n) => n === 3, // 1: step 3b, 2: the fresh read, 3: the re-read after the miss
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertEquals(w.row?.contextual_flags, ['ctx_flag'])
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:ctx_flag')
+  assertStrictEquals(w.row?.blood_col, 'yes')
+})
+
+Deno.test('pipeline CUL-2812 — a flag the second look ADDED survives a missed write, with or without a photo finding', async () => {
+  // Only withdrawals are given back on a miss. An addition was this run's own finding: with
+  // a clean photo it is the only reason for the call, and it must reach the catch.
+  for (const vision of [CLEAN, BLOODY]) {
+    for (const fails of [{ beforeAiWrite: moveVersionOnly(3) }, { beforeAiWrite: moveVersionOnly(1), aiReadError: (n: number) => n === 3 }]) {
+      const w = makeWorld({ row: { ...STORED_CALM }, vision: () => vision, afterRead: () => ['ctx_flag'], ...fails })
+      const r = await run(w)
+      assertStrictEquals(r.status, 500)
+      assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+      assertEquals(w.row?.contextual_flags, ['ctx_flag'])
+      assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:ctx_flag')
+    }
+  }
+})
+
+Deno.test('pipeline CUL-2812 — the merge over a stored call names a finding once, and an edited row leads with the owner\'s columns', async () => {
+  // Blood held over stored blood: one flag, not two.
+  const same = makeWorld({ row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN, vision: () => BLOODY, aiReadError: (n) => n === 2 })
+  await run(same)
+  assertEquals(same.row?.visual_flags, ['blood'])
+  assertStrictEquals(same.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:blood')
+  // An edited row: the owner said a foreign object, the cache still says blood. The words
+  // lead with this photo's blood, then the owner's word; the cache is written back as it was.
+  const edited = makeWorld({
+    row: { ...STORED_CALL_TODAY, blood_col: 'no', foreign_col: 'yes', edited_at: EDITED_AT },
+    ...CALL_NOW_RUN, vision: () => BLOODY, aiReadError: (n) => n === 2,
+  })
+  await run(edited)
+  assertEquals(edited.row?.visual_flags, ['blood'])
+  assertStrictEquals(edited.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:blood,suspected_foreign_material')
+  assertStrictEquals(edited.row?.blood_col, 'no') // the owner's column stands
+})
+
+Deno.test('CUL-2812 — parsedEscalation never returns a quiet verdict, and nothing without a photo finding', () => {
+  const d = descriptorFor(makeWorld({ vision: () => CLEAN }))
+  const of = (analysis: TestAnalysis, contextualFlags: Flag[] = []) =>
+    parsedEscalation(d, COPY, { analysis, petName: 'Mochi', hasPhoto: true, contextualFlags })
+  assertStrictEquals(of(CLEAN), null)
+  assertStrictEquals(of(CLEAN, ['ctx_flag']), null) // the record's alone: the contextual rescue's
+  assertStrictEquals(of(NOT_SUBJECT), null)
+  assertStrictEquals(of({ ...MODEL_ONLY, appears: false }), null)
+  for (const held of [of(BLOODY), of(BLOODY, ['ctx_flag']), of(MODEL_ONLY), of({ ...BLOODY, appears: false })]) {
+    assertStrictEquals(isEscalationVerdict(held?.recommendation ?? null), true)
+  }
+  // With no photo on the event the floor says not enough to say, whatever the model called.
+  assertStrictEquals(parsedEscalation(d, COPY, { analysis: MODEL_ONLY, petName: 'Mochi', hasPhoto: false, contextualFlags: [] }), null)
+  assertStrictEquals(of(BLOODY)?.read_text, 'VISUAL:Mochi:blood') // the floor's template, never the model's words
+  assertStrictEquals(of(BLOODY, ['ctx_flag'])?.read_text, 'CONTEXTUAL:Mochi:ctx_flag')
+})
+
+// ── CUL-2808: what a failed read still puts on the record ──────────────────────────────
+// Two rules. (1) The red-flag columns the run's photo read found PRESENT reach an unedited
+// row whatever the failure write decided: before, the rescue carried `visual_flags: ['blood']`
+// beside a blood column still saying no, and the report read the column. (2) The rescue's
+// last try lands only over a row that holds no call: before, it was unconditional, and a
+// sibling's call now that landed in its round trip came back as this run's call today.
+
+const moveVersionOnly = (upTo: number) => (world: World, n: number) => { if (n <= upTo) commit(world, {}) }
+
+Deno.test('pipeline CUL-2808 — three missed writes of a blood read: the blood column says blood, not the older read\'s no', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM }, vision: () => BLOODY, beforeAiWrite: moveVersionOnly(3) })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  // Presence only: nothing else of the run's read lands, and the payload an owner's edit is
+  // diffed against is still the last finished read's.
+  assertStrictEquals(w.row?.colour, 'yellow')
+  assertEquals(w.row?.ai_raw_payload, STORED_CALM.ai_raw_payload)
+  assertStrictEquals(w.row?.edited_at, null)
+  assertEquals(structuredKeysWritten(w), ['blood_col', 'blood_note'])
+})
+
+Deno.test('pipeline CUL-2808 — a sibling\'s call for another reason on the last miss: the note is written and the blood still reaches the column', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    vision: () => BLOODY,
+    beforeAiWrite: (world, n) => {
+      if (n <= 2) commit(world, {})
+      if (n === 3) commit(world, { recommendation: 'worth_a_call', read_text: 'SIBLING CTX', visual_flags: [], contextual_flags: ['ctx_flag'] })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.read_text, 'SIBLING CTX')
+  assertStrictEquals(typeof w.row?.error, 'string')
+  assertStrictEquals(w.row?.blood_col, 'yes')
+})
+
+Deno.test('pipeline CUL-2808 — no race needed: one failed write of a blood read still puts blood in the column', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM }, vision: () => BLOODY, aiWriteError: (n) => n === 1 })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.blood_col, 'yes')
+})
+
+Deno.test('pipeline CUL-2808 — a first read that fails its write leaves a row whose column says blood', async () => {
+  const w = makeWorld({ vision: () => BLOODY, aiWriteError: (n) => n === 1 })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertStrictEquals(w.row?.ai_raw_payload ?? null, null)
+})
+
+Deno.test('pipeline CUL-2808 — an owner\'s edit keeps its fields: the presence write never lands on an edited row', async () => {
+  // The owner's "no blood" lands under the last held try. The call and the flags still land
+  // (as a finished read's would over an edited row); the column is the owner's.
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    vision: () => BLOODY,
+    beforeAiWrite: (world, n) => {
+      if (n <= 2) commit(world, {})
+      if (n === 3) commit(world, { blood_col: 'no', colour: 'brown', edited_at: EDITED_AT })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.blood_col, 'no')
+  assertStrictEquals(w.row?.colour, 'brown')
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-2808 — an owner\'s edit landing between the rescue and the presence write is not written over', async () => {
+  // Write 1 fails, write 2 is the rescue, write 3 is the presence write. The edit commits as
+  // write 3 arrives: the database's own edited_at check refuses it, with no read in between.
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    vision: () => BLOODY,
+    aiWriteError: (n) => n === 1,
+    beforeAiWrite: (world, n) => { if (n === 3) commit(world, { blood_col: 'no', edited_at: EDITED_AT }) },
+  })
+  await run(w)
+  assertStrictEquals(w.aiWriteAttempts, 3)
+  assertStrictEquals(w.row?.blood_col, 'no')
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-2808 — absence is never carried: a clean read that fails its write names no column, over stored blood or none', async () => {
+  for (const stored of ['yes', 'no', null]) {
+    const w = makeWorld({ row: { ...STORED_CALM, blood_col: stored }, vision: () => CLEAN, aiWriteError: (n) => n === 1 })
+    await run(w)
+    assertStrictEquals(w.row?.blood_col, stored)
+    assertEquals(structuredKeysWritten(w), [])
+  }
+})
+
+Deno.test('pipeline CUL-2808 — a model failure has no photo read, so no column is written', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM }, contextFlags: ['ctx_flag'], vision: overloaded })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-2808 — a sibling\'s call now landing under the rescue\'s last try is not lowered to call today', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER,
+    beforeAiWrite: (world, n) => {
+      if (n <= 3) commit(world, {})
+      if (n === 4) commit(world, SIBLING_CALL_NOW)
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertStrictEquals(w.row?.read_text, 'SIBLING CALL NOW')
+  assertStrictEquals(w.row?.status, 'completed')
+  // The catch looked again and noted the error over the call that stands.
+  assertEquals(w.writes.map((x) => Object.keys(x.values).sort()), [['error', 'may_wait']])
+})
+
+Deno.test('pipeline CUL-2808 — a flag-off sibling call (a verdict, no tier) under the last try stands too', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'], vision: overloaded,
+    beforeAiWrite: (world, n) => {
+      if (n <= 3) commit(world, {})
+      if (n === 4) commit(world, { recommendation: 'worth_a_call', read_text: 'SIBLING CALL', status: 'completed' })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.read_text, 'SIBLING CALL')
+  assertStrictEquals(w.row?.status, 'completed')
+})
+
+Deno.test('pipeline CUL-2808 — a verdict this build cannot name under the last try is a call, and stands', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'], vision: overloaded,
+    beforeAiWrite: (world, n) => {
+      if (n <= 3) commit(world, {})
+      if (n === 4) commit(world, { recommendation: 'a_later_rule', read_text: 'LATER RULE', status: 'completed' })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'a_later_rule')
+  assertStrictEquals(w.row?.read_text, 'LATER RULE')
+})
+
+Deno.test('pipeline CUL-2808 — a row with no verdict and no tier is quiet: the last try lands over it', async () => {
+  const w = makeWorld({
+    row: { status: 'failed', recommendation: null, tier: null, error: 'boom' },
+    contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER,
+    beforeAiWrite: moveVersionOnly(4),
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.tier, 'call_today')
+})
+
+Deno.test('pipeline CUL-2808 — a stored refusal of leave to wait that lands under the last try is not written over', async () => {
+  // The rescue's may_wait was worked out from the row it read (NULL). A sibling's FALSE, the
+  // photo's own evidence, lands under the last try: the write misses, the catch reads again,
+  // and the rescue that lands carries the FALSE.
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER,
+    beforeAiWrite: (world, n) => {
+      if (n <= 3) commit(world, {})
+      if (n === 4) commit(world, { may_wait: false })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.aiWriteAttempts, 5)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.may_wait, false)
+})
+
+Deno.test('pipeline CUL-2808 — the content-held tries are bounded', async () => {
+  // A row that reads quiet and refuses every write (its leave to wait flips under each one).
+  // No production writer takes a stored FALSE back to NULL, so this sequence cannot occur;
+  // it is here only to prove the loop ends whatever the row does.
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER,
+    beforeAiWrite: (world, n) => commit(world, n <= 3 ? {} : { may_wait: world.row?.may_wait === false ? null : false }),
+  })
+  await run(w)
+  assertStrictEquals(w.aiWriteAttempts, WRITE_ATTEMPTS * 2)
+})
+
+Deno.test('pipeline CUL-2808 — a call tier beside a verdict a client lowered is still a call under the last try', async () => {
+  // The tier is frozen to clients and the verdict is not (CUL-1321): the tier filter alone
+  // has to refuse this row.
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    contextFlags: ['ctx_flag'], vision: overloaded, appConfig: EN3_FOR_OWNER,
+    beforeAiWrite: (world, n) => {
+      if (n <= 3) commit(world, {})
+      if (n === 4) commit(world, { ...SIBLING_CALL_NOW, recommendation: 'monitor' })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertStrictEquals(w.row?.read_text, 'SIBLING CALL NOW')
+})
+
+// The quiet filters name every quiet value and nothing else, read off the shared rank
+// functions rather than a second list (C-34): a tier or verdict added there reds this.
+Deno.test('CUL-2808 — the quiet-row filters are exactly the values the shared ranks call quiet', () => {
+  const [verdicts, tiers] = quieterRowFilters(TIER_RANK.call_today)
+  assertEquals(verdicts, `recommendation.is.null,recommendation.in.(${QUIET_VERDICTS.join(',')})`)
+  assertEquals(tiers, 'tier.is.null,tier.in.(logged,not_enough_to_say)')
+  for (const v of QUIET_VERDICTS) assertStrictEquals(isEscalationVerdict(v), false)
+})
+
+// CUL-2811. The filters are an allowlist per column, so the proof is by evaluation, not by
+// string: every value a row can hold in each column, the ones no build knows included, is
+// let through exactly when the shared ranks put it BELOW the rescue's rank.
+Deno.test('CUL-2811 — the content-held filters admit a row exactly when its call ranks below the rescue\'s', () => {
+  // Every verdict a writer can store is on the known list (a tier's verdict is one of them).
+  assertEquals(new Set(INCIDENT_TIERS.map(verdictForTier)), new Set<string>(KNOWN_VERDICTS))
+  const verdicts = [null, ...KNOWN_VERDICTS, 'a_verdict_from_a_later_build']
+  const tiers = [null, ...INCIDENT_TIERS, 'a_tier_from_a_later_build']
+  for (const rank of [TIER_RANK.call_today, TIER_RANK.call_now]) {
+    const [verdictFilter, tierFilter] = quieterRowFilters(rank).map((f) => splitTopLevel(f).map(parseOrTerm))
+    for (const recommendation of verdicts) {
+      for (const tier of tiers) {
+        const row = { recommendation, tier }
+        const admitted = verdictFilter.some((t) => t(row)) && tierFilter.some((t) => t(row))
+        assertStrictEquals(admitted, effectiveTierRankOf(row) < rank, `rank ${rank} over ${recommendation}/${tier}`)
+      }
+    }
+  }
+  // A call now is admitted over a stored call today, in either column, and never over a call now.
+  assertEquals(quieterRowFilters(TIER_RANK.call_now), [
+    'recommendation.is.null,recommendation.in.(monitor,not_enough_to_say,worth_a_call)',
+    'tier.is.null,tier.in.(call_today,logged,not_enough_to_say)',
+  ])
+})
+
+Deno.test('CUL-2811 — a content-held write that claims no call lands over nothing, and sends nothing', async () => {
+  let called = false
+  const client = { from: () => { called = true; throw new Error('no request expected') } } as unknown as SupabaseClient
+  const out = await applyFailureWrite(client, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: { recommendation: 'monitor' } }, { quieterThan: TIER_RANK.quiet, mayWait: null, raiseOnly: false })
+  assertEquals(out, { error: null, missed: true })
+  assertStrictEquals(called, false)
+})
+
+// The fake above evaluates `is` and `or`; this pins the REQUEST the real client builds from
+// the same calls, so the fake cannot be green over a filter PostgREST never receives (C-39).
+// Both `or` groups must reach the URL (a second one that replaced the first would drop the
+// verdict check), and NULL must be spelled `is.null`.
+async function requestFor(call: (client: SupabaseClient) => Promise<unknown>): Promise<{ method: string; params: URLSearchParams; body: unknown }> {
+  let seen: { method: string; params: URLSearchParams; body: unknown } | null = null
+  const client = createClient('http://localhost:54321', 'test-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      fetch: ((input: Request | URL | string, init?: RequestInit) => {
+        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+        seen = { method: init?.method ?? 'GET', params: url.searchParams, body: init?.body ? JSON.parse(String(init.body)) : null }
+        return Promise.resolve(new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }) as typeof fetch,
+    },
+  })
+  await call(client as unknown as SupabaseClient)
+  if (!seen) throw new Error('no request was made')
+  return seen
+}
+
+Deno.test('CUL-2808 — the content-held rescue sends both quiet filters and the leave to wait it read', async () => {
+  const write = { mode: 'rescue' as const, values: { event_id: 'evt-1', pet_id: 'pet-1', recommendation: 'worth_a_call', tier: 'call_today', may_wait: null } }
+  const sent = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, write, { quieterThan: TIER_RANK.call_today, mayWait: null, raiseOnly: false }))
+  assertStrictEquals(sent.method, 'PATCH')
+  assertEquals(sent.params.getAll('or'), [
+    '(recommendation.is.null,recommendation.in.(monitor,not_enough_to_say))',
+    '(tier.is.null,tier.in.(logged,not_enough_to_say))',
+  ])
+  assertStrictEquals(sent.params.get('event_id'), 'eq.evt-1')
+  assertStrictEquals(sent.params.get('pet_id'), 'eq.pet-1')
+  assertStrictEquals(sent.params.get('may_wait'), 'is.null')
+  assertStrictEquals(sent.params.has('updated_at'), false)
+  // The key columns are the filter, never values (pet_id is frozen on update, migration 074).
+  assertEquals(Object.keys(sent.body as Row).sort(), ['may_wait', 'recommendation', 'tier'])
+
+  const kept = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { ...write, values: { ...write.values, may_wait: false } }, { quieterThan: TIER_RANK.call_today, mayWait: false, raiseOnly: false }))
+  assertStrictEquals(kept.params.get('may_wait'), 'eq.false')
+
+  // Flag-off the rescue names no may_wait, so it holds to none.
+  const { tier: _t, may_wait: _m, ...flagOff } = write.values
+  const off = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: flagOff }, { quieterThan: TIER_RANK.call_today, mayWait: null, raiseOnly: false }))
+  assertStrictEquals(off.params.has('may_wait'), false)
+  assertStrictEquals(off.params.getAll('or').length, 2)
+
+  // CUL-2811: a call now asks for a row whose call is quieter than a call now.
+  const now = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { ...write, values: { ...write.values, tier: 'call_now' } }, { quieterThan: TIER_RANK.call_now, mayWait: true, raiseOnly: false }))
+  assertEquals(now.params.getAll('or'), [
+    '(recommendation.is.null,recommendation.in.(monitor,not_enough_to_say,worth_a_call))',
+    '(tier.is.null,tier.in.(call_today,logged,not_enough_to_say))',
+  ])
+  assertStrictEquals(now.params.get('may_wait'), 'eq.true')
+
+  // Decided over a stored call, the last try sends the call and nothing copied from the row.
+  const copied = { ...write.values, tier: 'call_now', read_text: 'COPIED', visual_flags: ['blood'], contextual_flags: ['ctx'], status: 'failed', error: 'boom', dismissed_at: null, rule_version: 'r1' }
+  const raise = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: copied }, { quieterThan: TIER_RANK.call_now, mayWait: true, raiseOnly: true }))
+  assertEquals(raise.body, { recommendation: 'worth_a_call', tier: 'call_now', may_wait: null, error: 'boom', dismissed_at: null })
+  assertStrictEquals(raise.params.get('may_wait'), 'eq.true')
+})
+
+// ── CUL-2811: a failed run's louder call replaces a quieter stored one ─────────────────
+// Before: any stored call got the error note only, so a run that worked out call now (the
+// record floor's minTier) and then failed left a stored call today standing.
+
+const STORED_CALL_TODAY = {
+  recommendation: 'worth_a_call', tier: 'call_today', status: 'completed', read_text: 'OLD CALL TODAY', edited_at: null,
+  may_wait: true, blood_col: 'yes', colour: 'red', visual_flags: ['blood'], contextual_flags: ['stored_flag'], ai_raw_payload: { blood: 'yes', colour: 'red' },
+  dismissed_at: '2026-09-26T07:00:00Z',
+}
+const CALL_NOW_RUN = { contextFlags: ['ctx_flag'] as Flag[], minTier: 'call_now' as const, vision: overloaded, appConfig: EN3_FOR_OWNER, photoFindingCopy: true }
+
+Deno.test('pipeline CUL-2811 — a failed run that worked out call now writes it over a stored call today', async () => {
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  // A call now never carries leave to wait, and words the owner has not seen clear the hide.
+  assertStrictEquals(w.row?.may_wait, null)
+  assertStrictEquals(w.row?.dismissed_at, null)
+  // What the stored photo read found stays on the card: the cached flags are written back,
+  // the stored contextual flag is kept beside this run's, and the words lead with the finding.
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:blood')
+  // The photo read on the row finished, and still counts as one: the status stands, and the
+  // error beside it is what the phone discloses the failed attempt from.
+  assertStrictEquals(w.row?.status, 'completed')
+  assertStrictEquals(typeof w.row?.error, 'string')
+  // Read fields only: the stored finding stays on the columns Home and the report read.
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertEquals(w.row?.ai_raw_payload, STORED_CALL_TODAY.ai_raw_payload)
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-2811 — a failed run that read the photo itself writes its own finding and words over the stored call today', async () => {
+  // The write-back fails every time, so the catch holds this run's own post-floor read.
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY, visual_flags: ['foreign_material'] }, ...CALL_NOW_RUN, vision: () => BLOODY,
+    aiWriteError: (n) => n === 1, // the step-9 write
+  })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:ctx_flag:blood')
+  assertStrictEquals(w.row?.status, 'completed')
+})
+
+Deno.test('pipeline CUL-2811 — a call today landing under a call now rescue shaped for a quiet row is not written over blind', async () => {
+  // The rescue was decided over a calm row, so it carries no photo finding. A sibling's call
+  // today with blood lands under the last try: that write must miss (it would take the blood
+  // off the card and mark the read failed), and the next decision, made over the call today,
+  // keeps the finding.
+  const w = makeWorld({
+    row: { ...STORED_CALM }, ...CALL_NOW_RUN,
+    beforeAiWrite: (world, n) => {
+      if (n <= 3) commit(world, {})
+      // Its leave to wait matches what the rescue read (none), so only the rank can refuse it.
+      if (n === 4) commit(world, { ...STORED_CALL_TODAY, read_text: 'SIBLING CALL TODAY', contextual_flags: [], may_wait: null })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.status, 'completed')
+  // Decided again over the call today, on the last tries: the call rises, the words stay its own.
+  assertStrictEquals(w.row?.read_text, 'SIBLING CALL TODAY')
+})
+
+Deno.test('pipeline CUL-2811 — a failed call today over a stored call today is still the note only', async () => {
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN, minTier: 'call_today' })
+  await run(w)
+  assertEquals(w.writes.map((x) => Object.keys(x.values).sort()), [['error', 'may_wait']])
+  assertStrictEquals(w.row?.tier, 'call_today')
+  assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY')
+  assertStrictEquals(w.row?.status, 'completed')
+})
+
+Deno.test('pipeline CUL-2811 — with the key off the failed run carries no tier and a stored call today stands', async () => {
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN, appConfig: [] })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_today')
+  assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY')
+  assertStrictEquals(w.row?.status, 'completed')
+})
+
+Deno.test('pipeline CUL-2811 — a stored call today that keeps moving still takes the call now: the last try is held to "quieter than mine"', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN,
+    // The version moves under every held try and under the last one.
+    beforeAiWrite: (world, n) => { if (n <= 4) commit(world, {}) },
+  })
+  await run(w)
+  assertStrictEquals(w.aiWriteAttempts, 4)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertStrictEquals(w.row?.may_wait, null)
+  assertStrictEquals(w.row?.dismissed_at, null)
+  // Held to no version, the last try writes the call and nothing a version could make stale:
+  // the row keeps its own flags, words and status.
+  assertEquals(Object.keys(w.writes[0].values).sort(), ['dismissed_at', 'error', 'may_wait', 'recommendation', 'tier'])
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertEquals(w.row?.contextual_flags, ['stored_flag'])
+  assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY')
+  assertStrictEquals(w.row?.status, 'completed')
+})
+
+Deno.test('pipeline CUL-2811 — another finding landing under the last try over a call keeps its own flags and words', async () => {
+  // The catch read call today X (blood) and copied X's finding into the rescue. A sibling's
+  // finished read of a replaced photo commits call today Y (foreign material) under the last
+  // try, with the same leave to wait. The rank still admits the write, so it must carry
+  // nothing of X: Y's finding stays on the card, and the call still rises.
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN,
+    beforeAiWrite: (world, n) => {
+      if (n <= 3) commit(world, {})
+      if (n === 4) commit(world, { visual_flags: ['foreign_material'], contextual_flags: ['other_flag'], read_text: 'SIBLING: foreign material', foreign_col: 'yes', blood_col: 'no' })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.aiWriteAttempts, 4)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertEquals(w.row?.visual_flags, ['foreign_material'])
+  assertEquals(w.row?.contextual_flags, ['other_flag'])
+  assertStrictEquals(w.row?.read_text, 'SIBLING: foreign material')
+})
+
+Deno.test('pipeline CUL-2811 — a sibling\'s call now landing under the last try is not written over by this run\'s call now', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN,
+    beforeAiWrite: (world, n) => {
+      if (n <= 3) commit(world, {})
+      if (n === 4) commit(world, SIBLING_CALL_NOW)
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertStrictEquals(w.row?.read_text, 'SIBLING CALL NOW')
+  assertStrictEquals(w.row?.status, 'completed')
+})
+
+Deno.test('pipeline CUL-2811 — a verdict from a later build beside a call today tier is never written over', async () => {
+  // It ranks as call now in the verdict column: the verdict allowlist alone has to refuse it.
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN,
+    beforeAiWrite: (world, n) => {
+      if (n <= 3) commit(world, {})
+      if (n === 4) commit(world, { recommendation: 'a_verdict_from_a_later_build', read_text: 'LATER BUILD' })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'a_verdict_from_a_later_build')
+  assertStrictEquals(w.row?.read_text, 'LATER BUILD')
+})
+
+Deno.test('CUL-2808 — the presence write is filtered on an unedited row, by the database', async () => {
+  const sent = await requestFor((c) => writePresentRedFlags(c, { eventId: 'evt-1', petId: 'pet-1' }, presentRedFlagColumns(descriptorFor(makeWorld({ vision: () => CLEAN })), { blood_col: 'yes', colour: 'red' })))
+  assertStrictEquals(sent.method, 'PATCH')
+  assertStrictEquals(sent.params.get('edited_at'), 'is.null')
+  assertStrictEquals(sent.params.get('event_id'), 'eq.evt-1')
+  assertStrictEquals(sent.params.get('pet_id'), 'eq.pet-1')
+  // Only where the row does not already hold the finding, NULL named on its own.
+  assertEquals(sent.params.getAll('or'), ['(blood_col.is.null,blood_col.not.in.(yes,old))'])
+  // The present column, what describes it and the hide's clear, and nothing else.
+  assertEquals(sent.body, { blood_col: 'yes', blood_note: null, dismissed_at: null })
+})
+
+Deno.test('CUL-2808 — presentRedFlagColumns carries presence only, one red-flag column at a time', () => {
+  const d = descriptorFor(makeWorld({ vision: () => CLEAN }))
+  const pick = (run: Row | null) => presentRedFlagColumns(d, run).map((x) => ({ ...x }))
+  assertEquals(pick({ blood_col: 'yes', blood_note: 'fresh', colour: 'red', ai_raw_payload: { blood: 'yes' } }), [
+    { column: 'blood_col', presentValues: ['yes', 'old'], values: { blood_col: 'yes', blood_note: 'fresh' } },
+  ])
+  assertEquals(pick({ blood_col: 'yes', foreign_col: 'yes' }).map((x) => x.values), [
+    { blood_col: 'yes', blood_note: null }, { foreign_col: 'yes' },
+  ])
+  // A description travels only with its finding: none present, none written.
+  assertEquals(pick({ blood_col: 'no', blood_note: 'STALE', foreign_col: 'no' }), [])
+  assertEquals(pick({ blood_col: 'no', colour: 'red' }), [])
+  assertEquals(pick({ blood_col: null }), [])
+  assertEquals(pick(null), [])
+})
+
+Deno.test('CUL-2808 — with nothing present the presence write sends nothing', async () => {
+  let called = false
+  const client = { from: () => { called = true; throw new Error('no request expected') } } as unknown as SupabaseClient
+  assertEquals(await writePresentRedFlags(client, { eventId: 'evt-1', petId: 'pet-1' }, presentRedFlagColumns(descriptorFor(makeWorld({ vision: () => CLEAN })), null)), { error: null, landed: false })
+  assertStrictEquals(called, false)
+})
+
+Deno.test('pipeline CUL-2808 — the presence write clears a hide: the owner has not seen this finding', async () => {
+  // A hidden call raised for another reason. The blood read fails its write, the catch notes
+  // the error (which keeps a hide), and the blood that lands is new to the owner.
+  const w = makeWorld({
+    row: { ...STORED_CALM, recommendation: 'worth_a_call', read_text: 'OLD CALL', contextual_flags: ['ctx_flag'], dismissed_at: '2026-09-26T08:10:00Z' },
+    vision: () => BLOODY,
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.read_text, 'OLD CALL')
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertStrictEquals(w.row?.dismissed_at, null)
+})
+
+Deno.test('pipeline CUL-2808 — a failed clean read leaves a hide alone (no finding, no presence write)', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM, recommendation: 'worth_a_call', read_text: 'OLD CALL', dismissed_at: '2026-09-26T08:10:00Z' },
+    vision: () => CLEAN,
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.dismissed_at, '2026-09-26T08:10:00Z')
+})
+
+// Adversarial pass 1 on CUL-2808: the presence write carried the red-flag column alone, so a
+// stored description from an older read (a note the model wrote under 'unsure') became the
+// words shown beside this run's finding, on the card, the report and Ask.
+Deno.test('pipeline CUL-2808 — the finding takes its own description with it: an older read\'s note never stands beside it', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM, blood_note: 'STALE NOTE FROM THE OLDER READ' },
+    vision: () => ({ ...BLOODY, bloodNote: 'THIS RUN' }),
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertStrictEquals(w.row?.blood_note, 'THIS RUN')
+})
+
+Deno.test('pipeline CUL-2808 — a finding with no description of its own clears the older one', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM, blood_note: 'STALE NOTE FROM THE OLDER READ' },
+    vision: () => BLOODY,
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertStrictEquals(w.row?.blood_note, null)
+})
+
+Deno.test('pipeline CUL-2808 — a clean read that fails leaves the stored description alone', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM, blood_col: 'yes', blood_note: 'STORED' },
+    vision: () => CLEAN,
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.blood_note, 'STORED')
+})
+
+Deno.test('pipeline CUL-2808 — a landed presence write takes back a leave to wait a sibling gave in the gap', async () => {
+  // The run's write fails; a sibling's finished call today, with leave to wait, lands before
+  // the catch reads. The catch notes the error over that call, and the blood that then lands
+  // refuses the wait.
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    vision: () => BLOODY,
+    aiWriteError: (n) => n === 1,
+    beforeAiWrite: (world, n) => {
+      if (n === 3) commit(world, { may_wait: true })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertStrictEquals(w.row?.may_wait === true, false)
+})
+
+// Adversarial pass 2 on CUL-2808: the presence write replaced a stored finding's kind and
+// description with this run's, where a finished read that drops another stored flag keeps the
+// stored columns whole. A dark, tarry stool became "blood, kind unread" on the vet report.
+Deno.test('pipeline CUL-2808 — a finding the row already holds keeps its own kind and description', async () => {
+  // Stored: old blood with its note, and foreign material. The run sees fresh blood and no
+  // foreign material, then fails its write.
+  const w = makeWorld({
+    row: { ...STORED_CALM, recommendation: 'worth_a_call', blood_col: 'old', blood_note: 'STORED KIND', foreign_col: 'yes' },
+    vision: () => ({ ...BLOODY, bloodNote: null, foreign: 'no' as const }),
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.blood_col, 'old')
+  assertStrictEquals(w.row?.blood_note, 'STORED KIND')
+  assertStrictEquals(w.row?.foreign_col, 'yes')
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-2808 — two findings, one already on the row: only the new one is written', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM, blood_col: 'old', blood_note: 'STORED KIND', foreign_col: 'no', dismissed_at: '2026-09-26T08:10:00Z' },
+    vision: () => ({ ...BLOODY, foreign: 'yes' as const }),
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.blood_col, 'old')
+  assertStrictEquals(w.row?.blood_note, 'STORED KIND')
+  assertStrictEquals(w.row?.foreign_col, 'yes')
+  assertEquals(structuredKeysWritten(w), ['foreign_col'])
+})
+
+Deno.test('pipeline CUL-2808 — a finding the row already holds is not new: a hide stays where the failure write left it', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM, recommendation: 'worth_a_call', read_text: 'OLD CALL', blood_col: 'yes', dismissed_at: '2026-09-26T08:10:00Z' },
+    vision: () => BLOODY,
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.dismissed_at, '2026-09-26T08:10:00Z')
+})
+
+Deno.test('pipeline CUL-2808 — a sibling writing the same finding under the presence write keeps its kind', async () => {
+  // The catch's writes: 2 is the rescue, 3 the blood statement. The sibling's kind commits as
+  // 3 arrives; the database's own filter refuses it.
+  const w = makeWorld({
+    row: { ...STORED_CALM },
+    vision: () => BLOODY,
+    aiWriteError: (n) => n === 1,
+    beforeAiWrite: (world, n) => { if (n === 3) commit(world, { blood_col: 'old', blood_note: 'SIBLING KIND' }) },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.blood_col, 'old')
+  assertStrictEquals(w.row?.blood_note, 'SIBLING KIND')
+})
+
+// ── CUL-2815: a rescue over a completed calm read keeps it counted ─────────────────────
+// Before: over any stored row without a call the rescue wrote status 'failed', so a calm read
+// that had finished (its contents, colour and consistency) left the vet report's assessed set
+// and the Signal's photo composition, which count completed reads only. The call still lands;
+// what changes is that a finished read OF THE PHOTO ON THE EVENT NOW stays finished. A row with
+// no finished read, or one whose read is of a replaced photo or unproven, keeps the retry frame.
+
+const CURRENT_SET = await photoSetKey([ATTACHMENT_ID])
+// STORED_CALM, stamped as a read of the photo the event has now.
+const STORED_CALM_CURRENT = { ...STORED_CALM, photo_set_key: CURRENT_SET }
+const CTX_RUN = { contextFlags: ['ctx_flag'] as Flag[], vision: overloaded }
+
+Deno.test('pipeline CUL-2815 — a failed re-read that escalated over a completed calm read of this photo leaves it completed, with the call', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM_CURRENT }, ...CTX_RUN })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.contextual_flags, ['ctx_flag'])
+  assertStrictEquals(w.row?.status, 'completed')
+  assertStrictEquals(typeof w.row?.error, 'string')
+  // Read fields only: the finished read's observations stay on the columns the report reads.
+  assertStrictEquals(w.row?.colour, 'yellow')
+  assertEquals(w.row?.ai_raw_payload, STORED_CALM.ai_raw_payload)
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-2815 — the same failure over a row with no finished read still leaves it failed (the retry frame)', async () => {
+  for (const status of ['failed', 'pending', null]) {
+    const w = makeWorld({ row: { ...STORED_CALM_CURRENT, status }, ...CTX_RUN })
+    await run(w)
+    assertStrictEquals(w.row?.recommendation, 'worth_a_call', String(status))
+    assertStrictEquals(w.row?.status, 'failed', String(status))
+    assertStrictEquals(typeof w.row?.error, 'string', String(status))
+  }
+  const fresh = makeWorld({ ...CTX_RUN })
+  await run(fresh)
+  assertStrictEquals(fresh.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(fresh.row?.status, 'failed')
+})
+
+Deno.test('pipeline CUL-2815 — a completed calm read of a REPLACED photo is not kept counted: failed, as before', async () => {
+  // The row's read was of photo set A; the event now holds this run's photo. Kept completed, A's
+  // colour and contents would count as this event's in the report, under this run's stamps.
+  const replaced = makeWorld({ row: { ...STORED_CALM, photo_set_key: 'a-photo-since-replaced' }, ...CTX_RUN })
+  await run(replaced)
+  assertStrictEquals(replaced.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(replaced.row?.status, 'failed')
+  // The read's own key outranks the row stamp a capped write advanced over the old payload.
+  const stampedOver = makeWorld({
+    row: { ...STORED_CALM_CURRENT, ai_raw_payload: { ...STORED_CALM.ai_raw_payload, [READ_PHOTO_SET_KEY]: 'a-photo-since-replaced' } },
+    ...CTX_RUN,
+  })
+  await run(stampedOver)
+  assertStrictEquals(stampedOver.row?.status, 'failed')
+  // And a read whose own key is this photo set is current, whatever the row stamp says.
+  const readCurrent = makeWorld({
+    row: { ...STORED_CALM, photo_set_key: 'stale-stamp', ai_raw_payload: { ...STORED_CALM.ai_raw_payload, [READ_PHOTO_SET_KEY]: CURRENT_SET } },
+    ...CTX_RUN,
+  })
+  await run(readCurrent)
+  assertStrictEquals(readCurrent.row?.status, 'completed')
+  // No stamp at all proves nothing: failed, as before.
+  const unstamped = makeWorld({ row: { ...STORED_CALM }, ...CTX_RUN })
+  await run(unstamped)
+  assertStrictEquals(unstamped.row?.status, 'failed')
+})
+
+Deno.test('pipeline CUL-2815 — a calm read that cached a red flag keeps it under the rescue: counted, and still saying blood', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM_CURRENT, visual_flags: ['blood'], contextual_flags: ['stored_flag'] }, ...CTX_RUN, photoFindingCopy: true })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.status, 'completed')
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:blood')
+})
+
+Deno.test('pipeline CUL-2815 — a failed read whose own photo escalated keeps its words over a completed calm read', async () => {
+  const w = makeWorld({ row: { ...STORED_CALM_CURRENT }, vision: () => BLOODY, aiWriteError: (n) => n === 1 })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.status, 'completed')
+  assertStrictEquals(typeof w.row?.error, 'string')
+})
+
+Deno.test('pipeline CUL-2815 — siblings completing calm reads under the last tries never cost the call (adversarial pass 1)', async () => {
+  // The pass-1 repro: decided over a failed row, a sibling's calm read completes under write 4
+  // and again under write 6 (the bounded tries' last). A status-held last try missed both and
+  // dropped the call; held to rank and leave to wait only, it lands.
+  const w = makeWorld({
+    row: { ...STORED_CALM_CURRENT, status: 'failed', may_wait: null }, ...CTX_RUN, appConfig: EN3_FOR_OWNER,
+    beforeAiWrite: (world, n) => {
+      if (n <= 3 || n === 5) commit(world, {})
+      if (n === 4 || n === 6) commit(world, { status: 'completed', read_text: 'SIBLING CALM', error: null })
+    },
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.tier, 'call_today')
+})
+
+Deno.test('pipeline CUL-2815 — the model\'s own call beside a record flag keeps "in this photo" over a completed calm read (adversarial pass 2)', async () => {
+  // The model escalated with no visual flag, the record raised a flag, and the write failed.
+  // The rescue is this run's own read: its words lead with the photo, as main wrote them over a
+  // quiet row. Rebuilt off the stored calm row they would read as the record's alone.
+  const w = makeWorld({
+    row: { ...STORED_CALM_CURRENT }, contextFlags: ['ctx_flag'], vision: () => MODEL_ONLY, photoFindingCopy: true,
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(String(w.row?.read_text).startsWith('PHOTO_CTX:'), true)
+  assertStrictEquals(w.row?.status, 'completed')
+})
+
+// ── CUL-3110: the model's own call keeps "in this photo" over a stored call too ───────────
+// The calm-row half is above (adversarial pass 2 on CUL-2815). Over a stored CALL the rescue
+// is rebuilt with the stored finding, and the rebuild read "the model escalated" off the
+// stored row alone: a row with a record flag of its own answered no, so the words became the
+// record's alone. The live read's own call now travels on the rescue.
+
+// A stored call with a record flag and no visual flag: the rebuild's stored-row reading of
+// "the model escalated" is false here, so only the live read can say the photo made the call.
+const STORED_CALL_TODAY_RECORD = { ...STORED_CALL_TODAY, visual_flags: [], blood_col: null, colour: 'yellow', ai_raw_payload: { colour: 'yellow' } }
+
+Deno.test('pipeline CUL-3110 — the model\'s own call beside a record flag keeps "in this photo" over a stored call when the write fails', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY_RECORD }, ...CALL_NOW_RUN, vision: () => MODEL_ONLY,
+    aiWriteError: (n) => n === 1, // the step-9 write
+  })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  // The stored record flag stays beside this run's, and the words lead with the photo.
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertEquals(w.row?.visual_flags, [])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:')
+  assertStrictEquals(w.row?.status, 'completed')
+})
+
+Deno.test('pipeline CUL-3110 — the held read (step 6) keeps "in this photo" over a stored call too', async () => {
+  // The fresh stored-row read fails after the photo was read: the catch carries the read held
+  // before any row was read (CUL-2812), which is added to the stored call's finding.
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY_RECORD }, ...CALL_NOW_RUN, vision: () => MODEL_ONLY, aiReadError: (n) => n === 2 })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:')
+})
+
+Deno.test('pipeline CUL-3110 — a photo that is not the subject never earns "in this photo" over a stored call', async () => {
+  // The model's call on a photo it says is not vomit is no photo finding: the record's words.
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY_RECORD }, ...CALL_NOW_RUN, vision: () => ({ ...MODEL_ONLY, appears: false }),
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(String(w.row?.read_text).startsWith('PHOTO_CTX:'), false)
 })

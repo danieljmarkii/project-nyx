@@ -1,7 +1,7 @@
-import { useCallback, useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, AppState, type HostInstance, KeyboardAvoidingView, Platform, ScrollView, type ScrollViewInstance, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
 import { Header } from '../../components/ui';
 import { ThemedText } from '../../components/ui/ThemedText';
@@ -10,35 +10,59 @@ import {
   AfterVisitBody,
   type AfterVisitFields,
   type EndedTrialRow,
+  type ExtendedTrialRow,
+  type SettledCourse,
   type TrialRow,
 } from '../../components/vetvisits/AfterVisitBody';
 import { VisitSavedMoment } from '../../components/vetvisits/VisitSavedMoment';
-import type { HomeConcernAnswer } from '../../components/vetvisits/AfterVisitBody';
-import { pushCareAnswers, recordCareAnswer } from '../../lib/careAnswers';
-import {
-  clearCareVisitTicksFor,
-  readCareVisitTicks,
-  readHomeConcerns,
-  type HomeConcernRow,
-} from '../../lib/careVisitConcerns';
+import { pushCareAnswers, retractVisitCareAnswers } from '../../lib/careAnswers';
 import { AddMedicationModal, type Regimen } from '../../components/profile/AddMedicationModal';
 import { StartTrialModal } from '../../components/profile/StartTrialModal';
 import { EndTrialReasonSheet, endTrialReasonPrompt } from '../../components/vetvisits/EndTrialReasonSheet';
+import { RecheckSheet } from '../../components/vetvisits/RecheckSheet';
+import { clearRecheckWithUndo, dismissRecheckUndo, setVisitRecheck } from '../../lib/visitRecheckActions';
+import { focusAccessibility } from '../../lib/a11yFocus';
 import type { TrialStopReason } from '../../lib/dietTrialCompletion';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { commitVisit, destructiveConfirm } from '../../lib/haptics';
 import { syncPendingMedications, syncPendingVetAppointments, syncPendingVetVisits } from '../../lib/sync';
 import { linkVetDocumentVisit } from '../../lib/vetDocumentLibrary';
 import { endRegimen } from '../../lib/medicationSetup';
+import { dayKeyToLocalDate } from '../../lib/utils';
+import { reducedMotionNow } from '../../store/reducedMotionStore';
 import {
   describeActiveTrial,
   endActiveTrial,
+  extendTrial,
   getActiveTrialForPet,
   TrialEndRefused,
   trialEndRefusedNotice,
+  TrialWindowRefused,
   type ActiveTrialSummary,
 } from '../../lib/dietTrialSetup';
-import { captureVisitPaperwork, forgetPaperwork, readPaperworkFor } from '../../lib/visitPaperwork';
+import { getDietTrialProgress } from '../../lib/analytics';
+import { trialEndDayKey, trialStartDayKey } from '../../lib/trialWindowDates';
+import { windowRefusedLine } from '../../lib/trialWindowSheet';
+import {
+  captureContactDocuments,
+  captureVisitPaperwork,
+  forgetPaperwork,
+  readPaperworkFor,
+  type ContactDocumentSource,
+} from '../../lib/visitPaperwork';
+import { useVetContactsOn } from '../../hooks/useVetContacts';
+import { isRemoteChannel, recordNoun } from '../../lib/vetContacts';
+import { visitPageHref } from '../../lib/visitPageDoors';
+import {
+  contactAfterEyebrow,
+  contactLeaveNote,
+  describeContactSave,
+  thisContact,
+  VISIT_CHANNEL_CHIPS_ON,
+  type ContactSaveSummary,
+} from '../../lib/vetContactAfter';
+import { contactHasOpenWarning } from '../../lib/vetContactMoment';
+import { isDocumentPickerAvailable } from '../../lib/vetDocumentCapture';
 import {
   courseVerdictLabel,
   describeVisitSave,
@@ -49,16 +73,19 @@ import {
   stopCourseCopy,
   trialMomentTitle,
   trialVerdictLabel,
+  visitAnchorsAnything,
   type CourseVerdict,
   type EndConfirmCopy,
+  type ExtendWindow,
   type LinkedLine,
   type TrialVerdict,
   type VisitSaveSummary,
 } from '../../lib/vetVisitPlan';
 import {
-  bookVetAppointment,
+  channelOf,
   clampVisitDate,
   formatVisitDate,
+  formatVisitWeekday,
   linkCourseToVisit,
   linkTrialToVisit,
   localDateKey,
@@ -66,33 +93,77 @@ import {
   logVisitFromAppointment,
   readActiveCourses,
   readAppointmentById,
+  readAppointmentForVisit,
+  readRecheckBooking,
+  readRecheckBookingsToName,
+  type NamedRecheckBooking,
+  readVetVisitDetail,
+  readVisitPlanRecord,
   readVisitConsequence,
   readVisitPrefill,
   readTrialVisitLink,
   repairRefusedVisitLinks,
   updateVisitDetails,
   VetVisitLinkRefused,
+  visitFieldsPatch,
   visitLoggedFrom,
   type ActiveCourse,
   type AppointmentDetail,
+  type LocalVetVisit,
+  type RecheckBooking,
+  type VetVisitDetail,
+  type VisitChannel,
+  keepRefusedNote,
+  newRecordNotLinkedCopy,
 } from '../../lib/vetVisits';
+import type { NewRecordVisitLink } from '../../lib/vetVisitLink';
+import { forgetHeldSwitch, holdSwitch } from '../../lib/visitHeldSwitch';
+
+/**
+ * How long typing settles before the visit is written (§4.4 R5). The number the
+ * in-room notes used before that screen retired, for the same reason: an app kill mid-sentence keeps what
+ * was there 600 ms earlier, and a sentence is one write rather than forty.
+ */
+const FIELDS_DEBOUNCE_MS = 600;
 
 /**
  * Which sheet is up. At most ONE is ever mounted — see the CUL-662 note below.
  *
  * *Changed*'s editor carries `linkedNow`, whether the verdict's own link write landed.
- * `linkCourseToVisit` is first-wins, so a course prescribed at an earlier visit keeps
- * that visit, and the line the saved edit leaves must not claim this one (F5).
+ * `linkCourseToVisit` is first-wins and claim-checked (CUL-3055), so a course prescribed at
+ * an earlier visit keeps that visit, one this visit may not claim stays untied, and the line
+ * the saved edit leaves must not claim this one (F5). `refusedNote` is the claim rule's
+ * reason when it refused (CUL-3061), carried so the saved edit's line keeps saying it.
  */
 type Sheet =
   | { kind: 'med'; editing: null }
-  | { kind: 'med'; editing: Regimen; linkedNow: boolean }
+  | { kind: 'med'; editing: Regimen; linkedNow: boolean; refusedNote: string | null }
   | { kind: 'trial' }
   // CUL-1090: *Ended* asks why — before the target always, past it on request. `endOn`
   // is the day the sheet names and the day the write records — one value, from the tap.
   | { kind: 'end-trial'; endOn: string; copy: EndConfirmCopy; prompt: string }
+  // CUL-2822: the recheck's sheet. `bookings` null is a read that did not answer.
+  | { kind: 'recheck'; bookings: NamedRecheckBooking[] | null }
   | null;
 
+// *WHAT DID THE VET SAY?*, AND NOTHING ELSE (Correct the visit row 13, CUL-2825; CV-13.2; the
+// PM's go of 2026-12-02, option 1). This file was "How did it go?" for every visit. That
+// screen retired: a visit is the one page (`app/vet-visits/[id].tsx`), and what this screen
+// did for an exam is the page's sections. It stays as the screen a call, text or email has
+// (Vet contacts §4.3, C1 to C5), which the page does not draw.
+//
+// SO THE ROUTE DECIDES BEFORE THE SCREEN MOUNTS (`AfterVisitRoute`, the default export):
+//   - `?visit=` whose record SAYS phone, text or email: this screen;
+//   - `?visit=` for anything else (an exam, a channel this phone never learned, a row that
+//     is gone, a read that failed): the one page, which has its own states for each;
+//   - `?appointment=` (a booking): the one page, at its face;
+//   - no id: the vet page.
+// The exam branches below are unreachable and kept only until they are cut out
+// (CUL-2825's parked cleanup); `guards/visitDoors.test.ts` pins the gate and the two
+// contact doors that may send here. No care answer is written from this file.
+//
+// What follows is the screen's original account, true of the contact it now serves.
+//
 // "How did it go?" (CUL-902 VV-4; mocks D1 + D2) — the plan becomes records.
 //
 // A PUSHED ROUTE, NOT A MODAL (§8's ruled default). The medication setup and the
@@ -115,8 +186,80 @@ type Sheet =
 // `pet_id` COMES FROM THE APPOINTMENT (AC 11). The retired `app/vet-visit.tsx` read
 // `activePet` at save time; a hydration pull can move the active pet under a
 // half-filled screen, and the row would be written under a pet nobody chose.
-export default function AfterVisitScreen() {
-  const { appointment: appointmentId } = useLocalSearchParams<{ appointment?: string }>();
+//
+// A SAVED VISIT REOPENS HERE (CUL-2754, §4.4 R1): `?visit=<id>` for any saved visit, with
+// or without a booking. The id is seeded into `visitIdRef` before the form renders, so
+// `ensureVisit` returns it and never creates a second row; the fields, the recheck, the
+// paperwork (by visit) and the care answers rebuild from the record; and the plan offers
+// only this visit's own items (R3). `&at=plan` lands on The plan (*Add to the plan*).
+export default function AfterVisitRoute() {
+  const { appointment: appointmentId, visit: visitId } =
+    useLocalSearchParams<{ appointment?: string; visit?: string }>();
+  // 'contact' only when the RECORD says so; everything else, a failed read included, is the
+  // page's to draw (it retries, and says a missing visit is missing).
+  const [verdict, setVerdict] = useState<'reading' | 'contact' | 'page'>('reading');
+  useEffect(() => {
+    if (!visitId) return;
+    let live = true;
+    readVetVisitDetail(visitId)
+      .then((detail) => {
+        if (live) setVerdict(detail && isRemoteChannel(channelOf(detail.visit.channel)) ? 'contact' : 'page');
+      })
+      .catch((err) => {
+        console.warn('[after-visit] channel read failed:', err);
+        if (live) setVerdict('page');
+      });
+    return () => {
+      live = false;
+    };
+  }, [visitId]);
+
+  if (!visitId) return <Redirect href={appointmentId ? (visitPageHref(appointmentId) as never) : '/vet-visits'} />;
+  if (verdict === 'page') return <Redirect href={visitPageHref(visitId) as never} />;
+  if (verdict === 'reading') {
+    return (
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+        {/* Whose record this is has not been read yet, so a cold Back has only the bare list. */}
+        <Header leading="back" onLeadingPress={() => (router.canGoBack() ? router.back() : router.replace('/vet-visits'))} />
+        {/* One local read, over in a frame: no loader is drawn for it (and none is added, C-43). */}
+      </SafeAreaView>
+    );
+  }
+  return <ContactAfterScreen />;
+}
+
+function ContactAfterScreen() {
+  const { appointment: appointmentId, visit: reopenId, at, fresh, also } =
+    useLocalSearchParams<{ appointment?: string; visit?: string; at?: string; fresh?: string; also?: string }>();
+  const reopened = !!reopenId;
+  // Vet contacts (CUL-2767): the record's channel, as the RECORD holds it. A visit this screen
+  // creates is 'in_clinic' (both create paths write it); a reopen reads it from the row, and a
+  // row this phone never learned the channel of stays null. `contactsOn` gates the channel
+  // chips only: the words and the care-answer refusal read the record whatever it says.
+  const contactsOn = useVetContactsOn();
+  const [recordChannel, setRecordChannel] = useState<VisitChannel | null>(reopenId ? null : 'in_clinic');
+  // The record decides the words (CUL-2830): a call reopened on a phone whose switch is off
+  // still reads as a call. The switch gates only the channel chips below.
+  const isContact = isRemoteChannel(recordChannel);
+  // Turned back into a visit since the route let this screen in (another phone, or the
+  // contact's own *Edit*): the record is the page's again.
+  const [reopenRead, setReopenRead] = useState(false);
+  useEffect(() => {
+    if (reopenId && reopenRead && !isRemoteChannel(recordChannel)) router.replace(visitPageHref(reopenId) as never);
+  }, [reopenId, reopenRead, recordChannel]);
+  // `&fresh=1`: the sheet just saved this contact, so *Done* plays the saved moment (C4, C5)
+  // rather than returning, as a reopen of an older record does.
+  const justSaved = fresh === '1';
+  // The reopen's R3 scoping (an old record offers only its own items, so *Keep*'s first-wins
+  // link cannot claim another's) is for a record saved EARLIER. A contact the sheet saved a
+  // moment ago has nothing linked yet: its plan is a fresh visit's, every running course and
+  // the running trial, which is the whole point of *Keep going until* (C2).
+  const scopedReopen = !!reopenId && !justSaved;
+  const [contactDocs, setContactDocs] = useState<VetVisitDetail['documents']>([]);
+  const [channelBusy, setChannelBusy] = useState(false);
+  // Courses started on this screen of a contact: they render settled (C1), never as a question.
+  const [startedHere, setStartedHere] = useState<ReadonlySet<string>>(new Set());
+  const [pdfAvailable] = useState(() => isDocumentPickerAvailable());
   const activePet = usePetStore((s) => s.activePet);
   const pets = usePetStore((s) => s.pets);
 
@@ -126,8 +269,10 @@ export default function AfterVisitScreen() {
   // active pet captured ONCE on the first non-null value and frozen after — never
   // re-read at save.
   const [screenPetId, setScreenPetId] = useState<string | null>(null);
-  if (screenPetId === null && !appointmentId && activePet) setScreenPetId(activePet.id);
-  const petId = appointment?.pet_id ?? screenPetId;
+  if (screenPetId === null && !appointmentId && !reopenId && activePet) setScreenPetId(activePet.id);
+  // A reopened visit is about the VISIT's pet, from the row (AC 21), whatever is active.
+  const [reopenPetId, setReopenPetId] = useState<string | null>(null);
+  const petId = reopenPetId ?? appointment?.pet_id ?? screenPetId;
 
   const [fields, setFields] = useState<AfterVisitFields>({
     visitedAt: new Date(),
@@ -139,6 +284,12 @@ export default function AfterVisitScreen() {
   const [courses, setCourses] = useState<ActiveCourse[]>([]);
   const [trial, setTrial] = useState<ActiveTrialSummary | null>(null);
   const [courseVerdicts, setCourseVerdicts] = useState<Record<string, CourseVerdict>>({});
+  // A reopened visit only (R3): the active courses and the running trial that name it, and
+  // whether a trial this visit did not start is running (it gets no chips and no door).
+  const [linkedCourseIds, setLinkedCourseIds] = useState<ReadonlySet<string>>(new Set());
+  const [trialLinkedHere, setTrialLinkedHere] = useState(false);
+  const [trialHeldElsewhere, setTrialHeldElsewhere] = useState(false);
+  const [heldTrialLabel, setHeldTrialLabel] = useState<string | null>(null);
   const [trialVerdict, setTrialVerdict] = useState<TrialVerdict | null>(null);
   // CUL-951: what *Stopped* and *Ended* settled, so the row can SAY so rather than
   // vanish. The course re-read filters `status = 'active'` and the trial read returns
@@ -149,12 +300,21 @@ export default function AfterVisitScreen() {
   // callback that merges every re-read against them and must see an id the instant it
   // is added, not a render later (C-22's reasoning, as for `visitIdRef`).
   const settledCourseIds = useRef<Set<string>>(new Set());
-  const [settledCourses, setSettledCourses] = useState<Record<string, string>>({});
+  const [settledCourses, setSettledCourses] = useState<Record<string, SettledCourse>>({});
   const [endedTrial, setEndedTrial] = useState<EndedTrialRow | null>(null);
+  // CUL-2758: what *Extend the trial* wrote, so the row settles to the new end. The trial
+  // read still returns the (running) trial, so the chips would otherwise come back over
+  // an answer the owner already gave.
+  const [extendedTrial, setExtendedTrial] = useState<ExtendedTrialRow | null>(null);
+  // A refusal from the write path, phrased; cleared when the panel's choice moves.
+  const [extendRefusal, setExtendRefusal] = useState<string | null>(null);
   // The answer *Switched* replaced, put back if the trial sheet closes with no trial
   // started (CUL-1092): the old trial is still running, so nothing was switched.
   const verdictBeforeSwitch = useRef<TrialVerdict | null>(null);
   const [nextVisitAt, setNextVisitAt] = useState<string | null>(null);
+  // The booking that answers the recheck (R2), re-asked on every focus: *Book it* leaves
+  // for the booking sheet and comes back, and a booking made anywhere else counts too.
+  const [recheckBooking, setRecheckBooking] = useState<RecheckBooking | null>(null);
   const [paperwork, setPaperwork] = useState<string[]>([]);
   const [linked, setLinked] = useState<LinkedLine[]>([]);
 
@@ -164,15 +324,7 @@ export default function AfterVisitScreen() {
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [summary, setSummary] = useState<VisitSaveSummary | null>(null);
-  // EN-9 (Engines v3 PR-35): what Home was raising, the owner's answer per sign, and the
-  // signs ticked in the room (they arrive as *Talked about it*). Empty flag-off.
-  const [homeConcerns, setHomeConcerns] = useState<HomeConcernRow[]>([]);
-  const [concernAnswers, setConcernAnswers] = useState<Record<string, HomeConcernAnswer>>({});
-  const tickedSigns = useRef<Set<string>>(new Set());
-  // Signs whose answer this screen already wrote, so a second Save writes nothing twice.
-  const answeredSigns = useRef<Set<string>>(new Set());
-
+  const [summary, setSummary] = useState<VisitSaveSummary | ContactSaveSummary | null>(null);
   // The visit, once it exists. A REF as well as state: `ensureVisit` is awaited from
   // several handlers and each needs the id the instant it is written, not a render
   // later (C-22's reasoning — consumption has to be visible to every closure).
@@ -194,17 +346,196 @@ export default function AfterVisitScreen() {
   // effect re-enters with the pre-clear closure and fires twice (C-22, CUL-170).
   const resumeTrialSheet = useRef(false);
 
+  // A reopened visit's fields AS THE RECORD HOLDS THEM, moved forward on every write this
+  // screen makes. `visitFieldsPatch` diffs the form against it, so leaving or *Done* with no
+  // change writes nothing (AC 16) and a change is written once.
+  const recordRef = useRef<LocalVetVisit | null>(null);
+  const fieldsRef = useRef<AfterVisitFields | null>(null);
+  const flushing = useRef<Promise<void>>(Promise.resolve());
+  // The autosave's debounce (R5). Cleared by every flush, which writes the latest form.
+  const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bookingRecheck = useRef(false);
+  // `&at=plan`: the one-shot scroll to The plan, consumed in a ref on the first layout (C-22).
+  const scrollToPlan = useRef(at === 'plan');
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  // Whether this visit, at the date in the picker, anchors the report window and Home.
+  // `null` until the record answers: an unanswered read makes no claim (C-12).
+  const [anchors, setAnchors] = useState<boolean | null>(null);
+  // A reopen names the visit it is editing, from the record (mock A3's eyebrow).
+  const [visitLabel, setVisitLabel] = useState<string | null>(null);
+
+  /** The pet's active courses as THIS screen may offer them: on a reopen, only the ones
+   *  naming this visit (R3, AC 15), so *Keep*'s first-wins link cannot claim another's. */
+  const ownCourses = useCallback(
+    (active: ActiveCourse[]) =>
+      scopedReopen ? active.filter((c) => c.vetVisitId === reopenId) : active,
+    [scopedReopen, reopenId],
+  );
+
   const loadPlan = useCallback(async (forPetId: string) => {
-    const [nextCourses, activeTrial] = await Promise.all([
+    const [nextCourses, activeTrial, record] = await Promise.all([
       readActiveCourses(forPetId),
       getActiveTrialForPet(forPetId),
+      scopedReopen && reopenId ? readVisitPlanRecord(reopenId) : Promise.resolve(null),
     ]);
-    setCourses((prev) => mergePlanCourses(prev, nextCourses, settledCourseIds.current));
-    setTrial(activeTrial);
+    if (!scopedReopen || !record) {
+      setCourses((prev) => mergePlanCourses(prev, nextCourses, settledCourseIds.current));
+      setTrial(activeTrial);
+      return;
+    }
+    // Ended courses this visit started rebuild as settled rows from the record (CUL-951
+    // class). *Ended*, not *Stopped*: the record says the course is over, not who ended it.
+    // A course stopped on this screen keeps its own *Stopped* line.
+    const ended = record.courses.filter((c) => c.status !== 'active');
+    for (const c of ended) settledCourseIds.current.add(c.id);
+    setSettledCourses((prev) => {
+      const next = { ...prev };
+      for (const c of ended) next[c.id] ??= { verdict: 'ended', endedOn: c.endedAt };
+      return next;
+    });
+    const own = ownCourses(nextCourses);
+    setLinkedCourseIds(new Set(own.map((c) => c.id)));
+    setCourses((prev) => mergePlanCourses(prev, [...own, ...ended], settledCourseIds.current));
+
+    const linked = activeTrial ? (await readTrialVisitLink(activeTrial.id)) === reopenId : false;
+    setTrial(linked ? activeTrial : null);
+    setTrialLinkedHere(linked);
+    setTrialHeldElsewhere(!!activeTrial && !linked);
+    setHeldTrialLabel(activeTrial && !linked ? activeTrial.foodLabel?.trim() || 'Diet trial' : null);
+    const endedHere = record.trials.find((t) => t.status !== 'active');
+    if (endedHere) setEndedTrial((prev) => prev ?? { label: endedHere.label, endedOn: endedHere.endedAt });
+  }, [reopenId, scopedReopen, ownCourses]);
+
+  /**
+   * Write what the owner changed since the record last moved, and nothing else (R5).
+   * The ONE write path for typing, on a fresh visit and a reopened one alike: the debounce,
+   * blur, back, *Done* and the app going to the background all land here. It writes nothing
+   * until the visit exists (`recordRef` is set by the reopen's read or by `ensureVisit`'s
+   * create), and a call with no change writes nothing (AC 16). Serialised, so two triggers
+   * landing together cannot write the same change twice.
+   */
+  const flushFields = useCallback((): Promise<void> => {
+    if (autosaveTimer.current) {
+      clearTimeout(autosaveTimer.current);
+      autosaveTimer.current = null;
+    }
+    const run = flushing.current.then(async () => {
+      const record = recordRef.current;
+      const form = fieldsRef.current;
+      const id = visitIdRef.current;
+      if (!record || !form || !id) return;
+      const patch = visitFieldsPatch(record, form);
+      if (Object.keys(patch).length === 0) return;
+      await updateVisitDetails(id, patch);
+      // Merged onto the record AS IT STANDS NOW, not the one this flush started from: a
+      // *Set* that landed during the write moved `next_visit_at`, and must keep it.
+      const now = recordRef.current ?? record;
+      recordRef.current = {
+        ...now,
+        visited_at: patch.visitedAt ?? now.visited_at,
+        clinic_name: patch.clinicName !== undefined ? patch.clinicName ?? null : now.clinic_name,
+        vet_name: patch.vetName !== undefined ? patch.vetName ?? null : now.vet_name,
+        reason: patch.reason !== undefined ? patch.reason ?? null : now.reason,
+        notes: patch.notes !== undefined ? patch.notes ?? null : now.notes,
+      };
+      syncPendingVetVisits().catch(console.error);
+    });
+    // The chain survives a failure; the caller still hears about it.
+    flushing.current = run.catch(() => undefined);
+    return run;
+  }, []);
+
+  /** The reopen's read: the visit, its booking, its plan, its paperwork and its answers. */
+  const loadReopen = useCallback(async (id: string): Promise<void> => {
+    const [detail, booking] = await Promise.all([
+      readVetVisitDetail(id),
+      readAppointmentForVisit(id).catch((e) => {
+        // The booking only carries the in-room ticks; its failure never blanks the visit.
+        console.warn('[after-visit] booking read failed:', e);
+        return null;
+      }),
+    ]);
+    if (!detail) {
+      setLoaded(true);
+      return;
+    }
+    const forPetId = detail.visit.pet_id;
+    visitIdRef.current = id;
+    setVisitId(id);
+    setReopenPetId(forPetId);
+    setAppointment(booking);
+    await loadPlan(forPetId);
+    // By visit, not by appointment: a document filed under the visit from anywhere counts.
+    setPaperwork(detail.documents.map((d) => d.groupId));
+    setContactDocs(detail.documents);
+    setRecordChannel((detail.visit.channel ?? null) as VisitChannel | null);
+    setReopenRead(true);
+    if (!seeded.current) {
+      seeded.current = true;
+      const seed: AfterVisitFields = {
+        // A DATE column, read back through `dayKeyToLocalDate` (B-441), and clamped: the
+        // picker never shows a future visit day.
+        visitedAt: clampVisitDate(dayKeyToLocalDate(detail.visit.visited_at) ?? new Date()),
+        clinicName: detail.visit.clinic_name ?? '',
+        vetName: detail.visit.vet_name ?? '',
+        reason: detail.visit.reason ?? '',
+        notes: detail.visit.notes ?? '',
+      };
+      // The diff's baseline is the record AS SEEDED, clamp included, so only an owner's edit
+      // counts as a change: a future-dated row synced from another phone is not rewritten by
+      // a reopen that touched nothing (AC 16).
+      recordRef.current = { ...detail.visit, visited_at: localDateKey(seed.visitedAt) };
+      // Set in the same block, not on the next render: a blur landing before that render
+      // would otherwise diff the blank defaults against the record and clear every field.
+      fieldsRef.current = seed;
+      setNextVisitAt(detail.visit.next_visit_at);
+      setVisitLabel(
+        [formatVisitWeekday(detail.visit.visited_at), detail.visit.clinic_name?.trim()].filter(Boolean).join(' · '),
+      );
+      setFields(seed);
+    }
+    setFailed(false);
+    setLoaded(true);
+  }, [loadPlan]);
+
+  /** Leaving a visit that exists: the write, and if it fails a sentence that is true once the
+   *  form is gone. "Try that again" would point at a screen the owner has already left. */
+  const flushOnLeave = useCallback(async (): Promise<void> => {
+    try {
+      await flushFields();
+    } catch (err) {
+      console.warn('[after-visit] leave save failed:', err);
+      Alert.alert('That didn’t save', 'The changes to this visit weren’t kept. Tap Edit on the visit to add them again.');
+    }
+  }, [flushFields]);
+
+  /** Whether a booking answers this visit's recheck, asked of the record (R2). */
+  const refreshRecheck = useCallback(async (): Promise<RecheckBooking | null> => {
+    const id = visitIdRef.current;
+    const record = recordRef.current;
+    if (!id || !record) return null;
+    // No recheck named, nothing to answer: never read a booking in (see RecheckRow).
+    if (!record.next_visit_at) {
+      setRecheckBooking(null);
+      return null;
+    }
+    try {
+      const booking = await readRecheckBooking({ id, pet_id: record.pet_id, visited_at: record.visited_at });
+      setRecheckBooking(booking);
+      return booking;
+    } catch (err) {
+      // Unanswered reads as not booked, the louder of the two: the row keeps *Book it*.
+      console.warn('[after-visit] recheck booking read failed:', err);
+      return null;
+    }
   }, []);
 
   const load = useCallback(async () => {
     try {
+      if (reopenId) {
+        await loadReopen(reopenId);
+        return;
+      }
       const appt = appointmentId ? await readAppointmentById(appointmentId) : null;
       // A booking that is ALREADY a visit, opened fresh, goes to that visit (F4). This
       // screen's save would otherwise log it again: a second `vet_visits` row, with the
@@ -241,20 +572,6 @@ export default function AfterVisitScreen() {
       if (appt) setPaperwork(await readPaperworkFor(appt.id));
 
       if (!seeded.current) {
-        // Seeded once with the form: a re-focus must not undo an answer the owner changed.
-        // Never blocks the screen; an unreadable Signal cache draws no section.
-        void Promise.all([
-          readHomeConcerns(forPetId),
-          appt ? readCareVisitTicks(appt.id) : Promise.resolve(new Set<string>()),
-        ])
-          .then(([rows, ticks]) => {
-            tickedSigns.current = ticks;
-            setHomeConcerns(rows ?? []);
-            setConcernAnswers(
-              Object.fromEntries((rows ?? []).filter((r) => ticks.has(r.sign)).map((r) => [r.sign, 'talked' as const])),
-            );
-          })
-          .catch((e) => console.warn('[after-visit] Home concerns read failed:', e));
         seeded.current = true;
         const prefill = appt ? null : await readVisitPrefill(forPetId);
         setFields({
@@ -281,22 +598,80 @@ export default function AfterVisitScreen() {
     } finally {
       setLoading(false);
     }
-  }, [appointmentId, screenPetId, loadPlan]);
+  }, [appointmentId, reopenId, screenPetId, loadPlan, loadReopen]);
 
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
       load().then(() => {
         if (cancelled) return;
+        void refreshRecheck();
         const resume = resumeTrialSheet.current;
         resumeTrialSheet.current = false;
         if (resume) setSheet({ kind: 'trial' });
       });
       return () => {
         cancelled = true;
+        // A cleared recheck's *Undo* goes with the screen that can show its result.
+        dismissRecheckUndo();
+        // Leaving keeps what was typed (R5). A no-op until the visit exists.
+        if (visitIdRef.current) void flushOnLeave();
       };
-    }, [load]),
+    }, [load, flushOnLeave, refreshRecheck]),
   );
+
+  fieldsRef.current = fields;
+
+  // An app kill is the one exit no focus cleanup sees. iOS and Android both background the
+  // app before the switcher can kill it, so the pending debounce is written then (R5).
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' && visitIdRef.current) void flushOnLeave();
+    });
+    return () => {
+      sub.remove();
+      if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
+    };
+  }, [flushOnLeave]);
+
+  /** A field changed: into the form, and once the visit exists, into the record after the
+   *  debounce (R5). `fieldsRef` moves here too, so a flush landing before the next render
+   *  writes this keystroke rather than the one before it. */
+  function changeField<K extends keyof AfterVisitFields>(key: K, value: AfterVisitFields[K]) {
+    const next = { ...(fieldsRef.current ?? fields), [key]: value };
+    fieldsRef.current = next;
+    setFields(next);
+    if (!visitIdRef.current) return;
+    if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
+    autosaveTimer.current = setTimeout(() => {
+      autosaveTimer.current = null;
+      flushFields().catch((err) => {
+        // No silent failure on a write path: what was typed is still on screen, and the
+        // leave or *Done* will try again.
+        console.warn('[after-visit] autosave failed:', err);
+        Alert.alert('Your changes aren’t saving', 'What you typed is still on screen. Try Done again in a moment.');
+      });
+    }, FIELDS_DEBOUNCE_MS);
+  }
+
+
+  // The report-window note (VisitEditBody's, moved here): re-asked whenever the date in the
+  // picker moves, because the answer is about the date being saved, and cleared before the
+  // ask so an answer about the old date never shows beside the new one (C-12).
+  const candidateDay = localDateKey(fields.visitedAt);
+  useEffect(() => {
+    if (!reopenId || !reopenPetId || !loaded) return;
+    let live = true;
+    setAnchors(null);
+    readVisitConsequence({ id: reopenId, pet_id: reopenPetId, visited_at: candidateDay })
+      .then((c) => {
+        if (live) setAnchors(visitAnchorsAnything(c));
+      })
+      .catch((err) => console.warn('[after-visit] consequence read failed:', err));
+    return () => {
+      live = false;
+    };
+  }, [reopenId, reopenPetId, loaded, candidateDay]);
 
   /**
    * The visit row, created the first time something needs it.
@@ -342,8 +717,25 @@ export default function AfterVisitScreen() {
       creatingVisit.current = null;
     }
 
+    // The record as created, so the autosave diffs every later keystroke against what this
+    // row holds (R5). A create that began before the owner's last edit did not see it, and
+    // the diff is what writes it.
+    recordRef.current = {
+      id,
+      pet_id: petId,
+      visited_at: visitedAt,
+      clinic_name: fields.clinicName.trim() || null,
+      vet_name: fields.vetName.trim() || null,
+      reason: fields.reason.trim() || null,
+      notes: fields.notes.trim() || null,
+      next_visit_at: null,
+      deleted_at: null,
+    };
     visitIdRef.current = id;
     setVisitId(id);
+    // Typing that landed while the create was in flight armed no debounce (no visit yet),
+    // so it is written now. A no-op when the form still matches what the create wrote.
+    flushFields().catch((err) => console.warn('[after-visit] post-create save failed:', err));
 
     // The paperwork photographed in the room now has a visit to belong to. Through
     // Vet Files' own `linkVetDocumentVisit` — the ONE function that implements D7 —
@@ -368,7 +760,7 @@ export default function AfterVisitScreen() {
       .then(() => syncPendingVetAppointments())
       .catch(console.error);
     return id;
-  }, [appointment, fields, petId, paperwork]);
+  }, [appointment, fields, petId, paperwork, flushFields]);
 
   function note(line: LinkedLine) {
     setLinked((prev) => [...prev.filter((l) => l.key !== line.key), line]);
@@ -440,6 +832,7 @@ export default function AfterVisitScreen() {
     if (busyRow) return;
     setBusyRow(course.id);
     let linkedNow = false;
+    let refusedNote: string | null = null;
     try {
       const id = await ensureVisit();
       if (verdict === 'stopped') {
@@ -454,17 +847,21 @@ export default function AfterVisitScreen() {
         // read filters `status = 'active'`, and the merge keeps only ids it can see
         // in this set (CUL-951 — the row says what happened instead of vanishing).
         settledCourseIds.current.add(course.id);
-        setSettledCourses((prev) => ({ ...prev, [course.id]: endOn }));
+        setSettledCourses((prev) => ({ ...prev, [course.id]: { verdict: 'stopped', endedOn: endOn } }));
       } else {
         // The RETURN says whether the link landed: it is first-wins, so a course
         // prescribed at an earlier visit keeps saying so, and the line below must not
         // claim otherwise (CUL-825 — ask, never assert).
-        linkedNow = await linkCourseToVisit(course.id, id);
+        const keep = await linkCourseToVisit(course.id, id);
+        linkedNow = keep.linked;
+        // A course this visit may not claim says why, in the claim line's words (CUL-3061);
+        // one another visit already holds keeps today's line.
+        refusedNote = keepRefusedNote(keep);
         // The visit before the course that now names it (see `ensureVisit`).
         syncPendingVetVisits()
           .then(() => syncPendingMedications())
           .catch(console.error);
-        if (verdict === 'changed') setSheet({ kind: 'med', editing: toRegimen(course), linkedNow });
+        if (verdict === 'changed') setSheet({ kind: 'med', editing: toRegimen(course), linkedNow, refusedNote });
       }
       setCourseVerdicts((prev) => ({ ...prev, [course.id]: verdict }));
       note(
@@ -480,7 +877,9 @@ export default function AfterVisitScreen() {
           : {
               key: `course:${course.id}`,
               title: `${course.drugName} ${courseVerdictLabel(verdict)}`,
-              note: linkedNow ? 'linked to this visit' : 'still on it',
+              // A course already naming this visit (a reopen) is linked here, though the
+              // first-wins write had nothing to do.
+              note: linkedNow || course.vetVisitId === id ? 'linked to this visit' : refusedNote ?? 'still on it',
             },
       );
       if (petId) await loadPlan(petId);
@@ -493,6 +892,12 @@ export default function AfterVisitScreen() {
 
   function handleTrialVerdict(verdict: TrialVerdict) {
     if (busyRow || !trial) return;
+    if (verdict === 'extended') {
+      // Opens the panel and nothing else (§4.4 R6): the write is *Extend the trial*.
+      setExtendRefusal(null);
+      setTrialVerdict('extended');
+      return;
+    }
     if (verdict !== 'ended') {
       void applyTrialVerdict(verdict);
       return;
@@ -561,6 +966,9 @@ export default function AfterVisitScreen() {
         // same action that creates the next one. Opening it is the whole of *Switched*
         // — a second implementation here would be a second ordering to get wrong.
         verdictBeforeSwitch.current = trialVerdict;
+        // Held for the visit until a trial starts (CUL-2951): a kill in the sheet otherwise
+        // leaves nothing, and the visit page names a held switch on its next open.
+        await holdSwitch(id, { trialId: trial.id });
         setSheet({ kind: 'trial' });
         setTrialVerdict(verdict);
         return;
@@ -569,7 +977,8 @@ export default function AfterVisitScreen() {
       // as an UPDATE (§5.1 — the same-insert rule is about new rows), and doing it
       // before the end means a crash between the two leaves a running trial with its
       // provenance recorded rather than an ended one with none.
-      const linkedNow = await linkTrialToVisit(trial.id, id);
+      const keep = await linkTrialToVisit(trial.id, id);
+      const linkedNow = keep.linked;
       let endedOn = endOn ?? localDateKey(new Date());
       if (verdict === 'ended') {
         try {
@@ -613,6 +1022,9 @@ export default function AfterVisitScreen() {
           endedOn,
         });
       }
+      // A later answer replaces a *Switched* held for this visit (CUL-2951): the owner said
+      // what the vet decided after all, so the visit page must not name a switch she took back.
+      void forgetHeldSwitch(id);
       setTrialVerdict(verdict);
       note(
         verdict === 'ended'
@@ -627,12 +1039,79 @@ export default function AfterVisitScreen() {
           : {
               key: 'trial',
               title: `${trialMomentTitle(trial.foodLabel)} ${trialVerdictLabel(verdict)}`,
-              note: linkedNow ? 'linked to this visit' : 'still running',
+              // A trial this visit may not claim says why (CUL-3061), as a course does.
+              note: linkedNow || trialLinkedHere ? 'linked to this visit' : keepRefusedNote(keep) ?? 'still running',
             },
       );
       if (petId) await loadPlan(petId);
     } catch (err) {
       sayFailed(err, 'trial verdict');
+    } finally {
+      setBusyRow(null);
+    }
+  }
+
+  /**
+   * *Extend the trial* (CUL-2758, §4.4 R6). The link first, then the window, the *Ended*
+   * path's order: a crash between the two leaves the trial named at this visit with its
+   * old window, never a moved window with no visit behind it. A refused window keeps the
+   * link for the same reason *Keep* writes one: the trial was talked about here.
+   *
+   * `totalDays` is a TOTAL from the trial's start (TE-2), so the day the visit is logged
+   * does not move what is recorded. `vetDirected: true` because the panel said *recorded
+   * as the vet's call* before the press; the milestone's own extension stays silent.
+   *
+   * `changeTrialWindow` re-reads the row and is the authority on the floor. Its refusal
+   * is said through `windowRefusedLine` from the structured fields, never the message,
+   * and the plan re-reads, so a trial ended on another phone settles as it now is.
+   */
+  async function handleExtendTrial(totalDays: number) {
+    if (busyRow || !trial) return;
+    setBusyRow('trial');
+    try {
+      const id = await ensureVisit();
+      const keep = await linkTrialToVisit(trial.id, id);
+      const linkedNow = keep.linked;
+      try {
+        await extendTrial({ trialId: trial.id, targetDurationDays: totalDays, vetDirected: true });
+      } catch (e) {
+        if (!(e instanceof TrialWindowRefused)) throw e;
+        const line = windowRefusedLine({
+          reason: e.reason,
+          requestedDays: e.requestedDays,
+          currentTargetDays: e.currentTargetDays,
+          dayCounter: e.dayCounter,
+          petName: resolveRecordPetName(pets, petId),
+        });
+        // A window the trial outran stays on the panel, beside the choice to change. An
+        // ended or missing trial leaves the screen on the re-read below, panel and all,
+        // so its sentence is said once as an alert rather than painted where nobody is.
+        // On a contact the refusal has no panel to sit on (Keep going until is a picker, not
+        // *Extended*'s panel), so it is said as an alert there: a failed write is always said.
+        if (e.reason === 'not_forward' && !isContact) setExtendRefusal(line);
+        else Alert.alert('The trial didn’t change', line);
+        if (petId) await loadPlan(petId);
+        return;
+      }
+      const linkedHereNow = linkedNow || trialLinkedHere;
+      setExtendRefusal(null);
+      setExtendedTrial({
+        trialId: trial.id,
+        label: trial.foodLabel?.trim() || 'Diet trial',
+        // The same helper every reader uses for the same total, so the row and the trial
+        // screen name one day.
+        endDayKey: trialEndDayKey(trialStartDayKey(trial.startedAt), totalDays),
+        wasEndDayKey: trialEndDayKey(trialStartDayKey(trial.startedAt), trial.targetDurationDays),
+        linkedHere: linkedHereNow,
+      });
+      note({
+        key: 'trial',
+        title: `${trialMomentTitle(trial.foodLabel)} ${trialVerdictLabel('extended')}`,
+        note: linkedHereNow ? 'linked to this visit' : keepRefusedNote(keep) ?? 'still running',
+      });
+      if (petId) await loadPlan(petId);
+    } catch (err) {
+      sayFailed(err, 'extend trial');
     } finally {
       setBusyRow(null);
     }
@@ -664,34 +1143,120 @@ export default function AfterVisitScreen() {
     }
   }
 
-  async function handlePickNextVisit(day: Date) {
+  /**
+   * *Set* on the recheck row (§4.4 R2, AC 17; CUL-1150): the date the vet named, on the
+   * visit, and nothing else. NEVER a booking: every reader of `vet_appointments` (Home's
+   * strip, the reminder, "Did it happen?") takes a row there as an appointment someone
+   * made, and nobody has. *Book it* is the owner's own step.
+   */
+  async function handleSetNextVisit(day: Date) {
     if (busyRow || !petId) return;
     setBusyRow('next-visit');
     try {
-      const id = await ensureVisit();
-      const dayKey = localDateKey(day);
-      // BOTH: the visit says what the vet asked for, and the appointment is the thing
-      // Home and the reminder will read. The visit's own `next_visit_at` is what
-      // `derivePlanTags` renders as "Recheck set" and what seeds the next booking
-      // sheet, so writing only the appointment would leave the visit silent about
-      // its own plan.
-      await updateVisitDetails(id, { nextVisitAt: dayKey });
-      await bookVetAppointment({
-        petId,
-        // Local midnight — the no-time sentinel the booking sheet uses, because a
-        // vet who says "in six weeks" has not named an hour.
-        scheduledAt: new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, 0, 0, 0).toISOString(),
-        clinicName: fields.clinicName,
-        vetName: fields.vetName,
-        reason: 'recheck',
-      });
-      syncPendingVetAppointments().catch(console.error);
-      setNextVisitAt(dayKey);
-      note({ key: 'next-visit', title: `${formatVisitDate(dayKey)} · recheck`, note: 'booked' });
+      await writeNextVisit(day);
     } catch (err) {
       sayFailed(err, 'next visit');
     } finally {
       setBusyRow(null);
+    }
+  }
+
+  /** The one *Set* write, for the row and the sheet. Throws when it did not save. */
+  async function writeNextVisit(day: Date) {
+    const id = await ensureVisit();
+    // The form first: the booking read below is against the visit's date, and a date moved
+    // inside the debounce is not on the record yet (adversarial pass 2, QUIET).
+    await flushFields();
+    const dayKey = localDateKey(day);
+    // The one *Set* write and its push, shared with the saved visit's page.
+    await setVisitRecheck(id, dayKey);
+    if (recordRef.current) recordRef.current = { ...recordRef.current, next_visit_at: dayKey };
+    setNextVisitAt(dayKey);
+    note({ key: 'next-visit', title: `Recheck around ${formatVisitDate(dayKey)}`, note: 'not booked yet' });
+    await refreshRecheck();
+  }
+
+  // ── The recheck's sheet (CUL-2822, CV-06.1): change the date or clear it ──────────
+  const recheckRowRef = useRef<HostInstance | null>(null);
+
+  /** The row opens the sheet over what the RECORD holds, bookings included. */
+  async function openRecheckSheet() {
+    const id = visitIdRef.current;
+    const record = recordRef.current;
+    if (busyRow || sheet || !id || !record) return;
+    let bookings: NamedRecheckBooking[] | null = null;
+    try {
+      await flushFields();
+      const now = recordRef.current ?? record;
+      bookings = await readRecheckBookingsToName({ id, pet_id: now.pet_id, visited_at: now.visited_at });
+    } catch (err) {
+      // Unanswered is never "none": the sheet says a booking, if any, stays.
+      console.warn('[after-visit] recheck bookings read failed:', err);
+    }
+    setSheet({ kind: 'recheck', bookings });
+  }
+
+  function closeRecheckSheet() {
+    setSheet(null);
+    focusAccessibility(recheckRowRef.current);
+  }
+
+  /**
+   * What the record says about the recheck now, into every place this screen holds it:
+   * the row, the booking read, and the saved moment's line. Run after a clear and after
+   * its *Undo*, so a cleared recheck is not carried into "Saved" as a line (CV-06.2).
+   * `held` is the value the write just left, when known; `undefined` re-reads the record.
+   * A re-read that fails changes nothing here: only a known value is ever applied.
+   */
+  const syncRecheckFromRecord = useCallback(async (held?: string | null) => {
+    const id = visitIdRef.current;
+    if (!id) return;
+    let dayKey = held;
+    if (dayKey === undefined) {
+      try {
+        const detail = await readVetVisitDetail(id);
+        if (!detail) return;
+        dayKey = detail.visit.next_visit_at;
+      } catch (err) {
+        console.warn('[after-visit] recheck re-read failed:', err);
+        return;
+      }
+    }
+    const now = dayKey;
+    if (recordRef.current) recordRef.current = { ...recordRef.current, next_visit_at: now };
+    setNextVisitAt(now);
+    // The line says "not booked yet" only when the record's one booked read says so.
+    const booking = await refreshRecheck();
+    setLinked((prev) => {
+      const rest = prev.filter((l) => l.key !== 'next-visit');
+      return now
+        ? [...rest, { key: 'next-visit', title: `Recheck around ${formatVisitDate(now)}`, note: booking ? 'booked' : 'not booked yet' }]
+        : rest;
+    });
+  }, [refreshRecheck]);
+
+  /** *Clear the recheck*: null, with *Undo*. Never a booking (PM, 2026-12-01). */
+  async function clearRecheck() {
+    const id = visitIdRef.current;
+    if (!id) throw new Error('clearRecheck: no visit');
+    await flushFields();
+    await clearRecheckWithUndo(id, (held) => void syncRecheckFromRecord(held));
+  }
+
+  /** *Book it*: the one booking flow, seeded with the recheck's date. What was typed is
+   *  written first, because the visits list re-reads the record. */
+  async function handleBookRecheck() {
+    // A ref, not state: two taps in one tick would otherwise push two booking screens.
+    if (busyRow || !petId || !nextVisitAt || bookingRecheck.current) return;
+    bookingRecheck.current = true;
+    try {
+      await flushOnLeave();
+      router.push({
+        pathname: '/vet-visits',
+        params: { pet: petId, add: 'booked', reason: 'recheck', on: nextVisitAt },
+      });
+    } finally {
+      bookingRecheck.current = false;
     }
   }
 
@@ -721,7 +1286,9 @@ export default function AfterVisitScreen() {
     // `ensureVisit` means they can no longer create two visits — but the moment's
     // `linked` list is built from `note()` calls, and one that had not fired yet would
     // be missing from the list the owner is shown.
-    if (saving || busyRow || !petId) return;
+    // `channelBusy` too: a Save racing a chip flip could write "Talked about it" between the
+    // flip's retraction and its channel write (adversarial pass 1, B1c).
+    if (saving || busyRow || channelBusy || !petId) return;
     setSaving(true);
     try {
       // `ensureVisit` writes these same fields when it CREATES the row, so the update
@@ -733,49 +1300,44 @@ export default function AfterVisitScreen() {
       // create started by a plan action and still resolving did NOT see the fields as
       // they stand now, so skipping the update there would silently drop whatever the
       // owner typed between the two.
-      const existed = visitIdRef.current !== null || creatingVisit.current !== null;
       const id = await ensureVisit();
-      if (existed) {
-        await updateVisitDetails(id, {
-          visitedAt: localDateKey(fields.visitedAt),
-          clinicName: fields.clinicName,
-          vetName: fields.vetName,
-          reason: fields.reason,
-          notes: fields.notes,
-        });
-      }
-      // EN-9 (PR-35): each *Talked about it* is the owner's answer, dated by this visit and
-      // naming it (082 requires a visit source to name its visit). Written before the push
-      // so the visit's landing sends them on (`sendWhatWaitedOnVisits`); the queue holds each
-      // until the visit has landed. *Not this time* and *Later* write nothing (§3.2).
-      const visitedOn = localDateKey(fields.visitedAt);
-      // `note` is state, read by the moment below from this render's closure, so the lines
-      // written here are also carried into the moment directly.
-      const careLines: LinkedLine[] = [];
-      for (const c of answerableConcerns(homeConcerns, visitedOn)) {
-        if (concernAnswers[c.sign] !== 'talked' || answeredSigns.current.has(c.sign)) continue;
-        // Claimed BEFORE the await: a second Save in the same frame passes the `saving` state
-        // guard, and must not write the answer twice (code review). Released if the write fails.
-        answeredSigns.current.add(c.sign);
-        try {
-          await recordCareAnswer({
-            petId,
-            sign: c.sign,
-            source: tickedSigns.current.has(c.sign) ? 'at_vet_tick' : 'visit_answer',
-            anchorOn: visitedOn,
-            vetVisitId: id,
-          });
-        } catch (e) {
-          answeredSigns.current.delete(c.sign);
-          throw e;
-        }
-        const line: LinkedLine = { key: `care:${c.sign}`, title: c.title, note: 'talked about it' };
-        careLines.push(line);
-        note(line);
-      }
-      if (appointment && answeredSigns.current.size > 0) void clearCareVisitTicksFor(appointment.id);
+      // Only what changed since the record last moved: a create that began before the last
+      // edit is caught up, and a *Done* with no change writes nothing (R5, AC 16).
+      await flushFields();
+      // NO CARE ANSWER IS WRITTEN HERE (row 13, CUL-2825; the PM's ruling on CUL-2941). This
+      // screen is a call's, text's or email's now, and a contact answers no warning; *Talked
+      // about it* is given on the visit's own page, through `lib/visitConcernAnswer.ts`.
       syncPendingVetVisits().catch(console.error);
-      if (answeredSigns.current.size > 0) void pushCareAnswers();
+
+      // A contact the sheet just saved: its saved moment (C4, C5). The check is earned only
+      // when nothing is open for the pet; an unread Signal counts as open (C-12).
+      if (reopenId && justSaved && isContact && isRemoteChannel(recordChannel)) {
+        // Every pet the contact was about (*Also about*, B3), each read as open unless a
+        // CURRENT cache answered with no safety card (B2). See lib/vetContactMoment.
+        const alsoIds = (also ?? '').split(',').filter((id) => id && id !== petId);
+        const liveWarning = await contactHasOpenWarning([petId, ...alsoIds]);
+        setSummary(
+          describeContactSave({
+            petName: resolveRecordPetName(pets, petId),
+            alsoNames: alsoIds.map((id) => resolveRecordPetName(pets, id)),
+            channel: recordChannel,
+            liveWarning,
+            // Vet instructions R4 wires this when its row lands (whichever merges second).
+            watchedSign: false,
+            linked: linkedLinesAsOf(linked, localDateKey(new Date()), (day) => formatVisitDate(day)),
+          }),
+        );
+        commitVisit();
+        return;
+      }
+
+      // A reopen goes back to the visit with no saved moment (R5: the moment plays on the
+      // first save only). The date note above the field already said what a moved date does.
+      if (reopenId) {
+        if (router.canGoBack()) router.back();
+        else router.replace(`/vet-visits/${id}`);
+        return;
+      }
 
       // The moment's consequence lines are DERIVED from what the record now says,
       // not asserted: a visit logged behind one already on file changes neither the
@@ -792,7 +1354,7 @@ export default function AfterVisitScreen() {
           // As of the SAVE, so a course stopped before midnight and saved after it
           // names its day rather than saying "today" (CUL-1092).
           linked: linkedLinesAsOf(
-            [...linked.filter((l) => !careLines.some((c) => c.key === l.key)), ...careLines],
+            linked,
             localDateKey(new Date()),
             (day) => formatVisitDate(day),
           ),
@@ -811,12 +1373,96 @@ export default function AfterVisitScreen() {
     }
   }
 
-  async function handleRegimenAdded(regimen: Regimen) {
+  /** *What the vet sent* on a contact (CUL-2767, §4.3 item 1): Vet Files' own pickers, the
+   *  rows filed under the contact at insert, then the list re-read from the record. */
+  function handleAddContactDocument() {
+    if (busyRow || !petId) return;
+    const pick = (source: ContactDocumentSource) => void addContactDocument(source);
+    Alert.alert('What the vet sent', undefined, [
+      { text: 'Screenshots from Photos', onPress: () => pick('photo_library') },
+      ...(pdfAvailable ? [{ text: 'A PDF from Files', onPress: () => pick('files') }] : []),
+      { text: 'Take a photo', onPress: () => pick('camera') },
+      { text: 'Cancel', style: 'cancel' as const },
+    ]);
+  }
+
+  async function addContactDocument(source: ContactDocumentSource) {
+    if (busyRow || !petId) return;
+    setBusyRow('paperwork');
+    try {
+      const id = await ensureVisit();
+      const { groupId, skipped } = await captureContactDocuments(petId, id, source);
+      if (groupId) {
+        setPaperwork((prev) => (prev.includes(groupId) ? prev : [...prev, groupId]));
+        note({ key: 'paperwork', title: 'What the vet sent', note: 'in Vet Files' });
+        // The rows are filed; a failed re-read only leaves the list a step behind, and must not
+        // be said as a failed save. Several PDFs are several groups, so the list is the record's.
+        try {
+          const detail = await readVetVisitDetail(id);
+          if (detail) {
+            setContactDocs(detail.documents);
+            setPaperwork(detail.documents.map((d) => d.groupId));
+          }
+        } catch (e) {
+          console.warn('[after-visit] contact documents re-read failed:', e);
+        }
+      }
+      if (skipped) Alert.alert('Some files were skipped', skipped);
+    } catch (err) {
+      sayFailed(err, 'contact document');
+    } finally {
+      setBusyRow(null);
+    }
+  }
+
+  /**
+   * CUL-2835 (spec AC 19, R12): a saved visit's channel, from How did it go?. Phone, Text or
+   * Email turns the record into a contact and every exam reader stops counting it (PR-03). The
+   * way back is the contact's own Edit sheet. What was typed is written first.
+   *
+   * ANY ANSWER THE VISIT GAVE IS TAKEN BACK FIRST (R5, code review). "Talked about it at this
+   * visit" is no longer true of a phone call, and a contact never answers a warning, so the
+   * concern is raised again. Retractions only ever re-raise; if the channel write then fails the
+   * record stays an exam with its answers withdrawn, the louder of the two halves.
+   */
+  async function handleChannelChange(next: VisitChannel) {
+    const id = visitIdRef.current;
+    if (!id || channelBusy || busyRow || saving) return;
+    setChannelBusy(true);
+    try {
+      await flushFields();
+      if (isRemoteChannel(next)) {
+        const retracted = await retractVisitCareAnswers(id);
+        if (retracted.length > 0) {
+          void pushCareAnswers();
+          Alert.alert(
+            'Home will keep asking',
+            'A call, text or email doesn’t count as talking it over at a visit, so what Home was raising stays raised.',
+          );
+        }
+      }
+      await updateVisitDetails(id, { channel: next });
+      if (recordRef.current) recordRef.current = { ...recordRef.current, channel: next };
+      setRecordChannel(next);
+      syncPendingVetVisits().catch(console.error);
+    } catch (err) {
+      sayFailed(err, 'channel');
+    } finally {
+      setChannelBusy(false);
+    }
+  }
+
+  async function handleRegimenAdded(regimen: Regimen, visitLink: NewRecordVisitLink | null) {
     setSheet(null);
-    // ASKED OF THE RECORD, not asserted (CUL-825). `startRegimen` throws when the
-    // link is refused, so reaching here should mean the link landed — but "should"
-    // is the word this rule exists to delete, and a line claiming provenance the row
-    // does not hold would be the moment lying about where a prescription came from.
+    // CUL-3053: a start day this visit may not claim saves the course on its own, and
+    // the owner is told why (the line below then reads "started", from the record).
+    const notLinked = newRecordNotLinkedCopy(visitLink);
+    if (notLinked) Alert.alert(notLinked.title, notLinked.body);
+    // ASKED OF THE RECORD, not asserted (CUL-825). `startRegimen` throws for another
+    // pet's or a deleted visit, and since CUL-3053 saves the course unlinked when D3
+    // refuses the claim, so the link may or may not have landed. A line claiming
+    // provenance the row does not hold would be the moment lying about where a
+    // prescription came from.
     //
     // `readActiveCourses` rather than `loadPlan`, because adding a medication cannot
     // have changed the trial — and the list it returns is the one this row is about,
@@ -825,6 +1471,21 @@ export default function AfterVisitScreen() {
     if (!petId) return;
     const courses = await readActiveCourses(petId);
     const written = courses.find((c) => c.id === regimen.id);
+    // Only a course that carries the link is "started here": on a contact that set renders
+    // the inert "linked to this call" row, which a course D3 refused does not earn (CUL-3053).
+    if (written?.vetVisitId) setStartedHere((prev) => new Set([...prev, regimen.id]));
+    if (scopedReopen) {
+      // The new course names this visit, so it joins the reopened plan; nothing else does.
+      const own = ownCourses(courses);
+      setLinkedCourseIds(new Set(own.map((c) => c.id)));
+      setCourses((prev) => mergePlanCourses(prev, own, settledCourseIds.current));
+      note({
+        key: `course:${regimen.id}`,
+        title: `${regimen.drug_name} started`,
+        note: written?.vetVisitId ? 'linked to this visit' : 'started',
+      });
+      return;
+    }
     note({
       key: `course:${regimen.id}`,
       title: `${regimen.drug_name} started`,
@@ -835,8 +1496,13 @@ export default function AfterVisitScreen() {
     setCourses((prev) => mergePlanCourses(prev, courses, settledCourseIds.current));
   }
 
-  async function handleTrialStarted(trialId: string) {
+  async function handleTrialStarted(trialId: string, visitLink: NewRecordVisitLink | null) {
     setSheet(null);
+    // CUL-3053: as for a course above.
+    const notLinked = newRecordNotLinkedCopy(visitLink);
+    if (notLinked) Alert.alert(notLinked.title, notLinked.body);
+    // The switch is on the record now; nothing is held for the visit page to name.
+    if (visitIdRef.current) void forgetHeldSwitch(visitIdRef.current);
     setTrialVerdict((prev) => prev ?? 'keep');
     // Named from the record rather than from the sheet's form state, so the line says
     // what was written.
@@ -859,6 +1525,8 @@ export default function AfterVisitScreen() {
         label: trial.foodLabel?.trim() || 'Diet trial',
         // Day math through the ONE shared helper (B-421) — never re-derived here.
         dayLine: describeActiveTrial(trial).dayLine,
+        linkedHere: trialLinkedHere,
+        window: extendWindowOf(trial),
       }
     : null;
 
@@ -881,7 +1549,13 @@ export default function AfterVisitScreen() {
         <>
           <Header
             leading="back"
-            onLeadingPress={() => (router.canGoBack() ? router.back() : router.replace('/vet-visits'))}
+            onLeadingPress={async () => {
+              // Writes before it leaves, so the visit it returns to reads the new text (the
+              // blur's flush then finds nothing left to write). A no-op before the visit exists.
+              if (visitIdRef.current) await flushOnLeave();
+              if (router.canGoBack()) router.back();
+              else router.replace(reopenId ? `/vet-visits/${reopenId}` : '/vet-visits');
+            }}
           />
           {loading ? (
             <View style={styles.centre}>
@@ -907,11 +1581,15 @@ export default function AfterVisitScreen() {
               style={styles.fill}
               behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             >
-              <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+              <ScrollView
+                ref={scrollRef}
+                contentContainerStyle={styles.scroll}
+                showsVerticalScrollIndicator={false}
+              >
                 <AfterVisitBody
                   petName={petName}
                   fields={fields}
-                  onChangeField={(key, value) => setFields((prev) => ({ ...prev, [key]: value }))}
+                  onChangeField={changeField}
                   courses={courses}
                   courseVerdicts={courseVerdicts}
                   settledCourses={settledCourses}
@@ -921,28 +1599,70 @@ export default function AfterVisitScreen() {
                   trialVerdict={trialVerdict}
                   endedTrial={endedTrial}
                   onTrialVerdict={handleTrialVerdict}
+                  extendedTrial={extendedTrial}
+                  onExtendTrial={handleExtendTrial}
+                  extendRefusal={extendRefusal}
+                  onExtendChoiceChange={() => setExtendRefusal(null)}
                   onStartTrial={openTrialSheet}
                   // `returnTo=back`: food-capture otherwise ends in `dismissAll()`, which pops
                   // every root-stack screen above the tabs, this one included, and loses the
                   // unsaved form (the trial-foods precedent, B-625).
                   onAddFood={() => router.push('/food-capture?returnTo=back')}
                   nextVisitAt={nextVisitAt}
-                  onPickNextVisit={handlePickNextVisit}
+                  recheckBooking={recheckBooking}
+                  onSetNextVisit={handleSetNextVisit}
+                  onBookRecheck={handleBookRecheck}
+                  onOpenRecheck={() => void openRecheckSheet()}
+                  recheckRowRef={(node) => {
+                    recheckRowRef.current = node;
+                  }}
+                  savesAsTyped={visitId !== null}
                   paperworkCount={paperwork.length}
                   onAddPaperwork={handleAddPaperwork}
                   busyRow={busyRow}
                   saving={saving}
                   onSave={handleSave}
-                  homeConcerns={answerableConcerns(homeConcerns, localDateKey(fields.visitedAt))}
-                  concernAnswers={concernAnswers}
-                  onConcernAnswer={(c, answer) => setConcernAnswers((prev) => ({ ...prev, [c.sign]: answer }))}
+                  reopened={reopened}
+                  visitLabel={reopened ? visitLabel : null}
+                  linkedCourseIds={reopened ? linkedCourseIds : undefined}
+                  trialHeldElsewhere={trialHeldElsewhere}
+                  heldTrialLabel={heldTrialLabel}
+                  dateNote={
+                    reopened && anchors === true
+                      ? `Moving this date moves where ${petName}’s vet report starts.`
+                      : null
+                  }
+                  contact={
+                    isContact && isRemoteChannel(recordChannel)
+                      ? {
+                          eyebrow: contactAfterEyebrow(recordChannel, localDateKey(fields.visitedAt), fields.reason),
+                          documents: contactDocs,
+                          onOpenDocument: (groupId) => router.push(`/vet-document/${groupId}`),
+                          onAddDocument: handleAddContactDocument,
+                          noun: recordNoun(recordChannel),
+                          thisNoun: thisContact(recordChannel),
+                          leaveNote: contactLeaveNote(recordChannel),
+                          startedHereCourseIds: startedHere,
+                        }
+                      : null
+                  }
+                  channelChips={
+                    VISIT_CHANNEL_CHIPS_ON && contactsOn && reopened && recordChannel === 'in_clinic' && visitId
+                      ? { value: recordChannel, onChange: (c) => void handleChannelChange(c), busy: channelBusy || saving || !!busyRow }
+                      : null
+                  }
+                  onPlanLayout={(y) => {
+                    if (!scrollToPlan.current) return;
+                    scrollToPlan.current = false;
+                    scrollRef.current?.scrollTo({ y: Math.max(0, y - theme.space2), animated: !reducedMotionNow() });
+                  }}
                 />
               </ScrollView>
             </KeyboardAvoidingView>
           ) : loaded ? (
             <View style={styles.centre}>
               <ThemedText style={styles.missing}>
-                This appointment is no longer on the record.
+                {reopened ? 'This visit is no longer on the record.' : 'This appointment is no longer on the record.'}
               </ThemedText>
             </View>
           ) : null}
@@ -969,7 +1689,12 @@ export default function AfterVisitScreen() {
                   // course's provenance was settled when *Changed* was tapped. This
                   // used to say "linked to this visit" for every course, overwriting the
                   // honest line the verdict had just written.
-                  note: sheet.editing !== null && sheet.linkedNow ? 'linked to this visit' : 'still on it',
+                  note:
+                    sheet.editing === null
+                      ? 'still on it'
+                      : sheet.linkedNow
+                        ? 'linked to this visit'
+                        : sheet.refusedNote ?? 'still on it',
                 });
                 if (petId) void loadPlan(petId);
               }}
@@ -987,6 +1712,29 @@ export default function AfterVisitScreen() {
                 destructiveConfirm();
                 void applyTrialVerdict('ended', endOn, reason);
               }}
+            />
+          ) : null}
+          {sheet?.kind === 'recheck' ? (
+            <RecheckSheet
+              petName={petName}
+              nextVisitAt={nextVisitAt}
+              visitDay={localDateKey(fields.visitedAt)}
+              booked={recheckBooking !== null}
+              bookings={sheet.bookings}
+              onSet={writeNextVisit}
+              onBook={() => {
+                setSheet(null);
+                void handleBookRecheck();
+              }}
+              onClear={clearRecheck}
+              onOpenBooking={(appointmentId) => {
+                // A door out of a sheet dismisses the sheet first (C-14), then goes.
+                setSheet(null);
+                void flushOnLeave().then(() =>
+                  router.push(`/vet-visits/edit-appointment?appointment=${appointmentId}`),
+                );
+              }}
+              onClose={closeRecheckSheet}
             />
           ) : null}
           {sheet?.kind === 'trial' && petId ? (
@@ -1051,13 +1799,6 @@ function toRegimen(course: ActiveCourse): Regimen {
   };
 }
 
-/** The concerns a visit on `visitedOn` can be asked about: none whose answer could not be
- *  true for that day (a visit before the concern began, or before it came back). Re-derived
- *  from the date field, so moving the visit date moves the list with it. */
-function answerableConcerns(rows: readonly HomeConcernRow[], visitedOn: string): HomeConcernRow[] {
-  return rows.filter((r) => r.answerableFrom === null || visitedOn >= r.answerableFrom);
-}
-
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -1094,3 +1835,18 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 });
+
+/** The record's window for *Extended*'s panel, off the ONE shared day counter (B-421).
+ *  Null when `started_at` is unreadable: no counter, no floor, nothing honest to offer. */
+function extendWindowOf(trial: ActiveTrialSummary): ExtendWindow | null {
+  const progress = getDietTrialProgress(
+    { startedAt: trial.startedAt, targetDurationDays: trial.targetDurationDays },
+    Date.now(),
+  );
+  if (!progress) return null;
+  return {
+    startDayKey: trialStartDayKey(trial.startedAt),
+    currentTargetDays: trial.targetDurationDays,
+    dayCounter: progress.dayCounter,
+  };
+}

@@ -31,6 +31,7 @@ import {
   clockHourLabel,
   localHourBand,
   templateForFinding,
+  intakeMeetsCatFloor,
   validatePhrasing,
   hasBannedSignalVocabulary,
   curateFindings,
@@ -38,6 +39,7 @@ import {
   SYMPTOM_LABEL,
   VISIBLE_CARD_CAP,
 } from './phrasing.ts'
+import { detectIncidentRedFlags } from './detection.ts'
 import type {
   CorrelationFinding,
   IntakeDeclineFinding,
@@ -101,6 +103,12 @@ const intakeDecline = (over: Partial<IntakeDeclineFinding> = {}): IntakeDeclineF
   lastFullMealIso: '2026-06-10T08:00:00Z',
   ...over,
 })
+
+// CUL-3112: validatePhrasing refuses EVERY sentence on a fresh intake or correlation card (both are
+// template-only). A carried line still reaches the word screens, so a test that means "the
+// template clears the screens" reads it that way, as the corpus guard does.
+const throughScreens = <F extends Finding>(f: F): F =>
+  f.type === 'intake_decline' || f.type === 'food_symptom_correlation' ? { ...f, carriedFrom: '2026-06-01T00:00:00.000Z' } : f
 
 const reflection = (over: Partial<ReflectionFinding> = {}): ReflectionFinding => ({
   type: 'reflection',
@@ -287,7 +295,7 @@ Deno.test('templateCorrelation — early read is associational, named, calm', ()
   assert.ok(/tend(s|ed)? to follow/i.test(t), 'associational phrasing')
   assert.equal(CAUSAL.test(t), false, 'no causal language')
   assert.equal(t.includes('!'), false)
-  assert.ok(validatePhrasing(t, correlation({ tier: 'early' })), 'own template passes validation')
+  assert.ok(validatePhrasing(t, throughScreens(correlation({ tier: 'early' }))), 'own template clears the screens')
 })
 
 Deno.test('templateCorrelation — established cites the matched-days sample size', () => {
@@ -299,7 +307,7 @@ Deno.test('templateCorrelation — established cites the matched-days sample siz
   assert.ok(t.includes('itching'), 'plain-language derm symptom')
   assert.equal(CAUSAL.test(t), false)
   assert.equal(t.includes('!'), false)
-  assert.ok(validatePhrasing(t, correlation({ tier: 'established' })))
+  assert.ok(validatePhrasing(t, throughScreens(correlation({ tier: 'established' }))))
 })
 
 // ── templateCorrelation — the JOINT candidate (B-351 slice 6, D5) ───────────────
@@ -371,7 +379,7 @@ Deno.test('templateCorrelation — the joint sentence is non-causal, non-reassur
     assert.equal(t.includes('!'), false)
     // It must never reassure about a member it did not blame — there is no such member.
     assert.equal(/\b(fine|okay|all clear|nothing to worry|no concern)\b/i.test(t), false)
-    assert.ok(validatePhrasing(t, f), `${tier}: own template passes validation`)
+    assert.ok(validatePhrasing(t, throughScreens(f)), `${tier}: own template clears the screens`)
   }
 })
 
@@ -432,7 +440,7 @@ Deno.test('templateIntakeDecline — consecutive-low never reassures, points to 
   assert.equal(REASSURE.test(t), false, 'never reassures')
   assert.equal(DISMISSIVE.test(t), false, 'never frames as picky')
   assert.equal(t.includes('!'), false)
-  assert.ok(validatePhrasing(t, intakeDecline()))
+  assert.ok(validatePhrasing(t, throughScreens(intakeDecline())))
 })
 
 Deno.test('templateIntakeDecline — single feline day reads "today"', () => {
@@ -450,7 +458,7 @@ Deno.test('templateIntakeDecline — refused-normal-food names the food, never r
   assert.equal(REASSURE.test(t), false)
   assert.equal(DISMISSIVE.test(t), false)
   assert.equal(t.includes('!'), false)
-  assert.ok(validatePhrasing(t, intakeDecline({ trigger: 'refused_normal_food' })))
+  assert.ok(validatePhrasing(t, throughScreens(intakeDecline({ trigger: 'refused_normal_food' }))))
 })
 
 // clinical-guardrails Pattern 8: the never-reassure invariant is a TEST, scanning
@@ -540,8 +548,8 @@ Deno.test('validatePhrasing — rejects causal claims on a correlation', () => {
   }
 })
 
-Deno.test('validatePhrasing — accepts associational correlation copy', () => {
-  assert.ok(validatePhrasing("Pixel's vomiting has tended to follow meals with chicken.", correlation()))
+Deno.test('validatePhrasing — the causal screen passes associational copy (read on a carried line)', () => {
+  assert.ok(validatePhrasing("Pixel's vomiting has tended to follow meals with chicken.", throughScreens(correlation())))
 })
 
 Deno.test('validatePhrasing — rejects reassurance / "picky" on a safety finding', () => {
@@ -601,7 +609,7 @@ Deno.test('validatePhrasing — accepts a valid calm safety sentence', () => {
   assert.ok(
     validatePhrasing(
       'Pixel has eaten less than usual the last two days — worth keeping an eye on, and a word with your vet if it carries on.',
-      intakeDecline(),
+      throughScreens(intakeDecline()),
     ),
   )
 })
@@ -1246,7 +1254,7 @@ Deno.test('templateIncidentRedFlag — names the visible flag, routes to the vet
   assert.ok(t.includes('vomiting'), 'plain-language incident word, not the enum')
   assert.ok(/possible foreign material/i.test(t), 'names what the photo showed')
   assert.ok(/A photo you logged/i.test(t), 'attributes it to the owner-logged photo, singular')
-  assert.ok(/call to your vet/i.test(t), 'escalates — routes to the vet')
+  assert.ok(/call your vet today/i.test(t), 'escalates — the floor routes to the vet (CUL-2668)')
   assert.ok(/not a diagnosis/i.test(t), 'descriptive disclaimer')
   assert.equal(CAUSAL.test(t), false, 'a visible finding is not a cause')
   assert.equal(REASSURE.test(t), false, 'never reassures')
@@ -1268,7 +1276,7 @@ Deno.test('templateIncidentRedFlag — B-364: a STOOL flag reads the NEUTRAL "st
   assert.ok(/Mochi's stool/i.test(t), 'neutral stool noun')
   assert.equal(/loose stool/i.test(t), false, 'never asserts consistency on a safety card (formed stool can bleed)')
   assert.ok(/possible blood/i.test(t))
-  assert.ok(/call to your vet/i.test(t), 'escalates')
+  assert.ok(/call your vet today/i.test(t), 'escalates (the floor, CUL-2668)')
   assert.ok(/not a diagnosis/i.test(t))
   assert.ok(validatePhrasing(t, incidentRedFlag({ incidentType: 'stool', flags: ['blood'] })))
 })
@@ -1323,7 +1331,7 @@ Deno.test('templateForFinding — dispatches by type', () => {
   assert.ok(/we could time/.test(templateForFinding(postprandial(), 'Nyx')))
   assert.ok(/in the trial's/.test(templateForFinding(trialResponse(), 'Nyx')))
   assert.ok(/between 4am and 8am/.test(templateForFinding(timeofday(), 'Nyx')))
-  assert.ok(/call to your vet/i.test(templateForFinding(incidentRedFlag(), 'Nyx')))
+  assert.ok(/call your vet today/i.test(templateForFinding(incidentRedFlag(), 'Nyx')))
 })
 
 // ── SR-4 (B-721 §3.3): the falling-comparison density gate in templateReflection ──
@@ -1480,7 +1488,7 @@ Deno.test('every template — no banned glyph/percentage vocabulary, any type (f
   for (const f of findings) {
     const t = templateForFinding(f, 'Nyx')
     assert.equal(hasBannedSignalVocabulary(t), false, `banned vocab in ${f.type}: ${t}`)
-    assert.ok(validatePhrasing(t, f), `${f.type} template must pass its own validation: ${t}`)
+    assert.ok(validatePhrasing(t, throughScreens(f)), `${f.type} template must clear its own screens: ${t}`)
   }
 })
 
@@ -1565,4 +1573,146 @@ Deno.test('CUL-1195 — timing_story sentence carries the long band’s refused-
   assert.ok(t.includes('3 of the long-after ones followed a refused meal'), t)
   assert.ok(validatePhrasing(t, withRefusal), t)
   assert.ok(!/refus/i.test(templateTimingStory(timingStory({ long: { ...base.long, afterRefusalCount: 0 } }), 'Nyx')))
+})
+
+// ── CUL-2232: the red flag sentence names the OWNER'S day (C-29: a zone west of UTC) ─────────
+// The live case: Nyx vomited at 19:40 CDT on Oct 27, which is 00:40 UTC on Oct 28. The stored
+// sentence is what Ask relays word for word, so it must say October 27.
+const CHICAGO_EVENING_VOMIT = '2026-10-28T00:40:00.000Z' // Oct 27, 19:40 CDT
+const chicagoRedFlags = (timezone: string | undefined, call?: 'call_today' | 'call_now') =>
+  detectIncidentRedFlags({
+    pet: { name: 'Nyx', species: 'cat', dietTrialActive: false },
+    symptomEvents: [],
+    mealEvents: [],
+    now: '2026-10-28T01:15:00.000Z',
+    timezone,
+    incidentAnalyses: [{
+      eventId: 'e-1',
+      incidentType: 'vomit',
+      occurredAt: CHICAGO_EVENING_VOMIT,
+      bloodPresent: call ? null : 'fresh_red',
+      stoolBloodPresent: null,
+      foreignMaterialPresent: null,
+      ...(call ? { call } : {}),
+    }],
+  })
+
+Deno.test('CUL-2232 — an evening vomit in Chicago is dated Oct 27 in the stored sentence, call-only and photo cards alike', () => {
+  const [callOnly] = chicagoRedFlags('America/Chicago', 'call_today')
+  assert.equal(callOnly.callOnly, true)
+  assert.equal(callOnly.tierLocalDay, '2026-10-27')
+  const t = templateIncidentRedFlag(callOnly, 'Nyx')
+  assert.ok(t.startsWith("The read of Nyx's vomit on October 27 says to call your vet today."), t)
+  assert.ok(!/October 28/.test(t), t)
+
+  const [photo] = chicagoRedFlags('America/Chicago')
+  assert.equal(photo.mostRecentFlaggedLocalDay, '2026-10-27')
+  const p = templateIncidentRedFlag(photo, 'Nyx')
+  assert.ok(/showed possible blood, on October 27/.test(p), p)
+  assert.ok(!/October 28/.test(p), p)
+  // The ask is the same words, only the date moved (Dr. Chen).
+  assert.equal(p.replace('October 27', 'X'), templateIncidentRedFlag({ ...photo, mostRecentFlaggedLocalDay: undefined }, 'Nyx').replace('October 28', 'X'))
+})
+
+Deno.test('CUL-2232 — no stored zone (or an invalid one) keeps the UTC day and stamps nothing', () => {
+  for (const tz of [undefined, 'Not/AZone']) {
+    const [f] = chicagoRedFlags(tz, 'call_today')
+    assert.equal(f.tierLocalDay, undefined)
+    assert.equal(f.mostRecentFlaggedLocalDay, undefined)
+    assert.ok(templateIncidentRedFlag(f, 'Nyx').includes('on October 28 says'))
+  }
+})
+
+Deno.test('CUL-2232 — a separate call read and a later call today are dated by their own local days', () => {
+  const t = templateIncidentRedFlag(
+    incidentRedFlag({
+      flags: ['blood'],
+      mostRecentFlaggedIso: '2026-10-26T15:00:00.000Z',
+      mostRecentFlaggedLocalDay: '2026-10-26',
+      tier: 'call_now',
+      tierIso: '2026-10-27T03:00:00.000Z',
+      tierLocalDay: '2026-10-26',
+      laterCallTodayIso: '2026-10-28T00:40:00.000Z',
+      laterCallTodayLocalDay: '2026-10-27',
+    }),
+    'Nyx',
+  )
+  assert.ok(t.includes('on October 26. A read on October 26 says to'), t)
+  assert.ok(t.includes('A later read, on October 27, says to'), t)
+  // A malformed stamp (a row the owner can write) falls back to the UTC instant, never prints junk.
+  const junk = templateIncidentRedFlag(incidentRedFlag({ mostRecentFlaggedLocalDay: 'soon' }), 'Nyx')
+  assert.ok(junk.includes('on May 28'), junk)
+  for (const bad of ['2026-13-01', '2026-02-30']) {
+    const t = templateIncidentRedFlag(incidentRedFlag({ mostRecentFlaggedLocalDay: bad }), 'Nyx')
+    assert.ok(t.includes('on May 28'), t)
+  }
+})
+
+// ── CUL-3112 — the eating and food-pattern cards are template-only (PM ruling (a), 2026-12-11) ──
+// Every sentence below was ACCEPTED by validatePhrasing on main at 12d885f69: the dismissive screen
+// was three words, the correlation card ran only the causal screen, and no screen could check the
+// food or a count against the finding. Each card is set below its floor (a dog; a cat with a good
+// meal in the day), so nothing but the CUL-3112 backstop refuses these.
+
+const lowDog = intakeDecline({ species: 'dog', daysBelowBaseline: 2, noGoodMeal24h: false })
+const refusingCat = intakeDecline({ trigger: 'refused_normal_food', refusedFoodLabel: 'her salmon pate', species: 'cat', noGoodMeal24h: false })
+const beef = correlation({ tier: 'established', protein: 'beef', proteins: ['beef'], matchedPairs: 4, symptomEventCount: 4 })
+
+Deno.test('CUL-3112 premise: the cards sit below every earlier template-only rule', () => {
+  for (const f of [lowDog, refusingCat]) {
+    assert.equal(intakeMeetsCatFloor(f), false)
+    assert.equal(f.allRefused === true, false)
+    assert.equal(f.refusedThenVomited, undefined)
+    assert.notEqual(f.trigger, 'sustained_refusal')
+  }
+  assert.equal(beef.jointCandidate, false)
+})
+
+Deno.test('CUL-3112: no softened sentence reaches the non-urgent eating-less card', () => {
+  for (const t of [
+    'Miso may just be choosy about her food lately, worth a word with your vet.',
+    'Miso is a selective eater having an off spell over the last two days.',
+    'Miso has eaten less over two days, which is common and usually passes on its own.',
+    'Miso is likely just bored of her food after eating less the last two days.',
+    'Miso eating a bit less is rarely anything to be concerned about.',
+    'Miso has eaten less over two days, a normal dip for a pet her age.',
+    'Miso has eaten less the last five days.',
+  ]) {
+    assert.equal(validatePhrasing(t, lowDog), false, t)
+  }
+})
+
+Deno.test('CUL-3112: the refusing cat gets no "choosy" card beside her call', () => {
+  const t = 'Miso turned down her salmon pate; she may just be choosy about it, which is common and usually passes on its own.'
+  assert.equal(validatePhrasing(t, refusingCat), false)
+})
+
+Deno.test('CUL-3112: the single-food card takes no wrong food, wrong count, advice or reassurance', () => {
+  for (const t of [
+    "Pixel's vomiting has tended to follow meals with chicken across 4 matched days.",
+    "Pixel's vomiting came before 9 of his 12 vomiting episodes after beef.",
+    'Beef appears to be the culprit, try switching foods.',
+    "Pixel's vomiting has tended to follow beef, usually nothing to worry about.",
+  ]) {
+    assert.equal(validatePhrasing(t, beef), false, t)
+  }
+})
+
+Deno.test('CUL-3112: what the owner sees instead is the template, which names the finding\'s food and counts', () => {
+  const food = templateForFinding(beef, 'Pixel')
+  assert.ok(food.includes('beef') && !food.includes('chicken'), food)
+  assert.ok(food.includes('4 matched days'), food)
+  const eat = templateForFinding(lowDog, 'Miso')
+  assert.ok(eat.includes('the last two days') && /vet/.test(eat), eat)
+  assert.equal(DISMISSIVE.test(eat) || REASSURE.test(eat), false, eat)
+  const refused = templateForFinding(refusingCat, 'Miso')
+  assert.ok(refused.includes('her salmon pate') && /vet/.test(refused), refused)
+})
+
+Deno.test('CUL-3112: the shell routes every intake and every correlation card to its template (by source)', () => {
+  // phraseFinding is not exported; its routing is the first line of defence, validatePhrasing the backstop.
+  const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url))
+  const fn = src.slice(src.indexOf('async function phraseFinding('), src.indexOf("Deno.env.get('ANTHROPIC_API_KEY')"))
+  assert.match(fn, /\|\|\s*(?:\/\/[^\n]*\n\s*)*finding\.type === 'intake_decline'\s*\)\s*\{\s*return fallback/)
+  assert.match(fn, /if \(finding\.type === 'food_symptom_correlation'\) \{\s*return fallback/)
 })

@@ -71,7 +71,8 @@ describe('upgrading past migrations 066 / 068 (CUL-1459)', () => {
     }
     const first = await launch(d);
     expect(new Set(first.filter((u) => u.rehydrate).map((u) => u.table))).toEqual(
-      new Set(['diet_trials', 'medications']),
+      // CUL-3118's marker re-pulls the doses once on every phone, this one included.
+      new Set(['diet_trials', 'medications', 'medication_administrations']),
     );
     expect(watermark(d, 'diet_trials')).toBeUndefined();
     expect(watermark(d, 'medications')).toBeUndefined();
@@ -98,7 +99,9 @@ describe('upgrading past migrations 066 / 068 (CUL-1459)', () => {
     insert('already-known-here', 1, '2026-09-01T00:00:00Z');
     // The server's values for each row: the window was moved at the vet's direction, at a visit.
     for (const id of ['pulled-by-old-build', 'pending-local-edit', 'already-known-here']) {
-      d.prepare(m![1]).run(56, '2026-09-17T10:00:00Z', 1, 'visit-1', id);
+      // The last parameter is the local version the fill gate read (CUL-2821). The three after
+      // the link are CUL-3037's origin fill (the link again, the server's link, its origin).
+      d.prepare(m![1]).run(56, '2026-09-17T10:00:00Z', 1, 'visit-1', 'visit-1', 'visit-1', null, id, '2026-09-20T00:00:00Z');
     }
     const row = (id: string) =>
       d.prepare(
@@ -117,7 +120,7 @@ describe('upgrading past migrations 066 / 068 (CUL-1459)', () => {
   it("hydrate fills a course's NULL visit link from the server on a synced row only (the statement from lib/sync.ts, run)", async () => {
     const d = preUpgradeDb();
     await launch(d);
-    const m = syncSource().match(/`(UPDATE medications SET vet_visit_id = \?[\s\S]*?AND synced = 1)`/);
+    const m = syncSource().match(/`(UPDATE medications SET vet_visit_id = COALESCE[\s\S]*?AND synced = 1)`/);
     expect(m).not.toBeNull();
     const insert = (id: string, synced: number, visit: string | null) =>
       d.prepare(
@@ -128,7 +131,8 @@ describe('upgrading past migrations 066 / 068 (CUL-1459)', () => {
     insert('pending-local-edit', 0, null);
     insert('linked-here-first', 1, 'visit-local');
     for (const id of ['pulled-by-old-build', 'pending-local-edit', 'linked-here-first']) {
-      d.prepare(m![1]).run('visit-1', id);
+      // CUL-3037: (link, link, server link, origin) in SET, then (id, server link, version).
+      d.prepare(m![1]).run('visit-1', 'visit-1', 'visit-1', null, id, 'visit-1', '2026-09-20T00:00:00Z');
     }
     const visit = (id: string) =>
       (d.prepare('SELECT vet_visit_id AS visit FROM medications WHERE id = ?').get(id) as { visit: string | null }).visit;

@@ -51,7 +51,7 @@ import {
   type SignalPayload,
 } from '../../generate-signal/pipeline.ts'
 import { ENGINE_KEYS, SIGNAL_DECORATING_KEYS, SIGNAL_ENGINE_KEYS, type EngineFlags } from '../engineFlags.ts'
-import { EN11_CONFIG, type DetectionConfig, type WeightLaneInput } from '../../generate-signal/detection.ts'
+import { EN11_CONFIG, type DetectionConfig, type Finding, type WeightLaneInput } from '../../generate-signal/detection.ts'
 import { hasBannedSignalVocabulary, templateForFinding, validatePhrasing } from '../../generate-signal/phrasing.ts'
 import { EN10_CONTEXT_STEP, type CareContextFacts, type CareContextStep } from '../../generate-signal/careContext.ts'
 import { careStateOf, concernSignOf, EN9_CARE_STATE_STEP, type CareStateStep } from '../../generate-signal/careState.ts'
@@ -61,6 +61,10 @@ import {
   POPULATED_CARE_CONTEXT_FACTS,
   POPULATED_CARE_RECORD,
   SIGNAL_PIPELINE_CORPUS,
+  SUMMARY_COURSE_CAP_CASE,
+  SUMMARY_COURSE_CAP_ID,
+  SUMMARY_COURSE_CASE,
+  SUMMARY_COURSE_ID,
   type SignalPipelineCase,
 } from './signalPipeline.corpus.ts'
 
@@ -164,6 +168,7 @@ const EN10 = 'engines_v3_en10'
 const EN9 = 'engines_v3_en9'
 const EN8 = 'engines_v3_en8'
 const EN5 = 'engines_v3_en5'
+const VISIT_ORIGIN = 'engines_v3_visit_origin'
 // EN-10's guards hold EN-9 off: EN-9 reads the same facts and has its own guard (c-en9), so a
 // state with it on would compare two steps at once.
 const NO_EN9 = Object.entries(FLAG_STATES).map(([l, f]) => [l, { ...f, on: f.on.filter((k) => k !== EN9) }] as const)
@@ -178,7 +183,7 @@ Deno.test('(c) tripwire: the Signal keys are exactly the ones with an absence gu
   // tests (the row changes only by its field); a new one needs its own absence guard beside
   // them, and a key that changes what is detected goes in SIGNAL_ENGINE_KEYS instead.
   assertEquals([...SIGNAL_DECORATING_KEYS], [EN10], 'a new decorating key needs its own absence guard beside (c)')
-  assertEquals([...SIGNAL_ENGINE_KEYS], [EN5, EN8, EN9, EN11], 'a Signal key that changes a sentence or a rank needs its own absence guard beside (c-en5) / (c-en8) / (c-en9) / (c-en11)')
+  assertEquals([...SIGNAL_ENGINE_KEYS], [EN5, EN8, EN9, EN11, VISIT_ORIGIN], 'a Signal key that changes a sentence or a rank needs its own absence guard beside (c-en5) / (c-en8) / (c-en9) / (c-en11) / (c-visit-origin)')
   assertStrictEquals(ON_STATES.length >= 2 && OFF_STATES.length >= 3, true, 'the flag states lost a side')
 })
 
@@ -268,6 +273,108 @@ const THROWING_CONFIG = new Proxy({} as DetectionConfig, {
 const EN11 = 'engines_v3_en11'
 const EN11_OFF_STATES = Object.entries(FLAG_STATES).filter(([, f]) => !f.on.includes(EN11))
 const EN11_ON_STATES = Object.entries(FLAG_STATES).filter(([, f]) => f.on.includes(EN11))
+
+// ── (c-visit-origin) Visit summary PR-15 (CUL-3036): the S4 split (CUL-3054) ─────────────
+// A course a summary made with no dose logged builds no confounder window under the key, and is
+// still every care step's course. The absence the flag-off run must equal is the feature's: no
+// row marked, no dose credit handed in. An EMPTY credit is what would exclude the course were the
+// gate open, so it is the input that makes a leak visible.
+const VO_OFF_STATES = Object.entries(FLAG_STATES).filter(([, f]) => !f.on.includes(VISIT_ORIGIN))
+const VO_ON_STATES = Object.entries(FLAG_STATES).filter(([, f]) => f.on.includes(VISIT_ORIGIN))
+const unmarked = (c: SignalPipelineCase): SignalPipelineCase => ({
+  ...c,
+  rows: { ...c.rows, regimens: c.rows.regimens.map(({ visit_origin: _gone, ...r }) => r) },
+})
+const withCredit = (c: SignalPipelineCase, flags: EngineFlags, credit: ReadonlySet<string> | null, step: CareContextStep = EN10_CONTEXT_STEP, facts: CareContextFacts | null = null) =>
+  runSignalPipeline(
+    { rows: c.rows, incompletePulls: [], prior: c.prior, priorReadFailed: false, nowMs: Date.parse(c.nowIso), engineFlags: flags, careRecord: EMPTY_CARE_RECORD, careContextFacts: facts, weightFacts: null, courseDoseCredit: credit },
+    step,
+  )
+const summaryCase = (name: string) => SIGNAL_PIPELINE_CORPUS.find((c) => c.name === name)!
+const beefTier = (r: ReturnType<typeof runSignalPipeline>) => {
+  const f = r.findings.find((x) => x.finding.type === 'food_symptom_correlation')
+  return f ? (f.finding as { tier?: string }).tier ?? null : null
+}
+
+Deno.test('(c-visit-origin) flag off: the row is the one with no course marked and no dose credit read', () => {
+  assertStrictEquals(VO_ON_STATES.length >= 2 && VO_OFF_STATES.length >= 3, true, 'the flag states lost a side')
+  let marked = 0
+  for (const c of SIGNAL_PIPELINE_CORPUS) {
+    if (c.rows.regimens.some((r) => r.visit_origin === 'summary_made')) marked++
+    for (const [label, flags] of VO_OFF_STATES) {
+      assertEquals(withCredit(c, flags, new Set()), run(unmarked(c), flags), `${c.name}: ${label}`)
+    }
+  }
+  // Non-vacuity: the corpus holds courses the gate would exclude, so equality above is a claim.
+  assertStrictEquals(marked >= 2, true, `only ${marked} cases carry a summary course`)
+})
+
+Deno.test('(c-visit-origin) the gate opens: under the key a dose-less summary course stops suppressing a correlation', () => {
+  const c = summaryCase(SUMMARY_COURSE_CASE)
+  const off = run(c, OFF)
+  assertStrictEquals(off.findings.some((r) => r.finding.type === 'food_symptom_correlation'), false, 'premise: flag off the course suppresses beef')
+  for (const [label, flags] of VO_ON_STATES.filter(([, f]) => !f.on.includes(EN11))) {
+    const on = withCredit(c, flags, new Set())
+    assertStrictEquals(on.findings.some((r) => r.finding.type === 'food_symptom_correlation'), true, `${label}: beef did not surface`)
+    assertStrictEquals(on.input.medicationWindows?.length ?? 0, 0, `${label}: the course still built a window`)
+  }
+})
+
+Deno.test('(c-visit-origin) the gate opens on the tier cap: a dose-less summary course no longer caps Established', () => {
+  const c = summaryCase(SUMMARY_COURSE_CAP_CASE)
+  assertEquals(beefTier(run(c, OFF)), 'early', 'premise: flag off the concordant course caps beef at Early')
+  assertEquals(beefTier(withCredit(c, { on: [VISIT_ORIGIN], readOk: true }, new Set())), 'established')
+})
+
+Deno.test('(c-visit-origin) a dose logged against the course, or a dose read that did not answer, keeps it a confounder', () => {
+  const ON: EngineFlags = { on: [VISIT_ORIGIN], readOk: true }
+  for (const [name, id] of [[SUMMARY_COURSE_CASE, SUMMARY_COURSE_ID], [SUMMARY_COURSE_CAP_CASE, SUMMARY_COURSE_CAP_ID]]) {
+    const c = summaryCase(name)
+    assertEquals(withCredit(c, ON, new Set([id])), run(unmarked(c), ON), `${name}: dosed`)
+    assertEquals(withCredit(c, ON, null), run(unmarked(c), ON), `${name}: the read did not answer`)
+  }
+})
+
+Deno.test('(c-visit-origin) only summary_made is excluded: a course added from a summary confounds as before', () => {
+  const ON: EngineFlags = { on: [VISIT_ORIGIN], readOk: true }
+  for (const name of [SUMMARY_COURSE_CASE, SUMMARY_COURSE_CAP_CASE]) {
+    const c = summaryCase(name)
+    const added: SignalPipelineCase = { ...c, rows: { ...c.rows, regimens: c.rows.regimens.map((r) => ({ ...r, visit_origin: 'summary_added' })) } }
+    assertEquals(withCredit(added, ON, new Set()), run(unmarked(c), ON), name)
+  }
+})
+
+Deno.test('(c-visit-origin) the course stays every care step\'s course: zero withholding and masking still see it', () => {
+  // The S4 split's other half. EN-10's lines (and EN-9's care state, which reads the same
+  // `regimenRows`) withhold a zero while a masking course could be on board; the excluded course
+  // must still reach them. A spy step records the courses it is handed.
+  const c = summaryCase(SUMMARY_COURSE_CASE)
+  const seen: string[][] = []
+  const spy: CareContextStep = (findings, args) => {
+    seen.push(args.courses.map((k) => k.drugLabel))
+    return findings
+  }
+  withCredit(c, { on: [VISIT_ORIGIN, EN10], readOk: true }, new Set(), spy, POPULATED_CARE_CONTEXT_FACTS)
+  assertStrictEquals(seen.length, 1, 'the context step ran')
+  assertEquals(seen[0], ['Motozol'], 'the dose-less summary course reaches the zero-withholding step')
+})
+
+Deno.test('(c-visit-origin) the course stays the care state\'s course too (EN-9 masking)', () => {
+  const c = summaryCase(SUMMARY_COURSE_CASE)
+  const seen: string[][] = []
+  const spy: CareStateStep = (findings, args) => {
+    seen.push(args.courses.map((k) => k.drugLabel))
+    return findings
+  }
+  runSignalPipeline(
+    { rows: c.rows, incompletePulls: [], prior: c.prior, priorReadFailed: false, nowMs: Date.parse(c.nowIso), engineFlags: { on: [VISIT_ORIGIN, EN9], readOk: true }, careRecord: EMPTY_CARE_RECORD, careContextFacts: POPULATED_CARE_CONTEXT_FACTS, weightFacts: null, courseDoseCredit: new Set() },
+    EN10_CONTEXT_STEP,
+    EN11_CONFIG,
+    spy,
+  )
+  assertStrictEquals(seen.length, 1, 'the care-state step ran')
+  assertEquals(seen[0], ['Motozol'], 'the dose-less summary course reaches the masking step')
+})
 
 Deno.test('(c-en11) flag off never reads EN-11\'s config: the row is the one with it absent', () => {
   assertStrictEquals(EN11_ON_STATES.length >= 2 && EN11_OFF_STATES.length >= 3, true, 'the flag states lost a side')
@@ -412,7 +519,7 @@ Deno.test('(c-en9) AC-3: with every concern answered, every escalation keeps its
       ...EMPTY_CARE_RECORD,
       acknowledgements: signs.map((sign, i) => ({
         id: `ack-${i}`, sign, source: 'my_vet_knows' as const, anchorOn: new Date(nowMs - 86_400_000).toISOString().slice(0, 10),
-        createdAt: new Date(nowMs - 86_400_000).toISOString(), retracts: null, trial: null, course: null,
+        createdAt: new Date(nowMs - 86_400_000).toISOString(), retracts: null, trial: null, course: null, visit: null,
       })),
     }
     const on = run(c, ON, record, [], POPULATED_CARE_CONTEXT_FACTS)
@@ -456,7 +563,7 @@ Deno.test('(c-en9) CUL-1538: the summary says what a watched card says, and stil
       ...EMPTY_CARE_RECORD,
       acknowledgements: signs.map((sign, i) => ({
         id: `ack-${i}`, sign, source: 'my_vet_knows' as const, anchorOn: new Date(nowMs - 86_400_000).toISOString().slice(0, 10),
-        createdAt: new Date(nowMs - 86_400_000).toISOString(), retracts: null, trial: null, course: null,
+        createdAt: new Date(nowMs - 86_400_000).toISOString(), retracts: null, trial: null, course: null, visit: null,
       })),
     }
     const result = run(c, ON, record, [], POPULATED_CARE_CONTEXT_FACTS)
@@ -496,7 +603,7 @@ Deno.test('(c-en9) CUL-1663: an unreadable prior row lapses every answer written
       ...EMPTY_CARE_RECORD,
       acknowledgements: signs.map((sign, i) => ({
         id: `ack-${i}`, sign, source: 'my_vet_knows' as const, anchorOn: new Date(nowMs - 86_400_000).toISOString().slice(0, 10),
-        createdAt: new Date(nowMs - 86_400_000).toISOString(), retracts: null, trial: null, course: null,
+        createdAt: new Date(nowMs - 86_400_000).toISOString(), retracts: null, trial: null, course: null, visit: null,
       })),
     }
     const failed = run(c, ON, record, [], POPULATED_CARE_CONTEXT_FACTS, EN10_CONTEXT_STEP, EN11_CONFIG, EN9_CARE_STATE_STEP, null, true)
@@ -541,7 +648,7 @@ Deno.test('(c-en9) CUL-1667: a missing prior row beside an answer lapses exactly
       ...EMPTY_CARE_RECORD,
       acknowledgements: signs.map((sign, i) => ({
         id: `ack-${i}`, sign, source: 'my_vet_knows' as const, anchorOn: new Date(nowMs - 86_400_000).toISOString().slice(0, 10),
-        createdAt: new Date(nowMs - 86_400_000).toISOString(), retracts: null, trial: null, course: null,
+        createdAt: new Date(nowMs - 86_400_000).toISOString(), retracts: null, trial: null, course: null, visit: null,
       })),
     }
     const missing = run(c, ON, record, [], POPULATED_CARE_CONTEXT_FACTS, EN10_CONTEXT_STEP, EN11_CONFIG, EN9_CARE_STATE_STEP, null, false)
@@ -632,6 +739,112 @@ Deno.test('(c-en9) CUL-1600: a run that skips the step keeps the prior marker on
     }
   }
   assertStrictEquals(stamped >= 4 && reproduced >= 2, true, `only ${stamped} stamped (${reproduced} reproduced): the test checks too little`)
+})
+
+Deno.test('(c-en9) CUL-2662: an answer survives a run that skipped the step (A → incomplete B → full C)', () => {
+  // Nyx, 2026-10-28: answers live at A; B's read was incomplete (unsent phone entries), so the step
+  // skipped and B held the concerns with no care fact; C, the next full read, lapsed every answer.
+  // Ruled A (2026-11-07): B stamps a carry and C keeps the answers. Controls: without the carry C
+  // lapses (the test bites), a lapse from before B stays lapsed, B's own unreadable prior stamps
+  // nothing, a carried card never carries one, and flag off writes no field.
+  const ON: EngineFlags = { on: [EN9], readOk: true }
+  let kept = 0
+  let carriedSeen = 0
+  let mixed = 0
+  for (const c0 of SIGNAL_PIPELINE_CORPUS) {
+    const c = { ...c0, prior: null }
+    const signs = [...new Set(run(c, OFF).findings.map((r) => concernSignOf(r.finding)).filter((s): s is NonNullable<typeof s> => s !== null))]
+    if (signs.length === 0) continue
+    const nowMs = Date.parse(c.nowIso)
+    const record: CareRecord = {
+      ...EMPTY_CARE_RECORD,
+      acknowledgements: signs.map((sign, i) => ({
+        id: `ack-${i}`, sign, source: 'my_vet_knows' as const, anchorOn: new Date(nowMs - 86_400_000).toISOString().slice(0, 10),
+        createdAt: new Date(nowMs - 86_400_000).toISOString(), retracts: null, trial: null, course: null, visit: null,
+      })),
+    }
+    const go = (prior: PriorSignal | null, incomplete: string[], flags: EngineFlags = ON, priorReadFailed = false) =>
+      runSignalPipeline({ rows: c.rows, incompletePulls: incomplete, prior, priorReadFailed, nowMs, engineFlags: flags, careRecord: record, careContextFacts: POPULATED_CARE_CONTEXT_FACTS, weightFacts: null })
+    const rowOf = (r: ReturnType<typeof go>, hoursAgo: number, mutate: (f: Finding) => Finding = (f) => f): PriorSignal => ({
+      findings: [...r.findings, ...r.carried].map((x, i) => ({ rank: i, text: 'x', finding: mutate(x.finding) })),
+      generatedAt: new Date(nowMs - hoursAgo * 3_600_000).toISOString(),
+      engineFlags: [EN9],
+    })
+    const a = go(withHeldPrior(c).prior, [])
+    const watched = new Set(a.findings.filter((r) => careStateOf(r.finding)?.state === 'with_vet').map((r) => concernSignOf(r.finding)))
+    if (watched.size === 0) continue
+    const b = go(rowOf(a, 2), ['meals'])
+    for (const f of b.findings.map((x) => x.finding)) {
+      if (!watched.has(concernSignOf(f))) continue
+      assertStrictEquals(careStateOf(f), null, `${c.name}: the skipped run wrote a care state`)
+      assertEquals((f as { careCarry?: unknown }).careCarry, { lapsed: [], reason: null }, `${c.name}: ${f.type} has no carry`)
+    }
+    for (const f of b.carried.map((x) => x.finding)) {
+      assertStrictEquals('careCarry' in (f as object), false, `${c.name}: a carried ${f.type} vouched for a concern this read did not see`)
+    }
+    const after = go(rowOf(b, 1), [])
+    const bare = go(rowOf(b, 1, (f) => { const { careCarry: _c, ...rest } = f as Finding & { careCarry?: unknown }; return rest as Finding }), [])
+    after.findings.forEach((r, i) => {
+      const sign = concernSignOf(r.finding)
+      if (!watched.has(sign) || !b.findings.some((x) => concernSignOf(x.finding) === sign)) return
+      kept++
+      assertStrictEquals(careStateOf(r.finding)?.state, 'with_vet', `${c.name}: ${r.finding.type} lost its answer after one skipped run`)
+      assertStrictEquals(careStateOf(bare.findings[i].finding)?.state, 'raised', `${c.name}: the control did not lapse, so the test proves nothing`)
+    })
+    // A lapse from before B stays lapsed through it: A's lapse lists hop to C.
+    const lapsedAtA = rowOf(a, 2, (f) => {
+      const cs = careStateOf(f)
+      return cs ? ({ ...f, careState: { ...cs, state: 'raised', ackId: null, text: null, lapsed: record.acknowledgements.filter((k) => k.sign === concernSignOf(f)).map((k) => k.id) } } as unknown as Finding) : f
+    })
+    for (const r of go(rowOf(go(lapsedAtA, ['meals']), 1), []).findings) {
+      if (!watched.has(concernSignOf(r.finding))) continue
+      assertStrictEquals(careStateOf(r.finding)?.state, 'raised', `${c.name}: an answer lapsed before the skipped run came back`)
+    }
+    // Two skipped runs in a row carry hop by hop; one that re-detects nothing writes only carried
+    // cards, and a carried card drops the carry its source held (it saw no concern of its own).
+    const b2 = go(rowOf(b, 1), ['meals'])
+    for (const f of b2.findings.map((x) => x.finding)) {
+      if (watched.has(concernSignOf(f))) assertEquals((f as { careCarry?: unknown }).careCarry, { lapsed: [], reason: null }, `${c.name}: the second skip dropped the carry`)
+    }
+    const emptied = runSignalPipeline({ rows: { ...c.rows, symptoms: [] }, incompletePulls: ['symptoms'], prior: rowOf(b, 1), priorReadFailed: false, nowMs, engineFlags: ON, careRecord: record, careContextFacts: POPULATED_CARE_CONTEXT_FACTS, weightFacts: null })
+    for (const f of emptied.carried.map((x) => x.finding)) {
+      carriedSeen++
+      assertStrictEquals('careCarry' in (f as object), false, `${c.name}: a carried ${f.type} kept its source's carry`)
+    }
+    // A prior with the concern but no care fact (the flag-off engine wrote it): B vouches for nothing.
+    for (const f of go(rowOf(go(withHeldPrior(c).prior, [], OFF), 2), ['meals']).findings.map((x) => x.finding)) {
+      assertStrictEquals('careCarry' in (f as object), false, `${c.name}: a prior with no care fact was vouched for`)
+    }
+    // Vouching is per sign: a row that vouches for ANOTHER sign (planted, one this read does not
+    // detect) but holds no care fact for this one stamps nothing on this one.
+    const other = (['diarrhea', 'cough', 'vomit'] as const).find((x) => !(signs as readonly string[]).includes(x))
+    if (other) {
+      const stripped = rowOf(a, 2, (f) => {
+        if (concernSignOf(f) === null) return f
+        const { careState: _s, ...rest } = f as Finding & { careState?: unknown }
+        return rest as Finding
+      })
+      const plantedOther = { rank: 99, text: 'x', finding: { type: 'symptom_chronicity', symptomType: other, priorityClass: 'safety', careState: { state: 'with_vet', ackId: 'o', lapsed: [] } } as unknown as Finding }
+      const half = go({ ...stripped, findings: [...(stripped.findings as unknown[]), plantedOther] }, ['meals'])
+      for (const f of half.findings.map((x) => x.finding)) {
+        if (!watched.has(concernSignOf(f))) continue
+        mixed++
+        assertStrictEquals('careCarry' in (f as object), false, `${c.name}: ${concernSignOf(f)} borrowed another sign's vouch`)
+      }
+    }
+    // B's own prior unreadable: B vouches for nothing, and C lapses as before (CUL-1663 stands).
+    const blind = go(null, ['meals'], ON, true)
+    for (const f of [...blind.findings, ...blind.carried].map((x) => x.finding)) {
+      assertStrictEquals('careCarry' in (f as object), false, `${c.name}: an unreadable prior stamped a carry`)
+    }
+    // Flag off, or the step running: no card gains the field.
+    for (const r of [go(rowOf(a, 2), ['meals'], OFF), go(rowOf(a, 2), [])]) {
+      for (const f of [...r.findings, ...r.carried].map((x) => x.finding)) {
+        assertStrictEquals('careCarry' in (f as object), false, `${c.name}: ${f.type} stamped with the flag off or the step running`)
+      }
+    }
+  }
+  assertStrictEquals(kept >= 3 && carriedSeen >= 3 && mixed >= 2, true, `only ${kept} answers carried, ${carriedSeen} carried cards, ${mixed} mixed-row cards: the test checks too little`)
 })
 
 // ── (c-en8) EN-8, the weight lane (PR-19, CUL-1413) ──
@@ -1001,7 +1214,12 @@ Deno.test('(k3) a carried card is dated, never its old sentence, and ages out; t
         assertStrictEquals(e.finding.type !== 'stood_down' && e.finding.carriedFrom, new Date(Date.parse(c.nowIso)).toISOString())
         assertStrictEquals(/^An earlier read of /.test(e.text), true, e.text)
         assertStrictEquals(/\bjust\b|up from|this week|since|\d+ (episode|of the last)/.test(e.text), false, e.text)
-        assertStrictEquals(validatePhrasing(e.text, e.finding as never), true, e.text)
+        // CUL-2424: validatePhrasing refuses EVERY model sentence on an all-refused card (it only
+        // screens model sentences in production; this line is a template). Screen the carried line
+        // with that backstop off, so the reassurance and dismissive screens still read it. CUL-2680's
+        // backstop (a card meeting D3) is the same kind, and is turned off the same way.
+        const screened = e.finding.type === 'intake_decline' ? { ...e.finding, allRefused: false, noGoodMeal24h: false } : e.finding
+        assertStrictEquals(validatePhrasing(e.text, screened as never), true, e.text)
         carriedSeen++
       }
     }

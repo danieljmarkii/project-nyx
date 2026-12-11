@@ -70,7 +70,24 @@ export type Closing = {
   auto: string[]; // confirmed rows, merged ones already dropped
   queued: string[];
   successor?: string; // hand-off: the fresh dispatcher's session id
+  proofs?: AutoProof[]; // one per `auto` row: the PM's typed auto that confirmed it (CUL-2916, CUL-2927)
 };
+
+// The proof that an `Auto:` row is the PM's word (CUL-2916). Every session writes to Linear
+// as the PM's account, so the `Auto:` line alone proves nothing; the transcript platform
+// stamps each user turn with where it came from, and no session can write that stamp. So
+// each confirmed row names the turn the PM typed (`get_event` reads it back), and the fresh
+// dispatcher checks the stamp before it launches the row unattended.
+//   Auto proof: PR-01 · session_01Ab · event 0f8e…-…; PR-02 · session_01Ab · event …
+export type AutoProof = { row: string; session: string; event: string };
+const PROOF = /\bPR-(\d{2}[a-z]?) · (session_\w+) · event ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/g;
+export function parseAutoProof(line?: string): AutoProof[] {
+  if (!line) return [];
+  return [...line.matchAll(PROOF)].map((m) => ({ row: normRow(m[1]), session: m[2], event: m[3] }));
+}
+export function autoProofLine(proofs: AutoProof[]): string {
+  return `Auto proof: ${proofs.length ? proofs.map((p) => `PR-${p.row} · ${p.session} · event ${p.event}`).join('; ') : 'none'}`;
+}
 
 export function closingLines(c: Closing): string[] {
   const rows = (xs: string[]) => (xs.length ? xs.map((r) => `PR-${r}`).join(', ') : 'none');
@@ -80,6 +97,7 @@ export function closingLines(c: Closing): string[] {
     `Teach: ${c.teach ? `PR-${c.teach}` : 'none'}`,
     `Check-in: ${c.checkIn ?? 'none'}`,
     `Auto: ${rows(c.auto)}`,
+    autoProofLine((c.proofs ?? []).filter((p) => c.auto.includes(p.row))),
     `Queued: ${rows(c.queued)}`,
   ];
 }
@@ -108,6 +126,9 @@ export function validateStatusUpdate(text: string, facts: { now: string; mergedR
     if (closingLine(text, key) === undefined) errors.push(`no ${key}: line`);
   for (const r of rowsOf(closingLine(text, 'Auto'))) if (facts.mergedRows.has(r)) errors.push(`Auto: names PR-${r}, which has merged`);
   for (const r of rowsOf(closingLine(text, 'Queued'))) if (facts.mergedRows.has(r)) errors.push(`Queued: names PR-${r}, which has merged`);
+  const proven = new Set(parseAutoProof(closingLine(text, 'Auto proof')).map((p) => p.row));
+  for (const r of rowsOf(closingLine(text, 'Auto')))
+    if (!proven.has(r)) errors.push(`Auto: names PR-${r} with no Auto proof: entry (the PM's typed auto that confirmed it, CUL-2916): drop it until the PM types auto <row>`);
   const checkIn = closingLine(text, 'Check-in');
   if (checkIn && !/^none\b/i.test(checkIn) && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$/.test(checkIn))
     errors.push(`Check-in: is neither a UTC time nor none: "${checkIn}"`);
@@ -167,6 +188,24 @@ export function memoryCheck(input: MemoryInput): string[] {
 // Scope item 5: the hand-off is due when the dispatcher's context passes ~150K tokens.
 export function handoffDue(contextTokens: number): boolean {
   return contextTokens >= HANDOFF_TOKENS;
+}
+
+// D9 (CUL-2869): the limit was a sentence, and dispatchers ran at 587K and 707K tokens
+// against it. So the script refuses every run past it and prints the hand-off as the only
+// thing left to do. `contextTokens` is required: a fact the session may leave out is a
+// check it may skip. The closing lines are this run's, so the successor's memory is current.
+export function handoffRefusal(contextTokens: number | undefined, project: string, alias: string, closing: Closing): string | undefined {
+  if (typeof contextTokens !== 'number' || !Number.isFinite(contextTokens))
+    return 'REFUSED: no contextTokens fact. Read this session\'s context_usage with get_session (no id) into the facts file.';
+  if (!handoffDue(contextTokens)) return undefined;
+  return [
+    `REFUSED: this session holds ${contextTokens} tokens, past HANDOFF_TOKENS (${HANDOFF_TOKENS}). Hand off now (dispatch.md step 9.7), and do nothing else:`,
+    `  1. create_session in this session's environment, prompt \`/dispatch ${project}\`.`,
+    '  2. Post one **/dispatch run** status update ending in these lines, the new id filled in (check-update first):',
+    ...closingLines({ ...closing, successor: '<the new session id>' }).map((l) => `       ${l}`),
+    `  3. Delete this session's \`/dispatch progress · ${alias}\` trigger; the successor arms its own.`,
+    '  4. Stop: no launch, Board or note from here. Step 0 forwards every later wake to the successor.',
+  ].join('\n');
 }
 
 // An issue id in a PR's title or body closes that issue when the PR merges (CLAUDE.md,

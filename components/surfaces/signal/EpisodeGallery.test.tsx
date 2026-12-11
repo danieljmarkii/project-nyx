@@ -23,6 +23,16 @@ jest.mock('../../../lib/storage', () => ({ getSignedUrl: (...a: unknown[]) => mo
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 
 import { EpisodeGallery } from './EpisodeGallery';
+import { TIER_WORDS } from '../../../lib/incidentTierWords';
+
+// jest-expo's default window is 750pt, which is regular width: pinned to a phone, with each
+// regular case stating its own (CUL-2267).
+let mockWindowWidth = 390;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({ width: mockWindowWidth, height: 844, scale: 3, fontScale: 1 }),
+}));
+
 
 const TRANSFORM = 'https://signed.example/tile.jpg?width=320';
 const RAW = 'https://signed.example/tile.jpg';
@@ -93,6 +103,39 @@ describe('EpisodeGallery tile photo (CUL-1269)', () => {
   });
 });
 
+// CUL-2267 — at regular the tiles wait for the row's measure, so they never draw at the
+// phone's 23% first; the measure draws them, call word and all, at their regular width.
+describe('the tiles at regular width', () => {
+  it('wait for the row to be measured, then draw at the measured width', () => {
+    mockWindowWidth = 890;
+    try {
+      const view = render(<EpisodeGallery episodes={episodes('file:///cache/a.jpg')} />);
+      expect(view.queryByTestId('episode-photo-ev-1')).toBeNull();
+      fireEvent(view.getByTestId('episode-grid'), 'layout', { nativeEvent: { layout: { width: 560, height: 0, x: 0, y: 0 } } });
+      expect(photoUri(view)).toBe('file:///cache/a.jpg');
+      expect(view.getByTestId('episode-verdict-ev-1').props.children).toBe(TIER_WORDS.worth_a_call.short);
+    } finally {
+      mockWindowWidth = 390;
+    }
+  });
+
+  it('a row that measures zero wide still releases them, call word and all', () => {
+    mockWindowWidth = 890;
+    try {
+      const view = render(<EpisodeGallery episodes={episodes('file:///cache/a.jpg')} />);
+      fireEvent(view.getByTestId('episode-grid'), 'layout', { nativeEvent: { layout: { width: 0, height: 0, x: 0, y: 0 } } });
+      expect(view.getByTestId('episode-verdict-ev-1').props.children).toBe(TIER_WORDS.worth_a_call.short);
+    } finally {
+      mockWindowWidth = 390;
+    }
+  });
+
+  it('a phone draws them on the first frame, unmeasured', () => {
+    const view = render(<EpisodeGallery episodes={episodes('file:///cache/a.jpg')} />);
+    expect(photoUri(view)).toBe('file:///cache/a.jpg');
+  });
+});
+
 describe('EN-3: the tile speaks the tier-word map', () => {
   it('a call now tile shows the short chip, in the ink, and its sentence says the full phrase', () => {
     const { verdictWord, tileA11yLabel } = jest.requireActual('./EpisodeGallery') as typeof import('./EpisodeGallery');
@@ -102,6 +145,17 @@ describe('EN-3: the tile speaks the tier-word map', () => {
     expect(verdictWord('worth_a_call', false)).toBe('Worth a call');
     const tile = { eventId: 'e', dateWord: 'Oct 22', timeWord: '1:30 AM', verdict: 'call_now' } as unknown as GalleryTile;
     expect(tileA11yLabel(tile, false)).toBe('Oct 22, 1:30 AM, photographed, read as Call your vet now');
+  });
+
+  it('CUL-2678: a call tile says its reasons’ words, as the record does', () => {
+    const { verdictWord, tileA11yLabel } = jest.requireActual('./EpisodeGallery') as typeof import('./EpisodeGallery');
+    const deferential = { short: 'Worth a call today', label: 'Worth a call today', readAs: 'worth a call today' };
+    const floor = { short: 'Call today', label: 'Call your vet today', readAs: 'call today' };
+    expect(verdictWord('call_today', false, deferential)).toBe('Worth a call today');
+    // An earlier-rule read over blood: the floor, never a bare "Worth a call".
+    expect(verdictWord('worth_a_call', false, floor)).toBe('Call today');
+    const tile = { eventId: 'e', dateWord: 'Oct 22', timeWord: '1:30 AM', verdict: 'worth_a_call', chip: floor } as unknown as GalleryTile;
+    expect(tileA11yLabel(tile, false)).toBe('Oct 22, 1:30 AM, photographed, read as Call your vet today');
   });
 });
 

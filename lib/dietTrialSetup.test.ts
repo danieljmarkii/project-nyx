@@ -21,8 +21,11 @@ const mockGetFirstAsync = jest.fn().mockResolvedValue(null);
 // belongs to this pet BEFORE the transaction opens, through `visitIsForPet` — one
 // SELECT on `vet_visits`. Backed by a table this mock answers from, so the tests
 // below drive the REAL check rather than a stub of it (C-34).
-const mockVisits: { id: string; pet_id: string; deleted_at: string | null }[] = [];
+// CUL-3053 adds the second read, the D3 claim's: every visit of the pet, deleted ones
+// included (`readClaimVisits`, one parameter).
+const mockVisits: { id: string; pet_id: string; visited_at: string; deleted_at: string | null }[] = [];
 const mockGetAllAsync = jest.fn(async (_sql: string, params: unknown[] = []) => {
+  if (params.length === 1) return mockVisits.filter((v) => v.pet_id === params[0]);
   const [visitId, petId] = params as string[];
   return mockVisits.filter(
     (v) => v.id === visitId && v.pet_id === petId && v.deleted_at === null,
@@ -39,6 +42,9 @@ jest.mock('./db', () => ({
     getAllAsync: mockGetAllAsync,
     withTransactionAsync: mockWithTransactionAsync,
   }),
+  // CUL-3057: the waiting is driven on a real engine in `ownTransaction.test.ts`; here it
+  // is the same transactional path the assertions below count.
+  withOwnTransactionAsync: (cb: () => Promise<void>) => mockWithTransactionAsync(cb),
 }));
 
 const mockSyncTrials = jest.fn().mockResolvedValue(undefined);
@@ -109,9 +115,10 @@ beforeEach(() => {
   // TERMINAL 23514 (CUL-945) — another pet's visit, and a soft-deleted one.
   mockVisits.length = 0;
   mockVisits.push(
-    { id: 'visit-7', pet_id: 'pet-1', deleted_at: null },
-    { id: 'visit-other', pet_id: 'pet-2', deleted_at: null },
-    { id: 'visit-gone', pet_id: 'pet-1', deleted_at: '2026-09-01T00:00:00.000Z' },
+    // visit-7 is the day before `input()`'s start, with no visit between (CUL-3053).
+    { id: 'visit-7', pet_id: 'pet-1', visited_at: '2026-07-02', deleted_at: null },
+    { id: 'visit-other', pet_id: 'pet-2', visited_at: '2026-07-02', deleted_at: null },
+    { id: 'visit-gone', pet_id: 'pet-1', visited_at: '2026-06-01', deleted_at: '2026-09-01T00:00:00.000Z' },
   );
 });
 
@@ -325,7 +332,7 @@ describe('startDietTrial', () => {
 
   it('still writes locally when the flush fails — offline is the target case', async () => {
     mockSyncTrials.mockRejectedValueOnce(new Error('offline'));
-    await expect(startDietTrial(input())).resolves.toEqual(expect.any(String));
+    await expect(startDietTrial(input())).resolves.toEqual({ id: expect.any(String), visitLink: null });
     await flush();
     expect(mockRunAsync).toHaveBeenCalledTimes(3);
   });
@@ -695,6 +702,16 @@ describe('extendTrial delegates to changeTrialWindow — one clamp, two doors (C
     );
     expect(params[0]).toBe(84);
     expect(params[2]).toBeNull();
+  });
+
+  it('records the vet’s call as 1 only when the after-visit panel says so (CUL-2758)', async () => {
+    // The after-visit *Extended* panel is the one door that passes `vetDirected`, and
+    // the report prints "Owner reports a vet asked for the change" off it. The milestone
+    // test above pins the other half: absent stays NULL, never 0.
+    await extendTrial({ trialId: 't-1', targetDurationDays: 84, vetDirected: true });
+    const [, params] = mockRunAsync.mock.calls[0] as [string, unknown[]];
+    expect(params[0]).toBe(84);
+    expect(params[2]).toBe(1);
   });
 
   it('inherits the forward-only refusal, which nextTargetDays can never trip', async () => {
@@ -1114,6 +1131,30 @@ describe('startDietTrial — the vet-visit link', () => {
     expect(
       buildTrialRows(input({ vetVisitId: null }), '2026-07-03T10:00:00.000Z').trial.vet_visit_id,
     ).toBeNull();
+  });
+
+  // CUL-3053 — the D3 claim every other writer of the link runs.
+  it('saves a trial started after the NEXT visit without the link, and returns why', async () => {
+    mockVisits.push({ id: 'visit-next', pet_id: 'pet-1', visited_at: '2026-07-03', deleted_at: null });
+    const { visitLink } = await startDietTrial(input({ vetVisitId: 'visit-7' }));
+    const [sql, params] = mockRunAsync.mock.calls[0];
+    expect(sql).toMatch(/^\s*INSERT INTO diet_trials/);
+    expect(params).not.toContain('visit-7');
+    expect(visitLink).toEqual({
+      kind: 'trial',
+      linked: false,
+      visitDay: '2026-07-02',
+      verdict: { allowed: false, reason: 'started_after_visit', startedOn: '2026-07-03', afterDay: '2026-07-03' },
+    });
+    // The trial itself still lands, in its one transaction.
+    expect(mockWithTransactionAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('links when the start is on or after the visit and before the next one', async () => {
+    mockVisits.push({ id: 'visit-next', pet_id: 'pet-1', visited_at: '2026-07-04', deleted_at: null });
+    const { visitLink } = await startDietTrial(input({ vetVisitId: 'visit-7' }));
+    expect(mockRunAsync.mock.calls[0][1]).toContain('visit-7');
+    expect(visitLink?.linked).toBe(true);
   });
 
   it('placeholder count still matches the column list', async () => {

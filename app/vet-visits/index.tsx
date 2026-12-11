@@ -1,32 +1,50 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
 import { Header, SectionLabel } from '../../components/ui';
+import { DoorRow } from '../../components/ui/DoorRow';
 import { ThemedText } from '../../components/ui/ThemedText';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { AppointmentBlock } from '../../components/vetvisits/AppointmentBlock';
 import { AppointmentActions } from '../../components/vetvisits/AppointmentActions';
+import { CancelledRow } from '../../components/vetvisits/CancelledRow';
+import { VetAddSheet, type VetAddChoice } from '../../components/vetvisits/VetAddSheet';
 import { VisitRow } from '../../components/vetvisits/VisitRow';
 import { useEn14 } from '../../hooks/useFollowUps';
+import { useVetContactsOn } from '../../hooks/useVetContacts';
+import { isRemoteChannel, showsChannel } from '../../lib/vetContacts';
 import { callListRowOf, readCallsForPet, type CallView } from '../../lib/vetCallReads';
 import { petPronouns } from '../../lib/utils';
 import { VetVisitsEmptyState } from '../../components/vetvisits/VetVisitsEmptyState';
 import { BookVisitSheet, type BookVisitSubmit, type VisitMode } from '../../components/vetvisits/BookVisitSheet';
+import { NotificationPrimer } from '../../components/notifications/NotificationPrimer';
+import { readVetReminderStatus, useRemindMeAfterSave, type VetReminderStatus } from '../../hooks/useVetReminders';
+import { VET_VISIT_PRIMER } from '../../lib/vetReminderNotifications';
+import type { ReminderAppointment } from '../../lib/vetReminders';
+import { readReminderInputs } from '../../lib/vetVisits';
+import { howDidItGoHref, takeNotesHref, visitPageHref } from '../../lib/visitPageDoors';
+import { useAppActive } from '../../hooks/useAppActive';
+import { useHasSavedReports } from '../../hooks/useHasSavedReports';
+import { readVetLibrary, type VetLibraryRow } from '../../lib/vetDocumentLibrary';
+import { groupFilesForVetPage } from '../../lib/vetPageFiles';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { syncPendingVetAppointments, syncPendingVetVisits } from '../../lib/sync';
+import { useSnackbarStore } from '../../store/snackbarStore';
 import {
   bookVetAppointment,
   cancelVetAppointment,
   EMPTY_VET_VISITS_HOME,
   logVetVisit,
-  readAppointmentById,
+  cancelledSnackCopy,
+  onAppointmentsChanged,
+  readCancelledAppointments,
   readVetVisitsHome,
   readVisitPrefill,
-  removeAppointmentCopy,
-  type AppointmentDetail,
+  restoreVetAppointment,
   type AppointmentView,
+  type CancelledAppointment,
   type VetVisitsHome,
   type VisitPrefill,
 } from '../../lib/vetVisits';
@@ -39,7 +57,13 @@ function listNames(names: string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-// Vet visits — the list (CUL-900 VV-2; mocks E1, E2, E3).
+// The vet page (Correct the visit row 09, CV-09; round 6 §B2), grown from the Vet visits
+// list (CUL-900 VV-2; mocks E1, E2, E3).
+//
+// ONE PAGE FOR EVERYTHING VET-SHAPED, in the order CV-09.2 rules: what is next, the report
+// row, *Waiting on you*, the visits, the files grouped by the visit they came from and
+// then the ones from no visit, *Didn't happen*. Nothing is stored twice: the files are
+// Vet Files' own rows, grouped here and opened there.
 //
 // The screen holds the reads and the writes; the DRAWING lives in
 // components/vetvisits/. During the beta a flag-off guard enforced that split by
@@ -65,13 +89,21 @@ export default function VetVisitsScreen() {
   // A door that names its pet (the Signal screen's "Book a visit", Engines v3 PR-35) is
   // about THAT pet, the finding's, never the store's current one (C-9). Only a pet this
   // account holds is taken; anything else falls back to the active pet.
-  const { pet: petParam, reason: reasonParam } = useLocalSearchParams<{ pet?: string; reason?: string }>();
+  const { pet: petParam, reason: reasonParam, on: onParam } =
+    useLocalSearchParams<{ pet?: string; reason?: string; on?: string }>();
   const [screenPetId, setScreenPetId] = useState<string | null>(null);
   if (screenPetId === null && petParam && pets.some((p) => p.id === petParam)) setScreenPetId(petParam);
   else if (screenPetId === null && activePet) setScreenPetId(activePet.id);
   // The reason the door carried, held once like `pendingAdd` below and cleared with it.
   const [carriedReason] = useState<string | null>(() =>
     typeof reasonParam === 'string' && reasonParam.trim().length > 0 ? reasonParam.trim().slice(0, 200) : null,
+  );
+  // The day a door carried (the after-visit recheck's *Book it*, §4.4 R2): it seeds the
+  // booking sheet's date in place of the last visit's, because the recheck being booked may
+  // be an older visit's. Held once and cleared with the other params; a malformed value is
+  // dropped rather than parsed loosely.
+  const [carriedDay] = useState<string | null>(() =>
+    typeof onParam === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(onParam) ? onParam : null,
   );
   const petId = screenPetId;
   // Named from the id, never from `activePet` — there is no `?? activePet?.name`
@@ -81,7 +113,18 @@ export default function VetVisitsScreen() {
 
   const [home, setHome] = useState<VetVisitsHome>(EMPTY_VET_VISITS_HOME);
   const en14 = useEn14();
+  const contactsOn = useVetContactsOn();
   const [calls, setCalls] = useState<CallView[]>([]);
+  // *Didn't happen* (CUL-2823): the pet's cancelled bookings, each with its way back.
+  const [cancelled, setCancelled] = useState<CancelledAppointment[]>([]);
+  // The pet's documents, for the Files section (CV-09.2). Read for the SCREEN's pet.
+  const [documents, setDocuments] = useState<VetLibraryRow[]>([]);
+  const hasSavedReports = useHasSavedReports(petId);
+  // The one add's question (CV-09.4), up before the booking sheet and never with it.
+  const [choosing, setChoosing] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const cancelling = useRef(new Set<string>());
+  const showSnackbar = useSnackbarStore((st) => st.show);
   const pronoun = petPronouns(pets.find((p) => p.id === petId)?.sex ?? 'unknown').object;
   const [prefill, setPrefill] = useState<VisitPrefill>(NO_PREFILL);
   // `loading` alone cannot carry the three states: the first frame is
@@ -93,6 +136,35 @@ export default function VetVisitsScreen() {
   const [failed, setFailed] = useState(false);
   const [sheetMode, setSheetMode] = useState<VisitMode | null>(null);
   const [saving, setSaving] = useState(false);
+  // CUL-2728: the reminders' switch on this phone, read each time the sheet opens, and
+  // Remind me applied after Save has closed it (the sheet is a modal; the primer is one).
+  // Re-read on return to the app too: an owner who allowed notifications in Settings
+  // from the sheet's denied row comes back to a live one (code-reviewer).
+  const [reminderStatus, setReminderStatus] = useState<VetReminderStatus>('loading');
+  const [liveBookings, setLiveBookings] = useState<ReminderAppointment[]>([]);
+  const remindMe = useRemindMeAfterSave();
+  const appActive = useAppActive();
+  useEffect(() => {
+    if (sheetMode !== 'booked' || !appActive) return;
+    let cancelled = false;
+    readVetReminderStatus()
+      .then((st) => {
+        if (!cancelled) setReminderStatus(st);
+      })
+      .catch((e) => {
+        // Unreadable reads as off: the row stays a choice, and applying it re-reads.
+        console.warn('[vet-visits] reminder status read failed:', e);
+        if (!cancelled) setReminderStatus('off');
+      });
+    readReminderInputs()
+      .then(({ appointments }) => {
+        if (!cancelled) setLiveBookings(appointments);
+      })
+      .catch((e) => console.warn('[vet-visits] live bookings read failed:', e));
+    return () => {
+      cancelled = true;
+    };
+  }, [sheetMode, appActive]);
 
   // E2's two doors on the Pet-tab card route here with an intent. Held in a REF
   // and cleared BEFORE the effect it triggers: in state, an already-scheduled
@@ -121,13 +193,17 @@ export default function VetVisitsScreen() {
     }
     try {
       // Engines v3 PR-36: the pet's calls, read only while EN-14 is on (flag-off reads nothing).
-      const [next, pre, callViews] = await Promise.all([
+      const [next, pre, gone, docs, callViews] = await Promise.all([
         readVetVisitsHome(petId),
         readVisitPrefill(petId),
+        readCancelledAppointments(petId),
+        readVetLibrary(petId),
         en14 ? readCallsForPet(petId) : Promise.resolve([] as CallView[]),
       ]);
       setHome(next);
       setPrefill(pre);
+      setCancelled(gone);
+      setDocuments(docs);
       setCalls(callViews);
       setFailed(false);
       setLoaded(true);
@@ -151,7 +227,7 @@ export default function VetVisitsScreen() {
           // Clear the request at its source too. Without this the URL still reads
           // `?add=booked` on every later focus of this screen, which is a standing
           // instruction nobody issued.
-          router.setParams({ add: undefined, reason: undefined });
+          router.setParams({ add: undefined, reason: undefined, on: undefined });
         }
       });
       return () => {
@@ -163,6 +239,9 @@ export default function VetVisitsScreen() {
   async function handleSubmit(input: BookVisitSubmit) {
     // The screen's pet, not the store's current one — see `screenPetId` above.
     if (!petId) return;
+    // One write per Save: a second tap during the first would log the contact twice, once
+    // per pet under Also about (adversarial pass, PR-04).
+    if (saving) return;
     setSaving(true);
     try {
       if (input.mode === 'booked' && input.scheduledAt) {
@@ -197,12 +276,19 @@ export default function VetVisitsScreen() {
         syncPendingVetAppointments().catch(console.error);
         setSheetMode(null);
         await load();
+        // Remind me runs once the sheet is gone (CUL-2728 T3). Where an Alert follows,
+        // it runs from the Alert's OK, so the primer never rises under a dialog.
+        const afterSave = () => {
+          if (input.remindMe) void remindMe.apply();
+        };
+        const ok = [{ text: 'OK', onPress: afterSave }];
         if (failedFor.length > 0) {
           // Names who did NOT get one, and says plainly that the rest did — the
           // owner needs to know exactly what to redo.
           Alert.alert(
             'Saved, apart from one',
             `${listNames(failedFor)} did not get an appointment. Add it again from their profile.`,
+            ok,
           );
         } else if (input.alsoForPetIds.length > 0) {
           // The success half, and it needs saying out loud for a reason particular
@@ -220,21 +306,40 @@ export default function VetVisitsScreen() {
             alsoNames.length === 1
               ? `${alsoNames[0]} has one too — it shows on their own visits.`
               : `${listNames(alsoNames)} have one too — each shows on their own visits.`,
+            ok,
           );
+        } else {
+          afterSave();
         }
         return;
       }
 
-      await logVetVisit({
+      const savedId = await logVetVisit({
         petId,
         visitedAt: input.day,
         clinicName: input.clinicName,
         vetName: input.vetName,
         reason: input.reason,
+        // Vet contacts (CUL-2766): the past contact's channel, optional time and *Also about*.
+        // The flag-off sheet sends 'in_clinic', null and no other pet: the shipped write.
+        channel: input.channel,
+        contactedAt: input.contactedAt,
+        alsoForPetIds: input.alsoForPetIds,
       });
       syncPendingVetVisits().catch(console.error);
       setSheetMode(null);
+      // Vet contacts (CUL-2767, spec §4.3): a call, text or email goes straight on to *What did
+      // the vet say?* for the record's own pet, where what the vet sent and started is added and
+      // the saved moment plays. A visit closes onto the list as shipped, and flag-off never
+      // reaches here with another channel.
+      // Pushed AFTER the list re-reads, so the sheet's Modal has finished leaving before a new
+      // screen arrives over it (C-14: a push during a Modal's dismissal can be dropped on iOS).
       await load();
+      if (contactsOn && isRemoteChannel(input.channel)) {
+        // The other pets it was about ride along, so the saved moment reads every one (B3).
+        const also = input.alsoForPetIds.length > 0 ? `&also=${input.alsoForPetIds.map(encodeURIComponent).join(',')}` : '';
+        router.push(`/vet-visits/after?visit=${encodeURIComponent(savedId)}&fresh=1${also}`);
+      }
     } catch (err) {
       console.warn('[vet-visits] save failed:', err);
       // Plain cause, one action, no error string from the exception (the
@@ -245,58 +350,82 @@ export default function VetVisitsScreen() {
     }
   }
 
+  // A cancel or a restore made from another screen re-reads this one (CUL-2823): the
+  // *Undo* armed by Change's *Remove* fires while this page is the one underneath, and
+  // focus does not change when it does.
+  useEffect(() => onAppointmentsChanged(() => void load()), [load]);
+
   /**
-   * The second answer (CUL-952). *Waiting on you* asked "did this happen?" and
-   * offered only *How did it go?* — the other answer lived on Home, and only for
-   * five days, so a booking missed by a week was furniture in this bucket forever,
-   * telling the owner to log a visit that never happened.
-   *
-   * The confirm's words come from `removeAppointmentCopy`, shared with the Home
-   * strip and the edit screen; the `Alert` is here because this namespace is where
-   * the screen lives.
+   * Put a cancelled booking back: the snackbar's *Undo* and the list's *Put it back*.
+   * Said when it fails, and the failure names where the booking still is.
    */
-  async function confirmDidntHappen(appt: AppointmentView) {
-    // The prep is read at PRESS TIME, from the record (CUL-987 D2): the list's view
-    // never selects the questions or the draft, and the confirm has to name them when
-    // they are about to go with the row. A failed read is a failed remove — never a
-    // confirm missing the sentence that makes "Nothing else changes" true.
-    let detail: AppointmentDetail | null;
+  async function putBack(appointmentId: string) {
     try {
-      detail = await readAppointmentById(appt.id);
+      await restoreVetAppointment(appointmentId);
+      syncPendingVetAppointments().catch(console.error);
     } catch (err) {
-      console.warn('[vet-visits] prep read failed:', err);
+      console.warn('[vet-visits] restore failed:', err);
+      // The bar's *Undo* and the row's *Put it back* can both reach one booking. The
+      // second finds it already back, which is the outcome asked for, not a failure:
+      // ask the record whether it is still cancelled before saying anything.
+      let stillCancelled = true;
+      try {
+        stillCancelled = petId ? (await readCancelledAppointments(petId)).some((r) => r.id === appointmentId) : true;
+      } catch (readErr) {
+        console.warn('[vet-visits] cancelled re-read failed:', readErr);
+      }
+      await load();
+      if (!stillCancelled) return;
+      Alert.alert('Couldn\u2019t put it back', `Try again from Didn\u2019t happen on ${petName}\u2019s vet page.`);
+    }
+  }
+
+  /**
+   * The second answer (CUL-952), with its way back (CUL-2823, D4). *It didn't happen*
+   * acts at once and offers *Undo*: one safety net, and no confirm before it (C-21).
+   * The booking moves to *Didn't happen* below with its questions and notes, so a
+   * lapsed *Undo* loses nothing.
+   */
+  async function didntHappen(appt: AppointmentView) {
+    // One cancel per tap: with no confirm between, a double tap would write twice.
+    if (cancelling.current.has(appt.id)) return;
+    cancelling.current.add(appt.id);
+    try {
+      await cancelVetAppointment(appt.id);
+    } catch (err) {
+      cancelling.current.delete(appt.id);
+      console.warn('[vet-visits] cancel failed:', err);
+      // Never silent: the row stays put, so the owner can see it is still there
+      // and try again (the Home strip's shape).
       Alert.alert('Couldn\u2019t remove it', 'The appointment is still here \u2014 try again.');
       return;
     }
-    const copy = removeAppointmentCopy(appt.scheduledAt, petName, {
-      questions: detail?.questions ?? null,
-      notesDraft: detail?.notes_draft ?? null,
+    // Released once the write has landed: the row has left the list by then, and a
+    // booking put back and cancelled again is a new answer.
+    cancelling.current.delete(appt.id);
+    syncPendingVetAppointments().catch(console.error);
+    showSnackbar({
+      message: cancelledSnackCopy('didnt', appt.scheduledAt, appt.reason ?? null),
+      actionLabel: 'Undo',
+      onAction: () => putBack(appt.id),
     });
-    Alert.alert(copy.title, copy.body, [
-      { text: 'Keep it', style: 'cancel' },
-      {
-        text: 'Remove it',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await cancelVetAppointment(appt.id);
-            syncPendingVetAppointments().catch(console.error);
-            await load();
-          } catch (err) {
-            console.warn('[vet-visits] cancel failed:', err);
-            // Never silent: the row stays put, so the owner can see it is still
-            // there and try again (the Home strip's shape).
-            Alert.alert('Couldn\u2019t remove it', 'The appointment is still here \u2014 try again.');
-          }
-        },
-      },
-    ]);
   }
 
-  /** Get ready for this booking — the block's door (CUL-987 D1). The appointment's
-   *  own id rides the route, so Get ready scopes itself to ITS pet (AC 11). */
+  async function onPutBack(row: CancelledAppointment) {
+    if (restoringId) return;
+    setRestoringId(row.id);
+    try {
+      await putBack(row.id);
+    } finally {
+      setRestoringId(null);
+    }
+  }
+
+  /** Get ready for this booking — the block's door (CUL-987 D1). The one page, which
+   *  draws a booking ahead of its day at its Booked face (row 12, CUL-2930). The booking's
+   *  own id rides the route, so the page scopes itself to ITS pet (AC 11). */
   function openGetReady(appointmentId: string) {
-    router.push({ pathname: '/rundown', params: { appointmentId } });
+    router.push(visitPageHref(appointmentId) as never);
   }
 
   // Empty means the RECORD is empty — no history, nothing booked, and nothing
@@ -304,28 +433,58 @@ export default function VetVisitsScreen() {
   // still something the owner put here, and the designed empty state would bury
   // the only surface that shows it.
   const isEmpty =
-    loaded && home.visits.length === 0 && home.next === null && home.awaiting.length === 0 && calls.length === 0;
+    loaded && home.visits.length === 0 && home.next === null && home.awaiting.length === 0 && calls.length === 0 &&
+    // A cancelled booking is still something the owner put here, with a way back.
+    cancelled.length === 0 &&
+    // So is a saved document: this page is the door to it (CV-09.2).
+    documents.length === 0;
+  const fileGroups = groupFilesForVetPage(documents, home.visits);
+  // Vet Files reads the app's ACTIVE pet, not a pet a route names. This page is about its
+  // own captured pet (AC 11), so its doors into the library are offered only while the two
+  // are the same pet: a door that opened another pet's files under this pet's name would
+  // be the CUL-574 class. A visit's group opens the visit, which is scoped by its own id.
+  const libraryIsThisPet = activePet?.id === petId;
+
+  function openLibrary() {
+    // Asked again at the tap: the store may have moved since this render.
+    if (usePetStore.getState().activePet?.id !== petId) return;
+    router.push('/vet-files');
+  }
+
+  function onChooseAdd(choice: VetAddChoice) {
+    setChoosing(false);
+    if (choice === 'document') openLibrary();
+    else setSheetMode(choice);
+  }
   const otherPets = pets
     .filter((p) => p.id !== petId)
     .map((p) => ({ id: p.id, name: p.name }));
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      {/* While the add's question is up, the page behind it leaves the accessibility tree.
+          `accessibilityViewIsModal` on the layer does that on iOS only; this is Android's
+          half (C-14). */}
+      <View
+        style={styles.page}
+        importantForAccessibility={choosing && !sheetMode ? 'no-hide-descendants' : 'auto'}
+        testID="vet-page-body"
+      >
       <Header
         leading="back"
         // canGoBack-guarded: this route is reachable by direct link, and a cold
         // deep link has nothing to pop (the Vet Files precedent).
         onLeadingPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/profile'))}
-        title={isEmpty ? 'Vet visits' : undefined}
+        title={isEmpty ? 'Vet' : undefined}
         right={
           // Hidden on the empty state, where the two doors already own the action.
           isEmpty || !loaded ? undefined : (
             <TouchableOpacity
-              onPress={() => setSheetMode('booked')}
+              onPress={() => setChoosing(true)}
               activeOpacity={0.7}
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
               accessibilityRole="button"
-              accessibilityLabel={`Add a visit for ${petName}`}
+              accessibilityLabel={`Add to ${petName}\u2019s vet record`}
             >
               <ThemedText style={styles.addLabel}>Add</ThemedText>
             </TouchableOpacity>
@@ -340,7 +499,7 @@ export default function VetVisitsScreen() {
       ) : failed ? (
         <View style={styles.centre}>
           <ThemedText style={styles.failedText}>
-            {petName}’s visits could not be read just now.
+            {petName}’s vet record could not be read just now.
           </ThemedText>
           <TouchableOpacity
             onPress={() => {
@@ -355,15 +514,27 @@ export default function VetVisitsScreen() {
           </TouchableOpacity>
         </View>
       ) : isEmpty ? (
-        <VetVisitsEmptyState
-          petName={petName}
-          onBook={() => setSheetMode('booked')}
-          onLogPast={() => setSheetMode('happened')}
-        />
+        <>
+          <VetVisitsEmptyState
+            petName={petName}
+            onBook={() => setSheetMode('booked')}
+            onLogPast={() => setSheetMode('happened')}
+          />
+          {/* The report needs no visit to exist, so its door is on the empty page too. */}
+          <View style={styles.emptyReport}>
+            <DoorRow
+              testID="vet-page-report-row"
+              title="Vet report"
+              detail={`A clinical summary of ${petName}\u2019s record, to view and send`}
+              onPress={() => petId && router.push({ pathname: '/report', params: { pet: petId } })}
+              accessibilityLabel={`Vet report. A clinical summary of ${petName}\u2019s record, to view and send.`}
+            />
+          </View>
+        </>
       ) : (
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           <View style={styles.titleBlock}>
-            <ThemedText style={styles.pageTitle}>Vet visits</ThemedText>
+            <ThemedText style={styles.pageTitle}>Vet</ThemedText>
             <ThemedText style={styles.pageSub}>{petName}</ThemedText>
           </View>
 
@@ -392,10 +563,11 @@ export default function VetVisitsScreen() {
               <AppointmentActions
                 petName={petName}
                 when={home.next.when}
-                onAtTheVet={() => router.push(`/vet-visits/at-the-vet?appointment=${home.next?.id}`)}
+                hasNotes={home.next.hasNotes}
+                onAtTheVet={() => home.next && router.push(takeNotesHref(home.next.id) as never)}
                 onHowDidItGo={
                   home.next.isToday
-                    ? () => router.push(`/vet-visits/after?appointment=${home.next?.id}`)
+                    ? () => home.next && router.push(howDidItGoHref(home.next.id) as never)
                     : undefined
                 }
                 // Round 2 of the mock drew this door and the build shipped it with
@@ -423,10 +595,11 @@ export default function VetVisitsScreen() {
                   <AppointmentActions
                     petName={petName}
                     when={appt.when}
-                    onAtTheVet={() => router.push(`/vet-visits/at-the-vet?appointment=${appt.id}`)}
+                    hasNotes={appt.hasNotes}
+                    onAtTheVet={() => router.push(takeNotesHref(appt.id) as never)}
                     onHowDidItGo={
                       appt.isToday
-                        ? () => router.push(`/vet-visits/after?appointment=${appt.id}`)
+                        ? () => router.push(howDidItGoHref(appt.id) as never)
                         : undefined
                     }
                     onChange={() =>
@@ -437,6 +610,27 @@ export default function VetVisitsScreen() {
               ))}
             </View>
           ) : null}
+
+          {/* The report row (CV-09.2; frame B2): one row, under what is next and above
+              everything already on the record. It names this page's pet on the route, so
+              the report is this pet's whatever the store holds. */}
+          <View style={styles.section} testID="vet-page-report">
+            <DoorRow
+              testID="vet-page-report-row"
+              title="Vet report"
+              detail={`A clinical summary of ${petName}\u2019s record, to view and send`}
+              onPress={() => petId && router.push({ pathname: '/report', params: { pet: petId } })}
+              accessibilityLabel={`Vet report. A clinical summary of ${petName}\u2019s record, to view and send.`}
+            />
+            {hasSavedReports ? (
+              <DoorRow
+                testID="vet-page-all-reports"
+                title="All reports"
+                onPress={() => petId && router.push({ pathname: '/reports', params: { pet: petId } })}
+                accessibilityLabel={`All reports. Every report you sent about ${petName}, each as it was sent.`}
+              />
+            ) : null}
+          </View>
 
           {home.awaiting.length > 0 ? (
             <View style={styles.section}>
@@ -464,9 +658,10 @@ export default function VetVisitsScreen() {
                   <AppointmentActions
                     petName={petName}
                     when={appt.when}
-                    onAtTheVet={() => router.push(`/vet-visits/at-the-vet?appointment=${appt.id}`)}
-                    onHowDidItGo={() => router.push(`/vet-visits/after?appointment=${appt.id}`)}
-                    onDidntHappen={() => void confirmDidntHappen(appt)}
+                    hasNotes={appt.hasNotes}
+                    onAtTheVet={() => router.push(takeNotesHref(appt.id) as never)}
+                    onHowDidItGo={() => router.push(howDidItGoHref(appt.id) as never)}
+                    onDidntHappen={() => void didntHappen(appt)}
                     // *Change* is here too, not only under *Next*, because the
                     // commonest reason a booking lands in this bucket is that the
                     // visit MOVED and nobody told the app. Without it the only
@@ -494,6 +689,13 @@ export default function VetVisitsScreen() {
                   <VisitRow
                     key={row.id}
                     row={row}
+                    // Vet contacts (CUL-2749 PR-06, mock D1): a call, text or email is a visit
+                    // record, so it sits here in Past with its tag and "No exam". The Calls
+                    // section below is a different record (the "I've called" answer) and is
+                    // untouched.
+                    // The record decides (CUL-2830): a call keeps its tag on a phone whose
+                    // switch is off; a clinic visit keeps the shipped row there.
+                    showChannel={showsChannel(contactsOn, row.channel)}
                     onPress={() => router.push(`/vet-visits/${row.id}`)}
                   />
                 ))}
@@ -518,8 +720,93 @@ export default function VetVisitsScreen() {
               </View>
             </View>
           ) : null}
+
+          {/* Files (CV-09.2; frame B2): the pet's documents under the visit they came from,
+              then the ones from no visit. A visit's group opens that visit, whose Paperwork
+              section lists them; the unfiled group opens the library. The line under them
+              is Vet Files' D14 honesty line, kept because the report row now sits on the
+              same page: a saved document does not go with the report. */}
+          {fileGroups.length > 0 ? (
+            <View style={styles.section} testID="vet-page-files">
+              <SectionLabel label={`Files \u00b7 ${documents.length}`} header />
+              <View style={styles.list}>
+                {fileGroups.map((group) =>
+                  group.visitId ? (
+                    <DoorRow
+                      key={group.visitId}
+                      testID={`vet-page-files-${group.visitId}`}
+                      title={group.title}
+                      detail={group.detail}
+                      onPress={() => router.push(`/vet-visits/${group.visitId}`)}
+                      accessibilityLabel={`${group.title}. ${group.detail}. Opens the visit.`}
+                    />
+                  ) : libraryIsThisPet ? (
+                    <DoorRow
+                      key="unfiled"
+                      testID="vet-page-files-unfiled"
+                      title={group.title}
+                      detail={group.detail}
+                      onPress={openLibrary}
+                      accessibilityLabel={`${group.title}. ${group.detail}. Opens ${petName}\u2019s files.`}
+                    />
+                  ) : (
+                    // No door exists in this state, so no control is drawn (C-7).
+                    <View key="unfiled" style={styles.inertRow} accessible testID="vet-page-files-unfiled-inert">
+                      <ThemedText style={styles.inertTitle}>{group.title}</ThemedText>
+                      <ThemedText style={styles.inertDetail}>{group.detail}</ThemedText>
+                    </View>
+                  ),
+                )}
+              </View>
+              {libraryIsThisPet ? (
+                <DoorRow
+                  testID="vet-page-files-all"
+                  title="All files"
+                  onPress={openLibrary}
+                  accessibilityLabel={`All of ${petName}\u2019s files`}
+                />
+              ) : null}
+              <ThemedText style={styles.awaitingNote}>
+                Shared one at a time. Not sent with the vet report.
+              </ThemedText>
+            </View>
+          ) : null}
+
+          {/* Didn't happen (CUL-2823; spec §4.5 D4, mock D1). Rendered only when it has a
+              row. Removed and didn't happen share it, since both are the same fact on the
+              record; each row keeps its questions and notes and offers the way back. */}
+          {cancelled.length > 0 ? (
+            <View style={styles.section} testID="vet-visits-didnt-happen">
+              <SectionLabel label={`Didn\u2019t happen \u00b7 ${cancelled.length}`} header />
+              <View style={styles.list}>
+                {cancelled.map((row) => (
+                  <CancelledRow
+                    key={row.id}
+                    row={row}
+                    busy={restoringId === row.id}
+                    onPutBack={() => void onPutBack(row)}
+                  />
+                ))}
+              </View>
+            </View>
+          ) : null}
         </ScrollView>
       )}
+      </View>
+
+      {/* The one add's question (CV-09.4). A layer, not a Modal, and never up with the
+          booking sheet: see `VetAddSheet`. */}
+      {choosing && !sheetMode ? (
+        <VetAddSheet
+          petName={petName}
+          happenedLabel={
+            contactsOn ? 'A visit, call, text or email that already happened' : 'A visit that already happened'
+          }
+          showDocument={libraryIsThisPet}
+          onChoose={onChooseAdd}
+          onClose={() => setChoosing(false)}
+        />
+      ) : null}
 
       {sheetMode ? (
         <BookVisitSheet
@@ -527,13 +814,26 @@ export default function VetVisitsScreen() {
           initialMode={sheetMode}
           petName={petName}
           otherPets={otherPets}
-          prefill={prefill}
+          prefill={sheetMode === 'booked' && carriedDay ? { ...prefill, suggestedDate: carriedDay } : prefill}
           initialReason={sheetMode === 'booked' ? carriedReason : null}
           busy={saving}
+          reminderStatus={reminderStatus}
+          liveBookings={liveBookings}
           onClose={() => setSheetMode(null)}
           onSubmit={handleSubmit}
         />
       ) : null}
+
+      {/* CUL-2728: Remind me's primer, never asked on this phone. Rendered by the screen,
+          after the sheet has closed, never by the sheet (C-14). */}
+      <NotificationPrimer
+        visible={remindMe.primer.visible}
+        descriptor={VET_VISIT_PRIMER}
+        petName={pets.length === 1 ? pets[0].name : null}
+        onConfirm={remindMe.primer.onConfirm}
+        onDismiss={remindMe.primer.onDismiss}
+        requesting={remindMe.primer.requesting}
+      />
     </SafeAreaView>
   );
 }
@@ -542,6 +842,13 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: theme.colorNeutralLight,
+  },
+  page: {
+    flex: 1,
+  },
+  emptyReport: {
+    paddingHorizontal: theme.space3,
+    paddingBottom: theme.space4,
   },
   centre: {
     flex: 1,
@@ -615,6 +922,24 @@ const styles = StyleSheet.create({
   },
   list: {
     marginTop: 4,
+  },
+  inertRow: {
+    minHeight: theme.hitTarget,
+    justifyContent: 'center',
+    paddingVertical: theme.space1_5,
+    borderTopWidth: 1,
+    borderTopColor: theme.colorBorder,
+    gap: theme.spaceMicro,
+  },
+  inertTitle: {
+    fontSize: theme.textMD,
+    fontWeight: theme.weightMedium,
+    color: theme.colorTextPrimary,
+  },
+  inertDetail: {
+    fontSize: theme.textSM,
+    lineHeight: theme.lineHeightSM,
+    color: theme.colorTextSecondary,
   },
   awaitingNote: {
     fontSize: theme.textXS,

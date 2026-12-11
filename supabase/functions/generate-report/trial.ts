@@ -49,6 +49,8 @@ import {
   dayIndexOf,
   feedingWasFinished,
   interpretabilityStatement,
+  offDietBreakOnRecord,
+  refusalDocumentedOn,
   isTrialRunning,
   isWithinChallengeWindow,
   contaminationFindings,
@@ -69,6 +71,7 @@ import {
   type Interpretability,
   type NewFoodIntroduced,
   type OralRouteExposure,
+  type OralRouteOnList,
   type TrialDietRefusal,
   type TrialDose,
   type TrialFeeding,
@@ -77,6 +80,8 @@ import {
 } from '../../../lib/dietTrial.ts'
 export type { ContaminationFact } from '../../../lib/dietTrial.ts'
 import { localDayIndexOf, trialDayCounter } from '../../../lib/utils.ts'
+import { ALL_SIGNS, courseEffectOn, MASK_TAIL_DAYS, resolveDrugClasses } from '../../../lib/maskingSpans.ts'
+import { mayClaimCompleteProteinSet } from '../generate-signal/protein.ts'
 
 const MS_PER_DAY = 86_400_000
 
@@ -106,6 +111,8 @@ export interface TrialFoodSource {
   /** CUL-1979 — `food_items.ai_extraction_confidence`, already spread in by
    *  `mapFoodProteins`; read only for the provenance word (`proteinSourceOf`). */
   extractionConfidence?: unknown
+  /** CUL-2492: `food_items.ingredients_notes`, read only for the panel verdict (`panelComplete`). */
+  ingredientsNotes?: string | null
 }
 
 export interface TrialSource {
@@ -175,6 +182,8 @@ export interface TrialDoseSource {
   medicationItemId: string | null
   adherence: string | null
   pairedEventId: string | null
+  /** CUL-2525 — `how_given`: an unpaired dose logged in food is still a vehicle dose. */
+  howGiven?: string | null
 }
 
 export interface TrialMedItemSource {
@@ -190,6 +199,10 @@ export interface TrialMedicationSource {
   startedAt: string
   endedAt: string | null
   indication: string | null
+  /** CUL-2509 — provenance, carried onto the overlap row: a regimen (false) or an ad-hoc dose group (true). */
+  adHoc?: boolean
+  /** The medication item behind the row, when one is recorded. */
+  itemId?: string | null
 }
 
 export interface TrialArrangementSource {
@@ -209,6 +222,26 @@ export interface TrialArrangementSource {
  *  steroids as a compliance violation would be scolding an owner for following
  *  their vet. Without this block a derm trial is unreadable: a steroid course and
  *  a successful elimination produce the identical improving curve. */
+/** CUL-1919 — a course that ENDED BEFORE THE TRIAL BEGAN, but inside its masking tail of it.
+ *
+ *  A steroid stopped two days before Day 1 is still the confound a derm or GI trial most
+ *  needs named, and `medicationOverlap` (a calendar overlap) cannot hold it. The rule is the
+ *  Signal's (`lib/maskingSpans.ts`): a course that can mask a sign (or whose name the table
+ *  cannot read) masks from its start to its end plus MASK_TAIL_DAYS. Not judged, like the
+ *  overlap rows: it states the dates and lets the vet weigh them. */
+export interface TrialMaskingTail {
+  drugName: string
+  isSupplement: boolean
+  /** As recorded; null when the start could not be read. */
+  startedAt: string | null
+  /** The last day of the course (day key). */
+  endedOn: string
+  /** Whole days between the course's last day and the trial's first (≥ 1). */
+  daysBeforeTrial: number
+  /** True when the drug table could not read the name: it is taken as masking, the louder side. */
+  unresolved: boolean
+}
+
 export interface TrialMedicationOverlap {
   drugName: string
   isSupplement: boolean
@@ -231,6 +264,52 @@ export interface TrialMedicationOverlap {
    * misspelled antibiotic reads false; no copy anywhere may say a trial was free of
    * antibiotics. The flag only ever ADDS a sentence.
    */
+  antibacterialInGiTrial: boolean
+  /**
+   * RENDER-LAYER ONLY, never written by the builder (CUL-2440). Set by `withRecordOverlaps`
+   * (medicationFacts.ts) on an ad-hoc drug whose record reaches before its window: the span
+   * above has been re-dated from this earliest logged dose.
+   */
+  recordStart?: { firstDoseDay: string; atHistoryFloor: boolean }
+  /**
+   * RENDER-LAYER ONLY (CUL-2480, from #1428's cold read). Set beside `recordStart`: an ad-hoc drug
+   * has no course, so its span in days ("87 d") reads as continuous cover. These are the doses the
+   * row is made of: the days dosed in the trial days this report covers, and the doses on record in all.
+   */
+  adHocDoses?: { inTrialInWindowDays: number; onRecord: number }
+  /**
+   * CUL-2509 — BUILDER-WRITTEN PROVENANCE. True when the row was built from an ad-hoc (no-regimen)
+   * dose group, false from a regimen. Name plus start day could not tell a regimen from an ad-hoc
+   * group that began the same day, so the render left the ad-hoc row un-re-dated. Absent on a copy
+   * stored before it: the render then falls back to that name-and-day guess.
+   */
+  adHoc?: boolean
+  itemId?: string | null
+  /**
+   * CUL-2509 instance 3 — an ad-hoc row's DAYS dosed (administered doses, by local day) in the trial
+   * days BEFORE this window, read from the lifetime dose record. Null when this window holds the
+   * whole trial's head, or the lifetime read was not passed (unknown, never zero).
+   */
+  adHocEarlierTrialDoseDays?: number | null
+  /** True when the dose pull was short: the count is a floor ("at least"). */
+  adHocEarlierTrialDoseDaysIsFloor?: boolean
+}
+
+/**
+ * RENDER-LAYER ONLY (CUL-2480 instance 4), set by `withRecordOverlaps`: an ad-hoc drug whose doses
+ * on record run from before the trial's last day to after its first, with no overlap row (the
+ * builder sees only the window's doses, and those all fell outside the trial). Doses during the
+ * trial are not counted anywhere in the report, so the row says the span crosses the trial and
+ * that the report does not count which doses fell in it. It never claims a dose was given then.
+ */
+export interface TrialRecordOnlyOverlap {
+  drugName: string
+  isSupplement: boolean
+  route: string | null
+  firstDoseDay: string
+  lastDoseDay: string
+  dosesOnRecord: number
+  atHistoryFloor: boolean
   antibacterialInGiTrial: boolean
 }
 
@@ -264,6 +343,12 @@ export interface TrialPermittedFood {
   /** CUL-1979 — photo-read vs owner-entered, for the provenance note beside a
    *  contamination claim about this food. Optional for the fixture corpus. */
   source?: ProteinSource
+  /**
+   * CUL-2492: the food's ingredient panel was captured and read (`mayClaimCompleteProteinSet`, the
+   * verdict behind every "ingredient list not captured" marker). Optional for the fixture corpus and
+   * frozen snapshots; absent is read as NOT read, never as read.
+   */
+  panelComplete?: boolean
 }
 
 /** C5, ruled: the symptom trend is rendered AGAINST logging density over the same
@@ -311,6 +396,13 @@ export interface TrialLoggingDensity {
   meals: { firstHalf: { daysLogged: number; days: number }; lastHalf: { daysLogged: number; days: number } }
 }
 
+/**
+ * CUL-2481 — a food fed after the trial that was never on its list, with its feedings DURING the
+ * trial when there were any (off-diet by construction, dated in appendix C). `inTrial` absent is a
+ * stored copy from before the field; null is "none in the range this report covers".
+ */
+export type TrialNewFood = NewFoodIntroduced & { inTrial?: { feedings: number; firstDate: string } | null }
+
 /** One off-diet feeding, resolved by `classifyFeeding` (§5.3). */
 export interface TrialExposure {
   eventId: string
@@ -340,6 +432,9 @@ export interface TrialExposure {
    * it, and it hides the duplicate the vet most needs to spot.
    */
   panelWasRead: boolean
+  /** CUL-2816 (QUIET) — a mixed bowl whose record lacks one of its foods, so the protein the
+   *  headline names is not the bowl's whole exposure. Absent on a stored copy reads as false. */
+  incompleteBowl?: boolean
   /** B-529/R7(c) — was the antigen arm actually consulted for this feeding? The
    *  "Why it's here" column asserts an all-clear on rung 3 when a panel was read,
    *  and that inference is only valid if something looked. False means "not
@@ -606,6 +701,14 @@ export interface TrialBlock {
    */
   evidenceStartDate: string
   evidenceEndDate: string
+  /**
+   * CUL-2441 — the in-window local days carrying a meal-type event, ascending: the SAME series as
+   * `loggingDensity` (C5), so the record line under the owner's read names the un-logged days by
+   * the predicate the "Symptoms vs logging" row beside it uses. A day holding only a dose is not a
+   * day the owner was watching meals, and counting it as logged read a dose-only week as attended.
+   * Optional: a stored copy assembled before it lacks it, and the line then says so.
+   */
+  mealLoggedDayKeys?: string[]
   /** §10 S3 — days between `started_at` and the first log, reported as UNTRACKED
    *  rather than counted as failure. Only ever non-zero when the range opens on
    *  the trial's own first day (B-600): a scope that opens the range mid-trial has
@@ -673,7 +776,7 @@ export interface TrialBlock {
   /** §6.3 — foods fed after the trial ENDED that were never on its list, each with the
    *  symptoms in its forward windows SIDE BY SIDE, never as attribution. Empty while
    *  the trial runs. */
-  newFoods?: NewFoodIntroduced[]
+  newFoods?: TrialNewFood[]
   exposures: {
     totalFeedings: number
     /** A FLOOR, never a total (§5.2). */
@@ -738,6 +841,12 @@ export interface TrialBlock {
   mayStateRecordClean: boolean
 
   oralRoute: OralRouteExposure[]
+  /**
+   * CUL-2525 — doses by mouth given inside a food ON the allowed list, over the same doses and
+   * window as `oralRoute` (one decision, `doseRouteOf`). Not exposures; page 1 and appendix B
+   * state them so a vet can see a vehicle was in play. Optional: older copies lack it.
+   */
+  oralRouteOnList?: OralRouteOnList[]
   /**
    * `startRecorded` is FALSE when the bowl's `active_from` was never captured (B-233: the
    * column holds the day the owner first LOGGED the food, not the day the bowl went down,
@@ -835,6 +944,24 @@ export interface TrialBlock {
    * because the fact it needed was not on this type.
    */
   rangeRefusalSpansEpisodes: boolean
+  /** CUL-2565: the refusal check's own counts over the range, fired or not (`TrialFacts.refusalCheck`).
+   *  Optional so a snapshot frozen before it existed still renders. */
+  refusalCheck?: { rated: number; days: number; population: 'trial_diet' | 'meal_record' }
+  /**
+   * CUL-2479 — the in-range feedings that carried the trial diet (rung 1 on a `primary_diet` row,
+   * or a mixed bowl holding it), by event id. The report's intake flag reads every meal; this is
+   * how the trial block knows when the meals behind it were the trial diet. Optional: a stored
+   * copy assembled before it existed reads as unknown, never as "not the trial diet".
+   */
+  trialDietFeedingEventIds?: string[]
+  /**
+   * CUL-2715 — the owner's intake grades on the in-range feedings rung 1 permitted as the trial
+   * diet (a `primary_diet` row; mixed bowls are left out, their ratings are the bowl's), in scale
+   * order. The refusal box states them beside a total refusal only when they add up to the
+   * refusal fact's rated count, so a grade never speaks for feedings it does not cover. Optional:
+   * a stored copy assembled before it existed prints no grades.
+   */
+  trialDietIntakeGrades?: Array<{ rating: string; count: number }>
   /** PR 3's token. `refused` is load-bearing: §4.3 routes it to the intake-decline
    *  HEALTH lane and forbids rendering it as a compliance outcome. */
   stoppedReason: string | null
@@ -842,6 +969,13 @@ export interface TrialBlock {
   outcomeNotes: string | null
 
   medicationOverlap: TrialMedicationOverlap[]
+  /** CUL-1919: courses that ended before the trial whose masking tail reaches into it. The builder
+   *  writes the regimens and the window's ad-hoc groups; `withRecordOverlaps` (medicationFacts.ts)
+   *  adds ad-hoc courses the window cannot see from `medicationHistory`. Optional: a stored copy built
+   *  before it existed renders as it did then (no tail rows), unless its history holds one. */
+  maskingTailOverlap?: TrialMaskingTail[]
+  /** CUL-2480 instance 4: render-layer only, never written by the builder (`withRecordOverlaps`). */
+  recordOnlyOverlap?: TrialRecordOnlyOverlap[]
   loggingDensity: TrialLoggingDensity | null
   /** The species' forward challenge window in days — the legend for
    *  `symptomInChallengeWindow`. */
@@ -1163,12 +1297,39 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
   let bowlsWithTrialDiet = 0
   const symptomDays = [...new Set(args.symptomDayIndices)]
   const exposures: TrialExposure[] = []
+  const trialDietFeedingEventIds: string[] = []
+  const trialDietGrades = new Map<string, number>()
   for (const e of args.meals) {
     if (!e.meal) continue
     const dn = dayIndexOf(ctx, e.occurredAt)
     if (!inRange(dn)) continue
     const classification = classifyFeeding(ctx, toTrialFeeding(e))
     if (classification.components && carriesTrialDiet(classification)) bowlsWithTrialDiet += 1
+    // CUL-2479: which in-range feedings carried the trial diet, so the trial block can say when
+    // the report's intake flag fires on it. The same classification, never a label match.
+    if (
+      (classification.verdict === 'permitted' && classification.role === 'primary_diet') ||
+      (classification.components && carriesTrialDiet(classification))
+    ) {
+      trialDietFeedingEventIds.push(e.id)
+    }
+    // CUL-2715: the grades on the trial diet's own feedings, by the same classification and over the
+    // refusal fact's own range (`facts.range`, not the wider evidence window: adversarial pass 2, a
+    // treat-typed trial-diet feeding before the first logged day was graded and not counted). A
+    // rating the shared predicate cannot score is no grade, as it is no rating to the refusal fact.
+    if (
+      classification.verdict === 'permitted' &&
+      classification.role === 'primary_diet' &&
+      !classification.components &&
+      dn >= startDayIndex &&
+      dn <= endDayIndex
+    ) {
+      const r = e.meal.intakeRating
+      if (feedingWasFinished(r) !== null) {
+        const key = r!.trim().toLowerCase()
+        trialDietGrades.set(key, (trialDietGrades.get(key) ?? 0) + 1)
+      }
+    }
     if (classification.verdict === 'permitted' && classification.permittedBy) {
       const key = allowedRowKey(classification.permittedBy)
       permittedCounts.set(key, (permittedCounts.get(key) ?? 0) + 1)
@@ -1249,6 +1410,34 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
       }
       return null
     })()
+    // CUL-2479, adversarial pass 1 (QUIET): the trial diet fed before its list row's `allowed_from`
+    // classifies off-diet, and it is still the trial diet. Its intake decline is the trial diet's.
+    if (permittedLater?.role === 'primary_diet') trialDietFeedingEventIds.push(e.id)
+    // Adversarial pass 2 (QUIET): a transition BOWL is never permitted whole while it holds the old
+    // food, so the probe above cannot see the trial diet inside it. Each component is asked alone.
+    else if (classification.components && !carriesTrialDiet(classification)) {
+      const whole = toTrialFeeding(e)
+      const laterDates = [...new Set(allowedFoods.filter((f) => f.role === 'primary_diet').map((f) => f.allowedFrom))].filter((from) => {
+        const fdn = dayIndexOfValue(from, timeZone)
+        return fdn !== null && fdn > dn
+      })
+      const holdsDiet = (whole.components ?? []).some((c) =>
+        laterDates.some((from) => {
+          const alone = classifyFeeding(ctx, {
+            ...whole,
+            components: undefined,
+            foodItemId: c.foodItemId,
+            foodKey: c.foodKey,
+            label: c.label,
+            foodType: c.foodType,
+            proteins: c.proteins,
+            occurredAt: from,
+          })
+          return alone.verdict === 'permitted' && alone.role === 'primary_diet'
+        }),
+      )
+      if (holdsDiet) trialDietFeedingEventIds.push(e.id)
+    }
     exposures.push({
       eventId: e.id,
       occurredAt: e.occurredAt,
@@ -1272,6 +1461,7 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
             (c, i) => !c.offDiet || (classification.componentFoods?.[i]?.proteins.length ?? 0) > 0,
           )
         : (e.meal.proteins ?? []).length > 0,
+      incompleteBowl: e.meal.bowl?.status === 'incomplete',
       attributionChecked: classification.attributionChecked,
       // THE OPERATIVE REASON, WHICH IS NEITHER RUNG. This same food IS on the allowed
       // list — just not on this day. §7's dated-membership rule is what makes that
@@ -1320,6 +1510,13 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
     !hasPrimary || (primaryPermitted === 0 && bowlsWithTrialDiet === 0 && facts.exposures.totalFeedings >= UNHYDRATED_SET_FLOOR)
 
   const sourceByFoodId = new Map((trial.allowedFoods ?? []).map((f) => [f.foodItemId, f.extractionConfidence ?? null]))
+  // CUL-2492: the SAME panel verdict the appendices print ("ingredient list not captured"), per food.
+  const panelByFoodId = new Map(
+    (trial.allowedFoods ?? []).map((f) => [
+      f.foodItemId,
+      mayClaimCompleteProteinSet(f.proteins ?? [], f.ingredientsNotes ?? null, f.extractionConfidence),
+    ]),
+  )
   const permittedFoods: TrialPermittedFood[] = allowedFoods
     .map((f) => ({
       label: f.label,
@@ -1336,6 +1533,7 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
       proteins: [...(f.proteins ?? [])],
       panelRead: (f.proteins ?? []).length > 0,
       source: proteinSourceOf(sourceByFoodId.get(f.foodItemId)),
+      panelComplete: panelByFoodId.get(f.foodItemId) ?? false,
     }))
     .sort(
       (a, b) =>
@@ -1351,7 +1549,7 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
   // report had the right question and the client had no way to ask it.
   //
   // `computeTrialFacts` now returns `rangeRefusal` over the same range this loop
-  // walked (`facts.range.startDayIndex … endDayIndex`, i.e. `inRange`), so the
+  // walked (`facts.range.startDayIndex … endDayIndex`; `inRange` above is the wider evidence window), so the
   // loop is deleted rather than duplicated. Behaviour here is unchanged; what
   // changes is that there is one implementation for both surfaces to be wrong or
   // right together.
@@ -1402,8 +1600,36 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
           otherFoodLabels: derived.otherFoodLabels,
           firstExclusive,
         }
-  const newFoods = newFoodsIntroduced({ ...transitionInput, symptoms: args.recordSymptoms ?? [] })
+  // CUL-2481: a food "never on the list" can still have been fed DURING the trial: off-diet, in
+  // appendix C. `newFoodsIntroduced` reads only the days after the end, so the row printed its
+  // first post-trial day as if the food were new. The in-trial feedings of the same food (by the
+  // label the derivation itself keys its output on) ride with it, over the evidence range.
+  const inTrialByLabel = new Map<string, { feedings: number; firstDay: string }>()
+  for (const e of args.meals) {
+    if (!e.meal) continue
+    const dn = dayIndexOf(ctx, e.occurredAt)
+    if (!inRange(dn)) continue
+    const f = toTrialFeeding(e)
+    const labels = (f.components?.length ?? 0) > 0 ? [...new Set((f.components ?? []).map((c) => c.label))] : [f.label]
+    for (const label of labels) {
+      if (!label) continue
+      const day = dayKeyFromIndex(dn)
+      const got = inTrialByLabel.get(label)
+      if (got) {
+        got.feedings += 1
+        if (day < got.firstDay) got.firstDay = day
+      } else inTrialByLabel.set(label, { feedings: 1, firstDay: day })
+    }
+  }
+  const newFoods: TrialNewFood[] = newFoodsIntroduced({ ...transitionInput, symptoms: args.recordSymptoms ?? [] }).map(
+    (food) => {
+      const fed = inTrialByLabel.get(food.label)
+      return { ...food, inTrial: fed ? { feedings: fed.feedings, firstDate: fed.firstDay } : null }
+    },
+  )
 
+  // The SAME test `exposureReasonOf` applies in the renderer — truthy, not `!== null`.
+  const fedBeforePermitted = exposures.filter((x) => Boolean(x.permittedLaterFrom)).length
   return {
     transition,
     newFoods,
@@ -1434,6 +1660,7 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
     rangeEndDate: dayKeyFromIndex(endDayIndex),
     evidenceStartDate: dayKeyFromIndex(evidence.startDayIndex),
     evidenceEndDate: dayKeyFromIndex(evidence.endDayIndex),
+    mealLoggedDayKeys: [...new Set(args.mealLoggedDayIndices)].sort((a, b) => a - b).map(dayKeyFromIndex),
     rangeClipped: facts.range.clipped,
     // R2 — the RENDER CONDITION, not the trial-state fact. `closedByOverrun` is
     // true even where the clip did nothing, which made the first cut of the
@@ -1462,7 +1689,7 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
       // The SAME test `exposureReasonOf` applies in the renderer — truthy, not
       // `!== null`. Equivalent today (this field is a DATE column or null, never ''),
       // and stated once rather than as two conventions a reader has to reconcile.
-      fedBeforePermitted: exposures.filter((x) => Boolean(x.permittedLaterFrom)).length,
+      fedBeforePermitted,
       unclassifiable: facts.exposures.unclassifiable,
       items: exposures,
     },
@@ -1471,7 +1698,18 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
     allowedSetChangedAfterStart: permittedFoods.some((f) => f.addedAfterStart || f.endedBeforeWindowEnd),
     allowedSetUnavailable,
     interpretability: facts.interpretability,
-    interpretabilityStatement: interpretabilityStatement(facts),
+    // CUL-2809: the one break predicate and the one refusal rule, over the values the render's box reads.
+    interpretabilityStatement: interpretabilityStatement(
+      facts,
+      !offDietBreakOnRecord({
+        exposures: { offDiet: facts.exposures.offDiet, fedBeforePermitted },
+        allowedSetUnavailable,
+      })
+        ? 'none'
+        : refusalDocumentedOn({ rangeRefusal, exposures: facts.exposures })
+          ? 'beside_refusal'
+          : 'break',
+    ),
     belowCoverageFloor: facts.belowCoverageFloor,
     mayClaimAllMatched: mayClaimAllMatched(facts),
     // RE-BASED ONTO THE SHARED GATE (B-533). The three clauses that used to live
@@ -1513,6 +1751,7 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
       // `rangeRefusal === null` all moved into `mayStateRecordClean` above.
       true,
     oralRoute: facts.oralRoute,
+    oralRouteOnList: facts.oralRouteOnList ?? [],
     arrangementExposures: facts.arrangementExposures.map((a) => ({
       label: a.label,
       // Read off the ORIGINAL input, not the mapped arrangement: the mapping above
@@ -1526,7 +1765,12 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
     antigenArmDark: facts.antigenArmDark,
     trialDietRefusal: facts.trialDietRefusal,
     rangeRefusal,
+    refusalCheck: facts.refusalCheck,
     rangeRefusalSpansEpisodes: facts.rangeRefusalSpansEpisodes,
+    trialDietFeedingEventIds,
+    trialDietIntakeGrades: (['all', 'most', 'some', 'picked', 'refused'] as const)
+      .filter((r) => trialDietGrades.has(r))
+      .map((r) => ({ rating: r, count: trialDietGrades.get(r)! })),
     stoppedReason: trial.stoppedReason ?? null,
     outcome: trial.outcome ?? null,
     outcomeNotes: trial.outcomeNotes ?? null,
@@ -1548,6 +1792,7 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
       args.scope.endDayNum,
       timeZone,
     ),
+    maskingTailOverlap: maskingTailOverlap(args.medications, ctx.startDayIndex as number, timeZone, args.medicationItems),
     // EVIDENCE — round 4 falsified round 3's argument for keeping this on the
     // coverage window. Round 3 was right that the 0/42 artefact was the old
     // `lastMealDay` anchor, but the window CHOICE had its own cost, and it is the
@@ -1720,6 +1965,7 @@ function mapDoses(
       form: item?.form ?? null,
       pairedEventId: d.pairedEventId,
       adherence: d.adherence,
+      howGiven: d.howGiven ?? null,
       vehicleFoodItemId: vm?.foodItemId ?? null,
       vehicleFoodKey:
         vm && (vm.brand !== null || vm.productName !== null) ? trialFoodKey(vm.brand, vm.productName) : null,
@@ -1783,11 +2029,53 @@ function medicationOverlap(
       activeAtWindowEnd: endDn === null || endDn >= range.endDayIndex,
       overlapsLast7Days: to >= range.endDayIndex - 6,
       antibacterialInGiTrial: indication === 'gi' && looksAntibacterial(m.drugName),
+      ...(m.adHoc !== undefined ? { adHoc: m.adHoc, itemId: m.itemId ?? null } : {}),
     })
   }
   return out.sort(
     (a, b) => a.fromDate.localeCompare(b.fromDate) || a.drugName.localeCompare(b.drugName),
   )
+}
+
+/**
+ * CUL-1919 — the courses `medicationOverlap` cannot hold: ended before the trial's first day,
+ * with the trial's first day inside their masking tail. ONE RULE WITH THE SIGNAL: the tail is
+ * `MASK_TAIL_DAYS` from `lib/maskingSpans.ts`, and a course carries one only when the drug
+ * table says it can mask some sign (`courseEffectOn`), an unreadable name counting as masking.
+ * A course with no readable end is not here: `medicationOverlap` already runs it to the scope end.
+ */
+export function maskingTailOverlap(
+  medications: readonly TrialMedicationSource[],
+  trialStartDayIndex: number,
+  timeZone: string | null,
+  items: readonly TrialMedItemSource[],
+): TrialMaskingTail[] {
+  const byId = new Map(items.map((i) => [i.id, i]))
+  const out: TrialMaskingTail[] = []
+  for (const m of medications) {
+    const endDn = m.endedAt ? dayIndexOfValue(m.endedAt, timeZone) : null
+    if (endDn === null || endDn >= trialStartDayIndex) continue
+    if (endDn + MASK_TAIL_DAYS < trialStartDayIndex) continue
+    // The Signal's names: the owner's label plus the library item's generic and brand.
+    const item = m.itemId ? byId.get(m.itemId) ?? null : null
+    const classes = resolveDrugClasses(
+      [m.drugName, item?.genericName ?? null, item?.brandName ?? null].filter((n): n is string => !!n),
+    )
+    if (!ALL_SIGNS.some((sign) => courseEffectOn(classes, sign).masks)) continue
+    const startDn = dayIndexOfValue(m.startedAt, timeZone)
+    // A course recorded as ending before it began is a data error, not a span to reason over.
+    if (startDn !== null && startDn > endDn) continue
+    out.push({
+      drugName: m.drugName,
+      isSupplement: m.isSupplement,
+      startedAt: startDn === null ? null : dayKeyFromIndex(startDn),
+      endedOn: dayKeyFromIndex(endDn),
+      daysBeforeTrial: trialStartDayIndex - endDn,
+      unresolved: classes === null,
+    })
+  }
+  // Nearest the trial first: the course most likely still acting leads.
+  return out.sort((a, b) => a.daysBeforeTrial - b.daysBeforeTrial || a.drugName.localeCompare(b.drugName))
 }
 
 /**

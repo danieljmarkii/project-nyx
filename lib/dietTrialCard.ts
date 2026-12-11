@@ -108,7 +108,7 @@ import {
   type TrialRefusalRun,
   type TrialSpecies,
 } from './dietTrial';
-import { milestoneNote, trialDecisionChoices, type TrialOutcome } from './dietTrialCompletion';
+import { milestoneNote, trialDecisionChoices, trialDeclineVetLine, type TrialOutcome } from './dietTrialCompletion';
 import { type TrialProteinSource } from './trialProtein';
 import { proteinTrialLabel } from './trialProteinPicker';
 import { dayKeyFromIndex, localDayIndexOf, toLocalDayKey } from './utils';
@@ -288,6 +288,8 @@ export interface IntakeDeclineFact {
   /** The refused food's label (`refused_normal_food` only), or null when unnamed. */
   refusedFoodLabel: string | null;
   headline: string;
+  /** CUL-2424: the detector's refusal fact (`consecutive_low` only): part of the decline's identity. */
+  allRefused?: boolean;
 }
 
 /**
@@ -2502,9 +2504,9 @@ function pushDeclineLines(lines: TrialCardLine[], input: TrialCardInput): void {
   lines.push({
     role: 'flag',
     text:
-      (input.species === 'cat'
-        ? 'A cat that stops eating needs a call today, whatever the trial is doing.'
-        : `A pet that goes off their food needs a call, whatever the trial is doing.`) +
+      // No live check passed (CUL-2694): the trial line holds the floor for every cat, as it did,
+      // until it can re-read the 24 h by the clock the way the Signal does.
+      trialDeclineVetLine(input.species, input.intakeDeclineFacts?.[0] ?? null, input.petName) +
       // "isn't showing the trial numbers" was true only while this branch
       // rendered none. Adding the off-diet floor to it — correct, and this PR's
       // own change — made it a flat false statement rendered directly above a
@@ -2812,6 +2814,11 @@ function windowLineFor(endIndex: number, overrunDays: number, today: string): st
     : `Ends ${formatTrialDate(endIndex, today)}`;
 }
 
+/** State 4's empty line. Scoped to the population `soFarLine` reads (feedings:
+ *  meals and treats), never to the trial's whole record (CUL-1567, C-3). */
+export const SUB_FLOOR_NO_FEEDINGS_LINE =
+  'No meals or treats are on the record for this trial yet.';
+
 /** State 4's single combined sentence — deliberately one paragraph, because the
  *  sub-floor card leads with the record's limits and then discloses what IS on
  *  it, rather than opening with a ratio that reads as a score. */
@@ -2832,7 +2839,11 @@ function soFarLine(input: TrialCardInput): string {
   const unnamed = ex ? unclassifiableLine(ex, namesTotal) : null;
   const nothingLogged =
     (input.coverage?.daysLogged ?? 0) === 0 && (ex?.totalFeedings ?? 0) === 0 && !unnamed;
-  if (nothingLogged) return 'Nothing is on the record for this trial yet.';
+  // IT NAMES WHAT IT COUNTED (CUL-1567). Every input above is a feeding population
+  // (meals and treats), and the card cannot see a symptom or a daily look logged
+  // during the trial. "Nothing is on the record" claimed the whole record, so it
+  // rendered beside a logged vomit. Same class as `DAY_ONE_NO_MEALS_LINE`.
+  if (nothingLogged) return SUB_FLOOR_NO_FEEDINGS_LINE;
 
   const parts: string[] = [];
   if (input.coverage) {
@@ -2852,7 +2863,7 @@ function soFarLine(input: TrialCardInput): string {
       parts.push(`all ${ex.totalFeedings} matched the trial diet or a permitted food`);
     }
   }
-  if (parts.length === 0) return unnamed ?? 'Nothing is on the record for this trial yet.';
+  if (parts.length === 0) return unnamed ?? SUB_FLOOR_NO_FEEDINGS_LINE;
   const joined = parts.length === 1
     ? parts[0]
     : `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
@@ -3162,7 +3173,10 @@ function abandonedCard(
 export interface TrialStripModel {
   /** "Diet trial · day 23 of 56" | "Diet trial · day 61 — 5 days past". */
   header: string;
-  /** One line: food · end date · coverage. Null while a safety flag is live. */
+  /**
+   * One line: food · end date · coverage · off-diet count, then "off-diet check incomplete"
+   * wherever `cardLine` carries it (CUL-1818). Null while a safety flag is live.
+   */
   line: string | null;
   /** R2 again: `getDietTrialProgress().fraction`, nothing else. */
   progressFraction: number;
@@ -3400,6 +3414,12 @@ export function resolveTrialStrip(input: TrialCardInput): TrialStripModel | null
       ? ` · ${stripOffDiet} off-diet ${stripOffDiet === 1 ? 'feeding' : 'feedings'} logged`
       : '') +
     (offDietUnknown ? ' · off-diet check incomplete' : '');
+  // CUL-1818 — the legacy `line` owes the same clause. Get ready's trial row quotes it
+  // verbatim (`lib/getReady.ts` `trialRow`), and with the ratio withheld above and the
+  // count shown only above zero, a thin record rendered "Zignature Kangaroo Formula ·
+  // ends Aug 27" and nothing else: the bare-date-reads-as-clean defect CUL-1780 fixed on
+  // Home, one surface over. Same predicate, same words, so the two lines cannot disagree.
+  if (offDietUnknown) parts.push('off-diet check incomplete');
   return {
     header,
     line: parts.length > 0 ? parts.join(' · ') : null,

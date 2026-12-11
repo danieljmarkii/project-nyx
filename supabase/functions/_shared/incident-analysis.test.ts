@@ -18,8 +18,11 @@ import {
   applyEscalationFloor,
   shouldCollapsePartialRead,
   selectReadText,
+  hasFloorVisual,
   buildAnalysisWriteBack,
   buildFailureWrite,
+  holdsFinishedRead,
+  completedReadIsCurrentFor,
   buildRescueRead,
   existingRowOrThrow,
   snapshotStoredAnalysis,
@@ -31,6 +34,7 @@ import {
   analysisRowMatchesEvent,
   updateAnalysisRow,
   applyAnalysisWriteBack,
+  rowVersionOf,
   fetchUsableImageBlob,
   getToolUseInput,
   sanitizeEnum,
@@ -39,20 +43,28 @@ import {
   type AnalysisReadFields,
   type Recommendation,
 } from './incident-analysis.ts'
+import { eventPhotoShape } from './storageKey.ts'
 
 // ── fetchUsableImageBlob — the transform-only opt-in (B-228 A8, §6.2.4 / AC-13) ─────
 // A recording fake storage client: every download(path, opts?) is logged so a test can
 // assert WHICH access paths were exercised. A small blob is under Claude's cap; a
 // transform download returns a re-encoded (metadata-stripped) small blob.
 
+const PET = '11111111-1111-4111-8111-111111111111'
+const EVT = '22222222-2222-4222-8222-222222222222'
+const ATT = '33333333-3333-4333-8333-333333333333'
+const OTHER_PET = '44444444-4444-4444-8444-444444444444'
+const SHAPE = eventPhotoShape(PET)
+const OK_PATH = `${PET}/${EVT}/${ATT}.jpg`
+
 function fakeStorage(opts: { rawSize: number; transformSize: number }) {
-  const calls: { transform: boolean }[] = []
+  const calls: { transform: boolean; path: string }[] = []
   const client = {
     storage: {
       from: (_bucket: string) => ({
-        download: (_path: string, o?: { transform?: unknown }) => {
+        download: (path: string, o?: { transform?: unknown }) => {
           const isTransform = !!o?.transform
-          calls.push({ transform: isTransform })
+          calls.push({ transform: isTransform, path })
           const size = isTransform ? opts.transformSize : opts.rawSize
           return Promise.resolve({ data: new Blob([new Uint8Array(size)], { type: 'image/jpeg' }), error: null })
         },
@@ -67,7 +79,7 @@ Deno.test('fetchUsableImageBlob — forceTransform: the ONLY storage access is t
   // A SMALL photo — the case the shipped path serves RAW. Under forceTransform it must still
   // never touch the raw download: the sole access is the EXIF/GPS-stripping transform.
   const { client, calls } = fakeStorage({ rawSize: 1024, transformSize: 1024 })
-  const blob = await fetchUsableImageBlob(client, 'p/a.jpg', 'ask', true)
+  const blob = await fetchUsableImageBlob(client, OK_PATH, SHAPE, 'ask', true)
   assertEquals(calls.length, 1)
   assertStrictEquals(calls[0].transform, true) // the transform, never the raw original
   assertStrictEquals(blob !== null, true)
@@ -75,7 +87,7 @@ Deno.test('fetchUsableImageBlob — forceTransform: the ONLY storage access is t
 
 Deno.test('fetchUsableImageBlob — default (forceTransform off): a small photo is downloaded RAW (detail-screen path unchanged)', async () => {
   const { client, calls } = fakeStorage({ rawSize: 1024, transformSize: 1024 })
-  const blob = await fetchUsableImageBlob(client, 'p/a.jpg', 'analyze-vomit')
+  const blob = await fetchUsableImageBlob(client, OK_PATH, SHAPE, 'analyze-vomit')
   assertEquals(calls.length, 1)
   assertStrictEquals(calls[0].transform, false) // raw-for-small: byte-identical to the shipped fetch
   assertStrictEquals(blob !== null, true)
@@ -84,10 +96,29 @@ Deno.test('fetchUsableImageBlob — default (forceTransform off): a small photo 
 Deno.test('fetchUsableImageBlob — default: an OVERSIZED photo falls through raw → transform (unchanged)', async () => {
   const OVER = 6_000_000 // over MAX_CLAUDE_IMAGE_BYTES
   const { client, calls } = fakeStorage({ rawSize: OVER, transformSize: 1024 })
-  const blob = await fetchUsableImageBlob(client, 'p/big.jpg', 'analyze-vomit')
+  const blob = await fetchUsableImageBlob(client, OK_PATH, SHAPE, 'analyze-vomit')
   assertEquals(calls.map((c) => c.transform), [false, true]) // raw attempt, then the downscale
   assertStrictEquals(blob !== null, true)
 })
+
+// CUL-1456: a key that walks out of this event's folder never reaches Storage, on either the
+// raw path or the Ask transform-only path. It degrades to null (photoUnreadable), never a throw.
+const HOSTILE_EVENT_KEYS = [
+  `${PET}/../${OTHER_PET}/${EVT}/${ATT}.jpg`,
+  `${PET}/%2e%2e/${OTHER_PET}/${ATT}.jpg`,
+  `${PET}/${EVT}/%2e%2e/${ATT}.jpg`,
+  `${OTHER_PET}/${EVT}/${ATT}.jpg`,
+]
+for (const forceTransform of [false, true]) {
+  for (const key of HOSTILE_EVENT_KEYS) {
+    Deno.test(`fetchUsableImageBlob — refuses ${key.replace(/[0-9a-f-]{36}/g, 'ID')} (forceTransform ${forceTransform}) with no Storage call`, async () => {
+      const { client, calls } = fakeStorage({ rawSize: 1024, transformSize: 1024 })
+      const blob = await fetchUsableImageBlob(client, key, SHAPE, 'analyze-vomit', forceTransform)
+      assertStrictEquals(blob, null)
+      assertEquals(calls.length, 0)
+    })
+  }
+}
 
 // ── applyEscalationFloor — the mechanism a descriptor cannot weaken ───────────
 
@@ -215,9 +246,25 @@ Deno.test('selectReadText — the ONLY path that surfaces model text is worth_a_
   const out = selectReadText(SENTINEL_COPY, {
     ...readBase,
     recommendation: 'worth_a_call',
-    visualFlags: ['blood'],
+    visualFlags: [],
   })
   assertStrictEquals(out, MODEL_TEXT)
+})
+
+// CUL-2682: over a floor sign the model's words are never stored. It is told only to "calmly
+// suggest a vet call", so they could drop "today" or the finding, and Ask relays the sentence.
+Deno.test('selectReadText — over blood or foreign material the floor template replaces the model text', () => {
+  for (const visualFlags of [['blood'], ['suspected_foreign_material'], ['blood', 'suspected_foreign_material']]) {
+    const out = selectReadText(SENTINEL_COPY, { ...readBase, recommendation: 'worth_a_call', visualFlags })
+    assertStrictEquals(out, `VISUAL_FALLBACK:Pet:${visualFlags.join(",")}`)
+  }
+})
+
+Deno.test('hasFloorVisual — blood and suspected foreign material, nothing else', () => {
+  assertStrictEquals(hasFloorVisual(['blood']), true)
+  assertStrictEquals(hasFloorVisual(['suspected_foreign_material']), true)
+  assertStrictEquals(hasFloorVisual([]), false)
+  assertStrictEquals(hasFloorVisual(['something_else']), false)
 })
 
 Deno.test('selectReadText — a contextual flag overrides the model text even on worth_a_call', () => {
@@ -374,9 +421,9 @@ Deno.test('CUL-1323 — the failure write touches the hide ONLY when its rescue 
   // words over a row that held none, so it clears.
   const base = {
     eventId: 'evt-1', petId: 'pet-1', incidentType: 'vomit',
-    message: 'Claude API error 529', existingReadFailed: false, floorOnly: false, tiersOn: false, rescue: null, stamps: null,
+    message: 'Claude API error 529', existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true, rescue: null, stamps: null,
   }
-  for (const existing of [{ recommendation: 'worth_a_call', presentFlags: [] }, { recommendation: 'monitor', presentFlags: [] }, null]) {
+  for (const existing of [{ recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, { recommendation: 'monitor', status: 'completed', presentFlags: [] }, null]) {
     const write = buildFailureWrite({ ...base, existing })
     assertStrictEquals(write.mode === 'rescue', false)
     const values = write.mode === 'skip' ? {} : write.values
@@ -385,7 +432,7 @@ Deno.test('CUL-1323 — the failure write touches the hide ONLY when its rescue 
   assertStrictEquals(buildFailureWrite({ ...base, existing: null, petId: null }).mode, 'skip')
   const rescued = buildFailureWrite({
     ...base,
-    existing: { recommendation: 'monitor', presentFlags: [] },
+    existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] },
     rescue: { recommendation: 'worth_a_call', read_text: 'Worth a call.', visual_flags: [], contextual_flags: ['repeated_vomiting'] },
   })
   assertStrictEquals(rescued.mode, 'rescue')
@@ -518,14 +565,14 @@ const FAILURE_BASE = {
   petId: 'pet-1',
   incidentType: 'vomit',
   message: 'Claude API error 529',
-  existingReadFailed: false, floorOnly: false, tiersOn: false,
+  existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true,
   rescue: null,
   // Not about stamps; engineStamps.test.ts pins what a stamped rescue carries.
   stamps: null,
 }
 
 Deno.test('buildFailureWrite — a worth_a_call already in the record is NEVER overwritten by a failure', () => {
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'worth_a_call', presentFlags: [] } })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] } })
   assertStrictEquals(write.mode, 'error-only')
   // Exactly one key: the error. Nothing that could move the verdict off the card.
   assertEquals(write.mode === 'error-only' ? Object.keys(write.values) : [], ['error'])
@@ -533,13 +580,13 @@ Deno.test('buildFailureWrite — a worth_a_call already in the record is NEVER o
 })
 
 Deno.test('buildFailureWrite — a benign monitor read does NOT survive (it may describe a replaced photo)', () => {
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', presentFlags: [] } })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] } })
   assertStrictEquals(write.mode, 'upsert')
   assertEquals(write.mode === 'upsert' ? write.values.status : null, 'failed')
 })
 
 Deno.test('buildFailureWrite — not_enough_to_say does not survive either (retry is the honest state)', () => {
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'not_enough_to_say', presentFlags: [] } })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'not_enough_to_say', status: 'completed', presentFlags: [] } })
   assertStrictEquals(write.mode, 'upsert')
 })
 
@@ -556,7 +603,7 @@ Deno.test('buildFailureWrite — no prior row: the plain failure upsert, identit
 })
 
 Deno.test('buildFailureWrite — a prior row with a null recommendation (pending/failed) takes the upsert', () => {
-  assertStrictEquals(buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: null, presentFlags: [] } }).mode, 'upsert')
+  assertStrictEquals(buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: null, status: null, presentFlags: [] } }).mode, 'upsert')
 })
 
 Deno.test('buildFailureWrite — failing before the event loads writes NOTHING (pet_id/incident_type NOT NULL)', () => {
@@ -564,7 +611,7 @@ Deno.test('buildFailureWrite — failing before the event loads writes NOTHING (
   assertStrictEquals(buildFailureWrite({ ...FAILURE_BASE, incidentType: null, existing: null }).mode, 'skip')
   // And an escalation still short-circuits to skip rather than a bogus write.
   assertStrictEquals(
-    buildFailureWrite({ ...FAILURE_BASE, petId: null, existing: { recommendation: 'worth_a_call', presentFlags: [] } }).mode,
+    buildFailureWrite({ ...FAILURE_BASE, petId: null, existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] } }).mode,
     'skip',
   )
 })
@@ -577,7 +624,7 @@ Deno.test('buildFailureWrite — an UNREADABLE row fails closed: write nothing r
   assertStrictEquals(write.mode, 'skip')
   // Even when the read came back with a benign row alongside the error.
   assertStrictEquals(
-    buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', presentFlags: [] }, existingReadFailed: true }).mode,
+    buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, existingReadFailed: true }).mode,
     'skip',
   )
 })
@@ -663,12 +710,95 @@ Deno.test('buildFailureWrite — rescue over no row: the escalation lands as fai
 
 Deno.test('buildFailureWrite — rescue over a stored benign read replaces the retry frame with the warning', () => {
   // The CUL-815 variant: the previous read was monitor, this run found an escalation, the write failed.
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', presentFlags: [] }, rescue: RESCUE })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, rescue: RESCUE })
   assertStrictEquals(write.mode, 'rescue')
 })
 
+// CUL-2815. A rescue over a COMPLETED calm read keeps the row's status: 'failed' there took the
+// finished read's contents, colour and consistency out of the vet report and the Signal, which
+// count completed reads only. Over a row with no finished read the retry frame must stay.
+Deno.test('buildFailureWrite — CUL-2815: a photo run\'s rescue over a completed calm read keeps the status and notes the error', () => {
+  for (const recommendation of ['monitor', 'not_enough_to_say']) {
+    const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation, status: 'completed', presentFlags: [] }, rescue: RESCUE })
+    assertStrictEquals(write.mode, 'rescue', recommendation)
+    const values = write.mode === 'rescue' ? write.values : {}
+    assertStrictEquals('status' in values, false, recommendation)
+    assertStrictEquals(values.error, 'Claude API error 529', recommendation)
+    // The call itself still lands.
+    assertStrictEquals(values.recommendation, 'worth_a_call', recommendation)
+  }
+})
+
+Deno.test('buildFailureWrite — CUL-2815: a floor-only rescue over a completed calm read notes neither status nor error', () => {
+  const write = buildFailureWrite({ ...FAILURE_BASE, floorOnly: true, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, rescue: RESCUE })
+  assertStrictEquals(write.mode, 'rescue')
+  const values = write.mode === 'rescue' ? write.values : {}
+  assertStrictEquals('status' in values, false)
+  assertStrictEquals('error' in values, false)
+  assertStrictEquals(values.recommendation, 'worth_a_call')
+})
+
+Deno.test('buildFailureWrite — CUL-2815: a rescue over a row with no finished read still writes failed (the retry frame stays)', () => {
+  const unfinished = [
+    null,
+    { recommendation: null, status: 'pending', presentFlags: [] },
+    { recommendation: null, status: 'failed', presentFlags: [] },
+    { recommendation: null, status: null, presentFlags: [] },
+    { recommendation: 'monitor', status: 'failed', presentFlags: [] },
+    { recommendation: 'monitor', status: 'failed', presentFlags: ['blood'] },
+  ]
+  for (const floorOnly of [false, true]) {
+    for (const existing of unfinished) {
+      const write = buildFailureWrite({ ...FAILURE_BASE, floorOnly, existing, rescue: RESCUE })
+      const label = `${JSON.stringify(existing)} floorOnly=${floorOnly}`
+      assertStrictEquals(write.mode, 'rescue', label)
+      const values = write.mode === 'rescue' ? write.values : {}
+      assertStrictEquals(values.status, 'failed', label)
+      assertStrictEquals(values.error, 'Claude API error 529', label)
+    }
+  }
+})
+
+Deno.test('holdsFinishedRead — CUL-2815: a call of any status, or a completed read of the photos on the event now', () => {
+  for (const current of [true, false]) {
+    assertStrictEquals(holdsFinishedRead(null, current), false)
+    assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'failed' }, current), false)
+    assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'pending' }, current), false)
+    assertStrictEquals(holdsFinishedRead({ recommendation: null, status: null }, current), false)
+    // A call is a finished read whatever its status or photo (CUL-2811).
+    assertStrictEquals(holdsFinishedRead({ recommendation: 'worth_a_call', status: 'failed' }, current), true)
+    assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', tier: 'call_today', status: 'failed' }, current), true)
+    // A completed calm read counts only while it is a read of the photos on the event now.
+    assertStrictEquals(holdsFinishedRead({ recommendation: 'monitor', status: 'completed' }, current), current)
+    assertStrictEquals(holdsFinishedRead({ recommendation: null, status: 'completed' }, current), current)
+  }
+})
+
+Deno.test('completedReadIsCurrentFor — CUL-2815: the read\'s own key decides, else the row stamp; nothing proves nothing', () => {
+  const k = 'set-now'
+  assertStrictEquals(completedReadIsCurrentFor(null, k), false)
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: k }, null), false)
+  assertStrictEquals(completedReadIsCurrentFor({}, k), false)
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: k }, k), true)
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: 'set-then' }, k), false)
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: k, ai_raw_payload: { read_photo_set_key: 'set-then' } }, k), false)
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: 'set-then', ai_raw_payload: { read_photo_set_key: k } }, k), true)
+  // Written null, the read did not cover every photo: not current, whatever the row stamp.
+  assertStrictEquals(completedReadIsCurrentFor({ photo_set_key: k, ai_raw_payload: { read_photo_set_key: null } }, k), false)
+})
+
+Deno.test('buildFailureWrite — CUL-2815: a rescue over a completed calm read of a replaced photo still writes failed', () => {
+  for (const floorOnly of [false, true]) {
+    const write = buildFailureWrite({ ...FAILURE_BASE, floorOnly, completedReadIsCurrent: false, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, rescue: RESCUE })
+    assertStrictEquals(write.mode, 'rescue')
+    const values = write.mode === 'rescue' ? write.values : {}
+    assertStrictEquals(values.status, 'failed', String(floorOnly))
+    assertStrictEquals(values.error, 'Claude API error 529', String(floorOnly))
+  }
+})
+
 Deno.test('buildFailureWrite — a stored escalation outranks a rescue: error-only, the record keeps its words', () => {
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'worth_a_call', presentFlags: [] }, rescue: RESCUE })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, rescue: RESCUE })
   assertStrictEquals(write.mode, 'error-only')
 })
 
@@ -681,11 +811,11 @@ Deno.test('buildFailureWrite — a stored red flag under a calm verdict is kept 
   // monitor + fresh red blood (a vomit row whose model left visual_flags empty, CUL-534). The
   // failure frame renders ahead of the card and hides the grid, so writing 'failed' here puts
   // "Couldn't finish reading this one" over "Blood: fresh red".
-  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', presentFlags: ['blood'] } })
+  const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', status: 'completed', presentFlags: ['blood'] } })
   assertStrictEquals(write.mode, 'error-only')
   // A rescue still wins over it: an escalation on the card beats keeping the calm verdict.
   assertStrictEquals(
-    buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', presentFlags: ['blood'] }, rescue: RESCUE }).mode,
+    buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: 'monitor', status: 'completed', presentFlags: ['blood'] }, rescue: RESCUE }).mode,
     'rescue',
   )
 })
@@ -826,7 +956,7 @@ Deno.test('resolveReanalysisWrite — CUL-1509: a held run that did NOT read eve
 
 Deno.test('buildFailureWrite — CUL-1509: a floor-only run never writes the error-only shape (it read no photo)', () => {
   // Over a call, and over a stored red flag under a calm verdict: both error-only branches.
-  for (const existing of [{ recommendation: 'worth_a_call', presentFlags: [] }, { recommendation: 'monitor', presentFlags: ['blood'] }]) {
+  for (const existing of [{ recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, { recommendation: 'monitor', status: 'completed', presentFlags: ['blood'] }]) {
     assertStrictEquals(buildFailureWrite({ ...FAILURE_BASE, existing, floorOnly: false }).mode, 'error-only')
     assertEquals(buildFailureWrite({ ...FAILURE_BASE, existing, floorOnly: true }), { mode: 'skip' })
   }
@@ -836,7 +966,7 @@ Deno.test('the error-only failure and the hold round-trip: a failed run then a c
   // buildFailureWrite over a finished call writes the error only; snapshot the row it leaves
   // and hand that to the next calm run's write decision, the order runIncidentAnalysis takes.
   const failure = buildFailureWrite({
-    existing: { recommendation: 'worth_a_call', presentFlags: [] }, existingReadFailed: false, floorOnly: false, tiersOn: false,
+    existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true,
     eventId: 'evt', petId: 'pet', incidentType: 'vomit', message: 'Claude API error 529', rescue: null, stamps: null,
   })
   assertEquals(failure, { mode: 'error-only', values: { error: 'Claude API error 529' } })
@@ -899,7 +1029,7 @@ const UNKNOWN_VERDICTS = ['call_now', 'a_verdict_from_the_future'] as const
 
 Deno.test('CUL-1277 buildFailureWrite — an unknown verdict in the record survives a failed re-read (the CUL-812 shape)', () => {
   for (const verdict of UNKNOWN_VERDICTS) {
-    const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: verdict, presentFlags: [] } })
+    const write = buildFailureWrite({ ...FAILURE_BASE, existing: { recommendation: verdict, status: 'completed', presentFlags: [] } })
     assertStrictEquals(write.mode, 'error-only', verdict)
     assertEquals(write.mode === 'error-only' ? Object.keys(write.values) : [], ['error'])
   }
@@ -973,7 +1103,7 @@ function memoryTable(rows: Row[], opts: { failWith?: string } = {}) {
   const client = {
     from(table: string) {
       log.push(`from:${table}`)
-      let pending: { kind: 'update' | 'upsert'; values: Row } | null = null
+      let pending: { kind: 'update' | 'upsert'; values: Row; ignoreDuplicates?: boolean } | null = null
       const filters: [string, unknown][] = []
       let selecting = false
       const run = () => {
@@ -981,9 +1111,11 @@ function memoryTable(rows: Row[], opts: { failWith?: string } = {}) {
         if (!pending) return { data: null, error: { message: 'no operation' } }
         if (pending.kind === 'upsert') {
           const hit = rows.find((r) => r.event_id === pending!.values.event_id)
+          // ON CONFLICT DO NOTHING: the row there is left alone and nothing comes back.
+          if (hit && pending.ignoreDuplicates) return { data: selecting ? [] : null, error: null }
           if (hit) Object.assign(hit, pending.values)
-          else rows.push({ ...pending.values })
-          return { data: null, error: null }
+          else rows.push({ id: 'new', ...pending.values })
+          return { data: selecting ? [{ id: (hit ?? rows[rows.length - 1]).id }] : null, error: null }
         }
         const matched = rows.filter((r) => filters.every(([c, v]) => r[c] === v))
         for (const r of matched) Object.assign(r, pending.values)
@@ -991,7 +1123,11 @@ function memoryTable(rows: Row[], opts: { failWith?: string } = {}) {
       }
       const builder = {
         update(values: Row) { pending = { kind: 'update', values }; log.push('update'); return builder },
-        upsert(values: Row, o: unknown) { pending = { kind: 'upsert', values }; log.push(`upsert:${JSON.stringify(o)}`); return builder },
+        upsert(values: Row, o?: { ignoreDuplicates?: boolean }) {
+          pending = { kind: 'upsert', values, ignoreDuplicates: o?.ignoreDuplicates === true }
+          log.push(`upsert:${JSON.stringify(o)}`)
+          return builder
+        },
         eq(c: string, v: unknown) { filters.push([c, v]); log.push(`eq:${c}`); return builder },
         select(_cols: string) { selecting = true; log.push('select'); return builder },
         then(resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) {
@@ -1017,7 +1153,7 @@ const VICTIM_READ: AnalysisReadFields<'blood'> = {
 Deno.test('CUL-1203 — the plant: a humanEdited write-back cannot reach a row filed under another pet', async () => {
   // The attack as it ran before 074: a row on the victim's event, filed under the
   // attacker's pet, with edited_at set so the read takes the update branch.
-  const planted: Row = { id: 'r1', event_id: 'E', pet_id: 'attacker-pet', edited_at: 't', read_text: null, recommendation: null }
+  const planted: Row = { id: 'r1', event_id: 'E', pet_id: 'attacker-pet', updated_at: 'v1', edited_at: 't', read_text: null, recommendation: null }
   const { client } = memoryTable([planted])
   const writeBack = buildAnalysisWriteBack({
     humanEdited: true,
@@ -1027,47 +1163,116 @@ Deno.test('CUL-1203 — the plant: a humanEdited write-back cannot reach a row f
     structuredValues: {},
     readFields: VICTIM_READ,
   })
-  const { error } = await applyAnalysisWriteBack(client, { eventId: 'E', petId: 'victim-pet' }, writeBack, null)
-  // Nothing of the victim's read reached the attacker's row, and the miss is SAID.
+  const outcome = await applyAnalysisWriteBack(client, { eventId: 'E', petId: 'victim-pet' }, writeBack, null, { updatedAt: 'v1' })
+  // Nothing of the victim's read reached the attacker's row, and the miss is SAID: never a
+  // success. The pipeline re-reads on a miss and refuses the row there (analysisRowMatchesEvent).
   assertStrictEquals(planted.read_text, null)
   assertStrictEquals(planted.recommendation, null)
-  assertStrictEquals(error, 'no event_ai_analysis row for this event and pet')
+  assertEquals(outcome, { error: null, missed: true })
 })
 
 Deno.test('CUL-1203 — the owner\'s own edited row still takes the read', async () => {
-  const own: Row = { id: 'r1', event_id: 'E', pet_id: 'victim-pet', edited_at: 't', description: 'owner edit', read_text: null }
+  const own: Row = { id: 'r1', event_id: 'E', pet_id: 'victim-pet', updated_at: 'v1', edited_at: 't', description: 'owner edit', read_text: null }
   const { client, log } = memoryTable([own])
   const writeBack = buildAnalysisWriteBack({
     humanEdited: true, eventId: 'E', petId: 'victim-pet', incidentType: 'vomit', structuredValues: {}, readFields: VICTIM_READ,
   })
-  const { error } = await applyAnalysisWriteBack(client, { eventId: 'E', petId: 'victim-pet' }, writeBack, null)
-  assertStrictEquals(error, null)
+  const outcome = await applyAnalysisWriteBack(client, { eventId: 'E', petId: 'victim-pet' }, writeBack, null, { updatedAt: 'v1' })
+  assertEquals(outcome, { error: null, missed: false })
   assertStrictEquals(own.read_text, VICTIM_READ.read_text)
   assertStrictEquals(own.description, 'owner edit') // never-clobber, unchanged
-  assertEquals(log, ['from:event_ai_analysis', 'update', 'eq:event_id', 'eq:pet_id', 'select'])
+  assertEquals(log, ['from:event_ai_analysis', 'update', 'eq:event_id', 'eq:pet_id', 'eq:updated_at', 'select'])
 })
 
 Deno.test('CUL-1203 — updateAnalysisRow: zero rows is an error, never a silent success (C-39)', async () => {
   const { client } = memoryTable([])
-  const { error } = await updateAnalysisRow(client, { eventId: 'E', petId: 'P' }, { error: 'boom' })
+  const { error } = await updateAnalysisRow(client, { eventId: 'E', petId: 'P' }, { error: 'boom' }, null)
   assertStrictEquals(error, 'no event_ai_analysis row for this event and pet')
 })
 
 Deno.test('CUL-1203 — updateAnalysisRow: a database error passes through', async () => {
   const { client } = memoryTable([{ id: 'r1', event_id: 'E', pet_id: 'P' }], { failWith: 'permission denied' })
-  const { error } = await updateAnalysisRow(client, { eventId: 'E', petId: 'P' }, { error: 'boom' })
+  const { error } = await updateAnalysisRow(client, { eventId: 'E', petId: 'P' }, { error: 'boom' }, null)
   assertStrictEquals(error, 'permission denied')
 })
 
-Deno.test('CUL-1203 — the upsert branch is unchanged: onConflict event_id, the event\'s pet as a value', async () => {
+Deno.test('CUL-1203 — a first write inserts the event\'s pet as a value, and only inserts (CUL-2773)', async () => {
   const { client, rows, log } = memoryTable([])
   const writeBack = buildAnalysisWriteBack({
     humanEdited: false, eventId: 'E', petId: 'victim-pet', incidentType: 'vomit', structuredValues: {}, readFields: VICTIM_READ,
   })
-  const { error } = await applyAnalysisWriteBack(client, { eventId: 'E', petId: 'victim-pet' }, writeBack, null)
-  assertStrictEquals(error, null)
-  assertEquals(log, ['from:event_ai_analysis', 'upsert:{"onConflict":"event_id"}'])
+  const outcome = await applyAnalysisWriteBack(client, { eventId: 'E', petId: 'victim-pet' }, writeBack, null, null)
+  assertEquals(outcome, { error: null, missed: false })
+  assertEquals(log, ['from:event_ai_analysis', 'upsert:{"onConflict":"event_id","ignoreDuplicates":true}', 'select'])
   assertStrictEquals(rows[0].pet_id, 'victim-pet')
+})
+
+// ── The row a write decided on (CUL-2773) ─────────────────────────────────────
+// The helper half. The interleaved runs are in incident-analysis.pipeline.test.ts.
+
+const FULL_WRITE = () => buildAnalysisWriteBack({
+  humanEdited: false, eventId: 'E', petId: 'P', incidentType: 'vomit',
+  structuredValues: { blood_present: 'none_visible', ai_raw_payload: { blood_present: 'none_visible' } },
+  readFields: { ...VICTIM_READ, recommendation: 'monitor' },
+})
+
+Deno.test('CUL-2773 — a full write over the version it decided on lands, as an update held to that version', async () => {
+  const row: Row = { id: 'r1', event_id: 'E', pet_id: 'P', updated_at: 'v1', edited_at: null, blood_present: null }
+  const { client, log } = memoryTable([row])
+  const outcome = await applyAnalysisWriteBack(client, { eventId: 'E', petId: 'P' }, FULL_WRITE(), null, { updatedAt: 'v1' })
+  assertEquals(outcome, { error: null, missed: false })
+  assertStrictEquals(row.blood_present, 'none_visible')
+  assertEquals(log, ['from:event_ai_analysis', 'update', 'eq:event_id', 'eq:pet_id', 'eq:updated_at', 'select'])
+})
+
+Deno.test('CUL-2773 — a full write over a row that has moved writes nothing and says it missed', async () => {
+  // The owner's correction committed after the decision: new values, edited_at, a new version.
+  const row: Row = { id: 'r1', event_id: 'E', pet_id: 'P', updated_at: 'v2', edited_at: 't', blood_present: 'fresh_red', recommendation: null }
+  const before = { ...row }
+  const { client } = memoryTable([row])
+  const outcome = await applyAnalysisWriteBack(client, { eventId: 'E', petId: 'P' }, FULL_WRITE(), null, { updatedAt: 'v1' })
+  assertEquals(outcome, { error: null, missed: true })
+  assertEquals(row, before)
+})
+
+Deno.test('CUL-2773 — a write decided over no row never writes over one that appeared', async () => {
+  const row: Row = { id: 'r1', event_id: 'E', pet_id: 'P', updated_at: 'v1', edited_at: 't', blood_present: 'fresh_red' }
+  const before = { ...row }
+  const { client, rows } = memoryTable([row])
+  const outcome = await applyAnalysisWriteBack(client, { eventId: 'E', petId: 'P' }, FULL_WRITE(), null, null)
+  assertEquals(outcome, { error: null, missed: true })
+  assertEquals(rows, [before])
+})
+
+Deno.test('CUL-2773 — a read-fields-only write decided over no row is a miss, never an insert', async () => {
+  const { client, rows, log } = memoryTable([])
+  const writeBack = buildAnalysisWriteBack({
+    humanEdited: true, eventId: 'E', petId: 'P', incidentType: 'vomit', structuredValues: {}, readFields: VICTIM_READ,
+  })
+  const outcome = await applyAnalysisWriteBack(client, { eventId: 'E', petId: 'P' }, writeBack, null, null)
+  assertEquals(outcome, { error: null, missed: true })
+  assertEquals(rows, [])
+  assertEquals(log, [])
+})
+
+Deno.test('CUL-2773 — updateAnalysisRow: a stale version is a miss; no version at all is the old error', async () => {
+  const row: Row = { id: 'r1', event_id: 'E', pet_id: 'P', updated_at: 'v2', status: 'completed' }
+  const { client } = memoryTable([row])
+  assertEquals(await updateAnalysisRow(client, { eventId: 'E', petId: 'P' }, { status: 'failed' }, 'v1'), { error: null, missed: true })
+  assertStrictEquals(row.status, 'completed')
+  assertEquals(await updateAnalysisRow(client, { eventId: 'E', petId: 'P' }, { status: 'failed' }, 'v2'), { error: null, missed: false })
+  assertStrictEquals(row.status, 'failed')
+})
+
+Deno.test('CUL-2773 — rowVersionOf: no row is no version; a row without updated_at fails closed', () => {
+  assertStrictEquals(rowVersionOf(null), null)
+  assertEquals(rowVersionOf({ updated_at: 'v1' }), { updatedAt: 'v1' })
+  // A select that forgot the column must not turn every write unconditional.
+  for (const bad of [{}, { updated_at: null }, { updated_at: '' }, { updated_at: 5 }]) {
+    let threw = false
+    try { rowVersionOf(bad) } catch { threw = true }
+    assertStrictEquals(threw, true, JSON.stringify(bad))
+  }
 })
 
 Deno.test('CUL-1203 — analysisRowMatchesEvent: no row, or the event\'s own pet; anything else is refused', () => {
@@ -1142,7 +1347,8 @@ Deno.test('CUL-1203 — every event_ai_analysis UPDATE under supabase/functions 
   // update was found", which a scan dropping every other chain would still pass.
   const helper = updates.filter((u) =>
     u.file.endsWith('/_shared/incident-analysis.ts') && /\.update\(values\)/.test(u.chain))
-  assertStrictEquals(helper.length, 1, 'the scan did not find updateAnalysisRow\'s own chain')
+  // Two since CUL-2808: updateAnalysisRow's, and applyFailureWrite's content-held last try.
+  assertStrictEquals(helper.length, 2, 'the scan did not find updateAnalysisRow\'s own chain and the content-held rescue\'s')
   for (const { file, chain } of updates) {
     assertStrictEquals(
       /\.eq\(\s*['"]pet_id['"]/.test(chain), true,
@@ -1303,7 +1509,9 @@ function boundTo(src: string, name: string, at: number): string {
 }
 
 const BUILT = /^(buildAnalysisWriteBack|resolveReanalysisWrite|buildFailureWrite)\(/
-const HIDE_WRITERS = new Set(['buildAnalysisWriteBack', 'buildFailureWrite', 'resolveReanalysisWrite'])
+// writePresentRedFlags (CUL-2808): a failed read's present red flags are a finding the owner has
+// not seen, so the write that lands them clears the hide itself.
+const HIDE_WRITERS = new Set(['buildAnalysisWriteBack', 'buildFailureWrite', 'resolveReanalysisWrite', 'writePresentRedFlags'])
 // A binding, with an optional type annotation: `const q = ` / `const q: Q = `.
 const BINDING = String.raw`\b(?:const|let|var)\s+(\w+)(?:\s*:[^=\n]+)?\s*=\s*`
 
@@ -1435,6 +1643,12 @@ function readWordSinks(raw: string, file?: string): { sanctioned: Sink[]; violat
     const owner = /^(\w+)\.values$/.exec(arg)
     if (arg === 'values' && fn === 'updateAnalysisRow') sanctioned.push({ kind: 'updateAnalysisRow', at: open })
     else if (arg === 'writeBack.values' && fn === 'applyAnalysisWriteBack') sanctioned.push({ kind: 'applyAnalysisWriteBack', at: open })
+    else if (arg === 'write.values' && fn === 'applyFailureWrite') sanctioned.push({ kind: 'applyFailureWrite', at: open })
+    // The content-held last try (CUL-2808): buildFailureWrite's values less the key columns.
+    else if (arg === 'values' && fn === 'applyFailureWrite') sanctioned.push({ kind: 'applyFailureWrite, content-held', at: open })
+    // The presence write (CUL-2808): present red-flag columns (the branded type lets nothing
+    // else in) and the hide's clear, and no words.
+    else if (arg === '{ ...write.values, dismissed_at: null }' && fn === 'writePresentRedFlags') sanctioned.push({ kind: 'presence write', at: open })
     else if (owner && /^buildFailureWrite\(/.test(boundTo(src, owner[1], open))) sanctioned.push({ kind: 'failure write', at: open })
     else if (isStateLiteral(arg)) sanctioned.push({ kind: 'state literal', at: open })
     else violations.push(`line ${lineOf(open)} (${fn}): event_ai_analysis .${method}(${arg.slice(0, 60)})`)
@@ -1449,12 +1663,23 @@ function readWordSinks(raw: string, file?: string): { sanctioned: Sink[]; violat
     } else violations.push(`line ${lineOf(open)}: applyAnalysisWriteBack(…, ${arg.slice(0, 60)})`)
   }
 
+  // 2b. applyFailureWrite is handed buildFailureWrite's result, and only that (CUL-2805).
+  for (const m of src.matchAll(/(?<!function\s)\bapplyFailureWrite\(/g)) {
+    const open = m.index! + m[0].length - 1
+    const arg = callArgs(src, open)[2] ?? ''
+    if (/^\w+$/.test(arg) && /^buildFailureWrite\(/.test(boundTo(src, arg, open))) {
+      sanctioned.push({ kind: 'failure write', at: open })
+    } else violations.push(`line ${lineOf(open)}: applyFailureWrite(…, ${arg.slice(0, 60)})`)
+  }
+
   // 3. updateAnalysisRow is handed a builder's `.values`.
   for (const m of src.matchAll(/(?<!function\s)\bupdateAnalysisRow\(/g)) {
     const open = m.index! + m[0].length - 1
     const arg = callArgs(src, open)[2] ?? ''
     const owner = /^(\w+)\.values$/.exec(arg)
     if (enclosingFunction(src, open) === 'applyAnalysisWriteBack' && arg === 'writeBack.values') continue
+    // applyFailureWrite's held update: buildFailureWrite's values less the key columns.
+    if (enclosingFunction(src, open) === 'applyFailureWrite' && arg === 'values') continue
     if (owner && BUILT.test(boundTo(src, owner[1], open))) sanctioned.push({ kind: 'builder → update', at: open })
     else violations.push(`line ${lineOf(open)}: updateAnalysisRow(…, ${arg.slice(0, 60)})`)
   }
@@ -1497,7 +1722,7 @@ Deno.test('CUL-1323 — every write of read words under supabase/functions goes 
   const raw = await Deno.readTextFile(new URL('./incident-analysis.ts', import.meta.url))
   const { sanctioned } = readWordSinks(raw)
   const kinds = new Set(sanctioned.map((s) => s.kind))
-  for (const k of ['updateAnalysisRow', 'applyAnalysisWriteBack', 'failure write', 'state literal', 'builder → apply', 'builder → update']) {
+  for (const k of ['updateAnalysisRow', 'applyAnalysisWriteBack', 'applyFailureWrite', 'applyFailureWrite, content-held', 'presence write', 'failure write', 'state literal', 'builder → apply', 'builder → update']) {
     assertStrictEquals(kinds.has(k), true, `the scan never saw a "${k}" sink`)
   }
   // Each writer still spells its clear (their values are pinned by the tests above).

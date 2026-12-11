@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { CATALOG_FLUSH_SKIPS_KEY } from './inboxFoodRefs';
 
 // The native-heavy halves are mocked; the AsyncStorage-backed halves (the recovery
 // marker, the recovery gate, the active-pet key) run for real, because they are
@@ -18,11 +19,21 @@ jest.mock('./sync', () => ({
 }));
 jest.mock('./db', () => ({
   clearLocalData: jest.fn().mockResolvedValue(undefined),
+  // CUL-2956: the connection the sign-out write fence wraps. Its own suite drives a real one.
+  getDb: jest.fn(() => ({ runAsync: jest.fn(), withTransactionAsync: jest.fn() })),
   getSyncStatus: jest.fn().mockResolvedValue({
     pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0,
   }),
 }));
 jest.mock('./appGroup', () => ({ clearWidgetData: jest.fn() }));
+// CUL-2522: the sent-report keeps still waiting on this phone, counted with the unsent entries.
+const mockPendingKeeps = jest.fn(async () => 0);
+jest.mock('./reportKeep', () => ({ pendingKeepsBeforeSignOut: () => mockPendingKeeps() }));
+// CUL-2508: the pre-sign-out ingest and inbox count. Default: nothing waiting.
+jest.mock('./captureInbox', () => ({
+  ingestCaptureInbox: jest.fn().mockResolvedValue(undefined),
+  countUnclaimedInbox: jest.fn(() => 0),
+}));
 jest.mock('./widgetBridge', () => ({ clearWidgetTimeline: jest.fn() }));
 jest.mock('./widgetSnapshot', () => ({ fenceWidgetPublish: jest.fn() }));
 // lib/notifications imports expo-notifications (throws at import without the
@@ -60,7 +71,11 @@ jest.mock('./supabase', () => {
 import { wipeLocalSession, flushForSignOut, unsentSignOutWarning } from './session';
 import { notifySignedOut, flushPendingForSignOut } from './sync';
 import { clearLocalData, getSyncStatus } from './db';
+import * as fence from './signOutWriteFence';
+import { isSignOutWriteFenceUp } from './signOutWriteFence';
+import * as transientFiles from './transientFiles';
 import { clearWidgetData } from './appGroup';
+import { countUnclaimedInbox, ingestCaptureInbox } from './captureInbox';
 import { clearWidgetTimeline } from './widgetBridge';
 import { fenceWidgetPublish } from './widgetSnapshot';
 import { cancelAllScheduledNotifications, clearNotificationInteractions } from './notifications';
@@ -87,6 +102,7 @@ import { useSnackbarStore } from '../store/snackbarStore';
 import { useAskStore } from '../store/askStore';
 import { useHistoryListStore } from '../store/historyListStore';
 import { useAiConsentStore } from '../store/aiConsentStore';
+import { usePetStore } from '../store/petStore';
 
 const GATE_KEY = 'nyx.recoveryInProgress';
 const t0 = 1_700_000_000_000;
@@ -111,6 +127,18 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     expect(clearWidgetTimeline).toHaveBeenCalled();
     expect(cancelAllScheduledNotifications).toHaveBeenCalled();
     expect(clearNotificationInteractions).toHaveBeenCalled();
+  });
+
+  // CUL-2576: the report-keep sets are this account's report ids; the wipe empties them before
+  // its first await, so no drain under the next account reads a stale one.
+  it('empties the report-keep sets synchronously', () => {
+    const ledger = jest.requireActual('./reportKeepLedger') as typeof import('./reportKeepLedger');
+    ledger.keepsInFlight.add('r1');
+    ledger.keepsAnswered.add('r2');
+    ledger.missesAwaitingAck.add('r3');
+    const done = wipeLocalSession();
+    expect([ledger.keepsInFlight.size, ledger.keepsAnswered.size, ledger.missesAwaitingAck.size]).toEqual([0, 0, 0]);
+    return done;
   });
 
   // CUL-1952: the widget fence moves BEFORE the first await, so a publish already
@@ -175,6 +203,10 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
         engines_v3_en3: undefined,
         engines_v3_en4: undefined,
         engines_v3_en5: undefined,
+        report_composer_v2: undefined,
+        report_document_v2: undefined,
+        vet_contacts_enabled: undefined,
+        visit_summary: undefined,
       },
     });
     expect(await loadCachedAppConfig()).not.toBeNull();
@@ -194,6 +226,14 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
 
     expect(useBetaOptInStore.getState().optIns).toEqual({});
     expect(await AsyncStorage.getItem(BETA_OPT_IN_STORAGE_KEY)).toBeNull();
+  });
+
+  // CUL-2572. The catalog cache flush's skip ledger holds the inbox food ids read on its skip
+  // days: this account's ids, so it goes with the account.
+  it('clears the catalog flush skip ledger', async () => {
+    await AsyncStorage.setItem(CATALOG_FLUSH_SKIPS_KEY, JSON.stringify({ version: 1, days: ['2026-11-01'], ids: [] }));
+    await wipeLocalSession();
+    expect(await AsyncStorage.getItem(CATALOG_FLUSH_SKIPS_KEY)).toBeNull();
   });
 
   // DR-3 (§4). The Daily Recap offer markers (the 30-day "Not now" quiet + the two
@@ -575,6 +615,119 @@ describe('wipeLocalSession ends a Signal flight (MFU-9, CUL-1071)', () => {
   });
 });
 
+// CUL-2947 (rls-privacy-reviewer). The wipe relied on each callee never throwing, and only
+// the in-memory list was wrapped per step: one throw anywhere skipped every step after it,
+// and left that much of the previous account on the phone. Each case below fails ONE step
+// and asserts what sits after it still went: the in-memory record, the first AsyncStorage
+// step after the in-memory list, and one near the very end.
+describe('wipeLocalSession: one failed step never skips another (CUL-2947)', () => {
+  const boom = (): never => { throw new Error('step failed'); };
+  const listener = (store: { subscribe: (l: () => void) => () => void }) => () => store.subscribe(boom);
+
+  // `arm` breaks one step and may hand back its undo; `own` names a mock that IS the step.
+  const FAILURES: { step: string; arm: () => void | (() => void); own?: unknown }[] = [
+    { step: 'the pull fence throws', arm: () => { (notifySignedOut as jest.Mock).mockImplementationOnce(boom); } },
+    { step: 'the widget fence throws', arm: () => { (fenceWidgetPublish as jest.Mock).mockImplementationOnce(boom); } },
+    { step: 'closing realtime throws before it returns', arm: () => { (supabase.removeAllChannels as jest.Mock).mockImplementationOnce(boom); } },
+    { step: 'the SQLite wipe throws before it returns', arm: () => { (clearLocalData as jest.Mock).mockImplementationOnce(boom); } },
+    { step: 'the widget data clear throws', arm: () => { (clearWidgetData as jest.Mock).mockImplementationOnce(boom); } },
+    { step: 'the widget timeline clear throws', arm: () => { (clearWidgetTimeline as jest.Mock).mockImplementationOnce(boom); } },
+    {
+      step: 'cancelling the notifications rejects', own: cancelAllScheduledNotifications,
+      arm: () => { (cancelAllScheduledNotifications as jest.Mock).mockRejectedValueOnce(new Error('step failed')); },
+    },
+    {
+      step: 'clearing the notification ledger rejects',
+      arm: () => { (clearNotificationInteractions as jest.Mock).mockRejectedValueOnce(new Error('step failed')); },
+    },
+    { step: 'a pet store listener throws', arm: listener(usePetStore) },
+    { step: 'a completion card listener throws', arm: listener(useMomentStore) },
+    { step: 'a snackbar listener throws', arm: listener(useSnackbarStore) },
+  ];
+
+  it.each(FAILURES)('$step: everything after it still goes', async ({ arm, own }) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    // Staged so a throwing listener has a change to throw on.
+    usePetStore.setState({ pets: [{ id: 'pet-a', name: 'Mochi' } as never] });
+    useMomentStore.setState({ visible: true });
+    useSnackbarStore.setState({ payload: { message: 'Chicken dinner logged' } as never });
+    useSyncStore.getState().setPendingStatus(3, '2026-10-01T08:00:00.000Z', 2);
+    useEventStore.setState({ todayEvents: [{ id: 'e1' } as never] });
+    useAskStore.setState({ petId: 'pet-a', messages: [{ id: 'm1', role: 'user', text: 'Is Mochi itchy?' } as never] });
+    await recordRecoveryRequest('jordan@example.com', t0);
+    await writeFoldEntries('pet-a', {
+      'postprandial_timing:vomit': {
+        state: 'folded',
+        fingerprint: { type: 'postprandial_timing', rapidCount: 8 },
+        foldedAtIso: '2026-09-03T12:00:00.000Z',
+      },
+    });
+
+    const disarm = arm();
+    try {
+      await expect(wipeLocalSession()).resolves.toBeUndefined();
+    } finally {
+      if (typeof disarm === 'function') disarm();
+    }
+
+    if (own !== cancelAllScheduledNotifications) expect(cancelAllScheduledNotifications).toHaveBeenCalled();
+    expect(useSyncStore.getState()).toMatchObject({ pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0 });
+    expect(useEventStore.getState().todayEvents).toEqual([]);
+    expect(useAskStore.getState().messages).toEqual([]);
+    expect(await readRecoveryRequest()).toBeNull();
+    expect(await readFoldEntries('pet-a')).toEqual({});
+  });
+
+  // The cases above cover the steps this file can break. This covers the rest, and the next
+  // one added: a step outside the two helpers is a step whose throw skips everything after it.
+  it('every step of the wipe runs through wipeStep or wipeStepAsync', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const source: string = require('fs').readFileSync(require('path').join(__dirname, 'session.ts'), 'utf8');
+    const start = source.indexOf('export async function wipeLocalSession()');
+    const body = source.slice(start, source.indexOf('\n}\n', start)).split('\n').slice(1);
+    // A statement starts at the body's own indent; deeper lines continue one.
+    const statements = body.filter((l) => /^ {2}\S/.test(l) && !l.trim().startsWith('//'));
+    expect(statements.length).toBeGreaterThanOrEqual(40);
+    const bare = statements.filter((l) => !(
+      /^ {2}wipeStep\(/.test(l)
+      || /^ {2}await wipeStepAsync\(/.test(l)
+      || l === '  const inMemory: [string, () => void][] = ['
+      || /^ {2}[\])};]+$/.test(l) // the close of a statement that wrapped
+      || l === '  for (const [what, clear] of inMemory) wipeStep(`clearing ${what} from memory`, clear);'
+    ));
+    expect(bare).toEqual([]);
+  });
+});
+
+// CUL-2956: the fence is up for the whole wipe, the capture folders go after the rows, and
+// the fence comes down as the last step. The fence's effect on a real engine is driven in
+// `signOutWriteFence.test.ts`; this pins that the teardown takes it in that order.
+describe('wipeLocalSession fences writes for the whole sign-out (CUL-2956)', () => {
+  it('raised before the wipe, folders cleared after it, lowered last', async () => {
+    const order: string[] = [];
+    (clearLocalData as jest.Mock).mockImplementationOnce(async () => {
+      order.push(`wipe (fence ${isSignOutWriteFenceUp() ? 'up' : 'down'})`);
+    });
+    const folders = jest
+      .spyOn(transientFiles, 'clearCaptureFolders')
+      .mockImplementation(() => void order.push(`folders (fence ${isSignOutWriteFenceUp() ? 'up' : 'down'})`));
+    const fenced = jest.spyOn(fence, 'fenceConnection');
+    expect(isSignOutWriteFenceUp()).toBe(false);
+    await wipeLocalSession();
+    expect(order).toEqual(['wipe (fence up)', 'folders (fence up)']);
+    expect(fenced).toHaveBeenCalledTimes(1);
+    expect(isSignOutWriteFenceUp()).toBe(false);
+    folders.mockRestore();
+    fenced.mockRestore();
+  });
+
+  it('a wipe that throws still lowers the fence', async () => {
+    (clearLocalData as jest.Mock).mockRejectedValueOnce(new Error('local wipe unconfirmed'));
+    await wipeLocalSession();
+    expect(isSignOutWriteFenceUp()).toBe(false);
+  });
+});
+
 describe('flushForSignOut (B-430)', () => {
   it('PUSHES BEFORE REPORTING — the order is the entire feature', async () => {
     const order: string[] = [];
@@ -596,7 +749,24 @@ describe('flushForSignOut (B-430)', () => {
     (getSyncStatus as jest.Mock).mockResolvedValue({
       pendingCount: 3, oldestPendingAt: '2026-07-01T08:00:00.000Z', quarantinedCount: 2,
     });
-    expect(await flushForSignOut()).toEqual({ pendingCount: 3, quarantinedCount: 2 });
+    expect(await flushForSignOut()).toEqual({ pendingCount: 3, quarantinedCount: 2, keepCount: 0 });
+  });
+
+  it('counts a sent report whose copy is still waiting to be kept as unsent (CUL-2522, rls F2)', async () => {
+    (getSyncStatus as jest.Mock).mockResolvedValue({ pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0 });
+    mockPendingKeeps.mockResolvedValueOnce(2);
+    expect(await flushForSignOut()).toEqual({ pendingCount: 0, quarantinedCount: 0, keepCount: 2 });
+  });
+
+  it('names an unkept report copy as what it is, never as an "entry" (adversarial pass 2, S1)', () => {
+    const only = unsentSignOutWarning({ pendingCount: 0, quarantinedCount: 0, keepCount: 1 });
+    expect(only?.title).toBe('A report copy isn’t saved yet');
+    expect(only?.message).toMatch(/^A copy of a vet report you sent isn’t saved to your vet reports yet\. /);
+    expect(only?.message).not.toMatch(/entr/);
+    const both = unsentSignOutWarning({ pendingCount: 2, quarantinedCount: 0, keepCount: 3 });
+    expect(both?.message).toMatch(/2 entries haven't reached your records yet\. 3 copies of vet reports you sent aren’t saved/);
+    expect(unsentSignOutWarning({ pendingCount: 0, quarantinedCount: 0, keepCount: 0 })).toBeNull();
+    expect(JSON.stringify([only, both])).not.toMatch(/!/);
   });
 
   it('never blocks sign-out when the flush itself fails', async () => {
@@ -606,7 +776,7 @@ describe('flushForSignOut (B-430)', () => {
     (getSyncStatus as jest.Mock).mockResolvedValue({
       pendingCount: 4, oldestPendingAt: null, quarantinedCount: 0,
     });
-    await expect(flushForSignOut()).resolves.toEqual({ pendingCount: 4, quarantinedCount: 0 });
+    await expect(flushForSignOut()).resolves.toEqual({ pendingCount: 4, quarantinedCount: 0, keepCount: 0 });
   });
 
   it('FAILS TOWARD WARNING when it cannot tell — silence would read as all-clear', async () => {
@@ -617,6 +787,67 @@ describe('flushForSignOut (B-430)', () => {
     const counts = await flushForSignOut();
     expect(counts.pendingCount + counts.quarantinedCount).toBeGreaterThan(0);
     expect(unsentSignOutWarning(counts)).not.toBeNull();
+  });
+});
+
+describe('flushForSignOut counts the widget inbox (CUL-2508)', () => {
+  const PET_ID = 'pet-a';
+  beforeEach(() => {
+    (flushPendingForSignOut as jest.Mock).mockResolvedValue(undefined);
+    (getSyncStatus as jest.Mock).mockResolvedValue({ pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0 });
+    (ingestCaptureInbox as jest.Mock).mockResolvedValue(undefined);
+    (countUnclaimedInbox as jest.Mock).mockReturnValue(0);
+    usePetStore.setState({ pets: [{ id: PET_ID } as never] });
+  });
+  afterEach(() => usePetStore.setState({ pets: [] }));
+
+  it('warns about a capture still waiting in the inbox when every row has synced', async () => {
+    (countUnclaimedInbox as jest.Mock).mockReturnValue(2);
+    const counts = await flushForSignOut();
+    expect(counts).toEqual({ pendingCount: 2, quarantinedCount: 0, keepCount: 0 });
+    expect(unsentSignOutWarning(counts)?.message).toMatch(/^2 entries/);
+  });
+
+  it('adds the inbox to the rows still unsent', async () => {
+    (getSyncStatus as jest.Mock).mockResolvedValue({ pendingCount: 3, oldestPendingAt: null, quarantinedCount: 1 });
+    (countUnclaimedInbox as jest.Mock).mockReturnValue(2);
+    expect(await flushForSignOut()).toEqual({ pendingCount: 5, quarantinedCount: 1, keepCount: 0 });
+  });
+
+  it('an inbox it cannot list counts one (CUL-2507), so the owner is asked', async () => {
+    (countUnclaimedInbox as jest.Mock).mockImplementation(() => {
+      throw new Error('list failed');
+    });
+    const counts = await flushForSignOut();
+    expect(counts.pendingCount).toBe(1);
+    expect(unsentSignOutWarning(counts)).not.toBeNull();
+  });
+
+  it('keeps the inbox count when the row status read fails too', async () => {
+    (countUnclaimedInbox as jest.Mock).mockReturnValue(2);
+    (getSyncStatus as jest.Mock).mockRejectedValue(new Error('sqlite gone'));
+    expect((await flushForSignOut()).pendingCount).toBe(3);
+  });
+
+  it("ingests first, pushes, then counts the inbox BEFORE the rows, for the account's pets", async () => {
+    const order: string[] = [];
+    (ingestCaptureInbox as jest.Mock).mockImplementation(async () => { order.push('ingest'); });
+    (flushPendingForSignOut as jest.Mock).mockImplementation(async () => { order.push('flush'); });
+    (countUnclaimedInbox as jest.Mock).mockImplementation(() => { order.push('inbox'); return 0; });
+    (getSyncStatus as jest.Mock).mockImplementation(async () => {
+      order.push('rows');
+      return { pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0 };
+    });
+    await flushForSignOut();
+    expect(order).toEqual(['ingest', 'flush', 'inbox', 'rows']);
+    expect([...(ingestCaptureInbox as jest.Mock).mock.calls[0][0]]).toEqual([PET_ID]);
+    expect([...(countUnclaimedInbox as jest.Mock).mock.calls[0][0]]).toEqual([PET_ID]);
+  });
+
+  it('a failed ingest never blocks the warning', async () => {
+    (ingestCaptureInbox as jest.Mock).mockRejectedValue(new Error('boom'));
+    (countUnclaimedInbox as jest.Mock).mockReturnValue(1);
+    expect((await flushForSignOut()).pendingCount).toBe(1);
   });
 });
 
@@ -675,6 +906,7 @@ describe('every store is classified against the sign-out wipe (CUL-1255)', () =>
     snackbarStore: 'useSnackbarStore',
     syncStore: 'useSyncStore',
     uiStore: 'useUiStore',
+    visitSummaryStore: 'useVisitSummaryStore',
   };
   const RIDES: Record<string, { on: string; wiring: string }> = {
     // Follows the active pet; the pet store's reset() above clears it.
@@ -687,6 +919,9 @@ describe('every store is classified against the sign-out wipe (CUL-1255)', () =>
       'must SURVIVE this wipe, which the reset handler calls mid-attempt (spec §6.3, FR-12)',
     crashStore: 'one boolean, whether the app has failed (CUL-1841); holds nothing of the account',
     foodLibraryStore: 'a version counter that tells screens to re-read; holds no rows',
+    keepLossStore: 'how many report copies a forced wipe took, and whose account (CUL-2573): it ' +
+      'reports on the wipe, so it must survive it; said once, to nobody signed in or that account, ' +
+      'and dropped unsaid when another account is signed in. Holds no report, pet or time',
     recordChangeStore: 'a version counter a removal raises so screens re-read; holds no rows (CUL-1665)',
     reducedMotionStore: 'the OS Reduce Motion setting, a device fact (C-43)',
   };

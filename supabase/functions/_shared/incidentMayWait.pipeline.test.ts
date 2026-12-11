@@ -76,6 +76,12 @@ const KEYS_ON = (...keys: string[]): Row[] => keys.map((key) => ({ key, value: {
 
 // ── The fake client: PostgREST's filters, over arrays ─────────────────────────────
 
+// Migration 075: updated_at moves strictly forward on every UPDATE, and the pipeline holds
+// each write to the version it read (CUL-2773). The fake keeps that contract.
+let versionTick = 0
+const nextVersion = (): string => `2026-01-01T00:00:00.${String(++versionTick).padStart(6, '0')}+00:00`
+const versioned = (row: Row): Row => { row.updated_at ??= nextVersion(); return row }
+
 class Q {
   private mode: 'select' | 'update' | 'upsert' = 'select'
   private values: Row = {}
@@ -94,7 +100,8 @@ class Q {
   limit() { return this }
   maybeSingle() { this.single = true; return this }
   update(v: Row) { this.mode = 'update'; this.values = v; return this }
-  upsert(v: Row) { this.mode = 'upsert'; this.values = v; return this }
+  private ignoreDuplicates = false
+  upsert(v: Row, o?: { ignoreDuplicates?: boolean }) { this.mode = 'upsert'; this.values = v; this.ignoreDuplicates = o?.ignoreDuplicates === true; return this }
   then<T>(res: (r: { data: unknown; error: null }) => T, rej?: (e: unknown) => T) {
     return Promise.resolve().then(() => this.run()).then(res, rej)
   }
@@ -105,19 +112,24 @@ class Q {
       this.db.reads[this.table] = (this.db.reads[this.table] ?? 0) + 1
       // An event's log time defaults to when it occurred, a photo's upload time to long after the
       // yes (CUL-1835's rule reads both).
+      if (this.table === 'event_ai_analysis') rows.forEach(versioned)
       const hit = rows.filter((r) => this.preds.every((p) => p(r))).map((r) => (this.table === 'events' ? { created_at: r.occurred_at, ...r } : this.table === 'event_attachments' ? { created_at: '2020-06-01T00:00:00+00:00', ...r } : r))
       return { data: this.single ? (hit[0] ? { ...hit[0] } : null) : hit.map((r) => ({ ...r })), error: null }
     }
     if (this.mode === 'update') {
       const hit = rows.filter((r) => this.preds.every((p) => p(r)))
-      for (const r of hit) Object.assign(r, structuredClone(this.values))
+      for (const r of hit) Object.assign(r, structuredClone(this.values), this.table === 'event_ai_analysis' ? { updated_at: nextVersion() } : {})
       return { data: this.returning ? hit.map((r) => ({ id: r.id })) : null, error: null }
     }
     if (this.table === 'event_ai_analysis') { const hook = this.db.onUpsert; this.db.onUpsert = undefined; hook?.(this.db) }
     const existing = rows.find((r) => r.event_id === this.values.event_id)
-    if (existing) Object.assign(existing, structuredClone(this.values))
-    else rows.push({ id: `a-${this.values.event_id}`, edited_at: null, ...structuredClone(this.values) })
-    return { data: null, error: null }
+    if (existing && this.ignoreDuplicates) return { data: this.returning ? [] : null, error: null }
+    const written = existing
+      ? Object.assign(existing, structuredClone(this.values))
+      : { id: `a-${this.values.event_id}`, edited_at: null, ...structuredClone(this.values) }
+    if (!existing) rows.push(written)
+    if (this.table === 'event_ai_analysis') written.updated_at = nextVersion()
+    return { data: this.returning ? [{ id: written.id }] : null, error: null }
   }
 }
 
@@ -175,6 +187,7 @@ function descriptor(db: Db): IncidentDescriptor<TestAnalysis, Flag> {
       description: a?.description ?? null,
     }),
     redFlagColumns: ['blood_present'],
+    redFlagPresentValues: { blood_present: ['fresh_red'] },
     presentFlagsFromStructured: (r) => (r.blood_present === 'fresh_red' ? ['blood'] : []),
   }
 }
@@ -203,7 +216,7 @@ async function run(db: Db, body: Row = { event_id: 'evt-1' }): Promise<number> {
 }
 
 const row = (db: Db, id = 'evt-1') => db.event_ai_analysis.find((r) => r.event_id === id) ?? null
-const photo = (db: Db, id = 'evt-1') => db.event_attachments.push({ id: `att-${id}`, event_id: id, storage_path: `pet-1/${id}/a.jpg`, sort_order: 0 })
+const photo = (db: Db, id = 'evt-1') => db.event_attachments.push({ id: `att-${id}`, event_id: id, storage_path: `pet-1/${id}/0f8e7d6c-5b4a-4938-8271-605f4e3d2caa.jpg`, sort_order: 0 })
 
 // ── The key ─────────────────────────────────────────────────────────────────────────
 
@@ -414,7 +427,7 @@ Deno.test('may_wait · a neighbour that lands between the decision and the write
   const db = makeDb({ app_config: KEYS_ON('engines_v3_en3', 'engines_v3_en4') })
   db.onUpsert = (d) => {
     d.events.push({ id: 'evt-2', pet_id: 'pet-1', event_type: 'vomit', occurred_at: iso(T0 + H), occurred_at_confidence: 'witnessed', deleted_at: null, pets: PET })
-    d.event_attachments.push({ id: 'att-evt-2', event_id: 'evt-2', storage_path: 'pet-1/evt-2/a.jpg', sort_order: 0 })
+    d.event_attachments.push({ id: 'att-evt-2', event_id: 'evt-2', storage_path: 'pet-1/evt-2/0f8e7d6c-5b4a-4938-8271-605f4e3d2caa.jpg', sort_order: 0 })
     d.event_ai_analysis.push({
       id: 'a-evt-2', event_id: 'evt-2', pet_id: 'pet-1', incident_type: 'vomit', status: 'completed', error: null, edited_at: null,
       recommendation: 'worth_a_call', tier: 'call_today', may_wait: false, visual_flags: ['blood'], contextual_flags: [], ai_raw_payload: null,
@@ -477,7 +490,7 @@ Deno.test('may_wait · pass 3: a neighbour\'s calm photo replaced, then CAPPED w
   // The owner replaces P1 with P2; the re-read is capped, so the capped escalation stamps P2's
   // set on the row over P1's payload (the row stamp moves; the payload's does not).
   db.event_attachments = db.event_attachments.filter((a) => a.event_id !== 'evt-2')
-  db.event_attachments.push({ id: 'att-evt-2-p2', event_id: 'evt-2', storage_path: 'pet-1/evt-2/b.jpg', sort_order: 0 })
+  db.event_attachments.push({ id: 'att-evt-2-p2', event_id: 'evt-2', storage_path: 'pet-1/evt-2/0f8e7d6c-5b4a-4938-8271-605f4e3d2cbb.jpg', sort_order: 0 })
   db.flags = ['repeated_vomiting']
   const desc = descriptor(db)
   desc.computeContextualFlags = () => Promise.resolve({ flags: ['repeated_vomiting'] as Flag[], copy: COPY })
@@ -509,7 +522,7 @@ Deno.test('may_wait · a read that saw only some photos names no photo set: its 
   const db = makeDb({ app_config: KEYS_ON('engines_v3_en3') })
   // Four photos: the pipeline reads at most three, so the read is partial (and escalates, so it
   // is kept rather than collapsed).
-  for (const n of [1, 2, 3, 4]) db.event_attachments.push({ id: `att-${n}`, event_id: 'evt-1', storage_path: `pet-1/evt-1/${n}.jpg`, sort_order: n })
+  for (const n of [1, 2, 3, 4]) db.event_attachments.push({ id: `att-${n}`, event_id: 'evt-1', storage_path: `pet-1/evt-1/0f8e7d6c-5b4a-4938-8271-605f4e3d2c0${n}.jpg`, sort_order: n })
   db.vision = () => BLOODY
   await run(db)
   assertStrictEquals(row(db)?.recommendation, 'worth_a_call')

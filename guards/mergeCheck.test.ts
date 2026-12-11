@@ -1,6 +1,6 @@
 // Proof by MUTATION for `scripts/steward/merge-check.sh` (CUL-1497).
 //
-// WHY A GUARD AT ALL. The script is what `/wrap and merge` trusts to say a branch is safe
+// WHY A GUARD AT ALL. The script is what a `/wrap` merge trusts to say a branch is safe
 // to land, and its most important answer is the one a session would never notice going
 // wrong: "lost lines: none". A detector that has only ever said "none" has not been tested
 // (C-18), so every verdict here is driven both ways against a repository shaped like the
@@ -85,10 +85,44 @@
 //   ✗ a deploy-run finding never moving the verdict
 //   ✗ wrap.md dropped from the gate paths
 //
+// MUTANTS added with CUL-2234 (--verify, the landing's type check), run against the real
+// script 2026-11-22, every one killed:
+//
+//   ✗ the "current" skip dropped (every landing type checked, CI's own tree included)
+//   ✗ the "current" skip widened to every landing (a broken landing skipped)
+//   ✗ the branch's own tree checked instead of the landing
+//   ✗ tsc run in the session's working tree instead of the landing
+//   ✗ a tsc type error never moving the verdict
+//   ✗ a deno check type error never moving the verdict
+//   ✗ a broken landing reported as REVIEW (clearable in writing) instead of CONFLICT
+//   ✗ the step's glob quoted (scripts/*.deno.ts passed literally, never expanded)
+//   ✗ the Deno version check dropped (a check at another version read as CI's)
+//   ✗ a missing deno read as a pass
+//   ✗ a missing node_modules read as a pass
+//   ✗ a deno failure that names no type error (offline) read as a pass
+//   ✗ the same read as a broken landing (exit 1) instead of a check that did not run
+//   ✗ a ci.yml run: line with shell syntax run anyway
+//
+// Added after the isolated code review the same day (its two false passes and a
+// misread), every one killed:
+//
+//   ✗ a landing that changes package-lock.json typed against the old node_modules
+//   ✗ a missing or renamed "Deno check (scripts)" step skipped instead of exit 3
+//   ✗ a lost local module (`Module not found "file://`) read as a check that did not run
+//
+// HOW DENO IS FAKED. CI's jest job has no Deno, so --verify's Deno is a stub named by
+// MERGE_CHECK_DENO: a toy checker that fails when a file it is asked to check holds
+// `use:NAME` and no checked-in file under supabase/ or scripts/ holds `def:NAME`, which is
+// enough to build two trees that pass apart and fail together. A checked file holding
+// `import:NAME` with no supabase/functions/NAME.ts fails as Deno does on a lost module. Its `--version` reports
+// FAKE_DENO_VERSION (default CI's 2.9.4), FAKE_DENO_OFFLINE makes it fail the way an
+// unreachable registry does, and FAKE_DENO_LOG records each call's directory and
+// arguments. tsc is the REAL one, this repo's, linked into each fixture clone.
+//
 // HOW MAIN'S CI IS FAKED. The script reads it with `gh api`, and every case runs with a
 // stub `gh` first on PATH (written under the fixture root) that serves a JSON file named
-// by FAKE_GH_MAIN for main's runs and FAKE_GH_OWN for this branch's, and fails like a
-// 404 when the variable is unset. The default is one green run, so the cases written
+// by FAKE_GH_MAIN for main's runs and FAKE_GH_OWN for this branch's, and one PR from
+// FAKE_GH_PULLS/<n>.json (CUL-2925), and fails like a 404 when the variable or file is unset. The default is one green run, so the cases written
 // before CUL-1522 read main as green. The stub never touches the network.
 //
 // STATED BLIND SPOTS are in the script's header; the ones this file adds: nothing here
@@ -101,9 +135,12 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createFixtureRoot, removeFixtureRoot } from './fixtureRoot';
+import { fingerprintFunctions } from '../scripts/edge-deploy/fingerprint';
+import { planDeploys } from '../scripts/edge-deploy/plan';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const SCRIPT = path.join(REPO_ROOT, 'scripts', 'steward', 'merge-check.sh');
+const ROLLBACK = path.join(REPO_ROOT, 'scripts', 'steward', 'rollback-cli.ts');
 
 jest.setTimeout(180_000);
 
@@ -164,6 +201,7 @@ interface CiRun {
   sha: string;
   status?: string;
   event?: string;
+  attempt?: number;
 }
 
 /** A page of ci.yml runs as the Actions API returns it, newest first; returns its path. */
@@ -175,15 +213,20 @@ function runsFile(name: string, runs: CiRun[]): string {
     conclusion: r.conclusion,
     head_sha: r.sha,
     event: r.event ?? 'push',
+    run_attempt: r.attempt ?? 1,
     html_url: `https://ci.example.invalid/runs/${r.id}`,
   }));
   fs.writeFileSync(file, JSON.stringify({ total_count: runs.length, workflow_runs }), 'utf8');
   return file;
 }
 
+// Every case passes the named issues' labels as none unless it says otherwise: left out,
+// the self merge verdict holds (CUL-2874), which `NO_LABELS` asks for by name.
+const NO_LABELS = '--no-labels-passed';
 function check(cwd: string, args: string[] = [], extra: Record<string, string> = {}): Run {
+  const withLabels = args.includes(NO_LABELS) ? args.filter((a) => a !== NO_LABELS) : args.includes('--labels') ? args : [...args, '--labels', 'none'];
   try {
-    const out = execFileSync('bash', [SCRIPT, ...args], {
+    const out = execFileSync('bash', [SCRIPT, ...withLabels], {
       cwd,
       encoding: 'utf8',
       env: gitEnv({ PATH: `${ghBin}:${process.env.PATH ?? ''}`, FAKE_GH_MAIN: greenMain, FAKE_GH_DEPLOY: greenDeploy, ...extra }),
@@ -252,9 +295,13 @@ function cloneOf(fx: Fixture, name: string): string {
 }
 
 /** Another session's PR lands on main. */
-function landOnMain(fx: Fixture, files: Record<string, string>, message: string): void {
+function landOnMain(fx: Fixture, files: Record<string, string | null>, message: string): void {
   git(fx.mainClone, ['pull', '--quiet', '--ff-only', 'origin', 'main']);
-  for (const [rel, body] of Object.entries(files)) write(fx.mainClone, rel, body);
+  // null deletes the file, as a PR that removes it would.
+  for (const [rel, body] of Object.entries(files)) {
+    if (body === null) git(fx.mainClone, ['rm', '--quiet', rel]);
+    else write(fx.mainClone, rel, body);
+  }
   commitAll(fx.mainClone, message);
   git(fx.mainClone, ['push', '--quiet', 'origin', 'main']);
 }
@@ -296,12 +343,50 @@ beforeAll(() => {
       'for a in "$@"; do case "$a" in repos/*) endpoint=$a ;; esac; done',
       'case "${endpoint:-}" in',
       '  *edge-deploy.yml*) src=${FAKE_GH_DEPLOY:-} ;;',
+      // One PR (CUL-2925): FAKE_GH_PULLS/<n>.json, else a 404.
+      '  */pulls/*) src=${FAKE_GH_PULLS:+$FAKE_GH_PULLS/${endpoint##*/}.json}; [ -f "${src:-/nonexistent}" ] || src= ;;',
+      // GitHub answers head_sha with status= by an empty page (measured 2026-11-22), so the stub does too.
+      '  *head_sha=*status=*) echo \'{"total_count":0,"workflow_runs":[]}\'; exit 0 ;;',
       '  *head_sha=*) src=${FAKE_GH_OWN:-} ;;',
       '  *branch=*) src=${FAKE_GH_MAIN:-} ;;',
       '  *) src= ;;',
       'esac',
       'if [ -z "$src" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
       'cat "$src"',
+      '',
+    ].join('\n'),
+    { encoding: 'utf8', mode: 0o755 },
+  );
+  fs.writeFileSync(
+    path.join(ghBin, 'deno'),
+    [
+      '#!/usr/bin/env bash',
+      '# A stand-in for `deno` (see the header): --version, and a toy `deno check`.',
+      'if [ "${1:-}" = "--version" ]; then echo "deno ${FAKE_DENO_VERSION:-2.9.4} (stub)"; exit 0; fi',
+      '[ "${1:-}" = "check" ] || { echo "stub deno: unexpected $*" >&2; exit 64; }',
+      'shift',
+      'if [ -n "${FAKE_DENO_LOG:-}" ]; then echo "$PWD :: $*" >>"$FAKE_DENO_LOG"; fi',
+      'if [ -n "${FAKE_DENO_OFFLINE:-}" ]; then echo "error: Import \'https://deno.land/std/x.ts\' failed: connection refused" >&2; exit 1; fi',
+      'files=()',
+      'for a in "$@"; do',
+      '  case "$a" in --*) continue ;; esac',
+      '  if [ -d "$a" ]; then while IFS= read -r f; do files+=("$f"); done < <(find "$a" -type f -name "*.ts" | sort)',
+      '  elif [ -f "$a" ]; then files+=("$a")',
+      '  else echo "error: Module not found \"$a\"" >&2; exit 1; fi',
+      'done',
+      'for f in ${files[@]+"${files[@]}"}; do',
+      '  for m in $(grep -hoE "import:[a-z]+" "$f" | sed "s/import://"); do',
+      '    if [ ! -f "supabase/functions/$m.ts" ]; then echo "error: Module not found \\"file://$PWD/supabase/functions/$m.ts\\"."; echo "    at file://$PWD/$f:1:1"; exit 1; fi',
+      '  done',
+      'done',
+      'defs=$(grep -rhoE "def:[a-z]+" supabase scripts 2>/dev/null | sed "s/def://" | sort -u)',
+      'bad=0',
+      'for f in ${files[@]+"${files[@]}"}; do',
+      '  for u in $(grep -hoE "use:[a-z]+" "$f" | sed "s/use://"); do',
+      '    if ! printf "%s\\n" "$defs" | grep -qx "$u"; then echo "TS2304 [ERROR]: Cannot find name \'$u\'."; echo "    at file://$PWD/$f:1:1"; bad=1; fi',
+      '  done',
+      'done',
+      'if [ "$bad" -ne 0 ]; then echo "error: Type checking failed."; exit 1; fi',
       '',
     ].join('\n'),
     { encoding: 'utf8', mode: 0o755 },
@@ -475,7 +560,8 @@ describe('scripts/steward/merge-check.sh', () => {
     expect(c.code).toBe(2);
     expect(lastLine(a.out)).toBe('MERGE CHECK: REVIEW');
 
-    const b = check(ok);
+    // The PM's `apply 004` is the merge word for a migration PR alone (CUL-2874).
+    const b = check(ok, ['--applied', '004']);
     expect(b.code).toBe(0);
     expect(b.out).toContain('migration numbers: no new duplicates');
   });
@@ -677,7 +763,7 @@ describe('scripts/steward/merge-check.sh', () => {
 
     git(s, ['mv', 'supabase/migrations/003_s.sql', 'supabase/migrations/006_s.sql']);
     commitAll(s, 'renumber 003 -> 006');
-    const b = check(s, others);
+    const b = check(s, [...others, '--applied', '006']);
     expect(b.out).not.toContain('migration numbers shared with another open PR');
     expect(b.code).toBe(0);
     expect(lastLine(b.out)).toBe('MERGE CHECK: CLEAN');
@@ -743,6 +829,37 @@ describe('scripts/steward/merge-check.sh', () => {
     expect(d.code).toBe(0);
   });
 
+  // CUL-2860: ci-rerun.yml reruns a failed main run once, in place, so while it runs the
+  // red run is not completed. Read past, main would read as the older green run.
+  it("a failed main run being rerun is REVIEW until it completes; a new push in flight is not", () => {
+    const fx = fixture();
+    const s = session(fx, 'claude/feature', { 'feature.txt': 'new\n' });
+    const rerunning = runsFile('rerunning', [
+      { id: 62, conclusion: '', status: 'in_progress', attempt: 2, sha: 'd'.repeat(40) },
+      { id: 61, conclusion: 'success', sha: 'e'.repeat(40) },
+    ]);
+    const r = check(s, [], { FAKE_GH_MAIN: rerunning });
+    expect(r.out).toContain(`main's CI: RERUNNING (run https://ci.example.invalid/runs/62 on ddddddd is being run again)`);
+    expect(r.code).toBe(2);
+    expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
+
+    // A first attempt in flight is a new push: still not read, as before.
+    const newPush = runsFile('new-push', [
+      { id: 64, conclusion: '', status: 'in_progress', attempt: 1, sha: 'd'.repeat(40) },
+      { id: 63, conclusion: 'success', sha: 'e'.repeat(40) },
+    ]);
+    const n = check(s, [], { FAKE_GH_MAIN: newPush });
+    expect(n.out).toContain("main's CI: green (run 63 on eeeeeee)");
+    expect(n.code).toBe(0);
+
+    // The rerun that completes red is the red it was.
+    const rerunRed = runsFile('rerun-red', [
+      { id: 66, conclusion: 'failure', attempt: 2, sha: 'd'.repeat(40) },
+      { id: 65, conclusion: 'success', sha: 'e'.repeat(40) },
+    ]);
+    expect(check(s, [], { FAKE_GH_MAIN: rerunRed }).out).toContain("main's CI: RED");
+  });
+
   // Never read silence as green: a failed read, and a page with no run that passed or
   // failed, are both REVIEW.
   it('main\'s CI that cannot be read is REVIEW, never CLEAN', () => {
@@ -773,7 +890,7 @@ describe('scripts/steward/merge-check.sh', () => {
       'supabase/functions/fn-held/index.ts': "export const held = 1;\n",
       'supabase/functions/deploy-manifest.json': JSON.stringify({ holds: { 'fn-held': { ref: 'CUL-1' } } }),
       'lib/shared.ts': 'export const shared = 1;\n',
-      'lib/unused.ts': 'export const unused = 1;\n',
+      'lib/haptics.ts': 'export const unused = 1;\n',
     };
 
     /** A fixture whose main already carries the functions above. */
@@ -785,7 +902,7 @@ describe('scripts/steward/merge-check.sh', () => {
 
     it('a landing that changes no function and no gate file says so and stays CLEAN', () => {
       const fx = withFunctions();
-      const s = session(fx, 'claude/feature', { 'lib/unused.ts': 'export const unused = 2;\n', 'feature.txt': 'x\n' });
+      const s = session(fx, 'claude/feature', { 'docs/notes.md': 'notes\n', 'feature.txt': 'x\n' });
       const r = check(s);
       expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file');
       expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
@@ -808,7 +925,9 @@ describe('scripts/steward/merge-check.sh', () => {
       const held = session(fx, 'claude/held', { 'supabase/functions/fn-held/index.ts': 'export const held = 2;\n' });
       const r = check(held);
       expect(r.out).toContain('production: landing deploys no Edge Function');
-      expect(r.code).toBe(0);
+      // Deploying nothing does not open it: an Edge Function opens only on its reviews (A12).
+      expect(r.out).toContain('  held      rule 10: no plan was passed (--plan)');
+      expect(r.code).toBe(2);
 
       const release = session(fx, 'claude/release', { 'supabase/functions/deploy-manifest.json': JSON.stringify({ holds: {} }) });
       const q = check(release);
@@ -844,6 +963,8 @@ describe('scripts/steward/merge-check.sh', () => {
       ['scripts/edge-deploy/plan.ts'],
       ['scripts/steward/merge-check.sh'],
       ['scripts/steward/deploys.ts'],
+      ['scripts/steward/rollback.ts'],
+      ['scripts/steward/rollback-cli.ts'],
       ['.claude/skills/steward/SKILL.md'],
       ['.claude/commands/dispatch.md'],
       ['.claude/commands/wrap.md'],
@@ -856,16 +977,36 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(r.code).toBe(2);
     });
 
-    it.each([['.claude/skills/other/SKILL.md'], ['.claude/commands/kickoff.md'], ['.github/workflows/ci.yml'], ['scripts/steward/migration-numbers.sh']])(
-      'an edit to %s is not a gate file',
-      (rel) => {
-        const fx = fixture();
-        const s = session(fx, 'claude/not-gate', { [rel]: 'changed\n' });
-        const r = check(s);
-        expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file');
-        expect(r.code).toBe(0);
-      },
-    );
+    it.each([['docs/notes.md']])('an edit to %s is not a gate file', (rel) => {
+      const fx = fixture();
+      const s = session(fx, 'claude/not-gate', { [rel]: 'changed\n' });
+      const r = check(s);
+      expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file');
+      expect(r.out).toContain('self-merge: open\n');
+      expect(r.code).toBe(0);
+    });
+
+    // A skill other than the steward is no production write, but every skill is what future
+    // clinical work is held to, so it holds the self merge (CUL-3002, rule 5).
+    it('an edit to .claude/skills/other/SKILL.md is not a gate file and still holds', () => {
+      const rel = '.claude/skills/other/SKILL.md';
+      const fx = fixture();
+      const s = session(fx, 'claude/not-gate', { [rel]: 'changed\n' });
+      const r = check(s);
+      expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file');
+      expect(r.out).toContain(`self-merge: held\n  held      ${rel}: a rule, reviewer or skill that clinical or privacy work is held to\n`);
+    });
+
+    // CI and the steward's other scripts are no production write, but they are the gate's
+    // own files on the self merge deny list (CUL-2874): green is what CI says it is.
+    it.each([['.github/workflows/ci.yml'], ['scripts/steward/migration-numbers.sh'], ['.claude/commands/kickoff.md']])('an edit to %s prints no production line and still holds', (rel) => {
+      const fx = fixture();
+      const s = session(fx, 'claude/not-gate', { [rel]: 'changed\n' });
+      const r = check(s);
+      expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file');
+      expect(r.out).toContain(`self-merge: held\n  held      ${rel}: the gate's own files\n`);
+      expect(r.code).toBe(2);
+    });
 
     // The review's false CLEAN: a helper killed by a signal prints nothing on stderr, and
     // silence must never read as "deploys nothing".
@@ -913,6 +1054,878 @@ describe('scripts/steward/merge-check.sh', () => {
       const r = check(fx.mainClone, ['--head', 'origin/main']);
       expect(r.out).not.toContain('production:');
       expect(r.code).toBe(0);
+    });
+  });
+
+  // CUL-2874: wide self merge. The Done-when fixtures, end to end through the real script:
+  // a deploying copy change on open paths merges itself, a clinical path never does, and a
+  // migration PR merges on the PM's `apply <NNN>` alone. Mutation proof:
+  // scripts/steward/selfMerge-mutants.ts.
+  describe('self merge (CUL-2874)', () => {
+    const FNS: Record<string, string> = {
+      'supabase/functions/generate-signal/index.ts': "import { say } from '../../../lib/utils.ts';\nimport { tier } from '../../../lib/signalCopy.ts';\nexport const a = [say, tier];\n",
+      'lib/utils.ts': "export const say = 'Something went wrong. Try again.';\n",
+      'lib/signalCopy.ts': "export const tier = 'Worth a call';\n",
+    };
+    function withFns(): Fixture {
+      const fx = fixture();
+      landOnMain(fx, FNS, 'functions');
+      return fx;
+    }
+
+    /**
+     * A12 (CUL-2994): this branch's PR #900 as GitHub holds it, its body carrying `lines`, and
+     * the plan comment saved to a file. Returns the args and env merge-check needs.
+     */
+    function reviewed(s: string, lines: string[], plan: string, own: { sha?: string } = {}): { args: string[]; env: Record<string, string> } {
+      const dir = path.join(root, `reviewed-${(seq += 1)}`);
+      fs.mkdirSync(dir, { recursive: true });
+      const slug = git(s, ['remote', 'get-url', 'origin']).trim().replace(/\.git\/?$/, '').replace(/\/+$/, '').replace(/^.*[:/]([^/:]+\/[^/:]+)$/, '$1');
+      const body = `## What changed\n\nWhy.\n\n## Definition of Done\n\n${lines.join('\n')}\n`;
+      fs.writeFileSync(path.join(dir, '900.json'), JSON.stringify({ number: 900, title: 'Work', body, state: 'open', base: { ref: 'main' }, head: { sha: own.sha ?? head(s), ref: 'claude/work', repo: { full_name: slug } }, merge_commit_sha: null }));
+      const planFile = path.join(dir, 'plan.md');
+      fs.writeFileSync(planFile, plan);
+      return { args: ['--pr', '900', '--plan', planFile], env: { FAKE_GH_PULLS: dir } };
+    }
+    const head = (dir: string) => git(dir, ['rev-parse', 'HEAD']).trim();
+    const at = (s: string) => head(s).slice(0, 9);
+
+    // Every function is clinical or privacy, so a deploy is a lifted hit: it merges on the
+    // reviews its plan names and not without them (A12 lifted rule 4 for functions).
+    it('a deploy holds without its reviews, and merges itself on a PASS at the head', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/copy', { 'lib/utils.ts': "export const say = 'That did not save. Try again.';\n" });
+      const r = check(s);
+      expect(r.out).toContain("production: landing it is a production write; a self-merge waits for the PM's typed merge");
+      expect(r.out).toContain('  held      rule 10: no plan was passed (--plan)');
+      expect(r.code).toBe(2);
+      const ok = reviewed(s, [`Review: code-reviewer · PASS · at ${at(s)} · pass 1 of 1`], '**Plan** Edit `lib/utils.ts`. **Reviews.** `code-reviewer`.');
+      const o = check(s, ok.args, ok.env);
+      expect(o.out).toContain('self-merge: open\n  reviewed  ');
+      expect(o.out).toContain('  deploys   generate-signal');
+      expect(lastLine(o.out)).toBe('MERGE CHECK: CLEAN');
+      expect(o.code).toBe(0);
+    });
+
+    it('a change that deploys nothing on open paths merges itself, with no review line', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/fonts', { 'docs/notes.md': 'notes\n', 'docs/sessions/2026-11-26-x.md': 'record\n' });
+      const r = check(s);
+      expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file\nself-merge: open\n');
+      expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      expect(r.code).toBe(0);
+    });
+
+    it('a clinical path merges on its reviews and its plan, and holds on anything short of them', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/clinical', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n" });
+      const plan = '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.';
+      const r = check(s);
+      expect(r.out).toContain("production: landing it is a production write; a self-merge waits for the PM's typed merge");
+      expect(r.out).toContain('never cleared in writing');
+      expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
+      expect(r.code).toBe(2);
+
+      const pass = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 2 of 2`], plan);
+      const o = check(s, pass.args, pass.env);
+      expect(o.out).toContain('self-merge: open\n  reviewed  lib/signalCopy.ts: ');
+      expect(o.code).toBe(0);
+
+      const fail = reviewed(s, [`Review: adversarial-reviewer · FAIL · at ${at(s)} · pass 2 of 2`], plan);
+      expect(check(s, fail.args, fail.env).out).toContain('  held      rule 10: review adversarial-reviewer ended FAIL (pass 2 of 2)');
+      const prose = reviewed(s, [`Adversarial: PASS at ${at(s)}, two passes, nothing quiet.`], plan);
+      expect(check(s, prose.args, prose.env).out).toContain('has no `Review:` line for it');
+      const none = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 1 of 1`], '**Plan** Edit `lib/signalCopy.ts`.');
+      expect(check(s, none.args, none.env).out).toContain('  held      rule 10: the plan names no review');
+      const outside = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 1 of 1`], '**Plan** Edit `lib/other.ts`. **Reviews.** `adversarial-reviewer`.');
+      expect(check(s, outside.args, outside.env).out).toContain("  held      rule 11: outside the plan's files: lib/signalCopy.ts");
+      // A body GitHub holds at another head is not this PR's body.
+      const stale = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 1 of 1`], plan, { sha: 'e'.repeat(40) });
+      expect(check(s, stale.args, stale.env).out).toMatch(/rule 10: the PR body was not read \(--pr\), so no `Review:` line is \(#900's head on GitHub is eeeeeee/);
+    });
+
+    it('a review that read an earlier commit holds unless only tests changed after it', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/later', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n" });
+      const first = at(s);
+      const plan = '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.';
+      write(s, 'lib/signalCopy.test.ts', 'it("x", () => {});\n');
+      commitAll(s, 'a test after the review');
+      const tests = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${first} · pass 1 of 1`], plan);
+      expect(check(s, tests.args, tests.env).out).toContain('self-merge: open');
+      write(s, 'lib/signalCopy.ts', "export const tier = 'Worth a look';\n");
+      commitAll(s, 'a fix after the review');
+      const moved = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${first} · pass 1 of 1`], plan);
+      expect(check(s, moved.args, moved.env).out).toContain(`  held      rule 10: review adversarial-reviewer read ${first}, and lib/signalCopy.ts changed after it`);
+      const onMain = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${head(fx.mainClone).slice(0, 9)} · pass 1 of 1`], plan);
+      expect(check(s, onMain.args, onMain.env).out).toContain('is already on the base');
+      const ghost = reviewed(s, ['Review: adversarial-reviewer · PASS · at abcdef12 · pass 1 of 1'], plan);
+      expect(check(s, ghost.args, ghost.env).out).toContain('commit abcdef12 is not a commit this clone holds');
+      // A commit on another branch: never an ancestor of the head checked.
+      git(s, ['checkout', '--quiet', '-b', 'side', first]);
+      write(s, 'lib/signalCopy.ts', "export const tier = 'Somewhere else';\n");
+      commitAll(s, 'a side commit');
+      const side = at(s);
+      git(s, ['checkout', '--quiet', 'claude/later']);
+      const off = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${side} · pass 1 of 1`], plan);
+      expect(check(s, off.args, off.env).out).toContain(`commit ${side} is not on this branch`);
+    });
+
+    it('a change the review read, taken back out after it, holds', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/undo', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n", 'lib/utils.ts': "export const say = 'Call now.';\n" });
+      const first = at(s);
+      write(s, 'lib/utils.ts', FNS['lib/utils.ts']);
+      commitAll(s, 'take the utils change back out');
+      const r = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${first} · pass 1 of 1`], '**Plan** Edit `lib/signalCopy.ts` and `lib/utils.ts`. **Reviews.** `adversarial-reviewer`.');
+      expect(check(s, r.args, r.env).out).toContain(`read ${first}, and lib/utils.ts changed after it`);
+    });
+
+    it('labels left out send open paths to their reviews, and so does a Live harm label', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/copy', { 'docs/notes.md': 'Try again.\n' });
+      const unread = check(s, [NO_LABELS]);
+      expect(unread.out).toContain('rule 10: no plan was passed');
+      expect(unread.code).toBe(2);
+      expect(check(s, ['--labels', '']).code).toBe(2);
+      expect(check(s, ['--labels', 'none']).code).toBe(0);
+      const harm = check(s, ['--labels', 'Area: Copy/Voice,Live harm']);
+      expect(harm.out).toContain('  held      rule 10: no plan was passed');
+      expect(harm.code).toBe(2);
+      const ok = reviewed(s, [`Review: code-reviewer · PASS · at ${at(s)} · pass 1 of 1`], '**Plan** Edit `docs/notes.md`. **Reviews.** `code-reviewer`.');
+      const r = check(s, ['--labels', 'Live harm', ...ok.args], ok.env);
+      expect(r.out).toContain('self-merge: open\n  reviewed  a named issue is labelled Live harm');
+      expect(r.code).toBe(0);
+    });
+
+    it('the gate\'s own files hold whatever the reviews say', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/gate', { 'scripts/steward/selfMerge.ts': 'export const x = 1;\n', 'lib/utils.ts': "export const say = 'x';\n" });
+      const ok = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 2 of 2`], '**Plan** Edit `scripts/steward/selfMerge.ts` and `lib/utils.ts`. **Reviews.** `adversarial-reviewer`.');
+      const r = check(s, ok.args, ok.env);
+      expect(r.out).toContain("  held      scripts/steward/selfMerge.ts: the gate's own files");
+      expect(r.code).toBe(2);
+    });
+
+    it('an applied, green migration PR merges on `apply` alone; an unapplied one does not', () => {
+      const fx = fixture();
+      const s = session(fx, 'claude/schema', { 'supabase/migrations/004_add.sql': 'create table e ();\n' });
+      const unapplied = check(s);
+      expect(unapplied.out).toContain("  held      supabase/migrations/004_add.sql: a migration (merges on the PM's `apply <NNN>`)\n");
+      expect(lastLine(unapplied.out)).toBe('MERGE CHECK: REVIEW');
+      expect(unapplied.code).toBe(2);
+
+      const applied = check(s, ['--applied', '004']);
+      expect(applied.out).toContain('self-merge: open\n');
+      expect(lastLine(applied.out)).toBe('MERGE CHECK: CLEAN');
+      expect(applied.code).toBe(0);
+
+      expect(check(s, ['--applied', '005']).code).toBe(2);
+      const mixed = session(fx, 'claude/mixed', { 'supabase/migrations/004_add.sql': 'create table e ();\n', 'lib/haptics.ts': 'export const h = 1;\n' });
+      const m = check(mixed, ['--applied', '004']);
+      expect(m.out).toContain('covers a migration PR alone');
+      expect(m.code).toBe(2);
+    });
+
+    it('a verdict the helper cannot give holds', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/copy', { 'docs/notes.md': 'Try again.\n' });
+      const bin = path.join(root, `half-node-${(seq += 1)}`);
+      fs.mkdirSync(bin, { recursive: true });
+      // A node that answers the deploy helper and dies on the verdict.
+      fs.writeFileSync(path.join(bin, 'node'), `#!/usr/bin/env bash\ncase "$*" in *selfMerge-cli*) exit 137 ;; esac\nexec ${process.execPath} "$@"\n`, { encoding: 'utf8', mode: 0o755 });
+      const r = check(s, [], { PATH: `${bin}:${ghBin}:${process.env.PATH ?? ''}` });
+      expect(r.out).toContain('self-merge: held\n  held      the verdict could not be read (the helper exited 137 with no message), so it holds');
+      expect(r.code).toBe(2);
+    });
+  });
+
+  // CUL-2885: rollback in one step. The Done-when fixtures: a deploying self merge whose
+  // deploy check fails is reverted and redeployed with no input, and a rollback of a PR
+  // that carried a migration is refused. Mutation proof: scripts/steward/rollback-mutants.ts.
+  describe('rollback (CUL-2885)', () => {
+    const FILES: Record<string, string> = {
+      'supabase/functions/fn-a/index.ts': "import { shared } from '../../../lib/shared.ts';\nexport const a = shared;\n",
+      'supabase/functions/deploy-manifest.json': JSON.stringify({ holds: {} }),
+      'lib/shared.ts': lines('export const one = 1;', 'export const two = 2;', 'export const three = 3;', 'export const four = 4;', 'export const shared = 1;'),
+      'scripts/steward/rollbacks.json': '{\n  "rollbacks": []\n}\n',
+    };
+    const BAD = lines('export const one = 1;', 'export const two = 2;', 'export const three = 3;', 'export const four = 4;', 'export const shared = 2;');
+
+    function rollback(cwd: string, args: string[], stdin = ''): Run {
+      try {
+        const out = execFileSync('node', ['--experimental-strip-types', '--no-warnings', ROLLBACK, ...args], {
+          cwd,
+          encoding: 'utf8',
+          env: gitEnv(),
+          input: stdin,
+          stdio: 'pipe',
+        });
+        return { code: 0, out };
+      } catch (e) {
+        const err = e as { status?: number; stdout?: string; stderr?: string };
+        return { code: err.status ?? -1, out: `${err.stdout ?? ''}${err.stderr ?? ''}` };
+      }
+    }
+
+    const head = (dir: string) => git(dir, ['rev-parse', 'HEAD']).trim();
+
+    /** main with the functions, then PR #41's deploying squash merge on top. */
+    function deployedBadChange(): { fx: Fixture; good: string; bad: string } {
+      const fx = fixture();
+      landOnMain(fx, FILES, 'functions (#40)');
+      const good = head(fx.mainClone);
+      landOnMain(fx, { 'lib/shared.ts': BAD }, 'Make shared two (#41)');
+      return { fx, good, bad: head(fx.mainClone) };
+    }
+
+    /**
+     * The two PRs as GitHub holds them (CUL-2925), served by the gh stub: this branch's own
+     * PR #900 with `text` as its body, and the reverted PR its newest ledger line names.
+     */
+    function prs(s: string, text: string, reverted: { title?: string; body?: string; ref?: string; merged?: string } = {}, own: { sha?: string; state?: string; base?: string; repo?: string } = {}): { dir: string; args: string[]; env: Record<string, string> } {
+      const dir = path.join(root, `pulls-${(seq += 1)}`);
+      fs.mkdirSync(dir, { recursive: true });
+      const pull = (n: number, p: object) => fs.writeFileSync(path.join(dir, `${n}.json`), JSON.stringify({ number: n, ...p }));
+      // The slug as merge-check's repo_slug reads it off origin.
+      const slug = git(s, ['remote', 'get-url', 'origin']).trim().replace(/\.git\/?$/, '').replace(/\/+$/, '').replace(/^.*[:/]([^/:]+\/[^/:]+)$/, '$1');
+      pull(900, { title: 'Rollback', body: text, state: own.state ?? 'open', base: { ref: own.base ?? 'main' }, head: { sha: own.sha ?? head(s), ref: 'claude/rollback', repo: { full_name: own.repo ?? slug } }, merge_commit_sha: null });
+      const ledger = path.join(s, 'scripts/steward/rollbacks.json');
+      const last = fs.existsSync(ledger) ? JSON.parse(fs.readFileSync(ledger, 'utf8')).rollbacks.at(-1) : undefined;
+      if (last) pull(last.pr, { title: reverted.title ?? last.subject, body: reverted.body ?? '', head: { sha: 'f'.repeat(40), ref: reverted.ref ?? 'claude/fix' }, merge_commit_sha: reverted.merged ?? last.sha });
+      return { dir, args: ['--pr', '900'], env: { FAKE_GH_PULLS: dir } };
+    }
+    /** merge-check with --pr 900, its body `text` (CUL-2925). */
+    function checkPr(s: string, text: string, extra: Record<string, string> = {}, reverted: Parameters<typeof prs>[2] = {}): Run {
+      const p = prs(s, text, reverted);
+      return check(s, p.args, { ...p.env, ...extra });
+    }
+
+    function rollbackBranch(fx: Fixture): string {
+      const dir = cloneOf(fx, 'rollback');
+      git(dir, ['checkout', '--quiet', '-b', 'claude/rollback']);
+      return dir;
+    }
+
+    it('a deploying self merge whose deploy run fails is reverted and redeployed with no input', () => {
+      const { fx, good, bad } = deployedBadChange();
+      // 1. Detection: the deploy run for the merge failed its checks.
+      const runs = JSON.stringify({ workflow_runs: [{ head_sha: bad, event: 'push', status: 'completed', conclusion: 'failure', created_at: '2026-11-24T10:01:00Z', html_url: 'https://ci.example.invalid/runs/90' }] });
+      const d = rollback(fx.mainClone, ['deployed', bad, '--merged-at', '2026-11-24T10:00:00Z', '--now', '2026-11-24T10:10:00Z'], runs);
+      expect(d.out).toContain('FAIL: the deploy run ended failure (https://ci.example.invalid/runs/90)');
+      expect(d.out).toContain(`Needs you · rolled back ${bad.slice(0, 7)}`);
+      expect(d.code).toBe(1);
+
+      // 2. The rollback: one command makes the revert, the ledger line and the trailer.
+      const s = rollbackBranch(fx);
+      const a = rollback(s, ['apply', '41', '--why', 'deploy check failed']);
+      expect(a.out).toContain(`ROLLED BACK ${bad} #41 Make shared two (#41)`);
+      expect(a.out).toContain('digest: rollback · #41 Make shared two (#41) · deploy check failed');
+      expect(a.code).toBe(0);
+      expect(fs.readFileSync(path.join(s, 'lib/shared.ts'), 'utf8')).toBe(FILES['lib/shared.ts']);
+      expect(JSON.parse(fs.readFileSync(path.join(s, 'scripts/steward/rollbacks.json'), 'utf8')).rollbacks).toEqual([
+        expect.objectContaining({ pr: 41, sha: bad, files: ['lib/shared.ts'], why: 'deploy check failed', reopens: 1 }),
+      ]);
+      git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+
+      // 3. It reverts a protected fix, so it holds until its body records the reopen
+      // (CUL-2914): no body, a body without the line, and a body with the wrong N.
+      const red = runsFile('deploy-red', [{ id: 90, conclusion: 'failure', sha: bad }]);
+      const digest = 'rollback · #41 Make shared two (#41) · deploy check failed';
+      for (const [text, why] of [
+        [null, 'its PR was not named (merge-check.sh --pr <n>)'],
+        [digest, 'its PR body has no "reopens 1 issue" line in its prose'],
+        [`${digest} · reopens 2 issues`, 'its PR body says reopens 2 issues, but apply recorded reopens 1 issue'],
+      ] as [string | null, string][]) {
+        const held = text === null ? check(s, [], { ...prs(s, '').env, FAKE_GH_DEPLOY: red }) : checkPr(s, text, { FAKE_GH_DEPLOY: red });
+        expect(held.out).toContain(`self-merge: held\n  held      a protected rollback of ${bad} (#41) whose reopens are not recorded: it owes 1 reopen`.slice(0, 80));
+        expect(held.out).toContain(why);
+        expect(held.out).not.toContain('production: a rollback of');
+        expect(held.out).toContain('never cleared in writing');
+        expect(lastLine(held.out)).toBe('MERGE CHECK: REVIEW');
+        expect(held.code).toBe(2);
+      }
+
+      // 4. Recorded, its merge needs no typed word, though it deploys and main's last deploy run is red.
+      const r = checkPr(s, `${digest} · reopens 1 issue`, { FAKE_GH_DEPLOY: red });
+      expect(r.out).toContain(`production: a rollback of ${bad} (#41) restores code main held; its deploy needs no typed word (CUL-2885)`);
+      expect(r.out).toContain('  redeploys fn-a\n');
+      expect(r.out).not.toContain('a self-merge waits for the PM');
+      expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      expect(r.code).toBe(0);
+
+      // 5. The redeploy: main is back on what last deployed, and the failed attempt since
+      // makes the planner put it back over the broken upload.
+      const prints = (dir: string) => fingerprintFunctions(dir)['fn-a'].fingerprint;
+      const goodClone = cloneOf(fx, 'good');
+      git(goodClone, ['checkout', '--quiet', good]);
+      const old = prints(goodClone);
+      expect(prints(s)).toBe(old);
+      const last = { schema: 1 as const, function: 'fn-a', sourceSha: good, fingerprint: old, mainSha: good, mainFingerprint: old, version: 3, bundleSha256: 'c'.repeat(64), runUrl: 'u', trigger: 't', deploymentId: 1, createdAt: '' };
+      const plan = (failedSince: Record<string, boolean>) =>
+        planDeploys({ functions: ['fn-a'], fingerprints: { 'fn-a': prints(s) }, ledger: { order: [], holds: {} }, records: { 'fn-a': last }, failedSince, headSha: head(s), request: { kind: 'changed', bootstrapGate: true } });
+      expect(plan({ 'fn-a': true }).deploys).toEqual([{ fn: 'fn-a', sourceSha: head(s), reason: 'after-failure' }]);
+      expect(plan({}).deploys).toEqual([]);
+    });
+
+    it('a rollback of a PR that carried a migration is refused, and a hand made revert of it still waits for the PM', () => {
+      const fx = fixture();
+      landOnMain(fx, FILES, 'functions (#40)');
+      landOnMain(fx, { 'lib/shared.ts': BAD, 'supabase/migrations/003_add.sql': 'create table d ();\n' }, 'Add a table (#42)');
+      const bad = head(fx.mainClone);
+      const s = rollbackBranch(fx);
+      const c = rollback(s, ['check', '42']);
+      expect(c.out).toContain('REFUSED: it carried a migration (supabase/migrations/003_add.sql)');
+      expect(c.code).toBe(1);
+      expect(rollback(s, ['apply', '42', '--why', 'x']).code).toBe(1);
+      expect(head(s)).toBe(bad);
+
+      // A perfect landing in every other respect: the revert and its one ledger line.
+      git(s, ['revert', '--no-commit', bad]);
+      write(s, 'scripts/steward/rollbacks.json', JSON.stringify({ rollbacks: [{ pr: 42, sha: bad, subject: 'Add a table (#42)', files: ['lib/shared.ts', 'supabase/migrations/003_add.sql'], why: 'x', date: '2026-11-24', reopens: 1 }] }, null, 2) + '\n');
+      commitAll(s, `Revert by hand\n\nRollback-Of: ${bad}`);
+      git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const r = check(s);
+      // Refused before the reopens step: a landing that reached it would say so (CUL-2914).
+      expect(r.out).not.toContain('reopens are not recorded');
+      expect(r.out).not.toContain('production: a rollback of');
+      expect(r.out).toContain("production: landing it is a production write; a self-merge waits for the PM's typed merge");
+      expect(r.code).toBe(2);
+    });
+
+    it('a later merge on the same lines is refused; one elsewhere in the file is not', () => {
+      const { fx } = deployedBadChange();
+      const near = cloneOf(fx, 'near');
+      landOnMain(fx, { 'lib/shared.ts': BAD.replace('shared = 2', 'shared = 3') }, 'Touch the same line (#43)');
+      expect(rollback(near, ['check', '41']).out).toContain('REFUSED: a later merge touched the same lines');
+
+      const far = deployedBadChange();
+      landOnMain(far.fx, { 'lib/shared.ts': BAD.replace('one = 1', 'one = 10') }, 'Touch another line (#44)');
+      const ok = rollback(cloneOf(far.fx, 'far'), ['check', '41']);
+      expect(ok.out).toContain(`ROLLBACK ${far.bad} #41`);
+      expect(ok.code).toBe(0);
+    });
+
+    it('a rollback branch that also changes something else is not a rollback', () => {
+      const { fx } = deployedBadChange();
+      const s = rollbackBranch(fx);
+      expect(rollback(s, ['apply', '41', '--why', 'deploy check failed']).code).toBe(0);
+      write(s, 'lib/shared.ts', FILES['lib/shared.ts'].replace('four = 4', 'four = 5'));
+      commitAll(s, 'and a fix');
+      git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const r = check(s);
+      // Held as a hand made revert, never judged as an ordinary PR (CUL-2918, adversarial pass 1).
+      expect(r.out).toMatch(/held      a hand made revert of [0-9a-f]{40} \(#41\), held as a rollback: .*\(the landing changes more than the revert: lib\/shared\.ts\)/);
+      // Refused before the reopens step: a landing that reached it would say so (CUL-2914).
+      expect(r.out).not.toContain('reopens are not recorded');
+      expect(r.out).not.toContain('production: a rollback of');
+      expect(r.code).toBe(2);
+    });
+
+    // The isolated review's bypasses: a trailer naming a commit `apply` would never pick,
+    // undoing a rollback, a later migration, and a ledger that is not one new line.
+    it('a trailer naming a side branch commit is no rollback', () => {
+      const fx = fixture();
+      landOnMain(fx, FILES, 'functions (#40)');
+      const side = cloneOf(fx, 'side');
+      git(side, ['checkout', '--quiet', '-b', 'side']);
+      write(side, 'lib/shared.ts', BAD);
+      commitAll(side, 'Side change (#46)');
+      const sideSha = head(side);
+      git(fx.mainClone, ['pull', '--quiet', '--ff-only', 'origin', 'main']);
+      git(fx.mainClone, ['fetch', '--quiet', side, 'side']);
+      git(fx.mainClone, ['merge', '--quiet', '--no-ff', '-m', 'Merge side (#46)', 'FETCH_HEAD']);
+      git(fx.mainClone, ['push', '--quiet', 'origin', 'main']);
+      const s = rollbackBranch(fx);
+      git(s, ['revert', '--no-commit', sideSha]);
+      write(s, 'scripts/steward/rollbacks.json', JSON.stringify({ rollbacks: [{ pr: 46, sha: sideSha, subject: 'Side change (#46)', files: ['lib/shared.ts'], why: 'x', date: '2026-11-24', reopens: 1 }] }, null, 2) + '\n');
+      commitAll(s, `Rollback\n\nRollback-Of: ${sideSha}`);
+      git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const r = check(s);
+      // Refused before the reopens step: a landing that reached it would say so (CUL-2914).
+      expect(r.out).not.toContain('reopens are not recorded');
+      expect(r.out).not.toContain('production: a rollback of');
+      expect(r.code).toBe(2);
+    });
+
+    it('undoing a rollback is refused', () => {
+      const { fx } = deployedBadChange();
+      const s = rollbackBranch(fx);
+      expect(rollback(s, ['apply', '41', '--why', 'deploy check failed']).code).toBe(0);
+      git(s, ['commit', '--quiet', '--amend', '-m', `${git(s, ['log', '-1', '--format=%B']).trim().replace(/^Rollback #41: Make shared two \(#41\)/, 'Rollback #41: Make shared two (#41) (#47)')}`]);
+      git(s, ['push', '--quiet', 'origin', 'HEAD:main']);
+      const again = cloneOf(fx, 'again');
+      const c = rollback(again, ['check', '47']);
+      expect(c.out).toContain('REFUSED: it is itself a rollback or a revert');
+      expect(c.code).toBe(1);
+    });
+
+    it('a later merge that carried a migration is refused', () => {
+      const { fx } = deployedBadChange();
+      landOnMain(fx, { 'supabase/migrations/003_drop.sql': 'alter table a drop column x;\n' }, 'Drop a column (#48)');
+      const c = rollback(cloneOf(fx, 'later'), ['check', '41']);
+      expect(c.out).toContain('REFUSED: a later merge carried a migration (supabase/migrations/003_drop.sql)');
+      expect(c.code).toBe(1);
+    });
+
+    it('a rollback whose ledger is not exactly one new line for it is no rollback', () => {
+      const { fx, bad } = deployedBadChange();
+      const s = rollbackBranch(fx);
+      git(s, ['revert', '--no-edit', bad]);
+      git(s, ['commit', '--quiet', '--amend', '-m', `Rollback by hand\n\nRollback-Of: ${bad}`]);
+      git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const r = check(s);
+      expect(r.out).toContain(`a hand made revert of ${bad} (#41), held as a rollback`);
+      // Refused before the reopens step: a landing that reached it would say so (CUL-2914).
+      expect(r.out).not.toContain('reopens are not recorded');
+      expect(r.out).not.toContain('production: a rollback of');
+      expect(r.code).toBe(2);
+    });
+
+    // CUL-2914: the hold is asked whatever the landing deploys, so a reverted fix on open
+    // paths (a docs fix whose issue is Live harm) cannot land past its reopen unseen.
+    it('a rollback that deploys nothing holds on its reopens, protected or not (CUL-2918)', () => {
+      const fx = fixture();
+      landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
+      landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
+      const bad = head(fx.mainClone);
+
+      // Not protected on its paths, words or labels: it owes its reopen all the same, since
+      // labels live in Linear (CUL-2918, ruled (a)). Held on it until recorded; recorded, it
+      // still waits for the PM on its ledger line, a gate file.
+      const open = rollbackBranch(fx);
+      const a = rollback(open, ['apply', '48', '--why', 'wrong notes', '--issues', 'none', '--labels', 'none']);
+      expect(a.out).toContain('save_issue new (team Culprit, #48 named no issue)');
+      git(open, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const owed = check(open);
+      expect(owed.out).toContain(`a protected rollback of ${bad} (#48) whose reopens are not recorded`);
+      const r = checkPr(open, 'rollback · #48 Notes (#48) · wrong notes · reopens 1 issue');
+      expect(r.out).toContain('held      scripts/steward/rollbacks.json');
+      expect(r.out).not.toContain('reopens are not recorded');
+
+      // The same revert with a Live harm issue owes its reopen: held on it until recorded.
+      const prot = cloneOf(fx, 'rollback-live');
+      git(prot, ['checkout', '--quiet', '-b', 'claude/rollback-live']);
+      expect(rollback(prot, ['apply', '48', '--why', 'wrong notes', '--issues', 'CUL-90', '--labels', 'Live harm']).out).toContain('save_issue CUL-90');
+      git(prot, ['push', '--quiet', '-u', 'origin', 'claude/rollback-live']);
+      const held = checkPr(prot, 'rollback · #48 Notes (#48) · wrong notes');
+      expect(held.out).toContain(`self-merge: held\n  held      a protected rollback of ${bad} (#48) whose reopens are not recorded: its PR body has no "reopens 1 issue" line in its prose (code and quotes do not count): make the writes apply printed, then add it (CUL-2914)\n  held      scripts/steward/rollbacks.json`);
+      expect(held.code).toBe(2);
+      const done = checkPr(prot, 'rollback · #48 Notes (#48) · wrong notes · reopens 1 issue');
+      expect(done.out).not.toContain('reopens are not recorded');
+    });
+
+    // CUL-2918: a plain `git revert` (no trailer, no ledger line) is not an ordinary PR. Its
+    // reverted fix may be protected by labels alone, which the check cannot read, so it is
+    // held as a rollback whether its paths are protected or open.
+    it('a hand made revert of a protected or an unprotected squash merge is held as a rollback', () => {
+      const fx = fixture();
+      landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
+      landOnMain(fx, { 'lib/shared.ts': BAD }, 'Make shared two (#41)');
+      const prot = head(fx.mainClone);
+      landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
+      const open = head(fx.mainClone);
+      const held = (sha: string, pr: string, branch: string) => {
+        const s = cloneOf(fx, branch);
+        git(s, ['checkout', '--quiet', '-b', `claude/${branch}`]);
+        git(s, ['revert', '--no-edit', sha]);
+        git(s, ['push', '--quiet', '-u', 'origin', `claude/${branch}`]);
+        for (const args of [[], ['--labels', 'none', '--pr', '900']]) {
+          const r = check(s, args);
+          expect(r.out).toContain(`self-merge: held\n  held      a hand made revert of ${sha} (${pr}), held as a rollback: the branch reverts it by hand, not with rollback-cli.ts apply`);
+          expect(r.out).not.toContain('production: a rollback of');
+          expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
+          expect(r.code).toBe(2);
+        }
+        return s;
+      };
+      held(prot, '#41', 'revert-prot');
+      held(open, '#48', 'revert-open');
+    });
+
+    // Adversarial pass 1: a trailer that names the hand revert itself, and a revert brought
+    // in by `git merge --squash`, which indents git's line.
+    it('a fake trailer or a squash merged revert is still held', () => {
+      const fx = fixture();
+      landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
+      landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
+      const notes = head(fx.mainClone);
+      const fake = cloneOf(fx, 'fake');
+      git(fake, ['checkout', '--quiet', '-b', 'claude/fake']);
+      git(fake, ['revert', '--no-commit', notes]);
+      commitAll(fake, `Revert notes\n\nThis reverts commit ${notes}.\n\nRollback-Of: ${notes}`);
+      git(fake, ['push', '--quiet', '-u', 'origin', 'claude/fake']);
+      const f = check(fake);
+      expect(f.out).toContain(`a hand made revert of ${notes} (#48), held as a rollback`);
+      expect(lastLine(f.out)).toBe('MERGE CHECK: REVIEW');
+
+      const sq = cloneOf(fx, 'squash');
+      git(sq, ['checkout', '--quiet', '-b', 'side']);
+      git(sq, ['revert', '--no-edit', notes]);
+      git(sq, ['checkout', '--quiet', '-b', 'claude/squash', 'origin/main']);
+      git(sq, ['merge', '--quiet', '--squash', 'side']);
+      git(sq, ['commit', '--quiet', '--no-edit']);
+      expect(git(sq, ['log', '-1', '--format=%B'])).toMatch(/^[ \t]+This reverts commit/m);
+      git(sq, ['push', '--quiet', '-u', 'origin', 'claude/squash']);
+      const q = check(sq);
+      expect(q.out).toContain(`a hand made revert of ${notes} (#48), held as a rollback`);
+      expect(lastLine(q.out)).toBe('MERGE CHECK: REVIEW');
+
+      // Adversarial pass 2: the feature commit a squash merge was made from is not on main,
+      // but its revert takes the squash's change off main. Held.
+      const feat = cloneOf(fx, 'feat');
+      git(feat, ['checkout', '--quiet', '-b', 'feat-notes']);
+      write(feat, 'docs/notes.md', 'three\n');
+      commitAll(feat, 'notes three');
+      const featSha = head(feat);
+      git(feat, ['push', '--quiet', '-u', 'origin', 'feat-notes']);
+      landOnMain(fx, { 'docs/notes.md': 'three\n' }, 'Notes three (#49)');
+      const pre = cloneOf(fx, 'pre');
+      git(pre, ['fetch', '--quiet', 'origin', 'feat-notes']);
+      git(pre, ['checkout', '--quiet', '-b', 'claude/pre']);
+      git(pre, ['revert', '--no-edit', featSha]);
+      git(pre, ['push', '--quiet', '-u', 'origin', 'claude/pre']);
+      const pr = check(pre);
+      expect(pr.out).toContain(`the branch reverts ${featSha.slice(0, 7)}, which is neither on main nor its own commit`);
+      expect(lastLine(pr.out)).toBe('MERGE CHECK: REVIEW');
+
+      // A sha this clone cannot resolve may be on main: held, never skipped.
+      const lost = cloneOf(fx, 'lost');
+      git(lost, ['checkout', '--quiet', '-b', 'claude/lost']);
+      write(lost, 'docs/other.md', 'x\n');
+      commitAll(lost, 'Revert old notes\n\nThis reverts commit 1234567890abcdef1234.');
+      git(lost, ['push', '--quiet', '-u', 'origin', 'claude/lost']);
+      const l = check(lost);
+      expect(l.out).toContain('the branch says it reverts 1234567890abcdef1234, which this clone cannot resolve');
+      expect(lastLine(l.out)).toBe('MERGE CHECK: REVIEW');
+    });
+
+    it('a hand made revert beside an apply commit is still held; a revert of a branch commit is not', () => {
+      const fx = fixture();
+      landOnMain(fx, { ...FILES, 'docs/notes.md': 'one\n' }, 'functions (#40)');
+      landOnMain(fx, { 'docs/notes.md': 'two\n' }, 'Notes (#48)');
+      const notes = head(fx.mainClone);
+      landOnMain(fx, { 'lib/shared.ts': BAD }, 'Make shared two (#41)');
+      const s = rollbackBranch(fx);
+      expect(rollback(s, ['apply', '41', '--why', 'deploy check failed']).code).toBe(0);
+      git(s, ['revert', '--no-edit', notes]);
+      git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const r = checkPr(s, 'reopens 1 issue');
+      expect(r.out).toContain(`a hand made revert of ${notes} (#48), held as a rollback`);
+      expect(r.code).toBe(2);
+
+      // The branch undoing its own work is no revert of main.
+      const own = cloneOf(fx, 'own');
+      git(own, ['checkout', '--quiet', '-b', 'claude/own']);
+      write(own, 'docs/notes.md', 'three\n');
+      commitAll(own, 'wip');
+      git(own, ['revert', '--no-edit', 'HEAD']);
+      write(own, 'docs/other.md', 'x\n');
+      commitAll(own, 'Other notes');
+      git(own, ['push', '--quiet', '-u', 'origin', 'claude/own']);
+      const o = check(own);
+      expect(o.out).not.toContain('hand made revert');
+      expect(lastLine(o.out)).toBe('MERGE CHECK: CLEAN');
+    });
+
+    it('a hand built ledger line cannot record 0 reopens for a protected revert', () => {
+      const { fx } = deployedBadChange();
+      const s = rollbackBranch(fx);
+      expect(rollback(s, ['apply', '41', '--why', 'deploy check failed']).code).toBe(0);
+      const ledger = path.join(s, 'scripts/steward/rollbacks.json');
+      fs.writeFileSync(ledger, fs.readFileSync(ledger, 'utf8').replace('"reopens": 1', '"reopens": 0'));
+      git(s, ['commit', '--quiet', '-a', '--amend', '--no-edit']);
+      git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const r = checkPr(s, 'reopens 0 issues');
+      expect(r.out).toContain('records 0 reopens, but the reverted PR is protected and owes at least 1');
+      expect(r.out).not.toContain('production: a rollback of');
+      expect(r.code).toBe(2);
+    });
+
+    // CUL-2925: the reopens line and the floor come from GitHub, never a file the session saved.
+    describe('a rollback is read from GitHub (CUL-2925)', () => {
+      const notRecorded = (r: Run, bad: string, why: string) => {
+        expect(r.out).toContain(`self-merge: held\n  held      a protected rollback of ${bad} (#41) whose reopens are not recorded: `);
+        expect(r.out.split('\n').find((l) => l.includes('whose reopens are not recorded'))).toContain(why);
+        expect(r.out).not.toContain('production: a rollback of');
+        expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
+        expect(r.code).toBe(2);
+      };
+      function applied(issues = 'none'): { s: string; bad: string } {
+        const { fx, bad } = deployedBadChange();
+        const s = rollbackBranch(fx);
+        expect(rollback(s, ['apply', '41', '--why', 'deploy check failed', '--issues', issues, '--labels', 'none']).code).toBe(0);
+        git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+        return { s, bad };
+      }
+
+      it('the line inside a code block, a quote or a comment holds; in prose it lands', () => {
+        const { s, bad } = applied();
+        for (const text of ['digest\n\n```\nreopens 1 issue\n```', '> reopens 1 issue', 'digest `reopens 1 issue`', '<!-- reopens 1 issue -->', '    reopens 1 issue']) {
+          notRecorded(checkPr(s, text), bad, 'its PR body has no "reopens 1 issue" line in its prose');
+        }
+        const r = checkPr(s, 'digest · reopens 1 issue\n\n```\nreopens 1 issue\n```');
+        expect(r.out).not.toContain('reopens are not recorded');
+        expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      });
+
+      it('a read that fails holds: the rollback PR, the reverted PR, or gh itself', () => {
+        const { s, bad } = applied();
+        // The rollback PR is not on GitHub.
+        const own = prs(s, 'reopens 1 issue');
+        fs.rmSync(path.join(own.dir, '900.json'));
+        notRecorded(check(s, own.args, own.env), bad, 'its PR body was not read from GitHub: #900 could not be read (gh: Not Found (HTTP 404))');
+        // The reverted PR is not on GitHub: its title and body are uncounted, so it holds.
+        const gone = prs(s, 'reopens 1 issue');
+        fs.rmSync(path.join(gone.dir, '41.json'));
+        notRecorded(check(s, gone.args, gone.env), bad, 'the reverted PR #41 could not be read from GitHub (gh: Not Found (HTTP 404)), so the issues its title and body name are uncounted');
+        // No gh on PATH at all.
+        const p = prs(s, 'reopens 1 issue');
+        const noGh = path.join(root, `nogh-${(seq += 1)}`);
+        fs.mkdirSync(noGh);
+        fs.writeFileSync(path.join(noGh, 'gh'), '#!/usr/bin/env bash\necho "gh: connection refused" >&2\nexit 1\n', { mode: 0o755 });
+        const r = check(s, p.args, { ...p.env, PATH: `${noGh}:${ghBin}:${process.env.PATH ?? ''}` });
+        expect(r.out).toContain('a protected rollback of');
+        expect(r.out).toContain('could not be read from GitHub (gh: connection refused)');
+        expect(r.code).toBe(2);
+      });
+
+      it("another PR's body, or a reverted PR GitHub merged as another commit, holds", () => {
+        const { s, bad } = applied();
+        const other = prs(s, 'reopens 1 issue', {}, { sha: 'e'.repeat(40) });
+        notRecorded(check(s, other.args, other.env), bad, `#900's head on GitHub is eeeeeee, not the head checked (${head(s).slice(0, 7)})`);
+        notRecorded(checkPr(s, 'reopens 1 issue', {}, { merged: 'd'.repeat(40) }), bad, `GitHub says #41 merged as ddddddd, not ${bad.slice(0, 7)}`);
+        // Adversarial pass 1: another PR at the same head (closed, into another base, a fork's).
+        for (const [own, why] of [
+          [{ state: 'closed' }, '#900 is closed, not open'],
+          [{ base: 'release' }, '#900 merges into release, not main'],
+          [{ repo: 'someone/fork' }, "#900's head is in someone/fork, not "],
+        ] as [Parameters<typeof prs>[3], string][]) {
+          const p = prs(s, 'reopens 1 issue', {}, own);
+          notRecorded(check(s, p.args, p.env), bad, why);
+        }
+      });
+
+      it("an issue named only in the reverted PR's body or branch raises the floor", () => {
+        const { s, bad } = applied();
+        notRecorded(checkPr(s, 'reopens 1 issue', {}, { body: 'Fixes CUL-77 and CUL-78.' }), bad, 'the ledger line records 1 reopens, but the reverted PR is protected and owes at least 2');
+        notRecorded(checkPr(s, 'reopens 1 issue', {}, { title: 'Make shared two (CUL-76) (#41)', ref: 'claude/cul-79-fix' }), bad, 'owes at least 2');
+        // apply told the issues: recorded and said, it lands.
+        const ok = applied('CUL-77,CUL-78');
+        const r = checkPr(ok.s, 'reopens 2 issues', {}, { body: 'Fixes CUL-77 and CUL-78.' });
+        expect(r.out).not.toContain('reopens are not recorded');
+        expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      });
+
+      it('--body is a usage error, never quietly read past', () => {
+        const { s } = applied();
+        const file = path.join(root, `body-${(seq += 1)}.md`);
+        fs.writeFileSync(file, 'reopens 1 issue');
+        const r = check(s, ['--body', file]);
+        expect(r.out).toContain('--body is gone (CUL-2925)');
+        expect(r.code).toBe(3);
+      });
+    });
+
+    it('a rollback that restores a gate file still waits for the PM', () => {
+      const fx = fixture();
+      landOnMain(fx, { ...FILES, '.claude/settings.json': '{}\n' }, 'functions (#40)');
+      landOnMain(fx, { 'lib/shared.ts': BAD, '.claude/settings.json': '{"x":1}\n' }, 'Gate and code (#45)');
+      const s = rollbackBranch(fx);
+      expect(rollback(s, ['apply', '45', '--why', 'deploy check failed']).code).toBe(0);
+      git(s, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
+      const r = checkPr(s, 'reopens 1 issue');
+      expect(r.out).toContain('production: a rollback of');
+      expect(r.out).toContain('  edits     .claude/settings.json\n');
+      expect(r.code).toBe(2);
+    });
+  });
+
+  describe('--verify, the landing type check (CUL-2234)', () => {
+    // ci.yml as the script reads it: the pin, and the two Deno steps by name, the first with
+    // a comment between its name and its run: line (the shape the real file has).
+    const CI_YML = lines(
+      'jobs:',
+      '  edge-functions:',
+      '    steps:',
+      '      - uses: denoland/setup-deno@0000000000000000000000000000000000000000 # v2',
+      '        with:',
+      '          deno-version: 2.9.4',
+      '      - name: Deno check (functions)',
+      '        # the whole tree',
+      '        run: deno check --lock=deno.lock supabase/functions/',
+      '      - name: Deno check (scripts)',
+      '        run: deno check --lock=deno.lock scripts/*.deno.ts',
+    );
+    const TYPED: Record<string, string> = {
+      '.github/workflows/ci.yml': CI_YML,
+      'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ['scripts/web-capture'] }),
+      'scripts/web-capture/greet.ts': 'export function greet(name: string): string {\n  return `hi ${name}`;\n}\n',
+      'supabase/functions/notify/index.ts': 'def:send\nuse:send\n',
+      'scripts/tool.deno.ts': 'use:send\n',
+    };
+
+    function typedFixture(): Fixture {
+      const fx = fixture();
+      landOnMain(fx, TYPED, 'a typed base');
+      return fx;
+    }
+
+    /** A session whose clone carries this repo's node_modules, as `npm ci` would leave it. */
+    function typedSession(fx: Fixture, branch: string, files: Record<string, string>, modules = true): string {
+      const s = session(fx, branch, files);
+      if (modules) {
+        fs.symlinkSync(path.join(REPO_ROOT, 'node_modules'), path.join(s, 'node_modules'));
+        fs.appendFileSync(path.join(s, '.git', 'info', 'exclude'), 'node_modules\n');
+      }
+      return s;
+    }
+
+    const denoLog = (): string => path.join(root, `deno-log-${(seq += 1)}.txt`);
+    const read = (file: string): string => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+    const verify = (dir: string, extra: Record<string, string> = {}): Run =>
+      check(dir, ['--verify'], { MERGE_CHECK_DENO: path.join(ghBin, 'deno'), ...extra });
+
+    it('skips a landing that is the branch\'s own tree, before and after main is brought in', () => {
+      const fx = typedFixture();
+      const s = typedSession(fx, 'claude/feature', { 'scripts/web-capture/extra.ts': 'export const extra = 1;\n' });
+      const log = denoLog();
+      const r = verify(s, { FAKE_DENO_LOG: log });
+      expect(r.out).toContain("landing types: skipped (current: landing it lands this branch's own tree, which its CI type checked)");
+      expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      expect(r.code).toBe(0);
+
+      landOnMain(fx, { 'app.txt': lines('one', 'two', 'three', 'four') }, 'another PR lands');
+      expect(mergeMain(s)).toBe(0);
+      const after = verify(s, { FAKE_DENO_LOG: log });
+      expect(after.out).toContain('(2 ahead, 0 behind)');
+      expect(after.out).toContain('landing types: skipped (current');
+      expect(after.code).toBe(0);
+      // A skip that still ran the checker would be no skip.
+      expect(read(log)).toBe('');
+    });
+
+    it('a landing main moved under that still types is CLEAN, checked in the landing with each CI step and its glob expanded', () => {
+      const fx = typedFixture();
+      const s = typedSession(fx, 'claude/feature', { 'scripts/web-capture/use.ts': "import { greet } from './greet';\nexport const msg: string = greet('Nyx');\n" });
+      landOnMain(fx, { 'app.txt': lines('one', 'two', 'three', 'four') }, 'another PR lands');
+      const index = sha(path.join(s, '.git', 'index'));
+      const headBefore = git(s, ['rev-parse', 'HEAD']);
+      const log = denoLog();
+
+      const r = verify(s, { FAKE_DENO_LOG: log });
+      expect(r.out).toContain('landing types: tsc and 2 deno check step(s) pass on the simulated landing (1 behind, deno 2.9.4)');
+      expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      expect(r.code).toBe(0);
+      const calls = read(log).trimEnd().split('\n');
+      expect(calls).toHaveLength(2);
+      for (const c of calls) expect(c.startsWith(`${s} ::`)).toBe(false);
+      expect(calls[0]).toMatch(/ :: --lock=deno\.lock supabase\/functions\/$/);
+      expect(calls[1]).toMatch(/ :: --lock=deno\.lock scripts\/tool\.deno\.ts$/);
+      expect(sha(path.join(s, '.git', 'index'))).toBe(index);
+      expect(git(s, ['rev-parse', 'HEAD'])).toBe(headBefore);
+      expect(git(s, ['status', '--porcelain'])).toBe('');
+    });
+
+    // THE CASE THE FLAG EXISTS FOR. The branch calls greet(); main renames it. Each tree
+    // types on its own, git merges them without a word, and the landing does not compile.
+    it('a branch and main that type check apart and fail together are CONFLICT naming the error; fixing it after merging main is CLEAN', () => {
+      const fx = typedFixture();
+      const s = typedSession(fx, 'claude/feature', { 'scripts/web-capture/use.ts': "import { greet } from './greet';\nexport const msg: string = greet('Nyx');\n" });
+      landOnMain(fx, { 'scripts/web-capture/greet.ts': 'export function salute(name: string): string {\n  return `hi ${name}`;\n}\n' }, 'rename greet');
+
+      const plain = check(s);
+      expect(plain.out).toContain('main: clean');
+      expect(plain.out).not.toContain('landing types');
+      expect(plain.code).toBe(0);
+
+      const r = verify(s);
+      expect(r.out).toContain('landing types: BROKEN; this branch and origin/main pass apart and fail together (1 behind)');
+      expect(r.out).toMatch(/\n {2}tsc: scripts\/web-capture\/use\.ts\(1,10\): error TS2305: [^\n]*greet/);
+      expect(r.out).toContain('next: git merge origin/main, fix the type errors above, push, let CI pass, then run this again with --verify');
+      expect(lastLine(r.out)).toBe('MERGE CHECK: CONFLICT');
+      expect(r.code).toBe(1);
+
+      expect(mergeMain(s)).toBe(0);
+      write(s, 'scripts/web-capture/use.ts', "import { salute } from './greet';\nexport const msg: string = salute('Nyx');\n");
+      commitAll(s, 'follow the rename');
+      const fixed = verify(s);
+      expect(fixed.out).toContain('landing types: skipped (current');
+      expect(fixed.code).toBe(0);
+    });
+
+    it('a landing that fails deno check alone is CONFLICT naming the missing name', () => {
+      const fx = typedFixture();
+      const s = typedSession(fx, 'claude/feature', { 'supabase/functions/remind/index.ts': 'use:send\n' });
+      landOnMain(
+        fx,
+        { 'supabase/functions/notify/index.ts': 'def:post\nuse:post\n', 'scripts/tool.deno.ts': 'use:post\n' },
+        'rename send',
+      );
+      const r = verify(s);
+      expect(r.out).toContain('landing types: BROKEN');
+      expect(r.out).toContain("  deno: TS2304 [ERROR]: Cannot find name 'send'.");
+      expect(r.out).not.toContain('  tsc:');
+      expect(r.code).toBe(1);
+    });
+
+    it('a landing that loses a local module the branch imports is CONFLICT, never "did not run"', () => {
+      const fx = typedFixture();
+      landOnMain(fx, { 'supabase/functions/shared.ts': 'def:fmt\n' }, 'a shared module');
+      const s = typedSession(fx, 'claude/feature', { 'supabase/functions/remind/index.ts': 'import:shared\n' });
+      landOnMain(fx, { 'supabase/functions/shared.ts': null }, 'delete the shared module');
+      const r = verify(s);
+      expect(r.out).toContain('landing types: BROKEN');
+      expect(r.out).toMatch(/\n {2}deno: error: Module not found "file:\/\/[^\n]*supabase\/functions\/shared\.ts"/);
+      expect(r.code).toBe(1);
+    });
+
+    it('a landing that changes the dependencies, or whose ci.yml lost the scripts step by its exact name, is exit 3', () => {
+      const fx = typedFixture();
+      const s = typedSession(fx, 'claude/feature', { 'scripts/web-capture/extra.ts': 'export const extra = 1;\n' });
+      landOnMain(fx, { 'package-lock.json': '{"lockfileVersion": 3}\n' }, 'main bumps a dependency');
+      const deps = verify(s);
+      expect(deps.code).toBe(3);
+      expect(deps.out).toContain('--verify: the landing changes package-lock.json');
+
+      const fx2 = typedFixture();
+      const s2 = typedSession(fx2, 'claude/feature', { 'scripts/web-capture/extra.ts': 'export const extra = 1;\n' });
+      landOnMain(fx2, { '.github/workflows/ci.yml': CI_YML.replace('- name: Deno check (scripts)', '- name: "Deno check (scripts)"') }, 'quote the step name');
+      const step = verify(s2);
+      expect(step.code).toBe(3);
+      expect(step.out).toContain('--verify: ci.yml has no "Deno check (scripts)" step');
+    });
+
+    it('never passes when it cannot run: no deno, the wrong deno, no node_modules, an offline registry, a run: line with shell syntax', () => {
+      const fx = typedFixture();
+      const files = { 'scripts/web-capture/extra.ts': 'export const extra = 1;\n' };
+      const s = typedSession(fx, 'claude/feature', files);
+      const bare = typedSession(fx, 'claude/bare', files, false);
+      landOnMain(fx, { 'app.txt': lines('one', 'two', 'three', 'four') }, 'another PR lands');
+
+      const cases: Array<[string, Run, RegExp]> = [
+        ['no deno', verify(s, { MERGE_CHECK_DENO: path.join(root, 'no-such-deno') }), /--verify: no .*no-such-deno on PATH/],
+        ['the wrong deno', verify(s, { FAKE_DENO_VERSION: '2.9.3' }), /--verify: deno 2\.9\.3 here, CI pins 2\.9\.4/],
+        ['no node_modules', verify(bare), /--verify: no node_modules\/typescript under /],
+        ['an offline registry', verify(s, { FAKE_DENO_OFFLINE: '1' }), /--verify: deno check --lock=deno\.lock supabase\/functions\/ did not run on the landing \(exit 1\)/],
+      ];
+      for (const [label, r, why] of cases) {
+        expect([label, r.code]).toEqual([label, 3]);
+        expect([label, why.test(r.out)]).toEqual([label, true]);
+        expect(r.out).not.toContain('MERGE CHECK: CLEAN');
+      }
+
+      landOnMain(
+        fx,
+        { '.github/workflows/ci.yml': CI_YML.replace('supabase/functions/\n', 'supabase/functions/; curl example.invalid\n') },
+        'a ci.yml with shell syntax',
+      );
+      const shell = verify(s);
+      expect(shell.code).toBe(3);
+      expect(shell.out).toContain('run: line has shell syntax; refusing to run it');
+
+      // The same landings without --verify: the flag is what runs the check.
+      expect(check(bare).code).toBe(0);
     });
   });
 });

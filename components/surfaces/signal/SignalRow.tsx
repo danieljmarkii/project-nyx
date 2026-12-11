@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
 import { theme } from '../../../constants/theme';
 import { signalRailStyle } from './railTint';
 import type { CachedFinding, ReflectionFinding, SignalFinding } from '../../../lib/signal';
@@ -7,7 +8,8 @@ import { type CompareRow, isTimingFinding, symptomWord, timingCompareRows } from
 import { askStandalone, rowReadsScreen, signalHomeLabel, timingRowDenominatorLine, trialSoFarClause, signalHomeLine, signalHomeLineFromScreen } from '../../../lib/signalHomeLine';
 import { countedHomePair } from '../../../lib/signalCounts';
 import { foldIdentity } from '../../../lib/signalFold';
-import { CARE_WATCHED_LINE, CARE_WATCHED_TAG, careBackLine, careStateBody, careStateViewOf, type CareStateView } from '../../../lib/careState';
+import { CARE_WATCHED_LINE, CARE_WATCHED_TAG, bookedVisitRowLine, careBackLine, careStateBody, careStateViewOf, type CareStateView } from '../../../lib/careState';
+import { BookedVisitLine } from './BookedVisitLine';
 import { loadSignalRowScreen, loadSignalRowTrial, type SignalRowScreen } from '../../../lib/signalLead';
 import { useSyncStore } from '../../../store/syncStore';
 import { useMinuteNow } from '../../../hooks/useIncidentFloorFacts';
@@ -17,6 +19,7 @@ import { StackedCompare } from '../../home/SignalReceipts';
 import { DoorMark } from '../home/DoorMark';
 import { GUTTER_RAIL } from '../home/HomeCard';
 import { ThemedText } from '../../ui/ThemedText';
+import { howDidItGoHref } from '../../../lib/visitPageDoors';
 
 // SignalRow — one Signal finding on Home under Design v2 (CUL-1270 · D1 = B; design
 // authority `docs/culprit-design-v2-device-mockups.html` §01, "The ruled design (B)").
@@ -68,6 +71,8 @@ import { ThemedText } from '../../ui/ThemedText';
 /** A Signal door's hint (the rows and the lead card), told apart from the shipped card's
  *  "Shows the evidence…". */
 export const DOOR_A11Y_HINT = 'Opens this signal';
+/** CUL-2652: in a booked visit's week the row opens "How did it go?" instead, and says so. */
+export const HOW_DID_IT_GO_A11Y_HINT = 'Opens how the visit went';
 
 /** The row's floor: every door clears 44pt on its own box, with no slop to share. */
 export const ROW_MIN_HEIGHT = 44;
@@ -83,9 +88,14 @@ interface Props {
    *  finding counted THIS trial. Required, so a row can never title an older trial's finding
    *  with the running trial's name by leaving it out; null only when the row carried none. */
   generatedAt: string | null;
+  /** Vet contacts PR-07 (CUL-2769, R5): "You emailed the vet today, 4:10 pm." Drawn LAST, after
+   *  everything the row already draws, and spoken last as its own sentence. It is decided from
+   *  the finding by the stack (`contactLineFor`) and never read back: nothing the row's sentence,
+   *  count, ask or rail is made from depends on it. Absent or null draws the row as it was. */
+  contactLine?: string | null;
 }
 
-export function SignalRow({ cached, petId, onOpen, isLead = false, generatedAt }: Props) {
+export function SignalRow({ cached, petId, onOpen, isLead = false, generatedAt, contactLine = null }: Props) {
   const { finding } = cached;
   // The trial card names the local trial's identity and day, as its screen does; every
   // other claim is the same claim on a trial day, so no other row reads it.
@@ -171,9 +181,18 @@ export function SignalRow({ cached, petId, onOpen, isLead = false, generatedAt }
   // the row stays one door and writes nothing (Home's three write classes, C-33).
   const care = careStateViewOf(finding);
   if (care && (care.state === 'with_vet' || care.state === 'recheck_booked')) {
-    return <WatchedRow care={care} onOpen={() => onOpen(finding)} isLead={isLead} />;
+    return <WatchedRow care={care} onOpen={() => onOpen(finding)} isLead={isLead} contactLine={contactLine} />;
   }
   const backLine = care ? careBackLine(care) : null;
+  // CUL-2652: a booked visit. Quiet (the ask is gone, the line stands in its place, the rail goes
+  // soft), or a line under an ask that still speaks. In the visit's week the row opens "How did
+  // it go?" for that appointment instead of the finding (frame 3 D).
+  const booked = bookedVisitRowLine(finding, line.ask);
+  const quiet = booked?.kind === 'quiet';
+  const howDidItGo = booked?.howDidItGoFor ?? null;
+  const open = howDidItGo !== null
+    ? () => router.push(howDidItGoHref(howDidItGo) as never)
+    : () => onOpen(finding);
 
   const safety = finding.priorityClass === 'safety';
   // A frequency row whose pair renders prints its counts in the pair, not twice (S10).
@@ -187,14 +206,14 @@ export function SignalRow({ cached, petId, onOpen, isLead = false, generatedAt }
 
   return (
     <Pressable
-      onPress={() => onOpen(finding)}
+      onPress={open}
       accessibilityRole="button"
-      accessibilityLabel={backLine ? `${backLine} ${signalHomeLabel(spoken)}` : signalHomeLabel(spoken)}
-      accessibilityHint={DOOR_A11Y_HINT}
+      accessibilityLabel={[backLine, signalHomeLabel(spoken), booked?.text, contactLine].filter((x): x is string => !!x).join(' ')}
+      accessibilityHint={howDidItGo !== null ? HOW_DID_IT_GO_A11Y_HINT : DOOR_A11Y_HINT}
       style={styles.row}
       testID="signal-row"
     >
-      <View style={[styles.rail, signalRailStyle(finding.priorityClass)]} />
+      <View style={[styles.rail, quiet ? styles.railWatched : signalRailStyle(finding.priorityClass)]} testID="signal-row-rail" />
       <View style={styles.body}>
         {backLine ? (
           <ThemedText style={styles.backLine} testID="signal-row-back">
@@ -211,6 +230,8 @@ export function SignalRow({ cached, petId, onOpen, isLead = false, generatedAt }
         </ThemedText>
         {thumbnail}
         <SubLine count={subCount} ask={line.ask} />
+        {booked ? <BookedVisitLine line={booked} /> : null}
+        {contactLine ? <ContactLine text={contactLine} /> : null}
       </View>
       {/* G1 A (CUL-1525): the well on the zone's lead row only, a plain › on every other. */}
       <DoorMark well={isLead} />
@@ -226,13 +247,23 @@ export function SignalRow({ cached, petId, onOpen, isLead = false, generatedAt }
  * call 3), and colour never carries the state alone (§7) — the tag says it in words.
  * No ask: the server quiets it, and `signalHomeLine` already drops it for this state.
  */
-function WatchedRow({ care, onOpen, isLead }: { care: CareStateView; onOpen: () => void; isLead: boolean }) {
+function WatchedRow({
+  care,
+  onOpen,
+  isLead,
+  contactLine,
+}: {
+  care: CareStateView;
+  onOpen: () => void;
+  isLead: boolean;
+  contactLine: string | null;
+}) {
   const sign = symptomWord(care.sign);
   const title = sign.charAt(0).toUpperCase() + sign.slice(1);
   const body = careStateBody(care);
   const tail = care.state === 'with_vet' ? CARE_WATCHED_LINE : null;
   // One sentence, read whole (§7): "Vomiting, your vet knows. {sentence}. {what it does}"
-  const label = [`${title}, your vet knows.`, body, tail].filter((x): x is string => !!x).join(' ');
+  const label = [`${title}, your vet knows.`, body, tail, contactLine].filter((x): x is string => !!x).join(' ');
   return (
     <Pressable
       onPress={onOpen}
@@ -242,7 +273,7 @@ function WatchedRow({ care, onOpen, isLead }: { care: CareStateView; onOpen: () 
       style={styles.row}
       testID="signal-row"
     >
-      <View style={[styles.rail, styles.railWatched]} />
+      <View style={[styles.rail, styles.railWatched]} testID="signal-row-rail" />
       <View style={styles.body}>
         <ThemedText style={styles.careTag} testID="signal-row-care-tag">
           {CARE_WATCHED_TAG}
@@ -260,10 +291,21 @@ function WatchedRow({ care, onOpen, isLead }: { care: CareStateView; onOpen: () 
             {tail}
           </ThemedText>
         ) : null}
+        {contactLine ? <ContactLine text={contactLine} /> : null}
       </View>
       {/* G1 A (CUL-1525): the well on the zone's lead row only, a plain › on every other. */}
       <DoorMark well={isLead} />
     </Pressable>
+  );
+}
+
+// Vet contacts PR-07 (mock §E, `ContactContextLine`): a fact the owner logged, in the secondary
+// register under the card's own words. Not a control: the row stays one door with one verb.
+function ContactLine({ text }: { text: string }) {
+  return (
+    <ThemedText style={styles.contactLine} testID="signal-row-contact">
+      {text}
+    </ThemedText>
   );
 }
 
@@ -394,6 +436,11 @@ const styles = StyleSheet.create({
     fontSize: theme.textSM,
     lineHeight: theme.lineHeightSM,
     color: theme.colorTextTertiary,
+  },
+  contactLine: {
+    fontSize: theme.textSM,
+    lineHeight: theme.lineHeightSM,
+    color: theme.colorTextSecondary,
   },
   // DF-8's "Back because …" line, above the lane's own headline and ask.
   backLine: {

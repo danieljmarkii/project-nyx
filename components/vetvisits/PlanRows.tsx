@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, TouchableOpacity, View, type HostInstance } from 'react-native';
+import { ChevronRight } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { ChipGroup, type ChipGroupOption } from '../ui/ChipGroup';
 import { ThemedText } from '../ui/ThemedText';
@@ -33,9 +34,13 @@ interface ChipRowProps {
   onChange: (next: string) => void;
   /** Inert while the write this row started is in flight (ChipGroup's busy state). */
   busy?: boolean;
+  /** The chips' group label, when "What happened with {title}" is not the question. */
+  accessibilityLabel?: string;
+  /** Drawn under the chips, inside the row (the trial's *Keep going until*, CUL-2767). */
+  footer?: ReactNode;
 }
 
-export function PlanChipRow({ glyph, title, subtitle, options, value, onChange, busy }: ChipRowProps) {
+export function PlanChipRow({ glyph, title, subtitle, options, value, onChange, busy, accessibilityLabel, footer }: ChipRowProps) {
   return (
     <View style={styles.row}>
       <View style={styles.head}>
@@ -55,9 +60,10 @@ export function PlanChipRow({ glyph, title, subtitle, options, value, onChange, 
           if (next) onChange(next);
         }}
         disabled={busy}
-        accessibilityLabel={`What happened with ${title}`}
+        accessibilityLabel={accessibilityLabel ?? `What happened with ${title}`}
         style={styles.chips}
       />
+      {footer ?? null}
     </View>
   );
 }
@@ -72,20 +78,52 @@ interface ActionRowProps {
   /** A second, quieter door beside the first (Sam's "add the food to the library"). */
   secondaryLabel?: string;
   onSecondaryPress?: () => void;
+  /**
+   * The row's HEAD opens something of its own, beside the action (the recheck: the head
+   * opens the sheet that changes or clears the date, *Book it* stays one tap; CUL-2822,
+   * mock round 2 §B5). Drawn with the shipped chevron so it reads as a door.
+   */
+  onOpen?: () => void;
+  /** What the head's tap does, for VoiceOver: the title alone says only what the row is. */
+  openAccessibilityLabel?: string;
+  /** The head's own node, so a host that opens a sheet from it can return focus to it. */
+  openRef?: (node: HostInstance | null) => void;
+  openTestID?: string;
 }
 
 export function PlanActionRow({
   glyph, title, subtitle, actionLabel, onPress, busy, secondaryLabel, onSecondaryPress,
+  onOpen, openAccessibilityLabel, openRef, openTestID,
 }: ActionRowProps) {
+  const head = (
+    <>
+      <View style={styles.glyph}>{glyph}</View>
+      <View style={styles.headMain}>
+        <ThemedText style={styles.title}>{title}</ThemedText>
+        {subtitle ? <ThemedText style={styles.subtitle}>{subtitle}</ThemedText> : null}
+      </View>
+    </>
+  );
   return (
     <View style={styles.row}>
-      <View style={styles.head}>
-        <View style={styles.glyph}>{glyph}</View>
-        <View style={styles.headMain}>
-          <ThemedText style={styles.title}>{title}</ThemedText>
-          {subtitle ? <ThemedText style={styles.subtitle}>{subtitle}</ThemedText> : null}
-        </View>
-      </View>
+      {onOpen ? (
+        // No hitSlop: the head is a real box at the 44pt floor, and the row's `gap`
+        // separates it from the action box below, which is also at the floor (C-5).
+        <TouchableOpacity
+          ref={openRef}
+          testID={openTestID}
+          style={[styles.head, styles.headDoor]}
+          onPress={onOpen}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={openAccessibilityLabel ?? (subtitle ? `${title}, ${subtitle}` : title)}
+        >
+          {head}
+          <ChevronRight size={18} color={theme.colorTextTertiary} strokeWidth={2} />
+        </TouchableOpacity>
+      ) : (
+        <View style={styles.head}>{head}</View>
+      )}
       <View style={styles.actions}>
         <TouchableOpacity
           style={styles.action}
@@ -136,10 +174,49 @@ export function PlanSettledRow({ glyph, title, subtitle }: { glyph: ReactNode; t
   );
 }
 
+/**
+ * A row that OPENS something the record already holds: a document the vet sent (CUL-2767,
+ * mock C1, "Texts · Nov 9 ›"). The whole row is the button, with the shipped chevron; it
+ * draws no action box because it starts nothing. One sentence for VoiceOver: title, then date.
+ */
+export function PlanDoorRow({ glyph, title, subtitle, onPress, touchableRef, testID }: {
+  glyph: ReactNode;
+  title: string;
+  subtitle?: string;
+  onPress: () => void;
+  /** The row's own node, so a host that opens a sheet from it can return focus to it. */
+  touchableRef?: (node: HostInstance | null) => void;
+  testID?: string;
+}) {
+  return (
+    <TouchableOpacity
+      ref={touchableRef}
+      testID={testID}
+      style={[styles.row, styles.doorRow]}
+      onPress={onPress}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={subtitle ? `${title}, ${subtitle}` : title}
+    >
+      <View style={styles.head}>
+        <View style={styles.glyph}>{glyph}</View>
+        <View style={styles.headMain}>
+          <ThemedText style={styles.title}>{title}</ThemedText>
+          {subtitle ? <ThemedText style={styles.subtitle}>{subtitle}</ThemedText> : null}
+        </View>
+        <ChevronRight size={18} color={theme.colorTextTertiary} strokeWidth={2} />
+      </View>
+    </TouchableOpacity>
+  );
+}
+
 // Two touchable siblings in `actions` need `gap >= facing hitSlop(a) + facing
 // hitSlop(b)` (C-5). Neither carries any hitSlop — each is a real box at the 44pt
 // floor — so the gap only has to separate two boxes that already meet the target.
 const ACTION_GAP = theme.space2;
+
+/** The glyph column's width plus its gap: where a row's content under the title starts. */
+export const PLAN_GLYPH_INSET = 22 + theme.space2;
 
 const styles = StyleSheet.create({
   row: {
@@ -149,11 +226,18 @@ const styles = StyleSheet.create({
     borderBottomColor: theme.colorBorder,
     gap: theme.space2,
   },
+  doorRow: {
+    // The shipped row's padding already clears 44pt with one line; pinned so a short title
+    // never shrinks the target (C-5).
+    minHeight: theme.hitTarget,
+  },
   head: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: theme.space2,
   },
+  // A head that is a door is pinned to the floor so a one-line title never shrinks it (C-5).
+  headDoor: { minHeight: theme.hitTarget },
   glyph: {
     width: 22,
     alignItems: 'center',
@@ -176,12 +260,12 @@ const styles = StyleSheet.create({
   },
   chips: {
     // Clears the glyph column so the chips line up under the title, not the icon.
-    marginLeft: 22 + theme.space2,
+    marginLeft: PLAN_GLYPH_INSET,
   },
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginLeft: 22 + theme.space2,
+    marginLeft: PLAN_GLYPH_INSET,
     columnGap: ACTION_GAP,
     rowGap: theme.space1,
     flexWrap: 'wrap',

@@ -122,6 +122,21 @@ describe('refreshReadCopy — a landed read, copied at once', () => {
     expect(mockPullFor).not.toHaveBeenCalled();
   });
 
+  it('a sign-out during the session read, both sessions still naming the account that is leaving, writes nothing (CUL-2953)', async () => {
+    // The ordinary sign-out: the wipe begins (the marker moves) while auth-js is still
+    // answering, and neither session has been dropped yet, so the two-session check passes.
+    // A marker read AFTER the await took the post-wipe value as its starting point and let
+    // the save land in the copy the wipe had just cleared.
+    let release!: () => void;
+    mockGetSessionGate = new Promise<void>((r) => (release = r));
+    const landing = refreshReadCopyOutcome('ev-leaving');
+    notifySignedOut();
+    mockGetSessionGate = null;
+    release();
+    await expect(landing).resolves.toBe('skipped');
+    expect(mockPullFor).not.toHaveBeenCalled();
+  });
+
   it('asks nothing when the app and auth-js name different accounts', async () => {
     useAuthStore.getState().setSession(appSessionOf('someone-else'));
     await expect(refreshReadCopy('ev-b')).resolves.toBe(false);

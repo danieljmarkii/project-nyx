@@ -31,6 +31,7 @@ import * as path from 'path';
 import {
   pgTextArray,
   sameShown,
+  rowAfterSavedEdit,
   shownRead,
   writeAnalysisDismissal,
   VOMIT_DISMISSAL_COLUMNS,
@@ -41,6 +42,8 @@ const CALM = {
   recommendation: 'monitor',
   read_text: 'Nothing obviously concerning on its own.',
   tier: null as string | null,
+  contextual_flags: null as string[] | null,
+  visual_flags: null as string[] | null,
   description: 'Yellow foam.',
   colour: 'yellow',
   consistency: 'foamy',
@@ -73,6 +76,9 @@ describe('writeAnalysisDismissal', () => {
       ['eq', 'blood_present', 'none_visible'],
       ['is', 'foreign_material_present', null],
       ['is', 'foreign_material_note', null],
+      // CUL-2667: the reasons pick the call's words, so a Hide compares them too.
+      ['is', 'contextual_flags', null],
+      ['is', 'visual_flags', null],
       ['select', 'event_id'],
     ]);
   });
@@ -121,6 +127,11 @@ describe('sameShown', () => {
     expect(sameShown({ ...CALM, read_text: 'Worth a call to your vet.' }, seen)).toBe(false);
   });
 
+  it('a reason that moved under the same tier is a different read (CUL-2667: it moves the call\'s words)', () => {
+    expect(sameShown({ ...CALM, contextual_flags: ['feline_reduced_intake'] }, seen)).toBe(false);
+    expect(sameShown({ ...CALM, visual_flags: ['blood'] }, seen)).toBe(false);
+  });
+
   it('a new red flag under byte-identical words is a different read (adversarial round 2)', () => {
     expect(sameShown({ ...CALM, blood_present: 'fresh_red' }, seen)).toBe(false);
     expect(sameShown({ ...CALM, foreign_material_present: 'yes' }, seen)).toBe(false);
@@ -132,6 +143,7 @@ describe('sameShown', () => {
       recommendation: 'worth_a_call', read_text: 'Worth a call.', tier: null as string | null, description: null, stool_consistency: 'loose',
       stool_colour: 'brown', stool_content: null, stool_blood_present: 'yes', stool_blood_type: 'fresh_red',
       stool_mucus_present: 'no', foreign_material_present: 'unsure', foreign_material_note: null,
+      contextual_flags: [] as string[] | null, visual_flags: [] as string[] | null,
     };
     const seenStool = shownRead(stool, STOOL_DISMISSAL_COLUMNS);
     expect(sameShown({ ...stool, stool_blood_type: 'dark_tarry' }, seenStool)).toBe(false);
@@ -181,5 +193,49 @@ describe('the column lists against the sections and the descriptors (C-34)', () 
     expect(cols.length).toBeGreaterThanOrEqual(10); // the parse found the list, not nothing
     expect(listed.filter((c) => !cols.includes(c))).toEqual([]);
     expect(listed.slice(0, 2)).toEqual(['recommendation', 'read_text']);
+  });
+});
+
+// CUL-2773 — what the record screen shows once an owner's edit is saved.
+describe('rowAfterSavedEdit', () => {
+  const pressedOn = { ...CALM, colour: 'yellow', edited_at: null as string | null };
+  const seen = shownRead(pressedOn, VOMIT_DISMISSAL_COLUMNS);
+  const edits = { colour: 'red' };
+  const editedAt = '2026-11-15T10:00:00.000Z';
+
+  it('the screen still shows the read the edit was made on: the owner\'s fields go over it', () => {
+    const out = rowAfterSavedEdit({ onScreen: pressedOn, pressedOn, seen, edits, editedAt });
+    expect(out.current).toBe(true);
+    expect(out.row).toEqual({ ...pressedOn, colour: 'red', edited_at: editedAt });
+  });
+
+  it('a newer read landed while the save was in flight: it stays on screen, and the caller is told to re-fetch', () => {
+    const newer = { ...pressedOn, recommendation: 'worth_a_call', read_text: 'Worth a call to your vet.' };
+    const out = rowAfterSavedEdit({ onScreen: newer, pressedOn, seen, edits, editedAt });
+    expect(out.current).toBe(false);
+    // The newer call is never replaced by the read Save was pressed on.
+    expect(out.row.recommendation).toBe('worth_a_call');
+    expect(out.row.read_text).toBe('Worth a call to your vet.');
+    expect(out.row.colour).toBe('red');
+    expect(out.row.edited_at).toBe(editedAt);
+  });
+
+  it('no row on screen falls back to the one Save was pressed on', () => {
+    for (const onScreen of [null, undefined]) {
+      const out = rowAfterSavedEdit({ onScreen, pressedOn, seen, edits, editedAt });
+      expect(out).toEqual({ row: { ...pressedOn, colour: 'red', edited_at: editedAt }, current: true });
+    }
+  });
+
+  it('both record sections merge over the row on screen and re-fetch when it moved (wiring)', () => {
+    for (const file of ['VomitAnalysisSection.tsx', 'StoolAnalysisSection.tsx']) {
+      const src = fs.readFileSync(path.join(__dirname, '..', 'components', 'event', file), 'utf8');
+      const save = src.slice(src.indexOf('async function handleSaveEdits'));
+      const body = save.slice(0, save.indexOf('// ── Render states ──'));
+      expect(body).toMatch(/rowAfterSavedEdit\(\{\s*onScreen: latestRow\.current, pressedOn: row, seen,/);
+      expect(body).toMatch(/if \(!saved\.current\) \{[\s\S]*?await fetchRow\(\)/);
+      // The old merge, over the row Save was pressed on, is gone.
+      expect(body).not.toMatch(/setRow\(\{ \.\.\.row, \.\.\.norm/);
+    }
   });
 });

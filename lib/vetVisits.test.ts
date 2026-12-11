@@ -13,9 +13,14 @@ import {
   formatVisitWeekday,
   formatWhereLine,
   localDateKey,
+  recheckBookingFor,
+  isPhantomRecheckBooking,
   appointmentEditScopeNote,
   appointmentPrepNote,
+  cancelledKeptLine,
+  cancelledSnackCopy,
   removeAppointmentCopy,
+  newRecordNotLinkedCopy,
   type AppointmentDetail,
   type LocalVetVisit,
   type VisitLinks,
@@ -39,6 +44,8 @@ function visit(over: Partial<LocalVetVisit> = {}): LocalVetVisit {
     notes: null,
     next_visit_at: null,
     deleted_at: null,
+    channel: 'in_clinic',
+    contacted_at: null,
     ...over,
   };
 }
@@ -273,6 +280,22 @@ describe('the plan a visit left behind', () => {
     expect(derivePlanTags(NO_LINKS)).toEqual([]);
   });
 
+  // §4.4 R2: a recheck is a date until a booking exists, and no tag claims more.
+  it('names the recheck date while nothing is booked', () => {
+    const tags = derivePlanTags({ ...NO_LINKS, hasNextVisit: true, nextVisitAt: '2026-10-28', nextVisitBooked: false });
+    expect(tags).toEqual([{ label: 'Recheck around Oct 28', kind: 'recheck' }]);
+    expect(tags[0].label).not.toMatch(/booked/i);
+  });
+
+  it('says a next visit is booked once one is, with no date and no "recheck" on its behalf', () => {
+    const tags = derivePlanTags({ ...NO_LINKS, hasNextVisit: true, nextVisitAt: '2026-10-28', nextVisitBooked: true });
+    expect(tags).toEqual([{ label: 'Next visit booked', kind: 'recheck' }]);
+  });
+
+  it('never says booked for a visit with no recheck, whatever the booked flag says', () => {
+    expect(derivePlanTags({ ...NO_LINKS, hasNextVisit: false, nextVisitAt: null, nextVisitBooked: true })).toEqual([]);
+  });
+
   it('counts in the plural only when there is more than one', () => {
     const tags = derivePlanTags({ ...NO_LINKS, documentCount: 1, trialCount: 2 });
     expect(tags.map((t) => t.label)).toEqual(['2 trials started', '1 document']);
@@ -361,6 +384,18 @@ describe('the Pet-tab card model', () => {
     expect(line).not.toMatch(/document/);
   });
 
+  it('keeps the recheck date cased in the plan line ("recheck around Oct 28")', () => {
+    const rows = [
+      buildVisitListRow(
+        visit(),
+        { ...NO_LINKS, hasNextVisit: true, nextVisitAt: '2026-10-28', nextVisitBooked: false },
+        now,
+      ),
+    ];
+    const line = buildVetVisitsCardModel({ next: null, later: [], awaiting: [], visits: rows }, now).lastVisitLine;
+    expect(line).toMatch(/Plan: recheck around Oct 28\.$/);
+  });
+
   it('omits the plan half rather than announcing that a visit left nothing behind', () => {
     const rows = [buildVisitListRow(visit(), NO_LINKS, now)];
     const line = buildVetVisitsCardModel({ next: null, later: [], awaiting: [], visits: rows }, now).lastVisitLine;
@@ -371,9 +406,9 @@ describe('the Pet-tab card model', () => {
 
 describe('the appointment view', () => {
   it('names the record\'s pet and joins clinic, vet and reason', () => {
-    const view = buildAppointmentView(appointment({ pet_id: 'pet-b' }), new Date(2026, 8, 14));
+    const view = buildAppointmentView(appointment({ pet_id: 'pet-b', reason: 'ear recheck' }), new Date(2026, 8, 14));
     expect(view.petId).toBe('pet-b');
-    expect(view.where).toBe('Riverside Animal Hospital · Dr. Chen · recheck');
+    expect(view.where).toBe('Riverside Animal Hospital · Dr. Chen · ear recheck');
     expect(view.stamp).toEqual({ day: '16', month: 'Sep' });
   });
 
@@ -386,6 +421,16 @@ describe('the appointment view', () => {
     // late-evening "now" on that day are the same day.
     expect(buildAppointmentView(appointment(), new Date(2026, 8, 16, 6, 0)).isToday).toBe(true);
     expect(buildAppointmentView(appointment(), new Date(2026, 8, 16, 23, 30)).isToday).toBe(true);
+  });
+
+  // The notes door reads *Your notes* once a draft exists, so an owner coming back
+  // can see their notes are kept (PM on device, 2026-11-07). Whitespace is no notes.
+  it('says notes exist only for a non-blank draft', () => {
+    const now = new Date(2026, 8, 14);
+    expect(buildAppointmentView(appointment(), now).hasNotes).toBe(false);
+    expect(buildAppointmentView({ ...appointment(), notes_draft: null }, now).hasNotes).toBe(false);
+    expect(buildAppointmentView({ ...appointment(), notes_draft: '  \n ' }, now).hasNotes).toBe(false);
+    expect(buildAppointmentView({ ...appointment(), notes_draft: 'Ask about ears' }, now).hasNotes).toBe(true);
   });
 
   it('is NOT today the day before, or the day after', () => {
@@ -515,93 +560,119 @@ describe('appointmentPrepNote (CUL-952)', () => {
   });
 });
 
-describe('removeAppointmentCopy (CUL-952)', () => {
-  const NOW = new Date(2026, 8, 16, 10, 0);
-  const NO_PREP = { questions: null, notesDraft: null };
+describe('removeAppointmentCopy: Home\u2019s kept confirm (CUL-2823 CV-07.4)', () => {
+  const questions = (n: number) =>
+    JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `q${i}`, text: `Question ${i}`, source: 'owner' })));
 
-  it('says "upcoming visits" for a booking still ahead', () => {
-    const iso = composeScheduledAt(new Date(2026, 9, 28), new Date(2026, 9, 28, 15, 0));
-    const copy = removeAppointmentCopy(iso, 'Nyx', NO_PREP, NOW);
+  it('says where the booking goes and what goes there with it', () => {
+    const copy = removeAppointmentCopy('Nyx', { questions: questions(2), notesDraft: null });
     expect(copy.title).toBe('Remove this appointment?');
-    expect(copy.body).toContain('Nyx’s upcoming visits');
-    expect(copy.body).toContain('Nothing else in the record changes.');
+    expect(copy.body).toBe('It moves to Didn\u2019t happen on Nyx\u2019s vet page with your 2 questions.');
   });
 
-  it('drops "upcoming" once the day has passed — the *Waiting on you* case', () => {
-    const iso = composeScheduledAt(new Date(2026, 8, 8), new Date(2026, 8, 8, 15, 0));
-    const copy = removeAppointmentCopy(iso, 'Nyx', NO_PREP, NOW);
-    // The row this control is most used on: the day passed and the visit never
-    // happened, so calling it "upcoming" would be false on the one surface still
-    // able to answer the question.
-    expect(copy.body).toContain('Nyx’s visits');
-    expect(copy.body).not.toContain('upcoming');
+  it('names only what exists: one question, notes alone, both, neither', () => {
+    expect(removeAppointmentCopy('Nyx', { questions: questions(1), notesDraft: null }).body)
+      .toBe('It moves to Didn\u2019t happen on Nyx\u2019s vet page with your question.');
+    expect(removeAppointmentCopy('Nyx', { questions: null, notesDraft: 'ask about the weight' }).body)
+      .toBe('It moves to Didn\u2019t happen on Nyx\u2019s vet page with your notes.');
+    expect(removeAppointmentCopy('Nyx', { questions: questions(4), notesDraft: 'x' }).body)
+      .toBe('It moves to Didn\u2019t happen on Nyx\u2019s vet page with your 4 questions and your notes.');
+    expect(removeAppointmentCopy('Nyx', { questions: '[]', notesDraft: '  ' }).body)
+      .toBe('It moves to Didn\u2019t happen on Nyx\u2019s vet page.');
   });
 
-  it('never says "Cancel" — the word iOS also uses for backing out of the dialog', () => {
-    const iso = composeScheduledAt(new Date(2026, 9, 28), null);
-    const copy = removeAppointmentCopy(iso, 'Nyx', NO_PREP, NOW);
+  it('never says "Cancel" \u2014 the word iOS also uses for backing out of the dialog', () => {
+    const copy = removeAppointmentCopy('Nyx', { questions: null, notesDraft: null });
     expect(`${copy.title} ${copy.body}`.toLowerCase()).not.toContain('cancel');
   });
 
   it('names the pet it was given, never a generic stand-in', () => {
-    const iso = composeScheduledAt(new Date(2026, 9, 28), null);
-    expect(removeAppointmentCopy(iso, 'Juniper', NO_PREP, NOW).body).toContain('Juniper’s');
+    expect(removeAppointmentCopy('Juniper', { questions: null, notesDraft: null }).body).toContain('Juniper\u2019s');
   });
 });
 
-// CUL-987 D2 — the remove confirm names what leaves with the appointment.
-describe('removeAppointmentCopy names the prep that goes with the row (CUL-987 D2)', () => {
-  const NOW = new Date(2026, 8, 16, 10, 0);
-  const iso = composeScheduledAt(new Date(2026, 9, 28), new Date(2026, 9, 28, 15, 0));
-  const questions = (n: number) =>
-    JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `q${i}`, text: `Question ${i}`, source: 'owner' })));
+describe('no surface says the prep goes with a cancelled booking (CUL-2823 CV-07.4)', () => {
+  const q = (n: number) =>
+    JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `q${i}`, text: `Q${i}`, source: 'owner' })));
+  const PREPS: [string | null, string | null][] = [[q(1), null], [q(4), null], [null, 'draft'], [q(2), 'draft'], [null, null]];
 
-  it('says the questions go, BEFORE "Nothing else in the record changes"', () => {
-    const { body } = removeAppointmentCopy(iso, 'Nyx', { questions: questions(4), notesDraft: null }, NOW);
-    expect(body).toBe(
-      'Wed, Oct 28 · 3:00 pm will be removed from Nyx’s upcoming visits. ' +
-        'Your 4 questions for this visit go with it. Nothing else in the record changes.',
-    );
-    // The order is the honesty: "else" has to come after the thing it excepts.
-    expect(body.indexOf('go with it')).toBeLessThan(body.indexOf('Nothing else'));
+  it('the confirm and the edit note never say it leaves', () => {
+    for (const [questions, notesDraft] of PREPS) {
+      const said = [
+        removeAppointmentCopy('Nyx', { questions, notesDraft }).body,
+        appointmentPrepNote(questions, notesDraft) ?? '',
+        cancelledKeptLine(questions, notesDraft) ?? '',
+      ].join(' ');
+      expect(said).not.toMatch(/go(es)? with it/i);
+      expect(said).not.toMatch(/Nothing else in the record changes/);
+    }
   });
 
-  it('names one question, notes alone, and both — the same count the edit screen uses', () => {
-    expect(removeAppointmentCopy(iso, 'Nyx', { questions: questions(1), notesDraft: null }, NOW).body)
-      .toContain('Your question for this visit goes with it.');
-    expect(removeAppointmentCopy(iso, 'Nyx', { questions: null, notesDraft: 'ask about the weight' }, NOW).body)
-      .toContain('Your notes for this visit go with it.');
-    expect(removeAppointmentCopy(iso, 'Nyx', { questions: questions(2), notesDraft: 'x' }, NOW).body)
-      .toContain('Your questions and notes for this visit go with it.');
-  });
-
-  it('adds nothing for a row with no prep — the sentence names only what exists', () => {
-    const { body } = removeAppointmentCopy(iso, 'Nyx', { questions: '[]', notesDraft: '  ' }, NOW);
-    expect(body).toBe('Wed, Oct 28 · 3:00 pm will be removed from Nyx’s upcoming visits. Nothing else in the record changes.');
-  });
-
-  it('never tells the remover the prep STAYS — the edit screen’s form is the opposite fact', () => {
-    const { body } = removeAppointmentCopy(iso, 'Nyx', { questions: questions(3), notesDraft: 'x' }, NOW);
-    expect(body).not.toMatch(/stays? with it/);
+  it('no caller in the app says it either: the string is gone from the source', () => {
+    // The `goes` fate is deleted rather than unused. Scans the three doors and the model,
+    // comments blanked, so a restored sentence reds here and not on a phone.
+    const fs = jest.requireActual<typeof import('fs')>('fs');
+    const path = jest.requireActual<typeof import('path')>('path');
+    const root = path.join(__dirname, '..');
+    for (const rel of [
+      'lib/vetVisits.ts',
+      'app/vet-visits/index.tsx',
+      'app/vet-visits/edit-appointment.tsx',
+      'components/vetvisits/AppointmentStrip.tsx',
+      'components/vetvisits/AppointmentEditBody.tsx',
+      'components/vetvisits/CancelledRow.tsx',
+    ]) {
+      const code = fs.readFileSync(path.join(root, rel), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '');
+      expect({ rel, hit: /go(es)? with it|'goes'/.test(code) }).toEqual({ rel, hit: false });
+    }
   });
 });
 
-describe('appointmentPrepNote’s two fates share one count (CUL-987 D2)', () => {
+describe('cancelledKeptLine (CUL-2823 CV-07.2)', () => {
   const q = (n: number) =>
     JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `q${i}`, text: `Q${i}`, source: 'owner' })));
 
-  it('defaults to "stays" — the edit screen’s form is unchanged', () => {
-    expect(appointmentPrepNote(q(4), null)).toBe(appointmentPrepNote(q(4), null, 'stays'));
+  it.each([
+    [q(2), 'ask about ears', '2 questions and your notes kept'],
+    [q(1), null, '1 question kept'],
+    [q(3), '   ', '3 questions kept'],
+    [null, 'draft', 'Your notes kept'],
+    [null, null, null],
+    ['{not json', '', null],
+  ])('%s / %s', (questions, notes, expected) => {
+    expect(cancelledKeptLine(questions, notes)).toBe(expected);
   });
 
-  it.each([
-    [q(1), null, 'Your question for this visit goes with it.'],
-    [q(4), null, 'Your 4 questions for this visit go with it.'],
-    [null, 'draft', 'Your notes for this visit go with it.'],
-    [q(2), 'draft', 'Your questions and notes for this visit go with it.'],
-    [null, null, null],
-  ])('goes: %s / %s', (questions, notes, expected) => {
-    expect(appointmentPrepNote(questions, notes, 'goes')).toBe(expected);
+  it('mentions notes only when hasNotesDraft says so', () => {
+    expect(cancelledKeptLine(q(2), ' \n ')).not.toMatch(/notes/);
+  });
+});
+
+describe('cancelledSnackCopy (CUL-2823, mock D1)', () => {
+  const NOW = new Date(2026, 10, 14, 10, 0);
+  const iso = composeScheduledAt(new Date(2026, 10, 6), new Date(2026, 10, 6, 15, 0));
+
+  it('names the day and the reason beside the word for what happened', () => {
+    expect(cancelledSnackCopy('didnt', iso, 'Recheck', NOW)).toBe('Didn\u2019t happen \u00b7 Nov 6 recheck');
+    expect(cancelledSnackCopy('removed', iso, 'Recheck', NOW)).toBe('Removed \u00b7 Nov 6 recheck');
+  });
+
+  it('a booking with no reason is named by its day alone', () => {
+    expect(cancelledSnackCopy('didnt', iso, null, NOW)).toBe('Didn\u2019t happen \u00b7 Nov 6');
+    expect(cancelledSnackCopy('didnt', iso, '  ', NOW)).toBe('Didn\u2019t happen \u00b7 Nov 6');
+  });
+
+  it('carries no exclamation mark and never the word Cancel', () => {
+    const said = cancelledSnackCopy('removed', iso, 'Annual', NOW);
+    expect(said).not.toMatch(/!|cancel/i);
+  });
+});
+
+describe('appointmentPrepNote has one fate (CUL-2823)', () => {
+  it('takes no fate argument: the prep always stays', () => {
+    expect(appointmentPrepNote.length).toBe(2);
   });
 });
 
@@ -661,5 +732,134 @@ describe('appointmentDayReached (CUL-966)', () => {
     const withOffset = withMillis.replace('.000Z', '+00:00');
     expect(withOffset).not.toBe(withMillis);
     expect(appointmentDayReached(withOffset, NOW)).toBe(appointmentDayReached(withMillis, NOW));
+  });
+});
+
+// §4.4 R2's one predicate: does a booking answer this visit's recheck?
+describe('recheckBookingFor', () => {
+  const visit0 = { id: 'v1', pet_id: 'pet-a', visited_at: '2026-09-16' };
+  const at = (y: number, m: number, d: number, h = 9) => new Date(y, m - 1, d, h, 30).toISOString();
+  const appt = (over: Partial<{ id: string; pet_id: string; scheduled_at: string; vet_visit_id: string | null; cancelled_at: string | null; deleted_at: string | null; reason: string | null }> = {}) => ({
+    id: 'a1', pet_id: 'pet-a', scheduled_at: at(2026, 10, 28), vet_visit_id: null, cancelled_at: null, deleted_at: null,
+    reason: null, ...over,
+  });
+
+  it('finds nothing when nothing is booked', () => {
+    expect(recheckBookingFor(visit0, [])).toBeNull();
+  });
+
+  it('a later live booking for the pet answers it', () => {
+    expect(recheckBookingFor(visit0, [appt()])?.id).toBe('a1');
+  });
+
+  it('the earliest of several later bookings answers it', () => {
+    const hit = recheckBookingFor(visit0, [appt({ id: 'late', scheduled_at: at(2026, 12, 1) }), appt({ id: 'soon', scheduled_at: at(2026, 10, 2) })]);
+    expect(hit?.id).toBe('soon');
+  });
+
+  it('a cancelled or deleted booking never answers it', () => {
+    expect(recheckBookingFor(visit0, [appt({ cancelled_at: at(2026, 9, 20) })])).toBeNull();
+    expect(recheckBookingFor(visit0, [appt({ deleted_at: at(2026, 9, 20) })])).toBeNull();
+  });
+
+  it('another pet’s booking never answers it', () => {
+    expect(recheckBookingFor(visit0, [appt({ pet_id: 'pet-b' })])).toBeNull();
+  });
+
+  it('the booking this visit was logged from never answers its own recheck', () => {
+    expect(recheckBookingFor(visit0, [appt({ vet_visit_id: 'v1', scheduled_at: at(2026, 10, 1) })])).toBeNull();
+  });
+
+  it('a booking on or before the visit day never answers it (a local-day compare)', () => {
+    expect(recheckBookingFor(visit0, [appt({ scheduled_at: at(2026, 9, 16, 23) })])).toBeNull();
+    expect(recheckBookingFor(visit0, [appt({ scheduled_at: at(2026, 9, 16, 0) })])).toBeNull();
+    expect(recheckBookingFor(visit0, [appt({ scheduled_at: at(2026, 9, 17, 0) })])?.id).toBe('a1');
+  });
+
+  it('a booking that went on to be logged as a later visit still counts: it was booked', () => {
+    expect(recheckBookingFor(visit0, [appt({ vet_visit_id: 'v2' })])?.id).toBe('a1');
+  });
+
+  it('the same instant in PostgREST’s spelling compares the same (C-40)', () => {
+    const local = new Date(2026, 9, 28, 0, 0).toISOString();
+    const hydrated = local.replace('.000Z', '+00:00');
+    expect(hydrated).not.toBe(local);
+    expect(recheckBookingFor(visit0, [appt({ scheduled_at: hydrated })])?.id).toBe('a1');
+  });
+
+  // CUL-2788 stopgap: the old "Set a date" wheel booked rechecks the owner never made, and
+  // installed builds keep writing them, so every reason-'recheck' booking reads not booked.
+  describe('a booking the old wheel may have written never answers it', () => {
+    const midnight = (y: number, m: number, d: number) => new Date(y, m - 1, d, 0, 0, 0, 0).toISOString();
+
+    it('the wheel’s own row (recheck, local midnight) is not a booking', () => {
+      expect(recheckBookingFor(visit0, [appt({ reason: 'recheck', scheduled_at: midnight(2026, 10, 28) })])).toBeNull();
+    });
+
+    it('nor is one that reads as having a time (written in another zone, or booked with one)', () => {
+      // Midnight in UTC+14 is 10:00 UTC the day before; read anywhere else it shows a time.
+      expect(recheckBookingFor(visit0, [appt({ reason: 'recheck', scheduled_at: '2026-10-27T10:00:00+00:00' })])).toBeNull();
+      expect(recheckBookingFor(visit0, [appt({ reason: 'recheck' })])).toBeNull();
+    });
+
+    it('casing and padding do not let one through', () => {
+      for (const reason of ['Recheck', ' RECHECK ', 'recheck\n']) {
+        expect(isPhantomRecheckBooking({ reason })).toBe(true);
+        expect(recheckBookingFor(visit0, [appt({ reason })])).toBeNull();
+      }
+    });
+
+    it('it does not hide a real booking beside it', () => {
+      const hit = recheckBookingFor(visit0, [appt({ id: 'ph', reason: 'recheck', scheduled_at: at(2026, 10, 2) }), appt({ id: 'real', reason: 'Dental cleaning' })]);
+      expect(hit?.id).toBe('real');
+    });
+
+    it('a booking with any other reason, or none, still answers it (non-vacuity)', () => {
+      expect(isPhantomRecheckBooking({ reason: null })).toBe(false);
+      expect(isPhantomRecheckBooking({ reason: 'recheck with bloods' })).toBe(false);
+      expect(recheckBookingFor(visit0, [appt({ reason: 'Dental cleaning' })])?.id).toBe('a1');
+    });
+  });
+});
+
+// CUL-3053 — what a visit screen says when a course or trial it started saved without
+// the link. The reason is the shipped `claimLine`; this pins the sentence around it.
+describe('newRecordNotLinkedCopy', () => {
+  const now = new Date(2026, 11, 8);
+
+  it('says nothing when the link landed or none was asked for', () => {
+    expect(newRecordNotLinkedCopy(null, now)).toBeNull();
+    expect(newRecordNotLinkedCopy({
+      kind: 'course', linked: true, visitDay: '2026-09-16',
+      verdict: { allowed: true, how: 'started_on_or_after', startedOn: '2026-09-20' },
+    }, now)).toBeNull();
+  });
+
+  it('names the later visit for a medication started after it', () => {
+    expect(newRecordNotLinkedCopy({
+      kind: 'course', linked: false, visitDay: '2026-09-16',
+      verdict: { allowed: false, reason: 'started_after_visit', startedOn: '2026-12-01', afterDay: '2026-11-14' },
+    }, now)).toEqual({
+      title: 'Saved, not linked to this visit',
+      body: 'Started Dec 1, after the Nov 14 visit, so the medication is saved on its own. The vet report won’t list it under this visit.',
+    });
+  });
+
+  it('never says a visit the owner is looking at is gone: its day is what is missing', () => {
+    expect(newRecordNotLinkedCopy({
+      kind: 'course', linked: false, visitDay: '',
+      verdict: { allowed: false, reason: 'visit_gone' },
+    }, now)?.body).toBe(
+      'This visit has no date on record, so the medication is saved on its own. The vet report won’t list it under this visit.',
+    );
+  });
+
+  it('names a diet trial as a diet trial', () => {
+    expect(newRecordNotLinkedCopy({
+      kind: 'trial', linked: false, visitDay: '2026-09-16',
+      verdict: { allowed: false, reason: 'start_unreadable' },
+    }, now)?.body).toBe(
+      'No start date on record, so the diet trial is saved on its own. The vet report won’t list it under this visit.',
+    );
   });
 });

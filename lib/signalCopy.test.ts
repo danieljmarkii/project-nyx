@@ -102,6 +102,9 @@ import type {
   DietChurnDiagnostic,
 } from './signal';
 
+// CUL-2680: one instant per file, so two fixtures built a millisecond apart stay equal.
+const ATE_WELL_2H_AGO = new Date(Date.now() - 2 * 3_600_000).toISOString();
+
 const correlation = (over: Partial<CorrelationFinding> = {}): CorrelationFinding => ({
   type: 'food_symptom_correlation',
   priorityClass: 'insight',
@@ -122,6 +125,8 @@ const intakeDecline = (over: Partial<IntakeDeclineFinding> = {}): IntakeDeclineF
   daysBelowBaseline: 2,
   refusedFoodLabel: null,
   ratedMealsConsidered: 9,
+  // CUL-2680: ate well 2 h ago, so only a card's own trigger can raise the floor.
+  lastGoodMealIso: ATE_WELL_2H_AGO,
   ...over,
 });
 
@@ -1576,13 +1581,25 @@ describe('A2 timing card — the control side + L3 composition (S2, G4)', () => 
 });
 
 describe('A2 timing card — the for-your-vet relay (descriptors, never labels)', () => {
-  it('LEADS with the early-morning clustering (the fact the face has not shown), + photo attachment when present', () => {
+  it('LEADS with the clock clustering (the fact the face has not shown), + photo attachment when present', () => {
     const line = timingStoryVetLine(
       emptyStomach({ longCount: 7, clockCount: 6, clockBand: { startLocalHour: 2, windowHours: 6 }, photoComposition: { hair: { count: 2, denominator: 5 } } }),
     );
-    expect(line).toContain('The early-morning timing is worth flagging to your vet');
+    expect(line).toContain('The time of day is worth flagging to your vet');
     expect(line).toContain('6 of the 7 episodes 6h or more after eating fell between 2am and 8am');
     expect(line).toContain('Photos are attached to some of these.');
+  });
+
+  // CUL-1191: the band can sit at any hour, so the line never names a fixed daypart. A cat timed
+  // from her last eaten meal clusters in the evening; the vet relay must repeat those hours only.
+  it.each([
+    [{ startLocalHour: 22, windowHours: 4 }, 'between 10pm and 2am'],
+    [{ startLocalHour: 5, windowHours: 4 }, 'between 5am and 9am'],
+    [{ startLocalHour: 18, windowHours: 4 }, 'between 6pm and 10pm'],
+  ])('names a %o band by its own hours, never a daypart word', (clockBand, hours) => {
+    const line = timingStoryVetLine(emptyStomach({ longCount: 7, clockCount: 5, clockBand, photoComposition: undefined }));
+    expect(line).toBe(`The time of day is worth flagging to your vet — 5 of the 7 episodes 6h or more after eating fell ${hours}.`);
+    expect(line).not.toMatch(/early|morning|evening|night|overnight|afternoon/i);
   });
 
   it('with no clock band, the relay ask is the content — no re-count, no photo tail without photos', () => {
@@ -1731,6 +1748,41 @@ it('the sweep covers every type the banner can carry (a new one must join it)', 
 });
 
 describe('selectCrossPetSafetyFinding', () => {
+  // CUL-2604: inside a lane the louder ask takes the banner; a pet's place in the list never does.
+  describe('a louder ask inside one lane leads (CUL-2604)', () => {
+    const soft = intakeDecline({ daysBelowBaseline: 1 });
+    const callToday = intakeDecline({ daysBelowBaseline: 1, allRefused: true });
+    const floor = intakeDecline({ trigger: 'sustained_refusal' });
+    it('a call-today intake card on a later pet takes the banner from a soft intake card', () => {
+      expect(selectCrossPetSafetyFinding([candidate('soft', [soft]), candidate('call', [callToday])])?.pet.id).toBe('call');
+      expect(selectCrossPetSafetyFinding([candidate('call', [callToday]), candidate('soft', [soft])])?.pet.id).toBe('call');
+    });
+    it('sustained refusal does too', () => {
+      const refusal = intakeDecline({ trigger: 'refused_normal_food', refusedFoodLabel: 'Kibble' });
+      expect(selectCrossPetSafetyFinding([candidate('soft', [refusal]), candidate('floor', [floor])])?.pet.id).toBe('floor');
+    });
+    it('within a pet, the call-today card is the one the banner names', () => {
+      const refusal = intakeDecline({ trigger: 'refused_normal_food', refusedFoodLabel: 'Kibble' });
+      expect(selectCrossPetSafetyFinding([candidate('A', [refusal, callToday])])?.finding).toBe(callToday);
+    });
+    it('a dog\'s all-refused card asks no louder, so list order still breaks the tie', () => {
+      const dogCall = intakeDecline({ species: 'dog', daysBelowBaseline: 2, allRefused: true });
+      expect(selectCrossPetSafetyFinding([candidate('soft', [soft]), candidate('dog', [dogCall])])?.pet.id).toBe('soft');
+    });
+    it('a burden "today" takes the banner from a burden "soon"', () => {
+      const soon = burden();
+      const today = burden({ persistenceArm: true, tier: 'today' });
+      expect(selectCrossPetSafetyFinding([candidate('soon', [soon]), candidate('today', [today])])?.pet.id).toBe('today');
+    });
+    it('never across a lane: a soft intake card still leads a burden "today", and a red flag leads both', () => {
+      const today = burden({ persistenceArm: true, tier: 'today' });
+      expect(selectCrossPetSafetyFinding([candidate('burden', [today]), candidate('intake', [soft])])?.pet.id).toBe('intake');
+      expect(selectCrossPetSafetyFinding([candidate('call', [callToday]), candidate('flag', [incidentRedFlag()])])?.pet.id).toBe('flag');
+      const firm = worsening({ tier: 'firm' });
+      expect(selectCrossPetSafetyFinding([candidate('w', [firm]), candidate('c', [chronicity({ tier: 'standard' })])])?.pet.id).toBe('c');
+    });
+  });
+
   it('returns null with no candidates', () => {
     expect(selectCrossPetSafetyFinding([])).toBeNull();
   });
@@ -1944,13 +1996,13 @@ describe('bannerCopy', () => {
 
   it('incident_red_flag — names what the photo showed, starts with the pet name, singular/plural', () => {
     const one = bannerCopy(incidentRedFlag({ flags: ['blood'], flaggedIncidentCount: 1 }), 'Pixel');
-    expect(one.text).toBe('Pixel has a logged photo showing possible blood — worth a look.');
+    expect(one.text).toBe('Pixel has a logged photo showing possible blood — call your vet today.'); // D4
     const many = bannerCopy(
       incidentRedFlag({ flags: ['blood', 'foreign_material'], flaggedIncidentCount: 2 }),
       'Pixel',
     );
     expect(many.text).toBe(
-      'Pixel has logged photos showing possible blood and possible foreign material — worth a look.',
+      'Pixel has logged photos showing possible blood and possible foreign material — call your vet today.',
     );
     expect(validateBannerPhrasing(one.text)).toBe(true);
     expect(validateBannerPhrasing(many.text)).toBe(true);
@@ -2393,7 +2445,7 @@ describe('phoneScript — the safety phone-call facts (§4/§9)', () => {
   });
 
   it('incident_red_flag: carries what a photo showed + a most-recent date', () => {
-    const facts = phoneScript(incidentRedFlag({ flags: ['blood'], incidentType: 'vomit', flaggedIncidentCount: 2, mostRecentFlaggedIso: '2026-07-16T08:00:00.000Z' }), 'Nyx', false, null, null);
+    const facts = phoneScript(incidentRedFlag({ flags: ['blood'], incidentType: 'vomit', flaggedIncidentCount: 2, mostRecentFlaggedIso: new Date(2026, 6, 16, 8, 0).toISOString() }), 'Nyx', false, null, null);
     expect(facts).toContainEqual({ label: 'What a photo showed', value: "possible blood in Nyx's vomiting" });
     expect(facts).toContainEqual({ label: 'From', value: '2 logged photos' });
     expect(facts).toContainEqual({ label: 'Most recent', value: 'July 16' });

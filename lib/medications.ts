@@ -84,6 +84,11 @@ export const MEDICATION_SCHEMA_SQL = `
     -- fresh device and anything building from the DDL constants get. Both halves
     -- are load-bearing — the source_filename precedent (migration 048).
     vet_visit_id         TEXT,
+    -- CUL-3037 / migration 130 — 'summary_made' | 'summary_added' | NULL: the course was
+    -- confirmed from a visit summary's proposal. Never outlives its link: every local
+    -- writer of vet_visit_id names this column too (guards/visitOriginWriters.test.ts),
+    -- as the server's trigger does. Declared here AND in COLUMN_UPGRADES (the 066 shape).
+    visit_origin         TEXT,
     created_at           TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at           TEXT NOT NULL DEFAULT (datetime('now')),
     synced               INTEGER NOT NULL DEFAULT 0,
@@ -143,6 +148,23 @@ export const MEDICATION_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_medication_administrations_unsynced
     ON medication_administrations(synced)
     WHERE synced = 0;
+
+  -- CUL-1920: a label photo whose upload failed at capture (offline), queued so it
+  -- uploads on its own later. Keyed by the medication item it belongs to (one label
+  -- slot per drug). Local only, no server mirror: the drain uploads the object, then
+  -- sets medication_items.photo_paths, then marks the row synced. Insert-only (no
+  -- updated_at): a row is written once at save and never edited in place. local_uri
+  -- names the copy in the app's own attachments directory, which is what puts the
+  -- file under the sign-out wipe (clearLocalData walks every local_uri column).
+  CREATE TABLE IF NOT EXISTS medication_label_uploads (
+    id                  TEXT PRIMARY KEY,
+    local_uri           TEXT NOT NULL,
+    storage_path        TEXT NOT NULL,
+    created_at          TEXT NOT NULL DEFAULT (datetime('now')),
+    synced              INTEGER NOT NULL DEFAULT 0,
+    sync_attempts       INTEGER NOT NULL DEFAULT 0,
+    sync_error          TEXT
+  );
 `;
 
 // ── Local row shapes (the columns the sync push reads via SELECT) ─────────────
@@ -182,6 +204,8 @@ export interface LocalMedication {
   // dates stay its own (CUL-746: one population, one owner; TG-5: a link never
   // moves a date). Nothing writes it until VV-3.
   vet_visit_id: string | null;
+  /** CUL-3037 (migration 130): the course came from a visit summary's proposal. */
+  visit_origin: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -258,6 +282,10 @@ export interface RemoteMedicationUpsert {
   ended_at: string | null;
   notes: string | null;
   vet_visit_id: string | null; // CUL-899 VV-1 — provenance only (migration 066)
+  // CUL-3037 (migration 130). Always sent: with the link unchanged the server keeps a stored
+  // origin under a NULL, and with the link moved a NULL clears it (130's trigger), so a NULL
+  // here never erases a marker the server holds for the same link.
+  visit_origin: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -288,6 +316,7 @@ export function medicationRowToRemote(row: LocalMedication): RemoteMedicationUps
     ended_at: row.ended_at,
     notes: row.notes,
     vet_visit_id: row.vet_visit_id, // CUL-899 — forwarded as-is; NULL until VV-3 sets it
+    visit_origin: row.visit_origin ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };

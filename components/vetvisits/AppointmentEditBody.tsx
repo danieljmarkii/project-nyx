@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { theme } from '../../constants/theme';
+import { colorRoles, theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { SectionLabel } from '../ui/SectionLabel';
 import { TextField } from '../ui/TextField';
@@ -49,7 +49,7 @@ interface Props {
 
 // Changing a booked appointment (CUL-952; mock E4).
 //
-// THE SHAPE IS `VisitEditBody`'S, NOT `BookVisitSheet`'S, and the choice is the
+// THE SHAPE IS THE RETIRED `VisitEditBody`'S (a five-field form), NOT `BookVisitSheet`'S, and the choice is the
 // design rather than convenience. Two things the booking sheet does are wrong here:
 //
 //   • the *happened or booked?* chips — an appointment IS a booking, and offering
@@ -61,7 +61,7 @@ interface Props {
 //     On an edit it would turn "change this" into "and book another", which is the
 //     exact confusion this whole issue exists to remove.
 //
-// THE PLAN IS NOT HERE EITHER, for `VisitEditBody`'s reason: the owner's prepared
+// THE PLAN IS NOT HERE EITHER: the owner's prepared
 // questions and the in-room draft live on this same row and are edited on their own
 // surfaces (Get ready, "At the vet"). A second editor for them would be a second
 // source of truth — which is also why the footnote below says they survive the edit
@@ -122,6 +122,8 @@ export function AppointmentEditBody({
           value={fields.day}
           mode="date"
           display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+          themeVariant="light"
+          accentColor={colorRoles.action.onLight}
           // NOT `startOfDay(new Date())`, which is what the booking sheet uses and
           // what the first draft of this screen copied. A booking whose day has
           // already passed is exactly the row most likely to be edited — it sits in
@@ -180,6 +182,8 @@ export function AppointmentEditBody({
           value={fields.time ?? defaultTimeOfDay(fields.day)}
           mode="time"
           display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+          themeVariant="light"
+          accentColor={colorRoles.action.onLight}
           onChange={(_, picked) => {
             if (Platform.OS !== 'ios') setShowTimePicker(false);
             if (picked) onChangeField('time', picked);
@@ -214,11 +218,10 @@ export function AppointmentEditBody({
 
       {/* ABOVE Save, not between Save and Remove. Below, it sat one divider from
           *Remove this appointment*, and scanning the foot of the screen gave
-          "Remove this appointment · your questions and notes stay with it" — a
-          promise that removal is safe, which is the opposite of true: a cancel
-          stamps `cancelled_at`, `readAppointmentById` filters cancelled rows, and
-          the prep becomes unreachable. Here it captions the form and the Save
-          beneath it, which is what it is actually about.
+          "Remove this appointment · your questions and notes stay with it", which
+          reads as a line about the removal. Here it captions the form and the Save
+          beneath it, which is what it is actually about. (Since CUL-2823 a removed
+          booking keeps its prep too, under *Didn't happen*; the placement stands.)
 
           True by construction: `updateAppointmentDetails` writes four columns and
           never touches `questions` or `notes_draft` — asserted in

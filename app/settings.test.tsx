@@ -88,6 +88,7 @@ const FIXTURE_BETA: BetaFeature = {
   addedDate: '2026-10-01',
   reviewBy: '2027-01-01',
   serverCost: false,
+  careSurface: false,
 };
 function seedFixtureBeta(): void {
   beforeEach(() => {
@@ -164,18 +165,34 @@ describe('Settings — the Early-access row gate (B-747)', () => {
   });
 });
 
-describe('Settings — the widget graduated, so no account sees the opt in (CUL-1842)', () => {
-  it('shows no Early access row with the shipped registry, whatever the allowlists say', () => {
-    // Every allowlist key opened to everyone: the row would have every chance to
-    // render if any shipped beta were left on the shelf.
+describe('Settings — the shipped registry: the widget graduated (CUL-1842), the report flow joined (CUL-2288)', () => {
+  it('shows the Early access row only through the report betas, and never the widget', () => {
+    // Every allowlist key opened to everyone: a graduated card would have every chance
+    // to render. The shipped rows are the report flow and the report layout.
     const open = { enabled: true, allowlist: [] };
     setAllowlist(
       Object.fromEntries(Object.keys(ALLOWLIST_FLAGS_UNSET).map((k) => [k, open])) as Partial<AllowlistFlagValues>,
     );
-    const { queryByText } = render(<SettingsScreen />);
-    expect(BETA_REGISTRY).toHaveLength(0);
-    expect(queryByText('Early access')).toBeNull();
+    const { getByText, queryByText } = render(<SettingsScreen />);
+    expect(BETA_REGISTRY.map((b) => b.key)).toEqual([
+      'report_composer_v2',
+      'report_document_v2',
+      'vet_contacts_enabled',
+    ]);
+    expect(getByText('Early access')).toBeTruthy();
     expect(queryByText('Home screen widget')).toBeNull();
+  });
+
+  it('shows no Early access row under the dark seeds (migrations 111, 122), whatever else is open', () => {
+    const open = { enabled: true, allowlist: [] };
+    setAllowlist({
+      ...(Object.fromEntries(Object.keys(ALLOWLIST_FLAGS_UNSET).map((k) => [k, open])) as Partial<AllowlistFlagValues>),
+      report_composer_v2: { enabled: false, allowlist: [] },
+      report_document_v2: { enabled: false, allowlist: [] },
+      vet_contacts_enabled: { enabled: false, allowlist: [] },
+    });
+    const { queryByText } = render(<SettingsScreen />);
+    expect(queryByText('Early access')).toBeNull();
   });
 });
 
@@ -193,6 +210,17 @@ describe('Settings — the version foot names the JS bundle (CUL-690)', () => {
     const { getByText } = render(<SettingsScreen />);
     getByText(`Culprit v${formatAppVersion(APP_VERSION, APP_BUILD)}`);
     getByText(formatJsBundle(JS_UPDATE_ID, JS_IS_EMBEDDED, JS_CHANNEL, { abbreviate: true }));
+  });
+});
+
+// CUL-2703 — the layout line: what the phone reports for its window, its insets and where
+// iOS stands its bars. What it SAYS is pinned in hooks/useLayoutClass.test.ts; this pins
+// that it mounts, under the bundle line, since the next device check reads it off the phone.
+describe('Settings — the version foot carries the layout readout (CUL-2703)', () => {
+  // jest-expo's window is 750pt wide, which is off a plain phone, so the line is drawn.
+  it('renders the window, the insets and the bars’ side on one line', () => {
+    const { getByTestId } = render(<SettingsScreen />);
+    expect(getByTestId('settings-layout-readout').props.children).toMatch(/^\d+(\.\d)?\u00d7\d+(\.\d)? \u00b7 insets .+ \u00b7 bars (flat|left|right)$/);
   });
 });
 

@@ -9,7 +9,9 @@ import { useAppActive } from '../../hooks/useAppActive';
 import { usePetStore } from '../../store/petStore';
 import { useSyncStore } from '../../store/syncStore';
 import { syncPendingVetAppointments } from '../../lib/sync';
+import { addQuestionHref, howDidItGoHref, visitPageHref } from '../../lib/visitPageDoors';
 import {
+  appointmentTimeKnown,
   cancelVetAppointment,
   readAppointmentById,
   readHomeAppointment,
@@ -44,7 +46,7 @@ import { hasAskedAboutAppointment, markAppointmentAsked } from '../../lib/appoin
 //     breath as asking about it — which is D1's own test for a confirmation ("a
 //     control that writes a row the app could already describe");
 //   • it opens no form and starts no record, which is D1's test for the second door
-//     it forbids. *Add a question* is a DOOR into Get ready for exactly this reason:
+//     it forbids. *Add a question* is a DOOR onto the visit's page for exactly this reason:
 //     the typing happens where the other questions live, not on Home;
 //   • the row it touches reaches no count, coverage line, Patterns panel or engine
 //     input — `guards/visitReaders.test.ts` is what makes that structural rather
@@ -55,6 +57,37 @@ import { hasAskedAboutAppointment, markAppointmentAsked } from '../../lib/appoin
 // entry that said "this card may write" would also permit the next write somebody
 // adds to it.
 
+/**
+ * The visit day, once the booked time has passed (R8·7, CUL-2760): the strip's door
+ * becomes *How did it go?*, one tap from Home to the finish.
+ *
+ * Asked of the RECORD's instant and the read's own clock, never of the face the strip
+ * wore last. Three conditions, each load-bearing:
+ *   • `upcoming`: a passed DAY is the ask's face, which has its own two answers;
+ *   • `isToday`: a booking tomorrow at 9:00 has not "passed" at 10:00 today;
+ *   • the time it is judged against: the booked clock time, or NOON for a booking with
+ *     no time (spec §4.4 R7). A no-time booking is stored as local midnight (the
+ *     sentinel, `appointmentTimeKnown`), and reading that as "the visit was at 00:00"
+ *     would ask how it went before the owner has left the house.
+ * Instants are parsed, never compared as text (C-40).
+ */
+export function visitTimePassed(appointment: HomeAppointment, nowMs: number): boolean {
+  if (appointment.phase !== 'upcoming' || !appointment.view.isToday) return false;
+  const { scheduledAt } = appointment.view;
+  const at = new Date(scheduledAt);
+  if (Number.isNaN(at.getTime())) return false;
+  if (!appointmentTimeKnown(scheduledAt)) {
+    // Noon of the booking's own LOCAL day, built from local components (DST-safe: noon
+    // exists on every day a transition can land on).
+    const noon = new Date(at.getFullYear(), at.getMonth(), at.getDate(), NO_TIME_FLIP_HOUR, 0, 0, 0);
+    return noon.getTime() <= nowMs;
+  }
+  return at.getTime() <= nowMs;
+}
+
+/** The hour a no-time booking is treated as over, for the strip's face only (§4.4 R7). */
+export const NO_TIME_FLIP_HOUR = 12;
+
 export function AppointmentStrip() {
   const activePet = usePetStore((s) => s.activePet);
   const petId = activePet?.id ?? null;
@@ -64,6 +97,11 @@ export function AppointmentStrip() {
   // a pet switch and leave the previous pet's appointment on screen under the new
   // pet's name (the VV-2 card's own defect, avoided here by construction).
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  // The clock the row in state was read against. The face is decided from it rather
+  // than from a render-time `Date.now()`, so the strip changes face when it RE-READS
+  // (focus, resume, a sync landing: the triggers below), the same moments its day label
+  // moves, and never mid-glance under the owner's thumb.
+  const [readAt, setReadAt] = useState(0);
 
   // Monotonic load id, the `app/rundown.tsx` / insights / report pattern.
   //
@@ -96,6 +134,7 @@ export function AppointmentStrip() {
       // newer load to overtake this one.
       if (loadIdRef.current !== myId) return;
       setAppointment(asked ? null : next);
+      setReadAt(Date.now());
       setLoadedFor(petId);
     } catch (err) {
       if (loadIdRef.current !== myId) return;
@@ -148,34 +187,35 @@ export function AppointmentStrip() {
   if (!appointment || loadedFor !== petId) return null;
 
   const { view, phase, id } = appointment;
+  const back = visitTimePassed(appointment, readAt);
 
   const dismissAsk = async () => {
     setAppointment(null);
     await markAppointmentAsked(id, new Date().toISOString());
   };
 
-  const openGetReady = () => router.push({ pathname: '/rundown', params: { appointmentId: id } });
+  // *Get ready* is the one page at its Booked face (row 13, CUL-2825): the label names the
+  // job, the door is the page every other door opens. A navigation, as it always was.
+  const openGetReady = () => router.push(visitPageHref(id) as never);
+  // The same route and param the ask's *Yes* takes, so the notes typed in the room seed
+  // the capture and the save links the booking (CUL-949). A NAVIGATION and nothing else:
+  // it spends no ask (the ask belongs to the passed-day face, and backing out of the
+  // capture leaves this door here for later today), and `guards/homeWrites.test.ts`
+  // still allows this file exactly one write, *It didn't*.
+  const openHowDidItGo = () => router.push(howDidItGoHref(id) as never);
 
   const onDidntHappen = async () => {
-    // The copy moved to `lib/vetVisits` with CUL-952, when this stopped being the
-    // only door onto this write — the visits list and the appointment edit reach it
-    // too, and a destructive confirm that says three slightly different things about
-    // the same row is how an owner learns not to trust it.
+    // HOME KEEPS ITS CONFIRM AND GAINS NO UNDO (CUL-2823, D4). The vet page's and
+    // Change's cancels act at once with *Undo*; a restore from here would be a write
+    // class Home does not have (`guards/homeWrites.test.ts`), so this door keeps the
+    // net it has and the confirm says where the booking goes: *Didn't happen* on the
+    // vet page, which is where it comes back from.
     //
-    // It also FIXES a line this file had wrong. *It didn't* only ever renders in the
-    // `after` phase, i.e. once the day has already passed — and the string said
-    // "upcoming visits" every single time, describing a booking that is by
-    // construction not upcoming. The shared helper branches that one word on the
-    // record instead of on which surface is asking.
-    //
-    // THE PREP IS READ AT PRESS TIME (CUL-987 D2). The confirm ends "Nothing else in
-    // the record changes", which is true of the trial and the courses and would be
-    // read as "nothing is lost" — while the questions and notes typed for this visit
-    // live on this row and become unreachable once it is cancelled. So when the row
-    // holds any, the confirm names them. Asked of the RECORD, not of the strip's
-    // state (which never selects them): a one-shot destructive control must ask what
-    // is true now (C-12 / CUL-825). A read that fails shows the failed-remove line,
-    // never a confirm missing the one sentence that makes it honest.
+    // THE PREP IS READ AT PRESS TIME (CUL-987 D2). The confirm names the questions and
+    // notes that move with the booking, asked of the RECORD, not of the strip's state
+    // (which never selects them): a one-shot destructive control must ask what is true
+    // now (C-12 / CUL-825). A read that fails shows the failed-remove line, never a
+    // confirm missing them.
     let detail: AppointmentDetail | null;
     try {
       detail = await readAppointmentById(id);
@@ -185,7 +225,6 @@ export function AppointmentStrip() {
       return;
     }
     const copy = removeAppointmentCopy(
-      view.scheduledAt,
       activePet?.name ?? 'your pet',
       { questions: detail?.questions ?? null, notesDraft: detail?.notes_draft ?? null },
     );
@@ -220,23 +259,39 @@ export function AppointmentStrip() {
       <AppointmentBlock
         // The DAY half, never the full `when`: built from the joined string the ask came
         // out as "Did Tuesday · 3:00 pm’s visit happen?".
-        appointment={phase === 'upcoming' ? view : { ...view, when: `Did ${view.day}’s visit happen?` }}
+        //
+        // Back from the visit (R8·7), the title asks the question the door answers; the
+        // place stays on the line beneath it, so which visit is never in doubt.
+        appointment={
+          back
+            ? { ...view, when: 'Back from the vet?' }
+            : phase === 'upcoming'
+              ? view
+              : { ...view, when: `Did ${view.day}’s visit happen?` }
+        }
         // On BOTH faces (CUL-987 D1). On the ask it is the door for the answer the two
-        // buttons do not offer — "it moved" — through Get ready's ⋯ *Change*. A
+        // buttons do not offer — "it moved" — through the page's ⋯ *Change*. A
         // navigation, not a write: this file's one write is still *It didn't*.
-        onPress={openGetReady}
+        //
+        // Except on *Back from the vet?*: the title asks a question, and the biggest
+        // thing on the card answers it, so the block goes where the door goes and its
+        // hint says so. *Change* stays reachable from the page's ⋯.
+        onPress={back ? openHowDidItGo : openGetReady}
+        hint={back ? 'Opens this visit, to add what the vet said and save it' : undefined}
       />
       <View style={styles.doors}>
-        {phase === 'upcoming' ? (
+        {back ? (
+          // One door. The visit has happened, so *Get ready* and *Add a question* are
+          // behind the owner.
+          <Door label="How did it go?" primary onPress={openHowDidItGo} />
+        ) : phase === 'upcoming' ? (
           <>
             <Door label="Get ready" primary onPress={openGetReady} />
             {/* A DOOR, not a sheet. Home carries no form (see the header): the
-                question is typed in Get ready, beside the ones already there. */}
+                question is typed on the visit's page, beside the ones already there. */}
             <Door
               label="Add a question"
-              onPress={() =>
-                router.push({ pathname: '/rundown', params: { appointmentId: id, ask: '1' } })
-              }
+              onPress={() => router.push(addQuestionHref(id))}
             />
           </>
         ) : (
@@ -260,7 +315,7 @@ export function AppointmentStrip() {
                 // Home's single ask already spent. The list's own door (index.tsx)
                 // always did this correctly; this one now matches it.
                 await dismissAsk();
-                router.push({ pathname: '/vet-visits/after', params: { appointment: id } });
+                router.push(howDidItGoHref(id) as never);
               }}
             />
             <Door label="It didn’t" onPress={onDidntHappen} />

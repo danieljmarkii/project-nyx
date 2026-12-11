@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -11,6 +11,7 @@ import { DocumentHero } from '../../components/vetfiles/DocumentHero';
 import { DocumentMetaCard, type MetaRow } from '../../components/vetfiles/DocumentMetaCard';
 import { DocumentMoreMenu } from '../../components/vetfiles/DocumentMoreMenu';
 import { DocumentPdfViewer } from '../../components/vetfiles/DocumentPdfViewer';
+import { EntryFilesList, type EntryFileRow } from '../../components/vetfiles/EntryFilesList';
 import {
   NameDocumentSheet,
   DocumentKindSheet,
@@ -36,7 +37,10 @@ import {
   readVetDocumentDetail,
   readVetVisitOptions,
   cacheVetDocumentPage,
-  vetDocumentShareFilename,
+  vetDocumentPageShareFacts,
+  entryFiles,
+  entryFileAt,
+  entryFileDetail,
   type VetDocumentDetail,
   type VetDocumentPage,
   type VetVisitOption,
@@ -87,11 +91,21 @@ import { ThemedText } from '../../components/ui/ThemedText';
 //    effect, its library thumbnail) reads with no network from then on. Every
 //    unreachable state on this screen is an honest sentence, never a spinner.
 export default function VetDocumentDetailScreen() {
-  const { id: groupId } = useLocalSearchParams<{ id: string }>();
+  const { id: groupId, page: pageParam, doc: docParam } = useLocalSearchParams<{ id: string; page?: string; doc?: string }>();
+  // A visit summary line read from a PDF opens the PDF at its page (D2, CUL-3029). A one-shot
+  // request, consumed in a ref (C-22): it opens the viewer once, never again on a reload.
+  const pdfPageRequest = useRef<number | null>(pdfPageOf(pageParam));
+  // The file the line came from (CUL-3072). An entry can hold two PDFs, and its page number is a
+  // page of THAT file, so the entry moves to the file before any page opens. One-shot, like the
+  // page: a reload never moves the owner back.
+  const fileRequest = useRef<string | null>(docIdOf(docParam));
+  const [pdfAtPage, setPdfAtPage] = useState<number | null>(null);
   const pets = usePetStore((s) => s.pets);
   const activePet = usePetStore((s) => s.activePet);
 
   const [detail, setDetail] = useState<VetDocumentDetail | null>(null);
+  // The entry's files: each PDF one, each run of photo pages one (CUL-3075).
+  const files = useMemo(() => (detail ? entryFiles(detail.pages) : []), [detail]);
   const [loading, setLoading] = useState(true);
   const [visits, setVisits] = useState<VetVisitOption[]>([]);
 
@@ -168,12 +182,12 @@ export default function VetDocumentDetailScreen() {
     }
   }, []);
 
-  const load = useCallback(async () => {
-    if (!groupId) { setLoading(false); return; }
+  const load = useCallback(async (): Promise<VetDocumentDetail | null> => {
+    if (!groupId) { setLoading(false); return null; }
     try {
       const doc = await readVetDocumentDetail(groupId);
       setDetail(doc);
-      if (!doc) return;
+      if (!doc) return null;
       // Clamp: a page may have gone away between mounts (a soft delete synced in
       // from another device), and a stale index would render an empty hero.
       setPage((prev) => Math.min(prev, Math.max(0, doc.pages.length - 1)));
@@ -182,11 +196,13 @@ export default function VetDocumentDetailScreen() {
       setVisits(await readVetVisitOptions(doc.petId));
       // Fire-and-forget: the document's own text is fully legible without them.
       resolveSignedUrls(doc);
+      return doc;
     } catch (e) {
       // No silent failures in a data path (house rule). This read is local-first,
       // so a failure here is a device problem, not a network one.
       console.warn('[vet-files] detail read failed:', e);
       setDetail(null);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -216,18 +232,43 @@ export default function VetDocumentDetailScreen() {
     }
   }
 
-  function openViewer() {
+  // Opens the file holding page `index`, at that page (CUL-3075). The index is explicit, never
+  // "the page on screen": a row in Files in this entry hands its own file's index, and the
+  // viewer must open what the owner tapped, not what was on screen a moment before. Every
+  // choice reads THAT page's type, never the cover's: in a photo-then-PDF entry the PDF opens
+  // in the PDF viewer, and the photo viewer is handed only the run of photos it belongs to.
+  function openViewerAt(index: number) {
     if (!detail) return;
-    if (detail.isPdf) {
+    const p = detail.pages[index];
+    if (!p) return;
+    // The owner chose ANOTHER file: a summary line's landing request is spent (pm-feature-review
+    // B1). Left armed, a landing on a file still waiting for its address pulls the screen back to
+    // it on every page change, so offline the owner could never put another file on screen or
+    // send the one already on the phone, and the request would open its viewer by itself later.
+    // A tap on the requested file itself keeps it, so the page the line cited still opens once
+    // the file's address arrives (pass 2).
+    if (fileRequest.current !== null && fileRequest.current !== p.id) {
+      fileRequest.current = null;
+      pdfPageRequest.current = null;
+    }
+    setPage(index);
+    // Not reachable yet (no bytes, no signed URL): the file is on screen, and its hero says
+    // why it cannot open. Opening a viewer here would hand the owner a blank one.
+    if (!uriFor(p)) return;
+    if (p.isPdf) {
       setPdfViewer(true);
     } else {
-      setViewerStart(page);
+      setViewerStart(index - (entryFileAt(files, index)?.start ?? 0));
       setImageViewer(true);
     }
-    // The open succeeded as far as this screen can tell (there is a URI, or the
-    // hero wouldn't have been tappable); caching runs alongside the viewer rather
-    // than in front of it, so the owner never waits on a background copy.
-    cacheOpenedPage(page);
+    // The open succeeded as far as this screen can tell (there is a URI); caching runs
+    // alongside the viewer rather than in front of it, so the owner never waits on a
+    // background copy.
+    cacheOpenedPage(index);
+  }
+
+  function openViewer() {
+    openViewerAt(page);
   }
 
   // ── Edits ───────────────────────────────────────────────────────────────────
@@ -284,10 +325,11 @@ export default function VetDocumentDetailScreen() {
   //
   // The detail-screen home for the append machinery that previously existed only on
   // the saved moment: a discharge sheet whose page 4 was missed at capture is
-  // recovered by adding to the existing group, never by delete-and-recapture. Image
-  // documents only — a PDF group is one page per PDF (§4.4), and buildVetDocumentDetail
-  // reads the group's type from the cover, so appending an image page to a PDF would
-  // break that one-mime assumption; the ⋯ item is simply absent for a PDF.
+  // recovered by adding to the existing group, never by delete-and-recapture. Offered
+  // only while a PHOTO is on screen (CUL-3075): a PDF is one file of its own (§4.4), so
+  // the ⋯ item is absent while a PDF is on screen. The page joins the photo it was added to
+  // where it can, and is otherwise named apart from it (CUL-3084, PM rulings A then c). No
+  // other page is rewritten to make room: see joinPageIndex below.
   //
   // Camera only, matching the saved-moment append and the "snap the page you missed"
   // moment this exists for. The menu stays OPEN across the picker for the same iOS
@@ -295,7 +337,7 @@ export default function VetDocumentDetailScreen() {
   // topmost view controller, stable while this Modal is up and ambiguous mid-dismiss);
   // it closes once the picker returns, before the write.
   async function handleAddPage() {
-    if (!detail || detail.isPdf || capturing) return;
+    if (!detail || !detail.pages[page] || detail.pages[page].isPdf || capturing) return;
     setCapturing(true);
     try {
       const picked = await pickVetImages('camera');
@@ -307,7 +349,8 @@ export default function VetDocumentDetailScreen() {
         if (skipped) Alert.alert('Nothing to add', skipped);
         return;
       }
-      const built = buildVetDocumentRows({
+      const joinAt = joinPageIndex(detail.pages, entryFileAt(files, page));
+      const built = joinedRows(buildVetDocumentRows({
         petId: detail.petId,
         source: 'camera',
         pages: screened.accepted,
@@ -315,7 +358,7 @@ export default function VetDocumentDetailScreen() {
         // joins the document, it never starts a second one or re-dates the first.
         groupId: detail.groupId,
         documentDate: detail.documentDate,
-        startPageIndex: Math.max(...detail.pages.map((p) => p.pageIndex)) + 1,
+        startPageIndex: joinAt.pageIndex,
         // Carry the group's per-document facts so the appended page agrees with its
         // siblings. Unlike the saved-moment append (always pre-metadata), this runs
         // after the owner may have set them — `detail.title` is a RENDERED default
@@ -324,9 +367,16 @@ export default function VetDocumentDetailScreen() {
         kind: detail.kind,
         title: detail.untitled ? null : detail.title,
         notes: detail.notes,
-      });
+        // CUL-3095 — the entry's visit link, or the page is in the entry and missing
+        // from the visit's summary and file list. Dropped at insert if the visit is no
+        // longer live for this pet.
+        vetVisitId: detail.vetVisitId,
+      }), joinAt.after);
       await insertVetDocumentRows(built);
-      await load();
+      const doc = await load();
+      // The new page is put on screen, so the owner sees where it went.
+      const at = doc ? doc.pages.findIndex((p) => p.id === built[0]?.id) : -1;
+      if (at >= 0) setPage(at);
       syncPendingVetDocuments().catch((e) => console.warn('[vet-files] document push failed:', e));
     } catch (e) {
       console.warn('[vet-files] add page failed:', e);
@@ -410,7 +460,9 @@ export default function VetDocumentDetailScreen() {
   async function handleShare() {
     if (!detail) return;
     const p = detail.pages[page];
-    if (!p) return;
+    // The file on screen, not the cover: a PDF after a photo is still a PDF (CUL-3076).
+    const facts = vetDocumentPageShareFacts(documentPet?.name ?? '', detail, page);
+    if (!p || !facts) return;
     setSaving(true);
     try {
       if (!(await Sharing.isAvailableAsync())) {
@@ -449,7 +501,7 @@ export default function VetDocumentDetailScreen() {
       // silent permanent copy in a bucket is a different risk from one file the owner
       // is deliberately handing to a clinician in front of them.
       let sendUri = uri;
-      if (!detail.isPdf) {
+      if (!facts.isPdf) {
         try {
           sendUri = await compressForUpload(uri);
         } catch (e) {
@@ -468,13 +520,10 @@ export default function VetDocumentDetailScreen() {
       // The header above already degrades this way (plain "Vet Files" rather than
       // "your pet’s Vet Files"); the filename had been left behind.
       // (pm-feature-review on B-550.)
-      const shareUri = stageForShare(
-        sendUri,
-        vetDocumentShareFilename(documentPet?.name ?? '', detail, page, detail.pages.length),
-      );
+      const shareUri = stageForShare(sendUri, facts.filename);
       await Sharing.shareAsync(shareUri, {
-        mimeType: detail.isPdf ? 'application/pdf' : 'image/jpeg',
-        UTI: detail.isPdf ? 'com.adobe.pdf' : 'public.jpeg',
+        mimeType: facts.mimeType,
+        UTI: facts.uti,
         dialogTitle: `Send ${petName}’s document`,
       });
     } catch (e) {
@@ -588,6 +637,69 @@ export default function VetDocumentDetailScreen() {
     : [];
 
   const coverUri = uriFor(detail?.pages[page]);
+  const shownPage = detail?.pages[page];
+  // The file on screen (CUL-3075): a PDF, or the run of photo pages the hero's dots and the photo
+  // viewer page through. A PDF is never handed to the photo viewer.
+  const shownFile = entryFileAt(files, page);
+  const shownRun = shownFile && !shownFile.isPdf && detail
+    ? detail.pages.slice(shownFile.start, shownFile.start + shownFile.count)
+    : [];
+  // Files in this entry renders only when there is something to choose (R4b); a one-file entry
+  // is unchanged, its filename under the title.
+  const listed = files.length > 1;
+  // The file on screen names itself: the second file of an entry is not the first (CUL-3076).
+  // With the list showing, every file's own name is on its row instead (R4a, frame B).
+  const shownFilename = listed ? null : shownPage?.sourceFilename ?? null;
+  const fileRows: EntryFileRow[] = listed && detail
+    ? files.map((file) => {
+        const first = detail.pages[file.start];
+        return {
+          file,
+          detail: entryFileDetail(first),
+          reachable: uriFor(first) != null,
+          pending: signing,
+        };
+      })
+    : [];
+
+  useEffect(() => {
+    if (!detail) return;
+    // The file is checked on EVERY pass until the page opens, never once (adversarial pass 1):
+    // a reload while the page waits for its address (a file removed on another device) shifts or
+    // clamps `page`, and a page number applied to whatever file sits there by then is the wrong
+    // paper. So the request names its file until the viewer opens on that file.
+    const want = fileRequest.current;
+    if (want !== null) {
+      const index = detail.pages.findIndex((p) => p.id === want);
+      if (index < 0) {
+        // The file is gone from the entry. The entry still opens, on the file `page` holds, but
+        // the page belonged to the gone file: opening another file at that number would show the
+        // owner the wrong paper as if it were the source.
+        fileRequest.current = null;
+        pdfPageRequest.current = null;
+        return;
+      }
+      if (index !== page) {
+        setPage(index);
+        // The page opens on a later pass, once the cover is this file's.
+        return;
+      }
+    }
+    const at = pdfPageRequest.current;
+    if (at === null || !detail.pages[page]?.isPdf) {
+      // Nothing more to open here (no page, or a file that is not a PDF): the request is spent,
+      // so a later swipe is never pulled back to it.
+      fileRequest.current = null;
+      pdfPageRequest.current = null;
+      return;
+    }
+    // Waits for this file's address; the file is checked again when it comes.
+    if (!coverUri) return;
+    fileRequest.current = null;
+    pdfPageRequest.current = null;
+    setPdfAtPage(at);
+    setPdfViewer(true);
+  }, [detail, coverUri, page]);
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
@@ -636,9 +748,12 @@ export default function VetDocumentDetailScreen() {
           <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
             <DocumentHero
               uri={coverUri}
-              isPdf={detail.isPdf}
-              pageCount={detail.pages.length}
-              pageIndex={page}
+              // The file on screen, never the cover: a PDF after a photo is drawn as a PDF and
+              // opens in the PDF viewer (CUL-3075).
+              isPdf={shownPage?.isPdf ?? false}
+              // The dots page the photo run on screen; a PDF has none (D5).
+              pageCount={shownRun.length}
+              pageIndex={shownFile ? page - shownFile.start : 0}
               loading={signing}
               onOpen={openViewer}
             />
@@ -649,16 +764,20 @@ export default function VetDocumentDetailScreen() {
               </ThemedText>
               {/* B-546 — the name the file arrived with. Shown here whatever the
                   title is (the library row drops it once a name exists; this screen
-                  does not — see VetDocumentDetail.sourceFilename), and shown as
+                  does not — see VetDocumentPage.sourceFilename), and shown as
                   provenance rather than as a heading: it is the answer to "is this
                   the right PDF" in the seconds before Send. Middle-truncated so the
                   extension and the distinguishing stem both survive. */}
-              {detail.sourceFilename ? (
+              {shownFilename ? (
                 <ThemedText style={styles.file} numberOfLines={1} ellipsizeMode="middle">
-                  {detail.sourceFilename}
+                  {shownFilename}
                 </ThemedText>
               ) : null}
             </View>
+
+            {listed ? (
+              <EntryFilesList rows={fileRows} onScreen={shownFile?.start ?? 0} onOpen={openViewerAt} />
+            ) : null}
 
             <DocumentMetaCard rows={metaRows} />
           </ScrollView>
@@ -703,7 +822,8 @@ export default function VetDocumentDetailScreen() {
         <>
           <PhotoViewer
             visible={imageViewer}
-            uris={detail.pages.map((p) => uriFor(p))}
+            // The photo run on screen only (CUL-3075): a PDF page here would be a black slide.
+            uris={shownRun.map((p) => uriFor(p))}
             initialIndex={viewerStart}
             // B-590 — the pet rides into the lightbox the same way it rides into the
             // PDF viewer's bar just below: an image document is the primary capture
@@ -719,27 +839,37 @@ export default function VetDocumentDetailScreen() {
             // A swipe inside the viewer is what the hero's dots, the Share action
             // and the AC-12 cache all follow — a page the owner never looked at is
             // not a page worth downloading in full.
-            onPageChange={(index) => { setPage(index); cacheOpenedPage(index); }}
+            // The viewer's index is within the run; the screen's is within the entry.
+            onPageChange={(index) => {
+              const at = (shownFile?.start ?? 0) + index;
+              setPage(at);
+              cacheOpenedPage(at);
+            }}
             onClose={() => setImageViewer(false)}
           />
 
           <DocumentPdfViewer
             visible={pdfViewer}
-            uri={coverUri}
+            // The PDF open fragment: the platform viewer starts at the page a summary line names.
+            uri={coverUri && pdfAtPage ? `${coverUri}#page=${pdfAtPage}` : coverUri}
             // B-550 continued. The header fix above is invisible from inside this
             // Modal, and this IS the handover surface for the PDF case — a lab
             // result full-screen is the thing actually turned around to face a vet.
             // So the pet rides in the bar's title too, same resolve-or-stay-silent
             // rule as the header.
             title={documentPet ? `${documentPet.name} · ${detail.title}` : detail.title}
-            onClose={() => setPdfViewer(false)}
+            onClose={() => {
+              setPdfViewer(false);
+              setPdfAtPage(null);
+            }}
           />
 
           <DocumentMoreMenu
             visible={menuOpen}
             onClose={() => setMenuOpen(false)}
             // B-549 — image documents only (a PDF group is one page per PDF, §4.4).
-            onAddPage={detail.isPdf ? undefined : handleAddPage}
+            // Read off the file on screen (CUL-3075): a photo beside a PDF can still gain a page.
+            onAddPage={shownPage && !shownPage.isPdf ? handleAddPage : undefined}
             // B-547 / D13 — one line per other pet; empty ⇒ nothing renders.
             alsoAdd={alsoAddTargets}
             onAlsoAdd={handleAlsoAdd}
@@ -855,3 +985,59 @@ const styles = StyleSheet.create({
     marginTop: theme.space1,
   },
 });
+
+// Where a page added to the photo on screen is saved (CUL-3084, PM rulings A then c).
+//
+// Every reader orders an entry's pages by (page_index, created_at, id): this screen's query and
+// summarize-visit's sources.ts alike. So a new page that takes the photo's LAST page_index, stamped
+// after that page, sorts straight after it and before the next file when that file sits at a
+// higher index: it joins the photo with no other row rewritten (renumbering was ruled out, and
+// migration 044 left (group, page_index) non-unique on purpose). No app path writes a PDF above
+// index 0 today, so this join reaches only an entry regrouped with distinct indices; the tie below
+// is the shape a real photo-then-PDF entry has. The photo at the entry's end takes max + 1, as it
+// always has.
+//
+// The tie: every PDF is saved at page_index 0, so a regrouped photo-then-PDF entry has the PDF on
+// the photo's index, and a page added later would sort after the PDF. It goes to the entry's end
+// instead, never inside a PDF, and entryFiles numbers the photo runs ("Photo 1", "Photo 2"), so it
+// is named apart from the photo it was added to (ruling c). Where the entry already ends in
+// another photo, it joins that one, under that photo's own number.
+function joinPageIndex(
+  pages: readonly VetDocumentPage[],
+  run: { start: number; count: number } | null,
+): { pageIndex: number; after: string | null } {
+  const end = { pageIndex: Math.max(...pages.map((p) => p.pageIndex)) + 1, after: null };
+  if (!run) return end;
+  const last = pages[run.start + run.count - 1];
+  const next = pages[run.start + run.count];
+  if (!last || !next || next.pageIndex <= last.pageIndex) return end;
+  return { pageIndex: last.pageIndex, after: last.createdAt };
+}
+
+// A shared index leaves created_at to order the pages, so each new page is stamped after the
+// photo's last page even when this phone's clock runs behind the one that stamped it, and a
+// millisecond after the new page before it. The camera hands back one page today; this keeps two
+// in order if it ever hands back more.
+function joinedRows<T extends { page_index: number; created_at: string; updated_at: string }>(
+  rows: T[],
+  after: string | null,
+): T[] {
+  if (after === null || rows.length === 0) return rows;
+  const base = Math.max(new Date(rows[0].created_at).getTime(), new Date(after).getTime() + 1);
+  return rows.map((r, i) => {
+    const at = new Date(base + i).toISOString();
+    return { ...r, page_index: rows[0].page_index, created_at: at, updated_at: at };
+  });
+}
+
+/** A file id from the route, or null. */
+function docIdOf(raw: string | string[] | undefined): string | null {
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  return typeof v === 'string' && v.length > 0 ? v : null;
+}
+
+/** A page number from the route, or null: only a whole number from 1 opens at a page. */
+function pdfPageOf(raw: string | string[] | undefined): number | null {
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  return typeof v === 'string' && /^[1-9][0-9]{0,4}$/.test(v) ? Number(v) : null;
+}

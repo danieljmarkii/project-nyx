@@ -35,6 +35,7 @@
 //    reaches the catalog without passing that gate.
 
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { checkedDownload, medicationLabelShape } from '../_shared/storageKey.ts'
 import { readAiBoundaryConsent } from '../_shared/aiConsent.ts'
 import { encodeBase64 } from 'https://deno.land/std@0.224.0/encoding/base64.ts'
 // Abort the Claude vision call after a bounded timeout (CUL-258) — an unbounded
@@ -260,6 +261,13 @@ export function buildLabelPath(userId: string, medicationItemId: string, slot: s
     }
   }
   return `${userId}/${medicationItemId}/${slot}.jpg`
+}
+
+// CUL-1456: the label is read through the one key check every service-role read uses. The path
+// is built server side from the verified uid, so this refuses nothing a real caller sends; it is
+// here so no service-role download under supabase/functions bypasses the check.
+export function downloadLabel(adminClient: SupabaseClient, userId: string, labelPath: string) {
+  return checkedDownload(adminClient, MEDICATION_PHOTOS_BUCKET, labelPath, medicationLabelShape(userId, LABEL_SLOT))
 }
 
 // ── Vision call ────────────────────────────────────────────────────────────────
@@ -500,9 +508,7 @@ const handler = async (req: Request): Promise<Response> => {
     // 3. Download the label and run the vision call. No DB row is read or written
     //    — the extraction is returned to the caller, who persists it (post-confirm)
     //    on commit.
-    const { data: blob, error: dlErr } = await adminClient.storage
-      .from(MEDICATION_PHOTOS_BUCKET)
-      .download(labelPath)
+    const { data: blob, error: dlErr } = await downloadLabel(adminClient, user.id, labelPath)
     if (dlErr || !blob) {
       throw new Error(`Storage download failed for ${labelPath}: ${dlErr?.message ?? 'no data'}`)
     }

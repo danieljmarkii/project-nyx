@@ -1,6 +1,6 @@
 # Culprit Home Screen Widget — Requirements
 
-**Version:** 2.0 (build-ready) | **Date:** 2026-08-02 · **Last Updated:** 2026-10-04 (CUL-1475: the look-only empty-day line, §2.6 / §2.7) | **Status:** PM-ratified 2026-08-02 (ideation rounds 4–7 on the round-3 shipped widget; R7-1 "confirm for build" given)
+**Version:** 2.1 (build-ready) | **Date:** 2026-08-02 · **Last Updated:** 2026-12-11 (CUL-3130: the W4 intents are not the Siri rail, V2-1, §4, §9) | **Status:** PM-ratified 2026-08-02 (ideation rounds 4–7 on the round-3 shipped widget; R7-1 "confirm for build" given)
 **Supersedes:** v1.0, preserved verbatim at **`docs/nyx-widget-requirements-v1-frozen.md`** 🧊 (the as-built record of the build-35 capture widget). This file is the living spec; header-versioned per the 2026-07-19 doc-versioning rule.
 **Pairs with:** `docs/culprit-widget-mockups.html` (the design-locked **round-7** mock — the geometry the build copies, screenshot-verified) · `docs/sessions/2026-08-02-widget-redesign-ideation.md` (the full round 4→7 reaction record) · backlog **B-664** (the rebuild track) · B-481 (the on-device pass it absorbs)
 
@@ -12,7 +12,7 @@ Rulings from the 2026-08-02 redesign rounds (all PM), plus the v1 rulings that c
 
 | # | Decision | Ruling |
 |---|---|---|
-| **V2-1** (was R4-1) | Does the widget write? | **No — capture is retired from the widget entirely.** The PM's own on-device verdict on build 35: the widget is for *knowing what's been logged today* and *getting back into Culprit fast*; limited real estate + "which meal would it even log?" kills Home-Screen capture. Every element is a deep link; the dashed **Log ›** door opens quick-log. Reverses v1 D1–D3. W4's App Intents are **kept, parked** as the B-291 Siri/Action-Button rail — surfaces where voice/hardware makes the event unambiguous, which is where capture belongs. |
+| **V2-1** (was R4-1) | Does the widget write? | **No — capture is retired from the widget entirely.** The PM's own on-device verdict on build 35: the widget is for *knowing what's been logged today* and *getting back into Culprit fast*; limited real estate + "which meal would it even log?" kills Home-Screen capture. Every element is a deep link; the dashed **Log ›** door opens quick-log. Reverses v1 D1–D3. W4's App Intents are **kept, parked** as the B-291 Siri/Action-Button rail — surfaces where voice/hardware makes the event unambiguous, which is where capture belongs. ⚠ **Corrected 2026-12-11 (CUL-3130, PM-approved):** the W4 intents are widget-internal: `expo-widgets` registers them with `isDiscoverable = false`, so Siri, Shortcuts and the Action Button cannot see them. The Siri rail is a separate set of discoverable Swift App Intents (`docs/nyx-siri-logging-requirements.md`). What carries over is the App Group inbox, the record shapes and the resolution rules. The ruling's principle (capture belongs where the trigger names the event) stands. |
 | **V2-2** (rounds 5–6) | Layout | **"J, grounded"** — content-gated stat-tile grid + permanent ground band + the Up-next tile (round-6 V1 placement, PM-picked). The round-5 reaction set the register: summarized facts win; the raw ledger (I) and the time-axis (E) are rejected; H's bottom graph is promoted to a structural band. |
 | **V2-3** (was R4-2) | Symptom naming on the widget | **Name it** ("Vomiting ×2"), the frames' assumption, ratified by reaction through three rounds. The Home Screen is post-unlock, so this sits within the shipped T&S posture. **Escape valve recorded, not built:** a per-widget "discreet wording" Edit-Widget toggle ("2 symptoms logged") if dogfooding surfaces the houseguest-glance problem — backlog it only if it does. Lock-Screen accessories (parked) keep the stricter rule: counts and state only, never symptom text. |
 | **V2-4** (was R4-3) | The look-ahead | **Kept and promoted** — the "usually ~5p · not logged yet" element is the Up-next tile (§2.4). The PM: "might be a powerful nudge if we can actually pull it off." We can: it renders the learned-window field the snapshot already carries (`lib/widgetResolution.ts`, `SLOT_MIN_DAYS` ≥ 4 distinct days). |
@@ -54,6 +54,8 @@ In the mock's 364×172 px frame (content = 149 px after 12/11 padding): **header
 
 **Med tile register (B-614 rules, applied to display):** value = confirmation count. **A denominator ("1 of 2 today") renders only when the regimen's cadence is known** — resolved by the same predicate `lib/medStrip.ts` uses, never re-derived. No cadence → count + time only ("1 · 8:00a"). Never "missed", never "due", never a compliance bar, never a cheery line.
 
+**Meals tile register (CUL-2697, PM 2026-11-29, option (a)):** value = every meal logged today (a refused bowl still counts, so the tile never goes silent on the day the pet eats nothing). On a day with a meal rated Refused, the name sub-line leads with the refusal, ahead of the food names: `2 of 3 refused`, plus `· incl. last` when the latest meal was refused, so `last 6:05p` never reads as the time the pet last ate. "Refused" is the one predicate `isRefusedMeal` (`lib/analytics.ts`); picked-at, ate-some and unrated bowls are not counted (residual on CUL-2206).
+
 ### 2.4 The Up-next tile (V2-4)
 - **Presence rule:** renders only while a **learned meal window** (`lib/widgetResolution.ts`, ≥ `SLOT_MIN_DAYS` distinct days) lies **ahead of now and has no logged meal against it today**. No stable window → no tile, never a guessed one. Once the meal is logged, the tile vanishes (the fact moves into the meals tile).
 - **Style:** outlined (unfilled = not yet happened — the same filled/hollow grammar as the glyphs). Copy: the slot name + `usually ~5p · not logged yet`.
@@ -64,6 +66,7 @@ In the mock's 364×172 px frame (content = 149 px after 12/11 padding): **header
 ### 2.5 The ground band
 Full-width footer under a hairline, present in **every** state:
 - **During a trial:** the trial-day strip — one dot per trial day (filled = a day with logged events, hollow = a gap, today accented; **when the trial exceeds ~14 days, show the most recent 14 dots**; the caption always totals the whole trial: `11 of 12 trial days logged`). **All trial numbers come from the shared `lib/dietTrial` day math** — the widget introduces no third definition (the §5.3 one-predicate lesson), and its device-zone day boundary is the sanctioned widget/publisher path (B-514). Coverage language only — the strip describes the *record*, never the trial's outcome.
+- **When Home withholds the trial ratio** (any reason in `withholdingReasons`, `lib/dietTrialCard.ts`: a refusal, an intake decline or an unanswered eating check, a bowl, a dark comparator, an untracked head, a thin record), the widget withholds it too: the strip, its caption and the §2.3 ⑥ trial-record tile all leave, and the band falls back to the 7-day pips. The header keeps `Day N of M`, which reads the trial row and never the ratio. The dots never stay without the caption, since filled vs hollow days are the ratio drawn. _(CUL-1580, PM 2026-11-09, option A: no layout change.)_
 - **Otherwise:** the 7-day pips — per local day: a tick (≥1 event logged) + a rose pip (≥1 symptom logged), today outlined. Label `last 7 days`. Coverage ≠ wellness; a bare day is "nothing logged," never "nothing happened."
 - **Always:** the dashed **Log ›** chip, right-aligned → quick-log.
 
@@ -112,7 +115,7 @@ Full-width footer under a hairline, present in **every** state:
 
 Unchanged rails: **W2** (SDK 57, dev client), **W3** (App Group container, snapshot publisher on foreground/sync/relevant-change, Keychain-shared session, `rls-privacy` posture — though v2's widget never uses the session for writes; the read path stays snapshot-only, the widget never queries Supabase). The **W5 JSC constraints** stand and are load-bearing (see the `widgets/CulpritWidget.tsx` header + the CLAUDE.md widget-layouts convention): no imports at runtime, no filesystem/network, SF Symbols + system face, flat child arrays, and the eval-in-a-stand-in-context test (`widgets/CulpritWidget.test.ts`) remains the enforcement.
 
-**W4 App Intents:** kept in the repo, tested, **not invoked by the widget**. They are the B-291 free-rider rail (Siri phrases / NFC / Action Button / Back Tap), where capture belongs because the trigger disambiguates the event. `lib/widgetBridge`'s drain survives solely for the §3 one-time upgrade drain, then its call sites retire.
+**W4 App Intents:** kept in the repo, tested, **not invoked by the widget**. They are widget-internal: `expo-widgets` registers them with `isDiscoverable = false`, so Siri, Shortcuts and the Action Button cannot see them. The Siri rail is a separate set of discoverable Swift App Intents (`docs/nyx-siri-logging-requirements.md`). What carries over is the App Group inbox, the record shapes and the resolution rules. _(Corrected 2026-12-11, CUL-3130; this line said they were the B-291 free-rider rail.)_ `lib/widgetBridge`'s drain survives solely for the §3 one-time upgrade drain, then its call sites retire.
 
 **Deep links (all existing routes):** tiles → History filtered to today + class · symptom tile → the day view · Up next → quick-log (meal preselected) · trial elements → the trial card · pips → calendar · door → quick-log · header → Home. Carry the v1 `ts`-nonce lesson on History links.
 
@@ -174,7 +177,7 @@ Schema isolation n/a (no migrations). One PR per session; standard DoD; the Migr
 |---|---|
 | Small widget (round-4 Candidate G: one synthesized fact / trial ring) | Behind the medium proving out (V2-5); one snapshot already feeds it |
 | Lock Screen accessories / StandBy audit | Phase 2; pre-auth rule recorded (§8) |
-| Siri / NFC / Action Button / Back Tap capture (B-291) | The W4 intents rail, unchanged — capture lives where the trigger disambiguates |
+| Siri / NFC / Action Button / Back Tap capture (B-291) | Its own project and spec, `docs/nyx-siri-logging-requirements.md`: discoverable Swift App Intents writing the same App Group inbox. Not the W4 intents, which Siri cannot see (corrected 2026-12-11, CUL-3130) |
 | "Discreet wording" per-widget toggle | The V2-3 escape valve; build only if dogfooding surfaces the problem |
 | Widget-sourced-opens metric | Links carry `src=widget` from PR-2; measurement waits on B-016 |
 | Multi-symptom-type tile treatment | Designer call at PR-2 (§2.3 ①) |

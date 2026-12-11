@@ -303,6 +303,10 @@ export const LOCAL_WIPE_TABLES = [
   // phone ran a given build from a given day. Left behind, the next account's writer
   // would also find "already written" for pet ids it does not own (harmless, but wrong).
   'capture_changes',
+  // CUL-2846 signal_unseen_writes — a pet whose Signal this phone owes a rebuild. Names only
+  // its pet, so its position is free. Wiped because it is account state about the owner's
+  // pets: left behind, the next account would rebuild (and be refused) a pet it does not own.
+  'signal_unseen_writes',
   // Engines v3 PR-28b (CUL-1436) EN-4's re-check marker and the tiers this phone showed.
   // Both name an event (no local FK), so they lead 'events'.
   //
@@ -318,7 +322,17 @@ export const LOCAL_WIPE_TABLES = [
   // medication set stays contiguous and still lands before its parent tables.
   'medication_administrations',
   'medications',
+  // CUL-1920 medication_label_uploads — a medicine label photographed offline,
+  // waiting to upload. A TRUST & SAFETY REQUIREMENT: a prescription label names the
+  // clinic, the owner and the pet. clearLocalData deletes the file through its
+  // local_uri before this list deletes the row, so neither survives a sign-out.
+  'medication_label_uploads',
   'medication_items_cache',
+  // CUL-2704 food_photo_uploads — a food package photographed offline, waiting to
+  // upload. Wiped for the same reason as the label queue above: the file is the
+  // owner's photo and the row names their food. clearLocalData deletes the file
+  // through its local_uri first. No local FK, so its position is free.
+  'food_photo_uploads',
   // B-186 weight_checks — the weight-measurement child, FK→events ON DELETE
   // CASCADE locally, so it MUST precede events (same rule as
   // medication_administrations above). Account-scoped pet-health data that must
@@ -408,4 +422,11 @@ export const LOCAL_WIPE_TABLES = [
   'notification_preferences',
   'food_items_cache',
   'sync_watermarks',
+  // Vet report v2 PR-32 (CUL-2522) pending_report_keeps — a sent report's keep still to
+  // answer. Names only its pet and report, so its position is free.
+  //
+  // A TRUST & SAFETY REQUIREMENT, not bookkeeping: a row says this household sent a named
+  // pet's vet report at a time. It must not survive a sign-out onto someone else's phone,
+  // and the next account's drain must never try a keep for a report it does not own.
+  'pending_report_keeps',
 ] as const;

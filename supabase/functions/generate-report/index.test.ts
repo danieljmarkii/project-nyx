@@ -44,7 +44,9 @@ import {
   type ScopeResolutionInput,
 } from './report.ts'
 import { renderReport } from './render.ts'
+import { composerWindowsOf } from './composer.ts'
 import type { ReportAudience } from './noticed.ts'
+import type { SaveCopy } from './index.ts'
 
 /** CUL-875 — `generateReportForPet` takes the audience as a REQUIRED 5th argument, with
  *  no default: a privacy decision a caller can omit is a privacy decision taken silently
@@ -420,12 +422,76 @@ Deno.test('mapFeedingArrangementRows: label + protein from join, method + shared
 })
 
 Deno.test('mapVetVisitRows / mapConditionRows: straight field renames', () => {
-  const v = mapVetVisitRows([{ id: 'vv1', visited_at: '2026-05-01', clinic_name: 'Vets', vet_name: 'Chen', reason: 'GI' }])
+  const v = mapVetVisitRows([{ id: 'vv1', visited_at: '2026-05-01', clinic_name: 'Vets', vet_name: 'Chen', reason: 'GI', channel: 'in_clinic' }])
   assert.equal(v[0].visitedAt, '2026-05-01')
   assert.equal(v[0].clinicName, 'Vets')
   const c = mapConditionRows([{ id: 'c1', condition_name: 'IBD', status: 'active', diagnosed_at: '2025-01-01' }])
   assert.equal(c[0].conditionName, 'IBD')
   assert.equal(c[0].diagnosedAt, '2025-01-01')
+})
+
+// ── CUL-2765 Vet contacts AC 6 — the report window stays at the last exam (R8) ──────────
+//
+// A Sep 18 visit and a Nov 9 phone contact, the report run on Nov 14. The rows go through the
+// shell's own mapper into the cascade and the composer, so the test drives what production
+// drives: delete the mapper's channel filter and both windows start on Nov 9.
+
+const AC6_ROWS = [
+  { id: 'vv-exam', visited_at: '2026-09-18', clinic_name: 'Riverside', vet_name: 'Chen', reason: 'GI', channel: 'in_clinic' },
+  { id: 'vv-call', visited_at: '2026-11-09', clinic_name: null, vet_name: 'Chen', reason: 'Ear drops', channel: 'phone' },
+]
+const AC6_NOW = '2026-11-14T15:00:00.000Z'
+
+Deno.test('CUL-2765 AC 6 — the mapper keeps exams only; every remote channel and a missing one are dropped', () => {
+  for (const channel of ['phone', 'text', 'email', null, 'IN_CLINIC', '']) {
+    assert.deepEqual(mapVetVisitRows([{ ...AC6_ROWS[1], channel }]), [], String(channel))
+  }
+  assert.deepEqual(mapVetVisitRows(AC6_ROWS).map((v) => v.visitedAt), ['2026-09-18'])
+})
+
+Deno.test('CUL-2765 AC 6 — rung 1 on Nov 14 is Sep 18, not the Nov 9 phone contact (cascade)', () => {
+  for (const timezone of [null, 'America/Los_Angeles', 'Pacific/Kiritimati']) {
+    const scope = resolveScope({
+      now: AC6_NOW, timezone, requestedWindow: null, dietTrials: [], vetVisits: mapVetVisitRows(AC6_ROWS),
+    })
+    assert.equal(scope.basis, 'since_visit', String(timezone))
+    assert.equal(scope.startDate, '2026-09-18', String(timezone))
+    assert.equal(scope.lastVisitDate, '2026-09-18', String(timezone))
+  }
+  // A phone contact alone anchors nothing: the window falls to the next rung, never to the call.
+  const alone = resolveScope({
+    now: AC6_NOW, timezone: null, requestedWindow: null, dietTrials: [], vetVisits: mapVetVisitRows([AC6_ROWS[1]]),
+  })
+  assert.notEqual(alone.basis, 'since_visit')
+  assert.equal(alone.lastVisitDate, null)
+})
+
+Deno.test('CUL-2765 AC 6 — the composer offers since-visit from Sep 18 and never from Nov 9', () => {
+  const vetVisits = mapVetVisitRows(AC6_ROWS)
+  const defaultScope = resolveScope({ now: AC6_NOW, timezone: null, requestedWindow: null, dietTrials: [], vetVisits })
+  const windows = composerWindowsOf({
+    today: '2026-11-14', timezone: null, vetVisits, dietTrials: [], firstEntryDate: '2026-01-01', defaultScope,
+  })
+  const sinceVisit = windows.filter((w) => w.kind === 'since_visit')
+  assert.deepEqual(sinceVisit.map((w) => w.startDate), ['2026-09-18'])
+  assert.ok(windows.every((w) => w.startDate !== '2026-11-09'), 'no window starts on the call')
+})
+
+Deno.test('CUL-2765 AC 6 — the pull itself filters to exams and selects the channel the mapper checks', () => {
+  // CUL-2770 added a second `vet_visits` pull (the contacts list, `anyContact`), so the window's
+  // pull is found by its own `exam` marker, not by being the first in the file.
+  const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url))
+  const marker = src.indexOf('// visit-read: exam — rung 1')
+  assert.ok(marker > 0, 'finds the exam marker')
+  const at = src.indexOf("supabase.from('vet_visits')", marker)
+  assert.ok(at > 0, 'finds the pull')
+  const chain = src.slice(at, src.indexOf('.range(from, to)', at))
+  assert.match(chain, /\.select\('[^']*\bchannel\b[^']*'/)
+  assert.match(chain, /\.eq\('channel', 'in_clinic'\)/)
+  // The window's rows come from that pull and only that pull: `resolveScope` is handed the mapped
+  // exam rows, never the contacts list.
+  assert.match(src, /const vetVisits = mapVetVisitRows\(vetVisitsPull\.rows\)/)
+  assert.doesNotMatch(src, /resolveScope\(\{[^}]*vetContacts/)
 })
 
 // ── computeLookbackIso ──────────────────────────────────────────────────────
@@ -773,8 +839,8 @@ Deno.test('mapAttachmentRows: renames fields, defaults null mime + missing sort_
     { id: 'a2', event_id: 'e2', storage_path: 'pet/e2.jpg', mime_type: null, sort_order: null },
   ])
   assert.deepEqual(out, [
-    { eventId: 'e1', storagePath: 'pet/e1.jpg', mimeType: 'image/jpeg', sortOrder: 2 },
-    { eventId: 'e2', storagePath: 'pet/e2.jpg', mimeType: null, sortOrder: 0 },
+    { id: 'a1', eventId: 'e1', storagePath: 'pet/e1.jpg', mimeType: 'image/jpeg', sortOrder: 2 },
+    { id: 'a2', eventId: 'e2', storagePath: 'pet/e2.jpg', mimeType: null, sortOrder: 0 },
   ])
 })
 
@@ -822,10 +888,15 @@ function jpegBlob(size = 1024): Blob {
   return new Blob([bytes], { type: 'image/jpeg' })
 }
 
+const RPET = '11111111-1111-4111-8111-111111111111'
+const RATT = '33333333-3333-4333-8333-333333333333'
+const ROTHER = '44444444-4444-4444-8444-444444444444'
+
 function mkPhoto(over: Partial<IncidentPhoto> & { eventId: string }): IncidentPhoto {
   return {
+    attachmentId: over.attachmentId ?? `att-${over.eventId}`,
     eventId: over.eventId,
-    storagePath: over.storagePath ?? `pet/${over.eventId}.jpg`,
+    storagePath: over.storagePath ?? `${RPET}/${over.eventId}/${RATT}.jpg`,
     type: over.type ?? 'vomit',
     occurredAt: over.occurredAt ?? '2026-06-20T14:00:00Z',
     occurredAtConfidence: 'witnessed',
@@ -841,7 +912,7 @@ function mkPhoto(over: Partial<IncidentPhoto> & { eventId: string }): IncidentPh
 Deno.test('embedIncidentPhotos: ALWAYS fetches through the EXIF-stripping transform, never the raw original', async () => {
   const { client, calls } = fakeAdmin(() => ({ data: jpegBlob(), error: null }))
   const photos = [mkPhoto({ eventId: 'v1' })]
-  const stats = await embedIncidentPhotos(client, photos)
+  const stats = await embedIncidentPhotos(client, photos, RPET)
   assert.equal(stats.embedded, 1)
   assert.ok(photos[0].dataUri?.startsWith('data:image/jpeg;base64,'), 'embedded as a data URI')
   // The load-bearing privacy control: EVERY download carries a transform (imgproxy re-encode strips
@@ -856,7 +927,7 @@ Deno.test('embedIncidentPhotos: ALWAYS fetches through the EXIF-stripping transf
 Deno.test('embedIncidentPhotos: a transform failure yields a null dataUri (placeholder), NEVER a raw fallback', async () => {
   const { client, calls } = fakeAdmin(() => ({ data: null, error: { message: 'transform add-on unavailable' } }))
   const photos = [mkPhoto({ eventId: 'v1' })]
-  const stats = await embedIncidentPhotos(client, photos)
+  const stats = await embedIncidentPhotos(client, photos, RPET)
   assert.equal(stats.embedded, 0)
   assert.equal(stats.omitted, 1)
   assert.equal(photos[0].dataUri, null, 'never embeds the un-stripped original as a fallback')
@@ -868,7 +939,7 @@ Deno.test('embedIncidentPhotos: a transform failure yields a null dataUri (place
 Deno.test('embedIncidentPhotos: an oversize transformed blob is skipped, not embedded', async () => {
   const { client } = fakeAdmin(() => ({ data: jpegBlob(4_000_000), error: null })) // > MAX_EMBED_IMAGE_BYTES
   const photos = [mkPhoto({ eventId: 'v1' })]
-  const stats = await embedIncidentPhotos(client, photos)
+  const stats = await embedIncidentPhotos(client, photos, RPET)
   assert.equal(stats.embedded, 0)
   assert.equal(photos[0].dataUri, null)
 })
@@ -881,16 +952,16 @@ Deno.test('embedIncidentPhotos: safety-flagged photos are attempted FIRST so the
   })
   // A plain photo first in manifest order, then a blood-flagged one — the flagged one must be fetched first.
   const photos = [
-    mkPhoto({ eventId: 'plain', storagePath: 'pet/plain.jpg' }),
-    mkPhoto({ eventId: 'blood', storagePath: 'pet/blood.jpg', safety: 'blood' }),
+    mkPhoto({ eventId: 'plain' }),
+    mkPhoto({ eventId: 'blood', safety: 'blood' }),
   ]
-  await embedIncidentPhotos(client, photos)
-  assert.equal(seen[0], 'pet/blood.jpg', 'the safety-flagged photo is embedded before the plain one')
+  await embedIncidentPhotos(client, photos, RPET)
+  assert.equal(seen[0], `${RPET}/blood/${RATT}.jpg`, 'the safety-flagged photo is embedded before the plain one')
 })
 
 Deno.test('embedIncidentPhotos: empty manifest is a no-op (no Storage calls)', async () => {
   const { client, calls } = fakeAdmin(() => ({ data: jpegBlob(), error: null }))
-  const stats = await embedIncidentPhotos(client, [])
+  const stats = await embedIncidentPhotos(client, [], RPET)
   assert.deepEqual(stats, { total: 0, embedded: 0, omitted: 0 })
   assert.equal(calls.length, 0)
 })
@@ -1582,4 +1653,294 @@ Deno.test('generateReportForPet: a FAILED capture_changes read still renders, an
   const html = res.body.html as string
   assert.ok(/Logging change not checked:<\/b>/.test(html))
   assert.ok(!/Partial record/.test(html), 'the counts are complete; the banner would call them minimums')
+})
+
+// ── CUL-2290: the v2 document behind `report_document_v2` (PM ruling (a)) ───────────────────
+//
+// v2 renders only when the request asks for it AND the flag resolves on for the JWT-verified
+// caller. Every other path, a failed read included, is the v1 document every owner gets today.
+
+function withAuth(client: ReturnType<typeof fakeClient>, uid: string | null, email = 'owner@example.com') {
+  return Object.assign(client, {
+    auth: {
+      getUser: (_jwt: string) =>
+        Promise.resolve(uid === null ? { data: { user: null }, error: { message: 'bad jwt' } } : { data: { user: { id: uid, email } }, error: null }),
+    },
+  })
+}
+
+const DOC_FLAG = (value: unknown) => ({ app_config: { list: [{ key: 'report_document_v2', value }] } })
+const isV2 = (html: unknown) => typeof html === 'string' && html.includes('<meta name="report-version" content="v2" />')
+
+Deno.test('CUL-2290: no reportVersion asked → v1, and the flag is not read', async () => {
+  const client = withAuth(fakeClient({ ...PET_TABLES, events: { list: [] }, ...DOC_FLAG({ enabled: true }) }), 'u1')
+  const res = await generateReportForPet(client, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt')
+  assert.equal(res.status, 200)
+  assert.equal(res.body.report_version, 'v1')
+  assert.deepEqual(res.body.report_flags_read, { report_document_v2: null })
+  assert.ok(!isV2(res.body.html))
+})
+
+Deno.test('CUL-2290: v2 asked and the caller allowlisted → the v2 document, stamped v2', async () => {
+  const profile = { single: { display_name: 'Jordan', first_name: 'Jordan', last_name: 'Rivera', timezone: 'UTC' } }
+  const client = withAuth(
+    fakeClient({ ...PET_TABLES, user_profiles: profile, events: { list: [] }, ...DOC_FLAG({ enabled: false, allowlist: ['u1'] }) }),
+    'u1',
+  )
+  const res = await generateReportForPet(client, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt', null, null, 'v2')
+  assert.equal(res.body.report_version, 'v2')
+  assert.ok(String(res.body.html).includes('Kept by Jordan Rivera · '), 'the colophon reads first_name and last_name')
+  assert.deepEqual(res.body.report_flags_read, { report_document_v2: true })
+  assert.ok(isV2(res.body.html))
+  // The masthead's owner never comes from the email fallback v1's owner line takes (spec §5.7).
+  assert.ok(!String(res.body.html).includes('owner@example.com'))
+})
+
+Deno.test('CUL-2297: v2 returns the phone reflow of the SAME document — same blocks, same order, same flag count', async () => {
+  const profile = { single: { display_name: 'Jordan', first_name: 'Jordan', last_name: 'Rivera', timezone: 'UTC' } }
+  const client = withAuth(
+    fakeClient({ ...PET_TABLES, user_profiles: profile, events: { list: [] }, ...DOC_FLAG({ enabled: false, allowlist: ['u1'] }) }),
+    'u1',
+  )
+  const res = await generateReportForPet(client, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt', null, null, 'v2')
+  assert.equal(res.body.report_version, 'v2')
+  const print = String(res.body.html)
+  const phone = res.body.phone_html
+  assert.equal(typeof phone, 'string')
+  const blocks = (html: string) => [...html.matchAll(/data-block="([^"]+)"/g)].map((m) => m[1])
+  assert.ok(blocks(print).length > 3, 'non-vacuous: the print document carries blocks')
+  assert.deepEqual(blocks(String(phone)), blocks(print))
+  assert.ok(String(phone).includes('Kept by Jordan Rivera · '), 'the phone carries the same colophon owner')
+  assert.ok(String(phone).includes('<script'), 'the phone document carries its layout script (CUL-2383)')
+})
+
+Deno.test('CUL-2297: v1 carries no phone layout (phone_html null), asked or failed closed', async () => {
+  const asked = withAuth(fakeClient({ ...PET_TABLES, events: { list: [] }, ...DOC_FLAG({ enabled: false, allowlist: ['other'] }) }), 'u1')
+  const unasked = withAuth(fakeClient({ ...PET_TABLES, events: { list: [] }, ...DOC_FLAG({ enabled: true }) }), 'u1')
+  assert.equal((await generateReportForPet(asked, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt', null, null, 'v2')).body.phone_html, null)
+  assert.equal((await generateReportForPet(unasked, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt')).body.phone_html, null)
+})
+
+Deno.test('CUL-2290: v2 asked but the flag fails closed → v1 (not allowlisted, no JWT, auth error, read error, malformed)', async () => {
+  const cases: Array<[string, ReturnType<typeof fakeClient>, string | null]> = [
+    ['not on the allowlist', withAuth(fakeClient({ ...PET_TABLES, events: { list: [] }, ...DOC_FLAG({ enabled: false, allowlist: ['someone-else'] }) }), 'u1'), 'jwt'],
+    ['no JWT', withAuth(fakeClient({ ...PET_TABLES, events: { list: [] }, ...DOC_FLAG({ enabled: true }) }), 'u1'), null],
+    ['auth error', withAuth(fakeClient({ ...PET_TABLES, events: { list: [] }, ...DOC_FLAG({ enabled: true }) }), null), 'jwt'],
+    ['config read error', withAuth(fakeClient({ ...PET_TABLES, events: { list: [] }, app_config: { error: { message: 'down' } } }), 'u1'), 'jwt'],
+    ['no row', withAuth(fakeClient({ ...PET_TABLES, events: { list: [] } }), 'u1'), 'jwt'],
+    ['malformed value', withAuth(fakeClient({ ...PET_TABLES, events: { list: [] }, ...DOC_FLAG({ allowlist: ['u1'] }) }), 'u1'), 'jwt'],
+    ['a client with no auth at all', fakeClient({ ...PET_TABLES, events: { list: [] }, ...DOC_FLAG({ enabled: true }) }), 'jwt'],
+  ]
+  for (const [name, client, jwt] of cases) {
+    const res = await generateReportForPet(client, 'p1', NOW_MS, null, OWNER_AUDIENCE, jwt, null, null, 'v2')
+    assert.equal(res.body.report_version, 'v1', name)
+    assert.deepEqual(res.body.report_flags_read, { report_document_v2: false }, name)
+    assert.ok(!isV2(res.body.html), name)
+  }
+})
+
+// ── PR-23b (CUL-2454): photos the owner left out, through the whole report path ───────────────
+//
+// R1 (never fetched), R2 (the saved snapshot and stored HTML hold no trace of it), R4 (no request
+// id echoed), R5 / CUL-2590 guard 2 (v1 and a closed flag never split), R7 (the picker's list).
+
+const PH_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const PH_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const PH_STRANGER = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+
+function photoTables(flag: Record<string, unknown>) {
+  const vomit = (id: string, daysAgo: number) => ({
+    id, event_type: 'vomit', occurred_at: new Date(NOW_MS - daysAgo * MS_PER_DAY).toISOString(),
+    occurred_at_confidence: 'witnessed', occurred_at_earliest: null, occurred_at_latest: null,
+    severity: null, notes: null, created_at: NOW, meals: null,
+  })
+  return {
+    ...PET_TABLES,
+    user_profiles: { single: { display_name: 'Jordan', first_name: 'Jordan', last_name: 'Rivera', timezone: 'UTC' } },
+    events: { list: [vomit('ev-a', 3), vomit('ev-b', 6)] },
+    event_attachments: {
+      list: [
+        { id: PH_A, event_id: 'ev-a', storage_path: 'p1/ev-a/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg', mime_type: 'image/jpeg', sort_order: 0 },
+        { id: PH_B, event_id: 'ev-b', storage_path: 'p1/ev-b/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg', mime_type: 'image/jpeg', sort_order: 0 },
+      ],
+    },
+    ...DOC_FLAG(flag),
+  }
+}
+
+/** A service-role client that records every Storage download and refuses any data query. */
+function recordingAdmin() {
+  const downloads: string[] = []
+  const client = {
+    from: () => {
+      throw new Error('the service-role client issued a DATA query')
+    },
+    storage: {
+      from: (_bucket: string) => ({
+        download: (path: string) => {
+          downloads.push(path)
+          const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, ...new TextEncoder().encode(path)])
+          return Promise.resolve({ data: new Blob([jpeg], { type: 'image/jpeg' }), error: null })
+        },
+      }),
+    },
+  } as unknown as Parameters<typeof generateReportForPet>[6]
+  return { client, downloads }
+}
+
+/** The saver index.ts hands a v2 render to, recording what it was given and what it stored. */
+function recordingSaver() {
+  const seen: { input: Parameters<SaveCopy>[0] | null; html: string | null } = { input: null, html: null }
+  const save: SaveCopy = (input, render) => {
+    seen.input = input
+    const rendered = render('ABCD')
+    seen.html = rendered.html
+    return Promise.resolve({ saved: true, reportId: 'r1', shortId: 'ABCD', rendered })
+  }
+  return { save, seen }
+}
+
+Deno.test('PR-23b R1/R2: on v2, a photo left out is never fetched, and the saved copy holds no trace of it', async () => {
+  const client = withAuth(fakeClient(photoTables({ enabled: false, allowlist: ['u1'] })), 'u1')
+  const admin = recordingAdmin()
+  const saver = recordingSaver()
+  const res = await generateReportForPet(client, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt', admin.client, null, 'v2', saver.save, [PH_A])
+  assert.equal(res.body.report_version, 'v2')
+  assert.deepEqual(admin.downloads, ['p1/ev-b/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg'], 'only the kept photo is downloaded (R1)')
+
+  const input = saver.seen.input
+  assert.ok(input)
+  assert.equal(input.photosLeftOut, 1, 'photos_left_out on the draft row')
+  const snap = input.snapshot as { incidentPhotos: Array<{ attachmentId: string }>; incidentPhotosLeftOut: Array<Record<string, unknown>> }
+  assert.deepEqual(snap.incidentPhotos.map((p) => p.attachmentId), [PH_B], 'the saver gets the post-split snapshot (R2)')
+  assert.deepEqual(snap.incidentPhotosLeftOut.map((r) => [r.attachmentId, r.eventId]), [[PH_A, 'ev-a']])
+  for (const where of [JSON.stringify(input.snapshot), saver.seen.html ?? '', String(res.body.html), String(res.body.phone_html)]) {
+    assert.ok(!where.includes('p1/ev-a/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg'), 'never the left-out path')
+    assert.ok(!where.includes(btoa('p1/ev-a/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg').slice(0, 12)), 'never a data URI of its bytes')
+  }
+  assert.equal(saver.seen.html, res.body.html, 'the stored HTML is the one returned')
+  assert.match(String(res.body.html), /1 photo left out by the owner\./)
+  assert.equal(res.body.photo_count, 1, 'the photos this report hands over')
+})
+
+Deno.test('PR-23b R4/R7: the response lists every photo for the picker, with no path, no left-out mark and no stranger id', async () => {
+  const client = withAuth(fakeClient(photoTables({ enabled: false, allowlist: ['u1'] })), 'u1')
+  const res = await generateReportForPet(client, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt', recordingAdmin().client, null, 'v2', recordingSaver().save, [PH_A, PH_STRANGER])
+  const photos = res.body.photos as Array<Record<string, unknown>>
+  assert.deepEqual(photos.map((p) => p.attachmentId).sort(), [PH_A, PH_B].sort(), 'both, so a photo left out can be offered back')
+  for (const p of photos) assert.deepEqual(Object.keys(p).sort(), ['attachmentId', 'eventId', 'occurredAt', 'safety', 'type'])
+  const body = JSON.stringify(res.body)
+  assert.ok(!body.includes(PH_STRANGER), 'an id outside the manifest is never echoed')
+  assert.ok(!body.includes('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg') && !body.includes('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg'), 'no storage path')
+  assert.ok(!/token=|\/sign\//.test(body), 'no signed URL')
+})
+
+Deno.test('PR-23b R5 / CUL-2590 guard 2: v1, and v2 behind a closed flag, ignore the ids and show every photo', async () => {
+  const cases: Array<[string, Record<string, unknown>, 'v1' | 'v2']> = [
+    ['v1 asked', { enabled: true }, 'v1'],
+    ['v2 asked, flag closed', { enabled: false, allowlist: ['someone-else'] }, 'v2'],
+  ]
+  for (const [name, flag, asked] of cases) {
+    const client = withAuth(fakeClient(photoTables(flag)), 'u1')
+    const admin = recordingAdmin()
+    const saver = recordingSaver()
+    const res = await generateReportForPet(client, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt', admin.client, null, asked, saver.save, [PH_A])
+    assert.equal(res.body.report_version, 'v1', name)
+    assert.deepEqual(admin.downloads.sort(), ['p1/ev-a/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg', 'p1/ev-b/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg'], `${name}: both photos embed`)
+    assert.equal(saver.seen.input, null, `${name}: v1 saves no copy`)
+    assert.equal(res.body.photo_count, 2, name)
+    assert.equal(res.body.photos, null, `${name}: no picker list on v1`)
+    assert.ok(!/left out/i.test(String(res.body.html)), `${name}: no left-out wording on v1`)
+  }
+})
+
+// ── The past-window stopgap (PM ruling (a) on CUL-2370, 2026-11-07) ──────────────────────────────
+//
+// A past window renders as v1 with the flag on, exactly as a flag-off account gets it (a custom
+// range that runs to the report date stays on v2, PM ruling (b) on CUL-2634). One decision, one response; each surface it feeds is asserted on its own field: print
+// (`html`), phone and preview (`phone_html`, `report_version`), exam room (it opens only on a
+// `phone_html`), saved copy (the saver is never called, no `report_id`), and the photo picker.
+
+const day = (daysAgo: number): string => new Date(NOW_MS - daysAgo * MS_PER_DAY).toISOString().slice(0, 10)
+
+async function stopgapRun(window: { startDate: string; endDate: string } | null, flag: Record<string, unknown>) {
+  const client = withAuth(fakeClient(photoTables(flag)), 'u1')
+  const admin = recordingAdmin()
+  const saver = recordingSaver()
+  const res = await generateReportForPet(client, 'p1', NOW_MS, window, OWNER_AUDIENCE, 'jwt', admin.client, null, 'v2', saver.save, [PH_A])
+  return { res, saver, downloads: admin.downloads }
+}
+
+Deno.test('CUL-2370 stopgap: a past window renders as v1 on every surface, with the flag on; a custom range to today stays v2', async () => {
+  const ON = { enabled: false, allowlist: ['u1'] }
+  const OFF = { enabled: false, allowlist: [] }
+  // Control: the default window, flag on, renders v2 and saves (the stopgap is not v1 everywhere).
+  const control = await stopgapRun(null, ON)
+  assert.equal(control.res.body.report_version, 'v2')
+  assert.ok(isV2(control.res.body.html))
+  assert.ok(control.saver.seen.input !== null, 'non-vacuous: the default window saves a v2 copy')
+  assert.equal(control.res.body.report_v1_fallback, null)
+
+  // PM ruling (b) on CUL-2634: a custom range that runs to the report date stays on v2.
+  const today = await stopgapRun({ startDate: day(20), endDate: day(0) }, ON)
+  assert.equal(today.res.body.report_version, 'v2', 'a custom range to today renders v2')
+  assert.ok(isV2(today.res.body.html))
+  assert.equal(typeof today.res.body.phone_html, 'string')
+  assert.ok(today.saver.seen.input !== null, 'and saves its v2 copy')
+  assert.equal(today.res.body.report_v1_fallback, null)
+
+  const cases: Array<[string, { startDate: string; endDate: string }, string]> = [
+    ['a past window (ends 30 days before the report)', { startDate: day(60), endDate: day(30) }, 'past_window'],
+    ['a past window that ended yesterday', { startDate: day(20), endDate: day(1) }, 'past_window'],
+  ]
+  for (const [name, window, reason] of cases) {
+    const on = await stopgapRun(window, ON)
+    const off = await stopgapRun(window, OFF)
+    const b = on.res.body
+    assert.equal(on.res.status, 200, name)
+    assert.equal(b.report_v1_fallback, reason, name)
+    assert.deepEqual(b.report_flags_read, { report_document_v2: true }, `${name}: the flag read is still recorded truthfully`)
+    // Print: v1, byte for byte the html a flag-off account gets for the same window.
+    assert.equal(b.report_version, 'v1', `${name}: print`)
+    assert.ok(!isV2(b.html), `${name}: print`)
+    assert.equal(b.html, off.res.body.html, `${name}: print is the flag-off v1 document`)
+    // Phone and preview: no reflow, and the version the app branches on is v1.
+    assert.equal(b.phone_html, null, `${name}: phone`)
+    // Exam room: `openExamRoom` needs a phone_html, so it cannot open (asserted app-side too).
+    // Saved copy: the saver is never called and no draft id is returned (no AI lead can attach).
+    assert.equal(on.saver.seen.input, null, `${name}: saved copy`)
+    assert.equal(b.report_id, null, `${name}: saved copy`)
+    // The photo picker is v2's: dropped, and the owner's left-out choice is not applied (v1 behaviour).
+    assert.equal(b.photos, null, `${name}: picker`)
+    assert.deepEqual(on.downloads, off.downloads, `${name}: the same photos as flag-off`)
+  }
+})
+
+// CUL-1456: an attachment row whose key walks out of the verified pet's folder, or names another
+// pet, is never sent to Storage. It reads as a failed transform: the disclosed
+// placeholder, never another account's photo in this report.
+for (const key of [
+  `${RPET}/../${ROTHER}/v1/${RATT}.jpg`,
+  `${RPET}/%2e%2e/${ROTHER}/${RATT}.jpg`,
+  `${RPET}/v1/..%2f${RATT}.jpg`,
+  `${ROTHER}/v1/${RATT}.jpg`,
+]) {
+  Deno.test(`embedIncidentPhotos: refuses ${key.replace(/[0-9a-f-]{36}/g, 'ID')} with no Storage call (CUL-1456)`, async () => {
+    const { client, calls } = fakeAdmin(() => ({ data: jpegBlob(), error: null }))
+    const photos = [mkPhoto({ eventId: 'v1', storagePath: key })]
+    const stats = await embedIncidentPhotos(client, photos, RPET)
+    assert.equal(calls.length, 0)
+    assert.equal(stats.embedded, 0)
+    assert.equal(photos[0].dataUri, null)
+  })
+}
+
+// A key in another folder of the SAME pet is read: production holds such keys (CUL-1456's
+// production read), and it is that owner's own photo.
+Deno.test('embedIncidentPhotos: a key in another folder of the same pet is still read (CUL-1456)', async () => {
+  const { client, calls } = fakeAdmin(() => ({ data: jpegBlob(), error: null }))
+  const photos = [mkPhoto({ eventId: 'v1', storagePath: `${RPET}/${ROTHER}/${RATT}.jpg` })]
+  const stats = await embedIncidentPhotos(client, photos, RPET)
+  assert.equal(calls.length, 1)
+  assert.equal(stats.embedded, 1)
 })

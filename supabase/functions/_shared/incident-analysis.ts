@@ -31,7 +31,8 @@
 //   - Re-analysis never lowers a stored escalation; only the owner's own
 //     correction does (CUL-1201 part 2, resolveReanalysisWrite).
 //   - A run that fails keeps the escalation it had already computed (CUL-815,
-//     buildRescueRead), and no write is decided on an unanswered read of the
+//     buildRescueRead) and the red flags its photo read found present, on a row
+//     the owner has not edited (CUL-2808, presentRedFlagColumns); no write is decided on an unanswered read of the
 //     STORED ROW (CUL-817). The context and attachment reads still fail open
 //     (CUL-119, CUL-1327); this contract does not cover them yet.
 //   - Unreadable input degrades honestly — never 500s, never reassures (Pattern 5).
@@ -52,6 +53,7 @@
 
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { fetchWithTimeout } from './http.ts'
+import { checkedDownload, eventPhotoShape, isStorageKey, storageKeyRefusal, type KeyShape } from './storageKey.ts'
 // Engines v3 (PR-11a, CUL-1267): the rollout flag, read fail-closed for the record's owner,
 // and the one writer of every stamp migration 075 added (the rule is on engineStamps.ts).
 import { isEngineKeyOn, type EngineFlags, type EngineKey } from './engineFlags.ts'
@@ -62,16 +64,19 @@ import { buildIncidentStamps, stampIncidentWrite, type IncidentStamps } from './
 // protects an escalation already in the RECORD reads it, so a verdict a later rule wrote
 // (EN-3's tiers, a flag rolled back) is protected like `worth_a_call`. The free-text gates
 // (Pattern 10) deliberately do NOT: see `selectReadText`.
-import { isEscalationVerdict, isQuietVerdict } from '../../../lib/incidentVerdict.ts'
+import { isEscalationVerdict, isQuietVerdict, QUIET_VERDICTS } from '../../../lib/incidentVerdict.ts'
 // The tier order (EN-3, CUL-1133; Engines v3 PR-26): one import-free module beside the quiet
 // list, shared with the phone. See "The tier" below for what this file does with it.
 import {
   effectiveTierRank,
+  INCIDENT_TIERS,
   type IncidentTier,
   isIncidentTier,
   TIER_RANK,
+  type TierRank,
   tierForVerdict,
   tierRank,
+  verdictRank,
 } from '../../../lib/incidentTier.ts'
 // EN-4's floor (Engines v3 PR-28): only its tier type is named here; the rule itself runs in
 // the vomit descriptor, which hands its answer over as ContextualRun.minTier.
@@ -280,6 +285,16 @@ export function resolveContextualRun<TFlag extends string, TAnalysis = unknown>(
   return Array.isArray(result) ? { flags: result, copy: fallback } : result
 }
 
+// ── The floor's photo signs (CUL-2654 §R, CUL-2682) ─────────────────────────────
+// Blood and suspected foreign material are the floor, on vomit and stool alike, so a read
+// over either stores the floor's words. One predicate, shared, so the two types cannot drift.
+export const FLOOR_VISUAL_FLAGS = ['blood', 'suspected_foreign_material'] as const
+
+/** A photo flag that is a floor sign (blood, suspected foreign material). */
+export function hasFloorVisual(visualFlags: readonly string[]): boolean {
+  return FLOOR_VISUAL_FLAGS.some((f) => visualFlags.includes(f))
+}
+
 export function selectReadText<TFlag extends string>(
   copy: IncidentCopy<TFlag>,
   params: {
@@ -309,7 +324,13 @@ export function selectReadText<TFlag extends string>(
   if (photoUnreadable) return copy.photoUnreadable(petName)
   // 3. Escalation — the ONLY path that surfaces the model's free text (a model-
   //    raised visual flag, or the model's own worth_a_call; a present-concern read).
-  if (recommendation === 'worth_a_call') return modelReadText ?? copy.visualFlagFallback(petName, visualFlags)
+  //    Over a floor sign the template is stored in its place (CUL-2682): the model is told
+  //    only to "calmly suggest a vet call", so its words could drop "today" or the finding,
+  //    and Ask relays this sentence as written. The template names the finding, then the floor.
+  if (recommendation === 'worth_a_call') {
+    if (hasFloorVisual(visualFlags)) return copy.visualFlagFallback(petName, visualFlags)
+    return modelReadText ?? copy.visualFlagFallback(petName, visualFlags)
+  }
   // 4. monitor — a clear photo, no flag. NEVER the model's read (the reassurance-
   //    on-absence risk); a deterministic forward-looking template instead.
   if (recommendation === 'monitor') return copy.monitor(petName)
@@ -530,6 +551,7 @@ export function existingRowOrThrow<T>(
 // decision reads, plus the descriptor's red-flag columns by name.
 export type StoredRow = Record<string, unknown> & {
   pet_id?: string | null
+  updated_at?: string | null
   edited_at?: string | null
   status?: string | null
   recommendation?: string | null
@@ -767,22 +789,61 @@ export function analysisRowMatchesEvent(
   return existing.pet_id === eventPetId
 }
 
+// ── The row a write decided on (CUL-2773) ─────────────────────────────────────
+//
+// Every write decision here is made on a row read some awaits earlier, and an owner's
+// edit (or a sibling run) can commit in between. Before CUL-2773 the full write was an
+// unconditional upsert, so a read that landed second wrote its own observations over
+// the owner's and left `edited_at` standing: the AI's values, marked owner-reviewed.
+//
+// `updated_at` is the version. Since migration 075 it strictly increases on every
+// UPDATE of this table, the owner's included, so "the row still carries the updated_at
+// I read" is exactly "nothing has written since I decided". A write that decided over a
+// row is an UPDATE filtered on it; a write that decided over NO row is insert-only. A
+// write that matches nothing is a MISS, never an error and never a success: the caller
+// re-reads, decides again over what is there now, and writes under the new version.
+//
+// null = no row was there when the write was decided.
+export type RowVersion = { updatedAt: string } | null
+
+// Fails CLOSED: a row whose updated_at did not come back (a select that forgot the
+// column) has no version to hold, and writing over it unconditionally is the bug.
+export function rowVersionOf(row: { updated_at?: unknown } | null): RowVersion {
+  if (!row) return null
+  if (typeof row.updated_at !== 'string' || row.updated_at.length === 0) {
+    throw new Error('Stored analysis row carries no updated_at to write against')
+  }
+  return { updatedAt: row.updated_at }
+}
+
+// How many times one run re-decides over a row that keeps moving before it gives up and
+// fails (the catch then writes no structured column and keeps a stored escalation).
+export const WRITE_ATTEMPTS = 3
+
+export type WriteOutcome = { error: string | null; missed: boolean }
+
+// `ifUpdatedAt` is required, never defaulted (C-37): a string writes only over that
+// version of the row and reports a zero-row match as `missed`; null writes whatever is
+// there, and is said at the call site by a write that carries no decision about the
+// row's contents (the error-only failure note).
 export async function updateAnalysisRow(
   client: SupabaseClient,
   key: { eventId: string; petId: string },
   values: Record<string, unknown>,
-): Promise<{ error: string | null }> {
-  const { data, error } = await client
+  ifUpdatedAt: string | null,
+): Promise<WriteOutcome> {
+  const keyed = client
     .from('event_ai_analysis')
     .update(values)
     .eq('event_id', key.eventId)
     .eq('pet_id', key.petId)
-    .select('id')
-  if (error) return { error: error.message }
+  const { data, error } = await (ifUpdatedAt === null ? keyed : keyed.eq('updated_at', ifUpdatedAt)).select('id')
+  if (error) return { error: error.message, missed: false }
   if (!data || data.length === 0) {
-    return { error: 'no event_ai_analysis row for this event and pet' }
+    if (ifUpdatedAt !== null) return { error: null, missed: true }
+    return { error: 'no event_ai_analysis row for this event and pet', missed: false }
   }
-  return { error: null }
+  return { error: null, missed: false }
 }
 
 // The one place an AnalysisWriteBack reaches the table, both modes. Two other
@@ -795,18 +856,223 @@ export async function updateAnalysisRow(
 // decided the values (engineStamps.ts owns which stamps a write carries). `stamps` is
 // required and nullable, never defaulted (C-37): only a test that is not about stamps
 // passes null, and it has to say so.
+//
+// `decidedOn` is the version of the row the builder decided over (CUL-2773, above),
+// required for the same reason. Over a row, both modes are an UPDATE held to that
+// version: the full write sends the same columns the old upsert's conflict arm did. Over
+// no row, the full write is insert-only, so a row that appeared meanwhile is never
+// written over. `missed` means nothing was written and the caller must decide again.
 export async function applyAnalysisWriteBack(
   client: SupabaseClient,
   key: { eventId: string; petId: string },
   unstamped: AnalysisWriteBack,
   stamps: IncidentStamps | null,
-): Promise<{ error: string | null }> {
+  decidedOn: RowVersion,
+): Promise<WriteOutcome> {
   const writeBack = stamps ? stampIncidentWrite(unstamped, stamps) : unstamped
-  if (writeBack.mode === 'update') return updateAnalysisRow(client, key, writeBack.values)
-  const { error } = await client
+  if (decidedOn !== null) return updateAnalysisRow(client, key, writeBack.values, decidedOn.updatedAt)
+  // A read-fields-only write was decided over a row; with none on file there is nothing
+  // for it to update, and an insert of read fields alone is not a row.
+  if (writeBack.mode === 'update') return { error: null, missed: true }
+  const { data, error } = await client
     .from('event_ai_analysis')
-    .upsert(writeBack.values, { onConflict: 'event_id' })
-  return { error: error ? error.message : null }
+    .upsert(writeBack.values, { onConflict: 'event_id', ignoreDuplicates: true })
+    .select('id')
+  if (error) return { error: error.message, missed: false }
+  return { error: null, missed: !data || data.length === 0 }
+}
+
+// The catch's two writes that decide over the row's contents (CUL-2805): the plain failed
+// state and the rescue. Each was decided over the catch's own re-read, so each is held to
+// that read's version, as every write-back is (CUL-2773): over a row, an UPDATE matching
+// that updated_at only; over no row, insert-only. A miss writes nothing: the
+// row moved after the catch looked. The caller re-decides a missed rescue (the row may have
+// moved without escalating) and treats a missed plain failed state as final (a newer read
+// stands over "couldn't finish").
+// The error-only note is not routed here: it decides nothing about the row's contents.
+//
+// THE LAST TRY (CUL-2808, CUL-2811). A row whose version keeps moving must not cost the
+// escalation this run computed, so after WRITE_ATTEMPTS held misses the rescue stops asking
+// "is this the version I read" and asks the one thing a rescue needs to be true: THE ROW'S
+// CALL IS QUIETER THAN MINE. It is an UPDATE matching only a verdict AND a tier that each
+// rank below the rescue's, so the database answers at the moment of the write and there is
+// no read-to-write gap for a sibling's call now to land in (before CUL-2808 it was an
+// unconditional upsert, and one did: it came back as this run's call today). A miss means
+// the row holds a call as loud as this one or louder, or its leave to wait moved; the caller
+// reads again, and over such a call that is the error-only note.
+// The caller names the rank: one above the row the write was decided over, which the rescue
+// outranks. So a rescue shaped for a quiet row asks today's question (no call on the row).
+// Before CUL-2811 the question was "the row holds no call", which a call now asked of a
+// stored call today and was refused: the louder call fell to the note.
+// `raiseOnly`: the write was decided over a stored call, so it names the call alone
+// (raiseOnlyValues). Required: which shape lands is a safety decision (C-37).
+export type QuieterOnly = { quieterThan: TierRank; mayWait: boolean | null; raiseOnly: boolean }
+
+// Every verdict a writer of this build can store (lib/incidentTier.ts, verdictForTier), in
+// the order the filters name them. Pinned by the suite against the shared ranks.
+export const KNOWN_VERDICTS = [...QUIET_VERDICTS, 'worth_a_call'] as const
+
+// PostgREST `or` filters for "this row's call ranks below `rank`", one per column, read off
+// the shared rank functions rather than a second list (C-34). Each is an ALLOWLIST: a value
+// this build does not know is on neither, so a row holding one is never written over (it
+// ranks as call now, lib/incidentTier.ts). NULL is named on its own in each: `in` never
+// matches NULL, and a row with no verdict or no tier is quiet.
+export function quieterRowFilters(rank: TierRank): readonly [string, string] {
+  const verdicts = KNOWN_VERDICTS.filter((v) => verdictRank(v) < rank)
+  const tiers = INCIDENT_TIERS.filter((t) => tierRank(t) < rank)
+  return [
+    `recommendation.is.null,recommendation.in.(${verdicts.join(',')})`,
+    `tier.is.null,tier.in.(${tiers.join(',')})`,
+  ]
+}
+
+// The last try over a stored CALL raises the call and writes nothing else (CUL-2811). The
+// rescue's flags and words over a call were copied from the row the catch read
+// (rescueOverStoredCall), and the content-held write is held to that row's RANK, not its
+// version: a sibling's call today with another finding, or an owner's edit, can land in the
+// gap, and the copied flags and words would be written over it. So this write names only
+// what is true over every version of a quieter row: the louder call, no leave to wait, the
+// hide cleared (a louder call the owner has not seen), and the error where the rescue notes
+// one. The row keeps its own flags and words until the next read.
+const RAISE_ONLY_COLUMNS = ['recommendation', 'tier', 'may_wait', 'dismissed_at', 'error'] as const
+export function raiseOnlyValues(values: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(RAISE_ONLY_COLUMNS.filter((c) => c in values).map((c) => [c, values[c]]))
+}
+
+export async function applyFailureWrite(
+  client: SupabaseClient,
+  key: { eventId: string; petId: string },
+  write: { mode: 'upsert' | 'rescue'; values: Record<string, unknown> },
+  decidedOn: RowVersion | QuieterOnly,
+): Promise<WriteOutcome> {
+  if (decidedOn !== null && 'quieterThan' in decidedOn) {
+    // Nothing ranks below quiet, so a write that claims no call lands over nothing. A rescue
+    // is always a call (buildRescueRead); this is the closed answer if one ever is not.
+    if (decidedOn.quieterThan === TIER_RANK.quiet) return { error: null, missed: true }
+    const [quieterVerdict, quieterTier] = quieterRowFilters(decidedOn.quieterThan)
+    const { event_id: _e, pet_id: _p, ...decided } = write.values
+    const values = decidedOn.raiseOnly ? raiseOnlyValues(decided) : decided
+    // Held to rank and leave to wait only, never to status (CUL-2815, adversarial pass 1): a
+    // status filter is one more reason to miss, and a run of misses spends the bounded tries
+    // and drops the call. So a 'failed' decided over an unfinished row can still land over a
+    // calm read a sibling completed in the gap; the call is what this write exists to keep.
+    const quiet = client
+      .from('event_ai_analysis')
+      .update(values)
+      .eq('event_id', key.eventId)
+      .eq('pet_id', key.petId)
+      .or(quieterVerdict)
+      .or(quieterTier)
+    // The rescue's may_wait was worked out from the stored one (a stored FALSE is the photo's
+    // own evidence and is kept), so a write that names it lands only over the value it read.
+    const held = !('may_wait' in values)
+      ? quiet
+      : decidedOn.mayWait === null ? quiet.is('may_wait', null) : quiet.eq('may_wait', decidedOn.mayWait)
+    const { data, error } = await held.select('id')
+    if (error) return { error: error.message, missed: false }
+    return { error: null, missed: !data || data.length === 0 }
+  }
+  if (decidedOn !== null) {
+    // The key columns are the filter, not values: pet_id is frozen on update (migration 074).
+    // incident_type stays, so the row is re-synced to the event's type as the upsert did.
+    const { event_id: _e, pet_id: _p, ...values } = write.values
+    return updateAnalysisRow(client, key, values, decidedOn.updatedAt)
+  }
+  const { data, error } = await client
+    .from('event_ai_analysis')
+    .upsert(write.values, { onConflict: 'event_id', ignoreDuplicates: true })
+    .select('id')
+  if (error) return { error: error.message, missed: false }
+  return { error: null, missed: !data || data.length === 0 }
+}
+
+// ── The presence write (CUL-2808) ─────────────────────────────────────────────
+//
+// A run that read the photo and then failed to write keeps its call and its words (the
+// rescue), and before CUL-2808 kept nothing else: the rescue carries read fields only, so
+// `visual_flags: ['blood']` landed beside a blood column still saying what the older read
+// said. Home, Ask and the vet report derive presence from the columns (Pattern 9), so the
+// report said no blood beside a call raised for blood. And when the row already held a call
+// for another reason the catch wrote the error note alone, and the finding reached nothing.
+//
+// So the catch also writes the red-flag columns THIS RUN'S PHOTO READ FOUND PRESENT, and
+// only those:
+//   · presence only. Never an absence, never ai_raw_payload, and no column but a present
+//     red flag and the columns that describe it (the descriptor's redFlagCompanions: which
+//     blood, what object), which go with it at THIS run's value, null included, so the
+//     finding never stands beside an older read's words for something else: an owner's later edit is still diffed against the last finished
+//     read's payload. The one reader that can quiet anything on that diff quiets a flag only
+//     when the owner's column reads NONE (lib/incidentAskWords.ts), and this never writes one.
+//   · only where `edited_at` is null, checked by the database in the UPDATE itself. Once
+//     edited the columns are the owner's (Pattern 7), exactly as a finished read treats them;
+//     a new photo's findings reaching an edited row is CUL-1110's design.
+//   · held to no version. "This photo showed blood" is true over every version of an
+//     unedited row, so there is nothing to re-decide and no retry to run out of.
+//   · only where the row does not already hold that finding, checked in the UPDATE too. A
+//     stored finding keeps its own kind and its own description (dark, tarry blood is not
+//     rewritten as "blood, kind unread" by a failed read that saw less), which is what a
+//     finished read does when it would otherwise take a stored flag off (resolveReanalysisWrite).
+//     So each present column is its own statement, with its own filter.
+//   · and the owner's hide goes (CUL-1323: every new read clears it). This puts a finding
+//     on the record the owner has not seen, and the failure write beside it may have
+//     written no words (the error-only note keeps a hide), so the clear is this write's own.
+//
+// The brand is the wiring: only presentRedFlagColumns can make the value this write takes,
+// so nothing but a present-only pick of red-flag columns can reach it.
+declare const PRESENT_ONLY: unique symbol
+export interface PresentRedFlagWrite {
+  // The red-flag column, and every value of it that reads as present.
+  column: string
+  presentValues: readonly string[]
+  // The column and the columns that describe it, at this run's values.
+  values: Record<string, unknown>
+}
+export type PresentRedFlagColumns = readonly PresentRedFlagWrite[] & { readonly [PRESENT_ONLY]: true }
+
+export function presentRedFlagColumns<TAnalysis extends IncidentAnalysisBase, TFlag extends string>(
+  descriptor: Pick<IncidentDescriptor<TAnalysis, TFlag>, 'redFlagColumns' | 'presentFlagsFromStructured' | 'redFlagCompanions' | 'redFlagPresentValues'>,
+  runColumns: Record<string, unknown> | null,
+): PresentRedFlagColumns {
+  const present: PresentRedFlagWrite[] = []
+  for (const column of runColumns ? descriptor.redFlagColumns : []) {
+    // One column at a time through the descriptor's own present-only read, so "present" here
+    // can never drift from what Home and the report will read off the column.
+    if (descriptor.presentFlagsFromStructured({ [column]: runColumns?.[column] }).length === 0) continue
+    const values: Record<string, unknown> = { [column]: runColumns?.[column] }
+    for (const companion of descriptor.redFlagCompanions?.[column] ?? []) {
+      values[companion] = runColumns?.[companion] ?? null
+    }
+    present.push({ column, presentValues: descriptor.redFlagPresentValues[column] ?? [], values })
+  }
+  return present as unknown as PresentRedFlagColumns
+}
+
+// `landed` false with no error: the row is the owner's (edited), already holds every finding
+// this run has, or there is none.
+export async function writePresentRedFlags(
+  client: SupabaseClient,
+  key: { eventId: string; petId: string },
+  presentColumns: PresentRedFlagColumns,
+): Promise<{ error: string | null; landed: boolean }> {
+  let landed = false
+  for (const write of presentColumns) {
+    const unedited = client
+      .from('event_ai_analysis')
+      .update({ ...write.values, dismissed_at: null })
+      .eq('event_id', key.eventId)
+      .eq('pet_id', key.petId)
+      .is('edited_at', null)
+    // NULL is named on its own: `not.in` never matches it. With no present values listed (a
+    // descriptor that left the column out) the finding is written wherever the row is
+    // unedited, which errs toward saying it.
+    const { data, error } = await (write.presentValues.length === 0
+      ? unedited
+      : unedited.or(`${write.column}.is.null,${write.column}.not.in.(${write.presentValues.join(',')})`)
+    ).select('id')
+    if (error) return { error: error.message, landed }
+    if (data && data.length > 0) landed = true
+  }
+  return { error: null, landed }
 }
 
 // ── The failure write (CUL-812 / CUL-539) ────────────────────────────────────
@@ -863,10 +1129,11 @@ export type FailureWrite =
 // (clinical-guardrails Pattern 5: the failure path runs the contextual floor anyway).
 //
 // The rescue carries the READ fields only (never a structured column), so it cannot
-// null a prior finding or an owner's edit. Its status is 'failed' because that is true:
-// the photo read did not finish. The client already renders a failed row carrying an
-// escalation as the escalation (`escalationSurvivesFailure`), and CUL-819's disclosure
-// needs the fact that the latest read didn't finish.
+// null a prior finding or an owner's edit. Over a row with no finished read its status is
+// 'failed' because that is true: the photo read did not finish. Over a finished read the
+// status stands and the error is noted (CUL-2811, CUL-2815; holdsFinishedRead). The client
+// already renders a failed row carrying an escalation as the escalation
+// (`escalationSurvivesFailure`), and CUL-819's disclosure reads the error beside a call.
 export interface RescueRead<TFlag extends string = string> {
   recommendation: Recommendation
   // Present exactly when the run was under the tier key (withRescueTier); the rescue then
@@ -875,6 +1142,11 @@ export interface RescueRead<TFlag extends string = string> {
   read_text: string
   visual_flags: string[]
   contextual_flags: TFlag[]
+  // The LIVE read's own call: the model said worth_a_call on a photo it says shows the subject
+  // (CUL-3110). Set only where this run read the photo; never a column (buildFailureWrite sends
+  // named fields). rescueOverStoredCall reads it so a rebuild over a stored call keeps the
+  // photo's call leading instead of asking the stored row, which cannot know it.
+  modelEscalated?: boolean
 }
 
 // The escalation the catch should keep, or null. `computed` is the run's own post-floor
@@ -909,6 +1181,49 @@ export function buildRescueRead<TFlag extends string>(
   }
 }
 
+// The escalation a parsed photo read carries on its own, before any stored row is read
+// (CUL-2812), or null. The floor over the parse and the record's flags, and the words the
+// write loop would select for it: the same two functions, so the held read is the one a
+// finished read over no row would write. It is never a quiet verdict: a parse that does
+// not escalate returns null, and so does one whose escalation is the record's alone with
+// nothing from the photo, which the contextual rescue already carries. No partial-read
+// collapse is needed: only a quiet verdict collapses (shouldCollapsePartialRead).
+export function parsedEscalation<TAnalysis extends IncidentAnalysisBase, TFlag extends string>(
+  descriptor: Pick<IncidentDescriptor<TAnalysis, TFlag>, 'appearsToShowSubject'>,
+  copy: IncidentCopy<TFlag>,
+  params: { analysis: TAnalysis; petName: string; hasPhoto: boolean; contextualFlags: TFlag[] },
+): RescueRead<TFlag> | null {
+  const { analysis, petName, hasPhoto, contextualFlags } = params
+  const visualFlags = analysis.visual_flags ?? []
+  const showsSubject = descriptor.appearsToShowSubject(analysis)
+  const modelEscalated = showsSubject && analysis.recommendation === 'worth_a_call'
+  if (visualFlags.length === 0 && !modelEscalated) return null
+  const recommendation = applyEscalationFloor({
+    modelRecommendation: analysis.recommendation,
+    appearsToShowSubject: showsSubject,
+    hasPhoto,
+    visualFlags,
+    contextualFlags,
+  })
+  if (!isEscalationVerdict(recommendation)) return null
+  return {
+    recommendation,
+    read_text: selectReadText(copy, {
+      petName,
+      recommendation,
+      contextualFlags,
+      visualFlags,
+      modelReadText: analysis.read_text ?? null,
+      photoUnreadable: false,
+      hasPhoto,
+      modelEscalated,
+    }),
+    visual_flags: visualFlags,
+    contextual_flags: contextualFlags,
+    modelEscalated,
+  }
+}
+
 // The rescue's tier, under the key: the same map as every other write, from the verdict the
 // rescue carries (a computed read's tier, when it had one, is that same map's answer).
 export function withRescueTier<TFlag extends string>(
@@ -920,6 +1235,108 @@ export function withRescueTier<TFlag extends string>(
   return { ...rescue, tier: raisedTier(tierForVerdict(rescue.recommendation), rescue, minTier) }
 }
 
+// What a rescue says, in ranks: the louder of its two columns, read exactly as a stored row
+// is (effectiveTierRank). With the key off it carries no tier and ranks as its verdict does,
+// call today, so it can never outrank a call already on the row.
+export function rescueRank(rescue: Pick<RescueRead, 'recommendation' | 'tier'>): TierRank {
+  return effectiveTierRank(rescue)
+}
+
+// A rescue written over a stored CALL keeps what the photo read on that row found (CUL-2811).
+// A rescue built from the record alone carries no visual flags and only this run's contextual
+// flags; over a row with no finished read that loses nothing (it holds no finding), but over a
+// call, or a completed calm read that cached a red flag (CUL-2815), it would take "blood" off
+// the card's words and off the cached visual_flags every later floor-only raise leads with. So it is rebuilt the way the floor-only writer builds its own
+// write over a stored read (storedPhotoFinding): the cached visual flags are written back,
+// the stored contextual flags are kept, and the words lead with the photo finding.
+// A rescue that carries a photo finding of its own (this run read the photo) and was DECIDED
+// OVER THE ROW, in the write loop, is left as it is: those are the words for the photo the
+// owner now sees, as a finished read would write.
+// A photo finding HELD BEFORE ANY STORED ROW WAS READ (CUL-2812, step 6-hold) decided nothing
+// over this row, so it is added to what the row holds rather than written in its place: its
+// visual flags lead, the stored ones follow, the stored contextual flags are kept, and the
+// words are a template over both. Before the hold, a run that failed at those steps wrote
+// the record-only rescue, which kept the stored finding; the hold must not take it off.
+export function rescueOverStoredCall<TFlag extends string>(
+  descriptor: Pick<IncidentDescriptor<IncidentAnalysisBase, TFlag>, 'presentFlagsFromStructured'>,
+  copy: IncidentCopy<TFlag>,
+  rescue: RescueRead<TFlag>,
+  storedRow: StoredRow,
+  // heldBeforeRow: the rescue is step 6-hold's, not the write loop's. Required (C-37).
+  params: { petName: string; hasPhoto: boolean; heldBeforeRow: boolean },
+): RescueRead<TFlag> {
+  if (rescue.visual_flags.length > 0 && !params.heldBeforeRow) return rescue
+  if (rescue.visual_flags.length === 0 && rescue.contextual_flags.length === 0) return rescue
+  const { visualFlags, leadFlags, storedContextual, contextual } = storedPhotoFinding(descriptor, storedRow, storedRow, rescue.contextual_flags)
+  if (rescue.visual_flags.length > 0) {
+    const own = rescue.visual_flags
+    return {
+      ...rescue,
+      visual_flags: [...own, ...visualFlags.filter((f) => !own.includes(f))],
+      contextual_flags: contextual,
+      read_text: selectReadText(copy, {
+        petName: params.petName,
+        recommendation: 'worth_a_call',
+        contextualFlags: contextual,
+        visualFlags: [...own, ...leadFlags.filter((f) => !own.includes(f))],
+        // Never the model's words: they describe this photo alone, not both findings.
+        modelReadText: null,
+        photoUnreadable: false,
+        hasPhoto: params.hasPhoto,
+      }),
+    }
+  }
+  return {
+    ...rescue,
+    visual_flags: visualFlags,
+    contextual_flags: contextual,
+    read_text: selectReadText(copy, {
+      petName: params.petName,
+      recommendation: 'worth_a_call',
+      contextualFlags: contextual,
+      visualFlags: leadFlags,
+      modelReadText: null,
+      photoUnreadable: false,
+      hasPhoto: params.hasPhoto,
+      // This run's photo call (CUL-3110), or a stored call with no flag behind it, which was the
+      // model's own: either way the photo finding still leads.
+      modelEscalated: rescue.modelEscalated === true
+        || (!storedRow.edited_at && storedContextual.length === 0 && visualFlags.length === 0 && storedRow.recommendation === 'worth_a_call'),
+    }),
+  }
+}
+
+// The stored row holds a read that finished (CUL-2815): a call, whatever its status (CUL-2811,
+// a rescue's own call included), or a completed read OF THE PHOTOS THE EVENT HAS NOW. A rescue
+// over one keeps the row's status; over anything else (no row, a failed or pending one, a
+// completed read of a photo since replaced) it writes 'failed'. A completed read of a replaced
+// photo kept 'completed' would count that photo's colour and contents as this event's in the
+// vet report and the Signal, and the rescue's stamps would make it look current (adversarial
+// pass 1). `completedReadIsCurrent` is required for that reason (C-37).
+export function holdsFinishedRead(
+  existing: Pick<StoredAnalysis, 'recommendation' | 'status'> & { tier?: string | null } | null,
+  completedReadIsCurrent: boolean,
+): boolean {
+  if (!existing) return false
+  if (effectiveTierRank(existing) !== TIER_RANK.quiet) return true
+  return existing.status === 'completed' && completedReadIsCurrent
+}
+
+// Whether the stored row's read was of the photo set the event has now. The read's own key
+// (READ_PHOTO_SET_KEY in its payload, written under the tier key) decides when present; else
+// the row's photo_set_key stamp, which a capped write also advances, so it is the weaker
+// proof. No key, or no photo set now, proves nothing: false, and the row is treated as
+// unfinished, which is today's behaviour.
+export function completedReadIsCurrentFor(row: Record<string, unknown> | null, currentPhotoSetKey: string | null): boolean {
+  if (!row || currentPhotoSetKey === null) return false
+  const payload = row.ai_raw_payload
+  const readKey = payload && typeof payload === 'object' ? (payload as Record<string, unknown>)[READ_PHOTO_SET_KEY] : undefined
+  if (typeof readKey === 'string') return readKey === currentPhotoSetKey
+  // A key written as null says the read did not cover every photo: not current.
+  if (payload && typeof payload === 'object' && READ_PHOTO_SET_KEY in (payload as Record<string, unknown>)) return false
+  return typeof row.photo_set_key === 'string' && row.photo_set_key === currentPhotoSetKey
+}
+
 // `existing` is the row read AT THE MOMENT OF THIS DECISION, not at step 3b — see
 // the call site for why the difference matters. `existingReadFailed` says that read
 // itself errored, which is NOT the same as "no row": the caller cannot tell an empty
@@ -927,7 +1344,7 @@ export function withRescueTier<TFlag extends string>(
 // a missing retry button, so it fails CLOSED. `rescue` is required, not defaulted: a
 // default on a safety decision is that decision (C-37), and "no rescue" must be said.
 export function buildFailureWrite(params: {
-  existing: Pick<StoredAnalysis, 'recommendation' | 'presentFlags'> & { tier?: string | null; mayWait?: boolean | null } | null
+  existing: Pick<StoredAnalysis, 'recommendation' | 'presentFlags' | 'status'> & { tier?: string | null; mayWait?: boolean | null } | null
   existingReadFailed: boolean
   // The run was under the tier key (EN-3). Its error-only note then also takes back any leave to
   // wait: a row whose latest read hit a problem is not a settled read (CUL-1611). Required (C-37).
@@ -938,6 +1355,9 @@ export function buildFailureWrite(params: {
   // later non-raising floor run would clear it (adversarial pass on CUL-1509). Such a run
   // never writes the error-only shape; the row keeps what it holds. Required (C-37).
   floorOnly: boolean
+  // The stored completed read was of the photos the event has now (completedReadIsCurrentFor).
+  // Only then does a rescue over a calm row keep its status (CUL-2815). Required (C-37).
+  completedReadIsCurrent: boolean
   eventId: string
   petId: string | null
   incidentType: string | null
@@ -961,12 +1381,20 @@ export function buildFailureWrite(params: {
 
   // The louder of the two columns (lib/incidentTier.ts): with no tier on the row this is
   // exactly isEscalationVerdict(recommendation); a tier written under the key protects too.
-  if (params.existing && effectiveTierRank(params.existing) !== TIER_RANK.quiet) {
+  //
+  // A stored call stands over a failed run that worked out one no louder: a rescue there
+  // would only swap one escalation's words for another's. A STRICTLY LOUDER rescue is
+  // written (CUL-2811): a call now this run worked out, from the record floor's minTier say,
+  // must not be dropped because the row already says call today. That is the rule a
+  // finished read follows (holdsOver never holds a call over a call; keepLouderTier), and
+  // the rescue is the same read-fields-only shape it is over a quiet row, below.
+  const storedRank = params.existing ? effectiveTierRank(params.existing) : TIER_RANK.quiet
+  const rescueIsLouder = !!params.rescue && rescueRank(params.rescue) > storedRank
+  if (storedRank !== TIER_RANK.quiet && !rescueIsLouder) {
     // Record the error alongside for observability; leave status, recommendation
     // and read_text exactly as the record earned them. A later read that finishes
     // clears `error`: a louder or equal one via readFields (error: null), a calmer one
-    // through the hold (resolveReanalysisWrite, CUL-1509). A rescue would only swap one
-    // escalation's words for another's, so the stored one stands.
+    // through the hold (resolveReanalysisWrite, CUL-1509).
     return params.floorOnly ? { mode: 'skip' } : errorOnly(params)
   }
 
@@ -976,8 +1404,8 @@ export function buildFailureWrite(params: {
     // a fresh row's are null, which is right for a read that never finished.
     //
     // And the owner's hide goes (CUL-1323). This is the one failure shape that writes
-    // WORDS: an escalation over a row that held none, so words the owner has not seen.
-    // A hide they made on the calm read before it would otherwise stand over them, and
+    // WORDS: an escalation over a row that held none or a quieter one, so words the owner
+    // has not seen. A hide they made on the read before it would otherwise stand over them, and
     // "AI note hidden" would sit where the warning belongs.
     const rescue: FailureWrite & { mode: 'rescue' } = {
       mode: 'rescue',
@@ -993,8 +1421,18 @@ export function buildFailureWrite(params: {
         read_text: params.rescue.read_text,
         visual_flags: params.rescue.visual_flags,
         contextual_flags: params.rescue.contextual_flags,
-        status: 'failed',
-        error: params.message,
+        // Over a row that holds no finished read the latest read is all the row has, and it
+        // failed: 'failed', so the retry frame stands where nothing finished.
+        // Over a finished read, a stored call (CUL-2811) or a completed quiet read (CUL-2815),
+        // the row's status is left as it stands, as the note leaves it: a 'failed' written over
+        // a completed photo read would take that read's observations out of everything that
+        // counts assessed reads (the vet report's aggregates, the Signal's composition). The
+        // error is noted, and the phone discloses a call whose latest read hit a problem from
+        // it (heldCallDisclosureOf); a floor-only run notes none, because it read no photo
+        // (CUL-1509).
+        ...(!holdsFinishedRead(params.existing, params.completedReadIsCurrent)
+          ? { status: 'failed', error: params.message }
+          : params.floorOnly ? {} : { error: params.message }),
         dismissed_at: null,
       },
     }
@@ -1262,15 +1700,26 @@ async function blobToImagePart(blob: Blob): Promise<ImagePart> {
 // transient.
 // Exported for the AC-13 test (B-228 A8): a fixture asserts that with forceTransform the
 // ONLY storage access is the stripping transform — no raw-original download path exists.
+//
+// `shape` (CUL-1456): the exact key a photo of this pet may have, `{petId}/{folder}/{uuid}.{ext}`
+// for the VERIFIED pet. A key of any other shape is never sent to Storage (a `..` or
+// `%2e%2e` segment would otherwise walk the service role into another account's folder); it
+// returns null, so the run takes the honest photoUnreadable degrade and the contextual flags,
+// which never read the photo, still escalate.
 export async function fetchUsableImageBlob(
   adminClient: SupabaseClient,
   path: string,
+  shape: KeyShape,
   functionName: string,
   forceTransform = false,
 ): Promise<Blob | null> {
-  const bucket = adminClient.storage.from('nyx-event-attachments')
+  const bucket = 'nyx-event-attachments'
+  if (!isStorageKey(path, shape)) {
+    console.warn(`${functionName}: photo key refused (${storageKeyRefusal(path, shape)})`)
+    return null
+  }
   if (!forceTransform) {
-    const { data, error } = await bucket.download(path)
+    const { data, error } = await checkedDownload(adminClient, bucket, path, shape)
     if (error || !data) throw new Error(`Storage download failed for ${path}: ${error?.message ?? 'no data'}`)
     if (data.size > 0 && data.size <= MAX_CLAUDE_IMAGE_BYTES) return data
     // Oversized (or zero-byte): fall through to the server-side downscale below.
@@ -1278,7 +1727,7 @@ export async function fetchUsableImageBlob(
 
   // Transform-only fetch — the ONLY download when forceTransform is set (so there is no
   // raw-original access path at all; AC-13), and the oversized fallback otherwise.
-  const { data: resized, error: resizeErr } = await bucket.download(path, {
+  const { data: resized, error: resizeErr } = await checkedDownload(adminClient, bucket, path, shape, {
     transform: { width: DOWNSCALE_EDGE_PX, height: DOWNSCALE_EDGE_PX, resize: 'contain' },
   })
   if (resizeErr || !resized) {
@@ -1377,6 +1826,17 @@ export interface IncidentDescriptor<TAnalysis extends IncidentAnalysisBase, TFla
   // these, so presentFlagsFromStructured must read nothing else (each descriptor's
   // suite pins that).
   redFlagColumns: readonly string[]
+  // Optional: the columns that only DESCRIBE a red-flag column (which blood, what object), by
+  // the red-flag column they describe. They travel with it in the presence write (CUL-2808): a
+  // present finding written alone would stand beside an older read's description of something
+  // else (a stored "hairball" note under this run's string). Never a red flag themselves, and
+  // never read by presentFlagsFromStructured.
+  redFlagCompanions?: Readonly<Record<string, readonly string[]>>
+  // The values of each red-flag column that presentFlagsFromStructured reads as PRESENT, by
+  // column. The presence write puts a finding only on a row whose column holds none of them,
+  // and the database checks that in the write (CUL-2808). Required: every red-flag column has
+  // an entry, and each descriptor's suite pins the list against presentFlagsFromStructured.
+  redFlagPresentValues: Readonly<Record<string, readonly string[]>>
   // Optional (EN-7): further stored columns step 3b selects for a ContextualRun.afterRead to
   // read (stool's owner-editable consistency). Never read by the red-flag derivation.
   afterReadColumns?: readonly string[]
@@ -1533,6 +1993,8 @@ export async function writeFloorOverStoredRead<TAnalysis extends IncidentAnalysi
     copy: IncidentCopy<TFlag>
     minTier: FloorTier | undefined
     existing: StoredRow
+    // The same read, again: what a write that missed decides over next (CUL-2773).
+    reread: () => Promise<StoredRow | null>
     stamps: IncidentStamps
     // What "may wait" reads about the record (CUL-1628). Reached only under EN-4 + EN-3.
     mayWait: { userClient: SupabaseClient; ownerId: string | null; species: string; occurredAt: string; nowMs: number }
@@ -1541,82 +2003,99 @@ export async function writeFloorOverStoredRead<TAnalysis extends IncidentAnalysi
   const nothing = () => Response.json({ success: true, skipped: 'nothing_raised' }, { headers: CORS_HEADERS })
   if (p.contextualFlags.length === 0) return nothing()
 
-  // The two cached columns this run keeps: what the photo showed, and the flags already on
-  // the row (a floor-only run never takes a flag off the record).
-  const { data: cached, error: cachedErr } = await adminClient
-    .from('event_ai_analysis')
-    .select('visual_flags, contextual_flags')
-    .eq('event_id', p.eventId)
-    .eq('pet_id', p.petId)
-    .maybeSingle<{ visual_flags: string[] | null; contextual_flags: string[] | null }>()
-  if (cachedErr || !cached) throw new Error(`Floor read of the stored flags failed${cachedErr ? `: ${cachedErr.message}` : ''}`)
-  const { visualFlags, leadFlags, storedContextual, contextual } = storedPhotoFinding(descriptor, p.existing, cached, p.contextualFlags)
+  // Decided over the stored row and held to its version (CUL-2773, RowVersion): the reads
+  // below sit between the caller's read of `existing` and the write, so a sibling's louder
+  // read or an owner's edit can land inside them. A miss re-reads and decides again.
+  let existing = p.existing
+  let writtenTier: IncidentTier
+  for (let attempt = 1; ; attempt++) {
+    // The two cached columns this run keeps: what the photo showed, and the flags already on
+    // the row (a floor-only run never takes a flag off the record).
+    const { data: cached, error: cachedErr } = await adminClient
+      .from('event_ai_analysis')
+      .select('visual_flags, contextual_flags')
+      .eq('event_id', p.eventId)
+      .eq('pet_id', p.petId)
+      .maybeSingle<{ visual_flags: string[] | null; contextual_flags: string[] | null }>()
+    if (cachedErr || !cached) throw new Error(`Floor read of the stored flags failed${cachedErr ? `: ${cachedErr.message}` : ''}`)
+    const { visualFlags, leadFlags, storedContextual, contextual } = storedPhotoFinding(descriptor, existing, cached, p.contextualFlags)
 
-  const next = raisedTier(tierForVerdict('worth_a_call'), { recommendation: 'worth_a_call', contextual_flags: contextual }, p.minTier)
-  const addsFlag = contextual.length > storedContextual.length
-  if (tierRank(next) <= effectiveTierRank(p.existing) && !addsFlag) return nothing()
+    const next = raisedTier(tierForVerdict('worth_a_call'), { recommendation: 'worth_a_call', contextual_flags: contextual }, p.minTier)
+    const addsFlag = contextual.length > storedContextual.length
+    if (tierRank(next) <= effectiveTierRank(existing) && !addsFlag) return nothing()
 
-  const baseReadFields: AnalysisReadFields<TFlag> = {
-    recommendation: 'worth_a_call',
-    tier: next,
-    read_text: selectReadText(p.copy, {
-      petName: p.petName,
+    const baseReadFields: AnalysisReadFields<TFlag> = {
       recommendation: 'worth_a_call',
-      contextualFlags: contextual,
-      visualFlags: leadFlags,
-      modelReadText: null,
-      photoUnreadable: false,
+      tier: next,
+      read_text: selectReadText(p.copy, {
+        petName: p.petName,
+        recommendation: 'worth_a_call',
+        contextualFlags: contextual,
+        visualFlags: leadFlags,
+        modelReadText: null,
+        photoUnreadable: false,
+        hasPhoto: true,
+        // A stored call with no flag behind it was the model's own: the photo finding still leads.
+        modelEscalated: !existing.edited_at && storedContextual.length === 0 && visualFlags.length === 0 && existing.recommendation === 'worth_a_call',
+      }),
+      visual_flags: visualFlags,
+      contextual_flags: contextual,
+      status: 'completed',
+      error: null,
+    }
+    // "May wait" over the photo read already on the row: this run read no photo, so the row's own
+    // payload, flags and columns are the photo evidence, and a row with no payload showing the
+    // subject is an unread photo (storedRowInput).
+    const mayWaitInput = (record: MayWaitRecord | null): MayWaitInput => storedRowInput({
+      row: existing,
+      incidentType: p.incidentType,
       hasPhoto: true,
-      // A stored call with no flag behind it was the model's own: the photo finding still leads.
-      modelEscalated: !p.existing.edited_at && storedContextual.length === 0 && visualFlags.length === 0 && p.existing.recommendation === 'worth_a_call',
-    }),
-    visual_flags: visualFlags,
-    contextual_flags: contextual,
-    status: 'completed',
-    error: null,
+      photoSetKey: p.stamps.photoSetKey,
+      floorOn: true,
+      record,
+      write: { tier: next, contextualFlags: contextual, visualFlags, status: 'completed' },
+    })
+    const readFields = withMayWait(
+      baseReadFields,
+      await decideMayWait(mayWaitInput, () => readMayWaitRecord(p.mayWait.userClient, {
+        petId: p.petId, ownerId: p.mayWait.ownerId, eventId: p.eventId, anchorAt: p.mayWait.occurredAt, species: p.mayWait.species, nowMs: p.mayWait.nowMs,
+      })),
+      existing.may_wait,
+    )
+    const stored = snapshotStoredAnalysis(descriptor, existing)
+    const writeBack = resolveReanalysisWrite({
+      stored,
+      eventId: p.eventId,
+      petId: p.petId,
+      // A floor-only run reads no photo, so it never clears a photo read's error.
+      readComplete: false,
+      incidentType: p.incidentType,
+      structuredValues: {},
+      nextPresentFlags: stored?.presentFlags ?? [],
+      readFields,
+      readFieldsOnly: true,
+      // Unreachable (this write always escalates, so it never holds); said rather than defaulted.
+      holdLowersMayWaitTo: null,
+    })
+    if (writeBack.mode === 'hold') return nothing() // unreachable: this write always escalates
+    const wrote = await applyAnalysisWriteBack(adminClient, { eventId: p.eventId, petId: p.petId }, writeBack, p.stamps, rowVersionOf(existing))
+    if (wrote.error) throw new Error(`DB write failed: ${wrote.error}`)
+    if (!wrote.missed) {
+      writtenTier = (writeBack.values.tier as IncidentTier | undefined) ?? next
+      break
+    }
+    if (attempt >= WRITE_ATTEMPTS) throw new Error('DB write failed: the stored row kept changing under this read')
+    console.info(`${descriptor.functionName}: the stored row changed before the write; deciding again (CUL-2773)`)
+    const again = await p.reread()
+    // The photo read this run floors over is gone, or is no longer this event's (CUL-1203).
+    if (!again || !analysisRowMatchesEvent(again, p.petId)) throw new Error('Analysis row does not belong to this event')
+    existing = again
   }
-  // "May wait" over the photo read already on the row: this run read no photo, so the row's own
-  // payload, flags and columns are the photo evidence, and a row with no payload showing the
-  // subject is an unread photo (storedRowInput).
-  const mayWaitInput = (record: MayWaitRecord | null): MayWaitInput => storedRowInput({
-    row: p.existing,
-    incidentType: p.incidentType,
-    hasPhoto: true,
-    photoSetKey: p.stamps.photoSetKey,
-    floorOn: true,
-    record,
-    write: { tier: next, contextualFlags: contextual, visualFlags, status: 'completed' },
-  })
-  const readFields = withMayWait(
-    baseReadFields,
-    await decideMayWait(mayWaitInput, () => readMayWaitRecord(p.mayWait.userClient, {
-      petId: p.petId, ownerId: p.mayWait.ownerId, eventId: p.eventId, anchorAt: p.mayWait.occurredAt, species: p.mayWait.species, nowMs: p.mayWait.nowMs,
-    })),
-    p.existing.may_wait,
-  )
-  const stored = snapshotStoredAnalysis(descriptor, p.existing)
-  const writeBack = resolveReanalysisWrite({
-    stored,
-    eventId: p.eventId,
-    petId: p.petId,
-    // A floor-only run reads no photo, so it never clears a photo read's error.
-    readComplete: false,
-    incidentType: p.incidentType,
-    structuredValues: {},
-    nextPresentFlags: stored?.presentFlags ?? [],
-    readFields,
-    readFieldsOnly: true,
-    // Unreachable (this write always escalates, so it never holds); said rather than defaulted.
-    holdLowersMayWaitTo: null,
-  })
-  if (writeBack.mode === 'hold') return nothing() // unreachable: this write always escalates
-  const { error } = await applyAnalysisWriteBack(adminClient, { eventId: p.eventId, petId: p.petId }, writeBack, p.stamps)
-  if (error) throw new Error(`DB write failed: ${error}`)
   await revalidateMayWait(p.mayWait.userClient, adminClient, {
     petId: p.petId, ownerId: p.mayWait.ownerId, species: p.mayWait.species, anchorAt: p.mayWait.occurredAt, excludeEventId: p.eventId, nowMs: p.mayWait.nowMs,
   })
   return Response.json(
-    { success: true, floor: true, recommendation: 'worth_a_call', tier: writeBack.values.tier ?? next },
+    { success: true, floor: true, recommendation: 'worth_a_call', tier: writtenTier },
     { headers: CORS_HEADERS },
   )
 }
@@ -1771,6 +2250,14 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
   let contextualFlagsForFailure: TFlag[] = []
   let copyForFailure: IncidentCopy<TFlag> = descriptor.copy
   let computedRead: RescueRead<TFlag> | null = null
+  // Whether `computedRead` is step 6-hold's (worked out before any stored row was read) and
+  // not the write loop's own (CUL-2812). The catch adds a held read to a stored call's
+  // finding instead of writing it in its place (rescueOverStoredCall).
+  let computedReadIsHeld = false
+  // The red-flag columns this run's photo read found present, for the catch's presence write
+  // (CUL-2808). Empty until a photo read stands, and after a read that found none. Set as
+  // soon as the parse stands, before any later step can throw (CUL-2812, step 6-hold).
+  let presentColumnsForFailure: PresentRedFlagColumns | null = null
   // The stamps this run's words carry (engineStamps.ts). Out here for the same reason as
   // the rescue's inputs: the catch's rescue writes words, so it writes their stamps.
   let stampsForFailure: IncidentStamps | null = null
@@ -1786,12 +2273,13 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
   // between them takes 10-60s and a sibling run (Ask's A8 read holds no analysis-
   // chain claim) or an owner edit can land inside it. A read error throws (CUL-817).
   // pet_id: every decision on the row first checks it is this event's (CUL-1203).
+  // updated_at: the version every write-back is held to (CUL-2773, rowVersionOf).
   // dismissed_at: a hold clears the owner's hide, so it has to know one is there (CUL-1323).
   // tier: every guard reads the louder of it and `recommendation` (EN-3, lib/incidentTier.ts).
   // may_wait and the columns its rule reads (CUL-1628): the stored FALSE is kept, and the stored
   // flags, payload and colour are evidence about this incident's photo (incidentMayWait.ts).
   const storedColumns = [...new Set([
-    'id', 'pet_id', 'edited_at', 'status', 'recommendation', 'tier', 'dismissed_at', 'error',
+    'id', 'pet_id', 'updated_at', 'edited_at', 'status', 'recommendation', 'tier', 'dismissed_at', 'error',
     ...descriptor.redFlagColumns, ...(descriptor.afterReadColumns ?? []),
     ...MAY_WAIT_ANALYSIS_COLUMNS.filter((c) => c !== 'event_id' && c !== 'incident_type'),
   ])].join(', ')
@@ -1878,6 +2366,9 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       .order('sort_order', { ascending: true })
 
     const photoPaths = (attachments ?? []).map((a) => a.storage_path as string)
+    // The one key shape a photo of this pet may have (CUL-1456): the pet the ownership-scoped
+    // read at step 1 returned, never a body value.
+    const photoShape = eventPhotoShape(petId)
     const hasPhoto = photoPaths.length > 0
     hasPhotoForFailure = hasPhoto
 
@@ -1924,7 +2415,7 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
     //     catch then keeps the contextual flags just computed (CUL-815).
     const existing = await readStoredRow()
     // CUL-1203: a row filed under another pet is not this event's read, and every
-    // decision below (humanEdited, existingRealAnalysis) would otherwise be taken
+    // decision below (existingRealAnalysis, the capped write) would otherwise be taken
     // on a stranger's row. Refused here, before the usage counter and before any
     // write — a direct return, so the catch's failure write never runs over it.
     // The client maps any non-2xx to its calm retry line; nothing new is shown.
@@ -1946,12 +2437,11 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
         return Response.json({ success: true, skipped: 'photo_read_pending' }, { headers: CORS_HEADERS })
       }
       return await writeFloorOverStoredRead(descriptor, adminClient, {
-        eventId, petId, incidentType, petName, contextualFlags, copy, minTier, existing, stamps,
+        eventId, petId, incidentType, petName, contextualFlags, copy, minTier, existing, reread: readStoredRow, stamps,
         mayWait: { userClient, ownerId, species, occurredAt, nowMs: Date.now() },
       })
     }
 
-    const humanEdited = !!existing?.edited_at
     // A row holding an escalation is a real analysis whatever its STATUS says
     // (CUL-812; any escalation since CUL-1277) — `isRealAnalysis` carries the why.
     const existingRealAnalysis = isRealAnalysis(existing)
@@ -2009,58 +2499,67 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       if (contextualFlags.length > 0) {
         // Escalation survives the cap → write a COMPLETED escalation row. CRITICAL
         // never-clobber guard (B-028; caught by adversarial + code review 2026-07-14):
-        // this write carries analysis=null (no model ran), so a FULL upsert would null
-        // the per-type structured clinical fields. A prior REAL analysis's facts must
-        // survive untouched — so we route through update-read-fields-only whenever the
-        // row is already a real analysis (humanEdited OR completed/uncertain), exactly
-        // the protection the no-flags branch below gives via existingRealAnalysis.
-        // Only a truly-fresh row (no prior real analysis) takes the full upsert, where
-        // null structured fields are correct (there is nothing to preserve — same as a
-        // photo-less escalation).
-        // Widened to ANY existing row (CUL-532's class, adversarial pass on PR-04b): a
-        // 'failed' or 'pending' row is not a "real analysis" but can still hold a prior
-        // read's fresh red blood (a 529 flips status and nothing else). This write has
-        // no structured data of its own to contribute, so an existing row has nothing
-        // for it to overwrite and everything for it to lose.
-        const preserveStructured = humanEdited || existingRealAnalysis || existing !== null
-        // What the photo already showed stays on the card (CUL-552 PR 2, adversarial pass):
-        // with the owner's decline this branch is every withdrawn owner's re-read, and writing
-        // `visual_flags: []` here replaced "fresh blood" with the context-only sentence.
-        const kept = storedPhotoFinding(descriptor, existing, existing, contextualFlags)
-        const readText = selectReadText(copy, {
-          petName,
-          recommendation: cappedRec, // worth_a_call
-          contextualFlags: kept.contextual,
-          visualFlags: kept.leadFlags,
-          modelReadText: null,
-          photoUnreadable: false,
-          hasPhoto,
-          // A stored call with no flag behind it was the model's own: the photo finding still leads.
-          modelEscalated: !!existing && !existing.edited_at && kept.storedContextual.length === 0 && kept.visualFlags.length === 0 && existing.recommendation === 'worth_a_call',
-        })
-        // A capped run read no photo, so it never carries leave to wait (CUL-1611: a settled read).
-        const readFields: AnalysisReadFields<TFlag> = withMayWait(tieredReadFields({
-          recommendation: cappedRec,
-          read_text: readText,
-          visual_flags: kept.visualFlags,
-          contextual_flags: kept.contextual,
-          status: 'completed',
-          error: null,
-        }, tiersOn, minTier), null, existing?.may_wait)
-        // Under the tier key a capped call never steps a louder stored call down (spec §1,
-        // the PR-04b note): it keeps the stored tier, from the step-3b row, because this branch
-        // makes no vision call and so has no window for a sibling to land in.
-        const readFieldsKept = keepLouderTier(snapshotStoredAnalysis(descriptor, existing), readFields)
-        const writeBack = buildAnalysisWriteBack({
-          humanEdited: preserveStructured,
-          eventId,
-          petId,
-          incidentType,
-          structuredValues: descriptor.buildStructuredValues(null),
-          readFields: readFieldsKept,
-        })
-        const { error: writeError } = await applyAnalysisWriteBack(adminClient, { eventId, petId }, writeBack, stamps)
-        if (writeError) throw new Error(`DB write failed: ${writeError}`)
+        // this write carries analysis=null (no model ran), so a FULL write would null
+        // the per-type structured clinical fields. So ANY existing row takes the
+        // read-fields-only update (CUL-532's class, adversarial pass on PR-04b): an
+        // edited or completed row holds facts that must survive, and a 'failed' or
+        // 'pending' row can still hold a prior read's fresh red blood (a 529 flips
+        // status and nothing else). This write has no structured data of its own to
+        // contribute, so an existing row has nothing for it to overwrite and everything
+        // for it to lose. Only a row that is not there takes the full write, where null
+        // structured fields are correct (same as a photo-less escalation).
+        // Decided over a row and held to its version, like step 9 (CUL-2773, RowVersion): the
+        // consent and gate reads above sit between step 3b's read and this write, so an owner's
+        // edit or a sibling's read can land inside them. A miss re-reads and decides again.
+        let capRow = existing
+        for (let attempt = 1; ; attempt++) {
+          const row = capRow
+          const preserveStructured = row !== null
+          // What the photo already showed stays on the card (CUL-552 PR 2, adversarial pass):
+          // with the owner's decline this branch is every withdrawn owner's re-read, and writing
+          // `visual_flags: []` here replaced "fresh blood" with the context-only sentence.
+          const kept = storedPhotoFinding(descriptor, row, row, contextualFlags)
+          const readText = selectReadText(copy, {
+            petName,
+            recommendation: cappedRec, // worth_a_call
+            contextualFlags: kept.contextual,
+            visualFlags: kept.leadFlags,
+            modelReadText: null,
+            photoUnreadable: false,
+            hasPhoto,
+            // A stored call with no flag behind it was the model's own: the photo finding still leads.
+            modelEscalated: !!row && !row.edited_at && kept.storedContextual.length === 0 && kept.visualFlags.length === 0 && row.recommendation === 'worth_a_call',
+          })
+          // A capped run read no photo, so it never carries leave to wait (CUL-1611: a settled read).
+          const readFields: AnalysisReadFields<TFlag> = withMayWait(tieredReadFields({
+            recommendation: cappedRec,
+            read_text: readText,
+            visual_flags: kept.visualFlags,
+            contextual_flags: kept.contextual,
+            status: 'completed',
+            error: null,
+          }, tiersOn, minTier), null, row?.may_wait)
+          // Under the tier key a capped call never steps a louder stored call down (spec §1,
+          // the PR-04b note): it keeps the stored tier of the row this write is held to.
+          const readFieldsKept = keepLouderTier(snapshotStoredAnalysis(descriptor, row), readFields)
+          const writeBack = buildAnalysisWriteBack({
+            humanEdited: preserveStructured,
+            eventId,
+            petId,
+            incidentType,
+            structuredValues: descriptor.buildStructuredValues(null),
+            readFields: readFieldsKept,
+          })
+          const wrote = await applyAnalysisWriteBack(adminClient, { eventId, petId }, writeBack, stamps, rowVersionOf(row))
+          if (wrote.error) throw new Error(`DB write failed: ${wrote.error}`)
+          if (!wrote.missed) break
+          if (attempt >= WRITE_ATTEMPTS) throw new Error('DB write failed: the stored row kept changing under this read')
+          console.info(`${descriptor.functionName}: the stored row changed before the write; deciding again (CUL-2773)`)
+          capRow = await readStoredRow()
+          if (!analysisRowMatchesEvent(capRow, petId)) {
+            throw new Error('Analysis row does not belong to this event')
+          }
+        }
         await revalidateNeighbours()
       } else if (!existingRealAnalysis) {
         // No escalation AND no prior real analysis to protect → record the cap /
@@ -2068,14 +2567,45 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
         // No recommendation, no read, no flags — nothing reassuring is written. A
         // pre-existing completed/edited analysis is left UNTOUCHED (the cap must
         // never downgrade a real read).
+        // Held to the row it was decided on, like every other write here (CUL-2773): a
+        // sibling's read or an owner's edit can land during the consent and gate reads
+        // above, and the state must not be written over a row that became a real analysis
+        // meanwhile. Over no row it is insert-only; over a row it is held to its version.
+        // A miss re-reads and asks the same question of the row that is there now.
         const status = gatedStatus(gate)
-        const { error: writeError } = await adminClient
-          .from('event_ai_analysis')
-          .upsert(
-            { event_id: eventId, pet_id: petId, incident_type: incidentType, status, error: null },
-            { onConflict: 'event_id' },
-          )
-        if (writeError) throw new Error(`DB write failed: ${writeError.message}`)
+        let stateRow = existing
+        for (let attempt = 1; ; attempt++) {
+          if (isRealAnalysis(stateRow)) break
+          const version = rowVersionOf(stateRow)
+          const { data: stated, error: writeError } = version === null
+            ? await adminClient
+              .from('event_ai_analysis')
+              .upsert(
+                { event_id: eventId, pet_id: petId, incident_type: incidentType, status, error: null },
+                { onConflict: 'event_id', ignoreDuplicates: true },
+              )
+              .select('id')
+            : await adminClient
+              .from('event_ai_analysis')
+              .update({ incident_type: incidentType, status, error: null })
+              .eq('event_id', eventId)
+              .eq('pet_id', petId)
+              .eq('updated_at', version.updatedAt)
+              .select('id')
+          if (writeError) throw new Error(`DB write failed: ${writeError.message}`)
+          if (stated && stated.length > 0) break
+          // The state is a courtesy to the screen, never a finding: a row that keeps
+          // moving keeps whatever its newer writers gave it.
+          if (attempt >= WRITE_ATTEMPTS) {
+            console.warn(`${descriptor.functionName}: the stored row kept changing; the ${status} state was not written`)
+            break
+          }
+          console.info(`${descriptor.functionName}: the stored row changed before the write; deciding again (CUL-2773)`)
+          stateRow = await readStoredRow()
+          if (!analysisRowMatchesEvent(stateRow, petId)) {
+            throw new Error('Analysis row does not belong to this event')
+          }
+        }
       }
       // else: capped/disabled, no new flags, but a real analysis already exists →
       // leave it exactly as-is (success, no write), save one column: a stored TRUE beside a
@@ -2121,7 +2651,7 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       // any encoding.
       const fetched = await Promise.all(
         photoPaths.slice(0, MAX_PHOTOS_PER_ANALYSIS).map((path) =>
-          fetchUsableImageBlob(adminClient, path, descriptor.functionName, forceTransform)
+          fetchUsableImageBlob(adminClient, path, photoShape, descriptor.functionName, forceTransform)
         ),
       )
       const usableBlobs = fetched.filter((b): b is Blob => b !== null)
@@ -2149,6 +2679,30 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
         }
       }
     }
+
+    // 6-hold. What the photo itself showed, kept for the catch the moment the parse stands
+    //     (CUL-2812). Every step from here to the write can throw: the fresh stored-row read
+    //     (by design, CUL-817), a row that turned into another pet's, the record's late pass,
+    //     a descriptor's second look, the may-wait read. Before this the catch learned of the
+    //     photo's finding only inside the write loop, so any of those throws left the plain
+    //     failed state over a photo that showed blood. One rule for all of them: the finding
+    //     is held before the step runs.
+    //     Presence only, from the parse and the record's flags, with no stored row: the
+    //     present red-flag columns, and the read the floor gives when it ESCALATES. A read
+    //     that does not escalate is not held (absence is never carried, buildRescueRead), so
+    //     this can never put a calm verdict on a failed run. The write loop replaces both
+    //     with its own once it has decided over the row.
+    // `flags`: the record's flags the held read stands beside (a missed attempt passes its own).
+    const holdPhotoFinding = (flags: TFlag[] = contextualFlags): void => {
+      if (!analysis) return
+      // Both worked out before either is handed over, so a throw here hands over neither.
+      const present = presentRedFlagColumns(descriptor, descriptor.buildStructuredValues(analysis))
+      const held = parsedEscalation(descriptor, copy, { analysis, petName, hasPhoto, contextualFlags: flags })
+      presentColumnsForFailure = present
+      computedRead = held ? withRescueTier(held, tiersOn, minTier) : null
+      computedReadIsHeld = true
+    }
+    holdPhotoFinding()
 
     // 6a. The FRESH read of the stored row step 9 decides on (see readStoredRow for why the
     //     vision call's window matters). Read here, straight after that call, so the post-read
@@ -2184,183 +2738,250 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
         contextualFlagsForFailure = contextualFlags
         copyForFailure = copy
         minTierForFailure = minTier
+        // The held finding takes the late flags and tier too: raise-only, like the pass.
+        holdPhotoFinding()
       }
     }
 
-    // 6b. The flags' second look, once the photo is read (EN-7; ContextualRun.afterRead).
-    //     Only on a COMPLETE read: every photo on the event reached the model and a parsed
-    //     analysis came back. Anything less keeps every flag step 3 computed. The rescue
-    //     takes the merged run, so a write that fails after this point keeps its result.
     const completeRead = analysis !== null && photoPaths.length > 0 && usableReadCount === photoPaths.length
-    if (contextRun.afterRead && completeRead) {
-      const merged = mergeAfterRead(
-        { flags: contextualFlags, copy, withdrawable: photoPaths.length === 1 ? contextRun.withdrawable : [] },
-        contextRun.afterRead(analysis, freshRow),
-      )
-      contextualFlags = merged.flags
-      copy = merged.copy
+
+    // Steps 6b to 9 run as ONE decision, held to the row it was made on (CUL-2773,
+    // RowVersion). The fresh read is some awaits old by the time the write goes out (the
+    // may-wait record read is one), and an owner's edit or a sibling run can commit inside
+    // them. So the write names the version it decided over; if the row has moved it writes
+    // nothing, and the run reads the row again and decides again, from the flags' second
+    // look onward: an edit that landed now is seen by that look (an owner's "watery" keeps
+    // the call a formed-stool read would withdraw), takes the read-fields-only branch (the
+    // owner's values and edited_at stand), and an escalation that landed now holds. A row
+    // that keeps moving ends the run in the catch, which writes no structured column.
+    //
+    // Every attempt starts from the same three inputs, none of which an attempt changes:
+    // the flags and words the RECORD gave (steps 3 and 6a'), and the model's parse.
+    const recordFlags = contextualFlags
+    const recordCopy = copy
+    const parsed = analysis
+    let decidedRow = freshRow
+    for (let attempt = 1; ; attempt++) {
+      const row = decidedRow
+      let contextualFlags = recordFlags
+      let copy = recordCopy
+      // A copy: step 8b gates `description` in place, and an attempt must not inherit the
+      // last one's gate.
+      let analysis: TAnalysis | null = parsed ? { ...parsed } : null
+
+      // 6b. The flags' second look, once the photo is read (EN-7; ContextualRun.afterRead).
+      //     Only on a COMPLETE read: every photo on the event reached the model and a parsed
+      //     analysis came back. Anything less keeps every flag step 3 computed. The rescue
+      //     takes the merged run, so a write that fails after this point keeps its result.
+      if (contextRun.afterRead && completeRead) {
+        const merged = mergeAfterRead(
+          { flags: contextualFlags, copy, withdrawable: photoPaths.length === 1 ? contextRun.withdrawable : [] },
+          contextRun.afterRead(analysis, row),
+        )
+        contextualFlags = merged.flags
+        copy = merged.copy
+      }
+      // The rescue takes this attempt's flags and words, so a write that FAILS after this
+      // point keeps what was decided over the row. A write that MISSES gives them back
+      // (below): the row has moved, so a withdrawal decided over it is no longer known true.
       contextualFlagsForFailure = contextualFlags
       copyForFailure = copy
-    }
 
-    // 7. Escalation floor (contextual flags from step 3 + the model's visual flags).
-    let visualFlags = analysis?.visual_flags ?? []
-    let recommendation = applyEscalationFloor({
-      modelRecommendation: analysis?.recommendation ?? 'not_enough_to_say',
-      appearsToShowSubject: analysis ? descriptor.appearsToShowSubject(analysis) : false,
-      hasPhoto,
-      visualFlags,
-      contextualFlags,
-    })
+      // 7. Escalation floor (contextual flags from step 3 + the model's visual flags).
+      let visualFlags = analysis?.visual_flags ?? []
+      let recommendation = applyEscalationFloor({
+        modelRecommendation: analysis?.recommendation ?? 'not_enough_to_say',
+        appearsToShowSubject: analysis ? descriptor.appearsToShowSubject(analysis) : false,
+        hasPhoto,
+        visualFlags,
+        contextualFlags,
+      })
 
-    // 7b. Partial-read honesty (B-203 / CUL-298). If we could not read EVERY photo on
-    //     the event and the photos we DID read did not escalate, we refuse to stand
-    //     behind the benign result: an unseen frame could hold the red flag the
-    //     readable ones lack, so a 'monitor' here would be a reassurance-on-absence,
-    //     and its structured fields ("Blood: none visible", from a partial view) would
-    //     carry that onto the card and the vet report. Collapse to the fully-unread
-    //     shape — drop the analysis so the structured observations vanish (step 9's
-    //     buildStructuredValues(null)) and the verdict + read become the honest
-    //     not_enough_to_say. Any escalation already reached (worth_a_call — a visual
-    //     flag the photos surfaced, the model's own call, or a contextual flag
-    //     computed from the record) is always kept: the floor at step 7 runs FIRST, so
-    //     presence has already escalated before this guard inspects the verdict.
-    const partialReadCollapsed = shouldCollapsePartialRead({ usableCount: usableReadCount, totalCount: photoPaths.length, recommendation })
-    if (partialReadCollapsed) {
-      analysis = null
-      visualFlags = []
-      recommendation = 'not_enough_to_say'
-    }
+      // 7b. Partial-read honesty (B-203 / CUL-298). If we could not read EVERY photo on
+      //     the event and the photos we DID read did not escalate, we refuse to stand
+      //     behind the benign result: an unseen frame could hold the red flag the
+      //     readable ones lack, so a 'monitor' here would be a reassurance-on-absence,
+      //     and its structured fields ("Blood: none visible", from a partial view) would
+      //     carry that onto the card and the vet report. Collapse to the fully-unread
+      //     shape — drop the analysis so the structured observations vanish (step 9's
+      //     buildStructuredValues(null)) and the verdict + read become the honest
+      //     not_enough_to_say. Any escalation already reached (worth_a_call — a visual
+      //     flag the photos surfaced, the model's own call, or a contextual flag
+      //     computed from the record) is always kept: the floor at step 7 runs FIRST, so
+      //     presence has already escalated before this guard inspects the verdict.
+      const partialReadCollapsed = shouldCollapsePartialRead({ usableCount: usableReadCount, totalCount: photoPaths.length, recommendation })
+      if (partialReadCollapsed) {
+        analysis = null
+        visualFlags = []
+        recommendation = 'not_enough_to_say'
+      }
 
-    // 8. Read text — the load-bearing never-reassure selection (B-060), pure + tested.
-    // The model's free text reaches the owner ONLY on the worth_a_call (visual-flag)
-    // escalation path; the monitor / no-flag path is a deterministic template, so a
-    // single sample can never assert an all-clear (the n=1 invariant, made structural
-    // after a denylist proved too leaky to be the net — adversarial review 2026-06-24).
-    const readText = selectReadText(copy, {
-      petName,
-      recommendation,
-      contextualFlags,
-      visualFlags,
-      modelReadText: analysis?.read_text ?? null,
-      photoUnreadable,
-      hasPhoto,
+      // 8. Read text — the load-bearing never-reassure selection (B-060), pure + tested.
+      // The model's free text reaches the owner ONLY on the worth_a_call (visual-flag)
+      // escalation path; the monitor / no-flag path is a deterministic template, so a
+      // single sample can never assert an all-clear (the n=1 invariant, made structural
+      // after a denylist proved too leaky to be the net — adversarial review 2026-06-24).
       // The model's own call counts as a photo finding only on a photo it says shows the
-      // subject: a not-vomit photo is never described as holding one.
-      modelEscalated: !!analysis && descriptor.appearsToShowSubject(analysis) && analysis.recommendation === 'worth_a_call',
-    })
-
-    // 8b. Post-floor gate on the model's free-text `description` (CUL-152 / B-179 — see
-    // selectDescription). read_text is re-gated post-floor by selectReadText above;
-    // `description` is a structured column written straight from the parse, so it needs
-    // this second gate to inherit the same never-reassure guarantee. Mutating analysis
-    // nulls BOTH the description column AND ai_raw_payload (= analysis) together, so the
-    // owner-edit diff baseline (extract*EditableFromPayload) stays consistent (Pattern 7).
-    // Closes the model-self-escalated-but-floor-downgraded leak the parse gate alone missed.
-    if (analysis) {
-      analysis.description = selectDescription({
-        modelDescription: analysis.description,
+      // subject: a not-vomit photo is never described as holding one. One value for the words
+      // and the rescue (CUL-3110), so the two cannot drift.
+      const modelEscalated = !!analysis && descriptor.appearsToShowSubject(analysis) && analysis.recommendation === 'worth_a_call'
+      const readText = selectReadText(copy, {
+        petName,
         recommendation,
         contextualFlags,
+        visualFlags,
+        modelReadText: analysis?.read_text ?? null,
         photoUnreadable,
+        hasPhoto,
+        modelEscalated,
       })
-    }
 
-    const status = recommendation === 'not_enough_to_say' ? 'uncertain' : 'completed'
-
-    // From here the run has a verdict of its own; if the write below fails, the catch
-    // keeps it when it escalates (CUL-815's variant: a visual escalation this run found
-    // over a stored 'monitor', lost to a failed write-back).
-    computedRead = withRescueTier(
-      { recommendation, read_text: readText, visual_flags: visualFlags, contextual_flags: contextualFlags },
-      tiersOn,
-      minTier,
-    )
-
-    // 9. Write-back. Never clobbers a human-edited row (Pattern 7), never lowers a
-    // stored escalation, never takes a stored red flag off the record
-    // (resolveReanalysisWrite). Decided on a FRESH read of the row, not step 3b's: see
-    // readStoredRow for why that window matters.
-    const tieredFields: AnalysisReadFields<TFlag> = tieredReadFields({
-      recommendation,
-      read_text: readText,
-      visual_flags: visualFlags,
-      contextual_flags: contextualFlags,
-      status,
-      error: null,
-    }, tiersOn, minTier)
-    if (tieredFields.tier) {
-      console.info(`${descriptor.functionName}: tier ${tieredFields.tier} (${tierReasonOf({ ...tieredFields, tier: tieredFields.tier })})`)
-    }
-
-    // Under the tier key the payload names the photo set this read READ (all of it, or null):
-    // the one key a neighbour's "may wait" check can trust to mean "these photos were read"
-    // (incidentMayWait.ts, photoReadSettled). Flag-off, the payload is today's, byte for byte.
-    const structuredValues = descriptor.buildStructuredValues(
-      analysis && tiersOn
-        ? { ...analysis, [READ_PHOTO_SET_KEY]: completeRead && !partialReadCollapsed ? stamps.photoSetKey : null }
-        : analysis,
-    )
-
-    // 8c. "May wait" (CUL-1628), on a call today only, decided over this run's read, the fresh
-    //     stored row and the record around the incident (incidentMayWait.ts). Settled means every
-    //     photo was read and shows the subject; a photo-less log is settled by having none.
-    const settledRun = !hasPhoto || (completeRead && !partialReadCollapsed && !photoUnreadable && !!analysis && descriptor.appearsToShowSubject(analysis))
-    const runInput = (record: MayWaitRecord | null): MayWaitInput => ({
-      floorOn: mayWaitOn,
-      write: { incidentType, tier: tieredFields.tier, contextualFlags, visualFlags, status },
-      run: { settled: settledRun, modelCalled: !!analysis && analysis.recommendation === 'worth_a_call', columns: analysis ? structuredValues : null },
-      stored: freshRow,
-      record,
-    })
-    const readFields = withMayWait(
-      tieredFields,
-      tieredFields.tier === undefined
-        ? null
-        : await decideMayWait(runInput, () => readMayWaitRecord(userClient, { petId, ownerId, eventId, anchorAt: occurredAt, species, nowMs: Date.now() })),
-      freshRow?.may_wait,
-    )
-    const stored = snapshotStoredAnalysis(descriptor, freshRow)
-    const writeBack = resolveReanalysisWrite({
-      stored,
-      eventId,
-      petId,
-      incidentType,
-      structuredValues,
-      readComplete: !photoUnreadable && !partialReadCollapsed,
-      nextPresentFlags: descriptor.presentFlagsFromStructured(structuredValues),
-      readFields,
-      holdLowersMayWaitTo: photoEvidenceRefuses(runInput(null)) ? false : null,
-    })
-
-    // A hold writes no stamp: the words it keeps are an earlier run's (engineStamps.ts).
-    if (writeBack.mode === 'hold') {
-      console.info(`${descriptor.functionName}: held a stored escalation over a calmer read (CUL-1201)`)
-      if (writeBack.values) {
-        const { error: settleError } = await updateAnalysisRow(adminClient, { eventId, petId }, writeBack.values)
-        if (settleError) throw new Error(`DB write failed: ${settleError}`)
+      // 8b. Post-floor gate on the model's free-text `description` (CUL-152 / B-179 — see
+      // selectDescription). read_text is re-gated post-floor by selectReadText above;
+      // `description` is a structured column written straight from the parse, so it needs
+      // this second gate to inherit the same never-reassure guarantee. Mutating analysis
+      // nulls BOTH the description column AND ai_raw_payload (= analysis) together, so the
+      // owner-edit diff baseline (extract*EditableFromPayload) stays consistent (Pattern 7).
+      // Closes the model-self-escalated-but-floor-downgraded leak the parse gate alone missed.
+      if (analysis) {
+        analysis.description = selectDescription({
+          modelDescription: analysis.description,
+          recommendation,
+          contextualFlags,
+          photoUnreadable,
+        })
       }
-      // No flags in the body: this run's are what it saw, not what the row holds, and
-      // every caller re-reads the row rather than trusting a response (lib/analysis.ts,
-      // ask/index.ts runLivePhotoRead).
-      return Response.json(
-        { success: true, held: true, recommendation: stored?.recommendation ?? null },
-        { headers: CORS_HEADERS },
+
+      const status = recommendation === 'not_enough_to_say' ? 'uncertain' : 'completed'
+
+      // From here the run has a verdict of its own; if the write below fails, the catch
+      // keeps it when it escalates (CUL-815's variant: a visual escalation this run found
+      // over a stored 'monitor', lost to a failed write-back).
+      computedRead = withRescueTier(
+        { recommendation, read_text: readText, visual_flags: visualFlags, contextual_flags: contextualFlags, modelEscalated },
+        tiersOn,
+        minTier,
       )
+      computedReadIsHeld = false
+
+      // 9. Write-back. Never clobbers a human-edited row (Pattern 7), never lowers a
+      // stored escalation, never takes a stored red flag off the record
+      // (resolveReanalysisWrite). Decided on a FRESH read of the row, not step 3b's: see
+      // readStoredRow for why that window matters.
+      const tieredFields: AnalysisReadFields<TFlag> = tieredReadFields({
+        recommendation,
+        read_text: readText,
+        visual_flags: visualFlags,
+        contextual_flags: contextualFlags,
+        status,
+        error: null,
+      }, tiersOn, minTier)
+      if (tieredFields.tier) {
+        console.info(`${descriptor.functionName}: tier ${tieredFields.tier} (${tierReasonOf({ ...tieredFields, tier: tieredFields.tier })})`)
+      }
+
+      // Under the tier key the payload names the photo set this read READ (all of it, or null):
+      // the one key a neighbour's "may wait" check can trust to mean "these photos were read"
+      // (incidentMayWait.ts, photoReadSettled). Flag-off, the payload is today's, byte for byte.
+      const structuredValues = descriptor.buildStructuredValues(
+        analysis && tiersOn
+          ? { ...analysis, [READ_PHOTO_SET_KEY]: completeRead && !partialReadCollapsed ? stamps.photoSetKey : null }
+          : analysis,
+      )
+
+      // If no write below lands, the catch still puts this read's present red flags on the
+      // record (CUL-2808). Presence only: a read that found none hands the catch nothing.
+      presentColumnsForFailure = presentRedFlagColumns(descriptor, analysis ? structuredValues : null)
+
+      // 8c. "May wait" (CUL-1628), on a call today only, decided over this run's read, the fresh
+      //     stored row and the record around the incident (incidentMayWait.ts). Settled means every
+      //     photo was read and shows the subject; a photo-less log is settled by having none.
+      const settledRun = !hasPhoto || (completeRead && !partialReadCollapsed && !photoUnreadable && !!analysis && descriptor.appearsToShowSubject(analysis))
+
+      const decidedOn = rowVersionOf(row)
+      const runInput = (record: MayWaitRecord | null): MayWaitInput => ({
+        floorOn: mayWaitOn,
+        write: { incidentType, tier: tieredFields.tier, contextualFlags, visualFlags, status },
+        run: { settled: settledRun, modelCalled: !!analysis && analysis.recommendation === 'worth_a_call', columns: analysis ? structuredValues : null },
+        stored: row,
+        record,
+      })
+      const readFields = withMayWait(
+        tieredFields,
+        tieredFields.tier === undefined
+          ? null
+          : await decideMayWait(runInput, () => readMayWaitRecord(userClient, { petId, ownerId, eventId, anchorAt: occurredAt, species, nowMs: Date.now() })),
+        row?.may_wait,
+      )
+      const stored = snapshotStoredAnalysis(descriptor, row)
+      const writeBack = resolveReanalysisWrite({
+        stored,
+        eventId,
+        petId,
+        incidentType,
+        structuredValues,
+        readComplete: !photoUnreadable && !partialReadCollapsed,
+        nextPresentFlags: descriptor.presentFlagsFromStructured(structuredValues),
+        readFields,
+        holdLowersMayWaitTo: photoEvidenceRefuses(runInput(null)) ? false : null,
+      })
+
+      // A hold writes no stamp: the words it keeps are an earlier run's (engineStamps.ts).
+      if (writeBack.mode === 'hold') {
+        // A hold is decided over a stored escalation, so there is always a row and a version.
+        if (!decidedOn) throw new Error('A hold was decided over no stored row')
+        const settled = writeBack.values
+          ? await updateAnalysisRow(adminClient, { eventId, petId }, writeBack.values, decidedOn.updatedAt)
+          : { error: null, missed: false }
+        if (settled.error) throw new Error(`DB write failed: ${settled.error}`)
+        if (!settled.missed) {
+          console.info(`${descriptor.functionName}: held a stored escalation over a calmer read (CUL-1201)`)
+          // No flags in the body: this run's are what it saw, not what the row holds, and
+          // every caller re-reads the row rather than trusting a response (lib/analysis.ts,
+          // ask/index.ts runLivePhotoRead).
+          return Response.json(
+            { success: true, held: true, recommendation: stored?.recommendation ?? null },
+            { headers: CORS_HEADERS },
+          )
+        }
+      } else {
+        const wrote = await applyAnalysisWriteBack(adminClient, { eventId, petId }, writeBack, stamps, decidedOn)
+        if (wrote.error) throw new Error(`DB write failed: ${wrote.error}`)
+        if (!wrote.missed) {
+          // This read may be the sign a neighbour's TRUE was given without: re-check them (lower-only).
+          // A TRUE this write just carried is re-checked too, against the record as it stands after
+          // the write: a neighbour's read that landed between this run's decision and its write
+          // re-checked before the TRUE existed (adversarial pass, finding 5).
+          await revalidateNeighbours(writeBack.values.may_wait === true)
+          return Response.json(
+            { success: true, recommendation, contextual_flags: contextualFlags, visual_flags: visualFlags },
+            { headers: CORS_HEADERS },
+          )
+        }
+      }
+
+      // Missed: the row moved between the decision and the write. Nothing was written.
+      // Until the next attempt has taken its own second look, the catch must not rescue
+      // from this one's WITHDRAWAL: a flag it withdrew was withdrawn over a row that is gone,
+      // and the row there now may be an owner's correction that keeps the call (adversarial
+      // pass 2 on CUL-2773: three misses, the owner's "watery" landing last, and the failed
+      // frame carried no call). So every flag the RECORD gave comes back. A flag the second
+      // look ADDED stays (the hook may add, ContextualRun): dropping it could drop the call.
+      // The verdict this attempt kept for the catch carried its flags as well, and
+      // buildRescueRead prefers it, so the catch is handed the photo's own finding again,
+      // beside the same flags (CUL-2812).
+      const keptForCatch = [...recordFlags, ...contextualFlags.filter((f) => !recordFlags.includes(f))]
+      contextualFlagsForFailure = keptForCatch
+      copyForFailure = recordCopy
+      computedRead = null
+      holdPhotoFinding(keptForCatch)
+      if (attempt >= WRITE_ATTEMPTS) throw new Error('DB write failed: the stored row kept changing under this read')
+      console.info(`${descriptor.functionName}: the stored row changed before the write; deciding again (CUL-2773)`)
+      decidedRow = await readStoredRow()
+      if (!analysisRowMatchesEvent(decidedRow, petId)) {
+        throw new Error('Analysis row does not belong to this event')
+      }
     }
-
-    const { error: writeError } = await applyAnalysisWriteBack(adminClient, { eventId, petId }, writeBack, stamps)
-    if (writeError) throw new Error(`DB write failed: ${writeError}`)
-    // This read may be the sign a neighbour's TRUE was given without: re-check them (lower-only).
-    // A TRUE this write just carried is re-checked too, against the record as it stands after
-    // the write: a neighbour's read that landed between this run's decision and its write
-    // re-checked before the TRUE existed (adversarial pass, finding 5).
-    await revalidateNeighbours(writeBack.values.may_wait === true)
-
-    return Response.json(
-      { success: true, recommendation, contextual_flags: contextualFlags, visual_flags: visualFlags },
-      { headers: CORS_HEADERS },
-    )
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.error(`${descriptor.functionName} error:`, message)
@@ -2382,54 +3003,137 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
     // A failed read leaves this row a refusing neighbour (an unread photo, an error): re-check the
     // TRUEs around it, lower-only and best-effort, before the failure write (CUL-1628).
     if (revalidateForFailure) await revalidateForFailure()
-    let latest: StoredAnalysis | null = null
-    let latestReadFailed = false
-    if (petIdForFailure && incidentTypeForFailure) {
-      const { data: latestRow, error: latestErr } = await adminClient
-        .from('event_ai_analysis')
-        .select(storedColumns)
-        .eq('event_id', eventId)
-        .maybeSingle<StoredRow>()
-      latest = snapshotStoredAnalysis(descriptor, latestRow ?? null)
-      // CUL-1203, the same rule as step 3b: a row filed under another pet is not
-      // this event's, so its recommendation must not steer the failure write. It
-      // folds into "could not read" on purpose — buildFailureWrite then writes
-      // nothing, which is the fail-closed answer for a row we will not touch.
-      latestReadFailed = !!latestErr || !analysisRowMatchesEvent(latestRow ?? null, petIdForFailure)
+    const rescueRead = withRescueTier(
+      buildRescueRead(copyForFailure, {
+        computed: computedRead,
+        contextualFlags: contextualFlagsForFailure,
+        petName: petNameForFailure,
+        hasPhoto: hasPhotoForFailure,
+      }),
+      tiersOnForFailure,
+      minTierForFailure,
+    )
+    // Decided over the catch's own re-read and held to its version (CUL-2805). A rescue that
+    // misses re-reads and decides again, as every held write does: the row may have moved
+    // without escalating (a neighbour lowering may_wait, an owner's edit, a sibling's calm
+    // read), and a final skip there would drop the escalation this run computed. Over a row
+    // whose call is as loud as the rescue's or louder the next decision is the error-only note;
+    // over a quieter one, the rescue again (CUL-2811).
+    // After WRITE_ATTEMPTS held misses the rescue is held to the row's CONTENT instead: it lands
+    // only over a row whose call is quieter than its own (applyFailureWrite, CUL-2808).
+    for (let attempt = 1; ; attempt++) {
+      let latest: StoredAnalysis | null = null
+      let latestReadFailed = false
+      let latestVersion: RowVersion = null
+      let latestStoredRow: StoredRow | null = null
+      if (petIdForFailure && incidentTypeForFailure) {
+        const { data: latestRow, error: latestErr } = await adminClient
+          .from('event_ai_analysis')
+          .select(storedColumns)
+          .eq('event_id', eventId)
+          .maybeSingle<StoredRow>()
+        latest = snapshotStoredAnalysis(descriptor, latestRow ?? null)
+        latestStoredRow = latestRow ?? null
+        // CUL-1203, the same rule as step 3b: a row filed under another pet is not
+        // this event's, so its recommendation must not steer the failure write. It
+        // folds into "could not read" on purpose — buildFailureWrite then writes
+        // nothing, which is the fail-closed answer for a row we will not touch.
+        latestReadFailed = !!latestErr || !analysisRowMatchesEvent(latestRow ?? null, petIdForFailure)
+        // A row that came back with no updated_at has no version to hold, so it folds into
+        // "could not read" (rowVersionOf fails closed): skipped, never sent unconditionally.
+        if (!latestReadFailed) {
+          try {
+            latestVersion = rowVersionOf(latestRow ?? null)
+          } catch {
+            latestReadFailed = true
+          }
+        }
+      }
+
+      // What this row says now. Over a finished read, the rescue keeps the stored photo finding:
+      // over a call (CUL-2811), and over a completed quiet read (CUL-2815), which now keeps its
+      // status and so still counts as assessed. A record-only rescue there would write
+      // `visual_flags: []` over a calm read that cached a red flag.
+      const latestRank = latest ? effectiveTierRank(latest) : TIER_RANK.quiet
+      const latestReadIsCurrent = completedReadIsCurrentFor(latestStoredRow, stampsForFailure?.photoSetKey ?? null)
+      // Over a calm finished read only a rescue built from the record alone is rebuilt: this
+      // run's own computed escalation (a photo finding, or the model's own call with no flag)
+      // carries the words for the photo, and the rebuild reads "the model escalated" off the
+      // stored calm row, so it would drop "in this photo" (adversarial pass 2).
+      const rescueIsRecordOnly = !(computedRead && isEscalationVerdict(computedRead.recommendation))
+      const rescueForRow = rescueRead && latestStoredRow && (latestRank !== TIER_RANK.quiet || (rescueIsRecordOnly && holdsFinishedRead(latest, latestReadIsCurrent)))
+        ? rescueOverStoredCall(descriptor, copyForFailure, rescueRead, latestStoredRow, { petName: petNameForFailure, hasPhoto: hasPhotoForFailure, heldBeforeRow: computedReadIsHeld })
+        : rescueRead
+      const failureWrite = buildFailureWrite({
+        existing: latest,
+        existingReadFailed: latestReadFailed,
+        floorOnly,
+        completedReadIsCurrent: latestReadIsCurrent,
+        tiersOn: tiersOnForFailure,
+        eventId,
+        petId: petIdForFailure,
+        incidentType: incidentTypeForFailure,
+        message,
+        rescue: rescueForRow,
+        stamps: stampsForFailure,
+      })
+      // Best-effort, as before: a failure write that fails is not re-reported. It is
+      // keyed on the event's pet like every other update (CUL-1203); buildFailureWrite
+      // returns 'skip' whenever petIdForFailure is null, so the guard below is a
+      // narrowing for the type checker, never a second decision.
+      if (failureWrite.mode === 'error-only' && petIdForFailure) {
+        // Unconditional (null): it notes the error and decides nothing about the row's contents.
+        await updateAnalysisRow(adminClient, { eventId, petId: petIdForFailure }, failureWrite.values, null)
+      } else if ((failureWrite.mode === 'upsert' || failureWrite.mode === 'rescue') && petIdForFailure) {
+        // Past WRITE_ATTEMPTS held misses over a row, the rescue is held to the row's CONTENT
+        // (and the leave to wait it read), not to a version: a row that only keeps moving
+        // still gets it. The content is "no louder than the row this was decided over": the
+        // rescue outranks that row (buildFailureWrite), so a call as loud as the rescue or
+        // louder that landed since the read is never written over; and a rescue shaped for a
+        // quiet row never lands over a call, whose photo finding it does not carry.
+        const contentHeld = failureWrite.mode === 'rescue' && attempt > WRITE_ATTEMPTS && latestVersion !== null
+        // Over a call, the content-held write raises the call only: the flags and words the
+        // rescue copied from the row it read are true of that version alone (raiseOnlyValues).
+        const wrote = await applyFailureWrite(
+          adminClient,
+          { eventId, petId: petIdForFailure },
+          failureWrite,
+          contentHeld ? { quieterThan: (latestRank + 1) as TierRank, mayWait: latest?.mayWait ?? null, raiseOnly: latestRank !== TIER_RANK.quiet } : latestVersion,
+        )
+        if (wrote.missed && failureWrite.mode === 'rescue') {
+          // Bounded: a row that still refuses after as many content-held tries as version-held
+          // ones was seen holding a call no quieter at each of them, and keeps what it holds.
+          if (attempt < WRITE_ATTEMPTS * 2) continue
+          console.warn(`${descriptor.functionName}: the stored row kept changing; the rescue was not written (CUL-2808)`)
+        } else if (wrote.missed) {
+          // The plain failed state is final on a miss: a newer read stands over "couldn't finish".
+          console.info(`${descriptor.functionName}: the stored row changed before the failure write; left it as it stands (CUL-2805)`)
+        }
+      }
+      break
     }
 
-    const failureWrite = buildFailureWrite({
-      existing: latest,
-      existingReadFailed: latestReadFailed,
-      floorOnly,
-      tiersOn: tiersOnForFailure,
-      eventId,
-      petId: petIdForFailure,
-      incidentType: incidentTypeForFailure,
-      message,
-      rescue: withRescueTier(
-        buildRescueRead(copyForFailure, {
-          computed: computedRead,
-          contextualFlags: contextualFlagsForFailure,
-          petName: petNameForFailure,
-          hasPhoto: hasPhotoForFailure,
-        }),
-        tiersOnForFailure,
-        minTierForFailure,
-      ),
-      stamps: stampsForFailure,
-    })
-    // Best-effort, as before: a failure write that fails is not re-reported. It is
-    // keyed on the event's pet like every other update (CUL-1203); buildFailureWrite
-    // returns 'skip' whenever petIdForFailure is null, so the guard below is a
-    // narrowing for the type checker, never a second decision.
-    if (failureWrite.mode === 'error-only' && petIdForFailure) {
-      await updateAnalysisRow(adminClient, { eventId, petId: petIdForFailure }, failureWrite.values)
-    } else if (failureWrite.mode === 'upsert' || failureWrite.mode === 'rescue') {
-      await adminClient
-        .from('event_ai_analysis')
-        .upsert(failureWrite.values, { onConflict: 'event_id' })
-        .then(() => undefined)
+    // The presence write (CUL-2808), after the failure write so a row that write just made
+    // takes it too, and whatever that write decided: the rescue, the error-only note over a
+    // call raised for another reason, a miss, a skip. Best-effort like the failure write.
+    if (petIdForFailure && presentColumnsForFailure && presentColumnsForFailure.length > 0) {
+      try {
+        const presence = await writePresentRedFlags(adminClient, { eventId, petId: petIdForFailure }, presentColumnsForFailure)
+        if (presence.error) console.error(`${descriptor.functionName}: the presence write failed: ${presence.error}`)
+        if (presence.landed) {
+          // A red flag on this row refuses leave to wait: take back a TRUE a sibling's read
+          // gave it in the gap, and re-check the neighbours against the row as it now stands.
+          await adminClient
+            .from('event_ai_analysis')
+            .update({ may_wait: null })
+            .eq('event_id', eventId)
+            .eq('pet_id', petIdForFailure)
+            .eq('may_wait', true)
+          if (revalidateForFailure) await revalidateForFailure()
+        }
+      } catch (presenceErr) {
+        console.error(`${descriptor.functionName}: the presence write failed:`, presenceErr instanceof Error ? presenceErr.message : String(presenceErr))
+      }
     }
 
     return Response.json(

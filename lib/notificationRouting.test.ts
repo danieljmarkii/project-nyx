@@ -67,6 +67,57 @@ describe('notificationRouteDecision', () => {
 });
 
 // ── routeDedup (route-exactly-once + the pre-auth re-attempt) ─────────────────
+describe('notificationRouteDecision: the vet visit reminder (CUL-2727)', () => {
+  const ID = '0b6f3c1e-9d2a-4c55-8f0e-1a2b3c4d5e6f';
+
+  it('one visit opens the one page, the id carried as a param, never in the path', () => {
+    expect(notificationRouteDecision({ kind: 'vet_visit', appointmentId: ID }, { authed: true })).toEqual({
+      recordCategory: null,
+      routeTo: '/vet-visits/[id]',
+      routeParams: { id: ID },
+    });
+  });
+
+  it('a collapsed reminder (no id) opens the Vet visits list', () => {
+    expect(notificationRouteDecision({ kind: 'vet_visit', appointmentId: null }, { authed: true })).toEqual({
+      recordCategory: null,
+      routeTo: '/vet-visits',
+    });
+  });
+
+  it('an id not shaped like ours falls back to the list rather than reaching a route', () => {
+    const d = notificationRouteDecision({ kind: 'vet_visit', appointmentId: '../settings' }, { authed: true });
+    expect(d.routeTo).toBe('/vet-visits');
+    expect(d.routeParams).toBeUndefined();
+  });
+
+  it('routes nowhere behind the auth gate', () => {
+    expect(notificationRouteDecision({ kind: 'vet_visit', appointmentId: ID }, { authed: false }).routeTo).toBeNull();
+  });
+
+  it('a collapsed reminder opens the list on the first visit pet (CUL-2728 T4)', () => {
+    const PET = '7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f';
+    expect(notificationRouteDecision({ kind: 'vet_visit', appointmentId: null, petId: PET }, { authed: true })).toEqual({
+      recordCategory: null,
+      routeTo: '/vet-visits',
+      routeParams: { pet: PET },
+    });
+    // A single visit's page wins over the list, and carries its pet for a stale tap
+    // (CUL-2729); a pet not shaped like ours is dropped.
+    expect(notificationRouteDecision({ kind: 'vet_visit', appointmentId: ID, petId: PET }, { authed: true })).toEqual({
+      recordCategory: null,
+      routeTo: '/vet-visits/[id]',
+      routeParams: { id: ID, pet: PET },
+    });
+    expect(
+      notificationRouteDecision({ kind: 'vet_visit', appointmentId: ID, petId: '../settings' }, { authed: true }).routeParams,
+    ).toEqual({ id: ID });
+    expect(
+      notificationRouteDecision({ kind: 'vet_visit', appointmentId: null, petId: '../settings' }, { authed: true }).routeParams,
+    ).toBeUndefined();
+  });
+});
+
 describe('routeDedup', () => {
   const delivery = { identifier: 'nyx.notif.daily_summary', deliveredAt: 1_700_000_000_000 };
 

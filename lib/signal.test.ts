@@ -3,6 +3,9 @@ import {
   readSignalCacheOrLast,
   readSignalsAndRefresh,
   regenerateSignal,
+  regenerateForLandedRead,
+  landedReadRebuildKey,
+  LANDED_READ_RACE_MS,
   triggerSignalRegenDebounced,
   isSignalCacheStale,
   type SignalCacheRow,
@@ -10,6 +13,7 @@ import {
 import { supabase } from './supabase';
 import { syncPendingEvents, syncPendingMeals } from './sync';
 import { useSyncStore } from '../store/syncStore';
+import { notifySignedOut } from './signOutEpoch';
 
 // signal.ts imports the real supabase client (fail-fast env check) and the sync
 // queue. Replace both before signal.ts resolves them — same pattern as
@@ -24,6 +28,44 @@ jest.mock('./sync', () => ({
   syncPendingEvents: jest.fn().mockResolvedValue(undefined),
   syncPendingMeals: jest.fn().mockResolvedValue(undefined),
 }));
+
+// CUL-1105: whether a read landed after the Signal was built is a local copy read
+// (`lib/readCopy.ts`, tested on real SQLite there). Stubbed to none, so every older case here
+// runs as before.
+type Near = { updatedAt: string; afterBuild: boolean } | null;
+const mockReadNear = jest.fn(async (_petId: string, _since: string, _margin: number): Promise<Near> => null);
+jest.mock('./readCopy', () => ({
+  readNearBuild: (petId: string, since: string, margin: number) => mockReadNear(petId, since, margin),
+}));
+// CUL-2842: the same backstop over a visit corrected to a contact or deleted (`lib/vetVisits.ts`
+// `visitMovedNearBuild`, tested on real SQLite in lib/vetContacts.test.ts). Stubbed to none.
+const mockVisitMoved = jest.fn(async (_petId: string, _since: string, _margin: number): Promise<Near> => null);
+jest.mock('./vetVisits', () => ({
+  visitMovedNearBuild: (petId: string, since: string, margin: number) => mockVisitMoved(petId, since, margin),
+}));
+
+// CUL-2846: the "rebuild owed" marker (`lib/signalUnseen.ts`, its SQL tested on real SQLite in
+// lib/signalUnseen.test.ts). A stand-in store here, so these tests drive the WIRING: who sets
+// it, who reads it, and which token a rebuild settles. `mockPetUnsent` stands in for its rule
+// that a row still unsent keeps the debt.
+const mockOwed = new Map<string, string>();
+const mockPetUnsent = new Set<string>();
+let mockOweSeq = 0;
+let mockOwedReadFails = false;
+jest.mock('./signalUnseen', () => ({
+  markSignalUnseen: async (petId: string) => {
+    mockOwed.set(petId, `t${++mockOweSeq}`);
+  },
+  readSignalUnseenToken: async (petId: string) => {
+    if (mockOwedReadFails) throw new Error('db gone');
+    return mockOwed.get(petId) ?? null;
+  },
+  clearSignalUnseen: async (petId: string, token: string) => {
+    if (mockOwed.get(petId) === token && !mockPetUnsent.has(petId)) mockOwed.delete(petId);
+  },
+  visitPushInFlight: () => mockVisitPushing,
+}));
+let mockVisitPushing = false;
 
 const mockedFrom = supabase.from as jest.Mock;
 const mockedInvoke = supabase.functions.invoke as jest.Mock;
@@ -327,5 +369,343 @@ describe('triggerSignalRegenDebounced — acknowledgment flag (SR-3 §5.3)', () 
 
     await jest.advanceTimersByTimeAsync(5000); // t=21000, past the renewed ceiling → fail-quiet
     expect(useSyncStore.getState().signalAcknowledging['pet-a']).toBe(false);
+  });
+});
+
+// ── CUL-1105: a read that landed after the Signal was built ─────────────────────────────
+describe('a read the Signal may not have seen rebuilds it, as a log, under one key (CUL-1105)', () => {
+  const BUILT = '2026-11-11T02:00:05.000Z';
+  const AFTER: Near = { updatedAt: '2026-11-11T02:00:40+00:00', afterBuild: true };
+  // Written while the rebuild ran: before the row's generated_at, inside the margin.
+  const RACE: Near = { updatedAt: '2026-11-11T02:00:03+00:00', afterBuild: false };
+  const fresh = (generatedAt: string | null = BUILT): SignalCacheRow => ({
+    signalText: null,
+    isBuilding: false,
+    findings: [],
+    coverage: [],
+    generatedAt,
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+  });
+  const reasons = () => mockedInvoke.mock.calls.map((c) => (c[1] as { body: { petId: string; reason: string } }).body);
+  const rebuild = async (petId: string, row: SignalCacheRow) => {
+    const key = await landedReadRebuildKey(petId, row);
+    if (key) await regenerateForLandedRead(petId, key);
+    return key;
+  };
+
+  beforeEach(() => {
+    cancelPendingSignalRegens();
+    mockOwed.clear(); // CUL-2846: no debt carried in from another describe's triggers
+    mockedInvoke.mockReset().mockResolvedValue({ data: {}, error: null });
+    mockReadNear.mockReset().mockResolvedValue(null);
+    mockVisitMoved.mockReset().mockResolvedValue(null);
+  });
+  afterEach(() => {
+    mockReadNear.mockReset().mockResolvedValue(null);
+    mockVisitMoved.mockReset().mockResolvedValue(null);
+  });
+
+  // CUL-2842 (adversarial pass 1): the visits drain's rebuild is an in-memory timer, and a push
+  // that committed but lost its response never re-arms it. A visit corrected to a call after
+  // the build is the backstop's to catch on the next open.
+  it('a visit corrected to a call after the build rebuilds once per row, asked with the row’s generated_at', async () => {
+    mockVisitMoved.mockResolvedValue(AFTER);
+    expect(await rebuild('nyx', fresh())).not.toBeNull();
+    expect(mockVisitMoved).toHaveBeenCalledWith('nyx', BUILT, LANDED_READ_RACE_MS);
+    expect(reasons()).toEqual([expect.objectContaining({ petId: 'nyx', reason: 'log' })]);
+    expect(await landedReadRebuildKey('nyx', fresh())).toBeNull();
+  });
+
+  it('a visit moved inside the margin rebuilds once per visit version; none moved, none rebuilds', async () => {
+    mockVisitMoved.mockResolvedValue(RACE);
+    expect(await rebuild('nyx', fresh())).not.toBeNull();
+    expect(await landedReadRebuildKey('nyx', fresh('2026-11-11T02:00:15.000Z'))).toBeNull();
+    mockVisitMoved.mockResolvedValue(null);
+    expect(await landedReadRebuildKey('milo', fresh())).toBeNull();
+  });
+
+  it('pass 2 (B1): a moved visit is asked on an EXPIRED row too, and keys a log rebuild', async () => {
+    mockReadNear.mockResolvedValue(AFTER);
+    mockVisitMoved.mockResolvedValue(AFTER);
+    const expired = { ...fresh(), expiresAt: new Date(Date.now() - 1000).toISOString() };
+    expect(await rebuild('nyx', expired)).not.toBeNull();
+    expect(mockReadNear).not.toHaveBeenCalled(); // a READ on an expired row stays the expiry's
+    expect(reasons()).toEqual([expect.objectContaining({ petId: 'nyx', reason: 'log' })]);
+  });
+
+  it('pass 2 (B2): a failing read check falls through to the visit check', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      mockReadNear.mockRejectedValue(new Error('db gone'));
+      mockVisitMoved.mockResolvedValue(AFTER);
+      expect(await landedReadRebuildKey('nyx', fresh())).not.toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a failed visit check keeps the cached Signal and does not throw', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      mockVisitMoved.mockRejectedValue(new Error('db gone'));
+      await expect(landedReadRebuildKey('nyx', fresh())).resolves.toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('asks the copy with the row’s own generated_at and the race margin', async () => {
+    mockReadNear.mockResolvedValue(AFTER);
+    expect(await landedReadRebuildKey('nyx', fresh())).not.toBeNull();
+    expect(mockReadNear).toHaveBeenCalledWith('nyx', BUILT, LANDED_READ_RACE_MS);
+    mockReadNear.mockResolvedValue(null);
+    expect(await landedReadRebuildKey('nyx', fresh())).toBeNull();
+  });
+
+  it('the margin covers a rebuild’s load-to-insert span (at least a minute)', () => {
+    expect(LANDED_READ_RACE_MS).toBeGreaterThanOrEqual(60_000);
+  });
+
+  it('an expired or missing row is the expiry’s rebuild, not this one', async () => {
+    mockReadNear.mockResolvedValue(AFTER);
+    expect(await landedReadRebuildKey('nyx', null)).toBeNull();
+    expect(await landedReadRebuildKey('nyx', { ...fresh(), expiresAt: new Date(Date.now() - 1000).toISOString() })).toBeNull();
+    expect(await landedReadRebuildKey('nyx', fresh(null))).toBeNull();
+    expect(mockReadNear).not.toHaveBeenCalled();
+  });
+
+  it('a failed local read keeps the cached Signal and does not throw', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      mockReadNear.mockRejectedValue(new Error('db gone'));
+      await expect(landedReadRebuildKey('nyx', fresh())).resolves.toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('the rebuild goes as a log, so the cap never turns it away (CUL-2059)', async () => {
+    mockReadNear.mockResolvedValue(AFTER);
+    await rebuild('nyx', fresh());
+    expect(reasons()).toEqual([expect.objectContaining({ petId: 'nyx', reason: 'log' })]);
+  });
+
+  it('after the build: once per row, so the tick its success bumps cannot loop it', async () => {
+    mockReadNear.mockResolvedValue(AFTER);
+    expect(await rebuild('nyx', fresh())).not.toBeNull();
+    expect(await landedReadRebuildKey('nyx', fresh())).toBeNull();
+    // Another pet's row at the same instant is its own key.
+    expect(await landedReadRebuildKey('milo', fresh())).not.toBeNull();
+  });
+
+  it('the race (adversarial pass 2): a read written mid-rebuild, app killed in the debounce, rebuilds on the next open', async () => {
+    // On the next launch the copy already holds the read, so the writer arms nothing; the
+    // read sorts before the row that missed it.
+    mockReadNear.mockResolvedValue(RACE);
+    expect(await rebuild('nyx', fresh())).not.toBeNull();
+    expect(reasons()).toEqual([expect.objectContaining({ petId: 'nyx', reason: 'log' })]);
+  });
+
+  it('the race rebuilds once per READ: the next row, still inside the margin of that read, does not chain', async () => {
+    mockReadNear.mockResolvedValue(RACE);
+    await rebuild('nyx', fresh());
+    // The rebuild's own row, 10s later: the same read is still inside its margin.
+    expect(await landedReadRebuildKey('nyx', fresh('2026-11-11T02:00:15.000Z'))).toBeNull();
+    expect(await landedReadRebuildKey('nyx', fresh('2026-11-11T02:00:25.000Z'))).toBeNull();
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    // A newer read is a new key.
+    mockReadNear.mockResolvedValue({ updatedAt: '2026-11-11T02:00:20+00:00', afterBuild: false });
+    expect(await landedReadRebuildKey('nyx', fresh('2026-11-11T02:00:25.000Z'))).not.toBeNull();
+  });
+
+  it('a rebuild that FAILED releases its key, so the next open asks again', async () => {
+    mockReadNear.mockResolvedValue(RACE);
+    mockedInvoke.mockResolvedValue({ data: null, error: { message: 'offline' } });
+    await rebuild('nyx', fresh());
+    expect(await landedReadRebuildKey('nyx', fresh())).not.toBeNull();
+  });
+
+  it('a sign-out forgets every key (account state)', async () => {
+    mockReadNear.mockResolvedValue(AFTER);
+    await rebuild('nyx', fresh());
+    cancelPendingSignalRegens();
+    expect(await landedReadRebuildKey('nyx', fresh())).not.toBeNull();
+  });
+
+  it('the cross-pet banner rebuilds a fresh row that missed a read, as a log, and leaves the rest', async () => {
+    const at = (iso: string) => ({ data: { ...row(), generated_at: iso } as SignalSelectRow, error: null });
+    installCaches({ landed: at(BUILT), quiet: at('2026-11-11T02:00:06.000Z') });
+    mockReadNear.mockImplementation(async (petId: string) => (petId === 'landed' ? AFTER : null));
+    await readSignalsAndRefresh(['landed', 'quiet']);
+    await flush();
+    expect(reasons()).toEqual([expect.objectContaining({ petId: 'landed', reason: 'log' })]);
+  });
+
+  it('a sign-out while the banner reads arms no rebuild for the outgoing account’s pets (CUL-642’s class)', async () => {
+    const at = (iso: string) => ({ data: { ...row(), generated_at: iso } as SignalSelectRow, error: null });
+    installCaches({
+      landed: at(BUILT),
+      expired: { data: row({ expires_at: new Date(Date.now() - 1_000).toISOString() }), error: null },
+    });
+    mockReadNear.mockImplementation(async () => {
+      notifySignedOut(); // the wipe lands while the copy is being read
+      return AFTER;
+    });
+    await readSignalsAndRefresh(['landed', 'expired']);
+    await flush();
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+});
+
+// ── CUL-2846: a rebuild owed needs no clock ─────────────────────────────────────────────
+// A phone running five minutes slow stamps a visit it corrected to a call BEFORE the Signal's
+// server-stamped generated_at less the margin, so `visitMovedNearBuild` finds nothing (stubbed
+// to null below, which is what it returns for that row). The rebuild the write armed is an
+// in-memory timer; the app is killed inside its debounce. Only the debt on disk is left.
+describe('a rebuild the phone still owes is caught on the next open, whatever its clock (CUL-2846)', () => {
+  const BUILT = '2026-11-20T17:00:00.000Z';
+  const fresh = (): SignalCacheRow => ({
+    signalText: null,
+    isBuilding: false,
+    findings: [],
+    coverage: [],
+    generatedAt: BUILT,
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+  });
+  const reasons = () => mockedInvoke.mock.calls.map((c) => (c[1] as { body: { petId: string; reason: string } }).body);
+  // The app is swiped away: every timer and every in-memory key is gone, the disk is not.
+  const killApp = () => {
+    jest.clearAllTimers();
+    cancelPendingSignalRegens();
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    cancelPendingSignalRegens();
+    mockOwed.clear();
+    mockPetUnsent.clear();
+    mockOwedReadFails = false;
+    mockedInvoke.mockReset().mockResolvedValue({ data: {}, error: null });
+    mockReadNear.mockReset().mockResolvedValue(null);
+    mockVisitMoved.mockReset().mockResolvedValue(null); // the slow clock: no time check fires
+  });
+  afterEach(() => {
+    killApp();
+    jest.useRealTimers();
+  });
+
+  it('slow clock, app killed before the write’s own rebuild: the next open rebuilds, as a log', async () => {
+    triggerSignalRegenDebounced('nyx'); // the visit drain, after the correction landed
+    await jest.advanceTimersByTimeAsync(0);
+    killApp(); // inside the 5s debounce
+    expect(mockedInvoke).not.toHaveBeenCalled();
+
+    const key = await landedReadRebuildKey('nyx', fresh());
+    expect(key).toMatch(/^unseen\|nyx\|/);
+    await regenerateForLandedRead('nyx', key as string);
+    expect(reasons()).toEqual([expect.objectContaining({ petId: 'nyx', reason: 'log' })]);
+    // Settled by the rebuild that read it: the next open asks nothing.
+    expect(mockOwed.has('nyx')).toBe(false);
+    expect(await landedReadRebuildKey('nyx', fresh())).toBeNull();
+  });
+
+  it('the same on an EXPIRED row: the key makes it a log, which the cap never turns away', async () => {
+    triggerSignalRegenDebounced('nyx');
+    await jest.advanceTimersByTimeAsync(0);
+    killApp();
+    const expired = { ...fresh(), expiresAt: new Date(Date.now() - 1000).toISOString() };
+    expect(await landedReadRebuildKey('nyx', expired)).toMatch(/^unseen\|/);
+  });
+
+  it('the write’s own rebuild, left to run, settles the debt (the app stayed alive)', async () => {
+    triggerSignalRegenDebounced('nyx');
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    expect(mockOwed.has('nyx')).toBe(false);
+    expect(await landedReadRebuildKey('nyx', fresh())).toBeNull();
+  });
+
+  it('while this process has the rebuild armed, the backstop leaves it to that one', async () => {
+    triggerSignalRegenDebounced('nyx');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await landedReadRebuildKey('nyx', fresh())).toBeNull();
+  });
+
+  it('a write made while the rebuild runs is still owed after it succeeds', async () => {
+    triggerSignalRegenDebounced('nyx');
+    await jest.advanceTimersByTimeAsync(0);
+    killApp();
+    let land!: (v: unknown) => void;
+    mockedInvoke.mockImplementationOnce(() => new Promise((r) => { land = r; }));
+    const key = (await landedReadRebuildKey('nyx', fresh())) as string;
+    const done = regenerateForLandedRead('nyx', key);
+    await jest.advanceTimersByTimeAsync(0);
+    triggerSignalRegenDebounced('nyx'); // a second correction, mid-rebuild
+    await jest.advanceTimersByTimeAsync(0);
+    land({ data: {}, error: null });
+    await done;
+    expect(mockOwed.has('nyx')).toBe(true);
+  });
+
+  it('a FAILED rebuild keeps the debt and releases its key, so the next open asks again', async () => {
+    triggerSignalRegenDebounced('nyx');
+    await jest.advanceTimersByTimeAsync(0);
+    killApp();
+    mockedInvoke.mockResolvedValue({ data: null, error: { message: 'offline' } });
+    const key = (await landedReadRebuildKey('nyx', fresh())) as string;
+    await regenerateForLandedRead('nyx', key);
+    expect(mockOwed.has('nyx')).toBe(true);
+    expect(await landedReadRebuildKey('nyx', fresh())).toBe(key);
+  });
+
+  it('pass 2: a rebuild that succeeds while a visits push runs settles nothing (it did not flush visits)', async () => {
+    triggerSignalRegenDebounced('nyx');
+    await jest.advanceTimersByTimeAsync(0);
+    killApp();
+    mockVisitPushing = true;
+    try {
+      const key = (await landedReadRebuildKey('nyx', fresh())) as string;
+      await regenerateForLandedRead('nyx', key);
+      expect(mockedInvoke).toHaveBeenCalledTimes(1);
+      expect(mockOwed.has('nyx')).toBe(true);
+    } finally {
+      mockVisitPushing = false;
+    }
+  });
+
+  it('a rebuild refused by the cap settles nothing', async () => {
+    triggerSignalRegenDebounced('nyx');
+    await jest.advanceTimersByTimeAsync(0);
+    killApp();
+    mockedInvoke.mockResolvedValue({ data: { cap_reached: true }, error: null });
+    await regenerateSignal('nyx', 'refresh');
+    expect(mockOwed.has('nyx')).toBe(true);
+  });
+
+  it('CUL-2845 not made worse: a debt the rebuild cannot settle (a row still unsent) rebuilds once per launch, never in a loop', async () => {
+    triggerSignalRegenDebounced('nyx');
+    await jest.advanceTimersByTimeAsync(0);
+    killApp();
+    mockPetUnsent.add('nyx');
+    const key = (await landedReadRebuildKey('nyx', fresh())) as string;
+    await regenerateForLandedRead('nyx', key);
+    // Its success bumped the tick; the re-read it starts finds the same debt and holds.
+    expect(await landedReadRebuildKey('nyx', fresh())).toBeNull();
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed read of the debt falls through to the time checks, which still run', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      mockOwedReadFails = true;
+      mockVisitMoved.mockResolvedValue({ updatedAt: '2026-11-20T17:00:40+00:00', afterBuild: true });
+      expect(await landedReadRebuildKey('nyx', fresh())).toBe(`row|nyx|${BUILT}`);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('nothing owed and nothing moved: no rebuild', async () => {
+    expect(await landedReadRebuildKey('nyx', fresh())).toBeNull();
   });
 });

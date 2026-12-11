@@ -137,6 +137,7 @@ export function careAt(record: SyntheticRecord, petKey: string, T: number): Care
       retracts: null,
       trial: null,
       course: null,
+      visit: null,
     })
   }
   for (const v of record.visits) {
@@ -153,6 +154,8 @@ export function careAt(record: SyntheticRecord, petKey: string, T: number): Care
         retracts: null,
         trial: null,
         course: null,
+        // The corpus's visits are all exams (it predates contacts, CUL-2841).
+        visit: { channel: 'in_clinic', deleted: false, visitedOn: v.visited_at },
       })
     }
   }
@@ -175,5 +178,6 @@ export function careFactsAt(record: SyntheticRecord, petKey: string, T: number):
     ...record.events.filter((e) => e.petKey === petKey && visibleAt(e, T, LOOKBACK_DAYS)).map((e) => e.at),
     ...record.meals.filter((m) => m.petKey === petKey && visibleAt(m, T, LOOKBACK_DAYS)).map((m) => m.at),
   ]
-  return { lastVisitOn: lastVisit, loggedAt, readSinceIso: new Date(T - LOOKBACK_DAYS * 86_400_000).toISOString() }
+  // Synthetic visits are exams, so the last contact is the last visit (CUL-2765).
+  return { lastVisitOn: lastVisit, lastContactOn: lastVisit, loggedAt, readSinceIso: new Date(T - LOOKBACK_DAYS * 86_400_000).toISOString() }
 }

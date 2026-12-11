@@ -11,6 +11,8 @@
 // shell fetches the user's OWNED rows and executes this plan. Keeping it pure is
 // what makes the scoping and ordering invariants testable offline (AC-11).
 
+import { isRangeNotSatisfiable, rowsOrThrow, type PullPage } from '../_shared/pull.ts'
+
 // ── Storage buckets ───────────────────────────────────────────────────────────
 // The buckets whose objects are THIS user's PII/data and must be erased (FR-3).
 // The first four are pet-health objects scoped through the user's pets. The last
@@ -26,12 +28,18 @@
 //     FK CASCADE (migration 033 flipped `created_by_user_id → SET NULL` to `CASCADE`),
 //     so — unlike medication, whose row survives with attribution nulled — both the food
 //     row AND its label photo are erased.
-// `nyx-vet-reports` is forward-looking — the bucket lands with Step 9; today there
-// are no `vet_reports` rows so it is simply never touched, and once it exists the
-// best-effort purge in index.ts tolerates its absence (FR-3's "tolerate its absence
-// today"). The same tolerance covers `nyx-medication-photos` before its dashboard
-// creation / first PR-5 upload — until then there are no `photo_paths`, so the
-// bucket is never even reached.
+//   • `vetReports` (CUL-2282, CUL-2300): saved vet report copies. generate-report
+//     writes one row per Preview (a `draft`) and its print HTML at
+//     `{petId}/{reportId}.html`; a sent copy turns `kept` (migration 113). Every row is
+//     read here, drafts included, and every pet folder is swept after the auth delete;
+//     the frozen snapshot and the AI lead are columns, so they leave with the row's
+//     cascade and no second object holds them. A READ error on that table is a hard failure in
+//     index.ts (an erasure that cannot list what it must erase has not erased it),
+//     and its paths are re-scoped to the owned-pet-id set like vet documents. The
+//     Storage REMOVE stays best-effort like every bucket, which also tolerates the
+//     bucket's absence. The same remove-side tolerance covers `nyx-medication-photos`
+//     before its first upload — until then there are no `photo_paths`, so the bucket
+//     is never even reached.
 //   • `vetDocuments` (B-478 VF-1): the Vet Files library — lab PDFs, vaccination
 //     certificates, discharge summaries, screenshots of clinic email. Pet-scoped like
 //     the first four. It joins this list in the SAME PR that creates the table, before
@@ -83,6 +91,9 @@ export interface OwnedStoragePaths {
   // re-scoped before the purge — see scopeVetDocumentPaths for the residual that
   // motivates it.
   vetDocumentPaths: ReadonlyArray<string | null | undefined>
+  // Saved vet report PDFs (CUL-2282), read from `vet_reports.storage_path` for the
+  // user's own pets and re-scoped to the owned-pet-id set before the purge — see
+  // scopeVetReportPaths.
   vetReportPaths: ReadonlyArray<string | null | undefined>
   // Drug-label photos. `medication_items.photo_paths` is a `TEXT[]` (one array per
   // drug row), so index.ts FLATTENS every owned row's array into this one flat list
@@ -334,6 +345,29 @@ export function scopeVetDocumentPaths(
   return scopeTwoSegmentOwnedPaths(paths, ownedPetIds)
 }
 
+// CUL-2282 (VR2-1) — cross-tenant delete guard for saved vet report PDFs.
+//
+// `vet_reports.storage_path` is plain TEXT with no prefix CHECK at all, and the
+// owner RLS on the table gates which ROW is written, never the column CONTENTS. So
+// once saved reports ship (VR2-20), an owner could point a row they own at
+// `{victimPetId}/{reportId}.pdf` and let their own account deletion service-role-
+// remove another owner's report — the B-431 pet-photo attack, on a bucket with no
+// write-side guard behind it. The convention is `{petId}/{reportId}.pdf`: exactly two
+// segments, the first a pet THIS user owns — the shared predicate's shape, so every
+// traversal variant (`{own}/../{victim}/x.pdf`) drops by construction and an empty
+// owned-pet set fails CLOSED.
+//
+// Deliberately NOT a `.pdf` suffix test on top: a future writer emitting a different
+// extension would then have its files silently skipped by the erasure, which is the
+// quiet direction for a deletion path. Ownership and shape are what stop a
+// cross-tenant key; the extension adds nothing to that.
+export function scopeVetReportPaths(
+  paths: ReadonlyArray<string | null | undefined>,
+  ownedPetIds: ReadonlyArray<string>,
+): Array<string | null | undefined> {
+  return scopeTwoSegmentOwnedPaths(paths, ownedPetIds)
+}
+
 // B-463 — cross-tenant delete guard for pet profile photos, defense-in-depth
 // BEHIND migration 042's DB CHECK (where the food/medication guards above stand
 // alone — their catalogs have no CHECK at all).
@@ -367,9 +401,9 @@ export function scopePetPhotoPaths(
 // Map each owned path-list to its bucket, dropping any bucket with nothing to
 // remove. The output can ONLY ever contain the seven STORAGE_BUCKETS above, and
 // PRESERVED_BUCKETS is now empty — every bucket a user's objects can live in is
-// purgeable. Four lists are re-scoped BEFORE cleaning, each against the key its own
+// purgeable. Five lists are re-scoped BEFORE cleaning, each against the key its own
 // Storage policy uses — medication to the owner's `{uid}/` prefix, food to the
-// owned-food-id SET, vet documents and pet photos to the owned-pet-id SET — so a
+// owned-food-id SET, vet documents, vet reports and pet photos to the owned-pet-id SET — so a
 // crafted cross-tenant path never reaches the service-role purge. The
 // event/vet-attachment lists are NOT re-scoped here: their `{petId}/…` prefix CHECKs
 // (migrations 025/043) carry the same traversal residual, and their three-segment
@@ -391,7 +425,12 @@ export function collectStoragePaths(input: OwnedStoragePaths): BucketPurge[] {
       bucket: STORAGE_BUCKETS.vetDocuments,
       paths: cleanPaths(scopeVetDocumentPaths(input.vetDocumentPaths, input.ownedPetIds)),
     },
-    { bucket: STORAGE_BUCKETS.vetReports, paths: cleanPaths(input.vetReportPaths) },
+    // vetReports is re-scoped to the owned-pet-id SET too (CUL-2282): its
+    // `storage_path` column has no CHECK, so this guard is the only boundary.
+    {
+      bucket: STORAGE_BUCKETS.vetReports,
+      paths: cleanPaths(scopeVetReportPaths(input.vetReportPaths, input.ownedPetIds)),
+    },
     // medicationPhotos is sourced from a globally-writable catalog, so its paths are
     // prefix-scoped to the deleting user's own `{uid}/` before cleaning (B-128).
     {
@@ -408,6 +447,43 @@ export function collectStoragePaths(input: OwnedStoragePaths): BucketPurge[] {
     },
   ]
   return candidates.filter((c) => c.paths.length > 0)
+}
+
+// CUL-2311 item 4 — how many keys each scope guard DROPPED, per bucket.
+//
+// Every scope guard above fails closed: a key in the wrong shape, or under an id this
+// account does not own, never reaches the purge. That is right for a crafted
+// cross-tenant key and QUIET for an honest one. If a writer ever stores a key the
+// guard does not expect (a third segment, a user-id folder, an upper-case pet id), the
+// row route skips it and the deletion still answers ok. The post-delete prefix sweep
+// and the orphan sweep may still reach the object, but nothing would SAY the two routes
+// disagreed. This count is what says it.
+//
+// Counts against cleanPaths on both sides, so a blank, a null or a duplicate is not a
+// "drop": only a real key the guard refused. Never returns a path or an id (a pet id is
+// the key to a folder of health files; a key is attacker-chosen text). An empty result
+// means every key reached its purge.
+export function scopeDropCounts(input: OwnedStoragePaths): Record<string, number> {
+  const scoped: Array<[string, ReadonlyArray<string | null | undefined>, Array<string | null | undefined>]> = [
+    [STORAGE_BUCKETS.petPhotos, input.petPhotoPaths, scopePetPhotoPaths(input.petPhotoPaths, input.ownedPetIds)],
+    [STORAGE_BUCKETS.vetDocuments, input.vetDocumentPaths, scopeVetDocumentPaths(input.vetDocumentPaths, input.ownedPetIds)],
+    [STORAGE_BUCKETS.vetReports, input.vetReportPaths, scopeVetReportPaths(input.vetReportPaths, input.ownedPetIds)],
+    [STORAGE_BUCKETS.medicationPhotos, input.medicationPhotoPaths, scopeMedicationPaths(input.medicationPhotoPaths, input.ownerUserId)],
+    [STORAGE_BUCKETS.foodPhotos, input.foodPhotoPaths, scopeFoodPaths(input.foodPhotoPaths, input.ownedFoodItemIds)],
+  ]
+  const out: Record<string, number> = {}
+  for (const [bucket, raw, kept] of scoped) {
+    const dropped = cleanPaths(raw).length - cleanPaths(kept).length
+    if (dropped > 0) out[bucket] = dropped
+  }
+  return out
+}
+
+// The one log line for a non-empty scopeDropCounts, or null. Counts and bucket names
+// only. `event` is fixed so a log search finds every occurrence.
+export function scopeDropLine(userId: string, counts: Record<string, number>): string | null {
+  if (Object.keys(counts).length === 0) return null
+  return JSON.stringify({ event: 'delete-account.scope_dropped', user: userId, dropped: counts })
 }
 
 // ── Prefix listing (CUL-1764) ─────────────────────────────────────────────────
@@ -441,34 +517,63 @@ export const STORAGE_LIST_MAX_DEPTH = 8
 // A name segment that could change which object a key addresses once joined. The
 // app never writes one, but the raw Storage API accepts `{uid}//x.jpg` and RLS 021
 // passes it (the first folder is still the uid). Such an entry is never joined,
-// walked or emitted: the walk THROWS, because skipping it would leave the object
-// behind under an `ok: true` (rls-privacy-reviewer, PR-05). Production held zero
-// such keys on 2026-10-12, so the throw blocks only a hand-built tree, loudly.
+// walked or emitted. What happens next depends on the caller (CUL-2330):
+//   • listPrefixRecursive, the PRE-delete medication listing, THROWS: the run aborts
+//     with the account intact, because skipping it would leave the object behind
+//     under an `ok: true` (rls-privacy-reviewer, PR-05). Production held zero such
+//     keys on 2026-10-12, so the throw blocks only a hand-built tree, loudly.
+//   • listPrefixForSweep, the POST-delete sweep, records it as a gap and keeps
+//     walking. The account is already gone, so a throw there aborts nothing; it only
+//     skipped every OTHER file in the folder (rls-privacy-reviewer F7 on CUL-2314).
 function isUnsafeSegment(name: string): boolean {
   return name.length === 0 || name === '.' || name === '..' || name.includes('/')
 }
 
-export async function listPrefixRecursive(list: StorageLister, root: string): Promise<string[]> {
+// One walk, two failure modes. `onGap` absent: any listing error, unsafe name or
+// over-deep tree throws. `onGap` present: each is recorded against the folder it
+// sits in, and the walk carries on with everything else it can reach. Keys from
+// pages already read are kept either way, so a folder that fails on page three
+// still hands back pages one and two.
+async function walkPrefix(
+  list: StorageLister,
+  root: string,
+  onGap?: (gap: string) => void,
+): Promise<string[]> {
   // A blank root would list the bucket's top level, i.e. every account's folder.
-  // index.ts always passes the verified-JWT uid; this fails CLOSED anyway.
+  // index.ts always passes an owned id or the verified-JWT uid; this fails CLOSED
+  // in both modes, because a bad root is a bug in the plan, not a bad object.
   if (!root || root.trim().length === 0 || isUnsafeSegment(root)) {
     throw new Error('listPrefixRecursive: a single-segment root is required')
+  }
+  const gap = (message: string) => {
+    if (!onGap) throw new Error(message)
+    onGap(message)
   }
   const keys: string[] = []
   const walk = async (prefix: string, depth: number): Promise<void> => {
     if (depth > STORAGE_LIST_MAX_DEPTH) {
-      throw new Error(`listPrefixRecursive: ${prefix} is deeper than ${STORAGE_LIST_MAX_DEPTH} levels`)
+      gap(`listPrefixRecursive: ${prefix} is deeper than ${STORAGE_LIST_MAX_DEPTH} levels`)
+      return
     }
     const folders: string[] = []
     // Advance by the rows RECEIVED and stop only on an empty page (C-42): sound
     // even if the server caps a page below the size asked for.
     for (let offset = 0; ; ) {
-      const page = await list(prefix, offset, STORAGE_LIST_PAGE)
+      let page: StorageListEntry[]
+      try {
+        page = await list(prefix, offset, STORAGE_LIST_PAGE)
+      } catch (e) {
+        if (!onGap) throw e
+        gap(`listPrefixRecursive: listing ${prefix} failed at offset ${offset}: ${e instanceof Error ? e.message : String(e)}`)
+        break
+      }
       if (page.length === 0) break
       offset += page.length
       for (const entry of page) {
         if (typeof entry?.name !== 'string' || isUnsafeSegment(entry.name)) {
-          throw new Error(`listPrefixRecursive: unsafe object name under ${prefix}`)
+          // The name itself is never echoed: it is attacker-chosen text.
+          gap(`listPrefixRecursive: unsafe object name under ${prefix}`)
+          continue
         }
         const key = `${prefix}/${entry.name}`
         if (entry.id === null) folders.push(key)
@@ -479,6 +584,503 @@ export async function listPrefixRecursive(list: StorageLister, root: string): Pr
   }
   await walk(root, 1)
   return keys
+}
+
+// STRICT: every key under `root`, or a throw. For the pre-delete listing, where a
+// throw is the safe outcome (the account survives and the call retries).
+export function listPrefixRecursive(list: StorageLister, root: string): Promise<string[]> {
+  return walkPrefix(list, root)
+}
+
+export interface PrefixListing {
+  keys: string[]
+  // Each part of the tree the walk could not cover, naming its folder.
+  gaps: string[]
+}
+
+// TOLERANT: every key the walk can reach under `root`, plus what it could not. For
+// the post-delete sweep, where one bad entry must not strand its siblings (CUL-2330).
+export async function listPrefixForSweep(list: StorageLister, root: string): Promise<PrefixListing> {
+  const gaps: string[] = []
+  const keys = await walkPrefix(list, root, (g) => gaps.push(g))
+  return { keys, gaps }
+}
+
+// ── Owned-row path reads (CUL-2312) ───────────────────────────────────────────
+// Every `storage_path` a pet-scoped table holds for the account's pets. An earlier loop
+// ended on a SHORT page, so a PostgREST `max-rows` below its page size would erase page
+// one's objects and report success (C-42). This walk follows the shared reader's rules
+// (`_shared/pull.ts` fetchAll): advance by the rows RECEIVED, one row of overlap on every
+// later page to detect a shifted offset, and completeness from `count: 'exact'`.
+//
+// WHY NOT fetchAll ITSELF. fetchAll STOPS once it holds page 0's count of rows. Its callers
+// read newest-first, where a concurrent insert lands behind the cursor. These tables sort
+// on a random v4 `id`, so an insert lands anywhere: ahead of the cursor it fills the count
+// and ends the walk one pre-existing row short with `complete: true`, and a later delete
+// of a row already read makes even a recount agree (rls-privacy-reviewer, two passes on
+// this PR: 999 rows, `p/998` left in Storage under ok: true). So this walk never stops on
+// a count. It stops only at the END OF THE TABLE: a page with nothing past its overlap row.
+//
+// THE PROOF OF COMPLETENESS, all four must hold or it THROWS (the run aborts before any
+// purge or the auth delete, FR-6, so the account survives and the call retries):
+//   1. the walk reached the end of the table, not the page ceiling;
+//   2. no later page began on a row it had not seen (a delete behind the cursor shifts
+//      the list up under it and would skip a row: that is caught here);
+//   3. the distinct rows read are at least page 0's count;
+//   4. a recount AFTER the walk equals the distinct rows read exactly, so a write
+//      landing between the last page and the recount also fails loud.
+// An insert ahead of the cursor is simply read (the walk runs to the end), and an insert
+// behind it re-serves a row already seen. Neither can hide a live row. A max-rows of 1
+// returns only the overlap row and looks like the end, which (3) catches.
+//
+// What this cannot see, stated: a row written AFTER the recount but before the auth
+// delete (the purge loop's window) is not in the list. The post-delete prefix sweep
+// below (CUL-2314) removes such a row's file by its folder.
+//
+// DEPLOY SCOPE. Importing `_shared/pull.ts` puts it in this function's shipping closure,
+// so an edit there now redeploys delete-account too; pull.ts's own header still names
+// three importers. Left unedited here so this fix deploys delete-account alone.
+//
+// Cost: an account above the page ceiling in one table (40 pages less 39 overlap rows:
+// 19,961 at a 500-row page) cannot delete until it moves. Loud, never partial.
+export const OWNED_PATH_PAGE = 500
+export const OWNED_PATH_MAX_PAGES = 40
+
+export interface OwnedPathRow {
+  id: string
+  storage_path: string
+}
+
+export async function readAllOwnedPaths(
+  table: string,
+  page: (from: number, to: number) => PromiseLike<PullPage>,
+): Promise<string[]> {
+  const rows: OwnedPathRow[] = []
+  const seen = new Set<string>()
+  let total: number | null = null
+  let reachedEnd = false
+  let shifted = false
+  let from = 0
+  for (let p = 0; p < OWNED_PATH_MAX_PAGES; p++) {
+    const start = p === 0 ? 0 : from - 1
+    const res = await page(start, start + OWNED_PATH_PAGE - 1)
+    // Past the end of the set. On page 0 the count stays null, so (3) throws below.
+    if (isRangeNotSatisfiable(res.error)) {
+      reachedEnd = true
+      break
+    }
+    const batch = rowsOrThrow<OwnedPathRow>(res, table)
+    if (p === 0 && typeof res.count === 'number') total = res.count
+    if (p > 0 && batch.length > 0 && !seen.has(batch[0].id)) shifted = true
+    let fresh = 0
+    for (const row of batch) {
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      rows.push(row)
+      fresh++
+    }
+    // The end: nothing at all, or nothing past the overlap row.
+    if (batch.length === 0 || (p > 0 && fresh === 0)) {
+      reachedEnd = true
+      break
+    }
+    from = start + batch.length
+  }
+
+  const fail = (why: string) =>
+    new Error(`Failed to read every ${table} row (${why}, read ${rows.length}, completeness unproven)`)
+  if (!reachedEnd) throw fail('page ceiling reached')
+  if (shifted) throw fail('rows moved during the read')
+  if (total === null) throw fail('no count')
+  if (rows.length < total) throw fail(`count ${total}`)
+  const recount = await page(0, 0)
+  if (recount.error && !isRangeNotSatisfiable(recount.error)) {
+    throw new Error(`${table} recount failed: ${recount.error.message}`)
+  }
+  const after = isRangeNotSatisfiable(recount.error) ? 0 : recount.count
+  if (typeof after !== 'number' || after !== rows.length) throw fail(`recount ${after ?? 'absent'}`)
+  return rows.map((r) => r.storage_path)
+}
+
+// ── Post-delete prefix sweep (CUL-2314) ───────────────────────────────────────
+// The read above sees the rows that exist when it runs. A file written after it (a
+// second phone's upload, a report the server saves) and before the auth delete has
+// no row in that read, and the cascade then erases the row it does have, so nothing
+// is left to find it by. Every bucket keys its objects under an id this account
+// owned: `{petId}/…` for the five pet-health buckets, `{foodItemId}/…` for food
+// labels, `{uid}/…` for drug labels. So once the auth user is gone, index.ts lists
+// each owned folder and removes whatever sits in it, finding the file by its folder
+// rather than by a row that no longer exists.
+//
+// Why AFTER the delete: once the cascade has run, the pet, food, vet-document and
+// vet-attachment upload policies refuse every write under these folders (each looks
+// up a `pets` or `food_items` row the cascade removed), so for those buckets the sweep
+// sees the folders' final contents. Swept before the delete, the same race would
+// reopen behind it. NOT so for `nyx-medication-photos`: its policy (021) checks only
+// that the first folder is `auth.uid()`, so a device still holding an unexpired access
+// token can write a label after the sweep (see below).
+//
+// Safety: the roots are ids the account's own rows named (`pets.user_id`,
+// `food_items.created_by_user_id`) or the verified-JWT uid, never a stored path, so
+// a crafted row cannot steer the sweep into another account's folder. Each root must
+// be one safe segment, so a blank root can never list a bucket's top level.
+//
+// What it cannot see, stated: (1) a pet or food item CREATED after index.ts's last id
+// read (one round trip before the delete) has a folder this sweep does not know;
+// (2) a drug-label upload from a device whose access token outlives the delete lands
+// after the sweep (policy 021 has no table lookup); (3) an upload whose permission
+// check passed before the cascade but whose object commits after the listing; (4) a
+// food the account hard-deleted before deletion began is swept only when migration
+// 106's retired-id ledger names it with this account (CUL-2329, sweepIds.ts), so one
+// with no ledger row, or a row whose owner was stored NULL, is not; (5) a folder the
+// sweep did not reach before its time budget, named in the `unswept` log line
+// (CUL-2330). The orphan sweep (B-121, CUL-231) is the backstop for all five.
+
+// Which owned id keys each bucket's first folder. A mapped type over every
+// STORAGE_BUCKETS key, so a new bucket fails the build until it says how it is swept.
+export const SWEEP_SCOPE: { readonly [K in keyof typeof STORAGE_BUCKETS]: 'pet' | 'food' | 'user' } = {
+  petPhotos: 'pet',
+  eventAttachments: 'pet',
+  vetAttachments: 'pet',
+  vetDocuments: 'pet',
+  vetReports: 'pet',
+  medicationPhotos: 'user',
+  foodPhotos: 'food',
+}
+
+export interface SweepIds {
+  petIds: ReadonlyArray<string>
+  foodItemIds: ReadonlyArray<string>
+  userId: string
+}
+
+export interface PrefixSweep {
+  bucket: string
+  root: string
+}
+
+// Union two id reads, so a later read can only ADD folders to the sweep.
+export function mergeSweepIds(a: SweepIds, b: SweepIds): SweepIds {
+  if (a.userId !== b.userId) throw new Error('mergeSweepIds: the two reads name different accounts')
+  return {
+    petIds: [...new Set([...a.petIds, ...b.petIds])],
+    foodItemIds: [...new Set([...a.foodItemIds, ...b.foodItemIds])],
+    userId: a.userId,
+  }
+}
+
+// THROWS on an unsafe root. index.ts builds the sweep BEFORE the auth delete, so a
+// throw aborts the run with the account intact and retryable, never mid-erasure.
+export function buildPrefixSweep(ids: SweepIds): PrefixSweep[] {
+  const roots: Record<'pet' | 'food' | 'user', string[]> = {
+    pet: [...new Set(ids.petIds)],
+    food: [...new Set(ids.foodItemIds)],
+    user: [ids.userId],
+  }
+  for (const root of [...roots.pet, ...roots.food, ...roots.user]) {
+    if (typeof root !== 'string' || root.trim().length === 0 || isUnsafeSegment(root)) {
+      throw new Error('buildPrefixSweep: every root must be one non-blank, safe segment')
+    }
+  }
+  const out: PrefixSweep[] = []
+  for (const key of Object.keys(SWEEP_SCOPE) as Array<keyof typeof STORAGE_BUCKETS>) {
+    for (const root of roots[SWEEP_SCOPE[key]]) out.push({ bucket: STORAGE_BUCKETS[key], root })
+  }
+  return out
+}
+
+export interface SweepResult {
+  removed: number
+  // One line per problem, each naming its bucket and folder: a gap in a folder's
+  // walk, a rejected remove batch, or a folder the budget left unstarted.
+  failures: string[]
+  // The folders never started because the time budget ran out (CUL-2330 F6,
+  // CUL-2334). Each is idempotent to sweep, so re-running these finishes them.
+  unswept: PrefixSweep[]
+  // The folders started but not emptied: a gap in the walk or a rejected remove
+  // batch. Re-running may finish a rejected batch; a gap from an unsafe name recurs
+  // every run, so those need the orphan sweep (B-121, CUL-231) or a hand cleanup.
+  partial: PrefixSweep[]
+}
+
+// Folders swept at once. The sweep is one list call per folder level plus a remove
+// per 100 keys, and most folders are empty, so the run is round-trip bound: eight in
+// flight cuts a 5-pets-plus-foods sweep's wall time by about eight without a burst
+// big enough to trip Storage's rate limit.
+export const SWEEP_CONCURRENCY = 8
+
+// How long after the REQUEST STARTED the sweep may still start a folder. The Edge
+// runtime must answer within 150 s (its request idle timeout; the wall clock is 150 s
+// on the free plan). Stopping new folders at 90 s leaves a minute for the ones in
+// flight and the response, so a large account ends with its leftovers NAMED in
+// `unswept` rather than killed mid-folder with only the pre-sweep log line.
+export const SWEEP_BUDGET_MS = 90_000
+
+// How long after the REQUEST STARTED any sweep Storage call may still be running
+// (CUL-2343). The budget above stops new folders; it cannot stop a folder already in
+// flight, and a hung `list` or `remove`, or a huge folder started at 89 s, would run
+// into the 150 s kill with only the pre-sweep log line naming it. So every call is
+// raced against min(SWEEP_CALL_TIMEOUT_MS, cutoff − now), and past the cutoff a call
+// throws without touching Storage. 130 s leaves 20 s for the leftovers line and the
+// response under the 150 s limit.
+export const SWEEP_CUTOFF_MS = 130_000
+
+// The request's own limit: the Edge runtime's request idle timeout (a 504 past it).
+export const SWEEP_REQUEST_LIMIT_MS = 150_000
+
+// One Storage call's ceiling. Generous for one page of 100 names or one 100-key
+// remove; short enough that a hang costs a folder, not the request.
+export const SWEEP_CALL_TIMEOUT_MS = 15_000
+
+// The text every timed-out or cut call throws, so the leftovers' failure lines say
+// which folders the clock cut rather than which Storage refused.
+export const SWEEP_TIME_LIMIT = 'sweep time limit'
+
+export interface SweepOptions {
+  // Epoch ms after which no new folder starts. Absent: no budget.
+  deadline?: number
+  // Epoch ms by which every Storage call must have ended (CUL-2343). Absent: calls
+  // are bounded only by callTimeoutMs.
+  cutoff?: number
+  callTimeoutMs?: number
+  now?: () => number
+  concurrency?: number
+  // Called once for each folder the sweep EMPTIED (not a partial one), so the
+  // shutdown record (CUL-2362) can name only what is still left.
+  onFolderDone?: (folder: PrefixSweep) => void
+}
+
+// The Edge worker's own wall clock (CUL-2345). Supabase counts it from the WORKER's
+// boot, and one worker serves several requests in a row, so a request on a warm worker
+// can be killed long before its own 150 s idle timeout. 400 s is the paid-plan limit
+// (https://supabase.com/docs/guides/functions/limits); the org is on Pro (read
+// 2026-11-01). On the Free plan it is 150 s: a downgrade must change this constant.
+export const EDGE_WORKER_WALL_CLOCK_MS = 400_000
+
+// The two clock edges index.ts hands the sweep. Each is the EARLIER of the request's
+// edge and the worker's, with the same spacing on both clocks: the last folder starts
+// 40 s before the last call must end, and the last call ends 20 s before the kill, so
+// the leftovers line is written whichever clock runs out first. A worker already past
+// its edge gets a cutoff in the past, which names every folder in `unswept` and makes
+// no Storage call: loud, never silent. Pure so the wiring is tested (CUL-2343, CUL-2345).
+export function sweepBudget(
+  startedAt: number,
+  workerStartedAt: number = startedAt,
+): { deadline: number; cutoff: number } {
+  const workerKill = workerStartedAt + EDGE_WORKER_WALL_CLOCK_MS
+  const requestKill = startedAt + SWEEP_REQUEST_LIMIT_MS
+  const kill = Math.min(workerKill, requestKill)
+  return {
+    deadline: Math.min(startedAt + SWEEP_BUDGET_MS, kill - (SWEEP_REQUEST_LIMIT_MS - SWEEP_BUDGET_MS)),
+    cutoff: Math.min(startedAt + SWEEP_CUTOFF_MS, kill - (SWEEP_REQUEST_LIMIT_MS - SWEEP_CUTOFF_MS)),
+  }
+}
+
+// Race one Storage call against the time left. The call is not cancelled (supabase-js
+// `remove()` takes no signal), only abandoned: a list that lands late is discarded,
+// and a remove that lands late has still deleted, which is what the sweep wanted.
+// Past the cutoff the call is never made. The timer is always cleared, so a fast call
+// leaves nothing pending.
+async function withinTime<T>(
+  call: () => Promise<T>,
+  opts: { cutoff?: number; callTimeoutMs: number; now: () => number },
+): Promise<T> {
+  const left = opts.cutoff === undefined ? opts.callTimeoutMs : Math.min(opts.callTimeoutMs, opts.cutoff - opts.now())
+  if (left <= 0) throw new Error(`${SWEEP_TIME_LIMIT}: not started, past the cutoff`)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${SWEEP_TIME_LIMIT}: no answer in ${left} ms`)), left)
+  })
+  try {
+    return await Promise.race([call(), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// Runs the sweep over injected Storage calls. Best-effort, like the first purge: the
+// account is already gone, so nothing here throws. A gap in one folder's walk (an
+// unsafe name, a sub-folder whose listing failed) is recorded and the rest of that
+// folder is still removed (CUL-2330 F7); a failed remove batch is recorded and later
+// batches still run; and at the deadline every folder not yet started is returned in
+// `unswept` (CUL-2330 F6). `remove` returns how many objects it removed and throws on
+// an error.
+export async function sweepOwnedPrefixes(
+  sweep: ReadonlyArray<PrefixSweep>,
+  listerFor: (bucket: string) => StorageLister,
+  remove: (bucket: string, keys: string[]) => Promise<number>,
+  opts: SweepOptions = {},
+): Promise<SweepResult> {
+  const now = opts.now ?? Date.now
+  const concurrency = Math.max(1, Math.floor(opts.concurrency ?? SWEEP_CONCURRENCY))
+  let removed = 0
+  const failures: string[] = []
+  const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+  const callTimeoutMs = opts.callTimeoutMs ?? SWEEP_CALL_TIMEOUT_MS
+  const timed = { cutoff: opts.cutoff, callTimeoutMs, now }
+
+  const partial: PrefixSweep[] = []
+  const sweepOne = async (folder: PrefixSweep): Promise<void> => {
+    const { bucket, root } = folder
+    // Every page goes through the clock, so a hung or cut list throws into the walk's
+    // own gap path: the pages already read are still removed and the folder lands in
+    // `partial` (CUL-2343). Each later page and sub-folder is checked the same way.
+    const list = listerFor(bucket)
+    const timedList: StorageLister = (prefix, offset, limit) => withinTime(() => list(prefix, offset, limit), timed)
+    let listing: PrefixListing
+    try {
+      listing = await listPrefixForSweep(timedList, root)
+    } catch (e) {
+      // Only an unsafe ROOT throws here, and buildPrefixSweep refuses those before
+      // the delete; recorded anyway so a regression is named, not swallowed.
+      failures.push(`${bucket}/${root}/ (sweep list): ${message(e)}`)
+      partial.push(folder)
+      return
+    }
+    // A local flag, not a diff of `failures.length`: that array is shared by the
+    // workers, so another folder's failure would mark this one partial.
+    let left = listing.gaps.length > 0
+    for (const g of listing.gaps) failures.push(`${bucket}/${root}/ (sweep gap): ${g}`)
+    for (const batch of chunk(listing.keys, STORAGE_REMOVE_CHUNK)) {
+      try {
+        // Await FIRST, then add: `removed += await …` reads `removed` before the await,
+        // so folders in flight together would overwrite each other's counts.
+        const n = await withinTime(() => remove(bucket, batch), timed)
+        removed += n
+      } catch (e) {
+        failures.push(`${bucket}/${root}/ (sweep remove, ${batch.length} objects): ${message(e)}`)
+        left = true
+      }
+    }
+    if (left) partial.push(folder)
+    else opts.onFolderDone?.(folder)
+  }
+
+  // A shared cursor: JS runs each worker's synchronous step alone, so `next++` hands
+  // every folder to exactly one worker. The deadline is checked BEFORE a folder is
+  // taken, so a folder is either swept whole or left in `unswept`, never both.
+  let next = 0
+  const worker = async (): Promise<void> => {
+    while (next < sweep.length) {
+      if (opts.deadline !== undefined && now() >= opts.deadline) return
+      await sweepOne(sweep[next++])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, sweep.length) }, worker))
+
+  const unswept = sweep.slice(next)
+  for (const { bucket, root } of unswept) failures.push(`${bucket}/${root}/ (sweep not started: time budget)`)
+  return { removed, failures, unswept, partial }
+}
+
+// The `delete-account.sweep.leftovers` line: every folder the sweep did not empty, as
+// one machine-readable JSON string, or null when it emptied them all. Pure so a test
+// can show a folder cut mid-walk reaches it (CUL-2343).
+export function sweepLeftoversLine(userId: string, result: SweepResult): string | null {
+  if (result.unswept.length === 0 && result.partial.length === 0) return null
+  return JSON.stringify({
+    event: 'delete-account.sweep.leftovers',
+    userId,
+    unswept: result.unswept.map((f) => ({ bucket: f.bucket, root: f.root })),
+    partial: result.partial.map((f) => ({ bucket: f.bucket, root: f.root })),
+  })
+}
+
+// ── CUL-2362: the kills the budget cannot see ──────────────────────────────────
+
+// The least worker time a deletion may start with. Checked on arrival and again just
+// before the auth delete; below it the call is refused (503) with the account intact,
+// and the app's generic "couldn't finish, try again" path retries it. Why 120 s and not
+// 60 s: sweepBudget puts the sweep's last folder start 60 s before the worker's kill,
+// so at 60 s left the sweep would start nothing. 120 s leaves it about a minute.
+export const DELETE_START_FLOOR_MS = 120_000
+
+// Milliseconds the worker has left before its wall-clock kill, by the plan constant.
+export function workerTimeLeft(now: number, workerStartedAt: number): number {
+  return workerStartedAt + EDGE_WORKER_WALL_CLOCK_MS - now
+}
+
+// True when a deletion may start (or reach its auth delete) on this worker.
+export function canStartDeletion(now: number, workerStartedAt: number): boolean {
+  return workerTimeLeft(now, workerStartedAt) >= DELETE_START_FLOOR_MS
+}
+
+// A folder's identity in the in-flight record. Bucket names hold no '/', so the
+// first '/' splits the pair unambiguously.
+export function folderKey(f: PrefixSweep): string {
+  return `${f.bucket}/${f.root}`
+}
+
+// One deletion that has reached its auth delete and not yet written its own
+// leftovers line. `deleting`: deleteUser was called and may or may not have landed.
+// `sweeping`: the account is gone and the sweep is running. `done` holds the folders
+// the sweep emptied.
+export interface InFlightDeletion {
+  userId: string
+  phase: 'deleting' | 'sweeping'
+  sweep: ReadonlyArray<PrefixSweep>
+  done: Set<string>
+}
+
+// The `delete-account.killed.leftovers` line, written from the worker's
+// `beforeunload` handler: every folder of an in-flight deletion not yet emptied, and
+// why the worker is going down. One synchronous string, so it needs no awaited time
+// from the handler. Pure so a test pins that an unfinished folder always reaches it.
+export function killedLeftoversLine(entry: InFlightDeletion, reason: string | null): string {
+  return JSON.stringify({
+    event: 'delete-account.killed.leftovers',
+    userId: entry.userId,
+    reason: reason ?? 'unknown',
+    phase: entry.phase,
+    // In `deleting`, the account may still exist; these are the folders a finished
+    // delete would leave. Sweeping a folder is idempotent, so re-running these is safe.
+    unfinished: entry.sweep
+      .filter((f) => !entry.done.has(folderKey(f)))
+      .map((f) => ({ bucket: f.bucket, root: f.root })),
+  })
+}
+
+// What a `deleteUser` error leaves behind (rls-privacy-reviewer A4). GoTrue can commit
+// the delete and still hand back `{ error }` (a lost response, a gateway 5xx), so an
+// error alone never proves the account intact. A follow-up `getUserById` decides:
+// `gone`, the delete landed and the sweep must still run; anything else fails the run
+// retryably, with the folders named first. `present` names them too, because the
+// probe is a plain read that does not wait for a delete still committing, so it can
+// see a row about to vanish. Only GoTrue's own `user_not_found` counts as gone: a bare
+// 404 can come from a gateway or a misrouted URL, and reading that as gone would sweep
+// a live account and report it erased.
+export type UserProbe = 'present' | 'gone' | 'unknown'
+
+export function userProbeOf(res: {
+  user: unknown
+  error: { code?: string } | null
+}): UserProbe {
+  if (res.error) {
+    return res.error.code === 'user_not_found' ? 'gone' : 'unknown'
+  }
+  return res.user ? 'present' : 'unknown'
+}
+
+// Slack between the plan constant and an observed wall-clock kill: the runtime's
+// timer and boot are not exact, and a kill this close to the constant is the plan
+// working as written.
+export const WALL_CLOCK_MISMATCH_SLACK_MS = 10_000
+
+// The `delete-account.wall-clock-mismatch` line, or null. A wall-clock kill well
+// before EDGE_WORKER_WALL_CLOCK_MS means the plan's limit is lower than the constant
+// (a downgrade to Free, 150 s): every budget above is then too generous, so the logs
+// must say so on the first early kill. Any other reason (CPU, memory) says nothing
+// about the wall clock and returns null.
+export function wallClockMismatchLine(reason: string | null, workerAgeMs: number): string | null {
+  if (!reason || !/wall\s*clock/i.test(reason)) return null
+  if (workerAgeMs >= EDGE_WORKER_WALL_CLOCK_MS - WALL_CLOCK_MISMATCH_SLACK_MS) return null
+  return JSON.stringify({
+    event: 'delete-account.wall-clock-mismatch',
+    reason,
+    workerAgeMs,
+    expectedMs: EDGE_WORKER_WALL_CLOCK_MS,
+  })
 }
 
 // ── Ordering ──────────────────────────────────────────────────────────────────

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   View, Image, StyleSheet, ScrollView,
-  Dimensions, TouchableOpacity, Text,
-  NativeSyntheticEvent, NativeScrollEvent,
+  TouchableOpacity, Text,
+  NativeSyntheticEvent, NativeScrollEvent, type ScrollViewInstance,
 } from 'react-native';
 import { Camera } from 'lucide-react-native';
 import { theme } from '../../constants/theme';
@@ -10,6 +10,7 @@ import { WhorlSpinner } from '../brand/WhorlSpinner';
 import { getSignedUrl } from '../../lib/storage';
 import { PhotoViewer } from '../ui';
 import { ThemedText } from '../ui/ThemedText';
+import { useColumnWidth } from '../../hooks/useLayoutClass';
 
 interface Props {
   // Storage paths into the nyx-food-photos bucket. Bucket is private so we
@@ -28,6 +29,22 @@ export function PhotoCarousel({ photoPaths, onAddPhoto }: Props) {
   // Tap a photo to expand it fullscreen for in-hand product comparison (B-022).
   const [viewerVisible, setViewerVisible] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
+  // A slide is the column's live width, not a one-shot `Dimensions.get` at render
+  // (CUL-2237): a fold re-renders, and the paging stays one slide per page.
+  const screenWidth = useColumnWidth();
+  // The page the owner is on, beside the state the dots read, for the re-anchor below.
+  const pageRef = useRef(0);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  // A fold changes the slide width under an offset written in the old one, which would
+  // leave the owner between two photos (CUL-2246). Re-anchor on the photo they were on,
+  // as a snap: the window moved, not the owner.
+  // Until it lands, an offset still in the old width says nothing about the page, so a
+  // scroll event in between is not allowed to rewrite it.
+  const anchoredWidth = useRef(screenWidth);
+  useEffect(() => {
+    anchoredWidth.current = screenWidth;
+    scrollRef.current?.scrollTo({ x: pageRef.current * screenWidth, animated: false });
+  }, [screenWidth]);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,18 +127,20 @@ export function PhotoCarousel({ photoPaths, onAddPhoto }: Props) {
     );
   }
 
-  const screenWidth = Dimensions.get('window').width;
   const totalPages = urls.length + (onAddPhoto ? 1 : 0);
 
   function handleScroll(e: NativeSyntheticEvent<NativeScrollEvent>) {
     const x = e.nativeEvent.contentOffset.x;
+    if (anchoredWidth.current !== screenWidth) return;
     const next = Math.round(x / screenWidth);
+    pageRef.current = next;
     if (next !== page) setPage(next);
   }
 
   return (
     <View>
       <ScrollView
+        ref={scrollRef}
         horizontal
         pagingEnabled
         showsHorizontalScrollIndicator={false}

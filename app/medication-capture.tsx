@@ -51,8 +51,11 @@ import {
   uploadPhoto, compressForUpload, buildMedicationPhotoPath, MEDICATION_PHOTOS_BUCKET,
 } from '../lib/storage';
 import { uploadedPhotoPath } from '../lib/captureUploads';
+import { queueMedicationLabelUpload } from '../lib/medicationLabelQueue';
 import { uuid } from '../lib/utils';
 import { useAppConfig } from '../hooks/useAppConfig';
+import { useColumnWidth, useLayoutClass, useWindowFrame } from '../hooks/useLayoutClass';
+import { frameCap, withCap } from '../lib/layoutCaps';
 import { useAiConsentDoor } from '../hooks/useAiConsentDoor';
 import { consentUnreadableNotice } from '../constants/aiConsentCopy';
 import { AiConsentSheet } from '../components/consent/AiConsentSheet';
@@ -86,6 +89,9 @@ interface MedicationExtraction {
 
 export default function MedicationCaptureScreen() {
   const { activePet } = usePetStore();
+  // The modal presents outside the column, so at regular the label photo caps by height and
+  // by the column and centres (CUL-2238): never taller than the screen. Null on a phone.
+  const heroCap = frameCap(useLayoutClass().width, useColumnWidth(), useWindowFrame().height, 4 / 3);
   const { user } = useAuthStore();
   const { prependEvent } = useEventStore();
   // The dose completion card (CUL-613) — the same store handle the picker path
@@ -371,6 +377,29 @@ export default function MedicationCaptureScreen() {
        isRx ? 1 : 0, labelPath, now],
     );
 
+    // CUL-1920: a label whose upload failed (offline) is queued, not dropped. The
+    // queue uploads it on the next sync, then names it on the row and in the cache;
+    // until then neither claims it. Queued before the dose below, so the push that
+    // dose starts already finds it. A queue write that fails must not lose the
+    // medicine, so it is logged and the save goes on.
+    //
+    // The queued label gets its OWN storage key, never the slot's fixed `0-label`:
+    // the detail screen's "replace the label" writes that fixed key, so a queued
+    // upload landing on it mid-replace would put the older photo back over the
+    // owner's choice with nothing able to tell (rls-privacy-reviewer, CUL-1920).
+    const labelQueued = !!labelPhoto && !labelPath;
+    if (labelQueued && user?.id) {
+      try {
+        await queueMedicationLabelUpload(db, {
+          medicationItemId,
+          localUri: labelPhoto.localUri,
+          storagePath: buildMedicationPhotoPath(user.id, medicationItemId, `0-label-${uuid().slice(0, 8)}`),
+        }, now);
+      } catch (e) {
+        console.warn('[medication-capture] label queue write failed:', e);
+      }
+    }
+
     // Remote upsert with the owner-confirmed values — the ONLY writer of the
     // globally-readable catalog row (the extractor writes nothing). Fire-and-forget
     // (mirrors food-capture); the dose's presyncMedicationItems uses
@@ -388,7 +417,10 @@ export default function MedicationCaptureScreen() {
       default_route: route,
       is_prescription: isRx,
       created_by_user_id: user?.id ?? null,
-      photo_paths: labelPath ? [labelPath] : [],
+      // A queued label is left out entirely, so this upsert (which may land late) can
+      // never overwrite the path the queue writes once its upload lands. On insert the
+      // column takes its default, an empty list.
+      ...(labelQueued ? {} : { photo_paths: labelPath ? [labelPath] : [] }),
       ai_extraction_status: labelPhoto ? (aiRead ? 'completed' : 'failed') : 'manual',
       ai_extraction_error: null,
     }, { onConflict: 'id' }).then(({ error }) => {
@@ -578,7 +610,7 @@ export default function MedicationCaptureScreen() {
         <KeyboardAvoidingView style={styles.kav} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={styles.confirmScroll} keyboardShouldPersistTaps="handled">
             {labelPhoto && (
-              <View style={styles.confirmHero}>
+              <View style={withCap(styles.confirmHero, heroCap)}>
                 <Image source={{ uri: labelPhoto.localUri }} style={styles.confirmPhoto} resizeMode="cover" />
                 <View style={styles.confirmOverlay}>
                   <ThemedText style={styles.confirmName} numberOfLines={2}>{genericName || 'Medication'}</ThemedText>
@@ -672,12 +704,13 @@ export default function MedicationCaptureScreen() {
               </View>
             ) : extractionFailed ? (
               <View style={styles.failedBanner}>
-                {/* CUL-2164: the photo is claimed only once its upload finished; an offline
-                    capture fails before any photo reaches storage. */}
+                {/* CUL-2164: the photo is claimed only once its upload finished. CUL-1920: a
+                    label that did not upload is queued at save and uploads on the next
+                    sync, so the band promises that, and nothing earlier. */}
                 <ThemedText style={styles.failedBannerText}>
                   {labelUploaded
                     ? "Couldn't read the label. Fill in what you know below; the label photo is saved."
-                    : "Couldn't read the label. Fill in what you know below."}
+                    : "Couldn't read the label. Fill in what you know below; once you save, the label photo will upload on its own."}
                 </ThemedText>
               </View>
             ) : null}

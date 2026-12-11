@@ -4,7 +4,7 @@ description: >-
   Use to review a Nyx code diff before push, in parallel, without consuming the main context.
   Reviews the working-tree/branch diff for correctness bugs AND for the Nyx-specific anti-patterns
   in CLAUDE.md and docs/personas.md (theme tokens, migration isolation, RLS, sync traps, multi-pet
-  safety, hitSlop, voice). Reports findings; does not push. For clinically/statistically load-bearing
+  safety, hitSlop, voice). For clinically/statistically load-bearing
   logic, defer the deep falsification pass to the adversarial-reviewer subagent — this one covers
   general code health and house rules.
 tools: Read, Grep, Glob, Bash
@@ -32,12 +32,15 @@ You are the **Code Reviewer** for Project Nyx. Review the current diff for corre
    - **Conventions** — TS strict, no `any`, absolute imports, naming, tests for store/Edge-Function/`lib/` logic.
 3. **Defer** deep statistical/clinical correctness to the `adversarial-reviewer` subagent — if the diff touches detection/correlation/AI-read/escalation logic, say so and recommend that pass rather than rubber-stamping it.
 
+**Scope.** Handed a `Done when:` line, report each thing the diff adds beyond it (a table, a flag, a dependency, a file outside the brief) as one finding.
+
 ## Output format
 ```
 ## Code review — <branch>
 
 ### Findings (highest severity first)
 - [BUG|ANTI-PATTERN|CLEANUP|NIT] file:line — <what> → <suggested fix>
+  `Direction: QUIET|LOUD|neither · Origin: diff|main · Devices: 1|2+ · Timing: any|race|clock · Precondition: none|abnormal · Harm: none|exposure|loss|corruption`
 
 ### Tests / DoD
 - <whether store/Edge-Function/lib changes have tests; whether tsc/lint would pass>
@@ -46,4 +49,4 @@ You are the **Code Reviewer** for Project Nyx. Review the current diff for corre
 - <ship-ready | fix-before-merge | needs adversarial-reviewer pass>
 ```
 
-Keep findings concrete and actionable. Cite `file:line`. Prefer a few high-confidence findings over a long speculative list.
+Keep findings concrete and actionable. Cite `file:line`. Prefer a few high-confidence findings over a long speculative list. Untagged counts as QUIET and as harm.

@@ -59,8 +59,8 @@ jest.mock('../lib/analysis', () => ({
   triggerStoolAnalysis: jest.fn(() => Promise.resolve({ error: null })),
   awaitAnalysisChain: jest.fn(() => Promise.resolve(false)),
   watchAnalysisRow: jest.fn(() => () => {}),
-  saveVomitFieldEdits: jest.fn(() => Promise.resolve({ error: null })),
-  saveStoolFieldEdits: jest.fn(() => Promise.resolve({ error: null })),
+  saveVomitFieldEdits: jest.fn(() => Promise.resolve({ outcome: 'written', error: null })),
+  saveStoolFieldEdits: jest.fn(() => Promise.resolve({ outcome: 'written', error: null })),
   deriveEditedFields: jest.fn(() => []),
   deriveEditedStoolFields: jest.fn(() => []),
   extractEditableFromPayload: jest.fn(() => null),
@@ -76,7 +76,7 @@ import { RECORD_TRY_AGAIN, RECORD_UNREAD_HEADING } from '../constants/aiConsentC
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ComponentType } from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { act, render } from '@testing-library/react-native';
 
 import { theme } from '../constants/theme';
@@ -171,7 +171,7 @@ function rowFor(section: SectionCase, over: Record<string, unknown>): Record<str
 }
 
 function cardStyle(node: { props: { style: unknown } }): { backgroundColor?: unknown } {
-  return StyleSheet.flatten(node.props.style) ?? {};
+  return StyleSheet.flatten(node.props.style as StyleProp<ViewStyle>) ?? {};
 }
 
 describe.each(SECTIONS)('$file — a verdict this build does not know', (section) => {
@@ -350,7 +350,7 @@ describe('lib/readState.ts — History, the month, Home’s spine, the Signal ga
       expect(isWorthACall(copy)).toBe(true);
       for (const hasPhoto of [true, false]) {
         const read = readVerdictOf({ eventType: 'vomit', hasPhoto, copy, inFlight: false, readingOff: false });
-        expect(read).toEqual({ state: 'worth_a_call', verdict: 'worth_a_call', display: 'worth_a_call' });
+        expect(read).toEqual({ state: 'worth_a_call', verdict: 'worth_a_call', display: 'worth_a_call', chip: { short: 'Worth a call', label: 'Worth a call', readAs: 'worth a call' } });
       }
     }
   });

@@ -25,6 +25,7 @@
 // Read as permission to stop the diet. No completion vocabulary appears here, the
 // data leads and the question follows, and `Keep going` is never the weaker
 // option. The greppable guard lives in the pure module's test.
+import type { IntakeDeclineFact } from '../../lib/dietTrialCard';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, KeyboardAvoidingView, Modal, Platform, ScrollView,
@@ -37,7 +38,7 @@ import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
 import { WhorlSpinner } from '../brand/WhorlSpinner';
 import {
-  buildOutcomeSheet, milestoneNote, stopReasonNote, trialDecisionChoices,
+  buildOutcomeSheet, milestoneNote, stopReasonNote, trialDecisionChoices, trialDeclineVetLine,
   trialStopReasons, OUTCOME_OPTIONS, STOPPED_SHEET_INTRO, STOPPED_SHEET_TITLE,
   type TrialOutcome, type TrialOutcomeFacts, type TrialOutcomeSheetModel,
   type TrialStopReason,
@@ -90,6 +91,8 @@ interface Props {
   dayCounter: number;
   /** §5.2's composition, carried onto this terminal surface too. */
   intakeDeclineHeadline?: string | null;
+  /** CUL-2667: the decline's trigger facts; absent, the vet line keeps the floor's words. */
+  intakeDeclineFact?: IntakeDeclineFact | null;
   onClose: () => void;
   /** `Keep going`. Owned by the host so the extension has one implementation. */
   onExtend: () => void;
@@ -105,7 +108,7 @@ function stepFor(entry: TrialCompletionEntry): Step {
 
 export function TrialCompletionSheet({
   entry, trial, endedRow, petName, species, pronouns, dayCounter,
-  intakeDeclineHeadline, onClose, onExtend, onChanged,
+  intakeDeclineHeadline, intakeDeclineFact = null, onClose, onExtend, onChanged,
 }: Props) {
   const [step, setStep] = useState<Step>('decision');
   // A read remembers the inputs it was read for (CUL-1560). A trial that changes
@@ -390,7 +393,7 @@ export function TrialCompletionSheet({
 
   const sheet: TrialOutcomeSheetModel | null = facts
     ? buildOutcomeSheet({
-        facts, petName, species, indication: trial?.indication, intakeDeclineHeadline,
+        facts, petName, species, indication: trial?.indication, intakeDeclineHeadline, intakeDeclineFact,
       })
     : null;
 
@@ -445,10 +448,18 @@ export function TrialCompletionSheet({
                     eating, and it was the only one in the flow not carrying the
                     sentence — the card before it does, the outcome step after it
                     does. */}
+                {/* CUL-2971: the fact never stands here without its ask. The vet line
+                    is the outcome step's own (`trialDeclineVetLine`), so a cat at the
+                    floor reads the call before the trial's buttons, not after them. */}
                 {intakeDeclineHeadline && (
-                  <ThemedText testID="trial-decision-decline" style={styles.declineLead}>
-                    {intakeDeclineHeadline}
-                  </ThemedText>
+                  <>
+                    <ThemedText testID="trial-decision-decline" style={styles.declineLead}>
+                      {intakeDeclineHeadline}
+                    </ThemedText>
+                    <ThemedText testID="trial-decision-decline-note" style={styles.sheetSub}>
+                      {trialDeclineVetLine(species, intakeDeclineFact, petName)}
+                    </ThemedText>
+                  </>
                 )}
                 <ThemedText style={styles.sheetSub}>{milestoneNote(trial.indication)}</ThemedText>
                 <View style={styles.decisionRow}>

@@ -127,6 +127,10 @@ const WRITE_CALLS = [
   // which silences its own mutations, and these names are what survive that.
   'saveVomitFieldEdits',
   'saveStoolFieldEdits',
+  // CUL-1356 — the owner edits above share Hide's compare-and-set, so `lib/analysis.ts`
+  // imports `lib/analysisDismissal.ts` and Hide / Show joins Home's closure with it. Named
+  // so the WRITE_PATH entry below silences its update and never the reach.
+  'writeAnalysisDismissal',
 ];
 
 /**
@@ -157,6 +161,12 @@ const NOT_RECORD_WRITES: Record<string, string> = {
   flushLegacyCatalogCachesIfNeeded: 'a one-time local cache migration',
   initDb: 'creates and migrates the local database',
   clearLocalData: 'the sign-out wipe of the local database',
+  // CUL-2846: the "rebuild owed" marker (lib/signalUnseen.ts in WRITE_PATH). It records that a
+  // write elsewhere armed a Signal rebuild, and a rebuild settles it; it adds nothing to the
+  // record, so the rebuild and the log that call these stay what they were.
+  markSignalUnseen: 'Signal bookkeeping: a rebuild this phone owes the pet, set by the write that armed it',
+  markSignalUnseenIfAbsent: 'Signal bookkeeping: the same debt, set by the drain before it pushes',
+  clearSignalUnseen: 'Signal bookkeeping: settles the debt once a rebuild that read it succeeds',
   writeCopies:
     'the per-incident read\u2019s verdict copy (lib/readCopy.ts in WRITE_PATH): it mirrors ' +
     'rows the SERVER wrote, so the realtime watch Home starts is a pull, not a write',
@@ -183,7 +193,7 @@ const NOT_RECORD_WRITES: Record<string, string> = {
  * screens write in exactly those shapes. The first regex saw none of them.
  */
 const RAW_MUTATION =
-  /\b(INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE\s+(?:OR\s+\w+\s+)?[\w.${}]+\s+SET|DELETE\s+FROM)\b/i;
+  /\b(INSERT\s+(?:OR\s+\w+\s+)?INTO|REPLACE\s+INTO|UPDATE\s+(?:OR\s+\w+\s+)?[\w.${}[\]]+\s+SET|DELETE\s+FROM)\b/i;
 
 /**
  * The two write classes Home carries, keyed by the file that owns each.
@@ -320,6 +330,12 @@ const WRITE_PATH: Record<string, { helpers: readonly string[]; why: string }> = 
       'control. Its four helpers are in WRITE_CALLS, so a Home card that calls one is ' +
       'still caught BY NAME \u2014 this entry silences the raw SQL, never the reach.',
   },
+  'lib/signalUnseen.ts': {
+    helpers: [],
+    why:
+      'the Signal\u2019s "rebuild owed" marker (CUL-2846): local bookkeeping beside the ' +
+      'rebuild, never a row in the record',
+  },
   'lib/feedingArrangements.ts': {
     helpers: [],
     why: 'the arrangements mirror, written by the sync layer',
@@ -333,6 +349,14 @@ const WRITE_PATH: Record<string, { helpers: readonly string[]; why: string }> = 
       'Home reaches this module for the read\u2019s state (TodayCard) and writes ' +
       'nothing through it; both helpers are in WRITE_CALLS, so a Home card that calls ' +
       'one is still caught BY NAME.',
+  },
+  'lib/analysisDismissal.ts': {
+    helpers: ['writeAnalysisDismissal'],
+    why:
+      'declares Hide / Show on the per-incident read (CUL-1323) and the compare-and-set ' +
+      'filter the owner edits share (CUL-1356). It reaches Home only through ' +
+      'lib/analysis.ts, which imports the filter; Home calls nothing in it. The helper is ' +
+      'in WRITE_CALLS, so a Home card that calls it is still caught BY NAME.',
   },
   // Engines v3 PR-28b (CUL-1436) \u2014 registered the PR they SHIP (C-32). The completion
   // register types its payload's floor line from the preview module and reaches the
@@ -1067,6 +1091,16 @@ describe('the derived write helpers (CUL-1154)', () => {
     }
   });
 
+  it('sees a write through an indexed table name, `UPDATE ${LINK_TABLE[kind]} SET` (CUL-3055)', () => {
+    // The visit link writers share one compare-and-set whose table is a lookup. The
+    // pattern stopped at `[`, so the helper read as no write at all, and with it every
+    // caller: attach, take off, move and, once it routed there, *Keep*'s link.
+    const names = liveWriters().names;
+    for (const helper of ['attachToVisit', 'takeOffVisit', 'moveToVisit', 'linkTrialToVisit']) {
+      expect([helper, names.has(helper)]).toEqual([helper, true]);
+    }
+  });
+
   it('FLAGS a Home card calling a write helper no list names', () => {
     expect(WRITE_CALLS).not.toContain('insertWeightCheck');
     const root = createFixtureRoot('home-writes-derived', ['components/home']);
@@ -1088,8 +1122,9 @@ describe('the derived write helpers (CUL-1154)', () => {
     expect(stale).toEqual([]);
     expect(Object.keys(NOT_RECORD_WRITES).filter((n) => names.has(n))).toEqual([]);
     expect(Object.keys(NOT_RECORD_WRITES).sort()).toEqual([
-      'clearLocalData', 'ensureEventAttachmentsSynced', 'flushLegacyCatalogCachesIfNeeded',
-      'hydrateFromCloud', 'initDb', 'reapStalePendingFoods', 'refreshFoodCache',
+      'clearLocalData', 'clearSignalUnseen', 'ensureEventAttachmentsSynced', 'flushLegacyCatalogCachesIfNeeded',
+      'hydrateFromCloud', 'initDb', 'markSignalUnseen', 'markSignalUnseenIfAbsent',
+      'reapStalePendingFoods', 'refreshFoodCache',
       'refreshMedicationCache', 'setWatermark', 'syncNow', 'writeCopies',
     ]);
   });

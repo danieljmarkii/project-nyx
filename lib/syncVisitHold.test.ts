@@ -303,7 +303,7 @@ describe('a trial started beside an ending that waits on its visit', () => {
 
   beforeEach(async () => {
     // Trial A, started weeks ago, has long since landed.
-    trialA = await startDietTrial(trialInput('food-a', '2026-08-06'));
+    trialA = (await startDietTrial(trialInput('food-a', '2026-08-06'))).id;
     await settle();
     expect(serverRow('diet_trials', trialA)).toMatchObject({ status: 'active' });
     expect(localRow('diet_trials', trialA)).toMatchObject({ synced: 1 });
@@ -319,7 +319,7 @@ describe('a trial started beside an ending that waits on its visit', () => {
     await endActiveTrial({ trialId: trialA, reason: 'vet_advised', endedOn: TODAY });
     await settle();
     // Trial B, before the visit has landed. Its push fires at once too.
-    trialB = await startDietTrial(trialInput('food-b', TODAY));
+    trialB = (await startDietTrial(trialInput('food-b', TODAY))).id;
     await settle();
     expect(localRow('vet_visits', visit)).toMatchObject({ synced: 0, sync_error: null, sync_attempts: 0 });
   });
@@ -523,7 +523,7 @@ describe('a dose correction under a course with an unsent edit', () => {
     mockServer.answers.set('vet_visits', DROPPED);
     const visit = await logVetVisit({ petId: PET, visitedAt: TODAY });
     await syncPendingVetVisits();
-    expect(await linkCourseToVisit(course, visit)).toBe(true);
+    expect((await linkCourseToVisit(course, visit)).linked).toBe(true);
     await syncPendingMedications();
     await settle();
     expect(localRow('medications', course)).toMatchObject({ synced: 0, sync_error: null });
@@ -566,7 +566,7 @@ describe("a food held behind its own trial's unsent edit", () => {
   }
 
   it("is sent in the same pass that lands the trial's edit, with no visit anywhere", async () => {
-    const trial = await startDietTrial(trialInput('food-a', '2026-08-06'));
+    const trial = (await startDietTrial(trialInput('food-a', '2026-08-06'))).id;
     await settle();
     const food = await heldFood(trial);
     expect(writesTo('diet_trial_foods').flat()).not.toContain(food);
@@ -585,8 +585,8 @@ describe("a food held behind its own trial's unsent edit", () => {
   });
 
   it('is sent when that pass stops early too: its trial ended and landed, a sibling did not', async () => {
-    const trial = await startDietTrial(trialInput('food-a', '2026-08-06'));
-    const otherPets = await startDietTrial({ ...trialInput('food-o', '2026-08-06'), petId: 'pet-2' });
+    const trial = (await startDietTrial(trialInput('food-a', '2026-08-06'))).id;
+    const otherPets = (await startDietTrial({ ...trialInput('food-o', '2026-08-06'), petId: 'pet-2' })).id;
     await settle();
     const food = await heldFood(trial);
     // Still offline: both trials are ended, so the next push is an ending pass of two.
@@ -611,11 +611,11 @@ describe("a food held behind its own trial's unsent edit", () => {
 
   it('runs the foods queue once per trials push, however many trials land', async () => {
     // An ending and a start in one push, so both passes land.
-    const ending = await startDietTrial(trialInput('food-a', '2026-08-06'));
+    const ending = (await startDietTrial(trialInput('food-a', '2026-08-06'))).id;
     await settle();
     mockServer.answers.set('diet_trials', DROPPED);
     await endActiveTrial({ trialId: ending, reason: 'vet_advised', endedOn: TODAY });
-    const starting = await startDietTrial(trialInput('food-b', TODAY));
+    const starting = (await startDietTrial(trialInput('food-b', TODAY))).id;
     await settle();
 
     mockServer.answers.delete('diet_trials');
@@ -630,8 +630,8 @@ describe("a food held behind its own trial's unsent edit", () => {
   });
 
   it('follows a foods run already in flight rather than starting a second beside it (C-24)', async () => {
-    const trial = await startDietTrial(trialInput('food-a', '2026-08-06'));
-    const otherPets = await startDietTrial({ ...trialInput('food-o', '2026-08-06'), petId: 'pet-2' });
+    const trial = (await startDietTrial(trialInput('food-a', '2026-08-06'))).id;
+    const otherPets = (await startDietTrial({ ...trialInput('food-o', '2026-08-06'), petId: 'pet-2' })).id;
     await settle();
     const held = await heldFood(trial);
     // A food for the other pet's trial, which is on the server: its push goes out, slowly.
@@ -655,7 +655,7 @@ describe("a food held behind its own trial's unsent edit", () => {
   });
 
   it('runs no foods queue when no trial lands', async () => {
-    const trial = await startDietTrial(trialInput('food-a', '2026-08-06'));
+    const trial = (await startDietTrial(trialInput('food-a', '2026-08-06'))).id;
     await settle();
     await heldFood(trial);
 

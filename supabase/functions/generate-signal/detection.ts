@@ -87,6 +87,7 @@ import {
 import { isTrialRunning } from '../../../lib/dietTrial.ts'
 import {
   isFreeFedIntakeMeal,
+  mayBeFreeFedIntakeMeal,
   parseFreeFedIntakeSpans,
   type FreeFedIntakeSpan,
 } from '../../../lib/freeFedIntake.ts'
@@ -756,6 +757,18 @@ export interface DetectionInput {
    */
   feedingArrangements?: FeedingArrangement[]
   /**
+   * The intake lane's own meals (② and its sustained-refusal floor), when the caller's
+   * `mealEvents` are scoped narrower than the intake question needs. The vet report hands its
+   * window's meals to the correlation and timing lanes (window-scoped on purpose) and its whole
+   * lookback pull, up to the window end, here: a two-day report range could otherwise never see
+   * the 72 hours the floor reads, or the 14-day normal the relative triggers read (CUL-2403).
+   * Absent (the Signal, which already passes the whole pull), the lane reads `mealEvents`.
+   */
+  intakeMealEvents?: MealEvent[]
+  /** The free-fed arrangements matching `intakeMealEvents`' span; absent, `feedingArrangements`.
+   *  Read only by the intake lane's free-fed exclusion, never as a correlation exposure. */
+  intakeFeedingArrangements?: FeedingArrangement[]
+  /**
    * Medication exposure windows for this pet (B-117 PR 9, §8) — regimen spans + administered
    * dose points, see MedicationWindow. They are CONFOUNDERS on the food→symptom correlation,
    * not correlates: a drug case-enriched across a symptom's matched pairs SUPPRESSES that
@@ -1154,7 +1167,32 @@ export interface CorrelationFinding extends FindingBase {
 // down a bowl, on at least two days. It is emitted ONLY under `engines_v3_en5` (config.en5), and only
 // when the other two are quiet: when either fires, the same facts ride on it as `refusedThenVomited`
 // instead (ruling sheet §2.7 I5 = a line on the cat intake card, not a new card; PM option A, 10/09).
-export type IntakeDeclineTrigger = 'consecutive_low' | 'refused_normal_food' | 'refused_then_vomited'
+export type IntakeDeclineTrigger = 'consecutive_low' | 'refused_normal_food' | 'refused_then_vomited' | 'sustained_refusal'
+
+/**
+ * The sustained-refusal floor's facts (the stopgap for a record with no good meals, so no
+ * baseline to fall from). Counts over a named population, the watched rated meals in the
+ * `windowHours` to `endIso`: none eaten well. A count, never a rate of anything else.
+ */
+export interface SustainedRefusalFacts {
+  /** Watched rated meals in the window; none rated most or all. */
+  meals: number
+  refused: number
+  picked: number
+  /** Rated "ate some" (CUL-2404 (a): it no longer clears the floor). */
+  some: number
+  /** Distinct owner-local days those meals fall on. */
+  days: number
+  windowHours: number
+  /** The first counted meal (ISO), so the span the counts cover is checkable. */
+  firstIso: string
+  /** The window's end: the last rated meal when it is within `windowHours` of now, else now. */
+  endIso: string
+  /** `endIso`'s owner-local day (YYYY-MM-DD; UTC with no valid zone), the day the copy names. */
+  endLocalDay: string
+  /** True when the window ends at a rating on an earlier owner-local day than today, so the copy names that day. */
+  anchoredToLastRating: boolean
+}
 
 /**
  * I5's facts: how many collapsed vomit episodes followed a refused bowl within `windowMinutes`, on
@@ -1211,6 +1249,35 @@ export interface IntakeDeclineFinding extends FindingBase {
    * extra line the card prints. Absent says nothing (a record that rates bowls by exception).
    */
   refusedThenVomited?: RefusedThenVomitedFacts
+  /**
+   * The sustained-refusal floor's facts: present on a `sustained_refusal` finding and only there.
+   * That trigger compares against no baseline (there is none to fall from), so its score fields
+   * hold the window's own mean and no surface reads them as a comparison.
+   */
+  sustainedRefusal?: SustainedRefusalFacts
+  /**
+   * CUL-2424 (PM ruling (a), 2026-11-02): true on a `consecutive_low` finding when every rated
+   * meal in its recent days was rated Refused (the recent score is the refused score). Such a day
+   * is a refusal, never "eating less", and every surface words it from this fact, never from the
+   * score. Set (true or false) on every `consecutive_low` this engine emits; absent on the other
+   * triggers and on a finding cached before the field existed.
+   */
+  allRefused?: boolean
+  /**
+   * CUL-2680: the latest rated meal eaten Most or All (ISO), CERTAINLY watched (the same
+   * predicate that lets a meal clear the sustained-refusal floor), or null when there is none.
+   * `lastFullMealIso` counts only All, so it cannot answer D3: a cat eating Most is eating. The
+   * phone re-checks D3 by the clock from this fact, so the floor holds as the hours pass.
+   * Set on every intake finding this engine emits; absent on one cached before the field.
+   */
+  lastGoodMealIso?: string | null
+  /**
+   * CUL-2680: D3 at the moment of detection: an owner who rates meals has rated none Most or
+   * All in the 24 hours to now. For any species but a dog it is the floor, whatever the trigger
+   * (clinical-guardrails line 85: the predicate wins over the card type). Set on every intake
+   * finding this engine emits; absent on one cached before the field.
+   */
+  noGoodMeal24h?: boolean
 }
 
 /** A reflection only ever describes a FLAT ("same as last week") or IMPROVING (falling) trend. */
@@ -2018,6 +2085,13 @@ export interface IncidentRedFlagFinding extends FindingBase {
    * without `tier`.
    */
   callOnly?: true
+  /** CUL-2232: the owner's calendar day (YYYY-MM-DD, `user_profiles.timezone`) of
+   *  `mostRecentFlaggedIso`, `tierIso` and `laterCallTodayIso`, so the stored sentence (and every
+   *  reader that relays it: Ask, an export) names the day the owner lived. Present only when the
+   *  zone is valid; absent, the sentence keeps the UTC day it always printed. Words only. */
+  mostRecentFlaggedLocalDay?: string
+  tierLocalDay?: string
+  laterCallTodayLocalDay?: string
 }
 
 export type Finding =
@@ -2230,6 +2304,18 @@ export interface DetectionConfig {
     cat: {
       consecutiveDaysBelowBaseline: number
       singleDayConcernCeiling: number
+    }
+    /**
+     * The sustained-refusal floor (the stopgap beside the relative check): every watched rated
+     * meal in the last `windowHours` refused or picked at, at least `minMeals` of them, on at least
+     * `minDays` owner-local days. It needs no baseline and runs below the coverage floor, so a
+     * record with no good meals at all still raises the flag. PROVISIONAL: the threshold is the
+     * PM's and Dr. Chen's ruling; these values are the louder floor shipped while it waits.
+     */
+    sustainedRefusal: {
+      windowHours: number
+      minMeals: number
+      minDays: number
     }
   }
   /**
@@ -2757,6 +2843,10 @@ export const DEFAULT_CONFIG: DetectionConfig = {
       consecutiveDaysBelowBaseline: 1,
       singleDayConcernCeiling: 2,
     },
+    // The stopgap's floor (PM go, 2026-11-02): 72 hours, the far edge of the feline 48 to 72 hour
+    // liver window; three meals on two days, so one bad night never fires it. Both species, the
+    // louder side, until the ruling. Mirrored byte for byte in lib/analytics.ts DECLINE.
+    sustainedRefusal: { windowHours: 72, minMeals: 3, minDays: 2 },
   },
   // B-051 reflection floor — Conservative-but-useful (product-team call 2026-06-07,
   // PM deferred the exact values). Week-over-week; needs ≥3 episodes in the busier
@@ -4188,6 +4278,106 @@ function intakeDaysOf(meals: readonly RatedMeal[], timeZone: string | undefined)
   return new Map(meals.map((m) => [m, intakeDayOf(m.ms, timeZone)]))
 }
 
+/**
+ * CUL-1797 — the normals detector ②'s day-count arm reads, the accusing one standing. CUL-94 read
+ * every prefix of the buffer day (the window's meals before it, then its first meal, its first two,
+ * … all); those come first, in that order, so a record that fired before reports the same reading.
+ * Then the decline: each day before the buffer, oldest first, is low when its mean sits a full
+ * point (`minDelta`) or more under the normal of the earlier days that were not low; the unbroken
+ * run of low days just before the buffer is the decline and never the normal, and the day before
+ * that run is where it may have begun. Each split from the buffer's start back to that day's start is read,
+ * each with every prefix of the buffer day, so a refusal appended to the day before the buffer
+ * only ever adds readings (the CUL-1797 property in lib/intakeDeclineParity.test.ts). Uncapped
+ * inside the window (PM ruling, option 1): a cat refusing for weeks is the one this exists for.
+ * Mirrored byte for byte in lib/analytics.ts; the parity suite drives both.
+ */
+function intakeBaselineReadings<T extends { score: number }>(
+  meals: readonly T[],
+  dayOf: (m: T) => number,
+  bufferDay: number,
+  minMeals: number,
+  minDelta: number,
+): T[][] {
+  const firstAtOrAfter = (day: number): number => {
+    const i = meals.findIndex((m) => dayOf(m) >= day)
+    return i < 0 ? meals.length : i
+  }
+  const bufferStart = firstAtOrAfter(bufferDay)
+  const bufferEnd = firstAtOrAfter(bufferDay + 1)
+  const meanOf = (from: number, to: number): number => {
+    let sum = 0
+    for (let i = from; i < to; i++) sum += meals[i].score
+    return sum / (to - from)
+  }
+  // Each day before the buffer, oldest first, against the normal of the days before it that were
+  // not low themselves, so a refusal day never lowers the bar a later low day is judged by
+  // (adversarial pass 1: a seventh refusal stopped a backward walk one day short).
+  const days: { start: number; low: boolean }[] = []
+  let normalSum = 0
+  let normalCount = 0
+  for (let start = 0; start < bufferStart; ) {
+    let end = start + 1
+    while (end < bufferStart && dayOf(meals[end]) === dayOf(meals[start])) end++
+    const low = normalCount >= minMeals && meanOf(start, end) <= normalSum / normalCount - minDelta
+    if (!low) {
+      for (let i = start; i < end; i++) normalSum += meals[i].score
+      normalCount += end - start
+    }
+    days.push({ start, low })
+    start = end
+  }
+  // The decline is the unbroken run of low days just before the buffer; the day before it is
+  // where it may have begun (with no run, the day before the buffer).
+  let k = days.length - 1
+  while (k >= 0 && days[k].low) k--
+  const onset = k >= 0 ? days[k].start : days.length > 0 ? days[0].start : bufferStart
+  const readings: T[][] = []
+  for (let split = bufferStart; split >= onset; split--) {
+    for (let cut = bufferStart; cut <= bufferEnd; cut++) {
+      readings.push([...meals.slice(0, split), ...meals.slice(bufferStart, cut)])
+    }
+  }
+  return readings
+}
+
+/**
+ * CUL-1797 — the refusal arm's second reading of a food's normal: the mean of its DAILY means
+ * over `prior` (ascending), once the trailing days it was not normally eaten (a day mean under
+ * `floor`) are left out. By day, so a food re-offered and refused four times on one bad day counts
+ * as one bad day (CUL-2696), as CUL-94 already reads the latest day; the trailing low days are the
+ * decline, including the evening half of a bout across local midnight (CUL-1790). A day's refusals
+ * count once when `collapseRefusals` (adversarial pass 1); the caller reads both ways (pass 2). Null when what
+ * is left is under `minSamples` meals or under the floor. Mirrored in lib/analytics.ts.
+ */
+function normallyEatenDayMean<T extends { score: number }>(
+  prior: readonly T[],
+  dayOf: (m: T) => number,
+  floor: number,
+  minSamples: number,
+  collapseRefusals: boolean,
+): number | null {
+  const days: { day: number; sum: number; n: number; refused: boolean }[] = []
+  // A day's refusals of the food count once: a refused re-offer is the same refusal again, so
+  // refusing harder on a day never lowers its mean (adversarial pass 1). Ratings above refused
+  // count each, as offered.
+  for (const m of prior) {
+    const refused = m.score === 0
+    const last = days[days.length - 1]
+    if (last && last.day === dayOf(m)) {
+      if (collapseRefusals && refused && last.refused) continue
+      last.sum += m.score
+      last.n++
+      last.refused = last.refused || refused
+    } else {
+      days.push({ day: dayOf(m), sum: m.score, n: 1, refused })
+    }
+  }
+  while (days.length > 0 && days[days.length - 1].sum / days[days.length - 1].n < floor) days.pop()
+  if (days.reduce((n, d) => n + d.n, 0) < minSamples) return null
+  const mean = days.reduce((sum, d) => sum + d.sum / d.n, 0) / days.length
+  return mean >= floor ? mean : null
+}
+
 /** A rated meal reduced to the fields the intake-decline / coverage logic needs. */
 interface RatedMeal {
   ms: number
@@ -4207,7 +4397,7 @@ interface RatedMeal {
  */
 function intakeFreeFedSpans(input: DetectionInput): FreeFedIntakeSpan[] {
   return parseFreeFedIntakeSpans(
-    (input.feedingArrangements ?? []).map((a) => ({
+    (input.intakeFeedingArrangements ?? input.feedingArrangements ?? []).map((a) => ({
       foodItemId: a.foodItemId ?? null,
       createdAt: a.createdAt ?? null,
       activeFrom: a.activeFrom,
@@ -4215,6 +4405,11 @@ function intakeFreeFedSpans(input: DetectionInput): FreeFedIntakeSpan[] {
       endedAt: a.endedAt ?? null,
     })),
   )
+}
+
+/** The intake lane's meals (CUL-2403): the caller's intake pull, else `mealEvents`. */
+function intakeMealEventsOf(input: DetectionInput): MealEvent[] {
+  return input.intakeMealEvents ?? input.mealEvents
 }
 
 function isFreeFedMeal(m: MealEvent, spans: readonly FreeFedIntakeSpan[]): boolean {
@@ -4269,6 +4464,36 @@ export function detectIntakeDecline(
   input: DetectionInput,
   config: DetectionConfig = DEFAULT_CONFIG,
 ): IntakeDeclineFinding[] {
+  return withGoodMealFacts(detectIntakeDeclineUnstamped(input, config), input)
+}
+
+/** D3's window: no meal rated Most or All in this many hours (clinical-guardrails line 85). */
+export const NO_GOOD_MEAL_HOURS = 24
+/** "An owner who rates meals": a rated meal in this many hours (the phone's
+ *  `MAY_WAIT_INTAKE_BASELINE_HOURS`, the record's own check). */
+const RATES_MEALS_HOURS = 7 * 24
+
+/**
+ * CUL-2680: stamp every intake finding with D3's facts (`lastGoodMealIso`, `noGoodMeal24h`), so
+ * the server sentence and every surface can take the floor for a cat that meets it under ANY
+ * trigger. One pass over the rated meals, after the triggers have run, so no trigger's own
+ * logic moves. A now that does not parse counts as met: the fact can only add the floor.
+ */
+function withGoodMealFacts(findings: IntakeDeclineFinding[], input: DetectionInput): IntakeDeclineFinding[] {
+  if (findings.length === 0) return findings
+  const nowMs = Date.parse(input.now)
+  const spans = intakeFreeFedSpans(input)
+  const rated = classifyRatedMeals(intakeMealEventsOf(input), spans).filter((m) => !Number.isFinite(nowMs) || m.ms <= nowMs)
+  const ateWell = intakeScore('most')
+  const good = rated.filter((m) => m.score >= ateWell && certainlyWatchedMeal(m, spans))
+  const last = good.length > 0 ? good[good.length - 1] : null
+  const ratesMeals = Number.isFinite(nowMs) ? rated.some((m) => m.ms >= nowMs - RATES_MEALS_HOURS * MS_PER_HOUR) : true
+  const noGoodMeal24h =
+    !Number.isFinite(nowMs) || (ratesMeals && !(last !== null && last.ms >= nowMs - NO_GOOD_MEAL_HOURS * MS_PER_HOUR))
+  return findings.map((f) => ({ ...f, lastGoodMealIso: last?.occurredAt ?? null, noGoodMeal24h }))
+}
+
+function detectIntakeDeclineUnstamped(input: DetectionInput, config: DetectionConfig): IntakeDeclineFinding[] {
   const findings = detectIntakeDeclineCore(input, config)
   if (!config.en5) return findings
   const facts = refusedThenVomitedFacts(input, config, config.en5.refusedThenVomited)
@@ -4276,7 +4501,7 @@ export function detectIntakeDecline(
   if (findings.length > 0) {
     // One line, on the card that leads (the ranker's own trigger order), so two intake cards
     // never print it twice.
-    const lead = findings.reduce((a, b) => (INTAKE_TRIGGER_RANK[b.trigger] < INTAKE_TRIGGER_RANK[a.trigger] ? b : a))
+    const lead = findings.reduce((a, b) => (intakeRankOf(b) < intakeRankOf(a) ? b : a))
     return findings.map((f) => (f === lead ? { ...f, refusedThenVomited: facts } : f))
   }
   return [
@@ -4292,7 +4517,7 @@ export function detectIntakeDecline(
       daysBelowBaseline: 0,
       refusedFoodLabel: null,
       ratedMealsConsidered: 0,
-      lastFullMealIso: lastFullMeal(classifyRatedMeals(input.mealEvents, intakeFreeFedSpans(input))),
+      lastFullMealIso: lastFullMeal(classifyRatedMeals(intakeMealEventsOf(input), intakeFreeFedSpans(input))),
       refusedThenVomited: facts,
     },
   ]
@@ -4300,10 +4525,53 @@ export function detectIntakeDecline(
 
 /** The ranker's order within intake_decline (refused_normal_food leads), shared with the line's
  *  placement so the line always sits on the card that leads. */
-const INTAKE_TRIGGER_RANK: Readonly<Record<IntakeDeclineTrigger, number>> = {
-  refused_normal_food: 0,
-  consecutive_low: 1,
-  refused_then_vomited: 2,
+export const INTAKE_TRIGGER_RANK: Readonly<Record<IntakeDeclineTrigger, number>> = {
+  // A record with no good meal in three days leads: it is the one a vet would act on first.
+  sustained_refusal: 0,
+  refused_normal_food: 1,
+  consecutive_low: 2,
+  refused_then_vomited: 3,
+}
+
+/**
+ * CUL-2593 (PM ruling option (1), 2026-11-06): an all-refused consecutive-low card asks for a call
+ * today unless the pet is a dog. A cat can get into liver trouble inside about 48 hours of not
+ * eating, so a full day of refusal is not a "wait and see" card. Only `'dog'` keeps the
+ * conditional ask: a cat, `'other'` or a species the finding does not carry asks the louder one.
+ * The templates word it (phrasing.ts); the ranker leads with it (`intakeRankOf`). Mirrored on the
+ * client (`intakeAllRefusedCallsToday`, lib/signalCopy.ts); keep the two in sync.
+ */
+export function allRefusedCallsToday(f: IntakeDeclineFinding): boolean {
+  return f.trigger === 'consecutive_low' && f.allRefused === true && f.species !== 'dog'
+}
+
+/**
+ * CUL-2680 (clinical-guardrails line 85, D3): the intake card meets the floor, whatever its
+ * trigger: an all-refused card for any species but a dog, or any species but a dog whose owner
+ * rated no meal Most or All in the 24 hours to the run (`noGoodMeal24h`). A cat can be 37 hours
+ * without a good meal while the engine files her card as "eating less", and the predicate wins
+ * over the card type. Mirrored on the client (`intakeMeetsCatFloor`, lib/signalCopy.ts), which
+ * also re-checks the 24 hours by the clock; keep the two in sync.
+ */
+export function intakeMeetsCatFloor(f: IntakeDeclineFinding): boolean {
+  if (f.species === 'dog') return false
+  return allRefusedCallsToday(f) || f.noGoodMeal24h === true
+}
+
+/**
+ * CUL-2593 (adversarial pass 1): a cat refusing her USUAL food all day fires both
+ * `refused_normal_food` (the conditional ask) and an all-refused `consecutive_low` (the call
+ * today). By trigger alone the softer card led, so Ask's safety line and Home's lead dropped the
+ * call. The card that asks for a call today ranks between the sustained-refusal floor (which
+ * replaces it and never sits beside it) and `refused_normal_food`: the louder ask leads, as the
+ * floor's does. Get ready's device-row order (`INTAKE_TRIGGER_ORDER`) cannot follow it: a device
+ * row carries no species; it only places a stale device row, and never drops one.
+ */
+const INTAKE_CALL_TODAY_RANK = 0.5
+
+/** An intake card's place in its run: the call-today card's rank, else its trigger's. */
+export function intakeRankOf(f: IntakeDeclineFinding): number {
+  return allRefusedCallsToday(f) ? INTAKE_CALL_TODAY_RANK : INTAKE_TRIGGER_RANK[f.trigger]
 }
 
 /**
@@ -4368,7 +4636,147 @@ export function withEn5Config(config: DetectionConfig): DetectionConfig {
   return { ...config, en5: EN5_SETTINGS }
 }
 
+/**
+ * ②'s two relative triggers plus the sustained-refusal floor. The relative triggers compare recent
+ * meals with the pet's own normal, so a record with no good meals has no normal to fall from and
+ * they stay silent: a cat whose every rated meal for a month was picked at or refused raised no
+ * flag (adversarial-reviewer, VR2-13, P2b). The floor closes that by itself, without a baseline.
+ *
+ * When the floor holds it REPLACES `consecutive_low` (one "is she eating" card, and the louder,
+ * truer one): a cat that ate well for two weeks and then refused every meal for three days met the
+ * floor, yet the first draft yielded and she got "eaten less than usual today … if it carries on"
+ * instead of a call today (adversarial pass 1, B1). It sits beside `refused_normal_food`, which
+ * names a food, and leads it.
+ */
 function detectIntakeDeclineCore(
+  input: DetectionInput,
+  config: DetectionConfig,
+): IntakeDeclineFinding[] {
+  const relative = detectIntakeDeclineRelative(input, config)
+  const floor = sustainedRefusalFinding(input, config)
+  if (!floor) return relative
+  return [floor, ...relative.filter((f) => f.trigger !== 'consecutive_low')]
+}
+
+/** A meal whose rating may clear a floor: CERTAINLY watched (the sustained-refusal floor's rule,
+ *  below). Shared with D3's good-meal fact (CUL-2680), so the two never disagree on a bowl. */
+function certainlyWatchedMeal(m: RatedMeal, spans: readonly FreeFedIntakeSpan[]): boolean {
+  if (mayBeFreeFedIntakeMeal(m.foodItemId, m.ms, spans)) return false
+  if (!m.bowl) return true
+  return (
+    m.bowl.status === 'mix' &&
+    m.bowl.components.every((c) => c.foodItemId !== null && !mayBeFreeFedIntakeMeal(c.foodItemId, m.ms, spans))
+  )
+}
+
+/**
+ * The sustained-refusal floor, as ruled (PM, 2026-11-02, option (a)): no watched rated meal eaten
+ * well in the 72 hours to the anchor. Qualifying meals are refused, picked at or ate some (`some`
+ * no longer clears it); at least `minMeals` of them on `minDays` owner-local days, and at least one
+ * refused or picked at, so half-eaten meals alone never raise a call-today card. Only a CERTAINLY
+ * watched meal rated most or all stands it down (adversarial pass 2: a pre-076 take-up day's bowl
+ * may be the bowl, and its "ate it all" must neither clear the floor nor count).
+ *
+ * THE ANCHOR. The window ends at now; when that window does not qualify, a second window ending
+ * at the most recent rated meal is tried, if that meal is within `windowHours` of now and on an
+ * earlier owner-local day than today (the copy then names that day): an owner who stops rating after days of refusals keeps
+ * the card for up to 72 hours past the last rating instead of losing it the hour the window empties
+ * (CUL-2404, B3). Runs below ②'s coverage floor; absence is silence, never an all-clear.
+ * Mirrored in lib/analytics.ts detectIntakeDecline; the parity suite drives both.
+ */
+function sustainedRefusalFinding(input: DetectionInput, config: DetectionConfig): IntakeDeclineFinding | null {
+  const rule = config.intakeDecline.sustainedRefusal
+  const nowMs = Date.parse(input.now)
+  if (!Number.isFinite(nowMs)) return null
+  const spans = intakeFreeFedSpans(input)
+  const ratedMeals = classifyRatedMeals(intakeMealEventsOf(input), spans).filter((m) => m.ms <= nowMs)
+  if (ratedMeals.length === 0) return null
+  const windowMs = rule.windowHours * MS_PER_HOUR
+  const latestMs = ratedMeals[ratedMeals.length - 1].ms
+  const ateWell = intakeScore('most')
+  const picked = intakeScore('picked')
+  // A rating may clear the floor only when the meal was CERTAINLY watched: not possibly a free-fed
+  // bowl (pass 2), and, for a mixed bowl, every component known and none possibly free-fed. A mix's
+  // own food id is null by spec, so the plain check never saw its kibble (CUL-2406, instance 2);
+  // an incomplete bowl's unknown part could be that kibble too.
+  const certainlyWatched = (m: RatedMeal): boolean => certainlyWatchedMeal(m, spans)
+  // The qualifying meals of the window ending at `endMs`, or null when it does not qualify.
+  const qualifying = (endMs: number): RatedMeal[] | null => {
+    const inWindow = ratedMeals.filter((m) => m.ms >= endMs - windowMs && m.ms <= endMs)
+    if (inWindow.some((m) => m.score >= ateWell && certainlyWatched(m))) return null
+    const meals = inWindow.filter((m) => m.score < ateWell)
+    if (meals.length < rule.minMeals) return null
+    if (!meals.some((m) => m.score <= picked)) return null
+    if (new Set(meals.map((m) => intakeDayOf(m.ms, input.timezone))).size < rule.minDays) return null
+    return meals
+  }
+  // The 72 hours to now first. The window anchored at the last rating is a FALLBACK, never a
+  // replacement: it reaches back past now − 72h, and a good meal in that extra slice cleared a
+  // floor the now-window raised (adversarial pass 3: a good meal 77 h ago, refusals since, the last
+  // at 23:59 yesterday, went silent at breakfast). Either window qualifying raises the floor.
+  // Anchored only when the last rating is on an EARLIER owner-local day than today and within the
+  // window of now: a same-day anchor would reach past the "last 72 hours" the copy states.
+  const canAnchor =
+    nowMs - latestMs <= windowMs && intakeDayOf(latestMs, input.timezone) < intakeDayOf(nowMs, input.timezone)
+  const atNow = qualifying(nowMs)
+  const atLast = atNow === null && canAnchor ? qualifying(latestMs) : null
+  const recent = atNow ?? atLast
+  if (recent === null) return null
+  const anchoredToLastRating = atNow === null
+  const endMs = anchoredToLastRating ? latestMs : nowMs
+  const days = new Set(recent.map((m) => intakeDayOf(m.ms, input.timezone)))
+  const refused = recent.filter((m) => m.score === intakeScore('refused')).length
+  const pickedCount = recent.filter((m) => m.score === picked).length
+  const mean = recent.reduce((sum, m) => sum + m.score, 0) / recent.length
+  const endIso = new Date(endMs).toISOString()
+  return {
+    type: 'intake_decline',
+    priorityClass: 'safety',
+    trigger: 'sustained_refusal',
+    species: input.pet.species,
+    // No baseline: the score fields hold the window's own mean, and no surface compares them.
+    baselineScore: mean,
+    recentScore: mean,
+    daysBelowBaseline: days.size,
+    refusedFoodLabel: null,
+    ratedMealsConsidered: recent.length,
+    // An uncertain bowl must not stand in as the last full meal, or "how long off food" reads short.
+    lastFullMealIso: lastFullMeal(ratedMeals.filter(certainlyWatched)),
+    sustainedRefusal: {
+      meals: recent.length,
+      refused,
+      picked: pickedCount,
+      some: recent.length - refused - pickedCount,
+      days: days.size,
+      windowHours: rule.windowHours,
+      firstIso: recent[0].occurredAt,
+      endIso,
+      endLocalDay: localIsoDay(endIso, input.timezone),
+      anchoredToLastRating,
+    },
+  }
+}
+
+/**
+ * CUL-2565: what detector ② had to work with at `input.now`, so a report can say whether the intake
+ * check ran or had too little to read. Both of ②'s coverage floors, through the same classifier and
+ * window edge as `detectIntakeDeclineRelative` (the window's meals are a subset of the record's, so
+ * the window count clearing the floor is both floors clearing). Never a verdict: ② may still be
+ * silent above the floor, and that silence is not an all-clear.
+ */
+export function intakeCheckCoverage(
+  input: DetectionInput,
+  config: DetectionConfig = DEFAULT_CONFIG,
+): { ratedMeals: number; needed: number; windowDays: number } {
+  const cfg = config.intakeDecline
+  const nowMs = Date.parse(input.now)
+  const ratedMeals = Number.isFinite(nowMs)
+    ? classifyRatedMeals(intakeMealEventsOf(input), intakeFreeFedSpans(input)).filter((m) => m.ms >= nowMs - cfg.baselineWindowDays * MS_PER_DAY).length
+    : 0
+  return { ratedMeals, needed: cfg.minRatedMealsForBaseline, windowDays: cfg.baselineWindowDays }
+}
+
+function detectIntakeDeclineRelative(
   input: DetectionInput,
   config: DetectionConfig,
 ): IntakeDeclineFinding[] {
@@ -4376,7 +4784,7 @@ function detectIntakeDeclineCore(
   const nowMs = Date.parse(input.now)
   if (!Number.isFinite(nowMs)) return []
 
-  const ratedMeals = classifyRatedMeals(input.mealEvents, intakeFreeFedSpans(input))
+  const ratedMeals = classifyRatedMeals(intakeMealEventsOf(input), intakeFreeFedSpans(input))
 
   // Coverage floor: too few rated meals → SILENT. Silence is not an all-clear (§9);
   // the composition layer renders the building/stale state, never "intake is fine".
@@ -4450,14 +4858,24 @@ function detectIntakeDeclineCore(
   // pinned in lib/intakeDeclineLocalDay.test.ts). Each prefix is the same hypothesis under the
   // same full-point rule, so the union adds little multiplicity. Measured against the pre-CUL-94
   // detector over 100,000 generated records (UTC days, both triggers): none loses a card the old
-  // detector raised; 6,775 gain one, mostly the overnight hold. Residual, stated: a refusal day
-  // that has aged PAST the buffer still dilutes the normal (pre-CUL-94 too; CUL-1797).
+  // detector raised; 6,775 gain one, mostly the overnight hold.
+  //
+  // CUL-1797 (PM ruling, option 1, 2026-11-09): the decline never counts as the normal. A refusal
+  // day that had aged PAST the buffer still diluted it, so a cat that refused hard on day 1 and
+  // picked since lost her card, the more surely the harder she refused. The readings are now every
+  // split from where the decline may have begun, each with every prefix of the buffer day (see
+  // `intakeBaselineReadings`); the buffer-day prefixes come first and are the readings above, so a
+  // record that fired before reports the same reading, and no record can lose a card.
   if (recentDays.length >= consecutiveDays) {
     const recentMean = recentDays.reduce((sum, d) => sum + d.mean, 0) / recentDays.length
-    const beforeBuffer = windowMeals.filter((m) => (dayOfMeal.get(m) as number) < bufferDay)
-    const bufferMeals = windowMeals.filter((m) => dayOfMeal.get(m) === bufferDay) // ascending
-    for (let cut = 0; cut <= bufferMeals.length; cut++) {
-      const baselineMeals = cut === 0 ? beforeBuffer : [...beforeBuffer, ...bufferMeals.slice(0, cut)]
+    const readings = intakeBaselineReadings(
+      windowMeals,
+      (m) => dayOfMeal.get(m) as number,
+      bufferDay,
+      cfg.minRatedMealsForBaseline,
+      cfg.minDeclineDelta,
+    )
+    for (const baselineMeals of readings) {
       if (baselineMeals.length < cfg.minRatedMealsForBaseline) continue
       const baselineScore =
         baselineMeals.reduce((sum, m) => sum + m.score, 0) / baselineMeals.length
@@ -4479,6 +4897,9 @@ function detectIntakeDeclineCore(
           refusedFoodLabel: null,
           ratedMealsConsidered: baselineMeals.length,
           lastFullMealIso,
+          // CUL-2424: the per-day means are means of 0..4 scores, so the recent mean sits at the
+          // refused score only when every recent rated meal was refused.
+          allRefused: recentMean === intakeScore('refused'),
         })
         break
       }
@@ -4566,6 +4987,9 @@ function detectIntakeDeclineCore(
   }
 
   let refusalFinding: IntakeDeclineFinding | null = null
+  // Whether the chosen finding came from the meal-weighted reading. That reading outranks the
+  // CUL-1797 by-day one, so a record that fired before names the same food at the same normal.
+  let refusalFromMealReading = false
   for (const { meals, latest } of tested) {
     const sorted = meals
     if (latest.ms < refusalRecencyStart) continue
@@ -4582,19 +5006,30 @@ function detectIntakeDeclineCore(
     // (B-090): the client health-watch led with this fix; porting it here re-converges
     // the two decline surfaces so they can never disagree on a refusal.
     // The owner's local day (CUL-94): a UTC day split a US-evening bout in two and left its
-    // first half in `prior`. Residual, stated: a bout across LOCAL midnight still splits (CUL-1790).
+    // first half in `prior`. A bout across LOCAL midnight (CUL-1790), and refusals of the food on
+    // an older day (CUL-2696), are read by the second reading below.
     const latestDay = dayOfMeal.get(latest)
     const prior = sorted.filter((m) => dayOfMeal.get(m) !== latestDay)
     if (prior.length < cfg.normallyEatenMinSamples) continue
     const priorMean = prior.reduce((sum, m) => sum + m.score, 0) / prior.length
-    if (priorMean < cfg.normallyEatenScoreFloor) continue
+    // CUL-1797 (PM ruling, option 1): the decline never counts as the food's normal. When the
+    // meal-weighted reading is under the floor, the food is read again by DAY, with its trailing
+    // low days (the decline) left out; the accusing reading stands, so this only adds a finding.
+    const normal =
+      priorMean >= cfg.normallyEatenScoreFloor
+        ? priorMean
+        : // Both by-day readings, the accusing one standing (adversarial pass 2: collapsing a day's
+          // refusals can lift that day to the floor and keep older refusal days in the normal).
+          (normallyEatenDayMean(prior, (m) => dayOfMeal.get(m) as number, cfg.normallyEatenScoreFloor, cfg.normallyEatenMinSamples, true) ??
+          normallyEatenDayMean(prior, (m) => dayOfMeal.get(m) as number, cfg.normallyEatenScoreFloor, cfg.normallyEatenMinSamples, false))
+    if (normal === null) continue
 
     const candidate: IntakeDeclineFinding = {
       type: 'intake_decline',
       priorityClass: 'safety',
       trigger: 'refused_normal_food',
       species: input.pet.species,
-      baselineScore: priorMean,
+      baselineScore: normal,
       recentScore: latest.score,
       daysBelowBaseline: 0,
       refusedFoodLabel: latest.foodLabel,
@@ -4602,8 +5037,14 @@ function detectIntakeDeclineCore(
       lastFullMealIso,
     }
     // Surface the most-eaten-then-refused food (largest drop) if several qualify.
-    if (!refusalFinding || candidate.baselineScore > refusalFinding.baselineScore) {
+    const fromMealReading = priorMean >= cfg.normallyEatenScoreFloor
+    if (
+      !refusalFinding ||
+      (fromMealReading && !refusalFromMealReading) ||
+      (fromMealReading === refusalFromMealReading && candidate.baselineScore > refusalFinding.baselineScore)
+    ) {
       refusalFinding = candidate
+      refusalFromMealReading = fromMealReading
     }
   }
   if (refusalFinding) findings.push(refusalFinding)
@@ -4642,7 +5083,7 @@ function detectIntakeDeclineCore(
  * review, B-051): a prior week with one acute multi-bout day was a single low-activity
  * symptom-day, so a spread-out current week reads as an INCREASE in days, not "same".
  */
-interface SymptomStat {
+export interface SymptomStat {
   symptomType: SymptomType
   currentCount: number
   priorCount: number
@@ -4657,10 +5098,13 @@ interface SymptomStat {
   currentLogs: number
 }
 
-interface WindowedStats {
+export interface WindowedStats {
   stats: SymptomStat[]
   /** Both windows clear minLoggingDaysPerWindow — the coarse "was the app used" floor. */
   loggingEligible: boolean
+  /** The logged-day counts behind `loggingEligible` (CUL-2439: SR-4's gate reads both readings). */
+  currentLoggingDays: number
+  priorLoggingDays: number
 }
 
 /**
@@ -4726,9 +5170,10 @@ function computeWindowedStats(input: DetectionInput, config: DetectionConfig): W
   const currentStart = nowMs - windowMs
   const priorStart = nowMs - 2 * windowMs
 
+  const currentLoggingDays = loggingDaysInWindow(input, currentStart, nowMs)
+  const priorLoggingDays = loggingDaysInWindow(input, priorStart, currentStart)
   const loggingEligible =
-    loggingDaysInWindow(input, currentStart, nowMs) >= cfg.minLoggingDaysPerWindow &&
-    loggingDaysInWindow(input, priorStart, currentStart) >= cfg.minLoggingDaysPerWindow
+    currentLoggingDays >= cfg.minLoggingDaysPerWindow && priorLoggingDays >= cfg.minLoggingDaysPerWindow
 
   const stats: SymptomStat[] = []
   for (const symptomType of LANE_SYMPTOM_TYPES.symptomDelta) {
@@ -4753,7 +5198,145 @@ function computeWindowedStats(input: DetectionInput, config: DetectionConfig): W
       currentLogs,
     })
   }
-  return { stats, loggingEligible }
+  return { stats, loggingEligible, currentLoggingDays, priorLoggingDays }
+}
+
+/** A quarter hour: every zone offset and every DST transition falls on one, so a local day
+ *  begins on a quarter-hour boundary and is constant within each quarter hour. */
+const QUARTER_HOUR_MS = 900_000
+
+/**
+ * CUL-2439 — the owner's calendar day of an instant: `localDayIndex` in the pet's zone, or the UTC
+ * day when no valid zone is known (a stated fallback; see `computeCalendarWeekStats`). Memoized per
+ * quarter hour, since `localDayIndex` runs Intl on every call.
+ */
+const CALENDAR_DAY_MEMO = new Map<string, Map<number, number>>()
+/** Quarter hours kept per zone (~2.7 years); past it the zone's memo is cleared and refills. */
+const CALENDAR_DAY_MEMO_CAP = 100_000
+/** Zones memoized at once; past it every memo is cleared. */
+const CALENDAR_DAY_MEMO_ZONES = 16
+
+function calendarDayOf(timezone: string | undefined): (ms: number) => number {
+  if (!isValidTimeZone(timezone)) return (ms) => Math.floor(ms / MS_PER_DAY)
+  // An offset string ("+05:37") need not change day on a quarter hour, so it is never memoized
+  // (adversarial pass 2): its day is computed per call, exactly.
+  if (!/^[A-Za-z]/.test(timezone)) return (ms) => localDayIndex(ms, timezone)
+  // One memo per zone for the module's life, not per call: the hold walk replays this reading
+  // hundreds of times over the same instants (adversarial pass 1 on CUL-2439, B4). Bounded in zones
+  // as well as entries, so no run of odd zone strings can grow it without limit.
+  let memo = CALENDAR_DAY_MEMO.get(timezone)
+  if (memo === undefined) {
+    if (CALENDAR_DAY_MEMO.size >= CALENDAR_DAY_MEMO_ZONES) CALENDAR_DAY_MEMO.clear()
+    memo = new Map<number, number>()
+    CALENDAR_DAY_MEMO.set(timezone, memo)
+  }
+  const m = memo
+  return (ms) => {
+    if (m.size > CALENDAR_DAY_MEMO_CAP) m.clear()
+    const key = Math.floor(ms / QUARTER_HOUR_MS)
+    let d = m.get(key)
+    if (d === undefined) {
+      d = localDayIndex(ms, timezone)
+      m.set(key, d)
+    }
+    return d
+  }
+}
+
+/**
+ * CUL-2439 (PM ruling (a) on CUL-2368, 2026-11-02): the same week-over-week stats measured in
+ * the OWNER'S CALENDAR WEEKS. The current week is local days today−6 … today (up to `now`), the
+ * prior week today−13 … today−7, every event placed by `localDayIndex` in the pet's zone. With
+ * no valid zone the day boundary is unknown and the calendar falls back to UTC days, stated here
+ * because it is a guess: the rolling reading beside it is what keeps that guess from quieting a
+ * warning. Logged days and symptom days are local days too, so an evening logger west of UTC
+ * holds the 3-day gate on the days the owner actually logged.
+ *
+ * Why a SECOND reading and not a replacement (the plan the PM ruled, CUL-2439): the rolling
+ * 7 × 24h reading is today's live detector. A vet who counts calendar days can see a rise it
+ * did not measure (CUL-2368 counterexample eleven), and the rolling week can hold a rise the
+ * calendar week has already passed. Each consumer below combines the two so that a warning
+ * fires when EITHER reading sees it and a calm sentence speaks only when BOTH agree. So nothing
+ * this change touches can fire less often than it did before it, or reassure more often.
+ */
+function computeCalendarWeekStats(input: DetectionInput, config: DetectionConfig): WindowedStats | null {
+  const cfg = config.reflection
+  const nowMs = Date.parse(input.now)
+  if (!Number.isFinite(nowMs)) return null
+  const dayOf = calendarDayOf(input.timezone)
+  const today = dayOf(nowMs)
+  const w = cfg.windowDays
+  // Every calendar day in reach starts after now − (2w + 1) days; nothing older is placed.
+  const reachMs = nowMs - (2 * w + 1) * MS_PER_DAY
+  const inCurrent = (ms: number): boolean => ms < nowMs && ms >= reachMs && dayOf(ms) > today - w
+  const inPrior = (ms: number): boolean => {
+    if (ms >= nowMs || ms < reachMs) return false
+    const d = dayOf(ms)
+    return d <= today - w && d > today - 2 * w
+  }
+
+  const loggedDays = (pick: (ms: number) => boolean): number => {
+    const days = new Set<number>()
+    for (const s of input.symptomEvents) {
+      if (!countsTowardComparisonGate(s)) continue
+      const ms = Date.parse(s.occurredAt)
+      if (Number.isFinite(ms) && pick(ms)) days.add(dayOf(ms))
+    }
+    for (const m of input.mealEvents) {
+      const ms = Date.parse(m.occurredAt)
+      if (Number.isFinite(ms) && pick(ms)) days.add(dayOf(ms))
+    }
+    return days.size
+  }
+  const currentLoggingDays = loggedDays(inCurrent)
+  const priorLoggingDays = loggedDays(inPrior)
+  const loggingEligible =
+    currentLoggingDays >= cfg.minLoggingDaysPerWindow && priorLoggingDays >= cfg.minLoggingDaysPerWindow
+
+  const stats: SymptomStat[] = []
+  for (const symptomType of LANE_SYMPTOM_TYPES.symptomDelta) {
+    const msList = input.symptomEvents
+      .filter((s) => s.type === symptomType)
+      .map((s) => Date.parse(s.occurredAt))
+      .filter((ms) => Number.isFinite(ms))
+    const onsets = toEpisodeOnsets(msList, config.symptomEpisodeGapHours)
+    const cur = onsets.filter(inCurrent)
+    const pri = onsets.filter(inPrior)
+    stats.push({
+      symptomType,
+      currentCount: cur.length,
+      priorCount: pri.length,
+      currentDays: new Set(cur.map(dayOf)).size,
+      priorDays: new Set(pri.map(dayOf)).size,
+      currentLogs: countFlaggedClusters(msList.filter(inCurrent).map((ms) => ({ ms, flagged: true }))),
+    })
+  }
+  return { stats, loggingEligible, currentLoggingDays, priorLoggingDays }
+}
+
+/** Both readings of the week-over-week comparison (CUL-2439). Exported for the never-quieter
+ *  property in detection.calendarWeek.test.ts; no surface reads it. */
+export interface WeekReadings {
+  /** Today's 7 × 24h UTC windows, unchanged: the reading every number the report prints is. */
+  rolling: WindowedStats
+  /** The owner's calendar weeks (`computeCalendarWeekStats`). */
+  calendar: WindowedStats
+}
+
+export function computeWeekReadings(input: DetectionInput, config: DetectionConfig): WeekReadings | null {
+  const rolling = computeWindowedStats(input, config)
+  const calendar = computeCalendarWeekStats(input, config)
+  return rolling && calendar ? { rolling, calendar } : null
+}
+
+/** The readings a WARNING may fire from: each one whose own weeks clear the logging floor. */
+function eligibleReadings(r: WeekReadings): WindowedStats[] {
+  return [r.calendar, r.rolling].filter((w) => w.loggingEligible)
+}
+
+/** One sign's stat in a reading (every reading carries every symptomDelta sign). */
+function statOf(w: WindowedStats, symptomType: SymptomType): SymptomStat | undefined {
+  return w.stats.find((s) => s.symptomType === symptomType)
 }
 
 /**
@@ -4804,9 +5387,19 @@ function isWorseningCard(s: SymptomStat, config: DetectionConfig): boolean {
  */
 export function risingBelowCardFloor(input: DetectionInput, config: DetectionConfig): boolean {
   if (config.en11 === undefined) return false
-  const windowed = computeWindowedStats(input, config)
-  if (!windowed || !windowed.loggingEligible) return false
-  return windowed.stats.some((s) => isWorsening(s, config.reflection) && !isWorseningCard(s, config))
+  const readings = computeWeekReadings(input, config)
+  if (!readings) return false
+  // CUL-2439: per sign, rising in EITHER eligible reading and carded in NEITHER. A sign the other
+  // reading cards is on Home already; a rise only one reading sees still withholds the clause.
+  // Today's rule (the rolling reading alone) still answers true wherever it did, so the
+  // caveat is never dropped where it showed before (adversarial pass 1 on CUL-2439).
+  const eligible = eligibleReadings(readings)
+  return LANE_SYMPTOM_TYPES.symptomDelta.some((t) => {
+    const r = statOf(readings.rolling, t)
+    if (readings.rolling.loggingEligible && r && isWorsening(r, config.reflection) && !isWorseningCard(r, config)) return true
+    const stats = eligible.map((w) => statOf(w, t)).filter((s): s is SymptomStat => s !== undefined)
+    return stats.some((s) => isWorsening(s, config.reflection)) && !stats.some((s) => isWorseningCard(s, config))
+  })
 }
 
 export function detectReflections(
@@ -4814,16 +5407,19 @@ export function detectReflections(
   config: DetectionConfig = DEFAULT_CONFIG,
 ): ReflectionFinding[] {
   const cfg = config.reflection
-  const windowed = computeWindowedStats(input, config)
-  if (!windowed || !windowed.loggingEligible) return []
-  const { stats } = windowed
+  // CUL-2439: a calm card speaks only when BOTH readings of the week (today's 7 × 24h windows and
+  // the owner's calendar weeks) are logged, unrisen and calm, so the second reading can only make
+  // ③ quieter than it was. Its numbers are the calendar week's, the week its words name.
+  const readings = computeWeekReadings(input, config)
+  if (!readings || !readings.rolling.loggingEligible || !readings.calendar.loggingEligible) return []
+  const both = [readings.calendar, readings.rolling]
 
   // GLOBAL worsening gate: if ANY tracked symptom is worsening, the WHOLE reflection
   // layer stays silent and yields to the safety lane — detector ④ owns that case now
   // (shared `isWorsening`, so the valve is closed). The per-symptom direction guard
   // alone is defeated across symptoms (rising vomit + falling itch would surface a
   // soothing "itch is down" card while the rising vomit is dropped).
-  if (stats.some((s) => isWorsening(s, cfg))) return []
+  if (both.some((w) => w.stats.some((s) => isWorsening(s, cfg)))) return []
 
   // GLOBAL chronicity gate (§4.4, detector ⑦ — THE VALVE): the reflection layer also stays
   // silent if ANY tracked symptom is chronic. This is the never-reassure heart of the
@@ -4867,28 +5463,19 @@ export function detectReflections(
   // one). So it reads the re-log-deduped log count; re-logs of one vomit inside a minute stay
   // one (the vet report's §5.11 rule). That count is never below the episode count (each
   // onset is a log 3h+ from the next, and a re-log cluster spans a minute), so it needs no max.
-  if (stats.some((s) => s.currentLogs >= cfg.burdenMuteMinEpisodes)) return []
+  if (both.some((w) => w.stats.some((s) => s.currentLogs >= cfg.burdenMuteMinEpisodes))) return []
 
   // Candidates: flat-or-improving on BOTH episode count AND symptom-day spread, on a
   // real current count, with enough history in the busier window to state a trend.
-  const candidates: ReflectionFinding[] = stats
-    .filter(
-      (s) =>
-        s.currentCount >= 1 && // never a zero-symptom (absence) reflection (§9)
-        s.currentCount <= s.priorCount && // flat or falling episode count
-        s.currentDays <= s.priorDays && // flat or falling spread (closes the meal-padding gap)
-        Math.max(s.currentCount, s.priorCount) >= cfg.minEpisodesEitherWindow,
-    )
-    .map((s) => ({
-      type: 'reflection' as const,
-      priorityClass: 'insight' as const,
-      symptomType: s.symptomType,
-      currentCount: s.currentCount,
-      priorCount: s.priorCount,
-      direction: (s.currentCount === s.priorCount ? 'flat' : 'improving') as ReflectionDirection,
-      windowDays: cfg.windowDays,
-    }))
-
+  const calm = (s: SymptomStat | undefined): boolean =>
+    s !== undefined &&
+    s.currentCount >= 1 && // never a zero-symptom (absence) reflection (§9)
+    s.currentCount <= s.priorCount && // flat or falling episode count
+    s.currentDays <= s.priorDays && // flat or falling spread (closes the meal-padding gap)
+    Math.max(s.currentCount, s.priorCount) >= cfg.minEpisodesEitherWindow
+  // The pick is today's: candidates and order from the rolling reading, exactly as before
+  // CUL-2439, so the calm card can only be the one it was or silence (adversarial pass 1, B3).
+  const candidates = readings.rolling.stats.filter(calm)
   if (candidates.length === 0) return []
 
   // One reflection only — the symptom most present in the pet's life right now
@@ -4898,7 +5485,24 @@ export function detectReflections(
     if (b.currentCount !== a.currentCount) return b.currentCount - a.currentCount
     return b.priorCount - b.currentCount - (a.priorCount - a.currentCount)
   })
-  return [candidates[0]]
+  const rolling = candidates[0]
+  const calendar = statOf(readings.calendar, rolling.symptomType)
+  // It speaks only if the owner's calendar week is calm too, and it states the ROLLING numbers, the
+  // ones it stated before: a calendar week can show a smaller fall from a much lower count ("1, down
+  // from 3" over "3, down from 6", adversarial pass 2, Q1), and no mix of the two is never calmer.
+  if (!calendar || !calm(calendar)) return []
+  const s = rolling
+  return [
+    {
+      type: 'reflection' as const,
+      priorityClass: 'insight' as const,
+      symptomType: s.symptomType,
+      currentCount: s.currentCount,
+      priorCount: s.priorCount,
+      direction: (s.currentCount === s.priorCount ? 'flat' : 'improving') as ReflectionDirection,
+      windowDays: cfg.windowDays,
+    },
+  ]
 }
 
 /**
@@ -4940,21 +5544,21 @@ export function computeReflectionDensity(
   input: DetectionInput,
   config: DetectionConfig = DEFAULT_CONFIG,
 ): ReflectionDensity | null {
-  const cfg = config.reflection
-  const nowMs = Date.parse(input.now)
-  if (!Number.isFinite(nowMs)) return null
-  const windowMs = cfg.windowDays * MS_PER_DAY
-  const currentStart = nowMs - windowMs
-  const priorStart = nowMs - 2 * windowMs
-  const currentLoggingDays = loggingDaysInWindow(input, currentStart, nowMs)
-  const priorLoggingDays = loggingDaysInWindow(input, priorStart, currentStart)
+  const readings = computeWeekReadings(input, config)
+  if (!readings) return null
   // priorLoggingDays === 0 ⇒ density did not FALL (it could only have risen), so the
   // comparison is not an artifact of less logging → comparable, and no divide-by-zero.
-  const comparable =
-    priorLoggingDays === 0
-      ? true
-      : currentLoggingDays >= priorLoggingDays * DENSITY_COMPARABLE_MIN_RATIO
-  return { comparable, currentLoggingDays, priorLoggingDays }
+  const comparableIn = (w: WindowedStats): boolean =>
+    w.priorLoggingDays === 0 ? true : w.currentLoggingDays >= w.priorLoggingDays * DENSITY_COMPARABLE_MIN_RATIO
+  // CUL-2439: the falling comparison is kept only when the logging held in BOTH readings (③ now
+  // fires only when both agree). The counts stay the rolling reading's: the report prints them as
+  // the engine's UTC days, and row 2 of CUL-2368 moves that sentence with them.
+  const { currentLoggingDays, priorLoggingDays } = readings.rolling
+  return {
+    comparable: comparableIn(readings.rolling) && comparableIn(readings.calendar),
+    currentLoggingDays,
+    priorLoggingDays,
+  }
 }
 
 /**
@@ -5052,6 +5656,23 @@ export function computeChronicityCompare(
 // calm; co-firing with an intake-decline flag is intentional (both kept by curation —
 // that two-signal gestalt is exactly what the re-run brief found MISSING).
 
+/** By isWorsening, at least one arm is true. A strict count rise → 'more_episodes'; otherwise the
+ *  counts are flat and the day-spread arm carried it → 'more_days'. */
+function triggerOf(s: SymptomStat): WorseningTrigger {
+  return s.currentCount > s.priorCount ? 'more_episodes' : 'more_days'
+}
+
+/** ④'s one-card order: largest episode rise, then larger current count, then symptom-type order.
+ *  Calm safety surface over completeness. */
+function byMostWorsening(a: SymptomStat, b: SymptomStat): number {
+  const riseDiff = b.currentCount - b.priorCount - (a.currentCount - a.priorCount)
+  if (riseDiff !== 0) return riseDiff
+  if (b.currentCount !== a.currentCount) return b.currentCount - a.currentCount
+  return LANE_SYMPTOM_TYPES.symptomDelta.indexOf(a.symptomType) - LANE_SYMPTOM_TYPES.symptomDelta.indexOf(b.symptomType)
+}
+
+const WORSENING_TIER_RANK: Record<WorseningTier, number> = { soft: 0, standard: 1, firm: 2 }
+
 /**
  * Resolve the copy-urgency tier for a worsening symptom. Density first (a dense current
  * week is 'firm' regardless of which arm fired — persistent daily symptoms are the
@@ -5079,31 +5700,49 @@ export function detectWorsening(
   exclude: ReadonlySet<SymptomType> = new Set(),
 ): SymptomWorseningFinding[] {
   const cfg = config.reflection
-  const windowed = computeWindowedStats(input, config)
-  // Both windows must be logging-eligible — same floor as ③. For ④ specifically this is
-  // the fake-rise guard: a rise measured against a dark prior week is not trustworthy.
-  if (!windowed || !windowed.loggingEligible) return []
+  const readings = computeWeekReadings(input, config)
+  if (!readings) return []
 
   // ④ fires on the card predicate; ③'s mute (detectReflections) keeps `isWorsening` (CUL-1411).
-  const worsening = windowed.stats.filter((s) => !exclude.has(s.symptomType) && isWorseningCard(s, config))
-  if (worsening.length === 0) return []
+  // CUL-2439: a sign fires when the card predicate holds in EITHER reading whose two weeks are
+  // logging-eligible (the fake-rise guard, same floor as ③: a rise measured against a dark prior
+  // week is not trustworthy). The rolling reading is today's detector, untouched, so ④ never
+  // fires less often than it did; the calendar reading adds the rise a vet counting calendar days
+  // sees. The card carries the calendar week's numbers when that reading fires ("on N of the last
+  // 7 days" is then literally true), else today's.
+  const carding = (w: WindowedStats): SymptomStat[] =>
+    w.loggingEligible ? w.stats.filter((s) => !exclude.has(s.symptomType) && isWorseningCard(s, config)) : []
 
-  // One card only — the most-worsening symptom: largest episode rise, then larger
-  // current count, then symptom-type order. Calm safety surface over completeness.
-  worsening.sort((a, b) => {
-    const riseDiff = b.currentCount - b.priorCount - (a.currentCount - a.priorCount)
-    if (riseDiff !== 0) return riseDiff
-    if (b.currentCount !== a.currentCount) return b.currentCount - a.currentCount
-    return (
-      LANE_SYMPTOM_TYPES.symptomDelta.indexOf(a.symptomType) -
-      LANE_SYMPTOM_TYPES.symptomDelta.indexOf(b.symptomType)
-    )
-  })
+  // WHICH sign (adversarial pass 1 on CUL-2439, B2): when the rolling reading cards anything, the
+  // card goes to the sign it picked before this change, ranked on its own numbers, so a rise only
+  // the calendar week holds can never displace the card an owner was already shown (or the
+  // chronic sign's inherited firm tier, `suppressWorseningWhenChronic`). Only when the rolling
+  // reading cards nothing does the calendar reading pick.
+  const rollingCards = carding(readings.rolling)
+  const pool = rollingCards.length > 0 ? rollingCards : carding(readings.calendar)
+  if (pool.length === 0) return []
+  pool.sort(byMostWorsening)
+  const symptomType = pool[0].symptomType
 
-  const s = worsening[0]
-  // By isWorsening, at least one arm is true. A strict count rise → 'more_episodes';
-  // otherwise the counts are flat and the day-spread arm carried it → 'more_days'.
-  const trigger: WorseningTrigger = s.currentCount > s.priorCount ? 'more_episodes' : 'more_days'
+  // WHICH numbers (adversarial passes 1 and 2, B1/Q2/Q3): when the rolling reading cards this sign,
+  // its numbers are the card's, exactly as before CUL-2439, unless the calendar week carries a
+  // strictly LOUDER tier. Then the ask is louder and the calendar's numbers come with it. So no
+  // card an owner was shown can print fewer days, a lower count or a softer tier than before.
+  // Only a sign the rolling reading does not card takes the calendar's numbers outright.
+  const cardOf = (w: WindowedStats): SymptomStat | undefined => {
+    const x = w.loggingEligible ? statOf(w, symptomType) : undefined
+    return x !== undefined && isWorseningCard(x, config) ? x : undefined
+  }
+  const rollingStat = cardOf(readings.rolling)
+  const calendarStat = cardOf(readings.calendar)
+  const tierOf = (x: SymptomStat): number => WORSENING_TIER_RANK[resolveWorseningTier(x, triggerOf(x), cfg)]
+  const s =
+    rollingStat === undefined
+      ? calendarStat!
+      : calendarStat !== undefined && tierOf(calendarStat) > tierOf(rollingStat)
+        ? calendarStat
+        : rollingStat
+  const trigger = triggerOf(s)
   return [
     {
       type: 'symptom_worsening',
@@ -5570,9 +6209,25 @@ function resolveChronicityTier(
   species: Species,
   cfg: DetectionConfig['chronicity'],
 ): ChronicityTier {
-  return s.spanDays >= chronicityFloorsFor(s.symptomType, species, cfg).firmSpanDays
-    ? 'firm'
-    : 'standard'
+  return chronicitySpanTier(s.symptomType, s.spanDays, species, cfg)
+}
+
+/**
+ * The tier a course earns from its SPAN alone: the one rule `resolveChronicityTier` applies,
+ * exported so a reader can tell a span-earned tier from one lent by the composition layer
+ * (the §4.5 inheritance in `suppressWorseningWhenChronic`, or the CUL-1272 hold).
+ *
+ * CUL-2289 (vet report v2, R-11 condition 4): a chronicity flag on a skin trial's own sign may
+ * leave the report's band only when its tier "comes from the span alone". Comparing the card's
+ * tier to this answers that without re-deriving the floor anywhere else.
+ */
+export function chronicitySpanTier(
+  symptomType: SymptomType,
+  spanDays: number,
+  species: Species,
+  cfg: DetectionConfig['chronicity'],
+): ChronicityTier {
+  return spanDays >= chronicityFloorsFor(symptomType, species, cfg).firmSpanDays ? 'firm' : 'standard'
 }
 // NOTE: the §4.6 firm-tier INHERITANCE arm (firm when the same symptom is also worsening
 // week-over-week) is applied downstream in suppressWorseningWhenChronic, not here — that fact
@@ -7548,6 +8203,18 @@ export function detectIncidentRedFlags(
   const tierRead = (acc: FamilyAcc): { tierReadIso?: string } =>
     acc.call !== null && Number.isFinite(acc.saidAt[acc.call].ms) ? { tierReadIso: acc.saidAt[acc.call].iso } : {}
 
+  // CUL-2232: each dated instant's local day, written only under a valid zone (never a guess).
+  const withLocalDays = (f: IncidentRedFlagFinding): IncidentRedFlagFinding => {
+    if (!isValidTimeZone(input.timezone)) return f
+    const tz = input.timezone
+    return {
+      ...f,
+      mostRecentFlaggedLocalDay: localIsoDay(f.mostRecentFlaggedIso, tz),
+      ...(f.tierIso !== undefined ? { tierLocalDay: localIsoDay(f.tierIso, tz) } : {}),
+      ...(f.laterCallTodayIso !== undefined ? { laterCallTodayLocalDay: localIsoDay(f.laterCallTodayIso, tz) } : {}),
+    }
+  }
+
   const out: IncidentRedFlagFinding[] = []
   for (const cat of INCIDENT_CATEGORY_ORDER) {
     const acc = byFamily.get(cat)
@@ -7556,7 +8223,7 @@ export function detectIncidentRedFlags(
     // a call the record raised. Its card counts and dates the CALLED reads (`callOnly`).
     if (acc.flagKinds.size === 0) {
       if (acc.call === null) continue
-      out.push({
+      out.push(withLocalDays({
         type: 'incident_red_flag',
         priorityClass: 'safety',
         incidentType: cat,
@@ -7571,7 +8238,7 @@ export function detectIncidentRedFlags(
         ...tierRead(acc),
         ...callTodaySaid(acc),
         callOnly: true,
-      })
+      }))
       continue
     }
 
@@ -7595,7 +8262,7 @@ export function detectIncidentRedFlags(
     if (acc.flagKinds.has('blood')) flags.push('blood')
     if (acc.flagKinds.has('foreign_material')) flags.push('foreign_material')
 
-    out.push({
+    out.push(withLocalDays({
       type: 'incident_red_flag',
       priorityClass: 'safety',
       incidentType: cat,
@@ -7608,7 +8275,7 @@ export function detectIncidentRedFlags(
       ...laterCallToday(acc),
       ...tierRead(acc),
       ...callTodaySaid(acc),
-    })
+    }))
   }
   return out
 }
@@ -7783,6 +8450,52 @@ export function safetyRankOf(f: Finding): number {
 }
 
 /**
+ * The order of two safety findings in the band (CUL-2605: lifted out of `rankFindings`, unchanged, so
+ * the carried cards over an incomplete read take their place by the same rule as the fresh ones).
+ * Intake decline leads chronicity leads worsening (SAFETY_TYPE_ORDER); within intake decline the
+ * call-today card leads, then an outright refusal of a normally-eaten food. 0 when the two tie.
+ */
+export function compareSafetyFindings(x: Finding, y: Finding): number {
+  const safetyDiff = safetyRankOf(x) - safetyRankOf(y)
+  if (safetyDiff !== 0) return safetyDiff
+  // Two per-incident red-flag cards (a bloody vomit AND a bloody stool, B-364): both lead every
+  // other safety lane; between the two, vomit leads stool — a fixed, deterministic order (also
+  // the detector's emission order), so the surface never reorders on re-run. Neither is dropped.
+  if (x.type === 'incident_red_flag' && y.type === 'incident_red_flag') {
+    // Engines v3 PR-30a (CUL-1511): the louder new-rule call leads first (mock §03: call now
+    // "ranks first"), so a stool call now never sits under a vomit call today, and the pet's
+    // own band agrees with the cross-pet banner's pick (`bannerRankOf`). Family order breaks
+    // a tie, as it always has.
+    const callDiff = redFlagCallRank(y) - redFlagCallRank(x)
+    if (callDiff !== 0) return callDiff
+    return (
+      INCIDENT_CATEGORY_ORDER.indexOf(x.incidentType) -
+      INCIDENT_CATEGORY_ORDER.indexOf(y.incidentType)
+    )
+  }
+  if (x.type === 'intake_decline' && y.type === 'intake_decline') {
+    // CUL-2593: the trigger order, with the call-today card lifted above refused_normal_food.
+    return intakeRankOf(x) - intakeRankOf(y)
+  }
+  // Two chronicity cards (R4 both-stated, CUL-676) — the same shape as the two
+  // red-flags above, and stated EXPLICITLY for the same reason: the detector already
+  // emits them in this order, but relying on Array#sort's stability to preserve it
+  // would make the surface's card order an untested consequence of a language
+  // guarantee rather than a decision. Longest span leads, then most episodes, then
+  // the lane cell's order — a total order over the cell, so a re-run never reorders
+  // Home. Neither is dropped; this only decides which one leads.
+  if (x.type === 'symptom_chronicity' && y.type === 'symptom_chronicity') {
+    if (y.spanDays !== x.spanDays) return y.spanDays - x.spanDays
+    if (y.episodeCount !== x.episodeCount) return y.episodeCount - x.episodeCount
+    return (
+      LANE_SYMPTOM_TYPES.chronicity.indexOf(x.symptomType) -
+      LANE_SYMPTOM_TYPES.chronicity.indexOf(y.symptomType)
+    )
+  }
+  return 0
+}
+
+/**
  * Orders findings per §5: safety first, then the context-lead insight, then the
  * rest by evidence tier (Established before Early) and effect strength. Returns
  * findings tagged with their resolved rank.
@@ -7800,45 +8513,10 @@ export function rankFindings(findings: Finding[], ctx: PetContext): RankedFindin
       return x.pValue - y.pValue
     }
 
-    // Among safety findings: intake-decline leads chronicity leads worsening
-    // (SAFETY_TYPE_ORDER); within intake-decline, an outright refusal of a normally-eaten
-    // food leads.
+    // Among safety findings: the shared safety order (`compareSafetyFindings`).
     if (x.priorityClass === 'safety' && y.priorityClass === 'safety') {
-      const safetyDiff = safetyRankOf(x) - safetyRankOf(y)
+      const safetyDiff = compareSafetyFindings(x, y)
       if (safetyDiff !== 0) return safetyDiff
-      // Two per-incident red-flag cards (a bloody vomit AND a bloody stool, B-364): both lead every
-      // other safety lane; between the two, vomit leads stool — a fixed, deterministic order (also
-      // the detector's emission order), so the surface never reorders on re-run. Neither is dropped.
-      if (x.type === 'incident_red_flag' && y.type === 'incident_red_flag') {
-        // Engines v3 PR-30a (CUL-1511): the louder new-rule call leads first (mock §03: call now
-        // "ranks first"), so a stool call now never sits under a vomit call today, and the pet's
-        // own band agrees with the cross-pet banner's pick (`bannerRankOf`). Family order breaks
-        // a tie, as it always has.
-        const callDiff = redFlagCallRank(y) - redFlagCallRank(x)
-        if (callDiff !== 0) return callDiff
-        return (
-          INCIDENT_CATEGORY_ORDER.indexOf(x.incidentType) -
-          INCIDENT_CATEGORY_ORDER.indexOf(y.incidentType)
-        )
-      }
-      if (x.type === 'intake_decline' && y.type === 'intake_decline') {
-        return INTAKE_TRIGGER_RANK[x.trigger] - INTAKE_TRIGGER_RANK[y.trigger]
-      }
-      // Two chronicity cards (R4 both-stated, CUL-676) — the same shape as the two
-      // red-flags above, and stated EXPLICITLY for the same reason: the detector already
-      // emits them in this order, but relying on Array#sort's stability to preserve it
-      // would make the surface's card order an untested consequence of a language
-      // guarantee rather than a decision. Longest span leads, then most episodes, then
-      // the lane cell's order — a total order over the cell, so a re-run never reorders
-      // Home. Neither is dropped; this only decides which one leads.
-      if (x.type === 'symptom_chronicity' && y.type === 'symptom_chronicity') {
-        if (y.spanDays !== x.spanDays) return y.spanDays - x.spanDays
-        if (y.episodeCount !== x.episodeCount) return y.episodeCount - x.episodeCount
-        return (
-          LANE_SYMPTOM_TYPES.chronicity.indexOf(x.symptomType) -
-          LANE_SYMPTOM_TYPES.chronicity.indexOf(y.symptomType)
-        )
-      }
     }
 
     // Same-band, different insight types (e.g. a correlation + a postprandial-timing
@@ -8036,6 +8714,79 @@ export function repickWorseningPastChronic(
   return [...findings, ...detectWorsening(input, config, chronic)]
 }
 
+/**
+ * CUL-2289 (vet report v2, R-11 condition 3) — has this sign been RISING lately, judged on its own?
+ *
+ * `suppressWorseningWhenChronic` drops a same-sign ④ card into its ⑦ card, so once the set is
+ * composed nothing says a chronic course is also rising. The report's skin-trial exemption may
+ * move a chronicity flag out of the band only when no rise sits inside it, so it asks here.
+ *
+ * Three widenings over "was a ④ card folded in", each the loud direction:
+ *   - THE SIGN ALONE. ④ emits one card, the steepest rise, so a second sign rising behind it was
+ *     never folded, yet it is rising. Each sign's own stat is read.
+ *   - ③'S RISE, NOT ④'S CARD. Under EN-11 a rise below ④'s card floor (1 → 2) mutes ③ and is a
+ *     rise by the engine's own test (`isWorsening`), though no card fires (adversarial pass 1 on
+ *     CUL-2289, finding 1). The report's lead ladder already names that state "rose week over
+ *     week", so the exemption may not read it as steady.
+ *   - THE LAST FOUR WEEKS, NOT THIS WEEK. ④ compares this week with the last, so a jump that holds
+ *     (5, then 5) reads flat a week after it happened, and a span-firm course has no CUL-1272 hold
+ *     to remember it (adversarial pass 1, finding 2: BRK-10 at the band). ④'s test is replayed at
+ *     every day back to `FOLDED_WORSENING_LOOKBACK_DAYS`, over the record as it stood then.
+ *
+ * Three answers, never a boolean: when any replayed day's two weeks are not logging-eligible and no
+ * replayed day found a rise, the engine could not say, and "not rising" would be a claim it never made.
+ */
+export type WorseningOnSign = 'rising' | 'not_rising' | 'not_measured'
+
+/**
+ * How far back a rise keeps a skin trial's chronicity flag in the band. Four weeks: two of ④'s
+ * comparisons past the one Home shows, so a jump has to hold for a month before the course reads
+ * as steady. A plateau older than this is the course's level, drawn on the lead chart as a flag.
+ */
+export const FOLDED_WORSENING_LOOKBACK_DAYS = 28
+
+export function foldedWorsening(
+  input: DetectionInput,
+  config: DetectionConfig,
+  symptomType: SymptomType,
+): WorseningOnSign {
+  // A sign outside ④'s lane (cough, at W1) is never measured for a rise at all.
+  if (!LANE_SYMPTOM_TYPES.symptomDelta.includes(symptomType)) return 'not_measured'
+  const nowMs = Date.parse(input.now)
+  if (!Number.isFinite(nowMs)) return 'not_measured'
+  const replay = replayInputAsOf(input, config)
+  // Every replayed day must be comparable before "not rising" may be said. A day skipped for thin
+  // logging is a day a rise could have happened unseen: a holiday, then five entries the day the
+  // owner is back, held a second week, reads 5 against 5 today and is dark on every day that could
+  // have compared it with what came before (adversarial pass 2 on CUL-2289, finding A).
+  let everyDayMeasured = true
+  for (let d = 0; d <= FOLDED_WORSENING_LOOKBACK_DAYS; d++) {
+    const asOf = d === 0 ? input : replay(nowMs - d * MS_PER_DAY, 'worsening')
+    const readings = computeWeekReadings(asOf, config)
+    // CUL-2439: a day is MEASURED only on today's rule (the rolling weeks were logged), so "not
+    // rising" is never said where it was not before; it is RISING when either eligible reading rises.
+    if (!readings || !readings.rolling.loggingEligible) everyDayMeasured = false
+    if (!readings) continue
+    const rising = eligibleReadings(readings).some((w) => {
+      const stat = statOf(w, symptomType)
+      return stat !== undefined && isWorsening(stat, config.reflection)
+    })
+    if (rising) return 'rising'
+  }
+  return everyDayMeasured ? 'not_rising' : 'not_measured'
+}
+
+/**
+ * CUL-2289 — could ④ compare this week with the last at all? Its logging floor (each week holds
+ * enough logged days), read for the record as a whole, with no symptom needed. The report's
+ * thin-record line asks this on a sheet with no symptom entry, where no per-sign check exists to
+ * say "too few days" (adversarial pass 2, finding B).
+ */
+export function weekComparisonMeasurable(input: DetectionInput, config: DetectionConfig): boolean {
+  const windowed = computeWindowedStats(input, config)
+  return windowed !== null && windowed.loggingEligible
+}
+
 export function suppressWorseningWhenChronic(findings: Finding[]): Finding[] {
   const chronicTypes = new Set(
     findings
@@ -8085,7 +8836,7 @@ export const CHRONICITY_HOLD_MAX_DAYS = 120
  *   | 24 a day                                 | 56          | 2.9 s             |  13 days         |
  *
  * Supabase allows 2 s of CPU per request, and `generate-report` runs this beside its render, so
- * the cap holds the walk near 0.3 s at the heaviest logging. Past it: no hold, today's
+ * the cap holds the walk near 0.6 s at the heaviest logging (0.3 s before CUL-2439's calendar reading). Past it: no hold, today's
  * behaviour, never below it (a stated blind spot).
  */
 export const CHRONICITY_HOLD_MAX_STEPS = 700
@@ -8114,6 +8865,8 @@ export const CHRONICITY_HOLD_MAX_STEPS = 700
  *     + W, and in the prior week a week later. The bounds are taken over exactly those events: a
  *     wider set does not add instants, it REPLACES a day's true first event and drops the instant
  *     a later meal made ④ eligible (adversarial pass 2, a morning cough before an evening meal).
+ *   - ④'s calendar reading (CUL-2439) reads whole local days: it turns at every local midnight
+ *     and at the first counted event of each local day (its logging floor).
  * Every event of a sign is taken as a possible onset (a superset: an extra replay is harmless).
  *
  * Returns every instant (`all`), and separately the ones at which ⑦'s answer for a pending card
@@ -8126,7 +8879,7 @@ export function holdChangeInstants(
   config: DetectionConfig,
   nowMs: number,
   pending: ReadonlySet<SymptomType>,
-): { all: number[]; chronicity: number[] } {
+): { all: number[]; chronicity: number[]; calendarOnly: ReadonlySet<number> } {
   const W = config.reflection.windowDays * MS_PER_DAY
   const L = config.chronicity.windowDays * MS_PER_DAY
   const floorMs = nowMs - CHRONICITY_HOLD_MAX_DAYS * MS_PER_DAY
@@ -8176,8 +8929,41 @@ export function holdChangeInstants(
     add(first + W)
     add(last + 2 * W)
   }
+  // CUL-2439: ④'s calendar reading turns at every local midnight (its weeks are whole local days:
+  // an onset or a logged day leaves the current week, enters the prior one or drops out at one)
+  // and when a local day gets its first counted event (its logging floor). Event instants are
+  // already above; the first event of each LOCAL day and every local midnight in reach are added.
+  const dayOf = calendarDayOf(input.timezone)
+  const localFirst = new Map<number, number>()
+  const noteLocal = (ms: number): void => {
+    const d = dayOf(ms)
+    const f = localFirst.get(d)
+    if (f === undefined || ms < f) localFirst.set(d, ms)
+  }
+  for (const e of input.symptomEvents) {
+    const ms = Date.parse(e.occurredAt)
+    if (Number.isFinite(ms) && countsTowardComparisonGate(e)) noteLocal(ms)
+  }
+  for (const m of input.mealEvents) {
+    const ms = Date.parse(m.occurredAt)
+    if (Number.isFinite(ms)) noteLocal(ms)
+  }
+  // Kept apart so the walk's step cap counts only the instants it counted before CUL-2439: the
+  // calendar's ~2 a day are extra steps, never a shorter reach (adversarial pass 1, B4).
+  const calendarOnly = new Set<number>()
+  const addCalendar = (ms: number): void => {
+    if (ms > floorMs && ms < nowMs && !out.has(ms)) {
+      out.add(ms)
+      calendarOnly.add(ms)
+    }
+  }
+  for (const first of localFirst.values()) addCalendar(first)
+  const scanFrom = Math.floor(floorMs / QUARTER_HOUR_MS) * QUARTER_HOUR_MS
+  for (let ms = scanFrom + QUARTER_HOUR_MS; ms < nowMs; ms += QUARTER_HOUR_MS) {
+    if (dayOf(ms) !== dayOf(ms - 1)) addCalendar(ms)
+  }
   const newestFirst = (xs: Set<number>): number[] => [...xs].sort((a, b) => b - a)
-  return { all: newestFirst(out), chronicity: newestFirst(chronicityOut) }
+  return { all: newestFirst(out), chronicity: newestFirst(chronicityOut), calendarOnly }
 }
 
 /**
@@ -8277,7 +9063,8 @@ export function replayInputAsOf(
  *     is never followed by a standard one at the same or a higher count.
  * Stated blind spots (not coverage):
  *   - The walk reaches back CHRONICITY_HOLD_MAX_DAYS and steps through at most
- *     CHRONICITY_HOLD_MAX_STEPS instants (a reach of 13 to 115 days, by how much is logged).
+ *     CHRONICITY_HOLD_MAX_STEPS instants (a reach of 13 to 115 days, by how much is logged). The
+ *     calendar reading's instants (local midnights, CUL-2439) are walked but not counted.
  *     Past either, no hold: today's behaviour.
  *   - It replays whatever the live read returned; a read the database capped (CUL-989) is
  *     replayed capped.
@@ -8303,7 +9090,7 @@ export function holdChronicityTier(
   if (pending.size === 0) return findings
 
   const asOf = replayInputAsOf(input, config)
-  const { all, chronicity } = holdChangeInstants(input, config, nowMs, new Set(pending.keys()))
+  const { all, chronicity, calendarOnly } = holdChangeInstants(input, config, nowMs, new Set(pending.keys()))
   const held = new Set<SymptomType>()
   // ⑦ as of the newest ⑦ instant at or before the one being replayed; `chronicityIdx` walks
   // down `chronicity` in step with the main walk, so each ⑦ stretch is replayed once. Within a
@@ -8318,7 +9105,7 @@ export function holdChronicityTier(
     // Just after the instant: every window boundary is closed on one side, and 1ms inside the
     // next stretch reads the state that holds until the following instant.
     const t = instant + 1
-    steps++
+    if (!calendarOnly.has(instant)) steps++
     while (chronicityIdx < chronicity.length && chronicity[chronicityIdx] > instant) chronicityIdx++
     // The ⑦ stretch this instant sits in starts at `chronicity[chronicityIdx]`, or (below every
     // ⑦ instant in reach) at the walk's floor: either way one replay serves the whole stretch.

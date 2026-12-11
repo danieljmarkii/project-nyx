@@ -51,7 +51,11 @@ jest.mock('./dietTrialSetup', () => ({ getActiveTrialForPet: jest.fn(async () =>
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
-import { careAnswerLanded, pushCareAnswers, recordCareAnswer, retractCareAnswer } from './careAnswers';
+import {
+  CareAnswerRefused, careAnswerLanded, retractVisitCareAnswers, pushCareAnswers, readVisitCareAnswers, recordCareAnswer,
+  retractCareAnswer, readVisitCareAnswerRows, restoreCareAnswer, retractVisitSignAnswers,
+  answerVisitConcern, readExamForAnswer, VisitAnswerNotWritten,
+} from './careAnswers';
 import { notifySignedOut } from './sync';
 
 const PET = 'pet-a';
@@ -72,6 +76,38 @@ afterEach(() => mockDb.close());
 const row = (id: string) => mockDb.prepare('SELECT * FROM care_acknowledgements WHERE id = ?').get(id) as Record<string, unknown>;
 
 describe('recordCareAnswer', () => {
+  // CUL-2829 instance 1 (Vet contacts R5): a visit-sourced answer never names a call, text or
+  // email. An exam (and a row whose channel this phone has not learned) still takes one.
+  it.each(['phone', 'text', 'email'])('refuses a visit answer naming a %s contact, writing nothing', async (channel) => {
+    mockDb.prepare(`INSERT INTO vet_visits (id, pet_id, visited_at, channel) VALUES ('c1', ?, '2026-11-09', ?)`).run(PET, channel);
+    for (const source of ['visit_answer', 'at_vet_tick'] as const) {
+      await expect(
+        recordCareAnswer({ petId: PET, sign: 'vomit', source, anchorOn: '2026-11-09', vetVisitId: 'c1' }, nextId),
+      ).rejects.toBeInstanceOf(CareAnswerRefused);
+    }
+    expect(mockDb.prepare('SELECT COUNT(*) AS n FROM care_acknowledgements').get()).toEqual({ n: 0 });
+  });
+
+  it('a visit turned into a call takes back every answer still standing on it, and only those', async () => {
+    mockDb.prepare(`INSERT INTO vet_visits (id, pet_id, visited_at, channel) VALUES ('e2', ?, '2026-11-09', 'in_clinic')`).run(PET);
+    const a = await recordCareAnswer({ petId: PET, sign: 'vomit', source: 'visit_answer', anchorOn: '2026-11-09', vetVisitId: 'e2' }, nextId);
+    const b = await recordCareAnswer({ petId: PET, sign: 'cough', source: 'at_vet_tick', anchorOn: '2026-11-09', vetVisitId: 'e2' }, nextId);
+    await retractCareAnswer(b, nextId);
+    const mine = await recordCareAnswer({ petId: PET, sign: 'itch', source: 'my_vet_knows', anchorOn: '2026-11-09' }, nextId);
+    expect(await retractVisitCareAnswers('e2', nextId)).toEqual(['vomit']);
+    expect(await readVisitCareAnswers('e2')).toEqual(new Set());
+    expect(mockDb.prepare('SELECT COUNT(*) AS n FROM care_acknowledgements WHERE retracts = ?').get(a)).toEqual({ n: 1 });
+    expect(mockDb.prepare('SELECT COUNT(*) AS n FROM care_acknowledgements WHERE retracts = ?').get(mine)).toEqual({ n: 0 });
+    // Run twice, it takes back nothing more.
+    expect(await retractVisitCareAnswers('e2', nextId)).toEqual([]);
+  });
+
+  it('still writes a visit answer naming an exam', async () => {
+    mockDb.prepare(`INSERT INTO vet_visits (id, pet_id, visited_at, channel) VALUES ('e1', ?, '2026-11-09', 'in_clinic')`).run(PET);
+    const id = await recordCareAnswer({ petId: PET, sign: 'vomit', source: 'visit_answer', anchorOn: '2026-11-09', vetVisitId: 'e1' }, nextId);
+    expect(row(id).vet_visit_id).toBe('e1');
+  });
+
   it('writes one sign, its source and its anchor, queued for the push', async () => {
     const id = await recordCareAnswer({ petId: PET, sign: 'vomit', source: 'my_vet_knows', anchorOn: '2026-09-30' }, nextId);
     expect(row(id)).toEqual(expect.objectContaining({
@@ -202,3 +238,235 @@ describe('the push (drainCareAcknowledgementsQueue)', () => {
   });
 });
 
+
+describe('readVisitCareAnswers — what a reopened visit already answered (CUL-2754)', () => {
+  it('returns the signs this visit answered, minus any taken back, and none from another visit', async () => {
+    await recordCareAnswer({ petId: PET, sign: 'vomit', source: 'visit_answer', anchorOn: '2026-09-16', vetVisitId: 'v1' }, nextId);
+    const cough = await recordCareAnswer({ petId: PET, sign: 'cough', source: 'at_vet_tick', anchorOn: '2026-09-16', vetVisitId: 'v1' }, nextId);
+    await retractCareAnswer(cough, nextId);
+    await recordCareAnswer({ petId: PET, sign: 'itch', source: 'visit_answer', anchorOn: '2026-10-02', vetVisitId: 'v2' }, nextId);
+    expect([...(await readVisitCareAnswers('v1'))]).toEqual(['vomit']);
+    expect([...(await readVisitCareAnswers('v3'))]).toEqual([]);
+  });
+});
+
+// ── Correct the visit row 02 (CUL-2817, CV-02.4): the visit page's list and its Undo ──
+
+describe('readVisitCareAnswerRows — the answers a visit still stands by, with their ids', () => {
+  it('lists standing answers only, and agrees with readVisitCareAnswers', async () => {
+    const vomit = await recordCareAnswer({ petId: PET, sign: 'vomit', source: 'visit_answer', anchorOn: '2026-09-16', vetVisitId: 'v1' }, nextId);
+    const cough = await recordCareAnswer({ petId: PET, sign: 'cough', source: 'at_vet_tick', anchorOn: '2026-09-16', vetVisitId: 'v1' }, nextId);
+    await recordCareAnswer({ petId: PET, sign: 'itch', source: 'visit_answer', anchorOn: '2026-07-16', vetVisitId: 'v-other' }, nextId);
+    await retractCareAnswer(cough, nextId);
+
+    const rows = await readVisitCareAnswerRows('v1');
+    expect(rows).toEqual([
+      { id: vomit, petId: PET, sign: 'vomit', source: 'visit_answer', anchorOn: '2026-09-16', vetVisitId: 'v1' },
+    ]);
+    expect(new Set(rows.map((r) => r.sign))).toEqual(await readVisitCareAnswers('v1'));
+  });
+});
+
+describe('retractVisitSignAnswers — Show on Home again takes back every answer for the sign', () => {
+  it('takes back a twin as well as the listed row, and leaves other signs and visits alone', async () => {
+    await recordCareAnswer({ petId: PET, sign: 'vomit', source: 'visit_answer', anchorOn: '2026-09-16', vetVisitId: 'v1' }, nextId);
+    await recordCareAnswer({ petId: PET, sign: 'vomit', source: 'at_vet_tick', anchorOn: '2026-09-16', vetVisitId: 'v1' }, nextId);
+    await recordCareAnswer({ petId: PET, sign: 'cough', source: 'visit_answer', anchorOn: '2026-09-16', vetVisitId: 'v1' }, nextId);
+    await recordCareAnswer({ petId: PET, sign: 'vomit', source: 'visit_answer', anchorOn: '2026-07-16', vetVisitId: 'v-other' }, nextId);
+
+    expect(await retractVisitSignAnswers('v1', 'vomit', nextId)).toBe(2);
+    expect((await readVisitCareAnswerRows('v1')).map((r) => r.sign)).toEqual(['cough']);
+    expect([...(await readVisitCareAnswers('v-other'))]).toEqual(['vomit']);
+  });
+
+  it('throws when nothing stands, writing nothing', async () => {
+    await expect(retractVisitSignAnswers('v1', 'vomit', nextId)).rejects.toThrow(/nothing to take back/);
+    expect(mockDb.prepare('SELECT COUNT(*) AS n FROM care_acknowledgements').get()).toEqual({ n: 0 });
+  });
+});
+
+describe('restoreCareAnswer — Undo of Show on Home again writes the same answer, and nothing else', () => {
+  const seedExam = (over: { channel?: string | null; visited_at?: string; deleted_at?: string | null } = {}) =>
+    mockDb
+      .prepare(`INSERT INTO vet_visits (id, pet_id, visited_at, channel, deleted_at) VALUES ('v1', ?, ?, ?, ?)`)
+      .run(PET, over.visited_at ?? '2026-09-16', over.channel === undefined ? 'in_clinic' : over.channel, over.deleted_at ?? null);
+  const given = async () => {
+    const id = await recordCareAnswer({ petId: PET, sign: 'vomit', source: 'at_vet_tick', anchorOn: '2026-09-16', vetVisitId: 'v1' }, nextId);
+    return (await readVisitCareAnswerRows('v1')).find((r) => r.id === id)!;
+  };
+  const count = () => (mockDb.prepare('SELECT COUNT(*) AS n FROM care_acknowledgements').get() as { n: number }).n;
+
+  it('after a retraction, a new answer stands with the original’s sign, source, day and visit', async () => {
+    seedExam();
+    const original = await given();
+    await retractCareAnswer(original.id, nextId);
+    expect(await readVisitCareAnswerRows('v1')).toEqual([]);
+
+    const restored = await restoreCareAnswer(original, nextId);
+    expect(row(restored)).toMatchObject({
+      pet_id: PET, symptom_type: 'vomit', source: 'at_vet_tick', anchor_on: '2026-09-16', vet_visit_id: 'v1', retracts: null, synced: 0,
+    });
+    expect((await readVisitCareAnswerRows('v1')).map((r) => r.id)).toEqual([restored]);
+  });
+
+  // The quieter direction is only ever the reversal of a retraction: it cannot mint an
+  // answer over one that still stands, or over one this phone never held.
+  it('refuses while the original still stands, writing nothing', async () => {
+    seedExam();
+    const original = await given();
+    await expect(restoreCareAnswer(original, nextId)).rejects.toThrow(/still stands/);
+    expect(count()).toBe(1);
+  });
+
+  // Adversarial pass (CUL-2817, B1): the original is retracted forever, so "is it
+  // retracted" passes on every call. A second Undo would leave a twin that one Show on Home
+  // again could not clear.
+  it('a second restore is refused: one answer stands, never two', async () => {
+    seedExam();
+    const original = await given();
+    await retractCareAnswer(original.id, nextId);
+    await restoreCareAnswer(original, nextId);
+    await expect(restoreCareAnswer(original, nextId)).rejects.toThrow(/already stands/);
+    expect(await readVisitCareAnswerRows('v1')).toHaveLength(1);
+  });
+
+  it('refuses an answer that is not on this phone, or names another visit', async () => {
+    seedExam();
+    const original = await given();
+    await retractCareAnswer(original.id, nextId);
+    await expect(restoreCareAnswer({ ...original, id: 'nowhere' }, nextId)).rejects.toThrow(/nothing to restore/);
+    await expect(restoreCareAnswer({ ...original, vetVisitId: 'v-other' }, nextId)).rejects.toThrow(/nothing to restore/);
+    expect(await readVisitCareAnswerRows('v1')).toEqual([]);
+  });
+
+  it('reads the stored row, never the caller’s copy: a tampered sign or day is not written', async () => {
+    seedExam();
+    const original = await given();
+    await retractCareAnswer(original.id, nextId);
+    const restored = await restoreCareAnswer({ ...original, sign: 'cough', anchorOn: '2026-11-29' }, nextId);
+    expect(row(restored)).toMatchObject({ symptom_type: 'vomit', anchor_on: '2026-09-16' });
+  });
+
+  it('a visit that became a call meanwhile restores nothing (CareAnswerRefused)', async () => {
+    seedExam();
+    const original = await given();
+    await retractCareAnswer(original.id, nextId);
+    mockDb.prepare(`UPDATE vet_visits SET channel = 'phone' WHERE id = 'v1'`).run();
+    await expect(restoreCareAnswer(original, nextId)).rejects.toBeInstanceOf(CareAnswerRefused);
+    expect(await readVisitCareAnswerRows('v1')).toEqual([]);
+  });
+
+  // Adversarial pass (B2): retract, move the visit's date inside the snackbar's five
+  // seconds, Undo. The answer would be dated to a day the visit no longer has.
+  it('a visit whose date has moved since restores nothing', async () => {
+    seedExam();
+    const original = await given();
+    await retractCareAnswer(original.id, nextId);
+    const before = count();
+    mockDb.prepare(`UPDATE vet_visits SET visited_at = '2026-09-10' WHERE id = 'v1'`).run();
+    await expect(restoreCareAnswer(original, nextId)).rejects.toThrow(/date has moved/);
+    expect(count()).toBe(before);
+  });
+
+  it.each([
+    ['deleted', { deleted_at: '2026-10-01T00:00:00.000Z' }, /no longer on the record/],
+    ['of a channel this phone never learned', { channel: null }, /not known to be an exam/],
+  ])('a visit that is %s restores nothing', async (_name, over, message) => {
+    seedExam();
+    const original = await given();
+    await retractCareAnswer(original.id, nextId);
+    const before = count();
+    if ('deleted_at' in over) mockDb.prepare(`UPDATE vet_visits SET deleted_at = ? WHERE id = 'v1'`).run(over.deleted_at);
+    else mockDb.prepare(`UPDATE vet_visits SET channel = NULL WHERE id = 'v1'`).run();
+    await expect(restoreCareAnswer(original, nextId)).rejects.toThrow(message);
+    expect(count()).toBe(before);
+  });
+
+  it('a visit that is not on this phone at all restores nothing', async () => {
+    const original = await given();
+    await retractCareAnswer(original.id, nextId);
+    await expect(restoreCareAnswer(original, nextId)).rejects.toThrow(/no longer on the record/);
+  });
+});
+
+// Correct the visit row 13 (CUL-2825; the PM's ruling on CUL-2941, option 1): *Talked about
+// it* on a saved visit. The quieter direction, so every fact it writes is read from the
+// record at the press and each refusal is pinned with nothing written.
+describe('answerVisitConcern — Talked about it on a saved visit, from the record alone', () => {
+  const TODAY = '2026-12-02';
+  const seedVisit = (over: { channel?: string | null; visited_at?: string; deleted_at?: string | null; pet?: string } = {}) =>
+    mockDb
+      .prepare(`INSERT INTO vet_visits (id, pet_id, visited_at, channel, deleted_at) VALUES ('v1', ?, ?, ?, ?)`)
+      .run(over.pet ?? PET, over.visited_at ?? '2026-11-14', over.channel === undefined ? 'in_clinic' : over.channel, over.deleted_at ?? null);
+  const count = () => (mockDb.prepare('SELECT COUNT(*) AS n FROM care_acknowledgements').get() as { n: number }).n;
+  const dayOnRecord = () => (mockDb.prepare(`SELECT visited_at FROM vet_visits WHERE id = 'v1'`).get()?.visited_at as string | undefined) ?? '2026-11-14';
+  const answer = (sign: 'vomit' | 'cough' = 'vomit') =>
+    answerVisitConcern('v1', sign, { today: TODAY, newId: nextId, expectedOn: dayOnRecord() });
+
+  it('writes one visit_answer under the VISIT’s pet, dated the VISIT’s day, queued for the push', async () => {
+    seedVisit({ pet: 'pet-b' });
+    const id = await answer();
+    expect(row(id)).toMatchObject({
+      pet_id: 'pet-b', symptom_type: 'vomit', source: 'visit_answer', anchor_on: '2026-11-14', vet_visit_id: 'v1', retracts: null, synced: 0,
+    });
+    expect(count()).toBe(1);
+  });
+
+  it('a visit that is not on the record, or deleted, takes no answer', async () => {
+    await expect(answer()).rejects.toMatchObject({ reason: 'gone' });
+    seedVisit({ deleted_at: '2026-11-20T00:00:00.000Z' });
+    await expect(answer()).rejects.toMatchObject({ reason: 'gone' });
+    expect(count()).toBe(0);
+  });
+
+  it.each(['phone', 'text', 'email'])('a %s contact takes no answer (CareAnswerRefused, as every visit source)', async (channel) => {
+    seedVisit({ channel });
+    await expect(answer()).rejects.toBeInstanceOf(CareAnswerRefused);
+    expect(count()).toBe(0);
+  });
+
+  // Louder than `recordCareAnswer` alone, which lets a NULL channel through to its caller.
+  it('a visit whose channel this phone never learned takes no answer', async () => {
+    seedVisit({ channel: null });
+    await expect(answer()).rejects.toMatchObject({ reason: 'not_exam' });
+    expect(count()).toBe(0);
+  });
+
+  it('a visit dated after today has told a vet nothing yet; the visit’s own day is allowed', async () => {
+    seedVisit({ visited_at: '2026-12-03' });
+    await expect(answer()).rejects.toMatchObject({ reason: 'not_yet' });
+    expect(count()).toBe(0);
+    mockDb.prepare(`UPDATE vet_visits SET visited_at = ? WHERE id = 'v1'`).run(TODAY);
+    await answer();
+    expect(count()).toBe(1);
+  });
+
+  it('a second press writes no twin; another sign, and the same sign once taken back, may be answered', async () => {
+    seedVisit();
+    const first = await answer();
+    await expect(answer()).rejects.toBeInstanceOf(VisitAnswerNotWritten);
+    await expect(answer()).rejects.toMatchObject({ reason: 'answered' });
+    expect(count()).toBe(1);
+    await answer('cough');
+    await retractCareAnswer(first, nextId);
+    await answer();
+    // vomit, cough, vomit's retraction, vomit again: exactly one stands per sign.
+    expect(count()).toBe(4);
+    expect(await readVisitCareAnswers('v1')).toEqual(new Set(['vomit', 'cough']));
+    expect((await readVisitCareAnswerRows('v1')).filter((r) => r.sign === 'vomit')).toHaveLength(1);
+  });
+
+  it('readExamForAnswer answers only for a live exam with a day', async () => {
+    expect(await readExamForAnswer('v1')).toBeNull();
+    seedVisit({ pet: 'pet-b' });
+    expect(await readExamForAnswer('v1')).toEqual({ petId: 'pet-b', visitedOn: '2026-11-14' });
+    for (const sql of [
+      `UPDATE vet_visits SET channel = 'phone'`,
+      `UPDATE vet_visits SET channel = NULL`,
+      `UPDATE vet_visits SET channel = 'in_clinic', deleted_at = '2026-11-20T00:00:00.000Z'`,
+    ]) {
+      mockDb.exec(sql);
+      expect(await readExamForAnswer('v1')).toBeNull();
+    }
+  });
+});

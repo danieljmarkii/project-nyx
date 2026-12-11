@@ -1,4 +1,4 @@
-import { composeScheduledAt, readVetVisitsHome, readVisitsForHistory } from './vetVisits';
+import { composeScheduledAt, readHomeAppointment, readRecheckBooking, readVetVisitsHome, readVisitsForHistory } from './vetVisits';
 import { toLocalDayKey } from './utils';
 
 // CUL-900 VV-2 — `readVetVisitsHome`'s day split, driven against a stubbed DB.
@@ -40,7 +40,9 @@ function appointmentRow(scheduledAt: string, id = 'a1') {
     scheduled_at: scheduledAt,
     clinic_name: 'Riverside Animal Hospital',
     vet_name: null,
-    reason: 'recheck',
+    // Not 'recheck': until the PM rules on CUL-2788 a recheck booking never reads as booked,
+    // and these fixtures are real bookings.
+    reason: 'Dental cleaning',
     vet_visit_id: null,
     cancelled_at: null,
     deleted_at: null,
@@ -247,5 +249,96 @@ describe('readVisitsForHistory — the History timeline row', () => {
     // omit the line; a stand-in string would make it read as a gap.
     expect(out[0]).toMatchObject({ reason: null, where: 'Riverside' });
     expect(out[1]).toMatchObject({ reason: 'GI follow-up', where: '' });
+  });
+});
+
+// ── §4.4 R2 / AC 17 — a recheck is a date until the owner books it ───────────────
+describe('a recheck nobody booked is a date on every reader, and Home asks nothing', () => {
+  const NOW = new Date(2026, 8, 20, 9, 0);
+
+  it('the list tag and the Pet-tab line name the date while nothing is booked', async () => {
+    rows.visits = [visitRow({ visited_at: '2026-09-16', next_visit_at: '2026-10-28' })];
+    const home = await readVetVisitsHome('pet-a', NOW);
+    expect(home.visits[0].tags).toEqual([{ label: 'Recheck around Oct 28', kind: 'recheck' }]);
+  });
+
+  it('a later booking for the pet turns the tag to "Next visit booked"', async () => {
+    rows.visits = [visitRow({ visited_at: '2026-09-16', next_visit_at: '2026-10-28' })];
+    rows.appointments = [appointmentRow(composeScheduledAt(new Date(2026, 9, 29), null))];
+    const home = await readVetVisitsHome('pet-a', NOW);
+    expect(home.visits[0].tags.map((t) => t.label)).toEqual(['Next visit booked']);
+  });
+
+  it('a booking the record holds as cancelled never turns it to booked, even if the read returns it', async () => {
+    rows.visits = [visitRow({ visited_at: '2026-09-16', next_visit_at: '2026-10-28' })];
+    rows.appointments = [{ ...appointmentRow(composeScheduledAt(new Date(2026, 9, 29), null)), cancelled_at: '2026-09-18T00:00:00.000Z' }];
+    const home = await readVetVisitsHome('pet-a', NOW);
+    expect(home.visits[0].tags.map((t) => t.label)).toEqual(['Recheck around Oct 28']);
+  });
+
+  it('the after-visit row reads the booking in its own words', async () => {
+    rows.appointments = [appointmentRow(composeScheduledAt(new Date(2026, 9, 29), null), 'a9')];
+    const hit = await readRecheckBooking({ id: 'v1', pet_id: 'pet-a', visited_at: '2026-09-16' }, NOW);
+    expect(hit?.id).toBe('a9');
+    expect(hit?.where).toBe('Riverside Animal Hospital');
+  });
+
+  it('a recheck booking the old wheel may have written never turns the tag to booked (CUL-2788)', async () => {
+    rows.visits = [visitRow({ visited_at: '2026-09-16', next_visit_at: '2026-10-28' })];
+    rows.appointments = [{ ...appointmentRow(composeScheduledAt(new Date(2026, 9, 28), null)), reason: 'recheck' }];
+    const home = await readVetVisitsHome('pet-a', NOW);
+    expect(home.visits[0].tags.map((t) => t.label)).toEqual(['Recheck around Oct 28']);
+    expect(await readRecheckBooking({ id: 'v1', pet_id: 'pet-a', visited_at: '2026-09-16' }, NOW)).toBeNull();
+  });
+
+  it('Home’s strip has nothing to show for a recheck date with no booking (AC 17)', async () => {
+    rows.visits = [visitRow({ visited_at: '2026-09-16', next_visit_at: '2026-09-22' })];
+    rows.appointments = [];
+    expect(await readHomeAppointment('pet-a', NOW)).toBeNull();
+  });
+});
+
+// CUL-2793 readers 2 and 3 (STOPGAP): a booking the old wheel may have written is never
+// presented as a booked visit on the Pet tab, and is never dropped from it either. Driven
+// through the real reader; the fixture is the shape the old wheel wrote (reason 'recheck',
+// no time, so local midnight) beside a real booking that must keep its booked face.
+describe('a possible phantom recheck booking is on the Pet tab, never as booked (CUL-2793)', () => {
+  const NOW = new Date(2026, 8, 16, 9, 30);
+  const noTime = (y: number, m: number, d: number) => composeScheduledAt(new Date(y, m, d), null);
+
+  function phantom(scheduledAt: string, id = 'phantom') {
+    return { ...appointmentRow(scheduledAt, id), clinic_name: 'Riverside Animal Hospital', reason: 'recheck' };
+  }
+
+  it('the lead under Next reads as a date not yet booked: no booked time, no clinic line', async () => {
+    rows.appointments = [phantom(noTime(2026, 9, 28))];
+    const home = await readVetVisitsHome('pet-a', NOW);
+    expect(home.next?.id).toBe('phantom');
+    expect(home.next?.when).toBe('Recheck around Oct 28');
+    expect(home.next?.where).toBe('Not booked yet · Riverside Animal Hospital');
+  });
+
+  it('holds for any casing or padding the old builds wrote, and in later and awaiting too', async () => {
+    rows.appointments = [
+      appointmentRow(noTime(2026, 9, 7), 'real'),
+      phantom(noTime(2026, 9, 28), 'later'),
+      { ...phantom(noTime(2026, 8, 10), 'passed'), reason: '  Recheck ' },
+    ];
+    const home = await readVetVisitsHome('pet-a', NOW);
+    // The real booking keeps its booked face.
+    expect(home.next?.id).toBe('real');
+    expect(home.next?.where).toBe('Riverside Animal Hospital · Dental cleaning');
+    expect(home.later.map((a) => [a.id, a.where])).toEqual([['later', 'Not booked yet · Riverside Animal Hospital']]);
+    // Never dropped: *Waiting on you* is where the owner clears it.
+    expect(home.awaiting.map((a) => [a.id, a.when, a.where])).toEqual([
+      ['passed', 'Recheck around Sep 10', 'Not booked yet · Riverside Animal Hospital'],
+    ]);
+  });
+
+  it('a reason that only CONTAINS recheck is a real booking, booked face unchanged', async () => {
+    rows.appointments = [{ ...appointmentRow(noTime(2026, 9, 28), 'bloods'), reason: 'recheck with bloods' }];
+    const home = await readVetVisitsHome('pet-a', NOW);
+    expect(home.next?.where).toBe('Riverside Animal Hospital · recheck with bloods');
+    expect(home.next?.when).not.toMatch(/^Recheck around/);
   });
 });

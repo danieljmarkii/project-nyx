@@ -1,0 +1,168 @@
+// Proves the self merge deny list (CUL-2874) by breaking the source it guards (C-18: a
+// guard is proven by mutation, not by reading the test). Each mutant replaces ONE exact
+// string, runs the verdict's suite and merge-check's self merge cases, expects them RED,
+// and restores the file whatever happens. Both directions: a mutant that opens what must
+// hold (a clinical path, a label, an unapplied migration, the 1.2.0 pause), and one that
+// holds what must open (a deploying copy change on open paths).
+//
+//   node --experimental-strip-types scripts/steward/selfMerge-mutants.ts
+//
+// Exit 0 when every mutant is killed; 1 when one survives or an anchor no longer matches
+// exactly once (fix the mutant, never skip it).
+
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+type Mutant = { check: string; file: string; from: string; to: string };
+
+const S = 'scripts/steward/selfMerge.ts';
+const MC = 'scripts/steward/merge-check.sh';
+const CLI = 'scripts/steward/selfMerge-cli.ts';
+
+const MUTANTS: Mutant[] = [
+  // Opens what must hold.
+  { check: 'a kept stakes path needs its reviews (the kept list read)', file: S, from: "if (stakes.length) return { why: stakes.join('; '), kept: false };", to: '' },
+  { check: 'every Edge Function needs its reviews', file: S, from: 'if (fn) return { why: FUNCTIONS[fn[1]]', to: 'if (fn) return null; if (fn) return { why: FUNCTIONS[fn[1]]' },
+  { check: 'a changed clinical line holds, quoted or not', file: S, from: 'PRODUCT.test(l.file) && CLINICAL_WORDS.test(l.line)', to: "PRODUCT.test(l.file) && /['\"`]/.test(l.line) && CLINICAL_WORDS.test(l.line)" },
+  { check: 'product code no stem names needs its reviews (a screen is not taste here)', file: S, from: "return { why: hit ? `${hit.why} (by its whole name)` : 'product code OPEN_PRODUCT", to: "return hit ? { why: hit.why, kept: false } : null; ({ why: 'product code OPEN_PRODUCT" },
+  { check: 'no product file opens (the UI mechanics list included)', file: S, from: "&& !(f.replace(/\\.test(\\.\\w+)$/, '$1') in OPEN_PRODUCT)) {", to: '&& false) {' },
+  { check: 'patches, flows, commands and the planning scripts hold', file: S, from: 'const GATE = /^patches\\/|^\\.maestro\\/|^e2e\\/|^scripts\\/(dispatch|sweep|groom|ci)\\/|^\\.claude\\/commands\\/|', to: 'const GATE = /' },
+  { check: 'code and data under docs/ hold', file: S, from: "if (/^docs\\/.+\\.(tsx?|jsx?|mjs|json|py|sh|sql)$/.test(f)) return", to: 'if (false) return' },
+  { check: 'guards hold', file: S, from: "return OPEN_GUARDS.has(f) ? null : kept('a guard", to: "return null; kept('a guard" },
+  { check: 'CLAUDE.md, the rules and the reviewers hold', file: S, from: "const GUARDIANS = /^CLAUDE\\.md$|^\\.claude\\/(rules|agents)\\/|", to: 'const GUARDIANS = /' },
+  // CUL-3002: each standard the sweep added, one mutant per alternation.
+  { check: 'every skill holds (learning included)', file: S, from: '|^\\.claude\\/skills\\/|', to: '|^\\.claude\\/skills\\/(clinical-guardrails|supabase-sync|nyx-voice|backlog-groomer)\\/|' },
+  { check: 'the personas hold', file: S, from: '^docs\\/(personas|engineering-lessons|', to: '^docs\\/(engineering-lessons|' },
+  { check: 'engineering-lessons holds by rule 5', file: S, from: '(personas|engineering-lessons|nyx-chart-standard)', to: '(personas|nyx-chart-standard)' },
+  { check: 'the chart standard holds', file: S, from: '|engineering-lessons|nyx-chart-standard)', to: '|engineering-lessons)' },
+  { check: 'the design principles hold, any version', file: S, from: '|^docs\\/nyx-design-principles[^/]*\\.md$|', to: '|' },
+  { check: 'the dated clinical rulings hold', file: S, from: '|^docs\\/clinical-[^/]*\\.(md|html)$/;', to: '/;' },
+  { check: 'a ruling page source holds', file: S, from: '\\.(md|html)$/;', to: '\\.md$/;' },
+  { check: 'every nyx requirements spec holds', file: S, from: "if (REQUIREMENTS.test(f)) return", to: 'if (false) return' },
+  // A22 (CUL-3005): the Read These table, one mutant per alternation and per named doc.
+  { check: 'a requirements spec without the nyx prefix holds', file: S, from: 'const REQUIREMENTS = /^docs\\/[^/]*-requirements', to: 'const REQUIREMENTS = /^docs\\/nyx-[^/]*-requirements' },
+  { check: 'every nyx spec holds', file: S, from: '|^docs\\/nyx-[^/]*spec[^/]*\\.md$|', to: '|' },
+  { check: 'the brand direction holds', file: S, from: '(culprit-icon-brand-direction|', to: '(' },
+  { check: 'the strategy doc holds', file: S, from: '|nyx-competitive-landscape-refresh-2026-06|', to: '|' },
+  { check: 'the frozen research brief holds', file: S, from: '|nyx-research-v1_0)', to: ')' },
+  { check: 'a clinical spec holds', file: S, from: 'if (hit) return kept(`a spec or doc over', to: 'if (false) return kept(`a spec or doc over' },
+  { check: 'a label is read however spelled', file: S, from: ".replace(/[\\s_-]+/g, '')", to: ".replace(/\\s+/g, '')" },
+  { check: 'a deploy needs its reviews unless its function is opened', file: S, from: 'if (!(fn in open)) lifted.push(', to: 'if (false) lifted.push(' },
+  { check: 'a held label needs its reviews', file: S, from: 'if (name) lifted.push(', to: 'if (false) lifted.push(' },
+  { check: 'labels left out need the reviews', file: S, from: 'if (input.labels === null) lifted.push(', to: 'if (false) lifted.push(' },
+  { check: "the gate's own files hold", file: S, from: "if (GATE.test(f)) return kept('the gate", to: "if (false) return kept('the gate" },
+  { check: 'a deploy the check cannot read holds', file: S, from: 'if (input.deployUnread) reasons.push(', to: 'if (false) reasons.push(' },
+  { check: 'the 1.2.0 pause holds a deploy', file: S, from: 'if (deploys && release.shipped && !release.reconfirmed) {', to: 'if (false) {' },
+  { check: 'the pause waits for the reconfirmation', file: S, from: 'release.shipped && !release.reconfirmed', to: 'release.shipped && release.reconfirmed' },
+  { check: 'the shipped constant says not yet', file: S, from: 'export const PUBLIC_BUILD_SHIPPED = false;', to: 'export const PUBLIC_BUILD_SHIPPED = true;' },
+  { check: 'an unapplied migration holds', file: S, from: 'const applyCovers = applied !== null && migrations.length === 1', to: 'const applyCovers = migrations.length === 1' },
+  { check: '`apply` covers one migration', file: S, from: 'migrations.length === 1 && rest.length === 0', to: 'migrations.length > 0 && rest.length === 0' },
+  { check: '`apply` covers a migration PR alone', file: S, from: 'rest.length === 0 && numbers.has(applied)', to: 'numbers.has(applied)' },
+  { check: '`apply` covers its own number only', file: S, from: '&& rest.length === 0 && numbers.has(applied);', to: '&& rest.length === 0;' },
+  { check: 'nothing read never opens', file: S, from: "if (!files.length) reasons.push(", to: 'if (false) reasons.push(' },
+  { check: 'merge-check: a held verdict moves the verdict', file: MC, from: 'if [ "$sm_rc" -eq 1 ]; then\n      production=1', to: 'if [ "$sm_rc" -eq 1 ]; then\n      true' },
+  { check: 'merge-check: a verdict it cannot read holds', file: MC, from: '      sm_rc=1\n    fi', to: '      sm_rc=0\n    fi' },
+  { check: 'an empty label list is no label list (`none` is the word for none)', file: CLI, from: "labelsRaw === undefined || labelsRaw.trim() === '' ? null", to: 'labelsRaw === undefined ? null' },
+  // The ruled list (CUL-2911): nothing joins it unruled.
+  { check: 'OPEN_PRODUCT opens nothing the PM did not rule (Snackbar added)', file: S, from: "  'lib/fabFootprint.ts': 'scroll insets", to: "  'components/ui/Snackbar.tsx': 'unruled',\n  'lib/fabFootprint.ts': 'scroll insets" },
+  { check: 'an opened file holds when it changes an import', file: S, from: 'for (const f of importFiles) lifted.push(', to: 'for (const f of [] as string[]) lifted.push(' },
+  { check: 'the import hold reads `import` and `require` anywhere on the line', file: S, from: 'IMPORT_LINE = /\\bimport\\b|\\brequire\\b|', to: 'IMPORT_LINE = /^\\s*import\\b|^\\s*const \\w+ = require\\(|' },
+  { check: 'the import hold reads `export … from` and `from \'…\'`', file: S, from: '|\\bexport\\b[^=]*\\bfrom\\b|\\bfrom\\s*[\'"`]|', to: '|' },
+  { check: 'the import hold reads eval, globalThis and Function', file: S, from: '|\\beval\\b|\\bglobalThis\\b|\\bFunction\\s*\\(|', to: '|' },
+  { check: 'the import hold reads a line of names inside a multi-line import', file: S, from: '|^\\s*(type\\s+)?[\\w$]+(\\s+as\\s+[\\w$]+)?(\\s*,\\s*(type\\s+)?[\\w$]+(\\s+as\\s+[\\w$]+)?)*\\s*,?\\s*(\\/\\/.*|\\/\\*.*)?$|', to: '|' },
+  { check: 'the import hold reads a lone string line (a split path)', file: S, from: '|^\\s*\\(?\\s*[\'"`][^\'"`]*[\'"`]\\s*\\)?\\s*;?\\s*$/;', to: '/;' },
+  { check: 'an opened file still holds on a clinical changed line', file: S, from: 'const clinicalLines = (input.changedLines ?? []).filter((l) => PRODUCT.test(l.file) && ', to: 'const clinicalLines = (input.changedLines ?? []).filter((l) => !(l.file in OPEN_PRODUCT) && PRODUCT.test(l.file) && ' },
+  // A12 (CUL-2994): every kept hold holds whatever the reviews say.
+  { check: 'a kept file is kept, not sent to its reviews', file: S, from: 'const kept = (why: string) => ({ why, kept: true });', to: 'const kept = (why: string) => ({ why, kept: false });' },
+  { check: 'a kept reason holds the merge', file: S, from: '(h.kept ? reasons : lifted).push(', to: 'lifted.push(' },
+  { check: 'the deploy manifest is the gate\'s own file', file: S, from: '|^supabase\\/functions\\/deploy-manifest\\.json$/;', to: '/;' },
+  { check: 'a migration is kept', file: S, from: 'if (MIGRATION.test(f)) return kept(', to: 'if (MIGRATION.test(f)) return ((w: string) => ({ why: w, kept: false }))(' },
+  { check: 'supabase/ outside functions is kept', file: S, from: "if (f.startsWith('supabase/')) return kept(", to: "if (f.startsWith('supabase/')) return ((w: string) => ({ why: w, kept: false }))(" },
+  { check: 'the rules, reviewers and skills are kept', file: S, from: 'if (GUARDIANS.test(f)) return kept(', to: 'if (GUARDIANS.test(f)) return ((w: string) => ({ why: w, kept: false }))(' },
+  { check: 'a guard is kept', file: S, from: 'OPEN_GUARDS.has(f) ? null : kept(', to: 'OPEN_GUARDS.has(f) ? null : ((w: string) => ({ why: w, kept: false }))(' },
+  { check: 'a research brief is kept', file: S, from: "return kept('a clinical research brief')", to: "return ((w: string) => ({ why: w, kept: false }))('a clinical research brief')" },
+  { check: 'a lifted hit sends the landing to rules 10 and 11', file: S, from: 'if (lifted.length) reasons.push(...reviewHolds(input, files));', to: '' },
+  // Rule 10: the fixed verdict line.
+  { check: 'no plan holds', file: S, from: "if (plan === null) out.push('rule 10", to: "if (false) out.push('rule 10" },
+  { check: 'no body holds', file: S, from: "if (body === null) out.push('rule 10", to: "if (false) out.push('rule 10" },
+  { check: 'a plan naming no review holds (A19)', file: S, from: 'if (plan !== null && !named.length) out.push(', to: 'if (false) out.push(' },
+  { check: 'a line that does not parse holds', file: S, from: 'for (const b of bad) out.push(', to: 'for (const b of [] as string[]) out.push(' },
+  { check: 'a named review with no line holds', file: S, from: 'out.push(`rule 10: review ${r} is named', to: 'void (`rule 10: review ${r} is named' },
+  { check: 'FAIL and BROKEN hold', file: S, from: "if (l.verdict !== 'PASS') {", to: 'if (false) {' },
+  { check: 'a FAIL from a review the plan did not name holds', file: S, from: 'new Set<Review>([...named, ...last.keys()])', to: 'new Set<Review>([...named])' },
+  { check: 'the highest pass decides', file: S, from: 'l.pass > prev.pass ||', to: 'l.pass < prev.pass ||' },
+  { check: 'the louder line wins a tie', file: S, from: 'LOUD[l.verdict] > LOUD[prev.verdict]', to: 'false' },
+  { check: 'a pass past its count does not parse', file: S, from: ' || Number(m[4]) > Number(m[5])', to: '' },
+  { check: 'the line is read from its first character', file: S, from: 'new RegExp(`^Review: ', to: 'new RegExp(`Review: ' },
+  { check: 'the line ends at its pass count', file: S, from: 'of ([1-9]\\\\d*)$`);', to: 'of ([1-9]\\\\d*)`);' },
+  { check: 'a commit not read holds', file: S, from: 'if (after === undefined) out.push(', to: 'if (false) out.push(' },
+  { check: 'a commit off this branch holds', file: S, from: "else if (typeof after === 'string') out.push(", to: "else if (typeof after === 'string') void (" },
+  { check: 'a non-test change after the review holds', file: S, from: 'if (moved.length) out.push(', to: 'if (false) out.push(' },
+  // Rule 11: the files the plan named.
+  { check: 'a product file outside the plan holds', file: S, from: 'if (outside.length) out.push(`rule 11', to: 'if (false) out.push(`rule 11' },
+  { check: 'rule 11 reads product files only', file: S, from: 'const product = files.filter((f) => PRODUCT.test(f) || heldFile(f)?.kept === false);', to: 'const product = files;' },
+  { check: 'Along the way and tests count only at the head (A20)', file: S, from: 'const atHead = out.length === 0;', to: 'const atHead = true;' },
+  { check: 'no co-located test counts off the head', file: S, from: "atHead ? 'gate' : 'none'", to: "atHead ? 'gate' : 'gate'" },
+  { check: 'Along the way is read under its own heading only', file: S, from: 'on = /^#{1,6}\\s*Along the way\\b/i.test(l)', to: 'on = true' },
+  { check: 'a co-located test sits in its named file\'s folder', file: 'scripts/steward/planRead.ts', from: 'ROOTS.test(n) && dir(n) === dir(f)', to: 'ROOTS.test(n)' },
+  // The CLI and merge-check: the evidence reaches the rule.
+  { check: 'the body is pinned to the head checked', file: CLI, from: 'else if (own.head.sha !== at) bodyUnread', to: 'else if (false) bodyUnread' },
+  { check: 'a review of the base holds', file: CLI, from: "else if (ok(['merge-base', '--is-ancestor', c, base]))", to: 'else if (false)' },
+  { check: 'a review of a commit off this branch holds', file: CLI, from: "else if (!ok(['merge-base', '--is-ancestor', c, headSha]))", to: 'else if (false)' },
+  { check: 'a sha this clone cannot place holds', file: CLI, from: "if (!c) afterReview[sha] = 'is not", to: "if (false) afterReview[sha] = 'is not" },
+  { check: 'a hunk taken out after the review is a change', file: CLI, from: "...git(['diff', '--name-only', '--no-renames', fork, c])", to: '...([] as string[])' },
+  { check: 'every Reviews part of a plan is read', file: 'scripts/steward/planRead.ts', from: 'open = head.test(bold[1]);\n      if (open) {\n        found = true;', to: 'open = head.test(bold[1]) && !found;\n      if (open) {\n        found = true;' },
+  { check: 'rule 11 reads lifted files outside the product folders', file: S, from: ' || heldFile(f)?.kept === false);', to: ');' },
+  { check: 'a review\'s lines agree on its passes', file: S, from: 'if (counts.size > 1) out.push(', to: 'if (false) out.push(' },
+  { check: 'adversarial review stops at two passes', file: S, from: "Math.max(...counts) > 2) out.push(", to: 'false) out.push(' },
+  // Adversarial pass 2.
+  { check: 'the gate reads reviews named in plain words', file: 'scripts/steward/planRead.ts', from: 'GATE_NAMES.filter(([r, re]) => re.test(plan) || namedReviews(plan).includes(r))', to: 'GATE_NAMES.filter(([r]) => namedReviews(plan).includes(r))' },
+  { check: 'the gate reads its own review names', file: S, from: 'const named = plan === null ? [] : gateReviews(plan);', to: 'const named = plan === null ? [] : gateReviews(plan).filter((r) => r === "code-reviewer");' },
+  { check: 'a file named to be left alone is not named', file: S, from: "atHead ? 'gate' : 'none', true);", to: "atHead ? 'gate' : 'none', false);" },
+  { check: 'the left-alone words are read', file: 'scripts/steward/planRead.ts', from: '!(strict && NOT_WRITTEN_WORDS.test(x))', to: '!(strict && false)' },
+  { check: 'a line carrying `Review:` anywhere is read', file: S, from: 'if (!/review\\s*:/i.test(l)) continue;', to: 'if (!/^\\W*review\\s*:/i.test(l)) continue;' },
+  { check: 'a path nothing places needs its reviews', file: S, from: "return { why: 'a path the list does not place (it may ship in the app)', kept: false };", to: 'return null;' },
+  { check: 'a review the gate cannot place holds', file: S, from: 'for (const u of plan === null ? [] : unplacedReviews(plan)) out.push(', to: 'for (const u of [] as string[]) out.push(' },
+  { check: 'a change after the review is read', file: CLI, from: '.filter((f) => f && mine.has(f))', to: '.filter((f) => f && false)' },
+  { check: 'merge-check: --pr reaches the verdict', file: MC, from: '[ -n "$pr_number" ] && sm_args+=(--pr', to: 'false && sm_args+=(--pr' },
+  { check: 'merge-check: --plan reaches the verdict', file: MC, from: '[ -n "$plan_file" ] && sm_args+=(--plan', to: 'false && sm_args+=(--plan' },
+  // Holds what must open.
+  { check: 'a deploying copy change for an opened function qualifies', file: S, from: 'if (input.deployUnread) reasons.push(', to: 'if (deploys) reasons.push(' },
+  { check: 'an opened function is read from the table', file: S, from: 'const open = input.openFunctions ?? OPEN_FUNCTIONS;', to: 'const open = OPEN_FUNCTIONS;' },
+  { check: 'the opened lib/fabFootprint.ts opens', file: S, from: "  'lib/fabFootprint.ts': ", to: "  'x/lib/fabFootprint.ts': " },
+  { check: 'an opened file\'s test opens with it', file: S, from: "f.replace(/\\.test(\\.\\w+)$/, '$1') in OPEN_PRODUCT", to: 'f in OPEN_PRODUCT' },
+  { check: 'merge-check: `--applied` reaches the verdict', file: MC, from: '[ -n "$applied" ] && sm_args+=(--applied "$applied")\n', to: '' },
+  // CUL-3018: the writer, not the reader. Each half of dodFormat.test.ts has its mutant.
+  { check: 'the prescribed DoD writes no `Review:` slot', file: '.claude/commands/wrap.md', from: '     Adversarial: <the verdict', to: '     Adversarial review: <the verdict' },
+  { check: "a numbered line that does not parse holds (#1668's `3. **Review:**`)", file: S, from: 'if (!m || Number(m[4]) > Number(m[5])) bad.push(l.trim());', to: 'if (!m || Number(m[4]) > Number(m[5])) { if (!/^\\d+\\./.test(l.trim())) bad.push(l.trim()); }' },
+];
+
+const run = (args: string[]) => spawnSync('npx', ['jest', '--silent', ...args], { cwd: ROOT, encoding: 'utf8' });
+
+let survived = 0;
+for (const m of MUTANTS) {
+  const abs = path.join(ROOT, m.file);
+  const original = fs.readFileSync(abs, 'utf8');
+  if (original.split(m.from).length !== 2) {
+    console.log(`✗ ANCHOR  ${m.check}: does not match exactly once in ${m.file}`);
+    survived += 1;
+    continue;
+  }
+  fs.writeFileSync(abs, original.replace(m.from, m.to));
+  try {
+    // The pure suite first (seconds); the end to end cases only when it stays green.
+    const unit = run(['scripts/steward/selfMerge.test.ts', 'scripts/steward/dodFormat.test.ts']);
+    const killed = unit.status !== 0 || run(['guards/mergeCheck.test.ts', '-t', 'self merge \\(CUL-2874\\)|production writes|duplicate migration|migration number another']).status !== 0;
+    if (killed) console.log(`✓ killed   ${m.check}`);
+    else {
+      console.log(`✗ SURVIVED ${m.check}`);
+      survived += 1;
+    }
+  } finally {
+    fs.writeFileSync(abs, original);
+  }
+}
+console.log(survived ? `${survived} of ${MUTANTS.length} survived` : `all ${MUTANTS.length} killed`);
+process.exit(survived ? 1 : 0);

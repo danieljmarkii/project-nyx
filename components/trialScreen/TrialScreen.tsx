@@ -19,7 +19,7 @@
 // where `StartTrialModal` must stay mounted (B-535; `lib/profileFocus`).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { TrialRouteOpen } from '../../lib/trialRoute';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { type ViewInstance, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { ChevronRight } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
@@ -33,6 +33,7 @@ import type { TrialCardAction, TrialCardActionId } from '../../lib/dietTrialCard
 import type { TrialSignalDoor } from '../../lib/trialSignalDoor';
 import { PROFILE_ROUTE, profileStartTrialHref } from '../../lib/profileFocus';
 import { reportHref } from '../../lib/reportRoute';
+import { visitPageHref } from '../../lib/visitPageDoors';
 import {
   buildTrialScreenModel,
   noTrialLine,
@@ -146,7 +147,7 @@ export function TrialScreen({ petId, openOnArrive }: { petId: string; openOnArri
 
   // VoiceOver lands on the title when the model arrives (§6). The title element carries
   // the sub-line, so on a safety face the safety block is the next thing read.
-  const titleRef = useRef<View>(null);
+  const titleRef = useRef<ViewInstance>(null);
   const arrived = model.kind === 'trial';
   useEffect(() => {
     if (arrived) focusAccessibility(titleRef.current);
@@ -233,7 +234,7 @@ interface TrialBodyProps {
   petId: string;
   /** §3.7 (TS-9) — null wherever Home would draw no trial card, or Design v2 is off. */
   signalDoor: TrialSignalDoor | null;
-  titleRef: React.RefObject<View | null>;
+  titleRef: React.RefObject<ViewInstance | null>;
   handlers: Partial<Record<TrialCardActionId, () => void>>;
   busyAction: TrialCardActionId | null;
   onManage: () => void;
@@ -267,9 +268,12 @@ function TrialBody({
         <DoorRow
           door={model.getReady}
           testID="trial-door-get-ready"
-          onPress={() =>
-            router.push({ pathname: '/rundown', params: { appointmentId: model.getReady?.appointmentId ?? '' } })
-          }
+          // The booking's own page (row 13, CUL-2825), which draws the recheck questions
+          // Get ready drew. A model with no booking draws no row, so the id is always there.
+          onPress={() => {
+            const appointmentId = model.getReady?.appointmentId;
+            if (appointmentId) router.push(visitPageHref(appointmentId) as never);
+          }}
         />
       ) : null}
       {model.report ? (

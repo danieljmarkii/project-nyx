@@ -12,6 +12,7 @@ import { OwnerNameRow } from '../components/profile/OwnerNameRow';
 import { DeleteAccountSheet } from '../components/profile/DeleteAccountSheet';
 import { supabase } from '../lib/supabase';
 import { buildSupportMailto, formatAppVersion, formatJsBundle } from '../lib/support';
+import { formatLayoutReadout, showsLayoutReadout, useLayoutReadout } from '../hooks/useLayoutClass';
 import { showNoMailFallback } from '../lib/supportFallback';
 import {
   APP_VERSION,
@@ -33,6 +34,7 @@ import { usePetStore } from '../store/petStore';
 import { useAuthStore } from '../store/authStore';
 import { useBetaShelf } from '../hooks/useBetaShelf';
 import { useAiConsentStore, loadAiConsent } from '../store/aiConsentStore';
+import { useKeepLossStore } from '../store/keepLossStore';
 import {
   SETTINGS_ROW_LABEL,
   SETTINGS_ROW_SUBLABEL,
@@ -60,6 +62,7 @@ import {
 // "Culprit v1.0.0", never blank).
 
 export default function SettingsScreen() {
+  const layoutReadout = useLayoutReadout();
   const email = useAuthStore((s) => s.user?.email);
   const pets = usePetStore((s) => s.pets);
   // Beta features (B-712 PR 3; B-747 fix, W1-PR-0) — Gate 1: the row exists only
@@ -150,11 +153,13 @@ export default function SettingsScreen() {
       const { error } = await supabase.auth.signOut();
       if (error) {
         useAuthStore.getState().setDeliberateSignOut(false);
+        useKeepLossStore.getState().consumeAccepted();
         console.warn('[Settings] sign out failed:', error.message);
         Alert.alert("Couldn't sign out", 'Check your connection and try again.');
       }
     } catch (e) {
       useAuthStore.getState().setDeliberateSignOut(false);
+      useKeepLossStore.getState().consumeAccepted();
       console.warn('[Settings] sign out threw:', e);
       Alert.alert("Couldn't sign out", 'Check your connection and try again.');
     }
@@ -191,7 +196,15 @@ export default function SettingsScreen() {
           }
           Alert.alert(warning.title, warning.message, [
             { text: 'Stay signed in', style: 'cancel' },
-            { text: 'Sign out anyway', style: 'destructive', onPress: doSignOut },
+            {
+              text: 'Sign out anyway',
+              style: 'destructive',
+              // The owner was told and chose: the SIGNED_OUT handler says nothing more (CUL-2573).
+              onPress: () => {
+                useKeepLossStore.getState().acceptNextSignOut();
+                void doSignOut();
+              },
+            },
           ]);
         },
       },
@@ -412,6 +425,17 @@ export default function SettingsScreen() {
         <Text style={styles.jsBundle}>
           {formatJsBundle(JS_UPDATE_ID, JS_IS_EMBEDDED, JS_CHANNEL, { abbreviate: true })}
         </Text>
+        {/* The layout the phone reports (CUL-2703): the window, the safe-area insets and
+            where iOS stands its bars. Apple publishes no sizes for the Duo, so a device
+            check reads them here, in each pose, instead of off a screenshot's pixels.
+            The same quiet register as the bundle line above, and drawn only off a plain
+            phone (a wide window, or a system bar on a side): an owner on any other
+            iPhone never sees it. */}
+        {showsLayoutReadout(layoutReadout) && (
+          <Text style={styles.jsBundle} testID="settings-layout-readout">
+            {formatLayoutReadout(layoutReadout)}
+          </Text>
+        )}
 
         <View style={styles.bottomPad} />
       </ScrollView>

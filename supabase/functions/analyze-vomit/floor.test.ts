@@ -44,10 +44,19 @@ interface World {
   // When > 0, that many event_ai_analysis UPDATEs match no row (a write the database refused),
   // so the run throws into its catch. Only for the CUL-1509 failure test.
   failUpdates?: number
+  // Runs once, as the first event_ai_analysis UPDATE arrives: another writer committing between
+  // the run's read of the row and its write (CUL-2773).
+  beforeUpdate?: (w: World) => void
   // Only for the tests about a photo read: when set, Storage, the counter and the model answer,
   // and `during` runs inside the model call (a log landing mid-read).
   photoRead?: { analysis: VomitAnalysis; during?: (w: World) => void }
 }
+
+// Migration 075: updated_at moves strictly forward on every UPDATE, and the pipeline holds
+// each write to the version it read (CUL-2773). The fake keeps that contract.
+let versionTick = 0
+const nextVersion = (): string => `2026-01-01T00:00:00.${String(++versionTick).padStart(6, '0')}+00:00`
+const versioned = (row: Row): Row => { row.updated_at ??= nextVersion(); return row }
 
 class FakeQuery {
   private mode: 'select' | 'update' | 'upsert' = 'select'
@@ -70,7 +79,8 @@ class FakeQuery {
   lt(_c: string, v: string) { this.ltV = v; return this }
   maybeSingle() { return this }
   update(v: Row) { this.mode = 'update'; this.values = v; return this }
-  upsert(v: Row) { this.mode = 'upsert'; this.values = v; return this }
+  private ignoreDuplicates = false
+  upsert(v: Row, o?: { ignoreDuplicates?: boolean }) { this.mode = 'upsert'; this.values = v; this.ignoreDuplicates = o?.ignoreDuplicates === true; return this }
   then<T>(res: (r: { data: unknown; error: null }) => T, rej?: (e: unknown) => T) {
     return Promise.resolve().then(() => this.run()).then(res, rej)
   }
@@ -105,7 +115,7 @@ class FakeQuery {
     }
     if (this.table === 'event_attachments') {
       const e = w.events.find((x) => x.id === this.filters.event_id)
-      return { data: e?.photo ? [{ id: '0f8e7d6c-5b4a-4938-8271-605f4e3d2c1b', storage_path: `pet-1/${e.id}/a.jpg`, created_at: '2020-06-01T00:00:00+00:00' }] : [], error: null }
+      return { data: e?.photo ? [{ id: '0f8e7d6c-5b4a-4938-8271-605f4e3d2c1b', storage_path: `pet-1/${e.id}/0f8e7d6c-5b4a-4938-8271-605f4e3d2caa.jpg`, created_at: '2020-06-01T00:00:00+00:00' }] : [], error: null }
     }
     if (this.table === 'app_config') {
       return { data: w.keys.map((key) => ({ key, value: { enabled: false, allowlist: [OWNER] } })), error: null }
@@ -118,16 +128,21 @@ class FakeQuery {
     if (this.table !== 'event_ai_analysis') throw new Error(`unexpected table ${this.table}`)
     const id = (this.mode === 'upsert' ? this.values.event_id : this.filters.event_id) as string
     const row = w.rows.get(id) ?? null
-    if (this.mode === 'select') return { data: row ? { ...row } : null, error: null }
+    if (this.mode === 'select') return { data: row ? { ...versioned(row) } : null, error: null }
     w.writes++
     if (this.mode === 'update') {
       if (!row) return { data: [], error: null }
+      if (w.beforeUpdate) { const hook = w.beforeUpdate; w.beforeUpdate = undefined; hook(w) }
       if ((w.failUpdates ?? 0) > 0) { w.failUpdates! -= 1; return { data: [], error: null } }
-      Object.assign(row, this.values)
+      if (this.filters.updated_at !== undefined && this.filters.updated_at !== row.updated_at) return { data: [], error: null }
+      Object.assign(row, this.values, { updated_at: nextVersion() })
       return { data: [{ id: row.id }], error: null }
     }
-    w.rows.set(id, row ? Object.assign(row, this.values) : { id: `a-${id}`, edited_at: null, dismissed_at: null, ...this.values })
-    return { data: null, error: null }
+    if (row && this.ignoreDuplicates) return { data: [], error: null }
+    const next = row ? Object.assign(row, this.values) : { id: `a-${id}`, edited_at: null, dismissed_at: null, ...this.values }
+    next.updated_at = nextVersion()
+    w.rows.set(id, next)
+    return { data: [{ id: next.id }], error: null }
   }
 }
 
@@ -286,6 +301,7 @@ Deno.test('floor · a floor-only run never lowers: nothing louder to say writes 
   const stored = {
     id: 'a-v3', event_id: 'v3', pet_id: PET_ID, status: 'completed', recommendation: 'worth_a_call', tier: 'call_now',
     read_text: 'kept', visual_flags: [], contextual_flags: ['repeated_vomiting'], edited_at: null, dismissed_at: null,
+    updated_at: '2025-12-31T00:00:00+00:00', // unchanged below: no write moved the version
   }
   w.rows.set('v3', { ...stored })
   const r = await call(w, { event_id: 'v3', mode: 'floor' })
@@ -294,22 +310,54 @@ Deno.test('floor · a floor-only run never lowers: nothing louder to say writes 
   assertEquals(w.rows.get('v3'), stored)
 })
 
-Deno.test('floor · CUL-1509: a floor-only run that fails over a call writes no error (it read no photo)', async () => {
-  // A photographed call whose photo read finished; the refloor's floor run then fails on its
-  // own write. Noting `error` here would put "The latest read hit a problem" and "From the
-  // earlier read" over a photo read that finished, and no later non-raising floor run would
-  // clear it (adversarial pass on CUL-1509). The catch writes nothing; the call stands.
+Deno.test('floor · CUL-2811: a floor-only run that fails its louder call still lands it (a call now is never lost to a failed save)', async () => {
+  // A photographed call today whose photo read finished; the refloor's floor run works out
+  // call now and then fails on its own write, every attempt. Before CUL-2811 the catch wrote
+  // nothing here (CUL-1509: a floor-only failure notes no error over a call), and the call
+  // now was lost until another read ran. Now the catch's rescue lands the louder call, and
+  // still notes no error and no failed status.
   const w = world({ events: photolessTriple().map((e) => (e.id === 'v3' ? { ...e, photo: true } : e)) })
   const stored = {
     id: 'a-v3', event_id: 'v3', pet_id: PET_ID, status: 'completed', recommendation: 'worth_a_call', tier: 'call_today',
     read_text: 'earlier words', visual_flags: ['blood'], contextual_flags: [], blood_present: 'fresh_red',
     edited_at: null, dismissed_at: null, error: null,
+    updated_at: '2025-12-31T00:00:00+00:00',
   }
   w.rows.set('v3', { ...stored })
-  w.failUpdates = 1
+  w.failUpdates = 3 // every attempt the run makes (WRITE_ATTEMPTS, CUL-2773)
   const r = await call(w, { event_id: 'v3', mode: 'floor' })
   assertStrictEquals(r.status, 500)
   assertStrictEquals(w.failUpdates, 0) // the floor's raise was attempted, and refused
+  const row = w.rows.get('v3')!
+  assertEquals([row.recommendation, row.tier], ['worth_a_call', 'call_now'])
+  // It read no photo, so the finished photo read stays a finished read with no error noted
+  // (CUL-1509), and what that read found stays on the card and leads the words, exactly as
+  // the floor's own write would have left it.
+  assertEquals([row.status, row.error], ['completed', null])
+  assertEquals(row.visual_flags, ['blood'])
+  assertEquals(row.contextual_flags, ['repeated_vomiting'])
+  assertStrictEquals(String(row.read_text).includes('blood'), true)
+  assertStrictEquals(row.blood_present, 'fresh_red')
+  noPhotoPathTouched(w)
+})
+
+Deno.test('floor · CUL-1509: a floor-only run that fails with nothing louder to say writes no error (it read no photo)', async () => {
+  // The same failure where the run's call is no louder than the stored one (it only adds a
+  // flag). Noting `error` here would put "The latest read hit a problem" and "From the
+  // earlier read" over a photo read that finished, and no later non-raising floor run would
+  // clear it (adversarial pass on CUL-1509). The catch writes nothing; the call stands.
+  const w = world({ events: photolessTriple().map((e) => (e.id === 'v3' ? { ...e, photo: true } : e)) })
+  const stored = {
+    id: 'a-v3', event_id: 'v3', pet_id: PET_ID, status: 'completed', recommendation: 'worth_a_call', tier: 'call_now',
+    read_text: 'earlier words', visual_flags: ['blood'], contextual_flags: [], blood_present: 'fresh_red',
+    edited_at: null, dismissed_at: null, error: null,
+    updated_at: '2025-12-31T00:00:00+00:00', // unchanged below: no write moved the version
+  }
+  w.rows.set('v3', { ...stored })
+  w.failUpdates = 3
+  const r = await call(w, { event_id: 'v3', mode: 'floor' })
+  assertStrictEquals(r.status, 500)
+  assertStrictEquals(w.failUpdates, 0)
   assertEquals(w.rows.get('v3'), stored)
   noPhotoPathTouched(w)
 })
@@ -430,7 +478,7 @@ Deno.test('floor · CUL-2223: twice one morning and once the next is call today,
     await call(w, { event_id: 'n3', mode: 'floor' })
     const row = w.rows.get('n3')!
     assertStrictEquals(row.tier, 'call_today')
-    assertStrictEquals(row.read_text, 'Nyx has thrown up 3 times, on 2 separate days. Vomiting that keeps coming back day after day needs a call to your vet.')
+    assertStrictEquals(row.read_text, 'Nyx has thrown up 3 times, on 2 separate days. Vomiting that keeps coming back day after day is the kind of thing vets like to hear about the same day.')
   }
 })
 
@@ -443,7 +491,7 @@ Deno.test('floor · CUL-2223: a vomit on each of three of the owner\'s days is s
   const chicago = world({ events, timeZone: 'America/Chicago' })
   await call(chicago, { event_id: 'd3', mode: 'floor' })
   assertStrictEquals(chicago.rows.get('d3')!.tier, 'call_today')
-  assertStrictEquals(chicago.rows.get('d3')!.read_text, 'Nyx has vomited on three days in a row. Vomiting that keeps up day after day needs a call to your vet.')
+  assertStrictEquals(chicago.rows.get('d3')!.read_text, 'Nyx has vomited on three days in a row. Vomiting that keeps up day after day is the kind of thing vets like to hear about the same day.')
   // The same logs are two Tokyo days: the same call, never "in a row".
   const tokyo = world({ events, timeZone: 'Asia/Tokyo' })
   await call(tokyo, { event_id: 'd3', mode: 'floor' })
@@ -544,6 +592,30 @@ Deno.test('floor · adversarial D5: an owner-corrected photo finding is not asse
   assertStrictEquals(String(row.read_text).includes('blood'), false)
   assertStrictEquals(String(row.read_text).startsWith('Nyx has thrown up'), true)
   assertEquals(row.visual_flags, ['blood']) // the cache is left as the owner's edit left it (Pattern 7)
+})
+
+Deno.test('floor · CUL-2773: an owner correction landing in the floor\'s gap is decided over, not written past', async () => {
+  // The stored read says blood. As the floor's raise goes out, the owner's correction to
+  // "none visible" commits. The raise was worded over the old row ("blood" leads), so it
+  // must not land: the run decides again over the corrected row, as D5 does at rest.
+  const w = world({ events: photolessTriple().map((e) => (e.id === 'v3' ? { ...e, photo: true } : e)) })
+  w.rows.set('v3', {
+    id: 'a-v3', event_id: 'v3', pet_id: PET_ID, status: 'completed', recommendation: 'worth_a_call', tier: 'call_today',
+    read_text: 'earlier', visual_flags: ['blood'], contextual_flags: [], blood_present: 'fresh_red',
+    foreign_material_present: 'no', edited_at: null, dismissed_at: null,
+  })
+  const editedAt = iso(Date.now())
+  w.beforeUpdate = (world) => {
+    Object.assign(world.rows.get('v3')!, { blood_present: 'none_visible', edited_at: editedAt, updated_at: 'owner-edit' })
+  }
+  const r = await call(w, { event_id: 'v3', mode: 'floor' })
+  assertStrictEquals(r.status, 200)
+  const row = w.rows.get('v3')!
+  assertStrictEquals(row.tier, 'call_now') // the raise still lands
+  assertStrictEquals(row.blood_present, 'none_visible')
+  assertStrictEquals(row.edited_at, editedAt)
+  assertStrictEquals(String(row.read_text).includes('blood'), false)
+  assertStrictEquals(w.writes, 2) // one missed, one landed
 })
 
 Deno.test('floor · adversarial D4: soft-deleting a mis-logged meal re-floors, and the intake arm it hid comes back', async () => {

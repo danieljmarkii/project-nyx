@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { lockPortrait } from '../lib/screenOrientation';
 import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
@@ -36,10 +37,14 @@ import { currentSignOutEpoch } from '../lib/signOutEpoch';
 import { PASSWORD_RECOVERY_ENABLED } from '../constants/flags';
 import { purgeRetiredStorage } from '../lib/retiredStorage';
 import { useSync } from '../hooks/useSync';
+import { PendingReportKeepsHost } from '../components/reportV2/PendingReportKeepsHost';
+import { currentKeepUser, noteSignedOutKeepLoss, pendingKeepCount } from '../lib/reportKeep';
+import { useKeepLossStore } from '../store/keepLossStore';
 import { useSyncTimezone } from '../hooks/useSyncTimezone';
 import { useWidgetSnapshots } from '../hooks/useWidgetSnapshots';
 import { useNotificationScheduling } from '../hooks/useNotificationScheduling';
 import { useFollowUpNotificationSync } from '../hooks/useFollowUps';
+import { useVetReminderSync } from '../hooks/useVetReminders';
 import { useAppActive } from '../hooks/useAppActive';
 import { initAppConfig, refreshAppConfig } from '../hooks/useAppConfig';
 import { hydrateBetaOptIns } from '../lib/betaFeatures';
@@ -50,12 +55,14 @@ import { MedicationCompletionCard } from '../components/ui/MedicationCompletionC
 import { NamedCompletionCard } from '../components/ui/NamedCompletionCard';
 import { Snackbar } from '../components/ui/Snackbar';
 import { ColdStartOverlay } from '../components/ColdStartOverlay';
+import { LayoutColumn, heldScreenLayout } from '../components/ui/LayoutColumn';
 import { FlightHost } from '../components/motion/FlightHost';
 import { startReducedMotionRead, useReducedMotionStore } from '../store/reducedMotionStore';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { recordRouteOptions } from '../lib/recordRoute';
 import { installCrashHandlers } from '../lib/crashHandlers';
 import { CrashBoundary } from '../components/CrashBoundary';
+import { clearExamCopy } from '../lib/examRoomCopy';
 
 // Hold the native splash until the font gate releases, so the first painted
 // frame is already in the v1.2 faces — no system→custom flash, and no blank
@@ -73,6 +80,12 @@ startReducedMotionRead();
 // designed crash screen, installed at module load so a failure during the first render
 // is already covered. Nothing about the error leaves the phone.
 installCrashHandlers();
+
+// CUL-2429: the exam room's offline copy (the whole record, band photos included) is deleted when
+// the room closes, but a crash or a kill with the room open skips that. Sweep it here, at module
+// load, so it runs before any route (a deep link to the room included) can mount and read it. A
+// copy never outlives the next launch. Never throws.
+clearExamCopy();
 
 // The boundary sits above everything this file renders, so a render error in the root
 // layout itself lands on the same screen as one in any route below it.
@@ -108,6 +121,10 @@ function RootLayoutTree() {
   // Engines v3 PR-36: the follow-up's question after "I've called", reconciled the same way
   // (each foreground and hydration tick). Off unless engines_v3_en14 and the owner's switch.
   useFollowUpNotificationSync();
+  // CUL-2727: the vet visit reminders (three days before at 6pm, and the morning of),
+  // reconciled the same way plus on every local appointment write. Off until the owner
+  // turns the category on (PR-04), so until then it only ever cancels.
+  useVetReminderSync();
 
   // B-329: load the server-flippable app_config flags on start, then refresh on
   // every foreground (a PM flag flip reaches the client without a reinstall). Values
@@ -127,6 +144,12 @@ function RootLayoutTree() {
     if (appActive && !prevActive.current) refreshAppConfig().catch(() => {});
     prevActive.current = appActive;
   }, [appActive]);
+
+  useEffect(() => {
+    // CUL-2298: the app is portrait; only exam-room mode turns (lib/screenOrientation.ts).
+    // iOS holds portrait natively from the plist default; this lock is Android's.
+    void lockPortrait();
+  }, []);
 
   useEffect(() => {
     // B-301: drop the retired auth-probe log left on devices that ran builds
@@ -269,6 +292,9 @@ function RootLayoutTree() {
           store.setRecoveryInProgress(true);
           router.replace('/(auth)/reset-password');
           void (async () => {
+            // CUL-2573: this wipe has no flush and no warning before it; count what it takes.
+            const lostUser = await currentKeepUser();
+            useKeepLossStore.getState().note(lostUser, await pendingKeepCount(lostUser));
             await wipeLocalSession();
             await abandonRecovery('failed');
           })().catch((e: unknown) =>
@@ -330,6 +356,14 @@ function RootLayoutTree() {
         // fallback (DeleteAccountSheet) runs the identical sequence — one source
         // of truth for the wipe. Awaited so it completes before any subsequent
         // sign-in starts re-hydrating.
+        //
+        // CUL-2573: a sign-out the owner did not confirm (a refresh failure, the confirm screen's
+        // account switch) wipes report copies still waiting to be kept, and its session is
+        // already gone, so they cannot be tried. Count them first; `PendingReportKeepsHost` says
+        // it after the wipe. Settings' sign-out warned before it and was confirmed; a deleted
+        // account has no reports left to keep a copy in.
+        const before = useAuthStore.getState();
+        await noteSignedOutKeepLoss({ userId: before.session?.user.id ?? null, justDeletedAccount: before.justDeletedAccount });
         await wipeLocalSession();
         setSession(null);
         const store = useAuthStore.getState();
@@ -442,7 +476,17 @@ function RootLayoutTree() {
   return (
     <>
       <StatusBar style="auto" />
-      <Stack screenOptions={{ headerShown: false }}>
+      {/* Every route sits in the content column (CUL-2237), and holds it INSIDE itself
+          (CUL-2703): the stack fills the window and `screenLayout` wraps each screen, since
+          a native screen clips to its own bounds and a column around the stack cut the tabs
+          to a 560pt band on the unfolded Duo. The routes that own a navigator hold their
+          own screens (`heldScreenLayout`). The sheet hosts and the completion cards sit in
+          the same column, drawn over the stack. The flight, the snackbar and the cold-start
+          cover stay outside it, in their order from before: the flight is placed in window
+          coordinates, the snackbar draws over it, and the cover hides the window. A `Modal`
+          (the sheets) presents in its own window, outside this tree: `useSheetCap` holds
+          those. */}
+      <Stack screenOptions={{ headerShown: false }} screenLayout={heldScreenLayout}>
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="onboarding" />
@@ -461,6 +505,12 @@ function RootLayoutTree() {
         <Stack.Screen name="day-summary" />
         <Stack.Screen name="ask" />
         <Stack.Screen name="report" />
+        {/* CUL-2299: the exam room fades the report screen to black itself (instant under
+            Reduce Motion), so the route is transparent with no native transition. */}
+        <Stack.Screen
+          name="exam-room"
+          options={{ presentation: 'transparentModal', animation: 'none', gestureEnabled: false }}
+        />
         <Stack.Screen name="rundown" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="settings/notifications" />
@@ -469,22 +519,27 @@ function RootLayoutTree() {
         <Stack.Screen name="settings/feedback" />
         <Stack.Screen name="settings/password" />
       </Stack>
-      {/* The Noticed card's intake door (CUL-870 / N-3b). It is mounted HERE, beside the
-          completion cards, rather than inside the card that opens it: the sheet writes a
-          meal, and a meal write reachable from Home's import closure is a third Home
-          write class (`guards/homeWrites.test.ts`, §3.2). The card publishes a request
-          through `store/uiStore.ts` and this host owns the surface — the same separation
-          the FAB and every other meal path already have. */}
-      <IntakeDoorHost />
-      {/* The log sheet (CUL-503 / CUL-504). Every "start a log" door opens this one
-          sheet through `store/uiStore.ts`: the FAB, the Home nudge, Ask's empty record
-          and the day summary. It lives HERE, not in the tabs layout beside the FAB,
-          because Ask and the day summary are stack screens pushed over the tabs and a
-          sheet has to present from above them. */}
-      <LogSheetHost />
-      <MealCompletionCard />
-      <MedicationCompletionCard />
-      <NamedCompletionCard />
+      <LayoutColumn overlay>
+        {/* The Noticed card's intake door (CUL-870 / N-3b). It is mounted HERE, beside the
+            completion cards, rather than inside the card that opens it: the sheet writes a
+            meal, and a meal write reachable from Home's import closure is a third Home
+            write class (`guards/homeWrites.test.ts`, §3.2). The card publishes a request
+            through `store/uiStore.ts` and this host owns the surface — the same separation
+            the FAB and every other meal path already have. */}
+        <IntakeDoorHost />
+        {/* The log sheet (CUL-503 / CUL-504). Every "start a log" door opens this one
+            sheet through `store/uiStore.ts`: the FAB, the Home nudge, Ask's empty record
+            and the day summary. It lives HERE, not in the tabs layout beside the FAB,
+            because Ask and the day summary are stack screens pushed over the tabs and a
+            sheet has to present from above them. */}
+        <LogSheetHost />
+        {/* CUL-2522 / CUL-2576: a sent report's keep the app was closed on is tried again,
+            and a miss is said once, in a notice a sign-out closes. */}
+        <PendingReportKeepsHost />
+        <MealCompletionCard />
+        <MedicationCompletionCard />
+        <NamedCompletionCard />
+      </LayoutColumn>
       {/* The flight's clone (D2-6 / CUL-1069): the clone lives HERE, above the whole
           stack, because a push would unmount anything inside a screen — the Signal's chart
           lifts off Home and lands on its screen across the transition. After the completion
@@ -492,6 +547,7 @@ function RootLayoutTree() {
           INTO the meal card's check. Renders nothing when no flight is up; hidden from
           touch and from assistive tech. */}
       <FlightHost />
+      {/* Above the flight, as before the column; it insets itself by the gutter. */}
       <Snackbar />
       <ColdStartOverlay />
     </>

@@ -14,7 +14,7 @@
 // deterministic and do not depend on detection thresholds.
 
 import { strict as assert } from 'node:assert'
-import { OFF_DIET_ZERO_MIN_MEAL_DAYS, renderReport, SHIPPED_STYLE } from './render.ts'
+import { chronicitySpanDaysShown, dayListText, incidentPhotoCard, OFF_DIET_ZERO_MIN_MEAL_DAYS, renderReport, SHIPPED_STYLE, weightLossPct } from './render.ts'
 import { COVERAGE_FLOOR } from '../../../lib/dietTrial.ts'
 // CUL-1041 — the window-move fixtures below are built by the PRODUCTION derivation,
 // so this file cannot drift from `trial.ts` without going red.
@@ -22,7 +22,10 @@ import { deriveWindowChange } from './trial.ts'
 import { expectedFailure } from './expectedFailure.testutil.ts'
 import { LANE_SYMPTOM_TYPES } from '../generate-signal/detection.ts'
 import { REPORT_SYMPTOM_TYPES, UNLOGGED_TAIL_MIN_DAYS } from './report.ts'
+import { kgToLbsNum, lbsToKg } from '../../../lib/weightUnits.ts'
 import type {
+  StoolAiReads,
+  WeightChangeView,
   ReportSnapshot,
   SafetyFlag,
   SymptomAggregate,
@@ -229,7 +232,7 @@ function baseSnapshot(overrides: Partial<ReportSnapshot> = {}): ReportSnapshot {
     clinicalQuestion: { question: 'symptom_monitoring', primarySymptom: null },
     safetyFlags: [],
     safetyChecks: [],
-    weight: { isEmpty: true, latest: null, trend: null },
+    weight: { change: null, trialChange: null, notCounted: [], isEmpty: true, latest: null, trend: null },
     atAGlance: {
       primarySymptom: null,
       totalSymptomIncidents: 0,
@@ -243,6 +246,7 @@ function baseSnapshot(overrides: Partial<ReportSnapshot> = {}): ReportSnapshot {
       loggedDaysSinceLastEpisode: null,
       firstHalfLoggedDays: 0,
       secondHalfLoggedDays: 0, unloggedTailDays: 0, lastLoggedDate: null,
+      recordEdge: { reportDate: '2026-07-02', lastEntryDate: '2026-07-02', lastEntryDaysBeforeReport: 0, windowEndDaysBeforeReport: 0, afterWindowEntries: 0, afterWindowSymptomEntries: 0, afterWindowMeals: 0, afterWindowMealsNotFinished: 0, afterWindowMealsRefused: 0, afterWindowMealsUnrated: 0, afterWindowObservations: 0, afterWindowDosesNotGiven: 0, afterWindowLastDate: null, futureDatedEntries: 0, futureDatedSymptomEntries: 0, futureDatedLastDate: null, lastLookDate: null, afterWindowLookDays: 0, afterWindowLookDaysMarked: 0, afterWindowLookDaysUnread: 0 },
     },
     symptoms: [],
     vomitPhenotype: null,
@@ -304,9 +308,12 @@ function baseSnapshot(overrides: Partial<ReportSnapshot> = {}): ReportSnapshot {
     },
     incidentPhotos: [],
     incidentPhotosRemoved: [],
+    incidentPhotosLeftOut: [],
     // CUL-875 — null is the shape of "this account never answered", which is every
     // pre-N-6 fixture. The Noticed cases build their own block.
     noticed: null,
+    // CUL-2289 — the v2 predicates' inputs; v1's render never reads them.
+    v2: { chronicity: [], loggedMeals: 0, ratedMeals: 0, mealNotFinishedDays: 0, firstEntryDate: null, weeksComparable: true, ongoingWindowShort: false, loggedDayKeys: [], intakeWeeks: [], intakeWeeksBowlExcluded: 0, lastMealAboveRefusal: null, watchedRatedMeals: 0, freeFedDownSinceLastMeal: false, mealNotFinishedDayCounts: [], symptomDayCounts: [] },
     ...overrides,
   }
 }
@@ -828,18 +835,22 @@ Deno.test('phenotype discloses the four AI states distinctly (assessed denominat
   )
   const text = html.replace(/<[^>]*>/g, ' ')
   assert.ok(/7\s+have a legible AI read/.test(text), 'assessed denominator = completed')
-  assert.ok(/uncertain/.test(text) && /not legible/.test(text), 'uncertain + failed disclosed distinctly')
+  assert.ok(/1 uncertain/.test(text) && /2 not read \(analysis did not complete\)/.test(text), 'uncertain + failed disclosed distinctly')
+  assert.ok(!/not legible/.test(text), 'CUL-2416: a failed analysis is never called illegible')
 })
 
 Deno.test('phenotype consistency: a tie for the top type is disclosed, not asserted as a majority', () => {
   const tie = renderReport(
     base({ vomitPhenotype: emptyPhenotype({ consistencyDistribution: { foamy: 2, watery: 2, chunky: 1 } }) }),
   )
-  assert.ok(/no single predominant reading/i.test(tie), 'a 2–2 tie is not called "most often foamy"')
+  assert.ok(!/most often/i.test(tie), 'a 2–2 tie is not called "most often foamy"')
+  assert.ok(/from the 5 reads where it was legible: foamy ×2 · watery ×2 · chunky ×1/.test(tie.replace(/<[^>]*>/g, '').replace(/&times;/g, '×').replace(/&middot;/g, '·')), 'CUL-2412: a tally, every value with its count')
   const clear = renderReport(
     base({ vomitPhenotype: emptyPhenotype({ consistencyDistribution: { foamy: 6, chunky: 2 } }) }),
   )
-  assert.ok(/most often foamy/i.test(clear), 'a clear majority still reads "most often X"')
+  // CUL-2412: a clear majority is tallied too, so the minority reading is never dropped.
+  assert.ok(!/most often/i.test(clear), 'never a modal line')
+  assert.ok(/foamy ×6 · chunky ×2/.test(clear.replace(/<[^>]*>/g, '').replace(/&times;/g, '×').replace(/&middot;/g, '·')), 'both readings, each with its count')
 })
 
 // ── §4 / B-117 adherence — never "compliant" on zero doses ─────────────────────────
@@ -1002,7 +1013,7 @@ Deno.test('empty weight → designed logging-nudge, never a fabricated value', (
 Deno.test('weight trend → sparkline + descriptive framing, never a loss flag', () => {
   const html = renderReport(
     base({
-      weight: {
+      weight: { change: null, trialChange: null, notCounted: [],
         isEmpty: false,
         latest: { kg: 3.8, lbs: 8.4, date: '2026-06-19' },
         trend: {
@@ -1013,12 +1024,9 @@ Deno.test('weight trend → sparkline + descriptive framing, never a loss flag',
           latestKg: 3.8,
           earliestDate: '2026-06-02',
           latestDate: '2026-06-19',
-          deltaLbs: -0.9,
-          deltaKg: -0.4,
-          direction: 'down',
         },
       },
-      atAGlance: { primarySymptom: null, totalSymptomIncidents: 0, anySymptomDays: 0, windowDays: 20, loggedDays: 16, trialDaysLogged: null, weightState: 'trend', sinceOnsetDays: null, daysSinceLastEpisode: null, loggedDaysSinceLastEpisode: null, firstHalfLoggedDays: 8, secondHalfLoggedDays: 8, unloggedTailDays: 0, lastLoggedDate: null },
+      atAGlance: { primarySymptom: null, totalSymptomIncidents: 0, anySymptomDays: 0, windowDays: 20, loggedDays: 16, trialDaysLogged: null, weightState: 'trend', sinceOnsetDays: null, daysSinceLastEpisode: null, loggedDaysSinceLastEpisode: null, firstHalfLoggedDays: 8, secondHalfLoggedDays: 8, unloggedTailDays: 0, lastLoggedDate: null, recordEdge: { reportDate: '2026-07-02', lastEntryDate: '2026-07-02', lastEntryDaysBeforeReport: 0, windowEndDaysBeforeReport: 0, afterWindowEntries: 0, afterWindowSymptomEntries: 0, afterWindowMeals: 0, afterWindowMealsNotFinished: 0, afterWindowMealsRefused: 0, afterWindowMealsUnrated: 0, afterWindowObservations: 0, afterWindowDosesNotGiven: 0, afterWindowLastDate: null, futureDatedEntries: 0, futureDatedSymptomEntries: 0, futureDatedLastDate: null, lastLookDate: null, afterWindowLookDays: 0, afterWindowLookDaysMarked: 0, afterWindowLookDaysUnread: 0 } },
     }),
   )
   assert.ok(html.includes('polyline'), 'sparkline drawn')
@@ -1032,49 +1040,74 @@ Deno.test('weight trend → sparkline + descriptive framing, never a loss flag',
 // A `base()` snapshot is a no-trial (symptom-monitoring) report, so `weightDuringTrial`
 // never fires and the tile is the SOLE source of "% of body weight" — which is the point
 // of B-495: on that shape the percentage appeared nowhere in the whole report.
-function weightTileHtml(seriesKg: number[], deltaKg: number): string {
+// CUL-2286 — a hand-built `weightStory()` change, for render-only tests: the higher end first.
+// The real derivation is report.ts `weightChangeOf`, driven end to end in report.test.ts.
+function changeFixture(
+  highKg: number,
+  latestKg: number,
+  opts: { highDay?: string; latestDay?: string; withinNoise?: boolean; single?: boolean } = {},
+): WeightChangeView {
+  const d = Math.round((latestKg - highKg) * 100) / 100
+  return {
+    latest: { kg: latestKg, lbs: kgToLbsNum(latestKg), day: opts.latestDay ?? '2026-06-19', source: 'home_scale', single: opts.single ?? false },
+    highBefore: { kg: highKg, lbs: kgToLbsNum(highKg), day: opts.highDay ?? '2026-06-02', source: 'home_scale', single: opts.single ?? false },
+    deltaKg: d,
+    deltaLbs: Math.round((kgToLbsNum(latestKg) - kgToLbsNum(highKg)) * 10) / 10,
+    pct: Math.round((Math.abs(d) / highKg) * 100),
+    withinNoise: opts.withinNoise ?? false,
+  }
+}
+
+function weightTileHtml(seriesKg: number[], opts: { withinNoise?: boolean } = {}): string {
   const last = seriesKg[seriesKg.length - 1]
   return renderReport(
     base({
       weight: {
         isEmpty: false,
-        latest: { kg: last, lbs: Math.round(last * 2.2046 * 10) / 10, date: '2026-06-19' },
+        latest: { kg: last, lbs: kgToLbsNum(last), date: '2026-06-19' },
         trend: {
           readingCount: seriesKg.length,
-          seriesLbs: seriesKg.map((k) => Math.round(k * 2.2046 * 10) / 10),
+          seriesLbs: seriesKg.map(kgToLbsNum),
           seriesKg,
-          latestLbs: Math.round(last * 2.2046 * 10) / 10,
+          latestLbs: kgToLbsNum(last),
           latestKg: last,
           earliestDate: '2026-06-02',
           latestDate: '2026-06-19',
-          deltaLbs: Math.round(deltaKg * 2.2046 * 10) / 10,
-          deltaKg,
-          direction: deltaKg < 0 ? 'down' : 'up',
         },
+        change: changeFixture(Math.max(...seriesKg.slice(0, -1)), last, opts),
+        trialChange: null,
+        notCounted: [],
       },
     }),
   )
 }
 
-Deno.test('B-495 — the weight tile states % of body weight, against the earliest in-window reading', () => {
-  // `-0.3 kg` renders identically for a cat and a Labrador; the percent is what makes it
+Deno.test('B-495 — the weight tile states % of body weight, and the block states the same figure', () => {
+  // `-0.30 kg` renders identically for a cat and a Labrador; the percent is what makes it
   // legible. Same absolute, different body mass, different reading — species-blind no more.
-  const cat = weightTileHtml([4.4, 4.1], -0.3)
-  assert.ok(/-0\.3<small>&nbsp;kg<\/small>/.test(cat), 'the absolute stays the headline value')
+  const cat = weightTileHtml([4.4, 4.1])
+  assert.ok(/-0\.30<small>&nbsp;kg<\/small>/.test(cat), 'the absolute stays the headline value, at the stored 2 dp')
   assert.ok(/&asymp;7% of body weight/.test(cat), '-0.3 kg on a 4.4 kg cat is ~7%')
 
-  const dog = weightTileHtml([32.4, 32.1], -0.3)
+  const dog = weightTileHtml([32.4, 32.1])
   assert.ok(/&asymp;1% of body weight/.test(dog), 'the SAME -0.3 kg on a 32 kg dog is ~1%')
-  // The single source on a no-trial report: exactly one "% of body weight" on the page.
-  assert.equal(dog.match(/% of body weight/g)?.length, 1, 'stated once — the tile, not a caveat repeated')
+  // One change, two places (the tile and the Weight block), one figure: both read the story.
+  const figures = [...plain(dog).matchAll(/(\d+)% of body weight/g)].map((m) => m[1])
+  assert.equal(figures.length, 2, plain(dog))
+  assert.equal(new Set(figures).size, 1, `the tile and the block agree: ${figures}`)
 })
 
-Deno.test('B-495 — a one-tick weight wobble states NO percent (no manufactured precision)', () => {
-  // A home scale resolves ~0.1 kg, so a 0.1 kg delta is one increment and supports no honest
-  // percent; the tile falls back to the absolute-only label rather than inventing a figure.
-  const t = weightTileHtml([4.4, 4.3], -0.1)
-  assert.ok(!/% of body weight/.test(t), 'no percent for a sub-0.15 kg (one-tick) delta')
-  assert.ok(/home-scale trajectory \(descriptive\)/.test(t), 'the tile keeps its absolute-only label')
+Deno.test('CUL-2286 — the 0.15 kg floor is gone: a small pet\'s small loss states its percent', () => {
+  // BRK-12's counterexample: a 0.14 kg drop on a 2 kg cat is 7%, and the old floor printed no
+  // percent for it while a Labrador's 2% printed. The weight lane's noise model replaces it.
+  const cat = weightTileHtml([lbsToKg(4.6), lbsToKg(4.3)]) // 2.09 → 1.95 kg
+  assert.ok(/-0\.14<small>&nbsp;kg<\/small>/.test(cat), cat.slice(cat.indexOf('Weight since') - 200, cat.indexOf('Weight since') + 200))
+  assert.ok(/&asymp;7% of body weight/.test(cat), 'the 7% is stated')
+  // A one-tick wobble keeps its percent too, and inside the story's noise state says so.
+  const t = weightTileHtml([4.4, 4.3], { withinNoise: true })
+  assert.ok(/&asymp;2% of body weight/.test(t), 'a real 2% is stated, never dropped')
+  assert.ok(/inside a home scale&rsquo;s noise/.test(t), 'and the lane\'s noise state is named beside it')
+  assert.ok(/a home scale moves about that much on its own/.test(plain(t)), 'the block carries the lane\'s shipped caveat')
 })
 
 // ── §6 cherry-pick guard ────────────────────────────────────────────────────────────
@@ -1431,7 +1464,7 @@ Deno.test('owner free text is HTML-escaped (no injection through pet name / note
 // ── Regression: never fabricate a weight value (code-reviewer BUG) ─────────────────
 
 Deno.test('isEmpty=false but no latest/trend → empty state, never a fabricated "0.0 kg"', () => {
-  const html = renderReport(base({ weight: { isEmpty: false, latest: null, trend: null } }))
+  const html = renderReport(base({ weight: { change: null, trialChange: null, notCounted: [], isEmpty: false, latest: null, trend: null } }))
   assert.ok(/No home weigh-ins recorded/i.test(html), 'falls back to the honest empty state')
   assert.ok(!/0\.0&nbsp;kg|0\.0 kg/.test(html), 'no fabricated zero weight')
 })
@@ -1469,10 +1502,20 @@ Deno.test('stool: AI read, nothing present → Bristol line + "not a clearance" 
     },
   }))
   assert.ok(/Automated photo analysis/.test(html), 'aitag when a read exists')
-  assert.ok(/Type 4 — smooth, soft/.test(html), 'Bristol most-common named with plain label')
-  assert.ok(/most often brown/.test(html), 'colour predominant line')
+  assert.ok(/Type 4 — smooth, soft/.test(html), 'Bristol named with plain label')
+  const flat = html.replace(/<[^>]*>/g, '').replace(/&times;/g, '×').replace(/&middot;/g, '·')
+  // CUL-2412: every Bristol type and colour tallied over its own reads, never "most often".
+  assert.ok(/Colour, from the 3 reads where it was legible: brown ×3/.test(flat), 'colour tally')
+  assert.ok(/Type 6[^·]*×1/.test(flat), 'the minority Bristol type keeps its count')
+  assert.ok(!/most often/.test(flat), 'never a modal line')
+  // …and the photo line is counted over the photographed events, not every stool log.
+  assert.ok(/Photo reads cover 3 of the 4 stool events \(1 with no photo read on record\)/.test(flat), 'its own denominator')
+  assert.ok(!/Across all 4 stool events/.test(flat), 'never the pooled stool denominator')
+  const head = /<h2>Stool characteristics([\s\S]*?)<\/h2>/.exec(html)?.[1] ?? ''
+  assert.ok(/4 stool events · owner-described/.test(head.replace(/<[^>]*>/g, '')), 'the owner bar keeps owner-described under its heading')
+  assert.ok(!/Automated photo analysis/.test(head), 'CUL-2412: the AI badge heads the photo line, not the owner bar')
   assert.ok(/Not seen/.test(html) && /not<\/b> a clearance/.test(html), 'present-only absence framed as non-clearance')
-  assert.ok(/1 without a photo/.test(html), 'four-state denominator discloses the no-photo incident')
+  assert.ok(/1 with no photo read on record/.test(flat), 'four-state denominator discloses the no-photo incident')
   assert.ok(!/0 of \d/.test(html), 'never a "0 of N"')
 })
 
@@ -1497,7 +1540,8 @@ Deno.test('stool: melena blood + mucus present → present findings, melena name
   assert.ok(!/large-bowel/.test(html), 'never the inverted large-bowel claim for melena')
   assert.ok(/stool red flag/.test(html) && /leads the safety flags at the top/.test(html), 'blood framed as a red flag that leads the band')
   assert.ok(/Mucus (&mdash;|—)/.test(html), 'mucus surfaced')
-  assert.ok(/often benign on its own/.test(html), 'mucus framed monitor-tier, never an escalation')
+  assert.ok(!/benign/.test(html), 'mucus carries no reassuring gloss (CUL-2390, PM ruling (a))')
+  assert.ok(/<\/b> [^<]*\. Shown because present\./.test(html), 'mucus surfaced as present only')
   assert.ok(!/0 of \d/.test(html), 'never a "0 of N"')
 })
 
@@ -1940,7 +1984,7 @@ Deno.test('foreign-material note keeps its own terminal punctuation — never ".
 Deno.test('at-a-glance weight tile never shows an out-of-window (stale) reading', () => {
   const html = renderReport(
     base({
-      weight: {
+      weight: { change: null, trialChange: null, notCounted: [],
         isEmpty: false,
         latest: { kg: 4.2, lbs: 9.3, date: '2025-11-01' }, // months before the window
         trend: null, // nothing in-window
@@ -1958,7 +2002,7 @@ Deno.test('at-a-glance weight tile never shows an out-of-window (stale) reading'
   const after = renderReport(
     base({
       scope: { ...base().scope, isCustomOverride: true, endDate: '2026-06-01', endDayNum: 20605 },
-      weight: {
+      weight: { change: null, trialChange: null, notCounted: [],
         isEmpty: false,
         latest: { kg: 4.2, lbs: 9.3, date: '2026-06-20' },
         trend: null,
@@ -2105,6 +2149,7 @@ function monitoringSnap(over: Partial<ReportSnapshot> = {}): ReportSnapshot {
       loggedDaysSinceLastEpisode: 2,
       firstHalfLoggedDays: 3,
       secondHalfLoggedDays: 37, unloggedTailDays: 0, lastLoggedDate: null,
+      recordEdge: { reportDate: '2026-07-02', lastEntryDate: '2026-07-02', lastEntryDaysBeforeReport: 0, windowEndDaysBeforeReport: 0, afterWindowEntries: 0, afterWindowSymptomEntries: 0, afterWindowMeals: 0, afterWindowMealsNotFinished: 0, afterWindowMealsRefused: 0, afterWindowMealsUnrated: 0, afterWindowObservations: 0, afterWindowDosesNotGiven: 0, afterWindowLastDate: null, futureDatedEntries: 0, futureDatedSymptomEntries: 0, futureDatedLastDate: null, lastLookDate: null, afterWindowLookDays: 0, afterWindowLookDaysMarked: 0, afterWindowLookDaysUnread: 0 },
     },
     diet: {
       trialTargetProtein: null,
@@ -2187,6 +2232,11 @@ Deno.test('CUL-2101 adv 2 — the trend tile and a below-floor rise name a tail 
     windowDays: 7,
     state: 'below_card_floor' as const,
     minEpisodes: 3,
+    endDate: '2026-07-02',
+    priorEndDate: '2026-06-25',
+    endIso: '2026-07-02T12:00:00.000Z',
+    priorEndIso: '2026-06-25T12:00:00.000Z',
+    priorStartIso: '2026-06-18T12:00:00.000Z',
     currentLoggingDays: 4,
     priorLoggingDays: 7,
     minLoggingDays: 3,
@@ -3461,6 +3511,7 @@ const PNG_1PX =
 
 function photo(over: Partial<IncidentPhoto> & { eventId: string; occurredAt: string }): IncidentPhoto {
   return {
+    attachmentId: over.attachmentId ?? `att-${over.eventId}`,
     eventId: over.eventId,
     storagePath: over.storagePath ?? `p/${over.eventId}.jpg`,
     type: over.type ?? 'vomit',
@@ -3705,11 +3756,16 @@ function proteinDiet(over: Partial<import('./report.ts').DietSummary>): import('
   }
 }
 
+/** CUL-2492: the trial diet as an allowed food, read from a label photo or typed in by the owner. */
+function primaryFood(label: string, source: 'photo' | 'owner', protein: string) {
+  return [{ label, role: 'primary_diet' as const, allowedFrom: '2026-05-08', allowedUntil: null, feedings: 20, addedAfterStart: false, endedBeforeWindowEnd: false, proteins: [protein], panelRead: true, source, panelComplete: source === 'photo' }]
+}
+
 Deno.test('B-704 §7.4 — the identity leads with "Elimination diet trial — {protein}" and the derived provenance', () => {
   const html = text(
     renderReport(
       base({
-        trial: trialBlockFixture({ trialDietLabels: ['Novel Duck'], startedAt: '2026-05-08' }),
+        trial: trialBlockFixture({ trialDietLabels: ['Novel Duck'], startedAt: '2026-05-08', permittedFoods: primaryFood('Novel Duck', 'photo', 'duck') }),
         diet: proteinDiet({ trialTargetProtein: 'duck', trialProteinProvenance: { source: 'derived', confirmedDay: null } }),
       }),
     ),
@@ -3724,7 +3780,7 @@ Deno.test('B-704 §7.4 — an OWNER target reads "owner-confirmed protein"', () 
   const html = text(
     renderReport(
       base({
-        trial: trialBlockFixture({ trialDietLabels: ['Instinct Rabbit'], startedAt: '2026-05-08' }),
+        trial: trialBlockFixture({ trialDietLabels: ['Instinct Rabbit'], startedAt: '2026-05-08', permittedFoods: primaryFood('Instinct Rabbit', 'photo', 'rabbit') }),
         diet: proteinDiet({ trialTargetProtein: 'rabbit', trialProteinProvenance: { source: 'owner', confirmedDay: null } }),
       }),
     ),
@@ -3738,13 +3794,58 @@ Deno.test('B-704 §7.4 — an owner target set after day 1 discloses "recorded o
   const html = text(
     renderReport(
       base({
-        trial: trialBlockFixture({ trialDietLabels: ['Instinct Rabbit'], startedAt: '2026-05-08' }),
+        trial: trialBlockFixture({ trialDietLabels: ['Instinct Rabbit'], startedAt: '2026-05-08', permittedFoods: primaryFood('Instinct Rabbit', 'photo', 'rabbit') }),
         diet: proteinDiet({ trialTargetProtein: 'rabbit', trialProteinProvenance: { source: 'owner', confirmedDay: 8 } }),
       }),
     ),
   )
   assert.ok(/owner-confirmed protein/.test(html))
   assert.ok(/recorded on day 8/.test(html), 'a mid-trial confirmation is dated')
+})
+
+Deno.test('CUL-2492 — an owner protein over a label nobody read is "owner-entered", never "owner-confirmed"', () => {
+  for (const permittedFoods of [primaryFood('Instinct Rabbit', 'owner', 'rabbit'), []]) {
+    for (const confirmedDay of [null, 8]) {
+      const html = text(
+        renderReport(
+          base({
+            trial: trialBlockFixture({ trialDietLabels: ['Instinct Rabbit'], startedAt: '2026-05-08', permittedFoods }),
+            diet: proteinDiet({ trialTargetProtein: 'rabbit', trialProteinProvenance: { source: 'owner', confirmedDay } }),
+          }),
+        ),
+      )
+      assert.ok(!/owner-confirmed/.test(html), html.slice(0, 2000))
+      assert.ok(/owner-entered protein; label not read/.test(html))
+      if (confirmedDay) assert.ok(/recorded on day 8/.test(html))
+    }
+  }
+})
+
+Deno.test('CUL-2492 — a derived protein over a typed-in food record is not "read from the trial diet\'s label"', () => {
+  const html = text(
+    renderReport(
+      base({
+        trial: trialBlockFixture({ trialDietLabels: ['Novel Duck'], startedAt: '2026-05-08', permittedFoods: primaryFood('Novel Duck', 'owner', 'duck') }),
+        diet: proteinDiet({ trialTargetProtein: 'duck', trialProteinProvenance: { source: 'derived', confirmedDay: null } }),
+      }),
+    ),
+  )
+  assert.ok(!/read from the trial diet/.test(html))
+  assert.ok(/as entered on the trial diet&rsquo;s food record; label not read/.test(html), html.slice(0, 2000))
+})
+
+Deno.test('CUL-2492 — one typed-in trial-diet food among two photo-read ones is not a label read', () => {
+  const permittedFoods = [...primaryFood('Novel Duck', 'photo', 'duck'), ...primaryFood('Duck Wet', 'owner', 'duck')]
+  const html = text(
+    renderReport(
+      base({
+        trial: trialBlockFixture({ trialDietLabels: ['Novel Duck', 'Duck Wet'], startedAt: '2026-05-08', permittedFoods }),
+        diet: proteinDiet({ trialTargetProtein: 'duck', trialProteinProvenance: { source: 'owner', confirmedDay: null } }),
+      }),
+    ),
+  )
+  assert.ok(!/owner-confirmed/.test(html))
+  assert.ok(/owner-entered protein; ingredient panel read for 1 of the 2 trial-diet foods/.test(html))
 })
 
 Deno.test('B-704 §6/TG-3 — the mismatch LEADS the safety band, names the consequence, and stays trial-level', () => {
@@ -3758,6 +3859,7 @@ Deno.test('B-704 §6/TG-3 — the mismatch LEADS the safety band, names the cons
         trialDietLabels: ['Novel Duck'],
         startedAt: '2026-05-08',
         antigenTally: [{ protein: 'chicken', feedings: 3, fromPermitted: 0 }],
+        permittedFoods: primaryFood('Novel Duck', 'photo', 'duck'),
       }),
       diet: proteinDiet({
         trialTargetProtein: 'duck', // the baseline is the food, coherent with the counts
@@ -4821,7 +4923,9 @@ Deno.test('§4.4 render — the table renders its title, coverage note and the H
     ], '2026-02-11'),
   })))
   assert.ok(/Medication history/.test(t))
-  assert.ok(/Lifetime of the record \(since Feb 2026\)/.test(t))
+  assert.ok(/Medications on record from Feb 2026, the earliest medication entry this report reads; a medication given before it would not appear/.test(t))
+  // CUL-2480: never named as the record's own lifetime.
+  assert.ok(!/Lifetime of the record/.test(t))
   assert.ok(/the medications logged in Culprit/.test(t))
   // Dates are described accurately for BOTH registers (regimen span vs dose span).
   assert.ok(/Dates are each course.s span/.test(t))
@@ -5074,7 +5178,7 @@ Deno.test('B-532 — a chronicity span that starts at the window edge is stated 
             spanDays: 35,
             activeWeeks: 5,
             symptomDays: 16,
-            daysSinceLastEpisode: 7,
+            daysSinceLastEpisode: 52, // CUL-2357: Apr 6 + 35 days = May 11, which is Jul 2 minus 52
             firstOnsetIso: '2026-04-06T14:00:00Z', // 3 days into a window opening Apr 3
             firstLoggedIso: '2026-04-06T14:00:00Z',
             tier: 'standard',
@@ -5099,7 +5203,7 @@ Deno.test('B-532 — a chronicity span that starts at the window edge is stated 
             spanDays: 35,
             activeWeeks: 5,
             symptomDays: 16,
-            daysSinceLastEpisode: 7,
+            daysSinceLastEpisode: 8, // CUL-2357: May 20 + 35 days = Jun 24, Jul 2 minus 8
             firstOnsetIso: '2026-05-20T14:00:00Z', // seven weeks into the window — genuinely observed
             firstLoggedIso: '2026-05-20T14:00:00Z',
             tier: 'standard',
@@ -5238,7 +5342,7 @@ Deno.test('CUL-69 — a span the lookback fully covers is unchanged, and states 
             spanDays: 40,
             activeWeeks: 5,
             symptomDays: 8,
-            daysSinceLastEpisode: 2,
+            daysSinceLastEpisode: 3, // CUL-2357: May 20 + 40 days = Jun 29, Jul 2 minus 3
             firstOnsetIso: '2026-05-20T14:00:00Z',
             firstLoggedIso: '2026-05-20T14:00:00Z',
             tier: 'standard',
@@ -5269,7 +5373,7 @@ Deno.test('CUL-69 — the left-censor fires on the RECORD anchor, and states no 
             spanDays: 35,
             activeWeeks: 5,
             symptomDays: 16,
-            daysSinceLastEpisode: 7,
+            daysSinceLastEpisode: 20, // CUL-2357: May 8 + 35 days = Jun 12, Jul 2 minus 20
             firstOnsetIso: '2026-05-08T14:00:00Z', // the lookback edge, mid-window
             firstLoggedIso: '2026-04-06T14:00:00Z', // 3 days into a window opening Apr 3
             tier: 'standard',
@@ -5303,7 +5407,7 @@ Deno.test('CUL-69 — the left-censor fires on the RECORD anchor, and states no 
             spanDays: 35,
             activeWeeks: 5,
             symptomDays: 16,
-            daysSinceLastEpisode: 7,
+            daysSinceLastEpisode: 52, // CUL-2357: Apr 6 + 35 days = May 11, Jul 2 minus 52
             firstOnsetIso: '2026-04-06T14:00:00Z',
             firstLoggedIso: '2026-04-06T14:00:00Z',
             tier: 'standard',
@@ -5676,7 +5780,7 @@ Deno.test('B-532/B-502 — with no photographed incident, the block collapses to
   )
   const t = plain(html)
   assert.ok(!/no legible read yet/.test(t), 'no chart furniture standing in for data that does not exist (B-532)')
-  assert.ok(/5 without a photo/.test(t), 'the denominator disclosure survives (§5.10)')
+  assert.ok(/5 with no photo read on record/.test(t), 'the denominator disclosure survives (§5.10)')
   // B-502 — the empty block collapses to ONE line: the section said "no photo" three ways (a
   // photo-read lead, a repeated body, and the blood block), ~100 words for one fact. The lead
   // that described a read that never happened is gone, the repeated body with it, and the
@@ -5693,7 +5797,7 @@ Deno.test('B-532/B-502 — with no photographed incident, the block collapses to
 Deno.test('B-532 — the weight sparkline states the range it is drawn over', () => {
   const html = renderReport(
     base({
-      weight: {
+      weight: { change: null, trialChange: null, notCounted: [],
         isEmpty: false,
         latest: { kg: 31.8, lbs: 70.1, date: '2026-06-29' },
         trend: {
@@ -5704,15 +5808,12 @@ Deno.test('B-532 — the weight sparkline states the range it is drawn over', ()
           latestKg: 31.8,
           earliestDate: '2026-05-18',
           latestDate: '2026-06-29',
-          deltaLbs: -1.3,
-          deltaKg: -0.6,
-          direction: 'down',
         },
       },
     }),
   )
   assert.ok(
-    /chart spans 31.8–32.4 kg/.test(plain(html)),
+    /chart spans 31\.80 kg \(70\.1 lb\) to 32\.40 kg \(71\.4 lb\)/.test(plain(html)),
     'a 0.6 kg fall and a 6 kg fall draw the identical cliff, so the vertical is named',
   )
 })
@@ -5734,10 +5835,10 @@ Deno.test('B-532 — the legend describes the page-1 intake line only when that 
       }),
     ),
   )
-  assert.ok(!/When intake drops, page 1 shows/.test(unfinished), 'no flag fired ⇒ no claim that the line is there')
+  assert.ok(!/When intake drops, the clinical summary shows/.test(unfinished), 'no flag fired ⇒ no claim that the line is there')
   assert.ok(/appears only when a reduced-intake flag fired/.test(unfinished))
   assert.ok(/not that intake was normal/.test(unfinished), 'and the silence is never an all-clear')
-  assert.ok(!/When intake drops, page 1 shows/.test(unfinished))
+  assert.ok(!/When intake drops, the clinical summary shows/.test(unfinished))
 
   const flagged = plain(
     renderReport(
@@ -5752,7 +5853,7 @@ Deno.test('B-532 — the legend describes the page-1 intake line only when that 
       }),
     ),
   )
-  assert.ok(/When intake drops, page 1 shows/.test(flagged), 'and it IS described when the flag population is listed')
+  assert.ok(/When intake drops, the clinical summary shows/.test(flagged), 'and it IS described when the flag population is listed')
 })
 
 Deno.test('B-532 ADV① — page 1 and the symptom panel never disagree about direction', () => {
@@ -5789,6 +5890,7 @@ Deno.test('B-532 ADV① — page 1 and the symptom panel never disagree about di
         loggedDaysSinceLastEpisode: 1,
         firstHalfLoggedDays: 18,
         secondHalfLoggedDays: 18, unloggedTailDays: 0, lastLoggedDate: null,
+      recordEdge: { reportDate: '2026-07-02', lastEntryDate: '2026-07-02', lastEntryDaysBeforeReport: 0, windowEndDaysBeforeReport: 0, afterWindowEntries: 0, afterWindowSymptomEntries: 0, afterWindowMeals: 0, afterWindowMealsNotFinished: 0, afterWindowMealsRefused: 0, afterWindowMealsUnrated: 0, afterWindowObservations: 0, afterWindowDosesNotGiven: 0, afterWindowLastDate: null, futureDatedEntries: 0, futureDatedSymptomEntries: 0, futureDatedLastDate: null, lastLookDate: null, afterWindowLookDays: 0, afterWindowLookDaysMarked: 0, afterWindowLookDaysUnread: 0 },
       },
     }),
   )
@@ -5829,6 +5931,7 @@ Deno.test('B-532 ADV② — the tile’s sparse caveat counts over the window it
         loggedDaysSinceLastEpisode: 1,
         firstHalfLoggedDays: 6,
         secondHalfLoggedDays: 3, unloggedTailDays: 0, lastLoggedDate: null,
+      recordEdge: { reportDate: '2026-07-02', lastEntryDate: '2026-07-02', lastEntryDaysBeforeReport: 0, windowEndDaysBeforeReport: 0, afterWindowEntries: 0, afterWindowSymptomEntries: 0, afterWindowMeals: 0, afterWindowMealsNotFinished: 0, afterWindowMealsRefused: 0, afterWindowMealsUnrated: 0, afterWindowObservations: 0, afterWindowDosesNotGiven: 0, afterWindowLastDate: null, futureDatedEntries: 0, futureDatedSymptomEntries: 0, futureDatedLastDate: null, lastLookDate: null, afterWindowLookDays: 0, afterWindowLookDaysMarked: 0, afterWindowLookDaysUnread: 0 },
       },
     }),
   )
@@ -6106,7 +6209,8 @@ Deno.test('CUL-993 A.6 — a one-category stool distribution is a count line, no
   assert.ok(!/class="barmix"/.test(sec), 'no proportion bar for one category')
   assert.ok(!/class="sw"/.test(sec), 'no swatch without a bar to key')
   assert.ok(/Normal \/ formed &times;0&nbsp;&middot;&nbsp; Loose \/ watery &times;1/.test(sec), 'BOTH counts stand — one loose of one, never one loose of an unstated many')
-  const two = renderReport(base({ stool: { total: 4, normalCount: 3, looseCount: 1, windowDays: 91, loggedDays: 30, normalShortcut: null, ai: null } }))
+  // Two categories draw the bar only when normal stools cover the window (CUL-2390 instance 3).
+  const two = renderReport(base({ stool: { total: 31, normalCount: 30, looseCount: 1, windowDays: 30, loggedDays: 30, normalShortcut: null, ai: null } }))
   const sec2 = two.slice(two.indexOf('<h2>Stool characteristics'), two.indexOf('<h2>Diet, feeding'))
   assert.equal((sec2.match(/class="seg"/g) ?? []).length, 2, 'two categories draw the bar')
   assert.equal((sec2.match(/class="sw"/g) ?? []).length, 2, 'and key it')
@@ -6165,7 +6269,7 @@ Deno.test('CUL-982 item 4 — a week with more than three starts says the count 
   )
   assert.ok(/4 starts this week/.test(html), 'count + week')
   assert.ok(!/starts &middot; May/.test(html), 'no date list past three starts')
-  assert.ok(/the supplement a on May 1; the supplement b on May 2; the supplement c on May 3; the supplement d on May 4/.test(html), 'the legend still carries every date')
+  assert.ok(/a \(entered as a supplement\) on May 1; b \(entered as a supplement\) on May 2; c \(entered as a supplement\) on May 3; d \(entered as a supplement\) on May 4/.test(html), 'the legend still carries every date')
 })
 
 // ── CUL-857: the weigh-in nudge ──
@@ -6294,21 +6398,21 @@ Deno.test('CUL-994 Part 2 — adversarial round 3, break 1: one linked dose logg
   // 28 doses front-loaded Jul 17–25 (9 days) + one linked dose Aug 12 → last endpoint past the end. The
   // old early return ("dosing reached the end") deleted the sentence; the day count carries the hole.
   const html = renderReport(base({ medications: [endedCourse({ lifetimeDosesLogged: 29, lifetimeLastDoseDay: '2026-08-12', lifetimeDoseDayCount: 10, givenDoses: 29, windowDosesLogged: 29, windowDosesTotal: 29, daysWithDose: 10 })] }))
-  assert.equal(spanSentence(html), 'The 29 administered doses fell on 10 of the 27 days from Jul 17 to Aug 12, 2026 (29 doses at 2×/day take 15 days; 28 were prescribed).')
+  assert.equal(spanSentence(html), 'The 29 administered doses fell on 10 of the 27 days from the first dose to the last, Jul 17 – Aug 12, 2026 (29 doses at 2×/day take 15 days; 28 were prescribed).')
 })
 
 Deno.test('CUL-994 Part 2 — adversarial round 3, break 2 + cold read round 2: an interior hole is visible as a ratio over the span, never hidden inside a first–last range', () => {
   // 1×/day, 28 planned; 10 doses Jul 1–5, nothing Jul 6–24, 10 doses Jul 25–29; End Aug 9. Ten dosing
   // days over a 29-day span used to print as "Doses administered Jul 1 – Jul 29".
   const html = renderReport(base({ medications: [endedCourse({ dosesPerDay: 1, lifetimeDosesLogged: 20, lifetimeFirstDoseDay: '2026-07-01', lifetimeLastDoseDay: '2026-07-29', lifetimeDoseDayCount: 10, givenDoses: 20, windowDosesLogged: 20, windowDosesTotal: 20, daysWithDose: 10 })] }))
-  assert.equal(spanSentence(html), 'The 20 administered doses fell on 10 of the 29 days from Jul 1 to Jul 29, 2026 (28 prescribed doses at 1×/day take 28 days).')
+  assert.equal(spanSentence(html), 'The 20 administered doses fell on 10 of the 29 days from the first dose to the last, Jul 1 – Jul 29, 2026 (28 prescribed doses at 1×/day take 28 days).')
 })
 
 Deno.test('CUL-994 Part 2 — the need is exact on a fractional pace: every-other-day dosing is not a false gap', () => {
   // 0.5×/day × 20 days = 10 planned, given Jul 1, 3, …, 19 (10 days over a 19-day span). ceil(10 / 0.5)
   // = 20 would have demanded a day the pace never uses; floor((10 − 1) / 0.5) + 1 = 19.
   const html = renderReport(base({ medications: [endedCourse({ dosesPerDay: 0.5, prescribedDoses: 10, lifetimeDosesLogged: 10, lifetimeFirstDoseDay: '2026-07-01', lifetimeLastDoseDay: '2026-07-19', lifetimeDoseDayCount: 10, endedAt: '2026-07-20', givenDoses: 10, windowDosesLogged: 10, windowDosesTotal: 10, daysWithDose: 10 })] }))
-  assert.equal(spanSentence(html), 'The 10 administered doses fell on 10 of the 19 days from Jul 1 to Jul 19, 2026 (10 prescribed doses at 0.5×/day take 19 days).')
+  assert.equal(spanSentence(html), 'The 10 administered doses fell on 10 of the 19 days from the first dose to the last, Jul 1 – Jul 19, 2026 (10 prescribed doses at 0.5×/day take 19 days).')
 })
 
 Deno.test('CUL-994 Part 2 — both endpoints come from the ADMINISTERED population: one dose then twenty refusals prints one day, never a span to the last refusal', () => {
@@ -6361,7 +6465,7 @@ Deno.test('CUL-994 Part 2 — nothing administered, no sentence: "0 of N" alread
 
 Deno.test('CUL-994 Part 2 — dosing that reaches or passes the recorded end still states its density (the old "not a gap" early return is gone)', () => {
   const onEnd = renderReport(base({ medications: [endedCourse({ dosesPerDay: 1, lifetimeDosesLogged: 5, lifetimeLastDoseDay: '2026-08-09', lifetimeDoseDayCount: 5, givenDoses: 5, windowDosesLogged: 5, windowDosesTotal: 5, daysWithDose: 5 })] }))
-  assert.equal(spanSentence(onEnd), 'The 5 administered doses fell on 5 of the 24 days from Jul 17 to Aug 9, 2026 (28 prescribed doses at 1×/day take 28 days).')
+  assert.equal(spanSentence(onEnd), 'The 5 administered doses fell on 5 of the 24 days from the first dose to the last, Jul 17 – Aug 9, 2026 (28 prescribed doses at 1×/day take 28 days).')
 })
 
 // ── The other R-11 cold-read items in this pass's regions ──
@@ -6442,7 +6546,7 @@ Deno.test('CUL-994 Part 2 — adversarial round 4: record-scoped dates carry the
   assert.equal(spanSentence(html), 'The 28 administered doses fell on all 14 days, May 10 – May 23, 2025 (28 prescribed doses at 2×/day take 14 days).')
   assert.ok(/May 1, 2025 – Apr 10, 2026 \(end recorded by owner\)/.test(html), 'the regimen dates stamp both years')
   const yearLong = renderReport(base({ medications: [endedCourse({ dosesPerDay: 1, prescribedDoses: 365, lifetimeDosesLogged: 305, startedAt: '2025-06-20', endedAt: '2026-06-25', lifetimeFirstDoseDay: '2025-06-21', lifetimeLastDoseDay: '2026-06-20', lifetimeDoseDayCount: 305, elapsedDaysInWindow: 84, windowDosesLogged: 79, windowDosesTotal: 79, daysWithDose: 79, givenDoses: 79 })] }))
-  assert.equal(spanSentence(yearLong), 'The 305 administered doses fell on 305 of the 365 days from Jun 21, 2025 to Jun 20, 2026 (365 prescribed doses at 1×/day take 365 days).')
+  assert.equal(spanSentence(yearLong), 'The 305 administered doses fell on 305 of the 365 days from the first dose to the last, Jun 21, 2025 – Jun 20, 2026 (365 prescribed doses at 1×/day take 365 days).')
   assert.ok(/Jun 20, 2025 – Jun 25, 2026 \(end recorded by owner\)/.test(yearLong))
   // An ACTIVE regimen's start is record-scoped too (the meds pull is unbounded), so "since" carries its year.
   const active = renderReport(base({ medications: [med({ startedAt: '2025-11-14', endedAt: null, status: 'active', courseEnded: false })] }))
@@ -6454,7 +6558,7 @@ Deno.test('CUL-994 Part 2 — adversarial round 4: the need is exact on every tw
   const html = renderReport(base({ medications: [endedCourse({ dosesPerDay: 0.14, prescribedDoses: 8, lifetimeDosesLogged: 8, startedAt: '2026-04-30', endedAt: '2026-06-21', lifetimeFirstDoseDay: '2026-05-01', lifetimeLastDoseDay: '2026-06-20', lifetimeDoseDayCount: 8, elapsedDaysInWindow: 53, windowDosesLogged: 8, windowDosesTotal: 8, daysWithDose: 8, givenDoses: 8 })] }))
   assert.equal(
     spanSentence(html),
-    'The 8 administered doses fell on 8 of the 51 days from May 1 to Jun 20, 2026 (8 prescribed doses at 0.14×/day take 51 days).',
+    'The 8 administered doses fell on 8 of the 51 days from the first dose to the last, May 1 – Jun 20, 2026 (8 prescribed doses at 0.14×/day take 51 days).',
     'exact rational arithmetic',
   )
 })
@@ -6672,7 +6776,7 @@ Deno.test('R-4 site 2 — a supplement carried only as an UNLINKED dose group re
   // so an OTC supplement dosed with no configured regimen — which is what an owner-bought
   // antihistamine is — rendered on three other pages and never here.
   const html = renderReport(base({ medications: [], unlinkedMedications: [unlinkedMed()] }))
-  const cell = text(appendixBRow(html, 'Supplements'))
+  const cell = text(appendixBRow(html, 'Entered as supplements'))
   assert.ok(/Cetirizine HCl \(Zyrtec\)/.test(cell), 'the supplement the rest of the report names is named here')
   assert.ok(!/None recorded/.test(cell), 'and the negative does not render over it')
 })
@@ -6695,14 +6799,14 @@ Deno.test('R-4 site 2 — a supplement named only in the concurrent-change list 
       ],
     }),
   )
-  const cell = text(appendixBRow(html, 'Supplements'))
+  const cell = text(appendixBRow(html, 'Entered as supplements'))
   assert.ok(!/^None recorded/.test(cell.trim()), 'a supplement the document names anywhere blocks the bare negative')
   assert.ok(/Cetirizine HCl \(Zyrtec\)/.test(cell), 'and the row points at it')
 })
 
 Deno.test('R-4 site 2 — the reconciliation sits WITH the negative, not a page later in appendix D', () => {
   const html = renderReport(base({ medications: [], unlinkedMedications: [], concurrentChanges: [] }))
-  const cell = text(appendixBRow(html, 'Supplements')).trim()
+  const cell = text(appendixBRow(html, 'Entered as supplements')).trim()
   assert.ok(/^None recorded/.test(cell), 'a truly quiet record still gets the calm negative')
   assert.ok(/taken as food|with a meal/i.test(cell), 'the appendix D reconciliation is inlined at the claim')
   assert.ok(/not evidence/.test(cell), 'the claim is about the record')
@@ -7247,7 +7351,7 @@ Deno.test('R-13 item 6 — the photos appendix NAMES the removed incidents, and 
     base({
       incidentPhotos: [
         {
-          eventId: 'kept', type: 'vomit', occurredAt: '2026-06-21T14:00:00Z', dataUri: 'data:image/jpeg;base64,AAAA',
+          attachmentId: 'att-kept', eventId: 'kept', type: 'vomit', occurredAt: '2026-06-21T14:00:00Z', dataUri: 'data:image/jpeg;base64,AAAA',
           storagePath: 'pet/kept/1.jpg', occurredAtConfidence: 'witnessed', occurredAtEarliest: null, occurredAtLatest: null,
           notes: null, safety: null,
           phenotype: { kind: 'vomit', status: 'completed', colour: 'yellow', contentsCategory: 'bile', consistency: 'foamy', bloodPresent: null, foreignPresent: null, foreignNote: null, bristol: null, stoolColour: null, stoolBlood: null, mucusPresent: null, edited: false },
@@ -7525,7 +7629,7 @@ Deno.test('R-13 item 8 — the divider says where the un-lettered lifetime table
     }),
   )
   const divider = plain(html.slice(html.indexOf('End of clinical summary'), html.indexOf('Appendix A —')))
-  assert.ok(/medication history \(lifetime\)/.test(divider), 'the table is still named in the contents line')
+  assert.ok(/medication history \(as far back as the record reads\)/.test(divider), 'the table is still named in the contents line')
   assert.ok(/un-lettered/.test(divider), 'and the reader is told it carries no letter')
   assert.ok(/before D|with D|D's sheet/.test(divider), 'and where to find it')
 })
@@ -8393,10 +8497,12 @@ Deno.test('stool: ruling 1a — the line gives the counts on each side of the da
 })
 
 Deno.test('stool: ruling 2a — a change before the window says so, naming the server day, with the protecting tail', () => {
+  // NS_STOOL logs fewer normal stools than the window's days, so no share is drawn and the line
+  // says "count" (CUL-2390): "normal share" beside "not a share of stools passed" contradicted it.
   const exact = renderReport(base({ stool: { ...NS_STOOL, normalShortcut: { kind: 'since', at: '2026-03-20T15:00:00Z', exact: true } } }))
   assert.ok(/<b>Logging changed on Mar 20, before this window:<\/b> the owner's app added a dedicated normal-stool entry\./.test(exact))
   // "covering any period before", never "from before that date", which reads as the date a report was MADE.
-  assert.ok(/Within this window the counts are comparable; against a report covering any period before Mar 20, which under-records normal stools, the normal share here will look better from the change alone\.<br\/>Loose stools had their own entry throughout/.test(exact))
+  assert.ok(/Within this window the counts are comparable; against a report covering any period before Mar 20, which under-records normal stools, the normal count here will look better from the change alone\.<br\/>Loose stools had their own entry throughout/.test(exact))
   const by = renderReport(base({ stool: { ...NS_STOOL, normalShortcut: { kind: 'since', at: '2026-03-20T15:00:00Z', exact: false } } }))
   assert.ok(/Logging changed by Mar 20, before this window:/.test(by))
 })
@@ -8416,7 +8522,9 @@ Deno.test('CUL-1978 ① — off-diet feedings take the affirmative out of the ca
   )
   const callout = text(interpretingCallout(breached))
   assert.ok(!/supports interpreting it/.test(callout), callout)
-  assert.ok(/4 of 44 feedings during the trial did not match the trial diet .*cannot establish that the elimination was clean/.test(callout), callout)
+  // CUL-2516: the break is stated as a fact, never as an uncertainty about the record.
+  assert.ok(/The trial diet was not fed exclusively: 4 of 44 feedings during the trial did not match it \(appendix&nbsp;C; a floor, not a total\), so this record shows an elimination that was broken, not a clean one\./.test(callout), callout)
+  assert.ok(!/cannot establish that the elimination was clean/.test(callout), callout)
   const headline = text(/<div class="headline">[\s\S]*?<\/div>/.exec(breached)![0])
   assert.ok(/4 of 44 logged feedings did not match the trial diet/.test(headline), headline)
   assert.ok(/see the diet section before reading the trial as a result/.test(headline), headline)
@@ -8498,7 +8606,7 @@ Deno.test('CUL-1978 ⑥ — the null correlation line names an Early association
     { symptomType: 'vomit', protein: 'beef', proteins: ['beef'], matchedPairs: 4, caseExposed: 3, controlExposed: 1, riskDifference: 0.5, pValue: 0.2, symptomEventCount: 4, correlationWindowHours: 24 },
   ])
   assert.ok(
-    /^Beef shows an early association with vomiting \(Beef in the 24&nbsp;h before 3 of 4 episodes, vs 1 of 4 matched control windows\) &mdash; short of the established threshold, so not confirmed; no food or protein reached that threshold over this window\. Not a negative result\./m.test(withEarly.replace(/Timing vs symptoms/g, '\n')),
+    /^Not confirmed, an early signal short of the established threshold: Beef was in the 24&nbsp;h before 3 of 4 vomiting episodes, vs 1 of 4 matched control windows; no food or protein reached that threshold over this window\. Not a negative result\./m.test(withEarly.replace(/Timing vs symptoms/g, '\n')),
     'the Early finding is named with its counts and its limit',
   )
   assert.ok(!/p&nbsp;=&nbsp;0\.200/.test(withEarly), 'no p value rides with an Early association')
@@ -8518,8 +8626,8 @@ Deno.test('CUL-1978 ⑥ — the null correlation line names an Early association
       }),
     ),
   )
-  assert.ok(/Beef shows an early association with vomiting \(.*?\); and Lamb shows an early association with loose stool/.test(two), 'both named, the primary sign first')
-  assert.ok(two.indexOf('Beef shows an early association') < two.indexOf('no food or protein reached that threshold'), 'the association leads, the null clause follows')
+  assert.ok(/Beef was in the 12&nbsp;h before 3 of 3 vomiting episodes, .*?; and Lamb was in the 24&nbsp;h before 4 of 4 loose stool episodes/.test(two), 'both named, the primary sign first')
+  assert.ok(two.indexOf('Beef was in the') < two.indexOf('no food or protein reached that threshold'), 'the association leads, the null clause follows')
   const without = corr([])
   assert.ok(/No food or protein reached the established association threshold over this window &mdash; not a negative result: a record this size cannot rule a food out\./.test(without))
   assert.ok(!/No single food\/protein reached/.test(without), 'the old negative-reading line is gone')
@@ -8549,6 +8657,31 @@ Deno.test('CUL-1979 — the label-contamination row names the source of the food
   assert.ok(!/photo of the label/.test(owner))
 })
 
+Deno.test('CUL-2505 — the contamination caveat names an allowed extra, the trial diet itself, or both', () => {
+  const chew = { foodItemId: 'fi-chew', foodKey: null, label: 'Dental Chew', role: 'permitted_treat' as const, allowedFrom: '2026-05-08', allowedUntil: null, primaryProtein: 'duck', proteins: ['duck', 'chicken'] }
+  const diet = { ...chew, foodItemId: 'fi-duck', label: 'Novel Duck', role: 'primary_diet' as const, proteins: ['duck', 'pea'] }
+  const caveat = (contamination: Array<{ food: typeof chew | typeof diet; extraProteins: string[]; derivedFromPrimary: string[]; measuredAgainst?: 'trial' | 'own_primary' }>) => {
+    const html = text(renderReport(cleanTrialSnap(NO_HOUSEHOLD, { contamination })))
+    const i = html.lastIndexOf('so this record cannot establish that the elimination was clean')
+    assert.ok(i >= 0, 'the caveat renders')
+    return html.slice(Math.max(0, i - 300), i)
+  }
+  const extra = caveat([{ food: chew, extraProteins: ['chicken'], derivedFromPrimary: [], measuredAgainst: 'trial' as const }])
+  // CUL-2513: an extra's proteins are measured against the trial, so the clause says so.
+  assert.ok(/Dental Chew, fed during the trial, lists Chicken, which the trial diet does not \(above\), $/.test(extra), extra)
+  // Adversarial pass 1: measured against its own front (a dark trial set, or a stored copy), it never says so.
+  const fallback = caveat([{ food: chew, extraProteins: ['chicken'], derivedFromPrimary: [] }])
+  assert.ok(/Dental Chew, fed during the trial, also lists Chicken \(above\), $/.test(fallback), fallback)
+  const own = caveat([{ food: diet, extraProteins: ['pea'], derivedFromPrimary: [] }])
+  assert.ok(/The trial diet&rsquo;s own label \(Novel Duck\) also lists Pea \(above\), $/.test(own), own)
+  assert.ok(!/fed during the trial, also lists/.test(own), own)
+  const both = caveat([
+    { food: diet, extraProteins: ['pea'], derivedFromPrimary: [] },
+    { food: chew, extraProteins: ['chicken'], derivedFromPrimary: [], measuredAgainst: 'trial' as const },
+  ])
+  assert.ok(/The trial diet&rsquo;s own label \(Novel Duck\) also lists Pea; and Dental Chew, fed during the trial, lists Chicken, which the trial diet does not \(above\), $/.test(both), both)
+})
+
 Deno.test('CUL-1979 — appendix B names the source of the sets it lists, and the off-trial legend never says "no link"', () => {
   const sheet = (src: { photo: number; owner: number } | undefined) => {
     const snap = breachedTrialSnap()
@@ -8562,7 +8695,7 @@ Deno.test('CUL-1979 — appendix B names the source of the sets it lists, and th
   // CUL-1978 — page 1 may now name an association; the legend must not deny one exists.
   const html = sheet({ photo: 0, owner: 2 })
   assert.ok(!/draws no link/.test(html))
-  assert.ok(/not an association test &mdash; the food&ndash;symptom associations this report states are on page&nbsp;1/.test(html))
+  assert.ok(/not an association test &mdash; the food&ndash;symptom associations this report states are in the clinical summary under Timing vs symptoms/.test(html))
 })
 
 Deno.test('CUL-1978 ⑥ — an Established finding never silences a second one or any Early one (adversarial pass 2)', () => {
@@ -8581,7 +8714,7 @@ Deno.test('CUL-1978 ⑥ — an Established finding never silences a second one o
   // An Established finding on another symptom beside an Early one on the primary sign.
   const mixed = corr([lamb], [chickenEarly])
   assert.ok(/lamb reached the established association threshold for loose stool/.test(mixed))
-  assert.ok(/Chicken shows an early association with vomiting \(Chicken in the 12&nbsp;h before 5 of 5 episodes, vs 0 of 5 matched control windows\) &mdash; short of the established threshold, so not confirmed\./.test(mixed), 'the Early finding survives an Established one')
+  assert.ok(/Not confirmed, an early signal short of the established threshold: Chicken was in the 12&nbsp;h before 5 of 5 vomiting episodes, vs 0 of 5 matched control windows\./.test(mixed), 'the Early finding survives an Established one')
   // Two Established findings, the primary sign's ranked second by the engine: both print, it first.
   const two = corr([lamb, beef], [])
   assert.ok(two.indexOf('beef reached the established association threshold for vomiting') >= 0, 'the second Established finding prints')
@@ -8681,4 +8814,855 @@ Deno.test('CUL-2092 — every other ended or active trial keeps its headline lea
   assert.equal(lead({ status: 'abandoned' }), 'Stopped early')
   assert.equal(lead({ status: 'abandoned', dayCounter: 56 }), 'Stopped early')
   assert.ok(/^Tracking /.test(headlineOf(renderReport(endedTrialSnap({ status: 'active', endedAt: null }))).trim()))
+})
+
+// CUL-2284 (round 4 BRK-11) — the Weight block prints kg at the column's stored 2 dp. At 1 dp a
+// small cat going 1.95 → 1.86 kg printed "1.9 → 1.9 kg": a 4.6% loss read as steady. Sliced to
+// the block so a 1-dp kilogram anywhere in it fails, whichever of its four prints regresses.
+function weightBlockText(html: string): string {
+  const m = html.match(/<div class="weight[^"]*">[\s\S]*?<\/div>\s*<\/div>/)
+  assert.ok(m, 'the Weight block renders')
+  return plain(m[0])
+}
+// A KILOGRAM at 1 dp; pounds print at 0.1 lb by the same ruling, so they are not matched.
+const ONE_DP = /(?<![\d.])\d+\.\d(?![\d.])\s*kg/
+
+Deno.test('CUL-2284 — a 1.95 → 1.86 kg cat prints both readings at 2 dp, never "1.9 → 1.9"', () => {
+  const t = weightBlockText(
+    renderReport(
+      base({
+        weight: { trialChange: null, notCounted: [],
+          isEmpty: false,
+          latest: { kg: 1.86, lbs: 4.1, date: '2026-06-29' },
+          trend: {
+            readingCount: 2,
+            seriesLbs: [4.3, 4.1],
+            seriesKg: [1.95, 1.86],
+            latestLbs: 4.1,
+            latestKg: 1.86,
+            earliestDate: '2026-06-01',
+            latestDate: '2026-06-29',
+          },
+          change: changeFixture(1.95, 1.86, { highDay: '2026-06-01', latestDay: '2026-06-29' }),
+        },
+      }),
+    ),
+  )
+  assert.ok(/1\.86 kg \(4\.1 lb\) on Jun 29, 2026 on a home scale, down from 1\.95 kg \(4\.3 lb\) on Jun 1, 2026/.test(t), `both stored readings, named: ${t}`)
+  assert.ok(/-0\.09 kg \(-0\.2 lb\), about 5% of body weight/.test(t), `the change and its whole percent: ${t}`)
+  assert.ok(/chart spans 1\.86 kg \(4\.1 lb\) to 1\.95 kg \(4\.3 lb\)/.test(t), 'the stated chart range is at 2 dp too')
+  assert.ok(!/1\.9 kg/.test(t), 'the loss never reads as steady')
+  assert.ok(!ONE_DP.test(t), `no kilogram in the block prints at 1 dp: ${t}`)
+})
+
+Deno.test('CUL-2284 — a single in-window reading prints at 2 dp', () => {
+  const t = weightBlockText(
+    renderReport(
+      base({
+        weight: { change: null, trialChange: null, notCounted: [],
+          isEmpty: false,
+          latest: { kg: 2.1, lbs: 4.6, date: '2026-06-29' },
+          trend: {
+            readingCount: 1,
+            seriesLbs: [4.6],
+            seriesKg: [2.1],
+            latestLbs: 4.6,
+            latestKg: 2.1,
+            earliestDate: '2026-06-29',
+            latestDate: '2026-06-29',
+          },
+        },
+      }),
+    ),
+  )
+  assert.ok(/2\.10 kg/.test(t), `a stored 2.10 prints as recorded: ${t}`)
+  assert.ok(!ONE_DP.test(t), `no kilogram in the block prints at 1 dp: ${t}`)
+})
+
+Deno.test('CUL-2284 — the out-of-window latest reading prints at 2 dp', () => {
+  const t = weightBlockText(
+    renderReport(base({ weight: { change: null, trialChange: null, notCounted: [], isEmpty: false, latest: { kg: 1.86, lbs: 4.1, date: '2026-01-02' }, trend: null } })),
+  )
+  assert.ok(/1\.86 kg/.test(t), `the stored reading prints as recorded: ${t}`)
+  assert.ok(!ONE_DP.test(t), `no kilogram in the block prints at 1 dp: ${t}`)
+})
+
+Deno.test('CUL-2286 — the noise caveat never sits beside a weight flag (WG-6, adversarial pass 1)', () => {
+  const weight = {
+    isEmpty: false,
+    latest: { kg: 4.85, lbs: kgToLbsNum(4.85), date: '2026-05-30' },
+    trend: { readingCount: 2, seriesLbs: [kgToLbsNum(5.02), kgToLbsNum(4.85)], seriesKg: [5.02, 4.85], latestLbs: kgToLbsNum(4.85), latestKg: 4.85, earliestDate: '2026-05-02', latestDate: '2026-05-30' },
+    change: changeFixture(5.02, 4.85, { highDay: '2026-05-02', latestDay: '2026-05-30', withinNoise: true, single: true }),
+    trialChange: null,
+    notCounted: [],
+  }
+  const flag: SafetyFlag = {
+    kind: 'weight_loss', asOf: 'now', tier: 'firm', planned: false, mixedInstruments: false, windowDays: 365,
+    latest: { kg: 4.42, source: 'home_scale', single: false, day: '2026-06-21' },
+    highBefore: { kg: 5.02, source: 'home_scale', single: false, day: '2026-05-02' },
+  }
+  const quiet = plain(renderReport(base({ weight })))
+  assert.ok(/moves about that much on its own/.test(quiet), 'the caveat is live in its own state, with no flag (non-vacuous)')
+  const flagged = plain(renderReport(base({ weight, safetyFlags: [flag] })))
+  assert.ok(!/moves about that much on its own/.test(flagged), 'never beside a raised weight row')
+  assert.ok(!/inside a home scale/.test(flagged))
+})
+
+// ── CUL-2357 — the flag rows a cold read found understating or blurring ──────────────────────
+
+const cul2357Chronic = (over: Partial<Extract<SafetyFlag, { kind: 'chronicity' }>> = {}): SafetyFlag => ({
+  kind: 'chronicity',
+  symptomType: 'vomit',
+  episodeCount: 9,
+  // The cold read's shape: first onset 18:00 local on Sep 17, last 09:00 local on Oct 31 — 43 days
+  // 15 hours of elapsed time, so the engine's floor says 43 where the calendar says 44.
+  spanDays: 43,
+  activeWeeks: 6,
+  symptomDays: 9,
+  daysSinceLastEpisode: 0,
+  firstOnsetIso: '2026-09-17T22:00:00Z', // 18:00 EDT
+  firstLoggedIso: '2026-09-17T22:00:00Z',
+  tier: 'firm',
+  windowDays: 56,
+  ...over,
+})
+const cul2357Scope = {
+  generatedAt: '2026-10-31T16:00:00Z',
+  scope: { ...base().scope, startDate: '2026-08-03', endDate: '2026-10-31' },
+}
+
+Deno.test('CUL-2357 — the chronicity span is the calendar days between its two onsets, not one short', () => {
+  const t = plain(renderReport(base({ ...cul2357Scope, safetyFlags: [cul2357Chronic()] })))
+  assert.ok(/Vomiting spans 44 days \(first logged Sep 17\)/.test(t), t.slice(t.indexOf('Chronicity'), t.indexOf('Chronicity') + 200))
+  assert.ok(!/spans 43 days/.test(t), 'never the instant floor where the dates make one more')
+})
+
+Deno.test('CUL-2357 — the span never drops below the engine floor, and never reaches past it by more than a day', () => {
+  const snap = base(cul2357Scope)
+  // Consistent record: calendar = floor + 1 (the cold read's case).
+  assert.equal(chronicitySpanDaysShown(cul2357Chronic() as Extract<SafetyFlag, { kind: 'chronicity' }>, snap), 44)
+  // Both onsets at 09:00: the engine already counts 44 whole days, calendar = floor, nothing moves.
+  assert.equal(
+    chronicitySpanDaysShown(
+      cul2357Chronic({ firstOnsetIso: '2026-09-17T13:00:00Z', spanDays: 44 }) as Extract<SafetyFlag, { kind: 'chronicity' }>,
+      snap,
+    ),
+    44,
+  )
+  // A UTC-fallback recency one day too large reads the last onset a day early: calendar 43 - 1 = 42
+  // would be QUIETER than the engine. The floor holds.
+  assert.equal(
+    chronicitySpanDaysShown(cul2357Chronic({ daysSinceLastEpisode: 2 }) as Extract<SafetyFlag, { kind: 'chronicity' }>, snap),
+    43,
+  )
+  // A recency skewed the other way can never widen the span by more than the one calendar day.
+  assert.equal(
+    chronicitySpanDaysShown(
+      cul2357Chronic({ spanDays: 30, daysSinceLastEpisode: 0 }) as Extract<SafetyFlag, { kind: 'chronicity' }>,
+      snap,
+    ),
+    31,
+  )
+})
+
+Deno.test('CUL-2357 — zero days reads "today" only when the window ends today, the date when it does not', () => {
+  const today = plain(renderReport(base({ ...cul2357Scope, safetyFlags: [cul2357Chronic()] })))
+  assert.ok(/most recent today/.test(today), 'a window ending today')
+  assert.ok(!/0 days ago/.test(today), 'never "0 days ago"')
+  const past = plain(
+    renderReport(base({ ...cul2357Scope, generatedAt: '2026-11-20T16:00:00Z', safetyFlags: [cul2357Chronic()] })),
+  )
+  assert.ok(/most recent on Oct 31/.test(past), 'a past window names its last day')
+  assert.ok(!/most recent today/.test(past), 'and never calls a finding weeks old "today"')
+  const older = plain(renderReport(base({ ...cul2357Scope, safetyFlags: [cul2357Chronic({ spanDays: 40, daysSinceLastEpisode: 3 })] })))
+  assert.ok(/most recent 3 days ago/.test(older), 'a nonzero recency is unchanged')
+})
+
+Deno.test('CUL-2357 — the foreign-material note is labelled by who wrote it, never "Owner/AI"', () => {
+  const flag: SafetyFlag = {
+    kind: 'present_foreign',
+    incidents: [{ eventId: 'v1', occurredAt: '2026-05-18T07:09:00Z', note: 'A small blue object is visible' }],
+  }
+  const withLog = (edited: boolean | null) => {
+    const b = base({ safetyFlags: [flag] })
+    const phenotype = edited === null
+      ? null
+      : { kind: 'vomit' as const, status: 'completed', contentsCategory: null, consistency: null, colour: null, bloodPresent: null, foreignPresent: true, foreignNote: 'A small blue object is visible', bristol: null, stoolColour: null, stoolBlood: null, mucusPresent: null, edited }
+    return plain(renderReport({
+      ...b,
+      provenance: { ...b.provenance, symptomLog: [logEntry({ eventId: 'v1', type: 'vomit', occurredAt: '2026-05-18T07:09:00Z', phenotype })] },
+    }))
+  }
+  const model = withLog(false)
+  assert.ok(/The photo analysis describes: A small blue object is visible\./.test(model), model)
+  // Adversarial pass 1: the owner can overwrite this note ("What was it?"), which stamps edited_at.
+  // An owner's words must never print with the machine's authority on the safety band.
+  const owner = withLog(true)
+  assert.ok(/The owner['’]s edit of the photo analysis reads: A small blue object is visible\./.test(owner), owner)
+  assert.ok(!/The photo analysis describes/.test(owner))
+  const unknown = withLog(null)
+  assert.ok(/Photo analysis note, which the owner may have edited: /.test(unknown), unknown)
+  for (const t of [model, owner, unknown]) assert.ok(!/Owner\/AI/.test(t), 'never the merged label')
+})
+
+Deno.test('CUL-2357 — the weight flag states the loss as a whole percent of the higher reading', () => {
+  const flag: SafetyFlag = {
+    kind: 'weight_loss', asOf: 'now', tier: 'firm', planned: false, mixedInstruments: false, windowDays: 365,
+    latest: { kg: 3.4, source: 'home_scale', single: false, day: '2026-06-21' },
+    highBefore: { kg: 4.0, source: 'home_scale', single: false, day: '2026-05-02' },
+  }
+  const t = plain(renderReport(base({ safetyFlags: [flag] })))
+  assert.ok(/down from 4\.00 kg \(8\.8 lb\) on May 2, 2026 on a home scale — about 15 ?% of body weight\./.test(t), t)
+  assert.equal(weightLossPct(3.4, 4.0), 15)
+  assert.equal(weightLossPct(4.98, 5.0), 0, 'under a whole percent rounds to 0, which the row words as "under 1%"')
+  const small = plain(renderReport(base({ safetyFlags: [{ ...flag, latest: { ...flag.latest, kg: 4.98 }, highBefore: { ...flag.highBefore, kg: 5.0 } }] })))
+  assert.ok(/under 1% of body weight/.test(small), 'never "no change" or "0%" on a raised row')
+})
+
+const cul2357Refusal = (over: Partial<Extract<SafetyFlag, { kind: 'trial_diet_refusal' }>> = {}): SafetyFlag => ({
+  kind: 'trial_diet_refusal',
+  refusal: {
+    refusedFeedings: 4,
+    ratedFeedings: 4,
+    days: 3,
+    population: 'trial_diet',
+    history: {
+      // Day indexes are days since the epoch of the local calendar date.
+      firstUnfinishedDayIndex: Math.floor(Date.UTC(2026, 5, 2) / 86_400_000),
+      lastUnfinishedDayIndex: Math.floor(Date.UTC(2026, 5, 9) / 86_400_000),
+      ratedSinceLastUnfinished: 0,
+      ratedMealsSinceLastUnfinished: 0,
+      unfinishedInRecentWindow: true,
+      unfinishedSinceElsewhere: false,
+    },
+  },
+  stoppedForRefusal: false,
+  species: 'dog',
+  trialDietLabels: ['Food A', 'Food B', 'Food C', 'Food D', 'Food E', 'Food F'],
+  evidenceStartDate: '2026-05-20',
+  evidenceEndDate: '2026-06-30',
+  ...over,
+})
+
+Deno.test('CUL-2357 — the refusal lead states its finding and its population before any food name', () => {
+  const t = plain(renderReport(base({ safetyFlags: [cul2357Refusal()] })))
+  const row = t.slice(t.indexOf('Diet not eaten'), t.indexOf('Diet not eaten') + 600)
+  assert.ok(
+    /Diet not eaten 4 of 4 rated feedings carrying the trial diet left unfinished \(entries with the diet in them, treats included\) on 3 days between Jun 2 and Jun 9; nothing rated since shows whether that has changed\./.test(row),
+    row,
+  )
+  // CUL-2529 (PM ruling (a)): past two foods, v1's band points at the diet-trial block, which names them.
+  assert.ok(
+    row.indexOf('left unfinished') < row.indexOf('Trial diet: the 6 trial-diet foods named in the diet-trial block.'),
+    'the finding comes first, then the pointer',
+  )
+  assert.ok(!/Food A/.test(row), 'six names are not repeated on the band')
+  const r = cul2357Refusal()
+  if (r.kind !== 'trial_diet_refusal') throw new Error('fixture')
+  const two = plain(renderReport(base({ safetyFlags: [{ ...r, trialDietLabels: ['Food A', 'Food B'] }] })))
+  const twoRow = two.slice(two.indexOf('Diet not eaten'), two.indexOf('Diet not eaten') + 600)
+  assert.ok(/Trial diet: Food A \/ Food B\./.test(twoRow), 'two names still print on the band, after the finding')
+  assert.ok(/Dates covered: May 20 – Jun 30, 2026\./.test(row), 'the counted window is still stated')
+})
+
+Deno.test('CUL-2357 — the refusal lead without a history counts its days, and a meal-record lead names no food', () => {
+  const r = cul2357Refusal()
+  if (r.kind !== 'trial_diet_refusal' || !r.refusal) throw new Error('fixture')
+  const noHist = plain(renderReport(base({ safetyFlags: [{ ...r, refusal: { ...r.refusal, history: undefined } }] })))
+  assert.ok(/left unfinished \(entries with the diet in them, treats included\) on 3 days\./.test(noHist), noHist)
+  const wide = plain(
+    renderReport(base({ safetyFlags: [{ ...r, refusal: { ...r.refusal, population: 'meal_record', history: undefined } }] })),
+  )
+  assert.ok(/4 of 4 rated meals left unfinished on 3 days\./.test(wide), wide)
+  assert.ok(!/Food A/.test(wide), 'never a food name where the app could not identify the diet (B-530)')
+  assert.ok(!/treats included/.test(wide), 'the meal record excludes treats, and says nothing that claims otherwise')
+})
+
+Deno.test('CUL-2357 — a dated refusal range never reads as ended while food is still going uneaten (S1d)', () => {
+  // Adversarial pass 1, QUIET: trial-diet refusals on two days, then refused bowls of a
+  // re-photographed bag (the meal record, not this population). The range alone read as a refusal
+  // that stopped; the band now says food has been left unfinished again since.
+  const r = cul2357Refusal()
+  if (r.kind !== 'trial_diet_refusal' || !r.refusal?.history) throw new Error('fixture')
+  const s1d = plain(renderReport(base({ safetyFlags: [{ ...r, refusal: { ...r.refusal, history: { ...r.refusal.history, unfinishedSinceElsewhere: true } } }] })))
+  assert.ok(/on 3 days between Jun 2 and Jun 9, and food has been left unfinished again since\./.test(s1d), s1d)
+  const ended = plain(renderReport(base({ safetyFlags: [r] })))
+  assert.ok(!/left unfinished again since/.test(ended), 'only where the record holds it')
+})
+
+Deno.test('CUL-2357 — a dated refusal range never reads as ended because the ratings stopped', () => {
+  // Adversarial pass 2, QUIET: refusals Jun 2–9, then three weeks of meals nobody rated. Nothing
+  // else went uneaten, so only the card's "nothing rated since" stops the range reading as ended.
+  const r = cul2357Refusal()
+  if (r.kind !== 'trial_diet_refusal' || !r.refusal?.history) throw new Error('fixture')
+  const h0 = r.refusal.history
+  const render = (hist: typeof h0, end = '2026-06-30') =>
+    plain(renderReport(base({ safetyFlags: [{ ...r, evidenceEndDate: end, refusal: { ...r.refusal!, history: hist } }] })))
+  assert.ok(/between Jun 2 and Jun 9; nothing rated since shows whether that has changed\./.test(render(h0)), render(h0))
+  const otherRated = render({ ...h0, ratedMealsSinceLastUnfinished: 2 })
+  assert.ok(/; no trial-diet feeding rated since shows whether that has changed\./.test(otherRated), otherRated)
+  const finished = render({ ...h0, ratedSinceLastUnfinished: 3, ratedMealsSinceLastUnfinished: 3 })
+  assert.ok(!/rated since shows/.test(finished), 'silent where the diet was rated and finished since')
+  const current = render(h0, '2026-06-09')
+  assert.ok(!/rated since shows/.test(current), 'silent where the last refusal IS the end of the evidence')
+})
+
+Deno.test('CUL-2357 — a collapsed bout never labels its foreign note by one member\'s edit state', () => {
+  // Adversarial pass 2, QUIET: `edited` is the best-status member's, the note the first foreign
+  // member's, so a twin log can pair an owner's "just grass" with an unedited analysis.
+  const flag: SafetyFlag = {
+    kind: 'present_foreign',
+    incidents: [{ eventId: 'v1', occurredAt: '2026-05-18T07:09:00Z', note: 'just grass, he is fine' }],
+  }
+  const b = base({ safetyFlags: [flag] })
+  for (const edited of [false, true]) {
+    const t = plain(renderReport({
+      ...b,
+      provenance: {
+        ...b.provenance,
+        symptomLog: [logEntry({
+          eventId: 'v1', type: 'vomit', occurredAt: '2026-05-18T07:09:00Z', dupCount: 2,
+          phenotype: { kind: 'vomit', status: 'completed', contentsCategory: null, consistency: null, colour: null, bloodPresent: null, foreignPresent: true, foreignNote: 'just grass, he is fine', bristol: null, stoolColour: null, stoolBlood: null, mucusPresent: null, edited },
+        })],
+      },
+    }))
+    assert.ok(/Photo analysis note, which the owner may have edited: just grass, he is fine\./.test(t), t)
+    assert.ok(!/The photo analysis describes/.test(t))
+  }
+})
+
+
+// ── CUL-2390: "what each episode looked like" says only what the record shows ───────────
+// PM ruling (a), 2026-11-02. Four instances of one class, each driven through the real renderer.
+
+const stoolAi = (over: Partial<StoolAiReads> = {}): StoolAiReads => ({
+  totalIncidents: 7, withAnalysis: 7,
+  states: { completed: 3, uncertain: 1, failed: 1, pending: 2 }, assessedCount: 3,
+  consistencyDistribution: { type_6_mushy: 2, type_7_watery: 1 },
+  colourDistribution: { brown: 3 },
+  bloodPresent: [],
+  mucusPresent: [],
+  reviewedCount: 0,
+  ...over,
+})
+const stoolSection = (html: string) => html.slice(html.indexOf('<h2>Stool characteristics'), html.indexOf('<h2>Diet, feeding'))
+const vomitSection = (html: string) => html.slice(html.indexOf('<h2>Vomit characteristics'), html.indexOf('<h2>Diet, feeding'))
+const flat2390 = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&mdash;/g, '—').replace(/\s+/g, ' ')
+
+Deno.test('CUL-2390 instance 1 — mucus alone prints as present, with no "often benign" gloss', () => {
+  const html = renderReport(base({
+    stool: {
+      total: 12, normalCount: 7, looseCount: 5, windowDays: 30, loggedDays: 20, normalShortcut: null,
+      ai: stoolAi({ mucusPresent: [{ eventId: 'm1', occurredAt: '2026-06-12T12:00:00Z' }] }),
+    },
+  }))
+  const t = flat2390(stoolSection(html))
+  assert.match(t, /Mucus — 1 incident: [^.]+\. Shown because present\./)
+  assert.ok(!/benign|common/i.test(t), t)
+})
+
+Deno.test('CUL-2390 instance 2 — a present finding keeps the not-a-clearance caveat (stool and vomit)', () => {
+  const stool = flat2390(stoolSection(renderReport(base({
+    stool: {
+      total: 12, normalCount: 7, looseCount: 5, windowDays: 30, loggedDays: 20, normalShortcut: null,
+      ai: stoolAi({ mucusPresent: [{ eventId: 'm1', occurredAt: '2026-06-12T12:00:00Z' }] }),
+    },
+  }))))
+  assert.match(stool, /Present findings/)
+  assert.match(stool, /What is not listed here is not a clearance for any finding\. 4 of 7 stool events had no legible read\. A photo cannot exclude bleeding or mucus.*Fresh blood or dark tarry stool warrants a vet conversation regardless of a photo\./)
+
+  const vomit = flat2390(vomitSection(renderReport(base({
+    vomitPhenotype: emptyPhenotype({ foreignPresent: [{ eventId: 'v1', occurredAt: '2026-06-18T18:00:00Z', note: null }] }),
+  }))))
+  assert.match(vomit, /Possible foreign material/)
+  assert.match(vomit, /What is not listed here is not a clearance for any finding\.( \d+ of \d+ incidents? had no legible read\.)? A photo cannot exclude bleeding or a swallowed object/)
+  // The caveat never turns into an absence claim for the missing finding.
+  assert.ok(!/blood[^.]*not seen|not seen[^.]*blood/i.test(vomit), vomit)
+})
+
+Deno.test('CUL-2390 instance 3 — occasional normal-stool logging drops the bar and prints counts as counts', () => {
+  const thin = stoolSection(renderReport(base({
+    stool: { total: 12, normalCount: 7, looseCount: 5, windowDays: 30, loggedDays: 20, normalShortcut: null, ai: null },
+  })))
+  assert.ok(!/class="barmix"/.test(thin), 'no proportion bar from 7 normal logs in 30 days')
+  assert.ok(!/class="sw"/.test(thin), 'no swatches without a bar')
+  assert.match(thin, /Normal \/ formed &times;7&nbsp;&middot;&nbsp; Loose \/ watery &times;5/)
+  assert.match(flat2390(thin), /a count of logs, not a share of stools passed/)
+  // Boundary from the rule itself: normal = windowDays − 1 still counts-only; = windowDays draws.
+  const below = stoolSection(renderReport(base({
+    stool: { total: 34, normalCount: 29, looseCount: 5, windowDays: 30, loggedDays: 30, normalShortcut: null, ai: null },
+  })))
+  assert.ok(!/class="barmix"/.test(below), 'one short of a normal per day: still no bar')
+  const dense = stoolSection(renderReport(base({
+    stool: { total: 35, normalCount: 30, looseCount: 5, windowDays: 30, loggedDays: 30, normalShortcut: null, ai: null },
+  })))
+  assert.ok(/class="barmix"/.test(dense), 'a normal per day across the window draws the bar')
+  assert.ok(!/count of logs/.test(dense), 'and drops the counts-only clause')
+  // Adversarial R1: normal logs bunched onto part of the window draw no share either.
+  const bunched = stoolSection(renderReport(base({
+    stool: { total: 50, normalCount: 30, looseCount: 20, windowDays: 30, loggedDays: 12, normalShortcut: null, ai: null },
+  })))
+  assert.ok(!/class="barmix"/.test(bunched), 'no 60 / 40 bar from logs on 12 of 30 days')
+  assert.match(flat2390(bunched), /a count of logs, not a share/)
+})
+
+Deno.test('CUL-2390 instance 4 — a pending photo read is worded as pending, never "not clear enough"', () => {
+  const ph = (status: string) => ({
+    kind: 'stool' as const, status, contentsCategory: null, consistency: null, colour: null, bloodPresent: null,
+    foreignPresent: null, foreignNote: null, bristol: null, stoolColour: null, stoolBlood: null, mucusPresent: null, edited: false,
+  })
+  const card = (status: string) =>
+    flat2390(incidentPhotoCard({
+      eventId: 'p1', storagePath: 'x', type: 'diarrhea', occurredAt: '2026-06-12T12:00:00Z', occurredAtConfidence: null,
+      occurredAtEarliest: null, occurredAtLatest: null, notes: null, safety: null, phenotype: ph(status), dataUri: null,
+    } as never, 'UTC'))
+  const pending = card('pending')
+  assert.match(pending, /still processing — not read as of this report/)
+  assert.ok(!/not clear enough/.test(pending), pending)
+  assert.ok(!/AI read/.test(pending), 'an unread photo carries no AI-read badge')
+  assert.match(card('failed'), /AI read/)
+  // CUL-2416: failed and uncertain each say what happened to the photo, and never share a caption.
+  assert.match(card('failed'), /photo not read \(the analysis did not complete\); ask to see the photo/)
+  assert.match(card('uncertain'), /read uncertain, findings not shown; ask to see the photo/)
+  assert.ok(!/not clear enough/.test(card('failed') + card('uncertain')))
+})
+
+Deno.test('CUL-2390 guard — no "0 of" ever sits beside blood, foreign material or mucus', () => {
+  const renders = [
+    renderReport(base({ vomitPhenotype: emptyPhenotype() })),
+    renderReport(base({ vomitPhenotype: emptyPhenotype({ bloodPresent: [{ eventId: 'v1', occurredAt: '2026-06-18T18:00:00Z', kind: 'fresh_red' }] }) })),
+    renderReport(base({ vomitPhenotype: emptyPhenotype({ foreignPresent: [{ eventId: 'v1', occurredAt: '2026-06-18T18:00:00Z', note: null }] }) })),
+    renderReport(base({ stool: { total: 12, normalCount: 7, looseCount: 5, windowDays: 30, loggedDays: 20, normalShortcut: null, ai: stoolAi() } })),
+    renderReport(base({ stool: { total: 12, normalCount: 7, looseCount: 5, windowDays: 30, loggedDays: 20, normalShortcut: null, ai: stoolAi({ mucusPresent: [{ eventId: 'm1', occurredAt: '2026-06-12T12:00:00Z' }] }) } })),
+    renderReport(base({ stool: { total: 12, normalCount: 7, looseCount: 5, windowDays: 30, loggedDays: 20, normalShortcut: null, ai: stoolAi({ bloodPresent: [{ eventId: 'b1', occurredAt: '2026-06-16T12:00:00Z', kind: 'fresh_red' }] }) } })),
+  ]
+  for (const html of renders) {
+    const t = flat2390(vomitSection(html) || '') + ' ' + flat2390(stoolSection(html) || '')
+    for (const sentence of t.split(/(?<=[.;:])\s/)) {
+      if (/\bblood|foreign|mucus/i.test(sentence)) assert.ok(!/\b0 of\b/.test(sentence), `"0 of" beside a present-only finding: ${sentence}`)
+    }
+  }
+})
+
+// ── Lane A (vet report v2): sections that read quieter than a fact the same report holds ──
+
+Deno.test('CUL-2516 — off-diet feedings state the break, its days, and the timing line that names their protein', () => {
+  // Cooper: beef jerky ×4 on the vomit days. 20606 is 2026-06-02 (UTC day index).
+  const beef = (day: number) => {
+    const x = exposureItem('derived_protein', null)
+    return { ...x, dayIndex: day, label: 'Beef Jerky', classification: { ...x.classification, antigens: ['beef'] } }
+  }
+  const snap = cleanTrialSnap(NO_HOUSEHOLD, {
+    exposures: {
+      totalFeedings: 44,
+      offDiet: 4,
+      byRung: { derived_protein: 4, unrecognised: 0 },
+      fedBeforePermitted: 0,
+      unclassifiable: 0,
+      items: [beef(20606), beef(20606), beef(20607), beef(20609)],
+    },
+    mayClaimAllMatched: false,
+  })
+  snap.correlation = {
+    ...snap.correlation,
+    early: [
+      { symptomType: 'vomit', protein: 'beef', proteins: ['beef'], matchedPairs: 4, caseExposed: 4, controlExposed: 0, riskDifference: 1, pValue: 0.03, symptomEventCount: 4, correlationWindowHours: 12 },
+    ],
+  }
+  const callout = text(interpretingCallout(renderReport(snap)))
+  assert.ok(
+    callout.includes(
+      'The trial diet was not fed exclusively: 4 of 44 feedings during the trial did not match it on Jun 2, Jun 3 and Jun 5, 2026 (appendix&nbsp;C; a floor, not a total), so this record shows an elimination that was broken, not a clean one. Of the proteins those feedings carried: Beef was in the 12&nbsp;h before 4 of 4 vomiting episodes (an early signal, not confirmed).',
+    ),
+    callout,
+  )
+  assert.ok(!/cannot establish that the elimination was clean/.test(callout), callout)
+  // Control: a timing finding on a protein the off-diet feedings did not carry is not pointed to.
+  snap.correlation = { ...snap.correlation, early: [{ ...snap.correlation.early![0], protein: 'lamb', proteins: ['lamb'] }] }
+  const other = text(interpretingCallout(renderReport(snap)))
+  assert.ok(/was broken, not a clean one\./.test(other) && !/Of the proteins those feedings carried/.test(other), other)
+})
+
+Deno.test('CUL-2516 — dayListText: up to four days named, more as a counted span, the year stamped once', () => {
+  assert.equal(dayListText(['2026-10-18']), 'on Oct 18, 2026')
+  assert.equal(dayListText(['2026-10-20', '2026-10-18', '2026-10-18']), 'on Oct 18 and Oct 20, 2026')
+  assert.equal(
+    text(dayListText(['2026-10-18', '2026-10-19', '2026-10-20', '2026-10-22', '2026-11-02'])),
+    'on 5 days between Oct 18 and Nov 2, 2026',
+  )
+  assert.equal(dayListText(['2025-12-30', '2026-01-02']), 'on Dec 30, 2025 and Jan 2, 2026')
+})
+
+Deno.test('CUL-2510 — the chronicity floor names how far back the trial section shows the same sign', () => {
+  const flag: SafetyFlag = {
+    kind: 'chronicity',
+    symptomType: 'vomit',
+    episodeCount: 8,
+    spanDays: 40,
+    activeWeeks: 5,
+    symptomDays: 8,
+    daysSinceLastEpisode: 2,
+    firstOnsetIso: '2026-04-03T14:00:00Z',
+    firstLoggedIso: '2026-04-03T14:00:00Z',
+    tier: 'standard',
+    windowDays: 56,
+  }
+  const crop = (byType: NonNullable<ReportSnapshot['scope']['trialCropSymptoms']>['byType']) => {
+    const s = base({ safetyFlags: [flag] })
+    s.scope.trialCropSymptoms = { count: 10, mostRecentIso: '2026-03-30T10:00:00Z', mostRecentType: 'vomit', byType, cropDays: 52, mealLoggedDaysInCrop: 50, countIsFloor: false }
+    const html = text(renderReport(s))
+    const i = html.indexOf('Vomiting spans')
+    return html.slice(i, html.indexOf('\n', i) > 0 ? html.indexOf('\n', i) : i + 1200)
+  }
+  const row = crop([{ type: 'vomit', count: 10, beforeWindow: 10, earliestBeforeWindowIso: '2026-02-10T12:00:00Z' }])
+  assert.ok(
+    /This window opens Apr 3, but the record holds 10 vomiting episodes in the trial days before it, the earliest on Feb 10, 2026: the sign runs back at least that far\./.test(row),
+    row,
+  )
+  assert.ok(!/days is a floor/.test(row), row)
+  // Cold read: the lead no longer says "first logged" in the window, and scopes the span to it.
+  assert.ok(/^Vomiting spans \d+ days in this window: 8 episodes/.test(row), row)
+  assert.ok(!/first logged Apr 3/.test(row), row)
+  // Control: a copy stored before the field keeps B-532's floor sentence (unknown, never "none").
+  const old = crop([{ type: 'vomit', count: 10 }])
+  assert.ok(/days is a floor/.test(old) && !/the record holds/.test(old), old)
+  // Control: earlier episodes of a DIFFERENT sign are not read as this one's.
+  const other = crop([{ type: 'cough', count: 10, beforeWindow: 10, earliestBeforeWindowIso: '2026-02-10T12:00:00Z' }])
+  assert.ok(!/the record holds/.test(other), other)
+  // Adversarial pass 1: a short events pull makes the count a floor and the date the earliest READ.
+  const s2 = base({ safetyFlags: [flag] })
+  s2.scope.trialCropSymptoms = { count: 10, mostRecentIso: '2026-03-30T10:00:00Z', mostRecentType: 'vomit', byType: [{ type: 'vomit', count: 10, beforeWindow: 10, earliestBeforeWindowIso: '2026-02-10T12:00:00Z' }], cropDays: 52, mealLoggedDaysInCrop: 50, countIsFloor: false }
+  s2.incompletePulls = ['events']
+  assert.ok(/the record holds at least 10 vomiting episodes in the trial days before it, the earliest of those read on Feb 10, 2026/.test(text(renderReport(s2))))
+})
+
+Deno.test('CUL-2516 pass 1 — off-diet rows that are all "fed before it was permitted" keep the uncertain sentence', () => {
+  const x = exposureItem('derived_protein', '2026-06-12')
+  const snap = cleanTrialSnap(NO_HOUSEHOLD, {
+    exposures: { totalFeedings: 44, offDiet: 1, byRung: { derived_protein: 1, unrecognised: 0 }, fedBeforePermitted: 1, unclassifiable: 0, items: [x] },
+    mayClaimAllMatched: false,
+  })
+  const callout = text(interpretingCallout(renderReport(snap)))
+  assert.ok(/cannot establish that the elimination was clean/.test(callout) && !/not fed exclusively/.test(callout), callout)
+})
+
+Deno.test('CUL-2511 pass 1 — a loss under 1% across the trial start stays off the bottom line', () => {
+  const end = (kg: number, day: string) => ({ kg, lbs: kg * 2.2, day, source: 'home_scale' as const, single: true })
+  const snap = cleanTrialSnap(NO_HOUSEHOLD)
+  snap.weight = { ...snap.weight, acrossTrialStart: { latest: end(4.47, '2026-05-20'), highBefore: end(4.5, '2026-05-01'), deltaKg: -0.03, deltaLbs: -0.1, pct: 1, withinNoise: false } }
+  assert.ok(/Weight is down about 1% of body weight across the trial/.test(text(interpretingCallout(renderReport(snap)))))
+  snap.weight = { ...snap.weight, acrossTrialStart: { ...snap.weight.acrossTrialStart!, deltaKg: -0.02, pct: 0 } }
+  assert.ok(!/across the trial&rsquo;s start|across the trial’s start/.test(interpretingCallout(renderReport(snap))))
+})
+
+Deno.test('CUL-2516 pass 2 — the permitted-later sentence keeps the days and the timing counts', () => {
+  const beef = (day: number) => {
+    const x = exposureItem('derived_protein', '2026-06-20')
+    return { ...x, dayIndex: day, classification: { ...x.classification, antigens: ['beef'] } }
+  }
+  const snap = cleanTrialSnap(NO_HOUSEHOLD, {
+    exposures: { totalFeedings: 44, offDiet: 2, byRung: { derived_protein: 2, unrecognised: 0 }, fedBeforePermitted: 2, unclassifiable: 0, items: [beef(20606), beef(20607)] },
+    mayClaimAllMatched: false,
+  })
+  snap.correlation = {
+    ...snap.correlation,
+    early: [{ symptomType: 'vomit', protein: 'beef', proteins: ['beef'], matchedPairs: 4, caseExposed: 4, controlExposed: 0, riskDifference: 1, pValue: 0.03, symptomEventCount: 4, correlationWindowHours: 12 }],
+  }
+  const callout = text(interpretingCallout(renderReport(snap)))
+  assert.ok(callout.includes('did not match the trial diet on Jun 2 and Jun 3, 2026 (dates in appendix&nbsp;C; a floor, not a total), so this record cannot establish that the elimination was clean. Of the proteins those feedings carried: Beef was in the 12&nbsp;h before 4 of 4 vomiting episodes (an early signal, not confirmed).'), callout)
+})
+
+// ── CUL-2718 — a trial with no symptom logged says so on page 1, twice ──────────────────
+// Cold read on PR-24's fixture (QUIET): "Primary sign logged: the logged observations" and a bare
+// "0 / 32 d" let a skin trial with no skin sign ever logged read as a symptom-free dog.
+const CROP_14_VOMITS: NonNullable<ReportSnapshot['scope']['trialCropSymptoms']> = {
+  count: 14,
+  mostRecentIso: '2026-05-28T15:00:00Z',
+  mostRecentType: 'vomit',
+  byType: [{ type: 'vomit', count: 14 }],
+  cropDays: 28,
+  mealLoggedDaysInCrop: 28,
+  countIsFloor: false,
+}
+
+function noSymptomTrialSnap(ag: Partial<ReportSnapshot['atAGlance']> = {}): ReportSnapshot {
+  const snap = cleanTrialSnap(null)
+  snap.symptoms = []
+  snap.atAGlance = { ...snap.atAGlance, primarySymptom: null, totalSymptomIncidents: 0, anySymptomDays: 0, windowDays: 32, loggedDays: 20, ...ag }
+  return snap
+}
+
+Deno.test('CUL-2718 — a trial with no symptom logged: the headline says none was logged, never "the logged observations"', () => {
+  const page = pageOne(renderReport(noSymptomTrialSnap()))
+  const headline = page.slice(page.indexOf('<div class="headline">'), page.indexOf('</div>', page.indexOf('<div class="headline">')))
+  assert.ok(headline.length > 0, 'the fixture renders a headline')
+  assert.ok(
+    headline.includes('<b>No symptom entry was logged in this window</b>: an absence in the record, not a finding that there were none.'),
+    'the absence is stated, and stated as the record',
+  )
+  assert.ok(!headline.includes('Primary sign logged'), 'no primary sign is claimed where none was logged')
+  assert.ok(!renderReport(noSymptomTrialSnap()).includes('the logged observations'), 'the fallback noun is gone from the report')
+})
+
+Deno.test('CUL-2718 — a trial with no symptom logged: tile 1 says none logged and names the days logged', () => {
+  const page = pageOne(renderReport(noSymptomTrialSnap()))
+  assert.ok(
+    page.includes(
+      '<div class="tile"><div class="v num">0</div><div class="l">Symptom events<br/>none logged in this window<br/>an entry of any kind on <span class="num">20</span> of <span class="num">32</span> days &mdash; not a symptom check</div></div>',
+    ),
+    'the zero says none was logged and names the logged days as entries, not symptom checks',
+  )
+  assert.ok(!/<div class="v num">0<small>/.test(page.slice(page.indexOf('<div class="tiles">'), page.indexOf('Symptom events'))), 'never a 0 over a day count')
+  // A tail nobody logged already names the logged days; the coverage is said once.
+  const tailed = pageOne(renderReport(noSymptomTrialSnap({ unloggedTailDays: 12, lastLoggedDate: '2026-06-20' })))
+  assert.ok(
+    tailed.includes('Symptom events<br/>none logged in this window<br/><span class="num">20</span> of <span class="num">32</span> days logged; no event logged after Jun 20</div>'),
+    'the tail line carries the coverage, once',
+  )
+  // Nothing logged at all: the existing line, never "none logged" over an empty window twice.
+  const empty = pageOne(renderReport(noSymptomTrialSnap({ loggedDays: 0, unloggedTailDays: 32, lastLoggedDate: null })))
+  assert.ok(empty.includes('<div class="l">Symptom events<br/>nothing logged in this window</div>'), 'an empty window says nothing was logged')
+})
+
+Deno.test('CUL-2718 — a trial WITH a symptom logged keeps its headline and tile 1 byte for byte', () => {
+  const snap = cleanTrialSnap(null)
+  snap.symptoms = [{ ...monitoringSnap().symptoms[0] }]
+  const s = snap.symptoms[0]
+  snap.atAGlance = { ...snap.atAGlance, primarySymptom: { type: s.type, count: s.count }, totalSymptomIncidents: s.count, windowDays: 32, loggedDays: 20 }
+  const page = pageOne(renderReport(snap))
+  assert.ok(page.includes('Primary sign logged: <b>vomiting (<span class="num">22</span> logged)</b>.'), 'the headline names the sign and its count')
+  assert.ok(page.includes(`<div class="v num">${s.count}<small>&nbsp;/&nbsp;32&nbsp;d</small></div><div class="l">Symptom events<br/>`), 'tile 1 keeps the window denominator')
+  assert.ok(!page.includes('none logged in this window'), 'no absence line beside a count')
+  assert.ok(!page.includes('No symptom entry was logged'), 'no absence sentence beside a count')
+})
+
+Deno.test('CUL-2718 — the absence is scoped: "other" entries, daily looks and the trial days outside the window ride it', () => {
+  const headlineOf = (snap: ReportSnapshot) => {
+    const page = pageOne(renderReport(snap))
+    const at = page.indexOf('<div class="headline">')
+    return page.slice(at, page.indexOf('</div>', at))
+  }
+  const plainHeadline = headlineOf(noSymptomTrialSnap())
+  assert.ok(!plainHeadline.includes('&ldquo;other&rdquo;') && !plainHeadline.includes('daily looks'), 'nothing to name, nothing named')
+
+  const other = noSymptomTrialSnap()
+  other.provenance = { ...other.provenance, uncategorisedObservations: 3 }
+  assert.ok(
+    headlineOf(other).includes('not a finding that there were none. <span class="num">3</span> observations logged as &ldquo;other&rdquo; are not in that count.'),
+    'an "other" entry is named beside the absence',
+  )
+
+  // Adversarial pass 1: 14 vomits in the trial days before the window, none inside it.
+  const cropped = noSymptomTrialSnap()
+  cropped.trial = { ...cropped.trial!, trialDaysOutsideRange: { before: 28, after: 0 } }
+  cropped.scope = {
+    ...cropped.scope,
+    trialCropSymptoms: { ...CROP_14_VOMITS },
+  }
+  const h = headlineOf(cropped)
+  assert.ok(
+    /days fall outside it<\/b>, and <b><span class="num">14<\/span> symptom events<\/b> were logged in those days[^.]*, so that absence is over that window, not over the trial\./.test(h),
+    `the cropped trial days carry their count in the absence sentence: ${h}`,
+  )
+
+  // No trial: the monitoring headline says the same thing, never "the logged observations".
+  const mon = headlineOf(
+    monitoringSnap({
+      symptoms: [],
+      atAGlance: { ...monitoringSnap().atAGlance, primarySymptom: null, totalSymptomIncidents: 0, sinceOnsetDays: null, daysSinceLastEpisode: null, loggedDaysSinceLastEpisode: null },
+    }),
+  )
+  assert.ok(
+    mon.includes('<b>No symptom entry was logged in this window</b>: an absence in the record, not a finding that there were none. No diet trial; symptom monitoring only.'),
+    `the monitoring headline states the absence: ${mon}`,
+  )
+})
+
+// ── CUL-747 — the sparsity brake is two-sided ─────────────────────────────────────────────
+// Below the coverage floor the report refuses "clean"; it must refuse the RATE on the accusing
+// side too. 8 of 28 logged days, 7 of 8 feedings off the diet: the count stands bare beside its
+// coverage on every surface that printed `7 / 8`, and is never withheld (§5.2: a floor).
+
+function sparseOffDietSnap(belowFloor: boolean): ReportSnapshot {
+  return cleanTrialSnap(NO_HOUSEHOLD, {
+    exposures: {
+      totalFeedings: 8,
+      offDiet: 7,
+      byRung: { derived_protein: 0, unrecognised: 7 },
+      fedBeforePermitted: 0,
+      unclassifiable: 0,
+      items: Array.from({ length: 7 }, () => exposureItem('unrecognised', null)),
+    },
+    mayClaimAllMatched: false,
+    coverage: belowFloor ? { daysLogged: 8, daysElapsed: 28 } : { daysLogged: 28, daysElapsed: 28 },
+    belowCoverageFloor: belowFloor,
+    interpretability: belowFloor ? 'does_not_support' : 'supports',
+    interpretabilityStatement: belowFloor
+      ? // The sentence `interpretabilityStatement` returns for this record (a break is on it, CUL-2809).
+        'This record covers 8 of 28 days of the trial window, which does not support reading the elimination as clean, or this record as a trial result — the gaps are larger than the record.'
+      : 'This record covers 28 of 28 days of the trial — enough to read alongside the rest of the history and supports interpreting it.',
+  })
+}
+
+function exposureTileOf(html: string): string {
+  const m = html.match(/<div class="tile"><div class="v num">7[^]*?<\/div><div class="l">[^]*?<\/div><\/div>/)
+  assert.ok(m, 'the off-diet tile rendered')
+  return m![0]
+}
+
+Deno.test('CUL-747 — below the coverage floor the off-diet count stands bare with its coverage, never as a ratio', () => {
+  const html = renderReport(sparseOffDietSnap(true))
+  const doc = text(html).replace(/&nbsp;/g, ' ')
+  // No ratio anywhere: not the tile's "/ 8", not "7 of 8", not the "1 matched, 7 did not" pair.
+  assert.ok(!/\b7\s*\/\s*8\b/.test(doc), 'a "7 / 8" ratio printed below the floor')
+  assert.ok(!/\b7 of 8\b/.test(doc), 'a "7 of 8" ratio printed below the floor')
+  assert.ok(!/\b1 matched\b/.test(doc), 'the matched/did-not pair printed below the floor')
+  // The tile: the count, its coverage, still a floor.
+  const tileText = text(exposureTileOf(html)).replace(/&nbsp;/g, ' ')
+  assert.ok(/^7Fed off the trial diet/.test(tileText), tileText)
+  assert.ok(/meals logged on 8 of 28 days/.test(tileText), tileText)
+  assert.ok(/a floor, not a total/.test(tileText), tileText)
+  // The headline: the count leads, with its coverage.
+  const headline = text(/<div class="headline">[\s\S]*?<\/div>/.exec(html)![0])
+  assert.ok(/Fed off the trial diet: 7 feedings/.test(headline), headline)
+  assert.ok(/meals logged on 8 of 28 days; a floor/.test(headline), headline)
+  // The bottom line keeps the break as a fact, without a denominator.
+  const callout = text(interpretingCallout(html))
+  assert.ok(/The trial diet was not fed exclusively: 7 feedings during the trial did not match it/.test(callout), callout)
+  // The diet section's lead states the count and the coverage, and the breakdown stays.
+  assert.ok(/7 feedings counted over [^.]* did not match the trial diet, on meals logged on 8 of 28 days\. Of those 7:/.test(doc), 'diet-section lead')
+})
+
+// ── CUL-2809 — a logged break is never hedged by the sparsity sentences ───────────────────
+const TWO_SIDED_STATEMENT =
+  'This record covers 8 of 28 days of the trial window, which does not support interpreting this trial either way — the gaps are larger than the record.'
+
+Deno.test('CUL-2809 — on a sub-floor trial with off-diet feedings, the box hedges only the clean side', () => {
+  const callout = text(interpretingCallout(renderReport(sparseOffDietSnap(true))))
+  assert.ok(!/either way/i.test(callout), callout)
+  assert.ok(!/either direction/i.test(callout), callout)
+  // The break is stated as a fact, and each sparsity sentence names the unlogged side only.
+  assert.ok(/The trial diet was not fed exclusively: 7 feedings during the trial did not match it/.test(callout), callout)
+  assert.ok(/so this record shows an elimination that was broken, not a clean one\./.test(callout), callout)
+  assert.ok(/does not support reading the elimination as clean, or this record as a trial result/.test(callout), callout)
+  assert.ok(
+    /Sparse logging leaves the unlogged days unknown; it does not make the logged off-diet feedings uncertain\./.test(callout),
+    callout,
+  )
+})
+
+Deno.test('CUL-2809 control — with nothing logged off the diet, both two-sided sentences stand verbatim', () => {
+  const snap = sparseOffDietSnap(true)
+  snap.trial!.exposures = { ...snap.trial!.exposures, offDiet: 0, byRung: { derived_protein: 0, unrecognised: 0 }, items: [] }
+  snap.trial!.interpretabilityStatement = TWO_SIDED_STATEMENT
+  const callout = text(interpretingCallout(renderReport(snap)))
+  assert.ok(callout.includes(TWO_SIDED_STATEMENT.replace('—', '&mdash;')) || callout.includes(TWO_SIDED_STATEMENT), callout)
+  assert.ok(
+    callout.includes('A record this sparse cannot distinguish a clean elimination from an untracked one, in either direction.'),
+    callout,
+  )
+  assert.ok(!/Sparse logging/.test(callout), callout)
+})
+
+Deno.test('CUL-2809 — a record gap is not a break: permitted-later feedings and a missing allowed list keep the two-sided sentence', () => {
+  const later = sparseOffDietSnap(true)
+  later.trial!.exposures = { ...later.trial!.exposures, fedBeforePermitted: 7 }
+  later.trial!.interpretabilityStatement = TWO_SIDED_STATEMENT
+  const noList = sparseOffDietSnap(true)
+  noList.trial!.allowedSetUnavailable = true
+  noList.trial!.interpretabilityStatement = TWO_SIDED_STATEMENT
+  for (const snap of [later, noList]) {
+    const callout = text(interpretingCallout(renderReport(snap)))
+    assert.ok(callout.includes('in either direction.'), callout)
+    assert.ok(!/Sparse logging|not fed exclusively/.test(callout), callout)
+  }
+})
+
+Deno.test('CUL-747 control — above the coverage floor the ratio is unchanged', () => {
+  const html = renderReport(sparseOffDietSnap(false))
+  const doc = text(html).replace(/&nbsp;/g, ' ')
+  assert.ok(/^7 \/ 8Feedings not matched to the trial diet/.test(text(exposureTileOf(html)).replace(/&nbsp;/g, ' ')))
+  assert.ok(/7 of 8 logged feedings did not match the trial diet/.test(doc))
+  assert.ok(/8 feedings counted over [^&]*&mdash; 1 matched, 7 did not\./.test(doc))
+  assert.ok(/The trial diet was not fed exclusively: 7 of 8 feedings during the trial did not match it/.test(doc))
+  assert.ok(!/meals logged on \d+ of \d+ days;/.test(doc))
+})
+
+Deno.test('CUL-747 — the permitted-later caveat drops its denominator below the floor, and keeps it above', () => {
+  const later = (belowFloor: boolean) => {
+    const snap = sparseOffDietSnap(belowFloor)
+    snap.trial!.exposures = {
+      ...snap.trial!.exposures,
+      fedBeforePermitted: 7,
+      items: Array.from({ length: 7 }, () => exposureItem('unrecognised', '2026-06-10')),
+    }
+    return text(renderReport(snap)).replace(/&nbsp;/g, ' ')
+  }
+  const sparse = later(true)
+  assert.ok(/7 feedings during the trial did not match the trial diet/.test(sparse), 'the count still stands')
+  assert.ok(!/\b7 of 8\b/.test(sparse), 'a "7 of 8" ratio printed below the floor')
+  assert.ok(/7 of 8 feedings during the trial did not match the trial diet/.test(later(false)))
+})
+
+Deno.test('CUL-747 — on an extended trial the coverage named is the reading that tripped the floor', () => {
+  const snap = sparseOffDietSnap(true)
+  // Designed window 20 of 28 (above the floor); the whole elapsed trial 22 of 56 (below it).
+  snap.trial!.coverage = { daysLogged: 20, daysElapsed: 28 }
+  snap.trial!.gateCoverage = { daysLogged: 22, daysElapsed: 56 }
+  snap.trial!.coverageClosedByOverrun = true
+  const html = renderReport(snap)
+  const tileText = text(exposureTileOf(html)).replace(/&nbsp;/g, ' ')
+  assert.ok(/meals logged on 22 of the trial&rsquo;s 56 days/.test(tileText), tileText)
+  assert.ok(!/meals logged on 20 of 28 days/.test(tileText), tileText)
+  assert.ok(!/\b7 of 8\b|\b7\s*\/\s*8\b/.test(text(html).replace(/&nbsp;/g, ' ')))
+})
+
+// ── CUL-2814: appendix C's clean-label sentence needs a complete protein set ──────────────
+
+Deno.test('CUL-2814 — appendix C: a name-only duck on a duck trial reads "protein content not confirmed"; a stored copy without the field is never the clearance', () => {
+  const b = base()
+  const row = (o: Partial<ConfounderExposure> & { eventId: string }) =>
+    conf({
+      foodLabel: 'Duck Chew',
+      primaryProtein: 'duck',
+      proteinSet: pset(['duck']),
+      rung: 'unrecognised',
+      antigens: [],
+      panelWasRead: true,
+      attributionChecked: true,
+      permittedLaterFrom: null,
+      ...o,
+    })
+  const whyOf = (c: ConfounderExposure) => {
+    const html = renderReport(
+      base({
+        diet: { ...b.diet, trial: { ...DUCK_TRIAL, proteinSet: pset(['duck'], { complete: true }) } },
+        trial: trialBlockFixture({ startedAt: '2026-05-08', allowedSetUnavailable: false }),
+        provenance: { ...b.provenance, confounders: [c] },
+      }),
+    )
+    const r = appendixCRows(html).find((cells) => cells.some((x) => /Duck Chew/.test(x)))
+    assert.ok(r, 'the row renders')
+    return r!.join(' | ')
+  }
+  const CLEAN = /its label carries nothing the trial diet does not/
+  const UNCONFIRMED = /Not on the trial(’|&rsquo;)s list; protein content not confirmed/
+  // Name-only: some protein on file, no list read.
+  const nameOnly = whyOf(row({ eventId: 'd1', labelComplete: false }))
+  assert.match(nameOnly, UNCONFIRMED)
+  assert.doesNotMatch(nameOnly, CLEAN)
+  // A stored copy from before the field: absent is NOT complete.
+  const stored = whyOf(row({ eventId: 'd2' }))
+  assert.match(stored, UNCONFIRMED)
+  assert.doesNotMatch(stored, CLEAN)
+  // …and on the itemised path (a noted feeding is its own row, no AND-fold behind it).
+  const storedNoted = whyOf(row({ eventId: 'd5', note: 'from the neighbour' }))
+  assert.match(storedNoted, UNCONFIRMED)
+  assert.doesNotMatch(storedNoted, CLEAN)
+  // Read and complete: the clean sentence stays where the record carries it.
+  const read = whyOf(row({ eventId: 'd3', proteinSet: pset(['duck'], { complete: true }), labelComplete: true }))
+  assert.match(read, CLEAN)
+  // No protein on file at all keeps its own words.
+  const unread = whyOf(row({ eventId: 'd4', proteinSet: pset([]), primaryProtein: null, panelWasRead: false, labelComplete: false }))
+  assert.match(unread, /Not on the trial(’|&rsquo;)s list; ingredients not read/)
 })

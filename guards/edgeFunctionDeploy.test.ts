@@ -261,6 +261,82 @@ describe('the fingerprint walker itself', () => {
     const { closure } = fp('fn/index.ts');
     expect(closure.sort()).toEqual(['fn/a.ts', 'fn/b.ts', 'fn/index.ts']);
   });
+
+  // CUL-3045: render-pdf-page imports vendored `.js` glue and reads its WASM from static/.
+  it('resolves an explicit .js import and follows what it imports', () => {
+    w('fn/vendor/dep.js', 'export const d = 1;\n');
+    w('fn/vendor/glue.js', `import { d } from './dep.js';\nexport const g = d;\n`);
+    w('fn/index.ts', `import { g } from './vendor/glue.js'\nexport const x = g;`);
+    const { closure, unresolved } = fp('fn/index.ts');
+    expect(unresolved).toEqual([]);
+    expect(closure).toEqual(['fn/index.ts', 'fn/vendor/dep.js', 'fn/vendor/glue.js']);
+  });
+
+  it('counts every static/ file, by its bytes, though nothing imports it', () => {
+    w('fn/index.ts', 'export const x = 1;\n');
+    const bare = fp('fn/index.ts').fingerprint;
+    fs.mkdirSync(path.join(root, 'fn/static/sub'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'fn/static/engine.wasm'), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x0d, 0x0a]));
+    fs.writeFileSync(path.join(root, 'fn/static/sub/data.bin'), Buffer.from([1, 2, 3]));
+    const withStatic = fp('fn/index.ts');
+    expect(withStatic.closure).toEqual(['fn/index.ts', 'fn/static/engine.wasm', 'fn/static/sub/data.bin']);
+    expect(withStatic.fingerprint).not.toBe(bare);
+
+    // A byte change a text read would erase: CRLF → LF, then one invalid UTF-8 byte for another.
+    fs.writeFileSync(path.join(root, 'fn/static/engine.wasm'), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x0a]));
+    const lf = fp('fn/index.ts').fingerprint;
+    expect(lf).not.toBe(withStatic.fingerprint);
+    fs.writeFileSync(path.join(root, 'fn/static/engine.wasm'), Buffer.from([0xff, 0x61]));
+    const a = fp('fn/index.ts').fingerprint;
+    fs.writeFileSync(path.join(root, 'fn/static/engine.wasm'), Buffer.from([0xfe, 0x61]));
+    expect(fp('fn/index.ts').fingerprint).not.toBe(a);
+  });
+
+  it('leaves a function with no static/ hashed exactly as before (no fleet-wide redeploy)', () => {
+    w('fn/helper.ts', 'export const a = 1;\n');
+    w('fn/index.ts', `import { a } from './helper.ts'\nexport const x = a;`);
+    // The pre-CUL-3045 formula, written out: sha256 over sorted `<rel> sha256:<hex>` lines.
+    const crypto = require('node:crypto') as typeof import('node:crypto');
+    const h = (s: string) => 'sha256:' + crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+    const lines = ['fn/helper.ts', 'fn/index.ts'].map((rel) => `${rel} ${h(fs.readFileSync(path.join(root, rel), 'utf8'))}`);
+    expect(fp('fn/index.ts').fingerprint).toBe(h(lines.join('\n')));
+  });
+});
+
+describe('render-pdf-page ships its engines (CUL-3045)', () => {
+  it('its fingerprint covers both WASM files and the vendored glue, with nothing unresolved', () => {
+    const fp = fingerprintEntry(path.join(FUNCTIONS_DIR, 'render-pdf-page', 'index.ts'), REPO_ROOT);
+    expect(fp.unresolved).toEqual([]);
+    for (const rel of [
+      'supabase/functions/render-pdf-page/static/pdfium.wasm',
+      'supabase/functions/render-pdf-page/static/mozjpeg_enc.wasm',
+      'supabase/functions/render-pdf-page/vendor/pdfium.esm.js',
+      'supabase/functions/render-pdf-page/vendor/mozjpeg_enc.js',
+      'supabase/functions/render-pdf-page/pdfPages.ts',
+    ]) {
+      expect(fp.closure).toContain(rel);
+    }
+  });
+
+  it('a change to a static/ file changes its fingerprint', () => {
+    // A copy of the real function in a temp root, so the real tree is never written.
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'edgefp-pdf-'));
+    try {
+      const src = path.join(FUNCTIONS_DIR, 'render-pdf-page');
+      const dst = path.join(tmp, 'supabase', 'functions', 'render-pdf-page');
+      fs.cpSync(src, dst, { recursive: true });
+      const entry = path.join(dst, 'index.ts');
+      const before = fingerprintEntry(entry, tmp).fingerprint;
+      expect(before).toBe(fingerprintEntry(path.join(src, 'index.ts'), REPO_ROOT).fingerprint);
+      const wasm = path.join(dst, 'static', 'mozjpeg_enc.wasm');
+      const bytes = fs.readFileSync(wasm);
+      bytes[bytes.length - 1] ^= 0x01;
+      fs.writeFileSync(wasm, bytes);
+      expect(fingerprintEntry(entry, tmp).fingerprint).not.toBe(before);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
 
 // Characterization of the walker's documented limits — NOT aspirational. Records

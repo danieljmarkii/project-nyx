@@ -32,8 +32,8 @@
 // error — the modal closes, the owner's correction is silently discarded, and
 // nothing anywhere says so. `handleEndRegimen` failed loudly on the same row.
 // One table, one queue, one write path (PM-ruled, 2026-09-11).
-import { getDb } from './db';
-import { visitIsForPet, VetVisitLinkRefused } from './vetVisitLink';
+import { getDb, withOwnTransactionAsync } from './db';
+import { claimNewRecordLink, visitIsForPet, VetVisitLinkRefused, type NewRecordVisitLink } from './vetVisitLink';
 import { syncPendingMedications } from './sync';
 import { useSyncStore } from '../store/syncStore';
 import { uuid } from './utils';
@@ -137,20 +137,32 @@ export interface StartRegimenInput {
    *  column a same-pet check on the device and a way to clear it; it is latent only
    *  because no caller passes one yet. */
   vetVisitId?: string | null;
+  /** CUL-3037 — the course was confirmed from a visit summary's proposal (migration 130).
+   *  Written only when the visit claim LANDS: a refused claim saves the course with neither
+   *  the link nor the origin (130's CHECK: an origin never stands without its link). Under the
+   *  S4 split (CUL-3054) the engine reads it, so it is never written on a guess. */
+  visitOrigin?: 'summary_made' | null;
+  /** CUL-3037 — a course already over when it is saved (round 7 rule 1: an end day for a
+   *  past course). A DATE key like `started_at`, never before it. Absent: the course is active. */
+  endedAt?: string | null;
 }
 
 /**
  * Start a medication course. Writes ONE local row at `synced = 0` and returns its
  * id, then queues the push.
  *
- * No transaction, and the difference from `startDietTrial` is the reason: that one
- * wraps its INSERT because a trial and its allowed-food set are a single fact split
- * across a parent and N children, and a throw mid-loop leaves an active trial whose
- * partial diet mis-scores every meal. A regimen is one row. A single SQLite
- * statement is already atomic, so a transaction here would assert a guarantee it is
- * not providing.
+ * A regimen is one row, so the INSERT is atomic on its own. The transaction (CUL-3053)
+ * puts the visit claim's read and the INSERT back to back in one unit, and it waits for
+ * any transaction already open (a sync pull) instead of colliding with it
+ * (`withOwnTransactionAsync`, CUL-3057), so the save rides through a pull already open. A
+ * writer that BEGINs while this one is open still rolls it back (`lib/db.ts`). It does NOT
+ * isolate the read: expo-sqlite's transaction is not exclusive, so a visit a hydration
+ * writes outside a transaction between the read and the INSERT is not seen. The window is
+ * the two statements, and a link once written is not re-judged (`lib/visitClaim.ts`).
  */
-export async function startRegimen(input: StartRegimenInput): Promise<{ id: string }> {
+export async function startRegimen(
+  input: StartRegimenInput,
+): Promise<{ id: string; visitLink: NewRecordVisitLink | null }> {
   // CUL-945 — THE DEVICE ANSWERS FIRST. A link across pets or accounts is refused by
   // migration 067 with `23514`, which is TERMINAL, so the first push quarantines and
   // what is lost is the WHOLE PRESCRIPTION rather than the link. The owner is
@@ -166,23 +178,36 @@ export async function startRegimen(input: StartRegimenInput): Promise<{ id: stri
   // keyed from LOCAL components by the caller (B-441); these two are instants.
   const now = new Date().toISOString();
   const p = input.payload;
+  let visitLink: NewRecordVisitLink | null = null;
 
-  await db.runAsync(
-    `INSERT INTO medications
-       (id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day,
-        schedule_notes, indication, prescribed_by, started_at,
-        target_duration_days, target_duration_doses,
-        status, ended_at, notes, vet_visit_id,
-        created_at, updated_at, synced, sync_attempts, sync_error)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, NULL, ?, ?, ?, 0, 0, NULL)`,
-    [
-      id, input.petId, p.medication_item_id, p.drug_name, p.dose_amount, p.route,
-      p.doses_per_day, p.schedule_notes, p.indication, p.prescribed_by, p.started_at,
-      p.target_duration_days, p.target_duration_doses,
-      input.vetVisitId ?? null,
-      now, now,
-    ],
-  );
+  await withOwnTransactionAsync(async () => {
+    // CUL-3053 — the link is a clinical claim, so it passes D3 like every other writer of
+    // it. Refused, the course saves WITHOUT it: the owner keeps the prescription, the report
+    // stops printing it under a visit it did not come from, and the caller says why.
+    visitLink = input.vetVisitId
+      ? await claimNewRecordLink('course', input.petId, input.vetVisitId, p.started_at, input.endedAt ?? null)
+      : null;
+    const vetVisitId = visitLink?.linked ? input.vetVisitId ?? null : null;
+    const visitOrigin = vetVisitId !== null ? input.visitOrigin ?? null : null;
+    const endedAt = input.endedAt ?? null;
+    await db.runAsync(
+      `INSERT INTO medications
+         (id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day,
+          schedule_notes, indication, prescribed_by, started_at,
+          target_duration_days, target_duration_doses,
+          status, ended_at, notes, vet_visit_id, visit_origin,
+          created_at, updated_at, synced, sync_attempts, sync_error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, 0, NULL)`,
+      [
+        id, input.petId, p.medication_item_id, p.drug_name, p.dose_amount, p.route,
+        p.doses_per_day, p.schedule_notes, p.indication, p.prescribed_by, p.started_at,
+        p.target_duration_days, p.target_duration_doses,
+        endedAt === null ? 'active' : 'completed', endedAt,
+        vetVisitId, visitOrigin,
+        now, now,
+      ],
+    );
+  });
 
   notifyMedicationsChanged();
 
@@ -193,7 +218,7 @@ export async function startRegimen(input: StartRegimenInput): Promise<{ id: stri
   void surfaceOfferForValueMoment('med_course');
 
   flushMedications('regimen');
-  return { id };
+  return { id, visitLink };
 }
 
 /**

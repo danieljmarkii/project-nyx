@@ -16,7 +16,13 @@ const ROOT = join(__dirname, '..');
 type PluginEntry = string | [string, Record<string, unknown>];
 interface AppJson {
   expo: {
-    ios: { privacyManifests?: { NSPrivacyAccessedAPITypes?: AccessedApiType[] }; infoPlist?: Record<string, unknown> };
+    orientation?: string;
+    userInterfaceStyle?: string;
+    ios: {
+      privacyManifests?: { NSPrivacyAccessedAPITypes?: AccessedApiType[] };
+      infoPlist?: Record<string, unknown>;
+      userInterfaceStyle?: string;
+    };
     plugins: PluginEntry[];
   };
 }
@@ -42,6 +48,18 @@ const pluginOptions = (name: string): Record<string, unknown> | undefined => {
 
 const USER_DEFAULTS = 'NSPrivacyAccessedAPICategoryUserDefaults';
 const APP_GROUP_REASONS = ['1C8F.1', 'CA92.1'];
+
+describe('the app is portrait; only exam-room mode turns (CUL-2298)', () => {
+  // `orientation: "default"` lets the binary rotate so exam-room mode can unlock it. Without
+  // the plugin's portrait default, every iOS screen would turn with the phone: the plist mask
+  // is what holds them before any JavaScript runs (lib/screenOrientation.ts).
+  it('a rotatable binary always carries the portrait default', () => {
+    if (app.expo.orientation !== 'portrait') {
+      expect(pluginNames).toContain('expo-screen-orientation');
+      expect(pluginOptions('expo-screen-orientation')?.initialOrientation).toBe('PORTRAIT_UP');
+    }
+  });
+});
 
 describe('plugins that edit what expo-widgets wrote run after it', () => {
   const widgets = pluginNames.indexOf('expo-widgets');
@@ -84,6 +102,18 @@ describe('app.json', () => {
     expect(app.expo.ios.infoPlist?.NSPhotoLibraryAddUsageDescription).toBe(
       'Culprit saves a vet document to your photo library only when you choose Save Image.',
     );
+  });
+
+  // The app has no dark mode. On "automatic" (the scaffold's default) iOS handed every
+  // native control the phone's appearance, and after dark the date pickers drew white
+  // labels on our white sheets (CUL-2228). "light" keeps the night looking like the day
+  // (CUL-2229). The ios key wins over the top level, and expo-splash-screen writes
+  // Automatic over both whenever a dark splash is configured, at its root or under ios.
+  it('tells iOS the app is light only, and nothing writes Automatic back', () => {
+    expect(app.expo.ios.userInterfaceStyle ?? app.expo.userInterfaceStyle).toBe('light');
+    const splash = pluginOptions('expo-splash-screen') ?? {};
+    expect(splash.dark).toBeUndefined();
+    expect((splash.ios as Record<string, unknown> | undefined)?.dark).toBeUndefined();
   });
 
   it('declares no Live Activities key by hand', () => {

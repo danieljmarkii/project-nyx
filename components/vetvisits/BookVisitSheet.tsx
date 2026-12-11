@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -9,11 +10,13 @@ import {
   Switch,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colorRoles, theme } from '../../constants/theme';
 import { ChipGroup } from '../ui/ChipGroup';
+import { MultiChipGroup } from '../ui/MultiChipGroup';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { TextField } from '../ui/TextField';
 import { ThemedText } from '../ui/ThemedText';
@@ -22,8 +25,30 @@ import {
   composeScheduledAt,
   formatVisitWeekday,
   localDateKey,
+  type VisitChannel,
   type VisitPrefill,
 } from '../../lib/vetVisits';
+import {
+  CHANNEL_OPTIONS,
+  CHANNEL_QUESTION,
+  composeContactedAt,
+  contactSaveLabel,
+  contactSheetFootnote,
+  contactSheetTitle,
+  latestTimeOn,
+  whenFieldsStack,
+} from '../../lib/vetContactSheet';
+import { isRemoteChannel } from '../../lib/vetContacts';
+import { useVetContactsOn } from '../../hooks/useVetContacts';
+import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
+import { useColumnWidth, useSheetCap } from '../../hooks/useLayoutClass';
+import type { VetReminderStatus } from '../../hooks/useVetReminders';
+import {
+  describeReminderInstant,
+  upcomingReminderInstants,
+  type ReminderAppointment,
+} from '../../lib/vetReminders';
+import { RemindMeRow } from './RemindMeRow';
 
 /** Which arm of the sheet is open — the one question "Add" asks first. */
 export type VisitMode = 'booked' | 'happened';
@@ -39,6 +64,26 @@ export interface BookVisitSubmit {
   reason: string;
   /** Other pets to book the same appointment for (`booked` only). */
   alsoForPetIds: string[];
+  /** Remind me was picked (`booked` only, and only while the switch is off on this
+   *  phone). The host applies it AFTER the sheet closes (CUL-2728 T3, C-14). */
+  remindMe: boolean;
+  /** Vet contacts (CUL-2766): how the owner heard from the vet. 'in_clinic' on every path
+   *  but the past contact, which is the only place the chips exist. */
+  channel: VisitChannel;
+  /** The optional time of a past contact, a UTC instant (C-10); null = the day only, and
+   *  always null outside the past contact. */
+  contactedAt: string | null;
+}
+
+/** A saved contact, opened for *Edit* (R12). The sheet seeds from it and writes no other pet. */
+export interface VisitEditSeed {
+  channel: VisitChannel;
+  /** 'YYYY-MM-DD'. */
+  day: string;
+  contactedAt: string | null;
+  clinicName: string | null;
+  vetName: string | null;
+  reason: string | null;
 }
 
 interface Props {
@@ -54,9 +99,20 @@ interface Props {
    *  round 2 §03 frame 2). Seeded on each open like the prefill, and the owner may edit it. */
   initialReason?: string | null;
   busy?: boolean;
+  /** The vet visit reminders' switch on this phone (CUL-2728). Absent reads as loading,
+   *  which renders the row off: a pick survives the answer. */
+  reminderStatus?: VetReminderStatus;
+  /** Every live booking on the account, every pet, so the reminder line answers through
+   *  the planner's own collapse (two visits one day share one notification). */
+  liveBookings?: readonly ReminderAppointment[];
+  /** Vet contacts R12: open on a saved contact to edit it. Its chips, title and footnote
+   *  behave as on a new contact; *Also about* never shows (an edit is one pet's row). */
+  edit?: VisitEditSeed | null;
   onClose: () => void;
   onSubmit: (input: BookVisitSubmit) => void;
 }
+
+const NO_BOOKINGS: readonly ReminderAppointment[] = [];
 
 const MODE_OPTIONS = [
   { value: 'booked', label: 'Booked' },
@@ -80,10 +136,30 @@ export function BookVisitSheet({
   prefill,
   initialReason = null,
   busy = false,
+  reminderStatus = 'loading',
+  liveBookings = NO_BOOKINGS,
+  edit = null,
   onClose,
   onSubmit,
 }: Props) {
+  const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
+  // Vet contacts (CUL-2766, spec §4.2): the logging door opens on a PAST CONTACT, behind the
+  // allowlist and the opt-in. It is the happened arm's door, so the host keeps opening
+  // `happened` and the sheet decides which sheet that is; an edit is always one. The booking
+  // door never reaches it: `Add the next visit` keeps its question and shows no chips.
+  const contactsOn = useVetContactsOn();
+  const wantsPast = edit !== null || (contactsOn && initialMode === 'happened');
+  // LATCHED at open: a flag that resolves while the sheet is up (a cold start onto the
+  // `?add=happened` door) must not swap the body under the owner and wipe what they typed.
+  // The seed effect below re-latches it on each open.
+  const [past, setPast] = useState(wantsPast);
+  const columnWidth = useColumnWidth();
+  const { fontScale } = useWindowDimensions();
+  // Read only on the contact path, so the flag-off sheet never reaches the contact module.
+  const whenStacks = past && whenFieldsStack(columnWidth - 2 * theme.space3, fontScale);
+  const [channel, setChannel] = useState<VisitChannel>(edit?.channel ?? 'in_clinic');
+  const [channelTouched, setChannelTouched] = useState(false);
   const [mode, setMode] = useState<VisitMode>(initialMode);
   const [day, setDay] = useState<Date>(() => new Date());
   const [time, setTime] = useState<Date | null>(null);
@@ -93,6 +169,7 @@ export function BookVisitSheet({
   const [vetName, setVetName] = useState('');
   const [reason, setReason] = useState('');
   const [alsoFor, setAlsoFor] = useState<Set<string>>(new Set());
+  const [remindMe, setRemindMe] = useState(false);
 
   // Re-seed on each OPEN rather than on mount. The only caller today unmounts this
   // sheet between openings (`{sheetMode ? <BookVisitSheet …/> : null}`), so a
@@ -103,12 +180,34 @@ export function BookVisitSheet({
   // every render is what lets them.
   useEffect(() => {
     if (!visible) return;
+    setPast(wantsPast);
+    if (wantsPast) {
+      // A past contact seeds its own way. Day is TODAY (spec §4.2), never the last visit's
+      // "come back on" date, which is a booking's seed; an edit seeds the record as saved.
+      // Clinic and vet keep the shipped prefill (the hint says where it came from).
+      setMode('happened');
+      setChannel(edit?.channel ?? 'in_clinic');
+      setChannelTouched(false);
+      setClinicName(edit ? edit.clinicName ?? '' : prefill.clinicName ?? '');
+      setVetName(edit ? edit.vetName ?? '' : prefill.vetName ?? '');
+      setReason(edit ? edit.reason ?? '' : initialReason ?? '');
+      const editedDay = edit ? parseDayKey(edit.day) : null;
+      setDay(editedDay ?? new Date());
+      const editedTime = edit?.contactedAt ? new Date(edit.contactedAt) : null;
+      setTime(editedTime && !Number.isNaN(editedTime.getTime()) ? editedTime : null);
+      setAlsoFor(new Set());
+      setRemindMe(false);
+      setShowDayPicker(false);
+      setShowTimePicker(false);
+      return;
+    }
     setMode(initialMode);
     setClinicName(prefill.clinicName ?? '');
     setVetName(prefill.vetName ?? '');
     setReason(initialReason ?? '');
     setTime(null);
     setAlsoFor(new Set());
+    setRemindMe(false);
     setShowDayPicker(false);
     setShowTimePicker(false);
     // The last visit's own "come back on" date seeds the day, but ONLY on the arm
@@ -129,10 +228,30 @@ export function BookVisitSheet({
     const seeded = prefill.suggestedDate ? parseDayKey(prefill.suggestedDate) : null;
     const today = new Date();
     setDay(seeded && isLegalForMode(seeded, initialMode, today) ? seeded : today);
-  }, [visible, initialMode, prefill.clinicName, prefill.vetName, prefill.suggestedDate, initialReason]);
+    // `edit` is read through its fields so a host that rebuilds the seed object each render
+    // does not wipe what the owner typed; the flag (`wantsPast`) is read at open only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    visible, initialMode, prefill.clinicName, prefill.vetName, prefill.suggestedDate, initialReason,
+    edit?.channel, edit?.day, edit?.contactedAt, edit?.clinicName, edit?.vetName, edit?.reason,
+  ]);
 
   const dayLabel = useMemo(() => formatVisitWeekday(localDateKey(day)), [day]);
   const isBooked = mode === 'booked';
+
+  // When the owner will be reminded about this booking, said from now (D2), answered by
+  // the planner over every live booking: never a time the schedule would skip or move.
+  // Computed each render, not memoised, so a sheet left open past 6pm or 8am drops the
+  // reminder that has gone.
+  const reminderTimes = isBooked
+    ? (() => {
+        const now = new Date();
+        return upcomingReminderInstants(composeScheduledAt(day, time), now, liveBookings).map((at) =>
+          describeReminderInstant(at, now),
+        );
+      })()
+    : [];
+  const remindMeApplies = reminderStatus === 'off' || reminderStatus === 'loading';
 
   /**
    * Flip the arm, and bring the date with it.
@@ -180,7 +299,26 @@ export function BookVisitSheet({
   function toggleTimePicker() {
     const opening = !showTimePicker;
     setShowTimePicker(opening);
-    if (opening && Platform.OS === 'ios' && !time) setTime(defaultTimeOfDay(day));
+    if (opening && Platform.OS === 'ios' && !time) setTime(timeSeed(day));
+  }
+
+  // The wheel's seed. A past contact never seeds a time still to come: before 9am today the
+  // clinic-morning seed would be a future instant, so it opens on now instead.
+  function timeSeed(d: Date): Date {
+    const seed = defaultTimeOfDay(d);
+    if (!past) return seed;
+    const latest = latestTimeOn(d);
+    return latest && seed.getTime() > latest.getTime() ? latest : seed;
+  }
+
+  // An edit that left Day and Time as they opened keeps the stored instant exactly. Re-composing
+  // it would re-read the saved instant in THIS phone's zone and could move it by up to a day
+  // (a call saved in New York, re-channelled in London); only the owner's own change moves it.
+  function editKeepsInstant(): boolean {
+    if (!edit) return false;
+    const opened = edit.contactedAt ? new Date(edit.contactedAt).getTime() : null;
+    const now = time ? time.getTime() : null;
+    return localDateKey(day) === edit.day && opened === now;
   }
 
   function clearTime() {
@@ -190,6 +328,24 @@ export function BookVisitSheet({
 
   function submit() {
     const key = localDateKey(day);
+    if (past) {
+      onSubmit({
+        mode: 'happened',
+        day: key,
+        scheduledAt: null,
+        clinicName,
+        vetName,
+        reason,
+        // Also about is a remote contact's (spec §0.3: one call about both cats). An exam is
+        // per animal: logging one for a pet nobody examined would move THAT pet's report
+        // window, so At the clinic writes the record's pet alone, as the shipped arm did.
+        alsoForPetIds: !edit && isRemoteChannel(channel) ? otherPets.filter((p) => alsoFor.has(p.id)).map((p) => p.id) : [],
+        remindMe: false,
+        channel,
+        contactedAt: editKeepsInstant() ? edit!.contactedAt : composeContactedAt(day, time),
+      });
+      return;
+    }
     onSubmit({
       mode,
       day: key,
@@ -201,22 +357,91 @@ export function BookVisitSheet({
       vetName,
       reason,
       alsoForPetIds: isBooked ? [...alsoFor] : [],
+      remindMe: isBooked && remindMe && remindMeApplies,
+      channel: 'in_clinic',
+      contactedAt: null,
     });
   }
 
+  // The past contact's words follow the chip (spec §4.2's table). Computed only on that
+  // path, so the flag-off sheet never reaches the contact module.
+  const alsoNames = past && !edit && isRemoteChannel(channel)
+    ? otherPets.filter((p) => alsoFor.has(p.id)).map((p) => p.name)
+    : [];
+  const pastTitle = past ? contactSheetTitle(channel) : null;
+  // A chip tap retitles the sheet; VoiceOver hears it (C-44). Not on open: the title is
+  // read as the sheet's first element then.
+  useLiveRegionAnnouncement(past && channelTouched ? pastTitle : null, channel);
+
+  // A past contact holds its sheet while the write is in flight, so a failure lands on the
+  // fields it failed with (mock B4) rather than on an alert over nothing. Flag off: as shipped.
+  function closeUnlessSaving() {
+    if (past && busy) return;
+    onClose();
+  }
+
+  function toggleAlso(petId: string) {
+    setAlsoFor((prev) => {
+      const out = new Set(prev);
+      if (out.has(petId)) out.delete(petId);
+      else out.add(petId);
+      return out;
+    });
+  }
+
+  const whereBlock = (
+    <>
+      <SectionLabel label="Where" style={styles.label} />
+      <TextField
+        value={clinicName}
+        onChangeText={setClinicName}
+        placeholder="Clinic"
+        accessibilityLabel="Clinic"
+      />
+      <TextField
+        value={vetName}
+        onChangeText={setVetName}
+        placeholder="Vet"
+        accessibilityLabel="Vet"
+        containerStyle={styles.stackedField}
+      />
+      {prefill.clinicName || prefill.vetName ? (
+        <ThemedText style={styles.hint}>From the last visit — change it if it moved.</ThemedText>
+      ) : null}
+    </>
+  );
+
+  const aboutBlock = (
+    <>
+      <SectionLabel label="What it was about" style={styles.label} />
+      <TextField
+        value={reason}
+        onChangeText={setReason}
+        placeholder="Optional"
+        accessibilityLabel="What it was about"
+      />
+    </>
+  );
+
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={closeUnlessSaving}>
       <KeyboardAvoidingView
         style={styles.backdrop}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close" />
+        <Pressable style={styles.scrim} onPress={closeUnlessSaving} accessibilityLabel="Close" />
         <View
-          style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+          style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
           accessibilityViewIsModal
         >
           <View style={styles.grabber} />
-          <ThemedText style={styles.title}>{isBooked ? 'Next visit' : 'A visit that happened'}</ThemedText>
+          <ThemedText
+            style={styles.title}
+            accessibilityRole={past ? 'header' : undefined}
+            accessibilityLiveRegion={past ? 'polite' : undefined}
+          >
+            {past ? pastTitle : isBooked ? 'Next visit' : 'A visit that happened'}
+          </ThemedText>
           <ThemedText style={styles.subtitle}>For {petName}</ThemedText>
 
           <ScrollView
@@ -224,6 +449,149 @@ export function BookVisitSheet({
             contentContainerStyle={styles.scrollInner}
             keyboardShouldPersistTaps="handled"
           >
+            {past ? (
+              <>
+                {/* No "Has this visit happened?": from the logging door it has (the owner
+                    review, §0.2). The one question is how the owner heard. */}
+                {/* The chips are entry (CUL-2830): a phone whose switch is off edits a call's day,
+                    time and words, never its channel. The title still names the record. */}
+                {contactsOn ? (
+                  <>
+                    <SectionLabel label={CHANNEL_QUESTION} style={styles.firstLabel} />
+                    <ChipGroup
+                      options={CHANNEL_OPTIONS.map((o) => ({ value: o.value, label: o.label, accessibilityLabel: o.spoken }))}
+                      value={channel}
+                      onChange={(next) => {
+                        if (!next) return;
+                        setChannel(next as VisitChannel);
+                        setChannelTouched(true);
+                      }}
+                      // Required: one of the four is always true.
+                      allowDeselect={false}
+                      accessibilityLabel={CHANNEL_QUESTION}
+                      style={styles.modes}
+                    />
+                  </>
+                ) : null}
+
+                {/* Day and Time side by side; they stack when the column is narrow or the
+                    text is large (mock B5, B6), never truncate. */}
+                <View style={whenStacks ? undefined : styles.whenRow}>
+                  <View style={whenStacks ? undefined : styles.whenCell}>
+                    <SectionLabel label="Day" style={styles.label} />
+                    <TouchableOpacity
+                      style={styles.value}
+                      onPress={() => setShowDayPicker((v) => !v)}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Day, ${pastDayLabel(day)}`}
+                      accessibilityHint="Opens a date picker"
+                    >
+                      <ThemedText style={styles.valueText}>{pastDayLabel(day)}</ThemedText>
+                    </TouchableOpacity>
+                  </View>
+                  <View style={whenStacks ? undefined : styles.whenCell}>
+                    <SectionLabel label="Time" style={styles.label} />
+                    <View style={styles.timeRow}>
+                      <TouchableOpacity
+                        style={[styles.value, styles.timeValue]}
+                        onPress={toggleTimePicker}
+                        activeOpacity={0.7}
+                        accessibilityRole="button"
+                        accessibilityLabel={time ? `Time, ${formatTime(time)}` : 'Time, not set'}
+                        accessibilityHint="Opens a time picker"
+                      >
+                        <ThemedText style={time ? styles.valueText : styles.valuePlaceholder}>
+                          {time ? formatTime(time) : 'Optional'}
+                        </ThemedText>
+                      </TouchableOpacity>
+                      {time ? (
+                        <TouchableOpacity
+                          onPress={clearTime}
+                          style={styles.clearTime}
+                          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                          accessibilityRole="button"
+                          accessibilityLabel="Clear the time"
+                        >
+                          <ThemedText style={styles.clearTimeText}>Clear</ThemedText>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  </View>
+                </View>
+                {showDayPicker && (
+                  <DateTimePicker
+                    value={day}
+                    mode="date"
+                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                    themeVariant="light"
+                    accentColor={colorRoles.action.onLight}
+                    // A contact that happened is today or earlier, like a logged visit.
+                    maximumDate={new Date()}
+                    onChange={(_, picked) => {
+                      if (Platform.OS !== 'ios') setShowDayPicker(false);
+                      if (picked) setDay(picked);
+                    }}
+                  />
+                )}
+                {showTimePicker && (
+                  <DateTimePicker
+                    value={time ?? timeSeed(day)}
+                    mode="time"
+                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                    themeVariant="light"
+                    accentColor={colorRoles.action.onLight}
+                    // On today, nothing later than now (a contact that happened); the save
+                    // clamps too, for a day moved back to today under a set time.
+                    maximumDate={latestTimeOn(day)}
+                    onChange={(_, picked) => {
+                      if (Platform.OS !== 'ios') setShowTimePicker(false);
+                      if (picked) setTime(picked);
+                    }}
+                  />
+                )}
+
+                {/* At the clinic keeps the shipped order, Where then what it was about (B3);
+                    on a remote contact what it was about leads and Where is optional
+                    context beneath it (B1). */}
+                {isRemoteChannel(channel) ? (
+                  <>
+                    {aboutBlock}
+                    {whereBlock}
+                  </>
+                ) : (
+                  <>
+                    {whereBlock}
+                    {aboutBlock}
+                  </>
+                )}
+
+                {/* Also about (Sam, §0.2): one call about both cats writes one INDEPENDENT
+                    row per pet. Multi-pet homes only, remote contacts only, never on an
+                    edit. Chips, not the booking door's switches, which keep their wording. */}
+                {!edit && isRemoteChannel(channel) && otherPets.length > 0 ? (
+                  <>
+                    <SectionLabel label="Also about" style={styles.label} />
+                    <MultiChipGroup
+                      options={otherPets.map((p) => ({ value: p.id, label: p.name }))}
+                      values={[...alsoFor]}
+                      onToggle={toggleAlso}
+                      accessibilityLabel="Also about"
+                    />
+                  </>
+                ) : null}
+
+                <PrimaryButton
+                  label={contactSaveLabel(channel, petName, alsoNames)}
+                  onPress={submit}
+                  loading={busy}
+                  style={styles.submit}
+                />
+                {/* Never cut (mock B6): it carries "No exam". */}
+                <ThemedText style={styles.footnote}>{contactSheetFootnote(channel, petName)}</ThemedText>
+              </>
+            ) : (
+            <>
             {/* The question is ASKED, out loud. The first draft rendered the two
                 chips bare, with the question only in `accessibilityLabel` — which
                 made it the one control on the sheet with no visible label while
@@ -258,6 +626,8 @@ export function BookVisitSheet({
                 value={day}
                 mode="date"
                 display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                themeVariant="light"
+                accentColor={colorRoles.action.onLight}
                 // A booking is in the future, a logged visit is in the past. The
                 // bound is the honest one for each arm rather than one shared
                 // compromise that lets an owner book last Tuesday.
@@ -306,6 +676,8 @@ export function BookVisitSheet({
                     value={time ?? defaultTimeOfDay(day)}
                     mode="time"
                     display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                    themeVariant="light"
+                    accentColor={colorRoles.action.onLight}
                     onChange={(_, picked) => {
                       if (Platform.OS !== 'ios') setShowTimePicker(false);
                       if (picked) setTime(picked);
@@ -381,6 +753,19 @@ export function BookVisitSheet({
               </View>
             ) : null}
 
+            {isBooked ? (
+              <RemindMeRow
+                status={reminderStatus}
+                picked={remindMe}
+                onToggle={() => setRemindMe((v) => !v)}
+                onOpenSettings={() => {
+                  Linking.openSettings().catch((e) => console.warn('[book visit] open settings failed:', e));
+                }}
+                times={reminderTimes}
+                onePet={otherPets.length === 0}
+              />
+            ) : null}
+
             <PrimaryButton
               label={isBooked ? 'Add the appointment' : `Save ${petName}’s visit`}
               onPress={submit}
@@ -409,12 +794,17 @@ export function BookVisitSheet({
                 The `happened` half is unchanged — true then, true now, and the one
                 consequence of this save the owner cannot see: a logged visit moves
                 the vet report's window. Never "from today" — the report's rung 1 is
-                strictly before today (§4.1 D2, AC 9). */}
+                strictly before today (§4.1 D2, AC 9).
+
+                "No reminder yet" left with CUL-2728: Remind me sits just above, and it
+                says exactly what a reminder will be, so the footnote no longer has to. */}
             <ThemedText style={styles.footnote}>
               {isBooked
-                ? 'Shows on Home five days before. No reminder yet.'
+                ? 'Shows on Home five days before.'
                 : 'Your next vet report starts from this visit.'}
             </ThemedText>
+            </>
+            )}
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
@@ -448,6 +838,12 @@ function parseDayKey(key: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
   if (!m) return null;
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+/** The past contact's Day value: "Today" for today (spec §4.2), else the shipped weekday. */
+function pastDayLabel(day: Date): string {
+  const key = localDateKey(day);
+  return key === localDateKey(new Date()) ? 'Today' : formatVisitWeekday(key);
 }
 
 /** Where the time spinner opens when no time has been chosen: a clinic morning. */
@@ -545,6 +941,16 @@ const styles = StyleSheet.create({
   },
   timeValue: {
     flex: 1,
+  },
+  // Day and Time side by side where both read whole (`whenFieldsStack` decides, from the
+  // column and the text size); stacked otherwise.
+  whenRow: {
+    flexDirection: 'row',
+    columnGap: theme.space2,
+  },
+  whenCell: {
+    flex: 1,
+    minWidth: 0,
   },
   clearTime: {
     minHeight: 44,

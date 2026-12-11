@@ -2,6 +2,7 @@ import { visibleFindings } from './signalVisible';
 import { countedAnotherTrial, signalTrialWindowFor, type SignalTrialAnchor } from './signalTrialAnchor';
 import { signalTitle } from './signalTitle';
 import { isStoodDown } from './signalCopy';
+import { FLOOR_ASK } from './incidentAskWords';
 import { careContextLinesOf } from './careContext';
 import {
   splitPastCourses,
@@ -93,6 +94,25 @@ export interface WorthRaisingRow {
    * Absent on every other row, and where `trialScreen` is null (the strip's header + line).
    */
   recheck?: TrialRecheck;
+  /**
+   * The row is the last build's, kept because the read behind it did not answer this time
+   * (CUL-2952; `lib/worthRaisingCarry.ts`). Its `sourceLabel` says so. Never set by a build.
+   */
+  fromBefore?: boolean;
+  /**
+   * The cached finding a Signal row quotes, so a row CARRIED past a read that did not answer
+   * can still be re-timed on the clock (CUL-2954; `lib/worthRaisingCarry.ts`): an intake
+   * card's softer ask becomes the floor at 24 hours whether or not the Signal answered.
+   * Absent on every other row. Never drawn.
+   */
+  finding?: SignalFinding;
+  /**
+   * CUL-2965 (adversarial pass 1, B1): a device intake row's sentence WITH the floor's ask, for
+   * a pet that is not a dog. Used only when the row is CARRIED past a device read that did not
+   * answer (`lib/worthRaisingCarry.ts`): then nobody can say the cat ate well since, and an
+   * unchecked floor counts as met. Absent for a dog and for a Signal row.
+   */
+  floorIfUnread?: string;
 }
 
 export interface WorthRaising {
@@ -113,6 +133,12 @@ export interface WorthRaising {
    * quiet record: a cat whose eating nobody checked is not a calm one.
    */
   intakeUnavailable: boolean;
+  /**
+   * The next instant this build's Signal rows would be worded differently on the clock alone
+   * (an intake card reaching the floor, a stood-down line expiring), or null when none moves
+   * (CUL-2954; `lib/visitClock.ts`). A page left open rebuilds then. Set by the build only.
+   */
+  changesAtMs?: number | null;
 }
 
 /** Jordan: "never more than four." Governs the optional rows; safety sits above it. */
@@ -218,6 +244,33 @@ export interface LocalIntakeDecline {
   trigger: IntakeDeclineTrigger | null;
   refusedFoodLabel: string | null;
   headline: string;
+  /** CUL-2424: the detector's refusal fact on a `consecutive_low`; part of its identity. */
+  allRefused?: boolean;
+  /**
+   * CUL-2965: the floor's ask for this decline (`lib/getReadyIntake.ts`), set when the device's
+   * own check meets it for any species but a dog. `null` is checked and not met; ABSENT is
+   * never checked (the trial input's copy of a flag carries no 24-hour fact). Not part of the
+   * decline's identity: two reads of one decline are one decline, floored or not.
+   */
+  floor?: IntakeDeclineFloor | null;
+  /** The floor's sentence as if the check had met it, for a pet that is not a dog: what a
+   *  carried row says once its read stops answering (`WorthRaisingRow.floorIfUnread`). */
+  floorIfUnread?: string;
+  /**
+   * CUL-2971: the row's sentence where the floor is checked and not met, or the pet is a dog:
+   * the decline's own fact, then the ask Home's card gives the same decline (`lib/getReadyIntake.ts`).
+   * Absent for an unknown decline on any species but a dog (CUL-2982), and wherever `floor` is set.
+   */
+  belowFloor?: string;
+}
+
+/** The floor's words for one device decline (CUL-2965). Composed in `lib/getReadyIntake.ts`
+ *  from `FLOOR_ASK` and `NO_GOOD_MEAL_CLAUSE`, never written here. */
+export interface IntakeDeclineFloor {
+  /** The row's sentence: the decline's own fact, then the ask. */
+  sentence: string;
+  /** Added to a Signal row stating the SAME decline without the ask (`mergeIntake`). */
+  signalTail: string;
 }
 
 /**
@@ -265,6 +318,7 @@ export function getReadyIntakeDeclines(
 function sameLocalDecline(a: LocalIntakeDecline, b: LocalIntakeDecline): boolean {
   if (a.trigger === null || b.trigger === null) return a.headline === b.headline;
   if (a.trigger !== b.trigger) return false;
+  if (a.trigger === 'consecutive_low') return (a.allRefused === true) === (b.allRefused === true);
   if (a.trigger !== 'refused_normal_food') return true;
   return (a.refusedFoodLabel ?? '').trim().toLowerCase() === (b.refusedFoodLabel ?? '').trim().toLowerCase();
 }
@@ -282,10 +336,12 @@ function sameLocalDecline(a: LocalIntakeDecline, b: LocalIntakeDecline): boolean
  * rows swap places between one opening and the next (the CUL-950 panel, 2026-09-22).
  */
 export const INTAKE_TRIGGER_ORDER: Readonly<Record<IntakeDeclineTrigger, number>> = {
-  refused_normal_food: 0,
-  consecutive_low: 1,
+  // The sustained-refusal floor leads, as in the engine: no meal eaten well in three days.
+  sustained_refusal: 0,
+  refused_normal_food: 1,
+  consecutive_low: 2,
   // I5 (PR-30s): the server-only trigger. The device never holds it, so no local row ranks here.
-  refused_then_vomited: 2,
+  refused_then_vomited: 3,
 };
 
 export function buildWorthRaising(input: WorthRaisingInput): WorthRaising {
@@ -455,6 +511,7 @@ function buildSignalRows(input: WorthRaisingInput): SignalEntry[] {
         source: 'signal' as const,
         sourceLabel: 'from the Signal',
         isSafety: f.finding.priorityClass === 'safety',
+        finding: f.finding,
       },
     }));
 }
@@ -536,13 +593,23 @@ function mergeIntake(
   const signalIntake = signalSafety.flatMap((s) =>
     s.finding.type === 'intake_decline' ? [s.finding] : [],
   );
+  // CUL-2965: a device decline dropped because the Signal states it still owns its floor. The
+  // Signal's sentence is the cache's, written at the engine's last run; the device's check is
+  // now. So a Signal row stating a decline the device has floored, and not already asking for
+  // the call, takes the floor's words after its own. Only ever adds the ask.
+  const firmed = signalSafety.map((s) => {
+    const finding = s.finding;
+    if (finding.type !== 'intake_decline' || carriesFloorAsk(s.row.text)) return s;
+    const floor = local.find((l) => l.floor && sameDecline(l, finding))?.floor;
+    return floor ? { ...s, row: { ...s.row, text: `${s.row.text.trimEnd()}${floor.signalTail}` } } : s;
+  });
   const survivors = local
     .filter((l) => !signalIntake.some((f) => sameDecline(l, f)))
     .map((l) => ({ row: intakeRow(l), rank: intakeRank(l.trigger) }))
     // Stable, so two device rows of one rank keep the detector's order.
     .sort((a, b) => a.rank - b.rank);
 
-  const placed: { row: WorthRaisingRow; rank: number | null }[] = signalSafety.map((s) => ({
+  const placed: { row: WorthRaisingRow; rank: number | null }[] = firmed.map((s) => ({
     row: s.row,
     rank: s.finding.type === 'intake_decline' ? intakeRank(s.finding.trigger) : null,
   }));
@@ -565,6 +632,11 @@ function mergeIntake(
   return placed.map((p) => p.row);
 }
 
+/** Whether a sentence already asks for the call today, in the floor's words (any case). */
+function carriesFloorAsk(text: string): boolean {
+  return text.toLowerCase().includes(FLOOR_ASK.inline);
+}
+
 /** An unknown decline leads its run: it is the one whose place nothing can argue. */
 function intakeRank(trigger: IntakeDeclineTrigger | null): number {
   return trigger === null ? -1 : INTAKE_TRIGGER_ORDER[trigger];
@@ -579,9 +651,12 @@ function intakeRank(trigger: IntakeDeclineTrigger | null): number {
  *   • A different trigger is a different fact. "Ate less than usual today" and
  *     "turned down Chicken Pâté" are two things to tell a vet, and the server itself
  *     emits them as two rows when both fire.
- *   • `consecutive_low` is identified by its trigger alone. Its day count is the
- *     species constant on both sides (`daysBelowBaseline`: cat 1, dog 2), so two
- *     `consecutive_low`s for one pet cannot disagree about anything.
+ *   • `consecutive_low` is identified by its trigger AND its refusal fact (CUL-2424).
+ *     Its day count is the species constant on both sides (`daysBelowBaseline`: cat 1,
+ *     dog 2), but a day of nothing but refusals is not a dip: a device "refused every
+ *     meal you rated" is never dropped under a Signal "eaten less than usual" (a stale
+ *     cache, or one written before the fact existed, which reads as not refused). A
+ *     mismatch either way prints both rows; the failure is an extra row.
  *   • A refusal is identified by its FOOD as well. Two normally-eaten foods refused
  *     on consecutive days is the move from aversion to anorexia — the history
  *     Dr. Chen said she most needs — and a trigger-only match read the vet the
@@ -605,7 +680,10 @@ function intakeRank(trigger: IntakeDeclineTrigger | null): number {
  */
 function sameDecline(local: LocalIntakeDecline, signal: IntakeDeclineFinding): boolean {
   if (local.trigger === null || local.trigger !== signal.trigger) return false;
-  if (local.trigger === 'consecutive_low') return true;
+  // The sustained-refusal floor, like consecutive-low, is one per pet: its counts move with the
+  // clock on both sides, so the trigger alone identifies it.
+  if (local.trigger === 'consecutive_low') return (local.allRefused === true) === (signal.allRefused === true);
+  if (local.trigger === 'sustained_refusal') return true;
   if (local.refusedFoodLabel === null) return true;
   return (
     signal.refusedFoodLabel != null &&
@@ -637,7 +715,10 @@ function foldLabel(label: string): string {
  *
  * One row per decline the device holds that the Signal is not already stating
  * (`mergeIntake`). `isSafety: true` and above the cap, like any other safety row.
- * Quoted verbatim from the sentence `declineHeadline` composed for that flag.
+ * Quoted verbatim from the sentence `declineHeadline` composed for that flag, with the
+ * floor's ask after it when the device's own check meets the floor (CUL-2965), and below the
+ * floor the ask Home's card gives that decline (CUL-2971): this row has no card beside it to
+ * supply the "call your vet" half, so it says it itself.
  */
 function intakeRow(decline: LocalIntakeDecline): WorthRaisingRow {
   return {
@@ -647,8 +728,8 @@ function intakeRow(decline: LocalIntakeDecline): WorthRaisingRow {
     id:
       decline.trigger === null
         ? `intake-decline-${decline.headline}`
-        : `intake-${decline.trigger}${decline.refusedFoodLabel === null ? '' : `-${decline.refusedFoodLabel.trim().toLowerCase()}`}`,
-    text: decline.headline,
+        : `intake-${decline.trigger}${decline.allRefused === true ? '-refused' : ''}${decline.refusedFoodLabel === null ? '' : `-${decline.refusedFoodLabel.trim().toLowerCase()}`}`,
+    text: decline.floor?.sentence ?? decline.belowFloor ?? decline.headline,
     detail: null,
     source: 'intake',
     // Was "from this device's record", which carried an IMPLEMENTATION fact — this
@@ -660,6 +741,7 @@ function intakeRow(decline: LocalIntakeDecline): WorthRaisingRow {
     // and identical to its siblings, because the owner meets one record.
     sourceLabel: 'from the record',
     isSafety: true,
+    ...(decline.floorIfUnread ? { floorIfUnread: decline.floorIfUnread } : {}),
   };
 }
 

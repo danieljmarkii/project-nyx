@@ -55,7 +55,7 @@ jest.mock('../../lib/haptics', () => ({
 }));
 
 import { act, fireEvent, render, within } from '@testing-library/react-native';
-import { Animated, LayoutAnimation, StyleSheet } from 'react-native';
+import { Animated, LayoutAnimation, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { NamedCompletionCard } from './NamedCompletionCard';
 import { useMomentStore } from '../../store/momentStore';
 import { usePetStore } from '../../store/petStore';
@@ -70,6 +70,20 @@ import { useReducedMotionStore } from '../../store/reducedMotionStore';
 import { COMPLETION_MOTION } from '../motion/completionMotion';
 import { FOLD_MOTION } from '../motion/foldMotion';
 import { REMOVED_DURATION_MS } from '../../store/momentStore';
+
+
+// jest-expo's default window is 750pt, which is regular width: pinned to a phone, with each
+// regular case stating its own (CUL-2267).
+// The edge iOS reports for its vertical bar: null wherever its bars lie flat.
+const mockBarEdge = jest.fn<'leading' | 'trailing' | null, []>(() => null);
+jest.mock('expo-status-bar', () => ({ useVerticalBarEdgeIOS: () => mockBarEdge() }));
+
+let mockWindowWidth = 390;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({ width: mockWindowWidth, height: 844, scale: 3, fontScale: 1 }),
+}));
+
 
 // Minimal structural stand-in for react-test-renderer's ReactTestInstance:
 // @types/react-test-renderer is not a dependency here, and three style predicates
@@ -240,7 +254,7 @@ describe('NamedCompletionCard — where it sits (CUL-802)', () => {
    *  inset gutter (which only the card wrapper has) is what tells them apart. */
   function wrapperStyle(view: ReturnType<typeof render>) {
     const nodes = view.UNSAFE_root.findAll((n: StyledNode) => {
-      const st = StyleSheet.flatten(n.props?.style) as
+      const st = StyleSheet.flatten(n.props?.style as StyleProp<ViewStyle>) as
         { position?: string; bottom?: number; left?: number } | undefined;
       return st?.position === 'absolute'
         && typeof st?.bottom === 'number'
@@ -250,7 +264,7 @@ describe('NamedCompletionCard — where it sits (CUL-802)', () => {
     // (the file's existing scrim predicate takes [0] for the same reason); assert
     // they agree so this never silently reads a different node's geometry.
     const bottoms = nodes.map(
-      (n: StyledNode) => (StyleSheet.flatten(n.props.style) as { bottom: number }).bottom,
+      (n: StyledNode) => (StyleSheet.flatten(n.props.style as StyleProp<ViewStyle>) as { bottom: number }).bottom,
     );
     expect(new Set(bottoms).size).toBe(1);
     return StyleSheet.flatten(nodes[0].props.style) as { bottom: number };
@@ -282,6 +296,44 @@ describe('NamedCompletionCard — where it sits (CUL-802)', () => {
     const view = render(<NamedCompletionCard />);
     seed();
     expect(wrapperStyle(view).bottom).toBe(80 + 64);
+  });
+
+  // CUL-2267, CUL-2703 — where the bar is a rail in the system strip there is no bottom bar
+  // and the + stands in the rail: the card sits at the bottom inset, held to the column,
+  // which is already clear of the rail on a tab and a pushed screen alike.
+  it('the unfolded Duo on its side: at the bottom inset, in the column, never over the rail', () => {
+    mockWindowWidth = 951;
+    mockBarEdge.mockReturnValue('trailing');
+    mockPathname = '/history';
+    try {
+      const view = render(<NamedCompletionCard />);
+      seed();
+      const node = view.UNSAFE_root.findAll((n: StyledNode) => {
+        const st = StyleSheet.flatten(n.props?.style as StyleProp<ViewStyle>) as { zIndex?: number; position?: string } | undefined;
+        return st?.position === 'absolute' && st?.zIndex === 50;
+      })[0];
+      const st = StyleSheet.flatten(node.props.style as StyleProp<ViewStyle>) as { bottom: number; left: number; right: number };
+      // No safe-area provider here, so the bottom inset reads 0.
+      expect(st.bottom).toBe(theme.space2);
+      expect(st.left).toBe(theme.space2);
+      expect(st.right).toBe(theme.space2);
+    } finally {
+      mockWindowWidth = 390;
+      mockBarEdge.mockReturnValue(null);
+    }
+  });
+
+  // D2 = A: unfolded and upright the bar is along the bottom, so the berth that clears it
+  // stands, as on a phone.
+  it('the unfolded Duo upright keeps the tabs berth: the bottom bar is there', () => {
+    mockWindowWidth = 669;
+    try {
+      const view = render(<NamedCompletionCard />);
+      seed();
+      expect(wrapperStyle(view).bottom).toBe(80 + 64);
+    } finally {
+      mockWindowWidth = 390;
+    }
   });
 });
 
@@ -361,7 +413,7 @@ describe('NamedCompletionCard — the ground', () => {
     const view = render(<NamedCompletionCard />);
     seed();
     const scrims = view.UNSAFE_root.findAll((n: StyledNode) => {
-      const s = StyleSheet.flatten(n.props?.style) as { backgroundColor?: string } | undefined;
+      const s = StyleSheet.flatten(n.props?.style as StyleProp<ViewStyle>) as { backgroundColor?: string } | undefined;
       return s?.backgroundColor === theme.colorScrim;
     });
     expect(scrims.length).toBeGreaterThan(0);
@@ -379,7 +431,7 @@ describe('NamedCompletionCard — the ground', () => {
     const view = render(<NamedCompletionCard />);
     seed();
     const flat = (n: StyledNode) =>
-      StyleSheet.flatten(n.props?.style) as
+      StyleSheet.flatten(n.props?.style as StyleProp<ViewStyle>) as
         | { backgroundColor?: string; shadowColor?: string; position?: string; top?: number; bottom?: number }
         | undefined;
     const grounds = shadowedGrounds(view.UNSAFE_root);

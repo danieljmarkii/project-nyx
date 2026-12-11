@@ -588,7 +588,11 @@ Deno.test('the strip reconciles each drawn word to ITS OWN span, and says which 
   assert.ok(!/of these <span class="num">28<\/span>/.test(html), 'never a calendar denominator')
   // `hiding`'s head word for a DOG is "Keeping away" (the cat's is "Hiding") — the label
   // is the species' own, resolved through the closed vocabulary, never the key.
-  assert.ok(/Keeping away fall[s]? entirely before this span/.test(html), 'a zero is said in words, never as "0"')
+  // CUL-2444: absence over answered days is said as that, never as "falls entirely before this
+  // span", which read as "it stopped".
+  assert.ok(/Keeping away: marked before this span, on none of the <span class="num">\d+<\/span> days? answered in it/.test(html), 'a zero is said in words, never as "0"')
+  assert.ok(!/entirely before this span/.test(html), 'the old wording, which read as a stop, is gone')
+  assert.ok(/day[s]? not answered say nothing either way/.test(html), 'and the unanswered days are named as unknown, not as clear')
   assert.ok(!/Keeping away on <span class="num">0<\/span>/.test(html), 'never a bare zero beside a word')
 })
 
@@ -946,4 +950,15 @@ Deno.test('a window with no look renders no Noticed anything — no empty state,
 Deno.test('a look OUTSIDE the window does not make a block', () => {
   const n = buildNoticed(params({ rows: [look({ day: '2026-07-04' })] }))
   assert.equal(n, null)
+})
+
+Deno.test('CUL-2718 — "no symptom entry was logged" beside daily looks says the looks are not in that count', () => {
+  // Adversarial pass 1 (QUIET): a look marked *subdued* is not a symptom event, so the headline's
+  // absence would otherwise stand over a record in which the owner did report something.
+  const withLook = renderWithLooks([look({ day: '2026-09-12', words: ['subdued'] })])
+  assert.ok(
+    withLook.includes('<b>No symptom entry was logged in this window</b>: an absence in the record, not a finding that there were none. The owner&rsquo;s daily looks are reported separately and are not in it.'),
+    'the looks are named beside the absence',
+  )
+  assert.ok(!renderWithLooks([]).includes('daily looks are reported separately'), 'no looks, no clause')
 })

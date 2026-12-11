@@ -10,30 +10,32 @@ import {
   AppointmentEditBody,
   type AppointmentEditFields,
 } from '../../components/vetvisits/AppointmentEditBody';
+import { vetPageHref } from '../../lib/visitPageDoors';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { syncPendingVetAppointments } from '../../lib/sync';
 import {
   appointmentEditScopeNote,
   appointmentPrepNote,
+  cancelledSnackCopy,
   cancelVetAppointment,
   composeScheduledAt,
   decomposeScheduledAt,
-  readAppointmentById,
   readEditableAppointment,
-  removeAppointmentCopy,
+  restoreVetAppointment,
   updateAppointmentDetails,
   type AppointmentDetail,
 } from '../../lib/vetVisits';
+import { useSnackbarStore } from '../../store/snackbarStore';
 
 // Changing a booked appointment (CUL-952; mock E4).
 //
-// The screen the app has been pointing at nothing for: `GetReadyHeader`'s ⋯ item is
-// literally called *Change the appointment* and pushed `/vet-visits`, whose only
+// The screen the app had been pointing at nothing for: Get ready's ⋯ item (a screen since
+// retired, CUL-2825) was literally called *Change the appointment* and pushed `/vet-visits`, whose only
 // control is *Add* — so following the app's own instruction booked a SECOND
 // appointment beside the one the owner meant to move.
 //
-// A `?appointment=` param rather than a path segment, matching its three siblings
-// (`at-the-vet`, `after`, `edit`) and for the same reason `edit.tsx` gives:
+// A `?appointment=` param rather than a path segment, for the reason the retired
+// `edit.tsx` gave:
 // `app/vet-visits/[id].tsx` owns that segment for the visit's own screen, and a
 // second dynamic route under it would be two screens with one address.
 export default function EditAppointmentScreen() {
@@ -49,6 +51,9 @@ export default function EditAppointmentScreen() {
   // Seeded once. A re-focus must never overwrite an edit in progress — the
   // half-changed reschedule is the thing this screen exists to protect (`edit.tsx`).
   const seeded = useRef(false);
+  // One cancel per screen: a second tap during the first would arm two Undos.
+  const removing = useRef(false);
+  const showSnackbar = useSnackbarStore((st) => st.show);
 
   const load = useCallback(async () => {
     if (!appointmentId) {
@@ -100,7 +105,8 @@ export default function EditAppointmentScreen() {
 
   function leave() {
     if (router.canGoBack()) router.back();
-    else router.replace('/vet-visits');
+    // The booking's pet's vet page, never the active pet's (CUL-2825; C-9).
+    else router.replace(vetPageHref(appointment?.pet_id));
   }
 
   async function handleSave() {
@@ -125,51 +131,57 @@ export default function EditAppointmentScreen() {
     }
   }
 
+  /**
+   * *Remove this appointment* acts at once and offers *Undo* (CUL-2823, D4): one
+   * safety net, the way back, and no confirm before it (C-21). The booking moves to
+   * *Didn't happen* on the vet page with its questions and notes, so *Undo* lapsing
+   * loses nothing: *Put it back* is there for as long as the row is.
+   *
+   * The Snackbar is root-mounted, so it rides over whichever screen `leave()` lands on.
+   */
   async function handleRemove() {
-    if (!appointmentId || !appointment) return;
-    // The copy is `lib/vetVisits`' — three doors now reach this one write, and a
-    // destructive confirm that says three slightly different things about the same
-    // row is how an owner learns not to trust it.
-    //
-    // The prep is re-read at PRESS TIME rather than taken from the row this screen
-    // loaded on focus (CUL-987 D2; C-12 / CUL-825): a hydration pull can land while
-    // the screen is open, and the confirm's job is to say what leaves with the row
-    // NOW. The same read the three doors share, so all three say the same thing. A
-    // failed read is a failed remove, never a confirm missing that sentence.
-    let fresh: AppointmentDetail | null;
+    if (!appointmentId || !appointment || removing.current) return;
+    removing.current = true;
+    const message = cancelledSnackCopy('removed', appointment.scheduled_at, appointment.reason);
     try {
-      fresh = await readAppointmentById(appointmentId);
+      await cancelVetAppointment(appointmentId);
     } catch (err) {
-      console.warn('[vet-appointment-edit] prep read failed:', err);
+      removing.current = false;
+      console.warn('[vet-appointment-edit] cancel failed:', err);
+      // Never a silent failure: the screen stays put, so the owner can see the
+      // appointment is still there and try again (the strip's shape).
       Alert.alert('Couldn’t remove it', 'The appointment is still here — try again.');
       return;
     }
-    const copy = removeAppointmentCopy(appointment.scheduled_at, petName, {
-      questions: fresh?.questions ?? null,
-      notesDraft: fresh?.notes_draft ?? null,
-    });
-    Alert.alert(
-      copy.title,
-      copy.body,
-      [
-        { text: 'Keep it', style: 'cancel' },
-        {
-          text: 'Remove it',
-          style: 'destructive',
-          onPress: async () => {
+    syncPendingVetAppointments().catch(console.error);
+    leave();
+    showSnackbar(
+      {
+        message,
+        actionLabel: 'Undo',
+        onAction: async () => {
+          try {
+            await restoreVetAppointment(appointmentId);
+            syncPendingVetAppointments().catch(console.error);
+          } catch (err) {
+            console.warn('[vet-appointment-edit] undo failed:', err);
+            // *Put it back* on the vet page may have got there first: a booking that is
+            // live again is the outcome asked for, so ask the record before alerting.
             try {
-              await cancelVetAppointment(appointmentId);
-              syncPendingVetAppointments().catch(console.error);
-              leave();
-            } catch (err) {
-              console.warn('[vet-appointment-edit] cancel failed:', err);
-              // Never a silent failure: the screen stays put, so the owner can see
-              // the appointment is still there and try again (the strip's shape).
-              Alert.alert('Couldn’t remove it', 'The appointment is still here — try again.');
+              if (await readEditableAppointment(appointmentId)) return;
+            } catch (readErr) {
+              console.warn('[vet-appointment-edit] undo re-read failed:', readErr);
             }
-          },
+            // Said, and pointed at the way back that does not lapse.
+            Alert.alert(
+              'Couldn’t put it back',
+              `It is under Didn’t happen on ${petName}’s vet page.`,
+            );
+          }
         },
-      ],
+      },
+      // Past the pop, so the bar does not flash over the screen that is leaving.
+      { delayMs: 350 },
     );
   }
 
@@ -184,7 +196,7 @@ export default function EditAppointmentScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Header
         leading="back"
-        onLeadingPress={() => (router.canGoBack() ? router.back() : router.replace('/vet-visits'))}
+        onLeadingPress={leave}
       />
       {loading ? (
         <View style={styles.centre}>
@@ -244,7 +256,7 @@ export default function EditAppointmentScreen() {
         </KeyboardAvoidingView>
       ) : loaded ? (
         // G5 — a screen never shows a row that is no longer in the record.
-        // `readAppointmentById` already filters deleted and cancelled rows, so this
+        // `readEditableAppointment` filters deleted, cancelled and logged rows, so this
         // is the state an owner lands in when the booking was cancelled or logged on
         // another device while this door was in reach.
         <View style={styles.centre}>

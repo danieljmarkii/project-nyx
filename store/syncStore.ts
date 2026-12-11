@@ -10,6 +10,21 @@ interface SyncState {
   quarantinedCount: number;
   setPendingStatus: (count: number, oldestAt: string | null, quarantined?: number) => void;
 
+  // CUL-2940 — pets with a booking whose change on THIS phone was not kept: another device
+  // moved, removed or logged the booking first, the server's row won, and the unsent change
+  // here was dropped on purpose. Held for the session so the banner can say so; in memory
+  // only, and cleared at sign-out (it names another account's pets).
+  bookingChangesNotKept: string[];
+  noteBookingChangesNotKept: (petIds: readonly string[]) => void;
+  clearBookingChangesNotKept: () => void;
+
+  // CUL-2826 — the same for a VISIT: another device deleted it, its tombstone won, and a
+  // change on this phone that had not reached the server was dropped. In memory, cleared at
+  // sign-out like the booking notice.
+  visitChangesNotKept: string[];
+  noteVisitChangesNotKept: (petIds: readonly string[]) => void;
+  clearVisitChangesNotKept: () => void;
+
   // B-054 §6 — block-only-when-empty cold start. True while the FIRST sync after
   // a session is established is hydrating an empty local store (new device /
   // reinstall / post-wipe account switch). Drives the full-screen "Catching up…"
@@ -73,6 +88,22 @@ export const useSyncStore = create<SyncState>((set) => ({
   quarantinedCount: 0,
   setPendingStatus: (count, oldestAt, quarantined = 0) =>
     set({ pendingCount: count, oldestPendingAt: oldestAt, quarantinedCount: quarantined }),
+
+  bookingChangesNotKept: [],
+  noteBookingChangesNotKept: (petIds) =>
+    set((s) => {
+      const added = [...new Set(petIds)].filter((p) => p && !s.bookingChangesNotKept.includes(p));
+      return added.length === 0 ? s : { bookingChangesNotKept: [...s.bookingChangesNotKept, ...added] };
+    }),
+  clearBookingChangesNotKept: () => set({ bookingChangesNotKept: [] }),
+
+  visitChangesNotKept: [],
+  noteVisitChangesNotKept: (petIds) =>
+    set((s) => {
+      const added = [...new Set(petIds)].filter((p) => p && !s.visitChangesNotKept.includes(p));
+      return added.length === 0 ? s : { visitChangesNotKept: [...s.visitChangesNotKept, ...added] };
+    }),
+  clearVisitChangesNotKept: () => set({ visitChangesNotKept: [] }),
 
   coldStartHydrating: false,
   setColdStartHydrating: (coldStartHydrating) => set({ coldStartHydrating }),

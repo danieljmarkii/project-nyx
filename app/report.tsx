@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { View, Text, StyleSheet, Alert, Switch, TouchableOpacity, Platform } from 'react-native';
+import { View, Text, StyleSheet, Alert, TouchableOpacity, Platform } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -15,10 +15,41 @@ import { readVetLibrary } from '../lib/vetDocumentLibrary';
 import { VET_FILES_ENTRY_ENABLED } from '../lib/vetFilesEntry';
 import { CUSTOM_RANGE_SETTLE_MS, isCustomWindowEdit, reportScopeLine } from '../lib/reportRange';
 import { REPORT_PET_GONE, resolveReportSubject } from '../lib/reportRoute';
+import { useAllowlistFlag } from '../hooks/useAppConfig';
+import { useBetaOptIn } from '../lib/betaFeatures';
+import { ReportComposer } from '../components/report/ReportComposer';
+import { ReportNotesOption } from '../components/report/ReportNotesOption';
+import { PhotoLeaveOutSheet } from '../components/report/PhotoLeaveOutSheet';
+import { leftOutChanged, normaliseLeftOut, photoIncludesLine, photoRowLabel, photoShortfallLine } from '../lib/reportPhotoPicker';
+import { useReportComposer } from '../hooks/useReportComposer';
+import { WINDOW_LABEL, composerRange, type ComposerWindow } from '../lib/reportComposer';
 import {
-  flushBeforeReport, generateVetReport, reportFreshnessLine, shareReportPdf,
+  flushBeforeReport, flushBeforeSend, generateVetReport, reportFreshnessLine, reportVersionFor, shareReportPdf,
   type VetReport, type VetReportParams,
 } from '../lib/pdf';
+import { ReportPreviewV2 } from '../components/reportV2/ReportPreviewV2';
+import { SendSheet, type SendAction } from '../components/reportV2/SendSheet';
+import { SendConfirmation } from '../components/reportV2/SendConfirmation';
+import { fetchComposerOpen } from '../lib/reportComposerApi';
+import { readHomeAppointment } from '../lib/vetVisits';
+import {
+  confirmationCopy, liveForSend, sendCallCard, sendDocumentsOf, sendIsQuiet, sendRecordAllSent, sendStatusWords,
+  type ConfirmationCopy, type SendCallCard as SendCallCardModel, type SendDocumentChoice, type SendResult,
+} from '../lib/reportSend';
+import { copyEmailText, emailReport, keepShown, mailAvailable, printReport, shareReport, type SendOutcome } from '../lib/reportSendActions';
+import { keepMissLine, type KeepOutcome, type KeepVia } from '../lib/reportKeep';
+import { useLiveRegionAnnouncement } from '../hooks/useLiveRegionAnnouncement';
+import { openExamRoom } from '../lib/examRoomCopy';
+import { SEND_READ_TIMEOUT_MS, boundedRead, withKnownFlags, type ComposerLive } from '../lib/reportComposer';
+import {
+  PREVIEW_TOGGLE_LABEL,
+  bandSlotFor,
+  hasPhonePreview,
+  isBareV2Report,
+  REPORT_FRAME_PROPS,
+  type PreviewView,
+} from '../lib/reportPreviewV2';
+import { EXAM_CSP_META, PREFETCH_OFF_META, neutralizeRefusedTags } from '../lib/examRoom';
 
 // Vet report — owner-facing MVP (Step 9, Phase 2 PR 5) + range control (PR 5d / B-222).
 //
@@ -70,7 +101,76 @@ import {
 // active one (C-9). A `?pet=` the account does not hold renders the pet-gone line and
 // builds nothing: it never falls back to the active pet's report.
 
+// THE COMPOSER (Vet report v2 PR-16, CUL-2296). Behind `report_composer_v2` (an allowlisted beta
+// the owner opts into on the shelf), the screen opens on the composer: which days the vet should
+// see, with counts and the live-flag card, before anything is built. "Preview report" then builds
+// THIS screen's report for the chosen window; the v2 preview replaces that body in VR2-17. A
+// window the app chose by the §6 cascade's own rule ("since the last visit") is sent as no
+// override, so the report keeps its principled label; any other is sent as dates. Flag off, or
+// not opted in: this screen is exactly what it was.
+//
+// The composer's state lives HERE, so Back from the report returns to the window the owner chose.
+// Arriving from the composer, the report's own range chips give way to one read-only line naming
+// that window: two range controls that disagree ("I said the diet trial, why does it say
+// Custom?") were the pm-feature-review's blocking finding.
+
+// THE V2 PREVIEW (PR-17, CUL-2297 + CUL-2383). When the server returns the v2 document with its
+// phone layout, the body is `ReportPreviewV2`: the phone reflow, with "View as printed" in the
+// header swapping in the printed page in place. The wait is the v2 Front Page silhouette (with
+// the band's slot when the composer's outline reported a live flag) from the first request; the
+// ready preview mounts with the same silhouette on top and lifts it only at `onLoadEnd`, so the
+// hand-over is the same frame. Every other response, v1 included, renders exactly as before.
+
+// THE SEND SHEET (PR-18, CUL-2298; spec §10.3 to §10.5). Arriving from the composer, "Send…"
+// first reads the live flags (the button's loading state covers the read), then presents one
+// sheet: the call card in its first frame, then Email, Print, Share and Copy. The sheet closes
+// itself before any native sheet presents and hands the choice back here; the confirmation's
+// words are what the platform reported. A failed flag read sends the sheet the "couldn't check"
+// card, never no card. Off the composer path the old "Send to vet" share is untouched.
+
+/** What the sheet needs that the report does not carry, read at the moment Send is tapped. */
+interface SendContext {
+  live: ComposerLive;
+  /** The one case the confirmation's check may show (`sendIsQuiet`, and no flag known this session). */
+  quiet: boolean;
+  today: string;
+  hour: number;
+  visitDay: string | null;
+  documents: SendDocumentChoice[];
+  mailReady: boolean;
+}
+
 type Status = 'loading' | 'ready' | 'error';
+export const V1_PREVIEW_TEST_ID = 'report-v1-preview';
+
+/** The v1 frame's head (CUL-2486, CUL-2527): the room's CSP and DNS prefetch off. */
+const V1_HEAD = `${EXAM_CSP_META}${PREFETCH_OFF_META}`;
+
+/**
+ * The v1 report boxed the way the v2 preview boxes its documents (CUL-2486, CUL-2527): the room's
+ * CSP and the prefetch switch in a real `<head>` when there is one (never a `<header>`, CUL-2470),
+ * else at the very top, after a doctype, where the parser places them in the implied head; and
+ * every refused tag renamed inert (`neutralizeRefusedTags`). With JS off no lock script runs, so
+ * the rename is what stops an injected `<link rel=preconnect>` hint, and an `<iframe
+ * src=about:blank>` that iOS reports as the top frame. The v1 renderer emits none of those tags.
+ * Never shown without them.
+ */
+export function boxedV1Html(html: string): string {
+  return neutralizeRefusedTags(withV1Head(html));
+}
+
+function withV1Head(html: string): string {
+  const head = /<head(\s[^>]*)?>/i.exec(html);
+  if (head !== null) {
+    const at = head.index + head[0].length;
+    return `${html.slice(0, at)}${V1_HEAD}${html.slice(at)}`;
+  }
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+  if (doctype === null) return `${V1_HEAD}${html}`;
+  const at = doctype.index + doctype[0].length;
+  return `${html.slice(0, at)}${V1_HEAD}${html.slice(at)}`;
+}
+
 type RangeMode = 'default' | 'custom';
 
 // The default custom span: the last 90 inclusive calendar days, mirroring the
@@ -125,6 +225,46 @@ export default function ReportScreen() {
 
   const petId = subject.kind === 'pet' ? subject.petId : undefined;
   const petName = subject.kind === 'pet' ? subject.petName : null;
+
+  // PR-23b (CUL-2454): the photos the owner left out in the picker. Part of the request, so Done
+  // rebuilds the report once; a new pet starts with every photo in.
+  const [photosLeftOut, setPhotosLeftOut] = useState<string[]>([]);
+  const [photoSheetOpen, setPhotoSheetOpen] = useState(false);
+  useEffect(() => {
+    setPhotosLeftOut([]);
+  }, [petId]);
+
+  const composerEligible = useAllowlistFlag('report_composer_v2');
+  const composerOptedIn = useBetaOptIn('report_composer_v2');
+  const composerOn = composerEligible && composerOptedIn;
+  // Set by "Preview report"; cleared by Back from the report, which returns to the composer.
+  const [previewed, setPreviewed] = useState(false);
+  // The window the composer handed over; null for the fallback (the report's own default).
+  const [chosen, setChosen] = useState<ComposerWindow | null>(null);
+  const composing = composerOn && !previewed && petId !== undefined;
+  const composer = useReportComposer(composerOn ? petId : undefined);
+  // Which layout this screen will ask for, read the way `generateVetReport` reads it, so the first
+  // build's wait can already be the v2 page's own shape.
+  const askingV2 = reportVersionFor(useAllowlistFlag('report_document_v2'), useBetaOptIn('report_document_v2')) === 'v2';
+  const [previewView, setPreviewView] = useState<PreviewView>('phone');
+  const onComposerFallback = useCallback(() => {
+    setChosen(null);
+    setRangeMode('default');
+    setPreviewed(true);
+  }, []);
+  const onComposerPreview = useCallback((w: ComposerWindow) => {
+    setChosen(w);
+    if (w.isDefault) {
+      setRangeMode('default');
+    } else {
+      const [sy, sm, sd] = w.startDate.split('-').map(Number);
+      const [ey, em, ed] = w.endDate.split('-').map(Number);
+      setCustomStart(new Date(sy, sm - 1, sd));
+      setCustomEnd(new Date(ey, em - 1, ed));
+      setRangeMode('custom');
+    }
+    setPreviewed(true);
+  }, []);
   const customStartKey = toLocalDayKey(customStart);
   const customEndKey = toLocalDayKey(customEnd);
 
@@ -142,10 +282,12 @@ export default function ReportScreen() {
     // dropping the field would silently drop notes the owner switched on. (Noticed is GA,
     // CUL-876, so the switch is always on screen; CUL-1464's hidden-switch-sends-false
     // rule went with the flag that could hide it.)
-    const base = { petId, includeNotes };
+    // PR-23b: the photos left out ride on both branches too; `generateVetReport` sends them on
+    // a v2 request only.
+    const base = { petId, includeNotes, ...(photosLeftOut.length > 0 ? { photosLeftOut } : {}) };
     if (rangeMode === 'default') return base;
     return { ...base, startDate: customStartKey, endDate: customEndKey };
-  }, [petId, rangeMode, customStartKey, customEndKey, includeNotes]);
+  }, [petId, rangeMode, customStartKey, customEndKey, includeNotes, photosLeftOut]);
 
   // CUL-371 — the params the report is actually BUILT from. An edit of the custom
   // window already on screen (From, then To) settles for CUSTOM_RANGE_SETTLE_MS before
@@ -195,6 +337,9 @@ export default function ReportScreen() {
         if (token?.cancelled) return;
         const r = await generateVetReport(requestParams);
         if (token?.cancelled) return;
+        // CUL-2458: a v2 printed page never renders on its own here. Refused into the same error
+        // and retry as a failed build, before it can replace the report on screen.
+        if (isBareV2Report(r)) throw new Error('v2 report arrived without its phone layout');
         setStaleLine(reportFreshnessLine(freshness));
         setReport(r);
         setStatus('ready');
@@ -215,12 +360,14 @@ export default function ReportScreen() {
   // edit has settled — above). The report is a snapshot; changing the range
   // re-generates against the latest data.
   useEffect(() => {
+    // Nothing builds while the owner is still choosing the window in the composer.
+    if (composing) return undefined;
     const token = { cancelled: false };
     load(token);
     return () => {
       token.cancelled = true;
     };
-  }, [load]);
+  }, [load, composing]);
 
   // R-16 (CUL-457) — does this pet have any saved vet document? Read locally, the same
   // read the profile's Vet Files card makes. Three states on purpose (C-12): `null`
@@ -246,6 +393,164 @@ export default function ReportScreen() {
       cancelled = true;
     };
   }, [petId]);
+
+  // ── The send sheet (PR-18) ──
+  const sendFlow = composerOn && previewed;
+  const [sendReading, setSendReading] = useState(false);
+  const [sendCtx, setSendCtx] = useState<SendContext | null>(null);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState<{ copy: ConfirmationCopy; quiet: boolean; card: SendCallCardModel | null } | null>(null);
+  // CUL-2434: every copy that leaves ends kept, or the owner is told. The keep runs behind the
+  // confirmation; when it ends unkept, its line lands on the card (`confirmKeepLine`), or, for the
+  // exam room, which makes no card, on this screen once the room closes (`keepMiss`). `sendSeq`
+  // drops a late answer from an earlier send, so a line is only ever about the copy just sent.
+  const [confirmKeepLine, setConfirmKeepLine] = useState<string | null>(null);
+  const [keepMiss, setKeepMiss] = useState<string | null>(null);
+  useLiveRegionAnnouncement(keepMiss, keepMiss);
+  const sendSeq = useRef(0);
+  const onKeep = useCallback(
+    (keep: Promise<KeepOutcome> | null, via: KeepVia, name: string, show: (line: string | null) => void) => {
+      const seq = ++sendSeq.current;
+      setConfirmKeepLine(null);
+      setKeepMiss(null);
+      if (keep === null) return;
+      keep.then(
+        (outcome) => {
+          if (seq === sendSeq.current) show(keepMissLine(outcome, name, via));
+        },
+        // keepReportCopy never rejects; a rejection here would be a bug, said as a miss, not hidden.
+        () => {
+          if (seq === sendSeq.current) show(keepMissLine('failed', name, via));
+        },
+      );
+    },
+    [],
+  );
+  // The flags this screen has already read for this pet, KEPT ACROSS the composer's reloads: the
+  // past-midnight Preview guard reloads the composer, which clears `open` before it re-reads, so
+  // reading `composer.open` alone lost a flag the owner had just seen when the reload and then the
+  // send read both failed (adversarial pass 2). A send-time read that fails never downgrades
+  // these (`liveForSend`); a fresh "none" after them withholds the check (the louder side).
+  const knownFlags = useRef<{ petId: string; live: ComposerLive } | null>(null);
+  const composerLive = composer.open?.live ?? null;
+  useEffect(() => {
+    if (petId && composerLive?.state === 'flags') knownFlags.current = { petId, live: composerLive };
+  }, [petId, composerLive]);
+  // A different pet's send context is never shown over this pet's report.
+  useEffect(() => {
+    setSendCtx(null);
+    setSendOpen(false);
+  }, [petId]);
+
+  // The pet the screen shows now: a send read that answers after a switch is dropped (CUL-2425
+  // adversarial pass), so one pet's flags or check never present over another's report.
+  const currentPet = useRef(petId);
+  currentPet.current = petId;
+
+  const onOpenSend = useCallback(async () => {
+    if (!petId) return;
+    const now = new Date();
+    const today = toLocalDayKey(now);
+    setSendReading(true);
+    try {
+      // CUL-2425: every read is bounded (`SEND_READ_TIMEOUT_MS`), so a hung connection opens the
+      // sheet with what is known rather than leaving Send loading. A flag read past the bound is a
+      // failed one: the flags already read this session, else the louder "couldn't check" card.
+      const warn = (what: string) => (e: unknown) => console.warn(`[Report] send ${what} read failed:`, e);
+      // CUL-2457: land what this phone still holds BEFORE the flag read, as the report's own build
+      // does (B-534), so the read can see an entry logged a moment ago. Whatever the flush leaves,
+      // or a count that fails or runs past the bound, withholds the check below.
+      const unsent = await boundedRead(flushBeforeSend(), SEND_READ_TIMEOUT_MS, null, warn('unsent-count'));
+      if (currentPet.current !== petId) return;
+      const [fresh, appointment, rows, mailReady] = await Promise.all([
+        // GAP-13: the sheet never presents before this answers or times out.
+        boundedRead(fetchComposerOpen(petId).then((o): ComposerLive | null => o.live), SEND_READ_TIMEOUT_MS, null, warn('flag')),
+        boundedRead(readHomeAppointment(petId, now), SEND_READ_TIMEOUT_MS, null, warn('appointment')),
+        VET_FILES_ENTRY_ENABLED
+          ? boundedRead(readVetLibrary(petId), SEND_READ_TIMEOUT_MS, [], warn('vet-library'))
+          : Promise.resolve([]),
+        boundedRead(mailAvailable(), SEND_READ_TIMEOUT_MS, false, warn('mail')),
+      ]);
+      if (currentPet.current !== petId) return;
+      const known = knownFlags.current?.petId === petId ? knownFlags.current.live : null;
+      // A partial read keeps the flags it lacks that this screen already read (CUL-2425).
+      const live = liveForSend(withKnownFlags(fresh, known), known, today);
+      if (live.state === 'flags') knownFlags.current = { petId, live };
+      setSendCtx({
+        live,
+        // Quiet only when the read answered none, no flag was read for this pet this session,
+        // and nothing for the read to miss is still on this phone (CUL-2457).
+        quiet: sendIsQuiet(live) && known === null && sendRecordAllSent(unsent),
+        today,
+        // Read once at the tap: the sheet and its confirmation order the call rows by the same
+        // hour, so a draft left open across the assumed closing time keeps one ordering.
+        hour: now.getHours(),
+        visitDay: appointment?.phase === 'upcoming' ? toLocalDayKey(new Date(appointment.view.scheduledAt)) : null,
+        documents: sendDocumentsOf(rows),
+        mailReady,
+      });
+      setSendOpen(true);
+    } finally {
+      setSendReading(false);
+    }
+  }, [petId]);
+
+  const onSendAction = useCallback(
+    async (action: SendAction) => {
+      if (!report || !sendCtx) return;
+      // Exam-room mode (CUL-2299): the sheet has dismissed (C-14), so the room presents over this
+      // screen. Staging the copy can fail (a full disk); then the room never opens empty. Showing
+      // the report is not a send, so it makes no confirmation card.
+      const name = report.petName || petName || '';
+      if (action.target === 'phone') {
+        if (report.phoneHtml === null || !openExamRoom({ phoneHtml: report.phoneHtml, printHtml: report.html }, (r) => router.push(r))) {
+          Alert.alert('Couldn’t show the report here', 'Please try again.');
+          return;
+        }
+        // The room is up: the vet is reading it, so it is kept as shown (CUL-2434). A miss is said
+        // on this screen, behind the room, never over the vet's view.
+        onKeep(keepShown(report), 'shown', name, setKeepMiss);
+        return;
+      }
+      setSharing(true);
+      let result: SendResult;
+      let sent: SendOutcome | null = null;
+      try {
+        if (action.target === 'email') {
+          sent = await emailReport(report, { subject: action.subject, body: action.body, documentUris: action.documentUris });
+          result = sent.result;
+          if (result === 'failed') Alert.alert('Mail isn’t available', 'Share the PDF instead, or copy the email text.');
+        } else if (action.target === 'print') {
+          sent = await printReport(report);
+          result = sent.result;
+          if (result === 'failed') Alert.alert('That didn’t print', 'Something went wrong with the print sheet. Give it another try.');
+        } else if (action.target === 'share') {
+          sent = await shareReport(report);
+          result = sent.result;
+          if (result === 'failed') Alert.alert('Sharing isn’t available', 'This device can’t open a share sheet.');
+        } else {
+          result = await copyEmailText(action.subject, action.body);
+        }
+      } catch (e) {
+        console.error('[Report] send failed:', e);
+        // Each target fails in its own words: Copy makes no PDF at all.
+        if (action.target === 'copy') Alert.alert('Couldn’t copy the text', 'Please try again.');
+        else Alert.alert("Couldn't create the PDF", 'Please try again.');
+        result = 'failed';
+      } finally {
+        setSharing(false);
+      }
+      const words = sendStatusWords(action.target, Platform.OS, result);
+      if (sent !== null && action.target !== 'copy') onKeep(sent.keep, action.target, name, setConfirmKeepLine);
+      if (words === null) return;
+      setConfirmation({
+        copy: confirmationCopy(report.petName || petName || '', report.startDate, report.endDate, sendCtx.today, words),
+        quiet: sendCtx.quiet,
+        card: sendCallCard(sendCtx.live, report.petName || petName || '', sendCtx.hour),
+      });
+    },
+    [report, sendCtx, petName, onKeep],
+  );
 
   const onShare = useCallback(async () => {
     if (!report) return;
@@ -286,6 +591,16 @@ export default function ReportScreen() {
   // silhouette with the tick beside "Writing {pet}'s report…", and the soft-refresh
   // pill carries the tick.
   const building = status === 'loading' && !report;
+  // The v2 preview spans the first build (when v2 is being asked for) and every ready v2 report
+  // that carries its phone layout. A v2 response without one never reaches here: `load` refuses
+  // it (CUL-2458), so the plain WebView below only ever shows a v1 report.
+  const previewV2 = report ? hasPhonePreview(report) : askingV2 && building;
+  // The v1 frame's document, boxed with the room's CSP (CUL-2486). Null while v2 shows instead.
+  const v1Html = useMemo(() => (report && !previewV2 ? boxedV1Html(report.html) : null), [report, previewV2]);
+  // A new document opens on its phone layout; "View as printed" is a look, not a mode.
+  useEffect(() => {
+    setPreviewView('phone');
+  }, [report]);
 
   // A `?pet=` naming a pet the account does not hold (a stale link, an archived pet):
   // say so, and build nothing. `requestParams` is null here, so no generate call and no
@@ -303,13 +618,62 @@ export default function ReportScreen() {
     );
   }
 
+  if (composing && petId !== undefined) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <Header
+          title={petName ? `Vet report for ${petName}` : 'Vet report'}
+          leading="back"
+          onLeadingPress={() => router.back()}
+        />
+        <ReportComposer
+          petId={petId}
+          petName={petName ?? ''}
+          state={composer}
+          onPreview={onComposerPreview}
+          onFallback={onComposerFallback}
+          includeNotes={includeNotes}
+          onIncludeNotesChange={setIncludeNotes}
+        />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <Header title="Vet report" leading="back" onLeadingPress={() => router.back()} />
+      <Header
+        title="Vet report"
+        leading="back"
+        onLeadingPress={() => (composerOn && previewed ? setPreviewed(false) : router.back())}
+        right={
+          previewV2 && status === 'ready' && report ? (
+            <TouchableOpacity
+              onPress={() => setPreviewView((v) => (v === 'phone' ? 'printed' : 'phone'))}
+              accessibilityRole="button"
+              accessibilityLabel={PREVIEW_TOGGLE_LABEL[previewView]}
+              style={styles.viewToggle}
+              testID="report-v2-view-toggle"
+            >
+              <ThemedText style={styles.viewToggleText}>{PREVIEW_TOGGLE_LABEL[previewView]}</ThemedText>
+            </TouchableOpacity>
+          ) : undefined
+        }
+      />
 
-      {petId !== undefined && (
+      {/* PM ruling (a) on CUL-2297 (CUL-2400): arriving from the composer, the v2 preview has no
+          panel at all. The masthead's scope line names the window and the notes switch lives on
+          the composer, so the whole frame between the header and the send bar is the report's
+          and the band reaches the first screen. Every other path keeps its panel. */}
+      {petId !== undefined && !(composerOn && previewed && previewV2) && (
         <View style={styles.rangeBar}>
           <SectionLabel label="Report range" />
+          {composerOn && previewed ? (
+            <ThemedText style={styles.rangeChosen} testID="report-chosen-window">
+              {chosen
+                ? `${WINDOW_LABEL[chosen.kind]} · ${composerRange(chosen.startDate, chosen.endDate, toLocalDayKey(new Date()))}`
+                : 'The report’s usual window'}
+            </ThemedText>
+          ) : (
           <ChipGroup
             options={RANGE_OPTIONS}
             value={rangeMode}
@@ -320,8 +684,9 @@ export default function ReportScreen() {
             variant="default"
             accessibilityLabel="Report range"
           />
+          )}
 
-          {rangeMode === 'custom' && (
+          {rangeMode === 'custom' && !(composerOn && previewed) && (
             <View style={styles.customFields}>
               <View style={styles.customField}>
                 <Text style={styles.customFieldLabel}>From</Text>
@@ -365,7 +730,7 @@ export default function ReportScreen() {
               date already applies live (the report re-generates once the edit
               settles), so "Done" just collapses the calendar to reveal the updated
               report. */}
-          {Platform.OS === 'ios' && (showStartPicker || showEndPicker) && rangeMode === 'custom' && (
+          {Platform.OS === 'ios' && (showStartPicker || showEndPicker) && rangeMode === 'custom' && !(composerOn && previewed) && (
             <View style={styles.pickerToolbar}>
               <TouchableOpacity
                 style={styles.pickerDone}
@@ -385,6 +750,8 @@ export default function ReportScreen() {
               value={customStart}
               mode="date"
               display={Platform.OS === 'ios' ? 'inline' : 'default'}
+              themeVariant="light"
+              accentColor={colorRoles.action.onLight}
               maximumDate={customEnd}
               onChange={(_e, date) => {
                 if (Platform.OS === 'android') setShowStartPicker(false);
@@ -397,6 +764,8 @@ export default function ReportScreen() {
               value={customEnd}
               mode="date"
               display={Platform.OS === 'ios' ? 'inline' : 'default'}
+              themeVariant="light"
+              accentColor={colorRoles.action.onLight}
               minimumDate={customStart}
               maximumDate={new Date()}
               onChange={(_e, date) => {
@@ -406,26 +775,8 @@ export default function ReportScreen() {
             />
           )}
 
-          <View style={styles.notesOption}>
-            <View style={styles.notesOptionText}>
-              <Text style={styles.notesOptionLabel}>Include your Noticed notes</Text>
-              {/* Two facts, and the second one is CUL-848's gap said out loud rather
-                  than left for the owner to discover on the document. A control named
-                  "your notes" that governs one of two note fields has to say which, or
-                  turning it off reads as a promise the report does not keep. */}
-              <Text style={styles.notesOptionHint}>
-                What you wrote on your daily looks, printed in the report’s Noticed appendix. Notes you
-                add to a meal or a symptom are always included.
-              </Text>
-            </View>
-            <Switch
-              value={includeNotes}
-              onValueChange={setIncludeNotes}
-              trackColor={{ true: colorRoles.action.onLight, false: theme.colorBorderStrong }}
-              ios_backgroundColor={theme.colorBorderStrong}
-              accessibilityLabel="Include your Noticed notes in the report"
-            />
-          </View>
+          {/* With the composer on, the switch lives on the composer (PM ruling (a) on CUL-2297). */}
+          {!composerOn && <ReportNotesOption value={includeNotes} onChange={setIncludeNotes} />}
 
           {resolvedLabel && <Text style={styles.rangeResolved}>{resolvedLabel}</Text>}
         </View>
@@ -446,15 +797,31 @@ export default function ReportScreen() {
       {(status === 'ready' || regenerating) && report && (
         <>
           <View style={styles.reportBody}>
+            {previewV2 ? (
+              <ReportPreviewV2
+                phoneHtml={report.phoneHtml}
+                printHtml={report.html}
+                view={previewView}
+                petName={petName}
+                working={status === 'loading'}
+                bandSlot={bandSlotFor(composer.open?.live)}
+              />
+            ) : (
             <WebView
+              testID={V1_PREVIEW_TEST_ID}
               style={styles.web}
-              originWhitelist={['*']}
-              source={{ html: report.html }}
-              // The report is static, self-contained clinical HTML — no scripts, no
-              // third-party subresources (§8). Disabling JS keeps the surface minimal.
+              // Boxed like every report frame (CUL-2486, CUL-2527): it spreads the one set of
+              // frame props, so the load check admits the inline document as `about:blank` and
+              // refuses every `data:` URL, every sub-frame and every network or app scheme, and
+              // no window opens. A phone that reported the inline document as `data:` would get a
+              // blank frame above a working send bar, never a leak. JS stays off: the v1 report
+              // is static, self-contained clinical HTML (photos are data: URIs, no web fonts).
+              {...REPORT_FRAME_PROPS}
+              source={{ html: v1Html ?? '' }}
               javaScriptEnabled={false}
               showsVerticalScrollIndicator
             />
+            )}
             {regenerating && (
               // Quiet "we're refreshing" pill over the still-visible prior report —
               // pointerEvents=none so the report stays scrollable underneath.
@@ -475,13 +842,59 @@ export default function ReportScreen() {
               // honest about being a step behind beats no report.
               <Text style={styles.barStale}>{staleLine}</Text>
             )}
-            {report.photoCount > 0 && (
+            {report.photos && report.photos.length > 0 ? (
+              // PR-23b (CUL-2454, R-10): on v2 the photo line is the door to the picker. Its count
+              // is the photos this report holds against every photo it could hold, computed over
+              // the manifest the server sent, never a count the server echoes back (R4).
+              <>
+              <TouchableOpacity
+                testID="report-photos-choose"
+                style={styles.barPhotosRow}
+                onPress={() => setPhotoSheetOpen(true)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityHint="Choose photos to leave out of this report"
+              >
+                <ThemedText style={styles.barPhotosChoose}>
+                  {photoRowLabel(report.photos.length, normaliseLeftOut(report.photos, photosLeftOut).length)}
+                </ThemedText>
+              </TouchableOpacity>
+              {photoShortfallLine(report.photoCount, report.photoEmbedded ?? report.photoCount) !== null && (
+                // CUL-1473: the row counts the photos this report holds; the server embeds at most
+                // 40 and a photo that fails its transform prints as a placeholder. Both numbers.
+                <ThemedText style={styles.barPhotos} testID="report-photos-shortfall">
+                  {photoShortfallLine(report.photoCount, report.photoEmbedded ?? report.photoCount)}
+                </ThemedText>
+              )}
+              </>
+            ) : report.photoCount > 0 ? (
               // Owner visibility (spec §8): before sending, the owner sees how many of their own
-              // incident photos this report hands to the vet. The interactive "tap to exclude any"
-              // review is the deferred fast-follow (B-243) that builds on this.
-              <Text style={styles.barPhotos}>
-                Includes {report.photoCount} photo{report.photoCount === 1 ? '' : 's'} from logged incidents.
-              </Text>
+              // incident photos this report hands to the vet. v1 has no picker (R-10 is v2's).
+              <>
+                <ThemedText style={styles.barPhotos} testID="report-photos-includes">
+                  {photoIncludesLine(report.photoCount, report.photoEmbedded ?? report.photoCount)}
+                </ThemedText>
+                {photosLeftOut.length > 0 && (
+                  // PR-23b privacy pass F1: a rebuild that came back as the older layout (the
+                  // layout switch or its flag changed mid-session) sends every photo, the ones the
+                  // owner left out included. Said before Send, never dropped in silence.
+                  <ThemedText style={styles.barStale} testID="report-photos-choice-dropped">
+                    This version of the report sends every photo, including the ones you left out.
+                  </ThemedText>
+                )}
+              </>
+            ) : null}
+            {report.photos && report.photos.length > 0 && (
+              <PhotoLeaveOutSheet
+                visible={photoSheetOpen}
+                photos={report.photos}
+                leftOut={normaliseLeftOut(report.photos, photosLeftOut)}
+                onClose={() => setPhotoSheetOpen(false)}
+                onDone={(next) => {
+                  setPhotoSheetOpen(false);
+                  if (leftOutChanged(normaliseLeftOut(report.photos ?? [], photosLeftOut), next)) setPhotosLeftOut(next);
+                }}
+              />
             )}
             {hasVetDocuments === true && (
               // R-16 (CUL-457) — D14's truth at the moment it matters. The Vet Files card
@@ -510,30 +923,81 @@ export default function ReportScreen() {
                   check feedings against it.
                 </ThemedText>
                 <PrimaryButton
-                  label={sharing ? 'Preparing PDF…' : 'Send anyway'}
-                  onPress={onShare}
-                  disabled={sharing || regenerating}
+                  label={sharing ? 'Preparing PDF…' : sendFlow ? 'Send anyway…' : 'Send anyway'}
+                  onPress={sendFlow ? onOpenSend : onShare}
+                  loading={sendFlow && sendReading}
+                  disabled={sharing || regenerating || sendReading}
+                  testID="report-send"
                 />
               </>
             ) : (
               <PrimaryButton
                 // Disabled while regenerating — the visible report is the PREVIOUS
                 // window; never let the owner share a stale range to the vet.
-                label={sharing ? 'Preparing PDF…' : 'Send to vet'}
-                onPress={onShare}
-                disabled={sharing || regenerating}
+                label={sharing ? 'Preparing PDF…' : sendFlow ? 'Send…' : 'Send to vet'}
+                onPress={sendFlow ? onOpenSend : onShare}
+                loading={sendFlow && sendReading}
+                disabled={sharing || regenerating || sendReading}
+                testID="report-send"
               />
             )}
-            <Text style={styles.barHint}>
-              Creates a PDF you can email, message, or AirDrop to your vet.
-            </Text>
+            {keepMiss !== null && (
+              <ThemedText style={styles.barHint} accessibilityLiveRegion="polite" testID="report-keep-miss">
+                {keepMiss}
+              </ThemedText>
+            )}
+            {!sendFlow && (
+              <Text style={styles.barHint}>
+                Creates a PDF you can email, message, or AirDrop to your vet.
+              </Text>
+            )}
           </View>
         </>
       )}
       {/* First build: the report's own silhouette, mounted only while building, since it
           has no dissolve of its own — the report's blocks become the page. */}
-      {building && <ReportSilhouette petName={petName} working={building} />}
+      {building && previewV2 && (
+        <ReportPreviewV2
+          phoneHtml={null}
+          printHtml={null}
+          view="phone"
+          petName={petName}
+          working={building}
+          bandSlot={bandSlotFor(composer.open?.live)}
+        />
+      )}
+      {building && !previewV2 && <ReportSilhouette petName={petName} working={building} />}
+      {confirmation && (
+        <SendConfirmation
+          copy={confirmation.copy}
+          quiet={confirmation.quiet}
+          card={confirmation.card}
+          keepLine={confirmKeepLine}
+          onDone={() => {
+            setConfirmation(null);
+            router.back();
+          }}
+        />
+      )}
       </View>
+      {sendFlow && report && sendCtx && (
+        <SendSheet
+          visible={sendOpen}
+          petName={report.petName || petName || ''}
+          ownerSurname={report.ownerSurname}
+          live={sendCtx.live}
+          card={sendCallCard(sendCtx.live, report.petName || petName || '', sendCtx.hour)}
+          startDate={report.startDate}
+          endDate={report.endDate}
+          today={sendCtx.today}
+          visitDay={sendCtx.visitDay}
+          documents={sendCtx.documents}
+          mailReady={sendCtx.mailReady}
+          canShowOnPhone={hasPhonePreview(report)}
+          onClose={() => setSendOpen(false)}
+          onAction={onSendAction}
+        />
+      )}
     </SafeAreaView>
   );
 }
@@ -542,6 +1006,12 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colorSurface },
   reportBody: { flex: 1 },
   web: { flex: 1, backgroundColor: theme.colorSurface },
+  viewToggle: { minHeight: theme.hitTarget, justifyContent: 'center' },
+  viewToggleText: {
+    fontSize: theme.textSM,
+    fontWeight: theme.weightMedium,
+    color: colorRoles.action.onLight,
+  },
 
   // ── Soft-refresh pill ──
   updatingOverlay: {
@@ -586,32 +1056,6 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: theme.space1,
   },
-  // The notes option. A row, not a chip group: it is a two-state property of the
-  // document that carries a sentence of explanation, and a chip pair would put the
-  // explanation somewhere other than beside the control it explains.
-  notesOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.space2,
-    marginTop: theme.space2,
-    paddingTop: theme.space2,
-    borderTopWidth: 1,
-    borderTopColor: theme.colorBorder,
-  },
-  notesOptionText: {
-    flex: 1,
-  },
-  notesOptionLabel: {
-    fontFamily: theme.fontBody,
-    fontSize: theme.textMD,
-    color: theme.colorTextPrimary,
-  },
-  notesOptionHint: {
-    fontFamily: theme.fontBody,
-    fontSize: theme.textSM,
-    color: theme.colorTextSecondary,
-    marginTop: 2,
-  },
   customFieldLabel: {
     fontFamily: theme.fontBody,
     fontSize: theme.textSM,
@@ -653,6 +1097,12 @@ const styles = StyleSheet.create({
     fontSize: theme.textMD,
     fontWeight: theme.weightMedium,
     color: colorRoles.action.onLight,
+  },
+  rangeChosen: {
+    fontFamily: theme.fontBodyMedium,
+    fontSize: theme.textMD,
+    fontWeight: theme.weightMedium,
+    color: theme.colorTextPrimary,
   },
   rangeResolved: {
     fontFamily: theme.fontBody,
@@ -704,6 +1154,19 @@ const styles = StyleSheet.create({
     fontFamily: theme.fontBody,
     fontSize: theme.textXS,
     color: theme.colorTextSecondary,
+    textAlign: 'center',
+  },
+  // PR-23b: the photo line as a door. At the 44pt floor by its box, no slop (C-5): the lines
+  // above and below it in the bar are not touchable, but the send button is.
+  barPhotosRow: {
+    minHeight: theme.hitTarget,
+    justifyContent: 'center',
+    alignSelf: 'center',
+  },
+  barPhotosChoose: {
+    fontSize: theme.textSM,
+    fontWeight: theme.weightMedium,
+    color: colorRoles.action.onLight,
     textAlign: 'center',
   },
   // B-534's staleness line. One step up from barPhotos (size + primary colour)

@@ -25,8 +25,15 @@
 import { findAlarms, type Alarm, type FollowUpFact, type Root } from './alarms.ts';
 import { aliasOf, normRow, parsePage, slugOf, type AfterItem, type Page, type PageRow, type RowId } from './page.ts';
 import { LIVE_HARM, WAITING_ON_PM, liveReasons, sortFindings, type Candidate, type LiveFacts, type SortResult } from './sort.ts';
+import { keptOf, pathsIn, type Kept } from '../kept/kept.ts';
+
+export { pathsIn };
 
 export const CAP = 6;
+// The PM queue's WIP cap (CLAUDE.md § Backlog Protocol), counted on what the PM can act on
+// now (D4 of CUL-2854, CUL-2877): a round for a track that has not started is not.
+export const PM_QUEUE_CAP = 30;
+export const PARKED_UNTIL_TRACK = 'Parked until its track starts';
 export const SUB_LIMITS = { waitingOnPm: 3, writesProduction: 3, migrations: 1 } as const;
 const DAY = 24 * 3600 * 1000;
 const FORTNIGHT = 14 * DAY;
@@ -58,7 +65,9 @@ export type IssueFact = {
   createdAt?: string; // for the scope line's "added this week" and the follow-up alarm
 };
 
-export type ClaimFact = { issue: string; branch: string; at: string; released?: boolean; session?: string };
+// `id`: the claim comment's id, which `claimWinner` (fresh.ts) arbitrates on; two runs can
+// mint the same minute-resolution branch.
+export type ClaimFact = { issue: string; branch: string; at: string; released?: boolean; session?: string; id?: string };
 
 export type Launch = {
   project: string; // alias
@@ -86,6 +95,11 @@ export type PlanInput = {
   productionLib?: string[]; // the lib/ closure Edge Functions import (CLAUDE.md C-26)
   previousAuto?: string[]; // the newest status update's `Auto:` rows
   cap?: number;
+  // Every open `Waiting on PM` issue (list_issues on the label), with its labels and whether
+  // its project has started (`false` only for a project in a planned or backlog state; no
+  // project, or unread, is `undefined` and counts). Absent → the count is unknown, nothing
+  // is held for it, and the brief says so.
+  pmQueue?: QueueItem[];
   // The sort and the alarms (CUL-1872). All optional: a facts file without them plans as
   // before, and prints that the sort did not run.
   findings?: Candidate[]; // step 1's population reads, every candidate (sort.ts decides)
@@ -98,10 +112,48 @@ export type PlanInput = {
   index?: string; // the ruling index id
 };
 
+export type QueueItem = { id: string; labels: string[]; projectStarted?: boolean };
+
+export type QueueCount = { actionable: number; parked: number; cap: number; over: boolean };
+
+// The count rule (D4): a round comes off the count when it carries the parked label or its
+// project has not started; the groomer puts the label back when the track gets a run order.
+export function queueCount(items: QueueItem[], cap = PM_QUEUE_CAP): QueueCount {
+  const ids = new Set<string>();
+  const parked = new Set<string>();
+  for (const i of items) {
+    ids.add(i.id);
+    if (i.labels.includes(PARKED_UNTIL_TRACK) || i.projectStarted === false) parked.add(i.id);
+  }
+  const actionable = [...ids].filter((id) => !parked.has(id)).length;
+  return { actionable, parked: parked.size, cap, over: actionable > cap };
+}
+
+// What a row brings the PM to decide, beyond its pick (the queue-over-cap hold, D4): a plan
+// gate, a DISCOVERY deliverable (a recommendation is a ruling to make), a row issue already
+// on the label, or a build note that names a ruling.
+export function bringsDecision(row: Pick<PageRow, 'what' | 'note'>, gate: Gate, asks: Asks): string[] {
+  const out: string[] = [];
+  if (gate.line === 'plan') out.push('a plan gate');
+  if (gate.mode === 'DISCOVERY') out.push('a discovery deliverable');
+  if (asks.parts.includes('the pending ruling')) out.push('a pending ruling');
+  if (/(?<!\b(?:no|without|needs no) )\brulings?\b/i.test(`${row.what} ${row.note}`)) out.push('a ruling its note names');
+  return out;
+}
+
 export type Gate = {
   mode: 'BUILD' | 'DISCOVERY';
-  planGated: string[]; // reasons, empty when routine
-  copyBearing: string[];
+  // Where the mode came from (CUL-3041): `declared` (the note's `Mode:` line), or the word
+  // and sentence the inference read, so a misread is one line to see and one line to fix.
+  modeWhy?: string;
+  planGated: string[]; // why the row waits for a plan go: a migration, a fork its note names
+  // Which gate line the prompt carries. `plan` waits for a typed go: a migration row (its go,
+  // then its `apply`, CUL-2912) or a note that names a fork in advance (`Fork: …`).
+  // `routine` posts its plan and builds unless the plan holds a fork (A12, CUL-2995): a kept
+  // file no longer gates; the session judges the decision, and planVerdict applies it.
+  line: 'routine' | 'plan';
+  kept: Kept; // the kept list's answer (scripts/kept/kept.ts), CUL-2886
+  keptReasons: string[];
   privileged: string[]; // the sentences that name a privileged verb
   migration: boolean;
 };
@@ -166,6 +218,8 @@ export type Plan = {
   nextMigration: string;
   proposal: RowId[];
   overCap: RowId[];
+  queue?: QueueCount; // undefined when the facts carry no pmQueue
+  queueHeld: { row: RowId; brings: string[] }[]; // ready, held while the queue is over its cap
   pmHolds: { key: string; text: string; rowsHeld: RowId[]; freesOutright: RowId[] }[];
   gateHolds: { key: string; text: string; rowsHeld: RowId[] }[];
   autoRows: RowId[]; // confirmed auto rows that have not merged
@@ -179,28 +233,116 @@ export type Plan = {
 // The gate predicate (dispatch.md step 5, D2 and F7). One reading, used at proposal
 // and again at launch.
 
-const PRIVILEGED = /\b(apply_migration|execute_sql|(?:re)?deploy\w*|merg(?:e|es|ed|ing)|create_session|send\w*|share\w*|secret\w*|token\w*)\b/i;
-const COPY = /\b(nyx-voice|copy|wording|string|label|mock|frame)\b/i;
+const PRIVILEGED = /\b(apply_migration|execute_sql|db push|SQL editor|run\w* (?:the |a |this )?(?:\S+ )?SQL|releas\w* to (?:prod|production)|(?:re)?deploy\w*|merg(?:e|es|ed|ing)|create_session|send\w*|share\w*|secret\w*|token\w*)\b/i;
+// The verb scan reads every word (CUL-3041, adversarial pass 2): `One shared helper` holds
+// its row like any "share", and the page's fix is the word, not an exemption here.
+// Mode (CUL-3041). A note may declare it: a sentence that is exactly `Mode: BUILD` or
+// `Mode: DISCOVERY` (case as written; bold or code marks allowed), so prose ("dark mode:
+// build the toggle") or a `Done when` clause never declares, and page.ts takes the field
+// out of a fence, a quote or a line shared between rows. It is the one way a row whose note
+// cites a spec reads BUILD, and the PM types it. BUILD still loses to a What cell or lane
+// that names a spec, mock, brief, research or discovery, and to a note that declares both.
+// With none declared every such word counts, as before (adversarial pass 2: every rule that
+// guessed which words only cite a document had a quiet hole).
+const MODE_DECLARED = /^[*_`]*Mode[*_`]*:[*_`\s]*(BUILD|DISCOVERY)[*_`]*\.?$/;
+const MODE_WORD = /\b(spec|mock|brief|research|discovery)\b/i;
+// The kept list decides what waits on the PM (CUL-2886): one module, read here, by the
+// sweep, by merge-check and by the groomer. A stakes or scope call plan-gates a row; a
+// taste call plan-gates a BUILD row (a DISCOVERY row's deliverable is the thing the PM
+// reacts to). Copy inside nyx-voice and UX inside a ratified round are team calls now, so
+// the old keyword match on `copy`, `string`, `label`, `mock`, `frame` is gone.
+// A build note's fork named in advance: `Fork: <question>`, any case, bold or not. `Fork:
+// none` (or no, n/a, a dash) names none.
+const FORK = /\bforks?\b\**\s*[:—]\**\s*(.+?)(?:\?|\.(?=\s|$)|$)/gi;
+const NO_FORK = /^\s*(?:none|no(?: fork)?|n\/a|[-—])\s*$/i;
+// Schema work in words the kept list's schema rule does not hold (CUL-2997 adversarial pass 2).
+const SCHEMA_WORDS = new RegExp(
+  [
+    String.raw`\bmigrat\w*`,
+    String.raw`\bcreat\w*\s+(?:a |an |the )?(?:new |private |public )?(?:\S+\s+){0,2}(?:tables?|index(?:es)?|views?|functions?|triggers?|polic(?:y|ies)|types?|buckets?)\b`,
+    String.raw`\badd\w*\s+(?:a |an |the )?(?:\S+\s+){0,2}(?:triggers?|polic(?:y|ies)|functions?)\b`,
+    String.raw`\bRPCs?\b`,
+    String.raw`\bSQL (?:functions?|files?)\b`,
+    String.raw`\bRLS\b`,
+    String.raw`\b(?:select|insert|update|delete|row|read|write|owner)\s+polic(?:y|ies)\b`,
+    String.raw`\bNOT NULL\b`,
+    String.raw`\bconstraints?\b`,
+    String.raw`\bDDL\b`,
+    String.raw`\b(?:grant|revoke)\w*\s+(?:select|insert|update|delete|execute|all|usage)\b`,
+    String.raw`\bStorage buckets?\b`,
+    String.raw`\b\w+_\w+ (?:type|enum)\b`,
+  ].join('|'),
+  'i',
+);
 
-export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'>, issue?: Pick<IssueFact, 'labels'>): Gate {
+export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lane?: string }, issue?: Pick<IssueFact, 'labels'>): Gate {
   const text = `${row.what} ${row.note}`;
+  // Inside a `Done when` or `Verify:` clause, "the spec's … ACs" (or criteria, rules) is the
+  // bar the row builds to, so it never makes the row DISCOVERY. Anywhere else, and any other
+  // possessive, every word counts (CUL-2926, adversarial passes 1 and 2).
+  // The What is its own sentence here, so its verb ("Updating a summary") never makes the note's
+  // first citation the work.
+  const forMode = `${row.what.trim().replace(/[.;]?$/, '.')} ${row.note}`.replace(/\b(?:Done when|Verify(?: with)?:)[^]*?(?:\.(?=\s|$)|$)/gi, (c) =>
+    c.replace(/\b(?:spec|mock)['’]s\s+(?:[\w-]+\s+){0,2}(?:ACs?|acceptance criteria|criteria|rules?)\b/gi, ''),
+  );
+  const sentences = (x: string) => x.split(/(?<=[.;])\s+/);
+  const declares = new Set(sentences(row.note).map((x) => MODE_DECLARED.exec(x.trim())?.[1]).filter(Boolean));
+  const declared = declares.size === 1 ? ([...declares][0] as Gate['mode']) : undefined;
+  const read = sentences(forMode).find((x) => !MODE_DECLARED.test(x.trim()) && MODE_WORD.test(x));
+  const named = MODE_WORD.exec(`${row.what} ${row.lane ?? ''}`);
+  const mode: Gate['mode'] = declared === 'DISCOVERY' || declares.size > 1 || (declared === 'BUILD' && named) ? 'DISCOVERY' : declared ?? (read ? 'DISCOVERY' : 'BUILD');
+  const modeWhy =
+    declares.size > 1
+      ? 'its note declares both modes'
+      : declared === 'BUILD' && named
+        ? `its What or lane names the work ("${named[1]}"), which a declared BUILD does not undo`
+        : declared
+          ? 'declared'
+          : read
+            ? `"${MODE_WORD.exec(read)![1]}" in "${read.trim().slice(0, 80)}"`
+            : undefined;
+  const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
+  // The kept reasons no longer plan-gate (A12, CUL-2995): in Correct the visit they gated
+  // every row by file name, and 28 plan gos asked the PM nothing. Since CUL-2997 they no
+  // longer keep a row from `auto` either; `kept` is reported, and a plan's fork is judged on it.
+  // What `kept` used to catch for `auto` and the gate must now catch itself (CUL-2997, two
+  // adversarial passes): schema work the page's migration test misses (no migrations path, no
+  // "Migration", no schema lane) is a migration, so it keeps its plan go and never launches
+  // `auto`; a deploy, release or irreversible reason is privileged. Both err loud.
+  const scan = text.replace(/\brls-privacy-reviewer\b/gi, '');
+  const migration =
+    row.migration ||
+    k.reasons.some((r) => r === 'stakes: schema' || r.startsWith('stakes: irreversible (SQL')) ||
+    SCHEMA_WORDS.test(scan) ||
+    /\b(?:schema|db|database|rls|sql|supabase)\b/i.test(row.lane ?? '');
   const planGated: string[] = [];
-  if (row.migration) planGated.push('migration');
-  if (/\bRLS\b|\bpolic(y|ies)\b|\bStorage\b|\bdeletion\b|\bexport\b|rls-privacy-reviewer/.test(text)) planGated.push('RLS, Storage, deletion or export');
-  if ((issue?.labels ?? []).includes('Gate: clinical') || /adversarial-reviewer/.test(text)) planGated.push('clinical');
-  if (/\bTier-2\b|\bTier 2\b/.test(text) || /docs\/[\w./-]+\.md/.test(text)) planGated.push('Tier-2 spec edit');
-  const copyBearing = [...new Set([...text.matchAll(new RegExp(COPY.source, 'gi'))].map((m) => m[0].toLowerCase()))];
-  const privileged = text
-    .split(/(?<=[.;])\s+/)
-    .filter((s) => PRIVILEGED.test(s))
-    .map((s) => s.trim());
-  const mode = /\b(spec|mock|brief|research|discovery)\b/i.test(text) ? 'DISCOVERY' : 'BUILD';
-  return { mode, planGated, copyBearing, privileged, migration: row.migration };
+  if (migration) planGated.push('migration');
+  for (const m of row.note.matchAll(FORK)) if (!NO_FORK.test(m[1])) planGated.push(`fork: ${m[1].trim()}`);
+  const line = planGated.length ? 'plan' : 'routine';
+  const privileged = [
+    ...text
+      .split(/(?<=[.;])\s+/)
+      .filter((s) => PRIVILEGED.test(s))
+      .map((s) => s.trim()),
+    ...k.reasons.filter((r) => /^stakes: (?:irreversible(?! \(SQL)|a deploy or release path|a production write)/.test(r)).map((r) => `kept: ${r}`),
+  ];
+  return { mode, modeWhy, planGated, line, kept: k.kept, keptReasons: k.reasons, privileged, migration };
 }
 
-// A row may carry `auto` only when this holds (dispatch.md step 5).
+// What a child does once its plan is posted (A12, CUL-2995). `forks` is the session's own
+// reading of its plan: each question with options and the kept list's answer for it. A
+// `none` answer is a team call, decided at once, so it never stops the row.
+export type PlanFork = { question: string; kept: Kept };
+export function planVerdict(gate: Gate, forks: PlanFork[]): string {
+  const why = [...gate.planGated, ...forks.filter((f) => f.kept !== 'none').map((f) => `${f.kept} fork: ${f.question}`)];
+  return why.length ? `stops (${why.join('; ')})` : 'proceeds';
+}
+
+// A row may carry `auto` only when this holds (dispatch.md step 5). A kept row is eligible
+// (A12, CUL-2997): its real fork stops the child at its plan, its merge holds on its reviews.
+// A migration is not: it keeps its plan go and its typed `apply`.
 export function autoEligible(g: Gate): boolean {
-  return g.mode === 'BUILD' && !g.planGated.length && !g.copyBearing.length && !g.privileged.length && !g.migration;
+  return g.mode === 'BUILD' && !g.privileged.length && !g.migration;
 }
 
 // A merge the check will print `production:` for: a landing that deploys an Edge Function
@@ -214,7 +356,7 @@ export function asksOf(
 ): Asks {
   const parts: string[] = [];
   if (!opts.autoConfirmed) parts.push('the pick');
-  if (gate.planGated.length) parts.push(`its plan, then a go typed in its session (plan-gated: ${gate.planGated.join(', ')})`);
+  if (gate.line === 'plan') parts.push(`its plan, then a go typed in its session (plan-gated: ${gate.planGated.join(', ')})`);
   // One `apply` per migration file the note names (at least one when the row is a migration).
   const files = new Set([...`${row.what} ${row.note}`.matchAll(/supabase\/migrations\/(\d+[a-z]?)_/g)].map((m) => m[1]));
   if (gate.migration) for (let i = 0; i < Math.max(1, files.size); i++) parts.push('apply <NNN>');
@@ -520,7 +662,9 @@ export function planDispatch(input: PlanInput): Plan {
   const confirmedAuto = new Set((input.previousAuto ?? []).map(normRow));
   for (const row of me.page.rows) {
     const issue = row.issues[0];
-    const gate = gateOf(row, issue ? input.issues[issue] : undefined);
+    // Every issue on the row is read (adversarial pass 1, B3).
+    const facts = row.issues.map((i) => input.issues[i]);
+    const gate = gateOf(row, { labels: [...new Set(facts.flatMap((f) => f?.labels ?? []))] });
     const state = row.id ? states.get(row.id)! : ({ kind: 'none' } as RowState);
     const onPath = !!row.id && partsOf(row.id).some((p) => onPathSet.has(p));
     const v: Verdict = {
@@ -534,7 +678,9 @@ export function planDispatch(input: PlanInput): Plan {
       flags: [],
       gate,
       rank: row.id ? rankOf(row.id) : Infinity,
-      waitsOnPmIfLaunched: gate.planGated.length > 0 || !!row.mergeGate || row.migration,
+      // A kept row that stops on a fork its plan finds is not forecast here (CUL-2995): only
+      // the gate's own plan go, a merge gate or a migration is known before launch.
+      waitsOnPmIfLaunched: gate.planGated.length > 0 || !!row.mergeGate || gate.migration,
       writesProduction: noteWritesProduction(row, lib),
       onPath,
       // An off-path row never launches `auto` (D1 rule 4), so its pick is always typed.
@@ -573,8 +719,10 @@ export function planDispatch(input: PlanInput): Plan {
       const c = claimByIssue.get(i);
       if (c && state.kind !== 'open') v.reasons.push(`a live claim on ${i} (${c.branch}, ${c.at})`);
       const f = input.issues[i];
+      // A blocker After already names is the same gate written twice (CUL-1621 asks for
+      // both); counting it again makes ruling it "free 0" rows (CUL-2249).
       for (const b of f?.blockedBy ?? [])
-        if (b.open) {
+        if (b.open && !v.holds.some((h) => h.key === b.id)) {
           v.reasons.push(`its issue waits: ${i} is blocked by ${b.id}`);
           if (b.waitingOnPm) v.holds.push({ key: b.id, kind: 'waits', text: `${b.id} (blocks ${i})` });
         }
@@ -598,7 +746,7 @@ export function planDispatch(input: PlanInput): Plan {
 
     // Sub-issue need: the issue is also another unmerged row's issue.
     if (row.issues.some((i) => (issueRows.get(i) ?? []).some((x) => x !== row.id))) v.flags.push('needs a sub-issue');
-    if (row.migration) v.flags.push('migration');
+    if (gate.migration) v.flags.push('migration');
     if (row.mergeGate) v.flags.push(`merge gate: ${row.mergeGate}`);
     if (gate.privileged.length) v.flags.push(...gate.privileged.map((s) => `privileged verb in excerpt ("${s}")`));
   }
@@ -681,18 +829,28 @@ export function planDispatch(input: PlanInput): Plan {
   const used = { ...subLimits };
   const proposal: RowId[] = [];
   const overCap: RowId[] = [];
+  const queue = input.pmQueue ? queueCount(input.pmQueue) : undefined;
+  const queueHeld: Plan['queueHeld'] = [];
   for (const v of candidates) {
     const row = me.page.rows.find((r) => r.id === v.row)!;
     if (v.waitsOnPmIfLaunched && used.waitingOnPm >= SUB_LIMITS.waitingOnPm) v.reasons.push(`waiting on the PM: ${used.waitingOnPm} of ${SUB_LIMITS.waitingOnPm}`);
     if (v.writesProduction && used.writesProduction >= SUB_LIMITS.writesProduction) v.reasons.push(`writes production: ${used.writesProduction} of ${SUB_LIMITS.writesProduction}`);
-    if (row.migration && used.migrations >= SUB_LIMITS.migrations) v.reasons.push(`migrations: ${used.migrations} of ${SUB_LIMITS.migrations}`);
+    if (v.gate.migration && used.migrations >= SUB_LIMITS.migrations) v.reasons.push(`migrations: ${used.migrations} of ${SUB_LIMITS.migrations}`);
     if (v.reasons.length) continue;
     v.ready = true;
+    // Stop starting (D4): over the cap, a row that brings a new decision takes no slot. It
+    // stays ready, so the PM's typed `go <row>` still launches it; it is never proposed,
+    // recommended, queued or launched auto while the queue is over.
+    const brings = queue?.over ? bringsDecision(row, v.gate, v.asks) : [];
+    if (brings.length) {
+      queueHeld.push({ row: v.row, brings });
+      continue;
+    }
     if (proposal.length < slots) {
       proposal.push(v.row);
       if (v.waitsOnPmIfLaunched) used.waitingOnPm++;
       if (v.writesProduction) used.writesProduction++;
-      if (row.migration) used.migrations++;
+      if (v.gate.migration) used.migrations++;
     } else overCap.push(v.row);
   }
 
@@ -734,6 +892,8 @@ export function planDispatch(input: PlanInput): Plan {
     nextMigration,
     proposal,
     overCap,
+    queue,
+    queueHeld,
     pmHolds,
     gateHolds: [...gateMap.values()].map(({ key, text, rowsHeld }) => ({ key, text, rowsHeld })),
     autoRows,

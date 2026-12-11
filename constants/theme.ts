@@ -370,6 +370,36 @@ export const theme = {
   space5: 48,
   space6: 64,
 
+  // ── Layout classes (CUL-2237) ─────────────────────────────────────────────
+  // Width BANDS, never device names: Apple has not published the Duo's point sizes, and a
+  // split view can hand the app any width. Compact is every iPhone and the folded Duo,
+  // regular the unfolded Duo. The column caps screen content at regular, so the phone
+  // layout reads as a phone layout on the wide canvas; at compact it is the window.
+  layoutRegularMinWidth: 600,
+  layoutShortMaxHeight: 700,
+  layoutColumnMaxWidth: 560,
+  // What a piece inside the column may grow to at regular (CUL-2238), so it rearranges
+  // rather than stretching. A day square stays near the largest phone's; a photo tile near
+  // a phone's; a capture frame is never taller than this share of the window.
+  layoutDayCellMax: 56,
+  layoutTileMax: 120,
+  layoutCompareLabelMax: 160,
+  layoutFrameMaxHeightRatio: 0.5,
+  // A screen with a layout of its own at regular (CUL-2239, Home) steps out of the column
+  // to what is left between the window's sides, up to this: two phone-width columns and
+  // their gutters, never wider. It splits only where two columns each as wide as the
+  // reference phone's content (390 less the feed's 24pt padding each side, 342) fit with
+  // the feed's padding and gap (3 × 24): 756. The line was 616, two columns of the
+  // NARROWEST phone's content, set when the unfolded Duo was taken to be 626pt wide and
+  // 546 beside a rail. Measured it is 669 with a bottom bar (CUL-2703), which 616 would
+  // split into two 298pt columns: upright stays one column, on its side (867) splits.
+  layoutCanvasMaxWidth: 1120,
+  layoutSplitMinWidth: 756,
+  // The strip iOS stands its bars in on a Duo, folded, on its side and in Split View: the
+  // least a side holding the system's vertical bar is ever inset by (Expo's SDK 58 guide;
+  // Apple publishes no number). A reported inset wider than this wins (CUL-2703).
+  layoutSystemBarMinWidth: 84,
+
   // ── Hit target ────────────────────────────────────────────────────────────
   // The 44pt minimum touch target (Apple HIG; CUL-658, CUL-1897 D3). `minHeight: 44`
   // was hand typed ~180 times. A box's floor, not a spacing step: never add it to a gap.

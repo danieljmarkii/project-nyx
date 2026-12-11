@@ -27,6 +27,7 @@ import {
   incidentFloorPushQueueSql,
   mealComponentsPushQueueSql,
   visitLandedSql,
+  visitReleasedSql,
   type ParentGatedQueue,
   type VisitLinkedTable,
 } from './syncQueue';
@@ -60,7 +61,9 @@ function shippedSelect(
     .slice(start + 1, end)
     .replace('${NOT_QUARANTINED_SQL}', NOT_QUARANTINED_SQL)
     .replace(/\$\{visitLandedSql\('(\w+)'\)\}/g, (_m, t: string) => visitLandedSql(t as VisitLinkedTable))
-    .replace(/\$\{parentLandedSql\('(\w+)'\)\}/g, (_m, t: string) => parentLandedSql(t as ParentGatedQueue));
+    .replace(/\$\{parentLandedSql\('(\w+)'\)\}/g, (_m, t: string) => parentLandedSql(t as ParentGatedQueue))
+    // CUL-2826: the bookings drain also holds a booking released by a visit whose tombstone has not landed.
+    .replace('${visitReleasedSql()}', visitReleasedSql());
   if (sql.includes('${')) throw new Error(`the ${table} drain's SELECT interpolates something this test cannot replay`);
   return sql;
 }

@@ -44,12 +44,13 @@
 
 import { getDb } from './db';
 import { bowlFoodType, bowlProteins, componentDisplayName, loadMealBowls, type AppBowl } from './mealBowls';
-import { isFreeFedIntakeMeal, parseFreeFedIntakeSpans, type FreeFedIntakeSpan } from './freeFedIntake';
+import { isFreeFedIntakeMeal, mayBeFreeFedIntakeMeal, parseFreeFedIntakeSpans, type FreeFedIntakeSpan } from './freeFedIntake';
 import {
   FINISHED_SCORE,
   INTAKE_SCORE,
   isQualifyingIntakeMeal,
   isRefusedOrPickedRating,
+  PICKED_SCORE,
 } from './intakeEvidence';
 import { canonicalizeProtein, proteinsFromCacheText, readProteinSet } from './protein';
 import { localDayIndex, localDayIndexOf, trialDayCounter } from './utils';
@@ -57,6 +58,7 @@ import { localDayIndex, localDayIndexOf, trialDayCounter } from './utils';
 // ── Shared constants ─────────────────────────────────────────────────────────
 
 const MS_PER_DAY = 86_400_000;
+const MS_PER_HOUR = 3_600_000;
 
 /** Adverse/health symptom event types surfaced by the dashboard. Mirrors the app's
  *  existing Trend-zone set (hooks/useTrend.ts) for cross-surface consistency:
@@ -113,6 +115,8 @@ const DECLINE = {
   normallyEatenMinSamples: 3,
   refusalRecencyDays: 2,
   cat: { consecutiveDaysBelowBaseline: 1, singleDayConcernCeiling: 2 },
+  // The sustained-refusal floor, byte for byte detection.ts DEFAULT_CONFIG.intakeDecline's.
+  sustainedRefusal: { windowHours: 72, minMeals: 3, minDays: 2 },
 } as const;
 
 // ── The notEnoughData sentinel (§11 #5) ─────────────────────────────────────────
@@ -882,6 +886,14 @@ export function isFinishedMeal(m: AnalyticsMeal): boolean {
   return (INTAKE_SCORE[m.intakeRating as string] ?? 0) >= FINISHED_SCORE;
 }
 
+/** A meal rated Refused: the ONE refused predicate, shared by the Patterns month
+ *  (`lib/monthReads.ts`'s `refusedMealDays`) and History's day facts (`DayFacts.refusedMeals`),
+ *  so the two surfaces name and count the same refusals (CUL-1553, CUL-1559). Picked is not
+ *  in it: the month counts it as left some, and so does the strip. */
+export function isRefusedMeal(m: Pick<AnalyticsMeal, 'intakeRating'>): boolean {
+  return m.intakeRating === 'refused';
+}
+
 /**
  * Rated, non-treat, non-free-fed meals — the ONE definition of an intake-rate
  * "qualifying meal" (§11 #1 treats-out, §11 #6 free-fed-out), shared by the
@@ -1058,7 +1070,7 @@ export function getDietTrialProgress(
 /** A single decline trigger, structured for the card to phrase downstream. Carries
  *  NO "picky"/"preference" framing — `class` is always the health-watch route. */
 export interface IntakeDeclineFlag {
-  trigger: 'consecutive_low' | 'refused_normal_food';
+  trigger: 'consecutive_low' | 'refused_normal_food' | 'sustained_refusal';
   /** Routing marker: a decline is a health concern, never a preference. */
   class: 'health_watch';
   species: Species;
@@ -1067,6 +1079,22 @@ export interface IntakeDeclineFlag {
   daysBelowBaseline: number;
   refusedFoodLabel: string | null;
   ratedMealsConsidered: number;
+  /** CUL-2424: every recent rated meal was refused (`consecutive_low` only; detection.ts's mirror). */
+  allRefused?: boolean;
+  /** CUL-2680: D3 at `nowMs`: an owner who rates meals rated none Most or All, certainly watched,
+   *  in the 24 hours to now (detection.ts `withGoodMealFacts`'s mirror). Set on every flag. */
+  noGoodMeal24h?: boolean;
+  /** The sustained-refusal floor's counts; present on that trigger only (detection.ts's mirror). */
+  sustainedRefusal?: {
+    meals: number;
+    refused: number;
+    picked: number;
+    some: number;
+    days: number;
+    windowHours: number;
+    /** The window ends at an earlier day's last rating, not now. */
+    anchoredToLastRating: boolean;
+  };
 }
 
 export type IntakeDeclineResult =
@@ -1124,7 +1152,208 @@ function classifyRatedMeals(meals: AnalyticsMeal[], freeFedSpans: readonly FreeF
     .sort((a, b) => a.ms - b.ms);
 }
 
+/**
+ * ②'s two relative triggers plus the sustained-refusal floor, the mirror of detection.ts
+ * `detectIntakeDeclineCore`: a record with no good meals has no normal to fall from, so the
+ * relative triggers stay silent on exactly the cat that is not eating. The floor needs no
+ * baseline, runs below the coverage floor, REPLACES `consecutive_low` when both hold (the louder,
+ * truer card; adversarial pass 1, B1) and sits beside a refusal.
+ */
 export function detectIntakeDecline(input: IntakeDeclineInput): IntakeDeclineResult {
+  const result = detectIntakeDeclineUnstamped(input);
+  if (result.status !== 'watch') return result;
+  const noGoodMeal24h = noGoodMeal24hAt(input);
+  return { status: 'watch', flags: result.flags.map((f) => ({ ...f, noGoodMeal24h })) };
+}
+
+/** D3's window and "an owner who rates meals" (detection.ts `NO_GOOD_MEAL_HOURS`,
+ *  `RATES_MEALS_HOURS`; same question, mirrored, C-34). */
+const NO_GOOD_MEAL_HOURS = 24;
+const RATES_MEALS_HOURS = 7 * 24;
+
+/** CUL-2680: D3 at `nowMs`, the mirror of detection.ts `withGoodMealFacts`. A clock that does not
+ *  parse counts as met: the fact can only add the floor. */
+function noGoodMeal24hAt(input: IntakeDeclineInput): boolean {
+  const nowMs = input.nowMs;
+  if (!Number.isFinite(nowMs)) return true;
+  const rated = classifyRatedMeals(input.meals, input.freeFedSpans).filter((m) => m.ms <= nowMs);
+  const ratesMeals = rated.some((m) => m.ms >= nowMs - RATES_MEALS_HOURS * MS_PER_HOUR);
+  const ateWell = rated.some(
+    (m) => m.score >= INTAKE_SCORE.most && certainlyWatchedMeal(m, input.freeFedSpans) && m.ms >= nowMs - NO_GOOD_MEAL_HOURS * MS_PER_HOUR,
+  );
+  return ratesMeals && !ateWell;
+}
+
+/** A rating that may clear a floor: certainly watched (detection.ts `certainlyWatchedMeal`). */
+function certainlyWatchedMeal(m: RatedMeal, spans: readonly FreeFedIntakeSpan[]): boolean {
+  if (mayBeFreeFedIntakeMeal(m.foodItemId, m.ms, spans)) return false;
+  if (!m.bowl) return true;
+  return (
+    m.bowl.status === 'mix' &&
+    m.bowl.components.every((c) => c.foodItemId !== null && !mayBeFreeFedIntakeMeal(c.foodItemId, m.ms, spans))
+  );
+}
+
+function detectIntakeDeclineUnstamped(input: IntakeDeclineInput): IntakeDeclineResult {
+  const relative = detectIntakeDeclineRelative(input);
+  const flags = relative.status === 'watch' ? relative.flags : [];
+  const floor = sustainedRefusalFlag(input);
+  if (!floor) return relative;
+  return { status: 'watch', flags: [floor, ...flags.filter((f) => f.trigger !== 'consecutive_low')] };
+}
+
+/** The floor, a byte mirror of detection.ts `sustainedRefusalFinding` (CUL-2404 (a)): no watched
+ *  rated meal eaten well in the `windowHours` to the anchor (the last rated meal when it is within
+ *  the window of now, else now); at least `minMeals` refused, picked at or ate some on `minDays`
+ *  local days, at least one refused or picked at; only a certainly watched most/all clears it. */
+function sustainedRefusalFlag(input: IntakeDeclineInput): IntakeDeclineFlag | null {
+  const rule = DECLINE.sustainedRefusal;
+  const nowMs = input.nowMs;
+  if (!Number.isFinite(nowMs)) return null;
+  const rated = classifyRatedMeals(input.meals, input.freeFedSpans).filter((m) => m.ms <= nowMs);
+  if (rated.length === 0) return null;
+  const windowMs = rule.windowHours * MS_PER_HOUR;
+  const latestMs = rated[rated.length - 1].ms;
+  const ateWell = INTAKE_SCORE.most;
+  // Only a CERTAINLY watched rating clears the floor: never a possible bowl, never a mix with an
+  // unknown or possibly free-fed part (detection.ts, CUL-2406 instance 2).
+  const certainlyWatched = (m: RatedMeal): boolean => {
+    if (mayBeFreeFedIntakeMeal(m.foodItemId, m.ms, input.freeFedSpans)) return false;
+    if (!m.bowl) return true;
+    return (
+      m.bowl.status === 'mix' &&
+      m.bowl.components.every((c) => c.foodItemId !== null && !mayBeFreeFedIntakeMeal(c.foodItemId, m.ms, input.freeFedSpans))
+    );
+  };
+  const qualifying = (endMs: number): RatedMeal[] | null => {
+    const inWindow = rated.filter((m) => m.ms >= endMs - windowMs && m.ms <= endMs);
+    if (inWindow.some((m) => m.score >= ateWell && certainlyWatched(m))) return null;
+    const meals = inWindow.filter((m) => m.score < ateWell);
+    if (meals.length < rule.minMeals) return null;
+    if (!meals.some((m) => m.score <= PICKED_SCORE)) return null;
+    if (new Set(meals.map((m) => intakeDayOf(m.ms, input.timeZone))).size < rule.minDays) return null;
+    return meals;
+  };
+  // The 72 hours to now first; the anchored window is a fallback only (detection.ts, pass 3).
+  const canAnchor = nowMs - latestMs <= windowMs && intakeDayOf(latestMs, input.timeZone) < intakeDayOf(nowMs, input.timeZone);
+  const atNow = qualifying(nowMs);
+  const recent = atNow ?? (canAnchor ? qualifying(latestMs) : null);
+  if (recent === null) return null;
+  const anchored = atNow === null;
+  const days = new Set(recent.map((m) => intakeDayOf(m.ms, input.timeZone)));
+  const refused = recent.filter((m) => m.score === INTAKE_SCORE.refused).length;
+  const picked = recent.filter((m) => m.score === PICKED_SCORE).length;
+  const mean = recent.reduce((s, m) => s + m.score, 0) / recent.length;
+  return {
+    trigger: 'sustained_refusal',
+    class: 'health_watch',
+    species: input.species,
+    baselineScore: mean,
+    recentScore: mean,
+    daysBelowBaseline: days.size,
+    refusedFoodLabel: null,
+    ratedMealsConsidered: recent.length,
+    sustainedRefusal: {
+      meals: recent.length,
+      refused,
+      picked,
+      some: recent.length - refused - picked,
+      days: days.size,
+      windowHours: rule.windowHours,
+      anchoredToLastRating: anchored,
+    },
+  };
+}
+
+/**
+ * CUL-1797 — the normals the day-count arm reads: the buffer day's prefixes first (CUL-94), then
+ * each split back through the decline to the day it may have begun, each with every buffer prefix.
+ * A byte mirror of detection.ts `intakeBaselineReadings` (see the comment there); the parity suite
+ * pins it.
+ */
+function intakeBaselineReadings<T extends { score: number }>(
+  meals: readonly T[],
+  dayOf: (m: T) => number,
+  bufferDay: number,
+  minMeals: number,
+  minDelta: number,
+): T[][] {
+  const firstAtOrAfter = (day: number): number => {
+    const i = meals.findIndex((m) => dayOf(m) >= day);
+    return i < 0 ? meals.length : i;
+  };
+  const bufferStart = firstAtOrAfter(bufferDay);
+  const bufferEnd = firstAtOrAfter(bufferDay + 1);
+  const meanOf = (from: number, to: number): number => {
+    let sum = 0;
+    for (let i = from; i < to; i++) sum += meals[i].score;
+    return sum / (to - from);
+  };
+  // Each day before the buffer, oldest first, against the normal of the days before it that were
+  // not low themselves, so a refusal day never lowers the bar a later low day is judged by
+  // (adversarial pass 1: a seventh refusal stopped a backward walk one day short).
+  const days: { start: number; low: boolean }[] = [];
+  let normalSum = 0;
+  let normalCount = 0;
+  for (let start = 0; start < bufferStart; ) {
+    let end = start + 1;
+    while (end < bufferStart && dayOf(meals[end]) === dayOf(meals[start])) end++;
+    const low = normalCount >= minMeals && meanOf(start, end) <= normalSum / normalCount - minDelta;
+    if (!low) {
+      for (let i = start; i < end; i++) normalSum += meals[i].score;
+      normalCount += end - start;
+    }
+    days.push({ start, low });
+    start = end;
+  }
+  // The decline is the unbroken run of low days just before the buffer; the day before it is
+  // where it may have begun (with no run, the day before the buffer).
+  let k = days.length - 1;
+  while (k >= 0 && days[k].low) k--;
+  const onset = k >= 0 ? days[k].start : days.length > 0 ? days[0].start : bufferStart;
+  const readings: T[][] = [];
+  for (let split = bufferStart; split >= onset; split--) {
+    for (let cut = bufferStart; cut <= bufferEnd; cut++) {
+      readings.push([...meals.slice(0, split), ...meals.slice(bufferStart, cut)]);
+    }
+  }
+  return readings;
+}
+
+/**
+ * CUL-1797 — the refusal arm's second reading of a food's normal: the mean of its daily means,
+ * trailing low days (the decline) left out. A byte mirror of detection.ts `normallyEatenDayMean`.
+ */
+function normallyEatenDayMean<T extends { score: number }>(
+  prior: readonly T[],
+  dayOf: (m: T) => number,
+  floor: number,
+  minSamples: number,
+  collapseRefusals: boolean,
+): number | null {
+  const days: { day: number; sum: number; n: number; refused: boolean }[] = [];
+  // A day's refusals of the food count once: a refused re-offer is the same refusal again, so
+  // refusing harder on a day never lowers its mean (adversarial pass 1). Ratings above refused
+  // count each, as offered.
+  for (const m of prior) {
+    const refused = m.score === 0;
+    const last = days[days.length - 1];
+    if (last && last.day === dayOf(m)) {
+      if (collapseRefusals && refused && last.refused) continue;
+      last.sum += m.score;
+      last.n++;
+      last.refused = last.refused || refused;
+    } else {
+      days.push({ day: dayOf(m), sum: m.score, n: 1, refused });
+    }
+  }
+  while (days.length > 0 && days[days.length - 1].sum / days[days.length - 1].n < floor) days.pop();
+  if (days.reduce((n, d) => n + d.n, 0) < minSamples) return null;
+  const mean = days.reduce((sum, d) => sum + d.sum / d.n, 0) / days.length;
+  return mean >= floor ? mean : null;
+}
+
+function detectIntakeDeclineRelative(input: IntakeDeclineInput): IntakeDeclineResult {
   const nowMs = input.nowMs;
   if (!Number.isFinite(nowMs)) return notEnoughData(0, DECLINE.minRatedMealsForBaseline);
 
@@ -1168,13 +1397,19 @@ export function detectIntakeDecline(input: IntakeDeclineInput): IntakeDeclineRes
     if (dayMeals.length === 0) continue;
     recentDays.push({ mean: dayMeals.reduce((s, m) => s + m.score, 0) / dayMeals.length });
   }
-  // The buffer day read at every cut, the accusing reading standing (see detection.ts).
+  // The buffer day read at every cut, then every split back to where the decline may have begun
+  // (CUL-1797: the decline never counts as the normal), the accusing reading standing (see
+  // detection.ts and `intakeBaselineReadings`).
   if (recentDays.length >= consecutiveDays) {
     const recentMean = recentDays.reduce((s, d) => s + d.mean, 0) / recentDays.length;
-    const beforeBuffer = windowMeals.filter((m) => (dayOfMeal.get(m) as number) < bufferDay);
-    const bufferMeals = windowMeals.filter((m) => dayOfMeal.get(m) === bufferDay); // ascending
-    for (let cut = 0; cut <= bufferMeals.length; cut++) {
-      const baselineMeals = cut === 0 ? beforeBuffer : [...beforeBuffer, ...bufferMeals.slice(0, cut)];
+    const readings = intakeBaselineReadings(
+      windowMeals,
+      (m) => dayOfMeal.get(m) as number,
+      bufferDay,
+      DECLINE.minRatedMealsForBaseline,
+      DECLINE.minDeclineDelta,
+    );
+    for (const baselineMeals of readings) {
       if (baselineMeals.length < DECLINE.minRatedMealsForBaseline) continue;
       const baselineScore = baselineMeals.reduce((s, m) => s + m.score, 0) / baselineMeals.length;
       const allBelow = recentDays.every((d) => d.mean < baselineScore);
@@ -1191,6 +1426,8 @@ export function detectIntakeDecline(input: IntakeDeclineInput): IntakeDeclineRes
           daysBelowBaseline: recentDays.length,
           refusedFoodLabel: null,
           ratedMealsConsidered: baselineMeals.length,
+          // CUL-2424: a recent mean at the refused score means every recent rated meal was refused.
+          allRefused: recentMean === INTAKE_SCORE.refused,
         });
         break;
       }
@@ -1261,6 +1498,8 @@ export function detectIntakeDecline(input: IntakeDeclineInput): IntakeDeclineRes
     tested.push({ meals: [...sorted, ...earlierMixes].sort((x, y) => x.ms - y.ms), latest });
   }
   let refusalFlag: IntakeDeclineFlag | null = null;
+  // The meal-weighted reading outranks the CUL-1797 by-day one (see detection.ts).
+  let refusalFromMealReading = false;
   for (const { meals, latest } of tested) {
     const sorted = meals;
     if (latest.ms < refusalRecencyStart) continue;
@@ -1277,24 +1516,38 @@ export function detectIntakeDecline(input: IntakeDeclineInput): IntakeDeclineRes
     // can no longer disagree on a same-day re-logged refusal. The DECLINE constants
     // stay a byte-exact mirror of detection.ts DEFAULT_CONFIG.intakeDecline; keep the
     // refusal-arm logic in lock-step too: change one surface, change both.
-    // The owner's local day (CUL-94); a bout across LOCAL midnight still splits (CUL-1790).
+    // The owner's local day (CUL-94). A bout across LOCAL midnight (CUL-1790) and refusals of the
+    // food on an older day (CUL-2696) are read by the second reading (CUL-1797, see detection.ts).
     const latestDay = dayOfMeal.get(latest);
     const prior = sorted.filter((m) => dayOfMeal.get(m) !== latestDay);
     if (prior.length < DECLINE.normallyEatenMinSamples) continue;
     const priorMean = prior.reduce((s, m) => s + m.score, 0) / prior.length;
-    if (priorMean < DECLINE.normallyEatenScoreFloor) continue;
+    const normal =
+      priorMean >= DECLINE.normallyEatenScoreFloor
+        ? priorMean
+        : (normallyEatenDayMean(prior, (m) => dayOfMeal.get(m) as number, DECLINE.normallyEatenScoreFloor, DECLINE.normallyEatenMinSamples, true) ??
+          normallyEatenDayMean(prior, (m) => dayOfMeal.get(m) as number, DECLINE.normallyEatenScoreFloor, DECLINE.normallyEatenMinSamples, false));
+    if (normal === null) continue;
     const candidate: IntakeDeclineFlag = {
       trigger: 'refused_normal_food',
       class: 'health_watch',
       species: input.species,
-      baselineScore: priorMean,
+      baselineScore: normal,
       recentScore: latest.score,
       daysBelowBaseline: 0,
       refusedFoodLabel: latest.foodLabel,
       ratedMealsConsidered: meals.length,
     };
     // Surface the most-eaten-then-refused food (largest baseline) if several qualify.
-    if (!refusalFlag || candidate.baselineScore > refusalFlag.baselineScore) refusalFlag = candidate;
+    const fromMealReading = priorMean >= DECLINE.normallyEatenScoreFloor;
+    if (
+      !refusalFlag ||
+      (fromMealReading && !refusalFromMealReading) ||
+      (fromMealReading === refusalFromMealReading && candidate.baselineScore > refusalFlag.baselineScore)
+    ) {
+      refusalFlag = candidate;
+      refusalFromMealReading = fromMealReading;
+    }
   }
   if (refusalFlag) flags.push(refusalFlag);
 

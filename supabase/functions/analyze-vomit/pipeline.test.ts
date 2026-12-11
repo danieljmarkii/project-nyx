@@ -42,6 +42,12 @@ interface World {
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
+// Migration 075: updated_at moves strictly forward on every UPDATE, and the pipeline holds
+// each write to the version it read (CUL-2773). The fake keeps that contract.
+let versionTick = 0
+const nextVersion = (): string => `2026-01-01T00:00:00.${String(++versionTick).padStart(6, '0')}+00:00`
+const versioned = (row: Row): Row => { row.updated_at ??= nextVersion(); return row }
+
 class FakeQuery {
   private mode: 'select' | 'update' | 'upsert' = 'select'
   private values: Row = {}
@@ -62,7 +68,8 @@ class FakeQuery {
   lt(_c: string, v: string) { this.before = v; return this }
   maybeSingle() { this.single = true; return this }
   update(v: Row) { this.mode = 'update'; this.values = v; return this }
-  upsert(v: Row) { this.mode = 'upsert'; this.values = v; return this }
+  private ignoreDuplicates = false
+  upsert(v: Row, o?: { ignoreDuplicates?: boolean }) { this.mode = 'upsert'; this.values = v; this.ignoreDuplicates = o?.ignoreDuplicates === true; return this }
   then<T>(res: (r: { data: unknown; error: null }) => T, rej?: (e: unknown) => T) {
     return Promise.resolve().then(() => this.run()).then(res, rej)
   }
@@ -98,7 +105,7 @@ class FakeQuery {
         ? { data: null, error: { message: 'answers read failed' } }
         : { data: w.answers ?? [], error: null }) as { data: unknown; error: null }
     }
-    if (this.table === 'event_attachments') return { data: [{ id: '0f8e7d6c-5b4a-4938-8271-605f4e3d2c1b', storage_path: 'pet-1/evt-1/a.jpg', created_at: '2020-06-01T00:00:00+00:00' }], error: null }
+    if (this.table === 'event_attachments') return { data: [{ id: '0f8e7d6c-5b4a-4938-8271-605f4e3d2c1b', storage_path: 'pet-1/evt-1/0f8e7d6c-5b4a-4938-8271-605f4e3d2caa.jpg', created_at: '2020-06-01T00:00:00+00:00' }], error: null }
     if (this.table === 'app_config') {
       const on = (key: string) => ({ key, value: { enabled: false, allowlist: [OWNER] } })
       return { data: [...(w.en0 ? [on('engines_v3_en0')] : []), ...(w.en5 ? [on('engines_v3_en5')] : [])], error: null }
@@ -109,15 +116,18 @@ class FakeQuery {
     // the held branch is _shared/incident-analysis.pipeline.test.ts's.
     if (this.table === 'ai_consent_events') return { data: [{ granted: true, decided_at: '2020-01-01T00:00:00+00:00' }], error: null }
     if (this.table !== 'event_ai_analysis') throw new Error(`unexpected table ${this.table}`)
-    if (this.mode === 'select') return { data: w.row ? { ...w.row } : null, error: null }
+    if (this.mode === 'select') return { data: w.row ? { ...versioned(w.row) } : null, error: null }
     w.writes++
     if (this.mode === 'update') {
       if (!w.row) return { data: [], error: null }
-      Object.assign(w.row, this.values)
+      if (this.filters.updated_at !== undefined && this.filters.updated_at !== w.row.updated_at) return { data: [], error: null }
+      Object.assign(w.row, this.values, { updated_at: nextVersion() })
       return { data: [{ id: w.row.id }], error: null }
     }
+    if (w.row && this.ignoreDuplicates) return { data: [], error: null }
     w.row = w.row ? Object.assign(w.row, this.values) : { id: 'a1', edited_at: null, ...this.values }
-    return { data: null, error: null }
+    w.row.updated_at = nextVersion()
+    return { data: [{ id: w.row.id }], error: null }
   }
 }
 
@@ -191,7 +201,7 @@ Deno.test('pipeline diff A · 8/19: a late read over unrated meals — same verd
   assertStrictEquals(off.read_text, buildContextualReadText('Nyx', ['feline_reduced_intake']))
   assertStrictEquals(
     on.read_text,
-    "When I read this, 6 meals were logged for Nyx in the 24 hours before this vomit, and none was marked Most or All. In a cat that's vomiting, that's worth a call to your vet sooner rather than later.",
+    "When I read this, 6 meals were logged for Nyx in the 24 hours before this vomit, and none was marked Most or All. In a cat that's vomiting, call your vet today.",
   )
   assertEquals([off.recommendation, on.recommendation], ['worth_a_call', 'worth_a_call'])
   assertEquals(off.engine_flags, [])
@@ -211,18 +221,19 @@ Deno.test('pipeline diff B · 9/22: foreign material and the intake flag — the
     }
   })
   assertNoWarningLost(off, on)
-  assertStrictEquals(off.read_text, buildContextualReadText('Nyx', ['feline_reduced_intake']))
+  // CUL-2682: flag-off, the floor photo sign leads too.
+  assertStrictEquals(off.read_text, `I can see something that doesn't look like food in this photo. ${buildContextualReadText('Nyx', ['feline_reduced_intake'])}`)
   assertStrictEquals(
     on.read_text,
-    "I can see something that doesn't look like food in this photo. When I read this, 6 meals were logged for Nyx in the 24 hours before this vomit, and none was marked Most or All. In a cat that's vomiting, that's worth a call to your vet sooner rather than later.",
+    "I can see something that doesn't look like food in this photo. When I read this, 6 meals were logged for Nyx in the 24 hours before this vomit, and none was marked Most or All. In a cat that's vomiting, call your vet today.",
   )
   // Pattern 10 unchanged: a contextual read carries neither of the model's texts.
   for (const r of [off, on]) {
     assertStrictEquals(String(r.read_text).includes('MODEL'), false)
     assertStrictEquals(r.description, null)
   }
-  // Everything but the words and the flag stamp is the same row.
-  const strip = (r: Row) => { const { read_text: _t, engine_flags: _f, ...rest } = r; return rest }
+  // Everything but the words, the flag stamp and the row's version is the same row.
+  const strip = (r: Row) => { const { read_text: _t, engine_flags: _f, updated_at: _v, ...rest } = r; return rest }
   assertEquals(strip(on), strip(off))
 })
 
@@ -258,7 +269,7 @@ Deno.test('pipeline diff D · ate, vomited, then refused, read late: the warning
   assertEquals(on.contextual_flags, ['feline_reduced_intake'])
   assertStrictEquals(
     on.read_text,
-    "When I read this, 2 meals had been logged for Nyx in the 24 hours before then, and none was marked Most or All. In a cat that's vomiting, that's worth a call to your vet sooner rather than later.",
+    "When I read this, 2 meals had been logged for Nyx in the 24 hours before then, and none was marked Most or All. In a cat that's vomiting, call your vet today.",
   )
 })
 
@@ -291,7 +302,7 @@ Deno.test('pipeline · a photo the model says is not vomit is never read as hold
   assertStrictEquals(row.recommendation, 'worth_a_call')
   assertStrictEquals(
     row.read_text,
-    "When I read this, no meals had been logged for Nyx in the 24 hours before then. In a cat that's vomiting, that's worth a call to your vet sooner rather than later.",
+    "When I read this, no meals had been logged for Nyx in the 24 hours before then. In a cat that's vomiting, call your vet today.",
   )
 })
 
@@ -366,7 +377,7 @@ Deno.test('pipeline EN-5 · 7/27-shaped refusals stay a call, stated over rated 
   assertStrictEquals(on.recommendation, 'worth_a_call')
   assertStrictEquals(
     on.read_text,
-    "When I read this, 3 rated meals were logged for Nyx in the 24 hours before this vomit, and none was marked Most or All. In a cat that's vomiting, that's worth a call to your vet sooner rather than later.",
+    "When I read this, 3 rated meals were logged for Nyx in the 24 hours before this vomit, and none was marked Most or All. In a cat that's vomiting, call your vet today.",
   )
 })
 
@@ -409,7 +420,7 @@ Deno.test('pipeline EN-5 · 9/4\'s shape, then the owner answers No: a call toda
   assertStrictEquals(no.recommendation, 'worth_a_call')
   assertStrictEquals(
     no.read_text,
-    "When I read this, you'd said Nyx hadn't eaten a meal since the day before this vomit. In a cat that's vomiting, that's worth a call to your vet sooner rather than later.",
+    "When I read this, you'd said Nyx hadn't eaten a meal since the day before this vomit. In a cat that's vomiting, call your vet today.",
   )
   // "A little" stores as Picked (I3) and fires on its own, as one Picked meal does (threshold A).
   const little = await read(world([{ id: 'a1', form: 'meal_fed', answer: 'a_little', answered_at: iso(Date.now() - H) }]))

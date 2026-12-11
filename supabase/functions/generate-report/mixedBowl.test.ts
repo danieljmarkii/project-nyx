@@ -20,7 +20,7 @@ import { cooperInput } from './cooperDemo.testutil.ts'
 function plain(html: string): string {
   return html
     .replace(/<[^>]+>/g, '')
-    .replace(/&mdash;/g, '—').replace(/&ndash;/g, '–').replace(/&rsquo;/g, '’')
+    .replace(/&mdash;/g, '—').replace(/&ndash;/g, '–').replace(/&rsquo;/g, '’').replace(/&ldquo;/g, '“').replace(/&rdquo;/g, '”')
     .replace(/&middot;/g, '·').replace(/&times;/g, '×').replace(/&rarr;/g, '→')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
 }
@@ -259,4 +259,320 @@ Deno.test("the report's detection input gives a last recorded bowl no protein", 
   assert.deepEqual(byId.get(stale.id)?.proteins, [])
   assert.equal(byId.get(stale.id)?.bowl?.status, 'incomplete')
   assert.ok((byId.get(live.id)?.proteins ?? []).length > 0)
+})
+
+// ── CUL-2813: a named protein never hides the bowl's unread food ─────────────
+
+const MYSTERY = { foodItemId: 'f-mys', brand: 'Acme', productName: 'Mystery Stew', proteins: [] as string[] }
+const mysteryPart = (share: number): ReportMealComponent => ({ ...part(MYSTERY as Food, share), primaryProtein: null })
+
+function headlineOf(html: string): string {
+  const at = html.indexOf('<div class="headline">')
+  assert.ok(at > 0, 'the report prints a headline')
+  return plain(html.slice(at, html.indexOf('</div>', at)))
+}
+
+Deno.test('CUL-2813 — a bowl naming chicken beside a food nobody read: the headline and appendix C both say the unread part', () => {
+  const events = [...dailyTrial(), mixMeal('2026-06-20', [part(CHICKEN, 0.5), mysteryPart(0.5)], { time: '18:00:00' })]
+  const snap = assembleReport(trialInput(events))
+  assert.equal(snap.trial?.exposures.offDiet, 1)
+  const x = snap.trial!.exposures.items.find((i) => i.eventId === events[events.length - 1].id)
+  assert.deepEqual(x?.classification.antigens, ['chicken'])
+  assert.equal(x?.panelWasRead, false, 'the pipeline itself marks the bowl not wholly read')
+  const html = renderReport(snap)
+  const head = headlineOf(html)
+  // One feeding in the bold lead, under its protein AND under the unread clause.
+  assert.match(
+    head,
+    /1 of 32 logged feedings did not match the trial diet, carrying Chicken \(1\) on Jun 20, 2026; a second food in the same bowl has no protein on file \(1\) on Jun 20, 2026 \(/,
+    head,
+  )
+  const p = plain(html)
+  assert.match(p, /in a mixed bowl[^|]*?Protein not in the trial diet; a second food in the same bowl has no protein on file/, 'appendix C says it in the same words')
+})
+
+Deno.test('CUL-2813 — a bowl whose every off-diet food was read prints no unread clause', () => {
+  const events = [...dailyTrial(), mixMeal('2026-06-20', [part(CHICKEN, 0.5), part(RABBIT, 0.5)], { time: '18:00:00' })]
+  const html = renderReport(assembleReport(trialInput(events)))
+  assert.match(headlineOf(html), /carrying Chicken \(1\) on Jun 20, 2026; Rabbit \(1\) on Jun 20, 2026 \(/)
+  assert.ok(!plain(html).includes('in the same bowl has no protein on file'), 'no row or clause claims an unread food in the bowl')
+})
+
+// ── CUL-2814: appendix C's clean-label sentence needs a COMPLETE protein set ──────────────
+// `panelWasRead` is "some protein is on file": a protein taken from a product's name satisfies it.
+// The sentence "its label carries nothing the trial diet does not" is a claim that a list was read,
+// so it prints only when every off-diet food's set is complete (a captured list read with
+// confidence) and the bowl's record holds all its foods; otherwise the headline's words (CUL-2810).
+
+const CLEAN = 'its label carries nothing the trial diet does not'
+const UNCONFIRMED = 'Not on the trial’s list; protein content not confirmed'
+const READ = { ingredientsNotes: 'Hydrolysed soy protein isolate, rice starch, soybean oil', extractionConfidence: { proteins: 0.9 } }
+// Off the list, carrying only the trial diet's own protein: rung 3 with nothing flagged.
+const SOY_CHEW = { foodItemId: 'f-soychew', brand: 'Acme', productName: 'Soy Chew', proteins: ['soy'] }
+
+function readMeal(date: string, f: Food, read: boolean): ReportEventInput {
+  const e = plainMeal(date, f, '18:00:00')
+  return read ? { ...e, meal: { ...e.meal!, ...READ } } : e
+}
+const readPart = (f: Food, share: number, read: boolean): ReportMealComponent => ({ ...part(f, share), ...(read ? READ : {}) })
+
+Deno.test('CUL-2814 — a name-only protein on the trial protein never prints the clean-label sentence', () => {
+  const events = [...dailyTrial(), readMeal('2026-06-20', SOY_CHEW, false)]
+  const snap = assembleReport(trialInput(events))
+  const row = snap.provenance.confounders.find((c) => c.eventId === events[events.length - 1].id)
+  assert.equal(row?.panelWasRead, true, 'some protein is on file')
+  assert.equal(row?.labelComplete, false, 'but no list was read')
+  const p = plain(renderReport(snap))
+  assert.ok(!p.includes(CLEAN), 'no clearance over an unread label')
+  assert.ok(p.includes(UNCONFIRMED), 'the headline’s words instead')
+})
+
+Deno.test('CUL-2814 — the same food with its list read still prints the clean-label sentence', () => {
+  const events = [...dailyTrial(), readMeal('2026-06-20', SOY_CHEW, true)]
+  const snap = assembleReport(trialInput(events))
+  assert.equal(snap.provenance.confounders.find((c) => c.eventId === events[events.length - 1].id)?.labelComplete, true)
+  const p = plain(renderReport(snap))
+  assert.ok(p.includes(CLEAN))
+  assert.ok(!p.includes(UNCONFIRMED))
+})
+
+Deno.test('CUL-2814 — two feedings of one food, one read and one not, never share the clean sentence', () => {
+  const events = [...dailyTrial(), readMeal('2026-06-20', SOY_CHEW, true), readMeal('2026-06-22', SOY_CHEW, false)]
+  const p = plain(renderReport(assembleReport(trialInput(events))))
+  assert.ok(p.includes(UNCONFIRMED), 'the unread feeding says so')
+  assert.ok(p.includes(CLEAN), 'the read feeding keeps its own row')
+})
+
+Deno.test('CUL-2814 — an incomplete bowl never prints the clean-label sentence, even when every food it holds was read', () => {
+  const events = [
+    ...dailyTrial(),
+    mixMeal('2026-06-20', [readPart(HP, 0.5, true), readPart(SOY_CHEW, 0.5, true)], { time: '18:00:00', status: 'incomplete' }),
+  ]
+  const snap = assembleReport(trialInput(events))
+  const row = snap.provenance.confounders.find((c) => c.eventId === events[events.length - 1].id)
+  assert.ok(row, 'the bowl is in appendix C')
+  assert.equal(row!.labelComplete, false, 'a food is missing from the record')
+  const p = plain(renderReport(snap))
+  assert.ok(!p.includes(CLEAN))
+  assert.ok(p.includes(UNCONFIRMED))
+})
+
+Deno.test('CUL-2814 — a whole bowl whose off-diet food was read keeps the clean-label sentence; unread, it does not', () => {
+  const read = [...dailyTrial(), mixMeal('2026-06-20', [readPart(HP, 0.5, true), readPart(SOY_CHEW, 0.5, true)], { time: '18:00:00' })]
+  const pr = plain(renderReport(assembleReport(trialInput(read))))
+  assert.ok(pr.includes(CLEAN), pr.slice(pr.indexOf('Soy Chew')))
+  const unread = [...dailyTrial(), mixMeal('2026-06-20', [readPart(HP, 0.5, true), readPart(SOY_CHEW, 0.5, false)], { time: '18:00:00' })]
+  const pu = plain(renderReport(assembleReport(trialInput(unread))))
+  assert.ok(!pu.includes(CLEAN))
+  assert.ok(pu.includes(UNCONFIRMED))
+})
+
+Deno.test('CUL-2814 — a whole bowl and an incomplete bowl of the same foods never share one row’s sentence', () => {
+  // Same named foods, same protein sets, same label: only the record's wholeness differs, so the
+  // row's reason must split on it rather than take the first member's.
+  const events = [
+    ...dailyTrial(),
+    mixMeal('2026-06-20', [readPart(HP, 0.5, true), readPart(SOY_CHEW, 0.5, true)], { time: '18:00:00' }),
+    mixMeal('2026-06-22', [readPart(HP, 0.5, true), readPart(SOY_CHEW, 0.5, true)], { time: '18:00:00', status: 'incomplete' }),
+  ]
+  const p = plain(renderReport(assembleReport(trialInput(events))))
+  assert.ok(p.includes(CLEAN), 'the whole bowl keeps its sentence')
+  assert.ok(p.includes(UNCONFIRMED), 'the incomplete bowl says its protein content is not confirmed')
+})
+
+// ── CUL-3108 / CUL-2816: a bowl's unknown food is never described by its known part ─────────
+// A bowl whose record lacks one of its foods: appendix C's Protein cell, its label, the "never
+// captured" floor, the Why column and the headline each say the record is incomplete. And a food
+// with no protein on file is never "one protein known".
+const MISSING_MARK = 'another food missing from the record'
+const missingBowl = (o: { status?: 'mix' | 'incomplete' } = {}) =>
+  mixMeal('2026-06-20', [readPart(CHICKEN, 0.5, true)], { time: '18:00:00', status: o.status ?? 'incomplete' })
+
+/** Appendix C's rows whose Item cell starts with `label`: each row's cells, as plain text. */
+function rowsOf(html: string, label: string): Array<{ item: string; why: string; protein: string; feedings: string }> {
+  const at = html.indexOf('Appendix C —')
+  const end = html.indexOf('Appendix ', at + 12)
+  const out: Array<{ item: string; why: string; protein: string; feedings: string }> = []
+  for (const m of html.slice(at, end < 0 ? undefined : end).matchAll(/<tr>(.*?)<\/tr>/gs)) {
+    const cells = [...m[1].matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((c) => plain(c[1]).trim())
+    if (cells.length >= 6 && cells[0].startsWith(label)) {
+      out.push({ item: cells[0], why: cells[2], protein: cells[3], feedings: cells[4] })
+    }
+  }
+  return out
+}
+
+function appendixC(html: string): string {
+  const p = plain(html)
+  const at = p.indexOf('Appendix C —')
+  assert.ok(at >= 0, 'the report prints appendix C')
+  // Appendix C only: appendix E's meal log carries its own view of the same bowl.
+  const next = p.indexOf('Appendix ', at + 12)
+  return p.slice(at, next < 0 ? undefined : next)
+}
+
+Deno.test('CUL-3108 — a two-food bowl with one food missing: protein set, label and floor all say incomplete', () => {
+  const events = [...dailyTrial(), missingBowl()]
+  const snap = assembleReport(trialInput(events))
+  const row = snap.provenance.confounders.find((c) => c.eventId === events[events.length - 1].id)
+  assert.ok(row, 'the bowl is in appendix C')
+  // The named food's list was read: the ONLY reason the set is incomplete is the missing food.
+  assert.equal(row!.proteinSet.complete, false, 'a bowl missing a food never carries a complete protein set')
+  assert.deepEqual(row!.proteinGaps, ['missing_food'])
+  assert.equal(row!.foodLabel, 'Fancy Chicken Pâté, in a mixed bowl with another food (record incomplete)')
+  const pt = snap.proteinTimeline
+  assert.equal(pt.missingFoodFeedings, 1, 'the floor counts the bowl')
+  assert.equal(pt.incompleteFeedings, 1)
+  assert.equal(pt.packagedUnread, 0, 'its named list WAS read, so it is not "never captured"')
+  const html = renderReport(snap)
+  const c = appendixC(html)
+  assert.match(c, /Chicken\*? · another food missing from the record/, 'the Protein cell says a food is missing')
+  assert.ok(!c.includes('Chicken* · list not read') && !c.includes('Chicken · list not read'), 'never "list not read" for a read list')
+  assert.match(
+    c,
+    /1 off-diet feeding was a mixed bowl with a food missing from the record \(marked “another food missing from the record” below\); that food’s proteins are unknown and do not appear in this tally\./,
+  )
+  // CUL-2816 instance 2: the Why column, in the headline's words.
+  assert.match(c, /Protein not in the trial diet; another food in the same bowl is missing from the record/)
+  // CUL-2816 instance 1: the headline, tied to the chicken by the bowl's date, with no "(n)" that
+  // would sum beside the bold lead as a further feeding (cold read).
+  assert.match(headlineOf(html), /carrying Chicken \(1\) on Jun 20, 2026; the bowl on Jun 20, 2026 also held a food missing from the record/)
+  assert.match(plain(html), /or a mixed bowl with a food missing from the record, so these bands are a floor/, 'page 1 caption')
+})
+
+Deno.test('CUL-3108 — the same bowl with its record whole says none of it', () => {
+  const events = [...dailyTrial(), missingBowl({ status: 'mix' })]
+  const snap = assembleReport(trialInput(events))
+  const row = snap.provenance.confounders.find((c) => c.eventId === events[events.length - 1].id)
+  assert.equal(row!.proteinSet.complete, true)
+  assert.deepEqual(row!.proteinGaps, [])
+  assert.equal(row!.foodLabel, 'Fancy Chicken Pâté, in a mixed bowl')
+  assert.equal(snap.proteinTimeline.missingFoodFeedings, 0)
+  const html = renderReport(snap)
+  assert.ok(!plain(html).includes(MISSING_MARK))
+  assert.ok(!plain(html).includes('missing from the record'))
+})
+
+Deno.test('CUL-3108 — a bowl missing a food whose named food carries no protein still discloses the missing food', () => {
+  const events = [...dailyTrial(), mixMeal('2026-06-20', [mysteryPart(1)], { time: '18:00:00', status: 'incomplete' })]
+  const snap = assembleReport(trialInput(events))
+  const row = snap.provenance.confounders.find((c) => c.eventId === events[events.length - 1].id)
+  assert.deepEqual([...row!.proteinGaps!].sort(), ['missing_food', 'no_protein'])
+  assert.equal(snap.proteinTimeline.missingFoodFeedings, 1, 'counted ahead of the no-protein skip')
+  const rows = rowsOf(renderReport(snap), 'Acme Mystery Stew, in a mixed bowl with another food (record incomplete)')
+  assert.equal(rows.length, 1)
+  // The Protein cell itself, not the floor sentence that points at it (adversarial pass 1).
+  assert.equal(rows[0].protein, MISSING_MARK, 'the Protein cell is never empty of the missing food')
+})
+
+Deno.test('CUL-3108 — a last recorded bowl says so in appendix C', () => {
+  const e = missingBowl()
+  e.meal!.bowl!.lastRecorded = true
+  const events = [...dailyTrial(), e]
+  const row = assembleReport(trialInput(events)).provenance.confounders.find((c) => c.eventId === e.id)
+  assert.equal(row!.foodLabel, 'Fancy Chicken Pâté, in a mixed bowl (as last recorded; record incomplete)')
+})
+
+Deno.test('CUL-2816 — a counted food with no protein on file is never "one protein known"', () => {
+  // Two foods on the same rung, so the row names both: a soy chew nobody read (soy is the trial's
+  // own protein) and a food with nothing on file. The bowl's set is [soy], incomplete.
+  const events = [...dailyTrial(), mixMeal('2026-06-20', [part(SOY_CHEW, 0.5), mysteryPart(0.5)], { time: '18:00:00' })]
+  const snap = assembleReport(trialInput(events))
+  assert.equal(snap.proteinTimeline.packagedUnread, 1)
+  assert.equal(snap.proteinTimeline.packagedNoProtein, 1)
+  const html = renderReport(snap)
+  const c = appendixC(html)
+  assert.ok(!c.includes('beyond the one on the front of the pack'), 'that phrase claims one protein is known')
+  // The row itself names the food with nothing on file (cold read), in CUL-2813's words.
+  assert.match(c, /Soy · list not read; a second food in the same bowl has no protein on file/)
+  // Appendix B never claims a front-of-pack protein for it.
+  assert.ok(!plain(html).includes('only the protein on the front of the pack is known'))
+  // …and still says the unread set is a floor (adversarial pass 2, M12: deleting it passed).
+  assert.match(plain(html), /only the proteins shown are known — those foods may contain proteins not listed here/)
+  assert.match(
+    c,
+    /1 of 1 off-diet feeding involved a food whose ingredient panel was never captured \(marked “list not read” below\), so proteins beyond those named would not appear in this tally, and that feeding included a food with no protein on file at all, so nothing is known of what it contained\./,
+  )
+})
+
+Deno.test('CUL-2816 — an unread food with a protein keeps the front-of-pack wording', () => {
+  const events = [...dailyTrial(), mixMeal('2026-06-20', [part(CHICKEN, 0.5), part(RABBIT, 0.5)], { time: '18:00:00' })]
+  const snap = assembleReport(trialInput(events))
+  assert.equal(snap.proteinTimeline.packagedNoProtein, 0)
+  assert.ok(appendixC(renderReport(snap)).includes('so proteins beyond the one on the front of the pack would not appear in this tally.'))
+})
+
+Deno.test('CUL-2816 — appendix B never says one protein is known of a food with none on file', () => {
+  const events = [...dailyTrial(), plainMeal('2026-06-20', MYSTERY as Food, '18:00:00')]
+  const p = plain(renderReport(assembleReport(trialInput(events))))
+  const b = p.slice(p.indexOf('Appendix B —'))
+  assert.match(b, /Where no protein is recorded, nothing is known of what the food contains\./)
+})
+
+Deno.test('CUL-3108 — an unread food in a bowl missing a food carries BOTH markers', () => {
+  const events = [...dailyTrial(), mixMeal('2026-06-20', [part(CHICKEN, 1)], { time: '18:00:00', status: 'incomplete' })]
+  const rows = rowsOf(renderReport(assembleReport(trialInput(events))), 'Fancy Chicken Pâté, in a mixed bowl with another food')
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].protein, 'Chicken* · list not read; another food missing from the record')
+})
+
+Deno.test('CUL-3108 — the same incomplete bowl read and unread are two rows, never one with the first member\'s cell', () => {
+  // Same label, proteins, completeness and clean-label flag: the gaps are the only difference.
+  const events = [
+    ...dailyTrial(),
+    mixMeal('2026-06-20', [readPart(CHICKEN, 1, true)], { time: '18:00:00', status: 'incomplete' }),
+    mixMeal('2026-06-22', [part(CHICKEN, 1)], { time: '18:00:00', status: 'incomplete' }),
+  ]
+  const rows = rowsOf(renderReport(assembleReport(trialInput(events))), 'Fancy Chicken Pâté, in a mixed bowl with another food')
+  assert.deepEqual(rows.map((r) => r.protein).sort(), [
+    'Chicken* · another food missing from the record',
+    'Chicken* · list not read; another food missing from the record',
+  ])
+})
+
+// ── CUL-3120: a food "also off the list" counts toward its row's completeness and the floor ──
+// A bowl of read chicken (rung: protein not in the trial diet) beside a food with no protein on file
+// (rung: not on the list): two off-diet foods on two verdicts. The row names the second as "also off
+// the list"; its protein set must not read complete, and both floors must say so.
+const CHICKEN_LIST = { ingredientsNotes: 'Chicken, chicken broth, rice', extractionConfidence: { proteins: 0.9 } }
+const alsoOffBowl = (mystery: ReportMealComponent) =>
+  mixMeal('2026-06-20', [{ ...part(CHICKEN, 0.5), ...CHICKEN_LIST }, mystery], { time: '18:00:00' })
+
+Deno.test('CUL-3120 — read chicken beside an also-off-list food with no protein: incomplete set, gap and both floors', () => {
+  const events = [...dailyTrial(), alsoOffBowl(mysteryPart(0.5))]
+  const snap = assembleReport(trialInput(events))
+  const row = snap.provenance.confounders.find((c) => c.eventId === events[events.length - 1].id)
+  assert.ok(row, 'the bowl is in appendix C')
+  assert.equal(row!.foodLabel, 'Fancy Chicken Pâté; also off the list: Acme Mystery Stew, in a mixed bowl', 'the second food sits on another verdict')
+  assert.equal(row!.proteinSet.complete, false, 'the also-off-list food is unread, so the bowl’s set is not complete')
+  assert.deepEqual(row!.proteinGaps, ['no_protein'])
+  // The list and the tally stay on the named food until the tally question is ruled.
+  assert.deepEqual(row!.proteinSet.proteins, ['chicken'])
+  assert.equal(snap.proteinTimeline.packagedUnread, 1)
+  assert.equal(snap.proteinTimeline.packagedNoProtein, 1)
+  const html = renderReport(snap)
+  const rows = rowsOf(html, 'Fancy Chicken Pâté; also off the list')
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].protein, 'Chicken* · a second food in the same bowl has no protein on file', 'never a bare, complete Chicken*')
+  assert.match(
+    appendixC(html),
+    /1 of 1 off-diet feeding involved a food whose ingredient panel was never captured .*that feeding included a food with no protein on file at all/,
+    'appendix C’s floor sentence',
+  )
+  assert.match(plain(html), /these bands are a floor/, 'page 1’s floor clause')
+})
+
+Deno.test('CUL-3120 — the same bowl with the also-off-list food read stays complete and prints no floor', () => {
+  // A soy food read with confidence: on the not-on-the-list rung beside the chicken, its list complete.
+  const SOY_OTHER = { foodItemId: 'f-soy2', brand: 'Acme', productName: 'Soy Bites', proteins: ['soy'] }
+  const events = [...dailyTrial(), alsoOffBowl({ ...part(SOY_OTHER, 0.5), ...READ })]
+  const snap = assembleReport(trialInput(events))
+  const row = snap.provenance.confounders.find((c) => c.eventId === events[events.length - 1].id)
+  assert.equal(row!.foodLabel, 'Fancy Chicken Pâté; also off the list: Acme Soy Bites, in a mixed bowl')
+  assert.equal(row!.proteinSet.complete, true)
+  assert.deepEqual(row!.proteinGaps, [])
+  assert.equal(snap.proteinTimeline.packagedUnread, 0)
+  const html = renderReport(snap)
+  assert.ok(!appendixC(html).includes('off-diet feeding involved a food whose ingredient panel was never captured'), 'no floor sentence')
+  assert.ok(!plain(html).includes('these bands are a floor'))
 })

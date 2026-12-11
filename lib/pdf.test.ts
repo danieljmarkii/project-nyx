@@ -8,27 +8,42 @@
 // only so importing pdf.ts doesn't drag native code into jest.
 
 import {
-  flushBeforeReport, reportFreshnessLine, reportPdfFilename, generateVetReport,
-  shareReportPdf, type VetReport,
+  flushBeforeReport, flushBeforeSend, reportFreshnessLine, reportPdfFilename, reportPdfFilenameFor, reportPdfFilenameV2, generateVetReport, photoEmbeddedOf,
+  reportVersionFor, shareReportPdf, type VetReport,
 } from './pdf';
+import { useBetaOptInStore } from './betaFeatures';
 import { supabase } from './supabase';
-import { getSyncStatus } from './db';
+import { countRecordGaps, getSyncStatus } from './db';
 import { clearTransientFiles } from './transientFiles';
 import { waitFor } from '@testing-library/react-native';
 import { syncNow } from './sync';
+import { countUnclaimedInbox, ingestCaptureInbox } from './captureInbox';
 import * as Print from 'expo-print';
+import { lockedPrintHtml } from './examRoom';
+import { fetchOwnerSurname } from './profile';
 import * as Sharing from 'expo-sharing';
 
 jest.mock('./supabase', () => ({
-  supabase: { functions: { invoke: jest.fn() } },
+  supabase: { functions: { invoke: jest.fn() }, auth: { getSession: jest.fn() } },
 }));
 // getDeviceTimezone (B-443) rides the report request; pin it so the body assertion is
 // deterministic under any runner clock (the non-UTC CI job runs jest in Kiritimati/Chatham/Honolulu).
-jest.mock('./profile', () => ({ getDeviceTimezone: jest.fn(() => 'America/Chicago') }));
+jest.mock('./profile', () => ({ getDeviceTimezone: jest.fn(() => 'America/Chicago'), fetchOwnerSurname: jest.fn() }));
 // The freshness gate's two dependencies — mocked at the module edge so the gate's
 // control flow (the part the adversarial pass broke) is what the tests exercise.
-jest.mock('./db', () => ({ getSyncStatus: jest.fn() }));
+jest.mock('./db', () => ({ getSyncStatus: jest.fn(), countRecordGaps: jest.fn() }));
+// CUL-2347 — Gate 1 for the report layout, read through allowlistFlagNow. Only
+// `report_document_v2` is consulted; every test starts with it off (the shipped seed).
+let mockDocumentEligible = false;
+jest.mock('../hooks/useAppConfig', () => ({
+  allowlistFlagNow: (key: string) => key === 'report_document_v2' && mockDocumentEligible,
+}));
 jest.mock('./sync', () => ({ syncNow: jest.fn() }));
+// CUL-2468: the widget's capture inbox, which both gates ingest and then count.
+jest.mock('./captureInbox', () => ({ ingestCaptureInbox: jest.fn(), countUnclaimedInbox: jest.fn() }));
+jest.mock('../store/petStore', () => ({
+  usePetStore: { getState: () => ({ pets: [{ id: 'pet-a' }, { id: 'pet-b' }] }) },
+}));
 jest.mock('expo-print', () => ({ printToFileAsync: jest.fn() }));
 jest.mock('expo-sharing', () => ({ isAvailableAsync: jest.fn(), shareAsync: jest.fn() }));
 
@@ -77,6 +92,9 @@ jest.mock('expo-file-system', () => {
   return { Paths: { cache: { uri: 'file:///cache' } }, Directory, File };
 });
 
+import { notifySignedOut } from './signOutEpoch';
+import { lowerSignOutWriteFence, raiseSignOutWriteFence, SignOutWriteRefusedError } from './signOutWriteFence';
+
 const mockedInvoke = supabase.functions.invoke as jest.Mock;
 const mockedIsAvailable = Sharing.isAvailableAsync as jest.Mock;
 const mockedShare = Sharing.shareAsync as jest.Mock;
@@ -105,8 +123,139 @@ describe('reportPdfFilename', () => {
   });
 });
 
+// CUL-2292 (spec §8, §5.7) — the v2 name: "Pet-Surname_owner-home-log_<start>_to_<end>.pdf",
+// the surname only from `last_name`, transliterated, omitted when empty.
+describe('reportPdfFilenameV2', () => {
+  it('names the patient and the owner, then the window', () => {
+    expect(reportPdfFilenameV2('Cooper', 'Reyes', '2026-04-04', '2026-07-03')).toBe(
+      'Cooper-Reyes_owner-home-log_2026-04-04_to_2026-07-03.pdf',
+    );
+  });
+
+  it('transliterates marked and spelled-out Latin letters rather than dropping them', () => {
+    expect(reportPdfFilenameV2('Zoë', 'Müller', '2026-01-01', '2026-02-01')).toBe('Zoe-Muller_owner-home-log_2026-01-01_to_2026-02-01.pdf');
+    expect(reportPdfFilenameV2('Søren', 'Łukasiewicz', '2026-01-01', '2026-02-01')).toBe('Soren-Lukasiewicz_owner-home-log_2026-01-01_to_2026-02-01.pdf');
+    expect(reportPdfFilenameV2('Æsir', 'Straße', '2026-01-01', '2026-02-01')).toBe('AEsir-Strasse_owner-home-log_2026-01-01_to_2026-02-01.pdf');
+    expect(reportPdfFilenameV2('Nyx', 'Peña Núñez', '2026-01-01', '2026-02-01')).toBe('Nyx-Pena-Nunez_owner-home-log_2026-01-01_to_2026-02-01.pdf');
+  });
+
+  it('omits the surname when it is empty, blank, null or has no Latin letter to keep', () => {
+    for (const surname of [null, '', '   ', '李', 'Ωμέγα', '—']) {
+      expect(reportPdfFilenameV2('Cooper', surname, '2026-04-04', '2026-07-03')).toBe('Cooper_owner-home-log_2026-04-04_to_2026-07-03.pdf');
+    }
+  });
+
+  it('keeps every path character out, and falls back to "pet" for a name with nothing to keep', () => {
+    expect(reportPdfFilenameV2('../../etc/passwd', "O'Brien/..", '2026-04-04', '2026-07-03')).toBe(
+      'etc-passwd-O-Brien_owner-home-log_2026-04-04_to_2026-07-03.pdf',
+    );
+    expect(reportPdfFilenameV2('***', 'Reyes', '2026-04-04', '2026-07-03')).toBe('pet-Reyes_owner-home-log_2026-04-04_to_2026-07-03.pdf');
+  });
+
+  it('prints the window only when both ends are real days', () => {
+    expect(reportPdfFilenameV2('Cooper', 'Reyes', '', '')).toBe('Cooper-Reyes_owner-home-log.pdf');
+    expect(reportPdfFilenameV2('Cooper', 'Reyes', '2026-04-04', '../x')).toBe('Cooper-Reyes_owner-home-log.pdf');
+  });
+
+  it('caps each name at 40 characters, never ending on a hyphen', () => {
+    const name = reportPdfFilenameV2('A'.repeat(39) + ' Bcdef', 'Reyes', '2026-04-04', '2026-07-03');
+    expect(name).toBe(`${'A'.repeat(39)}-Reyes_owner-home-log_2026-04-04_to_2026-07-03.pdf`);
+  });
+});
+
+describe('reportPdfFilenameFor', () => {
+  const base: VetReport = {
+    html: '', phoneHtml: null, petName: 'Cooper', startDate: '2026-04-04', endDate: '2026-07-03', scopeBasis: 'since_visit', photoCount: 0,
+    trialAllowedListMissing: false, reportVersion: 'v1', ownerSurname: 'Reyes',
+  };
+  it('a v1 report keeps the v1 name, even with a surname on hand', () => {
+    expect(reportPdfFilenameFor(base)).toBe('Cooper-vet-report-2026-04-04-to-2026-07-03.pdf');
+  });
+  it('a v2 report is filed as the owner home log', () => {
+    expect(reportPdfFilenameFor({ ...base, reportVersion: 'v2' })).toBe('Cooper-Reyes_owner-home-log_2026-04-04_to_2026-07-03.pdf');
+  });
+});
+
+describe('generateVetReport — the version and the surname (CUL-2292)', () => {
+  const mockedSession = supabase.auth.getSession as jest.Mock;
+  const mockedSurname = fetchOwnerSurname as jest.Mock;
+  beforeEach(() => {
+    mockedInvoke.mockReset();
+    mockedSession.mockReset().mockResolvedValue({ data: { session: { user: { id: 'user-1' } } } });
+    mockedSurname.mockReset().mockResolvedValue('Reyes');
+  });
+
+  it('a v1 response (or none named) is v1 and reads no surname', async () => {
+    mockedInvoke.mockResolvedValue({ data: { html: '<html>x</html>', report_version: 'v1' }, error: null });
+    const r = await generateVetReport({ petId: 'p1', includeNotes: true });
+    expect(r.reportVersion).toBe('v1');
+    expect(r.ownerSurname).toBeNull();
+    mockedInvoke.mockResolvedValue({ data: { html: '<html>x</html>' }, error: null });
+    expect((await generateVetReport({ petId: 'p1', includeNotes: true })).reportVersion).toBe('v1');
+    expect(mockedSurname).not.toHaveBeenCalled();
+  });
+
+  it('a v2 response reads the signed-in owner\'s last_name', async () => {
+    mockedInvoke.mockResolvedValue({ data: { html: '<html>x</html>', report_version: 'v2' }, error: null });
+    const r = await generateVetReport({ petId: 'p1', includeNotes: true });
+    expect(r.reportVersion).toBe('v2');
+    expect(r.ownerSurname).toBe('Reyes');
+    expect(mockedSurname).toHaveBeenCalledWith('user-1');
+  });
+
+  it('VR2-17: a v2 response carries its phone layout; v1, or a v2 without one, carries none', async () => {
+    mockedInvoke.mockResolvedValue({ data: { html: '<html>print</html>', phone_html: '<html>phone</html>', report_version: 'v2' }, error: null });
+    const v2 = await generateVetReport({ petId: 'p1', includeNotes: true });
+    expect(v2.phoneHtml).toBe('<html>phone</html>');
+    // The PDF is always the printed page.
+    expect(v2.html).toBe('<html>print</html>');
+    mockedInvoke.mockResolvedValue({ data: { html: '<html>x</html>', report_version: 'v2' }, error: null });
+    expect((await generateVetReport({ petId: 'p1', includeNotes: true })).phoneHtml).toBeNull();
+    mockedInvoke.mockResolvedValue({ data: { html: '<html>x</html>', phone_html: '', report_version: 'v2' }, error: null });
+    expect((await generateVetReport({ petId: 'p1', includeNotes: true })).phoneHtml).toBeNull();
+    // CUL-2458: whitespace is no layout either.
+    mockedInvoke.mockResolvedValue({ data: { html: '<html>x</html>', phone_html: ' \n ', report_version: 'v2' }, error: null });
+    expect((await generateVetReport({ petId: 'p1', includeNotes: true })).phoneHtml).toBeNull();
+    mockedInvoke.mockResolvedValue({ data: { html: '<html>x</html>', phone_html: '<html>phone</html>', report_version: 'v1' }, error: null });
+    expect((await generateVetReport({ petId: 'p1', includeNotes: true })).phoneHtml).toBeNull();
+  });
+
+  // The past-window stopgap (PM ruling (a) on CUL-2370): the server answers a v2 request on a past
+  // window (ruling (b): not a custom range to today) with v1 and says why. The app reads it as v1 on every surface: no
+  // preview (report.preview.test.tsx, "a v1 report renders as before"), no exam room
+  // (report.send.test.tsx, "is offered only when the report has its phone layout"), no draft to keep.
+  it('the past-window stopgap response is v1 everywhere: no phone layout, no draft id', async () => {
+    mockedInvoke.mockResolvedValue({
+      data: { html: '<html>v1</html>', phone_html: null, report_version: 'v1', report_id: null, report_v1_fallback: 'past_window', report_flags_read: { report_document_v2: true } },
+      error: null,
+    });
+    const r = await generateVetReport({ petId: 'p1', includeNotes: true });
+    expect(r.reportVersion).toBe('v1');
+    expect(r.phoneHtml).toBeNull();
+    expect(r.reportId ?? null).toBeNull();
+    expect(r.html).toBe('<html>v1</html>');
+  });
+
+  it('no session, or a read that throws, leaves the surname out and the report still opens', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockedInvoke.mockResolvedValue({ data: { html: '<html>x</html>', report_version: 'v2' }, error: null });
+    mockedSession.mockResolvedValue({ data: { session: null } });
+    expect((await generateVetReport({ petId: 'p1', includeNotes: true })).ownerSurname).toBeNull();
+    expect(mockedSurname).not.toHaveBeenCalled();
+    mockedSession.mockRejectedValue(new Error('storage'));
+    const r = await generateVetReport({ petId: 'p1', includeNotes: true });
+    expect(r.ownerSurname).toBeNull();
+    expect(r.html).toContain('x');
+    warn.mockRestore();
+  });
+});
+
 describe('generateVetReport', () => {
-  beforeEach(() => mockedInvoke.mockReset());
+  beforeEach(() => {
+    mockedInvoke.mockReset();
+    mockDocumentEligible = false;
+    useBetaOptInStore.getState().reset();
+  });
 
   it('returns the html + scope metadata on success', async () => {
     mockedInvoke.mockResolvedValue({
@@ -128,6 +277,15 @@ describe('generateVetReport', () => {
     });
     const r = await generateVetReport({ petId: 'p1', includeNotes: true });
     expect(r.photoCount).toBe(3);
+  });
+
+  // CUL-1473: the Send bar's photo line reads what the server embedded, not only what was taken.
+  it('maps photo_embedded, and an absent one reads as every photo in', async () => {
+    const base = { html: '<html>Nyx</html>', pet_name: 'Nyx', start_date: '2026-04-04', end_date: '2026-07-03', scope_basis: 'fallback_90d' };
+    mockedInvoke.mockResolvedValue({ data: { ...base, photo_count: 57, photo_embedded: 40, photo_omitted: 17 }, error: null });
+    expect((await generateVetReport({ petId: 'p1', includeNotes: true })).photoEmbedded).toBe(40);
+    mockedInvoke.mockResolvedValue({ data: { ...base, photo_count: 5 }, error: null });
+    expect((await generateVetReport({ petId: 'p1', includeNotes: true })).photoEmbedded).toBe(5);
   });
 
   // R-16 (CUL-998 / CUL-861) — the pre-send allowed-list fact is the FUNCTION's verdict.
@@ -177,8 +335,8 @@ describe('generateVetReport', () => {
 
 describe('shareReportPdf', () => {
   const report: VetReport = {
-    html: '<html>Nyx</html>', petName: 'Nyx', startDate: '2026-04-04', endDate: '2026-07-03', scopeBasis: 'fallback_90d', photoCount: 0,
-    trialAllowedListMissing: false,
+    html: '<html>Nyx</html>', phoneHtml: null, petName: 'Nyx', startDate: '2026-04-04', endDate: '2026-07-03', scopeBasis: 'fallback_90d', photoCount: 0,
+    trialAllowedListMissing: false, reportVersion: 'v1', ownerSurname: null,
   };
   // Where expo-print really writes (ExpoPrintToFile.swift): <Caches>/Print/<uuid>.pdf.
   const PRINT_TEMP = 'file:///cache/Print/print-tmp.pdf';
@@ -202,6 +360,32 @@ describe('shareReportPdf', () => {
     });
   });
 
+  // CUL-2956: a sign-out overtaking the render. The named copy is the whole record under the
+  // pet's name; made after the wipe's sweep of the transient folder, it outlived the account.
+  it('a sign-out that lands while the report prints: nothing is copied or shared, the temp goes', async () => {
+    mockedIsAvailable.mockResolvedValue(true);
+    mockedPrint.mockImplementationOnce(async () => {
+      mockFs.files.set(PRINT_TEMP, '%PDF-1.7 the whole record');
+      notifySignedOut();
+      return { uri: PRINT_TEMP };
+    });
+    await expect(shareReportPdf(report)).rejects.toBeInstanceOf(SignOutWriteRefusedError);
+    expect(mockedShare).not.toHaveBeenCalled();
+    expect([...mockFs.files.keys()]).toEqual([]);
+  });
+
+  it('a render asked for while a sign-out is under way never prints', async () => {
+    mockedIsAvailable.mockResolvedValue(true);
+    raiseSignOutWriteFence();
+    try {
+      await expect(shareReportPdf(report)).rejects.toBeInstanceOf(SignOutWriteRefusedError);
+    } finally {
+      lowerSignOutWriteFence();
+    }
+    expect(mockedPrint).not.toHaveBeenCalled();
+    expect([...mockFs.files.keys()]).toEqual([]);
+  });
+
   it('returns false and never prints when the platform has no share sheet', async () => {
     mockedIsAvailable.mockResolvedValue(false);
     const ok = await shareReportPdf(report);
@@ -214,7 +398,9 @@ describe('shareReportPdf', () => {
     mockedIsAvailable.mockResolvedValue(true);
     const ok = await shareReportPdf(report);
     expect(ok).toBe(true);
-    expect(mockedPrint).toHaveBeenCalledWith({ html: report.html });
+    // Locked before expo-print sees it (CUL-2649): its WebView is outside every report frame.
+    expect(mockedPrint).toHaveBeenCalledWith({ html: lockedPrintHtml(report.html) });
+    expect(mockedPrint.mock.calls[0][0].html).toContain('Content-Security-Policy');
     // Shares the renamed clinic-friendly file, not the raw temp uri.
     expect(mockedShare).toHaveBeenCalledWith(
       `file:///cache/transient/${NAMED}`,
@@ -223,6 +409,16 @@ describe('shareReportPdf', () => {
     expect(presentAtShare).toBe(true);
     // expo-print's temp is outside every wipe, so it goes once the sheet has closed.
     expect(mockFs.files.has(PRINT_TEMP)).toBe(false);
+  });
+
+  it('a v2 report is shared under the owner-home-log name (CUL-2292)', async () => {
+    mockedIsAvailable.mockResolvedValue(true);
+    await shareReportPdf({ ...report, reportVersion: 'v2', ownerSurname: 'Reyes' });
+    expect(mockedShare).toHaveBeenCalledWith(
+      'file:///cache/transient/Nyx-Reyes_owner-home-log_2026-04-04_to_2026-07-03.pdf',
+      expect.anything(),
+    );
+    expect(presentAtShare).toBe(true);
   });
 
   it('falls back to the raw temp uri (never blocks sharing) when the rename copy fails', async () => {
@@ -292,15 +488,23 @@ describe('shareReportPdf', () => {
 // held positive evidence of unsent rows. These tests pin every shape.
 
 describe('flushBeforeReport (B-534)', () => {
-  const mockedStatus = getSyncStatus as jest.Mock;
+  // CUL-2471: counted with the one-statement reader, as the send is. `mockedStatus` is the
+  // two-read banner count, kept only to assert it is never reached.
+  const mockedStatus = countRecordGaps as jest.Mock;
+  const mockedBanner = getSyncStatus as jest.Mock;
   const mockedSyncNow = syncNow as jest.Mock;
-  const status = (pendingCount: number, quarantinedCount = 0) => ({
-    pendingCount, oldestPendingAt: null, quarantinedCount,
-  });
+  const status = (unsent: number, refused = 0) => ({ unsent, refused });
 
   beforeEach(() => {
     mockedStatus.mockReset();
+    mockedBanner.mockReset();
     mockedSyncNow.mockReset().mockResolvedValue(undefined);
+    (ingestCaptureInbox as jest.Mock).mockReset().mockResolvedValue(undefined);
+    (countUnclaimedInbox as jest.Mock).mockReset().mockReturnValue(0);
+  });
+
+  afterEach(() => {
+    expect(mockedBanner).not.toHaveBeenCalled();
   });
 
   it('nothing pending → no flush, clean counts', async () => {
@@ -374,5 +578,272 @@ describe('reportFreshnessLine (B-534, the B-398 two-state rule)', () => {
     const line = reportFreshnessLine({ pending: 0, quarantined: 1 })!;
     expect(line).toContain('1 entry');
     expect(line).toContain('may not include it');
+  });
+});
+
+// ── CUL-2347 — the "New report layout" switch asks for v2, and only it ───────────
+// PM ruling (a) on CUL-2290: an opt-in, default off. The server renders v2 only when the
+// request asks AND its own flag read agrees; this pins the asking half. Everyone who is
+// not eligible-and-opted-in sends today's body exactly: no reportVersion key at all.
+describe('reportVersionFor — both gates, never one', () => {
+  it('asks for v2 only when eligible AND opted in', () => {
+    expect(reportVersionFor(true, true)).toBe('v2');
+    expect(reportVersionFor(true, false)).toBeNull();
+    expect(reportVersionFor(false, true)).toBeNull();
+    expect(reportVersionFor(false, false)).toBeNull();
+  });
+});
+
+describe('generateVetReport — reportVersion on the wire (CUL-2347)', () => {
+  const TODAY = { petId: 'p1', includeNotes: true, timezone: 'America/Chicago' };
+  beforeEach(() => {
+    mockedInvoke.mockReset();
+    mockedInvoke.mockResolvedValue({ data: { html: '<html></html>' }, error: null });
+    mockDocumentEligible = false;
+    useBetaOptInStore.getState().reset();
+  });
+
+  it('an allowlisted owner who flips the switch sends reportVersion: v2', async () => {
+    mockDocumentEligible = true;
+    useBetaOptInStore.getState().setOptIn('report_document_v2', true);
+    await generateVetReport({ petId: 'p1', includeNotes: true });
+    expect(mockedInvoke).toHaveBeenCalledWith('generate-report', { body: { ...TODAY, reportVersion: 'v2' } });
+  });
+
+  it('an allowlisted owner who has not flipped it sends today\'s body (the switch starts off)', async () => {
+    mockDocumentEligible = true;
+    await generateVetReport({ petId: 'p1', includeNotes: true });
+    expect(mockedInvoke).toHaveBeenCalledWith('generate-report', { body: TODAY });
+  });
+
+  it('a switch left on after the account leaves the allowlist sends today\'s body', async () => {
+    useBetaOptInStore.getState().setOptIn('report_document_v2', true);
+    await generateVetReport({ petId: 'p1', includeNotes: true });
+    expect(mockedInvoke).toHaveBeenCalledWith('generate-report', { body: TODAY });
+  });
+
+  it('a v1 body carries no reportVersion key at all, not an undefined one', async () => {
+    mockDocumentEligible = true;
+    await generateVetReport({ petId: 'p1', includeNotes: true });
+    const sent = mockedInvoke.mock.calls[0][1].body as Record<string, unknown>;
+    expect(Object.keys(sent)).not.toContain('reportVersion');
+  });
+
+  it('a store that throws on read sends today\'s body (fails closed)', async () => {
+    mockDocumentEligible = true;
+    useBetaOptInStore.getState().setOptIn('report_document_v2', true);
+    const spy = jest.spyOn(useBetaOptInStore, 'getState').mockImplementation(() => {
+      throw new Error('store unavailable');
+    });
+    try {
+      await generateVetReport({ petId: 'p1', includeNotes: true });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(mockedInvoke).toHaveBeenCalledWith('generate-report', { body: TODAY });
+  });
+
+  it('the other report switch (the new flow) never asks for the layout', async () => {
+    mockDocumentEligible = true;
+    useBetaOptInStore.getState().setOptIn('report_composer_v2', true);
+    await generateVetReport({ petId: 'p1', includeNotes: true });
+    expect(mockedInvoke).toHaveBeenCalledWith('generate-report', { body: TODAY });
+  });
+});
+
+describe('flushBeforeSend (CUL-2457)', () => {
+  const mockedGaps = countRecordGaps as jest.Mock;
+  const mockedStatus = getSyncStatus as jest.Mock;
+  const mockedSyncNow = syncNow as jest.Mock;
+  const gaps = (unsent: number, refused = 0) => ({ unsent, refused });
+
+  beforeEach(() => {
+    mockedGaps.mockReset();
+    mockedStatus.mockReset();
+    mockedSyncNow.mockReset().mockResolvedValue(undefined);
+    (ingestCaptureInbox as jest.Mock).mockReset().mockResolvedValue(undefined);
+    (countUnclaimedInbox as jest.Mock).mockReset().mockReturnValue(0);
+  });
+
+  it('counts with the one-statement reader, never the two-read banner count (adversarial pass 2)', async () => {
+    mockedGaps.mockResolvedValueOnce(gaps(0, 0));
+    await expect(flushBeforeSend()).resolves.toEqual({ pending: 0, quarantined: 0 });
+    expect(mockedStatus).not.toHaveBeenCalled();
+  });
+
+  it('the first count failing is unknown (null), not "nothing unsent"', async () => {
+    mockedGaps.mockRejectedValueOnce(new Error('boom'));
+    await expect(flushBeforeSend()).resolves.toBeNull();
+    expect(mockedSyncNow).not.toHaveBeenCalled();
+  });
+
+  it('flushes pending rows and re-counts with the same reader', async () => {
+    mockedGaps.mockResolvedValueOnce(gaps(2)).mockResolvedValueOnce(gaps(1, 1));
+    await expect(flushBeforeSend()).resolves.toEqual({ pending: 1, quarantined: 1 });
+    expect(mockedSyncNow).toHaveBeenCalledTimes(1);
+    expect(mockedStatus).not.toHaveBeenCalled();
+  });
+
+  it('refused rows only: nothing to flush, but they stand', async () => {
+    mockedGaps.mockResolvedValueOnce(gaps(0, 2));
+    await expect(flushBeforeSend()).resolves.toEqual({ pending: 0, quarantined: 2 });
+    expect(mockedSyncNow).not.toHaveBeenCalled();
+  });
+
+  it('FAIL-SAFE: a failed flush or re-count leaves the positive count standing', async () => {
+    mockedGaps.mockResolvedValueOnce(gaps(2));
+    mockedSyncNow.mockRejectedValueOnce(new Error('offline'));
+    await expect(flushBeforeSend()).resolves.toEqual({ pending: 2, quarantined: 0 });
+    mockedGaps.mockResolvedValueOnce(gaps(3)).mockRejectedValueOnce(new Error('boom'));
+    await expect(flushBeforeSend()).resolves.toEqual({ pending: 3, quarantined: 0 });
+  });
+});
+
+describe.each([
+  ['flushBeforeReport', flushBeforeReport],
+  ['flushBeforeSend', flushBeforeSend],
+])('%s and the widget capture inbox (CUL-2468)', (_name, gate) => {
+  const mockedGaps = countRecordGaps as jest.Mock;
+  const mockedSyncNow = syncNow as jest.Mock;
+  const mockedIngest = ingestCaptureInbox as jest.Mock;
+  const mockedInbox = countUnclaimedInbox as jest.Mock;
+  let order: string[];
+
+  beforeEach(() => {
+    order = [];
+    mockedGaps.mockReset();
+    mockedSyncNow.mockReset().mockImplementation(async () => {
+      order.push('sync');
+    });
+    mockedIngest.mockReset();
+    mockedInbox.mockReset();
+  });
+
+  afterEach(() => {
+    // A writer started from the report screen could outlive a sign-out's wipe (CUL-1968).
+    expect(mockedIngest).not.toHaveBeenCalled();
+  });
+
+  it('counts the inbox for the account pets, before the rows', async () => {
+    mockedInbox.mockImplementation(() => (order.push('inbox'), 0));
+    mockedGaps.mockImplementation(async () => (order.push('rows'), { unsent: 0, refused: 0 }));
+    await expect(gate()).resolves.toEqual({ pending: 0, quarantined: 0 });
+    expect(order).toEqual(['inbox', 'rows']);
+    expect([...(mockedInbox.mock.calls[0][0] as Set<string>)]).toEqual(['pet-a', 'pet-b']);
+  });
+
+  it('a treat still in the inbox counts as pending, and earns the flush', async () => {
+    // The trial edge: a widget treat not yet ingested is on neither SQLite nor the server.
+    mockedInbox.mockReturnValue(1);
+    mockedGaps.mockResolvedValue({ unsent: 0, refused: 0 });
+    await expect(gate()).resolves.toEqual({ pending: 1, quarantined: 0 });
+    expect(mockedSyncNow).toHaveBeenCalledTimes(1);
+  });
+
+  it('inbox and rows add; the re-count reads the inbox again', async () => {
+    mockedInbox.mockReturnValueOnce(2).mockReturnValueOnce(0);
+    mockedGaps.mockResolvedValueOnce({ unsent: 1, refused: 1 }).mockResolvedValueOnce({ unsent: 0, refused: 1 });
+    await expect(gate()).resolves.toEqual({ pending: 0, quarantined: 1 });
+    expect(mockedInbox).toHaveBeenCalledTimes(2);
+  });
+
+  it('the inbox is read BEFORE the rows, on the re-count too (a record mid-ingest double-counts, never vanishes)', async () => {
+    mockedInbox.mockImplementation(() => (order.push('inbox'), 1));
+    mockedGaps.mockImplementation(async () => (order.push('rows'), { unsent: 0, refused: 0 }));
+    await gate();
+    expect(order).toEqual(['inbox', 'rows', 'sync', 'inbox', 'rows']);
+  });
+
+  it('an unreadable inbox never costs the rows (adversarial pass 1: 12 unsent and 2 refused went silent)', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockedInbox.mockReturnValueOnce(0).mockImplementation(() => {
+      throw new Error('list boom');
+    });
+    mockedGaps.mockResolvedValue({ unsent: 12, refused: 2 });
+    mockedSyncNow.mockImplementation(async () => undefined);
+    await expect(gate()).resolves.toEqual({ pending: 12, quarantined: 2 });
+  });
+
+  it('a re-count that cannot read the inbox carries the first read forward (adversarial pass 2)', async () => {
+    // syncNow never ingests, so only a successful read can show those three treats gone.
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockedInbox.mockReturnValueOnce(3).mockImplementationOnce(() => {
+      throw new Error('EIO');
+    });
+    mockedGaps.mockResolvedValue({ unsent: 0, refused: 0 });
+    await expect(gate()).resolves.toEqual({ pending: 3, quarantined: 0 });
+  });
+});
+
+describe('an inbox that cannot be read on the first count errs loud, per gate (CUL-2468, adversarial pass 2)', () => {
+  const mockedGaps = countRecordGaps as jest.Mock;
+  const mockedInbox = countUnclaimedInbox as jest.Mock;
+  const mockedSyncNow = syncNow as jest.Mock;
+
+  beforeEach(() => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockedGaps.mockReset().mockResolvedValue({ unsent: 0, refused: 0 });
+    mockedSyncNow.mockReset().mockResolvedValue(undefined);
+    mockedInbox.mockReset().mockImplementation(() => {
+      throw new Error('list boom');
+    });
+  });
+
+  it('the send reads it as unknown: no calm check over an inbox nobody could read', async () => {
+    await expect(flushBeforeSend()).resolves.toBeNull();
+  });
+
+  it('the freshness line counts one entry rather than going silent (the stopgap until the PM rules)', async () => {
+    await expect(flushBeforeReport()).resolves.toEqual({ pending: 1, quarantined: 0 });
+  });
+});
+
+// PR-23b (CUL-2454): the photos left out ride on a v2 request only, and only as a real choice;
+// the manifest comes back on v2 only.
+describe('generateVetReport — photos left out (PR-23b)', () => {
+  const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const TODAY = { petId: 'p1', includeNotes: true, timezone: 'America/Chicago' };
+  const MANIFEST = [{ attachmentId: A, eventId: 'e1', type: 'vomit', occurredAt: '2026-07-02T12:00:00Z', safety: null }];
+  beforeEach(() => {
+    mockedInvoke.mockReset();
+    mockDocumentEligible = false;
+    useBetaOptInStore.getState().reset();
+  });
+
+  it('a v2 request carries the choice and parses the manifest', async () => {
+    mockDocumentEligible = true;
+    useBetaOptInStore.getState().setOptIn('report_document_v2', true);
+    mockedInvoke.mockResolvedValue({ data: { html: '<html></html>', phone_html: '<p>x</p>', report_version: 'v2', photos: MANIFEST }, error: null });
+    const r = await generateVetReport({ petId: 'p1', includeNotes: true, photosLeftOut: [A] });
+    expect(mockedInvoke).toHaveBeenCalledWith('generate-report', { body: { ...TODAY, reportVersion: 'v2', photosLeftOut: [A] } });
+    expect(r.photos).toEqual(MANIFEST);
+  });
+
+  it('a v1 request never carries it, and a v1 answer offers no picker', async () => {
+    mockedInvoke.mockResolvedValue({ data: { html: '<html></html>', photos: MANIFEST }, error: null });
+    const r = await generateVetReport({ petId: 'p1', includeNotes: true, photosLeftOut: [A] });
+    expect(mockedInvoke).toHaveBeenCalledWith('generate-report', { body: TODAY });
+    expect(r.photos).toBeNull();
+  });
+
+  it('an empty choice sends no key', async () => {
+    mockDocumentEligible = true;
+    useBetaOptInStore.getState().setOptIn('report_document_v2', true);
+    mockedInvoke.mockResolvedValue({ data: { html: '<html></html>', phone_html: '<p>x</p>', report_version: 'v2' }, error: null });
+    const r = await generateVetReport({ petId: 'p1', includeNotes: true, photosLeftOut: [] });
+    expect(Object.keys(mockedInvoke.mock.calls[0][1].body)).not.toContain('photosLeftOut');
+    expect(r.photos).toBeNull();
+  });
+});
+
+// CUL-1473: what the vet receives, said before Send.
+describe('photoEmbeddedOf', () => {
+  it('clamps to the count and to zero, and reads garbage as every photo in', () => {
+    expect(photoEmbeddedOf({ photo_count: 57, photo_embedded: 40 })).toBe(40);
+    expect(photoEmbeddedOf({ photo_count: 3, photo_embedded: 9 })).toBe(3);
+    expect(photoEmbeddedOf({ photo_count: 3, photo_embedded: -1 })).toBe(0);
+    expect(photoEmbeddedOf({ photo_count: 3, photo_embedded: '2' })).toBe(3);
+    expect(photoEmbeddedOf({ photo_count: 3, photo_embedded: Number.NaN })).toBe(3);
+    expect(photoEmbeddedOf({})).toBe(0);
   });
 });

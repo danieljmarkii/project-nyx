@@ -102,6 +102,12 @@ export type AppConfigKey = keyof AppConfigValues;
 // under a vomit read ("Has she eaten since …?"); the server resolves the same row for the
 // vomit read's intake arm. SEEDED OFF by migration 097. With it off nothing draws and
 // nothing is read.
+//
+// `report_composer_v2` and `report_document_v2` (Vet report v2 PR-08, CUL-2288) are the two
+// report rollout flags, SEEDED OFF by migration 111: the new flow after "Vet report" and the
+// new document, one Early access switch each, no nested inverse (spec §12, R-8). The server
+// checks `report_document_v2` on every report request (that check lands with VR2-10). Both
+// are care surfaces: never a tier gate (spec §13, `careSurface` in lib/betaFeatures.ts).
 export const ALLOWLIST_FLAG_KEYS = [
   'ask_enabled',
   'ask_general_enabled',
@@ -109,6 +115,17 @@ export const ALLOWLIST_FLAG_KEYS = [
   'engines_v3_en3',
   'engines_v3_en4',
   'engines_v3_en5',
+  'report_composer_v2',
+  'report_document_v2',
+  // CUL-2765 Vet contacts — a call, text or email that was not an exam. Seeded off with an
+  // empty allowlist (migration 122). Gates the SURFACES only: the exam-only readers filter
+  // on `channel` whatever this says, so a contact from an allowlisted device can never
+  // anchor a window on any device (spec §5.2).
+  'vet_contacts_enabled',
+  // CUL-3026 Visit summary — the screens. An allowlist, the PM's account only until PR-10
+  // (spec §9); the server resolves the same row for every request (summarize-visit's gate).
+  // With it off no row, no card and no request: acceptance 7.
+  'visit_summary',
 ] as const;
 export type AllowlistFlagKey = (typeof ALLOWLIST_FLAG_KEYS)[number];
 
@@ -127,6 +144,10 @@ export const ALLOWLIST_FLAGS_UNSET: AllowlistFlagValues = {
   engines_v3_en3: undefined,
   engines_v3_en4: undefined,
   engines_v3_en5: undefined,
+  report_composer_v2: undefined,
+  report_document_v2: undefined,
+  vet_contacts_enabled: undefined,
+  visit_summary: undefined,
 };
 
 // The pure primitive. `userId` is the signed-in caller's uid (null when unknown /

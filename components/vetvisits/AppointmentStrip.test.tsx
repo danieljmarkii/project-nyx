@@ -57,6 +57,7 @@ jest.mock('../../lib/vetVisits', () => {
       return petId in mockByPet ? mockByPet[petId] : mockHome.current;
     }),
     cancelVetAppointment: jest.fn(async () => undefined),
+    restoreVetAppointment: jest.fn(async () => undefined),
     readAppointmentById: jest.fn(async () => {
       if (mockDetail.fail) throw new Error('read failed');
       return mockDetail.current;
@@ -71,7 +72,7 @@ jest.mock('../../lib/appointmentAsked', () => ({
 import { Alert } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { router } from 'expo-router';
-import { AppointmentStrip } from './AppointmentStrip';
+import { AppointmentStrip, NO_TIME_FLIP_HOUR, visitTimePassed } from './AppointmentStrip';
 import { cancelVetAppointment, readHomeAppointment, type HomeAppointment } from '../../lib/vetVisits';
 import { markAppointmentAsked } from '../../lib/appointmentAsked';
 import { useSyncStore } from '../../store/syncStore';
@@ -87,7 +88,13 @@ function homeAppointment(phase: 'upcoming' | 'after'): HomeAppointment {
       // Today at 3pm, matching `isToday` below. Anchored to now rather than a
       // literal date (C-29); the strip itself never reads this, but the confirm
       // copy shared with the visits list and the edit screen does.
+      //
+      // An UPCOMING row is two hours AHEAD of the clock, never "today at 3pm": on the day,
+      // a booked time already behind the clock is the *How did it go?* face (R8·7), so a
+      // fixed 3pm made every upcoming test below pass or fail by the hour the suite ran
+      // (C-29). The passed-time face builds its own instant.
       scheduledAt: (() => {
+        if (phase === 'upcoming') return new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
         const d = new Date();
         d.setHours(15, 0, 0, 0);
         return d.toISOString();
@@ -98,6 +105,7 @@ function homeAppointment(phase: 'upcoming' | 'after'): HomeAppointment {
       // VV-4's gate on the visit's own doors; the strip has its own five-day window
       // (`resolveStripPhase`) and never reads this.
       isToday: true,
+      hasNotes: false,
       where: 'Riverside Animal Hospital · recheck',
     },
   };
@@ -133,25 +141,22 @@ describe('inside the window — two doors, and neither is a form', () => {
     expect(r.getByText('Add a question')).toBeTruthy();
   });
 
-  it('Get ready opens the rundown for THIS appointment', async () => {
+  it('Get ready opens the one page for THIS appointment (CV-13.1)', async () => {
     mockHome.current = homeAppointment('upcoming');
     const r = render(<AppointmentStrip />);
     fireEvent.press(await r.findByText('Get ready'));
-    expect(router.push).toHaveBeenCalledWith({
-      pathname: '/rundown',
-      params: { appointmentId: 'appt-1' },
-    });
+    expect(router.push).toHaveBeenCalledWith('/vet-visits/appt-1');
   });
 
   it('*Add a question* NAVIGATES — Home carries no form (the 2026-09-11 ruling)', async () => {
     // D1's second-door clause: a control that opens a form on Home is forbidden. The
-    // typing happens in Get ready, beside the questions already there.
+    // typing happens on the visit's page, beside the questions already there (CV-13.1).
     mockHome.current = homeAppointment('upcoming');
     const r = render(<AppointmentStrip />);
     fireEvent.press(await r.findByText('Add a question'));
     expect(router.push).toHaveBeenCalledWith({
-      pathname: '/rundown',
-      params: { appointmentId: 'appt-1', ask: '1' },
+      pathname: '/vet-visits/[id]',
+      params: { id: 'appt-1', ask: '1' },
     });
     // And nothing was written by the tap.
     expect(cancelVetAppointment).not.toHaveBeenCalled();
@@ -199,10 +204,7 @@ describe('after the day — one ask, then gone', () => {
     const r = render(<AppointmentStrip />);
     fireEvent.press(await r.findByText('Yes — how did it go?'));
     await waitFor(() =>
-      expect(router.push).toHaveBeenCalledWith({
-        pathname: '/vet-visits/after',
-        params: { appointment: 'appt-1' },
-      }),
+      expect(router.push).toHaveBeenCalledWith('/vet-visits/appt-1'),
     );
     // Spent either way: if the owner backs out of the capture screen without saving,
     // Home has already asked once.
@@ -220,15 +222,11 @@ describe('*It didn’t* — Home’s one write, and it is confirmed first', () =
     // Awaited: the confirm now asks the record for the row's prep first (CUL-987 D2).
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const [, body] = spy.mock.calls[0];
-    // C-21: exactly one safety net, and for a write with no undo it is the confirm.
-    // It says what leaves the record AND what stays — an owner who rescheduled rather
-    // than skipped needs to know the old row is going away.
-    // NOT "upcoming visits" — this door only renders once the day has PASSED, and
-    // the string said "upcoming" on every one of them until CUL-952 moved the copy
-    // into `removeAppointmentCopy`, which branches that word on the record.
-    expect(body).toMatch(/’s visits/);
-    expect(body).not.toMatch(/upcoming/);
-    expect(body).toMatch(/Nothing else in the record changes/);
+    // C-21: exactly one safety net, and on Home it is the confirm (CUL-2823 CV-07.4):
+    // no Undo here, since a restore would be a write class Home does not have. The body
+    // is the kept form: where the booking goes, which is where it comes back from.
+    expect(body).toMatch(/^It moves to Didn’t happen on .+’s vet page\.$/);
+    expect(body).not.toMatch(/go(es)? with it|Nothing else in the record changes/);
     // Nothing written yet.
     expect(cancelVetAppointment).not.toHaveBeenCalled();
     spy.mockRestore();
@@ -250,6 +248,36 @@ describe('*It didn’t* — Home’s one write, and it is confirmed first', () =
     // The ask is spent too, so a stale read cannot bring it back before the next load.
     expect(markAppointmentAsked).toHaveBeenCalledWith('appt-1', expect.any(String));
     spy.mockRestore();
+  });
+
+  it('keeps its confirm and shows no Undo: Home gains no restore (CUL-2823 CV-07.4)', async () => {
+    const { useSnackbarStore } = jest.requireActual('../../store/snackbarStore');
+    const { restoreVetAppointment } = jest.requireMock('../../lib/vetVisits');
+    useSnackbarStore.getState().hide();
+    const confirms: string[] = [];
+    const spy = jest.spyOn(Alert, 'alert').mockImplementation((title, _m, buttons) => {
+      confirms.push(String(title));
+      (buttons ?? []).find((b) => b.text === 'Remove it')?.onPress?.();
+    });
+    mockHome.current = homeAppointment('after');
+    const r = render(<AppointmentStrip />);
+    fireEvent.press(await r.findByText('It didn’t'));
+
+    await waitFor(() => expect(cancelVetAppointment).toHaveBeenCalledWith('appt-1'));
+    await waitFor(() => expect(r.toJSON()).toBeNull());
+    expect(confirms).toEqual(['Remove this appointment?']);
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    expect(restoreVetAppointment).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('the strip’s source names no restore and no snackbar', () => {
+    // The structural half: `guards/homeWrites.test.ts` reds a restore reached from Home's
+    // closure; this pins the one file that could add it, by name.
+    const fs = jest.requireActual('fs');
+    const path = jest.requireActual('path');
+    const src: string = fs.readFileSync(path.join(__dirname, 'AppointmentStrip.tsx'), 'utf8');
+    expect(src).not.toMatch(/restoreVetAppointment|snackbarStore|actionLabel/);
   });
 
   it('says a failed cancel rather than leaving the strip looking handled', async () => {
@@ -277,7 +305,7 @@ describe('the block opens Get ready (CUL-987 D1)', () => {
     const r = render(<AppointmentStrip />);
     const block = await r.findByLabelText(/Riverside Animal Hospital · recheck$/);
     fireEvent.press(block);
-    expect(router.push).toHaveBeenCalledWith({ pathname: '/rundown', params: { appointmentId: 'appt-1' } });
+    expect(router.push).toHaveBeenCalledWith('/vet-visits/appt-1');
   });
 
   it('is a navigation only — no write on the tap, and the ask is not spent', async () => {
@@ -315,7 +343,7 @@ describe('the remove confirm says what goes with it (CUL-987 D2)', () => {
 
     await waitFor(() => expect(spy).toHaveBeenCalled());
     const [, body] = spy.mock.calls[0];
-    expect(body).toMatch(/Your 2 questions for this visit go with it\. Nothing else in the record changes\.$/);
+    expect(body).toMatch(/^It moves to Didn’t happen on .+’s vet page with your 2 questions\.$/);
     spy.mockRestore();
   });
 
@@ -417,5 +445,145 @@ describe('re-reading without a focus change (F8)', () => {
     r.rerender(<AppointmentStrip />);
     await act(async () => {});
     expect(readHomeAppointment).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('on the day, once the booked time has passed — *How did it go?* (R8·7, CUL-2760)', () => {
+  // Built from local components and the real clock (C-29): an hour behind, on today.
+  function passedToday(): HomeAppointment {
+    const base = homeAppointment('upcoming');
+    const at = new Date(Date.now() - 61 * 60 * 1000);
+    return {
+      ...base,
+      view: { ...base.view, scheduledAt: at.toISOString(), isToday: true, when: 'Today · 10:30 am' },
+    };
+  }
+
+  it('turns the doors into one: *How did it go?*', async () => {
+    mockHome.current = passedToday();
+    const r = render(<AppointmentStrip />);
+    expect(await r.findByText('How did it go?')).toBeTruthy();
+    expect(r.getByText('Back from the vet?')).toBeTruthy();
+    // The place stays, so which visit is never in doubt.
+    expect(r.getByText('Riverside Animal Hospital · recheck')).toBeTruthy();
+    expect(r.queryByText('Get ready')).toBeNull();
+    expect(r.queryByText('Add a question')).toBeNull();
+    expect(r.queryByText('It didn’t')).toBeNull();
+  });
+
+  it('is ONE tap to the capture screen, carrying the appointment', async () => {
+    mockHome.current = passedToday();
+    const r = render(<AppointmentStrip />);
+    fireEvent.press(await r.findByText('How did it go?'));
+    expect(router.push).toHaveBeenCalledTimes(1);
+    expect(router.push).toHaveBeenCalledWith('/vet-visits/appt-1');
+  });
+
+  it('navigates only: no write, and no ask spent', async () => {
+    mockHome.current = passedToday();
+    const r = render(<AppointmentStrip />);
+    const door = await r.findByText('How did it go?');
+    await act(async () => {
+      fireEvent.press(door);
+    });
+    expect(cancelVetAppointment).not.toHaveBeenCalled();
+    expect(markAppointmentAsked).not.toHaveBeenCalled();
+  });
+
+  it('points the block where the question points, and says so', async () => {
+    mockHome.current = passedToday();
+    const r = render(<AppointmentStrip />);
+    const block = await r.findByLabelText('Back from the vet?, Riverside Animal Hospital · recheck');
+    expect(block.props.accessibilityHint).toBe('Opens this visit, to add what the vet said and save it');
+    fireEvent.press(block);
+    expect(router.push).toHaveBeenCalledWith('/vet-visits/appt-1');
+  });
+
+  it('keeps *Get ready* while the booked time is still ahead', async () => {
+    mockHome.current = homeAppointment('upcoming');
+    const r = render(<AppointmentStrip />);
+    expect(await r.findByText('Get ready')).toBeTruthy();
+    expect(r.queryByText('How did it go?')).toBeNull();
+  });
+});
+
+describe('visitTimePassed — the face is the record’s, never a guess', () => {
+  const now = Date.now();
+  function at(scheduledAt: string, overrides: Partial<HomeAppointment> = {}, isToday = true): HomeAppointment {
+    const base = homeAppointment('upcoming');
+    return { ...base, ...overrides, view: { ...base.view, scheduledAt, isToday } };
+  }
+
+  it('is true on the day once the time is behind the clock', () => {
+    expect(visitTimePassed(at(new Date(now - 60_000).toISOString()), now)).toBe(true);
+  });
+
+  it('is false while the time is ahead', () => {
+    expect(visitTimePassed(at(new Date(now + 60_000).toISOString()), now)).toBe(false);
+  });
+
+  it('judges a no-time booking (the local-midnight sentinel) against NOON, never 00:00 (§4.4 R7)', () => {
+    const midnight = new Date(now);
+    midnight.setHours(0, 0, 0, 0);
+    const atHour = (h: number, m = 0) => {
+      const d = new Date(midnight);
+      d.setHours(h, m, 0, 0);
+      return d.getTime();
+    };
+    expect(visitTimePassed(at(midnight.toISOString()), atHour(0, 30))).toBe(false);
+    expect(visitTimePassed(at(midnight.toISOString()), atHour(NO_TIME_FLIP_HOUR - 1, 59))).toBe(false);
+    expect(visitTimePassed(at(midnight.toISOString()), atHour(NO_TIME_FLIP_HOUR))).toBe(true);
+    expect(visitTimePassed(at(midnight.toISOString()), atHour(18))).toBe(true);
+  });
+
+  it('is false off the day, and on the passed-day ask, which has its own answers', () => {
+    expect(visitTimePassed(at(new Date(now - 60_000).toISOString(), {}, false), now)).toBe(false);
+    expect(visitTimePassed(at(new Date(now - 60_000).toISOString(), { phase: 'after' }), now)).toBe(false);
+  });
+
+  it('reads the PostgREST spelling of the same instant the same way (C-40)', () => {
+    const local = new Date(now - 60_000);
+    local.setMilliseconds(0);
+    const iso = local.toISOString();
+    const pg = iso.replace('.000Z', '+00:00');
+    expect(pg).not.toBe(iso);
+    expect(visitTimePassed(at(pg), now)).toBe(visitTimePassed(at(iso), now));
+    expect(visitTimePassed(at(pg), now)).toBe(true);
+  });
+});
+
+// CUL-2793 reader 2 (STOPGAP): a booking the old wheel may have written reaches Home with
+// the view the REAL builder makes for it (`jest.requireActual`, never a hand-typed view,
+// C-34), and the strip never draws it as a booked visit. It still carries the row, and on
+// the passed day still asks, because *It didn't* is how the owner clears it.
+describe('a possible phantom recheck booking (CUL-2793)', () => {
+  const { buildAppointmentView } = jest.requireActual('../../lib/vetVisits');
+  function phantom(phase: 'upcoming' | 'after'): HomeAppointment {
+    const d = new Date();
+    d.setDate(d.getDate() + (phase === 'upcoming' ? 3 : -2));
+    d.setHours(0, 0, 0, 0); // the old wheel's no-time sentinel
+    const view = buildAppointmentView({
+      id: 'appt-1', pet_id: 'p1', scheduled_at: d.toISOString(),
+      clinic_name: 'Riverside Animal Hospital', vet_name: null, reason: 'recheck',
+      vet_visit_id: null, cancelled_at: null, deleted_at: null,
+    });
+    return { id: 'appt-1', petId: 'p1', phase, view };
+  }
+
+  it('upcoming: reads as a date not yet booked, keeping the clinic to call', async () => {
+    mockHome.current = phantom('upcoming');
+    const r = render(<AppointmentStrip />);
+    expect(await r.findByText(/^Recheck around /)).toBeTruthy();
+    expect(r.getByText('Not booked yet · Riverside Animal Hospital')).toBeTruthy();
+    expect(r.queryByText(/recheck$/)).toBeNull();
+    expect(r.getByText('Get ready')).toBeTruthy();
+  });
+
+  it('after the day: the ask stays, so *It didn’t* can clear the row', async () => {
+    mockHome.current = phantom('after');
+    const r = render(<AppointmentStrip />);
+    expect(await r.findByText(/visit happen\?$/)).toBeTruthy();
+    expect(r.getByText('Not booked yet · Riverside Animal Hospital')).toBeTruthy();
+    expect(r.getByText('It didn’t')).toBeTruthy();
   });
 });

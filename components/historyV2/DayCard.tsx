@@ -40,7 +40,7 @@
 //     re-press the list focuses it (`focusRef`). A landed day says so (`selected`), not only
 //     by its outline, and the header's one sentence says its " · " as a pause.
 import { Fragment } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { type ViewInstance, Pressable, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
 import { describeDayEvent } from '../../lib/dayEvents';
@@ -54,6 +54,7 @@ import {
 import type { HistoryRow } from '../../lib/historyQueries';
 import type { DayNode } from '../../lib/dayNodes';
 import { dateOnlyItemText, dayHeaderSpoken, visibleNodesOf } from '../../lib/historyScreen';
+import { recordNoun } from '../../lib/vetContacts';
 import { recordWeekday } from '../../lib/recordDates';
 import { DayNodeRow } from '../dayRow/DayNodeRow';
 import { NODE_DOT_RING, NODE_DOT_SIZE, NODE_TINT_DAY, nodeDotColors } from '../recap/nodeTints';
@@ -116,7 +117,7 @@ export function DayCardHeader({
   /** Off for today's open card, whose body says *Nothing logged yet today.* already. */
   withCounts?: boolean;
   /** The header's accessible node, for the list to move VoiceOver onto (§4). */
-  focusRef?: (node: View | null) => void;
+  focusRef?: (node: ViewInstance | null) => void;
 }) {
   const isToday = day === today;
   const parts = withCounts ? dayHeaderOf(facts, filter, { search, isToday, hasItems }) : [];
@@ -250,7 +251,8 @@ function DateOnlyItemRow({
     <Pressable
       onPress={() => onOpenVisit(item.id)}
       accessibilityRole="button"
-      accessibilityLabel={`${label}. Opens the visit`}
+      // A call, text or email opens as itself (Vet contacts PR-06, D4); a visit as shipped.
+      accessibilityLabel={`${label}. Opens the ${recordNoun(item.channel)}`}
       style={({ pressed }) => [styles.visitDoor, pressed && styles.pressed]}
       testID={`history-item-visit-${item.id}`}
     >

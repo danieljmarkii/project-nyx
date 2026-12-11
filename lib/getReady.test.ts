@@ -17,6 +17,9 @@ import {
 } from './getReady';
 import { detectIntakeDecline } from './analytics';
 import { intakeDeclineFacts } from './dietTrialFacts';
+import { visitIntakeDeclines } from './getReadyIntake';
+import { FLOOR_ASK } from './incidentAskWords';
+import { rundownToPlainText } from './rundown';
 import { medHistoryCutoffMs } from './rundown';
 import { visibleFindings } from './signalVisible';
 import type { AnalyticsMeal, IntakeDeclineFlag } from './analytics';
@@ -24,6 +27,7 @@ import type { WorthRaisingInput } from './getReady';
 import type { CachedFinding, IntakeDeclineFinding, SignalFinding } from './signal';
 import type { Rundown, RundownTile } from './rundown';
 import type { MedicationCourse, MedicationCourseEnd } from './medicationHistory';
+import { resolveTrialStrip } from './dietTrialCard';
 import type { TrialStripModel } from './dietTrialCard';
 import type { TrialScreenTrial } from './trialScreenModel';
 
@@ -196,7 +200,9 @@ function signalFrom(flags: IntakeDeclineFlag[], pet = 'Mochi'): CachedFinding[] 
     text:
       f.trigger === 'refused_normal_food'
         ? `${pet} just turned down ${f.refusedFoodLabel ?? 'a food they usually finish'}, which ${pet} normally eats — worth keeping an eye on, and a word with your vet if it carries on.`
-        : `${pet} has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.`,
+        : f.allRefused === true
+          ? `${pet} refused every meal you rated today — worth keeping an eye on, and a word with your vet if it carries on.`
+          : `${pet} has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.`,
     finding: {
       type: 'intake_decline',
       priorityClass: 'safety',
@@ -205,6 +211,7 @@ function signalFrom(flags: IntakeDeclineFlag[], pet = 'Mochi'): CachedFinding[] 
       daysBelowBaseline: f.daysBelowBaseline,
       refusedFoodLabel: f.refusedFoodLabel,
       ratedMealsConsidered: f.ratedMealsConsidered,
+      ...(f.allRefused === undefined ? {} : { allRefused: f.allRefused }),
     },
   }));
 }
@@ -1002,7 +1009,8 @@ describe('one clock, everywhere in this module', () => {
 // placement shortcuts, placement walking past another lane's row, a strict null check
 // on an older cache's missing food field, and a swapped engine order. The screen's
 // wiring (the declines dropped, or only the first passed) is proven red in
-// `app/rundown.getready.test.tsx`, and the loader's in `lib/dietTrialFacts.test.ts`.
+// `app/vet-visits/[id].booked.test.tsx` (the Booked face; Get ready's own suite retired with
+// the screen, CUL-2825), and the loader's in `lib/dietTrialFacts.test.ts`.
 //
 // Two mutants survive and are EQUIVALENT in production, stated rather than tested
 // around: removing the label `.trim()` (both sides already trim), and removing the
@@ -1028,6 +1036,25 @@ describe('CUL-950 — a decline the Signal already states is printed once, the S
     expect(rows).toHaveLength(1);
     expect(rows[0].text).toBe(findings[0].text);
     expect(rows[0].source).toBe('signal');
+  });
+
+  it('CUL-2424: a device day of refusals is never dropped under a Signal dip (stale or pre-field cache)', () => {
+    // Today on a food with no history (so no refusal of a usual food can fire), both refused.
+    const NEW = { id: 'f-new', label: 'Hills z/d' };
+    const record = [...baseline(), meal(0, 8, NEW, 'refused'), meal(0, 10, NEW, 'refused')];
+    const device = detect(record, DETECT_NOW);
+    expect(device.map((f) => [f.trigger, f.allRefused])).toEqual([['consecutive_low', true]]); // the premise
+    const facts = intakeDeclineFacts(device, 'Mochi');
+
+    // A cache written before the fact existed: the same trigger, no refusal fact, "less" words.
+    const preField = signalFrom(device.map(({ allRefused: _drop, ...f }) => f));
+    const { rows } = buildWorthRaising(input({ findings: preField, intakeDecline: facts }));
+    expect(rows.map((r) => r.text)).toContain('Mochi refused every meal you rated today.');
+
+    // A fresh cache that carries the fact states it once, the Signal's.
+    const fresh = signalFrom(device);
+    const again = buildWorthRaising(input({ findings: fresh, intakeDecline: facts })).rows;
+    expect(again.map((r) => [r.source, r.text])).toEqual([['signal', fresh[0].text]]);
   });
 
   it('both triggers on both sides: the Signal’s two rows, and none of the device’s', () => {
@@ -1371,7 +1398,11 @@ describe('CUL-950 — the intake order is the ENGINE’s, pinned to its source (
     );
     // PR-30s moved the order into one constant the comparator and I5's line placement share;
     // pin both the comparator's use of it and its body.
-    expect(/x\.type === 'intake_decline' && y\.type === 'intake_decline'\)\s*\{\s*return INTAKE_TRIGGER_RANK\[x\.trigger\] - INTAKE_TRIGGER_RANK\[y\.trigger\]/.test(src)).toBe(true);
+    // CUL-2593 lifted the call-today all-refused card above refused_normal_food (`intakeRankOf`),
+    // a step a device row cannot mirror (it carries no species); the trigger order beneath it is
+    // still this constant's, and that is what is pinned. The device row only places, never drops.
+    expect(/x\.type === 'intake_decline' && y\.type === 'intake_decline'\)\s*\{[^}]*return intakeRankOf\(x\) - intakeRankOf\(y\)/.test(src)).toBe(true);
+    expect(/function intakeRankOf\(f: IntakeDeclineFinding\): number \{\s*return allRefusedCallsToday\(f\) \? INTAKE_CALL_TODAY_RANK : INTAKE_TRIGGER_RANK\[f\.trigger\]/.test(src)).toBe(true);
     const block = /const INTAKE_TRIGGER_RANK: Readonly<Record<IntakeDeclineTrigger, number>> = \{([^}]*)\}/.exec(src);
     expect(block).not.toBeNull();
     const engine = Object.fromEntries(
@@ -1454,6 +1485,43 @@ const RUNNING_STRIP: TrialStripModel = {
   trialResponseLine: null,
   cardLine: null,
 };
+
+// CUL-1818 — Get ready quotes the strip's line verbatim, so a thin record with nothing
+// off-diet logged used to read "Zignature Kangaroo Formula · ends Aug 27": a bare date
+// that reads as a clean trial. Driven through the REAL `resolveTrialStrip`, not a
+// hand-written strip, so the pin breaks if the clause leaves the line.
+describe('CUL-1818 — the trial row says the off-diet check is incomplete on a thin record', () => {
+  const trialInput = (mayImplyRecordClean: boolean | undefined) => ({
+    trial: { status: 'active' as const, startedAt: '2026-07-03', targetDurationDays: 56, foodLabel: 'Zignature Kangaroo Formula' },
+    nowMs: new Date(2026, 6, 25, 12, 0, 0).getTime(),
+    petName: 'Biscuit',
+    species: 'dog' as const,
+    // Below the floor: the strip withholds its ratio, the shape the issue reported.
+    coverage: { daysLogged: 12, daysElapsed: 23 },
+    belowCoverageFloor: true,
+    exposures: { mayStateRecordClean: true, mayImplyRecordClean, totalFeedings: 30, offDiet: 0 },
+  });
+
+  it.each([false, undefined])('zero off-diet with mayImplyRecordClean %s → "off-diet check incomplete"', (gate) => {
+    const strip = resolveTrialStrip(trialInput(gate));
+    const { rows } = buildWorthRaising(input({ trialStrip: strip, trialScreen: null }));
+    const trial = rows.find((r) => r.id === 'trial')!;
+    expect(trial.detail).toBe('Zignature Kangaroo Formula · ends Aug 27 · off-diet check incomplete');
+    expect(trial.detail).not.toMatch(/no off-diet/i);
+  });
+
+  it('a record that may imply clean keeps the line without the clause', () => {
+    const strip = resolveTrialStrip({
+      ...trialInput(true),
+      coverage: { daysLogged: 22, daysElapsed: 23 },
+      belowCoverageFloor: false,
+    });
+    const { rows } = buildWorthRaising(input({ trialStrip: strip, trialScreen: null }));
+    expect(rows.find((r) => r.id === 'trial')!.detail).toBe(
+      'Zignature Kangaroo Formula · ends Aug 27 · meals logged on 22 of 23 days',
+    );
+  });
+});
 
 describe('TS-8 — the trial row asks the recheck questions', () => {
   it('with no screen model (trialScreen null) the trial row is the strip’s, from the strip, with no recheck', () => {
@@ -1705,5 +1773,66 @@ describe('getReadyIntakeDeclines — every pet, never fewer rows', () => {
   it('an unknown decline from the trial input is kept beside a known one', () => {
     const unknown = getReadyIntakeDeclines([low], { intakeDeclineHeadline: 'Something the device saw.' });
     expect(unknown).toHaveLength(2);
+  });
+});
+
+describe('CUL-2965 — the device row asks for the call when its own check meets the floor', () => {
+  // A cat that picked at both meals today after a baseline of good ones, judged at noon: the
+  // device's check says no meal rated Most or All in the 24 hours (the premise, asserted).
+  const record = () => [...baseline(), meal(0, 8, SALMON, 'picked'), meal(0, 10, SALMON, 'picked')];
+  const floored = () => {
+    const flags = detect(record(), DETECT_NOW);
+    expect(flags.map((f) => [f.trigger, f.noGoodMeal24h])).toEqual([['consecutive_low', true]]);
+    return { flags, declines: visitIntakeDeclines(flags, 'cat', 'Mochi') };
+  };
+
+  it('with no Signal row beside it, the row carries the floor ask (and Copy as text prints it)', () => {
+    const { declines } = floored();
+    const raised = buildWorthRaising(input({ intakeDecline: declines }));
+    expect(raised.rows.map((r) => [r.source, r.text])).toEqual([
+      ['intake', `Mochi has eaten less than usual today, and hasn't eaten most of any meal you rated in the last 24 hours — ${FLOOR_ASK.inline}.`],
+    ]);
+    expect(rundownToPlainText(rundown(), [], raised)).toContain(`— ${FLOOR_ASK.inline}. (from the record)`);
+  });
+
+  it('a row below the floor still carries the floor’s sentence for a read that stops answering (B1)', () => {
+    const { flags } = floored();
+    const notMet = visitIntakeDeclines(flags.map((f) => ({ ...f, noGoodMeal24h: false })), 'cat', 'Mochi');
+    const [row] = buildWorthRaising(input({ intakeDecline: notMet })).rows;
+    // CUL-2971: below the floor the row carries Home's conditional ask, never the bare fact.
+    expect(row.text).toBe('Mochi has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.');
+    expect(row.floorIfUnread).toContain(FLOOR_ASK.inline);
+  });
+
+  it('a dog’s row is never floored, and carries Home’s ask for a dog (CUL-2971)', () => {
+    const { flags } = floored();
+    const raised = buildWorthRaising(input({ intakeDecline: visitIntakeDeclines(flags, 'dog', 'Rex') }));
+    expect(raised.rows.map((r) => r.text)).toEqual([
+      'Rex has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.',
+    ]);
+  });
+
+  it('a Signal row stating the same decline without the ask takes the floor’s words after its own', () => {
+    const { flags, declines } = floored();
+    const findings = signalFrom(flags);
+    const { rows } = buildWorthRaising(input({ findings, intakeDecline: declines }));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].source).toBe('signal');
+    expect(rows[0].text).toBe(`${findings[0].text} Mochi hasn't eaten most of any meal you rated in the last 24 hours, so ${FLOOR_ASK.inline}.`);
+  });
+
+  it('a Signal row that already asks for the call is printed as it is, once', () => {
+    const { flags, declines } = floored();
+    const asks = signalFrom(flags).map((f) => ({ ...f, text: `Mochi has eaten less than usual today — ${FLOOR_ASK.inline}.` }));
+    const { rows } = buildWorthRaising(input({ findings: asks, intakeDecline: declines }));
+    expect(rows.map((r) => r.text)).toEqual([asks[0].text]);
+  });
+
+  it('a device decline checked and not floored leaves the Signal row untouched', () => {
+    const { flags } = floored();
+    const findings = signalFrom(flags);
+    const notMet = visitIntakeDeclines(flags.map((f) => ({ ...f, noGoodMeal24h: false })), 'cat', 'Mochi');
+    const { rows } = buildWorthRaising(input({ findings, intakeDecline: notMet }));
+    expect(rows.map((r) => r.text)).toEqual([findings[0].text]);
   });
 });

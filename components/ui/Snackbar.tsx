@@ -3,6 +3,7 @@ import { View, StyleSheet, TouchableOpacity, Animated } from 'react-native';
 import { colorRoles, shadows, theme } from '../../constants/theme';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
+import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 import { COMPLETION_MOTION, EASE } from '../motion/completionMotion';
 
 // The bar's real height, imported rather than re-derived: this file used to carry
@@ -12,6 +13,7 @@ import { COMPLETION_MOTION, EASE } from '../motion/completionMotion';
 // lands back on a tabs screen after a log.
 import { TAB_HEIGHT } from '../nav/NyxTabBar';
 import { ThemedText } from './ThemedText';
+import { useTransientSeat } from './transientSeat';
 
 // Root-mounted snackbar overlay (B-005 PR 2). Store-driven (snackbarStore) so it
 // survives the dismissal of whatever modal armed it — the food-detail "Remove
@@ -34,6 +36,9 @@ import { ThemedText } from './ThemedText';
 export function Snackbar() {
   const { visible, payload, runAction } = useSnackbarStore();
   const reduced = useReducedMotion();
+  // Outside the column, over the flight (app/_layout.tsx), so its seat steps in by the
+  // gutter itself: nothing at compact, beside the rail on the unfolded Duo (CUL-2267).
+  const seat = useTransientSeat(false);
 
   // The rise and the drift are two values summed, as on the card: an exit that starts
   // mid-rise stops the rise where it stands and drifts from there, never snapping.
@@ -87,6 +92,17 @@ export function Snackbar() {
 
   useEffect(() => () => live.current?.stop(), []);
 
+  // Every show is spoken (CUL-1709, C-44). The message carries an Android live region
+  // and this is its iOS half, handed the same string. The key is the show's ordinal, not
+  // the words: a second "Removed from your library" over the first is a new confirmation
+  // the string alone cannot see. A new payload object is a new show (`show()` always sets
+  // one); `runAction` and the dwell's hide keep it, so a dismissal never re-speaks.
+  const shows = useRef<{ payload: typeof payload; n: number }>({ payload: null, n: 0 });
+  if (payload && shows.current.payload !== payload) {
+    shows.current = { payload, n: shows.current.n + 1 };
+  }
+  useLiveRegionAnnouncement(visible && payload ? payload.message : null, String(shows.current.n));
+
   // Keep the last payload mounted through the dismiss fade (the store preserves it
   // on hide). Nothing to render before the first show.
   if (!payload) return null;
@@ -96,10 +112,15 @@ export function Snackbar() {
   return (
     <Animated.View
       pointerEvents={visible ? 'box-none' : 'none'}
-      style={[styles.wrapper, { opacity, transform: [{ translateY }] }]}
+      // The payload stays mounted through the fade and after it, at opacity 0: hidden from
+      // a screen reader too, or VoiceOver could still land on an Undo nobody can see.
+      accessibilityElementsHidden={!visible}
+      importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+      style={[styles.wrapper, seat, { opacity, transform: [{ translateY }] }]}
     >
-      <View style={styles.card}>
-        <ThemedText style={styles.message} numberOfLines={2}>
+      {/* Keyed by the show so a repeat of the same words is a new node TalkBack hears. */}
+      <View style={styles.card} key={shows.current.n}>
+        <ThemedText style={styles.message} numberOfLines={2} accessibilityLiveRegion="polite">
           {payload.message}
         </ThemedText>
         {hasAction && (
@@ -119,8 +140,8 @@ export function Snackbar() {
 }
 
 const styles = StyleSheet.create({
-  // Above the FAB (bottom-right), matching the meal card's clearance so the Undo
-  // action never sits under the floating button.
+  // On a phone, above the FAB (bottom-right), matching the meal card's clearance so the
+  // Undo action never sits under the floating button. At regular, `useTransientSeat`.
   wrapper: {
     position: 'absolute',
     bottom: TAB_HEIGHT + 64,

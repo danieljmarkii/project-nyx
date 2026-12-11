@@ -1,12 +1,14 @@
 import { ReactNode } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useColumnWidth } from '../../hooks/useLayoutClass';
 import { theme } from '../../constants/theme';
 
 // The text column's narrowest comfortable width beside the photo. Under it (an SE at
 // 320pt) the row stacks the photo over the name, and so does a large text size, where
 // a name and a fact line beside a 96pt photo would wrap a word a line (round §13, §14).
 const TEXT_MIN_WIDTH = theme.space6 * 3;
-const STACK_FONT_SCALE = 1.6;
+// Exported: the Foods header stacks its action at the same size, for the same reason.
+export const STACK_FONT_SCALE = 1.6;
 
 /** Whether the row stacks, for a screen this wide at this text size. Pure for the test. */
 export function identityRowStacks(
@@ -31,7 +33,8 @@ interface Props {
  * page rather than a settings card, and lets the first record fact onto the first screen.
  */
 export function IdentityRow({ leading, leadingSize, gutter, children }: Props) {
-  const { width, fontScale } = useWindowDimensions();
+  const width = useColumnWidth();
+  const { fontScale } = useWindowDimensions();
   const stacked = identityRowStacks(width, fontScale, leadingSize, gutter);
   return (
     <View style={[styles.row, stacked && styles.stacked]} testID="identity-row">

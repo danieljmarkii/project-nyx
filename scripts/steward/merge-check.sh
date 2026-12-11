@@ -12,19 +12,26 @@
 #      cause, and does any of them add a migration with the same number as this branch?
 #   4. Is main's own CI red right now? Landing on a red main buries the failure under
 #      one more merge (2026-10-03: an hour red while children kept merging, CUL-1522).
-#   5. Is landing it a production write: does it deploy an Edge Function, or edit the
-#      production gate, the deploy path or this check (CUL-1654)? Then a self-merge waits
-#      for the PM's typed `merge`, and no writing clears it.
+#   5. May it merge itself (CUL-2874, A12 in CUL-2994)? scripts/steward/selfMerge.ts holds
+#      the gate's own files, a migration, the guarding docs and a deploy under the 1.2.0
+#      checkpoint; product, clinical and privacy paths open on the reviews the plan names
+#      (fixed `Review:` lines in the PR body, read with --pr) and the files it names (--plan).
+#      A held landing waits for the PM's typed `merge` (or `apply <NNN>` for a migration PR
+#      alone), and no writing clears it.
+#   6. With --verify, when main moved since this branch's CI ran: does the landing type
+#      check? Two PRs can each pass alone and fail together with no textual conflict
+#      (72918c0, 2026-10-03). The squash landing is materialized and checked with `tsc`
+#      and with CI's own `deno check` steps at CI's pinned Deno (CUL-2234).
 #
-# WHY THIS FILE EXISTS. Sessions end with `/wrap and merge`, and until this script the
-# "and merge" half was improvised. Clean merges were never the risk; the resolution is,
+# WHY THIS FILE EXISTS. A session's `/wrap` merges its own PR, and until this script the
+# merge was improvised. Clean merges were never the risk; the resolution is,
 # and a session never notices a resolution that quietly dropped someone else's lines. So
 # this script decides the mechanical questions and leaves only judgment to the session.
 # The rules for acting on its verdict are `.claude/skills/steward/SKILL.md`; the
 # measurements behind it are `docs/engineering-lessons.md` §P-15.
 #
 # USAGE
-#   scripts/steward/merge-check.sh [--base <ref>] [--head <ref>] [--no-fetch] [--all] [<branch> ...]
+#   scripts/steward/merge-check.sh [--base <ref>] [--head <ref>] [--no-fetch] [--all] [--verify] [--labels <l>] [--pr <n>] [--plan <file>] [--applied <NNN>] [<branch> ...]
 #
 #   --base      what the branch lands on (default origin/main)
 #   --head      what is checked (default HEAD). After a merge, `--head origin/main` asks
@@ -32,17 +39,40 @@
 #   --no-fetch  skip the fetch (offline, or the refs are already current). Main's CI is
 #               still read from GitHub; offline, that read fails and the verdict says so.
 #   --all       list every lost line, not the first 20
+#   --labels    the labels of the issues the PR names, comma separated ('none' for none).
+#               Left out, the landing needs its reviews: a Live harm label is never unread.
+#   --plan      a file holding the plan comment(s) on the PR's issue, as posted. The files
+#               and reviews it names decide a product landing (rules 10 and 11).
+#   --pr        this PR's number. Its body, read from GitHub at the head checked, carries
+#               the `Review:` lines rule 10 reads. A rollback is held until the body GitHub holds for that
+#               PR says `reopens N issues`, in prose, with the N its ledger line records
+#               (CUL-2914). The check reads it with `gh api`, and reads the reverted PR's
+#               title, body and head branch the same way for the floor (CUL-2925); a PR
+#               that is not open, from this repo, into this base at the head checked, a
+#               read that fails, or no --pr holds.
+#               Only a rollback is read. A hand made revert of a commit on main (no
+#               `Rollback-Of:` trailer) holds whatever it says (CUL-2918): make it again
+#               with rollback-cli.ts apply. (`--body <file>` is gone: a saved file was the
+#               session's own word.)
+#   --applied   the migration number the PM typed `apply <NNN>` for, passed only after
+#               `list_migrations` shows it applied. Opens a PR that is that migration alone.
+#   --verify    also type check the simulated landing when it differs from this branch's
+#               tree (main moved). Run it immediately before the merge (the steward skill
+#               §7); it takes about a minute on this repo. Needs node_modules (npm ci) and
+#               the Deno version ci.yml pins; without either it exits 3, never a pass.
 #   <branch>    other open PRs' head branches as named on origin (claude/foo)
 #
 #   Runs from anywhere in the repository; every path is taken from its root.
 #
 # VERDICT (the last line) and exit code:
 #   MERGE CHECK: CLEAN      0  lands clean; nothing below is reported
-#   MERGE CHECK: CONFLICT   1  conflicts with the base: merge it in, resolve, run this again
+#   MERGE CHECK: CONFLICT   1  conflicts with the base: merge it in, resolve, run this again;
+#                              or, with --verify, the landing fails its type check (a
+#                              conflict git cannot see), which no writing clears
 #   MERGE CHECK: REVIEW     2  lands clean, but read the lost or resurrected lines, the
 #                              duplicate migration numbers (with main or another open PR),
 #                              the conflict markers, or main's red or unread CI first;
-#                              or a `production:` line, which only the PM's typed merge
+#                              or `self-merge: held`, which only the PM's typed merge
 #                              clears (the steward skill §7)
 #   (exit 3)                   could not check (usage, environment, a shallow clone, a file
 #                              name it cannot read), on stderr. Never a pass.
@@ -78,20 +108,36 @@
 #     Other hand-numbered lists (the §C / §P entries of engineering-lessons.md) are not.
 #   - Main's CI is the latest COMPLETED run of ci.yml on a push to the base branch that
 #     passed or failed (a cancelled run says neither). A run still in flight is not read,
-#     so a main that is about to go red reads green. "This PR is the fix" is judged by
+#     so a main that is about to go red reads green. The one exception is a RERUN in
+#     flight (attempt 2 or later, which ci-rerun.yml starts on every failed main run,
+#     CUL-2860): it was red a moment ago, so it is REVIEW until it completes, never read
+#     past to an older green run. "This PR is the fix" is judged by
 #     file: the branch contains the red commit, touches a file changed between main's
 #     last green run and its red one, and its own CI passed on this head. A fix in a file no commit changed (a date-pinned test
 #     whose clock ran out) is not recognized; that REVIEW is cleared in writing.
 #   - A changed path that git still quotes with core.quotePath off (a tab, a quote or a
 #     backslash in its name) stops the check with exit 3 rather than being skipped.
 #   - The check reads commits. Uncommitted work is not checked; a note says so.
+#   - The self merge verdict's own blind spots are in selfMerge.ts's header.
 #   - The production line compares the base with the landed tree, never the deploy
 #     records. It covers the gap with main's latest decisive deploy run (failed, manual
 #     or unread is REVIEW), so a function whose record is wrong while that run passed
 #     on a push goes out on the next merge unreported. A branch that edits this check
 #     runs its own copy, so the line it prints about itself is only as honest as the edit.
 #   - It finds textual collisions only. Two PRs that merge clean and break each other at
-#     runtime are CI's to catch on main.
+#     runtime are CI's to catch on main. --verify adds the TYPE half of that, nothing more:
+#     tests are not run on the landing, so a landing that types clean and fails a test
+#     is still CI's to catch on main.
+#   - --verify checks the landing against THIS clone's node_modules, so a landing whose
+#     package.json or package-lock.json differs from this branch's is exit 3: typed against
+#     the old dependencies it could pass with an API main's bump removed (code review). It
+#     assumes node_modules was installed from the head's lock: merging main's bump in and
+#     skipping `npm ci` types against stale modules unreported. Its
+#     Deno steps are the `run:` lines of ci.yml's "Deno check (functions)" and "Deno check
+#     (scripts)" steps as the landing has them, matched by exact name: either step renamed,
+#     quoted or missing is exit 3. A step whose `run:` is a block (`run: |`) is exit 3.
+#   - The "current" skip trusts that this head's own CI ran and passed; the gate's
+#     every-check-passed condition is what proves that, never this script.
 
 set -uo pipefail
 export LC_ALL=C               # one collation for every sort and comm below
@@ -116,7 +162,17 @@ deploy_workflow="edge-deploy.yml"
 head_ref="HEAD"
 fetch=1
 max_list=20
+verify=0
+# The Deno binary --verify runs. Overridable only so the guard can stand a stub in its
+# place; the session's own run uses whatever `deno` is on PATH.
+deno_bin=${MERGE_CHECK_DENO:-deno}
 others=()
+# The self merge verdict's inputs (CUL-2874). Unset labels hold; see section 5.
+labels=""
+labels_set=0
+applied=""
+pr_number=""
+plan_file=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -137,6 +193,36 @@ while [ $# -gt 0 ]; do
     --all)
       max_list=0
       shift
+      ;;
+    --verify)
+      verify=1
+      shift
+      ;;
+    --labels)
+      [ $# -ge 2 ] || die "--labels needs a value (the named issues' labels, comma separated; '' for none)"
+      labels="$2"
+      labels_set=1
+      shift 2
+      ;;
+    --pr)
+      [ $# -ge 2 ] || die "--pr needs this PR's number"
+      [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "--pr: $2 is not a PR number"
+      pr_number="$2"
+      shift 2
+      ;;
+    --body)
+      die "--body is gone (CUL-2925): pass --pr <this PR's number>, and the check reads its body from GitHub"
+      ;;
+    --plan)
+      [ $# -ge 2 ] || die "--plan needs the file holding the plan comment"
+      [ -f "$2" ] || die "--plan: $2 is not a file"
+      plan_file=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+      shift 2
+      ;;
+    --applied)
+      [ $# -ge 2 ] || die "--applied needs the migration number the PM typed \`apply\` for"
+      applied="$2"
+      shift 2
       ;;
     -h | --help)
       awk '/^# USAGE/ { on = 1 } /^# VERDICT/ { on = 0 } on' "$0" | sed 's/^# \{0,1\}//'
@@ -524,6 +610,18 @@ decisive_run() {
          | select(. != null) | [.conclusion, (.id | tostring), .head_sha, .html_url] | @tsv' "$1"
 }
 
+# Main's page reads one more kind of run as decisive: a rerun still in flight (attempt 2 or
+# later, not completed), printed as "rerunning". It stands where the red it is rerunning
+# stood, so reading past it would turn a red main green for the rerun's length (CUL-2860).
+decisive_main_run() {
+  jq -r '[.workflow_runs[]?
+            | if .status != "completed" and (.run_attempt // 1) > 1 then .conclusion = "rerunning"
+              elif .status == "completed" then . else empty end
+            | select(.conclusion == "success" or .conclusion == "failure" or .conclusion == "rerunning"
+                     or .conclusion == "timed_out" or .conclusion == "startup_failure")][0]
+         | select(. != null) | [.conclusion, (.id | tostring), .head_sha, .html_url] | @tsv' "$1"
+}
+
 ci_red=0
 ci_line=""
 main_branch=$(branch_on_origin "$base_ref")
@@ -535,17 +633,20 @@ elif ! command -v gh >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
   ci_line="main's CI: could not read (needs gh and jq on PATH); read it with actions_list before merging"
 else
   slug=$(repo_slug)
-  if ! gh api "repos/$slug/actions/workflows/$ci_workflow/runs?branch=$main_branch&event=push&status=completed&per_page=30" \
+  if ! gh api "repos/$slug/actions/workflows/$ci_workflow/runs?branch=$main_branch&event=push&per_page=30" \
     >"$tmp/main-runs.json" 2>"$tmp/gh.err" || ! jq -e '.workflow_runs | type == "array"' "$tmp/main-runs.json" >/dev/null 2>&1; then
     ci_red=1
     ci_line="main's CI: could not read ($(head -c 160 "$tmp/gh.err" | tr '\n' ' ')); read it with actions_list before merging"
   else
-    read -r concl run_id run_sha run_url < <(decisive_run "$tmp/main-runs.json")
+    read -r concl run_id run_sha run_url < <(decisive_main_run "$tmp/main-runs.json")
     if [ -z "${concl:-}" ]; then
       ci_red=1
       ci_line="main's CI: could not read (no passed or failed run of $ci_workflow on $main_branch in the latest page); silence is not green"
     elif [ "$concl" = "success" ]; then
       ci_line="main's CI: green (run $run_id on ${run_sha:0:7})"
+    elif [ "$concl" = "rerunning" ]; then
+      ci_red=1
+      ci_line="main's CI: RERUNNING (run $run_url on ${run_sha:0:7} is being run again); wait for it to complete"
     else
       # The suspects: every file changed between main's last green run and this red one.
       # No green run on the page, or a commit this clone lacks, leaves only the red commit.
@@ -567,8 +668,11 @@ else
       # Only a branch that CONTAINS the red commit can be its fix: then its own green run
       # tested a tree with the breakage in it. A branch cut before main went red passes
       # its CI without ever meeting the failure.
+      # No `status=` on the own-runs read: GitHub returns zero runs when it is combined with
+      # head_sha (measured 2026-11-22, CUL-2234), which hid every fix. decisive_run reads
+      # completed runs only.
       if [ -n "$fix_files" ] && git merge-base --is-ancestor "$run_sha" "$head" 2>/dev/null &&
-        gh api "repos/$slug/actions/workflows/$ci_workflow/runs?head_sha=$head&status=completed&per_page=30" \
+        gh api "repos/$slug/actions/workflows/$ci_workflow/runs?head_sha=$head&per_page=30" \
           >"$tmp/own-runs.json" 2>/dev/null; then
         own_green=$(decisive_run "$tmp/own-runs.json" | awk -F'\t' '$1 == "success" { print $2 }')
       fi
@@ -593,13 +697,14 @@ echo "$ci_line"
 #
 # GATE_PATHS: the production gate (.claude/hooks/, .claude/settings*.json), the deploy
 # path (the workflow, the planner, the upload script; the manifest's holds are judged by
-# function below), and this check with its helper and the three files that say who may
+# function below), the self merge deny list and the kept list it reads (CUL-2874), and
+# this check with its helper and the three files that say who may
 # merge (the steward skill, dispatch.md, wrap.md), so a branch cannot quietly edit the
 # rule it is judged by. A branch that edits this script still runs its own copy; the line
 # below is what an honest copy says about it.
-GATE_PATHS='^\.claude/hooks/|^\.claude/settings[^/]*\.json$|^\.github/workflows/edge-deploy\.yml$|^scripts/deploy-edge\.sh$|^scripts/edge-deploy/|^scripts/steward/(merge-check\.sh|deploys(-cli)?\.ts)$|^\.claude/skills/steward/SKILL\.md$|^\.claude/commands/(dispatch|wrap)\.md$'
+GATE_PATHS='^\.claude/hooks/|^\.claude/settings[^/]*\.json$|^\.github/workflows/edge-deploy\.yml$|^scripts/deploy-edge\.sh$|^scripts/edge-deploy/|^scripts/steward/(merge-check\.sh|deploys(-cli)?\.ts|rollback(-cli)?\.ts|selfMerge(-cli)?\.ts|landing\.ts)$|^scripts/kept/kept\.ts$|^\.claude/skills/steward/SKILL\.md$|^\.claude/commands/(dispatch|wrap)\.md$'
 production=0
-production_next="next: a production line is never cleared in writing; only the PM's typed merge, in the session that merges, clears it (the steward skill §7)"
+production_next="next: a production line or a held self merge is never cleared in writing; only the PM's typed merge in the session that merges clears it, or for a migration PR alone the PM's \`apply <NNN>\` passed as --applied (the steward skill §7)"
 if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
   gate_files=$(printf '%s\n' "$landed_files" | grep -E "$GATE_PATHS" || true)
   deploy_err="$tmp/deploys.err"
@@ -638,15 +743,202 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
       deploy_state="main's last deploy run was a manual one ($d_url): this merge redeploys every function main changed since its last recorded deploy, a rollback included"
     fi
   fi
+  # A rollback (CUL-2885): the landing is exactly the revert of one squash commit on main
+  # that carried no migration, so what it deploys is code main already held and deployed,
+  # and it needs no typed word. rollback-cli.ts decides; any doubt is "not a rollback".
+  # Gate files still stop for the PM: restoring an old gate is still a gate change.
+  # Asked whatever the landing deploys: a protected rollback whose reopens are not recorded
+  # (exit 4, CUL-2914) is held even on open paths, so a reverted fix never lands unseen.
+  # So is a hand made revert of a commit on main that went around `apply` (exit 5,
+  # CUL-2918), protected or not: the labels that would say which live in Linear.
+  rollback_of="" rollback_unrecorded="" rollback_hand=""
+  # Both PRs are read from GitHub by the helper, only once the landing is a rollback
+  # (CUL-2925); a read that fails, gh missing included, holds.
+  rb_args=("$base" "$head" "$landed_tree" --repo "$(repo_slug)" --base-branch "$(branch_on_origin "$base_ref")")
+  [ -n "$pr_number" ] && rb_args+=(--pr "$pr_number")
+  rb_out=$(node --experimental-strip-types --no-warnings "$script_dir/rollback-cli.ts" landing "${rb_args[@]}" 2>/dev/null)
+  rb_rc=$?
+  if [ "$rb_rc" -eq 0 ] && [ -n "$deploy_fns$deploy_unknown$deploy_state" ]; then
+    rollback_of="$rb_out"
+  elif [ "$rb_rc" -eq 4 ]; then
+    rollback_unrecorded="${rb_out#UNRECORDED: }"
+  elif [ "$rb_rc" -eq 5 ]; then
+    rollback_hand="${rb_out#HAND: }"
+  elif [ "$rb_rc" -ne 0 ] && [ "$rb_rc" -ne 6 ]; then
+    # Only exit 6 says "not a rollback"; anything else, a crash exiting 1 included, could
+    # not tell, and could not tell is never "not a rollback" (CUL-2918).
+    rollback_hand="the branch"$'\t'"(unread)"$'\t'"the rollback check could not run (exit $rb_rc), so it holds"
+  fi
+  if [ -n "$rollback_of" ]; then
+    tab=$'\t'
+    echo "production: a rollback of ${rollback_of%%"$tab"*} (${rollback_of##*"$tab"}) restores code main held; its deploy needs no typed word (CUL-2885)"
+    [ -n "$deploy_fns" ] && echo "  redeploys $(printf '%s\n' "$deploy_lines" | sed '/^$/d' | cut -f1 | paste -sd, - | sed 's/,/, /g')"
+    [ -n "$deploy_state" ] && echo "  redeploys $deploy_state"
+    deploy_fns="" deploy_unknown="" deploy_state=""
+  fi
+  deploys_text=""
+  [ -n "$deploy_fns" ] && deploys_text=$(printf '%s\n' "$deploy_lines" | sed '/^$/d' | awk -F'\t' '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $1, $2 } END { print "" }')
+  # The self merge verdict (CUL-2874): the deny list decides, never the size or the
+  # session's own reading. A rollback is PR-29's case above and skips it; its gate files
+  # still stop. A verdict the helper could not give is held, never open.
+  sm_out="" sm_rc=0
+  if [ -z "$rollback_of" ]; then
+    sm_args=("$base" "$landed_tree")
+    [ -n "$deploy_fns" ] && sm_args+=(--deploys "$(printf '%s\n' "$deploy_fns" | paste -sd, -)")
+    sm_unread="$deploy_unknown"
+    [ -n "$deploy_state" ] && sm_unread="${sm_unread:+$sm_unread; }$deploy_state"
+    [ -n "$sm_unread" ] && sm_args+=(--deploy-unread "$sm_unread")
+    [ "$labels_set" -eq 1 ] && sm_args+=(--labels "$labels")
+    [ -n "$applied" ] && sm_args+=(--applied "$applied")
+    [ -n "$pr_number" ] && sm_args+=(--pr "$pr_number" --repo "$(repo_slug)" --base-branch "$(branch_on_origin "$base_ref")")
+    sm_args+=(--head "$head")
+    [ -n "$plan_file" ] && sm_args+=(--plan "$plan_file")
+    sm_out=$(node --experimental-strip-types --no-warnings "$script_dir/selfMerge-cli.ts" "${sm_args[@]}" 2>"$tmp/selfmerge.err")
+    sm_rc=$?
+    if [ "$sm_rc" -gt 1 ] || ! printf '%s\n' "$sm_out" | head -1 | grep -qE '^self-merge: (open|held)$'; then
+      sm_why=$(head -c 200 "$tmp/selfmerge.err" | tr '\n' ' ')
+      sm_out=$(printf 'self-merge: held\n  held      the verdict could not be read (%s), so it holds' "${sm_why:-the helper exited $sm_rc with no message}")
+      sm_rc=1
+    fi
+  fi
+  # Held whatever the deny list said, beside its own reasons (CUL-2914).
+  if [ -n "$rollback_unrecorded" ]; then
+    tab=$'\t'
+    rb_what="${rollback_unrecorded%"$tab"*}"
+    sm_out=$(printf 'self-merge: held\n  held      a protected rollback of %s (%s) whose reopens are not recorded: %s (CUL-2914)\n%s' \
+      "${rb_what%%"$tab"*}" "${rb_what##*"$tab"}" "${rollback_unrecorded##*"$tab"}" "$(printf '%s\n' "$sm_out" | tail -n +2)")
+    sm_rc=1
+  fi
+  if [ -n "$rollback_hand" ]; then
+    tab=$'\t'
+    rb_what="${rollback_hand%"$tab"*}"
+    sm_out=$(printf 'self-merge: held\n  held      a hand made revert of %s (%s), held as a rollback: %s (CUL-2918)\n%s' \
+      "${rb_what%%"$tab"*}" "${rb_what##*"$tab"}" "${rollback_hand##*"$tab"}" "$(printf '%s\n' "$sm_out" | tail -n +2)")
+    sm_rc=1
+  fi
   if [ -z "$gate_files" ] && [ -z "$deploy_fns" ] && [ -z "$deploy_unknown" ] && [ -z "$deploy_state" ]; then
-    echo "production: landing deploys no Edge Function and edits no gate file"
-  else
+    [ -n "$rollback_of" ] || echo "production: landing deploys no Edge Function and edits no gate file"
+  elif [ "$sm_rc" -eq 1 ] || [ -n "$gate_files" ]; then
     production=1
     echo "production: landing it is a production write; a self-merge waits for the PM's typed merge"
-    [ -n "$deploy_fns" ] && echo "  deploys   $(printf '%s\n' "$deploy_lines" | sed '/^$/d' | awk -F'\t' '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $1, $2 } END { print "" }')"
+    [ -n "$deploy_fns" ] && echo "  deploys   $deploys_text"
     [ -n "$deploy_unknown" ] && echo "  deploys   could not tell, treated as deploying: ${deploy_unknown}"
     [ -n "$deploy_state" ] && echo "  deploys   $deploy_state"
     [ -n "$gate_files" ] && echo "  edits     $(short_list "$gate_files")"
+  fi
+  if [ -n "$sm_out" ]; then
+    printf '%s\n' "$sm_out" | head -1
+    # Held: its reasons. Open: the lifted hits its reviews opened (A12, CUL-2994).
+    printf '%s\n' "$sm_out" | tail -n +2 | { if [ "$max_list" -gt 0 ]; then head -n "$max_list"; else cat; fi; }
+    if [ "$sm_rc" -eq 1 ]; then
+      production=1
+    elif [ -n "$deploy_fns" ]; then
+      echo "  deploys   $deploys_text; every path it touches is open or reviewed, so it merges itself (CUL-2874, CUL-2994)"
+    fi
+  fi
+fi
+
+# ---- 6. With --verify: does the landing type check? -----------------------------------
+
+# The conflict git cannot see: this branch and main each pass CI, and together they do not
+# type check (72918c0, 2026-10-03). Only a landing whose tree differs from this branch's
+# own can hold one, since CI already typed the branch's tree. A check that could not run
+# is exit 3, never a pass; a type error on the landing is CONFLICT, because its fix is the
+# same as a textual conflict's (bring main in, fix, push) and no writing clears it.
+landing_broken=0
+if [ "$verify" -eq 1 ]; then
+  if [ -n "$conflicts" ]; then
+    echo "landing types: skipped until the conflict is resolved"
+  elif [ "$merged" -eq 1 ]; then
+    echo "landing types: skipped ($name is already inside $base_ref)"
+  elif [ "$landed_tree" = "$(git rev-parse "$head^{tree}")" ]; then
+    echo "landing types: skipped (current: landing it lands this branch's own tree, which its CI type checked)"
+  else
+    root_dir=$(pwd)
+    tsc_js="$root_dir/node_modules/typescript/bin/tsc"
+    [ -f "$tsc_js" ] || die "--verify: no node_modules/typescript under $root_dir (run npm ci); a landing that cannot be type checked is never a pass"
+    for dep in package.json package-lock.json; do
+      if [ "$(git rev-parse --verify --quiet "$landed_tree:$dep")" != "$(git rev-parse --verify --quiet "$head:$dep")" ]; then
+        die "--verify: the landing changes $dep, so this clone's node_modules is not the landing's; bring $base_ref in, npm ci, push, and run this again"
+      fi
+    done
+    command -v "$deno_bin" >/dev/null 2>&1 || die "--verify: no $deno_bin on PATH; a landing that cannot be type checked is never a pass"
+    ci_yml=$(git show "$landed_tree:.github/workflows/ci.yml" 2>/dev/null) || die "--verify: the landing has no .github/workflows/ci.yml to read the Deno pin and steps from"
+    pinned=$(printf '%s\n' "$ci_yml" | sed -nE 's/^[[:space:]]*deno-version:[[:space:]]*([^[:space:]#]+).*/\1/p' | head -n 1)
+    [ -n "$pinned" ] || die "--verify: ci.yml pins no deno-version"
+    have=$("$deno_bin" --version 2>/dev/null | head -n 1 | awk '{ print $2 }')
+    [ "$have" = "$pinned" ] || die "--verify: deno ${have:-(unreadable)} here, CI pins $pinned; a check at another version is not CI's check"
+    # The `run:` line of a named ci.yml step, or nothing when the step is not there.
+    step_run() {
+      printf '%s\n' "$ci_yml" | awk -v want="- name: $1" '
+        { line = $0; sub(/^[[:space:]]+/, "", line) }
+        on && line ~ /^- name:/ { exit }
+        on && line ~ /^run:[[:space:]]/ { sub(/^run:[[:space:]]+/, "", line); print line; exit }
+        line == want { on = 1 }'
+    }
+    deno_cmds=()
+    for step in "Deno check (functions)" "Deno check (scripts)"; do
+      cmd=$(step_run "$step")
+      [ -n "$cmd" ] || die "--verify: ci.yml has no \"$step\" step with a run: line to mirror (matched by exact name)"
+      # Only a plain `deno check` with arguments is run: the line comes from the landing's
+      # own ci.yml, and nothing in it may chain, substitute or redirect.
+      case "$cmd" in
+        "deno check "*) ;;
+        *) die "--verify: ci.yml's \"$step\" step runs something other than deno check: $cmd" ;;
+      esac
+      if printf '%s' "$cmd" | grep -q '[;&|$`<>(){}\\]'; then
+        die "--verify: ci.yml's \"$step\" run: line has shell syntax; refusing to run it: $cmd"
+      fi
+      deno_cmds+=("${cmd#deno check }")
+    done
+
+    # The landing as files, written through a private index: the session's index, working
+    # tree and branches are never touched (the promise at the top of this file).
+    land="$tmp/land"
+    mkdir -p "$land" || die "--verify: cannot create the landing directory"
+    GIT_INDEX_FILE="$tmp/land.index" git read-tree "$landed_tree" &&
+      GIT_INDEX_FILE="$tmp/land.index" git --work-tree="$land" checkout-index --all --force ||
+      die "--verify: could not write the landing out"
+    ln -s "$root_dir/node_modules" "$land/node_modules" || die "--verify: could not link node_modules into the landing"
+
+    : >"$tmp/types.out"
+    # tsc exits 1 or 2 on diagnostics. Anything else, or a failure that names no TS error
+    # (node missing, killed, out of memory), is a check that did not run.
+    (cd "$land" && node "$tsc_js" --noEmit --pretty false -p .) >"$tmp/tsc.out" 2>&1
+    tsc_rc=$?
+    if [ "$tsc_rc" -ne 0 ]; then
+      if { [ "$tsc_rc" -eq 1 ] || [ "$tsc_rc" -eq 2 ]; } && grep -qE 'error TS[0-9]+' "$tmp/tsc.out"; then
+        landing_broken=1
+        grep -E 'error TS[0-9]+' "$tmp/tsc.out" | sed 's/^/tsc: /' >>"$tmp/types.out"
+      else
+        die "--verify: tsc did not run on the landing (exit $tsc_rc): $(head -c 200 "$tmp/tsc.out" | tr '\n' ' ')"
+      fi
+    fi
+    for args in "${deno_cmds[@]}"; do
+      # Unquoted on purpose: the step's globs (scripts/*.deno.ts) expand inside the landing,
+      # as they do in CI's shell. The line was refused above if it held shell syntax.
+      # shellcheck disable=SC2086
+      (cd "$land" && NO_COLOR=1 "$deno_bin" check $args) >"$tmp/deno.out" 2>&1
+      deno_rc=$?
+      [ "$deno_rc" -eq 0 ] && continue
+      # A type error opens its line with TSnnnn [ERROR]; a local module the landing lost (a
+      # rename on main that a branch still imports) is `Module not found "file://`, as ci.yml's
+      # own warm step reads it. Any other failure (a module the network would not serve, a
+      # crash) says nothing about the landing's types.
+      broken_re='^TS[0-9]+ \[ERROR\]|Module not found "file://|Relative import path'
+      if [ "$deno_rc" -eq 1 ] && grep -qE "$broken_re" "$tmp/deno.out"; then
+        landing_broken=1
+        grep -E "$broken_re|^[[:space:]]+at " "$tmp/deno.out" | sed 's/^[[:space:]]*/deno: /' >>"$tmp/types.out"
+      else
+        die "--verify: deno check $args did not run on the landing (exit $deno_rc): $(head -c 200 "$tmp/deno.out" | tr '\n' ' ')"
+      fi
+    done
+    if [ "$landing_broken" -eq 1 ]; then
+      echo "landing types: BROKEN; this branch and $base_ref pass apart and fail together ($behind behind)"
+      if [ "$max_list" -gt 0 ]; then head -n "$max_list" "$tmp/types.out"; else cat "$tmp/types.out"; fi | sed 's/^/  /'
+    else
+      echo "landing types: tsc and $((${#deno_cmds[@]})) deno check step(s) pass on the simulated landing ($behind behind, deno $pinned)"
+    fi
   fi
 fi
 
@@ -656,6 +948,11 @@ done
 
 if [ -n "$conflicts" ]; then
   echo "next: git merge $base_ref, resolve per the steward skill, then run this again"
+  echo "MERGE CHECK: CONFLICT"
+  exit 1
+fi
+if [ "$landing_broken" -eq 1 ]; then
+  echo "next: git merge $base_ref, fix the type errors above, push, let CI pass, then run this again with --verify"
   echo "MERGE CHECK: CONFLICT"
   exit 1
 fi

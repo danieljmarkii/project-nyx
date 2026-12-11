@@ -58,7 +58,12 @@ function relativeSpecifiers(absFile: string, src: string): string[] {
   // Parse plain `.ts` as TS, not TSX: every file in a function's closure is a
   // Deno `.ts` with no JSX, and TSX mode misparses a bare generic arrow
   // (`<T>(x: T) => x`). Fixtures may be `.tsx`, so pick by extension.
-  const kind = absFile.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  // A vendored `.js`/`.mjs` module (render-pdf-page's engine glue) parses as JS.
+  const kind = absFile.endsWith('.tsx')
+    ? ts.ScriptKind.TSX
+    : /\.m?js$/.test(absFile)
+      ? ts.ScriptKind.JS
+      : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(absFile, src, ts.ScriptTarget.Latest, true, kind);
   const out: string[] = [];
   const push = (spec: string | undefined) => {
@@ -87,12 +92,12 @@ function relativeSpecifiers(absFile: string, src: string): string[] {
 }
 
 // Resolve a relative specifier against the importing file. Mirrors the Deno /
-// esbuild resolution the deploy actually uses: an explicit `.ts`/`.tsx`/`.json`
-// is taken verbatim; an extensionless specifier tries `.ts`, `.tsx`, `.json`,
+// esbuild resolution the deploy actually uses: an explicit `.ts`/`.tsx`/`.json`/
+// `.js`/`.mjs` is taken verbatim (esbuild inlines a relative `.js` like any module); an extensionless specifier tries `.ts`, `.tsx`, `.json`,
 // then `index.*`. Returns the absolute path or null if nothing exists.
 function resolveSpec(fromFile: string, spec: string): string | null {
   const base = path.resolve(path.dirname(fromFile), spec);
-  const candidates = /\.(ts|tsx|json)$/.test(spec)
+  const candidates = /\.(ts|tsx|json|js|mjs)$/.test(spec)
     ? [base]
     : [
         base + '.ts',
@@ -126,7 +131,7 @@ function computeClosure(entryAbs: string): Closure {
     const cur = stack.pop() as string;
     if (visited.has(cur)) continue;
     visited.add(cur);
-    if (!/\.(ts|tsx)$/.test(cur)) continue; // json/asset: included above, nothing to parse
+    if (!/\.(ts|tsx|js|mjs)$/.test(cur)) continue; // json/asset: included above, nothing to parse
     for (const spec of relativeSpecifiers(cur, readNormalized(cur))) {
       const resolved = resolveSpec(cur, spec);
       if (!resolved) unresolved.push({ from: cur, spec });
@@ -138,14 +143,46 @@ function computeClosure(entryAbs: string): Closure {
 
 export type Fingerprint = { fingerprint: string; closure: string[]; unresolved: Unresolved[] };
 
+// A function's static files (CUL-3045): every file under `<fn>/static/`, which
+// scripts/deploy-edge.sh ships beside the bundle as `static_files`. No import reaches
+// them (the code reads them with Deno.readFile), so the walker cannot see them; listed
+// here, or a WASM engine bump would never redeploy. Hashed as raw bytes: they are
+// binary, and line-ending normalization would corrupt the pre-image.
+export const STATIC_DIR = 'static';
+
+function staticFiles(fnDirAbs: string): string[] {
+  const dir = path.join(fnDirAbs, STATIC_DIR);
+  if (!fs.existsSync(dir)) return [];
+  const out: string[] = [];
+  const walk = (d: string) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const abs = path.join(d, e.name);
+      if (e.isDirectory()) walk(abs);
+      else if (e.isFile()) out.push(abs);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+const sha256Bytes = (buf: Buffer) => 'sha256:' + crypto.createHash('sha256').update(buf).digest('hex');
+
 // Fingerprint = sha256 over the sorted `<relpath> <sha256(content)>` lines of
-// the closure. Both path and content matter, so a rename or a content edit
-// anywhere in the closure moves the fingerprint. `root` only sets the relpaths
-// (kept stable/portable); pass the repo root for real functions, temp root in tests.
+// the closure plus the function's static files. Both path and content matter, so
+// a rename or a content edit anywhere in either moves the fingerprint. A function
+// with no static/ directory hashes exactly as it did before CUL-3045. `root` only
+// sets the relpaths (kept stable/portable); pass the repo root for real functions,
+// temp root in tests.
 export function fingerprintEntry(entryAbs: string, root: string): Fingerprint {
   const { files, unresolved } = computeClosure(entryAbs);
-  const rels = files.map((f) => toRel(root, f)).sort();
-  const serialized = rels.map((rel) => `${rel} ${sha256(readNormalized(path.join(root, rel)))}`).join('\n');
+  const statics = new Set(staticFiles(path.dirname(entryAbs)).map((f) => toRel(root, f)));
+  const rels = [...new Set([...files.map((f) => toRel(root, f)), ...statics])].sort();
+  const serialized = rels
+    .map((rel) => {
+      const abs = path.join(root, rel);
+      return `${rel} ${statics.has(rel) ? sha256Bytes(fs.readFileSync(abs)) : sha256(readNormalized(abs))}`;
+    })
+    .join('\n');
   return {
     fingerprint: sha256(serialized),
     closure: rels,

@@ -456,7 +456,7 @@ describe('an intake decline (§3.2)', () => {
     expect(m.state).toBe('intake_decline');
     expect(m.safety).toEqual([
       'Mochi has eaten less than usual for 2 days.',
-      'A pet that goes off their food needs a call, whatever the trial is doing. Culprit isn’t reading these days as a clean run while this is going on.',
+      'A pet going off their food is worth a call to your vet, whatever the trial is doing. Culprit isn’t reading these days as a clean run while this is going on.',
     ]);
     expect(m.title).toBe('Rabbit trial · day 23 of 56');
     expect(m.ledger).toBeNull();
@@ -894,7 +894,7 @@ describe('the coverage-null projection never reads a logged record as empty, nor
     // CUL-1338: the screen no longer drops the facts here, because the card no longer
     // says "nothing" — it says what the record holds, and that is a limit, not a reading.
     const m = trialModel(buildTrialScreenModel(argsFor(l)));
-    expect(texts(m)).not.toContain('Nothing is on the record for this trial yet.');
+    expect(texts(m)).not.toContain('No meals or treats are on the record for this trial yet.');
     expect(texts(m).some((t) => /\d+ of \d+ days/.test(t))).toBe(false);
     expect(m.facts.filter((x) => x.role === 'fact').map((x) => x.text)).toEqual([
       '6 logged feedings don’t name a food, so they can’t be checked against the trial diet.',
@@ -919,9 +919,9 @@ describe('the coverage-null projection never reads a logged record as empty, nor
     };
     // Non-vacuity: resolved without coverage, the card WOULD say the record is empty.
     const projectedCard = resolveTrialCard({ ...residual.input, coverage: null });
-    expect(projectedCard.lines.map((x) => x.text)).toContain('Nothing is on the record for this trial yet.');
+    expect(projectedCard.lines.map((x) => x.text)).toContain('No meals or treats are on the record for this trial yet.');
     const m = trialModel(buildTrialScreenModel(argsFor(residual)));
-    expect(texts(m)).not.toContain('Nothing is on the record for this trial yet.');
+    expect(texts(m)).not.toContain('No meals or treats are on the record for this trial yet.');
     expect(m.facts.filter((x) => x.role === 'fact')).toEqual([]);
   });
 
@@ -1036,7 +1036,7 @@ describe('Manage on the intake-decline face never drops the call-today (CUL-1339
         expect(f.safety).toEqual(faces[0].safety);
         expect(f.manage).toBe('Manage the trial');
       }
-      expect(faces[0].safety?.[1]).toMatch(/needs a call/);
+      expect(faces[0].safety?.[1]).toMatch(/worth a call to your vet/) // CUL-2667: deferential off the cat floor;
     } finally {
       getIntakeDecline.mockResolvedValue({ status: 'none', flags: [] });
     }
@@ -1091,9 +1091,9 @@ describe('an eating check that threw withholds the screen’s reassurance and ra
     expect(isAnimalNotEating(l.input)).toBe(false);
     const residual: Loaded = { ...l, input: { ...l.input, exposures: { ...l.input.exposures!, unclassifiable: 0 } } };
     // Non-vacuity: resolved without coverage, the card WOULD say the record is empty.
-    expect(resolveTrialCard({ ...residual.input, coverage: null }).lines.map((x) => x.text)).toContain('Nothing is on the record for this trial yet.');
+    expect(resolveTrialCard({ ...residual.input, coverage: null }).lines.map((x) => x.text)).toContain('No meals or treats are on the record for this trial yet.');
     const m = trialModel(buildTrialScreenModel(argsFor(residual)));
-    expect(texts(m)).not.toContain('Nothing is on the record for this trial yet.');
+    expect(texts(m)).not.toContain('No meals or treats are on the record for this trial yet.');
     expect(m.facts.filter((x) => x.role === 'fact')).toEqual([]);
   });
 

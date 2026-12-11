@@ -36,10 +36,25 @@ import {
   readVetVisitOptions,
   formatVetVisitOption,
   vetDocumentShareFilename,
+  vetDocumentPageShareFacts,
   adoptVetDocumentLocalUri,
   cacheVetDocumentPage,
+  entryFiles,
+  entryFileAt,
+  entryFileDetail,
   type VetDocumentPageRow,
 } from './vetDocumentDetail';
+// summarize-visit's own drawSummary, for the PDF-numbering parity test (CUL-3075). Loaded by
+// require so the app's tsc does not walk into the Deno module's esm.sh imports; the shape below
+// is the slice of its signature the test calls.
+interface ServerFile { document_id: string; group_id: string; title: string; isPdf?: true; position?: number }
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { drawSummary } = require('../supabase/functions/summarize-visit/draw') as {
+  drawSummary: (input: {
+    lines: never[]; notes: null; notesRead: boolean; questionsRead: boolean; questions: never[];
+    filesRead: ServerFile[]; filesLeftOut: ServerFile[]; visitedAt: string; reason: null; petName: string;
+  }) => { files: { notes: string[] }[] };
+};
 import {
   linkVetDocumentVisit,
   renameVetDocument,
@@ -234,6 +249,18 @@ describe('DETAIL_VET_DOCUMENT_QUERY', () => {
     ]);
     const rows = raw.prepare(DETAIL_VET_DOCUMENT_QUERY).all('g1') as unknown as VetDocumentPageRow[];
     expect(rows.map((r) => r.id)).toEqual(['p1', 'p2', 'p3']);
+    raw.close();
+  });
+
+  it('breaks a page_index and created_at tie by id, as summarize-visit does (CUL-3068)', async () => {
+    // Two PDFs regrouped into one entry both sit at page_index 0; a copy to another pet
+    // stamps them with one created_at. Inserted in reverse so insertion order cannot pass it.
+    const raw = freshDb([
+      { id: 'pdf-b', group: 'g1', page_index: 0 },
+      { id: 'pdf-a', group: 'g1', page_index: 0 },
+    ]);
+    const rows = raw.prepare(DETAIL_VET_DOCUMENT_QUERY).all('g1') as unknown as VetDocumentPageRow[];
+    expect(rows.map((r) => r.id)).toEqual(['pdf-a', 'pdf-b']);
     raw.close();
   });
 
@@ -674,5 +701,184 @@ describe('buildVetDocumentDetail — the created_at fallback reads the LOCAL day
       now,
     );
     expect(d?.title).toBe('Document — Jul 20');
+  });
+});
+
+// CUL-3076 — each file in an entry names and sends itself. An entry can hold a photo and then a
+// PDF, or two PDFs (#1700); the cover's filename and type are wrong for every file after the first.
+describe('vetDocumentPageShareFacts — the file on screen, not the cover', () => {
+  const now = new Date('2026-07-26T12:00:00Z');
+  const photo = pageRow({ id: 'img-a', source_filename: 'IMG_4471.jpg' });
+  const pdfA = pageRow({
+    id: 'pdf-a', mime_type: 'application/pdf', storage_path: 'pet-1/pdf-a.pdf', source_filename: 'CBC.pdf',
+  });
+  const pdfB = pageRow({
+    id: 'pdf-b', mime_type: 'application/pdf', storage_path: 'pet-1/pdf-b.pdf', source_filename: 'urinalysis.pdf',
+  });
+
+  it('carries each page\'s own filename and type', () => {
+    const d = buildVetDocumentDetail([photo, pdfB], now)!;
+    expect(d.pages.map((p) => [p.sourceFilename, p.isPdf])).toEqual([
+      ['IMG_4471.jpg', false],
+      ['urinalysis.pdf', true],
+    ]);
+    // A blank filename is no filename, on a page as on the cover.
+    expect(buildVetDocumentDetail([pageRow({ source_filename: '  ' })], now)!.pages[0].sourceFilename)
+      .toBeNull();
+  });
+
+  it('a photo then a PDF: the PDF goes out as a PDF under its own name', () => {
+    const d = buildVetDocumentDetail([photo, pdfB], now)!;
+    expect(vetDocumentPageShareFacts('Pixel', d, 1)).toEqual({
+      filename: 'Pixel-urinalysis-2026-07-20-p2.pdf',
+      mimeType: 'application/pdf',
+      uti: 'com.adobe.pdf',
+      isPdf: true,
+    });
+    // And the photo, still the cover, goes out as the photo it is.
+    expect(vetDocumentPageShareFacts('Pixel', d, 0)).toEqual({
+      filename: 'Pixel-IMG-4471-2026-07-20-p1.jpg',
+      mimeType: 'image/jpeg',
+      uti: 'public.jpeg',
+      isPdf: false,
+    });
+  });
+
+  it('a PDF then a photo: the photo goes out as a photo', () => {
+    const d = buildVetDocumentDetail([pdfA, photo], now)!;
+    expect(vetDocumentPageShareFacts('Pixel', d, 1)).toEqual(expect.objectContaining({
+      filename: 'Pixel-IMG-4471-2026-07-20-p2.jpg', mimeType: 'image/jpeg', uti: 'public.jpeg',
+    }));
+  });
+
+  it('two PDFs: the second goes out under its own name, not the first one\'s', () => {
+    const d = buildVetDocumentDetail([pdfA, pdfB], now)!;
+    expect(vetDocumentPageShareFacts('Pixel', d, 0)?.filename).toBe('Pixel-CBC-2026-07-20-p1.pdf');
+    expect(vetDocumentPageShareFacts('Pixel', d, 1)?.filename).toBe('Pixel-urinalysis-2026-07-20-p2.pdf');
+  });
+
+  it('a titled entry keeps its title on every file; only the type follows the file', () => {
+    const d = buildVetDocumentDetail(
+      [{ ...photo, title: 'Discharge' }, { ...pdfB, title: 'Discharge' }],
+      now,
+    )!;
+    expect(vetDocumentPageShareFacts('Pixel', d, 1)?.filename).toBe('Pixel-Discharge-2026-07-20-p2.pdf');
+  });
+
+  it('a one-file entry is unchanged: the same name the document-level call gives', () => {
+    for (const only of [pdfA, photo, pageRow()]) {
+      const d = buildVetDocumentDetail([only], now)!;
+      const facts = vetDocumentPageShareFacts('Pixel', d, 0)!;
+      expect(facts.filename).toBe(vetDocumentShareFilename('Pixel', d, 0, 1));
+      expect(facts.isPdf).toBe(d.isPdf);
+      expect(d.pages[0].sourceFilename).toBe(d.sourceFilename);
+    }
+  });
+
+  it('a page that is not there has no facts', () => {
+    const d = buildVetDocumentDetail([pdfA], now)!;
+    expect(vetDocumentPageShareFacts('Pixel', d, 1)).toBeNull();
+  });
+});
+
+// CUL-3075 — Files in this entry. Each PDF is a file of its own, each run of photo pages is one,
+// and the PDFs carry the summary's own numbers, so the "PDF 2" a summary note names is the row
+// the owner taps.
+describe('entryFiles — the rows of Files in this entry', () => {
+  const now = new Date('2026-07-26T12:00:00Z');
+  const photo = (id: string, i: number, source = 'camera') => pageRow({
+    id, page_index: i, source, created_at: new Date(2026, 6, 20, 10).toISOString(),
+  });
+  const pdf = (id: string, i: number, name: string | null = `${id}.pdf`) => pageRow({
+    id, page_index: i, mime_type: 'application/pdf', storage_path: `pet-1/${id}.pdf`, source_filename: name,
+  });
+  const shape = (rows: VetDocumentPageRow[]) =>
+    entryFiles(buildVetDocumentDetail(rows, now)!.pages).map((f) => [f.label, f.start, f.count, f.isPdf]);
+
+  it('a one-file entry is one file, so the screen draws no list', () => {
+    expect(shape([pdf('a', 0)])).toEqual([['PDF', 0, 1, true]]);
+    expect(shape([photo('a', 0)])).toEqual([['Photo', 0, 1, false]]);
+    // A three-page photo document is still one paper.
+    expect(shape([photo('a', 0), photo('b', 1), photo('c', 2)])).toEqual([['Photo · 3 pages', 0, 3, false]]);
+  });
+
+  it('two PDFs are PDF 1 and PDF 2', () => {
+    expect(shape([pdf('a', 0), pdf('b', 1)])).toEqual([['PDF 1', 0, 1, true], ['PDF 2', 1, 1, true]]);
+  });
+
+  it('a photo cover then a PDF: two files, and the lone PDF takes no number', () => {
+    expect(shape([photo('a', 0), pdf('b', 1)])).toEqual([['Photo', 0, 1, false], ['PDF', 1, 1, true]]);
+  });
+
+  it('four files: a two-page photo run, two PDFs, then a photo added later', () => {
+    const rows = [photo('a', 0), photo('b', 1), pdf('c', 2), pdf('d', 3), photo('e', 4)];
+    const files = entryFiles(buildVetDocumentDetail(rows, now)!.pages);
+    expect(files.map((f) => [f.label, f.start, f.count])).toEqual([
+      ['Photo 1 · 2 pages', 0, 2], ['PDF 1', 2, 1], ['PDF 2', 3, 1], ['Photo 2', 4, 1],
+    ]);
+    // Every page belongs to exactly one file, and the file is found from any of its pages.
+    expect([0, 1, 2, 3, 4].map((i) => entryFileAt(files, i)?.start)).toEqual([0, 0, 2, 3, 4]);
+    expect(entryFileAt(files, 5)).toBeNull();
+  });
+
+  // CUL-3084 (PM ruling c): two photo runs never read the same.
+  it('a photo, a PDF, then a photo: the photos are Photo 1 and Photo 2, and the lone PDF takes no number', () => {
+    expect(shape([photo('a', 0), pdf('b', 1), photo('c', 2)])).toEqual([
+      ['Photo 1', 0, 1, false], ['PDF', 1, 1, true], ['Photo 2', 2, 1, false],
+    ]);
+    // A PDF between two photo runs keeps them two files; the run length rides after the number.
+    expect(shape([pdf('a', 0), photo('b', 1), photo('c', 2), pdf('d', 3), photo('e', 4)]).map((f) => f[0])).toEqual([
+      'PDF 1', 'Photo 1 · 2 pages', 'PDF 2', 'Photo 2',
+    ]);
+  });
+
+  it('a row names the file by its own filename, and a photo by its day', () => {
+    const d = buildVetDocumentDetail([photo('a', 0), photo('x', 1, 'photo_library'), pdf('b', 2), pdf('c', 3, null)], now)!;
+    expect(d.pages.map((p) => entryFileDetail(p, now))).toEqual([
+      'Taken Jul 20',
+      // The app knows only when a library photo was added, never when it was taken.
+      'Added Jul 20',
+      'b.pdf',
+      'Added Jul 20',
+    ]);
+  });
+
+  // Parity with the server (CUL-3068's numbering): drive summarize-visit's own drawSummary over
+  // the same entry and read its "PDF n:" lines back. Each PDF here has no stored facts, so each
+  // leads its notes with its label; the order of the labels is the order of the PDFs.
+  function serverLabels(rows: VetDocumentPageRow[], readOrder: number[]): string[] {
+    const files: ServerFile[] = rows.map((r, i) => ({
+      document_id: r.id, group_id: 'g1', title: 'Discharge', position: i,
+      ...(r.mime_type === 'application/pdf' ? { isPdf: true as const } : {}),
+    }));
+    const drawn = drawSummary({
+      lines: [], notes: null, notesRead: false, questionsRead: false, questions: [],
+      filesRead: readOrder.map((i) => files[i]), filesLeftOut: [],
+      visitedAt: '2026-07-20', reason: null, petName: 'Pixel',
+    });
+    return drawn.files.flatMap((f) => f.notes)
+      .map((n) => /^(PDF \d+): /.exec(n)?.[1])
+      .filter((l): l is string => l != null);
+  }
+
+  it('numbers PDFs exactly as the server does, photos and read order notwithstanding', () => {
+    const entries: VetDocumentPageRow[][] = [
+      [pdf('a', 0), pdf('b', 0)],
+      [photo('a', 0), pdf('b', 1), pdf('c', 2)],
+      [photo('a', 0), photo('b', 1), pdf('c', 2), pdf('d', 3)],
+      [pdf('a', 0), photo('b', 1), pdf('c', 2), photo('d', 3)],
+      [photo('a', 0), pdf('b', 1)],
+    ];
+    for (const rows of entries) {
+      const client = entryFiles(buildVetDocumentDetail(rows, now)!.pages)
+        .filter((f) => /^PDF \d+$/.test(f.label)).map((f) => f.label);
+      // The server numbers by position, so a reversed read lists the same labels, each still on
+      // its own PDF: the notes come in read order, the numbers in the entry's order.
+      const reversed = rows.map((_, i) => rows.length - 1 - i);
+      expect(serverLabels(rows, reversed)).toEqual([...client].reverse());
+      expect(serverLabels(rows, rows.map((_, i) => i))).toEqual(client);
+    }
+    // Non-vacuity: the two-PDF entry really is labelled on both sides.
+    expect(serverLabels([pdf('a', 0), pdf('b', 0)], [0, 1])).toEqual(['PDF 1', 'PDF 2']);
   });
 });

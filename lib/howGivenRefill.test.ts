@@ -1,0 +1,221 @@
+// CUL-3118 — a dose's vehicle (how_given) reaches a phone that synced doses before the column
+// existed, including one that ALREADY HOLDS the column.
+//
+// A build between #194 (the local dose mirror) and #226 (how_given) could hydrate doses another
+// phone had already tagged, and moved the medication_administrations watermark past them. The
+// how_given ALTER carried no `rehydrate`, so those rows stayed NULL locally for good, and Home's
+// trial card read a pill-pocket dose as clean while the vet report counted it. Flagging the
+// how_given entry now fires nothing on a phone that already ran its ALTER, so a local-only
+// marker column (`how_given_refill`) fires initDb's existing reset once on every phone, and
+// hydrateMedicationAdministrations fills a local NULL from the server copy.
+//
+// Part 1 runs initDb's upgrade-and-reset sequence (the reset statement read out of lib/db.ts,
+// the trialProvenanceUpgrade.test.ts shape). Part 2 drives the real hydrateFromCloud over the
+// runtime schema, so the fill's loop and gate are what is tested, not a re-typed statement.
+
+import * as fs from 'fs';
+import * as path from 'path';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { DatabaseSync } = require('node:sqlite');
+
+type Db = InstanceType<typeof DatabaseSync>;
+type Row = Record<string, unknown>;
+
+const mockLocal = { db: null as Db | null, writes: [] as string[] };
+const mockServerRows: Record<string, Row[]> = {};
+
+function mockQuery(table: string): unknown {
+  const rows = mockServerRows[table] ?? [];
+  const q: Record<string, unknown> = {};
+  for (const m of ['select', 'order', 'range', 'gte', 'eq', 'is', 'in', 'not', 'or', 'lte', 'limit']) q[m] = () => q;
+  q.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
+    Promise.resolve({ data: rows, error: null, count: rows.length }).then(res, rej);
+  return q;
+}
+
+function mockAdapter() {
+  const db = () => {
+    if (!mockLocal.db) throw new Error('no local database');
+    return mockLocal.db;
+  };
+  return {
+    runAsync: async (sql: string, params: unknown[] = []) => {
+      mockLocal.writes.push(sql);
+      const r = db().prepare(sql).run(...(params as never[]));
+      return { changes: Number(r.changes), lastInsertRowId: Number(r.lastInsertRowid) };
+    },
+    getAllAsync: async (sql: string, params: unknown[] = []) => db().prepare(sql).all(...(params as never[])),
+    getFirstAsync: async (sql: string, params: unknown[] = []) => db().prepare(sql).get(...(params as never[])) ?? null,
+    execAsync: async (sql: string) => {
+      db().exec(sql);
+    },
+    withTransactionAsync: async (cb: () => Promise<void>) => {
+      db().exec('BEGIN');
+      try {
+        await cb();
+        db().exec('COMMIT');
+      } catch (e) {
+        db().exec('ROLLBACK');
+        throw e;
+      }
+    },
+  };
+}
+
+jest.mock('./db', () => ({
+  getDb: () => mockAdapter(),
+  getWatermark: async () => null,
+  setWatermark: async () => undefined,
+}));
+jest.mock('./supabase', () => ({
+  supabase: {
+    auth: { getSession: async () => ({ data: { session: { user: { id: 'user-1' } } } }) },
+    from: (table: string) => mockQuery(table),
+    storage: { from: () => ({ download: async () => ({ data: null, error: { message: 'n/a' } }) }) },
+  },
+}));
+jest.mock('./storage', () => ({ uploadPhoto: jest.fn(), compressForUpload: jest.fn() }));
+
+import { BASE_SCHEMA_SQL, COLUMN_UPGRADES, applyColumnUpgrades } from './localSchema';
+import { MEDICATION_SCHEMA_SQL } from './medications';
+import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
+import { NOTIFICATION_SCHEMA_SQL } from './notificationPreferences';
+import { hydrateFromCloud } from './sync';
+
+const MARKER = 'how_given_refill';
+const isMarker = (u: { table: string; column: string }) =>
+  u.table === 'medication_administrations' && u.column === MARKER;
+
+function runtimeDb(): Db {
+  const d = new DatabaseSync(':memory:');
+  for (const sql of [BASE_SCHEMA_SQL, MEDICATION_SCHEMA_SQL, DIET_TRIAL_SCHEMA_SQL, NOTIFICATION_SCHEMA_SQL]) d.exec(sql);
+  return d;
+}
+
+/** initDb's launch: the upgrade list, then a watermark reset for every `rehydrate` table it
+ *  added a column to (the reset statement is read out of lib/db.ts, not re-typed). */
+async function launch(d: Db, upgrades = COLUMN_UPGRADES) {
+  const src = fs.readFileSync(path.join(__dirname, 'db.ts'), 'utf8');
+  const reset = src.match(/'(DELETE FROM sync_watermarks WHERE table_name = \?)'/);
+  expect(reset).not.toBeNull();
+  const added = await applyColumnUpgrades(async (sql) => d.exec(sql), upgrades);
+  for (const t of new Set(added.filter((u) => u.rehydrate).map((u) => u.table))) d.prepare(reset![1]).run(t);
+  return added;
+}
+
+const watermark = (d: Db, table: string) =>
+  (d.prepare('SELECT watermark FROM sync_watermarks WHERE table_name = ?').get(table) as { watermark: string } | undefined)
+    ?.watermark;
+
+describe('the one-time dose re-pull on a phone that already holds how_given (CUL-3118)', () => {
+  it('the marker is local-only: in no CREATE, so every phone takes its ALTER', () => {
+    expect(COLUMN_UPGRADES.filter(isMarker)).toEqual([
+      { table: 'medication_administrations', column: MARKER, type: 'INTEGER', rehydrate: true },
+    ]);
+    expect(MEDICATION_SCHEMA_SQL).not.toContain(MARKER);
+  });
+
+  it('clears the medication_administrations watermark exactly once, and nothing else', async () => {
+    // The phone as today's build left it: every column, how_given included, but no marker.
+    const d = runtimeDb();
+    await applyColumnUpgrades(async (sql) => d.exec(sql), COLUMN_UPGRADES.filter((u) => !isMarker(u)));
+    expect(d.prepare("SELECT 1 FROM pragma_table_info('medication_administrations') WHERE name = 'how_given'").get()).toBeTruthy();
+    for (const t of ['medication_administrations', 'events', 'medications']) {
+      d.prepare('INSERT INTO sync_watermarks (table_name, watermark) VALUES (?, ?)').run(t, '2026-06-21T12:00:00Z');
+    }
+
+    const first = await launch(d);
+    expect(first.map((u) => `${u.table}.${u.column}`)).toEqual([`medication_administrations.${MARKER}`]);
+    expect(watermark(d, 'medication_administrations')).toBeUndefined();
+    expect(watermark(d, 'events')).toBe('2026-06-21T12:00:00Z');
+    expect(watermark(d, 'medications')).toBe('2026-06-21T12:00:00Z');
+
+    // The re-pull moves the watermark on; the next launch adds nothing and resets nothing.
+    d.prepare('INSERT INTO sync_watermarks (table_name, watermark) VALUES (?, ?)').run('medication_administrations', '2026-12-11T09:00:00Z');
+    expect(await launch(d)).toEqual([]);
+    expect(watermark(d, 'medication_administrations')).toBe('2026-12-11T09:00:00Z');
+  });
+});
+
+/** The instant both copies were last written, as PostgREST spells it. */
+const UPDATED_AT = '2026-06-21T08:15:00+00:00';
+/** The phone's own spelling of that same instant: the gate must parse, not compare text. */
+const UPDATED_AT_LOCAL = '2026-06-21T08:15:00.000Z';
+
+function serverDose(id: string, howGiven: string | null, updatedAt = UPDATED_AT): Row {
+  return {
+    id, event_id: `e-${id}`, pet_id: 'pet-1', medication_id: 'm-1', medication_item_id: null,
+    adherence: 'given', dose_amount: '1 tab', how_given: howGiven, paired_event_id: null, notes: null,
+    created_at: '2026-06-21T08:00:00+00:00', updated_at: updatedAt, logged_via: 'app',
+  };
+}
+
+function insertLocal(server: Row, local: Row): void {
+  const d = mockLocal.db!;
+  d.prepare(
+    `INSERT INTO events (id, pet_id, event_type, occurred_at, created_at, updated_at, synced)
+     VALUES (?, 'pet-1', 'medication', '2026-06-21T08:00:00Z', '2026-06-21T08:00:00Z', '2026-06-21T08:00:00Z', 1)`,
+  ).run(String(server.event_id));
+  const row: Row = { ...server, synced: 1, ...local };
+  const cols = Object.keys(row);
+  d.prepare(`INSERT INTO medication_administrations (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+    .run(...cols.map((c) => row[c] as never));
+}
+
+const localDose = (id: string) =>
+  mockLocal.db!.prepare('SELECT * FROM medication_administrations WHERE id = ?').get(id) as Row;
+
+let warn: jest.SpyInstance;
+
+beforeEach(async () => {
+  mockLocal.db = runtimeDb();
+  await applyColumnUpgrades(async (sql) => mockLocal.db!.exec(sql));
+  mockLocal.writes.length = 0;
+  for (const t of Object.keys(mockServerRows)) delete mockServerRows[t];
+  warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  warn.mockRestore();
+  mockLocal.db?.close();
+  mockLocal.db = null;
+});
+
+describe('the hydrate fills a NULL how_given on rows last-write-wins skips (CUL-3118, the wiring)', () => {
+  it('fills a pill-pocket dose the old build pulled bare, moving nothing else', async () => {
+    const server = serverDose('pulled-bare', 'in_pill_pocket');
+    mockServerRows.medication_administrations = [server];
+    insertLocal(server, { how_given: null, updated_at: UPDATED_AT_LOCAL });
+    const before = localDose('pulled-bare');
+
+    await hydrateFromCloud();
+
+    // Non-vacuity: the step ran clean, and last-write-wins wrote nothing, so the value below
+    // came from the fill.
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('medication_administrations step failed'))).toBe(false);
+    expect(mockLocal.writes.some((sql) => /INSERT INTO medication_administrations/.test(sql))).toBe(false);
+
+    const after = localDose('pulled-bare');
+    expect(after.how_given).toBe('in_pill_pocket');
+    expect({ ...after, how_given: null }).toEqual({ ...before, how_given: null });
+    expect(after).toMatchObject({ updated_at: UPDATED_AT_LOCAL, synced: 1 });
+  });
+
+  it('never puts back a vehicle the owner cleared (newer local version), nor writes under an unpushed edit or over a value', async () => {
+    const cleared = serverDose('owner-cleared', 'in_pill_pocket');
+    const pending = serverDose('pending-edit', 'in_food');
+    const known = serverDose('known-here', 'in_pill_pocket');
+    mockServerRows.medication_administrations = [cleared, pending, known];
+    // setDoseVehicle(null) moved updated_at and has since pushed (synced = 1).
+    insertLocal(cleared, { how_given: null, updated_at: '2026-06-22T09:00:00.000Z' });
+    insertLocal(pending, { how_given: null, synced: 0 });
+    insertLocal(known, { how_given: 'direct' });
+
+    await hydrateFromCloud();
+
+    expect(localDose('owner-cleared').how_given).toBeNull();
+    expect(localDose('pending-edit')).toMatchObject({ how_given: null, synced: 0 });
+    expect(localDose('known-here').how_given).toBe('direct');
+  });
+});

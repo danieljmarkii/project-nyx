@@ -33,7 +33,7 @@ import { useWarningArrival } from '../motion/warningArrivalMotion';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useAppActive } from '../../hooks/useAppActive';
 import { hasPlayedArrival, markArrivalPlayed } from '../../lib/signalArrival';
-import { safetyArrivalSpoken, safetySpeechIdentity, speakableSafety } from '../../lib/signalSafetySpeech';
+import { markHeard, safetyArrivals, safetyArrivalSpoken, speakableSafety, type HeardSafety } from '../../lib/signalSafetySpeech';
 import { announceQueued, useRowSpeech } from '../dayRow/rowSpeech';
 // CUL-601 §4's arrival tap, and the codebase's only exemption from the D7 scan. This
 // file IS a safety surface, and the silence-on-safety rule is intact here BY GATE
@@ -48,6 +48,10 @@ import { insightArrival } from '../../lib/haptics';
 // D2-3 (CUL-1065, Design v2; GA by CUL-1071): the namespace the drawing lives in.
 import { SignalLeadCard } from '../../components/surfaces/signal/SignalLeadCard';
 import { SignalRow } from '../../components/surfaces/signal/SignalRow';
+import { useRemoteContacts } from '../../hooks/useRemoteContacts';
+import { useMinuteNow } from '../../hooks/useIncidentFloorFacts';
+import { contactLineFor } from '../../lib/vetContactLine';
+import { toLocalDayKey } from '../../lib/utils';
 import { SIGNAL_RAIL } from '../../components/surfaces/signal/railTint';
 import { leadTakesChartCard } from '../../lib/signalWindows';
 import { SignalZoneFoot, type SignalVetDoor } from '../../components/surfaces/signal/SignalZoneFoot';
@@ -430,10 +434,15 @@ function useArrivalMoment({
  *  • It reads the set the stack RENDERS (`visibleFindings`, the caller's), so it never speaks
  *    a finding the owner cannot find on the card (G5 parity).
  *
- * SCOPE, stated so it is not read as coverage: an escalation INSIDE one identity is not an
- * arrival. A concern whose ask firms up (chronicity "a word with your vet" → "booking a
- * visit"), an intake decline whose day count grows, a second red-flag photo of the same
- * incident type while the first still stands: each keeps its identity and is not re-spoken.
+ *  • An ask that gets LOUDER inside one identity is an arrival too (CUL-2604): an intake card
+ *    going to a call today, a burden card from "soon" to "today", a chronicity or worsening
+ *    tier firming, a red-flag read moving to a call (`safetySpeechLevel`). A softer ask is
+ *    never said; it lowers what is held, so a later rise is said again.
+ *
+ * SCOPE, stated so it is not read as coverage: an escalation that does not move the ask is
+ * not an arrival. An intake decline whose day count grows, a second red-flag photo of the same
+ * incident type while the first still stands: each keeps its identity and level, and is not
+ * re-spoken.
  * The spoken sentence is the server's (`cached.text`); under Design v2 a counted row may show
  * a count re-composed from a fresher local record, so the spoken number can trail the row's
  * (never above it, never softer). Both are filed as follow-up, not built here.
@@ -455,26 +464,24 @@ function useSafetyArrivalSpeech({
 }): void {
   const speech = useRowSpeech();
   const appActive = useAppActive();
-  const held = useRef<{ petId: string | null; ids: Set<string> | null }>({ petId: null, ids: null });
+  const held = useRef<{ petId: string | null; heard: HeardSafety | null }>({ petId: null, heard: null });
   useEffect(() => {
-    if (held.current.petId !== petId) held.current = { petId, ids: null };
+    if (held.current.petId !== petId) held.current = { petId, heard: null };
     // C-12: only a set the read actually answered is a baseline or an arrival.
     if (!petId || !answered) return;
     const safety = speakableSafety(rendered);
-    const present = new Set(safety.map(safetySpeechIdentity));
-    const prior = held.current.ids;
+    const prior = held.current.heard;
     if (prior === null) {
-      held.current.ids = present;
+      held.current.heard = markHeard(new Map(), safety);
       return;
     }
-    // Forget what has left the set, so a concern that comes back arrives again.
-    const ids = new Set([...prior].filter((id) => present.has(id)));
-    held.current.ids = ids;
-    const arriving = safety.filter((f) => !ids.has(safetySpeechIdentity(f)));
+    // Forgets what left the set, and holds a softened ask at its new level (CUL-2604).
+    const { arriving, heard } = safetyArrivals(prior, safety);
+    held.current.heard = heard;
     if (arriving.length === 0) return;
     // Not in front: leave the arrival unconsumed, to be said when Home is.
     if (!appActive || !speech.mayAnnounce()) return;
-    for (const f of arriving) ids.add(safetySpeechIdentity(f));
+    held.current.heard = markHeard(heard, arriving);
     const spoken = safetyArrivalSpoken(petName, arriving, Date.now());
     if (spoken) announceQueued(spoken);
   }, [petId, petName, answered, rendered, speech, appActive]);
@@ -884,15 +891,16 @@ export function SignalZone({
               />
             }
           />
-          {gapSentence !== null ? (
+          {gapSentence !== null || gapUnread ? (
             <>
               <Divider />
-              <GapWarning text={gapSentence} enterKey={0} />
-            </>
-          ) : gapUnread ? (
-            <>
-              <Divider />
-              <GapReadFailed petName={petName} onRetry={retryGapRead} />
+              <View style={styles.gapUnderStack} testID="signal-gap-under-stack">
+                {gapSentence !== null ? (
+                  <GapWarning text={gapSentence} enterKey={0} />
+                ) : (
+                  <GapReadFailed petName={petName} onRetry={retryGapRead} />
+                )}
+              </View>
             </>
           ) : null}
         </>
@@ -1026,8 +1034,21 @@ function LiveStack({
   // CUL-1218 (G10 extended): a type this build cannot title is not in the stack at all —
   // dropped BEFORE the lead is chosen, so the next card takes the lead canvas and no
   // divider is left above an empty slot (adversarial pass).
+  // Vet contacts PR-07 (CUL-2769, R5): read AFTER the stack's set and order are decided, and
+  // handed to each row as one string. Nothing above or below reads it, so a contact can add a
+  // line and can never drop, reorder or reword a card. Null (flag off, in flight, failed) draws
+  // every row exactly as before.
+  const contacts = useRemoteContacts(petId);
+  // The minute clock keeps "today" true past midnight on a Home left open: a contact from last
+  // night never reads as today's (adversarial pass, CUL-2769).
+  const minuteNow = useMinuteNow();
   const visible = visibleFindings(findings, withholdFallingVomit, Date.now(), trialAnchor);
   const ordered = visible.filter((f) => hasSignalTitleRule(f.finding));
+  const today = toLocalDayKey(new Date(minuteNow));
+  const anchorMs = generatedAt ? new Date(generatedAt).getTime() : NaN;
+  const anchor = Number.isNaN(anchorMs)
+    ? { day: today, iso: null }
+    : { day: toLocalDayKey(new Date(anchorMs)), iso: generatedAt ?? null };
   // CUL-1216 (BRK-6): the SAME register for the pairs a card carries inside it — the lead
   // card's week line and a vomit chronicity card's compare — with the Signal's own
   // `intake_decline` OR'd in, exactly as `visibleFindings` reads it, so the card a stack drops
@@ -1073,7 +1094,14 @@ function LiveStack({
               // a row: headline, the ask, a chevron, a door to its own screen. A safety row
               // stays words (S1) and always carries its ask. There is no fold (CUL-1285): every
               // card is already a row.
-              <SignalRow cached={f} petId={petId} onOpen={onOpen} isLead={i === leadIndex} generatedAt={generatedAt} />
+              <SignalRow
+                cached={f}
+                petId={petId}
+                onOpen={onOpen}
+                isLead={i === leadIndex}
+                generatedAt={generatedAt}
+                contactLine={contacts ? contactLineFor(f.finding, contacts, today, anchor) : null}
+              />
             )}
           </>
         );
@@ -1166,9 +1194,9 @@ function GapWarning({ text, enterKey, outgoing = null }: { text: string; enterKe
   return (
     <View style={styles.quietRow}>
       {phase === 'idle' ? (
-        <View style={[styles.quietRail, styles.gapRail]} />
+        <View style={[styles.quietRail, styles.gapRail]} testID="signal-gap-rail" />
       ) : (
-        <View style={[styles.quietRail, styles.quietRailNeutral]}>
+        <View style={[styles.quietRail, styles.quietRailNeutral]} testID="signal-gap-rail">
           <Animated.View style={[StyleSheet.absoluteFill, styles.gapRail, { opacity: railInk }]} />
         </View>
       )}
@@ -1378,6 +1406,12 @@ const styles = StyleSheet.create({
     lineHeight: theme.lineHeightBody + 2,
     letterSpacing: theme.trackingTight,
     color: theme.colorTextPrimary,
+  },
+  // CUL-2230: under the live stack the warning (or its unanswered read) is one more row
+  // between hairlines, so it keeps `SignalRow`'s rhythm: its text and its rail sit a `space1`
+  // clear of each line. Taking the whole card it needs none; the card's inset is its room.
+  gapUnderStack: {
+    paddingVertical: theme.space1,
   },
   // CUL-1943 — the unanswered gap read's retry, the quiet sub's size in the accent ink.
   gapRetry: {

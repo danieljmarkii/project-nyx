@@ -231,6 +231,27 @@ export const BASE_SCHEMA_SQL = `
       created_at    TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    -- CUL-2704: a food capture's photo whose upload failed (offline), queued so it
+    -- uploads on its own later. One row per photo; slot is front / ingredients /
+    -- barcode. Local only, no server mirror: the drain uploads the object, then adds
+    -- its path to food_items.photo_paths, then marks the row synced. Insert-only (no
+    -- updated_at): written once at save, never edited in place. owner_user_id is the
+    -- account that took it, since a food path ({foodId}/…) carries no account prefix.
+    -- local_uri names the copy in the app's own attachments directory, which is what
+    -- puts the file under the sign-out wipe (clearLocalData walks every local_uri).
+    CREATE TABLE IF NOT EXISTS food_photo_uploads (
+      id             TEXT PRIMARY KEY,
+      food_item_id   TEXT NOT NULL,
+      slot           TEXT NOT NULL,
+      owner_user_id  TEXT NOT NULL,
+      local_uri      TEXT NOT NULL,
+      storage_path   TEXT NOT NULL,
+      created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+      synced         INTEGER NOT NULL DEFAULT 0,
+      sync_attempts  INTEGER NOT NULL DEFAULT 0,
+      sync_error     TEXT
+    );
+
     CREATE TABLE IF NOT EXISTS event_ai_verdicts (
       -- The per-incident read's copy on the phone (History v2 §5.3, HV-5 / CUL-1162), so
       -- "Worth a call" never waits on the network. FOUR columns of the server's analysis
@@ -265,7 +286,18 @@ export const BASE_SCHEMA_SQL = `
       -- History, the month and the gallery speak the tier through the one word map
       -- (lib/incidentTierWords.ts) without waiting on the network. NULL on every read
       -- written before the Engines v3 key; declared here AND in COLUMN_UPGRADES.
-      tier            TEXT
+      tier            TEXT,
+      -- CUL-2678: the read's REASONS, so a list chip picks the record's reason-keyed words
+      -- (lib/incidentAskWords.ts) and never guesses from the tier. The two flag arrays are
+      -- the server's text[] as JSON text; the server holds them NOT NULL DEFAULT '{}', so a
+      -- local NULL means only "pulled before this build", which the resolver reads as not
+      -- supplied (the floor for a call today, today's words for an earlier-rule call).
+      -- Enum-shaped signs only, never the read's words. Declared here AND in COLUMN_UPGRADES.
+      contextual_flags          TEXT,
+      visual_flags              TEXT,
+      blood_present             TEXT,
+      stool_blood_present       TEXT,
+      foreign_material_present  TEXT
     );
 
     CREATE TABLE IF NOT EXISTS vet_visits (
@@ -284,11 +316,51 @@ export const BASE_SCHEMA_SQL = `
       -- already ran an earlier build, this reaches a fresh one and anything building
       -- from the DDL constants — the source_filename precedent (migration 048).
       deleted_at      TEXT,
+      -- CUL-2765 Vet contacts PR-03 / migration 122 — how the owner heard from the vet.
+      -- Only 'in_clinic' is an exam: every reader that means "an exam happened" filters
+      -- to it (guards/visitReaders.test.ts holds every read to a declared class).
+      -- contacted_at is the optional time of a remote contact, a UTC instant (C-10);
+      -- NULL = day only. Declared here AND in COLUMN_UPGRADES.
+      -- channel is NULLABLE with NO DEFAULT on purpose (the adversarial pass on CUL-2765): NULL
+      -- means "this phone never learned it", a row an older build stored without the column.
+      -- A default of 'in_clinic' would be a CLAIM the phone cannot make, and its push would
+      -- stamp a phone contact as an exam on the server. Every writer names the channel
+      -- (logVetVisit, logVisitFromAppointment, hydrate); the exam readers skip NULL (the window
+      -- falls back, never shortens); the push omits a NULL channel so the server keeps its own.
+      channel         TEXT,
+      contacted_at    TEXT,
       created_at      TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
       synced          INTEGER NOT NULL DEFAULT 0,
       sync_attempts   INTEGER NOT NULL DEFAULT 0,
-      sync_error      TEXT
+      sync_error      TEXT,
+      -- CUL-2843 (PM ruling A): did THIS phone change the channel (with its time) or the delete
+      -- since its last landed push? LOCAL-ONLY: never pushed, never pulled. The push sends those
+      -- columns only when set, so a second phone's stale whole-row save of notes can no longer
+      -- undo a correction to a call or a delete; every other column stays whole-row LWW. Set by
+      -- VET_VISIT_DIRTY_TRIGGERS_SQL (lib/db.ts, the write layer: this module is in Home's import
+      -- closure), never by a writer, so the visit delete (CUL-2826) is covered the day it lands.
+      -- Cleared once the version that carried it lands (drainVetVisitsQueue), and zeroed by
+      -- hydrate, whose row is the server's. Declared here AND in COLUMN_UPGRADES.
+      channel_dirty   INTEGER NOT NULL DEFAULT 0,
+      deleted_dirty   INTEGER NOT NULL DEFAULT 0,
+      -- CUL-2944: the same flag for the recheck (next_visit_at). Without it every push carried
+      -- this phone's copy of the recheck, so a notes edit on a phone that had not caught up undid
+      -- another phone's clear or newer date. Set by VET_VISIT_RECHECK_TRIGGERS_SQL (lib/db.ts).
+      recheck_dirty   INTEGER NOT NULL DEFAULT 0,
+      -- CUL-2978: the same flag for the visit's other columns, one bit per column (notes 1,
+      -- clinic_name 2, vet_name 4, reason 8, visited_at 16, questions 32; lib/visitFieldFlags.ts VISIT_FIELD).
+      -- Without it every push carried this phone's whole copy, so a notes edit on a phone that
+      -- had not caught up undid another phone's newer clinic, reason, date or questions. Set by
+      -- VET_VISIT_FIELDS_TRIGGERS_SQL (lib/db.ts). Declared here AND in COLUMN_UPGRADES.
+      fields_dirty    INTEGER NOT NULL DEFAULT 0,
+      -- CUL-2931 / migration 124 — the questions of a visit logged with NO booking, as JSON
+      -- TEXT in vet_appointments.questions' shape (a booked visit keeps them on its booking;
+      -- lib/visitQuestions.ts picks the home). NULL means "this phone holds none", which is
+      -- also what a row an older build pulled reads, so the push never sends a NULL (it would
+      -- erase the server's list); an emptied list is stored as '[]'. Declared here AND in
+      -- COLUMN_UPGRADES.
+      questions       TEXT
     );
 
     CREATE TABLE IF NOT EXISTS vet_visit_attachments (
@@ -419,7 +491,17 @@ export const BASE_SCHEMA_SQL = `
       updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
       synced        INTEGER NOT NULL DEFAULT 0,
       sync_attempts INTEGER NOT NULL DEFAULT 0,
-      sync_error    TEXT
+      sync_error    TEXT,
+      -- LOCAL ONLY, never pushed or pulled (CUL-2940). A booking moved to another pet is a
+      -- new row plus a tombstone on the old one; this names the old one on the new row, on
+      -- the phone that made the move, so that phone can take the new row back when the
+      -- server refuses the tombstone (settleRefusedBookings, lib/sync.ts).
+      moved_from_id TEXT,
+      -- LOCAL ONLY, never pushed or pulled (CUL-2826). The visit this booking was released
+      -- from when that visit was deleted. Migration 125 refuses a booking's unlink while its
+      -- visit is live on the server, so the booking's push waits until that visit's tombstone
+      -- has landed (visitReleasedSql, lib/syncQueue.ts).
+      released_from_visit_id TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_vet_appointments_unsynced
@@ -659,6 +741,33 @@ export const BASE_SCHEMA_SQL = `
       table_name    TEXT PRIMARY KEY,
       watermark     TEXT NOT NULL
     );
+
+    -- Vet report v2 PR-32 (CUL-2522) pending_report_keeps — a sent report's keep that has
+    -- not answered yet. Written before the keep's first try and deleted on its final answer
+    -- in the same session, so a row that survives is a keep the app was closed on: the next
+    -- open tries it again (lib/reportKeep.ts drainPendingKeeps) or tells the owner it missed.
+    -- Local only, never synced. Wiped on sign-out (LOCAL_WIPE_TABLES): a row names a pet's
+    -- report and says when it left the phone.
+    -- CUL-2576: user_id is the account that sent it. A row is tried and said only under that
+    -- account; any other (or none) deletes it unsent, so the wipe is no longer the only fence.
+    CREATE TABLE IF NOT EXISTS pending_report_keeps (
+      report_id     TEXT PRIMARY KEY,
+      pet_id        TEXT NOT NULL,
+      shared_via    TEXT NOT NULL,
+      queued_at     TEXT NOT NULL,
+      user_id       TEXT
+    );
+
+    -- CUL-2846 signal_unseen_writes — a pet whose Signal this phone owes a rebuild: a write
+    -- armed one and no rebuild that read it has succeeded yet (lib/signalUnseen.ts). Home's
+    -- backstop and the saved moment read it on the next open, so a rebuild lost to an app
+    -- kill is caught without comparing the phone's clock to the server's. Local only, never
+    -- synced. Wiped on sign-out (LOCAL_WIPE_TABLES): a row says this household's pet had a
+    -- record change the Signal has not read.
+    CREATE TABLE IF NOT EXISTS signal_unseen_writes (
+      pet_id        TEXT PRIMARY KEY,
+      token         TEXT NOT NULL
+    );
 `;
 
 // ── The column-upgrade path, as data (B-398) ─────────────────────────────────
@@ -728,8 +837,19 @@ export const COLUMN_UPGRADES: readonly ColumnUpgrade[] = [
   { table: 'events', column: 'occurred_at_earliest', type: 'TEXT' },
   { table: 'events', column: 'occurred_at_latest', type: 'TEXT' },
   // B-156 slices B/C — the dose vehicle and the combo link (migrations 022/023).
-  { table: 'medication_administrations', column: 'how_given', type: 'TEXT' },
+  // `rehydrate` on how_given (CUL-3118): a build between #194 (the dose mirror) and #226 (this
+  // column) hydrated doses another phone had already tagged and moved the watermark past them.
+  // That only helps a phone still lacking the column; the marker below covers the rest.
+  { table: 'medication_administrations', column: 'how_given', type: 'TEXT', rehydrate: true },
   { table: 'medication_administrations', column: 'paired_event_id', type: 'TEXT' },
+  // CUL-3118 — a LOCAL-ONLY marker whose one job is to fire the `rehydrate` reset once on every
+  // phone, including the ones that already ran the how_given ALTER above (on those, flagging
+  // that entry fires nothing). It is in no CREATE, so each phone adds it exactly once; that
+  // launch clears the medication_administrations watermark, and hydrateMedicationAdministrations
+  // fills a local NULL how_given from the server copy. Never read, never pushed
+  // (administrationRowToRemote maps its fields by name). Kept out of MEDICATION_SCHEMA_SQL so
+  // the ALTER, and with it the one reset, runs on every phone.
+  { table: 'medication_administrations', column: 'how_given_refill', type: 'INTEGER', rehydrate: true },
   // B-618 / migration 049 — a fixed course denominated in DOSES, the sibling of
   // target_duration_days. `medications` predates this build, so CREATE TABLE IF NOT
   // EXISTS cannot add the column to an already-installed device — only this can.
@@ -745,6 +865,9 @@ export const COLUMN_UPGRADES: readonly ColumnUpgrade[] = [
   // food. No `rehydrate`: no build has written a count, so no server row holds one an
   // older pull could have skipped, and the components decide a bowl anyway.
   { table: 'meals', column: 'component_count', type: 'INTEGER' },
+  // CUL-2576 — the account a waiting report keep belongs to. Nullable, no backfill: a row from
+  // before it names no account, so no drain sends or says it (lib/reportKeep.ts deletes it).
+  { table: 'pending_report_keeps', column: 'user_id', type: 'TEXT' },
   { table: 'medication_administrations', column: 'logged_via', type: "TEXT NOT NULL DEFAULT 'app'" },
   // B-546 / migration 048 — the filename a vet document arrived with (Files/PDF
   // picks only). `vet_documents` shipped in VF-1 without it, so a device that
@@ -823,6 +946,39 @@ export const COLUMN_UPGRADES: readonly ColumnUpgrade[] = [
   { table: 'vet_visits', column: 'deleted_at', type: 'TEXT' },
   { table: 'medications', column: 'vet_visit_id', type: 'TEXT', rehydrate: true },
   { table: 'diet_trials', column: 'vet_visit_id', type: 'TEXT', rehydrate: true },
+  // CUL-3037 / migration 130 — the visit summary origin marker. `rehydrate`: another device
+  // may already have pushed a marker this phone has never seen.
+  { table: 'medications', column: 'visit_origin', type: 'TEXT', rehydrate: true },
+  { table: 'diet_trials', column: 'visit_origin', type: 'TEXT', rehydrate: true },
+  // CUL-2765 Vet contacts PR-03 / migration 122 — the contact's channel and optional time.
+  // `rehydrate` on both: an older build may have pulled another device's phone contact without
+  // the column. The re-pull plus hydrateVetVisits' fill (synced rows) learns its channel; an
+  // UNSYNCED row stays NULL, its push omits the channel, and the drain re-arms the re-pull.
+  // Nullable, no default: the rows already on the phone are UNKNOWN until the re-pull fills them
+  // (see the CREATE above for why a default would be a false claim).
+  { table: 'vet_visits', column: 'channel', type: 'TEXT', rehydrate: true },
+  { table: 'vet_visits', column: 'contacted_at', type: 'TEXT', rehydrate: true },
+  // CUL-2843 — the local-only "this phone changed it" flags (see the CREATE). No rehydrate: the
+  // server never holds them. installVisitDirtyFlags (lib/db.ts) marks every row still queued at
+  // upgrade as dirty, so it pushes exactly what the whole-row push it was queued under would have.
+  { table: 'vet_visits', column: 'channel_dirty', type: 'INTEGER NOT NULL DEFAULT 0' },
+  { table: 'vet_visits', column: 'deleted_dirty', type: 'INTEGER NOT NULL DEFAULT 0' },
+  // CUL-2944 — the recheck's flag, the same way. installVisitRecheckFlag (lib/db.ts) marks every
+  // row still queued at upgrade, so it sends the recheck as the whole-row push it was queued under.
+  { table: 'vet_visits', column: 'recheck_dirty', type: 'INTEGER NOT NULL DEFAULT 0' },
+  // CUL-2978 — the other fields' flag, the same way. installVisitFieldsFlag (lib/db.ts) marks
+  // every row still queued at upgrade, so it sends every field as the push it was queued under.
+  { table: 'vet_visits', column: 'fields_dirty', type: 'INTEGER NOT NULL DEFAULT 0' },
+  // CUL-2931 / migration 124 — a booking-less visit's questions. `rehydrate`: a phone upgrading
+  // from a build without the column may already hold a visit whose questions another phone
+  // wrote; the re-pull plus hydrateVetVisits' fill learns them. Until then the row reads NULL,
+  // and the push leaves a NULL out rather than erase the server's list.
+  { table: 'vet_visits', column: 'questions', type: 'TEXT', rehydrate: true },
+  // CUL-2940 — the local-only link from a moved booking's new row to the one it replaced (see
+  // the CREATE). No rehydrate: the server never holds it.
+  { table: 'vet_appointments', column: 'moved_from_id', type: 'TEXT' },
+  // CUL-2826: local only, the visit a booking was released from (no rehydrate: never pulled).
+  { table: 'vet_appointments', column: 'released_from_visit_id', type: 'TEXT' },
   // Engines v3 PR-12 (CUL-1267) / migration 075 — the read copy's three stamps. The copy
   // shipped in HV-5 without them, so an installed phone has the table and only this path
   // can add them. Nullable, no default: NULL is "written before the stamps", which is
@@ -832,6 +988,13 @@ export const COLUMN_UPGRADES: readonly ColumnUpgrade[] = [
   { table: 'event_ai_verdicts', column: 'rule_version', type: 'TEXT' },
   { table: 'event_ai_verdicts', column: 'engine_flags', type: 'TEXT' },
   { table: 'event_ai_verdicts', column: 'tier', type: 'TEXT' },
+  // CUL-2678: the read's reasons, for the list chips. NULL is "pulled before this build";
+  // lib/readCopy.ts re-pulls every row once under `:v4` and fills them.
+  { table: 'event_ai_verdicts', column: 'contextual_flags', type: 'TEXT' },
+  { table: 'event_ai_verdicts', column: 'visual_flags', type: 'TEXT' },
+  { table: 'event_ai_verdicts', column: 'blood_present', type: 'TEXT' },
+  { table: 'event_ai_verdicts', column: 'stool_blood_present', type: 'TEXT' },
+  { table: 'event_ai_verdicts', column: 'foreign_material_present', type: 'TEXT' },
   // Engines v3 PR-36: the call's cover (084) and the local made_here flag. The table is new
   // in the same PR, so only a phone that ran an earlier build of that branch lacks them.
   { table: 'vet_calls', column: 'covers_rank', type: 'INTEGER' },
@@ -928,6 +1091,8 @@ export const LOCAL_URI_TABLES_SQL = `
 //     table fails the build here too rather than only being *silently handled*.
 export const KNOWN_LOCAL_URI_TABLES = [
   'event_attachments',
+  'food_photo_uploads',
+  'medication_label_uploads',
   'vet_documents',
   'vet_visit_attachments',
 ] as const;

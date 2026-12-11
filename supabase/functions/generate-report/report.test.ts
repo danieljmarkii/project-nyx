@@ -13,8 +13,13 @@
 // B-040; present-only blood/foreign; severity blank.
 
 import { strict as assert } from 'node:assert'
+import { kgToLbsNum, lbsToKg } from '../../../lib/weightUnits.ts'
+import type { EngineFlags } from '../_shared/engineFlags.ts'
 import {
   assembleReport,
+  burdenTierFromCard,
+  partialDoseVehiclesOf,
+  weightChangeOf,
   weightLaneFor,
   partitionCourseDays,
   type PartitionRow,
@@ -43,11 +48,11 @@ import {
 } from './report.ts'
 import { cooperInput, COOPER_NOW } from './cooperDemo.testutil.ts'
 import { chronicityFloorsFor, DEFAULT_CONFIG, detectWeightLoss } from '../generate-signal/detection.ts'
-import { templateWeightLoss } from '../generate-signal/phrasing.ts'
+import { templateBurden, templateWeightLoss } from '../generate-signal/phrasing.ts'
 // The CUL-976 cross-surface guards drive the REAL renderer and assert over its output, not over
 // the intermediate snapshot: "one adherence claim per drug per document" is a property of the
 // document, and a snapshot-level assertion cannot see a second claim a renderer prints.
-import { renderReport } from './render.ts'
+import { HOME_DRAWS_WEIGHT_ROW, renderReport } from './render.ts'
 import type { FoodFormat } from '../generate-signal/detection.ts'
 // The Class-A key, imported so the parity assertion below compares against the REAL
 // read-path keying rather than a string literal that could drift from it.
@@ -1808,8 +1813,11 @@ Deno.test('weight — an in-window series yields a descriptive delta + direction
   assert.equal(snap.weight.isEmpty, false)
   assert.ok(snap.weight.trend)
   assert.equal(snap.weight.trend!.readingCount, 3)
-  assert.equal(snap.weight.trend!.direction, 'down') // 4.8 → 4.4 lbs-rounded
-  assert.ok(snap.weight.trend!.deltaLbs! < 0)
+  // CUL-2286 — the change is weightStory's: the latest against the HIGHEST before it.
+  assert.equal(snap.weight.change!.latest.kg, 4.4)
+  assert.equal(snap.weight.change!.highBefore!.kg, 4.8)
+  assert.equal(snap.weight.change!.deltaKg, -0.4)
+  assert.equal(snap.weight.change!.pct, 8)
   // Signalment shows the latest weigh-in with its date (not the onboarding snapshot).
   assert.ok(snap.signalment.latestWeight)
   assert.equal(snap.signalment.latestWeight!.date, '2026-06-29')
@@ -2534,7 +2542,7 @@ function mkAttachment(
   storagePath: string,
   o: { sortOrder?: number; mimeType?: string | null } = {},
 ): import('./report.ts').ReportAttachmentInput {
-  return { eventId, storagePath, mimeType: o.mimeType ?? 'image/jpeg', sortOrder: o.sortOrder ?? 0 }
+  return { id: `att:${storagePath}`, eventId, storagePath, mimeType: o.mimeType ?? 'image/jpeg', sortOrder: o.sortOrder ?? 0 }
 }
 
 Deno.test('PR7 photos — one entry per attachment, most-recent-first, dataUri null in pure assembly', () => {
@@ -3261,6 +3269,78 @@ Deno.test('CUL-1779 — a refusal-stopped trial withholds every measured off-die
   assert.ok(svg, 'the off-diet chart rendered')
   assert.ok(!/class="nub"/.test(svg![0]), 'no week prints a measured zero')
   assert.ok(html.includes('withholds this trial&rsquo;s clean-record statement'))
+})
+
+// ── CUL-1823 — the trial's three numbers on the vet report, as a vet reads them cold ──────────
+// The vet-report cold read on CUL-1779's fixtures found three sentences whose numbers misread: a
+// refusal bracket that read as delivery, a coverage denominator named as the window when it counted
+// trial days, and Symptoms vs logging halves that did not visibly add up to the coverage line.
+
+function cul1823RefusalSnap() {
+  return assembleReport(baseInput({
+    requestedWindow: { startDate: '2026-05-08', endDate: '2026-05-28' },
+    dietTrials: [cul1779Trial({ status: 'abandoned', stoppedReason: 'refused', endedAt: '2026-05-28' })],
+    events: [
+      ...dailyMeals('2026-05-08', '2026-05-28', 'some'),
+      proteinMeal({ occurredAt: at('2026-05-10', '18:00:00'), foodItemId: 'jerky', foodType: 'treat', format: 'treat', primaryProtein: 'chicken', proteins: ['chicken'], ingredientsNotes: 'Chicken.', extractionConfidence: { proteins: 0.9 }, brand: 'Hearth', productName: 'Chicken Jerky' }),
+    ],
+  }))
+}
+
+function cul1823PreTrialWindowSnap() {
+  // A 52-day window opening two weeks before the trial: 38 trial days inside it, 27 of them
+  // logged, and the trial still running past the window's end.
+  return assembleReport(baseInput({
+    requestedWindow: { startDate: '2026-04-24', endDate: '2026-06-14' },
+    dietTrials: [cul1779Trial()],
+    events: [...dailyMeals('2026-04-24', '2026-05-07'), ...dailyMeals('2026-05-08', '2026-06-03')],
+  }))
+}
+
+/** The "Symptoms vs logging" row's halves and its stated total, from the rendered text. */
+function logHalves(text: string): { first: number; second: number; middle: boolean; total: number | null } {
+  const m = text.match(/Days a meal was logged: (\d+) of \d+ in the first half of [^,]+, \d{4}, (\d+) of \d+ in the second(; the middle day, [A-Z][a-z]{2} \d+, is in neither half and had a meal logged \( (\d+) of \d+ in all\))?/)
+  assert.ok(m, 'the Symptoms vs logging row rendered its halves')
+  return { first: Number(m![1]), second: Number(m![2]), middle: !!m![3], total: m![4] ? Number(m![4]) : null }
+}
+
+Deno.test('CUL-1823 — a refused trial\'s bracket counts what was finished, never reads as delivery', () => {
+  const snap = cul1823RefusalSnap()
+  const text = plainText(renderReport(snap))
+  const callout = text.match(/Interpreting this record ([^.]*)\./)
+  assert.ok(callout, 'the callout rendered')
+  assert.ok(
+    callout![1].startsWith('Not one rated feeding of the trial diet was finished (0 of 21 finished)'),
+    `the bracket names its noun and counts the finished: ${callout![1]}`,
+  )
+  assert.ok(!/was finished \(\s*21 of 21\s*\)/.test(text), 'the bare "(21 of 21)" bracket is gone')
+  // The register stays: the refusal still leads and still documents a refusal.
+  assert.ok(/so this record documents a refusal rather than an elimination/.test(callout![1]))
+})
+
+Deno.test('CUL-1823 — a window wider than the trial names its coverage denominator as trial days', () => {
+  const snap = cul1823PreTrialWindowSnap()
+  assert.equal(snap.scope.windowDays, 52, 'non-vacuity: the window is longer than the trial span inside it')
+  assert.deepEqual(snap.trial?.coverage, { daysLogged: 27, daysElapsed: 38 })
+  assert.ok((snap.trial?.trialDaysOutsideRange.after ?? 0) > 0, 'the trial runs past the window')
+  const text = plainText(renderReport(snap))
+  assert.ok(/This record covers 27 of the 38 trial days in this window/.test(text), 'the 38 are named as trial days')
+  assert.ok(!/days of this report's window/.test(text), 'never "of this report\'s window" over a trial-day count')
+})
+
+Deno.test('CUL-1823 — the Symptoms vs logging halves sum to the coverage line, or say why not', () => {
+  // Even span: the halves cover every trial day in the window, so they sum to the coverage line.
+  const wide = cul1823PreTrialWindowSnap()
+  const w = logHalves(plainText(renderReport(wide)))
+  assert.equal(w.middle, false, 'an even span has no middle day')
+  assert.equal(w.first + w.second, wide.trial!.coverage!.daysLogged, 'the halves sum to the coverage line\'s 27')
+
+  // Odd span: 10 + 10 is 20 against 21; the middle day is the stated difference and the row prints the total.
+  const refused = cul1823RefusalSnap()
+  const r = logHalves(plainText(renderReport(refused)))
+  assert.equal(r.first + r.second, 20)
+  assert.equal(r.middle, true, 'the odd middle day is named, not silently dropped')
+  assert.equal(r.total, refused.trial!.coverage!.daysLogged, 'the stated total matches the coverage line\'s 21')
 })
 
 // ── B-351 slice 5 — END-TO-END, from STORED COLUMN SHAPES to rendered HTML ─────
@@ -5472,7 +5552,7 @@ Deno.test('CUL-1978 — the demo report, cold: every line the cold read flagged 
   assert.ok(/Stool logged 2 times in 27 days — not enough to assess diarrhea\./.test(p) && !/Loose \/ watery ×0/.test(p))
   assert.ok(/None logged in this window — not checked with the owner\./.test(p))
   assert.ok(/No photo of any incident was read, so the automated blood and foreign-material check had nothing to look at/.test(p))
-  assert.ok(/Beef shows an early association with vomiting \(Beef in the 12 h before 4 of 4 episodes, vs 0 of 4 matched control windows\) — short of the established threshold, so not confirmed; no food or protein reached that threshold over this window\. Not a negative result/.test(p))
+  assert.ok(/Not confirmed, an early signal short of the established threshold: Beef was in the 12 h before 4 of 4 vomiting episodes, vs 0 of 4 matched control windows; no food or protein reached that threshold over this window\. Not a negative result/.test(p))
   assert.ok(!/No single food\/protein reached/.test(p))
   assert.ok(/Entered by the owner, not read from a label photo/.test(p) && !/photo of the label/.test(p), 'two typed-in foods are never said to be photo-read')
 })
@@ -5616,7 +5696,7 @@ Deno.test('CUL-2003 — Cooper: the band names the checks that ran and did not t
   const fl = chronicityFloorsFor('vomit', 'dog', DEFAULT_CONFIG.chronicity)
   assert.ok(
     band.includes(
-      `Not triggered Ran and did not trigger, which does not rule these out: ongoing vomiting (4 episodes in this 27-day report, all the check could see; it triggers at ${fl.minEpisodes} or more episodes over ${fl.minSpanDays / 7} or more weeks, in ${fl.minActiveWeeks} separate weeks, the latest within ${fl.ongoingRecencyDays} days); vomiting getting worse (it triggers at ${DEFAULT_CONFIG.reflection.worseningMinEpisodes} or more in the last 7 days, and more, or on more days, than the 7 before). Vomiting entries were logged late, so these checks may have counted fewer than happened.`,
+      `Not triggered Ran and did not trigger, which does not rule these out: ongoing vomiting (4 episodes in 22 logged days of this 27-day report, all the check could see; it triggers at ${fl.minEpisodes} or more episodes over ${fl.minSpanDays / 7} or more weeks, in ${fl.minActiveWeeks} separate weeks, the latest within ${fl.ongoingRecencyDays} days); vomiting getting worse (it triggers at ${DEFAULT_CONFIG.reflection.worseningMinEpisodes} or more in the 7 days from 15:00 on Oct 9 to 15:00 on Oct 16, and more, or on more days (counted in UTC), than the 7 days from 15:00 on Oct 2 to 15:00 on Oct 9). Vomiting entries were logged late, so these checks may have counted fewer than happened.`,
     ),
     band,
   )
@@ -5635,9 +5715,9 @@ Deno.test('CUL-2003 — with no flag, the checks still show where the band sits,
   const p = readAs(renderReport(snap))
   assert.ok(!/Safety — flags for review/.test(p), 'still no band and no all-clear (§5.3)')
   assert.ok(!/No safety flag/.test(p), 'and no statement of none: the band shows only what this report renders')
-  assert.ok(/Ran and did not trigger, which does not rule these out: ongoing vomiting \(2 episodes in the last 8 weeks; no event of any kind logged after Jun 15 \(the last 17 days\); it triggers at/.test(p), p.slice(p.indexOf('Ran and'), p.indexOf('Ran and') + 300))
+  assert.ok(/Ran and did not trigger, which does not rule these out: ongoing vomiting \(2 episodes in 40 logged days of the last 8 weeks; no event of any kind logged after Jun 15 \(the last 17 days\); it triggers at/.test(p), p.slice(p.indexOf('Ran and'), p.indexOf('Ran and') + 300))
   assert.ok(
-    /Vomiting getting worse: not checked, too few days logged to compare \(0 of the last 7, 0 of the 7 before; it needs 3 in each\)\./.test(p),
+    /Vomiting getting worse: not checked, too few days logged to compare, counted in UTC \(0 of the 7 days from 08:00 on Jun 25 to 08:00 on Jul 2 logged, 0 of the 7 days from 08:00 on Jun 18 to 08:00 on Jun 25; it needs 3 logged days in each\)\./.test(p),
   )
   // The mutation: a record with no symptom in it has no check to name.
   idSeq = 0
@@ -5724,7 +5804,7 @@ Deno.test('CUL-2003 adv 2 — a course the engine could not measure is "not chec
   const c = snap.safetyChecks.find((x) => x.kind === 'ongoing')
   assert.ok(c && c.kind === 'ongoing' && c.state === 'too_few_days', JSON.stringify(c))
   const p = readAs(renderReport(snap))
-  assert.ok(/Ongoing vomiting: not checked, too few episodes or logged days to measure a course \(6 episodes in the last 8 weeks; no event of any kind logged after Jun 30 \(the last 2 days\)\)\./.test(p))
+  assert.ok(/Ongoing vomiting: not checked, too few episodes or logged days to measure a course \(6 episodes in 6 logged days of the last 8 weeks; no event of any kind logged after Jun 30 \(the last 2 days\)\)\./.test(p))
   assert.ok(!/ongoing vomiting \(6 episodes/.test(p))
   // The mutation: the same six with a third first-half day logged are measured, and fire.
   idSeq = 0
@@ -5742,18 +5822,165 @@ Deno.test('CUL-2003 adv 3 — the count printed is the one inside the check\'s l
   const p = readAs(renderReport(snap))
   const c = snap.safetyChecks.find((x) => x.kind === 'ongoing')!
   assert.ok(c.kind === 'ongoing' && c.episodes === 4, JSON.stringify(c))
-  assert.ok(new RegExp(`ongoing vomiting \\(${c.episodes} episodes in the last 8 weeks;`).test(p), p.slice(p.indexOf('Ran and'), p.indexOf('Ran and') + 200))
+  assert.ok(new RegExp(`ongoing vomiting \\(${c.episodes} episodes in 56 logged days of the last 8 weeks;`).test(p), p.slice(p.indexOf('Ran and'), p.indexOf('Ran and') + 200))
 })
 
 Deno.test('CUL-2003 adv 4 — under EN-11 a rise under the card floor says so, never a bare "did not trigger"', () => {
   idSeq = 0
   const events = [...mealsOn(dayKeys('2026-04-04', '2026-07-02')), ...['2026-06-28', '2026-07-01'].map((d) => makeEvent({ type: 'vomit', occurredAt: at(d) }))]
   const p = readAs(renderReport(assembleReport(baseInput({ events, engineFlags: { on: ['engines_v3_en11'], readOk: true } }))))
-  assert.ok(/Vomiting getting worse: did not trigger, but a sign on this record rose over the last 7 days below the 3 the flag needs\./.test(p), p.slice(p.indexOf('Vomiting getting'), p.indexOf('Vomiting getting') + 300))
+  assert.ok(/Vomiting getting worse: did not trigger, but a sign on this record rose over the 7 days from 08:00 on Jun 25 to 08:00 on Jul 2 below the 3 the flag needs\./.test(p), p.slice(p.indexOf('Vomiting getting'), p.indexOf('Vomiting getting') + 300))
   // The mutation: flag off, the same rise is a worsening flag.
   idSeq = 0
   const off = assembleReport(baseInput({ events: [...mealsOn(dayKeys('2026-04-04', '2026-07-02')), ...['2026-06-28', '2026-07-01'].map((d) => makeEvent({ type: 'vomit', occurredAt: at(d) }))] }))
   assert.ok(off.safetyFlags.some((f) => f.kind === 'symptom_worsening'))
+})
+
+Deno.test('CUL-2348 — a record that began four days ago names its four logged days, never eight weeks of watching', () => {
+  idSeq = 0
+  // Juniper: a new account on the 90-day fallback, two vomits in four logged days.
+  const events = [
+    ...mealsOn(dayKeys('2026-06-28', '2026-07-01')),
+    ...['2026-06-29', '2026-07-01'].map((d) => makeEvent({ type: 'vomit', occurredAt: at(d) })),
+  ]
+  const snap = assembleReport(baseInput({ events }))
+  assert.equal(snap.scope.windowDays, 90)
+  const c = snap.safetyChecks.find((x) => x.kind === 'ongoing')
+  assert.ok(c && c.kind === 'ongoing' && c.loggedDays === 4 && c.loggedDays === snap.atAGlance.loggedDays, JSON.stringify(c))
+  const p = readAs(renderReport(snap))
+  assert.ok(/\(2 episodes in 4 logged days of the last 8 weeks[;)]/.test(p), p.slice(p.indexOf('vomiting ('), p.indexOf('vomiting (') + 200))
+  assert.ok(!/2 episodes in the last 8 weeks/.test(p), 'the bare eight-week count is gone')
+})
+
+Deno.test('CUL-2348 — the getting-worse windows end on the report date, and say so, so "2 of the 7 before" reconciles', () => {
+  idSeq = 0
+  // Mira: logged every day Jun 1 to Jun 19, the report run Jul 2 at noon. The windows run back from
+  // the report's now in 24h steps: Jun 25 to Jul 2 holds nothing, Jun 18 noon to Jun 25 noon holds
+  // Jun 18 and Jun 19. Counted from the record's last day it would have read as one.
+  const events = [
+    ...mealsOn(dayKeys('2026-06-01', '2026-06-19')).map((e) => ({ ...e, occurredAt: e.occurredAt.replace('T12:00:00', 'T14:00:00') })),
+    ...['2026-06-05', '2026-06-12'].map((d) => makeEvent({ type: 'vomit', occurredAt: at(d) })),
+  ]
+  const snap = assembleReport(baseInput({ events }))
+  const w = snap.safetyChecks.find((x) => x.kind === 'worsening')
+  assert.ok(w && w.kind === 'worsening' && w.state === 'too_few_days', JSON.stringify(w))
+  assert.equal(w.endDate, '2026-07-02')
+  assert.equal(w.priorEndDate, '2026-06-25')
+  assert.equal(w.priorLoggingDays, 2)
+  const p = readAs(renderReport(snap))
+  assert.ok(
+    p.includes('Vomiting getting worse: not checked, too few days logged to compare, counted in UTC (0 of the 7 days from 08:00 on Jun 25 to 08:00 on Jul 2 logged, 2 of the 7 days from 08:00 on Jun 18 to 08:00 on Jun 25; it needs 3 logged days in each).'),
+    p.slice(p.indexOf('Vomiting getting'), p.indexOf('Vomiting getting') + 300),
+  )
+  // The unit is days: never the bare "0 of the last 7" a vet reads as "no vomiting last week".
+  assert.ok(!/0 of the last 7,/.test(p))
+})
+
+Deno.test('CUL-2348 — the logged days never exceed the span the check saw', () => {
+  idSeq = 0
+  // A meal every afternoon and one this morning: the 56 × 24h lookback from noon touches 57 days.
+  const events = [
+    ...dayKeys('2026-04-04', '2026-07-01').map((d) => makeEvent({ type: 'meal', occurredAt: at(d, '13:00:00') })),
+    makeEvent({ type: 'meal', occurredAt: at('2026-07-02', '08:00:00') }),
+    ...['2026-06-10', '2026-06-30'].map((d) => makeEvent({ type: 'vomit', occurredAt: at(d) })),
+  ]
+  const snap = assembleReport(baseInput({ events }))
+  const c = snap.safetyChecks.find((x) => x.kind === 'ongoing')
+  assert.ok(c && c.kind === 'ongoing' && c.loggedDays === 56, JSON.stringify(c))
+  assert.ok(/episodes in 56 logged days of the last 8 weeks/.test(readAs(renderReport(snap))))
+})
+
+Deno.test('CUL-2348 adv 1 — a DST fall-back inside a short window never prints an episode on no logged day', () => {
+  idSeq = 0
+  // New York, a custom window Oct 20 – Nov 12 run Nov 20: 24 × 24h back from Nov 12's last instant
+  // lands an hour into Oct 20, past a 00:30 vomit the engine still counts.
+  const snap = assembleReport(
+    baseInput({
+      now: '2026-11-20T17:00:00Z',
+      timezone: 'America/New_York',
+      requestedWindow: { startDate: '2026-10-20', endDate: '2026-11-12' },
+      events: [makeEvent({ type: 'vomit', occurredAt: '2026-10-20T04:30:00Z' })],
+    }),
+  )
+  const c = snap.safetyChecks.find((x) => x.kind === 'ongoing')
+  assert.ok(c && c.kind === 'ongoing' && c.episodes === 1 && c.loggedDays === 1, JSON.stringify(c))
+  assert.ok(!/in 0 logged days/.test(readAs(renderReport(snap))))
+})
+
+Deno.test('CUL-2368 / CUL-2439 — a calendar-week rise fires the check, never "did not trigger"', () => {
+  idSeq = 0
+  // The issue's counterexample eleven: meals daily; vomits Jun 18 15:00 EDT, then Jun 22, 24, 27, 29
+  // and Jul 1; run Jul 2 08:00 EDT. The 7 × 24h weeks take in the Jun 18 afternoon vomit and compare
+  // 3 vs 3. By calendar days (Jun 26–Jul 2 vs Jun 19–25) it rises 3 vs 2, which meets the printed
+  // rule. Until CUL-2439 the check did not fire and the band printed it under "Ran and did not
+  // trigger"; the engine now reads the owner's calendar weeks too, so it fires on the calendar count.
+  const events = [
+    ...mealsOn(dayKeys('2026-04-04', '2026-07-02')),
+    makeEvent({ type: 'vomit', occurredAt: '2026-06-18T19:00:00Z' }),
+    ...['2026-06-22', '2026-06-24', '2026-06-27', '2026-06-29', '2026-07-01'].map((d) => makeEvent({ type: 'vomit', occurredAt: at(d) })),
+  ]
+  const snap = assembleReport(baseInput({ events }))
+  const flag = snap.safetyFlags.find((f) => f.kind === 'symptom_worsening')
+  assert.ok(flag && flag.kind === 'symptom_worsening', 'the engine fires on the calendar weeks')
+  assert.deepEqual([flag.symptomType, flag.currentCount, flag.priorCount], ['vomit', 3, 2], 'the card carries the calendar count')
+  assert.ok(!snap.safetyChecks.some((x) => x.kind === 'worsening' && x.symptomType === 'vomit'), JSON.stringify(snap.safetyChecks))
+  const p = readAs(renderReport(snap))
+  assert.ok(!/vomiting getting worse \(it triggers at/.test(p), 'never listed under "did not trigger"')
+})
+
+Deno.test('CUL-2368 — a week across a clock change names its own start and end hours', () => {
+  idSeq = 0
+  // New York, run Nov 3 08:00 EST (13:00Z): the prior week ends 7 × 24h earlier, Oct 27 13:00Z,
+  // which is 09:00 EDT. "08:00" on both would misplace the prior week by an hour.
+  const events = [
+    // Logging stops Oct 26, so the recent week cannot be compared and the sentence names both ends.
+    ...mealsOn(dayKeys('2026-08-10', '2026-10-26')),
+    makeEvent({ type: 'vomit', occurredAt: '2026-10-25T16:00:00Z' }),
+  ]
+  const snap = assembleReport(baseInput({ now: '2026-11-03T13:00:00Z', events }))
+  const w = snap.safetyChecks.find((x) => x.kind === 'worsening')
+  assert.ok(w && w.kind === 'worsening' && w.state === 'too_few_days', JSON.stringify(snap.safetyChecks))
+  assert.equal(w.priorEndIso, '2026-10-27T13:00:00.000Z')
+  const p = readAs(renderReport(snap))
+  const s = p.slice(p.indexOf('getting worse'), p.indexOf('getting worse') + 400)
+  assert.ok(s.includes('(0 of the 7 days from 09:00 on Oct 27 to 08:00 on Nov 3 logged, 6 of the 7 days from 09:00 on Oct 20 to 09:00 on Oct 27;'), s)
+})
+
+Deno.test('CUL-2368 adv 1 — across a fall-back, the not-triggered week names the start the engine measured from', () => {
+  idSeq = 0
+  // Run Nov 5 08:00 EST (13:00Z). The engine's current week starts Oct 29 13:00Z, which is 09:00
+  // EDT, so an 08:30 EDT vomit that morning is in its PRIOR week: 2 now vs 3 before, no fire. Named
+  // by its end alone ("to 08:00 on Nov 5 … the 7 days before that") a vet counting back to 08:00
+  // Oct 29 reads 3 vs 2 under "did not trigger"; the start must be printed.
+  const events = [
+    ...mealsOn(dayKeys('2026-08-10', '2026-11-05')),
+    ...['2026-10-24', '2026-10-26'].map((d) => makeEvent({ type: 'vomit', occurredAt: at(d) })),
+    makeEvent({ type: 'vomit', occurredAt: '2026-10-29T12:30:00Z' }),
+    ...['2026-11-01', '2026-11-03'].map((d) => makeEvent({ type: 'vomit', occurredAt: at(d) })),
+  ]
+  const snap = assembleReport(baseInput({ now: '2026-11-05T13:00:00Z', events }))
+  assert.ok(!snap.safetyFlags.some((f) => f.kind === 'symptom_worsening'), 'the engine compares 2 vs 3 and does not fire')
+  const p = readAs(renderReport(snap))
+  assert.ok(
+    p.includes(
+      'in the 7 days from 09:00 on Oct 29 to 08:00 on Nov 5, and more, or on more days (counted in UTC), than the 7 days from 09:00 on Oct 22 to 09:00 on Oct 29',
+    ),
+    p.slice(p.indexOf('vomiting getting worse'), p.indexOf('vomiting getting worse') + 300),
+  )
+})
+
+Deno.test('CUL-2348 adv 1 — a 7 × 24h week touching 8 days never prints "8 of the 7 days"', () => {
+  idSeq = 0
+  const events = [
+    ...dayKeys('2026-06-25', '2026-07-01').map((d) => ({ ...mealEvent(d), occurredAt: at(d, '13:00:00') })),
+    { ...mealEvent('2026-07-02'), occurredAt: at('2026-07-02', '09:00:00') },
+    makeEvent({ type: 'vomit', occurredAt: at('2026-06-30') }),
+  ]
+  const snap = assembleReport(baseInput({ events }))
+  const w = snap.safetyChecks.find((x) => x.kind === 'worsening')
+  assert.ok(w && w.kind === 'worsening' && w.state === 'too_few_days' && w.currentLoggingDays === 7, JSON.stringify(w))
+  const p = readAs(renderReport(snap))
+  assert.ok(p.includes('(7 of the 7 days from 08:00 on Jun 25 to 08:00 on Jul 2 logged, 0 of the 7 days from 08:00 on Jun 18 to 08:00 on Jun 25;'), p.slice(p.indexOf('Vomiting getting'), p.indexOf('Vomiting getting') + 300))
 })
 
 Deno.test('CUL-2003 adv 5 — a report window shorter than the span floor cannot claim the ongoing check ran', () => {
@@ -5814,6 +6041,132 @@ Deno.test('CUL-2003 adv2 Q1 — a burden card fired leads the band, and the page
   assert.ok(/Safety — flags for review/.test(p), 'the band renders')
   assert.ok(new RegExp(`Burden ${b.count} vomiting entries in the last ${b.windowDays} days, on ${b.runDays} days in a row\\.`).test(p), p.slice(p.indexOf('Safety'), p.indexOf('Safety') + 400))
   assert.ok(!/No safety flag/.test(p))
+})
+
+Deno.test('CUL-2664 — the burden row quotes the ask the owner read, at each tier', () => {
+  // The weight row's pattern: the report states the card's own ask, "your vet" made "the vet".
+  const finding = (tier: 'today' | 'soon', countArm: boolean) =>
+    ({ type: 'symptom_burden', symptomType: 'vomit', count: 6, days: 4, runDays: 3, windowDays: 7, tier, countArm, persistenceArm: tier === 'today', countIsFloor: false }) as never
+  for (const [tier, countArm] of [['today', true], ['soon', true], ['soon', false]] as const) {
+    const card = templateBurden(finding(tier, countArm), 'Nyx')
+    const ask = card.slice(card.indexOf(' — ') + 3, -1).replace('your vet', 'the vet')
+    idSeq = 0
+    const snap = assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')) }))
+    const flag: (typeof snap.safetyFlags)[number] = { kind: 'symptom_burden', symptomType: 'vomit', count: 6, days: 4, runDays: 3, windowDays: 7, tier, tierSource: 'computed', cardReadDay: null }
+    const p = readAs(renderReport({ ...snap, safetyFlags: [flag] }))
+    const row = p.slice(p.indexOf('Burden 6'), p.indexOf('Burden 6') + 300)
+    assert.ok(row.includes(`The owner was told it is ${ask}.`), `${tier}: "${ask}" missing from: ${row}`)
+    assert.ok(!/to call the vet/.test(row), row)
+  }
+})
+
+// ── CUL-2676 — the burden row states the tier the owner's card showed ────────────────────────
+//
+// Four vomits on alternate days in the last week: the count arm fires, no run of three, so the
+// report's own detection computes 'soon'. Home, over an incomplete read, held the previous
+// Signal's 'today' card. The row must say what the owner was told.
+const CUL2676_VOMITS = ['2026-06-25', '2026-06-27', '2026-06-29', '2026-07-01']
+function cul2676Input(ownerSignal: ReportInput['ownerSignal'], overrides: Partial<ReportInput> = {}): ReportInput {
+  idSeq = 0
+  const events = [
+    ...mealsOn(dayKeys('2026-04-04', '2026-07-02')),
+    ...CUL2676_VOMITS.map((d) => makeEvent({ type: 'vomit', occurredAt: at(d) })),
+  ]
+  return baseInput({ events, ownerSignal, ...overrides })
+}
+function burdenCard(tier: string, extra: Record<string, unknown> = {}): unknown {
+  return { rank: 0, finding: { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 6, days: 4, runDays: 3, windowDays: 7, tier, ...extra } }
+}
+const burdenTierOf = (input: ReportInput): string | undefined => {
+  const b = assembleReport(input).safetyFlags.find((f) => f.kind === 'symptom_burden')
+  return b && b.kind === 'symptom_burden' ? b.tier : undefined
+}
+
+Deno.test('CUL-2676 — the fixture computes soon on its own (the hold is what the tests below move)', () => {
+  assert.equal(burdenTierOf(cul2676Input(null)), 'soon')
+  assert.equal(burdenTierOf(cul2676Input(undefined)), 'soon')
+})
+
+Deno.test('CUL-2676 — a card Home held at today: the burden row says the owner was told to call today, and from which read', () => {
+  const input = cul2676Input({ findings: [burdenCard('today')], generatedAt: '2026-07-02T08:00:00Z' })
+  const snap = assembleReport(input)
+  const b = snap.safetyFlags.find((f) => f.kind === 'symptom_burden')
+  assert.ok(b && b.kind === 'symptom_burden' && b.tier === 'today' && b.tierSource === 'card', JSON.stringify(snap.safetyFlags))
+  const p = readAs(renderReport(snap))
+  const row = p.slice(p.indexOf('Burden '), p.indexOf('Burden ') + 400)
+  assert.ok(row.includes("The owner was told it is worth a call to the vet today; the app's card kept that ask from its read of Jul 2, 2026."), row)
+  assert.ok(!/worth booking a vet visit soon/.test(row), row)
+})
+
+Deno.test('CUL-2676 — a card that matches the run is the run\'s, and the row reads as before', () => {
+  const snap = assembleReport(cul2676Input({ findings: [burdenCard('soon')], generatedAt: '2026-07-02T08:00:00Z' }))
+  const b = snap.safetyFlags.find((f) => f.kind === 'symptom_burden')
+  assert.ok(b && b.kind === 'symptom_burden' && b.tier === 'soon' && b.tierSource === 'computed', JSON.stringify(b))
+  const p = readAs(renderReport(snap))
+  const row = p.slice(p.indexOf('Burden '), p.indexOf('Burden ') + 400)
+  assert.ok(/to compare\. The owner was told it is worth booking a vet visit soon\.( |$)/.test(row), row)
+})
+
+Deno.test('CUL-2676 adv 2 — Home shows the latest row whatever its age, so no age drops its card; the row dates it', () => {
+  // Pass 2's fixture: written 30 min before the report, carried from a read 13 d 23 h 45 m before that.
+  const nearLimit = { findings: [burdenCard('today', { carriedFrom: '2026-06-18T11:45:00Z' })], generatedAt: '2026-07-02T11:30:00Z' }
+  assert.equal(burdenTierOf(cul2676Input(nearLimit)), 'today')
+  const p = readAs(renderReport(assembleReport(cul2676Input(nearLimit))))
+  assert.ok(p.includes("the app's card kept that ask from its read of Jun 18, 2026."), p.slice(p.indexOf('Burden '), p.indexOf('Burden ') + 400))
+  // A held card on a row 15 days old, Home's regen failing since: still the card on the owner's screen.
+  const stale = { findings: [burdenCard('today')], generatedAt: '2026-06-17T09:00:00Z' }
+  assert.equal(burdenTierOf(cul2676Input(stale)), 'today')
+  // A row stamped after the report's now (a regen mid-build, or clock skew) counts as well.
+  assert.equal(burdenTierOf(cul2676Input({ findings: [burdenCard('today')], generatedAt: '2026-07-02T12:00:02Z' })), 'today')
+  // A card with no usable date still lifts the tier, and says "an earlier read".
+  const undated = assembleReport(cul2676Input({ findings: [burdenCard('today')], generatedAt: null }))
+  const ub = undated.safetyFlags.find((f) => f.kind === 'symptom_burden')
+  assert.ok(ub && ub.kind === 'symptom_burden' && ub.tier === 'today' && ub.cardReadDay === null, JSON.stringify(ub))
+  assert.ok(readAs(renderReport(undated)).includes("the app's card kept that ask from an earlier read."))
+})
+
+Deno.test('CUL-2676 adv — a failed card read is never vouched for: the row says the ask is the check\'s, unconfirmed', () => {
+  const snap = assembleReport(cul2676Input({ readFailed: true }))
+  const b = snap.safetyFlags.find((f) => f.kind === 'symptom_burden')
+  assert.ok(b && b.kind === 'symptom_burden' && b.tierSource === 'card_unread', JSON.stringify(b))
+  const p = readAs(renderReport(snap))
+  const row = p.slice(p.indexOf('Burden '), p.indexOf('Burden ') + 400)
+  assert.ok(row.includes("The app's check reads it as worth booking a vet visit soon. The owner's card could not be read for this report, so what they were shown is not confirmed here."), row)
+  assert.ok(!/The owner was told/.test(row), row)
+  // A past window is CUL-2677's: the failed read changes nothing there.
+  const past = assembleReport(cul2676Input({ readFailed: true }, { requestedWindow: { startDate: '2026-04-04', endDate: '2026-07-01' } }))
+  const pb = past.safetyFlags.find((f) => f.kind === 'symptom_burden')
+  assert.ok(!pb || (pb.kind === 'symptom_burden' && pb.tierSource === 'computed'), JSON.stringify(pb))
+})
+
+Deno.test('CUL-2676 — the card never lowers a tier, and is ignored where it is not about this row', () => {
+  const now = '2026-07-02T12:00:00Z'
+  const t = (f: { symptomType: 'vomit'; tier: 'today' | 'soon' }, sig: Parameters<typeof burdenTierFromCard>[1], ends = true) =>
+    burdenTierFromCard(f, sig, ends).tier
+  const today = { symptomType: 'vomit', tier: 'today' } as const
+  const soon = { symptomType: 'vomit', tier: 'soon' } as const
+  // A softer card leaves today, and the source stays the run's.
+  assert.equal(t(today, { findings: [burdenCard('soon')], generatedAt: now }), 'today')
+  assert.equal(burdenTierFromCard(today, { findings: [burdenCard('today')], generatedAt: now }, true).source, 'computed')
+  const held = { findings: [burdenCard('today')], generatedAt: '2026-07-01T12:00:00Z' }
+  assert.equal(t(soon, held), 'today')
+  // A past window: the card is about now, the row about that window.
+  assert.equal(t(soon, held, false), 'soon')
+  // Another sign's card, a malformed or unknown tier.
+  assert.equal(t(soon, { findings: [burdenCard('today', { symptomType: 'diarrhea' })], generatedAt: now }), 'soon')
+  assert.equal(t(soon, { findings: [burdenCard('call_now')], generatedAt: now }), 'soon')
+  assert.equal(t(soon, { findings: [{ finding: null }, 7, null], generatedAt: now }), 'soon')
+  assert.equal(t(soon, { findings: { not: 'an array' }, generatedAt: now }), 'soon')
+  assert.equal(t(soon, null), 'soon')
+})
+
+Deno.test('CUL-2676 — a past window ignores the card end to end', () => {
+  const input = cul2676Input(
+    { findings: [burdenCard('today')], generatedAt: '2026-07-02T08:00:00Z' },
+    { requestedWindow: { startDate: '2026-04-04', endDate: '2026-07-01' } },
+  )
+  const tier = burdenTierOf(input)
+  assert.ok(tier === undefined || tier === 'soon', String(tier))
 })
 
 Deno.test('CUL-2003 adv2 Q1 — a safety finding the report does not detail is still named, and opens the band', () => {
@@ -5898,10 +6251,14 @@ Deno.test('CUL-2026 — Home\'s weight card leads the band, in the card\'s own r
     const expected = `${m[1]} lb) on ${m[2]} ${m[3]} ${m[4]}${m[5] ?? ''}`
     assert.ok(row.includes(expected), `${expected} missing from: ${row}`)
   }
-  assert.ok(/Weighed 4\.40 kg \(9\.7 lb\) on Jun 27, 2026 on a home scale(, a single reading)?, down from 5\.00 kg \(11\.0 lb\) on Mar \d+, 2026 on a home scale(, a single reading)?\./.test(row), row)
-  const ask = home[0].tier === 'firm' ? 'it is worth booking a vet visit' : 'it is worth raising with the vet'
-  assert.ok(row.includes(`The owner was told ${ask}.`), row)
-  assert.ok(!/% of body weight/.test(row), 'no percentage on the flag (WG-4)')
+  // CUL-2357 (ruling W, spec v2 §5.8): the report states the change as a whole percent; WG-4's
+  // "no percentage" binds the app screens, never the report. 5.00 → 4.40 kg is 12%.
+  assert.ok(/Weighed 4\.40 kg \(9\.7 lb\) on Jun 27, 2026 on a home scale(, a single reading)?, down from 5\.00 kg \(11\.0 lb\) on Mar \d+, 2026 on a home scale(, a single reading)? — about 12 ?% of body weight\./.test(row), row)
+  const ask = home[0].tier === 'firm' ? 'worth booking a vet visit' : 'worth raising with the vet'
+  // CUL-2274: Home draws no weight_loss row yet, so the ask is the app's read, never what the owner was told.
+  assert.ok(row.includes(`The app's weight check reads it as ${ask}.`), row)
+  assert.ok(!/The owner was told/.test(row), row)
+  assert.equal((row.match(/% of body weight/g) ?? []).length, 1, 'the percent prints once on the flag')
 })
 
 Deno.test('CUL-2026 — the weight flag sits where Home ranks it: below burden, above chronicity', () => {
@@ -5992,12 +6349,13 @@ Deno.test('CUL-2026 cold read r2 — with a Weight flag, the tile and the weight
     return readAs(renderReport(assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: inWindow, weightHistory: weighIns, engineFlags }))))
   }
   const on = run(EN8)
-  assert.ok(/-0\.60 kg Weight since Mar \d+, 2026 see the Weight flag/.test(on), on.slice(on.indexOf('At a glance'), on.indexOf('At a glance') + 600))
-  assert.ok(/See the Weight flag above: it compares the latest reading with the highest in the last 365 days \(5\.00 kg on Mar \d+, 2026\), which this block does not plot\./.test(on))
-  assert.ok(!/Weight over 2 weigh-ins/.test(on), 'the flat window delta never stands beside the flag')
+  assert.ok(/-0\.60 kg Weight since Mar \d+, 2026 \(-1\.3 lb\) see the Weight flag/.test(on), on.slice(on.indexOf('At a glance'), on.indexOf('At a glance') + 600))
+  assert.ok(/See the Weight flag above: it compares the latest reading with the highest in the last 365 days \(5\.00 kg \(11\.0 lb\) on Mar \d+, 2026\), which this block does not plot\./.test(on))
   const off = run({ on: [], readOk: true })
   assert.ok(!/see the Weight flag|See the Weight flag/.test(off))
-  assert.ok(/Weight over 2 weigh-ins/.test(off))
+  // CUL-2286 — with the flag off the tile no longer falls back to the window's flat 4.40 → 4.40:
+  // it reads weightStory's change, the latest against the highest before it, with its percent.
+  assert.ok(/-0\.60 kg Weight since Mar \d+, 2026 \(-1\.3 lb\) &asymp;12% of body weight/.test(off), off.slice(off.indexOf('At a glance'), off.indexOf('At a glance') + 600))
 })
 
 // ── CUL-2026 adversarial pass ─────────────────────────────────────────────────────────────────
@@ -6015,7 +6373,7 @@ Deno.test('CUL-2026 adv — a past window ending before the loss still flags the
   const w = snap.safetyFlags.find((f) => f.kind === 'weight_loss')
   assert.ok(w && w.kind === 'weight_loss' && w.asOf === 'now' && w.latest.day === '2026-06-27', JSON.stringify(snap.safetyFlags))
   const p = readAs(renderReport(snap))
-  assert.ok(/The latest reading is after this window\. The owner was told it is worth booking a vet visit\./.test(p), p.slice(p.indexOf('Weight Weighed'), p.indexOf('Weight Weighed') + 500))
+  assert.ok(/The latest reading is after this window\. The app's weight check reads it as worth booking a vet visit\./.test(p), p.slice(p.indexOf('Weight Weighed'), p.indexOf('Weight Weighed') + 500))
 })
 
 Deno.test('CUL-2026 adv — a loss as of a past window\'s end that has since recovered is flagged, never as what the owner was told', () => {
@@ -6084,7 +6442,7 @@ Deno.test('CUL-2026 adv 2 — a partial recovery after a past window never softe
   assert.deepEqual(flags.map((f) => f.kind === 'weight_loss' && [f.tier, f.asOf]), [['firm', 'window_end'], ['soft', 'now']])
   const p = readAs(renderReport(snap))
   assert.ok(/As of this window's end the app's weight check reads it as worth booking a vet visit\./.test(p))
-  assert.ok(/The owner was told it is worth raising with the vet\./.test(p))
+  assert.ok(/The app's weight check reads it as worth raising with the vet\./.test(p))
   assert.ok(/-0\.70 kg Weight since Mar 8, 2026|-0\.70 kg Weight since Mar 1, 2026/.test(p), 'the tile states the firmer row')
 })
 
@@ -6096,4 +6454,673 @@ Deno.test('CUL-2026 adv 2 — a weigh-in record that did not load in full says s
   idSeq = 0
   const off = assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), incompletePulls: ['weight_checks'] }))
   assert.ok(!off.safetyFlags.some((f) => f.kind === 'weight_unchecked'), 'key off: Home has no weight check to speak of')
+})
+
+// ── CUL-2286 (VR2-6) / CUL-2326 — every weight figure through weightStory, kg at 2 dp with lb ──
+// Fixtures through `lbsToKg`, the app's one entry rule: owners type pounds, storage is 2 dp kg.
+
+/** Every kilogram the rendered page prints, with its sign and the pounds beside it, if any. */
+function kgPrints(text: string): Array<{ signed: boolean; kg: string; lb: string | null }> {
+  return [...text.matchAll(/([+-]?)(\d+(?:\.\d+)?) kg(?: \((-?\d+(?:\.\d+)?) lb\))?/g)].map((m) => ({
+    signed: m[1] !== '',
+    kg: m[2],
+    lb: m[3] ?? null,
+  }))
+}
+
+/**
+ * CUL-2326's acceptance test: every kilogram on the page prints the stored 2 dp; every READING
+ * carries its pounds at 0.1 beside it and is a reading the record holds; every signed CHANGE is
+ * the Weight block's own change. Run against the flag on and off, so neither branch keeps a 1 dp.
+ */
+function assertEveryKgMatchesTheBlock(snap: ReturnType<typeof assembleReport>, stored: number[]): string {
+  const text = readAs(renderReport(snap))
+  const prints = kgPrints(text)
+  assert.ok(prints.length >= 4, `the page prints its weights: ${JSON.stringify(prints)}`)
+  const storedKg = new Set(stored.map((k) => k.toFixed(2)))
+  const changes = new Set<string>()
+  if (snap.weight.change?.deltaKg != null) changes.add(Math.abs(snap.weight.change.deltaKg).toFixed(2))
+  for (const f of snap.safetyFlags) {
+    if (f.kind === 'weight_loss') changes.add(Math.abs(Math.round((f.latest.kg - f.highBefore.kg) * 100) / 100).toFixed(2))
+  }
+  for (const p of prints) {
+    assert.ok(/^\d+\.\d\d$/.test(p.kg), `a kilogram at the stored 2 dp: ${p.kg} kg in ${text}`)
+    if (p.signed) {
+      assert.ok(changes.has(p.kg), `a change on the page is the block's change: ${p.kg} not in ${[...changes]}`)
+    } else {
+      assert.ok(storedKg.has(p.kg), `a reading on the page is a stored reading: ${p.kg}`)
+      assert.equal(p.lb, kgToLbsNum(Number(p.kg)).toFixed(1), `${p.kg} kg carries its pounds at 0.1 beside it`)
+    }
+  }
+  return text
+}
+
+function smallCatWeighIns(): ReportWeightCheckInput[] {
+  // 4.3 lb twice then 4.1 lb twice: stored 1.95 and 1.86 kg, a 4.6% loss that 1 dp printed as steady.
+  return [
+    { eventId: 'sc-1', weightKg: lbsToKg(4.3), occurredAt: at('2026-04-20'), source: 'home_scale' },
+    { eventId: 'sc-2', weightKg: lbsToKg(4.3), occurredAt: at('2026-05-04'), source: 'home_scale' },
+    { eventId: 'sc-3', weightKg: lbsToKg(4.1), occurredAt: at('2026-06-15'), source: 'home_scale' },
+    { eventId: 'sc-4', weightKg: lbsToKg(4.1), occurredAt: at('2026-06-29'), source: 'home_scale' },
+  ]
+}
+
+Deno.test('CUL-2326 — every kg on the page is 2 dp, carries its lb, and matches the Weight block (flag on and off)', () => {
+  const w = smallCatWeighIns()
+  assert.deepEqual(w.map((r) => r.weightKg), [1.95, 1.95, 1.86, 1.86], 'the fixture is what a pound entry stores')
+  for (const engineFlags of [EN8, { on: [], readOk: true }] as ReportInput['engineFlags'][]) {
+    idSeq = 0
+    const snap = assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: w, weightHistory: w, engineFlags }))
+    const text = assertEveryKgMatchesTheBlock(snap, w.map((r) => r.weightKg))
+    assert.ok(!/\b1\.9 kg|\b1\.9 →/.test(text), 'the loss never reads as steady')
+    assert.ok(/latest weight 1\.86 kg \(4\.1 lb\) on Jun 29/.test(text), 'the signalment line: 2 dp with lb (CUL-2326 item 2)')
+    assert.ok(/1\.86 kg \(4\.1 lb\) on Jun 29, 2026 on a home scale(, a single reading)?, down from 1\.95 kg \(4\.3 lb\) on (Apr 20|May 4), 2026 on a home scale(, a single reading)? · -0\.09 kg \(-0\.2 lb\), about 5 ?% of body weight/.test(text), text.slice(text.indexOf('owner weigh-in') - 200, text.indexOf('owner weigh-in') + 500))
+    assert.ok(/-0\.09 kg/.test(text), 'the tile prints the change at 2 dp (CUL-2326 item 1)')
+  }
+})
+
+Deno.test('CUL-2326 — a 0.04 kg loss prints "-0.04 kg" on the tile, never "-0.0 kg"', () => {
+  idSeq = 0
+  const w: ReportWeightCheckInput[] = [
+    { eventId: 'z-1', weightKg: 1.9, occurredAt: at('2026-06-01'), source: 'home_scale' },
+    { eventId: 'z-2', weightKg: 1.86, occurredAt: at('2026-06-20'), source: 'home_scale' },
+  ]
+  const snap = assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: w }))
+  const html = renderReport(snap)
+  assert.ok(/-0\.04<small>&nbsp;kg<\/small>/.test(html), html.slice(html.indexOf('Weight since') - 200, html.indexOf('Weight since') + 200))
+  assert.ok(!/-0\.0<small>/.test(html), 'a real loss never reads as no change')
+  assert.ok(/&asymp;2% of body weight/.test(html), 'and its whole percent is stated, with no floor')
+  assertEveryKgMatchesTheBlock(snap, [1.9, 1.86])
+})
+
+Deno.test('CUL-2286 — a kitten that grew then fell reads as a loss from its highest, never a gain from its earliest', () => {
+  // Weight lane attack 10b: 1.0 → 2.0 → 1.7 kg. First-to-last read +0.70 kg; the story reads
+  // the latest against the highest before it: -0.30 kg, 15%.
+  idSeq = 0
+  const w: ReportWeightCheckInput[] = [
+    { eventId: 'k-1', weightKg: 1.0, occurredAt: at('2026-04-10'), source: 'home_scale' },
+    { eventId: 'k-2', weightKg: 2.0, occurredAt: at('2026-05-20'), source: 'clinic' },
+    { eventId: 'k-3', weightKg: 1.7, occurredAt: at('2026-06-25'), source: 'clinic' },
+  ]
+  const input = baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: w })
+  input.pet.dateOfBirth = '2026-01-15'
+  const snap = assembleReport(input)
+  assert.equal(snap.weight.change!.highBefore!.kg, 2.0)
+  assert.equal(snap.weight.change!.deltaKg, -0.3)
+  assert.equal(snap.weight.change!.pct, 15)
+  const text = readAs(renderReport(snap))
+  assert.ok(/1\.70 kg \(3\.7 lb\) on Jun 25, 2026 at the vet, down from 2\.00 kg \(4\.4 lb\) on May 20, 2026 at the vet · -0\.30 kg \(-0\.7 lb\), about 15 ?% of body weight/.test(text), text.slice(text.indexOf('owner weigh-in') - 100, text.indexOf('owner weigh-in') + 500))
+  assert.ok(!/\+0\.70/.test(text), 'never the first-to-last gain')
+})
+
+Deno.test('CUL-2286 — an estimate is never counted as a change end', () => {
+  idSeq = 0
+  const w: ReportWeightCheckInput[] = [
+    { eventId: 'e-1', weightKg: 4.4, occurredAt: at('2026-05-01'), source: 'home_scale' },
+    { eventId: 'e-2', weightKg: 3.5, occurredAt: at('2026-06-28'), source: 'estimate' },
+  ]
+  const snap = assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: w }))
+  assert.equal(snap.weight.change!.latest.kg, 4.4)
+  assert.equal(snap.weight.change!.highBefore, null, 'one counted reading: no change to state')
+  assert.ok(!/of body weight/.test(readAs(renderReport(snap))), 'no change is invented from the estimate')
+})
+
+Deno.test('CUL-2286 — a reading after a past window\'s end is not the window\'s change', () => {
+  // The story's own 10-minute future slack must not pull a later reading in, and a window that
+  // ends in the past reads the change as of its end (the same cut `weightLaneFor` makes).
+  idSeq = 0
+  const w: ReportWeightCheckInput[] = [
+    { eventId: 'p-1', weightKg: 5.0, occurredAt: at('2026-04-10'), source: 'clinic' },
+    { eventId: 'p-2', weightKg: 4.8, occurredAt: at('2026-05-10'), source: 'clinic' },
+    { eventId: 'p-3', weightKg: 4.0, occurredAt: at('2026-06-30'), source: 'clinic' },
+  ]
+  const nowMs = Date.parse('2026-05-31T23:59:00Z')
+  const change = weightChangeOf(w, new Date(nowMs).toISOString(), '2019-04-01', TZ)
+  assert.equal(change!.latest.kg, 4.8)
+  assert.equal(change!.highBefore!.kg, 5.0)
+})
+
+Deno.test('CUL-2286 — without the weight flag, no weight line enters the safety band (BRK-13)', () => {
+  idSeq = 0
+  const w = losingWeighIns()
+  const snap = assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: w, weightHistory: w }))
+  assert.ok(!snap.safetyFlags.some((f) => f.kind === 'weight_loss'), 'the key is off: no flag')
+  const text = readAs(renderReport(snap))
+  const bandStart = text.indexOf('Safety — flags for review')
+  const band = bandStart === -1 ? '' : text.slice(bandStart, text.indexOf('At a glance'))
+  assert.ok(!/Weight/.test(band), `the band carries no weight line: ${band}`)
+  assert.ok(/of body weight/.test(text), 'the change still prints, in the block and the tile')
+})
+
+Deno.test('CUL-2286 — an owner estimate is listed, never the latest weigh-in on the tile or the signalment (adversarial pass 1)', () => {
+  // Confirmed 5.00/4.98 kg in Feb and 4.00/4.02 kg in Mar, then an estimate of 5.00 kg on Jun 28.
+  idSeq = 0
+  const w: ReportWeightCheckInput[] = [
+    { eventId: 'x-1', weightKg: 5.0, occurredAt: at('2026-02-01'), source: 'home_scale' },
+    { eventId: 'x-2', weightKg: 4.98, occurredAt: at('2026-02-08'), source: 'home_scale' },
+    { eventId: 'x-3', weightKg: 4.0, occurredAt: at('2026-03-01'), source: 'home_scale' },
+    { eventId: 'x-4', weightKg: 4.02, occurredAt: at('2026-03-08'), source: 'home_scale' },
+    { eventId: 'x-5', weightKg: 5.0, occurredAt: at('2026-06-28'), source: 'estimate' },
+  ]
+  const snap = assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: w, weightHistory: w }))
+  assert.equal(snap.signalment.latestWeight!.kg, 4.02, 'the signalment names the latest scale reading')
+  const text = readAs(renderReport(snap))
+  assert.ok(!/Latest weigh-in \(11\.0 lb\)/.test(text), 'the estimate is never the tile\'s latest weigh-in')
+  assert.ok(/latest weight 4\.02 kg \(8\.9 lb\) on Mar 8/.test(text), text.slice(text.indexOf('latest weight'), text.indexOf('latest weight') + 80))
+  assert.ok(/Owner estimate, not a scale reading and not counted above: 5\.00 kg \(11\.0 lb\) on Jun 28, 2026\./.test(text), 'listed, never counted')
+})
+
+Deno.test('CUL-2286 — an estimate saved 30 s after a scale reading never swallows it (adversarial pass 2)', () => {
+  idSeq = 0
+  const w: ReportWeightCheckInput[] = [
+    { eventId: 'q-1', weightKg: 5.0, occurredAt: at('2026-05-01'), source: 'home_scale' },
+    { eventId: 'q-2', weightKg: 5.0, occurredAt: at('2026-05-05'), source: 'home_scale' },
+    { eventId: 'q-3', weightKg: 4.1, occurredAt: at('2026-06-28', '14:00:00'), source: 'home_scale' },
+    { eventId: 'q-4', weightKg: 4.5, occurredAt: at('2026-06-28', '14:00:30'), source: 'estimate' },
+  ]
+  const snap = assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: w, weightHistory: w }))
+  assert.equal(snap.weight.change!.latest.kg, 4.1, 'the 4.10 kg scale reading survives')
+  assert.equal(snap.weight.change!.deltaKg, -0.9)
+  assert.equal(snap.signalment.latestWeight!.kg, 4.1)
+  assert.deepEqual(snap.weight.notCounted.map((e) => e.kg), [4.5], 'and the estimate is still listed')
+  const text = readAs(renderReport(snap))
+  assert.ok(!/no change/.test(text), 'never "no change" over an 18% loss')
+  assert.ok(/-0\.90 kg/.test(text))
+})
+
+Deno.test('CUL-2286 — a partial weigh-in pull never carries the noise caveat (adversarial pass 2)', () => {
+  // The newest-first cut lost January's 5.00 kg highs, so the story over the remainder reads a
+  // 14% loss as 4.50 → 4.30, single, inside the band. With the engine key off nothing flags the cut.
+  idSeq = 0
+  const w: ReportWeightCheckInput[] = [
+    { eventId: 'pp-3', weightKg: 4.5, occurredAt: at('2026-05-01'), source: 'home_scale' },
+    { eventId: 'pp-4', weightKg: 4.3, occurredAt: at('2026-06-28'), source: 'home_scale' },
+  ]
+  const make = (incompletePulls: string[]) => {
+    idSeq = 0
+    return assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: w, weightHistory: w, incompletePulls }))
+  }
+  const full = make([])
+  assert.equal(full.weight.change!.withinNoise, true, 'the counterexample is live: the remainder reads within_noise')
+  assert.ok(/moves about that much on its own/.test(readAs(renderReport(full))), 'non-vacuous: the caveat shows on a complete record')
+  const cut = readAs(renderReport(make(['weight_checks'])))
+  assert.ok(!/moves about that much on its own/.test(cut), 'never over a record that did not load in full')
+  assert.ok(!/inside a home scale/.test(cut))
+})
+
+// ── CUL-2480 instance 3: partial doses outside the window still count ───────────────────────────
+
+Deno.test('CUL-2480 — a course whose partial doses all fall before the window still says how many were partial', () => {
+  const rec = lateConfiguredCourse()
+  // The four doses of Jul 17–18 were partial; the window (Jul 25 – Aug 4) holds none.
+  const lifetimeDoses = rec.lifetimeDoses.map((d, i) => (i < 4 ? { ...d, adherence: 'partial' } : d))
+  const snap = assembleReport(
+    baseInput({
+      now: MED_NOW,
+      ...rec,
+      lifetimeDoses,
+      doses: lifetimeDoses,
+      requestedWindow: { startDate: '2026-07-25', endDate: '2026-08-04' },
+    }),
+  )
+  const otic = snap.medications.find((m) => m.drugName === 'Motozol')!
+  assert.equal(otic.partialDoses, 0, 'the window holds no partial dose')
+  assert.equal(otic.lifetimePartialDoses, 4, 'the whole record does')
+  const entry = snap.medicationHistory!.entries.find((e) => e.drugName === 'Motozol')!
+  assert.equal(entry.partialDoses, 4)
+  const html = renderReport(snap).replace(/<[^>]+>/g, '')
+  assert.ok(/administered across the whole course, 4 of them partial/.test(html), 'page 1')
+  assert.ok(/28 of 28 \(4 partial\)/.test(html), 'the lifetime table')
+})
+
+// ── CUL-2512 — a food first logged in the window is a change wherever changes are listed ──
+
+Deno.test('CUL-2512 — a food first logged mid-window reaches the markers, the legend and "Reading the trend"', () => {
+  idSeq = 0
+  const events = [
+    ...dayKeys('2026-03-20', '2026-07-01').map((d) => mealEvent(d, { label: 'House Kibble' })),
+    ...['2026-06-10', '2026-06-11', '2026-06-14'].map((d) => mealEvent(d, { label: 'Chicken Treat', foodType: 'treat', format: 'treat', protein: 'chicken' })),
+    ...['2026-05-02', '2026-06-12', '2026-06-15', '2026-06-20'].map((d) => makeEvent({ type: 'vomit', occurredAt: at(d, '09:00:00') })),
+  ]
+  const snap = assembleReport(baseInput({ events }))
+  assert.deepEqual(
+    snap.windowNewFoods?.map((c) => ({ kind: c.kind, label: c.label, startDate: c.startDate, fedDays: c.fedDays, ongoing: c.ongoing, endInWindow: c.endInWindow })),
+    [{ kind: 'new_food', label: 'Chicken Treat (Treat)', startDate: '2026-06-10', fedDays: 3, ongoing: false, endInWindow: null }],
+  )
+  assert.ok(snap.windowNewFoods![0].bucketIndex !== null, 'it draws a marker')
+  // Additive: the builder's interventions are unchanged, so a consumer drawing them as spans is not.
+  assert.ok(!snap.concurrentChanges.some((c) => c.kind === 'new_food'))
+  const html = renderReport(snap)
+  assert.ok(html.includes('<b>One change overlaps this window:</b>'), 'the trend note counts it')
+  assert.ok(
+    html.includes('Chicken Treat (Treat) (a food first logged in this window) (first logged Jun 10, none earlier in the record this report read; logged as fed on <span class="num">3</span> days in this window)'),
+    html.slice(html.indexOf('Reading the trend'), html.indexOf('Reading the trend') + 600),
+  )
+  assert.ok(html.includes('the food Chicken Treat (Treat), first logged in this window, from Jun 10'), 'the marker legend names it')
+  assert.ok(html.includes('new food'), 'the chart marker carries its face')
+})
+
+Deno.test('CUL-2512 — a record that starts at the window edge does not call its foods new', () => {
+  idSeq = 0
+  // Logging begins Jun 1; every food is first logged within NEW_FOOD_MIN_PRIOR_DAYS of the first meal.
+  const events = [
+    ...dayKeys('2026-06-01', '2026-07-01').map((d) => mealEvent(d, { label: 'House Kibble' })),
+    mealEvent('2026-06-03', { label: 'Chicken Treat', foodType: 'treat', format: 'treat' }),
+  ]
+  assert.deepEqual(assembleReport(baseInput({ events })).windowNewFoods, [])
+  // And a food fed before the window is not new inside it.
+  const before = [
+    ...dayKeys('2026-03-20', '2026-07-01').map((d) => mealEvent(d, { label: 'House Kibble' })),
+    mealEvent('2026-03-25', { label: 'Chicken Treat', foodType: 'treat', format: 'treat' }),
+    mealEvent('2026-06-10', { label: 'Chicken Treat', foodType: 'treat', format: 'treat' }),
+  ]
+  assert.deepEqual(assembleReport(baseInput({ events: before })).windowNewFoods, [])
+})
+
+Deno.test('CUL-2512 — a food fed alone and in a mixed bowl is one new food, not two', () => {
+  idSeq = 0
+  const events = [
+    ...dayKeys('2026-03-20', '2026-07-01').map((d) => mealEvent(d, { label: 'House Kibble' })),
+    mealEvent('2026-06-14', { label: 'Applaws', format: 'wet_canned' }),
+  ]
+  const bowl = mealEvent('2026-06-10', { label: 'House Kibble' })
+  bowl.meal = {
+    ...bowl.meal!,
+    foodItemId: null,
+    bowl: {
+      status: 'mix',
+      compositionKey: 'k',
+      compositionKeyWithRatio: 'k',
+      writtenAtMs: null,
+      components: [
+        { foodItemId: 'Applaws', snapshotLabel: 'Applaws', foodKey: 'applaws', foodType: 'meal', format: 'wet_canned', primaryProtein: null, brand: null, productName: 'Applaws', share: null, normalizedShare: null, shareSource: 'unknown', amountValue: null, amountUnit: null, proteins: [] } as never,
+        { foodItemId: 'House Kibble', snapshotLabel: 'House Kibble', foodKey: 'house kibble', foodType: 'meal', format: 'dry_kibble', primaryProtein: null, brand: null, productName: 'House Kibble', share: null, normalizedShare: null, shareSource: 'unknown', amountValue: null, amountUnit: null, proteins: [] } as never,
+      ],
+    },
+  }
+  events.push(bowl)
+  const foods = assembleReport(baseInput({ events })).windowNewFoods!
+  assert.deepEqual(foods.map((c) => [c.label, c.startDate, c.fedDays]), [['Applaws (Wet)', '2026-06-10', 2]])
+})
+
+Deno.test('CUL-2512 pass 1 — a permitted extra, or a past trial’s food, first fed in the window is new', () => {
+  idSeq = 0
+  const events = [
+    ...dayKeys('2026-03-20', '2026-07-01').map((d) => mealEvent(d, { label: 'House Kibble' })),
+    mealEvent('2026-06-10', { label: 'Chicken Jerky', foodType: 'treat', format: 'treat' }),
+  ]
+  const trial = (id: string, startedAt: string, endedAt: string | null) => ({
+    id, foodItemId: 'House Kibble', startedAt, targetDurationDays: 56, status: endedAt ? 'completed' : 'active', completedAt: endedAt, endedAt, vetName: null, foodLabel: 'House Kibble', primaryProtein: 'duck',
+    allowedFoods: [
+      { foodItemId: 'House Kibble', foodLabel: 'House Kibble', role: 'primary_diet' as const, allowedFrom: startedAt, allowedUntil: null, primaryProtein: 'duck', brand: null, productName: 'House Kibble', proteins: ['duck'], ingredientsNotes: null },
+      { foodItemId: 'Chicken Jerky', foodLabel: 'Chicken Jerky', role: 'permitted_treat' as const, allowedFrom: startedAt, allowedUntil: null, primaryProtein: 'chicken', brand: null, productName: 'Chicken Jerky', proteins: ['chicken'], ingredientsNotes: null },
+    ],
+  })
+  for (const t of [trial('past', '2026-01-02', '2026-02-20'), trial('now', '2026-04-01', null)]) {
+    const foods = assembleReport(baseInput({ events, dietTrials: [t] as never })).windowNewFoods!
+    assert.deepEqual(foods.map((c) => c.label), ['Chicken Jerky (Treat)'], t.id)
+  }
+})
+
+Deno.test('CUL-2512 pass 1 — a food with no id is one food fed alone or in a bowl', () => {
+  idSeq = 0
+  const plainMeal = mealEvent('2026-06-14', { label: 'Applaws', format: 'wet_canned' })
+  plainMeal.meal = { ...plainMeal.meal!, foodItemId: null }
+  const bowl = mealEvent('2026-06-10', { label: 'House Kibble' })
+  bowl.meal = {
+    ...bowl.meal!,
+    foodItemId: null,
+    bowl: {
+      status: 'mix', compositionKey: 'k', compositionKeyWithRatio: 'k', writtenAtMs: null,
+      components: [
+        { foodItemId: null, snapshotLabel: 'Applaws', foodKey: 'applaws', foodType: 'meal', format: 'wet_canned', primaryProtein: null, brand: null, productName: 'Applaws', share: null, normalizedShare: null, shareSource: 'unknown', amountValue: null, amountUnit: null, proteins: [] } as never,
+      ],
+    },
+  }
+  const events = [...dayKeys('2026-03-20', '2026-07-01').map((d) => mealEvent(d, { label: 'House Kibble' })), plainMeal, bowl]
+  assert.deepEqual(assembleReport(baseInput({ events })).windowNewFoods!.map((c) => [c.label, c.fedDays]), [['Applaws (Wet)', 2]])
+})
+
+// ── CUL-2529 instance 5 — partial doses joined to the dosed meal's intake ──────
+Deno.test('CUL-2529 — partial doses are joined to the meal each rode in, and the buckets partition them', () => {
+  idSeq = 0
+  const mealEv = (id: string, date: string, rating: 'picked' | 'all' | null): ReportEventInput =>
+    makeEvent({
+      id,
+      type: 'meal',
+      occurredAt: at(date, '08:00:00'),
+      meal: {
+        foodItemId: null,
+        intakeRating: rating,
+        quantity: null,
+        foodType: 'meal',
+        format: null,
+        primaryProtein: 'rabbit',
+        proteins: ['rabbit'],
+        ingredientsNotes: null,
+        brand: 'RC',
+        productName: 'Wet',
+      },
+    })
+  const dose = (eventId: string, date: string, adherence: string, paired: string | null) => ({
+    eventId,
+    occurredAt: at(date, '08:05:00'),
+    medicationId: 'reg-pred',
+    medicationItemId: 'mi-pred',
+    adherence,
+    doseAmount: '5 mg',
+    pairedEventId: paired,
+  })
+  const snap = assembleReport(
+    baseInput({
+      events: [mealEv('m1', '2026-06-20', 'picked'), mealEv('m2', '2026-06-21', null), mealEv('m3', '2026-06-22', null), mealEv('m4', '2026-06-23', 'all')],
+      medications: [
+        {
+          id: 'reg-pred',
+          medicationItemId: 'mi-pred',
+          drugName: 'Prednisolone',
+          doseAmount: '5 mg',
+          route: 'oral',
+          dosesPerDay: 1,
+          scheduleNotes: null,
+          indication: null,
+          prescribedBy: null,
+          startedAt: '2026-06-20',
+          targetDurationDays: null,
+          status: 'active',
+          endedAt: null,
+          isPrescription: true,
+          strength: '5 mg',
+        },
+      ],
+      medicationItems: [
+        { id: 'mi-pred', genericName: 'prednisolone', brandName: null, strength: '5 mg', route: 'oral', isPrescription: true, form: 'tablet' },
+      ],
+      doses: [
+        dose('d1', '2026-06-20', 'partial', 'm1'),
+        dose('d2', '2026-06-21', 'partial', 'm2'),
+        dose('d3', '2026-06-22', 'partial', 'm3'),
+        dose('d4', '2026-06-23', 'given', 'm4'), // given, not partial: never counted here
+        dose('d5', '2026-06-24', 'partial', null),
+        dose('d6', '2026-06-25', 'partial', 'gone'), // paired to an event the report did not read
+      ],
+    }),
+  )
+  const m = snap.medications.find((x) => x.drugName === 'Prednisolone')!
+  assert.deepEqual(m.partialDoseVehicles, {
+    partial: 5,
+    inMeal: 3,
+    rated: [{ rating: 'picked', n: 1 }],
+    unrated: 2,
+    pairedUnread: 1,
+    notPaired: 1,
+  })
+  const v = m.partialDoseVehicles!
+  assert.equal(v.inMeal + v.pairedUnread + v.notPaired, v.partial, 'the buckets partition the partial doses')
+  assert.equal(v.partial, m.lifetimePartialDoses, 'the same population as the partial count the row prints')
+})
+
+Deno.test('CUL-2529 — a course with no partial dose carries no vehicle fact (never a zero)', () => {
+  assert.equal(partialDoseVehiclesOf([], new Map()), null)
+})
+
+Deno.test('CUL-2529 adversarial 1 (QUIET) — a dose paired to the unrated twin of a refused re-log reads the cluster’s worst rating', () => {
+  idSeq = 0
+  const meal = (id: string, time: string, rating: 'refused' | null): ReportEventInput =>
+    makeEvent({
+      id,
+      type: 'meal',
+      occurredAt: at('2026-06-20', time),
+      meal: {
+        foodItemId: 'food-1',
+        intakeRating: rating,
+        quantity: null,
+        foodType: 'meal',
+        format: null,
+        primaryProtein: 'rabbit',
+        proteins: ['rabbit'],
+        ingredientsNotes: null,
+        brand: 'RC',
+        productName: 'Wet',
+      },
+    })
+  const snap = assembleReport(
+    baseInput({
+      events: [meal('m1a', '08:00:00', null), meal('m1b', '08:00:30', 'refused')],
+      medications: [
+        {
+          id: 'reg-pred',
+          medicationItemId: 'mi-pred',
+          drugName: 'Prednisolone',
+          doseAmount: '5 mg',
+          route: 'oral',
+          dosesPerDay: 1,
+          scheduleNotes: null,
+          indication: null,
+          prescribedBy: null,
+          startedAt: '2026-06-20',
+          targetDurationDays: null,
+          status: 'active',
+          endedAt: null,
+          isPrescription: true,
+          strength: '5 mg',
+        },
+      ],
+      medicationItems: [
+        { id: 'mi-pred', genericName: 'prednisolone', brandName: null, strength: '5 mg', route: 'oral', isPrescription: true, form: 'tablet' },
+      ],
+      doses: [
+        { eventId: 'd1', occurredAt: at('2026-06-20', '08:05:00'), medicationId: 'reg-pred', medicationItemId: 'mi-pred', adherence: 'partial', doseAmount: '5 mg', pairedEventId: 'm1a' },
+      ],
+    }),
+  )
+  const v = snap.medications.find((x) => x.drugName === 'Prednisolone')!.partialDoseVehicles!
+  assert.deepEqual(v.rated, [{ rating: 'refused', n: 1 }], 'the twin pair is one refused meal, never "not recorded"')
+  assert.equal(v.unrated, 0)
+})
+
+// ── CUL-2274 — the weight row never claims the owner was told what Home cannot show ────────────
+
+Deno.test('CUL-2274 — a current weight finding with no Home weight row reads as the app\'s check, never "The owner was told"', () => {
+  idSeq = 0
+  // The gate this test rests on: Home draws no weight_loss row until PR-37 (CUL-1414) flips it.
+  assert.equal(HOME_DRAWS_WEIGHT_ROW, false)
+  const weighIns = losingWeighIns()
+  const snap = assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: weighIns, weightHistory: weighIns, engineFlags: EN8 }))
+  const w = snap.safetyFlags.find((f) => f.kind === 'weight_loss')
+  assert.ok(w && w.kind === 'weight_loss' && w.asOf === 'now', JSON.stringify(snap.safetyFlags))
+  const html = renderReport(snap)
+  const p = readAs(html)
+  const row = p.slice(p.indexOf('Weight Weighed'), p.indexOf('Weight Weighed') + 600)
+  const ask = w.tier === 'firm' ? 'worth booking a vet visit' : 'worth raising with the vet'
+  // The row and its ask print unchanged; only the claim about the owner goes.
+  assert.ok(row.includes(`The app's weight check reads it as ${ask}.`), row)
+  assert.ok(!/owner was told/i.test(p.slice(p.indexOf('Weight Weighed'))), 'no weight sentence anywhere claims the owner was told')
+  assert.ok(!/The owner was told it is worth (booking a vet visit|raising with the vet)/.test(html))
+})
+
+// ── CUL-2715 — a refused trial's bottom line says how much was eaten, the weight, and what was fed ──
+
+function refusalCallout(snap: ReturnType<typeof assembleReport>): string {
+  const text = plainText(renderReport(snap))
+  const i = text.indexOf('Interpreting this record')
+  assert.ok(i >= 0, 'the callout rendered')
+  return text.slice(i, text.indexOf('Symptom frequency', i))
+}
+
+Deno.test('CUL-2715 — the CUL-1823 refusal box states the eaten grade, the missing weigh-in and the off-diet food', () => {
+  idSeq = 0
+  const box = refusalCallout(cul1823RefusalSnap())
+  // The refusal register leads, unchanged, with one clause added: the owner's grade.
+  assert.ok(box.includes('Not one rated feeding of the trial diet was finished (0 of 21 finished); the owner rated every one "ate some", so this record documents a refusal rather than an elimination'), box)
+  assert.ok(box.includes('No weigh-in is recorded, so any weight change during the refusal is unknown here.'), box)
+  assert.ok(box.includes('Also fed off the trial diet: 1 feeding of Hearth Chicken Jerky, carrying chicken, on May 10, 2026 (appendix C; a floor, not a total).'), box)
+  // Order: refusal, then the weight gap, then the off-diet fact.
+  assert.ok(box.indexOf('finished') < box.indexOf('No weigh-in') && box.indexOf('No weigh-in') < box.indexOf('Also fed'), box)
+})
+
+Deno.test('CUL-2813 — beside a refusal, a bowl naming a protein also says its other food was not read; a plain feeding never does', () => {
+  idSeq = 0
+  const snap = cul1823RefusalSnap()
+  const off = snap.trial!.exposures.items.filter((x) => x.classification.offDiet)
+  assert.equal(off.length, 1)
+  // A plain feeding with a named protein and no stored `panelWasRead` (a copy from before the field):
+  // it has proteins on file by construction, so nothing is said to be unread.
+  delete (off[0] as Partial<typeof off[0]>).panelWasRead
+  assert.ok(!refusalCallout(snap).includes('not read'), refusalCallout(snap))
+  // The same feeding as a bowl whose second off-diet food has no ingredients on file (the shape
+  // `mixedBowl.test.ts` builds through the pipeline): both halves print.
+  off[0].classification = { ...off[0].classification, components: [off[0].classification, off[0].classification] }
+  off[0].panelWasRead = false
+  const box = refusalCallout(snap)
+  assert.ok(
+    box.includes('Also fed off the trial diet: 1 feeding of Hearth Chicken Jerky, carrying chicken; a second food in the same bowl has no protein on file, on May 10, 2026 (appendix C; a floor, not a total).'),
+    box,
+  )
+})
+
+Deno.test('CUL-2813 — beside a refusal, a food named by one feeding\'s protein still counts its unread feedings', () => {
+  idSeq = 0
+  const snap = cul1823RefusalSnap()
+  const ex = snap.trial!.exposures
+  const off = ex.items.filter((x) => x.classification.offDiet)
+  // A second feeding under the same label with nothing on file (two library rows sharing a label).
+  ex.items.push({ ...structuredClone(off[0]), eventId: 'unread-twin', classification: { ...off[0].classification, antigens: [] }, panelWasRead: false })
+  ex.offDiet += 1
+  const box = refusalCallout(snap)
+  assert.ok(box.includes('2 feedings of Hearth Chicken Jerky, carrying chicken; ingredient list not read for 1 of these feedings,'), box)
+})
+
+Deno.test('CUL-2715 — mixed grades are listed, never collapsed to one word', () => {
+  idSeq = 0
+  const events = [
+    ...dailyMeals('2026-05-08', '2026-05-24', 'some'),
+    ...dailyMeals('2026-05-25', '2026-05-28', null).map((e) => ({ ...e, meal: { ...e.meal!, intakeRating: 'refused' } })),
+  ] as ReportEventInput[]
+  const snap = assembleReport(baseInput({
+    requestedWindow: { startDate: '2026-05-08', endDate: '2026-05-28' },
+    dietTrials: [cul1779Trial({ status: 'abandoned', stoppedReason: 'refused', endedAt: '2026-05-28' })],
+    events,
+  }))
+  const box = refusalCallout(snap)
+  assert.ok(/0 of 21 finished\); the owner rated them "ate some" × 17 · "refused" × 4 ,/.test(box), box)
+})
+
+Deno.test('CUL-2715 — a weigh-in during the trial: no missing-weight clause', () => {
+  idSeq = 0
+  const weighIns: ReportWeightCheckInput[] = [
+    { eventId: 'w-1', weightKg: 4.0, occurredAt: at('2026-05-09'), source: 'home_scale' },
+    { eventId: 'w-2', weightKg: 4.0, occurredAt: at('2026-05-20'), source: 'home_scale' },
+  ]
+  const snap = assembleReport(baseInput({
+    requestedWindow: { startDate: '2026-05-08', endDate: '2026-05-28' },
+    dietTrials: [cul1779Trial({ status: 'abandoned', stoppedReason: 'refused', endedAt: '2026-05-28' })],
+    events: dailyMeals('2026-05-08', '2026-05-28', 'some'),
+    weightChecks: weighIns,
+    weightHistory: weighIns,
+  }))
+  const box = refusalCallout(snap)
+  assert.ok(box.includes('the owner rated every one "ate some"'), box)
+  assert.ok(!/No weigh-in is recorded/.test(box), box)
+})
+
+Deno.test('CUL-2715 — the latest weigh-in predates the trial: the gap is stated with its date', () => {
+  idSeq = 0
+  const weighIns: ReportWeightCheckInput[] = [{ eventId: 'w-1', weightKg: 4.0, occurredAt: at('2026-04-20'), source: 'clinic' }]
+  const snap = assembleReport(baseInput({
+    requestedWindow: { startDate: '2026-05-08', endDate: '2026-05-28' },
+    dietTrials: [cul1779Trial({ status: 'abandoned', stoppedReason: 'refused', endedAt: '2026-05-28' })],
+    events: dailyMeals('2026-05-08', '2026-05-28', 'some'),
+    weightChecks: weighIns,
+    weightHistory: weighIns,
+  }))
+  const box = refusalCallout(snap)
+  assert.ok(box.includes('No weigh-in is recorded since the trial began (the latest is from Apr 20, 2026), so any weight change during the refusal is unknown here.'), box)
+})
+
+Deno.test('CUL-2715 adv — a rival food rated "ate it all" never lends its grades to the trial diet\'s total refusal', () => {
+  idSeq = 0
+  // The adversarial pass's counterexample: the trial diet logged with no food type (in the refusal
+  // fact, outside the meal rows) and refused 21 times, beside another meal food finished 21 times.
+  const trialDiet = dailyMeals('2026-05-08', '2026-05-28', null).map((e) => ({ ...e, meal: { ...e.meal!, foodType: null, intakeRating: 'refused' } }))
+  const rival = dailyMeals('2026-05-08', '2026-05-28', 'all').map((e) => ({ ...e, occurredAt: e.occurredAt.replace('T14:', 'T19:'), meal: { ...e.meal!, foodItemId: 'rival', primaryProtein: 'chicken', proteins: ['chicken'], ingredientsNotes: 'Chicken.' } }))
+  const snap = assembleReport(baseInput({
+    requestedWindow: { startDate: '2026-05-08', endDate: '2026-05-28' },
+    dietTrials: [cul1779Trial({ status: 'abandoned', stoppedReason: 'refused', endedAt: '2026-05-28' })],
+    events: [...trialDiet, ...rival] as ReportEventInput[],
+  }))
+  const box = refusalCallout(snap)
+  assert.ok(/Not one rated feeding of the trial diet was finished \(0 of \d+ finished\)/.test(box), box)
+  assert.ok(!/ate it all/.test(box), box)
+  // The grades named are the trial diet's own, or none.
+  assert.ok(!/the owner rated/.test(box) || /the owner rated every one "refused"/.test(box), box)
+})
+
+Deno.test('CUL-2715 adv — a trial that began before the window: a weigh-in inside the trial is never "before the trial began"', () => {
+  idSeq = 0
+  const weighIns: ReportWeightCheckInput[] = [{ eventId: 'w-1', weightKg: 4.0, occurredAt: at('2026-04-15'), source: 'clinic' }]
+  const snap = assembleReport(baseInput({
+    requestedWindow: { startDate: '2026-05-08', endDate: '2026-05-28' },
+    dietTrials: [cul1779Trial({ startedAt: '2026-04-01', status: 'abandoned', stoppedReason: 'refused', endedAt: '2026-05-28' })],
+    events: dailyMeals('2026-04-01', '2026-05-28', 'some'),
+    weightChecks: weighIns,
+    weightHistory: weighIns,
+  }))
+  const box = refusalCallout(snap)
+  assert.ok(/documents a refusal/.test(box), `non-vacuity: the refusal sentence rendered: ${box}`)
+  assert.ok(!/since the trial began/.test(box), box)
+})
+
+Deno.test('CUL-2715 adv 2 — a trial-diet treat logged before the first meal day is never graded beside the refusal', () => {
+  idSeq = 0
+  // Adversarial pass 2: a feeding outside the refusal fact's range (before the first logged meal day)
+  // must not lend its grade, even when the counts coincide.
+  const early = proteinMeal({ occurredAt: at('2026-05-08', '09:00:00'), foodItemId: 'f-trial', foodType: 'treat', format: 'treat', primaryProtein: 'duck', proteins: ['duck'], ingredientsNotes: 'Duck, duck meal, brewers rice.', extractionConfidence: { proteins: 0.9 }, intakeRating: 'some' })
+  const snap = assembleReport(baseInput({
+    requestedWindow: { startDate: '2026-05-08', endDate: '2026-05-28' },
+    dietTrials: [cul1779Trial({ status: 'abandoned', stoppedReason: 'refused', endedAt: '2026-05-28' })],
+    events: [
+      early,
+      ...dailyMeals('2026-05-10', '2026-05-28', null).map((e) => ({ ...e, meal: { ...e.meal!, intakeRating: 'refused' } })),
+    ] as ReportEventInput[],
+  }))
+  const grades = snap.trial?.trialDietIntakeGrades ?? []
+  assert.ok(!grades.some((g) => g.rating === 'some'), `the early treat is outside the fact's range: ${JSON.stringify(grades)}`)
+  const box = refusalCallout(snap)
+  assert.ok(!/ate some/.test(box), box)
+})
+
+// ── Visit summary PR-15 (CUL-3036): the S4 split in the report's own detection (CUL-3054) ──
+// The report runs its own detection, so it takes the Signal's rule on the same key: a course a
+// summary made with no dose logged builds no confounder window; every other section still reads
+// it. Flag off (or a dose pull that did not read to the end) is the shipped report.
+Deno.test('Visit summary PR-15 — a dose-less summary course builds no confounder window under engines_v3_visit_origin', () => {
+  const VO: EngineFlags = { on: ['engines_v3_visit_origin'], readOk: true }
+  const made = apoCourse({ visitOrigin: 'summary_made', endedAt: null, status: 'active' })
+  const windows = (over: Partial<ReportInput>) =>
+    (buildDetectionInput(baseInput({ medications: [made], lifetimeDoses: [], ...over }), resolveScope(baseInput()), [], new Set()).medicationWindows ?? [])
+      .filter((w) => w.activeFrom === made.startedAt).length
+
+  assert.equal(windows({}), 1, 'flag off: the course is a confounder, as shipped')
+  assert.equal(windows({ engineFlags: VO }), 0, 'flag on, no dose logged: no window')
+  assert.equal(windows({ engineFlags: VO, lifetimeDoses: [apoDose('2026-01-03', 'given')] }), 1, 'a dose logged, at any date: a confounder again')
+  assert.equal(windows({ engineFlags: VO, lifetimeDoses: [apoDose('2026-06-12', 'partial')] }), 1, 'a partial dose credits the course')
+  assert.equal(windows({ engineFlags: VO, lifetimeDoses: [apoDose('2026-06-12', 'missed'), apoDose('2026-06-13', 'refused')] }), 0, 'missed and refused are no evidence it was given')
+  assert.equal(windows({ engineFlags: VO, lifetimeDoses: [apoDose('2026-06-12', 'given', { regimen: null })] }), 0, 'a loose dose credits no course')
+  assert.equal(windows({ engineFlags: VO, incompletePulls: ['medication_administrations'] }), 1, 'a dose pull short of the end excludes nothing')
+  assert.equal(windows({ engineFlags: VO, lifetimeDoses: undefined }), 1, 'no dose history handed in excludes nothing')
+  assert.equal(
+    windows({ engineFlags: VO, medications: [apoCourse({ visitOrigin: 'summary_added', endedAt: null, status: 'active' })] }),
+    1,
+    'a course added from a summary confounds as before',
+  )
+})
+
+Deno.test('Visit summary PR-15 — the excluded course still reaches the report\'s medication sections', () => {
+  const VO: EngineFlags = { on: ['engines_v3_visit_origin'], readOk: true }
+  const made = apoCourse({ visitOrigin: 'summary_made' })
+  const snap = assembleReport(baseInput({ medications: [made], lifetimeDoses: [], engineFlags: VO }))
+  assert.equal(snap.medications.some((m) => m.regimenId === made.id), true)
+  const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url))
+  assert.match(src, /'status, ended_at, vet_visit_id, visit_origin, medication_items\(is_prescription, strength\)'/)
 })

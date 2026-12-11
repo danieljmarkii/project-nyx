@@ -1,7 +1,15 @@
 import type { AppBowl } from './mealBowls';
 import * as SQLite from 'expo-sqlite';
+import { VISIT_FIELDS_ALL } from './visitFieldFlags';
 import { File } from 'expo-file-system';
 import { LOCAL_WIPE_TABLES } from './hydration';
+import {
+  INBOX_FOOD_ID_RE,
+  clearCatalogFlushSkips,
+  inboxKeepForCatalogFlush,
+  readInboxFoodRefs,
+  type InboxFoodRefs,
+} from './inboxFoodRefs';
 import {
   LIBRARY_FOODS_QUERY,
   ARCHIVED_FOODS_QUERY,
@@ -30,6 +38,7 @@ import {
 } from './localSchema';
 import { pendingStatusSql, quarantineCountSql, recordGapsForAskSql } from './syncQueue';
 import { uuid } from './utils';
+import { EventTimeMovedError, type EventTimeSnapshot } from './eventTimeEdit';
 import { clearTransientFiles } from './transientFiles';
 
 let db: SQLite.SQLiteDatabase | null = null;
@@ -37,8 +46,517 @@ let db: SQLite.SQLiteDatabase | null = null;
 export function getDb(): SQLite.SQLiteDatabase {
   if (!db) {
     db = SQLite.openDatabaseSync('nyx.db');
+    sealTransactionsAgainstWipe(db);
   }
   return db;
+}
+
+// ── The sign-out wipe's seal (CUL-2953) ──────────────────────────────────────────────────
+//
+// expo-sqlite's `withTransactionAsync` is BEGIN / task / COMMIT on the one shared connection
+// and is not exclusive: any statement issued on that connection while it is open runs INSIDE
+// it. So a sign-out wipe that ran while a transaction was open put its DELETEs in that
+// transaction, and a ROLLBACK (a statement in the task throwing, or the app killed before the
+// COMMIT) undid every delete the wipe had made, across all tables: the previous account's
+// record back on a phone that had "signed out". About twenty writers open one (the trial-food
+// pull, and every owner write that saves two rows together), so the seal lives HERE, on the
+// connection, where no caller can forget it:
+//
+//   - every transaction is counted while it is open;
+//   - the wipe waits for the open ones to commit or roll back before its first delete;
+//   - a transaction that starts while the wipe runs is held until the wipe has finished.
+//
+// The wipe's deletes then run in autocommit with no transaction open, so nothing can roll
+// them back and each table is durable the moment it is cleared.
+const openTransactions = new Set<Promise<void>>();
+let wipeInProgress: Promise<void> | null = null;
+
+/** How long the wipe waits for open transactions (PM ruling A, CUL-2953, 2026-12-01). A pull
+ *  stops within one statement of a sign-out and an owner write is two or three statements, so
+ *  a transaction still open after this is stuck, and a sign-out that never finishes would
+ *  leave the WHOLE record on the phone. Past it the wipe goes anyway, and says so; the stuck
+ *  transaction is rolled back first (`endAnyOpenTransaction`), or it could undo the wipe. */
+export const WIPE_TRANSACTION_WAIT_MS = 5000;
+
+function sealTransactionsAgainstWipe(database: SQLite.SQLiteDatabase): void {
+  // A test double without transactions has nothing to seal.
+  if (typeof database.withTransactionAsync !== 'function') return;
+  const runTransaction = database.withTransactionAsync.bind(database);
+  database.withTransactionAsync = async (task: () => Promise<void>): Promise<void> => {
+    // `wipeInProgress` never rejects. A loop, not one await: a second wipe may have begun.
+    while (wipeInProgress) await wipeInProgress;
+    // No await between the check above and the add below, so the wipe sees this one as open.
+    const run = runTransaction(task);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    openTransactions.add(settled);
+    void settled.then(() => openTransactions.delete(settled));
+    return run;
+  };
+}
+
+// ── A transaction that waits its turn (CUL-3057) ──────────────────────────────────────────
+//
+// A BEGIN issued while another transaction is open is refused, and expo-sqlite's
+// `withTransactionAsync` answers its own refused BEGIN with a ROLLBACK, which ends the OTHER
+// transaction: its earlier statements are undone, its later ones autocommit, its COMMIT
+// throws. So a writer that tries and falls back to riding the open transaction (the shape
+// `runOwingCheck` takes) has already rolled back whatever it collided with.
+//
+// This one never tries while a transaction is open. It waits for the open ones to settle and
+// then begins, with no await between its last check and the seal's wrapper counting it, so no
+// other transaction opened through `withTransactionAsync` can start in between. It is not
+// exclusive: a single statement on the connection still runs inside it, and a writer that
+// does not wait can still BEGIN into it and roll it back (the class this row did not fix).
+// Never call it from inside another transaction's task: it would wait on itself to the
+// ceiling and then throw.
+
+/** How long a waiting transaction gives the open ones. A pull's transaction and an owner
+ *  write are each a handful of statements, so past this one is stuck, and the owner hears
+ *  "Could not save" rather than waiting on a spinner. */
+export const OWN_TRANSACTION_WAIT_MS = 5000;
+
+/** Thrown when the connection stayed busy past `OWN_TRANSACTION_WAIT_MS`. Nothing was
+ *  written and nothing else was rolled back. */
+export class TransactionBusyError extends Error {
+  constructor(open: number, waitedMs: number) {
+    super(
+      open > 0
+        ? `[db] ${open} transaction(s) still open after ${waitedMs}ms: nothing was written`
+        : `[db] a sign-out wipe still running after ${waitedMs}ms: nothing was written`,
+    );
+    this.name = 'TransactionBusyError';
+  }
+}
+
+/** `withTransactionAsync`, begun only once no other transaction is open on the connection. */
+export async function withOwnTransactionAsync(
+  task: () => Promise<void>,
+  waitMs: number = OWN_TRANSACTION_WAIT_MS,
+): Promise<void> {
+  const database = getDb();
+  const deadline = Date.now() + waitMs;
+  while (wipeInProgress || openTransactions.size > 0) {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new TransactionBusyError(openTransactions.size, waitMs);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Neither promise rejects: `wipeInProgress` never does, and the set holds settled twins.
+    await Promise.race([
+      wipeInProgress ?? Promise.all([...openTransactions]),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, left);
+      }),
+    ]);
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  // No await from the check above to the seal's wrapper adding this one to the set.
+  return database.withTransactionAsync(task);
+}
+
+/** Resolves once no transaction is open on the connection, or the ceiling passes. */
+async function waitForOpenTransactions(): Promise<void> {
+  if (openTransactions.size === 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ceiling = new Promise<'ceiling'>((resolve) => {
+    timer = setTimeout(() => resolve('ceiling'), WIPE_TRANSACTION_WAIT_MS);
+  });
+  try {
+    while (openTransactions.size > 0) {
+      const outcome = await Promise.race([
+        Promise.all([...openTransactions]).then(() => 'settled' as const),
+        ceiling,
+      ]);
+      if (outcome === 'ceiling') {
+        console.warn(
+          `[wipe] ${openTransactions.size} transaction(s) still open after ${WIPE_TRANSACTION_WAIT_MS}ms: wiping anyway`,
+        );
+        return;
+      }
+    }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * Proves no transaction is open on the connection before the wipe deletes, and ends one that
+ * is. SQLite refuses a BEGIN inside a transaction, so a BEGIN that succeeds is the proof (it is
+ * committed at once, empty). One that is refused means a transaction outlived the wait above
+ * (ruling A's ceiling) or was opened around the gate; the wipe ROLLS IT BACK. Deleting inside
+ * it instead would read back as empty and still be undone later, by that transaction failing
+ * or by the next account's first BEGIN being refused and rolling back (rls-privacy-reviewer,
+ * CUL-2953). What is lost is an unfinished write of the account that is leaving.
+ */
+async function endAnyOpenTransaction(database: SQLite.SQLiteDatabase): Promise<void> {
+  try {
+    await database.execAsync('BEGIN');
+  } catch {
+    console.warn('[wipe] a transaction was still open on the connection: rolling it back');
+    try {
+      await database.execAsync('ROLLBACK');
+    } catch (e) {
+      console.warn('[wipe] could not roll the open transaction back:', e);
+    }
+    // Whatever was counted is over now; a later wipe must not wait the ceiling out again.
+    openTransactions.clear();
+    return;
+  }
+  try {
+    await database.execAsync('COMMIT');
+  } catch (e) {
+    console.warn('[wipe] could not close the probe transaction:', e);
+  }
+}
+
+/** Best-effort delete of one captured file. Never throws. */
+function deleteLocalFile(localUri: string | null): void {
+  if (!localUri) return; // hydrated rows carry '' — no local file to remove
+  try {
+    const file = new File(localUri);
+    // exists is a best-effort fast-path; delete() also throws if the file
+    // is already gone, and the catch handles either way.
+    if (file.exists) file.delete();
+  } catch {
+    // File already gone / not a managed path (e.g. content:// URI) — nothing to clean up.
+  }
+}
+
+/** The wipe could not read every table back as empty. Carries table NAMES only, never a row. */
+export class LocalWipeUnconfirmedError extends Error {
+  readonly tables: readonly string[];
+  constructor(tables: readonly string[]) {
+    super(`local wipe unconfirmed: ${tables.join(', ')}`);
+    this.name = 'LocalWipeUnconfirmedError';
+    this.tables = tables;
+  }
+}
+
+/** Delete passes before the wipe gives up confirming (the first, then two more). */
+const WIPE_MAX_PASSES = 3;
+
+/** The tables that do not read back as empty. A table that cannot be read is not confirmed. */
+async function tablesStillHoldingRows(
+  database: SQLite.SQLiteDatabase,
+  tables: readonly string[],
+): Promise<string[]> {
+  const held: string[] = [];
+  for (const table of tables) {
+    try {
+      const row = await database.getFirstAsync<{ held: number }>(
+        `SELECT EXISTS (SELECT 1 FROM ${table}) AS held`,
+      );
+      if (!row || row.held !== 0) held.push(table);
+    } catch (e) {
+      console.warn(`[wipe] could not read ${table} back:`, e);
+      held.push(table);
+    }
+  }
+  return held;
+}
+
+/**
+ * CUL-2843 (PM ruling A): the only writers of `vet_visits.channel_dirty` / `deleted_dirty`, the
+ * local "this phone changed it" flags the visit push reads (lib/sync.ts `visitPushColumns`).
+ * Triggers rather than each writer remembering, so the visit delete (CUL-2826) is covered the day
+ * its writer lands. Each fires only on an OWNER write, one that queues the row: hydrate and its
+ * fill write a synced row, so a pulled value is never mistaken for this phone's change. A new row
+ * is wholly this phone's. An update counts only when the value actually moved (IS NOT, null-safe),
+ * so a notes edit that re-saves the same channel claims nothing. The time is compared as an
+ * INSTANT (C-40): a pulled `+00:00` re-saved by the Edit sheet as `.000Z` is the same time, and
+ * the text compare marked it changed, so a stale phone sent its old channel (adversarial pass 1).
+ * Text that is not an instant falls back to the text compare, so it counts as changed (louder). Here, not in lib/localSchema.ts,
+ * because that module sits in Home's import closure (guards/homeWrites) and this is the write
+ * layer. Installed by `installVisitDirtyFlags` (below), never executed bare. `IF NOT EXISTS` never
+ * replaces a body: a later change to a condition must DROP the old trigger first.
+ */
+export const VET_VISIT_DIRTY_TRIGGERS_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_dirty_insert
+    AFTER INSERT ON vet_visits
+    WHEN NEW.synced = 0
+  BEGIN
+    UPDATE vet_visits SET channel_dirty = 1, deleted_dirty = 1 WHERE id = NEW.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_dirty_channel
+    AFTER UPDATE OF channel, contacted_at ON vet_visits
+    WHEN NEW.synced = 0
+      AND (OLD.channel IS NOT NEW.channel
+        OR julianday(OLD.contacted_at) IS NOT julianday(NEW.contacted_at)
+        OR (julianday(NEW.contacted_at) IS NULL AND OLD.contacted_at IS NOT NEW.contacted_at))
+  BEGIN
+    UPDATE vet_visits SET channel_dirty = 1 WHERE id = NEW.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_dirty_deleted
+    AFTER UPDATE OF deleted_at ON vet_visits
+    WHEN NEW.synced = 0
+      AND OLD.deleted_at IS NOT NEW.deleted_at
+  BEGIN
+    UPDATE vet_visits SET deleted_dirty = 1 WHERE id = NEW.id;
+  END;
+`;
+
+/**
+ * CUL-2985: the CUL-2843 install's last statement, a trigger that never fires, whose presence says
+ * "the three flag triggers exist AND every row queued before them is marked". The recheck's
+ * marker (`VET_VISIT_RECHECK_READY_SQL`) for these flags: the install used to mark and then create
+ * the triggers, unawaited at launch on the app's one connection, so an owner correction landing
+ * between the two was neither marked nor caught by a trigger, and the drain trusted its 0.
+ */
+export const VET_VISIT_DIRTY_READY_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_dirty_ready
+    AFTER DELETE ON vet_visits
+    WHEN 0
+  BEGIN
+    SELECT 1;
+  END;
+`;
+
+/**
+ * CUL-2843 / CUL-2985: the channel and delete flags' triggers by name, the ready marker last; the
+ * push trusts the flags only while all four exist (lib/sync.ts visitDirtyFlagsLive reads this list).
+ */
+export const VET_VISIT_DIRTY_TRIGGERS = [
+  'trg_vet_visits_dirty_insert',
+  'trg_vet_visits_dirty_channel',
+  'trg_vet_visits_dirty_deleted',
+  'trg_vet_visits_dirty_ready',
+] as const;
+
+/** The three that write the flags, without the marker: whether this phone was ever covered. */
+const VET_VISIT_DIRTY_FLAG_TRIGGERS = VET_VISIT_DIRTY_TRIGGERS.slice(0, 3);
+
+/**
+ * CUL-2843: install the visit flags' triggers, once, after the column upgrades. Only when BOTH
+ * columns exist: SQLite resolves a trigger body when it fires, so a trigger over a column whose
+ * ALTER failed would break every visit write ("no such column"). Whatever fails here, the drain
+ * pushes whole rows until all four triggers are present (`visitDirtyFlagsLive`, lib/sync.ts), the
+ * push it replaced: a flag nothing writes must never read as "unchanged". Never throws: a failure
+ * here must not stop the app opening.
+ *
+ * CUL-2985, the recheck install's order: the flag triggers first, so an owner write from here on
+ * flags itself; then the mark, which covers every row queued before them; the ready marker last.
+ * Only a phone that never had ANY of the three flag triggers was never covered, so only it marks.
+ * A partial set re-creates the missing one, and a phone with all three gains only the marker,
+ * without re-claiming changes the triggers have been tracking (CUL-2843 adversarial pass 2):
+ * re-marking would send this phone's stale channel over another phone's newer correction
+ * (CUL-2985 adversarial pass 1). A write inside an older build's install gap is not recoverable
+ * here: nothing on the row tells it from a real 0.
+ */
+export async function installVisitDirtyFlags(database: SQLite.SQLiteDatabase): Promise<void> {
+  try {
+    const cols = await database.getAllAsync<{ name: string }>(
+      `SELECT name FROM pragma_table_info('vet_visits')`,
+    );
+    const names = new Set(cols.map((c) => c.name));
+    if (!names.has('channel_dirty') || !names.has('deleted_dirty')) {
+      console.warn('[initDb] vet_visits has no dirty-flag columns: visits push whole rows');
+      return;
+    }
+    const installed = await database.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sqlite_master
+        WHERE type = 'trigger' AND name IN (${VET_VISIT_DIRTY_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_DIRTY_TRIGGERS],
+    );
+    if ((installed?.n ?? 0) === VET_VISIT_DIRTY_TRIGGERS.length) return;
+    const flagTriggers = await database.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sqlite_master
+        WHERE type = 'trigger' AND name IN (${VET_VISIT_DIRTY_FLAG_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_DIRTY_FLAG_TRIGGERS],
+    );
+    const neverCovered = (flagTriggers?.n ?? 0) === 0;
+    await database.withTransactionAsync(async () => {
+      await database.execAsync(VET_VISIT_DIRTY_TRIGGERS_SQL);
+      if (neverCovered) {
+        await database.runAsync(
+          `UPDATE vet_visits SET channel_dirty = 1, deleted_dirty = 1
+            WHERE synced = 0`,
+        );
+      }
+      await database.execAsync(VET_VISIT_DIRTY_READY_SQL);
+    });
+  } catch (e) {
+    console.warn('[initDb] could not install the visit dirty flags (visits push whole rows):', e);
+  }
+}
+
+/**
+ * CUL-2944: the recheck's "this phone changed it" flag (`vet_visits.recheck_dirty`), written only
+ * here, on the same terms as the CUL-2843 flags above: an owner write that queues the row, a new
+ * row being wholly this phone's, and an update counting only when the date actually moved. The
+ * date is compared as an instant (C-40): the server's DATE `2026-12-13` and a re-saved
+ * `2026-12-13` are one day whatever the spelling; text that is not a date falls back to the text
+ * compare, so it counts as changed (louder). Its own triggers, not a fourth line in the CUL-2843
+ * set, so a phone that already has those is upgraded without re-creating them; installed by
+ * `installVisitRecheckFlag`, never executed bare. `IF NOT EXISTS` never replaces a body.
+ */
+export const VET_VISIT_RECHECK_TRIGGERS_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_recheck_insert
+    AFTER INSERT ON vet_visits
+    WHEN NEW.synced = 0
+  BEGIN
+    UPDATE vet_visits SET recheck_dirty = 1 WHERE id = NEW.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_recheck_update
+    AFTER UPDATE OF next_visit_at ON vet_visits
+    WHEN NEW.synced = 0
+      AND (julianday(OLD.next_visit_at) IS NOT julianday(NEW.next_visit_at)
+        OR (julianday(NEW.next_visit_at) IS NULL AND OLD.next_visit_at IS NOT NEW.next_visit_at))
+  BEGIN
+    UPDATE vet_visits SET recheck_dirty = 1 WHERE id = NEW.id;
+  END;
+`;
+
+/**
+ * CUL-2944 (adversarial pass 2): the install's last statement, a trigger that never fires, whose
+ * presence says "the flag triggers exist AND every row queued before them is marked". The drain
+ * reads it BEFORE it reads any rows: the install runs unawaited at launch on the drain's own
+ * connection, and a drain that judged the triggers live after reading rows (or between the CREATE
+ * and the mark) trusted a 0 nothing had written, and left an offline clear out of its push.
+ */
+export const VET_VISIT_RECHECK_READY_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_recheck_ready
+    AFTER DELETE ON vet_visits
+    WHEN 0
+  BEGIN
+    SELECT 1;
+  END;
+`;
+
+/**
+ * CUL-2944: the recheck triggers by name, the ready marker last; the push trusts the flag only
+ * while all three exist (lib/sync.ts visitRecheckFlagLive reads this list).
+ */
+export const VET_VISIT_RECHECK_TRIGGERS = [
+  'trg_vet_visits_recheck_insert',
+  'trg_vet_visits_recheck_update',
+  'trg_vet_visits_recheck_ready',
+] as const;
+
+/**
+ * CUL-2944: install the recheck flag's triggers, once, after the column upgrade. A phone missing
+ * either marks every row it still has queued (queued while nothing wrote the flag, so it sends the
+ * recheck as before), then creates them, in one transaction. Only when the column exists. Whatever fails, the drain keeps sending the
+ * recheck on every push (`visitRecheckFlagLive`, lib/sync.ts). Never throws.
+ */
+export async function installVisitRecheckFlag(database: SQLite.SQLiteDatabase): Promise<void> {
+  try {
+    const cols = await database.getAllAsync<{ name: string }>(
+      `SELECT name FROM pragma_table_info('vet_visits')`,
+    );
+    if (!cols.some((c) => c.name === 'recheck_dirty')) {
+      console.warn('[initDb] vet_visits has no recheck flag column: visits always send the recheck');
+      return;
+    }
+    const installed = await database.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sqlite_master
+        WHERE type = 'trigger' AND name IN (${VET_VISIT_RECHECK_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_RECHECK_TRIGGERS],
+    );
+    if ((installed?.n ?? 0) === VET_VISIT_RECHECK_TRIGGERS.length) return;
+    // Order (adversarial pass 2): the flag triggers first, so an owner write from here on flags
+    // itself; then the mark, which covers every row queued before them; the ready marker last.
+    await database.withTransactionAsync(async () => {
+      await database.execAsync(VET_VISIT_RECHECK_TRIGGERS_SQL);
+      // Every install marks the queued rows, a partial set included (adversarial pass 1): a clear
+      // made while the update trigger was missing wrote no flag, and re-creating the trigger
+      // without marking would let the next push leave that clear out. The cost is the louder
+      // one: a queued row may send this phone's own recheck once more.
+      await database.runAsync(
+        `UPDATE vet_visits SET recheck_dirty = 1
+          WHERE synced = 0`,
+      );
+      await database.execAsync(VET_VISIT_RECHECK_READY_SQL);
+    });
+  } catch (e) {
+    console.warn('[initDb] could not install the visit recheck flag (visits always send the recheck):', e);
+  }
+}
+
+/**
+ * CUL-2978: the field flag's writers, on the CUL-2944 terms: an owner write that queues the row,
+ * a new row being wholly this phone's, and an update setting only the bit of each value that
+ * actually moved (IS NOT, null-safe). The visit date is compared as a day (C-40): a pulled
+ * `2026-09-18` and a re-saved one are the same whatever the spelling, and text that is not a
+ * date falls back to the text compare, so it counts as changed (louder). `questions` compares
+ * as text, so a list re-serialised differently counts as changed (louder). Installed by
+ * `installVisitFieldsFlag`, never executed bare. `IF NOT EXISTS` never replaces a body.
+ */
+export const VET_VISIT_FIELDS_TRIGGERS_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_fields_insert
+    AFTER INSERT ON vet_visits
+    WHEN NEW.synced = 0
+  BEGIN
+    UPDATE vet_visits SET fields_dirty = 63 WHERE id = NEW.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_fields_update
+    AFTER UPDATE OF notes, clinic_name, vet_name, reason, visited_at, questions ON vet_visits
+    WHEN NEW.synced = 0
+  BEGIN
+    UPDATE vet_visits SET fields_dirty = fields_dirty
+      | (CASE WHEN OLD.notes IS NOT NEW.notes THEN 1 ELSE 0 END)
+      | (CASE WHEN OLD.clinic_name IS NOT NEW.clinic_name THEN 2 ELSE 0 END)
+      | (CASE WHEN OLD.vet_name IS NOT NEW.vet_name THEN 4 ELSE 0 END)
+      | (CASE WHEN OLD.reason IS NOT NEW.reason THEN 8 ELSE 0 END)
+      | (CASE WHEN julianday(OLD.visited_at) IS NOT julianday(NEW.visited_at)
+               OR (julianday(NEW.visited_at) IS NULL AND OLD.visited_at IS NOT NEW.visited_at)
+             THEN 16 ELSE 0 END)
+      | (CASE WHEN OLD.questions IS NOT NEW.questions THEN 32 ELSE 0 END)
+    WHERE id = NEW.id;
+  END;
+`;
+
+/** CUL-2978: the field flag install's ready marker, the recheck's shape (`VET_VISIT_RECHECK_READY_SQL`). */
+export const VET_VISIT_FIELDS_READY_SQL = `
+  CREATE TRIGGER IF NOT EXISTS trg_vet_visits_fields_ready
+    AFTER DELETE ON vet_visits
+    WHEN 0
+  BEGIN
+    SELECT 1;
+  END;
+`;
+
+/** CUL-2978: the field flag's triggers by name, the ready marker last (lib/sync.ts visitFieldsFlagLive). */
+export const VET_VISIT_FIELDS_TRIGGERS = [
+  'trg_vet_visits_fields_insert',
+  'trg_vet_visits_fields_update',
+  'trg_vet_visits_fields_ready',
+] as const;
+
+/**
+ * CUL-2978: install the field flag's triggers, in the recheck install's order: triggers, then
+ * every queued row marked all-dirty (it was queued under the whole-row push, so it sends what it
+ * was queued to send), then the ready marker. Only when `fields_dirty` AND `questions` exist: the
+ * update trigger names `questions`, and a trigger over a missing column breaks every visit write.
+ * Whatever fails, the drain sends every field (`visitFieldsFlagLive`, lib/sync.ts). Never throws.
+ */
+export async function installVisitFieldsFlag(database: SQLite.SQLiteDatabase): Promise<void> {
+  try {
+    const cols = await database.getAllAsync<{ name: string }>(
+      `SELECT name FROM pragma_table_info('vet_visits')`,
+    );
+    const names = new Set(cols.map((c) => c.name));
+    if (!names.has('fields_dirty') || !names.has('questions')) {
+      console.warn('[initDb] vet_visits has no field flag column: visits send every field');
+      return;
+    }
+    const installed = await database.getFirstAsync<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM sqlite_master
+        WHERE type = 'trigger' AND name IN (${VET_VISIT_FIELDS_TRIGGERS.map(() => '?').join(', ')})`,
+      [...VET_VISIT_FIELDS_TRIGGERS],
+    );
+    if ((installed?.n ?? 0) === VET_VISIT_FIELDS_TRIGGERS.length) return;
+    await database.withTransactionAsync(async () => {
+      await database.execAsync(VET_VISIT_FIELDS_TRIGGERS_SQL);
+      await database.runAsync(
+        `UPDATE vet_visits SET fields_dirty = ${VISIT_FIELDS_ALL}
+          WHERE synced = 0`,
+      );
+      await database.execAsync(VET_VISIT_FIELDS_READY_SQL);
+    });
+  } catch (e) {
+    console.warn('[initDb] could not install the visit field flag (visits send every field):', e);
+  }
 }
 
 // Local cache-schema version (SQLite's built-in PRAGMA user_version — unused
@@ -84,14 +602,56 @@ interface CacheFlushDb {
 // internal integer constant, safe to interpolate into the PRAGMA (which can't take
 // a bound parameter); Math.trunc is belt-and-braces against a non-integer reaching
 // the SQL.
+//
+// CUL-2542: `keepFoodIds` is the widget capture inbox's foods (lib/inboxFoodRefs.ts). A capture
+// waiting there is not a row yet, so the unsynced-row keep-set cannot see it, and a food named
+// only by it was deleted: the capture then deferred until it aged out. Only ids of the
+// extension's uuid shape reach the SQL (the PRAGMA's interpolation reasoning: execAsync takes
+// no bound parameters); anything else is left out, never quoted in.
+// Whether the flush below would run: the local cache-schema version lags the target.
+export async function catalogCacheFlushDue(
+  database: CacheFlushDb,
+  targetVersion: number = CACHE_SCHEMA_VERSION,
+): Promise<boolean> {
+  const row = await database.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+  return (row?.user_version ?? 0) < Math.trunc(targetVersion);
+}
+
+/**
+ * initDb's flush step: read the widget inbox only when a flush is due, skip while the inbox
+ * cannot be read whole (bounded, CUL-2572), and clear the skip ledger once the flush runs.
+ * Returns whether it flushed. `readRefs` is the inbox read, injectable for the test.
+ */
+export async function runCatalogCacheFlush(
+  database: CacheFlushDb,
+  readRefs: () => InboxFoodRefs = readInboxFoodRefs,
+  now: Date = new Date(),
+): Promise<boolean> {
+  if (!(await catalogCacheFlushDue(database))) return false;
+  const inboxFoods = await inboxKeepForCatalogFlush(readRefs(), CACHE_SCHEMA_VERSION, now);
+  if (inboxFoods === null) {
+    console.warn('[db] catalog cache flush skipped: widget inbox unreadable');
+    return false;
+  }
+  const flushed = await flushLegacyCatalogCachesIfNeeded(database, CACHE_SCHEMA_VERSION, inboxFoods);
+  if (flushed) await clearCatalogFlushSkips();
+  return flushed;
+}
+
 export async function flushLegacyCatalogCachesIfNeeded(
   database: CacheFlushDb,
   targetVersion: number = CACHE_SCHEMA_VERSION,
+  keepFoodIds: readonly string[] = [],
 ): Promise<boolean> {
   const target = Math.trunc(targetVersion);
   const row = await database.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const current = row?.user_version ?? 0;
   if (current >= target) return false;
+  // An IN list, never a UNION term per id: SQLite caps a compound SELECT at 500 terms, and a
+  // flush that throws on every launch never runs (rls-privacy-reviewer).
+  const inboxIds = keepFoodIds.filter((id) => INBOX_FOOD_ID_RE.test(id));
+  const inboxKeep =
+    inboxIds.length === 0 ? '' : `\n         AND id NOT IN (${inboxIds.map((id) => `'${id}'`).join(', ')})`;
   await database.execAsync(
     `DELETE FROM food_items_cache
        WHERE id NOT IN (
@@ -100,7 +660,7 @@ export async function flushLegacyCatalogCachesIfNeeded(
          SELECT food_item_id FROM meal_components WHERE synced = 0 AND food_item_id IS NOT NULL
          UNION
          SELECT food_item_id FROM feeding_arrangements WHERE synced = 0 AND food_item_id IS NOT NULL
-       );
+       )${inboxKeep};
      DELETE FROM medication_items_cache
        WHERE id NOT IN (
          SELECT medication_item_id FROM medications WHERE synced = 0 AND medication_item_id IS NOT NULL
@@ -197,6 +757,13 @@ export async function initDb(): Promise<void> {
     }
   }
 
+  // CUL-2843 — the visit dirty flags' triggers, and the one-time marking of rows queued before.
+  await installVisitDirtyFlags(database);
+  // CUL-2944 — the recheck's flag, the same way.
+  await installVisitRecheckFlag(database);
+  // CUL-2978 — the other fields' flag, the same way.
+  await installVisitFieldsFlag(database);
+
   // Backfill in its own try so it still runs if the ADD COLUMN above already
   // happened on a prior launch (a single try/catch would let a transient failure
   // between ADD and UPDATE leave pre-migration rows NULL forever — SQLite gives
@@ -233,8 +800,15 @@ export async function initDb(): Promise<void> {
   // here must not abort init (the caches self-heal — a stale foreign row is a
   // privacy/UX wart, not a crash; the next successful launch retries the flush
   // because user_version was never bumped).
+  //
+  // CUL-2542: the widget inbox's foods are kept too. An inbox that cannot be read whole skips
+  // the flush for this launch (user_version stays behind, so the next launch retries) rather
+  // than delete a food a capture it could not see is waiting on.
+  // CUL-2572: but not forever. Skips on five distinct days run it, keeping the inbox foods it
+  // could read (lib/inboxFoodRefs.ts). The inbox is read only when a flush is due, so no skip
+  // is counted while none is waiting.
   try {
-    await flushLegacyCatalogCachesIfNeeded(database);
+    await runCatalogCacheFlush(database);
   } catch (e) {
     console.warn('[db] catalog cache flush failed:', e);
   }
@@ -254,9 +828,38 @@ export async function initDb(): Promise<void> {
 // refreshFoodCache) so a different account starts from a clean view. Errors are
 // swallowed per-step — a wipe that half-fails must not block sign-out, and the
 // rows being gone is what actually gates data exposure.
+//
+// SEALED AND CONFIRMED (CUL-2953). The wipe takes the transaction gate above for its whole
+// run, and after its deletes it reads every table back: a table that still holds a row is
+// cleared again, and one that will not read back empty after WIPE_MAX_PASSES makes this throw
+// `LocalWipeUnconfirmedError`. `wipeLocalSession` logs a failed step and carries on, so a
+// sign-out is never blocked (PM ruling B, 2026-12-01); what changed is that an unconfirmed
+// wipe is no longer silent. The read-back is also what makes the wipe's ORDER irrelevant: a
+// write issued just before the sign-out used to land ahead of the deletes only because the
+// file reads below happen to come first. For files too: each file-bearing table's delete
+// returns the paths it removed.
 export async function clearLocalData(): Promise<void> {
   const database = getDb();
+  // Taken before the first await, so no transaction can open between here and the deletes.
+  let release: () => void = () => undefined;
+  const previousWipe = wipeInProgress;
+  const thisWipe = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  wipeInProgress = thisWipe;
+  try {
+    if (previousWipe) await previousWipe;
+    await waitForOpenTransactions();
+    await endAnyOpenTransaction(database);
+    await clearLocalDataSealed(database);
+  } finally {
+    if (wipeInProgress === thisWipe) wipeInProgress = null;
+    release();
+  }
+}
 
+async function clearLocalDataSealed(database: SQLite.SQLiteDatabase): Promise<void> {
+  let fileTables: string[] = [];
   // Delete the captured local image files referenced by attachment rows.
   try {
     // B-519 — THE FILE-BEARING TABLE SET IS DERIVED, NOT REMEMBERED.
@@ -278,7 +881,6 @@ export async function clearLocalData(): Promise<void> {
     // last resort for a device where the introspection query fails, and
     // syncQueue.test.ts pins it against the derivation so it cannot silently
     // diverge (a new file-bearing table breaks the build there).
-    let fileTables: string[] = [];
     try {
       const derived = await database.getAllAsync<{ table_name: string }>(LOCAL_URI_TABLES_SQL);
       fileTables = derived.map((t) => t.table_name);
@@ -293,17 +895,7 @@ export async function clearLocalData(): Promise<void> {
     const files = unionSql
       ? await database.getAllAsync<{ local_uri: string | null }>(unionSql)
       : [];
-    for (const f of files) {
-      if (!f.local_uri) continue; // hydrated rows carry '' — no local file to remove
-      try {
-        const file = new File(f.local_uri);
-        // exists is a best-effort fast-path; delete() also throws if the file
-        // is already gone, and the catch handles either way.
-        if (file.exists) file.delete();
-      } catch {
-        // File already gone / not a managed path (e.g. content:// URI) — nothing to clean up.
-      }
-    }
+    for (const f of files) deleteLocalFile(f.local_uri);
   } catch (e) {
     console.warn('[wipe] attachment file cleanup skipped:', e);
   }
@@ -323,13 +915,72 @@ export async function clearLocalData(): Promise<void> {
 
   // Clear the synced tables. FK-safe order (children first) so the deletes
   // never trip a foreign-key constraint regardless of cascade settings.
-  for (const table of LOCAL_WIPE_TABLES) {
+  // Foreign keys are OFF while the rows go, so a parent's delete never cascades. A photo row
+  // that landed after its own table's delete (a write in flight when the sign-out began) used
+  // to be removed by `DELETE FROM events` cascading, with its file left on disk and every
+  // table reading back empty; a row landing after its parent was gone was refused instead,
+  // its file already copied. Now the row stays, the read-back finds it, and the next pass
+  // deletes it WITH its file (rls-privacy-reviewer pass 2, CUL-2953). The pragma needs
+  // autocommit, which `endAnyOpenTransaction` has just proved, and it is per connection.
+  await setForeignKeys(database, false);
+  try {
+    await deleteRowsUntilConfirmed(database, fileTables);
+  } finally {
+    await setForeignKeys(database, true);
+  }
+}
+
+async function setForeignKeys(database: SQLite.SQLiteDatabase, on: boolean): Promise<void> {
+  const sql = `PRAGMA foreign_keys = ${on ? 'ON' : 'OFF'}`;
+  try {
+    await database.execAsync(sql);
+  } catch (e) {
+    console.warn(`[wipe] ${sql} failed:`, e);
+    if (!on) return;
+    // Left OFF, every later write on this connection would go unchecked: once more.
     try {
-      await database.execAsync(`DELETE FROM ${table}`);
-    } catch (e) {
-      console.warn(`[wipe] failed to clear ${table}:`, e);
+      await database.execAsync(sql);
+    } catch (again) {
+      console.warn(`[wipe] ${sql} failed twice; foreign keys stay off until the next launch:`, again);
     }
   }
+}
+
+async function deleteRowsUntilConfirmed(
+  database: SQLite.SQLiteDatabase,
+  fileTables: readonly string[],
+): Promise<void> {
+  let remaining: readonly string[] = LOCAL_WIPE_TABLES;
+  for (let pass = 1; pass <= WIPE_MAX_PASSES; pass++) {
+    for (const table of remaining) {
+      // A file-bearing table hands back the paths of the rows it deletes, in the one
+      // statement: a row that landed after the file walk above (a write in flight when the
+      // sign-out began) would otherwise lose its row here and keep its photo on disk, where
+      // nothing could find it again (the B-519 outcome; rls-privacy-reviewer, CUL-2953).
+      if (fileTables.includes(table)) {
+        try {
+          const late = await database.getAllAsync<{ local_uri: string | null }>(
+            `DELETE FROM ${table} RETURNING local_uri`,
+          );
+          for (const f of late) deleteLocalFile(f.local_uri);
+          continue;
+        } catch (e) {
+          console.warn(`[wipe] could not clear ${table} with its file paths, clearing rows only:`, e);
+        }
+      }
+      try {
+        await database.execAsync(`DELETE FROM ${table}`);
+      } catch (e) {
+        console.warn(`[wipe] failed to clear ${table}:`, e);
+      }
+    }
+    // Always the WHOLE set, not only what this pass deleted: a row that landed in a table
+    // already confirmed (a statement in flight when the sign-out began) is caught here.
+    remaining = await tablesStillHoldingRows(database, LOCAL_WIPE_TABLES);
+    if (remaining.length === 0) return;
+    console.warn(`[wipe] pass ${pass}: ${remaining.length} table(s) not empty: ${remaining.join(', ')}`);
+  }
+  throw new LocalWipeUnconfirmedError(remaining);
 }
 
 // B-054 §6 — is the local pet-data store empty? One of the cold-start wait's three
@@ -349,6 +1000,7 @@ export async function clearLocalData(): Promise<void> {
 // only visit show "Catching up…" as though it were a fresh install.
 export async function isLocalDataEmpty(): Promise<boolean> {
   const db = getDb();
+  // visit-read: anyContact — "is this phone empty", the cold-start gate; any row is data.
   const row = await db.getFirstAsync<{ total: number }>(
     `SELECT (SELECT COUNT(*) FROM events) + (SELECT COUNT(*) FROM vet_visits) AS total`,
   );
@@ -677,6 +1329,15 @@ export async function updateEvent(
     // it is — so inventing 'witnessed' for it moved a row in the falsely
     // reassuring direction, one edit at a time.
     confidence?: EventConfidenceUpdate;
+    // CUL-2772 — write only if the row's time fields are still the ones the caller
+    // read and judged. A hydrate upsert can land between a save's read and this
+    // statement, so a check made in JS is not a check on the row being written.
+    // With this key the condition rides in the UPDATE itself: zero rows change
+    // when any of the four moved, and that is thrown as `EventTimeMovedError`
+    // (thrown, not returned, so a caller's transaction rolls back with it). The
+    // rule about WHICH rows may be written stays with the caller; this only makes
+    // its answer hold. Omit it and the write is unconditional, as before.
+    ifTimeStill?: EventTimeSnapshot;
   },
   // Injected for tests (the cacheFlush.test.ts pattern); production passes nothing.
   database: Pick<SQLite.SQLiteDatabase, 'runAsync'> = getDb(),
@@ -708,7 +1369,28 @@ export async function updateEvent(
   // leaving it permanently stuck with no way out from inside the app.
   sets.push('updated_at = ?', 'synced = 0', 'sync_attempts = 0', 'sync_error = NULL');
   params.push(now, eventId);
-  await database.runAsync(`UPDATE events SET ${sets.join(', ')} WHERE id = ?`, params);
+  const guard = fields.ifTimeStill;
+  if (!guard) {
+    await database.runAsync(`UPDATE events SET ${sets.join(', ')} WHERE id = ?`, params);
+    return;
+  }
+  // `IS`, not `=`: a bound is NULL more often than not. Strings, not instants: this
+  // compares the row with itself as it was read a moment ago, so its spelling is
+  // the same one (C-40 is about values from two sources). `getEventTimeFields`
+  // reads a confidence outside the three values as null, so null matches those too.
+  const where = [
+    'id = ?',
+    'occurred_at IS ?',
+    'occurred_at_earliest IS ?',
+    'occurred_at_latest IS ?',
+    guard.confidence === null
+      ? "(occurred_at_confidence IS NULL OR occurred_at_confidence NOT IN ('witnessed', 'estimated', 'window'))"
+      : 'occurred_at_confidence IS ?',
+  ];
+  params.push(guard.occurredAt, guard.earliest, guard.latest);
+  if (guard.confidence !== null) params.push(guard.confidence);
+  const res = await database.runAsync(`UPDATE events SET ${sets.join(', ')} WHERE ${where.join(' AND ')}`, params);
+  if (res.changes === 0) throw new EventTimeMovedError(eventId);
 }
 
 // CUL-642 — whose pet is this event? Used by the shared reversal to re-arm that
@@ -756,22 +1438,34 @@ export async function getEventTimeFields(eventId: string): Promise<{
   confidence: 'witnessed' | 'estimated' | 'window' | null;
   earliest: string | null;
   latest: string | null;
+  /** The row's current occurred_at, so a save can tell a point it moves from one
+   *  a sync moved under it (CUL-2199). Absent on a missing row. */
+  occurredAt?: string | null;
+  /** The row's current provenance, read with the point so an untouched save hands
+   *  both back together (CUL-2772). Absent on a missing row. */
+  source?: 'manual' | 'exif' | 'now' | null;
 }> {
   const db = getDb();
   const row = await db.getFirstAsync<{
     occurred_at_confidence: string | null;
     occurred_at_earliest: string | null;
     occurred_at_latest: string | null;
+    occurred_at: string | null;
+    occurred_at_source: string | null;
   }>(
-    'SELECT occurred_at_confidence, occurred_at_earliest, occurred_at_latest FROM events WHERE id = ?',
+    'SELECT occurred_at_confidence, occurred_at_earliest, occurred_at_latest, occurred_at, occurred_at_source FROM events WHERE id = ?',
     [eventId],
   );
+  const s = row?.occurred_at_source;
   const c = row?.occurred_at_confidence;
   const confidence = c === 'witnessed' || c === 'estimated' || c === 'window' ? c : null;
   return {
     confidence,
     earliest: row?.occurred_at_earliest ?? null,
     latest: row?.occurred_at_latest ?? null,
+    occurredAt: row?.occurred_at ?? null,
+    // Narrowed as `getEventSource` narrows it; a missing row has none to hand back.
+    source: !row ? null : s === 'exif' || s === 'now' ? s : 'manual',
   };
 }
 
@@ -1125,16 +1819,26 @@ export async function getSyncStatus(): Promise<{
   oldestPendingAt: string | null;
   quarantinedCount: number;
 }> {
-  const db = getDb();
-  const pending = await db.getFirstAsync<{ count: number; oldest: string | null }>(
-    pendingStatusSql(),
+  const row = await getDb().getFirstAsync<{ count: number; oldest: string | null; quarantined: number }>(
+    syncStatusSql(),
   );
-  const quarantined = await db.getFirstAsync<{ count: number }>(quarantineCountSql());
   return {
-    pendingCount: pending?.count ?? 0,
-    oldestPendingAt: pending?.oldest ?? null,
-    quarantinedCount: quarantined?.count ?? 0,
+    pendingCount: row?.count ?? 0,
+    oldestPendingAt: row?.oldest ?? null,
+    quarantinedCount: row?.quarantined ?? 0,
   };
+}
+
+/** CUL-2489: the banner's pending and refused counts from ONE statement, so one SQLite snapshot.
+ *  Two reads let a drain that re-arms a refused child between them (refused → pending) make both
+ *  answer zero while the child is still on this phone (the CUL-2471 hazard `countRecordGaps`
+ *  closed for the report). Same two queries as before, joined as derived tables; the banner keeps
+ *  the oldest pending time it keys on, which `countRecordGaps` does not carry. */
+export function syncStatusSql(): string {
+  return (
+    'SELECT p.count AS count, p.oldest AS oldest, q.count AS quarantined FROM\n' +
+    `(${pendingStatusSql()}) AS p,\n(${quarantineCountSql()}) AS q`
+  );
 }
 
 /** Q14 (CUL-772) / CUL-2037: rows a Signal rebuild must treat as missing from the server, from

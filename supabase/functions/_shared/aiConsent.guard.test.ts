@@ -33,6 +33,23 @@ const REGISTERED: Record<string, string> = {
   'extract-medication-from-photo/index.ts': 'medication extraction: feature_disabled before the gate config, the counter and the download',
 }
 
+// Files gated by the vet report summary's gate (reportSummaryGate.ts), which requires BOTH the
+// ai_boundary yes this suite exists for and the report_summary yes (CUL-2304), reading the
+// consent table inside the shared gate rather than through `readAiBoundaryConsent`. Their chain
+// is pinned below instead: the verified uid → `runSummaryGate` → a ticket only an allowing gate
+// mints → the one send, which refuses without a ticket before any fetch (VR2-25, CUL-2305).
+const SUMMARY_GATED: Record<string, string> = {
+  'generate-report/aiLead/model.ts': 'the vet report AI lead: runSummaryGate (both scopes, both flags, pet, cap) → GateTicket → sendChecked',
+}
+
+// Files gated by the visit summary's own gate (CUL-3024, summarize-visit/gate.ts), which reads
+// BOTH the ai_boundary yes and the visit_summary yes (migration 129) in one read for the verified
+// uid, rather than through `readAiBoundaryConsent`. Its chain is pinned below: the verified uid →
+// readConsent → the entitlement → the cap → the one model call, in that order, in the handler.
+const VISIT_SUMMARY_GATED: Record<string, string> = {
+  'summarize-visit/model.ts': 'the visit summary: readConsent (both scopes) → entitlement → cap → callModel',
+}
+
 // The endpoint, the key, and the two headers every Anthropic request must carry: a URL or
 // a key name can be built out of pieces, the mandatory `anthropic-version` header and the
 // `x-api-key` header far less plausibly (rls-privacy-reviewer, proved by mutation).
@@ -49,7 +66,74 @@ Deno.test('consent guard — every file that reaches Anthropic is registered, an
     if (rel === '_shared/aiConsent.ts') continue // the reader itself names neither
     if (REACHES_ANTHROPIC.test(blankComments(await Deno.readTextFile(url)))) found.push(rel)
   }
-  assertEquals(found.sort(), Object.keys(REGISTERED).sort())
+  assertEquals(found.sort(), [...Object.keys(REGISTERED), ...Object.keys(SUMMARY_GATED), ...Object.keys(VISIT_SUMMARY_GATED)].sort())
+})
+
+Deno.test('consent guard — the visit summary: both scopes for the verified uid, before the cap and the one model call', async () => {
+  const gate = await read('summarize-visit/gate.ts')
+  assert(/\.from\('ai_consent'\)\.select\('scope, granted, copy_version'\)\s*\.eq\('user_id', uid\)\.in\('scope', \[AI_CONSENT_SCOPE, VISIT_SUMMARY_SCOPE\]\)/.test(gate), 'readConsent does not read both scopes for the uid it is given')
+  const index = await read('summarize-visit/index.ts')
+  const body = index.slice(index.indexOf('export function makeHandler('))
+  const verified = body.indexOf('uid = data.user.id')
+  const consent = body.indexOf('await readConsent(admin, uid)')
+  const entitled = body.indexOf("config.entitled !== true")
+  const cap = body.indexOf('await recordUsage(user, owned.petId, config.caps)')
+  const model = body.indexOf('await callModel(')
+  assert(body.indexOf('user.auth.getUser()') >= 0 && verified > body.indexOf('user.auth.getUser()'), 'the uid is not the verified one')
+  for (const [name, at] of [['consent', consent], ['entitlement', entitled], ['cap', cap], ['model', model]] as const) {
+    assert(at > 0, `${name} step not found in the handler`)
+  }
+  assert(verified < consent && consent < entitled && entitled < cap && cap < model, 'the summary gate is out of order')
+  assertEquals(body.split('callModel(').length - 1, 1, 'a second model call in the handler')
+  // The one fetch lives in model.ts and is reached only through callModel.
+  const model_ = await read('summarize-visit/model.ts')
+  assertEquals(model_.split('fetchWithTimeout(').length - 1, 1, 'a second fetch in model.ts')
+  for await (const url of sourceFiles(ROOT)) {
+    const rel = url.pathname.slice(ROOT.pathname.length)
+    if (rel.startsWith('summarize-visit/') && rel !== 'summarize-visit/model.ts' && rel !== 'summarize-visit/index.ts' && !rel.includes('testutil')) {
+      assert(!(await read(rel)).includes('callModel('), `${rel} calls the model`)
+    }
+  }
+})
+
+Deno.test('consent guard — the AI lead: no ticket, no fetch; a ticket only from an allowing gate', async () => {
+  const model = await read('generate-report/aiLead/model.ts')
+  const send = model.slice(model.indexOf('export async function sendChecked'))
+  const refuse = send.indexOf('if (ticket === null || !MINTED.has(ticket)) return')
+  assert(refuse > 0, 'sendChecked no longer refuses a missing ticket')
+  assert(refuse < send.indexOf('fetchWithTimeout('), 'sendChecked fetches before it checks the ticket')
+  assert(send.indexOf('assertSendable(role, body)') < send.indexOf('fetchWithTimeout('), 'sendChecked fetches before it checks the payload')
+  assert(/export function ticketFor\(gate: SummaryGate\): GateTicket \| null \{\s*return gate\.allow === true \? mint\(\) : null/.test(model), 'ticketFor mints on something other than an allowing gate')
+  assertEquals((model.match(/(?<!function )\bmint\(\)/g) ?? []).length, 1, 'a ticket minted somewhere other than ticketFor')
+  assertEquals(model.split('fetchWithTimeout(').length - 1, 1, 'a second fetch in model.ts')
+})
+
+Deno.test('consent guard — the AI lead: the one ticket comes from runSummaryGate, for the verified uid', async () => {
+  const minted: string[] = []
+  for await (const url of sourceFiles(ROOT)) {
+    const rel = url.pathname.slice(ROOT.pathname.length)
+    if (rel.endsWith('.test.ts') || rel === 'generate-report/aiLead/model.ts') continue
+    if (blankComments(await Deno.readTextFile(url)).includes('ticketFor(')) minted.push(rel)
+  }
+  assertEquals(minted, ['generate-report/aiLead/leadPipeline.ts'])
+  const pipeline = await read('generate-report/aiLead/leadPipeline.ts')
+  assert(/const gate = await io\.runGate\(true\)[\s\S]*?const ticket = ticketFor\(gate\)/.test(pipeline), 'the ticket is not minted from the spending gate')
+  assertEquals(pipeline.split('ticketFor(').length - 1, 1)
+  const run = await read('generate-report/aiLead/run.ts')
+  assert(/runGate: \(spend\) => runSummaryGate\(summaryGateIO\(admin, user, key\.uid, key\.petId\), key\.uid, \{ spend \}\)/.test(run), 'runGate is not the shared summary gate for the key\'s uid')
+  // The keep's gate (CUL-2575): the same reads, for the same verified key (rls-privacy-reviewer L1).
+  assert(/keepGate: \(\) => runKeepGate\(summaryGateIO\(admin, user, key\.uid, key\.petId\), key\.uid\)/.test(run), 'keepGate is not the shared keep gate for the key\'s uid')
+  const keepFn = (await read('generate-report/index.ts')).split('async function keepForPet(')[1] ?? ''
+  const keepBody = keepFn.slice(0, keepFn.indexOf('\n}\n'))
+  assert(/draftLeadIO\(adminClient, supabase, \{ reportId, petId, uid: user\.id \}\)/.test(keepBody), 'the keep\'s draft key uid is not the verified user.id')
+  assert(keepBody.indexOf('if (userErr || !user) return') >= 0 && keepBody.indexOf('if (userErr || !user) return') < keepBody.indexOf('draftLeadIO('), 'the keep uses the uid before it is verified')
+  const index = await read('generate-report/index.ts')
+  const fn = index.slice(index.indexOf('async function aiLeadForPet('))
+  const body = fn.slice(0, fn.indexOf('\n}\n'))
+  assert(/draftLeadIO\(adminClient, supabase, \{ reportId: req\.reportId, petId, uid: user\.id \}\)/.test(body), 'the draft key\'s uid is not the verified user.id')
+  const verified = body.indexOf('if (userErr || !user) return')
+  assert(body.indexOf('supabase.auth.getUser(') >= 0 && verified > body.indexOf('supabase.auth.getUser('), 'aiLeadForPet does not verify the uid')
+  assert(verified < body.indexOf('draftLeadIO('), 'the uid is used before it is verified')
 })
 
 Deno.test('consent guard — every registered file reads consent through the one reader, for the verified uid', async () => {
@@ -73,7 +157,7 @@ for (const rel of ['extract-food-from-photo/index.ts', 'extract-medication-from-
     assert(gate > 0, 'the declined branch is gone or no longer returns feature_disabled')
     assert(handler.indexOf('auth.getUser()') < gate, 'the gate runs before the uid is verified')
     for (const must of ['readGateConfig(', 'recordUsage(']) assert(handler.includes(must), `${must} left the handler: re-point this pin`)
-    for (const after of ['readGateConfig(', 'recordUsage(', 'fetchUsableImageBlob(', '.download(', 'runVisionCall(', 'fetchWithTimeout(']) {
+    for (const after of ['readGateConfig(', 'recordUsage(', 'fetchUsableImageBlob(', 'downloadLabel(', 'checkedDownload(', '.download(', 'runVisionCall(', 'fetchWithTimeout(']) {
       const at = handler.indexOf(after)
       if (at >= 0) assert(at > gate, `${after} runs before the consent gate`)
     }

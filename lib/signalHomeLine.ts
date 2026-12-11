@@ -23,10 +23,11 @@
 // The headline IS `signalTitle` — the screen's title — so the owner lands on the screen
 // they tapped, by name.
 
-import { careStateQuietsAsk } from './careState';
+import { DEFERENTIAL_ASK, FLOOR_ASK } from './incidentAskWords';
+import { bookedVisitCallBeforeAsk, bookedVisitOf, careStateQuietsAsk } from './careState';
 import type { SignalFinding } from './signal';
 import { countedHomeCount, isCountedFinding } from './signalCounts';
-import { callFromOtherRead, incidentCallNowDated, incidentRedFlagAsk, isCallOnlyFinding, laterCallTodayIsoOf, refusedThenVomitedOf, stripDayUTC, symptomWord } from './signalCopy';
+import { callFromOtherRead, incidentCallNowDated, incidentRedFlagAsk, intakeMeetsCatFloor, isCallOnlyFinding, laterCallTodayIsoOf, refusedThenVomitedOf, stripDayLocal, sustainedRefusalOf, symptomWord, UNKNOWN_INTAKE_COPY } from './signalCopy';
 import { riseKeptSentence } from './screenMasking';
 import { localCallDay } from './callNowDated';
 import type { SignalScreenModel } from './signalScreen';
@@ -61,10 +62,13 @@ function numWord(n: number): string {
  *   chronicity   firm "worth booking a vet visit" · else "worth a word with your vet"
  *   worsening    firm "worth booking a vet visit soon" · soft "worth keeping an eye on, and a
  *                word with your vet if it carries on" · standard "worth a word with your vet"
- *   intake       "worth keeping an eye on, and a word with your vet if it carries on" (both)
+ *   intake       "worth keeping an eye on, and a word with your vet if it carries on" (both);
+ *                an all-refused card or a sustained refusal for any species but a dog: the floor,
+ *                "call your vet today" (CUL-2593, CUL-2667); a dog's sustained refusal "worth a call
+ *                to your vet today"
  * The conditional asks keep their lead-in: cut to "a word with your vet if it carries on"
  * they read as a fragment with no verb (pm-feature-review).
- *   red flag     "worth a call to your vet"; a NEW-RULE call (Engines v3 PR-30a, CUL-1511) asks in
+ *   red flag     the floor, "call your vet today" (CUL-2675 (a)); a NEW-RULE call (Engines v3 PR-30a, CUL-1511) asks in
  *                the tier-word map's words, "call your vet now" / "call your vet today"; after
  *                its first day a call now is dated, "on Oct 3, the read said: call your vet now"
  *                (PR-30c, CUL-1739), when the caller hands the clock
@@ -81,13 +85,22 @@ export function signalHomeAsk(finding: SignalFinding, nowMs?: number): string | 
           ? 'worth keeping an eye on, and a word with your vet if it carries on'
           : 'worth a word with your vet';
     case 'intake_decline':
+      // CUL-2680 (D3: the predicate wins over the card type): a pet (not a dog) with no meal
+      // eaten well in 24 h, or an all-refused card (CUL-2593), says the floor on any trigger.
+      if (intakeMeetsCatFloor(finding, nowMs)) return FLOOR_ASK.inline;
       // I5 (PR-30s): its sentence ends on I4's tail, so its ask is that tail's words.
       if (finding.trigger === 'refused_then_vomited') return 'worth mentioning to your vet';
-      return 'worth keeping an eye on, and a word with your vet if it carries on';
+      // The sustained-refusal floor's sentence ends on a call today. CUL-2667 (D3, D4): for every
+      // species but a dog it meets the cat floor and says the floor's words; a dog's stays the
+      // deferential call today.
+      if (finding.trigger === 'sustained_refusal') return finding.species === 'dog' ? DEFERENTIAL_ASK.inline : FLOOR_ASK.inline;
+      if (finding.trigger === 'consecutive_low' || finding.trigger === 'refused_normal_food') return 'worth keeping an eye on, and a word with your vet if it carries on';
+      // CUL-2405: a trigger this build does not know asks at its most cautious.
+      return UNKNOWN_INTAKE_COPY.ask;
     case 'incident_red_flag':
       return incidentRedFlagAsk(finding, nowMs);
     case 'symptom_burden':
-      return finding.tier === 'today' ? 'worth a call to your vet today' : 'worth booking a vet visit soon';
+      return finding.tier === 'today' ? DEFERENTIAL_ASK.inline : 'worth booking a vet visit soon';
     default:
       return null;
   }
@@ -175,6 +188,13 @@ function countLine(finding: SignalFinding, nowMs: number | undefined): string | 
         if (!r) return null;
         return r.episodeCount === r.dayCount ? `On ${plural(r.dayCount, 'day', 'days')}` : `${plural(r.episodeCount, 'time', 'times')}, on ${plural(r.dayCount, 'day', 'days')}`;
       }
+      if (finding.trigger === 'sustained_refusal') {
+        // The floor's count, through the copy module's guard (a malformed cache reads as absent).
+        const sr = sustainedRefusalOf(finding);
+        return sr ? `${plural(sr.meals, 'meal', 'meals')} on ${plural(sr.days, 'day', 'days')}` : null;
+      }
+      // CUL-2405: an unknown trigger has no count this build can back.
+      if (finding.trigger !== 'consecutive_low') return null;
       return finding.daysBelowBaseline <= 1 ? 'Today' : `The last ${numWord(finding.daysBelowBaseline)} days`;
     case 'incident_red_flag':
       // The headline and the eyebrow carry it: the phrase, the family and the date. PR-30a: a
@@ -206,15 +226,15 @@ function countLine(finding: SignalFinding, nowMs: number | undefined): string | 
 
 function eyebrow(finding: SignalFinding): string | null {
   if (finding.type !== 'incident_red_flag') return null;
-  // The photo record's own day, UTC like the sentence ("on September 22") and the phone
-  // script — never a local day that could disagree with the screen by one.
+  // The photo record's own day, the owner's local day like the sentence ("on September 22"),
+  // the strip and the phone script (CUL-2232), so no surface disagrees with another by one.
   // PR-30a: a call-only card is dated by the read whose words its ask is, and its eyebrow never
   // says a photo found something.
   if (isCallOnlyFinding(finding)) {
-    const d = stripDayUTC(finding.tierIso ?? finding.mostRecentFlaggedIso);
+    const d = stripDayLocal(finding.tierIso ?? finding.mostRecentFlaggedIso);
     return d ? `Read · ${d.short}` : 'Read';
   }
-  const day = stripDayUTC(finding.mostRecentFlaggedIso);
+  const day = stripDayLocal(finding.mostRecentFlaggedIso);
   if (!day) return finding.flaggedIncidentCount === 1 ? 'Photo read' : 'Photo reads';
   return finding.flaggedIncidentCount === 1 ? `Photo read · ${day.short}` : `Photo reads · latest ${day.short}`;
 }
@@ -237,8 +257,21 @@ export function signalHomeLine(
     count: countLine(finding, nowMs),
     // EN-9 (PR-23): a concern the owner said the vet knows about asks nothing until a tested
     // change brings it back (`raised_again` keeps the lane's ask word for word).
-    ask: finding.priorityClass === 'safety' && !careStateQuietsAsk(finding) ? signalHomeAsk(finding, nowMs) : null,
+    ask: finding.priorityClass === 'safety' && !careStateQuietsAsk(finding) ? concernAskOverBooking(finding, signalHomeAsk(finding, nowMs)) : null,
   };
+}
+
+/**
+ * CUL-2652 frame 3 B (ruled with A on the worsening brief, 2026-11-07): a concern that still asks
+ * for a booking while a visit is booked asks for a call before it instead. Only a CONCERN, only an
+ * ask that says "booking", only an upcoming visit: an escalation's ask is never re-worded (AC 3,
+ * the call card gains a line instead), and a softer ask is left as it is rather than made louder.
+ */
+export function concernAskOverBooking(finding: SignalFinding, ask: string | null): string | null {
+  if (ask === null || (finding.type !== 'symptom_chronicity' && finding.type !== 'symptom_worsening')) return ask;
+  const v = bookedVisitOf(finding);
+  if (v === null || v.passed || !/\bbooking\b/.test(ask)) return ask;
+  return bookedVisitCallBeforeAsk(v);
 }
 
 /** The row types whose words the screen restates from the record (CUL-1569): the counted

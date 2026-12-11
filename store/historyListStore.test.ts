@@ -64,7 +64,7 @@ import { shiftDay } from '../lib/historyDays';
 import { dayKeyToLocalDate, toLocalDayKey } from '../lib/utils';
 import { usePetStore, type Pet } from './petStore';
 import { defaultHistoryScope, type HistoryScope } from './historyScopeStore';
-import { historyRequestKey, mergePages, snapshotForScope, useHistoryListStore } from './historyListStore';
+import { historyRequestKey, historyVisitRows, mergePages, snapshotForScope, useHistoryListStore, withoutChannel } from './historyListStore';
 import * as historyWindowFacts from '../lib/historyWindowFacts';
 import * as spineReads from '../lib/spineReads';
 import { dayStartMs } from '../lib/historyScreen';
@@ -267,7 +267,7 @@ describe('a load: one snapshot, every read together', () => {
     // A visit today anchors nothing today; tomorrow it is "the last vet visit". Facts read
     // for the real clock's day would carry today's visit under today's key.
     seedDays(1, 1);
-    const visit = mockRaw.prepare('INSERT INTO vet_visits (id, pet_id, visited_at) VALUES (?, ?, ?)');
+    const visit = mockRaw.prepare("INSERT INTO vet_visits (id, pet_id, visited_at, channel) VALUES (?, ?, ?, 'in_clinic')");
     visit.run('vv-old', PET_A.id, dayAgo(10));
     visit.run('vv-today', PET_A.id, TODAY);
     const tomorrow = dayKeyToLocalDate(shiftDay(TODAY, 1)) as Date;
@@ -787,5 +787,32 @@ describe('CUL-1760 — the timing read runs under a filter, a search and a month
     insertEvent('c-today', at(0, 8), 'cough');
     await expectTimingRead(scopeFor(PET_A.id, { window: { kind: 'month', month: monthOf(first) } }), 'v-hidden');
     expect(store().snapshot!.pages.span!.fromDay).toBe(first);
+  });
+});
+
+// Vet contacts PR-06 (CUL-2749), CUL-2830: flag off, a clinic visit's row is the shipped shape
+// (C-36); a call, text or email keeps its channel whatever the switch says, so it never titles
+// itself "Vet visit" on a second phone.
+describe('historyVisitRows', () => {
+  const row = (id: string, channel?: 'in_clinic' | 'phone' | 'text' | 'email') => ({
+    id, petId: 'p', visitedAt: '2026-11-09', sortMs: 1, reason: null, where: '', ...(channel ? { channel } : {}),
+  });
+  it('flag off: a clinic visit drops its channel; a call, texts and an email keep theirs', () => {
+    const out = historyVisitRows([row('c', 'in_clinic'), row('p', 'phone'), row('t', 'text'), row('e', 'email'), row('u')], false);
+    expect(out.map((r) => r.channel ?? null)).toEqual([null, 'phone', 'text', 'email', null]);
+    expect(out[0]).not.toHaveProperty('channel');
+  });
+  it('flag on: every row keeps what it carries', () => {
+    const out = historyVisitRows([row('c', 'in_clinic'), row('p', 'phone')], true);
+    expect(out.map((r) => r.channel)).toEqual(['in_clinic', 'phone']);
+  });
+});
+
+describe('withoutChannel', () => {
+  it('drops the channel and nothing else', () => {
+    const row = { id: 'v', petId: 'p', visitedAt: '2026-11-09', sortMs: 1, reason: 'Ear', where: '', channel: 'phone' as const };
+    const shipped = withoutChannel(row);
+    expect(shipped).toEqual({ id: 'v', petId: 'p', visitedAt: '2026-11-09', sortMs: 1, reason: 'Ear', where: '' });
+    expect(shipped).not.toHaveProperty('channel');
   });
 });

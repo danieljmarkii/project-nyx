@@ -1,0 +1,1205 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Culprit — Visit summary</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="mock-round" content="build-ready">
+<link rel="stylesheet" href="mockups/theme.css">
+<style>
+  /* VOICE work: a build ready mock round the build is cut from
+     IDEA the shipped visit page, with the summary drawn in its real kit parts
+     PICTURE the phone frames themselves, every element tagged with its primitive and tokens
+     COLOUR studio chrome as in the vet rounds; every phone takes mockups/theme.css only
+     TYPE Newsreader display + system text (studio); fontDisplay + fontBody (phone)
+     LAYOUT ledger, then rows of 300pt frames with captions, stacking on a phone */
+
+  /* Studio layer: theme-aware chrome around the frames, lifted from the vet rounds so the vet
+     surfaces read as one system. Typed values below this comment and above the "Phone" block are
+     studio chrome only; nothing inside a .phone uses a typed value except a 1px rule, which is the
+     app's StyleSheet.hairlineWidth. */
+  :root {
+    --canvas:#F4F7F6; --panel:#FFFFFF; --ink:#16211F; --ink-soft:#4A5754; --ink-faint:#7B8884;
+    --line:#E2E9E6; --line-soft:#EDF2F0; --accent:#068A78; --accent-tint:#E4F4F1;
+    --amber:#9A6A00; --amber-tint:#F6EED9;
+    --studio-shadow:0 1px 2px rgba(20,40,36,.04), 0 8px 30px rgba(20,40,36,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --canvas:#0C1211; --panel:#131B19; --ink:#E9F0ED; --ink-soft:#A7B4B0; --ink-faint:#6F7C78;
+      --line:#253029; --line-soft:#1C2523; --accent:#2ED3B9; --accent-tint:#12312C;
+      --amber:#E2AC49; --amber-tint:#2E2612;
+      --studio-shadow:0 1px 2px rgba(0,0,0,.3), 0 10px 34px rgba(0,0,0,.4); color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --canvas:#0C1211; --panel:#131B19; --ink:#E9F0ED; --ink-soft:#A7B4B0; --ink-faint:#6F7C78;
+    --line:#253029; --line-soft:#1C2523; --accent:#2ED3B9; --accent-tint:#12312C;
+    --amber:#E2AC49; --amber-tint:#2E2612;
+    --studio-shadow:0 1px 2px rgba(0,0,0,.3), 0 10px 34px rgba(0,0,0,.4); color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--canvas); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; line-height:1.55; -webkit-font-smoothing:antialiased; overflow-x:clip; }
+  .wrap { max-width:1120px; margin:0 auto; padding-block:clamp(28px,6vw,64px) 96px;
+    padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px)); }
+  .eyebrow { font-size:12px; font-weight:600; letter-spacing:.14em; text-transform:uppercase; color:var(--accent); margin:0 0 14px; }
+  h1 { font-family:"Newsreader",Georgia,serif; font-size:clamp(30px,5.4vw,48px); line-height:1.05; letter-spacing:-.02em; font-weight:500; margin:0 0 18px; max-width:22ch; }
+  .lede { font-size:clamp(16px,2vw,18px); color:var(--ink-soft); max-width:68ch; margin:0; }
+  .lede b, .cap b, .ledger b, .note b { color:var(--ink); font-weight:600; }
+  .ledger { margin-top:28px; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:var(--studio-shadow); overflow:hidden; }
+  .ledger-h { padding:12px 18px; font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-faint); border-bottom:1px solid var(--line-soft); }
+  .ledger-row { display:grid; grid-template-columns:64px minmax(0,1fr); gap:12px; padding:11px 18px; font-size:14px; color:var(--ink-soft); border-bottom:1px solid var(--line-soft); }
+  .ledger-row:last-child { border-bottom:0; }
+  .ledger-row .k { font-weight:700; color:var(--accent); }
+  .ledger-row .k.pm { color:var(--amber); }
+  section { margin-top:64px; }
+  h2 { font-family:"Newsreader",Georgia,serif; font-size:clamp(24px,3.4vw,32px); font-weight:500; letter-spacing:-.01em; margin:8px 0 8px; }
+  .sec-lede { color:var(--ink-soft); max-width:70ch; margin:0 0 26px; }
+  .tag { display:inline-block; font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; padding:3px 8px; border-radius:999px; background:var(--accent-tint); color:var(--accent); }
+  .tag.open { background:var(--amber-tint); color:var(--amber); }
+  .row { display:flex; flex-wrap:wrap; gap:28px; align-items:flex-start; }
+  .frame { display:flex; flex-direction:column; gap:10px; width:300px; max-width:100%; min-width:0; }
+  .frame.f320 { width:320px; }
+  .cap { font-size:13px; color:var(--ink-soft); }
+  .k { font-weight:600; color:var(--ink); font-size:14px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:4px; }
+  .note { border:1px solid var(--line); border-radius:12px; background:var(--panel); padding:14px 16px; font-size:13.5px; color:var(--ink-soft); line-height:1.55; max-width:78ch; margin-top:22px; }
+  .note h3 { margin:0 0 6px; font-size:15px; color:var(--ink); font-weight:600; }
+  .note ol, .note ul { margin:6px 0 0; padding-left:20px; }
+  .optbox { border:1.5px dashed var(--amber); border-radius:18px; padding:16px; display:flex; flex-direction:column; gap:12px; min-width:0; width:332px; max-width:100%; }
+  .optbox .oh { font-size:12px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--amber); }
+  .tbl { overflow-x:auto; border:1px solid var(--line); border-radius:14px; background:var(--panel); box-shadow:var(--studio-shadow); }
+  table { border-collapse:collapse; width:100%; min-width:680px; font-size:13.5px; }
+  th, td { text-align:left; padding:10px 14px; border-bottom:1px solid var(--line-soft); vertical-align:top; color:var(--ink-soft); }
+  th { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-faint); font-weight:600; }
+  td:first-child { font-weight:700; color:var(--ink); }
+  tr:last-child td { border-bottom:0; }
+  td b { color:var(--ink); font-weight:600; }
+  .vo { font-size:13px; color:var(--ink-soft); margin:0; padding-left:22px; }
+  .vo li { margin:3px 0; }
+
+  /* ── Phone (app screens): app tokens only ── */
+  .phone { width:100%; border-radius:calc(var(--radiusLarge) + var(--space1)); background:var(--colorNeutralLight); border:1px solid var(--colorBorder); box-shadow:var(--shadow-card); overflow:hidden; color:var(--colorTextPrimary); font-family:var(--fontBody),-apple-system,system-ui,sans-serif; font-size:var(--textMD); line-height:var(--lineHeightBody); position:relative; }
+  .phone.tall { min-height:calc(var(--space6) * 10); }
+  .hd { display:flex; align-items:center; justify-content:space-between; padding:var(--space2) var(--space2) var(--space1); min-height:var(--hitTarget); }
+  .hd .back, .hd .act { min-height:var(--hitTarget); min-width:var(--hitTarget); display:flex; align-items:center; }
+  .hd .back { color:var(--colorTextTertiary); }
+  .hd .act { color:var(--colorAction); font-weight:var(--weightMedium); justify-content:flex-end; }
+  .body { padding:0 var(--space2) var(--space3); display:flex; flex-direction:column; gap:var(--space1_5); }
+  .ey { font-size:var(--textXS); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWidest); text-transform:uppercase; color:var(--colorTextTertiary); }
+  .ttl { font-family:var(--fontDisplay),Georgia,serif; font-size:var(--textPageTitle); line-height:var(--lineHeightXL); margin:0; font-weight:var(--weightRegular); }
+  .ttl.sm { font-size:var(--textXL); }
+  .sub { font-size:var(--textSM); color:var(--colorTextTertiary); line-height:var(--lineHeightSM); }
+  .lbl { font-size:var(--textXS); font-weight:var(--weightMedium); letter-spacing:var(--trackingWidest); text-transform:uppercase; color:var(--colorTextSecondary); margin-top:var(--space1); display:flex; justify-content:space-between; align-items:center; }
+  .lbl span { letter-spacing:var(--trackingNormal); text-transform:none; font-weight:var(--weightRegular); }
+  .prose { font-size:var(--textSM); line-height:var(--lineHeightSM); color:var(--colorTextPrimary); }
+  .clamp4 { display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
+  .more { font-size:var(--textSM); color:var(--colorAction); font-weight:var(--weightMedium); min-height:var(--hitTarget); display:flex; align-items:center; margin-top:calc(var(--space1) * -1); }
+  .card { background:var(--colorSurface); border-radius:var(--radiusMedium); overflow:hidden; }
+  .pr { display:flex; gap:var(--space1_5); align-items:flex-start; padding:var(--space1_5) var(--space2); border-bottom:1px solid var(--colorBorder); min-height:var(--hitTarget); }
+  .pr:last-child { border-bottom:0; }
+  .pr .g { width:calc(var(--space3) - var(--spaceMicro)); height:calc(var(--space3) - var(--spaceMicro)); flex:none; border-radius:var(--radiusXS); background:var(--colorSurfaceSubtle); color:var(--colorTextTertiary); font-size:var(--textXS); display:grid; place-items:center; margin-top:var(--spaceMicro); }
+  .pr .t { flex:1; min-width:0; }
+  .pr .t b { display:block; font-size:var(--textMD); font-weight:var(--weightMedium); color:var(--colorTextPrimary); }
+  .pr .t span { display:block; font-size:var(--textXS); color:var(--colorTextSecondary); line-height:var(--lineHeightXS); margin-top:var(--spaceMicro); }
+  .pr .t span.warn { color:var(--colorAttentionInk); }
+  .pr .a { font-size:var(--textSM); font-weight:var(--weightMedium); color:var(--colorAction); flex:none; padding:var(--space0_5) 0; }
+  .pr .chev { color:var(--colorTextDisabled); flex:none; }
+  .pr.off b, .pr.off .t span { color:var(--colorTextDisabled); }
+  .pr .t span.new { display:inline-block; margin-top:0; line-height:var(--lineHeightXS); margin-left:var(--space1); font-size:var(--textMicro); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWide); text-transform:uppercase; color:var(--colorAccentInk); background:var(--colorAccentLight); border-radius:var(--radiusFull); padding:0 var(--space0_75); vertical-align:middle; }
+  .cbx { width:calc(var(--space3) - var(--spaceMicro)); height:calc(var(--space3) - var(--spaceMicro)); flex:none; border-radius:var(--radiusXS); border:1px solid var(--colorBorderStrong); display:grid; place-items:center; font-size:var(--textXS); margin-top:var(--spaceMicro); color:transparent; }
+  .cbx.on { background:var(--colorAction); border-color:var(--colorAction); color:var(--colorTextOnDark); }
+  .q { display:flex; gap:var(--space1_5); padding:var(--space1_5) var(--space2); font-size:var(--textSM); line-height:var(--lineHeightSM); border-bottom:1px solid var(--colorBorder); min-height:var(--hitTarget); }
+  .q:last-child { border-bottom:0; }
+  .q .o { width:calc(var(--space2) + var(--spaceMicro)); height:calc(var(--space2) + var(--spaceMicro)); flex:none; border-radius:var(--radiusFull); background:var(--colorAccent); margin-top:var(--spaceMicro); }
+  /* PrimaryButton as shipped: primary = action.fill (colorAction) with labelOnFill; secondary = clear with colorBorder;
+     plain = clear, colorTextSecondary; night = action.onNight (colorMoonlight) with labelOnNightFill (colorBrandNight) */
+  .btn { display:block; width:100%; background:var(--colorAction); color:var(--colorTextOnDark); border-radius:var(--radiusMedium); text-align:center; padding:var(--space2); font-weight:var(--weightMedium); font-size:var(--textMD); letter-spacing:var(--trackingNormal); min-height:var(--hitTarget); }
+  .btn.ghost { background:transparent; color:var(--colorTextSecondary); border:1px solid var(--colorBorder); }
+  .btn.plain { background:transparent; color:var(--colorTextSecondary); padding:0; display:flex; align-items:center; justify-content:center; }
+  .btn.dis { opacity:var(--opacityDisabled); }
+  .foot { font-size:var(--textXS); color:var(--colorTextTertiary); line-height:var(--lineHeightXS); }
+  .banner { background:var(--colorAttentionLight); color:var(--colorAttentionInk); border-radius:var(--radiusSmall); padding:var(--space1) var(--space1_5); font-size:var(--textXS); line-height:var(--lineHeightXS); }
+  .sync { background:var(--colorSurfaceSubtle); color:var(--colorTextSecondary); border-radius:var(--radiusSmall); padding:var(--space1) var(--space1_5); font-size:var(--textXS); line-height:var(--lineHeightXS); }
+  .scrim { position:absolute; inset:0; background:var(--colorScrim); display:flex; align-items:flex-end; z-index:2; }
+  .sheet { background:var(--colorSurface); border-radius:var(--radiusLarge) var(--radiusLarge) 0 0; padding:var(--space1_5) var(--space2) var(--space3); width:100%; display:flex; flex-direction:column; gap:var(--space1_5); }
+  .grab { width:calc(var(--space4) + var(--space0_5)); height:var(--space0_75); border-radius:var(--radiusFull); background:var(--colorBorderStrong); margin:0 auto; }
+  .sheet .card { border:1px solid var(--colorBorder); }
+  .phone.fit .scrim { position:relative; padding-top:calc(var(--space6) * 2); }
+  .skel { background:var(--colorSurfaceSubtle); border-radius:var(--radiusSmall); height:var(--space2); }
+  .skel.w6 { width:60%; } .skel.w8 { width:80%; } .skel.tallk { height:calc(var(--space6) * 2); border-radius:var(--radiusMedium); }
+
+  /* The summary's register: night ground, moonlight display type, the owner's words in quote */
+  .night { background:
+      radial-gradient(120% 80% at 85% 0%, var(--colorAuroraTeal), transparent 60%),
+      radial-gradient(90% 70% at 0% 10%, var(--colorAuroraViolet), transparent 65%),
+      var(--colorBrandNight);
+    color:var(--colorTextOnNight); position:relative; overflow:hidden; }
+  .vcard { border-radius:var(--radiusMedium); padding:var(--space2); display:flex; flex-direction:column; gap:var(--space1_5); }
+  .nhd { display:flex; align-items:center; justify-content:space-between; padding:var(--space2) var(--space2) 0; min-height:var(--hitTarget); color:var(--colorTextOnNightMuted); }
+  .nhd .act { color:var(--colorMoonlight); font-weight:var(--weightMedium); }
+  .hero { padding:var(--space2) var(--space2) var(--space3); display:flex; flex-direction:column; gap:var(--space1_5); }
+  .ey2 { font-size:var(--textXS); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWidest); text-transform:uppercase; color:var(--colorTextOnNightMuted); }
+  .lead { font-family:var(--fontDisplay),Georgia,serif; font-size:var(--textSignal); line-height:var(--lineHeightSignal); color:var(--colorMoonlight); margin:0; font-weight:var(--weightRegular); text-wrap:balance; }
+  .lead.sm { font-size:var(--textXL); line-height:var(--lineHeightXL); }
+  .said { display:block; border-left:var(--space0_5) solid var(--colorWatermarkOnNight); padding-left:var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); color:var(--colorTextOnNight); }
+  .said small { display:block; margin-top:var(--space0_5); font-size:var(--textXS); color:var(--colorTextOnNightMuted); }
+  .tally { display:flex; gap:var(--space1); flex-wrap:wrap; }
+  .tally span { border:1px solid var(--colorBorderOnNight); border-radius:var(--radiusFull); padding:var(--space0_5) var(--space1); font-size:var(--textXS); color:var(--colorTextOnNightMuted); font-variant-numeric:tabular-nums; }
+  .tally span b { color:var(--colorMoonlight); font-weight:var(--weightSemibold); }
+  .nbtns { display:flex; flex-direction:column; gap:var(--space1); }
+  .pill { display:flex; align-items:center; justify-content:center; width:100%; min-height:var(--hitTarget); font-size:var(--textMD); font-weight:var(--weightMedium); background:var(--colorMoonlight); color:var(--colorBrandNight); border-radius:var(--radiusMedium); padding:var(--space2); }
+  .pill.ghost { background:transparent; color:var(--colorMoonlight); border:1px solid var(--colorBorderOnNight); }
+  .changed { border-left:var(--space0_5) solid var(--colorMoonlight); padding-left:var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); }
+  .changed small { display:block; font-size:var(--textXS); color:var(--colorTextOnNightMuted); margin-top:var(--space0_5); }
+  .sheetup { background:var(--colorNeutralLight); border-radius:var(--radiusLarge) var(--radiusLarge) 0 0; margin-top:calc(-1 * var(--space2)); position:relative; padding:var(--space2) var(--space2) var(--space3); display:flex; flex-direction:column; gap:var(--space2); }
+  .chap { display:flex; flex-direction:column; gap:var(--space1); }
+  .chap h4 { margin:0; font-size:var(--textXS); font-weight:var(--weightMedium); letter-spacing:var(--trackingWidest); text-transform:uppercase; color:var(--colorTextSecondary); display:flex; justify-content:space-between; }
+  .chap h4 span { letter-spacing:var(--trackingNormal); text-transform:none; font-weight:var(--weightRegular); }
+  .ln { display:flex; gap:var(--space1_5); align-items:flex-start; background:var(--colorSurface); border-radius:var(--radiusSmall); padding:var(--space1) var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); min-height:var(--hitTarget); }
+  .ln .x { flex:1; min-width:0; }
+  .ln .x i { display:block; font-style:normal; font-size:var(--textXS); font-weight:var(--weightSemibold); color:var(--colorTextSecondary); margin-bottom:var(--spaceMicro); }
+  .ln .x small { display:block; font-size:var(--textXS); color:var(--colorTextTertiary); margin-top:var(--spaceMicro); }
+  .ln .go { flex:none; color:var(--colorTextTertiary); }
+  .ln.call { border:1px solid var(--colorAttentionBorder); background:var(--colorAttentionLight); }
+  .ln.fixed { background:var(--colorSurfaceSubtle); }
+  .gaps { border:1px dashed var(--colorBorderStrong); border-radius:var(--radiusMedium); padding:var(--space1_5) var(--space2); display:flex; flex-direction:column; gap:var(--space1); }
+  .gaps b { font-size:var(--textSM); font-weight:var(--weightSemibold); }
+  .gaps ul { margin:0; padding-left:var(--space2); display:flex; flex-direction:column; gap:var(--space0_5); }
+  .gaps li { font-size:var(--textSM); line-height:var(--lineHeightSM); color:var(--colorTextSecondary); }
+  .scan { display:flex; flex-direction:column; gap:var(--space1); padding:var(--space3) var(--space2); }
+  .scan .bar { height:var(--space1); border-radius:var(--radiusFull); background:var(--colorBrandNightElevated); }
+  .scan .w5 { width:55%; } .scan .w7 { width:72%; } .scan .w8 { width:84%; } .scan .w9 { width:92%; }
+  .says { background:var(--colorAccentLight); border-radius:var(--radiusSmall); padding:var(--space1) var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); }
+  .says small { display:block; font-size:var(--textXS); color:var(--colorTextSecondary); margin-bottom:var(--spaceMicro); }
+  .notes { background:var(--colorSurface); border-radius:var(--radiusMedium); padding:var(--space2); font-size:var(--textSM); line-height:var(--lineHeightSMLoose); color:var(--colorTextSecondary); }
+  .notes mark { background:var(--colorAccentLight); color:var(--colorTextPrimary); box-shadow:inset 0 0 0 1px var(--colorAction); border-radius:var(--radiusXS); padding:var(--spaceMicro); }
+  .page { background:var(--colorSurface); border:1px solid var(--colorBorder); border-radius:var(--radiusSmall); padding:var(--space2); font-size:var(--textXS); line-height:var(--lineHeightSMLoose); color:var(--colorTextSecondary); display:flex; flex-direction:column; gap:var(--space0_5); }
+  .page u { text-decoration:none; background:var(--colorAccentLight); color:var(--colorTextPrimary); box-shadow:inset 0 0 0 1px var(--colorAction); border-radius:var(--radiusXS); padding:var(--spaceMicro); }
+  .gone { background:var(--colorSurfaceSubtle); border-radius:var(--radiusSmall); padding:var(--space1_5); font-size:var(--textSM); line-height:var(--lineHeightSM); color:var(--colorTextSecondary); }
+  .centre { min-height:calc(var(--space6) * 4); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:var(--space1); padding:var(--space3); text-align:center; }
+  .pet { display:inline-flex; align-items:center; gap:var(--space0_75); font-size:var(--textSM); color:var(--colorTextSecondary); }
+  .pet i { width:var(--space3); height:var(--space3); border-radius:var(--radiusFull); background:var(--colorSurfaceSubtle); display:grid; place-items:center; font-style:normal; font-size:var(--textXS); color:var(--colorTextPrimary); }
+  /* Largest Dynamic Type: each size steps up the scale, never a typed value */
+  /* AX5 multiplies body text about 2.5 to 3x; the display headline is drawn at the cap the build records as a team call */
+  .big { font-size:calc(var(--textMD) * 2.5); line-height:calc(var(--lineHeightBody) * 2.2); }
+  .big .lead { font-size:calc(var(--textXL) * 1.6); line-height:calc(var(--lineHeightXL) * 1.5); }
+  .big .ey2, .big .tally span, .big .said small, .big .foot { font-size:calc(var(--textXS) * 2.5); line-height:calc(var(--lineHeightXS) * 2.2); }
+  .big .said, .big .pill, .big .gaps li, .big .gaps b { font-size:calc(var(--textSM) * 2.5); line-height:calc(var(--lineHeightSM) * 2.2); }
+  .big .tally { flex-direction:column; align-items:flex-start; }
+
+  /* Round 7 · Save from this visit (spec §6): proposals, the prefilled medicine form, the plan after */
+  .pp { display:flex; gap:var(--space1_5); align-items:flex-start; background:var(--colorSurface); border-radius:var(--radiusSmall); padding:var(--space1_5); min-height:var(--hitTarget); }
+  .pp .g { width:calc(var(--space3) - var(--spaceMicro)); height:calc(var(--space3) - var(--spaceMicro)); flex:none; border-radius:var(--radiusXS); display:grid; place-items:center; font-size:var(--textXS); margin-top:var(--spaceMicro); background:var(--colorSurfaceSubtle); color:var(--colorTextTertiary); }
+  .pp .g.med { background:var(--colorEventMedicationLight); color:var(--colorEventMedicationInk); }
+  .pp .g.trial { background:var(--colorAccentLight); color:var(--colorAccentInk); }
+  .pp .x { flex:1; min-width:0; font-size:var(--textSM); line-height:var(--lineHeightSM); }
+  .pp .x i { display:block; font-style:normal; font-size:var(--textXS); font-weight:var(--weightSemibold); color:var(--colorTextSecondary); margin-bottom:var(--spaceMicro); }
+  .pp .x small { display:block; font-size:var(--textXS); line-height:var(--lineHeightXS); color:var(--colorTextTertiary); margin-top:var(--space0_5); }
+  .pp .x small.warn { color:var(--colorAttentionInk); }
+  .pp .a { display:flex; align-items:center; min-height:var(--hitTarget); margin-top:var(--space0_5); font-size:var(--textSM); font-weight:var(--weightMedium); color:var(--colorAction); }
+  .pp .done { display:flex; align-items:center; gap:var(--space0_5); min-height:var(--hitTarget); margin-top:var(--space0_5); font-size:var(--textSM); color:var(--colorTextSecondary); }
+  .pp.dim .a { color:var(--colorTextDisabled); }
+  .onrec { display:inline-block; margin-left:var(--space0_75); font-size:var(--textMicro); line-height:var(--lineHeightMicro); font-weight:var(--weightSemibold); letter-spacing:var(--trackingWide); text-transform:uppercase; color:var(--colorAccentInk); background:var(--colorAccentLight); border-radius:var(--radiusFull); padding:0 var(--space0_75); vertical-align:middle; }
+  .onrec.show { color:var(--colorTextSecondary); background:var(--colorSurfaceSubtle); }
+  .mhd { display:flex; align-items:center; justify-content:space-between; padding:var(--space2) var(--space2) var(--space1); min-height:var(--hitTarget); border-bottom:1px solid var(--colorBorder); background:var(--colorSurface); }
+  .mhd span { min-height:var(--hitTarget); display:flex; align-items:center; font-size:var(--textMD); color:var(--colorTextSecondary); }
+  .mhd b { font-size:var(--textMD); font-weight:var(--weightSemibold); }
+  .mhd .sv { color:var(--colorTextDisabled); font-weight:var(--weightMedium); justify-content:flex-end; }
+  .fld { font-size:var(--textXS); font-weight:var(--weightMedium); color:var(--colorTextSecondary); margin-top:var(--space1); }
+  .inp { background:var(--colorSurface); border:1px solid var(--colorBorder); border-radius:var(--radiusSmall); padding:var(--space1) var(--space1_5); min-height:var(--hitTarget); display:flex; align-items:center; justify-content:space-between; font-size:var(--textMD); }
+  .inp.ph { color:var(--colorTextTertiary); }
+  .inp.need { border-color:var(--colorBorderStrong); }
+  .inp .c { font-size:var(--textSM); color:var(--colorAction); font-weight:var(--weightMedium); }
+  .chips { display:flex; flex-wrap:wrap; gap:var(--space1); }
+  .chips span { border:1px solid var(--colorBorder); border-radius:var(--radiusFull); padding:var(--space0_75) var(--space1_5); font-size:var(--textSM); color:var(--colorTextPrimary); background:var(--colorSurface); min-height:var(--hitTarget); display:flex; align-items:center; }
+  .snack { display:flex; align-items:center; gap:var(--space2); background:var(--colorSurface); border-radius:var(--radiusLarge); box-shadow:var(--shadow-lg); padding:var(--space1) var(--space2); font-size:var(--textMD); }
+  .snack .m { flex:1; min-width:0; }
+  .snack .u { color:var(--colorAction); font-weight:var(--weightMedium); min-height:var(--hitTarget); display:flex; align-items:center; }
+  .big .pp .x, .big .pp .a, .big .pp .done { font-size:calc(var(--textSM) * 2.5); line-height:calc(var(--lineHeightSM) * 2.2); }
+  .big .pp .x i, .big .pp .x small, .big .chap h4, .big .onrec { font-size:calc(var(--textXS) * 2.5); line-height:calc(var(--lineHeightXS) * 2.2); }
+  .big .pp { flex-direction:column; }
+</style>
+
+<div class="wrap">
+  <p class="eyebrow">Culprit · Visit summary · mock round 7, build ready · PR-05, CUL-3025 · PR-13, CUL-3034</p>
+  <h1>Summarize this visit</h1>
+  <p class="lede"><b>Round 7, 2026-12-08, adds <a href="#g">§G, Save from this visit</a></b> (phase 3, for your reaction before PR-14 to PR-16 are built). §A to §F are round 6, unchanged. Round 6, 2026-12-08, supersedes round 5. You ruled R1 to R11 on Dec 6, so this page is <b>one proposal</b>: every frame is <span class="tag">current</span>, the routes and questions you ruled have left the page, and the one open ruling (how a PDF reaches the model) sits in a labelled box. Every element in a phone names its kit part and tokens; hover or read the source for <code>data-kit</code>. Round 5's click-through is in git at <code>45f140328</code>. <b>Real content:</b> Nyx's Sep 16 and Nov 14 visits as the record holds them, vets by initial. Frames that say <i>example</i> are not in the record: the invoice's lines (no file has been read by a model), every PDF, and the second pet.</p>
+
+  <div class="ledger">
+    <div class="ledger-h">Round 7 · Save from this visit (§G), and what it asks you</div>
+    <div class="ledger-row"><span class="k pm">R7</span><div><b>"The Signal only gets facts the owner confirms."</b> §G draws spec §6 on your real Sep 16 record: Motozol as a new medicine by name, the diet trial already on this visit, and why prednisolone is <i>not</i> offered (your notes call it "steroid"; only the call line says "pred"). A course on record, the show only kinds and every failure state are drawn on <i>example</i> visits.</div></div>
+    <div class="ledger-row"><span class="k pm">b</span><div><b>Dec 9, CUL-3085 ruled b: you confirm a medicine was started before its form opens.</b> New frame <a href="#g">G3b</a>: <i>Add as a medication</i> turns the row into its own words as one button, and only your tap on them opens G4. Added by PR-16 (CUL-3037), the one frame this round gains; S1 to S4 are as you ruled them on Dec 8.</div></div>
+    <div class="ledger-row"><span class="k">Spec</span><div><b>A proposal is a door; one tap writes only the visit link.</b> The medicine form opens with the name alone, even where your notes say "Once a day" (G4). Adding a course to this visit saves on the tap, with Undo, through the shipped claim check. There is no "add all".</div></div>
+    <div class="ledger-row"><span class="k">Team</span><div><b>Placement: its own section, after <i>What was decided</i></b>, never above <i>When to call</i> and not on the visit card (I8). Your old Motozol is named in the shipped words ("ended before this visit") and never reopened, because a link may not move a date. Both logged as team calls; your reaction reverses either.</div></div>
+    <div class="ledger-row"><span class="k">Critique</span><div><b>The light critique (4 lenses, verified) moved eleven things.</b> The foot line now says the add saves on the tap. Badges take one value per state (On record only while an action remains). The heading lost its count. The form is drawn as a diff on the shipped one ("Add", five frequency chips, "Set an end"). The plan frame is marked illustrative. Out of date dims only the actions. Reading, adding and refused states are drawn. The four rules the build carries are at the foot of §G. Three findings need you: S2 to S4.</div></div>
+    <div class="ledger-row"><span class="k pm">S1</span><div><b>React: a section, or an action under each line?</b> G1 against the box beside it; both sides' costs are in its caption. Team: the section, so <i>What was decided</i> stays the vet's words.</div></div>
+    <div class="ledger-row"><span class="k pm">S2</span><div><b>Rule: what adding a course to a visit claims.</b> The vet report already prints "Started: Prednisolone" under a course's visit, so spec §6's "never implies the vet started it" cannot hold as worded. <b>Recommended:</b> it means "came from this visit", worded with the shipped verb and claim line (G2), after a vet report cold read. <i>Or:</i> keep the rule and print summary adds differently in the report (one more row). <i>Or:</i> ship §G's own words.</div></div>
+    <div class="ledger-row"><span class="k pm">S3</span><div><b>Rule: Motozol doses already logged with no course.</b> Nyx has twice a day Motozol from Nov 10 on no course. <b>Recommended:</b> bind the name to your medicine list, never move those doses by itself, show "N doses logged with no course, first <i>date</i>", and let you move them inside the course's dates. <i>Or:</i> let the shipped matching count them (it would pull the November doses into a September course). <i>Or:</i> keep the name as free text (the course reads no doses forever).</div></div>
+    <div class="ledger-row"><span class="k pm">S4</span><div><b>Rule: what a saved course with no dose logged feeds.</b> Spec §6 says it feeds neither the care question nor the correlation cap. Read literally, that also drops the steroid shield on zero counts, and a "0 episodes" line could read clean while prednisolone is on board. <b>Recommended:</b> split it: such a course never quiets a finding (no correlation suppression, no tier cap) but still withholds zero counts and masks. <i>Or:</i> exclude it everywhere, as written. <i>Or:</i> no gate. A re-ruling of the Dec 6 spec line.</div></div>
+  </div>
+
+  <div class="ledger">
+    <div class="ledger-h">Your Dec 6 rulings, and what moved on this page</div>
+    <div class="ledger-row"><span class="k pm">R4</span><div><b>"Every line opens the words it came from."</b> Every line in §C carries ›, opens its source with the words marked, and shows the summary's line above them (§D). A PDF line names its page and opens the PDF there.</div></div>
+    <div class="ledger-row"><span class="k pm">R5</span><div><b>Not written down stays, and also sits on the visit page.</b> §A2 draws it under the card.</div></div>
+    <div class="ledger-row"><span class="k pm">R6</span><div><b>Kept on the visit.</b> §A2 is the visit page carrying it; §A3 and §A4 draw it going out of date.</div></div>
+    <div class="ledger-row"><span class="k pm">R7</span><div><b>Ask recalls a visit; the Signal reads only what you confirm.</b> Phases 2 and 3 each get their own round. Round 5's §2 routes have left the page.</div></div>
+    <div class="ledger-row"><span class="k pm">R8</span><div><b>The vet's opinion appears, as the vet's words.</b> §C3 draws it under <i>You noted</i>, quoted to the end of its sentence and dated. It is not on the visit card (§A2). The round 5 switch has left.</div></div>
+    <div class="ledger-row"><span class="k pm">R9</span><div><b>Free now, built for a gate.</b> §E draws the not entitled state the server's reason code shows. It is never shown while free, and draws no upgrade line: what it offers is a pricing ruling, not this round's.</div></div>
+    <div class="ledger-row"><span class="k pm">R10</span><div><b>PDFs are supported.</b> §B3 draws every limit line before you tap: pages 1 to 10 of a long PDF, the 20 page picture limit, a file too large, a locked PDF.</div></div>
+    <div class="ledger-row"><span class="k pm">R11</span><div><b>Takes in new information on a new file, an edit, or your tap.</b> §A3, §A4 and the Update sheet (§B4). It never rewrites itself.</div></div>
+    <div class="ledger-row"><span class="k">Spec</span><div><b>Lines are your words, not the app's.</b> Spec I1 (Dec 6) allows no model prose: a line is a short label lifted from your notes and the words themselves, in quotes. Round 5's paraphrased lines and its headline "Dr M asked for a call" are redrawn that way. The headline is now a fixed line in code, "Your notes say when to call."</div></div>
+    <div class="ledger-row"><span class="k">Team</span><div><b>The click-through does not carry into this round.</b> A build ready round is the frames the build reads element by element. Round 5's prototype stays in git.</div></div>
+    <div class="ledger-row"><span class="k">Critique</span><div><b>The contract lens (light) moved five things.</b> One card shape in every state (A3, A4 and E12 had dropped the call words; spec §4.1 already lists the card's contents). A file over the page limit is drawn unticked, so a tick always means sent, and the sheet's foot now names your notes. Buttons and labels use the shipped PrimaryButton and SectionLabel tokens. Four kit extensions are listed in §F. E11 draws the card at AX5. The over-limit tick is a consent choice: it is on CUL-3025 for your reaction.</div></div>
+    <div class="ledger-row"><span class="k pm">O1</span><div><b>Still open: how a PDF reaches the model.</b> Spec §12. §B3 draws what holds under either answer, and a box beside it names what each answer changes on screen.</div></div>
+  </div>
+
+  <!-- ═══════════ §A · THE VISIT PAGE ═══════════ -->
+  <section>
+    <p class="eyebrow">A · The visit page · spec §4.1, §4.3</p>
+    <h2>Where the summary lives</h2>
+    <p class="sec-lede">The shipped Visited face, with one row added above the notes. Once written, the summary stays on the visit as a night card. It goes out of date when something it read changes, and says what.</p>
+    <div class="row">
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage face=visited · colorNeutralLight">
+          <div class="hd" data-kit="VisitPageHeader · Header leading=back, HeaderAction ⋯"><span class="back" data-kit="Header back · colorTextTertiary, hitTarget">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯ · colorAction, hitTarget">⋯</span></div>
+          <div class="body">
+            <div class="ey" data-kit="ThemedText · textXS, trackingWidest, colorTextTertiary">Visited · Wed, Sep 16</div>
+            <p class="ttl" data-kit="ThemedText · resolveRecordPetName · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Dr M · Potential ear infection</div>
+            <div class="card" data-kit="Card noPadding · colorSurface, radiusMedium">
+              <div class="pr" data-kit="new: SummarizeRow · DoorRow shape, shown when notes, a question or a linked file exists"><span class="g" data-kit="new: DoorRow glyph slot (kit extension) · colorSurfaceSubtle, radiusXS">✦</span><span class="t" data-kit="DoorRow title + detail · textMD weightMedium, textXS colorTextSecondary"><b>Summarize this visit</b><span>Your notes, 2 questions and 1 file</span></span><span class="chev" data-kit="DoorRow › · colorTextDisabled">›</span></div>
+            </div>
+            <div class="lbl" data-kit="SectionLabel header">Notes</div>
+            <div class="prose clamp4" data-kit="ThemedText numberOfLines=4 · textSM, lineHeightSM">8.22 lbs. Dr M wasn't very concerned about this loss. No fever. Met w dr m. Diet trial. Min 8 week. Recommending 12. Ears.. Left one has dirt in it. Right looks good.</div>
+            <div class="more" data-kit="TextLink 'Read more' · colorAction, hitTarget">Read more</div>
+            <div class="lbl" data-kit="SectionLabel">Raised · 2 of 2</div>
+            <div class="card" data-kit="Card noPadding">
+              <div class="q" data-kit="QuestionRow · asked"><span class="o" data-kit="QuestionRow tick · colorAccent"></span><span data-kit="ThemedText · textSM">When she's had ear infections in the past, which ear has it been in?</span></div>
+              <div class="q" data-kit="QuestionRow · asked"><span class="o" data-kit="QuestionRow tick · colorAccent"></span><span data-kit="ThemedText · textSM">We're coming up on 8 weeks of the diet trial. Is it worth continuing?</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">A1 · Before a summary <span class="tag">current</span></span>One row, in the shape of every door on the page, above the notes. Its detail says what the sheet will offer. A visit with no notes, no question and no linked file shows no row at all (§E1).</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage face=visited · with a stored summary">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯">⋯</span></div>
+          <div class="body">
+            <div class="ey" data-kit="ThemedText · textXS, colorTextTertiary">Visited · Wed, Sep 16</div>
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="night vcard" data-kit="new: VisitSummaryCard · colorBrandNight, colorAuroraTeal, colorAuroraViolet, radiusMedium">
+              <div class="ey2" data-kit="ThemedText · textXS, trackingWidest, colorTextOnNightMuted">Summary · from your notes, 2 questions, 1 file</div>
+              <p class="lead sm" data-kit="ThemedText · fontDisplay, textXL, colorMoonlight · fixed headline from code">Your notes say when to call.</p>
+              <div class="said" data-kit="new: QuoteDoor · colorWatermarkOnNight rule, textSM colorTextOnNight · opens the notes at the span">"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextOnNightMuted">From your notes ›</small></div>
+              <div class="tally" data-kit="new: TallyChips · colorBorderOnNight, colorMoonlight, tabular-nums · each count = lines drawn"><span data-kit="TallyChip"><b>5</b> found</span><span data-kit="TallyChip"><b>5</b> decided</span><span data-kit="TallyChip"><b>2</b> questions</span><span data-kit="TallyChip"><b>3</b> not written down</span></div>
+              <div class="nbtns" data-kit="row"><span class="pill" data-kit="PrimaryButton variant=night · action.onNight colorMoonlight, labelOnNightFill colorBrandNight, radiusMedium">Read the summary</span></div>
+            </div>
+            <div class="gaps" data-kit="new: GapsBlock · colorBorderStrong dashed, radiusMedium · fixed lines from code">
+              <b data-kit="ThemedText · textSM, weightSemibold">Not written down</b>
+              <ul data-kit="GapsBlock list · textSM, colorTextSecondary">
+                <li data-kit="GapsBlock slot · date to come back">A date to come back.</li>
+                <li data-kit="GapsBlock slot · medicine">Prednisolone: the dose, and how long it runs after the first 10 days.</li>
+                <li data-kit="GapsBlock slot · medicine">Motozol: the dose, and how long it runs.</li>
+              </ul>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Worth a call to the clinic if you're not sure.</div>
+            </div>
+            <div class="lbl" data-kit="SectionLabel">Notes</div>
+            <div class="prose clamp4" data-kit="ThemedText numberOfLines=4 · textSM">8.22 lbs. Dr M wasn't very concerned about this loss. No fever. Met w dr m. Diet trial. Min 8 week. Recommending 12.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">A2 · With the summary <span class="tag">current</span></span>The card replaces the row. The headline is fixed by code; the call instruction sits under it in your words and opens your notes. The counts each equal the lines drawn under them, and a zero is not drawn. <b>No opinion is on the card</b> (I8): the vet's view of the weight lives only in the full summary. <i>Not written down</i> sits under it, as you asked.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · summary out of date, a file added">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯">⋯</span></div>
+          <div class="body">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="night vcard" data-kit="VisitSummaryCard state=stale">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Summary · Sep 16</div>
+              <p class="lead sm" data-kit="ThemedText · fontDisplay, textXL, colorMoonlight">Your notes say when to call.</p>
+              <div class="said" data-kit="QuoteDoor">"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextOnNightMuted">From your notes ›</small></div>
+              <div class="tally" data-kit="TallyChips"><span data-kit="TallyChip"><b>5</b> found</span><span data-kit="TallyChip"><b>5</b> decided</span><span data-kit="TallyChip"><b>2</b> questions</span><span data-kit="TallyChip"><b>3</b> not written down</span></div>
+              <div class="changed" data-kit="new: StaleLine · colorMoonlight rule, textSM colorTextOnNight · server decides out of date">Nyx - Lab results was added after this was written.<small data-kit="ThemedText · textXS, colorTextOnNightMuted">The summary here is the earlier one.</small></div>
+              <div class="nbtns" data-kit="row · wraps at 320pt"><span class="pill" data-kit="PrimaryButton variant=night">Update the summary</span><span class="pill ghost" data-kit="new: PrimaryButton variant=nightPlain (kit extension) · colorBorderOnNight, colorMoonlight">Read the earlier one</span></div>
+            </div>
+            <div class="gaps" data-kit="GapsBlock">
+              <b data-kit="ThemedText · textSM, weightSemibold">Not written down</b>
+              <ul data-kit="GapsBlock list"><li data-kit="GapsBlock slot">A date to come back.</li><li data-kit="GapsBlock slot">Prednisolone: the dose, and how long it runs after the first 10 days.</li><li data-kit="GapsBlock slot">Motozol: the dose, and how long it runs.</li></ul>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Worth a call to the clinic if you're not sure.</div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">A3 · A file added since <span class="tag">current</span></span>One line says what changed, by the file's title (example: no lab PDF is in the record). One card shape in every state: the quote, the counts and the gaps stay, and the stale line sits above the buttons. The earlier summary stays readable. A file you left out last time never marks it out of date.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · summary out of date, notes edited">
+          <div class="body" style="padding-top:var(--space2)">
+            <div class="night vcard" data-kit="VisitSummaryCard state=stale">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Summary · Sep 16</div>
+              <p class="lead sm" data-kit="ThemedText · fontDisplay, textXL, colorMoonlight">Your notes say when to call.</p>
+              <div class="said" data-kit="QuoteDoor">"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextOnNightMuted">From your notes ›</small></div>
+              <div class="tally" data-kit="TallyChips"><span data-kit="TallyChip"><b>5</b> found</span><span data-kit="TallyChip"><b>5</b> decided</span><span data-kit="TallyChip"><b>2</b> questions</span><span data-kit="TallyChip"><b>3</b> not written down</span></div>
+              <div class="changed" data-kit="StaleLine">Your notes changed after this was written.<small data-kit="ThemedText · textXS, colorTextOnNightMuted">The summary here is the earlier one.</small></div>
+              <div class="nbtns" data-kit="row"><span class="pill" data-kit="PrimaryButton variant=night">Update the summary</span><span class="pill ghost" data-kit="PrimaryButton variant=nightPlain">Read the earlier one</span></div>
+            </div>
+            <div class="gaps" data-kit="GapsBlock">
+              <b data-kit="ThemedText · textSM, weightSemibold">Not written down</b>
+              <ul data-kit="GapsBlock list"><li data-kit="GapsBlock slot">A date to come back.</li><li data-kit="GapsBlock slot">Prednisolone: the dose, and how long it runs after the first 10 days.</li><li data-kit="GapsBlock slot">Motozol: the dose, and how long it runs.</li></ul>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Worth a call to the clinic if you're not sure.</div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">A4 · Notes edited since <span class="tag">current</span></span>The same card as A3. Any other edit marks it out of date; the quote is found again by its words, never by where it sat. An edit that removes quoted words deletes it (spec §4.3, §7.4): other people's words you took out are never kept in a stored quote.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ §B · THE SHEETS ═══════════ -->
+  <section>
+    <p class="eyebrow">B · Before anything is sent · spec §4.1, §4.4, §7.1</p>
+    <h2>One permission, then the sheet</h2>
+    <p class="sec-lede">The permission is asked once. The sheet is shown every time: everything ticked, any row can be unticked, and every limit is stated before you tap.</p>
+    <div class="row">
+      <div class="frame">
+        <div class="phone tall" data-kit="VisitPage under a sheet">
+          <div class="scrim" data-kit="new: VisitSummaryPermissionSheet · colorScrim">
+            <div class="sheet" data-kit="sheet · colorSurface, radiusLarge top">
+              <div class="grab" data-kit="sheet grabber · colorBorderStrong, radiusFull"></div>
+              <p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">Before your first summary</p>
+              <div class="prose" data-kit="ThemedText · textSM">Culprit sends what you tick to Anthropic's AI, which writes the summary: this visit's notes, your questions and the files filed under it.</div>
+              <div class="prose" data-kit="ThemedText · textSM">Paperwork can name the people who wrote it. Nothing is sent until you tap Summarize.</div>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary · copy version stored with each summary">You can turn this off in Settings.</div>
+              <span class="btn" data-kit="PrimaryButton variant=primary · action.fill colorAction, labelOnFill colorTextOnDark, radiusMedium">Allow summaries</span>
+              <span class="btn plain" data-kit="PrimaryButton variant=plain · colorTextSecondary">Not now</span>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">B1 · First use only <span class="tag">current</span></span>Asked after the shipped AI permission, which still gates it and fails closed. The words are a placeholder until the privacy policy text (spec §7.5) is written; the version is stored with each summary.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone tall" data-kit="VisitPage under a sheet">
+          <div class="scrim" data-kit="new: SummarizeSheet · colorScrim">
+            <div class="sheet" data-kit="sheet · colorSurface, radiusLarge top">
+              <div class="grab" data-kit="sheet grabber"></div>
+              <p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">Summarize Sep 16</p>
+              <div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Culprit will read:</div>
+              <div class="card" data-kit="Card noPadding · colorBorder">
+                <div class="pr" data-kit="new: TickRow · role=checkbox, hitTarget"><span class="cbx on" data-kit="TickRow box · colorAction, radiusXS">✓</span><span class="t" data-kit="TickRow text"><b>Your notes</b><span>About 2,300 characters</span></span></div>
+                <div class="pr" data-kit="TickRow"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Your 2 questions</b><span>Both marked asked</span></span></div>
+                <div class="pr" data-kit="TickRow"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Nyx - Invoice</b><span>Photo · 1 page</span></span></div>
+              </div>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary · true for the route built">Sent to Anthropic's AI to write the summary. Paperwork can name the people who wrote it.</div>
+              <span class="btn" data-kit="PrimaryButton variant=primary">Summarize</span>
+              <span class="btn plain" data-kit="PrimaryButton variant=plain">Cancel</span>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">B2 · The sheet, Sep 16 <span class="tag">current</span></span>Your real visit: the notes, the two questions, the invoice photo. Untick everything and Summarize goes disabled, with "Tick at least one thing to read." in the foot.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone fit" data-kit="VisitPage under a sheet · example visit with PDFs">
+          <div class="scrim" data-kit="SummarizeSheet · limits stated">
+            <div class="sheet" data-kit="sheet · colorSurface, radiusLarge top">
+              <div class="grab" data-kit="sheet grabber"></div>
+              <p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">Summarize Mar 3</p>
+              <div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Culprit will read:</div>
+              <div class="card" data-kit="Card noPadding · colorBorder">
+                <div class="pr" data-kit="TickRow"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Your notes</b><span>About 600 characters</span></span></div>
+                <div class="pr" data-kit="TickRow · PDF over 10 pages"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Lab results</b><span>PDF · pages 1 to 10 of 14</span></span></div>
+                <div class="pr" data-kit="TickRow"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Discharge instructions</b><span>PDF · 3 pages</span></span></div>
+                <div class="pr" data-kit="TickRow · over the picture limit, unticked, still tickable once room is made"><span class="cbx" data-kit="TickRow box · unticked"></span><span class="t" data-kit="TickRow text"><b>Hospital record</b><span class="warn" data-kit="ThemedText · textXS, colorAttentionInk">9 pages won't fit: 20 pages a summary. Untick another file to make room.</span></span></div>
+                <div class="pr off" data-kit="TickRow disabled · refused, not sent, not charged"><span class="cbx" data-kit="TickRow box · disabled"></span><span class="t" data-kit="TickRow text · colorTextDisabled"><b>X-ray report</b><span>Can't be read: it's locked with a password.</span></span></div>
+                <div class="pr off" data-kit="TickRow disabled · size from downloaded bytes"><span class="cbx" data-kit="TickRow box · disabled"></span><span class="t" data-kit="TickRow text · colorTextDisabled"><b>Referral letter</b><span>Can't be read: larger than 15 MB.</span></span></div>
+              </div>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Sent to Anthropic's AI: your notes, Lab results pages 1 to 10 and Discharge instructions pages 1 to 3. Paperwork can name the people who wrote it.</div>
+              <span class="btn" data-kit="PrimaryButton variant=primary">Summarize</span>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">B3 · Every PDF limit, before the tap <span class="tag">current</span></span><b>Example visit.</b> A long PDF is read to page 10 and says so here and in its section. A file that would pass the 20 page limit is read whole or not at all: it is drawn unticked with its reason, so a tick always means sent, and the foot lists exactly what is sent, your notes included. Locked, broken, empty and oversized files are refused with a reason, sent nowhere and not counted. Six files a summary: a seventh would read "Six files a summary. Untick one to read this."</div>
+      </div>
+
+      <div class="optbox" data-kit="studio: option box">
+        <div class="oh">O1 · open · option, drawn for the decision, not the current proposal</div>
+        <div class="phone" data-kit="SummarizeSheet foot under each route">
+          <div class="body" style="padding-top:var(--space2)">
+            <div class="lbl" data-kit="SectionLabel">Pictures of its pages (recommended)</div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Sent as pictures of the pages ticked. Hidden text, form values and files inside a PDF are not sent.</div>
+            <div class="lbl" data-kit="SectionLabel">The file itself</div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Sent as the file, pages 1 to 10. Text you can't see on the page may be sent with it.</div>
+          </div>
+        </div>
+        <div class="cap">Only the sheet's foot and the source screen differ. Pictures let a line open the page as you see it (§D2); the file route has to say what it carries that you can't see. Spec §12 recommends pictures; the PDF spike (row 02) settles whether the server can make them.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone tall" data-kit="VisitPage under a sheet">
+          <div class="scrim" data-kit="SummarizeSheet mode=update">
+            <div class="sheet" data-kit="sheet · colorSurface, radiusLarge top">
+              <div class="grab" data-kit="sheet grabber"></div>
+              <p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">Update Sep 16</p>
+              <div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Culprit will read:</div>
+              <div class="card" data-kit="Card noPadding · colorBorder">
+                <div class="pr" data-kit="TickRow · last time's tick"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Your notes</b><span>About 2,300 characters</span></span></div>
+                <div class="pr" data-kit="TickRow · last time's tick"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Your 2 questions</b><span>Both marked asked</span></span></div>
+                <div class="pr" data-kit="TickRow · left out last time, stays left out"><span class="cbx" data-kit="TickRow box · unticked"></span><span class="t" data-kit="TickRow text"><b>Nyx - Invoice</b><span>Photo · left out last time</span></span></div>
+                <div class="pr" data-kit="TickRow · new since, ticked"><span class="cbx on" data-kit="TickRow box">✓</span><span class="t" data-kit="TickRow text"><b>Nyx - Lab results<span class="new" data-kit="new: Badge size=pill (kit extension) · textMicro, colorAccentLight, colorAccentInk">New</span></b><span>PDF · 4 pages</span></span></div>
+              </div>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">The earlier summary stays until this one is written. Counts toward today's summaries.</div>
+              <span class="btn" data-kit="PrimaryButton variant=primary">Update</span>
+              <span class="btn plain" data-kit="PrimaryButton variant=plain">Cancel</span>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">B4 · Update <span class="tag">current</span></span>The same sheet. It opens with last time's ticks; a new file is marked new and ticked; a file you left out stays out until you tick it. A failed update leaves the earlier summary in place. (Example: here the invoice was left out last time.)</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ §C · THE SUMMARY ═══════════ -->
+  <section>
+    <p class="eyebrow">C · The summary · spec §4.2</p>
+    <h2>Your Sep 16 visit, in order</h2>
+    <p class="sec-lede">When to call leads. Every line is a short label from your notes and your own words in quotes; the headings, the gaps and the footer are fixed in code. Every line opens where it came from.</p>
+    <div class="row">
+      <div class="frame">
+        <div class="phone tall night" data-kit="new: VisitSummaryReading · colorBrandNight, aurora">
+          <div class="nhd" data-kit="Header leading=back on night · colorTextOnNightMuted"><span data-kit="Header back">‹</span><span></span></div>
+          <div class="hero" data-kit="hero block">
+            <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Sep 16 · Dr M</div>
+            <p class="lead" role="status" data-kit="ThemedText · fontDisplay, textSignal, colorMoonlight · accessibilityLiveRegion polite">Reading what you wrote down.</p>
+          </div>
+          <div class="scan" data-kit="new: Skeleton tone=night (kit extension) · colorBrandNightElevated, radiusFull · Tick sweep, still under Reduce Motion">
+            <div class="bar w9" data-kit="SkeletonRow"></div><div class="bar w7" data-kit="SkeletonRow"></div><div class="bar w8" data-kit="SkeletonRow"></div><div class="bar w5" data-kit="SkeletonRow"></div>
+          </div>
+          <div class="hero" data-kit="hero block"><div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Your visit stays exactly as you wrote it</div></div>
+        </div>
+        <div class="cap"><span class="k">C1 · Reading <span class="tag">current</span></span>The loading state. Leaving is fine: the summary lands on the visit when it is written. The bars carry the one loop, the tick, and stand still under Reduce Motion.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="new: VisitSummaryScreen · night hero + sheet">
+          <div class="night" data-kit="VisitSummaryScreen hero ground · colorBrandNight, aurora">
+            <div class="nhd" data-kit="Header on night"><span data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done' · colorMoonlight">Done</span></div>
+            <div class="hero" data-kit="hero block">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Sep 16 · Dr M · in short</div>
+              <p class="lead" data-kit="ThemedText · fontDisplay, textSignal, colorMoonlight · fixed headline">Your notes say when to call.</p>
+              <div class="tally" data-kit="TallyChips"><span data-kit="TallyChip"><b>5</b> found</span><span data-kit="TallyChip"><b>5</b> decided</span><span data-kit="TallyChip"><b>2</b> questions</span><span data-kit="TallyChip"><b>3</b> not written down</span></div>
+            </div>
+          </div>
+          <div class="sheetup" data-kit="new: SummarySheet · colorNeutralLight, radiusLarge top">
+            <div class="chap" data-kit="new: SummarySection · heading from the fixed list">
+              <h4 data-kit="SectionLabel · textXS, trackingWidest, colorTextTertiary">When to call <span>1</span></h4>
+              <div class="ln call" data-kit="new: SummaryLine kind=call · colorAttentionLight, colorAttentionBorder, radiusSmall · opens notes span"><span class="x" data-kit="SummaryLine text · textSM">"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextTertiary">Your notes</small></span><span class="go" data-kit="SummaryLine › · colorTextTertiary">›</span></div>
+            </div>
+            <div class="chap" data-kit="SummarySection">
+              <h4 data-kit="SectionLabel">You noted the vet found <span>5</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=found · colorSurface, radiusSmall, hitTarget"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label · verbatim noun span, textXS weightSemibold">Weight</i>"8.22 lbs"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Ears</i>"Left one has dirt in it. Right looks good"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text">"Her last ear infection was "both ears". This one appears as only left side."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text">"No fever"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text">"Lungs sound good"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">C2 · The top <span class="tag">current</span></span>The call instruction leads, in your words, on the attention tint. The tally counts lines, not facts: 5 found means five lines below it. Done returns to the visit page (A2).</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · scrolled">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection">
+              <h4 data-kit="SectionLabel">You noted the vet decided <span>5</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Ears</i>"Treat left ear. Motozol. Once a day."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Cleaning</i>"Start monthly w the cleaning. Every 4 weeks. First one way today."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Steroid</i>"Steroid for coughing."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Diet trial</i>"Diet trial. Min 8 week. Recommending 12."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text">"Don't need to come back in when the 12 weeks hit."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <div class="chap" data-kit="SummarySection">
+              <h4 data-kit="SectionLabel">Your questions <span>2</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=question · question id + answer span"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label · the question, verbatim">When she's had ear infections in the past, which ear has it been in?</i>You noted: "Her last ear infection was "both ears"."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=question"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">We're coming up on 8 weeks of the diet trial. Is it worth continuing?</i>You noted: "Min 8 week. Recommending 12."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <div class="chap" data-kit="SummarySection · one per file, named by title">
+              <h4 data-kit="SectionLabel">From Nyx - Invoice <span>1 · example</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=file · file id + page, quote unchecked"><span class="x" data-kit="SummaryLine text">"Prednisolone 5 mg tab · 15"<small data-kit="ThemedText · textXS, colorTextTertiary">Read from a photo. Check it against the paper.</small></span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">C3 · The middle <span class="tag">current</span></span>Each question with the answer you noted, or "no answer noted". One section per file. A line read from a picture says so every time. The invoice line is an <b>example</b>: no real file has been read (spec §11).</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · scrolled to the foot">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection kind=opinion · R8">
+              <h4 data-kit="SectionLabel">You noted <span>Sep 16</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=opinion · span to sentence end, + a but/unless/if/yet/until sentence"><span class="x" data-kit="SummaryLine text">"Dr M wasn't very concerned about this loss."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <div class="gaps" data-kit="GapsBlock">
+              <b data-kit="ThemedText · textSM, weightSemibold">Not written down</b>
+              <ul data-kit="GapsBlock list">
+                <li data-kit="GapsBlock slot">A date to come back.</li>
+                <li data-kit="GapsBlock slot">Prednisolone: the dose, and how long it runs after the first 10 days.</li>
+                <li data-kit="GapsBlock slot">Motozol: the dose, and how long it runs.</li>
+              </ul>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Worth a call to the clinic if you're not sure.</div>
+            </div>
+            <div class="foot" data-kit="new: SummaryFooter · fixed text, textXS colorTextTertiary">Written by AI from your notes, 2 questions and 1 file. It sorts what you wrote. It can't tell you how Nyx is doing.</div>
+            <span class="btn ghost" data-kit="PrimaryButton variant=secondary · colorBorder, colorTextSecondary">Update the summary</span>
+            <span class="btn plain" data-kit="PrimaryButton variant=plain · colorTextSecondary">Delete this summary</span>
+          </div>
+        </div>
+        <div class="cap"><span class="k">C4 · The foot <span class="tag">current</span></span>Your note of the vet's view, verbatim and dated, under its own heading, and nowhere else (I8). "10 days at full strength" is never the whole course: the gap names what follows it. Update sits at the foot every time. Delete is the owner's right (spec §7.4).</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ §D · THE SOURCES ═══════════ -->
+  <section>
+    <p class="eyebrow">D · Where a line came from · R4, spec I3</p>
+    <h2>Every line opens its words</h2>
+    <p class="sec-lede">The summary's line on top, the source below with the words marked. The pair reads both ways.</p>
+    <div class="row">
+      <div class="frame">
+        <div class="phone" data-kit="new: SourceScreen kind=notes">
+          <div class="hd" data-kit="Header leading=back · HeaderAction 'Done'"><span class="back" data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done'">Done</span></div>
+          <div class="body">
+            <div><p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">In your words</p><div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Your notes from Sep 16</div></div>
+            <div class="says" data-kit="new: SaysLine · colorAccentLight, radiusSmall"><small data-kit="ThemedText · textXS, colorTextSecondary">The summary says</small>When to call: "if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"</div>
+            <div class="notes" data-kit="new: MarkedNotes · colorSurface, lineHeightSMLoose · mark colorAccentLight + colorAction inset">… Steroid for coughing. Change of season might impact the sneeze and cough… we shouldn't start and stop. Pred. … <mark data-kit="MarkedNotes mark · scrolled into view">if after the 10d "full strength" dose of pred she's still coughing then we should give her a call</mark> … Her last ear infection was "both ears".</div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">The marked words are where that line came from.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">D1 · Your notes <span class="tag">current</span></span>Opens scrolled to the marked span. The "…" are where this frame is cut, not the screen.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="SourceScreen kind=pdf">
+          <div class="hd" data-kit="Header leading=back · HeaderAction 'Done'"><span class="back" data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done'">Done</span></div>
+          <div class="body">
+            <div><p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">In Lab results</p><div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">PDF · page 3 of 14 · example</div></div>
+            <div class="says" data-kit="SaysLine"><small data-kit="ThemedText · textXS, colorTextSecondary">The summary says</small>"T4 2.1 µg/dL"</div>
+            <div class="page" data-kit="new: PdfPageView · the page picture with the line marked, colorSurface, colorBorder">
+              <div data-kit="PdfPageView line">Chemistry panel · page 3</div>
+              <div data-kit="PdfPageView line">ALT 48 U/L</div>
+              <div data-kit="PdfPageView line"><u data-kit="PdfPageView mark · colorAccentLight, colorAction inset">T4 2.1 µg/dL</u></div>
+              <div data-kit="PdfPageView line">BUN 24 mg/dL</div>
+            </div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Read from a page picture. Check it against the paper.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">D2 · A PDF, at its page <span class="tag">current</span></span><b>Example file.</b> A line from a PDF names its page and opens there. The page is a picture, so the quote cannot be checked against typed text and says so. No link, phone number or QR target on a page is ever made tappable.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="SourceScreen kind=notes · words removed">
+          <div class="hd" data-kit="Header leading=back · HeaderAction 'Done'"><span class="back" data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done'">Done</span></div>
+          <div class="body">
+            <div><p class="ttl sm" data-kit="ThemedText · fontDisplay, textXL">In your words</p><div class="sub" data-kit="ThemedText · textSM, colorTextTertiary">Your notes from Sep 16</div></div>
+            <div class="says" data-kit="SaysLine"><small data-kit="ThemedText · textXS, colorTextSecondary">The earlier summary says</small><i data-kit="SummaryLine label">Cleaning</i> "Start monthly w the cleaning."</div>
+            <div class="gone" data-kit="new: GoneLine · colorSurfaceSubtle, textSM colorTextSecondary">These words were removed.</div>
+            <div class="notes" data-kit="MarkedNotes · no mark">8.22 lbs. Dr M wasn't very concerned about this loss. No fever. Met w dr m. Diet trial. Min 8 week. Recommending 12. …</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">D3 · Words gone <span class="tag">current</span></span>Reached only from an earlier summary read in the gap before the server deletes it (an edit that removes quoted words deletes the summary, §A4). The notes open unmarked.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ §E · THE STATE SET ═══════════ -->
+  <section>
+    <p class="eyebrow">E · Every state · spec §4.5, the build ready contract</p>
+    <h2>Empty, waiting, refused, small, large, two pets</h2>
+    <p class="sec-lede">Each state the build must draw, on the surface where you meet it. The not entitled state is drawn now and never shown while the feature is free.</p>
+    <div class="row">
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage face=visited · no notes, no question, no file">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯">⋯</span></div>
+          <div class="body">
+            <div class="ey" data-kit="ThemedText · textXS, colorTextTertiary">Visited · Mon, Mar 3 · example</div>
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="lbl" data-kit="SectionLabel header">Notes</div>
+            <div class="prose" data-kit="ThemedText · textSM, colorTextTertiary · shipped empty notes line">What did the vet say?</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E1 · Empty: nothing to read <span class="tag">current</span></span>No row. A visit with no notes, no question and no linked file offers nothing to summarize, so the page is the shipped one.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · Nov 14, nothing from the vet">
+          <div class="night" data-kit="VisitSummaryScreen hero ground">
+            <div class="nhd" data-kit="Header on night"><span data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done'">Done</span></div>
+            <div class="hero" data-kit="hero block">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Nov 14 · Dr C · in short</div>
+              <p class="lead" data-kit="ThemedText · fontDisplay, textSignal, colorMoonlight · fixed empty visit line">You haven't written down what the vet said yet.</p>
+            </div>
+          </div>
+          <div class="sheetup" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection">
+              <h4 data-kit="SectionLabel">What you went in with <span>3</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=owner"><span class="x" data-kit="SummaryLine text">"Vomiting continues on rabbit only."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=owner"><span class="x" data-kit="SummaryLine text">"Congestion, sneezing, coughing daily."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=owner"><span class="x" data-kit="SummaryLine text">"Pred helped and the cough came back after it ended."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <span class="btn" data-kit="PrimaryButton variant=primary · opens the notes field">Add what the vet said</span>
+            <div class="foot" data-kit="SummaryFooter">Written by AI from your notes. It sorts what you wrote. It can't tell you how Nyx is doing.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E2 · Empty: nothing from the vet <span class="tag">current</span></span>Your real Nov 14 visit. No findings and no decisions are made from your worries, and no tally is drawn because nothing was found or decided.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · stored summary loading">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯">⋯</span></div>
+          <div class="body">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="skel tallk" data-kit="SkeletonCard · colorSurfaceSubtle, radiusMedium · the card's height"></div>
+            <div class="skel w8" data-kit="SkeletonRow"></div>
+            <div class="skel w6" data-kit="SkeletonRow"></div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E3 · Loading the stored summary <span class="tag">current</span></span>The summary is not kept on the phone; it is fetched when the visit opens. The skeleton holds the card's height so the page does not jump. Writing one is C1.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · failed">
+          <div class="night" data-kit="VisitSummaryScreen hero ground">
+            <div class="nhd" data-kit="Header on night"><span data-kit="Header back">‹</span><span></span></div>
+            <div class="hero" data-kit="hero block">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Sep 16 · Dr M</div>
+              <p class="lead" data-kit="ThemedText · fontDisplay, textSignal, colorMoonlight">Couldn't write the summary.</p>
+              <div class="said" data-kit="ThemedText · textSM, colorTextOnNight">Your notes are as you left them.</div>
+            </div>
+          </div>
+          <div class="sheetup" data-kit="SummarySheet">
+            <span class="btn" data-kit="PrimaryButton variant=primary">Try again</span>
+            <span class="btn ghost" data-kit="PrimaryButton variant=secondary">Back to the visit</span>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Nothing half written is kept. A failed try isn't counted.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E4 · Failed <span class="tag">current</span></span>Also what a <i>source gone</i> ends in, when a file is deleted while it reads: nothing is written. On an update, the earlier summary stays.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · offline">
+          <div class="body" style="padding-top:var(--space2)">
+            <div class="sync" data-kit="SyncBanner · offline · colorSurfaceSubtle, textXS">You're offline. Changes save on this phone.</div>
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="card" data-kit="Card noPadding">
+              <div class="pr" data-kit="SummarizeRow state=offline · not tappable"><span class="g" data-kit="DoorRow glyph slot">✦</span><span class="t" data-kit="DoorRow title + detail"><b>Summarize this visit</b><span>Needs a connection. Your notes are saved on this phone.</span></span></div>
+            </div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">A summary you already have shows here again when you're back online.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E5 · Offline <span class="tag">current</span></span>The row stays, without its ›. A stored summary is not mirrored to the phone, so offline says when it will show rather than showing an old copy.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · AI reads off">
+          <div class="body" style="padding-top:var(--space2)">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="card" data-kit="Card noPadding">
+              <div class="pr" data-kit="SummarizeRow state=off"><span class="g" data-kit="DoorRow glyph slot">✦</span><span class="t" data-kit="DoorRow title + detail"><b>Summaries are off</b><span>You turned off AI reads.</span></span><span class="a" data-kit="TextLink 'Settings' · colorAction, hitTarget">Settings</span></div>
+            </div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">A summary written before you turned it off stays here, and you can still delete it.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E6 · AI reads off <span class="tag">current</span></span>Fails closed. Settings says the same about a stored summary.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · the daily cap reached">
+          <div class="body" style="padding-top:var(--space2)">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="card" data-kit="Card noPadding">
+              <div class="pr" data-kit="SummarizeRow state=cap · ai_usage visit_summary"><span class="g" data-kit="DoorRow glyph slot">✦</span><span class="t" data-kit="DoorRow title + detail"><b>That's today's summaries</b><span>More tomorrow. Your notes are here as you wrote them.</span></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E7 · The cap reached <span class="tag">current</span></span>A cost guard, never an upgrade line. An update counts like a first summary.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · not entitled (R9)">
+          <div class="body" style="padding-top:var(--space2)">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="card" data-kit="Card noPadding">
+              <div class="pr" data-kit="SummarizeRow state=not_entitled · server reason code, no client gate"><span class="g" data-kit="DoorRow glyph slot">✦</span><span class="t" data-kit="DoorRow title + detail"><b>Summaries aren't on your account</b><span>Your notes, questions and files are all here, as you wrote them.</span></span></div>
+            </div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">A summary you already have stays readable.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E8 · Not entitled <span class="tag">current</span></span>Drawn for the build, <b>never shown while free</b>. No price, no upgrade button: that is a pricing ruling. Under Pets &gt; $ nothing that feeds an alert sits behind it.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · notes unticked">
+          <div class="night" data-kit="VisitSummaryScreen hero ground">
+            <div class="nhd" data-kit="Header on night"><span data-kit="Header back">‹</span><span class="act" data-kit="HeaderAction 'Done'">Done</span></div>
+            <div class="hero" data-kit="hero block">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Sep 16 · in short</div>
+              <p class="lead" data-kit="ThemedText · fontDisplay, textSignal, colorMoonlight · fixed line">Your notes were not read.</p>
+            </div>
+          </div>
+          <div class="sheetup" data-kit="SummarySheet">
+            <div class="ln fixed" data-kit="new: ScanLine · I4 fixed line, colorSurfaceSubtle · names the span, opens it"><span class="x" data-kit="SummaryLine text">Your notes say when to call: "…still coughing then we should give her a call". They weren't read into this summary.<small data-kit="ThemedText · textXS, colorTextTertiary">Your notes</small></span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            <div class="gaps" data-kit="GapsBlock heading=read">
+              <b data-kit="ThemedText · textSM, weightSemibold">Not in what was read</b>
+              <ul data-kit="GapsBlock list"><li data-kit="GapsBlock slot · names what was left out">Your notes were left out.</li><li data-kit="GapsBlock slot">A date to come back.</li></ul>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Worth a call to the clinic if you're not sure.</div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E9 · Notes left out <span class="tag">current</span></span>No empty visit line is drawn. The call scan still reads the notes and, finding a span no drawn line covers, names it in a fixed line (I4). The gaps are headed for what was read.</div>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:36px">
+      <div class="frame f320">
+        <div class="phone" data-kit="VisitPage · 320pt wide (iPhone SE 1st gen)">
+          <div class="body" style="padding-top:var(--space2)">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="night vcard" data-kit="VisitSummaryCard state=stale · 320pt">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Summary · Sep 16</div>
+              <p class="lead sm" data-kit="ThemedText · fontDisplay, textXL, colorMoonlight">Your notes say when to call.</p>
+              <div class="said" data-kit="QuoteDoor">"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextOnNightMuted">From your notes ›</small></div>
+              <div class="tally" data-kit="TallyChips · wraps"><span data-kit="TallyChip"><b>5</b> found</span><span data-kit="TallyChip"><b>5</b> decided</span><span data-kit="TallyChip"><b>2</b> questions</span><span data-kit="TallyChip"><b>3</b> not written down</span></div>
+              <div class="changed" data-kit="StaleLine">Your notes changed after this was written.</div>
+              <div class="nbtns" data-kit="row · each button on its own line at 320pt"><span class="pill" data-kit="PrimaryButton variant=night">Update the summary</span><span class="pill ghost" data-kit="PrimaryButton variant=nightPlain">Read the earlier one</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E10 · 320pt <span class="tag">current</span></span>The busiest card at 320pt (an SE, or Display Zoom); the other frames are drawn at 300 and stand for 390pt, which the build checks on its own. The tally wraps and nothing truncates (C-8).</div>
+      </div>
+
+      <div class="frame f320">
+        <div class="phone big" data-kit="VisitPage · A2 card at the largest Dynamic Type (AX5)">
+          <div class="body" style="padding-top:var(--space2)">
+            <div class="night vcard" data-kit="VisitSummaryCard · AX5">
+              <div class="ey2" data-kit="ThemedText · scaled">Summary · Sep 16</div>
+              <p class="lead" data-kit="ThemedText · fontDisplay, maxFontSizeMultiplier recorded by the build">Your notes say when to call.</p>
+              <div class="said" data-kit="QuoteDoor">"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextOnNightMuted">From your notes ›</small></div>
+              <div class="tally" data-kit="TallyChips · one per line"><span data-kit="TallyChip"><b>5</b> found</span><span data-kit="TallyChip"><b>5</b> decided</span><span data-kit="TallyChip"><b>2</b> questions</span><span data-kit="TallyChip"><b>3</b> not written down</span></div>
+              <div class="nbtns" data-kit="row"><span class="pill" data-kit="PrimaryButton variant=night">Read the summary</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E11 · Largest text <span class="tag">current</span></span>The A2 card at about 2.5 times. The quote, the call line and every sheet reason take no line limit and no size cap: a call instruction is read whole. Only the display headline may cap, and the build records where. The B3 sheet and C2 are checked on a simulator at AX5.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage · two pets, Juno active, Nyx's visit open">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯">⋯</span></div>
+          <div class="body">
+            <p class="ttl" data-kit="ThemedText · resolveRecordPetName">Nyx's vet visit</p>
+            <div class="night vcard" data-kit="VisitSummaryCard">
+              <div class="ey2" data-kit="ThemedText · textXS, colorTextOnNightMuted">Summary · Sep 16</div>
+              <p class="lead sm" data-kit="ThemedText · fontDisplay, textXL, colorMoonlight">Your notes say when to call.</p>
+              <div class="said" data-kit="QuoteDoor">"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextOnNightMuted">From your notes ›</small></div>
+              <div class="tally" data-kit="TallyChips"><span data-kit="TallyChip"><b>5</b> found</span><span data-kit="TallyChip"><b>5</b> decided</span><span data-kit="TallyChip"><b>2</b> questions</span><span data-kit="TallyChip"><b>3</b> not written down</span></div>
+              <div class="nbtns" data-kit="row"><span class="pill" data-kit="PrimaryButton variant=night">Read the summary</span></div>
+            </div>
+            <div class="gaps" data-kit="GapsBlock">
+              <b data-kit="ThemedText · textSM, weightSemibold">Not written down</b>
+              <ul data-kit="GapsBlock list"><li data-kit="GapsBlock slot">A date to come back.</li><li data-kit="GapsBlock slot">Prednisolone: the dose, and how long it runs after the first 10 days.</li><li data-kit="GapsBlock slot">Motozol: the dose, and how long it runs.</li></ul>
+              <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary">Worth a call to the clinic if you're not sure.</div>
+            </div>
+            <div class="foot" data-kit="SummaryFooter · names the record's pet">Written by AI from your notes. It sorts what you wrote. It can't tell you how Nyx is doing.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">E12 · Two pets <span class="tag">current</span></span><b>Real Sep 16 content; the second pet, Juno, is an example</b> and is the active pet. Every name on the visit and its summary is the record's pet (C-9), never the active one. The function reads only this visit's pet: a file filed under Juno is never offered on Nyx's sheet.</div>
+      </div>
+
+      <div class="frame">
+        <div class="note" style="margin-top:0" data-kit="studio: VoiceOver order">
+          <h3>E13 · VoiceOver order</h3>
+          <p style="margin:0 0 6px">The visit card (A2), one element per stop:</p>
+          <ol class="vo">
+            <li>"Summary, from your notes, 2 questions, 1 file."</li>
+            <li>"Your notes say when to call." Heading.</li>
+            <li>The quote, then "From your notes. Button. Opens your notes at these words."</li>
+            <li>"5 found, 5 decided, 2 questions, 3 not written down." One stop.</li>
+            <li>"Read the summary. Button."</li>
+            <li>"Not written down." Heading, then each gap, then the clinic line.</li>
+          </ol>
+          <p style="margin:8px 0 6px">The summary (C2 to C4): headline, tally, then each section heading with its count, then each line as "<i>label</i>, <i>quote</i>, from your notes. Button." The reading state (C1) is a polite live region paired with an announcement of its headline; the failed state moves focus to its headline.</p>
+          <p style="margin:0 0 6px">The sheets (B2 to B4): each TickRow is one stop, a checkbox, read as title, then detail or reason, then ticked, not ticked or dimmed. The foot is read after the rows, before Summarize.</p>
+          <p style="margin:0 0 6px">A stale card (A3, A4): the stale line is read before Update and Read the earlier one. The rows in E5 to E8 have no ›, so each is read as text, not a button; Settings in E6 is its own button.</p>
+          <p style="margin:0">A source screen (D1 to D3): focus lands on "The summary says", then on the marked words.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════ §F · PAYLOAD AND GATES ═══════════ -->
+  <section>
+    <p class="eyebrow">F · For the build</p>
+    <h2>What is real, and what the kit lacks</h2>
+    <p class="sec-lede">The payload behind each frame, and every <code>new:</code> part, each a gate on the build rather than a silent addition.</p>
+    <div class="tbl"><table>
+      <thead><tr><th>Frames</th><th>Payload</th><th>Source</th></tr></thead>
+      <tbody>
+        <tr><td>A1, A2, A4, B1, B2, C, D1, D3, E3 to E11, E13</td><td><b>Real.</b> Nyx's Sep 16 visit: Dr M, "Potential ear infection", about 2,300 characters of notes, 2 questions both asked, the invoice photo. Every quote is word for word from the notes.</td><td><code>docs/research/2026-11-visit-summary-ground-truth.md</code> §2</td></tr>
+        <tr><td>E2</td><td><b>Real.</b> Nyx's Nov 14 visit: Dr C, the owner's worries only.</td><td>Same brief, §3</td></tr>
+        <tr><td>C3 invoice line</td><td><b>Example.</b> No model has read a real file.</td><td>Spec §11</td></tr>
+        <tr><td>A3, B3, B4, D2</td><td><b>Example.</b> No PDF is linked to a visit in the record.</td><td>Ground truth §1</td></tr>
+        <tr><td>E1</td><td><b>Example.</b> A visit with nothing in it.</td><td>None</td></tr>
+        <tr><td>E12</td><td><b>Real Sep 16 content, example second pet.</b></td><td>Ground truth §2</td></tr>
+      </tbody>
+    </table></div>
+    <div class="tbl" style="margin-top:18px"><table>
+      <thead><tr><th>New part</th><th>What it is</th><th>Built from</th></tr></thead>
+      <tbody>
+        <tr><td>SummarizeRow</td><td>The visit page's row and its off, offline, cap and not entitled states</td><td>DoorRow's shape; a state prop</td></tr>
+        <tr><td>VisitSummaryCard</td><td>The night card on the visit page, with its stale line</td><td>The night ground tokens; PrimaryButton night</td></tr>
+        <tr><td>QuoteDoor, TallyChips, StaleLine</td><td>Parts of the card</td><td>ThemedText; tokens only</td></tr>
+        <tr><td>VisitSummaryPermissionSheet, SummarizeSheet, TickRow</td><td>The first use sheet; the tick sheet in summarize and update modes</td><td>The shipped sheet frame; ToggleRow is the nearest kit row</td></tr>
+        <tr><td>VisitSummaryReading, VisitSummaryScreen, SummarySheet, SummarySection, SummaryLine, ScanLine, GapsBlock, SummaryFooter</td><td>The summary itself</td><td>SectionLabel, Skeleton; tokens only</td></tr>
+        <tr><td>SourceScreen, SaysLine, MarkedNotes, PdfPageView, GoneLine</td><td>Where a line came from</td><td>PhotoViewer is the nearest for the page picture</td></tr>
+        <tr><td>Kit extensions</td><td>PrimaryButton <code>variant=nightPlain</code>; Skeleton <code>tone=night</code>; DoorRow glyph slot; Badge <code>size=pill</code>. Each lands in components/ui with its own test, never as inline styles</td><td>The shipped primitive</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+  <!-- ═══════════ §G · SAVE FROM THIS VISIT (round 7, PR-13) ═══════════ -->
+  <section id="g">
+    <p class="eyebrow">G · Save from this visit · spec §6 · round 7, for your reaction</p>
+    <h2>From your words to a record, one form at a time</h2>
+    <p class="sec-lede">The summary offers what it can hand to a real form: a medicine by name, a course or trial already on record to add to this visit, and, once its screen ships, a call instruction. Each shows the words it came from, and only words under <i>What was decided</i> can offer anything. Adding a course to this visit saves on the tap, with Undo; everything else opens its own form. There is no "add all", and nothing the vet found, or thought, is ever offered.</p>
+    <div class="row">
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · scrolled to the proposals">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection kind=decided · the tail">
+              <h4 data-kit="SectionLabel">You noted the vet decided <span>5</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Steroid</i>"Steroid for coughing."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text">"Don't need to come back in when the 12 weeks hit."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <div class="chap" data-kit="new: ProposalSection · after decided, never above When to call · its own flag key">
+              <h4 data-kit="SectionLabel · fixed heading, no count">Save from this visit</h4>
+              <div class="pp" data-kit="new: ProposalRow kind=medicine state=new · colorSurface, radiusSmall">
+                <span class="g med" data-kit="medication glyph tile · colorEventMedicationLight, colorEventMedicationInk · lucide icon named in PR-15">℞</span>
+                <span class="x" data-kit="ProposalRow body · textSM">
+                  <i data-kit="ProposalRow name · the span that names the drug, textXS weightSemibold">Motozol</i>"Treat left ear. Motozol. Once a day."
+                  <small data-kit="ThemedText · textXS, colorTextTertiary · claimLine(ended_before) + fixed line">Your Motozol: started Jul 16, ended before this visit. This would be a new one.</small>
+                  <span class="a" data-kit="TextLink 'Add as a medication ›' · colorAction, hitTarget · opens AddMedicationModal source=visit">Add as a medication ›</span>
+                </span>
+              </div>
+              <div class="pp" data-kit="ProposalRow kind=trial state=linked · no action">
+                <span class="g trial" data-kit="trial glyph tile · colorAccentLight, colorAccentInk">◐</span>
+                <span class="x" data-kit="ProposalRow body">
+                  <i data-kit="ProposalRow name">Diet trial <span class="onrec" data-kit="new: OnRecordBadge value=linked · Badge size=pill, colorAccentLight, colorAccentInk">Linked</span></i>"Diet trial. Min 8 week. Recommending 12."
+                  <small data-kit="ThemedText · textXS, colorTextTertiary · read live">On this visit. Extended to 84 days on Sep 18.</small>
+                  <span class="done" data-kit="TextLink 'Open the trial ›' · colorTextSecondary · navigation only">Open the trial ›</span>
+                </span>
+              </div>
+              <div class="foot" data-kit="new: ProposalFoot · fixed text">Adding to this visit saves when you tap it, with Undo. Everything else opens its own form.</div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G1 · The proposals, Sep 16 <span class="tag">current</span></span>Your real record. Motozol was never recorded; your old Motozol ended Aug 9, before the visit, so it is named in the shipped words and never reopened. <b>Prednisolone is not offered:</b> "Steroid for coughing" names no drug, and "pred" sits only in the call line, so the matcher never ties it to your Sep 21 course (a class word never picks one course). The trial is already on this visit and asks nothing. No count, no tally chip, nothing on the visit card.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · example visit · a course on record">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel">Save from this visit</h4>
+              <div class="pp" data-kit="ProposalRow kind=medicine state=on_record_add">
+                <span class="g med" data-kit="medication glyph tile">℞</span>
+                <span class="x" data-kit="ProposalRow body">
+                  <i data-kit="ProposalRow name">Prednisolone <span class="onrec" data-kit="OnRecordBadge value=on_record · only while an action remains">On record</span></i>"Start prednisolone Monday. 10 days full strength, then taper."
+                  <small data-kit="ThemedText · textXS, colorTextTertiary · claimLine(allowed, after)">Started Sep 21, after this visit. Not on any visit yet.</small>
+                  <small data-kit="ThemedText · textXS, colorTextTertiary · the shipped AddToVisitSheet sentence">Adding changes what this visit says, never the medication.</small>
+                  <span class="btn ghost" style="margin-top:var(--space1)" data-kit="PrimaryButton variant=secondary · a verb that saves, one write in flight">Add to this visit</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G2 · A course on record <span class="tag">current</span></span><b>Example notes</b> that name the drug. The one write on this screen looks like a button that saves, not a door. The verb and the context line are the shipped Add to this visit sheet's, so the summary, the sheet and the vet report say one thing (S2). The course's dates never move.</div>
+      </div>
+
+      <div class="optbox" data-kit="studio: option box">
+        <div class="oh">Option, drawn for S1, not the current proposal</div>
+        <div class="phone" data-kit="option: an action under each decided line">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection kind=decided">
+              <h4 data-kit="SectionLabel">You noted the vet decided <span>5</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=decided + new: SummaryLine action slot"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Ears</i>"Treat left ear. Motozol. Once a day."<small data-kit="ThemedText · textXS">Your Motozol: started Jul 16, ended before this visit. This would be a new one.</small><span class="a" style="display:flex;min-height:var(--hitTarget);align-items:center;color:var(--colorAction);font-weight:var(--weightMedium)" data-kit="option: TextLink, its own target below the line">Add as a medication ›</span></span><span class="go" data-kit="SummaryLine › · opens your notes">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=decided"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Diet trial</i>"Diet trial. Min 8 week. Recommending 12."<small data-kit="ThemedText · textXS">On this visit. Extended to 84 days on Sep 18.</small></span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><b>What it changes.</b> <b>For it:</b> the offer sits on the words it came from, one read, no quote repeated, and no second section to scroll to. <b>Against it:</b> <i>What was decided</i> stops being only the vet's words; each line carries two targets (› opens your notes, the action saves or opens a form), split per C-5; at 320pt and the largest text the line roughly doubles. The team recommends the section; the same row component serves either.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · example · after Add to this visit">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection · nothing left to act on">
+              <h4 data-kit="SectionLabel · 'From this visit' once no row can act">From this visit</h4>
+              <div class="pp" data-kit="ProposalRow state=linked · reads the course live">
+                <span class="g med" data-kit="medication glyph tile">℞</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Prednisolone <span class="onrec" data-kit="OnRecordBadge value=linked">Linked</span></i>"Start prednisolone Monday. 10 days full strength, then taper."<small data-kit="ThemedText · textXS, colorTextTertiary">On this visit. Sep 21 to Oct 11, as before.</small><span class="done" data-kit="TextLink 'Open the course ›'">Open the course ›</span></span>
+              </div>
+            </div>
+            <div class="snack" role="status" data-kit="Snackbar · colorSurface, radiusLarge, shadow-lg · Undo calls takeItemOffVisit (C-21)"><span class="m" data-kit="Snackbar message · names the pet and the visit (C-17)">Nyx's prednisolone added to the Sep 16 visit.</span><span class="u" data-kit="Snackbar action · action.onLight, hitTarget">Undo</span></div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G3 · After the tap <span class="tag">current</span></span><b>Example.</b> The add goes through the shipped attach writer and its D3 claim check; Undo takes it off the same way. The row reads the course as it now is, never a copy, and the badge says what happened here. With nothing left to act on, the heading drops "Save".</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · Sep 16 · after Add as a medication · the confirm step (CUL-3085 b)">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel">Save from this visit</h4>
+              <div class="pp" data-kit="ProposalRow kind=medicine state=confirm · new: ConfirmStarted (inline, never a second Modal, C-14)">
+                <span class="g med" data-kit="medication glyph tile">℞</span>
+                <span class="x" data-kit="ProposalRow body">
+                  <i data-kit="ProposalRow name">Motozol</i>
+                  <small data-kit="ThemedText · textXS, colorTextSecondary">Did Nyx start Motozol? Tap the words if so.</small>
+                  <span style="display:block;margin-top:var(--space1);padding:var(--space1_5);border:1px solid var(--colorBorder);border-radius:var(--radiusSmall);background:var(--colorSurfaceSubtle);min-height:var(--hitTarget);color:var(--colorTextPrimary)" data-kit="new: ConfirmStarted quote · Pressable, accessibilityRole=button, label 'Yes, Nyx started Motozol', colorSurfaceSubtle, colorBorder, radiusSmall, hitTarget">"Treat left ear. Motozol. Once a day."<small style="display:block;margin-top:var(--spaceMicro);color:var(--colorAction);font-weight:var(--weightMedium)" data-kit="ThemedText · textXS, action.onLight">Yes, this was started ›</small></span>
+                  <span class="btn plain" style="margin-top:var(--space1);min-height:var(--hitTarget)" data-kit="PrimaryButton variant=plain · closes the step, writes nothing">Not started</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G3b · Confirm it was started <span class="tag">current</span></span><b>Your real record.</b> Ruling b on CUL-3085 (Dec 9): <b>Add as a medication</b> on G1 does not open the form. It turns the row into this step, and only your tap on the words opens G4. The words are a list's guess; your tap is the one guard that does not depend on them. <b>Not started</b> closes the step and writes nothing. The form stays as the second guard. VoiceOver reads the question, then the words as one button, "Yes, Nyx started Motozol".</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="AddMedicationModal source=visit · a diff on the shipped modal">
+          <div class="mhd" data-kit="Modal header · Cancel, title naming the record's pet, Add"><span data-kit="TextLink Cancel · colorTextSecondary">Cancel</span><b data-kit="ThemedText · textMD weightSemibold · visit mode names the pet">Add Nyx's medication</b><span class="sv" data-kit="TextLink 'Add' (shipped) · disabled until Frequency, Started and Course length are set · colorTextDisabled">Add</span></div>
+          <div class="body" style="padding-top:var(--space1_5)">
+            <div class="says" data-kit="new: SaysLine on the form · colorAccentLight, radiusSmall · never saved on the course"><small data-kit="ThemedText · textXS, colorTextSecondary">From your Sep 16 notes</small>"Treat left ear. Motozol. Once a day."</div>
+            <div class="fld" data-kit="FieldLabel (shipped)">Your medications</div>
+            <div class="chips" data-kit="ChipGroup (shipped) · none picked; how the name binds is S3"><span data-kit="Chip">Motozol</span><span data-kit="Chip">Prednisolone</span></div>
+            <div class="fld" data-kit="FieldLabel">Medication</div>
+            <div class="inp" data-kit="TextField · the one field set from the visit">Motozol</div>
+            <div class="fld" data-kit="FieldLabel">Dose</div>
+            <div class="inp ph" data-kit="TextField · empty, shipped placeholder">e.g. 1 tablet, 5 mg, 0.5 mL</div>
+            <div class="fld" data-kit="FieldLabel">Frequency</div>
+            <div class="chips" data-kit="ChipGroup (shipped options) · none selected in visit mode"><span data-kit="Chip">Once a day</span><span data-kit="Chip">Twice a day</span><span data-kit="Chip">3× a day</span><span data-kit="Chip">4× a day</span><span data-kit="Chip">As needed</span></div>
+            <div class="fld" data-kit="FieldLabel">Route (optional)</div>
+            <div class="inp ph" data-kit="shipped route picker · empty">Not set</div>
+            <div class="fld" data-kit="FieldLabel">Started</div>
+            <div class="inp ph need" data-kit="new: Started empty state · colorBorderStrong · visit mode starts empty">Pick the day you started<span class="c" data-kit="TextLink (shipped 'Change')">Change</span></div>
+            <div class="fld" data-kit="FieldLabel">Course length</div>
+            <div class="chips" data-kit="ChipGroup (shipped options) · none selected in visit mode, an end day allowed for a past course"><span data-kit="Chip">Ongoing</span><span data-kit="Chip">Set an end</span></div>
+            <div class="foot" data-kit="ThemedText · textXS, colorTextTertiary · live claimLine verdict on the day picked">Adds it to the Sep 16 visit if the day you pick allows it. Your notes stay in the visit.</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G4 · The real form, name only <span class="tag">current</span></span>The shipped form; <b>visit mode changes only</b> the pet in the title, the quote above, and Frequency, Started and Course length starting empty and holding Add off until answered. Your notes say "Once a day", and Frequency is still empty: <b>nothing is filled from the vet's words</b>. The foot line is the visit's claim check on the day you pick; a day it refuses saves the course without the visit. Anything else that differs from the shipped form here is mock shorthand, and shipped wins.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · Sep 16 after the Motozol save">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection · nothing left to act on">
+              <h4 data-kit="SectionLabel">From this visit</h4>
+              <div class="pp" data-kit="ProposalRow state=saved · reads the course live">
+                <span class="g med" data-kit="medication glyph tile">℞</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Motozol <span class="onrec" data-kit="OnRecordBadge value=saved">Saved here</span></i>"Treat left ear. Motozol. Once a day."<small data-kit="ThemedText · textXS, colorTextTertiary">Started Sep 16, the day of this visit. Once a day.</small><span class="done" data-kit="TextLink 'Open the course ›'">Open the course ›</span></span>
+              </div>
+              <div class="pp" data-kit="ProposalRow kind=trial state=linked">
+                <span class="g trial" data-kit="trial glyph tile">◐</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Diet trial <span class="onrec" data-kit="OnRecordBadge value=linked">Linked</span></i>"Diet trial. Min 8 week. Recommending 12."<small data-kit="ThemedText · textXS">On this visit. Extended to 84 days on Sep 18.</small><span class="done" data-kit="TextLink">Open the trial ›</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G5 · After a save <span class="tag">current</span></span>Your real record, with <i>example values</i> for what you would type on G4. The context line is the shipped claim line for the day you chose. The course holds a pointer to the visit and an origin marker, and no quote.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitPage face=visited · the plan, illustrative">
+          <div class="hd" data-kit="VisitPageHeader"><span class="back" data-kit="Header back">‹ Vet</span><span class="act" data-kit="HeaderAction ⋯">⋯</span></div>
+          <div class="body">
+            <p class="ttl" data-kit="ThemedText · fontDisplay, textPageTitle">Nyx's vet visit</p>
+            <div class="lbl" data-kit="SectionLabel">The plan</div>
+            <div class="card" data-kit="Card noPadding">
+              <div class="pr" data-kit="plan row for a course saved from the summary · which AfterVisitBody branch is PR-15's to state"><span class="g" data-kit="medication glyph">℞</span><span class="t" data-kit="row title + subtitle + new: OriginLine (subtitle extension)"><b>Motozol</b><span>Started Sep 16 · saved from this visit's summary</span><span>No doses logged yet</span></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G6 · On the visit's plan <span class="tag">current</span></span><b>Illustrative, not the plan row spec.</b> The new part is the one origin line; the row it rides on is whichever shipped plan branch PR-15 names for a course saved or added from a summary. What a course with no dose logged feeds is S4.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · example visit · show only kinds">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel">Save from this visit <span>example</span></h4>
+              <div class="pp" data-kit="ProposalRow kind=trial_extended state=show_only · never writes">
+                <span class="g trial" data-kit="trial glyph tile">◐</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Trial length <span class="onrec show" data-kit="new: OnRecordBadge tone=neutral · colorSurfaceSubtle, colorTextSecondary">You set it</span></i>"Keep going to 12 weeks."<small data-kit="ThemedText · textXS, colorTextTertiary">Your trial is set to 56 days.</small><span class="a" data-kit="TextLink · opens ExtendTrialPanel unseeded">Extend the trial ›</span></span>
+              </div>
+              <div class="pp" data-kit="ProposalRow kind=recheck state=show_only · never writes, never books">
+                <span class="g" data-kit="recheck glyph tile · colorSurfaceSubtle">↻</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Recheck <span class="onrec show" data-kit="OnRecordBadge tone=neutral">You set it</span></i>"Recheck in 2 weeks."<small data-kit="ThemedText · textXS, colorTextTertiary">No next visit is set.</small><span class="a" data-kit="TextLink · opens RecheckSheet with nothing picked">Set the next visit ›</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G7 · Show only: trial length, recheck <span class="tag">current</span></span><b>Example visit</b>: Sep 16 needs neither, and "Don't need to come back in" proposes no recheck. Each opens the shipped control <b>with nothing picked</b>, and only that control writes. A recheck is never booked from here.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · the call instruction · behind CUL-2731">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel">Save from this visit</h4>
+              <div class="pp" data-kit="ProposalRow kind=call · first in the section when present · no badge">
+                <span class="g" style="background:var(--colorAttentionLight);color:var(--colorAttentionInk)" data-kit="call glyph tile · colorAttentionLight, colorAttentionInk">☏</span>
+                <span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">When to call</i>"if after the 10d "full strength" dose of pred she's still coughing then we should give her a call"<small data-kit="ThemedText · textXS, colorTextTertiary">Opens "Anything to watch for?" with coughing set and these words shown.</small><span class="a" data-kit="TextLink · verb set by CUL-2731's screen">Watch for this ›</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G8 · A call instruction <span class="tag open">waits</span></span>Drawn so the row is ready; <b>not built until the Vet instructions screen ships</b>, which owns the verb and the screen it opens. Until then the row is absent and the call line at the top of the summary is unchanged. It may add a prompt; it never stands one down.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · out of date">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection state=stale · server decides">
+              <h4 data-kit="SectionLabel">Save from this visit</h4>
+              <div class="banner" data-kit="new: ProposalStaleLine · colorAttentionLight, colorAttentionInk · reason from the same record as the card's StaleLine">Your notes changed after this was written. Update the summary to save from it.</div>
+              <div class="pp dim" data-kit="ProposalRow state=disabled · only the action dims"><span class="g med" data-kit="medication glyph tile">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Motozol</i>"Treat left ear. Motozol. Once a day."<small data-kit="ThemedText · textXS">Your Motozol: started Jul 16, ended before this visit. This would be a new one.</small><span class="a" data-kit="TextLink disabled · colorTextDisabled">Add as a medication ›</span></span></div>
+              <div class="pp" data-kit="ProposalRow kind=trial state=linked · unaffected"><span class="g trial" data-kit="trial glyph tile">◐</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Diet trial <span class="onrec" data-kit="OnRecordBadge value=linked">Linked</span></i>"Diet trial. Min 8 week. Recommending 12."<span class="done" data-kit="TextLink">Open the trial ›</span></span></div>
+              <span class="btn ghost" data-kit="PrimaryButton variant=secondary">Update the summary</span>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G9 · Out of date <span class="tag">current</span></span>Every action that would save is off; the words, the context lines and finished rows stay at full ink. The reason line is the card's own (A3 names a file by its title). A form already open stays yours to save: staleness never blocks your own form, and the visit link still faces its claim check.</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · example · waiting, in flight, refused, failed">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel">Save from this visit</h4>
+              <div class="pp" data-kit="ProposalRow state=reading · no action until the record read answers"><span class="g" data-kit="glyph tile, neutral">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Cerenia</i>"Cerenia if she vomits again."<span class="skel w6" style="margin-top:var(--space1)" data-kit="Skeleton · the record read"></span></span></div>
+              <div class="pp" data-kit="ProposalRow state=busy · one write in flight"><span class="g med" data-kit="medication glyph tile">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Prednisolone <span class="onrec" data-kit="OnRecordBadge">On record</span></i>"Start prednisolone Monday."<span class="btn ghost dis" style="margin-top:var(--space1)" data-kit="PrimaryButton secondary busy · opacityDisabled">Adding…</span></span></div>
+              <div class="pp" data-kit="ProposalRow state=refused · claimLine(on_other_visit)"><span class="g med" data-kit="medication glyph tile">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Apoquel</i>"Apoquel for the itching."<small data-kit="ThemedText · textXS, colorTextTertiary · shipped claim line">On the Nov 14 visit</small><span class="done" data-kit="TextLink">Open the course ›</span></span></div>
+            </div>
+            <div class="snack" role="status" data-kit="Snackbar"><span class="m" data-kit="Snackbar message">That didn't save. Nothing changed.</span><span class="u" data-kit="Snackbar action">Try again</span></div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G10 · Reading, adding, refused, failed <span class="tag">current</span></span><b>Example.</b> A row offers nothing until the record behind it has answered, so a pending read never offers a second course. An add shows one write in flight. A course on another visit is named in the shipped words and never moved. A failed save changes nothing. Offline, an add and a form save locally and sync like any edit; the summary needs a connection to open (E5).</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="VisitSummaryScreen · what is never proposed">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="SummarySection kind=found · no ProposalRow ever">
+              <h4 data-kit="SectionLabel">You noted the vet found <span>5</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text"><i data-kit="SummaryLine label">Weight</i>"8.22 lbs"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+              <div class="ln" data-kit="SummaryLine kind=found"><span class="x" data-kit="SummaryLine text">"Lungs sound good"</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+            <div class="chap" data-kit="SummarySection kind=opinion · no ProposalRow ever">
+              <h4 data-kit="SectionLabel">You noted <span>Sep 16</span></h4>
+              <div class="ln" data-kit="SummaryLine kind=opinion"><span class="x" data-kit="SummaryLine text">"Dr M wasn't very concerned about this loss."</span><span class="go" data-kit="SummaryLine ›">›</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G11 · Never proposed, and empty <span class="tag">current</span></span>A weight (R3, its own task), an exam finding, a diagnosis, a lab value and the vet's opinion are quoted only and open your notes, never a form. "Lungs sound good" is never saved: the engine may not count an absence. A line from a file or from your own worries offers nothing either. Nov 14 (E2) has nothing from the vet, so it draws no section and no empty line.</div>
+      </div>
+
+      <div class="frame f320">
+        <div class="phone" data-kit="ProposalSection at 320pt">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel">Save from this visit</h4>
+              <div class="pp" data-kit="ProposalRow state=new"><span class="g med" data-kit="medication glyph tile">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Motozol</i>"Treat left ear. Motozol. Once a day."<small data-kit="ThemedText · textXS">Your Motozol: started Jul 16, ended before this visit. This would be a new one.</small><span class="a" data-kit="TextLink">Add as a medication ›</span></span></div>
+              <div class="pp" data-kit="ProposalRow kind=trial state=linked"><span class="g trial" data-kit="trial glyph tile">◐</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Diet trial <span class="onrec" data-kit="OnRecordBadge">Linked</span></i>"Diet trial. Min 8 week. Recommending 12."<small data-kit="ThemedText · textXS">On this visit. Extended to 84 days on Sep 18.</small></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G12 · 320pt <span class="tag">current</span></span>The action sits on its own line under the words, so nothing truncates and each target keeps 44pt (C-5, C-8). The badge wraps under the name before it clips.</div>
+      </div>
+
+      <div class="frame f320">
+        <div class="phone big" data-kit="ProposalRow at AX5">
+          <div class="sheetup" style="margin-top:0" data-kit="SummarySheet">
+            <div class="chap" data-kit="ProposalSection">
+              <h4 data-kit="SectionLabel · scaled">Save from this visit</h4>
+              <div class="pp" data-kit="ProposalRow · icon tile above the words at AX5"><span class="g med" data-kit="medication glyph tile">℞</span><span class="x" data-kit="ProposalRow body"><i data-kit="ProposalRow name">Motozol</i>"Treat left ear. Motozol. Once a day."<small data-kit="ThemedText">Your Motozol: started Jul 16, ended before this visit. This would be a new one.</small><span class="a" data-kit="TextLink">Add as a medication ›</span></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G13 · Largest text <span class="tag">current</span></span>The icon tile moves above the words; the quote and the context line take no line limit. The form (G4) scrolls as shipped. The build pins the icon tile's size at the largest category (the glyph drawn here is a stand-in).</div>
+      </div>
+
+      <div class="frame">
+        <div class="phone" data-kit="AddMedicationModal source=visit · two pets, Juno active">
+          <div class="mhd" data-kit="Modal header"><span data-kit="TextLink Cancel">Cancel</span><b data-kit="ThemedText · resolveRecordPetName">Add Nyx's medication</b><span class="sv" data-kit="TextLink 'Add' disabled">Add</span></div>
+          <div class="body" style="padding-top:var(--space1_5)">
+            <div class="pet" data-kit="PetChip · the visit's pet, read only"><i data-kit="avatar">N</i>For Nyx</div>
+            <div class="says" data-kit="SaysLine"><small data-kit="ThemedText · textXS">From Nyx's Sep 16 notes</small>"Treat left ear. Motozol. Once a day."</div>
+            <div class="fld" data-kit="FieldLabel">Medication</div>
+            <div class="inp" data-kit="TextField">Motozol</div>
+          </div>
+        </div>
+        <div class="cap"><span class="k">G14 · Two pets <span class="tag">current</span></span><b>Juno is an example</b> and is the active pet. A course saved from Nyx's visit is Nyx's, named in the title as on G4, and cannot be switched to Juno here (C-9). Only the visit's own pet's courses and trials are matched.</div>
+      </div>
+
+      <div class="frame">
+        <div class="note" style="margin-top:0" data-kit="studio: VoiceOver order">
+          <h3>G15 · VoiceOver order</h3>
+          <ol class="vo">
+            <li>"Save from this visit." Heading ("From this visit" once nothing is left to act on).</li>
+            <li>Each proposal is one stop for its words and one for its action: "Motozol. Treat left ear. Motozol. Once a day. Your Motozol: started Jul 16, ended before this visit. This would be a new one." then "Add as a medication. Button."</li>
+            <li>The badge is read after the name. A finished row is text, and its "Open the course" is a link.</li>
+            <li>The foot line, after the last row.</li>
+            <li>G9: the stale line first; each save action reads "dimmed".</li>
+            <li>G10: a row still reading is "Cerenia. Cerenia if she vomits again. Checking your record." with no action; "Adding" is a busy button.</li>
+            <li>G4: focus lands on "From your Sep 16 notes", then the quote, then Your medications. Add reads "dimmed" until Frequency, Started and Course length are set.</li>
+            <li>The Snackbar (G3, G10) is announced politely and its action is reachable.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+
+    <div class="tbl" style="margin-top:28px"><table>
+      <thead><tr><th>Frames</th><th>Payload</th><th>Source</th></tr></thead>
+      <tbody>
+        <tr><td>G1, G4, G5, G8, G9, G11 to G13</td><td><b>Real.</b> Nyx's Sep 16 notes; Motozol Jul 16 to Aug 9 and prednisolone Sep 21 to Oct 11, both on no visit; the trial Jul 26 to Oct 20, on this visit, extended to 84 days Sep 18; no recheck set.</td><td><code>docs/research/2026-11-visit-summary-ground-truth.md</code> §1, §2</td></tr>
+        <tr><td>G5, G6 Motozol values</td><td><b>Example</b> of what you would type on G4.</td><td>None</td></tr>
+        <tr><td>G2, G3, G7, G10</td><td><b>Example visits.</b> Sep 16's notes name no drug for the prednisolone course, and need no trial length or recheck.</td><td>None</td></tr>
+        <tr><td>G14</td><td><b>Real Sep 16 content, example second pet.</b></td><td>Ground truth §2</td></tr>
+      </tbody>
+    </table></div>
+    <div class="tbl" style="margin-top:18px"><table>
+      <thead><tr><th>New part</th><th>What it is</th><th>Built from</th></tr></thead>
+      <tbody>
+        <tr><td>ProposalSection, ProposalRow, ProposalFoot, ProposalStaleLine</td><td>The section and its rows from one state table: new, on record (add), linked, saved here, show only, reading, adding, refused, disabled. The row is independent of its host (S1)</td><td>SummarySection; TextLink; PrimaryButton secondary; Skeleton; Snackbar</td></tr>
+        <tr><td>OnRecordBadge</td><td>One value per state: On record (an action remains), Linked, Saved here, and a neutral You set it. Contrast pinned at its drawn size</td><td>Badge <code>size=pill</code> (round 6's extension) plus a neutral tone</td></tr>
+        <tr><td>AddMedicationModal <code>source=visit</code></td><td><b>A diff on the shipped form, limited to:</b> the pet in the title; SaysLine above; Frequency, Started and Course length empty and gating Add; an end day for a past course; the visit link through its claim check. Everything else is the shipped form</td><td>The shipped modal; SaysLine from §D</td></tr>
+        <tr><td>OriginLine</td><td>"saved from this visit's summary" as a declared subtitle extension</td><td>The plan branch PR-15 names</td></tr>
+        <tr><td>ExtendTrialPanel, RecheckSheet, the attach writer, takeItemOffVisit</td><td>Opened or called as shipped; unchanged</td><td>Shipped</td></tr>
+      </tbody>
+    </table></div>
+    <div class="note" data-kit="studio: rules the build carries">
+      <h3>Rules PR-14 to PR-16 carry from this round's critique (no ruling needed)</h3>
+      <ol>
+        <li><b>Every visit link goes through the claim check.</b> Add to this visit calls the shipped attach writer; Undo calls the shipped take off; a form save from a visit runs the same check on the day picked. No summary path writes the visit link any other way, and a guard test says so.</li>
+        <li><b>The origin marker</b> has explicit values (made from a summary, added from a summary), can exist only with a visit link, and is cleared by every take off, move and Undo.</li>
+        <li><b>One matcher.</b> A proposal comes only from a line under <i>What was decided</i>, and only when a quoted span names the drug or the trial; a class word ("steroid") never picks one course. Nothing offers an action until its record read answers, and the section reads the record again when a form closes.</li>
+        <li><b>The form fills nothing</b> but the name, and an unanswered Course length never saves as ongoing.</li>
+      </ol>
+    </div>
+  </section>
+</div>

@@ -212,6 +212,20 @@ export const TRIAL_FOR_CARD_SQL = `
 export const ENDED_TRIAL_GRACE_DAYS = 30;
 
 /**
+ * The id of the trial the pet's trial screen would show right now, or null for none.
+ *
+ * The same statement and the same grace as the card and the screen read
+ * (`TRIAL_FOR_CARD_SQL`), so a door that asks "would the screen show THIS trial" cannot
+ * disagree with the screen it opens (CUL-2817: a visit's ended-trial row). Throws on a
+ * failed read: null means "no trial", and a caller must not open a door on a guess.
+ */
+export async function readTrialScreenTrialId(petId: string, nowMs: number = Date.now()): Promise<string | null> {
+  const graceFrom = toLocalDayKey(new Date(nowMs - ENDED_TRIAL_GRACE_DAYS * 86_400_000));
+  const row = await getDb().getFirstAsync<{ id: string }>(TRIAL_FOR_CARD_SQL, [petId, graceFrom]);
+  return row?.id ?? null;
+}
+
+/**
  * The predicate's answers for the pet's card-eligible trial, and nothing else.
  *
  * ── WHY THIS IS ITS OWN EXPORT (B-616 PR 4) ─────────────────────────────────
@@ -767,15 +781,24 @@ export function feedingsQuery(bounded: boolean): string {
           AND e.occurred_at >= ?${bounded ? ' AND e.occurred_at <= ?' : ''}`;
 }
 
+/** A REMOVED VEHICLE IS ABSENT (CUL-1917). The paired meal is reached through its
+ *  own event, filtered on that event's `deleted_at`, so a dose whose meal was later
+ *  removed keeps its `paired_event_id` but carries no vehicle food. That is the shape
+ *  `generate-report` hands the same predicate (its events are live rows only, so the
+ *  lookup misses), and `doseRouteOf` reads a paired dose with an unknown vehicle as a
+ *  `food_vehicle` exposure. Joining `meals` directly let the removed meal's food
+ *  still clear the dose as on-list, and Home read one off-diet feeding fewer than the
+ *  report over the same record. */
 export function dosesQuery(bounded: boolean): string {
-  return `SELECT ma.event_id, e.occurred_at, ma.adherence, ma.paired_event_id,
+  return `SELECT ma.event_id, e.occurred_at, ma.adherence, ma.paired_event_id, ma.how_given,
               mi.generic_name, mi.brand_name, mi.form,
               vm.food_item_id AS vehicle_food_item_id,
               vf.brand AS vehicle_brand, vf.product_name AS vehicle_product_name
          FROM medication_administrations ma
          JOIN events e ON e.id = ma.event_id
          LEFT JOIN medication_items_cache mi ON mi.id = ma.medication_item_id
-         LEFT JOIN meals vm ON vm.event_id = ma.paired_event_id
+         LEFT JOIN events ve ON ve.id = ma.paired_event_id AND ve.deleted_at IS NULL
+         LEFT JOIN meals vm ON vm.event_id = ve.id
          LEFT JOIN food_items_cache vf ON vf.id = vm.food_item_id
         WHERE e.pet_id = ? AND ma.pet_id = ? AND e.deleted_at IS NULL
           AND e.occurred_at >= ?${bounded ? ' AND e.occurred_at <= ?' : ''}`;
@@ -921,6 +944,7 @@ async function readDoses(
       occurred_at: string;
       adherence: string | null;
       paired_event_id: string | null;
+      how_given: string | null;
       generic_name: string | null;
       brand_name: string | null;
       form: string | null;
@@ -940,6 +964,11 @@ async function readDoses(
       form: r.form,
       pairedEventId: r.paired_event_id,
       adherence: r.adherence,
+      // CUL-2921: the vehicle the owner named. An UNPAIRED dose logged in food, in a
+      // treat or in a pill pocket is a rung-4 exposure in `doseRouteOf`; without this
+      // field Home read it as no vehicle while the report (which passes `howGiven`,
+      // `generate-report/trial.ts` `mapDoses`) counted it. One predicate, one input.
+      howGiven: r.how_given,
       vehicleFoodItemId: r.vehicle_food_item_id,
       vehicleFoodKey:
         r.vehicle_brand !== null || r.vehicle_product_name !== null
@@ -1094,6 +1123,8 @@ export function intakeDeclineFacts(
     trigger: flag.trigger,
     refusedFoodLabel: flag.refusedFoodLabel,
     headline: declineHeadline(flag, petName),
+    // Present only when true: absent reads as not refused everywhere it is compared.
+    ...(flag.allRefused === true ? { allRefused: true } : {}),
   }));
 }
 
@@ -1101,11 +1132,25 @@ export function intakeDeclineFacts(
  *  FACT only. Register mirrors `generate-signal/phrasing.templateIntakeDecline`:
  *  never "picky", never "fussy", never softened toward preference. */
 export function declineHeadline(flag: IntakeDeclineFlag, petName: string): string {
+  if (flag.trigger === 'sustained_refusal') {
+    // The floor: what the owner rated, never "less than usual" (there is no usual to fall from).
+    const r = flag.sustainedRefusal;
+    return r
+      ? `${petName} hasn't eaten well at any meal you watched and rated in the ${r.windowHours} hours to ${r.anchoredToLastRating ? 'your last rating' : 'now'}: ${r.meals} meals on ${r.days} days.`
+      : `${petName} hasn't eaten well at any meal you watched and rated lately.`;
+  }
   if (flag.trigger === 'refused_normal_food') {
     const food = flag.refusedFoodLabel ?? 'a food they usually finish';
     return `${petName} just turned down ${food}, which ${petName} normally eats.`;
   }
   const days = flag.daysBelowBaseline;
+  if (flag.trigger === 'consecutive_low' && flag.allRefused === true) {
+    // CUL-2424 (PM ruling (a) + option 1): every recent rated meal refused reads as refusal,
+    // never "less than usual". The detector sets the fact; the score is never re-read here.
+    return days <= 1
+      ? `${petName} refused every meal you rated today.`
+      : `${petName} refused every meal you rated over the last ${days} days.`;
+  }
   return days <= 1
     ? `${petName} has eaten less than usual today.`
     : `${petName} has left most of their food for ${days} days.`;

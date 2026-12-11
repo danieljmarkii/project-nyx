@@ -58,7 +58,12 @@ import { MEDICATION_SCHEMA_SQL } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import {
   askedSummary,
+  bookVetAppointment,
+  cancelVetAppointment,
+  logVetVisit,
   logVisitFromAppointment,
+  onAppointmentsChanged,
+  readReminderInputs,
   parseAppointmentQuestions,
   readActiveCourses,
   readAppointmentById,
@@ -67,12 +72,16 @@ import {
   readVisitConsequence,
   linkCourseToVisit,
   linkTrialToVisit,
+  keepRefusedNote,
   repairRefusedVisitLinks,
   saveNotesDraft,
   setQuestionAsked,
   updateAppointmentDetails,
   updateVisitDetails,
   visitIsForPet,
+  moveVisitDateTakingOff,
+  raisedLabel,
+  visitDateCrossings,
 } from './vetVisits';
 
 const APPT = 'appt-1';
@@ -110,8 +119,9 @@ function seedVisit(id: string, over: Record<string, unknown> = {}): void {
   const row = { pet_id: PET, visited_at: '2026-09-16', deleted_at: null, next_visit_at: null, ...over };
   mockDb
     .prepare(
-      `INSERT INTO vet_visits (id, pet_id, visited_at, next_visit_at, deleted_at, created_at, updated_at, synced)
-       VALUES (?, ?, ?, ?, ?, '2026-09-16T00:00:00.000Z', '2026-09-16T00:00:00.000Z', 1)`,
+      // An exam, as every visit was before CUL-2765: the channel is named, never left unknown.
+      `INSERT INTO vet_visits (id, pet_id, visited_at, next_visit_at, deleted_at, channel, created_at, updated_at, synced)
+       VALUES (?, ?, ?, ?, ?, 'in_clinic', '2026-09-16T00:00:00.000Z', '2026-09-16T00:00:00.000Z', 1)`,
     )
     .run(id, row.pet_id, row.visited_at, row.next_visit_at, row.deleted_at);
 }
@@ -238,14 +248,29 @@ describe('parseQuestions — the column is owner-controlled free text', () => {
     expect(parseAppointmentQuestions(JSON.stringify(qs))).toEqual(qs);
   });
 
-  it('summarises as "Asked N of M", and says nothing at zero questions', () => {
+  it('counts the owner’s questions asked and in all, and says nothing at zero questions', () => {
     const qs = parseAppointmentQuestions(
       '[{"id":"a","text":"x","source":"owner","asked_at":"2026-09-16T00:00:00.000Z"},' +
         '{"id":"b","text":"y","source":"owner","asked_at":null}]',
     );
-    expect(askedSummary(qs)).toBe('Asked 1 of 2');
-    // Never "Asked 0 of 0": a score for something the owner never set out to do.
+    expect(askedSummary(qs)).toEqual({ asked: 1, total: 2 });
+    expect(raisedLabel(askedSummary(qs))).toBe('Raised · 1 of 2');
+    // Never "0 of 0": a score for something the owner never set out to do.
     expect(askedSummary([])).toBeNull();
+    expect(raisedLabel(null)).toBeNull();
+  });
+
+  // CV-02.3: a record row is a concern the app offered, not a question the owner wrote, so
+  // it enters neither number, ticked or not.
+  it('counts owner questions only: a record row moves neither number', () => {
+    const qs = parseAppointmentQuestions(
+      '[{"id":"a","text":"x","source":"owner","asked_at":"2026-09-16T00:00:00.000Z"},' +
+        '{"id":"r1","text":"Vomiting","source":"record","asked_at":"2026-09-16T00:00:00.000Z"},' +
+        '{"id":"r2","text":"Weight","source":"record","asked_at":null}]',
+    );
+    expect(askedSummary(qs)).toEqual({ asked: 1, total: 1 });
+    // Only record rows: still no score.
+    expect(askedSummary(qs.filter((q) => q.source === 'record'))).toBeNull();
   });
 });
 
@@ -715,7 +740,7 @@ describe('readVetVisitDetail — the questions ride in through the appointment',
       questions: '[{"id":"q1","text":"x","source":"owner","asked_at":"2026-09-16T00:00:00.000Z"}]',
     });
     const detail = await readVetVisitDetail('v1');
-    expect(askedSummary(detail!.questions)).toBe('Asked 1 of 1');
+    expect(askedSummary(detail!.questions)).toEqual({ asked: 1, total: 1 });
   });
 
   it('is empty for a visit logged with no appointment behind it', async () => {
@@ -739,11 +764,89 @@ describe('linkCourseToVisit / linkTrialToVisit', () => {
   }
   const course = (id: string) => mockDb.prepare('SELECT * FROM medications WHERE id = ?').all(id)[0];
 
+  function seedTrial(id: string, startedAt: string, vetVisitId: string | null): void {
+    mockDb
+      .prepare(
+        `INSERT INTO diet_trials (id, pet_id, food_item_id, started_at, target_duration_days,
+                                  status, vet_visit_id, created_at, updated_at, synced)
+         VALUES (?, ?, 'f1', ?, 56, 'active', ?, 'c', 'u', 1)`,
+      )
+      .run(id, PET, startedAt, vetVisitId);
+  }
+  const trial = (id: string) => mockDb.prepare('SELECT * FROM diet_trials WHERE id = ?').all(id)[0];
+
   it('writes the link on a course that has none, and says it did', async () => {
+    seedVisit('visit-sep');
     seedCourse('m1', null);
-    expect(await linkCourseToVisit('m1', 'visit-sep')).toBe(true);
+    expect((await linkCourseToVisit('m1', 'visit-sep')).linked).toBe(true);
     expect(course('m1').vet_visit_id).toBe('visit-sep');
     expect(course('m1').synced).toBe(0);
+  });
+
+  // CUL-3055, the issue's counterexample as a record: Nov 14 is on the record, a course and
+  // a trial that began Dec 1 carry no link, and the owner logs a Sep 16 visit afterwards and
+  // taps *Keep*. D3 says `started_after_visit`; the first-wins write linked them regardless,
+  // and the vet report printed them as started at Sep 16.
+  it('leaves a course untied when the visit may not claim it (started after a later visit)', async () => {
+    seedVisit('visit-sep', { visited_at: '2026-09-16' });
+    seedVisit('visit-nov', { visited_at: '2026-11-14' });
+    mockDb
+      .prepare(
+        `INSERT INTO medications (id, pet_id, drug_name, started_at, status, vet_visit_id,
+                                  created_at, updated_at, synced)
+         VALUES ('m-dec', ?, 'apoquel', '2026-12-01', 'active', NULL, 'c', 'u', 1)`,
+      )
+      .run(PET);
+    const refused = await linkCourseToVisit('m-dec', 'visit-sep');
+    expect(refused.linked).toBe(false);
+    // CUL-3061: the verdict leaves with the refusal, so the row can say why.
+    expect(refused.refused).toEqual({
+      verdict: { allowed: false, reason: 'started_after_visit', startedOn: '2026-12-01', afterDay: '2026-11-14' },
+      visitDay: '2026-09-16',
+    });
+    expect(keepRefusedNote(refused, new Date(2026, 11, 10))).toBe('Started Dec 1, after the Nov 14 visit');
+    expect(course('m-dec').vet_visit_id).toBeNull();
+    // Nothing written, so nothing re-queued.
+    expect(course('m-dec').synced).toBe(1);
+    // The visit that may claim it still can: the rule refuses the wrong visit, not the link.
+    expect((await linkCourseToVisit('m-dec', 'visit-nov')).linked).toBe(true);
+    expect(course('m-dec').vet_visit_id).toBe('visit-nov');
+  });
+
+  it('leaves a trial untied when the visit may not claim it', async () => {
+    seedVisit('visit-sep', { visited_at: '2026-09-16' });
+    seedVisit('visit-nov', { visited_at: '2026-11-14' });
+    seedTrial('t-dec', '2026-12-01', null);
+    const refused = await linkTrialToVisit('t-dec', 'visit-sep');
+    expect(refused.linked).toBe(false);
+    expect(refused.refused?.verdict.reason).toBe('started_after_visit');
+    expect(keepRefusedNote(refused, new Date(2026, 11, 10))).toBe('Started Dec 1, after the Nov 14 visit');
+    expect(trial('t-dec').vet_visit_id).toBeNull();
+    expect(trial('t-dec').synced).toBe(1);
+  });
+
+  it('still links a course begun before the visit and running on its day (O1)', async () => {
+    seedVisit('visit-sep', { visited_at: '2026-09-16' });
+    seedVisit('visit-nov', { visited_at: '2026-11-14' });
+    seedCourse('m1', null); // started 2026-03-04, active
+    const kept = await linkCourseToVisit('m1', 'visit-sep');
+    expect(kept).toEqual({ linked: true, refused: null });
+    expect(keepRefusedNote(kept)).toBeNull();
+  });
+
+  it('refuses a visit that is another pet\'s, beneath the caller\'s own check', async () => {
+    seedVisit('visit-other', { pet_id: 'pet-other' });
+    seedCourse('m1', null);
+    expect((await linkCourseToVisit('m1', 'visit-other')).linked).toBe(false);
+    expect(course('m1').vet_visit_id).toBeNull();
+  });
+
+  it('keeps first wins over a deleted visit\'s link, as the old IS NULL write did', async () => {
+    seedVisit('visit-gone', { deleted_at: '2026-10-01T00:00:00.000Z' });
+    seedVisit('visit-sep');
+    seedCourse('m1', 'visit-gone');
+    expect(await linkCourseToVisit('m1', 'visit-sep')).toEqual({ linked: false, refused: null });
+    expect(course('m1').vet_visit_id).toBe('visit-gone');
   });
 
   it('NEVER relocates a link an earlier visit already holds', async () => {
@@ -753,22 +856,297 @@ describe('linkCourseToVisit / linkTrialToVisit', () => {
     // started. `vet_visit_id` is where a course CAME FROM, which is exactly the
     // argument the *Stopped* branch already makes for not linking at all.
     seedCourse('m1', 'visit-march');
-    expect(await linkCourseToVisit('m1', 'visit-sep')).toBe(false);
+    const firstWins = await linkCourseToVisit('m1', 'visit-sep');
+    // First wins is not the claim rule refusing: no reason, so the row reads as it did
+    // (CUL-3061).
+    expect(firstWins).toEqual({ linked: false, refused: null });
+    expect(keepRefusedNote(firstWins)).toBeNull();
     expect(course('m1').vet_visit_id).toBe('visit-march');
     // And it did not re-queue a row it did not change.
     expect(course('m1').synced).toBe(1);
   });
 
   it('a trial link is first-wins too', async () => {
-    mockDb
-      .prepare(
-        `INSERT INTO diet_trials (id, pet_id, food_item_id, started_at, target_duration_days,
-                                  status, vet_visit_id, created_at, updated_at, synced)
-         VALUES ('t1', ?, 'f1', '2026-03-04', 56, 'active', 'visit-march', 'c', 'u', 1)`,
-      )
-      .run(PET);
-    expect(await linkTrialToVisit('t1', 'visit-sep')).toBe(false);
+    seedVisit('visit-march', { visited_at: '2026-03-04' });
+    seedVisit('visit-sep');
+    seedTrial('t1', '2026-03-04', 'visit-march');
+    expect(await linkTrialToVisit('t1', 'visit-sep')).toEqual({ linked: false, refused: null });
     expect(mockDb.prepare('SELECT * FROM diet_trials WHERE id = ?').all('t1')[0].vet_visit_id)
       .toBe('visit-march');
+  });
+});
+
+// ── CUL-2727 — the reminder's read and the appointments-changed signal ──────────
+
+describe('readReminderInputs (vet visit reminders §3.1)', () => {
+  it('returns live appointments only', async () => {
+    seedAppointment();
+    seedAppointment({ id: 'cancelled', cancelled_at: '2026-09-02T00:00:00.000Z' });
+    seedAppointment({ id: 'deleted', deleted_at: '2026-09-02T00:00:00.000Z' });
+    seedVisit('v-old', { visited_at: '2026-06-01' });
+    seedVisit('v-gone', { visited_at: '2026-08-01', deleted_at: '2026-08-02T00:00:00.000Z' });
+    seedAppointment({ id: 'logged', vet_visit_id: 'v-old' });
+    const out = await readReminderInputs();
+    expect(out.appointments.map((a) => a.id)).toEqual([APPT]);
+    // Round 2 D1: no record date reaches a reminder, so nothing else is read.
+    expect(Object.keys(out)).toEqual(['appointments']);
+  });
+});
+
+describe('onAppointmentsChanged (vet visit reminders §3.4)', () => {
+  it('fires once after each write that can move a reminder, and never for a failed one', async () => {
+    const heard = jest.fn();
+    const off = onAppointmentsChanged(heard);
+    try {
+      const id = await bookVetAppointment({ petId: PET, scheduledAt: '2026-11-16T15:30:00.000Z' });
+      expect(heard).toHaveBeenCalledTimes(1);
+      await updateAppointmentDetails(id, { scheduledAt: '2026-11-17T15:30:00.000Z' });
+      expect(heard).toHaveBeenCalledTimes(2);
+      await cancelVetAppointment(id);
+      expect(heard).toHaveBeenCalledTimes(3);
+      await expect(updateAppointmentDetails(id, { reason: 'x' })).rejects.toThrow();
+      expect(heard).toHaveBeenCalledTimes(3);
+      seedAppointment();
+      const visitId = await logVisitFromAppointment({
+        appointment: { id: APPT, pet_id: PET, clinic_name: null, vet_name: null, reason: null, notes_draft: null },
+        visitedAt: '2026-09-16',
+      });
+      expect(heard).toHaveBeenCalledTimes(4);
+      // A visit's own writes move no reminder since CUL-2728 D1 (no date from the record).
+      await updateVisitDetails(visitId, { visitedAt: '2026-09-15' });
+      await logVetVisit({ petId: PET, visitedAt: '2026-10-01' });
+      expect(heard).toHaveBeenCalledTimes(4);
+    } finally {
+      off();
+    }
+    await bookVetAppointment({ petId: PET, scheduledAt: '2026-11-18T15:30:00.000Z' });
+    expect(heard).toHaveBeenCalledTimes(4);
+  });
+
+  it('a throwing listener never reaches the writer', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const off = onAppointmentsChanged(() => {
+      throw new Error('listener');
+    });
+    try {
+      await expect(bookVetAppointment({ petId: PET, scheduledAt: '2026-11-16T15:30:00.000Z' })).resolves.toEqual(
+        expect.any(String),
+      );
+    } finally {
+      off();
+      warn.mockRestore();
+    }
+  });
+});
+
+// ── Correct the visit row 02 (CUL-2817, CV-02.6): a date edit that crosses a start ──
+
+describe('visitDateCrossings — which linked items a new date would fall after the start of', () => {
+  const detail = (visitedAt: string) => ({
+    visit: {
+      id: 'v1', pet_id: PET, visited_at: visitedAt, clinic_name: null, vet_name: null, reason: null,
+      notes: null, next_visit_at: null, deleted_at: null,
+    },
+    medications: [
+      { id: 'm-day', drugName: 'Prednisolone', doseAmount: null, status: 'active', startedAt: '2026-09-16' },
+      { id: 'm-later', drugName: 'Cerenia', doseAmount: null, status: 'active', startedAt: '2026-09-20' },
+      { id: 'm-before', drugName: 'Zyrtec', doseAmount: null, status: 'active', startedAt: '2026-08-30' },
+      { id: 'm-unknown', drugName: 'Motozol', doseAmount: null, status: 'active', startedAt: null },
+    ],
+    trials: [{ id: 't1', label: 'Royal Canin Selected Protein', status: 'active', startedAt: '2026-09-18' }],
+  });
+
+  it('lists the items whose start the new date passes, and only those', () => {
+    const hit = visitDateCrossings(detail('2026-09-16'), '2026-09-19');
+    expect(hit.map((i) => `${i.kind}:${i.id}:${i.startedOn}`)).toEqual([
+      'course:m-day:2026-09-16',
+      'trial:t1:2026-09-18',
+    ]);
+  });
+
+  it('asks nothing when the date moves earlier, stays put, or lands on a start day', () => {
+    expect(visitDateCrossings(detail('2026-09-16'), '2026-09-10')).toEqual([]);
+    expect(visitDateCrossings(detail('2026-09-16'), '2026-09-16')).toEqual([]);
+    // Landing ON the trial's start day does not pass it: "on or after the visit's day" holds.
+    expect(visitDateCrossings(detail('2026-09-17'), '2026-09-18')).toEqual([]);
+  });
+
+  it('never re-asks about a link that already predated the visit (not retroactive, §4.5)', () => {
+    expect(visitDateCrossings(detail('2026-09-16'), '2026-09-17').map((i) => i.id)).toEqual(['m-day']);
+    expect(visitDateCrossings(detail('2026-09-16'), '2026-09-17').some((i) => i.id === 'm-before')).toBe(false);
+  });
+
+  it('reads an instant start in the device’s calendar (C-29: built from local parts)', () => {
+    const d = detail('2026-09-16');
+    d.medications = [
+      { id: 'm-inst', drugName: 'Gabapentin', doseAmount: null, status: 'active', startedAt: new Date(2026, 8, 17, 9, 30).toISOString() },
+    ];
+    d.trials = [];
+    expect(visitDateCrossings(d, '2026-09-18')).toEqual([
+      { kind: 'course', id: 'm-inst', title: 'Gabapentin', startedOn: '2026-09-17' },
+    ]);
+    expect(visitDateCrossings(d, '2026-09-17')).toEqual([]);
+  });
+});
+
+describe('moveVisitDateTakingOff — the date and the links move together or not at all', () => {
+  function seedLinkedCourse(id: string, visitId: string | null): void {
+    mockDb
+      .prepare(
+        `INSERT INTO medications (id, pet_id, drug_name, started_at, status, vet_visit_id,
+                                  created_at, updated_at, synced)
+         VALUES (?, ?, 'prednisolone', '2026-09-16', 'active', ?, 'c', 'u-old', 1)`,
+      )
+      .run(id, PET, visitId);
+  }
+  function seedLinkedTrial(id: string, visitId: string | null): void {
+    mockDb
+      .prepare(
+        `INSERT INTO diet_trials (id, pet_id, started_at, target_duration_days, status, vet_visit_id,
+                                  created_at, updated_at, synced)
+         VALUES (?, ?, '2026-09-18', 56, 'active', ?, 'c', 'u-old', 1)`,
+      )
+      .run(id, PET, visitId);
+  }
+  const course = (id: string) => mockDb.prepare('SELECT * FROM medications WHERE id = ?').all(id)[0];
+  const trial = (id: string) => mockDb.prepare('SELECT * FROM diet_trials WHERE id = ?').all(id)[0];
+
+  it('moves the date and clears only the named links, re-queueing each row (C-23)', async () => {
+    seedVisit('v1');
+    seedLinkedCourse('m1', 'v1');
+    seedLinkedCourse('m-kept', 'v1');
+    seedLinkedTrial('t1', 'v1');
+    await moveVisitDateTakingOff('v1', '2026-09-19', [{ kind: 'course', id: 'm1' }, { kind: 'trial', id: 't1' }]);
+
+    expect(visitRow('v1')).toMatchObject({ visited_at: '2026-09-19', synced: 0 });
+    expect(visitRow('v1').updated_at).not.toBe('2026-09-16T00:00:00.000Z');
+    expect(course('m1')).toMatchObject({ vet_visit_id: null, synced: 0, started_at: '2026-09-16', status: 'active' });
+    expect(course('m1').updated_at).not.toBe('u-old');
+    expect(trial('t1')).toMatchObject({ vet_visit_id: null, synced: 0, started_at: '2026-09-18', status: 'active' });
+    // Not named, not touched: its link, its version and its queue state stand.
+    expect(course('m-kept')).toMatchObject({ vet_visit_id: 'v1', synced: 1, updated_at: 'u-old' });
+  });
+
+  it('leaves an item alone that names another visit by now', async () => {
+    seedVisit('v1');
+    seedVisit('v2');
+    seedLinkedCourse('m1', 'v2');
+    await moveVisitDateTakingOff('v1', '2026-09-19', [{ kind: 'course', id: 'm1' }]);
+    expect(course('m1')).toMatchObject({ vet_visit_id: 'v2', synced: 1, updated_at: 'u-old' });
+    expect(visitRow('v1').visited_at).toBe('2026-09-19');
+  });
+
+  it('a visit that is gone throws and rolls the unlinks back (C-39)', async () => {
+    seedVisit('v1', { deleted_at: '2026-10-01T00:00:00.000Z' });
+    seedLinkedCourse('m1', 'v1');
+    await expect(moveVisitDateTakingOff('v1', '2026-09-19', [{ kind: 'course', id: 'm1' }])).rejects.toThrow(/no visit row/);
+    expect(course('m1')).toMatchObject({ vet_visit_id: 'v1', synced: 1, updated_at: 'u-old' });
+    expect(visitRow('v1').visited_at).toBe('2026-09-16');
+  });
+
+  it('refuses a date that is not a local day, writing nothing', async () => {
+    seedVisit('v1');
+    await expect(moveVisitDateTakingOff('v1', '2026-09-19T00:00:00.000Z', [])).rejects.toThrow(/local day/);
+    expect(visitRow('v1')).toMatchObject({ visited_at: '2026-09-16', synced: 1 });
+  });
+
+  it('with nothing to take off, moves the date alone', async () => {
+    seedVisit('v1');
+    await moveVisitDateTakingOff('v1', '2026-09-10', []);
+    expect(visitRow('v1')).toMatchObject({ visited_at: '2026-09-10', synced: 0 });
+  });
+});
+
+// Adversarial pass (CUL-2817): the server judges a care answer by `anchor_on` alone, so a
+// visit whose date moves in EITHER direction leaves its answers read against the wrong day.
+// The move takes them back in its own transaction.
+describe('moveVisitDateTakingOff — the answers the move leaves misdated are taken back', () => {
+  const seedAnswer = (id: string, sign: string, anchorOn: string, visitId = 'v1', retracts: string | null = null) =>
+    mockDb
+      .prepare(
+        `INSERT INTO care_acknowledgements (id, pet_id, symptom_type, source, anchor_on, vet_visit_id, retracts, created_at, synced)
+         VALUES (?, ?, ?, 'visit_answer', ?, ?, ?, '2026-09-16T10:00:00.000Z', 1)`,
+      )
+      .run(id, PET, sign, anchorOn, visitId, retracts);
+  const answers = () => mockDb.prepare('SELECT * FROM care_acknowledgements ORDER BY created_at, id').all();
+  const standing = (visitId: string) =>
+    mockDb
+      .prepare(
+        `SELECT a.symptom_type AS sign FROM care_acknowledgements a
+          WHERE a.vet_visit_id = ? AND a.retracts IS NULL
+            AND NOT EXISTS (SELECT 1 FROM care_acknowledgements r WHERE r.retracts = a.id)`,
+      )
+      .all(visitId)
+      .map((r) => r.sign);
+  let n = 0;
+  const nextId = () => `r-${++n}`;
+  beforeEach(() => { n = 0; });
+
+  it.each([
+    ['earlier', '2026-09-10'],
+    ['later', '2026-10-08'],
+  ])('a move %s retracts every standing answer on the visit, and says which signs', async (_dir, newDay) => {
+    seedVisit('v1');
+    seedAnswer('a1', 'vomit', '2026-09-16');
+    seedAnswer('a2', 'cough', '2026-09-16');
+    expect(await moveVisitDateTakingOff('v1', newDay, [], nextId)).toEqual(['vomit', 'cough']);
+    expect(standing('v1')).toEqual([]);
+    const retraction = answers().find((r) => r.retracts === 'a1')!;
+    // A new row carrying the original's source, day and visit (082's CHECKs), queued to push.
+    expect(retraction).toMatchObject({
+      pet_id: PET, symptom_type: 'vomit', source: 'visit_answer', anchor_on: '2026-09-16', vet_visit_id: 'v1', synced: 0,
+    });
+    // Append-only: the originals are untouched.
+    expect(answers().find((r) => r.id === 'a1')).toMatchObject({ retracts: null, synced: 1 });
+  });
+
+  it('leaves alone an answer already dated the new day, one already taken back, and other visits’', async () => {
+    seedVisit('v1');
+    seedVisit('v2');
+    seedAnswer('a-same', 'vomit', '2026-09-10');
+    seedAnswer('a-gone', 'cough', '2026-09-16');
+    seedAnswer('a-gone-r', 'cough', '2026-09-16', 'v1', 'a-gone');
+    seedAnswer('b1', 'itch', '2026-09-16', 'v2');
+    expect(await moveVisitDateTakingOff('v1', '2026-09-10', [], nextId)).toEqual([]);
+    expect(answers()).toHaveLength(4);
+    expect(standing('v1')).toEqual(['vomit']);
+    expect(standing('v2')).toEqual(['itch']);
+  });
+
+  it('two answers for one sign are both taken back, and the sign is named once', async () => {
+    seedVisit('v1');
+    seedAnswer('a1', 'vomit', '2026-09-16');
+    seedAnswer('a2', 'vomit', '2026-09-16');
+    expect(await moveVisitDateTakingOff('v1', '2026-09-10', [], nextId)).toEqual(['vomit']);
+    expect(standing('v1')).toEqual([]);
+  });
+
+  it('a move that fails rolls the retractions back: nothing is louder for a date that did not move', async () => {
+    seedVisit('v1', { deleted_at: '2026-10-01T00:00:00.000Z' });
+    seedAnswer('a1', 'vomit', '2026-09-16');
+    await expect(moveVisitDateTakingOff('v1', '2026-09-10', [], nextId)).rejects.toThrow(/no visit row/);
+    expect(answers()).toHaveLength(1);
+    expect(standing('v1')).toEqual(['vomit']);
+  });
+});
+
+describe('readVetVisitDetail — the linked items carry their start (CV-02.6)', () => {
+  it('reads each course’s and trial’s start as stored', async () => {
+    seedVisit('v1');
+    mockDb
+      .prepare(
+        `INSERT INTO medications (id, pet_id, drug_name, started_at, status, vet_visit_id, created_at, updated_at, synced)
+         VALUES ('m1', ?, 'prednisolone', '2026-09-16', 'active', 'v1', 'c', 'u', 1)`,
+      )
+      .run(PET);
+    mockDb
+      .prepare(
+        `INSERT INTO diet_trials (id, pet_id, started_at, target_duration_days, status, vet_visit_id, created_at, updated_at, synced)
+         VALUES ('t1', ?, '2026-08-04', 56, 'completed', 'v1', 'c', 'u', 1)`,
+      )
+      .run(PET);
+    const detail = await readVetVisitDetail('v1');
+    expect(detail!.medications[0].startedAt).toBe('2026-09-16');
+    expect(detail!.trials[0]).toMatchObject({ status: 'completed', startedAt: '2026-08-04' });
   });
 });

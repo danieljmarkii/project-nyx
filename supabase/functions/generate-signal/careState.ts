@@ -31,9 +31,13 @@
 //
 // KNOWN GAPS, stated (C-38). A pet that never improves never re-raises in v1 (§4.1). CUL-1290's
 // question (`recheckQuestionFor`, §4.8) is built for it and ships OFF: `recheckQuestionDays` is null.
-// `recheck_booked` needs to know an appointment is ABOUT the sign, which the shell may not read
-// under AC 10 (CUL-1531): the pure rule is here, and the shell passes no appointments. The
-// weight fact line (§4.1) is EN-8's gate and is not built here. Source 3 of C1a (the intake
+// A BOOKED VISIT (CUL-2652, ruled 2026-11-07). Any appointment within BOOKED_VISIT_HORIZON_DAYS
+// is the owner's answer to "worth booking a vet visit": no topic test (the shell reads dates only,
+// AC 10 as amended), so the guard is time, and the row names the sign so the owner brings it up.
+// It quiets a raised chronicity concern (`visit_booked`) and the weight card; a worsening card
+// keeps its ask, re-worded by the client to "worth calling before {date}" (PM ruling A); a
+// raised_again concern and every escalation keep theirs and only gain the date. The weight fact
+// line (§4.1) is EN-8's gate and is not built here. Source 3 of C1a (the intake
 // predicate) waits on GAP-28's shared module. The latch is rebuilt from the record on every run
 // (CUL-1600, ruling B: `rebuiltMarker`) and a run that skips the step stamps the prior marker on
 // its concern cards, but the replay cannot see the cough/vomit pair (it reads the lane as it
@@ -41,7 +45,9 @@
 // carries them. A re-raise from before the concern left the set and came back within one course
 // is rebuilt too (louder). The D4 lapse list lives in the cache row; a prior row the shell could
 // not read lapses every answer written before the run (CUL-1663, ruled expire: the owner answers
-// once more), and so does a missing row, or one whose findings say nothing (CUL-1667, ruled A). The replay reads a trial's or course's end date, status and newest dose as they
+// once more), and so does a missing row, or one whose findings say nothing (CUL-1667, ruled A). A run that
+// skips the step carries each detected concern's lapse list forward (`careCarry`, CUL-2662) when its own prior
+// vouched, so an incomplete read no longer voids every answer. The replay reads a trial's or course's end date, status and newest dose as they
 // stand TODAY, not as they stood on each past evening: a newer course that
 // lapsed over a dosing gap of more than 14 days and was dosed again reads as covering the gap, and
 // an end that synced late reads as on time. Both are quieter only with no prior row (the cache's
@@ -51,7 +57,7 @@ import { collapseToEpisodeOnsets } from '../../../lib/symptomEpisodes.ts'
 import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from '../../../lib/utils.ts'
 import { careClaimReason } from '../../../lib/careClaimScreens.ts'
 import { maskingSpansFor, windowTouchesSpan, type MaskCourse } from '../../../lib/maskingSpans.ts'
-import type { Finding, SymptomEvent, SymptomType } from './detection.ts'
+import type { Finding, SymptomEvent, SymptomType, WorseningOnSign } from './detection.ts'
 import { SYMPTOM_LABEL, templateForFinding } from './phrasing.ts'
 import { formatDay, ZERO_COVERAGE_FLOOR } from './careContext.ts'
 
@@ -152,17 +158,76 @@ export interface AckFact {
   retracts: string | null
   trial: AckTrialScope | null
   course: AckCourseScope | null
+  /** The visit a visit-sourced answer names, as the shell found it, or null when the read found
+   *  none (no link, a hard-deleted visit, another pet's). Required so no caller can leave it out:
+   *  only `answerStandsOnAnExam` reads it. Ignored on every other source. */
+  visit: AckVisitFact | null
 }
 
-/** An upcoming appointment, reduced to dates and the signs it is about (§4.7). */
+/** The visit behind an `at_vet_tick` / `visit_answer` (vet_visits, by `id, channel, deleted_at, visited_at`). */
+export interface AckVisitFact {
+  /** `vet_visits.channel`: 'in_clinic' is an exam; 'phone', 'text', 'email' are contacts. */
+  channel: string | null
+  deleted: boolean
+  /** `vet_visits.visited_at` as it stands NOW (a local DATE), or null when the row holds none.
+   *  Required so no caller can leave it out (CUL-2934 ruling A): only `answerStandsOnAnExam` reads it. */
+  visitedOn: string | null
+}
+
+/**
+ * CUL-2841 (PM ruling A on CUL-2835): a visit answer stands only on an EXAM. "Talked about it" on a
+ * visit later corrected to a call, text or email is no longer an answer about an exam, so it never
+ * stands a concern down. The phone retracts what it still holds; this covers the answers it does
+ * not (another phone, a reinstall). Every unknown fails loud: no visit, a deleted one, a NULL or
+ * unrecognised channel, and (CUL-2934 A) a visit no longer dated the answer's `anchor_on`. A `my_vet_knows`, trial or course answer names no visit and is untouched.
+ * The ONE predicate: `lapseReason` and the re-raise replay both read it, so the two cannot drift.
+ */
+export function answerStandsOnAnExam(ack: Pick<AckFact, 'source' | 'visit' | 'anchorOn'>): boolean {
+  if (ack.source !== 'at_vet_tick' && ack.source !== 'visit_answer') return true
+  const v = ack.visit
+  if (v === null || v === undefined || v.deleted || v.channel !== 'in_clinic') return false
+  // CUL-2934 ruling A (PM, 2026-12-02; CUL-2957 instance 1): the answer is about the visit ON ITS
+  // DAY. A visit whose date has since moved, on any phone, through any writer, no longer stands
+  // behind an answer stamped with the old day: moved earlier it may predate the concern, moved
+  // later the answer's reference month is the wrong one. A NULL or different date fails loud.
+  // The phone retracts what it holds; this covers the answers it does not and the gaps between
+  // a read and a write. Exact string equality: both are the same Postgres DATE, read as text.
+  return typeof v.visitedOn === 'string' && v.visitedOn === ack.anchorOn
+}
+
+/** An appointment, reduced to its dates (§4.7; AC 10 as amended allows exactly these columns)
+ *  and one boolean the shell derives from its reason (CUL-2793, below). */
 export interface AppointmentFact {
   id: string
   scheduledAt: string
   cancelledAt: string | null
   deletedAt: string | null
-  /** The signs the appointment is about. The shell cannot read this under AC 10 (CUL-1531),
-   *  so production passes no appointments; the rule is built so the read can land alone. */
-  aboutSigns: readonly SymptomType[]
+  /** CUL-2793: a booking the old "set a date" wheel may have written by itself, so nobody may
+   *  have booked it. It never stands as a booked visit. The shell sets it from the row's reason
+   *  with `isPossibleRecheckPhantom` and passes no reason text on. */
+  possibleRecheckPhantom: boolean
+  /** CUL-2829: what the appointment's own attendance link (`vet_visit_id`) says the visit was.
+   *  'unlinked': no visit logged against it yet. 'exam': an `in_clinic` visit. 'not_exam': a call,
+   *  text or email, a deleted visit, a NULL or unknown channel, or a link the read did not return
+   *  (every unknown fails loud). Required so no caller can leave it out: only
+   *  `passedBookingCanQuiet` reads it. The shell passes the link's verdict, never the visit. */
+  attendance: AppointmentAttendance
+}
+
+export type AppointmentAttendance = 'unlinked' | 'exam' | 'not_exam'
+
+/**
+ * CUL-2793: the client's rule, on the server. It mirrors `isPhantomRecheckBooking` in
+ * lib/vetVisits.ts (CUL-2788, #1542), and guards/recheckPhantomParity.test.ts holds the two to the
+ * same answer on every reason (C-34). Before the after-visit fix, spinning the recheck wheel wrote a real `vet_appointments`
+ * row with reason `recheck`, and installed old builds still do; no narrower test told those apart
+ * from a booking the owner made (two adversarial passes on #1542). So every reason-`recheck` row
+ * is a possible phantom, and a phantom never quiets a concern: the engine errs loud. A booking the
+ * owner really made from the recheck row carries the same reason and stops quieting too (LOUD).
+ * Telling them apart needs a mark an old build cannot write, which is the PM's ruling.
+ */
+export function isPossibleRecheckPhantom(reason: string | null | undefined): boolean {
+  return typeof reason === 'string' && reason.trim().toLowerCase() === 'recheck'
 }
 
 /** The record BEHIND the Signal's lookback, back to the earliest answer's anchor less the
@@ -187,7 +252,40 @@ export interface CareRecord {
   history: CareHistory | null
 }
 
+// CUL-2844: a Signal row's `generated_at` is the instant its build STARTED reading, and the row
+// was written up to the function's wall-clock limit later (150 s free, 400 s paid). The §3.2 lapse
+// asks whether an answer came before the row that dropped its concern, so it measures against the
+// latest that row could have been WRITTEN: an answer given while the build ran lapses (the louder
+// side: the owner is asked once more). Its own constant, not the client's GENERATION_LAG_CEILING_MS
+// (lib/signalTrialAnchor.ts), which answers a different question at the same ten minutes (C-34).
+export const PRIOR_ROW_WRITE_CEILING_MS = 10 * 60_000
+
 export const EMPTY_CARE_RECORD: CareRecord = { acknowledgements: [], appointments: [], lethargyAt: [], history: null }
+
+/**
+ * CUL-2847: does an answer predate the previous row (§3.2 D4), so it lapses? `created_at` is the
+ * server's clock when the answer SYNCED, not when it was tapped (082 grants the phone no write to
+ * it), so an answer tapped offline before that row and synced after it looked newer than the row
+ * and quieted the concern when it came back. What the server does hold:
+ * - "My vet knows" is tapped only on a concern card carrying a care state (`careStateTakesAnswers`).
+ *   A previous row that dropped the concern, or held it with no care fact, offered no such card, so
+ *   one standing beside it was tapped on an older card: it lapses whenever it synced.
+ * - `dropped` (the row held no concern on the sign): every other answer also lapses when its
+ *   `anchor_on` (the visit's day, the trial's or course's start) is no later than the day after the
+ *   row's. One tapped before the drop is anchored on or before that day however late it synced; the
+ *   day of slack covers a phone east of the profile's zone (adversarial pass 1). A visit two or more
+ *   days after the drop is vet contact after the concern left, and stands. A row that held the
+ *   concern keeps the server-clock test for these: an answer about an old visit, written after it,
+ *   is the owner's word on a concern that may never have left.
+ * Every arm only adds lapses (the owner is asked once more). An unreadable anchor lapses too.
+ */
+export function answerPredatesRow(a: AckFact, rowWrittenByMs: number, tz: string | undefined, dropped: boolean): boolean {
+  if (a.source === 'my_vet_knows') return true
+  if (Date.parse(a.createdAt) < rowWrittenByMs) return true
+  if (!dropped) return false
+  const anchor = localDayIndexOf(a.anchorOn, tz)
+  return anchor === null || anchor <= localDayIndex(rowWrittenByMs, tz) + 1
+}
 
 /** How far back the shell will read for a reference: an answer anchored earlier than this lapses. */
 export const CARE_HISTORY_MAX_DAYS = 730
@@ -201,6 +299,9 @@ export interface CareStateArgs {
   readSinceIso: string
   /** The last visit before today, a DATE (EN-10's read), or null. A zero is withheld near it. */
   lastVisitOn: string | null
+  /** CUL-2765 — the last contact of any channel before today, a DATE, or null. Masking only: a
+   *  zero is withheld near it as near an exam (R5); it is never a visit day. */
+  lastContactOn: string | null
   courses: readonly MaskCourse[]
   timezone: string | undefined
   nowMs: number
@@ -219,12 +320,24 @@ export interface CareStateArgs {
    *  runs detection over the events up to then). Absent in unit tests: the pair falls back to
    *  the other sign's first onset. */
   wasChronicAt?: (sign: SymptomType, ms: number) => boolean
+  /** CUL-2898: is `sign` rising on its own stats (detection's `foldedWorsening`)? A chronicity card
+   *  whose sign reads anything but 'not_rising' keeps Ruling A's no-quiet exemption. Absent counts
+   *  as 'not_measured': a missed wiring is louder, never quieter. */
+  risingOnSign?: (sign: SymptomType) => WorseningOnSign
   config?: CareStateConfig
 }
 
 // ── The output ────────────────────────────────────────────────────────────────
 
-export type CareStateValue = 'raised' | 'with_vet' | 'recheck_booked' | 'raised_again'
+export type CareStateValue = 'raised' | 'with_vet' | 'recheck_booked' | 'visit_booked' | 'raised_again'
+
+/** CUL-2652: the booked visit a finding carries. `on` is the appointment's LOCAL day (YYYY-MM-DD);
+ *  `passed` is set in the week after it, while "How did it go?" is unanswered. */
+export interface BookedVisit {
+  on: string
+  appointmentId: string
+  passed: boolean
+}
 export type ReRaiseReason = 'rate' | 'dense' | 'co_sign' | 'pair'
 
 /** The frozen reference (§4.2): its window, as epoch-day indexes, and what it counted. */
@@ -249,6 +362,10 @@ export interface CareStateFact {
   reason: ReRaiseReason | null
   /** Set on `recheck_booked`: the appointment's day. */
   recheckOn: string | null
+  /** CUL-2652: the booked visit, on `visit_booked` (upcoming or just passed) and, upcoming only,
+   *  on a `raised` worsening card or a `raised_again` concern. Absent when none: the key is never
+   *  written without one, so a pet with no booking keeps the shipped row byte for byte. */
+  bookedVisit?: BookedVisit
   /** CUL-1545: when a run first said this concern was back (an ISO instant). Kept on every later
    *  state while the concern stays in the set, so the latch (§4.5) holds until a live answer
    *  written after it, about a day on or after it, exists, and comes back if that answer is
@@ -288,9 +405,9 @@ export function concernSignOf(f: Finding): SymptomType | null {
   return typeof s === 'string' ? (s as SymptomType) : null
 }
 
-/** `with_vet` and `recheck_booked`: the two states that carry no ask. */
+/** `with_vet`, `recheck_booked` and `visit_booked`: the states that carry no ask. */
 export function isWatched(state: CareStateValue | null | undefined): boolean {
-  return state === 'with_vet' || state === 'recheck_booked'
+  return state === 'with_vet' || state === 'recheck_booked' || state === 'visit_booked'
 }
 
 export function careStateOf(f: Finding): CareStateFact | null {
@@ -446,6 +563,10 @@ export function lapseReason(ack: AckFact, args: CareStateArgs, retracted: Readon
   if ((ack.source === 'at_vet_tick' || ack.source === 'visit_answer') && anchor < localDayIndex(courseStart, tz)) {
     return 'visit_before_onset'
   }
+  // CUL-2841: a visit answer whose visit is not an exam (corrected to a call, deleted, unknown).
+  // Not in NEVER_LIVE: the answer may have stood before the correction, so the re-raise replay
+  // still walks it (its re-raise is kept, louder), and `supersededOn` never lets it cover another.
+  if (!answerStandsOnAnExam(ack)) return 'not_an_exam'
   // §4.2's reference is rebuilt from the record on every run (adversarial D7): the only other store
   // is the previous cache row, which the owner can write. The shell reads the history behind the
   // lookback back to this answer's anchor (CareHistory), so this fires only for an anchor older
@@ -661,6 +782,18 @@ interface ReRaiseArgs {
   pairCourseStartMs: number | null
 }
 
+/**
+ * The pair arm's ONE rule (the step and the retraction replay both ask it): the other sign's
+ * course turned chronic after the answer. Either half is a change after the answer: the lane was
+ * not firing then, or the course firing now began after it (a course that stood down and came
+ * back). The halves ADD (adversarial re-check of D6: the record read replacing the onset test
+ * silenced the second case).
+ */
+function pairTurnedAfter(x: Pick<ReRaiseArgs, 'pairChronicAtAnswer' | 'pairCourseStartMs'>, createdMs: number): boolean {
+  const otherStart = x.pairCourseStartMs
+  return x.pairChronicAtAnswer === false || (otherStart !== null && otherStart > createdMs)
+}
+
 export function findReRaise(x: ReRaiseArgs): ReRaise | null {
   const { sign, ack, reference, ix, args, cfg } = x
   const tz = args.timezone
@@ -728,16 +861,9 @@ export function findReRaise(x: ReRaiseArgs): ReRaise | null {
   // from the record (was its lane firing when the answer was written?), never from the previous
   // row, so a run that skipped the step cannot lose the transition (adversarial D6). Without
   // that read, its first onset after the answer is the fallback.
-  if (x.pairOnsetIso) {
+  if (x.pairOnsetIso && pairTurnedAfter(x, createdMs)) {
     const onset = Date.parse(x.pairOnsetIso)
-    // Either half is a change after the answer: the lane was not firing then, or the course firing
-    // now began after it (a course that stood down and came back). The halves ADD (adversarial
-    // re-check of D6: the record read replacing the onset test silenced the second case).
-    const otherStart = x.pairCourseStartMs
-    const turned = x.pairChronicAtAnswer === false || (otherStart !== null && otherStart > createdMs)
-    if (turned) {
-      found.push({ reason: 'pair', onDay: ix.today, pairSign: sign === 'vomit' ? 'cough' : 'vomit', pairSinceDay: Number.isFinite(onset) ? Math.max(localDayIndex(onset, tz), localDayIndex(createdMs, tz)) : ix.today })
-    }
+    found.push({ reason: 'pair', onDay: ix.today, pairSign: sign === 'vomit' ? 'cough' : 'vomit', pairSinceDay: Number.isFinite(onset) ? Math.max(localDayIndex(onset, tz), localDayIndex(createdMs, tz)) : ix.today })
   }
 
   // The earliest trigger is the one the row names.
@@ -794,14 +920,31 @@ function reasonOf(r: unknown): ReRaiseReason | null {
 export function readPriorCare(raw: unknown): Map<string, PriorCare> {
   const out = new Map<string, PriorCare>()
   if (!Array.isArray(raw)) return out
-  const loud: Record<CareStateValue, number> = { with_vet: 0, recheck_booked: 0, raised: 1, raised_again: 2 }
+  const loud: Record<CareStateValue, number> = { with_vet: 0, recheck_booked: 0, visit_booked: 0, raised: 1, raised_again: 2 }
   for (const e of raw) {
     const f = (e as { finding?: unknown } | null)?.finding as Record<string, unknown> | undefined
     if (!f || typeof f !== 'object' || !CONCERN_TYPES.has(f.type as Finding['type']) || typeof f.symptomType !== 'string') continue
+    // CUL-2662 adversarial X4: only a SAFETY concern speaks for a sign, as in `priorConcernSigns`;
+    // a care fact or carry on any other card (none the engine writes) could vouch for one with none.
+    if (f.priorityClass !== 'safety') continue
     const c = f.careState as Record<string, unknown> | undefined
-    if (!c || typeof c !== 'object') continue
+    if (!c || typeof c !== 'object') {
+      // CUL-2662: a run that skipped the step left a bare carry instead of a care fact. It vouches
+      // that the concern stayed in the set through that run, and it holds the lapses from before
+      // it. It reads as `raised` (no answer of its own, never quieter); this run rebuilds the state.
+      const carry = readCareCarry(f.careCarry)
+      if (!carry) continue
+      const prev = out.get(f.symptomType)
+      out.set(f.symptomType, {
+        state: prev && loud[prev.state] >= loud.raised ? prev.state : 'raised',
+        ackId: prev?.ackId ?? null,
+        reason: prev?.reason ?? carry.reason,
+        lapsed: [...new Set([...(prev?.lapsed ?? []), ...carry.lapsed])],
+      })
+      continue
+    }
     const state = c.state
-    if (state !== 'raised' && state !== 'with_vet' && state !== 'recheck_booked' && state !== 'raised_again') continue
+    if (state !== 'raised' && state !== 'with_vet' && state !== 'recheck_booked' && state !== 'visit_booked' && state !== 'raised_again') continue
     const lapsed = Array.isArray(c.lapsed) ? (c.lapsed as unknown[]).filter((x): x is string => typeof x === 'string') : []
     const prev = out.get(f.symptomType)
     // Loudest wins when two lanes of one sign disagree; the lapsed lists are pooled (louder too).
@@ -848,6 +991,43 @@ export function readPriorMarkers(raw: unknown, legacyMs: number | null, tz: stri
   return out
 }
 
+/**
+ * The answer state a run that SKIPPED the step stamps on a concern card it detected (CUL-2662,
+ * ruled A 2026-11-07): the prior row's lapse list for the sign, and its re-raise reason. Without
+ * it the next full run reads "held the concern without a care fact" as continuity unknown and
+ * lapses every answer (D4's re-check), and an incomplete read is routine (unsent phone entries,
+ * CUL-1984), so one open with unsynced entries voided every answer for good.
+ */
+export interface CareCarry {
+  lapsed: string[]
+  reason: ReRaiseReason | null
+}
+
+function readCareCarry(raw: unknown): CareCarry | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (!Array.isArray(r.lapsed)) return null
+  return { lapsed: r.lapsed.filter((x): x is string => typeof x === 'string'), reason: reasonOf(r.reason) }
+}
+
+/**
+ * Per sign, the carry a skipping run stamps, or nothing. It may vouch only for what ITS prior row
+ * vouched for: the read succeeded, the row has a generation time, and it holds the concern WITH a
+ * care fact or a carry. Any other prior (unreadable, missing, unbounded, the concern absent, or
+ * present with no care fact) gets no carry, so the next full run lapses exactly as it would have.
+ * Louder than the record by construction: the carry only ever adds the lapses it was handed.
+ */
+export function priorCareCarry(priorFindings: unknown, priorGeneratedAtMs: number | null, priorReadFailed: boolean): Map<string, CareCarry> {
+  const out = new Map<string, CareCarry>()
+  if (priorReadFailed || priorGeneratedAtMs === null || !Number.isFinite(priorGeneratedAtMs)) return out
+  const signs = priorConcernSigns(priorFindings)
+  if (signs === null) return out
+  for (const [sign, p] of readPriorCare(priorFindings)) {
+    if (signs.has(sign)) out.set(sign, { lapsed: [...p.lapsed].sort(), reason: p.reason })
+  }
+  return out
+}
+
 /** A marker as the bare latch a skipped run stamps on a concern card (CUL-1600). */
 export interface RaisedAgainLatch {
   at: string
@@ -885,11 +1065,29 @@ const NEVER_LIVE = new Set(['malformed', 'future', 'future_anchor', 'anchor_afte
  * day counts only if that answer was the one the step would have tested that evening: no newer
  * answer written on an EARLIER local day was live then (not yet retracted, not past its trial or
  * course), and the answer itself was not past its own. The latest surviving day is the marker,
- * dated from the start of that local day. The cough/vomit pair is not replayed (it reads the lane
- * as it stands now) and an answer whose reference left the read replays its other arms only;
+ * dated from the start of that local day. The cough/vomit pair is replayed only for an answer
+ * refused as not an exam (CUL-2957; it reads the lane as it stands now) or taken back (CUL-2964,
+ * onto its take-back day, when the other lane was firing then), and an answer whose
+ * reference left the read replays its other arms only;
  * the cache's marker, and a skipped run's stamp, cover both while a prior row exists.
  */
-function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg: CareStateConfig, exceptId: string | null): ReRaiseMarker | null {
+/** The cough/vomit pair's inputs for `findReRaise`, as of `ack`: the step's and the replay's one rule. */
+function pairInputs(sign: SymptomType, ack: AckFact, args: CareStateArgs, chronicOnset: ReadonlyMap<SymptomType, string>) {
+  const pairSign: SymptomType | null = sign === 'vomit' ? 'cough' : sign === 'cough' ? 'vomit' : null
+  const pairOnsetIso = pairSign ? chronicOnset.get(pairSign) ?? null : null
+  const pairChronicAtAnswer = pairSign && pairOnsetIso && args.wasChronicAt ? args.wasChronicAt(pairSign, Date.parse(ack.createdAt)) : null
+  const pairCourseStartMs = pairSign && pairOnsetIso ? courseStartMs(args, pairSign) : null
+  return { pairOnsetIso, pairChronicAtAnswer, pairCourseStartMs }
+}
+
+const NO_PAIR = { pairOnsetIso: null, pairChronicAtAnswer: null, pairCourseStartMs: null } as const
+
+/** CUL-2964: the most evenings a taken-back answer's pair replay asks the record about, per run. */
+// The step's own four-week horizon: one detection run per evening, ~4 to 17 ms each measured
+// (adversarial pass 2, #D), so a sign's walk stays well inside the function's 2 s CPU limit.
+export const TAKE_BACK_PROBE_CAP = 28
+
+function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg: CareStateConfig, exceptId: string | null, chronicOnset: ReadonlyMap<SymptomType, string>): ReRaiseMarker | null {
   const tz = args.timezone
   const start = courseStartMs(args, sign)
   if (start === null) return null
@@ -913,6 +1111,9 @@ function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg
     scopeLapseReason(endUnknown(a) ? { ...a, course: { ...(a.course as AckCourseScope), status: null } } : a, d, Date.parse(a.createdAt), cfg, tz)
   const ownScopeEnded = (a: AckFact, d: number) => scopeAsOf(a, d) !== null
   const coveredOn = (b: AckFact, d: number) => {
+    // CUL-2841: an answer that does not stand on an exam never covered anything, so it can never
+    // hide an older answer's re-raise (the corrected call keeping a "back again" quiet).
+    if (!answerStandsOnAnExam(b)) return false
     if (scopeAsOf(b, d) !== null) return false
     if (!endUnknown(b)) return true
     const last = b.course?.lastDoseAt ? Date.parse(b.course.lastDoseAt) : NaN
@@ -929,27 +1130,103 @@ function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg
       return b !== a && bMs > createdMs && localDayIndex(bMs, tz) < d && bAnchor !== null && bAnchor <= d && !retractedBy(b, d) && coveredOn(b, d)
     })
   }
-  let best: { day: number; reason: ReRaiseReason } | null = null
-  for (const a of valid) {
-    if (a.id === exceptId) continue
-    const rr = findReRaise({ sign, ack: a, reference: referenceFor(sign, a, ix, cfg, tz), ix, args, cfg, pairOnsetIso: null, pairChronicAtAnswer: null, pairCourseStartMs: null })
-    if (!rr) continue
-    // Once its test has fired, the step says the concern is back on the FIRST evening this answer
-    // is the one it tests: the trigger day, or the day a newer answer covering it lapsed or was
-    // taken back (adversarial pass on PR-23c, #2: testing the trigger day alone missed a re-raise
-    // that surfaced when an eight-week trial ended). Its own retraction or scope end is final.
-    // Not before its own anchor: under CARE_STATE_CONFIG no arm can confirm before it (the rate
-    // reference ends the day before it, the dense arm's earliest second firing lands on it, a
-    // co-sign must be new against it), so this binds only if PR-16 retunes the knobs. A mutation
-    // removing it survives the tests for that reason, measured.
-    for (let d = Math.max(rr.onDay, anchorDayOf(a) ?? rr.onDay); d <= ix.today; d += 1) {
+  // When `a` was first taken back, or null. The earliest retraction row is the one that ended it.
+  // Capped at this run's clock (adversarial pass 1, #9: a take-back stamped just after `nowMs`, the
+  // midnight race, is still a take-back), and a row whose time does not parse counts as now: the
+  // step already treats the answer as taken back whatever the row's time (`liveAcks`).
+  const retractedAtMs = (a: AckFact): number | null => {
+    let first: number | null = null
+    for (const r of acks) {
+      if (r.retracts !== a.id) continue
+      const parsed = Date.parse(r.createdAt)
+      const ms = Number.isFinite(parsed) ? Math.min(parsed, args.nowMs) : args.nowMs
+      if (first === null || ms < first) first = ms
+    }
+    return first
+  }
+  let best: { day: number; reason: ReRaiseReason; ms?: number } | null = null
+  // Once its test has fired, the step says the concern is back on the FIRST evening this answer
+  // is the one it tests: the trigger day, or the day a newer answer covering it lapsed or was
+  // taken back (adversarial pass on PR-23c, #2: testing the trigger day alone missed a re-raise
+  // that surfaced when an eight-week trial ended). Its own retraction or scope end is final.
+  // Not before its own anchor: under CARE_STATE_CONFIG no arm can confirm before it (the rate
+  // reference ends the day before it, the dense arm's earliest second firing lands on it, a
+  // co-sign must be new against it), so this binds only if PR-16 retunes the knobs. A mutation
+  // removing it survives the tests for that reason, measured.
+  const walk = (a: AckFact, onDay: number, reason: ReRaiseReason) => {
+    for (let d = Math.max(onDay, anchorDayOf(a) ?? onDay); d <= ix.today; d += 1) {
       if (retractedBy(a, d - 1) || ownScopeEnded(a, d)) break
       if (supersededOn(a, d)) continue
-      if (best === null || d > best.day) best = { day: d, reason: rr.reason }
+      if (best === null || d > best.day) best = { day: d, reason }
       break
     }
   }
-  return best === null ? null : { ms: localDayStartMs(best.day, tz), day: best.day, dated: true, reason: best.reason }
+  for (const a of valid) {
+    if (a.id === exceptId) continue
+    const takenBackMs = retractedAtMs(a)
+    // CUL-2957 (adversarial pass on CUL-2934 A): an answer refused because its visit is no longer
+    // an exam on its day was, until the correction, the one the step tested, pair arm included.
+    // Its pair re-raise is replayed with the step's own inputs, so a refusal the phone did not
+    // also take back cannot hand the concern to an older answer that hides "back because the
+    // cough turned chronic". The pair reads the lane as it stands now and is dated today. Known
+    // residual (LOUD, CUL-2957's PR, CUL-2966): the replayed day is today on every run, so the
+    // marker moves forward until an answer dated after it. A taken-back answer is replayed below.
+    const pair = answerStandsOnAnExam(a) || takenBackMs !== null ? NO_PAIR : pairInputs(sign, a, args, chronicOnset)
+    const rr = findReRaise({ sign, ack: a, reference: referenceFor(sign, a, ix, cfg, tz), ix, args, cfg, ...pair })
+    if (rr) walk(a, rr.onDay, rr.reason)
+    // CUL-2964: a taken-back answer (Undo, Show on Home again, the phone's take-back when a visit's
+    // date moves) was, until the take-back, the one the step tested, pair arm included. Taking it
+    // back withdraws its quiet, never the evidence: on any evening it was the answer being tested
+    // and the other sign's lane was firing (having turned after the answer, the step's own rule),
+    // the step would have said "back because the cough", whether or not a run came. So the pair is
+    // replayed over those days, from the evening the answer was written (or its anchor came) to the
+    // take-back, asking the record for the lane as of each evening (adversarial pass 1, #1: asking
+    // only at the take-back lost a cough that fired while the answer stood and stopped before it).
+    // The marker is the FIRST such evening the answer was not superseded: the day the step would
+    // have said it, so a live answer dated after it still clears the latch (pass 1, #6: dating it
+    // at the take-back latched against a later answer about a visit that already saw the cough).
+    // A cough that never fired while the answer stood was never shown against it: nothing is
+    // replayed, and the older answer stands, the record without the retracted one. Cost: one
+    // record read per probed evening, stopping at the first that fires, capped below; only a
+    // taken-back answer whose pair turned after it and is live now is probed.
+    if (takenBackMs !== null) {
+      const p = pairInputs(sign, a, args, chronicOnset)
+      const pairSign: SymptomType | null = sign === 'vomit' ? 'cough' : sign === 'cough' ? 'vomit' : null
+      const createdMs = Date.parse(a.createdAt)
+      if (p.pairOnsetIso && pairSign && pairTurnedAfter(p, createdMs)) {
+        // Without the record read (unit tests, the eval observer), the other sign's onset on or
+        // before the evening stands in for its lane.
+        const onsetMs = Date.parse(p.pairOnsetIso)
+        const onsetDay = Number.isFinite(onsetMs) ? localDayIndex(onsetMs, tz) : null
+        const firingBy = (ms: number) => args.wasChronicAt
+          ? args.wasChronicAt(pairSign, ms)
+          : onsetDay === null || onsetDay <= localDayIndex(ms, tz)
+        const lastDay = localDayIndex(takenBackMs, tz)
+        // Never before the answer itself (adversarial pass 2, #A): a marker at the day's midnight
+        // was answered by an older answer written earlier that same day.
+        const mark = (d: number) => {
+          if (best === null || d > best.day) best = { day: d, reason: 'pair', ms: Math.max(localDayStartMs(d, tz), createdMs + 1) }
+        }
+        let probes = 0
+        for (let d = Math.max(localDayIndex(createdMs, tz), anchorDayOf(a) ?? -Infinity); d <= lastDay; d += 1) {
+          if (ownScopeEnded(a, d)) break
+          if (supersededOn(a, d)) continue
+          // Each probe is a full detection run (adversarial pass 2, #D: a long-standing answer cost
+          // ~180 of them, past the function's CPU budget). Past the cap the replay raises on the
+          // take-back day unprobed: the louder side, since the pair turned after this answer and is
+          // live now, so the answer would be raising today had it stood.
+          if (probes >= TAKE_BACK_PROBE_CAP) { mark(lastDay); break }
+          probes += 1
+          if (!firingBy(Math.min(localDayStartMs(d + 1, tz) - 1, takenBackMs))) continue
+          mark(d)
+          break
+        }
+      }
+    }
+  }
+  // Assigned inside `walk`, so the compiler cannot see it change: read it through its declared type.
+  const found = best as { day: number; reason: ReRaiseReason; ms?: number } | null
+  return found === null ? null : { ms: found.ms ?? localDayStartMs(found.day, tz), day: found.day, dated: true, reason: found.reason }
 }
 
 /** The signs the prior row held a concern on (a chronicity or worsening safety card). */
@@ -1012,7 +1289,7 @@ function sinceLine(sign: SymptomType, ack: AckFact, ix: DayIndex, args: CareStat
   const c: SinceCount = { n, count: countIn(ix.onsets(sign), from, today), logged: loggedIn(ix.logged, from, today), fromDay: from }
   // A zero reads as "it worked": withheld beside a drug that can mask the sign, within 42 days of a
   // visit (an answer's own visit day included), and over thin logging (§5.1, PR-22's ruling).
-  const visits = [args.lastVisitOn, ack.source === 'at_vet_tick' || ack.source === 'visit_answer' ? ack.anchorOn : null]
+  const visits = [args.lastVisitOn, args.lastContactOn, ack.source === 'at_vet_tick' || ack.source === 'visit_answer' ? ack.anchorOn : null]
     .filter((v): v is string => typeof v === 'string')
   const spans = maskingSpansFor(sign as Parameters<typeof maskingSpansFor>[0], { courses: args.courses, visitsOn: visits, todayIndex: today, timeZone: tz })
   const zeroWithheld = c.count === 0 && (windowTouchesSpan(spans, from, today) || (c.logged as number) < ZERO_COVERAGE_FLOOR * n)
@@ -1070,6 +1347,15 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
   // A row from before the marker existed that said raised_again stands on its own generation time,
   // which is no earlier than the true re-raise (the louder reading); with no generation time, on now.
   const priorMarkers = readPriorMarkers(args.priorFindings, priorGen ?? args.nowMs, tz)
+  // CUL-2652: one booked visit per pet, read once (dates only, no topic test).
+  const booked = bookedVisitFor(args)
+  // The date beside an ask that still stands (ruling 3's "call before" line). CUL-2793 adv pass 2:
+  // when a possible phantom falls BEFORE the booking named, the date is dropped, never moved later:
+  // the phantom may be a real recheck, and a later deadline is a delay. No date leaves the plain ask.
+  const upcoming = booked && !booked.fact.passed && !phantomBefore(args, booked.day) ? booked : null
+  // CUL-2829: the booking that may QUIET. A passed one whose visit was a call (its own link, or any
+  // sign's refused visit answer on its day) quiets nothing; the upcoming date above is untouched.
+  const quietBooking = booked && passedBookingCanQuiet(args, booked) ? booked : null
   const chronicOnset = new Map<SymptomType, string>()
   for (const r of findings) {
     if (r.finding.type === 'symptom_chronicity') chronicOnset.set(r.finding.symptomType, r.finding.firstOnsetIso)
@@ -1082,15 +1368,20 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
     const p = prior.get(sign) ?? null
     // §3.2: an answer lapses when its concern leaves the set (adversarial D4). The previous row
     // is the record of that: written after the answer and holding no concern on this sign, it
-    // lapses every answer written before it. Lapses are carried, so they outlive that one row.
+    // lapses every answer given before it: its write bounded by PRIOR_ROW_WRITE_CEILING_MS past its
+    // stamp (CUL-2844), and timed by when the answer was given, not when it synced
+    // (`answerPredatesRow`, CUL-2847). Lapses are carried, so they outlive that one row.
     const lapsed = new Set<string>(p?.lapsed ?? [])
     // A previous row that held the concern WITHOUT a care fact did not run this step (an
     // incomplete read, a failed flag or logging read, the flag-off engine), so it carried no lapse
     // list and cannot vouch that the concern never left (adversarial re-check of D4). Continuity
-    // unknown is treated as broken: the louder reading, and the owner answers once more.
+    // unknown is treated as broken: the louder reading, and the owner answers once more. A row
+    // that skipped the step with the key on stamps a `careCarry` instead (CUL-2662), which
+    // `readPriorCare` reads as the care fact it stands in for, so this does not fire on it.
     if (priorSigns !== null && priorGen !== null && (!priorSigns.has(sign) || !prior.has(sign))) {
       for (const a of args.record.acknowledgements) {
-        if (a.sign === sign && Date.parse(a.createdAt) < priorGen) lapsed.add(a.id)
+        if (a.sign !== sign) continue
+        if (answerPredatesRow(a, priorGen + PRIOR_ROW_WRITE_CEILING_MS, tz, !priorSigns.has(sign))) lapsed.add(a.id)
       }
     }
     // A previous row the shell could not read (CUL-1663, ruled expire 2026-10-08) is the same
@@ -1114,10 +1405,64 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
     // every state since while the concern stayed in the set (or stamped by a run that skipped the
     // step), and the same marker REBUILT from the record (CUL-1600, ruling B), so a skipped night or
     // an unreadable prior row cannot drop it. The later of the two: later is louder.
-    const carried = laterMarker(priorMarkers.get(sign) ?? null, rebuiltMarker(sign, args, ix, cfg, ack?.id ?? null))
+    const carried = laterMarker(priorMarkers.get(sign) ?? null, rebuiltMarker(sign, args, ix, cfg, ack?.id ?? null, chronicOnset))
     const keep = carried === null ? {} : { raisedAgainAt: new Date(carried.ms).toISOString(), raisedAgainOn: dayKeyFromIndex(carried.day) }
     if (!ack) {
-      const raised: CareStateFact = { state: 'raised', ackId: null, source: null, anchorOn: null, reference: null, reason: null, recheckOn: null, text: null, lapsed: lapsedList, ...keep }
+      // CUL-2652 (ruling 1 = A): a booked visit is the answer to "worth booking a vet visit", so a
+      // raised concern with one inside the horizon goes quiet and names the visit. The worsening
+      // card for the sign keeps its ask (ruling A on the worsening brief), below.
+      // A PASSED visit quiets only a concern it could have been about: its day on or after the
+      // concern's first onset (§3.2's rule for a visit answer). A vaccine visit six days before a
+      // new course never quiets it (CUL-2652's adversarial pass). Unknown onset: louder.
+      const onsetIso = chronicOnset.get(sign) ?? null
+      const onsetMs = onsetIso === null ? NaN : Date.parse(onsetIso)
+      const onsetDay = Number.isFinite(onsetMs) ? localDayIndex(onsetMs, tz) : null
+      // CUL-2841 (adversarial passes 1 and 2): a visit answer about this course, refused because its
+      // visit was not an exam (a call, text or email, or deleted or missing), keeps the concern off
+      // every booked-visit quiet. Before the correction it stood as an answer, and on main it was
+      // one; a booking must never make the corrected record QUIETER than that answer was (pass 2:
+      // a doubling's "Back because" became "A vet visit is booked"). Retracted or not, the visit's
+      // own channel is the evidence. Bound to the course by its onset with a day's slack, so an
+      // unknown zone (UTC days) cannot slip it; unknown onset counts every refused answer. Louder
+      // by design: "phoned, then booked an exam" keeps its ask beside the date.
+      const refusedHere = args.record.acknowledgements.some((a) => {
+        if (a.sign !== sign || a.retracts || answerStandsOnAnExam(a)) return false
+        const d = localDayIndexOf(a.anchorOn, tz)
+        return onsetDay === null || d === null || d >= onsetDay - 1
+      })
+      if (refusedHere && carried !== null) {
+        // The re-raise the refused answer was carrying stays: the latch's own back line, the lane's ask.
+        const back = carried.dated && carried.day <= ix.today ? `Back since ${formatDay(carried.day, ix.today)}.` : 'Still back.'
+        const again: CareStateFact = {
+          state: 'raised_again', ackId: null, source: null, anchorOn: null, reference: null, reason: carried.reason ?? p?.reason ?? 'rate', recheckOn: null,
+          text: [back, LANE_TOKEN].join(' '),
+          backLine: back,
+          lapsed: lapsedList,
+          raisedAgainAt: new Date(carried.ms).toISOString(),
+          raisedAgainOn: dayKeyFromIndex(carried.day),
+          ...(upcoming ? { bookedVisit: upcoming.fact } : {}),
+        }
+        bySign.set(sign, again)
+        return again
+      }
+      const covers = quietBooking !== null && !refusedHere && (!quietBooking.fact.passed || (onsetDay !== null && quietBooking.day >= onsetDay))
+      // PM ruling A (2026-11-07, adversarial pass 1 #3): ONE quiet window per course. Once a visit
+      // in this course has passed its week with no answer, a later booking never quiets it again:
+      // the ask stands until the owner says how it went. Unknown onset: any spent window counts.
+      if (quietBooking && covers && !quietWindowSpent(args, onsetDay, ix.today)) {
+        const quiet: CareStateFact = {
+          state: 'visit_booked', ackId: null, source: null, anchorOn: null, reference: null, reason: null, recheckOn: null,
+          text: bookedVisitSentence(quietBooking.fact, quietBooking.day, ix.today, `${possessive(args.petName)} ${SYMPTOM_LABEL[sign]}`),
+          lapsed: lapsedList, bookedVisit: quietBooking.fact, ...keep,
+        }
+        bySign.set(sign, quiet)
+        return quiet
+      }
+      const raised: CareStateFact = {
+        state: 'raised', ackId: null, source: null, anchorOn: null, reference: null, reason: null, recheckOn: null, text: null, lapsed: lapsedList, ...keep,
+        // CUL-2841: a refused visit answer skipped the booked quiet; the ask stands with the date beside it.
+        ...(refusedHere && upcoming ? { bookedVisit: upcoming.fact } : {}),
+      }
       bySign.set(sign, raised)
       return raised
     }
@@ -1125,11 +1470,7 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
     // The frozen reference: rebuilt from the record on every run by one fixed rule, so it never
     // slides; an answer whose window left the read has lapsed (adversarial D7).
     const reference = referenceFor(sign, ack, ix, cfg, tz)
-    const pairSign: SymptomType | null = sign === 'vomit' ? 'cough' : sign === 'cough' ? 'vomit' : null
-    const pairOnsetIso = pairSign ? chronicOnset.get(pairSign) ?? null : null
-    const pairChronicAtAnswer = pairSign && pairOnsetIso && args.wasChronicAt ? args.wasChronicAt(pairSign, createdMs) : null
-    const pairCourseStartMs = pairSign && pairOnsetIso ? courseStartMs(args, pairSign) : null
-    const rr = findReRaise({ sign, ack, reference, ix, args, cfg, pairOnsetIso, pairChronicAtAnswer, pairCourseStartMs })
+    const rr = findReRaise({ sign, ack, reference, ix, args, cfg, ...pairInputs(sign, ack, args, chronicOnset) })
     // §4.5 the latch: it holds until SOME live answer is dated after the re-raise (written after
     // it, about a day on or after it). Not only the newest: an answer about an older visit added
     // after a qualifying one must not bring the concern back on its own. Keyed on time, never on
@@ -1160,6 +1501,8 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
         // one answered) starts a new one at this run.
         raisedAgainAt: new Date(latched ? (carried as ReRaiseMarker).ms : args.nowMs).toISOString(),
         raisedAgainOn: dayKeyFromIndex(latched ? (carried as ReRaiseMarker).day : ix.today),
+        // CUL-2652: the ask stands; the client re-words it to "worth calling before {date}".
+        ...(upcoming ? { bookedVisit: upcoming.fact } : {}),
       }
       bySign.set(sign, fact)
       return fact
@@ -1185,10 +1528,43 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
     bySign.set(sign, fact)
     return fact
   }
+  // CUL-2898: read lazily and once per sign (the read replays four weeks of detection).
+  const rising = new Map<SymptomType, WorseningOnSign>()
+  const risingFor = (sign: SymptomType): WorseningOnSign => {
+    const cached = rising.get(sign)
+    if (cached) return cached
+    const read = args.risingOnSign ? args.risingOnSign(sign) : 'not_measured'
+    rising.set(sign, read)
+    return read
+  }
+  // CUL-2898 stopgap (adversarial pass 1, Q12): ④'s test needs two episodes in a week, so a course
+  // that doubles at under two a week (every 14 days, then weekly) never reads 'rising', while the
+  // card's own four-week halves say recent > prior. Those halves count as a rise too, pending the
+  // PM's ruling on what "getting worse" means under Ruling A. Louder only: it can never quiet.
+  const chronicRising = (f: Finding, sign: SymptomType): boolean => {
+    const compare = (f as { compare?: { recentCount: number; priorCount: number; comparable: boolean } }).compare
+    if (compare && compare.recentCount > compare.priorCount) return true
+    // Pass 2, R3c: halves logged unlike each other cannot say "steady" (didn't log is not didn't happen).
+    if (compare && compare.comparable === false) return true
+    return risingFor(sign) !== 'not_rising'
+  }
   const decorated = findings.map((r) => {
     const sign = concernSignOf(r.finding)
-    if (sign === null) return r
+    // CUL-2829: the weight card quiets only on `quietBooking`, so a booking whose visit was a call
+    // never quiets it either. Every other safety card takes only `upcoming`, beside its ask.
+    if (sign === null) return booked ? withBookedVisit(r, booked, quietBooking !== null, upcoming, ix.today, args) : r
     const fact = stateFor(sign)
+    // Ruling A (worsening brief, 2026-11-07): a firing worsening lane IS "coming more often", and a
+    // never-answered concern has no reference to re-raise from, so a booking never quiets it. The
+    // card stays raised, ask intact, and carries the upcoming date only (none once it has passed).
+    // CUL-2898: the same holds for a chronicity card whose own sign is rising, read per sign (a ④
+    // folded into it, a rise behind a steeper sign's card, a rise below ④'s card floor). Only
+    // 'not_rising' may quiet; 'not_measured' (or no read wired) keeps the ask.
+    if (fact.state === 'visit_booked' && (r.finding.type === 'symptom_worsening' || (r.finding.type === 'symptom_chronicity' && chronicRising(r.finding, sign)))) {
+      const { bookedVisit: _drop, ...rest } = fact
+      const loud: CareStateFact = { ...rest, state: 'raised', text: null, ...(upcoming ? { bookedVisit: upcoming.fact } : {}) }
+      return { ...r, finding: { ...r.finding, careState: loud } as unknown as Finding }
+    }
     const text = fact.state === 'raised_again' && fact.text
       ? fact.text.replace(LANE_TOKEN, templateForFinding(r.finding, args.petName))
       : fact.text
@@ -1221,21 +1597,166 @@ function courseLabelFor(ack: AckFact): string | null {
   return label && careClaimReason(label) === null ? label : null
 }
 
-/** §4.7: a booked appointment about this sign, after the anchor, not cancelled, deleted or past. */
-export function recheckFor(sign: SymptomType, ack: AckFact, args: CareStateArgs): { day: number; on: string } | null {
+/** How far ahead a booked visit quiets an ask (CUL-2652, guard = A): §4.7's "a dental four months
+ *  out never quiets vomiting" now comes from time, since ruling 2 dropped the topic test. */
+export const BOOKED_VISIT_HORIZON_DAYS = 30
+/** How long after the visit's day the row stays quiet, pointing at "How did it go?" (frame 3 D).
+ *  Unanswered past it, the ask returns. "It didn't" cancels the appointment and returns it at once. */
+export const BOOKED_VISIT_AFTER_DAYS = 7
+
+/** The appointments that stand as BOOKED: not cancelled, not deleted, not a possible phantom
+ *  (CUL-2793), with a date that parses. Every reader that can quiet goes through here or
+ *  `standsAsBooked`; the one that can only re-raise (`quietWindowSpent`) reads `spendingAppointments`. */
+function standsAsBooked(a: AppointmentFact): boolean {
+  // `!== false`: a fact that does not say it is a real booking is treated as a phantom (loud).
+  return !a.cancelledAt && !a.deletedAt && a.possibleRecheckPhantom === false
+}
+
+function standingAppointments(args: CareStateArgs): { id: string; day: number; on: string }[] {
+  return datedAppointments(args, standsAsBooked)
+}
+
+/** Every appointment not cancelled and not deleted, a possible phantom INCLUDED: what may SPEND a
+ *  quiet window (ruling A). A possible phantom never quiets (above) but always spends, so it errs
+ *  loud on both sides: a real recheck the owner booked, attended and never answered carries the
+ *  same reason, and must not buy the course a second quiet window (adversarial pass 1, CUL-2793). */
+function spendingAppointments(args: CareStateArgs): { id: string; day: number; on: string }[] {
+  return datedAppointments(args, (a) => !a.cancelledAt && !a.deletedAt)
+}
+
+/** CUL-2793: a possible phantom that stands (not cancelled, not deleted) from today up to, not
+ *  including, `day`. */
+function phantomBefore(args: CareStateArgs, day: number): boolean {
+  const today = localDayIndex(args.nowMs, args.timezone)
+  return datedAppointments(args, (a) => !a.cancelledAt && !a.deletedAt && a.possibleRecheckPhantom !== false)
+    .some((x) => x.day >= today && x.day < day)
+}
+
+function datedAppointments(args: CareStateArgs, keep: (a: AppointmentFact) => boolean): { id: string; day: number; on: string }[] {
+  const tz = args.timezone
+  return args.record.appointments
+    .filter(keep)
+    .map((a) => ({ a, ms: Date.parse(a.scheduledAt) }))
+    .filter((x) => Number.isFinite(x.ms))
+    .map((x) => ({ id: x.a.id, on: x.a.scheduledAt, day: localDayIndex(x.ms, tz) }))
+}
+
+/**
+ * CUL-2652: the pet's booked visit, by date alone. The soonest one from today to today +
+ * BOOKED_VISIT_HORIZON_DAYS; failing that, the latest in the BOOKED_VISIT_AFTER_DAYS before today
+ * (`passed`). Null otherwise: a visit further out leaves every ask standing until it comes within
+ * the horizon, and one more than a week past leaves it to the ask again.
+ */
+export function bookedVisitFor(args: CareStateArgs): { day: number; fact: BookedVisit } | null {
+  const today = localDayIndex(args.nowMs, args.timezone)
+  const standing = standingAppointments(args)
+  const next = standing.filter((x) => x.day >= today && x.day <= today + BOOKED_VISIT_HORIZON_DAYS).sort((a, b) => a.day - b.day || a.id.localeCompare(b.id))[0]
+  if (next) return { day: next.day, fact: { on: dayKeyFromIndex(next.day), appointmentId: next.id, passed: false } }
+  const last = standing.filter((x) => x.day < today && x.day >= today - BOOKED_VISIT_AFTER_DAYS).sort((a, b) => b.day - a.day || a.id.localeCompare(b.id))[0]
+  return last ? { day: last.day, fact: { on: dayKeyFromIndex(last.day), appointmentId: last.id, passed: true } } : null
+}
+
+/**
+ * CUL-2829 (PR-09's adversarial pass 2): whether a booking may quiet anything. Never one whose own
+ * attendance link names a call, text or email, a deleted visit, or a row the read did not return
+ * (`attendance: 'not_exam'`), whatever its day. Otherwise an upcoming one may (its date is a plan,
+ * not a claim about a visit). A PASSED one says "the visit has passed, and how it went isn't
+ * recorded yet", which is a claim that an exam happened, so it may not when the record says the
+ * visit was not an exam: ANY sign's visit answer refused by `answerStandsOnAnExam` anchors within a day of the
+ *     booking's day (the zone's slack, as CUL-2841 bounds its own refusal). PR-09 lifted the quiet
+ *     only for the sign the refused answer was about; the visit it names quiets no other sign.
+ * Louder by design: "phoned, then went in the same day" keeps its ask until the owner answers. A
+ * refused booking still SPENDS its quiet window (`quietWindowSpent` reads every appointment).
+ */
+export function passedBookingCanQuiet(args: CareStateArgs, booked: { day: number; fact: BookedVisit }): boolean {
+  const appt = args.record.appointments.find((a) => a.id === booked.fact.appointmentId)
+  // `!== 'unlinked' && !== 'exam'`: a fact that does not say what it is fails loud. Checked before
+  // the day (adversarial pass 1, B3): a booking already recorded as attended by a call, text or
+  // email is no exam to come, so it never quiets, upcoming or passed.
+  if (!appt || (appt.attendance !== 'unlinked' && appt.attendance !== 'exam')) return false
+  if (!booked.fact.passed) return true
+  const tz = args.timezone
+  return !args.record.acknowledgements.some((a) => {
+    if (a.retracts || answerStandsOnAnExam(a)) return false
+    const d = localDayIndexOf(a.anchorOn, tz)
+    return d === null || Math.abs(d - booked.day) <= 1
+  })
+}
+
+/**
+ * PM ruling A (2026-11-07): a booking quiets a never-answered concern ONCE per course. The window
+ * is spent when a standing visit on or after the course's first day (`fromDay`; null reads the
+ * whole read) is more than BOOKED_VISIT_AFTER_DAYS behind today. An answered visit is not spent:
+ * "Talked about it" writes an answer, and the concern leaves this path for `with_vet`. "Not this
+ * time" writes nothing, so the window is spent and the ask returns, and stays. A cancelled visit
+ * ("It didn't") never spends one. Without it, a cat on a monthly injection always has a visit
+ * inside the horizon and its ask never comes back.
+ */
+export function quietWindowSpent(args: CareStateArgs, fromDay: number | null, today: number): boolean {
+  return spendingAppointments(args).some((x) => (fromDay === null || x.day >= fromDay) && x.day < today - BOOKED_VISIT_AFTER_DAYS)
+}
+
+/** The quiet state's cached sentence (template-only, AC 8; nyx-voice). It stands alone, since Get
+ *  ready, Ask and the summary relay it verbatim (GAP-17): it names the pet and the sign. Home's row
+ *  draws the mock's shorter line from `bookedVisit` itself. `what` is "Nyx's vomiting" or "Nyx's
+ *  weight". Upcoming: "A vet visit is booked for Nov 14. Worth mentioning Nyx's vomiting." Passed:
+ *  "Nyx's vomiting: the Nov 14 visit has passed, and how it went isn't recorded yet." No ask, and
+ *  never a word that the visit settled anything. */
+export function bookedVisitSentence(v: BookedVisit, day: number, today: number, what: string): string {
+  const d = formatDay(day, today)
+  return v.passed
+    ? `${what}: the ${d} visit has passed, and how it went isn't recorded yet.`
+    : `A vet visit is booked for ${d}. Worth mentioning ${what}.`
+}
+
+/**
+ * CUL-2652 for a finding that is not a care-state concern. The weight card (ruling 4 = A) is a
+ * booking-only concern: `visit_booked` while a visit stands, nothing at all otherwise. Every other
+ * SAFETY finding is an escalation: its sentence, ask and rank are untouched (§3.1, AC-3) and it gains
+ * only the upcoming date, beside its finding (never a care state), for ruling 3's context line.
+ * Insights are untouched.
+ */
+function withBookedVisit<T extends { rank: number; finding: Finding }>(
+  r: T,
+  booked: { day: number; fact: BookedVisit },
+  canQuiet: boolean,
+  upcoming: { day: number; fact: BookedVisit } | null,
+  today: number,
+  args: CareStateArgs,
+): T {
+  const petName = args.petName
+  if (r.finding.priorityClass !== 'safety') return r
+  if (r.finding.type === 'weight_loss') {
+    // CUL-2829: a booking whose visit was a call (`passedBookingCanQuiet`) leaves the shipped card.
+    if (!canQuiet) return r
+    // A passed visit quiets the weight card only if it fell on or after the latest reading's day:
+    // a visit before the drop was recorded was not about it.
+    const latest = (r.finding as { latestDay?: unknown }).latestDay
+    const latestDay = typeof latest === 'string' ? localDayIndexOf(latest, undefined) : null
+    if (booked.fact.passed && (latestDay === null || booked.day < latestDay)) return r
+    // Ruling A: one quiet window per drop, counted from the latest reading's day.
+    if (quietWindowSpent(args, latestDay, today)) return r
+    const quiet: CareStateFact = {
+      state: 'visit_booked', ackId: null, source: null, anchorOn: null, reference: null, reason: null, recheckOn: null,
+      text: bookedVisitSentence(booked.fact, booked.day, today, `${possessive(petName)} weight`),
+      lapsed: [], bookedVisit: booked.fact,
+    }
+    return { ...r, finding: { ...r.finding, careState: quiet } as unknown as Finding }
+  }
+  return upcoming ? { ...r, finding: { ...r.finding, bookedVisit: upcoming.fact } as unknown as Finding } : r
+}
+
+/** §4.7, as CUL-2652 re-rules it: a `with_vet` concern moves to `recheck_booked` on any standing
+ *  appointment after the answer's anchor, from today to the horizon. No topic test (ruling 2). */
+export function recheckFor(_sign: SymptomType, ack: AckFact, args: CareStateArgs): { day: number; on: string } | null {
   const tz = args.timezone
   const today = localDayIndex(args.nowMs, tz)
   const anchor = localDayIndexOf(ack.anchorOn, tz)
   if (anchor === null) return null
-  const ok = args.record.appointments
-    .filter((a) => !a.cancelledAt && !a.deletedAt && a.aboutSigns.includes(sign))
-    .map((a) => ({ a, ms: Date.parse(a.scheduledAt) }))
-    .filter((x) => Number.isFinite(x.ms))
-    .map((x) => ({ ...x, day: localDayIndex(x.ms, tz) }))
-    .filter((x) => x.day > anchor && x.day >= today)
-    .sort((a, b) => a.day - b.day)
-  const first = ok[0]
-  return first ? { day: first.day, on: first.a.scheduledAt } : null
+  const first = standingAppointments(args)
+    .filter((x) => x.day > anchor && x.day >= today && x.day <= today + BOOKED_VISIT_HORIZON_DAYS)
+    .sort((a, b) => a.day - b.day)[0]
+  return first ? { day: first.day, on: first.on } : null
 }
 
 /** The knob reads as on only for a real number of days: an `undefined` from a partial config
@@ -1288,7 +1809,7 @@ export function recheckQuestionFor(
   const from = Math.max(anchor, localDayIndex(created, tz))
   if (ix.today - from < cfg.recheckQuestionDays) return null
   const booked = args.record.appointments.some((a) => {
-    if (a.cancelledAt || a.deletedAt) return false
+    if (!standsAsBooked(a)) return false
     const ms = Date.parse(a.scheduledAt)
     if (!Number.isFinite(ms)) return false
     const day = localDayIndex(ms, tz)

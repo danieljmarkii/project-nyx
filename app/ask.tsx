@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  type ScrollViewInstance,
   View,
   Text,
   StyleSheet,
@@ -32,7 +33,9 @@ import {
   formatResetLabel,
   type AskNav,
   type AskSuggestions,
+  type AskVisitQuote,
 } from '../lib/ask';
+import { askQuoteSourceHref, askVisitPageHref, askVisitSummaryHref } from '../lib/askVisit';
 import { askCapCopy } from '../constants/monetizationCopy';
 import { useAiConsentDoor, type ConsentDoorOutcome } from '../hooks/useAiConsentDoor';
 import { cachedAiConsent } from '../store/aiConsentStore';
@@ -118,7 +121,7 @@ export default function AskScreen() {
     askConsent().then(settleConsent).catch((e) => console.warn('[Ask] consent door failed:', e));
   }, [askConsent, settleConsent]);
   const [suggestions, setSuggestions] = useState<AskSuggestions>({ total: 0, chips: [], hasLooks: false });
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
 
   // On focus: re-scope the conversation to the active pet (resets on a pet switch or an
   // idle timeout, D8).
@@ -433,12 +436,29 @@ function Conversation({
             <Text style={styles.qText}>{m.text}</Text>
           </View>
         ) : (
-          <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} />
+          <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} onOpenVisitQuote={openVisitQuote} onOpenVisitSummary={openVisitSummary} onOpenVisitPage={openVisitPage} />
         ),
       )}
       {thinking ? <Thinking petName={petName} /> : null}
     </View>
   );
+}
+
+/** A visit quote opens the words it came from (CUL-3033): PR-06's source screen, the line in
+ *  memory and only its key in the URL. The conversation stays in the store, so back returns here. */
+function openVisitQuote(q: AskVisitQuote) {
+  const href = askQuoteSourceHref(q);
+  if (href) router.push(href);
+}
+
+/** A call pointer opens its visit's summary (CUL-3064). */
+function openVisitSummary(visitId: string) {
+  router.push(askVisitSummaryHref(visitId));
+}
+
+/** A call line from a visit with no summary opens the visit's page (CUL-3082). */
+function openVisitPage(visitId: string) {
+  router.push(askVisitPageHref(visitId));
 }
 
 // ── Thinking (mock §2) — whorl + honest narration + card-shaped skeleton ────────────

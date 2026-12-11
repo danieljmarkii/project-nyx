@@ -62,6 +62,11 @@ import {
   detectChronicity,
   detectWorsening,
   risingBelowCardFloor,
+  foldedWorsening,
+  chronicitySpanTier,
+  weekComparisonMeasurable,
+  type WorseningOnSign,
+  type ChronicityTier,
   type DetectionConfig,
   CORRELATION_SYMPTOM_TYPES,
   type Species,
@@ -76,6 +81,7 @@ import {
   type DetectionInput,
   type CorrelationFinding,
   type IntakeDeclineFinding,
+  type SustainedRefusalFacts,
   type SymptomChronicityFinding,
   type SymptomWorseningFinding,
   type SymptomBurdenFinding,
@@ -87,6 +93,10 @@ import {
   type EmptyStomachTimingFinding,
   type TimingStoryFinding,
   type StapleWashoutDiagnostic,
+  INTAKE_TRIGGER_RANK,
+  intakeCheckCoverage,
+  detectIntakeDecline,
+  withEn5Config,
 } from '../generate-signal/detection.ts'
 // The SHARED protein canonicalizer (lib/protein.ts via the generate-signal re-export —
 // same path detection.ts uses, so esbuild inlines one copy). The appendix-B tally MUST
@@ -102,6 +112,7 @@ import {
 // Re-deriving "which proteins here aren't the trial protein?" locally is the exact
 // failure B-417 §5.3 documents — three contradictory off-diet predicates, one of
 // them already shipped in this file. One implementation, imported.
+import { proteinSourceBase } from '../../../lib/proteinRelation.ts'
 import {
   offTrialProteins,
   offTrialProteinsInTrialFood,
@@ -113,7 +124,8 @@ import {
 // dependency-free precisely so both runtimes share one copy; a second map here is the
 // B-103 drift class, where a new enum value reaches one surface and not the other).
 import { foodFormatWord } from '../../../lib/foodFormat.ts'
-import { isFreeFedIntakeMeal, parseFreeFedIntakeSpans } from '../../../lib/freeFedIntake.ts'
+import { isFreeFedIntakeMeal, parseFreeFedIntakeSpans, type FreeFedIntakeSpan } from '../../../lib/freeFedIntake.ts'
+import { isKnownIntakeRating, isRefusedOrPickedRating } from '../../../lib/intakeEvidence.ts'
 import { collapseToEpisodeOnsets } from '../../../lib/symptomEpisodes.ts'
 import { dateTimeFormat } from '../../../lib/utils.ts'
 // CUL-226 — the SHARED vomit-contents presence leaves: the SAME food/hair/bile atoms L3's
@@ -155,8 +167,11 @@ import {
 } from './trial.ts'
 // B-494's flag carries the refusal fact verbatim rather than flattening it, so the
 // band and the trial block on the same page cannot state different numbers.
-import { carriesTrialDiet, COVERAGE_FLOOR, type TrialDietRefusal, type TrialSpecies } from '../../../lib/dietTrial.ts'
+import { carriesTrialDiet, COVERAGE_FLOOR, REFUSAL_MIN_RATED, REFUSAL_MIN_SPAN_MS, VEHICLE_HOW_GIVEN, type TrialDietRefusal, type TrialSpecies } from '../../../lib/dietTrial.ts'
+import { countedWeighIns, WEIGHT_RULES, weightStory, type WeightPoint, type WeightReading } from '../../../lib/weightStory.ts'
 import { isEngineKeyOn, type EngineFlags } from '../_shared/engineFlags.ts'
+// Visit summary PR-15: the S4 split's predicate, shared with generate-signal (pure).
+import { doseCreditOf, mayConfound } from '../_shared/visitOriginCourses.ts'
 export type {
   TrialBlock,
   TrialExposure,
@@ -167,6 +182,15 @@ export type {
 // CUL-1979 — lives in trial.ts (which this file imports) so both can stamp a food's source.
 export { proteinSourceOf, type ProteinSource } from './trial.ts'
 import { proteinSourceOf, type ProteinSource } from './trial.ts'
+// CUL-2770 (Vet contacts PR-08) — the contacts list and a course's source. Pure, like `trial.ts`.
+import {
+  courseSourceOf,
+  vetContactRowsOf,
+  type ContactSource,
+  type ReportVetContactInput,
+  type VetContactsBlock,
+} from './vetContacts.ts'
+export type { ContactSource, ReportVetContactInput, VetContactRow, VetContactsBlock } from './vetContacts.ts'
 // CUL-875 (Noticed N-6) — the daily look's block. Pure assembly, like `trial.ts`.
 // The types are re-exported below so the I/O shell has one import surface for the
 // report's inputs, exactly as it does for every other row shape.
@@ -502,6 +526,9 @@ export interface ReportDoseInput {
   adherence: string | null // dose_adherence: 'given'|'partial'|'missed'|'refused'|null(unconfirmed)
   doseAmount: string | null
   pairedEventId: string | null // B-156 combo: the meal/treat this dose rode inside
+  /** CUL-2509 — `medication_administrations.how_given` (migration 022): 'direct' | 'in_food' |
+   *  'in_treat' | 'in_pill_pocket' | 'other', or null (unanswered). Optional for older fixtures. */
+  howGiven?: string | null
 }
 
 /**
@@ -553,6 +580,15 @@ export interface ReportMedicationInput {
   endedAt: string | null // DATE
   isPrescription?: boolean | null // false ⇒ treated as a supplement (concurrent intervention)
   strength?: string | null
+  /**
+   * Visit summary PR-15 (CUL-3036, migration 130): 'summary_made', 'summary_added' or null. Read
+   * ONLY by the confounder windows under `engines_v3_visit_origin` (the S4 split,
+   * `_shared/visitOriginCourses.ts`). Optional: every fixture before it is a course with none.
+   */
+  visitOrigin?: string | null
+  /** CUL-2770 — `medications.vet_visit_id`: the visit or contact the course was started from.
+   *  Provenance only (guards/visitReaders.test.ts): it names a source line and moves no date. */
+  vetVisitId?: string | null
 }
 
 /**
@@ -645,7 +681,9 @@ export interface ReportDietTrialInput extends ReportFoodProteinInput {
   allowedFoods?: ReportDietTrialFoodInput[]
 }
 
-/** vet_visits row (schema migration 001) — feeds the scope cascade rung 1. */
+/** vet_visits row (schema migration 001) — feeds the scope cascade rung 1. EXAMS ONLY
+ *  (CUL-2765, R8): `mapVetVisitRows` drops every call, text and email, so nothing here can
+ *  anchor the window on a contact. A future printed list of contacts is a separate input. */
 export interface ReportVetVisitInput {
   visitedAt: string // DATE
   clinicName: string | null
@@ -684,6 +722,9 @@ export interface ReportConditionInput {
  * index.ts re-sniffs the transform output).
  */
 export interface ReportAttachmentInput {
+  /** PR-23b (CUL-2454, R3): `event_attachments.id` from the RLS-scoped pull. The ONLY key a photo
+   *  the owner left out is matched on; never a request value, never rendered. */
+  id: string
   eventId: string
   storagePath: string
   mimeType: string | null
@@ -754,6 +795,14 @@ export interface ReportInput {
   medicationItems?: ReportMedicationItemInput[]
   dietTrials: ReportDietTrialInput[]
   vetVisits: ReportVetVisitInput[]
+  /**
+   * CUL-2770 (Vet contacts PR-08) — every live `vet_visits` row of ANY channel, for the "Vet
+   * contacts in this period" list and a course's source line. NEVER a window input: `vetVisits`
+   * above (exams only) is the scope cascade's rung 1 and nothing here reaches it. ABSENT or null ⇒
+   * `vet_contacts_enabled` is off for the owner (or this is an older fixture) ⇒ no section and no
+   * source line, the report every owner got before PR-08 (spec AC 1).
+   */
+  vetContacts?: ReportVetContactInput[] | null
   feedingArrangements: ReportFeedingArrangementInput[]
   conditions: ReportConditionInput[]
   /**
@@ -847,6 +896,72 @@ export interface ReportInput {
    * (report.test.ts, "EN-11 — the report drops…").
    */
   engineFlags: EngineFlags
+  /**
+   * CUL-2676 — the pet's latest Signal row (`ai_signals`), read with the owner's JWT: the card
+   * Home showed. Over an incomplete read Home HOLDS a burden card at the tier the previous
+   * Signal showed (generate-signal/pipeline.ts `holdPriorTier`), or CARRIES it unchanged, so
+   * the report, which runs its own detection, could say the owner was told "soon" while the
+   * card said "today". The burden row takes the louder of the two (`burdenTierFromCard`).
+   * Null: the pet has no Signal row. `readFailed`: the read did not answer, and the row says
+   * the ask it states could not be checked against the card. Absent: not read (fixtures and
+   * the composer's callers that predate it); the computed tier, stated as before.
+   * `generateReportForPet` always passes it.
+   */
+  ownerSignal?: OwnerSignalRead | null
+}
+
+/** The owner's latest Signal row as read: its findings, untyped (any shape is tolerated), and
+ *  the time the row was generated; or a read that failed. */
+export type OwnerSignalRead =
+  | { findings: unknown; generatedAt: string | null; readFailed?: false }
+  | { readFailed: true }
+
+const BURDEN_TIER_LOUDNESS: Record<SymptomBurdenFinding['tier'], number> = { soon: 0, today: 1 }
+
+/** Where the burden row's tier came from: this report's own run, the owner's card (louder than
+ *  the run), or the run while the card could not be read. */
+export type BurdenTierSource = 'computed' | 'card' | 'card_unread'
+
+/**
+ * CUL-2676 — the tier the burden row states: the louder of the one this report computed and the
+ * one the owner's card shows for the same sign. Never lowers a tier.
+ *
+ * NO AGE BOUND (adversarial pass 2). The latest row IS what Home shows: the app renders it
+ * whatever its age (a regen that fails, or has not run, leaves it up), and generate-signal's own
+ * CARRY_MAX_DAYS bounds only what it may WRITE into a new row. Two bounds were tried here and
+ * both dropped a card Home was showing: the row's 7-day window (pass 1) and CARRY_MAX_DAYS
+ * measured from the report's clock (pass 2: a card carried at 13d 23h, still on Home an hour
+ * later). An old ask is instead DATED on the row (`cardReadIso`), so the vet sees how old it is.
+ *
+ * The card counts only when the report's window ends today: a past window's row is about that
+ * window and the card is about now (CUL-2677). A malformed row, another sign's card or an unknown
+ * tier is ignored, which leaves the computed tier. A failed read on a window that ends today says
+ * so (`card_unread`): the row cannot vouch that its ask is the one the owner saw.
+ */
+export function burdenTierFromCard(
+  f: Pick<SymptomBurdenFinding, 'symptomType' | 'tier'>,
+  ownerSignal: OwnerSignalRead | null | undefined,
+  windowEndsToday: boolean,
+): { tier: SymptomBurdenFinding['tier']; source: BurdenTierSource; cardReadIso: string | null } {
+  const computed = { tier: f.tier, source: 'computed' as BurdenTierSource, cardReadIso: null }
+  if (!windowEndsToday || !ownerSignal) return computed
+  if (ownerSignal.readFailed === true) return { ...computed, source: 'card_unread' }
+  if (!Array.isArray(ownerSignal.findings)) return computed
+  let out = computed as { tier: SymptomBurdenFinding['tier']; source: BurdenTierSource; cardReadIso: string | null }
+  for (const e of ownerSignal.findings) {
+    const card = e && typeof e === 'object' ? (e as { finding?: unknown }).finding : undefined
+    if (!card || typeof card !== 'object') continue
+    const c = card as { type?: unknown; symptomType?: unknown; tier?: unknown; carriedFrom?: unknown }
+    if (c.type !== 'symptom_burden' || c.symptomType !== f.symptomType) continue
+    if (typeof c.tier !== 'string' || !Object.prototype.hasOwnProperty.call(BURDEN_TIER_LOUDNESS, c.tier)) continue
+    const cardTier = c.tier as SymptomBurdenFinding['tier']
+    if (BURDEN_TIER_LOUDNESS[cardTier] <= BURDEN_TIER_LOUDNESS[out.tier]) continue
+    // The read that computed the card: a carried card keeps its own, a held one is the row's.
+    const origin = typeof c.carriedFrom === 'string' ? c.carriedFrom : ownerSignal.generatedAt
+    const originOk = typeof origin === 'string' && Number.isFinite(Date.parse(origin))
+    out = { tier: cardTier, source: 'card', cardReadIso: originOk ? origin : null }
+  }
+  return out
 }
 
 // ── Date / window helpers (tz-aware calendar-day math) ───────────────────────
@@ -1537,7 +1652,17 @@ export interface ScopeInfo extends ReportScope {
      * field exists to end, one notch smaller. Descending by count, then by type name so
      * the same record always renders in the same order.
      */
-    byType: Array<{ type: ReportSymptomType; count: number }>
+    byType: Array<{
+      type: ReportSymptomType
+      count: number
+      /**
+       * CUL-2510 — of `count`, the episodes in the trial days BEFORE this window, and the earliest
+       * of them. The chronicity flag's floor is the window's; these say how far back the same
+       * report shows the sign. Optional: a copy stored before them is unknown, never "none".
+       */
+      beforeWindow?: number
+      earliestBeforeWindowIso?: string | null
+    }>
     /**
      * THE DENOMINATOR (cold read round 16, BLOCKING). "5 symptom events over 42 days" is
      * a rate if those days were logged and an unknown if they were not, and nothing said
@@ -1621,6 +1746,18 @@ export type SafetyFlag =
        * window-relative arithmetic. Never negative (clamped).
        */
       hoursSinceLastFullMeal: number | null
+      /**
+       * The sustained-refusal floor's counts (the stopgap for a record with no good meals), or
+       * null on every other trigger. That trigger has no baseline, so `baselineScore` and
+       * `ratedMealsConsidered` describe the window itself and the band row reads these instead.
+       */
+      sustainedRefusal?: SustainedRefusalFacts | null
+      /**
+       * CUL-2424: the engine's refusal fact — on `consecutive_low`, every recent rated meal was
+       * refused. The band row reads it to say "refused", never "reduced intake" (the render half
+       * rides the render.ts queue). Null on a finding that carries no such fact.
+       */
+      allRefused?: boolean | null
     }
   | {
       /**
@@ -1708,6 +1845,11 @@ export type SafetyFlag =
       runDays: number
       windowDays: number
       tier: SymptomBurdenFinding['tier']
+      /** CUL-2676: `card` when the owner's card held a louder tier than this run; `card_unread`
+       *  when the card could not be read, so the row cannot vouch the ask is the owner's. */
+      tierSource: BurdenTierSource
+      /** With `card`: the owner's local day of the read that computed the card, when known. */
+      cardReadDay: string | null
     }
   | {
       /** Home's weight card (CUL-2026): the latest reading and the highest before it, each with its
@@ -1889,6 +2031,34 @@ export interface SymptomAggregate {
 }
 
 /** One safety check that did not flag, with the floors it applied (CUL-2003). */
+/**
+ * CUL-2565: the outcome of each intake and weight check, fired or not, so a sheet with no flag can
+ * say whether anyone looked. `safetyChecks` covers the symptom checks; these are the rest. Each
+ * count is the one the check itself read, through the detector's own exported helper, and each
+ * floor is the detector's own (never retyped here). `flagged` is in the band already.
+ */
+export interface CheckOutcome {
+  check: 'intake_decline' | 'trial_diet_refusal' | 'weight_loss'
+  /** `found_not_flagged`: the check's own logic fired, but this report carries no flag for it
+   *  (adversarial pass 1 on CUL-2565): said apart, never as "did not trigger". */
+  state: 'flagged' | 'not_flagged' | 'too_few' | 'found_not_flagged'
+  /** With `found_not_flagged`: what the check found, and why the band does not carry it. */
+  found?:
+    | { kind: 'one_bout'; unfinished: number; rated: number; spanHours: number }
+    | { kind: 'refused_then_vomited'; episodes: number; days: number; windowMinutes: number; firstLocalDay: string }
+  /** What the check read: rated meals, rated trial-diet feedings (or rated feedings, on the meal
+   *  record when the trial diet could not be identified), or weigh-ins. */
+  seen: number
+  /** The least the check needs to read at all. */
+  needed: number
+  /** The days back from the check's end that `seen` covers; null for the trial's whole range. */
+  windowDays: number | null
+  /** The check's end (the detector's `now`), so the render can name both instants (CUL-2368). */
+  endIso: string | null
+  /** The refusal check's population (`TrialRefusalPopulation`). */
+  population?: 'trial_diet' | 'meal_record'
+}
+
 export type SafetyCheck =
   | {
       kind: 'ongoing'
@@ -1901,6 +2071,12 @@ export type SafetyCheck =
       /** Collapsed episodes the check counted: over its lookback, or the report window when that
        *  is shorter (the engine only sees the window's entries). */
       episodes: number
+      /** CUL-2348: the days with any log (the population and local-day reading of
+       *  `atAGlance.loggedDays`) among entries whose instant falls in the span the check saw,
+       *  `[now − min(lookback, window) days, now)`: the same bounds as `episodes`, so a counted
+       *  episode always sits on a counted day. "2 episodes in the last 8 weeks" on a record that
+       *  began four days ago read as eight weeks of watching. */
+      loggedDays: number
       /** The engine's lookback, and the report window it was handed. */
       lookbackDays: number
       windowDays: number
@@ -1921,6 +2097,21 @@ export type SafetyCheck =
       state: 'not_flagged' | 'too_few_days' | 'not_separate' | 'below_card_floor'
       /** The current-week count the flag needs. */
       minEpisodes: number
+      /** CUL-2348: the owner-local dates the two compared windows end on. The windows are
+       *  `windowDays` × 24h back from the detection `now` (the generation instant on a default
+       *  window), never from the record's last day, so on a record that stopped two weeks ago
+       *  "0 of the last 7" means nothing was logged in the week to the report date. */
+      endDate: string
+      priorEndDate: string
+      /** CUL-2368: the instants the two windows end on (`now`, and `now` − `windowDays` × 24h).
+       *  Each window starts partway through a day, so a sentence naming only the date reads as a
+       *  calendar week the check did not measure; the page names the clock time too. Null only
+       *  when the detection `now` does not parse. */
+      endIso: string | null
+      priorEndIso: string | null
+      /** The prior window's start (`now` − 2 × `windowDays` × 24h): with the two ends above, each
+       *  window is named start to end, so a week across a clock change cannot hide an hour. */
+      priorStartIso: string | null
       currentLoggingDays: number
       priorLoggingDays: number
       minLoggingDays: number
@@ -2043,6 +2234,21 @@ export interface StoolAiReads {
 /** Present-only safety class carried by a photographed incident — also LEADS the safety band. */
 export type IncidentPhotoSafety = 'blood' | 'foreign'
 
+/** A photo the owner left out of one report (PR-23, R-10): which, when, and its safety class. */
+export interface IncidentPhotoLeftOut {
+  attachmentId: string
+  eventId: string
+  type: string
+  occurredAt: string
+  /** CUL-2455: the incident's time as the owner recorded it, so the dated line beside a flag
+   *  says it as the photo's caption would have ("sometime between …"). Optional only for a
+   *  copy saved before the fields existed, which falls back to the day. */
+  occurredAtConfidence?: OccurredAtConfidence | null
+  occurredAtEarliest?: string | null
+  occurredAtLatest?: string | null
+  safety: IncidentPhotoSafety | null
+}
+
 /**
  * One photographed incident, for Appendix E (PR 7). Built PURELY here (which incidents, order,
  * per-photo metadata + the present-only safety class); the actual image bytes are fetched,
@@ -2051,6 +2257,10 @@ export type IncidentPhotoSafety = 'blood' | 'foreign'
  * incident with two photos yields two entries sharing the incident's date/type/phenotype/safety).
  */
 export interface IncidentPhoto {
+  /** PR-23b (CUL-2454, R3, R8): the `event_attachments.id` this photo is, from the RLS-scoped pull
+   *  (`ReportAttachmentInput.id`). What the owner's leave-out choice is matched on and what the
+   *  saved copy records. NEVER rendered. */
+  attachmentId: string
   eventId: string
   /** Storage object path (nyx-event-attachments). Consumed only by index.ts for the signed fetch — NEVER rendered. */
   storagePath: string
@@ -2082,6 +2292,11 @@ export interface IncidentPhoto {
   dataUri: string | null
 }
 
+/**
+ * The in-window readings, for the sparkline and its stated scale ONLY. It carries no change:
+ * the first-to-last delta it used to carry was the anchor the weight lane retired (spec §5.2,
+ * GAP-21), so every change on the page reads `WeightSection.change` instead.
+ */
 export interface WeightTrendView {
   readingCount: number
   seriesLbs: number[]
@@ -2090,18 +2305,69 @@ export interface WeightTrendView {
   latestKg: number | null
   earliestDate: string | null
   latestDate: string | null
-  deltaLbs: number | null
+}
+
+/** One end of a weight change, as the sentence names it (WG-5): value, day, source, one reading or not. */
+export interface WeightChangeEnd {
+  /** The stored NUMERIC(5,2) kilograms. */
+  kg: number
+  /** Pounds to 0.1, the app's one rounding rule (`lib/weightUnits.ts`). */
+  lbs: number
+  /** The owner's local 'YYYY-MM-DD'. */
+  day: string
+  source: 'clinic' | 'home_scale'
+  /** The story's "one reading" flag (`WeightPoint.confirmed === false`). */
+  single: boolean
+}
+
+/**
+ * CUL-2286 (VR2-6) — a weight change, from `weightStory()` and nothing else (spec §5.8, WG-1):
+ * the latest counted reading and the highest counted reading before it, never the earliest
+ * (a kitten that grew then fell has lost weight, attack 10b).
+ */
+export interface WeightChangeView {
+  latest: WeightChangeEnd
+  /** Null when only one counted reading is in the story's window. */
+  highBefore: WeightChangeEnd | null
+  /** latest − highBefore, at the stored 2 dp. Null without `highBefore`. */
   deltaKg: number | null
-  /** Descriptive direction only — NEVER a verdict/colour/reassurance (guardrail travels from migration 024). */
-  direction: 'up' | 'down' | 'flat' | null
+  /** The difference of the two ends' pounds, to 0.1 (what an owner reading Home subtracts). */
+  deltaLbs: number | null
+  /**
+   * |deltaKg| as a whole percent of `highBefore`, the EARLIER end the change is measured from
+   * (the higher one on a loss, the lower one on a gain), rounded to the whole number: 0 means
+   * under 1%, never "no change" (the renderer says which). No floor: the 0.15 kg floor it
+   * replaces hid a 7% loss on a 2 kg cat (BRK-12). Null without `highBefore`.
+   */
+  pct: number | null
+  /** The story's `within_noise` state: the ONLY state that carries the lane's noise caveat (WG-6). */
+  withinNoise: boolean
 }
 
 export interface WeightSection {
   /** No weigh-ins anywhere ⇒ a designed logging-nudge empty state (spec §7.1), never a fabricated value. */
   isEmpty: boolean
   latest: { kg: number; lbs: number; date: string } | null
-  /** Trajectory over IN-WINDOW readings; null when the window has none. */
+  /** In-window readings for the sparkline; null when the window has none. */
   trend: WeightTrendView | null
+  /** The change as of the window's end, over the story's 12-month window. Null when nothing counted. */
+  change: WeightChangeView | null
+  /**
+   * The change over the diet trial's evidence range only. Null without a trial or two counted
+   * readings in it. Its `withinNoise` is NOT the lane's state (a day-bounded subset), so the
+   * renderer never prints the noise caveat from it (adversarial pass 1).
+   */
+  trialChange: WeightChangeView | null
+  /**
+   * CUL-2511 — the change ACROSS the trial's start: the story's latest counted reading up to the
+   * trial's evidence end, from the highest counted reading before it, kept only when that earlier
+   * end falls before the trial began and the latest inside it. `trialChange` is bounded to the trial
+   * span, so two readings straddling the start (Nyx: Jun 15 → Sep 16, about 15% down) reached no
+   * trial sentence. Optional: a copy stored before it is unknown, never "none".
+   */
+  acrossTrialStart?: WeightChangeView | null
+  /** In-window owner estimates: listed beside the block, never counted, plotted or used as the latest. */
+  notCounted: Array<{ kg: number; lbs: number; day: string }>
 }
 
 /**
@@ -2201,6 +2467,21 @@ export interface DietSummary {
    * implementation of the counter — the exact shape B-421 spent a PR deleting from
    * the client. Day N, the target and the overrun all come from `snapshot.trial`.
    */
+  /**
+   * CUL-2581 (stopgap, wording and classification await a clinical ruling): the trial diet reads
+   * as HYDROLYSED (its label, panel or protein keys say so), and these other foods list the same
+   * protein source with nothing saying it is hydrolysed. The protein model keys the trial as plain
+   * `chicken`, so a bowl of ordinary chicken beside a hydrolysed-chicken trial matched the target
+   * and was never marked: the exposure that breaks such a trial went unsaid. Display only: no
+   * count and no off-diet verdict moves on it. Null when the trial is not read as hydrolysed, or
+   * its protein names no usable source. Optional: absent on an older snapshot.
+   */
+  hydrolysedTrial?: {
+    /** The source the trial diet hydrolyses (`chicken`), as a canonical key. */
+    protein: string
+    /** Each other food listing that source intact, most-fed first; `feedings` is 0 for a bowl. */
+    intactFoods: Array<{ foodLabel: string; kind: 'free_fed' | 'meal' | 'treat'; feedings: number }>
+  } | null
   trial: {
     foodLabel: string | null
     primaryProtein: string | null
@@ -2360,6 +2641,18 @@ export interface DietSummary {
      * SAY which, the way the oral-route disclosure names its own exclusion.
      */
     countedInTally: number
+    /**
+     * CUL-2509 — doses in this window given in food whose food the row cannot name (logged "in
+     * food / a treat / a pill pocket" with no meal paired, or paired to no meal logged here). The
+     * row then exists with `feedings: 0` when these are its only content. Optional on older copies.
+     */
+    unresolvedDoses?: number
+    /**
+     * CUL-2525 (cold read) — per vehicle food: its dosed feedings and the first and last of them,
+     * so the row can place each vehicle against the trial's end (a chicken treat dosed after the
+     * trial read as an in-trial exposure). Same labels and order as `labels`. Optional on older copies.
+     */
+    byFood?: Array<{ label: string; feedings: number; firstAt: string; lastAt: string }>
   } | null
 }
 
@@ -2367,6 +2660,9 @@ export interface MedicationAdherence {
   regimenId: string
   drugName: string
   strength: string | null
+  /** CUL-2770 — set only when the course was started from a call, texts or an email (and the
+   *  vet contacts flag is on). Absent or null ⇒ no source line. */
+  sourceContact?: ContactSource | null
   doseAmount: string | null
   route: string | null
   dosesPerDay: number | null
@@ -2434,6 +2730,12 @@ export interface MedicationAdherence {
   /** Administered (given + partial) across the WHOLE record — the canonical claim's numerator. */
   lifetimeDosesLogged: number
   /**
+   * CUL-2480 instance 3: the PARTIAL doses among `lifetimeDosesLogged`, across the whole record, so a
+   * course whose partials all fall outside this window still says how many of its doses were
+   * partial. Optional: a snapshot frozen before it existed falls back to the window's count.
+   */
+  lifetimePartialDoses?: number
+  /**
    * The first and last local day an ADMINISTERED dose (given | partial) was logged, across the
    * WHOLE record — the dosing span (CUL-994 Part 2). ONE population for both ends, and the same
    * population as `lifetimeDosesLogged` beside it: the gap sentence the render prints from these
@@ -2476,6 +2778,38 @@ export interface MedicationAdherence {
   refusedDoses: number
   /** Unconfirmed ≠ missed ≠ refused (adherence null) — kept distinct (spec §4). */
   unconfirmedDoses: number
+  /**
+   * CUL-2529 instance 5 — WHERE THE PARTIAL DOSES WENT, AND WHAT IS KNOWN OF THAT MEAL'S INTAKE.
+   * Over the whole record, the same population as `lifetimePartialDoses`. Nyx's prednisolone read
+   * "15 of 15 given, 11 partial" with nothing joining a dose to the meal it rode in, whose intake was
+   * unrecorded on 65 of 66 meals: in a cat losing weight, repeated partial doses may mean she is not
+   * finishing the dosed food, and the page could not say. Optional and additive: a stored copy
+   * without it renders nothing new (never a zero).
+   */
+  partialDoseVehicles?: PartialDoseVehicles
+}
+
+/** CUL-2529 — the partial doses of one course, sorted by what carried them. Counts partition `partial`. */
+/** CUL-2529 — one rated feeding that carried the trial diet (`trialDietRatings`). */
+export interface TrialDietRating {
+  eventId: string
+  occurredAt: string
+  foodLabel: string | null
+  intakeRating: IntakeRating
+  isTreat: boolean
+}
+
+export interface PartialDoseVehicles {
+  partial: number
+  /** Logged as given inside a meal or treat this report read. */
+  inMeal: number
+  /** Of `inMeal`: the meal's intake rating, each with its count, worst first; unrated counted apart. */
+  rated: Array<{ rating: IntakeRating; n: number }>
+  unrated: number
+  /** Paired to an event this report did not read (deleted, or before its lookback). */
+  pairedUnread: number
+  /** Not paired to any meal or treat. */
+  notPaired: number
 }
 
 export interface EstablishedCorrelation {
@@ -2570,11 +2904,25 @@ export interface CorrelationSummary {
  * because the label differs — "the trial diet (Greenies)" would be a false sentence about a
  * treat — and because the chart's face says `diet added`, never `diet start`.
  */
-export type InterventionKind = 'diet_trial' | 'medication' | 'supplement' | 'free_fed' | 'diet_allowed'
+export type InterventionKind = 'diet_trial' | 'medication' | 'supplement' | 'free_fed' | 'diet_allowed' | 'new_food'
 
 export interface ConcurrentChange {
   kind: InterventionKind
   label: string
+  /** `new_food` only (CUL-2512): the distinct local days in this window the food was logged as fed. */
+  fedDays?: number
+  /**
+   * CUL-2509 — BUILDER-WRITTEN PROVENANCE on a medication / supplement row: true when it came from
+   * an ad-hoc dose group, false from a regimen; absent on other kinds and on older copies.
+   */
+  adHoc?: boolean
+  itemId?: string | null
+  /**
+   * RENDER-LAYER ONLY, never written by the builder (CUL-2440). Set by `withRecordOverlaps`
+   * (medicationFacts.ts) on an ad-hoc drug whose record reaches before this window: `startDate`
+   * is then the first dose IN the window, and this is the earliest one on record.
+   */
+  recordStart?: { firstDoseDay: string; atHistoryFloor: boolean }
   /** The intervention's start date; NULL when a standing arrangement's start was never recorded (a free-fed bowl "always down") — rendered "ongoing (start not recorded)". */
   startDate: string | null
   /** The 7-day bucket index where this intervention started (the dashed marker, §3.5); null if it started outside the window (a standing confounder gets no marker). */
@@ -2687,6 +3035,12 @@ export interface SymptomLogEntry {
    * that said one photo was gone, and named neither.
    */
   photoRemoved: boolean
+  /**
+   * CUL-2442: a photo is attached to this incident (any member of a de-duplicated bout). With no
+   * read on record the row says "no photo" or "photo attached, no read on record" in words, never
+   * a dash. Optional: absent on an older snapshot, where the row cannot tell and says so.
+   */
+  photoAttached?: boolean
   occurredAt: string
   occurredAtConfidence: OccurredAtConfidence | null
   occurredAtEarliest: string | null
@@ -2736,6 +3090,12 @@ export interface ConfounderExposure {
   /** The food's ingredient panel WAS captured, so a rung-3 verdict means "read, and
    *  nothing in it is outside the trial diet" rather than "we never looked". */
   panelWasRead?: boolean
+  /** CUL-2814 (QUIET) — every off-diet food in this feeding has a COMPLETE protein set on file
+   *  (`mayClaimCompleteProteinSet`: a captured ingredient list read with confidence), and a mixed
+   *  bowl's record holds all of its foods. `panelWasRead` is only "some protein is on file", which a
+   *  product name or an owner's typing satisfies; appendix C's "its label carries nothing the trial
+   *  diet does not" needs this too. Absent counts as NOT complete. */
+  labelComplete?: boolean
   /** B-529/R7(c) — the antigen arm was consulted for this feeding. Absent on a
    *  heuristic (non-trial) report, where there is no arm to be dark. */
   attributionChecked?: boolean
@@ -2748,6 +3108,29 @@ export interface ConfounderExposure {
   /** A mixed bowl's recorded intake (the bowl's, never a food's); null when unrated.
    *  Absent on a plain feeding. */
   bowlIntake?: IntakeRating | null
+  /**
+   * CUL-3108 (QUIET) — WHY `proteinSet.complete` is false, so every reader (the Protein cell,
+   * the floor counts, the Why column) asks one field instead of re-deriving it from the foods
+   * the row names. `unread`: a named food's ingredient list was never captured. `no_protein`:
+   * a named food has no protein on file at all (CUL-2816: "beyond the one on the front of the
+   * pack" is false of it). `missing_food`: a mixed bowl whose record lacks one of its foods, so
+   * that food's proteins are unknown however well the named ones were read. Empty iff
+   * complete. Absent on a stored copy: read as `complete ? [] : ['unread']`, the old meaning.
+   */
+  proteinGaps?: ProteinGap[]
+}
+
+export type ProteinGap = 'unread' | 'no_protein' | 'missing_food'
+
+/** A food's own gap, from its protein view: nothing on file, or a list not read. */
+function viewGaps(v: ProteinSetView): ProteinGap[] {
+  if (v.complete) return []
+  return [v.proteins.length === 0 ? 'no_protein' : 'unread']
+}
+
+/** The gaps a row carries, with a stored copy's absent field read as the old meaning. */
+export function proteinGapsOf(c: Pick<ConfounderExposure, 'proteinGaps' | 'proteinSet'>): ProteinGap[] {
+  return c.proteinGaps ?? (c.proteinSet.complete ? [] : ['unread'])
 }
 
 /**
@@ -2757,6 +3140,12 @@ export interface ConfounderExposure {
  * rows). Raw ratings only; no derived "below baseline" verdict (two co-firing findings can
  * carry different baselines, and the vet reads the decline directly from the ratings).
  */
+export interface IntakeFlagTrialMeals {
+  trialDietUnfinished: Array<{ occurredAt: string; intakeRating: IntakeRating }>
+  otherInTrial: number
+  afterTrialUnfinished: number
+}
+
 export interface IntakeLogEntry {
   eventId: string
   occurredAt: string
@@ -2775,6 +3164,13 @@ export interface IntakeLogEntry {
    * never the anchor, and left out of page 1's recent-meals trajectory.
    */
   notCountedFreeFed: boolean
+  /**
+   * CUL-2568: a free-fed bowl's rating in EITHER scope (`notCountedFreeFed` is the flag scope's
+   * marker only). `mealCompletion.recentNotFullyEatenRun` skips a bowl's "ate it all" (and only
+   * that), so a reader indexing the log against the run skips those rows too. Absent on an older
+   * snapshot (read as false).
+   */
+  freeFed?: boolean
   /**
    * True when this row is the anchor PINNED back in past the most-recent cap (it is older than
    * every other shown row, with omitted meals between). Render draws an "earlier meals omitted"
@@ -2851,6 +3247,22 @@ export interface Provenance {
    *   • `null`          — nothing rated below "all", so there is nothing to itemise.
    */
   intakeLogScope: 'intake_flag' | 'unfinished' | null
+  /**
+   * CUL-2479 — the intake flag's meals against the trial, counted over EVERY meal the flag counted
+   * after its last-full-meal anchor (never the capped list above): the trial diet's unfinished
+   * ratings inside the trial span, oldest first; the other in-trial rated meals; and the unfinished
+   * rated meals after the trial ended. Null when the flag did not fire or there is no trial; absent
+   * on a stored copy from before it (read as unknown).
+   */
+  intakeFlagTrialMeals?: IntakeFlagTrialMeals | null
+  /**
+   * CUL-2529 instance 7 — every RATED feeding that carried the trial diet, treats included, oldest
+   * first: the Diet-not-eaten flag's population, listed. The flag read "2 of 4 rated feedings …
+   * between Sep 21 and Oct 8" while appendix E (meals only) held two trial-diet ratings and nothing
+   * on Oct 8, so two of the four appeared nowhere. Optional: absent on a stored copy, and the
+   * appendix then prints nothing new.
+   */
+  trialDietRatings?: TrialDietRating[]
   /** Appendix B — off-diet exposures (treats + human food). */
   confounders: ConfounderExposure[]
   /**
@@ -2937,6 +3349,89 @@ export interface AtAGlance {
   /** The last local day with any log in the window ('YYYY-MM-DD'), null when nothing was logged.
    *  The render names the tail by this DATE, which no window or lookback can overstate (C-19). */
   lastLoggedDate: string | null
+  /**
+   * THE RECORD EDGE (CUL-2283, VR2-2; v2 spec §5.3 reuses this field). Everything above is measured
+   * to the WINDOW END, which on a hand-picked window can sit weeks before the day the report is
+   * made: Mira's owner picks Jun 1 to Jun 19 on Jul 2, nothing was logged after Jun 19, and the page
+   * read "19 of 19 days logged" with the thirteen silent days of a cat refusing food nowhere on it.
+   * This measures the record's own silence to the REPORT DATE, whatever the window.
+   * Required, not optional: a fixture that omits it would silently claim a record logged to today.
+   */
+  recordEdge: RecordEdge
+}
+
+export interface RecordEdge {
+  /** The local calendar day the report was generated ('YYYY-MM-DD'). */
+  reportDate: string
+  /**
+   * The newest local day with an entry of ANY kind, on or before the report date, read across the
+   * whole pull (not the window). Same population as `loggedDays` (deduped, looks excluded, CUL-891),
+   * so the edge can never disagree with "N of M days logged". A row dated after the report date is
+   * not counted: leaving it out can only make the stated silence longer, never shorter.
+   * null when the pull holds no dateable entry at all.
+   */
+  lastEntryDate: string | null
+  /** Report date minus `lastEntryDate`, in local days; null with it. */
+  lastEntryDaysBeforeReport: number | null
+  /** Report date minus the window end, in local days; 0 on every window that runs to the report date. */
+  windowEndDaysBeforeReport: number
+  /**
+   * Entries of any kind on local days after the window end, through the report date. Rows dated
+   * after the report are kept apart (`futureDated*`, below): one such row may not turn "nothing
+   * logged after Jun 12" into "1 entry after it" (adversarial pass 2, R3).
+   */
+  afterWindowEntries: number
+  /** Of those, the symptom entries (`REPORT_SYMPTOM_TYPES`). A meal logged as refused is NOT one. */
+  afterWindowSymptomEntries: number
+  /**
+   * Of those, the meals; the rated ones not finished (any rating but 'all'); of THOSE the refused;
+   * and the meals with no rating. Adversarial pass 1: a cat eating in a hand-picked window and
+   * refusing 42 meals after it read "42 entries, none of them a symptom entry" beside "20 of 20
+   * fully eaten". Pass 2: without the unrated count, "1 not finished" of 11 meals read as 10 eaten.
+   * Intake is not preference; the refusal is the accusing number, counted wherever symptoms are.
+   */
+  afterWindowMeals: number
+  afterWindowMealsNotFinished: number
+  afterWindowMealsRefused: number
+  afterWindowMealsUnrated: number
+  /**
+   * Of those, the owner's free observations ('other', "What did you notice?"): in none of the
+   * report's symptom counts, so "none is a symptom entry" alone read as "nothing clinical" over a
+   * logged collapse (adversarial pass 3). The in-window twin is `uncategorisedObservations`.
+   */
+  afterWindowObservations: number
+  /** Doses after the window recorded missed, refused or partly given (dose_adherence). */
+  afterWindowDosesNotGiven: number
+  /** The newest local day among the after-window entries through the report date; null when none. */
+  afterWindowLastDate: string | null
+  /**
+   * Entries dated after the report date (any window), their symptom entries and the latest such day.
+   * Never the last entry. The symptom count joins `afterWindowSymptomEntries` to equal the
+   * cherry-pick guard's "after it" count, which has no report cap.
+   */
+  futureDatedEntries: number
+  futureDatedSymptomEntries: number
+  futureDatedLastDate: string | null
+  /**
+   * Daily looks (CUL-891 keeps them out of every count above), read from the stored look rows by
+   * their stored `local_day` (T-19). The newest look day on or before the report date; the distinct
+   * look days after the window end; and of those, the days where the owner MARKED something
+   * ('observed'), or whose answer could not be read. Pass 2: eleven days of "hiding, won't touch food"
+   * after the window rendered byte-identical to eleven "nothing unusual" days.
+   */
+  lastLookDate: string | null
+  afterWindowLookDays: number
+  afterWindowLookDaysMarked: number
+  afterWindowLookDaysUnread: number
+}
+
+/**
+ * The shortest unlogged tail the report names ON THIS REPORT (CUL-2125). `UNLOGGED_TAIL_MIN_DAYS`
+ * rests on "the window's last day is today, and today is not over"; on a window that ends before the
+ * report date that day is a whole elapsed day nobody logged, so one day is already a tail.
+ */
+export function unloggedTailFloor(edge: Pick<RecordEdge, 'windowEndDaysBeforeReport'>): number {
+  return edge.windowEndDaysBeforeReport > 0 ? 1 : UNLOGGED_TAIL_MIN_DAYS
 }
 
 /**
@@ -3033,6 +3528,14 @@ export interface ProteinTimeline {
    */
   packagedReadable: number
   packagedUnread: number
+  /** CUL-2816 — of `packagedUnread`, the feedings where a food had NO protein on file at all,
+   *  so "proteins beyond the one on the front of the pack" is false of them. Optional for the
+   *  fixture corpus and stored copies; absent reads as 0, the old wording. */
+  packagedNoProtein?: number
+  /** CUL-3108 — off-diet feedings that were a mixed bowl with a food missing from the record,
+   *  counted ahead of the no-protein skip: a bowl whose named foods carry no protein is here and
+   *  NOT in `incompleteFeedings` (it is "no recorded protein" there). Absent reads as 0. */
+  missingFoodFeedings?: number
   /** Off-diet feedings whose food's protein set may NOT be read as complete (D10).
    *  > 0 ⇒ the tally is a floor and the render must disclose it. */
   incompleteFeedings: number
@@ -3110,6 +3613,9 @@ export interface MedicationHistoryEntry {
   plannedDoses: number | null
   // ── Dose evidence (H4) ──
   dosesLogged: number // dosesTowardTarget (given + partial)
+  /** CUL-2480 instance 3: the partial doses among `dosesLogged`, over the whole record. Optional
+   *  so a snapshot frozen before it existed still renders (the window's count, scoped as such). */
+  partialDoses?: number
 }
 
 export interface MedicationHistoryTable {
@@ -3135,6 +3641,9 @@ export interface ReportSnapshot {
   /** The ongoing and getting-worse checks that ran on a symptom in the window and did not flag
    *  (CUL-2003). Rendered with the band, or in its place when no flag fired; never a clearance. */
   safetyChecks: SafetyCheck[]
+  /** CUL-2565: the intake, trial-refusal and weight checks' outcomes. Optional so a snapshot frozen
+   *  before it existed still renders; v1 never reads it (its page prints nothing for them). */
+  checkOutcomes?: CheckOutcome[]
   weight: WeightSection
   atAGlance: AtAGlance
   symptoms: SymptomAggregate[]
@@ -3164,10 +3673,24 @@ export interface ReportSnapshot {
   medicationHistory: MedicationHistoryTable | null
   correlation: CorrelationSummary
   concurrentChanges: ConcurrentChange[]
+  /**
+   * CUL-2512 — foods FIRST LOGGED inside this window, after at least `NEW_FOOD_MIN_PRIOR_DAYS` of
+   * meal record before them, and not already a change above (the trial diet, an allowed food, a
+   * free-fed bowl). Each is a `new_food` change: dated start, no end claimed (a food is not a course).
+   * Kept beside `concurrentChanges`, not in it, so a consumer that draws every change as a span
+   * (v2's chart) reads it by choice. Optional: a copy stored before it is unknown, never "none".
+   */
+  windowNewFoods?: ConcurrentChange[]
   proteinTimeline: ProteinTimeline
   provenance: Provenance
   /** CUL-975 — `ReportInput.incompletePulls`, carried through for the page-1 disclosure. */
   incompletePulls: string[]
+  /**
+   * CUL-2770 — the "Vet contacts in this period" list. Null when `ReportInput.vetContacts` is
+   * absent (the flag is off). Optional so a copy stored before PR-08 reads as "no section", never
+   * as "no contacts".
+   */
+  vetContacts?: VetContactsBlock | null
   /**
    * PR 7 — every photographed in-window incident, most-recent-first (Appendix E). `dataUri` is
    * populated by the index.ts I/O shell after assembly.
@@ -3197,6 +3720,14 @@ export interface ReportSnapshot {
    */
   incidentPhotosRemoved: Array<{ eventId: string; type: string; occurredAt: string }>
   /**
+   * Vet report v2 PR-23 (CUL-2303, R-10) — the photos the owner left out of THIS report before
+   * sending. Assembly always returns none; only index.ts, after it splits the manifest on the
+   * owner's choice, moves a photo here from `incidentPhotos`. Each still exists (unlike
+   * `incidentPhotosRemoved`), so the v2 document dates a flagged one beside its band line and
+   * counts every one on the record sheet. No storage path, note, read or bytes.
+   */
+  incidentPhotosLeftOut: IncidentPhotoLeftOut[]
+  /**
    * CUL-875 — the owner's daily looks: the page-1 line, the graph and the appendix.
    * NULL when no look falls in the window (no designed empty state, deliberately — a
    * section headed *Owner's observations* over a zero invites the reader to score her).
@@ -3205,6 +3736,106 @@ export interface ReportSnapshot {
    * denominator of another section, no safety flag, no detector (§10.5).
    */
   noticed: NoticedBlock | null
+  /**
+   * CUL-2289 (VR2-9) — the facts the v2 predicates (`v2Predicates.ts`) need that no v1 field
+   * carries. Computed here, beside every other number, so the predicates only read (v2 spec §3.1:
+   * `assembleReport` stays the only place a number is computed). v1's render never reads it.
+   * Required, not optional: a snapshot without it would let the R-11 exemption read silence as
+   * "no worsening was folded in".
+   */
+  v2: ReportV2Facts
+}
+
+/** CUL-2289 — one row per chronicity flag: what the composed finding set no longer says. */
+export interface ReportV2ChronicityFact {
+  symptomType: SymptomType
+  /** Would ④ flag this sign on its own (`foldedWorsening`)? `not_measured` is never "not rising". */
+  worsening: WorseningOnSign
+  /** The tier the course's span alone earns (`chronicitySpanTier`). A flag whose `tier` differs
+   *  was lent its tier by the composition layer (inheritance or the hold). */
+  spanTier: ChronicityTier
+}
+
+export interface ReportV2Facts {
+  chronicity: ReportV2ChronicityFact[]
+  /** Meals logged in the window (`foodType === 'meal'`, plus a meal event whose child row has not
+   *  synced), rated or not. */
+  loggedMeals: number
+  /** Of those, the meals with a rating. Equal to `diet.mealCompletion.ratedMeals` when that is non-null. */
+  ratedMeals: number
+  /** Distinct local days in the window carrying a rated meal NOT fully eaten (`!== 'all'`, the
+   *  same predicate as `finishedMeals`). The count `changesInWindowOf` reads. */
+  mealNotFinishedDays: number
+  /** The earliest local day with an entry of any kind in the pull, on or before the report date:
+   *  the same population as `recordEdge.lastEntryDate` (deduped, looks excluded). The pull reaches
+   *  at least 90 days before the window, so a date under 14 days before the report is the record's
+   *  own start. null when the pull holds no dateable entry. */
+  firstEntryDate: string | null
+  /**
+   * Could the checks that compare weeks run, read without any symptom (adversarial pass 2,
+   * finding B): `safetyChecks` exists only for a logged sign in an engine lane, so a sparse or short
+   * record with no such entry had nothing to say the checks could not run.
+   *   - `weeksComparable`: ④'s logging floor holds for this week and the last (`weekComparisonMeasurable`).
+   *   - `ongoingWindowShort`: the window is no longer than the ongoing check's base span floor, the
+   *     same test `safetyChecks` applies per sign (`windowDays <= minSpanDays`).
+   */
+  weeksComparable: boolean
+  ongoingWindowShort: boolean
+  /**
+   * CUL-2290 (VR2-10): the in-window local days carrying any log, ascending. The SAME
+   * `loggedDayNums` as `atAGlance.loggedDays` (its length, always), so the sheet's day row and
+   * coverage row hatch exactly the days "N of M days logged" leaves out. The composer's coverage
+   * strip and calendar dots read it too (VR2-16).
+   */
+  loggedDayKeys: string[]
+  /**
+   * CUL-2290: per symptom chart week (the same buckets as `SymptomAggregate.weeklyBuckets`), the
+   * rated meals, those not fully eaten (`!== 'all'`, the `finishedMeals` predicate) and, of those,
+   * the ones refused outright. The intake row's part-of-whole bars (spec v2 §5.4) read only this.
+   */
+  intakeWeeks: Array<{ rated: number; notFinished: number; refused: number }>
+  /** Ratings of a free-fed bowl left out of `intakeWeeks`: the intake detector never reads them
+   *  (CUL-1086, §11 #6), so the bar a flag is drawn on counts what the flag counted. Disclosed. */
+  intakeWeeksBowlExcluded: number
+  /**
+   * CUL-2293 (spec v2 §6.1, GAP-35): the most recent WATCHED rated meal in the window that was not
+   * in the refusal class (`lib/intakeEvidence.ts` `isRefusedOrPickedRating`: refused or picked at),
+   * so the intake sheet can say when a refusing pet last ate something, for the feline 48 to 72 hour
+   * window. Read over every rated meal, never a capped list; a free-fed bowl's ratings are left out
+   * (not observed, CUL-1086). Null when no watched rated meal reached "ate some".
+   */
+  lastMealAboveRefusal: { occurredAt: string; rating: IntakeRating; foodLabel: string | null } | null
+  /** The watched rated meals that line reads over (0: the line has nothing to say). */
+  watchedRatedMeals: number
+  /** A free-fed bowl was down at some point after that meal (or, with none, after the first watched
+   *  rated meal), by the same spans the intake detector reads: only then may the sheet say the pet
+   *  may have eaten since (adversarial pass 2 on CUL-2293: a bowl taken up 14 days before the last
+   *  full meal still softened six days without one). */
+  freeFedDownSinceLastMeal: boolean
+  /** CUL-2293: per local day, the watched rated meals not fully eaten (`!== 'all'`, the predicate
+   *  `intakeWeeks` counts), so the sheet 2 ledger can draw intake on its days when intake leads. */
+  mealNotFinishedDayCounts: Array<{ day: string; count: number; refused: number; rated: number }>
+  /** CUL-2290: in-window symptom incidents per local day, for the day row under a 14-day window.
+   *  The same deduped incidents as `SymptomAggregate.count` (they sum to it, per type). */
+  symptomDayCounts: Array<{ type: ReportSymptomType; day: string; count: number }>
+}
+
+/** CUL-2289 — the record's first entry, read exactly as `recordEdgeOf` reads its last. */
+export function firstEntryDateOf(
+  events: ReadonlyArray<Pick<ReportEventInput, 'occurredAt'>>,
+  nowIso: string,
+  tz: string | null,
+): string | null {
+  const nowMs = parseMs(nowIso) ?? 0
+  const reportKey = localDayKey(nowIso, tz) ?? new Date(nowMs).toISOString().slice(0, 10)
+  const reportDayNum = dayNumber(reportKey) ?? Math.round(nowMs / MS_PER_DAY)
+  let firstDn: number | null = null
+  for (const e of events) {
+    const dn = eventDayNumber(e.occurredAt, tz)
+    if (dn === null || dn > reportDayNum) continue
+    if (firstDn === null || dn < firstDn) firstDn = dn
+  }
+  return firstDn === null ? null : dayKeyFromNumber(firstDn)
 }
 
 // ── Small pure helpers ────────────────────────────────────────────────────────
@@ -3402,11 +4033,26 @@ function leftMostOfIt(rating: IntakeRating): boolean {
  * rather than trusted from the caller, because the window's events are not guaranteed to
  * arrive in time order and a run read off an unsorted list is a run of nothing.
  */
-export function recentNotFullyEatenRun(rated: Array<{ occurredAt: string; meal: { intakeRating: IntakeRating | null } | null }>): number {
+/** CUL-2581: the word that marks a food, panel or protein key as hydrolysed (either spelling). */
+const HYDROLYSED_WORD = /\bhydroly[sz]\w*/i
+
+export function recentNotFullyEatenRun(
+  rated: Array<{ occurredAt: string; meal: { intakeRating: IntakeRating | null; foodItemId?: string | null } | null }>,
+  freeFedSpans: readonly FreeFedIntakeSpan[] = [],
+): number {
   const newestFirst = [...rated].sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt))
   let run = 0
   for (const e of newestFirst) {
-    if (e.meal?.intakeRating === 'all') break
+    // CUL-2568: a free-fed bowl's "ate it all" never ENDS the run. Intake from a bowl left down is
+    // not directly observed (the detector sets bowls aside, §11 #6), so a bowl "all" ended the run and
+    // a cat refusing every watched meal printed none. A bowl rating BELOW "all" still counts: it is an
+    // owner's observation of food left, and skipping it hid a bowl-only cat refusing for three days
+    // (adversarial pass 1, QUIET). Asymmetric on purpose: a bowl may only lengthen the run.
+    const isBowl = isFreeFedIntakeMeal(e.meal?.foodItemId ?? null, Date.parse(e.occurredAt), freeFedSpans)
+    if (e.meal?.intakeRating === 'all') {
+      if (isBowl) continue
+      break
+    }
     run++
   }
   return run
@@ -3650,11 +4296,28 @@ export interface DetectionExtract {
  *  priority-band promotion, and its only other observable is the ABSENCE of a
  *  finding — which is exactly why B-422 sat here unnoticed. A test that has to
  *  construct a correlation to observe a missing one is a test nobody writes. */
+/**
+ * Visit summary PR-15: the ids of courses with a dose logged, off the untrimmed dose history, or
+ * null when that history is absent or its pull did not read to the end (then no course is
+ * excluded). Exported for its test.
+ */
+export function reportCourseDoseCredit(input: Pick<ReportInput, 'lifetimeDoses' | 'incompletePulls'>): Set<string> | null {
+  if (!input.lifetimeDoses || (input.incompletePulls ?? []).includes('medication_administrations')) return null
+  return doseCreditOf(input.lifetimeDoses.map((d) => ({ medication_id: d.medicationId, adherence: d.adherence })))
+}
+
 export function buildDetectionInput(
   input: ReportInput,
   scope: ReportScope,
   windowEvents: Array<ReportEventInput & { dupCount: number }>,
   droppedEventIds: Set<string>,
+  /**
+   * CUL-2403 — the deduped pull up to the window's end, for the intake lane only. The window's
+   * meals feed the correlation and timing lanes, which are window-scoped on purpose; the intake
+   * question needs the 14-day normal and the floor's 72 hours behind the window's end, so a short
+   * custom range never quiets a flag the record holds. Absent, the intake lane reads the window.
+   */
+  intakeEvents?: Array<ReportEventInput & { dupCount: number }>,
 ): DetectionInput {
   const tz = input.timezone
 
@@ -3676,10 +4339,7 @@ export function buildDetectionInput(
 
   const mealEvents: MealEvent[] = []
   const mealIntakeById = new Map<string, IntakeRating | null>()
-  for (const e of windowEvents) {
-    if (e.type !== 'meal' || !e.meal) continue
-    mealIntakeById.set(e.id, e.meal.intakeRating)
-    mealEvents.push({
+  const toMealEvent = (e: ReportEventInput & { meal: NonNullable<ReportEventInput['meal']> }): MealEvent => ({
       id: e.id,
       occurredAt: e.occurredAt,
       isMedicationVehicle: pairedEventIds.has(e.id),
@@ -3716,7 +4376,14 @@ export function buildDetectionInput(
       format: e.meal.format,
       foodLabel: mealFoodLabel(e.meal),
     })
+  for (const e of windowEvents) {
+    if (e.type !== 'meal' || !e.meal) continue
+    mealIntakeById.set(e.id, e.meal.intakeRating)
+    mealEvents.push(toMealEvent(e as ReportEventInput & { meal: NonNullable<ReportEventInput['meal']> }))
   }
+  const intakeMealEvents: MealEvent[] | undefined = intakeEvents
+    ?.filter((e) => e.type === 'meal' && e.meal)
+    .map((e) => toMealEvent(e as ReportEventInput & { meal: NonNullable<ReportEventInput['meal']> }))
 
   // Free-fed standing exposures overlapping the window (B-040). meal_fed rows are
   // vet-report metadata, never standing exposures (detection contract).
@@ -3760,8 +4427,17 @@ export function buildDetectionInput(
   // Medication confounder windows — regimen spans + administered dose POINTS in the
   // window (spec §8 / B-117 PR 9). Regimen DATE end pushed to end-of-day-inclusive,
   // and refused/missed/in-doubt-combo doses dropped, exactly as index.ts does.
+  //
+  // Visit summary PR-15 (S4 split, CUL-3054), the same rule as the Signal: under
+  // `engines_v3_visit_origin`, a course a summary made with no dose logged builds no window, so it
+  // neither suppresses a correlation nor caps its tier. "Logged" is read off the untrimmed dose
+  // history, and a dose pull that did not read to the end excludes nothing (the shipped report).
+  // Every other section still reads `input.medications` whole.
+  const visitOriginOn = isEngineKeyOn(input.engineFlags, 'engines_v3_visit_origin')
+  const dosed = visitOriginOn ? reportCourseDoseCredit(input) : null
   const medicationWindows: MedicationWindow[] = []
   for (const m of input.medications) {
+    if (!mayConfound(m.id, m.visitOrigin, visitOriginOn, dosed)) continue
     medicationWindows.push({
       medicationItemId: m.medicationItemId,
       activeFrom: m.startedAt,
@@ -3796,6 +4472,25 @@ export function buildDetectionInput(
     symptomEvents,
     mealEvents,
     feedingArrangements,
+    ...(intakeMealEvents
+      ? {
+          intakeMealEvents,
+          // Every free-fed row: the intake lane sets a rating aside only inside its food's span,
+          // by instant, so a row outside the meals' reach excludes nothing.
+          intakeFeedingArrangements: input.feedingArrangements
+            .filter((a) => a.method === 'free_choice')
+            .map((a) => ({
+              id: a.id,
+              primaryProtein: a.primaryProtein,
+              activeFrom: a.activeFrom,
+              activeUntil: a.activeUntil,
+              attributionConfidence: a.isShared ? ('low' as const) : ('high' as const),
+              foodItemId: a.foodItemId,
+              createdAt: a.createdAt ?? null,
+              endedAt: a.endedAt ?? null,
+            })),
+        }
+      : {}),
     medicationWindows,
     ...weightLaneFor(input, droppedEventIds, scope.detectionNowIso === input.now ? undefined : scope.detectionNowIso),
     timezone: input.timezone ?? undefined,
@@ -3884,7 +4579,7 @@ function runDetection(detInput: DetectionInput, config: DetectionConfig): Detect
         break
       }
       case 'intake_decline':
-        if (!intakeDecline) intakeDecline = finding as IntakeDeclineFinding
+        intakeDecline = reportIntakeOf(intakeDecline, finding as IntakeDeclineFinding)
         break
       case 'symptom_chronicity':
         // Every course, in the engine's rank order — the ranked list is already sorted
@@ -4020,6 +4715,116 @@ function runDetection(detInput: DetectionInput, config: DetectionConfig): Detect
  *   4. reuse the detection engine over the window for correlations + safety flags
  *   5. compose safety flags (present blood/foreign lead, §2/§5.9), never a false all-clear (§5.3)
  */
+/**
+ * The record edge (CUL-2283): the record's last entry and its silence, measured to the REPORT DATE.
+ *
+ * Reads `events` already deduped across the whole pull, which runs from the lookback to `now` with
+ * no upper bound, so every entry after a window that closes early is in hand. The report day is
+ * derived exactly as `resolveScope` derives "today", so the custom window's clamp and this agree.
+ */
+/** A look, as the record edge reads it: its stored day and its outcome (null when unread). */
+export interface RecordEdgeLook {
+  localDay: string | null
+  occurredAt: string
+  outcome: string | null
+}
+
+export function recordEdgeOf(
+  events: ReadonlyArray<Pick<ReportEventInput, 'type' | 'occurredAt' | 'meal'>>,
+  looks: ReadonlyArray<RecordEdgeLook>,
+  doses: ReadonlyArray<Pick<ReportDoseInput, 'occurredAt' | 'adherence'>>,
+  windowEndDayNum: number,
+  nowIso: string,
+  tz: string | null,
+): RecordEdge {
+  const nowMs = parseMs(nowIso) ?? 0
+  const reportKey = localDayKey(nowIso, tz) ?? new Date(nowMs).toISOString().slice(0, 10)
+  const reportDayNum = dayNumber(reportKey) ?? Math.round(nowMs / MS_PER_DAY)
+  let lastDn: number | null = null
+  let afterLastDn: number | null = null
+  let futureLastDn: number | null = null
+  let afterWindowEntries = 0
+  let afterWindowSymptomEntries = 0
+  let afterWindowMeals = 0
+  let afterWindowMealsNotFinished = 0
+  let afterWindowMealsRefused = 0
+  let afterWindowMealsUnrated = 0
+  let afterWindowObservations = 0
+  let futureDatedEntries = 0
+  let futureDatedSymptomEntries = 0
+  for (const e of events) {
+    const dn = eventDayNumber(e.occurredAt, tz)
+    if (dn === null) continue
+    // A row dated after the report is disclosed on its own, never the last entry and never "after
+    // the window": it may neither shorten the stated silence nor stand in for logging that did not happen.
+    if (dn > reportDayNum) {
+      futureDatedEntries++
+      if (REPORT_SYMPTOM_SET.has(e.type)) futureDatedSymptomEntries++
+      if (futureLastDn === null || dn > futureLastDn) futureLastDn = dn
+      continue
+    }
+    if (lastDn === null || dn > lastDn) lastDn = dn
+    if (dn <= windowEndDayNum) continue
+    afterWindowEntries++
+    if (afterLastDn === null || dn > afterLastDn) afterLastDn = dn
+    if (REPORT_SYMPTOM_SET.has(e.type)) afterWindowSymptomEntries++
+    if (e.type === 'other') afterWindowObservations++
+    // By the EVENT's type, not the meal row: a meal whose child row has not synced yet carries
+    // `meal: null` and is still a meal, with no rating anyone can read (adversarial pass 3).
+    if (e.type === 'meal') {
+      afterWindowMeals++
+      const rating = e.meal?.intakeRating ?? null
+      if (rating === null) afterWindowMealsUnrated++
+      else if (rating !== 'all') {
+        afterWindowMealsNotFinished++
+        if (rating === 'refused') afterWindowMealsRefused++
+      }
+    }
+  }
+  let afterWindowDosesNotGiven = 0
+  for (const d of doses) {
+    const dn = eventDayNumber(d.occurredAt, tz)
+    if (dn === null || dn <= windowEndDayNum || dn > reportDayNum) continue
+    if (d.adherence === 'missed' || d.adherence === 'refused' || d.adherence === 'partial') afterWindowDosesNotGiven++
+  }
+  let lastLookDn: number | null = null
+  const lookDays = new Map<number, { marked: boolean; unread: boolean }>()
+  for (const l of looks) {
+    const dn = l.localDay !== null ? dayNumber(l.localDay) : eventDayNumber(l.occurredAt, tz)
+    if (dn === null || dn > reportDayNum) continue
+    if (lastLookDn === null || dn > lastLookDn) lastLookDn = dn
+    if (dn <= windowEndDayNum) continue
+    const day = lookDays.get(dn) ?? { marked: false, unread: false }
+    if (l.outcome === 'observed') day.marked = true
+    else if (l.outcome !== 'nothing_unusual') day.unread = true
+    lookDays.set(dn, day)
+  }
+  const key = (dn: number | null): string | null => (dn === null ? null : dayKeyFromNumber(dn))
+  return {
+    reportDate: dayKeyFromNumber(reportDayNum),
+    lastEntryDate: key(lastDn),
+    lastEntryDaysBeforeReport: lastDn === null ? null : reportDayNum - lastDn,
+    windowEndDaysBeforeReport: Math.max(0, reportDayNum - windowEndDayNum),
+    afterWindowEntries,
+    afterWindowSymptomEntries,
+    afterWindowMeals,
+    afterWindowMealsNotFinished,
+    afterWindowMealsRefused,
+    afterWindowMealsUnrated,
+    afterWindowObservations,
+    afterWindowDosesNotGiven,
+    afterWindowLastDate: key(afterLastDn),
+    futureDatedEntries,
+    futureDatedSymptomEntries,
+    futureDatedLastDate: key(futureLastDn),
+    lastLookDate: key(lastLookDn),
+    afterWindowLookDays: lookDays.size,
+    afterWindowLookDaysMarked: [...lookDays.values()].filter((d) => d.marked).length,
+    // A day marked by one look is marked, whatever its other looks say; only an unmarked day is unread.
+    afterWindowLookDaysUnread: [...lookDays.values()].filter((d) => !d.marked && d.unread).length,
+  }
+}
+
 export function assembleReport(input: ReportInput): ReportSnapshot {
   const tz = input.timezone
   const nowMs = parseMs(input.now) ?? 0
@@ -4409,23 +5214,30 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   // de-dup (only reachable if the I/O shell also placed the weight_check event in input.events
   // — weight_check is in DEDUP_OBSERVATION_TYPES; a no-op when weightChecks is a standalone
   // pull), then apply the near-simultaneous collapse below for the standalone-array case.
-  const sortedReadings = [...input.weightChecks]
-    .filter((r) => !droppedEventIds.has(r.eventId))
-    .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
-  const allReadings: ReportWeightCheckInput[] = []
-  for (const r of sortedReadings) {
-    const prev = allReadings[allReadings.length - 1]
-    const prevMs = prev ? parseMs(prev.occurredAt) : null
-    const curMs = parseMs(r.occurredAt)
-    if (prev && prevMs !== null && curMs !== null && curMs - prevMs < DEDUP_WINDOW_MS) {
-      allReadings[allReadings.length - 1] = r // collapse the retry/correction pair, keep the later
-    } else {
-      allReadings.push(r)
-    }
-  }
+  // An owner's ESTIMATE is listed, never counted (weight lane §4.2, §6.5): it is never plotted,
+  // never the "latest weigh-in" on the signalment or the tile, and never decides the empty state.
+  // Adversarial pass 1 on CUL-2286: an estimate of 5.00 kg read as the latest weigh-in on the tile
+  // and the signalment line over a confirmed 20% loss.
+  // Estimates leave BEFORE the retry collapse, never after (adversarial pass 2, QUIET): the collapse
+  // keeps the later of two rows under a minute apart, so a scale reading of 4.10 kg followed 30 s
+  // later by an estimate was collapsed into the estimate, and dropping the estimate then erased an
+  // 18% loss. A scale reading and an estimate are never one weigh-in; each list collapses its own.
+  const isEstimate = (r: ReportWeightCheckInput): boolean => r.source === 'estimate'
+  const allReadings = dedupeWeighIns(input.weightChecks.filter((r) => !isEstimate(r)), droppedEventIds)
   const latestOverall = allReadings.length > 0 ? allReadings[allReadings.length - 1] : null
   const windowReadings = allReadings.filter((r) => inWindow(r.occurredAt))
-  const weight = buildWeightSection(latestOverall, windowReadings, tz)
+  // CUL-2286 (VR2-6) — EVERY weight change on the page comes from `weightStory()` (spec §5.8,
+  // WG-1), at the window's end, over the lane's whole read when the shell passed it (its window
+  // is 12 months, wider than the lookback) and through the SAME retry collapse: a double-tap
+  // pair that differs by a correction must never confirm itself as a level.
+  const storyReadings = input.weightHistory
+    ? dedupeWeighIns(input.weightHistory.filter((r) => !isEstimate(r)), droppedEventIds)
+    : allReadings
+  const weightChange = weightChangeOf(storyReadings, scope.detectionNowIso, input.pet.dateOfBirth, tz)
+  const weight = buildWeightSection(latestOverall, windowReadings, weightChange, tz)
+  weight.notCounted = dedupeWeighIns(input.weightChecks.filter(isEstimate), droppedEventIds)
+    .filter((r) => inWindow(r.occurredAt))
+    .map((r) => ({ kg: r.weightKg, lbs: kgToLbsNum(r.weightKg), day: localDayKey(r.occurredAt, tz) ?? r.occurredAt.slice(0, 10) }))
 
   // ── Medications (§3.8, B-117 §7, §4.4) ───────────────────────────────────────
   // ONE attribution pass feeds every medication surface on the document (CUL-976) — page 1,
@@ -4437,15 +5249,46 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   // sections deliberately do NOT use this: attribution must see every dose a drug ever had, or a
   // course configured after dosing began loses its early doses — the CUL-976 defect.
   const windowLookbackDoses = input.doses.filter((d) => !droppedEventIds.has(d.eventId))
-  const medications = input.medications.map((m) =>
-    buildMedicationAdherence(
+  // Every meal read, twins included: a dose paired to a de-duplicated twin rode in that meal, and
+  // reads the CLUSTER's worst rating (adversarial pass 1, QUIET: a dose paired to the unrated twin
+  // of a "refused" re-log read "never rated" while the diet table said refused).
+  const INTAKE_WORST: readonly IntakeRating[] = ['refused', 'picked', 'some', 'most', 'all']
+  const worse = (a: IntakeRating | null, b: IntakeRating | null): IntakeRating | null =>
+    a === null ? b : b === null ? a : INTAKE_WORST.indexOf(a) <= INTAKE_WORST.indexOf(b) ? a : b
+  // Normalised as `feedingWasFinished` reads them; a value outside the five is unrecorded, never
+  // ranked above "refused" (adversarial pass 2, hardening).
+  const norm = (r: string | null): IntakeRating | null => {
+    const k = r?.trim().toLowerCase() ?? null
+    return k !== null && (INTAKE_WORST as readonly string[]).includes(k) ? (k as IntakeRating) : null
+  }
+  const rawIntake = new Map<string, IntakeRating | null>()
+  for (const e of input.events) {
+    if (e.type === 'meal' && e.meal) rawIntake.set(e.id, norm(e.meal.intakeRating))
+  }
+  const mealIntakeOf = new Map<string, IntakeRating | null>(rawIntake)
+  for (const e of dedupedAll) {
+    if (e.type !== 'meal' || !e.meal) continue
+    const ids = [e.id, ...e.memberEventIds]
+    let r: IntakeRating | null = norm(e.meal.intakeRating)
+    for (const id of ids) r = worse(r, rawIntake.get(id) ?? null)
+    for (const id of ids) mealIntakeOf.set(id, r)
+  }
+  const medications = input.medications.map((m) => {
+    const attributed = medPass.byRegimen.get(m.id) ?? []
+    const adherence = buildMedicationAdherence(
       m,
-      medPass.byRegimen.get(m.id) ?? [],
+      attributed,
       medPass.courseByRegimen.get(m.id) ?? null,
       scope,
       tz,
-    ),
-  )
+    )
+    const vehicles = partialDoseVehiclesOf(attributed, mealIntakeOf)
+    const withVehicles = vehicles ? { ...adherence, partialDoseVehicles: vehicles } : adherence
+    // CUL-2770 — the source line, only with the flag on (input.vetContacts present). Spread only
+    // when there IS a source, so a flag-off snapshot carries no new key at all.
+    const source = input.vetContacts ? courseSourceOf({ vetVisitId: m.vetVisitId ?? null, startedAt: m.startedAt }, input.vetContacts, scope) : null
+    return source ? { ...withVehicles, sourceContact: source } : withVehicles
+  })
   // Ad-hoc / OTC doses that belong to no configured regimen — surfaced separately so a drug the
   // owner logged (but never set up as a regimen) is still reported, not silently dropped (§3.8).
   // The set is the pass's OWN `unattributed` bucket, so this section and the regimen sections
@@ -4685,13 +5528,25 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   const mealCompletionBreakdown = intakeBreakdownOf(
     ratedMeals.map((e) => e.meal!.intakeRating as IntakeRating),
   )
+  // CUL-2568: the bowls the intake detector sets aside, over the same arrangements it reads.
+  const mealRunFreeFedSpans = parseFreeFedIntakeSpans(
+    input.feedingArrangements
+      .filter((a) => a.method === 'free_choice')
+      .map((a) => ({
+        foodItemId: a.foodItemId ?? null,
+        createdAt: a.createdAt ?? null,
+        activeFrom: a.activeFrom,
+        activeUntil: a.activeUntil,
+        endedAt: a.endedAt ?? null,
+      })),
+  )
   const mealCompletion =
     ratedMeals.length > 0
       ? {
           ratedMeals: ratedMeals.length,
           finishedMeals,
           rate: finishedMeals / ratedMeals.length,
-          recentNotFullyEatenRun: recentNotFullyEatenRun(ratedMeals),
+          recentNotFullyEatenRun: recentNotFullyEatenRun(ratedMeals, mealRunFreeFedSpans),
           intakeBreakdown: mealCompletionBreakdown,
         }
       : null
@@ -4893,13 +5748,15 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
         // An ad-hoc group's span is first dose → last dose, which is all the record
         // supports.
         medications: [
-          ...medications,
+          ...medications.map((m, i) => ({ ...m, adHoc: false, itemId: input.medications[i]?.medicationItemId ?? null })),
           ...unlinkedMedications.map((u) => ({
             drugName: u.drugName,
             isSupplement: u.isSupplement,
             startedAt: u.firstDate,
             endedAt: u.lastDate,
             indication: null,
+            adHoc: true,
+            itemId: u.itemId,
           })),
         ],
         arrangements: input.feedingArrangements,
@@ -4924,6 +5781,35 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
         timeZone: tz,
       })
     : null
+  // CUL-2509 instance 3 — an ad-hoc row's dose days in the trial days BEFORE this window. The
+  // builder's doses are the window's; the lifetime read reaches the trial's head. Same item key and
+  // the same administered predicate (given + partial) as the group's own `doseDays`. Unknown (null)
+  // without the lifetime read, never a zero.
+  if (trialBlock && trialBlock.trialDaysOutsideRange.before > 0) {
+    const headEnd = scope.startDayNum - 1
+    // Adversarial pass 1 (QUIET): a row with no item id cannot be matched to its doses, so its count is
+    // unknown, never 0; and a short dose pull loses the OLDEST doses first, so the count is a floor.
+    const dosesShort = (input.incompletePulls ?? []).includes('medication_administrations')
+    for (const row of trialBlock.medicationOverlap) {
+      if (row.adHoc !== true) continue
+      if (!input.lifetimeDoses || !row.itemId) {
+        row.adHocEarlierTrialDoseDays = null
+        continue
+      }
+      const days = new Set<number>()
+      for (const d of input.lifetimeDoses) {
+        if (d.medicationId !== null || droppedEventIds.has(d.eventId)) continue
+        if ((d.medicationItemId ?? null) !== (row.itemId ?? null)) continue
+        if (d.adherence !== 'given' && d.adherence !== 'partial') continue
+        const dn = eventDayNumber(d.occurredAt, tz)
+        if (dn !== null && dn >= trialBlock.elapsedStartDayIndex && dn <= headEnd) days.add(dn)
+      }
+      // Adversarial pass 2 (QUIET): a short pull loses the oldest doses first, so "at least 0" would read
+      // as none at the drug's confounding head. Zero from a short pull is unknown.
+      row.adHocEarlierTrialDoseDays = dosesShort && days.size === 0 ? null : days.size
+      if (dosesShort && days.size > 0) row.adHocEarlierTrialDoseDaysIsFloor = true
+    }
+  }
 
   const trial = trialBlock
     ? {
@@ -5003,7 +5889,13 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
 
 
   // ── Detection reuse (§7 / §8.5) ──────────────────────────────────────────────
-  const detInput = buildDetectionInput(input, scope, windowEvents, droppedEventIds)
+  // CUL-2403 — the intake lane reads the deduped pull up to the window's end (its own day
+  // included), not the window alone.
+  const intakeEvents = dedupedAll.filter((e) => {
+    const dn = eventDayNumber(e.occurredAt, tz)
+    return dn !== null && dn <= endDayNum
+  })
+  const detInput = buildDetectionInput(input, scope, windowEvents, droppedEventIds, intakeEvents)
   // EN-11 (Engines v3 PR-32, CUL-1141): the report's detection takes the Signal's EN-11 config
   // under the same key, so the report and Home cannot disagree about which worsening and which
   // food lines exist. Under it the report loses ④'s rows below the card floor and any
@@ -5028,6 +5920,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     bucketIndexOfDay,
     unlinkedMedications,
   )
+  const windowNewFoods = buildWindowNewFoods(input, dedupedAll, concurrentChanges, scope, tz, bucketIndexOfDay)
 
   // ── Safety flags (§3.1 order; §5.3 empty when none) ──────────────────────────
   const safetyFlags: SafetyFlag[] = []
@@ -5067,6 +5960,8 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       ratedMealsConsidered: f.ratedMealsConsidered,
       lastFullMealIso: f.lastFullMealIso,
       hoursSinceLastFullMeal,
+      sustainedRefusal: f.sustainedRefusal ?? null,
+      allRefused: f.allRefused ?? null,
     })
   }
   // B-494 — THE REFUSED PRESCRIBED DIET REACHES THE BAND. Ordered immediately after
@@ -5142,6 +6037,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     })
   }
   for (const f of detection.burden) {
+    const told = burdenTierFromCard(f, input.ownerSignal, scope.detectionNowIso === input.now)
     safetyFlags.push({
       kind: 'symptom_burden',
       symptomType: f.symptomType,
@@ -5149,7 +6045,10 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       days: f.days,
       runDays: f.runDays,
       windowDays: f.windowDays,
-      tier: f.tier,
+      // CUL-2676: the tier the owner's card showed, when Home held it louder than this run.
+      tier: told.tier,
+      tierSource: told.source,
+      cardReadDay: told.cardReadIso ? localDayKey(told.cardReadIso, tz) : null,
     })
   }
   // CUL-2026 — Home's weight card, placed where Home ranks it (SAFETY_TYPE_ORDER: below burden,
@@ -5332,6 +6231,96 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     })
   }
 
+  // ── The intake and weight checks' outcomes (CUL-2565) ────────────────────────
+  // A sheet with no flag could say "ran and did not trigger" only for the symptom checks. Each
+  // outcome here is read off the check itself: its own exported count and its own floor. Under the
+  // floor is `too_few`, never "did not trigger": a check that could not read is not a check that
+  // came back quiet. Above it, silence is still not an all-clear, and the render says so.
+  const checkOutcomes: CheckOutcome[] = []
+  const hasFlag = (...kinds: SafetyFlag['kind'][]): boolean => safetyFlags.some((f) => kinds.includes(f.kind))
+  {
+    const cov = intakeCheckCoverage(detInput, detConfig)
+    // Adversarial pass 1 (QUIET): Home's intake lane also runs I5, refused then vomited within
+    // minutes, under `engines_v3_en5`; this report's band does not (a gap filed apart, v1 included).
+    // So where I5 fires for this account and no intake flag is carried, the line says it was found,
+    // never that the intake check came back quiet.
+    //
+    // Adversarial pass 2 (QUIET): I5 reads its own 14-day lookback of meals AND vomits, so the
+    // window's events alone (a 2-day custom range) hid episodes Home's card fires on. It reads the
+    // deduped pull to the window's end, as CUL-2403 gave the intake lane. And on a past window it
+    // also runs at real-now, as the weight check does: the louder of the two is said (the stopgap
+    // while which "now" a past window's intake outcome answers to is the PM's ruling, filed).
+    const i5At = (events: typeof dedupedAll, nowIso: string) =>
+      detectIntakeDecline({ ...buildDetectionInput(input, scope, events, droppedEventIds, events), now: nowIso }, withEn5Config(detConfig)).find(
+        (f) => f.refusedThenVomited,
+      )?.refusedThenVomited
+    const i5 =
+      hasFlag('intake_decline') || !isEngineKeyOn(input.engineFlags, 'engines_v3_en5')
+        ? undefined
+        : (i5At(intakeEvents, detInput.now) ?? (input.now === detInput.now ? undefined : i5At(dedupedAll, input.now)))
+    checkOutcomes.push({
+      check: 'intake_decline',
+      state: hasFlag('intake_decline') ? 'flagged' : i5 ? 'found_not_flagged' : cov.ratedMeals < cov.needed ? 'too_few' : 'not_flagged',
+      ...(i5
+        ? { found: { kind: 'refused_then_vomited' as const, episodes: i5.episodeCount, days: i5.dayCount, windowMinutes: i5.windowMinutes, firstLocalDay: i5.firstLocalDay } }
+        : {}),
+      seen: cov.ratedMeals,
+      needed: cov.needed,
+      windowDays: cov.windowDays,
+      endIso: detInput.now,
+    })
+  }
+  if (trialBlock?.refusalCheck) {
+    const rc = trialBlock.refusalCheck
+    checkOutcomes.push({
+      check: 'trial_diet_refusal',
+      // Only the ratings floor makes the check unable to read. Its days floor counts the days a
+      // feeding was LEFT unfinished, so under it the check read and found too few refusals.
+      // Adversarial pass 1 (QUIET): the range fact can fire inside one bout the band's episode guard
+      // holds back (three refusals in three hours across midnight). The check found it; it is said
+      // as found, with why the band does not carry it, never as "did not trigger".
+      state: hasFlag('trial_diet_refusal')
+        ? 'flagged'
+        : trialBlock.rangeRefusal
+          ? 'found_not_flagged'
+          : rc.rated < REFUSAL_MIN_RATED
+            ? 'too_few'
+            : 'not_flagged',
+      ...(!hasFlag('trial_diet_refusal') && trialBlock.rangeRefusal
+        ? {
+            found: {
+              kind: 'one_bout' as const,
+              unfinished: trialBlock.rangeRefusal.refusedFeedings,
+              rated: trialBlock.rangeRefusal.ratedFeedings,
+              spanHours: REFUSAL_MIN_SPAN_MS / MS_PER_HOUR,
+            },
+          }
+        : {}),
+      seen: rc.rated,
+      needed: REFUSAL_MIN_RATED,
+      windowDays: null,
+      endIso: null,
+      population: rc.population,
+    })
+  }
+  // The weight lane runs only where it is on and the record holds weigh-ins (`weightLaneFor`); off,
+  // the check never ran, and nothing is said for it.
+  if (detInput.weight) {
+    const nowMs = parseMs(detInput.now)
+    const seen = nowMs === null ? 0 : countedWeighIns({ readings: detInput.weight.readings, nowMs })
+    // Two: the story compares the latest weigh-in with the highest before it, so one reading is
+    // weightStory's `one_reading` state, which never fires. A definition, not a tuning floor.
+    const needed = 2
+    checkOutcomes.push({
+      check: 'weight_loss',
+      state: hasFlag('weight_loss', 'weight_unchecked') ? 'flagged' : seen < needed ? 'too_few' : 'not_flagged',
+      seen,
+      needed,
+      windowDays: WEIGHT_RULES.windowDays,
+      endIso: detInput.now,
+    })
+  }
+
   // ── The checks that ran and did not flag (CUL-2003) ──────────────────────────
   // The band used to show only what fired, so a vet scanning it could not tell "the ongoing and
   // getting-worse checks ran and stayed under their floors" from "they never ran". Named per
@@ -5370,6 +6359,33 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       },
     }).map((f) => f.symptomType as string),
   )
+  // CUL-2348 — the logged days behind each check's numbers, read over the engine's own instants.
+  const checkNowMs = parseMs(scope.detectionNowIso)
+  const ongoingSeenDays = Math.min(windowDays, detConfig.chronicity.windowDays)
+  const ongoingLoggedDays = (() => {
+    if (checkNowMs === null) return 0
+    // The engine's own lookback bound, never `ongoingSeenDays` × 24h: on a short window the window
+    // filter already bounds the start, and a 24h step across a DST fall-back lands an hour inside
+    // the window's first day, dropping a day the engine counted an episode on (adversarial pass 1:
+    // "1 episode in 0 logged days").
+    const fromMs = checkNowMs - detConfig.chronicity.windowDays * MS_PER_DAY
+    const days = new Set<number>()
+    for (const e of windowEvents) {
+      const ms = parseMs(e.occurredAt)
+      if (ms === null || ms < fromMs || ms >= checkNowMs) continue
+      const dn = eventDayNumber(e.occurredAt, tz)
+      if (dn !== null) days.add(dn)
+    }
+    // A span of N × 24h from a mid-day `now` touches N + 1 calendar days; "57 logged days of the
+    // last 8 weeks" is not a sentence. Every one of the N days still held a log.
+    return Math.min(days.size, ongoingSeenDays)
+  })()
+  const localKeyAt = (ms: number | null): string =>
+    ms === null ? dayKeyFromNumber(endDayNum) : dayKeyFromNumber(eventDayNumber(new Date(ms).toISOString(), tz) ?? endDayNum)
+  const worseningEndDate = localKeyAt(checkNowMs)
+  const worseningPriorEndDate = localKeyAt(
+    checkNowMs === null ? null : checkNowMs - detConfig.reflection.windowDays * MS_PER_DAY,
+  )
   for (const s of symptoms) {
     const type = s.type as SymptomType
     const chronicFlag = flagged('chronicity', type)
@@ -5383,6 +6399,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
         // a window equal to the floor cannot fire either (adversarial pass 2, Q2).
         state: windowDays <= fl.minSpanDays ? 'window_short' : measurable.has(type) ? 'not_triggered' : 'too_few_days',
         episodes: compare ? compare.recentCount + compare.priorCount : 0,
+        loggedDays: ongoingLoggedDays,
         lookbackDays: detConfig.chronicity.windowDays,
         windowDays,
         minEpisodes: fl.minEpisodes,
@@ -5409,8 +6426,17 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
               ? 'below_card_floor'
               : 'not_flagged',
       minEpisodes: Math.max(detConfig.reflection.worseningMinEpisodes, detConfig.en11?.worseningCardMinEpisodes ?? 0),
-      currentLoggingDays: density?.currentLoggingDays ?? 0,
-      priorLoggingDays: density?.priorLoggingDays ?? 0,
+      endDate: worseningEndDate,
+      priorEndDate: worseningPriorEndDate,
+      endIso: checkNowMs === null ? null : new Date(checkNowMs).toISOString(),
+      priorEndIso:
+        checkNowMs === null ? null : new Date(checkNowMs - detConfig.reflection.windowDays * MS_PER_DAY).toISOString(),
+      priorStartIso:
+        checkNowMs === null ? null : new Date(checkNowMs - 2 * detConfig.reflection.windowDays * MS_PER_DAY).toISOString(),
+      // Display only (the state above reads the raw counts): a 7 × 24h window from a mid-day `now`
+      // touches 8 UTC days, and "8 of the 7 days" is not a sentence (adversarial pass 1).
+      currentLoggingDays: Math.min(density?.currentLoggingDays ?? 0, detConfig.reflection.windowDays),
+      priorLoggingDays: Math.min(density?.priorLoggingDays ?? 0, detConfig.reflection.windowDays),
       minLoggingDays,
     })
   }
@@ -5461,6 +6487,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
         eventId: e.id,
         type: e.type,
         photoRemoved: photoRemovedIds.has(e.id),
+        photoAttached: e.memberEventIds.some((mid) => (attachmentsByEvent.get(mid)?.length ?? 0) > 0),
         occurredAt: e.occurredAt,
         occurredAtConfidence: e.occurredAtConfidence,
         occurredAtEarliest: e.occurredAtEarliest,
@@ -5531,6 +6558,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   const confounders: ConfounderExposure[] = confounderFeedings.map((e) => {
     const x = trialClassified ? trialExposureByEvent.get(e.id) ?? null : null
     if (e.meal!.bowl) return bowlConfounder(e, e.meal!.bowl, x)
+    const view = proteinView(e.meal!)
     return {
       eventId: e.id,
       occurredAt: e.occurredAt,
@@ -5542,7 +6570,9 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       format: e.meal!.format,
       foodType: e.meal!.foodType,
       note: e.notes,
-      proteinSet: proteinView(e.meal!),
+      proteinSet: view,
+      proteinGaps: viewGaps(view),
+      labelComplete: view.complete,
       rung: x ? (x.classification.rung === 'derived_protein' ? 'derived_protein' : 'unrecognised') : null,
       antigens: x?.classification.antigens ?? [],
       symptomInChallengeWindow: x?.symptomInChallengeWindow ?? false,
@@ -5580,12 +6610,38 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     }
     if (named.length === 0) named.push(...bowl.components)
     const withTrialDiet = c ? carriesTrialDiet(c) : false
+    // CUL-3108 (QUIET): an incomplete bowl's row says a food is missing, the way appendix B's
+    // `bowlLabel` does. Naming only the foods it knows read as the whole bowl.
+    const incomplete = bowl.status === 'incomplete'
+    const bowlTail = !incomplete
+      ? withTrialDiet
+        ? ', in a mixed bowl with the trial diet'
+        : ', in a mixed bowl'
+      : bowl.lastRecorded
+        ? `, in a mixed bowl${withTrialDiet ? ' with the trial diet' : ''} (as last recorded; record incomplete)`
+        : `, in a mixed bowl with ${withTrialDiet ? 'the trial diet and ' : ''}another food (record incomplete)`
     const label =
       named.map(componentLabel).join(' + ') +
       (alsoOff.length > 0 ? `; also off the list: ${alsoOff.map(componentLabel).join(' + ')}` : '') +
-      (withTrialDiet ? ', in a mixed bowl with the trial diet' : ', in a mixed bowl')
+      bowlTail
     const lead = named[0]
     const views = named.map((n) =>
+      proteinView(n, { isTrialDiet: isReportTrialFood({ foodItemId: n.foodItemId, brand: n.brand, productName: n.productName, format: n.format }) }),
+    )
+    // CUL-2814: the clean-label sentence speaks for EVERY off-diet food in the bowl, the ones named
+    // and the ones "also off the list", and for a bowl whose record holds all of its foods. Off a
+    // trial (no classification) the named components are the ones the row lists.
+    const offDietParts = c ? [...named, ...alsoOff] : named
+    const labelComplete =
+      bowl.status !== 'incomplete' &&
+      offDietParts.length > 0 &&
+      offDietParts.every((n) => proteinView(n).complete)
+    // CUL-3120 (QUIET): the row's completeness and gaps speak for every off-diet food in the bowl,
+    // the same population `labelComplete` folds over. Judged on `named` alone, a bowl of read
+    // chicken beside an "also off the list" food with nothing on file printed a bare, complete
+    // "Chicken*" and no floor. The protein LIST and the antigen tally stay on `named` (`views`):
+    // whether an also-off-list food's proteins join them is an open question, not this fix.
+    const gapViews = offDietParts.map((n) =>
       proteinView(n, { isTrialDiet: isReportTrialFood({ foodItemId: n.foodItemId, brand: n.brand, productName: n.productName, format: n.format }) }),
     )
     const editedAfter =
@@ -5603,10 +6659,16 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       note: e.notes,
       proteinSet: {
         proteins: [...new Set(views.flatMap((v) => v.proteins))],
-        complete: views.every((v) => v.complete),
+        // CUL-3108 (QUIET): the named foods' sets are not the bowl's when the record lacks a
+        // food. The same conjunct `labelComplete` uses; `proteinGaps` says which reason.
+        complete: !incomplete && gapViews.every((v) => v.complete),
         source: views[0]?.source,
         offTrial: [...new Set(views.flatMap((v) => v.offTrial))],
       },
+      proteinGaps: [
+        ...new Set<ProteinGap>([...gapViews.flatMap(viewGaps), ...(incomplete ? (['missing_food'] as const) : [])]),
+      ],
+      labelComplete,
       rung: x ? (x.classification.rung === 'derived_protein' ? 'derived_protein' : 'unrecognised') : null,
       antigens: x?.classification.antigens ?? [],
       symptomInChallengeWindow: x?.symptomInChallengeWindow ?? false,
@@ -5643,13 +6705,24 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       for (const mid of e.memberEventIds) survivorOfMember.set(mid, e.id)
     }
     const paired = new Set<string>()
+    const windowMealIds = new Set(windowMeals.map((e) => e.id))
+    // CUL-2509 instance 2 (QUIET): a dose given in food whose food this row cannot name — logged
+    // "in food / in a treat / in a pill pocket" with no meal paired (`how_given`, migration 022), or
+    // paired to a meal that is not a meal logged in this window. The row counted only pairings that
+    // resolve, so these went unmentioned. In-window doses only, as the row's own population.
+    let unresolvedVehicleDoses = 0
     for (const d of input.doses) {
       if (droppedEventIds.has(d.eventId)) continue
       if (d.pairedEventId) paired.add(survivorOfMember.get(d.pairedEventId) ?? d.pairedEventId)
+      if (!inWindow(d.occurredAt)) continue
+      const resolves = d.pairedEventId !== null && windowMealIds.has(survivorOfMember.get(d.pairedEventId) ?? d.pairedEventId)
+      const saysVehicle = d.howGiven != null && VEHICLE_HOW_GIVEN.has(d.howGiven.trim().toLowerCase())
+      if (!resolves && (saysVehicle || d.pairedEventId !== null)) unresolvedVehicleDoses++
     }
-    if (paired.size === 0) return null
+    if (paired.size === 0) return unresolvedVehicleDoses > 0 ? { labels: [], feedings: 0, countedInTally: 0, unresolvedDoses: unresolvedVehicleDoses } : null
     const inTally = new Set(confounderFeedings.map((e) => e.id))
     const counts = new Map<string, number>()
+    const spans = new Map<string, { firstAt: string; lastAt: string }>()
     let feedings = 0
     let countedInTally = 0
     for (const e of windowMeals) {
@@ -5657,16 +6730,136 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       feedings++
       if (inTally.has(e.id)) countedInTally++
       const label = mealFoodLabel(e.meal!)
-      if (label) counts.set(label, (counts.get(label) ?? 0) + 1)
+      if (label) {
+        counts.set(label, (counts.get(label) ?? 0) + 1)
+        const sp = spans.get(label)
+        if (!sp) spans.set(label, { firstAt: e.occurredAt, lastAt: e.occurredAt })
+        else {
+          // Instants, never ISO strings (C-40): offsets and precision differ across rows.
+          const ms = Date.parse(e.occurredAt)
+          if (ms < Date.parse(sp.firstAt)) sp.firstAt = e.occurredAt
+          if (ms > Date.parse(sp.lastAt)) sp.lastAt = e.occurredAt
+        }
+      }
     }
-    if (feedings === 0) return null
+    if (feedings === 0) return unresolvedVehicleDoses > 0 ? { labels: [], feedings: 0, countedInTally: 0, unresolvedDoses: unresolvedVehicleDoses } : null
     const labels = [...counts.entries()]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([label]) => label)
-    return { labels, feedings, countedInTally }
+    const byFood = labels.map((label) => ({ label, feedings: counts.get(label)!, ...spans.get(label)! }))
+    return { labels, feedings, countedInTally, unresolvedDoses: unresolvedVehicleDoses, byFood }
+  })()
+
+  // CUL-2581 — the hydrolysed trial and the foods carrying its protein intact (see the field).
+  //
+  // THE WORD MUST QUALIFY THE TRIAL'S OWN PROTEIN (adversarial pass 1): "hydrolysed yeast" in an
+  // intact-chicken diet's panel, or a hydrolysed-SOY diet the owner keyed as chicken, printed
+  // "Chicken (hydrolysed)" to a vet. Only a protein key that hydrolyses the target's source, or text
+  // naming that source beside the word ("hydrolysed chicken liver", "chicken hydrolysate"), counts.
+  // And only the TRIAL'S OWN SPAN is scanned: a treat given before Day 1 was never "beside" the diet.
+  const hydrolysedTrial: DietSummary['hydrolysedTrial'] = (() => {
+    if (!reportTrialInput || !trial) return null
+    const base = proteinSourceBase(trialProteinTarget)
+    if (!base) return null
+    const src = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
+    const qualifies = new RegExp(`\\bhydroly[sz]\\w*\\s+(?:[a-z-]+\\s+)?${src}\\b|\\b${src}(?:\\s+[a-z-]+)?\\s+hydroly[sz]\\w*`, 'i')
+    const hydrolysesBase = (key: string): boolean => HYDROLYSED_WORD.test(key) && proteinSourceBase(key) === base
+    // A GENERIC "hydrolysed protein" (Royal Canin "Hydrolyzed Protein HP") names no source, so it
+    // counts for the target only where the same text names no OTHER hydrolysed source: a soy panel
+    // under an owner-keyed chicken primary is not a hydrolysed chicken diet (adversarial case H).
+    // Words after "hydrolysed" that name a product, not a source ("Hydrolyzed HP", "Hydrolysed Diet").
+    const NOT_A_SOURCE = new Set(['protein', 'proteins', 'hp', 'diet', 'formula', 'food', 'recipe', 'treat', 'treats', 'loaf', 'kibble', 'isolate', 'partially', 'partly', 'extensively', 'and', 'with', 'of'])
+    // The source can sit AFTER the word ("hydrolysed soy") or BEFORE a suffix form ("yeast
+    // hydrolysate", "soy protein isolate hydrolysate"): both are read (adversarial pass 2).
+    const namedSources = (x: string): string[] =>
+      [
+        ...[...x.matchAll(/\bhydroly[sz]\w*(?:\s+([a-z][a-z-]*))?/gi)].map((m) => [m[1] ?? '']),
+        ...[...x.matchAll(/((?:[a-z][a-z-]*\s+){1,3})hydroly[sz]ates?\b/gi)].map((m) => m[1].trim().split(/\s+/)),
+      ]
+        .flat()
+        .map((w) => w.toLowerCase())
+        .filter((w) => w !== '' && !NOT_A_SOURCE.has(w))
+        .map((w) => proteinSourceBase(w))
+        .filter((b): b is string => b !== null)
+    const saysHydrolysedTarget = (...xs: Array<string | null | undefined>): boolean => {
+      const texts = xs.filter((x): x is string => typeof x === 'string')
+      if (texts.some((x) => qualifies.test(x))) return true
+      const generic = texts.some((x) => HYDROLYSED_WORD.test(x))
+      return generic && !texts.some((x) => namedSources(x).some((b) => b !== base))
+    }
+    const trialProteins = readProteinSet(reportTrialInput.proteins ?? null, reportTrialInput.primaryProtein ?? null)
+    if (!trialProteins.some(hydrolysesBase) && !saysHydrolysedTarget(reportTrialInput.foodLabel, reportTrialInput.ingredientsNotes)) return null
+    const startNum = dayNumber(reportTrialInput.startedAt.slice(0, 10))
+    // An end INSTANT is read on the owner's local day, never its UTC date (adversarial pass 2).
+    const endKey = reportTrialInput.endedAt ?? reportTrialInput.completedAt ?? null
+    const endNum = endKey ? dayNumber(endKey.length > 10 ? localDayKey(endKey, tz) ?? endKey.slice(0, 10) : endKey) : null
+    const inTrial = (iso: string): boolean => {
+      const d = eventDayNumber(iso, tz)
+      return d !== null && (startNum === null || d >= startNum) && (endNum === null || d <= endNum)
+    }
+    // A food carries the source INTACT when one of its keys names it and nothing (key, label or
+    // panel) says that source is hydrolysed. Per protein, not per label: a "Hydrolysed Salmon"
+    // treat whose panel lists chicken still carries intact chicken.
+    // Adversarial pass 2 (QUIET): any intact key lists the food, whatever else it carries; a key list
+    // of "chicken" plus "hydrolyzed chicken" is intact chicken until the record says otherwise. Only
+    // the PRODUCT'S OWN NAME saying the source is hydrolysed ("Hydrolyzed Chicken Treats") overrides
+    // its keys; a panel ingredient ("hydrolyzed chicken liver" as a palatant) never hides one.
+    //
+    // Cold read at the bundle's head (false claim): Cooper's own second trial food ("Hydrolyzed
+    // Protein HP Loaf") and his approved "Hydrolyzed Treats" were listed as intact soy. A trial-diet
+    // food is never its own exposure, and a product name saying hydrolysed with no OTHER source
+    // named counts for the target (the same rule as the trial's own name). A PERMITTED extra with an
+    // intact key and no such name is still listed: that is the breach §5.5 D-A exists for.
+    const carriesIntact = (proteins: readonly string[], label: string | null | undefined): boolean =>
+      proteins.some((p) => !HYDROLYSED_WORD.test(p) && proteinSourceBase(p) === base) &&
+      !saysHydrolysedTarget(label)
+    const found = new Map<string, { foodLabel: string; kind: 'free_fed' | 'meal' | 'treat'; feedings: number }>()
+    const bowlFoodIds = new Set<string>()
+    const trialDietIds = new Set<string>(
+      (reportTrialInput.allowedFoods ?? []).filter((f) => f.role === 'primary_diet' && f.foodItemId).map((f) => f.foodItemId as string),
+    )
+    if (trialFoodId) trialDietIds.add(trialFoodId)
+    for (const a of input.feedingArrangements) {
+      if (a.method !== 'free_choice') continue
+      const fromNum = a.activeFrom ? dayNumber(a.activeFrom) : -Infinity
+      const untilNum = a.activeUntil ? dayNumber(a.activeUntil) : Infinity
+      // Overlaps the trial's span (not merely the report window).
+      const lo = startNum ?? -Infinity
+      const hi = endNum ?? Infinity
+      if (!((fromNum ?? -Infinity) <= hi && lo <= (untilNum ?? Infinity))) continue
+      if (!((fromNum ?? -Infinity) <= endDayNum && startDayNum <= (untilNum ?? Infinity))) continue
+      if (a.foodItemId && trialDietIds.has(a.foodItemId)) continue
+      const label = a.foodLabel?.trim() || 'A free-fed bowl'
+      if (!carriesIntact(readProteinSet(a.proteins ?? null, a.primaryProtein ?? null), label)) continue
+      if (a.foodItemId) bowlFoodIds.add(a.foodItemId)
+      if (!found.has(`bowl:${label}`)) found.set(`bowl:${label}`, { foodLabel: label, kind: 'free_fed', feedings: 0 })
+    }
+    for (const e of windowMeals) {
+      if (!inTrial(e.occurredAt)) continue
+      const m = e.meal!
+      const parts: Array<ReportFoodProteinInput & { foodItemId: string | null; brand: string | null; productName: string | null; format?: FoodFormat | null; foodType: 'meal' | 'treat' | 'other' | null; primaryProtein: string | null }> =
+        m.bowl ? m.bowl.components : [m]
+      for (const c of parts) {
+        if (isReportTrialFood(c) || (c.foodItemId && trialDietIds.has(c.foodItemId))) continue
+        // The bowl's own food is named once, as the bowl.
+        if (c.foodItemId && bowlFoodIds.has(c.foodItemId)) continue
+        const label = mealFoodLabel(c)?.trim()
+        if (!label) continue
+        if (!carriesIntact(readProteinSet(c.proteins ?? null, c.primaryProtein ?? null), label)) continue
+        const kind = c.foodType === 'treat' || c.format === 'treat' ? 'treat' : 'meal'
+        const prev = found.get(`fed:${label}`)
+        if (prev) prev.feedings++
+        else found.set(`fed:${label}`, { foodLabel: label, kind, feedings: 1 })
+      }
+    }
+    const intactFoods = [...found.values()].sort(
+      (x, y) => (x.kind === 'free_fed' ? -1 : 0) - (y.kind === 'free_fed' ? -1 : 0) || y.feedings - x.feedings || x.foodLabel.localeCompare(y.foodLabel),
+    )
+    return { protein: base, intactFoods }
   })()
 
   const diet: DietSummary = {
+    hydrolysedTrial,
     trialTargetProtein: trialProteinTarget,
     trialProteinProvenance,
     trialProteinMismatch,
@@ -5715,9 +6908,16 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   let incompleteHumanFoodFeedings = 0
   let packagedReadable = 0
   let packagedUnread = 0
+  let packagedNoProtein = 0
+  let missingFoodFeedings = 0
   for (const c of confounders) {
     const isHome = c.format === 'human_food'
     if (isHome) humanFoodFeedingsInTally++
+    const gaps = proteinGapsOf(c)
+    // CUL-3108 (QUIET): counted ahead of the no-protein `continue`, so a bowl whose named foods
+    // carry nothing still has its missing food disclosed. A feeding can sit in this count AND
+    // the unread one: they are two different unknowns, each stated by its own sentence.
+    if (gaps.includes('missing_food')) missingFoodFeedings++
     if (c.proteinSet.proteins.length === 0) {
       // NOT counted as an unread panel: a feeding with no captured protein at all
       // (often no food row at all — a bare human-food log) is already disclosed as
@@ -5731,10 +6931,15 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     // Past the `continue` above, this feeding HAD a protein set to judge — which is exactly
     // the population the ratio is about, so both of its numbers are accumulated here.
     if (!isHome) packagedReadable++
-    if (!c.proteinSet.complete) {
-      incompleteFeedings++
+    if (!c.proteinSet.complete) incompleteFeedings++
+    // The unread counts are about a food's LIST: a bowl incomplete only because a food is
+    // missing has read lists, and "panel never captured" would be false of it (CUL-3108).
+    if (gaps.includes('unread') || gaps.includes('no_protein')) {
       if (isHome) incompleteHumanFoodFeedings++
-      else packagedUnread++
+      else {
+        packagedUnread++
+        if (gaps.includes('no_protein')) packagedNoProtein++
+      }
     }
     for (const key of c.proteinSet.proteins) {
       proteinExposureTally[key] = (proteinExposureTally[key] ?? 0) + 1
@@ -5823,6 +7028,8 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     incompleteHumanFoodFeedings,
     packagedReadable,
     packagedUnread,
+    packagedNoProtein,
+    missingFoodFeedings,
   }
 
   // ── Intake appendix (B-213) — recent rated meals, ONLY when an intake flag fired ─────
@@ -5856,6 +7063,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   let intakeLogHiddenOlder = 0
   let intakeLogFreeFedExcluded = 0
   let intakeLogFreeFedAfterAnchor = 0
+  let intakeFlagTrialMeals: IntakeFlagTrialMeals | null = null
   // CUL-1086 — the detector's own exclusion, over the SAME arrangements detection received, so
   // the list can never call a row a bowl that the flag counted (adversarial round 2).
   const intakeFreeFedSpans = parseFreeFedIntakeSpans(
@@ -5899,7 +7107,11 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     // and taggable — never left cited-but-invisible. Everything between is disclosed as omitted.
     const anchorInHead = anchorMeal !== null && head.includes(anchorMeal)
     const oldestShown = head.length > 0 ? Date.parse(head[head.length - 1].occurredAt) : Infinity
-    const floorMs = anchorMeal !== null ? Math.min(oldestShown, Date.parse(anchorMeal.occurredAt)) : oldestShown
+    // CUL-2568 (adversarial pass 2, QUIET): the not-fully-eaten run counts a bowl's refusals, so with
+    // no anchor the bowl rows reach back past the oldest watched row shown; floored there, a cat with
+    // three watched refusals after eight bowl ones read "the last 3 refused, Oct 14 to 15" over a
+    // six-day refusal. The bowl rows keep their own cap.
+    const floorMs = anchorMeal !== null ? Math.min(oldestShown, Date.parse(anchorMeal.occurredAt)) : -Infinity
     const bowlShown = bowlRows.filter((e) => Date.parse(e.occurredAt) >= floorMs).slice(0, INTAKE_LOG_CAP)
     const inList = new Set([...head, ...bowlShown].map((e) => e.id))
     const merged = ratedForLog.filter((e) => inList.has(e.id)) // keeps the list's most-recent-first order
@@ -5910,6 +7122,27 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       const anchorMs = Date.parse(anchorMeal.occurredAt) // parsed, never compared as text (C-40)
       intakeLogFreeFedAfterAnchor = bowlRows.filter((e) => Date.parse(e.occurredAt) > anchorMs).length
     }
+    // CUL-2479 (adversarial pass 2, QUIET): the trial block's count of the flag's meals is taken
+    // here, over EVERY counted meal after the anchor, never off the capped list: forty post-trial
+    // rows filled the list and the trial diet's decline before them vanished from the trial block.
+    if (intakeLogScope === 'intake_flag' && trialBlock && Array.isArray(trialBlock.trialDietFeedingEventIds)) {
+      const onDiet = new Set(trialBlock.trialDietFeedingEventIds)
+      const trialStart = trialBlock.startedAt.slice(0, 10)
+      const trialEnd = trialBlock.endedAt ? trialBlock.endedAt.slice(0, 10) : scope.endDate
+      const anchorMs = anchorMeal !== null ? Date.parse(anchorMeal.occurredAt) : -Infinity
+      const since = counted.filter((e) => e !== anchorMeal && Date.parse(e.occurredAt) > anchorMs)
+      const dayOf = (e: ReportEventInput): string => localDayKey(e.occurredAt, tz) ?? e.occurredAt.slice(0, 10)
+      const inTrial = since.filter((e) => dayOf(e) >= trialStart && dayOf(e) <= trialEnd)
+      const trialDiet = inTrial.filter((e) => onDiet.has(e.id))
+      intakeFlagTrialMeals = {
+        trialDietUnfinished: trialDiet
+          .filter((e) => e.meal!.intakeRating !== 'all')
+          .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt))
+          .map((e) => ({ occurredAt: e.occurredAt, intakeRating: e.meal!.intakeRating as IntakeRating })),
+        otherInTrial: inTrial.length - trialDiet.length,
+        afterTrialUnfinished: since.filter((e) => dayOf(e) > trialEnd && e.meal!.intakeRating !== 'all').length,
+      }
+    }
     intakeLog = shownRows.map((e) => ({
       eventId: e.id,
       occurredAt: e.occurredAt,
@@ -5917,9 +7150,27 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       intakeRating: e.meal!.intakeRating as IntakeRating,
       isLastFullMeal: anchorMeal !== null && e.id === anchorMeal.id,
       notCountedFreeFed: intakeLogScope === 'intake_flag' && isIntakeFreeFed(e),
+      freeFed: isIntakeFreeFed(e),
       pinned: !anchorInHead && anchorMeal !== null && e.id === anchorMeal.id,
     }))
   }
+
+  // CUL-2529 instance 7: the flag's population, from the same classification the trial block keyed.
+  const trialDietIds = trialBlock && Array.isArray(trialBlock.trialDietFeedingEventIds)
+    ? new Set(trialBlock.trialDietFeedingEventIds)
+    : null
+  const trialDietRatings: TrialDietRating[] | undefined = trialDietIds
+    ? windowMeals
+        .filter((e) => trialDietIds.has(e.id) && e.meal!.intakeRating != null)
+        .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .map((e) => ({
+          eventId: e.id,
+          occurredAt: e.occurredAt,
+          foodLabel: mealFoodLabel(e.meal!),
+          intakeRating: e.meal!.intakeRating as IntakeRating,
+          isTreat: e.meal!.foodType === 'treat' || e.meal!.format === 'treat',
+        }))
+    : undefined
 
   const provenance: Provenance = {
     ownerReported: true,
@@ -5933,6 +7184,8 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     intakeLogFreeFedExcluded,
     intakeLogFreeFedAfterAnchor,
     intakeLogScope,
+    intakeFlagTrialMeals,
+    ...(trialDietRatings ? { trialDietRatings } : {}),
     confounders,
     proteinExposureTally,
     proteinUnknownCount,
@@ -5987,6 +7240,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
         : null
     for (const at of atts) {
       incidentPhotos.push({
+        attachmentId: at.id,
         eventId: e.id,
         storagePath: at.storagePath,
         type: e.type,
@@ -6061,6 +7315,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     let mostRecentIso: string | null = null
     let mostRecentType: ReportSymptomType | null = null
     const tally = new Map<ReportSymptomType, number>()
+    const headTally = new Map<ReportSymptomType, { n: number; earliest: string }>()
     // The cropped days themselves, so the count above can be read as a rate. Collected in
     // the SAME pass and with the same two predicates, so the numerator and its denominator
     // can never describe different spans.
@@ -6109,13 +7364,26 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       const t = e.type as ReportSymptomType
       count++
       tally.set(t, (tally.get(t) ?? 0) + 1)
+      if (dn < scope.startDayNum) {
+        const hd = headTally.get(t)
+        if (!hd) headTally.set(t, { n: 1, earliest: e.occurredAt })
+        else {
+          hd.n += 1
+          if (e.occurredAt < hd.earliest) hd.earliest = e.occurredAt
+        }
+      }
       if (mostRecentIso === null || e.occurredAt > mostRecentIso) {
         mostRecentIso = e.occurredAt
         mostRecentType = t
       }
     }
     const byType = [...tally.entries()]
-      .map(([type, n]) => ({ type, count: n }))
+      .map(([type, n]) => ({
+        type,
+        count: n,
+        beforeWindow: headTally.get(type)?.n ?? 0,
+        earliestBeforeWindowIso: headTally.get(type)?.earliest ?? null,
+      }))
       .sort((a, b) => b.count - a.count || (a.type < b.type ? -1 : a.type > b.type ? 1 : 0))
     // IS THIS COUNT A TOTAL OR A FLOOR? Only the HEAD can be short: the pull carries no
     // upper bound (`.gte` only, index.ts), so everything from the floor to `now` is in
@@ -6226,6 +7494,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     else if (inLastHalf(dn)) secondHalfLoggedDays++
   }
 
+  const lookRowEventIds = new Set((input.lookRows ?? []).map((l) => l.eventId))
   const atAGlance: AtAGlance = {
     primarySymptom,
     totalSymptomIncidents,
@@ -6250,6 +7519,21 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     secondHalfLoggedDays,
     unloggedTailDays: lastLoggedDayNum === null ? windowDays : Math.max(0, endDayNum - lastLoggedDayNum),
     lastLoggedDate: lastLoggedDayNum === null ? null : dayKeyFromNumber(lastLoggedDayNum),
+    recordEdge: recordEdgeOf(
+      dedupedAll,
+      // The stored look rows (their outcome is what a page must not flatten). A look EVENT with no look row (the child has not synced, pass 3) is still a look: it joins
+      // as a day whose answer could not be read, never dropped.
+      [
+        ...(input.lookRows ?? []).map((l) => ({ localDay: l.localDay, occurredAt: l.occurredAt, outcome: l.outcome })),
+        ...input.events
+          .filter((e) => e.type === LOOK_EVENT_TYPE && !lookRowEventIds.has(e.id))
+          .map((e) => ({ localDay: null, occurredAt: e.occurredAt, outcome: null })),
+      ],
+      input.doses,
+      endDayNum,
+      input.now,
+      tz,
+    ),
   }
 
   // ── Noticed — the owner's daily looks (CUL-875 / N-6, spec §8) ───────────────
@@ -6339,7 +7623,36 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     clinicalQuestion,
     safetyFlags,
     safetyChecks,
-    weight,
+    checkOutcomes,
+    weight: {
+      ...weight,
+      // CUL-2286 — the trial sentence's change, measured over the trial's own evidence range
+      // (#10a: a number offered as evidence about the trial is measured over the trial).
+      trialChange: trialBlock
+        ? weightChangeOf(
+          storyReadings,
+          scope.detectionNowIso,
+          input.pet.dateOfBirth,
+          tz,
+          trialBlock.evidenceStartDate,
+          trialBlock.evidenceEndDate,
+        )
+        : null,
+      acrossTrialStart: trialBlock
+        ? (() => {
+          const trialStartDay = new Date(trialBlock.elapsedStartDayIndex * 86_400_000).toISOString().slice(0, 10)
+          const c = weightChangeOf(
+            storyReadings,
+            scope.detectionNowIso,
+            input.pet.dateOfBirth,
+            tz,
+            undefined,
+            trialBlock.evidenceEndDate,
+          )
+          return c && c.highBefore && c.highBefore.day < trialStartDay && c.latest.day >= trialStartDay ? c : null
+        })()
+        : null,
+    },
     atAGlance,
     symptoms,
     vomitPhenotype,
@@ -6351,20 +7664,242 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     medicationHistory,
     correlation,
     concurrentChanges,
+    windowNewFoods,
     proteinTimeline,
     provenance,
     incompletePulls: input.incompletePulls ?? [],
+    // CUL-2770 — spread only when the flag is on, so a flag-off snapshot (and every copy saved from
+    // it) is key-for-key the snapshot before PR-08.
+    ...(input.vetContacts
+      ? {
+          vetContacts: {
+            rows: vetContactRowsOf(
+              input.vetContacts,
+              input.medications.map((m) => ({ id: m.id, drugName: m.drugName, startedAt: m.startedAt, vetVisitId: m.vetVisitId ?? null })),
+              scope,
+            ),
+            complete: !(input.incompletePulls ?? []).some((t) => t === 'vet_contacts' || t === 'vet_documents' || t === 'medications'),
+          } satisfies VetContactsBlock,
+        }
+      : {}),
     incidentPhotos,
     incidentPhotosRemoved,
+    incidentPhotosLeftOut: [],
     noticed,
+    v2: {
+      chronicity: detection.chronicity.map((f) => ({
+        symptomType: f.symptomType,
+        worsening: foldedWorsening(detInput, detConfig, f.symptomType),
+        spanTier: chronicitySpanTier(f.symptomType, f.spanDays, input.pet.species, detConfig.chronicity),
+      })),
+      // A meal event whose child row has not synced (`meal: null`) is still a meal fed, with no
+      // rating anyone can read: counted here as `recordEdgeOf` counts it (adversarial pass 1 on
+      // CUL-2289, finding 5), so the unrated-meals gap line never undercounts.
+      loggedMeals: windowEvents.filter((e) => e.type === 'meal' && (e.meal === null || e.meal.foodType === 'meal')).length,
+      ratedMeals: ratedMealsInWindow.length,
+      mealNotFinishedDays: new Set(
+        unfinishedRated.map((e) => localDayKey(e.occurredAt, tz) ?? e.occurredAt.slice(0, 10)),
+      ).size,
+      firstEntryDate: firstEntryDateOf(dedupedAll, input.now, tz),
+      weeksComparable: weekComparisonMeasurable(detInput, detConfig),
+      ongoingWindowShort: scope.windowDays <= detConfig.chronicity.minSpanDays,
+      loggedDayKeys: [...loggedDayNums].sort((a, b) => a - b).map(dayKeyFromNumber),
+      intakeWeeks: intakeWeeksOf(
+        ratedMealsInWindow.filter((e) => !isFreeFedIntakeMeal(e.meal!.foodItemId ?? null, Date.parse(e.occurredAt), intakeFreeFedSpans)),
+        (iso) => eventDayNumber(iso, tz),
+        bucketIndexOfDay,
+        numBuckets,
+      ),
+      intakeWeeksBowlExcluded: ratedMealsInWindow.filter((e) =>
+        isFreeFedIntakeMeal(e.meal!.foodItemId ?? null, Date.parse(e.occurredAt), intakeFreeFedSpans),
+      ).length,
+      mealNotFinishedDayCounts: mealNotFinishedDayCountsOf(
+        ratedMealsInWindow.filter((e) => !isFreeFedIntakeMeal(e.meal!.foodItemId ?? null, Date.parse(e.occurredAt), intakeFreeFedSpans)),
+        (iso) => eventDayNumber(iso, tz),
+      ),
+      ...lastMealAboveRefusalOf(
+        ratedMealsInWindow.filter((e) => !isFreeFedIntakeMeal(e.meal!.foodItemId ?? null, Date.parse(e.occurredAt), intakeFreeFedSpans)),
+        intakeFreeFedSpans,
+        nowMs,
+      ),
+      symptomDayCounts: symptomDayCountsOf(windowEvents, (iso) => eventDayNumber(iso, tz)),
+    },
   }
+}
+
+/** CUL-2293 — the last watched rated meal out of the refusal class, by instant (parsed, C-40). */
+function lastMealAboveRefusalOf(
+  watched: ReadonlyArray<ReportEventInput>,
+  spans: ReadonlyArray<{ fromMs: number; untilMs: number }>,
+  nowMs: number,
+): Pick<ReportV2Facts, 'lastMealAboveRefusal' | 'watchedRatedMeals' | 'freeFedDownSinceLastMeal'> {
+  let best: ReportEventInput | null = null
+  for (const e of watched) {
+    const r = e.meal!.intakeRating
+    if (!isKnownIntakeRating(r) || isRefusedOrPickedRating(r)) continue
+    if (best === null || Date.parse(e.occurredAt) > Date.parse(best.occurredAt)) best = e
+  }
+  const firstRated = watched.reduce((m, e) => Math.min(m, Date.parse(e.occurredAt)), Infinity)
+  const anchorMs = best ? Date.parse(best.occurredAt) : firstRated
+  return {
+    lastMealAboveRefusal: best ? { occurredAt: best.occurredAt, rating: best.meal!.intakeRating as IntakeRating, foodLabel: mealFoodLabel(best.meal!) } : null,
+    watchedRatedMeals: watched.filter((e) => isKnownIntakeRating(e.meal!.intakeRating)).length,
+    freeFedDownSinceLastMeal: Number.isFinite(anchorMs) && spans.some((sp) => sp.untilMs > anchorMs && sp.fromMs <= nowMs),
+  }
+}
+
+/** CUL-2293 — `ReportV2Facts.mealNotFinishedDayCounts`, the same population and predicate as `intakeWeeksOf`. */
+function mealNotFinishedDayCountsOf(
+  rated: ReadonlyArray<ReportEventInput>,
+  dayOf: (iso: string) => number | null,
+): ReportV2Facts['mealNotFinishedDayCounts'] {
+  // Per day: the rated meals, those not fully eaten, and of those the ones refused outright, so the
+  // ledger can draw refusal apart from a partly eaten meal, as the lead chart's two fills do.
+  const days = new Map<string, { count: number; refused: number; rated: number }>()
+  for (const e of rated) {
+    const dn = dayOf(e.occurredAt)
+    const r = e.meal?.intakeRating ?? null
+    if (dn === null || r === null) continue
+    const k = dayKeyFromNumber(dn)
+    const d = days.get(k) ?? { count: 0, refused: 0, rated: 0 }
+    d.rated++
+    if (r !== 'all') d.count++
+    if (r === 'refused') d.refused++
+    days.set(k, d)
+  }
+  return [...days.entries()]
+    .filter(([, d]) => d.count > 0)
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([day, d]) => ({ day, ...d }))
+}
+
+/** CUL-2290 — `ReportV2Facts.intakeWeeks`, bucketed by the symptom chart's own closure. */
+function intakeWeeksOf(
+  rated: ReadonlyArray<ReportEventInput>,
+  dayOf: (iso: string) => number | null,
+  bucketOf: (dn: number) => number,
+  n: number,
+): ReportV2Facts['intakeWeeks'] {
+  const out = Array.from({ length: n }, () => ({ rated: 0, notFinished: 0, refused: 0 }))
+  for (const e of rated) {
+    const dn = dayOf(e.occurredAt)
+    const r = e.meal?.intakeRating ?? null
+    if (dn === null || r === null) continue
+    const w = out[bucketOf(dn)]
+    w.rated++
+    if (r !== 'all') w.notFinished++
+    if (r === 'refused') w.refused++
+  }
+  return out
+}
+
+/** CUL-2290 — `ReportV2Facts.symptomDayCounts`, over the window's deduped incidents. */
+function symptomDayCountsOf(
+  events: ReadonlyArray<ReportEventInput>,
+  dayOf: (iso: string) => number | null,
+): ReportV2Facts['symptomDayCounts'] {
+  const counts = new Map<string, number>()
+  for (const e of events) {
+    if (!REPORT_SYMPTOM_SET.has(e.type)) continue
+    const dn = dayOf(e.occurredAt)
+    if (dn === null) continue
+    const k = `${e.type}|${dayKeyFromNumber(dn)}`
+    counts.set(k, (counts.get(k) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([k, count]) => {
+      const [type, day] = k.split('|')
+      return { type: type as ReportSymptomType, day, count }
+    })
+    .sort((a, b) => a.day.localeCompare(b.day) || a.type.localeCompare(b.type))
 }
 
 // ── Assembly sub-helpers ──────────────────────────────────────────────────────
 
+/**
+ * Weigh-ins in time order, minus any whose parent event the event de-dup dropped, with a
+ * near-simultaneous pair (a double-tap or a sync retry, < DEDUP_WINDOW_MS apart) collapsed to
+ * its LATER row (last-write-wins): a correction 5 s later wins, a retry of the same value is
+ * idempotent, and distinct readings minutes apart are always kept (adversarial finding A5).
+ */
+function dedupeWeighIns(rows: readonly ReportWeightCheckInput[], droppedEventIds: Set<string>): ReportWeightCheckInput[] {
+  const sorted = rows.filter((r) => !droppedEventIds.has(r.eventId)).sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+  const out: ReportWeightCheckInput[] = []
+  for (const r of sorted) {
+    const prev = out[out.length - 1]
+    const prevMs = prev ? parseMs(prev.occurredAt) : null
+    const curMs = parseMs(r.occurredAt)
+    if (prev && prevMs !== null && curMs !== null && curMs - prevMs < DEDUP_WINDOW_MS) {
+      out[out.length - 1] = r
+    } else {
+      out.push(r)
+    }
+  }
+  return out
+}
+
+/**
+ * CUL-2286 (VR2-6) — the one way this file states a weight change: `weightStory()` over the
+ * readings at or before `nowIso` (a reading after a past window's end is not the window's;
+ * the lane's 10-minute future slack would otherwise let one in), optionally bounded to local
+ * days [fromDay, toDay]. The story picks both ends and the noise state; this only converts.
+ *
+ * A row with no `source` reads `home_scale`: `weight_checks.source` is NOT NULL DEFAULT
+ * 'home_scale' since migration 081, so only a pre-081 fixture can lack one, and reading it as
+ * the default is what the database itself would have stored. (The lane's own input skips such
+ * a row instead, since its finding must match Home's read exactly; the change here describes
+ * readings and raises nothing.)
+ */
+export function weightChangeOf(
+  rows: readonly ReportWeightCheckInput[],
+  nowIso: string,
+  dateOfBirth: string | null,
+  tz: string | null,
+  fromDay?: string,
+  toDay?: string,
+): WeightChangeView | null {
+  const nowMs = parseMs(nowIso)
+  if (nowMs === null) return null
+  const readings: WeightReading[] = []
+  for (const r of rows) {
+    const ms = parseMs(r.occurredAt)
+    if (ms === null || ms > nowMs) continue
+    if (fromDay !== undefined || toDay !== undefined) {
+      const d = localDayKey(r.occurredAt, tz)
+      if (d === null || (fromDay !== undefined && d < fromDay) || (toDay !== undefined && d > toDay)) continue
+    }
+    readings.push({
+      kg: r.weightKg,
+      occurredAt: r.occurredAt,
+      source: r.source ?? 'home_scale',
+      ...(r.sourceBasis !== undefined ? { sourceBasis: r.sourceBasis } : {}),
+    })
+  }
+  const story = weightStory({ readings, nowMs, dateOfBirth })
+  if (!story.latest) return null
+  const end = (p: WeightPoint): WeightChangeEnd => ({
+    kg: p.kg,
+    lbs: kgToLbsNum(p.kg),
+    day: localDayKey(p.occurredAt, tz) ?? p.occurredAt.slice(0, 10),
+    source: p.source,
+    single: !p.confirmed,
+  })
+  const latest = end(story.latest)
+  const highBefore = story.highBefore ? end(story.highBefore) : null
+  return {
+    latest,
+    highBefore,
+    deltaKg: highBefore ? Math.round((latest.kg - highBefore.kg) * 100) / 100 : null,
+    deltaLbs: highBefore ? Math.round((latest.lbs - highBefore.lbs) * 10) / 10 : null,
+    pct: highBefore ? Math.round((Math.abs(latest.kg - highBefore.kg) / highBefore.kg) * 100) : null,
+    withinNoise: story.state === 'within_noise',
+  }
+}
+
 function buildWeightSection(
   latestOverall: ReportWeightCheckInput | null,
   windowReadings: ReportWeightCheckInput[],
+  change: WeightChangeView | null,
   tz: string | null,
 ): WeightSection {
   const isEmpty = latestOverall === null
@@ -6383,8 +7918,6 @@ function buildWeightSection(
     const count = seriesLbs.length
     const latestLbs = seriesLbs[count - 1]
     const latestKg = seriesKg[count - 1]
-    const deltaLbs = count >= 2 ? Math.round((latestLbs - seriesLbs[0]) * 10) / 10 : null
-    const deltaKg = count >= 2 ? Math.round((latestKg - seriesKg[0]) * 100) / 100 : null
     trend = {
       readingCount: count,
       seriesLbs,
@@ -6393,13 +7926,10 @@ function buildWeightSection(
       latestKg,
       earliestDate: localDayKey(windowReadings[0].occurredAt, tz),
       latestDate: localDayKey(windowReadings[count - 1].occurredAt, tz),
-      deltaLbs,
-      deltaKg,
-      // Descriptive direction only — never a verdict (guardrail from lib/weight.ts / migration 024).
-      direction: deltaLbs == null ? null : deltaLbs > 0 ? 'up' : deltaLbs < 0 ? 'down' : 'flat',
     }
   }
-  return { isEmpty, latest, trend }
+  // `trialChange` needs the trial's evidence range, which is assembled later; the snapshot sets it.
+  return { isEmpty, latest, trend, change, trialChange: null, notCounted: [] }
 }
 
 /**
@@ -6610,6 +8140,44 @@ export function partitionCourseDays(rows: readonly PartitionRow[], spanStart: nu
 }
 
 /**
+ * CUL-2529 instance 5 — the partial doses of one course, each joined to the meal or treat it was
+ * logged inside (`paired_event_id`) and that meal's intake rating. Null when the course has no
+ * partial dose. Same population as `lifetimePartialDoses`; the four buckets partition it, so the
+ * render can never state more doses than there were.
+ */
+export function partialDoseVehiclesOf(
+  doses: readonly ReportDoseInput[],
+  mealIntakeOf: ReadonlyMap<string, IntakeRating | null>,
+): PartialDoseVehicles | null {
+  const partials = doses.filter((d) => d.adherence === 'partial')
+  if (partials.length === 0) return null
+  const WORST_FIRST: readonly IntakeRating[] = ['refused', 'picked', 'some', 'most', 'all']
+  const byRating = new Map<IntakeRating, number>()
+  let inMeal = 0
+  let unrated = 0
+  let pairedUnread = 0
+  let notPaired = 0
+  for (const d of partials) {
+    if (!d.pairedEventId) {
+      notPaired++
+      continue
+    }
+    if (!mealIntakeOf.has(d.pairedEventId)) {
+      pairedUnread++
+      continue
+    }
+    inMeal++
+    const r = mealIntakeOf.get(d.pairedEventId) ?? null
+    // A rating outside the five is not a reading this sentence can state: counted as unrecorded, so
+    // the buckets still partition the partial doses (adversarial pass 1, hardening).
+    if (r === null || !WORST_FIRST.includes(r)) unrated++
+    else byRating.set(r, (byRating.get(r) ?? 0) + 1)
+  }
+  const rated = WORST_FIRST.filter((r) => byRating.has(r)).map((r) => ({ rating: r, n: byRating.get(r)! }))
+  return { partial: partials.length, inMeal, rated, unrated, pairedUnread, notPaired }
+}
+
+/**
  * Page 1 + Appendix D's per-regimen medication facts (§3.8, B-117 §7).
  *
  * `attributedDoses` are the doses the ONE shared attribution pass assigned to THIS regimen —
@@ -6655,6 +8223,7 @@ function buildMedicationAdherence(
   // instant parse (B-441-safe) — and it is order-independent, so it does not care which
   // direction the row pull happened to arrive in (CUL-975 reorders every pull).
   let lifetimeDosesLogged = 0
+  let lifetimePartialDoses = 0
   let lifetimeFirstDoseDay: string | null = null
   let lifetimeLastDoseDay: string | null = null
   const lifetimeDoseDayKeys = new Set<string>()
@@ -6667,6 +8236,7 @@ function buildMedicationAdherence(
     // visible as unconfirmedDoses so the render can be honest about it.
     if (administered) {
       lifetimeDosesLogged++
+      if (d.adherence === 'partial') lifetimePartialDoses++
       const dk = localDayKey(d.occurredAt, tz)
       if (dk !== null) {
         if (lifetimeFirstDoseDay === null || dk < lifetimeFirstDoseDay) lifetimeFirstDoseDay = dk
@@ -6747,6 +8317,7 @@ function buildMedicationAdherence(
     // derivation rather than re-derived here, so page 1 and the §4.4 table cannot disagree.
     prescribedDoses: course?.plannedDoses ?? null,
     lifetimeDosesLogged,
+    lifetimePartialDoses,
     lifetimeFirstDoseDay,
     lifetimeLastDoseDay,
     lifetimeDoseDayCount: lifetimeDoseDayKeys.size,
@@ -6939,6 +8510,7 @@ function buildMedicationHistory(
       runDays: c.runDays,
       plannedDoses: c.plannedDoses,
       dosesLogged: c.dosesLogged,
+      partialDoses: c.tally.partial,
     }
   })
 
@@ -6952,6 +8524,100 @@ function buildMedicationHistory(
   }
 
   return { entries, sinceDay }
+}
+
+/**
+ * CUL-2512 — a food needs this much meal record BEFORE its first logged feeding to be called new.
+ * Without it every food on a record that starts at the window's edge reads as introduced there.
+ */
+export const NEW_FOOD_MIN_PRIOR_DAYS = 7
+
+/**
+ * CUL-2512 (QUIET) — the foods first logged inside this window. A plain meal food never became a
+ * change, so Nyx's chicken foods (first fed Oct 18, as vomiting rose) were missing from the chart's
+ * markers and from "N changes overlap this window". A mixed bowl counts by its components.
+ *
+ * "First logged" is a fact about the record this report READ, never a claim the pet had not eaten
+ * it before: an unlogged earlier feeding is always possible, so the render says so beside it.
+ */
+function buildWindowNewFoods(
+  input: ReportInput,
+  events: readonly ReportEventInput[],
+  changes: readonly ConcurrentChange[],
+  scope: ReportScope,
+  tz: string | null,
+  bucketIndexOfDay: (dn: number) => number,
+): ConcurrentChange[] {
+  const named = new Set(changes.map((c) => c.label.trim().toLowerCase()))
+  // Only the trial DIET of a trial that overlaps this window is already a change (`diet_trial`). A
+  // permitted extra, or any food of a past trial's list, is not one unless its permission opened in
+  // the window (`diet_allowed`, caught by the label check below), so it can still be new (pass 1).
+  const listed = new Set<string>()
+  for (const t of input.dietTrials) {
+    const start = dayNumber(t.startedAt.slice(0, 10))
+    const endValue = trialEndValue(t)
+    const end = endValue ? dayNumber(endValue.slice(0, 10)) : null
+    if (start === null || start > scope.endDayNum || (end !== null && end < scope.startDayNum)) continue
+    if (t.foodItemId) listed.add(t.foodItemId)
+    for (const f of t.allowedFoods ?? []) if (f.foodItemId && f.role === 'primary_diet') listed.add(f.foodItemId)
+  }
+  // A free-fed bowl is already its own change (`free_fed`); a meal-fed arrangement is not, so its
+  // food can still be new.
+  for (const a of input.feedingArrangements ?? []) if (a.method === 'free_choice') listed.add(a.foodItemId)
+  let firstMealDn: number | null = null
+  const foods = new Map<string, { label: string; firstDn: number; windowDays: Set<number> }>()
+  for (const e of events) {
+    if (e.type !== 'meal' || !e.meal) continue
+    const dn = eventDayNumber(e.occurredAt, tz)
+    if (dn === null) continue
+    if (firstMealDn === null || dn < firstMealDn) firstMealDn = dn
+    const parts: Array<{ id: string | null; label: string | null }> = e.meal.bowl
+      ? e.meal.bowl.components.map((c) => ({
+          // Keyed and labelled as a plain meal of the same food is, so a food fed alone and in a
+          // bowl is one food (the real-record run listed Applaws twice).
+          id: c.foodItemId,
+          label: mealFoodLabel({ brand: c.brand, productName: c.productName, format: c.format }) ?? c.snapshotLabel,
+        }))
+      : [
+          {
+            id: e.meal.foodItemId,
+            label: mealFoodLabel(e.meal),
+          },
+        ]
+    for (const p of parts) {
+      if (!p.label) continue
+      // One key for a food fed alone or in a bowl: its id, else its label (pass 1: a food with no id
+      // was keyed two ways and listed twice).
+      const key = p.id ?? `label:${p.label.trim().toLowerCase()}`
+      const f = foods.get(key)
+      const inWin = dn >= scope.startDayNum && dn <= scope.endDayNum
+      if (!f) {
+        if (p.id && listed.has(p.id)) continue
+        foods.set(key, { label: p.label, firstDn: dn, windowDays: new Set(inWin ? [dn] : []) })
+      } else {
+        if (dn < f.firstDn) f.firstDn = dn
+        if (inWin) f.windowDays.add(dn)
+      }
+    }
+  }
+  const out: ConcurrentChange[] = []
+  for (const f of foods.values()) {
+    if (f.firstDn < scope.startDayNum || f.firstDn > scope.endDayNum) continue
+    if (firstMealDn === null || f.firstDn - firstMealDn < NEW_FOOD_MIN_PRIOR_DAYS) continue
+    if (named.has(f.label.trim().toLowerCase())) continue
+    out.push({
+      kind: 'new_food',
+      label: f.label,
+      fedDays: f.windowDays.size,
+      startDate: dayKeyFromNumber(f.firstDn),
+      bucketIndex: bucketIndexOfDay(f.firstDn),
+      ongoing: false,
+      endInWindow: null,
+      endBucketIndex: null,
+      endIsDeclared: false,
+    })
+  }
+  return out.sort((a, b) => (a.startDate! < b.startDate! ? -1 : a.startDate! > b.startDate! ? 1 : a.label.localeCompare(b.label)))
 }
 
 /**
@@ -7014,6 +8680,8 @@ function buildConcurrentChanges(
      * the A1 finding says must never be dropped.
      */
     onlyInWindowTransition = false,
+    /** CUL-2509 — a medication row's provenance, written onto the change. */
+    provenance?: { adHoc: boolean; itemId: string | null },
   ) => {
     // A NULL startDate = a standing arrangement whose start was never recorded (a free-fed bowl
     // "always down"). Treat it as active from before the window (spanStart -Infinity) so it is
@@ -7043,6 +8711,7 @@ function buildConcurrentChanges(
       // only set strictly before `endDayNum` — so this is a real index, never a clamp artefact.
       endBucketIndex: endInWindow !== null ? bucketIndexOfDay(activeEndDn as number) : null,
       endIsDeclared,
+      ...(provenance ?? {}),
     })
   }
   for (const t of input.dietTrials) {
@@ -7086,7 +8755,10 @@ function buildConcurrentChanges(
   }
   for (const m of input.medications) {
     // A regimen's `ended_at` is an owner action (the End tap), so its end is declared.
-    consider(m.isPrescription === false ? 'supplement' : 'medication', m.drugName, m.startedAt, m.endedAt, true)
+    consider(m.isPrescription === false ? 'supplement' : 'medication', m.drugName, m.startedAt, m.endedAt, true, false, {
+      adHoc: false,
+      itemId: m.medicationItemId,
+    })
   }
   for (const u of unlinkedMedications) {
     // `lastDate` is the last dose IN WINDOW, so an ongoing ad-hoc course reads as
@@ -7101,7 +8773,10 @@ function buildConcurrentChanges(
     // `med start` on the window's first day and the prose says "started" — a window-boundary
     // artefact wearing an exposure verb, and the mirror of the endpoint above. It is pre-existing
     // and fixing it changes the START lane on every existing report, so it is its own change.
-    consider(u.isSupplement ? 'supplement' : 'medication', u.drugName, u.firstDate, u.lastDate, false)
+    consider(u.isSupplement ? 'supplement' : 'medication', u.drugName, u.firstDate, u.lastDate, false, false, {
+      adHoc: true,
+      itemId: u.itemId,
+    })
   }
   for (const a of input.feedingArrangements) {
     // A free-fed arrangement's `activeFrom` is WHEN THE OWNER FIRST LOGGED THE FOOD in the app,
@@ -7125,5 +8800,18 @@ function buildConcurrentChanges(
   return out
 }
 
-
-
+/**
+ * The one intake finding the report carries, chosen by TRIGGER order (`INTAKE_TRIGGER_RANK`), never
+ * the ranker's. CUL-2593 lifted a cat's all-refused card (the call today) above refused_normal_food
+ * on the Signal, but the report's intake detail has no all-refused branch: taking the ranker's first
+ * card turned "refused a food it normally eats (the food)" into "below this pet's baseline for 1
+ * consecutive day" (adversarial pass 2, QUIET). Ties keep the earlier card, so the report's flag is
+ * exactly the one it carried before the lift.
+ */
+export function reportIntakeOf(
+  current: IntakeDeclineFinding | null,
+  next: IntakeDeclineFinding,
+): IntakeDeclineFinding {
+  if (!current) return next
+  return INTAKE_TRIGGER_RANK[next.trigger] < INTAKE_TRIGGER_RANK[current.trigger] ? next : current
+}

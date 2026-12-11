@@ -45,6 +45,11 @@ jest.mock('./db', () => ({
   },
 }));
 
+// CUL-1105: the writer arms a Signal rebuild per pet whose settled read moved the copy.
+// Counted here; lib/signal.ts loads the network client and the sync fabric.
+const mockRegen = jest.fn();
+jest.mock('./signal', () => ({ triggerSignalRegenDebounced: (petId: string) => mockRegen(petId) }));
+
 // ── A fake PostgREST over `event_ai_analysis` ─────────────────────────────────
 // It honours the calls a pull can make (select with an exact head count, gte, gt, eq,
 // the keyset `or`, order, limit, range, maybeSingle), compares instants to the
@@ -67,6 +72,11 @@ interface ServerRow {
   engine_flags?: unknown;
   model_id?: string | null;
   prompt_hash?: string | null;
+  contextual_flags?: unknown;
+  visual_flags?: unknown;
+  blood_present?: unknown;
+  stool_blood_present?: unknown;
+  foreign_material_present?: unknown;
 }
 interface Query {
   cols: string;
@@ -197,6 +207,7 @@ import { BASE_SCHEMA_SQL } from './localSchema';
 import { HYDRATE_WATERMARK_OVERLAP_MS } from './hydration';
 import {
   READ_COPY_COLUMNS,
+  READ_COPY_REASON_COLUMNS,
   READ_COPY_PAGE,
   READ_COPY_PULL_BUDGET_MS,
   READ_COPY_WATERMARK_KEY,
@@ -206,9 +217,11 @@ import {
   pullReadCopyFor,
   readCopies,
   readPetSeamReads,
+  readNearBuild,
   writeCopies,
 } from './readCopy';
 import { newSinceLineOf } from './ruleSeam';
+import { usePetStore } from '../store/petStore';
 
 const never = () => false;
 
@@ -260,8 +273,12 @@ beforeEach(() => {
   mockQueries.length = 0;
 });
 
-// Seven columns until EN-3 (CUL-1133) added the tier; the name stays so the history reads.
-const SEVEN = ['event_id', 'status', 'recommendation', 'updated_at', 'photo_set_key', 'rule_version', 'engine_flags', 'tier'];
+// Seven columns until EN-3 (CUL-1133) added the tier and CUL-2678 the five reasons; the name
+// stays so the history reads.
+const SEVEN = [
+  'event_id', 'status', 'recommendation', 'updated_at', 'photo_set_key', 'rule_version', 'engine_flags', 'tier',
+  'contextual_flags', 'visual_flags', 'blood_present', 'stool_blood_present', 'foreign_material_present',
+];
 
 describe('what the phone keeps: seven columns, never the words, the hide or the payload stamps', () => {
   it('the real DDL builds exactly the seven columns', () => {
@@ -294,6 +311,11 @@ describe('what the phone keeps: seven columns, never the words, the hide or the 
         rule_version: null,
         engine_flags: null,
         tier: null,
+        contextual_flags: null,
+        visual_flags: null,
+        blood_present: null,
+        stool_blood_present: null,
+        foreign_material_present: null,
       },
     ]);
   });
@@ -949,7 +971,9 @@ describe('the tier (EN-3, CUL-1133)', () => {
   });
 
   it('the watermark key moved, so every phone re-pulls once and gains the tier', () => {
-    expect(READ_COPY_WATERMARK_KEY).toBe('event_ai_verdicts:v3');
+    // `:v3` gained the tier; CUL-2678's `:v4` re-pulls once more for the reasons.
+    expect(READ_COPY_WATERMARK_KEY).not.toBe('event_ai_verdicts:v2');
+    expect(READ_COPY_WATERMARK_KEY).toBe('event_ai_verdicts:v4');
   });
 });
 
@@ -984,5 +1008,313 @@ describe('readPetSeamReads — the pet\'s reads for EN-3\'s "New since" line (CU
     expect(newSinceLineOf('later', reads, '2026-10-20', 'Nyx')).toBeNull();
     // Milo has only new-rule reads: nothing to keep its words, so no line.
     expect(newSinceLineOf('other', await readPetSeamReads('milo'), '2026-10-20', 'Milo')).toBeNull();
+  });
+});
+
+// ── CUL-2678: the read's reasons, and the record's cat check ───────────────────────────────────
+describe('the reasons (CUL-2678): the copy keeps what a chip needs to pick the record’s words', () => {
+  const EN3 = ['engines_v3_en3'];
+  const reasonsOf = (id: string) =>
+    mockDb
+      .prepare('SELECT contextual_flags, visual_flags, blood_present, stool_blood_present, foreign_material_present FROM event_ai_verdicts WHERE event_id = ?')
+      .get(id);
+  const callToday = (id: string, over: Partial<ServerRow> = {}) => ({
+    ...stamped(id, '2026-09-30T10:00:00+00:00', { recommendation: 'worth_a_call', engine_flags: EN3 }),
+    tier: 'call_today',
+    contextual_flags: ['repeated_vomiting'],
+    visual_flags: [],
+    blood_present: 'none_visible',
+    foreign_material_present: 'no',
+    ...over,
+  });
+
+  it('a server row lands with its two flag arrays as JSON and its three signs as text', async () => {
+    await writeCopies(mockAdapter, [callToday('a', { visual_flags: ['blood'], blood_present: 'fresh_red' })], never);
+    expect(reasonsOf('a')).toEqual({
+      contextual_flags: '["repeated_vomiting"]',
+      visual_flags: '["blood"]',
+      blood_present: 'fresh_red',
+      stool_blood_present: null,
+      foreign_material_present: 'no',
+    });
+  });
+
+  it('an unreadable array or member is a flag no build knows (the floor on every tier); only an absent one is NULL', async () => {
+    await writeCopies(mockAdapter, [callToday('a', { contextual_flags: 'repeated_vomiting', visual_flags: ['Blood!', 'blood'] })], never);
+    expect(reasonsOf('a')).toMatchObject({ contextual_flags: '["?"]', visual_flags: '["?","blood"]' });
+    await writeCopies(mockAdapter, [callToday('b', { contextual_flags: null, visual_flags: Array.from({ length: 33 }, () => 'blood') })], never);
+    expect(reasonsOf('b')).toMatchObject({ contextual_flags: null, visual_flags: '["?"]' });
+  });
+
+  it('the same version fills reasons a row pulled before this build lacks, once', async () => {
+    const before = { ...callToday('a') } as Record<string, unknown>;
+    for (const k of ['contextual_flags', 'visual_flags', 'blood_present', 'stool_blood_present', 'foreign_material_present']) delete before[k];
+    await writeCopies(mockAdapter, [before as Partial<ServerRow>], never);
+    expect(reasonsOf('a')).toMatchObject({ contextual_flags: null, visual_flags: null });
+    expect(await writeCopies(mockAdapter, [callToday('a')], never)).toBe(1);
+    expect(reasonsOf('a')).toMatchObject({ contextual_flags: '["repeated_vomiting"]', visual_flags: '[]' });
+    expect(await writeCopies(mockAdapter, [callToday('a')], never)).toBe(0);
+  });
+
+  it('the pull asks for the five reasons, and never for the words', () => {
+    for (const c of READ_COPY_REASON_COLUMNS) expect(READ_COPY_COLUMNS).toContain(c);
+    expect(READ_COPY_COLUMNS).not.toMatch(/read_text|dismissed_at|ai_raw_payload|edited_at/);
+  });
+
+  describe('the cat check on a call today (the record’s `catNoGoodMeal24hOf`, read where the copy is)', () => {
+    // `Date.now()` is pinned to 2026-09-25T09:30Z above.
+    const NOW = Date.parse('2026-09-25T09:30:00Z');
+    const iso = (hoursAgo: number) => new Date(NOW - hoursAgo * 3_600_000).toISOString();
+    let mealN = 0;
+    const event = (id: string, petId: string) =>
+      mockDb.prepare("INSERT INTO events (id, pet_id, event_type, occurred_at) VALUES (?, ?, 'vomit', ?)").run(id, petId, iso(1));
+    const meal = (petId: string, hoursAgo: number, rating: string, foodItemId: string | null = 'kibble') => {
+      const id = `meal-${(mealN += 1)}`;
+      mockDb.prepare("INSERT INTO events (id, pet_id, event_type, occurred_at) VALUES (?, ?, 'meal', ?)").run(id, petId, iso(hoursAgo));
+      mockDb.prepare('INSERT INTO meals (id, event_id, pet_id, food_item_id, intake_rating) VALUES (?, ?, ?, ?, ?)').run(`m-${id}`, id, petId, foodItemId, rating);
+    };
+    const pets = (list: { id: string; species: 'cat' | 'dog' | 'other' }[]) =>
+      usePetStore.setState({ pets: list.map((p) => ({ ...p, name: p.id })) } as never);
+
+    beforeEach(() => {
+      mockDb.exec('ALTER TABLE meals ADD COLUMN intake_rating TEXT');
+      pets([]);
+    });
+
+    it('a cat 37 hours past her last Most or All meal meets it; a cat who ate well this morning does not', async () => {
+      pets([{ id: 'kiki', species: 'cat' }, { id: 'momo', species: 'cat' }]);
+      event('k', 'kiki');
+      event('m', 'momo');
+      meal('kiki', 37, 'all');
+      for (const h of [26, 12, 2]) meal('kiki', h, 'some');
+      meal('momo', 3, 'most');
+      await writeCopies(mockAdapter, [callToday('k'), callToday('m')], never);
+      const got = await readCopies(['k', 'm']);
+      expect(got.get('k')?.catNoGoodMeal24h).toBe(true);
+      expect(got.get('m')?.catNoGoodMeal24h).toBe(false);
+    });
+
+    it('a dog and an `other` get no check; a pet the store does not know is checked as a cat; an event the phone lacks counts as met', async () => {
+      pets([{ id: 'rex', species: 'dog' }, { id: 'pip', species: 'other' }]);
+      event('r', 'rex');
+      event('p', 'pip');
+      event('u', 'unknown-pet');
+      event('u2', 'unknown-rater');
+      // The record's own rule: a species it cannot see is a cat's, read from the pet's meals.
+      for (const h of [30, 20, 6]) meal('unknown-rater', h, 'little');
+      await writeCopies(mockAdapter, [callToday('r'), callToday('p'), callToday('u'), callToday('u2'), callToday('gone')], never);
+      const got = await readCopies(['r', 'p', 'u', 'u2', 'gone']);
+      expect(got.get('r')?.catNoGoodMeal24h).toBeUndefined();
+      expect(got.get('p')?.catNoGoodMeal24h).toBeUndefined();
+      // No rated meal this week: not an owner who rates meals, so D3 cannot be met (the record's
+      // `intakeFlagAt`, the same answer).
+      expect(got.get('u')?.catNoGoodMeal24h).toBe(false);
+      expect(got.get('u2')?.catNoGoodMeal24h).toBe(true);
+      expect(got.get('gone')?.catNoGoodMeal24h).toBe(true);
+    });
+
+    it('a shared free-fed bowl or a mixed bowl rated All is not her eating (stricter than the record: louder, never quieter)', async () => {
+      pets([{ id: 'kiki', species: 'cat' }, { id: 'momo', species: 'cat' }]);
+      event('k', 'kiki');
+      event('m', 'momo');
+      mockDb
+        .prepare("INSERT INTO feeding_arrangements (id, pet_id, food_item_id, method, active_from, created_at) VALUES ('fa1', 'kiki', 'bowl-food', 'free_choice', '2026-08-01', ?)")
+        .run(iso(24 * 60));
+      meal('kiki', 37, 'all');
+      meal('kiki', 3, 'all', 'bowl-food');
+      meal('momo', 37, 'all');
+      meal('momo', 3, 'all', null);
+      await writeCopies(mockAdapter, [callToday('k'), callToday('m')], never);
+      const got = await readCopies(['k', 'm']);
+      expect(got.get('k')?.catNoGoodMeal24h).toBe(true);
+      expect(got.get('m')?.catNoGoodMeal24h).toBe(true);
+    });
+
+    it('only a call today is checked', async () => {
+      pets([{ id: 'kiki', species: 'cat' }]);
+      event('e', 'kiki');
+      await writeCopies(mockAdapter, [{ ...callToday('e'), tier: 'call_now' }], never);
+      expect((await readCopies(['e'])).get('e')?.catNoGoodMeal24h).toBeUndefined();
+    });
+
+    it('a meal read that fails keeps the floor', async () => {
+      pets([{ id: 'kiki', species: 'cat' }]);
+      event('k', 'kiki');
+      await writeCopies(mockAdapter, [callToday('k')], never);
+      mockDb.exec('DROP TABLE meals');
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      expect((await readCopies(['k'])).get('k')?.catNoGoodMeal24h).toBe(true);
+      warn.mockRestore();
+    });
+  });
+});
+
+// ── CUL-1105: a read near the Signal's build ─────────────────────────────────────────────
+// Home asks with its Signal row's `generated_at`. The copy holds the server's `+00:00`
+// spelling; the Signal row can carry the `.000Z` one. Same instant, different text (C-40):
+// the test pins both halves so a text compare cannot pass it.
+describe("readNearBuild — a read the pet's Signal may not have seen (CUL-1105)", () => {
+  function event(id: string, petId: string, deletedAt: string | null = null) {
+    mockDb
+      .prepare('INSERT INTO events (id, pet_id, event_type, occurred_at, deleted_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, petId, 'vomit', '2026-11-11T02:00:00.000Z', deletedAt);
+  }
+  const verdict = (eventId: string, updatedAt: string, status = 'completed') =>
+    mockDb
+      .prepare('INSERT INTO event_ai_verdicts (event_id, status, recommendation, updated_at) VALUES (?, ?, ?, ?)')
+      .run(eventId, status, 'worth_a_call', updatedAt);
+  const BUILT = '2026-11-11T02:00:05.000Z';
+  const MARGIN = 120_000;
+
+  it('a read after the build is after it; one well before the margin is nothing', async () => {
+    event('ev', 'nyx');
+    verdict('ev', '2026-11-11T02:00:40+00:00');
+    expect(await readNearBuild('nyx', BUILT, MARGIN)).toEqual({ updatedAt: '2026-11-11T02:00:40+00:00', afterBuild: true });
+    expect(await readNearBuild('nyx', '2026-11-11T02:10:00.000Z', MARGIN)).toBeNull();
+  });
+
+  it('a read written during the rebuild (before generated_at, inside the margin) is reported, not after', async () => {
+    event('ev', 'nyx');
+    verdict('ev', '2026-11-11T02:00:09+00:00');
+    expect(await readNearBuild('nyx', '2026-11-11T02:00:12.000Z', MARGIN)).toEqual({
+      updatedAt: '2026-11-11T02:00:09+00:00',
+      afterBuild: false,
+    });
+  });
+
+  it('prefers a read after the build over a newer-looking one inside the margin, then the newest', async () => {
+    event('a', 'nyx');
+    event('b', 'nyx');
+    event('c', 'nyx');
+    verdict('a', '2026-11-11T02:00:01+00:00');
+    verdict('b', '2026-11-11T02:00:30+00:00');
+    verdict('c', '2026-11-11T02:00:50+00:00');
+    expect(await readNearBuild('nyx', BUILT, MARGIN)).toEqual({ updatedAt: '2026-11-11T02:00:50+00:00', afterBuild: true });
+  });
+
+  it('the same instant in the other spelling is after (a tie rebuilds), though as text it sorts earlier', async () => {
+    event('ev', 'nyx');
+    verdict('ev', '2026-11-11T02:00:05+00:00');
+    // The trap: '+' sorts before '.', so a text >= would call this read older than the Signal.
+    expect('2026-11-11T02:00:05+00:00' >= BUILT).toBe(false);
+    expect(Date.parse('2026-11-11T02:00:05+00:00')).toBe(Date.parse(BUILT));
+    expect((await readNearBuild('nyx', BUILT, MARGIN))?.afterBuild).toBe(true);
+  });
+
+  it("only this pet's live events, and never a read still pending", async () => {
+    event('mine-pending', 'nyx');
+    event('mine-deleted', 'nyx', '2026-11-11T03:00:00.000Z');
+    event('milo-ev', 'milo');
+    verdict('mine-pending', '2026-11-11T02:00:40+00:00', 'pending');
+    verdict('mine-deleted', '2026-11-11T02:00:40+00:00');
+    verdict('milo-ev', '2026-11-11T02:00:40+00:00');
+    expect(await readNearBuild('nyx', BUILT, MARGIN)).toBeNull();
+    expect(await readNearBuild('milo', BUILT, MARGIN)).not.toBeNull();
+  });
+
+  // CUL-2844: a build slower than the margin. generate-signal stamps the row with the instant it
+  // took before its first read; a read landing early in the build is after that stamp. The old
+  // end-of-build stamp put the same read more than the margin before it, and Home never rebuilt.
+  it('a read landing early in a build slower than LANDED_READ_RACE_MS is after the start stamp (CUL-2844)', async () => {
+    const { LANDED_READ_RACE_MS } = jest.requireActual('./signal') as typeof import('./signal');
+    const startMs = Date.parse('2026-11-11T02:00:00.000Z');
+    const buildMs = LANDED_READ_RACE_MS + 180_000;
+    const landedMs = startMs + 30_000;
+    event('ev', 'nyx');
+    verdict('ev', new Date(landedMs).toISOString().replace('.000Z', '+00:00'));
+    const startStamp = new Date(startMs).toISOString();
+    expect(await readNearBuild('nyx', startStamp, LANDED_READ_RACE_MS)).toEqual({
+      updatedAt: '2026-11-11T02:00:30+00:00',
+      afterBuild: true,
+    });
+    // The stamp it replaced: the end of the build, which this read sat out of reach of.
+    expect(buildMs - (landedMs - startMs)).toBeGreaterThan(LANDED_READ_RACE_MS);
+    expect(await readNearBuild('nyx', new Date(startMs + buildMs).toISOString(), LANDED_READ_RACE_MS)).toBeNull();
+  });
+
+  it('an instant it cannot parse reads as after (the loud side)', async () => {
+    event('ev', 'nyx');
+    verdict('ev', '2026-11-11T01:00:00+00:00');
+    expect((await readNearBuild('nyx', 'not a time', MARGIN))?.afterBuild).toBe(true);
+  });
+});
+
+// ── CUL-1105: the writer rebuilds the Signal of every pet whose settled read moved ──────
+// The adversarial pass's break 1: the owner logs at 2am and locks the phone, the app is
+// killed overnight, and the read reaches this phone only on the next morning's sync pull,
+// after Home's own check ran against a copy that did not hold it yet. The pull itself must
+// arm the rebuild, for the event's pet, keyed on the copy moving (never on a timestamp,
+// so a read written while a rebuild was running is caught too: break 2).
+describe('writeCopies — a settled read that moved the copy rebuilds its pet’s Signal (CUL-1105)', () => {
+  function event(id: string, petId: string) {
+    mockDb
+      .prepare('INSERT INTO events (id, pet_id, event_type, occurred_at) VALUES (?, ?, ?, ?)')
+      .run(id, petId, 'vomit', '2026-11-11T02:00:00.000Z');
+  }
+  beforeEach(() => mockRegen.mockReset());
+
+  it('Home checked first (nothing on the phone), then the pull lands the read: the pull rebuilds', async () => {
+    event('ev', 'nyx');
+    // Home's check, against a copy that does not hold the read yet.
+    expect(await readNearBuild('nyx', '2026-11-11T02:00:05.000Z', 120_000)).toBeNull();
+    mockServer = [row('ev', '2026-11-11T02:00:40+00:00', 'worth_a_call')];
+    await pullReadCopies(mockAdapter, never);
+    expect(mockRegen).toHaveBeenCalledTimes(1);
+    expect(mockRegen).toHaveBeenCalledWith('nyx');
+  });
+
+  it('a read written while a rebuild ran (older than its generated_at) still rebuilds when it moves the copy', async () => {
+    event('ev', 'nyx');
+    // updated_at 02:00:09, a rebuild stamped at 02:00:12: the read sorts before the row…
+    mockServer = [row('ev', '2026-11-11T02:00:09+00:00', 'worth_a_call')];
+    await pullReadCopies(mockAdapter, never);
+    expect((await readNearBuild('nyx', '2026-11-11T02:00:12.000Z', 120_000))?.afterBuild).toBe(false);
+    // …and the writer armed the rebuild on the move itself.
+    expect(mockRegen).toHaveBeenCalledWith('nyx');
+  });
+
+  it('one rebuild per pet, each for its own pet', async () => {
+    event('a1', 'nyx');
+    event('a2', 'nyx');
+    event('b1', 'milo');
+    await writeCopies(
+      mockAdapter,
+      [row('a1', '2026-11-11T02:00:40+00:00'), row('a2', '2026-11-11T02:00:41+00:00'), row('b1', '2026-11-11T02:00:42+00:00')],
+      never,
+    );
+    expect(mockRegen.mock.calls.map((c) => c[0]).sort()).toEqual(['milo', 'nyx']);
+  });
+
+  it('a pending row, a rewrite that moved nothing, and an event with no local row arm nothing', async () => {
+    event('ev', 'nyx');
+    await writeCopies(mockAdapter, [row('ev', '2026-11-11T02:00:10+00:00', null, 'pending')], never);
+    expect(mockRegen).not.toHaveBeenCalled();
+    await writeCopies(mockAdapter, [row('ev', '2026-11-11T02:00:40+00:00')], never);
+    expect(mockRegen).toHaveBeenCalledTimes(1);
+    mockRegen.mockReset();
+    // The same version again: the last-write-wins rule refuses it, the copy does not move.
+    await writeCopies(mockAdapter, [row('ev', '2026-11-11T02:00:40+00:00')], never);
+    // A verdict whose event this phone does not hold: no pet to name, never a guess.
+    await writeCopies(mockAdapter, [row('orphan', '2026-11-11T02:00:50+00:00')], never);
+    expect(mockRegen).not.toHaveBeenCalled();
+  });
+
+  it('a sign-out during the write arms nothing (CUL-642’s class)', async () => {
+    event('ev', 'nyx');
+    let signedOut = false;
+    const stale = () => signedOut;
+    const original = mockAdapter.getAllAsync;
+    // The sign-out lands while the pet lookup is out.
+    mockAdapter.getAllAsync = (async (sql: string, params: unknown[] = []) => {
+      const out = await original(sql, params);
+      if (/SELECT DISTINCT pet_id FROM events/.test(sql)) signedOut = true;
+      return out;
+    }) as typeof original;
+    try {
+      await writeCopies(mockAdapter, [row('ev', '2026-11-11T02:00:40+00:00')], stale);
+    } finally {
+      mockAdapter.getAllAsync = original;
+    }
+    expect(mockRegen).not.toHaveBeenCalled();
   });
 });

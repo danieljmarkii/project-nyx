@@ -269,3 +269,140 @@ export function refreshedNowPoint(
 ): Date {
   return source === 'now' ? now : point;
 }
+
+// ── A window that landed while the editor was open (CUL-2199) ────────────────
+//
+// The editor reads the row's confidence once, at mount, and draws its time control
+// from that read. A sync can land a window on the row while the screen is open (on
+// a cough or sneeze, only from an older build; on any other leaf, from any device).
+// The screen keeps showing what it read, so the plain point picker, or a found panel
+// seeded from older bounds, is still the control on screen. Saving then writes the
+// point the screen holds while the untouched confidence keeps the REMOTE bounds
+// (B-448's touched-only rule), and nothing rejects a point outside its own window:
+// migration 012's CHECKs order the bounds against each other, never against the
+// point. Detector ⑦ reads the point with the confidence and never the bounds, so the
+// drift moves its span and onset, either way.
+//
+// The save re-reads the row and asks this. True means the write would leave the
+// point outside the window the row will keep, so the screen refuses it and redraws
+// the control from the fresh row instead. It is narrow on purpose:
+//   · an owner who touched the control restates the bounds from the form (B-448),
+//     so the window the row keeps is the one the point was derived from;
+//   · a point the ROW already holds is not this screen's to judge (a legacy row
+//     whose point already sat outside its window must still save its notes). The
+//     comparison is against the row's CURRENT point, never the one the screen opened
+//     with: a sync that moves the window moves the point to its latest edge, and an
+//     untouched save would otherwise write the stale opening point back over it
+//     (the adversarial pass on fec6dce broke the first cut exactly there);
+//   · an open window is bounded on one side only.
+export function pointLeavesStoredWindow(input: {
+  ownerAsserted: boolean;
+  stored: {
+    confidence: 'witnessed' | 'estimated' | 'window' | null;
+    earliest: string | null;
+    latest: string | null;
+    /** The row's current occurred_at. Unknown reads as moved: the check runs. */
+    occurredAt?: string | null;
+  };
+  /** The occurred_at this save would write. */
+  point: Date;
+}): boolean {
+  const { ownerAsserted, stored, point } = input;
+  if (ownerAsserted || stored.confidence !== 'window') return false;
+  const t = point.getTime();
+  // Instants, never strings: a synced row holds PostgREST's `+00:00` spelling.
+  if (stored.occurredAt && Date.parse(stored.occurredAt) === t) return false;
+  // A bound that will not parse cannot vouch for the point, so it refuses: NaN
+  // compares false both ways and would otherwise let any point through.
+  const e = stored.earliest ? Date.parse(stored.earliest) : null;
+  const l = stored.latest ? Date.parse(stored.latest) : null;
+  if (Number.isNaN(e) || Number.isNaN(l)) return true;
+  if (e !== null && t < e) return true;
+  if (l !== null && t > l) return true;
+  return false;
+}
+
+// ── The time a save writes, and the write that cannot be raced (CUL-2772) ─────
+//
+// Two rules, both ruled by the PM on 2026-11-15.
+//
+// 1. AN UNTOUCHED, UNMOVED TIME IS NOT RESTATED. B-448 already says an edit that
+//    is not about the time leaves the confidence as stored. The point was the
+//    holdout: the screen wrote the point it loaded at mount on every save, so a
+//    note edit carried a stale time over whatever a sync had put on the row since.
+//    Two shapes of that were found on the adversarial pass of CUL-2199's fix: a
+//    window replaced by another window (the save put the old latest edge back
+//    inside the new one), and a window re-graded to witnessed (the save put the
+//    old window's edge under a claim that someone saw it). Sync itself stays
+//    last-write-wins by row; this is the editor declining to restate a field the
+//    owner did not touch. The row's own string goes back verbatim, with its own
+//    provenance, so the write changes neither.
+//
+// 2. THE CHECK AND THE WRITE ARE ONE STATEMENT. The save reads the row, judges it
+//    in JS (`pointLeavesStoredWindow`, the rule above), then writes. A hydrate
+//    upsert already queued on the connection can land between the read and the
+//    write, with the floor flag on or off. So the save hands `updateEvent` the
+//    time fields it just judged (`ifTimeStill`), the UPDATE changes zero rows if
+//    any of them moved, and that comes back as `EventTimeMovedError`. The screen
+//    re-reads and re-judges once, then refuses. The rule stays in one place, in
+//    JS; the SQL only says "the row I judged is the row I am writing".
+//
+// The class lives here, not in lib/db.ts, because the edit screen's tests mock
+// that module whole and an `instanceof` against a mocked export would throw.
+export class EventTimeMovedError extends Error {
+  constructor(eventId: string) {
+    super(`updateEvent: the time fields of event ${eventId} changed since they were read`);
+    this.name = 'EventTimeMovedError';
+  }
+}
+
+/** The row's time fields as a save last read them (`getEventTimeFields`). */
+export interface EventTimeSnapshot {
+  occurredAt: string;
+  confidence: 'witnessed' | 'estimated' | 'window' | null;
+  earliest: string | null;
+  latest: string | null;
+}
+
+export interface TimeWrite {
+  /** The `occurred_at` to write. */
+  occurredAt: string;
+  source: 'manual' | 'exif' | 'now';
+  /** False when the save hands the row its own time back. Nothing downstream may
+   *  treat an unrestated time as a moved one (the look's day key, the Signal). */
+  restated: boolean;
+  /** The snapshot the write must still match; null when the save restates the
+   *  whole claim from the form, or the row could not be read. */
+  guard: EventTimeSnapshot | null;
+}
+
+export function timeWriteForEdit(input: {
+  /** The owner touched a control that claims something about the time (B-448). */
+  ownerAsserted: boolean;
+  /** The owner changed the plain point picker's value this session. */
+  pointMoved: boolean;
+  form: { occurredAt: Date; source: 'manual' | 'exif' | 'now' };
+  stored: {
+    confidence: 'witnessed' | 'estimated' | 'window' | null;
+    earliest: string | null;
+    latest: string | null;
+    occurredAt?: string | null;
+    source?: 'manual' | 'exif' | 'now' | null;
+  };
+}): TimeWrite {
+  const { ownerAsserted, pointMoved, form, stored } = input;
+  // A point that will not parse is not one to hand back: the form's wins, as before.
+  const rowPoint =
+    stored.occurredAt && !Number.isNaN(Date.parse(stored.occurredAt)) ? stored.occurredAt : null;
+  // An asserted save restates confidence, bounds and point together from the form,
+  // so there is no stored claim left for the point to disagree with: it is the last
+  // write and it wins whole. A row that could not be read has nothing to compare.
+  const guard: EventTimeSnapshot | null =
+    ownerAsserted || rowPoint === null
+      ? null
+      : { occurredAt: rowPoint, confidence: stored.confidence, earliest: stored.earliest, latest: stored.latest };
+  if (!ownerAsserted && !pointMoved && rowPoint !== null) {
+    return { occurredAt: rowPoint, source: stored.source ?? form.source, restated: false, guard };
+  }
+  return { occurredAt: form.occurredAt.toISOString(), source: form.source, restated: true, guard };
+}

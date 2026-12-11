@@ -27,9 +27,81 @@ jest.mock('./sync', () => ({ syncPendingEvents: jest.fn(), syncPendingMeals: jes
 // getDeviceTimezone (B-443) rides the request; pin it to a fixed zone so the body assertion is
 // deterministic under any runner clock (the non-UTC CI job runs jest in Kiritimati/Chatham/Honolulu).
 jest.mock('./profile', () => ({ getDeviceTimezone: jest.fn(() => 'America/Chicago') }));
+let mockVisitSummaryOn = true;
+jest.mock('../hooks/useAppConfig', () => ({ allowlistFlagNow: (key: string) => key === 'visit_summary' && mockVisitSummaryOn }));
 
 const mockedInvoke = supabase.functions.invoke as jest.Mock;
 const mockedGetDb = getDb as jest.Mock;
+
+describe('parseAskResponse — the visit block (CUL-3033)', () => {
+  const quote = { visitedOn: '2026-09-16', visitedLabel: 'Sep 16', kind: 'call', quote: 'Call if she coughs.', pointer: { source: 'notes', visit_id: 'v1', start: 4, end: 23 } };
+  const parse = (visit: unknown) => {
+    const res = parseAskResponse({ outcome: 'answer', headline: 'x', detail: '', visit });
+    if (!res.ok || !('answer' in res)) throw new Error('expected an answer');
+    return res.answer.visit;
+  };
+
+  it('keeps every quote and fixed line, in order, with the pointer', () => {
+    const v = parse({ quotes: [quote], notes: ['A', 'B'] });
+    expect(v).toEqual({ quotes: [quote], notes: ['A', 'B'], pointers: [], visitDoors: [] });
+  });
+
+  it('no visit read: null', () => {
+    expect(parse(undefined)).toBeNull();
+    expect(parse({ quotes: [], notes: [] })).toBeNull();
+  });
+
+  it('a fixed line alone still arrives (a call pointer may be the only one)', () => {
+    expect(parse({ quotes: [], notes: ['The paperwork has a call instruction.'] })).toEqual({ quotes: [], notes: ['The paperwork has a call instruction.'], pointers: [], visitDoors: [] });
+  });
+
+  it('a quote with an unreadable pointer is kept, with no pointer, never dropped', () => {
+    const v = parse({ quotes: [{ ...quote, pointer: { source: 'file', visit_id: 'v1' } }, { ...quote, pointer: null }], notes: [] });
+    expect(v?.quotes.map((q) => [q.quote, q.pointer])).toEqual([['Call if she coughs.', null], ['Call if she coughs.', null]]);
+  });
+
+  it('an unknown kind reads as a call line (the louder heading); a quote with no words is the one thing skipped', () => {
+    const v = parse({ quotes: [{ ...quote, kind: 'opinion' }, { ...quote, quote: '' }], notes: [] });
+    expect(v?.quotes).toHaveLength(1);
+    expect(v?.quotes[0].kind).toBe('call');
+  });
+
+  it('a question pointer keeps its question id', () => {
+    const p = { source: 'question', visit_id: 'v1', question_id: 'q1' };
+    expect(parse({ quotes: [{ ...quote, kind: 'question', pointer: p }], notes: [] })?.quotes[0].pointer).toEqual(p);
+  });
+
+  it('CUL-3064: a call pointer keeps its visit id and its text stays a fixed line', () => {
+    const text = "The paperwork from the visit on Sep 16 has a call instruction. Open the visit's summary to read it.";
+    expect(parse({ quotes: [], notes: [text, 'B'], pointers: [{ visit_id: 'v1', text }] })).toEqual({
+      quotes: [], notes: [text, 'B'], pointers: [{ visitId: 'v1', text }], visitDoors: [],
+    });
+  });
+
+  it('CUL-3064: a pointer with no visit id, or whose text is not a fixed line, is dropped; its line still renders', () => {
+    const text = 'Open the summary.';
+    const v = parse({ quotes: [], notes: [text], pointers: [{ visit_id: '', text }, { text }, { visit_id: 'v1', text: 'Not drawn.' }, null, 'x'] });
+    expect(v).toEqual({ quotes: [], notes: [text], pointers: [], visitDoors: [] });
+  });
+
+  it('CUL-3082: a visit door keeps its visit id, apart from the summary pointers; a bad one is dropped and its line still renders', () => {
+    const text = 'The notes from the visit on Nov 14 have a call instruction. Open the visit to read them.';
+    const v = parse({
+      quotes: [], notes: [text, 'B'],
+      visit_doors: [{ visit_id: 'v2', text }, { visit_id: '', text }, { visit_id: 'v3', text: 'Not drawn.' }, null],
+    });
+    expect(v).toEqual({ quotes: [], notes: [text, 'B'], pointers: [], visitDoors: [{ visitId: 'v2', text }] });
+  });
+
+  it('CUL-3082: a body from a server before visit doors reads as today (no door, the line is text)', () => {
+    const text = 'The notes from the visit on Nov 14 have a call instruction. Open the visit to read them.';
+    expect(parse({ quotes: [], notes: [text], pointers: [] })).toEqual({ quotes: [], notes: [text], pointers: [], visitDoors: [] });
+  });
+
+  it('the offline deflection has no visit block', () => {
+    expect(buildOfflineDeflection('Nyx').visit).toBeNull();
+  });
+});
 
 describe('parseAskResponse — the typed response contract', () => {
   it('discriminates a successful answer body', () => {
@@ -121,7 +193,7 @@ describe('askQuestion — the network call', () => {
     mockedInvoke.mockResolvedValue({ data: { outcome: 'answer', headline: 'ok', detail: '', followups: [] }, error: null });
     const res = await askQuestion({ petId: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }] });
     expect(mockedInvoke).toHaveBeenCalledWith('ask', {
-      body: { pet_id: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }], timezone: 'America/Chicago', unsent_rows: false, refused_rows: false },
+      body: { pet_id: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }], timezone: 'America/Chicago', unsent_rows: false, refused_rows: false, renders_visit: true },
     });
     expect(res.ok).toBe(true);
   });
@@ -163,6 +235,23 @@ describe('askQuestion — the network call', () => {
     mockedInvoke.mockResolvedValue({ data: null, error: { message: 'network' } });
     const res = await askQuestion({ petId: 'p1', question: 'q', conversation: [] });
     expect(res.ok).toBe(false);
+  });
+
+  it('CUL-3033: says it draws the visit block, so the server may offer its visit tool', async () => {
+    mockVisitSummaryOn = true;
+    mockedInvoke.mockResolvedValue(deflected);
+    await askQuestion({ petId: 'p1', question: 'what did the vet say?', conversation: [] });
+    const body = (mockedInvoke.mock.calls[0][1] as { body: { renders_visit?: unknown } }).body;
+    expect(body.renders_visit).toBe(true);
+  });
+
+  it('CUL-3033: with this phone\'s summary flag off, it does not (a quote would open nothing)', async () => {
+    mockVisitSummaryOn = false;
+    mockedInvoke.mockResolvedValue(deflected);
+    await askQuestion({ petId: 'p1', question: 'what did the vet say?', conversation: [] });
+    const body = (mockedInvoke.mock.calls[0][1] as { body: { renders_visit?: unknown } }).body;
+    expect(body.renders_visit).toBe(false);
+    mockVisitSummaryOn = true;
   });
 
   it('resolves to !ok when invoke itself throws', async () => {

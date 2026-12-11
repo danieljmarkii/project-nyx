@@ -25,8 +25,8 @@
 // every local mutation sets `synced = 0, sync_attempts = 0, sync_error = NULL` in the same statement,
 // so an owner-visible fix (ending the other trial) re-arms a quarantined push
 // rather than leaving a permanently-parked row.
-import { getDb } from './db';
-import { visitIsForPet, VetVisitLinkRefused } from './vetVisitLink';
+import { getDb, withOwnTransactionAsync } from './db';
+import { claimNewRecordLink, visitIsForPet, VetVisitLinkRefused, type NewRecordVisitLink } from './vetVisitLink';
 import { canonicalizeProtein } from './protein';
 import type { TrialFoodRole } from './dietTrial';
 import { trialStopReasons, type TrialOutcome } from './dietTrialCompletion';
@@ -1229,9 +1229,10 @@ export async function changeTrialWindow(params: {
  * A THIN DELEGATE SINCE CUL-1039. The caller still computes the new target through
  * `nextTargetDays` — one arithmetic home — and this hands that total to
  * `changeTrialWindow`, so the milestone and the mid-trial sheet share one clamp and
- * one provenance contract. `vetDirected` is null here BY CONSTRUCTION: the
- * milestone's affordance is a named default with no box to check, and silence is
- * the honest record of that (§5.1).
+ * one provenance contract. `vetDirected` is null on the milestone's call BY
+ * CONSTRUCTION: its affordance is a named default with no box to check, and silence is
+ * the honest record of that (§5.1). The after-visit *Extended* panel is the one caller
+ * that passes `true` (CUL-2758).
  *
  * It inherits the forward-only refusal, which `nextTargetDays` can never trip — its
  * result is strictly above both the current target and the current day. What it
@@ -1243,11 +1244,18 @@ export async function changeTrialWindow(params: {
 export async function extendTrial(params: {
   trialId: string;
   targetDurationDays: number;
+  /**
+   * The after-visit *Extended* panel only (CUL-2758, §4.4 R6): the owner is recording
+   * what the vet decided at this visit, and the panel says *recorded as the vet's call*
+   * before the press. `true` or absent, never `false`: no door here asserts the vet did
+   * NOT direct a change, and the milestone passes nothing, so its silence stays null.
+   */
+  vetDirected?: true;
 }): Promise<void> {
   await changeTrialWindow({
     trialId: params.trialId,
     targetDurationDays: params.targetDurationDays,
-    vetDirected: null,
+    vetDirected: params.vetDirected === true ? true : null,
   });
 }
 
@@ -1434,7 +1442,9 @@ export async function addTrialFood(params: {
  * `synced = 0` and the next cycle picks them up. That is the whole point of
  * writing locally first.
  */
-export async function startDietTrial(input: StartTrialInput): Promise<string> {
+export async function startDietTrial(
+  input: StartTrialInput,
+): Promise<{ id: string; visitLink: NewRecordVisitLink | null }> {
   // CUL-945 — the same device-side refusal `startRegimen` carries, for the same
   // reason and with the same blast radius: migration 067's `23514` is TERMINAL, so a
   // bad link quarantines the WHOLE TRIAL — the allowed set included — rather than the
@@ -1444,7 +1454,8 @@ export async function startDietTrial(input: StartTrialInput): Promise<string> {
   }
   const db = getDb();
   const now = new Date().toISOString();
-  const rows = buildTrialRows(input, now);
+  let rows = buildTrialRows(input, now);
+  let visitLink: NewRecordVisitLink | null = null;
 
   // ONE TRANSACTION. The parent and its allowed set are a single fact, and a throw
   // partway through the loop would otherwise leave an ACTIVE trial with a partial
@@ -1452,7 +1463,18 @@ export async function startDietTrial(input: StartTrialInput): Promise<string> {
   // is a real trial, the modal's pre-flight will refuse to start another, and the
   // shared predicate would compute the sanctioned set from a partial diet — which
   // classifies the MISSING trial food's every meal as an off-diet exposure.
-  await db.withTransactionAsync(async () => {
+  //
+  // It waits for a transaction already open (a sync pull) rather than colliding with it
+  // (CUL-3057): a refused BEGIN rolls the OTHER transaction back (`lib/db.ts`).
+  await withOwnTransactionAsync(async () => {
+    // CUL-3053 — the same D3 check `startRegimen` runs, for the same reason: the link says
+    // where the trial came from and the report prints it. Refused, the trial saves without
+    // it. Read right before the INSERT, in the same unit; not isolated from a visit a
+    // hydration writes in between, since the transaction is not exclusive (`startRegimen`).
+    if (input.vetVisitId) {
+      visitLink = await claimNewRecordLink('trial', input.petId, input.vetVisitId, input.startedAt);
+      if (!visitLink.linked) rows = { ...rows, trial: { ...rows.trial, vet_visit_id: null } };
+    }
     await db.runAsync(
       `INSERT INTO diet_trials
          (id, pet_id, food_item_id, started_at, target_duration_days, status,
@@ -1497,5 +1519,5 @@ export async function startDietTrial(input: StartTrialInput): Promise<string> {
     .then(() => syncPendingDietTrialFoods())
     .catch((err) => console.warn('[dietTrialSetup] trial sync failed (queued):', err));
 
-  return rows.trial.id;
+  return { id: rows.trial.id, visitLink };
 }

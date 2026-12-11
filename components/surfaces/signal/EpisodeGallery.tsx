@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Image, Pressable, StyleSheet, View, type Text } from 'react-native';
+import { type TextInstance, Image, Pressable, StyleSheet, View, type LayoutChangeEvent, type Text, type ViewStyle } from 'react-native';
 import { router } from 'expo-router';
 import { theme } from '../../../constants/theme';
+import { useLayoutClass } from '../../../hooks/useLayoutClass';
+import { tilesAcross, withCap } from '../../../lib/layoutCaps';
 import type { GalleryTile, SignalScreenEpisodes } from '../../../lib/signalScreen';
 import { EVENT_ATTACHMENT_BUCKET } from '../../../lib/attachments';
 import { getSignedUrl } from '../../../lib/storage';
@@ -70,10 +72,11 @@ const TILE_TRANSFORM = { width: 320, height: 320, resize: 'cover' as const };
 /** The word under a tile, or null for a calm read, which draws none (CUL-1233). A tile with
  *  no verdict on the record (in flight, failed, capped, never read) says `NO_READ_WORDS`. A
  *  new-rule `logged` read under a tracked finding says "Part of a pattern" (K2). */
-export function verdictWord(verdict: GalleryTile['verdict'], tracksPattern: boolean): string | null {
+export function verdictWord(verdict: GalleryTile['verdict'], tracksPattern: boolean, chip?: GalleryTile['chip']): string | null {
   if (isPatternRead(verdict, tracksPattern)) return PATTERN_WORDS.short;
   if (isCalmDisplay(verdict)) return null;
-  return verdict ? TIER_WORDS[verdict].short : NO_READ_WORDS;
+  // CUL-2678: a call's words follow its reasons, as the record's do.
+  return verdict ? (chip ?? TIER_WORDS[verdict]).short : NO_READ_WORDS;
 }
 
 /** The tile in one sentence, for the screen reader. */
@@ -82,17 +85,34 @@ export function tileA11yLabel(tile: GalleryTile, tracksPattern: boolean): string
   if (isPatternRead(tile.verdict, tracksPattern)) return `${when}, photographed, read as ${PATTERN_WORDS.label}`;
   if (isCalmDisplay(tile.verdict)) return `${when}, photographed`;
   return tile.verdict
-    ? `${when}, photographed, read as ${TIER_WORDS[tile.verdict].label}`
+    ? `${when}, photographed, read as ${(tile.chip ?? TIER_WORDS[tile.verdict]).label}`
     : `${when}, photographed, ${NO_READ_WORDS.toLowerCase()}`;
 }
 
 interface Props {
   episodes: SignalScreenEpisodes;
   /** The header the screen moves VoiceOver to when an episode leaves (CUL-1219). */
-  headerRef?: React.RefObject<Text | null>;
+  headerRef?: React.RefObject<TextInstance | null>;
 }
 
 export function EpisodeGallery({ episodes, headerRef }: Props) {
+  // At regular the tiles rearrange instead of stretching (CUL-2238): as many across as keep
+  // each one at most a tile wide, filling the row. A phone keeps the 23% four-up.
+  const regular = useLayoutClass().width === 'regular';
+  const [gridWidth, setGridWidth] = useState(0);
+  const [gridMeasured, setGridMeasured] = useState(false);
+  const onGridLayout = (e: LayoutChangeEvent) => {
+    setGridWidth(e.nativeEvent.layout.width);
+    setGridMeasured(true);
+  };
+  // Floored: a fractional share can round past the row and wrap the last tile.
+  const tileWidth: ViewStyle | null =
+    regular && gridWidth > 0 ? { width: Math.floor(tilesAcross(gridWidth, theme.layoutTileMax, theme.space1).size) } : null;
+  // At regular the tiles wait for the row's measure (CUL-2267): drawn first at the phone's
+  // 23% they jumped a frame later to their regular width, and a tile mounts its photo once.
+  // Any first measure releases them, a zero width included (they fall back to the 23%): a
+  // tile carries its call word, so the hold may cost a layout pass, never the tile.
+  const tilesReady = !regular || gridMeasured;
   return (
     <View testID="episode-gallery">
       <View style={styles.header}>
@@ -104,9 +124,9 @@ export function EpisodeGallery({ episodes, headerRef }: Props) {
         </ThemedText>
       </View>
       {episodes.tiles.length > 0 ? (
-        <View style={styles.grid}>
-          {episodes.tiles.map((tile) => (
-            <Tile key={tile.eventId} tile={tile} tracksPattern={episodes.tracksPattern} />
+        <View testID="episode-grid" style={styles.grid} onLayout={regular ? onGridLayout : undefined}>
+          {tilesReady && episodes.tiles.map((tile) => (
+            <Tile key={tile.eventId} tile={tile} tracksPattern={episodes.tracksPattern} widthStyle={tileWidth} />
           ))}
         </View>
       ) : null}
@@ -114,7 +134,7 @@ export function EpisodeGallery({ episodes, headerRef }: Props) {
   );
 }
 
-function Tile({ tile, tracksPattern }: { tile: GalleryTile; tracksPattern: boolean }) {
+function Tile({ tile, tracksPattern, widthStyle }: { tile: GalleryTile; tracksPattern: boolean; widthStyle: ViewStyle | null }) {
   const { localUri, storagePath } = tile.photo;
   // A stale cache path is no local file at all (CUL-1269): asked once per path, the way
   // the record screen asks before it trusts the same column.
@@ -154,7 +174,7 @@ function Tile({ tile, tracksPattern }: { tile: GalleryTile; tracksPattern: boole
   }, [needsRemote, storagePath]);
 
   const photo = resolveTilePhoto({ local, transform, raw }, failed);
-  const word = verdictWord(tile.verdict, tracksPattern);
+  const word = verdictWord(tile.verdict, tracksPattern, tile.chip);
   const markFailed = (uri: string) => setFailed((prev) => (prev.has(uri) ? prev : new Set(prev).add(uri)));
 
   return (
@@ -167,7 +187,7 @@ function Tile({ tile, tracksPattern }: { tile: GalleryTile; tracksPattern: boole
           : tileA11yLabel(tile, tracksPattern)
       }
       accessibilityHint="Opens this episode's record"
-      style={styles.tile}
+      style={withCap(styles.tile, widthStyle)}
       testID={`episode-tile-${tile.eventId}`}
     >
       <View style={styles.photoWell}>

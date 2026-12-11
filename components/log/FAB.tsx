@@ -1,9 +1,21 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useContext, type ReactNode, type Ref } from 'react';
 import {
-  StyleSheet, View, Animated, BackHandler,
-  Pressable, Alert, ScrollView, useWindowDimensions, AccessibilityInfo,
-  type PressableProps, type StyleProp, type ViewStyle,
+  type ViewInstance,
+  type ScrollViewInstance,
+  StyleSheet,
+  View,
+  Animated,
+  BackHandler,
+  Pressable,
+  Alert,
+  ScrollView,
+  useWindowDimensions,
+  AccessibilityInfo,
+  type PressableProps,
+  type StyleProp,
+  type ViewStyle,
 } from 'react-native';
+import { useColumn, useTabRail, useWindowFrame } from '../../hooks/useLayoutClass';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react-native';
@@ -44,7 +56,7 @@ import {
   type Point, type Rect, type Rest, type SlideKind, type SlideTarget,
 } from '../../lib/fanSlide';
 import {
-  planFan, FAB_BOTTOM, FAB_DISC, FAN_MARGIN_BOTTOM, FAN_RIGHT_INSET, FAN_GAP,
+  planFan, fabSeatFor, FAB_BOTTOM, FAB_DISC, FAN_MARGIN_BOTTOM, FAN_RIGHT_INSET, FAN_GAP,
   PILL_MIN_HEIGHT, PILL_PADDING_V, PILL_PADDING_LEFT, PILL_PADDING_RIGHT, PILL_INNER_GAP,
   PILL_GLYPH, PILL_CHEVRON, PILL_LABEL_SIZE, FOOD_TAG_GAP, FOOD_TAG_PADDING_H, FOOD_TAG_PADDING_V,
   LOG_FOR_LABEL_GAP, LOG_FOR_NAME_LINES,
@@ -192,7 +204,7 @@ function StoolSplitPill({
   onNormal: () => void;
   onLoose: () => void;
   /** CUL-1278: each segment is its own slide target, measured apart. */
-  segRef?: (key: SlideKey, node: View | null) => void;
+  segRef?: (key: SlideKey, node: ViewInstance | null) => void;
   /** CUL-1278: the segment a slide is resting over takes its pressed fill. */
   slideOver?: string | null;
 }) {
@@ -269,7 +281,7 @@ function FanPill({
   style: StyleProp<ViewStyle>;
   held?: boolean;
   reducedMotion: boolean;
-  ref?: Ref<View>;
+  ref?: Ref<ViewInstance>;
   children: ReactNode;
 }) {
   const [touching, setTouching] = useState(false);
@@ -317,10 +329,13 @@ function FanPill({
  * only how it arrives. `slot` 0 is the pill nearest the disc.
  */
 function FanSlot({
-  anim, fade, exit, reducedMotion, children,
+  anim, fade, exit, reducedMotion, mirrored, children,
 }: {
   anim: Animated.Value;
   fade: Animated.Value;
+  /** The disc stands on the window's left edge (CUL-2703), so the pill grows out of the
+   *  disc's other corner and travels the other way. */
+  mirrored: boolean;
   /** CUL-1643: the chosen food's own fade. It stands in for the slot's opacity, so the
    *  pill stays put at full while the others retract, and leaves under the card. */
   exit?: Animated.Value;
@@ -337,12 +352,12 @@ function FanSlot({
     : {
         opacity: exit ?? anim.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolate: 'clamp' }),
         transform: [
-          { translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [FAN_FROM.x, 0] }) },
+          { translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [mirrored ? -FAN_FROM.x : FAN_FROM.x, 0] }) },
           { translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [FAN_FROM.y, 0] }) },
           { scale: anim.interpolate({ inputRange: [0, 1], outputRange: [FAN_FROM.scale, 1] }) },
         ],
       };
-  return <Animated.View style={[styles.fanSlot, style]}>{children}</Animated.View>;
+  return <Animated.View style={[styles.fanSlot, mirrored && styles.fanSlotMirrored, style]}>{children}</Animated.View>;
 }
 
 /**
@@ -404,7 +419,7 @@ export function FAB() {
   // are what the flight measures, at the tap, so the rect is ready when the write lands.
   const [chosen, setChosen] = useState<{ key: string; flown: boolean } | null>(null);
   const chosenExit = useRef(new Animated.Value(1)).current;
-  const foodGlyphs = useRef(new Map<string, View>()).current;
+  const foodGlyphs = useRef(new Map<string, ViewInstance>()).current;
   const flightFrom = useRef<{ foodId: string; rect: WindowRect | null } | null>(null);
   // True once the open's springs have come to rest. A tap that beats them measures a pill
   // still on its way out of the disc, whose clone would start off its glyph and jump, so
@@ -470,10 +485,10 @@ export function FAB() {
   // within the disc. The disc's content takes no touch, so the press's target is always
   // the Pressable's host, which sits exactly on the measured wrapper.
   const pressOrigin = useRef<Point | null>(null);
-  const discNode = useRef<View | null>(null);
+  const discNode = useRef<ViewInstance | null>(null);
   const fanScrolls = useRef(false);
   const slideTargets = useRef<SlideTarget[]>([]);
-  const slideNodes = useRef(new Map<SlideKey, View>()).current;
+  const slideNodes = useRef(new Map<SlideKey, ViewInstance>()).current;
   const slideActions = useRef(new Map<SlideKey, { kind: SlideKind; run: () => void }>());
   const rowsSig = useRef('');
   const remeasure = useRef(false);
@@ -566,9 +581,34 @@ export function FAB() {
   // CUL-1636 — the fan's height budget reads the window and the text multiplier. The
   // insets context, not the hook: the hook throws without a provider, and the FAB has
   // no reason to own one (on device expo-router's root always provides it).
+  // The fan's width is the column's (CUL-2237); its height stays the window's.
   const frame = useWindowDimensions();
+  const { width: columnWidth, gutters } = useColumn();
+  // The page the disc and the pills are measured on, for the slide's signature below.
+  const windowFrame = useWindowFrame();
   const safeTop = useContext(SafeAreaInsetsContext)?.top ?? 0;
-  const fanScroll = useRef<ScrollView>(null);
+  // Where the tab bar is a rail in the system's strip (CUL-2242, CUL-2703), the disc
+  // stands at its foot, centred in it, clear of the home indicator: the + belongs to the
+  // bar, so it never sits over a card. Elsewhere it keeps the phone's corner, measured
+  // from the column's edge. The tabs layout fills the window, so these offsets are the
+  // window's. Null on a plain phone, whose style is the sheet's own.
+  const rail = useTabRail();
+  const safeBottom = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
+  const seat = fabSeatFor({ rail, gutterRight: gutters.right, safeBottom });
+  // The disc's seat from the screen's foot, read by the fan's budget too (CUL-2267).
+  const fabBottom = seat.bottom;
+  // A strip on the left edge (the Duo turned the other way, Split View's left window)
+  // puts the disc there, and the fan opens rightward from it.
+  const mirrored = seat.side === 'left';
+  const seatStyle = mirrored
+    ? [styles.fabContainerMirrored, { left: seat.inset, bottom: seat.bottom }]
+    : seat.inset === FAN_RIGHT_INSET && seat.bottom === FAB_BOTTOM
+      ? null
+      : { right: seat.inset, bottom: seat.bottom };
+  // In a rail the fan opens beside the system's strip, never in it (`FabSeat.fanOffset`).
+  const fanBesideRail =
+    seat.fanOffset > 0 ? (mirrored ? { marginLeft: seat.fanOffset } : { marginRight: seat.fanOffset }) : null;
+  const fanScroll = useRef<ScrollViewInstance>(null);
   const fanSnapped = useRef(false);
 
   // CUL-724 — VoiceOver focus moves INTO the fan when it opens. The modal layer keeps
@@ -592,7 +632,7 @@ export function FAB() {
   // The lead's LIVE node. The timer reads it when it fires rather than closing over the
   // node it was armed with: a same-key remount inside the beat (the scroll branch flipping)
   // would otherwise hand the platform an unmounted node, and focus would silently stay put.
-  const leadNode = useRef<View | null>(null);
+  const leadNode = useRef<ViewInstance | null>(null);
   const armFanFocus = useCallback(() => {
     // The open is announced on both platforms: there is no live region here, so nothing
     // else speaks it on Android (C-44), and the call is a no-op without a screen reader.
@@ -605,7 +645,7 @@ export function FAB() {
       focusAccessibility(leadNode.current);
     }, FAN_FOCUS_DELAY_MS);
   }, []);
-  const fanLeadRef = useCallback((node: View | null) => {
+  const fanLeadRef = useCallback((node: ViewInstance | null) => {
     leadNode.current = node;
     if (!node) return;
     const key = fanLeadKey.current;
@@ -1253,7 +1293,7 @@ export function FAB() {
   slideActions.current = actions;
   const slideTarget = (key: SlideKey, kind: SlideKind, run: () => void) => {
     actions.set(key, { kind, run });
-    return (node: View | null) => {
+    return (node: ViewInstance | null) => {
       if (node) slideNodes.set(key, node);
       else slideNodes.delete(key);
     };
@@ -1275,10 +1315,11 @@ export function FAB() {
     }]),
   );
   const fanPlan = planFan({
-    windowWidth: frame.width,
+    windowWidth: columnWidth,
     windowHeight: frame.height,
     fontScale: frame.fontScale,
     safeTop,
+    fabBottom,
     chipName: activePet && pets.length > 1 ? activePet.name : null,
     doors: activePet ? DOOR_LABELS : [],
     foods: [...foodText].map(([id, text]) => ({ id, ...text })),
@@ -1384,7 +1425,7 @@ export function FAB() {
       node: (
         <FanPill
           // The fan's top row when there is no pet chip above it (CUL-724).
-          ref={(node: View | null) => { moreTarget(node); if (moreLeads) fanLeadRef(node); }}
+          ref={(node: ViewInstance | null) => { moreTarget(node); if (moreLeads) fanLeadRef(node); }}
           testID="fab-pill-more"
           style={pillWidth}
           held={slideOver === 'more'}
@@ -1418,7 +1459,7 @@ export function FAB() {
     const segTargets = {
       'stool-normal': slideTarget('stool-normal', 'confirm', openNormal),
       'stool-loose': slideTarget('stool-loose', 'confirm', openLoose),
-    } as Record<SlideKey, (node: View | null) => void>;
+    } as Record<SlideKey, (node: ViewInstance | null) => void>;
     rows.push({
       key: 'diarrhea',
       node: (
@@ -1551,8 +1592,10 @@ export function FAB() {
   // the render that moves them, so no move between this commit and the re-measure can
   // hit-test a stale frame; the effect above measures again once they are laid out.
   // The keys, and everything else that moves a pill without changing its key: the scroll
-  // branch, the width cap, each food's line count.
+  // branch, the width cap, each food's line count, and the window itself, since a fold
+  // moves the disc and every pill on the page while the plan can stay the same (CUL-2246).
   const sig = [
+    `${windowFrame.width}x${windowFrame.height}`,
     rows.map((r) => r.key).join('|'),
     fanPlan.scroll ? 'scroll' : 'column',
     fanPlan.pillMaxWidth,
@@ -1576,6 +1619,7 @@ export function FAB() {
       fade={fade}
       exit={row.key === chosen?.key ? chosenExit : undefined}
       reducedMotion={reducedMotion}
+      mirrored={mirrored}
     >
       {row.node}
     </FanSlot>
@@ -1617,9 +1661,9 @@ export function FAB() {
           </Animated.View>
         )}
 
-        <View style={styles.fabContainer} pointerEvents="box-none">
+        <View style={[styles.fabContainer, seatStyle]} pointerEvents="box-none">
           {open && (
-            <View style={styles.fan} pointerEvents="box-none">
+            <View style={[styles.fan, mirrored && styles.fanMirrored, fanBesideRail]} pointerEvents="box-none">
               {fanPlan.scroll && activePet ? (
                 // CUL-1636, the budget's last step: even with no food the doors stand
                 // taller than the screen (AX2 and up on a small phone). The chip stays
@@ -1631,7 +1675,7 @@ export function FAB() {
                     ref={fanScroll}
                     testID="fab-fan-scroll"
                     style={scrollCap}
-                    contentContainerStyle={styles.fanScrollContent}
+                    contentContainerStyle={[styles.fanScrollContent, mirrored && styles.fanScrollContentMirrored]}
                     showsVerticalScrollIndicator
                     // A snap to the bottom on layout, never an animated scroll: it is where
                     // the column opens, not motion the owner sees.
@@ -1803,6 +1847,24 @@ const styles = StyleSheet.create({
     // Pills grow out of the disc's corner (beat 4), so they scale about theirs.
     transformOrigin: 'bottom right',
     alignItems: 'flex-end',
+  },
+  // The disc on the window's left edge (CUL-2703): the same fan, turned to open rightward.
+  // The container lets go of the right edge; its `left` and `bottom` are the seat's.
+  fabContainerMirrored: {
+    right: 'auto',
+    alignItems: 'flex-start',
+  },
+  fanMirrored: {
+    alignItems: 'flex-start',
+  },
+  fanScrollContentMirrored: {
+    alignItems: 'flex-start',
+    paddingLeft: 0,
+    paddingRight: theme.space1,
+  },
+  fanSlotMirrored: {
+    transformOrigin: 'bottom left',
+    alignItems: 'flex-start',
   },
   pill: {
     flexDirection: 'row',

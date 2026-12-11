@@ -49,6 +49,7 @@ import {
   countSinceVisitChanges,
   rundownDateLine,
   rundownToPlainText,
+  doseTotalLine,
   medHistoryCutoffMs,
   courseRecencyMs,
   formatMedDate,
@@ -58,6 +59,8 @@ import {
   pastMedEndDetail,
   earlierCoursesTile,
   pastMedCourseTile,
+  pastCourseTap,
+  currentMedTiles,
   splitPastCourses,
   buildPastMedications,
   pastMedsSectionLabel,
@@ -69,6 +72,7 @@ import {
   type MedItemName,
 } from './rundown';
 import type { MedicationCourse } from './medicationHistory';
+import { resolveMedAnchorRegimenId } from './profileFocus';
 import { dayKeyToLocalDate, localDayIndexOf } from './utils';
 import type { SinceVisitDay } from './visitWindow';
 
@@ -488,15 +492,46 @@ describe('earlierCoursesTile (the D3 fold)', () => {
 });
 
 describe('pastMedCourseTile (tap targets)', () => {
-  it('a regimen course taps to its detail screen', () => {
-    expect(pastMedCourseTile(course({ source: 'regimen', regimenId: 'reg-9' }), 'Metronidazole', TODAY).tap).toEqual(
-      { kind: 'medication', medicationId: 'reg-9' },
-    );
+  // CUL-1350: `/medication/[id]` reads the drug LIBRARY, so a regimen id there resolved no row.
+  it('a regimen course opens its drug\'s library item, never the course id', () => {
+    const tap = pastMedCourseTile(
+      course({ source: 'regimen', regimenId: 'reg-9', medicationItemId: 'item-metro' }),
+      'Metronidazole',
+      TODAY,
+    ).tap;
+    expect(tap).toEqual({ kind: 'medication', medicationItemId: 'item-metro' });
+  });
+  it('a regimen course with no library item opens History on that course', () => {
+    expect(pastCourseTap(course({ key: 'reg-9', regimenId: 'reg-9', medicationItemId: null }))).toEqual({
+      kind: 'history',
+      door: { scope: 'course', courseKey: 'reg-9' },
+    });
   });
   it('a dose-derived course (no regimen) taps to History, on that course (HV-11)', () => {
     expect(
       pastMedCourseTile(course({ key: 'item:item-1', source: 'doses', regimenId: null, drugName: null }), 'Zyrtec', TODAY).tap,
     ).toEqual({ kind: 'history', door: { scope: 'course', courseKey: 'item:item-1' } });
+  });
+});
+
+describe('currentMedTiles', () => {
+  it('None active is the designed empty row, opening the medications section', () => {
+    expect(currentMedTiles([], [], TODAY)).toEqual([
+      { key: 'meds', label: 'Current meds', value: 'None active', tap: { kind: 'meds' }, empty: true },
+    ]);
+  });
+  it('reads last dose off the shared course, and says so honestly when there is none', () => {
+    const regs = [
+      { id: 'reg-a', medicationItemId: 'item-a', drugName: 'Amoxicillin', dosesPerDay: 2 },
+      { id: 'reg-b', medicationItemId: null, drugName: 'Gabapentin', dosesPerDay: null },
+    ];
+    const tiles = currentMedTiles(
+      regs,
+      [course({ key: 'reg-a', regimenId: 'reg-a', isActive: true, lastDoseIso: '2026-07-10T12:00:00Z' })],
+      TODAY,
+    );
+    expect(tiles[0].value).toMatch(/· last /);
+    expect(tiles[1].value).toMatch(/no dose logged yet$/);
   });
 });
 
@@ -534,6 +569,7 @@ describe('buildPastMedications', () => {
     key: 'reg-metro',
     source: 'regimen',
     regimenId: 'reg-metro',
+    medicationItemId: 'item-metro',
     drugName: 'Metronidazole',
     startedAt: '2026-03-03',
     runDays: 14,
@@ -551,7 +587,7 @@ describe('buildPastMedications', () => {
     expect(tiles[0].tap).toEqual({ kind: 'history', door: { scope: 'course', courseKey: 'item:item-zyrtec' } });
     expect(tiles[1].label).toBe('Metronidazole');
     expect(tiles[1].detail).toMatch(/^Ended /);
-    expect(tiles[1].tap).toEqual({ kind: 'medication', medicationId: 'reg-metro' });
+    expect(tiles[1].tap).toEqual({ kind: 'medication', medicationItemId: 'item-metro' });
   });
 
   it('falls back to "Medication" for a dose-derived course with no cached name', () => {
@@ -588,6 +624,173 @@ describe('rundownToPlainText', () => {
     // populated one, which keeps this suite's subject the tiles.
     facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [] },
   };
+
+  // Row 04 (CUL-2818; CV-04.6): Get ready's *Copy as text* left the owner's questions out.
+  it('carries the owner’s questions, as written, above the sign-off, and only theirs', () => {
+    const text = rundownToPlainText(rundown, [
+      { text: ' Should I be worried about the weight? ', source: 'owner' },
+      { text: 'Vomiting, weekly', source: 'record' },
+      { text: 'Which ear?', source: 'owner', answer: 'The left.' },
+    ]);
+    expect(text).toContain(
+      ['Questions for the vet', '• Should I be worried about the weight?', '• Which ear?', '  Answer: The left.'].join('\n'),
+    );
+    expect(text).not.toContain('• Vomiting, weekly');
+    expect(text.indexOf('Questions for the vet')).toBeLessThan(text.indexOf('From Culprit'));
+  });
+
+  // CUL-2930 (`pm-feature-review`): the copy carried into the room left out the rows the
+  // page led with, because a Signal finding and the trial's line have no tile.
+  describe('what the page raised', () => {
+    const SAFETY = 'Pixel has had vomiting on 4 of the last 7 days, up from 1 the week before — worth booking a vet visit soon.';
+    const raised = {
+      rows: [
+        { text: SAFETY, detail: null, sourceLabel: 'from the Signal' },
+        { text: 'Rabbit trial · day 49 of 56', detail: 'Meals logged on 41 of 49 days', sourceLabel: 'from the trial' },
+      ],
+      signalUnavailable: false,
+      intakeUnavailable: false,
+    };
+
+    it('leads the text, word for word, with each row’s source, above the tiles', () => {
+      const text = rundownToPlainText(rundown, [], raised);
+      expect(text).toContain(
+        ['Worth raising', `• ${SAFETY} (from the Signal)`, '• Rabbit trial · day 49 of 56 (from the trial)', '  Meals logged on 41 of 49 days'].join('\n'),
+      );
+      expect(text.indexOf('Worth raising')).toBeLessThan(text.indexOf('Vomiting: 7 in 30 days'));
+    });
+
+    // CUL-2950: the trial row's safety content lives in `recheck.questions`, never in its
+    // `text` (the trial's title) or `detail` (its sub-line), so the copy printed a refusing
+    // cat's trial as a name and two dates under "Worth raising".
+    describe('a trial row carrying the recheck', () => {
+      const REFUSAL = 'Nyx has refused 3 of the last 4 trial meals.';
+      const ASK = 'A cat that isn’t eating needs a call today, whatever the trial is doing.';
+      const COUNT = "Vomiting logged: 2 in the trial's 23 days, the last on Nov 30";
+      const trialRow = {
+        text: 'Rabbit trial · day 23 of 56',
+        detail: 'Royal Canin Rabbit · since Nov 9 · ends Jan 4',
+        sourceLabel: 'from the trial',
+        recheck: {
+          title: 'Rabbit trial · day 23 of 56',
+          subline: 'Royal Canin Rabbit · since Nov 9 · ends Jan 4',
+          isSafety: true,
+          questions: [
+            {
+              key: 'eating' as const,
+              question: 'Is Nyx eating the trial diet?',
+              answers: [
+                { text: REFUSAL, label: null, role: 'flag' as const },
+                { text: ASK, label: null, role: 'flag' as const },
+              ],
+              doseList: null,
+            },
+            {
+              key: 'symptoms' as const,
+              question: 'What have Nyx’s symptoms done?',
+              answers: [{ text: COUNT, label: null, role: 'fact' as const }],
+              doseList: null,
+            },
+            {
+              key: 'other_meds' as const,
+              question: 'What else is Nyx on?',
+              answers: [{ text: 'Twice a day · last dose today', label: 'Cerenia', role: 'fact' as const }],
+              doseList: null,
+            },
+          ],
+        },
+      };
+      const flagged = { rows: [trialRow], signalUnavailable: false, intakeUnavailable: false };
+
+      it('prints the refusal and the call-today ask under the trial row, then every other answer', () => {
+        const text = rundownToPlainText(rundown, [], flagged);
+        expect(text).toContain(
+          [
+            'Worth raising',
+            '• Rabbit trial · day 23 of 56 (from the trial)',
+            '  Royal Canin Rabbit · since Nov 9 · ends Jan 4',
+            '  What the vet will ask',
+            '  Is Nyx eating the trial diet?',
+            `    ${REFUSAL}`,
+            `    ${ASK}`,
+            '  What have Nyx’s symptoms done?',
+            `    ${COUNT}`,
+            '  What else is Nyx on?',
+            '    Cerenia · Twice a day · last dose today',
+            '',
+          ].join('\n'),
+        );
+      });
+
+      it('keeps a flag line first under its question, whatever order the answers arrive in', () => {
+        const eating = trialRow.recheck.questions[0];
+        const reordered = {
+          ...flagged,
+          rows: [{
+            ...trialRow,
+            recheck: {
+              ...trialRow.recheck,
+              questions: [{
+                ...eating,
+                answers: [{ text: 'Most meals don’t yet say how much was eaten.', label: null, role: 'fact' as const }, ...eating.answers],
+              }],
+            },
+          }],
+        };
+        const text = rundownToPlainText(rundown, [], reordered);
+        expect(text.indexOf(REFUSAL)).toBeLessThan(text.indexOf('Most meals don’t yet say'));
+        expect(text.indexOf(ASK)).toBeLessThan(text.indexOf('Most meals don’t yet say'));
+      });
+
+      it('says the total of the capped dose rows, where the screen draws its door', () => {
+        const byMouth = {
+          key: 'by_mouth' as const,
+          question: 'Has Nyx had anything besides the trial diet, chewable medicine included?',
+          answers: [{ text: 'Nov 30, 8:00 AM · flavoured chewable', label: 'Rimadyl', role: 'fact' as const }],
+          doseList: { label: 'See all 7 logged doses given by mouth', total: 7 },
+        };
+        const capped = { ...flagged, rows: [{ ...trialRow, recheck: { ...trialRow.recheck, questions: [byMouth] } }] };
+        const text = rundownToPlainText(rundown, [], capped);
+        expect(doseTotalLine(7)).toBe('7 logged doses given by mouth. The newest are listed here.');
+        expect(text).toContain(`    Rimadyl · Nov 30, 8:00 AM · flavoured chewable\n    ${doseTotalLine(7)}`);
+        // The door's own words are a button's, and a text has no button.
+        expect(text).not.toContain('See all');
+        // Uncapped, nothing is said about a total.
+        const uncapped = { ...flagged, rows: [{ ...trialRow, recheck: { ...trialRow.recheck, questions: [{ ...byMouth, doseList: null }] } }] };
+        expect(rundownToPlainText(rundown, [], uncapped)).not.toContain('The newest are listed here');
+      });
+
+      it('a row with no recheck, or a recheck with no question, prints as it did', () => {
+        const { recheck: _recheck, ...bare } = trialRow;
+        const plain = rundownToPlainText(rundown, [], { ...flagged, rows: [bare] });
+        expect(plain).not.toContain('What the vet will ask');
+        const empty = { ...flagged, rows: [{ ...trialRow, recheck: { ...trialRow.recheck, questions: [] } }] };
+        expect(rundownToPlainText(rundown, [], empty)).toBe(plain);
+      });
+    });
+
+    it('a read that did not answer is said in the text, which never saw the page’s gap line', () => {
+      const text = rundownToPlainText(rundown, [], { rows: [], signalUnavailable: true, intakeUnavailable: true });
+      expect(text).toContain('Pixel’s Signal couldn’t be read when this was copied, so anything it has flagged isn’t in this list.');
+      expect(text).toContain('How Pixel has been eating couldn’t be checked when this was copied.');
+    });
+
+    it('rows that had not answered are named as missing, never left out in silence', () => {
+      const text = rundownToPlainText(rundown, [], { rows: [], signalUnavailable: false, intakeUnavailable: false, unread: true });
+      expect(text).toContain('Pixel’s record couldn’t be read in full when this was copied, so this list may be missing things.');
+    });
+
+    it('a quiet record that answered adds no section and no absence line', () => {
+      const quiet = { rows: [], signalUnavailable: false, intakeUnavailable: false };
+      expect(rundownToPlainText(rundown, [], quiet)).toBe(rundownToPlainText(rundown));
+      expect(rundownToPlainText(rundown, [], quiet)).not.toMatch(/nothing to raise/i);
+    });
+  });
+
+  it('with no questions the text is exactly what it was', () => {
+    expect(rundownToPlainText(rundown, [])).toBe(rundownToPlainText(rundown));
+    expect(rundownToPlainText(rundown)).not.toContain('Questions for the vet');
+  });
 
   it('renders a titled, denominator-carrying plain-text artifact', () => {
     const text = rundownToPlainText(rundown);
@@ -689,7 +892,7 @@ describe('buildRundown', () => {
     mockGetAllAsync.mockImplementation(async (sql: string) => {
       // readActiveRegimens (the "Current meds" block) — matched by its status filter.
       if (sql.includes("status = 'active'")) {
-        return [{ id: 'reg-1', drug_name: 'Cerenia', doses_per_day: null, last_dose: at(7, 10, 9) }];
+        return [{ id: 'reg-1', medication_item_id: 'item-cerenia', drug_name: 'Cerenia', doses_per_day: null }];
       }
       // The shared visit bound (`readLatestVisitBefore`): every live visit day, filtered
       // in code. Jul 18 is the rundown's own day and Jul 25 is ahead: neither anchors.
@@ -709,9 +912,18 @@ describe('buildRundown', () => {
       if (sql.includes('SELECT started_at FROM medications')) {
         return [{ started_at: '2026-07-02' }, { started_at: '2026-06-01' }];
       }
-      // The three past-meds reads have no history in this test → empty (past block absent).
-      if (sql.includes('target_duration_doses')) return []; // readAllRegimens
-      if (sql.includes('ma.medication_id AS medication_id')) return []; // readAllDoses
+      // The course reads: the one active regimen and its one linked dose (its last dose),
+      // so no past course exists and the past block is absent.
+      if (sql.includes('target_duration_doses')) {
+        return [{
+          id: 'reg-1', medication_item_id: 'item-cerenia', drug_name: 'Cerenia', dose_amount: null,
+          route: null, doses_per_day: null, schedule_notes: null, started_at: '2026-07-01',
+          target_duration_days: null, target_duration_doses: null, status: 'active', ended_at: null,
+        }];
+      }
+      if (sql.includes('ma.medication_id AS medication_id')) {
+        return [{ medication_id: 'reg-1', medication_item_id: 'item-cerenia', adherence: 'given', deleted_at: null, occurred_at: at(7, 10, 9) }];
+      }
       if (sql.includes('medication_items_cache')) return []; // readMedicationItemNames
       if (sql.includes('event_type = ?')) {
         // 7 vomit events all at the same instant → one band, TZ-robust 7-of-7 cluster.
@@ -799,7 +1011,7 @@ describe('buildRundown', () => {
     expect(metro?.value).toContain('14 days'); // DATE-derived span — TZ-stable
     expect(metro?.value).toContain('2 doses');
     expect(metro?.detail).toMatch(/^Ended /);
-    expect(metro?.tap).toEqual({ kind: 'medication', medicationId: 'reg-metro' });
+    expect(metro?.tap).toEqual({ kind: 'medication', medicationItemId: 'item-metro' });
 
     // The ad-hoc course renders brand-first, "No end recorded" (H1: silence never an ending).
     const zyrtec = past.find((t) => t.label === 'Zyrtec');
@@ -811,6 +1023,78 @@ describe('buildRundown', () => {
     expect(zyrtec?.tap).toEqual({ kind: 'history', door: { scope: 'course', courseKey: 'item:item-zyrtec' } });
 
     assertNoReassuranceAcrossTiles(r);
+  });
+
+  // CUL-1350. Every medication tile's door must resolve on the screen it opens: the Pet tab
+  // resolves a med key against its active regimens (`resolveMedAnchorRegimenId`), and
+  // `/medication/[id]` reads `medication_items` by id. Driven through the real builder.
+  it('every medication tile opens a screen that resolves its id (CUL-1350)', async () => {
+    const regimenRows = [
+      {
+        id: 'reg-amox', medication_item_id: 'item-amox', drug_name: 'Amoxicillin', dose_amount: null,
+        route: null, doses_per_day: 2, schedule_notes: null, started_at: '2026-07-28',
+        target_duration_days: 10, target_duration_doses: null, status: 'active', ended_at: null,
+      },
+      {
+        id: 'reg-gaba', medication_item_id: null, drug_name: 'Gabapentin', dose_amount: null,
+        route: null, doses_per_day: null, schedule_notes: null, started_at: '2026-06-01',
+        target_duration_days: null, target_duration_doses: null, status: 'active', ended_at: null,
+      },
+      {
+        id: 'reg-metro', medication_item_id: 'item-metro', drug_name: 'Metronidazole', dose_amount: null,
+        route: null, doses_per_day: 2, schedule_notes: null, started_at: '2026-03-03',
+        target_duration_days: 14, target_duration_doses: null, status: 'completed', ended_at: '2026-03-16',
+      },
+      {
+        id: 'reg-pred', medication_item_id: null, drug_name: 'Prednisolone', dose_amount: null,
+        route: null, doses_per_day: 1, schedule_notes: null, started_at: '2026-05-01',
+        target_duration_days: 7, target_duration_doses: null, status: 'completed', ended_at: '2026-05-07',
+      },
+    ];
+    const active = regimenRows.filter((r) => r.status === 'active');
+    const libraryItemIds = new Set(['item-amox', 'item-metro']);
+    mockGetAllAsync.mockImplementation(async (sql: string) => {
+      if (sql.includes("status = 'active'")) {
+        return [...active]
+          .sort((a, b) => b.started_at.localeCompare(a.started_at))
+          .map((r) => ({ id: r.id, medication_item_id: r.medication_item_id, drug_name: r.drug_name, doses_per_day: r.doses_per_day }));
+      }
+      if (sql.includes('target_duration_doses')) return regimenRows;
+      if (sql.includes('ma.medication_id AS medication_id')) {
+        return [
+          // Amoxicillin's only dose was logged with no course link, inside its window: the shared
+          // rule attributes it by drug, so the tile must not read "no dose logged yet".
+          { medication_id: null, medication_item_id: 'item-amox', adherence: 'given', deleted_at: null, occurred_at: new Date(2026, 7, 1, 12).toISOString() },
+          { medication_id: 'reg-metro', medication_item_id: 'item-metro', adherence: 'given', deleted_at: null, occurred_at: '2026-03-05T12:00:00Z' },
+          { medication_id: 'reg-pred', medication_item_id: null, adherence: 'given', deleted_at: null, occurred_at: '2026-05-03T12:00:00Z' },
+        ];
+      }
+      return [];
+    });
+
+    const r = await buildRundown('pet-1', 'Pixel', Date.parse('2026-08-04T12:00:00Z'));
+    const medTiles = [...r.tiles.filter((t) => t.key === 'meds'), ...r.pastMedications];
+    expect(medTiles.map((t) => t.label)).toEqual(['Amoxicillin', 'Gabapentin', 'Prednisolone', 'Metronidazole']);
+
+    const regimenIds = new Set(regimenRows.map((r) => r.id));
+    for (const tile of medTiles) {
+      const tap = tile.tap;
+      if (tap?.kind === 'meds') {
+        // An active course lands on ITS row of the Pet tab's medications card.
+        const regimen = active.find((a) => a.drug_name === tile.label);
+        expect(resolveMedAnchorRegimenId(active, tap.medKey)).toBe(regimen?.id);
+      } else if (tap?.kind === 'medication') {
+        expect(libraryItemIds.has(tap.medicationItemId)).toBe(true);
+        expect(regimenIds.has(tap.medicationItemId)).toBe(false);
+      } else {
+        // History's course door, keyed by the same derivation History runs.
+        expect(tap).toEqual({ kind: 'history', door: { scope: 'course', courseKey: 'reg-pred' } });
+        expect(r.facts.courses.some((c) => c.key === 'reg-pred')).toBe(true);
+      }
+    }
+    expect(medTiles.find((t) => t.label === 'Metronidazole')?.tap).toEqual({ kind: 'medication', medicationItemId: 'item-metro' });
+    expect(medTiles.find((t) => t.label === 'Amoxicillin')?.value).toBe('Twice a day · last Aug 1');
+    expect(medTiles.find((t) => t.label === 'Gabapentin')?.value).toMatch(/no dose logged yet$/);
   });
 
   it('a visit saved TODAY anchors nothing until tomorrow (H-11): no window, never "since today"', async () => {

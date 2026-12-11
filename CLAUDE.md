@@ -60,7 +60,7 @@ Read the rows that match your surface before writing code. If a referenced doc d
 | `docs/nyx-app-polish-requirements.md` 🌱 | The tab bar, `HomeHeader`, a completion beat, `lib/haptics.ts`, app-wide type (§R-12) |
 | `docs/nyx-incident-screen-requirements.md` 🌱 | What follows a vomit or stool log, `app/event/[id].tsx`, the per-incident read's placement |
 | `docs/nyx-daily-look-requirements.md` 🌱 GA | Noticed, `constants/lookWords.ts`, the `looks` child, any coverage line over looks (§R-13) |
-| `docs/nyx-vet-visits-requirements.md` 🌱 | `vet_visits`, `vet_appointments`, `app/vet-visit.tsx`, `/rundown`, `AddMedicationModal`'s write path |
+| `docs/nyx-vet-visits-requirements.md` 🌱 · `nyx-vet-contacts-requirements.md` | `vet_visits`, `vet_appointments`, `/rundown`, `AddMedicationModal` writes |
 | `docs/nyx-history-v2-requirements.md` 🌱 GA | `app/(tabs)/history.tsx`, `components/historyV2/`, the shared row, `lib/dayNodes.ts`, any link into History |
 | `docs/nyx-care-state-requirements.md` 🌱 | `care_acknowledgements`, `vet_calls`, a finding's `careState`, any "I've called" surface |
 | `docs/engineering-lessons.md` | Only when a rule's pointer sends you there, or when adding a lesson |
@@ -111,7 +111,7 @@ Disagreement is information. Surface it. Never resolve a persona conflict silent
 3. Home is an intelligence surface — a curated, prioritized set of insight cards; safety/concern insights always lead and are never dropped to honor a layout cap; never a firehose, feed, nav menu, or upsell. _(Revised 2026-05-30; see `design-principles.md` §3.1.)_
 4. The nudge is warm, not nagging — one per day max, specific copy.
 5. Empty states are features — warm, honest, forward-looking.
-6. The vet report is clinical-grade — scannable in 60s, no decoration.
+6. The vet report is clinical grade: the patient leads, the maker signs.
 7. Premium wraps convenience, never care.
 8. The data is the delight — every number owns a shape a reader can check without a legend.
 9. Motion is the record moving — chrome is still; the one loop is the tick.
@@ -132,7 +132,7 @@ Disagreement is information. Surface it. Never resolve a persona conflict silent
 
 ## Where the Work Is Tracked
 
-The original build sequence (steps 1–10) and the food-library track both finished in August 2026. **The live tracks are Linear projects** (team `Culprit`) — each carries its own status, summary, and PR-by-PR run order, so `list_projects` is the whole answer and `STATUS.md` § Current phase names the ones in flight.
+**The live tracks are Linear projects** (team `Culprit`) — each carries its own status, summary, and PR-by-PR run order, so `list_projects` is the whole answer and `STATUS.md` § Current phase names the ones in flight. **A new project gets milestones** (PM, 2026-11-20): its phases plus *Found along the way*; every issue sits in one. It also gets an emoji `icon` (PM, 2026-12-06), never one in its name: `/dispatch` matches names.
 
 **A session's acceptance criteria come from its Linear issue** — the description plus its comments, newest comment wins — not from a phase in this file. `docs/nyx-technical-spec-v1_0.md` § MVP Feature Set and Acceptance Criteria keeps the original MVP criteria as a historical reference.
 
@@ -140,7 +140,7 @@ The original build sequence (steps 1–10) and the food-library track both finis
 
 ## Code Conventions
 
-Establish these from session one. Do not drift from them. The general rules sit here; every surface rule lives in a path-scoped file under `.claude/rules/`, which Claude Code loads when a session reads a file its `paths:` match (retro 4 D5, CUL-1874). A rule there has the same standing as one here, keeps its guard, and fails CI wherever its text lives. When a new convention is established mid-project, add it to the file for its surface immediately.
+Do not drift from them. The general rules sit here; every surface rule lives in a path-scoped file under `.claude/rules/`, which Claude Code loads when a session reads a file its `paths:` match (retro 4 D5, CUL-1874). A rule there has the same standing as one here, keeps its guard, and fails CI wherever its text lives. When a new convention is established mid-project, add it to the file for its surface immediately.
 
 - **Language:** TypeScript strict mode throughout. No `any`. No implicit returns.
 - **Naming:** Components PascalCase. Hooks `useCamelCase`. Store files `camelCaseStore.ts`. Constants `SCREAMING_SNAKE_CASE`.
@@ -148,7 +148,7 @@ Establish these from session one. Do not drift from them. The general rules sit 
 - **State:** Zustand for global state. Local `useState` for component-only state. No prop drilling beyond two levels.
 - **Error handling:** Every async function has explicit error handling. No silent failures in sync or API calls.
 - **Comments:** Comment the why, not the what. Schema decisions and architectural rationale warrant comments. Obvious code does not.
-- **Testing:** Unit tests for all store logic and Edge Functions. `jest` + `@testing-library/react-native` for component tests. Test files co-located as `ComponentName.test.tsx`. No E2E tests in MVP scope.
+- **Testing:** Unit tests for all store logic and Edge Functions. `jest` + `@testing-library/react-native` for component tests. Test files co-located as `ComponentName.test.tsx`. E2E: simulator smoke flows only, reporting and never blocking (PM, 2026-11-21, CUL-2854 D6).
 
 | Rule file | Loads for | Covers |
 |---|---|---|
@@ -181,7 +181,7 @@ Never hardcode a key or token in source; client variables use the `EXPO_PUBLIC_`
 2. Make changes via Claude Code
 3. Push branch → open PR with a detailed description (see PR format below)
 4. Test via Expo QR code on device
-5. Merge PR to `main` (by hand, or `/wrap and merge`)
+5. `/wrap` merges it on the steward gate (`/wrap and hold` keeps it open)
 
 **PR descriptions must include:**
 - What changed and why (not just what — the why is the important part)
@@ -190,32 +190,32 @@ Never hardcode a key or token in source; client variables use the `EXPO_PUBLIC_`
 - Any schema changes made
 - Any open questions this raises or resolves
 - Manual test steps (what to verify via QR code before merging)
+- `## Along the way`: each find fixed under the filing rule (§ Backlog Protocol), one line each
 
 **Rules:**
 - PRs required before merging to `main`. No direct commits to `main`.
-- **CI runs on every PR (B-390, `.github/workflows/ci.yml`):** `App (typecheck + jest)` and `Edge Functions (deno test)` are required checks on an Active `main` ruleset with an empty bypass list (plus `App (jest, non-UTC timezones)`; making it required is CUL-586), so a red check blocks the merge. The Deno job's `npm ci` and its `--allow-read=supabase/functions` are load-bearing, not cruft; actions are SHA-pinned (bump the SHA and its version comment together); never fix a red run by weakening the check (`--no-check`, `continue-on-error`, dropping a suite) without saying so in the PR.
+- **CI runs on every PR (B-390, `.github/workflows/ci.yml`):** `App (typecheck + jest)` and `Edge Functions (deno test)` are to be required by a `main` ruleset with no bypass (CUL-1491; `App (jest, non-UTC timezones)` too, CUL-586). Until it exists GitHub blocks nothing, and steward §7's gate is the only block. The Deno job's `npm ci` and its `--allow-read=supabase/functions` are load-bearing, not cruft; actions are SHA-pinned (bump the SHA and its version comment together); never fix a red run by weakening the check (`--no-check`, `continue-on-error`, dropping a suite) without saying so in the PR.
 - Schema changes always get their own PR — never bundle a schema change with UI work.
-- Squash merge to keep `main` history clean and linear.
-- **Tool pause (retro 4 D4, 2026-10-11):** for one week after CUL-1870–1874 all merge, `/dispatch`, `/wrap`, the steward and the groomer take bug and friction fixes only (an extra PM decision, a stalled row, a confusing brief); then the CUL-1876 readout, then one tool PR a week. Safety fixes and ruling edits to CLAUDE.md are exempt.
-- **Branches (CUL-1497):** merge `main` in only when a branch conflicts or needs code from it; never rebase a pushed branch (save a stack you created) or take one side of a file wholesale. A self-merge needs the PM's word (`/wrap and merge`) or a `/dispatch` child's prompt (one that deploys or edits the gate: the PM's only, CUL-1654) and the gate in `.claude/skills/steward/SKILL.md` §7 _(account: `docs/engineering-lessons.md` §P-15)_
+- Squash merge.
+- **Branches (CUL-1497):** merge `main` in only when a branch conflicts or needs code from it; never rebase a pushed branch (save a stack you created) or take one side of a file wholesale. Every session merges its own PR, never another's, once the gate in `.claude/skills/steward/SKILL.md` §7 passes, `--verify` included (PM, 2026-10-28, CUL-2234); a held self merge (CUL-2994: a gate file, guarding doc, review short of PASS or file the plan never named), an unapplied migration, a device check or a hold waits for the PM _(account: `docs/engineering-lessons.md` §P-15)_
 - Do not merge a PR if the issue's QA criteria are not yet met.
-- **One PR per session.** The end-of-session `docs/sessions/` record (and any STATUS.md / CLAUDE.md / doc edits) ride in the session's *existing* work PR — committed to its branch before merge — not a separate "record the merge" PR afterward. Write the session record's outcome as `shipped via #<n>` (the PR number is assigned at creation, drafts included), never as `merged to main (#<n>)` — the post-merge phrasing is what forces the second PR. **Exception:** if the work PR was already merged mid-session, the status update is a small standalone follow-up. (Mechanics in `/wrap`.)
+- **One PR per session.** The end-of-session `docs/sessions/` record (and any STATUS.md / CLAUDE.md / doc edits) ride in the session's *existing* work PR — committed to its branch before merge — not a separate "record the merge" PR afterward. Write the session record's outcome as `shipped via #<n>` (the PR number is assigned at creation, drafts included), never as `merged to main (#<n>)`. **Exception:** if the work PR was already merged mid-session, the status update is a small standalone follow-up. (Mechanics in `/wrap`.)
 - **Two repos (2026-10-11):** every session starts in `project-nyx`, website work included. A `getculprit.app` change adds `culprit-web` to the session (cloud `add_repo` with push; local `claude --add-dir ../culprit-web`), branches from its `main`, and still lands its record in the session's project-nyx PR, the one `/dispatch` reads; `docs/legal/` stays the source the site publishes. Only its `main` deploys the site; other branches never build (CUL-1877). Such issues carry `Repo: culprit-web`.
 
-**PR check-ins — arm at most one, never a standing chain (instituted 2026-07-25).** A session that opens a PR may schedule a self check-in to catch what webhooks miss. Bound it:
+**PR check-ins — arm at most one, never a standing chain (instituted 2026-07-25).** A PR's session may arm a self check-in to catch what webhooks miss:
 
-- **Arm at most one check-in, ~90 minutes out, and only while sibling sessions are actively landing on `main`.** If nothing is in flight, arm nothing — there is no event to catch.
-- **Stop after one check-in that finds nothing.** Do not re-arm on a no-op. A chain that re-arms unconditionally can only terminate on merge, and PRs here sit open for weeks.
-- **Never arm one at `/wrap`**, nor overnight (one exception: `/dispatch`'s 07:30 launch of rows held for daylight, PM 2026-10-03): a merge conflict wakes the PR's own subscription, so a timer adds nothing.
-- **Never poll on an interval shorter than ~90 minutes.** An hourly cadence lands past the cache TTL, so each wake re-sends the whole context at full price.
+- **Arm at most one, ~90 minutes out, only while siblings are landing on `main`.** Nothing in flight, nothing to catch.
+- **Stop after one that finds nothing.** A chain that re-arms can only end on merge.
+- **Never arm one at `/wrap`**, nor overnight (one exception: `/dispatch`'s 07:30 launch of rows held for daylight, PM 2026-10-03): a merge conflict wakes the PR's own subscription, so a timer adds nothing. **Nor to wait on CI:** the subscription wakes the merge, and if the main suite has not reported 20 minutes after ready, read the check runs (steward §7).
+- **Never poll more often than ~90 minutes:** a wake past the cache TTL re-sends the whole context.
 
 **Merge → Linear status — reference `CUL-NNN` in every PR (instituted 2026-08-16).** Linear (team Culprit) owns issue status, and the native GitHub↔Linear integration moves an issue Todo/Backlog → In Progress → Done automatically **when a PR references it**. So:
 
 - Put the identifier (`CUL-NNN`) of each issue the PR **finishes** in its title or description; a PR finishing several names all of them.
-- A branch name links and closes every issue it names, like the PR text (CUL-1508: `claude/cul-1134-pr28-0930` closed its parent). Name an issue in a branch only when that one PR finishes it; agent sessions' `claude/<slug>` branches name none, so the PR body is their only trigger.
+- A branch name links and closes every issue it names, like the PR text. Name an issue in a branch only when that one PR finishes it; agent sessions' `claude/<slug>` branches name none, so the PR body is their only trigger.
 - **Backstop when auto-link didn't fire:** `/wrap` step 4 sets each touched issue's state with `save_issue`. A hand-made `create_attachment` link never closes anything (CUL-1035).
 - **The `CUL-NNN` token is what closes an issue (CUL-1397, measured):** every issue named in a PR's title or body goes `Done` when it merges, and deleting the attachment first does not stop it (CUL-973). So related or newly filed issues are pointed at in a Linear **comment**, never in the PR, and **a task that ships in several PRs gets one sub-issue per PR**: each PR names only its own sub-issue, the parent never appears in a PR, and whoever closes the last sub-issue closes the parent. After a merge, read back every issue the PR named and reopen any that closed early.
-- **Do not build a custom GitHub Action for this** — it would duplicate the native integration and fight it on status writes.
+- **No custom GitHub Action for this:** it would fight the native integration on status writes.
 
 **Migration Safety Pre-flight.** Any PR containing a schema migration carries the rollback plan, destructive y/n and backfill in its description. The full pre-flight is in `.claude/rules/migrations.md`; it is non-optional.
 
@@ -241,24 +241,20 @@ Then read the relevant docs for the confirmed track before writing any code.
 
 ### Starting from a Linear issue (instituted 2026-08-16, CUL-528)
 
-Most sessions now begin by pasting an issue from Linear (team Culprit) via its **"copy as prompt"** action. The workspace's coding-tool prompt template (Linear → Settings → Code & reviews) is a deliberately **thin router** — a *work-path* config a session never `Read`s (per the read-path→git / work-path→Linear rule); it front-loads the launch ritual and defers every rule back to this manual. The durable rules live here. The ritual is **claim → orient → name the mode → close out**:
+Most sessions now begin by pasting an issue from Linear (team Culprit) via its **"copy as prompt"** action. Its prompt template (Linear → Settings → Code & reviews) is a **thin router** that defers every rule to this manual; keep it one _(why: `docs/engineering-lessons.md` §P-5)_. The ritual is **claim → orient → name the mode → close out**:
 
 0. **Claim the issue — first, before reading anything else** (instituted 2026-08-30, CUL-624). `get_issue CUL-NNN`, then set `In Progress` (`save_issue`) **and** post the claim comment (`save_comment`), whose first line is the machine-greppable marker:
 
    > **Claimed** — branch `claude/<slug>`, `<ISO-8601 UTC>`, mode BUILD|DISCOVERY.
    > A different session reading this: stop and surface rather than starting. Released by this session's `/wrap` outcome comment.
 
-   **`In Progress` on its own is not a claim; the branch name in the comment is the discriminator** (the launch path sets `In Progress` minutes, sometimes seconds, before a session's first tool call). Another branch's claim, recent, no merged PR → **stop and surface** — name the branch and the claim time and ask. Another branch's claim >24h old with no open PR → stale; say so in one line, post a fresh claim, continue. An open PR already referencing the issue → work in review, not a claim → surface before touching it. Nothing at all → claim it and carry on.
-
-   This is the repo's only collision guardrail that covers the *issue* rather than a *file* (two sessions built CUL-599 in parallel on 2026-08-23 and opened near-identical PRs fifteen seconds apart); a session that claims and then dies leaves the issue looking taken, which the `backlog-groomer` skill adjudicates from the comment's branch.
+   **`In Progress` alone is not a claim; the comment's branch is**. Another branch's recent claim, no merged PR → **stop and surface**: name the branch and the claim time and ask. A claim >24h old with no open PR → stale; say so in one line, post a fresh claim, continue. An open PR referencing the issue → work in review; surface before touching it. Nothing → claim it and carry on. A dead session's claim is the `backlog-groomer`'s to adjudicate _(why: `docs/engineering-lessons.md` §P-3, §P-4)_.
 
 1. **Orient** as `/kickoff` does, but scoped to *this* issue — skim `STATUS.md` for the routing, then read the "Read These Before Writing Any Code" docs for the surface it touches; don't switch to a different task. The issue's **description and its comments** are the spec; newest comment wins on conflict. **A `/dispatch` child skips the every-session reads** (`STATUS.md`, `docs/personas.md`, the tech spec): its build note is its plan, so it reads the issue, the excerpt and the docs the note names (retro 4 D5).
-2. **Name the mode** — only once step 0's claim is yours (a contested claim is a stop, not a mode) — infer it (a `Feature`/`Fix` or `Research`/`Spec` label is a hint when present, but issues are largely unlabeled, so don't depend on one):
-   - **BUILD** (feature / fix / migration / tooling) → deliver **code + a draft PR**. For anything non-trivial, **post a short plan (files touched + approach) and wait for a go-ahead before coding** — skip the plan only for genuinely mechanical fixes. **Anything touching RLS, Storage, deletion, or export is never "mechanical"**: always plan first and run the `rls-privacy-reviewer`. A `/dispatch` child takes its gate from its prompt (D2, CUL-1606): a routine row builds from its build note; a migration, RLS / deletion, clinical or Tier-2 row waits for a go typed in its own session.
-   - **DISCOVERY** (research / investigation / a spec / a design-mock / a decision) → deliver a **recommendation or brief for the PM, posted to the issue** — not merged code, and never start building the thing you were asked to evaluate. Open a PR only if the deliverable is itself a committed file (a doc or mock); it merges once finished, never parked as a draft.
-3. **Close out** — BUILD with `/wrap`; DISCOVERY with an outcome comment on the issue (+ a `docs/sessions/` record if substantial). Either way the PR **must reference `CUL-NNN`** — the agent's `claude/<slug>` branch won't (§ Git Workflow → "Merge → Linear status") — it's one PR per session, and **out-of-scope work you discover → file a new `CUL` issue**, never folded in.
-
-Keep the Linear template a router.
+2. **Name the mode** once step 0's claim is yours (a contested claim is a stop): infer it; a `Feature`/`Fix` or `Research`/`Spec` label is a hint, rarely present:
+   - **BUILD** (feature / fix / migration / tooling) → deliver **code + a draft PR**. For anything non-trivial, **post a short plan (files touched + approach) on the issue, then build**; only kept work waits for a go; a migration waits for its go, then `apply <NNN>`. RLS, Storage, deletion or export also runs the `rls-privacy-reviewer`. A `/dispatch` child's gate is in its prompt.
+   - **DISCOVERY** (research, investigation, spec, mock, decision) → deliver a **recommendation or brief, posted to the issue** — not merged code; never build the thing you were asked to evaluate. Open a PR only if the deliverable is a committed file (a doc or mock); it merges once finished, never parked as a draft.
+3. **Close out** — BUILD with `/wrap`; DISCOVERY with an outcome comment on the issue (+ a `docs/sessions/` record if substantial). Either way the PR **must reference `CUL-NNN`** — the agent's `claude/<slug>` branch won't (§ Git Workflow → "Merge → Linear status") — it's one PR per session, and a find along the way follows **the filing rule** (§ Backlog Protocol).
 
 ### Presenting decisions to the PM — decision briefs (instituted 2026-08-07, PM directive)
 
@@ -275,7 +271,7 @@ Keep each brief to ~4 lines. The bar: the PM can rule from the brief alone. A ba
 
 **Mock what you change (PM directive, 2026-08-07).** A design change is shown, never only described: any change to a user-facing surface lands as frames in the current mock round (republished to the same artifact URL) in the same session it's proposed, and a decision whose options differ *visually* renders those options **side by side in the mock** — the brief then points at the frames. Presenting a visual choice in words alone is the anti-pattern this rule exists to stop. (A change with no rendered surface is exempt.)
 
-**A rule is a floor with a date on it (PM directive, 2026-09-17, CUL-1060) — every workflow, not only design.** Every principle, convention and spec rule was written on a day, against what was known that day. When a better design, plan, query or test violates one, surface it as a **better-than-the-rule brief** in the decision-brief shape above — the rule, its date and what it protected; the better thing; whether the protection still holds; a recommendation — and let the PM rule. Quietly building the compliant, worse thing is the anti-pattern; so is quietly building the better one.
+**A rule is a floor with a date on it (PM directive, 2026-09-17, CUL-1060) — every workflow, not only design.** Every principle, convention, spec rule and past ruling was written on a day, on what was known then. When a better design, plan, query or test violates one, surface it as a **better-than-the-rule brief** in the decision-brief shape above — the rule, its date and what it protected; the better thing; whether the protection still holds; a recommendation — and let the PM rule. Quietly building the compliant, worse thing is the anti-pattern; so is quietly building the better one.
 
 ### Definition of Done — Before Saying "Done"
 
@@ -322,7 +318,7 @@ Three tiers. Different rules for each. (For "log this for the future" items, see
 
 **Docs & research source of truth — read-path → git; work-path → Linear (instituted 2026-08-16).** Two homes, one test. **Build-critical artifacts a coding session must `Read` to build correctly** — the specs (`nyx-*-requirements.md`, `nyx-technical-spec`), the schema (`supabase/migrations/`, `nyx-schema`), the design principles, and the frozen research briefs (`docs/research/`) — **stay in `docs/`**: the agent reads them at session start, and they're grep-able, diff-able, and PR-reviewed alongside the code that implements them. **Linear (team Culprit) is the plan-and-work surface** — status, priority, the per-issue trail, and net-new planning / deliberation / tracking docs are born there. The single test for any artifact: **does a coding session need to `Read` this file to build correctly? Yes → git. No → Linear.**
 
-- **Standing convention for every build-track project:** link its canonical spec as a Linear project **Resource**, with a one-line "*canonical copy is in the repo; the repo file wins on divergence*" note (already the de-facto pattern on Signals v2 / The Daily Recap — now formal). Linear points at the spec; it never holds a second copy of it.
+- **Standing convention for every build-track project:** link its canonical spec as a Linear project **Resource**, with a one-line "*canonical copy is in the repo; the repo file wins on divergence*" note. Linear points at the spec; it never holds a second copy of it.
 - **Only `docs/backlog.md` is deprecated** as a source of truth (frozen, migrated to Linear 2026-08-15). The specs, schema, and research briefs are **not** deprecated — they remain canonical in git. Moving the backlog to Linear did not move the docs.
 
 **State-file hygiene — the volatile files must net out, not only grow (2026-07-19 retro; sharpened 2026-08-22 and 2026-09-12).** `docs/open-questions.md` and the Linear board are working state; `docs/sessions/`, git history and PR bodies are the archive (`docs/sessions/` is the deliberately append-only exception). Every prepend is paid for by a delete: completed items are removed, resolved or aged entries archived. `STATUS.md` left this rule on 2026-08-22 by removing the thing that made it grow. **CLAUDE.md left it on 2026-09-12 the same way (CUL-920): `guards/claudeMdBudget.test.ts` fails the build when this file grows, so an addition here is paid for by a deletion here — and the ceiling is never raised to go green.** **On 2026-10-12 (CUL-1874) the guard widened**, because it held CLAUDE.md flat while about 190 KB grew in the files beside it: a second ratchet caps the total of CLAUDE.md, every `.claude/**/*.md` and the docs moved out of it (`docs/open-questions.md`, `docs/secrets-register.md`, `docs/dev-handoff-runbook.md`). Moving text next door gains nothing. The signal a file needs pruning: reading it costs more than the work it describes.
@@ -330,7 +326,7 @@ Three tiers. Different rules for each. (For "log this for the future" items, see
 **Doc versioning, frozen-brief corrections and mock rounds** live in `.claude/rules/docs.md`, which loads with any `docs/` file.
 
 **Tier 1: `CLAUDE.md`**
-Update immediately when a decision is made. Tier 1 is this file **plus the path-scoped `.claude/rules/` files** (retro 4 D5, ruled 2026-10-11, CUL-1858; it replaces the 2026-09-12 rule that every rule lives here). **Keep both a rulebook:** a rule every session needs lives here; a rule about one surface lives in that surface's rule file; either way the rule and its enforcement (the guard, the marker, the file) take a few lines, and the story behind it — the incident, the falsification rounds, the measurements — goes in `docs/engineering-lessons.md` under the convention's pointer. A new lesson on an existing rule goes there, not here. Do not wait for the session summary. This file must always reflect the current state of the project, not the state at session start. When you append an anti-pattern, resolve an open question, or establish a new convention, write it here in the moment.
+Update immediately when a decision is made. Tier 1 is this file **plus the path-scoped `.claude/rules/` files** (retro 4 D5, ruled 2026-10-11, CUL-1858; it replaces the 2026-09-12 rule that every rule lives here). **Keep both a rulebook:** a rule every session needs lives here; a rule about one surface lives in that surface's rule file; either way the rule and its enforcement (the guard, the marker, the file) take a few lines, and the story behind it — the incident, the falsification rounds, the measurements — goes in `docs/engineering-lessons.md` under the convention's pointer. A new lesson on an existing rule goes there, not here. This file must always reflect the current state of the project, not the state at session start. When you append an anti-pattern, resolve an open question, or establish a new convention, write it here in the moment.
 
 **Tier 2: `/docs/` files** (`technical-spec.md`, `schema.sql`, `design-principles.md`, etc.)
 These are versioned product artifacts. Do not edit them unilaterally. When something in the codebase or a session decision should update a doc, flag the specific proposed edit in the session summary and wait for PM confirmation before writing. Use this format:
@@ -344,15 +340,17 @@ Claude Code cannot edit this directly. Flag when it needs updating in the sessio
 
 ## Backlog Protocol
 
-**The backlog lives in Linear (team Culprit, `linear.app/projectnyx`) since 2026-08-15; `docs/backlog.md` is a frozen historical record, never added to.** Its 487 open rows became `CUL-28`–`CUL-514`, tagged `Legacy` with a `_Migrated from docs/backlog.md (B-NNN)_` footer; those outside a live track sit in the **Legacy Backlog** project.
+**The backlog lives in Linear since 2026-08-15; `docs/backlog.md` is a frozen historical record, never added to.** Its migrated rows are tagged `Legacy` and sit in the **Legacy Backlog** project.
 
 **When to file an issue:** any time you're about to say "we should do X later," "noted for future," or the PM says any of those phrases. File it immediately, in-session, before continuing the conversation — via the Linear MCP tools (`mcp__Linear__save_issue`). Do not batch-file at session end and do not wait for PM approval — filing an issue is reversible and cheap; losing the item is not.
+
+**The filing rule: leave it better (CUL-2656, ruled 2026-11-07).** A find along the way is fixed in the session's own PR when all hold: (1) it sits in a file the PR already touches, or the change is about 20 lines at most; (2) it is off the kept list (below), and uncertain counts as on it; (3) a test covers it, existing or added in the PR; (4) the PR body lists it under `## Along the way`, one line each. Otherwise comment on an open issue of the same class, else file **one class issue** listing the instances; never one issue per instance. `guards/filingRule.test.ts` holds this text. _(why: `docs/engineering-lessons.md` §P-19)_
 
 **Issue shape:**
 
 | Field | Notes |
 |---|---|
-| Title | Short, scannable. Keep any legacy `B-NNN` reference in the title only if the item extends/supersedes an already-migrated row. |
+| Title | Short, scannable, led by one emoji that fits, after any `PR-NN ·` or `B-NNN:` prefix (PM, 2026-12-06). Keep any legacy `B-NNN` reference in the title only if the item extends/supersedes an already-migrated row. |
 | Description | **Open with a `TL;DR — plain English:` section (PM directive, 2026-08-26): 2–4 sentences a non-engineer reads cold** — what this is, why it matters, what done looks like, and (when there is one) the single thing the PM must do, bolded. No file paths, no enum/lane/§ jargon, no internal codenames in the TL;DR; the technical detail follows below a `---` rule; the TL;DR is for the PM, the body for the build. Then **Why:** one paragraph, enough context that future-you can re-evaluate without re-deriving. Add **Blocks:** what this issue holds back, never what holds it (`—` if none); a gate is a relation: the line names it for humans, the `blocks` relation is what planners read; set both (CUL-1621), except a parked finding: `—`, no relation. |
 | Priority | Map `Now`→Urgent/High, `Next`→Medium, `Later`→Low (Linear's native field, no separate label needed). |
 | Project | A live project only if the issue extends its work; else **none** (standalone is fine) plus an `Area: *` label. **Never Legacy Backlog** — migrated rows only (PM, 2026-09-26, CUL-1284). |
@@ -363,19 +361,20 @@ Claude Code cannot edit this directly. Flag when it needs updating in the sessio
 
 **Distinction from Open Questions:** an unresolved decision goes in `docs/open-questions.md`; a resolved deferral (we know what, not when) goes in Linear.
 
-**The PM queue is the `Waiting on PM` label (CUL-1366; PM rulings 2026-09-27, 2026-10-02).** Before adding to it:
-- **Decide what is yours.** Off the never-list, copy inside `nyx-voice`, UX detail inside a ratified spec or mock round, and a doc edit that only matches shipped code are team calls: the persona decides, logs it on the issue, and the PM can reverse it. A persona conflict still escalates.
+**The kept list is what stays the PM's (CUL-2886, ruled 2026-11-21); `scripts/kept/kept.ts` is its one definition, read by every caller.** **Stakes** (the never-list): clinical and the two safety invariants; privacy, RLS, Storage, deletion, export, share links; money or Pets > $; schema; App Store and legal; irreversible (a revert PR or a Linear edit cannot undo it). **Taste:** a visual or motion choice outside a mock round the PM ratified, a reaction to a mock, brand. **Scope:** in or out of a project, priority between tracks, a spec edit, a brief past its forecast. Uncertain counts as kept. Everything else is a **team call**: the owning persona decides at once and logs it on the issue (first line `**Team call**`, the lens, the option not taken), never in `Waiting on PM`; the weekly pass lists them, a PM reply reverses one. A persona conflict still escalates.
+
+**The PM queue is the `Waiting on PM` label (CUL-1366).** Before adding to it:
 - **One issue per review round**, never one per finding; **device checks file per TestFlight cut**, never per PR.
-- **WIP cap 30, counted on the label.** Over it, a low-risk call carrying your recommendation is applied and logged, not filed. The never-list always files: clinical, safety invariant, privacy/RLS, money / Pets > $, schema, App Store, irreversible.
-- **A ruling travels with its work (D2, CUL-1858).** A finding gets the label only when it is `Live harm` touching safety or privacy (or unclaimed 24h), or when pulled into a run order; a dark gate is ruled at its go-live. Never-list findings never expire.
-- Draining it (six lanes, the 72h default window, the dockets, the 21-day rule) is `backlog-groomer` step 12.
+- **WIP cap 30, counted on what you can act on (D4):** a round labelled `Parked until its track starts`, or in an unstarted project, is off the count. Over it, `/dispatch` proposes only rows that bring no new decision; `go <row>` still launches one. A kept call files whatever the count (A7).
+- **A ruling travels with its work (D2, CUL-1858).** A finding gets the label only when it is `Live harm` touching safety or privacy (or unclaimed 24h), or when pulled into a run order; a dark gate is ruled at its go-live. Stakes findings never expire.
+- Draining it is `backlog-groomer` step 12.
 
 **Working the issues in Linear — the per-issue trail (instituted 2026-08-16).** Decisions and scope changes live **on the issue**, where the next session looks first:
 
 - **Scope change discovered mid-build** (the feature turns out bigger / smaller / different than the issue says) → **update the issue description** with `save_issue` (use its `patch` for a surgical edit) so the issue keeps describing the real work. Don't leave the description stale while the truth sits in a comment.
 - **Decisions, persona conflicts, and review findings** (a Conflict-Protocol call, an `adversarial-reviewer` / `pm-feature-review` / `rls-privacy-reviewer` verdict, a resolved Open Question that bears on this issue) → **post an issue comment** with `save_comment`. This is the deliberation trail, and it belongs where the work is.
 - **Genuinely new scope** (a real deferral, not a change to this issue) → **file a new Linear issue**, state per the issue shape — never folded into an unrelated issue.
-- **Attribute lightly.** An agent-authored comment names the lens and session behind it — e.g. `— Data Scientist lens, session 2026-08-16-<slug>` — so a human skimming the issue knows who "said" it.
+- **Attribute lightly.** An agent-authored comment names the lens and session behind it — e.g. `— Data Scientist lens, session <date>-<slug>`, so a skimmer knows who "said" it.
 - **`docs/sessions/` stays** as the cross-issue narrative; the issue comments are the per-issue slice. `/wrap` step 4 writes both.
 
 ---

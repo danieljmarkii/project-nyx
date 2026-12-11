@@ -41,6 +41,16 @@
 //     milestone, filed outside the project, is not in the population (the groomer's
 //     *Misrouted* report is its only reader).
 //   - "Covered" is a word-bounded match of the id in the page outside the Board.
+//   - The likelihood gate trusts the filer's `Trigger:` line as it trusts the tag. A rare
+//     line over a bug one owner hits weekly parks it; the source PR's adversarial pass is
+//     what checks the line. No line, or a cause outside the ruling's four, passes. So
+//     does a regression or a normal week in the forms `rareTrigger` lists (an `Origin`
+//     that is not `main`, "introduced", "one phone", "weekly", a reviewer's tag line that
+//     contradicts the cause; CUL-3001); a two-phone race that says "one phone" errs loud.
+//     What rests on the filer: a regression or a normal week in no listed form (the list is
+//     open-ended, CUL-3001's residual), a class written with no "instance" or
+//     "class" in it, and a correction made only in a comment, which the sort never reads.
+//     A lone instance that writes "instance 2 of" passes as a class.
 
 import { normRow, type Page, type RowId } from './page.ts';
 
@@ -54,7 +64,7 @@ const DAY = 24 * 3600 * 1000;
 
 export type Direction = 'QUIET' | 'LOUD' | 'neither';
 export type HarmKind = 'quiet' | 'corruption' | 'exposure' | 'loss';
-export type ParkKind = 'err loud' | 'polish' | 'other';
+export type ParkKind = 'err loud' | 'polish' | 'other' | 'rare';
 
 export type Candidate = {
   id: string;
@@ -174,6 +184,69 @@ export function directionOf(description: string): Direction | undefined {
   return loud ? 'LOUD' : 'neither';
 }
 
+// The ship bar's likelihood gate (PM ruling 2026-10-22, CUL-2123; AND since A13, 2026-12-06,
+// CUL-2996). Before a project ships a harm finding is fixed now only if (a) it is a
+// regression or one owner on one phone hits it in a normal week, AND (b) it loses or leaks
+// data or drops a warning. Every harm finding meets (b), so (a) decides: a rare race that
+// can lose data parks like any other, keeping its gate label and go-live `blocks` (the
+// 10-22 OR let every two-phone race through: 31 of 51 pilot findings went Live harm).
+// It parks only on a CLEAN line of its own, `Trigger: rare (<cause>)` with exactly one of
+// the ruling's four causes in the brackets (list, bold or heading marks before it are fine;
+// a `>` quote or a fenced line is a copy, never its own). Every other shape errs loud and
+// passes: no clean line; any other line with "trigger" anywhere in it (`Triggered`,
+// `meal_rollup_trigger`, a second instance in any shape, a quoted rule), since the sort
+// cannot tell a passing instance from prose; any form of "regress"; a negation or an
+// unlisted cause.
+// `text` is the title and description together. Returns the clean value, or undefined.
+const CLEAN_RARE = /^[\s*_#-]*Trigger[*_`]*\s*:[*_`]*\s*(rare\s*\(\s*(?:two phones|timing|storage failure|clock skew)\s*\))[*_`]*\s*\.?\s*$/i;
+// A class (it names instances, or calls itself one) always passes: one instance a normal
+// owner hits makes the class fixed now, and an instance need not say "trigger" (pass 2).
+const CLASS = /\b(instances?|class)\b/i;
+// An `Origin` that is not exactly `main` says this project introduced it: a regression
+// (A13 (a)). `diff` from a reviewer; `PR-38`, `[PR-38](url)`, `main → PR-38` or `this
+// project` from a later row of the same project, whose reviewer reads an earlier merged row
+// as main (CUL-3001). The value runs to the next `·`, `|`, `;`, `,` or sentence end, every
+// mark and escape dropped; a trailing `(…)` is a note, so `Origin: main (found by PR-40)`
+// still parks. A field read only after a separator, so prose "origin" is no field.
+const SEP = String.raw`\s*[*_\`]*\s*(?:->|=>|[:=|—–(→·-]|\bis\b)`;
+const fieldValues = (field: string, text: string) =>
+  [...text.matchAll(new RegExp(`\\b${field}\\b${SEP}(.*)$`, 'gim'))].map((m) =>
+    m[1].split(/[·|;,]|\.(?:\s|$)/)[0].replace(/\([^)]*\)\s*\.?\s*$/, '').replace(/[^a-z0-9\s]/gi, ' ').trim().toLowerCase(),
+  );
+const ORIGIN = 'Origin';
+const originNotMain = (text: string) => fieldValues(ORIGIN, text).some((v) => v !== 'main');
+// A regression or a normal week in other words (CUL-3001). A PR named alone is neither:
+// nearly every finding cites the PR whose review found it. Both lists err loud: a two-phone
+// race that says "one phone" passes.
+const REGRESSION_WORDS = /introduc(?:e|ed|es|ing)\b|\bbr(?:oke|oken|eaks)\b|\bcaused by\b|\bsince (?:PR|#)|\b(?:landed|added|came)(?: in| with| in with) (?:PR|#)|\bthis project\b/i;
+const NORMAL_WEEK = /\b(?:one|single|1)[- ](?:owner|phone|device|iphone)\b|\bnormal (?:week|day)\b|\b(?:every|any|each|all) (?:owners?|users?|day|week|night|time|launch|meal)\b|\b(?:daily|weekly)\b/i;
+// A reviewer's tag line that contradicts the rare cause states a normal week: `Devices: 1`
+// against two phones, `Timing: any` against timing or clock skew, `Precondition: none`
+// against a storage failure (CUL-3001). Read in every separator shape Origin is.
+const first = (field: string, text: string) => fieldValues(field, text).map((v) => v.split(/\s+/)[0]);
+function tagContradicts(cause: string, text: string): boolean {
+  if (/two phones/i.test(cause)) return first('Devices?', text).some((v) => v === '1' || v === 'one');
+  if (/timing|clock skew/i.test(cause)) return first('Timing', text).some((v) => v.startsWith('any'));
+  return first('Pre-?conditions?', text).includes('none');
+}
+// The text is read raw, Linear's tags included: a link's slug (a "regression" or "class"
+// title) passes, and a tag on the rare line keeps it dirty (CUL-3001 pass 2).
+export function rareTrigger(text: string): string | undefined {
+  if (/regress/i.test(text) || originNotMain(text) || REGRESSION_WORDS.test(text) || NORMAL_WEEK.test(text) || CLASS.test(text)) return undefined;
+  let fenced = false;
+  let found: string | undefined;
+  for (const l of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(l)) fenced = !fenced;
+    const clean = fenced ? undefined : CLEAN_RARE.exec(l)?.[1];
+    if (clean) found ??= clean;
+    else if (/trigger/i.test(l)) return undefined;
+  }
+  return found && tagContradicts(found, text) ? undefined : found;
+}
+
+// A parked finding holds nothing: its parent and `blocks` targets are offered for unlink.
+const unlinkOf = (c: Candidate) => [...(c.parentId ? [c.parentId] : []), ...(c.blocks ?? [])];
+
 export function isFinding(c: Candidate): boolean {
   return (
     hasDirectionLine(c.description) ||
@@ -278,7 +351,11 @@ export function sortFindings(input: SortInput): SortResult {
       if (!tag && readAway) s.why.push(`untagged, read as ${c.reading!.kind}: "${c.reading!.quote.trim()}"`);
 
       if (s.harm) {
-        const live = liveReasons(c, input);
+        // The likelihood gate, ahead of the Live harm door: a rare trigger parks, a leak or a
+        // loss included (A13's AND). It decides fix now or park, never who rules: a clinical
+        // finding that passes still needs its ruling below.
+        // Scoped as ruled: this project's own findings, on a page that states its Ship bar.
+        // Another project's finding is that project's dispatcher's to gate.
         const goLives = [...new Set((c.keys ?? []).map((k) => input.goLives?.[k]))];
         const missingGoLive = (c.keys ?? []).filter((k) => !input.goLives?.[k]).map((k) => `${k} has no go-live issue`);
         const closed = goLives
@@ -289,12 +366,37 @@ export function sortFindings(input: SortInput): SortResult {
           })
           .map((g) => `go-live ${g} is ${input.issueStates?.[g] ?? 'unread'}`);
         const unblocked = goLives.filter((g): g is string => !!g && !(c.blocks ?? []).includes(g)).map((g) => `no blocks relation to go-live ${g}`);
+        // A rare park holds every go-live its keys sit behind (A13): each one named, open and
+        // blocked. One it cannot hold, it does not park; the finding falls through, loud.
+        const unheld = [...missingGoLive, ...closed, ...unblocked];
+        const regressLabel = c.labels.some((l) => /regress/i.test(l));
+        const rare = c.inProject && input.page.shipBar && !regressLabel ? rareTrigger(`${c.title}\n${c.description}`) : undefined;
+        if (rare && unheld.length) s.why.push(`a rare Trigger "${rare}", but a park cannot hold its go-live`);
+        if (rare && !unheld.length) {
+          s.door = 4;
+          s.park = 'rare';
+          s.why.push(`fails the likelihood gate: Trigger "${rare}"; parked, Direction kept`);
+          const wasLive = hasLabel(c.labels, LIVE_HARM);
+          if (wasLive) writes.push({ issue: c.id, write: `remove label ${LIVE_HARM}`, why: s.why.join('; ') });
+          // A go-live it gates keeps its blocks and gains door 2's Gate: label if it has none,
+          // so no prune frees it: parking never ships a known QUIET, leaking or losing finding dark.
+          const goLiveIds = new Set(Object.values(input.goLives ?? {}));
+          const holdsGoLive = (c.keys ?? []).length > 0 || (c.blocks ?? []).some((b) => goLiveIds.has(b));
+          if (holdsGoLive && !hasGate(c.labels)) {
+            const gate = c.harm === 'exposure' || c.harm === 'loss' ? 'Gate: privacy' : 'Gate: clinical';
+            writes.push({ issue: c.id, write: `add label ${gate}`, why: 'a parked rare finding holds its go-live with its Gate: label so no prune can close it' });
+          }
+          const rareUnlink = unlinkOf(c).filter((t) => !goLiveIds.has(t));
+          if (rareUnlink.length) s.unlink = rareUnlink;
+          continue;
+        }
+        const live = liveReasons(c, input);
         if (live.length) {
           s.door = 1;
           s.why.push(...live);
-        } else if (missingGoLive.length || closed.length || unblocked.length) {
+        } else if (unheld.length) {
           s.door = 1;
-          s.why.push('proven dark', ...missingGoLive, ...closed, ...unblocked);
+          s.why.push('proven dark', ...unheld);
         } else {
           s.door = 2;
           s.goLives = goLives as string[];
@@ -326,8 +428,7 @@ export function sortFindings(input: SortInput): SortResult {
       s.door = 4;
       const k: ParkKind = tag === 'LOUD' || c.reading?.kind === 'loud' ? 'err loud' : tag === 'neither' ? c.kind ?? 'other' : c.reading?.kind ?? 'other';
       s.park = k;
-      const targets = [...(c.parentId ? [c.parentId] : []), ...(c.blocks ?? [])];
-      if (targets.length) s.unlink = targets;
+      if (unlinkOf(c).length) s.unlink = unlinkOf(c);
       s.why.push(`parked (${s.park})`);
       continue;
     }
@@ -431,6 +532,6 @@ function digestLine(sorted: Sorted[], input: SortInput): string {
   for (const s of gates) for (const g of s.goLives ?? []) byGate.set(g, (byGate.get(g) ?? 0) + 1);
   for (const [g, n] of byGate) parts.push(`${n} gate on ${g}`);
   const k = (p: ParkKind) => parked.filter((s) => s.park === p).length;
-  parts.push(`${parked.length} parked (${k('err loud')} err loud, ${k('polish')} polish, ${k('other')} other)`);
+  parts.push(`${parked.length} parked (${k('err loud')} err loud, ${k('polish')} polish, ${k('other')} other${k('rare') ? `, ${k('rare')} rare` : ''})`);
   return `Found since last run: ${parts.join(' · ')}`;
 }

@@ -17,6 +17,10 @@ import { supabase } from './supabase';
 import { useSyncStore } from '../store/syncStore';
 import { syncPendingEvents, syncPendingMeals } from './sync';
 import { countRecordGaps } from './db';
+import { readNearBuild } from './readCopy';
+import { visitMovedNearBuild } from './vetVisits';
+import { clearSignalUnseen, markSignalUnseen, readSignalUnseenToken, visitPushInFlight } from './signalUnseen';
+import { currentSignOutEpoch } from './signOutEpoch';
 
 // ── Client mirror of the cached finding shape ────────────────────────────────
 // The jsonb column ai_signals.findings is the contract. These types mirror the
@@ -68,7 +72,26 @@ export type IncidentCategory = 'vomit' | 'stool';
 // build names it. A build from before PR-30s does not know it and falls through to the
 // consecutive-low copy ("Eating less than usual"), so the key may not flip for an account still on
 // such a build (adversarial pass D4; the condition is on CUL-1725).
-export type IntakeDeclineTrigger = 'consecutive_low' | 'refused_normal_food' | 'refused_then_vomited';
+// `sustained_refusal` (the stopgap floor for a record with no good meals): every rated meal in the
+// last three days refused or picked at. A build from before it falls through to the consecutive-low
+// copy, as I5 did; that copy still raises the card.
+export type IntakeDeclineTrigger = 'consecutive_low' | 'refused_normal_food' | 'refused_then_vomited' | 'sustained_refusal';
+
+/** Mirror of detection.ts SustainedRefusalFacts. Counts over the named window, never a rate. */
+export interface SustainedRefusalFacts {
+  meals: number;
+  refused: number;
+  picked: number;
+  /** Rated "ate some"; absent on a cache written before CUL-2404 (a), read as 0. */
+  some?: number;
+  days: number;
+  windowHours: number;
+  firstIso: string;
+  /** Absent on a pre-CUL-2404 cache: the window ended at now. */
+  endIso?: string;
+  endLocalDay?: string;
+  anchoredToLastRating?: boolean;
+}
 
 /** Mirror of detection.ts RefusedThenVomitedFacts (I5). A count over a named population, never a
  *  rate: absence says nothing, so no surface ever prints a zero of it. */
@@ -237,6 +260,12 @@ export interface IncidentRedFlagFinding {
    *  empty, the count is the CALLED reads', and the date is `tierIso`. The card never says where
    *  the call came from (the row cannot tell). Never present without `tier`. */
   callOnly?: true;
+  /** CUL-2232: the owner's calendar day (YYYY-MM-DD) of each dated instant, stamped by the engine
+   *  from the stored timezone so the server sentence names the owner's day. Absent without a zone
+   *  or on an older cache; the phone dates from the instants in its own zone either way. */
+  mostRecentFlaggedLocalDay?: string;
+  tierLocalDay?: string;
+  laterCallTodayLocalDay?: string;
 }
 
 export interface IntakeDeclineFinding {
@@ -250,6 +279,18 @@ export interface IntakeDeclineFinding {
   /** I5: on a `refused_then_vomited` card it is the claim; on the other two it is the card's extra
    *  line. Absent on every cache written without `engines_v3_en5`. */
   refusedThenVomited?: RefusedThenVomitedFacts;
+  /** The floor's counts: present on a `sustained_refusal` card and only there. */
+  sustainedRefusal?: SustainedRefusalFacts;
+  /** CUL-2424: the engine's refusal fact. On a `consecutive_low` card, true when every recent
+   *  rated meal was refused, so the card says "refused", never "eating less". Absent on a cache
+   *  written before the engine set it, and on every other trigger. Read through `intakeAllRefused`. */
+  allRefused?: boolean;
+  /** CUL-2680: the latest certainly-watched meal rated Most or All (ISO), or null: D3's anchor,
+   *  which `intakeMeetsCatFloor` re-checks by the clock. Absent on a cache from before the field. */
+  lastGoodMealIso?: string | null;
+  /** CUL-2680: D3 when the engine ran (no meal rated Most or All in 24 h). Read through
+   *  `intakeMeetsCatFloor`. Absent on a cache from before the field. */
+  noGoodMeal24h?: boolean;
 }
 
 // Reflection (③, B-051) — descriptive symptom-count trend, no causal/wellness
@@ -814,6 +855,99 @@ export function isSignalCacheStale(row: SignalCacheRow | null, nowMs = Date.now(
   return exp <= nowMs;
 }
 
+// ── A read that landed after the Signal was built (CUL-1105) ─────────────────────
+// The primary path is the copy's writer (`lib/readCopy.ts` `writeCopies`), which arms a
+// rebuild for a pet whenever a settled read moves the copy, by any caller. That rebuild is
+// an in-memory timer, so it dies with the app. This is the BACKSTOP, run when Home and the
+// cross-pet banner read a row still inside its expiry:
+//   · a settled read at or after the row's `generated_at` is one the row never saw;
+//   · a settled read inside `LANDED_READ_RACE_MS` BEFORE it may not have been seen either.
+//     Since CUL-2844 `generated_at` is the instant generate-signal took before its first read,
+//     so a read landing during a rebuild, however slow, is at or after it. The margin now
+//     covers only what that stamp cannot: a read committed after the build's pull but timed
+//     by the database at its transaction's start, and the clock gap between the function and
+//     the database (adversarial pass 2: the read lands mid-rebuild, the owner swipes the app
+//     away inside the writer's 5s debounce, and on the next launch the pull finds the copy
+//     unchanged).
+// Either rebuild is a write to the record and goes as a log, which the per-pet cap never
+// turns away (CUL-2059).
+//
+// Each rebuild has a key, so none can chain on the signalTick its success bumps:
+//   · after the build: once per ROW (pet, generated_at). A success writes a later row, a
+//     new key, which the read no longer postdates;
+//   · inside the margin: once per READ VERSION (pet, read updated_at), per app process. The
+//     next row is still within the margin of the same read, so a row key would rebuild it
+//     again on every success until the margin ran out; the read key stops at one. Its cost
+//     is at most one extra counted rebuild per read per launch (the loud side).
+// A rebuild that FAILS releases its key, so the next open asks again (a failure bumps no
+// tick, so that cannot loop). Account state, cleared by `cancelPendingSignalRegens`. A
+// failed local read keeps the cached Signal (the expiry still rebuilds it).
+export const LANDED_READ_RACE_MS = 120_000;
+const readRebuiltRows = new Set<string>();
+
+/** The key a landed read's rebuild runs under, or null when the row has seen every read and
+ *  every visit corrected to a contact or deleted (CUL-2842). */
+export async function landedReadRebuildKey(petId: string, row: SignalCacheRow | null): Promise<string | null> {
+  if (!row?.generatedAt) return null;
+  // CUL-2846: a rebuild this phone still owes the pet (`lib/signalUnseen.ts`), asked before any
+  // time check because it needs no clock: a write armed a rebuild and none that read it has
+  // succeeded, so the app was closed first. Skipped while this process has one armed or in
+  // flight (the acknowledgment flag), which will settle it. Fresh or expired row alike (the
+  // key makes it a log, CUL-2842 B1). Once per token per process; a failure releases it.
+  if (!useSyncStore.getState().signalAcknowledging[petId]) {
+    let owed: string | null = null;
+    try {
+      owed = await readSignalUnseenToken(petId);
+    } catch (e) {
+      // Falls through to the time checks, which still run.
+      console.warn('[signal] owed-rebuild check failed:', e);
+    }
+    if (owed) {
+      const key = `unseen|${petId}|${owed}`;
+      if (!readRebuiltRows.has(key)) return key;
+    }
+  }
+  // An expired row is the expiry's rebuild for a READ (CUL-1105, unchanged). A moved VISIT is
+  // asked on an expired row too (CUL-2842 pass 2, B1): the expiry's rebuild goes as a refresh,
+  // which the per-pet cap can turn away, and the cached "with your vet" would then outlive the
+  // call it rests on. The key makes it a log, which the cap never turns away.
+  let near: Awaited<ReturnType<typeof readNearBuild>> = null;
+  if (!isSignalCacheStale(row)) {
+    try {
+      near = await readNearBuild(petId, row.generatedAt, LANDED_READ_RACE_MS);
+    } catch (e) {
+      // Falls through to the visit check (pass 2, B2): a failing read side never switches it off.
+      console.warn('[signal] read-change check failed:', e);
+    }
+  }
+  if (near) {
+    const key = near.afterBuild ? `row|${petId}|${row.generatedAt}` : `read|${petId}|${near.updatedAt}`;
+    if (!readRebuiltRows.has(key)) return key;
+  }
+  // CUL-2842: the same backstop for a visit corrected to a call, text or email, or deleted,
+  // after the build (`visitMovedNearBuild`). Same keys, same economics: once per row after the
+  // build, once per visit version inside the margin, a failure releases its key.
+  let moved: Awaited<ReturnType<typeof visitMovedNearBuild>>;
+  try {
+    moved = await visitMovedNearBuild(petId, row.generatedAt, LANDED_READ_RACE_MS);
+  } catch (e) {
+    console.warn('[signal] visit-change check failed:', e);
+    return null;
+  }
+  if (!moved) return null;
+  const key = moved.afterBuild ? `row|${petId}|${row.generatedAt}` : `visit|${petId}|${moved.updatedAt}`;
+  return readRebuiltRows.has(key) ? null : key;
+}
+
+/** The rebuild `landedReadRebuildKey` asked for: a log-reason regen, held under its key. */
+export function regenerateForLandedRead(petId: string, key: string): Promise<{ error: string | null }> {
+  readRebuiltRows.add(key);
+  return regenerateSignal(petId, 'log').then((res) => {
+    if (res.error) readRebuiltRows.delete(key);
+    return res;
+  });
+}
+
 // ── Regeneration ──────────────────────────────────────────────────────────────
 // generate-signal recomputes detection over the pet's data IN SUPABASE (not local
 // SQLite), then phrases + writes the cache. So we flush the offline queue first,
@@ -941,6 +1075,15 @@ export async function readSignalRecordGaps(): Promise<{ unsentRows: boolean; ref
 
 async function runRegen(petId: string, reason: SignalRegenReason): Promise<{ error: string | null }> {
   try {
+    // CUL-2846: the rebuild this phone owes, captured BEFORE the flush, so everything it names
+    // was written before this build was asked for. Only that token is settled on success; a
+    // write made from here on sets a new one and is still owed.
+    let owed: string | null = null;
+    try {
+      owed = await readSignalUnseenToken(petId);
+    } catch (e) {
+      console.warn('[signal] owed-rebuild read failed (it stays owed):', e);
+    }
     await syncPendingEvents().catch(() => {});
     await syncPendingMeals().catch(() => {});
     // generate-signal treats either flag as an incomplete read: the 1-hour expiry and no
@@ -956,6 +1099,15 @@ async function runRegen(petId: string, reason: SignalRegenReason): Promise<{ err
     // hour, which is what makes the cap reachable.
     const capped = (data as { cap_reached?: unknown } | null)?.cap_reached === true;
     if (!error && !capped) {
+      // Settled before the tick below, so the re-read it starts does not find the debt still
+      // there and rebuild again. A row still unsent keeps it owed (`clearSignalUnseen`).
+      // Not while a visits push runs (pass 2): this build did not flush it, and a visit that
+      // lands after its read started is one it never saw. The drain re-owes or nudges.
+      if (owed && !visitPushInFlight()) {
+        await clearSignalUnseen(petId, owed).catch((e: unknown) => {
+          console.warn('[signal] could not settle the owed rebuild (one extra rebuild next open):', e);
+        });
+      }
       // A successful regen wrote a fresh cache. Bump the signal tick so the Home
       // Signal (useSignal) and the cross-pet safety banner (useCrossPetSafetyBanner)
       // re-read it without waiting for a screen re-focus — closes the B-150 window
@@ -982,11 +1134,19 @@ export async function readSignalsAndRefresh(
   petIds: string[],
 ): Promise<Map<string, CachedFinding[]>> {
   const byPet = new Map<string, CachedFinding[]>();
+  // CUL-1105 (adversarial pass): each rebuild below is armed after an await, so one armed
+  // after a sign-out would carry the outgoing account's pet id under the next session
+  // (CUL-642's class). The epoch is taken first and checked at each arm.
+  const epoch = currentSignOutEpoch();
   for (const petId of petIds) {
     try {
       const row = await readSignalCache(petId);
-      if (isSignalCacheStale(row)) {
-        regenerateSignal(petId).catch(() => {});
+      // CUL-2842 pass 2 (B1): asked on an expired row too; a key turns the rebuild into a log.
+      const key = await landedReadRebuildKey(petId, row);
+      if (key) {
+        if (currentSignOutEpoch() === epoch) regenerateForLandedRead(petId, key).catch(() => {});
+      } else if (isSignalCacheStale(row)) {
+        if (currentSignOutEpoch() === epoch) regenerateSignal(petId).catch(() => {});
       }
       byPet.set(petId, row?.findings ?? []);
     } catch {
@@ -1054,6 +1214,7 @@ export function cancelPendingSignalRegens(): void {
   regenTrailingForLog.clear();
   // The kept rows are the signing-out account's findings (CUL-1219).
   lastAnsweredRows.clear();
+  readRebuiltRows.clear();
   keptEpoch += 1;
   useSyncStore.setState({ signalAcknowledging: {} });
 }
@@ -1072,6 +1233,12 @@ export function triggerSignalRegenDebounced(petId: string, delayMs = REGEN_DEBOU
   const generation = (regenGeneration.get(petId) ?? 0) + 1;
   regenGeneration.set(petId, generation);
   useSyncStore.getState().setSignalAcknowledging(petId, true);
+  // CUL-2846: owe the rebuild on disk too, so one lost to an app kill inside the debounce is
+  // still owed on the next open (Home's backstop and the saved moment read it). A failed write
+  // leaves the time checks as the backstop, as before this existed.
+  markSignalUnseen(petId).catch((e: unknown) => {
+    console.warn('[signal] could not record the owed rebuild:', e);
+  });
   // CUL-1947 — every caller schedules this after its local write has landed, so the
   // phone's own reads (the gap warning) re-run NOW, not on the regen's success: a regen
   // that fails or never fires (offline) must not leave the calm line standing.

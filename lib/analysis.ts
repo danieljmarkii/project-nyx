@@ -2,6 +2,10 @@ import { supabase } from './supabase';
 import { syncPendingEvents, ensureEventAttachmentsSynced, refreshReadCopyOutcome, type ReadCopyOutcome } from './sync';
 import { analysisChainOutstanding, claimAnalysisChain, onAnalysisChainClaimed, type AnalysisChainClaim } from './analysisChain';
 import { useSyncStore } from '../store/syncStore';
+import { getEventPetId } from './db';
+import { triggerSignalRegenDebounced } from './signal';
+import { currentSignOutEpoch } from './signOutEpoch';
+import { matchShown, type DismissalOutcome, type ShownRead } from './analysisDismissal';
 
 // ── A landed read is saved to the phone's copy (History v2 §5.3, HV-5 / CUL-1162) ──
 //
@@ -54,12 +58,38 @@ function tellHomeTheReadMoved(): void {
 }
 onAnalysisChainClaimed(tellHomeTheReadMoved);
 
+// ── The Signal hears about a read too (CUL-1105) ──
+// `generate-signal` builds the photo red-flag card from the server's analysis row, so the
+// rebuild armed at log time (5s after the save) sees a pending read and no flag. Every
+// landing that moved this phone's copy, and every saved edit, arms one more rebuild for
+// the RECORD's pet (C-9: looked up from the event, never the active pet). No flag
+// predicate (PM go on option A, 2026-11-11): CUL-2059 made a log-reason rebuild run
+// detection even over the cap, so a predicate could only add a way to miss a warning.
+// The rebuild debounces with the log's own, so a read that lands inside 5s costs nothing.
+// A sign-out between the lookup and the arm drops it (CUL-642's class: a pending regen
+// carries a pet id into the next account).
+async function rebuildSignalForRead(eventId: string): Promise<void> {
+  const epoch = currentSignOutEpoch();
+  try {
+    const petId = await getEventPetId(eventId);
+    if (petId && currentSignOutEpoch() === epoch) triggerSignalRegenDebounced(petId);
+  } catch (e) {
+    console.warn('[analysis] Signal rebuild not armed:', e);
+  }
+}
+
+/** A landing that moved the copy: Home rereads it, and the Signal is rebuilt. */
+function readMoved(eventId: string, tellHome: boolean): void {
+  if (tellHome) tellHomeTheReadMoved();
+  void rebuildSignalForRead(eventId);
+}
+
 /** A trigger's landing, saved to the copy before its claim (if it holds one) settles.
  *  With no claim and no chain outstanding, nothing will release Home to reread, so the
  *  landing tells Home itself. */
 async function landChain(eventId: string, claim: AnalysisChainClaim | null, invoked: boolean, threw = false): Promise<void> {
   const outcome = await copyLandedReadOutcome(eventId);
-  if (outcome === 'changed' && claim === null && !analysisChainOutstanding(eventId)) tellHomeTheReadMoved();
+  if (outcome === 'changed') readMoved(eventId, claim === null && !analysisChainOutstanding(eventId));
   claim?.settle(invoked);
   // A read the server wrote that this save could not copy (CUL-1198 item 2). Settled, the
   // chain releases Home to reread a copy that does not hold it, and nothing else brings it
@@ -90,7 +120,7 @@ function watchUntilCopied(eventId: string): void {
     eventId,
     async () => {
       const outcome = await copyLandedReadOutcome(eventId);
-      if (outcome === 'changed') tellHomeTheReadMoved();
+      if (outcome === 'changed') readMoved(eventId, true);
       if (outcome === 'failed') return false;
       release();
       return true;
@@ -290,7 +320,7 @@ export function watchAnalysisRow(
     // the copy, so it can only see a landing this tick has already saved. A save that
     // changed the copy is told to Home whether or not this watch is still wanted: the
     // copy moved either way.
-    if (await copyLandedRead(eventId)) tellHomeTheReadMoved();
+    if (await copyLandedRead(eventId)) readMoved(eventId, true);
     if (done) return; // torn down mid-save
     let resolved = false;
     try {
@@ -502,21 +532,54 @@ export function buildVomitEditWrite(edits: VomitEditableFields, nowIso: string):
 // scopes it to the owner via pet_id), mirroring the dismiss toggle — NOT the
 // local-first sync queue, since event_ai_analysis is server-owned and its structured
 // fields are read straight from Supabase. The one part mirrored into SQLite is the
-// four-column verdict copy (HV-5, `lib/readCopy.ts`), which an owner edit never
-// changes: it touches none of the read's columns (see buildVomitEditWrite).
-export async function saveVomitFieldEdits(
+// verdict copy (HV-5, `lib/readCopy.ts`). Since CUL-2678 it holds the read's three sign
+// columns, which an owner edit DOES change (blood corrected to fresh red raises every list
+// chip to the floor), so a saved edit re-pulls this event's copy at once rather than at the
+// next sync. Fire-and-forget: the refresh never throws, and the edit has already landed.
+//
+// CUL-1356 — the edit writes only over the read the owner was looking at. It writes back
+// EVERY editable column, not only the one changed, so on a stale screen (a replaced photo
+// whose new read landed unseen) it used to put the old read's "Blood: none visible" over a
+// new fresh-red finding and stamp `edited_at`: Home lost the blood flag, the vet report
+// printed "none visible" as owner-confirmed, and the never-clobber guard kept it through
+// every later read. So the update carries Hide's compare-and-set (`matchShown`, the same
+// columns: the read, its words and every observation the grid draws, which holds every
+// editable column's pre-edit value). No row matched → `read_changed`, nothing written,
+// nothing refreshed: the caller re-reads and says "This note changed".
+export interface FieldEditResult {
+  outcome: DismissalOutcome;
+  error: string | null;
+}
+
+async function writeFieldEdit(
+  eventId: string,
+  write: VomitEditWrite | StoolEditWrite,
+  shown: ShownRead,
+): Promise<FieldEditResult> {
+  try {
+    const { data, error } = await matchShown(
+      supabase.from('event_ai_analysis').update(write).eq('event_id', eventId),
+      shown,
+    ).select('event_id');
+    if (error) return { outcome: 'failed', error: error.message };
+    if (!data || data.length === 0) return { outcome: 'read_changed', error: null };
+    void refreshReadCopyOutcome(eventId);
+    // An edit can raise or clear the red-flag card the server builds from this row
+    // (CUL-1105), and the copy does not mirror edits, so it rebuilds on every save.
+    void rebuildSignalForRead(eventId);
+    return { outcome: 'written', error: null };
+  } catch (e) {
+    return { outcome: 'failed', error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** `shown` is `shownRead(row, VOMIT_DISMISSAL_COLUMNS)` over the row the editor opened on. */
+export function saveVomitFieldEdits(
   eventId: string,
   edits: VomitEditableFields,
-): Promise<{ error: string | null }> {
-  try {
-    const { error } = await supabase
-      .from('event_ai_analysis')
-      .update(buildVomitEditWrite(edits, new Date().toISOString()))
-      .eq('event_id', eventId);
-    return { error: error ? error.message : null };
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) };
-  }
+  shown: ShownRead,
+): Promise<FieldEditResult> {
+  return writeFieldEdit(eventId, buildVomitEditWrite(edits, new Date().toISOString()), shown);
 }
 
 // ── Owner edits to the STOOL structured fields (B-247 PR 6, B-028) ─────────────
@@ -620,18 +683,14 @@ export function buildStoolEditWrite(edits: StoolEditableFields, nowIso: string):
 }
 
 // Persist an owner's edits to the stool structured fields. Direct Supabase write
-// (RLS scopes it to the owner via pet_id), mirroring saveVomitFieldEdits.
-export async function saveStoolFieldEdits(
+// (RLS scopes it to the owner via pet_id), mirroring saveVomitFieldEdits, the
+// compare-and-set included (CUL-1356). CUL-2678: the copy mirrors the stool blood sign,
+// so a saved edit refreshes it (above).
+/** `shown` is `shownRead(row, STOOL_DISMISSAL_COLUMNS)` over the row the editor opened on. */
+export function saveStoolFieldEdits(
   eventId: string,
   edits: StoolEditableFields,
-): Promise<{ error: string | null }> {
-  try {
-    const { error } = await supabase
-      .from('event_ai_analysis')
-      .update(buildStoolEditWrite(edits, new Date().toISOString()))
-      .eq('event_id', eventId);
-    return { error: error ? error.message : null };
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) };
-  }
+  shown: ShownRead,
+): Promise<FieldEditResult> {
+  return writeFieldEdit(eventId, buildStoolEditWrite(edits, new Date().toISOString()), shown);
 }

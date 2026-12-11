@@ -1,9 +1,9 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { isWhollyInView, scrollDeltaToReveal } from '../../lib/revealInScroll';
 import { measureNodeInWindow } from '../../lib/measureNode';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
-import { View, StyleSheet, TouchableOpacity, ScrollView, Image, Alert } from 'react-native';
+import { type ViewInstance, type ScrollViewInstance, View, StyleSheet, TouchableOpacity, ScrollView, Image, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { ChevronRight, Camera } from 'lucide-react-native';
@@ -26,7 +26,9 @@ import {
 import { triggerSignalRegenDebounced } from '../../lib/signal';
 import { uploadPhoto, getSignedUrl, compressForUpload, persistCapture, MAX_EDGE_PX } from '../../lib/storage';
 import { detachEventAttachment, detachOtherEventAttachments } from '../../lib/attachments';
-import { resolveEventPhotoDisplay, addPhotoHeroCopy, EVENT_HERO_HEIGHT } from '../../lib/eventPhoto';
+import { countSavedReportsWithPhoto, savedReportsLine } from '../../lib/savedReportsWithPhoto';
+import { resolveEventPhotoDisplay, addPhotoHeroCopy, EVENT_HERO_HEIGHT, eventHeroHeightFor } from '../../lib/eventPhoto';
+import { useColumnWidth, useLayoutClass, useWindowFrame } from '../../hooks/useLayoutClass';
 import { localFileExists } from '../../lib/localFile';
 import { foodFormatTag } from '../../lib/food';
 import { kgToLbs } from '../../lib/weight';
@@ -182,9 +184,30 @@ export default function EventDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { removeFromToday } = useEventStore();
   const { pets } = usePetStore();
+  // The hero keeps the phone's crop at regular (CUL-2238); exactly HERO_HEIGHT on a phone.
+  const heroHeight = eventHeroHeightFor(useLayoutClass().width, useColumnWidth(), useWindowFrame().height);
+  const heroStyle = heroHeight === HERO_HEIGHT ? styles.hero : [styles.hero, { height: heroHeight }];
 
   const [event, setEvent] = useState<TimelineRow | null>(null);
   const [attachment, setAttachment] = useState<Attachment | null>(null);
+  // PR-23b (CUL-2454): how many saved reports still hold this photo, read when it is on screen so
+  // the remove confirm opens at once. Null until answered or when the read fails: the confirm then
+  // says what it always said, and the delete is the same either way (sent copies stay frozen).
+  const [savedCopiesWithPhoto, setSavedCopiesWithPhoto] = useState<number | null>(null);
+  const attachmentId = attachment?.id ?? null;
+  const attachmentPath = attachment?.storage_path ?? null;
+  const eventPetId = event?.pet_id ?? null;
+  useEffect(() => {
+    setSavedCopiesWithPhoto(null);
+    if (!attachmentId || !eventPetId) return undefined;
+    let cancelled = false;
+    countSavedReportsWithPhoto(eventPetId, { id: attachmentId, storage_path: attachmentPath }).then((n) => {
+      if (!cancelled) setSavedCopiesWithPhoto(n);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [attachmentId, attachmentPath, eventPetId]);
   // The id `loadAll` last ran for, so a refocus can be told from a navigation (CUL-302).
   const loadedEventIdRef = useRef<string | null>(null);
   // The storage_path the signed URLs in state are a handle ON. Holding a URL across a
@@ -214,15 +237,15 @@ export default function EventDetailScreen() {
   const [mealFoodIds, setMealFoodIds] = useState<string[] | null>(null);
   // CUL-2088 — the scroll the heads-up line asks to be brought into view in, so it is
   // spent only once it is on screen (adversarial pass 1).
-  const scrollRef = useRef<ScrollView>(null);
-  const scrollFrameRef = useRef<View>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollFrameRef = useRef<ViewInstance>(null);
   const scrollYRef = useRef(0);
   const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollYRef.current = e.nativeEvent.contentOffset.y;
   }, []);
-  const revealInScroll = useCallback((node: View) => {
+  const revealInScroll = useCallback((node: ViewInstance) => {
     // Through the shared helper: a node the platform will not measure is null, never a hang.
-    const rectOf = (n: View | null) => new Promise<{ top: number; bottom: number } | null>((done) =>
+    const rectOf = (n: ViewInstance | null) => new Promise<{ top: number; bottom: number } | null>((done) =>
       measureNodeInWindow(n, (r) => done(r && r.height > 0 ? { top: r.y, bottom: r.y + r.height } : null)));
     const measure = async () => {
       const [frame, line] = await Promise.all([rectOf(scrollFrameRef.current), rectOf(node)]);
@@ -635,9 +658,10 @@ export default function EventDetailScreen() {
 
   async function handleRemovePhoto() {
     if (!attachment) return;
+    const alsoIn = savedReportsLine(savedCopiesWithPhoto);
     Alert.alert(
       'Remove photo?',
-      'The photo will be detached from this event.',
+      alsoIn ? `The photo will be detached from this event. ${alsoIn}` : 'The photo will be detached from this event.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -946,7 +970,7 @@ export default function EventDetailScreen() {
           >
             <Image
               source={{ uri: photoUri }}
-              style={styles.hero}
+              style={heroStyle}
               resizeMode="cover"
               onError={() => {
                 // The transformed URL failed to load (image transformations

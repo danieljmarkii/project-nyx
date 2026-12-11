@@ -264,6 +264,30 @@ Deno.test('EN-F wiring — the flag is read for the pet\'s owner, and the cache 
   assertStrictEquals(/\.\.\.signalStampValues\(engineFlags, fingerprint\)/.test(insert.slice(0, insert.indexOf('})'))), true, 'the cache row lost its stamps')
 })
 
+// ── CUL-2844: the row is stamped when the build starts reading ───────────────────────────
+// Home's backstops (lib/signal.ts `landedReadRebuildKey`, lib/vetVisits.ts `visitMovedNearBuild`)
+// call a change at or after `generated_at` unseen. Stamped by the column's NOW() at the insert, a
+// change landing early in a build slower than LANDED_READ_RACE_MS sorted as seen and Home kept the
+// old warning. The handler has no fake-client harness, so the wiring is pinned on the source; the
+// backstops' behaviour over a slow build is proven in lib/readCopy.test.ts and lib/vetVisits tests.
+Deno.test('CUL-2844 — generated_at is the instant taken before the build\'s first read', async () => {
+  const { blankComments } = await import('../_shared/sourceScan.testutil.ts')
+  const src = blankComments(await Deno.readTextFile(new URL('./index.ts', import.meta.url)))
+  const insert = src.slice(src.indexOf(".from('ai_signals').insert("))
+  const fields = insert.slice(0, insert.indexOf('})'))
+  assertStrictEquals(/\bgenerated_at:\s*new Date\(nowMs\)\.toISOString\(\),/.test(fields), true, 'the cache row is no longer stamped with the build\'s start')
+  const handler = src.slice(src.indexOf('const handler = async (req'))
+  const stamp = handler.indexOf('const nowMs = Date.now()')
+  assertStrictEquals(stamp > 0, true, 'the handler no longer takes nowMs')
+  assertStrictEquals((handler.match(/\bconst nowMs\b|\bnowMs = /g) ?? []).length, 1, 'nowMs is taken or reassigned more than once')
+  // Every database touch in the handler comes after the stamp: the auth check, the gate config,
+  // the usage read, the pulls and the prior row.
+  for (const call of ['supabase.auth.getUser()', 'readGateConfig(', 'readUsage(', ".from('pets')", ".from('ai_signals')"]) {
+    const at = handler.indexOf(call)
+    assertStrictEquals(at > stamp, true, `${call} runs before the stamp is taken`)
+  }
+})
+
 // ── CUL-1099 (Engines v3 PR-22a): the dose pull resolves, and the engine stays dark to it ──
 // The adversarial pass found the dose lanes can suppress a true food correlate and add claims,
 // so turning them on is CUL-1425's, behind an Engines key. Until then the pull is READ (so a
@@ -320,12 +344,15 @@ Deno.test('EN-10 reads — one column of the last visit before today, and every 
     c.table === 'vet_visits' ? { data: [{ visited_at: '2026-09-16' }], error: null } : { data: LOGGED, error: null, count: 2 },
   )
   const facts = await readCareContextFacts(client, 'pet-1', LOOKBACK, '2026-09-27')
-  assertEquals(facts, { lastVisitOn: '2026-09-16', loggedAt: LOGGED.map((r) => r.occurred_at), readSinceIso: LOOKBACK })
+  assertEquals(facts, {
+    lastVisitOn: '2026-09-16', lastContactOn: '2026-09-16', loggedAt: LOGGED.map((r) => r.occurred_at), readSinceIso: LOOKBACK,
+  })
   const visit = calls.find((c) => c.table === 'vet_visits')!
   assertEquals(visit.ops, [
     ['select', ['visited_at']],
     ['eq', ['pet_id', 'pet-1']],
     ['is', ['deleted_at', null]],
+    ['eq', ['channel', 'in_clinic']],
     ['lt', ['visited_at', '2026-09-27']],
     ['order', ['visited_at', { ascending: false }]],
     ['limit', [1]],
@@ -338,7 +365,59 @@ Deno.test('EN-10 reads — one column of the last visit before today, and every 
     ['is', ['deleted_at', null]],
     ['gte', ['occurred_at', LOOKBACK]],
   ])
-  assertEquals(calls.map((c) => c.table).sort(), ['events', 'vet_visits'])
+  // CUL-2765: the second vet_visits read is the contact read for masking, every channel.
+  const contact = calls.filter((c) => c.table === 'vet_visits')[1]
+  assertEquals(contact.ops, [
+    ['select', ['visited_at']],
+    ['eq', ['pet_id', 'pet-1']],
+    ['is', ['deleted_at', null]],
+    ['lt', ['visited_at', '2026-09-27']],
+    ['order', ['visited_at', { ascending: false }]],
+    ['limit', [1]],
+  ])
+  assertEquals(calls.map((c) => c.table).sort(), ['events', 'vet_visits', 'vet_visits'])
+})
+
+// CUL-2765 Vet contacts AC 10 — the care context's visit date is an EXAM's. A phone call
+// yesterday sets no visit date. The fake EVALUATES the chain's filters over a table that holds
+// both rows, so the test drives the read's real predicate rather than a canned answer: delete
+// the `.eq('channel', 'in_clinic')` and the call's day comes back.
+function evaluatingClient(rows: Record<string, unknown>[]) {
+  return fakeClient((c) => {
+    if (c.table !== 'vet_visits') return { data: LOGGED, error: null, count: 2 }
+    let out = rows.slice()
+    for (const [op, args] of c.ops) {
+      const [col, val] = args as [string, unknown]
+      if (op === 'eq') out = out.filter((r) => r[col] === val)
+      if (op === 'is') out = out.filter((r) => (r[col] ?? null) === val)
+      if (op === 'lt') out = out.filter((r) => String(r[col]) < String(val))
+      if (op === 'order') out.sort((a, b) => (String(a[col]) < String(b[col]) ? 1 : -1))
+      if (op === 'limit') out = out.slice(0, Number(args[0]))
+    }
+    return { data: out.map((r) => ({ visited_at: r.visited_at })), error: null }
+  })
+}
+
+Deno.test('CUL-2765 AC 10 — a phone contact yesterday sets no visit date; the exam before it does', async () => {
+  const exam = { pet_id: 'pet-1', visited_at: '2026-09-18', deleted_at: null, channel: 'in_clinic' }
+  const call = { pet_id: 'pet-1', visited_at: '2026-11-13', deleted_at: null, channel: 'phone' }
+  const facts = await readCareContextFacts(evaluatingClient([exam, call]).client, 'pet-1', LOOKBACK, '2026-11-14')
+  assertStrictEquals(facts?.lastVisitOn, '2026-09-18')
+  // ...and the call still masks (R5): it is the last CONTACT, read for masking only.
+  assertStrictEquals(facts?.lastContactOn, '2026-11-13')
+  // Every remote channel, and nothing else on record: no visit date at all.
+  for (const channel of ['phone', 'text', 'email']) {
+    const only = await readCareContextFacts(
+      evaluatingClient([{ ...call, channel }]).client, 'pet-1', LOOKBACK, '2026-11-14',
+    )
+    assertStrictEquals(only?.lastVisitOn, null, channel)
+    assertStrictEquals(only?.lastContactOn, '2026-11-13', channel)
+  }
+  // Non-vacuity: the same fake hands back an exam yesterday, so the filter is what dropped the call.
+  const examYesterday = await readCareContextFacts(
+    evaluatingClient([{ ...call, channel: 'in_clinic' }]).client, 'pet-1', LOOKBACK, '2026-11-14',
+  )
+  assertStrictEquals(examYesterday?.lastVisitOn, '2026-11-13')
 })
 
 Deno.test('EN-10 reads — no visit on record is an answer; a failed visit read or a short pull is no lines', async () => {
@@ -352,6 +431,16 @@ Deno.test('EN-10 reads — no visit on record is an answer; a failed visit read 
     'pet-1', LOOKBACK, '2026-09-27',
   )
   assertStrictEquals(failed, null)
+  // CUL-2765: the CONTACT read failing alone is no lines too, never lines without its masking.
+  const contactFailed = await readCareContextFacts(
+    fakeClient((c) => {
+      if (c.table !== 'vet_visits') return { data: LOGGED, error: null, count: 2 }
+      const exam = c.ops.some(([op, args]) => op === 'eq' && (args as unknown[])[0] === 'channel')
+      return exam ? { data: [{ visited_at: '2026-09-16' }], error: null } : { data: null, error: { message: 'x' } }
+    }).client,
+    'pet-1', LOOKBACK, '2026-09-27',
+  )
+  assertStrictEquals(contactFailed, null)
   // The count says 5 rows exist and the read returned 2: incomplete, so no lines.
   const short = await readCareContextFacts(
     fakeClient((c) => (c.table === 'vet_visits' ? { data: [], error: null } : { data: LOGGED, error: null, count: 5 })).client,
@@ -411,6 +500,130 @@ Deno.test('EN-8 reads — every weigh-in in the window with its source, and the 
   assertStrictEquals(thrown, null)
 })
 
+Deno.test('CUL-2652 reads — the appointments by date (and, CUL-2793, a phantom flag from the reason); a failed or short read takes every answer and booking away', async () => {
+  const { readCareRecord } = await import('./index.ts')
+  const { EMPTY_CARE_RECORD } = await import('./careState.ts')
+  const NOW = Date.parse('2026-11-07T23:00:00.000Z')
+  const APPTS = [
+    { id: 'a1', scheduled_at: '2026-11-14T15:00:00+00:00', cancelled_at: null, deleted_at: null, reason: 'Annual exam, the lump on her leg', vet_visit_id: null },
+    { id: 'a2', scheduled_at: '2026-11-12T15:00:00+00:00', cancelled_at: null, deleted_at: null, reason: ' Recheck ', vet_visit_id: null },
+    { id: 'a3', scheduled_at: '2026-11-10T15:00:00+00:00', cancelled_at: null, deleted_at: null, reason: null, vet_visit_id: null },
+  ]
+  const answer = (appt: { data: unknown; error: unknown; count?: number }) => (c: Call) =>
+    c.table === 'vet_appointments' ? appt : { data: [], error: null, count: 0 }
+  const { client, calls } = fakeClient(answer({ data: APPTS, error: null, count: 3 }))
+  const rec = await readCareRecord(client, 'pet-1', LOOKBACK, NOW)
+  // CUL-2793: the reason is reduced to one boolean at the mapping line; its text goes no further.
+  assertEquals(rec.appointments, [
+    { id: 'a1', scheduledAt: '2026-11-14T15:00:00+00:00', cancelledAt: null, deletedAt: null, possibleRecheckPhantom: false, attendance: 'unlinked' },
+    { id: 'a2', scheduledAt: '2026-11-12T15:00:00+00:00', cancelledAt: null, deletedAt: null, possibleRecheckPhantom: true, attendance: 'unlinked' },
+    { id: 'a3', scheduledAt: '2026-11-10T15:00:00+00:00', cancelledAt: null, deletedAt: null, possibleRecheckPhantom: false, attendance: 'unlinked' },
+  ])
+  assertStrictEquals(JSON.stringify(rec).includes('lump'), false, 'no reason text reaches the care record')
+  const a = calls.find((c) => c.table === 'vet_appointments')!
+  assertEquals(a.ops.filter(([op]) => op !== 'range'), [
+    // Never the questions, the clinic, the vet or the notes (AC 10). The reason only for CUL-2793's
+    // phantom flag (PM go, 2026-11-15); the visit link only for CUL-2829's attendance (PM go,
+    // 2026-11-20), resolved to one of three words below.
+    ['select', ['id, scheduled_at, cancelled_at, deleted_at, reason, vet_visit_id', { count: 'exact' }]],
+    ['eq', ['pet_id', 'pet-1']],
+    // From the Signal's lookback (ruling A reads back to the course's onset).
+    ['gte', ['scheduled_at', LOOKBACK]],
+    ['order', ['scheduled_at', { ascending: false }]],
+    ['order', ['id', { ascending: false }]],
+  ])
+  // A short read (the count says 5 exist) or a failed one is the empty record: no booking quiets anything.
+  assertEquals(await readCareRecord(fakeClient(answer({ data: APPTS, error: null, count: 5 })).client, 'pet-1', LOOKBACK, NOW), EMPTY_CARE_RECORD)
+  assertEquals(await readCareRecord(fakeClient(answer({ data: null, error: { message: 'x' } })).client, 'pet-1', LOOKBACK, NOW), EMPTY_CARE_RECORD)
+  // vet_appointments is read inside readCareRecord and nowhere else in the shell.
+  const { blankComments } = await import('../_shared/sourceScan.testutil.ts')
+  const src = blankComments(await Deno.readTextFile(new URL('./index.ts', import.meta.url)))
+  assertStrictEquals(src.split(".from('vet_appointments')").length - 1, 1)
+  assertStrictEquals(src.slice(src.indexOf('export async function readCareRecord(')).includes(".from('vet_appointments')"), true)
+})
+
+Deno.test('CUL-2841 / CUL-2934 A reads — each visit answer carries its visit\'s channel and current day; a link the read did not return is null; a short or failed visit read empties the record', async () => {
+  const { readCareRecord } = await import('./index.ts')
+  const { EMPTY_CARE_RECORD } = await import('./careState.ts')
+  const NOW = Date.parse('2026-09-30T21:00:00.000Z')
+  const ack = (id: string, source: string, vetVisitId: string | null) =>
+    ({ id, symptom_type: 'vomit', source, anchor_on: '2026-09-18', vet_visit_id: vetVisitId, diet_trial_id: null, medication_id: null, retracts: null, created_at: '2026-09-18T20:00:00.000Z' })
+  const ACKS = [
+    ack('exam', 'visit_answer', 'v-exam'),
+    ack('call', 'visit_answer', 'v-call'),
+    ack('tick', 'at_vet_tick', 'v-gone'),
+    ack('unlinked', 'visit_answer', null),
+    ack('missing', 'visit_answer', 'v-missing'),
+    ack('knows', 'my_vet_knows', null),
+  ]
+  // v-call was re-dated after its answer (Sep 18 → Sep 16): the fact carries the day it holds NOW.
+  const VISITS = [
+    { id: 'v-exam', channel: 'in_clinic', deleted_at: null, visited_at: '2026-09-18' },
+    { id: 'v-call', channel: 'phone', deleted_at: null, visited_at: '2026-09-16' },
+    { id: 'v-gone', channel: 'in_clinic', deleted_at: '2026-09-20T10:00:00.000Z', visited_at: null },
+  ]
+  const answer = (visits: { data: unknown; error: unknown; count?: number }) => (c: Call) =>
+    c.table === 'care_acknowledgements' ? { data: ACKS, error: null, count: ACKS.length }
+      : c.table === 'vet_visits' ? visits
+      : { data: [], error: null, count: 0 }
+  const { client, calls } = fakeClient(answer({ data: VISITS, error: null, count: VISITS.length }))
+  const rec = await readCareRecord(client, 'pet-1', LOOKBACK, NOW)
+  assertEquals(rec.acknowledgements.map((a) => [a.id, a.visit]), [
+    ['exam', { channel: 'in_clinic', deleted: false, visitedOn: '2026-09-18' }],
+    ['call', { channel: 'phone', deleted: false, visitedOn: '2026-09-16' }],
+    ['tick', { channel: 'in_clinic', deleted: true, visitedOn: null }],
+    ['unlinked', null],
+    ['missing', null],
+    ['knows', null],
+  ])
+  const ackCall = calls.find((c) => c.table === 'care_acknowledgements')!
+  assertEquals(ackCall.ops[0], ['select', ['id, symptom_type, source, anchor_on, vet_visit_id, diet_trial_id, medication_id, retracts, created_at', { count: 'exact' }]])
+  const v = calls.filter((c) => c.table === 'vet_visits')
+  assertStrictEquals(v.length, 1, 'one visit read')
+  assertEquals(v[0].ops.filter(([op]) => op !== 'range'), [
+    // The channel, the tombstone and the day only (CUL-2934 A): never a clinic, a vet, a reason or a note.
+    ['select', ['id, channel, deleted_at, visited_at', { count: 'exact' }]],
+    ['eq', ['pet_id', 'pet-1']],
+    ['in', ['id', ['v-exam', 'v-call', 'v-gone', 'v-missing']]],
+    ['order', ['visited_at', { ascending: false }]],
+    ['order', ['id', { ascending: false }]],
+  ])
+  // A short visit read (the count says more exist) or a failed one empties the record: no answer
+  // of any source quiets anything on a read that did not answer.
+  assertEquals(await readCareRecord(fakeClient(answer({ data: VISITS, error: null, count: 9 })).client, 'pet-1', LOOKBACK, NOW), EMPTY_CARE_RECORD)
+  assertEquals(await readCareRecord(fakeClient(answer({ data: null, error: { message: 'x' } })).client, 'pet-1', LOOKBACK, NOW), EMPTY_CARE_RECORD)
+  // No visit answer: no visit read at all.
+  const quiet = fakeClient((c) => (c.table === 'care_acknowledgements' ? { data: [ack('knows', 'my_vet_knows', null)], error: null, count: 1 } : { data: [], error: null, count: 0 }))
+  await readCareRecord(quiet.client, 'pet-1', LOOKBACK, NOW)
+  assertStrictEquals(quiet.calls.some((c) => c.table === 'vet_visits'), false)
+})
+
+Deno.test('CUL-2829 reads — an appointment\'s attendance link resolves to unlinked, exam or not_exam in the one visit read', async () => {
+  const { readCareRecord } = await import('./index.ts')
+  const NOW = Date.parse('2026-11-07T23:00:00.000Z')
+  const appt = (id: string, link: string | null) => ({ id, scheduled_at: '2026-11-03T15:00:00+00:00', cancelled_at: null, deleted_at: null, reason: null, vet_visit_id: link })
+  const APPTS = [appt('none', null), appt('exam', 'v-exam'), appt('call', 'v-call'), appt('gone', 'v-gone'), appt('null', 'v-null'), appt('missing', 'v-missing')]
+  const VISITS = [
+    { id: 'v-exam', channel: 'in_clinic', deleted_at: null },
+    { id: 'v-call', channel: 'text', deleted_at: null },
+    { id: 'v-gone', channel: 'in_clinic', deleted_at: '2026-11-04T10:00:00.000Z' },
+    { id: 'v-null', channel: null, deleted_at: null },
+  ]
+  const { client, calls } = fakeClient((c: Call) =>
+    c.table === 'vet_appointments' ? { data: APPTS, error: null, count: APPTS.length }
+      : c.table === 'vet_visits' ? { data: VISITS, error: null, count: VISITS.length }
+      : { data: [], error: null, count: 0 })
+  const rec = await readCareRecord(client, 'pet-1', LOOKBACK, NOW)
+  assertEquals(rec.appointments.map((a) => [a.id, a.attendance]), [
+    ['none', 'unlinked'], ['exam', 'exam'], ['call', 'not_exam'], ['gone', 'not_exam'], ['null', 'not_exam'], ['missing', 'not_exam'],
+  ])
+  // The link id is reduced at the mapping line and goes no further.
+  assertStrictEquals(JSON.stringify(rec).includes('v-exam'), false, 'no visit id reaches the care record')
+  const v = calls.filter((c) => c.table === 'vet_visits')
+  assertStrictEquals(v.length, 1, 'one visit read, shared with the answers')
+  assertEquals(v[0].ops.find(([op]) => op === 'in'), ['in', ['id', ['v-exam', 'v-call', 'v-gone', 'v-null', 'v-missing']]])
+})
+
 Deno.test('EN-10 wiring — flag-off makes neither read, and the facts reach the pipeline', async () => {
   const { blankComments } = await import('../_shared/sourceScan.testutil.ts')
   const src = blankComments(await Deno.readTextFile(new URL('./index.ts', import.meta.url)))
@@ -456,10 +669,16 @@ Deno.test('EN-10 wiring — flag-off makes neither read, and the facts reach the
     true,
     'the fingerprint no longer hashes the config the pipeline detects with',
   )
-  // vet_visits is read inside readCareContextFacts and nowhere else in the shell.
-  const fn = src.slice(src.indexOf('export async function readCareContextFacts('))
-  assertStrictEquals(src.split(".from('vet_visits')").length - 1, 1)
-  assertStrictEquals(fn.includes(".from('vet_visits')"), true)
+  // vet_visits is read twice inside readCareContextFacts since CUL-2765, the exam's day (the
+  // visit line) and the last contact's (masking only), and once inside readCareRecord since
+  // CUL-2841 (an answer's visit channel). Nowhere else in the shell.
+  const start = src.indexOf('export async function readCareContextFacts(')
+  const fn = src.slice(start, src.indexOf('\nexport ', start + 1))
+  const recStart = src.indexOf('export async function readCareRecord(')
+  const rec = src.slice(recStart, src.indexOf('\nasync function readCareHistory(', recStart))
+  assertStrictEquals(src.split(".from('vet_visits')").length - 1, 3)
+  assertStrictEquals(fn.split(".from('vet_visits')").length - 1, 2)
+  assertStrictEquals(rec.split(".from('vet_visits')").length - 1, 1)
 })
 
 Deno.test('EN-10 — Ask\'s rule 10 is in the phrasing and summary prompts', async () => {
@@ -524,7 +743,7 @@ Deno.test('CUL-552 wiring — consent is read service-role for the verified uid 
   // Every phrasing call receives the gated value, and phrasing is reached only after it.
   assertStrictEquals(/const phraseWithModel = phrasingEnabled && /.test(src), true, 'the finding phrasing no longer reads the gate')
   assertStrictEquals(/phraseFinding\(r\.finding, result\.petName, phraseWithModel\)/.test(src), true, 'a finding is phrased without the gate')
-  assertStrictEquals(/phraseSummaryText\(result\.summaryPacket, phrasingEnabled\)/.test(src), true, 'the summary is phrased without the gate')
+  assertStrictEquals(/phraseSummaryText\(result\.summaryPacket, phrasingEnabled, consentNow\)/.test(src), true, 'the summary is phrased without the gate')
   assertStrictEquals((src.match(/\bphraseFinding\(/g) ?? []).length, 2, 'a second phraseFinding call site exists')
   assertStrictEquals((src.match(/\bphraseSummaryText\(/g) ?? []).length, 2, 'a second phraseSummaryText call site exists')
   // Both functions return their template before any model request when the gate is shut,
@@ -536,4 +755,31 @@ Deno.test('CUL-552 wiring — consent is read service-role for the verified uid 
     assertStrictEquals(/phrasingEnabled = true/.test(src.slice(start, start + 200)), false, `${name} defaults the gate open`)
   }
   assertStrictEquals(src.split('api.anthropic.com').length - 1, 2, 'a model request exists outside the two gated phrasing functions')
+})
+
+// ── CUL-2900: the yes is read again right before each send ─────────────────────────────────
+// The read at 0b is as old as the detection pipeline by the time a phrasing call goes out. A
+// revoke in between must stop the sends, so the owner's yes is re-read, service-role for the
+// verified uid, after detection and before the finding batch, and again inside the summary's
+// function right before its request. Pinned on the source, like CUL-552's wiring above.
+Deno.test('CUL-2900 — consent is re-read after detection, before every phrasing send', async () => {
+  const { blankComments } = await import('../_shared/sourceScan.testutil.ts')
+  const src = blankComments(await Deno.readTextFile(new URL('./index.ts', import.meta.url)))
+  const reread = 'const consentNow = () => readAiBoundaryConsent(serviceClient(), user.id)'
+  assertStrictEquals(src.split(reread).length - 1, 1, 'the re-read is not service-role for the verified uid')
+  // The finding batch: the fresh read is part of the gate every finding receives, and it sits
+  // after detection and before the first phrasing call.
+  assertStrictEquals(
+    /const phraseWithModel = phrasingEnabled && result\.incompleteDisclosure === null && \(await consentNow\(\)\)/.test(src),
+    true,
+    'the finding phrasing does not re-read consent',
+  )
+  const detect = src.indexOf('const result = runSignalPipeline(')
+  const at = src.indexOf(reread)
+  const firstPhrase = src.indexOf('phraseFinding(r.finding')
+  assertStrictEquals(detect >= 0 && detect < at && at < firstPhrase, true, 'the re-read is not between detection and the phrasing calls')
+  // The summary: re-read inside the function, after its other gates and before its request.
+  const start = src.indexOf('async function phraseSummaryText(')
+  const body = src.slice(start, src.indexOf('api.anthropic.com', start))
+  assertStrictEquals(/if \(!\(await consentNow\(\)\)\) return templated\s*try \{/.test(body), true, 'the summary request does not re-read consent right before it')
 })

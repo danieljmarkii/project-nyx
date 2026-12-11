@@ -30,12 +30,27 @@ jest.mock('react-native-safe-area-context', () => {
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
 });
 const mockUpsert = jest.fn(async () => ({ error: null }));
-const mockRunAsync = jest.fn(async () => ({ changes: 1 }));
+const mockRunAsync = jest.fn(async (_sql?: string, _params?: unknown[]) => ({ changes: 1 }));
+// CUL-2704: the capture's targeted photo_paths write after the uploads settle.
+type UpdateResult = { data: { id: string }[] | null; error: { message: string } | null };
+type UpdateChain = { eq: (col: string, value: unknown) => UpdateChain; select: () => Promise<UpdateResult> };
+// CUL-2712: each update's filters, so a test can read the compare-and-set it sent.
+const mockUpdateFilters: [string, unknown][][] = [];
+const mockUpdate = jest.fn((_patch: Record<string, unknown>): UpdateChain => {
+  const filters: [string, unknown][] = [];
+  mockUpdateFilters.push(filters);
+  const chain: UpdateChain = {
+    eq: (col, value) => { filters.push([col, value]); return chain; },
+    select: async () => ({ data: [{ id: 'f' }], error: null }),
+  };
+  return chain;
+});
 jest.mock('../lib/supabase', () => ({
   supabase: {
     from: jest.fn(() => ({
       insert: jest.fn(async () => ({ error: null })),
       upsert: mockUpsert,
+      update: mockUpdate,
       select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
     })),
     functions: { invoke: jest.fn() },
@@ -46,6 +61,9 @@ jest.mock('../lib/storage', () => ({
   ...jest.requireActual('../lib/storage'),
   uploadPhoto: jest.fn(),
   compressForUpload: jest.fn(async () => 'file:///compressed.jpg'),
+  // The queue's durable copy is a filesystem move the jest mock cannot make; the
+  // queue write itself is what these tests read (CUL-1920).
+  persistCapture: (uri: string) => uri,
 }));
 jest.mock('../hooks/useReducedMotion', () => ({ useReducedMotion: jest.fn(() => true) }));
 jest.mock('../hooks/useAppActive', () => ({ useAppActive: jest.fn(() => true) }));
@@ -72,6 +90,7 @@ jest.setTimeout(20000);
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockUpdateFilters.length = 0;
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   (consentDoorState as jest.Mock).mockResolvedValue('proceed');
@@ -91,7 +110,7 @@ beforeEach(() => {
 // The row the commit upserted into the named table on save.
 function savedRow(table: string): Record<string, unknown> {
   expect(fromMock).toHaveBeenCalledWith(table);
-  const call = mockUpsert.mock.calls.find((c) => 'photo_paths' in ((c as unknown[])[0] as object));
+  const call = mockUpsert.mock.calls.find((c) => 'created_by_user_id' in ((c as unknown[])[0] as object));
   expect(call).toBeTruthy();
   return (call as unknown[])[0] as Record<string, unknown>;
 }
@@ -139,22 +158,53 @@ const FOOD_CACHE_PHOTO = 5;
 // medication_items_cache VALUES (id, generic, brand, strength, form, route, is_rx, photo_path, now)
 const MED_CACHE_PHOTO = 7;
 
+// CUL-2704: the food photos the save queued, as [slot, storage path].
+function queuedFoodPhotos(): [string, string][] {
+  return mockRunAsync.mock.calls
+    .filter((c) => String((c as unknown[])[0]).includes('INTO food_photo_uploads'))
+    .map((c) => {
+      const params = (c as unknown[])[1] as string[];
+      return [params[2], params[5]];
+    });
+}
+
+// The paths the capture's own photo_paths write listed, once the uploads settled.
+function listedAfterUpload(): unknown {
+  return (mockUpdate.mock.calls[0] as unknown[] | undefined)?.[0];
+}
+
 describe('food capture: the commit records only photos that uploaded', () => {
-  it('offline: no photo path on the row or in the cache', async () => {
+  // CUL-2704: offline, the photo is queued for the next sync instead of dropped. Until
+  // that upload lands, nothing claims it: the upsert leaves photo_paths out (so a late
+  // upsert cannot clobber what the queue writes), and the cache holds no path.
+  it('offline: the photo is queued, and neither the row nor the cache names it', async () => {
     uploadMock.mockRejectedValue(new Error('Network request failed'));
     await saveFood(false);
     expect(uploadMock).toHaveBeenCalled();
-    expect(savedRow('food_items').photo_paths).toEqual([]);
+    expect('photo_paths' in savedRow('food_items')).toBe(false);
+    expect(listedAfterUpload()).toBeUndefined();
     expect(cachedPhotoPath('food_items_cache', FOOD_CACHE_PHOTO)).toBeNull();
+    const queued = queuedFoodPhotos();
+    expect(queued).toHaveLength(1);
+    expect(queued[0][0]).toBe('front');
+    // Its own key, never the slot's fixed 0-front.jpg, and still found by the slot suffix.
+    expect(queued[0][1]).toMatch(/\/0-q[0-9a-f]{8}-front\.jpg$/);
   });
 
   it('uploaded: the front is recorded on the row and in the cache', async () => {
     uploadMock.mockResolvedValue(undefined);
     await saveFood(false);
-    const paths = savedRow('food_items').photo_paths as string[];
+    const paths = (listedAfterUpload() as { photo_paths: string[] }).photo_paths;
     expect(paths).toHaveLength(1);
     expect(paths[0]).toMatch(/\/0-front\.jpg$/);
+    // CUL-2712: a compare-and-set on the list the capture read (here, none), never a
+    // blind write; and the late upsert carries no list to wipe anything with.
+    expect(mockUpdateFilters[0]).toContainEqual(['photo_paths', '{}']);
+    expect('photo_paths' in savedRow('food_items')).toBe(false);
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
     expect(cachedPhotoPath('food_items_cache', FOOD_CACHE_PHOTO)).toBe(paths[0]);
+    // Nothing failed, so nothing is queued.
+    expect(queuedFoodPhotos()).toEqual([]);
   });
 
   it('partial: only the photo whose upload finished is recorded', async () => {
@@ -163,9 +213,41 @@ describe('food capture: the commit records only photos that uploaded', () => {
     });
     await saveFood(true);
     expect(uploadMock).toHaveBeenCalledTimes(2);
-    const paths = savedRow('food_items').photo_paths as string[];
-    expect(paths).toHaveLength(1);
-    expect(paths[0]).toMatch(/\/0-front\.jpg$/);
+    // The front that landed is listed on the row by the capture itself; the
+    // ingredients photo is queued; the upsert claims neither.
+    const listed = (listedAfterUpload() as { photo_paths: string[] }).photo_paths;
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatch(/\/0-front\.jpg$/);
+    expect(queuedFoodPhotos().map(([slot]) => slot)).toEqual(['ingredients']);
+    expect('photo_paths' in savedRow('food_items')).toBe(false);
+  });
+});
+
+describe('food capture: a queue write that fails loses nothing that uploaded (CUL-2704)', () => {
+  it('lists every uploaded photo on the row, by a compare-and-set once the upsert lands', async () => {
+    uploadMock.mockImplementation(async (_bucket: string, path: string) => {
+      if (path.includes('ingredients')) throw new Error('Network request failed');
+    });
+    // The capture's own listing write fails, so the uploaded front is not on the row yet,
+    // and the queue write fails too: the upsert must still name the front.
+    mockUpdate.mockImplementationOnce(() => {
+      const chain: UpdateChain = { eq: () => chain, select: async () => ({ data: null, error: { message: 'offline' } }) };
+      return chain;
+    });
+    mockRunAsync.mockImplementation(async (sql?: string) => {
+      if (String(sql).includes('INTO food_photo_uploads')) throw new Error('disk full');
+      return { changes: 1 };
+    });
+    await saveFood(true);
+    // CUL-2712: the upsert never carries the list; the front is added to whatever the
+    // row holds once the upsert lands, so a photo the drain listed is never wiped.
+    expect('photo_paths' in savedRow('food_items')).toBe(false);
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
+    const paths = (mockUpdate.mock.calls[1] as unknown[])[0] as { photo_paths: string[] };
+    expect(paths.photo_paths).toHaveLength(1);
+    expect(paths.photo_paths[0]).toMatch(/\/0-front\.jpg$/);
+    expect(mockUpdateFilters[mockUpdateFilters.length - 1]).toContainEqual(['photo_paths', '{}']);
+    mockRunAsync.mockImplementation(async () => ({ changes: 1 }));
   });
 });
 
@@ -194,9 +276,10 @@ describe('food capture: a late upload is waited for, not dropped', () => {
     fireEvent.changeText(view.getByPlaceholderText('e.g. Gastrointestinal Adult'), 'Duck Stew');
     await act(async () => { fireEvent.press(view.getByText('Save')); });
     await waitFor(() => expect(mockUpsert).toHaveBeenCalled());
-    const paths = savedRow('food_items').photo_paths as string[];
-    expect(paths).toHaveLength(1);
-    expect(paths[0]).toMatch(/\/0-front\.jpg$/);
+    const listed = (listedAfterUpload() as { photo_paths: string[] }).photo_paths;
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatch(/\/0-front\.jpg$/);
+    expect(queuedFoodPhotos().map(([slot]) => slot)).toEqual(['ingredients']);
   });
 });
 
@@ -221,7 +304,9 @@ describe('food capture: what the commit says about the read', () => {
     expect(invokeMock).not.toHaveBeenCalled();
     expect(row.source).toBe('user');
     expect(row.ai_extraction_status).toBe('manual');
-    expect(row.photo_paths).toEqual([]);
+    // CUL-2704: the photo taken offline is queued, and the row does not claim it.
+    expect('photo_paths' in row).toBe(false);
+    expect(queuedFoodPhotos().map(([slot]) => slot)).toEqual(['front']);
   });
 
   it('a read that was asked for and failed is recorded as failed, never as read', async () => {
@@ -269,12 +354,22 @@ describe('food capture: what the commit says about the read', () => {
 });
 
 describe('medication capture: the commit records only a label that uploaded', () => {
-  it('offline: no photo path on the row or in the cache', async () => {
+  // CUL-1920: offline, the label is queued for the next sync instead of dropped. Until
+  // that upload lands, nothing claims it: the row's upsert leaves photo_paths out (so a
+  // late upsert cannot clobber what the queue writes), and the cache holds no path.
+  it('offline: the label is queued, and neither the row nor the cache names it', async () => {
     uploadMock.mockRejectedValue(new Error('Network request failed'));
     await saveMedication();
     expect(uploadMock).toHaveBeenCalled();
-    expect(savedRow('medication_items').photo_paths).toEqual([]);
+    const call = mockUpsert.mock.calls.find((c) => 'generic_name' in ((c as unknown[])[0] as object));
+    expect(call).toBeTruthy();
+    expect('photo_paths' in ((call as unknown[])[0] as object)).toBe(false);
     expect(cachedPhotoPath('medication_items_cache', MED_CACHE_PHOTO)).toBeNull();
+    const queued = mockRunAsync.mock.calls.find((c) =>
+      String((c as unknown[])[0]).includes('INTO medication_label_uploads'));
+    expect(queued).toBeTruthy();
+    const params = (queued as unknown[])[1] as string[];
+    expect(params[2]).toMatch(/^u1\/.+\/0-label/);
   });
 
   it('uploaded: the label is recorded on the row and in the cache', async () => {
@@ -284,5 +379,8 @@ describe('medication capture: the commit records only a label that uploaded', ()
     expect(paths).toHaveLength(1);
     expect(paths[0]).toMatch(/0-label/);
     expect(cachedPhotoPath('medication_items_cache', MED_CACHE_PHOTO)).toBe(paths[0]);
+    // A label that landed is never queued a second time.
+    expect(mockRunAsync.mock.calls.some((c) =>
+      String((c as unknown[])[0]).includes('medication_label_uploads'))).toBe(false);
   });
 });

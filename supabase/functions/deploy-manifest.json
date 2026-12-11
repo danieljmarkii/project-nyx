@@ -1,10 +1,12 @@
 {
   "_README": "Edge Function deploy holds and order (CUL-1147). Merging to main deploys every function whose shipping code changed since its last recorded deploy (.github/workflows/edge-deploy.yml): it runs scripts/deploy-edge.sh, checks the result, and records it as a GitHub deployment in the `edge-functions` environment. This file holds only what a person decides. `holds`: functions that must not go live on merge yet (waiting on an app build, a clinical gate, a migration), each with the CUL issue that gates it, why, and the fingerprint of the code being held. Delete an entry in a PR to release it; that merge deploys it. A change to a held function's code fails guards/edgeFunctionDeploy.test.ts until its fingerprint is updated, so nothing joins a held queue unnoticed. `order`: functions that must deploy in a fixed sequence when several change at once. The per-function deployed/pending ledger this file carried before (CUL-135) is in git history. Runbook: docs/edge-deploy-runbook.md.",
-  "_order": "ask's live photo reads route through analyze-vomit and analyze-stool (Ask A8), so those two go first.",
+  "_order": "ask's live photo reads route through analyze-vomit and analyze-stool (Ask A8), so those two go first. summarize-visit reads PDFs through render-pdf-page's inspect and piece answers (CUL-3029), so the renderer goes first.",
   "order": [
     "analyze-vomit",
     "analyze-stool",
-    "ask"
+    "ask",
+    "render-pdf-page",
+    "summarize-visit"
   ],
   "holds": {}
 }

@@ -45,14 +45,19 @@ import { supabase } from './supabase';
 
 // `tier` since EN-3 (CUL-1133): on a new-rule read the card's words are the tier's, so a
 // tier that moved under the same verdict is a different read on screen.
+// `contextual_flags` and `visual_flags` since CUL-2667: they pick the call's words (floor or
+// deferential, `lib/incidentAskWords.ts`), so a reason that moved under the same tier is a
+// different read on screen ("Worth a call today" became "Call your vet today").
 export const VOMIT_DISMISSAL_COLUMNS = [
   'recommendation', 'read_text', 'tier', 'description',
   'colour', 'consistency', 'contents', 'blood_present', 'foreign_material_present', 'foreign_material_note',
+  'contextual_flags', 'visual_flags',
 ] as const;
 export const STOOL_DISMISSAL_COLUMNS = [
   'recommendation', 'read_text', 'tier', 'description',
   'stool_consistency', 'stool_colour', 'stool_content', 'stool_blood_present', 'stool_blood_type',
   'stool_mucus_present', 'foreign_material_present', 'foreign_material_note',
+  'contextual_flags', 'visual_flags',
 ] as const;
 
 type ShownValue = string | null | readonly string[];
@@ -90,30 +95,69 @@ export function sameShown(row: object, shown: ShownRead): boolean {
   return Object.entries(shown).every(([column, value]) => sameValue(columnValue(row, column), value));
 }
 
+// What the record screen shows once an owner's field edit is saved (CUL-2773). The save is
+// a compare-and-set over the read the editor opened on (`seen`), so it landed on that read.
+// But the screen can have moved while it was in flight: the wait line re-fetches, and a
+// re-read can write a newer read after the edit commits (the server keeps the owner's
+// fields under it). Merging over the row the save was pressed on would put the old read
+// back on screen, a newer Worth a call included, until the next re-fetch.
+//
+// So the owner's fields go over the row ON SCREEN, and `current` says whether that row
+// still shows the read the edit was made on. When it does not, the caller re-fetches and
+// shows the stored row; the merge is only what stands until that answers.
+export function rowAfterSavedEdit<T extends object>(p: {
+  onScreen: T | null | undefined;
+  pressedOn: T;
+  seen: ShownRead;
+  edits: Partial<T>;
+  editedAt: string;
+}): { row: T; current: boolean } {
+  const base = p.onScreen ?? p.pressedOn;
+  return {
+    row: { ...base, ...p.edits, edited_at: p.editedAt },
+    current: sameShown(base, p.seen),
+  };
+}
+
+// The filter half of the compare-and-set, shared by every write the record screen makes
+// over a read it is showing: Hide / Show here, and the owner's field edit
+// (`saveVomitFieldEdits` / `saveStoolFieldEdits`, CUL-1356). One loop, so a column added to
+// what the owner saw is compared by both writes at once.
+interface ShownFilter<Q> {
+  eq(column: string, value: string): Q;
+  is(column: string, value: null): Q;
+  filter(column: string, operator: string, value: string): Q;
+}
+
+export function matchShown<Q extends ShownFilter<Q>>(query: Q, shown: ShownRead): Q {
+  let q = query;
+  // `eq` never matches NULL in SQL, so a null column needs `is` or the compare
+  // could never pass on a row whose read is still blank.
+  for (const [column, value] of Object.entries(shown)) {
+    if (value === null) q = q.is(column, null);
+    else if (typeof value === 'string') q = q.eq(column, value);
+    else q = q.filter(column, 'eq', pgTextArray(value));
+  }
+  return q;
+}
+
 export async function writeAnalysisDismissal(
   eventId: string,
   shown: ShownRead,
   dismissedAt: string | null,
 ): Promise<DismissalOutcome> {
-  let query = supabase
-    .from('event_ai_analysis')
-    .update({ dismissed_at: dismissedAt })
-    .eq('event_id', eventId);
-  // `eq` never matches NULL in SQL, so a null column needs `is` or the compare
-  // could never pass on a row whose read is still blank.
-  for (const [column, value] of Object.entries(shown)) {
-    if (value === null) query = query.is(column, null);
-    else if (typeof value === 'string') query = query.eq(column, value);
-    else query = query.filter(column, 'eq', pgTextArray(value));
-  }
+  const query = matchShown(
+    supabase.from('event_ai_analysis').update({ dismissed_at: dismissedAt }).eq('event_id', eventId),
+    shown,
+  );
   const { data, error } = await query.select('event_id');
   if (error) return 'failed';
   return data && data.length > 0 ? 'written' : 'read_changed';
 }
 
-// Said when a Hide or Show found a different read in the record than the one on
-// screen. Direction-neutral, because both controls can meet it, and true whether the
-// change was a new read or an edit on another device, and whether it is now shown or
+// Said when a Hide, a Show or a field edit found a different read in the record than the
+// one on screen. Direction-neutral, because every control can meet it, and true whether
+// the change was a new read or an edit on another device, and whether it is now shown or
 // hidden.
 export const READ_CHANGED_TITLE = 'This note changed';
 export const READ_CHANGED_BODY = 'It was updated while this was open. Have a look, then try again.';

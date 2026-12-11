@@ -65,6 +65,9 @@ const COVERED: Record<string, number> = {
   'generate-report': 11,
   'generate-signal': 6,
   ask: 7,
+  // CUL-2465: the scheduled draft sweep moved here from generate-report/savedCopy.ts. It pages
+  // nothing (floor 0); its batch read is a registered cap and its overdue check a head count.
+  'reap-report-drafts': 0,
 };
 
 /** Source files of a function, derived from the REPOSITORY rather than from a list in
@@ -151,6 +154,17 @@ const DELIBERATE_CAP: Record<string, string> = {
     'is what makes the cap safe, and `lookRowsComplete` already carries the shortfall into ' +
     'the render as a floor with no start date. Paging it would read an unbounded history to ' +
     'improve one clause that is already honest when it degrades.',
+  'generate-report/vet_reports':
+    'CUL-2300. The Preview reaper (savedCopy.ts listStaleDrafts) reads one batch of this owner\'s ' +
+    'stale drafts of this pet, oldest first, and removes them; it is not a pull over the record ' +
+    'and prints nothing. What the cap leaves stays for the next Preview or the scheduled sweep, ' +
+    'and account deletion reads every row through delete-account\'s own paged reader.',
+  'reap-report-drafts/vet_reports':
+    'CUL-2437, CUL-2465. The scheduled sweep (sweep.ts globalSweepIO listStaleDrafts) reads one ' +
+    'batch of every owner\'s drafts past their day, oldest first on (created_at, id), and removes ' +
+    'them; it is not a pull over the record and prints nothing. The next pass reads past the last ' +
+    'row listed (a keyset), what the pass cap leaves waits a quarter hour for the next call, and the ' +
+    'daily overdue check reads any draft the sweep could not remove.',
 };
 
 /**
@@ -163,9 +177,12 @@ const BOUNDED_BY_KEY: Record<string, string> = {
   'generate-signal/app_config':
     'The phrasing flag and the caps: `.in(\'key\', [FLAG_KEY, \'ai_caps\'])`, two rows at most — ' +
     'app_config is keyed by `key`, so the filter bounds the result at the length of the list.',
+  'generate-report/app_config':
+    'CUL-2290: the v2 document flag, `.eq(\'key\', REPORT_DOCUMENT_FLAG)`: one row at most, ' +
+    'because app_config is keyed by `key`. Read only when the caller asked for v2.',
   'ask/app_config':
-    'The Ask flags and caps: `.in(\'key\', [ASK_FLAG, GENERAL_FLAG, \'ai_caps\'])`, three rows at ' +
-    'most, by the same primary-key argument.',
+    'The Ask flags and caps: `.in(\'key\', [ASK_FLAG, GENERAL_FLAG, \'ai_caps\', ASK_VISIT_FLAG, ' +
+    'VISIT_SUMMARY_FLAG])`, five rows at most, by the same primary-key argument.',
   'generate-signal/ai_usage':
     'CUL-2059: the pet\'s usage read before it is counted: one row per (function, scope, UTC ' +
     'day), filtered to one function, one pet and the current month — at most 31 rows, fixed by the calendar.',
@@ -197,12 +214,23 @@ function isPaged(s: Site): boolean {
  * name. A new pull ordering on something else adds it here with a reason, which is the
  * conversation this list exists to force.
  */
-const TIME_COLUMNS = ['occurred_at', 'created_at', 'started_at', 'visited_at', 'local_day'];
+/** The tables whose primary key is not `id`, with the key that makes a sort total. CUL-3032:
+ *  `vet_visit_summaries` is keyed by its visit (129, one row per visit). */
+const PRIMARY_KEY_NOT_ID: Record<string, string> = {
+  vet_visit_summaries: 'vet_visit_id',
+};
+
+// `scheduled_at` (CUL-2652): the Signal shell's appointment read, newest first, so a shortfall
+// drops the oldest bookings (and a short read is refused whole, every concern stays raised).
+const TIME_COLUMNS = ['occurred_at', 'created_at', 'started_at', 'visited_at', 'local_day', 'scheduled_at'];
 
 /** A site that returns AT MOST ONE ROW cannot truncate. `.limit(1)` is one row by
- *  definition (CUL-989: the active trial, the latest cached Signal), and says so in code. */
+ *  definition (CUL-989: the active trial, the latest cached Signal), and says so in code.
+ *  A head count (`count: 'exact', head: true`) returns NO rows, only the count, which
+ *  `max-rows` does not cap (CUL-2465: the draft sweep's overdue check). */
 function isSingleRow(s: Site): boolean {
-  return /\.maybeSingle\(\)/.test(s.chain) || /\.limit\(1\)/.test(s.chain);
+  return /\.maybeSingle\(\)/.test(s.chain) || /\.limit\(1\)/.test(s.chain) ||
+    /count:\s*'exact',\s*head:\s*true/.test(s.chain);
 }
 
 describe('CUL-975 / CUL-989 — every pull in the covered functions paginates or carries an ordered, counted cap', () => {
@@ -232,9 +260,19 @@ describe('CUL-975 / CUL-989 — every pull in the covered functions paginates or
       }));
     });
     expect(found.length).toBeGreaterThanOrEqual(24);
+    // CUL-2465: the sweep's two reads (the capped batch and the overdue head count). Its paged
+    // floor above is 0 by design, so this is what reds if the extractor stops seeing it.
+    expect(found.filter((x) => fnOf(x) === 'reap-report-drafts').length).toBe(2);
     expect(found.length).toBe(plain.filter((m) => !m.storage && !m.write).length);
-    expect(plain.filter((m) => m.storage).length).toBe(1); // the report's incident-photo bucket
-    expect(plain.filter((m) => m.write).length).toBe(2); // the Signal's cache replace: delete + insert
+    // 0 since CUL-1456: the report's incident-photo read moved into `_shared/storageKey.ts`'s
+    // checkedDownload, which takes the bucket as an argument, so no covered file names a bucket
+    // literal any more. A new `storage.from('<literal>')` here reds this line.
+    expect(plain.filter((m) => m.storage).length).toBe(0);
+    // The Signal's cache replace (delete + insert), and the report's saved copy (CUL-2300:
+    // savedCopy.ts's draft insert, its three updates (hash stamp, keep, departure stamp) and
+    // its two draft deletes), and the scheduled sweep's draft delete (CUL-2437; in
+    // reap-report-drafts/sweep.ts since CUL-2465).
+    expect(plain.filter((m) => m.write).length).toBe(9);
     // And the tables are the ones this report is actually built from, not a subset the
     // extractor happened to reach.
     for (const t of ['events', 'medication_administrations', 'diet_trials', 'vet_visits', 'looks']) {
@@ -276,8 +314,9 @@ describe('CUL-975 / CUL-989 — every pull in the covered functions paginates or
     // them, so it is always available as the last ordering term.
     const orders = [...s.chain.matchAll(/\.order\('([a-z_]+)'/g)].map((m) => m[1]);
     expect(orders.length).toBeGreaterThanOrEqual(2);
-    expect(orders[orders.length - 1]).toBe('id');
-    expect(s.chain).toMatch(/\.order\('id',\s*\{\s*ascending:\s*false/);
+    const pk = PRIMARY_KEY_NOT_ID[s.table] ?? 'id';
+    expect(orders[orders.length - 1]).toBe(pk);
+    expect(s.chain).toMatch(new RegExp(`\\.order\\('${pk}',\\s*\\{\\s*ascending:\\s*false`));
     // And the FIRST term is a time column. Without this the assertion above is satisfied by
     // `.order('severity').order('id')` — total, deterministic, and newest-first in no sense
     // at all, which quietly gives up the half of the ordering that makes a residual

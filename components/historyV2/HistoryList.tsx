@@ -66,23 +66,27 @@
 //     mount fulfils when the list has not drawn it yet. The owner's own scroll cancels it.
 //   • Reduce Motion is read at the moment of each move (`reducedMotionNow()`), and is known
 //     before the first frame (CUL-1123), so nothing starts and then snaps.
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  type ViewInstance,
+  type ScrollViewInstance,
   AppState,
   Dimensions,
   LayoutAnimation,
   RefreshControl,
+  ScrollView,
   SectionList,
   StyleSheet,
   TouchableOpacity,
   View,
-  type CellRendererProps,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  type SectionListProps,
 } from 'react-native';
 import { router, useFocusEffect, useNavigation } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
+import { useCanvas } from '../../hooks/useLayoutClass';
 import { usePhotoReadingOff } from '../../hooks/usePhotoReadingOff';
 import { analysisChainOutstanding, awaitAnalysisChain, watchAnalysisRow } from '../../lib/analysis';
 import { focusAccessibility } from '../../lib/a11yFocus';
@@ -298,6 +302,8 @@ export function HistoryList() {
   }, []);
 
   const listRef = useRef<SectionList<HistorySection, ListSection>>(null);
+  // The header's own scroll at regular (CUL-2240), back to its top with the list's.
+  const asideRef = useRef<ScrollViewInstance>(null);
   const scrollY = useRef(0);
   const viewport = useRef(0);
 
@@ -305,8 +311,8 @@ export function HistoryList() {
   // Every node VoiceOver can be sent to, by section, with the days it holds: a day card's
   // header, or the line holding a gap or a day's items. A request waits here until a node
   // holding its day is mounted (a jump far down draws the day a frame after it).
-  const focusTargets = useRef(new Map<string, { from: string; to: string; node: View }>());
-  const focusRefs = useRef(new Map<string, (node: View | null) => void>());
+  const focusTargets = useRef(new Map<string, { from: string; to: string; node: ViewInstance }>());
+  const focusRefs = useRef(new Map<string, (node: ViewInstance | null) => void>());
   const pendingFocus = useRef<string | null>(null);
   const tryFocus = useCallback(() => {
     const day = pendingFocus.current;
@@ -331,7 +337,7 @@ export function HistoryList() {
     (key: string, from: string, to: string) => {
       let ref = focusRefs.current.get(key);
       if (!ref) {
-        ref = (node: View | null) => {
+        ref = (node: ViewInstance | null) => {
           if (node === null) {
             focusTargets.current.delete(key);
             return;
@@ -820,6 +826,7 @@ export function HistoryList() {
           y: 0,
           animated: scrollAnimates({ reducedMotion: reducedMotionNow(), distance: scrollY.current, viewport: viewport.current }),
         });
+        asideRef.current?.scrollTo({ y: 0, animated: !reducedMotionNow() });
         requestFocus(rePressFocusDay(sectionModels.current, todayRef.current));
       }),
     [navigation, ledger, requestFocus],
@@ -905,6 +912,14 @@ export function HistoryList() {
     [snapshot, pageRows, lookRows, nodesByDay, openRuns, toggleRun, openVisit, landedDay, dates, courseName, ledger, leaving, focusRefFor, landDraw],
   );
 
+  // At regular, where two phone-width columns fit (CUL-2240, PR-04's pattern), the header
+  // (the count line, the bowl's line and the week strip) is the first column, standing
+  // still beside the days so the week stays in reach however far the list scrolls; the
+  // days are the second. Null at compact and upright, where the header scrolls with the
+  // days as on main.
+  // Until the header has a read to draw (the first load, a failed one, no pet) the days
+  // column takes the whole row, so its skeleton or its state never sits beside an empty half.
+  const canvas = useCanvas();
   const header = headerSnap ? (
     <View style={styles.header} testID="history-list-header">
       {countLine ? <CountLine line={countLine} filter={filter} /> : null}
@@ -928,6 +943,7 @@ export function HistoryList() {
       />
     </View>
   ) : null;
+  const aside = canvas !== null && header !== null;
 
   // The items dated before the record (CUL-1242): footer lines, never sections, so no count,
   // coverage line, run or strip door ever sees them.
@@ -1026,39 +1042,64 @@ export function HistoryList() {
     <CellLaidOut.Provider value={onCellLaidOut}>
       <OpenInPlaceReset.Provider value={runReset}>
         <RunRevealContext.Provider value={runReveal.request}>
-          <SectionList<HistorySection, ListSection>
-            ref={listRef}
-            style={styles.list}
-            sections={sections}
-            keyExtractor={(m) => `body:${sectionKeyOf(m)}`}
-            renderSectionHeader={renderSectionHeader}
-            renderItem={renderItem}
-            stickySectionHeadersEnabled
-            // A drag through search results puts the keyboard away, as the platform's own lists do.
-            keyboardDismissMode="on-drag"
-            // A week of days on the first paint (a day is three cells: its header, its body, its
-            // footer): the strip shows this week, so a landing from it never waits on a measure.
-            initialNumToRender={INITIAL_CELLS}
-            ListHeaderComponent={header}
-            ListEmptyComponent={empty}
-            ListFooterComponent={footer}
-            onEndReached={() => {
-              if (snapshot?.pages.next) void useHistoryListStore.getState().loadMore();
-            }}
-            onEndReachedThreshold={0.5}
-            onScrollBeginDrag={onDragBegin}
-            onScroll={onScroll}
-            scrollEventThrottle={16}
-            onLayout={onLayout}
-            onScrollToIndexFailed={onScrollToIndexFailed}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colorTextSecondary} />
-            }
-            contentContainerStyle={[styles.content, sections.length === 0 && styles.contentEmpty]}
-            CellRendererComponent={HistoryCell}
-            onContentSizeChange={runReveal.onContentSizeChange}
-            testID="history-list"
-          />
+          {/* One tree at every width: the list keeps its place, so a fold or an unfold
+              restyles it and never remounts it (open runs, the scroll, a landing in flight
+              survive). Only the header moves between the aside and the list's own header,
+              and remounts as it does: the week it shows lives in the scope store, so it
+              comes back on the same week. At compact the aside is an empty View, drawing
+              nothing, and the split is the column main drew. */}
+          <View testID="history-split" style={[styles.split, aside && styles.splitRow]}>
+            <View testID="history-aside" style={aside ? styles.aside : null}>
+              {aside ? (
+                <ScrollView
+                  ref={asideRef}
+                  contentContainerStyle={styles.asideContent}
+                  keyboardDismissMode="on-drag"
+                  testID="history-aside-scroll"
+                  // The list's own pull (CUL-2267): a pull over the week side refreshes as one
+                  // over the days does, the same `refreshing` so both spinners agree.
+                  refreshControl={
+                    <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colorTextSecondary} />
+                  }
+                >
+                  {header}
+                </ScrollView>
+              ) : null}
+            </View>
+            <SectionList<HistorySection, ListSection>
+              ref={listRef}
+              style={[styles.list, aside && styles.listShare]}
+              sections={sections}
+              keyExtractor={(m) => `body:${sectionKeyOf(m)}`}
+              renderSectionHeader={renderSectionHeader}
+              renderItem={renderItem}
+              stickySectionHeadersEnabled
+              // A drag through search results puts the keyboard away, as the platform's own lists do.
+              keyboardDismissMode="on-drag"
+              // A week of days on the first paint (a day is three cells: its header, its body, its
+              // footer): the strip shows this week, so a landing from it never waits on a measure.
+              initialNumToRender={INITIAL_CELLS}
+              ListHeaderComponent={(aside ? null : header) ?? undefined}
+              ListEmptyComponent={empty ?? undefined}
+              ListFooterComponent={footer ?? undefined}
+              onEndReached={() => {
+                if (snapshot?.pages.next) void useHistoryListStore.getState().loadMore();
+              }}
+              onEndReachedThreshold={0.5}
+              onScrollBeginDrag={onDragBegin}
+              onScroll={onScroll}
+              scrollEventThrottle={16}
+              onLayout={onLayout}
+              onScrollToIndexFailed={onScrollToIndexFailed}
+              refreshControl={
+                <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colorTextSecondary} />
+              }
+              contentContainerStyle={[styles.content, sections.length === 0 && styles.contentEmpty]}
+              CellRendererComponent={HistoryCell}
+              onContentSizeChange={runReveal.onContentSizeChange}
+              testID="history-list"
+            />
+          </View>
         </RunRevealContext.Provider>
       </OpenInPlaceReset.Provider>
     </CellLaidOut.Provider>
@@ -1097,6 +1138,11 @@ function PreRecordLines({
   );
 }
 
+// RN 0.88 stopped re-exporting the cell renderer's props, so read them off the prop that takes it.
+type CellRendererProps = ComponentProps<
+  NonNullable<SectionListProps<HistorySection, ListSection>['CellRendererComponent']>
+>;
+
 /** Told on every cell's layout, so a waiting landing re-aims (CUL-1282). */
 const CellLaidOut = createContext<() => void>(() => {});
 
@@ -1105,7 +1151,7 @@ const CellLaidOut = createContext<() => void>(() => {});
  * records the cell's offset), which then tells a waiting landing the list measured
  * something. The list's handler runs first, so the re-aim reads the new measure.
  */
-function HistoryCell({ style, onLayout, onFocusCapture, children }: CellRendererProps<HistorySection>) {
+function HistoryCell({ style, onLayout, onFocusCapture, children }: CellRendererProps) {
   const laidOut = useContext(CellLaidOut);
   const handleLayout = useCallback(
     (e: LayoutChangeEvent) => {
@@ -1163,6 +1209,13 @@ const BOWL_BAR_HEIGHT = 14;
 
 const styles = StyleSheet.create({
   list: { flex: 1, backgroundColor: theme.colorNeutralLight },
+  // CUL-2240: the header and the days, stacked at compact (the aside is empty there), side
+  // by side at regular, sharing the row equally as Home's two columns do.
+  split: { flex: 1 },
+  splitRow: { flexDirection: 'row' },
+  aside: { flex: 1, minWidth: 0 },
+  asideContent: { paddingBottom: HISTORY_V2_SCROLL_INSET },
+  listShare: { minWidth: 0 },
   // The last row clears the + button at scroll end (AC 14; lib/fabFootprint.ts).
   content: { paddingBottom: HISTORY_V2_SCROLL_INSET },
   contentEmpty: { flexGrow: 1 },

@@ -1,0 +1,137 @@
+import type { WorthRaising, WorthRaisingRow } from './getReady';
+import { intakeSentenceAt, isStoodDown, stoodDownExpired } from './signalCopy';
+import { worthRaisingChangesAtMs } from './visitClock';
+
+// What a rebuild may NOT take off the page (CUL-2952). The list is rebuilt whenever the
+// owner comes back to it, and a rebuild can fail two ways: it throws, or it answers with a
+// read missing (the Signal's cache is a network read; unlocked on a clinic's Wi-Fi it often
+// does not answer). Either way the rows that read produced last time are gone from the new
+// answer, and committing it would withdraw a warning the owner has already read, for a
+// generic line. So those rows are carried, and each says it was read earlier: on the page
+// through its source label, and in *Copy as text*, which prints that label.
+//
+// Carried, never re-judged on the record: a carried row is the sentence as it was built,
+// marked instead of drawn as current. ONE exception, and only toward the louder side
+// (CUL-2954, adversarial pass 1): the CLOCK. An intake card's softer ask is the floor ask
+// once the cat passes 24 hours without a good meal, and that needs no read, only the time.
+// So a carried Signal row is re-timed through `intakeSentenceAt`, the predicate Home and the
+// build ask, at the rebuild's clock. It can only firm the ask (the function returns the
+// sentence unchanged unless the floor is met), so no reassurance comes back this way. And the
+// carried findings' own next instant goes into `changesAtMs`, so a page left open still wakes
+// for a mark that only a carried row knows.
+
+/** Added to a carried row's source label: "from the Signal, read earlier". */
+export const READ_EARLIER = ', read earlier';
+
+/** The rebuild's clock and the RECORD's pet name, for re-timing a carried row (CUL-2954). */
+export interface CarryClock {
+  petName: string;
+  nowMs: number;
+}
+
+/** A row's sentence at the clock: an intake card's ask firmed to the floor once it is due. */
+function textAt(row: WorthRaisingRow, clock: CarryClock | undefined): string {
+  return clock && row.finding ? intakeSentenceAt(row.finding, clock.petName, row.text, clock.nowMs) : row.text;
+}
+
+/** A stood-down line past its TTL: a line about absence is never shown past its clock. */
+function expiredAt(row: WorthRaisingRow, clock: CarryClock | undefined): boolean {
+  return Boolean(clock && row.finding && isStoodDown(row.finding) && stoodDownExpired(row.finding, clock.nowMs));
+}
+
+function carried(row: WorthRaisingRow, clock: CarryClock | undefined): WorthRaisingRow {
+  // CUL-2965 (adversarial pass 1, B1): a device intake row carried past a read that did not
+  // answer takes the floor's words (`floorIfUnread`, set only for a pet that is not a dog):
+  // nobody can say the cat ate well since, and an unchecked floor counts as met.
+  const text = row.source === 'intake' && row.floorIfUnread ? row.floorIfUnread : textAt(row, clock);
+  if (row.fromBefore) return text === row.text ? row : { ...row, text };
+  return { ...row, text, id: `before-${row.id}`, sourceLabel: `${row.sourceLabel}${READ_EARLIER}`, fromBefore: true };
+}
+
+/** The earliest future instant among `own` and the given rows' findings (CUL-2954). */
+function changesAt(
+  own: number | null | undefined,
+  rows: readonly WorthRaisingRow[],
+  clock: CarryClock | undefined,
+  only: (r: WorthRaisingRow) => boolean = (r) => r.fromBefore === true,
+): number | null {
+  if (!clock) return own ?? null;
+  const fromRows = worthRaisingChangesAtMs(
+    rows.flatMap((r) => (only(r) && r.finding ? [r.finding] : [])),
+    clock.nowMs,
+  );
+  const mine = typeof own === 'number' && own > clock.nowMs ? own : null;
+  if (mine === null) return fromRows;
+  if (fromRows === null) return mine;
+  return Math.min(mine, fromRows);
+}
+
+/** A rebuild that threw: every row of the last answer stays, each marked as read earlier. */
+export function allFromBefore(previous: WorthRaising, clock?: CarryClock): WorthRaising {
+  const rows = previous.rows.filter((r) => !expiredAt(r, clock)).map((r) => carried(r, clock));
+  return { ...previous, rows, changesAtMs: changesAt(previous.changesAtMs, rows, clock) };
+}
+
+/**
+ * The rows on screen, at the clock, with nothing re-read (CUL-2954, adversarial pass 2). Run
+ * when a build commits (it read its clock before its awaits, so a mark can pass while it is
+ * out) and when the page's timer fires (before the rebuild, which may never answer). Each
+ * intake row is firmed to the floor once due, an expired stood-down line goes, and every
+ * row's remaining future mark is named. Never softer: `intakeSentenceAt` returns the sentence
+ * unchanged unless the floor is met. Labels stay as they are: a current row stays current.
+ */
+export function atTheClock(raised: WorthRaising, clock: CarryClock): WorthRaising {
+  let changed = false;
+  const rows: WorthRaisingRow[] = [];
+  for (const r of raised.rows) {
+    if (expiredAt(r, clock)) {
+      changed = true;
+      continue;
+    }
+    const text = textAt(r, clock);
+    if (text !== r.text) changed = true;
+    rows.push(text === r.text ? r : { ...r, text });
+  }
+  const changesAtMs = changesAt(raised.changesAtMs, rows, clock, () => true);
+  if (!changed && changesAtMs === raised.changesAtMs) return raised;
+  return { ...raised, rows, changesAtMs };
+}
+
+/**
+ * A rebuild that answered: `next`, plus the last answer's SAFETY rows from any read that did
+ * not answer this time (the Signal's, the device's eating check), marked as read earlier. A
+ * read that answered replaces its rows, with nothing or otherwise: an answer is the record.
+ * `previous` must be the last answer for the SAME booking and pet; the caller decides that
+ * (C-9).
+ *
+ * SAFETY ROWS ONLY (adversarial pass 2). The point of carrying is that a warning is never
+ * withdrawn over a read error. An optional row can be a sentence that reassures (a falling
+ * vomiting pair, a stood-down line), and the build withholds those from a cat that is not
+ * eating (`withholdFallingVomit`, B-789): carried, one would come back past that rule, over
+ * the very decline that withheld it. An optional row that goes missing is named by the gap
+ * line, which is the louder side.
+ *
+ * Carried rows sit AFTER the new answer's own safety rows and before its optional ones: what
+ * the record says now leads, and an earlier sentence never outranks a current one.
+ */
+export function carryUnanswered(previous: WorthRaising | null, next: WorthRaising, clock?: CarryClock): WorthRaising {
+  if (!previous) return next;
+  const said = new Set(next.rows.map((r) => r.text));
+  const kept = previous.rows.filter(
+    (r) =>
+      r.isSafety &&
+      !expiredAt(r, clock) &&
+      ((r.source === 'signal' && next.signalUnavailable) || (r.source === 'intake' && next.intakeUnavailable)) &&
+      // Both the sentence as it was and as it would be carried: a carried intake row takes its
+      // floor's words (CUL-2965), which a new row of the same decline may already say.
+      !said.has(r.text) &&
+      !said.has(carried(r, clock).text),
+  );
+  if (kept.length === 0) return next;
+  const carriedRows = kept.map((r) => carried(r, clock));
+  return {
+    ...next,
+    rows: [...next.rows.filter((r) => r.isSafety), ...carriedRows, ...next.rows.filter((r) => !r.isSafety)],
+    changesAtMs: changesAt(next.changesAtMs, carriedRows, clock),
+  };
+}

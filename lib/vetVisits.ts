@@ -1,5 +1,11 @@
 import { getDb } from './db';
+import { readClaimVisits, type NewRecordVisitLink } from './vetVisitLink';
 import { dayKeyToLocalDate, uuid } from './utils';
+import { ANSWER_MAX_LENGTH, readQuestionsRaw } from './visitQuestions';
+import {
+  claimLine, visitClaim,
+  type ClaimItem, type ClaimItemKind, type ClaimRefusal, type ClaimVerdict, type ClaimVisit,
+} from './visitClaim';
 
 // The vet-visit companion's read/write model (CUL-900, VV-2; spec §4.1 A1/E1/E2/E3/D3).
 //
@@ -29,6 +35,11 @@ export interface LocalVetVisit {
   notes: string | null;
   next_visit_at: string | null;
   deleted_at: string | null;
+  /** CUL-2765: how the owner heard from the vet. NULL on a row this phone never learned the
+   *  channel of (pulled before the column existed); optional so older fixtures still type. */
+  channel?: string | null;
+  /** The optional time of a contact, a UTC instant (C-10). NULL = day only. */
+  contacted_at?: string | null;
 }
 
 /** A booking. `scheduled_at` is an INSTANT (ISO/UTC), not a calendar date. */
@@ -351,6 +362,25 @@ export interface VisitLinks {
   trialCount: number;
   documentCount: number;
   hasNextVisit: boolean;
+  /** The visit's `next_visit_at`, so the tag can say the date (§4.4 R2). Optional: a
+   *  reader that only knows the boolean still gets an honest "Recheck set". */
+  nextVisitAt?: string | null;
+  /** A later booking exists for this pet (`recheckBookingFor`). Until one does, the
+   *  recheck is a date, never an appointment (R2, AC 17). */
+  nextVisitBooked?: boolean;
+}
+
+/**
+ * The recheck tag says only what the record holds (§4.4 R2). A date the vet named is
+ * "Recheck around {date}" until a later booking exists; then "Next visit booked", which
+ * names no date and no reason, because the booking that clears it may be for anything
+ * (the ruling: any later booking for the pet counts) and the booking says its own date
+ * wherever it is shown. Without the date in hand, "Recheck set" claims neither.
+ */
+function recheckTagLabel(links: VisitLinks): string {
+  if (links.nextVisitBooked) return 'Next visit booked';
+  if (links.nextVisitAt) return `Recheck around ${formatVisitDate(links.nextVisitAt)}`;
+  return 'Recheck set';
 }
 
 export function derivePlanTags(links: VisitLinks): PlanTag[] {
@@ -359,7 +389,7 @@ export function derivePlanTags(links: VisitLinks): PlanTag[] {
     tags.push({ label: links.trialCount === 1 ? 'Trial started' : `${links.trialCount} trials started`, kind: 'diet' });
   }
   for (const name of links.medicationNames) tags.push({ label: name, kind: 'med' });
-  if (links.hasNextVisit) tags.push({ label: 'Recheck set', kind: 'recheck' });
+  if (links.hasNextVisit) tags.push({ label: recheckTagLabel(links), kind: 'recheck' });
   if (links.documentCount > 0) {
     tags.push({
       label: links.documentCount === 1 ? '1 document' : `${links.documentCount} documents`,
@@ -382,6 +412,12 @@ export interface VisitListRow {
   /** Clinic · vet. Empty when neither was recorded. */
   where: string;
   tags: PlanTag[];
+  /** CUL-2749 PR-06: the row's channel, when this phone knows it. Absent on a row of unknown
+   *  channel and on rows that are not visit records (the Calls section's). */
+  channel?: VisitChannel;
+  /** A contact with no reason typed: "Call on Nov 9". The list shows it in place of `title`
+   *  while the feature is on, so a call never reads "Visit on Nov 9". */
+  contactTitle?: string;
 }
 
 export interface AppointmentView {
@@ -408,6 +444,9 @@ export interface AppointmentView {
   day: string;
   /** 'Riverside Animal Hospital · Dr. Chen · recheck' */
   where: string;
+  /** The reason as typed, or null. Raw, for copy that names the booking (the cancel's
+   *  snackbar). Optional: only `buildAppointmentView` fills it, and no drawing reads it. */
+  reason?: string | null;
   /**
    * The appointment's day is TODAY — the day its two in-visit doors mean anything
    * (CUL-902).
@@ -425,6 +464,14 @@ export interface AppointmentView {
    * appointment wants, and it is VV-5's.
    */
   isToday: boolean;
+  /**
+   * The owner has already typed notes for this booking (a non-blank `notes_draft`).
+   * The notes door reads *Your notes* instead of *Take notes* when it is true, so
+   * someone coming back to a visit they prepared for can see the notes are there
+   * and that the door continues them rather than starting over (PM on device,
+   * 2026-11-07). False when the caller's read did not carry the draft.
+   */
+  hasNotes: boolean;
 }
 
 export interface VetVisitsHome {
@@ -487,14 +534,30 @@ export function buildVisitListRow(
     title: visit.reason?.trim() || `Visit on ${formatVisitDate(visit.visited_at, now)}`,
     where: formatWhereLine({ clinicName: visit.clinic_name, vetName: visit.vet_name }),
     tags: derivePlanTags(links),
+    // Spread only when known, so a row of unknown channel is exactly the shipped shape.
+    ...channelFields(visit, now),
   };
 }
 
+function channelFields(visit: LocalVetVisit, now: Date): Pick<VisitListRow, 'channel' | 'contactTitle'> {
+  const channel = channelOf(visit.channel);
+  if (!channel) return {};
+  if (channel === 'in_clinic' || visit.reason?.trim()) return { channel };
+  // Inline rather than imported from lib/vetContacts.ts, which imports this module's formatters.
+  const noun = channel === 'phone' ? 'Call' : channel === 'text' ? 'Texts' : 'Email';
+  return { channel, contactTitle: `${noun} on ${formatVisitDate(visit.visited_at, now)}` };
+}
+
+/** The recheck row's subtitle, shared so the two surfaces cannot drift apart. */
+export const NOT_BOOKED_YET = 'Not booked yet';
+
 export function buildAppointmentView(
-  appointment: LocalVetAppointment,
+  // `notes_draft` is optional because most reads of a booking never select it; only
+  // the list read below does, and that is the one whose doors show the notes label.
+  appointment: LocalVetAppointment & { notes_draft?: string | null },
   now: Date = new Date(),
 ): AppointmentView {
-  return {
+  const view: AppointmentView = {
     id: appointment.id,
     petId: appointment.pet_id,
     scheduledAt: appointment.scheduled_at,
@@ -505,43 +568,103 @@ export function buildAppointmentView(
     // reading device's calendar day — the same rule `readVetVisitsHome`'s day split
     // uses, and never a text compare of two ISO spellings (C-40).
     isToday: localDateKey(new Date(appointment.scheduled_at)) === localDateKey(now),
+    hasNotes: hasNotesDraft(appointment.notes_draft),
     where: formatWhereLine({
       clinicName: appointment.clinic_name,
       vetName: appointment.vet_name,
       reason: appointment.reason,
     }),
+    reason: appointment.reason?.trim() || null,
   };
+  // STOPGAP (CUL-2793, readers 2 and 3): a booking the old "Set a date" wheel may have
+  // written is never drawn as a booked visit. Its time and its clinic line are what say
+  // "booked", so both give way to the recheck row's own words (`RecheckRow`): the vet's
+  // "around" and *Not booked yet*. The row itself STAYS, with its doors and Home's
+  // *Did … happen?* ask, because those are how the owner clears it (*It didn't*) and how
+  // a real recheck still gets ready. The louder error, stated: a recheck the owner really
+  // booked through *Book it* also reads *Not booked yet*, the same cost `recheckBookingFor`
+  // already pays. `day` keeps the booking's own day: it only feeds the passed-day ask.
+  if (isPhantomRecheckBooking(appointment)) {
+    const d = new Date(appointment.scheduled_at);
+    if (!Number.isNaN(d.getTime())) {
+      view.when = `Recheck around ${formatVisitDate(localDateKey(d), now)}`;
+      // The clinic stays: it is who the owner calls to book. The reason does not, since
+      // 'recheck' is now the title's word.
+      view.where = [NOT_BOOKED_YET, formatWhereLine({ clinicName: appointment.clinic_name, vetName: appointment.vet_name })]
+        .filter(Boolean)
+        .join(' · ');
+    }
+  }
+  return view;
+}
+
+
+/** One test for "notes exist", shared by the list doors and Get ready's button. */
+export function hasNotesDraft(notesDraft: string | null | undefined): boolean {
+  return (notesDraft ?? '').trim().length > 0;
 }
 
 // ── The Pet-tab card (mock A1) ──────────────────────────────────────────────────
 
 export interface VetVisitsCardModel {
-  /** '2 visits' — absent when there are none, where the count would be noise. */
+  /** '2 visits · 3 documents' — absent when there are neither, where a count would be noise. */
   countLabel: string | null;
   next: AppointmentView | null;
   /** 'Last visit Jul 30 — GI follow-up. Plan: hydrolyzed trial, Cerenia.' */
   lastVisitLine: string | null;
-  /** True when the card renders E2's two doors in place of the appointment. */
+  /** '1 booking is waiting on your answer' — a booking whose day has passed, unanswered. */
+  awaitingLine: string | null;
+  /** The pet's saved documents, for the Files row. */
+  documentCount: number;
+  /** True when the card renders its add doors in place of the appointment. */
   isEmpty: boolean;
 }
 
-export function buildVetVisitsCardModel(home: VetVisitsHome, now: Date = new Date()): VetVisitsCardModel {
-  const last = home.visits[0] ?? null;
+/**
+ * The one Vet card's model (Correct the visit row 09, CV-09; round 6 §B1).
+ *
+ * `documentCount` is the pet's saved documents: the card is the door to them too, so they
+ * join the count and keep the card out of its empty branch.
+ */
+export function buildVetVisitsCardModel(
+  home: VetVisitsHome,
+  now: Date = new Date(),
+  documentCount = 0,
+): VetVisitsCardModel {
+  // CUL-2829 instance 3: the card's "Last visit" line and its "N visits" count both mean
+  // an EXAM. A call, text or email (or a row whose channel this phone never learned) is
+  // neither, so it never titles the line and never joins the count: "Last visit Nov 9"
+  // over a phone call is the claim the report's window was built to refuse (R8).
+  const exams = home.visits.filter((v) => v.channel === 'in_clinic');
+  const last = exams[0] ?? null;
+  const counts = [
+    exams.length ? `${exams.length} ${exams.length === 1 ? 'visit' : 'visits'}` : null,
+    documentCount > 0 ? `${documentCount} ${documentCount === 1 ? 'document' : 'documents'}` : null,
+  ].filter(Boolean);
+  const waiting = home.awaiting.length;
   return {
-    countLabel: home.visits.length
-      ? `${home.visits.length} ${home.visits.length === 1 ? 'visit' : 'visits'}`
-      : null,
+    countLabel: counts.length ? counts.join(' \u00b7 ') : null,
     next: home.next,
     lastVisitLine: last ? lastVisitLine(last, now) : null,
-    // Zero of BOTH: a booking with no history is not an empty card — it is the
-    // card doing its job on day one.
+    awaitingLine:
+      waiting > 0
+        ? `${waiting} ${waiting === 1 ? 'booking is' : 'bookings are'} waiting on your answer`
+        : null,
+    documentCount,
+    // Empty means the RECORD is empty. A booking with no history is not an empty card: it
+    // is the card doing its job on day one.
     //
-    // `awaiting` is deliberately NOT counted. The card answers "what is next and
-    // what happened last", and a booking whose day has passed is neither; leading
-    // the Pet tab with it would answer the first question with something that is
-    // not next. The LIST is where that row is shown (see `VetVisitsHome.awaiting`),
-    // and its own emptiness test does count it.
-    isEmpty: home.visits.length === 0 && home.next === null,
+    // A PASSED BOOKING COUNTS (CV-09.3, the CUL-2819 audit). It used not to: the card
+    // answered "what is next and what happened last" and a passed booking is neither, so a
+    // pet whose only row was a booking waiting on an answer got the two add doors, which
+    // say nothing is on file over the one thing that is. The card still never LEADS with
+    // it (`next` stays the next upcoming booking); it says so in `awaitingLine` and the
+    // vet page shows the row.
+    //
+    // ANY logged row keeps the card out of its empty branch, a contact included, and so
+    // does a saved document: the empty branch tells the owner nothing is on file.
+    isEmpty:
+      home.visits.length === 0 && home.next === null && home.awaiting.length === 0 && documentCount === 0,
   };
 }
 
@@ -563,6 +686,10 @@ export function buildVetVisitsCardModel(home: VetVisitsHome, now: Date = new Dat
  *     pills say what the visit left behind, and not after the word "Plan:", where
  *     it claims the vet prescribed some paperwork.
  */
+function lowerFirst(label: string): string {
+  return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
 function lastVisitLine(last: VisitListRow, now: Date): string {
   // Built from `formatVisitDate`, not from `stamp`: the stamp is the two-part
   // date BLOCK (a numeral over a month, where the row it sits in supplies the
@@ -572,7 +699,11 @@ function lastVisitLine(last: VisitListRow, now: Date): string {
   const head = dated ? `Last visit ${dated} — ${last.title}` : `Last visit — ${last.title}`;
   const plan = last.tags
     .filter((t) => PLAN_KINDS.has(t.kind))
-    .map((t) => (t.kind === 'med' ? t.label : t.label.toLowerCase()));
+    // A recheck tag carries a date ("Recheck around Oct 28"), so only its first letter
+    // is lowered: a month is a proper noun, like a drug name.
+    .map((t) =>
+      t.kind === 'med' ? t.label : t.kind === 'recheck' ? lowerFirst(t.label) : t.label.toLowerCase(),
+    );
   if (plan.length === 0) return `${head}.`;
   return `${head}. Plan: ${plan.join(', ')}.`;
 }
@@ -580,7 +711,7 @@ function lastVisitLine(last: VisitListRow, now: Date): string {
 // ── Reads ───────────────────────────────────────────────────────────────────────
 
 const VISIT_COLUMNS =
-  'id, pet_id, visited_at, clinic_name, vet_name, reason, notes, next_visit_at, deleted_at';
+  'id, pet_id, visited_at, clinic_name, vet_name, reason, notes, next_visit_at, deleted_at, channel, contacted_at';
 const APPOINTMENT_COLUMNS =
   'id, pet_id, scheduled_at, clinic_name, vet_name, reason, vet_visit_id, cancelled_at, deleted_at';
 
@@ -607,6 +738,7 @@ const LIVE_APPOINTMENT_SQL =
 export async function readVetVisitsHome(petId: string, now: Date = new Date()): Promise<VetVisitsHome> {
   const db = getDb();
 
+  // visit-read: anyContact — the Vet visits card and list show every contact the owner logged.
   const visits = await db.getAllAsync<LocalVetVisit>(
     `SELECT ${VISIT_COLUMNS} FROM vet_visits
       WHERE pet_id = ? AND deleted_at IS NULL
@@ -620,8 +752,10 @@ export async function readVetVisitsHome(petId: string, now: Date = new Date()): 
   //
   // The day bound is the start of the LOCAL day, not `now`: an appointment at 9am
   // today is still today's appointment at 5pm.
-  const appointments = await db.getAllAsync<LocalVetAppointment>(
-    `SELECT ${APPOINTMENT_COLUMNS} FROM vet_appointments
+  // `notes_draft` rides along so each booking's notes door can say whether notes
+  // already exist (*Your notes* vs *Take notes*).
+  const appointments = await db.getAllAsync<LocalVetAppointment & { notes_draft: string | null }>(
+    `SELECT ${APPOINTMENT_COLUMNS}, notes_draft FROM vet_appointments
       WHERE pet_id = ? AND ${LIVE_APPOINTMENT_SQL}
       ORDER BY scheduled_at ASC`,
     [petId],
@@ -664,7 +798,160 @@ export async function readVetVisitsHome(petId: string, now: Date = new Date()): 
 }
 
 function emptyLinks(nextVisitAt: string | null): VisitLinks {
-  return { medicationNames: [], trialCount: 0, documentCount: 0, hasNextVisit: !!nextVisitAt };
+  return {
+    medicationNames: [], trialCount: 0, documentCount: 0,
+    hasNextVisit: !!nextVisitAt, nextVisitAt, nextVisitBooked: false,
+  };
+}
+
+// ── The recheck: a date until the owner books it (§4.4 R2, AC 17) ───────────────
+
+/** A booking as the recheck row needs it. */
+export interface RecheckBooking {
+  id: string;
+  scheduledAt: string;
+  /** 'Tue, Oct 28 · 9:30 am', the booking's own words for its own time. */
+  when: string;
+  where: string;
+}
+
+/** What `recheckBookingFor` needs of an appointment row. */
+export type RecheckCandidate = Pick<LocalVetAppointment, 'id' | 'pet_id' | 'scheduled_at' | 'vet_visit_id' | 'cancelled_at' | 'deleted_at' | 'reason'>;
+
+/**
+ * A booking that may be one the OLD "Set a date" wheel wrote, which the owner never made
+ * (CUL-2788). STOPGAP: every `reason = 'recheck'` booking, whoever made it.
+ *
+ * Before PR-03 (#1539) the after-visit row booked a `vet_appointments` row on the wheel's
+ * first settle: `reason = 'recheck'`, `scheduled_at` at local midnight. Installed builds
+ * keep writing them until they update, so no narrower test holds. Two were tried and
+ * broken by the adversarial passes on the stopgap PR:
+ *   • the midnight test is judged in the READING device's zone, so a row written in one
+ *     zone and read in another shows a clock time;
+ *   • a made-on-the-visit-day test misses a spin on a reopened visit, and a cutoff at the
+ *     merge instant misses every row an old build writes after it.
+ *
+ * The cost is the louder error, and it is wide: a recheck the owner books through *Book
+ * it* (which seeds the reason 'recheck') also reads "not booked yet", and the row keeps
+ * offering *Book it*. The quieter error is the harm: "Booked" for an appointment the
+ * clinic never received means nobody calls. Telling the owner's bookings apart needs a
+ * mark an old build cannot write, which is the PM's ruling on CUL-2788.
+ */
+export function isPhantomRecheckBooking(appointment: Pick<RecheckCandidate, 'reason'>): boolean {
+  return appointment.reason?.trim().toLowerCase() === 'recheck';
+}
+
+/**
+ * The booking that answers a visit's recheck, or null.
+ *
+ * ONE predicate for every reader (the after-visit row, the list's tag, the Pet-tab card),
+ * so no two surfaces can disagree about whether a recheck is booked. A booking answers it
+ * when it is for the same pet, not deleted, not cancelled, scheduled on a LOCAL day after
+ * the visit's, is not the booking this visit was itself logged from, and is not one the
+ * old wheel may have written (`isPhantomRecheckBooking`). Logged bookings still count: a
+ * recheck that was booked and then happened was booked. The ruling (plan, PR-03): any
+ * later booking for the pet clears "not booked yet", so readers print the BOOKING's date,
+ * never the recheck's, and never call it a recheck on the booking's behalf.
+ *
+ * The visit's own `next_visit_at` does not enter it: a booking made on another day than
+ * the vet's "around" is still the booking.
+ */
+export function recheckBookingFor<A extends RecheckCandidate>(
+  visit: Pick<LocalVetVisit, 'id' | 'pet_id' | 'visited_at'>,
+  appointments: ReadonlyArray<A>,
+): A | null {
+  let best: A | null = null;
+  for (const a of appointments) {
+    if (a.pet_id !== visit.pet_id || a.deleted_at || a.cancelled_at) continue;
+    if (a.vet_visit_id === visit.id) continue;
+    if (isPhantomRecheckBooking(a)) continue;
+    const t = new Date(a.scheduled_at).getTime();
+    if (Number.isNaN(t)) continue;
+    // Local calendar days, both 'YYYY-MM-DD', so the text compare is a day compare.
+    if (localDateKey(new Date(t)) <= visit.visited_at) continue;
+    if (!best || t < new Date(best.scheduled_at).getTime()) best = a;
+  }
+  return best;
+}
+
+/** A booking the recheck sheet names, with a door to its own *Change* and *Remove*. */
+export interface NamedRecheckBooking {
+  id: string;
+  /** 'Oct 28': the booking's local day. Never its clock, which may be the no-time sentinel. */
+  day: string;
+  /** 'Riverside Animal Hospital · Dr. Chen', or ''. */
+  where: string;
+}
+
+/**
+ * The bookings a recheck sheet must name beside *Clear the recheck* (CUL-2822, PM ruling
+ * 2026-12-01, option 1): clearing the date never cancels a booking, so the sheet says the
+ * booking is still there and opens it.
+ *
+ * Named: every LIVE booking for the pet (not deleted, not cancelled, not yet logged as a
+ * visit) that either carries the reason `recheck` (what *Book it* seeds, and what Home
+ * draws as "Recheck around …" under the CUL-2788 stopgap) or is the booking that answers
+ * the recheck (`recheckBookingFor`, which is on a local day after the visit's). A logged
+ * booking is a visit now and drives no ask, so it is not named. Earliest first.
+ *
+ * A reason-`recheck` booking is named WHATEVER ITS DAY (adversarial pass 1): Home draws it
+ * and asks about it by its reason alone, so a visit whose date was corrected to after the
+ * booking, or a booking read in a zone west of where it was made, must not fall out of
+ * the sheet while Home still asks. Naming one too many is the louder error.
+ */
+export function recheckBookingsToName<A extends RecheckCandidate>(
+  visit: Pick<LocalVetVisit, 'id' | 'pet_id' | 'visited_at'>,
+  appointments: ReadonlyArray<A>,
+): A[] {
+  const answering = recheckBookingFor(visit, appointments);
+  const out: A[] = [];
+  for (const a of appointments) {
+    if (a.pet_id !== visit.pet_id || a.deleted_at || a.cancelled_at || a.vet_visit_id) continue;
+    const t = new Date(a.scheduled_at).getTime();
+    if (Number.isNaN(t)) continue;
+    if (isPhantomRecheckBooking(a) || a.id === answering?.id) out.push(a);
+  }
+  return out.sort((x, y) => new Date(x.scheduled_at).getTime() - new Date(y.scheduled_at).getTime());
+}
+
+/** The recheck sheet's read of `recheckBookingsToName`, in the sheet's words. */
+export async function readRecheckBookingsToName(
+  visit: Pick<LocalVetVisit, 'id' | 'pet_id' | 'visited_at'>,
+  now: Date = new Date(),
+): Promise<NamedRecheckBooking[]> {
+  const hits = recheckBookingsToName(visit, await readRecheckCandidates([visit.pet_id]));
+  return hits.map((a) => ({
+    id: a.id,
+    day: formatVisitDate(localDateKey(new Date(a.scheduled_at)), now),
+    where: formatWhereLine({ clinicName: a.clinic_name, vetName: a.vet_name }),
+  }));
+}
+
+/** Every appointment row for these pets that `recheckBookingFor` may weigh. */
+async function readRecheckCandidates(petIds: ReadonlyArray<string>): Promise<LocalVetAppointment[]> {
+  if (petIds.length === 0) return [];
+  const db = getDb();
+  return db.getAllAsync<LocalVetAppointment>(
+    `SELECT ${APPOINTMENT_COLUMNS} FROM vet_appointments
+      WHERE pet_id IN (${petIds.map(() => '?').join(', ')})
+        AND deleted_at IS NULL AND cancelled_at IS NULL`,
+    [...petIds],
+  );
+}
+
+/** The after-visit row's read: the booking that answers this visit's recheck, or null. */
+export async function readRecheckBooking(
+  visit: Pick<LocalVetVisit, 'id' | 'pet_id' | 'visited_at'>,
+  now: Date = new Date(),
+): Promise<RecheckBooking | null> {
+  const hit = recheckBookingFor(visit, await readRecheckCandidates([visit.pet_id]));
+  if (!hit) return null;
+  return {
+    id: hit.id,
+    scheduledAt: hit.scheduled_at,
+    when: formatAppointmentWhen(hit.scheduled_at, now),
+    where: formatWhereLine({ clinicName: hit.clinic_name, vetName: hit.vet_name }),
+  };
 }
 
 /**
@@ -674,7 +961,7 @@ function emptyLinks(nextVisitAt: string | null): VisitLinks {
  * visit itself contributes no number — which is the whole of AC 10.
  */
 export async function readVisitLinks(
-  visits: ReadonlyArray<Pick<LocalVetVisit, 'id' | 'next_visit_at'>>,
+  visits: ReadonlyArray<Pick<LocalVetVisit, 'id' | 'next_visit_at' | 'pet_id' | 'visited_at'>>,
 ): Promise<Map<string, VisitLinks>> {
   const out = new Map<string, VisitLinks>();
   if (visits.length === 0) return out;
@@ -717,6 +1004,17 @@ export async function readVisitLinks(
     if (entry) entry.documentCount = d.n;
   }
 
+  // The recheck's booked / not-booked read, through the one predicate (R2). One read for
+  // every pet in hand, only when some visit names a recheck.
+  const withRecheck = visits.filter((v) => !!v.next_visit_at);
+  if (withRecheck.length > 0) {
+    const candidates = await readRecheckCandidates([...new Set(withRecheck.map((v) => v.pet_id))]);
+    for (const v of withRecheck) {
+      const entry = out.get(v.id);
+      if (entry) entry.nextVisitBooked = recheckBookingFor(v, candidates) !== null;
+    }
+  }
+
   return out;
 }
 
@@ -753,6 +1051,8 @@ export interface HistoryVisitRow {
   reason: string | null;
   /** 'Riverside Animal Hospital · Dr. Chen'. Empty when neither was recorded. */
   where: string;
+  /** CUL-2749 PR-06: the row's channel, when this phone knows it (absent otherwise). */
+  channel?: VisitChannel;
 }
 
 /**
@@ -776,6 +1076,7 @@ export interface HistoryVisitRow {
  */
 export async function readVisitsForHistory(petId: string): Promise<HistoryVisitRow[]> {
   const db = getDb();
+  // visit-read: anyContact — History lists every contact on its day; it anchors no window.
   const rows = await db.getAllAsync<LocalVetVisit>(
     `SELECT ${VISIT_COLUMNS} FROM vet_visits
       WHERE pet_id = ? AND deleted_at IS NULL
@@ -799,6 +1100,7 @@ export async function readVisitsForHistory(petId: string): Promise<HistoryVisitR
       sortMs: day.getTime(),
       reason: v.reason?.trim() || null,
       where: formatWhereLine({ clinicName: v.clinic_name, vetName: v.vet_name }),
+      ...(channelOf(v.channel) ? { channel: channelOf(v.channel) as VisitChannel } : {}),
     });
   }
   return out;
@@ -810,14 +1112,22 @@ export interface VetVisitDetail {
   /** The questions prepared for this visit, read back through the appointment that
    *  names it (CUL-902). Empty for a visit logged with no appointment behind it. */
   questions: AppointmentQuestion[];
-  medications: Array<{ id: string; drugName: string; doseAmount: string | null; status: string }>;
-  trials: Array<{ id: string; label: string; status: string }>;
+  /** `medicationItemId` is the course's drug-library item, or null for a course typed with
+   *  none: with the id it mints the Pet tab's med key (`medStripKeyForRegimen`), so the
+   *  visit's plan row opens the course it names (CUL-2759). */
+  medications: Array<{
+    id: string; drugName: string; doseAmount: string | null; status: string; medicationItemId?: string | null;
+    /** The course's start as stored (an instant or a day); the date sheet reads it (CV-02.6). */
+    startedAt?: string | null;
+  }>;
+  trials: Array<{ id: string; label: string; status: string; startedAt?: string | null }>;
   documents: Array<{ groupId: string; title: string | null; kind: string; documentDate: string | null }>;
 }
 
 /** One visit as written (mock D3). Returns null for a missing or deleted row. */
 export async function readVetVisitDetail(visitId: string): Promise<VetVisitDetail | null> {
   const db = getDb();
+  // visit-read: anyContact — one row by id, the record's own page, whatever its channel.
   const rows = await db.getAllAsync<LocalVetVisit>(
     `SELECT ${VISIT_COLUMNS} FROM vet_visits WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
     [visitId],
@@ -827,15 +1137,16 @@ export async function readVetVisitDetail(visitId: string): Promise<VetVisitDetai
 
   const medications = await db.getAllAsync<{
     id: string; drug_name: string; dose_amount: string | null; status: string;
+    medication_item_id: string | null; started_at: string | null;
   }>(
-    `SELECT id, drug_name, dose_amount, status FROM medications
+    `SELECT id, drug_name, dose_amount, status, medication_item_id, started_at FROM medications
       WHERE vet_visit_id = ? ORDER BY created_at ASC`,
     [visitId],
   );
   const trials = await db.getAllAsync<{
-    id: string; food_label: string | null; status: string;
+    id: string; food_label: string | null; status: string; started_at: string | null;
   }>(
-    `SELECT id, food_label, status FROM diet_trials
+    `SELECT id, food_label, status, started_at FROM diet_trials
       WHERE vet_visit_id = ? ORDER BY created_at ASC`,
     [visitId],
   );
@@ -856,30 +1167,42 @@ export async function readVetVisitDetail(visitId: string): Promise<VetVisitDetai
     [visitId],
   );
 
-  // The prepared questions live on the APPOINTMENT, not on the visit — there is no
-  // column for them here, and a copy would be a second store for one fact (§5.1's
-  // rule for the photo, applied to the ticks). One extra indexed read rather than a
-  // duplicated column.
+  // ONE HOME PER VISIT (§4.5): its booking's list when a live booking names it, its own
+  // `vet_visits.questions` otherwise (row 03). The booking is picked by `questionsHomeFor`'s
+  // own predicate and order, spelled here rather than called so this read stays one indexed
+  // query, and `visitQuestionWrites.test` drives both against one fixture so the page and its
+  // writers cannot disagree about which list they mean.
   const appointment = await db.getAllAsync<{ questions: string | null }>(
     `SELECT questions FROM vet_appointments
-      WHERE vet_visit_id = ? AND deleted_at IS NULL LIMIT 1`,
+      WHERE vet_visit_id = ? AND deleted_at IS NULL
+      ORDER BY created_at ASC, id ASC LIMIT 1`,
     [visitId],
   );
+  const questionsRaw =
+    appointment.length > 0
+      ? appointment[0].questions
+      : await readQuestionsRaw({ column: 'vet_visits.questions', visitId });
 
   return {
     visit,
-    questions: parseAppointmentQuestions(appointment[0]?.questions ?? null),
+    questions: parseAppointmentQuestions(questionsRaw ?? null),
     links: {
       medicationNames: medications.map((m) => m.drug_name),
       trialCount: trials.length,
       documentCount: documents.length,
       hasNextVisit: !!visit.next_visit_at,
+      nextVisitAt: visit.next_visit_at,
+      nextVisitBooked: visit.next_visit_at
+        ? recheckBookingFor(visit, await readRecheckCandidates([visit.pet_id])) !== null
+        : false,
     },
     medications: medications.map((m) => ({
       id: m.id, drugName: m.drug_name, doseAmount: m.dose_amount, status: m.status,
+      medicationItemId: m.medication_item_id ?? null,
+      startedAt: m.started_at ?? null,
     })),
     trials: trials.map((t) => ({
-      id: t.id, label: t.food_label?.trim() || 'Diet trial', status: t.status,
+      id: t.id, label: t.food_label?.trim() || 'Diet trial', status: t.status, startedAt: t.started_at ?? null,
     })),
     documents: documents.map((d) => ({
       groupId: d.document_group_id, title: d.title, kind: d.kind, documentDate: d.document_date,
@@ -900,9 +1223,11 @@ export interface VisitPrefill {
  */
 export async function readVisitPrefill(petId: string): Promise<VisitPrefill> {
   const db = getDb();
+  // visit-read: exam — a booking is an exam by definition (spec §0.3), so it is prefilled from
+  // the last exam's clinic, vet and recheck date, never from a call that named no clinic.
   const rows = await db.getAllAsync<LocalVetVisit>(
     `SELECT ${VISIT_COLUMNS} FROM vet_visits
-      WHERE pet_id = ? AND deleted_at IS NULL
+      WHERE pet_id = ? AND deleted_at IS NULL AND channel = 'in_clinic'
       ORDER BY visited_at DESC, created_at DESC LIMIT 1`,
     [petId],
   );
@@ -913,6 +1238,60 @@ export async function readVisitPrefill(petId: string): Promise<VisitPrefill> {
     vetName: last.vet_name?.trim() || null,
     suggestedDate: last.next_visit_at,
   };
+}
+
+// ── The appointments-changed signal (CUL-2727, vet visit reminders §3.4) ─────────
+//
+// Every local write that can move a reminder (book, edit or cancel an appointment, or log
+// a visit FROM an appointment, which takes that booking out of the live set) announces
+// itself here, and `hooks/useVetReminders.ts` re-plans the
+// schedule. A plain listener set rather than an import of the scheduler, so this model
+// file never pulls `expo-notifications` in and the reminder stays a consumer of it.
+// Called only AFTER a write has landed; a listener's throw never reaches the writer.
+
+type AppointmentsChangedListener = () => void;
+const appointmentsChangedListeners = new Set<AppointmentsChangedListener>();
+
+/** Subscribe to local appointment writes. Returns the unsubscribe. */
+export function onAppointmentsChanged(listener: AppointmentsChangedListener): () => void {
+  appointmentsChangedListeners.add(listener);
+  return () => {
+    appointmentsChangedListeners.delete(listener);
+  };
+}
+
+function appointmentsChanged(): void {
+  for (const listener of appointmentsChangedListeners) {
+    try {
+      listener();
+    } catch (e) {
+      console.warn('[vetVisits] appointments-changed listener failed:', e);
+    }
+  }
+}
+
+// ── The reminder planner's read (CUL-2727, §3.1) ─────────────────────────────────
+
+export interface ReminderInputs {
+  /** Every live appointment, every pet: not deleted, not cancelled, not logged. */
+  appointments: LocalVetAppointment[];
+}
+
+/**
+ * What the vet visit reminder planner (`lib/vetReminders.ts`) needs, read once.
+ * Account-wide by design: the pref is account-wide (§5) and the local database holds
+ * one account. THROWS on a failed read, so a read error is never mistaken for "no
+ * appointments" (the scheduler leaves the schedule as it was and the next trigger retries).
+ */
+export async function readReminderInputs(): Promise<ReminderInputs> {
+  const db = getDb();
+  const appointments = await db.getAllAsync<LocalVetAppointment>(
+    `SELECT ${APPOINTMENT_COLUMNS} FROM vet_appointments WHERE ${LIVE_APPOINTMENT_SQL}`,
+    [],
+  );
+  // No visit read since mock round 2 D1 (CUL-2728): the lock screen names no date
+  // from the record, so the planner needs the bookings alone.
+  return { appointments };
 }
 
 // ── Writes (local-first; the queue pushes) ──────────────────────────────────────
@@ -954,6 +1333,7 @@ export async function bookVetAppointment(input: BookAppointmentInput): Promise<s
       nowIso,
     ],
   );
+  appointmentsChanged();
   return id;
 }
 
@@ -965,8 +1345,27 @@ export interface LogVisitInput {
   vetName?: string | null;
   reason?: string | null;
   notes?: string | null;
+  /** CUL-2765 — how the owner heard from the vet. Omitted = 'in_clinic' (an exam), the
+   *  only value a flag-off build ever writes. */
+  channel?: VisitChannel;
+  /** CUL-2765 — the optional time of the contact, an ISO instant (C-10). Omitted or null
+   *  = the day only. */
+  contactedAt?: string | null;
+  /** CUL-2765 — *Also about* (spec §0.3): one INDEPENDENT row per other pet, same fields,
+   *  its own id. Duplicates and the pet itself are dropped. Editing one never edits another. */
+  alsoForPetIds?: readonly string[];
   now?: Date;
   newId?: () => string;
+}
+
+/** CUL-2765 — the four channels migration 122's CHECK allows. Only 'in_clinic' is an exam. */
+export const VISIT_CHANNELS = ['in_clinic', 'phone', 'text', 'email'] as const;
+export type VisitChannel = (typeof VISIT_CHANNELS)[number];
+
+/** A stored channel as one of the four, or null: NULL (never learned) and anything the CHECK
+ *  would refuse both read as unknown, which every record surface renders as shipped. */
+export function channelOf(raw: unknown): VisitChannel | null {
+  return typeof raw === 'string' && (VISIT_CHANNELS as readonly string[]).includes(raw) ? (raw as VisitChannel) : null;
 }
 
 /**
@@ -980,24 +1379,53 @@ export interface LogVisitInput {
  */
 export async function logVetVisit(input: LogVisitInput): Promise<string> {
   const { newId = uuid, now = new Date() } = input;
-  const id = newId();
+  const channel: VisitChannel = input.channel ?? 'in_clinic';
+  // A typed caller cannot pass anything else; a value from an untyped edge (a route param)
+  // is refused here rather than at the server's CHECK, where it would quarantine the row.
+  if (!(VISIT_CHANNELS as readonly string[]).includes(channel)) {
+    throw new Error(`logVetVisit: unknown channel ${String(channel)}`);
+  }
+  const contactedAt = input.contactedAt ?? null;
+  if (contactedAt !== null && Number.isNaN(new Date(contactedAt).getTime())) {
+    throw new Error('logVetVisit: contactedAt is not an instant');
+  }
   const nowIso = now.toISOString();
-  await getDb().runAsync(
-    `INSERT INTO vet_visits
-       (id, pet_id, visited_at, clinic_name, vet_name, reason, notes, created_at, updated_at, synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-    [
-      id,
-      input.petId,
-      input.visitedAt,
-      trimOrNull(input.clinicName),
-      trimOrNull(input.vetName),
-      trimOrNull(input.reason),
-      trimOrNull(input.notes),
-      nowIso,
-      nowIso,
-    ],
-  );
+  const petIds = [input.petId, ...(input.alsoForPetIds ?? []).filter((p) => p !== input.petId)];
+  const ids = [...new Set(petIds)].map((petId) => ({ petId, id: newId() }));
+  const db = getDb();
+  const insertOne = async (petId: string, id: string): Promise<void> => {
+    await db.runAsync(
+      `INSERT INTO vet_visits
+         (id, pet_id, visited_at, clinic_name, vet_name, reason, notes, channel, contacted_at,
+          created_at, updated_at, synced)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+      [
+        id,
+        petId,
+        input.visitedAt,
+        trimOrNull(input.clinicName),
+        trimOrNull(input.vetName),
+        trimOrNull(input.reason),
+        trimOrNull(input.notes),
+        channel,
+        contactedAt === null ? null : new Date(contactedAt).toISOString(),
+        nowIso,
+        nowIso,
+      ],
+    );
+  };
+  if (ids.length === 1) {
+    await insertOne(ids[0].petId, ids[0].id);
+  } else {
+    // Every pet's row, or none: a half-written *Also about* would tell the owner both pets
+    // were logged when one was not.
+    await db.withTransactionAsync(async () => {
+      for (const r of ids) await insertOne(r.petId, r.id);
+    });
+  }
+  const id = ids[0].id;
+  // No reminder signal: a visit logged on its own links no booking, and since CUL-2728
+  // (D1) no reminder names a visit's date.
   return id;
 }
 
@@ -1009,8 +1437,8 @@ function trimOrNull(v: string | null | undefined): string | null {
 /**
  * A visit that HAPPENED cannot be in the future, so a seeded date never is.
  *
- * THE SEED IS THE HOLE, not the picker. `AfterVisitBody` and `VisitEditBody` both
- * carry `maximumDate={new Date()}`, and `maximumDate` constrains a PICK — a date
+ * THE SEED IS THE HOLE, not the picker. `AfterVisitBody` carries
+ * `maximumDate={new Date()}`, and `maximumDate` constrains a PICK — a date
  * already in state when the screen opens is not re-validated by anything, so an
  * owner who books a six-week recheck, taps *How did it go?* under *Next* and just
  * saves writes `visited_at` 42 days out without ever opening the picker. The report
@@ -1243,6 +1671,8 @@ export interface AppointmentQuestion {
   source: 'owner' | 'record';
   source_ref?: string | null;
   asked_at?: string | null;
+  /** What the vet said (CUL-2931, CV-03.3). Written from row 04; bounded by `ANSWER_MAX_LENGTH`. */
+  answer?: string;
 }
 
 /**
@@ -1265,15 +1695,28 @@ export const QUESTION_MAX_LENGTH = 280;
 export const QUESTION_LIST_MAX = 12;
 
 /**
- * 'Asked 3 of 4' for the visit as written (CUL-902, mock D3) — null below one
- * question, where the ratio is noise.
+ * How many of the owner's questions were asked, for the visit as written (CUL-902; CV-02.3).
+ * Null below one question, where the ratio is noise: never "0 of 0", a score for something
+ * the owner never set out to do.
  *
- * Never "Asked 0 of 0": a score for something the owner never set out to do.
+ * OWNER QUESTIONS ONLY. A `record` row is a concern the app offered, not a question the
+ * owner wrote, so it enters neither number. Every face builds its label from this one
+ * pair (`raisedLabel`), so no two faces can state a different total (C-4).
  */
-export function askedSummary(questions: ReadonlyArray<AppointmentQuestion>): string | null {
-  if (questions.length === 0) return null;
-  const asked = questions.filter((q) => !!q.asked_at).length;
-  return `Asked ${asked} of ${questions.length}`;
+export interface AskedSummary {
+  asked: number;
+  total: number;
+}
+
+export function askedSummary(questions: ReadonlyArray<AppointmentQuestion>): AskedSummary | null {
+  const own = questions.filter((q) => q.source === 'owner');
+  if (own.length === 0) return null;
+  return { asked: own.filter((q) => !!q.asked_at).length, total: own.length };
+}
+
+/** 'Raised · 2 of 2', the section label on every face of the one page. Null with no questions. */
+export function raisedLabel(summary: AskedSummary | null): string | null {
+  return summary ? `Raised · ${summary.asked} of ${summary.total}` : null;
 }
 
 /** The stored TEXT as a list. Anything not this module's shape is dropped, row by row. */
@@ -1292,7 +1735,13 @@ export function parseAppointmentQuestions(raw: string | null | undefined): Appoi
     const q = entry as Record<string, unknown>;
     if (typeof q.id !== 'string' || typeof q.text !== 'string') continue;
     if (q.text.trim().length === 0) continue;
+    // CUL-2931 (CV-03.3): every writer here reads the list, changes one element and writes
+    // the whole list back, so a key this parser drops is a key the next tick erases. Keys it
+    // does not know are carried through as they came (a later build's field survives this
+    // build's write); the five it knows are normalised over them, as before.
+    const { answer, ...carried } = q;
     out.push({
+      ...carried,
       id: q.id,
       text: q.text,
       source: q.source === 'record' ? 'record' : 'owner',
@@ -1300,6 +1749,11 @@ export function parseAppointmentQuestions(raw: string | null | undefined): Appoi
       // Preserved rather than defaulted: VV-4 writes it, and this module must not be
       // able to un-tick a question the owner ticked in the room.
       asked_at: typeof q.asked_at === 'string' ? q.asked_at : null,
+      // Kept only as a non-empty string, and cut at the bound: twelve answers at the bound
+      // stay under the push bound, past which the whole list would not send (lib/sync.ts).
+      ...(typeof answer === 'string' && answer.length > 0
+        ? { answer: answer.slice(0, ANSWER_MAX_LENGTH) }
+        : {}),
     });
   }
   return out;
@@ -1335,13 +1789,18 @@ export async function saveAppointmentQuestions(
 }
 
 /**
- * Cancel the appointment — the strip's *It didn't* (mock A2b) and the visits list's
- * own control.
+ * Cancel the appointment — the strip's *It didn't* (mock A2b), the vet page's
+ * *It didn't happen* and Change's *Remove*.
  *
  * `COALESCE` so a second cancel is a no-op rather than a re-stamp: the timestamp
  * answers "when did the owner say this did not happen", and answering it twice with
  * the later of two taps would be the wrong answer. It also keeps `changes` at 1 on
- * the repeat, so a zero here means one thing only — the row is gone.
+ * the repeat.
+ *
+ * REFUSES A BOOKING ALREADY LOGGED AS A VISIT (CV-07.1). `vet_visit_id IS NULL` is in
+ * the WHERE, so a row that is both logged and cancelled is never produced from here:
+ * the visit happened, and "it didn't" about it is the visit's delete, not this. Zero
+ * rows therefore means gone, or no longer a booking; either way it throws (C-39).
  */
 export async function cancelVetAppointment(
   appointmentId: string,
@@ -1349,28 +1808,140 @@ export async function cancelVetAppointment(
 ): Promise<void> {
   const nowIso = now.toISOString();
   const res = await getDb().runAsync(
-    // Clears the quarantine too (B-398). A cancel is the LAST edit an owner makes to
-    // an appointment, so if this one did not clear it, a row quarantined by an earlier
-    // bad push would stay quarantined forever — cancelled on this device and still
-    // upcoming on every other one.
+    // Clears the quarantine too (B-398). A cancel is often the LAST edit an owner
+    // makes to an appointment, so if this one did not clear it, a row quarantined by
+    // an earlier bad push would stay quarantined forever — cancelled on this device
+    // and still upcoming on every other one.
     `UPDATE vet_appointments SET cancelled_at = COALESCE(cancelled_at, ?), updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-      WHERE id = ? AND deleted_at IS NULL`,
+      WHERE id = ? AND deleted_at IS NULL AND vet_visit_id IS NULL`,
     [nowIso, nowIso, appointmentId],
   );
   if (res.changes === 0) {
     throw new Error(`vet_appointments ${appointmentId}: cancel matched no row`);
   }
+  appointmentsChanged();
+}
+
+// ── A cancelled booking comes back (CUL-2823; spec §4.5 D4, CV-07) ──────────────
+
+/**
+ * What makes a booking one that DIDN'T HAPPEN: cancelled, not deleted, never logged.
+ * The complement of `LIVE_APPOINTMENT_SQL` on `cancelled_at` alone, so a booking is in
+ * exactly one of the two populations and *Put it back* moves it between them.
+ */
+const CANCELLED_APPOINTMENT_SQL =
+  'deleted_at IS NULL AND cancelled_at IS NOT NULL AND vet_visit_id IS NULL';
+
+/**
+ * Put a cancelled booking back — the snackbar's *Undo* and the list's *Put it back*.
+ *
+ * ONE COLUMN. It clears `cancelled_at` and writes nothing else of the owner's, so the
+ * questions and the notes draft come back exactly as they were (CV-07.3). The booking
+ * then stands as any other: by its date it is under *Next* or *Waiting on you*, the
+ * reminder planner re-plans it (`appointmentsChanged`), and the care state counts it
+ * as booked again (PM, 2026-11-29: restore returns it exactly as an uncancelled one).
+ *
+ * The WHERE is the cancelled population, so zero rows means the row is gone, was
+ * logged, or is already back; it throws rather than report a restore that did not
+ * happen (C-39). `updated_at` moves, so the push carries this version (C-23).
+ */
+export async function restoreVetAppointment(
+  appointmentId: string,
+  now: Date = new Date(),
+): Promise<void> {
+  const res = await getDb().runAsync(
+    `UPDATE vet_appointments SET cancelled_at = NULL, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+      WHERE id = ? AND ${CANCELLED_APPOINTMENT_SQL}`,
+    [now.toISOString(), appointmentId],
+  );
+  if (res.changes === 0) {
+    throw new Error(`vet_appointments ${appointmentId}: restore matched no cancelled row`);
+  }
+  appointmentsChanged();
+}
+
+/** One row of the vet page's *Didn't happen* list. */
+export interface CancelledAppointment {
+  id: string;
+  petId: string;
+  scheduledAt: string;
+  /** The reason as typed, or 'Appointment' when none was given. Never "Untitled". */
+  title: string;
+  /** 'Nov 6', with the year only when it is not this one. */
+  date: string;
+  /** '2 questions and your notes kept', or null when nothing was prepared. */
+  kept: string | null;
+}
+
+/**
+ * What a cancelled booking still holds, in the row's own words — or null.
+ *
+ * Notes are named only when `hasNotesDraft` says they exist (CV-07.2), and the count
+ * is `parseAppointmentQuestions`', the one every other surface speaks (C-4).
+ */
+export function cancelledKeptLine(questions: string | null, notesDraft: string | null): string | null {
+  const count = parseAppointmentQuestions(questions).length;
+  const hasNotes = hasNotesDraft(notesDraft);
+  const q = count === 0 ? null : count === 1 ? '1 question' : `${count} questions`;
+  if (q && hasNotes) return `${q} and your notes kept`;
+  if (q) return `${q} kept`;
+  return hasNotes ? 'Your notes kept' : null;
+}
+
+/** The pet's cancelled bookings for *Didn't happen*, the most recent date first. */
+export async function readCancelledAppointments(
+  petId: string,
+  now: Date = new Date(),
+): Promise<CancelledAppointment[]> {
+  const rows = await getDb().getAllAsync<AppointmentDetail>(
+    `SELECT ${APPOINTMENT_COLUMNS}, questions, notes_draft FROM vet_appointments
+      WHERE pet_id = ? AND ${CANCELLED_APPOINTMENT_SQL}`,
+    [petId],
+  );
+  const instantOf = (a: AppointmentDetail) => new Date(a.scheduled_at).getTime();
+  return rows
+    // A date that does not parse has no row to draw; it is still on the record.
+    .filter((a) => !Number.isNaN(instantOf(a)))
+    // By INSTANT, never ISO text (C-40).
+    .sort((a, b) => instantOf(b) - instantOf(a))
+    .map((a) => ({
+      id: a.id,
+      petId: a.pet_id,
+      scheduledAt: a.scheduled_at,
+      title: a.reason?.trim() || 'Appointment',
+      date: formatVisitDate(localDateKey(new Date(a.scheduled_at)), now),
+      kept: cancelledKeptLine(a.questions, a.notes_draft),
+    }));
+}
+
+/**
+ * The snackbar a cancel shows beside *Undo*: 'Didn\u2019t happen · Nov 6 recheck'.
+ *
+ * `removed` is Change's word for a booking still ahead, where "didn't happen" would
+ * describe a day that has not come. Both land in the same list.
+ */
+export function cancelledSnackCopy(
+  kind: 'didnt' | 'removed',
+  scheduledAt: string,
+  reason: string | null,
+  now: Date = new Date(),
+): string {
+  const head = kind === 'didnt' ? 'Didn\u2019t happen' : 'Removed';
+  const d = new Date(scheduledAt);
+  const date = Number.isNaN(d.getTime()) ? '' : formatVisitDate(localDateKey(d), now);
+  const what = reason?.trim();
+  const tail = [date, what ? lowerFirst(what) : null].filter(Boolean).join(' ');
+  return tail ? `${head} · ${tail}` : head;
 }
 
 /**
  * What the owner prepared for this visit, in one sentence — or null when there is
- * nothing to name (CUL-952; the `goes` form CUL-987 D2).
+ * nothing to name (CUL-952).
  *
- * TWO FATES, ONE COUNT. The edit screen promises the prep SURVIVES a change
- * (`stays`); the remove confirm says it LEAVES with the appointment (`goes`). They
- * are the same fact about the same row read in opposite directions, so they are one
- * function: a second counter beside the confirm is how "4 questions" on one screen
- * becomes "3 questions" on the other (C-4).
+ * ONE FATE. The edit screen promises the prep SURVIVES a change. The `goes` form this
+ * once had (CUL-987 D2) is deleted, not kept beside it: since CUL-2823 a cancelled
+ * booking keeps its questions and notes and can be put back, so no surface may say the
+ * prep leaves with the appointment (a test pins that no caller does).
  *
  * CONDITIONAL, because the unconditional version named two artifacts a first-time
  * rescheduler has never seen. An owner who has never opened Get ready has no
@@ -1384,19 +1955,15 @@ export async function cancelVetAppointment(
 export function appointmentPrepNote(
   questions: string | null,
   notesDraft: string | null,
-  fate: 'stays' | 'goes' = 'stays',
 ): string | null {
   const count = parseAppointmentQuestions(questions).length;
-  const hasNotes = (notesDraft ?? '').trim().length > 0;
+  const hasNotes = hasNotesDraft(notesDraft);
   if (count === 0 && !hasNotes) return null;
-  // Plural subjects take the bare verb; a single question takes the -s form.
-  const plural = fate === 'stays' ? 'stay with it' : 'go with it';
-  const singular = fate === 'stays' ? 'stays with it' : 'goes with it';
-  if (count > 0 && hasNotes) return `Your questions and notes for this visit ${plural}.`;
-  if (hasNotes) return `Your notes for this visit ${plural}.`;
+  if (count > 0 && hasNotes) return 'Your questions and notes for this visit stay with it.';
+  if (hasNotes) return 'Your notes for this visit stay with it.';
   return count === 1
-    ? `Your question for this visit ${singular}.`
-    : `Your ${count} questions for this visit ${plural}.`;
+    ? 'Your question for this visit stays with it.'
+    : `Your ${count} questions for this visit stay with it.`;
 }
 
 /**
@@ -1432,26 +1999,22 @@ export interface AppointmentPrep {
 }
 
 /**
- * The confirm an owner sees before an appointment is removed (CUL-952).
+ * Home's confirm before *It didn't* (CUL-952; the kept form, CUL-2823 CV-07.4).
  *
- * HERE RATHER THAN AT THE CALL SITES because there are now three doors onto one
- * write — the Home strip's *It didn't*, the visits list's *It didn't happen*, and
- * the edit screen's *Remove this appointment* — and a destructive confirm that says
- * three slightly different things about the same row is how an owner learns not to
- * trust it. The `Alert` itself stays at each site: this namespace is the model, and
- * the strings are the part that must not drift.
+ * HOME'S ALONE NOW. The vet page's *It didn't happen* and Change's *Remove* act at
+ * once and offer *Undo* (D4: one safety net each, C-21). Home keeps this confirm and
+ * shows no *Undo*, because a restore from Home would be a write class Home does not
+ * have (`guards/homeWrites.test.ts`). So the body says where the booking goes and
+ * what goes there with it, which is also where it comes back from.
  *
  * 'Remove', never 'Cancel'. On iOS "Cancel" is also the word for backing out of the
  * dialog, so a title and a button using it for opposite meanings is the one place an
  * owner cannot afford ambiguity (the Home strip's original ruling, kept).
  *
- * ONE WORD BRANCHES. "Upcoming" is true of a booking still ahead and false of one
- * sitting in *Waiting on you* — which is where this control is most used, because
- * the day passed and the visit never happened. The second sentence is the one that
- * matters to an owner who RESCHEDULED rather than skipped: nothing else moves.
+ * NEVER "goes with it". The questions and notes are kept; a body saying they leave
+ * would be false since the restore exists (a test pins it).
  */
 export function removeAppointmentCopy(
-  scheduledAt: string,
   petName: string,
   /**
    * The row's own prep columns, REQUIRED rather than defaulted (C-37: a default on
@@ -1459,25 +2022,15 @@ export function removeAppointmentCopy(
    * Every caller reads the row first; a caller with nothing to say passes nulls.
    */
   prep: AppointmentPrep,
-  now: Date = new Date(),
 ): RemoveAppointmentCopy {
-  const when = formatAppointmentWhen(scheduledAt, now);
-  const scope = appointmentDayReached(scheduledAt, now) ? 'visits' : 'upcoming visits';
-  // BETWEEN the removal and "Nothing else in the record changes" (CUL-987 D2). That
-  // sentence is true of the trial and the courses, and read alone it says nothing is
-  // lost — while a cancel stamps `cancelled_at`, every read filters cancelled rows,
-  // and the questions and notes typed for this visit go with the row. Naming them
-  // first is what keeps the last sentence true: "else" now means everything but them.
-  const goes = appointmentPrepNote(prep.questions, prep.notesDraft, 'goes');
+  const count = parseAppointmentQuestions(prep.questions).length;
+  const hasNotes = hasNotesDraft(prep.notesDraft);
+  const q = count === 0 ? null : count === 1 ? 'your question' : `your ${count} questions`;
+  // Names only what exists, as `cancelledKeptLine` does on the list it points at.
+  const kept = q && hasNotes ? ` with ${q} and your notes` : q ? ` with ${q}` : hasNotes ? ' with your notes' : '';
   return {
     title: 'Remove this appointment?',
-    body: [
-      `${when} will be removed from ${petName}\u2019s ${scope}.`,
-      goes,
-      'Nothing else in the record changes.',
-    ]
-      .filter(Boolean)
-      .join(' '),
+    body: `It moves to Didn\u2019t happen on ${petName}\u2019s vet page${kept}.`,
   };
 }
 
@@ -1540,6 +2093,7 @@ export async function updateAppointmentDetails(
   if (res.changes === 0) {
     throw new Error(`updateAppointmentDetails: no live appointment row matched id ${appointmentId}`);
   }
+  appointmentsChanged();
 }
 
 // ════════════════════════════════════════════════════════════════════════════════
@@ -1578,17 +2132,44 @@ export async function readAppointmentForVisit(visitId: string): Promise<Appointm
  */
 export async function saveNotesDraft(appointmentId: string, draft: string): Promise<void> {
   const now = new Date().toISOString();
-  const res = await getDb().runAsync(
+  const db = getDb();
+  // ONLY A BOOKING STILL WAITING HOLDS A DRAFT (CV-04.4). Logging the visit MOVES the draft
+  // into the visit's notes and nulls it here, and nothing reads `notes_draft` on a logged
+  // booking again; a cancelled booking's draft is what *Put it back* restores. A write to
+  // either from a stale Take notes screen was accepted and then shown nowhere, under a line
+  // saying "Saved as you type". The predicate is in the statement, so the check and the write
+  // are one step.
+  const res = await db.runAsync(
     `UPDATE vet_appointments
         SET notes_draft = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-      WHERE id = ?`,
+      WHERE id = ? AND deleted_at IS NULL AND vet_visit_id IS NULL AND cancelled_at IS NULL`,
     [draft.length > 0 ? draft : null, now, appointmentId],
   );
-  // A local UPDATE that matched nothing resolves `{ changes: 0 }` with no error
-  // (C-39) — and on THIS path the silence would be the worst kind: the owner is
-  // watching "Saved as you type" under a field that is saving nowhere.
-  if (res.changes === 0) {
-    throw new Error(`saveNotesDraft: no appointment row matched id ${appointmentId}`);
+  if (res.changes > 0) return;
+  // Nothing was written. Say WHY, so the screen can tell the owner where the words belong
+  // now; a row that is not there at all keeps the plain zero-row error (C-39).
+  const rows = await db.getAllAsync<{ vet_visit_id: string | null; cancelled_at: string | null }>(
+    'SELECT vet_visit_id, cancelled_at FROM vet_appointments WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+    [appointmentId],
+  );
+  const row = rows[0];
+  if (row?.vet_visit_id) throw new NotesDraftRefused('logged', row.vet_visit_id);
+  if (row?.cancelled_at) throw new NotesDraftRefused('cancelled', null);
+  throw new Error(`saveNotesDraft: no appointment row matched id ${appointmentId}`);
+}
+
+/**
+ * `saveNotesDraft` would not write: the booking's visit is saved (`logged`, with the visit's
+ * id, where the notes live now), or the booking was marked as not happening (`cancelled`).
+ */
+export class NotesDraftRefused extends Error {
+  readonly reason: 'logged' | 'cancelled';
+  readonly visitId: string | null;
+  constructor(reason: 'logged' | 'cancelled', visitId: string | null) {
+    super(`saveNotesDraft refused: the booking is ${reason}`);
+    this.name = 'NotesDraftRefused';
+    this.reason = reason;
+    this.visitId = visitId;
   }
 }
 
@@ -1680,7 +2261,19 @@ export async function readActiveCourses(petId: string): Promise<ActiveCourse[]> 
       ORDER BY started_at DESC, created_at DESC`,
     [petId],
   );
-  return rows.map((r) => ({
+  return rows.map(toActiveCourse);
+}
+
+type CourseRow = {
+  id: string; pet_id: string; medication_item_id: string | null; drug_name: string;
+  dose_amount: string | null; route: string | null; doses_per_day: number | null;
+  schedule_notes: string | null; indication: string | null; prescribed_by: string | null;
+  started_at: string; target_duration_days: number | null; target_duration_doses: number | null;
+  vet_visit_id: string | null;
+};
+
+function toActiveCourse(r: CourseRow): ActiveCourse {
+  return {
     id: r.id,
     petId: r.pet_id,
     medicationItemId: r.medication_item_id,
@@ -1699,7 +2292,92 @@ export async function readActiveCourses(petId: string): Promise<ActiveCourse[]> 
     targetDurationDays: r.target_duration_days == null ? null : Number(r.target_duration_days),
     targetDurationDoses: r.target_duration_doses == null ? null : Number(r.target_duration_doses),
     vetVisitId: r.vet_visit_id,
-  }));
+  };
+}
+
+/** A course or trial this visit is the provenance of, with where it stands now. */
+export interface VisitLinkedCourse extends ActiveCourse {
+  status: string;
+  /** 'YYYY-MM-DD' once ended, else null. */
+  endedAt: string | null;
+}
+export interface VisitLinkedTrial {
+  id: string;
+  label: string;
+  status: string;
+  endedAt: string | null;
+}
+
+/**
+ * What a REOPENED visit's plan is built from (CUL-2754, §4.4 R1/R3): the courses and the
+ * trials whose `vet_visit_id` is this visit, active or ended, from the local mirror.
+ *
+ * Only these. The pet's other active courses are deliberately absent: *Keep* links
+ * first-wins, so a chip on a course this visit never started would let an old visit claim
+ * a prescription that came from somewhere else (R3). And nothing here says what was
+ * DECIDED at the visit, because nothing stores that: a course stopped here that started
+ * elsewhere carries no link to this visit and cannot be rebuilt (R3: no per-visit verdict).
+ */
+export async function readVisitPlanRecord(
+  visitId: string,
+): Promise<{ courses: VisitLinkedCourse[]; trials: VisitLinkedTrial[] }> {
+  const db = getDb();
+  const [courseRows, trialRows] = await Promise.all([
+    db.getAllAsync<CourseRow & { status: string; ended_at: string | null }>(
+      `SELECT id, pet_id, medication_item_id, drug_name, dose_amount, route, doses_per_day,
+              schedule_notes, indication, prescribed_by, started_at,
+              target_duration_days, target_duration_doses, vet_visit_id, status, ended_at
+         FROM medications
+        WHERE vet_visit_id = ?
+        ORDER BY started_at DESC, created_at DESC`,
+      [visitId],
+    ),
+    db.getAllAsync<{ id: string; food_label: string | null; status: string; ended_at: string | null }>(
+      `SELECT id, food_label, status, ended_at FROM diet_trials
+        WHERE vet_visit_id = ?
+        ORDER BY created_at DESC`,
+      [visitId],
+    ),
+  ]);
+  return {
+    courses: courseRows.map((r) => ({
+      ...toActiveCourse(r),
+      status: r.status,
+      endedAt: dayKeyOrNull(r.ended_at),
+    })),
+    trials: trialRows.map((t) => ({
+      id: t.id,
+      label: t.food_label?.trim() || 'Diet trial',
+      status: t.status,
+      endedAt: dayKeyOrNull(t.ended_at),
+    })),
+  };
+}
+
+/** A DATE column's day, whichever spelling hydration handed back; null when unreadable. */
+function dayKeyOrNull(v: string | null): string | null {
+  const day = v?.slice(0, 10) ?? '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+}
+
+/**
+ * The fields a reopened visit's *Done* (or leaving it) must write: only those that differ
+ * from what the record holds, normalised the way `updateVisitDetails` writes them. An
+ * empty patch writes nothing, so a reopen with no change leaves `updated_at` alone and
+ * cannot win an LWW race against a real edit from another device (§4.4 AC 16).
+ */
+export function visitFieldsPatch(
+  record: Pick<LocalVetVisit, 'visited_at' | 'clinic_name' | 'vet_name' | 'reason' | 'notes'>,
+  fields: { visitedAt: Date; clinicName: string; vetName: string; reason: string; notes: string },
+): VisitDetailsPatch {
+  const patch: VisitDetailsPatch = {};
+  const visitedAt = localDateKey(fields.visitedAt);
+  if (visitedAt !== record.visited_at) patch.visitedAt = visitedAt;
+  if (trimOrNull(fields.clinicName) !== trimOrNull(record.clinic_name)) patch.clinicName = fields.clinicName;
+  if (trimOrNull(fields.vetName) !== trimOrNull(record.vet_name)) patch.vetName = fields.vetName;
+  if (trimOrNull(fields.reason) !== trimOrNull(record.reason)) patch.reason = fields.reason;
+  if (trimOrNull(fields.notes) !== trimOrNull(record.notes)) patch.notes = fields.notes;
+  return patch;
 }
 
 // ── The CUL-945 guard: a link is refused on the device, not 25 cycles later ─────
@@ -1771,13 +2449,14 @@ export async function repairRefusedVisitLinks(petId: string): Promise<number> {
   for (const table of ['medications', 'diet_trials'] as const) {
     const res = await db.runAsync(
       `UPDATE ${table}
-          SET vet_visit_id = NULL,
+          SET vet_visit_id = NULL, visit_origin = NULL,
               updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
         WHERE pet_id = ?
           AND vet_visit_id IS NOT NULL
           AND sync_error LIKE '23514:%'
           AND sync_error LIKE '%vet_visit_id%must reference a vet visit for the same pet%'
           AND NOT EXISTS (
+                -- visit-read: anyContact — link integrity: a course may name any contact.
                 SELECT 1 FROM vet_visits v
                  WHERE v.id = ${table}.vet_visit_id
                    AND v.pet_id = ${table}.pet_id
@@ -1839,8 +2518,8 @@ export async function logVisitFromAppointment(input: VisitFromAppointmentInput):
   await db.withTransactionAsync(async () => {
     await db.runAsync(
       `INSERT INTO vet_visits
-         (id, pet_id, visited_at, clinic_name, vet_name, reason, notes, created_at, updated_at, synced)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+         (id, pet_id, visited_at, clinic_name, vet_name, reason, notes, channel, created_at, updated_at, synced)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'in_clinic', ?, ?, 0)`,
       [
         id,
         // FROM THE APPOINTMENT. The retired `app/vet-visit.tsx` read `activePet` at
@@ -1857,11 +2536,18 @@ export async function logVisitFromAppointment(input: VisitFromAppointmentInput):
     );
     const res = await db.runAsync(
       `UPDATE vet_appointments
-          SET vet_visit_id = ?, notes_draft = NULL,
+          SET vet_visit_id = ?, notes_draft = NULL, cancelled_at = NULL,
               updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
         WHERE id = ? AND vet_visit_id IS NULL`,
       [id, nowIso, appt.id],
     );
+    // `cancelled_at = NULL` (CUL-2823 CV-07.1): a booking is never both logged and
+    // cancelled. The after-visit screen holds the row it opened with, so a cancel can
+    // land under it (another phone, a pull) before Save. The owner saving the visit is
+    // the later and better answer to "did it happen", and a row holding both would sit
+    // in neither list, refuse a restore, and stop counting as attended for the care
+    // state (the quiet side). Clearing it is the louder of the two repairs that keep
+    // the save.
     if (res.changes === 0) {
       // Inside the transaction, so the visit INSERT above rolls back with it. Two ways
       // here, and neither may leave a visit behind: an appointment that vanished under
@@ -1871,12 +2557,46 @@ export async function logVisitFromAppointment(input: VisitFromAppointmentInput):
     }
   });
 
+  appointmentsChanged();
   return id;
 }
 
 /** The fields the after-visit screen and Edit both write. Every one is optional; an
  *  omitted key leaves the column alone, because these three callers each own a
  *  different subset of the row. */
+/** Where a course came from (CUL-2749 PR-06, spec §4.6 D5): the visit or contact it names. */
+export interface CourseVisitSource {
+  visitId: string;
+  /** NULL when this phone never learned the record's channel: the row then says nothing about it. */
+  channel: VisitChannel | null;
+  visitedAt: string;
+}
+
+/**
+ * The record each course names through `medications.vet_visit_id`, for a medication page's
+ * source row. Keyed by the course (regimen) id; a course naming no record, or a deleted one,
+ * is absent, so its page shows no source rather than a door to nothing.
+ *
+ * PROVENANCE, never a number (the reader bound, CUL-746): it returns a date and a channel to
+ * print beside the course and is read by no count, window or engine.
+ */
+export async function readCourseVisitSources(courseIds: readonly string[]): Promise<Map<string, CourseVisitSource>> {
+  const out = new Map<string, CourseVisitSource>();
+  if (courseIds.length === 0) return out;
+  const marks = courseIds.map(() => '?').join(', ');
+  const rows = await getDb().getAllAsync<{ course_id: string; visit_id: string; channel: string | null; visited_at: string }>(
+    // visit-read: anyContact — a course's source row names the visit OR the contact that started it.
+    `SELECT m.id AS course_id, v.id AS visit_id, v.channel, v.visited_at
+       FROM medications m JOIN vet_visits v ON v.id = m.vet_visit_id
+      WHERE m.id IN (${marks}) AND v.deleted_at IS NULL AND v.pet_id = m.pet_id`,
+    [...courseIds],
+  );
+  for (const r of rows) {
+    out.set(r.course_id, { visitId: r.visit_id, channel: channelOf(r.channel), visitedAt: r.visited_at });
+  }
+  return out;
+}
+
 export interface VisitDetailsPatch {
   visitedAt?: string;
   clinicName?: string | null;
@@ -1885,6 +2605,12 @@ export interface VisitDetailsPatch {
   notes?: string | null;
   /** 'YYYY-MM-DD' — the date the vet said to come back on, or null to clear it. */
   nextVisitAt?: string | null;
+  /** CUL-2766 (R12) — a saved contact's channel, edited. Phone to At the clinic makes the
+   *  record an exam and the reverse a contact; every exam reader filters when it reads, so
+   *  the report window follows the corrected record in both directions. */
+  channel?: VisitChannel;
+  /** CUL-2766 — the optional time, an ISO instant, or null to clear it. */
+  contactedAt?: string | null;
 }
 
 /**
@@ -1904,6 +2630,21 @@ export async function updateVisitDetails(visitId: string, patch: VisitDetailsPat
   if (patch.reason !== undefined) { sets.push('reason = ?'); args.push(trimOrNull(patch.reason)); }
   if (patch.notes !== undefined) { sets.push('notes = ?'); args.push(trimOrNull(patch.notes)); }
   if (patch.nextVisitAt !== undefined) { sets.push('next_visit_at = ?'); args.push(patch.nextVisitAt); }
+  if (patch.channel !== undefined) {
+    // Refused here rather than at the server's CHECK, where it would quarantine the row.
+    if (!(VISIT_CHANNELS as readonly string[]).includes(patch.channel)) {
+      throw new Error(`updateVisitDetails: unknown channel ${String(patch.channel)}`);
+    }
+    sets.push('channel = ?');
+    args.push(patch.channel);
+  }
+  if (patch.contactedAt !== undefined) {
+    if (patch.contactedAt !== null && Number.isNaN(new Date(patch.contactedAt).getTime())) {
+      throw new Error('updateVisitDetails: contactedAt is not an instant');
+    }
+    sets.push('contacted_at = ?');
+    args.push(patch.contactedAt === null ? null : new Date(patch.contactedAt).toISOString());
+  }
   // Nothing to write is not an error and must not become a bare `SET updated_at`:
   // moving the version of a row nothing changed re-queues it for no reason and,
   // under LWW, lets it win over a real edit from another device.
@@ -1919,6 +2660,56 @@ export async function updateVisitDetails(visitId: string, patch: VisitDetailsPat
   if (res.changes === 0) {
     throw new Error(`updateVisitDetails: no visit row matched id ${visitId}`);
   }
+  // No reminder signal: since CUL-2728 (D1) no reminder names a visit's date.
+}
+
+/**
+ * *Clear the recheck* (Correct the visit, CUL-2822; CV-06.1): `next_visit_at` to null and
+ * nothing else. Returns the date it cleared, which is what *Undo* puts back, or null when
+ * the visit named no recheck (another phone cleared it first): nothing was written then,
+ * so the row's version does not move for a write that changed nothing.
+ *
+ * NEVER A BOOKING. A recheck the owner booked through *Book it* is its own
+ * `vet_appointments` row with its own *Change* and *Remove*; clearing the vet's "around"
+ * leaves it standing (PM, 2026-12-01: cancelling it here could drop a real appointment
+ * and its reminder). `recheckBookingsToName` is how the sheet says it is still there.
+ */
+export async function clearVisitRecheck(visitId: string): Promise<string | null> {
+  const db = getDb();
+  // visit-read: anyContact — one row by id, the record's own recheck, whatever its channel.
+  const [row] = await db.getAllAsync<{ next_visit_at: string | null }>(
+    'SELECT next_visit_at FROM vet_visits WHERE id = ? AND deleted_at IS NULL',
+    [visitId],
+  );
+  if (!row) throw new Error(`clearVisitRecheck: no visit row matched id ${visitId}`);
+  if (!row.next_visit_at) return null;
+  const now = new Date().toISOString();
+  // Compare-and-set on the date just read: a *Set* that landed between the read and this
+  // write is a newer answer, and it stays.
+  const res = await db.runAsync(
+    `UPDATE vet_visits
+        SET next_visit_at = NULL, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+      WHERE id = ? AND deleted_at IS NULL AND next_visit_at = ?`,
+    [now, visitId, row.next_visit_at],
+  );
+  return res.changes === 0 ? null : row.next_visit_at;
+}
+
+/**
+ * *Undo* on a cleared recheck: the date goes back only while the visit still names none.
+ * A recheck *Set* since the clear is the newer answer and is never overwritten by the
+ * older one. Returns whether the date went back.
+ */
+export async function restoreVisitRecheck(visitId: string, dayKey: string): Promise<boolean> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) throw new Error('restoreVisitRecheck: not a day key');
+  const now = new Date().toISOString();
+  const res = await getDb().runAsync(
+    `UPDATE vet_visits
+        SET next_visit_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+      WHERE id = ? AND deleted_at IS NULL AND next_visit_at IS NULL`,
+    [dayKey, now, visitId],
+  );
+  return res.changes > 0;
 }
 
 // ── The three link writers (provenance only — a link never moves a number) ──────
@@ -1942,35 +2733,636 @@ export async function updateVisitDetails(visitId: string, patch: VisitDetailsPat
  * The diff's argument for *Stopped* was already the argument for this: `vet_visit_id`
  * is where a course CAME FROM, and a course kept here started somewhere else. Returns
  * whether it wrote, so the caller's line can say which of the two happened rather
- * than assert one (CUL-825).
+ * than assert one (CUL-825), and on a claim-rule refusal the verdict, so it can say why
+ * (CUL-3061).
  *
- * Guarded by `visitIsForPet` at the call site rather than here, because the caller
- * holds the pet the screen is about.
+ * THE CLAIM RULE HOLDS HERE TOO (CUL-3055). A first-wins write still made a claim: a new
+ * visit's plan offers every running course, and its day is the owner's pick, so logging a
+ * Sep 16 visit in December and tapping *Keep* tied in a course that began Dec 1, though
+ * Nov 14 sat between, and the vet report printed it as started at Sep 16. So the write
+ * runs `visitClaim` (`lib/visitClaim.ts`) against the rows as they stand inside its
+ * transaction, the attach path's discipline, and leaves the course untied on a refusal.
+ * A refusal costs only the link: the verdict the owner tapped is not a link write, and the
+ * caller's line says the claim rule's reason (`keepRefusedNote`). The rule also holds the pet:
+ * a visit that is not this course's pet's is not in the list the rule reads, so it is
+ * refused as gone, beneath the `visitIsForPet` check the caller makes.
  */
-export async function linkCourseToVisit(medicationId: string, visitId: string): Promise<boolean> {
-  const now = new Date().toISOString();
-  const res = await getDb().runAsync(
-    `UPDATE medications
-        SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-      WHERE id = ? AND vet_visit_id IS NULL`,
-    [visitId, now, medicationId],
+export async function linkCourseToVisit(medicationId: string, visitId: string): Promise<KeepLink> {
+  return linkFirstIfClaimed('course', medicationId, visitId);
+}
+
+/** The same for a running trial: first-wins, and claim-checked, for the same reasons. */
+export async function linkTrialToVisit(trialId: string, visitId: string): Promise<KeepLink> {
+  return linkFirstIfClaimed('trial', trialId, visitId);
+}
+
+/**
+ * What a *Keep* chip's link write did (CUL-3061).
+ *
+ * `refused` is set ONLY when the claim rule turned down an untied item: the one case where
+ * the owner is owed a reason, since nothing else holds the link and the vet report will not
+ * list the item under this visit. First wins (a link already there, or one made since the
+ * read) and a missing item leave it null: those rows read as they always have.
+ */
+export interface KeepLink {
+  linked: boolean;
+  refused: { verdict: Extract<ClaimVerdict, { allowed: false }>; visitDay: string } | null;
+}
+
+/**
+ * The *Keep* chips' write: link an UNTIED item to this visit when D3 allows it. Returns
+ * whether it wrote, and D3's verdict when D3 is what refused.
+ *
+ * FIRST WINS is kept exactly as the old `WHERE vet_visit_id IS NULL` had it: an item with
+ * any link, a deleted visit's included, is left alone (only *Add to this visit* re-ties
+ * one whose visit was deleted, and says so). Zero rows from the compare-and-set is a link
+ * made since the read: also first wins, also not linked, and never `refused`: the item
+ * is on a visit, so the claim rule had nothing to say about it.
+ *
+ * No zero-row throw for a missing item: zero rows is the ORDINARY outcome for an
+ * already-linked one, and the callers read the item from the local mirror a moment ago.
+ */
+async function linkFirstIfClaimed(kind: ClaimItemKind, itemId: string, visitId: string): Promise<KeepLink> {
+  let result: KeepLink = { linked: false, refused: null };
+  await getDb().withTransactionAsync(async () => {
+    const item = await readClaimItem(kind, itemId);
+    if (!item || item.vetVisitId !== null) return;
+    const visits = await readClaimVisits(item.petId);
+    const verdict = visitClaim(item, visitId, visits);
+    if (!verdict.allowed) {
+      // The verdict leaves with the refusal so the caller can say why (CUL-3061). The day is
+      // the visit's own; `visit_gone` has none, and its line does not read one.
+      result = { linked: false, refused: { verdict, visitDay: visits.find((v) => v.id === visitId)?.day ?? '' } };
+      return;
+    }
+    result = { linked: (await writeLink(kind, itemId, visitId, null, new Date().toISOString())) > 0, refused: null };
+  });
+  return result;
+}
+
+// ── Attach, take off and move (Correct the visit, CUL-2821; spec §4.5 D3 with O1) ──
+//
+// The chips above write a link AT the visit, first wins. These four correct one
+// AFTERWARDS, and that is the path the rule in `lib/visitClaim.ts` exists for: an attach
+// or a move is refused unless `visitClaim` allows it against the rows as they stand
+// inside the transaction, so a list read a minute ago cannot authorise a write.
+//
+// WHAT EVERY ONE OF THEM WRITES: `vet_visit_id`, and the row's sync columns. Nothing the
+// course or trial computes from (§4.1 D1, TG-5): no date, no status, no dose. Each moves
+// `updated_at` and re-queues (C-23), so the link reaches the server and the vet report,
+// which reads the link as it stands there.
+//
+// ONE LINK COLUMN, SO ONE VISIT. An item cannot name two visits; what can go wrong is the
+// link moving under a stale screen, so each write is a compare-and-set on the value the
+// transaction read (`vet_visit_id IS ?`). Zero rows means the row changed since: the write
+// is refused as `stale` and nothing moves.
+
+/** Why an attach or a move wrote nothing. Never owner-facing text: callers map `reason`. */
+export class VisitClaimRefused extends Error {
+  constructor(readonly reason: ClaimRefusal['reason'] | 'item_gone' | 'other_pet' | 'stale') {
+    super(`visit claim refused: ${reason}`);
+    this.name = 'VisitClaimRefused';
+  }
+}
+
+const LINK_TABLE: Record<ClaimItemKind, 'medications' | 'diet_trials'> = {
+  course: 'medications',
+  trial: 'diet_trials',
+};
+
+interface ClaimItemRow extends ClaimItem {
+  petId: string;
+  title: string;
+  status: string;
+}
+
+/** A course or trial as the rule reads it, from the local mirror. Null when it is not here. */
+async function readClaimItem(kind: ClaimItemKind, id: string): Promise<ClaimItemRow | null> {
+  const titleColumn = kind === 'course' ? 'drug_name' : 'food_label';
+  const rows = await getDb().getAllAsync<{
+    id: string; pet_id: string; title: string | null; started_at: string | null;
+    ended_at: string | null; status: string; vet_visit_id: string | null;
+  }>(
+    `SELECT id, pet_id, ${titleColumn} AS title, started_at, ended_at, status, vet_visit_id
+       FROM ${LINK_TABLE[kind]} WHERE id = ? LIMIT 1`,
+    [id],
   );
-  // No zero-row throw: zero rows is the ORDINARY outcome for an already-linked course,
-  // and is indistinguishable here from a missing one. The caller is the after-visit
-  // screen, which read the course from the local mirror a moment ago.
+  const r = rows[0];
+  return r ? toClaimItemRow(kind, r) : null;
+}
+
+function toClaimItemRow(
+  kind: ClaimItemKind,
+  r: { id: string; pet_id: string; title: string | null; started_at: string | null;
+       ended_at: string | null; status: string; vet_visit_id: string | null },
+): ClaimItemRow {
+  return {
+    kind,
+    id: r.id,
+    petId: r.pet_id,
+    title: r.title?.trim() || (kind === 'course' ? 'Medication' : 'Diet trial'),
+    startedOn: startDayOf(r.started_at),
+    endedOn: startDayOf(r.ended_at),
+    active: r.status === 'active',
+    status: r.status,
+    vetVisitId: r.vet_visit_id,
+  };
+}
+
+/**
+ * What a visit screen says when a course or trial it started was saved WITHOUT the visit
+ * link (CUL-3053): the shipped `claimLine` reason, the same words *Add to this visit* puts
+ * under a row it will not attach. Null when the link landed or none was asked for.
+ */
+export function newRecordNotLinkedCopy(
+  link: NewRecordVisitLink | null,
+  now: Date = new Date(),
+): { title: string; body: string } | null {
+  if (!link || link.linked) return null;
+  const why = notLinkedReason(link.verdict, link.visitDay, now);
+  return {
+    title: 'Saved, not linked to this visit',
+    body: `${why}, so the ${link.kind === 'course' ? 'medication' : 'diet trial'} is saved on its own. The vet report won’t list it under this visit.`,
+  };
+}
+
+/**
+ * The shipped `claimLine` reason a visit screen gives for a link the claim rule refused.
+ * `visit_gone` cannot mean gone on a visit screen (each writer confirmed the visit first):
+ * it is a visit whose own day cannot be read, and the owner is looking at it.
+ */
+function notLinkedReason(verdict: ClaimVerdict, visitDay: string, now: Date): string {
+  return !verdict.allowed && verdict.reason === 'visit_gone'
+    ? 'This visit has no date on record'
+    : claimLine(verdict, visitDay, (day) => formatVisitDate(day, now));
+}
+
+/**
+ * The row note *How did it go?* writes when *Keep* (or *Changed*, or *Extend the trial*)
+ * could not tie the item here because this visit may not claim it (CUL-3061): the reason,
+ * in the words *Add to this visit* puts under a row it will not attach. Null when the claim
+ * rule did not refuse, so first wins and a written link keep their own lines.
+ */
+export function keepRefusedNote(link: KeepLink | null, now: Date = new Date()): string | null {
+  if (!link?.refused) return null;
+  return notLinkedReason(link.refused.verdict, link.refused.visitDay, now);
+}
+
+/** CUL-3037 (migration 130): how a course or trial reached its visit from a summary. */
+export type VisitOrigin = 'summary_made' | 'summary_added';
+
+/**
+ * Every link write here also writes `visit_origin` (CUL-3037): the origin follows the link,
+ * as migration 130's trigger makes it on the server. A link moved or taken off with a stale
+ * origin left on the phone would ride the NEXT link write up as a changed origin, which the
+ * trigger keeps, so a course linked by hand would read as saved from a summary and stop
+ * quieting findings it should (S4 split). `guards/visitOriginWriters.test.ts` pins it.
+ */
+async function writeLink(
+  kind: ClaimItemKind,
+  itemId: string,
+  to: string | null,
+  expected: string | null,
+  now: string,
+  origin: VisitOrigin | null = null,
+): Promise<number> {
+  const res = await getDb().runAsync(
+    `UPDATE ${LINK_TABLE[kind]}
+        SET vet_visit_id = ?, visit_origin = ?,
+            updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+      WHERE id = ? AND vet_visit_id IS ?`,
+    [to, to === null ? null : origin, now, itemId, expected],
+  );
+  return res.changes;
+}
+
+/** The origin a course or trial holds now (CUL-3037), for an Undo that puts it back. */
+export async function readVisitOrigin(kind: ClaimItemKind, itemId: string): Promise<VisitOrigin | null> {
+  const row = await getDb().getFirstAsync<{ visit_origin: string | null }>(
+    `SELECT visit_origin FROM ${LINK_TABLE[kind]} WHERE id = ?`,
+    [itemId],
+  );
+  const v = row?.visit_origin ?? null;
+  return v === 'summary_made' || v === 'summary_added' ? v : null;
+}
+
+/**
+ * *Attach* on *Add to this visit*: tie a course or trial already on the record to a saved
+ * visit, when D3 allows it. Throws `VisitClaimRefused` and writes nothing otherwise.
+ *
+ * The read and the write share a transaction, and the write is conditional on the link
+ * the read saw, so two attaches racing for one item cannot both land and neither can land
+ * over a link made in between.
+ */
+export async function attachToVisit(
+  kind: ClaimItemKind,
+  itemId: string,
+  visitId: string,
+  origin: VisitOrigin | null = null,
+): Promise<void> {
+  const db = getDb();
+  await db.withTransactionAsync(async () => {
+    const item = await readClaimItem(kind, itemId);
+    if (!item) throw new VisitClaimRefused('item_gone');
+    const visits = await readClaimVisits(item.petId);
+    // A visit that is not this pet's is not in the list, so it reads as gone: the same-pet
+    // rule (migration 067) is held here before the server has to refuse it.
+    const verdict = visitClaim(item, visitId, visits);
+    if (!verdict.allowed) throw new VisitClaimRefused(verdict.reason);
+    if (item.vetVisitId === visitId) return; // already here: nothing to write, nothing to re-queue
+    const changes = await writeLink(kind, itemId, visitId, item.vetVisitId, new Date().toISOString(), origin);
+    if (changes === 0) throw new VisitClaimRefused('stale');
+  });
+}
+
+/**
+ * *Take off this visit*: the link back to empty, and nothing else (CV-05.2). Returns
+ * whether it wrote. `false` is the item no longer naming this visit (moved or taken off
+ * elsewhere meanwhile): there is nothing to take off and nothing to undo, and the caller
+ * says so rather than showing an *Undo* that would attach it.
+ */
+export async function takeOffVisit(kind: ClaimItemKind, itemId: string, visitId: string): Promise<boolean> {
+  return (await writeLink(kind, itemId, null, visitId, new Date().toISOString())) > 0;
+}
+
+/**
+ * What *Take off this visit* did (CUL-3089). `took` carries the origin it cleared, the one
+ * the *Undo* puts back. `gone`: the item no longer named this visit. `syncing`: nothing was
+ * written, because the phone cannot know the origin it would clear (see below).
+ */
+export type TakeOffWithOrigin =
+  | { status: 'took'; origin: VisitOrigin | null }
+  | { status: 'gone' }
+  | { status: 'syncing' };
+
+/** Compare-and-set tries before the take off stops waiting on a moving origin. */
+const TAKE_OFF_ORIGIN_TRIES = 3;
+
+/**
+ * The re-pull that teaches an upgraded phone `visit_origin` (COLUMN_UPGRADES `rehydrate`):
+ * `initDb` deletes the table's watermark on the launch that adds the column, and the hydrate
+ * sets it again only after every row, the origin fill included, has been written. No row
+ * means the phone may hold a link without the marker the server holds (CUL-3089 instance 1).
+ * An account with no row of this kind on the server earns the row too: an empty full pull
+ * writes the floor watermark (CUL-3101, `markEmptyFullPull` in lib/sync.ts), since an empty
+ * answer proves there is no server marker to miss. Before that it read pending for good.
+ *
+ * NOT A PROOF THE PHONE HOLDS THE SERVER'S MARKER once a row exists (adversarial pass 1,
+ * B1a/B1b): a re-pull can skip a row (a phone clock ahead, an unsynced row) and still set
+ * the watermark, and another phone can add the marker after this one's last pull. Only the
+ * server can see those; CUL-3100 (migration 132) restores the origin there.
+ */
+async function visitOriginPullPending(kind: ClaimItemKind): Promise<boolean> {
+  const row = await getDb().getFirstAsync<{ one: number }>(
+    'SELECT 1 AS one FROM sync_watermarks WHERE table_name = ?',
+    [LINK_TABLE[kind]],
+  );
+  return !row;
+}
+
+async function stillNames(table: string, itemId: string, visitId: string): Promise<boolean> {
+  const now = await getDb().getFirstAsync<{ vet_visit_id: string | null }>(
+    `SELECT vet_visit_id FROM ${table} WHERE id = ?`,
+    [itemId],
+  );
+  return now?.vet_visit_id === visitId;
+}
+
+/**
+ * *Take off this visit*, keeping the origin it cleared for the *Undo* (CUL-3089).
+ *
+ * The read and the write are one compare-and-set on the origin: the UPDATE lands only while
+ * the row still holds the link AND the origin read. A hydrate fill that teaches the phone the
+ * server's marker between the two (instance 2) makes the write miss; it reads again and
+ * retries. A single statement cannot do it (SQLite's RETURNING gives the NEW values), and
+ * `withTransactionAsync` does not keep the hydrate's statements out of the transaction.
+ *
+ * REFUSED, NOT UNDO-LESS (PM ruling A2, 2026-12-10). While the origin re-pull is pending and
+ * the origin reads NULL, or the origin never holds still, the phone cannot know what it would
+ * clear, so it writes nothing and says to try again. Taking it off without an *Undo* was the
+ * first plan; its only way back (adding it again) cannot restore `summary_made`, and it left
+ * a one-tap take off with no safety net (C-21).
+ */
+export async function takeOffVisitKeepingOrigin(
+  kind: ClaimItemKind,
+  itemId: string,
+  visitId: string,
+): Promise<TakeOffWithOrigin> {
+  const table = LINK_TABLE[kind];
+  // Read BEFORE the origin: a pull that lands between the two only makes this answer the
+  // more careful one.
+  const pullPending = await visitOriginPullPending(kind);
+  for (let attempt = 0; attempt < TAKE_OFF_ORIGIN_TRIES; attempt++) {
+    const origin = await readVisitOrigin(kind, itemId);
+    if (origin === null && pullPending) {
+      return (await stillNames(table, itemId, visitId)) ? { status: 'syncing' } : { status: 'gone' };
+    }
+    const res = await getDb().runAsync(
+      `UPDATE ${table}
+          SET vet_visit_id = NULL, visit_origin = NULL,
+              updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+        WHERE id = ? AND vet_visit_id IS ? AND visit_origin IS ?`,
+      [new Date().toISOString(), itemId, visitId, origin],
+    );
+    if (res.changes > 0) return { status: 'took', origin };
+    if (!(await stillNames(table, itemId, visitId))) return { status: 'gone' };
+    // The link stands and the origin moved under the read: read it again.
+  }
+  // The origin kept moving (or holds a value the phone does not know): write nothing.
+  return { status: 'syncing' };
+}
+
+/**
+ * The snackbar's *Undo* after a take off: put the same link back.
+ *
+ * NOT RE-JUDGED BY D3, deliberately. It restores a state the record held seconds ago, and
+ * the rule is checked at attach and move only (§4.5): a chip-written link the rule would
+ * not admit today must still come back, or *Take off* would be a one-way door with an
+ * *Undo* that lies. What it does hold: the item is still untied (so it cannot take a link
+ * made since), and the visit is still live and this pet's (so it cannot point at a deleted
+ * visit or across pets). Returns whether it wrote.
+ */
+export async function undoTakeOff(
+  kind: ClaimItemKind,
+  itemId: string,
+  visitId: string,
+  origin: VisitOrigin | null = null,
+): Promise<boolean> {
+  const table = LINK_TABLE[kind];
+  // CUL-3037: the origin goes back too, so an Undo restores the state exactly (a course saved
+  // from a summary stays one; losing it would let it quiet findings again).
+  // visit-read: anyContact — the link goes back to the record it named, whatever its channel.
+  const res = await getDb().runAsync(
+    `UPDATE ${table} SET vet_visit_id = ?, visit_origin = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+      WHERE id = ? AND vet_visit_id IS NULL
+        AND EXISTS (SELECT 1 FROM vet_visits v
+                     WHERE v.id = ? AND v.pet_id = ${table}.pet_id AND v.deleted_at IS NULL)`,
+    [visitId, origin, new Date().toISOString(), itemId, visitId],
+  );
   return res.changes > 0;
 }
 
-/** The same for a running trial, and first-wins for the same reason. */
-export async function linkTrialToVisit(trialId: string, visitId: string): Promise<boolean> {
-  const now = new Date().toISOString();
-  const res = await getDb().runAsync(
-    `UPDATE diet_trials
-        SET vet_visit_id = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-      WHERE id = ? AND vet_visit_id IS NULL`,
-    [visitId, now, trialId],
+/**
+ * *Move to another visit*: one compare-and-set update (CV-05.3). The target must be a
+ * visit D3 allows for the item once it no longer names `fromVisitId`; the write lands only
+ * while the item still names `fromVisitId`.
+ */
+export async function moveToVisit(
+  kind: ClaimItemKind,
+  itemId: string,
+  fromVisitId: string,
+  toVisitId: string,
+): Promise<void> {
+  if (fromVisitId === toVisitId) return;
+  const db = getDb();
+  await db.withTransactionAsync(async () => {
+    const item = await readClaimItem(kind, itemId);
+    if (!item) throw new VisitClaimRefused('item_gone');
+    if (item.vetVisitId !== fromVisitId) throw new VisitClaimRefused('stale');
+    const verdict = visitClaim(item, toVisitId, await readClaimVisits(item.petId), { ignoreLinkTo: fromVisitId });
+    if (!verdict.allowed) throw new VisitClaimRefused(verdict.reason);
+    const changes = await writeLink(kind, itemId, toVisitId, fromVisitId, new Date().toISOString());
+    if (changes === 0) throw new VisitClaimRefused('stale');
+  });
+}
+
+/** One row of *Add to this visit*: an item on the pet's record and whether it may attach. */
+export interface AttachCandidate {
+  kind: ClaimItemKind;
+  id: string;
+  title: string;
+  verdict: ClaimVerdict;
+  /** The line under the title: why it can be attached, or why not (`claimLine`). */
+  line: string;
+}
+
+/**
+ * The pet's courses and trials that are not on this visit, each with its verdict
+ * (CV-05.1). Every one is returned, allowed or not: a refused item is listed with its
+ * reason, never hidden, so the owner is not left wondering where a medication went.
+ * Allowed rows first, then by start, newest first. Null when the visit is not on the record.
+ */
+export async function readAttachCandidates(
+  visitId: string,
+  now: Date = new Date(),
+): Promise<{ petId: string; visitDay: string; candidates: AttachCandidate[] } | null> {
+  const db = getDb();
+  // visit-read: anyContact — one row by id, the page's own visit, whatever its channel.
+  const visitRows = await db.getAllAsync<{ id: string; pet_id: string; visited_at: string }>(
+    `SELECT id, pet_id, visited_at FROM vet_visits WHERE id = ? AND deleted_at IS NULL LIMIT 1`,
+    [visitId],
   );
-  return res.changes > 0;
+  const visit = visitRows[0];
+  if (!visit) return null;
+  const [visits, courses, trials] = await Promise.all([
+    readClaimVisits(visit.pet_id),
+    db.getAllAsync<Parameters<typeof toClaimItemRow>[1]>(
+      `SELECT id, pet_id, drug_name AS title, started_at, ended_at, status, vet_visit_id
+         FROM medications WHERE pet_id = ?`,
+      [visit.pet_id],
+    ),
+    db.getAllAsync<Parameters<typeof toClaimItemRow>[1]>(
+      `SELECT id, pet_id, food_label AS title, started_at, ended_at, status, vet_visit_id
+         FROM diet_trials WHERE pet_id = ?`,
+      [visit.pet_id],
+    ),
+  ]);
+  const formatDay = (day: string) => formatVisitDate(day, now);
+  const items = [
+    ...courses.map((r) => toClaimItemRow('course', r)),
+    ...trials.map((r) => toClaimItemRow('trial', r)),
+  ].filter((i) => i.vetVisitId !== visitId);
+  const candidates = items.map((item) => {
+    const verdict = visitClaim(item, visitId, visits);
+    return { kind: item.kind, id: item.id, title: item.title, verdict, line: claimLine(verdict, visit.visited_at, formatDay), startedOn: item.startedOn };
+  });
+  candidates.sort((a, b) =>
+    Number(b.verdict.allowed) - Number(a.verdict.allowed)
+    || (b.startedOn ?? '').localeCompare(a.startedOn ?? '')
+    || a.title.localeCompare(b.title, 'en')
+    || a.id.localeCompare(b.id));
+  return {
+    petId: visit.pet_id,
+    visitDay: visit.visited_at,
+    candidates: candidates.map(({ startedOn: _startedOn, ...c }) => c),
+  };
+}
+
+/** A visit an item may be moved to, as the picker lists it. */
+export interface MoveTarget {
+  visitId: string;
+  /** 'YYYY-MM-DD'. */
+  day: string;
+  /** 'Sep 16' and, when the visit recorded any, ' · Riverside Animal Hospital · Dr. Chen'. */
+  label: string;
+}
+
+/**
+ * The visits *Move to another visit* may offer for an item on `fromVisitId`: only those
+ * D3 allows (CV-05.3), newest first. Empty when there is none, which the sheet says.
+ */
+export async function readMoveTargets(
+  kind: ClaimItemKind,
+  itemId: string,
+  fromVisitId: string,
+  now: Date = new Date(),
+): Promise<MoveTarget[]> {
+  const item = await readClaimItem(kind, itemId);
+  if (!item || item.vetVisitId !== fromVisitId) return [];
+  const visits = await readClaimVisits(item.petId);
+  const allowed = new Set(
+    visits
+      .filter((v) => v.id !== fromVisitId && visitClaim(item, v.id, visits, { ignoreLinkTo: fromVisitId }).allowed)
+      .map((v) => v.id),
+  );
+  if (allowed.size === 0) return [];
+  // visit-read: anyContact — the move picker names each contact the rule allows.
+  const rows = await getDb().getAllAsync<LocalVetVisit>(
+    `SELECT ${VISIT_COLUMNS} FROM vet_visits
+      WHERE pet_id = ? AND deleted_at IS NULL
+      ORDER BY visited_at DESC, created_at DESC`,
+    [item.petId],
+  );
+  return rows.filter((v) => allowed.has(v.id)).map((v) => {
+    const where = formatWhereLine({ clinicName: v.clinic_name, vetName: v.vet_name });
+    const day = formatVisitDate(v.visited_at, now);
+    return { visitId: v.id, day: v.visited_at, label: where ? `${day} · ${where}` : day };
+  });
+}
+
+// ── A date edit that crosses a linked item's start (Correct the visit, CV-02.6) ──
+
+/** A linked course or trial the visit's new date would fall after the start of. */
+export interface VisitDateCrossing {
+  kind: 'course' | 'trial';
+  id: string;
+  title: string;
+  /** 'YYYY-MM-DD', the item's start in the device's calendar. */
+  startedOn: string;
+}
+
+/** A stored start as a local day: a day key as written, an instant through the device's zone. */
+function startDayOf(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const t = new Date(raw).getTime();
+  return Number.isNaN(t) ? null : localDateKey(new Date(t));
+}
+
+/**
+ * The items a date edit would leave claiming a visit that came after they began.
+ *
+ * A link says where a course or trial CAME FROM (D3): the visit's day is on or before the
+ * item's start. Moving the visit later, past that start, makes the page say a visit started
+ * something that was already running. Only the items the edit NEWLY crosses are returned
+ * (start on or after the old day, before the new one): the rule is checked when the owner
+ * moves something, never retroactively (§4.5), so a link that already predated the visit is
+ * not this edit's question. An item whose start cannot be read is not listed: the sheet
+ * asks about what the record can show.
+ */
+export function visitDateCrossings(
+  detail: Pick<VetVisitDetail, 'visit' | 'medications' | 'trials'>,
+  newDay: string,
+): VisitDateCrossing[] {
+  const oldDay = detail.visit.visited_at;
+  if (newDay <= oldDay) return [];
+  const out: VisitDateCrossing[] = [];
+  const consider = (kind: VisitDateCrossing['kind'], id: string, title: string, raw: string | null | undefined) => {
+    const startedOn = startDayOf(raw);
+    if (startedOn && startedOn >= oldDay && startedOn < newDay) out.push({ kind, id, title, startedOn });
+  };
+  for (const m of detail.medications) consider('course', m.id, m.drugName, m.startedAt);
+  for (const t of detail.trials) consider('trial', t.id, t.label, t.startedAt);
+  return out;
+}
+
+/**
+ * Move a visit's date and, in the same transaction, take the named items off it and take
+ * back the *Talked about it* answers the move leaves misdated.
+ *
+ * ONE TRANSACTION, because the halves answer one question the owner was asked ("keep the
+ * old date, or take these off"): a date that moved with the links left behind is the state
+ * the question exists to prevent, and links cleared under a date that did not move loses
+ * provenance for nothing.
+ *
+ * THE UNLINK clears `vet_visit_id` only, and only where the row still names THIS visit
+ * (`WHERE … AND vet_visit_id = ?`), so an item moved elsewhere meanwhile is left alone.
+ * The course and the trial keep every date and count they own (§4.1 D1). Zero rows on the
+ * visit throws and rolls everything back (C-39); zero rows on an unlink is the ordinary
+ * "already off" and is not an error. Each row moves `updated_at` and re-queues (C-23).
+ *
+ * THE ANSWERS. A care answer is dated (`anchor_on`) to the day the visit had when it was
+ * given, and the server judges it by that day alone: it is where the answer's reference
+ * window ends, what is compared with a concern's onset, and what releases a concern that
+ * came back. So a visit whose date moves, in EITHER direction, leaves an answer the server
+ * reads against the wrong day (adversarial pass, CUL-2817: an earlier move slips past the
+ * onset and re-raise checks; a later one freezes the reference on an older, busier month
+ * and can hold a concern quiet). Every standing answer on the visit whose day is not the
+ * new one is therefore RETRACTED here: the concern shows on Home again, the louder side,
+ * and the owner answers it there if it still holds. Chosen by SQL from the record inside
+ * the transaction, never from a screen's list, so a failed read or a stale page cannot skip
+ * it and a stop between the writes cannot leave a moved date beside a stale answer.
+ * Append-only: a retraction is a new row naming the old one (082). Returns the signs taken
+ * back, so the caller can say so and push the queue.
+ *
+ * A stopgap for this one writer. The class (an answer this phone does not hold, and any
+ * other writer of a visit's date) is the server's to close; filed from CUL-2817.
+ */
+export async function moveVisitDateTakingOff(
+  visitId: string,
+  newDay: string,
+  takeOff: ReadonlyArray<Pick<VisitDateCrossing, 'kind' | 'id'>>,
+  newId: () => string = uuid,
+): Promise<string[]> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(newDay)) throw new Error('moveVisitDateTakingOff: newDay must be a local day');
+  const db = getDb();
+  const now = new Date().toISOString();
+  const takenBack: string[] = [];
+  await db.withTransactionAsync(async () => {
+    // THE DATE FIRST, THEN THE ANSWERS (adversarial pass 2, CUL-2825). The answers to take
+    // back are read AFTER the visit holds its new day. An answer another writer lands before
+    // this UPDATE is then in that read and is taken back; one that tries after it is refused
+    // by its own statement, which requires the visit to still hold the day it was offered
+    // for (`answerVisitConcern`). Read first, as this was, an answer landing between the
+    // read and the UPDATE stood, dated a day the visit no longer had.
+    const res = await db.runAsync(
+      `UPDATE vet_visits
+          SET visited_at = ?, updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+        WHERE id = ? AND deleted_at IS NULL`,
+      [newDay, now, visitId],
+    );
+    if (res.changes === 0) throw new Error(`moveVisitDateTakingOff: no visit row matched id ${visitId}`);
+    for (const item of takeOff) {
+      const table = item.kind === 'course' ? 'medications' : 'diet_trials';
+      await db.runAsync(
+        `UPDATE ${table}
+            SET vet_visit_id = NULL, visit_origin = NULL,
+                updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+          WHERE id = ? AND vet_visit_id = ?`,
+        [now, item.id, visitId],
+      );
+    }
+    const standing = await db.getAllAsync<{
+      id: string; pet_id: string; symptom_type: string; source: string; anchor_on: string;
+      diet_trial_id: string | null; medication_id: string | null;
+    }>(
+      `SELECT a.id, a.pet_id, a.symptom_type, a.source, a.anchor_on, a.diet_trial_id, a.medication_id
+         FROM care_acknowledgements a
+        WHERE a.vet_visit_id = ? AND a.retracts IS NULL AND a.anchor_on <> ?
+          AND NOT EXISTS (SELECT 1 FROM care_acknowledgements r WHERE r.retracts = a.id)`,
+      [visitId, newDay],
+    );
+    for (const a of standing) {
+      await db.runAsync(
+        `INSERT INTO care_acknowledgements
+           (id, pet_id, symptom_type, source, anchor_on, vet_visit_id, diet_trial_id, medication_id, retracts, created_at, synced)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        [newId(), a.pet_id, a.symptom_type, a.source, a.anchor_on, visitId, a.diet_trial_id, a.medication_id, a.id, now],
+      );
+      if (!takenBack.includes(a.symptom_type)) takenBack.push(a.symptom_type);
+    }
+  });
+  return takenBack;
 }
 
 // A document captured in the room is filed under the visit through Vet Files' own
@@ -1992,8 +3384,8 @@ export async function linkTrialToVisit(trialId: string, visitId: string): Promis
  * against the real `resolveScope`, a visit dated six weeks out made the moment
  * promise a window the report returned `fallback_90d` for, for 47 days.
  *
- * The seeds that could produce one are clamped (`app/vet-visits/after.tsx`,
- * `app/vet-visits/edit.tsx`), so the after-visit screen can no longer write a future
+ * The seeds that could produce one are clamped (`app/vet-visits/after.tsx`, both its
+ * appointment seed and its reopen seed), so the after-visit screen can no longer write a future
  * visit. This type is the second half of that fix rather than a belt on it: a future
  * row can still arrive by sync from a device that wrote one, and the copy must be
  * unable to make the claim when it does.
@@ -2029,18 +3421,28 @@ export async function readVisitConsequence(
   visit: Pick<LocalVetVisit, 'id' | 'pet_id' | 'visited_at'>,
   now: Date = new Date(),
 ): Promise<VisitConsequence> {
+  // visit-read: exam — "is this the latest visit" asks whether a later EXAM moved the window.
   const rows = await getDb().getAllAsync<{ later: number }>(
     `SELECT COUNT(*) AS later FROM vet_visits
-      WHERE pet_id = ? AND id != ? AND deleted_at IS NULL AND visited_at >= ?`,
+      WHERE pet_id = ? AND id != ? AND deleted_at IS NULL AND channel = 'in_clinic' AND visited_at >= ?`,
     [visit.pet_id, visit.id, visit.visited_at],
   );
   // Compared as DAY KEYS, both 'YYYY-MM-DD' and both fixed-width, which is the one
   // shape where a string comparison is the right tool (C-40 is about INSTANTS in two
   // spellings; a DATE column has one). `localDateKey` reads the device's own
   // calendar, never `toISOString()`.
+  // A contact (or a row whose channel this phone never learned) anchors no window, so it is
+  // never "the latest visit" whatever comes after it (adversarial pass 2, CUL-2765): reopening
+  // a call must not say that moving its date moves where the report starts.
+  // visit-read: anyContact — the subject's OWN channel, read to refuse a contact the exam claim.
+  const own = await getDb().getAllAsync<{ channel: string | null }>(
+    `SELECT channel FROM vet_visits WHERE id = ? LIMIT 1`,
+    [visit.id],
+  );
+  const isExam = own[0]?.channel === 'in_clinic';
   const todayKey = localDateKey(now);
   return {
-    isLatest: (rows[0]?.later ?? 0) === 0,
+    isLatest: isExam && (rows[0]?.later ?? 0) === 0,
     dayRelation:
       visit.visited_at < todayKey ? 'before_today'
       : visit.visited_at === todayKey ? 'today'
@@ -2055,4 +3457,41 @@ export async function readTrialVisitLink(trialId: string): Promise<string | null
     [trialId],
   );
   return rows[0]?.vet_visit_id ?? null;
+}
+
+/**
+ * CUL-2842 (adversarial pass 1): the newest visit for the pet that stopped being an exam or
+ * was deleted at or after `sinceIso` less `marginMs`, as `ReadNearBuild` shapes it, or null.
+ * Home's Signal asks it with its row's `generated_at`. The visits drain arms a rebuild when such
+ * a row lands, but that rebuild is an in-memory timer: an app kill or sign-out inside its
+ * debounce, a failed generate-signal call, or a push that committed but lost its response
+ * (the next cycle's prior read already shows the new channel) all lose it. This is the
+ * backstop: a non-exam or deleted visit that moved after the build is one the build may not
+ * have seen, and a "Talked about it" on it may still be holding Home quiet.
+ *
+ * Only the QUIET direction: a contact or a deletion. A NULL (unknown) channel counts, the
+ * louder reading. A new contact logged after the build costs one rebuild (the loud side).
+ * Compared on PARSED instants (`julianday`), never as text (C-40); an unparseable instant on
+ * either side reads as after. Local only; throws on a local read failure.
+ */
+export async function visitMovedNearBuild(
+  petId: string,
+  sinceIso: string,
+  marginMs: number,
+): Promise<{ updatedAt: string; afterBuild: boolean } | null> {
+  const marginDays = marginMs / 86_400_000;
+  const after = `(julianday(?) IS NULL OR julianday(updated_at) IS NULL OR julianday(updated_at) >= julianday(?))`;
+  const rows = await getDb().getAllAsync<{ updated_at: string; after_build: number }>(
+    // visit-read: anyContact — the backstop looks for a visit that STOPPED being an exam (or was deleted) after the Signal was built.
+    `SELECT updated_at, ${after} AS after_build
+       FROM vet_visits
+      WHERE pet_id = ?
+        AND (channel IS NULL OR channel != 'in_clinic' OR deleted_at IS NOT NULL)
+        AND (${after} OR julianday(updated_at) >= julianday(?) - ?)
+      ORDER BY after_build DESC, julianday(updated_at) DESC
+      LIMIT 1`,
+    [sinceIso, sinceIso, petId, sinceIso, sinceIso, sinceIso, marginDays],
+  );
+  const r = rows[0];
+  return r ? { updatedAt: r.updated_at, afterBuild: r.after_build === 1 } : null;
 }

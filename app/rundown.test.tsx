@@ -9,9 +9,15 @@ jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) };
 });
+let mockParams: Record<string, string> = {};
+const mockRedirect = jest.fn();
 jest.mock('expo-router', () => ({
   router: { push: jest.fn(), back: jest.fn(), setParams: jest.fn() },
-  useLocalSearchParams: () => ({}),
+  Redirect: (props: { href: unknown }) => {
+    mockRedirect(props.href);
+    return null;
+  },
+  useLocalSearchParams: () => mockParams,
   // The screen re-reads on FOCUS (CUL-952), so the mock has to provide the hook.
   // The registered callback is kept so a test can fire a re-focus explicitly —
   // without that, "it re-reads when you come back" is untestable and the stale-date
@@ -24,10 +30,8 @@ jest.mock('expo-router', () => ({
 }));
 const focusCb: { current: null | (() => void | (() => void))} = { current: null };
 jest.mock('../components/brand/WhorlSpinner', () => ({ WhorlSpinner: () => null }));
-// The env boundary. `lib/supabase` throws at IMPORT when the anon key is unset, and
-// this screen now reaches it (the Signal cache read Get ready quotes, and the trial
-// facts). Nothing here calls it — no appointment rides the route, so this is the
-// plain rundown — so a bare stub is enough.
+// The env boundary. `lib/supabase` throws at IMPORT when the anon key is unset; a bare
+// stub is enough, since the plain rundown reads the local record only.
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../store/petStore', () => {
   const state = { activePet: { id: 'p1', name: 'Mochi' } };
@@ -46,7 +50,7 @@ jest.mock('../lib/rundown', () => ({
   pastMedsSectionLabel: () => 'Medications — past 12 months',
 }));
 
-import { fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { buildRundown, type RundownTap, type RundownTile } from '../lib/rundown';
 import { PROFILE_ROUTE } from '../lib/profileFocus';
@@ -87,6 +91,26 @@ describe('the Pet-tab doors (CUL-753)', () => {
       pathname: PROFILE_ROUTE,
       params: { focus: 'medications', ts: expect.any(String) },
     });
+  });
+});
+
+describe('the medication doors (CUL-1350)', () => {
+  it('an active course lands on its own row of the medications card', async () => {
+    (buildRundown as jest.Mock).mockResolvedValue({
+      petName: 'Mochi',
+      generatedAtMs: 0,
+      pastMedications: [tile('meds_past', 'Metronidazole', { kind: 'medication', medicationItemId: 'item-metro' })],
+      facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [] },
+      tiles: [tile('meds', 'Amoxicillin', { kind: 'meds', medKey: 'item-amox' })],
+    });
+    const { findByLabelText } = render(<RundownScreen />);
+    fireEvent.press(await findByLabelText(/^Amoxicillin:/));
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: PROFILE_ROUTE,
+      params: { focus: 'medications', med: 'item-amox', ts: expect.any(String) },
+    });
+    fireEvent.press(await findByLabelText(/^Metronidazole:/));
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/medication/[id]', params: { id: 'item-metro' } });
   });
 });
 
@@ -143,3 +167,61 @@ describe('the History doors (HV-11 / CUL-1168: registered in lib/historyDoors.ts
   });
 });
 
+// Row 13 (CUL-2825; CV-13.2): Get ready was this route with an `appointmentId`. It retired
+// as a screen, so the param redirects to the booking's own page and builds nothing here.
+describe('CV-13.2: the Get ready route redirects to the one page', () => {
+  afterEach(() => {
+    mockParams = {};
+  });
+
+  it('an appointmentId goes to the page, the id a param of the fixed route', () => {
+    mockParams = { appointmentId: 'appt-1' };
+    render(<RundownScreen />);
+    expect(mockRedirect).toHaveBeenCalledWith({ pathname: '/vet-visits/[id]', params: { id: 'appt-1' } });
+    expect(buildRundown).not.toHaveBeenCalled();
+  });
+
+  it('carries a reminder’s pet and Home’s ask, and nothing else off the route', () => {
+    mockParams = { appointmentId: 'appt-1', pet: 'pet-9', ask: '1', subject: 'pet-2', other: 'x' };
+    render(<RundownScreen />);
+    expect(mockRedirect).toHaveBeenCalledWith({
+      pathname: '/vet-visits/[id]',
+      params: { id: 'appt-1', pet: 'pet-9', ask: '1' },
+    });
+  });
+
+  it('with no appointmentId it is the plain rundown, and never redirects', () => {
+    (buildRundown as jest.Mock).mockResolvedValue({ petName: 'Mochi', generatedAtMs: 0, tiles: [], pastMeds: [] });
+    render(<RundownScreen />);
+    expect(mockRedirect).not.toHaveBeenCalled();
+    expect(buildRundown).toHaveBeenCalled();
+  });
+});
+
+// CUL-2954: the rundown's windows and date line are the day's, so a rundown left open past
+// midnight builds again, with no navigation.
+describe('left open past midnight, the rundown is built again (CUL-2954)', () => {
+  it('rebuilds once at local midnight while the app is in the foreground', async () => {
+    const { AppState } = require('react-native');
+    const before = AppState.currentState;
+    AppState.currentState = 'active';
+    jest.useFakeTimers({ now: new Date(2026, 11, 2, 23, 59, 30).getTime() });
+    try {
+      mockParams = {};
+      render(<RundownScreen />);
+      await act(async () => undefined);
+      const builds = (buildRundown as jest.Mock).mock.calls.length;
+      await act(async () => {
+        jest.advanceTimersByTime(20_000);
+      });
+      expect((buildRundown as jest.Mock).mock.calls.length).toBe(builds);
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect((buildRundown as jest.Mock).mock.calls.length).toBe(builds + 1);
+    } finally {
+      jest.useRealTimers();
+      AppState.currentState = before;
+    }
+  });
+});
