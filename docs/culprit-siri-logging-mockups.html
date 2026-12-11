@@ -107,16 +107,17 @@ footer{font-size:13px;color:var(--soft)}
 </svg>
 
 <section class="band">
- <span class="tag">Exploratory round 1, revised for every food type · CUL-3130 · 2026-12-11</span>
+ <span class="tag">Round 2, ruled · CUL-3130 · 2026-12-11</span>
  <h1>Siri logging: say it, and it's on the record</h1>
  <p class="lede">An owner says "Log a Greenie in Culprit" or "Log salmon kibble in Culprit" with their hands full, Siri confirms the write, and the app never opens. Siri never comments on what was logged. Any food in the library works by name, not only treats. When it can't tell which food, which pet or which medicine, it asks once from a short list. Spec: <code>docs/nyx-siri-logging-requirements.md</code>. Evidence: <code>docs/research/2026-12-siri-voice-logging.md</code>.</p>
  <div class="ledger">
-  <div><b>Revised, same day</b>The PM widened the scope to every food type. Frame 2 is new; the how-to, the beta card and the tip now say "food". No frame was retired.</div>
+  <div><b>Round 2: every decision ruled (a), PM 2026-12-11</b>D2, D3, D4, D6, D7 and D8 all went (a). The options drawn for D2, D4 and D7 have left the page; git keeps them (commit d40edf9). The provenance alternative stays: it is a team call.</div>
+  <div><b>Round 1, revised the same day</b>The PM widened the scope to every food type. Frame 2 is new; the how-to, the beta card and the tip now say "food". No frame was retired.</div>
   <div><b>Current proposal</b>Six phrases (any food by name, food for everyone, dose, vomit, loose stool, the usual meal). Silent when one answer exists, one question when several do, a spoken failure when none does.</div>
-  <div><b>Drawn for D2</b>A food log with no food named: ask which, or log the usual one and say its name.</div>
-  <div><b>Drawn for D7</b>Which pet in a three-dog home: ask with "All of them", default to last time, or make the pet the phrase.</div>
-  <div><b>Drawn for D4</b>A dose from a locked phone: speak the medicine names, or ask for Face ID first.</div>
-  <div><b>Not drawn</b>D3 (the phrase set) and D6 (what the 1.2.0 binary carries) have no visual. D8 is ruled: one food per voice log, mixed bowls in the app; their briefs are in the spec §0.2.</div>
+  <div><b>D2, ruled (a)</b>A food log with no food named asks once; never a guessed food.</div>
+  <div><b>D7, ruled (a)</b>Several pets: ask once, "All of them" first, plus a "for everyone" phrase.</div>
+  <div><b>D4, ruled (a)</b>A locked phone logs, and speaks the medicine names when it must ask.</div>
+  <div><b>Not drawn</b>D3 (six phrases), D6 (phrases ship in 1.2.0 only if ready, else a build switch leaves them out) and D8 (one food per voice log) are ruled (a) and have no visual; their briefs are in the spec §0.2.</div>
  </div>
 </section>
 
@@ -133,18 +134,18 @@ footer{font-size:13px;color:var(--soft)}
 </section>
 
 <section class="band" style="padding-top:0">
- <h2>D2. "Log a treat", with no treat named</h2>
+ <h2>D2, ruled. "Log a treat", with no treat named</h2>
  <div class="row" id="d2"></div>
 </section>
 
 <section class="band" style="padding-top:0">
- <h2>D7. Which pet, with three dogs</h2>
+ <h2>D7, ruled. Which pet, with three dogs</h2>
  <p class="lede">The PM gives treats sometimes to one dog and sometimes to all of them. A one-pet home never hears a pet question under any option.</p>
  <div class="row" id="d7"></div>
 </section>
 
 <section class="band" style="padding-top:0">
- <h2>D4. A dose from a locked phone, with two courses running</h2>
+ <h2>D4, ruled. A dose from a locked phone, with two courses running</h2>
  <div class="row" id="d4"></div>
 </section>
 
@@ -155,7 +156,7 @@ footer{font-size:13px;color:var(--soft)}
 </section>
 
 <section class="band" style="padding-top:0">
- <footer>Sample content: three dogs named Biscuit, Juno and Pepper; treats, medicines and times invented. Copy is draft and gets a nyx-voice pass at build. Phones use Culprit tokens from <code>docs/mockups/theme.css</code>; this round is exploratory, not build ready. The page chrome is Culprit night; the app phones show the light app as it ships.</footer>
+ <footer>Sample content: three dogs named Biscuit, Juno and Pepper; treats, medicines and times invented. Copy is draft and gets a nyx-voice pass at build. Phones use Culprit tokens from <code>docs/mockups/theme.css</code>; this round is exploratory, not build ready; PR-04's in-app frames get a build-ready round before they are built. The page chrome is Culprit night; the app phones show the light app as it ships.</footer>
 </section>
 
 <script>
@@ -187,19 +188,15 @@ document.getElementById('fail').innerHTML=[
 ].join('');
 
 document.getElementById('d2').innerHTML=[
- fig('<b>(a) Ask once, from the three newest treats.</b> The trial needs the protein; one closed question is confirmation, not entry.',ask('Log a treat in Culprit','Which treat?',['Greenie','Chicken jerky','Peanut butter']),'current proposal'),
- opt('Option (b), drawn for the decision','<b>(b) Log the usual treat and name it.</b> Faster, but it guesses a protein mid-trial when the owner reached for the jerky.',siri('Log a treat in Culprit','Logged a Greenie for Biscuit at 7:12 pm.',snip('treat','meal','Greenie','Biscuit · 7:12 pm')))
+ fig('<b>(a) Ask once, from the three newest treats.</b> The trial needs the protein; one closed question is confirmation, not entry.',ask('Log a treat in Culprit','Which treat?',['Greenie','Chicken jerky','Peanut butter']),'ruled')
 ].join('');
 
 document.getElementById('d7').innerHTML=[
- fig('<b>(a) Ask, "All of them" first,</b> and a "for everyone" phrase that skips it. One question, only in a home with several pets.',ask('Log a Greenie in Culprit','For which pet?',['All of them','Biscuit','Juno','Pepper']),'current proposal'),
- opt('Option (b), drawn for the decision','<b>(b) Repeat last time, say the names.</b> No question; wrong whenever today differs, and a wrong pet quietly bends a trial.',siri('Log a Greenie in Culprit','Logged a Greenie for Biscuit and Juno at 7:12 pm.',snip('treat','meal','Greenie','Biscuit, Juno · 7:12 pm'))),
- opt('Option (c), drawn for the decision','<b>(c) The pet is the phrase.</b> "Log a treat for Juno"; the treat becomes the question, so the named-treat phrase is lost.',ask('Log a treat for Juno in Culprit','Which treat?',['Greenie','Chicken jerky','Peanut butter']))
+ fig('<b>(a) Ask, "All of them" first,</b> and a "for everyone" phrase that skips it. One question, only in a home with several pets.',ask('Log a Greenie in Culprit','For which pet?',['All of them','Biscuit','Juno','Pepper']),'ruled')
 ].join('');
 
 document.getElementById('d4').innerHTML=[
- fig('<b>(a) Speak the list, locked.</b> Hands stay busy; anyone near the phone hears "Apoquel".',ask('Log a dose in Culprit','Which one?',["Biscuit's Apoquel","Juno's Galliprant"]),'current proposal'),
- opt('Option (b), drawn for the decision','<b>(b) Face ID before a medicine name.</b> Treats, vomit, stool and meals still run locked.',siri('Log a dose in Culprit','Unlock your iPhone to log this.'))
+ fig('<b>(a) Speak the list, locked.</b> Hands stay busy; anyone near the phone hears "Apoquel".',ask('Log a dose in Culprit','Which one?',["Biscuit's Apoquel","Juno's Galliprant"]),'ruled')
 ].join('');
 
 const head=t=>`<div class="hd"><span class="nm">${t}</span></div>`;

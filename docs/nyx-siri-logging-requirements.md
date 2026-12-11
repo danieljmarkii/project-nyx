@@ -1,6 +1,6 @@
 # Culprit Siri Logging — Requirements
 
-**Version:** 0.2 — **DRAFT, not build ready.** (0.2: every food type, not only treats, PM 2026-12-11.) D2, D3, D4, D6 and D7 are provisional (D8 ruled 2026-12-11) until the PM rules them on [CUL-3130](https://linear.app/projectnyx/issue/CUL-3130) | **Last Updated:** 2026-12-11 | **Project:** Siri logging: hands-free food, doses and symptoms (P-CUL-47)
+**Version:** 1.0 — **BUILD-READY for PR-01, PR-03a and PR-03.** Every decision ruled by the PM on 2026-12-11 ([CUL-3130](https://linear.app/projectnyx/issue/CUL-3130)). PR-04's in-app surfaces (§8.2 to §8.5) need a build-ready mock round first (its `Gate: design`); round 1 is exploratory | **Last Updated:** 2026-12-11 | **Project:** Siri logging: hands-free food, doses and symptoms (P-CUL-47)
 
 **Read with:** `docs/research/2026-12-siri-voice-logging.md` (the brief: platform, market, our record; frozen) · `docs/nyx-widget-requirements.md` (the App Group inbox, D2's no-garbage rule, V2-1) · `docs/nyx-beta-features-requirements.md` (the toggle: two gates, D5) · `docs/nyx-diet-trial-requirements.md` (a food's protein) · `docs/nyx-mixed-meals-requirements.md` (mixed bowls) · `docs/nyx-incident-screen-requirements.md` (what follows a vomit or stool log) · mock: `docs/culprit-siri-logging-mockups.html` (round 1, https://claude.ai/artifact/KStPHiUviAye1kED1fybzn)
 
@@ -10,7 +10,7 @@
 
 An owner says "Log a Greenie in Culprit" or "Log salmon kibble in Culprit," Siri answers "Logged a Greenie for Biscuit at 7:12 pm," and the food is on the record without the app ever opening. Any food in the owner's library works by name: meals, treats and everything else. The same works for a dose, a vomit and loose stool, and "Log Biscuit's dinner" logs the usual dinner. It runs from Siri, the Action Button or an NFC sticker. Siri never comments on what was logged; it confirms the write and stops. When Siri cannot tell which food, which pet or which medicine, it asks once from a short list, and it never guesses.
 
-It ships behind an experimental toggle on the Beta features page, on for the PM's account first. Nothing changes in the database. Five calls are the PM's (§0.2); the biggest is whether the voice phrases are in the App Store 1.2.0 binary at all (D6), because iOS shows an app's Siri phrases to every user whatever a toggle says.
+It ships behind an experimental toggle on the Beta features page, on for the PM's account first. Nothing changes in the database. Every call is ruled (§0.1). The phrases go into the App Store 1.2.0 binary only if the rail has passed its device check by the cut; otherwise a build switch leaves them out (D6), because iOS shows an app's Siri phrases to every user whatever a toggle says.
 
 ---
 
@@ -24,12 +24,18 @@ It ships behind an experimental toggle on the Beta features page, on for the PM'
 | **Sequencing** Spec now, ready to run; may run before the 1.2.0 submission (not decided) | 2026-12-11 PM, on CUL-3130 | The project's "not before 1.2.0" line is lifted. D6 decides what the submission binary carries. |
 | **Toggle** Behind an experimental per-account feature toggle | 2026-12-11 PM | §7. The existing Beta features program: server allowlist plus local opt-in. |
 | **Every food type** Siri logs any food in the owner's library by name: `meal`, `treat` and `other`, not only treats | 2026-12-11 PM | §2 S1, §3.2. D2 now governs every food; a mixed bowl is D8; spoken names are spike gate G8. |
-| **D8 = (a)** One food per voice log; a mixed bowl is logged in the app | 2026-12-11 PM | §3.2, §3.4, §8.3. Brief kept below for the record. |
+| **D2 = (a)** A food log names a food from the library; "Log a treat" asks from the three newest treats; "Log a meal" uses the slot's usual food, else asks; never an unnamed food | 2026-12-11 PM | §3.2, §3.4. |
+| **D3 = (a)** Six shortcuts: any food, food for everyone, dose, vomit, loose stool, the usual meal | 2026-12-11 PM | §2. Four of Apple's ten stay free. |
+| **D4 = (a)** Writes and their one question run on a locked phone, medicine names included; nothing reads history back | 2026-12-11 PM | §6.1 (`alwaysAllowed` on every intent), §8.3's note. The privacy reviewer still runs on the spike. |
+| **D6 = (a)** Ready or out: the phrases join the 1.2.0 submission binary only if the rail has passed its device check by the cut; otherwise a build switch omits them | 2026-12-11 PM | §7.1. |
+| **D7 = (a)** Ask once, "All of them" first for a food; plus a "for everyone" phrase | 2026-12-11 PM | §3.1. |
+| **D8 = (a)** One food per voice log; a mixed bowl is logged in the app | 2026-12-11 PM | §3.2, §3.4, §8.3. |
+| **§12** The widget spec correction wording | 2026-12-11 PM | Written into `docs/nyx-widget-requirements.md` v2.1 and as §V in `docs/logging-capture-discovery.md`. |
 | **Multi-pet** Treats are sometimes for one dog, sometimes for all | 2026-12-11 PM | §3.1. Both shapes are needed; D7 picks how. |
 | **Doses** "Log a dose" logs the only running course; with several, Siri asks which, by drug name | 2026-12-11 PM | §3.3. Replaces the brief's dose-by-slot shape (medications store no structured dose times, only free-text `schedule_notes`) and its "no drug name through Siri" line. |
 | **Widget precedent** Capture belongs where the trigger names the event | 2026-08 PM, widget V2-1 | Voice names the event, so voice may write. |
 
-### 0.2 Provisional: the PM's calls (decision briefs)
+### 0.2 The briefs the PM ruled from (kept for the record; each ruled (a))
 
 **D2. How Siri names a food** (clinical and taste, kept). Widened by the every-food ruling.
 *Deciding:* what a voice food log records when the owner names no food.
@@ -165,14 +171,14 @@ The vomit and stool line's second sentence is an invitation to add evidence, not
 
 | # | When | Siri says |
 |---|---|---|
-| F1 | Toggle off for this account or this phone (D6 (b) only, or a cohort phone not opted in) | "Logging with Siri isn't on in Culprit. You can turn it on in Settings, under Beta features." (Not eligible: "Logging with Siri isn't available in Culprit yet.") |
+| F1 | Toggle off for this account or this phone, in a build that carries the phrases | "Logging with Siri isn't on in Culprit. You can turn it on in Settings, under Beta features." (Not eligible: "Logging with Siri isn't available in Culprit yet.") Under D6 (a), a binary that carries the phrases is one where the rail is ready, so this is heard by the cohort's phones and by owners before a GA flip, never by App Review meeting a half-built rail. |
 | F2 | Signed out, or no Siri index yet | "Open Culprit and sign in first. Then you can log by voice." |
 | F2b | Signed in, no pets | "Add a pet in Culprit first." |
 | F3 | No foods in the library (or no treats, for "Log a treat") | "You haven't logged a treat in Culprit yet. Log one in the app, and next time you can say its name." ("…logged any food…" when the library is empty.) |
 | F4 | No running course (or none for the named pet) | "Biscuit has no medicine running in Culprit. You can add one in the app." (Household-wide: "No medicine is running in Culprit.") |
 | F5 | Retired in v0.2 | A slot without a usual food now asks "Which food?" (§3.4). |
 | F6 | The inbox write failed | "That didn't save. Try again, or log it in Culprit." |
-| F7 | Phone locked and the write is barred (D4 (b)/(c), or file protection, §6.4) | "Unlock your iPhone to log this." Then it continues after Face ID. |
+| F7 | Phone locked and file protection bars the write (§6.4, only if G1 fails) | "Unlock your iPhone to log this." Then it continues after Face ID. |
 | F8 | The owner cancels or doesn't answer the question | Siri's own cancel. Nothing is written. |
 
 A failure never writes a partial record.
@@ -201,7 +207,7 @@ A failure never writes a partial record.
 - Swift App Intents in the main app target, through Expo's `expo-app-intents` config plugin (no ejection; Swift files under `app-intents/`). Pinned version; the spike proves it builds on EAS beside `expo-widgets`.
 - `supportedModes`: background. React Native is not running on a background launch, and SDK 58's `expo-app-intents` cannot run a JS task, so **Swift does the whole write**: read the Siri index, resolve, write the inbox record, answer.
 - `isDiscoverable = true`, unlike the widget's intents.
-- `authenticationPolicy` per D4: `alwaysAllowed` on writes under (a); `requiresLocalDeviceAuthentication` on the dose under (b).
+- `authenticationPolicy`: `alwaysAllowed` on every intent (D4 (a)). G1 decides whether the files allow it (§6.4).
 - Parameters are `AppEntity` types (`PetEntity`, `TreatEntity`, `CourseEntity`) whose queries read the Siri index. A `CourseEntity`'s display name is "Biscuit's Apoquel".
 - The app calls `updateAppShortcutParameters()` after each index publish, so Siri learns new treat and pet names (whether `expo-app-intents` exposes this is spike gate G5).
 
@@ -254,7 +260,15 @@ The Beta features program, unchanged (`docs/nyx-beta-features-requirements.md` �
 - **Gate 2, opt-in:** local to the phone, default off, on the Beta features page. Siri is per phone, so a per-phone opt-in is the right grain (beta D4).
 - `BETA_REGISTRY` row: `key: 'siri_logging_enabled'`, title "Log with Siri", blurb "Log any food, a dose, a vomit or loose stool by voice, without opening Culprit.", `serverCost: false` (nothing on the server is spent), `careSurface: true` (logging is care; free forever).
 - The app writes `gate.live = eligible && optedIn` into the Siri index. Swift checks it first, before anything else, and answers F1 when it is false.
-- **What the toggle cannot do:** hide the phrases. They are compiled into the binary and listed by iOS for every user (D6). Turning it off makes the phrases answer F1; only a build without them removes them.
+- **What the toggle cannot do:** hide the phrases. They are compiled into the binary and listed by iOS for every user. Turning it off makes the phrases answer F1; only a build without them removes them (§7.1).
+
+### 7.1 The build switch (D6 (a))
+
+- The `expo-app-intents` config plugin and the Swift sources under `app-intents/` are included only when the build's environment sets `CULPRIT_SIRI_INTENTS=1`. This needs a dynamic config: `app.config.ts` reads `app.json` and appends the plugin when the variable is set. Without it, the binary carries no App Intents beyond the widget's undiscoverable ones.
+- A new EAS profile, `testflight-siri`, extends `testflight` and sets the variable. While the rail is in beta, each cut builds twice: `testflight-siri` for the PM's phones, `testflight` for submission.
+- The JS side (the index publisher, ingest of the new kinds, the beta card) ships in every build. It is inert without the intents: no Swift writes the new kinds, and the index file is harmless. The publisher checks a build constant (`Constants.expoConfig.extra.siriIntents`) and skips publishing when the intents are absent.
+- When the rail passes its device check, the PM rules the flip: `testflight` sets the variable too, and the second build stops. That is the moment the phrases reach App Review.
+- A guard test fails if `production` or `testflight` sets `CULPRIT_SIRI_INTENTS` without a dated ruling line in this section. (Flipped: not yet.)
 - Kill: `enabled: false` with an empty allowlist. On the next foreground every phone publishes `live: false`. A phone that never opens again keeps its last gate; accepted, the same as the widget's cache.
 
 ## 8. In-app surfaces
@@ -275,7 +289,7 @@ A page under Settings, reached from the beta card and from Settings → Logging:
 - One line on mixed bowls (D8 (a)): "A bowl with two foods is logged in the app."
 - The Action Button: one sentence and a link to iPhone Settings.
 - An NFC sticker on the treat jar: three steps in the Shortcuts app, with "Ask Before Running" off.
-- A plain note: "Siri hears your pets' names, your foods and, for a dose, the medicine's name." (Wording follows D4.)
+- A plain note: "Siri hears your pets' names, your foods and, for a dose, the medicine's name." (D4 (a): the question runs on a locked phone.)
 
 ### 8.4 A one-time tip
 
@@ -300,7 +314,7 @@ After the owner's third food logged by hand in the app, the completion beat carr
 | PR-01 | [CUL-3129](https://linear.app/projectnyx/issue/CUL-3129) | Spike: S1 alone, Swift intent, the index file and a `treat` inbox record, built on EAS beside `expo-widgets`; answers G1 to G7 | `Gate: device`, `Gate: privacy` |
 | PR-02 | [CUL-3130](https://linear.app/projectnyx/issue/CUL-3130) | This spec; the widget spec correction (§12); the PM's rulings | — |
 | PR-03a | [CUL-3134](https://linear.app/projectnyx/issue/CUL-3134) | `siri_logging_enabled` seed migration (one `app_config` row; schema stays its own PR) | Migration pre-flight; the PM's `apply` |
-| PR-03 | [CUL-3132](https://linear.app/projectnyx/issue/CUL-3132) | S1 to S6 (every food type), the index publisher, the new inbox kinds and their ingest, undo, the gate, the beta card | `Gate: device`, `rls-privacy-reviewer`, `clinical-guardrails` |
+| PR-03 | [CUL-3132](https://linear.app/projectnyx/issue/CUL-3132) | S1 to S6 (every food type), the index publisher, the new inbox kinds and their ingest, undo, the gate, the beta card, the build switch and `testflight-siri` profile (§7.1) | `Gate: device`, `rls-privacy-reviewer`, `clinical-guardrails` |
 | PR-04 | [CUL-3133](https://linear.app/projectnyx/issue/CUL-3133) | Say it to Siri page, the one-time tip, the "Logged with Siri" meta line, the measurement read | `Gate: design` |
 
 **Forecast: 5 rows** (the project said 4; the seed migration takes a row because schema never rides with UI).
@@ -318,7 +332,7 @@ After the owner's third food logged by hand in the app, the completion beat carr
 | G7 | Does the Action Button run the intent without unlocking? Does an NFC automation run it silently? | The how-to says what is true |
 | G8 | Does Siri match a long product name ("Hydrolyzed Protein HA") through its shorter spoken forms? Tested against the PM's real library. | A "what you call it" field on foods, as a later schema row |
 
-## 12. Correction to the widget spec (proposed; awaiting PM approval)
+## 12. Correction to the widget spec (approved 2026-12-11, written)
 
 To `docs/nyx-widget-requirements.md` V2-1, §4 "W4 App Intents" and the out-of-scope row, replacing the claim that the W4 intents are the Siri, NFC and Action Button rail:
 
@@ -333,7 +347,7 @@ And a dated note at the foot of `docs/logging-capture-discovery.md` (frozen): "2
 3. No intent can write an unnamed food, a guessed meal food, a mixed bowl, an intake rating, or a dose without a course.
 4. Every §4.2 failure is spoken; nothing fails silently; nothing partial is written.
 5. Undo removes every record of the log, before and after ingest, by soft delete.
-6. With the toggle off, every phrase answers F1 and writes nothing.
+6. With the toggle off, every phrase answers F1 and writes nothing. A `testflight` or `production` build without the switch carries no Siri phrases at all (§7.1).
 7. Sign-out clears the index; a record from the old account never reaches the new one.
 8. The Swift writer and the TS ingest agree on every kind (fixtures plus the field guard).
 9. Every answer passes `nyx-voice` and `clinical-guardrails`; no answer weighs a symptom or mentions the trial.
