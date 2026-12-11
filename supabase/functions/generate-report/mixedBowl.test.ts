@@ -487,6 +487,8 @@ Deno.test('CUL-2816 — a counted food with no protein on file is never "one pro
   assert.match(c, /Soy · list not read; a second food in the same bowl has no protein on file/)
   // Appendix B never claims a front-of-pack protein for it.
   assert.ok(!plain(html).includes('only the protein on the front of the pack is known'))
+  // …and still says the unread set is a floor (adversarial pass 2, M12: deleting it passed).
+  assert.match(plain(html), /only the proteins shown are known — those foods may contain proteins not listed here/)
   assert.match(
     c,
     /1 of 1 off-diet feeding involved a food whose ingredient panel was never captured \(marked “list not read” below\), so proteins beyond those named would not appear in this tally, and that feeding included a food with no protein on file at all, so nothing is known of what it contained\./,
