@@ -388,6 +388,20 @@ const MISSING_MARK = 'another food missing from the record'
 const missingBowl = (o: { status?: 'mix' | 'incomplete' } = {}) =>
   mixMeal('2026-06-20', [readPart(CHICKEN, 0.5, true)], { time: '18:00:00', status: o.status ?? 'incomplete' })
 
+/** Appendix C's rows whose Item cell starts with `label`: each row's cells, as plain text. */
+function rowsOf(html: string, label: string): Array<{ item: string; why: string; protein: string; feedings: string }> {
+  const at = html.indexOf('Appendix C —')
+  const end = html.indexOf('Appendix ', at + 12)
+  const out: Array<{ item: string; why: string; protein: string; feedings: string }> = []
+  for (const m of html.slice(at, end < 0 ? undefined : end).matchAll(/<tr>(.*?)<\/tr>/gs)) {
+    const cells = [...m[1].matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((c) => plain(c[1]).trim())
+    if (cells.length >= 6 && cells[0].startsWith(label)) {
+      out.push({ item: cells[0], why: cells[2], protein: cells[3], feedings: cells[4] })
+    }
+  }
+  return out
+}
+
 function appendixC(html: string): string {
   const p = plain(html)
   const at = p.indexOf('Appendix C —')
@@ -445,9 +459,10 @@ Deno.test('CUL-3108 — a bowl missing a food whose named food carries no protei
   const row = snap.provenance.confounders.find((c) => c.eventId === events[events.length - 1].id)
   assert.deepEqual([...row!.proteinGaps!].sort(), ['missing_food', 'no_protein'])
   assert.equal(snap.proteinTimeline.missingFoodFeedings, 1, 'counted ahead of the no-protein skip')
-  const c = appendixC(renderReport(snap))
-  assert.match(c, /Acme Mystery Stew, in a mixed bowl with another food \(record incomplete\)/)
-  assert.ok(c.includes(MISSING_MARK), 'the Protein cell is never empty of the missing food')
+  const rows = rowsOf(renderReport(snap), 'Acme Mystery Stew, in a mixed bowl with another food (record incomplete)')
+  assert.equal(rows.length, 1)
+  // The Protein cell itself, not the floor sentence that points at it (adversarial pass 1).
+  assert.equal(rows[0].protein, MISSING_MARK, 'the Protein cell is never empty of the missing food')
 })
 
 Deno.test('CUL-3108 — a last recorded bowl says so in appendix C', () => {
@@ -490,4 +505,25 @@ Deno.test('CUL-2816 — appendix B never says one protein is known of a food wit
   const p = plain(renderReport(assembleReport(trialInput(events))))
   const b = p.slice(p.indexOf('Appendix B —'))
   assert.match(b, /Where no protein is recorded, nothing is known of what the food contains\./)
+})
+
+Deno.test('CUL-3108 — an unread food in a bowl missing a food carries BOTH markers', () => {
+  const events = [...dailyTrial(), mixMeal('2026-06-20', [part(CHICKEN, 1)], { time: '18:00:00', status: 'incomplete' })]
+  const rows = rowsOf(renderReport(assembleReport(trialInput(events))), 'Fancy Chicken Pâté, in a mixed bowl with another food')
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].protein, 'Chicken* · list not read; another food missing from the record')
+})
+
+Deno.test('CUL-3108 — the same incomplete bowl read and unread are two rows, never one with the first member\'s cell', () => {
+  // Same label, proteins, completeness and clean-label flag: the gaps are the only difference.
+  const events = [
+    ...dailyTrial(),
+    mixMeal('2026-06-20', [readPart(CHICKEN, 1, true)], { time: '18:00:00', status: 'incomplete' }),
+    mixMeal('2026-06-22', [part(CHICKEN, 1)], { time: '18:00:00', status: 'incomplete' }),
+  ]
+  const rows = rowsOf(renderReport(assembleReport(trialInput(events))), 'Fancy Chicken Pâté, in a mixed bowl with another food')
+  assert.deepEqual(rows.map((r) => r.protein).sort(), [
+    'Chicken* · another food missing from the record',
+    'Chicken* · list not read; another food missing from the record',
+  ])
 })

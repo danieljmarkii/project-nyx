@@ -3532,8 +3532,9 @@ export interface ProteinTimeline {
    *  so "proteins beyond the one on the front of the pack" is false of them. Optional for the
    *  fixture corpus and stored copies; absent reads as 0, the old wording. */
   packagedNoProtein?: number
-  /** CUL-3108 — off-diet feedings that were a mixed bowl with a food missing from the record.
-   *  Every one is also in `incompleteFeedings`. Absent reads as 0. */
+  /** CUL-3108 — off-diet feedings that were a mixed bowl with a food missing from the record,
+   *  counted ahead of the no-protein skip: a bowl whose named foods carry no protein is here and
+   *  NOT in `incompleteFeedings` (it is "no recorded protein" there). Absent reads as 0. */
   missingFoodFeedings?: number
   /** Off-diet feedings whose food's protein set may NOT be read as complete (D10).
    *  > 0 ⇒ the tally is a floor and the render must disclose it. */
