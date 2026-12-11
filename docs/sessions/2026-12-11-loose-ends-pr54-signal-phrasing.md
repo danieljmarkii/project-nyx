@@ -1,5 +1,8 @@
 # 2026-12-11 · Loose ends PR-54 · Model-written Signal sentences (CUL-3112)
 
+**Date:** 2026-12-11
+**One thing:** none — dispatched session, not this round's teach row
+
 **Mode:** DISCOVERY (shaping brief). **Branch:** `claude/loose-ends-pr54-12111344`.
 
 ## What happened
@@ -17,6 +20,3 @@
 
 ## Outcome
 Shipped via #1735.
-
-## One thing
-A word list checks vocabulary, not facts. Whether a sentence names the right food or the right count can only be guaranteed by building the sentence from the finding, which is why the fix removes the model rather than extending the list.
