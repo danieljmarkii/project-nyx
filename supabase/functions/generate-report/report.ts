@@ -3108,6 +3108,29 @@ export interface ConfounderExposure {
   /** A mixed bowl's recorded intake (the bowl's, never a food's); null when unrated.
    *  Absent on a plain feeding. */
   bowlIntake?: IntakeRating | null
+  /**
+   * CUL-3108 (QUIET) — WHY `proteinSet.complete` is false, so every reader (the Protein cell,
+   * the floor counts, the Why column) asks one field instead of re-deriving it from the foods
+   * the row names. `unread`: a named food's ingredient list was never captured. `no_protein`:
+   * a named food has no protein on file at all (CUL-2816: "beyond the one on the front of the
+   * pack" is false of it). `missing_food`: a mixed bowl whose record lacks one of its foods, so
+   * that food's proteins are unknown however well the named ones were read. Empty iff
+   * complete. Absent on a stored copy: read as `complete ? [] : ['unread']`, the old meaning.
+   */
+  proteinGaps?: ProteinGap[]
+}
+
+export type ProteinGap = 'unread' | 'no_protein' | 'missing_food'
+
+/** A food's own gap, from its protein view: nothing on file, or a list not read. */
+function viewGaps(v: ProteinSetView): ProteinGap[] {
+  if (v.complete) return []
+  return [v.proteins.length === 0 ? 'no_protein' : 'unread']
+}
+
+/** The gaps a row carries, with a stored copy's absent field read as the old meaning. */
+export function proteinGapsOf(c: Pick<ConfounderExposure, 'proteinGaps' | 'proteinSet'>): ProteinGap[] {
+  return c.proteinGaps ?? (c.proteinSet.complete ? [] : ['unread'])
 }
 
 /**
@@ -3505,6 +3528,13 @@ export interface ProteinTimeline {
    */
   packagedReadable: number
   packagedUnread: number
+  /** CUL-2816 — of `packagedUnread`, the feedings where a food had NO protein on file at all,
+   *  so "proteins beyond the one on the front of the pack" is false of them. Optional for the
+   *  fixture corpus and stored copies; absent reads as 0, the old wording. */
+  packagedNoProtein?: number
+  /** CUL-3108 — off-diet feedings that were a mixed bowl with a food missing from the record.
+   *  Every one is also in `incompleteFeedings`. Absent reads as 0. */
+  missingFoodFeedings?: number
   /** Off-diet feedings whose food's protein set may NOT be read as complete (D10).
    *  > 0 ⇒ the tally is a floor and the render must disclose it. */
   incompleteFeedings: number
@@ -6540,6 +6570,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       foodType: e.meal!.foodType,
       note: e.notes,
       proteinSet: view,
+      proteinGaps: viewGaps(view),
       labelComplete: view.complete,
       rung: x ? (x.classification.rung === 'derived_protein' ? 'derived_protein' : 'unrecognised') : null,
       antigens: x?.classification.antigens ?? [],
@@ -6578,10 +6609,20 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     }
     if (named.length === 0) named.push(...bowl.components)
     const withTrialDiet = c ? carriesTrialDiet(c) : false
+    // CUL-3108 (QUIET): an incomplete bowl's row says a food is missing, the way appendix B's
+    // `bowlLabel` does. Naming only the foods it knows read as the whole bowl.
+    const incomplete = bowl.status === 'incomplete'
+    const bowlTail = !incomplete
+      ? withTrialDiet
+        ? ', in a mixed bowl with the trial diet'
+        : ', in a mixed bowl'
+      : bowl.lastRecorded
+        ? `, in a mixed bowl${withTrialDiet ? ' with the trial diet' : ''} (as last recorded; record incomplete)`
+        : `, in a mixed bowl with ${withTrialDiet ? 'the trial diet and ' : ''}another food (record incomplete)`
     const label =
       named.map(componentLabel).join(' + ') +
       (alsoOff.length > 0 ? `; also off the list: ${alsoOff.map(componentLabel).join(' + ')}` : '') +
-      (withTrialDiet ? ', in a mixed bowl with the trial diet' : ', in a mixed bowl')
+      bowlTail
     const lead = named[0]
     const views = named.map((n) =>
       proteinView(n, { isTrialDiet: isReportTrialFood({ foodItemId: n.foodItemId, brand: n.brand, productName: n.productName, format: n.format }) }),
@@ -6609,10 +6650,15 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       note: e.notes,
       proteinSet: {
         proteins: [...new Set(views.flatMap((v) => v.proteins))],
-        complete: views.every((v) => v.complete),
+        // CUL-3108 (QUIET): the named foods' sets are not the bowl's when the record lacks a
+        // food. The same conjunct `labelComplete` uses; `proteinGaps` says which reason.
+        complete: !incomplete && views.every((v) => v.complete),
         source: views[0]?.source,
         offTrial: [...new Set(views.flatMap((v) => v.offTrial))],
       },
+      proteinGaps: [
+        ...new Set<ProteinGap>([...views.flatMap(viewGaps), ...(incomplete ? (['missing_food'] as const) : [])]),
+      ],
       labelComplete,
       rung: x ? (x.classification.rung === 'derived_protein' ? 'derived_protein' : 'unrecognised') : null,
       antigens: x?.classification.antigens ?? [],
@@ -6853,9 +6899,16 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   let incompleteHumanFoodFeedings = 0
   let packagedReadable = 0
   let packagedUnread = 0
+  let packagedNoProtein = 0
+  let missingFoodFeedings = 0
   for (const c of confounders) {
     const isHome = c.format === 'human_food'
     if (isHome) humanFoodFeedingsInTally++
+    const gaps = proteinGapsOf(c)
+    // CUL-3108 (QUIET): counted ahead of the no-protein `continue`, so a bowl whose named foods
+    // carry nothing still has its missing food disclosed. A feeding can sit in this count AND
+    // the unread one: they are two different unknowns, each stated by its own sentence.
+    if (gaps.includes('missing_food')) missingFoodFeedings++
     if (c.proteinSet.proteins.length === 0) {
       // NOT counted as an unread panel: a feeding with no captured protein at all
       // (often no food row at all — a bare human-food log) is already disclosed as
@@ -6869,10 +6922,15 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     // Past the `continue` above, this feeding HAD a protein set to judge — which is exactly
     // the population the ratio is about, so both of its numbers are accumulated here.
     if (!isHome) packagedReadable++
-    if (!c.proteinSet.complete) {
-      incompleteFeedings++
+    if (!c.proteinSet.complete) incompleteFeedings++
+    // The unread counts are about a food's LIST: a bowl incomplete only because a food is
+    // missing has read lists, and "panel never captured" would be false of it (CUL-3108).
+    if (gaps.includes('unread') || gaps.includes('no_protein')) {
       if (isHome) incompleteHumanFoodFeedings++
-      else packagedUnread++
+      else {
+        packagedUnread++
+        if (gaps.includes('no_protein')) packagedNoProtein++
+      }
     }
     for (const key of c.proteinSet.proteins) {
       proteinExposureTally[key] = (proteinExposureTally[key] ?? 0) + 1
@@ -6961,6 +7019,8 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     incompleteHumanFoodFeedings,
     packagedReadable,
     packagedUnread,
+    packagedNoProtein,
+    missingFoodFeedings,
   }
 
   // ── Intake appendix (B-213) — recent rated meals, ONLY when an intake flag fired ─────

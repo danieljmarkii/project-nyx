@@ -432,6 +432,9 @@ export interface TrialExposure {
    * it, and it hides the duplicate the vet most needs to spot.
    */
   panelWasRead: boolean
+  /** CUL-2816 (QUIET) — a mixed bowl whose record lacks one of its foods, so the protein the
+   *  headline names is not the bowl's whole exposure. Absent on a stored copy reads as false. */
+  incompleteBowl?: boolean
   /** B-529/R7(c) — was the antigen arm actually consulted for this feeding? The
    *  "Why it's here" column asserts an all-clear on rung 3 when a panel was read,
    *  and that inference is only valid if something looked. False means "not
@@ -1458,6 +1461,7 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
             (c, i) => !c.offDiet || (classification.componentFoods?.[i]?.proteins.length ?? 0) > 0,
           )
         : (e.meal.proteins ?? []).length > 0,
+      incompleteBowl: e.meal.bowl?.status === 'incomplete',
       attributionChecked: classification.attributionChecked,
       // THE OPERATIVE REASON, WHICH IS NEITHER RUNG. This same food IS on the allowed
       // list — just not on this day. §7's dated-membership rule is what makes that
