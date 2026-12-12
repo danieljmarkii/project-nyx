@@ -32,7 +32,9 @@ The PM typed "Go" on a brief recommending B (Dr. Chen's call). B is loud on ever
 
 ## Falsification
 
-- **Mutation:** eight mutants, all killed. The eighth survived until a no‑trial fixture (an incomplete bowl the heuristic already lists through a visible treat) proved it is never listed twice.
+- **Mutation:** thirteen mutants, all killed. The eighth survived until a no‑trial fixture (an incomplete bowl the heuristic already lists through a visible treat) proved it is never listed twice.
+- **Adversarial, pass 1:** held on a refused bowl, a "last recorded" bowl, an empty bowl, a re‑log, the nameless/bowl split, a dark allowed list, and bowls outside the trial or the window. It broke once (QUIET): under a short events pull the bowl count read as exact beside an "At least" off‑diet count. Fixed on the span sentence, headline, bottom line and "Also during the trial".
+- **Adversarial, pass 2 (the last the rule allows):** the same break on the tile and appendix C, trial and no trial. Fixed the same way and pinned by tests. That fix also caught a tile that would have printed a literal `&ge;`. Its LOUD residual (the tile names the bowl only when nothing else claims the tile) is parked as [CUL-3171](https://linear.app/projectnyx/issue/CUL-3171).
 - **Cold read:** NOT READY on the first render, for three reasons:
   - the appendix C caption contradicted the new line
   - the tile said "Not established"
