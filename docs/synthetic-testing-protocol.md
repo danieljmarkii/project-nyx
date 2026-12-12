@@ -1,6 +1,6 @@
 # Synthetic testing protocol
 
-**Version:** 1.1 · **Last Updated:** 2026-12-12 · 🌱 Living
+**Version:** 1.2 · **Last Updated:** 2026-12-12 · 🌱 Living
 **Evidence behind every rule:** [`docs/research/2026-10-synthetic-user-testing.md`](./research/2026-10-synthetic-user-testing.md) 🧊. Read its §1.2 (failure modes) before changing a rule here. Part 2 rests on [`docs/research/2026-12-synthetic-feedback-channel.md`](./research/2026-12-synthetic-feedback-channel.md) 🧊.
 **Scope (PM rulings, 2026-10-11):** three areas for the 1.2.0 launch: the first ten minutes (the consent screen is its opening panel), the product page, and a mock App Review. No external TestFlight cohort before launch, so calibration against real owners happens after launch (§5).
 **Where the runs are scheduled:** the Linear project *App Store 1.2.0 · the first public release*. This file is what a session reads to run a panel correctly; the project page says when.
@@ -313,17 +313,17 @@ How far a finding can be trusted:
 | W3 | Newly worried, no vet visit yet | "Is this serious?" | Panel 2, F10 |
 | O1 | Manager of a long illness (IBD, diabetes, kidney, skin) | A daily record for the vet | Real reviews (December brief §4.1) |
 | O2 | Medication and routine keeper, more than one carer | Doses, who fed, who gave what | Real reviews: a wish for several users |
-| O3 | Records and reminders seeker | Vaccine dates, appointments | A guess from the category [J] |
-| O4 | New puppy or kitten, or a healthy pet's journal | Weight, toilet training, milestones | A guess [J] |
-| O5 | Senior pet, quality of life | Good days and bad days | A guess [J] |
-| O6 | Three or more pets | One place for all of them | A guess [J] |
+| O3 | Records and reminders seeker | Vaccine dates, appointments | Shown by voice read 1: 21 reviews on 8 apps (`docs/owner-voice.md` §2.4) |
+| O4 | New puppy or kitten, or a healthy pet's journal | Weight, toilet training, milestones | Shown by voice read 1: 81 reviews on 15 apps |
+| O5 | Senior pet, quality of life | Good days and bad days | Shown by voice read 1: 43 reviews on 21 apps |
+| O6 | Three or more pets | One place for all of them | Shown by voice read 1: 48 reviews on 18 apps |
 | O7 | The switcher: left a notes app, a spreadsheet, or an app that held their data behind a paywall | Export, price, not losing the record | Real reviews |
 | S1 | Worst-case reader | Stress | — |
 | S2 | Privacy skeptic who declines AI | Stress | — |
 | S3 | Mis-arrival: tracks their own health, or owns a rabbit | Stress | Panel 2, F1 |
 | S4 | First open mid-incident at 2 a.m. | Stress | — |
 
-A segment marked as a guess stays a guess until the voice file shows it. Still not seated: simulated disability, simulated vets (Part 1 §2), and a reader aged 65+ except flagged as low fidelity.
+A segment marked as a guess stays a guess until the voice file shows it. Voice read 1 showed all four that v1.1 carried as guesses (O3 to O6; PM ruling 2026-12-12, [CUL-3164](https://linear.app/projectnyx/issue/CUL-3164)); "shown" means real owners state the situation in reviews, never how many owners are in it. Still not seated: simulated disability, simulated vets (Part 1 §2), and a reader aged 65+ except flagged as low fidelity.
 
 **The card.** The attributes (segment; species, and the pet's name as the stimulus prints it; what happened that made them look; what they used before; who else cares for the pet; how they read; their attitude to AI and to paying) and 3 to 5 lines paraphrased from the voice file for that segment. Beyond rule 2:
 
