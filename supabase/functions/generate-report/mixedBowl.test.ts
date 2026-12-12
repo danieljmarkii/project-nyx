@@ -655,7 +655,11 @@ Deno.test('CUL-3119 — no trial: an incomplete bowl of meal foods reaches appen
     /Unknown exposure: 1 mixed bowl held a food missing from the record, so what it carried is unknown and is not counted in the rows below: Jun 20, 2026, Zignature Rabbit \+ another food, mixed \(record incomplete\)\./,
   )
   assert.match(headlineOf(html), /1 mixed bowl on Jun 20, 2026 held a food missing from the record, so what it carried is unknown \(appendix C\)\./)
-  assert.match(plain(html), /Treats & table food\s*none recorded in this window · 1 mixed bowl with a food missing from the record on Jun 20, 2026/)
+  assert.match(plain(html), /1 unknown\s*Treats & table food\s*none recorded in this window · mixed bowl with a food missing from the record on Jun 20, 2026/)
+  // Cold read 2: appendix C's caption and empty row point at it, and so does page 1's diet line.
+  assert.match(appendixC(html), /0 treat or table-food feedings \(1 unknown exposure above\)/)
+  assert.match(appendixC(html), /No treats or table food are recorded in this window; the unknown exposure above is not counted as one\./)
+  assert.match(plain(html), /No treats or table food are recorded in this window\. 1 mixed bowl on Jun 20, 2026 held a food missing from the record, so what it carried is unknown \(appendix C\)\./)
 })
 
 Deno.test('CUL-3119 — no trial, no incomplete bowl: nothing new prints', () => {
@@ -711,6 +715,8 @@ Deno.test('CUL-3119 adversarial pass 1 (QUIET) — a short events pull makes eve
 Deno.test('CUL-3119 adversarial pass 2 (QUIET) — trial, a short events pull: the unknown tile is a floor', () => {
   const snap = { ...assembleReport(trialInput([...dailyTrial(), trialDietOnlyBowl()])), incompletePulls: ['events'] }
   assert.match(plain(renderReport(snap)), /≥1 unknown\s*Off-diet exposures/)
+  // Cold read 2: the caption under it says at least too.
+  assert.match(appendixC(renderReport(snap)), /No confirmed off-diet feeding is listed here \(at least 1 unknown exposure above\)/)
   const whole = assembleReport(trialInput([...dailyTrial(), trialDietOnlyBowl()]))
   assert.match(plain(renderReport(whole)), /[^≥]1 unknown\s*Off-diet exposures/, 'a whole pull stays exact')
 })
@@ -719,7 +725,9 @@ Deno.test('CUL-3119 adversarial pass 2 (QUIET) — no trial, a short events pull
   const bowl = mixMeal('2026-06-20', [part(RABBIT, 1)], { time: '18:00:00', status: 'incomplete' })
   const snap = { ...assembleReport({ ...trialInput([...dailyTrial(), bowl]), dietTrials: [] }), incompletePulls: ['events'] }
   const html = renderReport(snap)
-  assert.match(plain(html), /none recorded in this window · at least 1 mixed bowl with a food missing from the record/)
+  assert.match(plain(html), /≥1 unknown\s*Treats & table food\s*none recorded in this window · mixed bowl with a food missing from the record/)
+  assert.match(appendixC(html), /\(at least 1 unknown exposure above\)/)
+  assert.match(plain(html), /At least 1 mixed bowl on Jun 20, 2026 held a food missing from the record, so what it carried is unknown \(appendix C\)\./)
   assert.match(appendixC(html), /Unknown exposure: at least 1 mixed bowl held a food missing from the record/)
   assert.match(headlineOf(html), /At least 1 mixed bowl on Jun 20, 2026/)
 })
