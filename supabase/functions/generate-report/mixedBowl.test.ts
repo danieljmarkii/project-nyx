@@ -693,3 +693,15 @@ Deno.test('CUL-3119 — no trial: an incomplete bowl the heuristic already lists
   assert.equal(snap.provenance.unknownExposureBowls, undefined)
   assert.ok(!plain(renderReport(snap)).includes('Unknown exposure'))
 })
+
+Deno.test('CUL-3119 adversarial pass 1 (QUIET) — a short events pull makes every bowl count a floor, beside an off-diet count too', () => {
+  const events = [...dailyTrial(), plainMeal('2026-06-19', CHICKEN, '18:00:00'), trialDietOnlyBowl()]
+  const snap = { ...assembleReport(trialInput(events)), incompletePulls: ['events'] }
+  const span = plain(offDietInSpanClause(snap, '2026-06-18', '2026-06-24'))
+  assert.match(span, /At least 1 feeding in those days was off the trial diet/)
+  assert.match(span, /At least 1 mixed bowl in those days held a food missing from the record/)
+  const html = renderReport(snap)
+  assert.match(headlineOf(html), /At least 1 mixed bowl on Jun 20, 2026 held a food missing from the record/)
+  assert.match(plain(html), /At least 1 mixed bowl during the trial, on Jun 20, 2026, held a food missing from the record/, 'bottom line')
+  assert.match(plain(html), /At least 1 mixed bowl held a food missing from the record, so what it carried is unknown/, 'also during the trial')
+})

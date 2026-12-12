@@ -3621,7 +3621,7 @@ function headline(snap: ReportSnapshot): string {
             )}; a floor)${breachBit ? '.' : ' — see the diet section before reading the trial as a result.'}`
         : ''
     const medsBit = tb ? headlineMedicationBit(snap, tb) : ''
-    const unknownBowlBit = tb ? headlineUnknownBowls(tb) : ''
+    const unknownBowlBit = tb ? headlineUnknownBowls(snap, tb) : ''
     return `
   <div class="headline">${lead} &mdash; ${trialDayPhrase(tb, t.targetDurationDays)}${windowMovedBit}. ${
       primPhrase
@@ -3632,7 +3632,7 @@ function headline(snap: ReportSnapshot): string {
   const hasChronic = snap.safetyFlags.some((f) => f.kind === 'chronicity')
   const chronicBit = hasChronic ? ' Ongoing pattern — see the safety flags above.' : ''
   // CUL-3119 (QUIET): a bowl missing a food is an unknown exposure off a trial too.
-  const unknownBowlBit = unknownBowlClause(noTrialUnknownBowlDays(snap))
+  const unknownBowlBit = unknownBowlClause(noTrialUnknownBowlDays(snap), shortEventsPull(snap))
   return `
   <div class="headline">${
     primPhrase
@@ -3733,15 +3733,20 @@ export function unclassifiableSplit(t: NonNullable<ReportSnapshot['trial']>): {
  * is judged by everything the pet was exposed to, and a missing food is unknown whatever sits
  * beside it. Never counted off-diet: the record does not show a break, only that it cannot say.
  */
-export function headlineUnknownBowls(t: NonNullable<ReportSnapshot['trial']>): string {
-  return unknownBowlClause(unclassifiableSplit(t).bowls.map((b) => dayKeyOfIndex(b.dayIndex)))
+export function headlineUnknownBowls(snap: ReportSnapshot, t: NonNullable<ReportSnapshot['trial']>): string {
+  return unknownBowlClause(unclassifiableSplit(t).bowls.map((b) => dayKeyOfIndex(b.dayIndex)), shortEventsPull(snap))
+}
+
+/** Meals are events: a short events pull makes every bowl count a floor (adversarial pass 1). */
+function shortEventsPull(snap: ReportSnapshot): boolean {
+  return (snap.incompletePulls ?? []).includes('events')
 }
 
 /** The one wording, by day keys: the trial headline and the no-trial headline both use it. */
-function unknownBowlClause(dayKeys: readonly string[]): string {
+function unknownBowlClause(dayKeys: readonly string[], floor: boolean): string {
   const n = dayKeys.length
   if (n === 0) return ''
-  return ` <b>${num(n)} mixed bowl${n === 1 ? '' : 's'} ${dayListText(dayKeys)} held a food missing from the record</b>, so what ${
+  return ` <b>${floor ? 'At least ' : ''}${num(n)} mixed bowl${n === 1 ? '' : 's'} ${dayListText(dayKeys)} held a food missing from the record</b>, so what ${
     n === 1 ? 'it' : 'they'
   } carried is unknown (appendix&nbsp;C).`
 }
@@ -4565,7 +4570,7 @@ export function dietTrialSection(snap: ReportSnapshot): string {
   }
   if (unknownBowls.length > 0) {
     blind.push(
-      `${num(unknownBowls.length)} mixed bowl${unknownBowls.length === 1 ? '' : 's'} held a food missing from the record, so what ${
+      `${shortEventsPull(snap) ? 'At least ' : ''}${num(unknownBowls.length)} mixed bowl${unknownBowls.length === 1 ? '' : 's'} held a food missing from the record, so what ${
         unknownBowls.length === 1 ? 'it' : 'they'
       } carried is unknown; counted on neither side above (dated in appendix&nbsp;C).`,
     )
@@ -4771,7 +4776,7 @@ export function dietTrialSection(snap: ReportSnapshot): string {
   if (split.bowls.length > 0) {
     const n = split.bowls.length
     caveats.push(
-      `${num(n)} mixed bowl${n === 1 ? '' : 's'} ${countScope}, ${dayListText(
+      `${shortEventsPull(snap) ? 'At least ' : ''}${num(n)} mixed bowl${n === 1 ? '' : 's'} ${countScope}, ${dayListText(
         split.bowls.map((b) => dayKeyOfIndex(b.dayIndex)),
       )}, held a food missing from the record, so what ${n === 1 ? 'it' : 'they'} carried could not be checked against the trial (appendix&nbsp;C).`,
     )
@@ -5349,7 +5354,7 @@ export function offDietInSpanClause(snap: ReportSnapshot, start: string, end: st
       : ''
   const unknown =
     u > 0
-      ? ` <b>${n > 0 ? '' : floor}${num(u)} mixed bowl${u === 1 ? '' : 's'} in those days held a food missing from the record</b>, an unknown exposure (dated in appendix&nbsp;C).`
+      ? ` <b>${floor}${num(u)} mixed bowl${u === 1 ? '' : 's'} in those days held a food missing from the record</b>, an unknown exposure (dated in appendix&nbsp;C).`
       : ''
   return `${off}${unknown}`
 }
