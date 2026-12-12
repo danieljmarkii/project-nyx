@@ -3631,12 +3631,14 @@ function headline(snap: ReportSnapshot): string {
   }
   const hasChronic = snap.safetyFlags.some((f) => f.kind === 'chronicity')
   const chronicBit = hasChronic ? ' Ongoing pattern — see the safety flags above.' : ''
+  // CUL-3119 (QUIET): a bowl missing a food is an unknown exposure off a trial too.
+  const unknownBowlBit = unknownBowlClause(noTrialUnknownBowlDays(snap))
   return `
   <div class="headline">${
     primPhrase
       ? `Owner monitoring <b>${primPhrase}</b> over this window — no diet trial; symptom monitoring only.`
       : `${noneLogged} No diet trial; symptom monitoring only.`
-  }${chronicBit}</div>`
+  }${chronicBit}${unknownBowlBit}</div>`
 }
 
 /**
@@ -3732,12 +3734,21 @@ export function unclassifiableSplit(t: NonNullable<ReportSnapshot['trial']>): {
  * beside it. Never counted off-diet: the record does not show a break, only that it cannot say.
  */
 export function headlineUnknownBowls(t: NonNullable<ReportSnapshot['trial']>): string {
-  const { bowls } = unclassifiableSplit(t)
-  if (bowls.length === 0) return ''
-  const n = bowls.length
-  return ` <b>${num(n)} mixed bowl${n === 1 ? '' : 's'} ${dayListText(bowls.map((b) => dayKeyOfIndex(b.dayIndex)))} held a food missing from the record</b>, so what ${
+  return unknownBowlClause(unclassifiableSplit(t).bowls.map((b) => dayKeyOfIndex(b.dayIndex)))
+}
+
+/** The one wording, by day keys: the trial headline and the no-trial headline both use it. */
+function unknownBowlClause(dayKeys: readonly string[]): string {
+  const n = dayKeys.length
+  if (n === 0) return ''
+  return ` <b>${num(n)} mixed bowl${n === 1 ? '' : 's'} ${dayListText(dayKeys)} held a food missing from the record</b>, so what ${
     n === 1 ? 'it' : 'they'
   } carried is unknown (appendix&nbsp;C).`
+}
+
+/** CUL-3119 — the no-trial report's unknown-exposure bowls, by day (undated ones are in appendix C). */
+function noTrialUnknownBowlDays(snap: ReportSnapshot): string[] {
+  return (snap.provenance.unknownExposureBowls ?? []).map((b) => b.dayKey).filter((d): d is string => d !== null)
 }
 
 /**
@@ -4760,9 +4771,9 @@ export function dietTrialSection(snap: ReportSnapshot): string {
   if (split.bowls.length > 0) {
     const n = split.bowls.length
     caveats.push(
-      `${num(n)} mixed bowl${n === 1 ? '' : 's'} ${countScope} held a food missing from the record ${dayListText(
+      `${num(n)} mixed bowl${n === 1 ? '' : 's'} ${countScope}, ${dayListText(
         split.bowls.map((b) => dayKeyOfIndex(b.dayIndex)),
-      )}, so what ${n === 1 ? 'it' : 'they'} carried could not be checked against the trial (appendix&nbsp;C).`,
+      )}, held a food missing from the record, so what ${n === 1 ? 'it' : 'they'} carried could not be checked against the trial (appendix&nbsp;C).`,
     )
   }
   if (t.oralRoute.length > 0) {
@@ -7723,6 +7734,17 @@ function trialExposureTile(t: NonNullable<ReportSnapshot['trial']>): string {
   if (t.intakeNotDirectlyObserved) {
     return tile('Not countable', '', `Off-diet exposures<br/>food was free-fed &mdash; intake not directly observed`)
   }
+  // CUL-3119 (cold read): a scan stops here, so an unknown exposure is named on the tile.
+  const unknown = unclassifiableSplit(t).bowls
+  if (unknown.length > 0) {
+    return tile(
+      `${unknown.length}`,
+      '<small>&nbsp;unknown</small>',
+      `Off-diet exposures<br/>mixed bowl${unknown.length === 1 ? '' : 's'} with a food missing from the record ${dayListText(
+        unknown.map((b) => dayKeyOfIndex(b.dayIndex)),
+      )} &mdash; appendix&nbsp;C`,
+    )
+  }
   return tile('Not established', '', `Off-diet exposures<br/>no clean-elimination statement is made &mdash; see below`)
 }
 
@@ -7930,7 +7952,13 @@ function offDietTile(snap: ReportSnapshot): string {
     return tile(`${hf.count}`, `<small>&nbsp;feedings</small>`, `Table food<br/>on ${num(hf.days)} day${hf.days === 1 ? '' : 's'}`)
   }
   // Record-scoped (R2): a statement about what is in the log, not a claim that nothing was fed.
-  return tile('—', '', `Treats &amp; table food<br/>none recorded in this window`)
+  // CUL-3119 (cold read): the missing food in a bowl could have been either.
+  const unknown = noTrialUnknownBowlDays(snap)
+  const unknownBit =
+    unknown.length > 0
+      ? ` &middot; ${num(unknown.length)} mixed bowl${unknown.length === 1 ? '' : 's'} with a food missing from the record ${dayListText(unknown)}`
+      : ''
+  return tile('—', '', `Treats &amp; table food<br/>none recorded in this window${unknownBit}`)
 }
 
 function symptomTrend(snap: ReportSnapshot): string {
@@ -12245,7 +12273,9 @@ export function offDietAppendix(snap: ReportSnapshot): string {
         )} feedings logged ${h(
           fmtRange(snap.trial!.evidenceStartDate, snap.trial!.evidenceEndDate),
         )} matched the trial diet or a permitted food. This describes the record and is a floor, not a total.`
-      : 'No feeding in this window is listed here. See the diet-trial block on page&nbsp;1 before reading that as a clean elimination.'
+      : unknownBowls.length > 0
+        ? 'No confirmed off-diet feeding is listed here; the unknown exposure above is not counted as one. See the diet-trial block on page&nbsp;1 before reading that as a clean elimination.'
+        : 'No feeding in this window is listed here. See the diet-trial block on page&nbsp;1 before reading that as a clean elimination.'
     : hasTrial
       ? 'Nothing is listed here. This report has no allowed-food list for the trial, so no feeding has been checked against one &mdash; see the diet-trial block on page&nbsp;1.'
       : 'No treats or table food are recorded in this window.'
@@ -12275,8 +12305,11 @@ export function offDietAppendix(snap: ReportSnapshot): string {
       // follows the table: outside `trialDerived` these rows are the treat/human-food
       // heuristic, and calling them exposures is the caption-describes-the-wrong-set
       // defect §7 sent PR 7 to fix.
+      // CUL-3119 (cold read): beside the unknown-exposure line a bare "No exposure" contradicts it.
       trialDerived && conf.length === 0
-        ? 'No exposure is listed here'
+        ? unknownBowls.length > 0
+          ? `No confirmed off-diet feeding is listed here (${num(unknownBowls.length)} unknown exposure${unknownBowls.length === 1 ? '' : 's'} above)`
+          : 'No exposure is listed here'
         : hasTrial && conf.length === 0
           ? 'No feeding is listed here'
           : `${num(conf.length)} ${trialDerived ? 'off-diet exposure' : 'treat or table-food feeding'}${

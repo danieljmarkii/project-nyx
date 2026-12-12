@@ -608,9 +608,14 @@ Deno.test('CUL-3119 — trial: a bowl of the trial diet plus a missing food reac
   assert.match(headlineOf(html), /1 mixed bowl on Jun 20, 2026 held a food missing from the record, so what it carried is unknown \(appendix C\)\./)
   assert.match(
     p,
-    /1 mixed bowl in the trial days this report covers held a food missing from the record on Jun 20, 2026, so what it carried could not be checked against the trial \(appendix C\)\.|1 mixed bowl during the trial held a food missing from the record on Jun 20, 2026, so what it carried could not be checked against the trial \(appendix C\)\./,
+    /1 mixed bowl during the trial, on Jun 20, 2026, held a food missing from the record, so what it carried could not be checked against the trial \(appendix C\)\./,
     'the bottom line names the bowl',
   )
+  // The scan grid names it, and appendix C's caption never contradicts its own unknown line.
+  assert.match(p, /1 unknown\s*Off-diet exposures\s*mixed bowl with a food missing from the record on Jun 20, 2026 — appendix C/)
+  assert.match(appendixC(html), /No confirmed off-diet feeding is listed here \(1 unknown exposure above\)/)
+  assert.ok(!appendixC(html).includes('No exposure is listed here'))
+  assert.match(appendixC(html), /No confirmed off-diet feeding is listed here; the unknown exposure above is not counted as one\./)
   assert.match(p, /1 mixed bowl held a food missing from the record, so what it carried is unknown; counted on neither side above/)
   // The floor over a span: the last week, which holds Jun 20.
   assert.match(
@@ -632,7 +637,7 @@ Deno.test('CUL-3119 — trial: a nameless feeding and an incomplete bowl partiti
   assert.equal(snap.trial!.exposures.unclassifiable, 2)
   const p = plain(renderReport(snap))
   assert.match(p, /1 logged feeding [^.]*names no food, so it could not be checked against the trial\./)
-  assert.match(p, /1 mixed bowl [^.]*held a food missing from the record on Jun 20, 2026/)
+  assert.match(p, /1 mixed bowl [^.]*, on Jun 20, 2026, held a food missing from the record/)
   assert.match(p, /1 logged feeding named no food, so it is counted on neither side above\./)
 })
 
@@ -644,10 +649,13 @@ Deno.test('CUL-3119 — no trial: an incomplete bowl of meal foods reaches appen
   assert.equal(snap.trial, null)
   assert.ok(!snap.provenance.confounders.some((c) => c.eventId === bowl.id), 'not a treat or table-food row')
   assert.deepEqual(snap.provenance.unknownExposureBowls?.map((b) => b.eventId), [bowl.id], 'a whole meal bowl is not listed')
+  const html = renderReport(snap)
   assert.match(
-    appendixC(renderReport(snap)),
+    appendixC(html),
     /Unknown exposure: 1 mixed bowl held a food missing from the record, so what it carried is unknown and is not counted in the rows below: Jun 20, 2026, Zignature Rabbit \+ another food, mixed \(record incomplete\)\./,
   )
+  assert.match(headlineOf(html), /1 mixed bowl on Jun 20, 2026 held a food missing from the record, so what it carried is unknown \(appendix C\)\./)
+  assert.match(plain(html), /Treats & table food\s*none recorded in this window · 1 mixed bowl with a food missing from the record on Jun 20, 2026/)
 })
 
 Deno.test('CUL-3119 — no trial, no incomplete bowl: nothing new prints', () => {
