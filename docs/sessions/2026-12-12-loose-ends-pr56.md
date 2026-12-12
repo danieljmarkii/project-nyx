@@ -40,7 +40,10 @@ The PM typed "Go" on a brief recommending B (Dr. Chen's call). B is loud on ever
   - the tile said "Not established"
   - the bottom line's date read as the date the record went missing
 
-  All three were fixed in this PR. Its other blocker, appendix B and E printing the bowl as "~100%" trial diet with a soy‑only protein cell, is older than this diff and was filed as a finding.
+  All three were fixed in this PR. Its other blocker, appendix B and E printing the bowl as "~100%" trial diet with a soy‑only protein cell, is older than this diff and was filed as [CUL-3169](https://linear.app/projectnyx/issue/CUL-3169).
+- **Cold reads 2 and 3:**
+  - Read 2 found the short‑pull appendix C caption still said "1". It also found three no‑trial gaps: a "—" tile, no pointer in appendix C, and nothing in page 1's diet line. All four were fixed.
+  - Read 3 passed the trial reports. Its one blocker, the no‑trial "0 treat or table‑food feedings" caption with no floor under a short pull, is main's own count. It was filed as [CUL-3172](https://linear.app/projectnyx/issue/CUL-3172).
 
 ## Teach
 
