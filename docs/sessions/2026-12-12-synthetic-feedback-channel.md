@@ -27,7 +27,7 @@ The request reads as a new idea; the repo had half of it. The October brief (`do
 
 The brief is `docs/research/2026-12-synthetic-feedback-channel.md`.
 
-- **Simulated liking is a coin flip.** Across 78 real preference tasks simulated users matched the real favourite 53% of the time, and richer personas did not help (Kuric 2026). Simulated "would you buy" runs high and flat: 98% called a deal good where 51% would subscribe (Zhu 2026).
+- **Simulated liking is a coin flip.** Across 78 real preference tasks simulated users matched the real favourite 53% of the time, and richer personas did not help (Kuric 2026). Stated and done come apart even inside a simulation: about 98% of simulated owners called an offer a good deal and about 51% said they would subscribe, in a study with no human comparison (Zhu 2026).
 - **Simulated requests keep the obvious and lose the tail.** The best model in one benchmark covered under half of what real people raised; another study saw fifty real labels collapse to a dozen (ConsumerSimBench 2026; NN/g 2026).
 - **What helps is real text at both ends.** Seats built on real reviews reached a 0.60 correlation with held-out reviews (Choi 2026); the more of a persona the model writes itself, the more biased the result (Li 2025).
 - **Measured here:** a `general-purpose` subagent carries the whole manual and both safety invariants, so it cannot play a first-time owner; an `omitClaudeMd` agent does not. The review feed answers from this container (50 reviews a page, ten pages). The real app builds and photographs here: 68 screens at 390 points, none unsettled, which supersedes the October brief's §2.5 for layout.
