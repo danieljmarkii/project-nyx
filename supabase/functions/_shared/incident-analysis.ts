@@ -1258,12 +1258,13 @@ export function rescueRank(rescue: Pick<RescueRead, 'recommendation' | 'tier'>):
 // words are a template over both. Before the hold, a run that failed at those steps wrote
 // the record-only rescue, which kept the stored finding; the hold must not take it off.
 export function rescueOverStoredCall<TFlag extends string>(
-  descriptor: Pick<IncidentDescriptor<IncidentAnalysisBase, TFlag>, 'presentFlagsFromStructured'>,
+  descriptor: Pick<IncidentDescriptor<IncidentAnalysisBase, TFlag>, 'presentFlagsFromStructured' | 'appearsToShowSubject'>,
   copy: IncidentCopy<TFlag>,
   rescue: RescueRead<TFlag>,
   storedRow: StoredRow,
-  // heldBeforeRow: the rescue is step 6-hold's, not the write loop's. Required (C-37).
-  params: { petName: string; hasPhoto: boolean; heldBeforeRow: boolean },
+  // heldBeforeRow: the rescue is step 6-hold's, not the write loop's. currentPhotoSetKey: the
+  // photos the event has now, which a stored model call must have read (CUL-3122). Required (C-37).
+  params: { petName: string; hasPhoto: boolean; heldBeforeRow: boolean; currentPhotoSetKey: string | null },
 ): RescueRead<TFlag> {
   if (rescue.visual_flags.length > 0 && !params.heldBeforeRow) return rescue
   if (rescue.visual_flags.length === 0 && rescue.contextual_flags.length === 0) return rescue
@@ -1298,12 +1299,43 @@ export function rescueOverStoredCall<TFlag extends string>(
       modelReadText: null,
       photoUnreadable: false,
       hasPhoto: params.hasPhoto,
-      // This run's photo call (CUL-3110), or a stored call with no flag behind it, which was the
-      // model's own: either way the photo finding still leads.
+      // This run's photo call (CUL-3110), or the stored call the model made itself (CUL-3122):
+      // either way the photo finding still leads.
       modelEscalated: rescue.modelEscalated === true
-        || (!storedRow.edited_at && storedContextual.length === 0 && visualFlags.length === 0 && storedRow.recommendation === 'worth_a_call'),
+        || storedModelEscalated(descriptor, storedRow, { visualFlags, storedContextual, currentPhotoSetKey: params.currentPhotoSetKey }),
     }),
   }
+}
+
+// The stored call was the model's own, on a photo of the subject (CUL-3122). Writers that read
+// no photo (the floor-only writer, the cap branch, a record-only rescue over a stored call)
+// rebuild the words from the row, and must keep "in this photo" leading when the photo made
+// the call. The flag count cannot answer that once the row also holds a record flag, so the
+// row's own payload does: the model said worth_a_call on a photo it says shows the subject,
+// for an unedited row whose read is of the photos the event has now. The flag-count rule stays
+// beside it (a call with no flag behind it was the model's own), so this only ever adds the
+// photo's lead, never takes it away.
+export function storedModelEscalated<TFlag extends string>(
+  descriptor: Pick<IncidentDescriptor<IncidentAnalysisBase, TFlag>, 'appearsToShowSubject'>,
+  row: (StoredRow & { photo_set_key?: unknown }) | null,
+  // Required (C-37): a read of a photo since replaced must not lead with "this photo".
+  params: { visualFlags: readonly string[]; storedContextual: readonly string[]; currentPhotoSetKey: string | null },
+): boolean {
+  if (!row || row.edited_at || row.recommendation !== 'worth_a_call') return false
+  if (params.storedContextual.length === 0 && params.visualFlags.length === 0) return true
+  const payload = row.ai_raw_payload
+  if (!payload || typeof payload !== 'object') return false
+  if ((payload as Record<string, unknown>).recommendation !== 'worth_a_call') return false
+  // Of the photos the event has now. A read's own key decides when it names a set. A key
+  // written as null is a partial read, which an escalation never collapses (shouldCollapse-
+  // PartialRead), so the live writer led with its call: here, too, it falls back to the row's
+  // stamp rather than refusing, as a payload with no key does (adversarial pass 1).
+  const readKey = (payload as Record<string, unknown>)[READ_PHOTO_SET_KEY]
+  const current = params.currentPhotoSetKey !== null && (typeof readKey === 'string'
+    ? readKey === params.currentPhotoSetKey
+    : row.photo_set_key === params.currentPhotoSetKey)
+  if (!current) return false
+  return descriptor.appearsToShowSubject(payload as IncidentAnalysisBase) === true
 }
 
 // The stored row holds a read that finished (CUL-2815): a call, whatever its status (CUL-2811,
@@ -2035,8 +2067,8 @@ export async function writeFloorOverStoredRead<TAnalysis extends IncidentAnalysi
         modelReadText: null,
         photoUnreadable: false,
         hasPhoto: true,
-        // A stored call with no flag behind it was the model's own: the photo finding still leads.
-        modelEscalated: !existing.edited_at && storedContextual.length === 0 && visualFlags.length === 0 && existing.recommendation === 'worth_a_call',
+        // A stored call the model made itself (CUL-3122): the photo finding still leads.
+        modelEscalated: storedModelEscalated(descriptor, existing, { visualFlags, storedContextual, currentPhotoSetKey: p.stamps.photoSetKey }),
       }),
       visual_flags: visualFlags,
       contextual_flags: contextual,
@@ -2527,8 +2559,8 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
             modelReadText: null,
             photoUnreadable: false,
             hasPhoto,
-            // A stored call with no flag behind it was the model's own: the photo finding still leads.
-            modelEscalated: !!row && !row.edited_at && kept.storedContextual.length === 0 && kept.visualFlags.length === 0 && row.recommendation === 'worth_a_call',
+            // A stored call the model made itself (CUL-3122): the photo finding still leads.
+            modelEscalated: storedModelEscalated(descriptor, row, { visualFlags: kept.visualFlags, storedContextual: kept.storedContextual, currentPhotoSetKey: stamps.photoSetKey }),
           })
           // A capped run read no photo, so it never carries leave to wait (CUL-1611: a settled read).
           const readFields: AnalysisReadFields<TFlag> = withMayWait(tieredReadFields({
@@ -3062,7 +3094,7 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       // stored calm row, so it would drop "in this photo" (adversarial pass 2).
       const rescueIsRecordOnly = !(computedRead && isEscalationVerdict(computedRead.recommendation))
       const rescueForRow = rescueRead && latestStoredRow && (latestRank !== TIER_RANK.quiet || (rescueIsRecordOnly && holdsFinishedRead(latest, latestReadIsCurrent)))
-        ? rescueOverStoredCall(descriptor, copyForFailure, rescueRead, latestStoredRow, { petName: petNameForFailure, hasPhoto: hasPhotoForFailure, heldBeforeRow: computedReadIsHeld })
+        ? rescueOverStoredCall(descriptor, copyForFailure, rescueRead, latestStoredRow, { petName: petNameForFailure, hasPhoto: hasPhotoForFailure, heldBeforeRow: computedReadIsHeld, currentPhotoSetKey: stampsForFailure?.photoSetKey ?? null })
         : rescueRead
       const failureWrite = buildFailureWrite({
         existing: latest,

@@ -98,6 +98,8 @@ interface World {
   eventCreatedAt?: string | null
   // The request says the owner tapped for this photo (owner_tap).
   ownerTap?: unknown
+  // The request's mode: 'floor' is EN-4's floor-only run (needs floorKey and its flag on).
+  mode?: 'floor'
   // The uid auth.getUser() verifies from the JWT (default: the pet's owner).
   callerUid?: string
   // Photo downloads from Storage (a declined owner's photo is never fetched).
@@ -405,7 +407,11 @@ async function run(w: World): Promise<{ status: number; body: Row }> {
   const req = new Request('http://local/analyze', {
     method: 'POST',
     headers: { Authorization: 'Bearer test' },
-    body: JSON.stringify(w.ownerTap === undefined ? { event_id: 'evt-1' } : { event_id: 'evt-1', owner_tap: w.ownerTap }),
+    body: JSON.stringify({
+      event_id: 'evt-1',
+      ...(w.ownerTap === undefined ? {} : { owner_tap: w.ownerTap }),
+      ...(w.mode === undefined ? {} : { mode: w.mode }),
+    }),
   })
   const quiet = { error: console.error, warn: console.warn, info: console.info }
   console.error = () => {}
@@ -2806,3 +2812,61 @@ Deno.test('pipeline CUL-3110 — a photo that is not the subject never earns "in
   await run(w)
   assertStrictEquals(String(w.row?.read_text).startsWith('PHOTO_CTX:'), false)
 })
+
+// ── CUL-3122: writers that read no photo keep the stored model call's "in this photo" ─────
+// CUL-3110 carried the LIVE read's own call. A run that reads no photo (floor-only, capped, a
+// record-only rescue after a failed read) rebuilds the words from the stored row, and read
+// "the model escalated" off the flag count, which says no once the row holds a record flag.
+// The row's own payload now answers it.
+
+// The model's own call beside a record flag, stored as a finished read of the current photo.
+const STORED_MODEL_CALL = {
+  recommendation: 'worth_a_call', tier: 'call_today', status: 'completed', read_text: 'PHOTO_CTX:Mochi:stored_flag:', edited_at: null,
+  blood_col: 'no', colour: 'yellow', visual_flags: [], contextual_flags: ['stored_flag'], photo_set_key: CURRENT_SET,
+  ai_raw_payload: { ...MODEL_ONLY, [READ_PHOTO_SET_KEY]: CURRENT_SET },
+}
+const PHOTO_LEAD = 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:'
+// One run per writer that reads no photo. Each would read the photo if it could: the model throws.
+const NO_PHOTO_WRITERS: Array<[string, Partial<World>]> = [
+  ['floor-only', { mode: 'floor', floorKey: true, appConfig: EN3_AND_FLOOR, contextFlags: ['ctx_flag'], minTier: 'call_now', photoFindingCopy: true }],
+  ['cap', { dayCount: 11, appConfig: EN3_FOR_OWNER, contextFlags: ['ctx_flag'], photoFindingCopy: true }],
+  ['record-only rescue', { appConfig: EN3_FOR_OWNER, contextFlags: ['ctx_flag'], minTier: 'call_now', photoFindingCopy: true }],
+]
+
+for (const [writer, config] of NO_PHOTO_WRITERS) {
+  Deno.test(`pipeline CUL-3122 — ${writer}: a stored model call beside a record flag keeps "in this photo"`, async () => {
+    const w = makeWorld({ row: { ...STORED_MODEL_CALL }, ...config, vision: overloaded })
+    await run(w)
+    assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+    assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+    assertStrictEquals(w.row?.read_text, PHOTO_LEAD)
+    if (writer !== 'record-only rescue') assertStrictEquals(w.visionCalls, 0)
+  })
+
+  Deno.test(`pipeline CUL-3122 — ${writer}: a partial read's own call keeps "in this photo" too (adversarial pass 1)`, async () => {
+    // A read that did not cover every photo stores its key as null; an escalation is never
+    // collapsed, so the live writer led with the photo. The rewrite must not take it off.
+    for (const payload of [{ ...MODEL_ONLY, [READ_PHOTO_SET_KEY]: null }, { ...MODEL_ONLY }]) {
+      const w = makeWorld({ row: { ...STORED_MODEL_CALL, ai_raw_payload: payload }, ...config, vision: overloaded })
+      await run(w)
+      assertStrictEquals(w.row?.read_text, PHOTO_LEAD)
+    }
+  })
+
+  Deno.test(`pipeline CUL-3122 — ${writer}: no "in this photo" from a replaced photo, a photo of something else, or an edited row`, async () => {
+    const rows: Array<[string, Row]> = [
+      ['replaced photo', { ...STORED_MODEL_CALL, ai_raw_payload: { ...MODEL_ONLY, [READ_PHOTO_SET_KEY]: 'a-photo-since-replaced' } }],
+      ['not the subject', { ...STORED_MODEL_CALL, ai_raw_payload: { ...MODEL_ONLY, appears: false, [READ_PHOTO_SET_KEY]: CURRENT_SET } }],
+      ['model did not call', { ...STORED_MODEL_CALL, ai_raw_payload: { ...MODEL_ONLY, recommendation: 'monitor', [READ_PHOTO_SET_KEY]: CURRENT_SET } }],
+      ['owner edited', { ...STORED_MODEL_CALL, edited_at: EDITED_AT }],
+      ['partial read of a replaced photo', { ...STORED_MODEL_CALL, photo_set_key: 'a-photo-since-replaced', ai_raw_payload: { ...MODEL_ONLY, [READ_PHOTO_SET_KEY]: null } }],
+    ]
+    for (const [label, row] of rows) {
+      const w = makeWorld({ row: { ...row }, ...config, vision: overloaded })
+      await run(w)
+      // The call itself stands; only the photo's reason is withheld.
+      assertStrictEquals(w.row?.recommendation, 'worth_a_call', label)
+      assertStrictEquals(String(w.row?.read_text).startsWith('PHOTO_CTX:'), false, label)
+    }
+  })
+}
