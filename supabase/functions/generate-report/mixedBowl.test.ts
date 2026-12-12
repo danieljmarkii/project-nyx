@@ -675,3 +675,13 @@ Deno.test('CUL-3119 instance 3 — an incomplete bowl whose visible off-diet foo
     /ingredients not read for 1 on Jun 20, 2026; the bowl on Jun 20, 2026 also held a food missing from the record/,
   )
 })
+
+Deno.test('CUL-3119 — no trial: an incomplete bowl the heuristic already lists is a row, never also an unknown exposure', () => {
+  const CHEW = { foodItemId: 'f-chew', brand: 'Acme', productName: 'Beef Chew', proteins: ['beef'] }
+  const bowl = mixMeal('2026-06-20', [{ ...part(RABBIT, 0.5) }, { ...part(CHEW, 0.5), foodType: 'treat' }], { time: '18:00:00', status: 'incomplete' })
+  const input = { ...trialInput([...dailyTrial(), bowl]), dietTrials: [] }
+  const snap = assembleReport(input)
+  assert.ok(snap.provenance.confounders.some((c) => c.eventId === bowl.id), 'the treat lists the bowl')
+  assert.equal(snap.provenance.unknownExposureBowls, undefined)
+  assert.ok(!plain(renderReport(snap)).includes('Unknown exposure'))
+})
