@@ -7632,7 +7632,7 @@ function trialTiles(snap: ReportSnapshot): string[] {
   // They are adjacent here so a vet can tell them apart in the 60-second scan, and
   // they never share a denominator: coverage counts DAYS WITH MEALS, exposure counts
   // ALL FEEDINGS, and a treat-only day is in one and not the other.
-  tiles.push(snap.trial ? trialExposureTile(snap.trial) : coverageTile(ag))
+  tiles.push(snap.trial ? trialExposureTile(snap, snap.trial) : coverageTile(ag))
   tiles.push(weightTile(snap))
   return tiles
 }
@@ -7658,7 +7658,7 @@ function recentNotFullyEatenRun(mc: { ratedMeals: number; recentNotFullyEatenRun
  * NOT computed a reason the sentence is false (a refused trial diet, an off-list
  * free-choice bowl, an oral-route exposure, a feeding naming no food).
  */
-function trialExposureTile(t: NonNullable<ReportSnapshot['trial']>): string {
+function trialExposureTile(snap: ReportSnapshot, t: NonNullable<ReportSnapshot['trial']>): string {
   if (t.allowedSetUnavailable) {
     return tile('—', '', `Off-diet exposures<br/>no allowed list recorded for this trial`)
   }
@@ -7742,8 +7742,9 @@ function trialExposureTile(t: NonNullable<ReportSnapshot['trial']>): string {
   // CUL-3119 (cold read): a scan stops here, so an unknown exposure is named on the tile.
   const unknown = unclassifiableSplit(t).bowls
   if (unknown.length > 0) {
+    // Adversarial pass 2 (QUIET): a short events pull makes it a floor here too, as on the headline.
     return tile(
-      `${unknown.length}`,
+      `${shortEventsPull(snap) ? '≥' : ''}${unknown.length}`,
       '<small>&nbsp;unknown</small>',
       `Off-diet exposures<br/>mixed bowl${unknown.length === 1 ? '' : 's'} with a food missing from the record ${dayListText(
         unknown.map((b) => dayKeyOfIndex(b.dayIndex)),
@@ -7961,7 +7962,7 @@ function offDietTile(snap: ReportSnapshot): string {
   const unknown = noTrialUnknownBowlDays(snap)
   const unknownBit =
     unknown.length > 0
-      ? ` &middot; ${num(unknown.length)} mixed bowl${unknown.length === 1 ? '' : 's'} with a food missing from the record ${dayListText(unknown)}`
+      ? ` &middot; ${shortEventsPull(snap) ? 'at least ' : ''}${num(unknown.length)} mixed bowl${unknown.length === 1 ? '' : 's'} with a food missing from the record ${dayListText(unknown)}`
       : ''
   return tile('—', '', `Treats &amp; table food<br/>none recorded in this window${unknownBit}`)
 }
@@ -12181,7 +12182,7 @@ export function offDietAppendix(snap: ReportSnapshot): string {
   )
   const unknownBowlBit =
     unknownBowls.length > 0
-      ? `<p class="note"><b>Unknown exposure${unknownBowls.length === 1 ? '' : 's'}:</b> ${num(unknownBowls.length)} mixed bowl${
+      ? `<p class="note"><b>Unknown exposure${unknownBowls.length === 1 ? '' : 's'}:</b> ${shortEventsPull(snap) ? 'at least ' : ''}${num(unknownBowls.length)} mixed bowl${
           unknownBowls.length === 1 ? '' : 's'
         } held a food missing from the record, so what ${unknownBowls.length === 1 ? 'it' : 'they'} carried is unknown and ${
           unknownBowls.length === 1 ? 'is' : 'are'
