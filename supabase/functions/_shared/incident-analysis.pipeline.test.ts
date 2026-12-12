@@ -2843,12 +2843,23 @@ for (const [writer, config] of NO_PHOTO_WRITERS) {
     if (writer !== 'record-only rescue') assertStrictEquals(w.visionCalls, 0)
   })
 
+  Deno.test(`pipeline CUL-3122 — ${writer}: a partial read's own call keeps "in this photo" too (adversarial pass 1)`, async () => {
+    // A read that did not cover every photo stores its key as null; an escalation is never
+    // collapsed, so the live writer led with the photo. The rewrite must not take it off.
+    for (const payload of [{ ...MODEL_ONLY, [READ_PHOTO_SET_KEY]: null }, { ...MODEL_ONLY }]) {
+      const w = makeWorld({ row: { ...STORED_MODEL_CALL, ai_raw_payload: payload }, ...config, vision: overloaded })
+      await run(w)
+      assertStrictEquals(w.row?.read_text, PHOTO_LEAD)
+    }
+  })
+
   Deno.test(`pipeline CUL-3122 — ${writer}: no "in this photo" from a replaced photo, a photo of something else, or an edited row`, async () => {
     const rows: Array<[string, Row]> = [
       ['replaced photo', { ...STORED_MODEL_CALL, ai_raw_payload: { ...MODEL_ONLY, [READ_PHOTO_SET_KEY]: 'a-photo-since-replaced' } }],
       ['not the subject', { ...STORED_MODEL_CALL, ai_raw_payload: { ...MODEL_ONLY, appears: false, [READ_PHOTO_SET_KEY]: CURRENT_SET } }],
       ['model did not call', { ...STORED_MODEL_CALL, ai_raw_payload: { ...MODEL_ONLY, recommendation: 'monitor', [READ_PHOTO_SET_KEY]: CURRENT_SET } }],
       ['owner edited', { ...STORED_MODEL_CALL, edited_at: EDITED_AT }],
+      ['partial read of a replaced photo', { ...STORED_MODEL_CALL, photo_set_key: 'a-photo-since-replaced', ai_raw_payload: { ...MODEL_ONLY, [READ_PHOTO_SET_KEY]: null } }],
     ]
     for (const [label, row] of rows) {
       const w = makeWorld({ row: { ...row }, ...config, vision: overloaded })

@@ -1317,7 +1317,7 @@ export function rescueOverStoredCall<TFlag extends string>(
 // photo's lead, never takes it away.
 export function storedModelEscalated<TFlag extends string>(
   descriptor: Pick<IncidentDescriptor<IncidentAnalysisBase, TFlag>, 'appearsToShowSubject'>,
-  row: StoredRow | null,
+  row: (StoredRow & { photo_set_key?: unknown }) | null,
   // Required (C-37): a read of a photo since replaced must not lead with "this photo".
   params: { visualFlags: readonly string[]; storedContextual: readonly string[]; currentPhotoSetKey: string | null },
 ): boolean {
@@ -1326,7 +1326,15 @@ export function storedModelEscalated<TFlag extends string>(
   const payload = row.ai_raw_payload
   if (!payload || typeof payload !== 'object') return false
   if ((payload as Record<string, unknown>).recommendation !== 'worth_a_call') return false
-  if (!completedReadIsCurrentFor(row, params.currentPhotoSetKey)) return false
+  // Of the photos the event has now. A read's own key decides when it names a set. A key
+  // written as null is a partial read, which an escalation never collapses (shouldCollapse-
+  // PartialRead), so the live writer led with its call: here, too, it falls back to the row's
+  // stamp rather than refusing, as a payload with no key does (adversarial pass 1).
+  const readKey = (payload as Record<string, unknown>)[READ_PHOTO_SET_KEY]
+  const current = params.currentPhotoSetKey !== null && (typeof readKey === 'string'
+    ? readKey === params.currentPhotoSetKey
+    : row.photo_set_key === params.currentPhotoSetKey)
+  if (!current) return false
   return descriptor.appearsToShowSubject(payload as IncidentAnalysisBase) === true
 }
 
