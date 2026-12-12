@@ -298,6 +298,8 @@ How far a finding can be trusted:
 | `/panel week` | 8 seats × 3 runs from the store page to day 7 on the real app, wedge and off-wedge, then two verifiers | Before a release, or to ask which kinds of owner the app does not serve | 26 |
 | `/panel score` | No simulation. Match real feedback to the ledger (§10) | Two weeks after a release, then monthly while reviews arrive | none |
 
+`/panel week` is where Part 1's T4 lives from v1.1 on: the launch gate's first week panel runs once, as a `week` round with the off-wedge seats added, never as two rounds. T1 to T3 keep their Part 1 designs.
+
 ## 8. Seats
 
 **The voice file.** `docs/owner-voice.md` (living; the first `/panel voice` run creates it from `docs/research/2026-12-competitive-evidence.md` §4.1 and a full read of the feed) holds what real owners have said, coded: one row per want, complaint or praise, with the kind of owner, the reviews behind it as N of M read, the apps and the date range, and one paraphrased line. Raw reviews stay out of the repo (rule 2).
