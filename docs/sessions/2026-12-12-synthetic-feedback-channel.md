@@ -4,7 +4,7 @@
 **One thing:** P4 L2 — A leading indicator earns trust only once its predictions are written down and scored against the real thing: the panel ledger · check: pending
 **One thing (re-ask):** P4 L2 (2026-12-11, the kill criterion that ships with the feature) · check: pending, asked again in this session's close
 
-A DISCOVERY session on [CUL-3163](https://linear.app/projectnyx/issue/CUL-3163), filed and claimed this session. Outcome: shipped via #PRNUM, held for the PM. No app code, no schema, no deploy, no database write.
+A DISCOVERY session on [CUL-3163](https://linear.app/projectnyx/issue/CUL-3163), filed and claimed this session. Outcome: shipped via #1742, held for the PM. No app code, no schema, no deploy, no database write.
 
 ## What the PM asked for
 
@@ -18,7 +18,7 @@ The request reads as a new idea; the repo had half of it. The October brief (`do
 
 - Four research lanes on what changed since October and on the three new asks (liking, requests, behaviour over time): sixteen sources, thirteen fetched and read, three known from search excerpts, each marked in the brief.
 - A re-read of both run panels for what went wrong with the method.
-- Three probes of what a subagent already knows before it is told anything.
+- Four probes of what a subagent already knows before it is told anything, the last on the new `panel-seat` type.
 - A probe of the public App Store review feed from this container.
 - A full run of `scripts/web-capture`: signal step, web build, capture.
 - One dry run of one seat on six real captures, on a stand-in agent.
@@ -44,7 +44,7 @@ The brief is `docs/research/2026-12-synthetic-feedback-channel.md`.
 ## Not done, said plainly
 
 - **No panel of record ran.** A round needs pre-registration and the PM's pick of target and spend.
-- **`panel-seat` was never exercised.** Agent types load when a session starts; both launches returned "not found". Its isolation is shown only by proxy on `pm-feature-review`. The first round in a fresh session probes it first.
+- **`panel-seat` has been probed, not yet used in a round.** The agent type loaded only after the worker restarted. The probe shows no manual, no skill list, no persona and no safety principle; it does see three memory note titles and the repository's name. The one dry run of a seat ran earlier, on an `Explore` stand-in.
 - **`docs/owner-voice.md` and `docs/panel-ledger.md` do not exist yet.** The first `/panel voice` run and the first v1.1 round create them.
 - Three sources (SSR, Verbalized Sampling, Mixed Subjects) were read as search excerpts only; the Synthetic Data Standard's definitions sit behind a form and were not read.
 

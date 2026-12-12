@@ -100,17 +100,18 @@ Both produced verified, cheap fixes before code or listing was locked. Both met 
 
 ### 3.3 A default subagent is not naive [M]
 
-Three probes, 2026-12-12, each asked to answer from its context alone with no tool call:
+Four probes, 2026-12-12, each asked to answer from its context alone with no tool call:
 
 | Agent type | Sees the manual (`CLAUDE.md`)? | Sees the skill list? | Other |
 |---|---|---|---|
 | `general-purpose` | **Yes, in full.** It quoted the brand principle and the n=1 invariant word for word and named Jordan, Sam and Dr. Chen | yes | the memory index |
 | `Explore` | No | Yes: it named Jordan and Sam and "the n=1 escalate-but-never-reassure asymmetry" from skill descriptions | the memory index |
 | `pm-feature-review` (`omitClaudeMd: true`, tools Read, Grep, Glob) | **No** | **No** | the memory index (a few one-line titles), the working directory |
+| `panel-seat` (`omitClaudeMd: true`, tool Read; added this session) | **No** | **No** | the memory index (three one-line titles), the working directory. No persona, no safety principle, no name or email |
 
 The panel records say each participant "saw only its card and the rendered frames" and do not name the agent type. If a general-purpose agent was used, every participant also carried the product's principles and both safety invariants, which makes correct teach-back answers even weaker evidence than the records say. It does not weaken the misreadings found: those survived a reader who knew too much. [J] A seat needs an agent type that omits the manual and has no search tool.
 
-The `panel-seat` agent this session added is built to that shape (`omitClaudeMd: true`, the Read tool only), but it could not be probed here: agent types load when a session starts, and both launches returned "Agent type 'panel-seat' not found" [M]. Its isolation is so far shown only by proxy, on `pm-feature-review`, which has the same switch. The first round in a fresh session probes it before any run.
+The `panel-seat` agent this session added is built to that shape. A new agent type loads only when a session starts: two launches in the session that wrote it returned "Agent type 'panel-seat' not found", and it became available after the session's worker restarted, when the fourth probe ran [M]. One leak remains. Every agent in a session is handed the index of the session's memory notes, and its three titles here name the brand ("Culprit"), a "PM" and "the Signal". A seat therefore knows a little product vocabulary before it sees a screen, and the repository's name from its working directory. A round states that, and a teach-back that turns on the app's name or on those words is discounted.
 
 ### 3.4 The real app can be photographed here [M]
 
