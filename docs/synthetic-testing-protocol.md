@@ -1,9 +1,10 @@
 # Synthetic testing protocol
 
-**Version:** 1.0 · **Last Updated:** 2026-10-11 · 🌱 Living
-**Evidence behind every rule:** [`docs/research/2026-10-synthetic-user-testing.md`](./research/2026-10-synthetic-user-testing.md) 🧊. Read its §1.2 (failure modes) before changing a rule here.
+**Version:** 1.1 · **Last Updated:** 2026-12-12 · 🌱 Living
+**Evidence behind every rule:** [`docs/research/2026-10-synthetic-user-testing.md`](./research/2026-10-synthetic-user-testing.md) 🧊. Read its §1.2 (failure modes) before changing a rule here. Part 2 rests on [`docs/research/2026-12-synthetic-feedback-channel.md`](./research/2026-12-synthetic-feedback-channel.md) 🧊.
 **Scope (PM rulings, 2026-10-11):** three areas for the 1.2.0 launch: the first ten minutes (the consent screen is its opening panel), the product page, and a mock App Review. No external TestFlight cohort before launch, so calibration against real owners happens after launch (§5).
 **Where the runs are scheduled:** the Linear project *App Store 1.2.0 · the first public release*. This file is what a session reads to run a panel correctly; the project page says when.
+**Two parts.** Part 1 (§1 to §5) is the launch program. Part 2 (§6 to §11, v1.1, [CUL-3163](https://linear.app/projectnyx/issue/CUL-3163)) is the standing channel that `/panel` runs on any feature or on the whole first week.
 
 ---
 
@@ -25,6 +26,7 @@ So every test below has an asymmetric decision rule: a synthetic finding can tri
    - A *naive participant* sees only the stimulus folder, a persona card and a scenario: no repo, no specs, no rulings, no Linear.
    - An *expert verifier* sees the pixels, the code and the spec, and tries to refute each finding. Verdicts: CONFIRMED, PLAUSIBLE, REFUTED, or STIMULUS_ARTIFACT.
    - This is the opposite of today's persona interviews, where the lens reads the code.
+   - A participant runs as a `panel-seat` agent, never a `general-purpose` one, which carries this repo's whole manual with both safety invariants (measured 2026-12-12; the December brief §3.3).
 2. **Ground each persona card** with:
    - the situation and the stakes;
    - the words they know and don't know;
@@ -33,6 +35,7 @@ So every test below has an asymmetric decision rule: a synthetic finding can tri
    - device habits;
    - 3–5 real owner quotes, paraphrased from public sources. The vet diet-trial handouts already quoted in `docs/research/2026-07-diet-trial-competitive-landscape.md` are one source (CAVD's "Don't panic! If you make a mistake…"); competitor app reviews and owner forum posts are others.
    - **Keep raw quotes out of the repo, which is public** ([CUL-1491](https://linear.app/projectnyx/issue/CUL-1491)) [J].
+   - **A card carries the persona's situation, words and habits, never an opinion about the app under test** (panel 1's P7 card said she'd say yes "if the app seems to want it", and two runs echoed it), **and none of the words the answer key scores** (three of panel 2's cards primed the reading they then produced).
 3. **Reveal screens in sequence, with a carried diary.** The participant sees one screen at a time and carries its own notes forward, the way UXAgent keeps a memory stream. Each screen gets a glance pass on a downscaled image before the full read [J].
 4. **Pre-register** the questions, the answer key and the decision rule before any run.
 5. **Report "N of M runs"**; never a percentage of "users".
@@ -258,9 +261,126 @@ With no real cohort before launch (PM ruling, 2026-10-11), the first real signal
 A panel stays in the release checklist for 1.2.1 only if those numbers earn it. Record the comparison on the calibration issue, never as a percentage of "users".
 
 
+---
+
+# Part 2. The standing channel (v1.1)
+
+Part 1 is the launch program. Part 2 makes a panel something any session can run on one feature or on the whole first week, and widens what a panel may report by one class: a gap. The PM's question behind it (2026-12-12): what will the first owners love, hate and ask for?
+
+## 6. What the channel may report
+
+§0's rule holds. The December evidence adds a second anchor for anything about what owners *want*: a simulated want counts only when a real owner said it first.
+
+| Class | What it is | Anchored to | Reported as |
+|---|---|---|---|
+| **Misread** | A screen or sentence read wrongly (Part 1) | The pixels: the verifier confirms the words or element that cause it | N of M runs, with the mechanism |
+| **Stop** | A reason this owner would give up, at a screen or on a day | The pixels, with the mechanism | The reason and where; never a rate |
+| **Gap** | Something a real owner has asked an app like this for, which this owner looked for here and could not do or find | Two anchors: a line in the voice file (§8), and the verifier's check of the app: ABSENT, HIDDEN (built, and this owner would not find it) or PRESENT (refuted) | The need, its real source, the verdict and the file |
+| **Met** | A sourced need the app does serve, found unaided | The same two anchors | An upper bound; it clears nothing |
+
+**Never recorded, whatever a seat volunteers:** liking, a rating, "would download", "would pay", "would keep using", which option it prefers, or any share of "users". Simulated preference matched real preference in about half of 78 real tasks (Kuric 2026). A want a seat invents, with no voice-file line behind it, is discarded: it is the model's commonest answer with the long tail removed (NN/g 2026; ConsumerSimBench).
+
+How far a finding can be trusted:
+
+| Level | It has | It can do |
+|---|---|---|
+| L0 | A seat said it | Nothing. Not reported |
+| L1 | A verifier confirmed it on the app | Trigger a copy or defect fix |
+| L2 | L1, plus a real owner's words behind it | Enter a decision brief as evidence that a need exists |
+| L3 | A real Culprit owner hit it (§10) | Size or rank anything |
+
+## 7. The four modes
+
+| Mode | What runs | Use it for | Agents |
+|---|---|---|---|
+| `/panel voice` | No simulation. Read real owner reviews of the watchlist apps (`scripts/competitive/watchlist.json`, the public review feed) and code them into the voice file (§8) | The first run, and again when the voice file is over 90 days old. The only mode whose output is real people | none |
+| `/panel <surface>` | 4 to 6 seats × 3 runs on one feature's screens, then one verifier | A feature before it is built (its mock) or before it ships (real captures) | 13 to 19 |
+| `/panel week` | 8 seats × 3 runs from the store page to day 7 on the real app, wedge and off-wedge, then two verifiers | Before a release, or to ask which kinds of owner the app does not serve | 26 |
+| `/panel score` | No simulation. Match real feedback to the ledger (§10) | Two weeks after a release, then monthly while reviews arrive | none |
+
+`/panel week` is where Part 1's T4 lives from v1.1 on: the launch gate's first week panel runs once, as a `week` round with the off-wedge seats added, never as two rounds. T1 to T3 keep their Part 1 designs.
+
+## 8. Seats
+
+**The voice file.** `docs/owner-voice.md` (living; the first `/panel voice` run creates it from `docs/research/2026-12-competitive-evidence.md` §4.1 and a full read of the feed) holds what real owners have said, coded: one row per want, complaint or praise, with the kind of owner, the reviews behind it as N of M read, the apps and the date range, and one paraphrased line. Raw reviews stay out of the repo (rule 2).
+
+**Segments.** A seat is one segment plus attributes, never a biography. Before launch nobody knows who arrives, so a panel is *balanced* (one seat for each segment the question touches) plus *stress* seats. It is never a sample, and its counts are never shares.
+
+| ID | Who | Came for | Is the segment real? |
+|---|---|---|---|
+| W1 | Diet-trial dog owner (Jordan) | Running the trial the vet set | The wedge (`docs/personas.md`) |
+| W2 | Cat owner, fussy or sick (Sam) | Telling a picky cat from an ill one | The wedge |
+| W3 | Newly worried, no vet visit yet | "Is this serious?" | Panel 2, F10 |
+| O1 | Manager of a long illness (IBD, diabetes, kidney, skin) | A daily record for the vet | Real reviews (December brief §4.1) |
+| O2 | Medication and routine keeper, more than one carer | Doses, who fed, who gave what | Real reviews: a wish for several users |
+| O3 | Records and reminders seeker | Vaccine dates, appointments | A guess from the category [J] |
+| O4 | New puppy or kitten, or a healthy pet's journal | Weight, toilet training, milestones | A guess [J] |
+| O5 | Senior pet, quality of life | Good days and bad days | A guess [J] |
+| O6 | Three or more pets | One place for all of them | A guess [J] |
+| O7 | The switcher: left a notes app, a spreadsheet, or an app that held their data behind a paywall | Export, price, not losing the record | Real reviews |
+| S1 | Worst-case reader | Stress | — |
+| S2 | Privacy skeptic who declines AI | Stress | — |
+| S3 | Mis-arrival: tracks their own health, or owns a rabbit | Stress | Panel 2, F1 |
+| S4 | First open mid-incident at 2 a.m. | Stress | — |
+
+A segment marked as a guess stays a guess until the voice file shows it. Still not seated: simulated disability, simulated vets (Part 1 §2), and a reader aged 65+ except flagged as low fidelity.
+
+**The card.** The attributes (segment; species, and the pet's name as the stimulus prints it; what happened that made them look; what they used before; who else cares for the pet; how they read; their attitude to AI and to paying) and 3 to 5 lines paraphrased from the voice file for that segment. Beyond rule 2:
+
+- The lead writes as little as possible. Every detail past the attribute list comes from a voice-file line. A biography the model writes adds bias and believability, not accuracy (Li 2025; Kuric 2026).
+- The card is fixed before the seat sees any stimulus, and is identical across variants. Changing the stimulus otherwise changes who the simulated owner is (Lin 2026).
+
+## 9. A round
+
+0. **Claim a DISCOVERY issue**, one per round. Name the mode, the seats and the agent count in the claim: a round is a deliberate spend.
+1. **Pre-register** in the round's doc (`docs/<surface>-panel-<n>-<yyyy-mm>.md`) and push it before any run: the questions, the seats, the answer key where one applies, the decision rule. Any later deviation is stated before any number (panel 2 §2.0).
+2. **Stimulus, in this order of preference.**
+   - Real captures of the shipped app: `scripts/web-capture` on the fixture pets, which builds and runs in a cloud container (verified 2026-12-12; about 4 minutes to build). A browser shows layout and words only. Motion, haptics, permission prompts and the camera need the PM's captures or the simulator job.
+   - A mock render (`scripts/design-critique/render.mjs`) for a surface not built yet.
+   - Never a draft stand-in for a Gap or a Met finding: 3 of panel 2's 12 findings died as stand-in artifacts.
+
+   Copy each seat's files into its own folder under neutral names, in order, with a quarter-width copy of each for the glance.
+
+   Before any run, check two things, because a dry run on 2026-12-12 lost four of nine raised items to them (December brief §3.5): each card describes the account the captures show (its pets, their names, what is logged), and each task's staged path is the route the app really takes for that task, walked in the code.
+3. **Seat** each run as a `panel-seat` agent in a fresh context: the card, the scenario, the ordered file list and Appendix B's prompt. A session that has just added or changed the agent file restarts first: agent types load at session start. The seat still sees the titles of the session's memory notes and the repository's name (December brief §3.3); the round's doc says so. For `week`, narrate each change of day and what the owner did in between.
+4. **Ask for words and actions, never scores:** tasks ("log what just happened"), teach-backs, and for gaps the three questions in Appendix B. To widen what one seat surfaces, ask for the several things someone like them might look for and how likely each is, then follow the unlikely ones too (Zhang 2026).
+5. **Verify.** An isolated verifier (one per round; two for `week`, split by seat) gets the stimulus, every run note, the cards, the voice file, the code and the spec, and tries to refute each finding: CONFIRMED, PLAUSIBLE, REFUTED or STIMULUS_ARTIFACT, and for a Gap also ABSENT, HIDDEN or PRESENT with the file. It names card echoes and discounts them, and recounts every tally.
+6. **Report** in the round's doc: N of M runs by class, each finding's level (§6), what was refuted, and what the round cannot tell us.
+7. **File and route.** Verified defects in shipped code get issues (rule 7). The channel never files a Gap as a feature: Gaps go to the PM as one ranked list with their real sources, because scope is the PM's. A clinical or safety finding follows `clinical-guardrails` whatever the count.
+8. **Ledger.** Append every L1 and L2 finding to the ledger (§10) as a prediction.
+
+§1's rules hold throughout: N of M, frozen inputs, at most two rounds per surface per release.
+
+## 10. The ledger and calibration
+
+`docs/panel-ledger.md` (living; created by the first round run under v1.1, which also enters panels 1 and 2's verified findings) has one row per verified finding:
+
+| Field | What it holds |
+|---|---|
+| ID | `P<round>-F<n>` |
+| Class, level, segment | §6 and §8 |
+| Prediction | One sentence a real owner could prove right: "an owner managing a long illness will look for a way to note a flare-up and not find one" |
+| Status | open · **hit** (a real owner's words, with source and date) · fixed before release · expired (two releases with no hit) |
+
+`/panel score` reads the real signal (Culprit's own App Store reviews through the same public feed, support mail, TestFlight notes, the PM's device notes), marks the hits, and adds the real problems no panel predicted. It reports two counts per mode, each as N of M: of the verified findings, how many a real owner hit; of the problems real owners raised, how many a panel had flagged. A mode whose counts do not earn its cost is dropped (§5).
+
+Before launch there are no real Culprit owners. Two weaker checks exist, and neither clears anything:
+
+- **A rival back-test.** Run seats on a rival's public store page and screenshots, and score the predicted complaints and gaps against that rival's real reviews, held out from the cards (the design in Choi 2026). It measures the method on a product that has real feedback, and nothing about Culprit.
+- **The PM's notes.** One real owner with months of device notes: n=1.
+
+Once real answers exist in number, simulated and real ones can be combined validly (Broska 2025). Until then a panel prints no estimate of anything.
+
+## 11. What v1.1 changed in Part 1
+
+- §1 rule 1: a participant runs as a `panel-seat` agent.
+- §1 rule 2: two card rules, from panels 1 and 2.
+- The October brief's §2.5 ("this container cannot run the app") is superseded for layout by `scripts/web-capture`.
+
+
 ## Appendix A. Persona cards, compact
 
-Every card is grounded in `docs/personas.md` and `docs/nyx-research-v1_0.md` §3, plus a voice pack of real public quotes, paraphrased and kept outside the repo. The off-wedge cards (P5, P12) deliberately go beyond the dossier.
+Every card is grounded in `docs/personas.md` and `docs/nyx-research-v1_0.md` §3, plus a voice pack of real public quotes, paraphrased and kept outside the repo. The off-wedge cards (P5, P12) deliberately go beyond the dossier. Part 2's segments are in §8; these cards are Part 1's.
 
 | ID | Who | Knows | Doesn't know | Reads | Stakes | Tests |
 |---|---|---|---|---|---|---|
@@ -288,7 +408,12 @@ Every card is grounded in `docs/personas.md` and `docs/nyx-research-v1_0.md` §3
   3. What will you tap next, and what do you expect to happen?
   4. Is anything unclear or worrying, or does anything make you want to stop? Quote the exact words.
   5. Write a one-line diary entry to carry forward.
-- Describe; don't praise. If you're unsure, say what you'd guess. Don't use knowledge someone like you wouldn't have."
+- Describe; don't praise, and give no ratings. If you're unsure, say what you'd guess. Don't use knowledge someone like you wouldn't have."
+
+**Gap questions (Part 2), asked after the walk.**
+1. What did you come here to do today? Did you manage it? If not, where did you give up?
+2. Name anything you looked for and could not find. Quote the label you expected to see.
+3. What would you still have to keep somewhere else: a note, a spreadsheet, a calendar?
 
 **Verifier (expert).** "For each finding:
 - Open the cited screen and the code that renders it, and try to refute the finding.

@@ -4,7 +4,7 @@ description: Run the house design critique on one surface (a mock round, a spec,
 
 # /design-critique: the house critique, on any surface
 
-The method behind CUL-1060, CUL-1076 and CUL-1108, packaged (CUL-1176). CUL-1108's full run (27 agents, 118 confirmed findings, eleven briefs, all before the build) is `docs/history-v2-round3-critique-2026-09.md`.
+The method behind CUL-1060, CUL-1076 and CUL-1108, packaged (CUL-1176).
 
 What makes it work, and what this command locks in:
 

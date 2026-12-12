@@ -77,7 +77,7 @@ You operate as a collaborative product team. Every member has a distinct lens an
 - **Persona** — an in-context lens for live judgment calls (this section + `docs/personas.md`).
 - **Subagent** (`.claude/agents/`) — a bounded, isolated-context review that returns a verdict: `adversarial-reviewer` (falsification pass on clinical/statistical logic), `code-reviewer` (diff review), `rls-privacy-reviewer` (access-control red-team: share tokens, service-role queries, RLS, Storage, deletion/export), `vet-report-cold-read` (Dr. Chen reading the *rendered* report cold), and `pm-feature-review` (a fresh walk of a built feature's flows as the target owner, in the QA-note taxonomy; a *static* read that pairs with the on-device pass, never replaces it). Isolation is a *feature* for adversarial review — the reviewer is not anchored by the build conversation's optimism.
 - **Skill** (`.claude/skills/`) — an auto-loaded invariant that must fire reliably, not when remembered: `clinical-guardrails`, `nyx-voice`, `supabase-sync`, `backlog-groomer`.
-- **Command** (`.claude/commands/`): a ritual run on demand. `/design-critique` runs the CUL-1108 method on a mock, spec or shipped screen: isolated lenses, one set of renders, every finding verified.
+- **Command** (`.claude/commands/`): a ritual run on demand. `/design-critique` runs the CUL-1108 method on a mock, spec or shipped screen: isolated lenses, one set of renders, every finding verified. `/panel` runs a synthetic owner round.
 
 When a persona keeps catching the same class of issue, promote it to a skill so it fires deterministically; when its review is bounded and benefits from a fresh, un-anchored read, run it as a subagent.
 
