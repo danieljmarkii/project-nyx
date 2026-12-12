@@ -55,7 +55,7 @@ The brief is `docs/research/2026-12-synthetic-feedback-channel.md`.
 
 ## Decisions for the PM
 
-Four briefs, posted on the issue: what the channel may claim; whether `/panel voice` runs first; the first simulated round's target; whether v1.1 merges as written and whether the rival back-test runs before launch.
+Five briefs, posted on the issue: what the channel may claim (recommended: problems only, never liking); whether `/panel voice` runs first (yes); whether the method is scored once on a rival before it is trusted here (yes); the first simulated round's target (one surface round as a shakedown, the week round left to run once as panel 4); and whether protocol v1.1 merges as written.
 
 ## Definition of Done
 
@@ -66,7 +66,7 @@ Four briefs, posted on the issue: what the channel may claim; whether `/panel vo
 - Personas: Data Scientist ✓ (no shares, no rates, N of M only; the ledger) · Designer ✓ (seats read real pixels; glance pass) · Trust & Safety ✓ (raw owner quotes stay out of the repo, paraphrase only; nothing about the PM sent to a third party) · Dr. Chen ✓ (a clinical or safety finding follows `clinical-guardrails` whatever the count) · Product Owner ✓ (Gaps go to the PM as one list, never filed as features) · QA N/A.
 - Adversarial review: N/A, no clinical or statistical logic shipped. The method's own falsification is its ledger.
 - Future-self: yes, if `/panel score` is actually run after launch. A channel that is never scored is theatre, and the protocol says to drop a mode whose counts do not earn its cost.
-- PM action items: the four briefs, on [CUL-3163](https://linear.app/projectnyx/issue/CUL-3163) under `Waiting on PM`.
+- PM action items: the five briefs, on [CUL-3163](https://linear.app/projectnyx/issue/CUL-3163) under `Waiting on PM`.
 
 ## Along the way
 
