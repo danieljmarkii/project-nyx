@@ -404,6 +404,16 @@ export interface TrialLoggingDensity {
 export type TrialNewFood = NewFoodIntroduced & { inTrial?: { feedings: number; firstDate: string } | null }
 
 /** One off-diet feeding, resolved by `classifyFeeding` (§5.3). */
+/** CUL-3119 — an incomplete bowl the classifier could not call: an unknown exposure. */
+export interface TrialUnknownBowl {
+  eventId: string
+  occurredAt: string
+  dayIndex: number
+  label: string | null
+  /** A visible component is the trial diet. */
+  withTrialDiet: boolean
+}
+
 export interface TrialExposure {
   eventId: string
   occurredAt: string
@@ -802,6 +812,14 @@ export interface TrialBlock {
     /** Feedings naming no food — excluded from BOTH sides above and disclosed. */
     unclassifiable: number
     items: TrialExposure[]
+    /**
+     * CUL-3119 (QUIET) — the incomplete bowls inside `unclassifiable`: a mixed bowl whose record
+     * lacks a food and whose visible foods are not off the list. The missing food is an UNKNOWN
+     * EXPOSURE: never counted off-diet (the record does not show a break) and never "named no
+     * food" (it named one). Appendix C, the headline and the floor sentences list it by its day.
+     * Absent reads as empty.
+     */
+    unknownBowls?: TrialUnknownBowl[]
   }
   antigenTally: AntigenTallyEntry[]
   permittedFoods: TrialPermittedFood[]
@@ -1297,6 +1315,7 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
   let bowlsWithTrialDiet = 0
   const symptomDays = [...new Set(args.symptomDayIndices)]
   const exposures: TrialExposure[] = []
+  const unknownBowls: TrialUnknownBowl[] = []
   const trialDietFeedingEventIds: string[] = []
   const trialDietGrades = new Map<string, number>()
   for (const e of args.meals) {
@@ -1333,6 +1352,18 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
     if (classification.verdict === 'permitted' && classification.permittedBy) {
       const key = allowedRowKey(classification.permittedBy)
       permittedCounts.set(key, (permittedCounts.get(key) ?? 0) + 1)
+    }
+    // CUL-3119 (QUIET): the one predicate's own verdict, read back, never a second test. An
+    // incomplete bowl it could not call is `unclassifiable` (lib/dietTrial.ts `classifyBowl`), so
+    // it is inside `facts.exposures.unclassifiable` and listed here by its day.
+    if (classification.verdict === 'unclassifiable' && e.meal.bowl?.status === 'incomplete') {
+      unknownBowls.push({
+        eventId: e.id,
+        occurredAt: e.occurredAt,
+        dayIndex: dn,
+        label: mealLabel(e),
+        withTrialDiet: carriesTrialDiet(classification),
+      })
     }
     if (!classification.offDiet) continue
     const permittedLater = ((): { from: string; role: TrialFoodRole | null } | null => {
@@ -1692,6 +1723,14 @@ export function buildTrialBlock(args: BuildTrialBlockArgs): TrialBlock | null {
       fedBeforePermitted,
       unclassifiable: facts.exposures.unclassifiable,
       items: exposures,
+      // Present only when it holds a bowl, so a record with none is byte-identical to before.
+      ...(unknownBowls.length > 0
+        ? {
+            unknownBowls: unknownBowls.sort(
+              (a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || a.eventId.localeCompare(b.eventId),
+            ),
+          }
+        : {}),
     },
     antigenTally: facts.exposures.antigenTally,
     permittedFoods,

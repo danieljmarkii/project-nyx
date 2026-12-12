@@ -3621,21 +3621,24 @@ function headline(snap: ReportSnapshot): string {
             )}; a floor)${breachBit ? '.' : ' — see the diet section before reading the trial as a result.'}`
         : ''
     const medsBit = tb ? headlineMedicationBit(snap, tb) : ''
+    const unknownBowlBit = tb ? headlineUnknownBowls(snap, tb) : ''
     return `
   <div class="headline">${lead} &mdash; ${trialDayPhrase(tb, t.targetDurationDays)}${windowMovedBit}. ${
       primPhrase
         ? `Primary sign logged: <b>${primPhrase}</b>.`
         : noneLogged
-    }${windowBit}${offDietBit}${breachBit}${medsBit}</div>`
+    }${windowBit}${offDietBit}${unknownBowlBit}${breachBit}${medsBit}</div>`
   }
   const hasChronic = snap.safetyFlags.some((f) => f.kind === 'chronicity')
   const chronicBit = hasChronic ? ' Ongoing pattern — see the safety flags above.' : ''
+  // CUL-3119 (QUIET): a bowl missing a food is an unknown exposure off a trial too.
+  const unknownBowlBit = unknownBowlClause(noTrialUnknownBowlDays(snap), shortEventsPull(snap))
   return `
   <div class="headline">${
     primPhrase
       ? `Owner monitoring <b>${primPhrase}</b> over this window — no diet trial; symptom monitoring only.`
       : `${noneLogged} No diet trial; symptom monitoring only.`
-  }${chronicBit}</div>`
+  }${chronicBit}${unknownBowlBit}</div>`
 }
 
 /**
@@ -3675,7 +3678,8 @@ export function headlineOffDietCarried(t: NonNullable<ReportSnapshot['trial']>):
     } else if (bowlPartUnread(x)) partUnread.push(day)
     // CUL-2816 (QUIET): a named protein from a bowl missing a food is not the bowl's exposure.
     // Its own clause, independent of the part-unread one: a bowl can be both.
-    if (antigens.length > 0 && x.incompleteBowl === true) foodMissing.push(day)
+    // CUL-3119 (QUIET): and with no protein named, too. The clause no longer waits on one.
+    if (x.incompleteBowl === true) foodMissing.push(day)
     for (const a of antigens) {
       const g = byProtein.get(a) ?? { n: 0, days: [] }
       g.n++
@@ -3690,9 +3694,11 @@ export function headlineOffDietCarried(t: NonNullable<ReportSnapshot['trial']>):
   if (named.length > 0) clauses.push(`carrying ${named.join('; ')}`)
   // CUL-2816 (cold read): the bowl is named by its date, never by a "(n)" that sums beside the
   // bold lead as though it were a further feeding, and it follows the protein clause it qualifies.
-  if (foodMissing.length > 0) {
-    clauses.push(`the bowl${foodMissing.length === 1 ? '' : 's'} ${dayListText(foodMissing)} also held a food missing from the record`)
-  }
+  const missingClause =
+    foodMissing.length > 0
+      ? `the bowl${foodMissing.length === 1 ? '' : 's'} ${dayListText(foodMissing)} also held a food missing from the record`
+      : ''
+  if (missingClause && named.length > 0) clauses.push(missingClause)
   if (partUnread.length > 0) {
     clauses.push(`${BOWL_PART_UNREAD} (${num(partUnread.length)}) ${dayListText(partUnread)}`)
   }
@@ -3700,7 +3706,59 @@ export function headlineOffDietCarried(t: NonNullable<ReportSnapshot['trial']>):
   if (unconfirmed.length > 0) {
     clauses.push(`protein content not confirmed for ${num(unconfirmed.length)} ${dayListText(unconfirmed)}`)
   }
+  // With no protein named the clause follows the one that counts the bowl, so "also" has a referent.
+  if (missingClause && named.length === 0) clauses.push(missingClause)
   return `, ${clauses.join('; ')}`
+}
+
+/**
+ * CUL-3119 (QUIET) — the trial's `unclassifiable` count, split: feedings that named no food, and
+ * mixed bowls whose record lacks a food (the trial block's `unknownBowls`, a subset). The two
+ * partition the count, so neither sentence can say the other's thing. Nothing when the allowed
+ * list is dark: no exposure was classified, and the trial block says so.
+ */
+export function unclassifiableSplit(t: NonNullable<ReportSnapshot['trial']>): {
+  nameless: number
+  bowls: NonNullable<NonNullable<ReportSnapshot['trial']>['exposures']['unknownBowls']>
+} {
+  const bowls = t.allowedSetUnavailable ? [] : t.exposures.unknownBowls ?? []
+  // Never below zero, and never fewer bowls than listed: a list longer than the count is a
+  // seam fault, and the louder reading keeps every bowl (the nameless sentence then drops).
+  return { nameless: Math.max(0, t.exposures.unclassifiable - bowls.length), bowls }
+}
+
+/**
+ * CUL-3119 (QUIET) — page 1's unknown-exposure clause: " <b>1 mixed bowl on Oct 3, 2026 held a food
+ * missing from the record</b>, so what it carried is unknown (appendix C)." An elimination trial
+ * is judged by everything the pet was exposed to, and a missing food is unknown whatever sits
+ * beside it. Never counted off-diet: the record does not show a break, only that it cannot say.
+ */
+export function headlineUnknownBowls(snap: ReportSnapshot, t: NonNullable<ReportSnapshot['trial']>): string {
+  return unknownBowlClause(unclassifiableSplit(t).bowls.map((b) => dayKeyOfIndex(b.dayIndex)), shortEventsPull(snap))
+}
+
+/** Meals are events: a short events pull makes every bowl count a floor (adversarial pass 1). */
+function shortEventsPull(snap: ReportSnapshot): boolean {
+  return (snap.incompletePulls ?? []).includes('events')
+}
+
+/** "(1 unknown exposure above)" / "(at least 2 unknown exposures above)": appendix C's pointer. */
+function unknownAbovePointer(snap: ReportSnapshot, n: number): string {
+  return `(${shortEventsPull(snap) ? 'at least ' : ''}${num(n)} unknown exposure${n === 1 ? '' : 's'} above)`
+}
+
+/** The one wording, by day keys: the trial headline and the no-trial headline both use it. */
+function unknownBowlClause(dayKeys: readonly string[], floor: boolean): string {
+  const n = dayKeys.length
+  if (n === 0) return ''
+  return ` <b>${floor ? 'At least ' : ''}${num(n)} mixed bowl${n === 1 ? '' : 's'} ${dayListText(dayKeys)} held a food missing from the record</b>, so what ${
+    n === 1 ? 'it' : 'they'
+  } carried is unknown (appendix&nbsp;C).`
+}
+
+/** CUL-3119 — the no-trial report's unknown-exposure bowls, by day (undated ones are in appendix C). */
+function noTrialUnknownBowlDays(snap: ReportSnapshot): string[] {
+  return (snap.provenance.unknownExposureBowls ?? []).map((b) => b.dayKey).filter((d): d is string => d !== null)
 }
 
 /**
@@ -4506,13 +4564,20 @@ export function dietTrialSection(snap: ReportSnapshot): string {
       `<b>A free-fed bowl</b> of ${bowls} was available alongside the trial &mdash; continuously, and not on the allowed list. Intake not directly observed.${datesBit}`,
     )
   }
-  if (t.exposures.unclassifiable > 0) {
+  // CUL-3119 (QUIET): an incomplete bowl inside `unclassifiable` named a food. It is its own sentence.
+  const { nameless, bowls: unknownBowls } = unclassifiableSplit(t)
+  if (nameless > 0) {
     blind.push(
-      `${num(t.exposures.unclassifiable)} logged feeding${
-        t.exposures.unclassifiable === 1 ? '' : 's'
-      } named no food, so ${
-        t.exposures.unclassifiable === 1 ? 'it is' : 'they are'
+      `${num(nameless)} logged feeding${nameless === 1 ? '' : 's'} named no food, so ${
+        nameless === 1 ? 'it is' : 'they are'
       } counted on neither side above.`,
+    )
+  }
+  if (unknownBowls.length > 0) {
+    blind.push(
+      `${shortEventsPull(snap) ? 'At least ' : ''}${num(unknownBowls.length)} mixed bowl${unknownBowls.length === 1 ? '' : 's'} held a food missing from the record, so what ${
+        unknownBowls.length === 1 ? 'it' : 'they'
+      } carried is unknown; counted on neither side above (dated in appendix&nbsp;C).`,
     )
   }
   // THE LABEL CARRIES THE SCOPE FOR EVERY SENTENCE UNDER IT (cold read rounds 11 + 15).
@@ -4704,11 +4769,21 @@ export function dietTrialSection(snap: ReportSnapshot): string {
   // at the timing line when a protein those feedings carried is named there. Composed below, once
   // the refusal sentence is known (CUL-2707), and put back at the head of the caveats.
   const offDietBroken = offDietBreakOnRecord(t)
-  if (t.exposures.unclassifiable > 0) {
+  const split = unclassifiableSplit(t)
+  if (split.nameless > 0) {
     caveats.push(
-      `${num(t.exposures.unclassifiable)} logged feeding${t.exposures.unclassifiable === 1 ? '' : 's'} ${countScope} name${
-        t.exposures.unclassifiable === 1 ? 's' : ''
-      } no food, so ${t.exposures.unclassifiable === 1 ? 'it' : 'they'} could not be checked against the trial.`,
+      `${num(split.nameless)} logged feeding${split.nameless === 1 ? '' : 's'} ${countScope} name${
+        split.nameless === 1 ? 's' : ''
+      } no food, so ${split.nameless === 1 ? 'it' : 'they'} could not be checked against the trial.`,
+    )
+  }
+  // CUL-3119 (QUIET): a bowl whose record lacks a food is an unknown exposure, never "no food".
+  if (split.bowls.length > 0) {
+    const n = split.bowls.length
+    caveats.push(
+      `${shortEventsPull(snap) ? 'At least ' : ''}${num(n)} mixed bowl${n === 1 ? '' : 's'} ${countScope}, ${dayListText(
+        split.bowls.map((b) => dayKeyOfIndex(b.dayIndex)),
+      )}, held a food missing from the record, so what ${n === 1 ? 'it' : 'they'} carried could not be checked against the trial (appendix&nbsp;C).`,
     )
   }
   if (t.oralRoute.length > 0) {
@@ -5261,7 +5336,7 @@ function trialCropComparison(snap: ReportSnapshot): string | null {
  * signs are counted in, so a week that reads as the on-diet end state says it was not. Nothing when
  * no allowed list was recorded: the record could not be checked, and the trial block says so.
  */
-function offDietInSpanClause(snap: ReportSnapshot, start: string, end: string): string {
+export function offDietInSpanClause(snap: ReportSnapshot, start: string, end: string): string {
   const t = snap.trial!
   if (t.allowedSetUnavailable) return ''
   let n = 0
@@ -5270,10 +5345,23 @@ function offDietInSpanClause(snap: ReportSnapshot, start: string, end: string): 
     const d = dayKeyOfIndex(x.dayIndex)
     if (d >= start && d <= end) n += 1
   }
-  if (n === 0) return ''
+  // CUL-3119 (QUIET): a bowl missing a food in those days is an unknown exposure in them.
+  const u = unclassifiableSplit(t).bowls.filter((b) => {
+    const d = dayKeyOfIndex(b.dayIndex)
+    return d >= start && d <= end
+  }).length
+  if (n === 0 && u === 0) return ''
   // Meals are events: a short events pull makes this a floor, as it does the signs (adversarial pass 1).
   const floor = (snap.incompletePulls ?? []).includes('events') ? 'At least ' : ''
-  return ` <b>${floor}${num(n)} feeding${n === 1 ? '' : 's'} in those days ${n === 1 ? 'was' : 'were'} off the trial diet</b> (dated in appendix&nbsp;C).`
+  const off =
+    n > 0
+      ? ` <b>${floor}${num(n)} feeding${n === 1 ? '' : 's'} in those days ${n === 1 ? 'was' : 'were'} off the trial diet</b> (dated in appendix&nbsp;C).`
+      : ''
+  const unknown =
+    u > 0
+      ? ` <b>${floor}${num(u)} mixed bowl${u === 1 ? '' : 's'} in those days held a food missing from the record</b>, an unknown exposure (dated in appendix&nbsp;C).`
+      : ''
+  return `${off}${unknown}`
 }
 
 /**
@@ -7549,7 +7637,7 @@ function trialTiles(snap: ReportSnapshot): string[] {
   // They are adjacent here so a vet can tell them apart in the 60-second scan, and
   // they never share a denominator: coverage counts DAYS WITH MEALS, exposure counts
   // ALL FEEDINGS, and a treat-only day is in one and not the other.
-  tiles.push(snap.trial ? trialExposureTile(snap.trial) : coverageTile(ag))
+  tiles.push(snap.trial ? trialExposureTile(snap, snap.trial) : coverageTile(ag))
   tiles.push(weightTile(snap))
   return tiles
 }
@@ -7575,7 +7663,7 @@ function recentNotFullyEatenRun(mc: { ratedMeals: number; recentNotFullyEatenRun
  * NOT computed a reason the sentence is false (a refused trial diet, an off-list
  * free-choice bowl, an oral-route exposure, a feeding naming no food).
  */
-function trialExposureTile(t: NonNullable<ReportSnapshot['trial']>): string {
+function trialExposureTile(snap: ReportSnapshot, t: NonNullable<ReportSnapshot['trial']>): string {
   if (t.allowedSetUnavailable) {
     return tile('—', '', `Off-diet exposures<br/>no allowed list recorded for this trial`)
   }
@@ -7655,6 +7743,18 @@ function trialExposureTile(t: NonNullable<ReportSnapshot['trial']>): string {
   }
   if (t.intakeNotDirectlyObserved) {
     return tile('Not countable', '', `Off-diet exposures<br/>food was free-fed &mdash; intake not directly observed`)
+  }
+  // CUL-3119 (cold read): a scan stops here, so an unknown exposure is named on the tile.
+  const unknown = unclassifiableSplit(t).bowls
+  if (unknown.length > 0) {
+    // Adversarial pass 2 (QUIET): a short events pull makes it a floor here too, as on the headline.
+    return tile(
+      `${shortEventsPull(snap) ? '≥' : ''}${unknown.length}`,
+      '<small>&nbsp;unknown</small>',
+      `Off-diet exposures<br/>mixed bowl${unknown.length === 1 ? '' : 's'} with a food missing from the record ${dayListText(
+        unknown.map((b) => dayKeyOfIndex(b.dayIndex)),
+      )} &mdash; appendix&nbsp;C`,
+    )
   }
   return tile('Not established', '', `Off-diet exposures<br/>no clean-elimination statement is made &mdash; see below`)
 }
@@ -7863,6 +7963,16 @@ function offDietTile(snap: ReportSnapshot): string {
     return tile(`${hf.count}`, `<small>&nbsp;feedings</small>`, `Table food<br/>on ${num(hf.days)} day${hf.days === 1 ? '' : 's'}`)
   }
   // Record-scoped (R2): a statement about what is in the log, not a claim that nothing was fed.
+  // CUL-3119 (cold read): the missing food in a bowl could have been either.
+  // Cold read 2: a dash over the bowl scans as nothing, so the bowl takes the value, as on the trial tile.
+  const unknown = noTrialUnknownBowlDays(snap)
+  if (unknown.length > 0) {
+    return tile(
+      `${shortEventsPull(snap) ? '≥' : ''}${unknown.length}`,
+      '<small>&nbsp;unknown</small>',
+      `Treats &amp; table food<br/>none recorded in this window &middot; mixed bowl${unknown.length === 1 ? '' : 's'} with a food missing from the record ${dayListText(unknown)}`,
+    )
+  }
   return tile('—', '', `Treats &amp; table food<br/>none recorded in this window`)
 }
 
@@ -9097,6 +9207,17 @@ export function dietMeds(snap: ReportSnapshot): string {
         ? 'No allowed-food list is recorded for this trial, so no feeding in this window has been checked against one. The feedings themselves are in appendix&nbsp;C.'
         : 'No treats or table food are recorded in this window.',
     )
+  }
+  // CUL-3119 (cold read 2): off a trial, the unknown-exposure bowl is named where treats are.
+  if (!snap.trial) {
+    const unknown = noTrialUnknownBowlDays(snap)
+    if (unknown.length > 0) {
+      offBits.push(
+        `${shortEventsPull(snap) ? 'At least ' : ''}${num(unknown.length)} mixed bowl${unknown.length === 1 ? '' : 's'} ${dayListText(
+          unknown,
+        )} held a food missing from the record, so what ${unknown.length === 1 ? 'it' : 'they'} carried is unknown (appendix&nbsp;C).`,
+      )
+    }
   }
   // THE LABEL FOLLOWS THE SAME TEST THE APPENDIX DOES. Branching on `snap.trial` alone
   // left a dark-permit-set report heading this row "Off-diet" while it pointed at an
@@ -12074,6 +12195,21 @@ export function offDietAppendix(snap: ReportSnapshot): string {
     )
   }
   const tallyBit = tallyParts.length ? `<p class="note lead">${tallyParts.join(' ')}</p>` : ''
+  // CUL-3119 (QUIET): a bowl missing a food whose visible foods do not qualify. Its own line: an
+  // unknown exposure is listed where a vet reads the exposures, and counted in nothing above.
+  const unknownBowls = [...(snap.provenance.unknownExposureBowls ?? [])].sort(
+    (a, b) => (a.dayKey ?? '').localeCompare(b.dayKey ?? '') || a.eventId.localeCompare(b.eventId),
+  )
+  const unknownBowlBit =
+    unknownBowls.length > 0
+      ? `<p class="note"><b>Unknown exposure${unknownBowls.length === 1 ? '' : 's'}:</b> ${shortEventsPull(snap) ? 'at least ' : ''}${num(unknownBowls.length)} mixed bowl${
+          unknownBowls.length === 1 ? '' : 's'
+        } held a food missing from the record, so what ${unknownBowls.length === 1 ? 'it' : 'they'} carried is unknown and ${
+          unknownBowls.length === 1 ? 'is' : 'are'
+        } not counted ${trialDerived ? 'as off-diet' : 'in the rows'} below: ${unknownBowls
+          .map((b) => `${b.dayKey ? h(fmtDayYear(b.dayKey)) : 'date not recorded'}, ${h(b.label)}`)
+          .join('; ')}.</p>`
+      : ''
 
   // The `*` is only legible where the sheet defines it, which requires an active trial
   // with a resolvable target protein — see appendixBCD.
@@ -12163,10 +12299,14 @@ export function offDietAppendix(snap: ReportSnapshot): string {
         )} feedings logged ${h(
           fmtRange(snap.trial!.evidenceStartDate, snap.trial!.evidenceEndDate),
         )} matched the trial diet or a permitted food. This describes the record and is a floor, not a total.`
-      : 'No feeding in this window is listed here. See the diet-trial block on page&nbsp;1 before reading that as a clean elimination.'
+      : unknownBowls.length > 0
+        ? 'No confirmed off-diet feeding is listed here; the unknown exposure above is not counted as one. See the diet-trial block on page&nbsp;1 before reading that as a clean elimination.'
+        : 'No feeding in this window is listed here. See the diet-trial block on page&nbsp;1 before reading that as a clean elimination.'
     : hasTrial
       ? 'Nothing is listed here. This report has no allowed-food list for the trial, so no feeding has been checked against one &mdash; see the diet-trial block on page&nbsp;1.'
-      : 'No treats or table food are recorded in this window.'
+      : unknownBowls.length > 0
+        ? 'No treats or table food are recorded in this window; the unknown exposure above is not counted as one.'
+        : 'No treats or table food are recorded in this window.'
   return `
   <p class="appx-title serif">Appendix C — ${
     trialDerived
@@ -12176,7 +12316,7 @@ export function offDietAppendix(snap: ReportSnapshot): string {
         : 'Treats &amp; table food'
   }</p>
   <p class="appx-sub">${subtitle} Repeated items are grouped (with a feeding count and date span); human food is listed feeding-by-feeding. Protein shows the full set read from the label, most prominent first; &ldquo;list not read&rdquo; marks a food whose ingredient panel was never captured, so its set may be incomplete.${homeMarkerNote}</p>
-  ${tallyBit}
+  ${tallyBit}${unknownBowlBit}
   <table>
     <caption>${
       // A BARE ZERO IS THE ONE EXPOSURE FIGURE THAT MUST NEVER STAND ALONE. Page 1
@@ -12193,13 +12333,16 @@ export function offDietAppendix(snap: ReportSnapshot): string {
       // follows the table: outside `trialDerived` these rows are the treat/human-food
       // heuristic, and calling them exposures is the caption-describes-the-wrong-set
       // defect §7 sent PR 7 to fix.
+      // CUL-3119 (cold read): beside the unknown-exposure line a bare "No exposure" contradicts it.
       trialDerived && conf.length === 0
-        ? 'No exposure is listed here'
+        ? unknownBowls.length > 0
+          ? `No confirmed off-diet feeding is listed here ${unknownAbovePointer(snap, unknownBowls.length)}`
+          : 'No exposure is listed here'
         : hasTrial && conf.length === 0
           ? 'No feeding is listed here'
           : `${num(conf.length)} ${trialDerived ? 'off-diet exposure' : 'treat or table-food feeding'}${
               conf.length === 1 ? '' : 's'
-            }${breakdownBit}`
+            }${breakdownBit}${!trialDerived && unknownBowls.length > 0 ? ` ${unknownAbovePointer(snap, unknownBowls.length)}` : ''}`
     } &middot; ${h(
     // EVIDENCE — this captions the exposure TABLE, whose rows come from the
     // evidence window. Off the coverage range the caption excluded rows in its
