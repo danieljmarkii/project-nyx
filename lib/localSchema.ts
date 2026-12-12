@@ -850,6 +850,12 @@ export const COLUMN_UPGRADES: readonly ColumnUpgrade[] = [
   // (administrationRowToRemote maps its fields by name). Kept out of MEDICATION_SCHEMA_SQL so
   // the ALTER, and with it the one reset, runs on every phone.
   { table: 'medication_administrations', column: 'how_given_refill', type: 'INTEGER', rehydrate: true },
+  // CUL-3123 — the same one-time reset for paired_event_id (the combo link), whose ALTER above
+  // also carried no `rehydrate`. A second marker because a phone that took how_given_refill has
+  // already spent that re-pull. hydrateMedicationAdministrations fills a local NULL link from
+  // the server copy at the same version only, so a later edit there never pushes NULL over the
+  // server's link. Local-only, never read, never pushed, kept out of MEDICATION_SCHEMA_SQL.
+  { table: 'medication_administrations', column: 'paired_event_refill', type: 'INTEGER', rehydrate: true },
   // B-618 / migration 049 — a fixed course denominated in DOSES, the sibling of
   // target_duration_days. `medications` predates this build, so CREATE TABLE IF NOT
   // EXISTS cannot add the column to an already-installed device — only this can.
