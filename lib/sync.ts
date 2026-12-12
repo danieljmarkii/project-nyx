@@ -5002,7 +5002,7 @@ function judgedVersion(localById: Map<string, LocalRowMeta>, id: string): string
  */
 async function visitLinkFillGate(
   db: Db,
-  // CUL-3118: also the dose vehicle's fill, the same same-version question.
+  // CUL-3118 / CUL-3123: also the dose vehicle's and combo link's fill, the same same-version question.
   table: 'medications' | 'diet_trials' | 'medication_administrations',
   id: string,
   fetchedUpdatedAt: string | null | undefined,
@@ -5215,18 +5215,35 @@ async function hydrateMedicationAdministrations(db: Db, stale: () => boolean): P
   // row, only at the version the server sent (`visitLinkFillGate`): setDoseVehicle can clear
   // how_given, and that clear moves updated_at, so a cleared vehicle is never put back. Touches
   // no other column and no updated_at, and queues nothing (the CUL-1459 shape).
+  //
+  // CUL-3123 — the same fill for paired_event_id (the combo link), after its own one-time reset
+  // (COLUMN_UPGRADES `paired_event_refill`). This one guards a loss as well as a read:
+  // administrationRowToRemote pushes paired_event_id whole, so a link left NULL here would be
+  // pushed over the server's on the dose's next local edit. A combo unlink moves updated_at,
+  // so the version gate never puts a deliberate unlink back. Each column fills on its own
+  // `IS NULL`, so a present value is never overwritten.
   if (stale()) return;
   for (const a of rows) {
     if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
-    if (a.how_given == null) continue;
+    if (a.how_given == null && a.paired_event_id == null) continue;
     const gate = await visitLinkFillGate(db, 'medication_administrations', a.id, a.updated_at);
     if (!gate?.fill) continue;
     if (stale()) break; // again after the gate's read: the write is what must not land
-    await db.runAsync(
-      `UPDATE medication_administrations SET how_given = ?
-       WHERE id = ? AND how_given IS NULL AND synced = 1 AND updated_at IS ?`,
-      [a.how_given, a.id, gate.localUpdatedAt],
-    );
+    if (a.how_given != null) {
+      await db.runAsync(
+        `UPDATE medication_administrations SET how_given = ?
+         WHERE id = ? AND how_given IS NULL AND synced = 1 AND updated_at IS ?`,
+        [a.how_given, a.id, gate.localUpdatedAt],
+      );
+    }
+    if (a.paired_event_id != null) {
+      if (stale()) break; // FR-9: the how_given write above awaited
+      await db.runAsync(
+        `UPDATE medication_administrations SET paired_event_id = ?
+         WHERE id = ? AND paired_event_id IS NULL AND synced = 1 AND updated_at IS ?`,
+        [a.paired_event_id, a.id, gate.localUpdatedAt],
+      );
+    }
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
   if (stale()) return;
