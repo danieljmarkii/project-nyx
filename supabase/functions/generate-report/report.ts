@@ -3266,6 +3266,13 @@ export interface Provenance {
   /** Appendix B — off-diet exposures (treats + human food). */
   confounders: ConfounderExposure[]
   /**
+   * CUL-3119 (QUIET) — mixed bowls whose record lacks a food and that are NOT in `confounders`
+   * (no visible food qualifies): an unknown exposure. Listed by appendix C on its own line, never
+   * in the tally or the off-diet count. Under a classified trial, the trial block's own list; off
+   * one, every incomplete bowl the heuristic left out. Absent reads as empty.
+   */
+  unknownExposureBowls?: UnknownExposureBowl[]
+  /**
    * Protein tally over non-meal feedings (the poultry-antigen reconciliation, appendix B),
    * keyed by the CANONICAL protein (lib/protein.ts) so one real protein never fragments
    * across case/qualifier variants and junk sentinels ("null") never print as proteins.
@@ -3877,6 +3884,14 @@ function isHeuristicConfounder(c: ReportMealComponent): boolean {
 
 /** One component's name: its food's label, else the snapshot taken when it was logged
  *  (a purged food keeps its name, §3). */
+/** CUL-3119 — one unknown-exposure bowl, as appendix C lists it. */
+export interface UnknownExposureBowl {
+  eventId: string
+  /** Null only for an unparseable time; the row then says so rather than dropping the bowl. */
+  dayKey: string | null
+  label: string
+}
+
 export function componentLabel(c: ReportMealComponent): string {
   return mealFoodLabel({ brand: c.brand, productName: c.productName, format: c.format }) ?? c.snapshotLabel
 }
@@ -6552,6 +6567,17 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
             ? e.meal!.bowl.components.some(isHeuristicConfounder)
             : e.meal!.foodType === 'treat' || e.meal!.format === 'treat' || e.meal!.format === 'human_food',
       )
+  // CUL-3119 (QUIET): a bowl missing a food whose visible foods do not qualify. Its own list, never
+  // a confounder: the tally and the off-diet count stay what the record shows.
+  const unknownExposureBowls: UnknownExposureBowl[] = (() => {
+    const inConfounders = new Set(confounderFeedings.map((e) => e.id))
+    const ids = trialClassified
+      ? new Set((trialBlock!.exposures.unknownBowls ?? []).map((b) => b.eventId))
+      : null
+    return windowMeals
+      .filter((e) => e.meal!.bowl?.status === 'incomplete' && !inConfounders.has(e.id) && (ids ? ids.has(e.id) : true))
+      .map((e) => ({ eventId: e.id, dayKey: localDayKey(e.occurredAt, tz), label: bowlLabel(e.meal!.bowl!) }))
+  })()
   const trialExposureByEvent = new Map(
     (trialBlock?.exposures.items ?? []).map((x) => [x.eventId, x]),
   )
@@ -7187,6 +7213,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     intakeFlagTrialMeals,
     ...(trialDietRatings ? { trialDietRatings } : {}),
     confounders,
+    ...(unknownExposureBowls.length > 0 ? { unknownExposureBowls } : {}),
     proteinExposureTally,
     proteinUnknownCount,
     conditions: input.conditions.map((c) => ({

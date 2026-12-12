@@ -14,7 +14,7 @@ import {
   type ReportInput,
   type ReportMealComponent,
 } from './report.ts'
-import { renderReport } from './render.ts'
+import { offDietInSpanClause, renderReport } from './render.ts'
 import { cooperInput } from './cooperDemo.testutil.ts'
 
 function plain(html: string): string {
@@ -575,4 +575,103 @@ Deno.test('CUL-3120 — the same bowl with the also-off-list food read stays com
   const html = renderReport(snap)
   assert.ok(!appendixC(html).includes('off-diet feeding involved a food whose ingredient panel was never captured'), 'no floor sentence')
   assert.ok(!plain(html).includes('these bands are a floor'))
+})
+
+// ── CUL-3119: a bowl missing a food whose visible foods do not qualify ───────
+// An elimination trial is judged by everything the pet was exposed to, and a missing food is
+// unknown whatever sits beside it. It is an UNKNOWN EXPOSURE on appendix C, the floor sentences
+// and page 1's headline, counted off-diet nowhere (the record shows no break, only that it
+// cannot say), and never described as a feeding that "named no food".
+
+const trialDietOnlyBowl = () => mixMeal('2026-06-20', [part(HP, 1)], { time: '18:00:00', status: 'incomplete' })
+
+Deno.test('CUL-3119 — trial: a bowl of the trial diet plus a missing food reaches appendix C, the floor and the headline', () => {
+  const bowl = trialDietOnlyBowl()
+  const snap = assembleReport(trialInput([...dailyTrial(), bowl]))
+  const t = snap.trial!
+  // The counts are untouched: no off-diet feeding, and the bowl inside `unclassifiable`.
+  assert.equal(t.exposures.offDiet, 0)
+  assert.equal(t.exposures.unclassifiable, 1)
+  assert.equal(t.mayStateRecordClean, false)
+  assert.deepEqual(
+    (t.exposures.unknownBowls ?? []).map((b) => [b.eventId, b.withTrialDiet]),
+    [[bowl.id, true]],
+  )
+  assert.ok(!snap.provenance.confounders.some((c) => c.eventId === bowl.id), 'never an off-diet row or a tally entry')
+  assert.deepEqual(snap.provenance.unknownExposureBowls?.map((b) => b.eventId), [bowl.id])
+  const html = renderReport(snap)
+  const p = plain(html)
+  assert.match(
+    appendixC(html),
+    /Unknown exposure: 1 mixed bowl held a food missing from the record, so what it carried is unknown and is not counted as off-diet below: Jun 20, 2026, Royal Canin Hydrolyzed HP \+ another food, mixed \(record incomplete\)\./,
+  )
+  assert.match(headlineOf(html), /1 mixed bowl on Jun 20, 2026 held a food missing from the record, so what it carried is unknown \(appendix C\)\./)
+  assert.match(
+    p,
+    /1 mixed bowl in the trial days this report covers held a food missing from the record on Jun 20, 2026, so what it carried could not be checked against the trial \(appendix C\)\.|1 mixed bowl during the trial held a food missing from the record on Jun 20, 2026, so what it carried could not be checked against the trial \(appendix C\)\./,
+    'the bottom line names the bowl',
+  )
+  assert.match(p, /1 mixed bowl held a food missing from the record, so what it carried is unknown; counted on neither side above/)
+  // The floor over a span: the last week, which holds Jun 20.
+  assert.match(
+    plain(offDietInSpanClause(snap, '2026-06-18', '2026-06-24')),
+    /^ 1 mixed bowl in those days held a food missing from the record, an unknown exposure \(dated in appendix C\)\.$/,
+  )
+  assert.equal(offDietInSpanClause(snap, '2026-06-01', '2026-06-07'), '', 'a span without the bowl says nothing')
+  // It named a food: never the nameless sentence.
+  assert.ok(!/named? no food/.test(p), 'an incomplete bowl is never "no food"')
+})
+
+Deno.test('CUL-3119 — trial: a nameless feeding and an incomplete bowl partition `unclassifiable`', () => {
+  const nameless: ReportEventInput = {
+    ...plainMeal('2026-06-10', HP, '18:00:00'),
+    id: nextId('meal'),
+  }
+  nameless.meal = { ...nameless.meal!, foodItemId: null, brand: null, productName: null, primaryProtein: null, proteins: null, foodType: null }
+  const snap = assembleReport(trialInput([...dailyTrial(), nameless, trialDietOnlyBowl()]))
+  assert.equal(snap.trial!.exposures.unclassifiable, 2)
+  const p = plain(renderReport(snap))
+  assert.match(p, /1 logged feeding [^.]*names no food, so it could not be checked against the trial\./)
+  assert.match(p, /1 mixed bowl [^.]*held a food missing from the record on Jun 20, 2026/)
+  assert.match(p, /1 logged feeding named no food, so it is counted on neither side above\./)
+})
+
+Deno.test('CUL-3119 — no trial: an incomplete bowl of meal foods reaches appendix C as an unknown exposure', () => {
+  const bowl = mixMeal('2026-06-20', [part(RABBIT, 1)], { time: '18:00:00', status: 'incomplete' })
+  const whole = mixMeal('2026-06-21', [part(RABBIT, 1)], { time: '18:00:00' })
+  const input = { ...trialInput([...dailyTrial(), bowl, whole]), dietTrials: [] }
+  const snap = assembleReport(input)
+  assert.equal(snap.trial, null)
+  assert.ok(!snap.provenance.confounders.some((c) => c.eventId === bowl.id), 'not a treat or table-food row')
+  assert.deepEqual(snap.provenance.unknownExposureBowls?.map((b) => b.eventId), [bowl.id], 'a whole meal bowl is not listed')
+  assert.match(
+    appendixC(renderReport(snap)),
+    /Unknown exposure: 1 mixed bowl held a food missing from the record, so what it carried is unknown and is not counted in the rows below: Jun 20, 2026, Zignature Rabbit \+ another food, mixed \(record incomplete\)\./,
+  )
+})
+
+Deno.test('CUL-3119 — no trial, no incomplete bowl: nothing new prints', () => {
+  const input = { ...trialInput([...dailyTrial(), mixMeal('2026-06-21', [part(RABBIT, 1)])]), dietTrials: [] }
+  const snap = assembleReport(input)
+  assert.equal(snap.provenance.unknownExposureBowls, undefined)
+  assert.ok(!plain(renderReport(snap)).includes('Unknown exposure'))
+})
+
+Deno.test('CUL-3119 — an incomplete bowl already off-diet is a row, never also an unknown exposure', () => {
+  const events = [...dailyTrial(), missingBowl()]
+  const snap = assembleReport(trialInput(events))
+  assert.equal(snap.trial!.exposures.offDiet, 1)
+  assert.equal(snap.trial!.exposures.unknownBowls, undefined)
+  assert.equal(snap.provenance.unknownExposureBowls, undefined)
+  assert.ok(!plain(renderReport(snap)).includes('Unknown exposure'))
+})
+
+Deno.test('CUL-3119 instance 3 — an incomplete bowl whose visible off-diet food has no protein on file keeps the missing-food clause', () => {
+  const events = [...dailyTrial(), mixMeal('2026-06-20', [mysteryPart(1)], { time: '18:00:00', status: 'incomplete' })]
+  const snap = assembleReport(trialInput(events))
+  assert.equal(snap.trial!.exposures.offDiet, 1)
+  assert.match(
+    headlineOf(renderReport(snap)),
+    /ingredients not read for 1 on Jun 20, 2026; the bowl on Jun 20, 2026 also held a food missing from the record/,
+  )
 })
