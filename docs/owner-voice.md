@@ -75,7 +75,7 @@ One coder (this session) codes every review. Afterwards a second coder that has 
 
 ## 2. Read 1: results
 
-Read 2026-12-12. 8,547 reviews fetched across the 175 listings; **2,034 read in full** (group A 1,305 · group B 2 · group C 727). 1,645 carried at least one code; 389 were `no content` or `off-topic` (A 346 · C 43) and stay in M. The reviews read are dated 2017-04-30 to 2026-12-10; 801 of the 2,034 are from 2026 and 1,574 from 2024 onward.
+Read 2026-12-12. 8,547 reviews fetched across the 175 listings; **2,034 read in full** (group A 1,305 · group B 2 · group C 727). 1,637 carried at least one need code; 397 were `no content` or `off-topic` (A 354 · C 43) and stay in M. Eight of those state a situation and nothing else. The reviews read are dated 2017-04-30 to 2026-12-10; 801 of the 2,034 are from 2026 and 1,574 from 2024 onward.
 
 ### 2.0 Deviations and clarifications, before any number is read
 
@@ -414,5 +414,7 @@ This section is the reader's summary of §3. It adds no evidence and it does not
 | Read | Date | Issue | What it added |
 |---|---|---|---|
 | 1 | 2026-12-12 | [CUL-3166](https://linear.app/projectnyx/issue/CUL-3166) | Created the file. 2,034 reviews read in full; 111 rows; the segment check; the coding check |
+
+**The codes behind the rows** are in [`docs/owner-voice/`](./owner-voice/): one line per review read, with its app, date, stars, codes and a match key, and no review text and no reviewer name. A later round that must hold one app's reviews out of a seat card (the protocol's test on a rival) recounts from that file.
 
 A later read appends here, states its own method under §1.8's rule (a dated entry, never a rewrite of read 1's method), and adds to or corrects rows with the read named.

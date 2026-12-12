@@ -14,7 +14,7 @@ A DISCOVERY session on [CUL-3166](https://linear.app/projectnyx/issue/CUL-3166),
 - **The fetch.** The public US App Store review feed for all 175 watchlist listings, up to 500 reviews each. 8,547 reviews came back. The request carried the app's id and nothing else.
 - **The read.** 2,034 reviews read in full by one coder: every review of the 39 owner trackers that have any (1,305), the 2 pet reviews among 655 on human diaries, and the 727 of 6,443 clinic, shop, device and brand reviews that matched a record word.
 - **The coding check.** One isolated agent coded a seeded 10% sample of group A (131 reviews) from a folder holding only the theme list and the sample. This is the round's one agent; the claim on the issue said zero.
-- Raw reviews, the codes and the scripts stayed in the session scratchpad. The repository holds paraphrases, counts, apps and years.
+- Raw reviews and the scripts stayed in the session scratchpad. The repository holds paraphrases, counts, apps and years, plus one line of codes per review in `docs/owner-voice/read-1-codes.csv` (no text, no names), so a later round can recount with one app held out.
 
 ## What it found
 
@@ -28,7 +28,7 @@ The file is `docs/owner-voice.md` v1.0: 111 rows (38 complaints, 46 praise, 27 w
 
 ## What broke, and what was fixed
 
-- The first draft of §2 and §4 carried four wrong figures and three wrong paraphrases written from memory of the read (the count of unread apps with reviews, the one-sided disagreement counts, group totals quoted as tracker totals, and three heard once lines). Each was checked against the data and corrected before the commit.
+- The first draft of §2 and §4 carried five wrong figures and three wrong paraphrases written from memory of the read (the count of unread apps with reviews, the one-sided disagreement counts, group totals quoted as tracker totals, the count of coded reviews, and three heard once lines). Each was checked against the data and corrected before the commit.
 - Two short phrases lifted from reviews had slipped into rows as quotes. They were reworded: the repository is public and holds no raw review text.
 - PetDesk, a clinic's booking app, landed in group A by the pre-registered listing rule and is 500 of its 1,305 reviews. The rule was not changed after the fact; §2.0 states it, every row names its apps, and §4 gives the tracker figures.
 
