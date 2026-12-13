@@ -1,13 +1,11 @@
 # Project Nyx — Claude Code Session Guide
-**Version:** 1.48 | Last Updated: 2026-10-12
+**Version:** 1.49 | Last Updated: 2026-12-13
 
 ---
 
 ## Status
 
 **The current state lives in Linear** (team **Culprit**, `linear.app/projectnyx`) — live tracks are projects, work is issues, and anything needing you is on the **`Waiting on PM`** label. **[`STATUS.md`](./STATUS.md)** is a ~60-line **pointer card** that says which of those to open, names the live tracks, and names the standing holds; it is not a state store and it is not written to every session. The narrative of what happened is `docs/sessions/`, one file per session. Run `/kickoff` and it assembles all three.
-
-**At a glance (2026-10-11):** shipping toward the **App Store**: *App Store 1.2.0 · the first public release* (restarted 2026-10-11) is the dominant track. Build steps 1–10 finished August 2026 (what shipped: `STATUS.md` § Current phase). **Deploy holds:** none; CUL-1836 lifted the six AI consent holds, so the server enforces each owner's answer. Noticed is GA in code (CUL-876). See `STATUS.md` for the routing table.
 
 ---
 
@@ -149,6 +147,7 @@ Do not drift from them. The general rules sit here; every surface rule lives in 
 - **Error handling:** Every async function has explicit error handling. No silent failures in sync or API calls.
 - **Comments:** Comment the why, not the what. Schema decisions and architectural rationale warrant comments. Obvious code does not.
 - **Testing:** Unit tests for all store logic and Edge Functions. `jest` + `@testing-library/react-native` for component tests. Test files co-located as `ComponentName.test.tsx`. E2E: simulator smoke flows only, reporting and never blocking (PM, 2026-11-21, CUL-2854 D6).
+- **Verify:** `npx tsc --noEmit` · `npm test` · `deno test --lock=deno.lock --cached-only --allow-read=supabase/functions supabase/functions/` · `scripts/steward/merge-check.sh`
 
 | Rule file | Loads for | Covers |
 |---|---|---|
@@ -279,7 +278,7 @@ Before reporting a feature, sub-step, or PR as complete, run this checklist expl
 
 - [ ] Acceptance criteria from **the Linear issue** (`CUL-NNN` — its description *and* its comments; newest comment wins) listed and marked pass/fail (QA persona). Paste them into the session before writing code, so the end-of-session verification reads them rather than reconstructs them from memory.
 - [ ] Diff scanned against the anti-pattern lists in this file and in every `.claude/rules/` file its paths touch — none introduced
-- [ ] Types pass (`tsc --noEmit` or equivalent) and lint is clean
+- [ ] Types pass (`npx tsc --noEmit`)
 - [ ] **Automated tests**: if the diff touches a Zustand store, an Edge Function, or a shared utility in `lib/`, tests exist for the new logic and `npm test` passes locally. If no test was added, the DoD line reads `tests: N/A — <reason>` (e.g. "pure UI screen, no extractable logic") and the Engineer persona signs off on the exemption.
 - [ ] No new secret used without an entry in `docs/secrets-register.md`
 - [ ] **Persona sign-off line** emitted for the feature: name which personas reviewed and what they verified. Example: `Designer ✓ (principles 1, 3) — Engineer ✓ — Data N/A — Dr. Chen N/A`. `N/A` is fine; silence is not.
