@@ -3,7 +3,7 @@
 **Date:** 2026-12-13
 **One thing:** none — dispatched session, not this round's teach row
 
-DISCOVERY row for [CUL-3011](https://linear.app/projectnyx/issue/CUL-3011), dispatched by `/dispatch`. Shipped via #PR_NUMBER (this record only). The brief itself is a comment on the issue; nothing in CLAUDE.md, `.claude/` or the guards was edited.
+DISCOVERY row for [CUL-3011](https://linear.app/projectnyx/issue/CUL-3011), dispatched by `/dispatch`. Shipped via #1749 (this record only). The brief itself is a comment on the issue; nothing in CLAUDE.md, `.claude/` or the guards was edited.
 
 ## What was found
 
