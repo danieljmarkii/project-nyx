@@ -98,9 +98,10 @@ const MOVED_DOCS = ['docs/open-questions.md', 'docs/secrets-register.md', 'docs/
  * Set 2026-09-12 (CUL-920) at 136,093 B once § Version History and § Build Sequence
  * were deleted; lowered 2026-10-12 (CUL-1874) when the conventions, the Secrets
  * Register, Open Questions and Dev Handoff moved out and the Read-These table went to
- * one line per row. It is a RATCHET: lower it whenever a trim lands, and never raise it.
+ * one line per row; lowered 2026-12-13 (CUL-3014) when the 31 surface rows of Read These
+ * moved to `.claude/rules/specs.md`. It is a RATCHET: lower it whenever a trim lands, and never raise it.
  */
-const CEILING_BYTES = 49_068;
+const CEILING_BYTES = 44_113;
 
 /** How far below the ceiling the file may sit before the ceiling is stale. */
 const SLACK_BYTES = 2_048;
@@ -219,7 +220,7 @@ const totalBytes = totalFiles.reduce((sum, f) => sum + fs.statSync(path.join(REP
  * before this ratchet existed) was merged in. That merged figure is the starting value.
  * Same ratchet discipline: lower it after a trim, never raise it.
  */
-const TOTAL_CEILING_BYTES = 464_159;
+const TOTAL_CEILING_BYTES = 464_103;
 
 /** Wider than the core's slack: the total spans ~40 files edited by many sessions. */
 const TOTAL_SLACK_BYTES = 4_096;

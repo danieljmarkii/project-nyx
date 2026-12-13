@@ -21,46 +21,15 @@ Nyx is a pet health tracking app. The core insight: vets cannot diagnose what th
 
 ## Read These Before Writing Any Code
 
-Read the rows that match your surface before writing code. If a referenced doc does not exist yet, stop and flag it to the PM; never infer what it might say. 🌱 living · 🧊 frozen. A `/dispatch` child reads only the docs its build note names (§ Starting from a Linear issue).
+These rows are the planning docs. Each surface's spec is in `.claude/rules/specs.md`, which loads with product code. If a referenced doc does not exist yet, stop and flag it to the PM; never infer what it might say. 🌱 living · 🧊 frozen.
 
 | Document | Read when |
 |---|---|
 | `docs/nyx-technical-spec-v1_0.md` 🌱 | Every interactive session: stack, architecture, build sequence. Header stale; cross-check its open questions against Linear and `docs/open-questions.md` |
-| `supabase/migrations/` | The canonical schema (or the Supabase MCP `list_tables`). `docs/nyx-schema-v1_0.sql` 🧊 is a frozen snapshot; only its reference queries are useful |
 | `docs/nyx-design-principles-v1_0.md` 🌱 v2.0 | Any UI, copy, interaction or notification work |
 | `docs/personas.md` | Every interactive session: personas, the routing table, the persona/subagent/skill model |
 | `docs/research/README.md` · `docs/nyx-research-v1_0.md` 🧊 | A product decision in a domain a brief covers; read the brief itself |
 | `docs/nyx-competitive-landscape-refresh-2026-06.md` | Feature positioning or vet-facing strategy (the v1_0 landscape is 🧊 superseded) |
-| `docs/food-library-redesign-requirements.md` | Food entry, the meal log, the food picker, AI food extraction |
-| `docs/nyx-onboarding-requirements.md` | Onboarding, sign-up, auth, pet setup |
-| `docs/culprit-rename-requirements.md` | A user-facing brand string (pairs with `docs/culprit-icon-brand-direction.md`) |
-| `docs/culprit-in-app-brand-requirements.md` | Night grounds, `CulpritMark`, the Landing hero, the Whorl, the Signal ground, calendar v3 |
-| `docs/nyx-per-account-food-library-requirements.md` | `food_items` / `medication_items` RLS, the food cache, dedup, catalog legal language |
-| `docs/monetization-and-throttling-requirements.md` | Any gate, cap, entitlement, `app_config` flag, `ai_usage` throttle or paywall (the *why* is `docs/monetization-and-ai-gating-strategy.md`) |
-| `docs/nyx-filter-ux-requirements.md` | Any filter, scope, lens or range control |
-| `docs/nyx-chart-standard.md` 🌱 | Any chart, app or vet report: its row lands before it ships |
-| `docs/nyx-widget-requirements.md` 🌱 v2.0 | The widget, the App Group snapshot, `widgets/`, any App Intent; informational only, never writes (§R-1) |
-| `docs/nyx-beta-features-requirements.md` 🌱 | A per-account feature toggle, the widget publish gate, the beta opt-in (§R-2) |
-| `docs/nyx-ask-requirements.md` | Ask, its caps, the allowlist flag convention, any LLM-boundary question (mock `docs/ask-mockups.html`) |
-| `docs/nyx-vet-files-requirements.md` 🌱 | `vet_visit_attachments`, the vet document buckets, any vet-document surface (§R-3) |
-| `docs/nyx-food-library-trial-awareness-requirements.md` | The Foods tab, `FoodPicker`, food detail, any `diet_trial_foods` membership mark (§R-4) |
-| `docs/nyx-diet-trial-requirements.md` | `diet_trials`, coverage, adherence, any trial-aware surface; read `docs/diet-trial-preship-review-2026-07.md` first. Never render "No off-diet foods logged"; one off-diet predicate, `lib/dietTrial.ts` (§R-5) |
-| `docs/nyx-trial-screen-requirements.md` | The trial's own screen |
-| `docs/nyx-trial-protein-requirements.md` 🌱 | `lib/trialProtein.ts`, any surface naming a trial's protein; the stored protein never permits |
-| `docs/nyx-med-strip-requirements.md` 🌱 | Any surface summarising a course, or any one-tap write to Home (§R-6) |
-| `docs/nyx-medication-dose-duration-requirements.md` 🌱 | `medications.target_duration_*`, regimen entry, "Dose X of Y"; reaching the target never says completion |
-| `docs/nyx-notification-foundation-requirements.md` 🌱 | Any notification, permission ask, scheduled trigger, `app/settings/notifications.tsx` (§R-7) |
-| `docs/nyx-med-history-requirements.md` 🌱 | Any surface summarising an ended course (§R-8) |
-| `docs/nyx-signal-home-requirements.md` 🌱 | `SignalZone`, `InsightCard`, any insight-card renderer, the Signal's empty and building states (§R-9) |
-| `docs/nyx-signal-fold-requirements.md` 🌱 retired | `lib/signalFold.ts`, `LiveStack`, anything that compresses or re-opens a finding |
-| `docs/nyx-more-events-picker-requirements.md` 🌱 | `app/log.tsx`'s type step, `EventTypePicker`, the glyphs, the Saw it / Found it confirm (§R-10) |
-| `docs/nyx-event-taxonomy-requirements.md` 🌱 | Adding or renaming an `event_type`, `constants/eventTypes.ts`, any symptom membership list; W2a and W2b are not buildable (§R-11) |
-| `docs/nyx-app-polish-requirements.md` 🌱 | The tab bar, `HomeHeader`, a completion beat, `lib/haptics.ts`, app-wide type (§R-12) |
-| `docs/nyx-incident-screen-requirements.md` 🌱 | What follows a vomit or stool log, `app/event/[id].tsx`, the per-incident read's placement |
-| `docs/nyx-daily-look-requirements.md` 🌱 GA | Noticed, `constants/lookWords.ts`, the `looks` child, any coverage line over looks (§R-13) |
-| `docs/nyx-vet-visits-requirements.md` 🌱 · `nyx-vet-contacts-requirements.md` | `vet_visits`, `vet_appointments`, `/rundown`, `AddMedicationModal` writes |
-| `docs/nyx-history-v2-requirements.md` 🌱 GA | `app/(tabs)/history.tsx`, `components/historyV2/`, the shared row, `lib/dayNodes.ts`, any link into History |
-| `docs/nyx-care-state-requirements.md` 🌱 | `care_acknowledgements`, `vet_calls`, a finding's `careState`, any "I've called" surface |
 | `docs/engineering-lessons.md` | Only when a rule's pointer sends you there, or when adding a lesson |
 
 ---
@@ -160,6 +129,7 @@ Do not drift from them. The general rules sit here; every surface rule lives in 
 | `.claude/rules/guards-and-tests.md` | `guards/`, `*.test.ts(x)` | Registries as exemptions (C-32), flag-off differentials (C-36), virtualized tails (C-41), mutation proof and fixture roots (C-18), timezone-honest fixtures (C-29) |
 | `.claude/rules/widgets.md` | `widgets/`, `lib/widget*.ts` | Widget layouts |
 | `.claude/rules/docs.md` | `docs/` | Doc versioning, correcting a frozen brief, mock rounds |
+| `.claude/rules/specs.md` | product code, `docs/*-requirements.md` | The spec to read for each surface before writing code |
 
 A rule file can be read directly at any time; a review or planning session that touches no code reads the ones for the surface it is judging.
 
@@ -249,7 +219,7 @@ Most sessions now begin by pasting an issue from Linear (team Culprit) via its *
 
    **`In Progress` alone is not a claim; the comment's branch is**. Another branch's recent claim, no merged PR → **stop and surface**: name the branch and the claim time and ask. A claim >24h old with no open PR → stale; say so in one line, post a fresh claim, continue. An open PR referencing the issue → work in review; surface before touching it. Nothing → claim it and carry on. A dead session's claim is the `backlog-groomer`'s to adjudicate _(why: `docs/engineering-lessons.md` §P-3, §P-4)_.
 
-1. **Orient** as `/kickoff` does, but scoped to *this* issue — skim `STATUS.md` for the routing, then read the "Read These Before Writing Any Code" docs for the surface it touches; don't switch to a different task. The issue's **description and its comments** are the spec; newest comment wins on conflict. **A `/dispatch` child skips the every-session reads** (`STATUS.md`, `docs/personas.md`, the tech spec): its build note is its plan, so it reads the issue, the excerpt and the docs the note names (retro 4 D5).
+1. **Orient** as `/kickoff` does, but scoped to *this* issue — skim `STATUS.md` for the routing, then read the docs for the surface it touches (§ Read These and `.claude/rules/specs.md`); don't switch to a different task. The issue's **description and its comments** are the spec; newest comment wins on conflict. **A `/dispatch` child skips the every-session reads** (`STATUS.md`, `docs/personas.md`, the tech spec): its build note is its plan, so it reads the issue, the excerpt and the docs the note names (retro 4 D5).
 2. **Name the mode** once step 0's claim is yours (a contested claim is a stop): infer it; a `Feature`/`Fix` or `Research`/`Spec` label is a hint, rarely present:
    - **BUILD** (feature / fix / migration / tooling) → deliver **code + a draft PR**. For anything non-trivial, **post a short plan (files touched + approach) on the issue, then build**; only kept work waits for a go; a migration waits for its go, then `apply <NNN>`. RLS, Storage, deletion or export also runs the `rls-privacy-reviewer`. A `/dispatch` child's gate is in its prompt.
    - **DISCOVERY** (research, investigation, spec, mock, decision) → deliver a **recommendation or brief, posted to the issue** — not merged code; never build the thing you were asked to evaluate. Open a PR only if the deliverable is a committed file (a doc or mock); it merges once finished, never parked as a draft.
@@ -320,7 +290,7 @@ Three tiers. Different rules for each. (For "log this for the future" items, see
 - **Standing convention for every build-track project:** link its canonical spec as a Linear project **Resource**, with a one-line "*canonical copy is in the repo; the repo file wins on divergence*" note. Linear points at the spec; it never holds a second copy of it.
 - **Only `docs/backlog.md` is deprecated** as a source of truth (frozen, migrated to Linear 2026-08-15). The specs, schema, and research briefs are **not** deprecated — they remain canonical in git. Moving the backlog to Linear did not move the docs.
 
-**State-file hygiene — the volatile files must net out, not only grow (2026-07-19 retro; sharpened 2026-08-22 and 2026-09-12).** `docs/open-questions.md` and the Linear board are working state; `docs/sessions/`, git history and PR bodies are the archive (`docs/sessions/` is the deliberately append-only exception). Every prepend is paid for by a delete: completed items are removed, resolved or aged entries archived. `STATUS.md` left this rule on 2026-08-22 by removing the thing that made it grow. **CLAUDE.md left it on 2026-09-12 the same way (CUL-920): `guards/claudeMdBudget.test.ts` fails the build when this file grows, so an addition here is paid for by a deletion here — and the ceiling is never raised to go green.** **On 2026-10-12 (CUL-1874) the guard widened**, because it held CLAUDE.md flat while about 190 KB grew in the files beside it: a second ratchet caps the total of CLAUDE.md, every `.claude/**/*.md` and the docs moved out of it (`docs/open-questions.md`, `docs/secrets-register.md`, `docs/dev-handoff-runbook.md`). Moving text next door gains nothing. The signal a file needs pruning: reading it costs more than the work it describes.
+**State-file hygiene — the volatile files must net out, not only grow (2026-07-19 retro; sharpened 2026-08-22 and 2026-09-12).** `docs/open-questions.md` and the Linear board are working state; `docs/sessions/`, git history and PR bodies are the archive (`docs/sessions/` is the deliberately append-only exception). Every prepend is paid for by a delete: completed items are removed, resolved or aged entries archived. **`guards/claudeMdBudget.test.ts` (CUL-920) fails the build when this file grows, so an addition here is paid for by a deletion here, and the ceiling is never raised to go green.** A second ratchet (CUL-1874) caps the total of CLAUDE.md, every `.claude/**/*.md` and the docs moved out of it (`docs/open-questions.md`, `docs/secrets-register.md`, `docs/dev-handoff-runbook.md`). Moving text next door gains nothing. The signal a file needs pruning: reading it costs more than the work it describes.
 
 **Doc versioning, frozen-brief corrections and mock rounds** live in `.claude/rules/docs.md`, which loads with any `docs/` file.
 
