@@ -207,7 +207,7 @@ Every step below is bounded by the table above. Where a step's prose and the tab
 
 13. **Prune what no longer belongs on the board** (PM ruling 2026-10-02, CUL-1448). Steps 1–12 keep the board *true*; this step keeps it *small*. Nothing else in the procedure removes an issue, and a board with a mandated add and no mandated remove only grows (retro 2026-09, L1). Every prune goes through one door: the `Propose close` label plus a reason comment, then step 14's veto window. **A pass never cancels an issue on the day it proposes it.**
 
-    **13a. Retirement sweep.** List what retired since the last pass: a flag retired (its GA issue `Done`, its key gone from `origin/main`), a project moved to Completed or Canceled, a spec marked 🧊 or superseded in CLAUDE.md's Read-These table, a component or screen file deleted. Search open issues for each retired surface by every name it goes by: the flag key, the file and component names, and the spoken name (*Home v1*, *the Trend card*, *the Today strip*). Then sort each hit:
+    **13a. Retirement sweep.** List what retired since the last pass: a flag retired (its GA issue `Done`, its key gone from `origin/main`), a project moved to Completed or Canceled, a spec marked 🧊 or superseded in `.claude/rules/specs.md`, a component or screen file deleted. Search open issues for each retired surface by every name it goes by: the flag key, the file and component names, and the spoken name (*Home v1*, *the Trend card*, *the Today strip*). Then sort each hit:
 
     | Verdict | Test | Action |
     |---|---|---|

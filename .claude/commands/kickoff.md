@@ -33,7 +33,7 @@ Produce a tight, skimmable orientation so a returning session (or the PM) can st
 
 3. **Check for blocking Open Questions** (`docs/open-questions.md` → Open, cross-referenced from STATUS.md) that gate the current Phase. If one is blocking and unanswered, the recommended first action is "resolve open question X," not "build."
 
-4. **Read the relevant docs for the confirmed step** (the CLAUDE.md "Read These Before Writing Any Code" table tells you which). Don't write code before this.
+4. **Read the relevant docs for the confirmed step** (CLAUDE.md § Read These for planning docs, `.claude/rules/specs.md` for each surface). Don't write code before this.
 
 5. **Sanity-check for doc drift.** One-line check, not a full audit: does `STATUS.md`'s Current phase still name the tracks Linear actually shows as live? If not, fix it in this session (it is a pointer card; correcting it is cheap) rather than working around it.
 

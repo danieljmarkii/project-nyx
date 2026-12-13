@@ -110,13 +110,15 @@ describe('a clinical path never qualifies', () => {
     expect(selfMerge(input({ files: [f] })).verdict).toBe('held');
   });
 
-  it("every doc CLAUDE.md's Read These table names holds, read from the table itself", () => {
+  // CUL-3014 split the table: planning rows stay in CLAUDE.md, surface rows moved to specs.md.
+  it("every doc the Read These tables name holds, read from CLAUDE.md and .claude/rules/specs.md", () => {
     const md = fs.readFileSync(path.join(__dirname, '../../CLAUDE.md'), 'utf8');
-    const table = md.slice(md.indexOf('## Read These Before Writing Any Code'), md.indexOf('## The Product Team'));
+    const specs = fs.readFileSync(path.join(__dirname, '../../.claude/rules/specs.md'), 'utf8');
+    const table = md.slice(md.indexOf('## Read These Before Writing Any Code'), md.indexOf('## The Product Team')) + specs.slice(specs.indexOf('| Document |'));
     // Exempt: the working-state table and a mock the Ask row points at, neither a standard.
     const exempt = new Set(['docs/open-questions.md', 'docs/ask-mockups.html']);
     // A bare name (`nyx-vet-contacts-requirements.md`) is a doc too; it gains its folder.
-    const named = [...table.matchAll(/`((?:docs\/)?[\w./-]+\.(?:md|html|sql))`/g)].map((m) => (m[1].startsWith('docs/') ? m[1] : `docs/${m[1]}`));
+    const named = [...table.matchAll(/`((?:docs\/)?[\w-][\w./-]*\.(?:md|html|sql))`/g)].map((m) => (m[1].startsWith('docs/') ? m[1] : `docs/${m[1]}`));
     const docs = [...new Set(named)].filter((d) => !exempt.has(d));
     expect(docs.length).toBeGreaterThan(30);
     expect(docs.filter((d) => fileHold(d) === null)).toEqual([]);
