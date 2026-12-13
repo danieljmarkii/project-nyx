@@ -9,7 +9,31 @@
       "mcp__Linear__list_issue_statuses",
       "mcp__Linear__list_issue_labels",
       "mcp__Linear__save_comment",
-      "mcp__Linear__save_issue"
+      "mcp__Linear__save_issue",
+      "Bash(npm test *)",
+      "Bash(npm test)",
+      "Bash(npx tsc --noEmit)",
+      "Bash(deno test *)",
+      "Bash(deno check *)",
+      "Bash(git status *)",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git diff)",
+      "Bash(git log *)",
+      "Bash(git log)",
+      "Bash(scripts/steward/merge-check.sh *)",
+      "Bash(scripts/steward/merge-check.sh)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Bash(git push --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push * --force)",
+      "Bash(git push * --force *)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)",
+      "Bash(eas submit *)"
     ]
   },
   "hooks": {
