@@ -1,5 +1,5 @@
 ---
-description: Dispatch the pm-feature-review subagent — a fresh, un-anchored product walkthrough of a built feature (wedge / 7 principles / Pets > $ / voice), reported in the PM QA-note taxonomy. Pairs with the device pass; doesn't replace it.
+description: Dispatch the pm-feature-review subagent — a fresh, un-anchored product walkthrough of a built feature (wedge / nine principles / Pets > $ / voice), reported in the PM QA-note taxonomy. Pairs with the device pass; doesn't replace it.
 ---
 
 # /pm-review — First-pass product review of a built feature
