@@ -35,6 +35,7 @@ interface Job {
   if?: string;
   permissions?: Record<string, string>;
   'continue-on-error'?: boolean;
+  environment?: string;
   strategy?: { 'fail-fast'?: boolean; matrix?: { tz?: string[] } };
   steps?: Step[];
 }
@@ -130,6 +131,10 @@ describe('ci-rerun.yml triage pilot (CUL-3012)', () => {
   it('the workflow grants nothing at the top, and triage only reads, plus one comment', () => {
     expect(wf.permissions).toEqual({});
     expect(triage.permissions).toEqual({ actions: 'read', contents: 'read', 'pull-requests': 'write' });
+  });
+
+  it('the job runs in the ci-triage environment, so only main can reach the key (a repository secret reaches every branch)', () => {
+    expect(triage.environment).toBe('ci-triage');
   });
 
   it('reports only: its own job, never needed by the rerun, and its failure never reds the run', () => {

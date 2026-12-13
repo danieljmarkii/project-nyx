@@ -15,9 +15,12 @@
 # reports: Claude reads the failed log and says flake or real, in one comment on the merged
 # PR that produced the commit. It is a separate job with its own token, so it can never
 # delay, block or skip the rerun, and a failure of its own is `continue-on-error`. Its
-# trust boundary is in scripts/ci/failureTriage.ts. Each step holds one secret at most: the
-# log is read and the comment posted with the GitHub token, and Claude runs with only the
-# Claude key and no tools, so text in a log can bend the verdict and do nothing else.
+# trust boundary is in scripts/ci/failureTriage.ts. The log is read and the comment posted
+# with the GitHub token, and Claude runs with only the Claude key and no tools, so text in a
+# log can bend the verdict and do nothing else. That split is about what Claude can reach, not
+# a process boundary: the steps share one runner user. The key lives in the `ci-triage`
+# environment, deployable from `main` only, so a pushed branch can neither read it through an
+# edited workflow nor run this job's code with it.
 name: CI rerun
 
 on:
@@ -77,6 +80,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     continue-on-error: true
+    environment: ci-triage
     # Read the failed run and its log, read main's own scripts, write one PR comment.
     permissions:
       actions: read
@@ -105,10 +109,17 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
         run: |
           if ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then echo "::error::run_id must be a number"; exit 1; fi
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" \
-            --jq '"url=\(.html_url)\nsha=\(.head_sha)"' >> "$GITHUB_OUTPUT"
+          # Attempt 1, the one the log is read from: the rerun may already have started attempt 2.
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/1")
+          # A dispatch can name any run: only a failed run of CI is read and sent to Claude.
+          if [ "$(jq -r .path <<< "$run")" != ".github/workflows/ci.yml" ] || [ "$(jq -r .conclusion <<< "$run")" != "failure" ]; then
+            echo "::error::run $RUN_ID is not a failed CI run; nothing to triage"
+            exit 1
+          fi
+          jq -r '"url=\(.html_url)\nsha=\(.head_sha)\nbranch=\(.head_branch)"' <<< "$run" >> "$GITHUB_OUTPUT"
           gh run view "$RUN_ID" --attempt 1 --log-failed --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/raw.log"
           node --experimental-strip-types scripts/ci/failureTriageCli.ts trim "$RUNNER_TEMP/raw.log" > "$RUNNER_TEMP/trimmed.log"
+          if [ ! -s "$RUNNER_TEMP/trimmed.log" ]; then echo "::error::the failed log came back empty"; exit 1; fi
           echo "Claude reads $(wc -c < "$RUNNER_TEMP/trimmed.log") bytes of $(wc -c < "$RUNNER_TEMP/raw.log")."
 
       # The only step that holds the key, and it holds no GitHub token. No tools: Claude
@@ -126,9 +137,13 @@ jobs:
           prompt=$(node --experimental-strip-types scripts/ci/failureTriageCli.ts prompt)
           schema=$(node --experimental-strip-types scripts/ci/failureTriageCli.ts schema)
           mkdir -p "$RUNNER_TEMP/empty" && cd "$RUNNER_TEMP/empty"
-          claude -p "$prompt" --bare --tools "" --max-turns 1 --model claude-haiku-5-5 \
+          # Up to three turns: the schema'd answer can take one turn of its own.
+          rc=0
+          claude -p "$prompt" --bare --tools "" --max-turns 3 --model claude-haiku-5-5 \
             --no-session-persistence --output-format json --json-schema "$schema" \
-            < "$RUNNER_TEMP/trimmed.log" > "$RUNNER_TEMP/claude.json" || true
+            < "$RUNNER_TEMP/trimmed.log" > "$RUNNER_TEMP/claude.json" || rc=$?
+          # Diagnosable, never fatal: the exit code and the result's shape, never its text.
+          echo "claude exited $rc; $(jq -c '{subtype, is_error, terminal_reason, has_structured: (.structured_output != null)}' "$RUNNER_TEMP/claude.json" 2>/dev/null || echo 'output is not JSON')"
 
       - name: Post the verdict
         if: steps.claude.outputs.skip != 'true'
@@ -136,15 +151,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ steps.run.outputs.url }}
           SHA: ${{ steps.run.outputs.sha }}
+          BRANCH: ${{ steps.run.outputs.branch }}
         run: |
-          if ! body=$(node --experimental-strip-types scripts/ci/failureTriageCli.ts render "$RUNNER_TEMP/claude.json" "$RUN_URL" "$SHA"); then
+          if ! body=$(node --experimental-strip-types scripts/ci/failureTriageCli.ts render "$RUNNER_TEMP/claude.json" "$RUN_URL" "$SHA" "$BRANCH"); then
             echo "::warning::Claude gave no usable verdict for $RUN_URL; nothing posted."
             exit 0
           fi
           printf '%s\n' "$body" >> "$GITHUB_STEP_SUMMARY"
           # The PR the commit came from: the merged one for a main push, the open one for a
           # test branch. A direct push has none, and the verdict stays in the job summary.
-          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" --jq '.[0].number // empty')
+          # Prefer the PR this commit merged as; else the first PR that holds it.
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+            | jq -r --arg sha "$SHA" '(map(select(.merge_commit_sha == $sha))[0] // .[0]).number // empty')
           if [ -z "$pr" ]; then
             echo "::notice::no pull request holds $SHA; the verdict is in the job summary only."
             exit 0

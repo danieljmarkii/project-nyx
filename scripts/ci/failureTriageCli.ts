@@ -6,7 +6,7 @@
 //     Prints the trimmed log Claude reads (failureTriage.ts § trimLog).
 //   node --experimental-strip-types scripts/ci/failureTriageCli.ts prompt|schema
 //     Prints the prompt, or the JSON schema for `claude --json-schema`.
-//   node --experimental-strip-types scripts/ci/failureTriageCli.ts render <claude.json> <run url> <sha>
+//   node --experimental-strip-types scripts/ci/failureTriageCli.ts render <claude.json> <run url> <sha> <branch>
 //     Prints the one comment, or prints nothing and exits 3 when Claude's answer is not a
 //     usable verdict (the post step then posts nothing).
 
@@ -26,16 +26,16 @@ switch (cmd) {
     process.stdout.write(JSON.stringify(TRIAGE_SCHEMA));
     break;
   case 'render': {
-    const [file, url, sha] = args;
+    const [file, url, sha, branch] = args;
     const t = sanitizeTriage(fs.readFileSync(file, 'utf8'));
-    if (!t || !url || !sha) {
+    if (!t || !url || !sha || !branch) {
       process.stderr.write('no usable verdict in the Claude output; posting nothing\n');
       process.exit(3);
     }
-    process.stdout.write(renderComment(t, { url, sha }));
+    process.stdout.write(renderComment(t, { url, sha, branch }));
     break;
   }
   default:
-    process.stderr.write(`usage: failureTriageCli.ts trim <log> | prompt | schema | render <json> <url> <sha>\n`);
+    process.stderr.write(`usage: failureTriageCli.ts trim <log> | prompt | schema | render <json> <url> <sha> <branch>\n`);
     process.exit(2);
 }
