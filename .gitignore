@@ -67,3 +67,8 @@ scripts/store-screenshots/captures/
 # Python bytecode (the report-extract scripts)
 __pycache__/
 *.pyc
+
+# Personal Claude Code files (CUL-3010): local settings, local memory, worktrees
+.claude/settings.local.json
+CLAUDE.local.md
+.claude/worktrees/
