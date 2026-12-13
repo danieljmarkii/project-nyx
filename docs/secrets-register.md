@@ -4,8 +4,6 @@ _Moved out of `CLAUDE.md` on 2026-10-12 (CUL-1874, retro 4 D5). The DoD's secret
 
 - Client-side environment variables use Expo's `EXPO_PUBLIC_` convention: they are read directly via `process.env.EXPO_PUBLIC_*` and inlined into the bundle at Metro start. `lib/supabase.ts` fails fast with an actionable error if `EXPO_PUBLIC_SUPABASE_URL` / `EXPO_PUBLIC_SUPABASE_ANON_KEY` are missing or still placeholders. Editing `.env.local` requires restarting Metro with `npx expo start -c` (the `-c` clears the cache so new values get inlined). Never hardcode keys or tokens in source files.
 - `.env.local` (gitignored, never committed) holds the local `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`; a variable without the `EXPO_PUBLIC_` prefix is server-only.
-- Edge Function secrets (service role key, Claude API key) are set via `supabase secrets set` and never stored in the repo.
-- When a new secret is required, document it here and flag to the PM to provision it in EAS Secrets before the next production build.
 
 ## Secrets Register
 
@@ -21,6 +19,7 @@ Single source of truth for every secret the project uses. Update this table inli
 | `EXPO_TOKEN` | Codespace env (optional) | `eas update`, `eas build` CLI | ✗ — interactive `eas login` works fine for now | Only needed to automate EAS publishing from CI. |
 | Apple Developer account | EAS / App Store Connect | iOS TestFlight / standalone builds | ✓ — enrolled 2026-06-07; first TestFlight build installed | Enables TestFlight + standalone iOS builds; OTA channel and runtimes: § Dev Handoff. |
 | `SUPABASE_ACCESS_TOKEN` (Supabase PAT, `sbp_…`; scoped to this project's Edge Functions where Supabase allows) | GitHub environment `production`, deployments limited to `main` — **NOT in repo, not a repository secret, not in Codespaces** | `.github/workflows/edge-deploy.yml`, the deploy step only (`scripts/deploy-edge.sh <fn> --deploy` + the Management API checks) | Set 2026-09-24 (lock verified); ✓ after the CUL-1152 proof. Old Codespace secret + token go then. | Server-only. Environment secrets reach only jobs on `main`, so no PR branch or agent session can read it (setup + its check: runbook § One-time setup). It also signs the deploy records, so after rotating (mint, replace the environment secret, revoke the old one) run the workflow with `all-changed`. |
+| `CI_TRIAGE_ANTHROPIC_API_KEY` (own key, low cap) | GitHub repository secret | `ci-rerun.yml` `triage` job, the Claude step only (CUL-3012) | ✗ PM adds it | No GitHub token in that step, no tools for Claude. Unset: no comment, rerun unaffected. |
 | Scheduled jobs `sweep-orphaned-storage`, `-check` | pg_cron, migrations 120 (`23 9 * * *`) and 123 (`7 12 * * *`) UTC, pinned to plan.ts by `guards/sweepOrphanedStorageSchedule.test.ts` | `sweep-orphaned-storage` | 120 ✓ applied 2026-11-04 (`apply 120`); 123 pending `apply 123` (CUL-2897) | No new secret: the public anon key (CUL-2421). Rotating it means re-running both `cron.schedule` calls, as with 118's. |
 
 **Columns:**

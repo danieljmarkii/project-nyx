@@ -25,16 +25,21 @@ interface Step {
   name?: string;
   run?: string;
   if?: string;
+  uses?: string;
+  with?: Record<string, unknown>;
   env?: Record<string, string>;
 }
 interface Job {
   name?: string;
   needs?: string | string[];
   if?: string;
+  permissions?: Record<string, string>;
+  'continue-on-error'?: boolean;
   strategy?: { 'fail-fast'?: boolean; matrix?: { tz?: string[] } };
   steps?: Step[];
 }
-const load = (rel: string) => YAML.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8')) as { jobs: Record<string, Job>; on: unknown };
+const load = (rel: string) =>
+  YAML.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8')) as { jobs: Record<string, Job>; on: unknown; permissions?: unknown };
 
 const ci = load('.github/workflows/ci.yml');
 const jobs = ci.jobs;
@@ -101,11 +106,59 @@ describe('ci.yml (CUL-2860)', () => {
 describe('ci-rerun.yml (CUL-2860)', () => {
   const rerun = load('.github/workflows/ci-rerun.yml');
   it('reruns a failed main push run once, failed jobs only', () => {
-    expect(rerun.on).toEqual({ workflow_run: { workflows: ['CI'], types: ['completed'], branches: ['main'] } });
+    expect((rerun.on as Record<string, unknown>).workflow_run).toEqual({ workflows: ['CI'], types: ['completed'], branches: ['main'] });
+    // The only other trigger is the triage pilot's manual run (CUL-3012), which the rerun's `if` cannot match.
+    expect(Object.keys(rerun.on as object).sort()).toEqual(['workflow_dispatch', 'workflow_run']);
     const job = rerun.jobs.rerun;
     expect(job.if).toContain("github.event.workflow_run.conclusion == 'failure'");
     expect(job.if).toContain("github.event.workflow_run.event == 'push'");
     expect(job.if).toContain('github.event.workflow_run.run_attempt == 1');
     expect(job.steps?.[0].run).toMatch(/gh run rerun "\$RUN_ID" --failed/);
+    expect(job.permissions).toEqual({ actions: 'write' });
+    expect(job.steps).toHaveLength(1);
+  });
+});
+
+// The triage pilot (CUL-3012) sits in the same file as the rerun and must never touch it,
+// and its key must never share a step with a GitHub token or a tool Claude could use.
+describe('ci-rerun.yml triage pilot (CUL-3012)', () => {
+  const wf = load('.github/workflows/ci-rerun.yml');
+  const triage = wf.jobs.triage;
+  const steps = triage.steps ?? [];
+  const KEY = '${{ secrets.CI_TRIAGE_ANTHROPIC_API_KEY }}';
+
+  it('the workflow grants nothing at the top, and triage only reads, plus one comment', () => {
+    expect(wf.permissions).toEqual({});
+    expect(triage.permissions).toEqual({ actions: 'read', contents: 'read', 'pull-requests': 'write' });
+  });
+
+  it('reports only: its own job, never needed by the rerun, and its failure never reds the run', () => {
+    expect(triage['continue-on-error']).toBe(true);
+    expect(needsOf(wf.jobs.rerun)).toEqual([]);
+    expect(Object.keys(wf.jobs).sort()).toEqual(['rerun', 'triage']);
+    // The rerun's condition is unchanged by the dispatch trigger: it reads workflow_run only.
+    expect(wf.jobs.rerun.if).not.toContain('workflow_dispatch');
+  });
+
+  it('the Claude key is in exactly one step, with no GitHub token, and Claude has no tools', () => {
+    const holders = steps.filter((s) => JSON.stringify(s).includes('CI_TRIAGE_ANTHROPIC_API_KEY'));
+    expect(holders).toHaveLength(1);
+    const ask = holders[0];
+    expect(ask.env).toEqual({ ANTHROPIC_API_KEY: KEY });
+    expect(JSON.stringify(ask)).not.toMatch(/github\.token|GH_TOKEN|GITHUB_TOKEN/);
+    expect(ask.run).toMatch(/claude -p [^\n]*--bare --tools ""/);
+    expect(ask.run).not.toMatch(/--allowedTools|--allowed-tools|--dangerously|--permission-mode/);
+    // The install runs before the key exists in any step.
+    const install = steps.findIndex((s) => /npm install --global[^\n]*@anthropic-ai\/claude-code@\d+\.\d+\.\d+/.test(s.run ?? ''));
+    expect(install).toBeGreaterThanOrEqual(0);
+    expect(install).toBeLessThan(steps.indexOf(ask));
+  });
+
+  it('every action is pinned to a full commit SHA and the checkout keeps no token', () => {
+    const uses = steps.filter((s) => s.uses);
+    expect(uses.length).toBeGreaterThan(0);
+    for (const s of uses) expect(s.uses).toMatch(/@[0-9a-f]{40}$/);
+    const checkout = uses.find((s) => s.uses?.startsWith('actions/checkout@'));
+    expect(checkout?.with?.['persist-credentials']).toBe(false);
   });
 });
