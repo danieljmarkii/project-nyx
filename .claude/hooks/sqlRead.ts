@@ -253,7 +253,7 @@ const READ_FUNCTIONS = new Set([
   'pg_get_triggerdef', 'pg_get_expr', 'pg_get_userbyid', 'pg_relation_size',
   'pg_total_relation_size', 'pg_table_size', 'pg_indexes_size', 'pg_size_pretty',
   'pg_database_size', 'has_table_privilege', 'has_column_privilege', 'has_schema_privilege',
-  'has_function_privilege', 'current_setting', 'current_database', 'current_schema',
+  'has_function_privilege', 'pg_has_role', 'current_setting', 'current_database', 'current_schema',
   'current_schemas', 'version', 'pg_get_function_identity_arguments',
   // casts and generators with no side effect on the database
   'date', 'gen_random_uuid',
@@ -294,6 +294,9 @@ function statementNotRead(s: Tok[]): string | null {
     }
     const next = s[i + 1];
     if (!next || next.k !== 'punct' || next.v !== '(') continue;
+    // `(values …) r(a, b)` and `AS r(a, b)`: an alias's column list, never a call (CUL-3015).
+    const prev0 = s[i - 1];
+    if ((prev0?.k === 'word' && prev0.v === 'as') || (prev0?.k === 'punct' && prev0.v === ')')) continue;
     if (t.k === 'qid') return 'it calls a "quoted name"(…) this gate cannot identify';
     if (t.k !== 'word') continue;
     const prev = s[i - 1];
