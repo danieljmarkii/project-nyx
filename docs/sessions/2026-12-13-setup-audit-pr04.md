@@ -3,7 +3,7 @@
 **Date:** 2026-12-13
 **One thing:** none — follow-on build in the PR-03 session, no new concept taught
 
-Built in the same session as PR-03 (#1749), on the PM's typed ruling "Move all surface rows into one new specs.md rule file" and go "build PR-04 here". Shipped via #PR_NUMBER.
+Built in the same session as PR-03 (#1749), on the PM's typed ruling "Move all surface rows into one new specs.md rule file" and go "build PR-04 here". Shipped via #1751.
 
 ## What changed
 
