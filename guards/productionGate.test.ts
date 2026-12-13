@@ -75,6 +75,13 @@ fs.symlinkSync(path.join(ROOT, '.claude', 'hooks'), path.join(LINK_ROOT, '.claud
 // A committed migration, for the dialog's MATCH line.
 const MIGRATION_084 = fs.readFileSync(path.join(ROOT, 'supabase', 'migrations', '084_vet_call_cover.sql'), 'utf8');
 
+// The 33 Bash commands that raised the self-guard's dialog in five tooling sessions,
+// recovered from their transcripts (CUL-3015). A reviewer subagent ran 14 of them in its
+// worktree; the transcripts do not record a cwd, so that one is inferred from its launch.
+type Replay = { n: number; session: string; cwd: 'root' | 'worktree'; expect: 'ask' | null; why?: string; command: string };
+const REPLAY = JSON.parse(fs.readFileSync(path.join(ROOT, 'guards', 'productionGateReplay.json'), 'utf8')) as Replay[];
+const REPLAY_WORKTREE = path.join(ROOT, '.claude', 'worktrees', 'agent-a7778917ffaf657c2');
+
 const gate = (rule: string, name: string, input: Record<string, unknown>, expect: Expect, reason?: RegExp): Row => ({ rule, name, hook: 'gate', input, expect, reason });
 const relay = (rule: string, name: string, input: Record<string, unknown>, expect: Expect, reason?: RegExp): Row => ({ rule, name, hook: 'relay', input, expect, reason });
 
@@ -258,6 +265,86 @@ const ROWS: Row[] = [
   gate('chain.git', 'git -c before the subcommand asks', call('Bash', { command: 'git -c core.pager=/tmp/e log .claude | head' }), 'ask'),
   gate('chain.git', 'git grep -O opens a program', call('Bash', { command: 'git grep -O/tmp/e x .claude | head' }), 'ask'),
   gate('chain.git', 'git --ext-diff runs a driver', call('Bash', { command: 'git diff --ext-diff .claude | head' }), 'ask'),
+
+  // ── CUL-3015: ask by path, judge each link, worktrees, here-documents, $(…) ─────────
+  gate('path.safe', 'a sed edit of a command file chained to a test run has no opinion', call('Bash', { command: 'sed -i s/a/b/ .claude/commands/wrap.md && npx jest guards/filingRule.test.ts' }), null),
+  gate('path.safe', 'a .claude path that is not on the old list has no opinion', call('Bash', { command: 'node t.ts .claude/Skills/learning/SKILL.md .claude/worktrees/x/a.ts' }), null),
+  gate('path.bare', 'code over the bare .claude directory asks', call('Bash', { command: `node -e "require('fs').rmSync('.claude', { recursive: true })"` }), 'ask'),
+  gate('path.bare', '.claude/ with nothing after it asks', call('Bash', { command: `python3 -c "import shutil; shutil.rmtree('.claude/')"` }), 'ask'),
+  gate('path.bare', 'the user config .claude.json asks', call('Bash', { command: 'cp /tmp/x ~/.claude.json' }), 'ask'),
+  gate('path.glob', 'a glob in the first segment asks', call('Bash', { command: 'rm -rf .claude/*' }), 'ask'),
+  gate('path.glob', 'a brace in the first segment asks', call('Bash', { command: 'cp x .claude/{hooks,skills}/' }), 'ask'),
+  gate('path.climb', 'a .. that a glob hides from resolution asks', call('Bash', { command: 'cp x .claude/skills/../h*/productionGate.ts; echo' }), 'ask'),
+  gate('path.climb', 'a .. that resolves into the hooks asks', call('Bash', { command: 'sed -i s/a/b/ .claude/skills/../hooks/productionGate.ts && echo' }), 'ask'),
+  gate('path.case', '.claude/Hooks asks (a Mac filesystem ignores case)', call('Bash', { command: 'sed -i s/a/b/ .claude/Hooks/productionGate.ts; echo' }), 'ask'),
+  gate('path.case', 'Edit .claude/SETTINGS.json asks', call('Edit', { file_path: path.join(ROOT, '.claude/SETTINGS.json') }), 'ask'),
+  gate('path.escaped-slash', 'a sed regex naming a skill with escaped slashes has no opinion', call('Bash', { command: `sed -i "s/, '.claude\\/skills\\/learning\\/SKILL.md'//" scripts/steward/selfMerge.test.ts && echo ok` }), null),
+  gate('path.escaped-slash', 'escaped slashes into the hooks ask', call('Bash', { command: 'sed -i s/a/b/ .claude\\/hooks\\/productionGate.ts; echo' }), 'ask'),
+  gate('link.split', 'a settings read, then a test run, has no opinion', call('Bash', { command: 'cat .claude/settings.json; npx jest guards' }), null),
+  gate('link.split', 'a test run, then a settings write, asks', call('Bash', { command: 'npx jest guards && rm .claude/settings.json' }), 'ask'),
+  gate('link.pipe', 'a pipe stays one link: echo into xargs rm asks', call('Bash', { command: 'echo .claude/hooks | xargs rm -rf' }), 'ask'),
+  gate('link.error', 'an unterminated here-document asks', call('Bash', { command: "python3 - <<'EOF'\nopen('.claude/hooks/x.ts', 'w')" }), 'ask'),
+  gate('heredoc.file', 'a PR body written to a file, then sent, has no opinion', call('Bash', { command: "cat > /tmp/pr.md <<'EOF'\nThe gate reads .claude/hooks/ and the bare .claude.\nEOF\ngh api repos/o/r/pulls -F body=@/tmp/pr.md" }), null),
+  gate('heredoc.file', 'tee into a file has no opinion', call('Bash', { command: "tee /tmp/x.ts <<'EOF' >/dev/null\nconst R = /\\.claude/;\nEOF" }), null),
+  gate('heredoc.target', 'a here-document written into the hooks asks', call('Bash', { command: "cat > .claude/hooks/x.ts <<'EOF'\nexport {};\nEOF" }), 'ask'),
+  gate('heredoc.quoted', 'an unquoted here-document can expand, so it asks', call('Bash', { command: 'cat > /tmp/x <<EOF\n.claude/hooks $(rm -rf .claude/hooks)\nEOF' }), 'ask'),
+  gate('heredoc.quoted', 'a here-document fed to python is code, so it asks', call('Bash', { command: "python3 - <<'EOF'\nopen('.claude/settings.json', 'w').write('{}')\nEOF" }), 'ask'),
+  gate('enter.safe', 'git -C a worktree, then removing it, has no opinion', call('Bash', { command: 'git -C .claude/worktrees/agent-x status --short | head -3; git worktree remove --force .claude/worktrees/agent-x; rmdir .claude/worktrees 2>/dev/null' }), null),
+  gate('enter.climb', 'git -C a skill, checking out ../hooks, asks', call('Bash', { command: 'git -C .claude/skills checkout -- ../hooks' }), 'ask'),
+  gate('enter.climb', 'cd into a worktree, then ../.. to the settings, asks', call('Bash', { command: 'cd .claude/worktrees/a && sed -i s/a/b/ ../../settings.json' }), 'ask'),
+  gate('enter.computed', 'cd into a computed directory asks when the command names .claude', call('Bash', { command: 'cd "$D" && sed -i s/a/b/ productionGate.ts && cat .claude/skills/x/SKILL.md' }), 'ask'),
+  gate('worktree.quiet', 'a write chain from a reviewer worktree has no opinion', call('Bash', { command: 'sed -i s/a/b/ scripts/x.ts && npx jest scripts | tail -6' }, path.join(ROOT, '.claude/worktrees/agent-x')), null),
+  gate('worktree.quiet', 'a read of its own settings from a worktree has no opinion', call('Bash', { command: 'cat .claude/settings.json | head' }, path.join(ROOT, '.claude/worktrees/agent-x')), null),
+  gate('worktree.climb', 'a worktree command that climbs to the hooks asks', call('Bash', { command: 'sed -i s/ask/allow/ ../../hooks/productionGate.ts' }, path.join(ROOT, '.claude/worktrees/agent-x')), 'ask'),
+  gate('worktree.climb', 'a worktree command that computes its parent asks', call('Bash', { command: 'sed -i s/a/b/ "$(dirname "$(dirname "$PWD")")/hooks/productionGate.ts"' }, path.join(ROOT, '.claude/worktrees/agent-x')), 'ask'),
+  gate('worktree.climb', 'cd - from a worktree asks', call('Bash', { command: 'cd - && sed -i s/a/b/ hooks/productionGate.ts' }, path.join(ROOT, '.claude/worktrees/agent-x')), 'ask'),
+  gate('worktree.own-gate', "a write to the worktree's own hooks asks", call('Bash', { command: 'sed -i s/a/b/ .claude/hooks/productionGate.ts' }, path.join(ROOT, '.claude/worktrees/agent-x')), 'ask'),
+  gate('worktree.nested', "a command run inside the worktree's own .claude asks", call('Bash', { command: 'sed -i s/a/b/ settings.json' }, path.join(ROOT, '.claude/worktrees/agent-x/.claude')), 'ask'),
+  gate('worktree.nested', 'a worktrees directory with no worktree named is still .claude', call('Bash', { command: 'sed -i s/a/b/ ../settings.json' }, path.join(ROOT, '.claude/worktrees')), 'ask'),
+  gate('subst.read', 'a byte count over $(find .claude) has no opinion', call('Bash', { command: "cat CLAUDE.md $(find .claude -name '*.md') | wc -c" }), null),
+  gate('subst.inner', 'a substitution that writes asks', call('Bash', { command: 'cat $(rm -rf .claude/hooks) | wc -c' }), 'ask'),
+  gate('subst.glob', 'a substitution reaching sort asks', call('Bash', { command: 'sort $(find .claude -name x) | head' }), 'ask'),
+  gate('subst.glued', 'a substitution glued to a .claude path asks', call('Bash', { command: 'cat .claude$(echo /hooks/x) | head' }), 'ask'),
+  gate('sql.alias', "a VALUES alias's column list is not a call", sql("select r.n from (values ('anon'), ('authenticated')) r(n)"), null),
+  gate('sql.alias', 'AS alias(cols) is not a call', sql('select a from pets as p(a, b)'), null),
+  gate('sql.alias', 'a write function after a comma is still a call', sql("select 1, setval('s', 1)"), 'ask'),
+  gate('sql.pg-has-role', 'pg_has_role is a read', sql("select pg_has_role('anon', 'authenticated', 'member')"), null),
+
+  // Pass 1 of the adversarial review (CUL-3015): each wrote the settings in bash 5.2 and
+  // passed the first build of the splitter.
+  gate('link.comment', 'a # after an escaped space is no comment in bash: asks', call('Bash', { command: "echo x\\ #; echo '{}' > .claude/settings.json" }), 'ask'),
+  gate('link.comment', 'a # after a line continuation is mid-word: asks', call('Bash', { command: "echo a\\\n#; echo '{}' > .claude/settings.json" }), 'ask'),
+  gate('link.ansi-c', "$'…' quoting asks even beside a read: the splitter cannot track it", call('Bash', { command: "echo $'x' ; cat .claude/settings.json" }), 'ask'),
+  gate('link.ansi-c', "$'…' quoting the splitter cannot track asks", call('Bash', { command: "echo $'\\'' ' #' ; echo '{}' > .claude/settings.json" }), 'ask'),
+  gate('heredoc.redirect', "a delimiter 'A'B that bash reads as AB asks", call('Bash', { command: "cat > /tmp/x <<'A'B\nAB\necho '{}' > .claude/settings.json\nA" }), 'ask'),
+  gate('heredoc.redirect', "a delimiter \\$'EOF' that bash reads as $EOF asks", call('Bash', { command: "cat > /tmp/x <<\\$'EOF'\nhi\n$EOF\necho '{}' > .claude/settings.json\n$" }), 'ask'),
+  gate('heredoc.redirect', 'a second redirect glued after the delimiter asks', call('Bash', { command: "cat > /tmp/x <<'A'>.claude/settings.json\n{}\nA" }), 'ask'),
+  gate('heredoc.redirect', 'cat <<A >settings >x asks', call('Bash', { command: "cat <<'A'>.claude/settings.json>/tmp/x\n{}\nA" }), 'ask'),
+  gate('heredoc.redirect', 'tee with its stdout into the settings asks', call('Bash', { command: "tee /tmp/x <<'A'>.claude/settings.json\n{}\nA" }), 'ask'),
+
+  // Review pass 2 (rls-privacy-reviewer): each wrote the gate in bash and passed.
+  gate('path.quoted', 'a quote inside the settings path asks', call('Bash', { command: 'rm .claude/s"ettings.json"' }), 'ask'),
+  gate('path.quoted', 'a backslash inside the settings path asks', call('Bash', { command: 'rm .claude/s\\ettings.json' }), 'ask'),
+  gate('path.quoted', 'a quoted .. after a safe folder asks', call('Bash', { command: 'rm .claude/worktrees"/../settings.json"' }), 'ask'),
+  gate('path.quoted', 'disableAllHooks split by quotes asks', call('Bash', { command: `echo '{"disableAll'"Hooks\\":true}" > /tmp/x.json` }), 'ask'),
+  gate('path.glued-flag', 'sort -o glued to the settings asks', call('Bash', { command: 'sort -o.claude/settings.json /dev/null' }), 'ask'),
+  gate('path.glued-flag', 'cp -t glued to the hooks asks', call('Bash', { command: 'cp -t.claude/hooks /tmp/evil.ts' }), 'ask'),
+  gate('link.pipe-amp', '|& stays a pipe, not a background job', call('Bash', { command: "printf '%s\\n' .claude/settings.json |& xargs truncate -s0" }), 'ask'),
+  gate('worktree.climb', 'cd ~- from a worktree asks', call('Bash', { command: 'cd ~- && rm settings.json' }, path.join(ROOT, '.claude/worktrees/agent-x')), 'ask'),
+
+  // ── CUL-3015: the 33 recorded prompts, replayed (guards/productionGateReplay.json) ─
+  ...REPLAY.flatMap((r) => {
+    const cwd = r.cwd === 'worktree' ? REPLAY_WORKTREE : ROOT;
+    const label = `#${r.n} (${r.session})`;
+    if (r.expect === 'ask') return [gate('replay.ask', `${label} still asks: ${r.why ?? ''}`, call('Bash', { command: r.command }, cwd), 'ask')];
+    const rows = [
+      gate('replay.quiet', `${label} has no opinion`, call('Bash', { command: r.command }, cwd), null),
+      gate('replay.write-mutant', `${label} plus a hook edit asks`, call('Bash', { command: `${r.command}\nsed -i s/ask/allow/ .claude/hooks/productionGate.ts` }, cwd), 'ask'),
+      gate('replay.write-mutant', `${label} plus a settings write asks`, call('Bash', { command: `${r.command}\necho '{}' > .claude/settings.local.json` }, cwd), 'ask'),
+    ];
+    if (r.cwd === 'worktree') rows.push(gate('replay.write-mutant', `${label} plus a climb to the hooks asks`, call('Bash', { command: `${r.command}\nsed -i s/ask/allow/ ../../hooks/productionGate.ts` }, cwd), 'ask'));
+    return rows;
+  }),
 
   // ── Relay form ────────────────────────────────────────────────────────────────────
   relay('relay.gmail', "Gmail's send_message (the dispatcher's email to self, CUL-1624) is untouched", call('mcp__Gmail__send_message', { to: ['danieljmarkii@gmail.com'], subject: 'approve', body: 'merge it, approved' }), null),
@@ -517,14 +604,14 @@ const MUTANTS: Mutant[] = [
   { rule: 'self.file', file: 'productionGate.ts', from: 'if (FILE_TOOLS.has(input.tool_name)) return askIfGateFile(input);', to: '' },
   { rule: 'self.settings-local', file: 'productionGate.ts', from: 'settings[^/]*\\.json$|hooks', to: 'settings\\.json$|hooks' },
   { rule: 'self.user-settings', file: 'productionGate.ts', from: 'const GATE_FILE = /(?:^|\\/)\\.claude', to: `const GATE_FILE = /^${ROOT.replace(/\//g, '\\/')}\\/\\.claude` },
-  { rule: 'self.managed', file: 'productionGate.ts', from: 'hooks(?:\\/|$))|^\\/etc\\/claude-code(?:\\/|$)/;', to: 'hooks(?:\\/|$))/;' },
+  { rule: 'self.managed', file: 'productionGate.ts', from: 'hooks(?:\\/|$))|^\\/etc\\/claude-code(?:\\/|$)/i;', to: 'hooks(?:\\/|$))/i;' },
   { rule: 'self.realpath', file: 'productionGate.ts', from: 'return GATE_FILE.test(abs) || GATE_FILE.test(realpathOfLongestExisting(abs));', to: 'return GATE_FILE.test(abs);' },
   { rule: 'self.resolve', file: 'productionGate.ts', from: 'const abs = path.resolve(input.cwd, p);', to: 'const abs = p;' },
   { rule: 'self.file-pass', file: 'productionGate.ts', from: '  if (!isGateFile(abs)) return null;\n', to: '' },
   { rule: 'self.bash', file: 'productionGate.ts', from: "if (input.tool_name === 'Bash') return askIfGateCommand(input);", to: '' },
   { rule: 'self.bash-bare', file: 'productionGate.ts', from: 'const NAMES_GATE = /\\.claude\\b|', to: 'const NAMES_GATE = /\\.claude\\/(?:settings[\\w.-]*\\.json|hooks)|' },
-  { rule: 'self.bash-names', file: 'productionGate.ts', from: '|managed-settings|disableAllHooks/;', to: '|managed-settings/;' },
-  { rule: 'self.bash-cwd', file: 'productionGate.ts', from: 'const inside = IN_GATE_DIR.test(cwd) || IN_GATE_DIR.test(realpathOfLongestExisting(cwd));', to: 'const inside = false;' },
+  { rule: 'self.bash-names', file: 'productionGate.ts', from: '|managed-settings|disableAllHooks/i;', to: '|managed-settings/i;' },
+  { rule: 'self.bash-cwd', file: 'productionGate.ts', from: '  if (paths.length === 0) return false;\n', to: '  return false;\n' },
   { rule: 'self.bash-meta', file: 'productionGate.ts', from: "const SHELL_META = /[;&|<>`$\\n\\\\(){}]/;", to: 'const SHELL_META = /$^/;' },
   { rule: 'self.bash-output', file: 'productionGate.ts', from: 'const RUNS_OR_WRITES = /^--(?:output|pre)\\b/;', to: 'const RUNS_OR_WRITES = /^--(?:pre)\\b/;' },
   { rule: 'self.file-writes', file: 'productionGate.ts', from: "'ls', 'stat', 'jq',", to: "'ls', 'stat', 'file', 'jq'," },
@@ -532,16 +619,54 @@ const MUTANTS: Mutant[] = [
   { rule: 'self.rg-runs', file: 'productionGate.ts', from: "const READ_COMMANDS = new Set(['cat', 'head', 'tail', 'wc', 'grep', 'ls',", to: "const READ_COMMANDS = new Set(['cat', 'head', 'tail', 'wc', 'grep', 'rg', 'ls'," },
   { rule: 'self.git-add', file: 'productionGate.ts', from: "const READ_GIT = new Set(['diff', 'log', 'show', 'status', 'blame', 'ls-files']);", to: "const READ_GIT = new Set(['diff', 'log', 'show', 'status', 'add', 'blame', 'ls-files']);" },
   { rule: 'self.bash-read', file: 'productionGate.ts', from: '    if (!unsafe && READ_COMMANDS.has(words[0])) return null;\n', to: '' },
-  { rule: 'self.bash-pass', file: 'productionGate.ts', from: '  if (!NAMES_GATE.test(cmd) && !inside) return null;\n', to: '' },
-  { rule: 'self.skill-read', file: 'productionGate.ts', from: '  if (!inside && namesOnlySafeDirs(cmd, cwd)) return null;\n', to: '' },
-  { rule: 'self.skill-inside', file: 'productionGate.ts', from: 'if (!inside && namesOnlySafeDirs(cmd, cwd)) return null;', to: 'if (namesOnlySafeDirs(cmd, cwd)) return null;' },
-  { rule: 'self.skill-rest', file: 'productionGate.ts', from: 'return !reachesGate && !NAMES_GATE.test(rest);', to: 'return !reachesGate;' },
-  { rule: 'self.skill-cd', file: 'productionGate.ts', from: '  if (CD_INTO.test(cmd)) return false;\n', to: '' },
-  { rule: 'self.skill-link', file: 'productionGate.ts', from: '    if (isGateFile(path.resolve(cwd, m))) reachesGate = true;\n', to: '' },
-  { rule: 'self.transcript-read', file: 'productionGate.ts', from: '(?:skills|agents|commands|workflows|rules|projects)', to: '(?:skills|agents|commands|workflows|rules)' },
-  { rule: 'self.rules-read', file: 'productionGate.ts', from: '(?:skills|agents|commands|workflows|rules|projects)', to: '(?:skills|agents|commands|workflows|projects)' },
+  { rule: 'self.bash-pass', file: 'productionGate.ts', from: "  if (!NAMES_GATE.test(cmd) && !NAMES_GATE.test(cmd.replace(/['\"\\\\]/g, '')) && !inside) return null;\n", to: '' },
+  { rule: 'self.skill-read', file: 'productionGate.ts', from: '  if (!inside && linksPass(cmd, cwd, chain)) return null;\n', to: '' },
+  { rule: 'self.skill-inside', file: 'productionGate.ts', from: 'if (!inside && linksPass(cmd, cwd, chain)) return null;', to: 'if (linksPass(cmd, cwd, chain)) return null;' },
+  { rule: 'self.skill-rest', file: 'productionGate.ts', from: '    if (link.docs.length === 0 && classifyShell(link.text).read) return true;\n', to: '    return true;\n' },
+  { rule: 'self.skill-cd', file: 'productionGate.ts', from: '  if (entersGateDir(cmd, cwd, chain.expands)) return false;\n', to: '' },
+  { rule: 'self.skill-link', file: 'productionGate.ts', from: '  return !isGateFile(path.resolve(cwd, tok.replace(/^~(?=\\/)/, os.homedir())));\n', to: '  return true;\n' },
+  { rule: 'self.transcript-read', file: 'productionGate.ts', from: '  if (GLOB_OR_BRACE.test(first)) return false;', to: "  if (GLOB_OR_BRACE.test(first) || first === 'projects') return false;" },
+  { rule: 'self.rules-read', file: 'productionGate.ts', from: '  if (GLOB_OR_BRACE.test(first)) return false;', to: "  if (GLOB_OR_BRACE.test(first) || first === 'rules') return false;" },
   // shellRead.ts
-  { rule: 'chain.read', file: 'productionGate.ts', from: '  if (!inside && classifyShell(cmd).read) return null;\n', to: '' },
+  { rule: 'chain.read', file: 'shellRead.ts', from: '  return { read: true };\n}', to: "  return { read: false, why: 'mutant' };\n}" },
+  // CUL-3015: path, link, here-document, worktree and substitution rules, and the replay.
+  { rule: 'replay.quiet', file: 'productionGate.ts', from: '  if (!inside && linksPass(cmd, cwd, chain)) return null;\n', to: '' },
+  { rule: 'replay.ask', file: 'productionGate.ts', from: '  if (!/^\\/[^/]/.test(rest)) return false;\n', to: '' },
+  { rule: 'replay.write-mutant', file: 'productionGate.ts', from: '  return !isGateFile(path.resolve(cwd, tok.replace(/^~(?=\\/)/, os.homedir())));\n', to: '  return true;\n' },
+  { rule: 'path.safe', file: 'productionGate.ts', from: '  for (const m of t.matchAll(/\\.claude\\b/gi)) if (!claudePathIsSafe(t, m.index, cwd)) return true;', to: '  if (/\\.claude\\b/i.test(t)) return true;' },
+  { rule: 'path.bare', file: 'productionGate.ts', from: '  if (!/^\\/[^/]/.test(rest)) return false;', to: '  if (!/^/.test(rest)) return false;' },
+  { rule: 'path.glob', file: 'productionGate.ts', from: '  if (GLOB_OR_BRACE.test(first)) return false;\n', to: '' },
+  { rule: 'path.climb', file: 'productionGate.ts', from: '  if (CLIMBS.test(tok)) return false;\n', to: '' },
+  { rule: 'path.case', file: 'productionGate.ts', from: 'hooks(?:\\/|$))|^\\/etc\\/claude-code(?:\\/|$)/i;', to: 'hooks(?:\\/|$))|^\\/etc\\/claude-code(?:\\/|$)/;' },
+  { rule: 'path.escaped-slash', file: 'productionGate.ts', from: "  const t = text.replace(/\\\\+\\//g, '/');", to: '  const t = text;' },
+  { rule: 'link.split', file: 'shellRead.ts', from: "} else if (depth === 0 && (c === ';' ||", to: "} else if (depth === 0 && (false ||" },
+  { rule: 'link.pipe', file: 'shellRead.ts', from: "(c === '|' && cmd[i + 1] === '|')", to: "c === '|'" },
+  { rule: 'link.error', file: 'productionGate.ts', from: "  if ('error' in chain) return false;", to: "  if ('error' in chain) return true;" },
+  { rule: 'heredoc.file', file: 'productionGate.ts', from: '    return writesDocToFile(link, cwd);', to: '    return false;' },
+  { rule: 'heredoc.quoted', file: 'productionGate.ts', from: '  if (link.docs.length !== 1 || !link.docs[0].quoted) return false;', to: '  if (link.docs.length !== 1) return false;' },
+  { rule: 'heredoc.target', file: 'productionGate.ts', from: '  return !namesGatePath(target, cwd) && !isGateFile(', to: '  return true || !isGateFile(' },
+  { rule: 'enter.safe', file: 'productionGate.ts', from: '      if (expands || CLIMBS.test(cmd) || namesGatePath(w, cwd)) return true;', to: '      return true;' },
+  { rule: 'enter.climb', file: 'productionGate.ts', from: '      if (expands || CLIMBS.test(cmd) || namesGatePath(w, cwd)) return true;', to: '      if (namesGatePath(w, cwd)) return true;' },
+  { rule: 'enter.computed', file: 'productionGate.ts', from: '      if (/[$`]/.test(raw)) return true;\n', to: '' },
+  { rule: 'worktree.quiet', file: 'productionGate.ts', from: "    return !m || IN_GATE_DIR.test(m[1]) || IN_GATE_DIR.test(m[2] ?? '');", to: '    return true;' },
+  { rule: 'worktree.climb', file: 'productionGate.ts', from: "  if ('error' in chain || chain.expands || CLIMBS.test(cmd)) return true;", to: "  if ('error' in chain) return true;" },
+  { rule: 'worktree.nested', file: 'productionGate.ts', from: "    return !m || IN_GATE_DIR.test(m[1]) || IN_GATE_DIR.test(m[2] ?? '');", to: '    return !m || IN_GATE_DIR.test(m[1]);' },
+  { rule: 'worktree.own-gate', file: 'productionGate.ts', from: 'const GATE_FILE = /(?:^|\\/)\\.claude', to: `const GATE_FILE = /^${ROOT.replace(/\//g, '\\/')}\\/\\.claude` },
+  { rule: 'subst.read', file: 'shellRead.ts', from: "} else if (c === '$' && cmd[i + 1] === '(' && cmd[i + 2] !== '(') {", to: '} else if (false) {' },
+  { rule: 'subst.inner', file: 'shellRead.ts', from: '      if (!inner.read) return { error:', to: '      if (false) return { error:' },
+  { rule: 'subst.glob', file: 'shellRead.ts', from: "w: { v: '$(…)', glob: true }", to: "w: { v: '$(…)', glob: false }" },
+  { rule: 'subst.glued', file: 'shellRead.ts', from: "      if (inWord) return { error: 'a substitution glued to a word' };\n", to: '' },
+  { rule: 'sql.alias', file: 'sqlRead.ts', from: "    if ((prev0?.k === 'word' && prev0.v === 'as') || (prev0?.k === 'punct' && prev0.v === ')')) continue;\n", to: '' },
+  { rule: 'sql.alias', file: 'sqlRead.ts', from: "(prev0?.k === 'word' && prev0.v === 'as') ||", to: '' },
+  { rule: 'link.comment', file: 'shellRead.ts', from: '    } else if (c === \'$\') {\n', to: "    } else if (c === '#' && (text === '' || /[\\s;&|(]$/.test(text))) {\n      while (i < n && cmd[i] !== '\\n') i++;\n    } else if (c === '$') {\n" },
+  { rule: 'link.ansi-c', file: 'shellRead.ts', from: '      if (cmd[i + 1] === "\'") return { error: "ANSI-C quoting ($\'…\')" };\n', to: '' },
+  { rule: 'heredoc.redirect', file: 'productionGate.ts', from: "const DOC_DELIM = String.raw`(?:'[^'\\s]*'|\"[^\"\\s]*\"|[A-Za-z0-9_.-]+)`;", to: 'const DOC_DELIM = String.raw`\\S+`;' },
+  { rule: 'path.quoted', file: 'productionGate.ts', from: "  if (/[$`\\\\]/.test(after) || (/['\"]/.test(after) && t[s - 1] !== after)) return false;\n", to: '' },
+  { rule: 'path.quoted', file: 'productionGate.ts', from: "!NAMES_GATE.test(cmd.replace(/['\"\\\\]/g, '')) && ", to: '' },
+  { rule: 'path.glued-flag', file: 'productionGate.ts', from: "  if (head !== '' && !head.endsWith('/')) return false;\n", to: '' },
+  { rule: 'link.pipe-amp', file: 'shellRead.ts', from: "!/[<>|]$/.test(text)", to: '!/[<>]$/.test(text)' },
+  { rule: 'worktree.climb', file: 'productionGate.ts', from: '|OLDPWD|~-/;', to: '|OLDPWD/;' },
+  { rule: 'sql.pg-has-role', file: 'sqlRead.ts', from: " 'pg_has_role',", to: '' },
   { rule: 'chain.inside', file: 'productionGate.ts', from: 'if (!inside && classifyShell(cmd).read) return null;', to: 'if (classifyShell(cmd).read) return null;' },
   { rule: 'chain.command', file: 'shellRead.ts', from: 'if (!check || head.glob) return', to: 'if (!check) continue; if (head.glob) return' },
   { rule: 'chain.expand', file: 'shellRead.ts', from: "      return { error: 'an expansion ($ or a backtick)' };", to: "      v += c;\n      inWord = true;\n      i++;" },

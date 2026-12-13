@@ -8,7 +8,9 @@
 //
 // What a proven read is: every command in the chain (`|`, `&&`, `||`, `;`, newline) is
 // a reader below whose arguments hold no flag that writes or runs a program; nothing
-// expands (`$`, a backtick: a variable can carry `-delete` into find); no subshell,
+// expands (`$`, a backtick: a variable can carry `-delete` into find), save a `$(…)` whose
+// own chain is a proven read, standing as a whole word, and never feeding a reader a
+// glob could turn into a writer (CUL-3015); no subshell,
 // group, brace, here-document or background job; and output goes nowhere but the pipe,
 // /dev/null or another stream. A glob reaches a command only where no flag of it writes
 // (a file named `-delete` would expand into find's arguments).
@@ -73,6 +75,18 @@ function lex(cmd: string): { toks: Tok[] } | { error: string } {
         inWord = true;
       }
       i += 2;
+    } else if (c === '$' && cmd[i + 1] === '(' && cmd[i + 2] !== '(') {
+      if (inWord) return { error: 'a substitution glued to a word' };
+      const end = closeParen(cmd, i + 2);
+      if (end < 0) return { error: 'an unterminated substitution' };
+      const inner = classifyShell(cmd.slice(i + 2, end));
+      if (!inner.read) return { error: `a substitution that is not a proven read (${inner.why})` };
+      if (end + 1 < n && !/[\s;&|<>)]/.test(cmd[end + 1])) return { error: 'a substitution glued to a word' };
+      // A `$(…)` whose inner chain is itself a proven read (CUL-3015). Its output is unknown
+      // words, so it counts as a glob: it never reaches a GLOB_SENSITIVE reader, where a word
+      // could become a flag that writes, and a chain of reads cannot write whatever cd does.
+      toks.push({ k: 'word', w: { v: '$(…)', glob: true } });
+      i = end + 1;
     } else if (c === '$' || c === '`') {
       return { error: 'an expansion ($ or a backtick)' };
     } else if (c === ' ' || c === '\t') {
@@ -123,6 +137,24 @@ function lex(cmd: string): { toks: Tok[] } | { error: string } {
   }
   flush();
   return { toks };
+}
+
+/** The index of the `)` that closes a `(` just before `from`, skipping quoted text; -1 if none. */
+function closeParen(cmd: string, from: number): number {
+  let depth = 1;
+  for (let j = from; j < cmd.length; j++) {
+    const d = cmd[j];
+    if (d === '\\') j++;
+    else if (d === "'") {
+      j = cmd.indexOf("'", j + 1);
+      if (j < 0) return -1;
+    } else if (d === '"') {
+      for (j++; j < cmd.length && cmd[j] !== '"'; j++) if (cmd[j] === '\\') j++;
+      if (j >= cmd.length) return -1;
+    } else if (d === '(') depth++;
+    else if (d === ')' && --depth === 0) return j;
+  }
+  return -1;
 }
 
 /** After `>` (or `&>`): the index past a redirect to /dev/null or another stream, or -1. */
@@ -228,4 +260,125 @@ export function classifyShell(cmd: string): ShellRead {
     if (why !== null) return { read: false, why };
   }
   return { read: true };
+}
+
+// ── Splitting a chain into its links (CUL-3015) ─────────────────────────────────────
+// The gate judges each link of `a; b && c || d` (and each line) on its own: a link that
+// names the gate's files must be a proven read, and a link that names none is judged as
+// any command is. Pipes, subshells, `$(…)` and backticks stay inside their link, since
+// data flows through them. Here-document bodies travel with the link that reads them.
+// Anything this splitter cannot read whole (an unterminated quote, here-document or
+// parenthesis) is an error, and the gate then asks.
+
+export type HereDoc = { delim: string; quoted: boolean; body: string };
+export type Link = { text: string; docs: HereDoc[] };
+export type Chain = { links: Link[]; expands: boolean } | { error: string };
+
+// What follows a `$` that makes bash expand it.
+const EXPANDS = /[({A-Za-z_0-9@*#?$!-]/;
+// The delimiter must be one whole word: all quoted, or a plain bare word. Anything else
+// (`'A'B`, `\$'EOF'`) has a delimiter bash reads differently, and is an error.
+const HEREDOC = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n$`\\]*)"|([A-Za-z0-9_.-]+))(?=[\s;&|<>()]|$)/;
+
+export function splitChain(cmd: string): Chain {
+  const links: Link[] = [];
+  let text = '';
+  let docs: HereDoc[] = [];
+  let pending: { delim: string; quoted: boolean; strip: boolean }[] = [];
+  let depth = 0;
+  let expands = false;
+  const flush = (): void => {
+    if (text.trim() !== '' || docs.length > 0) links.push({ text, docs });
+    text = '';
+    docs = [];
+  };
+  const n = cmd.length;
+  let i = 0;
+  while (i < n) {
+    const c = cmd[i];
+    if (c === "'") {
+      const end = cmd.indexOf("'", i + 1);
+      if (end < 0) return { error: 'an unterminated quote' };
+      text += cmd.slice(i, end + 1);
+      i = end + 1;
+    } else if (c === '"') {
+      let j = i + 1;
+      for (; j < n && cmd[j] !== '"'; j++) {
+        if (cmd[j] === '\\') j++;
+        else if (cmd[j] === '`' || (cmd[j] === '$' && EXPANDS.test(cmd[j + 1] ?? ''))) expands = true;
+      }
+      if (j >= n) return { error: 'an unterminated quote' };
+      text += cmd.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === '\\') {
+      text += cmd.slice(i, i + 2);
+      i += 2;
+    } else if (c === '`') {
+      expands = true;
+      let j = i + 1;
+      for (; j < n && cmd[j] !== '`'; j++) if (cmd[j] === '\\') j++;
+      if (j >= n) return { error: 'an unterminated backtick' };
+      text += cmd.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === '$') {
+      // `$'…'` has its own escapes (`\'` is a quote), so this splitter cannot track it.
+      if (cmd[i + 1] === "'") return { error: "ANSI-C quoting ($'…')" };
+      if (EXPANDS.test(cmd[i + 1] ?? '')) expands = true;
+      text += c;
+      i++;
+      // No comment handling: a `#` stays in its link, so its text is read like any other.
+      // Telling bash's comments apart (`x\ #`, `a\<newline>#`) cost a pass of the review.
+    } else if (c === '<' && cmd[i + 1] === '<' && cmd[i + 2] !== '<') {
+      const m = HEREDOC.exec(cmd.slice(i));
+      if (!m) return { error: 'a here-document this gate cannot read' };
+      const bare = m[4];
+      const quoted = bare === undefined;
+      const delim = bare ?? m[2] ?? m[3] ?? '';
+      if (delim === '') return { error: 'a here-document with no delimiter' };
+      pending.push({ delim, quoted, strip: m[1] === '-' });
+      text += m[0];
+      i += m[0].length;
+    } else if (c === '\n') {
+      i++;
+      for (const p of pending) {
+        const lines: string[] = [];
+        for (;;) {
+          if (i >= n) return { error: 'an unterminated here-document' };
+          let end = cmd.indexOf('\n', i);
+          if (end < 0) end = n;
+          const line = cmd.slice(i, end);
+          i = end + 1;
+          if ((p.strip ? line.replace(/^\t+/, '') : line) === p.delim) break;
+          lines.push(line);
+        }
+        const body = lines.join('\n');
+        if (!p.quoted && /`|\$[({A-Za-z_0-9@*#?$!-]/.test(body)) expands = true;
+        docs.push({ delim: p.delim, quoted: p.quoted, body });
+      }
+      pending = [];
+      if (depth === 0) flush();
+      else text += '\n';
+    } else if (c === '(') {
+      depth++;
+      text += c;
+      i++;
+    } else if (c === ')') {
+      if (--depth < 0) return { error: 'an unbalanced parenthesis' };
+      text += c;
+      i++;
+    } else if (depth === 0 && (c === ';' || (c === '&' && cmd[i + 1] === '&') || (c === '|' && cmd[i + 1] === '|'))) {
+      flush();
+      i += c === ';' ? 1 : 2;
+    } else if (depth === 0 && c === '&' && cmd[i + 1] !== '>' && !/[<>|]$/.test(text)) {
+      flush(); // a background job ends its link
+      i++;
+    } else {
+      text += c;
+      i++;
+    }
+  }
+  if (pending.length > 0) return { error: 'an unterminated here-document' };
+  if (depth !== 0) return { error: 'an unbalanced parenthesis' };
+  flush();
+  return { links, expands };
 }
