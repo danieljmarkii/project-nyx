@@ -322,6 +322,16 @@ const ROWS: Row[] = [
   gate('heredoc.redirect', 'cat <<A >settings >x asks', call('Bash', { command: "cat <<'A'>.claude/settings.json>/tmp/x\n{}\nA" }), 'ask'),
   gate('heredoc.redirect', 'tee with its stdout into the settings asks', call('Bash', { command: "tee /tmp/x <<'A'>.claude/settings.json\n{}\nA" }), 'ask'),
 
+  // Review pass 2 (rls-privacy-reviewer): each wrote the gate in bash and passed.
+  gate('path.quoted', 'a quote inside the settings path asks', call('Bash', { command: 'rm .claude/s"ettings.json"' }), 'ask'),
+  gate('path.quoted', 'a backslash inside the settings path asks', call('Bash', { command: 'rm .claude/s\\ettings.json' }), 'ask'),
+  gate('path.quoted', 'a quoted .. after a safe folder asks', call('Bash', { command: 'rm .claude/worktrees"/../settings.json"' }), 'ask'),
+  gate('path.quoted', 'disableAllHooks split by quotes asks', call('Bash', { command: `echo '{"disableAll'"Hooks\\":true}" > /tmp/x.json` }), 'ask'),
+  gate('path.glued-flag', 'sort -o glued to the settings asks', call('Bash', { command: 'sort -o.claude/settings.json /dev/null' }), 'ask'),
+  gate('path.glued-flag', 'cp -t glued to the hooks asks', call('Bash', { command: 'cp -t.claude/hooks /tmp/evil.ts' }), 'ask'),
+  gate('link.pipe-amp', '|& stays a pipe, not a background job', call('Bash', { command: "printf '%s\\n' .claude/settings.json |& xargs truncate -s0" }), 'ask'),
+  gate('worktree.climb', 'cd ~- from a worktree asks', call('Bash', { command: 'cd ~- && rm settings.json' }, path.join(ROOT, '.claude/worktrees/agent-x')), 'ask'),
+
   // ── CUL-3015: the 33 recorded prompts, replayed (guards/productionGateReplay.json) ─
   ...REPLAY.flatMap((r) => {
     const cwd = r.cwd === 'worktree' ? REPLAY_WORKTREE : ROOT;
@@ -609,7 +619,7 @@ const MUTANTS: Mutant[] = [
   { rule: 'self.rg-runs', file: 'productionGate.ts', from: "const READ_COMMANDS = new Set(['cat', 'head', 'tail', 'wc', 'grep', 'ls',", to: "const READ_COMMANDS = new Set(['cat', 'head', 'tail', 'wc', 'grep', 'rg', 'ls'," },
   { rule: 'self.git-add', file: 'productionGate.ts', from: "const READ_GIT = new Set(['diff', 'log', 'show', 'status', 'blame', 'ls-files']);", to: "const READ_GIT = new Set(['diff', 'log', 'show', 'status', 'add', 'blame', 'ls-files']);" },
   { rule: 'self.bash-read', file: 'productionGate.ts', from: '    if (!unsafe && READ_COMMANDS.has(words[0])) return null;\n', to: '' },
-  { rule: 'self.bash-pass', file: 'productionGate.ts', from: '  if (!NAMES_GATE.test(cmd) && !inside) return null;\n', to: '' },
+  { rule: 'self.bash-pass', file: 'productionGate.ts', from: "  if (!NAMES_GATE.test(cmd) && !NAMES_GATE.test(cmd.replace(/['\"\\\\]/g, '')) && !inside) return null;\n", to: '' },
   { rule: 'self.skill-read', file: 'productionGate.ts', from: '  if (!inside && linksPass(cmd, cwd, chain)) return null;\n', to: '' },
   { rule: 'self.skill-inside', file: 'productionGate.ts', from: 'if (!inside && linksPass(cmd, cwd, chain)) return null;', to: 'if (linksPass(cmd, cwd, chain)) return null;' },
   { rule: 'self.skill-rest', file: 'productionGate.ts', from: '    if (link.docs.length === 0 && classifyShell(link.text).read) return true;\n', to: '    return true;\n' },
@@ -651,6 +661,11 @@ const MUTANTS: Mutant[] = [
   { rule: 'link.comment', file: 'shellRead.ts', from: '    } else if (c === \'$\') {\n', to: "    } else if (c === '#' && (text === '' || /[\\s;&|(]$/.test(text))) {\n      while (i < n && cmd[i] !== '\\n') i++;\n    } else if (c === '$') {\n" },
   { rule: 'link.ansi-c', file: 'shellRead.ts', from: '      if (cmd[i + 1] === "\'") return { error: "ANSI-C quoting ($\'…\')" };\n', to: '' },
   { rule: 'heredoc.redirect', file: 'productionGate.ts', from: "const DOC_DELIM = String.raw`(?:'[^'\\s]*'|\"[^\"\\s]*\"|[A-Za-z0-9_.-]+)`;", to: 'const DOC_DELIM = String.raw`\\S+`;' },
+  { rule: 'path.quoted', file: 'productionGate.ts', from: "  if (/[$`\\\\]/.test(after) || (/['\"]/.test(after) && t[s - 1] !== after)) return false;\n", to: '' },
+  { rule: 'path.quoted', file: 'productionGate.ts', from: "!NAMES_GATE.test(cmd.replace(/['\"\\\\]/g, '')) && ", to: '' },
+  { rule: 'path.glued-flag', file: 'productionGate.ts', from: "  if (head !== '' && !head.endsWith('/')) return false;\n", to: '' },
+  { rule: 'link.pipe-amp', file: 'shellRead.ts', from: "!/[<>|]$/.test(text)", to: '!/[<>]$/.test(text)' },
+  { rule: 'worktree.climb', file: 'productionGate.ts', from: '|OLDPWD|~-/;', to: '|OLDPWD/;' },
   { rule: 'sql.pg-has-role', file: 'sqlRead.ts', from: " 'pg_has_role',", to: '' },
   { rule: 'chain.inside', file: 'productionGate.ts', from: 'if (!inside && classifyShell(cmd).read) return null;', to: 'if (classifyShell(cmd).read) return null;' },
   { rule: 'chain.command', file: 'shellRead.ts', from: 'if (!check || head.glob) return', to: 'if (!check) continue; if (head.glob) return' },

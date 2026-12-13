@@ -279,7 +279,7 @@ const RUNS_OR_WRITES = /^--(?:output|pre)\b/;
 const PATH_HEAD = /[A-Za-z0-9_./~-]/;
 const PATH_TAIL = /[A-Za-z0-9_./~+%@,:=*?[\]{}!-]/;
 const GLOB_OR_BRACE = /[*?[\]{}]/;
-const CLIMBS = /(?:^|[^.\w-])\.\.(?=[/\\\s'"`;&|)]|$)|(?:^|[\s;&|(])(?:cd\s+-(?=[\s;&|)]|$)|popd\b)|OLDPWD/;
+const CLIMBS = /(?:^|[^.\w-])\.\.(?=[/\\\s'"`;&|)]|$)|(?:^|[\s;&|(])(?:cd\s+-(?=[\s;&|)]|$)|popd\b)|OLDPWD|~-/;
 const ENTERS = /(?:^|[\s;&|(])(?:cd|pushd)((?:[ \t]+[^\s;&|)]+)*)|(?:^|\s)(?:-C|--git-dir|--work-tree)(?:[ \t]+|=)([^\s;&|)]+)/g;
 
 /** Whether the `.claude` at `at` in `t` names a path that is not the gate's own files. */
@@ -288,6 +288,14 @@ function claudePathIsSafe(t: string, at: number, cwd: string): boolean {
   while (s > 0 && PATH_HEAD.test(t[s - 1])) s--;
   let e = at + '.claude'.length;
   while (e < t.length && PATH_TAIL.test(t[e])) e++;
+  // A path the shell builds around the mention reads differently from what is scanned: a
+  // quote that does not close one opened before it, a backslash or an expansion right after
+  // it (`.claude/s"ettings.json"`), or a flag
+  // glued before it (`sort -o.claude/settings.json`, `cp -t.claude/hooks`). Both are unsafe.
+  const after = t[e] ?? '';
+  if (/[$`\\]/.test(after) || (/['"]/.test(after) && t[s - 1] !== after)) return false;
+  const head = t.slice(s, at);
+  if (head !== '' && !head.endsWith('/')) return false;
   const rest = t.slice(at + '.claude'.length, e);
   if (!/^\/[^/]/.test(rest)) return false;
   const first = rest.slice(1).split('/')[0];
@@ -300,7 +308,7 @@ function claudePathIsSafe(t: string, at: number, cwd: string): boolean {
 /** Whether text names the gate: managed settings, disableAllHooks, or a `.claude` path that is not safe. */
 export function namesGatePath(text: string, cwd: string): boolean {
   const t = text.replace(/\\+\//g, '/'); // `.claude\/skills` in a sed or regex is `.claude/skills`
-  if (/managed-settings|disableAllHooks/i.test(t)) return true;
+  if (/managed-settings|disableAllHooks/i.test(t.replace(/['"\\]/g, ''))) return true;
   for (const m of t.matchAll(/\.claude\b/gi)) if (!claudePathIsSafe(t, m.index, cwd)) return true;
   return false;
 }
@@ -367,7 +375,7 @@ function askIfGateCommand(input: HookInput): Decision | null {
   const cwd = path.resolve(input.cwd);
   const chain = splitChain(cmd);
   const inside = runsInsideGate(cwd, cmd, chain);
-  if (!NAMES_GATE.test(cmd) && !inside) return null;
+  if (!NAMES_GATE.test(cmd) && !NAMES_GATE.test(cmd.replace(/['"\\]/g, '')) && !inside) return null;
   if (!inside && linksPass(cmd, cwd, chain)) return null;
   // A chain shellRead.ts proves only reads (CUL-1963). From inside .claude a path can name
   // the gate without saying .claude, so there only the one plain read below passes.

@@ -369,7 +369,7 @@ export function splitChain(cmd: string): Chain {
     } else if (depth === 0 && (c === ';' || (c === '&' && cmd[i + 1] === '&') || (c === '|' && cmd[i + 1] === '|'))) {
       flush();
       i += c === ';' ? 1 : 2;
-    } else if (depth === 0 && c === '&' && cmd[i + 1] !== '>' && !/[<>]$/.test(text)) {
+    } else if (depth === 0 && c === '&' && cmd[i + 1] !== '>' && !/[<>|]$/.test(text)) {
       flush(); // a background job ends its link
       i++;
     } else {
