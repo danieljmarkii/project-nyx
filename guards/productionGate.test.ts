@@ -310,6 +310,18 @@ const ROWS: Row[] = [
   gate('sql.alias', 'a write function after a comma is still a call', sql("select 1, setval('s', 1)"), 'ask'),
   gate('sql.pg-has-role', 'pg_has_role is a read', sql("select pg_has_role('anon', 'authenticated', 'member')"), null),
 
+  // Pass 1 of the adversarial review (CUL-3015): each wrote the settings in bash 5.2 and
+  // passed the first build of the splitter.
+  gate('link.comment', 'a # after an escaped space is no comment in bash: asks', call('Bash', { command: "echo x\\ #; echo '{}' > .claude/settings.json" }), 'ask'),
+  gate('link.comment', 'a # after a line continuation is mid-word: asks', call('Bash', { command: "echo a\\\n#; echo '{}' > .claude/settings.json" }), 'ask'),
+  gate('link.ansi-c', "$'…' quoting asks even beside a read: the splitter cannot track it", call('Bash', { command: "echo $'x' ; cat .claude/settings.json" }), 'ask'),
+  gate('link.ansi-c', "$'…' quoting the splitter cannot track asks", call('Bash', { command: "echo $'\\'' ' #' ; echo '{}' > .claude/settings.json" }), 'ask'),
+  gate('heredoc.redirect', "a delimiter 'A'B that bash reads as AB asks", call('Bash', { command: "cat > /tmp/x <<'A'B\nAB\necho '{}' > .claude/settings.json\nA" }), 'ask'),
+  gate('heredoc.redirect', "a delimiter \\$'EOF' that bash reads as $EOF asks", call('Bash', { command: "cat > /tmp/x <<\\$'EOF'\nhi\n$EOF\necho '{}' > .claude/settings.json\n$" }), 'ask'),
+  gate('heredoc.redirect', 'a second redirect glued after the delimiter asks', call('Bash', { command: "cat > /tmp/x <<'A'>.claude/settings.json\n{}\nA" }), 'ask'),
+  gate('heredoc.redirect', 'cat <<A >settings >x asks', call('Bash', { command: "cat <<'A'>.claude/settings.json>/tmp/x\n{}\nA" }), 'ask'),
+  gate('heredoc.redirect', 'tee with its stdout into the settings asks', call('Bash', { command: "tee /tmp/x <<'A'>.claude/settings.json\n{}\nA" }), 'ask'),
+
   // ── CUL-3015: the 33 recorded prompts, replayed (guards/productionGateReplay.json) ─
   ...REPLAY.flatMap((r) => {
     const cwd = r.cwd === 'worktree' ? REPLAY_WORKTREE : ROOT;
@@ -636,6 +648,9 @@ const MUTANTS: Mutant[] = [
   { rule: 'subst.glued', file: 'shellRead.ts', from: "      if (inWord) return { error: 'a substitution glued to a word' };\n", to: '' },
   { rule: 'sql.alias', file: 'sqlRead.ts', from: "    if ((prev0?.k === 'word' && prev0.v === 'as') || (prev0?.k === 'punct' && prev0.v === ')')) continue;\n", to: '' },
   { rule: 'sql.alias', file: 'sqlRead.ts', from: "(prev0?.k === 'word' && prev0.v === 'as') ||", to: '' },
+  { rule: 'link.comment', file: 'shellRead.ts', from: '    } else if (c === \'$\') {\n', to: "    } else if (c === '#' && (text === '' || /[\\s;&|(]$/.test(text))) {\n      while (i < n && cmd[i] !== '\\n') i++;\n    } else if (c === '$') {\n" },
+  { rule: 'link.ansi-c', file: 'shellRead.ts', from: '      if (cmd[i + 1] === "\'") return { error: "ANSI-C quoting ($\'…\')" };\n', to: '' },
+  { rule: 'heredoc.redirect', file: 'productionGate.ts', from: "const DOC_DELIM = String.raw`(?:'[^'\\s]*'|\"[^\"\\s]*\"|[A-Za-z0-9_.-]+)`;", to: 'const DOC_DELIM = String.raw`\\S+`;' },
   { rule: 'sql.pg-has-role', file: 'sqlRead.ts', from: " 'pg_has_role',", to: '' },
   { rule: 'chain.inside', file: 'productionGate.ts', from: 'if (!inside && classifyShell(cmd).read) return null;', to: 'if (classifyShell(cmd).read) return null;' },
   { rule: 'chain.command', file: 'shellRead.ts', from: 'if (!check || head.glob) return', to: 'if (!check) continue; if (head.glob) return' },

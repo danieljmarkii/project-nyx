@@ -276,7 +276,9 @@ export type Chain = { links: Link[]; expands: boolean } | { error: string };
 
 // What follows a `$` that makes bash expand it.
 const EXPANDS = /[({A-Za-z_0-9@*#?$!-]/;
-const HEREDOC = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s;&|<>()'"`]+))/;
+// The delimiter must be one whole word: all quoted, or a plain bare word. Anything else
+// (`'A'B`, `\$'EOF'`) has a delimiter bash reads differently, and is an error.
+const HEREDOC = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n$`\\]*)"|([A-Za-z0-9_.-]+))(?=[\s;&|<>()]|$)/;
 
 export function splitChain(cmd: string): Chain {
   const links: Link[] = [];
@@ -319,18 +321,19 @@ export function splitChain(cmd: string): Chain {
       text += cmd.slice(i, j + 1);
       i = j + 1;
     } else if (c === '$') {
+      // `$'…'` has its own escapes (`\'` is a quote), so this splitter cannot track it.
+      if (cmd[i + 1] === "'") return { error: "ANSI-C quoting ($'…')" };
       if (EXPANDS.test(cmd[i + 1] ?? '')) expands = true;
       text += c;
       i++;
-    } else if (c === '#' && (text === '' || /[\s;&|(]$/.test(text))) {
-      // A comment runs to the end of the line and is never run.
-      while (i < n && cmd[i] !== '\n') i++;
+      // No comment handling: a `#` stays in its link, so its text is read like any other.
+      // Telling bash's comments apart (`x\ #`, `a\<newline>#`) cost a pass of the review.
     } else if (c === '<' && cmd[i + 1] === '<' && cmd[i + 2] !== '<') {
       const m = HEREDOC.exec(cmd.slice(i));
       if (!m) return { error: 'a here-document this gate cannot read' };
       const bare = m[4];
-      const quoted = bare === undefined || /['"\\]/.test(bare);
-      const delim = bare === undefined ? (m[2] ?? m[3] ?? '') : bare.replace(/['"\\]/g, '');
+      const quoted = bare === undefined;
+      const delim = bare ?? m[2] ?? m[3] ?? '';
       if (delim === '') return { error: 'a here-document with no delimiter' };
       pending.push({ delim, quoted, strip: m[1] === '-' });
       text += m[0];

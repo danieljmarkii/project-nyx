@@ -318,7 +318,13 @@ function entersGateDir(cmd: string, cwd: string, expands: boolean): boolean {
   return false;
 }
 
-const HEREDOC_TO_FILE = /^\s*(?:cat\s*>>?\s*(\S+)\s*<<-?\s*\S+|cat\s*<<-?\s*\S+\s*>>?\s*(\S+)|tee\s+(?:-a\s+)?(\S+)\s*<<-?\s*\S+(?:\s*>\s*\/dev\/null)?)\s*$/;
+// One redirect, one delimiter word, nothing else: a second `>` glued after the delimiter
+// (`<<'A'>.claude/settings.json`) is where bash writes, so it never matches.
+const DOC_DELIM = String.raw`(?:'[^'\s]*'|"[^"\s]*"|[A-Za-z0-9_.-]+)`;
+const DOC_TARGET = String.raw`([^\s<>;&|'"\`$()]+)`;
+const HEREDOC_TO_FILE = new RegExp(
+  String.raw`^\s*(?:cat\s*>>?\s*${DOC_TARGET}\s*<<-?\s*${DOC_DELIM}|cat\s*<<-?\s*${DOC_DELIM}\s*>>?\s*${DOC_TARGET}|tee\s+(?:-a\s+)?${DOC_TARGET}\s*<<-?\s*${DOC_DELIM}(?:\s*>\s*\/dev\/null)?)\s*$`,
+);
 const LITERAL_PATH = /^[A-Za-z0-9_./~+%@:-]+$/;
 
 /** A quoted here-document that cat or tee writes to one literal file outside the gate. */
