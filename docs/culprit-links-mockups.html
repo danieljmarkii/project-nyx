@@ -168,11 +168,11 @@ footer{font-size:13px;color:var(--soft)}
  <h1>Links, round 3: on the record, and in your hand at the vet</h1>
  <p class="lede">An owner films the cat, keeps the clip wherever it already lives, and pastes its link onto the log. Culprit keeps the link, never the video. This round adds the food doors the PM admitted, answers "where is that clip when I'm standing in the exam room", and adds the moments that make it feel built. This page replaces rounds 1 and 2; nothing below is from them.</p>
  <div class="ledger">
-  <div><b>PM rulings, and where they landed</b><i>D-L3 (c) plus a prompt:</i> no line anywhere about who can see a link; instead, adding one says where it will be at the vet (flow, frame 3). <i>D-L4 (a):</i> once Undo lapses, a removed link's address leaves Culprit's servers; nothing on screen changes. <i>D-L5 (a):</i> every card carries the day it was added, and holding one offers Rename (States).</div>
+  <div><b>PM rulings, and where they landed</b><i>D-L6, A and B:</i> the visit page block and the History filter row, both current below. <i>D-L2 (a):</i> native video waits in its own later milestone. <i>D-L3 (c) plus a prompt:</i> no line anywhere about who can see a link; instead, adding one says where it will be at the vet (flow, frame 3). <i>D-L4 (a):</i> once Undo lapses, a removed link's address leaves Culprit's servers; nothing on screen changes. <i>D-L5 (a):</i> every card carries the day it was added, and holding one offers Rename (States).</div>
   <div><b>D-L1: incidents and food, with a panel</b>Food is drawn as current: the meal record and the food library. Panel 2 (15 runs, verified) showed the meal and food screens with no doors first. Unaided, 0 of 5 reached for a link; on the meal, all 5 reached for a photo of the bowl, which a meal record cannot hold today. No food door was misread, so no rule fired and the ruling stands. A panel finds misreads; it cannot measure demand.</div>
   <div><b>Panel 2 moved four things</b>The meal frame said <i>Picked</i> for a sniff and walk away, the softening the intake invariant forbids: it now says <i>Refused</i>. The toast says who acts: <i>for you to show the vet</i>. An unnamed clip on the visit carries the log's note, because 10 of 10 could not match it to what they meant to show. The filter heading reads <i>Photos, notes and links</i>. Both ways back to a clip held at 5 of 5.</div>
   <div><b>New this round</b>Cough and sneeze get the door: the old gate followed the photo button and missed the two symptoms a clip shows best. Retrieval at the vet, drawn as options. Four delight moments. What other products do here, and what we take.</div>
-  <div><b>Left the page</b>Every round 1 and 2 frame, including the D-L3 and D-L5 option boxes the PM has now ruled (git: <code>a60ef987d</code>). D-L2 has no frame; it is about where the parked native video issue lives, not a screen.</div>
+  <div><b>Left the page</b>Every round 1 and 2 frame, including the D-L3 and D-L5 option boxes the PM has now ruled (git: <code>a60ef987d</code>). D-L2 has no frame; it is about where the parked native video issue lives, not a screen. After the PM ruled D-L6 (A and B), the Clips shelf left too (git: <code>29304486c</code>).</div>
  </div>
 </section>
 
@@ -184,7 +184,7 @@ footer{font-size:13px;color:var(--soft)}
 
 <section class="band" style="padding-top:0">
  <h2>Getting back to it at the vet</h2>
- <p class="lede">The PM's question: the clip is buried in one log among hundreds, and the vet is waiting. Two places answer it, and they do different jobs. The visit page is the moment (a booking exists, the clips since the last visit are already gathered); the History filter is the tool (it works with no booking, and for any date). The third box is drawn so the PM can see why it is not proposed.</p>
+ <p class="lede">The PM's question: the clip is buried in one log among hundreds, and the vet is waiting. Two places answer it, and they do different jobs. The visit page is the moment (a booking exists, the clips since the last visit are already gathered); the History filter is the tool (it works with no booking, and for any date). The PM ruled both in (D-L6, A and B); the Clips shelf left the page.</p>
  <div class="row" id="ret"></div>
 </section>
 
@@ -268,14 +268,10 @@ const filtered=`<div class="dhd">History</div><div class="pillrow"><span class="
  `<div class="eyb" style="padding:4px 2px 6px">SUN 13 DEC</div><div class="li"><span class="gl sym">${ic('cgh')}</span>Cough<span class="s">${ic('link',12)} 1 · 3:12 pm</span></div>`+
  `<div class="eyb" style="padding:8px 2px 6px">FRI 11 DEC</div><div class="li"><span class="gl meal">${ic('bowl')}</span>Dinner<span class="s">${ic('link',12)} 1 · 6:40 pm</span></div>`+
  `<div class="eyb" style="padding:8px 2px 6px">WED 2 DEC</div><div class="li"><span class="gl sym">${ic('vom')}</span>Vomit<span class="s">1 photo · ${ic('link',12)} 1 · 7:48 am</span></div></div>`;
-const shelf=`${nav('Nyx','')}<div class="body"><div class="ttl">Nyx</div><div class="when">Cat · 6 years</div><div class="sl">CLIPS</div><div style="display:flex;gap:8px;overflow:hidden">`+
- [1,2,3].map(i=>`<div style="flex:none;width:120px"><div class="lk" style="margin:0"><div class="th" style="height:80px"></div><div class="tx"><div class="t1" style="font-size:11.5px">${['Cough · 13 Dec','Dinner · 11 Dec','Vomit · 2 Dec'][i-1]}</div></div></div></div>`).join('')+
- `</div><div class="sl">VET VISITS</div><div class="door"><span>Riverside · Thu 17 Dec</span>${ic('chev')}</div><div class="door"><span>Weight</span>${ic('chev')}</div><div class="door"><span>Vet files</span>${ic('chev')}</div></div>`;
 document.getElementById('ret').innerHTML=[
- fig('<b>(A) The visit page gathers them.</b> A new block, <i>To show the vet</i>, under <i>Worth raising</i>: every log with a link since the last visit, newest first. One tap opens the clip in Drive, not the log. Drawn on the Today face, where a visit day opens: Notes first, then <i>Worth raising</i>, then this. A clip with no name carries the log\'s note, so the vomit row says what it showed. It shows on the Booked face too; the toast in frame 3 points here.',phone(visit,'','f-visit'),'recommended'),
- fig('<b>(B) One more row in History\'s filter.</b> <i>Show only</i> already has <i>Photographed</i> and <i>With a note</i>. <i>With a video link</i> sits beside them, with its count, and the heading names links while the flag is on. Works with no booking.',phone(typeSheet,'sub','f-filter-sheet'),'recommended'),
- fig('<b>(B) Filtered.</b> The pill names what is filtering. Every row has a link; tapping one opens the log, where the card is one more tap.',phone(filtered,'sub','f-filter-list'),'recommended'),
- opt('Option (C), drawn for the decision, not proposed','<b>(C) A Clips shelf on the Pet tab.</b> Every clip, any date, as thumbnails. It turns links into a gallery, and a private Drive clip has no thumbnail, so most tiles would be blank. (A) and (B) answer the vet question without a new surface.',phone(shelf,'','f-shelf'))
+ fig('<b>(A) The visit page gathers them.</b> A new block, <i>To show the vet</i>, under <i>Worth raising</i>: every log with a link since the last visit, newest first. One tap opens the clip in Drive, not the log. Drawn on the Today face, where a visit day opens: Notes first, then <i>Worth raising</i>, then this. A clip with no name carries the log\'s note, so the vomit row says what it showed. It shows on the Booked face too; the toast in frame 3 points here.',phone(visit,'','f-visit'),'current · D-L6'),
+ fig('<b>(B) One more row in History\'s filter.</b> <i>Show only</i> already has <i>Photographed</i> and <i>With a note</i>. <i>With a video link</i> sits beside them, with its count, and the heading names links while the flag is on. Works with no booking.',phone(typeSheet,'sub','f-filter-sheet'),'current · D-L6'),
+ fig('<b>(B) Filtered.</b> The pill names what is filtering. Every row has a link; tapping one opens the log, where the card is one more tap.',phone(filtered,'sub','f-filter-list'),'current · D-L6')
 ].join('');
 
 // food

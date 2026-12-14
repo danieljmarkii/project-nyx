@@ -1,6 +1,6 @@
 # Links: attach what Culprit can't hold — Requirements
 
-**Version:** 1.1 · discovery output, after the PM's round 2 rulings (D-L1, D-L3, D-L4, D-L5) and owner panel 2. Incidents, meals and the food library are build-ready; the two retrieval rows wait on D-L6 | **Last Updated:** 2026-12-14
+**Version:** 1.2 · discovery output; every design ruling is in (R-1 to R-3, D-L1 to D-L6) after two owner panels, and all ten rows are build-ready; R-4, the timing against 1.2.0, stays the PM's later call | **Last Updated:** 2026-12-14
 **Project:** Linear, *Links: attach what Culprit can't hold* (alias *Links*). Discovery: [CUL-3178](https://linear.app/projectnyx/issue/CUL-3178).
 **Design authority:** `docs/culprit-links-mockups.html` round 3 (exploratory, after the PM's rulings; rounds 1 and 2 left the page, git `a60ef987d`), published at https://claude.ai/artifact/5cd9yVNsy5u4E9JYuX5Dgw.
 **Evidence:** owner panels 1 and 2 (the fourth and fifth synthetic rounds), `docs/links-panel-1-2026-12.md` and `docs/links-panel-2-2026-12.md`; the competitive sweep, `docs/research/2026-12-links-competitive-sweep.md`; the video discovery of 2026-09-10 on [CUL-507](https://linear.app/projectnyx/issue/CUL-507) (draft PR #819).
@@ -30,19 +30,12 @@
 | **D-L3** | **(c) No line about who can see a link, anywhere; instead, adding one tells the owner where it will be at the vet.** | "Not sure that I'm super worried about this.. maybe we can prompt user behavior saying something like.. pull up this if you'd like the next time you're at the vet." |
 | **D-L4** | **(a) A synced removal empties `url` and `title`;** the server keeps only that a link once existed. | "Let's go w/ your recommendation." |
 | **D-L5** | **(a) Every card shows the day it was added; the hold menu offers an optional Rename.** T-2 is amended to match. | "Let's also go w/ your recommendation." |
+| **D-L2** | **(a) Native video ([CUL-507](https://linear.app/projectnyx/issue/CUL-507)) moves into this project as the *Later · native video* milestone,** started only if owners use links after GA. Builds nothing now. | "D-L2 go with a" |
+| **D-L6** | **A and B: the visit page's *To show the vet* block and History's *With a video link* row; no Clips shelf.** §2.3 is current. | "D-L6 go with A and B" |
 
-### 0.3 Open for the PM (decision briefs on CUL-3178)
+### 0.3 Open for the PM
 
-**D-L2 · Where native video (CUL-507) lives** (re-explained; the PM asked)
-- **Deciding:** only where a parked issue sits. Links are rung 0 of video; [CUL-507](https://linear.app/projectnyx/issue/CUL-507) is rung 1, the day Culprit stores the clip itself. Today it sits alone in the backlog. Nothing gets built either way.
-- **Options:** (a) move it into this project as a *Later · native video* milestone, started only if owners use links after GA **(recommended: the next step of this ladder lives where the evidence for it will collect; 9 of 10 panel 1 seats expected to pick a clip from Photos, which is rung 1's case)**; (b) leave it parked where it is.
-- **Consequence:** (a) moves one issue and adds one empty milestone; (b) changes nothing.
-
-**D-L6 · Getting back to a clip at the vet** (scope, kept list)
-- **Deciding:** which retrieval surfaces join the project. Mock round 3, *Getting back to it at the vet*, draws them side by side.
-- **Options:** (A) a *To show the vet* block on the visit page's Booked and Today faces, every log with a link since the last visit, one tap to the clip; (B) a *With a video link* row in History's *Show only* sheet; (C) a Clips shelf on the Pet tab. **Recommended: A and B, not C.** They do different jobs: A is the moment and needs a booking, B is the tool and works with none. C is a gallery of mostly blank tiles, because a private clip has no thumbnail. Panel 2 walked both: 5 of 5 on each (§9.4). On the Booked face the block sits near *Send the vet report*, and all 5 path A seats asked whether the report carries the clips (P5-F11, plausible); PR-09 draws it on a true Booked face before build. 4 runs wanted to keep a clip off the list (P5-F9, plausible, no voice line).
-- **Consequence:** A and B add two UI rows after the incident UI; the D-L3 toast points at A with a booking and at B without one, so ruling out A or B changes one toast line.
-- **Forecast:** 2 rows.
+No decision is open. Two calls stay the PM's: a reaction to the four moments in §5.1 (taste), and R-4, before or after 1.2.0. The briefs behind D-L2 and D-L6 are on [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186); panel 2's evidence on D-L6 is in §9.4, with two cautions carried to PR-09: the block's place beside *Send the vet report* on the Booked face (P5-F11), and owners who may want to keep a clip off the list (P5-F9).
 
 ### 0.4 Team calls (the PM can reverse any)
 
@@ -164,7 +157,7 @@ Every symptom type, *Other* and meals (T-8) get a **Videos and links** section o
 9. Every card shows the day it was added; Rename sets a label that leads the card and syncs; clearing it restores the title.
 10. A synced removal leaves no address, title or label on the server (a test over the push).
 11. Adding a link shows the D-L3 prompt once, naming the visit when one is booked within 14 days, else History.
-12. (D-L6, if ruled) the visit page's *To show the vet* lists every live link since the last visit and opens the clip in one tap; History's *With a video link* row filters to logs with a live link, with a true count.
+12. (D-L6) the visit page's *To show the vet* lists every live link since the last visit and opens the clip in one tap; History's *With a video link* row filters to logs with a live link, with a true count.
 13. A food holds at most one link; it opens exactly as pasted.
 
 ## 9. The owner panel and the surfaces

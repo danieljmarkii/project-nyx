@@ -21,6 +21,7 @@ Kickoff rulings (asked as four questions): the link is for the owner in the app,
 8. **Mock round 3** on a fresh page (rounds 1 and 2 left it). The door follows the symptom, not the camera (T-8: cough and sneeze had no door). Food: the meal section, and one link per food on library columns (T-9). Retrieval drawn as options: (A) the visit page, (B) a History filter row, (C) a Clips shelf, with A and B recommended. Four delight moments for the PM's reaction. Nine steals from the sweep.
 9. **Owner panel 2**, pre-registered and pushed before any run. The sheet leaked the walk into the unaided questions; a clean five-run rerun replaced them, and the deviation leads the report. Verified: no rule fired; unaided, 0 of 5 reached for a link on a meal or a food, and 5 of 5 reached for a photo of the bowl; retrieval 5 of 5 on each path. Four team calls applied, among them *Refused* on the meal frame, where the mock had drawn the softening the intake invariant forbids.
 10. **Spec v1.1, Linear.** Four new rows ([CUL-3188](https://linear.app/projectnyx/issue/CUL-3188) to [CUL-3191](https://linear.app/projectnyx/issue/CUL-3191)); the run order is now ten rows; [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186) is down to D-L2 and D-L6.
+11. **The last rulings** (PM): D-L2 (a), so [CUL-507](https://linear.app/projectnyx/issue/CUL-507) moved into the project's *Later · native video* milestone, as Backlog; D-L6, A and B, which unblocked [CUL-3190](https://linear.app/projectnyx/issue/CUL-3190) and [CUL-3191](https://linear.app/projectnyx/issue/CUL-3191) and took the Clips shelf off the mock. Spec v1.2. [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186) closed.
 
 ## Along the way
 
@@ -30,4 +31,4 @@ Kickoff rulings (asked as four questions): the link is for the owner in the app,
 
 ## Open for the PM
 
-Two rulings on [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186) (`Waiting on PM`): D-L2, where native video lives (builds nothing), and D-L6, which retrieval surfaces join (A and B recommended; gates two rows). Also a reaction to the four delight moments (taste), and R-4 timing.
+No decision is open. Still the PM's: a reaction to the four delight moments (taste), R-4 timing against 1.2.0, and the typed `apply <NNN>` for each of the two migrations when their rows run.
