@@ -1,5 +1,6 @@
 import { Animated, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import * as reducedMotion from '../../store/reducedMotionStore';
 import { PressSettle } from './PressSettle';
 import { ThemedText } from './ThemedText';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
@@ -85,6 +86,60 @@ describe('PressSettle', () => {
       fireEvent(screen.getByTestId('settle'), 'pressIn', {});
       expect(spring).not.toHaveBeenCalled();
       expect(transformOf('settle')).toBeUndefined();
+    });
+  });
+
+  describe('state changes while mounted', () => {
+    beforeEach(() => useReducedMotionStore.setState({ reduceMotion: false }));
+
+    it('turning the settle off keeps the children mounted and drops the transform', () => {
+      const onPress = jest.fn();
+      const view = (settle: boolean) => (
+        <PressSettle testID="settle" settle={settle} onPress={onPress}>
+          <ThemedText testID="child">Log</ThemedText>
+        </PressSettle>
+      );
+      const { rerender } = render(view(true));
+      const child = screen.getByTestId('child');
+      expect(transformOf('settle')).toBeDefined();
+      rerender(view(false));
+      // Same instance: a remount would hand back a new node and drop a live touch.
+      expect(screen.getByTestId('child')).toBe(child);
+      expect(transformOf('settle')).toBeUndefined();
+    });
+
+    it('a press cut off by the settle turning off is at rest when the settle returns', () => {
+      spring.mockImplementation(((value: Animated.Value, config: { toValue: number }) => ({
+        start: () => value.setValue(config.toValue),
+        stop: () => undefined,
+        reset: () => undefined,
+      })) as never);
+      const view = (settle: boolean) => (
+        <PressSettle testID="settle" settle={settle} onPress={jest.fn()}>
+          <ThemedText>Log</ThemedText>
+        </PressSettle>
+      );
+      const { rerender } = render(view(true));
+      fireEvent(screen.getByTestId('settle'), 'pressIn', {});
+      expect(transformOf('settle')).toEqual([{ scale: PILL_PRESS_SCALE }]);
+      rerender(view(false));
+      fireEvent(screen.getByTestId('settle'), 'pressOut', {});
+      rerender(view(true));
+      expect(transformOf('settle')).toEqual([{ scale: 1 }]);
+    });
+
+    it('reads the setting at the press: reduced at that moment starts no spring', () => {
+      const now = jest.spyOn(reducedMotion, 'reducedMotionNow').mockReturnValue(true);
+      try {
+        const { onPressIn } = renderButton();
+        expect(transformOf('settle')).toBeDefined();
+        fireEvent(screen.getByTestId('settle'), 'pressIn', {});
+        fireEvent(screen.getByTestId('settle'), 'pressOut', {});
+        expect(spring).not.toHaveBeenCalled();
+        expect(onPressIn).toHaveBeenCalledTimes(1);
+      } finally {
+        now.mockRestore();
+      }
     });
   });
 
