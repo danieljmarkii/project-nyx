@@ -16,6 +16,7 @@ import { openMenu as openMenuHaptic } from '../../lib/haptics';
 import { petIdentityLine } from '../../lib/utils';
 import { PetAvatar } from './PetAvatar';
 import { useSheetCap, useSheetMaxHeight } from '../../hooks/useLayoutClass';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 interface PetSwitcherSheetProps {
   visible: boolean;
@@ -307,8 +308,9 @@ export function PetSwitcherPanel({
 // the root and managing the household are independent facts, so the prop is
 // forwarded rather than assumed either way.
 export function PetSwitcherSheet({ visible, onClose, captureSurface }: PetSwitcherSheetProps) {
+  const sheetAnimation = useSheetAnimationType();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={onClose}>
       <PetSwitcherPanel visible={visible} onClose={onClose} captureSurface={captureSurface} />
     </Modal>
   );

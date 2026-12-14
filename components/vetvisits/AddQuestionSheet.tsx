@@ -9,6 +9,7 @@ import { QUESTION_LIST_MAX, QUESTION_MAX_LENGTH } from '../../lib/vetVisits';
 import { useSheetCap } from '../../hooks/useLayoutClass';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import type { VisitFace } from './FaceLine';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // The one-line question sheet (CUL-903 VV-5; mock B1's "+ Add a question").
 //
@@ -121,10 +122,11 @@ export function AddQuestionPanel({ face = 'booked', existingCount, onClose, onSu
 }
 
 export function AddQuestionSheet({ visible, face, existingCount, onClose, onSubmit }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.backdrop}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

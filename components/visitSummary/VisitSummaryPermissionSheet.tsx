@@ -5,6 +5,7 @@ import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
 import { useSheetCap } from '../../hooks/useLayoutClass';
 import { VISIT_SUMMARY_PERMISSION as COPY } from '../../constants/visitSummaryCopy';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // The first use permission (round 6: B1; spec §7.1). Asked once, after the shipped AI permission,
 // which still gates it. The parent owns the write (lib/visitSummaryConsent.ts): this surface only
@@ -22,10 +23,11 @@ export interface VisitSummaryPermissionSheetProps {
 }
 
 export function VisitSummaryPermissionSheet({ visible, saving, error, onAllow, onNotNow, onDismissed }: VisitSummaryPermissionSheetProps) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={saving ? () => {} : onNotNow} onDismiss={onDismissed}>
+    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={saving ? () => {} : onNotNow} onDismiss={onDismissed}>
       <View style={styles.backdrop}>
         <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]} accessibilityViewIsModal testID="visit-summary-permission">
           <ScrollView bounces={false} showsVerticalScrollIndicator={false}>

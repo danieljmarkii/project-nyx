@@ -12,6 +12,7 @@ import {
   type TrialStopReason,
 } from '../../lib/dietTrialCompletion';
 import type { EndConfirmCopy } from '../../lib/vetVisitPlan';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // CUL-1090 (ruled (b), 2026-10-12): *Ended* before the target asks WHY, because the
 // reason is what the vet report prints. A fixed `vet_advised` told a vet "stopped on
@@ -52,12 +53,13 @@ interface Props {
 }
 
 export function EndTrialReasonSheet({ petName, copy, prompt, onKeep, onEnd }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const [reason, setReason] = useState<TrialStopReason | null>(null);
   const reasons = stopReasonOptions(petName, false);
   const note = reason ? stopReasonNote(reason, petName) : null;
 
   return (
-    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onKeep}>
+    <Modal visible animationType={sheetAnimation} presentationStyle="pageSheet" onRequestClose={onKeep}>
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity onPress={onKeep} hitSlop={8}>

@@ -6,6 +6,7 @@ import { useSheetCap, useSheetMaxHeight } from '../../hooks/useLayoutClass';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // The frame the visit page's link sheets share (Correct the visit, CUL-2821; mock round 2
 // §B3, §B4, §B6): the scrim, the grabber, a title VoiceOver lands on, and *Done*.
@@ -29,6 +30,7 @@ interface Props {
 }
 
 export function LinkSheetFrame({ title, subtitle, focusKey, onClose, children, testID }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const insets = useSafeAreaInsets();
   const sheetCap = useSheetCap();
   // A short window (the SE, a fold) lets the sheet stand taller; its list gives up the rest.
@@ -42,7 +44,7 @@ export function LinkSheetFrame({ title, subtitle, focusKey, onClose, children, t
   }, [focusKey]);
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible transparent animationType={sheetAnimation} onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close" testID={`${testID}-scrim`} />
         <View

@@ -25,6 +25,7 @@ import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
 import type { AddTrialFoodSheetModel } from '../../lib/trialFoodsScreen';
 import { useSheetCap } from '../../hooks/useLayoutClass';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 interface Props {
   model: AddTrialFoodSheetModel;
@@ -48,12 +49,13 @@ export function AddTrialFoodSheet({
   onConfirm,
   onCancel,
 }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   return (
     <Modal
       visible
       transparent
-      animationType="slide"
+      animationType={sheetAnimation}
       onRequestClose={saving ? undefined : onCancel}
     >
       {/* The scrim dismisses, matching every other sheet in the app — but not

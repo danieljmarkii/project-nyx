@@ -8,7 +8,9 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { FLIGHT_SPRING } from './flightMotion';
 import { FOLD_MOTION } from './foldMotion';
-import { SHEET_MOTION, SHEET_SPRING, useSheetMotion, type SheetVeil } from './sheetMotion';
+import {
+  SHEET_MOTION, SHEET_SPRING, sheetAnimationTypeFor, useSheetAnimationType, useSheetMotion, type SheetVeil,
+} from './sheetMotion';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
 import { theme } from '../../constants/theme';
 
@@ -199,5 +201,32 @@ describe('useSheetMotion — a fold with the sheet open (CUL-2246)', () => {
     act(() => { jest.advanceTimersByTime(1500); });
     expect(result.current.phase).toBe('closed');
     expect(sheetY(result)).toBe(890);
+  });
+});
+
+describe('useSheetAnimationType — CUL-1178, the platform sheets', () => {
+  afterEach(() => {
+    useReducedMotionStore.setState({ reduceMotion: null });
+  });
+
+  it('slides with Reduce Motion off and crossfades with it on', () => {
+    expect(sheetAnimationTypeFor(false)).toBe('slide');
+    expect(sheetAnimationTypeFor(true)).toBe('fade');
+  });
+
+  it('reads the setting on the first render, and follows it when it flips', () => {
+    useReducedMotionStore.setState({ reduceMotion: true });
+    const { result } = renderHook(() => useSheetAnimationType());
+    expect(result.current).toBe('fade');
+    act(() => { useReducedMotionStore.setState({ reduceMotion: false }); });
+    expect(result.current).toBe('slide');
+    act(() => { useReducedMotionStore.setState({ reduceMotion: true }); });
+    expect(result.current).toBe('fade');
+  });
+
+  it('holds still while the setting is still unknown', () => {
+    useReducedMotionStore.setState({ reduceMotion: null });
+    const { result } = renderHook(() => useSheetAnimationType());
+    expect(result.current).toBe('fade');
   });
 });

@@ -17,6 +17,7 @@ import { theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
 import { useSheetCap } from '../../hooks/useLayoutClass';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 interface Props {
   /** `TRIAL_PROTEIN_CORRECTION_NOTE` — the §8 whole-trial disclosure. */
@@ -40,9 +41,10 @@ export function TrialProteinCorrectionSheet({
   onConfirm,
   onCancel,
 }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={saving ? undefined : onCancel}>
+    <Modal visible transparent animationType={sheetAnimation} onRequestClose={saving ? undefined : onCancel}>
       <Pressable
         style={styles.scrim}
         onPress={saving ? undefined : onCancel}

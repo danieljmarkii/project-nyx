@@ -28,6 +28,7 @@ import {
   type TrialExposureRow,
 } from '../../lib/trialExposuresScreen';
 import { useSheetCap, useSheetMaxHeight } from '../../hooks/useLayoutClass';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 interface Props {
   row: TrialExposureRow;
@@ -35,6 +36,7 @@ interface Props {
 }
 
 export function ExposureReasonSheet({ row, onClose }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   // On a short window the sheet stops under the status bar and the reason scrolls in what
   // is left (CUL-2246), so Close stays on screen; null on a tall one. The bottom inset sits
@@ -43,7 +45,7 @@ export function ExposureReasonSheet({ row, onClose }: Props) {
   const shortMaxHeight = useSheetMaxHeight(insets.top);
   const sheetMaxHeight = shortMaxHeight === null ? null : { maxHeight: shortMaxHeight - insets.bottom };
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible transparent animationType={sheetAnimation} onRequestClose={onClose}>
       <Pressable
         style={styles.scrim}
         onPress={onClose}

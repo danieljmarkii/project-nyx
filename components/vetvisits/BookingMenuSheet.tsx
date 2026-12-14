@@ -6,6 +6,7 @@ import { useSheetCap } from '../../hooks/useLayoutClass';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // ⋯ on a booking that is not a visit yet (Correct the visit §4.5, CV-11.0; mock round 2 §C):
 // *Change this appointment* and *It didn't happen*, and on the Booked face *Copy as text*
@@ -35,6 +36,7 @@ interface Props {
 }
 
 export function BookingMenuSheet({ petName, onChange, onDidntHappen, onCopyAsText, onClose }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const insets = useSafeAreaInsets();
   const sheetCap = useSheetCap();
   const titleRef = useRef<ViewInstance>(null);
@@ -46,7 +48,7 @@ export function BookingMenuSheet({ petName, onChange, onDidntHappen, onCopyAsTex
   }, []);
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible transparent animationType={sheetAnimation} onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close" testID="booking-menu-scrim" />
         <View

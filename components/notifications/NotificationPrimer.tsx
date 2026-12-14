@@ -12,6 +12,7 @@ import {
   type NotificationPrimerDescriptor,
   type NotificationPrimerNode,
 } from '../../lib/notifications';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // The pre-permission primer (daily-recap DR-4, spec §5 — the full-screen c2
 // rebuild of B-661 PR 3's bottom sheet). We get ONE system permission prompt per
@@ -87,6 +88,7 @@ export function NotificationPrimer({
   onDismiss,
   requesting = false,
 }: NotificationPrimerProps) {
+  const sheetAnimation = useSheetAnimationType();
   const insets = useSafeAreaInsets();
   const primer = descriptor ?? NOTIFICATION_CATEGORIES[category].primer;
   const nodes = primer.miniSpine;
@@ -94,7 +96,7 @@ export function NotificationPrimer({
   return (
     <Modal
       visible={visible}
-      animationType="slide"
+      animationType={sheetAnimation}
       // Android hardware back = decline; spends nothing, same as "Not now" (§5).
       onRequestClose={onDismiss}
     >

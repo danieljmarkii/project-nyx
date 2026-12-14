@@ -66,6 +66,7 @@ import {
   trialEndDayKey, trialSetupLines, TrialEndRefused, trialEndRefusedNotice,
   type ActiveTrialSummary, type TrialFoodSelection, type TrialIndication,
 } from '../../lib/dietTrialSetup';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 interface Props {
   visible: boolean;
@@ -116,6 +117,7 @@ export function StartTrialModal({
   visible, petId, petName, species, onClose, onStarted, onAddFood, onLogFirstMeal,
   vetVisitId,
 }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const [step, setStep] = useState<Step>('loading');
   const [pickerTarget, setPickerTarget] = useState<PickerTarget>('primary');
 
@@ -418,7 +420,7 @@ export function StartTrialModal({
   if (step === 'picker') {
     const selected = pickerTarget === 'primary' ? primaryFoods : permittedFoods;
     return (
-      <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <Modal visible={visible} animationType={sheetAnimation} presentationStyle="pageSheet" onRequestClose={onClose}>
         <SafeAreaView style={styles.container}>
           <View style={styles.header}>
             <TouchableOpacity onPress={() => setStep('form')} hitSlop={8}>
@@ -478,7 +480,7 @@ export function StartTrialModal({
     const { complete } = describeActiveTrial(existing);
     const reasons = stopReasonOptions(petName, complete);
     return (
-      <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <Modal visible={visible} animationType={sheetAnimation} presentationStyle="pageSheet" onRequestClose={onClose}>
         <SafeAreaView style={styles.container}>
           <View style={styles.header}>
             <TouchableOpacity onPress={handleCancel} hitSlop={8}>
@@ -537,7 +539,7 @@ export function StartTrialModal({
   if (step === 'done' && startedSummary) {
     const [everyoneLine, oralRouteLine] = trialSetupLines(petName);
     return (
-      <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleDone}>
+      <Modal visible={visible} animationType={sheetAnimation} presentationStyle="pageSheet" onRequestClose={handleDone}>
         <SafeAreaView style={styles.container}>
           <View style={styles.header}>
             <View style={styles.headerSpacer} />
@@ -588,7 +590,7 @@ export function StartTrialModal({
 
   // ── Screens A + B — the form ──────────────────────────────────────────────
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType={sheetAnimation} presentationStyle="pageSheet" onRequestClose={onClose}>
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity onPress={handleCancel} hitSlop={8}>

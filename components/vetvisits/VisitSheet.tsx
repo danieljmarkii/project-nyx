@@ -21,6 +21,7 @@ import { SectionLabel } from '../ui/SectionLabel';
 import { TextField } from '../ui/TextField';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // The visit page's ONE sheet (Correct the visit §4.5, D2; mock round 2 §A, A2 and A3).
 //
@@ -118,6 +119,7 @@ export function VisitSheet({
   kind, visit, petName, onClose, onShare, onSave, onPickDate, crossing, onKeepDate, onTakeOff, dateBusy = false, dateNote, panel = null,
   onWasContact, channelBusy = false, onDelete,
 }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   const titleRef = useRef<ViewInstance>(null);
@@ -193,7 +195,7 @@ export function VisitSheet({
   if (isPanelKind(kind)) {
     if (!panel) return null;
     return (
-      <Modal visible transparent animationType="slide" onRequestClose={panel.onRequestClose}>
+      <Modal visible transparent animationType={sheetAnimation} onRequestClose={panel.onRequestClose}>
         <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <Pressable style={styles.scrim} onPress={panel.onRequestClose} accessibilityLabel="Close" testID="visit-sheet-scrim" />
           <View
@@ -213,7 +215,7 @@ export function VisitSheet({
   const oldDate = formatVisitDate(visit.visited_at);
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={() => void close()}>
+    <Modal visible transparent animationType={sheetAnimation} onRequestClose={() => void close()}>
       <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={styles.scrim} onPress={() => void close()} accessibilityLabel="Close" testID="visit-sheet-scrim" />
         <View
