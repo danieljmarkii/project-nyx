@@ -1,6 +1,6 @@
 # Links: attach what Culprit can't hold — Requirements
 
-**Version:** 1.1 · discovery output, after the PM's round 2 rulings (D-L1, D-L3, D-L4, D-L5) and owner panel 2. Milestone 1 (incidents and meals) is build-ready; the food library and retrieval rows wait on D-L6 | **Last Updated:** 2026-12-14
+**Version:** 1.1 · discovery output, after the PM's round 2 rulings (D-L1, D-L3, D-L4, D-L5) and owner panel 2. Incidents, meals and the food library are build-ready; the two retrieval rows wait on D-L6 | **Last Updated:** 2026-12-14
 **Project:** Linear, *Links: attach what Culprit can't hold* (alias *Links*). Discovery: [CUL-3178](https://linear.app/projectnyx/issue/CUL-3178).
 **Design authority:** `docs/culprit-links-mockups.html` round 3 (exploratory, after the PM's rulings; rounds 1 and 2 left the page, git `a60ef987d`), published at https://claude.ai/artifact/5cd9yVNsy5u4E9JYuX5Dgw.
 **Evidence:** owner panels 1 and 2 (the fourth and fifth synthetic rounds), `docs/links-panel-1-2026-12.md` and `docs/links-panel-2-2026-12.md`; the competitive sweep, `docs/research/2026-12-links-competitive-sweep.md`; the video discovery of 2026-09-10 on [CUL-507](https://linear.app/projectnyx/issue/CUL-507) (draft PR #819).
@@ -40,7 +40,7 @@
 
 **D-L6 · Getting back to a clip at the vet** (scope, kept list)
 - **Deciding:** which retrieval surfaces join the project. Mock round 3, *Getting back to it at the vet*, draws them side by side.
-- **Options:** (A) a *To show the vet* block on the visit page's Booked and Today faces, every log with a link since the last visit, one tap to the clip; (B) a *With a video link* row in History's *Show only* sheet; (C) a Clips shelf on the Pet tab. **Recommended: A and B, not C.** They do different jobs: A is the moment and needs a booking, B is the tool and works with none. C is a gallery of mostly blank tiles, because a private clip has no thumbnail. Panel 2's walk of A and B is in §9.4.
+- **Options:** (A) a *To show the vet* block on the visit page's Booked and Today faces, every log with a link since the last visit, one tap to the clip; (B) a *With a video link* row in History's *Show only* sheet; (C) a Clips shelf on the Pet tab. **Recommended: A and B, not C.** They do different jobs: A is the moment and needs a booking, B is the tool and works with none. C is a gallery of mostly blank tiles, because a private clip has no thumbnail. Panel 2 walked both: 5 of 5 on each (§9.4). On the Booked face the block sits near *Send the vet report*, and all 5 path A seats asked whether the report carries the clips (P5-F11, plausible); PR-09 draws it on a true Booked face before build. 4 runs wanted to keep a clip off the list (P5-F9, plausible, no voice line).
 - **Consequence:** A and B add two UI rows after the incident UI; the D-L3 toast points at A with a booking and at B without one, so ruling out A or B changes one toast line.
 - **Forecast:** 2 rows.
 
@@ -84,9 +84,9 @@ Every symptom type, *Other* and meals (T-8) get a **Videos and links** section o
 
 ### 2.3 Getting back to a clip (D-L6)
 
-- **(A) The visit page.** A *To show the vet* block under *Worth raising* on the Booked and Today faces: every log for this pet with a live link since the last saved visit (or the last 90 days when there is none), newest first, each row the log's type and day and the link's label or host. One tap opens the clip (`Linking.openURL`), not the log; hold opens the log. Absent when there are none, never an empty state. Read from the local table, offline included.
-- **(B) History's filter.** *Show only* gains *With a video link* under *Photos and notes*, with its count like its neighbours; the pill names it. A filtered row opens the log, where the card is one more tap.
-- **The prompt (D-L3).** On add, once, a toast: with a booking in the next 14 days, *Added. It'll be on {weekday}'s visit, ready to show the vet.*; without one, *Added. At the vet, find it in History under With a video link.* Never again for that link, never a nudge.
+- **(A) The visit page.** A *To show the vet* block under *Worth raising* on the Booked and Today faces: every log for this pet with a live link since the last saved visit (or the last 90 days when there is none), newest first, each row the log's type and day, then the link's label; a link with no label shows the opening of the log's note, else the file name or host (P5-F7: 10 of 10 could not match an unnamed private clip to what it showed). One tap opens the clip (`Linking.openURL`), not the log; hold opens the log. Absent when there are none, never an empty state. Read from the local table, offline included.
+- **(B) History's filter.** *Show only* gains *With a video link* under the section heading, which reads *Photos, notes and links* while the flag is on (P5-F13), with its count like its neighbours; the pill names it. A filtered row opens the log, where the card is one more tap.
+- **The prompt (D-L3).** On add, once, a toast: with a booking in the next 14 days, *Added. It'll be on {weekday}'s visit, for you to show the vet.* (P5-F4: 10 of 10 could not tell whether *ready to show the vet* meant sent); without one, *Added. At the vet, find it in History under With a video link.* Never again for that link, never a nudge.
 
 ## 3. Adding a link
 
@@ -194,3 +194,14 @@ Every symptom type, *Other* and meals (T-8) get a **Videos and links** section o
 ### 9.3 What the round cannot tell
 
 Whether owners go back to a saved log hours later to add a clip (the walk delivered them there), anything about iCloud Photos links (every card used Drive), how hosts really answer a preview (R-b, R-e), and anything about demand.
+
+### 9.4 Panel 2: food and getting back to a clip
+
+**Round:** `docs/links-panel-2-2026-12.md`, the same 5 seats, 10 runs on mock round 3 plus a clean 5-run rerun of the unaided screens, one isolated verifier, 2026-12-14. The main sheets leaked the walk into the unaided questions, so only the rerun scores them (§2.0 there). Every finding is L1 or L2.
+
+- **Food (D-L1).** Unaided, 0 of 5 reached for a link on a meal or a food (one reorder link, a card echo). On the meal, 5 of 5 reached for a photo of the bowl, which a meal record does not take (P5-F2, L2 through the *Photos* row). No food door was misread; the food scope rule did not fire, and the PM's ruling stands. No real owner line asks for a link on a food.
+- **The door.** *Paste a video link* read right in 10 of 10 (panel 1 had 9 of 10 expecting a Photos picker); 9 of 10 still asked to pick the clip from Photos (P5-F3), rung 1's evidence.
+- **The toast.** 0 of 10 thought the vet receives the clip, and 10 of 10 could not tell whether *ready to show the vet* meant sent. Reworded as a team call (§2.3). One run would open the clip's Drive sharing for the vet (P5-F5, plausible, privacy): evidence on D-L3 (c), for the PM.
+- **Retrieval (D-L6).** Path A, the visit page: 5 of 5. Path B, History's filter: 5 of 5, first step unaided. 0 of 10 thought the clip plays in Culprit. Both are upper bounds: the narration opened the right surface for every seat.
+- **Team calls from the round:** the meal frame draws *Refused* for a sniff and walk away (the mock had drawn *Picked*, the softening the intake invariant forbids); the toast names who acts; an unnamed clip's visit row carries the log's note; the sheet heading names links.
+- **What it cannot tell:** demand; unaided reach beyond M = 5; how an owner reads a food link they really added (the stimulus dated it before the screen that showed none); the block on a true Booked face; a real exam room's signal and sign-in.
