@@ -22,6 +22,7 @@ Kickoff rulings (asked as four questions): the link is for the owner in the app,
 9. **Owner panel 2**, pre-registered and pushed before any run. The sheet leaked the walk into the unaided questions; a clean five-run rerun replaced them, and the deviation leads the report. Verified: no rule fired; unaided, 0 of 5 reached for a link on a meal or a food, and 5 of 5 reached for a photo of the bowl; retrieval 5 of 5 on each path. Four team calls applied, among them *Refused* on the meal frame, where the mock had drawn the softening the intake invariant forbids.
 10. **Spec v1.1, Linear.** Four new rows ([CUL-3188](https://linear.app/projectnyx/issue/CUL-3188) to [CUL-3191](https://linear.app/projectnyx/issue/CUL-3191)); the run order is now ten rows; [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186) is down to D-L2 and D-L6.
 11. **The last rulings** (PM): D-L2 (a), so [CUL-507](https://linear.app/projectnyx/issue/CUL-507) moved into the project's *Later · native video* milestone, as Backlog; D-L6, A and B, which unblocked [CUL-3190](https://linear.app/projectnyx/issue/CUL-3190) and [CUL-3191](https://linear.app/projectnyx/issue/CUL-3191) and took the Clips shelf off the mock. Spec v1.2. [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186) closed.
+12. **Delight ruled in** (PM): the return chip, the develop and the tick ride PR-04; Share to Culprit became PR-11 ([CUL-3195](https://linear.app/projectnyx/issue/CUL-3195)) in its own milestone after GA, because it needs a native build. R-4 stays the PM's later call. The PM asked not to have to type `apply <NNN>`; that rule is cross-project, so it went to the PM as a decision brief rather than an edit.
 
 ## Along the way
 
@@ -31,4 +32,4 @@ Kickoff rulings (asked as four questions): the link is for the owner in the app,
 
 ## Open for the PM
 
-No decision is open. Still the PM's: a reaction to the four delight moments (taste), R-4 timing against 1.2.0, and the typed `apply <NNN>` for each of the two migrations when their rows run.
+R-4 timing against 1.2.0, and the migration gate brief (whether a session may apply an additive migration without the typed number).

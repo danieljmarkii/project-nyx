@@ -32,10 +32,12 @@
 | **D-L5** | **(a) Every card shows the day it was added; the hold menu offers an optional Rename.** T-2 is amended to match. | "Let's also go w/ your recommendation." |
 | **D-L2** | **(a) Native video ([CUL-507](https://linear.app/projectnyx/issue/CUL-507)) moves into this project as the *Later · native video* milestone,** started only if owners use links after GA. Builds nothing now. | "D-L2 go with a" |
 | **D-L6** | **A and B: the visit page's *To show the vet* block and History's *With a video link* row; no Clips shelf.** §2.3 is current. | "D-L6 go with A and B" |
+| **Delight** | **All four moments are in (§5.1):** the return chip, the card that develops and the tick ride the record screen; Share to Culprit is its own row after GA, because it needs a native build. | "Let's include the design delight moments." |
+| **R-4** | **Still the PM's later call:** before or after 1.2.0. | "I'll decide later whether this runs before/after 1.2.0." |
 
 ### 0.3 Open for the PM
 
-No decision is open. Two calls stay the PM's: a reaction to the four moments in §5.1 (taste), and R-4, before or after 1.2.0. The briefs behind D-L2 and D-L6 are on [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186); panel 2's evidence on D-L6 is in §9.4, with two cautions carried to PR-09: the block's place beside *Send the vet report* on the Booked face (P5-F11), and owners who may want to keep a clip off the list (P5-F9).
+No design decision is open. R-4, before or after 1.2.0, stays the PM's later call. The briefs behind D-L2 and D-L6 are on [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186); panel 2's evidence on D-L6 is in §9.4, with two cautions carried to PR-09: the block's place beside *Send the vet report* on the Booked face (P5-F11), and owners who may want to keep a clip off the list (P5-F9).
 
 ### 0.4 Team calls (the PM can reverse any)
 
@@ -51,7 +53,7 @@ No decision is open. Two calls stay the PM's: a reaction to the four moments in 
 | **T-8** | **The door follows the symptom, not the camera.** Every symptom type, *Other*, and meals get the section; v1.0's `hasPhoto` gate left out cough and sneeze, the two symptoms a clip shows best. | Designer and Dr. Chen (a cough is heard and seen, never photographed). Not taken: `hasPhoto`. |
 | **T-9** | **One link per food in the library**, kept as columns on the food's own row. | Engineer and Data Scientist: the job is *the food's own page*, one per food, and a library row has no pet, so a child table would break the rule that every new table carries `pet_id`. Not taken: a `food_item_links` table. |
 
-**Drawn in round 3 for the PM's reaction (taste, kept list; not ruled):** the return chip, the card that develops, the haptic tick on Add, and Share to Culprit as a later rung (§5.1).
+**Ruled in by the PM (2026-12-14):** the return chip, the card that develops, the haptic tick on Add, and Share to Culprit (§5.1).
 
 ---
 
@@ -118,12 +120,12 @@ Every symptom type, *Other* and meals (T-8) get a **Videos and links** section o
 - **History:** the day row gains a link glyph and a count beside the photo count. The glyph is a fact, not a door.
 - **The event's Remove** (deleting the event) names links when it has them: *…and its 2 links. The videos stay where they are.*
 
-### 5.1 The moments (drawn in round 3; taste, for the PM's reaction)
+### 5.1 The moments (ruled in, 2026-12-14)
 
 1. **The return chip.** When the app returns to the foreground on a record with the section, and `Clipboard.hasUrlAsync` says the clipboard holds a web address the record lacks, a chip offers it once: *Add the link you copied?* with the host and *Add*. Dismissed or used, it does not return for that address. `hasUrlAsync` does not read the clipboard, so iOS shows its paste prompt only on the tap (R-a checks this).
 2. **The card develops.** It appears at once as the host card (the link is saved), then the preview fades up through it once, never looping (Principle 9: the record moving). Reduce Motion swaps without the fade. The placeholder-first pattern is Apple's own guidance for link previews (sweep, pattern 2).
 3. **One tick.** The light haptic the app already uses on a confirmed save, on Add only.
-4. **Share to Culprit (later rung, not v1).** A share extension so Drive's share sheet sends the link straight to a log, the latest one preselected (Todoist and Raindrop do this). It needs a native build step (a config plugin, not ejection), so it waits until links are used.
+4. **Share to Culprit (its own row, after GA).** A share extension so Drive's share sheet sends the link straight to a log, the latest one preselected (Todoist and Raindrop do this). It needs a native build step (a share extension through a config plugin, not ejection, and a new TestFlight cut), so it runs after GA and never holds the `links` flag. Its row picks the library and records the Dir. of Engineering's call on the new native dependency.
 
 ## 6. What a link never does
 
@@ -159,6 +161,8 @@ Every symptom type, *Other* and meals (T-8) get a **Videos and links** section o
 11. Adding a link shows the D-L3 prompt once, naming the visit when one is booked within 14 days, else History.
 12. (D-L6) the visit page's *To show the vet* lists every live link since the last visit and opens the clip in one tap; History's *With a video link* row filters to logs with a live link, with a true count.
 13. A food holds at most one link; it opens exactly as pasted.
+14. Returning to a record while the clipboard holds a web address it lacks offers *Add the link you copied?* once per address, without reading the clipboard until tapped; the card develops from the host card into the preview once (no fade under Reduce Motion); Add ticks once.
+15. (Share to Culprit, its own row) sharing a link from Drive, Dropbox or Safari offers the latest log of the current pet, preselected, and any other log one tap away; nothing is saved until the owner confirms.
 
 ## 9. The owner panel and the surfaces
 
