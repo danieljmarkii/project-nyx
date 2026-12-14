@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  View, StyleSheet, TouchableOpacity, TextInput, Image, Alert, Platform, ScrollView,
+  View, StyleSheet, TouchableOpacity, TextInput, Image, Alert, Platform, ScrollView, Animated,
 } from 'react-native';
+import type { LayoutChangeEvent } from 'react-native';
 import type { Insets } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as ImagePicker from 'expo-image-picker';
@@ -22,6 +23,9 @@ import { insertSimpleEvent } from '../../lib/simpleEvent';
 import { pickPhotoSource, type PhotoSource } from '../../lib/photoSource';
 import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 import { useAppActive } from '../../hooks/useAppActive';
+import { useReducedMotion } from '../../hooks/useReducedMotion';
+import { useChoiceTravel, useLineCrossfade } from '../motion/choiceMotion';
+import { selectChip } from '../../lib/haptics';
 import { useEventStore } from '../../store/eventStore';
 import type { ConfirmDraft } from '../../lib/discardGuard';
 import { formatTime, exifDateToISO, trustedPastExifIso, formatExifAttribution } from '../../lib/utils';
@@ -119,6 +123,7 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
   // The ref latches synchronously on the first tap.
   const guardSubmit = useSubmitGuard();
   const appActive = useAppActive();
+  const reducedMotion = useReducedMotion();
   // The photo trip is the longest gap on this sheet and the one thing that may
   // legitimately move the time (EXIF). The latch keeps the foreground effect out of
   // that decision — runPicker settles the point on its own way back, so the effect
@@ -206,6 +211,11 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
   const rowLabel = confirmTimeRowLabel({
     confidence: tf.confidence, occurredAt: tf.occurredAt, earliest: tf.earliest, latest: tf.latest,
   });
+  const rowSub = timeMode === 'saw' ? 'Change time' : 'Adjust window';
+  // The choice travels (CUL-3160): the Saw it / Found it fill moves to the tapped chip,
+  // and the time line crossfades in the same beat, so the words and the fill land as one.
+  const chipTravel = useChoiceTravel<TimeMode>(timeMode, reducedMotion, appActive);
+  const timeLine = useLineCrossfade(timeMode, { label: rowLabel, sub: rowSub }, reducedMotion, appActive);
   const pillText = summarizeSimpleEvent({
     typeLabel, confidence: tf.confidence, occurredAt: tf.occurredAt, earliest: tf.earliest, latest: tf.latest,
   });
@@ -259,6 +269,9 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
   function handleModeChange(m: TimeMode) {
     const t = resolveTimeModeChange(timeMode, m, occurredAtSource === 'exif');
     if (t.noOp) return;
+    // The selection tick (CUL-3160): a real change of classifier only, never the re-tap
+    // the no-op above already swallowed.
+    selectChip();
     if (t.seedFoundMode) setFoundMode(t.seedFoundMode);
     if (t.seedLatestFrom) setFoundLatest(t.seedLatestFrom === 'point' ? occurredAt : new Date());
     setOpenPicker(null);
@@ -517,10 +530,26 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
               <Clock size={15} color={theme.colorTextSecondary} strokeWidth={1.75} />
             </View>
             <View style={styles.timeLabels}>
-              <ThemedText style={styles.rowLabel} numberOfLines={2}>{rowLabel}</ThemedText>
-              <ThemedText style={styles.rowSub}>{timeMode === 'saw' ? 'Change time' : 'Adjust window'}</ThemedText>
-              {occurredAtSource === 'exif' && timeMode === 'saw' && (
-                <ThemedText style={styles.exif}>{formatExifAttribution(occurredAt.toISOString())}</ThemedText>
+              <Animated.View style={{ opacity: timeLine.incoming }} testID="confirm-time-line">
+                <ThemedText style={styles.rowLabel} numberOfLines={2}>{rowLabel}</ThemedText>
+                <ThemedText style={styles.rowSub}>{rowSub}</ThemedText>
+                {occurredAtSource === 'exif' && timeMode === 'saw' && (
+                  <ThemedText style={styles.exif}>{formatExifAttribution(occurredAt.toISOString())}</ThemedText>
+                )}
+              </Animated.View>
+              {/* The words leaving, held only while they cross (hidden from assistive
+                  tech: the line above is the one that is true). */}
+              {timeLine.outgoing && (
+                <Animated.View
+                  pointerEvents="none"
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={[styles.timeLineOutgoing, { opacity: timeLine.outgoingOpacity }]}
+                  testID="confirm-time-line-outgoing"
+                >
+                  <ThemedText style={styles.rowLabel} numberOfLines={2}>{timeLine.outgoing.label}</ThemedText>
+                  <ThemedText style={styles.rowSub}>{timeLine.outgoing.sub}</ThemedText>
+                </Animated.View>
               )}
             </View>
           </TouchableOpacity>
@@ -528,8 +557,18 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
               withholding the affordance is cheap; a lying one is not. */}
           {!witnessedOnly && (
             <View style={styles.chipPair} testID="confirm-chip-pair">
-              <SawFoundChip testID="chip-saw" label="Saw it" hitSlop={HITSLOP_CHIP_LEFT} active={timeMode === 'saw'} onPress={() => handleModeChange('saw')} />
-              <SawFoundChip testID="chip-found" label="Found it" hitSlop={HITSLOP_CHIP_RIGHT} active={timeMode === 'found'} onPress={() => handleModeChange('found')} />
+              {chipTravel.fill && (
+                <Animated.View
+                  pointerEvents="none"
+                  testID="chip-fill"
+                  style={[
+                    styles.chipFill,
+                    { width: chipTravel.fill.width, height: chipTravel.fill.height, transform: chipTravel.fill.transform },
+                  ]}
+                />
+              )}
+              <SawFoundChip testID="chip-saw" label="Saw it" hitSlop={HITSLOP_CHIP_LEFT} active={timeMode === 'saw'} painted={chipTravel.paints('saw')} onLayout={chipTravel.onOptionLayout('saw')} onPress={() => handleModeChange('saw')} />
+              <SawFoundChip testID="chip-found" label="Found it" hitSlop={HITSLOP_CHIP_RIGHT} active={timeMode === 'found'} painted={chipTravel.paints('found')} onLayout={chipTravel.onOptionLayout('found')} onPress={() => handleModeChange('found')} />
             </View>
           )}
         </View>
@@ -772,12 +811,20 @@ const HITSLOP_CHIP_RIGHT = {
 // which was the gap the defect lived in — the chip's parent carried none. Built
 // inline rather than reusing FilterChip because that component doesn't expose
 // numberOfLines/flexShrink, which AC-CHIP requires.
-function SawFoundChip({ label, active, onPress, hitSlop, testID }: { label: string; active: boolean; onPress: () => void; hitSlop: Insets; testID?: string }) {
+//
+// `active` is the record's state (the label's ink, the accessibility state); `painted` is
+// whether the chip draws its own selected fill this frame, false while the travelling fill
+// carries it between the two (CUL-3160). At rest the two agree.
+function SawFoundChip({ label, active, painted, onPress, onLayout, hitSlop, testID }: {
+  label: string; active: boolean; painted: boolean; onPress: () => void;
+  onLayout: (e: LayoutChangeEvent) => void; hitSlop: Insets; testID?: string;
+}) {
   return (
     <TouchableOpacity
       testID={testID}
-      style={[styles.chip, active && styles.chipActive]}
+      style={[styles.chip, painted && styles.chipActive]}
       onPress={onPress}
+      onLayout={onLayout}
       hitSlop={hitSlop}
       activeOpacity={0.7}
       accessibilityRole="radio"
@@ -936,6 +983,12 @@ const styles = StyleSheet.create({
   timeLabels: {
     flexShrink: 1,
   },
+  timeLineOutgoing: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+  },
   chipPair: {
     flexShrink: 0,             // never squeeze — drop to the next line instead
     flexDirection: 'row',
@@ -971,7 +1024,9 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     borderWidth: 1,
     borderColor: theme.colorBorder,
-    backgroundColor: theme.colorSurface,
+    // Clear over the row's own surface (the same white), so the travelling fill shows
+    // through an unselected chip it passes under (CUL-3160).
+    backgroundColor: 'transparent',
     borderRadius: theme.radiusFull,
     paddingHorizontal: theme.space2,
     paddingVertical: theme.space0_5,
@@ -979,6 +1034,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chipActive: {
+    borderColor: colorRoles.selected.edge,
+    backgroundColor: colorRoles.selected.ground,
+  },
+  // The travelling fill: `chipActive`'s paint on the pill's own shape.
+  chipFill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    borderWidth: 1,
+    borderRadius: theme.radiusFull,
     borderColor: colorRoles.selected.edge,
     backgroundColor: colorRoles.selected.ground,
   },

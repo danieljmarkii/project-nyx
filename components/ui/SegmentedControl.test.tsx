@@ -1,5 +1,10 @@
-import { render, fireEvent } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+jest.mock('../../lib/haptics', () => ({ selectChip: jest.fn() }));
+jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => true }));
+
+import { render, fireEvent, act } from '@testing-library/react-native';
+import { selectChip } from '../../lib/haptics';
+import { useReducedMotionStore } from '../../store/reducedMotionStore';
+import { Animated, StyleSheet } from 'react-native';
 import { SegmentedControl } from './SegmentedControl';
 import { theme } from '../../constants/theme';
 
@@ -88,5 +93,49 @@ describe('SegmentedControl', () => {
     expect(getByTestId('seg-saw').props.accessibilityLabel).toBeUndefined();
     expect(getByTestId('seg-found').props.accessibilityLabel).toBe('Found it afterwards');
     expect(getByTestId('seg-saw').props.accessibilityRole).toBe('button');
+  });
+
+  // CUL-3160 — the choice travels.
+  describe('the choice travels (CUL-3160)', () => {
+    const layout = (x: number) => ({ nativeEvent: { layout: { x, y: 2, width: 100, height: 44 } } });
+    beforeEach(() => (selectChip as jest.Mock).mockClear());
+    afterEach(() => {
+      useReducedMotionStore.setState({ reduceMotion: null });
+      jest.restoreAllMocks();
+    });
+
+    it('ticks on a change of segment, and a re-tap still reports but never ticks', () => {
+      const onChange = jest.fn();
+      const { getByTestId } = render(
+        <SegmentedControl<Mode> options={OPTIONS} value="saw" onChange={onChange} testID="seg" />,
+      );
+      fireEvent.press(getByTestId('seg-saw'));
+      expect(onChange).toHaveBeenCalledWith('saw');
+      expect(selectChip).not.toHaveBeenCalled();
+      fireEvent.press(getByTestId('seg-found'));
+      expect(selectChip).toHaveBeenCalledTimes(1);
+    });
+
+    it('in flight the fill carries the paint; neither segment draws it, and a11y is unchanged', () => {
+      useReducedMotionStore.setState({ reduceMotion: false });
+      // Jest finishes a native-driver animation at once; hold it so the flight is visible.
+      const held = { start: () => {}, stop: () => {}, reset: () => {} } as never;
+      jest.spyOn(Animated, 'spring').mockReturnValue(held);
+      jest.spyOn(Animated, 'timing').mockReturnValue(held);
+      const { getByTestId, queryByTestId, rerender } = render(
+        <SegmentedControl<Mode> options={OPTIONS} value="saw" onChange={() => {}} testID="seg" />,
+      );
+      act(() => {
+        getByTestId('seg-saw').props.onLayout(layout(2));
+        getByTestId('seg-found').props.onLayout(layout(106));
+      });
+      expect(queryByTestId('seg-fill')).toBeNull();
+      rerender(<SegmentedControl<Mode> options={OPTIONS} value="found" onChange={() => {}} testID="seg" />);
+      expect(flat(getByTestId('seg-fill'))).toMatchObject({ width: 100, height: 44, backgroundColor: theme.colorSurface });
+      expect(flat(getByTestId('seg-saw')).backgroundColor).toBeUndefined();
+      expect(flat(getByTestId('seg-found')).backgroundColor).toBeUndefined();
+      expect(getByTestId('seg-found').props.accessibilityState).toMatchObject({ selected: true });
+      expect(getByTestId('seg-found').props.accessibilityRole).toBe('button');
+    });
   });
 });

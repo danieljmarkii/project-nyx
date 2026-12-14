@@ -98,3 +98,42 @@ describe('ChipGroup', () => {
     expect(getByRole('radio', { name: 'Liquid' }).props.accessibilityState.disabled).toBe(false);
   });
 });
+
+// CUL-3160 — the choice settles in place. The fill is a layer under a bare chip, so the
+// chip's own box draws nothing and its role and state are unchanged; the group plays no
+// haptic of its own (it renders on safety surfaces, and callers that tick keep theirs).
+describe('ChipGroup — the choice settles in place (CUL-3160)', () => {
+  const OPTS = [
+    { value: 'a', label: 'Alpha' },
+    { value: 'b', label: 'Beta' },
+  ];
+
+  it('draws the selected fill as a layer per chip, the chip itself bare, roles unchanged', () => {
+    const { getAllByRole, getAllByTestId } = render(
+      <ChipGroup options={OPTS} value="a" onChange={() => {}} />,
+    );
+    const radios = getAllByRole('radio');
+    expect(radios).toHaveLength(2);
+    expect(radios[0].props.accessibilityState).toMatchObject({ selected: true });
+    expect(radios[1].props.accessibilityState).toMatchObject({ selected: false });
+    const fills = getAllByTestId('chip-group-fill');
+    expect(fills).toHaveLength(2);
+    expect(fills.map((f) => f.props.style.find?.((s: { opacity?: unknown }) => s && 'opacity' in s))).toBeTruthy();
+  });
+
+  // C-5: the chip's slop must reach past its own box, so the wrapper sized to the chip
+  // carries it too (a child's hitSlop is clipped to its parent on Android).
+  it('keeps the 44pt floor: the wrapper around each bare chip carries the chip’s slop', () => {
+    const { FILTER_CHIP_HITSLOP, FILTER_CHIP_MIN_HEIGHT } = require('./FilterChip');
+    const { getAllByTestId } = render(<ChipGroup options={OPTS} value="a" onChange={() => {}} />);
+    for (const w of getAllByTestId('chip-group-chip')) {
+      expect(w.props.hitSlop).toEqual(FILTER_CHIP_HITSLOP);
+      expect(FILTER_CHIP_MIN_HEIGHT + w.props.hitSlop.top + w.props.hitSlop.bottom).toBeGreaterThanOrEqual(44);
+    }
+  });
+
+  it('imports no haptic', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, 'ChipGroup.tsx'), 'utf8');
+    expect(src).not.toMatch(/lib\/haptics/);
+  });
+});

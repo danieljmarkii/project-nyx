@@ -91,6 +91,12 @@ const ALWAYS_SCANNED = [
   // behaviour has now moved twice.
   'components/motion/arrivalMotion.ts',
   'components/motion/foldMotion.ts',
+  // CUL-3160 — the choice's travel and settle. A `.ts` hook, invisible to the walk, and it
+  // drives `ChipGroup`, which renders on `MonthInstrument` beside `worth_a_call`: the
+  // landing of a fill is where a "chosen" buzz would read as natural. The tick belongs to
+  // the control that owns the choice, never here. Proven by mutation on CUL-3160: a
+  // `selectChip` import there reds the build.
+  'components/motion/choiceMotion.ts',
   // CUL-871 (N-4a) — the daily look's emergency door. It carries none of the MARKERS
   // (no `priorityClass`, no analysis row: it is copy over deterministic predicates), and
   // it is nonetheless the surface that can print "Call your vet today." A buzz there is

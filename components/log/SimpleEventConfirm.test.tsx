@@ -29,14 +29,18 @@ jest.mock('../../lib/simpleEvent', () => ({
   insertSimpleEvent: (...a: unknown[]) => mockInsert(...a),
 }));
 
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
-import { StyleSheet, Alert } from 'react-native';
+jest.mock('../../lib/haptics', () => ({ selectChip: jest.fn() }));
+
+import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
+import { StyleSheet, Alert, Animated } from 'react-native';
 import { commonAncestor, facing, flat, owningTouchable, touchableToken } from '../../testUtils/tree';
 import * as ImagePicker from 'expo-image-picker';
 import { SimpleEventConfirm } from './SimpleEventConfirm';
 import { theme } from '../../constants/theme';
 import { useAppActive } from '../../hooks/useAppActive';
 import { formatTime } from '../../lib/utils';
+import { selectChip } from '../../lib/haptics';
+import { useReducedMotionStore } from '../../store/reducedMotionStore';
 
 const mockedAppActive = useAppActive as jest.Mock;
 
@@ -889,5 +893,69 @@ describe("CUL-756 — AC-CHIP's third state: the pair overruns its own line", ()
   it('right-alignment survives the wrap', () => {
     const { getByTestId } = renderConfirm();
     expect(flat(getByTestId('confirm-chip-pair')).justifyContent).toBe('flex-end');
+  });
+});
+
+
+// CUL-3160 — the choice travels. The motion itself is pinned in `choiceMotion.test.ts`;
+// here: the tick fires on a real change only, the chips hand their paint to the fill and
+// back, and the time line keeps one true copy for assistive tech while it crosses.
+describe('SimpleEventConfirm — the Saw it / Found it choice travels (CUL-3160)', () => {
+  const layout = (x: number, width: number) => ({ nativeEvent: { layout: { x, y: 0, width, height: 32 } } });
+  afterEach(() => {
+    useReducedMotionStore.setState({ reduceMotion: null });
+    jest.restoreAllMocks();
+  });
+
+  it('ticks on a change of classifier, never on a re-tap of the selected chip', () => {
+    const { getByTestId } = renderConfirm('vomit');
+    fireEvent.press(getByTestId('chip-saw'));
+    expect(selectChip).not.toHaveBeenCalled();
+    fireEvent.press(getByTestId('chip-found'));
+    expect(selectChip).toHaveBeenCalledTimes(1);
+    fireEvent.press(getByTestId('chip-found'));
+    expect(selectChip).toHaveBeenCalledTimes(1);
+    fireEvent.press(getByTestId('chip-saw'));
+    expect(selectChip).toHaveBeenCalledTimes(2);
+  });
+
+  it('with motion on, the fill carries the selection between the chips and the old words cross out', () => {
+    useReducedMotionStore.setState({ reduceMotion: false });
+    // Jest finishes a native-driver animation at once; hold it so the flight is visible.
+    const held = { start: () => {}, stop: () => {}, reset: () => {} } as never;
+    jest.spyOn(Animated, 'spring').mockReturnValue(held);
+    jest.spyOn(Animated, 'timing').mockReturnValue(held);
+    const { getByTestId, queryByTestId } = renderConfirm('vomit');
+    act(() => {
+      getByTestId('chip-saw').props.onLayout(layout(0, 70));
+      getByTestId('chip-found').props.onLayout(layout(74, 86));
+    });
+    expect(queryByTestId('chip-fill')).toBeNull();
+    expect(flat(getByTestId('chip-saw')).borderColor).not.toBe(theme.colorBorder);
+
+    fireEvent.press(getByTestId('chip-found'));
+    // In flight: neither chip paints, one fill does, and the record's state is already
+    // the new one for assistive tech.
+    expect(getByTestId('chip-fill')).toBeTruthy();
+    expect(flat(getByTestId('chip-saw')).borderColor).toBe(theme.colorBorder);
+    expect(flat(getByTestId('chip-found')).borderColor).toBe(theme.colorBorder);
+    expect(getByTestId('chip-found').props.accessibilityState).toMatchObject({ selected: true });
+    expect(getByTestId('chip-found').props.accessibilityRole).toBe('radio');
+    const outgoing = getByTestId('confirm-time-line-outgoing', { includeHiddenElements: true });
+    expect(outgoing.props.importantForAccessibility).toBe('no-hide-descendants');
+    expect(outgoing.props.accessibilityElementsHidden).toBe(true);
+  });
+
+  it('under Reduce Motion the swap is instant: no fill, no held words', () => {
+    useReducedMotionStore.setState({ reduceMotion: true });
+    const { getByTestId, queryByTestId } = renderConfirm('vomit');
+    act(() => {
+      getByTestId('chip-saw').props.onLayout(layout(0, 70));
+      getByTestId('chip-found').props.onLayout(layout(74, 86));
+    });
+    fireEvent.press(getByTestId('chip-found'));
+    expect(queryByTestId('chip-fill')).toBeNull();
+    expect(queryByTestId('confirm-time-line-outgoing', { includeHiddenElements: true })).toBeNull();
+    expect(flat(getByTestId('chip-found')).borderColor).not.toBe(theme.colorBorder);
   });
 });
