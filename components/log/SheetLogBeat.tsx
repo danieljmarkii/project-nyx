@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { StyleSheet, Animated, View, TouchableOpacity, Alert } from 'react-native';
 import { theme } from '../../constants/theme';
-import { LOG_IT_MORPH, logItUndoDelayMs } from '../motion/completionMotion';
+import { LOG_IT_MOTION, logItUndoDelayMs } from '../motion/completionMotion';
 import { ThemedText, fontFamilyForWeight } from '../ui/ThemedText';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
@@ -154,7 +154,7 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
       anim = Animated.timing(surfaceOpacity, {
         toValue: 1,
         delay: logItUndoDelayMs(false),
-        duration: LOG_IT_MORPH.undoFadeMs,
+        duration: LOG_IT_MOTION.undoFadeMs,
         useNativeDriver: true,
       });
       anim.start();

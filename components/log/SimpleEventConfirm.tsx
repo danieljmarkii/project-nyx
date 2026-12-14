@@ -25,7 +25,7 @@ import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 import { useAppActive } from '../../hooks/useAppActive';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useChoiceTravel, useLineCrossfade } from '../motion/choiceMotion';
-import { LOG_IT_MORPH, useLogItMorph } from '../motion/completionMotion';
+import { LOG_IT_MOTION, useLogItMorph } from '../motion/completionMotion';
 import { PressSettle } from '../ui/PressSettle';
 import { CompletionMark } from '../ui/CompletionMark';
 import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
@@ -220,8 +220,6 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
     reduced: reducedMotion,
     celebrate,
     pillWidth,
-    fromColor: theme.colorNeutralDark,
-    toColor: colorRoles.positive.glyphOnLight,
   });
   const scrollRef = useRef<ScrollViewInstance>(null);
 
@@ -849,9 +847,25 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
 // The mark's disc is the same teal as the circle, so the check is what appears.
 
 const LOG_IT_GLOW_SIZE = 68;
+
+// The pill's footprint as three shapes the native driver can move (completionMotion's
+// note): the left cap slides onto the right one while the bar between their centres
+// scales away against it.
+function LogItShapes({ morph, fill }: { morph: ReturnType<typeof useLogItMorph>; fill: object }) {
+  const bar = morph.width - morph.circle;
+  return (
+    <>
+      <View style={[styles.logItCap, styles.logItCapRight, fill]} />
+      <Animated.View
+        style={[styles.logItBar, fill, { width: bar, transform: [{ translateX: morph.barTranslateX }, { scaleX: morph.barScaleX }] }]}
+      />
+      <Animated.View style={[styles.logItCap, fill, { transform: [{ translateX: morph.capTranslateX }] }]} />
+    </>
+  );
+}
 // The gold starts after a 2pt gap of the pill's ground beyond the circle (r 22 of 34),
 // the cards' halo rule (`CompletionMark`): the gold never touches the disc.
-const LOG_IT_GLOW_GAP = (LOG_IT_MORPH.circlePt / 2 + 2) / (LOG_IT_GLOW_SIZE / 2);
+const LOG_IT_GLOW_GAP = (LOG_IT_MOTION.circlePt / 2 + 2) / (LOG_IT_GLOW_SIZE / 2);
 const LOG_IT_GLOW_ID = 'culprit-log-it-glow';
 
 function LogItCheck({ morph, celebrate, removed }: {
@@ -878,10 +892,13 @@ function LogItCheck({ morph, celebrate, removed }: {
           </Svg>
         </Animated.View>
       ) : null}
-      <Animated.View
-        testID="log-it-fill"
-        style={[styles.logItFill, { width: morph.fillWidth, backgroundColor: morph.fillColor, opacity: morph.fillOpacity }]}
-      />
+      {/* The close: the dark shapes, and the teal copy fading in over them. */}
+      <Animated.View style={[styles.logItShapes, { width: morph.width, opacity: morph.darkOpacity }]} testID="log-it-close">
+        <LogItShapes morph={morph} fill={styles.logItDark} />
+      </Animated.View>
+      <Animated.View style={[styles.logItShapes, { width: morph.width, opacity: morph.tealOpacity }]}>
+        <LogItShapes morph={morph} fill={styles.logItTeal} />
+      </Animated.View>
       <Animated.View style={[styles.logItCircle, { opacity: morph.circleOpacity }]}>
         <CompletionMark halo={false} motion={morph.mark} />
       </Animated.View>
@@ -1313,16 +1330,40 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     justifyContent: 'center',
   },
-  logItFill: {
+  // The close's footprint: the pill's own box, right-aligned, the shapes inside it.
+  logItShapes: {
     position: 'absolute',
     right: 0,
-    height: LOG_IT_MORPH.circlePt,
-    borderRadius: LOG_IT_MORPH.circlePt / 2,
+    height: LOG_IT_MOTION.circlePt,
+  },
+  logItCap: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: LOG_IT_MOTION.circlePt,
+    height: LOG_IT_MOTION.circlePt,
+    borderRadius: theme.radiusFull,
+  },
+  logItCapRight: {
+    left: undefined,
+    right: 0,
+  },
+  logItBar: {
+    position: 'absolute',
+    left: LOG_IT_MOTION.circlePt / 2,
+    top: 0,
+    height: LOG_IT_MOTION.circlePt,
+  },
+  logItDark: {
+    backgroundColor: theme.colorNeutralDark,
+  },
+  logItTeal: {
+    backgroundColor: colorRoles.positive.glyphOnLight,
   },
   logItCircle: {
-    width: LOG_IT_MORPH.circlePt,
-    height: LOG_IT_MORPH.circlePt,
-    borderRadius: LOG_IT_MORPH.circlePt / 2,
+    width: LOG_IT_MOTION.circlePt,
+    height: LOG_IT_MOTION.circlePt,
+    borderRadius: theme.radiusFull,
     backgroundColor: colorRoles.positive.glyphOnLight,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1330,7 +1371,7 @@ const styles = StyleSheet.create({
   // Centred on the circle at the slot's right edge; it paints past the slot, unclipped.
   logItGlow: {
     position: 'absolute',
-    right: (LOG_IT_MORPH.circlePt - LOG_IT_GLOW_SIZE) / 2,
+    right: (LOG_IT_MOTION.circlePt - LOG_IT_GLOW_SIZE) / 2,
     width: LOG_IT_GLOW_SIZE,
     height: LOG_IT_GLOW_SIZE,
   },

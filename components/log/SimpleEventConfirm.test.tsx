@@ -30,9 +30,12 @@ jest.mock('../../lib/simpleEvent', () => ({
 }));
 
 jest.mock('../../lib/haptics', () => ({ selectChip: jest.fn() }));
+// The confirm reads the moment register (CUL-3162: the check comes off on Undo), whose
+// import chain reaches the Supabase client; nothing here talks to it.
+jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
-import { StyleSheet, Alert, Animated } from 'react-native';
+import { StyleSheet, Alert, Animated, Text } from 'react-native';
 import { commonAncestor, facing, flat, owningTouchable, touchableToken } from '../../testUtils/tree';
 import * as ImagePicker from 'expo-image-picker';
 import { SimpleEventConfirm } from './SimpleEventConfirm';
@@ -957,5 +960,99 @@ describe('SimpleEventConfirm — the Saw it / Found it choice travels (CUL-3160)
     expect(queryByTestId('chip-fill')).toBeNull();
     expect(queryByTestId('confirm-time-line-outgoing', { includeHiddenElements: true })).toBeNull();
     expect(flat(getByTestId('chip-found')).borderColor).not.toBe(theme.colorBorder);
+  });
+});
+
+// ── CUL-3162 (Delight PR-03): Log it becomes its own check ──────────────────────
+// Two rules, both clinical: the check is drawn only for a log that SAVED (the commit
+// gate), and a symptom is never celebrated (the tone split, CUL-1632).
+describe('Log it becomes its own check (CUL-3162)', () => {
+  const hidden = { includeHiddenElements: true } as const;
+  afterEach(() => {
+    useReducedMotionStore.setState({ reduceMotion: null });
+  });
+
+  it('draws no check before the write commits, and the check once it has', async () => {
+    useReducedMotionStore.setState({ reduceMotion: false });
+    let resolveWrite: (v: unknown) => void = () => {};
+    mockInsert.mockImplementationOnce(() => new Promise((r) => { resolveWrite = r; }));
+    const { getByText, queryByTestId, onLogged } = renderConfirm('vomit');
+    fireEvent.press(getByText('Log it'));
+    // Tapped and pressed, the write in flight: no check, no commit handed up.
+    await act(async () => {});
+    expect(mockInsert).toHaveBeenCalledTimes(1);
+    expect(queryByTestId('log-it-check', hidden)).toBeNull();
+    expect(onLogged).not.toHaveBeenCalled();
+    await act(async () => {
+      resolveWrite({ eventId: 'e1', occurredAtIso: '2026-08-13T17:33:00.000Z', now: '2026-08-13T17:33:00.000Z' });
+    });
+    expect(onLogged).toHaveBeenCalledTimes(1);
+    expect(queryByTestId('log-it-check', hidden)).not.toBeNull();
+  });
+
+  it('a failed write never draws a check: the pill returns to Log it with the alert', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockInsert.mockRejectedValueOnce(new Error('offline'));
+    const { getByText, queryByTestId, onLogged } = renderConfirm('vomit');
+    await act(async () => { fireEvent.press(getByText('Log it')); });
+    expect(alertSpy).toHaveBeenCalledWith("Couldn't save that", 'Something went wrong. Please try again.');
+    expect(onLogged).not.toHaveBeenCalled();
+    expect(queryByTestId('log-it-check', hidden)).toBeNull();
+    // Live again for the retry: the label is back, the pill is still the button.
+    expect(getByText('Log it')).toBeTruthy();
+    alertSpy.mockRestore();
+  });
+
+  it('once committed, the inputs leave the accessibility tree and the beat renders under the bar', async () => {
+    const onLogged = jest.fn();
+    const { getByText, getByTestId, rerender } = render(
+      <SimpleEventConfirm type="vomit" petId="p1" petName="Nyx" onBack={jest.fn()} onLogged={onLogged} />,
+    );
+    await act(async () => { fireEvent.press(getByText('Log it')); });
+    rerender(
+      <SimpleEventConfirm
+        type="vomit" petId="p1" petName="Nyx" onBack={jest.fn()} onLogged={onLogged}
+        beat={<Text testID="the-beat">beat</Text>}
+      />,
+    );
+    expect(getByTestId('the-beat')).toBeTruthy();
+    expect(getByTestId('confirm-rows', hidden).props.importantForAccessibility).toBe('no-hide-descendants');
+    expect(getByTestId('confirm-rows', hidden).props.pointerEvents).toBe('none');
+    expect(getByTestId('confirm-log-it', hidden).props.accessibilityElementsHidden).toBe(true);
+  });
+
+  // The tone split. `commitToneOf` is the one rule; this pins that the pill asks it.
+  it.each(['vomit', 'diarrhea', 'cough', 'lethargy', 'other'])(
+    'a %s commit is the plain check: no gold',
+    async (type) => {
+      useReducedMotionStore.setState({ reduceMotion: false });
+      const { getByText, queryByTestId } = renderConfirm(type);
+      await act(async () => { fireEvent.press(getByText('Log it')); });
+      expect(queryByTestId('log-it-check', hidden)).not.toBeNull();
+      expect(queryByTestId('log-it-glow', hidden)).toBeNull();
+    },
+  );
+
+  it('a normal stool commit carries the gold', async () => {
+    useReducedMotionStore.setState({ reduceMotion: false });
+    const { getByText, queryByTestId } = renderConfirm('stool_normal');
+    await act(async () => { fireEvent.press(getByText('Log it')); });
+    expect(queryByTestId('log-it-glow', hidden)).not.toBeNull();
+  });
+
+  it('Reduce Motion: a normal stool is the check at rest, no gold and no close', async () => {
+    useReducedMotionStore.setState({ reduceMotion: true });
+    const { getByText, queryByTestId } = renderConfirm('stool_normal');
+    await act(async () => { fireEvent.press(getByText('Log it')); });
+    expect(queryByTestId('log-it-check', hidden)).not.toBeNull();
+    expect(queryByTestId('log-it-glow', hidden)).toBeNull();
+  });
+
+  it('the sentence beside the check is the one the write carried, frozen at the commit', async () => {
+    const { getByText, getAllByText } = renderConfirm('vomit');
+    const before = getAllByText(/^Vomit · /, hidden)[0].props.children;
+    await act(async () => { fireEvent.press(getByText('Log it')); });
+    expect(getAllByText(/^Vomit · /, hidden)[0].props.children).toBe(before);
   });
 });

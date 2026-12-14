@@ -119,9 +119,17 @@ describe('the tone split now belongs to the register (§5.6)', () => {
 
 describe('what the beat says (§5 sentence rule + nyx-voice)', () => {
   it('speaks the record it was given, and names the pet it landed on', () => {
-    const { getByText } = showAndRender();
-    expect(getByText(SENTENCE)).toBeTruthy();
+    // CUL-3162: the sentence is DRAWN on the confirm's pill above this line (the
+    // receipt), so the beat does not draw it twice; it still SPEAKS it, with the pet.
+    const { getByText, getByLabelText, queryByText } = showAndRender();
+    expect(getByLabelText(`${SENTENCE}. Saved to Nyx’s record`)).toBeTruthy();
     expect(getByText('Saved to Nyx’s record')).toBeTruthy();
+    expect(queryByText(SENTENCE)).toBeNull();
+  });
+
+  it('draws no check and no gold of its own: the one check is on the pill (CUL-3162)', () => {
+    const celebrate = showAndRender({ tone: 'celebrate' }, { tone: 'celebrate' });
+    expect(celebrate.UNSAFE_queryAllByType(require('react-native-svg').Svg)).toHaveLength(0);
   });
 
   it('announces both lines to a screen reader as one polite live region', () => {
@@ -211,7 +219,7 @@ describe('Undo (CUL-964 — the R1 rule, inherited)', () => {
     });
     await act(async () => { await useMomentStore.getState().undo('e2'); });
     expect(queryByText('Removed')).toBeNull();
-    expect(getByText(SENTENCE)).toBeTruthy();
+    expect(getByText('Saved to Nyx’s record')).toBeTruthy();
     expect(onDone).toHaveBeenLastCalledWith(false);
   });
 });
