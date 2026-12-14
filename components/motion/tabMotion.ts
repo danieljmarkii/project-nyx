@@ -118,8 +118,8 @@ export function useTabDot({ index, stepPt, appActive }: Params): TabDot {
         if (running.current !== anim) return;
         running.current = null;
         if (!finished) return;
-        // The rest pins the pose: a native-driver value never writes its end back to JS,
-        // and the next `place` or the effect below reads it.
+        // The rest pins the pose, so JS and the native node agree on where the dot is
+        // whatever the platform wrote back (the flight's rule).
         offset.setValue(to * step.current);
         // The tap was answered with a slide, but the navigation it asked for never landed
         // (a screen prevented it late, or the router refused): the dot goes back under
