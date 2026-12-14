@@ -328,14 +328,13 @@ describe('the active state draws without moving anything', () => {
     expect(rings[0].width).toBe(ringStyles(render(<NyxTabBar {...makeProps(3)} />).toJSON())[0].width);
   });
 
-  it('tints the tick on the focused tab only, and lays it out on every tab', () => {
+  it('lays out a clear dot slot on every tab, so focus never changes a tab’s height', () => {
     const tree = render(<NyxTabBar {...makeProps(1)} />).toJSON();
-    const ticks = collect(tree, 'View')
-      .map((n) => (Array.isArray(n.props?.style) ? Object.assign({}, ...n.props.style.filter(Boolean)) : n.props?.style))
-      .filter((s) => s && s.width === 4 && s.height === 4);
-    expect(ticks.length).toBe(4);
-    expect(ticks.filter((s) => s.backgroundColor === colorRoles.selected.ink).length).toBe(1);
-    expect(ticks.filter((s) => s.backgroundColor === 'transparent').length).toBe(3);
+    const slots = collect(tree, 'View')
+      .map((n) => StyleSheet.flatten(n.props?.style))
+      .filter((s) => s && s.width === 4 && s.height === 4 && s.marginTop !== undefined);
+    expect(slots.length).toBe(4);
+    for (const s of slots) expect(s.backgroundColor).toBeUndefined();
   });
 
   it('gives every label the same leading, so a rung change cannot move the tick', () => {
@@ -544,5 +543,97 @@ describe('the bar goes where the system bars go (CUL-2703)', () => {
     expect(props.navigateToTab).not.toHaveBeenCalled();
     fireEvent.press(getByLabelText('Home'));
     expect(props.navigateToTab).toHaveBeenCalledWith('index-1');
+  });
+});
+
+// CUL-2253 — one dot for the bar, which travels to the tab you tap (mock round 2, §03).
+// The hook's rules are pinned in components/motion/tabMotion.test.ts; this suite pins
+// that the bar wires them: the tap is the trigger, never the index.
+describe('the dot travels (CUL-2253)', () => {
+  const { Animated } = require('react-native');
+  let springSpy: jest.SpyInstance;
+  const fake = { start: jest.fn(), stop: jest.fn() };
+  const { useReducedMotionStore } = require('../../store/reducedMotionStore');
+  beforeEach(() => {
+    useReducedMotionStore.setState({ reduceMotion: false });
+    springSpy = jest.spyOn(Animated, 'spring').mockImplementation(() => fake);
+  });
+  afterEach(() => {
+    springSpy.mockRestore();
+    useReducedMotionStore.setState({ reduceMotion: null });
+  });
+
+  // The dot is decoration, hidden from assistive tech, so its queries opt in.
+  const dotNode = (view: ReturnType<typeof render>) =>
+    view.getByTestId('nyx-tab-dot', { includeHiddenElements: true });
+  const dotStyle = (view: ReturnType<typeof render>) => StyleSheet.flatten(dotNode(view).props.style);
+  const translateX = (view: ReturnType<typeof render>) =>
+    (dotStyle(view).transform as { translateX: unknown }[])[0].translateX;
+  const valueOf = (v: unknown) =>
+    typeof v === 'number' ? v : (v as { __getValue: () => number }).__getValue();
+
+  it('draws one dot in the selected ink, under the focused tab, one tab wide', () => {
+    const view = render(<NyxTabBar {...makeProps(2)} />);
+    const tabWidth = NARROWEST / ROUTES.length;
+    expect(dotStyle(view).position).toBe('absolute');
+    expect(dotStyle(view).width).toBe(tabWidth);
+    expect(valueOf(translateX(view))).toBe(2 * tabWidth);
+    const dots = collect(view.toJSON(), 'View')
+      .map((n) => StyleSheet.flatten(n.props?.style))
+      .filter((s) => s && s.backgroundColor === colorRoles.selected.ink && s.width === 4);
+    expect(dots.length).toBe(1);
+    // Decoration: the selected state is spoken by the tab itself.
+    expect(dotNode(view).props.importantForAccessibility).toBe('no-hide-descendants');
+  });
+
+  it('a tap on another tab springs the dot there on the native driver', () => {
+    const props = makeProps(0);
+    const { getByLabelText } = render(<NyxTabBar {...props} />);
+    fireEvent.press(getByLabelText('Foods'));
+    expect(springSpy).toHaveBeenCalledTimes(1);
+    expect(springSpy.mock.calls[0][1]).toMatchObject({ toValue: 2 * (NARROWEST / ROUTES.length), useNativeDriver: true });
+    expect(props.navigateToTab).toHaveBeenCalledWith('foods-1');
+  });
+
+  it('a second tap on the tab you are on springs nothing, and still emits tabPress', () => {
+    const props = makeProps(1);
+    const { getByLabelText } = render(<NyxTabBar {...props} />);
+    fireEvent.press(getByLabelText('History'));
+    expect(springSpy).not.toHaveBeenCalled();
+    expect(props.emitter.emit).toHaveBeenCalledWith({ type: 'tabPress', target: 'history-1', canPreventDefault: true });
+  });
+
+  it('a prevented tap springs nothing', () => {
+    const props = makeProps(0);
+    props.emitter.emit.mockReturnValue({ defaultPrevented: true });
+    const { getByLabelText } = render(<NyxTabBar {...props} />);
+    fireEvent.press(getByLabelText('Foods'));
+    expect(springSpy).not.toHaveBeenCalled();
+    expect(props.navigateToTab).not.toHaveBeenCalled();
+  });
+
+  it('an index change without a tap (a deep link) places the dot with no spring', () => {
+    const view = render(<NyxTabBar {...makeProps(0)} />);
+    view.rerender(<NyxTabBar {...makeProps(3)} />);
+    expect(springSpy).not.toHaveBeenCalled();
+    expect(valueOf(translateX(view))).toBe(3 * (NARROWEST / ROUTES.length));
+  });
+
+  it('a pet switch never moves the dot, and the bar keeps its height', () => {
+    const view = render(<NyxTabBar {...makeProps(1)} />);
+    const before = valueOf(translateX(view));
+    act(() => setActivePet(makePet({ id: 'pet-2', name: 'Schrodingers Cat' })));
+    expect(springSpy).not.toHaveBeenCalled();
+    expect(valueOf(translateX(view))).toBe(before);
+    expect(StyleSheet.flatten(view.getByTestId('nyx-tab-bar').props.style).height).toBe(TAB_HEIGHT);
+  });
+
+  it('is silent: the bar and its motion never import the haptics module', () => {
+    const fs = require('fs');
+    const path = require('path');
+    for (const rel of ['NyxTabBar.tsx', '../motion/tabMotion.ts']) {
+      const src: string = fs.readFileSync(path.join(__dirname, rel), 'utf8');
+      expect(src).not.toMatch(/(from|require\()\s*['"][^'"]*(lib\/haptics|expo-haptics)['"]/);
+    }
   });
 });

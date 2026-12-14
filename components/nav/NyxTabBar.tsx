@@ -1,10 +1,12 @@
-import { View, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import { Animated, View, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { TAB_RAIL_WIDTH, useColumn, useSafeBottom, useTabRail } from '../../hooks/useLayoutClass';
 import { fabBottomFor, FAB_DISC } from '../../lib/fanBudget';
 import { colorRoles, theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
 import { PetAvatar } from '../pet/PetAvatar';
 import { usePetStore } from '../../store/petStore';
+import { useAppActive } from '../../hooks/useAppActive';
+import { useTabDot } from '../motion/tabMotion';
 import { type Glyph } from '../glyphs/GlyphSvg';
 import { HomeGlyph, HistoryGlyph, FoodsGlyph } from './navGlyphs';
 import {
@@ -83,8 +85,10 @@ const GLYPH_SIZE = 22;
 const RING_WIDTH = 2;
 const AVATAR_SIZE = ICON_SLOT - RING_WIDTH * 2;
 
-// The 4pt teal tick under the active tab. Always laid out, tinted only when
-// focused — the same no-shift reasoning as the ring.
+// The 4pt teal dot under the active tab. Each tab still lays out a clear slot of the
+// dot's size (the no-shift reasoning as the ring: the column's height never depends on
+// focus), and the bar draws ONE dot over the slots that travels between them (CUL-2253,
+// `components/motion/tabMotion.ts`).
 const TICK_SIZE = theme.space0_5;
 
 // An explicit label leading, not RN's font-derived default. Load-bearing for the
@@ -153,6 +157,13 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
     : tabLabelBudget(width, state.routes.length);
   const petLabel = resolvePetTabLabel(petName, labelBudget);
 
+  // One tab's length along the bar: the rail stacks fixed boxes, the bottom row splits
+  // the column (the bar's padding is the column's gutters, so its inner width IS it).
+  const tabCount = state.routes.length;
+  const stepPt = rail ? RAIL_TAB_HEIGHT : width / Math.max(tabCount, 1);
+  const appActive = useAppActive();
+  const dot = useTabDot({ index: state.index, stepPt, appActive });
+
   return (
     <View
       testID="nyx-tab-bar"
@@ -197,6 +208,8 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
                 canPreventDefault: true,
               });
               if (!isFocused && !event.defaultPrevented) {
+                // The tap is the trigger, never the index change (mock §03 rule 1).
+                dot.travel(index);
                 navigateToTab(route.key);
               }
             }}
@@ -234,10 +247,32 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
             >
               {label}
             </ThemedText>
-            <View style={[styles.tick, isFocused && styles.tickActive]} />
+            <View style={styles.tickSlot} />
           </TouchableOpacity>
         );
       })}
+      <Animated.View
+        testID="nyx-tab-dot"
+        pointerEvents="none"
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
+        style={
+          rail
+            ? [
+                styles.dotTrackRail,
+                {
+                  bottom: railFootFor(safeBottom) + TAB_TOP_PAD + (tabCount - 1) * RAIL_TAB_HEIGHT,
+                  transform: [{ translateY: dot.offset }],
+                },
+              ]
+            : [
+                styles.dotTrackBar,
+                { left: held ? gutters.left : 0, width: stepPt, transform: [{ translateX: dot.offset }] },
+              ]
+        }
+      >
+        <View style={styles.dot} />
+      </Animated.View>
     </View>
   );
 }
@@ -314,14 +349,28 @@ const styles = StyleSheet.create({
   tabLabelActive: {
     fontWeight: theme.weightSemibold,
   },
-  tick: {
+  tickSlot: {
     width: TICK_SIZE,
     height: TICK_SIZE,
-    borderRadius: TICK_SIZE / 2,
-    backgroundColor: 'transparent',
     marginTop: LABEL_TICK_GAP,
   },
-  tickActive: {
+  // The dot's track: one tab long, at the slots' line, from the first tab. The bar's sits
+  // on the bottom padding; the rail's spans the strip's width, so it centres as the tabs do.
+  dotTrackBar: {
+    position: 'absolute',
+    bottom: TAB_BOTTOM_PAD,
+    alignItems: 'center',
+  },
+  dotTrackRail: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+  },
+  dot: {
+    width: TICK_SIZE,
+    height: TICK_SIZE,
+    borderRadius: theme.radiusFull,
     backgroundColor: colorRoles.selected.ink,
   },
 });
