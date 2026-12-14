@@ -1,4 +1,5 @@
-# One automatic rerun of a failed CI run on main (CUL-2860).
+# One automatic rerun of a failed CI run on main (CUL-2860), and a pilot that reads why it
+# failed (CUL-3012).
 #
 # Retro 5 measured 0 of 5 failed main runs ever rerun, so main sat red 4.5 to 20 hours, and
 # every self-merge waited on it (scripts/steward/merge-check.sh reads main's latest decisive
@@ -9,6 +10,17 @@
 #   - failed jobs only (`--failed`), so the passed ones keep their result and their minutes.
 # While the rerun is in flight, merge-check reads that run as RERUNNING and holds every merge
 # until it completes, rather than reading past it to an older green run.
+#
+# The triage job (CUL-3012, a pilot) runs beside the rerun on the same failure and only
+# reports: Claude reads the failed log and says flake or real, in one comment on the merged
+# PR that produced the commit. It is a separate job with its own token, so it can never
+# delay, block or skip the rerun, and a failure of its own is `continue-on-error`. Its
+# trust boundary is in scripts/ci/failureTriage.ts. The log is read and the comment posted
+# with the GitHub token, and Claude runs with only the Claude key and no tools, so text in a
+# log can bend the verdict and do nothing else. That split is about what Claude can reach, not
+# a process boundary: the steps share one runner user. The key lives in the `ci-triage`
+# environment, deployable from `main` only, so a pushed branch can neither read it through an
+# edited workflow nor run this job's code with it.
 name: CI rerun
 
 on:
@@ -16,10 +28,18 @@ on:
     workflows: [CI]
     types: [completed]
     branches: [main]
+  # Triage only: point it at one failed CI run by id (the pilot's end to end check runs it
+  # on a deliberately failed test-branch run). The rerun job reads `workflow_run`, which a
+  # dispatch does not carry, so a dispatch never reruns anything.
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The id of a failed CI run to triage (the number after /actions/runs/)
+        required: true
+        type: string
 
-# Rerunning a run is an Actions write. Nothing else: no checkout, no contents.
-permissions:
-  actions: write
+# Nothing at the top: each job names the little it needs.
+permissions: {}
 
 jobs:
   rerun:
@@ -30,6 +50,9 @@ jobs:
       github.event.workflow_run.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # Rerunning a run is an Actions write. Nothing else: no checkout, no contents.
+    permissions:
+      actions: write
     steps:
       - name: Rerun the failed jobs
         env:
@@ -46,3 +69,102 @@ jobs:
           done
           echo "::error::could not start the rerun of $RUN_URL after 3 attempts; main stays red until someone reruns it"
           exit 1
+
+  triage:
+    name: Triage the failed log (pilot, reports only)
+    if: >-
+      github.event_name == 'workflow_dispatch' || (
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.run_attempt == 1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    environment: ci-triage
+    # Read the failed run and its log, read main's own scripts, write one PR comment.
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out main's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No token left in .git/config for a later step to find.
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      # Installed in its own step, before any step holds the Claude key. Exact version.
+      - name: Install Claude Code
+        run: npm install --global --no-audit --no-fund @anthropic-ai/claude-code@2.1.346
+
+      - name: Read the failed log
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+        run: |
+          if ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then echo "::error::run_id must be a number"; exit 1; fi
+          # Attempt 1, the one the log is read from: the rerun may already have started attempt 2.
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/1")
+          # A dispatch can name any run: only a failed run of CI is read and sent to Claude.
+          if [ "$(jq -r .path <<< "$run")" != ".github/workflows/ci.yml" ] || [ "$(jq -r .conclusion <<< "$run")" != "failure" ]; then
+            echo "::error::run $RUN_ID is not a failed CI run; nothing to triage"
+            exit 1
+          fi
+          jq -r '"url=\(.html_url)\nsha=\(.head_sha)\nbranch=\(.head_branch)"' <<< "$run" >> "$GITHUB_OUTPUT"
+          gh run view "$RUN_ID" --attempt 1 --log-failed --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/raw.log"
+          node --experimental-strip-types scripts/ci/failureTriageCli.ts trim "$RUNNER_TEMP/raw.log" > "$RUNNER_TEMP/trimmed.log"
+          if [ ! -s "$RUNNER_TEMP/trimmed.log" ]; then echo "::error::the failed log came back empty"; exit 1; fi
+          echo "Claude reads $(wc -c < "$RUNNER_TEMP/trimmed.log") bytes of $(wc -c < "$RUNNER_TEMP/raw.log")."
+
+      # The only step that holds the key, and it holds no GitHub token. No tools: Claude
+      # cannot run a command, read a file or read the environment, whatever the log says.
+      - name: Ask Claude, flake or real
+        id: claude
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.CI_TRIAGE_ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::notice::CI_TRIAGE_ANTHROPIC_API_KEY is not set; the triage pilot is off. The rerun is unaffected."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          prompt=$(node --experimental-strip-types scripts/ci/failureTriageCli.ts prompt)
+          schema=$(node --experimental-strip-types scripts/ci/failureTriageCli.ts schema)
+          mkdir -p "$RUNNER_TEMP/empty" && cd "$RUNNER_TEMP/empty"
+          # Up to three turns: the schema'd answer can take one turn of its own.
+          rc=0
+          claude -p "$prompt" --bare --tools "" --max-turns 3 --model claude-haiku-5-5 \
+            --no-session-persistence --output-format json --json-schema "$schema" \
+            < "$RUNNER_TEMP/trimmed.log" > "$RUNNER_TEMP/claude.json" || rc=$?
+          # Diagnosable, never fatal: the exit code and the result's shape, never its text.
+          echo "claude exited $rc; $(jq -c '{subtype, is_error, terminal_reason, has_structured: (.structured_output != null)}' "$RUNNER_TEMP/claude.json" 2>/dev/null || echo 'output is not JSON')"
+
+      - name: Post the verdict
+        if: steps.claude.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ steps.run.outputs.url }}
+          SHA: ${{ steps.run.outputs.sha }}
+          BRANCH: ${{ steps.run.outputs.branch }}
+        run: |
+          if ! body=$(node --experimental-strip-types scripts/ci/failureTriageCli.ts render "$RUNNER_TEMP/claude.json" "$RUN_URL" "$SHA" "$BRANCH"); then
+            echo "::warning::Claude gave no usable verdict for $RUN_URL; nothing posted."
+            exit 0
+          fi
+          printf '%s\n' "$body" >> "$GITHUB_STEP_SUMMARY"
+          # The PR the commit came from: the merged one for a main push, the open one for a
+          # test branch. A direct push has none, and the verdict stays in the job summary.
+          # Prefer the PR this commit merged as; else the first PR that holds it.
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+            | jq -r --arg sha "$SHA" '(map(select(.merge_commit_sha == $sha))[0] // .[0]).number // empty')
+          if [ -z "$pr" ]; then
+            echo "::notice::no pull request holds $SHA; the verdict is in the job summary only."
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f body="$body" --jq '.html_url'
