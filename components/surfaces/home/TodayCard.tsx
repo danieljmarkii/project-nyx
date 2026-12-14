@@ -39,9 +39,20 @@
 // So the spine draws once when Home first shows the day, never again as rows are logged, and
 // a day that answered empty draws nothing when its first row arrives (that moment is the
 // completion card's).
+//
+// ── THE DAY RECEIVES THE LOG (Delight PR-04, CUL-3161) ───────────────────────────
+// While a completion presentation is up (or asked for and about to reveal), its event is
+// HELD out of the day: the count and the spine are the day before the log. When the
+// presentation leaves, the event arrives once: one commit on the fold's settle puts it in
+// (rows above and below move with it), the count's digits roll, the row lands at its own
+// time and its node lands last (`dayArrival.ts` decides which; `dayArrivalMotion.ts` moves
+// it). A held event that would be the day's only node is never held: the quiet line must not
+// say "Nothing logged yet" under a card naming the log. Only this device's commits present,
+// so a synced row never holds or plays; Undo lands while the card is up, so an undone log
+// never arrives and the count never moves.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Animated, LayoutAnimation, Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { router } from 'expo-router';
 import { colorRoles, theme } from '../../../constants/theme';
 import { useEvents } from '../../../hooks/useEvents';
@@ -68,6 +79,11 @@ import { usePhotoReadingOff } from '../../../hooks/usePhotoReadingOff';
 import { useEventStore } from '../../../store/eventStore';
 import { usePetStore } from '../../../store/petStore';
 import { useSyncStore } from '../../../store/syncStore';
+import { useMomentStore } from '../../../store/momentStore';
+import { reducedMotionNow } from '../../../store/reducedMotionStore';
+import { useReducedMotion } from '../../../hooks/useReducedMotion';
+import { arrivalsOnLeave, heldEventIds } from './dayArrival';
+import { DAY_ARRIVAL_LAYOUT, DAY_ARRIVAL_TOTAL_MS, startCountRoll, type RowArrival } from '../../motion/dayArrivalMotion';
 import { HomeCard, ZONE_LABEL_SPACING } from './HomeCard';
 import { SectionLabel } from '../../ui/SectionLabel';
 import { Rows } from '../waits/Silhouette';
@@ -167,6 +183,42 @@ export function TodayCard({ trialNotEating = null, onLayout, onLookLayout, onOpe
   const [working, setWorking] = useState<Set<string>>(() => new Set());
   const activePetIdRef = useRef<string | null>(null);
   activePetIdRef.current = petId;
+
+  // ── The day receives the log (CUL-3161) ───────────────────────────────────────
+  // The presentations' hold, mirrored from the moment store's own transitions so the hold
+  // and the arrival land in one commit. `withheldRef` is what the last render actually held
+  // back: only those arrive (a held look, or a backdated row outside today, has no row).
+  const [held, setHeld] = useState<ReadonlySet<string>>(() => heldEventIds(useMomentStore.getState()));
+  const [arrivals, setArrivals] = useState<ReadonlyMap<string, RowArrival>>(NO_ARRIVALS);
+  const [rollToken, setRollToken] = useState(0);
+  const withheldRef = useRef<ReadonlySet<string>>(NO_IDS);
+  useEffect(
+    () =>
+      useMomentStore.subscribe((next, prev) => {
+        const landed = arrivalsOnLeave(prev, next).filter((a) => withheldRef.current.has(a.eventId));
+        const nextHeld = heldEventIds(next);
+        setHeld((cur) => (sameIds(cur, nextHeld) ? cur : nextHeld));
+        if (landed.length === 0) return;
+        const still = reducedMotionNow();
+        // The commit that puts the row in the list moves the day on the fold's settle, so
+        // every row above and below moves with the open. Reduce Motion: nothing moves.
+        if (!still) LayoutAnimation.configureNext(DAY_ARRIVAL_LAYOUT);
+        setArrivals((cur) => {
+          const n = new Map(cur);
+          for (const a of landed) n.set(a.eventId, { wash: a.tone === 'celebrate', reducedMotion: still });
+          return n;
+        });
+        setRollToken((t) => t + 1);
+      }),
+    [],
+  );
+  // An arrival is read by its row on mount; once it has played it is dropped, so a row that
+  // remounts later (a pet switch and back) draws plainly and never replays.
+  useEffect(() => {
+    if (arrivals.size === 0) return;
+    const timer = setTimeout(() => setArrivals(NO_ARRIVALS), DAY_ARRIVAL_TOTAL_MS);
+    return () => clearTimeout(timer);
+  }, [arrivals]);
 
   // ── The local facts: photos, feedings, spans ─────────────────────────────────
   useEffect(() => {
@@ -292,9 +344,11 @@ export function TodayCard({ trialNotEating = null, onLayout, onLookLayout, onOpe
   // The day's pipeline (`lib/dayNodes.ts`, History v2 HV-1) — the one History's day
   // cards call too. The facts are this pet's or they are empty: a read that answered
   // for the previous pet is never handed over.
-  const model = useMemo(
-    () =>
-      buildDay(rows, {
+  // The held event is left out of the day's rows (CUL-3161) unless that would empty the
+  // day: then nothing is held, and the row appears with its card as it always has.
+  const { model, withheld } = useMemo(() => {
+    const build = (dayRows: typeof rows) =>
+      buildDay(dayRows, {
         reads: {
           photographed,
           analysis: copy.rows,
@@ -306,9 +360,16 @@ export function TodayCard({ trialNotEating = null, onLayout, onLookLayout, onOpe
           freeFedSpans: facts && facts.petId === petId ? facts.freeFedSpans : [],
           priorOnsets: facts && facts.petId === petId ? facts.priorOnsets : [],
         },
-      }),
-    [rows, facts, petId, photographed, copy.rows, working, readingOff],
-  );
+      });
+    const holding = rows.filter((e) => held.has(e.id)).map((e) => e.id);
+    if (holding.length > 0) {
+      const without = build(rows.filter((e) => !held.has(e.id)));
+      if (without.nodes.length > 0) return { model: without, withheld: new Set(holding) as ReadonlySet<string> };
+    }
+    return { model: build(rows), withheld: NO_IDS };
+  }, [rows, held, facts, petId, photographed, copy.rows, working, readingOff]);
+  withheldRef.current = withheld;
+  const reducedMotion = useReducedMotion();
 
   const readState: 'loading' | 'ready' | 'failed' =
     todayRead && todayRead.petId === petId ? todayRead.state : 'loading';
@@ -357,15 +418,105 @@ export function TodayCard({ trialNotEating = null, onLayout, onLookLayout, onOpe
       ) : (
         <>
           {line ? (
-            <ThemedText style={styles.count} testID="today-count-line">
-              <ThemedText style={styles.countNum}>{model.total}</ThemedText>
-              {line.slice(String(model.total).length)}
-            </ThemedText>
+            <CountLine total={model.total} line={line} rollToken={rollToken} reducedMotion={reducedMotion} />
           ) : null}
-          <HomeSpine nodes={model.nodes} onOpen={onOpenEvent} drawToken={ledger.peek(dayKey)} claimDraw={ledger.claim} />
+          <HomeSpine
+            nodes={model.nodes}
+            onOpen={onOpenEvent}
+            drawToken={ledger.peek(dayKey)}
+            claimDraw={ledger.claim}
+            arrivals={arrivals}
+          />
         </>
       )}
     </HomeCard>
+  );
+}
+
+const NO_IDS: ReadonlySet<string> = new Set();
+const NO_ARRIVALS: ReadonlyMap<string, RowArrival> = new Map();
+
+function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+}
+
+/**
+ * The day's count line. At rest, one line of text, as it always was. When an arrival moves
+ * the total (`rollToken`), the digits roll for the length of the roll: the old number leaves
+ * upward as the new one rises into its place; under Reduce Motion the new number fades in
+ * where it stands. Any other change (a sync, a refresh) just shows the new number.
+ */
+function CountLine({
+  total,
+  line,
+  rollToken,
+  reducedMotion,
+}: {
+  total: number;
+  line: string;
+  rollToken: number;
+  reducedMotion: boolean;
+}) {
+  const rest = line.slice(String(total).length);
+  const shown = useRef({ total, rollToken });
+  const [roll, setRoll] = useState<{ from: number } | null>(null);
+  const progress = useRef(new Animated.Value(1)).current;
+
+  // During render, so the first frame of the new total is already the roll's: a frame of the
+  // new number at rest before it rolls would be the jump this exists to remove.
+  if (shown.current.rollToken !== rollToken || shown.current.total !== total) {
+    const from = shown.current.total;
+    const rolls = shown.current.rollToken !== rollToken && from !== total;
+    shown.current = { total, rollToken };
+    if (rolls) {
+      progress.setValue(0);
+      setRoll({ from });
+    } else if (roll) setRoll(null);
+  }
+
+  useEffect(() => {
+    if (!roll) return;
+    const anim = startCountRoll(progress, reducedMotion);
+    const timer = setTimeout(() => setRoll(null), DAY_ARRIVAL_TOTAL_MS);
+    return () => {
+      anim.stop();
+      clearTimeout(timer);
+    };
+  }, [roll, progress, reducedMotion]);
+
+  if (!roll) {
+    return (
+      <ThemedText style={styles.count} testID="today-count-line">
+        <ThemedText style={styles.countNum}>{total}</ThemedText>
+        {rest}
+      </ThemedText>
+    );
+  }
+  const lh = theme.lineHeightSM;
+  const leave = reducedMotion
+    ? { opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }
+    : {
+        opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0], extrapolate: 'clamp' }),
+        transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [0, -lh] }) }],
+      };
+  const enter = reducedMotion
+    ? { opacity: progress }
+    : { transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [lh, 0] }) }] };
+  return (
+    <View style={styles.countRow} accessible accessibilityLabel={line} testID="today-count-line">
+      <View style={styles.countDigits}>
+        {/* The new number holds the width; the old one leaves over it. */}
+        <Animated.View style={enter} testID="today-count-roll-to">
+          <ThemedText style={[styles.count, styles.countNum, styles.countFlush]}>{total}</ThemedText>
+        </Animated.View>
+        <Animated.View style={[styles.countLeaving, leave]} testID="today-count-roll-from">
+          <ThemedText style={[styles.count, styles.countNum, styles.countFlush]}>{roll.from}</ThemedText>
+        </Animated.View>
+      </View>
+      <ThemedText style={[styles.count, styles.countFlush, styles.countRest]}>{rest}</ThemedText>
+    </View>
   );
 }
 
@@ -382,6 +533,12 @@ const styles = StyleSheet.create({
     marginTop: theme.space1,
   },
   countNum: { fontWeight: theme.weightSemibold, color: theme.colorTextPrimary },
+  // The roll's frame: the count's own line, one line high, clipping the digits as they pass.
+  countRow: { flexDirection: 'row', marginTop: theme.space1 },
+  countDigits: { height: theme.lineHeightSM, overflow: 'hidden' },
+  countLeaving: { position: 'absolute', left: 0, top: 0 },
+  countFlush: { marginTop: 0 },
+  countRest: { flexShrink: 1 },
   empty: {
     marginTop: theme.space1,
     fontSize: theme.textMD,

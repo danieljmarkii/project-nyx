@@ -22,6 +22,7 @@ import { theme } from '../../constants/theme';
 import type { DayNode } from '../../lib/dayNodes';
 import { carryOpenRuns } from '../../lib/openRunCarry';
 import { DayNodeRow } from '../dayRow/DayNodeRow';
+import type { RowArrival } from '../motion/dayArrivalMotion';
 import { ThreadDraw, type ThreadGeometry } from '../motion/ThreadDraw';
 import { SPINE_THREAD } from '../recap/DaySpine';
 
@@ -39,9 +40,12 @@ export interface HomeSpineProps {
   /** TodayCard's paint ledger's token for today, or null: nothing to draw. */
   drawToken: string | null;
   claimDraw: (token: string) => boolean;
+  /** Rows arriving in the day as they mount, by event id (CUL-3161; TodayCard decides
+   *  which). A symptom row never carries the wash, whatever it is handed. */
+  arrivals?: ReadonlyMap<string, RowArrival>;
 }
 
-export function HomeSpine({ nodes, onOpen, drawToken, claimDraw }: HomeSpineProps) {
+export function HomeSpine({ nodes, onOpen, drawToken, claimDraw, arrivals }: HomeSpineProps) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = useCallback((id: string) => {
     setOpen((prev) => {
@@ -70,6 +74,7 @@ export function HomeSpine({ nodes, onOpen, drawToken, claimDraw }: HomeSpineProp
         onToggle={toggle}
         onOpen={onOpen}
         openInPlace
+        arrival={arrivalFor(node, arrivals)}
       />
     ),
   }));
@@ -83,6 +88,13 @@ export function HomeSpine({ nodes, onOpen, drawToken, claimDraw }: HomeSpineProp
       testID="home-spine"
     />
   );
+}
+
+function arrivalFor(node: DayNode, arrivals: ReadonlyMap<string, RowArrival> | undefined): RowArrival | null {
+  if (!arrivals || node.kind === 'compact') return null;
+  const a = arrivals.get(node.id);
+  if (!a) return null;
+  return node.category === 'symptom' ? { ...a, wash: false } : a;
 }
 
 const styles = StyleSheet.create({

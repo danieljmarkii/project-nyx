@@ -24,7 +24,7 @@
 // so the thread reads continuous while the first dot has nothing above it and the last
 // nothing below.
 import { memo, useCallback, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { router } from 'expo-router';
 import { ChevronRight, Plus } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
@@ -207,6 +207,9 @@ export interface SpineRowFrameProps {
    *  beads), handed the bead's own colours and frame so it never retypes them. Absent, the
    *  rail is exactly what it was. */
   underBead?: (bead: SpineBead) => ReactNode;
+  /** The bead's scale while its row arrives in the day (CUL-3161: the node lands last).
+   *  Absent, the bead is exactly what it was: a plain View. */
+  beadScale?: Animated.Value;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -239,6 +242,7 @@ export function SpineRowFrame({
   member = false,
   mixed = false,
   underBead,
+  beadScale,
   style,
 }: SpineRowFrameProps) {
   const g = GROUND[ground];
@@ -249,6 +253,17 @@ export function SpineRowFrame({
   // category's ground-coloured ring; this inverts exactly the two colours for a
   // look and touches no geometry, so nothing moves.
   const { fill, ring } = nodeDotColors(category, g.tints, g.ring);
+  // A bead arriving scales on the native driver; every other bead stays a plain View.
+  const bead = (dotStyle: StyleProp<ViewStyle>, testID?: string, child?: ReactNode) =>
+    beadScale ? (
+      <Animated.View style={[dotStyle, { transform: [{ scale: beadScale }] }]} testID={testID ?? 'spine-dot-arriving'}>
+        {child}
+      </Animated.View>
+    ) : (
+      <View style={dotStyle} testID={testID}>
+        {child}
+      </View>
+    );
   return (
     <View
       style={[
@@ -277,20 +292,17 @@ export function SpineRowFrame({
         {!isFirst && <View testID="spine-thread-top" style={[styles.line, styles.lineTop, { backgroundColor: g.thread }]} />}
         {!isLast && <View testID="spine-thread-bottom" style={[styles.line, styles.lineBottom, { backgroundColor: g.thread }]} />}
         {underBead?.({ fill, ring, left: (RAIL_W - DOT) / 2, top: DOT_TOP, size: DOT, ringWidth: NODE_DOT_RING })}
-        {member ? (
-          <View
-            style={[styles.dot, styles.dotMember, { backgroundColor: fill, borderColor: ring }]}
-            testID="spine-dot-member"
-          />
-        ) : mixed ? (
-          // The "+" in the ring's colour, cut out of the meal's fill: the glyph, never a
-          // second bead or a new colour, so a mix reads as a meal first.
-          <View style={[styles.dot, styles.dotMixed, { backgroundColor: fill, borderColor: ring }]} testID="spine-dot-mixed">
-            <Plus size={DOT - 2 * NODE_DOT_RING} color={ring} strokeWidth={3.5} />
-          </View>
-        ) : (
-          <View style={[styles.dot, { backgroundColor: fill, borderColor: ring }]} />
-        )}
+        {member
+          ? bead([styles.dot, styles.dotMember, { backgroundColor: fill, borderColor: ring }], 'spine-dot-member')
+          : mixed
+            ? // The "+" in the ring's colour, cut out of the meal's fill: the glyph, never a
+              // second bead or a new colour, so a mix reads as a meal first.
+              bead(
+                [styles.dot, styles.dotMixed, { backgroundColor: fill, borderColor: ring }],
+                'spine-dot-mixed',
+                <Plus size={DOT - 2 * NODE_DOT_RING} color={ring} strokeWidth={3.5} />,
+              )
+            : bead([styles.dot, { backgroundColor: fill, borderColor: ring }])}
       </View>
 
       <View style={styles.body}>{children}</View>
