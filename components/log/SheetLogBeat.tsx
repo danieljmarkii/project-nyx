@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react';
-import { StyleSheet, Animated, View, TouchableOpacity, Alert } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { StyleSheet, Animated, View, TouchableOpacity, Alert, type GestureResponderEvent } from 'react-native';
 import { theme } from '../../constants/theme';
 import { LOG_IT_MOTION, logItUndoDelayMs } from '../motion/completionMotion';
 import { ThemedText, fontFamilyForWeight } from '../ui/ThemedText';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
-import { useMomentStore } from '../../store/momentStore';
+import { useMomentStore, SHEET_BEAT_DWELL_MS } from '../../store/momentStore';
 import { removedNoticeCopy, undoGateCopy, HITSLOP_ACTION_SOLO } from '../../lib/completionCard';
 import type { MomentTone } from '../../store/momentStore';
 import { FloorRaiseLine } from '../ui/FloorRaiseLine';
@@ -132,7 +132,14 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
   // CUL-1835, frame D0: the read offered, never beside a floor line (a call keeps the slot).
   const offerRead = !removed && !floorLine && minePayload?.offerRead === true;
 
+  // Two clocks. The receipt line and Undo wait for the pill's check (close → check →
+  // Undo). A call line does NOT wait: the register records it as said at the reveal, so
+  // it fades in from the first frame exactly as it did when the beat filled the sheet.
   const surfaceOpacity = useRef(new Animated.Value(reduced ? 1 : 0)).current;
+  const callOpacity = useRef(new Animated.Value(reduced ? 1 : 0)).current;
+  // The line is live only once it can be seen: an Undo tapped while still at opacity 0
+  // would remove a log the owner never saw the control for.
+  const [shown, setShown] = useState(reduced);
 
   // Fire onDone once — a ref so a re-render can't schedule two.
   const doneRef = useRef(onDone);
@@ -149,7 +156,16 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
 
   useEffect(() => {
     let anim: Animated.CompositeAnimation | null = null;
-    if (!reduced) {
+    let call: Animated.CompositeAnimation | null = null;
+    if (reduced) {
+      // At rest, whatever a cut-off fade left behind: Reduce Motion switched on mid-delay
+      // must never leave the line, the call or Undo at opacity 0.
+      surfaceOpacity.setValue(1);
+      callOpacity.setValue(1);
+      setShown(true);
+    } else {
+      call = Animated.timing(callOpacity, { toValue: 1, duration: theme.durationFast, useNativeDriver: true });
+      call.start();
       // Close → check → Undo: the line waits for the pill's check to be written.
       anim = Animated.timing(surfaceOpacity, {
         toValue: 1,
@@ -157,10 +173,24 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
         duration: LOG_IT_MOTION.undoFadeMs,
         useNativeDriver: true,
       });
-      anim.start();
+      anim.start(({ finished }) => {
+        if (!finished) return;
+        setShown(true);
+        // THE DWELL IS COUNTED FROM WHEN UNDO CAN BE SEEN. The register armed its hide at
+        // the commit, and the line waits for the check, so without this the owner would
+        // see Undo for the dwell minus the close and the pen. Re-armed only while the
+        // register still speaks for THIS log; `rescheduleHide` keeps the floor line's
+        // longer floor and banks under a resting finger.
+        const st = useMomentStore.getState();
+        if (st.visible && st.payload?.kind === 'sheetBeat' && st.payload.eventId === eventId) {
+          st.rescheduleHide(SHEET_BEAT_DWELL_MS);
+        }
+      });
     }
-    return () => { anim?.stop(); };
-  }, [reduced, surfaceOpacity]);
+    return () => { anim?.stop(); call?.stop(); };
+    // `eventId` is fixed for this beat's life: the host keys it to one commit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reduced, surfaceOpacity, callOpacity]);
 
   // The dismissal. The register's clock decides when — after the dwell, after the
   // removal line's shorter one, or the instant a pause's ceiling gives up — so this
@@ -254,9 +284,17 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
   // So while the dialog is up the gesture is NOT over: the buttons own the release,
   // through the one path that also clears this flag. The named card never had to say
   // this because it never wired the touch pause at all.
-  function handleTouchEnd() {
+  function handleTouchEnd(e?: GestureResponderEvent) {
+    // The confirm around this line pauses the dwell for a finger anywhere on the receipt
+    // (CUL-3162). A touch HERE stays here, so that wiring never resumes under the dialog.
+    e?.stopPropagation();
     if (gateOpen.current) return;
     resumeDwell();
+  }
+
+  function handleTouchStart(e?: GestureResponderEvent) {
+    e?.stopPropagation();
+    pauseDwell();
   }
 
   const notice = removed ? removedNoticeCopy(petName) : null;
@@ -270,23 +308,24 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
   useLiveRegionAnnouncement(visible && mine ? a11yLabel : null, eventId);
 
   return (
-    <Animated.View
-      style={[styles.wrap, { opacity: surfaceOpacity }]}
+    <View
+      style={styles.wrap}
       // §5's dwell rule, wired at the ROOT rather than on the control: touch events
       // fire for the whole gesture and bubble from every child, so the clock stops
       // while the owner is reading with a finger resting on the beat — which is when
       // the window was actually being lost — and no per-control wiring can forget it.
-      onTouchStart={pauseDwell}
+      onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
+      testID="sheet-beat"
     >
       {/* The sentence is the pill's, above, so it is not drawn twice; it stays in this
           node's label so a screen reader hears the sentence and the pet as one. On
           removal the "Removed" line is drawn here in full: the pill's sentence no
           longer holds. No numberOfLines cap, ever: truncating would say less than the
           record holds. */}
-      <View
-        style={styles.labelCol}
+      <Animated.View
+        style={[styles.labelCol, { opacity: surfaceOpacity }]}
         // `accessible` is load-bearing, not decoration: without it the label never
         // applies and the sentence and the subline stay two separate stops (CUL-682's
         // finding on the sheet's own title row).
@@ -299,36 +338,46 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
         <ThemedText style={styles.subLabel}>
           {notice ? notice.detail : `Saved to ${petName}’s record`}
         </ThemedText>
-      </View>
+      </Animated.View>
       {/* Engines v3 PR-28b — a read this log raised to a call (§6 item 3), between the
           sentence and Undo. The wrap's 16pt gap clears Undo's 12pt reach (C-5). */}
       {floorLine ? (
-        <FloorRaiseLine
-          line={floorLine}
-          petName={petName}
-          onOpen={() => onOpenRaisedRead(floorLine.eventId)}
-        />
+        <Animated.View style={{ opacity: callOpacity }} testID="sheet-beat-call">
+          <FloorRaiseLine
+            line={floorLine}
+            petName={petName}
+            onOpen={() => onOpenRaisedRead(floorLine.eventId)}
+          />
+        </Animated.View>
       ) : null}
       {/* CUL-1835, frame D0 — opens this log's record, where the question is asked. The
           same door and the same spacing as the floor line above. */}
-      {offerRead ? <ReadOfferLine onOpen={() => onOpenRaisedRead(eventId)} /> : null}
+      {offerRead ? (
+        <Animated.View style={{ opacity: callOpacity }}>
+          <ReadOfferLine onOpen={() => onOpenRaisedRead(eventId)} />
+        </Animated.View>
+      ) : null}
       {/* Undo renders UNCONDITIONALLY while the row is still there — the R1 rule,
           inherited rather than restated: the records with no other in-place way back
           are exactly the ones a conditional affordance would drop. Once removed it is
           ABSENT, not disabled: a live "Undo" beside the word "Removed" offers to
           reverse a row that is no longer in the record (C-7). */}
+      {/* Live only once it can be seen: an Undo tapped at opacity 0 would remove a log
+          the owner never saw the control for. */}
       {!removed && (
-        <TouchableOpacity
-          onPress={handleUndo}
-          hitSlop={HITSLOP_ACTION_SOLO}
-          style={styles.undoBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Undo — remove this log"
-        >
-          <ThemedText style={styles.undoText}>Undo</ThemedText>
-        </TouchableOpacity>
+        <Animated.View style={{ opacity: surfaceOpacity }} pointerEvents={shown ? 'auto' : 'none'} testID="sheet-beat-undo">
+          <TouchableOpacity
+            onPress={handleUndo}
+            hitSlop={HITSLOP_ACTION_SOLO}
+            style={styles.undoBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Undo — remove this log"
+          >
+            <ThemedText style={styles.undoText}>Undo</ThemedText>
+          </TouchableOpacity>
+        </Animated.View>
       )}
-    </Animated.View>
+    </View>
   );
 }
 

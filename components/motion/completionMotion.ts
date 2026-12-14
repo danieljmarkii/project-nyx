@@ -885,7 +885,9 @@ export function useLogItMorph(p: LogItMorphParams): LogItMorph {
   const clock = useRef(new Animated.Value(0)).current;
   // The setting at the commit decides the whole morph; a flip mid-beat never restarts it.
   const reducedAtCommit = useRef<boolean | null>(null);
-  const started = p.committed && p.pillWidth > 0;
+  // Started by the commit alone: a pill that never reported a width closes from the
+  // circle itself (no close, the check still writes), never a saved log without a check.
+  const started = p.committed;
   if (started && reducedAtCommit.current === null) reducedAtCommit.current = p.reduced;
 
   useEffect(() => {
@@ -934,7 +936,9 @@ export function useLogItMorph(p: LogItMorphParams): LogItMorph {
       capTranslateX: close.interpolate({ inputRange: [0, 1], outputRange: [0, bar] }),
       barScaleX: barScale,
       barTranslateX: close.interpolate({ inputRange: [0, 1], outputRange: [0, ((1 - LOG_IT_BAR_FLOOR) * bar) / 2] }),
-      darkOpacity: one,
+      // The dark copy leaves once the teal covers it, so no dark rim antialiases around
+      // the circle at rest.
+      darkOpacity: easedSegment(clock, L.closeMs - 1, 1, 1, 0, EASE.linear),
       tealOpacity: close,
       // The circle stands in for the teal shapes the frame the close lands: the same
       // teal at the same place and size, so the hand-off is invisible and the check is

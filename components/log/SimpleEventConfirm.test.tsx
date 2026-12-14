@@ -1050,6 +1050,11 @@ describe('Log it becomes its own check (CUL-3162)', () => {
   });
 
   it('the sentence beside the check is the one the write carried, frozen at the commit', async () => {
+    // The real insert returns the instant it was handed (`lib/simpleEvent`), so the
+    // fixture echoes it: a fixed ISO here would be a row production cannot write.
+    mockInsert.mockImplementationOnce(async (p: { occurredAt: Date }) => ({
+      eventId: 'e1', occurredAtIso: p.occurredAt.toISOString(), now: p.occurredAt.toISOString(),
+    }));
     const { getByText, getAllByText } = renderConfirm('vomit');
     const before = getAllByText(/^Vomit · /, hidden)[0].props.children;
     await act(async () => { fireEvent.press(getByText('Log it')); });

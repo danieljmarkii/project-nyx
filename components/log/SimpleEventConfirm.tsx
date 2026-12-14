@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  View, StyleSheet, TouchableOpacity, TextInput, Image, Alert, Platform, ScrollView, Animated,
+  View, StyleSheet, TouchableOpacity, TextInput, Image, Alert, Platform, ScrollView, Animated, Keyboard,
 } from 'react-native';
 import type { LayoutChangeEvent, ScrollViewInstance } from 'react-native';
 import type { Insets } from 'react-native';
@@ -18,7 +18,7 @@ import {
 } from '../../lib/eventTimeEdit';
 import type { TimeMode, FoundMode } from './TimeConfidenceField';
 import { summarizeSimpleEvent, confirmTimeRowLabel } from '../../lib/logCopy';
-import type { LoggedRecord } from '../../lib/completionCard';
+import { summarizeLoggedRecord, type LoggedRecord } from '../../lib/completionCard';
 import { insertSimpleEvent } from '../../lib/simpleEvent';
 import { pickPhotoSource, type PhotoSource } from '../../lib/photoSource';
 import { useSubmitGuard } from '../../hooks/useSubmitGuard';
@@ -222,6 +222,11 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
     pillWidth,
   });
   const scrollRef = useRef<ScrollViewInstance>(null);
+  // The touch pause (§5's dwell rule), over the WHOLE receipt once committed: the beat
+  // used to be the sheet's content, so a finger resting anywhere on it held the dwell.
+  // The beat's own line stops its touches from reaching here (its dialog owns release).
+  const pauseDwell = useMomentStore((s) => s.pauseDwell);
+  const resumeDwell = useMomentStore((s) => s.resumeDwell);
 
   // CUL-576 — re-derive the clock assumption when the sheet is re-entered.
   //
@@ -446,6 +451,14 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
         created_at: res.now,
         updated_at: res.now,
       });
+      // Built from `tf`, the SAME derivation the pill reads and the write above used.
+      const record: LoggedRecord = {
+        kind: 'event',
+        typeLabel,
+        confidence: tf.confidence,
+        earliest: tf.earliest ? tf.earliest.toISOString() : null,
+        latest: tf.latest ? tf.latest.toISOString() : null,
+      };
       onLogged({
         eventId: res.eventId,
         occurredAtIso: res.occurredAtIso,
@@ -464,19 +477,18 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
         // hold. Passing the pill's own string instead would have been shorter and
         // wrong: the pill is composed against a live clock, and by the time the beat
         // renders, "today at 11:59 PM" can already be yesterday.
-        record: {
-          kind: 'event',
-          typeLabel,
-          confidence: tf.confidence,
-          earliest: tf.earliest ? tf.earliest.toISOString() : null,
-          latest: tf.latest ? tf.latest.toISOString() : null,
-        },
+        record,
       });
       // The write resolved and the host has the commit: only now may the check be drawn
       // (the commit gate above). Set last, so nothing in this try that throws can leave a
       // check on screen beside the failure alert.
-      setCommittedText(pillText);
+      // The receipt is the RECORD's sentence, through the composer the beat and History
+      // use (§5's sentence rule), so it can never claim more than the row holds.
+      setCommittedText(summarizeLoggedRecord(record, res.occurredAtIso));
       setCommittedId(res.eventId);
+      // A note being typed when Log it was tapped: the field no longer feeds the row, so
+      // the keyboard goes with it (it used to go when the confirm unmounted).
+      Keyboard.dismiss();
       return true;
     } catch (e) {
       console.error('[SimpleEventConfirm] log failed:', e);
@@ -487,7 +499,13 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
   }
 
   return (
-    <View style={styles.container} testID="confirm-container">
+    <View
+      style={styles.container}
+      testID="confirm-container"
+      onTouchStart={committed ? pauseDwell : undefined}
+      onTouchEnd={committed ? resumeDwell : undefined}
+      onTouchCancel={committed ? resumeDwell : undefined}
+    >
       {/* Header — the glyph names the subject, "Type — Pet" names the record, and the
           back chevron returns to the grid (the sheet stays open; the grabber/backdrop
           close it). Placement follows the round-4 design-locked frame, as amended by
@@ -783,6 +801,7 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
             placeholderTextColor={theme.colorTextTertiary}
             value={notes}
             onChangeText={setNotes}
+            editable={!committed}
             multiline
             maxLength={300}
           />
@@ -817,11 +836,14 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
             onLayout={(e: LayoutChangeEvent) => {
               // The width the close starts from: measured, never typed. Frozen once the
               // close has begun, so the in-flow label hidden under the morph cannot move it.
-              if (!committed) setPillWidth(e.nativeEvent.layout.width);
+              // Only the resting label's width: the spinner can lay the slot out narrower
+              // mid-write, and the close draws over the label's slot, not the spinner's.
+              if (!committed && !submitting) setPillWidth(e.nativeEvent.layout.width);
             }}
           >
             {committed ? (
-              <LogItCheck morph={morph} celebrate={celebrate && !reducedMotion} removed={removed} />
+              // The hook decides the gold (none under Reduce Motion, read at the commit).
+              <LogItCheck morph={morph} celebrate={celebrate} removed={removed} />
             ) : null}
             {submitting && !committed ? (
               <WhorlSpinner size="sm" ground="day" tint={theme.colorTextOnDark} />

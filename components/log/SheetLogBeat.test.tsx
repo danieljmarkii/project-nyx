@@ -39,7 +39,8 @@ jest.mock('../../store/eventStore', () => ({
 jest.mock('../../hooks/useReducedMotion', () => ({ useReducedMotion: jest.fn(() => false) }));
 
 import { render, fireEvent, act } from '@testing-library/react-native';
-import { Alert } from 'react-native';
+import { Alert, Animated } from 'react-native';
+import { logItUndoDelayMs } from '../motion/completionMotion';
 import { commitRoutine, commitSymptom, destructiveConfirm } from '../../lib/haptics';
 import { reverseLoggedEvent } from '../../lib/undoLog';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
@@ -79,6 +80,14 @@ function showAndRender(
 beforeEach(() => {
   jest.clearAllMocks();
   mockedReducedMotion.mockReturnValue(false);
+  // CUL-3162: the line under the bar fades in after the pill's check, on a delayed native
+  // timing jest never finishes. Settle it at once here, so every test below reads the
+  // register as shipped; the line's own block holds the fade mid-flight on purpose.
+  jest.spyOn(Animated, 'timing').mockImplementation(((value: Animated.Value, config: { toValue: number }) => ({
+    start: (cb?: (r: { finished: boolean }) => void) => { value.setValue(config.toValue); cb?.({ finished: true }); },
+    stop: () => {},
+    reset: () => {},
+  })) as never);
   act(() => { useMomentStore.getState().hide(); });
   useMomentStore.setState({ visible: false, payload: null, removed: false });
 });
@@ -86,6 +95,7 @@ beforeEach(() => {
 afterEach(() => {
   // Clears the register's live timers — the removal dwell is armed for real here.
   act(() => { useMomentStore.getState().hide(); });
+  (Animated.timing as unknown as jest.SpyInstance).mockRestore?.();
 });
 
 describe('the tone split now belongs to the register (§5.6)', () => {
@@ -527,3 +537,61 @@ describe('SheetLogBeat — the read offer (frame D0)', () => {
     expect(view.queryByTestId('named-card-read-offer')).toBeNull();
   });
 });
+
+// ── CUL-3162: the line under the bar waits for the pill's check; a call never waits ──
+describe('the line under the bar (CUL-3162)', () => {
+  const CALL = {
+    eventId: 'e1', vomitAt: '2026-09-14T17:33:00.000Z', tier: 'call_now' as const,
+    self: true, device: true, petId: 'p1', raised: [{ eventId: 'e1', tier: 'call_now' as const }],
+  };
+  type Held = { value: unknown; config: { delay?: number }; done?: (r: { finished: boolean }) => void };
+  let held: Held[];
+  beforeEach(() => {
+    held = [];
+    jest.spyOn(Animated, 'timing').mockImplementation(((value: unknown, config: { delay?: number }) => {
+      const h: Held = { value, config };
+      held.push(h);
+      return { start: (cb?: (r: { finished: boolean }) => void) => { h.done = cb; }, stop: () => {}, reset: () => {} };
+    }) as never);
+  });
+  afterEach(() => { jest.restoreAllMocks(); });
+
+  it('Undo cannot be tapped while it is still invisible, and goes live when the fade lands', () => {
+    const { getByTestId } = showAndRender();
+    expect(getByTestId('sheet-beat-undo').props.pointerEvents).toBe('none');
+    const delayed = held.find((h) => h.config.delay === logItUndoDelayMs(false));
+    expect(delayed).toBeDefined();
+    act(() => { delayed?.done?.({ finished: true }); });
+    expect(getByTestId('sheet-beat-undo').props.pointerEvents).toBe('auto');
+  });
+
+  it('the dwell is counted from when Undo can be seen', () => {
+    showAndRender();
+    const spy = jest.spyOn(useMomentStore.getState(), 'rescheduleHide');
+    const delayed = held.find((h) => h.config.delay === logItUndoDelayMs(false));
+    act(() => { delayed?.done?.({ finished: true }); });
+    expect(spy).toHaveBeenCalledWith(SHEET_BEAT_DWELL_MS);
+  });
+
+  it('a call line fades in from the first frame, never behind the check', () => {
+    const { getByTestId } = showAndRender({ floorLine: CALL });
+    const undelayed = held.filter((h) => !h.config.delay);
+    expect(undelayed).toHaveLength(1);
+    // Land only the undelayed fade: the call is up, the line and Undo still wait.
+    act(() => { (undelayed[0].value as Animated.Value).setValue(1); });
+    expect(flatOpacity(getByTestId('sheet-beat-call'))).toBe(1);
+    expect(flatOpacity(getByTestId('sheet-beat-undo'))).toBe(0);
+  });
+
+  it('Reduce Motion: everything at rest and live at once', () => {
+    mockedReducedMotion.mockReturnValue(true);
+    const { getByTestId } = showAndRender({ floorLine: CALL });
+    expect(getByTestId('sheet-beat-undo').props.pointerEvents).toBe('auto');
+    expect(held).toHaveLength(0);
+  });
+});
+
+function flatOpacity(node: { props: { style: unknown } }): unknown {
+  const style = node.props.style as { opacity?: unknown } | { opacity?: unknown }[];
+  return Array.isArray(style) ? style.find((s) => s && 'opacity' in s)?.opacity : style.opacity;
+}
