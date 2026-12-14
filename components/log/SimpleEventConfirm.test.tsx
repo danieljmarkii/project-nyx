@@ -966,6 +966,14 @@ describe('SimpleEventConfirm — the Saw it / Found it choice travels (CUL-3160)
 // ── CUL-3162 (Delight PR-03): Log it becomes its own check ──────────────────────
 // Two rules, both clinical: the check is drawn only for a log that SAVED (the commit
 // gate), and a symptom is never celebrated (the tone split, CUL-1632).
+// The return jumps three hours but stops before local midnight: past 9 PM a full jump
+// crosses into tomorrow, and "Today" honestly becomes "Yesterday" though the time held.
+function laterTheSameDay(): number {
+  const endOfDay = new Date();
+  endOfDay.setHours(23, 59, 0, 0);
+  return Math.max(Date.now(), Math.min(Date.now() + 3 * 60 * 60 * 1000, endOfDay.getTime()));
+}
+
 describe('Log it becomes its own check (CUL-3162)', () => {
   const hidden = { includeHiddenElements: true } as const;
   afterEach(() => {
@@ -1073,7 +1081,7 @@ describe('Log it becomes its own check (CUL-3162)', () => {
     const before = timeText();
     fireEvent.press(getByText('Log it'));
     await act(async () => {});
-    jest.useFakeTimers({ now: Date.now() + 3 * 60 * 60 * 1000, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    jest.useFakeTimers({ now: laterTheSameDay(), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
     try {
       mockedAppActive.mockReturnValue(false);
       rerender(<SimpleEventConfirm type="vomit" petId="p1" petName="Nyx" onBack={jest.fn()} onLogged={jest.fn()} />);
@@ -1093,7 +1101,7 @@ describe('Log it becomes its own check (CUL-3162)', () => {
     await act(async () => { fireEvent.press(getByText('Log it')); });
     const timeText = () => within(getByTestId('confirm-time-line', hidden)).getAllByText(/./, hidden).map((n) => String(n.props.children)).join('|');
     const before = timeText();
-    jest.useFakeTimers({ now: Date.now() + 3 * 60 * 60 * 1000, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    jest.useFakeTimers({ now: laterTheSameDay(), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
     try {
       mockedAppActive.mockReturnValue(false);
       rerender(<SimpleEventConfirm type="vomit" petId="p1" petName="Nyx" onBack={jest.fn()} onLogged={jest.fn()} />);
