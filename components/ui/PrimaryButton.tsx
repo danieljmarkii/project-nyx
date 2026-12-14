@@ -1,5 +1,6 @@
 import { ComponentType } from 'react';
-import { TouchableOpacity, ViewStyle, StyleSheet, ActivityIndicator } from 'react-native';
+import { ViewStyle, StyleSheet, ActivityIndicator } from 'react-native';
+import { PressSettle } from './PressSettle';
 import { theme, colorRoles } from '../../constants/theme';
 import { ThemedText } from './ThemedText';
 
@@ -56,6 +57,19 @@ const LABEL_COLOR: Record<Variant, string> = {
   nightPlain: colorRoles.action.onNight,
 };
 
+// The press settle (CUL-3159): a variant with a body (a fill or an edge) is a commit
+// control and settles under the finger. The text-only variants read as links (a quiet
+// way out, a secondary remove), so they keep the plain dim (D1: never a link).
+const SETTLES: Record<Variant, boolean> = {
+  primary: true,
+  secondary: true,
+  destructive: false,
+  destructiveFilled: true,
+  night: true,
+  plain: false,
+  nightPlain: false,
+};
+
 const SPINNER_COLOR: Record<Variant, string> = {
   primary: colorRoles.action.labelOnFill,
   secondary: theme.colorTextSecondary,
@@ -81,7 +95,8 @@ export function PrimaryButton({
   const isInteractionBlocked = disabled || loading;
 
   return (
-    <TouchableOpacity
+    <PressSettle
+      settle={SETTLES[variant]}
       style={[
         styles.btn,
         Icon ? styles.btnWithIcon : null,
@@ -132,7 +147,7 @@ export function PrimaryButton({
           </ThemedText>
         </>
       )}
-    </TouchableOpacity>
+    </PressSettle>
   );
 }
 

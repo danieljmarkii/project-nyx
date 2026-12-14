@@ -26,6 +26,7 @@
 import { Modal, View, StyleSheet, Pressable, TouchableOpacity } from 'react-native';
 import { theme, shadows } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
+import { PressSettle } from '../ui/PressSettle';
 import { useSheetCap } from '../../hooks/useLayoutClass';
 
 interface Props {
@@ -71,7 +72,7 @@ export function TrialContaminantSheet({
           >
             <ThemedText style={styles.secondaryText}>Not now</ThemedText>
           </TouchableOpacity>
-          <TouchableOpacity
+          <PressSettle
             style={styles.primaryBtn}
             onPress={onAddAnyway}
             hitSlop={8}
@@ -79,7 +80,7 @@ export function TrialContaminantSheet({
             accessibilityLabel="Add this food anyway"
           >
             <ThemedText style={styles.primaryText}>Add anyway</ThemedText>
-          </TouchableOpacity>
+          </PressSettle>
         </View>
       </Pressable>
     </Modal>

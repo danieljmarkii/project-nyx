@@ -38,6 +38,7 @@ import { usePetStore } from '../../store/petStore';
 import { useMomentStore, isCornerCardUp, MEAL_FLAGGED_DURATION_MS } from '../../store/momentStore';
 import { stageFlight, whenFlightDone } from '../motion/flightMotion';
 import { COMPLETION_MOTION } from '../motion/completionMotion';
+import { PILL_PRESS_SCALE, PRESS_IN_SPRING, PRESS_OUT_SPRING } from '../motion/pressMotion';
 import { FlightVessel, MealMark } from '../ui/MealMark';
 import { measureNodeInWindow, measureNodeOnPage, type WindowRect } from '../../lib/measureNode';
 import { getRecentFoods, PickerFood } from '../../lib/db';
@@ -74,12 +75,9 @@ const noPetCopy = noPetToLogForCopy();
 
 /** Beat 1: the disc answers the finger on touch-DOWN, before release. */
 const PRESS_SCALE = 0.9;
-/** CUL-1645 (D3): a pill answers the finger on the disc's vocabulary, at a pill's
- *  weight. 0.97 rather than the disc's 0.9: a 300pt pill at 0.9 would travel 30pt, and
- *  the settle should read as a press, not a jump. Same springs as the disc's. */
-const PILL_PRESS_SCALE = 0.97;
-const PRESS_IN_SPRING = { tension: 300, friction: 20 } as const;
-const PRESS_OUT_SPRING = { tension: 200, friction: 10 } as const;
+// CUL-1645 (D3): a pill answers the finger on the disc's vocabulary, at a pill's weight
+// (`PILL_PRESS_SCALE`), on the disc's springs. All three live in `motion/pressMotion.ts`
+// since CUL-3159, shared with `components/ui/PressSettle`.
 /** Beat 2: the plus turns 135° to land on ×. A 45° turn lands on the same glyph, but
  *  135° is enough travel for the spring's overshoot to read as weight. */
 const TURN_DEGREES = 135;

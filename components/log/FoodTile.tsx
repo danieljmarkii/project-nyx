@@ -2,6 +2,7 @@ import { View, StyleSheet, TouchableOpacity, Image, useWindowDimensions } from '
 import { Check } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
+import { PressSettle } from '../ui/PressSettle';
 import { FORMAT_LABEL } from '../../lib/food';
 import { ONE_COLUMN_FONT_SCALE } from './pickerColumns';
 
@@ -164,8 +165,11 @@ export function FoodTile({
     );
   }
 
+  // The one-tap log settles under the finger (CUL-3159); in select mode the tile is a
+  // checkbox, not a commit, so it keeps the plain dim.
   return (
-    <TouchableOpacity
+    <PressSettle
+      settle={!selecting}
       style={[styles.tile, compact && styles.tileCompact, selected && styles.tileSelected]}
       onPress={onPress}
       onLongPress={onLongPress}
@@ -194,7 +198,7 @@ export function FoodTile({
           <Check size={14} color={colorRoles.selected.ink} strokeWidth={3} />
         </View>
       ) : null}
-    </TouchableOpacity>
+    </PressSettle>
   );
 }
 

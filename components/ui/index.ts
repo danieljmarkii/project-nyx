@@ -8,6 +8,7 @@ export { Header } from './Header';
 export { SectionLabel } from './SectionLabel';
 export { ThemedText } from './ThemedText';
 export { PrimaryButton } from './PrimaryButton';
+export { PressSettle } from './PressSettle';
 export { TextField } from './TextField';
 export { SearchField } from './SearchField';
 export { NumberField } from './NumberField';
