@@ -58,7 +58,7 @@ The command is 3,808 bytes and the instruction set had 5 bytes of headroom under
 
 ## Persona lines
 
-Dir. of Engineering ✓ (rules as tested code, no new dependency, tools run through `npx` at pinned majors) · Data Scientist ✓ (no composite score; "not measured" never prints as zero; basis marked measured or read) · Trust & Safety ✓ (the one production query is committed and selects statement text and timings only; agents never call Supabase) · QA ✓ (mutation proof above) · Product Owner ✓ (class issues, the ledger, Linear dedupe before filing) · Designer, Dr. Chen, Jordan, Sam N/A (no owner or vet surface).
+Dir. of Engineering ✓ (rules as tested code, no new dependency, tools run through `npx` at pinned majors) · Data Scientist ✓ (no composite score; "not measured" never prints as zero; basis marked measured or read) · Trust & Safety ✓ (the one production query is committed, selects statement text and timings only, and keeps only the statement kinds whose constants the statistics view strips, checked in a local Postgres; agents never call Supabase) · QA ✓ (mutation proof above) · Product Owner ✓ (class issues, the ledger, Linear dedupe before filing) · Designer, Dr. Chen, Jordan, Sam N/A (no owner or vet surface).
 
 Future self: yes in twelve months, on one condition. The ledger and the vitals file are what make run two cheaper than run one; if runs stop being recorded there the routine decays into a one-off report. The command's step 5 and 6 write both.
 
