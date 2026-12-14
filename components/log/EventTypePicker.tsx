@@ -1,9 +1,10 @@
-import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { EventIcon } from '../event/EventIcon';
 import {
   EVENT_TYPES, EventTypeKey, expandedPickerGroups, type PickerGroup,
 } from '../../constants/eventTypes';
 import { SectionLabel } from '../ui/SectionLabel';
+import { PressSettle } from '../ui/PressSettle';
 import { colorRoles, theme } from '../../constants/theme';
 import { useColumnWidth, useLayoutClass } from '../../hooks/useLayoutClass';
 import { columnCap, withCap } from '../../lib/layoutCaps';
@@ -116,7 +117,7 @@ function StoolSplitTile({
         {pickerLabel('stool_normal')}
       </ThemedText>
       <View style={[styles.splitSeg, oneColumn && styles.splitSegStacked]}>
-        <TouchableOpacity
+        <PressSettle
           style={[styles.splitBtn, oneColumn && styles.splitBtnStacked]}
           onPress={() => onSelectType('stool_normal')}
           activeOpacity={0.7}
@@ -125,8 +126,8 @@ function StoolSplitTile({
           accessibilityLabel="Log normal stool"
         >
           <ThemedText style={styles.splitBtnText}>Normal</ThemedText>
-        </TouchableOpacity>
-        <TouchableOpacity
+        </PressSettle>
+        <PressSettle
           style={[styles.splitBtn, oneColumn && styles.splitBtnStacked]}
           onPress={() => onSelectType('diarrhea')}
           activeOpacity={0.7}
@@ -135,7 +136,7 @@ function StoolSplitTile({
           accessibilityLabel="Log loose stool"
         >
           <ThemedText style={styles.splitBtnText}>Loose</ThemedText>
-        </TouchableOpacity>
+        </PressSettle>
       </View>
     </View>
   );
@@ -207,7 +208,7 @@ export function GroupedEventGrid({
                 }
                 const fullWidth = oneColumn || fullWidthKeys.has(key);
                 return (
-                  <TouchableOpacity
+                  <PressSettle
                     key={key}
                     style={[styles.groupTile, fullWidth && styles.groupTileFull]}
                     onPress={() => onSelectType(key)}
@@ -219,7 +220,7 @@ export function GroupedEventGrid({
                     <ThemedText style={styles.groupTileLabel} numberOfLines={2}>
                       {pickerLabel(key)}
                     </ThemedText>
-                  </TouchableOpacity>
+                  </PressSettle>
                 );
               })}
             </View>
