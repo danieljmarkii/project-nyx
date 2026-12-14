@@ -1065,11 +1065,16 @@ describe('Log it becomes its own check (CUL-3162)', () => {
     alertSpy.mockRestore();
   });
 
+  // The two tests below move the clock three hours on. Within three hours of local midnight
+  // that jump lands on the next day, and "Today" correctly becomes "Yesterday" while the time
+  // itself stays put, so the day word is left out of what must not move (C-29, the time axis).
+  const clockOf = (line: string) => line.replace(/^(Today|Yesterday)/, '<day>');
+
   it('coming back to the app while the write is in flight never moves the time it took', async () => {
     let resolveWrite: (v: unknown) => void = () => {};
     mockInsert.mockImplementationOnce(() => new Promise((r) => { resolveWrite = r; }));
     const { getByText, getByTestId, rerender } = renderConfirm('vomit');
-    const timeText = () => within(getByTestId('confirm-time-line', hidden)).getAllByText(/./, hidden).map((n) => String(n.props.children)).join('|');
+    const timeText = () => clockOf(within(getByTestId('confirm-time-line', hidden)).getAllByText(/./, hidden).map((n) => String(n.props.children)).join('|'));
     const before = timeText();
     fireEvent.press(getByText('Log it'));
     await act(async () => {});
@@ -1091,7 +1096,7 @@ describe('Log it becomes its own check (CUL-3162)', () => {
   it('coming back to the app after the commit never moves the receipt\'s time', async () => {
     const { getByText, getByTestId, rerender } = renderConfirm('vomit');
     await act(async () => { fireEvent.press(getByText('Log it')); });
-    const timeText = () => within(getByTestId('confirm-time-line', hidden)).getAllByText(/./, hidden).map((n) => String(n.props.children)).join('|');
+    const timeText = () => clockOf(within(getByTestId('confirm-time-line', hidden)).getAllByText(/./, hidden).map((n) => String(n.props.children)).join('|'));
     const before = timeText();
     jest.useFakeTimers({ now: Date.now() + 3 * 60 * 60 * 1000, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
     try {
