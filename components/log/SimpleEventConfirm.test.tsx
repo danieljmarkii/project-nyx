@@ -1065,6 +1065,29 @@ describe('Log it becomes its own check (CUL-3162)', () => {
     alertSpy.mockRestore();
   });
 
+  it('coming back to the app while the write is in flight never moves the time it took', async () => {
+    let resolveWrite: (v: unknown) => void = () => {};
+    mockInsert.mockImplementationOnce(() => new Promise((r) => { resolveWrite = r; }));
+    const { getByText, getByTestId, rerender } = renderConfirm('vomit');
+    const timeText = () => within(getByTestId('confirm-time-line', hidden)).getAllByText(/./, hidden).map((n) => String(n.props.children)).join('|');
+    const before = timeText();
+    fireEvent.press(getByText('Log it'));
+    await act(async () => {});
+    jest.useFakeTimers({ now: Date.now() + 3 * 60 * 60 * 1000, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    try {
+      mockedAppActive.mockReturnValue(false);
+      rerender(<SimpleEventConfirm type="vomit" petId="p1" petName="Nyx" onBack={jest.fn()} onLogged={jest.fn()} />);
+      mockedAppActive.mockReturnValue(true);
+      rerender(<SimpleEventConfirm type="vomit" petId="p1" petName="Nyx" onBack={jest.fn()} onLogged={jest.fn()} />);
+      expect(timeText()).toBe(before);
+    } finally {
+      jest.useRealTimers();
+    }
+    await act(async () => {
+      resolveWrite({ eventId: 'e1', occurredAtIso: '2026-08-13T17:33:00.000Z', now: '2026-08-13T17:33:00.000Z' });
+    });
+  });
+
   it('coming back to the app after the commit never moves the receipt\'s time', async () => {
     const { getByText, getByTestId, rerender } = renderConfirm('vomit');
     await act(async () => { fireEvent.press(getByText('Log it')); });

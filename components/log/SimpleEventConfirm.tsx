@@ -244,11 +244,12 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
     // photo path owns the point on this trip, not that the re-derive is owed later.
     wasAppActive.current = appActive;
     if (!returned || photoInFlight.current) return;
-    // Written (CUL-3162): the rows are now the receipt of the row that landed, and a
-    // re-derived point would show a time the record does not hold.
-    if (committedId !== null) return;
+    // Tapped or written (CUL-3162): the write took its time at the tap, and the rows
+    // are the receipt of that row, so a re-derived point would show a time the record
+    // does not hold. A failed write clears `submitting`, and the next return re-derives.
+    if (committedId !== null || submitting) return;
     setOccurredAt((prev) => refreshedNowPoint(prev, occurredAtSource, new Date()));
-  }, [appActive, occurredAtSource, committedId]);
+  }, [appActive, occurredAtSource, committedId, submitting]);
 
   // The single derivation (shared with the full-screen path via lib/eventTimeEdit):
   // occurred_at + confidence + bounds. The row label and the summary pill both read
