@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Culprit links</title>
-<meta name="claude:search" content="Mock round 2 for a pet health app feature that lets an owner paste a link to a video kept in Google Drive, Dropbox, iCloud or YouTube onto a logged incident, with a preview. Phone frames show the incident before and after, the paste sheet, rich and host-only cards, states, and side-by-side options for who can see a link and how two clips are told apart. Also called video links, attached links, link previews.">
+<meta name="claude:search" content="Mock round 3 for a pet health app feature that lets an owner paste a link to a video kept in Google Drive, Dropbox, iCloud or YouTube onto a logged cough, vomit or meal, or a product link onto a food. Phone frames show the flow, finding the clip at the vet from the visit page or a History filter, food doors, states, and delight moments such as a clipboard return chip and a share sheet. Also called video links, attached links, link previews.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="mock-round" content="exploratory">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -106,43 +106,91 @@ figcaption b{color:var(--ink);font-weight:600}
 .dhd{font-family:Newsreader,serif;font-size:22px;padding:4px 16px 6px}
 footer{font-size:13px;color:var(--soft)}
 @media(max-width:600px){figure,.opt figure{width:100%;flex-basis:100%}.opt{flex-basis:100%}.ph{margin:0 auto}}
+/* round 3 additions */
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:12px;padding:5px 10px;border-radius:999px;border:1px solid var(--colorBorder);color:var(--colorTextSecondary)}
+.chip.on{background:var(--colorEventMealLight);border-color:transparent;color:var(--colorAccentInk);font-weight:600}
+.pillrow{display:flex;gap:6px;padding:0 12px 10px}
+.pill{font-size:12px;font-weight:600;padding:5px 11px;border-radius:999px;background:var(--colorSurface);border:1px solid var(--colorBorder);color:var(--colorTextPrimary);display:inline-flex;gap:5px;align-items:center}
+.pill.on{border-color:var(--colorAction);color:var(--colorAction)}
+.shs{font-size:10.5px;letter-spacing:.06em;color:var(--colorTextTertiary);font-weight:600;margin:12px 0 4px}
+.shr{display:flex;align-items:center;gap:8px;font-size:13.5px;padding:9px 0;border-bottom:1px solid var(--colorBorder)}
+.shr .n{margin-left:auto;color:var(--colorTextTertiary);font-size:12px}
+.shr small{display:block;font-size:11px;color:var(--colorTextTertiary)}
+.shr.new{background:linear-gradient(90deg,rgba(91,80,214,.08),transparent);margin:0 -16px;padding:9px 16px}
+.shr .ck{color:var(--colorAction);font-weight:700;margin-left:8px}
+.eyb{font-size:11px;letter-spacing:.05em;font-weight:600;color:var(--colorTextTertiary)}
+.fline{display:flex;gap:14px;font-size:11.5px;color:var(--colorTextTertiary);margin:8px 0 4px}
+.fline b{color:var(--colorTextPrimary)}
+.wr{font-size:12.5px;line-height:1.35;padding:8px 0;border-bottom:1px solid var(--colorBorder);color:var(--colorTextPrimary)}
+.tsv{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--colorBorder);font-size:13px}
+.tsv .w{font-size:11px;color:var(--colorTextTertiary);display:flex;gap:5px;align-items:center;margin-top:1px}
+.tsv .go{margin-left:auto;color:var(--colorAction)}
+.tsv.new{background:linear-gradient(90deg,rgba(91,80,214,.07),transparent);margin:0 -16px;padding:8px 16px}
+.door{display:flex;justify-content:space-between;font-size:13px;padding:10px 0;border-bottom:1px solid var(--colorBorder)}
+.ret{position:absolute;left:12px;right:12px;bottom:18px;background:var(--colorSurface);border:1px solid var(--colorBorder);border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:10px 12px;display:flex;gap:10px;align-items:center;font-size:12.5px}
+.ret .u{font-size:11px;color:var(--colorTextTertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+.ret .a{margin-left:auto;font-weight:600;color:var(--colorAction)}
+.ret .x{color:var(--colorTextTertiary);margin-left:8px}
+.dev{display:grid;gap:8px}
+.dev .st{font-size:10.5px;color:var(--colorTextTertiary);letter-spacing:.04em;font-weight:600}
+.dev .lk{margin-bottom:0}.dev .lk .th{height:64px}.dev .lk .tx{padding:6px 10px}
+.dev .d0 .th{background:var(--colorSurfaceSubtle)}
+.dev .d1 .th{background:linear-gradient(160deg,#4b4038,#2a2420 60%,#3b302a);opacity:.45;filter:blur(3px)}
+.carousel{height:150px;background:radial-gradient(circle at 50% 55%,#f4efe4,#d9d0bd 70%);display:grid;place-items:center;font-size:11px;color:#8b7f68}
+.ios{position:absolute;left:0;right:0;bottom:0;background:#f2f2f7;border-radius:16px 16px 0 0;padding:12px 12px 20px}
+.ios .apps{display:flex;gap:12px;margin:10px 0}
+.ios .ap{width:52px;text-align:center;font-size:10px;color:#333}
+.ios .ap i{display:block;width:52px;height:52px;border-radius:13px;background:#d0d0d8;margin-bottom:4px}
+.ios .ap.cu i{background:#0A0920;display:grid;place-items:center;color:#c9c4ff;font-style:normal;font-family:Newsreader,serif;font-size:22px}
+.ios .ap.cu{font-weight:600}
+.steal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px}
+.steal div{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:14px;color:var(--soft)}
+.steal b{display:block;color:var(--head);font-weight:600;margin-bottom:3px}
 </style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
  <symbol id="vom" viewBox="0 0 24 24"><path d="M5 9c2-3 5-4 7-4s5 1 7 4M8 13c0 3 2 6 4 6s4-3 4-6c0-1.5-1.8-2.5-4-2.5S8 11.5 8 13z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+ <symbol id="cgh" viewBox="0 0 24 24"><path d="M6 12a4 4 0 0 1 4-4M14 8c2 0 4 1.5 4 4M15 15h4M15 18h3M15 12h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
  <symbol id="bowl" viewBox="0 0 24 24"><path d="M3 11h18a9 6 0 0 1-18 0zM8 8c1-1 3-1 4 0s3 1 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
  <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.6 0l3-3a4 4 0 0 0-5.6-5.6l-1 1M14 10a4 4 0 0 0-5.6 0l-3 3a4 4 0 0 0 5.6 5.6l1-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
- <symbol id="play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
  <symbol id="film" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 9.5v5l4.2-2.5z" fill="currentColor"/></symbol>
  <symbol id="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
  <symbol id="out" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M17 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
  <symbol id="off" viewBox="0 0 24 24"><path d="M4 9a12 12 0 0 1 16 0M7.5 12.5a7 7 0 0 1 9 0M10.8 16a2 2 0 0 1 2.4 0M4 4l16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+ <symbol id="filt" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
 </svg>
 
 <section class="band">
- <span class="tag">Exploratory round 2 · after the owner panel · CUL-3178 · 2026-12-14</span>
- <h1>Links: the video stays in Drive, the record knows where it is</h1>
- <p class="lede">An owner films the cat, keeps the clip wherever it already lives (Google Drive, Dropbox, iCloud, YouTube), and pastes its link onto the incident. Culprit shows a preview and opens the clip in its own app. Culprit stores the link, never the video. v0.1 of video; native clips (<code>CUL-507</code>) follow if owners use this.</p>
+ <span class="tag">Exploratory round 3 · after the PM's rulings · CUL-3178 · 2026-12-14</span>
+ <h1>Links, round 3: on the record, and in your hand at the vet</h1>
+ <p class="lede">An owner films the cat, keeps the clip wherever it already lives, and pastes its link onto the log. Culprit keeps the link, never the video. This round adds the food doors the PM admitted, answers "where is that clip when I'm standing in the exam room", and adds the moments that make it feel built. This page replaces rounds 1 and 2; nothing below is from them.</p>
  <div class="ledger">
-  <div><b>PM rulings at kickoff</b>The link is for the owner, in the app; the vet report does not print it in v0.1. Rich previews are the proposal, host-only the fallback. Timing against 1.2.0 is called later.</div>
-  <div><b>What the owner panel moved (team calls)</b>10 runs, verified (<code>docs/links-panel-1-2026-12.md</code>). The door reads <i>Paste a video link</i>: the old label promised a Photos picker (9 of 10). The hold menu says the clip stays in Drive: red <i>Remove link</i> worried 10 of 10. The rich card lost its play glyph and says where it opens: 10 of 10 could not tell. Titles are what Drive really gives a phone clip, its file name.</div>
-  <div><b>Drawn for the PM, side by side</b><i>D-L3</i>, who can see a link: 10 of 10 asked unprompted, 6 of 10 thought Culprit could see into their Drive. <i>D-L5</i>, telling two clips apart: 8 of 10 could not. <i>D-L4</i> (scrub a removed link's address) and <i>D-L1</i> (surfaces) have no frame to draw; the briefs are in the spec, §0.3.</div>
-  <div><b>Left the page</b>The food, medication and visit frames were panel stimulus, not proposals (round 1, commit 1bc55b35f). Visits are recommended as milestone 2 (D-L1); any surface the PM admits gets its add door drawn first. Round 1's sample date, repeated log and <code>.example</code> addresses were panel artifacts and are fixed.</div>
+  <div><b>PM rulings, and where they landed</b><i>D-L3 (c) plus a prompt:</i> no line anywhere about who can see a link; instead, adding one says where it will be at the vet (flow, frame 3). <i>D-L4 (a):</i> once Undo lapses, a removed link's address leaves Culprit's servers; nothing on screen changes. <i>D-L5 (a):</i> every card carries the day it was added, and holding one offers Rename (States).</div>
+  <div><b>D-L1: incidents and food, with a panel</b>Food is drawn as current: the meal record and the food library. The PM asked the owner panel to weigh in, so round 2 of the panel shows owners the meal and food screens with no doors first and records whether anyone reaches for a link unprompted. A panel finds misreads; it cannot measure demand, and no real owner has asked for food links yet.</div>
+  <div><b>New this round</b>Cough and sneeze get the door: the old gate followed the photo button and missed the two symptoms a clip shows best. Retrieval at the vet, drawn as options. Four delight moments. What other products do here, and what we take.</div>
+  <div><b>Left the page</b>Every round 1 and 2 frame, including the D-L3 and D-L5 option boxes the PM has now ruled (git: <code>a60ef987d</code>). D-L2 has no frame; it is about where the parked native video issue lives, not a screen.</div>
  </div>
 </section>
 
 <section class="band" style="padding-top:0">
- <h2>The flow, on an incident</h2>
- <p class="lede">The clip is usually filmed in the Camera app first and uploaded later, so the door lives on the saved record, not the log sheet: nothing is asked at the moment of the event (Principle 1).</p>
+ <h2>The flow, on a cough</h2>
+ <p class="lede">A cough is the case for links: a photo shows nothing, a ten second clip shows the vet everything. The door lives on the saved record, never the log sheet, so nothing is asked at the moment of the event (Principle 1).</p>
  <div class="row" id="flow"></div>
 </section>
 
 <section class="band" style="padding-top:0">
- <h2>L1. How a link looks on the record</h2>
- <p class="lede">The PM asked for previews. The first frame is the proposal; the boxed one is the fallback, drawn for the decision. A private Drive clip cannot be previewed by anyone but its owner, so the rich card falls back to the host card for it either way.</p>
- <div class="row" id="l1"></div>
+ <h2>Getting back to it at the vet</h2>
+ <p class="lede">The PM's question: the clip is buried in one log among hundreds, and the vet is waiting. Two places answer it, and they do different jobs. The visit page is the moment (a booking exists, the clips since the last visit are already gathered); the History filter is the tool (it works with no booking, and for any date). The third box is drawn so the PM can see why it is not proposed.</p>
+ <div class="row" id="ret"></div>
+</section>
+
+<section class="band" style="padding-top:0">
+ <h2>Food: the meal and the library</h2>
+ <p class="lede">Two different jobs. On a meal, the clip is evidence: she sniffed the bowl and walked off, which the intake chips record and a clip shows. Refusal can be a health sign, so this is the food link that matters most. In the library, the link is reference: the product page, the feeding guide. That door reads <i>Paste a link</i>, because a product page is not a video.</p>
+ <div class="row" id="food"></div>
 </section>
 
 <section class="band" style="padding-top:0">
@@ -151,88 +199,138 @@ footer{font-size:13px;color:var(--soft)}
 </section>
 
 <section class="band" style="padding-top:0">
- <h2>D-L3. Say who can see a link</h2>
- <p class="lede">A working Drive or Dropbox preview means the clip is open to anyone holding the link; a private clip shows no preview. Nothing in round 1 said either, and the vet report question came up in every run. The first frames are the recommendation; the boxed ones are drawn for the decision. Option (b), printing links in the vet report, reopens ruling R-1 and has no frame here.</p>
- <div class="row" id="dl3"></div>
+ <h2>Taking it to the next level</h2>
+ <p class="lede">Four moments, smallest first. The first three ride in the incident build; the fourth needs a native build step and is drawn as a later rung, not a promise.</p>
+ <div class="row" id="delight"></div>
 </section>
-<section class="band" style="padding-top:0">
- <h2>D-L5. Telling two clips apart</h2>
- <p class="lede">A phone clip's Drive title is its file name, and a private clip has none, so two cards on one log can read the same. Team call T-2 (no typing beyond the paste) named this as its own revisit trigger. Nothing below ever asks for a name.</p>
- <div class="row" id="dl5"></div>
+
+<section class="band" style="padding-top:0" id="steals-band">
+ <h2>What others do, and what we take</h2>
+ <p class="lede" id="steals-lede">One sweep, 2026-12-14: no pet app found lets an owner paste a link to a clip. Pet apps either take the video into a clinic chat (Digitail, Pawp, Vetster, Vet2Pet) or record it inside a seizure diary (Sereno, Epsy, Seizure Tracker). The patterns worth taking come from those and from general tools that hold links well. Absence in one sweep is not proof; full table in <code>docs/research/2026-12-links-competitive-sweep.md</code>.</p>
+ <div class="steal" id="steals"></div>
 </section>
 
 <section class="band" style="padding-top:0">
- <footer>Sample content: a cat named Nyx; dates, times and file names invented. Today in the sample is Mon 14 Dec. Phones are drawn at the 390 × 844 point ratio. Host glyphs are drawn as plain lettered tiles; the build uses each site's own icon. Copy is draft and gets a nyx-voice pass at build. Phones use Culprit tokens from <code>docs/mockups/theme.css</code>; this round is exploratory, not build ready. The page chrome is Culprit night; the phones show the light app as it ships.</footer>
+ <footer>Sample content: a cat named Nyx; dates, times, foods, clinics and file names invented. Today in the sample is Mon 14 Dec; the visit is Thu 17 Dec. Phones are drawn at the 390 × 844 point ratio. Host glyphs are plain lettered tiles; the build uses each site's own icon. Copy is draft and gets a nyx-voice pass at build. Phones use Culprit tokens from <code>docs/mockups/theme.css</code>; this round is exploratory, not build ready. The page chrome is Culprit night; the phones show the light app as it ships.</footer>
 </section>
 
 <script>
 {
 const ic=(id,s=16)=>`<svg width="${s}" height="${s}"><use href="#${id}"/></svg>`;
 const sb=`<div class="sb"><span>9:41</span><span>●●● ▮</span></div>`;
-const nav=(t='',ed=true)=>`<div class="nav"><span class="bk">‹ Back</span><span class="tt">${t}</span><span class="ed">${ed?'Edit':''}</span></div>`;
+const nav=(t='',ed='Edit')=>`<div class="nav"><span class="bk">‹ Back</span><span class="tt">${t}</span><span class="ed">${ed}</span></div>`;
 const phone=(inner,cls='',id='')=>`<div class="ph ${cls}"${id?` id="${id}"`:''}>${sb}${inner}</div>`;
 const fig=(cap,p,tag='')=>`<figure>${tag?`<span class="tag">${tag}</span>`:''}${p}<figcaption>${cap}</figcaption></figure>`;
 const opt=(label,cap,p)=>`<div class="opt"><span class="tag">${label}</span>${fig(cap,p)}</div>`;
 const fav=(c,l)=>`<span class="fav ${c}">${l}</span>`;
-const read=`<div class="sl">CULPRIT'S READ</div><div class="read">Clear foam with a little food in it. Keep an eye out for more today.</div>`;
-const LOG1={when:'Sun 13 Dec, 3:12 pm · Nyx',rec:'Logged 3:20 pm',note:'Coughed twice, then brought it up on the rug.'};
-const LOG2={when:'Wed 2 Dec, 7:48 am · Nyx',rec:'Logged 8:02 am',note:'Before breakfast, empty stomach. Yellow.'};
-const head=(L)=>`<div class="body"><div class="ttl">Vomit</div><div class="when">${L.when}</div><div class="rec">${L.rec}</div>`;
-const notes=(L)=>`<div class="sl">NOTES</div><div class="notes">${L.note}</div>`;
+const DR=fav('dr','D'), WB=fav('ic','W');
+const rich=(t1,host,f,extra='',th='')=>`<div class="lk"><div class="th${th?' '+th:''}"><span class="go">${ic('out',15)}</span></div><div class="tx"><div class="t1">${t1}</div><div class="t2">${f}${host}</div>${extra?`<div class="t3">${extra}</div>`:''}</div></div>`;
+const hostCard=(t1,t2,glyph='film')=>`<div class="hc"><span class="ic">${ic(glyph,22)}</span><div><div class="t1">${t1}</div><div class="t2">${t2}</div></div><span class="go">${ic('out')}</span></div>`;
 const addRow=(t='Paste a video link')=>`<div class="add">${ic('plus')}${t}</div>`;
 const quietAdd=addRow('Add another').replace('class="add"','class="add quiet"');
-const rich=(t1,host,f,extra='')=>`<div class="lk"><div class="th"><span class="go">${ic('out',15)}</span></div><div class="tx"><div class="t1">${t1}</div><div class="t2">${f}${host}</div>${extra?`<div class="t3">${extra}</div>`:''}</div></div>`;
-const hostCard=(t1,t2,glyph='film')=>`<div class="hc"><span class="ic">${ic(glyph,22)}</span><div><div class="t1">${t1}</div><div class="t2">${t2}</div></div><span class="go">${ic('out')}</span></div>`;
-const evScreen=(section,L=LOG1,heroStyle='')=>`${nav()}<div class="hero"${heroStyle?` style="${heroStyle}"`:''}></div>${head(L)}${read}<div class="sl">VIDEOS AND LINKS</div>${section}${notes(L)}</div>`;
-const DR=fav('dr','D');
-// the recommended card (D-L3 a, D-L5 a): file name, host, where it opens, who can watch, the day added
-const driveRich=rich('IMG_4821.MOV','Google Drive · opens in Drive',DR,'Anyone with the link can watch · added Sun 13 Dec');
-const driveSheet=rich('IMG_4821.MOV','Google Drive · opens in Drive',DR,'Anyone with the link can watch');
-const drivePriv=hostCard('Google Drive video','Opens in Drive · private in your Drive · added Wed 2 Dec');
-const sheetOver=(under,body)=>`<div style="filter:saturate(.7)">${under}</div><div class="scrim"></div><div class="sheet"><div class="grab"></div>${body}</div>`;
+
+const COUGH={t:'Cough',when:'Sun 13 Dec, 3:12 pm · Nyx',rec:'Logged 3:20 pm',note:'Three rounds of honking, then she settled on the rug.'};
+const VOM={t:'Vomit',when:'Wed 2 Dec, 7:48 am · Nyx',rec:'Logged 8:02 am',note:'Before breakfast, empty stomach. Yellow.'};
+const rec=(L,section,hero=false)=>`${nav()}${hero?'<div class="hero" style="height:120px"></div>':''}<div class="body"><div class="ttl">${L.t}</div><div class="when">${L.when}</div><div class="rec">${L.rec}</div><div class="sl">VIDEOS AND LINKS</div>${section}<div class="sl">NOTES</div><div class="notes">${L.note}</div></div>`;
+// D-L5 (a): the day added on every card; no who-can-see line (D-L3 c)
+const cough1=rich('IMG_4821.MOV','Google Drive · opens in Drive',DR,'Added Sun 13 Dec');
+const coughSheetCard=rich('IMG_4821.MOV','Google Drive · opens in Drive',DR);
+const vomPriv=hostCard('Google Drive video','Opens in Drive · added Wed 2 Dec');
 const urlDrive='drive.google.com/file/d/1aZx…/view';
 const HELP='Paste a link from Google Drive, Dropbox, iCloud, YouTube or any website. The video stays where it is; Culprit keeps the link.';
-const SEE=' Only you see it in Culprit. It isn\'t in the vet report.';
-const sheetBody=(fieldInner,below,btn,see=true)=>`<p class="sh-t">Add a video link</p><div class="sh-s">${HELP}${see?SEE:''}</div><div class="fld">${fieldInner}</div>${below}${btn}`;
-const hold=(head,host,rename=true)=>`<div class="as"><div class="g"><div class="h">${head}</div><div class="m">Remove takes the link off this log. The video stays in ${host}.</div><div>Open in ${host}</div><div>Copy link</div>${rename?'<div>Rename</div>':''}<div class="r">Remove link</div></div><div class="c">Cancel</div></div>`;
-const hero2='background:radial-gradient(circle at 55% 40%,#d8c27a,transparent 40%),radial-gradient(circle at 40% 62%,#c4a85c,transparent 36%),#e6dfcf';
+const sheetOver=(under,body)=>`<div style="filter:saturate(.7)">${under}</div><div class="scrim"></div><div class="sheet"><div class="grab"></div>${body}</div>`;
+const sheetBody=(title,fieldInner,below,btn)=>`<p class="sh-t">${title}</p><div class="sh-s">${HELP}</div><div class="fld">${fieldInner}</div>${below}${btn}`;
+const toast=(msg,act='')=>`<div class="toast"><span>${msg}</span>${act?`<b>${act}</b>`:''}</div>`;
+const hold=(head,host)=>`<div class="as"><div class="g"><div class="h">${head}</div><div class="m">Remove takes the link off this log. The video stays in ${host}.</div><div>Open in ${host}</div><div>Rename</div><div>Copy link</div><div class="r">Remove link</div></div><div class="c">Cancel</div></div>`;
 
 document.getElementById('flow').innerHTML=[
- fig('<b>1. The saved vomit.</b> A new section, <i>Videos and links</i>, under the read and above Notes. One dashed row that says what it takes: a link, pasted. Empty, it asks nothing.',phone(evScreen(addRow()),'','f-before'),'current'),
- fig('<b>2. Paste.</b> The sheet opens with the keyboard up. The Paste chip shows only while the clipboard holds a link the field does not; here it has been used. The preview fills in under the field; Add is live as soon as the link is valid, preview or not.',phone(sheetOver(evScreen(addRow()),sheetBody(`<span class="u">${urlDrive}</span>`,driveSheet,'<span class="b p">Add link</span>')),'','f-sheet'),'current'),
- fig('<b>3. On the record.</b> The card shows what Drive really gives a phone clip: its file name. The meta line says where it opens and who can watch. No play glyph: nothing plays inside Culprit.',phone(evScreen(driveRich+quietAdd),'','f-after'),'current'),
- fig('<b>4. In History.</b> The day\'s row carries a small link glyph beside the photo count, so the record says a clip exists without opening it.',phone(`<div class="dhd">Sun 13 Dec</div><div style="padding:0 12px">`+
-   `<div class="li"><span class="gl sym">${ic('vom')}</span>Vomit<span class="s">1 photo · ${ic('link',12)} 1 · 3:12 pm</span></div>`+
+ fig('<b>1. The saved cough.</b> Cough has no photo button, so round 2\'s gate never gave it a door. Links now follow the symptom, not the camera: every symptom, Other, and meals. Empty, the section is one dashed row.',phone(rec(COUGH,addRow()),'','f-before'),'current'),
+ fig('<b>2. Paste.</b> The Paste chip shows only while the clipboard holds a link the field does not. The preview fills in under the field; Add is live as soon as the link is valid. No line about who can see it (D-L3, ruled).',phone(sheetOver(rec(COUGH,addRow()),sheetBody('Add a video link',`<span class="u">${urlDrive}</span>`,coughSheetCard,'<span class="b p">Add link</span>')),'','f-sheet'),'current'),
+ fig('<b>3. Added, and told where it will be.</b> The PM\'s prompt, said once, in the toast: with a visit booked it names the visit. The card arrives the way a print develops (below) with one light tick. It carries the day it was added (D-L5).',phone(rec(COUGH,cough1+quietAdd)+toast('Added. It\'ll be on Thursday\'s visit, ready to show the vet.'),'','f-after'),'current'),
+ fig('<b>4. In History.</b> The day\'s row carries a link glyph and a count, so the record says a clip exists without opening it.',phone(`<div class="dhd">Sun 13 Dec</div><div style="padding:0 12px">`+
+   `<div class="li"><span class="gl sym">${ic('cgh')}</span>Cough<span class="s">${ic('link',12)} 1 · 3:12 pm</span></div>`+
    `<div class="li"><span class="gl meal">${ic('bowl')}</span>Breakfast<span class="s">7:05 am</span></div></div>`,'sub','f-history'),'current')
 ].join('');
 
-document.getElementById('l1').innerHTML=[
- fig('<b>(a) Rich preview.</b> Read once on the phone when the link is added. It only works when the clip is shared as <i>Anyone with the link</i>; a Drive file is private by default, so PR-03 measures how often this card appears before it is promised.',phone(evScreen(driveRich),'','f-rich'),'current proposal'),
- opt('Option (b), the fallback in ruling R-2','<b>(b) Host only.</b> Culprit reads only the web address: the site\'s icon, "Google Drive video" and where it opens. Nothing is fetched. Always works, never pretty.',phone(evScreen(hostCard('Google Drive video','Opens in Drive · added Sun 13 Dec')),'','f-host'))
+// retrieval
+const wr=(t)=>`<div class="wr">${t}</div>`;
+const tsv=(g,cls,t,w,n=false)=>`<div class="tsv${n?' new':''}"><span class="gl ${cls}">${ic(g)}</span><div><div>${t}</div><div class="w">${DR}${w}</div></div><span class="go">${ic('out',17)}</span></div>`;
+const visit=`${nav('','⋯')}<div class="body" style="padding-top:2px"><div class="eyb">THU 17 DEC · 10:30 AM</div><div class="ttl">Nyx at Riverside</div><div class="when">Recheck with Dr. Chen</div><div class="fline"><b>Booked</b><span>Today</span><span>Visited</span></div>`+
+ `<div class="sl">WORTH RAISING</div>`+wr('Vomited 3 times in the last 14 days, the last on Wed 2 Dec.')+wr('Coughing logged 4 times since Fri 4 Dec.')+
+ `<div class="sl">TO SHOW THE VET</div>`+tsv('cgh','sym','Cough · Sun 13 Dec','IMG_4821.MOV · Drive',true)+tsv('bowl','meal','Dinner · Fri 11 Dec','Walked off the bowl · Drive',true)+tsv('vom','sym','Vomit · Wed 2 Dec','Google Drive video',true)+
+ `<div class="sl">NOTES</div><div class="fld" style="height:44px"><span class="ph0">Anything to ask or mention</span></div><span class="b p" style="margin-top:4px">Send the vet report</span></div>`;
+const sheetRow=(t,n,sub='',cls='',ck=false)=>`<div class="shr ${cls}"><div>${t}${sub?`<small>${sub}</small>`:''}</div><span class="n">${n}</span>${ck?'<span class="ck">✓</span>':''}</div>`;
+const typeSheet=`<div style="filter:saturate(.7)"><div class="dhd">History</div></div><div class="scrim"></div><div class="sheet" style="top:120px"><div class="grab"></div><p class="sh-t">Show only</p>`+
+ sheetRow('All types','64')+sheetRow('All symptoms','18')+sheetRow('Vomit','7')+sheetRow('Cough','4')+
+ `<div class="shs">PHOTOS AND NOTES</div>`+sheetRow('Photographed','12','2 not read')+sheetRow('With a note','9')+sheetRow('With a video link','3','','new',true)+`</div>`;
+const filtered=`<div class="dhd">History</div><div class="pillrow"><span class="pill on">${ic('filt',13)} With a video link</span><span class="pill">Last 30 days</span></div><div style="padding:0 12px">`+
+ `<div class="eyb" style="padding:4px 2px 6px">SUN 13 DEC</div><div class="li"><span class="gl sym">${ic('cgh')}</span>Cough<span class="s">${ic('link',12)} 1 · 3:12 pm</span></div>`+
+ `<div class="eyb" style="padding:8px 2px 6px">FRI 11 DEC</div><div class="li"><span class="gl meal">${ic('bowl')}</span>Dinner<span class="s">${ic('link',12)} 1 · 6:40 pm</span></div>`+
+ `<div class="eyb" style="padding:8px 2px 6px">WED 2 DEC</div><div class="li"><span class="gl sym">${ic('vom')}</span>Vomit<span class="s">1 photo · ${ic('link',12)} 1 · 7:48 am</span></div></div>`;
+const shelf=`${nav('Nyx','')}<div class="body"><div class="ttl">Nyx</div><div class="when">Cat · 6 years</div><div class="sl">CLIPS</div><div style="display:flex;gap:8px;overflow:hidden">`+
+ [1,2,3].map(i=>`<div style="flex:none;width:120px"><div class="lk" style="margin:0"><div class="th" style="height:80px"></div><div class="tx"><div class="t1" style="font-size:11.5px">${['Cough · 13 Dec','Dinner · 11 Dec','Vomit · 2 Dec'][i-1]}</div></div></div></div>`).join('')+
+ `</div><div class="sl">VET VISITS</div><div class="door"><span>Riverside · Thu 17 Dec</span>${ic('chev')}</div><div class="door"><span>Weight</span>${ic('chev')}</div><div class="door"><span>Vet files</span>${ic('chev')}</div></div>`;
+document.getElementById('ret').innerHTML=[
+ fig('<b>(A) The visit page gathers them.</b> A new block, <i>To show the vet</i>, under <i>Worth raising</i>: every log with a link since the last visit, newest first. One tap opens the clip in Drive, not the log. It shows on the Booked and Today faces; the toast in frame 3 points here.',phone(visit,'','f-visit'),'recommended'),
+ fig('<b>(B) One more row in History\'s filter.</b> <i>Show only</i> already has <i>Photographed</i> and <i>With a note</i>. <i>With a video link</i> sits beside them, with its count. Works with no booking.',phone(typeSheet,'sub','f-filter-sheet'),'recommended'),
+ fig('<b>(B) Filtered.</b> The pill names what is filtering. Every row has a link; tapping one opens the log, where the card is one more tap.',phone(filtered,'sub','f-filter-list'),'recommended'),
+ opt('Option (C), drawn for the decision, not proposed','<b>(C) A Clips shelf on the Pet tab.</b> Every clip, any date, as thumbnails. It turns links into a gallery, and a private Drive clip has no thumbnail, so most tiles would be blank. (A) and (B) answer the vet question without a new surface.',phone(shelf,'','f-shelf'))
 ].join('');
 
+// food
+const meal=`${nav()}<div class="body"><div class="ttl">Dinner</div><div class="when">Fri 11 Dec, 6:40 pm · Nyx</div><div class="rec">Logged 6:52 pm</div>`+
+ `<div class="sl">FOOD</div><div class="notes">Salmon and Rice Pâté</div><div class="when" style="margin-top:1px">Harbor Kitchen · wet</div>`+
+ `<div class="sl">INTAKE</div><div class="chips"><span class="chip">Refused</span><span class="chip on">Picked</span><span class="chip">Some</span><span class="chip">Most</span><span class="chip">All</span></div>`+
+ `<div class="sl">VIDEOS AND LINKS</div>${rich('Walked off the bowl','Google Drive · opens in Drive',DR,'IMG_4830.MOV · added Fri 11 Dec')}${quietAdd}`+
+ `<div class="sl">NOTES</div><div class="notes">Sniffed it twice and left.</div></div>`;
+const lib=`<div class="nav"><span class="bk">‹ Back</span><span class="tt">Food</span><span class="ed"></span></div><div class="carousel">photo of the can</div><div class="body">`+
+ `<div class="sl">LINKS</div>${rich('Salmon and Rice Pâté','harborkitchen.com · opens in Safari',WB,'Added Tue 1 Dec','prod')}${addRow('Paste a link').replace('class="add"','class="add quiet"')}`+
+ `<div class="fld2"><small>BRAND</small>Harbor Kitchen</div><div class="fld2"><small>PRODUCT NAME</small>Salmon and Rice Pâté</div><div class="fld2"><small>FORMAT</small>Wet</div></div>`;
+document.getElementById('food').innerHTML=[
+ fig('<b>Meal record.</b> The same section as on a symptom, between Intake and Notes. Renamed by the owner (D-L5), so the card says what happened; the file name drops to the meta line. The intake chip records <i>Picked</i>; the clip is the evidence behind it.',phone(meal,'','f-meal'),'current · D-L1, panel checks'),
+ fig('<b>Food library.</b> Under the photos, a <i>Links</i> section; its door says <i>Paste a link</i>. The card opens the page exactly as pasted. Culprit adds no store, no price and no tracking to it, because owners in the panel suspected exactly that (Pets &gt; $).',phone(lib,'','f-lib'),'current · D-L1, panel checks')
+].join('');
+
+// states
+const renameSheet=`<p class="sh-t">Rename</p><div class="sh-s">Only in Culprit. The file in Drive keeps its name.</div><div class="fld"><span class="u">Cough before the vomit</span></div><span class="b p">Save</span>`;
 document.getElementById('states').innerHTML=[
- fig('<b>Loading.</b> The card holds its shape while the preview is read. Add does not wait for it.',phone(sheetOver(evScreen(addRow()),sheetBody(`<span class="u">${urlDrive}</span>`,`<div class="sk"><div class="th"></div><i></i><i></i></div>`,'<span class="b p">Add link</span>')),'','f-loading'),'current'),
- fig('<b>Private clip, a later log.</b> Drive shows a private file to no one but its owner, so there is no thumbnail and no name. The card says where it opens and that the clip is private; nothing asks the owner to make it public.',phone(evScreen(drivePriv+quietAdd,LOG2,hero2),'','f-private'),'current'),
- fig('<b>Offline.</b> The link saves like any log and syncs later; the preview is read when the phone is back online.',phone(evScreen(`<div class="offl">${ic('off',13)} Saved. The preview shows when you\'re back online.</div>`+hostCard('Dropbox video','Opens in Dropbox · added Sun 13 Dec','link')),'','f-offline'),'current'),
- fig('<b>Not a link.</b> Only web addresses are accepted. Add stays off and the line says why, in plain words.',phone(sheetOver(evScreen(addRow()),sheetBody(`<span class="u">coughing video sunday</span>`,`<div class="note" style="margin:-4px 0 8px">That isn\'t a web address. Copy the link from Drive\'s Share menu.</div>`,'<span class="b dis">Add link</span>')),'','f-invalid'),'current'),
- fig('<b>Hold a card.</b> The sheet says, before the red row, that the clip stays in Drive. <i>Rename</i> is D-L5\'s recommendation.',phone(evScreen(driveRich)+`<div class="scrim"></div>`+hold('IMG_4821.MOV · Google Drive','Google Drive'),'','f-remove'),'current'),
- fig('<b>After Remove.</b> The toast names what left and what stayed. Under D-L4, once Undo has gone, the address leaves Culprit\'s servers too.',phone(evScreen(addRow())+`<div class="toast"><span>Link removed. The video is still in Drive.</span><b>Undo</b></div>`,'','f-removed'),'current')
+ fig('<b>Loading.</b> The card holds its shape while the preview is read. Add does not wait for it.',phone(sheetOver(rec(COUGH,addRow()),sheetBody('Add a video link',`<span class="u">${urlDrive}</span>`,`<div class="sk"><div class="th"></div><i></i><i></i></div>`,'<span class="b p">Add link</span>')),'','f-loading'),'current'),
+ fig('<b>Private clip.</b> Drive shows a private file to no one but its owner, so there is no thumbnail and no name: the host card, with where it opens and the day added. Under D-L3 (c), nothing explains why.',phone(rec(VOM,vomPriv+quietAdd,true),'','f-private'),'current'),
+ fig('<b>Offline.</b> The link saves like any log and syncs later; the preview is read when the phone is back online.',phone(rec(COUGH,`<div class="offl">${ic('off',13)} Saved. The preview shows when you\'re back online.</div>`+hostCard('Dropbox video','Opens in Dropbox · added Sun 13 Dec','link')),'','f-offline'),'current'),
+ fig('<b>Not a link.</b> Only web addresses are accepted. Add stays off and the line says why.',phone(sheetOver(rec(COUGH,addRow()),sheetBody('Add a video link',`<span class="u">coughing video sunday</span>`,`<div class="note" style="margin:-4px 0 8px">That isn\'t a web address. Copy the link from Drive\'s Share menu.</div>`,'<span class="b dis">Add link</span>')),'','f-invalid'),'current'),
+ fig('<b>Hold a card.</b> The sheet says, before the red row, that the clip stays in Drive. <i>Rename</i> is D-L5, ruled.',phone(rec(COUGH,cough1)+`<div class="scrim"></div>`+hold('IMG_4821.MOV · Google Drive','Google Drive'),'','f-hold'),'current'),
+ fig('<b>Rename.</b> Prefilled with nothing, never asked for. The owner\'s words lead the card; the file name moves to the meta line.',phone(sheetOver(rec(COUGH,cough1),renameSheet),'','f-rename'),'current'),
+ fig('<b>Removed.</b> The toast names what left and what stayed. Under D-L4 (a), once Undo has gone, the address leaves Culprit\'s servers too.',phone(rec(COUGH,addRow())+toast('Link removed. The video is still in Drive.','Undo'),'','f-removed'),'current'),
+ fig('<b>Added, no visit booked.</b> The prompt has nowhere to point but History, so it points there.',phone(rec(COUGH,cough1+quietAdd)+toast('Added. At the vet, find it in History under With a video link.'),'','f-after-nobook'),'current')
 ].join('');
 
-const noSee=rich('IMG_4821.MOV','Google Drive · drive.google.com',DR);
-document.getElementById('dl3').innerHTML=[
- fig('<b>(a) The sheet says who sees it.</b> One added sentence: only the owner, in Culprit, and not in the vet report.',phone(sheetOver(evScreen(addRow()),sheetBody(`<span class="u">${urlDrive}</span>`,driveSheet,'<span class="b p">Add link</span>')),'','f-dl3-sheet'),'recommended'),
- fig('<b>(a) Every card says who can watch.</b> A public clip: <i>Anyone with the link can watch</i>. A private one: <i>private in your Drive</i>. The difference between the two cards is now explained on the cards.',phone(evScreen(driveRich+drivePriv),'','f-dl3-cards'),'recommended'),
- opt('Option (c), drawn for the decision','<b>(c) Say nothing, as round 1.</b> The preview appears with no line about who can open it; the panel read that as Culprit seeing into Drive.',phone(sheetOver(evScreen(addRow()),sheetBody(`<span class="u">${urlDrive}</span>`,noSee,'<span class="b p">Add link</span>',false)),'','f-dl3-none'))
+// delight
+const dev=`<div class="dev"><div class="st">0 MS · THE LINK IS SAVED</div><div class="lk d0">${'<div class="th"></div>'}<div class="tx"><div class="t1">Google Drive video</div><div class="t2">${DR}Google Drive · opens in Drive</div></div></div>`+
+ `<div class="st">~300 MS · THE PREVIEW ARRIVES</div><div class="lk d1"><div class="th"></div><div class="tx"><div class="t1">IMG_4821.MOV</div><div class="t2">${DR}Google Drive · opens in Drive</div></div></div>`+
+ `<div class="st">~600 MS · SETTLED</div>${cough1.replace('<div class="th">','<div class="th" style="height:64px">')}</div>`;
+const shareSheet=`<div style="filter:saturate(.6) brightness(.9)"><div class="hero" style="height:330px;background:linear-gradient(160deg,#4b4038,#2a2420 60%,#3b302a)"></div></div>`+
+ `<div class="ios"><div style="font-size:12px;font-weight:600;color:#333">IMG_4821.MOV · Google Drive</div><div class="apps"><div class="ap"><i></i>Messages</div><div class="ap"><i></i>Mail</div><div class="ap cu"><i>C</i>Culprit</div><div class="ap"><i></i>Notes</div></div>`+
+ `<div style="background:#fff;border-radius:12px;padding:10px 12px;font-size:12.5px"><div style="font-weight:600;margin-bottom:6px">Add to which log?</div>`+
+ `<div class="li" style="padding:6px 0;margin:0"><span class="gl sym">${ic('cgh')}</span>Cough · today, 3:12 pm<span class="s" style="color:var(--colorAction);font-weight:600">Add</span></div>`+
+ `<div class="li" style="padding:6px 0;margin:0"><span class="gl sym">${ic('vom')}</span>Vomit · Wed 2 Dec<span class="s"></span></div>`+
+ `<div class="li" style="padding:6px 0;margin:0;color:var(--colorAction)">Log a new one…</div></div></div>`;
+document.getElementById('delight').innerHTML=[
+ fig('<b>1. The return chip.</b> The owner leaves for Drive to copy the link and comes back. If the clipboard now holds a link, the record offers it once: one tap, no sheet. Checking that the clipboard <i>holds</i> a link does not read it, so iOS shows no paste prompt until the tap.',phone(rec(COUGH,addRow())+`<div class="ret">${DR}<div><div style="font-weight:600">Add the link you copied?</div><div class="u">${urlDrive}</div></div><span class="a">Add</span><span class="x">✕</span></div>`,'','f-return'),'current'),
+ fig('<b>2. The card develops.</b> It appears at once as the host card (the link is saved), then the preview fades up through it like a print in a tray, once, never looping. This is the record moving, so it earns its motion (Principle 9). With Reduce Motion, it swaps without the fade.',phone(`${nav()}<div class="body"><div class="ttl">Cough</div><div class="when">Sun 13 Dec, 3:12 pm · Nyx</div><div class="sl">VIDEOS AND LINKS</div>${dev}</div>`,'','f-develop'),'current'),
+ fig('<b>3. One tick.</b> Not drawable: the light haptic the app already uses on a confirmed save, on Add. Nothing on Remove; a deletion is not a reward.',phone(rec(COUGH,cough1+quietAdd)+`<div style="position:absolute;left:0;right:0;bottom:34px;text-align:center;font-size:11px;letter-spacing:.06em;color:var(--colorTextTertiary)">· light haptic on Add ·</div>`,'','f-tick'),'current'),
+ opt('Later rung, drawn for the decision, not in milestone 1','<b>4. Share to Culprit.</b> From Drive\'s own share sheet, straight onto a log, without copying anything. It needs a share extension, which means a native build step (a config plugin, not leaving Expo). Worth it only if links get used.',phone(shareSheet,'','f-share'))
 ].join('');
-
-const two=(a,b)=>evScreen(a+b+quietAdd);
-document.getElementById('dl5').innerHTML=[
- fig('<b>(a) The day added, and an optional Rename.</b> Every card carries the day it was added. Holding a card offers <i>Rename</i>; a renamed clip shows the owner\'s words over the file name. Nothing asks for a name.',phone(two(rich('Cough before the vomit','Google Drive · opens in Drive',DR,'IMG_4821.MOV · added Sun 13 Dec'),hostCard('Google Drive video','Opens in Drive · private in your Drive · added Mon 14 Dec')),'','f-dl5-a'),'recommended'),
- opt('Option (b), drawn for the decision','<b>(b) The day added only.</b> No rename. Two private clips added the same day still read alike.',phone(two(hostCard('Google Drive video','Opens in Drive · private in your Drive · added Sun 13 Dec'),hostCard('Google Drive video','Opens in Drive · private in your Drive · added Sun 13 Dec')),'','f-dl5-b')),
- opt('Option (c), drawn for the decision','<b>(c) Keep T-2 as written.</b> Two private clips on one log, told apart only by opening each.',phone(two(hostCard('Google Drive video','Opens in Drive'),hostCard('Google Drive video','Opens in Drive')),'','f-dl5-c'))
-].join('');
+document.getElementById('steals').innerHTML=[
+ ['Pin the clip to the log, not a chat','Epsy attaches a seizure video to the seizure it shows, "to show your doctor at your next appointment". Clinic tools float clips in chat; Instinct\'s own help tells staff to download each one and upload it to the chart by hand. <i>Taken:</i> the whole design. This is the gap.'],
+ ['Placeholder first, fill in later','Apple\'s link preview guidance: show a link icon with the address at once, update when the title arrives, cache what was read. <i>Taken:</i> the card develops (delight 2); never a spinner.'],
+ ['Read the preview on the sender\'s phone','iMessage builds previews on the sending device; research in 2020 showed server or receiver previews leak the reader\'s address. <i>Taken:</i> outside evidence for T-3, the preview is read once on the owner\'s phone.'],
+ ['A quiet broken link','Raindrop marks a dead link with a small ghost beside the domain, and only on a hard 404 or 410, to avoid false alarms. <i>Taken:</i> the GA state for a clip the owner deleted in Drive, checked when the card is read, never on a schedule.'],
+ ['A light label, never required','Clinic upload pages ask "what is this for?"; a hospital portal asks patients to label each upload. <i>Taken:</i> D-L5 (a), Rename on hold, never asked.'],
+ ['Share straight onto a record','Todoist\'s share target picks a project, then a task; Raindrop predicts the collection. <i>Taken:</i> the later rung (delight 4) preselects the latest log.'],
+ ['One place to find them','Messages keeps every link in a conversation under one <i>See All</i>. <i>Taken:</i> the visit block and the History filter. A per pet shelf is option (C), not proposed.'],
+ ['The trap: clips behind a paywall','WagWatch puts photos in Premium; Sereno puts video in Pro. <i>Taken, as a promise:</i> links are free, on every log, for good (Pets &gt; $).'],
+ ['The trap: hosts break links','Reported, not verified: iCloud share links expire after 30 days. Pocket\'s shutdown took every saved link with it. <i>Taken:</i> a research item for PR-03, and the broken-link state above.']
+].map(([h,t])=>`<div><b>${h}</b>${t}</div>`).join('');
 }
 </script>
 </body>
