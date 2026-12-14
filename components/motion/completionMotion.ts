@@ -780,3 +780,172 @@ export function useCompletionArrival(p: CompletionArrivalParams): CompletionArri
     settleHalo,
   };
 }
+
+// ── Log it becomes its own check (CUL-3162, Delight PR-03) ─────────────────────────
+//
+// The log sheet's commit. The pill the owner pressed closes to a circle, its fill turns
+// to the check's teal, and the check writes itself (`CompletionMark`, the same mark and
+// the same pen as the cards, never a second check). The sentence beside it does not move.
+// Then the beat's Undo line fades in under the bar.
+//
+// STARTED BY A FACT: the caller hands `committed` only once the write has resolved, so
+// this clock cannot run for an unsaved log. Nothing here knows about a tap.
+//
+// THE NATIVE DRIVER, AND NO WIDTH. A width and a fill colour cannot ride the native
+// driver, and a scaleX on the capsule would squash its round ends into an ellipse. So the
+// close is three shapes on the pill's own footprint, each moved only by a transform: a
+// round cap at each end and a plain bar between their centres. The left cap slides right
+// onto the right cap while the bar scales to nothing against it; a bar has square ends,
+// so scaling it never distorts a curve. The colour is two copies of the shapes, dark and
+// teal, cross-faded. Every beat is a clamped segment of one linear native clock, the
+// card's `easedSegment` shape, and nothing is laid out again: the sentence cannot re-wrap.
+//
+// TONE: the gold is a celebrate beat's alone, and Reduce Motion drops it. A calm commit
+// (any symptom, an unclassified Other) is the plain check. The haptic is not here: the
+// moment store's reveal plays it, split by the same tone (§5.6).
+//
+// REDUCE MOTION: no close, no gold. The dark pill fades out and the teal circle with the
+// check at rest fades in over one crossfade.
+
+/** The close: the theme's medium duration, one settle. */
+const LOG_IT_CLOSE_MS = theme.durationMedium;
+
+/** The beats, in ms and pt (C-30). */
+export const LOG_IT_MOTION = {
+  /** The closed circle: the pill's own height, so the close never moves the row. */
+  circlePt: 40,
+  /** The close, out cubic: one settle, no bounce. */
+  closeMs: LOG_IT_CLOSE_MS,
+  /** The pen starts as the circle lands, on the cards' pen. */
+  checkDelayMs: LOG_IT_CLOSE_MS,
+  checkWriteMs: COMPLETION_MOTION.checkWriteMs,
+  /** The gold follows the check, on the cards' halo fade. */
+  glowDelayMs: LOG_IT_CLOSE_MS + COMPLETION_MOTION.checkWriteMs,
+  glowFadeMs: COMPLETION_MOTION.haloFadeMs,
+  /** The Undo line under the bar fades in once the check is written. */
+  undoDelayMs: LOG_IT_CLOSE_MS + COMPLETION_MOTION.checkWriteMs,
+  undoFadeMs: theme.durationFast,
+  /** Reduce Motion's crossfade. */
+  crossfadeMs: COMPLETION_MOTION.crossfadeMs,
+} as const;
+
+/** When the morph's clock ends: the latest beat it samples. */
+export const LOG_IT_CLOCK_END_MS = Math.max(
+  LOG_IT_MOTION.closeMs,
+  LOG_IT_MOTION.checkDelayMs + LOG_IT_MOTION.checkWriteMs,
+  LOG_IT_MOTION.glowDelayMs + LOG_IT_MOTION.glowFadeMs,
+  LOG_IT_MOTION.crossfadeMs,
+);
+
+/** When the Undo line starts to show, from the commit. Reduce Motion: with the check. */
+export function logItUndoDelayMs(reduced: boolean): number {
+  return reduced ? 0 : LOG_IT_MOTION.undoDelayMs;
+}
+
+export interface LogItMorphParams {
+  /** The write resolved. The only thing that starts the clock. */
+  committed: boolean;
+  reduced: boolean;
+  /** The commit's tone celebrates (`commitToneOf`). */
+  celebrate: boolean;
+  /** The pill's width as laid out, 0 before the first layout. */
+  pillWidth: number;
+}
+
+export interface LogItMorph {
+  /** The pill's footprint the shapes are drawn on, and the closed circle's size. */
+  width: number;
+  circle: number;
+  /** The left cap's slide onto the right cap. */
+  capTranslateX: Animated.AnimatedNode;
+  /** The bar between the caps' centres: scales to nothing against the right cap. */
+  barScaleX: Animated.AnimatedNode;
+  barTranslateX: Animated.AnimatedNode;
+  /** The dark shapes, and the teal copy cross-faded over them. */
+  darkOpacity: Animated.AnimatedNode;
+  tealOpacity: Animated.AnimatedNode;
+  /** The teal circle that carries the check. */
+  circleOpacity: Animated.AnimatedNode;
+  /** The gold behind the circle; null when this commit shows none. */
+  glowOpacity: Animated.AnimatedNode | null;
+  /** What `CompletionMark` takes as its clock. */
+  mark: CompletionMarkMotion;
+}
+
+/** The bar's smallest scale: nearly nothing, never 0 (the draw-in's floor). */
+const LOG_IT_BAR_FLOOR = DRAW_IN_MOTION.barFromScale;
+
+/**
+ * The Log it pill's close to a check. Starts nothing until `committed`; the caller draws
+ * the shapes, the circle, the check and the gold only while committed, so the clock is a
+ * presentation of a write that already happened.
+ */
+export function useLogItMorph(p: LogItMorphParams): LogItMorph {
+  const L = LOG_IT_MOTION;
+  const clock = useRef(new Animated.Value(0)).current;
+  // The setting at the commit decides the whole morph; a flip mid-beat never restarts it.
+  const reducedAtCommit = useRef<boolean | null>(null);
+  // Started by the commit alone: a pill that never reported a width closes from the
+  // circle itself (no close, the check still writes), never a saved log without a check.
+  const started = p.committed;
+  if (started && reducedAtCommit.current === null) reducedAtCommit.current = p.reduced;
+
+  useEffect(() => {
+    if (!started) return;
+    clock.setValue(0);
+    const anim = Animated.timing(clock, {
+      toValue: LOG_IT_CLOCK_END_MS,
+      duration: LOG_IT_CLOCK_END_MS,
+      easing: EASE.linear,
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => {
+      anim.stop();
+      clock.setValue(LOG_IT_CLOCK_END_MS);
+    };
+  }, [started, clock]);
+
+  const still = (reducedAtCommit.current ?? p.reduced) === true;
+  const h = L.circlePt;
+  const width = Math.max(p.pillWidth, h);
+  const bar = width - h;
+
+  return useMemo<LogItMorph>(() => {
+    const one = new Animated.Value(1);
+    const zero = new Animated.Value(0);
+    const mark: CompletionMarkMotion = { disc: one, write: one, halo: one, layers: one };
+    if (still) {
+      const inOut = easedSegment(clock, 0, L.crossfadeMs, 0, 1, EASE.fade);
+      return {
+        width, circle: h,
+        capTranslateX: zero, barScaleX: one, barTranslateX: zero,
+        darkOpacity: Animated.subtract(1, inOut),
+        tealOpacity: zero,
+        circleOpacity: inOut,
+        glowOpacity: null,
+        mark,
+      };
+    }
+    const close = easedSegment(clock, 0, L.closeMs, 0, 1, EASE.disc);
+    // The bar scales about its centre; the translate holds its right end on the right
+    // cap's centre: right end = centre + s·bar/2, so the shift is (1 − s)·bar/2.
+    const barScale = close.interpolate({ inputRange: [0, 1], outputRange: [1, LOG_IT_BAR_FLOOR] });
+    return {
+      width, circle: h,
+      capTranslateX: close.interpolate({ inputRange: [0, 1], outputRange: [0, bar] }),
+      barScaleX: barScale,
+      barTranslateX: close.interpolate({ inputRange: [0, 1], outputRange: [0, ((1 - LOG_IT_BAR_FLOOR) * bar) / 2] }),
+      // The dark copy leaves once the teal covers it, so no dark rim antialiases around
+      // the circle at rest.
+      darkOpacity: easedSegment(clock, L.closeMs - 1, 1, 1, 0, EASE.linear),
+      tealOpacity: close,
+      // The circle stands in for the teal shapes the frame the close lands: the same
+      // teal at the same place and size, so the hand-off is invisible and the check is
+      // what appears.
+      circleOpacity: easedSegment(clock, L.closeMs - 1, 1, 0, 1, EASE.linear),
+      glowOpacity: p.celebrate ? easedSegment(clock, L.glowDelayMs, L.glowFadeMs, 0, 1, EASE.haloIn) : null,
+      mark: { ...mark, write: easedSegment(clock, L.checkDelayMs, L.checkWriteMs, 0, 1, EASE.pen) },
+    };
+  }, [still, clock, width, h, bar, p.celebrate, L]);
+}

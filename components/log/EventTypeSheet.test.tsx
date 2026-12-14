@@ -32,7 +32,7 @@ jest.mock('../../lib/storage', () => ({
 jest.mock('./SimpleEventConfirm', () => {
   const { Text } = require('react-native');
   return {
-    SimpleEventConfirm: ({ type, petName, onBack, onLogged, onDraftChange }: any) => (
+    SimpleEventConfirm: ({ type, petName, onBack, onLogged, onDraftChange, beat }: any) => (
       <>
         <Text>{`confirm:${type}:${petName}`}</Text>
         <Text onPress={onBack}>stub-back</Text>
@@ -93,6 +93,8 @@ jest.mock('./SimpleEventConfirm', () => {
         <Text onPress={() => onDraftChange?.({ hasPhoto: false, timeTouched: false, hasNote: false })}>
           stub-clear
         </Text>
+        {/* CUL-3162 — the real confirm renders the beat in a slot under its bar. */}
+        {beat}
       </>
     ),
   };
