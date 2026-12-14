@@ -24,9 +24,9 @@ const named = (eventId: string, tone: 'celebrate' | 'calm'): MomentPayload =>
     record: { kind: 'event', typeLabel: 'Vomit', confidence: 'witnessed', earliest: null, latest: null },
   }) as MomentPayload;
 
-const idle: PresentationState = { visible: false, payload: null, removed: false, incoming: null };
+const idle: PresentationState = { visible: false, payload: null, removed: false, undoing: null, incoming: null };
 const up = (payload: MomentPayload, over: Partial<PresentationState> = {}): PresentationState => ({
-  visible: true, payload, removed: false, incoming: null, ...over,
+  visible: true, payload, removed: false, undoing: null, incoming: null, ...over,
 });
 
 beforeEach(() => resetDayArrivalsForTest());
@@ -70,6 +70,11 @@ describe('Undo reverses it', () => {
     const undone = up(meal('a'), { removed: true });
     expect(arrivalsOnLeave(up(meal('a')), undone)).toEqual([]);
     expect(arrivalsOnLeave(undone, { ...undone, visible: false })).toEqual([]);
+    expect(hasPlayed('a')).toBe(true);
+  });
+  it('a card superseded while its Undo is still writing never arrives', () => {
+    const reversing = up(meal('a'), { undoing: 'a', incoming: meal('b') });
+    expect(arrivalsOnLeave(reversing, up(meal('b')))).toEqual([]);
     expect(hasPlayed('a')).toBe(true);
   });
   it('an undone card superseded by the next log still never arrives; the next one is held', () => {

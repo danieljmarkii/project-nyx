@@ -28,6 +28,8 @@ export interface PresentationState {
   visible: boolean;
   payload: MomentPayload | null;
   removed: boolean;
+  /** The record an Undo has been tapped on, from the tap until the card changes. */
+  undoing: string | null;
   /** A card asked for and not yet revealed (the picker path's ~450ms). */
   incoming: MomentPayload | null;
 }
@@ -72,8 +74,9 @@ export function arrivalsOnLeave(prev: PresentationState, next: PresentationState
   for (const [id, payload] of before) {
     if (after.has(id)) continue;
     played.add(id);
-    // Undo removed it while its card was up: it never arrives.
-    if (prev.removed && prev.payload?.eventId === id) continue;
+    // Undo removed it while its card was up, or was reversing it when the next log took the
+    // card's place: it never arrives (an arrival there would show the log the owner undid).
+    if ((prev.removed && prev.payload?.eventId === id) || prev.undoing === id) continue;
     out.push({ eventId: id, tone: arrivalTone(payload) });
   }
   return out;

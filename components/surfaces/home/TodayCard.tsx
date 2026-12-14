@@ -192,26 +192,27 @@ export function TodayCard({ trialNotEating = null, onLayout, onLookLayout, onOpe
   const [arrivals, setArrivals] = useState<ReadonlyMap<string, RowArrival>>(NO_ARRIVALS);
   const [rollToken, setRollToken] = useState(0);
   const withheldRef = useRef<ReadonlySet<string>>(NO_IDS);
-  useEffect(
-    () =>
-      useMomentStore.subscribe((next, prev) => {
-        const landed = arrivalsOnLeave(prev, next).filter((a) => withheldRef.current.has(a.eventId));
-        const nextHeld = heldEventIds(next);
-        setHeld((cur) => (sameIds(cur, nextHeld) ? cur : nextHeld));
-        if (landed.length === 0) return;
-        const still = reducedMotionNow();
-        // The commit that puts the row in the list moves the day on the fold's settle, so
-        // every row above and below moves with the open. Reduce Motion: nothing moves.
-        if (!still) LayoutAnimation.configureNext(DAY_ARRIVAL_LAYOUT);
-        setArrivals((cur) => {
-          const n = new Map(cur);
-          for (const a of landed) n.set(a.eventId, { wash: a.tone === 'celebrate', reducedMotion: still });
-          return n;
-        });
-        setRollToken((t) => t + 1);
-      }),
-    [],
-  );
+  useEffect(() => {
+    // The store may have moved between the first render's read and this subscription.
+    const now = heldEventIds(useMomentStore.getState());
+    setHeld((cur) => (sameIds(cur, now) ? cur : now));
+    return useMomentStore.subscribe((next, prev) => {
+      const landed = arrivalsOnLeave(prev, next).filter((a) => withheldRef.current.has(a.eventId));
+      const nextHeld = heldEventIds(next);
+      setHeld((cur) => (sameIds(cur, nextHeld) ? cur : nextHeld));
+      if (landed.length === 0) return;
+      const still = reducedMotionNow();
+      // The commit that puts the row in the list moves the day on the fold's settle, so
+      // every row above and below moves with the open. Reduce Motion: nothing moves.
+      if (!still) LayoutAnimation.configureNext(DAY_ARRIVAL_LAYOUT);
+      setArrivals((cur) => {
+        const n = new Map(cur);
+        for (const a of landed) n.set(a.eventId, { wash: a.tone === 'celebrate', reducedMotion: still });
+        return n;
+      });
+      setRollToken((t) => t + 1);
+    });
+  }, []);
   // An arrival is read by its row on mount; once it has played it is dropped, so a row that
   // remounts later (a pet switch and back) draws plainly and never replays.
   useEffect(() => {
@@ -465,7 +466,8 @@ function CountLine({
   const progress = useRef(new Animated.Value(1)).current;
 
   // During render, so the first frame of the new total is already the roll's: a frame of the
-  // new number at rest before it rolls would be the jump this exists to remove.
+  // new number at rest before it rolls would be the jump this exists to remove. A render React
+  // discards after this ran loses the roll, never the number: the total still lands, unrolled.
   if (shown.current.rollToken !== rollToken || shown.current.total !== total) {
     const from = shown.current.total;
     const rolls = shown.current.rollToken !== rollToken && from !== total;
