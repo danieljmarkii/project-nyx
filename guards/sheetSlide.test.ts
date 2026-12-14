@@ -15,8 +15,9 @@
 // (`animationType: 'slide'`, a props object spread onto a Modal).
 //
 // BLIND SPOTS, stated so they do not read as coverage (C-38): it reads text, not types,
-// so `animationType={kind}` passes whatever `kind` holds, and a constant holding `'slide'`
-// declared elsewhere is not followed. A sheet built without a Modal (an absolutely
+// so `animationType={kind}` passes whatever `kind` holds, a constant holding `'slide'`
+// declared elsewhere is not followed, and a `slide` literal after a nested `}` inside the
+// attribute's expression is not read. A sheet built without a Modal (an absolutely
 // positioned view the app animates itself) is not a Modal transition and is not scanned;
 // its motion answers to C-30.
 //
@@ -32,15 +33,21 @@ import { createFixtureRoot, removeFixtureRoot, writeFixture } from './fixtureRoo
 const REPO_ROOT = path.resolve(__dirname, '..');
 const SCAN_DIRS = ['app', 'components', 'hooks', 'lib', 'store', 'widgets'];
 
-/** `animationType` given the literal `slide`, as a JSX attribute or an object key. */
+/**
+ * `animationType` given the literal `slide`: as a JSX attribute or an object key, or
+ * anywhere inside the attribute's `{…}` expression (`{reduced ? 'fade' : 'slide'}` still
+ * slides when the condition is wrong). The expression is read to its first `}` or
+ * newline-free `>`; a nested brace inside it ends the read early (a blind spot below).
+ */
 const SLIDE_LITERAL =
-  /\banimationType\s*(?:=\s*(?:\{\s*)?|:\s*)(["'`])slide\1/g;
+  /\banimationType\s*(?:=\s*\{[^}>]*?|=\s*|:\s*)(["'`])slide\1/g;
 
 const EXEMPTION = /\/\/[ \t]*sheet-slide-ok:[ \t]*\S/;
 const EXEMPTION_WINDOW_LINES = 5;
 
-/** The helper every platform sheet reads, and the floor of callers it must keep. */
-const HELPER_CALL = /\buseSheetAnimationType\s*\(\s*\)/;
+/** The helper every platform sheet reads, and the floor of callers it must keep. A
+ *  caller ASSIGNS it, so the helper's own declaration is not counted as one. */
+const HELPER_CALL = /=\s*useSheetAnimationType\s*\(\s*\)/;
 const HELPER_CALLERS_FLOOR = 28;
 
 function walk(dir: string, root: string, out: string[]): string[] {
@@ -161,6 +168,18 @@ describe('the detector itself', () => {
       { file: 'components/B.tsx', line: 1 },
       { file: 'components/B.tsx', line: 4 },
       { file: 'components/B.tsx', line: 6 },
+    ]);
+  });
+
+  it('FLAGS a slide literal inside the attribute\'s expression (the PR-07 review)', () => {
+    writeFixture(
+      root,
+      'app/I.tsx',
+      "<Modal animationType={reduced ? 'fade' : 'slide'} />\n<Modal animationType={x ? \"slide\" : \"none\"} />\n",
+    );
+    expect(findSlidingSheets(root)).toEqual([
+      { file: 'app/I.tsx', line: 1 },
+      { file: 'app/I.tsx', line: 2 },
     ]);
   });
 
