@@ -1,7 +1,7 @@
 # Links discovery: a pasted link as v0.1 of video
 
 **Date:** 2026-12-14
-**Mode:** DISCOVERY, interactive with the PM. [CUL-3178](https://linear.app/projectnyx/issue/CUL-3178), project *Links: attach what Culprit can't hold*. Shipped via the PR on `claude/brave-lovelace-7ctn79`.
+**Mode:** DISCOVERY, interactive with the PM. [CUL-3178](https://linear.app/projectnyx/issue/CUL-3178), project *Links: attach what Culprit can't hold*. Shipped via #1762.
 
 ## What the PM asked
 
@@ -17,10 +17,18 @@ Kickoff rulings (asked as four questions): the link is for the owner in the app,
 4. **Spec v1.0 and mock round 2.** Team calls applied (door label, hold-menu line, no play glyph, Paste chip hides once used); five decision briefs written (D-L1 to D-L5); stimulus artifacts fixed; D-L3 and D-L5 drawn side by side. Published: https://claude.ai/artifact/5cd9yVNsy5u4E9JYuX5Dgw
 5. **Run order.** Milestone *1 · Links on incidents (v0.1)*, rows PR-01 to PR-06 ([CUL-3179](https://linear.app/projectnyx/issue/CUL-3179) to [CUL-3184](https://linear.app/projectnyx/issue/CUL-3184)) on the project page in the dispatch format, with Done means and a ship bar. PR-01 waits on D-L4 and D-L5; PR-04 on D-L3 and D-L5.
 
+6. **Round 2 rulings** (PM): D-L1 incidents and food, both the meal record and the library, with the owner panel asked to weigh in; D-L3 (c), no line about who can see a link, plus a prompt pointing the owner at the vet; D-L4 (a) scrub on removal; D-L5 (a) the day added and an optional Rename. The PM also asked for delight, a fast way back to a clip at the vet, a fresh page, and competitive intel.
+7. **Competitive sweep** (`docs/research/2026-12-links-competitive-sweep.md`): no pet app found lets an owner paste a link to a clip. Two found put video behind a paywall. Patterns taken: pin the clip to the event, placeholder first, preview read on the sender's device, a quiet ghost for broken links, a share sheet that picks the destination record.
+8. **Mock round 3** on a fresh page (rounds 1 and 2 left it). The door follows the symptom, not the camera (T-8: cough and sneeze had no door). Food: the meal section, and one link per food on library columns (T-9). Retrieval drawn as options: (A) the visit page, (B) a History filter row, (C) a Clips shelf, with A and B recommended. Four delight moments for the PM's reaction. Nine steals from the sweep.
+9. **Owner panel 2**, pre-registered and pushed before any run. The sheet leaked the walk into the unaided questions; a clean five-run rerun replaced them, and the deviation leads the report. Verified: no rule fired; unaided, 0 of 5 reached for a link on a meal or a food, and 5 of 5 reached for a photo of the bowl; retrieval 5 of 5 on each path. Four team calls applied, among them *Refused* on the meal frame, where the mock had drawn the softening the intake invariant forbids.
+10. **Spec v1.1, Linear.** Four new rows ([CUL-3188](https://linear.app/projectnyx/issue/CUL-3188) to [CUL-3191](https://linear.app/projectnyx/issue/CUL-3191)); the run order is now ten rows; [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186) is down to D-L2 and D-L6.
+
 ## Along the way
 
-- The panel round is the fourth synthetic round; panel 3 (medication, danieljmarkii/project-nyx#1744) creates `docs/panel-ledger.md`, so this round's 14 ledger rows wait in its own doc (§2.3) and [CUL-3185](https://linear.app/projectnyx/issue/CUL-3185) enters them once the ledger lands. Creating the file here would have collided.
+- The panel round is the fourth synthetic round; panel 3 (medication, danieljmarkii/project-nyx#1744) creates `docs/panel-ledger.md`, so this round's 14 ledger rows wait in its own doc (§2.3) and [CUL-3185](https://linear.app/projectnyx/issue/CUL-3185) enters them once the ledger lands. Creating the file here would have collided. Panel 2 adds 7 more.
+- CI's clock test in `components/log/SimpleEventConfirm.test.tsx` failed any run after 9 PM UTC; fixed in this PR.
+- Routed: the shipped intake chips' *Picked* against *Refused* ([CUL-2206](https://linear.app/projectnyx/issue/CUL-2206)), History's "2 not read" ([CUL-1262](https://linear.app/projectnyx/issue/CUL-1262)), and a meal taking no photo, parked as [CUL-3194](https://linear.app/projectnyx/issue/CUL-3194).
 
 ## Open for the PM
 
-Five rulings, filed together as [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186) on the `Waiting on PM` label: D-L1 surfaces, D-L2 where CUL-507 lives, D-L3 who can see a link (privacy), D-L4 scrub a removed link (privacy), D-L5 telling clips apart (better than T-2). R-4 timing stays the PM's later call.
+Two rulings on [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186) (`Waiting on PM`): D-L2, where native video lives (builds nothing), and D-L6, which retrieval surfaces join (A and B recommended; gates two rows). Also a reaction to the four delight moments (taste), and R-4 timing.
