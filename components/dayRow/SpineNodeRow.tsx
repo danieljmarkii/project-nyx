@@ -69,6 +69,7 @@ import { NODE_DOT_SIZE } from '../recap/nodeTints';
 import { ThemedText } from '../ui/ThemedText';
 import { INCOMPLETE_BOWL_TAIL, LAST_RECORDED_BOWL_TAIL, type BowlRowLabel } from '../../lib/mealBowlLabel';
 import { useNodeArrival } from '../motion/arrivalMotion';
+import { useRowArrival, type RowArrival } from '../motion/dayArrivalMotion';
 import { announceQueued, readLandedSpoken, useRowSpeech } from './rowSpeech';
 import { FOLD_LAYOUT, UNFOLD_LAYOUT } from '../motion/foldMotion';
 import { useRunOpen, type RunOpen } from '../motion/runOpenMotion';
@@ -251,6 +252,7 @@ export function SpineEventRow({
   isLast,
   onOpen,
   member = false,
+  arrival = null,
 }: {
   node: SpineEventNode;
   isFirst: boolean;
@@ -259,7 +261,11 @@ export function SpineEventRow({
   onOpen?: (id: string) => void;
   /** An opened run's member (CUL-1733): the difference first. See `MemberLines`. */
   member?: boolean;
+  /** This row is arriving in the day as it mounts (CUL-3161): it lands, its node last,
+   *  under the wash when `wash`. Read once, on mount. Absent, the row is what it was. */
+  arrival?: RowArrival | null;
 }) {
+  const arriving = useRowArrival(arrival);
   const open = () => {
     if (onOpen) onOpen(node.id);
     else router.push({ pathname: '/event/[id]', params: { id: node.id } });
@@ -267,7 +273,7 @@ export function SpineEventRow({
   const read = node.read;
   const chip = chipOf(node);
   const vehicleIntake = node.dose?.vehicleIntake ?? null;
-  return (
+  const row = (
     <Pressable
       onPress={open}
       accessibilityRole="button"
@@ -285,6 +291,7 @@ export function SpineEventRow({
           pressed={pressed}
           member={member}
           mixed={!!node.mix}
+          beadScale={arriving?.bead}
         >
           {member ? (
             <MemberLines node={node} chip={chip} />
@@ -341,6 +348,24 @@ export function SpineEventRow({
         </SpineRowFrame>
       )}
     </Pressable>
+  );
+  if (!arriving) return row;
+  // The arrival's stage: the row lands over the wash, which fades once it has. The wash is
+  // a ground under the row, never a tint on its ink, so no text changes colour.
+  return (
+    <Animated.View
+      style={{ opacity: arriving.opacity, transform: [{ translateY: arriving.shift }] }}
+      testID={`spine-arrival-${node.id}`}
+    >
+      {arrival?.wash && !arrival.reducedMotion ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.arrivalWash, { opacity: arriving.wash }]}
+          testID={`spine-arrival-wash-${node.id}`}
+        />
+      ) : null}
+      {row}
+    </Animated.View>
   );
 }
 
@@ -891,6 +916,13 @@ function RunInPlace({
 }
 
 const styles = StyleSheet.create({
+  // The celebrate wash: the moment-gold's surface (`colorMomentGlowLight`), the arrival
+  // sweep's warm half, under the row at the pressed state's corner.
+  arrivalWash: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: theme.colorMomentGlowLight,
+    borderRadius: theme.radiusSmall,
+  },
   titleLine: {
     flexDirection: 'row',
     alignItems: 'center',

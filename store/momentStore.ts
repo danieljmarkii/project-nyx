@@ -320,6 +320,11 @@ interface MomentState {
   // reversal is never shown before it has happened (CUL-612). `removed` takes over
   // once it has.
   undoing: string | null;
+  // CUL-3161 — a card asked for and not yet revealed (the picker path reveals ~450ms late,
+  // behind its dismissing modal). Set by present() at the call, cleared by its reveal, a
+  // superseding present() or hide(). Home's Today card holds this record out of the day
+  // from the call, so its row never shows before the card and then disappears under it.
+  incoming: MomentPayload | null;
   // CUL-1691 §2.5 — re-arm the "Removed" dwell from the frame the line LANDS. Refused
   // unless this exact card is visible and undone: the store decides from the `removed`
   // fact, never from a flag the caller passes (B-157). Arms through `armHide` directly,
@@ -845,7 +850,7 @@ function present(
     // removal line leaking onto the next log. A card that was undone keeps its
     // payload through the fade, so a second log arriving during that fade would
     // otherwise render its own confirmation under the word "Removed".
-    set({ visible: true, payload, removed: false, undoing: null });
+    set({ visible: true, payload, removed: false, undoing: null, incoming: null });
     // Engines v3 PR-28b — a card revealed carrying a floor line has now said it.
     if (payload.kind === 'named' || payload.kind === 'sheetBeat' || payload.kind === 'meal') recordFloorLineShown(payload.floorLine);
     // A new card is a new undo target, so the previous card's in-flight latch must
@@ -854,8 +859,10 @@ function present(
     undoInFlight = false;
     armHide(set, duration);
   };
-  if (delay > 0) showTimer = setTimeout(reveal, delay);
-  else reveal();
+  if (delay > 0) {
+    set({ incoming: payload });
+    showTimer = setTimeout(reveal, delay);
+  } else reveal();
 }
 
 export const useMomentStore = create<MomentState>((set) => ({
@@ -863,6 +870,7 @@ export const useMomentStore = create<MomentState>((set) => ({
   payload: null,
   removed: false,
   undoing: null,
+  incoming: null,
   showNamed: (payload, opts) =>
     present(set, { kind: 'named', ...payload }, opts, payload.floorLine ? FLOOR_LINE_DWELL_MS : NAMED_DURATION_MS),
   showMeal: (payload, opts) =>
@@ -879,7 +887,8 @@ export const useMomentStore = create<MomentState>((set) => ({
     present(set, { kind: 'sheetBeat', ...payload }, opts, payload.floorLine ? FLOOR_LINE_DWELL_MS : SHEET_BEAT_DWELL_MS),
   hide: () => {
     clearTimers();
-    set({ visible: false });
+    // clearTimers() cancelled any pending reveal, so nothing is incoming any more.
+    set({ visible: false, incoming: null });
   },
   dismissCornerCard: () => {
     const state = useMomentStore.getState();

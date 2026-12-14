@@ -40,6 +40,16 @@ jest.mock('../../../lib/analysis', () => ({
   watchAnalysisRow: jest.fn(() => () => {}),
 }));
 jest.mock('../../../lib/supabase', () => ({ supabase: { from: jest.fn() } }));
+// The moment store is the real one (CUL-3161: the day receives the log); its reversal and its
+// haptics are mocked at the module boundary, as `store/momentStore.test.ts` mocks them.
+jest.mock('../../../lib/undoLog', () => ({ reverseLoggedEvent: jest.fn(async () => {}) }));
+jest.mock('../../../lib/haptics', () => ({
+  commitRoutine: jest.fn(),
+  commitSymptom: jest.fn(),
+  selectChip: jest.fn(),
+  destructiveConfirm: jest.fn(),
+}));
+jest.mock('../../../lib/trialContaminant', () => ({ forgetFlaggedFoodInTrial: jest.fn(async () => {}) }));
 const mockLoad = jest.fn();
 jest.mock('../../../hooks/useEvents', () => ({
   useEvents: () => ({
@@ -91,6 +101,9 @@ import { RUN_OPEN_LAYOUT } from '../../motion/runOpenMotion';
 import { FOLD_MOTION } from '../../motion/foldMotion';
 import { threadDrawTotalMs } from '../../motion/threadMotion';
 import { todayMealNudge } from '../../../lib/lookCard';
+import { useMomentStore } from '../../../store/momentStore';
+import { hasPlayed, resetDayArrivalsForTest } from './dayArrival';
+import { DAY_ARRIVAL_LAYOUT, DAY_ARRIVAL_TOTAL_MS } from '../../motion/dayArrivalMotion';
 
 const at = (h: number, m: number): string => {
   const d = new Date();
@@ -565,5 +578,205 @@ describe('Home\'s first paint and open in place (History v2)', () => {
     expect(announce).toHaveBeenCalledTimes(1);
     expect(announce).toHaveBeenCalledWith(expect.stringMatching(/^Biscuit’s vomit at .+, photo read: Worth a call\.$/), { queue: true });
     announce.mockRestore();
+  });
+});
+
+
+// ── The day receives the log (Delight PR-04, CUL-3161) ─────────────────────────────
+// Driven through the REAL moment store: a log presents its card, the card leaves, the day
+// receives the row. Done when: plays once per logged event, only for this device's commit;
+// never replays; Undo reverses it; symptom rows carry no wash; Reduce Motion crossfades; a
+// backdated log opens at its own position.
+describe('the day receives the log (CUL-3161)', () => {
+  const BASE = [row('c1', 'cough', 8, 0), row('v1', 'vomit', 10, 58)];
+  const MEAL_CARD = {
+    petId: 'p1', foodType: 'meal' as const, foodBrand: 'Acme', foodProductName: 'Turkey', intakeRating: null,
+  };
+  const NAMED_RECORD = { kind: 'event', typeLabel: 'Cough', confidence: 'witnessed', earliest: null, latest: null } as const;
+  let configureNext: jest.SpyInstance;
+
+  beforeEach(() => {
+    resetDayArrivalsForTest();
+    act(() => {
+      useMomentStore.getState().hide();
+      useMomentStore.setState({ payload: null, removed: false, incoming: null });
+      useReducedMotionStore.setState({ reduceMotion: false, gateOpen: true });
+    });
+    configureNext = jest.spyOn(LayoutAnimation, 'configureNext').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    configureNext.mockRestore();
+    act(() => {
+      useMomentStore.getState().hide();
+      useReducedMotionStore.setState({ reduceMotion: null, gateOpen: false });
+    });
+  });
+
+  const ready = (events: unknown[]) =>
+    act(() => {
+      useEventStore.setState({ todayRead: { petId: 'p1', state: 'ready' }, todayEvents: events as never });
+    });
+  /** The log path: the optimistic prepend, then the card (the picker's late reveal). */
+  const logMeal = (id: string, h: number, m: number) =>
+    act(() => {
+      useEventStore.getState().prependEvent(row(id, 'meal', h, m, { food_brand: 'Acme', food_product_name: 'Turkey', food_type: 'meal' }) as never);
+      useMomentStore.getState().showMeal({ ...MEAL_CARD, eventId: id, occurredAt: at(h, m) }, { delayMs: 450 });
+    });
+  const logSymptom = (id: string, type: string, h: number, m: number, tone: 'calm' | 'celebrate' = 'calm') =>
+    act(() => {
+      useEventStore.getState().prependEvent(row(id, type, h, m) as never);
+      useMomentStore.getState().showNamed({ tone, eventId: id, petId: 'p1', occurredAt: at(h, m), record: NAMED_RECORD });
+    });
+  const cardLeaves = () =>
+    act(() => {
+      useMomentStore.getState().hide();
+    });
+  const countText = (t: ReturnType<typeof render>) => {
+    const line = t.getByTestId('today-count-line');
+    if (line.props.accessibilityLabel) return line.props.accessibilityLabel as string;
+    return (line.props.children as unknown[]).flat(Infinity).map((c) => (typeof c === 'object' && c && 'props' in (c as object) ? (c as { props: { children: unknown } }).props.children : c)).join('');
+  };
+  const arrivalCalls = () => configureNext.mock.calls.filter(([c]) => c === DAY_ARRIVAL_LAYOUT);
+
+  it('holds the log while its card is up (from the call, before the late reveal), then receives it once the card leaves', async () => {
+    ready(BASE);
+    const t = render(<TodayCard />);
+    await waitFor(() => expect(t.getByTestId('spine-node-v1')).toBeTruthy());
+    logMeal('n1', 12, 5);
+    // Asked for, not yet revealed: already held.
+    expect(useMomentStore.getState().visible).toBe(false);
+    expect(t.queryByTestId('spine-node-n1')).toBeNull();
+    expect(countText(t)).toBe('2 logged · 1 vomit · 1 cough');
+    await act(() => new Promise((r) => setTimeout(r, 500)));
+    expect(useMomentStore.getState().visible).toBe(true);
+    expect(t.queryByTestId('spine-node-n1')).toBeNull();
+    expect(arrivalCalls()).toHaveLength(0);
+
+    cardLeaves();
+    // One configured commit puts the row in: the day moves on the fold's settle.
+    expect(arrivalCalls()).toHaveLength(1);
+    expect(t.getByTestId('spine-node-n1')).toBeTruthy();
+    expect(t.getByTestId('spine-arrival-n1')).toBeTruthy();
+    // A meal the owner saw eaten celebrates: the wash, and the node landing last.
+    expect(t.getByTestId('spine-arrival-wash-n1')).toBeTruthy();
+    expect(t.getByTestId('spine-dot-arriving')).toBeTruthy();
+    // The count rolls from the old number to the record's.
+    expect(t.getByTestId('today-count-roll-from')).toBeTruthy();
+    expect(countText(t)).toBe('3 logged · 1 vomit · 1 cough · 1 meal');
+  });
+
+  it('a played id never replays: not on a refresh, not on a return to Home, not when its card is shown again', async () => {
+    ready(BASE);
+    const t = render(<TodayCard />);
+    await waitFor(() => expect(t.getByTestId('spine-node-v1')).toBeTruthy());
+    logMeal('n1', 12, 5);
+    cardLeaves();
+    expect(t.getByTestId('spine-arrival-n1')).toBeTruthy();
+    expect(hasPlayed('n1')).toBe(true);
+    // A refresh (the store re-read) and a sync tick: the same row, no second arrival commit.
+    ready([...useEventStore.getState().todayEvents]);
+    expect(arrivalCalls()).toHaveLength(1);
+    await act(() => new Promise((r) => setTimeout(r, DAY_ARRIVAL_TOTAL_MS + 50)));
+    expect(t.queryByTestId('today-count-roll-from')).toBeNull();
+    // A return to Home (a fresh mount): the row is drawn plainly.
+    t.unmount();
+    const again = render(<TodayCard />);
+    await waitFor(() => expect(again.getByTestId('spine-node-n1')).toBeTruthy());
+    expect(again.queryByTestId('spine-arrival-n1')).toBeNull();
+    // The same id's card up again (a re-presentation) holds nothing and plays nothing.
+    act(() => {
+      useMomentStore.getState().showMeal({ ...MEAL_CARD, eventId: 'n1', occurredAt: at(12, 5) });
+    });
+    expect(again.getByTestId('spine-node-n1')).toBeTruthy();
+    cardLeaves();
+    expect(again.queryByTestId('spine-arrival-n1')).toBeNull();
+    expect(arrivalCalls()).toHaveLength(1);
+  });
+
+  it('Undo reverses it: an undone log never arrives and the count never moves', async () => {
+    ready(BASE);
+    const t = render(<TodayCard />);
+    await waitFor(() => expect(t.getByTestId('spine-node-v1')).toBeTruthy());
+    logSymptom('c5', 'cough', 12, 30);
+    expect(t.queryByTestId('spine-node-c5')).toBeNull();
+    await act(async () => {
+      expect(await useMomentStore.getState().undo('c5')).toBe('removed');
+    });
+    cardLeaves();
+    expect(t.queryByTestId('spine-node-c5')).toBeNull();
+    expect(t.queryByTestId('spine-arrival-c5')).toBeNull();
+    expect(t.queryByTestId('today-count-roll-from')).toBeNull();
+    expect(countText(t)).toBe('2 logged · 1 vomit · 1 cough');
+    expect(arrivalCalls()).toHaveLength(0);
+    // Spent: it can never arrive later.
+    expect(hasPlayed('c5')).toBe(true);
+  });
+
+  it('a symptom lands plainly: no wash, even handed a celebrate tone', async () => {
+    ready(BASE);
+    const t = render(<TodayCard />);
+    await waitFor(() => expect(t.getByTestId('spine-node-v1')).toBeTruthy());
+    logSymptom('v5', 'vomit', 12, 30);
+    cardLeaves();
+    expect(t.getByTestId('spine-arrival-v5')).toBeTruthy();
+    expect(t.queryByTestId('spine-arrival-wash-v5')).toBeNull();
+    logSymptom('c6', 'cough', 13, 0, 'celebrate');
+    cardLeaves();
+    expect(t.getByTestId('spine-arrival-c6')).toBeTruthy();
+    expect(t.queryByTestId('spine-arrival-wash-c6')).toBeNull();
+  });
+
+  it('a backdated log opens at its own time, between the rows around it', async () => {
+    ready(BASE);
+    const t = render(<TodayCard />);
+    await waitFor(() => expect(t.getByTestId('spine-node-v1')).toBeTruthy());
+    logSymptom('c9', 'cough', 9, 30);
+    cardLeaves();
+    expect(t.getByTestId('spine-arrival-c9')).toBeTruthy();
+    const order = t.getAllByTestId(/^home-spine-row-/).map((n) => String(n.props.testID).replace('home-spine-row-', ''));
+    const i = order.indexOf('c9');
+    expect(i).toBeGreaterThan(0);
+    expect(i).toBeLessThan(order.length - 1);
+    expect([order[i - 1], order[i + 1]].sort()).toEqual(['c1', 'v1']);
+  });
+
+  it('Reduce Motion: nothing moves (no configured commit, no wash), the row and the count crossfade in place', async () => {
+    act(() => {
+      useReducedMotionStore.setState({ reduceMotion: true, gateOpen: true });
+    });
+    ready(BASE);
+    const t = render(<TodayCard />);
+    await waitFor(() => expect(t.getByTestId('spine-node-v1')).toBeTruthy());
+    logMeal('n1', 12, 5);
+    cardLeaves();
+    expect(arrivalCalls()).toHaveLength(0);
+    expect(t.getByTestId('spine-arrival-n1')).toBeTruthy();
+    expect(t.queryByTestId('spine-arrival-wash-n1')).toBeNull();
+    // The roll's crossfade: the new number fades, it does not travel.
+    const to = StyleSheet.flatten(t.getByTestId('today-count-roll-to').props.style);
+    expect(to.transform).toBeUndefined();
+    expect(countText(t)).toBe('3 logged · 1 vomit · 1 cough · 1 meal');
+  });
+
+  it('only this device\'s commits: a row that arrives by sync draws plainly', async () => {
+    ready(BASE);
+    const t = render(<TodayCard />);
+    await waitFor(() => expect(t.getByTestId('spine-node-v1')).toBeTruthy());
+    ready([...BASE, row('s1', 'cough', 13, 0)]);
+    await waitFor(() => expect(t.getByTestId('spine-node-s1')).toBeTruthy());
+    expect(t.queryByTestId('spine-arrival-s1')).toBeNull();
+    expect(arrivalCalls()).toHaveLength(0);
+  });
+
+  it('the day\'s first log is never held: the quiet line never sits under a card naming the log', async () => {
+    ready([]);
+    const t = render(<TodayCard />);
+    await waitFor(() => expect(t.getByTestId('today-empty')).toBeTruthy());
+    logMeal('n1', 12, 5);
+    await waitFor(() => expect(t.getByTestId('spine-node-n1')).toBeTruthy());
+    expect(t.queryByTestId('today-empty')).toBeNull();
+    cardLeaves();
+    expect(t.queryByTestId('spine-arrival-n1')).toBeNull();
+    expect(arrivalCalls()).toHaveLength(0);
   });
 });

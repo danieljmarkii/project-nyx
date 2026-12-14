@@ -1726,3 +1726,44 @@ describe('PR 3 (CUL-1691): the dose tone, the settled flag, the dim', () => {
     expect(isNamedDimUp(useMomentStore.getState())).toBe(false);
   });
 });
+
+// CUL-3161 — Home's Today card holds a logged event out of the day from the moment its card
+// is ASKED for, so the picker path's late reveal never shows the row first and then hides it.
+describe('incoming: a card asked for and not yet revealed', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    useMomentStore.getState().hide();
+    useMomentStore.setState({ payload: null, removed: false });
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('names the payload from the call until its reveal, then clears', () => {
+    useMomentStore.getState().showMeal(mealPayload({ eventId: 'late' }), { delayMs: 450 });
+    expect(useMomentStore.getState().incoming?.eventId).toBe('late');
+    expect(useMomentStore.getState().visible).toBe(false);
+    jest.advanceTimersByTime(450);
+    expect(useMomentStore.getState().incoming).toBeNull();
+    expect(useMomentStore.getState().payload?.eventId).toBe('late');
+  });
+
+  it('an immediate card is never incoming', () => {
+    useMomentStore.getState().showNamed(namedPayload({ eventId: 'now' }));
+    expect(useMomentStore.getState().incoming).toBeNull();
+  });
+
+  it('hide() cancels the pending reveal and clears it', () => {
+    useMomentStore.getState().showMeal(mealPayload({ eventId: 'late' }), { delayMs: 450 });
+    useMomentStore.getState().hide();
+    expect(useMomentStore.getState().incoming).toBeNull();
+    jest.advanceTimersByTime(450);
+    expect(useMomentStore.getState().visible).toBe(false);
+  });
+
+  it('a superseding call replaces it; an immediate one clears it', () => {
+    useMomentStore.getState().showMeal(mealPayload({ eventId: 'a' }), { delayMs: 450 });
+    useMomentStore.getState().showMeal(mealPayload({ eventId: 'b' }), { delayMs: 450 });
+    expect(useMomentStore.getState().incoming?.eventId).toBe('b');
+    useMomentStore.getState().showNamed(namedPayload({ eventId: 'c' }));
+    expect(useMomentStore.getState().incoming).toBeNull();
+  });
+});

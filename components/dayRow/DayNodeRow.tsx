@@ -7,6 +7,7 @@
 // History day card): it is per node id, device-local and per mount, never the record's
 // (the fold's rule for what a disclosure is), so it is handed in, never held here.
 import type { DayNode } from '../../lib/dayNodes';
+import type { RowArrival } from '../motion/dayArrivalMotion';
 import { SpineCompactRow, SpineEventRow } from './SpineNodeRow';
 
 export interface DayNodeRowProps {
@@ -22,9 +23,12 @@ export interface DayNodeRowProps {
   /** A run opens on the shared open-in-place choreography (History v2, HV-10): History's day
    *  cards, and Home's spine. Off, the run opens at once. */
   openInPlace?: boolean;
+  /** This single event is arriving in the day (CUL-3161). A run takes no arrival: a meal
+   *  that joins one rolls the count, and no row of its own opens. */
+  arrival?: RowArrival | null;
 }
 
-export function DayNodeRow({ node, isFirst, isLast, expanded, onToggle, onOpen, openInPlace = false }: DayNodeRowProps) {
+export function DayNodeRow({ node, isFirst, isLast, expanded, onToggle, onOpen, openInPlace = false, arrival = null }: DayNodeRowProps) {
   return node.kind === 'compact' ? (
     <SpineCompactRow
       node={node}
@@ -36,6 +40,6 @@ export function DayNodeRow({ node, isFirst, isLast, expanded, onToggle, onOpen, 
       openInPlace={openInPlace}
     />
   ) : (
-    <SpineEventRow node={node} isFirst={isFirst} isLast={isLast} onOpen={onOpen} />
+    <SpineEventRow node={node} isFirst={isFirst} isLast={isLast} onOpen={onOpen} arrival={arrival} />
   );
 }
