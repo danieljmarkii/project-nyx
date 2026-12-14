@@ -1,5 +1,5 @@
 import { render, fireEvent, act } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, processColor } from 'react-native';
 import { NyxTabBar, PET_ROUTE_NAME, TAB_HEIGHT, type TabBarProps } from './NyxTabBar';
 import { usePetStore } from '../../store/petStore';
 import { colorRoles, theme } from '../../constants/theme';
@@ -69,7 +69,10 @@ function pathData(tree: any): string[] {
 }
 
 const HOUSE_PATH = 'M4 11 12 4l8 7v9h-5v-5h-6v5H4z';
-const CLOCK_HAND_PATH = 'M12 8v4l2.5 2';
+// The clock's hands, two paths since CUL-2254 so the minute hand can turn alone (the
+// split the motion mock draws; round caps at the centre cover what the join did).
+const MINUTE_HAND_PATH = 'M12 8v4';
+const HOUR_HAND_PATH = 'M12 12l2.5 2';
 // The corrected bowl (see navGlyphs.tsx): the mock's own base line sat inside the
 // bowl's interior at render size, so the shape is re-centred and the line moved clear.
 const BOWL_PATH = 'M4 7.5h16a8 8 0 0 1-16 0Z';
@@ -131,33 +134,43 @@ describe('the three house-line glyphs', () => {
     const { toJSON } = render(<NyxTabBar {...makeProps()} />);
     const drawn = pathData(toJSON());
     expect(drawn).toContain(HOUSE_PATH);
-    expect(drawn).toContain(CLOCK_HAND_PATH);
+    expect(drawn).toContain(MINUTE_HAND_PATH);
+    expect(drawn).toContain(HOUR_HAND_PATH);
     expect(drawn).toContain(BOWL_PATH);
     // The base line must clear the bowl's body (which descends to y=15.5), or it
     // renders as a fill level rather than a base — the mock's own drawing bug.
     expect(drawn).toContain(BOWL_BASE_PATH);
     // The clock's face is a circle, not a path — asserted separately so a swap to
     // a path-drawn ring is a visible test change rather than a silent redraw.
-    expect(collect(toJSON(), 'RNSVGCircle').length).toBe(1);
+    // (The pet's ring is the other circle, unpainted while its tab is not focused.)
+    expect(collect(toJSON(), 'RNSVGCircle').length).toBe(2);
   });
 
   it('draws no glyph for the pet tab — the pet is the glyph', () => {
-    // Three tabs carry a glyph; the fourth carries the avatar. Four SVGs would mean
-    // the bar had grown a paw again (round 1's option B, which D1 did not ship).
-    const { toJSON } = render(<NyxTabBar {...makeProps()} />);
-    expect(collect(toJSON(), 'RNSVGSvgView').length).toBe(3);
+    // Three tabs carry a glyph; the fourth carries the avatar. A path under the pet tab
+    // would mean the bar had grown a paw again (round 1's option B, which D1 did not ship).
+    const view = render(<NyxTabBar {...makeProps(3)} />);
+    const petTab = view.getByLabelText('Biscuit — pet profile');
+    expect(collect(petTab, 'RNSVGPath')).toHaveLength(0);
+    // Its one drawing is the ring: a circle.
+    expect(collect(petTab, 'RNSVGCircle')).toHaveLength(1);
+    expect(collect(view.getByLabelText('Home'), 'RNSVGPath')).toHaveLength(1);
   });
 
   it('tints the focused glyph differently from the unfocused ones', () => {
     // The stroke is set once on the <Svg> (the house line's single point of
     // control), so it is read there rather than off each path. The exact colour
     // packing is react-native-svg's business; the distinction is ours.
-    const { toJSON } = render(<NyxTabBar {...makeProps(0)} />);
-    const strokes = collect(toJSON(), 'RNSVGSvgView').map((n) => JSON.stringify(n.props?.stroke));
-    expect(strokes.length).toBe(3);
-    // Home focused, History + Foods not: two distinct tints, one of them used once.
-    expect(new Set(strokes).size).toBe(2);
-    expect(strokes.filter((s) => s === strokes[0]).length).toBe(1);
+    // Each layer of a glyph carries its tab's tint, so a tab's layers agree.
+    const view = render(<NyxTabBar {...makeProps(0)} />);
+    const tintOf = (label: string) => {
+      const strokes = collect(view.getByLabelText(label), 'RNSVGSvgView').map((n) => JSON.stringify(n.props?.stroke));
+      expect(new Set(strokes).size).toBe(1);
+      return strokes[0];
+    };
+    // Home focused, History + Foods not: two distinct tints.
+    expect(tintOf('History')).toBe(tintOf('Foods'));
+    expect(tintOf('Home')).not.toBe(tintOf('History'));
   });
 });
 
@@ -308,24 +321,41 @@ describe('accessibility', () => {
 });
 
 describe('the active state draws without moving anything', () => {
-  const ringStyles = (tree: any) =>
-    collect(tree, 'View')
-      .map((n) => (Array.isArray(n.props?.style) ? Object.assign({}, ...n.props.style.filter(Boolean)) : n.props?.style))
-      .filter((s) => s && s.borderWidth === 2 && s.borderRadius === theme.radiusFull);
+  // The ring is an SVG stroke since CUL-2254 (so it can draw itself in). At rest it is
+  // the band the border painted: a 26pt box, radius 12, 2 wide (11 to 13), fully drawn.
+  const ringOf = (view: ReturnType<typeof render>) =>
+    view.queryByTestId('nyx-tab-ring', { includeHiddenElements: true });
+  const avatarBox = (view: ReturnType<typeof render>) =>
+    collect(view.getByLabelText('Biscuit — pet profile'), 'View')
+      .map((n) => StyleSheet.flatten(n.props?.style))
+      .filter((s) => s && s.width === 26 && s.height === 26);
 
-  it('rings the avatar in the selected edge when the pet tab is focused', () => {
-    const focused = render(<NyxTabBar {...makeProps(3)} />).toJSON();
-    expect(ringStyles(focused).map((s) => s.borderColor)).toEqual([colorRoles.selected.edge]);
+  it('rings the avatar in the selected edge, fully drawn, when the pet tab is focused', () => {
+    const view = render(<NyxTabBar {...makeProps(3)} />);
+    const ring = ringOf(view);
+    expect(ring).not.toBeNull();
+    const [circle] = collect(view.getByLabelText('Biscuit — pet profile'), 'RNSVGCircle');
+    expect(circle.props.r).toBe(12);
+    expect(circle.props.strokeWidth).toBe(2);
+    const length = 2 * Math.PI * 12;
+    expect(circle.props.strokeDasharray).toEqual([length, length]);
+    // At rest the whole ring is drawn: no offset left to travel.
+    // react-native-svg writes a zero offset as null (no offset): the same full ring.
+    expect(circle.props.strokeDashoffset ?? 0).toBe(0);
+    expect(circle.props.stroke).toEqual({ type: 0, payload: processColor(colorRoles.selected.edge) });
   });
 
-  it('keeps the ring box laid out (transparent) when it is not', () => {
-    // The no-shift rule: an absent border would resize the avatar's box, so the
-    // whole bar would twitch on navigation.
-    const blurred = render(<NyxTabBar {...makeProps(0)} />).toJSON();
-    const rings = ringStyles(blurred);
-    expect(rings.length).toBe(1);
-    expect(rings[0].borderColor).toBe('transparent');
-    expect(rings[0].width).toBe(ringStyles(render(<NyxTabBar {...makeProps(3)} />).toJSON())[0].width);
+  it('paints no ring when the pet tab is not focused, and keeps the ring box laid out', () => {
+    // The no-shift rule: the avatar's box is the slot in both states, so the whole bar
+    // cannot twitch on navigation. The ring stays mounted (so a tap's draw always starts
+    // at twelve o'clock, however late focus lands) and is not painted.
+    const blurred = render(<NyxTabBar {...makeProps(0)} />);
+    const [circle] = collect(blurred.getByLabelText('Biscuit — pet profile'), 'RNSVGCircle');
+    expect(circle.props.strokeOpacity).toBe(0);
+    const focused = render(<NyxTabBar {...makeProps(3)} />);
+    expect(collect(focused.getByLabelText('Biscuit — pet profile'), 'RNSVGCircle')[0].props.strokeOpacity).toBe(1);
+    expect(avatarBox(blurred)).toHaveLength(1);
+    expect(avatarBox(render(<NyxTabBar {...makeProps(3)} />))).toHaveLength(1);
   });
 
   it('lays out a clear dot slot on every tab, so focus never changes a tab’s height', () => {
@@ -635,5 +665,88 @@ describe('the dot travels (CUL-2253)', () => {
       const src: string = fs.readFileSync(path.join(__dirname, rel), 'utf8');
       expect(src).not.toMatch(/(from|require\()\s*['"][^'"]*(lib\/haptics|expo-haptics)['"]/);
     }
+  });
+});
+
+// CUL-2254 — each glyph answers the tap. The gesture's rules are pinned in
+// components/motion/tabMotion.test.ts; this suite pins that the bar wires them: the tap
+// that changes the tab plays its tab's gesture, and nothing else does.
+describe('each glyph answers the tap (CUL-2254)', () => {
+  const { Animated } = require('react-native');
+  const { useReducedMotionStore } = require('../../store/reducedMotionStore');
+  let timing: jest.SpyInstance;
+  let spring: jest.SpyInstance;
+  const fake = () => ({ start: jest.fn(), stop: jest.fn() });
+  beforeEach(() => {
+    useReducedMotionStore.setState({ reduceMotion: false });
+    timing = jest.spyOn(Animated, 'timing').mockImplementation(fake);
+    spring = jest.spyOn(Animated, 'spring').mockImplementation(fake);
+  });
+  afterEach(() => {
+    timing.mockRestore();
+    spring.mockRestore();
+    useReducedMotionStore.setState({ reduceMotion: null });
+  });
+  const springsBesidesTheDot = () => spring.mock.calls.length - 1;
+
+  it('a tap on Foods sets the bowl down: timed beats on the native driver', () => {
+    const { getByLabelText } = render(<NyxTabBar {...makeProps(0)} />);
+    fireEvent.press(getByLabelText('Foods'));
+    expect(timing).toHaveBeenCalled();
+    timing.mock.calls.forEach((c) => expect(c[1].useNativeDriver).toBe(true));
+  });
+
+  it('a tap on History turns the minute hand on its own spring', () => {
+    const { getByLabelText } = render(<NyxTabBar {...makeProps(0)} />);
+    fireEvent.press(getByLabelText('History'));
+    expect(springsBesidesTheDot()).toBe(1);
+    expect(spring.mock.calls.some((c) => c[1].toValue === -360)).toBe(true);
+  });
+
+  it('a tap on the pet draws the ring in on the JS driver', () => {
+    const { getByLabelText } = render(<NyxTabBar {...makeProps(0)} />);
+    fireEvent.press(getByLabelText('Biscuit — pet profile'));
+    expect(timing.mock.calls.some((c) => c[1].duration === 380 && c[1].useNativeDriver === false)).toBe(true);
+  });
+
+  it('a second tap on the tab you are on plays nothing', () => {
+    const { getByLabelText } = render(<NyxTabBar {...makeProps(2)} />);
+    fireEvent.press(getByLabelText('Foods'));
+    expect(timing).not.toHaveBeenCalled();
+    expect(spring).not.toHaveBeenCalled();
+  });
+
+  it('a prevented tap plays nothing', () => {
+    const props = makeProps(0);
+    props.emitter.emit.mockReturnValue({ defaultPrevented: true });
+    const { getByLabelText } = render(<NyxTabBar {...props} />);
+    fireEvent.press(getByLabelText('History'));
+    expect(timing).not.toHaveBeenCalled();
+    expect(spring).not.toHaveBeenCalled();
+  });
+
+  it('a deep link into a tab plays nothing, and the ring it lands on is drawn whole', () => {
+    const view = render(<NyxTabBar {...makeProps(0)} />);
+    view.rerender(<NyxTabBar {...makeProps(3)} />);
+    expect(timing).not.toHaveBeenCalled();
+    expect(spring).not.toHaveBeenCalled();
+    const [circle] = collect(view.getByLabelText('Biscuit — pet profile'), 'RNSVGCircle');
+    expect(circle.props.strokeDashoffset ?? 0).toBe(0);
+  });
+
+  it('a pet switch plays nothing: the ring does not redraw', () => {
+    render(<NyxTabBar {...makeProps(3)} />);
+    act(() => setActivePet(makePet({ id: 'pet-2', name: 'Schrodingers Cat' })));
+    expect(timing).not.toHaveBeenCalled();
+    expect(spring).not.toHaveBeenCalled();
+  });
+
+  it('Reduce Motion: a tap plays nothing', () => {
+    useReducedMotionStore.setState({ reduceMotion: true });
+    const { getByLabelText } = render(<NyxTabBar {...makeProps(0)} />);
+    fireEvent.press(getByLabelText('Foods'));
+    fireEvent.press(getByLabelText('History'));
+    expect(timing).not.toHaveBeenCalled();
+    expect(spring).not.toHaveBeenCalled();
   });
 });

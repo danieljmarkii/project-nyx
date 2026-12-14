@@ -421,3 +421,17 @@ describe('useRunOpen — Reduce Motion, blur, re-key, reset', () => {
     expect(LayoutAnimation.configureNext).not.toHaveBeenCalled();
   });
 });
+
+// Named once (CUL-2254, along the way): the box's wait is the line's grow, and a meal's
+// landing is the house's fast beat. The mock's numbers are unchanged: 80 and 150.
+describe('the run open beats keep the mock’s numbers, named once', () => {
+  it('the box waits exactly the line’s grow, 80ms', () => {
+    expect(RUN_MOTION.leadMs).toBe(80);
+    expect(RUN_MOTION.boxDelayMs).toBe(RUN_MOTION.leadMs);
+  });
+
+  it('a meal lands on the fast beat, 150ms', () => {
+    expect(RUN_MOTION.landMs).toBe(150);
+    expect(RUN_MOTION.landMs).toBe(theme.durationFast);
+  });
+});

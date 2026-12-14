@@ -57,17 +57,21 @@ import { theme } from '../../constants/theme';
 import { OpenInPlaceReset } from './openInPlaceMotion';
 
 /** The beats, in ms and pt: §03 of the mock, verbatim ("the convening's seats"). */
+// The line's grow, which the box waits out: one beat named once, so the box's wait cannot
+// drift from the line it waits for.
+const LINE_LEAD_MS = 80;
+
 export const RUN_MOTION = {
   /** Open and close: the chevron's 180° turn, ease out. */
   chevronMs: 200,
   /** Open: the line grows out of the bead, LINEARLY, so its tip never stalls ahead of the box. */
-  leadMs: 80,
+  leadMs: LINE_LEAD_MS,
   /** Open: the box waits for the line (the layout config's own `delay`, never a JS timer)... */
-  boxDelayMs: 80,
+  boxDelayMs: LINE_LEAD_MS,
   /** ...then opens from 0 on an ease out. */
   boxMs: 240,
   /** Each meal's landing: opacity 0 → 1 and a 4pt drift. */
-  landMs: 150,
+  landMs: theme.durationFast,
   landDriftPt: 4,
   /** A meal lands as the edge reaches this far into it, so its words are never clipped mid-fade. */
   landAheadPt: 8,

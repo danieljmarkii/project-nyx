@@ -1,5 +1,8 @@
+import { type ComponentType, useMemo } from 'react';
+import { Animated, StyleSheet, View } from 'react-native';
 import { Circle, Path } from 'react-native-svg';
 import { GlyphSvg, type GlyphProps } from '../glyphs/GlyphSvg';
+import { GLYPH_UNITS, TAB_GESTURE, type TabGestureValues } from '../motion/tabMotion';
 
 // The tab-bar glyph family (CUL-599 / spec §1 DP-1). Three marks, drawn on the same
 // house line as the event family (components/event/eventGlyphs.tsx) through the
@@ -12,24 +15,76 @@ import { GlyphSvg, type GlyphProps } from '../glyphs/GlyphSvg';
 //
 // There is no Pet glyph: D1 ruled the Pet tab IS the pet (PetAvatar + the pet's
 // name), so round 1's fourth glyph — the option-B paw — was never built.
+//
+// THE LAYERS (CUL-2254). Each glyph answers a tap that chooses its tab
+// (`components/motion/tabMotion.ts`), so a part that moves alone is drawn in its own
+// `GlyphSvg`, stacked exactly over the rest in the same box: the clock's minute hand
+// over its face and hour hand, the bowl over its mat. Same viewBox, same size, same
+// line, so at rest the stack is the one drawing it was. The clock's single hand path
+// became two (`M12 8v4` and `M12 12l2.5 2`, the split the motion mock draws): round
+// caps meeting at the centre cover what the round join covered. Without `motion` a
+// glyph is one `GlyphSvg`, as it always was.
+
+/** A tab glyph: the icon-kit trio, plus the tab bar's gesture values when it moves. */
+export type NavGlyphProps = GlyphProps & { motion?: TabGestureValues };
+export type NavGlyph = ComponentType<NavGlyphProps>;
+
+/** One viewBox unit in points at this size. */
+const unitPt = (size: number | undefined) => (size ?? GLYPH_UNITS) / GLYPH_UNITS;
+const boxOf = (size: number | undefined) => {
+  const side = size ?? GLYPH_UNITS;
+  return { width: side, height: side };
+};
 
 // Home — the house. Pitched roof, flat eaves, a door.
-export function HomeGlyph(props: GlyphProps) {
-  return (
+// It settles about its base (the motion's `houseOrigin`).
+export function HomeGlyph({ motion, ...props }: NavGlyphProps) {
+  const house = (
     <GlyphSvg {...props}>
       <Path d="M4 11 12 4l8 7v9h-5v-5h-6v5H4z" />
     </GlyphSvg>
+  );
+  if (!motion) return house;
+  return (
+    <Animated.View
+      style={[
+        boxOf(props.size),
+        styles.house,
+        { transform: [{ scaleX: motion.houseX }, { scaleY: motion.houseY }] },
+      ]}
+    >
+      {house}
+    </Animated.View>
   );
 }
 
 // History — the clock. The record read backwards in time; pairs with the History
 // tab's own time-ordered list.
-export function HistoryGlyph(props: GlyphProps) {
+// The minute hand runs back an hour about the centre; the face and the hour hand hold.
+export function HistoryGlyph({ motion, ...props }: NavGlyphProps) {
+  const face = <Circle cx={12} cy={12} r={8} />;
+  const minuteHand = <Path d="M12 8v4" />;
+  const hourHand = <Path d="M12 12l2.5 2" />;
+  if (!motion) {
+    return (
+      <GlyphSvg {...props}>
+        {face}
+        {minuteHand}
+        {hourHand}
+      </GlyphSvg>
+    );
+  }
+  const rotate = motion.minuteDeg.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '1deg'] });
   return (
-    <GlyphSvg {...props}>
-      <Circle cx={12} cy={12} r={8} />
-      <Path d="M12 8v4l2.5 2" />
-    </GlyphSvg>
+    <View style={boxOf(props.size)}>
+      <GlyphSvg {...props}>
+        {face}
+        {hourHand}
+      </GlyphSvg>
+      <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ rotate }] }]}>
+        <GlyphSvg {...props}>{minuteHand}</GlyphSvg>
+      </Animated.View>
+    </View>
   );
 }
 
@@ -47,11 +102,36 @@ export function HistoryGlyph(props: GlyphProps) {
 // families diverging on the same mark is exactly what the shared wrapper prevents.
 // A build draft the Designer confirms at 22pt on device, the standing the
 // loose-stool ripple already ships under (B-745).
-export function FoodsGlyph(props: GlyphProps) {
+//
+// It is set down: the bowl lifts and lands, and the mat spreads about its own line as it
+// does (the motion's `matOrigin`).
+export function FoodsGlyph({ motion, ...props }: NavGlyphProps) {
+  const bowl = <Path d="M4 7.5h16a8 8 0 0 1-16 0Z" />;
+  const mat = <Path d="M8.5 17.5h7" />;
+  const bowlUnits = motion?.bowlUnits;
+  const unit = unitPt(props.size);
+  const lift = useMemo(() => (bowlUnits ? Animated.multiply(bowlUnits, unit) : null), [bowlUnits, unit]);
+  if (!motion || !lift) {
+    return (
+      <GlyphSvg {...props}>
+        {bowl}
+        {mat}
+      </GlyphSvg>
+    );
+  }
   return (
-    <GlyphSvg {...props}>
-      <Path d="M4 7.5h16a8 8 0 0 1-16 0Z" />
-      <Path d="M8.5 17.5h7" />
-    </GlyphSvg>
+    <View style={boxOf(props.size)}>
+      <Animated.View style={[StyleSheet.absoluteFill, styles.mat, { transform: [{ scaleX: motion.matX }] }]}>
+        <GlyphSvg {...props}>{mat}</GlyphSvg>
+      </Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateY: lift }] }]}>
+        <GlyphSvg {...props}>{bowl}</GlyphSvg>
+      </Animated.View>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  house: { transformOrigin: TAB_GESTURE.houseOrigin },
+  mat: { transformOrigin: TAB_GESTURE.matOrigin },
+});
