@@ -1,6 +1,7 @@
 # Links discovery: a pasted link as v0.1 of video
 
 **Date:** 2026-12-14
+**One thing:** P4 L1 — A v0.1 is a probe: name now the number that would tell you owners want native video · check: pending
 **Mode:** DISCOVERY, interactive with the PM. [CUL-3178](https://linear.app/projectnyx/issue/CUL-3178), project *Links: attach what Culprit can't hold*. Shipped via #1762.
 
 ## What the PM asked
@@ -23,6 +24,7 @@ Kickoff rulings (asked as four questions): the link is for the owner in the app,
 10. **Spec v1.1, Linear.** Four new rows ([CUL-3188](https://linear.app/projectnyx/issue/CUL-3188) to [CUL-3191](https://linear.app/projectnyx/issue/CUL-3191)); the run order is now ten rows; [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186) is down to D-L2 and D-L6.
 11. **The last rulings** (PM): D-L2 (a), so [CUL-507](https://linear.app/projectnyx/issue/CUL-507) moved into the project's *Later · native video* milestone, as Backlog; D-L6, A and B, which unblocked [CUL-3190](https://linear.app/projectnyx/issue/CUL-3190) and [CUL-3191](https://linear.app/projectnyx/issue/CUL-3191) and took the Clips shelf off the mock. Spec v1.2. [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186) closed.
 12. **Delight ruled in** (PM): the return chip, the develop and the tick ride PR-04; Share to Culprit became PR-11 ([CUL-3195](https://linear.app/projectnyx/issue/CUL-3195)) in its own milestone after GA, because it needs a native build. R-4 stays the PM's later call. The PM asked not to have to type `apply <NNN>`; that rule is cross-project, so it went to the PM as a decision brief rather than an edit.
+13. **Migration gate kept** (PM): option (c), every migration still waits for the typed `apply <NNN>` ([CUL-3196](https://linear.app/projectnyx/issue/CUL-3196), closed). Every row that carries a schema change waits for it as before.
 
 ## Along the way
 
@@ -32,4 +34,4 @@ Kickoff rulings (asked as four questions): the link is for the owner in the app,
 
 ## Open for the PM
 
-R-4 timing against 1.2.0, and the migration gate brief (whether a session may apply an additive migration without the typed number).
+R-4, the timing against 1.2.0. Nothing else: every design ruling is in, and the migration gate stays as it is.
