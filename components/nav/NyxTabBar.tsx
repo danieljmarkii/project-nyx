@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Animated, View, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { TAB_RAIL_WIDTH, useColumn, useSafeBottom, useTabRail } from '../../hooks/useLayoutClass';
@@ -182,7 +183,10 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
   const appActive = useAppActive();
   const dot = useTabDot({ index: state.index, stepPt, appActive });
   const gestures = useTabGestures({ index: state.index, appActive });
-  const ringOffset = Animated.multiply(gestures.values.ringUndrawn, RING_LENGTH);
+  const ringOffset = useMemo(
+    () => Animated.multiply(gestures.values.ringUndrawn, RING_LENGTH),
+    [gestures.values],
+  );
 
   return (
     <View
@@ -245,8 +249,10 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
                   <Animated.View style={{ transform: [{ scale: gestures.values.avatarScale }] }}>
                     <PetAvatar name={petName ?? label} photoPath={petPhotoPath} size={AVATAR_SIZE} />
                   </Animated.View>
-                  {isFocused && (
-                    <Svg
+                  {/* Mounted in both states, so a tap's draw starts from twelve o'clock
+                      even when focus lands a few frames after it; unfocused, it is not
+                      painted. */}
+                  <Svg
                       testID="nyx-tab-ring"
                       style={StyleSheet.absoluteFill}
                       width={ICON_SLOT}
@@ -259,14 +265,14 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
                         r={RING_RADIUS}
                         fill="none"
                         stroke={colorRoles.selected.edge}
+                        strokeOpacity={isFocused ? 1 : 0}
                         strokeWidth={RING_WIDTH}
                         strokeDasharray={[RING_LENGTH, RING_LENGTH]}
                         strokeDashoffset={ringOffset}
                         // From twelve o'clock: a circle's stroke starts at three.
                         transform={`rotate(-90 ${RING_CENTRE} ${RING_CENTRE})`}
                       />
-                    </Svg>
-                  )}
+                  </Svg>
                 </View>
               ) : (
                 Icon && <Icon size={GLYPH_SIZE} color={tint} strokeWidth={1.75} motion={gestures.values} />

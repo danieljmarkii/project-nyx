@@ -142,7 +142,8 @@ describe('the three house-line glyphs', () => {
     expect(drawn).toContain(BOWL_BASE_PATH);
     // The clock's face is a circle, not a path — asserted separately so a swap to
     // a path-drawn ring is a visible test change rather than a silent redraw.
-    expect(collect(toJSON(), 'RNSVGCircle').length).toBe(1);
+    // (The pet's ring is the other circle, unpainted while its tab is not focused.)
+    expect(collect(toJSON(), 'RNSVGCircle').length).toBe(2);
   });
 
   it('draws no glyph for the pet tab — the pet is the glyph', () => {
@@ -151,7 +152,7 @@ describe('the three house-line glyphs', () => {
     const view = render(<NyxTabBar {...makeProps(3)} />);
     const petTab = view.getByLabelText('Biscuit — pet profile');
     expect(collect(petTab, 'RNSVGPath')).toHaveLength(0);
-    // Its one drawing is the ring: a circle, and only while focused.
+    // Its one drawing is the ring: a circle.
     expect(collect(petTab, 'RNSVGCircle')).toHaveLength(1);
     expect(collect(view.getByLabelText('Home'), 'RNSVGPath')).toHaveLength(1);
   });
@@ -344,11 +345,15 @@ describe('the active state draws without moving anything', () => {
     expect(circle.props.stroke).toEqual({ type: 0, payload: processColor(colorRoles.selected.edge) });
   });
 
-  it('draws no ring when the pet tab is not focused, and keeps the ring box laid out', () => {
+  it('paints no ring when the pet tab is not focused, and keeps the ring box laid out', () => {
     // The no-shift rule: the avatar's box is the slot in both states, so the whole bar
-    // cannot twitch on navigation.
+    // cannot twitch on navigation. The ring stays mounted (so a tap's draw always starts
+    // at twelve o'clock, however late focus lands) and is not painted.
     const blurred = render(<NyxTabBar {...makeProps(0)} />);
-    expect(ringOf(blurred)).toBeNull();
+    const [circle] = collect(blurred.getByLabelText('Biscuit — pet profile'), 'RNSVGCircle');
+    expect(circle.props.strokeOpacity).toBe(0);
+    const focused = render(<NyxTabBar {...makeProps(3)} />);
+    expect(collect(focused.getByLabelText('Biscuit — pet profile'), 'RNSVGCircle')[0].props.strokeOpacity).toBe(1);
     expect(avatarBox(blurred)).toHaveLength(1);
     expect(avatarBox(render(<NyxTabBar {...makeProps(3)} />))).toHaveLength(1);
   });

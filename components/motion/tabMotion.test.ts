@@ -487,9 +487,10 @@ describe('useTabGestures — CUL-2254', () => {
   });
 
   it('a tab with no gesture plays nothing but still counts as the tab chosen', () => {
-    const { result } = mountG({ index: 0 });
+    const { result, rerender } = mountG({ index: 0 });
     act(() => result.current.play(1, undefined));
     expect(made).toHaveLength(0);
+    rerender({ index: 1 });
     act(() => result.current.play(1, 'history'));
     expect(made).toHaveLength(0);
   });
@@ -500,6 +501,15 @@ describe('useTabGestures — CUL-2254', () => {
     act(() => started()?.cb?.({ finished: true }));
     act(() => result.current.play(2, 'foods'));
     expect(made.filter((m) => m.kind === 'parallel')).toHaveLength(2);
+  });
+
+  it('a tap whose navigation was refused, with nothing running, leaves the next tap free to play', () => {
+    const { result } = mountG({ index: 0 });
+    useReducedMotionStore.setState({ reduceMotion: true });
+    act(() => result.current.play(2, 'foods')); // refused: the index never moves
+    useReducedMotionStore.setState({ reduceMotion: false });
+    act(() => result.current.play(2, 'foods'));
+    expect(made.filter((m) => m.kind === 'parallel')).toHaveLength(1);
   });
 
   it('unmounting stops what is running', () => {

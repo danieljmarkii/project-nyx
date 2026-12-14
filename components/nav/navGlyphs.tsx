@@ -1,4 +1,4 @@
-import { type ComponentType } from 'react';
+import { type ComponentType, useMemo } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { Circle, Path } from 'react-native-svg';
 import { GlyphSvg, type GlyphProps } from '../glyphs/GlyphSvg';
@@ -108,7 +108,10 @@ export function HistoryGlyph({ motion, ...props }: NavGlyphProps) {
 export function FoodsGlyph({ motion, ...props }: NavGlyphProps) {
   const bowl = <Path d="M4 7.5h16a8 8 0 0 1-16 0Z" />;
   const mat = <Path d="M8.5 17.5h7" />;
-  if (!motion) {
+  const bowlUnits = motion?.bowlUnits;
+  const unit = unitPt(props.size);
+  const lift = useMemo(() => (bowlUnits ? Animated.multiply(bowlUnits, unit) : null), [bowlUnits, unit]);
+  if (!motion || !lift) {
     return (
       <GlyphSvg {...props}>
         {bowl}
@@ -116,7 +119,6 @@ export function FoodsGlyph({ motion, ...props }: NavGlyphProps) {
       </GlyphSvg>
     );
   }
-  const lift = Animated.multiply(motion.bowlUnits, unitPt(props.size));
   return (
     <View style={boxOf(props.size)}>
       <Animated.View style={[StyleSheet.absoluteFill, styles.mat, { transform: [{ scaleX: motion.matX }] }]}>

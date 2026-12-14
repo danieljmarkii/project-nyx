@@ -347,7 +347,9 @@ export function useTabGestures({ index, appActive }: GestureParams): TabGestures
 
   const play = useCallback(
     (to: number, gesture: TabGesture | undefined) => {
-      if (to === target.current) return;
+      // Heading there already, unless nothing runs and focus never arrived (a tap whose
+      // navigation was refused): then this tap is a real change.
+      if (to === target.current && (running.current !== null || focused.current === to)) return;
       target.current = to;
       settle();
       if (!gesture || reducedMotionNow()) return;
