@@ -602,7 +602,16 @@ export function EventTypeSheet({
               </>
             )}
 
-            {stage === 'confirm' && confirm && (
+            {/* CUL-3162 — the confirm stays mounted through 'done': the pill the owner
+                pressed closes into the check and the sentence stays as the receipt, and
+                the beat's line lands UNDER the bar rather than replacing the sheet's
+                content. One element across both stages, so its state (the frozen
+                sentence, the committed row) is never remounted away.
+
+                `beatSentence` is set in the same handler that sets 'done', so the pair
+                cannot separate; gating on it keeps the beat's required title honest
+                without a fallback string that would re-open the bare-"Logged" door. */}
+            {(stage === 'confirm' || stage === 'done') && confirm && (
               <SimpleEventConfirm
                 type={confirm.type}
                 petId={confirm.petId}
@@ -610,25 +619,20 @@ export function EventTypeSheet({
                 onBack={() => { setStage('grid'); setConfirm(null); setDraft(null); }}
                 onLogged={handleLogged}
                 onDraftChange={setDraft}
-              />
-            )}
-
-            {/* `beatSentence` is set in the same handler that sets this stage, so the
-                pair cannot separate; gating on it keeps the beat's required title
-                honest without a fallback string that would re-open the bare-"Logged"
-                door this PR closes. */}
-            {stage === 'done' && beatSentence && beatEventId && confirm && (
-              <SheetLogBeat
-                onOpenRaisedRead={handleOpenRaisedRead}
-                tone={beatTone}
-                title={beatSentence}
-                eventId={beatEventId}
-                // The pet captured at grid→confirm, NOT a re-read active pet: this
-                // names the pet the row was actually written for, and the store's
-                // active pet can have moved on by now (the multi-pet queue-then-switch
-                // guard the completion payloads carry for the same reason).
-                petName={confirm.petName}
-                onDone={handleBeatDone}
+                beat={stage === 'done' && beatSentence && beatEventId ? (
+                  <SheetLogBeat
+                    onOpenRaisedRead={handleOpenRaisedRead}
+                    tone={beatTone}
+                    title={beatSentence}
+                    eventId={beatEventId}
+                    // The pet captured at grid→confirm, NOT a re-read active pet: this
+                    // names the pet the row was actually written for, and the store's
+                    // active pet can have moved on by now (the multi-pet queue-then-switch
+                    // guard the completion payloads carry for the same reason).
+                    petName={confirm.petName}
+                    onDone={handleBeatDone}
+                  />
+                ) : null}
               />
             )}
           </Animated.View>

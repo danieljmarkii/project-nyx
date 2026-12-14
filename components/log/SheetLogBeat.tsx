@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { StyleSheet, Animated, Easing, View, TouchableOpacity, Alert } from 'react-native';
-import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
-import { Check } from 'lucide-react-native';
-import { colorRoles, theme } from '../../constants/theme';
+import { StyleSheet, Animated, View, TouchableOpacity, Alert } from 'react-native';
+import { theme } from '../../constants/theme';
+import { LOG_IT_MORPH, logItUndoDelayMs } from '../motion/completionMotion';
 import { ThemedText, fontFamilyForWeight } from '../ui/ThemedText';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
@@ -19,11 +18,16 @@ import { ReadOfferLine } from '../ui/ReadOfferLine';
 // sheet — this is the compact, self-contained sibling, deliberately NOT a refactor of
 // the shipped root component so the flag-off path is untouched.
 //
-// Same visual language as the named card: a mint check ring, a warm-gold glow only
-// on the 'celebrate' tone (routine logs and a normal stool), and a plain check for
-// 'calm' (symptom logs and an unclassified Other, CUL-1632 — we never celebrate a
-// worrying event; Principle 4 / clinical-guardrails). It
-// defines a reduced-motion static frame (no spring, no bloom).
+// ── CUL-3162 (Delight PR-03): THE LINE UNDER THE BAR ─────────────────────────
+// The beat no longer replaces the sheet's content. The confirm stays on screen as the
+// receipt, its Log it pill closes into the check (`SimpleEventConfirm`'s `LogItCheck`,
+// the cards' `CompletionMark`), and this component is the line that fades in under the
+// bar once the check is written: where it landed, any floor line or read offer, and
+// Undo. So it draws NO check and NO gold of its own any more: one check, on the control
+// the owner pressed. The tone split lives there (gold on celebrate only, never on a
+// symptom or an Other, CUL-1632) and in the store's haptic. The register, below, is
+// unchanged: `showSheetBeat`, Undo unconditional, the dwell, the touch pause, the one
+// reversal. Reduce Motion: the line is there with the check, no fade.
 //
 // ── WHAT CHANGED IN CUL-964, AND WHY THE STORE OWNS IT NOW ──────────────────
 // This component used to own its own clock and its own haptic and carried no way
@@ -46,13 +50,6 @@ import { ReadOfferLine } from '../ui/ReadOfferLine';
 //
 // THE DWELL IS THE STORE'S (`SHEET_BEAT_DWELL_MS`), and this component's only job
 // around it is to tell the host when the register has dismissed — see `onDone`.
-
-const GLOW_SIZE = 220;
-const CHECK_RING_SIZE = 84;
-// SVG gradient def id — internal, namespaced so it can't be hijacked by another
-// SVG's gradient. Deliberately NOT `nyx-…`-prefixed: that prefix is reserved for
-// Storage bucket names (storagePolicies.test scans for it), and this is neither.
-const GLOW_GRADIENT_ID = 'culprit-sheet-beat-glow';
 
 interface Props {
   tone: MomentTone;
@@ -111,9 +108,10 @@ interface Props {
   onOpenRaisedRead: (eventId: string) => void;
 }
 
-export function SheetLogBeat({ tone, title, petName, eventId, onDone, onOpenRaisedRead }: Props) {
+// `tone` stays on the props: the host hands the register its tone, and the beat's
+// caller reads the same `commitToneOf`. The line itself paints no tone.
+export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead }: Props) {
   const reduced = useReducedMotion();
-  const celebrate = tone === 'celebrate';
 
   const visible = useMomentStore((s) => s.visible);
   const payload = useMomentStore((s) => s.payload);
@@ -134,10 +132,7 @@ export function SheetLogBeat({ tone, title, petName, eventId, onDone, onOpenRais
   // CUL-1835, frame D0: the read offered, never beside a floor line (a call keeps the slot).
   const offerRead = !removed && !floorLine && minePayload?.offerRead === true;
 
-  const checkScale = useRef(new Animated.Value(reduced ? 1 : 0.6)).current;
   const surfaceOpacity = useRef(new Animated.Value(reduced ? 1 : 0)).current;
-  const glowOpacity = useRef(new Animated.Value(reduced ? 1 : 0)).current;
-  const glowScale = useRef(new Animated.Value(reduced ? 1 : 0.5)).current;
 
   // Fire onDone once — a ref so a re-render can't schedule two.
   const doneRef = useRef(onDone);
@@ -155,20 +150,17 @@ export function SheetLogBeat({ tone, title, petName, eventId, onDone, onOpenRais
   useEffect(() => {
     let anim: Animated.CompositeAnimation | null = null;
     if (!reduced) {
-      anim = Animated.parallel([
-        Animated.timing(surfaceOpacity, { toValue: 1, duration: theme.durationFast, useNativeDriver: true }),
-        Animated.spring(checkScale, { toValue: 1, useNativeDriver: true, tension: 60, friction: 7 }),
-        ...(celebrate
-          ? [
-              Animated.timing(glowOpacity, { toValue: 1, duration: theme.durationFast, useNativeDriver: true }),
-              Animated.timing(glowScale, { toValue: 1, duration: theme.durationSlow, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-            ]
-          : []),
-      ]);
+      // Close → check → Undo: the line waits for the pill's check to be written.
+      anim = Animated.timing(surfaceOpacity, {
+        toValue: 1,
+        delay: logItUndoDelayMs(false),
+        duration: LOG_IT_MORPH.undoFadeMs,
+        useNativeDriver: true,
+      });
       anim.start();
     }
     return () => { anim?.stop(); };
-  }, [reduced, celebrate, surfaceOpacity, checkScale, glowOpacity, glowScale]);
+  }, [reduced, surfaceOpacity]);
 
   // The dismissal. The register's clock decides when — after the dwell, after the
   // removal line's shorter one, or the instant a pause's ceiling gives up — so this
@@ -288,30 +280,11 @@ export function SheetLogBeat({ tone, title, petName, eventId, onDone, onOpenRais
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
     >
-      {celebrate && !removed && (
-        <Animated.View style={[styles.glow, { opacity: glowOpacity, transform: [{ scale: glowScale }] }]} pointerEvents="none">
-          <Svg width={GLOW_SIZE} height={GLOW_SIZE}>
-            <Defs>
-              <RadialGradient id={GLOW_GRADIENT_ID} cx="50%" cy="50%" r="50%">
-                <Stop offset="0%" stopColor={theme.colorMomentGlow} stopOpacity={0.22} />
-                <Stop offset="45%" stopColor={theme.colorMomentGlow} stopOpacity={0.06} />
-                <Stop offset="70%" stopColor={theme.colorMomentGlow} stopOpacity={0} />
-              </RadialGradient>
-            </Defs>
-            <Circle cx={GLOW_SIZE / 2} cy={GLOW_SIZE / 2} r={GLOW_SIZE / 2} fill={`url(#${GLOW_GRADIENT_ID})`} />
-          </Svg>
-        </Animated.View>
-      )}
-      {/* The mark, and NOT over the removal line: a check above the word "Removed"
-          would be two contradictory signals, and the quiet is the point. */}
-      {!removed && (
-        <Animated.View style={[styles.ring, celebrate && styles.ringCelebrate, { transform: [{ scale: checkScale }] }]}>
-          <Check size={38} color={colorRoles.positive.glyphOnLight} strokeWidth={3} />
-        </Animated.View>
-      )}
-      {/* A sentence, not a word: it wraps to two lines and centres, rather than
-          overflowing the sheet's width. No numberOfLines cap — truncating would put
-          the beat back in the business of saying less than the record holds. */}
+      {/* The sentence is the pill's, above, so it is not drawn twice; it stays in this
+          node's label so a screen reader hears the sentence and the pet as one. On
+          removal the "Removed" line is drawn here in full: the pill's sentence no
+          longer holds. No numberOfLines cap, ever: truncating would say less than the
+          record holds. */}
       <View
         style={styles.labelCol}
         // `accessible` is load-bearing, not decoration: without it the label never
@@ -322,7 +295,7 @@ export function SheetLogBeat({ tone, title, petName, eventId, onDone, onOpenRais
         accessibilityLiveRegion="polite"
         accessibilityLabel={a11yLabel}
       >
-        <ThemedText style={styles.title}>{notice ? notice.title : title}</ThemedText>
+        {notice ? <ThemedText style={styles.title}>{notice.title}</ThemedText> : null}
         <ThemedText style={styles.subLabel}>
           {notice ? notice.detail : `Saved to ${petName}’s record`}
         </ThemedText>
@@ -364,32 +337,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: theme.space2,
-    // A generous dwell area so the beat reads as a moment, not a toast; the sheet
-    // caps its own height so this never over-grows.
-    paddingVertical: theme.space5,
-    overflow: 'hidden',
-  },
-  glow: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ring: {
-    width: CHECK_RING_SIZE,
-    height: CHECK_RING_SIZE,
-    borderRadius: CHECK_RING_SIZE / 2,
-    backgroundColor: theme.colorSurface,
-    borderWidth: 2,
-    borderColor: colorRoles.positive.glyphOnLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ringCelebrate: {
-    shadowColor: theme.colorMomentGlow,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
-    shadowRadius: 22,
-    elevation: 6,
+    // A line under the bar, not a second surface: the receipt above it is the moment.
+    paddingTop: theme.space2,
+    paddingBottom: theme.space1,
   },
   // One node, one announcement — the sentence and where it landed are read together,
   // in the order they appear, rather than as two orphan lines a screen reader

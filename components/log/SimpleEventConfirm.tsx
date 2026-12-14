@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   View, StyleSheet, TouchableOpacity, TextInput, Image, Alert, Platform, ScrollView, Animated,
 } from 'react-native';
-import type { LayoutChangeEvent } from 'react-native';
+import type { LayoutChangeEvent, ScrollViewInstance } from 'react-native';
 import type { Insets } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import * as ImagePicker from 'expo-image-picker';
@@ -25,6 +25,13 @@ import { useSubmitGuard } from '../../hooks/useSubmitGuard';
 import { useAppActive } from '../../hooks/useAppActive';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useChoiceTravel, useLineCrossfade } from '../motion/choiceMotion';
+import { LOG_IT_MORPH, useLogItMorph } from '../motion/completionMotion';
+import { PressSettle } from '../ui/PressSettle';
+import { CompletionMark } from '../ui/CompletionMark';
+import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
+import { commitToneOf } from '../../lib/commitTone';
+import { useMomentStore } from '../../store/momentStore';
+import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { selectChip } from '../../lib/haptics';
 import { useEventStore } from '../../store/eventStore';
 import type { ConfirmDraft } from '../../lib/discardGuard';
@@ -86,6 +93,11 @@ interface Props {
    *  rather than pulled through a ref: the host renders the alert, so the host
    *  needs the draft in render scope, not at call time. */
   onDraftChange?: (draft: ConfirmDraft) => void;
+  /** CUL-3162 — the completion beat's line, rendered UNDER the bar once the write has
+   *  committed. The host owns it (the register's presentation, `SheetLogBeat`); this
+   *  component only gives it a place, so the confirm the owner pressed stays on screen
+   *  as the receipt instead of being swapped for the beat. */
+  beat?: ReactNode;
 }
 
 type OpenPicker = 'point' | 'latest' | 'earliest' | null;
@@ -115,7 +127,7 @@ export const SHEET_HEADER_DISC = 30;
 // the size where 4px would read tight, the two halves are on separate lines anyway.
 const HEADER_SPAN_GAP = 4;
 
-export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onDraftChange }: Props) {
+export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onDraftChange, beat }: Props) {
   const prependEvent = useEventStore((s) => s.prependEvent);
   // The summary pill IS the write, so it needs the SAME hardened ref-latch guard the
   // picker tiles use (B-336) — a `useState` flag only disables after React commits,
@@ -181,6 +193,37 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
   const [notes, setNotes] = useState('');
   const [photo, setPhoto] = useState<{ uri: string; takenAt: string | null; width?: number; height?: number } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // ── THE COMMIT GATE (CUL-3162) ──────────────────────────────────────────────
+  // The row this confirm WROTE, set only after `insertSimpleEvent` resolves. The
+  // closed circle, the check and the gold render off this and nothing else, so no
+  // check is ever drawn for a log that did not save: a pending write shows the
+  // spinner, a failed one returns the pill to Log it with today's alert. Never set
+  // on the tap.
+  const [committedId, setCommittedId] = useState<string | null>(null);
+  const committed = committedId !== null;
+  // The sentence the write carried, frozen at the commit. The pill's sentence is the
+  // receipt from here on, and a live clock re-rendering it ("today" turning into
+  // "yesterday" at midnight) would move the one thing that must stay put.
+  const [committedText, setCommittedText] = useState<string | null>(null);
+  // Undo removed the row: the check comes off the pill, because a check beside the
+  // word "Removed" is two contradictory signals (the beat's own rule).
+  const removed = useMomentStore(
+    (s) => committedId !== null && s.removed &&
+      s.payload?.kind === 'sheetBeat' && s.payload.eventId === committedId,
+  );
+  // The tone the commit lands with: the one rule both commit paths ask (CUL-1632).
+  // The gold is a celebrate beat's alone; a symptom or an Other is the plain check.
+  const celebrate = commitToneOf(type) === 'celebrate';
+  const [pillWidth, setPillWidth] = useState(0);
+  const morph = useLogItMorph({
+    committed,
+    reduced: reducedMotion,
+    celebrate,
+    pillWidth,
+    fromColor: theme.colorNeutralDark,
+    toColor: colorRoles.positive.glyphOnLight,
+  });
+  const scrollRef = useRef<ScrollViewInstance>(null);
 
   // CUL-576 — re-derive the clock assumption when the sheet is re-entered.
   //
@@ -431,6 +474,11 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
           latest: tf.latest ? tf.latest.toISOString() : null,
         },
       });
+      // The write resolved and the host has the commit: only now may the check be drawn
+      // (the commit gate above). Set last, so nothing in this try that throws can leave a
+      // check on screen beside the failure alert.
+      setCommittedText(pillText);
+      setCommittedId(res.eventId);
       return true;
     } catch (e) {
       console.error('[SimpleEventConfirm] log failed:', e);
@@ -505,18 +553,44 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
             </ThemedText>
           </View>
         </View>
-        <TouchableOpacity onPress={onBack} hitSlop={12} accessibilityRole="button" accessibilityLabel="Back to event types">
-          <ChevronLeft size={20} color={theme.colorTextSecondary} strokeWidth={1.75} />
-        </TouchableOpacity>
+        {/* Once committed the way back to the grid is gone, not dimmed (C-7): the row is
+            written, and the beat's Undo is the one way back. Kept in layout (opacity 0)
+            so the header does not shift under the receipt. */}
+        <View
+          pointerEvents={committed ? 'none' : 'auto'}
+          style={committed ? styles.committedHidden : null}
+          accessibilityElementsHidden={committed}
+          importantForAccessibility={committed ? 'no-hide-descendants' : 'auto'}
+        >
+          <TouchableOpacity onPress={onBack} hitSlop={12} accessibilityRole="button" accessibilityLabel="Back to event types">
+            <ChevronLeft size={20} color={theme.colorTextSecondary} strokeWidth={1.75} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView
+        ref={scrollRef}
         style={styles.bodyScroll}
         contentContainerStyle={styles.body}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         testID="confirm-scroll"
+        // The beat's line lands under the bar: keep it in view on a tall confirm.
+        onContentSizeChange={() => {
+          if (committed) scrollRef.current?.scrollToEnd({ animated: !reducedMotionNow() });
+        }}
       >
+        {/* The inputs, inert once the row is written (CUL-3162). They stay on screen,
+            unchanged, as the record of what was said; nothing in them can edit a row that
+            already landed, and they leave the accessibility tree so the beat's Undo is
+            the first control a screen reader reaches. */}
+        <View
+          style={styles.rows}
+          testID="confirm-rows"
+          pointerEvents={committed ? 'none' : 'auto'}
+          accessibilityElementsHidden={committed}
+          importantForAccessibility={committed ? 'no-hide-descendants' : 'auto'}
+        >
         {/* Time pill row — the label + Saw it/Found it chips. AC-CHIP, all three
             states: a chip never squeezes or truncates (flexShrink:0 + numberOfLines=1);
             on a narrow row the pair drops below the label as a whole (flexWrap here);
@@ -716,27 +790,101 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
           />
         </View>
 
+        </View>
+
         {/* Summary pill — the save. A live sentence in the confirm register; the one
             dark mark on the surface (the FAB's echo) is the commit. What it reads is
-            exactly what gets written. */}
-        <TouchableOpacity
-          style={styles.summaryPill}
+            exactly what gets written.
+
+            CUL-3162: it settles under the finger (PressSettle, PR-01), and once the write
+            has COMMITTED the dark Log it closes into a teal circle and the check writes
+            itself. The sentence stays where it is. Committed, the pill leaves the
+            accessibility tree: the beat under it announces the sentence and the pet as
+            one node, and Undo is the first control. */}
+        <PressSettle
+          style={[styles.summaryPill, removed && styles.summaryRemoved]}
           onPress={() => void guardSubmit(handleLogIt)}
           activeOpacity={0.85}
-          disabled={submitting}
+          disabled={submitting || committed}
+          settle={!committed}
           accessibilityRole="button"
           accessibilityLabel={`Log it — ${pillText}`}
+          accessibilityElementsHidden={committed}
+          importantForAccessibility={committed ? 'no-hide-descendants' : 'auto'}
+          testID="confirm-log-it"
         >
-          <ThemedText style={styles.summaryText} numberOfLines={2}>{pillText}</ThemedText>
-          <View style={styles.logItPill}>
-            {submitting ? (
+          <ThemedText style={styles.summaryText} numberOfLines={2}>{committedText ?? pillText}</ThemedText>
+          <View
+            style={[styles.logItPill, committed && styles.logItPillCommitted]}
+            onLayout={(e: LayoutChangeEvent) => {
+              // The width the close starts from: measured, never typed. Frozen once the
+              // close has begun, so the in-flow label hidden under the morph cannot move it.
+              if (!committed) setPillWidth(e.nativeEvent.layout.width);
+            }}
+          >
+            {committed ? (
+              <LogItCheck morph={morph} celebrate={celebrate && !reducedMotion} removed={removed} />
+            ) : null}
+            {submitting && !committed ? (
               <WhorlSpinner size="sm" ground="day" tint={theme.colorTextOnDark} />
             ) : (
-              <ThemedText style={styles.logItText}>Log it</ThemedText>
+              // Committed, the label stays in flow at opacity 0 so the slot keeps its
+              // width and the sentence beside it never re-wraps.
+              <ThemedText style={[styles.logItText, committed && styles.committedHidden]}>Log it</ThemedText>
             )}
           </View>
-        </TouchableOpacity>
+        </PressSettle>
+        {committed && beat ? beat : null}
       </ScrollView>
+    </View>
+  );
+}
+
+// ── The Log it pill's check (CUL-3162, Delight PR-03) ──
+//
+// Drawn only while the confirm is COMMITTED (the caller's gate), so every layer here is a
+// presentation of a write that already landed. Three layers, back to front: the gold
+// (celebrate only, never under Reduce Motion), the closing fill (the dark pill becoming a
+// teal circle), and the circle that carries `CompletionMark`, the cards' own check and pen.
+// The mark's disc is the same teal as the circle, so the check is what appears.
+
+const LOG_IT_GLOW_SIZE = 68;
+// The gold starts after a 2pt gap of the pill's ground beyond the circle (r 22 of 34),
+// the cards' halo rule (`CompletionMark`): the gold never touches the disc.
+const LOG_IT_GLOW_GAP = (LOG_IT_MORPH.circlePt / 2 + 2) / (LOG_IT_GLOW_SIZE / 2);
+const LOG_IT_GLOW_ID = 'culprit-log-it-glow';
+
+function LogItCheck({ morph, celebrate, removed }: {
+  morph: ReturnType<typeof useLogItMorph>;
+  celebrate: boolean;
+  removed: boolean;
+}) {
+  // Removed: the check comes off. A check beside the word "Removed" is two signals.
+  if (removed) return null;
+  return (
+    <View style={styles.logItLayers} pointerEvents="none" testID="log-it-check">
+      {celebrate && morph.glowOpacity ? (
+        <Animated.View style={[styles.logItGlow, { opacity: morph.glowOpacity }]} testID="log-it-glow">
+          <Svg width={LOG_IT_GLOW_SIZE} height={LOG_IT_GLOW_SIZE}>
+            <Defs>
+              <RadialGradient id={LOG_IT_GLOW_ID} cx="50%" cy="50%" r="50%">
+                <Stop offset={0} stopColor={theme.colorMomentGlow} stopOpacity={0} />
+                <Stop offset={LOG_IT_GLOW_GAP} stopColor={theme.colorMomentGlow} stopOpacity={0} />
+                <Stop offset={LOG_IT_GLOW_GAP + 0.01} stopColor={theme.colorMomentGlow} stopOpacity={0.34} />
+                <Stop offset={1} stopColor={theme.colorMomentGlow} stopOpacity={0} />
+              </RadialGradient>
+            </Defs>
+            <Circle cx={LOG_IT_GLOW_SIZE / 2} cy={LOG_IT_GLOW_SIZE / 2} r={LOG_IT_GLOW_SIZE / 2} fill={`url(#${LOG_IT_GLOW_ID})`} />
+          </Svg>
+        </Animated.View>
+      ) : null}
+      <Animated.View
+        testID="log-it-fill"
+        style={[styles.logItFill, { width: morph.fillWidth, backgroundColor: morph.fillColor, opacity: morph.fillOpacity }]}
+      />
+      <Animated.View style={[styles.logItCircle, { opacity: morph.circleOpacity }]}>
+        <CompletionMark halo={false} motion={morph.mark} />
+      </Animated.View>
     </View>
   );
 }
@@ -1143,6 +1291,48 @@ const styles = StyleSheet.create({
     minWidth: 64,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  // ── CUL-3162: the pill once the write has committed ──
+  // The slot keeps its laid-out width (the label stays in flow, hidden) and gives up its
+  // own fill to the moving layer, so the sentence beside it never re-wraps.
+  logItPillCommitted: {
+    backgroundColor: 'transparent',
+  },
+  committedHidden: {
+    opacity: 0,
+  },
+  // Undo removed the row: the receipt steps back behind the beat's "Removed" line.
+  summaryRemoved: {
+    opacity: 0.5,
+  },
+  rows: {
+    gap: theme.space1,
+  },
+  logItLayers: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+  logItFill: {
+    position: 'absolute',
+    right: 0,
+    height: LOG_IT_MORPH.circlePt,
+    borderRadius: LOG_IT_MORPH.circlePt / 2,
+  },
+  logItCircle: {
+    width: LOG_IT_MORPH.circlePt,
+    height: LOG_IT_MORPH.circlePt,
+    borderRadius: LOG_IT_MORPH.circlePt / 2,
+    backgroundColor: colorRoles.positive.glyphOnLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // Centred on the circle at the slot's right edge; it paints past the slot, unclipped.
+  logItGlow: {
+    position: 'absolute',
+    right: (LOG_IT_MORPH.circlePt - LOG_IT_GLOW_SIZE) / 2,
+    width: LOG_IT_GLOW_SIZE,
+    height: LOG_IT_GLOW_SIZE,
   },
   logItText: {
     fontSize: theme.textSM,
