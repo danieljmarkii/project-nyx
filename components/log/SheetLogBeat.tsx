@@ -365,7 +365,14 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
       {/* Live only once it can be seen: an Undo tapped at opacity 0 would remove a log
           the owner never saw the control for. */}
       {!removed && (
-        <Animated.View style={{ opacity: surfaceOpacity }} pointerEvents={shown ? 'auto' : 'none'} testID="sheet-beat-undo">
+        <Animated.View
+          style={{ opacity: surfaceOpacity }}
+          pointerEvents={shown ? 'auto' : 'none'}
+          // A screen reader can activate what touch cannot, so it waits for the fade too.
+          accessibilityElementsHidden={!shown}
+          importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+          testID="sheet-beat-undo"
+        >
           <TouchableOpacity
             onPress={handleUndo}
             hitSlop={HITSLOP_ACTION_SOLO}

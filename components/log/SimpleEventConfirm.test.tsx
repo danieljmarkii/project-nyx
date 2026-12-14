@@ -34,7 +34,7 @@ jest.mock('../../lib/haptics', () => ({ selectChip: jest.fn() }));
 // import chain reaches the Supabase client; nothing here talks to it.
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 
-import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
+import { render, fireEvent, waitFor, act, within } from '@testing-library/react-native';
 import { StyleSheet, Alert, Animated, Text } from 'react-native';
 import { commonAncestor, facing, flat, owningTouchable, touchableToken } from '../../testUtils/tree';
 import * as ImagePicker from 'expo-image-picker';
@@ -1047,6 +1047,39 @@ describe('Log it becomes its own check (CUL-3162)', () => {
     await act(async () => { fireEvent.press(getByText('Log it')); });
     expect(queryByTestId('log-it-check', hidden)).not.toBeNull();
     expect(queryByTestId('log-it-glow', hidden)).toBeNull();
+  });
+
+  it('the inputs go inert at the tap, while the write is in flight, and come back if it fails', async () => {
+    let rejectWrite: (e: Error) => void = () => {};
+    mockInsert.mockImplementationOnce(() => new Promise((_, rej) => { rejectWrite = rej; }));
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { getByText, getByTestId, UNSAFE_getByType } = renderConfirm('vomit');
+    fireEvent.press(getByText('Log it'));
+    await act(async () => {});
+    expect(getByTestId('confirm-rows').props.pointerEvents).toBe('none');
+    expect(UNSAFE_getByType(require('react-native').TextInput).props.editable).toBe(false);
+    await act(async () => { rejectWrite(new Error('offline')); });
+    expect(getByTestId('confirm-rows').props.pointerEvents).toBe('auto');
+    expect(UNSAFE_getByType(require('react-native').TextInput).props.editable).toBe(true);
+    alertSpy.mockRestore();
+  });
+
+  it('coming back to the app after the commit never moves the receipt\'s time', async () => {
+    const { getByText, getByTestId, rerender } = renderConfirm('vomit');
+    await act(async () => { fireEvent.press(getByText('Log it')); });
+    const timeText = () => within(getByTestId('confirm-time-line', hidden)).getAllByText(/./, hidden).map((n) => String(n.props.children)).join('|');
+    const before = timeText();
+    jest.useFakeTimers({ now: Date.now() + 3 * 60 * 60 * 1000, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+    try {
+      mockedAppActive.mockReturnValue(false);
+      rerender(<SimpleEventConfirm type="vomit" petId="p1" petName="Nyx" onBack={jest.fn()} onLogged={jest.fn()} />);
+      mockedAppActive.mockReturnValue(true);
+      rerender(<SimpleEventConfirm type="vomit" petId="p1" petName="Nyx" onBack={jest.fn()} onLogged={jest.fn()} />);
+      expect(timeText()).toBe(before);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('the sentence beside the check is the one the write carried, frozen at the commit', async () => {

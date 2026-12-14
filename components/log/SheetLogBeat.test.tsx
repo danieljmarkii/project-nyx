@@ -558,11 +558,14 @@ describe('the line under the bar (CUL-3162)', () => {
 
   it('Undo cannot be tapped while it is still invisible, and goes live when the fade lands', () => {
     const { getByTestId } = showAndRender();
-    expect(getByTestId('sheet-beat-undo').props.pointerEvents).toBe('none');
+    expect(getByTestId('sheet-beat-undo', { includeHiddenElements: true }).props.pointerEvents).toBe('none');
+    // Nor by a screen reader: it waits for the fade too.
+    expect(getByTestId('sheet-beat-undo', { includeHiddenElements: true }).props.accessibilityElementsHidden).toBe(true);
     const delayed = held.find((h) => h.config.delay === logItUndoDelayMs(false));
     expect(delayed).toBeDefined();
     act(() => { delayed?.done?.({ finished: true }); });
-    expect(getByTestId('sheet-beat-undo').props.pointerEvents).toBe('auto');
+    expect(getByTestId('sheet-beat-undo', { includeHiddenElements: true }).props.pointerEvents).toBe('auto');
+    expect(getByTestId('sheet-beat-undo', { includeHiddenElements: true }).props.accessibilityElementsHidden).toBe(false);
   });
 
   it('the dwell is counted from when Undo can be seen', () => {
@@ -580,13 +583,13 @@ describe('the line under the bar (CUL-3162)', () => {
     // Land only the undelayed fade: the call is up, the line and Undo still wait.
     act(() => { (undelayed[0].value as Animated.Value).setValue(1); });
     expect(flatOpacity(getByTestId('sheet-beat-call'))).toBe(1);
-    expect(flatOpacity(getByTestId('sheet-beat-undo'))).toBe(0);
+    expect(flatOpacity(getByTestId('sheet-beat-undo', { includeHiddenElements: true }))).toBe(0);
   });
 
   it('Reduce Motion: everything at rest and live at once', () => {
     mockedReducedMotion.mockReturnValue(true);
     const { getByTestId } = showAndRender({ floorLine: CALL });
-    expect(getByTestId('sheet-beat-undo').props.pointerEvents).toBe('auto');
+    expect(getByTestId('sheet-beat-undo', { includeHiddenElements: true }).props.pointerEvents).toBe('auto');
     expect(held).toHaveLength(0);
   });
 });

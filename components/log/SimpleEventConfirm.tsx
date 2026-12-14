@@ -244,8 +244,11 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
     // photo path owns the point on this trip, not that the re-derive is owed later.
     wasAppActive.current = appActive;
     if (!returned || photoInFlight.current) return;
+    // Written (CUL-3162): the rows are now the receipt of the row that landed, and a
+    // re-derived point would show a time the record does not hold.
+    if (committedId !== null) return;
     setOccurredAt((prev) => refreshedNowPoint(prev, occurredAtSource, new Date()));
-  }, [appActive, occurredAtSource]);
+  }, [appActive, occurredAtSource, committedId]);
 
   // The single derivation (shared with the full-screen path via lib/eventTimeEdit):
   // occurred_at + confidence + bounds. The row label and the summary pill both read
@@ -603,7 +606,10 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
         <View
           style={styles.rows}
           testID="confirm-rows"
-          pointerEvents={committed ? 'none' : 'auto'}
+          // Inert from the tap, not only from the commit: the write snapshots these at
+          // the tap, so an edit made while it is in flight would sit on the receipt
+          // unsaved. A failed write clears `submitting` and hands them back.
+          pointerEvents={committed || submitting ? 'none' : 'auto'}
           accessibilityElementsHidden={committed}
           importantForAccessibility={committed ? 'no-hide-descendants' : 'auto'}
         >
@@ -801,7 +807,7 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
             placeholderTextColor={theme.colorTextTertiary}
             value={notes}
             onChangeText={setNotes}
-            editable={!committed}
+            editable={!committed && !submitting}
             multiline
             maxLength={300}
           />
