@@ -256,13 +256,13 @@ document.getElementById('flow').innerHTML=[
 const wr=(t)=>`<div class="wr">${t}</div>`;
 const tsv=(g,cls,t,w,n=false)=>`<div class="tsv${n?' new':''}"><span class="gl ${cls}">${ic(g)}</span><div><div>${t}</div><div class="w">${DR}${w}</div></div><span class="go">${ic('out',17)}</span></div>`;
 const visit=`${nav('','⋯')}<div class="body" style="padding-top:2px"><div class="eyb">THU 17 DEC · 10:30 AM</div><div class="ttl">Nyx at Riverside</div><div class="when">Recheck with Dr. Chen</div><div class="fline"><b>Booked</b><span>Today</span><span>Visited</span></div>`+
- `<div class="sl">WORTH RAISING</div>`+wr('Vomited 3 times in the last 14 days, the last on Wed 2 Dec.')+wr('Coughing logged 4 times since Fri 4 Dec.')+
+ `<div class="sl">WORTH RAISING</div>`+wr('Vomited 3 times in the last 21 days, the last on Wed 2 Dec.')+wr('Coughing logged 4 times since Fri 4 Dec.')+
  `<div class="sl">TO SHOW THE VET</div>`+tsv('cgh','sym','Cough · Sun 13 Dec','IMG_4821.MOV · Drive',true)+tsv('bowl','meal','Dinner · Fri 11 Dec','Walked off the bowl · Drive',true)+tsv('vom','sym','Vomit · Wed 2 Dec','Google Drive video',true)+
  `<div class="sl">NOTES</div><div class="fld" style="height:44px"><span class="ph0">Anything to ask or mention</span></div><span class="b p" style="margin-top:4px">Send the vet report</span></div>`;
 const sheetRow=(t,n,sub='',cls='',ck=false)=>`<div class="shr ${cls}"><div>${t}${sub?`<small>${sub}</small>`:''}</div><span class="n">${n}</span>${ck?'<span class="ck">✓</span>':''}</div>`;
 const typeSheet=`<div style="filter:saturate(.7)"><div class="dhd">History</div></div><div class="scrim"></div><div class="sheet" style="top:120px"><div class="grab"></div><p class="sh-t">Show only</p>`+
- sheetRow('All types','64')+sheetRow('All symptoms','18')+sheetRow('Vomit','7')+sheetRow('Cough','4')+
- `<div class="shs">PHOTOS AND NOTES</div>`+sheetRow('Photographed','12','2 not read')+sheetRow('With a note','9')+sheetRow('With a video link','3','','new',true)+`</div>`;
+ sheetRow('All types','64','','',true)+sheetRow('All symptoms','18')+sheetRow('Vomit','7')+sheetRow('Cough','4')+
+ `<div class="shs">PHOTOS AND NOTES</div>`+sheetRow('Photographed','12','2 not read')+sheetRow('With a note','9')+sheetRow('With a video link','3','','new')+`</div>`;
 const filtered=`<div class="dhd">History</div><div class="pillrow"><span class="pill on">${ic('filt',13)} With a video link</span><span class="pill">Last 30 days</span></div><div style="padding:0 12px">`+
  `<div class="eyb" style="padding:4px 2px 6px">SUN 13 DEC</div><div class="li"><span class="gl sym">${ic('cgh')}</span>Cough<span class="s">${ic('link',12)} 1 · 3:12 pm</span></div>`+
  `<div class="eyb" style="padding:8px 2px 6px">FRI 11 DEC</div><div class="li"><span class="gl meal">${ic('bowl')}</span>Dinner<span class="s">${ic('link',12)} 1 · 6:40 pm</span></div>`+
@@ -284,11 +284,11 @@ const meal=`${nav()}<div class="body"><div class="ttl">Dinner</div><div class="w
  `<div class="sl">VIDEOS AND LINKS</div>${rich('Walked off the bowl','Google Drive · opens in Drive',DR,'IMG_4830.MOV · added Fri 11 Dec')}${quietAdd}`+
  `<div class="sl">NOTES</div><div class="notes">Sniffed it twice and left.</div></div>`;
 const lib=`<div class="nav"><span class="bk">‹ Back</span><span class="tt">Food</span><span class="ed"></span></div><div class="carousel">photo of the can</div><div class="body">`+
- `<div class="sl">LINKS</div>${rich('Salmon and Rice Pâté','harborkitchen.com · opens in Safari',WB,'Added Tue 1 Dec','prod')}${addRow('Paste a link').replace('class="add"','class="add quiet"')}`+
+ `<div class="sl">LINK</div>${rich('Salmon and Rice Pâté','harborkitchen.com · opens in Safari',WB,'Added Tue 1 Dec','prod')}`+
  `<div class="fld2"><small>BRAND</small>Harbor Kitchen</div><div class="fld2"><small>PRODUCT NAME</small>Salmon and Rice Pâté</div><div class="fld2"><small>FORMAT</small>Wet</div></div>`;
 document.getElementById('food').innerHTML=[
  fig('<b>Meal record.</b> The same section as on a symptom, between Intake and Notes. Renamed by the owner (D-L5), so the card says what happened; the file name drops to the meta line. The intake chip records <i>Picked</i>; the clip is the evidence behind it.',phone(meal,'','f-meal'),'current · D-L1, panel checks'),
- fig('<b>Food library.</b> Under the photos, a <i>Links</i> section; its door says <i>Paste a link</i>. The card opens the page exactly as pasted. Culprit adds no store, no price and no tracking to it, because owners in the panel suspected exactly that (Pets &gt; $).',phone(lib,'','f-lib'),'current · D-L1, panel checks')
+ fig('<b>Food library.</b> Under the photos, one <i>Link</i>: the food's own page. Empty, its door says <i>Paste a link</i>, because a product page is not a video; holding the card offers Replace and Remove. One per food, kept on the food itself. The card opens the page exactly as pasted. Culprit adds no store, no price and no tracking to it, because owners in the panel suspected exactly that (Pets &gt; $).',phone(lib,'','f-lib'),'current · D-L1, panel checks')
 ].join('');
 
 // states
