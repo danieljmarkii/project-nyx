@@ -1,6 +1,10 @@
-import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
-import { FilterChip } from './FilterChip';
+import type { ReactNode } from 'react';
+import { Animated, View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
+import { FilterChip, filterChipPaint } from './FilterChip';
 import { theme } from '../../constants/theme';
+import { useSettleIn } from '../motion/choiceMotion';
+import { useReducedMotion } from '../../hooks/useReducedMotion';
+import { useAppActive } from '../../hooks/useAppActive';
 
 export interface ChipGroupOption {
   value: string;
@@ -44,6 +48,12 @@ interface Props {
  * Rendered as an accessible radio group so a screen reader announces each option
  * and its selected state — the row of bare TouchableOpacities it replaces
  * announced neither.
+ *
+ * THE CHOICE SETTLES IN PLACE (CUL-3160). The chips wrap, so a fill travelling from one
+ * to the next would cross rows and read as noise: instead the new chip's fill settles in
+ * (0.94 → 1, the house settle) while the old one fades. Each chip's ground and fill are
+ * layers under a `bare` FilterChip so the fill can move without the label. No haptic
+ * here: callers that tick keep their own, and this group renders on safety surfaces.
  */
 export function ChipGroup({
   options,
@@ -63,21 +73,44 @@ export function ChipGroup({
       accessibilityState={{ disabled }}
     >
       {options.map((o) => (
-        <FilterChip
-          key={o.value}
-          label={o.label}
-          accessibilityLabel={o.accessibilityLabel}
-          active={value === o.value}
-          variant={variant}
-          accessibilityRole="radio"
-          disabled={disabled}
-          // Each chip is `disabled` too, so the press is blocked at the touchable;
-          // this guard is belt-and-suspenders for any programmatic activation.
-          onPress={() =>
-            disabled ? undefined : onChange(allowDeselect && value === o.value ? null : o.value)
-          }
-        />
+        <SettlingChip key={o.value} active={value === o.value} variant={variant} disabled={disabled}>
+          <FilterChip
+            bare
+            label={o.label}
+            accessibilityLabel={o.accessibilityLabel}
+            active={value === o.value}
+            variant={variant}
+            accessibilityRole="radio"
+            disabled={disabled}
+            // Each chip is `disabled` too, so the press is blocked at the touchable;
+            // this guard is belt-and-suspenders for any programmatic activation.
+            onPress={() =>
+              disabled ? undefined : onChange(allowDeselect && value === o.value ? null : o.value)
+            }
+          />
+        </SettlingChip>
       ))}
+    </View>
+  );
+}
+
+// One chip's layers: its resting ground, its selected fill (which settles), and the bare
+// chip on top carrying the label and the touch. The wrapper owns the disabled dim the
+// bare chip no longer draws.
+function SettlingChip({ active, variant, disabled, children }: {
+  active: boolean; variant: 'default' | 'filled'; disabled: boolean; children: ReactNode;
+}) {
+  const settle = useSettleIn(active, useReducedMotion(), useAppActive());
+  const paint = filterChipPaint(variant);
+  return (
+    <View style={disabled && styles.disabled}>
+      <View pointerEvents="none" style={[paint.base, styles.layer]} />
+      <Animated.View
+        pointerEvents="none"
+        testID="chip-group-fill"
+        style={[paint.active, styles.layer, { opacity: settle.opacity, transform: settle.transform }]}
+      />
+      {children}
     </View>
   );
 }
@@ -92,5 +125,18 @@ const styles = StyleSheet.create({
     // overlap into a shared, ambiguous band. space2 keeps the rows' tap zones apart.
     columnGap: theme.space1,
     rowGap: theme.space2,
+  },
+  // Each layer fills the chip's box exactly; `minHeight` from the paint is overridden so
+  // a layer never pushes past a chip that is shorter than it.
+  layer: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    minHeight: 0,
+  },
+  disabled: {
+    opacity: theme.opacityDisabled,
   },
 });

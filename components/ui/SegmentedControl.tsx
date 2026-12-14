@@ -1,6 +1,10 @@
-import { StyleSheet, TouchableOpacity, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, StyleSheet, TouchableOpacity, View, type StyleProp, type ViewStyle } from 'react-native';
 import { shadows, theme } from '../../constants/theme';
 import { ThemedText } from './ThemedText';
+import { useChoiceTravel } from '../motion/choiceMotion';
+import { useReducedMotion } from '../../hooks/useReducedMotion';
+import { useAppActive } from '../../hooks/useAppActive';
+import { selectChip } from '../../lib/haptics';
 
 // Two or three fixed, equal options on one track (`.claude/rules/ui.md` § Filters &
 // scopes; CUL-1900). Built from `MetricDetailScreen`'s window switch, the shape that
@@ -17,6 +21,14 @@ import { ThemedText } from './ThemedText';
 // options cannot share one row at the accessibility text sizes (Patterns' three ranges
 // at 320, CUL-2265). Stacked segments sit a hairline apart at the 44pt floor too, so the
 // no-slop rule above holds in both directions.
+//
+// THE CHOICE TRAVELS (CUL-3160). A change of value moves the selected fill to the new
+// segment with the house settle (`components/motion/choiceMotion.ts`), and plays the
+// selection tick. A tap on the segment already selected still reports (callers rely on
+// it) but moves and buzzes nothing. The tick lives here, not in the motion module, and
+// no caller is a safety surface (`TimeConfidenceField`, `MetricDetailScreen`); a safety
+// surface that wants this control owes a silent variant, since the haptics guard scans
+// the importer, not what it imports.
 //
 // No `disabled` prop yet: neither copy it replaces locks, and `disabled` is a claim
 // that needs a reason beside it (C-7). The first caller that must lock adds both.
@@ -47,15 +59,35 @@ export function SegmentedControl<T extends string>({
   style,
   testID,
 }: Props<T>) {
+  const travel = useChoiceTravel<T>(value, useReducedMotion(), useAppActive());
   return (
     <View style={[styles.track, stacked && styles.trackStacked, style]} testID={testID}>
+      {/* The travelling fill: drawn only in flight, under the segments' labels. */}
+      {travel.fill && (
+        <Animated.View
+          pointerEvents="none"
+          testID={testID ? `${testID}-fill` : undefined}
+          style={[
+            styles.fill,
+            { width: travel.fill.width, height: travel.fill.height, transform: travel.fill.transform },
+          ]}
+        />
+      )}
       {options.map((option) => {
         const selected = option.value === value;
         return (
           <TouchableOpacity
             key={option.value}
-            style={[styles.segment, stacked && styles.segmentStacked, selected && styles.segmentSelected]}
-            onPress={() => onChange(option.value)}
+            style={[
+              styles.segment,
+              stacked && styles.segmentStacked,
+              travel.paints(option.value) && styles.segmentSelected,
+            ]}
+            onLayout={travel.onOptionLayout(option.value)}
+            onPress={() => {
+              if (option.value !== value) selectChip();
+              onChange(option.value);
+            }}
             activeOpacity={0.7}
             accessibilityRole="button"
             accessibilityLabel={option.accessibilityLabel}
@@ -105,6 +137,18 @@ const styles = StyleSheet.create({
   segmentSelected: {
     backgroundColor: theme.colorSurface,
     ...shadows.sm,
+  },
+  // The same paint as `segmentSelected`, on the fill that carries it between segments.
+  fill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    borderRadius: theme.radiusXS,
+    backgroundColor: theme.colorSurface,
+    ...shadows.sm,
+    // Android draws elevation above un-elevated siblings, which would put the fill over
+    // the labels it passes under. The lift is iOS's shadow alone for the flight.
+    elevation: 0,
   },
   label: {
     fontSize: theme.textSM,

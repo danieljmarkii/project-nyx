@@ -24,15 +24,25 @@ interface Props {
   // What VoiceOver says when the visible word alone undersells the option (Vet contacts'
   // "Text", spoken "Text or clinic app"). Absent: the visible label, as before.
   accessibilityLabel?: string;
+  // The chip draws its label and touch box but no ground or outline: a host paints those
+  // on layers beneath it, so the selected fill can move on its own (ChipGroup's settle,
+  // CUL-3160). The box keeps its border WIDTH, transparent, so its size never changes,
+  // and the host owns the disabled dim. Off by default: every other chip paints itself.
+  bare?: boolean;
 }
 
 export function FilterChip({
   label, active, onPress, variant = 'default', accessibilityRole, disabled = false, accessibilityLabel,
+  bare = false,
 }: Props) {
   const set = STYLE_BY_VARIANT[variant];
   return (
     <TouchableOpacity
-      style={[set.base, active && set.activeContainer, disabled && styles.disabled]}
+      style={
+        bare
+          ? [set.base, styles.bare]
+          : [set.base, active && set.activeContainer, disabled && styles.disabled]
+      }
       onPress={onPress}
       disabled={disabled}
       activeOpacity={0.7}
@@ -133,7 +143,17 @@ const STYLE_BY_VARIANT = {
 
 // Variant-agnostic dim for the temporarily-inert state — layered over whichever
 // variant's container/label so the busy look is one rule, not one per variant.
+/** The paint of a chip in each state, for a host drawing it on layers (`bare`). */
+export function filterChipPaint(variant: Variant = 'default') {
+  const set = STYLE_BY_VARIANT[variant];
+  return { base: set.base, active: [set.base, set.activeContainer] } as const;
+}
+
 const styles = StyleSheet.create({
+  bare: {
+    borderColor: 'transparent',
+    backgroundColor: 'transparent',
+  },
   disabled: {
     opacity: theme.opacityDisabled,
   },
