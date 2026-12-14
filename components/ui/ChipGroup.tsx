@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Animated, View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
-import { FilterChip, filterChipPaint } from './FilterChip';
+import { FilterChip, FILTER_CHIP_HITSLOP, filterChipPaint } from './FilterChip';
 import { theme } from '../../constants/theme';
 import { useSettleIn } from '../motion/choiceMotion';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
@@ -102,8 +102,11 @@ function SettlingChip({ active, variant, disabled, children }: {
 }) {
   const settle = useSettleIn(active, useReducedMotion(), useAppActive());
   const paint = filterChipPaint(variant);
+  // The wrapper carries the chip's own slop: a child's hitSlop never reaches past its
+  // parent's bounds (Android rejects the touch at the parent), and this wrapper is sized
+  // exactly to the chip, so without it the 44pt floor (C-5) would shrink to the 32pt box.
   return (
-    <View style={disabled && styles.disabled}>
+    <View style={disabled && styles.disabled} hitSlop={FILTER_CHIP_HITSLOP} testID="chip-group-chip">
       <View pointerEvents="none" style={[paint.base, styles.layer]} />
       <Animated.View
         pointerEvents="none"

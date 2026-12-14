@@ -249,12 +249,14 @@ describe('useSettleIn — the chip fill settles in place', () => {
     expect(valueOf(mount({ active: false }).result.current.opacity)).toBe(0);
   });
 
-  it('a chip becoming selected fades up and settles from 0.94; the old one fades out', () => {
+  it('a chip becoming selected settles from 0.94; the old one fades out', () => {
     const on = mount({ active: false });
     on.rerender({ active: true });
     expect(scaleOf(on.result)).toBeCloseTo(CHOICE_MOTION.settleFromScale);
-    expect(live().map((p) => [p.kind, p.toValue])).toEqual([['timing', 1], ['spring', 1]]);
-    expect(live()[1].config).toMatchObject(CHOICE_SPRING);
+    // There at once (the label's ink flips in the same commit); only its size settles.
+    expect(valueOf(on.result.current.opacity)).toBe(1);
+    expect(live().map((p) => [p.kind, p.toValue])).toEqual([['spring', 1]]);
+    expect(live()[0].config).toMatchObject(CHOICE_SPRING);
     settleAll();
     expect(valueOf(on.result.current.opacity)).toBe(1);
     expect(scaleOf(on.result)).toBeCloseTo(1, 2);
@@ -289,6 +291,15 @@ describe('useLineCrossfade — the line moves with the choice', () => {
     expect(valueOf(result.current.incoming)).toBe(0);
     expect(live()[0].config).toMatchObject({ duration: CHOICE_MOTION.lineMs, useNativeDriver: true });
     settleAll();
+    expect(result.current.outgoing).toBeNull();
+    expect(valueOf(result.current.incoming)).toBe(1);
+  });
+
+  it('a second change while the words still cross swaps at once rather than snapping', () => {
+    const { result, rerender } = mount({ k: 'saw', words: 'a' });
+    rerender({ k: 'found', words: 'b' });
+    expect(result.current.outgoing).toBe('a');
+    rerender({ k: 'saw', words: 'a' });
     expect(result.current.outgoing).toBeNull();
     expect(valueOf(result.current.incoming)).toBe(1);
   });

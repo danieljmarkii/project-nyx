@@ -249,8 +249,8 @@ export function useChoiceTravel<K extends string>(
 
 /**
  * A chip's fill settling in place (`ChipGroup`). Returns the fill layer's opacity and
- * scale: on becoming active it fades up and settles 0.94 → 1; on going inactive it
- * fades out where it is. The first render, Reduce Motion and a blur are still.
+ * scale: on becoming active it is there at once and settles 0.94 → 1; on going inactive
+ * it fades out where it is. The first render, Reduce Motion and a blur are still.
  */
 export function useSettleIn(active: boolean, reducedMotion: boolean, appActive: boolean) {
   const opacity = useRef(new Animated.Value(active ? 1 : 0)).current;
@@ -279,10 +279,12 @@ export function useSettleIn(active: boolean, reducedMotion: boolean, appActive: 
       fade.start();
       return;
     }
-    // The fill is at opacity 0 here (it was inactive), so setting its start scale shows
-    // nothing until the fade lifts it.
+    // The new fill is at full at once and only its size settles: the label's ink flips
+    // in this same commit, and a fill fading up under it would show on-dark words on the
+    // white ground for the length of the fade (the `filled` variant).
+    opacity.setValue(1);
     scale.setValue(CHOICE_MOTION.settleFromScale);
-    Animated.parallel([fade, Animated.spring(scale, { ...CHOICE_SPRING, toValue: 1 })]).start();
+    Animated.spring(scale, { ...CHOICE_SPRING, toValue: 1 }).start();
     // `reducedMotion` / `appActive` are read at the change, never a trigger of their own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
@@ -322,7 +324,9 @@ export function useLineCrossfade<C>(key: string, content: C, reducedMotion: bool
 
   let current = line;
   if (line.key !== key) {
-    const still = reducedMotion || !appActive;
+    // A second change while words are still crossing swaps at once: crossing from words
+    // that are themselves half-faded would snap one of the two layers.
+    const still = reducedMotion || !appActive || line.outgoing !== null;
     current = {
       key,
       outgoing: still ? null : committed.current,

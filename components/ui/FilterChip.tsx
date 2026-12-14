@@ -141,14 +141,14 @@ const STYLE_BY_VARIANT = {
   filled: filledVariant,
 };
 
-// Variant-agnostic dim for the temporarily-inert state — layered over whichever
-// variant's container/label so the busy look is one rule, not one per variant.
 /** The paint of a chip in each state, for a host drawing it on layers (`bare`). */
 export function filterChipPaint(variant: Variant = 'default') {
   const set = STYLE_BY_VARIANT[variant];
   return { base: set.base, active: [set.base, set.activeContainer] } as const;
 }
 
+// Variant-agnostic dim for the temporarily-inert state — layered over whichever
+// variant's container/label so the busy look is one rule, not one per variant.
 const styles = StyleSheet.create({
   bare: {
     borderColor: 'transparent',

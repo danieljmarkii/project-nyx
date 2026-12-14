@@ -121,6 +121,17 @@ describe('ChipGroup — the choice settles in place (CUL-3160)', () => {
     expect(fills.map((f) => f.props.style.find?.((s: { opacity?: unknown }) => s && 'opacity' in s))).toBeTruthy();
   });
 
+  // C-5: the chip's slop must reach past its own box, so the wrapper sized to the chip
+  // carries it too (a child's hitSlop is clipped to its parent on Android).
+  it('keeps the 44pt floor: the wrapper around each bare chip carries the chip’s slop', () => {
+    const { FILTER_CHIP_HITSLOP, FILTER_CHIP_MIN_HEIGHT } = require('./FilterChip');
+    const { getAllByTestId } = render(<ChipGroup options={OPTS} value="a" onChange={() => {}} />);
+    for (const w of getAllByTestId('chip-group-chip')) {
+      expect(w.props.hitSlop).toEqual(FILTER_CHIP_HITSLOP);
+      expect(FILTER_CHIP_MIN_HEIGHT + w.props.hitSlop.top + w.props.hitSlop.bottom).toBeGreaterThanOrEqual(44);
+    }
+  });
+
   it('imports no haptic', () => {
     const src = require('fs').readFileSync(require('path').join(__dirname, 'ChipGroup.tsx'), 'utf8');
     expect(src).not.toMatch(/lib\/haptics/);
