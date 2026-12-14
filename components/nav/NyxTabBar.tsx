@@ -1,4 +1,5 @@
 import { Animated, View, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
 import { TAB_RAIL_WIDTH, useColumn, useSafeBottom, useTabRail } from '../../hooks/useLayoutClass';
 import { fabBottomFor, FAB_DISC } from '../../lib/fanBudget';
 import { colorRoles, theme } from '../../constants/theme';
@@ -6,9 +7,8 @@ import { ThemedText } from '../ui/ThemedText';
 import { PetAvatar } from '../pet/PetAvatar';
 import { usePetStore } from '../../store/petStore';
 import { useAppActive } from '../../hooks/useAppActive';
-import { useTabDot } from '../motion/tabMotion';
-import { type Glyph } from '../glyphs/GlyphSvg';
-import { HomeGlyph, HistoryGlyph, FoodsGlyph } from './navGlyphs';
+import { useTabDot, useTabGestures, type TabGesture } from '../motion/tabMotion';
+import { HomeGlyph, HistoryGlyph, FoodsGlyph, type NavGlyph } from './navGlyphs';
 import {
   petTabAccessibilityLabel,
   resolvePetTabLabel,
@@ -66,7 +66,7 @@ export interface TabBarProps {
  * gap to fill. A route with no entry falls back to label-only — a new tab should
  * look unfinished, never crash the bar.
  */
-const ROUTE_GLYPHS: Record<string, Glyph> = {
+const ROUTE_GLYPHS: Record<string, NavGlyph> = {
   index: HomeGlyph,
   history: HistoryGlyph,
   foods: FoodsGlyph,
@@ -75,15 +75,33 @@ const ROUTE_GLYPHS: Record<string, Glyph> = {
 /** The route whose label is the pet's name (spec §1: "Pet tab = PetAvatar mini"). */
 export const PET_ROUTE_NAME = 'profile';
 
+/** Route → the gesture its glyph answers a tap with (CUL-2254). A route with none plays
+ *  nothing: the dot still travels. */
+const ROUTE_GESTURES: Record<string, TabGesture> = {
+  index: 'home',
+  history: 'history',
+  foods: 'foods',
+  [PET_ROUTE_NAME]: 'pet',
+};
+
 // The icon slot is a fixed height that BOTH branches centre inside, so the glyph
 // tabs and the avatar tab put their labels on the same baseline. The avatar's ring
-// is drawn as a border on a slot-sized box (RN has no outset shadow), which is why
-// the avatar is the slot minus two ring widths: ringed and unringed occupy exactly
-// the same space, and the bar cannot shift as you navigate.
+// sits round it inside a slot-sized box (RN has no outset shadow), which is why the
+// avatar is the slot minus two ring widths: ringed and unringed occupy exactly the
+// same space, and the bar cannot shift as you navigate.
+//
+// The ring was a border; it is an SVG stroke since CUL-2254, so it can draw itself in
+// from twelve o'clock. Centred on the box, its radius half a ring width in from the
+// edge, a ring width wide: exactly the band the border painted (radius 11 to 13).
 const ICON_SLOT = 26;
 const GLYPH_SIZE = 22;
 const RING_WIDTH = 2;
 const AVATAR_SIZE = ICON_SLOT - RING_WIDTH * 2;
+const RING_CENTRE = ICON_SLOT / 2;
+const RING_RADIUS = RING_CENTRE - RING_WIDTH / 2;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 // The 4pt teal dot under the active tab. Each tab still lays out a clear slot of the
 // dot's size (the no-shift reasoning as the ring: the column's height never depends on
@@ -163,6 +181,8 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
   const stepPt = rail ? RAIL_TAB_HEIGHT : width / Math.max(tabCount, 1);
   const appActive = useAppActive();
   const dot = useTabDot({ index: state.index, stepPt, appActive });
+  const gestures = useTabGestures({ index: state.index, appActive });
+  const ringOffset = Animated.multiply(gestures.values.ringUndrawn, RING_LENGTH);
 
   return (
     <View
@@ -210,6 +230,7 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
               if (!isFocused && !event.defaultPrevented) {
                 // The tap is the trigger, never the index change (mock §03 rule 1).
                 dot.travel(index);
+                gestures.play(index, ROUTE_GESTURES[route.name]);
                 navigateToTab(route.key);
               }
             }}
@@ -220,11 +241,35 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
           >
             <View style={styles.iconSlot}>
               {isPetTab ? (
-                <View style={[styles.avatarRing, isFocused && styles.avatarRingActive]}>
-                  <PetAvatar name={petName ?? label} photoPath={petPhotoPath} size={AVATAR_SIZE} />
+                <View style={styles.avatarRing}>
+                  <Animated.View style={{ transform: [{ scale: gestures.values.avatarScale }] }}>
+                    <PetAvatar name={petName ?? label} photoPath={petPhotoPath} size={AVATAR_SIZE} />
+                  </Animated.View>
+                  {isFocused && (
+                    <Svg
+                      testID="nyx-tab-ring"
+                      style={StyleSheet.absoluteFill}
+                      width={ICON_SLOT}
+                      height={ICON_SLOT}
+                      viewBox={`0 0 ${ICON_SLOT} ${ICON_SLOT}`}
+                    >
+                      <AnimatedCircle
+                        cx={RING_CENTRE}
+                        cy={RING_CENTRE}
+                        r={RING_RADIUS}
+                        fill="none"
+                        stroke={colorRoles.selected.edge}
+                        strokeWidth={RING_WIDTH}
+                        strokeDasharray={[RING_LENGTH, RING_LENGTH]}
+                        strokeDashoffset={ringOffset}
+                        // From twelve o'clock: a circle's stroke starts at three.
+                        transform={`rotate(-90 ${RING_CENTRE} ${RING_CENTRE})`}
+                      />
+                    </Svg>
+                  )}
                 </View>
               ) : (
-                Icon && <Icon size={GLYPH_SIZE} color={tint} strokeWidth={1.75} />
+                Icon && <Icon size={GLYPH_SIZE} color={tint} strokeWidth={1.75} motion={gestures.values} />
               )}
             </View>
             <ThemedText
@@ -325,20 +370,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // The ring's box: slot-sized in every state, so the avatar does not jump a pixel when
+  // the tab takes focus. The ring is drawn over it only while the tab is focused.
   avatarRing: {
     width: ICON_SLOT,
     height: ICON_SLOT,
-    borderRadius: theme.radiusFull,
-    borderWidth: RING_WIDTH,
-    // Transparent, not absent: the ring occupies its space in every state so the
-    // avatar does not jump a pixel when the tab takes focus.
-    borderColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  avatarRingActive: {
-    borderColor: colorRoles.selected.edge,
   },
   tabLabel: {
     fontWeight: theme.weightMedium,

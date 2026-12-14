@@ -2,6 +2,9 @@ import { render } from '@testing-library/react-native';
 import { HomeGlyph, HistoryGlyph, FoodsGlyph } from './navGlyphs';
 import { VomitGlyph } from '../event/eventGlyphs';
 import { theme } from '../../constants/theme';
+import { Animated, StyleSheet } from 'react-native';
+import { renderHook } from '@testing-library/react-native';
+import { useTabGestures } from '../motion/tabMotion';
 
 // The tab-bar glyph family (CUL-599 / spec §1 DP-1) and the contract it shares with
 // the event family. Not the artwork — that is the Designer's call at 22pt on device
@@ -129,5 +132,55 @@ describe('the bowl keeps its base line clear of the bowl', () => {
     // transform would also put the glyph low against its siblings once every tab
     // shares one icon slot, so the correction is in the path data or it is not made.
     drawingOf(<FoodsGlyph />).forEach((props) => expect(props).not.toContain('transform'));
+  });
+});
+
+describe('at rest, a moving glyph is the drawing it was (CUL-2254)', () => {
+  // The bar hands every glyph its gesture values, which split the clock and the bowl into
+  // stacked layers. At rest the stack must be today's glyph: the same marks, on the same
+  // line, in the same box, with every transform the identity.
+  const restValues = () => renderHook(() => useTabGestures({ index: 0, appActive: true })).result.current.values;
+  const valueOf = (v: unknown) =>
+    typeof v === 'number' ? v : (v as { __getValue: () => number }).__getValue();
+
+  it.each(NAV_GLYPHS)('%s draws the same marks with and without its motion', (_name, Glyph) => {
+    const still = drawingOf(<Glyph size={22} color={theme.colorAccent} />).sort();
+    const moving = drawingOf(<Glyph size={22} color={theme.colorAccent} motion={restValues()} />).sort();
+    expect(moving).toEqual(still);
+  });
+
+  it.each(NAV_GLYPHS)('%s draws every layer on the house line at the glyph’s size', (_name, Glyph) => {
+    const layers = nodesOf(<Glyph size={22} color={theme.colorAccent} motion={restValues()} />, ['Svg']);
+    expect(layers.length).toBeGreaterThan(0);
+    layers.forEach((svg) => {
+      expect(svg.props.width).toBe(22);
+      expect(svg.props.height).toBe(22);
+      expect(svg.props.viewBox).toBe(HOUSE_LINE.viewBox);
+      expect(svg.props.stroke).toBe(theme.colorAccent);
+    });
+  });
+
+  it.each(NAV_GLYPHS)('%s holds every transform at the identity while nothing plays', (_name, Glyph) => {
+    const identity: Record<string, number> = { scaleX: 1, scaleY: 1, scale: 1, translateY: 0, translateX: 0 };
+    const views = render(<Glyph size={22} motion={restValues()} />).UNSAFE_root.findAll(
+      (n: { type: unknown }) => n.type === Animated.View,
+    );
+    expect(views.length).toBeGreaterThan(0);
+    views.forEach((n: { props: { style: unknown } }) => {
+      const t = (StyleSheet.flatten(n.props.style as never) as { transform?: Record<string, unknown>[] }).transform ?? [];
+      t.forEach((step) =>
+        Object.entries(step).forEach(([k, v]) => {
+          if (k === 'rotate') expect(['0deg', '-0deg']).toContain((v as { __getValue: () => string }).__getValue());
+          else expect(valueOf(v)).toBe(identity[k]);
+        }),
+      );
+    });
+  });
+
+  it('the clock moves only its minute hand: the face and the hour hand sit outside the turning layer', () => {
+    const tree = render(<HistoryGlyph size={22} motion={restValues()} />).UNSAFE_root;
+    const [turning] = tree.findAll((n: { type: unknown }) => n.type === Animated.View);
+    const inside = turning.findAll((n: { type: unknown }) => displayNameOf(n) === 'Path' || displayNameOf(n) === 'Circle');
+    expect(inside.map((n: { props: { d?: string } }) => n.props.d)).toEqual(['M12 8v4']);
   });
 });

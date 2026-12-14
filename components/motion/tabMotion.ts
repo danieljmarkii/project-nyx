@@ -6,6 +6,8 @@
 // else in the bar moves here; the glyphs answering is PR-2 (CUL-2254), which imports the
 // spring from this file rather than restating it (C-30).
 //
+// THE GLYPHS ANSWER (CUL-2254, PR-2), further down: `useTabGestures`.
+//
 // THE SPRING IS THE APP'S SETTLE, at a tab's scale. The fold's damping ratio, 0.7, is
 // imported (C-34: same value, same question, "one overshoot, never a second bounce").
 // The natural frequency is the mock's own (ωn 18, stiffness 324 / damping 25.2 at mass 1):
@@ -31,8 +33,8 @@
 //
 // A pet switch changes no index and no step, so it can never move the dot.
 
-import { useCallback, useEffect, useRef } from 'react';
-import { Animated } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { Animated, Easing, type EasingFunction } from 'react-native';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { FLIGHT_MOTION } from './flightMotion';
 
@@ -152,4 +154,279 @@ export function useTabDot({ index, stepPt, appActive }: Params): TabDot {
   useEffect(() => halt, [halt]);
 
   return { offset, travel };
+}
+
+// ─── Each glyph answers the tap (CUL-2254, PR-2 of the tab bar motion) ──────────────────
+//
+// Design authority: the same mock, §03 rows three to six ("What the build types in").
+// Four gestures, one per tab, each playing once on the tab you tapped:
+//
+//   Home     the house settles: a squash and a recoil about its base (y 20 of 24).
+//   History  the clock runs back an hour: the minute hand alone turns −360° on a spring
+//            about the centre; the face and the hour hand hold.
+//   Foods    the bowl is set down: it lifts 3 units and lands, and the mat spreads as it
+//            lands, about the mat's own line (y 17.5 of 24).
+//   Pet      the ring draws in from twelve o'clock (an SVG stroke, so the JS driver), and
+//            the avatar nods up from 0.88 on the dot's own spring.
+//
+// The rules are the dot's (rules 1 to 8 above), applied to every part:
+//   1, 2. `play` is called from the bar's tap, beside `travel`, and is a no-op for the tab
+//         the bar is already on or heading for. An index no tap moved plays nothing.
+//   3.    A tap mid-gesture jumps every running part to its end, then the new one starts.
+//   4.    The app leaving mid-gesture jumps everything to its end.
+//   6.    Silent. 7. Reduce Motion, read at the tap: nothing starts, every part is at rest.
+//   8.    Each part plays once and stops.
+//
+// THE NUMBERS. Each timed gesture is its total and the mock's keyframe offsets, the
+// mock's own notation (`offset: 0.22` …), so a beat is derived, never typed: the house's
+// 97 / 132 / 114 / 97 ms are 440 × those fractions. The springs are the fold's damping
+// ratio at the mock's frequencies, derived like the dot's.
+
+/** The four gestures, one per tab. */
+export type TabGesture = 'home' | 'history' | 'foods' | 'pet';
+
+/** One segment of a timed gesture: where it ends (a fraction of the total), the value
+ *  it ends on, and the curve that takes it there (the mock's per-keyframe easing). */
+export interface Beat {
+  at: number;
+  to: number;
+  easing: EasingFunction;
+}
+
+// CSS's named curves, which the mock's keyframes use.
+const CSS_EASE_OUT = Easing.bezier(0, 0, 0.58, 1);
+const CSS_EASE_IN_OUT = Easing.bezier(0.42, 0, 0.58, 1);
+
+/** The glyph's drawing box: a 24-unit viewBox (`GlyphSvg`). */
+export const GLYPH_UNITS = 24;
+
+const pct = (units: number) => `${(units / GLYPH_UNITS) * 100}%`;
+
+export const TAB_GESTURE = {
+  /** Home: the whole gesture, from the tap to rest. */
+  houseMs: 440,
+  /** The squash, the recoil, the trace of a second, then rest (scaleX, scaleY). */
+  houseX: [
+    { at: 0.22, to: 1.06, easing: CSS_EASE_OUT },
+    { at: 0.52, to: 0.985, easing: CSS_EASE_IN_OUT },
+    { at: 0.78, to: 1.004, easing: CSS_EASE_IN_OUT },
+    { at: 1, to: 1, easing: CSS_EASE_OUT },
+  ] as readonly Beat[],
+  houseY: [
+    { at: 0.22, to: 0.88, easing: CSS_EASE_OUT },
+    { at: 0.52, to: 1.035, easing: CSS_EASE_IN_OUT },
+    { at: 0.78, to: 0.996, easing: CSS_EASE_IN_OUT },
+    { at: 1, to: 1, easing: CSS_EASE_OUT },
+  ] as readonly Beat[],
+  /** The house squashes about its base: y 20 of the 24 box. */
+  houseOrigin: `50% ${pct(20)}`,
+
+  /** History: the minute hand turns back a full hour, in degrees. */
+  minuteTurnDeg: -360,
+  /** The minute hand's frequency (rad/s): about 16° past, then home, in ≈620ms. */
+  minuteOmegaN: 14,
+
+  /** Foods: the bowl and the mat share one clock, from the tap to rest. */
+  setDownMs: 460,
+  /** The bowl's translateY, in viewBox units: up, land a touch low, settle. */
+  bowl: [
+    { at: 0.3, to: -3, easing: Easing.out(Easing.cubic) },
+    { at: 0.6, to: 0.5, easing: Easing.in(Easing.quad) },
+    { at: 0.8, to: -0.2, easing: CSS_EASE_OUT },
+    { at: 1, to: 0, easing: CSS_EASE_IN_OUT },
+  ] as readonly Beat[],
+  /** The mat's scaleX: it holds until the bowl lands, spreads, and closes. */
+  mat: [
+    { at: 0.56, to: 1, easing: Easing.linear },
+    { at: 0.68, to: 1.3, easing: CSS_EASE_OUT },
+    { at: 1, to: 1, easing: CSS_EASE_IN_OUT },
+  ] as readonly Beat[],
+  /** The mat spreads about its own line: y 17.5 of the 24 box. */
+  matOrigin: `50% ${pct(17.5)}`,
+
+  /** Pet: the ring draws in over this, on the mock's curve. */
+  ringMs: 380,
+  ringEasing: Easing.bezier(0.2, 0.7, 0.2, 1),
+  /** The avatar nods up from this scale, on the dot's spring. */
+  avatarFromScale: 0.88,
+} as const;
+
+/** The minute hand's spring: stiffness ωn², damping 2·ζ·ωn, mass 1 (196 / 19.6). */
+export const MINUTE_SPRING = {
+  stiffness: TAB_GESTURE.minuteOmegaN * TAB_GESTURE.minuteOmegaN,
+  damping: 2 * TAB_MOTION.dampingRatio * TAB_GESTURE.minuteOmegaN,
+  mass: 1,
+} as const;
+
+/** The animated values a glyph reads. Every one is at rest (its end state) unless a
+ *  gesture is running: identity transforms, the ring fully drawn. */
+export interface TabGestureValues {
+  houseX: Animated.Value;
+  houseY: Animated.Value;
+  /** The minute hand's rotation, in degrees. */
+  minuteDeg: Animated.Value;
+  /** The bowl's translateY, in viewBox units (the glyph scales it to points). */
+  bowlUnits: Animated.Value;
+  matX: Animated.Value;
+  /** How much of the ring is still to draw: 1 none drawn, 0 the full ring. JS driver. */
+  ringUndrawn: Animated.Value;
+  avatarScale: Animated.Value;
+}
+
+/** The value each part rests on. */
+const REST: Record<keyof TabGestureValues, number> = {
+  houseX: 1,
+  houseY: 1,
+  minuteDeg: 0,
+  bowlUnits: 0,
+  matX: 1,
+  ringUndrawn: 0,
+  avatarScale: 1,
+};
+
+/** A timed gesture as one sequence: each beat runs from the previous one's end. */
+export function beatSequence(
+  value: Animated.Value,
+  beats: readonly Beat[],
+  totalMs: number,
+): Animated.CompositeAnimation {
+  let from = 0;
+  return Animated.sequence(
+    beats.map((b) => {
+      const anim = Animated.timing(value, {
+        toValue: b.to,
+        duration: totalMs * (b.at - from),
+        easing: b.easing,
+        useNativeDriver: true,
+      });
+      from = b.at;
+      return anim;
+    }),
+  );
+}
+
+interface GestureParams {
+  /** The FACT (C-30): the focused tab's index. */
+  index: number;
+  appActive: boolean;
+}
+
+export interface TabGestures {
+  values: TabGestureValues;
+  /** The bar's tap on tab `to`: play its gesture. A no-op for the tab already chosen. */
+  play: (to: number, gesture: TabGesture | undefined) => void;
+}
+
+export function useTabGestures({ index, appActive }: GestureParams): TabGestures {
+  const values = useMemo<TabGestureValues>(
+    () => ({
+      houseX: new Animated.Value(REST.houseX),
+      houseY: new Animated.Value(REST.houseY),
+      minuteDeg: new Animated.Value(REST.minuteDeg),
+      bowlUnits: new Animated.Value(REST.bowlUnits),
+      matX: new Animated.Value(REST.matX),
+      ringUndrawn: new Animated.Value(REST.ringUndrawn),
+      avatarScale: new Animated.Value(REST.avatarScale),
+    }),
+    [],
+  );
+  const running = useRef<Animated.CompositeAnimation | null>(null);
+  // The tab the bar is on or heading for (the dot's rule 2, keyed the same way).
+  const target = useRef(index);
+  const focused = useRef(index);
+  focused.current = index;
+
+  // Rules 3, 4, 7: every part to its end. Cleared before the stop, so a stopped
+  // gesture's callback knows it is not current.
+  const settle = useCallback(() => {
+    const anim = running.current;
+    running.current = null;
+    anim?.stop();
+    (Object.keys(REST) as (keyof TabGestureValues)[]).forEach((k) => values[k].setValue(REST[k]));
+  }, [values]);
+
+  const play = useCallback(
+    (to: number, gesture: TabGesture | undefined) => {
+      if (to === target.current) return;
+      target.current = to;
+      settle();
+      if (!gesture || reducedMotionNow()) return;
+      let anim: Animated.CompositeAnimation;
+      switch (gesture) {
+        case 'home':
+          anim = Animated.parallel([
+            beatSequence(values.houseX, TAB_GESTURE.houseX, TAB_GESTURE.houseMs),
+            beatSequence(values.houseY, TAB_GESTURE.houseY, TAB_GESTURE.houseMs),
+          ]);
+          break;
+        case 'history':
+          anim = Animated.spring(values.minuteDeg, {
+            ...MINUTE_SPRING,
+            toValue: TAB_GESTURE.minuteTurnDeg,
+            useNativeDriver: true,
+          });
+          break;
+        case 'foods':
+          anim = Animated.parallel([
+            beatSequence(values.bowlUnits, TAB_GESTURE.bowl, TAB_GESTURE.setDownMs),
+            beatSequence(values.matX, TAB_GESTURE.mat, TAB_GESTURE.setDownMs),
+          ]);
+          break;
+        case 'pet':
+          values.ringUndrawn.setValue(1);
+          values.avatarScale.setValue(TAB_GESTURE.avatarFromScale);
+          anim = Animated.parallel([
+            // An SVG prop cannot ride the native driver.
+            Animated.timing(values.ringUndrawn, {
+              toValue: 0,
+              duration: TAB_GESTURE.ringMs,
+              easing: TAB_GESTURE.ringEasing,
+              useNativeDriver: false,
+            }),
+            Animated.spring(values.avatarScale, {
+              ...TAB_SPRING,
+              toValue: 1,
+              useNativeDriver: true,
+            }),
+          ]);
+          break;
+      }
+      running.current = anim;
+      anim.start(({ finished }) => {
+        if (running.current !== anim) return;
+        running.current = null;
+        // −360° is where the hand began; the rest pins every part, so JS and the native
+        // nodes agree whatever the platform wrote back.
+        if (finished) settle();
+        // The tap's navigation never landed: the next tap on that tab is a real change.
+        if (focused.current !== target.current) target.current = focused.current;
+      });
+    },
+    [values, settle],
+  );
+
+  // Rule 1: an index no tap moved plays nothing; it only re-keys the target. The tap's
+  // own index arriving is already the target, so its gesture keeps going.
+  useEffect(() => {
+    if (index !== target.current) {
+      target.current = index;
+      settle();
+    }
+  }, [index, settle]);
+
+  // Rule 4: a blur mid-gesture finishes, never pauses.
+  useEffect(() => {
+    if (!appActive && running.current) settle();
+  }, [appActive, settle]);
+
+  useEffect(
+    () => () => {
+      const anim = running.current;
+      running.current = null;
+      anim?.stop();
+    },
+    [],
+  );
+
+  return { values, play };
 }

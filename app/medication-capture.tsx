@@ -152,7 +152,7 @@ export default function MedicationCaptureScreen() {
     if (step !== 'complete') return;
     Animated.parallel([
       Animated.spring(checkScale, { toValue: 1, useNativeDriver: true, tension: 60, friction: 7 }),
-      Animated.timing(checkOpacity, { toValue: 1, duration: 150, useNativeDriver: true }),
+      Animated.timing(checkOpacity, { toValue: 1, duration: theme.durationFast, useNativeDriver: true }),
     ]).start();
     // dismissAll() unwinds both this modal and the underlying medication picker so
     // the owner lands on Home, not on a stale picker.
