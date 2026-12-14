@@ -22,6 +22,7 @@ import {
   type ConsentDoor,
 } from '../../constants/aiConsentCopy';
 import { useSheetCap } from '../../hooks/useLayoutClass';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // The AI permission sheet (CUL-1834; mock round 4, frames A, B and C). One
 // component for every in-context door: the headline and picture fit the door, and
@@ -176,13 +177,14 @@ interface SheetProps extends PanelProps {
 }
 
 export function AiConsentSheet({ visible, onDismissed, ...panel }: SheetProps) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   return (
     <Modal
       visible={visible}
       transparent
-      animationType="slide"
+      animationType={sheetAnimation}
       // Android back is Not now: it writes nothing, so leaving can never answer.
       onRequestClose={panel.saving ? () => {} : panel.onNotNow}
       onDismiss={onDismissed}

@@ -23,6 +23,7 @@ import { dateToYmd, formatBirthdayField, resolveDobPrecisionOnSave, DobPrecision
 import { usePetStore, Pet } from '../../store/petStore';
 import { useIsOnline } from '../../hooks/useIsOnline';
 import { QuietBand } from '../ui/QuietBand';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 type Species = 'dog' | 'cat' | 'other';
 type Sex = 'male' | 'female' | 'unknown';
@@ -94,6 +95,7 @@ interface Props {
 }
 
 export function EditPetModal({ visible, onClose }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const { activePet, updatePet } = usePetStore();
 
   const [name, setName] = useState('');
@@ -237,7 +239,7 @@ export function EditPetModal({ visible, onClose }: Props) {
   const dobIsEstimated = dob != null && savePrecision === 'approximate';
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType={sheetAnimation} presentationStyle="pageSheet" onRequestClose={onClose}>
       <SafeAreaView style={styles.container}>
         <Header
           title="Edit profile"

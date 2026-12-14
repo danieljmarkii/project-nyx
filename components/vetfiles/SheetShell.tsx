@@ -3,6 +3,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
 import { useSheetCap } from '../../hooks/useLayoutClass';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 interface Props {
   visible: boolean;
@@ -20,10 +21,11 @@ interface Props {
 // caller — a third hand-rolled copy is where the scrim opacity and the grabber
 // width start drifting apart between sheets of the same feature.
 export function SheetShell({ visible, onClose, title, subtitle, children }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={styles.backdrop}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

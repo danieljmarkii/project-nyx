@@ -48,6 +48,7 @@ import { loadTrialOutcomeFacts } from '../../lib/dietTrialOutcomeFacts';
 import {
   endActiveTrial, TrialEndRefused, trialEndRefusedNotice, type TrialIndication,
 } from '../../lib/dietTrialSetup';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 /** Which screen the host wants. `decision` is the overrun card's entry; the
  *  milestone card's three buttons land on the last two directly (its `Keep going`
@@ -110,6 +111,7 @@ export function TrialCompletionSheet({
   entry, trial, endedRow, petName, species, pronouns, dayCounter,
   intakeDeclineHeadline, intakeDeclineFact = null, onClose, onExtend, onChanged,
 }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const [step, setStep] = useState<Step>('decision');
   // A read remembers the inputs it was read for (CUL-1560). A trial that changes
   // while the sheet is open must not render the previous trial's counts for even
@@ -359,7 +361,7 @@ export function TrialCompletionSheet({
     return (
       <Modal
         visible
-        animationType="slide"
+        animationType={sheetAnimation}
         presentationStyle="pageSheet"
         onRequestClose={dismissNotice}
       >
@@ -420,7 +422,7 @@ export function TrialCompletionSheet({
   return (
     <Modal
       visible
-      animationType="slide"
+      animationType={sheetAnimation}
       presentationStyle="pageSheet"
       onRequestClose={handleClose}
     >

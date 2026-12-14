@@ -6,6 +6,7 @@ import { colorRoles, theme } from '../../constants/theme';
 import { SectionLabel } from './SectionLabel';
 import { ThemedText } from './ThemedText';
 import { useSheetCap } from '../../hooks/useLayoutClass';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // Any identity glyph the sheet can render before a label — a Lucide icon OR a
 // custom family glyph (B-745). Both take the icon kit's size/color/strokeWidth, so
@@ -112,6 +113,7 @@ export function ScopeMenu({
   options, value, onChange, sheetLabel, accessibilityPrefix, overrideLabel,
   pillLabel: pillText, pillCount, pillAccessibilityLabel, openAtSelected, pillWraps, caption, notice,
 }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   const [open, setOpen] = useState(false);
   const insets = useSafeAreaInsets();
@@ -180,7 +182,7 @@ export function ScopeMenu({
         />
       </TouchableOpacity>
 
-      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
+      <Modal visible={open} transparent animationType={sheetAnimation} onRequestClose={() => setOpen(false)}>
         <View style={styles.backdrop}>
           <Pressable style={styles.scrim} onPress={() => setOpen(false)} accessibilityLabel="Close" />
           <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}>

@@ -54,6 +54,7 @@ import { MedicationNameChips } from '../medication/MedicationNameChips';
 import { ChipGroup } from '../ui/ChipGroup';
 import { ThemedText } from '../ui/ThemedText';
 import { usePetStore } from '../../store/petStore';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // The regimen row the card lists and this modal edits. A subset of `medications` —
 // the columns the "Current medications" card and this form touch.
@@ -184,6 +185,7 @@ interface Props {
 export function AddMedicationModal({
   visible, petId, existingRegimen, vetVisitId, visit = null, onClose, onAdded, onUpdated,
 }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const isEditing = existingRegimen != null;
   const visitMode = !isEditing && visit !== null;
 
@@ -419,7 +421,7 @@ export function AddMedicationModal({
   const visitDate = visit ? formatVisitDate(visit.visitDay) : '';
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType={sheetAnimation} presentationStyle="pageSheet" onRequestClose={onClose}>
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} hitSlop={8}>

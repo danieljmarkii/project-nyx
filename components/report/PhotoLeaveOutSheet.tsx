@@ -14,6 +14,7 @@ import {
   type ReportPhoto,
 } from '../../lib/reportPhotoPicker';
 import { readPickerThumbs } from '../../lib/reportPhotoThumbs';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // Vet report v2 PR-23b (CUL-2454; R-10, spec §5.9): leave any photo out before sending.
 //
@@ -36,6 +37,7 @@ export interface PhotoLeaveOutSheetProps {
 }
 
 export function PhotoLeaveOutSheet({ visible, photos, leftOut, onDone, onClose }: PhotoLeaveOutSheetProps) {
+  const sheetAnimation = useSheetAnimationType();
   const insets = useSafeAreaInsets();
   const sheetCap = useSheetCap();
   const [draft, setDraft] = useState<Set<string>>(() => new Set(leftOut));
@@ -68,7 +70,7 @@ export function PhotoLeaveOutSheet({ visible, photos, leftOut, onDone, onClose }
   const sending = photos.length - normaliseLeftOut(photos, draft).length;
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close without changes" />
         <View

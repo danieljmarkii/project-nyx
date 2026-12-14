@@ -5,6 +5,7 @@ import { WebView } from 'react-native-webview';
 import { colorRoles, theme } from '../../constants/theme';
 import { WhorlSpinner } from '../brand/WhorlSpinner';
 import { ThemedText } from '../ui/ThemedText';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 interface Props {
   visible: boolean;
@@ -34,6 +35,7 @@ interface Props {
 // third-party clinical document from an unknown clinic's PIMS. Same posture the
 // vet-report WebView takes over its own server-rendered HTML.
 export function DocumentPdfViewer({ visible, uri, title, onClose }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   // The URI this open is rendering. Latched when the viewer BECOMES visible and
@@ -65,7 +67,7 @@ export function DocumentPdfViewer({ visible, uri, title, onClose }: Props) {
   const readAccessUrl = isLocal ? openUri.slice(0, openUri.lastIndexOf('/') + 1) : undefined;
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType={sheetAnimation} onRequestClose={onClose}>
       <SafeAreaView style={styles.container} edges={['top', 'left', 'right', 'bottom']}>
         <View style={styles.bar}>
           <TouchableOpacity

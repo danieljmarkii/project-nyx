@@ -47,6 +47,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { TrialWindowPanel } from './TrialWindowPanel';
 import type { TrialWindowSheetTrial } from './TrialWindowPanel';
 import { useSheetCap } from '../../hooks/useLayoutClass';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 /** Which body is on the stage. `door` is always where it opens. */
 type Step = 'door' | 'window';
@@ -101,6 +102,7 @@ export function TrialManageSheet({
   visible, trial, petName, busy = false, writeError = null,
   onClose, onDismissed, onReplaceTrial, onSelectionChanged, onSave,
 }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   const [step, setStep] = useState<Step>('door');
@@ -117,7 +119,7 @@ export function TrialManageSheet({
     <Modal
       visible={visible}
       transparent
-      animationType="slide"
+      animationType={sheetAnimation}
       onRequestClose={onClose}
       // iOS only, and load-bearing: it fires after the dismissal animation, which is
       // the one moment a sibling Modal may safely present.

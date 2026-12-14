@@ -20,6 +20,7 @@ import { dayKeyToLocalDate, toLocalDayKey } from '../../lib/utils';
 import { useIsOnline } from '../../hooks/useIsOnline';
 import { SAVE_FAILED_LINE } from './EditPetModal';
 import { QuietBand } from '../ui/QuietBand';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 export interface Condition {
   id: string;
@@ -79,6 +80,7 @@ interface Props {
 export function AddConditionModal({
   visible, petId, petName, existingCondition, onClose, onAdded, onUpdated, onResolve,
 }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const isEditing = existingCondition != null;
 
   const [conditionName, setConditionName] = useState('');
@@ -175,7 +177,7 @@ export function AddConditionModal({
   }
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleClose}>
+    <Modal visible={visible} animationType={sheetAnimation} presentationStyle="pageSheet" onRequestClose={handleClose}>
       <SafeAreaView style={styles.container}>
         <Header
           title={isEditing ? 'Edit condition' : `Add a condition for ${petName}`}

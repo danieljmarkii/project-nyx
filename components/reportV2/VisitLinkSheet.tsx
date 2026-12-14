@@ -11,6 +11,7 @@ import {
   type VisitLinkOption,
   type VisitLinkTarget,
 } from '../../lib/reportVisitLink';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // The visit a saved report was for (Vet report v2 PR-22, CUL-2302; spec §11.3, GAP-28).
 //
@@ -30,8 +31,9 @@ interface Props {
 }
 
 export function VisitLinkSheet({ options, current, emptyText, onPick, onClose }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   return (
-    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible animationType={sheetAnimation} presentationStyle="pageSheet" onRequestClose={onClose}>
       <SafeAreaView style={styles.container} accessibilityViewIsModal>
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} style={styles.cancel} accessibilityRole="button" testID="visit-link-cancel">

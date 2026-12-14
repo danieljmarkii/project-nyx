@@ -50,6 +50,7 @@ import {
   type SendSet,
   type TickRowModel,
 } from '../../lib/visitSummaryModel';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // The Summarize sheet (round 6: B2, B3; spec §4.1 step 3, §4.4; R1).
 //
@@ -98,6 +99,7 @@ function reasonOf(block: RowBlock): string | null {
 }
 
 export function SummarizeSheet({ visible, title, rows, notesLength, questions, onSummarize, onCancel, history }: SummarizeSheetProps) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   // The opening ticks follow the rows (R1's default, or B4's last time's ticks), and the owner's
@@ -128,7 +130,7 @@ export function SummarizeSheet({ visible, title, rows, notesLength, questions, o
   }
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onCancel}>
+    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={onCancel}>
       <View style={styles.backdrop}>
         <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]} accessibilityViewIsModal testID="summarize-sheet">
           <ScrollView bounces={false} showsVerticalScrollIndicator={false}>

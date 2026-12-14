@@ -8,9 +8,9 @@
 // leave the backdrop, so the Modal now presents with `animationType="none"` and this
 // module moves what is inside it: the veil holds or fades, the sheet rises.
 //
-// C-30. A second sheet that wants this lifts THIS file rather than restating its numbers
-// (CUL-1178 lists twenty-two of them still on the platform slide). The log sheet is the
-// first caller.
+// C-30. A second sheet that wants this lifts THIS file rather than restating its numbers.
+// The log sheet was the first caller; the sheets still on the platform's own transition
+// take it through `useSheetAnimationType` below (CUL-1178).
 //
 // THE PHYSICS IS THE APP'S SETTLE. The rise is `FLIGHT_SPRING`, the fold's damping ratio
 // 0.7 with its 2 % settle at the fold's `openMs` (370ms): mirrored by import, never typed
@@ -49,8 +49,29 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Easing } from 'react-native';
 import { theme } from '../../constants/theme';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
+import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { FOLD_MOTION } from './foldMotion';
 import { FLIGHT_SPRING } from './flightMotion';
+
+/**
+ * THE PLATFORM'S SHEETS (CUL-1178). Every sheet not yet on `useSheetMotion` still
+ * presents with the platform's own transition, and `animationType="slide"` slides it
+ * whatever the owner's Reduce Motion says: React Native sets the transition itself, so
+ * iOS never swaps in its cross-dissolve. This is the one place that choice is made: the
+ * slide with the setting off, the platform's crossfade (`'fade'`, UIKit's cross-dissolve,
+ * page sheets included) with it on. A render value, right on the first render since
+ * CUL-1123, and the Modal reads it at the moment it presents or dismisses. A literal
+ * `animationType="slide"` fails `guards/sheetSlide.test.ts`.
+ */
+export type SheetAnimationType = 'slide' | 'fade';
+
+export function sheetAnimationTypeFor(reducedMotion: boolean): SheetAnimationType {
+  return reducedMotion ? 'fade' : 'slide';
+}
+
+export function useSheetAnimationType(): SheetAnimationType {
+  return sheetAnimationTypeFor(useReducedMotion());
+}
 
 /** The beats, in ms. */
 export const SHEET_MOTION = {

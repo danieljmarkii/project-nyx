@@ -36,6 +36,7 @@ import {
   type TrialProteinChoice,
   type TrialProteinOption,
 } from '../../lib/trialProteinPicker';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 interface Props {
   visible: boolean;
@@ -57,6 +58,7 @@ interface Props {
 export function TrialProteinPicker({
   visible, petName, choice, derivedKey, derivedFoods, onSelect, onClose,
 }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   // Unmount when closed rather than leaving a hidden Modal mounted: this is a
   // nested sheet over another sheet, and keeping its option list in the tree while
   // invisible is both wasteful and a source of ambiguous matches for a caller's
@@ -77,7 +79,7 @@ export function TrialProteinPicker({
         : false;
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType={sheetAnimation} presentationStyle="pageSheet" onRequestClose={onClose}>
       <SafeAreaView style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} hitSlop={8}>

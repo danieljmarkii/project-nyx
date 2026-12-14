@@ -13,6 +13,7 @@ import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
 import type { VisitFace } from './FaceLine';
 import { ToggleRow } from './ToggleRow';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 // A question's sheet (Correct the visit §4.5, CV-04.1, CV-04.7; mock round 2 §B1).
 //
@@ -247,13 +248,14 @@ interface SheetProps extends QuestionPanelProps {
 
 /** The panel in its own `Modal`, for a page that hosts no other (Get ready, Take notes). */
 export function QuestionSheet({ visible, ...panel }: SheetProps) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   const panelRef = useRef<QuestionPanelHandle>(null);
   const close = () => panelRef.current?.requestClose();
   if (!visible) return null;
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={close}>
+    <Modal visible transparent animationType={sheetAnimation} onRequestClose={close}>
       <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={styles.scrim} onPress={close} accessibilityLabel="Close" testID="question-sheet-scrim" />
         <View

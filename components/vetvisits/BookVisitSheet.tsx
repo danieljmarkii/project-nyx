@@ -49,6 +49,7 @@ import {
   type ReminderAppointment,
 } from '../../lib/vetReminders';
 import { RemindMeRow } from './RemindMeRow';
+import { useSheetAnimationType } from '../motion/sheetMotion';
 
 /** Which arm of the sheet is open — the one question "Add" asks first. */
 export type VisitMode = 'booked' | 'happened';
@@ -142,6 +143,7 @@ export function BookVisitSheet({
   onClose,
   onSubmit,
 }: Props) {
+  const sheetAnimation = useSheetAnimationType();
   const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   // Vet contacts (CUL-2766, spec §4.2): the logging door opens on a PAST CONTACT, behind the
@@ -424,7 +426,7 @@ export function BookVisitSheet({
   );
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={closeUnlessSaving}>
+    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={closeUnlessSaving}>
       <KeyboardAvoidingView
         style={styles.backdrop}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
