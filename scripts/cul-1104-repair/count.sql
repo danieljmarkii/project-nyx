@@ -25,9 +25,14 @@ SELECT a.incident_type::text AS incident_type,
          AND (a.blood_present IS NULL OR a.blood_present::text = 'unsure')
          AND coalesce(a.ai_raw_payload->>'blood_present', '') NOT IN ('fresh_red', 'coffee_ground')
          AND a.visual_flags::text ILIKE '%blood%') AS vomit_blood_flag_without_payload,
+       count(*) FILTER (WHERE a.edited_at IS NOT NULL AND a.incident_type::text = 'stool'
+         AND (a.stool_blood_present IS NULL OR a.stool_blood_present::text = 'unsure')
+         AND coalesce(a.ai_raw_payload->>'blood_present', '') <> 'yes'
+         AND a.visual_flags::text ILIKE '%blood%') AS stool_blood_flag_without_payload,
        count(*) FILTER (WHERE a.edited_at IS NOT NULL
          AND (a.foreign_material_present IS NULL OR a.foreign_material_present::text = 'unsure')
          AND coalesce(a.ai_raw_payload->>'foreign_material_present', '') <> 'yes'
-         AND a.visual_flags::text ILIKE '%foreign%') AS foreign_flag_without_payload
+         AND a.visual_flags::text ILIKE '%foreign%') AS foreign_flag_without_payload,
+       count(*) FILTER (WHERE a.edited_at IS NOT NULL) AS edited_rows
 FROM public.event_ai_analysis a
 GROUP BY 1;
