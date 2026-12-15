@@ -25,7 +25,8 @@
 // push goes through that module's `serializeQueuePush` (C-24). This module imports it
 // lazily: `lib/sync.ts` sits under every writer here.
 
-import { getDb } from './db';
+import { getDb, transactionsSettledWithin } from './db';
+import { currentSignOutEpoch } from './signOutEpoch';
 import { uuid } from './utils';
 
 /** The logs that owe a re-check: the server's `REFLOOR_TRIGGER_TYPES`
@@ -85,10 +86,31 @@ export async function writeOwingFloorCheck<T>(eventId: string, write: () => Prom
     [eventId],
   );
   if (!row || !owesFloorCheck(row.event_type)) return write();
-  const out = await runOwingCheck(db, write, () => insertFloorMarker(db, eventId, row.pet_id));
+  // `landed` is never proven here: the row was on the phone BEFORE an edit, a rating or a
+  // soft delete, so finding it says nothing about whether the write took. A marker throw in
+  // the fallback rejects as it always did; retrying an update writes nothing twice
+  // (CUL-3198 adversarial pass 2).
+  const out = await runOwingCheck(
+    db,
+    write,
+    () => insertFloorMarker(db, eventId, row.pet_id),
+    async () => false,
+  );
   kickFloorChecks();
   return out;
 }
+
+/** Whether the event row is on the phone. The proof a fallback write landed (CUL-3198). */
+export async function eventRowExists(
+  db: { getFirstAsync<R>(source: string, params: string[]): Promise<R | null> },
+  eventId: string,
+): Promise<boolean> {
+  return (await db.getFirstAsync<{ one: number }>('SELECT 1 AS one FROM events WHERE id = ?', [eventId])) !== null;
+}
+
+/** How long a fallback whose marker failed waits for open transactions to settle before
+ *  it may call its write landed. Only the rare failure path waits; past it, it rejects. */
+export const FALLBACK_SETTLE_WAIT_MS = 2000;
 
 /** The transaction-start refusal SQLite gives when another transaction is open on the
  *  connection (expo-sqlite's `withTransactionAsync` is not exclusive). */
@@ -99,15 +121,35 @@ const NESTED_TRANSACTION = /cannot start a transaction within a transaction/i;
  * open (a hydration, a meal insert, another log landing in the same instant), BEGIN is
  * refused before the write runs, and the write then goes as it did before this PR, with
  * its marker as the next statement: an Undo, a rating or an edit must never fail because a
- * re-check was owed (the code review on PR-28b). The marker then rides in whichever
- * transaction is open, and only a crash between the two statements could lose it, which
- * costs a re-check, never a record.
+ * re-check was owed (the code review on PR-28b).
+ *
+ * A MARKER THAT THROWS IN THAT FALLBACK (CUL-3198, PM ruling option A). Rejecting there
+ * told the owner a landed log had failed, and their retry wrote the episode twice. So once
+ * `landed()` confirms the row is on the phone, the throw is swallowed and the marker is
+ * owed again: the next floor drain writes it (`retryOwedMarkers`, called at the top of
+ * `drainIncidentFloorQueue` in `lib/sync.ts`, which every path into the drain reaches).
+ * The re-check is delayed, never dropped. The proof is not decoration: the plain
+ * statements may have ridden someone else's transaction, which an I/O error can roll back
+ * with the row in it, so the fallback first waits for every open transaction to settle
+ * (`transactionsSettledWithin`) and only then asks `landed()`. A row that is not there, a
+ * wait that hits its ceiling, or a check that cannot answer rethrows the marker's error,
+ * today's louder behaviour. `landed()` must prove THIS write: an insert's row qualifies;
+ * an update's does not (the row was there before), so `writeOwingFloorCheck` never claims
+ * it. A throw from `write()` still rejects, with nothing owed.
+ *
+ * What this cannot hold: the owed retry lives in memory, so an app kill before the next
+ * drain loses that one re-check (the marker's own storage just failed, so there is nowhere
+ * durable to put it).
  */
 export async function runOwingCheck<T>(
   db: { withTransactionAsync(fn: () => Promise<void>): Promise<void> },
   write: () => Promise<T>,
   marker: () => Promise<void>,
+  landed: () => Promise<boolean>,
 ): Promise<T> {
+  // Taken before the write: a sign-out between the write and a failed marker must not let
+  // the previous account's marker be owed to the next one.
+  const epoch = currentSignOutEpoch();
   let out: T | undefined;
   let began = false;
   try {
@@ -119,9 +161,56 @@ export async function runOwingCheck<T>(
   } catch (e) {
     if (began || !NESTED_TRANSACTION.test(e instanceof Error ? e.message : String(e))) throw e;
     out = await write();
-    await marker();
+    try {
+      await marker();
+    } catch (markerError) {
+      let rowLanded = false;
+      try {
+        // The plain statements may have ridden another writer's transaction. Once every
+        // open one has settled, a row still there was committed with it (or alone); one
+        // rolled back with it is gone. Not settled by the ceiling: unproven, so rethrow.
+        rowLanded = (await transactionsSettledWithin(FALLBACK_SETTLE_WAIT_MS)) && (await landed());
+      } catch {
+        // Unanswered: never read as landed.
+      }
+      if (!rowLanded) throw markerError;
+      console.warn('[floor] re-check marker not written; retrying on the next drain:', markerError);
+      owedMarkerRetries.push({ marker, landed, epoch });
+    }
   }
   return out as T;
+}
+
+/** Markers whose event landed but whose own write threw (the fallback above), each with
+ *  the sign-out epoch it was owed under: a sign-out wipes the account it belongs to. */
+const owedMarkerRetries: { marker: () => Promise<void>; landed: () => Promise<boolean>; epoch: number }[] = [];
+
+/** How many markers are still owed a retry. For tests and diagnostics. */
+export function owedMarkerRetryCount(): number {
+  return owedMarkerRetries.length;
+}
+
+/**
+ * Write every owed marker. Called at the top of the floor drain, inside its serialized
+ * slot (C-24), so a marker written here is read by the same pass. Entries come off the
+ * list before the first await, so no two runs can write one marker twice. Per entry:
+ * the epoch is checked again (a sign-out mid-loop drops the rest, never writes them into
+ * the next account), an event no longer on the phone drops its marker (nothing to re-check),
+ * and a marker that throws again goes back on the list. Never rejects.
+ */
+export async function retryOwedMarkers(): Promise<void> {
+  const due = owedMarkerRetries.splice(0, owedMarkerRetries.length);
+  for (const owed of due) {
+    if (owed.epoch !== currentSignOutEpoch()) continue;
+    try {
+      if (!(await owed.landed())) continue;
+      if (owed.epoch !== currentSignOutEpoch()) continue;
+      await owed.marker();
+    } catch (e) {
+      console.warn('[floor] re-check marker retry failed (still owed):', e);
+      if (owed.epoch === currentSignOutEpoch()) owedMarkerRetries.push(owed);
+    }
+  }
 }
 
 /** Send what is owed, fire-and-forget. The drain holds each marker until its event has

@@ -72,7 +72,7 @@ jest.mock('./dailyRecapOffer', () => ({
   surfaceOfferForValueMoment: jest.fn().mockResolvedValue(undefined),
 }));
 
-import { getDb, withOwnTransactionAsync, TransactionBusyError } from './db';
+import { getDb, withOwnTransactionAsync, TransactionBusyError, transactionsSettledWithin } from './db';
 import { MEDICATION_SCHEMA_SQL, type RegimenWritePayload } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import { startRegimen } from './medicationSetup';
@@ -247,5 +247,31 @@ describe('withOwnTransactionAsync past its ceiling', () => {
       await getDb().runAsync(`INSERT INTO pulled (id) VALUES ('own')`);
     });
     expect(rows('SELECT id FROM pulled')).toEqual([{ id: 'own' }]);
+  });
+});
+
+// CUL-3198 — the floor fallback's proof that a plain write landed: true only once every
+// transaction that could have held it has settled.
+describe('transactionsSettledWithin', () => {
+  it('true at once when nothing is open', async () => {
+    await expect(transactionsSettledWithin(0)).resolves.toBe(true);
+  });
+
+  it('waits for an open pull to commit, then answers true', async () => {
+    const pull = holdPull();
+    await tick(1);
+    const settled = transactionsSettledWithin(500);
+    await tick();
+    pull.release();
+    await expect(settled).resolves.toBe(true);
+    await pull.done;
+  });
+
+  it('false at the ceiling while the pull is still open', async () => {
+    const pull = holdPull();
+    await tick(1);
+    await expect(transactionsSettledWithin(20)).resolves.toBe(false);
+    pull.release();
+    await pull.done;
   });
 });

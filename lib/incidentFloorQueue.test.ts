@@ -20,12 +20,20 @@ interface RawDb {
 }
 
 let mockDb: RawDb;
+// The fallback's two switches: a BEGIN refused because another transaction is open, and a
+// marker INSERT that fails (CUL-3198).
+let mockBusy = false;
+let mockMarkerFails = false;
 jest.mock('./db', () => ({
   getDb: () => ({
-    runAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).run(...(params as never[]))),
+    runAsync: jest.fn(async (sql: string, params: unknown[] = []) => {
+      if (mockMarkerFails && /INSERT INTO incident_floor_queue/.test(sql)) throw new Error('disk I/O error');
+      return mockDb.prepare(sql).run(...(params as never[]));
+    }),
     getAllAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).all(...(params as never[]))),
     getFirstAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).get(...(params as never[])) ?? null),
     withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => {
+      if (mockBusy) throw new Error('cannot start a transaction within a transaction');
       mockDb.exec('BEGIN');
       try {
         await fn();
@@ -38,7 +46,10 @@ jest.mock('./db', () => ({
   }),
   getWatermark: jest.fn(),
   setWatermark: jest.fn(),
+  transactionsSettledWithin: (ms: number) => mockSettled(ms),
 }));
+// Whether every open transaction settles in time (lib/db.ts). Settled by default.
+let mockSettled: (ms: number) => Promise<boolean> = async () => true;
 
 let mockFlags: Record<string, boolean> = {};
 jest.mock('../hooks/useAppConfig', () => ({
@@ -74,7 +85,10 @@ jest.mock('./signal', () => ({ triggerSignalRegenDebounced: jest.fn() }));
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
-import { floorOnNow, owesFloorCheck, writeOwingFloorCheck, insertFloorMarker, runOwingCheck } from './incidentFloorQueue';
+import {
+  floorOnNow, owesFloorCheck, writeOwingFloorCheck, insertFloorMarker, runOwingCheck,
+  owedMarkerRetryCount, retryOwedMarkers, eventRowExists, FALLBACK_SETTLE_WAIT_MS,
+} from './incidentFloorQueue';
 import { syncPendingIncidentFloors, notifySignedOut } from './sync';
 import { MAX_SYNC_ATTEMPTS } from './syncQueue';
 
@@ -97,6 +111,9 @@ beforeEach(async () => {
   for (const sql of [BASE_SCHEMA_SQL, MEDICATION_SCHEMA_SQL, DIET_TRIAL_SCHEMA_SQL]) mockDb.exec(sql);
   await applyColumnUpgrades(async (sql: string) => mockDb.exec(sql));
   mockFlags = {};
+  mockBusy = false;
+  mockMarkerFails = false;
+  mockSettled = async () => true;
   mockInvokes.length = 0;
   mockLanded.mockClear();
   mockAnswer = () => ({ data: { success: true, refloored: 0, results: [] }, error: null });
@@ -295,7 +312,7 @@ describe('runOwingCheck — an owed re-check never fails the write it rides on',
         throw new Error('Call to function NativeDatabase.execAsync has been rejected. cannot start a transaction within a transaction');
       },
     };
-    const out = await runOwingCheck(db, async () => { order.push('write'); return 7; }, async () => { order.push('marker'); });
+    const out = await runOwingCheck(db, async () => { order.push('write'); return 7; }, async () => { order.push('marker'); }, async () => true);
     expect(out).toBe(7);
     expect(order).toEqual(['write', 'marker']);
   });
@@ -311,13 +328,203 @@ describe('runOwingCheck — an owed re-check never fails the write it rides on',
       runOwingCheck(db, async () => {
         writes += 1;
         throw new Error('cannot start a transaction within a transaction');
-      }, async () => undefined),
+      }, async () => undefined, async () => true),
     ).rejects.toThrow();
     expect(writes).toBe(1);
   });
 
   it('any other refusal to begin is thrown, not swallowed', async () => {
     const db = { withTransactionAsync: async () => { throw new Error('database is locked'); } };
-    await expect(runOwingCheck(db, async () => 1, async () => undefined)).rejects.toThrow('database is locked');
+    await expect(runOwingCheck(db, async () => 1, async () => undefined, async () => true)).rejects.toThrow('database is locked');
+  });
+});
+
+// CUL-3198 (PM ruling, option A): in the fallback a marker that throws after the row
+// landed must not fail the save (the owner's retry would write the episode twice). It is
+// owed again and written by the next floor drain, whichever path reaches it.
+describe('runOwingCheck — a marker that fails after the row landed is retried, never lost (CUL-3198)', () => {
+  const BUSY = {
+    withTransactionAsync: async () => {
+      throw new Error('Call to function NativeDatabase.execAsync has been rejected. cannot start a transaction within a transaction');
+    },
+  };
+  const LOOKUP = {
+    getFirstAsync: async <R,>(sql: string, params: string[]) => (mockDb.prepare(sql).get(...(params as never[])) ?? null) as R | null,
+  };
+  const landed = (id: string) => () => eventRowExists(LOOKUP, id);
+  const writeVomit = (id: string) => async () => {
+    seedEvent(id, 'vomit');
+    return id;
+  };
+  const events = () => mockDb.prepare('SELECT id FROM events').all();
+  /** A marker writer whose first `failures` calls throw, then writes through. */
+  const flakyMarker = (id: string, failures: number, onCall?: (n: number) => void) => {
+    let calls = 0;
+    return async () => {
+      calls += 1;
+      onCall?.(calls);
+      if (calls <= failures) throw new Error('disk I/O error');
+      await insertFloorMarker(RUN, id, PET);
+    };
+  };
+  const owe = (id: string, failures = 1, onCall?: (n: number) => void) =>
+    runOwingCheck(BUSY, writeVomit(id), flakyMarker(id, failures, onCall), landed(id));
+
+  beforeEach(() => {
+    mockFlags = ON;
+    // The retry list is module state: a sign-out drops anything an earlier test left owed.
+    notifySignedOut();
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('a marker throw resolves the write, writes the row once, and leaves one retry owed', async () => {
+    await retryOwedMarkers();
+    expect(owedMarkerRetryCount()).toBe(0);
+    await expect(owe('v1')).resolves.toBe('v1');
+    expect(events()).toEqual([{ id: 'v1' }]);
+    expect(markers()).toEqual([]);
+    expect(owedMarkerRetryCount()).toBe(1);
+  });
+
+  it('the next drain writes the marker, and the re-check is sent exactly once', async () => {
+    await owe('v1');
+    await syncPendingIncidentFloors();
+    expect(markers()).toEqual([expect.objectContaining({ event_id: 'v1', pet_id: PET, synced: 1 })]);
+    expect(mockInvokes).toEqual([{ name: 'analyze-vomit', body: { event_id: 'v1', mode: 'refloor' } }]);
+    expect(owedMarkerRetryCount()).toBe(0);
+    await syncPendingIncidentFloors();
+    expect(markers()).toHaveLength(1);
+    expect(mockInvokes).toHaveLength(1);
+  });
+
+  it('every path into the floor queue reaches the retry (a foreground sync, not only a log’s kick)', () => {
+    // syncNow's full cycle needs every table, so this pins the wiring at the source: each
+    // serialized entry to the queue runs `drainIncidentFloorQueue`, and that drain writes the
+    // owed markers before it reads the queue (the test above drives it for real).
+    const src: string = require('fs').readFileSync(require('path').join(__dirname, 'sync.ts'), 'utf8');
+    const entries = src.match(/serializeQueuePush\('incident_floor_queue',\s*(\w+)\)/g) ?? [];
+    expect(entries.length).toBeGreaterThanOrEqual(2);
+    for (const e of entries) expect(e).toMatch(/drainIncidentFloorQueue\)$/);
+    const body = src.slice(src.indexOf('async function drainIncidentFloorQueue('));
+    const retry = body.indexOf('await retryOwedMarkers()');
+    expect(retry).toBeGreaterThan(-1);
+    expect(retry).toBeLessThan(body.indexOf('incidentFloorPushQueueSql()'));
+  });
+
+  it('two drains in the same instant write the owed marker once', async () => {
+    await owe('v1');
+    await Promise.all([syncPendingIncidentFloors(), syncPendingIncidentFloors()]);
+    expect(markers()).toHaveLength(1);
+    expect(mockInvokes).toEqual([{ name: 'analyze-vomit', body: { event_id: 'v1', mode: 'refloor' } }]);
+  });
+
+  it('a retry that fails again stays owed for the drain after, never dropped', async () => {
+    await owe('v1', 2);
+    await syncPendingIncidentFloors();
+    expect(markers()).toEqual([]);
+    expect(owedMarkerRetryCount()).toBe(1);
+    await syncPendingIncidentFloors();
+    expect(markers()).toHaveLength(1);
+    expect(mockInvokes).toHaveLength(1);
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('a write throw still rejects, and owes no marker', async () => {
+    let markerCalls = 0;
+    await expect(
+      runOwingCheck(BUSY, async () => { throw new Error('disk full'); }, async () => { markerCalls += 1; }, landed('v1')),
+    ).rejects.toThrow('disk full');
+    expect(markerCalls).toBe(0);
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('a row that is not there after all (rolled back with a borrowed transaction) still rejects', async () => {
+    const vanishing = async () => {
+      seedEvent('v1', 'vomit');
+      mockDb.prepare('DELETE FROM events WHERE id = ?').run('v1');
+      return 'v1';
+    };
+    await expect(runOwingCheck(BUSY, vanishing, flakyMarker('v1', 1), landed('v1'))).rejects.toThrow('disk I/O error');
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('a landed check that cannot answer is never read as landed', async () => {
+    await expect(
+      runOwingCheck(BUSY, writeVomit('v1'), flakyMarker('v1', 1), async () => { throw new Error('database is locked'); }),
+    ).rejects.toThrow('disk I/O error');
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('a marker throw INSIDE an open transaction still rejects (rolled back with its write)', async () => {
+    const db = {
+      withTransactionAsync: async (fn: () => Promise<void>) => {
+        mockDb.exec('BEGIN');
+        try {
+          await fn();
+          mockDb.exec('COMMIT');
+        } catch (e) {
+          mockDb.exec('ROLLBACK');
+          throw e;
+        }
+      },
+    };
+    await expect(runOwingCheck(db, writeVomit('v1'), flakyMarker('v1', 1), landed('v1'))).rejects.toThrow('disk I/O error');
+    expect(events()).toEqual([]);
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('waits for open transactions to settle before calling the row landed, and rejects past the ceiling', async () => {
+    const waits: number[] = [];
+    mockSettled = async (ms) => { waits.push(ms); return false; };
+    await expect(owe('v1')).rejects.toThrow('disk I/O error');
+    expect(waits).toEqual([FALLBACK_SETTLE_WAIT_MS]);
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('a borrowed transaction that rolls back while we wait takes the row with it: rejects', async () => {
+    // The row was visible when the marker failed; the transaction it rode then rolls back.
+    mockSettled = async () => {
+      mockDb.prepare('DELETE FROM events WHERE id = ?').run('v1');
+      return true;
+    };
+    await expect(owe('v1')).rejects.toThrow('disk I/O error');
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('an edit, rating or Undo (writeOwingFloorCheck) still rejects: an existing row proves nothing', async () => {
+    seedEvent('v1', 'vomit');
+    mockBusy = true;
+    mockMarkerFails = true;
+    await expect(
+      writeOwingFloorCheck('v1', async () => {
+        mockDb.prepare('UPDATE events SET severity = 3 WHERE id = ?').run('v1');
+      }),
+    ).rejects.toThrow('disk I/O error');
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('a sign-out between the write and the failed marker owes the next account nothing', async () => {
+    await owe('v1', 1, (n) => { if (n === 1) notifySignedOut(); });
+    await retryOwedMarkers();
+    expect(markers()).toEqual([]);
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('a sign-out mid-retry writes none of the previous account’s remaining markers', async () => {
+    await owe('v1', 1, (n) => { if (n === 2) notifySignedOut(); });
+    await owe('v2', 1);
+    await retryOwedMarkers();
+    // v1's retry ran when the sign-out landed inside it; v2's must not run after.
+    expect(markers().map((m) => m.event_id)).toEqual(['v1']);
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('an event gone by the retry owes nothing (no marker for a missing record)', async () => {
+    await owe('v1');
+    mockDb.prepare('DELETE FROM events WHERE id = ?').run('v1');
+    await retryOwedMarkers();
+    expect(markers()).toEqual([]);
+    expect(owedMarkerRetryCount()).toBe(0);
   });
 });
