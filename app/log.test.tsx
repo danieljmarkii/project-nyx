@@ -102,6 +102,7 @@ import LogScreen from './log';
 import { NamedCompletionCard } from '../components/ui/NamedCompletionCard';
 import { usePetStore } from '../store/petStore';
 import { useMomentStore } from '../store/momentStore';
+import { useEventStore } from '../store/eventStore';
 
 const launchCamera = ImagePicker.launchCameraAsync as jest.Mock;
 
@@ -343,6 +344,121 @@ describe('/log — the weight confirm double-submit guard (CUL-251)', () => {
     await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith("Couldn't save that", expect.any(String)));
     fireEvent.press(confirm);
     await waitFor(() => expect(mockInsertWeightCheck).toHaveBeenCalledTimes(2));
+  });
+});
+
+// CUL-3197 — no throw AFTER the write may reopen the commit. The write is on disk the
+// moment it resolves; a throw in the presentation that follows (the optimistic row, the
+// leave, the named card) used to escape the handler, reach useSubmitGuard as "nothing
+// committed", release it, and let the next tap write the same episode a second time.
+// Each case makes ONE post-write step throw on the first log, waits for that step to have
+// run, then taps again AFTER the first handler has settled: only a latched guard drops it.
+describe('/log — a throw after the save never writes twice (CUL-3197)', () => {
+  const realPrepend = useEventStore.getState().prependEvent;
+  const realShowNamed = useMomentStore.getState().showNamed;
+  let errSpy: jest.SpyInstance;
+  beforeEach(() => { errSpy = jest.spyOn(console, 'error').mockImplementation(() => {}); });
+  afterEach(() => {
+    useEventStore.setState({ prependEvent: realPrepend });
+    useMomentStore.setState({ showNamed: realShowNamed });
+    errSpy.mockRestore();
+  });
+
+  const boom = () => { throw new Error('presentation broke'); };
+  const MIX_ROW = {
+    id: 'mix:b1|c1', brand: '', product_name: '⅓ Chicken Pâté + ⅔ Rabbit Pâté', format: '',
+    food_type: 'meal', photo_path: null,
+    mix: {
+      key: 'b1|c1',
+      foods: [
+        { food: { id: 'c1', brand: 'Acme', product_name: 'Chicken Pâté', format: 'wet_canned', food_type: 'meal', photo_path: null }, rowName: 'Chicken Pâté', share: 1 / 3, written: { share: 0.333, shareSource: 'preset' as const } },
+        { food: { id: 'b1', brand: 'Acme', product_name: 'Rabbit Pâté', format: 'wet_canned', food_type: 'meal', photo_path: null }, rowName: 'Rabbit Pâté', share: 2 / 3, written: { share: 0.667, shareSource: 'preset' as const } },
+      ],
+    },
+  };
+  const throwOnce = () => jest.fn().mockImplementationOnce(boom);
+
+  type Step = { name: string; arm: () => jest.Mock };
+  const steps: Step[] = [
+    { name: 'the optimistic row', arm: () => { const f = throwOnce(); useEventStore.setState({ prependEvent: f }); return f; } },
+    { name: 'the leave', arm: () => { mockBack.mockImplementationOnce(boom); return mockBack; } },
+    { name: 'the named card', arm: () => { const f = throwOnce(); useMomentStore.setState({ showNamed: f }); return f; } },
+  ];
+
+  /** Tap, let the first handler settle past the throwing step, tap again, settle again. */
+  async function tapTwiceAcrossSettle(confirm: unknown, stepFn: jest.Mock) {
+    await act(async () => { fireEvent.press(confirm as never); });
+    await waitFor(() => expect(stepFn).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { fireEvent.press(confirm as never); });
+    await act(async () => { await Promise.resolve(); });
+  }
+
+  it.each(steps)('a symptom confirm writes ONE event when $name throws', async ({ arm }) => {
+    const stepFn = arm();
+    const { getByText } = render(<LogScreen />);
+    await tapTwiceAcrossSettle(getByText('Log vomit'), stepFn);
+    expect(mockInsertSimpleEvent).toHaveBeenCalledTimes(1);
+    // A saved log is never told it failed.
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it('a PHOTOGRAPHED vomit writes ONE event when its replace onto the record throws', async () => {
+    mockReplace.mockImplementationOnce(boom);
+    const { getByText } = render(<LogScreen />);
+    await attachPhoto(getByText);
+    (Alert.alert as unknown as jest.Mock).mockClear();
+    await tapTwiceAcrossSettle(getByText('Log vomit'), mockReplace);
+    expect(mockInsertSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it('a throw in one step does not skip the next: the card still lands when the leave throws', async () => {
+    mockBack.mockImplementationOnce(boom);
+    const { getByText } = render(<LogScreen />);
+    await act(async () => { fireEvent.press(getByText('Log vomit')); });
+    await waitFor(() => expect(useMomentStore.getState().payload).not.toBeNull());
+  });
+
+  it.each(steps)('a weight confirm writes ONE reading when $name throws', async ({ arm }) => {
+    mockTypeParam = 'weight_check';
+    const stepFn = arm();
+    const { getByText, getByPlaceholderText } = render(<LogScreen />);
+    fireEvent.changeText(getByPlaceholderText('e.g. 12.5'), '12.4');
+    await tapTwiceAcrossSettle(getByText('Log 12.4 lbs'), stepFn);
+    expect(mockInsertWeightCheck).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  // The food tiles reach the same post-write steps through handleConfirm
+  // (handlePickFood / handlePickMix). A mix tile is the one the suite can tap.
+  // The other half on the meal path: a write that FAILED alerts and reopens the tile.
+  it('a meal tile whose write FAILED alerts and the retry lands', async () => {
+    mockTypeParam = 'meal';
+    mockInsertMeal.mockRejectedValueOnce(new Error('disk full'));
+    mockRotation.mockResolvedValue([MIX_ROW]);
+    jest.spyOn(require('../lib/db'), 'getLibraryFoods').mockResolvedValue([]);
+    jest.spyOn(require('../lib/feedingArrangements'), 'getActiveArrangementsForPets').mockResolvedValue([]);
+    const { findByLabelText } = render(<LogScreen />);
+    const tile = await findByLabelText('Mixed bowl, ⅓ Chicken Pâté + ⅔ Rabbit Pâté');
+    await act(async () => { fireEvent.press(tile); });
+    await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith("Couldn't save that", expect.any(String)));
+    await act(async () => { fireEvent.press(tile); });
+    await waitFor(() => expect(mockInsertMeal).toHaveBeenCalledTimes(2));
+  });
+
+  it.each(steps.slice(0, 2))('a meal tile writes ONE meal when $name throws', async ({ arm }) => {
+    mockTypeParam = 'meal';
+    mockRotation.mockResolvedValue([MIX_ROW]);
+    jest.spyOn(require('../lib/db'), 'getLibraryFoods').mockResolvedValue([]);
+    jest.spyOn(require('../lib/feedingArrangements'), 'getActiveArrangementsForPets').mockResolvedValue([]);
+    const stepFn = arm();
+    const { findByLabelText } = render(<LogScreen />);
+    const tile = await findByLabelText('Mixed bowl, ⅓ Chicken Pâté + ⅔ Rabbit Pâté');
+    await tapTwiceAcrossSettle(tile, stepFn);
+    expect(mockInsertMeal).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).not.toHaveBeenCalled();
   });
 });
 

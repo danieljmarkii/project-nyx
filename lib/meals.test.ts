@@ -374,3 +374,42 @@ describe('EN-4 — a meal owes a re-check, in its own transaction', () => {
     mockRunAsync.mockResolvedValue(undefined);
   });
 });
+
+// ── Nothing after the commit may reject (CUL-3197) ───────────────────────────
+// A rejection reads to the log screen as "nothing saved": it says "Couldn't save that",
+// reopens the tile, and the owner's retry writes the same bowl twice. The meal is
+// committed before these steps, so a throw in one is logged and the write resolves.
+describe('insertMeal — the tail after the commit never rejects (CUL-3197)', () => {
+  const MEAL = { petId: 'pet-1', foodId: 'f1', occurredAt: new Date('2026-10-08T12:00:00.000Z'), occurredAtSource: 'manual' as const };
+  beforeEach(() => {
+    mockFloorOn = false;
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => { jest.restoreAllMocks(); mockFloorOn = false; });
+
+  const committed = () => mockRunAsync.mock.calls.some((c) => /INSERT INTO meals/.test(String(c[0])));
+
+  it('a Signal regen that throws on start: the meal still resolves with its row', async () => {
+    mockTriggerSignalRegenDebounced.mockImplementationOnce(() => { throw new Error('timers'); });
+    const res = await insertMeal(MEAL);
+    expect(res.eventId).toEqual(expect.any(String));
+    expect(committed()).toBe(true);
+  });
+
+  it('a sync push that throws synchronously: the meal still resolves, and the regen still fires', async () => {
+    mockSyncPendingEvents.mockImplementationOnce(() => { throw new Error('drain'); });
+    const res = await insertMeal(MEAL);
+    expect(res.eventId).toEqual(expect.any(String));
+    expect(mockTriggerSignalRegenDebounced).toHaveBeenCalledWith('pet-1');
+  });
+
+  it('a floor re-check that throws on start: the meal still resolves', async () => {
+    mockFloorOn = true;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const queue = require('./incidentFloorQueue');
+    jest.spyOn(queue, 'kickFloorChecks').mockImplementation(() => { throw new Error('require'); });
+    const res = await insertMeal(MEAL);
+    expect(res.eventId).toEqual(expect.any(String));
+    expect(committed()).toBe(true);
+  });
+});
