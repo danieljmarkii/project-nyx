@@ -26,7 +26,7 @@ const INITIAL: VomitEditableFields = {
 function renderEditor(initial: VomitEditableFields = INITIAL) {
   const onSave = jest.fn();
   const utils = render(
-    <VomitFieldsEditor initial={initial} saving={false} onSave={onSave} onCancel={() => {}} />,
+    <VomitFieldsEditor initial={initial} photoRead={null} saving={false} onSave={onSave} onCancel={() => {}} />,
   );
   return { ...utils, onSave };
 }
@@ -101,5 +101,44 @@ describe('VomitFieldsEditor', () => {
     fireEvent.press(getByText('Bile'));
     fireEvent.press(getByText('Save'));
     expect(onSave).toHaveBeenCalledWith({ ...INITIAL, contents: null });
+  });
+});
+
+// CUL-1104 — Unclear (or a cleared chip) over a red flag the photo raised: the form says
+// the warning stays, and why, before Save. A definite "None visible" never shows it.
+describe('CUL-1104 — the held-warning line', () => {
+  const PHOTO: VomitEditableFields = { ...INITIAL, blood_present: 'fresh_red', foreign_material_present: 'yes' };
+  const BLOOD_LINE = 'Unclear is a fair answer. The photo showed fresh red blood, so the warning stays.';
+  const FOREIGN_LINE = 'Unclear is a fair answer. The photo showed something that may not be food, so the warning stays.';
+
+  function renderHeld(initial: VomitEditableFields, photoRead: VomitEditableFields | null = PHOTO) {
+    return render(
+      <VomitFieldsEditor initial={initial} photoRead={photoRead} saving={false} onSave={jest.fn()} onCancel={() => {}} />,
+    );
+  }
+
+  it('shows under Blood when the owner picks Unclear over a photo positive, and leaves on None visible', () => {
+    const { getByLabelText, queryByText } = renderHeld(PHOTO);
+    expect(queryByText(BLOOD_LINE)).toBeNull();
+    fireEvent.press(within(getByLabelText('Blood')).getByText('Unclear'));
+    expect(queryByText(BLOOD_LINE)).not.toBeNull();
+    fireEvent.press(within(getByLabelText('Blood')).getByText('None visible'));
+    expect(queryByText(BLOOD_LINE)).toBeNull();
+  });
+
+  it('shows on an existing row whose Unclear already sits over the photo positive', () => {
+    const { queryByText } = renderHeld({ ...PHOTO, blood_present: 'unsure', foreign_material_present: 'unsure' });
+    expect(queryByText(BLOOD_LINE)).not.toBeNull();
+    expect(queryByText(FOREIGN_LINE)).not.toBeNull();
+  });
+
+  it('a cleared chip says the same, without the "Unclear" lead', () => {
+    const { queryByText } = renderHeld({ ...PHOTO, blood_present: null });
+    expect(queryByText('The photo showed fresh red blood, so the warning stays.')).not.toBeNull();
+  });
+
+  it('says nothing without a photo positive', () => {
+    const { queryByText } = renderHeld({ ...INITIAL, blood_present: 'unsure' }, null);
+    expect(queryByText(/so the warning stays/)).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { PhotoRead, holdVomitRedFlags, holdStoolRedFlags } from './photoRedFlagHold';
 import { syncPendingEvents, ensureEventAttachmentsSynced, refreshReadCopyOutcome, type ReadCopyOutcome } from './sync';
 import { analysisChainOutstanding, claimAnalysisChain, onAnalysisChainClaimed, type AnalysisChainClaim } from './analysisChain';
 import { useSyncStore } from '../store/syncStore';
@@ -518,14 +519,22 @@ export interface VomitEditWrite extends VomitEditableFields {
   edited_at: string;
 }
 
+// CUL-1104 — "Unclear" never clears a photo's red flag: the floor lives in
+// lib/photoRedFlagHold.ts (pure, so the editors can import it), applied below in
+// build*EditWrite with the photo read as a REQUIRED argument.
+
 // The exact column set a client edit writes: the editable fields plus the single
 // `edited_at` provenance stamp. Critically it contains NONE of the n=1 read
 // columns (recommendation / read_text / visual_flags / contextual_flags / status)
 // — a client edit can never alter the read, only the owner-reviewed facts. And
 // `edited_at` being set is what ARMS the Edge Function's never-clobber guard on
 // the next re-analysis. Pure (takes `nowIso`) so the write shape is unit-testable.
-export function buildVomitEditWrite(edits: VomitEditableFields, nowIso: string): VomitEditWrite {
-  return { ...normalizeVomitEdits(edits), edited_at: nowIso };
+export function buildVomitEditWrite(
+  edits: VomitEditableFields,
+  nowIso: string,
+  photo: PhotoRead<VomitEditableFields>,
+): VomitEditWrite {
+  return { ...normalizeVomitEdits(holdVomitRedFlags(edits, photo)), edited_at: nowIso };
 }
 
 // Persist an owner's edits to the structured fields. Direct Supabase write (RLS
@@ -573,13 +582,17 @@ async function writeFieldEdit(
   }
 }
 
-/** `shown` is `shownRead(row, VOMIT_DISMISSAL_COLUMNS)` over the row the editor opened on. */
+/**
+ * `shown` is `shownRead(row, VOMIT_DISMISSAL_COLUMNS)` over the row the editor opened on;
+ * `photo` is `extractEditableFromPayload(row.ai_raw_payload)` (CUL-1104's floor).
+ */
 export function saveVomitFieldEdits(
   eventId: string,
   edits: VomitEditableFields,
   shown: ShownRead,
+  photo: PhotoRead<VomitEditableFields>,
 ): Promise<FieldEditResult> {
-  return writeFieldEdit(eventId, buildVomitEditWrite(edits, new Date().toISOString()), shown);
+  return writeFieldEdit(eventId, buildVomitEditWrite(edits, new Date().toISOString(), photo), shown);
 }
 
 // ── Owner edits to the STOOL structured fields (B-247 PR 6, B-028) ─────────────
@@ -678,19 +691,27 @@ export interface StoolEditWrite extends StoolEditableFields {
 // single `edited_at` provenance stamp — and NONE of the n=1 read/pipeline columns.
 // `edited_at` being set is what ARMS the Edge Function's never-clobber guard on the
 // next re-analysis. Pure (takes `nowIso`) so the write shape is unit-testable.
-export function buildStoolEditWrite(edits: StoolEditableFields, nowIso: string): StoolEditWrite {
-  return { ...normalizeStoolEdits(edits), edited_at: nowIso };
+export function buildStoolEditWrite(
+  edits: StoolEditableFields,
+  nowIso: string,
+  photo: PhotoRead<StoolEditableFields>,
+): StoolEditWrite {
+  return { ...normalizeStoolEdits(holdStoolRedFlags(edits, photo)), edited_at: nowIso };
 }
 
 // Persist an owner's edits to the stool structured fields. Direct Supabase write
 // (RLS scopes it to the owner via pet_id), mirroring saveVomitFieldEdits, the
 // compare-and-set included (CUL-1356). CUL-2678: the copy mirrors the stool blood sign,
 // so a saved edit refreshes it (above).
-/** `shown` is `shownRead(row, STOOL_DISMISSAL_COLUMNS)` over the row the editor opened on. */
+/**
+ * `shown` is `shownRead(row, STOOL_DISMISSAL_COLUMNS)` over the row the editor opened on;
+ * `photo` is `extractStoolEditableFromPayload(row.ai_raw_payload)` (CUL-1104's floor).
+ */
 export function saveStoolFieldEdits(
   eventId: string,
   edits: StoolEditableFields,
   shown: ShownRead,
+  photo: PhotoRead<StoolEditableFields>,
 ): Promise<FieldEditResult> {
-  return writeFieldEdit(eventId, buildStoolEditWrite(edits, new Date().toISOString()), shown);
+  return writeFieldEdit(eventId, buildStoolEditWrite(edits, new Date().toISOString(), photo), shown);
 }

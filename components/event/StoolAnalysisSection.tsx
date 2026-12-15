@@ -46,6 +46,7 @@ import {
   StoolEditableFields,
   EditableStoolField,
 } from '../../lib/analysis';
+import { holdStoolRedFlags } from '../../lib/photoRedFlagHold';
 import {
   escalationSurvivesFailure,
   escalationSurvivesReRead,
@@ -563,9 +564,14 @@ export function StoolAnalysisSection(
   // Persist owner edits to the structured fields (B-028). A no-op save (nothing
   // changed vs the persisted values) just closes the editor — it never stamps
   // edited_at, so the never-clobber guard stays armed only by a real edit.
-  async function handleSaveEdits(next: StoolEditableFields) {
+  async function handleSaveEdits(draft: StoolEditableFields) {
     if (!row) return;
     const base = editBase.current ?? { shown: shownRead(row, STOOL_DISMISSAL_COLUMNS), editable: currentEditable(row) };
+    // CUL-1104 — "Unclear" (or a cleared chip) never writes over a red flag the photo
+    // raised: the edit keeps the photo's value, and the save below floors the same way.
+    // Floored here first so a no-op save stays a no-op and the screen shows what lands.
+    const photo = extractStoolEditableFromPayload(row.ai_raw_payload);
+    const next = holdStoolRedFlags(draft, photo);
     if (deriveEditedStoolFields(next, base.editable).length === 0) {
       editBase.current = null;
       setEditing(false);
@@ -577,7 +583,7 @@ export function StoolAnalysisSection(
     // editor opened on. A newer read underneath (a replaced photo, a second device) is
     // shown and said; the old observations never land on it as the owner's.
     const seen = base.shown;
-    const { outcome } = await saveStoolFieldEdits(eventId, norm, seen);
+    const { outcome } = await saveStoolFieldEdits(eventId, norm, seen, photo);
     if (outcome !== 'written') {
       const latest = outcome === 'read_changed' ? await fetchRow() : null;
       setSaving(false);
@@ -1005,6 +1011,7 @@ export function StoolAnalysisSection(
             editor={editing ? (
               <StoolFieldsEditor
                 initial={currentEditable(row)}
+                photoRead={extractStoolEditableFromPayload(row.ai_raw_payload)}
                 saving={saving}
                 onSave={handleSaveEdits}
                 onCancel={() => {

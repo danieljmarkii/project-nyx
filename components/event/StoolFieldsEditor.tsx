@@ -9,7 +9,8 @@ import { View, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
 import { ChipGroup } from '../ui/ChipGroup';
 import { MultiChipGroup } from '../ui/MultiChipGroup';
-import { StoolEditableFields } from '../../lib/analysis';
+import type { StoolEditableFields } from '../../lib/analysis';
+import { PhotoRead, heldStoolRedFlags } from '../../lib/photoRedFlagHold';
 import {
   StoolFieldOption,
   CONSISTENCY_OPTIONS,
@@ -19,6 +20,7 @@ import {
   BLOOD_TYPE_OPTIONS,
   MUCUS_OPTIONS,
   TRISTATE_OPTIONS,
+  heldWarningLine,
 } from './stoolFields';
 import { ThemedText } from '../ui/ThemedText';
 import { PrimaryButton } from '../ui/PrimaryButton';
@@ -26,13 +28,17 @@ import { TextField } from '../ui/TextField';
 
 interface Props {
   initial: StoolEditableFields;
+  // The photo read's own values (ai_raw_payload): a red flag it raised is held when the
+  // owner answers Unclear or clears the chip, and the field says so (CUL-1104).
+  photoRead: PhotoRead<StoolEditableFields>;
   saving: boolean;
   onSave: (next: StoolEditableFields) => void;
   onCancel: () => void;
 }
 
-export function StoolFieldsEditor({ initial, saving, onSave, onCancel }: Props) {
+export function StoolFieldsEditor({ initial, photoRead, saving, onSave, onCancel }: Props) {
   const [draft, setDraft] = useState<StoolEditableFields>(initial);
+  const held = heldStoolRedFlags(draft, photoRead);
 
   const set = <K extends keyof StoolEditableFields>(key: K, value: StoolEditableFields[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
@@ -92,6 +98,7 @@ export function StoolFieldsEditor({ initial, saving, onSave, onCancel }: Props) 
         options={BLOOD_PRESENT_OPTIONS}
         value={draft.stool_blood_present}
         onChange={pickBloodPresent}
+        note={held.includes('blood') ? heldWarningLine('blood', draft.stool_blood_present, photoRead?.stool_blood_type ?? null) : null}
       />
       {/* The blood type is only meaningful when blood is present. */}
       {draft.stool_blood_present === 'yes' ? (
@@ -114,6 +121,7 @@ export function StoolFieldsEditor({ initial, saving, onSave, onCancel }: Props) 
         options={TRISTATE_OPTIONS}
         value={draft.foreign_material_present}
         onChange={pickOne('foreign_material_present')}
+        note={held.includes('foreign_material') ? heldWarningLine('foreign_material', draft.foreign_material_present, null) : null}
       />
 
       {/* The note is only meaningful when foreign material is present. */}
@@ -154,16 +162,20 @@ function EnumRow({
   options,
   value,
   onChange,
+  note = null,
 }: {
   label: string;
   options: StoolFieldOption[];
   value: string | null;
   onChange: (next: string | null) => void;
+  // One quiet line under the chips (CUL-1104's held warning); none by default.
+  note?: string | null;
 }) {
   return (
     <View style={styles.field}>
       <ThemedText style={styles.fieldLabel}>{label}</ThemedText>
       <ChipGroup options={options} value={value} onChange={onChange} accessibilityLabel={label} />
+      {note ? <ThemedText style={styles.intro}>{note}</ThemedText> : null}
     </View>
   );
 }

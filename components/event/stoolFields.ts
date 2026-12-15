@@ -105,3 +105,23 @@ export function bloodLabel(
   if (present === 'no') return 'None visible';
   return 'Unclear';
 }
+
+// CUL-1104 — the stool twin of vomitFields' heldWarningLine: the line under Blood /
+// Foreign material when the owner's Unclear (or a cleared chip) sits over a red flag
+// the photo raised. The edit keeps the photo's value (lib/analysis.ts holdStoolRedFlags).
+const PHOTO_BLOOD_TYPE_WORDS: Record<string, string> = {
+  fresh_red: 'fresh red blood',
+  dark_tarry: 'dark, tarry blood',
+};
+
+export function heldWarningLine(
+  field: 'blood' | 'foreign_material',
+  draftValue: string | null,
+  photoBloodType: string | null,
+): string {
+  const lead = draftValue === 'unsure' ? 'Unclear is a fair answer. ' : '';
+  const finding = field === 'blood'
+    ? (photoBloodType && PHOTO_BLOOD_TYPE_WORDS[photoBloodType]) ?? 'blood'
+    : 'something that may not be food';
+  return `${lead}The photo showed ${finding}, so the warning stays.`;
+}

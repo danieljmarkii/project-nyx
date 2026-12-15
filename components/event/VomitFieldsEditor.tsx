@@ -8,7 +8,8 @@ import { View, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
 import { ChipGroup } from '../ui/ChipGroup';
 import { MultiChipGroup } from '../ui/MultiChipGroup';
-import { VomitEditableFields } from '../../lib/analysis';
+import type { VomitEditableFields } from '../../lib/analysis';
+import { PhotoRead, heldVomitRedFlags } from '../../lib/photoRedFlagHold';
 import {
   VomitFieldOption,
   COLOUR_OPTIONS,
@@ -16,6 +17,7 @@ import {
   CONSISTENCY_OPTIONS,
   BLOOD_OPTIONS,
   TRISTATE_OPTIONS,
+  heldWarningLine,
 } from './vomitFields';
 import { ThemedText } from '../ui/ThemedText';
 import { PrimaryButton } from '../ui/PrimaryButton';
@@ -23,13 +25,17 @@ import { TextField } from '../ui/TextField';
 
 interface Props {
   initial: VomitEditableFields;
+  // The photo read's own values (ai_raw_payload): a red flag it raised is held when the
+  // owner answers Unclear or clears the chip, and the field says so (CUL-1104).
+  photoRead: PhotoRead<VomitEditableFields>;
   saving: boolean;
   onSave: (next: VomitEditableFields) => void;
   onCancel: () => void;
 }
 
-export function VomitFieldsEditor({ initial, saving, onSave, onCancel }: Props) {
+export function VomitFieldsEditor({ initial, photoRead, saving, onSave, onCancel }: Props) {
   const [draft, setDraft] = useState<VomitEditableFields>(initial);
+  const held = heldVomitRedFlags(draft, photoRead);
 
   const set = <K extends keyof VomitEditableFields>(key: K, value: VomitEditableFields[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
@@ -78,12 +84,14 @@ export function VomitFieldsEditor({ initial, saving, onSave, onCancel }: Props) 
         options={BLOOD_OPTIONS}
         value={draft.blood_present}
         onChange={pickOne('blood_present')}
+        note={held.includes('blood') ? heldWarningLine('blood', draft.blood_present, photoRead?.blood_present ?? null) : null}
       />
       <EnumRow
         label="Foreign material"
         options={TRISTATE_OPTIONS}
         value={draft.foreign_material_present}
         onChange={pickOne('foreign_material_present')}
+        note={held.includes('foreign_material') ? heldWarningLine('foreign_material', draft.foreign_material_present, null) : null}
       />
 
       {/* The note is only meaningful when foreign material is present. */}
@@ -125,16 +133,20 @@ function EnumRow({
   options,
   value,
   onChange,
+  note = null,
 }: {
   label: string;
   options: VomitFieldOption[];
   value: string | null;
   onChange: (next: string | null) => void;
+  // One quiet line under the chips (CUL-1104's held warning); none by default.
+  note?: string | null;
 }) {
   return (
     <View style={styles.field}>
       <ThemedText style={styles.fieldLabel}>{label}</ThemedText>
       <ChipGroup options={options} value={value} onChange={onChange} accessibilityLabel={label} />
+      {note ? <ThemedText style={styles.intro}>{note}</ThemedText> : null}
     </View>
   );
 }
