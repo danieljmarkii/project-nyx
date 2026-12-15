@@ -11250,7 +11250,11 @@ export function mixRampText(mix: MixRow): string {
     const b = shareWord(f.last, missing)
     return a === b ? `${f.label} ${a}` : `${f.label} ${a} → ${b}`
   })
-  return `${foods.join(' · ')} (owner’s estimate of what went into the bowl, not of what was eaten)${mixRecordTail(mix, record)}`
+  // Cold read (CUL-3169): "(owner's estimate …)" beside "share not known" read as an estimate the
+  // owner gave and lost. It labels a share only where one printed.
+  const anyShare = foods.some((f) => !f.endsWith('share not known'))
+  const estimate = anyShare ? ' (owner’s estimate of what went into the bowl, not of what was eaten)' : ''
+  return `${foods.join(' · ')}${estimate}${mixRecordTail(mix, record)}`
 }
 
 /** CUL-3169 — the mix row's record clause, counted, in #1745's unknown-exposure words. Plain
