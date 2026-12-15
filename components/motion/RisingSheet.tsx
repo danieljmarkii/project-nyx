@@ -45,7 +45,8 @@ interface Presence {
 const PresenceContext = createContext<Presence | null>(null);
 
 interface RisingSheetProps {
-  /** The FACT (C-30). Omitted: the enclosing `SheetPresence` decides, else up. */
+  /** The FACT (C-30). Omitted: up. Inside a `SheetPresence` the sheet is up only while
+   *  both say so, so a caller that passes `visible` still leaves when the presence does. */
   visible?: boolean;
   /** Android back. */
   onRequestClose?: () => void;
@@ -79,7 +80,7 @@ export function RisingSheet({
   const { height: windowHeight } = useWindowDimensions(); // window-width-ok: the sheet's travel is the window HEIGHT, never a width
   const appActive = useAppActive();
   const sheetCap = useSheetCap();
-  const asked = visible ?? presence?.visible ?? true;
+  const asked = (visible ?? true) && (presence?.visible ?? true);
   const presenceExited = presence?.onExited;
   const exited = useCallback(() => {
     onExited?.();
@@ -133,15 +134,24 @@ function sameSheet(a: ReactElement, b: ReactElement): boolean {
 }
 
 /**
- * Holds a parent-unmounted sheet through its exit. The child is a `RisingSheet` caller (or
- * null); see the header.
+ * Holds a parent-unmounted sheet through its exit; see the header. THE CHILD MUST PRESENT
+ * THROUGH `RisingSheet`: a child that never reads the presence never reports its exit, and
+ * would be held on screen. A page sheet or a full-screen Modal stays outside it.
+ *
+ * `onExited` is the host's door out: a door that presents another Modal or a modal route
+ * waits for it, so the sheet's window is down before the next one goes up (C-14).
  */
-export function SheetPresence({ children }: { children: ReactElement | null }) {
+export function SheetPresence({ children, onExited: onHostExited }: {
+  children: ReactElement | null;
+  onExited?: () => void;
+}) {
   const [held, setHeld] = useState<ReactElement | null>(children);
   // The last element rendered live: what stays on screen, frozen, while it leaves.
   const lastLive = useRef<ReactElement | null>(children);
   const asked = useRef(children);
   asked.current = children;
+  const hostExited = useRef(onHostExited);
+  hostExited.current = onHostExited;
 
   let current = held;
   if (current === null && children !== null) {
@@ -156,6 +166,7 @@ export function SheetPresence({ children }: { children: ReactElement | null }) {
     // The next sheet, if one was asked for while this one left; else nothing.
     lastLive.current = asked.current;
     setHeld(asked.current);
+    hostExited.current?.();
   }, []);
 
   if (current === null) return null;

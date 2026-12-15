@@ -18,8 +18,8 @@
 // point of dated membership. A "this was fine actually" button on the screen that
 // itemises exposures would let the record be edited to agree with the owner's
 // memory, on the artifact a vet reads.
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
@@ -27,8 +27,8 @@ import {
   EXPOSURE_REASON_TITLE,
   type TrialExposureRow,
 } from '../../lib/trialExposuresScreen';
-import { useSheetCap, useSheetMaxHeight } from '../../hooks/useLayoutClass';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { useSheetMaxHeight } from '../../hooks/useLayoutClass';
+import { RisingSheet } from '../motion/RisingSheet';
 
 interface Props {
   row: TrialExposureRow;
@@ -36,8 +36,6 @@ interface Props {
 }
 
 export function ExposureReasonSheet({ row, onClose }: Props) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
   // On a short window the sheet stops under the status bar and the reason scrolls in what
   // is left (CUL-2246), so Close stays on screen; null on a tall one. The bottom inset sits
   // outside this sheet (the SafeAreaView below), so it comes off the height here.
@@ -45,61 +43,47 @@ export function ExposureReasonSheet({ row, onClose }: Props) {
   const shortMaxHeight = useSheetMaxHeight(insets.top);
   const sheetMaxHeight = shortMaxHeight === null ? null : { maxHeight: shortMaxHeight - insets.bottom };
   return (
-    <Modal visible transparent animationType={sheetAnimation} onRequestClose={onClose}>
-      <Pressable
-        style={styles.scrim}
-        onPress={onClose}
-        accessibilityRole="button"
-        accessibilityLabel="Close"
-      />
-      <SafeAreaView edges={['bottom']} style={styles.sheetWrap}>
-        <View style={[styles.sheet, sheetMaxHeight, sheetCap]} testID="exposure-reason-sheet">
-          <View style={styles.grabber} />
-          <ThemedText style={styles.title}>{EXPOSURE_REASON_TITLE}</ThemedText>
-          {/* The row's own identity, so the sheet can never be read against the
-              wrong feeding — the list is chronological and two rows can carry the
-              same food on different days. */}
-          <ThemedText style={styles.subject}>
-            {row.label} · {row.meta}
+    // Rises on the app's motion (CUL-3176), standing on the bottom inset as it did inside
+    // its SafeAreaView. The page unmounts it to close, inside a `SheetPresence`.
+    <RisingSheet
+      onRequestClose={onClose}
+      onScrimPress={onClose}
+      accessibilityViewIsModal={false}
+      style={[styles.sheet, sheetMaxHeight, { marginBottom: insets.bottom }]}
+      testID="exposure-reason-sheet"
+    >
+      <View style={styles.grabber} />
+      <ThemedText style={styles.title}>{EXPOSURE_REASON_TITLE}</ThemedText>
+      {/* The row's own identity, so the sheet can never be read against the
+          wrong feeding — the list is chronological and two rows can carry the
+          same food on different days. */}
+      <ThemedText style={styles.subject}>
+        {row.label} · {row.meta}
+      </ThemedText>
+
+      {row.reason !== null && (
+        <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
+          <ThemedText testID="exposure-reason-title" style={styles.reasonTitle}>
+            {row.reason.title}
           </ThemedText>
+          <ThemedText testID="exposure-reason-body" style={styles.reasonBody}>
+            {row.reason.body}
+          </ThemedText>
+        </ScrollView>
+      )}
 
-          {row.reason !== null && (
-            <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-              <ThemedText testID="exposure-reason-title" style={styles.reasonTitle}>
-                {row.reason.title}
-              </ThemedText>
-              <ThemedText testID="exposure-reason-body" style={styles.reasonBody}>
-                {row.reason.body}
-              </ThemedText>
-            </ScrollView>
-          )}
-
-          <PrimaryButton
-            testID="exposure-reason-close"
-            label="Close"
-            variant="secondary"
-            onPress={onClose}
-            style={styles.close}
-          />
-        </View>
-      </SafeAreaView>
-    </Modal>
+      <PrimaryButton
+        testID="exposure-reason-close"
+        label="Close"
+        variant="secondary"
+        onPress={onClose}
+        style={styles.close}
+      />
+    </RisingSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  scrim: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: theme.colorScrim,
-  },
-  sheetWrap: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,
