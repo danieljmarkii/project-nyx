@@ -182,11 +182,11 @@ export interface MedicationPayload {
   eventId: string;
   // The pet + drug this dose was written for, captured at log time (immutable) — the
   // same reason MealPayload carries petId. Both are needed to RE-RUN the §6.4
-  // double-dose check when the owner changes adherence ON the card: the detector is
-  // keyed on (pet, drug, given), so a downgrade off 'given' must be able to CLEAR a
-  // note the card is already showing, rather than leave it standing over a dose the
-  // owner just said was missed. medicationItemId is null for a free-text regimen's
-  // dose (no library item to group siblings on) — the check simply can't fire there.
+  // double-dose check when the owner changes adherence ON the card: a downgrade to
+  // missed or refused must be able to CLEAR a note the card is already showing, rather
+  // than leave it standing over a dose the owner just said did not go in.
+  // medicationItemId is null for a typed-in course's dose; since CUL-572 the check reads
+  // the dose's own course off its row, so it still fires there.
   petId: string;
   medicationItemId: string | null;
   // ISO UTC of the logged dose's occurred_at.

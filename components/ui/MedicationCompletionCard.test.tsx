@@ -163,14 +163,13 @@ describe('MedicationCompletionCard — the log-time double-dose note (B-157)', (
   });
 
   it('SURFACES the note when an in-doubt combo dose is resolved up to "given"', async () => {
-    // A not-finished-vehicle combo lands UNCONFIRMED (adherence null), where the
-    // detector correctly declines — an unconfirmed dose is not an asserted repeat. The
-    // owner's own "given" tap is what makes it one, and the card must then say so.
+    // A not-finished-vehicle combo lands UNCONFIRMED (adherence null). Since CUL-572 the
+    // detector may find a conflict for it (the case below); here it found none, and the
+    // owner's own "given" tap is what surfaces one.
     seedDose({ adherence: null, pairedFoodName: 'chicken', vehicleIntake: 'refused' });
     const { getByText, queryByText } = render(<MedicationCompletionCard />);
     expect(queryByText(NOTE)).toBeNull();
-    // The in-doubt prompt is up, and the note is not — they are mutually exclusive by
-    // construction (inDoubt needs a null adherence, the detector needs 'given').
+    // The in-doubt prompt is up, and the note is not.
     getByText('Did Mochi still get it?');
 
     mockGetDoubleDoseFlag.mockResolvedValue(CONFLICT);
@@ -181,6 +180,16 @@ describe('MedicationCompletionCard — the log-time double-dose note (B-157)', (
     getByText(NOTE);
     // Resolving the dose retires the in-doubt prompt, so the two still never co-render.
     expect(queryByText('Did Mochi still get it?')).toBeNull();
+  });
+
+  it('an in-doubt dose that already carries a conflict shows the question AND the note (CUL-572)', () => {
+    // The unanswered dose counts as one that may have gone in. The owner being asked
+    // "did it still get it?" is the one most likely to give another, so the note stands
+    // beside the question rather than waiting for an answer (the louder card, CUL-572).
+    seedDose({ adherence: null, pairedFoodName: 'chicken', vehicleIntake: 'refused', doubleDose: CONFLICT });
+    const { getByText } = render(<MedicationCompletionCard />);
+    getByText('Did Mochi still get it?');
+    getByText(NOTE);
   });
 
   it('keeps the dose logged and KEEPS the note when the recheck itself fails', async () => {

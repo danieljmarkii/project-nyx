@@ -22,6 +22,11 @@ import {
   MEDICATION_SCHEMA_SQL,
   doubleDoseWindowHours,
   detectDoubleDose,
+  doseGroup,
+  doseMayHaveGoneIn,
+  DOSE_ADHERENCES_THAT_MAY_HAVE_GONE_IN,
+  type DoseGroupCourse,
+  type DoseGroupItem,
   type NearbyDose,
   type DoubleDoseResult,
   type DoseVehicle,
@@ -2071,13 +2076,19 @@ export async function getDoseForEvent(eventId: string): Promise<{
   );
 }
 
-// B-135 (§6.4) — is this given dose part of a same-drug given/given pair logged too
-// close together? Derives the interval from the drug's active regimen (doses_per_day,
-// HALF the schedule) when one has hydrated locally, else the conservative default;
-// pulls the same-drug given doses within that window (excluding this event + soft-
-// deleted ones) and runs the pure detectDoubleDose. Returns "no conflict" cheaply
-// when the dose isn't given or has no library drug to group on. The load-bearing
-// logic (window + match) is unit-tested in lib/medications.ts; this is thin DB glue.
+// B-135 (§6.4) — is this dose part of a same-drug pair logged too close together?
+// CUL-572 widened both halves. WHICH doses: the focal dose's own library item AND its
+// course, plus every item and course whose drug name matches by case and spacing
+// (doseGroup) — so a typed-in course, which has no library item, can pair at last. WHICH
+// answers: Given, Some of it and unanswered on both sides (doseMayHaveGoneIn). The focal
+// dose's item and course are read off its OWN row by eventId, never trusted from the
+// caller, so every door groups the same way whatever it passed (a caller's
+// `medicationItemId` is only the fallback for a row that is not on this device).
+// The window is the widest that HALF of any candidate schedule gives, clamped by
+// doubleDoseWindowHours, and never narrower than B-135's (see the candidate build). Returns "no conflict" cheaply when the dose cannot have
+// gone in or has nothing to group on. The load-bearing logic (window, match, group) is
+// unit-tested in lib/medications.ts; the grouping SQL runs on real SQLite in
+// lib/doubleDoseFlag.test.ts.
 export async function getDoubleDoseFlag(params: {
   eventId: string;
   petId: string;
@@ -2086,45 +2097,93 @@ export async function getDoubleDoseFlag(params: {
   adherence: string | null;
 }): Promise<DoubleDoseResult> {
   const NONE: DoubleDoseResult = { conflict: false, otherEventId: null, gapMinutes: null };
-  const { eventId, petId, medicationItemId, occurredAt, adherence } = params;
-  // Only a given dose with a library drug to group on can be a double (a NULL
-  // medication_item_id has no sibling doses to match against).
-  if (adherence !== 'given' || !medicationItemId) return NONE;
+  const { eventId, petId, occurredAt, adherence } = params;
+  if (!doseMayHaveGoneIn(adherence)) return NONE;
   const focalMs = new Date(occurredAt).getTime();
   if (Number.isNaN(focalMs)) return NONE;
 
   const db = getDb();
-  // Interval from the most recent active regimen for this drug, if one has hydrated
-  // locally. doses_per_day NULL (PRN) or no regimen → the default via doubleDoseWindowHours.
-  const regimen = await db.getFirstAsync<{ doses_per_day: number | null }>(
-    `SELECT doses_per_day FROM medications
-     WHERE pet_id = ? AND medication_item_id = ? AND status = 'active'
-     ORDER BY started_at DESC LIMIT 1`,
-    [petId, medicationItemId],
+  const focalRow = await db.getFirstAsync<{ medication_item_id: string | null; medication_id: string | null }>(
+    `SELECT medication_item_id, medication_id FROM medication_administrations WHERE event_id = ?`,
+    [eventId],
   );
-  const windowHours = doubleDoseWindowHours(regimen?.doses_per_day ?? null);
+  const focalItemId = focalRow?.medication_item_id ?? params.medicationItemId;
+  const focalCourseId = focalRow?.medication_id ?? null;
+  if (!focalItemId && !focalCourseId) return NONE;
 
-  // Same-drug given doses within ±window of this one (excluding it + soft-deleted).
-  // The SQL bounds are a PREFILTER only — detectDoubleDose applies the authoritative
-  // ms-based window below. Buffer the bounds (B-055 class): hydrated rows store
-  // occurred_at in offset form (`+00:00`) while these bounds are built with
-  // toISOString() (`Z`), so a lexical TEXT compare can drop a dose sitting on the
-  // exact boundary second. Widening by a minute guarantees a real in-window dose is
-  // never excluded; over-fetching a neighbour or two is harmless (the pure check drops it).
+  // Every course of this pet (a pet has a handful) and the local library cache: the name
+  // match runs in JS because drugNameKey collapses runs of spaces, which SQLite cannot.
+  const courses = await db.getAllAsync<DoseGroupCourse & { doses_per_day: number | null; status: string }>(
+    `SELECT id, medication_item_id, drug_name, doses_per_day, status FROM medications WHERE pet_id = ?`,
+    [petId],
+  );
+  const items = await db.getAllAsync<DoseGroupItem>(
+    `SELECT id, generic_name, brand_name FROM medication_items_cache`,
+  );
+  const group = doseGroup({ focalItemId, focalCourseId, courses, items });
+  if (!group) return NONE;
+  // The caller's item always joins too, as it was B-135's whole group: a row whose item
+  // differs from the caller's can only widen the match, never swap it out.
+  if (params.medicationItemId && !group.itemIds.includes(params.medicationItemId)) {
+    group.itemIds.push(params.medicationItemId);
+  }
+
+  // The window is the WIDEST any candidate schedule gives, and never narrower than the
+  // window B-135 used (CUL-572, adversarial passes 1 and 2: every cut that derived it
+  // from the new, wider group alone found a dense course somewhere in that group and
+  // silenced a pair the old check flagged). So B-135's own value always joins: the most
+  // recent active course on the CALLER'S library item, else the default (the cap).
+  // Then the focal dose's own course, and every active course in the group, can only
+  // widen it — a q2h typed course never narrows a gabapentin picker dose's window.
+  const candidates: (number | null)[] = [];
+  if (params.medicationItemId) {
+    const regimen = await db.getFirstAsync<{ doses_per_day: number | null }>(
+      `SELECT doses_per_day FROM medications
+       WHERE pet_id = ? AND medication_item_id = ? AND status = 'active'
+       ORDER BY started_at DESC LIMIT 1`,
+      [petId, params.medicationItemId],
+    );
+    candidates.push(regimen?.doses_per_day ?? null);
+  }
+  const groupItems = new Set(group.itemIds);
+  const groupCourses = new Set(group.courseIds);
+  for (const c of courses) {
+    const inGroup = groupCourses.has(c.id)
+      || (c.medication_item_id !== null && groupItems.has(c.medication_item_id));
+    if (c.id === focalCourseId || (inGroup && c.status === 'active')) candidates.push(c.doses_per_day);
+  }
+  // A typed course whose row is not on this device: nothing to derive a window from.
+  if (candidates.length === 0) candidates.push(null);
+  const windowHours = Math.max(...candidates.map((dpd) => doubleDoseWindowHours(dpd)));
+
+  // Same-drug doses within ±window of this one (excluding it + soft-deleted) that may have
+  // gone in. The SQL bounds are a PREFILTER only — detectDoubleDose applies the
+  // authoritative ms-based window below. Buffer the bounds (B-055 class): hydrated rows
+  // store occurred_at in offset form (`+00:00`) while these bounds are built with
+  // toISOString() (`Z`), so a lexical TEXT compare can drop a dose sitting on the exact
+  // boundary second. Widening by a minute guarantees a real in-window dose is never
+  // excluded; over-fetching a neighbour or two is harmless (the pure check drops it).
   const windowMs = windowHours * 60 * 60 * 1000;
   const bufferMs = 60 * 1000;
   const since = new Date(focalMs - windowMs - bufferMs).toISOString();
   const until = new Date(focalMs + windowMs + bufferMs).toISOString();
+  const marks = (n: number) => Array.from({ length: n }, () => '?').join(', ');
+  // An empty IN () is a syntax error in SQLite; a never-matching id stands in.
+  const itemIds = group.itemIds.length > 0 ? group.itemIds : [''];
+  const courseIds = group.courseIds.length > 0 ? group.courseIds : [''];
+  const gone = DOSE_ADHERENCES_THAT_MAY_HAVE_GONE_IN;
   const others = await db.getAllAsync<NearbyDose>(
     `SELECT ma.event_id AS eventId, e.occurred_at AS occurredAt, ma.adherence
      FROM medication_administrations ma
      JOIN events e ON e.id = ma.event_id
-     WHERE ma.pet_id = ? AND ma.medication_item_id = ?
+     WHERE ma.pet_id = ?
+       AND (ma.medication_item_id IN (${marks(itemIds.length)})
+            OR ma.medication_id IN (${marks(courseIds.length)}))
        AND ma.event_id != ?
-       AND ma.adherence = 'given'
+       AND (ma.adherence IS NULL OR ma.adherence IN (${marks(gone.length)}))
        AND e.deleted_at IS NULL
        AND e.occurred_at >= ? AND e.occurred_at <= ?`,
-    [petId, medicationItemId, eventId, since, until],
+    [petId, ...itemIds, ...courseIds, eventId, ...gone, since, until],
   );
 
   return detectDoubleDose({ focalOccurredAt: occurredAt, focalAdherence: adherence, others, windowHours });

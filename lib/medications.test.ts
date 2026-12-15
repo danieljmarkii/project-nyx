@@ -35,6 +35,10 @@ import {
   resolveDurationColumns,
   doubleDoseWindowHours,
   detectDoubleDose,
+  doseMayHaveGoneIn,
+  DOSE_ADHERENCES_THAT_MAY_HAVE_GONE_IN,
+  drugNameKey,
+  doseGroup,
   formatDoseGap,
   doubleDoseNote,
   DEFAULT_DOUBLE_DOSE_WINDOW_HOURS,
@@ -1516,22 +1520,41 @@ describe('detectDoubleDose — two given doses of the same drug within the windo
     expect(detectDoubleDose({ focalOccurredAt: focal, focalAdherence: 'given', others, windowHours: 6 }).conflict).toBe(true);
   });
 
-  it('only fires when the FOCAL dose is given (downgrading it must clear the flag)', () => {
+  it('fires when the FOCAL dose may have gone in, and only then (CUL-572)', () => {
     const others: NearbyDose[] = [
       { eventId: 'repeat', occurredAt: '2026-06-20T09:00:00.000Z', adherence: 'given' },
     ];
-    for (const focalAdherence of ['missed', 'refused', 'partial', null]) {
+    // Given, Some of it and unanswered may have put drug in the pet: each pairs.
+    for (const focalAdherence of ['given', 'partial', null]) {
+      expect(detectDoubleDose({ focalOccurredAt: focal, focalAdherence, others, windowHours: 6 }).conflict).toBe(true);
+    }
+    // Not given and None of it did not: downgrading the focal dose to either clears the flag.
+    for (const focalAdherence of ['missed', 'refused']) {
       expect(detectDoubleDose({ focalOccurredAt: focal, focalAdherence, others, windowHours: 6 }).conflict).toBe(false);
     }
   });
 
-  it('ignores nearby non-given doses (a missed/refused dose is not an over-dose)', () => {
+  it('ignores a nearby missed or refused dose (a dose that did not go in is not a repeat)', () => {
     const others: NearbyDose[] = [
       { eventId: 'missed', occurredAt: '2026-06-20T08:30:00.000Z', adherence: 'missed' },
       { eventId: 'refused', occurredAt: '2026-06-20T09:00:00.000Z', adherence: 'refused' },
-      { eventId: 'unrated', occurredAt: '2026-06-20T09:30:00.000Z', adherence: null },
     ];
     expect(detectDoubleDose({ focalOccurredAt: focal, focalAdherence: 'given', others, windowHours: 6 }).conflict).toBe(false);
+  });
+
+  it('pairs with a nearby UNANSWERED or Some-of-it dose (CUL-572: an unknown may have gone in)', () => {
+    for (const adherence of [null, 'partial']) {
+      const r = detectDoubleDose({
+        focalOccurredAt: focal, focalAdherence: 'given', windowHours: 6,
+        others: [{ eventId: 'other', occurredAt: '2026-06-20T08:40:00.000Z', adherence }],
+      });
+      expect(r).toEqual({ conflict: true, otherEventId: 'other', gapMinutes: 40 });
+    }
+    // Two offline phones that each logged the 7:30 dose and left it unanswered.
+    expect(detectDoubleDose({
+      focalOccurredAt: focal, focalAdherence: null, windowHours: 6,
+      others: [{ eventId: 'phone-b', occurredAt: '2026-06-20T08:02:00.000Z', adherence: null }],
+    }).conflict).toBe(true);
   });
 
   it('returns the CLOSEST conflicting given dose when several are in range', () => {
@@ -1550,6 +1573,105 @@ describe('detectDoubleDose — two given doses of the same drug within the windo
     const bad: NearbyDose[] = [{ eventId: 'bad', occurredAt: 'not-a-date', adherence: 'given' }];
     expect(detectDoubleDose({ focalOccurredAt: focal, focalAdherence: 'given', others: bad, windowHours: 6 }).conflict).toBe(false);
     expect(detectDoubleDose({ focalOccurredAt: 'not-a-date', focalAdherence: 'given', others: [], windowHours: 6 }).conflict).toBe(false);
+  });
+});
+
+describe('doseMayHaveGoneIn — the one predicate, guarded against narrowing (CUL-572)', () => {
+  it('counts Given, Some of it and unanswered; never Not given or None of it', () => {
+    expect(doseMayHaveGoneIn('given')).toBe(true);
+    expect(doseMayHaveGoneIn('partial')).toBe(true);
+    expect(doseMayHaveGoneIn(null)).toBe(true);
+    expect(doseMayHaveGoneIn('missed')).toBe(false);
+    expect(doseMayHaveGoneIn('refused')).toBe(false);
+  });
+
+  it('fails the build if the check narrows back to Given alone (the round 4 guard)', () => {
+    expect([...DOSE_ADHERENCES_THAT_MAY_HAVE_GONE_IN].sort()).toEqual(['given', 'partial']);
+  });
+
+  it('never infers a dose from an absent value or an unknown token', () => {
+    expect(doseMayHaveGoneIn(undefined)).toBe(false);
+    expect(doseMayHaveGoneIn('')).toBe(false);
+    expect(doseMayHaveGoneIn('GIVEN')).toBe(false);
+  });
+});
+
+describe('drugNameKey — case and spacing only (Class A), convergent', () => {
+  it('folds case, padding and runs of spaces; blank is no key', () => {
+    expect(drugNameKey('  Apoquel ')).toBe('apoquel');
+    expect(drugNameKey('Pred   nisolone\t5mg')).toBe('pred nisolone 5mg');
+    expect(drugNameKey('')).toBeNull();
+    expect(drugNameKey('   ')).toBeNull();
+    expect(drugNameKey(null)).toBeNull();
+    expect(drugNameKey(undefined)).toBeNull();
+  });
+
+  it('never merges two different words (no Class B)', () => {
+    expect(drugNameKey('Apoquel')).not.toBe(drugNameKey('oclacitinib'));
+    expect(drugNameKey('apoquel')).not.toBe(drugNameKey('apoquell'));
+  });
+
+  it('is convergent across a cross-product of spellings: f(f(x)) === f(x)', () => {
+    const parts = ['', ' ', '  ', '\t', 'A', 'a', 'Pred', 'PRED', '5 mg', '-'];
+    for (const a of parts) for (const b of parts) for (const c of parts) {
+      const x = a + b + c;
+      const once = drugNameKey(x);
+      expect(drugNameKey(once)).toBe(once);
+    }
+  });
+});
+
+describe('doseGroup — which doses count as the same drug (CUL-572)', () => {
+  const items = [
+    { id: 'item-apoquel', generic_name: 'oclacitinib', brand_name: 'Apoquel' },
+    { id: 'item-pred-5', generic_name: 'Prednisolone', brand_name: null },
+    { id: 'item-pred-20', generic_name: 'prednisolone ', brand_name: 'Prednis' },
+    { id: 'item-other', generic_name: 'gabapentin', brand_name: null },
+  ];
+  const courses = [
+    { id: 'c-typed', medication_item_id: null, drug_name: 'apoquel' },
+    { id: 'c-typed-dup', medication_item_id: null, drug_name: 'Apoquel ' },
+    { id: 'c-pred', medication_item_id: 'item-pred-5', drug_name: 'Prednisolone' },
+    { id: 'c-other-typed', medication_item_id: null, drug_name: 'Cerenia' },
+  ];
+  const sorted = (g: { itemIds: string[]; courseIds: string[] } | null) =>
+    g && { itemIds: [...g.itemIds].sort(), courseIds: [...g.courseIds].sort() };
+
+  it('a typed-in course groups with its duplicate and the library entry spelled the same', () => {
+    expect(sorted(doseGroup({ focalItemId: null, focalCourseId: 'c-typed', courses, items }))).toEqual({
+      itemIds: ['item-apoquel'],
+      courseIds: ['c-typed', 'c-typed-dup'],
+    });
+  });
+
+  it('a library dose groups with typed courses named for its brand or generic', () => {
+    expect(sorted(doseGroup({ focalItemId: 'item-apoquel', focalCourseId: null, courses, items }))).toEqual({
+      itemIds: ['item-apoquel'],
+      courseIds: ['c-typed', 'c-typed-dup'],
+    });
+  });
+
+  it('two library entries sharing a generic group together (two strengths, one drug)', () => {
+    expect(sorted(doseGroup({ focalItemId: 'item-pred-5', focalCourseId: 'c-pred', courses, items }))).toEqual({
+      itemIds: ['item-pred-20', 'item-pred-5'],
+      courseIds: ['c-pred'],
+    });
+  });
+
+  it('a different drug never joins', () => {
+    const g = doseGroup({ focalItemId: null, focalCourseId: 'c-other-typed', courses, items });
+    expect(sorted(g)).toEqual({ itemIds: [], courseIds: ['c-other-typed'] });
+  });
+
+  it('keeps the focal keys even when their rows are missing on this device', () => {
+    expect(sorted(doseGroup({ focalItemId: 'item-unhydrated', focalCourseId: 'c-unhydrated', courses, items }))).toEqual({
+      itemIds: ['item-unhydrated'],
+      courseIds: ['c-unhydrated'],
+    });
+  });
+
+  it('nothing to group on → null', () => {
+    expect(doseGroup({ focalItemId: null, focalCourseId: null, courses, items })).toBeNull();
   });
 });
 

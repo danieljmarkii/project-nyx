@@ -743,9 +743,9 @@ export default function LogModal() {
       // patching, so it can't race ahead of the 450ms above and drop the note.
       //
       // Passing the adherence we just WROTE, not a re-read: a not-finished-vehicle combo
-      // is UNCONFIRMED (null) here, and the detector correctly declines to call an
-      // unconfirmed dose a repeat. If the owner then resolves it to 'given' on the card,
-      // the card's own recompute is what surfaces the note.
+      // is UNCONFIRMED (null) here. Since CUL-572 an unconfirmed dose counts as one that
+      // may have gone in, so a conflict can come back for it and the card shows the note
+      // beside its in-doubt question.
       void applyLogTimeDoubleDoseCheck({
         eventId: result.eventId,
         petId: writePetId,
