@@ -74,7 +74,10 @@ jest.mock('./signal', () => ({ triggerSignalRegenDebounced: jest.fn() }));
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
-import { floorOnNow, owesFloorCheck, writeOwingFloorCheck, insertFloorMarker, runOwingCheck } from './incidentFloorQueue';
+import {
+  floorOnNow, owesFloorCheck, writeOwingFloorCheck, insertFloorMarker, runOwingCheck,
+  owedMarkerRetryCount, retryOwedMarkers, runFloorChecks,
+} from './incidentFloorQueue';
 import { syncPendingIncidentFloors, notifySignedOut } from './sync';
 import { MAX_SYNC_ATTEMPTS } from './syncQueue';
 
@@ -319,5 +322,117 @@ describe('runOwingCheck — an owed re-check never fails the write it rides on',
   it('any other refusal to begin is thrown, not swallowed', async () => {
     const db = { withTransactionAsync: async () => { throw new Error('database is locked'); } };
     await expect(runOwingCheck(db, async () => 1, async () => undefined)).rejects.toThrow('database is locked');
+  });
+});
+
+// CUL-3198 (PM ruling, option A): in the fallback the row has landed once the write
+// resolves, so a marker that throws after it must not fail the save (the owner's retry
+// would write the episode twice). It is owed again and written by the next drain.
+describe('runOwingCheck — a marker that fails after the row landed is retried, never lost (CUL-3198)', () => {
+  const BUSY = {
+    withTransactionAsync: async () => {
+      throw new Error('Call to function NativeDatabase.execAsync has been rejected. cannot start a transaction within a transaction');
+    },
+  };
+  const writeVomit = (id: string) => async () => {
+    seedEvent(id, 'vomit');
+    return id;
+  };
+  const events = () => mockDb.prepare('SELECT id FROM events').all();
+  /** A marker writer whose first `failures` calls throw, then writes through. */
+  const flakyMarker = (id: string, failures: number) => {
+    let calls = 0;
+    return async () => {
+      calls += 1;
+      if (calls <= failures) throw new Error('disk I/O error');
+      await insertFloorMarker(RUN, id, PET);
+    };
+  };
+
+  beforeEach(() => {
+    mockFlags = ON;
+    // The retry list is module state: a sign-out drops anything an earlier test left owed.
+    notifySignedOut();
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('a marker throw resolves the write, writes the row once, and leaves one retry owed', async () => {
+    await retryOwedMarkers();
+    expect(owedMarkerRetryCount()).toBe(0);
+    const out = await runOwingCheck(BUSY, writeVomit('v1'), flakyMarker('v1', 1));
+    expect(out).toBe('v1');
+    expect(events()).toEqual([{ id: 'v1' }]);
+    expect(markers()).toEqual([]);
+    expect(owedMarkerRetryCount()).toBe(1);
+  });
+
+  it('the next drain writes the marker, and the re-check is sent exactly once', async () => {
+    await runOwingCheck(BUSY, writeVomit('v1'), flakyMarker('v1', 1));
+    await runFloorChecks();
+    expect(markers()).toEqual([expect.objectContaining({ event_id: 'v1', pet_id: PET, synced: 1 })]);
+    expect(mockInvokes).toEqual([{ name: 'analyze-vomit', body: { event_id: 'v1', mode: 'refloor' } }]);
+    expect(owedMarkerRetryCount()).toBe(0);
+    // A later drain owes nothing more for it.
+    await runFloorChecks();
+    expect(markers()).toHaveLength(1);
+    expect(mockInvokes).toHaveLength(1);
+  });
+
+  it('two drains in the same instant write the owed marker once', async () => {
+    await runOwingCheck(BUSY, writeVomit('v1'), flakyMarker('v1', 1));
+    await Promise.all([runFloorChecks(), runFloorChecks()]);
+    expect(markers()).toHaveLength(1);
+    expect(mockInvokes).toEqual([{ name: 'analyze-vomit', body: { event_id: 'v1', mode: 'refloor' } }]);
+  });
+
+  it('a retry that fails again stays owed for the drain after, never dropped', async () => {
+    await runOwingCheck(BUSY, writeVomit('v1'), flakyMarker('v1', 2));
+    await runFloorChecks();
+    expect(markers()).toEqual([]);
+    expect(owedMarkerRetryCount()).toBe(1);
+    await runFloorChecks();
+    expect(markers()).toHaveLength(1);
+    expect(mockInvokes).toHaveLength(1);
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('a write throw still rejects, and owes no marker', async () => {
+    let markerCalls = 0;
+    await expect(
+      runOwingCheck(BUSY, async () => { throw new Error('disk full'); }, async () => { markerCalls += 1; }),
+    ).rejects.toThrow('disk full');
+    expect(markerCalls).toBe(0);
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('a marker throw INSIDE an open transaction still rejects (rolled back with its write, nothing landed)', async () => {
+    const db = {
+      withTransactionAsync: async (fn: () => Promise<void>) => {
+        mockDb.exec('BEGIN');
+        try {
+          await fn();
+          mockDb.exec('COMMIT');
+        } catch (e) {
+          mockDb.exec('ROLLBACK');
+          throw e;
+        }
+      },
+    };
+    await expect(runOwingCheck(db, writeVomit('v1'), flakyMarker('v1', 1))).rejects.toThrow('disk I/O error');
+    expect(events()).toEqual([]);
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('a sign-out drops what the previous account owed', async () => {
+    let retried = 0;
+    await runOwingCheck(BUSY, writeVomit('v1'), async () => {
+      retried += 1;
+      if (retried === 1) throw new Error('disk I/O error');
+    });
+    notifySignedOut();
+    await retryOwedMarkers();
+    expect(retried).toBe(1);
+    expect(owedMarkerRetryCount()).toBe(0);
   });
 });

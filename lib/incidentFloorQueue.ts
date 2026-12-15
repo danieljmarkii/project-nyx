@@ -26,6 +26,7 @@
 // lazily: `lib/sync.ts` sits under every writer here.
 
 import { getDb } from './db';
+import { currentSignOutEpoch } from './signOutEpoch';
 import { uuid } from './utils';
 
 /** The logs that owe a re-check: the server's `REFLOOR_TRIGGER_TYPES`
@@ -99,9 +100,16 @@ const NESTED_TRANSACTION = /cannot start a transaction within a transaction/i;
  * open (a hydration, a meal insert, another log landing in the same instant), BEGIN is
  * refused before the write runs, and the write then goes as it did before this PR, with
  * its marker as the next statement: an Undo, a rating or an edit must never fail because a
- * re-check was owed (the code review on PR-28b). The marker then rides in whichever
- * transaction is open, and only a crash between the two statements could lose it, which
- * costs a re-check, never a record.
+ * re-check was owed (the code review on PR-28b).
+ *
+ * In that fallback the row has LANDED once `write()` resolves, so a marker that throws
+ * there must not reject: the caller would report a failed save, and the owner's retry
+ * would write the episode twice (CUL-3198, PM ruling option A). The marker is owed again
+ * instead (`owedMarkerRetries`) and written by the next kick, before its drain: the
+ * re-check is delayed, never dropped. A throw from `write()` itself still rejects, with
+ * nothing owed. What the fallback cannot hold is a crash before the next kick: the retry
+ * lives in memory, the same window as a crash between the two statements, which costs a
+ * re-check, never a record.
  */
 export async function runOwingCheck<T>(
   db: { withTransactionAsync(fn: () => Promise<void>): Promise<void> },
@@ -119,18 +127,60 @@ export async function runOwingCheck<T>(
   } catch (e) {
     if (began || !NESTED_TRANSACTION.test(e instanceof Error ? e.message : String(e))) throw e;
     out = await write();
-    await marker();
+    try {
+      await marker();
+    } catch (markerError) {
+      console.warn('[floor] re-check marker not written; retrying on the next drain:', markerError);
+      owedMarkerRetries.push({ marker, epoch: currentSignOutEpoch() });
+    }
   }
   return out as T;
 }
 
+/** Markers whose event landed but whose own write threw (the fallback above). Each holds
+ *  the sign-out epoch it was owed under: a sign-out wipes the account it belongs to. */
+const owedMarkerRetries: { marker: () => Promise<void>; epoch: number }[] = [];
+
+/** How many markers are still owed a retry. For tests and diagnostics. */
+export function owedMarkerRetryCount(): number {
+  return owedMarkerRetries.length;
+}
+
+/**
+ * Write every owed marker. Entries come off the list before the first await, so two kicks
+ * in the same instant cannot write one marker twice; one that throws again goes back on
+ * the list (never dropped, since a dropped marker is a lost re-check), and one owed before
+ * a sign-out is dropped, because its account's rows are gone.
+ */
+export async function retryOwedMarkers(): Promise<void> {
+  const due = owedMarkerRetries.splice(0, owedMarkerRetries.length);
+  const epoch = currentSignOutEpoch();
+  for (const owed of due) {
+    if (owed.epoch !== epoch) continue;
+    try {
+      await owed.marker();
+    } catch (e) {
+      console.warn('[floor] re-check marker retry failed (still owed):', e);
+      owedMarkerRetries.push(owed);
+    }
+  }
+}
+
 /** Send what is owed, fire-and-forget. The drain holds each marker until its event has
- *  landed, so calling this before the event's own push is harmless. */
+ *  landed, so calling this before the event's own push is harmless. It is the drain's only
+ *  entry point, so the markers owed a retry are written here first (CUL-3198). */
 export function kickFloorChecks(): void {
+  void runFloorChecks();
+}
+
+/** The kick's run, awaitable: owed retries, then the drain. Never rejects. */
+export function runFloorChecks(): Promise<void> {
   // Lazy: lib/sync.ts imports the modules that import this one.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { syncPendingIncidentFloors } = require('./sync') as typeof import('./sync');
-  syncPendingIncidentFloors().catch((e: unknown) => console.warn('[floor] re-check push failed (queued):', e));
+  return retryOwedMarkers()
+    .then(() => syncPendingIncidentFloors())
+    .catch((e: unknown) => console.warn('[floor] re-check push failed (queued):', e));
 }
 
 /** The device claim (§8.5): what this phone showed, under which rule, from which rows.
