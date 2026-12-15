@@ -907,32 +907,30 @@ export async function applyAnalysisWriteBack(
 // `raiseOnly`: the write was decided over a stored call, so it names the call alone
 // (raiseOnlyValues). Required: which shape lands is a safety decision (C-37).
 //
-// CONTENT IT ASSUMED (CUL-3109). Over a quiet row the last try carries the rescue's status and
-// flags, and those were decided over the row the catch read: 'failed' because no read had
-// finished, the flags copied from the read that had. A sibling's calm read that completes in
-// the gap made both untrue, and a write held to rank alone marked that read failed (it left the
-// vet report) or wrote older flags over its cached red flag. So that write is also held, in the
-// UPDATE itself, to the content it assumed when it was decided over the row the catch
-// read: a 'failed' lands only over the status and photo set it read (a sibling's finished read
-// moves one or both), and the flags only over the flags it read (`held`). A miss there re-reads and
-// decides again, and the next try is shaped for what is there (status kept, the sibling's flags
-// kept, rescueOverStoredCall).
-// Those are more reasons to miss, and a run of misses spends the bounded tries (CUL-2815's
-// pass 1 dropped the call that way). So the LAST try (`lastTry`) that misses on them sends the
-// call anyway, held to rank and leave to wait only, as before, but carrying no status and no
-// flags: the call, its words, and nothing that can write over a read that finished after it
-// looked. The call is never spent on the content hold.
+// CONTENT IT ASSUMED (CUL-3109). Over a quiet row the rescue also carries a status and flags,
+// decided over the row the catch read: 'failed' because no read of these photos had finished,
+// the flags copied from the read that had. A sibling's calm read completing in the gap makes
+// both untrue, and a write held to rank alone marked that read failed (it left the vet report)
+// or wrote older flags over its cached red flag. So the write goes in two parts:
+//   1. the call and its words (raiseOnlyValues + CALL_WORDS_COLUMNS), held to rank and leave to
+//      wait exactly as before. Whether the call lands is decided by this write alone, so the
+//      content hold never costs it (CUL-2815's pass 1 dropped the call on one more miss reason;
+//      a hold placed after the call cannot).
+//   2. only if 1 landed: the status, flags and stamps, held to the content they assumed (the
+//      status and photo set stamp read, for a 'failed'; the visual_flags read) and to the call 1
+//      just wrote. A miss here writes nothing and is not a miss of the rescue: the row keeps the
+//      sibling's finished read and its flags, under the call.
+// A residual, stated: when 2 misses, 1's words were decided over the flags the catch read, and
+// stand beside the sibling's (they can leave its flag unnamed); the call itself is never quieter.
 export type QuieterOnly = {
   quieterThan: TierRank
   mayWait: boolean | null
   raiseOnly: boolean
   // What the row held when the write was decided (heldContentOf). Required (C-37).
   held: HeldContent
-  // This is the bounded loop's last try: a held miss falls back to the call alone. Required (C-37).
-  lastTry: boolean
 }
 
-// The content a last try over a quiet row assumed (CUL-3109): the row's status, photo set stamp
+// The content a content-held write over a quiet row assumed (CUL-3109): the row's status, photo set stamp
 // and visual_flags (NOT NULL DEFAULT '{}') when the write was decided over it.
 export type HeldContent = { status: string | null; photoSetKey: string | null; visualFlags: readonly string[] }
 export function heldContentOf(row: Record<string, unknown> | null): HeldContent {
@@ -976,7 +974,7 @@ export function quieterRowFilters(rank: TierRank): readonly [string, string] {
 // hide cleared (a louder call the owner has not seen), and the error where the rescue notes
 // one. The row keeps its own flags and words until the next read.
 const RAISE_ONLY_COLUMNS = ['recommendation', 'tier', 'may_wait', 'dismissed_at', 'error'] as const
-// The words the last try over a quiet row keeps beside the call (CUL-3109): a calm read's words
+// The words the call carries in the first part of the write over a quiet row (CUL-3109): a calm read's words
 // left under a raised call would contradict it. Its contextual flags are the record's, true of
 // every version of the row; its visual flags and status are not, and stay off.
 const CALL_WORDS_COLUMNS = ['read_text', 'contextual_flags'] as const
@@ -1019,22 +1017,33 @@ export async function applyFailureWrite(
     // Over a stored call the write names the call alone (raiseOnlyValues): no status, no flags,
     // so nothing for a sibling's read to be written over.
     if (decidedOn.raiseOnly) return sent(quieter(raiseOnlyValues(decided)))
-    // Over a quiet row, also held to the content it assumed (CUL-3109, on QuieterOnly).
+    // Over a quiet row, in two parts (CUL-3109, on QuieterOnly). 1: the call and its words.
+    const callOnly: Record<string, unknown> = { ...raiseOnlyValues(decided) }
+    for (const c of CALL_WORDS_COLUMNS) if (c in decided) callOnly[c] = decided[c]
+    const call = await sent(quieter(callOnly))
+    if (call.missed || call.error) return call
+    // 2: the rest, held to the content it assumed and to the call 1 wrote. Best-effort: its miss
+    // or error leaves the row as the sibling's read left it, under the call, and is not reported.
+    const rest = Object.fromEntries(Object.entries(decided).filter(([c]) => !(c in callOnly)))
+    if (Object.keys(rest).length === 0) return call
     const { held: read } = decidedOn
-    let held = quieter(decided)
+    let content = client
+      .from('event_ai_analysis')
+      .update(rest)
+      .eq('event_id', key.eventId)
+      .eq('pet_id', key.petId)
+      .eq('recommendation', decided.recommendation as string)
+    if ('tier' in decided) content = content.eq('tier', decided.tier as string)
     if (decided.status === 'failed') {
       // Decided over a row with no finished read OF THESE PHOTOS: a sibling's finished read moves
       // the status, or (over a read of a photo since replaced) the photo set stamp.
-      held = read.status === null ? held.is('status', null) : held.eq('status', read.status)
-      held = read.photoSetKey === null ? held.is('photo_set_key', null) : held.eq('photo_set_key', read.photoSetKey)
+      content = read.status === null ? content.is('status', null) : content.eq('status', read.status)
+      content = read.photoSetKey === null ? content.is('photo_set_key', null) : content.eq('photo_set_key', read.photoSetKey)
     }
-    if ('visual_flags' in decided) held = held.eq('visual_flags', pgTextArrayLiteral(read.visualFlags))
-    const first = await sent(held)
-    if (!first.missed || !decidedOn.lastTry) return first
-    // The last try: the call and its words, held to rank and leave to wait only.
-    const callOnly: Record<string, unknown> = { ...raiseOnlyValues(decided) }
-    for (const c of CALL_WORDS_COLUMNS) if (c in decided) callOnly[c] = decided[c]
-    return sent(quieter(callOnly))
+    if ('visual_flags' in decided) content = content.eq('visual_flags', pgTextArrayLiteral(read.visualFlags))
+    const { error: contentError } = await content.select('id')
+    if (contentError) console.warn(`the rescue's status and flags were not written: ${contentError.message} (CUL-3109)`)
+    return call
   }
   if (decidedOn !== null) {
     // The key columns are the filter, not values: pet_id is frozen on update (migration 074).
@@ -3200,14 +3209,12 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
               mayWait: latest?.mayWait ?? null,
               raiseOnly: latestRank !== TIER_RANK.quiet,
               held: heldContentOf(latestStoredRow),
-              lastTry: attempt >= WRITE_ATTEMPTS * 2,
             }
             : latestVersion,
         )
         if (wrote.missed && failureWrite.mode === 'rescue') {
           // Bounded: a row that still refuses after as many content-held tries as version-held
-          // ones, the last of them sending the call alone (CUL-3109), was seen holding a call no
-          // quieter, or a leave to wait the rescue did not read, and keeps what it holds.
+          // ones was seen holding a call no quieter at each of them, and keeps what it holds.
           if (attempt < WRITE_ATTEMPTS * 2) continue
           console.warn(`${descriptor.functionName}: the stored row kept changing; the rescue was not written (CUL-2808)`)
         } else if (wrote.missed) {
