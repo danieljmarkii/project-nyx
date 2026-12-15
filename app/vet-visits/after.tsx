@@ -118,6 +118,7 @@ import {
 } from '../../lib/vetVisits';
 import type { NewRecordVisitLink } from '../../lib/vetVisitLink';
 import { forgetHeldSwitch, holdSwitch } from '../../lib/visitHeldSwitch';
+import { SheetPresence } from '../../components/motion/RisingSheet';
 
 /**
  * How long typing settles before the visit is written (§4.4 R5). The number the
@@ -1714,6 +1715,9 @@ function ContactAfterScreen() {
               }}
             />
           ) : null}
+          {/* Held through its way out (CUL-3176). Its doors out (a booking, a pushed screen)
+              are stack pushes, which land under the sheet as it leaves. */}
+          <SheetPresence>
           {sheet?.kind === 'recheck' ? (
             <RecheckSheet
               petName={petName}
@@ -1737,6 +1741,7 @@ function ContactAfterScreen() {
               onClose={closeRecheckSheet}
             />
           ) : null}
+          </SheetPresence>
           {sheet?.kind === 'trial' && petId ? (
             <StartTrialModal
               visible

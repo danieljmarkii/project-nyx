@@ -34,6 +34,7 @@ import { EndTrialReasonSheet } from './EndTrialReasonSheet';
 import { QuestionSheet } from './QuestionSheet';
 import { TodayFace } from './TodayFace';
 import { VisitReports } from './VisitReports';
+import { SheetPresence } from '../motion/RisingSheet';
 
 // The one page over a booking that is not a visit yet (Correct the visit row 11, CUL-2929;
 // spec §4.5, CV-11). `app/vet-visits/[id].tsx` mounts this when its id answers as a booking
@@ -373,7 +374,10 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* One sheet at a time, each mounted only while it is up (CV-11.4). */}
+      {/* One sheet at a time, each mounted only while it is up (CV-11.4). The rising sheets
+          share one slot (CUL-3176): each is held through its way out, and one asked for
+          while another leaves waits for it. The end-of-trial ask is a page sheet, outside. */}
+      <SheetPresence>
       {openQuestion ? (
         <QuestionSheet
           visible
@@ -406,7 +410,9 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
           onCopyAsText={isBooked ? () => void copyAsText() : undefined}
           onClose={() => setSheet(null)}
         />
-      ) : today.endAsk ? (
+      ) : null}
+      </SheetPresence>
+      {!openQuestion && sheet?.kind !== 'add' && sheet?.kind !== 'menu' && today.endAsk ? (
         <EndTrialReasonSheet
           petName={petName}
           copy={today.endAsk.copy}

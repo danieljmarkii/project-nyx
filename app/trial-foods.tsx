@@ -78,6 +78,7 @@ import {
 } from '../lib/trialFoodsScreen';
 import type { PickerFood } from '../lib/db';
 import { ThemedText } from '../components/ui/ThemedText';
+import { SheetPresence } from '../components/motion/RisingSheet';
 
 export default function TrialFoodsScreen() {
   const { petId: routePetId, petName, known } = useTrialRoutePet();
@@ -461,7 +462,9 @@ export default function TrialFoodsScreen() {
         </ScrollView>
       )}
 
-      {pending !== null && set.status === 'ready' && (
+      {/* Held through its way out (CUL-3176). */}
+      <SheetPresence>
+        {pending !== null && set.status === 'ready' ? (
         <AddTrialFoodSheet
           model={buildAddTrialFoodSheet(petName, foodLabel(pending), set.trial)}
           saving={saving}
@@ -473,7 +476,8 @@ export default function TrialFoodsScreen() {
             setPending(null);
           }}
         />
-      )}
+        ) : null}
+      </SheetPresence>
 
       {/* PR 3's shared picker (§7.2), mounted for mid-trial editing. It reports the
           owner's tap via onSelect and owns nothing else; the host decides whether a
@@ -492,7 +496,8 @@ export default function TrialFoodsScreen() {
 
       {/* The correction confirm (TP-3, frame H) — interposed only on a change to an
           existing owner value. */}
-      {pendingCorrection !== null && (
+      <SheetPresence>
+        {pendingCorrection !== null ? (
         <TrialProteinCorrectionSheet
           note={TRIAL_PROTEIN_CORRECTION_NOTE}
           confirmLabel={trialProteinCorrectionLabel(pendingCorrection)}
@@ -505,7 +510,8 @@ export default function TrialFoodsScreen() {
             setPendingCorrection(null);
           }}
         />
-      )}
+        ) : null}
+      </SheetPresence>
     </SafeAreaView>
   );
 }

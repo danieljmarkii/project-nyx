@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Modal, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colorRoles, theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
@@ -27,8 +27,7 @@ import {
   recordVetLine,
   type RecordKind,
 } from '../../constants/aiConsentCopy';
-import { useSheetCap } from '../../hooks/useLayoutClass';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 // The AI consent where a vomit or stool photo's read would sit (CUL-1835; mock round 4
 // §3). Every frame here is a STATUS, never a verdict: none of them uses the read's card,
@@ -146,26 +145,26 @@ export function RecordAskCard({
         <ThemedText style={styles.notNowText}>{RECORD_NOT_NOW}</ThemedText>
       </TouchableOpacity>
       <ThemedText style={styles.vetLine}>{besideCall ? recordAskVetLineBesideCall(petName) : copy.vetLine}</ThemedText>
-      {/* Mounted only while open: nothing about the sheet costs the record until asked. */}
-      {whatsSent ? <WhatsSentSheet petName={petName} onDone={() => setWhatsSent(false)} /> : null}
+      {/* Its panel mounts only while open (a Modal that is down renders nothing): nothing
+          about the sheet costs the record until asked. Always rendered, so it can leave on
+          the app's motion (CUL-3176). */}
+      <WhatsSentSheet visible={whatsSent} petName={petName} onDone={() => setWhatsSent(false)} />
     </View>
   );
 }
 
-function WhatsSentSheet({ petName, onDone }: { petName: string | null; onDone: () => void }) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
+function WhatsSentSheet({ visible, petName, onDone }: { visible: boolean; petName: string | null; onDone: () => void }) {
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible transparent animationType={sheetAnimation} onRequestClose={onDone}>
-      <View style={styles.backdrop}>
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]} accessibilityViewIsModal>
-          <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
-            <WhatsSentPanel petName={petName} onDone={onDone} />
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    <RisingSheet
+      visible={visible}
+      onRequestClose={onDone}
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+    >
+      <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+        <WhatsSentPanel petName={petName} onDone={onDone} />
+      </ScrollView>
+    </RisingSheet>
   );
 }
 
@@ -367,11 +366,6 @@ const styles = StyleSheet.create({
   },
   readButton: {
     alignSelf: 'flex-start',
-  },
-  backdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: theme.colorScrim,
   },
   sheet: {
     maxHeight: '92%',

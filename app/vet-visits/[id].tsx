@@ -94,6 +94,7 @@ import {
 import { destructiveConfirm } from '../../lib/haptics';
 import { useVetContactsOn } from '../../hooks/useVetContacts';
 import type { VisitChannel } from '../../lib/vetVisits';
+import { SheetPresence } from '../../components/motion/RisingSheet';
 
 // One visit: the one page's Visited face (Correct the visit row 02, CUL-2817; spec §4.5).
 //
@@ -859,11 +860,19 @@ export default function VetVisitScreen() {
     // has left cannot take focus.
     if (key) setTimeout(() => focusAccessibility(linkRows.current.get(key)), 0);
   }
-  // A door out of a sheet dismisses the sheet first (C-14), then goes.
+  // A door out of a sheet dismisses the sheet first (C-14), then goes: once the sheet's way
+  // out has ended and its window is down (CUL-3176), never in the commit that closed it, so a
+  // setup's Modal or a modal route never presents over a sheet still on screen.
+  const linkLeave = useRef<(() => void) | null>(null);
   function leaveLinkSheet(go: () => void) {
+    linkLeave.current = go;
     setLinkSheet(null);
-    go();
   }
+  const runLinkLeave = useCallback(() => {
+    const go = linkLeave.current;
+    linkLeave.current = null;
+    go?.();
+  }, []);
 
   // A CONTACT's *Add to the plan*: *What did the vet say?*, the one screen a call, text or
   // email still has (Vet contacts §4.3). Never taken for a visit: that file sends an exam
@@ -1157,81 +1166,82 @@ export default function VetVisitScreen() {
         stateNode('missing', () => undefined)
       ) : null}
 
-      {detail && !editsAsContact && linkSheet?.kind === 'add' ? (
-        <AddToVisitSheet
-          visitId={detail.visit.id}
-          petName={petName}
-          onClose={closeLinkSheet}
-          onChanged={() => void load()}
-          // *Something new* is the real setup, with this visit as its origin, in this page's
-          // one Modal: the sheet comes down first, then the setup goes up (C-14).
-          onNewMedication={() =>
-            leaveLinkSheet(() => {
-              openTrialSetup(false);
-              setMedicationSetup(true);
-            })
-          }
-          onNewTrial={() =>
-            leaveLinkSheet(() => {
-              setMedicationSetup(false);
-              openTrialSetup(true);
-            })
-          }
-        />
-      ) : null}
-      {detail && !editsAsContact && linkSheet?.kind === 'recheck' ? (
-        <RecheckSheet
-          petName={petName}
-          nextVisitAt={detail.visit.next_visit_at}
-          visitDay={detail.visit.visited_at}
-          booked={recheckBooking !== null}
-          bookings={linkSheet.bookings}
-          onSet={async (day) => {
-            await setVisitRecheck(detail.visit.id, localDateKey(day));
-            await load();
-          }}
-          onClear={async () => {
-            await clearRecheckWithUndo(detail.visit.id, () => void load());
-          }}
-          onBook={() => leaveLinkSheet(bookRecheck)}
-          onOpenBooking={(appointmentId) =>
-            leaveLinkSheet(() => router.push(`/vet-visits/edit-appointment?appointment=${appointmentId}`))
-          }
-          onClose={closeLinkSheet}
-        />
-      ) : null}
-      {detail && !editsAsContact && linkSheet?.kind === 'item' ? (
-        <LinkedItemSheet
-          item={linkSheet.item}
-          visitId={detail.visit.id}
-          onClose={closeLinkSheet}
-          onChanged={() => void load()}
-          onOpenItem={(() => {
-            const { item } = linkSheet;
-            const row = item.kind === 'course'
-              ? detail.medications.find((m) => m.id === item.id)
-              : detail.trials.find((t) => t.id === item.id);
-            if (!row) return null;
-            const door = item.kind === 'course'
-              ? courseDoor(row as VetVisitDetail['medications'][number])
-              : trialDoor(row as VetVisitDetail['trials'][number]);
-            return door ? () => leaveLinkSheet(door) : null;
-          })()}
-        />
-      ) : null}
-      {detail && !editsAsContact && linkSheet?.kind === 'document' ? (
-        <PaperworkSheet
-          document={linkSheet.document}
-          visitId={detail.visit.id}
-          petId={detail.visit.pet_id}
-          onClose={closeLinkSheet}
-          onChanged={() => void load()}
-          onOpenDocument={() => {
-            const { groupId } = linkSheet.document;
-            leaveLinkSheet(() => router.push(`/vet-document/${groupId}`));
-          }}
-        />
-      ) : null}
+      {/* The link sheets share one slot (CUL-3176): a sheet asked for while another leaves
+          waits for it, and a door out runs once the sheet is down. */}
+      <SheetPresence onExited={runLinkLeave}>
+        {detail && !editsAsContact && linkSheet?.kind === 'add' ? (
+          <AddToVisitSheet
+            visitId={detail.visit.id}
+            petName={petName}
+            onClose={closeLinkSheet}
+            onChanged={() => void load()}
+            // *Something new* is the real setup, with this visit as its origin, in this page's
+            // one Modal: the sheet comes down first, then the setup goes up (C-14).
+            onNewMedication={() =>
+              leaveLinkSheet(() => {
+                openTrialSetup(false);
+                setMedicationSetup(true);
+              })
+            }
+            onNewTrial={() =>
+              leaveLinkSheet(() => {
+                setMedicationSetup(false);
+                openTrialSetup(true);
+              })
+            }
+          />
+        ) : detail && !editsAsContact && linkSheet?.kind === 'recheck' ? (
+          <RecheckSheet
+            petName={petName}
+            nextVisitAt={detail.visit.next_visit_at}
+            visitDay={detail.visit.visited_at}
+            booked={recheckBooking !== null}
+            bookings={linkSheet.bookings}
+            onSet={async (day) => {
+              await setVisitRecheck(detail.visit.id, localDateKey(day));
+              await load();
+            }}
+            onClear={async () => {
+              await clearRecheckWithUndo(detail.visit.id, () => void load());
+            }}
+            onBook={() => leaveLinkSheet(bookRecheck)}
+            onOpenBooking={(appointmentId) =>
+              leaveLinkSheet(() => router.push(`/vet-visits/edit-appointment?appointment=${appointmentId}`))
+            }
+            onClose={closeLinkSheet}
+          />
+        ) : detail && !editsAsContact && linkSheet?.kind === 'item' ? (
+          <LinkedItemSheet
+            item={linkSheet.item}
+            visitId={detail.visit.id}
+            onClose={closeLinkSheet}
+            onChanged={() => void load()}
+            onOpenItem={(() => {
+              const { item } = linkSheet;
+              const row = item.kind === 'course'
+                ? detail.medications.find((m) => m.id === item.id)
+                : detail.trials.find((t) => t.id === item.id);
+              if (!row) return null;
+              const door = item.kind === 'course'
+                ? courseDoor(row as VetVisitDetail['medications'][number])
+                : trialDoor(row as VetVisitDetail['trials'][number]);
+              return door ? () => leaveLinkSheet(door) : null;
+            })()}
+          />
+        ) : detail && !editsAsContact && linkSheet?.kind === 'document' ? (
+          <PaperworkSheet
+            document={linkSheet.document}
+            visitId={detail.visit.id}
+            petId={detail.visit.pet_id}
+            onClose={closeLinkSheet}
+            onChanged={() => void load()}
+            onOpenDocument={() => {
+              const { groupId } = linkSheet.document;
+              leaveLinkSheet(() => router.push(`/vet-document/${groupId}`));
+            }}
+          />
+        ) : null}
+      </SheetPresence>
 
       {detail && !editsAsContact ? (
         <VisitSheet
