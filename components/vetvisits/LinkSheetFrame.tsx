@@ -1,12 +1,12 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { type ViewInstance, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { type ViewInstance, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
-import { useSheetCap, useSheetMaxHeight } from '../../hooks/useLayoutClass';
+import { useSheetMaxHeight } from '../../hooks/useLayoutClass';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 // The frame the visit page's link sheets share (Correct the visit, CUL-2821; mock round 2
 // §B3, §B4, §B6): the scrim, the grabber, a title VoiceOver lands on, and *Done*.
@@ -30,9 +30,7 @@ interface Props {
 }
 
 export function LinkSheetFrame({ title, subtitle, focusKey, onClose, children, testID }: Props) {
-  const sheetAnimation = useSheetAnimationType();
   const insets = useSafeAreaInsets();
-  const sheetCap = useSheetCap();
   // A short window (the SE, a fold) lets the sheet stand taller; its list gives up the rest.
   const shortMaxHeight = useSheetMaxHeight(insets.top);
   const titleRef = useRef<ViewInstance>(null);
@@ -44,39 +42,35 @@ export function LinkSheetFrame({ title, subtitle, focusKey, onClose, children, t
   }, [focusKey]);
 
   return (
-    <Modal visible transparent animationType={sheetAnimation} onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close" testID={`${testID}-scrim`} />
-        <View
-          style={[
-            styles.sheet,
-            { paddingBottom: insets.bottom + theme.space2 },
-            sheetCap,
-            shortMaxHeight !== null && { maxHeight: shortMaxHeight },
-          ]}
-          accessibilityViewIsModal
-          testID={testID}
-        >
-          <View style={styles.grabber} />
-          <View style={styles.titleRow}>
-            <View ref={titleRef} accessible accessibilityRole="header" style={styles.titleBox}>
-              <ThemedText style={styles.title}>{title}</ThemedText>
-            </View>
-            <TextLink label="Done" onPress={onClose} style={styles.done} testID={`${testID}-done`} />
-          </View>
-          {subtitle ? <ThemedText style={styles.subtitle}>{subtitle}</ThemedText> : null}
-          <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-            {children}
-          </ScrollView>
+    // Rises on the app's motion (CUL-3176). The page unmounts this frame to close it, so its
+    // caller wraps it in `SheetPresence` for the way out.
+    <RisingSheet
+      onRequestClose={onClose}
+      onScrimPress={onClose}
+      scrimTestID={`${testID}-scrim`}
+      style={[
+        styles.sheet,
+        { paddingBottom: insets.bottom + theme.space2 },
+        shortMaxHeight !== null && { maxHeight: shortMaxHeight },
+      ]}
+      testID={testID}
+    >
+      <View style={styles.grabber} />
+      <View style={styles.titleRow}>
+        <View ref={titleRef} accessible accessibilityRole="header" style={styles.titleBox}>
+          <ThemedText style={styles.title}>{title}</ThemedText>
         </View>
+        <TextLink label="Done" onPress={onClose} style={styles.done} testID={`${testID}-done`} />
       </View>
-    </Modal>
+      {subtitle ? <ThemedText style={styles.subtitle}>{subtitle}</ThemedText> : null}
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {children}
+      </ScrollView>
+    </RisingSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: theme.colorScrim },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,

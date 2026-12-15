@@ -46,8 +46,7 @@ import { theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
 import { TrialWindowPanel } from './TrialWindowPanel';
 import type { TrialWindowSheetTrial } from './TrialWindowPanel';
-import { useSheetCap } from '../../hooks/useLayoutClass';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 /** Which body is on the stage. `door` is always where it opens. */
 type Step = 'door' | 'window';
@@ -102,8 +101,6 @@ export function TrialManageSheet({
   visible, trial, petName, busy = false, writeError = null,
   onClose, onDismissed, onReplaceTrial, onSelectionChanged, onSave,
 }: Props) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   const [step, setStep] = useState<Step>('door');
 
@@ -116,52 +113,41 @@ export function TrialManageSheet({
   }, [visible]);
 
   return (
-    <Modal
+    // Rises on the app's motion (CUL-3176). `onDismiss` is passed through untouched: the
+    // Modal's `visible` goes false at the end of the sheet's way out, so it still fires
+    // once the window is down, the one moment a sibling Modal may safely present.
+    <RisingSheet
       visible={visible}
-      transparent
-      animationType={sheetAnimation}
       onRequestClose={onClose}
-      // iOS only, and load-bearing: it fires after the dismissal animation, which is
-      // the one moment a sibling Modal may safely present.
+      onScrimPress={onClose}
       onDismiss={onDismissed}
+      keyboardAvoiding
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
     >
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close" />
-        {/* The layer declares itself modal so a screen reader cannot wander back
-            into the profile behind it (C-14). */}
-        <View
-          style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
-          accessibilityViewIsModal
-        >
-          <View style={styles.grabber} />
+      <View style={styles.grabber} />
 
-          {step === 'window' && trial ? (
-            <TrialWindowPanel
-              trial={trial}
-              petName={petName}
-              busy={busy}
-              writeError={writeError}
-              // Back to the door, not out of the sheet — the owner came through it.
-              onClose={() => setStep('door')}
-              onSelectionChanged={onSelectionChanged}
-              onSave={onSave}
-            />
-          ) : (
-            <DoorBody
-              petName={petName}
-              trial={trial}
-              onClose={onClose}
-              onChangeWindow={() => setStep('window')}
-              onReplaceTrial={onReplaceTrial}
-              onDismissed={onDismissed}
-            />
-          )}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      {step === 'window' && trial ? (
+        <TrialWindowPanel
+          trial={trial}
+          petName={petName}
+          busy={busy}
+          writeError={writeError}
+          // Back to the door, not out of the sheet — the owner came through it.
+          onClose={() => setStep('door')}
+          onSelectionChanged={onSelectionChanged}
+          onSave={onSave}
+        />
+      ) : (
+        <DoorBody
+          petName={petName}
+          trial={trial}
+          onClose={onClose}
+          onChangeWindow={() => setStep('window')}
+          onReplaceTrial={onReplaceTrial}
+          onDismissed={onDismissed}
+        />
+      )}
+    </RisingSheet>
   );
 }
 
