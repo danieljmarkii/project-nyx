@@ -2060,9 +2060,8 @@ export async function getDoseForEvent(eventId: string): Promise<{
 // dose's item and course are read off its OWN row by eventId, never trusted from the
 // caller, so every door groups the same way whatever it passed (a caller's
 // `medicationItemId` is only the fallback for a row that is not on this device).
-// The window is the widest that HALF of any candidate schedule gives (the focal dose's
-// course and every active course of the drug), clamped by doubleDoseWindowHours, with
-// the conservative default when no course is active. Returns "no conflict" cheaply when the dose cannot have
+// The window is the widest that HALF of any candidate schedule gives, clamped by
+// doubleDoseWindowHours, and never narrower than B-135's (see the candidate build). Returns "no conflict" cheaply when the dose cannot have
 // gone in or has nothing to group on. The load-bearing logic (window, match, group) is
 // unit-tested in lib/medications.ts; the grouping SQL runs on real SQLite in
 // lib/doubleDoseFlag.test.ts.
@@ -2099,22 +2098,38 @@ export async function getDoubleDoseFlag(params: {
   );
   const group = doseGroup({ focalItemId, focalCourseId, courses, items });
   if (!group) return NONE;
+  // The caller's item always joins too, as it was B-135's whole group: a row whose item
+  // differs from the caller's can only widen the match, never swap it out.
+  if (params.medicationItemId && !group.itemIds.includes(params.medicationItemId)) {
+    group.itemIds.push(params.medicationItemId);
+  }
 
-  // The window is the WIDEST any candidate schedule gives, never narrower than B-135's
-  // "the drug's most recent active course, else the default" (CUL-572's adversarial pass:
-  // taking the focal course alone let a dense q2h course shrink the window under a slower
-  // active course of the same drug, and silenced pairs the old check flagged). Candidates:
-  // the focal dose's own course, and every ACTIVE course in the group (by course or by
-  // library item). With no active course at all, the default joins in, as it always did.
+  // The window is the WIDEST any candidate schedule gives, and never narrower than the
+  // window B-135 used (CUL-572, adversarial passes 1 and 2: every cut that derived it
+  // from the new, wider group alone found a dense course somewhere in that group and
+  // silenced a pair the old check flagged). So B-135's own value always joins: the most
+  // recent active course on the CALLER'S library item, else the default (the cap).
+  // Then the focal dose's own course, and every active course in the group, can only
+  // widen it — a q2h typed course never narrows a gabapentin picker dose's window.
+  const candidates: (number | null)[] = [];
+  if (params.medicationItemId) {
+    const regimen = await db.getFirstAsync<{ doses_per_day: number | null }>(
+      `SELECT doses_per_day FROM medications
+       WHERE pet_id = ? AND medication_item_id = ? AND status = 'active'
+       ORDER BY started_at DESC LIMIT 1`,
+      [petId, params.medicationItemId],
+    );
+    candidates.push(regimen?.doses_per_day ?? null);
+  }
   const groupItems = new Set(group.itemIds);
   const groupCourses = new Set(group.courseIds);
-  const active = courses.filter((c) =>
-    c.status === 'active'
-    && (groupCourses.has(c.id) || (c.medication_item_id !== null && groupItems.has(c.medication_item_id))));
-  const candidates: (number | null)[] = active.map((c) => c.doses_per_day);
-  const focalCourse = focalCourseId ? courses.find((c) => c.id === focalCourseId) : undefined;
-  if (focalCourse) candidates.push(focalCourse.doses_per_day);
-  if (active.length === 0) candidates.push(null);
+  for (const c of courses) {
+    const inGroup = groupCourses.has(c.id)
+      || (c.medication_item_id !== null && groupItems.has(c.medication_item_id));
+    if (c.id === focalCourseId || (inGroup && c.status === 'active')) candidates.push(c.doses_per_day);
+  }
+  // A typed course whose row is not on this device: nothing to derive a window from.
+  if (candidates.length === 0) candidates.push(null);
   const windowHours = Math.max(...candidates.map((dpd) => doubleDoseWindowHours(dpd)));
 
   // Same-drug doses within ±window of this one (excluding it + soft-deleted) that may have

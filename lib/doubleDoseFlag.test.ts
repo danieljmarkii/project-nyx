@@ -206,6 +206,40 @@ describe('getDoubleDoseFlag — the window is never narrower than before CUL-572
     expect((await flag('d2', '2026-12-15T09:45:00.000Z', 'given', 'item-x')).conflict).toBe(true);
   });
 
+  it('X1: a picker dose with no course keeps the default beside an active q2h typed course of that name', async () => {
+    item('i-x', 'gabapentin');
+    course('c-typed', 'Gabapentin', { dpd: 12 });
+    dose('d1', T0, { itemId: 'i-x' });
+    dose('d2', '2026-12-15T09:30:00.000Z', { itemId: 'i-x' });
+    expect((await flag('d2', '2026-12-15T09:30:00.000Z', 'given', 'i-x')).conflict).toBe(true);
+  });
+
+  it('X2: a q2h course on a sibling library item of the same generic does not narrow it', async () => {
+    item('i-x', 'gabapentin');
+    item('i-y', 'gabapentin', 'Gralise');
+    course('c-y', 'Gralise', { itemId: 'i-y', dpd: 12 });
+    dose('d1', T0, { itemId: 'i-x' });
+    dose('d2', '2026-12-15T09:30:00.000Z', { itemId: 'i-x' });
+    expect((await flag('d2', '2026-12-15T09:30:00.000Z', 'given', 'i-x')).conflict).toBe(true);
+  });
+
+  it('X3: a paused own course beside an active q2h typed course keeps the default', async () => {
+    item('i-x', 'gabapentin');
+    course('c-own', 'gabapentin', { itemId: 'i-x', dpd: 2, status: 'paused' });
+    course('c-typed', 'gabapentin', { dpd: 12 });
+    dose('d1', T0, { itemId: 'i-x' });
+    dose('d2', '2026-12-15T09:30:00.000Z', { itemId: 'i-x' });
+    expect((await flag('d2', '2026-12-15T09:30:00.000Z', 'given', 'i-x')).conflict).toBe(true);
+  });
+
+  it('X8: a row whose item differs from the caller\'s still groups on the caller\'s item', async () => {
+    item('i-x', 'gabapentin');
+    item('i-y', 'pregabalin');
+    dose('d1', T0, { itemId: 'i-y' });
+    dose('d2', '2026-12-15T08:30:00.000Z', { itemId: 'i-x' });
+    expect((await flag('d2', '2026-12-15T08:30:00.000Z', 'given', 'i-y')).conflict).toBe(true);
+  });
+
   it('a row with no item still takes the caller\'s item', async () => {
     item('item-gaba', 'gabapentin');
     dose('d1', T0, { itemId: 'item-gaba' });
