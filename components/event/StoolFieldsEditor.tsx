@@ -10,7 +10,7 @@ import { theme } from '../../constants/theme';
 import { ChipGroup } from '../ui/ChipGroup';
 import { MultiChipGroup } from '../ui/MultiChipGroup';
 import type { StoolEditableFields } from '../../lib/analysis';
-import { PhotoRead, heldStoolRedFlags } from '../../lib/photoRedFlagHold';
+import { RedFlagFloor, heldStoolRedFlags } from '../../lib/photoRedFlagHold';
 import {
   StoolFieldOption,
   CONSISTENCY_OPTIONS,
@@ -25,20 +25,22 @@ import {
 import { ThemedText } from '../ui/ThemedText';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { TextField } from '../ui/TextField';
+import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 
 interface Props {
   initial: StoolEditableFields;
-  // The photo read's own values (ai_raw_payload): a red flag it raised is held when the
-  // owner answers Unclear or clears the chip, and the field says so (CUL-1104).
-  photoRead: PhotoRead<StoolEditableFields>;
+  // The positives a non-answer may not lower (the photo read's, and the row's own): a red
+  // flag there is held when the owner answers Unclear or clears the chip, and the field
+  // says so (CUL-1104).
+  redFlagFloor: RedFlagFloor<StoolEditableFields> | null;
   saving: boolean;
   onSave: (next: StoolEditableFields) => void;
   onCancel: () => void;
 }
 
-export function StoolFieldsEditor({ initial, photoRead, saving, onSave, onCancel }: Props) {
+export function StoolFieldsEditor({ initial, redFlagFloor, saving, onSave, onCancel }: Props) {
   const [draft, setDraft] = useState<StoolEditableFields>(initial);
-  const held = heldStoolRedFlags(draft, photoRead);
+  const held = heldStoolRedFlags(draft, redFlagFloor);
 
   const set = <K extends keyof StoolEditableFields>(key: K, value: StoolEditableFields[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
@@ -98,7 +100,7 @@ export function StoolFieldsEditor({ initial, photoRead, saving, onSave, onCancel
         options={BLOOD_PRESENT_OPTIONS}
         value={draft.stool_blood_present}
         onChange={pickBloodPresent}
-        note={held.includes('blood') ? heldWarningLine('blood', draft.stool_blood_present, photoRead?.stool_blood_type ?? null) : null}
+        note={held.includes('blood') ? heldWarningLine('blood', draft.stool_blood_present, redFlagFloor?.values.stool_blood_type ?? null, redFlagFloor?.source.blood ?? 'record') : null}
       />
       {/* The blood type is only meaningful when blood is present. */}
       {draft.stool_blood_present === 'yes' ? (
@@ -121,7 +123,7 @@ export function StoolFieldsEditor({ initial, photoRead, saving, onSave, onCancel
         options={TRISTATE_OPTIONS}
         value={draft.foreign_material_present}
         onChange={pickOne('foreign_material_present')}
-        note={held.includes('foreign_material') ? heldWarningLine('foreign_material', draft.foreign_material_present, null) : null}
+        note={held.includes('foreign_material') ? heldWarningLine('foreign_material', draft.foreign_material_present, null, redFlagFloor?.source.foreign_material ?? 'record') : null}
       />
 
       {/* The note is only meaningful when foreign material is present. */}
@@ -171,11 +173,18 @@ function EnumRow({
   // One quiet line under the chips (CUL-1104's held warning); none by default.
   note?: string | null;
 }) {
+  useLiveRegionAnnouncement(note);
   return (
     <View style={styles.field}>
       <ThemedText style={styles.fieldLabel}>{label}</ThemedText>
       <ChipGroup options={options} value={value} onChange={onChange} accessibilityLabel={label} />
-      {note ? <ThemedText style={styles.intro}>{note}</ThemedText> : null}
+      {/* Spoken when it appears: a VoiceOver user who taps Unclear hears why the warning
+          stays, as a sighted one reads it (C-44: the live region is Android's half). */}
+      {note ? (
+        <ThemedText style={styles.intro} accessibilityLiveRegion="polite">
+          {note}
+        </ThemedText>
+      ) : null}
     </View>
   );
 }

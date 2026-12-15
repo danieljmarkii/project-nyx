@@ -118,10 +118,15 @@ export function heldWarningLine(
   field: 'blood' | 'foreign_material',
   draftValue: string | null,
   photoBloodType: string | null,
+  source: 'photo' | 'record',
 ): string {
   const lead = draftValue === 'unsure' ? 'Unclear is a fair answer. ' : '';
   const finding = field === 'blood'
     ? (photoBloodType && PHOTO_BLOOD_TYPE_WORDS[photoBloodType]) ?? 'blood'
     : 'something that may not be food';
-  return `${lead}The photo showed ${finding}, so the warning stays.`;
+  // A finding the photo raised says so; one the record holds otherwise (an owner's own
+  // earlier answer, or a re-read whose finding reached the record) names the record.
+  return source === 'photo'
+    ? `${lead}The photo showed ${finding}, so the warning stays.`
+    : `${lead}This log already records ${finding}, so the warning stays.`;
 }

@@ -39,7 +39,7 @@ import {
   VomitEditableFields,
   EditableVomitField,
 } from '../../lib/analysis';
-import { holdVomitRedFlags } from '../../lib/photoRedFlagHold';
+import { holdVomitRedFlags, vomitRedFlagFloor } from '../../lib/photoRedFlagHold';
 import {
   escalationSurvivesFailure,
   escalationSurvivesReRead,
@@ -614,10 +614,14 @@ export function VomitAnalysisSection(
     if (!row) return;
     const base = editBase.current ?? { shown: shownRead(row, VOMIT_DISMISSAL_COLUMNS), editable: currentEditable(row) };
     // CUL-1104 — "Unclear" (or a cleared chip) never writes over a red flag the photo
-    // raised: the edit keeps the photo's value, and the save below floors the same way.
-    // Floored here first so a no-op save stays a no-op and the screen shows what lands.
+    // raised or the row already holds: the edit keeps that value, and the save below floors
+    // the same way (off the same opened values, the compare-and-set base).
+    // Floored here first, so the screen shows what lands. A row already holding Unclear over
+    // a photo positive (written before this rule) floors to the photo's value, so even an
+    // unchanged Save writes it back: that is the repair, and the value it stamps as the
+    // owner's is the photo's own.
     const photo = extractEditableFromPayload(row.ai_raw_payload);
-    const next = holdVomitRedFlags(draft, photo);
+    const next = holdVomitRedFlags(draft, vomitRedFlagFloor(photo, base.editable));
     if (deriveEditedFields(next, base.editable).length === 0) {
       editBase.current = null;
       setEditing(false);
@@ -1141,7 +1145,7 @@ export function VomitAnalysisSection(
             editor={editing ? (
               <VomitFieldsEditor
                 initial={currentEditable(row)}
-                photoRead={extractEditableFromPayload(row.ai_raw_payload)}
+                redFlagFloor={vomitRedFlagFloor(extractEditableFromPayload(row.ai_raw_payload), currentEditable(row))}
                 saving={saving}
                 onSave={handleSaveEdits}
                 onCancel={() => {

@@ -1,6 +1,7 @@
 import { render, fireEvent, within } from '@testing-library/react-native';
 import { VomitFieldsEditor } from './VomitFieldsEditor';
 import type { VomitEditableFields } from '../../lib/analysis';
+import { vomitRedFlagFloor } from '../../lib/photoRedFlagHold';
 import { commonAncestor, facing, flat, owningTouchable } from '../../testUtils/tree';
 
 // CUL-154 — the owner's correction editor for a vomit read, on the shared chip
@@ -26,7 +27,7 @@ const INITIAL: VomitEditableFields = {
 function renderEditor(initial: VomitEditableFields = INITIAL) {
   const onSave = jest.fn();
   const utils = render(
-    <VomitFieldsEditor initial={initial} photoRead={null} saving={false} onSave={onSave} onCancel={() => {}} />,
+    <VomitFieldsEditor initial={initial} redFlagFloor={null} saving={false} onSave={onSave} onCancel={() => {}} />,
   );
   return { ...utils, onSave };
 }
@@ -113,7 +114,7 @@ describe('CUL-1104 — the held-warning line', () => {
 
   function renderHeld(initial: VomitEditableFields, photoRead: VomitEditableFields | null = PHOTO) {
     return render(
-      <VomitFieldsEditor initial={initial} photoRead={photoRead} saving={false} onSave={jest.fn()} onCancel={() => {}} />,
+      <VomitFieldsEditor initial={initial} redFlagFloor={vomitRedFlagFloor(photoRead, initial)} saving={false} onSave={jest.fn()} onCancel={() => {}} />,
     );
   }
 
@@ -135,6 +136,12 @@ describe('CUL-1104 — the held-warning line', () => {
   it('a cleared chip says the same, without the "Unclear" lead', () => {
     const { queryByText } = renderHeld({ ...PHOTO, blood_present: null });
     expect(queryByText('The photo showed fresh red blood, so the warning stays.')).not.toBeNull();
+  });
+
+  it('a positive the record holds with none in the photo read is held and named as the record', () => {
+    const { getByLabelText, queryByText } = renderHeld({ ...INITIAL, blood_present: 'fresh_red' }, { ...INITIAL, blood_present: 'none_visible' });
+    fireEvent.press(within(getByLabelText('Blood')).getByText('Unclear'));
+    expect(queryByText('Unclear is a fair answer. This log already records fresh red blood, so the warning stays.')).not.toBeNull();
   });
 
   it('says nothing without a photo positive', () => {

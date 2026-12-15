@@ -1,5 +1,14 @@
 import { supabase } from './supabase';
-import { PhotoRead, holdVomitRedFlags, holdStoolRedFlags } from './photoRedFlagHold';
+import {
+  PhotoRead,
+  RedFlagFloor,
+  holdVomitRedFlags,
+  holdStoolRedFlags,
+  vomitRedFlagFloor,
+  stoolRedFlagFloor,
+  vomitOpenedFromShown,
+  stoolOpenedFromShown,
+} from './photoRedFlagHold';
 import { syncPendingEvents, ensureEventAttachmentsSynced, refreshReadCopyOutcome, type ReadCopyOutcome } from './sync';
 import { analysisChainOutstanding, claimAnalysisChain, onAnalysisChainClaimed, type AnalysisChainClaim } from './analysisChain';
 import { useSyncStore } from '../store/syncStore';
@@ -532,9 +541,9 @@ export interface VomitEditWrite extends VomitEditableFields {
 export function buildVomitEditWrite(
   edits: VomitEditableFields,
   nowIso: string,
-  photo: PhotoRead<VomitEditableFields>,
+  floor: RedFlagFloor<VomitEditableFields> | null,
 ): VomitEditWrite {
-  return { ...normalizeVomitEdits(holdVomitRedFlags(edits, photo)), edited_at: nowIso };
+  return { ...normalizeVomitEdits(holdVomitRedFlags(edits, floor)), edited_at: nowIso };
 }
 
 // Persist an owner's edits to the structured fields. Direct Supabase write (RLS
@@ -592,7 +601,9 @@ export function saveVomitFieldEdits(
   shown: ShownRead,
   photo: PhotoRead<VomitEditableFields>,
 ): Promise<FieldEditResult> {
-  return writeFieldEdit(eventId, buildVomitEditWrite(edits, new Date().toISOString(), photo), shown);
+  // The floor is the photo's positive and the value this write overwrites (`shown`).
+  const floor = vomitRedFlagFloor(photo, vomitOpenedFromShown(shown));
+  return writeFieldEdit(eventId, buildVomitEditWrite(edits, new Date().toISOString(), floor), shown);
 }
 
 // ── Owner edits to the STOOL structured fields (B-247 PR 6, B-028) ─────────────
@@ -694,9 +705,9 @@ export interface StoolEditWrite extends StoolEditableFields {
 export function buildStoolEditWrite(
   edits: StoolEditableFields,
   nowIso: string,
-  photo: PhotoRead<StoolEditableFields>,
+  floor: RedFlagFloor<StoolEditableFields> | null,
 ): StoolEditWrite {
-  return { ...normalizeStoolEdits(holdStoolRedFlags(edits, photo)), edited_at: nowIso };
+  return { ...normalizeStoolEdits(holdStoolRedFlags(edits, floor)), edited_at: nowIso };
 }
 
 // Persist an owner's edits to the stool structured fields. Direct Supabase write
@@ -713,5 +724,6 @@ export function saveStoolFieldEdits(
   shown: ShownRead,
   photo: PhotoRead<StoolEditableFields>,
 ): Promise<FieldEditResult> {
-  return writeFieldEdit(eventId, buildStoolEditWrite(edits, new Date().toISOString(), photo), shown);
+  const floor = stoolRedFlagFloor(photo, stoolOpenedFromShown(shown));
+  return writeFieldEdit(eventId, buildStoolEditWrite(edits, new Date().toISOString(), floor), shown);
 }

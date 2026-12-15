@@ -46,7 +46,7 @@ import {
   StoolEditableFields,
   EditableStoolField,
 } from '../../lib/analysis';
-import { holdStoolRedFlags } from '../../lib/photoRedFlagHold';
+import { holdStoolRedFlags, stoolRedFlagFloor } from '../../lib/photoRedFlagHold';
 import {
   escalationSurvivesFailure,
   escalationSurvivesReRead,
@@ -568,10 +568,14 @@ export function StoolAnalysisSection(
     if (!row) return;
     const base = editBase.current ?? { shown: shownRead(row, STOOL_DISMISSAL_COLUMNS), editable: currentEditable(row) };
     // CUL-1104 — "Unclear" (or a cleared chip) never writes over a red flag the photo
-    // raised: the edit keeps the photo's value, and the save below floors the same way.
-    // Floored here first so a no-op save stays a no-op and the screen shows what lands.
+    // raised or the row already holds: the edit keeps that value, and the save below floors
+    // the same way (off the same opened values, the compare-and-set base).
+    // Floored here first, so the screen shows what lands. A row already holding Unclear over
+    // a photo positive (written before this rule) floors to the photo's value, so even an
+    // unchanged Save writes it back: that is the repair, and the value it stamps as the
+    // owner's is the photo's own.
     const photo = extractStoolEditableFromPayload(row.ai_raw_payload);
-    const next = holdStoolRedFlags(draft, photo);
+    const next = holdStoolRedFlags(draft, stoolRedFlagFloor(photo, base.editable));
     if (deriveEditedStoolFields(next, base.editable).length === 0) {
       editBase.current = null;
       setEditing(false);
@@ -1011,7 +1015,7 @@ export function StoolAnalysisSection(
             editor={editing ? (
               <StoolFieldsEditor
                 initial={currentEditable(row)}
-                photoRead={extractStoolEditableFromPayload(row.ai_raw_payload)}
+                redFlagFloor={stoolRedFlagFloor(extractStoolEditableFromPayload(row.ai_raw_payload), currentEditable(row))}
                 saving={saving}
                 onSave={handleSaveEdits}
                 onCancel={() => {

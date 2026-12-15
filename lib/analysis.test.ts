@@ -77,7 +77,14 @@ import {
   analysisChainOutstanding,
   ANALYSIS_WATCH_FALLBACK_DELAYS_MS,
 } from './analysis';
-import { holdVomitRedFlags, holdStoolRedFlags, heldVomitRedFlags, heldStoolRedFlags } from './photoRedFlagHold';
+import {
+  holdVomitRedFlags,
+  holdStoolRedFlags,
+  heldVomitRedFlags,
+  heldStoolRedFlags,
+  vomitRedFlagFloor,
+  stoolRedFlagFloor,
+} from './photoRedFlagHold';
 import { onAnalysisChainClaimed } from './analysisChain';
 import { supabase } from './supabase';
 import { refreshReadCopy, refreshReadCopyOutcome } from './sync';
@@ -1393,13 +1400,16 @@ describe('an owner edit writes only over the read the owner saw (CUL-1356)', () 
 // Every reader (Home's red-flag card, the vet report's safety line, Ask) counts a flag
 // PRESENT only off the current column, so the write is where an owner's "I can't tell"
 // must not become a "no". Each fixture below wrote the non-answer before the fix.
-describe('CUL-1104 — an owner non-answer keeps the photo positive', () => {
+describe('CUL-1104 — an owner non-answer never lowers a red flag', () => {
   const NOW = '2026-12-15T10:00:00.000Z';
   // The photo read, as the editor's row carries it (ai_raw_payload).
   const vomitPhoto = (over: Record<string, unknown>) =>
     extractEditableFromPayload({ colour: 'pink_red', blood_present: 'none_visible', foreign_material_present: 'no', ...over });
   const stoolPhoto = (over: Record<string, unknown>) =>
     extractStoolEditableFromPayload({ consistency: 'type_5_soft_blobs', blood_present: 'no', foreign_material_present: 'no', ...over });
+  // The floor the save builds when the row still holds the photo's values.
+  const vf = (photo: VomitEditableFields | null) => vomitRedFlagFloor(photo, photo);
+  const sf = (photo: StoolEditableFields | null) => stoolRedFlagFloor(photo, photo);
 
   it.each([
     ['fresh_red', 'unsure'],
@@ -1408,17 +1418,17 @@ describe('CUL-1104 — an owner non-answer keeps the photo positive', () => {
     ['coffee_ground', null],
   ])('vomit blood: photo %s, owner %s → the write keeps the photo value', (photoValue, ownerValue) => {
     const photo = vomitPhoto({ blood_present: photoValue });
-    const w = buildVomitEditWrite({ ...photo!, blood_present: ownerValue }, NOW, photo);
+    const w = buildVomitEditWrite({ ...photo!, blood_present: ownerValue }, NOW, vf(photo));
     expect(w.blood_present).toBe(photoValue);
     expect(w.edited_at).toBe(NOW);
   });
 
   it('vomit foreign material: photo yes, owner Unclear → yes, the photo note kept unless the owner wrote one', () => {
     const photo = vomitPhoto({ foreign_material_present: 'yes', foreign_material_note: 'a strand of thread' });
-    const kept = buildVomitEditWrite({ ...photo!, foreign_material_present: 'unsure', foreign_material_note: null }, NOW, photo);
+    const kept = buildVomitEditWrite({ ...photo!, foreign_material_present: 'unsure', foreign_material_note: null }, NOW, vf(photo));
     expect(kept.foreign_material_present).toBe('yes');
     expect(kept.foreign_material_note).toBe('a strand of thread');
-    const ownWords = buildVomitEditWrite({ ...photo!, foreign_material_present: null, foreign_material_note: ' hair tie ' }, NOW, photo);
+    const ownWords = buildVomitEditWrite({ ...photo!, foreign_material_present: null, foreign_material_note: ' hair tie ' }, NOW, vf(photo));
     expect(ownWords.foreign_material_present).toBe('yes');
     expect(ownWords.foreign_material_note).toBe('hair tie');
   });
@@ -1426,7 +1436,7 @@ describe('CUL-1104 — an owner non-answer keeps the photo positive', () => {
   it('stool blood: photo yes + type, owner Unclear or cleared → yes with the photo type', () => {
     const photo = stoolPhoto({ blood_present: 'yes', blood_type: 'dark_tarry' });
     for (const owner of ['unsure', null]) {
-      const w = buildStoolEditWrite({ ...photo!, stool_blood_present: owner, stool_blood_type: null }, NOW, photo);
+      const w = buildStoolEditWrite({ ...photo!, stool_blood_present: owner, stool_blood_type: null }, NOW, sf(photo));
       expect(w.stool_blood_present).toBe('yes');
       expect(w.stool_blood_type).toBe('dark_tarry');
     }
@@ -1434,54 +1444,107 @@ describe('CUL-1104 — an owner non-answer keeps the photo positive', () => {
 
   it('stool foreign material: photo yes, owner Unclear → yes', () => {
     const photo = stoolPhoto({ foreign_material_present: 'yes' });
-    const w = buildStoolEditWrite({ ...photo!, foreign_material_present: 'unsure' }, NOW, photo);
+    const w = buildStoolEditWrite({ ...photo!, foreign_material_present: 'unsure' }, NOW, sf(photo));
     expect(w.foreign_material_present).toBe('yes');
   });
 
   it('a definite negative still changes the value (disputing a flag is CUL-1101, not this rule)', () => {
     const vp = vomitPhoto({ blood_present: 'fresh_red', foreign_material_present: 'yes' });
-    const v = buildVomitEditWrite({ ...vp!, blood_present: 'none_visible', foreign_material_present: 'no' }, NOW, vp);
+    const v = buildVomitEditWrite({ ...vp!, blood_present: 'none_visible', foreign_material_present: 'no' }, NOW, vf(vp));
     expect(v.blood_present).toBe('none_visible');
     expect(v.foreign_material_present).toBe('no');
     const sp = stoolPhoto({ blood_present: 'yes', blood_type: 'fresh_red' });
-    const s = buildStoolEditWrite({ ...sp!, stool_blood_present: 'no' }, NOW, sp);
+    const s = buildStoolEditWrite({ ...sp!, stool_blood_present: 'no' }, NOW, sf(sp));
     expect(s.stool_blood_present).toBe('no');
     expect(s.stool_blood_type).toBeNull();
   });
 
   it('an owner who raises a flag the photo missed is never touched', () => {
     const photo = vomitPhoto({ blood_present: 'unsure' });
-    expect(buildVomitEditWrite({ ...photo!, blood_present: 'coffee_ground' }, NOW, photo).blood_present).toBe('coffee_ground');
+    expect(buildVomitEditWrite({ ...photo!, blood_present: 'coffee_ground' }, NOW, vf(photo)).blood_present).toBe('coffee_ground');
   });
 
-  it('no photo read, or a photo with no positive, leaves the edit exactly as written', () => {
+  // Adversarial pass 1: a positive can sit on the column with no positive in the payload.
+  it('the CUL-2808 presence write: column fresh_red over a none_visible payload, owner Unclear → fresh_red, said as the record', () => {
+    const photo = vomitPhoto({ blood_present: 'none_visible' });
+    const opened = { ...photo!, blood_present: 'fresh_red' };
+    const floor = vomitRedFlagFloor(photo, opened);
+    expect(floor?.source.blood).toBe('record');
+    expect(buildVomitEditWrite({ ...opened, blood_present: 'unsure' }, NOW, floor).blood_present).toBe('fresh_red');
+    // No payload at all (a first read whose write-back failed): the column still holds.
+    expect(buildVomitEditWrite({ ...opened, blood_present: null }, NOW, vomitRedFlagFloor(null, opened)).blood_present).toBe('fresh_red');
+  });
+
+  it('an owner-raised positive is not lowered by their later Unclear either', () => {
+    const photo = vomitPhoto({ blood_present: 'unsure' });
+    const opened = { ...photo!, blood_present: 'coffee_ground' };
+    expect(buildVomitEditWrite({ ...opened, blood_present: 'unsure' }, NOW, vomitRedFlagFloor(photo, opened)).blood_present)
+      .toBe('coffee_ground');
+  });
+
+  it('stool presence write: column yes + type over a no payload → held with the column type', () => {
+    const photo = stoolPhoto({ blood_present: 'no' });
+    const opened = { ...photo!, stool_blood_present: 'yes', stool_blood_type: 'fresh_red' };
+    const w = buildStoolEditWrite({ ...opened, stool_blood_present: 'unsure', stool_blood_type: null }, NOW, stoolRedFlagFloor(photo, opened));
+    expect(w.stool_blood_present).toBe('yes');
+    expect(w.stool_blood_type).toBe('fresh_red');
+  });
+
+  it('the row wins over the photo on which positive is held, and the source follows it', () => {
+    const photo = vomitPhoto({ blood_present: 'fresh_red' });
+    const opened = { ...photo!, blood_present: 'coffee_ground' };
+    const floor = vomitRedFlagFloor(photo, opened);
+    expect(floor?.values.blood_present).toBe('coffee_ground');
+    expect(floor?.source.blood).toBe('record');
+    // The bad state the repair targets: Unclear on the row over a photo positive.
+    const bad = vomitRedFlagFloor(photo, { ...photo!, blood_present: 'unsure' });
+    expect(bad?.values.blood_present).toBe('fresh_red');
+    expect(bad?.source.blood).toBe('photo');
+  });
+
+  it('no positive anywhere leaves the edit exactly as written', () => {
     const edits = { ...blank(), blood_present: 'unsure', foreign_material_present: 'unsure' };
+    expect(vomitRedFlagFloor(null, null)).toBeNull();
     expect(holdVomitRedFlags(edits, null)).toBe(edits);
-    expect(holdVomitRedFlags(edits, vomitPhoto({ blood_present: 'unsure' }))).toBe(edits);
+    expect(holdVomitRedFlags(edits, vf(vomitPhoto({ blood_present: 'unsure' })))).toBe(edits);
     const se = { ...blankStool(), stool_blood_present: 'unsure' };
     expect(holdStoolRedFlags(se, null)).toBe(se);
     expect(heldVomitRedFlags(edits, null)).toEqual([]);
-    expect(heldStoolRedFlags(se, stoolPhoto({ blood_present: 'unsure' }))).toEqual([]);
+    expect(heldStoolRedFlags(se, sf(stoolPhoto({ blood_present: 'unsure' })))).toEqual([]);
   });
 
   it('the held value is the photo value, so the field never shows a false "edited" mark', () => {
     const photo = vomitPhoto({ blood_present: 'fresh_red' });
-    const written = holdVomitRedFlags({ ...photo!, blood_present: 'unsure' }, photo);
+    const written = holdVomitRedFlags({ ...photo!, blood_present: 'unsure' }, vf(photo));
     expect(deriveEditedFields(written, photo)).toEqual([]);
   });
 
   it('names the held fields for the form line', () => {
     const photo = vomitPhoto({ blood_present: 'fresh_red', foreign_material_present: 'yes' });
-    expect(heldVomitRedFlags({ ...photo!, blood_present: 'unsure', foreign_material_present: null }, photo))
+    expect(heldVomitRedFlags({ ...photo!, blood_present: 'unsure', foreign_material_present: null }, vf(photo)))
       .toEqual(['blood', 'foreign_material']);
-    expect(heldVomitRedFlags({ ...photo!, blood_present: 'none_visible' }, photo)).toEqual([]);
+    expect(heldVomitRedFlags({ ...photo!, blood_present: 'none_visible' }, vf(photo))).toEqual([]);
   });
 
-  it('the save itself writes the held value (end to end through the client update)', async () => {
+  it('the save floors off the photo AND the value it overwrites (`shown`), end to end', async () => {
+    const lastUpdate = () =>
+      ((supabase.from as jest.Mock).mock.results.at(-1)!.value as { update: jest.Mock }).update.mock.calls[0][0];
     editChain(null);
     const photo = vomitPhoto({ blood_present: 'fresh_red' });
     await saveVomitFieldEdits('ev-1104', { ...photo!, blood_present: 'unsure' }, {}, photo);
-    const chain = (supabase.from as jest.Mock).mock.results.at(-1)!.value as { update: jest.Mock };
-    expect(chain.update.mock.calls[0][0].blood_present).toBe('fresh_red');
+    expect(lastUpdate().blood_present).toBe('fresh_red');
+    // Presence write: payload none_visible, the screen opened on fresh_red.
+    editChain(null);
+    const calm = vomitPhoto({ blood_present: 'none_visible' });
+    await saveVomitFieldEdits('ev-1104', { ...calm!, blood_present: 'unsure' }, { blood_present: 'fresh_red' }, calm);
+    expect(lastUpdate().blood_present).toBe('fresh_red');
+    editChain(null);
+    const stoolCalm = stoolPhoto({ blood_present: 'no' });
+    await saveStoolFieldEdits(
+      'ev-1104', { ...stoolCalm!, stool_blood_present: null },
+      { stool_blood_present: 'yes', stool_blood_type: 'dark_tarry' }, stoolCalm,
+    );
+    expect(lastUpdate().stool_blood_present).toBe('yes');
+    expect(lastUpdate().stool_blood_type).toBe('dark_tarry');
   });
 });
