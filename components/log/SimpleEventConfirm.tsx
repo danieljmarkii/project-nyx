@@ -421,10 +421,19 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
   // true keeps the guard latched (the sheet is transitioning to the beat, so no later
   // tap may write again); false releases it (the write failed, the owner is still on
   // the confirm looking at the alert, so the pill must work again).
+  //
+  // CUL-3177 — the try is split AT THE WRITE. Only a throw from `insertSimpleEvent`
+  // means nothing saved, so only it says "Couldn't save that" and releases the guard.
+  // Once the write resolves the row is on disk: a throw in anything after it (the
+  // optimistic row, the receipt, the host's beat) is logged and the commit stands.
+  // Said as a failure, the owner would tap Log it again and write one episode twice,
+  // which every count, the engine and the vet report would read as two.
   async function handleLogIt(): Promise<boolean> {
     setSubmitting(true);
+    const trimmedNotes = notes.trim() || null;
+    let res: Awaited<ReturnType<typeof insertSimpleEvent>>;
     try {
-      const res = await insertSimpleEvent({
+      res = await insertSimpleEvent({
         petId,
         eventType: type,
         confidence: tf.confidence,
@@ -432,37 +441,64 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
         earliest: tf.earliest,
         latest: tf.latest,
         source: tf.source,
-        notes: notes.trim() || null,
+        notes: trimmedNotes,
         attachment: photo
           ? { uri: photo.uri, takenAt: photo.takenAt, width: photo.width, height: photo.height }
           : null,
       });
+    } catch (e) {
+      console.error('[SimpleEventConfirm] log failed:', e);
+      Alert.alert("Couldn't save that", 'Something went wrong. Please try again.');
+      setSubmitting(false); // keep the confirm live for a retry
+      return false;
+    }
+
+    // ── THE ROW IS ON DISK FROM HERE DOWN ──────────────────────────────────────
+    // Nothing below may alert, clear `submitting` or return false.
+    // Built from `tf`, the SAME derivation the pill reads and the write above used.
+    const record: LoggedRecord = {
+      kind: 'event',
+      typeLabel,
+      confidence: tf.confidence,
+      earliest: tf.earliest ? tf.earliest.toISOString() : null,
+      latest: tf.latest ? tf.latest.toISOString() : null,
+    };
+    try {
       // Optimistic timeline row so the event appears the instant the sheet closes
       // (the pet named in the header is the active pet — the sheet has no switcher
-      // here — so this always applies).
+      // here — so this always applies). A miss self-corrects on the next read.
       prependEvent({
         id: res.eventId,
         pet_id: petId,
         event_type: type,
         occurred_at: res.occurredAtIso,
         occurred_at_confidence: tf.confidence,
-        occurred_at_earliest: tf.earliest ? tf.earliest.toISOString() : null,
-        occurred_at_latest: tf.latest ? tf.latest.toISOString() : null,
+        occurred_at_earliest: record.earliest,
+        occurred_at_latest: record.latest,
         severity: null,
-        notes: notes.trim() || null,
+        notes: trimmedNotes,
         source: 'manual',
         deleted_at: null,
         created_at: res.now,
         updated_at: res.now,
       });
-      // Built from `tf`, the SAME derivation the pill reads and the write above used.
-      const record: LoggedRecord = {
-        kind: 'event',
-        typeLabel,
-        confidence: tf.confidence,
-        earliest: tf.earliest ? tf.earliest.toISOString() : null,
-        latest: tf.latest ? tf.latest.toISOString() : null,
-      };
+    } catch (e) {
+      console.error('[SimpleEventConfirm] saved, but the timeline row failed:', e);
+    }
+    // The receipt is the RECORD's sentence, through the composer the beat and History
+    // use (§5's sentence rule), so it can never claim more than the row holds. If the
+    // composer throws, the pill keeps its live sentence (`committedText ?? pillText`).
+    let receipt: string | null = null;
+    try {
+      receipt = summarizeLoggedRecord(record, res.occurredAtIso);
+    } catch (e) {
+      console.error('[SimpleEventConfirm] saved, but the receipt failed:', e);
+    }
+    // The write resolved: the check may be drawn (the commit gate above), and it is
+    // drawn even if the host's beat below throws, because the row exists.
+    setCommittedText(receipt);
+    setCommittedId(res.eventId);
+    try {
       onLogged({
         eventId: res.eventId,
         occurredAtIso: res.occurredAtIso,
@@ -475,7 +511,7 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
         // expression passed to insertSimpleEvent, not the raw field: whitespace is not
         // a note, and a gate that named one the row does not hold would teach the owner
         // to distrust what the dialog says.
-        hasNote: notes.trim().length > 0,
+        hasNote: trimmedNotes !== null,
         // Built from `tf` — the SAME buildTimeFields derivation the summary pill reads
         // and the write above used, so the beat cannot say something the row does not
         // hold. Passing the pill's own string instead would have been shorter and
@@ -483,23 +519,13 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
         // renders, "today at 11:59 PM" can already be yesterday.
         record,
       });
-      // The write resolved and the host has the commit: only now may the check be drawn
-      // (the commit gate above). Set last, so nothing in this try that throws can leave a
-      // check on screen beside the failure alert.
-      // The receipt is the RECORD's sentence, through the composer the beat and History
-      // use (§5's sentence rule), so it can never claim more than the row holds.
-      setCommittedText(summarizeLoggedRecord(record, res.occurredAtIso));
-      setCommittedId(res.eventId);
-      // A note being typed when Log it was tapped: the field no longer feeds the row, so
-      // the keyboard goes with it (it used to go when the confirm unmounted).
-      Keyboard.dismiss();
-      return true;
     } catch (e) {
-      console.error('[SimpleEventConfirm] log failed:', e);
-      Alert.alert("Couldn't save that", 'Something went wrong. Please try again.');
-      setSubmitting(false); // keep the confirm live for a retry
-      return false;
+      console.error('[SimpleEventConfirm] saved, but the host beat failed:', e);
     }
+    // A note being typed when Log it was tapped: the field no longer feeds the row, so
+    // the keyboard goes with it (it used to go when the confirm unmounted).
+    Keyboard.dismiss();
+    return true;
   }
 
   return (
