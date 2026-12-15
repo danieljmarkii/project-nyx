@@ -473,11 +473,12 @@ export default function MedicationCaptureScreen() {
       // ground truth).
       //
       // NO double-dose check here, deliberately (contrast app/log.tsx, which fires
-      // getDoubleDoseFlag on its dose path). That detector keys on
-      // medication_item_id, and this screen mints a fresh uuid for the catalog row
-      // it is creating — a drug that did not exist a moment ago has no prior doses
-      // to repeat, so the check could only ever return nothing. It becomes live for
-      // this path the day capture can resolve onto an EXISTING library item.
+      // getDoubleDoseFlag on its dose path). This screen mints a fresh catalog row, so
+      // its only possible pair is a dose of a typed-in course spelled the same (CUL-572
+      // groups on matching drug names). This path shows no completion card to carry a
+      // note, so that pair surfaces on the dose's detail screen, which recomputes the
+      // check on every open. A note AT this door would be a new surface: Gate 8 of
+      // CUL-1902.
       try {
         // dismissAll() unwinds this modal and the underlying medication picker so the
         // owner lands on Home; the card reveals behind delayMs at the root layer, so

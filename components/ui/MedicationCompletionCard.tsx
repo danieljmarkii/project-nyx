@@ -422,11 +422,12 @@ export function MedicationCompletionCard() {
   // absence-is-never-reassurance rule, which is exactly the rule an owner-facing
   // all-clear here would break.
   //
-  // It cannot co-render with the in-doubt reason above: inDoubt requires a null
-  // adherence and the detector requires 'given', so the two are mutually exclusive by
-  // construction. Resolving an in-doubt dose UP to 'given' can surface this note, at
-  // which point the in-doubt line is already gone.
-  const doubleDoseCopy = layDouble?.conflict
+  // The in-doubt line above wins ON THE CARD. Since CUL-572 the detector counts an
+  // unanswered dose as one that may have gone in, so an in-doubt combo can now carry a
+  // conflict; the card keeps its one question ("did it go in?") rather than stacking two
+  // lines. Nothing is dropped from the record: answering Given re-runs the check and
+  // surfaces the note here, and the dose detail screen shows both lines at once.
+  const doubleDoseCopy = layDouble?.conflict && !inDoubt
     ? doubleDoseNote({
         drugName: payload.drugName,
         gapMinutes: layDouble.gapMinutes ?? 0,
