@@ -497,6 +497,18 @@ describe('insertSimpleEvent — the tail after the commit never rejects (CUL-317
     expect(mockRunAsync).toHaveBeenCalled();
   });
 
+  // CUL-3197 (adversarial pass 2) — the sync kick sits BEFORE the floor preview, so a
+  // synchronous throw there used to skip the phone's own call-now line as well.
+  it('a sync push that throws synchronously: the log still resolves, the floor still said', async () => {
+    mockFloorOn = true;
+    const floor = { self: true, tier: 'call_now' };
+    mockPreview.mockResolvedValueOnce(floor);
+    mockSyncPendingEvents.mockImplementationOnce(() => { throw new Error('drain'); });
+    const res = await insertSimpleEvent({ ...base });
+    expect(res.eventId).toBe('id-1');
+    expect(res.floor).toEqual(floor);
+  });
+
   it('a floor re-check that throws on start: the log still resolves, the floor still said', async () => {
     mockFloorOn = true;
     const floor = { self: true, tier: 'call_now' };

@@ -148,10 +148,17 @@ export async function insertSimpleEvent(
 
   // Push immediately (events before meals — meals FK → events.id) so the event
   // reaches Supabase without waiting for the next foreground/reconnect.
-  // Fire-and-forget, mirroring app/log.tsx's non-meal tail.
-  syncPendingEvents()
-    .then(() => syncPendingMeals())
-    .catch((e) => console.error('[insertSimpleEvent] sync push failed:', e));
+  // Fire-and-forget, mirroring app/log.tsx's non-meal tail. CUL-3197 — the row is
+  // committed above, so a synchronous throw here is caught: a rejection would skip the
+  // floor preview below (the phone's own call-now line) and the owner's retry would
+  // write the episode twice.
+  try {
+    syncPendingEvents()
+      .then(() => syncPendingMeals())
+      .catch((e) => console.error('[insertSimpleEvent] sync push failed:', e));
+  } catch (e) {
+    console.error('[insertSimpleEvent] saved, but the sync push failed to start:', e);
+  }
 
   // Freshness (§2): a new symptom can change the cached insight set, so refresh
   // the AI Signal. Debounced so several logs in one sitting collapse into one
