@@ -129,22 +129,36 @@ export function coupling(commits: Commit[], top = 20): { pairs: Pair[]; dropped:
 
 /** Five to eight files from one folder per reader is the size at which an agent reads
  *  every file it was given (the brief, §3). Order inside the input is kept, so the hottest
- *  files are read first; a folder's files stay together. */
+ *  files are read first; a folder's files stay together.
+ *
+ *  A count of files is not a size (CUL-3193). The first real pack put four files and
+ *  27,206 lines in one slice and five files and 36,480 lines in another: about 2 MB of
+ *  source for one reader, which no agent holds, and which it would still have reported as
+ *  read. So a slice also closes at SLICE_LINES. A file longer than that sits alone, and
+ *  the reader is told to map it and read it in ranges (the workflow's rule 6). */
 export const SLICE_SIZE = 6;
+export const SLICE_LINES = 8000;
 
-export function slices(paths: string[], size = SLICE_SIZE): string[][] {
+export function slices(paths: string[], size = SLICE_SIZE, loc: Record<string, number> = {}, lines = SLICE_LINES): string[][] {
   const byFolder = new Map<string, string[]>();
   for (const p of paths) {
     const folder = p.slice(0, p.lastIndexOf('/'));
     byFolder.set(folder, [...(byFolder.get(folder) ?? []), p]);
   }
+  const weight = (ps: string[]) => ps.reduce((n, p) => n + (loc[p] ?? 0), 0);
+  const fits = (a: string[], b: string[]) => a.length + b.length <= size && weight(a) + weight(b) <= lines;
   const out: string[][] = [];
   let open: string[] = [];
   for (const group of byFolder.values()) {
-    for (let i = 0; i < group.length; i += size) {
-      const chunk = group.slice(i, i + size);
+    const chunks: string[][] = [];
+    for (const p of group) {
+      const last = chunks.at(-1);
+      if (last && fits(last, [p])) last.push(p);
+      else chunks.push([p]);
+    }
+    for (const chunk of chunks) {
       // A short tail joins the open slice when both fit: fewer, fuller readers.
-      if (open.length && open.length + chunk.length <= size) open.push(...chunk);
+      if (open.length && fits(open, chunk)) open.push(...chunk);
       else {
         if (open.length) out.push(open);
         open = chunk;

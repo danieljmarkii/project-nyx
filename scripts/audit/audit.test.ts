@@ -5,9 +5,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { compare, fingerprint, HYGIENE_CAP, LEAD_CAP, rank, validate, type Finding, type LedgerEntry } from './findings.ts';
-import { coupling, fileStats, hotspots, isSource, MAX_CHANGESET, parseNumstat, slices, SLICE_SIZE, type Commit } from './hotspots.ts';
-import { renderPage, vitalsTable, type RunFacts, type Vitals } from './report.ts';
+import { compare, fingerprint, HYGIENE_CAP, LEAD_CAP, rank, rehydrate, rooted, validate, type Finding, type LedgerEntry } from './findings.ts';
+import { coupling, fileStats, hotspots, isSource, MAX_CHANGESET, parseNumstat, slices, SLICE_LINES, SLICE_SIZE, type Commit } from './hotspots.ts';
+import { HELD_CHARS, HELD_PER_LENS, renderDetail, renderPage, suggestionBlock, suggestionIndex, suiteSeconds, vitalsTable, type RunFacts, type Vitals } from './report.ts';
 
 let n = 0;
 const finding = (over: Partial<Finding> = {}): Finding => ({
@@ -95,6 +95,21 @@ describe('the reading order comes from git', () => {
     expect(out.every((s) => s.length <= SLICE_SIZE)).toBe(true);
     expect(out[0]).toEqual(files.slice(0, 6));
   });
+
+  // CUL-3193: the first real pack handed one reader 36,480 lines in five files.
+  it('closes a slice at the line budget, and seats a file over it alone', () => {
+    const loc = { 'fn/render.ts': 13_672, 'fn/report.ts': 8_845, 'fn/index.ts': 2_381, 'fn/trial.ts': 2_308, 'lib/a.ts': 2_000, 'lib/b.ts': 900 };
+    const out = slices(Object.keys(loc), SLICE_SIZE, loc, SLICE_LINES);
+    expect(out.flat().sort()).toEqual(Object.keys(loc).sort());
+    expect(out[0]).toEqual(['fn/render.ts']);
+    expect(out[1]).toEqual(['fn/report.ts']);
+    // The folder's short tail takes the next folder's files while both limits hold.
+    expect(out[2]).toEqual(['fn/index.ts', 'fn/trial.ts', 'lib/a.ts', 'lib/b.ts']);
+    // And not when the lines would not: the same tail, one longer neighbour.
+    expect(slices(Object.keys(loc), SLICE_SIZE, { ...loc, 'lib/a.ts': 3_000 }, SLICE_LINES).slice(2)).toEqual([['fn/index.ts', 'fn/trial.ts'], ['lib/a.ts', 'lib/b.ts']]);
+    const lines = (s: string[]) => s.reduce((n, f) => n + loc[f as keyof typeof loc], 0);
+    expect(out.every((s) => s.length === 1 || lines(s) <= SLICE_LINES)).toBe(true);
+  });
 });
 
 describe('a finding stands on evidence or it is thrown out', () => {
@@ -113,6 +128,49 @@ describe('a finding stands on evidence or it is thrown out', () => {
     expect(ok.map((f) => f.id)).toEqual(['good']);
     expect(rejected.map((r) => r.id).sort()).toEqual(['bare', 'invented', 'no-line', 'no-where', 'rewrite']);
     expect(rejected.find((r) => r.id === 'invented')?.why).toContain('lib/doesNotExist.ts');
+  });
+
+  it('roots an absolute path at the tree, and still rejects one the tree does not hold', () => {
+    const file = [...TREE][0];
+    expect(rooted(`/home/user/project-nyx/${file}:4363-4371`, TREE)).toBe(`${file}:4363-4371`);
+    expect(rooted(`${file}:12`, TREE)).toBe(`${file}:12`);
+    const { ok, rejected } = validate(
+      [finding({ id: 'absolute', where: [`/srv/checkout/${file}:9`] }), finding({ id: 'elsewhere', where: ['/etc/doesNotExist.ts:3'] })],
+      TREE,
+    );
+    expect(ok.map((f) => f.where[0])).toEqual([`${file}:9`]);
+    expect(rejected.map((r) => r.id)).toEqual(['elsewhere']);
+  });
+
+  it('takes the facts from the sources and only the words and bands from the synthesis', () => {
+    const a = finding({ id: 'A-1', where: ['lib/sync.ts:10', 'lib/db.ts:4'], symbol: 'pushRows', evidence: 'the long evidence', artifact: 'the run', harm: 'none', verdict: 'PLAUSIBLE' });
+    const b = finding({ id: 'B-1', where: ['app/log.tsx:7'], symbol: 'save', evidence: 'other evidence', harm: 'data-loss', verdict: 'CONFIRMED' });
+    const c = finding({ id: 'C-1', where: ['lib/utils.ts:2'], symbol: 'fmt' });
+    const strip = ({ cls: _c, clsTitle: _t, ...rest }: Finding) => rest;
+    // The edit abridges as the first run's did: a short where, no symbol, a stub for evidence.
+    const edits = [{ id: 'A-1', merged_from: ['A-1', 'B-1'], cls: 'lost-save', clsTitle: 'Saves that go missing', title: 'Plain title', scenario: 'An owner saves.', fix: 'One check.', payoff: 3 as const, effort: 1 as const, where: ['lib/sync.ts:10'], evidence: 'Abridged; see source id.', harm: 'none' as const }];
+    const out = rehydrate(edits, [a, b, c].map(strip));
+    expect(out.map((f) => f.id)).toEqual(['A-1', 'C-1']);
+    // The confirmed source leads the merge; every place survives; harm is the highest given.
+    expect(out[0]).toMatchObject({ symbol: 'save', evidence: 'other evidence', verdict: 'CONFIRMED', harm: 'data-loss', cls: 'lost-save', title: 'Plain title', payoff: 3, effort: 1 });
+    expect(out[0].where).toEqual(['app/log.tsx:7', 'lib/sync.ts:10', 'lib/db.ts:4']);
+    // A source the synthesis never named is carried, unclassed, never dropped.
+    expect(out[1]).toMatchObject({ id: 'C-1', symbol: 'fmt', cls: 'unclassed' });
+    // Two findings of one class in one file keep their own fingerprints.
+    const twins = rehydrate([{ id: 'A-1', cls: 'x' }, { id: 'D-1', cls: 'x' }], [a, { ...a, id: 'D-1', symbol: 'pullRows' }].map(strip));
+    expect(new Set(twins.map(fingerprint)).size).toBe(2);
+  });
+
+  it('rejects a rewrite of code, never the word (the four the first run lost)', () => {
+    const fixes = [
+      "Add one test that every rewrite key still appears in the old report's output for some fixture.",
+      'Rewrite the header to list the four real uses.',
+      'One migration rewriting the 24 rules in the newer form and adding the index, with the privacy review.',
+      'Rewrite the stale comment paragraphs.',
+    ];
+    expect(validate(fixes.map((fix, i) => finding({ id: `kept-${i}`, fix })), TREE).rejected).toEqual([]);
+    const rewrites = ['Rewrite the sync engine.', 'Rebuild the whole report renderer as components.', 'Start over with a new queue.', 'Reimplement this module in SQL.'];
+    expect(validate(rewrites.map((fix, i) => finding({ id: `out-${i}`, fix })), TREE).rejected).toHaveLength(rewrites.length);
   });
 
   it('reads a confirmation with no tool artifact as plausible', () => {
@@ -156,6 +214,17 @@ describe('the order is payoff over effort (PM, 2026-12-14)', () => {
     const r = rank([finding({ id: 'cold-pm', feltBy: 'pm', payoff: 3, effort: 1, changeRank: undefined }), finding({ id: 'cold-owner', feltBy: 'owner', payoff: 3, effort: 1, changeRank: undefined })], [], TREE);
     expect(r.dontWorry.map((d) => d.finding.id)).toEqual(['cold-pm']);
     expect(r.fixNow.map((f) => f.id)).toEqual(['cold-owner']);
+  });
+
+  it('calls a file quiet by its commits, never by its absence from the top 25, and never a process file', () => {
+    // Twenty commits in the window and outside the top 25: it is being changed.
+    const busy = finding({ id: 'busy', feltBy: 'pm', payoff: 2, effort: 1, changeRank: undefined, recentRevs: 20 });
+    const cold = finding({ id: 'cold', feltBy: 'pm', payoff: 2, effort: 1, changeRank: undefined, recentRevs: 2 });
+    // A hook or a CI job costs every push, not an edit to it: no commits, and still ranked.
+    const hook = finding({ id: 'hook', feltBy: 'pm', payoff: 2, effort: 1, where: ['.githooks/pre-push:12'], recentRevs: 0 });
+    const r = rank([busy, cold, hook], [], new Set([...TREE, '.githooks/pre-push']));
+    expect(r.fixNow.map((f) => f.id).sort()).toEqual(['busy', 'hook']);
+    expect(r.dontWorry.map((d) => d.finding.id)).toEqual(['cold']);
   });
 });
 
@@ -243,6 +312,14 @@ describe('the page', () => {
     expect(row).toBe('| Supabase advisor findings | not measured |');
   });
 
+  // CUL-3193: Jest's --json output carries startTime and endTime and no perfStats, so the
+  // first real pack listed every suite at 0s: a zero that read as a measurement.
+  it('times a suite from the fields Jest writes, and says nothing when there are none', () => {
+    expect(suiteSeconds({ startTime: 1_000, endTime: 5_250 })).toBe(4.3);
+    expect(suiteSeconds({ perfStats: { runtime: 1_940 } })).toBe(1.9);
+    expect(suiteSeconds({})).toBeNull();
+  });
+
   it('prints each number beside the last run, with the change', () => {
     const table = vitalsTable({ ...vitals, sourceLines: 1100, emptyCatches: 1 }, vitals);
     expect(table).toContain('| Source lines | 1,100 | 1,000 | +100 |');
@@ -274,6 +351,43 @@ describe('the page', () => {
     expect(page).toContain('Reliability: tried a kill mid flush');
     // The PM reads this page: no em dash anywhere in it.
     expect(page).not.toContain('—');
+  });
+
+  // CUL-3193: the first baseline put 53 findings in this band and 249 held lines on the
+  // page, which ran to 850 lines. Only the stakes section is never capped.
+  it('caps every band but the stakes, and counts what it cut', () => {
+    const quarter = Array.from({ length: LEAD_CAP + 4 }, (_, i) => finding({ id: `Q-${i}`, title: `Quarter ${i}`, cls: `q${i}`, payoff: 2, effort: 2 }));
+    const stakes = Array.from({ length: LEAD_CAP + 3 }, (_, i) => finding({ id: `S-${i}`, title: `Stake ${i}`, cls: i % 2 ? 'odd' : 'even', clsTitle: i % 2 ? 'Odd ones' : 'Even ones', harm: 'data-loss' }));
+    const held = ['Reliability: a', 'Reliability: b', 'Reliability: c', 'Reliability: d', `Structure: ${'long words '.repeat(60)}`];
+    const page = renderPage(rank([...quarter, ...stakes], [], TREE), vitals, { ...facts, held });
+    const band = (from: string, to: string) => page.slice(page.indexOf(from), page.indexOf(to));
+    const inQuarter = band('## Fix this quarter', '## Do not worry');
+    expect(inQuarter.match(/^- \*\*/gm)).toHaveLength(LEAD_CAP);
+    expect(inQuarter).toContain('Also in this band, 4 more:');
+    const inStakes = band('## Needs your ruling', '## Fix now');
+    expect(inStakes.match(/^- \*\*/gm)).toHaveLength(LEAD_CAP + 3);
+    expect(inStakes.match(/^### .+ \(\d+\)$/gm)).toEqual(['### Even ones (4)', '### Odd ones (4)']);
+    const inHeld = band('## Looked bad, is fine', '## The numbers');
+    expect(inHeld.match(/^- /gm)).toHaveLength(HELD_PER_LENS + 1);
+    expect(inHeld).toContain('2 more attempts that held, each in full, in `docs/audits/2026-12-checkup-detail.md`.');
+    expect(Math.max(...inHeld.split('\n').map((l) => l.length))).toBeLessThanOrEqual(HELD_CHARS + 3);
+  });
+
+  it('lists every suggestion in one table, and says why one is kept in two reasons, not twelve', () => {
+    const r = rank([finding({ id: 'A', cls: 'a', clsTitle: 'Class A', payoff: 3, effort: 1 }), finding({ id: 'B', cls: 'b', clsTitle: 'Class B', harm: 'leak' })], [], TREE);
+    expect(suggestionIndex(r.suggestions).split('\n').slice(2)).toEqual(['| 1 | Class B | High | 1 |', '| 2 | Class A | Medium | 1 |']);
+    const block = suggestionBlock({ ...r.suggestions[0], kept: 'stakes', keptWhy: ['stakes: one', 'stakes: two', 'taste: three'] }, 1);
+    expect(block).toContain('**Yours to rule before work starts** (stakes: one; stakes: two).');
+  });
+
+  it('keeps every word in the detail file: each finding once, the cut tidiness, every held line', () => {
+    const tidy = Array.from({ length: HYGIENE_CAP + 2 }, (_, i) => finding({ id: `H-${i}`, scenario: '' }));
+    const r = rank([finding({ id: 'S-1', harm: 'leak', evidence: 'EVIDENCE-OF-S1', artifact: 'grep PROOF-OF-S1', refuter_why: 'Holds, but the count is two, not three.', where: ['lib/sync.ts:10', 'lib/db.ts:20'] }), ...tidy], [], TREE);
+    expect(r.hygieneRest).toHaveLength(2);
+    const detail = renderDetail(r, { ...facts, held: ['Reliability: one', 'Reliability: two', 'Reliability: three'] });
+    for (const f of [...tidy, { id: 'S-1' }]) expect(detail.split(`### ${f.id} · `)).toHaveLength(2);
+    for (const word of ['EVIDENCE-OF-S1', 'grep PROOF-OF-S1', '`lib/sync.ts:10`, `lib/db.ts:20`', 'needs a ruling · reproduced · harm leak', '**The refuter said:** Holds, but the count is two, not three.', '- Reliability: three']) expect(detail).toContain(word);
+    expect(detail).not.toContain('—');
   });
 });
 

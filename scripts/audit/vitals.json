@@ -1,1 +1,27 @@
-[]
+[
+ {
+  "date": "2026-12-15",
+  "sha": "1d0eea704",
+  "sourceLines": 335550,
+  "testLines": 382748,
+  "sourceFiles": 972,
+  "testFiles": 1126,
+  "filesOver1000": 59,
+  "largestFile": "supabase/functions/generate-report/render.ts",
+  "largestLines": 13672,
+  "migrations": 131,
+  "dependencies": 41,
+  "anyCasts": 8,
+  "emptyCatches": 3,
+  "discardedPromises": 63,
+  "consoleCalls": 938,
+  "unusedFiles": 4,
+  "unusedExports": 1529,
+  "duplicationPct": 0.4,
+  "hookDependencyWarnings": 42,
+  "importCycles": 0,
+  "productionVulnerabilities": 19,
+  "ciMinutes": 8.1,
+  "advisorFindings": 64
+ }
+]

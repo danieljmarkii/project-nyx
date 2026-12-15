@@ -19,8 +19,9 @@ export const meta = {
 // (docs/research/2026-12-codebase-audit-methods.md §3):
 //
 //   invented counts      -> every number comes from the pack or from a command the agent quotes
-//   sampling             -> a lens is split into slices of five to eight files; a reader
-//                           returns the files it opened, and an unopened one is logged
+//   sampling             -> a lens is split into slices of at most six files and 8,000 lines;
+//                           a reader returns the files it opened, and an unopened one is
+//                           logged; a file too long to hold is mapped and read in ranges
 //   a refuter that agrees -> it is handed the claim and the place, never the reader's
 //                           evidence or reasoning, and CONFIRMED needs a command and its output
 //   noise next run       -> every reader gets the ledger and does not raise what it holds
@@ -91,7 +92,7 @@ THE RULES OF EVIDENCE
 3. "claim" is ONE sentence that is true or false of the code at "where", checkable by someone who has only that sentence and the place. A refuter will get the claim and the place and nothing else from you.
 4. "scenario" is one sentence a person would say out loud: who meets this, doing what, and what they see or lose. If you cannot write it honestly, leave it empty and set feltBy to "nobody".
 5. "fix" is the smallest change that removes the problem. Never recommend a rewrite or a new framework; a finding whose fix is a rewrite is thrown out. If the right fix is large, name its first safe step.
-6. Read every file in your slice. Return the paths you opened in "files_read"; an unopened slice file is logged against you.
+6. Read every file in your slice. Return the paths you opened in "files_read"; an unopened slice file is logged against you. A file the pack lists at over 2,500 lines is too long to hold at once, and remembering it is not reading it: first list its top level declarations with their line numbers (a search, quoted), then read it in ranges from top to bottom, writing notes to your scratch dir as you go, so a finding never rests on a range you no longer hold. Put the ranges you read beside its path in "files_read" ("lib/sync.ts 1-6434"), and say plainly when you stopped short.
 7. The ledger at ${LEDGER} lists what earlier runs ruled fine, declined, or filed. Read it. Do not raise what it holds unless the code has changed since; then say what changed.
 8. In "held", list what you tried to break and could not, at least two, each naming the place: an audit that only lists defects is half an audit, and the page prints these under "looked bad, is fine".
 
@@ -225,20 +226,25 @@ const everything = done.flatMap((d) => d.findings)
 const count = (v) => everything.filter((f) => f.verdict === v).length
 log(`${everything.length} findings: ${count('CONFIRMED')} confirmed, ${count('PLAUSIBLE')} plausible, ${count('REFUTED')} refuted, ${count('UNVERIFIED')} unverified`)
 
-// The synthesis groups and calibrates. It returns the shape scripts/audit/findings.ts
-// ranks, and it never drops a finding: the ranking code decides what the page shows.
+// The synthesis groups and calibrates, and it is an editor: it returns one short record per
+// finding (class, plain words, bands, what it merged), never the finding itself. The first
+// run (CUL-3193) had it copy 177 findings through its own output, and every one came back
+// abridged: no symbol, stub evidence, places cut. scripts/audit/findings.ts `rehydrate`
+// joins each record to its sources by id, and carries any source the synthesis forgot.
 const FINAL_FINDING = {
   type: 'object',
   properties: {
-    ...FINDING.properties,
-    lens: { type: 'string' },
+    id: { type: 'string' },
+    merged_from: { type: 'array', items: { type: 'string' } },
     cls: { type: 'string' },
     clsTitle: { type: 'string' },
-    verdict: { type: 'string', enum: ['CONFIRMED', 'PLAUSIBLE', 'REFUTED', 'UNVERIFIED'] },
-    artifact: { type: 'string' },
-    merged_from: { type: 'array', items: { type: 'string' } },
+    title: { type: 'string' },
+    scenario: { type: 'string' },
+    fix: { type: 'string' },
+    payoff: { type: 'integer', enum: [1, 2, 3] },
+    effort: { type: 'integer', enum: [1, 2, 3] },
   },
-  required: [...FINDING.required, 'lens', 'cls', 'clsTitle', 'verdict', 'artifact', 'merged_from'],
+  required: ['id', 'merged_from', 'cls', 'clsTitle', 'title', 'scenario', 'fix', 'payoff', 'effort'],
 }
 const SYNTH_SCHEMA = {
   type: 'object',
@@ -252,12 +258,12 @@ const SYNTH_SCHEMA = {
 
 const synthPrompt = (extra) => `You are the synthesis editor of an audit of the Culprit (Nyx) codebase (${A.issue}), writing for a product manager who is not an engineer and rules from plain sentences. Do not edit any repo file; never post anywhere.
 
-Below is every finding from ${done.length} isolated lenses, each with a refuter's verdict and artifact. Return EVERY finding, refuted ones included: code downstream decides what the page shows, and a finding you drop is a finding nobody can audit. Your job is four things:
-1. MERGE findings that are the same defect seen by two lenses, or that share one root cause and one fix, into one finding: union "where", keep the strongest evidence and the confirming artifact, keep the highest harm, list the source ids in "merged_from". Do not merge two things that merely look alike: coincidental duplication is two findings.
+Below is every finding from ${done.length} isolated lenses, each with a refuter's verdict and artifact. Return one short record for EVERY finding, refuted ones included: code downstream decides what the page shows, and a finding you drop is a finding nobody can audit. A record is the finding's "id" and your edits to it, nothing else: do NOT copy "where", "claim", "evidence", "artifact", "verdict", "basis", "harm" or "symbol" into it. Code joins each record back to its source by id, so those stay exactly as the reader and the refuter wrote them. Your job is four things:
+1. MERGE findings that are the same defect seen by two lenses, or that share one root cause and one fix, into one record: keep one source's "id" and list every source id, its own included, in "merged_from" (an unmerged finding lists only itself). Do not merge two things that merely look alike: coincidental duplication is two findings.
 2. CLASS every finding: "cls" is a short slug shared by every instance of one kind of problem (for example swallowed-sync-error, launch-path-work, unbounded-query, dead-flagged-feature), and "clsTitle" is that class in plain words a non-engineer reads cold, as the title of one issue ("Failed saves that tell nobody"). Several places with the same kind of problem share a cls even when each needs its own small fix.
 3. CALIBRATE payoff and effort across lenses so a 3 means the same thing everywhere. Lenses overstate their own area. Use these definitions and move a band when the evidence does not support it:
 ${BANDS}
-4. REWRITE "title", "scenario" and "fix" in plain English for the PM: no file paths or function names in the title or the scenario; the scenario is what a person meets. Keep "where", "claim", "evidence", "artifact", "verdict", "basis" and "harm" exactly as given (after a merge, the merged values).
+4. REWRITE "title", "scenario" and "fix" in plain English for the PM: no file paths or function names in the title or the scenario; the scenario is what a person meets. A finding that had no scenario keeps an empty one.
 Then: list genuine conflicts between lenses (two lenses want incompatible things) with each side and the one decision the PM would have to make; never resolve one silently. And answer in "one_thing", in two sentences: if this team could fix only one thing this year, what should it be, and why.
 
 Write in plain, direct English. No em dashes, and no hyphens used as dashes in prose.
@@ -280,6 +286,7 @@ const CRITIC_SCHEMA = {
   properties: { gaps: { type: 'array', items: { type: 'object', properties: { what: { type: 'string' }, why_it_matters: { type: 'string' }, lens: { type: 'string', enum: LENSES.map((L) => L.key) }, files: { type: 'array', items: { type: 'string' } }, question: { type: 'string' } }, required: ['what', 'why_it_matters', 'lens', 'files', 'question'] } } },
   required: ['gaps'],
 }
+const sourceOf = new Map(everything.map((f) => [f.id, f]))
 const critic = await agent(`You are the COMPLETENESS CRITIC of an audit of the Culprit (Nyx) codebase (${A.issue}). Do not edit any repo file; never post anywhere; scratch only under ${SP}/critic/.
 
 Ask what this audit MISSED. Check the findings against: (a) the pack at ${A.pack}/PACK.md: every hotspot in its top ten, every cross folder coupled pair, each tool summary, and each line under "Not measured" (a gap the page must state, not a finding); (b) the slice files no reader opened: ${unread.length ? unread.join('; ') : 'none'}; (c) areas no lens was pointed at: read the repo's top level and ${REPO}/supabase/functions/ and name any folder with shipped code that no finding and no "held" line touches; (d) the two safety invariants in CLAUDE.md: is there shipped code where a failure could quiet a warning that no lens read? Return up to 4 gaps, each with the lens best placed to answer it (${LENSES.map((L) => L.key).join(', ')}), the five to eight files to read, and one precise question. Return none if the run covered what matters.
@@ -288,7 +295,7 @@ WHAT THE LENSES COULD NOT BREAK:
 ${list(held)}
 
 THE FINDINGS (JSON):
-${JSON.stringify(synth.findings.map((f) => ({ id: f.id, lens: f.lens, cls: f.cls, title: f.title, where: f.where, verdict: f.verdict })), null, 1)}`, { label: 'completeness-critic', phase: 'Completeness', schema: CRITIC_SCHEMA })
+${JSON.stringify(synth.findings.map((f) => ({ id: f.id, lens: (sourceOf.get(f.id) || {}).lens, cls: f.cls, title: f.title, where: (f.merged_from || [f.id]).flatMap((id) => (sourceOf.get(id) || { where: [] }).where), verdict: (sourceOf.get(f.id) || {}).verdict })), null, 1)}`, { label: 'completeness-critic', phase: 'Completeness', schema: CRITIC_SCHEMA })
 
 const gaps = ((critic && critic.gaps) || []).slice(0, 4)
 if (critic && critic.gaps && critic.gaps.length > 4) log(`Critic raised ${critic.gaps.length} gaps; following up the first 4`)
@@ -322,7 +329,7 @@ phase('Final')
 let final = synth
 if (fu.length) {
   final = (await agent(synthPrompt(`
-THIS IS THE FINAL PASS. You already produced the synthesis below. Follow-up reads answered the completeness critic's gaps, and a refuter judged each. Return the complete synthesis again with the follow-up findings folded in under the same four rules. Keep every existing finding's id, cls and bands unchanged unless a follow-up finding merges into it.
+THIS IS THE FINAL PASS. You already produced the synthesis below. Follow-up reads answered the completeness critic's gaps, and a refuter judged each. Return the complete synthesis again, one record per finding, with a record for each follow-up finding folded in under the same four rules. Keep every existing record's id, cls and bands unchanged unless a follow-up finding merges into it.
 
 YOUR PREVIOUS SYNTHESIS (JSON):
 ${JSON.stringify(synth, null, 1)}
