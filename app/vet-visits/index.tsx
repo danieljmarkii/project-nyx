@@ -48,7 +48,7 @@ import {
   type VetVisitsHome,
   type VisitPrefill,
 } from '../../lib/vetVisits';
-import { SheetPresence } from '../../components/motion/RisingSheet';
+import { SheetPresence, useSheetSlot } from '../../components/motion/RisingSheet';
 
 const NO_PREFILL: VisitPrefill = { clinicName: null, vetName: null, suggestedDate: null };
 
@@ -136,6 +136,7 @@ export default function VetVisitsScreen() {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [sheetMode, setSheetMode] = useState<VisitMode | null>(null);
+  const bookSlot = useSheetSlot(sheetMode !== null);
   const [saving, setSaving] = useState(false);
   // CUL-2728: the reminders' switch on this phone, read each time the sheet opens, and
   // Remind me applied after Save has closed it (the sheet is a modal; the primer is one).
@@ -279,8 +280,10 @@ export default function VetVisitsScreen() {
         await load();
         // Remind me runs once the sheet is gone (CUL-2728 T3). Where an Alert follows,
         // it runs from the Alert's OK, so the primer never rises under a dialog.
+        // Remind me's primer is a Modal: it waits for the booking sheet to have left
+        // (CUL-3176), never presenting over a sheet still on its way out (C-14).
         const afterSave = () => {
-          if (input.remindMe) void remindMe.apply();
+          if (input.remindMe) bookSlot.afterDown(() => void remindMe.apply());
         };
         const ok = [{ text: 'OK', onPress: afterSave }];
         if (failedFor.length > 0) {
@@ -810,7 +813,7 @@ export default function VetVisitsScreen() {
       ) : null}
 
       {/* Held through its way out (CUL-3176). */}
-      <SheetPresence>
+      <SheetPresence onExited={bookSlot.onExited}>
       {sheetMode ? (
         <BookVisitSheet
           visible

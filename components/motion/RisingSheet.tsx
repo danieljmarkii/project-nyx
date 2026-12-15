@@ -26,6 +26,12 @@
 // type or key) waits for the exit, so one Modal is dismissed before the next is presented
 // and never in the same commit (C-14; the CUL-1472 re-key race). The same sheet asked back
 // mid-exit rises again from where it is. No timer: the exit's own end is the signal.
+//
+// WHAT `onExited` PROMISES, exactly: it runs in the commit AFTER the one that set the Modal's
+// `visible` false. With `animationType="none"` iOS takes the window down without animating,
+// so the next presentation never meets a sheet on screen or mid-slide, which the same-commit
+// swap and the platform's slide both did. It is not iOS's `onDismiss` (the native callback,
+// a beat later): the three hand-offs that already waited on that keep it.
 
 import { createContext, useCallback, useContext, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import {
@@ -98,7 +104,8 @@ export function RisingSheet({
       transparent
       animationType="none"
       onShow={motion.onShow}
-      onRequestClose={onRequestClose}
+      // Android back while the sheet is leaving is not a second close.
+      onRequestClose={motion.phase === 'exiting' ? undefined : onRequestClose}
       onDismiss={onDismiss}
       statusBarTranslucent={statusBarTranslucent}
     >
@@ -176,6 +183,36 @@ export function SheetPresence({ children, onExited: onHostExited }: {
       {element}
     </PresenceContext.Provider>
   );
+}
+
+/**
+ * A host's view of one `SheetPresence` slot: whether it still holds a sheet (the one leaving
+ * included), the `onExited` to hand the presence, and `afterDown(fn)`, which runs `fn` now
+ * when the slot is empty and otherwise once the sheet has left. A door out of a sheet that
+ * presents anything (a Modal, a modal route, a page whose mount opens one) goes through
+ * `afterDown`, and a sibling Modal the host renders waits on `!held` (C-14).
+ */
+export function useSheetSlot(asked: boolean) {
+  const [held, setHeld] = useState(asked);
+  if (asked && !held) setHeld(true);
+  const askedRef = useRef(asked);
+  askedRef.current = asked;
+  const heldRef = useRef(held || asked);
+  heldRef.current = held || asked;
+  const queue = useRef<(() => void)[]>([]);
+  const onExited = useCallback(() => {
+    setHeld(askedRef.current);
+    if (askedRef.current) return;
+    heldRef.current = false;
+    const due = queue.current;
+    queue.current = [];
+    for (const fn of due) fn();
+  }, []);
+  const afterDown = useCallback((fn: () => void) => {
+    if (heldRef.current) queue.current.push(fn);
+    else fn();
+  }, []);
+  return { held: held || asked, onExited, afterDown };
 }
 
 const styles = StyleSheet.create({

@@ -60,8 +60,9 @@ const EXEMPTION_WINDOW_LINES = 5;
 const HELPER_CALL = /=\s*useSheetAnimationType\s*\(\s*\)/;
 const HELPER_CALLERS_FLOOR = 10;
 
-/** The sheets on the app's rise: `useSheetMotion` by hand, or `RisingSheet`. Counted, so
- *  the two floors together still cover the 32 sheets the survey found (C-38). */
+/** The sheets on the app's rise: `useSheetMotion` by hand (4), or `RisingSheet` (18),
+ *  callers only. Counted exactly, so the two floors together still cover the 32 sheets the
+ *  survey found (C-38). */
 const RISEN = /\buseSheetMotion\s*\(|<RisingSheet\b/;
 const RISEN_FLOOR = 22;
 
@@ -181,7 +182,9 @@ describe('CUL-1178 — no sheet slides regardless of Reduce Motion', () => {
   });
 
   it('moved the bottom sheets onto the rise, and keeps them there (CUL-3176)', () => {
+    // The definitions (components/motion/) are not callers, so they are not counted.
     const risen = sourceFiles(REPO_ROOT).filter((rel) => {
+      if (rel.startsWith('components/motion/')) return false;
       const src = readSource(path.join(REPO_ROOT, rel));
       return src !== null && RISEN.test(blankComments(src));
     });

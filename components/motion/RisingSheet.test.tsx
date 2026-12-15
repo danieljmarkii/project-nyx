@@ -8,7 +8,7 @@
 
 import { AppState, Modal, Text } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { RisingSheet, SheetPresence } from './RisingSheet';
+import { RisingSheet, SheetPresence, useSheetSlot } from './RisingSheet';
 import { SHEET_MOTION } from './sheetMotion';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
 
@@ -144,6 +144,48 @@ describe('RisingSheet — CUL-3176', () => {
       expect(onExited).not.toHaveBeenCalled();
       settle();
       expect(onExited).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('useSheetSlot', () => {
+    // A host with one rising sheet and a sibling Modal it may present (the reason sheet, Remind
+    // me's primer): the sibling waits on `held`, a door out on `afterDown`.
+    function Host({ open, door }: { open: boolean; door?: jest.Mock }) {
+      const slot = useSheetSlot(open);
+      return (
+        <>
+          <SheetPresence onExited={slot.onExited}>{open ? <SheetA label="A" /> : null}</SheetPresence>
+          {!slot.held ? <Modal visible testID="sibling" /> : null}
+          <Text testID="door" onPress={() => slot.afterDown(door ?? (() => undefined))}>door</Text>
+        </>
+      );
+    }
+    const presented = () => screen.UNSAFE_queryAllByType(Modal).filter((m) => m.props.visible);
+
+    it('a sibling Modal waits for the sheet to have LEFT, never only asked down (C-14)', () => {
+      const { rerender } = render(<Host open />);
+      settle();
+      expect(presented()).toHaveLength(1);
+      rerender(<Host open={false} />);
+      // Mid-exit: the sheet is still presented, and the sibling has not joined it.
+      expect(presented()).toHaveLength(1);
+      expect(screen.queryByTestId('sibling')).toBeNull();
+      settle();
+      expect(screen.getByTestId('sibling')).toBeTruthy();
+      expect(presented()).toHaveLength(1);
+    });
+
+    it('a door taken in the closing commit runs once the sheet has left; with none up, at once', () => {
+      const door = jest.fn();
+      const { rerender } = render(<Host open door={door} />);
+      settle();
+      rerender(<Host open={false} door={door} />);
+      fireEvent.press(screen.getByText('door'));
+      expect(door).not.toHaveBeenCalled();
+      settle();
+      expect(door).toHaveBeenCalledTimes(1);
+      fireEvent.press(screen.getByText('door'));
+      expect(door).toHaveBeenCalledTimes(2);
     });
   });
 });

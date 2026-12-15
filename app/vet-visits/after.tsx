@@ -118,7 +118,7 @@ import {
 } from '../../lib/vetVisits';
 import type { NewRecordVisitLink } from '../../lib/vetVisitLink';
 import { forgetHeldSwitch, holdSwitch } from '../../lib/visitHeldSwitch';
-import { SheetPresence } from '../../components/motion/RisingSheet';
+import { SheetPresence, useSheetSlot } from '../../components/motion/RisingSheet';
 
 /**
  * How long typing settles before the visit is written (§4.4 R5). The number the
@@ -320,6 +320,7 @@ function ContactAfterScreen() {
   const [linked, setLinked] = useState<LinkedLine[]>([]);
 
   const [sheet, setSheet] = useState<Sheet>(null);
+  const recheckSlot = useSheetSlot(sheet?.kind === 'recheck');
   const [busyRow, setBusyRow] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -1715,9 +1716,9 @@ function ContactAfterScreen() {
               }}
             />
           ) : null}
-          {/* Held through its way out (CUL-3176). Its doors out (a booking, a pushed screen)
-              are stack pushes, which land under the sheet as it leaves. */}
-          <SheetPresence>
+          {/* Held through its way out (CUL-3176). Its doors out wait for it to have left: the
+              booking door lands on a page whose mount opens the booking sheet (C-14). */}
+          <SheetPresence onExited={recheckSlot.onExited}>
           {sheet?.kind === 'recheck' ? (
             <RecheckSheet
               petName={petName}
@@ -1728,15 +1729,17 @@ function ContactAfterScreen() {
               onSet={writeNextVisit}
               onBook={() => {
                 setSheet(null);
-                void handleBookRecheck();
+                recheckSlot.afterDown(() => void handleBookRecheck());
               }}
               onClear={clearRecheck}
               onOpenBooking={(appointmentId) => {
                 // A door out of a sheet dismisses the sheet first (C-14), then goes.
                 setSheet(null);
-                void flushOnLeave().then(() =>
-                  router.push(`/vet-visits/edit-appointment?appointment=${appointmentId}`),
-                );
+                recheckSlot.afterDown(() => {
+                  void flushOnLeave().then(() =>
+                    router.push(`/vet-visits/edit-appointment?appointment=${appointmentId}`),
+                  );
+                });
               }}
               onClose={closeRecheckSheet}
             />

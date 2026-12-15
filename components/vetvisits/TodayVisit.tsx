@@ -34,7 +34,7 @@ import { EndTrialReasonSheet } from './EndTrialReasonSheet';
 import { QuestionSheet } from './QuestionSheet';
 import { TodayFace } from './TodayFace';
 import { VisitReports } from './VisitReports';
-import { SheetPresence } from '../motion/RisingSheet';
+import { SheetPresence, useSheetSlot } from '../motion/RisingSheet';
 
 // The one page over a booking that is not a visit yet (Correct the visit row 11, CUL-2929;
 // spec §4.5, CV-11). `app/vet-visits/[id].tsx` mounts this when its id answers as a booking
@@ -47,8 +47,9 @@ import { SheetPresence } from '../motion/RisingSheet';
 // same code on both, so a page left open across midnight turns on its next focus read.
 //
 // EXACTLY ONE MODAL (CV-11.4, CUL-662). `sheet` is one value, each sheet is mounted only
-// while it is that value, and the reason sheet (the hook's `endAsk`) is drawn only when
-// `sheet` is null. Anything a sheet row leads to closes the sheet first.
+// while it is that value (and, since CUL-3176, through its way out), and the reason sheet
+// (the hook's `endAsk`) is drawn only once the sheets' slot is empty. Anything a sheet row
+// leads to closes the sheet first.
 //
 // EVERY WRITE IS KEYED ON THE BOOKING and names the booking's pet, never the active pet
 // (CV-02.7): open this, switch pets, and it still says and writes Nyx.
@@ -150,6 +151,15 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
     // VoiceOver's focus returns to the row the sheet was opened from (CV-04.7).
     if (row) setTimeout(() => focusAccessibility(row), 0);
   }, []);
+
+  // The rising sheets' one slot (CUL-3176): held while a sheet is up or on its way out, so
+  // the reason sheet, a page sheet outside it, never presents over one (C-14). Asked exactly
+  // when the slot below draws something: a question that has gone draws nothing.
+  const slot = useSheetSlot(
+    sheet?.kind === 'add' ||
+      sheet?.kind === 'menu' ||
+      (sheet?.kind === 'question' && today.questions.some((q) => q.id === sheet.id)),
+  );
 
   if (status === 'loading') return <>{renderState('loading', today.retry)}</>;
   if (status === 'failed') return <>{renderState('failed', today.retry)}</>;
@@ -377,7 +387,7 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
       {/* One sheet at a time, each mounted only while it is up (CV-11.4). The rising sheets
           share one slot (CUL-3176): each is held through its way out, and one asked for
           while another leaves waits for it. The end-of-trial ask is a page sheet, outside. */}
-      <SheetPresence>
+      <SheetPresence onExited={slot.onExited}>
       {openQuestion ? (
         <QuestionSheet
           visible
@@ -412,7 +422,7 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
         />
       ) : null}
       </SheetPresence>
-      {!openQuestion && sheet?.kind !== 'add' && sheet?.kind !== 'menu' && today.endAsk ? (
+      {!slot.held && today.endAsk ? (
         <EndTrialReasonSheet
           petName={petName}
           copy={today.endAsk.copy}
