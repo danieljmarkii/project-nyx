@@ -1646,6 +1646,9 @@ function readWordSinks(raw: string, file?: string): { sanctioned: Sink[]; violat
     else if (arg === 'write.values' && fn === 'applyFailureWrite') sanctioned.push({ kind: 'applyFailureWrite', at: open })
     // The content-held last try (CUL-2808): buildFailureWrite's values less the key columns.
     else if (arg === 'values' && fn === 'applyFailureWrite') sanctioned.push({ kind: 'applyFailureWrite, content-held', at: open })
+    // Its second part over a quiet row (CUL-3109): the same values less the call and its words,
+    // so the status, flags and stamps, held to the content they assumed. No words.
+    else if (arg === 'rest' && fn === 'applyFailureWrite') sanctioned.push({ kind: 'applyFailureWrite, status and flags', at: open })
     // The presence write (CUL-2808): present red-flag columns (the branded type lets nothing
     // else in) and the hide's clear, and no words.
     else if (arg === '{ ...write.values, dismissed_at: null }' && fn === 'writePresentRedFlags') sanctioned.push({ kind: 'presence write', at: open })
@@ -1722,7 +1725,7 @@ Deno.test('CUL-1323 — every write of read words under supabase/functions goes 
   const raw = await Deno.readTextFile(new URL('./incident-analysis.ts', import.meta.url))
   const { sanctioned } = readWordSinks(raw)
   const kinds = new Set(sanctioned.map((s) => s.kind))
-  for (const k of ['updateAnalysisRow', 'applyAnalysisWriteBack', 'applyFailureWrite', 'applyFailureWrite, content-held', 'presence write', 'failure write', 'state literal', 'builder → apply', 'builder → update']) {
+  for (const k of ['updateAnalysisRow', 'applyAnalysisWriteBack', 'applyFailureWrite', 'applyFailureWrite, content-held', 'applyFailureWrite, status and flags', 'presence write', 'failure write', 'state literal', 'builder → apply', 'builder → update']) {
     assertStrictEquals(kinds.has(k), true, `the scan never saw a "${k}" sink`)
   }
   // Each writer still spells its clear (their values are pinned by the tests above).

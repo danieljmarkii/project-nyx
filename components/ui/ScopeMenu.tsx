@@ -1,12 +1,11 @@
 import { ComponentType, Fragment, useRef, useState } from 'react';
-import { type ScrollViewInstance, Modal, Pressable, ScrollView, StyleSheet, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native';
+import { type ScrollViewInstance, ScrollView, StyleSheet, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, ChevronDown } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { SectionLabel } from './SectionLabel';
 import { ThemedText } from './ThemedText';
-import { useSheetCap } from '../../hooks/useLayoutClass';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 // Any identity glyph the sheet can render before a label — a Lucide icon OR a
 // custom family glyph (B-745). Both take the icon kit's size/color/strokeWidth, so
@@ -113,8 +112,6 @@ export function ScopeMenu({
   options, value, onChange, sheetLabel, accessibilityPrefix, overrideLabel,
   pillLabel: pillText, pillCount, pillAccessibilityLabel, openAtSelected, pillWraps, caption, notice,
 }: Props) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
   const [open, setOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -182,115 +179,117 @@ export function ScopeMenu({
         />
       </TouchableOpacity>
 
-      <Modal visible={open} transparent animationType={sheetAnimation} onRequestClose={() => setOpen(false)}>
-        <View style={styles.backdrop}>
-          <Pressable style={styles.scrim} onPress={() => setOpen(false)} accessibilityLabel="Close" />
-          <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}>
-            <View style={styles.grabber} />
-            <SectionLabel label={sheetLabel} header style={styles.sheetLabel} />
-            {notice ? (
-              <View style={styles.notice}>
-                <ThemedText style={styles.sheetCaption}>{notice.text}</ThemedText>
-                <TouchableOpacity
-                  style={styles.noticeAction}
-                  onPress={notice.onAction}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                >
-                  <ThemedText style={styles.noticeActionLabel}>{notice.actionLabel}</ThemedText>
-                </TouchableOpacity>
-              </View>
-            ) : caption ? (
-              <ThemedText style={styles.sheetCaption}>{caption}</ThemedText>
-            ) : null}
-            {/* Longer sets (the 10-row event-type lens) can outgrow a small
-                screen; the sheet caps its height and the rows scroll INSIDE it
-                with the native indicator visible — never a hidden overflow. */}
-            <ScrollView
-              ref={scrollRef}
-              style={styles.optionScroll}
-              bounces={false}
-              {...(openAtSelected ? { onLayout: () => scrollRef.current?.flashScrollIndicators() } : {})}
+      {/* Rises on the app's motion (CUL-3176). */}
+      <RisingSheet
+        visible={open}
+        onRequestClose={() => setOpen(false)}
+        onScrimPress={() => setOpen(false)}
+        accessibilityViewIsModal={false}
+        style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+      >
+        <View style={styles.grabber} />
+        <SectionLabel label={sheetLabel} header style={styles.sheetLabel} />
+        {notice ? (
+          <View style={styles.notice}>
+            <ThemedText style={styles.sheetCaption}>{notice.text}</ThemedText>
+            <TouchableOpacity
+              style={styles.noticeAction}
+              onPress={notice.onAction}
+              activeOpacity={0.7}
+              accessibilityRole="button"
             >
-              {options.map((o, i) => {
-                const selected = overrideLabel == null && o.key === value;
-                const isLast = i === options.length - 1;
-                const Icon = o.icon;
-                const check = selected ? <Check size={18} color={colorRoles.selected.ink} strokeWidth={2.5} /> : null;
-                const label = (
-                  <ThemedText
-                    style={
-                      o.nested
-                        ? [styles.optionLabel, styles.optionLabelNested, selected && styles.optionLabelSelected]
-                        : [styles.optionLabel, selected && styles.optionLabelSelected]
-                    }
-                  >
-                    {o.label}
-                  </ThemedText>
-                );
-                // Every History v2 addition is drawn only when its field is set, so a
-                // row that sets none renders the tree it always rendered.
-                const row = (
-                  <TouchableOpacity
-                    key={o.section ? undefined : (o.key ?? 'all')}
-                    style={
-                      o.nested
-                        ? [styles.optionRow, styles.optionRowNested, isLast && styles.optionRowLast]
-                        : [styles.optionRow, isLast && styles.optionRowLast]
-                    }
-                    onPress={() => handleSelect(o.key)}
-                    activeOpacity={0.7}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    accessibilityLabel={o.accessibilityLabel ?? o.label}
-                    {...(openAtSelected && selected ? { onLayout: landOnSelected } : {})}
-                  >
-                    <View style={styles.optionMain}>
-                      {hasIcons ? (
-                        <View style={styles.optionIconSlot}>
-                          {Icon ? (
-                            <Icon
-                              size={18}
-                              color={selected ? colorRoles.selected.ink : theme.colorTextSecondary}
-                              strokeWidth={1.75}
-                            />
-                          ) : null}
-                        </View>
-                      ) : null}
-                      {o.detail ? (
-                        <View style={styles.optionText}>
-                          {label}
-                          <ThemedText style={styles.optionDetail}>{o.detail}</ThemedText>
-                        </View>
-                      ) : (
-                        label
-                      )}
-                    </View>
-                    {o.count ? (
-                      <View style={styles.optionEnd}>
-                        <ThemedText style={[styles.optionCount, selected && styles.optionCountSelected]}>
-                          {o.count}
-                        </ThemedText>
-                        {check}
-                      </View>
-                    ) : (
-                      check
-                    )}
-                  </TouchableOpacity>
-                );
-                return o.section ? (
-                  <Fragment key={o.key ?? 'all'}>
-                    <SectionLabel label={o.section} header style={styles.sectionLabel} />
-                    {row}
-                  </Fragment>
-                ) : (
-                  row
-                );
-              })}
-            </ScrollView>
+              <ThemedText style={styles.noticeActionLabel}>{notice.actionLabel}</ThemedText>
+            </TouchableOpacity>
           </View>
-        </View>
-      </Modal>
+        ) : caption ? (
+          <ThemedText style={styles.sheetCaption}>{caption}</ThemedText>
+        ) : null}
+        {/* Longer sets (the 10-row event-type lens) can outgrow a small
+            screen; the sheet caps its height and the rows scroll INSIDE it
+            with the native indicator visible — never a hidden overflow. */}
+        <ScrollView
+          ref={scrollRef}
+          style={styles.optionScroll}
+          bounces={false}
+          {...(openAtSelected ? { onLayout: () => scrollRef.current?.flashScrollIndicators() } : {})}
+        >
+          {options.map((o, i) => {
+            const selected = overrideLabel == null && o.key === value;
+            const isLast = i === options.length - 1;
+            const Icon = o.icon;
+            const check = selected ? <Check size={18} color={colorRoles.selected.ink} strokeWidth={2.5} /> : null;
+            const label = (
+              <ThemedText
+                style={
+                  o.nested
+                    ? [styles.optionLabel, styles.optionLabelNested, selected && styles.optionLabelSelected]
+                    : [styles.optionLabel, selected && styles.optionLabelSelected]
+                }
+              >
+                {o.label}
+              </ThemedText>
+            );
+            // Every History v2 addition is drawn only when its field is set, so a
+            // row that sets none renders the tree it always rendered.
+            const row = (
+              <TouchableOpacity
+                key={o.section ? undefined : (o.key ?? 'all')}
+                style={
+                  o.nested
+                    ? [styles.optionRow, styles.optionRowNested, isLast && styles.optionRowLast]
+                    : [styles.optionRow, isLast && styles.optionRowLast]
+                }
+                onPress={() => handleSelect(o.key)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                accessibilityLabel={o.accessibilityLabel ?? o.label}
+                {...(openAtSelected && selected ? { onLayout: landOnSelected } : {})}
+              >
+                <View style={styles.optionMain}>
+                  {hasIcons ? (
+                    <View style={styles.optionIconSlot}>
+                      {Icon ? (
+                        <Icon
+                          size={18}
+                          color={selected ? colorRoles.selected.ink : theme.colorTextSecondary}
+                          strokeWidth={1.75}
+                        />
+                      ) : null}
+                    </View>
+                  ) : null}
+                  {o.detail ? (
+                    <View style={styles.optionText}>
+                      {label}
+                      <ThemedText style={styles.optionDetail}>{o.detail}</ThemedText>
+                    </View>
+                  ) : (
+                    label
+                  )}
+                </View>
+                {o.count ? (
+                  <View style={styles.optionEnd}>
+                    <ThemedText style={[styles.optionCount, selected && styles.optionCountSelected]}>
+                      {o.count}
+                    </ThemedText>
+                    {check}
+                  </View>
+                ) : (
+                  check
+                )}
+              </TouchableOpacity>
+            );
+            return o.section ? (
+              <Fragment key={o.key ?? 'all'}>
+                <SectionLabel label={o.section} header style={styles.sectionLabel} />
+                {row}
+              </Fragment>
+            ) : (
+              row
+            );
+          })}
+        </ScrollView>
+      </RisingSheet>
     </>
   );
 }
@@ -332,15 +331,6 @@ const styles = StyleSheet.create({
   },
   // Sheet styles mirror PetSwitcherSheet so every bottom sheet dims and reads
   // identically (scrim, grabber, radius, safe-area padding).
-  backdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  scrim: {
-    // absoluteFill (not absoluteFillObject) — the SDK 57 idiom (#423).
-    ...StyleSheet.absoluteFill,
-    backgroundColor: theme.colorScrim,
-  },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,

@@ -18,14 +18,14 @@
 // the reading they already have`. Without it the add reads as an amnesty, and the
 // write path's whole safety property (`allowed_from` = today, never `started_at`)
 // becomes invisible to the person it protects.
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyleSheet, View } from 'react-native';
+import { useContext } from 'react';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
 import type { AddTrialFoodSheetModel } from '../../lib/trialFoodsScreen';
-import { useSheetCap } from '../../hooks/useLayoutClass';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 interface Props {
   model: AddTrialFoodSheetModel;
@@ -49,83 +49,66 @@ export function AddTrialFoodSheet({
   onConfirm,
   onCancel,
 }: Props) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
+  // The sheet stands on the bottom inset, as it did inside its SafeAreaView, which (like
+  // this read) tolerates a tree with no provider.
+  const bottomInset = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
   return (
-    <Modal
-      visible
-      transparent
-      animationType={sheetAnimation}
+    // Rises on the app's motion (CUL-3176). Its hosts unmount it to close, inside a
+    // `SheetPresence`, so its way out still plays.
+    //
+    // The scrim dismisses, matching every other sheet in the app — but not while a write
+    // is in flight, where a stray tap outside would leave the owner unsure whether the
+    // food landed.
+    <RisingSheet
       onRequestClose={saving ? undefined : onCancel}
+      onScrimPress={saving ? undefined : onCancel}
+      accessibilityViewIsModal={false}
+      style={[styles.sheet, { marginBottom: bottomInset }]}
+      testID="add-trial-food-sheet"
     >
-      {/* The scrim dismisses, matching every other sheet in the app — but not
-          while a write is in flight, where a stray tap outside would leave the
-          owner unsure whether the food landed. */}
-      <Pressable
-        style={styles.scrim}
-        onPress={saving ? undefined : onCancel}
-        accessibilityRole="button"
-        accessibilityLabel="Close"
-      />
-      <SafeAreaView edges={['bottom']} style={styles.sheetWrap}>
-        <View style={[styles.sheet, sheetCap]} testID="add-trial-food-sheet">
-          <View style={styles.grabber} />
-          <ThemedText style={styles.title}>{model.title}</ThemedText>
+      <View style={styles.grabber} />
+      <ThemedText style={styles.title}>{model.title}</ThemedText>
 
-          {model.rows.map((row) => (
-            <View key={row.label} style={styles.kvRow}>
-              <ThemedText style={styles.kvLabel}>{row.label}</ThemedText>
-              <ThemedText style={styles.kvValue}>{row.value}</ThemedText>
-            </View>
-          ))}
-
-          {/* B-628 — the legitimacy line, the last thing read before deciding. It
-              names whose call an extra is (the vet's) without a wisdom-check, and
-              is deliberately quiet: framing, not a fact. */}
-          <ThemedText style={styles.caption} testID="add-trial-food-caption">
-            {model.caption}
-          </ThemedText>
-
-          {error !== null && (
-            <ThemedText testID="add-trial-food-error" style={styles.error}>
-              {error}
-            </ThemedText>
-          )}
-
-          <PrimaryButton
-            testID="add-trial-food-confirm"
-            label={model.confirmLabel}
-            onPress={onConfirm}
-            loading={saving}
-            style={styles.confirm}
-          />
-          <PrimaryButton
-            testID="add-trial-food-cancel"
-            label={model.cancelLabel}
-            variant="secondary"
-            onPress={onCancel}
-            disabled={saving}
-            style={styles.cancel}
-          />
+      {model.rows.map((row) => (
+        <View key={row.label} style={styles.kvRow}>
+          <ThemedText style={styles.kvLabel}>{row.label}</ThemedText>
+          <ThemedText style={styles.kvValue}>{row.value}</ThemedText>
         </View>
-      </SafeAreaView>
-    </Modal>
+      ))}
+
+      {/* B-628 — the legitimacy line, the last thing read before deciding. It
+          names whose call an extra is (the vet's) without a wisdom-check, and
+          is deliberately quiet: framing, not a fact. */}
+      <ThemedText style={styles.caption} testID="add-trial-food-caption">
+        {model.caption}
+      </ThemedText>
+
+      {error !== null && (
+        <ThemedText testID="add-trial-food-error" style={styles.error}>
+          {error}
+        </ThemedText>
+      )}
+
+      <PrimaryButton
+        testID="add-trial-food-confirm"
+        label={model.confirmLabel}
+        onPress={onConfirm}
+        loading={saving}
+        style={styles.confirm}
+      />
+      <PrimaryButton
+        testID="add-trial-food-cancel"
+        label={model.cancelLabel}
+        variant="secondary"
+        onPress={onCancel}
+        disabled={saving}
+        style={styles.cancel}
+      />
+    </RisingSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  scrim: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: theme.colorScrim,
-  },
-  sheetWrap: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,

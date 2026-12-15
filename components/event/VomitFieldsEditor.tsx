@@ -8,7 +8,8 @@ import { View, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
 import { ChipGroup } from '../ui/ChipGroup';
 import { MultiChipGroup } from '../ui/MultiChipGroup';
-import { VomitEditableFields } from '../../lib/analysis';
+import type { VomitEditableFields } from '../../lib/analysis';
+import { RedFlagFloor, heldVomitRedFlags } from '../../lib/photoRedFlagHold';
 import {
   VomitFieldOption,
   COLOUR_OPTIONS,
@@ -16,20 +17,27 @@ import {
   CONSISTENCY_OPTIONS,
   BLOOD_OPTIONS,
   TRISTATE_OPTIONS,
+  heldWarningLine,
 } from './vomitFields';
 import { ThemedText } from '../ui/ThemedText';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { TextField } from '../ui/TextField';
+import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 
 interface Props {
   initial: VomitEditableFields;
+  // The positives a non-answer may not lower (the photo read's, and the row's own): a red
+  // flag there is held when the owner answers Unclear or clears the chip, and the field
+  // says so (CUL-1104).
+  redFlagFloor: RedFlagFloor<VomitEditableFields> | null;
   saving: boolean;
   onSave: (next: VomitEditableFields) => void;
   onCancel: () => void;
 }
 
-export function VomitFieldsEditor({ initial, saving, onSave, onCancel }: Props) {
+export function VomitFieldsEditor({ initial, redFlagFloor, saving, onSave, onCancel }: Props) {
   const [draft, setDraft] = useState<VomitEditableFields>(initial);
+  const held = heldVomitRedFlags(draft, redFlagFloor);
 
   const set = <K extends keyof VomitEditableFields>(key: K, value: VomitEditableFields[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
@@ -78,12 +86,14 @@ export function VomitFieldsEditor({ initial, saving, onSave, onCancel }: Props) 
         options={BLOOD_OPTIONS}
         value={draft.blood_present}
         onChange={pickOne('blood_present')}
+        note={held.includes('blood') ? heldWarningLine('blood', draft.blood_present, redFlagFloor?.values.blood_present ?? null, redFlagFloor?.source.blood ?? 'record') : null}
       />
       <EnumRow
         label="Foreign material"
         options={TRISTATE_OPTIONS}
         value={draft.foreign_material_present}
         onChange={pickOne('foreign_material_present')}
+        note={held.includes('foreign_material') ? heldWarningLine('foreign_material', draft.foreign_material_present, null, redFlagFloor?.source.foreign_material ?? 'record') : null}
       />
 
       {/* The note is only meaningful when foreign material is present. */}
@@ -125,16 +135,27 @@ function EnumRow({
   options,
   value,
   onChange,
+  note = null,
 }: {
   label: string;
   options: VomitFieldOption[];
   value: string | null;
   onChange: (next: string | null) => void;
+  // One quiet line under the chips (CUL-1104's held warning); none by default.
+  note?: string | null;
 }) {
+  useLiveRegionAnnouncement(note);
   return (
     <View style={styles.field}>
       <ThemedText style={styles.fieldLabel}>{label}</ThemedText>
       <ChipGroup options={options} value={value} onChange={onChange} accessibilityLabel={label} />
+      {/* Spoken when it appears: a VoiceOver user who taps Unclear hears why the warning
+          stays, as a sighted one reads it (C-44: the live region is Android's half). */}
+      {note ? (
+        <ThemedText style={styles.intro} accessibilityLiveRegion="polite">
+          {note}
+        </ThemedText>
+      ) : null}
     </View>
   );
 }

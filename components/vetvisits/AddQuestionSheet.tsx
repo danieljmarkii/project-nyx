@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View, type ViewInstance } from 'react-native';
+import { StyleSheet, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { TextField } from '../ui/TextField';
 import { ThemedText } from '../ui/ThemedText';
 import { QUESTION_LIST_MAX, QUESTION_MAX_LENGTH } from '../../lib/vetVisits';
-import { useSheetCap } from '../../hooks/useLayoutClass';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import type { VisitFace } from './FaceLine';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 // The one-line question sheet (CUL-903 VV-5; mock B1's "+ Add a question").
 //
@@ -122,34 +121,25 @@ export function AddQuestionPanel({ face = 'booked', existingCount, onClose, onSu
 }
 
 export function AddQuestionSheet({ visible, face, existingCount, onClose, onSubmit }: Props) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
+  // Rises on the app's motion (CUL-3176).
   return (
-    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close" />
-        <View
-          style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
-          accessibilityViewIsModal
-        >
-          <View style={styles.grabber} />
-          {/* Mounted only while open, so each open starts blank. */}
-          {visible ? (
-            <AddQuestionPanel face={face} existingCount={existingCount} onClose={onClose} onSubmit={onSubmit} />
-          ) : null}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    <RisingSheet
+      visible={visible}
+      onRequestClose={onClose}
+      onScrimPress={onClose}
+      keyboardAvoiding
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+    >
+      <View style={styles.grabber} />
+      {/* Mounted with the Modal, so each open starts blank: a Modal that is down renders
+          nothing, and the panel stays drawn through the sheet's way out. */}
+      <AddQuestionPanel face={face} existingCount={existingCount} onClose={onClose} onSubmit={onSubmit} />
+    </RisingSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: theme.colorScrim },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,

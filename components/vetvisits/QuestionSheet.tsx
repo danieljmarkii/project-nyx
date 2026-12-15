@@ -1,9 +1,8 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View, type ViewInstance } from 'react-native';
+import { StyleSheet, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
-import { useSheetCap } from '../../hooks/useLayoutClass';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import { ANSWER_MAX_LENGTH } from '../../lib/visitQuestions';
 import { questionFailureCopy } from '../../lib/visitQuestionWrites';
@@ -13,7 +12,7 @@ import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
 import type { VisitFace } from './FaceLine';
 import { ToggleRow } from './ToggleRow';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 // A question's sheet (Correct the visit §4.5, CV-04.1, CV-04.7; mock round 2 §B1).
 //
@@ -248,32 +247,28 @@ interface SheetProps extends QuestionPanelProps {
 
 /** The panel in its own `Modal`, for a page that hosts no other (Get ready, Take notes). */
 export function QuestionSheet({ visible, ...panel }: SheetProps) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   const panelRef = useRef<QuestionPanelHandle>(null);
   const close = () => panelRef.current?.requestClose();
-  if (!visible) return null;
+  // Rises on the app's motion (CUL-3176). The panel stays drawn through the way out; a
+  // Modal that is down renders nothing, so each open still mounts it fresh.
   return (
-    <Modal visible transparent animationType={sheetAnimation} onRequestClose={close}>
-      <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={styles.scrim} onPress={close} accessibilityLabel="Close" testID="question-sheet-scrim" />
-        <View
-          style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
-          accessibilityViewIsModal
-          testID="question-sheet"
-        >
-          <View style={styles.grabber} />
-          <QuestionPanel ref={panelRef} {...panel} />
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    <RisingSheet
+      visible={visible}
+      onRequestClose={close}
+      onScrimPress={close}
+      scrimTestID="question-sheet-scrim"
+      keyboardAvoiding
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+      testID="question-sheet"
+    >
+      <View style={styles.grabber} />
+      <QuestionPanel ref={panelRef} {...panel} />
+    </RisingSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: theme.colorScrim },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,

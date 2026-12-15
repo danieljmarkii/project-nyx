@@ -37,7 +37,7 @@ import {
   withUploadInFlight,
 } from './attachments';
 import { isStoolEvent } from '../constants/eventTypes';
-import { floorOnNow, insertFloorMarker, kickFloorChecks, owesFloorCheck, runOwingCheck } from './incidentFloorQueue';
+import { eventRowExists, floorOnNow, insertFloorMarker, kickFloorChecks, owesFloorCheck, runOwingCheck } from './incidentFloorQueue';
 import { previewFloorAfterWrite, type FloorAnnouncement } from './incidentFloorPreview';
 
 // A photo the owner attached in the confirm. `takenAt` is the trusted EXIF ISO (or
@@ -132,7 +132,12 @@ export async function insertSimpleEvent(
   // type, the write is the single statement it always was.
   const owesCheck = floorOnNow() && owesFloorCheck(params.eventType);
   if (owesCheck) {
-    await runOwingCheck(db, writeEvent, () => insertFloorMarker(db, eventId, params.petId));
+    await runOwingCheck(
+      db,
+      writeEvent,
+      () => insertFloorMarker(db, eventId, params.petId),
+      () => eventRowExists(db, eventId),
+    );
   } else {
     await writeEvent();
   }
@@ -148,10 +153,17 @@ export async function insertSimpleEvent(
 
   // Push immediately (events before meals — meals FK → events.id) so the event
   // reaches Supabase without waiting for the next foreground/reconnect.
-  // Fire-and-forget, mirroring app/log.tsx's non-meal tail.
-  syncPendingEvents()
-    .then(() => syncPendingMeals())
-    .catch((e) => console.error('[insertSimpleEvent] sync push failed:', e));
+  // Fire-and-forget, mirroring app/log.tsx's non-meal tail. CUL-3197 — the row is
+  // committed above, so a synchronous throw here is caught: a rejection would skip the
+  // floor preview below (the phone's own call-now line) and the owner's retry would
+  // write the episode twice.
+  try {
+    syncPendingEvents()
+      .then(() => syncPendingMeals())
+      .catch((e) => console.error('[insertSimpleEvent] sync push failed:', e));
+  } catch (e) {
+    console.error('[insertSimpleEvent] saved, but the sync push failed to start:', e);
+  }
 
   // Freshness (§2): a new symptom can change the cached insight set, so refresh
   // the AI Signal. Debounced so several logs in one sitting collapse into one

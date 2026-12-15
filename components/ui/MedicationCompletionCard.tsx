@@ -285,10 +285,10 @@ export function MedicationCompletionCard() {
     }
     // B-157 (CUL-284) — the write succeeded, so re-run the §6.4 check INDEPENDENTLY,
     // exactly as the dose detail screen does on its own adherence edit. This is what
-    // stops the note going stale: the detector fires only on a 'given' focal dose, so
-    // a downgrade to missed/refused/partial must RETIRE a note already on screen (the
-    // no-conflict result clears it), and a combo dose the owner resolves UP to 'given'
-    // can newly surface one. Re-running the shared predicate, rather than reasoning
+    // stops the note going stale: the detector fires only on a focal dose that may have
+    // gone in (CUL-572), so a downgrade to missed/refused must RETIRE a note already on
+    // screen (the no-conflict result clears it), and a combo dose the owner resolves UP
+    // to 'given' can newly surface one. Re-running the shared predicate, rather than reasoning
     // locally about which way the chip moved, keeps this surface on the one definition
     // (lib/medications.ts) — a second, screen-local rule is how the two surfaces would
     // start disagreeing about the same dose.
@@ -422,10 +422,11 @@ export function MedicationCompletionCard() {
   // absence-is-never-reassurance rule, which is exactly the rule an owner-facing
   // all-clear here would break.
   //
-  // It cannot co-render with the in-doubt reason above: inDoubt requires a null
-  // adherence and the detector requires 'given', so the two are mutually exclusive by
-  // construction. Resolving an in-doubt dose UP to 'given' can surface this note, at
-  // which point the in-doubt line is already gone.
+  // Since CUL-572 an unanswered dose counts as one that may have gone in, so an in-doubt
+  // combo can carry a conflict too, and BOTH lines show: the owner being asked "did it go
+  // in?" is the one most likely to give another, and the note says a dose went in N
+  // minutes ago. Folding the two into one line is a layout question filed on CUL-572;
+  // until it is ruled, the louder card stands.
   const doubleDoseCopy = layDouble?.conflict
     ? doubleDoseNote({
         drugName: payload.drugName,

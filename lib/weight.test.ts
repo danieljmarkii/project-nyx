@@ -219,6 +219,22 @@ describe('insertWeightCheck', () => {
   });
 });
 
+// CUL-3197 — the reading is committed before the sync kick, so a synchronous throw there
+// is logged and the write resolves: a rejection reads to the log screen as "nothing
+// saved", and the owner's retry would write the reading twice.
+describe('insertWeightCheck — the tail after the commit never rejects (CUL-3197)', () => {
+  it('a sync push that throws synchronously: the reading still resolves with its row', async () => {
+    const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockSyncPendingEvents.mockImplementationOnce(() => { throw new Error('drain'); });
+    const res = await insertWeightCheck({
+      petId: 'pet-1', weightKg: 4.54, occurredAt: new Date('2026-06-26T08:00:00.000Z'), occurredAtSource: 'now',
+    });
+    expect(res.eventId).toEqual(expect.any(String));
+    expect(mockRunAsync.mock.calls.some((c) => /INSERT INTO weight_checks/.test(String(c[0])))).toBe(true);
+    err.mockRestore();
+  });
+});
+
 describe('getLatestWeightKg', () => {
   it('returns the most-recent reading in kg, or null when none', async () => {
     mockGetFirstAsync.mockResolvedValueOnce({ weight_kg: 4.31 });

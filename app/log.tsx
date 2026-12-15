@@ -743,9 +743,9 @@ export default function LogModal() {
       // patching, so it can't race ahead of the 450ms above and drop the note.
       //
       // Passing the adherence we just WROTE, not a re-read: a not-finished-vehicle combo
-      // is UNCONFIRMED (null) here, and the detector correctly declines to call an
-      // unconfirmed dose a repeat. If the owner then resolves it to 'given' on the card,
-      // the card's own recompute is what surfaces the note.
+      // is UNCONFIRMED (null) here. Since CUL-572 an unconfirmed dose counts as one that
+      // may have gone in, so a conflict can come back for it and the card shows the note
+      // beside its in-doubt question.
       void applyLogTimeDoubleDoseCheck({
         eventId: result.eventId,
         petId: writePetId,
@@ -832,23 +832,30 @@ export default function LogModal() {
       return false;
     }
 
+    // CUL-3197 — the reading is ON DISK from here down; each presentation step runs in
+    // its own try so no throw can release the submit guard and let a second tap write a
+    // second reading (which would also re-point pets.weight_kg). See handleConfirm.
     // Optimistic timeline insert. The weight value rides along so a future History/
     // Today renderer (PR 4) can show it without a re-query; today the row renders as
     // a plain "Weight" entry like any other event.
-    prependEvent({
-      id: result.eventId,
-      pet_id: pet.id,
-      event_type: 'weight_check',
-      occurred_at: result.occurredAtIso,
-      occurred_at_confidence: 'witnessed',
-      severity: null,
-      notes: notes.trim() || null,
-      source: 'manual',
-      deleted_at: null,
-      created_at: result.now,
-      updated_at: result.now,
-      weight_kg: weightKg,
-    });
+    try {
+      prependEvent({
+        id: result.eventId,
+        pet_id: pet.id,
+        event_type: 'weight_check',
+        occurred_at: result.occurredAtIso,
+        occurred_at_confidence: 'witnessed',
+        severity: null,
+        notes: notes.trim() || null,
+        source: 'manual',
+        deleted_at: null,
+        created_at: result.now,
+        updated_at: result.now,
+        weight_kg: weightKg,
+      });
+    } catch (e) {
+      console.error('[log] weight saved, but its optimistic row failed:', e);
+    }
 
     // Keep the pets.weight_kg snapshot pointed at the LATEST reading (by
     // occurred_at, not insertion order — a back-dated entry must not overwrite a
@@ -883,25 +890,33 @@ export default function LogModal() {
     // white takeover never echoed the number back at all — the one path where the
     // owner had typed something and the confirmation showed no trace of it, which
     // is the one place a fat-fingered entry could have been caught.
-    router.back();
-    showNamedMoment(
-      {
-        tone: 'calm',
-        eventId: result.eventId,
-        petId: pet.id,
-        occurredAt: result.occurredAtIso,
-        record: { kind: 'weight', weightKg },
-        // CUL-641 — what this write displaced, so Undo restores it rather than
-        // leaving a mis-typed 124 lbs as the profile weight and the next
-        // weigh-in's pre-fill. Always passed (never conditionally), so the
-        // key's PRESENCE means "the log site knew" and its value may be null.
-        previousSnapshotKg: displacedSnapshotKg,
-        // CUL-2197 — the note this form wrote is not recreatable, so Undo confirms and
-        // names it (C-21), as every other door to this record does.
-        hasNote: !!notes.trim(),
-      },
-      { delayMs: 300 },
-    );
+    try {
+      router.back();
+    } catch (e) {
+      console.error('[log] weight saved, but leaving the log failed:', e);
+    }
+    try {
+      showNamedMoment(
+        {
+          tone: 'calm',
+          eventId: result.eventId,
+          petId: pet.id,
+          occurredAt: result.occurredAtIso,
+          record: { kind: 'weight', weightKg },
+          // CUL-641 — what this write displaced, so Undo restores it rather than
+          // leaving a mis-typed 124 lbs as the profile weight and the next
+          // weigh-in's pre-fill. Always passed (never conditionally), so the
+          // key's PRESENCE means "the log site knew" and its value may be null.
+          previousSnapshotKg: displacedSnapshotKg,
+          // CUL-2197 — the note this form wrote is not recreatable, so Undo confirms and
+          // names it (C-21), as every other door to this record does.
+          hasNote: !!notes.trim(),
+        },
+        { delayMs: 300 },
+      );
+    } catch (e) {
+      console.error('[log] weight saved, but its named card failed:', e);
+    }
     return true;
   }
 
@@ -983,30 +998,40 @@ export default function LogModal() {
       Alert.alert("Couldn't save that", 'Something went wrong. Please try again.');
       return null;
     }
+    // CUL-3197 — the event is ON DISK from here down. Every step below is presentation
+    // (the optimistic row, the leave, the named card) and each runs in its own try: a
+    // throw that escaped would reach useSubmitGuard as an uncommitted write, release it,
+    // and the next tap would write the same episode a second time, double-counted in
+    // every count, the engine and the vet report. A broken card is cosmetic and History
+    // reads ground truth; a duplicate is not. The CUL-3177 pattern (SimpleEventConfirm).
     // For a meal, tf.confidence is guaranteed 'witnessed' (handlePickFood always
     // passes that override) — matching what insertMeal wrote to the DB row.
-    prependEvent({
-      id: eventId,
-      pet_id: pet.id,
-      event_type: selectedType!,
-      occurred_at: effectiveOccurredAt.toISOString(),
-      occurred_at_confidence: tf.confidence,
-      occurred_at_earliest: tf.earliest ? tf.earliest.toISOString() : null,
-      occurred_at_latest: tf.latest ? tf.latest.toISOString() : null,
-      severity: null,
-      notes: notes.trim() || null,
-      source: 'manual',
-      deleted_at: null,
-      created_at: now,
-      updated_at: now,
-      // A mix names no food on its row (T2); the bowl is read back from its components.
-      food_item_id: override?.components ? null : foodId,
-      food_brand: override?.components ? null : foodBrand,
-      food_product_name: override?.components ? null : foodProduct,
-      food_format: override?.components ? null : foodFormat,
-      food_type: override?.foodType ?? null,
-      quantity: foodId ? 'unknown' : null,
-    });
+    try {
+      prependEvent({
+        id: eventId,
+        pet_id: pet.id,
+        event_type: selectedType!,
+        occurred_at: effectiveOccurredAt.toISOString(),
+        occurred_at_confidence: tf.confidence,
+        occurred_at_earliest: tf.earliest ? tf.earliest.toISOString() : null,
+        occurred_at_latest: tf.latest ? tf.latest.toISOString() : null,
+        severity: null,
+        notes: notes.trim() || null,
+        source: 'manual',
+        deleted_at: null,
+        created_at: now,
+        updated_at: now,
+        // A mix names no food on its row (T2); the bowl is read back from its components.
+        food_item_id: override?.components ? null : foodId,
+        food_brand: override?.components ? null : foodBrand,
+        food_product_name: override?.components ? null : foodProduct,
+        food_format: override?.components ? null : foodFormat,
+        food_type: override?.foodType ?? null,
+        quantity: foodId ? 'unknown' : null,
+      });
+    } catch (e) {
+      console.error('[log] event saved, but its optimistic row failed:', e);
+    }
 
     // The photo attachment + its per-incident AI read now live in
     // insertSimpleEvent (non-meal path). Meals never carry a photo — the food step
@@ -1044,10 +1069,14 @@ export default function LogModal() {
     // phone's floor puts at call now goes to its record too, the same REPLACE. Call today
     // stays on router.back(), said on the named card.
     const photolessCallNow = !!floor && floor.self && floor.tier === 'call_now';
-    if (!isMeal && ((attachmentUri && hasPerIncidentRead(selectedType)) || photolessCallNow)) {
-      router.replace(`/event/${eventId}`);
-    } else {
-      router.back();
+    try {
+      if (!isMeal && ((attachmentUri && hasPerIncidentRead(selectedType)) || photolessCallNow)) {
+        router.replace(`/event/${eventId}`);
+      } else {
+        router.back();
+      }
+    } catch (e) {
+      console.error('[log] event saved, but leaving the log failed:', e);
     }
     // Non-meal events land the named card here; the sync push + Signal regen
     // that used to live here now belong to insertSimpleEvent (so the in-sheet
@@ -1056,7 +1085,6 @@ export default function LogModal() {
       // Tone-aware: a symptom, or an unclassified Other (CUL-1632), gets a calm confirm
       // (never a festive gold beat over a worrying event); routine logs get the warm-gold
       // celebrate moment. commitToneOf is the one rule the log sheet asks too.
-      const tone = commitToneOf(selectedType);
       // CUL-606 — the card is handed the RECORD, not a sentence, and derives what
       // it says from the SAME confidence fields the row was just written with
       // (tf.*, above). So a "found it" vomit's card reads "found by 5:33 PM",
@@ -1064,36 +1092,41 @@ export default function LogModal() {
       // bound nor flatten the window to a point it never held.
       // delayMs clears the dismissing modal so the card isn't briefly occluded
       // on iOS (same reason the meal card's reveal is deferred).
-      showNamedMoment(
-        {
-          tone,
-          eventId,
-          petId: pet.id,
-          occurredAt: effectiveOccurredAt.toISOString(),
-          record: {
-            kind: 'event',
-            typeLabel: EVENT_TYPES[selectedType!].label,
-            confidence: tf.confidence,
-            earliest: tf.earliest ? tf.earliest.toISOString() : null,
-            latest: tf.latest ? tf.latest.toISOString() : null,
+      try {
+        const tone = commitToneOf(selectedType);
+        showNamedMoment(
+          {
+            tone,
+            eventId,
+            petId: pet.id,
+            occurredAt: effectiveOccurredAt.toISOString(),
+            record: {
+              kind: 'event',
+              typeLabel: EVENT_TYPES[selectedType!].label,
+              confidence: tf.confidence,
+              earliest: tf.earliest ? tf.earliest.toISOString() : null,
+              latest: tf.latest ? tf.latest.toISOString() : null,
+            },
+            // CUL-645 — this is the ONLY log path in the app where a photo and an
+            // Undo coexist, so it is the only one that passes this. The card gates
+            // its Undo behind a confirm when it is true: the event is re-loggable
+            // from what the owner still knows, but the photo is of the thing itself
+            // and cannot be taken again. Same line the discard guard draws one step
+            // earlier in this very flow — guard what cannot be recreated.
+            hasAttachment: !!attachmentUri,
+            // CUL-2197 — the note's sibling: for an Other it is the whole record. Without
+            // it a note-only log's Undo stayed one tap and took the sentence with it.
+            hasNote: !!notes.trim(),
+            floorLine: floor,
+            // CUL-1835, frame D0: only for a photo whose read the record would ask about.
+            offerRead:
+              !!attachmentUri && hasPerIncidentRead(selectedType) && !!user?.id && cachedAiConsent(user.id) === null,
           },
-          // CUL-645 — this is the ONLY log path in the app where a photo and an
-          // Undo coexist, so it is the only one that passes this. The card gates
-          // its Undo behind a confirm when it is true: the event is re-loggable
-          // from what the owner still knows, but the photo is of the thing itself
-          // and cannot be taken again. Same line the discard guard draws one step
-          // earlier in this very flow — guard what cannot be recreated.
-          hasAttachment: !!attachmentUri,
-          // CUL-2197 — the note's sibling: for an Other it is the whole record. Without
-          // it a note-only log's Undo stayed one tap and took the sentence with it.
-          hasNote: !!notes.trim(),
-          floorLine: floor,
-          // CUL-1835, frame D0: only for a photo whose read the record would ask about.
-          offerRead:
-            !!attachmentUri && hasPerIncidentRead(selectedType) && !!user?.id && cachedAiConsent(user.id) === null,
-        },
-        { delayMs: 300 },
-      );
+          { delayMs: 300 },
+        );
+      } catch (e) {
+        console.error('[log] event saved, but its named card failed:', e);
+      }
     }
     // petId is the pet the event was actually written for (read at write time) —
     // the meal card carries it so its "+ gave a med with this" combo can bind the

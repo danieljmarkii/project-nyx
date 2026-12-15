@@ -32,6 +32,7 @@ import {
 import { buildAddTrialFoodSheet, ADD_TRIAL_FOOD_ERROR } from '../../lib/trialFoodsScreen';
 import { addTrialFood, foodLabel } from '../../lib/dietTrialSetup';
 import { trialScreenHref } from '../../lib/trialRoute';
+import { SheetPresence } from '../motion/RisingSheet';
 
 const ADD_LINE = 'Add to the trial list';
 
@@ -183,6 +184,8 @@ export function TrialHeadsUpLine({ eventId, petId, petName, mealFoodIds, reveal,
           <ThemedText style={styles.doorText}>+ {ADD_LINE}</ThemedText>
         </TouchableOpacity>
       ) : null}
+      {/* Held through its way out (CUL-3176). */}
+      <SheetPresence>
       {adding && addable && flag.kind === 'off_trial_list' && food ? (
         <AddTrialFoodSheet
           model={buildAddTrialFoodSheet(
@@ -205,6 +208,7 @@ export function TrialHeadsUpLine({ eventId, petId, petName, mealFoodIds, reveal,
           }}
         />
       ) : null}
+      </SheetPresence>
     </View>
   );
 }

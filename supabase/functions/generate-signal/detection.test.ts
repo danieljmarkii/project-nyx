@@ -66,6 +66,7 @@ import {
   type HumanFoodProvenance,
 } from './detection.ts'
 import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposition.ts'
+import { templateChronicity } from './phrasing.ts'
 
 // ── Fixture helpers ───────────────────────────────────────────────────────────
 
@@ -2778,6 +2779,182 @@ Deno.test('detectChronicity — B-188: a two-cluster barbell stays SILENT across
       `barbell must stay silent at calendar phase +${phase}d (activeWeeks 2 < 3)`,
     )
   }
+})
+
+// ── CUL-1799: the sentence's week count is the reader's, never the floor's packing ─────────
+//
+// `activeWeeks` (greedy ≥7-day packing, B-188) gates the floor; `episodeWeeks` (distinct 7-day
+// blocks back from the newest onset) is what "N of the last 8 weeks" prints. A steady every-5-
+// or-6-day course is the shape the greedy count understates: each onset under 7 days after the
+// last counted one is folded in, so the card read softer than the weeks a reader counts.
+
+/** A course with an onset every `step` days from today back through the 56-day lookback. */
+const everyNDays = (step: number): SymptomEvent[] => {
+  const out: SymptomEvent[] = []
+  for (let d = 0; d < 56; d += step) out.push(vomitAgo(d))
+  return out
+}
+
+Deno.test('CUL-1799 — every 6 days: the sentence counts 8 of 8 weeks where the floor packs 5', () => {
+  // Onsets 0,6,…,54 days ago. Blocks back from the newest: 0,0,1,2,3,4,5,6,6,7 → all 8.
+  // Greedy anchors: 54,42,30,18,6 → 5 (each skips the onset 6 days later).
+  const [f] = detectChronicity(input({ symptomEvents: everyNDays(6) }))
+  assert.ok(f, 'the course is chronic')
+  assert.equal(f.activeWeeks, 5, 'the floor keeps its own measure, unchanged')
+  assert.equal(f.episodeWeeks, 8, 'the reader counts an episode in every one of the 8 weeks')
+  const t = templateChronicity(f, 'Nyx')
+  assert.match(t, /across 8 of the last 8 weeks/, t)
+  assert.doesNotMatch(t, /across 5 of the last/, 'never the greedy packing on the card')
+})
+
+Deno.test('CUL-1799 — every 5 days: the sentence counts 8 of 8 weeks where the floor packs 6', () => {
+  const [f] = detectChronicity(input({ symptomEvents: everyNDays(5) }))
+  assert.ok(f)
+  assert.equal(f.activeWeeks, 6)
+  assert.equal(f.episodeWeeks, 8)
+  assert.match(templateChronicity(f, 'Nyx'), /across 8 of the last 8 weeks/)
+})
+
+Deno.test('CUL-1799 — a quiet week stays quiet: the block count never invents a week', () => {
+  // Nyx's measured shape (blocks back: 0:1, 1:none, 2:4, 3:2, 4:3, 5:1, 6:1, 7:1) → 7 of 8.
+  const days = [0, 14, 16, 18, 20, 22, 25, 28, 30, 33, 37, 44, 51]
+  const [f] = detectChronicity(input({ symptomEvents: days.map((d) => vomitAgo(d)) }))
+  assert.ok(f)
+  assert.equal(f.episodeWeeks, 7, 'the empty block 1 is not counted')
+  assert.match(templateChronicity(f, 'Nyx'), /across 7 of the last 8 weeks/)
+})
+
+Deno.test('CUL-1799 — every 6 days, newest a few days old: never below the 8 bars that end today', () => {
+  // The adversarial pass's counterexample: onsets 3, 9, …, 51 days ago. Blocks back from the
+  // newest onset split the bars' weeks and read 7; the bars (blocks back from today) hold 8.
+  const symptomEvents: SymptomEvent[] = []
+  for (let d = 3; d < 56; d += 6) symptomEvents.push(vomitAgo(d))
+  const [f] = detectChronicity(input({ symptomEvents }))
+  assert.ok(f)
+  assert.equal(f.episodeWeeks, 8)
+  assert.match(templateChronicity(f, 'Nyx'), /across 8 of the last 8 weeks/)
+})
+
+Deno.test('CUL-1799 — across calendar phases the count never falls below the phase-stable grid, and the floor never moves', () => {
+  // Fixed absolute onsets (every 6 days, 1–49 days before the base), `now` slid across 7 days.
+  const onsets = [1, 7, 13, 19, 25, 31, 37, 43, 49].map((d) => {
+    const x = new Date(NOW_MS - d * DAY_MS)
+    x.setUTCHours(11, 0, 0, 0)
+    return symptom('vomit', x.toISOString())
+  })
+  const floors = new Set<number>()
+  for (let phase = 0; phase < 7; phase++) {
+    const now = new Date(NOW_MS + phase * DAY_MS).toISOString()
+    const [f] = detectChronicity(input({ symptomEvents: onsets, now }))
+    assert.ok(f, `fires at phase +${phase}d`)
+    floors.add(f.activeWeeks)
+    // The newest-onset grid holds these onsets in 7 blocks on every phase; the today grid may add one.
+    assert.ok((f.episodeWeeks as number) >= 7, `phase +${phase}d printed ${f.episodeWeeks}`)
+  }
+  assert.equal(floors.size, 1, 'the floor\'s measure is phase-stable')
+})
+
+Deno.test('CUL-1799 — an onset exactly a lookback old lands in the eighth week, never a ninth', () => {
+  // Onsets 1 day ago and exactly 7, 14, …, 56 days ago (the window's inclusive edge). The today
+  // grid must read 8 blocks, not 9: "9 of the last 8 weeks" is a sentence that cannot be true.
+  const symptomEvents = [1, 7, 14, 21, 28, 35, 42, 49, 56].map((d) =>
+    symptom('vomit', new Date(NOW_MS - d * DAY_MS).toISOString()),
+  )
+  const [f] = detectChronicity(input({ symptomEvents }))
+  assert.ok(f)
+  assert.equal(f.episodeWeeks, 8)
+  assert.match(templateChronicity(f, 'Nyx'), /across 8 of the last 8 weeks/)
+})
+
+Deno.test('CUL-1799 — weekly at 6pm with the newest this morning: 8 calendar bars print 8, not 7', () => {
+  // Adversarial pass 2's counterexample (now 05-30 12:00Z): onsets 05-30 08:00, then every 7
+  // days back at 18:00. 05-23 18:00 is 6.75 days back, so both instant grids fold it in with this
+  // morning's onset, but the bars are whole days (May 24–30, May 17–23, …): one onset per bar.
+  const at = (iso: string): SymptomEvent => symptom('vomit', iso)
+  const symptomEvents = [
+    at('2026-05-30T08:00:00.000Z'),
+    ...['05-23', '05-16', '05-09', '05-02', '04-25', '04-18', '04-11'].map((d) => at(`2026-${d}T18:00:00.000Z`)),
+  ]
+  const [utc] = detectChronicity(input({ symptomEvents }))
+  assert.ok(utc)
+  assert.equal(utc.episodeWeeks, 8, 'no valid zone: UTC calendar days')
+  assert.match(templateChronicity(utc, 'Nyx'), /across 8 of the last 8 weeks/)
+})
+
+Deno.test('CUL-1799 — the calendar bars are the owner\'s days: weekly at 10pm New York reads 8, where UTC days read 7', () => {
+  // New York (UTC−4 in May), now 05-30 08:00 local. Onsets this morning (06:00 local) and every
+  // 7 days back at 22:00 local, which is 02:00Z the NEXT UTC day. On the owner's days that is one
+  // onset per bar (8); on UTC days 05-24 02:00Z shares a bar with this morning (7). Every other grid
+  // merges it too (6.3 days from the newest, 6.4 from now), so only the owner's calendar says 8.
+  const at = (iso: string): SymptomEvent => symptom('vomit', iso)
+  const symptomEvents = [
+    at('2026-05-30T10:00:00.000Z'),
+    ...['05-24', '05-17', '05-10', '05-03', '04-26', '04-19', '04-12'].map((d) => at(`2026-${d}T02:00:00.000Z`)),
+  ]
+  const [ny] = detectChronicity(input({ symptomEvents, timezone: 'America/New_York' }))
+  assert.ok(ny)
+  assert.equal(ny.episodeWeeks, 8)
+  assert.match(templateChronicity(ny, 'Nyx'), /across 8 of the last 8 weeks/)
+  const [utc] = detectChronicity(input({ symptomEvents }))
+  assert.equal(utc.episodeWeeks, 7, 'without the zone the same rows read on UTC days')
+})
+
+Deno.test('CUL-1799 — property: the sentence never prints fewer weeks than the floor counts, nor more than the lookback', () => {
+  // Seeded random courses; every one that fires must satisfy activeWeeks ≤ episodeWeeks ≤ 8.
+  // mulberry32: 32-bit integer math throughout, so the sequence is exact on every engine.
+  let seed = 1799
+  const rand = (): number => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const mealEvents: MealEvent[] = []
+  for (let d = 0; d < 56; d++) mealEvents.push(mealAgo(d))
+  let fired = 0
+  let higher = 0
+  let dataGridWins = 0
+  for (let trial = 0; trial < 3000; trial++) {
+    const n = 4 + Math.floor(rand() * 20)
+    // Distinct days (one onset each, ≥ the 3h re-log collapse apart at any hour), so every raw
+    // event is an episode and the reference grids below can read the events directly.
+    const days = new Set<number>()
+    for (let i = 0; i < n; i++) days.add(Math.floor(rand() * 56))
+    const hour = Math.floor(rand() * 24)
+    const symptomEvents = [...days].map((d) => vomitAgo(d, hour, Math.floor(rand() * 60)))
+    for (const f of detectChronicity(input({ symptomEvents, mealEvents }))) {
+      fired++
+      const w = f.episodeWeeks as number
+      assert.ok(Number.isInteger(w), 'always set by the detector')
+      assert.ok(w >= f.activeWeeks, `episodeWeeks ${w} < activeWeeks ${f.activeWeeks}`)
+      assert.ok(w <= Math.ceil(f.windowDays / 7), `episodeWeeks ${w} past the lookback`)
+      // Never below the reader's grid either: distinct 7-day blocks back from now holding an episode.
+      const onsetDays = symptomEvents.map((e) => (NOW_MS - Date.parse(e.occurredAt)) / DAY_MS)
+      const bars = new Set(onsetDays.filter((d) => d > 0 && d <= 56).map((d) => Math.ceil(d / 7) - 1)).size // today grid
+      assert.ok(w >= bars, `episodeWeeks ${w} < ${bars} bars holding an episode`)
+      // …nor below the phase-stable grid (blocks back from the newest onset).
+      const inWindow = onsetDays.filter((d) => d > 0 && d <= 56)
+      const newest = Math.min(...inWindow)
+      const stable = new Set(inWindow.map((d) => Math.floor((d - newest) / 7))).size
+      assert.ok(w >= stable, `episodeWeeks ${w} < ${stable} phase-stable blocks`)
+      if (stable > bars) dataGridWins++
+      // …nor below the calendar bars (no zone given: UTC days ending on today's UTC day).
+      const today = Math.floor(NOW_MS / DAY_MS)
+      const cal = new Set(
+        symptomEvents
+          .map((e) => Date.parse(e.occurredAt))
+          .filter((ms) => ms < NOW_MS && ms >= NOW_MS - 56 * DAY_MS)
+          .map((ms) => today - Math.floor(ms / DAY_MS))
+          .filter((d) => d >= 0 && d < 56)
+          .map((d) => Math.floor(d / 7)),
+      ).size
+      assert.ok(w >= cal, `episodeWeeks ${w} < ${cal} calendar bars`)
+      if (w > f.activeWeeks) higher++
+    }
+  }
+  assert.ok(fired > 500, `enough courses fire to mean something (${fired})`)
+  assert.ok(higher > 0, 'the fixture space reaches the case the fix is for')
+  assert.ok(dataGridWins > 0, 'and the case where the newest-onset grid holds more than the bars')
 })
 
 // ── Detector ⑤: postprandial timing (B-078 — descriptive lane Phase 1) ───────

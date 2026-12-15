@@ -1,9 +1,8 @@
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
-import { useSheetCap } from '../../hooks/useLayoutClass';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 interface Props {
   visible: boolean;
@@ -21,36 +20,26 @@ interface Props {
 // caller — a third hand-rolled copy is where the scrim opacity and the grabber
 // width start drifting apart between sheets of the same feature.
 export function SheetShell({ visible, onClose, title, subtitle, children }: Props) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
+  // Rises on the app's motion (CUL-3176); the scrim and the cap are RisingSheet's.
   return (
-    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close" />
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}>
-          <View style={styles.grabber} />
-          <ThemedText style={styles.title}>{title}</ThemedText>
-          {subtitle ? <ThemedText style={styles.subtitle}>{subtitle}</ThemedText> : null}
-          {children}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+    <RisingSheet
+      visible={visible}
+      onRequestClose={onClose}
+      onScrimPress={onClose}
+      keyboardAvoiding
+      accessibilityViewIsModal={false}
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+    >
+      <View style={styles.grabber} />
+      <ThemedText style={styles.title}>{title}</ThemedText>
+      {subtitle ? <ThemedText style={styles.subtitle}>{subtitle}</ThemedText> : null}
+      {children}
+    </RisingSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  scrim: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: theme.colorScrim,
-  },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,

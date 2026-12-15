@@ -808,6 +808,33 @@ Deno.test('templateChronicity — the council case names duration, recurrence, c
   assert.ok(validatePhrasing(t, chronicity()), 'own template passes validation')
 })
 
+Deno.test('CUL-1799 templateChronicity — prints the block week count, never the floor\'s greedy packing', () => {
+  // Greedy 5, blocks 7: the card says 7 (Nyx's vomiting, measured), on both arms.
+  const f = chronicity({ activeWeeks: 5, episodeWeeks: 7 })
+  const t = templateChronicity(f, 'Nyx')
+  assert.match(t, /across 7 of the last 8 weeks/, t)
+  assert.doesNotMatch(t, /across 5 of/)
+  assert.ok(validatePhrasing(t, f))
+  const floor = templateChronicity({ ...f, countIsFloor: true }, 'Nyx')
+  assert.match(floor, /across at least 7 of the last 8 weeks/, floor)
+  // The worst case for length is unchanged: both counts are one digit (≤ 8).
+  const worst = templateChronicity(
+    chronicity({
+      symptomType: 'cough', episodeCount: 137, activeWeeks: 6, episodeWeeks: 8, tier: 'standard',
+      firstOnsetIso: '2026-09-15T08:00:00.000Z', coughVomitAdjacent: true,
+    }),
+    'Bartholomew',
+  )
+  assert.ok(worst.length <= 320, `${worst.length} chars: ${worst}`)
+  // The model payload carries the same number the template prints.
+  assert.equal(phrasingPayload(f, 'Nyx').active_weeks, 7)
+})
+
+Deno.test('CUL-1799 templateChronicity — a payload cached before the field prints the number it always did', () => {
+  const t = templateChronicity(chronicity({ activeWeeks: 6 }), 'Nyx')
+  assert.match(t, /across 6 of the last 8 weeks/)
+})
+
 Deno.test('templateChronicity — standard tier uses the gentler "a word with your vet" ask', () => {
   const t = templateChronicity(chronicity({ tier: 'standard', activeWeeks: 3, episodeCount: 6 }), 'Nyx')
   assert.ok(/word with your vet/i.test(t), 'standard register, still routes to the vet')

@@ -731,3 +731,105 @@ Deno.test('CUL-3119 adversarial pass 2 (QUIET) — no trial, a short events pull
   assert.match(appendixC(html), /Unknown exposure: at least 1 mixed bowl held a food missing from the record/)
   assert.match(headlineOf(html), /At least 1 mixed bowl on Jun 20, 2026/)
 })
+
+// ── CUL-3169: appendices B and E never describe a bowl missing a food by its visible foods ───
+// The bowl's other food is unrecorded, so its share of the bowl and its proteins are unknown: E
+// prints no normalised share and counts the bowl, B names the missing food with its protein
+// unknown. One completeness source, `bowl.status` (#1745's).
+
+/** Appendix E's meal-log row for a mix whose Food cell starts with `label`: its cells, plain. */
+function mealRowOf(html: string, label: string): { food: string; protein: string } | null {
+  const at = html.indexOf('Appendix E — Meals')
+  assert.ok(at >= 0, 'the report prints appendix E')
+  for (const m of html.slice(at).matchAll(/<tr>(.*?)<\/tr>/gs)) {
+    const cells = [...m[1].matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((c) => plain(c[1]).trim())
+    if (cells.length >= 5 && cells[0].startsWith(label)) return { food: cells[0], protein: cells[1] }
+  }
+  return null
+}
+
+/** Appendix B's "Proteins in the diet" row whose food starts with `label`, plain. */
+function dietProteinRowOf(html: string, label: string): string | null {
+  for (const m of html.matchAll(/<div class="ptrow">(.*?)<\/div>/gs)) {
+    const row = plain(m[1]).trim()
+    if (row.startsWith(label)) return row
+  }
+  return null
+}
+
+const HP_BOWL = 'Royal Canin Hydrolyzed HP + another food, mixed (record incomplete)'
+
+Deno.test('CUL-3169 — trial diet plus a missing food: appendix E prints no share and counts 1 bowl; B names the unknown', () => {
+  const snap = assembleReport(trialInput([...dailyTrial(), trialDietOnlyBowl()]))
+  const html = renderReport(snap)
+  const row = mealRowOf(html, HP_BOWL)
+  assert.ok(row, 'appendix E lists the bowl')
+  assert.ok(!/~100%|on its own/.test(row!.food), `no normalised share: ${row!.food}`)
+  assert.match(row!.food, /Royal Canin Hydrolyzed HP share not known/)
+  assert.match(row!.food, /· 1 bowl held a food missing from the record, so what it carried is unknown$/)
+  assert.ok(!row!.food.includes('some bowls'), 'never "some bowls" over one bowl')
+  assert.match(row!.protein, /^Soy · .*another food missing from the record, its protein unknown$/)
+  const b = dietProteinRowOf(html, HP_BOWL)
+  assert.ok(b, 'appendix B lists the bowl')
+  assert.match(b!, /Soy .*· .*another food missing from the record, its protein unknown$/)
+})
+
+Deno.test('CUL-3169 — read foods in a bowl missing a food are never "list not captured"; two bowls count 2', () => {
+  const read = (date: string) =>
+    mixMeal(date, [{ ...part(CHICKEN, 0.5), ...READ }], { time: '18:00:00', status: 'incomplete' })
+  const html = renderReport(assembleReport(trialInput([...dailyTrial(), read('2026-06-20'), read('2026-06-22')])))
+  const label = 'Fancy Chicken Pâté + another food, mixed (record incomplete)'
+  const row = mealRowOf(html, label)
+  assert.ok(row, 'appendix E lists the bowl')
+  assert.match(row!.food, /· 2 bowls held a food missing from the record, so what they carried is unknown$/)
+  assert.match(row!.protein, /^Chicken\*? · another food missing from the record, its protein unknown$/)
+  const b = dietProteinRowOf(html, label)
+  assert.ok(b && !b.includes('not captured'), `a read food is never "not captured": ${b}`)
+  assert.match(b!, /Chicken.* · another food missing from the record, its protein unknown$/)
+})
+
+Deno.test('CUL-3169 — the same foods with the record whole: a share, no missing-food words', () => {
+  const html = renderReport(assembleReport(trialInput([
+    ...dailyTrial(),
+    mixMeal('2026-06-20', [part(HP, 0.75), part(CHICKEN, 0.25)], { time: '18:00:00' }),
+  ])))
+  const row = mealRowOf(html, 'Royal Canin Hydrolyzed HP + Fancy Chicken Pâté, mixed')
+  assert.ok(row)
+  assert.match(row!.food, /Royal Canin Hydrolyzed HP about ¾ · Fancy Chicken Pâté about ¼/)
+  assert.ok(!/missing from the record|share not known/.test(row!.food + row!.protein))
+})
+
+Deno.test('CUL-3169 — a whole bowl and the same foods with one missing are two rows, each with its own shares', () => {
+  const whole = mixMeal('2026-06-20', [part(HP, 0.75), part(CHICKEN, 0.25)], { time: '18:00:00' })
+  // The owner later lost a third food from the record: the visible shares renormalise.
+  const missing = mixMeal('2026-06-22', [part(HP, 0.75), part(CHICKEN, 0.25)], { time: '18:00:00', status: 'incomplete' })
+  const html = renderReport(assembleReport(trialInput([...dailyTrial(), whole, missing])))
+  const w = mealRowOf(html, 'Royal Canin Hydrolyzed HP + Fancy Chicken Pâté, mixed')
+  const m = mealRowOf(html, 'Royal Canin Hydrolyzed HP + Fancy Chicken Pâté + another food')
+  assert.ok(w && m, 'two rows')
+  assert.match(w!.food, /about ¾/)
+  assert.ok(!m!.food.includes('about'), `the incomplete row prints no share: ${m!.food}`)
+  assert.match(m!.food, /· 1 bowl held a food missing/)
+})
+
+Deno.test('CUL-3169 (along the way) — a measured amount prints as text, never as escaped markup', () => {
+  const amt = (f: Food, g: number): ReportMealComponent => ({ ...part(f, 0.5), shareSource: 'amounts', amountValue: g, amountUnit: 'g' })
+  const html = renderReport(assembleReport(trialInput([
+    ...dailyTrial(),
+    mixMeal('2026-06-20', [amt(HP, 50), amt(CHICKEN, 50)], { time: '18:00:00', status: 'incomplete' }),
+  ])))
+  const row = mealRowOf(html, 'Royal Canin Hydrolyzed HP + Fancy Chicken Pâté + another food')
+  assert.ok(row)
+  assert.match(row!.food, /Royal Canin Hydrolyzed HP 50 g · Fancy Chicken Pâté 50 g/, 'an amount is true on its own')
+  assert.ok(!row!.food.includes('span'), `no escaped markup: ${row!.food}`)
+})
+
+Deno.test('CUL-3169 — a bowl as last recorded says its record is incomplete, never that it is missing a food', () => {
+  const e = mixMeal('2026-06-20', [part(HP, 0.75), part(CHICKEN, 0.25)], { time: '18:00:00', status: 'incomplete' })
+  const last = { ...e, meal: { ...e.meal!, bowl: { ...e.meal!.bowl!, lastRecorded: true } } }
+  const html = renderReport(assembleReport(trialInput([...dailyTrial(), last])))
+  const row = mealRowOf(html, 'Royal Canin Hydrolyzed HP + Fancy Chicken Pâté, mixed (as last recorded; record incomplete)')
+  assert.ok(row)
+  assert.match(row!.food, /· the record of this bowl is incomplete$/)
+  assert.ok(!(row!.food + row!.protein).includes('missing from the record'), 'a last recorded bowl is not "missing a food"')
+})

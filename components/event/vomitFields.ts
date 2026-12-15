@@ -62,3 +62,29 @@ export function labelFor(
   if (!value) return null;
   return options.find((o) => o.value === value)?.label ?? null;
 }
+
+// CUL-1104 — the line under Blood / Foreign material when the owner's Unclear (or a
+// cleared chip) sits over a red flag the photo raised: the edit keeps the photo's value
+// (lib/analysis.ts holdVomitRedFlags), and the form says so, and why, before Save. An
+// honest "I can't tell" is never treated as a wrong answer, and never as a no.
+const PHOTO_BLOOD_WORDS: Record<string, string> = {
+  fresh_red: 'fresh red blood',
+  coffee_ground: 'dark, older blood',
+};
+
+export function heldWarningLine(
+  field: 'blood' | 'foreign_material',
+  draftValue: string | null,
+  photoBlood: string | null,
+  source: 'photo' | 'record',
+): string {
+  const lead = draftValue === 'unsure' ? 'Unclear is a fair answer. ' : '';
+  const finding = field === 'blood'
+    ? (photoBlood && PHOTO_BLOOD_WORDS[photoBlood]) ?? 'blood'
+    : 'something that may not be food';
+  // A finding the photo raised says so; one the record holds otherwise (an owner's own
+  // earlier answer, or a re-read whose finding reached the record) names the record.
+  return source === 'photo'
+    ? `${lead}The photo showed ${finding}, so the warning stays.`
+    : `${lead}This log already records ${finding}, so the warning stays.`;
+}

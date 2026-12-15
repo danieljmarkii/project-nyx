@@ -52,6 +52,7 @@ import {
   type TrialExposureRow,
 } from '../lib/trialExposuresScreen';
 import { ThemedText } from '../components/ui/ThemedText';
+import { SheetPresence } from '../components/motion/RisingSheet';
 
 export default function TrialExposuresScreen() {
   const { petId, petName, known } = useTrialRoutePet();
@@ -182,7 +183,10 @@ export default function TrialExposuresScreen() {
         </ScrollView>
       )}
 
-      {open !== null && <ExposureReasonSheet row={open} onClose={() => setOpen(null)} />}
+      {/* Held through its way out (CUL-3176). */}
+      <SheetPresence>
+        {open !== null ? <ExposureReasonSheet row={open} onClose={() => setOpen(null)} /> : null}
+      </SheetPresence>
     </SafeAreaView>
   );
 }

@@ -1753,14 +1753,13 @@ export function resolveDurationColumns(params: {
 // clinical-guardrails Pattern 8 stance — the invariant is a test, not a comment).
 //
 // Two design decisions, both clinically load-bearing:
-//   1. The match key is the DRUG (medication_item_id), NOT the regimen. One-tap doses
-//      are ad-hoc (medication_id NULL) today, so same-drug is the only reliable group —
-//      and two given doses of the same drug close together is the real concern whether
-//      or not a regimen was ever set up. (Regimen-keyed matching is a PR 9 refinement,
-//      once dose-logging links a regimen.)
-//   2. Only two 'given' doses count. A missed/refused/partial/unrated dose near a given
-//      one is NOT an over-dose, and downgrading the focal dose on the detail screen must
-//      clear the flag — so the focal dose must be 'given' for the check to fire.
+//   1. The match key is the DRUG. B-135 keyed on the library item alone, because
+//      one-tap doses were ad-hoc then; B-154 linked doses to their course, and CUL-572
+//      widened the group to the dose's course plus every course or library entry whose
+//      drug name matches by case and spacing (doseGroup), so a typed-in course pairs too.
+//   2. Only doses that may have gone in count (doseMayHaveGoneIn: Given, Some of it,
+//      unanswered; CUL-572). A missed or refused dose near another is NOT an over-dose,
+//      and downgrading the focal dose to either on the detail screen must clear the flag.
 
 // Conservative bounds on the window. The adversarial review of the first cut
 // (half-the-interval, uncapped) BROKE it on over-firing: real owners cluster q8h/q12h
@@ -1796,9 +1795,75 @@ export function doubleDoseWindowHours(dosesPerDay: number | null | undefined): n
   return Math.min(DOUBLE_DOSE_WINDOW_CAP_HOURS, Math.max(DOUBLE_DOSE_WINDOW_FLOOR_HOURS, halfInterval));
 }
 
+// CUL-572 — which recorded doses MAY HAVE GONE IN, the one predicate both sides of the
+// repeat check read. Given and Some of it put drug in the pet; an UNANSWERED dose (NULL:
+// a pill in food left unresolved, or a phone that never answered) might have, so it counts
+// too — an unknown is never read as "nothing went in" (the round 4 critique: two offline
+// phones that each log the 7:30 dose unanswered must still pair after sync). Not given
+// (missed) and None of it (refused) do NOT count: a refused pill is often meant to be given
+// again, and the note would lean the owner away from a needed dose (PM, 2026-12-15, brief 2
+// A). `undefined` is not NULL — an absent value is a caller bug, never an inferred dose.
+// guards: lib/medications.test.ts fails if this narrows back to 'given' alone.
+export const DOSE_ADHERENCES_THAT_MAY_HAVE_GONE_IN = ['given', 'partial'] as const;
+export function doseMayHaveGoneIn(adherence: string | null | undefined): boolean {
+  if (adherence === null) return true;
+  return (DOSE_ADHERENCES_THAT_MAY_HAVE_GONE_IN as readonly (string | undefined)[]).includes(adherence);
+}
+
+// CUL-572 — a drug name's comparison key: case, padding and runs of spaces only (Class A,
+// orthographic — CLAUDE.md "Canonical keys"). Never a semantic merge: "Apoquel" and
+// "oclacitinib" stay two keys, because asserting they are one drug is a Class B call. Blank
+// → null, so an empty name never groups with another empty name. Convergent: f(f(x)) === f(x).
+export function drugNameKey(name: string | null | undefined): string | null {
+  const key = (name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+  return key.length > 0 ? key : null;
+}
+
+// CUL-572 — which doses count as "the same drug" for the repeat check. Before this, the
+// check grouped ONLY on the library item, so a typed-in course (no item: the default shape
+// from the Pet tab's add form) could never pair, from the likeliest double tap in the app.
+// Now the group is: the focal dose's own library item and course, plus every library item
+// and every course of this pet whose name KEY (drugNameKey) matches one of the focal drug's
+// names (its item's generic and brand, its course's typed name). Exact key equality only, so
+// the group widens only toward a louder check: two copies of one typed course, a typed
+// course and the library entry spelled the same, two library entries sharing a generic.
+// Returns null when the focal dose has neither an item nor a course (nothing to group on).
+export interface DoseGroupCourse { id: string; medication_item_id: string | null; drug_name: string | null }
+export interface DoseGroupItem { id: string; generic_name: string | null; brand_name: string | null }
+export function doseGroup(params: {
+  focalItemId: string | null;
+  focalCourseId: string | null;
+  courses: readonly DoseGroupCourse[];
+  items: readonly DoseGroupItem[];
+}): { itemIds: string[]; courseIds: string[] } | null {
+  const { focalItemId, focalCourseId, courses, items } = params;
+  if (!focalItemId && !focalCourseId) return null;
+  const names = new Set<string>();
+  const addName = (n: string | null | undefined) => {
+    const k = drugNameKey(n);
+    if (k) names.add(k);
+  };
+  const focalItem = focalItemId ? items.find((i) => i.id === focalItemId) : undefined;
+  if (focalItem) { addName(focalItem.generic_name); addName(focalItem.brand_name); }
+  const focalCourse = focalCourseId ? courses.find((c) => c.id === focalCourseId) : undefined;
+  if (focalCourse) addName(focalCourse.drug_name);
+  const itemIds = new Set<string>(focalItemId ? [focalItemId] : []);
+  const courseIds = new Set<string>(focalCourseId ? [focalCourseId] : []);
+  for (const i of items) {
+    const g = drugNameKey(i.generic_name);
+    const b = drugNameKey(i.brand_name);
+    if ((g && names.has(g)) || (b && names.has(b))) itemIds.add(i.id);
+  }
+  for (const c of courses) {
+    const k = drugNameKey(c.drug_name);
+    if (k && names.has(k)) courseIds.add(c.id);
+  }
+  return { itemIds: [...itemIds], courseIds: [...courseIds] };
+}
+
 // One nearby same-drug dose, as fed to detectDoubleDose. The caller's query already
 // scopes these to same-drug / same-pet / non-deleted / focal-excluded; adherence is
-// carried so the given-only rule is enforced (and testable) in the pure function.
+// carried so the may-have-gone-in rule is enforced (and testable) in the pure function.
 export interface NearbyDose {
   eventId: string;
   occurredAt: string; // ISO/UTC
@@ -1815,12 +1880,12 @@ export interface DoubleDoseResult {
 
 const NO_DOUBLE_DOSE: DoubleDoseResult = { conflict: false, otherEventId: null, gapMinutes: null };
 
-// Is the focal dose part of a same-drug given/given pair within windowHours? Fires
-// only when the FOCAL dose is 'given' and at least one OTHER dose is 'given' within
-// the window; returns the closest such dose. The boundary is inclusive (gap == window
-// counts). `others` should already be same-drug / non-deleted / focal-excluded; the
-// adherence re-check here is the defensive backstop and the testable "a nearby missed
-// dose is not a double" guarantee.
+// Is the focal dose part of a same-drug pair within windowHours? Fires only when BOTH the
+// focal dose and at least one OTHER dose may have gone in (doseMayHaveGoneIn: Given, Some
+// of it, or unanswered; CUL-572); returns the closest such dose. The boundary is inclusive
+// (gap == window counts). `others` should already be same-drug (doseGroup) / non-deleted /
+// focal-excluded; the adherence re-check here is the defensive backstop and the testable
+// "a nearby missed or refused dose is not a double" guarantee.
 export function detectDoubleDose(params: {
   focalOccurredAt: string;
   focalAdherence: string | null;
@@ -1828,14 +1893,14 @@ export function detectDoubleDose(params: {
   windowHours: number;
 }): DoubleDoseResult {
   const { focalOccurredAt, focalAdherence, others, windowHours } = params;
-  if (focalAdherence !== 'given') return NO_DOUBLE_DOSE;
+  if (!doseMayHaveGoneIn(focalAdherence)) return NO_DOUBLE_DOSE;
   const focalMs = new Date(focalOccurredAt).getTime();
   if (Number.isNaN(focalMs)) return NO_DOUBLE_DOSE;
   const windowMs = windowHours * 60 * 60 * 1000;
 
   let closest: { eventId: string; gapMs: number } | null = null;
   for (const o of others) {
-    if (o.adherence !== 'given') continue;
+    if (!doseMayHaveGoneIn(o.adherence)) continue;
     const oMs = new Date(o.occurredAt).getTime();
     if (Number.isNaN(oMs)) continue;
     const gapMs = Math.abs(oMs - focalMs);

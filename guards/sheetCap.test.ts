@@ -29,7 +29,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as ts from 'typescript';
 
+import { blankComments } from './blankComments';
+
 const REPO_ROOT = path.resolve(__dirname, '..');
+/** The detector's floors, measured on the tree CUL-3176 left (eighteen sheets moved their
+ *  Modal into RisingSheet.tsx, so these are the Modal files that remain). */
+const MODAL_FILES_FLOOR = 24;
+const TRANSPARENT_FILES_FLOOR = 13;
 const SCANNED = ['app', 'components'];
 
 const REGISTRY: Record<string, string> = {
@@ -133,8 +139,13 @@ describe('the detector', () => {
 describe('every Modal is held to the column (CUL-2243)', () => {
   it('scans the app (non-vacuity)', () => {
     const withModal = [...uses].filter(([, u]) => u.shapes.length > 0);
-    expect(withModal.length).toBeGreaterThan(25);
-    expect(withModal.filter(([, u]) => u.shapes.includes('transparent')).length).toBeGreaterThan(15);
+    // Since CUL-3176 eighteen sheets present through `RisingSheet`, ONE file holding their
+    // Modal and its cap. Each floor is asserted on its own, so neither can carry the other: the detector still
+    // sees the transparent Modals that remain, and the eighteen are still on RisingSheet.
+    const rising = files.filter((rel) => !rel.startsWith('components/motion/') && /<RisingSheet\b/.test(blankComments(fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'))));
+    expect(withModal.length).toBeGreaterThanOrEqual(MODAL_FILES_FLOOR);
+    expect(withModal.filter(([, u]) => u.shapes.includes('transparent')).length).toBeGreaterThanOrEqual(TRANSPARENT_FILES_FLOOR);
+    expect(rising.length).toBeGreaterThanOrEqual(18);
   });
 
   it('finds no unheld Modal outside the registry', () => {

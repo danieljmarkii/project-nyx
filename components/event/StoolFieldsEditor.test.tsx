@@ -1,6 +1,7 @@
 import { render, fireEvent, within } from '@testing-library/react-native';
 import { StoolFieldsEditor } from './StoolFieldsEditor';
 import type { StoolEditableFields } from '../../lib/analysis';
+import { stoolRedFlagFloor } from '../../lib/photoRedFlagHold';
 import { commonAncestor, facing, flat, owningTouchable } from '../../testUtils/tree';
 
 // CUL-154 — the owner's correction editor for a stool read, on the shared chip
@@ -26,7 +27,7 @@ const INITIAL: StoolEditableFields = {
 function renderEditor(initial: StoolEditableFields = INITIAL) {
   const onSave = jest.fn();
   const utils = render(
-    <StoolFieldsEditor initial={initial} saving={false} onSave={onSave} onCancel={() => {}} />,
+    <StoolFieldsEditor initial={initial} redFlagFloor={null} saving={false} onSave={onSave} onCancel={() => {}} />,
   );
   return { ...utils, onSave };
 }
@@ -106,5 +107,23 @@ describe('StoolFieldsEditor', () => {
     fireEvent.press(getByText('Grass'));
     fireEvent.press(getByText('Save'));
     expect(onSave).toHaveBeenCalledWith({ ...INITIAL, stool_content: null });
+  });
+});
+
+// CUL-1104 — the stool twin: Unclear over a photo's blood finding keeps the warning,
+// and the form names the photo's kind of blood.
+describe('CUL-1104 — the held-warning line', () => {
+  const PHOTO: StoolEditableFields = { ...INITIAL, stool_blood_present: 'yes', stool_blood_type: 'dark_tarry' };
+
+  it('shows under Blood when the owner picks Unclear over a photo positive, and leaves on None visible', () => {
+    const { getByLabelText, queryByText } = render(
+      <StoolFieldsEditor initial={PHOTO} redFlagFloor={stoolRedFlagFloor(PHOTO, PHOTO)} saving={false} onSave={jest.fn()} onCancel={() => {}} />,
+    );
+    const line = 'Unclear is a fair answer. The photo showed dark, tarry blood, so the warning stays.';
+    expect(queryByText(line)).toBeNull();
+    fireEvent.press(within(getByLabelText('Blood')).getByText('Unclear'));
+    expect(queryByText(line)).not.toBeNull();
+    fireEvent.press(within(getByLabelText('Blood')).getByText('None visible'));
+    expect(queryByText(line)).toBeNull();
   });
 });
