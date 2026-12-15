@@ -37,7 +37,7 @@ import {
   withUploadInFlight,
 } from './attachments';
 import { isStoolEvent } from '../constants/eventTypes';
-import { floorOnNow, insertFloorMarker, kickFloorChecks, owesFloorCheck, runOwingCheck } from './incidentFloorQueue';
+import { eventRowExists, floorOnNow, insertFloorMarker, kickFloorChecks, owesFloorCheck, runOwingCheck } from './incidentFloorQueue';
 import { previewFloorAfterWrite, type FloorAnnouncement } from './incidentFloorPreview';
 
 // A photo the owner attached in the confirm. `takenAt` is the trusted EXIF ISO (or
@@ -132,7 +132,12 @@ export async function insertSimpleEvent(
   // type, the write is the single statement it always was.
   const owesCheck = floorOnNow() && owesFloorCheck(params.eventType);
   if (owesCheck) {
-    await runOwingCheck(db, writeEvent, () => insertFloorMarker(db, eventId, params.petId));
+    await runOwingCheck(
+      db,
+      writeEvent,
+      () => insertFloorMarker(db, eventId, params.petId),
+      () => eventRowExists(db, eventId),
+    );
   } else {
     await writeEvent();
   }

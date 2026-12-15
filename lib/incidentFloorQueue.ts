@@ -86,9 +86,22 @@ export async function writeOwingFloorCheck<T>(eventId: string, write: () => Prom
     [eventId],
   );
   if (!row || !owesFloorCheck(row.event_type)) return write();
-  const out = await runOwingCheck(db, write, () => insertFloorMarker(db, eventId, row.pet_id));
+  const out = await runOwingCheck(
+    db,
+    write,
+    () => insertFloorMarker(db, eventId, row.pet_id),
+    () => eventRowExists(db, eventId),
+  );
   kickFloorChecks();
   return out;
+}
+
+/** Whether the event row is on the phone. The proof a fallback write landed (CUL-3198). */
+export async function eventRowExists(
+  db: { getFirstAsync<R>(source: string, params: string[]): Promise<R | null> },
+  eventId: string,
+): Promise<boolean> {
+  return (await db.getFirstAsync<{ one: number }>('SELECT 1 AS one FROM events WHERE id = ?', [eventId])) !== null;
 }
 
 /** The transaction-start refusal SQLite gives when another transaction is open on the
@@ -102,20 +115,30 @@ const NESTED_TRANSACTION = /cannot start a transaction within a transaction/i;
  * its marker as the next statement: an Undo, a rating or an edit must never fail because a
  * re-check was owed (the code review on PR-28b).
  *
- * In that fallback the row has LANDED once `write()` resolves, so a marker that throws
- * there must not reject: the caller would report a failed save, and the owner's retry
- * would write the episode twice (CUL-3198, PM ruling option A). The marker is owed again
- * instead (`owedMarkerRetries`) and written by the next kick, before its drain: the
- * re-check is delayed, never dropped. A throw from `write()` itself still rejects, with
- * nothing owed. What the fallback cannot hold is a crash before the next kick: the retry
- * lives in memory, the same window as a crash between the two statements, which costs a
- * re-check, never a record.
+ * A MARKER THAT THROWS IN THAT FALLBACK (CUL-3198, PM ruling option A). Rejecting there
+ * told the owner a landed log had failed, and their retry wrote the episode twice. So once
+ * `landed()` confirms the row is on the phone, the throw is swallowed and the marker is
+ * owed again: the next floor drain writes it (`retryOwedMarkers`, called at the top of
+ * `drainIncidentFloorQueue` in `lib/sync.ts`, which every path into the drain reaches).
+ * The re-check is delayed, never dropped. The check is not decoration: the plain
+ * statements may have ridden someone else's transaction, which an I/O error can roll back
+ * with the row in it, so a row that is not there (or a check that cannot answer) rethrows
+ * the marker's error, today's louder behaviour. A throw from `write()` still rejects, with
+ * nothing owed.
+ *
+ * What this cannot hold: the owed retry lives in memory, so an app kill before the next
+ * drain loses that one re-check (the marker's own storage just failed, so there is nowhere
+ * durable to put it).
  */
 export async function runOwingCheck<T>(
   db: { withTransactionAsync(fn: () => Promise<void>): Promise<void> },
   write: () => Promise<T>,
   marker: () => Promise<void>,
+  landed: () => Promise<boolean>,
 ): Promise<T> {
+  // Taken before the write: a sign-out between the write and a failed marker must not let
+  // the previous account's marker be owed to the next one.
+  const epoch = currentSignOutEpoch();
   let out: T | undefined;
   let began = false;
   try {
@@ -130,16 +153,23 @@ export async function runOwingCheck<T>(
     try {
       await marker();
     } catch (markerError) {
+      let rowLanded = false;
+      try {
+        rowLanded = await landed();
+      } catch {
+        // Unanswered: never read as landed.
+      }
+      if (!rowLanded) throw markerError;
       console.warn('[floor] re-check marker not written; retrying on the next drain:', markerError);
-      owedMarkerRetries.push({ marker, epoch: currentSignOutEpoch() });
+      owedMarkerRetries.push({ marker, landed, epoch });
     }
   }
   return out as T;
 }
 
-/** Markers whose event landed but whose own write threw (the fallback above). Each holds
+/** Markers whose event landed but whose own write threw (the fallback above), each with
  *  the sign-out epoch it was owed under: a sign-out wipes the account it belongs to. */
-const owedMarkerRetries: { marker: () => Promise<void>; epoch: number }[] = [];
+const owedMarkerRetries: { marker: () => Promise<void>; landed: () => Promise<boolean>; epoch: number }[] = [];
 
 /** How many markers are still owed a retry. For tests and diagnostics. */
 export function owedMarkerRetryCount(): number {
@@ -147,40 +177,35 @@ export function owedMarkerRetryCount(): number {
 }
 
 /**
- * Write every owed marker. Entries come off the list before the first await, so two kicks
- * in the same instant cannot write one marker twice; one that throws again goes back on
- * the list (never dropped, since a dropped marker is a lost re-check), and one owed before
- * a sign-out is dropped, because its account's rows are gone.
+ * Write every owed marker. Called at the top of the floor drain, inside its serialized
+ * slot (C-24), so a marker written here is read by the same pass. Entries come off the
+ * list before the first await, so no two runs can write one marker twice. Per entry:
+ * the epoch is checked again (a sign-out mid-loop drops the rest, never writes them into
+ * the next account), an event no longer on the phone drops its marker (nothing to re-check),
+ * and a marker that throws again goes back on the list. Never rejects.
  */
 export async function retryOwedMarkers(): Promise<void> {
   const due = owedMarkerRetries.splice(0, owedMarkerRetries.length);
-  const epoch = currentSignOutEpoch();
   for (const owed of due) {
-    if (owed.epoch !== epoch) continue;
+    if (owed.epoch !== currentSignOutEpoch()) continue;
     try {
+      if (!(await owed.landed())) continue;
+      if (owed.epoch !== currentSignOutEpoch()) continue;
       await owed.marker();
     } catch (e) {
       console.warn('[floor] re-check marker retry failed (still owed):', e);
-      owedMarkerRetries.push(owed);
+      if (owed.epoch === currentSignOutEpoch()) owedMarkerRetries.push(owed);
     }
   }
 }
 
 /** Send what is owed, fire-and-forget. The drain holds each marker until its event has
- *  landed, so calling this before the event's own push is harmless. It is the drain's only
- *  entry point, so the markers owed a retry are written here first (CUL-3198). */
+ *  landed, so calling this before the event's own push is harmless. */
 export function kickFloorChecks(): void {
-  void runFloorChecks();
-}
-
-/** The kick's run, awaitable: owed retries, then the drain. Never rejects. */
-export function runFloorChecks(): Promise<void> {
   // Lazy: lib/sync.ts imports the modules that import this one.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { syncPendingIncidentFloors } = require('./sync') as typeof import('./sync');
-  return retryOwedMarkers()
-    .then(() => syncPendingIncidentFloors())
-    .catch((e: unknown) => console.warn('[floor] re-check push failed (queued):', e));
+  syncPendingIncidentFloors().catch((e: unknown) => console.warn('[floor] re-check push failed (queued):', e));
 }
 
 /** The device claim (§8.5): what this phone showed, under which rule, from which rows.
