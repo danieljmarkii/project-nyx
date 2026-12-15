@@ -395,8 +395,10 @@ export function EventTypeSheet({
       // never say the line and never hand off. Leave at once instead, close first and push
       // second (CUL-662): a log the phone's floor spoke about lands on the read the line
       // names (`floor.eventId`, an earlier vomit when not `self`), never on a quiet check.
+      // Without a floor, the landing the beat would have made (a photographed read, CUL-802).
+      const target = result.floor ? result.floor.eventId : photoGetsRead ? result.eventId : null;
       onClose();
-      if (result.floor) router.push(`/event/${result.floor.eventId}`);
+      if (target) router.push(`/event/${target}`);
       return;
     }
     setBeatEventId(result.eventId);

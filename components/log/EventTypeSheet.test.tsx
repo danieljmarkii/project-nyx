@@ -1277,4 +1277,14 @@ describe('EventTypeSheet — a saved row is never offered as a discard (CUL-3177
     expect(router.push).not.toHaveBeenCalled();
     expect(alert).not.toHaveBeenCalled();
   });
+
+  it('the beat failing to register on a photographed vomit: it still lands on its own record', () => {
+    useMomentStore.setState({ showSheetBeat: () => { throw new Error('register'); } });
+    const onClose = jest.fn();
+    const view = render(<EventTypeSheet visible onClose={onClose} />);
+    fireEvent.press(view.getByLabelText('Log vomit'));
+    fireEvent.press(view.getByText('stub-logged-with-photo'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(router.push).toHaveBeenCalledWith('/event/e1');
+  });
 });
