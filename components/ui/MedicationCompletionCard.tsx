@@ -285,10 +285,10 @@ export function MedicationCompletionCard() {
     }
     // B-157 (CUL-284) — the write succeeded, so re-run the §6.4 check INDEPENDENTLY,
     // exactly as the dose detail screen does on its own adherence edit. This is what
-    // stops the note going stale: the detector fires only on a 'given' focal dose, so
-    // a downgrade to missed/refused/partial must RETIRE a note already on screen (the
-    // no-conflict result clears it), and a combo dose the owner resolves UP to 'given'
-    // can newly surface one. Re-running the shared predicate, rather than reasoning
+    // stops the note going stale: the detector fires only on a focal dose that may have
+    // gone in (CUL-572), so a downgrade to missed/refused must RETIRE a note already on
+    // screen (the no-conflict result clears it), and a combo dose the owner resolves UP
+    // to 'given' leaves the in-doubt line and can newly surface one. Re-running the shared predicate, rather than reasoning
     // locally about which way the chip moved, keeps this surface on the one definition
     // (lib/medications.ts) — a second, screen-local rule is how the two surfaces would
     // start disagreeing about the same dose.

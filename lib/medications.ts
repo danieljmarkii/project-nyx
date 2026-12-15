@@ -1753,14 +1753,13 @@ export function resolveDurationColumns(params: {
 // clinical-guardrails Pattern 8 stance — the invariant is a test, not a comment).
 //
 // Two design decisions, both clinically load-bearing:
-//   1. The match key is the DRUG (medication_item_id), NOT the regimen. One-tap doses
-//      are ad-hoc (medication_id NULL) today, so same-drug is the only reliable group —
-//      and two given doses of the same drug close together is the real concern whether
-//      or not a regimen was ever set up. (Regimen-keyed matching is a PR 9 refinement,
-//      once dose-logging links a regimen.)
-//   2. Only two 'given' doses count. A missed/refused/partial/unrated dose near a given
-//      one is NOT an over-dose, and downgrading the focal dose on the detail screen must
-//      clear the flag — so the focal dose must be 'given' for the check to fire.
+//   1. The match key is the DRUG. B-135 keyed on the library item alone, because
+//      one-tap doses were ad-hoc then; B-154 linked doses to their course, and CUL-572
+//      widened the group to the dose's course plus every course or library entry whose
+//      drug name matches by case and spacing (doseGroup), so a typed-in course pairs too.
+//   2. Only doses that may have gone in count (doseMayHaveGoneIn: Given, Some of it,
+//      unanswered; CUL-572). A missed or refused dose near another is NOT an over-dose,
+//      and downgrading the focal dose to either on the detail screen must clear the flag.
 
 // Conservative bounds on the window. The adversarial review of the first cut
 // (half-the-interval, uncapped) BROKE it on over-firing: real owners cluster q8h/q12h
@@ -1864,7 +1863,7 @@ export function doseGroup(params: {
 
 // One nearby same-drug dose, as fed to detectDoubleDose. The caller's query already
 // scopes these to same-drug / same-pet / non-deleted / focal-excluded; adherence is
-// carried so the given-only rule is enforced (and testable) in the pure function.
+// carried so the may-have-gone-in rule is enforced (and testable) in the pure function.
 export interface NearbyDose {
   eventId: string;
   occurredAt: string; // ISO/UTC

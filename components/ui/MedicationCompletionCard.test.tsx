@@ -163,14 +163,13 @@ describe('MedicationCompletionCard — the log-time double-dose note (B-157)', (
   });
 
   it('SURFACES the note when an in-doubt combo dose is resolved up to "given"', async () => {
-    // A not-finished-vehicle combo lands UNCONFIRMED (adherence null), where the
-    // detector correctly declines — an unconfirmed dose is not an asserted repeat. The
-    // owner's own "given" tap is what makes it one, and the card must then say so.
+    // A not-finished-vehicle combo lands UNCONFIRMED (adherence null). Since CUL-572 the
+    // detector may find a conflict for it, but the card keeps its one question first; the
+    // owner's own "given" tap answers it, and the card must then say so.
     seedDose({ adherence: null, pairedFoodName: 'chicken', vehicleIntake: 'refused' });
     const { getByText, queryByText } = render(<MedicationCompletionCard />);
     expect(queryByText(NOTE)).toBeNull();
-    // The in-doubt prompt is up, and the note is not — they are mutually exclusive by
-    // construction (inDoubt needs a null adherence, the detector needs 'given').
+    // The in-doubt prompt is up, and the note is not.
     getByText('Did Mochi still get it?');
 
     mockGetDoubleDoseFlag.mockResolvedValue(CONFLICT);
@@ -180,6 +179,23 @@ describe('MedicationCompletionCard — the log-time double-dose note (B-157)', (
 
     getByText(NOTE);
     // Resolving the dose retires the in-doubt prompt, so the two still never co-render.
+    expect(queryByText('Did Mochi still get it?')).toBeNull();
+  });
+
+  it('an in-doubt dose that already carries a conflict shows the question, not the note (CUL-572)', async () => {
+    // The unanswered dose counts as one that may have gone in, so the log-time check can
+    // patch a conflict onto an in-doubt card. The card holds one question; answering
+    // Given re-runs the check and the note follows. The detail screen shows both.
+    seedDose({ adherence: null, pairedFoodName: 'chicken', vehicleIntake: 'refused', doubleDose: CONFLICT });
+    const { getByText, queryByText } = render(<MedicationCompletionCard />);
+    getByText('Did Mochi still get it?');
+    expect(queryByText(NOTE)).toBeNull();
+
+    mockGetDoubleDoseFlag.mockResolvedValue(CONFLICT);
+    await act(async () => {
+      fireEvent.press(getByText('Given'));
+    });
+    getByText(NOTE);
     expect(queryByText('Did Mochi still get it?')).toBeNull();
   });
 
