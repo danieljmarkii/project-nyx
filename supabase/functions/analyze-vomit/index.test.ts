@@ -1248,6 +1248,20 @@ Deno.test('plant · a cat or species "other" with plant gains the flag; a dog ke
   assertStrictEquals(dog.copy.monitor('Rex'), buildDogPlantReadText('Rex'))
 })
 
+Deno.test('plant · the hook keeps the words the pipeline hands it (a late raise), and opts its additions in short of a complete read', () => {
+  // B5: the late pass may hold louder words than this run began with; the hook never swaps them back.
+  const late = plantAwareCopy({ ...vomitCopyForPlant(), contextual: () => 'LATE CALL NOW' })
+  for (const species of ['cat', 'other']) {
+    const run = withPlantRule(species, { flags: ['concurrent_lethargy'], copy: vomitCopyForPlant() })
+    assertStrictEquals(run.addsOnIncompleteRead, true)
+    assertStrictEquals(run.afterRead!(PLANT_ANALYSIS, null, late).copy, late)
+    assertStrictEquals(run.afterRead!(cleanParsedForPlant(), null, late).copy, late)
+  }
+  const dog = withPlantRule('dog', { flags: [], copy: vomitCopyForPlant() }).afterRead!(PLANT_ANALYSIS, null, late)
+  assertStrictEquals(dog.copy.contextual, late.contextual)
+  assertStrictEquals(dog.copy.monitor('Rex'), buildDogPlantReadText('Rex'))
+})
+
 Deno.test('plant · the flag forces worth_a_call through the floor (call today under the map)', () => {
   assertStrictEquals(
     applyEscalationFloor({ modelRecommendation: 'monitor', appearsToShowVomit: true, hasPhoto: true, visualFlags: [], contextualFlags: [PLANT_FLAG] }),

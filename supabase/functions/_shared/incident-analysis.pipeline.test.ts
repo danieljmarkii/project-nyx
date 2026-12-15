@@ -73,6 +73,11 @@ interface World {
   // The flags' second look, once the photo is read (ContextualRun.afterRead): which of the
   // record's flags stand, given the read and the stored row. Every flag is withdrawable.
   afterRead?: (analysis: TestAnalysis | null, stored: Row | null) => Flag[]
+  // CUL-1782: the hook's additions also stand short of a complete read and in the held read.
+  addsOnIncompleteRead?: boolean
+  // The copy the record's rules answer with from the late pass on (2nd call onward), so a
+  // test can see whose words the second look keeps.
+  lateCopy?: IncidentCopy<Flag>
   // The nth run of the record's contextual rules throws (1-based; the 2nd is the late pass
   // after the photo read, which runs only with the floor on).
   contextError?: (n: number) => boolean
@@ -388,7 +393,14 @@ function descriptorFor(w: World): IncidentDescriptor<TestAnalysis, Flag> {
       ? Promise.reject(new Error(`context read failed #${w.contextCalls}`))
       : Promise.resolve(
       w.afterRead
-        ? { flags: w.contextFlags, copy: COPY, withdrawable: w.contextFlags, afterRead: (a, stored) => ({ flags: w.afterRead!(a, stored), copy: COPY }) }
+        ? {
+          flags: w.contextFlags,
+          copy: w.lateCopy && (w.contextCalls ?? 0) >= 2 ? w.lateCopy : COPY,
+          withdrawable: w.contextFlags,
+          ...(w.addsOnIncompleteRead ? { addsOnIncompleteRead: true } : {}),
+          // The hook keeps the words the pipeline hands it, as an add-only hook does (B5).
+          afterRead: (a, stored, current) => ({ flags: w.afterRead!(a, stored), copy: current ?? COPY }),
+        }
         : w.minTier ? { flags: w.contextFlags, copy: w.photoFindingCopy ? { ...COPY, contextualWithPhotoFinding: (pet, flags, visual) => `PHOTO_CTX:${pet}:${flags.join(',')}:${visual.join(',')}` } : COPY, minTier: w.minTier }
         : w.contextFlags,
     ),
@@ -3063,3 +3075,62 @@ for (const [writer, config] of NO_PHOTO_WRITERS) {
     }
   })
 }
+
+// ── CUL-1782: a hook whose additions need no complete read (ContextualRun.addsOnIncompleteRead) ──
+// The vomit plant rule adds a flag on what the photo shows. Adding is louder only, so the
+// addition stands where a withdrawal never may: a read short of complete, and the read held
+// before any stored row is read. The opt-out (stool's hook) keeps every test above.
+
+Deno.test('pipeline CUL-1782 — B1: the fresh-row read throws after a calm parse; the hook\'s added flag is still the call', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM }, vision: () => CLEAN, afterRead: () => ['ctx_flag'], addsOnIncompleteRead: true,
+    aiReadError: (n) => n === 2,
+  })
+  const r = await run(w)
+  assertStrictEquals(r.status, 500)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.contextual_flags, ['ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:ctx_flag')
+})
+
+Deno.test('pipeline CUL-1782 — B1, opted out: the same throw adds nothing (stool\'s hook keeps its rule)', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM }, vision: () => CLEAN, afterRead: () => ['ctx_flag'], aiReadError: (n) => n === 2,
+  })
+  await run(w)
+  assertEquals(w.row?.contextual_flags ?? [], [])
+  assertStrictEquals(w.row?.recommendation, 'monitor')
+})
+
+Deno.test('pipeline CUL-1782 — B3: an unreadable photo still takes the hook\'s addition from the stored row', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM, edited_at: EDITED_AT }, vision: unreadable, addsOnIncompleteRead: true,
+    afterRead: (_a, stored) => (stored?.edited_at ? ['ctx_flag'] : []),
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.contextual_flags, ['ctx_flag'])
+})
+
+Deno.test('pipeline CUL-1782 — B3: short of a complete read nothing is withdrawn, even when the hook would', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM }, vision: unreadable, contextFlags: ['ctx_flag'], addsOnIncompleteRead: true,
+    afterRead: () => [],
+  })
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.contextual_flags, ['ctx_flag'])
+})
+
+Deno.test('pipeline CUL-1782 — B5: the second look keeps the late pass\'s words, never the run\'s first copy', async () => {
+  const LATE: IncidentCopy<Flag> = { ...COPY, contextual: (pet, flags) => `LATE:${pet}:${flags.join(',')}` }
+  const w = makeWorld({
+    row: { ...STORED_CALM }, vision: () => CLEAN, floorKey: true, appConfig: EN3_AND_FLOOR,
+    lateCopy: LATE, afterRead: () => [...w.contextFlags],
+  })
+  w.duringVision = (world) => { world.contextFlags = ['ctx_flag'] }
+  await run(w)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertEquals(w.row?.contextual_flags, ['ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'LATE:Mochi:ctx_flag')
+})

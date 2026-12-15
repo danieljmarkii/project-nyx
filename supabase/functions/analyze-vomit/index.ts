@@ -703,10 +703,17 @@ export function withPlantRule(
   return {
     ...run,
     copy,
-    afterRead: (analysis, stored) => {
-      if (!readShowsPlant(analysis, stored)) return { flags: run.flags, copy }
-      if (species === 'dog') return { flags: run.flags, copy: { ...copy, monitor: buildDogPlantReadText } }
-      return { flags: run.flags.includes(PLANT_FLAG) ? run.flags : [...run.flags, PLANT_FLAG], copy }
+    // Adding the flag is louder only, so it needs neither a complete read nor a stored row: a
+    // partly read or unreadable photo, and the held read a throw falls back on, add it too (B1, B3).
+    addsOnIncompleteRead: true,
+    // `current` is the copy the pipeline holds at this point, which the late pass may have raised
+    // past this run's own (EN-4 lethargy landing during the read). The hook keeps those words, and
+    // only a dog's calm line changes (B5).
+    afterRead: (analysis, stored, current) => {
+      const words = current ?? copy
+      if (!readShowsPlant(analysis, stored)) return { flags: run.flags, copy: words }
+      if (species === 'dog') return { flags: run.flags, copy: { ...words, monitor: buildDogPlantReadText } }
+      return { flags: run.flags.includes(PLANT_FLAG) ? run.flags : [...run.flags, PLANT_FLAG], copy: words }
     },
   }
 }

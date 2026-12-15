@@ -258,7 +258,20 @@ export interface ContextualRun<TFlag extends string = string, TAnalysis = unknow
   // decides on) with `afterReadColumns` selected, so an owner's correction, even one made
   // during the call, can outrank the model (Pattern 7: the owner's edit wins; R2, R2c).
   withdrawable?: TFlag[]
-  afterRead?(analysis: TAnalysis | null, stored: Record<string, unknown> | null): { flags: TFlag[]; copy: IncidentCopy<TFlag> }
+  // `current` is the copy the pipeline holds when the hook runs, which the late pass (6a') may
+  // have replaced with louder words than the run started with. A hook that only adds words
+  // builds on it, so its copy never quietens a raise it did not see (CUL-1782, B5).
+  afterRead?(
+    analysis: TAnalysis | null,
+    stored: Record<string, unknown> | null,
+    current?: IncidentCopy<TFlag>,
+  ): { flags: TFlag[]; copy: IncidentCopy<TFlag> }
+  // Optional (CUL-1782; the vomit plant rule): the hook's ADDITIONS also stand on a read that
+  // is not complete (a partly read or unreadable photo) and in the read held before any row is
+  // read (6-hold), on an event with a photo. Add-only there: nothing named in `withdrawable`
+  // leaves, since a withdrawal needs the complete read above. Opt-in, because a hook may also
+  // change the words on what it read, which only a complete read may do; stool's does.
+  addsOnIncompleteRead?: boolean
   // Optional (EN-4, CUL-1134; the vomit floor under engines_v3_en4 only): the least call tier
   // the record earns (lib/incidentFloor.ts). It can only RAISE the tier a write carries, and
   // only on a write that escalates with a contextual flag, which the descriptor adds beside
@@ -2809,12 +2822,23 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
     // `flags`: the record's flags the held read stands beside (a missed attempt passes its own).
     const holdPhotoFinding = (flags: TFlag[] = contextualFlags): void => {
       if (!analysis) return
-      // Both worked out before either is handed over, so a throw here hands over neither.
+      // Everything worked out before anything is handed over, so a throw here hands over none.
       const present = presentRedFlagColumns(descriptor, descriptor.buildStructuredValues(analysis))
-      const held = parsedEscalation(descriptor, copy, { analysis, petName, hasPhoto, contextualFlags: flags })
+      // A hook whose additions need no complete read adds them here too, over no stored row,
+      // so a throw before the write loop keeps the call it adds (CUL-1782, B1).
+      const withAdded = contextRun.afterRead && contextRun.addsOnIncompleteRead && hasPhoto
+        ? mergeAfterRead({ flags, copy }, contextRun.afterRead(analysis, null, copy))
+        : null
+      const heldFlags = withAdded?.flags ?? flags
+      const heldCopy = withAdded?.copy ?? copy
+      const held = parsedEscalation(descriptor, heldCopy, { analysis, petName, hasPhoto, contextualFlags: heldFlags })
       presentColumnsForFailure = present
       computedRead = held ? withRescueTier(held, tiersOn, minTier) : null
       computedReadIsHeld = true
+      if (withAdded) {
+        contextualFlagsForFailure = heldFlags
+        copyForFailure = heldCopy
+      }
     }
     holdPhotoFinding()
 
@@ -2887,10 +2911,13 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       //     Only on a COMPLETE read: every photo on the event reached the model and a parsed
       //     analysis came back. Anything less keeps every flag step 3 computed. The rescue
       //     takes the merged run, so a write that fails after this point keeps its result.
-      if (contextRun.afterRead && completeRead) {
+      //     A hook marked addsOnIncompleteRead also runs on a read short of complete, on an
+      //     event with a photo, with nothing withdrawable (CUL-1782, B3).
+      const addOnly = !completeRead && !!contextRun.addsOnIncompleteRead && photoPaths.length > 0
+      if (contextRun.afterRead && (completeRead || addOnly)) {
         const merged = mergeAfterRead(
-          { flags: contextualFlags, copy, withdrawable: photoPaths.length === 1 ? contextRun.withdrawable : [] },
-          contextRun.afterRead(analysis, row),
+          { flags: contextualFlags, copy, withdrawable: completeRead && photoPaths.length === 1 ? contextRun.withdrawable : [] },
+          contextRun.afterRead(analysis, row, copy),
         )
         contextualFlags = merged.flags
         copy = merged.copy
