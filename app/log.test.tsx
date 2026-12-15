@@ -365,6 +365,17 @@ describe('/log — a throw after the save never writes twice (CUL-3197)', () => 
   });
 
   const boom = () => { throw new Error('presentation broke'); };
+  const MIX_ROW = {
+    id: 'mix:b1|c1', brand: '', product_name: '⅓ Chicken Pâté + ⅔ Rabbit Pâté', format: '',
+    food_type: 'meal', photo_path: null,
+    mix: {
+      key: 'b1|c1',
+      foods: [
+        { food: { id: 'c1', brand: 'Acme', product_name: 'Chicken Pâté', format: 'wet_canned', food_type: 'meal', photo_path: null }, rowName: 'Chicken Pâté', share: 1 / 3, written: { share: 0.333, shareSource: 'preset' as const } },
+        { food: { id: 'b1', brand: 'Acme', product_name: 'Rabbit Pâté', format: 'wet_canned', food_type: 'meal', photo_path: null }, rowName: 'Rabbit Pâté', share: 2 / 3, written: { share: 0.667, shareSource: 'preset' as const } },
+      ],
+    },
+  };
   const throwOnce = () => jest.fn().mockImplementationOnce(boom);
 
   type Step = { name: string; arm: () => jest.Mock };
@@ -422,19 +433,24 @@ describe('/log — a throw after the save never writes twice (CUL-3197)', () => 
 
   // The food tiles reach the same post-write steps through handleConfirm
   // (handlePickFood / handlePickMix). A mix tile is the one the suite can tap.
+  // The other half on the meal path: a write that FAILED alerts and reopens the tile.
+  it('a meal tile whose write FAILED alerts and the retry lands', async () => {
+    mockTypeParam = 'meal';
+    mockInsertMeal.mockRejectedValueOnce(new Error('disk full'));
+    mockRotation.mockResolvedValue([MIX_ROW]);
+    jest.spyOn(require('../lib/db'), 'getLibraryFoods').mockResolvedValue([]);
+    jest.spyOn(require('../lib/feedingArrangements'), 'getActiveArrangementsForPets').mockResolvedValue([]);
+    const { findByLabelText } = render(<LogScreen />);
+    const tile = await findByLabelText('Mixed bowl, ⅓ Chicken Pâté + ⅔ Rabbit Pâté');
+    await act(async () => { fireEvent.press(tile); });
+    await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith("Couldn't save that", expect.any(String)));
+    await act(async () => { fireEvent.press(tile); });
+    await waitFor(() => expect(mockInsertMeal).toHaveBeenCalledTimes(2));
+  });
+
   it.each(steps.slice(0, 2))('a meal tile writes ONE meal when $name throws', async ({ arm }) => {
     mockTypeParam = 'meal';
-    mockRotation.mockResolvedValue([{
-      id: 'mix:b1|c1', brand: '', product_name: '⅓ Chicken Pâté + ⅔ Rabbit Pâté', format: '',
-      food_type: 'meal', photo_path: null,
-      mix: {
-        key: 'b1|c1',
-        foods: [
-          { food: { id: 'c1', brand: 'Acme', product_name: 'Chicken Pâté', format: 'wet_canned', food_type: 'meal', photo_path: null }, rowName: 'Chicken Pâté', share: 1 / 3, written: { share: 0.333, shareSource: 'preset' as const } },
-          { food: { id: 'b1', brand: 'Acme', product_name: 'Rabbit Pâté', format: 'wet_canned', food_type: 'meal', photo_path: null }, rowName: 'Rabbit Pâté', share: 2 / 3, written: { share: 0.667, shareSource: 'preset' as const } },
-        ],
-      },
-    }]);
+    mockRotation.mockResolvedValue([MIX_ROW]);
     jest.spyOn(require('../lib/db'), 'getLibraryFoods').mockResolvedValue([]);
     jest.spyOn(require('../lib/feedingArrangements'), 'getActiveArrangementsForPets').mockResolvedValue([]);
     const stepFn = arm();

@@ -125,7 +125,18 @@ export async function insertMeal(params: InsertMealParams): Promise<InsertMealRe
     if (mix) await writeMealComponentsTx(db, eventId, mix, new Date(now));
     if (owesCheck) await insertFloorMarker(db, eventId, petId);
   });
-  if (owesCheck) kickFloorChecks();
+  // CUL-3197 — the meal is committed above, so nothing from here down may reject this
+  // function: a rejection reads to the caller as "nothing saved" (the log screen says
+  // "Couldn't save that" and reopens the tile), and the owner's retry writes the bowl
+  // twice. Each synchronous tail step is caught and logged, as insertSimpleEvent's are
+  // (CUL-3177).
+  if (owesCheck) {
+    try {
+      kickFloorChecks();
+    } catch (e) {
+      console.error('[insertMeal] saved, but the floor re-check failed to start:', e);
+    }
+  }
 
   // A rated insert (the intake door) is a rating too: Home re-reads, so its row says what
   // the record says even where a caller's optimistic mirror left the rating off (History
@@ -155,14 +166,22 @@ export async function insertMeal(params: InsertMealParams): Promise<InsertMealRe
   // Push immediately (events before meals — meals FK → events.id) so the meal
   // reaches Supabase without waiting for the next foreground/reconnect.
   // Fire-and-forget.
-  syncPendingEvents()
-    .then(() => syncPendingMeals())
-    .catch((e) => console.error('[insertMeal] sync push failed:', e));
+  try {
+    syncPendingEvents()
+      .then(() => syncPendingMeals())
+      .catch((e) => console.error('[insertMeal] sync push failed:', e));
+  } catch (e) {
+    console.error('[insertMeal] saved, but the sync push failed to start:', e);
+  }
 
   // Freshness (§2): a new meal can change the cached insight set, so refresh
   // the AI Signal. Debounced so a meal + a symptom logged in one sitting
   // collapse into a single regen. Fire-and-forget — home re-reads cache on focus.
-  triggerSignalRegenDebounced(petId);
+  try {
+    triggerSignalRegenDebounced(petId);
+  } catch (e) {
+    console.error('[insertMeal] saved, but the Signal regen failed to start:', e);
+  }
 
   return { eventId, mealId, occurredAtIso, now };
 }

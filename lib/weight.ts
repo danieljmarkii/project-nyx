@@ -161,10 +161,16 @@ export async function insertWeightCheck(
 
   // Push immediately: events before weight_checks (the child FK→events.id), so
   // the reading reaches Supabase without waiting for the next foreground.
-  // Fire-and-forget.
-  syncPendingEvents()
-    .then(() => syncPendingWeightChecks())
-    .catch((e) => console.error('[insertWeightCheck] sync push failed:', e));
+  // Fire-and-forget. CUL-3197 — the reading is committed above, so a synchronous throw
+  // here is caught: a rejection would read to the caller as "nothing saved" and the
+  // owner's retry would write the reading twice.
+  try {
+    syncPendingEvents()
+      .then(() => syncPendingWeightChecks())
+      .catch((e) => console.error('[insertWeightCheck] sync push failed:', e));
+  } catch (e) {
+    console.error('[insertWeightCheck] saved, but the sync push failed to start:', e);
+  }
 
   return { eventId, weightCheckId, occurredAtIso, now };
 }
