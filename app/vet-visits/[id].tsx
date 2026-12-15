@@ -1345,6 +1345,8 @@ export default function VetVisitScreen() {
         />
       ) : null}
 
+      {/* Held through its way out (CUL-3176). */}
+      <SheetPresence>
       {editing && detail && editsAsContact ? (
         <BookVisitSheet
           visible
@@ -1365,6 +1367,7 @@ export default function VetVisitScreen() {
           onSubmit={(input) => void handleEditSubmit(input)}
         />
       ) : null}
+      </SheetPresence>
     </SafeAreaView>
   );
 }

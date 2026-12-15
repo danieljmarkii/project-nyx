@@ -48,6 +48,7 @@ import {
   type VetVisitsHome,
   type VisitPrefill,
 } from '../../lib/vetVisits';
+import { SheetPresence } from '../../components/motion/RisingSheet';
 
 const NO_PREFILL: VisitPrefill = { clinicName: null, vetName: null, suggestedDate: null };
 
@@ -808,6 +809,8 @@ export default function VetVisitsScreen() {
         />
       ) : null}
 
+      {/* Held through its way out (CUL-3176). */}
+      <SheetPresence>
       {sheetMode ? (
         <BookVisitSheet
           visible
@@ -823,6 +826,7 @@ export default function VetVisitsScreen() {
           onSubmit={handleSubmit}
         />
       ) : null}
+      </SheetPresence>
 
       {/* CUL-2728: Remind me's primer, never asked on this phone. Rendered by the screen,
           after the sheet has closed, never by the sheet (C-14). */}

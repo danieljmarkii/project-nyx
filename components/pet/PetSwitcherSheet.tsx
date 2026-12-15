@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated, Modal, Pressable, ScrollView, StyleSheet, TouchableOpacity, View,
   type StyleProp, type ViewStyle,
@@ -48,6 +48,10 @@ interface PetSwitcherPanelProps extends PetSwitcherSheetProps {
   /** The panel alone, for the Modal wrapper below: its RisingSheet owns the scrim and the
    *  motion (CUL-3176). */
   bare?: boolean;
+  /** A row that LEAVES hands its navigation here instead of going at once: the Modal
+   *  wrapper closes, and goes once its window is down, because both destinations are
+   *  modal routes and one presented over a sheet still leaving is taken down with it. */
+  onLeave?: (go: () => void) => void;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -91,7 +95,7 @@ const RISE = theme.space3;
 // (CUL-618 shipped that door, which is what made this deletable at all; before it,
 // `/add-pet` and `/archived-pets` were reachable from this file alone).
 export function PetSwitcherPanel({
-  visible, onClose, onNavigateAway, captureSurface = false, animated = false, bare = false, style,
+  visible, onClose, onNavigateAway, onLeave, captureSurface = false, animated = false, bare = false, style,
 }: PetSwitcherPanelProps) {
   const sheetCap = useSheetCap();
   const { pets, activePet, selectPet } = usePetStore();
@@ -171,16 +175,22 @@ export function PetSwitcherPanel({
     onClose();
   }
 
-  function handleAddPet() {
+  function leaveFor(go: () => void) {
+    if (onLeave) {
+      onLeave(go);
+      return;
+    }
     onClose();
     onNavigateAway?.();
-    router.push('/add-pet');
+    go();
+  }
+
+  function handleAddPet() {
+    leaveFor(() => router.push('/add-pet'));
   }
 
   function handleArchived() {
-    onClose();
-    onNavigateAway?.();
-    router.push('/archived-pets');
+    leaveFor(() => router.push('/archived-pets'));
   }
 
   if (!visible) return null;
@@ -330,9 +340,25 @@ export function PetSwitcherSheet({ visible, onClose, captureSurface }: PetSwitch
   // The panel mounts with each open (a Modal that is down renders nothing), so it is
   // always `visible` inside: its per-open read runs once per open, and it stays drawn
   // through the sheet's way out instead of vanishing under it.
+  const leaving = useRef<(() => void) | null>(null);
+  const onLeave = useCallback((go: () => void) => {
+    leaving.current = go;
+    onClose();
+  }, [onClose]);
+  const onExited = useCallback(() => {
+    const go = leaving.current;
+    leaving.current = null;
+    go?.();
+  }, []);
   return (
-    <RisingSheet visible={visible} onRequestClose={onClose} onScrimPress={onClose} accessibilityViewIsModal={false}>
-      <PetSwitcherPanel visible bare onClose={onClose} captureSurface={captureSurface} />
+    <RisingSheet
+      visible={visible}
+      onRequestClose={onClose}
+      onScrimPress={onClose}
+      onExited={onExited}
+      accessibilityViewIsModal={false}
+    >
+      <PetSwitcherPanel visible bare onClose={onClose} onLeave={onLeave} captureSurface={captureSurface} />
     </RisingSheet>
   );
 }
