@@ -185,6 +185,35 @@ describe('getDoubleDoseFlag — the window comes from the typed course', () => {
   });
 });
 
+describe('getDoubleDoseFlag — the window is never narrower than before CUL-572 (adversarial pass 1)', () => {
+  it('A: a dense course does not shrink the window under a slower active course of the drug', async () => {
+    item('item-gaba', 'gabapentin');
+    insert('medications', { id: 'c-dense', pet_id: PET, medication_item_id: 'item-gaba', drug_name: 'gabapentin',
+      doses_per_day: 12, started_at: '2026-11-01T00:00:00.000Z', status: 'active' });
+    insert('medications', { id: 'c-daily', pet_id: PET, medication_item_id: 'item-gaba', drug_name: 'gabapentin',
+      doses_per_day: 1, started_at: '2026-12-01T00:00:00.000Z', status: 'active' });
+    dose('d1', T0, { courseId: 'c-daily', itemId: 'item-gaba' });
+    dose('d2', '2026-12-15T09:30:00.000Z', { courseId: 'c-dense', itemId: 'item-gaba' });
+    expect(await flag('d2', '2026-12-15T09:30:00.000Z', 'given', 'item-gaba'))
+      .toEqual({ conflict: true, otherEventId: 'd1', gapMinutes: 90 });
+  });
+
+  it('B: a dose on an ENDED dense course, with nothing active, keeps the default window', async () => {
+    item('item-x', 'ofloxacin');
+    course('c-ended', 'ofloxacin', { itemId: 'item-x', dpd: 8, status: 'ended' });
+    dose('d1', T0, { courseId: 'c-ended', itemId: 'item-x' });
+    dose('d2', '2026-12-15T09:45:00.000Z', { courseId: 'c-ended', itemId: 'item-x' });
+    expect((await flag('d2', '2026-12-15T09:45:00.000Z', 'given', 'item-x')).conflict).toBe(true);
+  });
+
+  it('a row with no item still takes the caller\'s item', async () => {
+    item('item-gaba', 'gabapentin');
+    dose('d1', T0, { itemId: 'item-gaba' });
+    dose('d2', '2026-12-15T08:30:00.000Z'); // row: no item, no course
+    expect((await flag('d2', '2026-12-15T08:30:00.000Z', 'given', 'item-gaba')).conflict).toBe(true);
+  });
+});
+
 describe('getDoubleDoseFlag — which answers count (CUL-572, brief 2 A)', () => {
   const later = '2026-12-15T08:45:00.000Z';
 

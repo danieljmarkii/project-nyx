@@ -2060,9 +2060,9 @@ export async function getDoseForEvent(eventId: string): Promise<{
 // dose's item and course are read off its OWN row by eventId, never trusted from the
 // caller, so every door groups the same way whatever it passed (a caller's
 // `medicationItemId` is only the fallback for a row that is not on this device).
-// The window is HALF the schedule of the focal dose's course when it has one, else of
-// the drug's most recent active course, else the conservative default — clamped either
-// way by doubleDoseWindowHours. Returns "no conflict" cheaply when the dose cannot have
+// The window is the widest that HALF of any candidate schedule gives (the focal dose's
+// course and every active course of the drug), clamped by doubleDoseWindowHours, with
+// the conservative default when no course is active. Returns "no conflict" cheaply when the dose cannot have
 // gone in or has nothing to group on. The load-bearing logic (window, match, group) is
 // unit-tested in lib/medications.ts; the grouping SQL runs on real SQLite in
 // lib/doubleDoseFlag.test.ts.
@@ -2084,14 +2084,14 @@ export async function getDoubleDoseFlag(params: {
     `SELECT medication_item_id, medication_id FROM medication_administrations WHERE event_id = ?`,
     [eventId],
   );
-  const focalItemId = focalRow ? focalRow.medication_item_id : params.medicationItemId;
+  const focalItemId = focalRow?.medication_item_id ?? params.medicationItemId;
   const focalCourseId = focalRow?.medication_id ?? null;
   if (!focalItemId && !focalCourseId) return NONE;
 
   // Every course of this pet (a pet has a handful) and the local library cache: the name
   // match runs in JS because drugNameKey collapses runs of spaces, which SQLite cannot.
-  const courses = await db.getAllAsync<DoseGroupCourse & { doses_per_day: number | null }>(
-    `SELECT id, medication_item_id, drug_name, doses_per_day FROM medications WHERE pet_id = ?`,
+  const courses = await db.getAllAsync<DoseGroupCourse & { doses_per_day: number | null; status: string }>(
+    `SELECT id, medication_item_id, drug_name, doses_per_day, status FROM medications WHERE pet_id = ?`,
     [petId],
   );
   const items = await db.getAllAsync<DoseGroupItem>(
@@ -2100,20 +2100,22 @@ export async function getDoubleDoseFlag(params: {
   const group = doseGroup({ focalItemId, focalCourseId, courses, items });
   if (!group) return NONE;
 
+  // The window is the WIDEST any candidate schedule gives, never narrower than B-135's
+  // "the drug's most recent active course, else the default" (CUL-572's adversarial pass:
+  // taking the focal course alone let a dense q2h course shrink the window under a slower
+  // active course of the same drug, and silenced pairs the old check flagged). Candidates:
+  // the focal dose's own course, and every ACTIVE course in the group (by course or by
+  // library item). With no active course at all, the default joins in, as it always did.
+  const groupItems = new Set(group.itemIds);
+  const groupCourses = new Set(group.courseIds);
+  const active = courses.filter((c) =>
+    c.status === 'active'
+    && (groupCourses.has(c.id) || (c.medication_item_id !== null && groupItems.has(c.medication_item_id))));
+  const candidates: (number | null)[] = active.map((c) => c.doses_per_day);
   const focalCourse = focalCourseId ? courses.find((c) => c.id === focalCourseId) : undefined;
-  let dosesPerDay: number | null = focalCourse ? focalCourse.doses_per_day : null;
-  if (!focalCourse && focalItemId) {
-    // No course on the dose (an ad-hoc dose): the drug's most recent active course, if one
-    // has hydrated locally. doses_per_day NULL (PRN) or none → the default.
-    const regimen = await db.getFirstAsync<{ doses_per_day: number | null }>(
-      `SELECT doses_per_day FROM medications
-       WHERE pet_id = ? AND medication_item_id = ? AND status = 'active'
-       ORDER BY started_at DESC LIMIT 1`,
-      [petId, focalItemId],
-    );
-    dosesPerDay = regimen?.doses_per_day ?? null;
-  }
-  const windowHours = doubleDoseWindowHours(dosesPerDay);
+  if (focalCourse) candidates.push(focalCourse.doses_per_day);
+  if (active.length === 0) candidates.push(null);
+  const windowHours = Math.max(...candidates.map((dpd) => doubleDoseWindowHours(dpd)));
 
   // Same-drug doses within ±window of this one (excluding it + soft-deleted) that may have
   // gone in. The SQL bounds are a PREFILTER only — detectDoubleDose applies the

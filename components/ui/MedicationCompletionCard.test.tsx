@@ -164,8 +164,8 @@ describe('MedicationCompletionCard — the log-time double-dose note (B-157)', (
 
   it('SURFACES the note when an in-doubt combo dose is resolved up to "given"', async () => {
     // A not-finished-vehicle combo lands UNCONFIRMED (adherence null). Since CUL-572 the
-    // detector may find a conflict for it, but the card keeps its one question first; the
-    // owner's own "given" tap answers it, and the card must then say so.
+    // detector may find a conflict for it (the case below); here it found none, and the
+    // owner's own "given" tap is what surfaces one.
     seedDose({ adherence: null, pairedFoodName: 'chicken', vehicleIntake: 'refused' });
     const { getByText, queryByText } = render(<MedicationCompletionCard />);
     expect(queryByText(NOTE)).toBeNull();
@@ -182,21 +182,14 @@ describe('MedicationCompletionCard — the log-time double-dose note (B-157)', (
     expect(queryByText('Did Mochi still get it?')).toBeNull();
   });
 
-  it('an in-doubt dose that already carries a conflict shows the question, not the note (CUL-572)', async () => {
-    // The unanswered dose counts as one that may have gone in, so the log-time check can
-    // patch a conflict onto an in-doubt card. The card holds one question; answering
-    // Given re-runs the check and the note follows. The detail screen shows both.
+  it('an in-doubt dose that already carries a conflict shows the question AND the note (CUL-572)', () => {
+    // The unanswered dose counts as one that may have gone in. The owner being asked
+    // "did it still get it?" is the one most likely to give another, so the note stands
+    // beside the question rather than waiting for an answer (the louder card, CUL-572).
     seedDose({ adherence: null, pairedFoodName: 'chicken', vehicleIntake: 'refused', doubleDose: CONFLICT });
-    const { getByText, queryByText } = render(<MedicationCompletionCard />);
+    const { getByText } = render(<MedicationCompletionCard />);
     getByText('Did Mochi still get it?');
-    expect(queryByText(NOTE)).toBeNull();
-
-    mockGetDoubleDoseFlag.mockResolvedValue(CONFLICT);
-    await act(async () => {
-      fireEvent.press(getByText('Given'));
-    });
     getByText(NOTE);
-    expect(queryByText('Did Mochi still get it?')).toBeNull();
   });
 
   it('keeps the dose logged and KEEPS the note when the recheck itself fails', async () => {

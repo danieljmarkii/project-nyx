@@ -288,7 +288,7 @@ export function MedicationCompletionCard() {
     // stops the note going stale: the detector fires only on a focal dose that may have
     // gone in (CUL-572), so a downgrade to missed/refused must RETIRE a note already on
     // screen (the no-conflict result clears it), and a combo dose the owner resolves UP
-    // to 'given' leaves the in-doubt line and can newly surface one. Re-running the shared predicate, rather than reasoning
+    // to 'given' can newly surface one. Re-running the shared predicate, rather than reasoning
     // locally about which way the chip moved, keeps this surface on the one definition
     // (lib/medications.ts) — a second, screen-local rule is how the two surfaces would
     // start disagreeing about the same dose.
@@ -422,12 +422,12 @@ export function MedicationCompletionCard() {
   // absence-is-never-reassurance rule, which is exactly the rule an owner-facing
   // all-clear here would break.
   //
-  // The in-doubt line above wins ON THE CARD. Since CUL-572 the detector counts an
-  // unanswered dose as one that may have gone in, so an in-doubt combo can now carry a
-  // conflict; the card keeps its one question ("did it go in?") rather than stacking two
-  // lines. Nothing is dropped from the record: answering Given re-runs the check and
-  // surfaces the note here, and the dose detail screen shows both lines at once.
-  const doubleDoseCopy = layDouble?.conflict && !inDoubt
+  // Since CUL-572 an unanswered dose counts as one that may have gone in, so an in-doubt
+  // combo can carry a conflict too, and BOTH lines show: the owner being asked "did it go
+  // in?" is the one most likely to give another, and the note says a dose went in N
+  // minutes ago. Folding the two into one line is a layout question filed on CUL-572;
+  // until it is ruled, the louder card stands.
+  const doubleDoseCopy = layDouble?.conflict
     ? doubleDoseNote({
         drugName: payload.drugName,
         gapMinutes: layDouble.gapMinutes ?? 0,
