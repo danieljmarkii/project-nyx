@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-15
 
-Shaping brief (DISCOVERY) for [CUL-1782](https://linear.app/projectnyx/issue/CUL-1782). Nothing built yet: this session posted a decision brief and waits on the PM's go.
+Shaping (DISCOVERY), then the build, for [CUL-1782](https://linear.app/projectnyx/issue/CUL-1782). Shipped via #1767.
 
 ## What the code says
 
@@ -21,6 +21,25 @@ Shaping brief (DISCOVERY) for [CUL-1782](https://linear.app/projectnyx/issue/CUL
 - **Engineer:** one row in `analyze-vomit/index.ts` plus its tests; `ruleVersion` goes to `vomit6`.
 - **QA:** cat plant read renders the ruled line at call today; dog plant read keeps `monitor` with its plant line; a no-plant read never mentions plants.
 
+## Rulings
+
+- `go R1a R2a R3B R4`: the stopgap ships server-only, live on merge. Every cat plant read is call today, with call now named in the words for any chance of a lily. The signed wording; species "other" takes the cat line.
+- After adversarial pass 1 (B5, B1 and B3 all live in `_shared/incident-analysis.ts`, then held by #1770), ruled A: wait for #1770, then fix the shared file here.
+- After pass 2, ruled A: ship, with two main-origin breaks filed as Live harm ([CUL-3210](https://linear.app/projectnyx/issue/CUL-3210), [CUL-3211](https://linear.app/projectnyx/issue/CUL-3211)).
+
+## What was built
+
+- `analyze-vomit`: the `plant_material` flag on a cat or "other" read whose contents (the model's or the owner's) show plant. It forces a call and leads with the lily line. A dog keeps Keep an eye out, with its own plant line. `ruleVersion` `vomit6`.
+- `_shared/incident-analysis.ts`: the second look takes the copy the pipeline holds (a late raise keeps its words). A new opt-in, `addsOnIncompleteRead`, lets a hook's additions (never withdrawals) stand on a partial or unreadable read and in the held read. Stool does not opt in.
+- `_shared/incidentMayWait*`: a plant neighbour refuses may-wait, by flag or by contents.
+
+## What the reviews taught
+
+- A post-read hook that returns its own closure copy silently undoes any louder words the pipeline gained after the hook's run was built. Hand hooks the current copy.
+- Every "only on a complete read" gate is right for withdrawals and wrong for additions: an addition is presence, so it belongs on every read that saw something, including the held read a throw falls back on.
+
 ## Outcome
 
-Decision brief posted on CUL-1782. Awaiting the PM's go.
+Shipped via #1767. Residual: [CUL-3210](https://linear.app/projectnyx/issue/CUL-3210) and [CUL-3211](https://linear.app/projectnyx/issue/CUL-3211), both main-origin and Live harm. The lily question itself (Yes · No · Not sure, call now from the photo) is row 2.
+
+**One thing:** none — dispatched session, not this round's teach row
