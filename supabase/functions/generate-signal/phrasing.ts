@@ -1186,6 +1186,7 @@ export function phrasingPayload(finding: Finding, petName: string): Record<strin
       insight_type: 'symptom_chronicity',
       pet_name: petName,
       symptom: SYMPTOM_LABEL[finding.symptomType],
+      // The key keeps its name; it carries the week count the sentence prints (CUL-1799), not the floor's.
       active_weeks: finding.episodeWeeks ?? finding.activeWeeks,
       window_weeks: Math.round(finding.windowDays / 7),
       episode_count: finding.episodeCount,

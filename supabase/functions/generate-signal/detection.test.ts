@@ -2866,6 +2866,39 @@ Deno.test('CUL-1799 — an onset exactly a lookback old lands in the eighth week
   assert.match(templateChronicity(f, 'Nyx'), /across 8 of the last 8 weeks/)
 })
 
+Deno.test('CUL-1799 — weekly at 6pm with the newest this morning: 8 calendar bars print 8, not 7', () => {
+  // Adversarial pass 2's counterexample (now 05-30 12:00Z): onsets 05-30 08:00, then every 7
+  // days back at 18:00. 05-23 18:00 is 6.75 days back, so both instant grids fold it in with this
+  // morning's onset, but the bars are whole days (May 24–30, May 17–23, …): one onset per bar.
+  const at = (iso: string): SymptomEvent => symptom('vomit', iso)
+  const symptomEvents = [
+    at('2026-05-30T08:00:00.000Z'),
+    ...['05-23', '05-16', '05-09', '05-02', '04-25', '04-18', '04-11'].map((d) => at(`2026-${d}T18:00:00.000Z`)),
+  ]
+  const [utc] = detectChronicity(input({ symptomEvents }))
+  assert.ok(utc)
+  assert.equal(utc.episodeWeeks, 8, 'no valid zone: UTC calendar days')
+  assert.match(templateChronicity(utc, 'Nyx'), /across 8 of the last 8 weeks/)
+})
+
+Deno.test('CUL-1799 — the calendar bars are the owner\'s days: weekly at 10pm New York reads 8, where UTC days read 7', () => {
+  // New York (UTC−4 in May), now 05-30 08:00 local. Onsets this morning (06:00 local) and every
+  // 7 days back at 22:00 local, which is 02:00Z the NEXT UTC day. On the owner's days that is one
+  // onset per bar (8); on UTC days 05-24 02:00Z shares a bar with this morning (7). Every other grid
+  // merges it too (6.3 days from the newest, 6.4 from now), so only the owner's calendar says 8.
+  const at = (iso: string): SymptomEvent => symptom('vomit', iso)
+  const symptomEvents = [
+    at('2026-05-30T10:00:00.000Z'),
+    ...['05-24', '05-17', '05-10', '05-03', '04-26', '04-19', '04-12'].map((d) => at(`2026-${d}T02:00:00.000Z`)),
+  ]
+  const [ny] = detectChronicity(input({ symptomEvents, timezone: 'America/New_York' }))
+  assert.ok(ny)
+  assert.equal(ny.episodeWeeks, 8)
+  assert.match(templateChronicity(ny, 'Nyx'), /across 8 of the last 8 weeks/)
+  const [utc] = detectChronicity(input({ symptomEvents }))
+  assert.equal(utc.episodeWeeks, 7, 'without the zone the same rows read on UTC days')
+})
+
 Deno.test('CUL-1799 — property: the sentence never prints fewer weeks than the floor counts, nor more than the lookback', () => {
   // Seeded random courses; every one that fires must satisfy activeWeeks ≤ episodeWeeks ≤ 8.
   // mulberry32: 32-bit integer math throughout, so the sequence is exact on every engine.
@@ -2905,6 +2938,17 @@ Deno.test('CUL-1799 — property: the sentence never prints fewer weeks than the
       const stable = new Set(inWindow.map((d) => Math.floor((d - newest) / 7))).size
       assert.ok(w >= stable, `episodeWeeks ${w} < ${stable} phase-stable blocks`)
       if (stable > bars) dataGridWins++
+      // …nor below the calendar bars (no zone given: UTC days ending on today's UTC day).
+      const today = Math.floor(NOW_MS / DAY_MS)
+      const cal = new Set(
+        symptomEvents
+          .map((e) => Date.parse(e.occurredAt))
+          .filter((ms) => ms < NOW_MS && ms >= NOW_MS - 56 * DAY_MS)
+          .map((ms) => today - Math.floor(ms / DAY_MS))
+          .filter((d) => d >= 0 && d < 56)
+          .map((d) => Math.floor(d / 7)),
+      ).size
+      assert.ok(w >= cal, `episodeWeeks ${w} < ${cal} calendar bars`)
       if (w > f.activeWeeks) higher++
     }
   }
