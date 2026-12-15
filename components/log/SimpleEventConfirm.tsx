@@ -422,8 +422,9 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
   // tap may write again); false releases it (the write failed, the owner is still on
   // the confirm looking at the alert, so the pill must work again).
   //
-  // CUL-3177 — the try is split AT THE WRITE. Only a throw from `insertSimpleEvent`
-  // means nothing saved, so only it says "Couldn't save that" and releases the guard.
+  // CUL-3177 — the try is split AT THE WRITE. `insertSimpleEvent` rejects only when its
+  // row did not commit (everything after its INSERT is caught inside it), so only that
+  // rejection says "Couldn't save that" and releases the guard.
   // Once the write resolves the row is on disk: a throw in anything after it (the
   // optimistic row, the receipt, the host's beat) is logged and the commit stands.
   // Said as a failure, the owner would tap Log it again and write one episode twice,
@@ -431,6 +432,9 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
   async function handleLogIt(): Promise<boolean> {
     setSubmitting(true);
     const trimmedNotes = notes.trim() || null;
+    // The pill's sentence at the tap: the receipt's fallback if its composer throws, so
+    // the committed pill is still frozen, never back on the live clock.
+    const tapSentence = pillText;
     let res: Awaited<ReturnType<typeof insertSimpleEvent>>;
     try {
       res = await insertSimpleEvent({
@@ -487,8 +491,8 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
     }
     // The receipt is the RECORD's sentence, through the composer the beat and History
     // use (§5's sentence rule), so it can never claim more than the row holds. If the
-    // composer throws, the pill keeps its live sentence (`committedText ?? pillText`).
-    let receipt: string | null = null;
+    // composer throws, the pill keeps the sentence it showed at the tap, still frozen.
+    let receipt: string = tapSentence;
     try {
       receipt = summarizeLoggedRecord(record, res.occurredAtIso);
     } catch (e) {
@@ -498,6 +502,9 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
     // drawn even if the host's beat below throws, because the row exists.
     setCommittedText(receipt);
     setCommittedId(res.eventId);
+    // A note being typed when Log it was tapped: the field no longer feeds the row, so
+    // the keyboard goes with it (it used to go when the confirm unmounted).
+    Keyboard.dismiss();
     try {
       onLogged({
         eventId: res.eventId,
@@ -522,9 +529,6 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
     } catch (e) {
       console.error('[SimpleEventConfirm] saved, but the host beat failed:', e);
     }
-    // A note being typed when Log it was tapped: the field no longer feeds the row, so
-    // the keyboard goes with it (it used to go when the confirm unmounted).
-    Keyboard.dismiss();
     return true;
   }
 

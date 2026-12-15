@@ -343,7 +343,19 @@ export function EventTypeSheet({
     // lib/logCopy → describeOccurredAt). Until this, the sheet confirmed a "Found it"
     // vomit with the word "Logged": the app held the window it had just written and
     // said nothing about it, on the surface where the owner is least able to check.
-    setBeatSentence(summarizeLoggedRecord(result.record, result.occurredAtIso));
+    //
+    // CUL-3177 — the row is already on disk when this runs, so nothing here may keep the
+    // sheet on the confirm: a sheet left on 'confirm' offers "Discard this log?" over a
+    // saved row, and an owner who believes it would log the episode twice. The composer
+    // falls back to the type alone, which claims less than the row holds, never more.
+    let sentence: string;
+    try {
+      sentence = summarizeLoggedRecord(result.record, result.occurredAtIso);
+    } catch (e) {
+      console.error('[EventTypeSheet] saved, but the beat sentence failed:', e);
+      sentence = result.record.kind === 'event' ? result.record.typeLabel : 'Saved';
+    }
+    setBeatSentence(sentence);
     // CUL-802 — the same scope the full-screen /log flow routes on, asked with the
     // same predicate: a photo, on a type whose photo gets a read. `confirm` is the
     // type this write was for (captured at grid→confirm), never a re-read.
@@ -360,18 +372,31 @@ export function EventTypeSheet({
     // touch pause, the staleness guard and the §5.6 commit haptic from here; what it
     // buys is the Undo, which cannot exist without it (`undo()` refuses on `!payload`,
     // and `reverseLoggedEvent` has exactly one route — C-20).
-    useMomentStore.getState().showSheetBeat({
-      tone,
-      eventId: result.eventId,
-      occurredAt: result.occurredAtIso,
-      hasAttachment: result.hasAttachment,
-      hasNote: result.hasNote,
-      floorLine: result.floor,
+    let offerRead = false;
+    try {
       // CUL-1835, frame D0: a photo whose read the record would ask about, unanswered.
-      offerRead:
+      offerRead =
         result.hasAttachment && !!confirm && hasPerIncidentRead(confirm.type) &&
-        !!consentUserId && cachedAiConsent(consentUserId) === null,
-    });
+        !!consentUserId && cachedAiConsent(consentUserId) === null;
+    } catch (e) {
+      console.error('[EventTypeSheet] saved, but the read offer check failed:', e);
+    }
+    try {
+      useMomentStore.getState().showSheetBeat({
+        tone,
+        eventId: result.eventId,
+        occurredAt: result.occurredAtIso,
+        hasAttachment: result.hasAttachment,
+        hasNote: result.hasNote,
+        floorLine: result.floor,
+        offerRead,
+      });
+    } catch (e) {
+      console.error('[EventTypeSheet] saved, but the beat failed to register:', e);
+      // The floor line rides the beat. With no beat to say it, a log the phone's floor
+      // spoke about lands on its record instead, where the read is, never on a quiet check.
+      if (result.floor) setLandOnEventId(result.eventId);
+    }
     setBeatEventId(result.eventId);
     setStage('done');
   }

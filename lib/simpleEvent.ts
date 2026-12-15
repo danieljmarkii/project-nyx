@@ -156,7 +156,14 @@ export async function insertSimpleEvent(
   // Freshness (§2): a new symptom can change the cached insight set, so refresh
   // the AI Signal. Debounced so several logs in one sitting collapse into one
   // regen. Fire-and-forget — home re-reads cache on focus.
-  triggerSignalRegenDebounced(params.petId);
+  // CUL-3177 — the row is committed above, so nothing from here down may reject this
+  // function: a rejection reads to the caller as "nothing saved", and the owner's retry
+  // writes the episode twice. Each synchronous tail step is caught and logged.
+  try {
+    triggerSignalRegenDebounced(params.petId);
+  } catch (e) {
+    console.error('[insertSimpleEvent] saved, but the Signal regen failed to start:', e);
+  }
 
   // The phone's own floor over its rows, said at once (§8.5), then the server's re-check
   // (held by the drain until the event has landed). Never throws.
@@ -173,7 +180,11 @@ export async function insertSimpleEvent(
       }),
     ]);
     if (timer) clearTimeout(timer);
-    kickFloorChecks();
+    try {
+      kickFloorChecks();
+    } catch (e) {
+      console.error('[insertSimpleEvent] saved, but the floor re-check failed to start:', e);
+    }
   }
 
   return { eventId, occurredAtIso, now, floor };

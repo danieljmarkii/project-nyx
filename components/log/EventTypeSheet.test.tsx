@@ -81,6 +81,21 @@ jest.mock('./SimpleEventConfirm', () => {
         >
           stub-logged-with-photo
         </Text>
+        {/* CUL-3177 — a commit the phone's own floor spoke about. */}
+        <Text
+          onPress={() =>
+            onLogged({
+              eventId: 'e1',
+              occurredAtIso: '2026-08-13T17:33:00.000Z',
+              record: { kind: 'event', typeLabel: 'Vomit', confidence: 'witnessed', earliest: null, latest: null },
+              hasAttachment: false,
+              hasNote: false,
+              floor: { self: true, tier: 'call_today' },
+            })
+          }
+        >
+          stub-logged-with-floor
+        </Text>
         {/* CUL-612 — stand-ins for the three things the real confirm reports up.
             The DERIVATION of those booleans is SimpleEventConfirm.test's subject;
             what the sheet owes is the guard it puts in front of them. */}
@@ -1195,5 +1210,54 @@ describe('EventTypeSheet — the hand-off from the fan (CUL-1642)', () => {
     expect(name.props.children).toBe('Bartholomew Fitzgerald III');
     expect(name.props.numberOfLines).toBeUndefined();
     expect(view.getByLabelText('Logging for Bartholomew Fitzgerald III — switch pet')).toBeTruthy();
+  });
+});
+
+
+// ── A saved row is never offered as a discard (CUL-3177) ─────────────────────
+//
+// handleLogged runs after the row is on disk. A throw in it used to leave the sheet on
+// 'confirm', where the scrim asks "Discard this log? The photo won't be saved." over a
+// row and photo that exist, and an owner who believes it logs the episode twice.
+describe('EventTypeSheet — a saved row is never offered as a discard (CUL-3177)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const completionCard = require('../../lib/completionCard');
+  let alert: jest.SpyInstance;
+  const realShowSheetBeat = useMomentStore.getState().showSheetBeat;
+
+  beforeEach(() => {
+    seedPets(1);
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    (router.push as jest.Mock).mockClear();
+  });
+  afterEach(() => {
+    useMomentStore.setState({ showSheetBeat: realShowSheetBeat });
+    jest.restoreAllMocks();
+  });
+
+  it('the beat sentence throwing: the beat still lands, and closing never asks to discard', () => {
+    jest.spyOn(completionCard, 'summarizeLoggedRecord').mockImplementation(() => { throw new Error('bad iso'); });
+    const onClose = jest.fn();
+    const view = render(<EventTypeSheet visible onClose={onClose} />);
+    fireEvent.press(view.getByLabelText('Log vomit'));
+    fireEvent.press(view.getByText('stub-add-photo'));
+    fireEvent.press(view.getByText('stub-logged'));
+    // The beat is on, naming the type alone: less than the row holds, never more.
+    expect(view.getByText('beat-title:Vomit')).toBeTruthy();
+    expect(useMomentStore.getState().payload).not.toBeNull();
+    fireEvent.press(view.getByLabelText('Close'));
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('the beat failing to register: a floor-spoken log lands on its record, never a quiet check', () => {
+    useMomentStore.setState({ showSheetBeat: () => { throw new Error('register'); } });
+    const view = render(<EventTypeSheet visible onClose={jest.fn()} />);
+    fireEvent.press(view.getByLabelText('Log vomit'));
+    fireEvent.press(view.getByText('stub-logged-with-floor'));
+    // The sheet still reaches 'done' (the beat renders), so nothing offers a discard.
+    expect(view.getByText(/^beat-title:Vomit/)).toBeTruthy();
+    fireEvent.press(view.getByText('stub-done'));
+    expect(router.push).toHaveBeenCalledWith('/event/e1');
   });
 });
