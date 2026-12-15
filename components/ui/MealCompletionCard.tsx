@@ -53,6 +53,7 @@ import { useTransientSeat } from './transientSeat';
 // lands back on a tabs screen after a log. At regular there is no bottom bar, and the
 // card takes its seat from `useTransientSeat` instead (CUL-2267).
 import { TAB_HEIGHT } from '../nav/NyxTabBar';
+import { SheetPresence } from '../motion/RisingSheet';
 
 // Hold the card open this long after a chip tap so the selected chip is visibly
 // confirmed before dismiss. Per the B-014 persona round: snatching it away
@@ -1178,7 +1179,9 @@ export function MealCompletionCard() {
           AddTrialFoodSheet (B-616 PR 2), reused verbatim (mock §3). Its own Modal,
           so it survives the card's dismiss; rendered off the captured addTarget, so
           a second meal logged mid-add can never swap the food it is about. */}
-      {addTarget && (
+      {/* Held through its way out (CUL-3176). */}
+      <SheetPresence>
+        {addTarget ? (
         <AddTrialFoodSheet
           model={buildAddTrialFoodSheet(addTarget.petName, foodLabel(addTarget.food), addTarget.trial)}
           saving={addSaving}
@@ -1186,7 +1189,8 @@ export function MealCompletionCard() {
           onConfirm={handleAddConfirm}
           onCancel={handleAddCancel}
         />
-      )}
+        ) : null}
+      </SheetPresence>
     </>
   );
 }

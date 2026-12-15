@@ -1,10 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  KeyboardAvoidingView,
   Linking,
-  Modal,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -41,7 +38,7 @@ import {
 import { isRemoteChannel } from '../../lib/vetContacts';
 import { useVetContactsOn } from '../../hooks/useVetContacts';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
-import { useColumnWidth, useSheetCap } from '../../hooks/useLayoutClass';
+import { useColumnWidth } from '../../hooks/useLayoutClass';
 import type { VetReminderStatus } from '../../hooks/useVetReminders';
 import {
   describeReminderInstant,
@@ -49,7 +46,7 @@ import {
   type ReminderAppointment,
 } from '../../lib/vetReminders';
 import { RemindMeRow } from './RemindMeRow';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 /** Which arm of the sheet is open — the one question "Add" asks first. */
 export type VisitMode = 'booked' | 'happened';
@@ -143,8 +140,6 @@ export function BookVisitSheet({
   onClose,
   onSubmit,
 }: Props) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   // Vet contacts (CUL-2766, spec §4.2): the logging door opens on a PAST CONTACT, behind the
   // allowlist and the opt-in. It is the happened arm's door, so the host keeps opening
@@ -426,224 +421,71 @@ export function BookVisitSheet({
   );
 
   return (
-    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={closeUnlessSaving}>
-      <KeyboardAvoidingView
-        style={styles.backdrop}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    // Rises on the app's motion (CUL-3176).
+    <RisingSheet
+      visible={visible}
+      onRequestClose={closeUnlessSaving}
+      onScrimPress={closeUnlessSaving}
+      keyboardAvoiding
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+    >
+      <View style={styles.grabber} />
+      <ThemedText
+        style={styles.title}
+        accessibilityRole={past ? 'header' : undefined}
+        accessibilityLiveRegion={past ? 'polite' : undefined}
       >
-        <Pressable style={styles.scrim} onPress={closeUnlessSaving} accessibilityLabel="Close" />
-        <View
-          style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
-          accessibilityViewIsModal
-        >
-          <View style={styles.grabber} />
-          <ThemedText
-            style={styles.title}
-            accessibilityRole={past ? 'header' : undefined}
-            accessibilityLiveRegion={past ? 'polite' : undefined}
-          >
-            {past ? pastTitle : isBooked ? 'Next visit' : 'A visit that happened'}
-          </ThemedText>
-          <ThemedText style={styles.subtitle}>For {petName}</ThemedText>
+        {past ? pastTitle : isBooked ? 'Next visit' : 'A visit that happened'}
+      </ThemedText>
+      <ThemedText style={styles.subtitle}>For {petName}</ThemedText>
 
-          <ScrollView
-            style={styles.scroll}
-            contentContainerStyle={styles.scrollInner}
-            keyboardShouldPersistTaps="handled"
-          >
-            {past ? (
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollInner}
+        keyboardShouldPersistTaps="handled"
+      >
+        {past ? (
+          <>
+            {/* No "Has this visit happened?": from the logging door it has (the owner
+                review, §0.2). The one question is how the owner heard. */}
+            {/* The chips are entry (CUL-2830): a phone whose switch is off edits a call's day,
+                time and words, never its channel. The title still names the record. */}
+            {contactsOn ? (
               <>
-                {/* No "Has this visit happened?": from the logging door it has (the owner
-                    review, §0.2). The one question is how the owner heard. */}
-                {/* The chips are entry (CUL-2830): a phone whose switch is off edits a call's day,
-                    time and words, never its channel. The title still names the record. */}
-                {contactsOn ? (
-                  <>
-                    <SectionLabel label={CHANNEL_QUESTION} style={styles.firstLabel} />
-                    <ChipGroup
-                      options={CHANNEL_OPTIONS.map((o) => ({ value: o.value, label: o.label, accessibilityLabel: o.spoken }))}
-                      value={channel}
-                      onChange={(next) => {
-                        if (!next) return;
-                        setChannel(next as VisitChannel);
-                        setChannelTouched(true);
-                      }}
-                      // Required: one of the four is always true.
-                      allowDeselect={false}
-                      accessibilityLabel={CHANNEL_QUESTION}
-                      style={styles.modes}
-                    />
-                  </>
-                ) : null}
-
-                {/* Day and Time side by side; they stack when the column is narrow or the
-                    text is large (mock B5, B6), never truncate. */}
-                <View style={whenStacks ? undefined : styles.whenRow}>
-                  <View style={whenStacks ? undefined : styles.whenCell}>
-                    <SectionLabel label="Day" style={styles.label} />
-                    <TouchableOpacity
-                      style={styles.value}
-                      onPress={() => setShowDayPicker((v) => !v)}
-                      activeOpacity={0.7}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Day, ${pastDayLabel(day)}`}
-                      accessibilityHint="Opens a date picker"
-                    >
-                      <ThemedText style={styles.valueText}>{pastDayLabel(day)}</ThemedText>
-                    </TouchableOpacity>
-                  </View>
-                  <View style={whenStacks ? undefined : styles.whenCell}>
-                    <SectionLabel label="Time" style={styles.label} />
-                    <View style={styles.timeRow}>
-                      <TouchableOpacity
-                        style={[styles.value, styles.timeValue]}
-                        onPress={toggleTimePicker}
-                        activeOpacity={0.7}
-                        accessibilityRole="button"
-                        accessibilityLabel={time ? `Time, ${formatTime(time)}` : 'Time, not set'}
-                        accessibilityHint="Opens a time picker"
-                      >
-                        <ThemedText style={time ? styles.valueText : styles.valuePlaceholder}>
-                          {time ? formatTime(time) : 'Optional'}
-                        </ThemedText>
-                      </TouchableOpacity>
-                      {time ? (
-                        <TouchableOpacity
-                          onPress={clearTime}
-                          style={styles.clearTime}
-                          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                          accessibilityRole="button"
-                          accessibilityLabel="Clear the time"
-                        >
-                          <ThemedText style={styles.clearTimeText}>Clear</ThemedText>
-                        </TouchableOpacity>
-                      ) : null}
-                    </View>
-                  </View>
-                </View>
-                {showDayPicker && (
-                  <DateTimePicker
-                    value={day}
-                    mode="date"
-                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                    themeVariant="light"
-                    accentColor={colorRoles.action.onLight}
-                    // A contact that happened is today or earlier, like a logged visit.
-                    maximumDate={new Date()}
-                    onChange={(_, picked) => {
-                      if (Platform.OS !== 'ios') setShowDayPicker(false);
-                      if (picked) setDay(picked);
-                    }}
-                  />
-                )}
-                {showTimePicker && (
-                  <DateTimePicker
-                    value={time ?? timeSeed(day)}
-                    mode="time"
-                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                    themeVariant="light"
-                    accentColor={colorRoles.action.onLight}
-                    // On today, nothing later than now (a contact that happened); the save
-                    // clamps too, for a day moved back to today under a set time.
-                    maximumDate={latestTimeOn(day)}
-                    onChange={(_, picked) => {
-                      if (Platform.OS !== 'ios') setShowTimePicker(false);
-                      if (picked) setTime(picked);
-                    }}
-                  />
-                )}
-
-                {/* At the clinic keeps the shipped order, Where then what it was about (B3);
-                    on a remote contact what it was about leads and Where is optional
-                    context beneath it (B1). */}
-                {isRemoteChannel(channel) ? (
-                  <>
-                    {aboutBlock}
-                    {whereBlock}
-                  </>
-                ) : (
-                  <>
-                    {whereBlock}
-                    {aboutBlock}
-                  </>
-                )}
-
-                {/* Also about (Sam, §0.2): one call about both cats writes one INDEPENDENT
-                    row per pet. Multi-pet homes only, remote contacts only, never on an
-                    edit. Chips, not the booking door's switches, which keep their wording. */}
-                {!edit && isRemoteChannel(channel) && otherPets.length > 0 ? (
-                  <>
-                    <SectionLabel label="Also about" style={styles.label} />
-                    <MultiChipGroup
-                      options={otherPets.map((p) => ({ value: p.id, label: p.name }))}
-                      values={[...alsoFor]}
-                      onToggle={toggleAlso}
-                      accessibilityLabel="Also about"
-                    />
-                  </>
-                ) : null}
-
-                <PrimaryButton
-                  label={contactSaveLabel(channel, petName, alsoNames)}
-                  onPress={submit}
-                  loading={busy}
-                  style={styles.submit}
+                <SectionLabel label={CHANNEL_QUESTION} style={styles.firstLabel} />
+                <ChipGroup
+                  options={CHANNEL_OPTIONS.map((o) => ({ value: o.value, label: o.label, accessibilityLabel: o.spoken }))}
+                  value={channel}
+                  onChange={(next) => {
+                    if (!next) return;
+                    setChannel(next as VisitChannel);
+                    setChannelTouched(true);
+                  }}
+                  // Required: one of the four is always true.
+                  allowDeselect={false}
+                  accessibilityLabel={CHANNEL_QUESTION}
+                  style={styles.modes}
                 />
-                {/* Never cut (mock B6): it carries "No exam". */}
-                <ThemedText style={styles.footnote}>{contactSheetFootnote(channel, petName)}</ThemedText>
               </>
-            ) : (
-            <>
-            {/* The question is ASKED, out loud. The first draft rendered the two
-                chips bare, with the question only in `accessibilityLabel` — which
-                made it the one control on the sheet with no visible label while
-                every field below it had one, and turned the spec's "'Add' asks one
-                thing first" into an assertion a first-timer has to infer from the
-                title changing. */}
-            <SectionLabel label="Has this visit happened?" style={styles.firstLabel} />
-            <ChipGroup
-              options={MODE_OPTIONS}
-              value={mode}
-              onChange={(next) => next && changeMode(next as VisitMode)}
-              // A required choice: one of the two is always true, so a second tap
-              // on the active chip must not clear it.
-              allowDeselect={false}
-              accessibilityLabel="Has this visit happened yet"
-              style={styles.modes}
-            />
+            ) : null}
 
-            <SectionLabel label="When" style={styles.label} />
-            <TouchableOpacity
-              style={styles.value}
-              onPress={() => setShowDayPicker((v) => !v)}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityLabel={`Date, ${dayLabel}`}
-              accessibilityHint="Opens a date picker"
-            >
-              <ThemedText style={styles.valueText}>{dayLabel}</ThemedText>
-            </TouchableOpacity>
-            {showDayPicker && (
-              <DateTimePicker
-                value={day}
-                mode="date"
-                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                themeVariant="light"
-                accentColor={colorRoles.action.onLight}
-                // A booking is in the future, a logged visit is in the past. The
-                // bound is the honest one for each arm rather than one shared
-                // compromise that lets an owner book last Tuesday.
-                minimumDate={isBooked ? startOfDay(new Date()) : undefined}
-                maximumDate={isBooked ? undefined : new Date()}
-                onChange={(_, picked) => {
-                  if (Platform.OS !== 'ios') setShowDayPicker(false);
-                  if (picked) setDay(picked);
-                }}
-              />
-            )}
-
-            {isBooked && (
-              <>
+            {/* Day and Time side by side; they stack when the column is narrow or the
+                text is large (mock B5, B6), never truncate. */}
+            <View style={whenStacks ? undefined : styles.whenRow}>
+              <View style={whenStacks ? undefined : styles.whenCell}>
+                <SectionLabel label="Day" style={styles.label} />
+                <TouchableOpacity
+                  style={styles.value}
+                  onPress={() => setShowDayPicker((v) => !v)}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Day, ${pastDayLabel(day)}`}
+                  accessibilityHint="Opens a date picker"
+                >
+                  <ThemedText style={styles.valueText}>{pastDayLabel(day)}</ThemedText>
+                </TouchableOpacity>
+              </View>
+              <View style={whenStacks ? undefined : styles.whenCell}>
                 <SectionLabel label="Time" style={styles.label} />
                 <View style={styles.timeRow}>
                   <TouchableOpacity
@@ -658,9 +500,6 @@ export function BookVisitSheet({
                       {time ? formatTime(time) : 'Optional'}
                     </ThemedText>
                   </TouchableOpacity>
-                  {/* Only rendered once there IS a time to clear: a control that
-                      undoes nothing is chrome, and `disabled` would be a claim
-                      that something is there to remove (C-7). */}
                   {time ? (
                     <TouchableOpacity
                       onPress={clearTime}
@@ -673,144 +512,296 @@ export function BookVisitSheet({
                     </TouchableOpacity>
                   ) : null}
                 </View>
-                {showTimePicker && (
-                  <DateTimePicker
-                    value={time ?? defaultTimeOfDay(day)}
-                    mode="time"
-                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                    themeVariant="light"
-                    accentColor={colorRoles.action.onLight}
-                    onChange={(_, picked) => {
-                      if (Platform.OS !== 'ios') setShowTimePicker(false);
-                      if (picked) setTime(picked);
-                    }}
-                  />
-                )}
+              </View>
+            </View>
+            {showDayPicker && (
+              <DateTimePicker
+                value={day}
+                mode="date"
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                themeVariant="light"
+                accentColor={colorRoles.action.onLight}
+                // A contact that happened is today or earlier, like a logged visit.
+                maximumDate={new Date()}
+                onChange={(_, picked) => {
+                  if (Platform.OS !== 'ios') setShowDayPicker(false);
+                  if (picked) setDay(picked);
+                }}
+              />
+            )}
+            {showTimePicker && (
+              <DateTimePicker
+                value={time ?? timeSeed(day)}
+                mode="time"
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                themeVariant="light"
+                accentColor={colorRoles.action.onLight}
+                // On today, nothing later than now (a contact that happened); the save
+                // clamps too, for a day moved back to today under a set time.
+                maximumDate={latestTimeOn(day)}
+                onChange={(_, picked) => {
+                  if (Platform.OS !== 'ios') setShowTimePicker(false);
+                  if (picked) setTime(picked);
+                }}
+              />
+            )}
+
+            {/* At the clinic keeps the shipped order, Where then what it was about (B3);
+                on a remote contact what it was about leads and Where is optional
+                context beneath it (B1). */}
+            {isRemoteChannel(channel) ? (
+              <>
+                {aboutBlock}
+                {whereBlock}
+              </>
+            ) : (
+              <>
+                {whereBlock}
+                {aboutBlock}
               </>
             )}
 
-            <SectionLabel label="Where" style={styles.label} />
-            <TextField
-              value={clinicName}
-              onChangeText={setClinicName}
-              placeholder="Clinic"
-              accessibilityLabel="Clinic"
-            />
-            <TextField
-              value={vetName}
-              onChangeText={setVetName}
-              placeholder="Vet"
-              accessibilityLabel="Vet"
-              containerStyle={styles.stackedField}
-            />
-            {prefill.clinicName || prefill.vetName ? (
-              <ThemedText style={styles.hint}>From the last visit — change it if it moved.</ThemedText>
-            ) : null}
-
-            <SectionLabel label="Reason" style={styles.label} />
-            <TextField
-              value={reason}
-              onChangeText={setReason}
-              placeholder="Recheck, vaccines, something new…"
-              accessibilityLabel="Reason"
-            />
-
-            {/* Sam's ask (§0.2): two cats, one car journey, one appointment slot.
-                Renders only in a multi-pet account — a toggle that can only ever
-                do nothing is not an option, it is furniture. Booking only: a
-                second row here is a second APPOINTMENT, and what "also for" would
-                mean about a visit that already happened is a different question
-                than this sheet is asking. */}
-            {isBooked && otherPets.length > 0 ? (
-              <View style={styles.alsoFor}>
-                {otherPets.map((pet) => (
-                  <View key={pet.id} style={styles.alsoForRow}>
-                    <View style={styles.alsoForMain}>
-                      <ThemedText style={styles.alsoForLabel}>Also for {pet.name}</ThemedText>
-                      <ThemedText style={styles.alsoForSub}>
-                        {/* A SECOND appointment, not a shared one — each pet's row
-                            is independent, which is what makes cancelling one later
-                            leave the other standing. "The same appointment" would
-                            read as one booking and become a real misunderstanding
-                            the moment a cancel control exists. */}
-                        Books {pet.name} a second appointment at the same time
-                      </ThemedText>
-                    </View>
-                    <Switch
-                      value={alsoFor.has(pet.id)}
-                      onValueChange={(next) =>
-                        setAlsoFor((prev) => {
-                          const out = new Set(prev);
-                          if (next) out.add(pet.id);
-                          else out.delete(pet.id);
-                          return out;
-                        })
-                      }
-                      trackColor={{ true: colorRoles.action.onLight, false: theme.colorBorderStrong }}
-                      ios_backgroundColor={theme.colorBorderStrong}
-                      accessibilityLabel={`Also book this appointment for ${pet.name}`}
-                    />
-                  </View>
-                ))}
-              </View>
-            ) : null}
-
-            {isBooked ? (
-              <RemindMeRow
-                status={reminderStatus}
-                picked={remindMe}
-                onToggle={() => setRemindMe((v) => !v)}
-                onOpenSettings={() => {
-                  Linking.openSettings().catch((e) => console.warn('[book visit] open settings failed:', e));
-                }}
-                times={reminderTimes}
-                onePet={otherPets.length === 0}
-              />
+            {/* Also about (Sam, §0.2): one call about both cats writes one INDEPENDENT
+                row per pet. Multi-pet homes only, remote contacts only, never on an
+                edit. Chips, not the booking door's switches, which keep their wording. */}
+            {!edit && isRemoteChannel(channel) && otherPets.length > 0 ? (
+              <>
+                <SectionLabel label="Also about" style={styles.label} />
+                <MultiChipGroup
+                  options={otherPets.map((p) => ({ value: p.id, label: p.name }))}
+                  values={[...alsoFor]}
+                  onToggle={toggleAlso}
+                  accessibilityLabel="Also about"
+                />
+              </>
             ) : null}
 
             <PrimaryButton
-              label={isBooked ? 'Add the appointment' : `Save ${petName}’s visit`}
+              label={contactSaveLabel(channel, petName, alsoNames)}
               onPress={submit}
               loading={busy}
               style={styles.submit}
             />
+            {/* Never cut (mock B6): it carries "No exam". */}
+            <ThemedText style={styles.footnote}>{contactSheetFootnote(channel, petName)}</ThemedText>
+          </>
+        ) : (
+        <>
+        {/* The question is ASKED, out loud. The first draft rendered the two
+            chips bare, with the question only in `accessibilityLabel` — which
+            made it the one control on the sheet with no visible label while
+            every field below it had one, and turned the spec's "'Add' asks one
+            thing first" into an assertion a first-timer has to infer from the
+            title changing. */}
+        <SectionLabel label="Has this visit happened?" style={styles.firstLabel} />
+        <ChipGroup
+          options={MODE_OPTIONS}
+          value={mode}
+          onChange={(next) => next && changeMode(next as VisitMode)}
+          // A required choice: one of the two is always true, so a second tap
+          // on the active chip must not clear it.
+          allowDeselect={false}
+          accessibilityLabel="Has this visit happened yet"
+          style={styles.modes}
+        />
 
-            {/* Says what the save does elsewhere in the app, in the tense it is
-                true in — and ONLY what is true today.
+        <SectionLabel label="When" style={styles.label} />
+        <TouchableOpacity
+          style={styles.value}
+          onPress={() => setShowDayPicker((v) => !v)}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={`Date, ${dayLabel}`}
+          accessibilityHint="Opens a date picker"
+        >
+          <ThemedText style={styles.valueText}>{dayLabel}</ThemedText>
+        </TouchableOpacity>
+        {showDayPicker && (
+          <DateTimePicker
+            value={day}
+            mode="date"
+            display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+            themeVariant="light"
+            accentColor={colorRoles.action.onLight}
+            // A booking is in the future, a logged visit is in the past. The
+            // bound is the honest one for each arm rather than one shared
+            // compromise that lets an owner book last Tuesday.
+            minimumDate={isBooked ? startOfDay(new Date()) : undefined}
+            maximumDate={isBooked ? undefined : new Date()}
+            onChange={(_, picked) => {
+              if (Platform.OS !== 'ios') setShowDayPicker(false);
+              if (picked) setDay(picked);
+            }}
+          />
+        )}
 
-                Mock E3's line — "Shows on Home five days before. No reminder yet"
-                — was WITHHELD while the Home strip (A2, VV-5) did not exist, on the
-                reasoning that an owner who books Tuesday's recheck, reads it, then
-                watches Home for five days and sees nothing concludes the save
-                failed. The note that withheld it said it would return, verbatim,
-                with the strip. VV-5 shipped the strip and the copy did not follow,
-                which left the last thing an owner reads before booking describing
-                only what the app WON'T do (CUL-953 item 2).
-
-                Returned verbatim. The "five" is the strip's own
-                `APPOINTMENT_WINDOW_DAYS`, spelled as a word because that is how the
-                sentence reads — and pinned to the constant by a test rather than
-                interpolated, so widening the window reds a check that names this
-                line instead of silently leaving it wrong.
-
-                The `happened` half is unchanged — true then, true now, and the one
-                consequence of this save the owner cannot see: a logged visit moves
-                the vet report's window. Never "from today" — the report's rung 1 is
-                strictly before today (§4.1 D2, AC 9).
-
-                "No reminder yet" left with CUL-2728: Remind me sits just above, and it
-                says exactly what a reminder will be, so the footnote no longer has to. */}
-            <ThemedText style={styles.footnote}>
-              {isBooked
-                ? 'Shows on Home five days before.'
-                : 'Your next vet report starts from this visit.'}
-            </ThemedText>
-            </>
+        {isBooked && (
+          <>
+            <SectionLabel label="Time" style={styles.label} />
+            <View style={styles.timeRow}>
+              <TouchableOpacity
+                style={[styles.value, styles.timeValue]}
+                onPress={toggleTimePicker}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={time ? `Time, ${formatTime(time)}` : 'Time, not set'}
+                accessibilityHint="Opens a time picker"
+              >
+                <ThemedText style={time ? styles.valueText : styles.valuePlaceholder}>
+                  {time ? formatTime(time) : 'Optional'}
+                </ThemedText>
+              </TouchableOpacity>
+              {/* Only rendered once there IS a time to clear: a control that
+                  undoes nothing is chrome, and `disabled` would be a claim
+                  that something is there to remove (C-7). */}
+              {time ? (
+                <TouchableOpacity
+                  onPress={clearTime}
+                  style={styles.clearTime}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear the time"
+                >
+                  <ThemedText style={styles.clearTimeText}>Clear</ThemedText>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            {showTimePicker && (
+              <DateTimePicker
+                value={time ?? defaultTimeOfDay(day)}
+                mode="time"
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                themeVariant="light"
+                accentColor={colorRoles.action.onLight}
+                onChange={(_, picked) => {
+                  if (Platform.OS !== 'ios') setShowTimePicker(false);
+                  if (picked) setTime(picked);
+                }}
+              />
             )}
-          </ScrollView>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+          </>
+        )}
+
+        <SectionLabel label="Where" style={styles.label} />
+        <TextField
+          value={clinicName}
+          onChangeText={setClinicName}
+          placeholder="Clinic"
+          accessibilityLabel="Clinic"
+        />
+        <TextField
+          value={vetName}
+          onChangeText={setVetName}
+          placeholder="Vet"
+          accessibilityLabel="Vet"
+          containerStyle={styles.stackedField}
+        />
+        {prefill.clinicName || prefill.vetName ? (
+          <ThemedText style={styles.hint}>From the last visit — change it if it moved.</ThemedText>
+        ) : null}
+
+        <SectionLabel label="Reason" style={styles.label} />
+        <TextField
+          value={reason}
+          onChangeText={setReason}
+          placeholder="Recheck, vaccines, something new…"
+          accessibilityLabel="Reason"
+        />
+
+        {/* Sam's ask (§0.2): two cats, one car journey, one appointment slot.
+            Renders only in a multi-pet account — a toggle that can only ever
+            do nothing is not an option, it is furniture. Booking only: a
+            second row here is a second APPOINTMENT, and what "also for" would
+            mean about a visit that already happened is a different question
+            than this sheet is asking. */}
+        {isBooked && otherPets.length > 0 ? (
+          <View style={styles.alsoFor}>
+            {otherPets.map((pet) => (
+              <View key={pet.id} style={styles.alsoForRow}>
+                <View style={styles.alsoForMain}>
+                  <ThemedText style={styles.alsoForLabel}>Also for {pet.name}</ThemedText>
+                  <ThemedText style={styles.alsoForSub}>
+                    {/* A SECOND appointment, not a shared one — each pet's row
+                        is independent, which is what makes cancelling one later
+                        leave the other standing. "The same appointment" would
+                        read as one booking and become a real misunderstanding
+                        the moment a cancel control exists. */}
+                    Books {pet.name} a second appointment at the same time
+                  </ThemedText>
+                </View>
+                <Switch
+                  value={alsoFor.has(pet.id)}
+                  onValueChange={(next) =>
+                    setAlsoFor((prev) => {
+                      const out = new Set(prev);
+                      if (next) out.add(pet.id);
+                      else out.delete(pet.id);
+                      return out;
+                    })
+                  }
+                  trackColor={{ true: colorRoles.action.onLight, false: theme.colorBorderStrong }}
+                  ios_backgroundColor={theme.colorBorderStrong}
+                  accessibilityLabel={`Also book this appointment for ${pet.name}`}
+                />
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {isBooked ? (
+          <RemindMeRow
+            status={reminderStatus}
+            picked={remindMe}
+            onToggle={() => setRemindMe((v) => !v)}
+            onOpenSettings={() => {
+              Linking.openSettings().catch((e) => console.warn('[book visit] open settings failed:', e));
+            }}
+            times={reminderTimes}
+            onePet={otherPets.length === 0}
+          />
+        ) : null}
+
+        <PrimaryButton
+          label={isBooked ? 'Add the appointment' : `Save ${petName}’s visit`}
+          onPress={submit}
+          loading={busy}
+          style={styles.submit}
+        />
+
+        {/* Says what the save does elsewhere in the app, in the tense it is
+            true in — and ONLY what is true today.
+
+            Mock E3's line — "Shows on Home five days before. No reminder yet"
+            — was WITHHELD while the Home strip (A2, VV-5) did not exist, on the
+            reasoning that an owner who books Tuesday's recheck, reads it, then
+            watches Home for five days and sees nothing concludes the save
+            failed. The note that withheld it said it would return, verbatim,
+            with the strip. VV-5 shipped the strip and the copy did not follow,
+            which left the last thing an owner reads before booking describing
+            only what the app WON'T do (CUL-953 item 2).
+
+            Returned verbatim. The "five" is the strip's own
+            `APPOINTMENT_WINDOW_DAYS`, spelled as a word because that is how the
+            sentence reads — and pinned to the constant by a test rather than
+            interpolated, so widening the window reds a check that names this
+            line instead of silently leaving it wrong.
+
+            The `happened` half is unchanged — true then, true now, and the one
+            consequence of this save the owner cannot see: a logged visit moves
+            the vet report's window. Never "from today" — the report's rung 1 is
+            strictly before today (§4.1 D2, AC 9).
+
+            "No reminder yet" left with CUL-2728: Remind me sits just above, and it
+            says exactly what a reminder will be, so the footnote no longer has to. */}
+        <ThemedText style={styles.footnote}>
+          {isBooked
+            ? 'Shows on Home five days before.'
+            : 'Your next vet report starts from this visit.'}
+        </ThemedText>
+        </>
+        )}
+      </ScrollView>
+    </RisingSheet>
   );
 }
 
@@ -863,14 +854,6 @@ function formatTime(d: Date): string {
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  scrim: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: theme.colorScrim,
-  },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,

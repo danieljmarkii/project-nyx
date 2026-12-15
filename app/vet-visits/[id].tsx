@@ -94,6 +94,7 @@ import {
 import { destructiveConfirm } from '../../lib/haptics';
 import { useVetContactsOn } from '../../hooks/useVetContacts';
 import type { VisitChannel } from '../../lib/vetVisits';
+import { SheetPresence } from '../../components/motion/RisingSheet';
 
 // One visit: the one page's Visited face (Correct the visit row 02, CUL-2817; spec §4.5).
 //
@@ -839,6 +840,9 @@ export default function VetVisitScreen() {
           }
         : null;
   const openFact = (field: VisitFactField) => openSheet(field);
+  // A question's sheet whose question has gone (removed on another phone while it was open)
+  // has nothing to show, so it is not opened.
+  const visitSheetKind = isPanelKind(sheet) && !sheetPanel ? null : sheet;
 
   function openLinkSheet(next: NonNullable<typeof linkSheet>) {
     setCrossing(null);
@@ -859,11 +863,24 @@ export default function VetVisitScreen() {
     // has left cannot take focus.
     if (key) setTimeout(() => focusAccessibility(linkRows.current.get(key)), 0);
   }
-  // A door out of a sheet dismisses the sheet first (C-14), then goes.
+  // A door out of a sheet dismisses the sheet first (C-14), then goes: once the sheet's way
+  // out has ended and its window is down (CUL-3176), never in the commit that closed it, so a
+  // setup's Modal or a modal route never presents over a sheet still on screen.
+  const linkLeave = useRef<(() => void) | null>(null);
   function leaveLinkSheet(go: () => void) {
+    linkLeave.current = go;
     setLinkSheet(null);
-    go();
   }
+  // Whether the slot still holds a sheet, the one leaving included: the setups below are
+  // Modals too, and present only once it is empty.
+  const [slotHeld, setSlotHeld] = useState(false);
+  const slotAsked = useRef(false);
+  const runLinkLeave = useCallback(() => {
+    setSlotHeld(slotAsked.current);
+    const go = linkLeave.current;
+    linkLeave.current = null;
+    go?.();
+  }, []);
 
   // A CONTACT's *Add to the plan*: *What did the vet say?*, the one screen a call, text or
   // email still has (Vet contacts §4.3). Never taken for a visit: that file sends an exam
@@ -904,6 +921,8 @@ export default function VetVisitScreen() {
   // A call edits as a call on every phone (CUL-2830): the visit's after screen would offer an
   // exam's plan over a phone consult.
   const editsAsContact = detail !== null && isRemoteChannel(channelOf(detail.visit.channel));
+  slotAsked.current = detail !== null && !editsAsContact && (linkSheet !== null || visitSheetKind !== null);
+  if (slotAsked.current && !slotHeld) setSlotHeld(true);
 
   // The visit summary (CUL-3026): one slot under the header, above Notes. It reads its own flag
   // and draws nothing, and requests nothing, with it off (acceptance 7).
@@ -1157,87 +1176,84 @@ export default function VetVisitScreen() {
         stateNode('missing', () => undefined)
       ) : null}
 
-      {detail && !editsAsContact && linkSheet?.kind === 'add' ? (
-        <AddToVisitSheet
-          visitId={detail.visit.id}
-          petName={petName}
-          onClose={closeLinkSheet}
-          onChanged={() => void load()}
-          // *Something new* is the real setup, with this visit as its origin, in this page's
-          // one Modal: the sheet comes down first, then the setup goes up (C-14).
-          onNewMedication={() =>
-            leaveLinkSheet(() => {
-              openTrialSetup(false);
-              setMedicationSetup(true);
-            })
-          }
-          onNewTrial={() =>
-            leaveLinkSheet(() => {
-              setMedicationSetup(false);
-              openTrialSetup(true);
-            })
-          }
-        />
-      ) : null}
-      {detail && !editsAsContact && linkSheet?.kind === 'recheck' ? (
-        <RecheckSheet
-          petName={petName}
-          nextVisitAt={detail.visit.next_visit_at}
-          visitDay={detail.visit.visited_at}
-          booked={recheckBooking !== null}
-          bookings={linkSheet.bookings}
-          onSet={async (day) => {
-            await setVisitRecheck(detail.visit.id, localDateKey(day));
-            await load();
-          }}
-          onClear={async () => {
-            await clearRecheckWithUndo(detail.visit.id, () => void load());
-          }}
-          onBook={() => leaveLinkSheet(bookRecheck)}
-          onOpenBooking={(appointmentId) =>
-            leaveLinkSheet(() => router.push(`/vet-visits/edit-appointment?appointment=${appointmentId}`))
-          }
-          onClose={closeLinkSheet}
-        />
-      ) : null}
-      {detail && !editsAsContact && linkSheet?.kind === 'item' ? (
-        <LinkedItemSheet
-          item={linkSheet.item}
-          visitId={detail.visit.id}
-          onClose={closeLinkSheet}
-          onChanged={() => void load()}
-          onOpenItem={(() => {
-            const { item } = linkSheet;
-            const row = item.kind === 'course'
-              ? detail.medications.find((m) => m.id === item.id)
-              : detail.trials.find((t) => t.id === item.id);
-            if (!row) return null;
-            const door = item.kind === 'course'
-              ? courseDoor(row as VetVisitDetail['medications'][number])
-              : trialDoor(row as VetVisitDetail['trials'][number]);
-            return door ? () => leaveLinkSheet(door) : null;
-          })()}
-        />
-      ) : null}
-      {detail && !editsAsContact && linkSheet?.kind === 'document' ? (
-        <PaperworkSheet
-          document={linkSheet.document}
-          visitId={detail.visit.id}
-          petId={detail.visit.pet_id}
-          onClose={closeLinkSheet}
-          onChanged={() => void load()}
-          onOpenDocument={() => {
-            const { groupId } = linkSheet.document;
-            leaveLinkSheet(() => router.push(`/vet-document/${groupId}`));
-          }}
-        />
-      ) : null}
-
-      {detail && !editsAsContact ? (
+      {/* The page's sheets share one slot (CUL-3176): the link sheets and the fact sheet. A
+          sheet asked for while another leaves waits for it, a door out runs once the sheet
+          is down, and the setups below wait for the slot to empty (CUL-662). */}
+      <SheetPresence onExited={runLinkLeave}>
+        {detail && !editsAsContact && linkSheet?.kind === 'add' ? (
+          <AddToVisitSheet
+            visitId={detail.visit.id}
+            petName={petName}
+            onClose={closeLinkSheet}
+            onChanged={() => void load()}
+            // *Something new* is the real setup, with this visit as its origin, in this page's
+            // one Modal: the sheet comes down first, then the setup goes up (C-14).
+            onNewMedication={() =>
+              leaveLinkSheet(() => {
+                openTrialSetup(false);
+                setMedicationSetup(true);
+              })
+            }
+            onNewTrial={() =>
+              leaveLinkSheet(() => {
+                setMedicationSetup(false);
+                openTrialSetup(true);
+              })
+            }
+          />
+        ) : detail && !editsAsContact && linkSheet?.kind === 'recheck' ? (
+          <RecheckSheet
+            petName={petName}
+            nextVisitAt={detail.visit.next_visit_at}
+            visitDay={detail.visit.visited_at}
+            booked={recheckBooking !== null}
+            bookings={linkSheet.bookings}
+            onSet={async (day) => {
+              await setVisitRecheck(detail.visit.id, localDateKey(day));
+              await load();
+            }}
+            onClear={async () => {
+              await clearRecheckWithUndo(detail.visit.id, () => void load());
+            }}
+            onBook={() => leaveLinkSheet(bookRecheck)}
+            onOpenBooking={(appointmentId) =>
+              leaveLinkSheet(() => router.push(`/vet-visits/edit-appointment?appointment=${appointmentId}`))
+            }
+            onClose={closeLinkSheet}
+          />
+        ) : detail && !editsAsContact && linkSheet?.kind === 'item' ? (
+          <LinkedItemSheet
+            item={linkSheet.item}
+            visitId={detail.visit.id}
+            onClose={closeLinkSheet}
+            onChanged={() => void load()}
+            onOpenItem={(() => {
+              const { item } = linkSheet;
+              const row = item.kind === 'course'
+                ? detail.medications.find((m) => m.id === item.id)
+                : detail.trials.find((t) => t.id === item.id);
+              if (!row) return null;
+              const door = item.kind === 'course'
+                ? courseDoor(row as VetVisitDetail['medications'][number])
+                : trialDoor(row as VetVisitDetail['trials'][number]);
+              return door ? () => leaveLinkSheet(door) : null;
+            })()}
+          />
+        ) : detail && !editsAsContact && linkSheet?.kind === 'document' ? (
+          <PaperworkSheet
+            document={linkSheet.document}
+            visitId={detail.visit.id}
+            petId={detail.visit.pet_id}
+            onClose={closeLinkSheet}
+            onChanged={() => void load()}
+            onOpenDocument={() => {
+              const { groupId } = linkSheet.document;
+              leaveLinkSheet(() => router.push(`/vet-document/${groupId}`));
+            }}
+          />
+        ) : detail && !editsAsContact && visitSheetKind !== null ? (
         <VisitSheet
-          // A question's sheet whose question has gone (removed on another phone while it
-          // was open) has nothing to show, so it is not opened.
-          kind={isPanelKind(sheet) && !sheetPanel ? null : sheet}
+          kind={visitSheetKind}
           panel={sheetPanel}
           visit={detail.visit}
           petName={petName}
@@ -1273,12 +1289,13 @@ export default function VetVisitScreen() {
           }
         />
       ) : null}
+      </SheetPresence>
 
       {/* *Switched*, chosen on the day (row 11, call A). Mounted only while neither sheet host
           (the fact sheet, row 05's link sheets) has one up, so the page still presents one
           Modal (CUL-662). Its `blocked` step ends the running
           trial as part of starting the next; closing it leaves the trial running and linked. */}
-      {medicationSetup && detail && !editsAsContact && sheet === null && linkSheet === null ? (
+      {medicationSetup && detail && !editsAsContact && sheet === null && linkSheet === null && !slotHeld ? (
         // A course the vet started at this visit (row 13): the Pet tab's own setup, with the
         // visit riding its INSERT as provenance (§5.1) and the RECORD's pet, never the active one.
         <AddMedicationModal
@@ -1297,7 +1314,7 @@ export default function VetVisitScreen() {
         />
       ) : null}
 
-      {trialSetup && detail && !editsAsContact && !medicationSetup && sheet === null && linkSheet === null ? (
+      {trialSetup && detail && !editsAsContact && !medicationSetup && sheet === null && linkSheet === null && !slotHeld ? (
         <StartTrialModal
           visible
           petId={detail.visit.pet_id}
@@ -1335,6 +1352,8 @@ export default function VetVisitScreen() {
         />
       ) : null}
 
+      {/* Held through its way out (CUL-3176). */}
+      <SheetPresence>
       {editing && detail && editsAsContact ? (
         <BookVisitSheet
           visible
@@ -1355,6 +1374,7 @@ export default function VetVisitScreen() {
           onSubmit={(input) => void handleEditSubmit(input)}
         />
       ) : null}
+      </SheetPresence>
     </SafeAreaView>
   );
 }

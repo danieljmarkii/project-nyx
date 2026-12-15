@@ -1,12 +1,11 @@
 import { useEffect, useRef } from 'react';
-import { type ViewInstance, Modal, Pressable, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { type ViewInstance, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colorRoles, theme } from '../../constants/theme';
-import { useSheetCap } from '../../hooks/useLayoutClass';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 // ⋯ on a booking that is not a visit yet (Correct the visit §4.5, CV-11.0; mock round 2 §C):
 // *Change this appointment* and *It didn't happen*, and on the Booked face *Copy as text*
@@ -36,9 +35,7 @@ interface Props {
 }
 
 export function BookingMenuSheet({ petName, onChange, onDidntHappen, onCopyAsText, onClose }: Props) {
-  const sheetAnimation = useSheetAnimationType();
   const insets = useSafeAreaInsets();
-  const sheetCap = useSheetCap();
   const titleRef = useRef<ViewInstance>(null);
 
   // Focus moves to the sheet's title, as the page's other sheets do (CV-02.9).
@@ -48,64 +45,61 @@ export function BookingMenuSheet({ petName, onChange, onDidntHappen, onCopyAsTex
   }, []);
 
   return (
-    <Modal visible transparent animationType={sheetAnimation} onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close" testID="booking-menu-scrim" />
-        <View
-          style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
-          accessibilityViewIsModal
-          testID="booking-menu"
-        >
-          <View style={styles.grabber} />
-          <View style={styles.titleRow}>
-            <View ref={titleRef} accessible accessibilityRole="header" style={styles.titleBox}>
-              <ThemedText style={styles.title}>{petName}’s vet visit</ThemedText>
-            </View>
-            <TextLink label="Done" onPress={onClose} testID="booking-menu-done" />
-          </View>
-          <View style={styles.menu}>
-            <TouchableOpacity
-              style={styles.menuRow}
-              onPress={onChange}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              testID="booking-menu-change"
-            >
-              <ThemedText style={styles.menuLabel}>Change this appointment</ThemedText>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.menuRow}
-              onPress={onDidntHappen}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityHint="Moves it to Didn’t happen on the vet page. You can put it back."
-              testID="booking-menu-didnt"
-            >
-              <ThemedText style={styles.menuNeutral}>It didn’t happen</ThemedText>
-            </TouchableOpacity>
-            {onCopyAsText ? (
-              <TouchableOpacity
-                style={[styles.menuRow, styles.menuRowTall]}
-                onPress={onCopyAsText}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={`Copy as text, for whoever’s taking ${petName} in`}
-                testID="booking-menu-copy"
-              >
-                <ThemedText style={styles.menuNeutral}>Copy as text</ThemedText>
-                <ThemedText style={styles.menuSub}>for whoever’s taking {petName} in</ThemedText>
-              </TouchableOpacity>
-            ) : null}
-          </View>
+    // Rises on the app's motion (CUL-3176). The host unmounts it to close, inside a
+    // `SheetPresence`, so its way out still plays.
+    <RisingSheet
+      onRequestClose={onClose}
+      onScrimPress={onClose}
+      scrimTestID="booking-menu-scrim"
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+      testID="booking-menu"
+    >
+      <View style={styles.grabber} />
+      <View style={styles.titleRow}>
+        <View ref={titleRef} accessible accessibilityRole="header" style={styles.titleBox}>
+          <ThemedText style={styles.title}>{petName}’s vet visit</ThemedText>
         </View>
+        <TextLink label="Done" onPress={onClose} testID="booking-menu-done" />
       </View>
-    </Modal>
+      <View style={styles.menu}>
+        <TouchableOpacity
+          style={styles.menuRow}
+          onPress={onChange}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          testID="booking-menu-change"
+        >
+          <ThemedText style={styles.menuLabel}>Change this appointment</ThemedText>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.menuRow}
+          onPress={onDidntHappen}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityHint="Moves it to Didn’t happen on the vet page. You can put it back."
+          testID="booking-menu-didnt"
+        >
+          <ThemedText style={styles.menuNeutral}>It didn’t happen</ThemedText>
+        </TouchableOpacity>
+        {onCopyAsText ? (
+          <TouchableOpacity
+            style={[styles.menuRow, styles.menuRowTall]}
+            onPress={onCopyAsText}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={`Copy as text, for whoever’s taking ${petName} in`}
+            testID="booking-menu-copy"
+          >
+            <ThemedText style={styles.menuNeutral}>Copy as text</ThemedText>
+            <ThemedText style={styles.menuSub}>for whoever’s taking {petName} in</ThemedText>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </RisingSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: theme.colorScrim },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,

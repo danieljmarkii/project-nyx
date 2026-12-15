@@ -211,14 +211,18 @@ describe('Remove (CV-04.2)', () => {
 });
 
 describe('QuestionSheet, the panel in its own Modal', () => {
-  it('is exactly one Modal while open and none while closed (C-14), and the layer is modal to VoiceOver', () => {
+  it('is exactly one Modal while open and none presented once closed (C-14), and the layer is modal to VoiceOver', () => {
     const props = renderPanel();
     screen.unmount();
     const { UNSAFE_queryAllByType, rerender } = render(<QuestionSheet visible {...props} />);
-    expect(UNSAFE_queryAllByType(Modal)).toHaveLength(1);
+    // Since CUL-3176 the sheet's Modal stays mounted between opens and is presented by its
+    // `visible`, so "presented" is what is counted.
+    const presented = () => UNSAFE_queryAllByType(Modal).filter((m) => m.props.visible);
+    expect(presented()).toHaveLength(1);
     expect(screen.getByTestId('question-sheet').props.accessibilityViewIsModal).toBe(true);
     rerender(<QuestionSheet visible={false} {...props} />);
-    expect(UNSAFE_queryAllByType(Modal)).toHaveLength(0);
+    expect(presented()).toHaveLength(0);
+    expect(screen.queryByTestId('question-sheet')).toBeNull();
   });
 
   it('the scrim writes what is typed before it closes', async () => {

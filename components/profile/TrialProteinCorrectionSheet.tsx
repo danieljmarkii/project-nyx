@@ -11,13 +11,13 @@
 // It states the whole-trial effect before committing — disclosed, not versioned —
 // and its load-bearing second sentence is that the off-diet counts do not move
 // (TG-1/TG-5). No checkbox: the C6/FR-11 disclosure pattern.
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { StyleSheet, View } from 'react-native';
+import { useContext } from 'react';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
-import { useSheetCap } from '../../hooks/useLayoutClass';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 interface Props {
   /** `TRIAL_PROTEIN_CORRECTION_NOTE` — the §8 whole-trial disclosure. */
@@ -41,61 +41,48 @@ export function TrialProteinCorrectionSheet({
   onConfirm,
   onCancel,
 }: Props) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
+  // The sheet stands on the bottom inset, as it did inside its SafeAreaView, which (like
+  // this read) tolerates a tree with no provider.
+  const bottomInset = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
   return (
-    <Modal visible transparent animationType={sheetAnimation} onRequestClose={saving ? undefined : onCancel}>
-      <Pressable
-        style={styles.scrim}
-        onPress={saving ? undefined : onCancel}
-        accessibilityRole="button"
-        accessibilityLabel="Close"
+    // Rises on the app's motion (CUL-3176). The host unmounts this sheet to close it, so it
+    // wraps it in `SheetPresence` for the way out.
+    <RisingSheet
+      onRequestClose={saving ? undefined : onCancel}
+      onScrimPress={saving ? undefined : onCancel}
+      accessibilityViewIsModal={false}
+      style={[styles.sheet, { marginBottom: bottomInset }]}
+      testID="trial-protein-correction"
+    >
+      <View style={styles.grabber} />
+      <ThemedText style={styles.note}>{note}</ThemedText>
+
+      {error !== null && (
+        <ThemedText testID="trial-protein-error" style={styles.error}>
+          {error}
+        </ThemedText>
+      )}
+
+      <PrimaryButton
+        testID="trial-protein-confirm"
+        label={confirmLabel}
+        onPress={onConfirm}
+        loading={saving}
+        style={styles.confirm}
       />
-      <SafeAreaView edges={['bottom']} style={styles.sheetWrap}>
-        <View style={[styles.sheet, sheetCap]} testID="trial-protein-correction">
-          <View style={styles.grabber} />
-          <ThemedText style={styles.note}>{note}</ThemedText>
-
-          {error !== null && (
-            <ThemedText testID="trial-protein-error" style={styles.error}>
-              {error}
-            </ThemedText>
-          )}
-
-          <PrimaryButton
-            testID="trial-protein-confirm"
-            label={confirmLabel}
-            onPress={onConfirm}
-            loading={saving}
-            style={styles.confirm}
-          />
-          <PrimaryButton
-            testID="trial-protein-correction-cancel"
-            label="Not now"
-            variant="secondary"
-            onPress={onCancel}
-            disabled={saving}
-            style={styles.cancel}
-          />
-        </View>
-      </SafeAreaView>
-    </Modal>
+      <PrimaryButton
+        testID="trial-protein-correction-cancel"
+        label="Not now"
+        variant="secondary"
+        onPress={onCancel}
+        disabled={saving}
+        style={styles.cancel}
+      />
+    </RisingSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  scrim: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: theme.colorScrim,
-  },
-  sheetWrap: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,

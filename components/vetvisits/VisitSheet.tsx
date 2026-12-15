@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  type ViewInstance, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, TouchableOpacity, View,
+  type ViewInstance, Platform, StyleSheet, TouchableOpacity, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { colorRoles, theme } from '../../constants/theme';
-import { useSheetCap } from '../../hooks/useLayoutClass';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import {
   formatVisitDate,
@@ -21,7 +20,7 @@ import { SectionLabel } from '../ui/SectionLabel';
 import { TextField } from '../ui/TextField';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 // The visit page's ONE sheet (Correct the visit §4.5, D2; mock round 2 §A, A2 and A3).
 //
@@ -119,9 +118,16 @@ export function VisitSheet({
   kind, visit, petName, onClose, onShare, onSave, onPickDate, crossing, onKeepDate, onTakeOff, dateBusy = false, dateNote, panel = null,
   onWasContact, channelBusy = false, onDelete,
 }: Props) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
+  // What is ON SCREEN: the asked kind, or through the sheet's way out (CUL-3176) the last one
+  // asked, so the sheet leaves with its content instead of an empty panel. `kind` stays the
+  // fact everything else reads.
+  const lastKind = useRef(kind);
+  if (kind !== null) lastKind.current = kind;
+  const lastPanel = useRef(panel);
+  if (kind !== null) lastPanel.current = panel;
+  const shownKind = kind ?? lastKind.current;
+  const shownPanel = kind !== null ? panel : lastPanel.current;
   const titleRef = useRef<ViewInstance>(null);
 
   const [clinic, setClinic] = useState('');
@@ -190,232 +196,229 @@ export function VisitSheet({
     if (await flush()) onClose();
   }
 
-  if (kind === null) return null;
+  if (shownKind === null) return null;
 
-  if (isPanelKind(kind)) {
-    if (!panel) return null;
+  if (isPanelKind(shownKind)) {
+    if (!shownPanel) return null;
     return (
-      <Modal visible transparent animationType={sheetAnimation} onRequestClose={panel.onRequestClose}>
-        <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <Pressable style={styles.scrim} onPress={panel.onRequestClose} accessibilityLabel="Close" testID="visit-sheet-scrim" />
-          <View
-            style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
-            accessibilityViewIsModal
-            testID={`visit-sheet-${kind}`}
-          >
-            <View style={styles.grabber} />
-            {panel.node}
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <RisingSheet
+        visible={kind !== null}
+        onRequestClose={shownPanel.onRequestClose}
+        onScrimPress={shownPanel.onRequestClose}
+        scrimTestID="visit-sheet-scrim"
+        keyboardAvoiding
+        style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+        testID={`visit-sheet-${shownKind}`}
+      >
+        <View style={styles.grabber} />
+        {shownPanel.node}
+      </RisingSheet>
     );
   }
 
-  const title = crossing ? `Move this visit to ${formatVisitDate(crossing.newDay)}?` : TITLES[kind](petName);
+  const title = crossing ? `Move this visit to ${formatVisitDate(crossing.newDay)}?` : TITLES[shownKind](petName);
   const oldDate = formatVisitDate(visit.visited_at);
 
   return (
-    <Modal visible transparent animationType={sheetAnimation} onRequestClose={() => void close()}>
-      <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={styles.scrim} onPress={() => void close()} accessibilityLabel="Close" testID="visit-sheet-scrim" />
-        <View
-          style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
-          accessibilityViewIsModal
-          testID={`visit-sheet-${kind}`}
-        >
-          <View style={styles.grabber} />
-          {/* The way out is a control, never only the scrim: with the keyboard up over long
-              notes the scrim can be a sliver. *Done* writes what is typed, then closes. */}
-          <View style={styles.titleRow}>
-            <View ref={titleRef} accessible accessibilityRole="header" style={styles.titleBox}>
-              <ThemedText style={styles.title}>{title}</ThemedText>
-            </View>
-            {crossing ? null : (
-              <TextLink label="Done" onPress={() => void close()} style={styles.done} testID="visit-sheet-done" />
-            )}
-          </View>
+    // Rises on the app's motion (CUL-3176): asked down, it leaves with what it showed.
+    <RisingSheet
+      visible={kind !== null}
+      onRequestClose={() => void close()}
+      onScrimPress={() => void close()}
+      scrimTestID="visit-sheet-scrim"
+      keyboardAvoiding
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+      testID={`visit-sheet-${shownKind}`}
+    >
+      <View style={styles.grabber} />
+      {/* The way out is a control, never only the scrim: with the keyboard up over long
+          notes the scrim can be a sliver. *Done* writes what is typed, then closes. */}
+      <View style={styles.titleRow}>
+        <View ref={titleRef} accessible accessibilityRole="header" style={styles.titleBox}>
+          <ThemedText style={styles.title}>{title}</ThemedText>
+        </View>
+        {crossing ? null : (
+          <TextLink label="Done" onPress={() => void close()} style={styles.done} testID="visit-sheet-done" />
+        )}
+      </View>
 
-          {kind === 'menu' ? (
-            <View style={styles.menu}>
-              <TouchableOpacity
-                style={styles.menuRow}
-                onPress={onShare}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={`Share ${petName}’s visit`}
-                testID="visit-menu-share"
-              >
-                <ThemedText style={styles.menuLabel}>Share</ThemedText>
-              </TouchableOpacity>
-              {onDelete ? (
-                <TouchableOpacity
-                  style={styles.menuRow}
-                  onPress={onDelete}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Delete ${petName}’s visit`}
-                  accessibilityHint={DELETE_HINT}
-                  testID="visit-menu-delete"
-                >
-                  <ThemedText style={styles.menuDanger}>Delete this visit</ThemedText>
-                  <ThemedText style={styles.menuHint}>{DELETE_HINT}</ThemedText>
-                </TouchableOpacity>
-              ) : null}
-              {onWasContact ? (
-                <View testID="visit-menu-channel">
-                  <SectionLabel label={CHANNEL_QUESTION} style={styles.channelLabel} />
-                  <ChipGroup
-                    options={CHANNEL_OPTIONS.map((o) => ({ value: o.value, label: o.label, accessibilityLabel: o.spoken }))}
-                    value="in_clinic"
-                    onChange={(next) => {
-                      if (next && next !== 'in_clinic') onWasContact(next as VisitChannel);
-                    }}
-                    allowDeselect={false}
-                    disabled={channelBusy}
-                    accessibilityLabel={CHANNEL_QUESTION}
-                  />
-                </View>
-              ) : null}
-            </View>
+      {shownKind === 'menu' ? (
+        <View style={styles.menu}>
+          <TouchableOpacity
+            style={styles.menuRow}
+            onPress={onShare}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={`Share ${petName}’s visit`}
+            testID="visit-menu-share"
+          >
+            <ThemedText style={styles.menuLabel}>Share</ThemedText>
+          </TouchableOpacity>
+          {onDelete ? (
+            <TouchableOpacity
+              style={styles.menuRow}
+              onPress={onDelete}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel={`Delete ${petName}’s visit`}
+              accessibilityHint={DELETE_HINT}
+              testID="visit-menu-delete"
+            >
+              <ThemedText style={styles.menuDanger}>Delete this visit</ThemedText>
+              <ThemedText style={styles.menuHint}>{DELETE_HINT}</ThemedText>
+            </TouchableOpacity>
           ) : null}
-
-          {kind === 'date' && crossing ? (
-            <View>
-              <ThemedText style={styles.body}>
-                {crossing.items.length === 1 ? 'This started' : 'These started'} before {formatVisitDate(crossing.newDay)},
-                so a visit on {formatVisitDate(crossing.newDay)} could not have started {crossing.items.length === 1 ? 'it' : 'them'}.
-              </ThemedText>
-              <View style={styles.list}>
-                {crossing.items.map((item) => (
-                  <View
-                    key={`${item.kind}:${item.id}`}
-                    style={styles.listRow}
-                    accessible
-                    accessibilityLabel={`${item.title}, started ${formatVisitDate(item.startedOn)}`}
-                  >
-                    <ThemedText style={styles.listTitle}>{item.title}</ThemedText>
-                    <ThemedText style={styles.listDetail}>Started {formatVisitDate(item.startedOn)}</ThemedText>
-                  </View>
-                ))}
-              </View>
-              <ThemedText style={styles.note}>
-                Taking {crossing.items.length === 1 ? 'it' : 'them'} off changes only what this visit says.{' '}
-                {crossing.items.length === 1 ? 'It stays' : 'They stay'} on {petName}’s record as {crossing.items.length === 1 ? 'it is' : 'they are'}.
-              </ThemedText>
-              <PrimaryButton
-                label={`Keep ${oldDate}`}
-                onPress={onKeepDate}
-                disabled={dateBusy}
-                style={styles.button}
-                testID="visit-date-keep"
-              />
-              <TextLink
-                label={crossing.items.length === 1 ? 'Take it off and move the visit' : 'Take them off and move the visit'}
-                onPress={onTakeOff}
-                disabled={dateBusy}
-                style={styles.secondary}
-                testID="visit-date-take-off"
-              />
-            </View>
-          ) : null}
-
-          {kind === 'date' && !crossing ? (
-            <View>
-              {Platform.OS === 'ios' || showAndroidPicker ? (
-                <DateTimePicker
-                  testID="visit-date-picker"
-                  value={dayToDate(visit.visited_at)}
-                  mode="date"
-                  display={Platform.OS === 'ios' ? 'inline' : 'default'}
-                  themeVariant="light"
-                  accentColor={colorRoles.action.onLight}
-                  maximumDate={new Date()}
-                  onChange={(_, picked) => {
-                    if (Platform.OS !== 'ios') setShowAndroidPicker(false);
-                    if (picked && !dateBusy) onPickDate(picked);
-                  }}
-                />
-              ) : (
-                <TextLink label="Pick a date" onPress={() => setShowAndroidPicker(true)} testID="visit-date-open" />
-              )}
-              {dateNote ? <ThemedText style={styles.note}>{dateNote}</ThemedText> : null}
-            </View>
-          ) : null}
-
-          {kind === 'where' ? (
-            <View>
-              <TextField
-                value={clinic}
-                onChangeText={(text) => {
-                  setClinic(text);
-                  queue({ clinicName: text });
+          {onWasContact ? (
+            <View testID="visit-menu-channel">
+              <SectionLabel label={CHANNEL_QUESTION} style={styles.channelLabel} />
+              <ChipGroup
+                options={CHANNEL_OPTIONS.map((o) => ({ value: o.value, label: o.label, accessibilityLabel: o.spoken }))}
+                value="in_clinic"
+                onChange={(next) => {
+                  if (next && next !== 'in_clinic') onWasContact(next as VisitChannel);
                 }}
-                label="Clinic"
-                maxLength={VISIT_FACT_MAX_LENGTH}
-                autoCapitalize="words"
-                containerStyle={styles.field}
-                testID="visit-field-clinic"
-              />
-              <TextField
-                value={vet}
-                onChangeText={(text) => {
-                  setVet(text);
-                  queue({ vetName: text });
-                }}
-                label="Vet"
-                maxLength={VISIT_FACT_MAX_LENGTH}
-                autoCapitalize="words"
-                containerStyle={styles.field}
-                testID="visit-field-vet"
+                allowDeselect={false}
+                disabled={channelBusy}
+                accessibilityLabel={CHANNEL_QUESTION}
               />
             </View>
-          ) : null}
-
-          {kind === 'reason' ? (
-            <TextField
-              value={reason}
-              onChangeText={(text) => {
-                setReason(text);
-                queue({ reason: text });
-              }}
-              label={`Why ${petName} went`}
-              maxLength={VISIT_FACT_MAX_LENGTH}
-              autoFocus
-              containerStyle={styles.field}
-              testID="visit-field-reason"
-            />
-          ) : null}
-
-          {kind === 'notes' ? (
-            <TextField
-              multiline
-              value={notes}
-              onChangeText={(text) => {
-                setNotes(text);
-                queue({ notes: text });
-              }}
-              accessibilityLabel={`Notes from ${petName}’s visit`}
-              placeholder="What the vet said, in your words"
-              autoFocus
-              containerStyle={styles.field}
-              testID="visit-field-notes"
-            />
-          ) : null}
-
-          {kind !== 'menu' && !crossing ? (
-            <ThemedText style={styles.saved}>
-              {kind === 'date' ? 'Tap a day to save it.' : 'Saved as you type.'}
-            </ThemedText>
           ) : null}
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      ) : null}
+
+      {shownKind === 'date' && crossing ? (
+        <View>
+          <ThemedText style={styles.body}>
+            {crossing.items.length === 1 ? 'This started' : 'These started'} before {formatVisitDate(crossing.newDay)},
+            so a visit on {formatVisitDate(crossing.newDay)} could not have started {crossing.items.length === 1 ? 'it' : 'them'}.
+          </ThemedText>
+          <View style={styles.list}>
+            {crossing.items.map((item) => (
+              <View
+                key={`${item.kind}:${item.id}`}
+                style={styles.listRow}
+                accessible
+                accessibilityLabel={`${item.title}, started ${formatVisitDate(item.startedOn)}`}
+              >
+                <ThemedText style={styles.listTitle}>{item.title}</ThemedText>
+                <ThemedText style={styles.listDetail}>Started {formatVisitDate(item.startedOn)}</ThemedText>
+              </View>
+            ))}
+          </View>
+          <ThemedText style={styles.note}>
+            Taking {crossing.items.length === 1 ? 'it' : 'them'} off changes only what this visit says.{' '}
+            {crossing.items.length === 1 ? 'It stays' : 'They stay'} on {petName}’s record as {crossing.items.length === 1 ? 'it is' : 'they are'}.
+          </ThemedText>
+          <PrimaryButton
+            label={`Keep ${oldDate}`}
+            onPress={onKeepDate}
+            disabled={dateBusy}
+            style={styles.button}
+            testID="visit-date-keep"
+          />
+          <TextLink
+            label={crossing.items.length === 1 ? 'Take it off and move the visit' : 'Take them off and move the visit'}
+            onPress={onTakeOff}
+            disabled={dateBusy}
+            style={styles.secondary}
+            testID="visit-date-take-off"
+          />
+        </View>
+      ) : null}
+
+      {shownKind === 'date' && !crossing ? (
+        <View>
+          {Platform.OS === 'ios' || showAndroidPicker ? (
+            <DateTimePicker
+              testID="visit-date-picker"
+              value={dayToDate(visit.visited_at)}
+              mode="date"
+              display={Platform.OS === 'ios' ? 'inline' : 'default'}
+              themeVariant="light"
+              accentColor={colorRoles.action.onLight}
+              maximumDate={new Date()}
+              onChange={(_, picked) => {
+                if (Platform.OS !== 'ios') setShowAndroidPicker(false);
+                if (picked && !dateBusy) onPickDate(picked);
+              }}
+            />
+          ) : (
+            <TextLink label="Pick a date" onPress={() => setShowAndroidPicker(true)} testID="visit-date-open" />
+          )}
+          {dateNote ? <ThemedText style={styles.note}>{dateNote}</ThemedText> : null}
+        </View>
+      ) : null}
+
+      {shownKind === 'where' ? (
+        <View>
+          <TextField
+            value={clinic}
+            onChangeText={(text) => {
+              setClinic(text);
+              queue({ clinicName: text });
+            }}
+            label="Clinic"
+            maxLength={VISIT_FACT_MAX_LENGTH}
+            autoCapitalize="words"
+            containerStyle={styles.field}
+            testID="visit-field-clinic"
+          />
+          <TextField
+            value={vet}
+            onChangeText={(text) => {
+              setVet(text);
+              queue({ vetName: text });
+            }}
+            label="Vet"
+            maxLength={VISIT_FACT_MAX_LENGTH}
+            autoCapitalize="words"
+            containerStyle={styles.field}
+            testID="visit-field-vet"
+          />
+        </View>
+      ) : null}
+
+      {shownKind === 'reason' ? (
+        <TextField
+          value={reason}
+          onChangeText={(text) => {
+            setReason(text);
+            queue({ reason: text });
+          }}
+          label={`Why ${petName} went`}
+          maxLength={VISIT_FACT_MAX_LENGTH}
+          autoFocus
+          containerStyle={styles.field}
+          testID="visit-field-reason"
+        />
+      ) : null}
+
+      {shownKind === 'notes' ? (
+        <TextField
+          multiline
+          value={notes}
+          onChangeText={(text) => {
+            setNotes(text);
+            queue({ notes: text });
+          }}
+          accessibilityLabel={`Notes from ${petName}’s visit`}
+          placeholder="What the vet said, in your words"
+          autoFocus
+          containerStyle={styles.field}
+          testID="visit-field-notes"
+        />
+      ) : null}
+
+      {shownKind !== 'menu' && !crossing ? (
+        <ThemedText style={styles.saved}>
+          {shownKind === 'date' ? 'Tap a day to save it.' : 'Saved as you type.'}
+        </ThemedText>
+      ) : null}
+    </RisingSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end' },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: theme.colorScrim },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,

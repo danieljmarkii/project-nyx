@@ -23,9 +23,18 @@
 //
 // ESCAPE HATCH: an inline `// sheet-slide-ok: <reason>` within the five lines above the
 // literal. The reason is mandatory, one marker per site.
+//
+// EVERY BOTTOM SHEET RISES (CUL-3176). Since then the platform's transition is kept only by
+// the Modals whose backdrop never travels: page sheets (a native card over the dimmed page)
+// and full-screen Modals (no scrim at all). A `transparent` Modal is a sheet, card or menu
+// over a scrim, and the platform's slide drags that scrim up the screen with it, so a file
+// that renders one and reads `useSheetAnimationType()` reds: it presents through
+// `RisingSheet` (`components/motion/RisingSheet.tsx`) instead. A transparent Modal on a
+// literal `"fade"` or `"none"` (a centred card, a dialog) is still, and is not this rule's.
 
 import * as fs from 'fs';
 import * as path from 'path';
+import * as ts from 'typescript';
 
 import { blankComments } from './blankComments';
 import { createFixtureRoot, removeFixtureRoot, writeFixture } from './fixtureRoot';
@@ -46,9 +55,48 @@ const EXEMPTION = /\/\/[ \t]*sheet-slide-ok:[ \t]*\S/;
 const EXEMPTION_WINDOW_LINES = 5;
 
 /** The helper every platform sheet reads, and the floor of callers it must keep. A
- *  caller ASSIGNS it, so the helper's own declaration is not counted as one. */
+ *  caller ASSIGNS it, so the helper's own declaration is not counted as one. Since
+ *  CUL-3176 they are the page sheets and the full-screen Modals alone. */
 const HELPER_CALL = /=\s*useSheetAnimationType\s*\(\s*\)/;
-const HELPER_CALLERS_FLOOR = 28;
+const HELPER_CALLERS_FLOOR = 10;
+
+/** The sheets on the app's rise: `useSheetMotion` by hand (4), or `RisingSheet` (18),
+ *  callers only. Counted exactly, so the two floors together still cover the 32 sheets the
+ *  survey found (C-38). */
+const RISEN = /\buseSheetMotion\s*\(|<RisingSheet\b/;
+const RISEN_FLOOR = 22;
+
+/** The files that hold an `animationType` at all: the scan's own floor (test one). */
+const MODAL_FILES_FLOOR = 15;
+
+/** Each `transparent` Modal in a file, parsed (a `=>` inside a prop defeats a regex). */
+function transparentModalLines(src: string, fileName: string): number[] {
+  const sf = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const lines: number[] = [];
+  const visit = (node: ts.Node): void => {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(sf) === 'Modal') {
+      const transparent = node.attributes.properties.some(
+        (a) => ts.isJsxAttribute(a) && a.name.getText(sf) === 'transparent' && (!a.initializer || a.initializer.getText(sf) !== '{false}'),
+      );
+      if (transparent) lines.push(sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return lines;
+}
+
+/** A transparent Modal in a file that reads the platform's slide: a bottom sheet left behind. */
+function findPlatformBottomSheets(root: string, dirs?: string[]): Finding[] {
+  const out: Finding[] = [];
+  for (const rel of sourceFiles(root, dirs)) {
+    if (!rel.endsWith('.tsx')) continue;
+    const raw = readSource(path.join(root, rel));
+    if (raw === null || !HELPER_CALL.test(blankComments(raw))) continue;
+    for (const line of transparentModalLines(raw, rel)) out.push({ file: rel, line });
+  }
+  return out;
+}
 
 function walk(dir: string, root: string, out: string[]): string[] {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -119,7 +167,7 @@ describe('CUL-1178 — no sheet slides regardless of Reduce Motion', () => {
       return src !== null && /\banimationType\b/.test(blankComments(src));
     });
     const scanned = new Set(sourceFiles(REPO_ROOT));
-    expect(holding.length).toBeGreaterThanOrEqual(HELPER_CALLERS_FLOOR);
+    expect(holding.length).toBeGreaterThanOrEqual(MODAL_FILES_FLOOR);
     expect(holding.filter((rel) => !scanned.has(rel))).toEqual([]);
   });
 
@@ -131,6 +179,26 @@ describe('CUL-1178 — no sheet slides regardless of Reduce Motion', () => {
       return src !== null && HELPER_CALL.test(blankComments(src));
     });
     expect(callers.length).toBeGreaterThanOrEqual(HELPER_CALLERS_FLOOR);
+  });
+
+  it('moved the bottom sheets onto the rise, and keeps them there (CUL-3176)', () => {
+    // The definitions (components/motion/) are not callers, so they are not counted.
+    const risen = sourceFiles(REPO_ROOT).filter((rel) => {
+      if (rel.startsWith('components/motion/')) return false;
+      const src = readSource(path.join(REPO_ROOT, rel));
+      return src !== null && RISEN.test(blankComments(src));
+    });
+    expect(risen.length).toBeGreaterThanOrEqual(RISEN_FLOOR);
+  });
+
+  it('no transparent Modal reads the platform slide (CUL-3176)', () => {
+    expect(
+      findPlatformBottomSheets(REPO_ROOT).map(
+        (f) =>
+          `${f.file}:${f.line} presents a transparent Modal on useSheetAnimationType(), whose slide drags the ` +
+          'scrim up the screen. Present it through `RisingSheet` (components/motion/RisingSheet.tsx).',
+      ),
+    ).toEqual([]);
   });
 
   it('no Modal slides with a literal', () => {
@@ -231,5 +299,25 @@ describe('the detector itself', () => {
       '<Modal transitionType="slide" />\n<Modal animationType="slideUp" />\n<Sheet slideAnimationType="slide" />\n',
     );
     expect(findSlidingSheets(root)).toEqual([]);
+  });
+
+  it('FLAGS a transparent Modal on the platform helper, and SPARES a page sheet, a full screen and the rise', () => {
+    writeFixture(
+      root,
+      'components/J.tsx',
+      'const sheetAnimation = useSheetAnimationType();\n' +
+        '<Modal visible transparent animationType={sheetAnimation} onRequestClose={() => close()}>\n</Modal>\n',
+    );
+    writeFixture(
+      root,
+      'components/K.tsx',
+      'const sheetAnimation = useSheetAnimationType();\n' +
+        '<Modal visible animationType={sheetAnimation} presentationStyle="pageSheet" />\n' +
+        '<Modal visible animationType={sheetAnimation} />\n' +
+        '<Modal visible transparent={false} animationType={sheetAnimation} />\n',
+    );
+    writeFixture(root, 'components/L.tsx', '<RisingSheet visible onScrimPress={() => close()}>\n</RisingSheet>\n');
+    writeFixture(root, 'components/M.tsx', '<Modal visible transparent animationType="fade" />\n');
+    expect(findPlatformBottomSheets(root)).toEqual([{ file: 'components/J.tsx', line: 2 }]);
   });
 });

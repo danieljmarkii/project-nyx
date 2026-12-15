@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  Alert, Linking, Modal, ScrollView, StyleSheet, TouchableOpacity, View,
+  Alert, Linking, ScrollView, StyleSheet, TouchableOpacity, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageCircle, ScanEye, ScanText } from 'lucide-react-native';
@@ -21,8 +21,7 @@ import {
   type ConsentBenefit,
   type ConsentDoor,
 } from '../../constants/aiConsentCopy';
-import { useSheetCap } from '../../hooks/useLayoutClass';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 // The AI permission sheet (CUL-1834; mock round 4, frames A, B and C). One
 // component for every in-context door: the headline and picture fit the door, and
@@ -177,33 +176,25 @@ interface SheetProps extends PanelProps {
 }
 
 export function AiConsentSheet({ visible, onDismissed, ...panel }: SheetProps) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
+  // Rises on the app's motion (CUL-3176). `onDismiss` still fires once the sheet has left
+  // and the window is down, so the camera door keeps its moment.
   return (
-    <Modal
+    <RisingSheet
       visible={visible}
-      transparent
-      animationType={sheetAnimation}
       // Android back is Not now: it writes nothing, so leaving can never answer.
       onRequestClose={panel.saving ? () => {} : panel.onNotNow}
       onDismiss={onDismissed}
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
     >
-      <View style={styles.backdrop}>
-        <View
-          style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
-          accessibilityViewIsModal
-        >
-          <View style={styles.grab} />
-          {/* A ScrollView so that at the largest text sizes the buttons scroll into
-              reach rather than off the screen: a consent sheet must never make
-              declining unreachable (NotificationPrimer's rule). */}
-          <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
-            <AiConsentPanel {...panel} />
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+      <View style={styles.grab} />
+      {/* A ScrollView so that at the largest text sizes the buttons scroll into
+          reach rather than off the screen: a consent sheet must never make
+          declining unreachable (NotificationPrimer's rule). */}
+      <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+        <AiConsentPanel {...panel} />
+      </ScrollView>
+    </RisingSheet>
   );
 }
 

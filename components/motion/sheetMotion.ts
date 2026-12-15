@@ -9,8 +9,10 @@
 // module moves what is inside it: the veil holds or fades, the sheet rises.
 //
 // C-30. A second sheet that wants this lifts THIS file rather than restating its numbers.
-// The log sheet was the first caller; the sheets still on the platform's own transition
-// take it through `useSheetAnimationType` below (CUL-1178).
+// The log sheet was the first caller. Since CUL-3176 every bottom sheet rises, most through
+// `RisingSheet.tsx` (the Modal shape, so a sheet never restates the wiring); only the page
+// sheets and the full-screen Modals keep the platform's transition, through
+// `useSheetAnimationType` below (CUL-1178).
 //
 // THE PHYSICS IS THE APP'S SETTLE. The rise is `FLIGHT_SPRING`, the fold's damping ratio
 // 0.7 with its 2 % settle at the fold's `openMs` (370ms): mirrored by import, never typed
@@ -54,9 +56,10 @@ import { FOLD_MOTION } from './foldMotion';
 import { FLIGHT_SPRING } from './flightMotion';
 
 /**
- * THE PLATFORM'S SHEETS (CUL-1178). Every sheet not yet on `useSheetMotion` still
- * presents with the platform's own transition, and `animationType="slide"` slides it
- * whatever the owner's Reduce Motion says: React Native sets the transition itself, so
+ * THE PLATFORM'S SHEETS (CUL-1178). The page sheets and the full-screen Modals, whose
+ * backdrop never travels, keep the platform's own transition (every bottom sheet rises
+ * since CUL-3176, and `guards/sheetSlide.test.ts` reds a transparent Modal here), and
+ * `animationType="slide"` slides it whatever the owner's Reduce Motion says: React Native sets the transition itself, so
  * iOS never swaps in its cross-dissolve. This is the one place that choice is made: the
  * slide with the setting off, the platform's crossfade (`'fade'`, UIKit's cross-dissolve,
  * page sheets included) with it on. A render value, right on the first render since

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Animated, Modal, Pressable, ScrollView, StyleSheet, TouchableOpacity, View,
+  Animated, Pressable, ScrollView, StyleSheet, TouchableOpacity, View,
   type StyleProp, type ViewStyle,
 } from 'react-native';
 import { ThemedText } from '../ui/ThemedText';
@@ -16,7 +16,7 @@ import { openMenu as openMenuHaptic } from '../../lib/haptics';
 import { petIdentityLine } from '../../lib/utils';
 import { PetAvatar } from './PetAvatar';
 import { useSheetCap, useSheetMaxHeight } from '../../hooks/useLayoutClass';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 interface PetSwitcherSheetProps {
   visible: boolean;
@@ -45,6 +45,13 @@ interface PetSwitcherPanelProps extends PetSwitcherSheetProps {
   // Animate the panel in. Off for the Modal wrapper below (the Modal already
   // slides); on for an in-Modal layer, which has no presentation of its own.
   animated?: boolean;
+  /** The panel alone, for the Modal wrapper below: its RisingSheet owns the scrim and the
+   *  motion (CUL-3176). */
+  bare?: boolean;
+  /** A row that LEAVES hands its navigation here instead of going at once: the Modal
+   *  wrapper closes, and goes once its window is down, because both destinations are
+   *  modal routes and one presented over a sheet still leaving is taken down with it. */
+  onLeave?: (go: () => void) => void;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -88,7 +95,7 @@ const RISE = theme.space3;
 // (CUL-618 shipped that door, which is what made this deletable at all; before it,
 // `/add-pet` and `/archived-pets` were reachable from this file alone).
 export function PetSwitcherPanel({
-  visible, onClose, onNavigateAway, captureSurface = false, animated = false, style,
+  visible, onClose, onNavigateAway, onLeave, captureSurface = false, animated = false, bare = false, style,
 }: PetSwitcherPanelProps) {
   const sheetCap = useSheetCap();
   const { pets, activePet, selectPet } = usePetStore();
@@ -168,19 +175,131 @@ export function PetSwitcherPanel({
     onClose();
   }
 
-  function handleAddPet() {
+  function leaveFor(go: () => void) {
+    if (onLeave) {
+      onLeave(go);
+      return;
+    }
     onClose();
     onNavigateAway?.();
-    router.push('/add-pet');
+    go();
+  }
+
+  function handleAddPet() {
+    leaveFor(() => router.push('/add-pet'));
   }
 
   function handleArchived() {
-    onClose();
-    onNavigateAway?.();
-    router.push('/archived-pets');
+    leaveFor(() => router.push('/archived-pets'));
   }
 
   if (!visible) return null;
+
+  const sheetBody = (
+    <>
+          <View style={styles.grabber} />
+          <ThemedText style={[styles.header, captureSurface && styles.headerTight]}>Your pets</ThemedText>
+
+          {/* THE SCOPE DISCLOSURE (CUL-680, PM ruling A1 — copy only).
+
+              A capture host frames this switcher in SCOPED language — the log sheet's
+              title is "Log for {pet}", the FAB menu's chip is "Logging for {pet}" — and
+              the switch is not scoped: `handleSelect` calls `selectPet`, which persists
+              the choice to disk (`persistActivePetId`) and re-points Home, Signal,
+              Today, Trend, History and the Pet tab until it is changed again. So an
+              owner logging one hairball for the other cat lands back on THAT cat's
+              Home, having never asked to move there, and switching back is an act she
+              has to remember unprompted.
+
+              The ruling was to keep the switch global (multi-pet §1.5 / §3.3 — the flip
+              IS the app's pet, made before logging) and stop implying otherwise. This
+              line is that: it names the app-wide effect at the moment of decision, where
+              "Your pets" alone said nothing about scope.
+
+              Capture hosts only. On the Home header and the Pet tab the scope is already
+              self-evident — the surface the owner is looking at changes under them as
+              they tap — and nothing there framed the switch as being about one log.
+
+              It names the CONTRAST ("the whole app … not just this log") rather than
+              enumerating surfaces: Trend is a zone on Home rather than a tab of its own,
+              so a list reading "Home, Trend and History" would ship a surface name the
+              app does not have, and any such list dates the moment the tabs move. */}
+          {captureSurface && (
+            <ThemedText style={styles.scopeCaption}>
+              Switching changes the whole app to that pet, not just this log.
+            </ThemedText>
+          )}
+
+          <ScrollView style={styles.list} bounces={false}>
+            {pets.map((pet) => {
+              const selected = pet.id === activePet?.id;
+              const line = petIdentityLine(pet);
+              return (
+                <TouchableOpacity
+                  key={pet.id}
+                  style={[styles.petRow, selected && styles.petRowSelected]}
+                  onPress={() => handleSelect(pet.id)}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`Switch to ${pet.name}`}
+                >
+                  <PetAvatar name={pet.name} photoPath={pet.photo_path} size={ROW_AVATAR} />
+                  <View style={styles.petText}>
+                    <ThemedText style={styles.petName} numberOfLines={1}>{pet.name}</ThemedText>
+                    {line ? (
+                      <ThemedText style={styles.petLine} numberOfLines={1}>{line}</ThemedText>
+                    ) : null}
+                  </View>
+                  {selected && (
+                    <Check size={18} color={colorRoles.selected.ink} strokeWidth={2.5} />
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {/* The management rows — see the rule above the component. Both are absent
+              on a capture host, so nothing in the sheet can leave the surface the
+              owner is mid-log on. */}
+          {!captureSurface && (
+            <TouchableOpacity
+              style={styles.addRow}
+              onPress={handleAddPet}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+            >
+              <View style={styles.addDisc}>
+                <Plus size={16} color={theme.colorTextTertiary} strokeWidth={1.75} />
+              </View>
+              <ThemedText style={styles.addLabel}>Add a pet</ThemedText>
+            </TouchableOpacity>
+          )}
+
+          {!captureSurface && hasArchived && (
+            <TouchableOpacity
+              onPress={handleArchived}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              // The link is deliberately quiet (textXS); the padding keeps the
+              // tap target at the 44pt floor anyway.
+              style={styles.archivedLinkWrap}
+            >
+              <ThemedText style={styles.archivedLink}>Archived pets</ThemedText>
+            </TouchableOpacity>
+          )}
+    </>
+  );
+
+  // Inside `PetSwitcherSheet`'s RisingSheet (CUL-3176): the Modal host draws the scrim, the
+  // cap and the rise, and this is only the panel.
+  if (bare) {
+    return (
+      <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetMaxHeight !== null && { maxHeight: sheetMaxHeight }]}>
+        {sheetBody}
+      </View>
+    );
+  }
 
   return (
     // accessibilityViewIsModal: as a Modal this was implicit — iOS makes a presented
@@ -201,97 +320,7 @@ export function PetSwitcherPanel({
           { opacity: anim, transform: [{ translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [RISE, 0] }) }] },
         ]}
       >
-        <View style={styles.grabber} />
-        <ThemedText style={[styles.header, captureSurface && styles.headerTight]}>Your pets</ThemedText>
-
-        {/* THE SCOPE DISCLOSURE (CUL-680, PM ruling A1 — copy only).
-
-            A capture host frames this switcher in SCOPED language — the log sheet's
-            title is "Log for {pet}", the FAB menu's chip is "Logging for {pet}" — and
-            the switch is not scoped: `handleSelect` calls `selectPet`, which persists
-            the choice to disk (`persistActivePetId`) and re-points Home, Signal,
-            Today, Trend, History and the Pet tab until it is changed again. So an
-            owner logging one hairball for the other cat lands back on THAT cat's
-            Home, having never asked to move there, and switching back is an act she
-            has to remember unprompted.
-
-            The ruling was to keep the switch global (multi-pet §1.5 / §3.3 — the flip
-            IS the app's pet, made before logging) and stop implying otherwise. This
-            line is that: it names the app-wide effect at the moment of decision, where
-            "Your pets" alone said nothing about scope.
-
-            Capture hosts only. On the Home header and the Pet tab the scope is already
-            self-evident — the surface the owner is looking at changes under them as
-            they tap — and nothing there framed the switch as being about one log.
-
-            It names the CONTRAST ("the whole app … not just this log") rather than
-            enumerating surfaces: Trend is a zone on Home rather than a tab of its own,
-            so a list reading "Home, Trend and History" would ship a surface name the
-            app does not have, and any such list dates the moment the tabs move. */}
-        {captureSurface && (
-          <ThemedText style={styles.scopeCaption}>
-            Switching changes the whole app to that pet, not just this log.
-          </ThemedText>
-        )}
-
-        <ScrollView style={styles.list} bounces={false}>
-          {pets.map((pet) => {
-            const selected = pet.id === activePet?.id;
-            const line = petIdentityLine(pet);
-            return (
-              <TouchableOpacity
-                key={pet.id}
-                style={[styles.petRow, selected && styles.petRowSelected]}
-                onPress={() => handleSelect(pet.id)}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                accessibilityLabel={`Switch to ${pet.name}`}
-              >
-                <PetAvatar name={pet.name} photoPath={pet.photo_path} size={ROW_AVATAR} />
-                <View style={styles.petText}>
-                  <ThemedText style={styles.petName} numberOfLines={1}>{pet.name}</ThemedText>
-                  {line ? (
-                    <ThemedText style={styles.petLine} numberOfLines={1}>{line}</ThemedText>
-                  ) : null}
-                </View>
-                {selected && (
-                  <Check size={18} color={colorRoles.selected.ink} strokeWidth={2.5} />
-                )}
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-
-        {/* The management rows — see the rule above the component. Both are absent
-            on a capture host, so nothing in the sheet can leave the surface the
-            owner is mid-log on. */}
-        {!captureSurface && (
-          <TouchableOpacity
-            style={styles.addRow}
-            onPress={handleAddPet}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-          >
-            <View style={styles.addDisc}>
-              <Plus size={16} color={theme.colorTextTertiary} strokeWidth={1.75} />
-            </View>
-            <ThemedText style={styles.addLabel}>Add a pet</ThemedText>
-          </TouchableOpacity>
-        )}
-
-        {!captureSurface && hasArchived && (
-          <TouchableOpacity
-            onPress={handleArchived}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            // The link is deliberately quiet (textXS); the padding keeps the
-            // tap target at the 44pt floor anyway.
-            style={styles.archivedLinkWrap}
-          >
-            <ThemedText style={styles.archivedLink}>Archived pets</ThemedText>
-          </TouchableOpacity>
-        )}
+        {sheetBody}
       </Animated.View>
     </View>
   );
@@ -308,11 +337,29 @@ export function PetSwitcherPanel({
 // the root and managing the household are independent facts, so the prop is
 // forwarded rather than assumed either way.
 export function PetSwitcherSheet({ visible, onClose, captureSurface }: PetSwitcherSheetProps) {
-  const sheetAnimation = useSheetAnimationType();
+  // The panel mounts with each open (a Modal that is down renders nothing), so it is
+  // always `visible` inside: its per-open read runs once per open, and it stays drawn
+  // through the sheet's way out instead of vanishing under it.
+  const leaving = useRef<(() => void) | null>(null);
+  const onLeave = useCallback((go: () => void) => {
+    leaving.current = go;
+    onClose();
+  }, [onClose]);
+  const onExited = useCallback(() => {
+    const go = leaving.current;
+    leaving.current = null;
+    go?.();
+  }, []);
   return (
-    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={onClose}>
-      <PetSwitcherPanel visible={visible} onClose={onClose} captureSurface={captureSurface} />
-    </Modal>
+    <RisingSheet
+      visible={visible}
+      onRequestClose={onClose}
+      onScrimPress={onClose}
+      onExited={onExited}
+      accessibilityViewIsModal={false}
+    >
+      <PetSwitcherPanel visible bare onClose={onClose} onLeave={onLeave} captureSurface={captureSurface} />
+    </RisingSheet>
   );
 }
 

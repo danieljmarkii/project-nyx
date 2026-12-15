@@ -1,11 +1,10 @@
-import { Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
-import { useSheetCap } from '../../hooks/useLayoutClass';
 import { VISIT_SUMMARY_PERMISSION as COPY } from '../../constants/visitSummaryCopy';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 // The first use permission (round 6: B1; spec §7.1). Asked once, after the shipped AI permission,
 // which still gates it. The parent owns the write (lib/visitSummaryConsent.ts): this surface only
@@ -23,36 +22,32 @@ export interface VisitSummaryPermissionSheetProps {
 }
 
 export function VisitSummaryPermissionSheet({ visible, saving, error, onAllow, onNotNow, onDismissed }: VisitSummaryPermissionSheetProps) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
+  // Rises on the app's motion (CUL-3176); `onDismiss` still fires once the window is down.
   return (
-    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={saving ? () => {} : onNotNow} onDismiss={onDismissed}>
-      <View style={styles.backdrop}>
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]} accessibilityViewIsModal testID="visit-summary-permission">
-          <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
-            <ThemedText variant="heading" style={styles.title} accessibilityRole="header">{COPY.title}</ThemedText>
-            <ThemedText variant="body" style={styles.body}>{COPY.body}</ThemedText>
-            <ThemedText variant="body" style={styles.body}>{COPY.people}</ThemedText>
-            <ThemedText variant="note" style={styles.note}>{COPY.settings}</ThemedText>
-            {error ? <ThemedText variant="note" style={styles.error} accessibilityRole="alert">{error}</ThemedText> : null}
-            <View style={styles.buttons}>
-              <PrimaryButton label={COPY.allow} onPress={onAllow} loading={saving} testID="visit-summary-allow" />
-              <PrimaryButton label={COPY.notNow} variant="plain" onPress={onNotNow} disabled={saving} testID="visit-summary-not-now" />
-            </View>
-          </ScrollView>
+    <RisingSheet
+      visible={visible}
+      onRequestClose={saving ? () => {} : onNotNow}
+      onDismiss={onDismissed}
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+      testID="visit-summary-permission"
+    >
+      <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+        <ThemedText variant="heading" style={styles.title} accessibilityRole="header">{COPY.title}</ThemedText>
+        <ThemedText variant="body" style={styles.body}>{COPY.body}</ThemedText>
+        <ThemedText variant="body" style={styles.body}>{COPY.people}</ThemedText>
+        <ThemedText variant="note" style={styles.note}>{COPY.settings}</ThemedText>
+        {error ? <ThemedText variant="note" style={styles.error} accessibilityRole="alert">{error}</ThemedText> : null}
+        <View style={styles.buttons}>
+          <PrimaryButton label={COPY.allow} onPress={onAllow} loading={saving} testID="visit-summary-allow" />
+          <PrimaryButton label={COPY.notNow} variant="plain" onPress={onNotNow} disabled={saving} testID="visit-summary-not-now" />
         </View>
-      </View>
-    </Modal>
+      </ScrollView>
+    </RisingSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: theme.colorScrim,
-  },
   sheet: {
     maxHeight: '92%',
     backgroundColor: theme.colorSurface,
