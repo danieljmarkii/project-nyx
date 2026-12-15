@@ -74,7 +74,8 @@ export const WAIT_ALLOWED_FLAGS: Readonly<Record<string, readonly string[]>> = {
 }
 
 /** A neighbour carrying one of these is a call-now sign around the read (CUL-1611). */
-export const NEIGHBOUR_REFUSING_FLAGS: readonly string[] = ['concurrent_lethargy', 'feline_reduced_intake']
+// plant_material (CUL-1782): a neighbour whose read says call now if a lily was possible.
+export const NEIGHBOUR_REFUSING_FLAGS: readonly string[] = ['concurrent_lethargy', 'feline_reduced_intake', 'plant_material']
 
 /** Colours that may be blood, or say nothing (PR-27b's B3 plus decision (b)). */
 export const VOMIT_WAIT_BLOCKING_COLOURS: readonly string[] = ['pink_red', 'dark_red', 'black_coffee_ground', 'mixed', 'unsure']

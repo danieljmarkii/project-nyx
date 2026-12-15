@@ -666,9 +666,15 @@ export function plantAwareCopy(base: IncidentCopy<ContextualFlag>): IncidentCopy
         base.contextualWithPhotoFinding ? base.contextualWithPhotoFinding(petName, fs, visualFlags) : base.contextual(petName, fs)
       if (!flags.includes(PLANT_FLAG)) return withPhoto(flags)
       const others = without(flags)
-      // Plant beside a photo finding of its own: the finding leads with its own clock.
-      const lead = others.length === 0 ? base.visualFlagFallback(petName, visualFlags) : withPhoto(others)
-      return `${lead} ${buildCatPlantCompanion(petName)}`
+      // Plant beside a floor sign in the photo: the sign leads with its own clock ("today"). Beside
+      // the model's own call alone, whose words name no clock, the plant read stands whole, so
+      // the read keeps its "today" (adversarial pass 1, B2).
+      if (others.length === 0) {
+        return hasFloorVisual(visualFlags)
+          ? `${base.visualFlagFallback(petName, visualFlags)} ${buildCatPlantCompanion(petName)}`
+          : buildCatPlantReadText(petName)
+      }
+      return `${withPhoto(others)} ${buildCatPlantCompanion(petName)}`
     },
   }
 }

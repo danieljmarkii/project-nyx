@@ -45,6 +45,7 @@ import {
   type FunctionCaps,
 } from './index.ts'
 import { deriveIncidentFlags } from '../generate-signal/detection.ts'
+import { NEIGHBOUR_REFUSING_FLAGS } from '../_shared/incidentMayWait.ts'
 import { gatedStatus, presentRedFlagColumns, selectReadText as selectSharedReadText, shouldCollapsePartialRead, type GateState } from '../_shared/incident-analysis.ts'
 import type { IntakeRecord } from './context.ts'
 
@@ -1264,6 +1265,10 @@ Deno.test('plant · beside another reason: that reason\'s words lead, the lily s
   const photo = copy.contextualWithPhotoFinding!('Pixel', [PLANT_FLAG], ['suspected_foreign_material'])
   assertEquals(photo.startsWith("I can see something that doesn't look like food in this photo. That's worth a call to your vet today."), true, photo)
   assertEquals(photo.endsWith(buildCatPlantCompanion('Pixel')), true, photo)
+  // Beside the model's own call alone (no floor sign), the plant read stands whole and keeps "today" (B2).
+  assertStrictEquals(copy.contextualWithPhotoFinding!('Pixel', [PLANT_FLAG], []), buildCatPlantReadText('Pixel'))
+  // A plant neighbour refuses "may wait" on the reads around it (B6).
+  assertEquals(NEIGHBOUR_REFUSING_FLAGS.includes(PLANT_FLAG), true)
   // Without the flag the wrapper is the base copy, word for word.
   assertStrictEquals(copy.contextual('Pixel', ['repeated_vomiting']), buildContextualReadText('Pixel', ['repeated_vomiting']))
 })
