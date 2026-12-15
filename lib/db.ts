@@ -155,6 +155,30 @@ export async function withOwnTransactionAsync(
   return database.withTransactionAsync(task);
 }
 
+/**
+ * True once no transaction is open on the connection, false if one still is at `waitMs`.
+ * A statement run before this resolves true has either committed or been rolled back with
+ * the transaction it rode in, so a row read after it is durable (CUL-3198: the floor
+ * fallback's proof that a log landed). Never call it from inside a transaction's task: it
+ * would wait on itself and answer false.
+ */
+export async function transactionsSettledWithin(waitMs: number): Promise<boolean> {
+  const deadline = Date.now() + waitMs;
+  while (openTransactions.size > 0) {
+    const left = deadline - Date.now();
+    if (left <= 0) return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all([...openTransactions]),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, left);
+      }),
+    ]);
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  return true;
+}
+
 /** Resolves once no transaction is open on the connection, or the ceiling passes. */
 async function waitForOpenTransactions(): Promise<void> {
   if (openTransactions.size === 0) return;

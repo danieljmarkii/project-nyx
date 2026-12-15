@@ -20,12 +20,20 @@ interface RawDb {
 }
 
 let mockDb: RawDb;
+// The fallback's two switches: a BEGIN refused because another transaction is open, and a
+// marker INSERT that fails (CUL-3198).
+let mockBusy = false;
+let mockMarkerFails = false;
 jest.mock('./db', () => ({
   getDb: () => ({
-    runAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).run(...(params as never[]))),
+    runAsync: jest.fn(async (sql: string, params: unknown[] = []) => {
+      if (mockMarkerFails && /INSERT INTO incident_floor_queue/.test(sql)) throw new Error('disk I/O error');
+      return mockDb.prepare(sql).run(...(params as never[]));
+    }),
     getAllAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).all(...(params as never[]))),
     getFirstAsync: jest.fn(async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).get(...(params as never[])) ?? null),
     withTransactionAsync: jest.fn(async (fn: () => Promise<void>) => {
+      if (mockBusy) throw new Error('cannot start a transaction within a transaction');
       mockDb.exec('BEGIN');
       try {
         await fn();
@@ -38,7 +46,10 @@ jest.mock('./db', () => ({
   }),
   getWatermark: jest.fn(),
   setWatermark: jest.fn(),
+  transactionsSettledWithin: (ms: number) => mockSettled(ms),
 }));
+// Whether every open transaction settles in time (lib/db.ts). Settled by default.
+let mockSettled: (ms: number) => Promise<boolean> = async () => true;
 
 let mockFlags: Record<string, boolean> = {};
 jest.mock('../hooks/useAppConfig', () => ({
@@ -76,7 +87,7 @@ import { MEDICATION_SCHEMA_SQL } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import {
   floorOnNow, owesFloorCheck, writeOwingFloorCheck, insertFloorMarker, runOwingCheck,
-  owedMarkerRetryCount, retryOwedMarkers, eventRowExists,
+  owedMarkerRetryCount, retryOwedMarkers, eventRowExists, FALLBACK_SETTLE_WAIT_MS,
 } from './incidentFloorQueue';
 import { syncPendingIncidentFloors, notifySignedOut } from './sync';
 import { MAX_SYNC_ATTEMPTS } from './syncQueue';
@@ -100,6 +111,9 @@ beforeEach(async () => {
   for (const sql of [BASE_SCHEMA_SQL, MEDICATION_SCHEMA_SQL, DIET_TRIAL_SCHEMA_SQL]) mockDb.exec(sql);
   await applyColumnUpgrades(async (sql: string) => mockDb.exec(sql));
   mockFlags = {};
+  mockBusy = false;
+  mockMarkerFails = false;
+  mockSettled = async () => true;
   mockInvokes.length = 0;
   mockLanded.mockClear();
   mockAnswer = () => ({ data: { success: true, refloored: 0, results: [] }, error: null });
@@ -457,6 +471,36 @@ describe('runOwingCheck — a marker that fails after the row landed is retried,
     };
     await expect(runOwingCheck(db, writeVomit('v1'), flakyMarker('v1', 1), landed('v1'))).rejects.toThrow('disk I/O error');
     expect(events()).toEqual([]);
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('waits for open transactions to settle before calling the row landed, and rejects past the ceiling', async () => {
+    const waits: number[] = [];
+    mockSettled = async (ms) => { waits.push(ms); return false; };
+    await expect(owe('v1')).rejects.toThrow('disk I/O error');
+    expect(waits).toEqual([FALLBACK_SETTLE_WAIT_MS]);
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('a borrowed transaction that rolls back while we wait takes the row with it: rejects', async () => {
+    // The row was visible when the marker failed; the transaction it rode then rolls back.
+    mockSettled = async () => {
+      mockDb.prepare('DELETE FROM events WHERE id = ?').run('v1');
+      return true;
+    };
+    await expect(owe('v1')).rejects.toThrow('disk I/O error');
+    expect(owedMarkerRetryCount()).toBe(0);
+  });
+
+  it('an edit, rating or Undo (writeOwingFloorCheck) still rejects: an existing row proves nothing', async () => {
+    seedEvent('v1', 'vomit');
+    mockBusy = true;
+    mockMarkerFails = true;
+    await expect(
+      writeOwingFloorCheck('v1', async () => {
+        mockDb.prepare('UPDATE events SET severity = 3 WHERE id = ?').run('v1');
+      }),
+    ).rejects.toThrow('disk I/O error');
     expect(owedMarkerRetryCount()).toBe(0);
   });
 

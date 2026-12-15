@@ -25,7 +25,7 @@
 // push goes through that module's `serializeQueuePush` (C-24). This module imports it
 // lazily: `lib/sync.ts` sits under every writer here.
 
-import { getDb } from './db';
+import { getDb, transactionsSettledWithin } from './db';
 import { currentSignOutEpoch } from './signOutEpoch';
 import { uuid } from './utils';
 
@@ -86,11 +86,15 @@ export async function writeOwingFloorCheck<T>(eventId: string, write: () => Prom
     [eventId],
   );
   if (!row || !owesFloorCheck(row.event_type)) return write();
+  // `landed` is never proven here: the row was on the phone BEFORE an edit, a rating or a
+  // soft delete, so finding it says nothing about whether the write took. A marker throw in
+  // the fallback rejects as it always did; retrying an update writes nothing twice
+  // (CUL-3198 adversarial pass 2).
   const out = await runOwingCheck(
     db,
     write,
     () => insertFloorMarker(db, eventId, row.pet_id),
-    () => eventRowExists(db, eventId),
+    async () => false,
   );
   kickFloorChecks();
   return out;
@@ -103,6 +107,10 @@ export async function eventRowExists(
 ): Promise<boolean> {
   return (await db.getFirstAsync<{ one: number }>('SELECT 1 AS one FROM events WHERE id = ?', [eventId])) !== null;
 }
+
+/** How long a fallback whose marker failed waits for open transactions to settle before
+ *  it may call its write landed. Only the rare failure path waits; past it, it rejects. */
+export const FALLBACK_SETTLE_WAIT_MS = 2000;
 
 /** The transaction-start refusal SQLite gives when another transaction is open on the
  *  connection (expo-sqlite's `withTransactionAsync` is not exclusive). */
@@ -120,11 +128,14 @@ const NESTED_TRANSACTION = /cannot start a transaction within a transaction/i;
  * `landed()` confirms the row is on the phone, the throw is swallowed and the marker is
  * owed again: the next floor drain writes it (`retryOwedMarkers`, called at the top of
  * `drainIncidentFloorQueue` in `lib/sync.ts`, which every path into the drain reaches).
- * The re-check is delayed, never dropped. The check is not decoration: the plain
+ * The re-check is delayed, never dropped. The proof is not decoration: the plain
  * statements may have ridden someone else's transaction, which an I/O error can roll back
- * with the row in it, so a row that is not there (or a check that cannot answer) rethrows
- * the marker's error, today's louder behaviour. A throw from `write()` still rejects, with
- * nothing owed.
+ * with the row in it, so the fallback first waits for every open transaction to settle
+ * (`transactionsSettledWithin`) and only then asks `landed()`. A row that is not there, a
+ * wait that hits its ceiling, or a check that cannot answer rethrows the marker's error,
+ * today's louder behaviour. `landed()` must prove THIS write: an insert's row qualifies;
+ * an update's does not (the row was there before), so `writeOwingFloorCheck` never claims
+ * it. A throw from `write()` still rejects, with nothing owed.
  *
  * What this cannot hold: the owed retry lives in memory, so an app kill before the next
  * drain loses that one re-check (the marker's own storage just failed, so there is nowhere
@@ -155,7 +166,10 @@ export async function runOwingCheck<T>(
     } catch (markerError) {
       let rowLanded = false;
       try {
-        rowLanded = await landed();
+        // The plain statements may have ridden another writer's transaction. Once every
+        // open one has settled, a row still there was committed with it (or alone); one
+        // rolled back with it is gone. Not settled by the ceiling: unproven, so rethrow.
+        rowLanded = (await transactionsSettledWithin(FALLBACK_SETTLE_WAIT_MS)) && (await landed());
       } catch {
         // Unanswered: never read as landed.
       }
