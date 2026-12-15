@@ -22,7 +22,7 @@ import * as path from 'node:path';
 
 import { fileOf, rank, type Finding, type LedgerEntry } from './findings.ts';
 import { coupling, fileStats, hotspots, isSource, isTest, parseNumstat, slices, SOURCE_ROOTS } from './hotspots.ts';
-import { renderPage, vitalsTable, type RunFacts, type Vitals } from './report.ts';
+import { renderPage, suiteSeconds, vitalsTable, type RunFacts, type Vitals } from './report.ts';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(HERE, '..', '..');
@@ -76,7 +76,7 @@ type Knip = { files?: string[]; issues?: Record<string, unknown>[] };
 type Jscpd = { statistics?: { total?: { percentage?: number } }; duplicates?: { lines: number; firstFile: { name: string }; secondFile: { name: string } }[] };
 type Oxlint = { diagnostics?: { code?: string; filename?: string }[] };
 type NpmAudit = { metadata?: { vulnerabilities?: { total?: number } } };
-type Jest = { testResults?: { name: string; perfStats?: { runtime?: number } }[] };
+type Jest = { testResults?: { name: string; startTime?: number; endTime?: number; perfStats?: { runtime?: number } }[] };
 
 function pack(dir: string, now: string): number {
   fs.mkdirSync(dir, { recursive: true });
@@ -117,6 +117,7 @@ function pack(dir: string, now: string): number {
     ...(oxlint ? [] : ['hook warnings and import cycles (oxlint left no output)']),
     ...(npmAudit ? [] : ['dependency vulnerabilities (npm audit left no output)']),
     ...(jest ? [] : ['slow tests (the suite was not timed; pass --tests to collect.sh)']),
+    ...(jest && !(jest.testResults ?? []).some((t) => suiteSeconds(t) !== null) ? ['slow tests (the suite ran, and its output held no timings)'] : []),
     ...(ci ? [] : ['CI minutes (no ci.json)']),
     ...(advisors ? [] : ['Supabase advisors and query statistics (the lead writes advisors.json from the read only tools)']),
   ];
@@ -164,11 +165,15 @@ function pack(dir: string, now: string): number {
     data: byHeat(Object.keys(loc).filter((p) => /^supabase\/functions\/[^/]+\/index\.ts$/.test(p)), 12),
     dead: [],
     test: [],
-    ax: big.slice(0, 12).map(([f]) => f),
+    // No file list (CUL-3193): its first list was the twelve largest files, every one of
+    // them already in `hot`, and its questions are about the instruction set, the guards
+    // and the checks. The pack's large file and hotspot tables hold the crossing it needs.
+    ax: [],
   };
-  const sliced = Object.fromEntries(Object.entries(targets).map(([k, v]) => [k, slices(v)]));
+  const sliced = Object.fromEntries(Object.entries(targets).map(([k, v]) => [k, slices(v, undefined, loc)]));
   const slowTests = (jest?.testResults ?? [])
-    .map((t) => ({ file: path.relative(ROOT, t.name), seconds: Math.round((t.perfStats?.runtime ?? 0) / 100) / 10 }))
+    .map((t) => ({ file: path.relative(ROOT, t.name), seconds: suiteSeconds(t) }))
+    .filter((t): t is { file: string; seconds: number } => t.seconds !== null)
     .sort((a, b) => b.seconds - a.seconds)
     .slice(0, 20);
   const bigTests = tracked
@@ -197,7 +202,7 @@ function pack(dir: string, now: string): number {
     oxlint ? `## Lint (oxlint, four rules)\n\n${vitals.hookDependencyWarnings} hook dependency warnings, ${vitals.importCycles} import cycles. Raw output: \`${rel(path.join(dir, 'oxlint.json'))}\`.` : '',
     slowTests.length ? `## Slowest test suites\n\n${slowTests.map((t) => `- ${t.seconds}s \`${t.file}\``).join('\n')}` : '',
     `## Largest test files\n\n${bigTests.map(([f, n]) => `- ${n} \`${f}\``).join('\n')}`,
-    `## What each lens reads first\n\n${Object.entries(sliced).map(([k, v]) => `**${k}**: ${v.length ? v.map((s, i) => `slice ${i + 1}: ${s.map((f) => `\`${f}\``).join(', ')}`).join('; ') : 'no file list; this lens starts from the tool output above'}`).join('\n\n')}`,
+    `## What each lens reads first\n\n${Object.entries(sliced).map(([k, v]) => `**${k}**: ${v.length ? v.map((s, i) => `slice ${i + 1} (${s.reduce((n, f) => n + (loc[f] ?? 0), 0)} lines): ${s.map((f) => `\`${f}\` ${loc[f] ?? 0}`).join(', ')}`).join('; ') : 'no file list; this lens starts from the tool output above'}`).join('\n\n')}`,
   ].filter(Boolean);
   fs.writeFileSync(path.join(dir, 'PACK.md'), `${md.join('\n\n')}\n`);
   say(`pack: ${path.join(dir, 'PACK.md')} and pack.json`);

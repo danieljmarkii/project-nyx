@@ -60,6 +60,14 @@ const LABELS: [keyof Vitals, string][] = [
   ['advisorFindings', 'Supabase advisor findings'],
 ];
 
+/** One suite's wall time in seconds, or null when the output holds none. `jest --json`
+ *  writes startTime and endTime; perfStats is only in the reporter API. Null, never zero:
+ *  a suite with no timing was not measured. */
+export function suiteSeconds(t: { startTime?: number; endTime?: number; perfStats?: { runtime?: number } }): number | null {
+  const ms = t.perfStats?.runtime ?? (t.startTime !== undefined && t.endTime !== undefined ? t.endTime - t.startTime : undefined);
+  return ms === undefined ? null : Math.round(ms / 100) / 10;
+}
+
 const num = (n: number) => (Number.isInteger(n) ? n.toLocaleString('en-US') : String(n));
 
 /** One row per number: this run, the last run, the change. The first run has no last. */

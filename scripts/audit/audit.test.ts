@@ -6,8 +6,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { compare, fingerprint, HYGIENE_CAP, LEAD_CAP, rank, validate, type Finding, type LedgerEntry } from './findings.ts';
-import { coupling, fileStats, hotspots, isSource, MAX_CHANGESET, parseNumstat, slices, SLICE_SIZE, type Commit } from './hotspots.ts';
-import { renderPage, vitalsTable, type RunFacts, type Vitals } from './report.ts';
+import { coupling, fileStats, hotspots, isSource, MAX_CHANGESET, parseNumstat, slices, SLICE_LINES, SLICE_SIZE, type Commit } from './hotspots.ts';
+import { renderPage, suiteSeconds, vitalsTable, type RunFacts, type Vitals } from './report.ts';
 
 let n = 0;
 const finding = (over: Partial<Finding> = {}): Finding => ({
@@ -94,6 +94,21 @@ describe('the reading order comes from git', () => {
     expect(out.flat().sort()).toEqual([...files].sort());
     expect(out.every((s) => s.length <= SLICE_SIZE)).toBe(true);
     expect(out[0]).toEqual(files.slice(0, 6));
+  });
+
+  // CUL-3193: the first real pack handed one reader 36,480 lines in five files.
+  it('closes a slice at the line budget, and seats a file over it alone', () => {
+    const loc = { 'fn/render.ts': 13_672, 'fn/report.ts': 8_845, 'fn/index.ts': 2_381, 'fn/trial.ts': 2_308, 'lib/a.ts': 2_000, 'lib/b.ts': 900 };
+    const out = slices(Object.keys(loc), SLICE_SIZE, loc, SLICE_LINES);
+    expect(out.flat().sort()).toEqual(Object.keys(loc).sort());
+    expect(out[0]).toEqual(['fn/render.ts']);
+    expect(out[1]).toEqual(['fn/report.ts']);
+    // The folder's short tail takes the next folder's files while both limits hold.
+    expect(out[2]).toEqual(['fn/index.ts', 'fn/trial.ts', 'lib/a.ts', 'lib/b.ts']);
+    // And not when the lines would not: the same tail, one longer neighbour.
+    expect(slices(Object.keys(loc), SLICE_SIZE, { ...loc, 'lib/a.ts': 3_000 }, SLICE_LINES).slice(2)).toEqual([['fn/index.ts', 'fn/trial.ts'], ['lib/a.ts', 'lib/b.ts']]);
+    const lines = (s: string[]) => s.reduce((n, f) => n + loc[f as keyof typeof loc], 0);
+    expect(out.every((s) => s.length === 1 || lines(s) <= SLICE_LINES)).toBe(true);
   });
 });
 
@@ -241,6 +256,14 @@ describe('the page', () => {
   it('prints a tool that did not run as not measured, never as zero', () => {
     const row = vitalsTable(vitals).split('\n').find((l) => l.includes('Supabase advisor'));
     expect(row).toBe('| Supabase advisor findings | not measured |');
+  });
+
+  // CUL-3193: Jest's --json output carries startTime and endTime and no perfStats, so the
+  // first real pack listed every suite at 0s: a zero that read as a measurement.
+  it('times a suite from the fields Jest writes, and says nothing when there are none', () => {
+    expect(suiteSeconds({ startTime: 1_000, endTime: 5_250 })).toBe(4.3);
+    expect(suiteSeconds({ perfStats: { runtime: 1_940 } })).toBe(1.9);
+    expect(suiteSeconds({})).toBeNull();
   });
 
   it('prints each number beside the last run, with the change', () => {

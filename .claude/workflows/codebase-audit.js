@@ -19,8 +19,9 @@ export const meta = {
 // (docs/research/2026-12-codebase-audit-methods.md §3):
 //
 //   invented counts      -> every number comes from the pack or from a command the agent quotes
-//   sampling             -> a lens is split into slices of five to eight files; a reader
-//                           returns the files it opened, and an unopened one is logged
+//   sampling             -> a lens is split into slices of at most six files and 8,000 lines;
+//                           a reader returns the files it opened, and an unopened one is
+//                           logged; a file too long to hold is mapped and read in ranges
 //   a refuter that agrees -> it is handed the claim and the place, never the reader's
 //                           evidence or reasoning, and CONFIRMED needs a command and its output
 //   noise next run       -> every reader gets the ledger and does not raise what it holds
@@ -91,7 +92,7 @@ THE RULES OF EVIDENCE
 3. "claim" is ONE sentence that is true or false of the code at "where", checkable by someone who has only that sentence and the place. A refuter will get the claim and the place and nothing else from you.
 4. "scenario" is one sentence a person would say out loud: who meets this, doing what, and what they see or lose. If you cannot write it honestly, leave it empty and set feltBy to "nobody".
 5. "fix" is the smallest change that removes the problem. Never recommend a rewrite or a new framework; a finding whose fix is a rewrite is thrown out. If the right fix is large, name its first safe step.
-6. Read every file in your slice. Return the paths you opened in "files_read"; an unopened slice file is logged against you.
+6. Read every file in your slice. Return the paths you opened in "files_read"; an unopened slice file is logged against you. A file the pack lists at over 2,500 lines is too long to hold at once, and remembering it is not reading it: first list its top level declarations with their line numbers (a search, quoted), then read it in ranges from top to bottom, writing notes to your scratch dir as you go, so a finding never rests on a range you no longer hold. Put the ranges you read beside its path in "files_read" ("lib/sync.ts 1-6434"), and say plainly when you stopped short.
 7. The ledger at ${LEDGER} lists what earlier runs ruled fine, declined, or filed. Read it. Do not raise what it holds unless the code has changed since; then say what changed.
 8. In "held", list what you tried to break and could not, at least two, each naming the place: an audit that only lists defects is half an audit, and the page prints these under "looked bad, is fine".
 
