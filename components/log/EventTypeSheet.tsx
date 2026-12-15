@@ -364,9 +364,8 @@ export function EventTypeSheet({
     // phone's own floor puts at call now lands on its record too, as a photographed one
     // does. Call today stays on the completion path, said on the beat.
     const photolessCallNow = !!result.floor && result.floor.self && result.floor.tier === 'call_now';
-    setLandOnEventId(
-      (result.hasAttachment && confirm && hasPerIncidentRead(confirm.type)) || photolessCallNow ? result.eventId : null,
-    );
+    const photoGetsRead = result.hasAttachment && !!confirm && hasPerIncidentRead(confirm.type);
+    setLandOnEventId(photoGetsRead || photolessCallNow ? result.eventId : null);
     // CUL-964 — hand the commit to the completion register BEFORE the stage moves, so
     // the beat's first frame already has its payload. The register owns the dwell, the
     // touch pause, the staleness guard and the §5.6 commit haptic from here; what it
@@ -375,9 +374,7 @@ export function EventTypeSheet({
     let offerRead = false;
     try {
       // CUL-1835, frame D0: a photo whose read the record would ask about, unanswered.
-      offerRead =
-        result.hasAttachment && !!confirm && hasPerIncidentRead(confirm.type) &&
-        !!consentUserId && cachedAiConsent(consentUserId) === null;
+      offerRead = photoGetsRead && !!consentUserId && cachedAiConsent(consentUserId) === null;
     } catch (e) {
       console.error('[EventTypeSheet] saved, but the read offer check failed:', e);
     }
@@ -393,9 +390,14 @@ export function EventTypeSheet({
       });
     } catch (e) {
       console.error('[EventTypeSheet] saved, but the beat failed to register:', e);
-      // The floor line rides the beat. With no beat to say it, a log the phone's floor
-      // spoke about lands on its record instead, where the read is, never on a quiet check.
-      if (result.floor) setLandOnEventId(result.eventId);
+      // No payload means no beat: SheetLogBeat paints its floor line off the payload and
+      // only arms its dismissal once the register has taken it, so a beat drawn now would
+      // never say the line and never hand off. Leave at once instead, close first and push
+      // second (CUL-662): a log the phone's floor spoke about lands on the read the line
+      // names (`floor.eventId`, an earlier vomit when not `self`), never on a quiet check.
+      onClose();
+      if (result.floor) router.push(`/event/${result.floor.eventId}`);
+      return;
     }
     setBeatEventId(result.eventId);
     setStage('done');

@@ -90,7 +90,7 @@ jest.mock('./SimpleEventConfirm', () => {
               record: { kind: 'event', typeLabel: 'Vomit', confidence: 'witnessed', earliest: null, latest: null },
               hasAttachment: false,
               hasNote: false,
-              floor: { self: true, tier: 'call_today' },
+              floor: { eventId: 'e0', self: false, tier: 'call_now' },
             })
           }
         >
@@ -1250,14 +1250,31 @@ describe('EventTypeSheet — a saved row is never offered as a discard (CUL-3177
     expect(alert).not.toHaveBeenCalled();
   });
 
-  it('the beat failing to register: a floor-spoken log lands on its record, never a quiet check', () => {
+  // No beat is drawn here and no dismissal is pressed: the real SheetLogBeat never hands
+  // off a beat the register did not take, so the fallback must not wait on one.
+  it('the beat failing to register: the sheet closes at once and lands on the read the floor names', () => {
     useMomentStore.setState({ showSheetBeat: () => { throw new Error('register'); } });
-    const view = render(<EventTypeSheet visible onClose={jest.fn()} />);
+    const onClose = jest.fn();
+    const view = render(<EventTypeSheet visible onClose={onClose} />);
     fireEvent.press(view.getByLabelText('Log vomit'));
+    fireEvent.press(view.getByText('stub-add-photo'));
     fireEvent.press(view.getByText('stub-logged-with-floor'));
-    // The sheet still reaches 'done' (the beat renders), so nothing offers a discard.
-    expect(view.getByText(/^beat-title:Vomit/)).toBeTruthy();
-    fireEvent.press(view.getByText('stub-done'));
-    expect(router.push).toHaveBeenCalledWith('/event/e1');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(router.push).toHaveBeenCalledWith('/event/e0');
+    // Close came first (CUL-662: a pushed screen renders behind a presented Modal).
+    expect(onClose.mock.invocationCallOrder[0]).toBeLessThan((router.push as jest.Mock).mock.invocationCallOrder[0]);
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('the beat failing to register on a log with no floor: the sheet closes, nothing asks to discard', () => {
+    useMomentStore.setState({ showSheetBeat: () => { throw new Error('register'); } });
+    const onClose = jest.fn();
+    const view = render(<EventTypeSheet visible onClose={onClose} />);
+    fireEvent.press(view.getByLabelText('Log vomit'));
+    fireEvent.press(view.getByText('stub-add-photo'));
+    fireEvent.press(view.getByText('stub-logged'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(router.push).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
   });
 });
