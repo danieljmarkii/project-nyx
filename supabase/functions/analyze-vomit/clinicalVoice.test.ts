@@ -3,7 +3,7 @@
 // these are the words a read writes, never a rewrite of a stored row.
 
 import { assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
-import { buildContextualReadText, buildVisualFlagReadText, en0VomitCopy, en4VomitCopy, floorSentence, selectReadText as selectVomitReadText } from './index.ts'
+import { buildCatPlantReadText, buildDogPlantReadText, buildContextualReadText, buildVisualFlagReadText, en0VomitCopy, en4VomitCopy, floorSentence, selectReadText as selectVomitReadText } from './index.ts'
 import { buildVisualFlagReadText as stoolVisual, en7StoolCopy, selectReadText as selectStoolReadText } from '../analyze-stool/index.ts'
 import { selectReadText as selectSharedReadText, type IncidentCopy } from '../_shared/incident-analysis.ts'
 import type { FloorResult } from '../../../lib/incidentFloor.ts'
@@ -148,4 +148,15 @@ Deno.test('CUL-2682 · without a floor photo sign, the model\'s own call and the
   // A contextual read beside no floor sign keeps the shipped line, word for word.
   assertStrictEquals(viaWrapper(selectStoolReadText as never)(['repeated_loose_stool'], []), "Rex has had more than one loose stool in a short window. Diarrhea that keeps up like that is worth a call to your vet.")
   assertStrictEquals(viaWrapper(selectVomitReadText)(['repeated_vomiting'], []), buildContextualReadText('Rex', ['repeated_vomiting']))
+})
+
+Deno.test('plant (CUL-1782): the wording the PM signed (R3B, R4), pinned word for word', () => {
+  assertStrictEquals(
+    buildCatPlantReadText('Pixel'),
+    "There's plant material in this photo. If there's any chance Pixel got near a lily, even pollen or a vase of water, call your vet now: lilies can harm a cat's kidneys, and early treatment matters. If not, it's worth a call to your vet today.",
+  )
+  assertStrictEquals(
+    buildDogPlantReadText('Rex'),
+    "There's plant material in this photo. If Rex may have chewed a houseplant, a bouquet or garden bulbs, call your vet, since some are toxic to dogs. Otherwise keep an eye on Rex: if it happens again, or Rex seems unwell or goes off food, your vet is the best call.",
+  )
 })

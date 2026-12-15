@@ -98,7 +98,8 @@ const BLOOD = ['none_visible', 'fresh_red', 'coffee_ground', 'unsure'] as const
 const TRISTATE = ['yes', 'no', 'unsure'] as const
 const VISUAL_FLAGS = ['blood', 'suspected_foreign_material'] as const
 
-type ContextualFlag = 'repeated_vomiting' | 'feline_reduced_intake' | 'concurrent_lethargy'
+// 'plant_material' (CUL-1782): plant in a cat's vomit, added after the read (plantContextualRun).
+type ContextualFlag = 'repeated_vomiting' | 'feline_reduced_intake' | 'concurrent_lethargy' | 'plant_material'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -594,7 +595,7 @@ export function en0VomitCopy(context: ContextInput): IncidentCopy<ContextualFlag
 export function vomitContextualRun(
   context: ContextInput,
   engineFlags: EngineFlags,
-): ContextualFlag[] | ContextualRun<ContextualFlag> {
+): ContextualFlag[] | ContextualRun<ContextualFlag, VomitAnalysis> {
   const flags = computeContextualFlags(context)
   // EN-5 states its record through EN-0's copy: the shipped "hasn't eaten a full meal
   // recently" is the conclusion both exist to stop drawing.
@@ -603,13 +604,105 @@ export function vomitContextualRun(
   // names a tier, so every other run is exactly the one above.
   if (context.floor?.tier) {
     const base = en0 ? en0VomitCopy(context) : VOMIT_COPY
-    return {
+    return withPlantRule(context.species, {
       flags: [...flags, ...floorFlags(context.floor).filter((f) => !flags.includes(f))],
       copy: en4VomitCopy(base, context.floor),
       minTier: context.floor.tier,
-    }
+    })
   }
-  return en0 ? { flags, copy: en0VomitCopy(context) } : flags
+  return withPlantRule(context.species, { flags, copy: en0 ? en0VomitCopy(context) : VOMIT_COPY })
+}
+
+// ── The plant line (CUL-1782; the T18 stopgap, ruled R1a R2a R3B R4 on 2026-12-15) ───────────
+// Plant in a cat's vomit usually follows ordinary grass eating, but a lily (pollen or vase water
+// alone) can cost a cat its kidneys within days, owners rarely know which plants they have, and
+// neither the model nor the owner can name the species from a photo. So every cat plant read is
+// call today (T18's "else" row: the flag forces worth_a_call, the map writes call_today) and its
+// words name the call-now condition, with an unsure owner on the call-now side ("any chance").
+// Call now itself waits for the question row: a photo cannot raise a tier past the map from here.
+//
+// PRESENT-ONLY. The rule reads plant from the parse or the owner's stored contents, whichever
+// says present, and nothing is said when neither does: an absent plant is never evidence against
+// a lily (no template here or elsewhere mentions plants without one). Species "other" takes the
+// cat line (team call, errs loud); a dog keeps its verdict and its calm read gains a plant line.
+// Every string is a template (Pattern 10), covered by Pattern 8 in index.test.ts.
+export const PLANT_FLAG = 'plant_material' as const satisfies ContextualFlag
+const PLANT_CONTENT = 'grass_or_plant'
+
+function lilySentences(p: string): string {
+  return `If there's any chance ${p} got near a lily, even pollen or a vase of water, call your vet now: lilies can harm a cat's kidneys, and early treatment matters.`
+}
+
+/** The cat read when plant is the only reason (R4, signed 2026-12-15). */
+export function buildCatPlantReadText(petName: string): string {
+  const p = petName || 'your pet'
+  return `There's plant material in this photo. ${lilySentences(p)} If not, it's worth a call to your vet today.`
+}
+
+/** The lily sentences beside another reason, which already carries the call. */
+export function buildCatPlantCompanion(petName: string): string {
+  return `There's also plant material in this photo. ${lilySentences(petName || 'your pet')}`
+}
+
+/** The dog's calm read when the photo shows plant (R4): its verdict is unchanged. */
+export function buildDogPlantReadText(petName: string): string {
+  const p = petName || 'your pet'
+  return `There's plant material in this photo. If ${p} may have chewed a houseplant, a bouquet or garden bulbs, call your vet, since some are toxic to dogs. Otherwise keep an eye on ${p}: if it happens again, or ${p} seems unwell or goes off food, your vet is the best call.`
+}
+
+/** The flag's words over any copy. Wraps every copy this function hands out, so a later capped
+ *  or floor-only run over a stored plant flag still says it, never another flag's sentence. */
+export function plantAwareCopy(base: IncidentCopy<ContextualFlag>): IncidentCopy<ContextualFlag> {
+  const without = (flags: ContextualFlag[]) => flags.filter((f) => f !== PLANT_FLAG)
+  return {
+    ...base,
+    contextual: (petName, flags) => {
+      if (!flags.includes(PLANT_FLAG)) return base.contextual(petName, flags)
+      const others = without(flags)
+      return others.length === 0 ? buildCatPlantReadText(petName) : `${base.contextual(petName, others)} ${buildCatPlantCompanion(petName)}`
+    },
+    contextualWithPhotoFinding: (petName, flags, visualFlags) => {
+      const withPhoto = (fs: ContextualFlag[]) =>
+        base.contextualWithPhotoFinding ? base.contextualWithPhotoFinding(petName, fs, visualFlags) : base.contextual(petName, fs)
+      if (!flags.includes(PLANT_FLAG)) return withPhoto(flags)
+      const others = without(flags)
+      // Plant beside a photo finding of its own: the finding leads with its own clock.
+      const lead = others.length === 0 ? base.visualFlagFallback(petName, visualFlags) : withPhoto(others)
+      return `${lead} ${buildCatPlantCompanion(petName)}`
+    },
+  }
+}
+
+function contentsSayPlant(value: unknown): boolean {
+  if (Array.isArray(value)) return value.includes(PLANT_CONTENT)
+  if (typeof value === 'string') {
+    // PostgREST hands an enum array back as an array; a text form ('{a,b}' or JSON) is read too.
+    return value.split(/[{},"\[\]\s]+/).includes(PLANT_CONTENT)
+  }
+  return false
+}
+
+/** Plant on the read: the model's contents or the owner's stored ones (present-only). */
+export function readShowsPlant(analysis: Pick<VomitAnalysis, 'contents'> | null, stored: Record<string, unknown> | null): boolean {
+  return contentsSayPlant(analysis?.contents) || contentsSayPlant(stored?.contents)
+}
+
+/** The run with the plant rule attached: every copy plant-aware, and after a complete read a cat
+ *  (or species "other") with plant gains the flag, a dog its calm plant line. */
+export function withPlantRule(
+  species: string,
+  run: ContextualRun<ContextualFlag, VomitAnalysis>,
+): ContextualRun<ContextualFlag, VomitAnalysis> {
+  const copy = plantAwareCopy(run.copy)
+  return {
+    ...run,
+    copy,
+    afterRead: (analysis, stored) => {
+      if (!readShowsPlant(analysis, stored)) return { flags: run.flags, copy }
+      if (species === 'dog') return { flags: run.flags, copy: { ...copy, monitor: buildDogPlantReadText } }
+      return { flags: run.flags.includes(PLANT_FLAG) ? run.flags : [...run.flags, PLANT_FLAG], copy }
+    },
+  }
 }
 
 // ── EN-4's floor (Engines v3 PR-28, CUL-1134) ───────────────────────────────────────
@@ -1014,13 +1107,17 @@ export const VOMIT_DESCRIPTOR: IncidentDescriptor<VomitAnalysis, ContextualFlag>
   // 'vomit5': EN-5's question (PR-30q, CUL-1724): the owner's answer of No or A little under
   // this vomit fires the cat intake arm, only under engines_v3_en5; flag-off rows derive as
   // vomit4 did.
-  ruleVersion: 'vomit5',
+  // 'vomit6': the plant rule (CUL-1782): plant on a cat's read adds plant_material after the
+  // read, live for every owner (no key).
+  ruleVersion: 'vomit6',
   floorEngineKey: 'engines_v3_en4',
   parseToolResult: parseAnalysisToolResult,
   appearsToShowSubject: (analysis) => analysis.appears_to_show_vomit,
   computeContextualFlags: async (userClient, { eventId, petId, occurredAt, species, engineFlags }) =>
     vomitContextualRun(await assembleContext(userClient, eventId, petId, occurredAt, species, engineFlags), engineFlags),
-  copy: VOMIT_COPY,
+  copy: plantAwareCopy(VOMIT_COPY),
+  // The owner's stored contents, read by the plant rule's post-read hook (CUL-1782).
+  afterReadColumns: ['contents'],
   buildStructuredValues: buildVomitStructuredValues,
   redFlagColumns: RED_FLAG_COLUMNS,
   redFlagCompanions: RED_FLAG_COMPANIONS,
