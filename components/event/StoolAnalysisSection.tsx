@@ -46,6 +46,7 @@ import {
   StoolEditableFields,
   EditableStoolField,
 } from '../../lib/analysis';
+import { holdStoolRedFlags, stoolRedFlagFloor } from '../../lib/photoRedFlagHold';
 import {
   escalationSurvivesFailure,
   escalationSurvivesReRead,
@@ -563,9 +564,18 @@ export function StoolAnalysisSection(
   // Persist owner edits to the structured fields (B-028). A no-op save (nothing
   // changed vs the persisted values) just closes the editor — it never stamps
   // edited_at, so the never-clobber guard stays armed only by a real edit.
-  async function handleSaveEdits(next: StoolEditableFields) {
+  async function handleSaveEdits(draft: StoolEditableFields) {
     if (!row) return;
     const base = editBase.current ?? { shown: shownRead(row, STOOL_DISMISSAL_COLUMNS), editable: currentEditable(row) };
+    // CUL-1104 — "Unclear" (or a cleared chip) never writes over a red flag the photo
+    // raised or the row already holds: the edit keeps that value, and the save below floors
+    // the same way (off the same opened values, the compare-and-set base).
+    // Floored here first, so the screen shows what lands. A row already holding Unclear over
+    // a photo positive (written before this rule) floors to the photo's value, so even an
+    // unchanged Save writes it back: that is the repair, and the value it stamps as the
+    // owner's is the photo's own.
+    const photo = extractStoolEditableFromPayload(row.ai_raw_payload);
+    const next = holdStoolRedFlags(draft, stoolRedFlagFloor(photo, base.editable));
     if (deriveEditedStoolFields(next, base.editable).length === 0) {
       editBase.current = null;
       setEditing(false);
@@ -577,7 +587,7 @@ export function StoolAnalysisSection(
     // editor opened on. A newer read underneath (a replaced photo, a second device) is
     // shown and said; the old observations never land on it as the owner's.
     const seen = base.shown;
-    const { outcome } = await saveStoolFieldEdits(eventId, norm, seen);
+    const { outcome } = await saveStoolFieldEdits(eventId, norm, seen, photo);
     if (outcome !== 'written') {
       const latest = outcome === 'read_changed' ? await fetchRow() : null;
       setSaving(false);
@@ -1005,6 +1015,7 @@ export function StoolAnalysisSection(
             editor={editing ? (
               <StoolFieldsEditor
                 initial={currentEditable(row)}
+                redFlagFloor={stoolRedFlagFloor(extractStoolEditableFromPayload(row.ai_raw_payload), currentEditable(row))}
                 saving={saving}
                 onSave={handleSaveEdits}
                 onCancel={() => {

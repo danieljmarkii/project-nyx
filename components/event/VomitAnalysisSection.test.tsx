@@ -2769,3 +2769,47 @@ describe('VomitAnalysisSection — the reason picks the words (CUL-2667)', () =>
     expect(view.queryByText("Call your vet today. If they're closed, call an emergency clinic.")).toBeTruthy();
   });
 });
+
+// CUL-1104 — the screen floors the owner's non-answer before its no-op check and hands the
+// save the photo read, so what it writes and shows is the held value (the code-reviewer's
+// wiring gap: the rest of this suite stubs lib/analysis wholesale).
+describe('CUL-1104 — Unclear never clears a red flag, through the screen', () => {
+  const lib = () => jest.requireMock('../../lib/analysis') as {
+    saveVomitFieldEdits: jest.Mock; deriveEditedFields: jest.Mock; extractEditableFromPayload: jest.Mock;
+  };
+  const real = jest.requireActual('../../lib/analysis') as typeof import('../../lib/analysis');
+  afterEach(() => {
+    mockRow = null;
+    mockEditorSave = null;
+    lib().extractEditableFromPayload.mockImplementation(() => null);
+    lib().deriveEditedFields.mockImplementation(() => []);
+  });
+
+  it.each([
+    ['a photo positive under an earlier Unclear', 'unsure', 'fresh_red'],
+    ['a positive on the record with none in the photo read', 'fresh_red', 'none_visible'],
+  ])('%s: the save carries fresh_red', async (_label, onRow, inPayload) => {
+    lib().extractEditableFromPayload.mockImplementation(real.extractEditableFromPayload);
+    lib().deriveEditedFields.mockImplementation(real.deriveEditedFields);
+    const payload = { colour: 'yellow', blood_present: inPayload, foreign_material_present: 'no' };
+    mockRow = row({
+      recommendation: 'worth_a_call', read_text: 'Worth a call.', colour: 'yellow',
+      blood_present: onRow, foreign_material_present: 'no', ai_raw_payload: payload,
+    });
+    const tree = render(<VomitAnalysisSection eventId="ev-1104" petId="pet-1" petName="Pixel" hasPhoto />);
+    fireEvent.press(await tree.findByText('Edit'));
+    await waitFor(() => expect(mockEditorSave).not.toBeNull());
+    lib().saveVomitFieldEdits.mockClear();
+    await act(async () => {
+      mockEditorSave?.({
+        colour: 'clear', consistency: null, contents: null, blood_present: 'unsure',
+        foreign_material_present: 'no', foreign_material_note: null, description: null,
+      });
+    });
+    expect(lib().saveVomitFieldEdits).toHaveBeenCalledTimes(1);
+    const [, edits, , photo] = lib().saveVomitFieldEdits.mock.calls[0];
+    expect(edits.blood_present).toBe('fresh_red');
+    expect(photo).toEqual(real.extractEditableFromPayload(payload));
+    tree.unmount();
+  });
+});
