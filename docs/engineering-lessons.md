@@ -743,3 +743,59 @@ The rule is now **the row must have moved**: the edge compares `updated_at` (tri
 ### P-20 · The groomer's label strip is board accuracy, not a drain (2026-10-02, CUL-1448; moved out of the groomer skill 2026-11-07, CUL-2651)
 
 Stripping a needs-attention label from closed and cancelled issues is the highest-yield safe write on the board — ~70 dead `Quick Win` and ~5 dead `Waiting on PM` on pass one — and it fixes exactly one thing: *the board does not match reality*. **It does essentially nothing for queue length.** A first pass reports an impressive write count; that count is not a drain and must never be reported as one. (CUL-923 proposed a `Needs PM` state to make the `Waiting on PM` half unrepresentable; CUL-1448 declined it on 2026-10-02, so the label stays the wait, and this strip is standing hygiene rather than a stopgap. It is still not the win.)
+
+### P-21 · The groomer's accounts: what each rule was measured on (2026-09-06 to 2026-10-02; moved out of the groomer skill 2026-12-14, CUL-3187)
+
+Each paragraph below stood in `.claude/skills/backlog-groomer/SKILL.md` and is kept here word for word. The skill keeps the rule and its enforcement; this is the incident and the measurement behind it.
+
+**Why this exists: the drift that was solved.** As it stood in the skill:
+
+> The original drift (an item ships but its issue stays `Todo` / `In Progress`) is largely solved: measured 2026-09-06 over 26 merged PRs, every issue named was already `Done`; the claim protocol (CUL-624) plus `/wrap` step 4 hold. What drifts *now* is `In Progress` (which means three different things), work that merged but was never deployed, and issues that closed carrying unfinished business. Steps 0–8 are ordered accordingly.
+
+**Why this exists: the board only grew.** As it stood in the skill:
+
+> **And the board only grew.** Until 2026-10-02 no step removed an issue: obsolete work stayed open because nothing asked whether its surface still existed, and 51 `Propose close` labels waited a week on a hand bulk cancel. Steps 13–15 prune, with a 7-day veto window as the safety net, and count the board so a pass can tell whether it shrank. Steps 16–17 make a gate something a planner can read: a gate written only as a sentence becomes a `blocks` relation, or a report line quoting it. Step 12 drains the `Waiting on PM` queue the same way: five lanes and the kept list (`scripts/kept/kept.ts`), which keeps every stakes, taste and scope call with the PM.
+
+**Expected yield: approximately nothing.** As it stood in the skill:
+
+> **The close and stale clauses will close approximately nothing, and that is correct.** Two consecutive passes found zero status drift, and the integration already closes anything an attached PR merges, so `{still open} ∩ {merged PR} ∩ {attachment}` is nearly empty by construction. The one case that genuinely fires: a `/wrap` backstop that attached a PR and never set `state`. Clause 1 is a **boundary**, not a detector: it forbids closing on a bare mention. Never widen a clause to make a pass look productive.
+
+**Step 0: the shallow clone.** As it stood in the skill:
+
+> **The repo arrives as a shallow clone.** Measured 2026-09-12: 50 commits reachable; full history is 837 (834 earlier the same day — the number moves with every merge, which is why the watermark below is a FLOOR and not an equality). A status reconciliation over the shallow clone can only ever see the last week or so of shipping evidence, and — worse — it *looks* complete, because `git log | grep CUL-` returns plenty of hits. Nothing else in this procedure is trustworthy until this passes.
+
+**Clause 1: why an attachment, and why an attachment alone is not enough.** As it stood in the skill:
+
+> **Clause 1 — why an attachment, and why an attachment alone is not enough.** The attachment is the artifact because it is what the integration acts on: on #806's merge the two issues carrying one moved to `Done`, while the four named in the body without one held their state and were never linked at all (CUL-803). **A bare mention is not evidence.** But an attachment is not proof of *intent*: a `CUL` **range** in a PR title creates an attachment on **both endpoints**, and #829's title read `… (CUL-919 … CUL-928)` — the integration attached and assigned both, and merging would have marked two issues `Done` with neither fix made (retro §2 F6). So the clause is the attachment **and** a second signal of intent — and the second signal must tie the issue to **that PR**: a closing keyword naming the issue in that PR's title or body, **or** the issue's own claim comment naming that PR's head branch. A started state is not a signal: it is ambient, and a dead claim leaves one forever. **And the pass may never mint the attachment it then reads as its own evidence** — attaching is `/wrap`'s job and a human's commitment (CLAUDE.md § Git Workflow); a detector that can author its own evidence is measuring itself.
+
+**Step 1: `origin/main`, never `main`.** As it stood in the skill:
+
+> **`origin/main`, never `main`.** Nothing moves the local `main` branch — a fetch updates `origin/main` and leaves `main` frozen where the clone dropped it, and un-shallowing makes it *deeper*, not *newer*. Measured 2026-09-12, both refs after step 0: `main` 806 commits / `origin/main` 834 → **26 `CUL` ids invisible**, including CUL-871 / CUL-873 and the whole `vet_visits` track. Silent, as ever: `git log main | grep CUL-` still returns 151 ids, so the pass reads complete. **The fetch this block used to carry is gone because step 0 now does it unconditionally** (CUL-921) — so step 0 is not optional, and a non-zero exit from it means stop rather than continue on a stale ref.
+
+**Step 4: the abandoned-claim row that could never fire.** As it stood in the skill:
+
+> **The abandoned-claim row used to test whether the branch still EXISTED, and so could never fire** (CUL-921; retro §2 F2). Measured 2026-09-12: **790 of 800 remote heads are `origin/claude/*`** — claim branches are never pruned, so `git ls-remote origin <branch>` always finds something and the row returned "not abandoned" for every issue on the board, indistinguishable from a clean one. This is the audit's most generalizable law: **a detector whose only evidence is the existence of a ref, a file or a label is not a detector.**
+
+**Step 4: the blocked-on-the-PM row.** As it stood in the skill:
+
+> The **blocked-on-the-PM** row used to be a convention collision: CUL-624 made `In Progress` mean *a session has claimed this*, and issues used it to mean *waiting on you*. **Ruled 2026-10-02 (PM, CUL-1448): "waiting on the PM" stays a LABEL, not a workflow state** (CUL-923's `Needs PM` state was declined). So the two questions ride two fields: the status says whether a session holds the issue, the label says whether you owe it something. A live claim blocked mid-build keeps `In Progress` *and* gets the label (row 1 catches it first); a PM-blocked issue with no live claim is `Todo` plus the label. **That ruling settles what the row's write would be, not who may make it:** telling this row from *never claimed* still means reading the issue, so an unattended pass reports both and an attended pass applies the seating above.
+
+**Step 16: why the `blocks` write is this narrow.** As it stood in the skill:
+
+> **Why the write is this narrow.** The issue's author wrote the `CUL-NNN` as the whole line, under a contract that gives the line one meaning, so the pass only reads it and the write is artifact-determined. Reading an identifier out of a sentence, or out of a line written under the old contract, is a judgment about direction; resolving "the daily look leaving beta" to CUL-876, however obvious it looks, is a sentence the pass wrote. The governing rule sends both to the report. The relation is also the cheapest write to undo (`removeBlocks`), but that is not why it is allowed: *reversible and cheap* is not a licence (§ Output format). **The yield is zero today and small after the clause lands, and that is correct:** the report is the point, and once new issues file the relation themselves, the write only catches the ones that forgot.
+
+**Step 4: three rows, one population.** As it stood in the skill:
+
+> **Three rows, one population — read them in table order and stop at the first match.** The rows below "work in review" are not mutually exclusive on their face, and the wrong order sweeps a PM-blocked issue to `Todo`: CUL-425 has no claim comment and is weeks old (the *never claimed* row) and its own newest comment says "leaving **In Progress**, blocked on the PM UI action" (the *blocked-on-the-PM* row, which wins). Likewise CUL-847 carries a claim comment **and** a later comment releasing that claim while the issue waits on rulings — a released claim is not an abandoned one.
+
+**Step 7: the closed issue that carried open decisions.** As it stood in the skill:
+
+> 7. **Audit recently-CLOSED issues for unfinished business.** Grooming has always looked only at open issues, which misses a failure mode the tracker creates: every `CUL-NNN` a PR names goes `Done` when it merges (CLAUDE.md § Merge → Linear status, CUL-1397), so an issue can go `Done` still carrying open decisions. Scan issues closed since the last pass for a title or body naming something unresolved, and check whether a successor issue actually carries it. CUL-810 closed `Done` while its own title named four unruled decisions (D1 / D6 / DB-3 / DB-4) that neither successor mentions. **Flag; do not re-open and do not file a replacement** — whether they still need a home is the PM's call.
+
+**Step 8: the contradiction CUL-922 removed.** As it stood in the skill:
+
+> In step 8, after "the re-rank is a judgment.": (This step used to instruct the write while Hard rules forbade it — the contradiction CUL-922 removed.)
+
+**The tool list: why `create_attachment` is not on it.** As it stood in the skill:
+
+> **`create_attachment` is not one of them:** an attachment is a commitment that merging a PR finishes an issue (CLAUDE.md § Git Workflow), it is clause 1's evidence, and a pass that mints its own evidence is measuring itself.
