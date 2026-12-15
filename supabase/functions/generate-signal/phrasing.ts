@@ -556,10 +556,14 @@ export function templateChronicity(f: SymptomChronicityFinding, petName: string)
   // looks younger than it is: "since August" for a course that began in July, adversarial pass).
   // So the floor arm drops the month and says "at least" twice; it is shorter than the shipped
   // arm, so the cap above still holds (pinned on the same worst case in phrasing.test.ts).
+  // CUL-1799: the sentence prints the reader's week count (blocks holding an episode), never
+  // the floor's greedy packing, which read a steady every-5-or-6-day course as fewer weeks.
+  // A payload cached before the field existed falls back to the number it always printed.
+  const weeks = f.episodeWeeks ?? f.activeWeeks
   if (f.countIsFloor) {
-    return `We've logged ${symptom} for ${petName} across at least ${f.activeWeeks} of the last ${windowWeeks} weeks — at least ${f.episodeCount} ${noun}. A symptom that keeps recurring over weeks is ${vetAsk}.${adjacency} This is a read of your logs, not a diagnosis.`
+    return `We've logged ${symptom} for ${petName} across at least ${weeks} of the last ${windowWeeks} weeks — at least ${f.episodeCount} ${noun}. A symptom that keeps recurring over weeks is ${vetAsk}.${adjacency} This is a read of your logs, not a diagnosis.`
   }
-  return `We've logged ${symptom} for ${petName} across ${f.activeWeeks} of the last ${windowWeeks} weeks — ${f.episodeCount} ${noun} since ${onsetMonth(f.firstOnsetIso)}. A symptom that keeps recurring over weeks is ${vetAsk}.${adjacency} This is a read of your logs, not a diagnosis.`
+  return `We've logged ${symptom} for ${petName} across ${weeks} of the last ${windowWeeks} weeks — ${f.episodeCount} ${noun} since ${onsetMonth(f.firstOnsetIso)}. A symptom that keeps recurring over weeks is ${vetAsk}.${adjacency} This is a read of your logs, not a diagnosis.`
 }
 
 export function templatePostprandialTiming(f: PostprandialTimingFinding, petName: string): string {
@@ -1182,7 +1186,8 @@ export function phrasingPayload(finding: Finding, petName: string): Record<strin
       insight_type: 'symptom_chronicity',
       pet_name: petName,
       symptom: SYMPTOM_LABEL[finding.symptomType],
-      active_weeks: finding.activeWeeks,
+      // The key keeps its name; it carries the week count the sentence prints (CUL-1799), not the floor's.
+      active_weeks: finding.episodeWeeks ?? finding.activeWeeks,
       window_weeks: Math.round(finding.windowDays / 7),
       episode_count: finding.episodeCount,
       span_days: finding.spanDays,

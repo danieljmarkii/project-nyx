@@ -1505,6 +1505,15 @@ export interface SymptomChronicityFinding extends FindingBase {
   spanDays: number
   /** Phase-stable distribution count: distinct ~weekly periods carrying an episode (not two endpoints, not `now`-dependent — B-188). ≥ minActiveWeeks. */
   activeWeeks: number
+  /**
+   * The number the card's sentence SAYS ("across N of the last 8 weeks"): 7-day blocks that
+   * hold an episode, on the newest-onset grid or the today grid, whichever shows more (CUL-1799). A reader's
+   * week count, never the floor's measure: `activeWeeks` folds an onset under 7 days after
+   * the last counted one, so a steady every-5-or-6-day course read as fewer weeks than it
+   * shows. Never lower than `activeWeeks` (see countEpisodeWeeks). Optional only so payloads
+   * cached before it read as absent; the detector always sets it.
+   */
+  episodeWeeks?: number
   /** Distinct UTC symptom-days (density/evidence detail). */
   symptomDays: number
   /** Days since the most-recent episode. ≤ ongoingRecencyDays (the "still ongoing" gate). */
@@ -5989,6 +5998,8 @@ interface ChronicityStat {
   spanDays: number
   /** Phase-stable distribution count (countDistributionWeeks); the B-188 replacement for now-anchored buckets. */
   activeWeeks: number
+  /** The sentence's week count (countEpisodeWeeks, CUL-1799). Never read by a floor. */
+  episodeWeeks: number
   symptomDays: number
   daysSinceLastEpisode: number
   /** Epoch ms of the first lookback onset — carried for the firstOnsetIso "since {month}" copy. */
@@ -6036,6 +6047,61 @@ function countDistributionWeeks(onsetsMs: number[]): number {
     }
   }
   return count
+}
+
+/**
+ * The week count the card's SENTENCE prints (CUL-1799): the number of 7-day blocks holding an
+ * episode, read on whichever grid shows MORE of them. Never a floor's input.
+ *
+ * Why a second count rather than printing countDistributionWeeks: that greedy packing is the
+ * FLOOR's measure (a two-cluster barbell must not reach 3), and it folds any onset under 7
+ * days after the last counted one into the same "week". Read aloud as "N of the last 8
+ * weeks", a steady every-5-or-6-day course printed fewer weeks than a reader counts (Nyx:
+ * vomiting 5 against 7, coughing 6 against 8) — a safety card softer than its record.
+ *
+ * The grids, and why the largest:
+ *  - DATA-ANCHORED (blocks back from the newest onset): phase-stable, the same on every
+ *    calendar day. NEVER LOWER than countDistributionWeeks by construction: the greedy
+ *    anchors are pairwise ≥7 days apart and two onsets in one block are <7 days apart, so
+ *    every anchor sits in its own block.
+ *  - READER-ANCHORED, twice: blocks back from the instant `now`, and blocks of whole calendar
+ *    days ending on the owner's today (the grid the Signal screen draws, eight bars ending
+ *    today). With the newest onset a few days old, the data grid can split a week the bars
+ *    show as one and read lower (adversarial pass 1: an every-6-day course read 7 against 8
+ *    bars in 5 of 7 phases); the instant grid can merge two calendar weeks (pass 2). Taking
+ *    the largest means the sentence is never softer than any grid, and every block any grid
+ *    counts holds a real in-window episode.
+ * The max is phase-UNstable by design, and harmless: nothing gates on it, and it only ever
+ * rises above the phase-stable count. Bounded: onsets lie in [now − windowDays, now), so
+ * every grid indexes k < ceil(windowDays / 7). detection.test.ts pins all of it as properties.
+ */
+function countEpisodeWeeks(
+  onsetsMs: number[],
+  nowMs: number,
+  windowDays: number,
+  dayOf: (ms: number) => number,
+): number {
+  if (onsetsMs.length === 0) return 0
+  const weekMs = 7 * MS_PER_DAY
+  const newest = Math.max(...onsetsMs)
+  const dataAnchored = new Set(onsetsMs.map((ms) => Math.floor((newest - ms) / weekMs))).size
+  // ceil − 1 over (now − onset) ∈ (0, windowDays]: block k = [now − (k+1)·7d, now − k·7d), so an
+  // onset exactly windowDays old lands in the last block, never a ninth.
+  const instantAnchored = new Set(onsetsMs.map((ms) => Math.ceil((nowMs - ms) / weekMs) - 1)).size
+  // THE BARS' OWN GRID (adversarial pass 2): seven whole calendar days per block, ending on the
+  // owner's today (the pet's zone, else UTC — calendarDayOf), exactly as the Signal screen draws
+  // ceil(windowDays / 7) bars. The instant grid alone merged a 6pm onset 6.75 days back with this
+  // morning's and printed 7 under 8 filled bars. A day before the oldest bar is no bar's, so it
+  // is left out here (it still counts on the other two grids, which never exceed the lookback).
+  const bars = Math.ceil(windowDays / 7)
+  const today = dayOf(nowMs)
+  const calendarAnchored = new Set(
+    onsetsMs
+      .map((ms) => today - dayOf(ms))
+      .filter((d) => d >= 0 && d < bars * 7)
+      .map((d) => Math.floor(d / 7)),
+  ).size
+  return Math.max(dataAnchored, instantAnchored, calendarAnchored)
 }
 
 /**
@@ -6111,6 +6177,7 @@ function computeChronicityStats(
       episodeCount: onsets.length,
       spanDays: Math.floor((lastOnsetMs - firstOnsetMs) / MS_PER_DAY),
       activeWeeks: countDistributionWeeks(onsets),
+      episodeWeeks: countEpisodeWeeks(onsets, nowMs, cfg.windowDays, calendarDayOf(input.timezone)),
       symptomDays: new Set(onsets.map((ms) => Math.floor(ms / MS_PER_DAY))).size,
       daysSinceLastEpisode: Math.floor((nowMs - lastOnsetMs) / MS_PER_DAY),
       firstOnsetMs,
@@ -6295,6 +6362,7 @@ export function detectChronicity(
     episodeCount: s.episodeCount,
     spanDays: s.spanDays,
     activeWeeks: s.activeWeeks,
+    episodeWeeks: s.episodeWeeks,
     symptomDays: s.symptomDays,
     daysSinceLastEpisode: s.daysSinceLastEpisode,
     firstOnsetIso: new Date(s.firstOnsetMs).toISOString(),
