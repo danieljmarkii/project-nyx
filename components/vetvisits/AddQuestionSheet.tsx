@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View, type ViewInstance } from 'react-native';
+import { StyleSheet, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { TextField } from '../ui/TextField';
 import { ThemedText } from '../ui/ThemedText';
 import { QUESTION_LIST_MAX, QUESTION_MAX_LENGTH } from '../../lib/vetVisits';
-import { useSheetCap } from '../../hooks/useLayoutClass';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import type { VisitFace } from './FaceLine';
 import { RisingSheet } from '../motion/RisingSheet';

@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colorRoles, theme } from '../../constants/theme';
 import { PrimaryButton, SectionLabel, ThemedText } from '../ui';
 import { PHOTO_THUMB_SIZE } from '../ui/PhotoThumb';
-import { useSheetCap } from '../../hooks/useLayoutClass';
 import { toLocalDayKey } from '../../lib/utils';
 import {
   PHOTO_PICKER_NOTE,

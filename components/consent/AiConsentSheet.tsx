@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  Alert, Linking, Modal, ScrollView, StyleSheet, TouchableOpacity, View,
+  Alert, Linking, ScrollView, StyleSheet, TouchableOpacity, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessageCircle, ScanEye, ScanText } from 'lucide-react-native';
@@ -21,7 +21,6 @@ import {
   type ConsentBenefit,
   type ConsentDoor,
 } from '../../constants/aiConsentCopy';
-import { useSheetCap } from '../../hooks/useLayoutClass';
 import { RisingSheet } from '../motion/RisingSheet';
 
 // The AI permission sheet (CUL-1834; mock round 4, frames A, B and C). One

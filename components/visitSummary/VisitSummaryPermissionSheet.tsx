@@ -1,9 +1,8 @@
-import { Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
-import { useSheetCap } from '../../hooks/useLayoutClass';
 import { VISIT_SUMMARY_PERMISSION as COPY } from '../../constants/visitSummaryCopy';
 import { RisingSheet } from '../motion/RisingSheet';
 

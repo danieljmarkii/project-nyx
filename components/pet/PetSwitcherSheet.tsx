@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Animated, Modal, Pressable, ScrollView, StyleSheet, TouchableOpacity, View,
+  Animated, Pressable, ScrollView, StyleSheet, TouchableOpacity, View,
   type StyleProp, type ViewStyle,
 } from 'react-native';
 import { ThemedText } from '../ui/ThemedText';

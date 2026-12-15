@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  type ViewInstance, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, TouchableOpacity, View,
+  type ViewInstance, Platform, StyleSheet, TouchableOpacity, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker from '@react-native-community/datetimepicker';

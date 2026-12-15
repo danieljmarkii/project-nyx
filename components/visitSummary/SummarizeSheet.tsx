@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Modal, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { Badge } from '../ui/Badge';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
-import { useSheetCap } from '../../hooks/useLayoutClass';
 import {
   REASON_NOT_UPLOADED,
   REASON_NOT_WHAT_IT_SAYS,
