@@ -12,7 +12,8 @@
 // and its load-bearing second sentence is that the off-diet counts do not move
 // (TG-1/TG-5). No checkbox: the C6/FR-11 disclosure pattern.
 import { StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useContext } from 'react';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
@@ -40,8 +41,9 @@ export function TrialProteinCorrectionSheet({
   onConfirm,
   onCancel,
 }: Props) {
-  // The sheet stands on the bottom inset, as it did inside its SafeAreaView.
-  const insets = useSafeAreaInsets();
+  // The sheet stands on the bottom inset, as it did inside its SafeAreaView, which (like
+  // this read) tolerates a tree with no provider.
+  const bottomInset = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
   return (
     // Rises on the app's motion (CUL-3176). The host unmounts this sheet to close it, so it
     // wraps it in `SheetPresence` for the way out.
@@ -49,7 +51,7 @@ export function TrialProteinCorrectionSheet({
       onRequestClose={saving ? undefined : onCancel}
       onScrimPress={saving ? undefined : onCancel}
       accessibilityViewIsModal={false}
-      style={[styles.sheet, { marginBottom: insets.bottom }]}
+      style={[styles.sheet, { marginBottom: bottomInset }]}
       testID="trial-protein-correction"
     >
       <View style={styles.grabber} />

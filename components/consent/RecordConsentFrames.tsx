@@ -27,7 +27,7 @@ import {
   recordVetLine,
   type RecordKind,
 } from '../../constants/aiConsentCopy';
-import { RisingSheet } from '../motion/RisingSheet';
+import { RisingSheet, SheetPresence } from '../motion/RisingSheet';
 
 // The AI consent where a vomit or stool photo's read would sit (CUL-1835; mock round 4
 // §3). Every frame here is a STATUS, never a verdict: none of them uses the read's card,
@@ -145,19 +145,19 @@ export function RecordAskCard({
         <ThemedText style={styles.notNowText}>{RECORD_NOT_NOW}</ThemedText>
       </TouchableOpacity>
       <ThemedText style={styles.vetLine}>{besideCall ? recordAskVetLineBesideCall(petName) : copy.vetLine}</ThemedText>
-      {/* Its panel mounts only while open (a Modal that is down renders nothing): nothing
-          about the sheet costs the record until asked. Always rendered, so it can leave on
-          the app's motion (CUL-3176). */}
-      <WhatsSentSheet visible={whatsSent} petName={petName} onDone={() => setWhatsSent(false)} />
+      {/* Mounted only while open: nothing about the sheet costs the record until asked.
+          Held through its way out (CUL-3176). */}
+      <SheetPresence>
+        {whatsSent ? <WhatsSentSheet petName={petName} onDone={() => setWhatsSent(false)} /> : null}
+      </SheetPresence>
     </View>
   );
 }
 
-function WhatsSentSheet({ visible, petName, onDone }: { visible: boolean; petName: string | null; onDone: () => void }) {
+function WhatsSentSheet({ petName, onDone }: { petName: string | null; onDone: () => void }) {
   const insets = useSafeAreaInsets();
   return (
     <RisingSheet
-      visible={visible}
       onRequestClose={onDone}
       style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
     >

@@ -987,7 +987,7 @@ describe('the notes field’s edges (code review)', () => {
     spy.mockRestore();
     fireEvent(screen.getByTestId('today-notes'), 'blur');
     await waitFor(() => expect(booking().notes_draft).toBe('one two'));
-    expect(screen.getByTestId('today-notes-status').props.children).toBe('Saved as you type');
+    await waitFor(() => expect(screen.getByTestId('today-notes-status').props.children).toBe('Saved as you type'));
   });
 });
 

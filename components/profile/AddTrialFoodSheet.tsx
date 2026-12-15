@@ -19,7 +19,8 @@
 // write path's whole safety property (`allowed_from` = today, never `started_at`)
 // becomes invisible to the person it protects.
 import { StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useContext } from 'react';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
@@ -48,8 +49,9 @@ export function AddTrialFoodSheet({
   onConfirm,
   onCancel,
 }: Props) {
-  // The sheet stands on the bottom inset, as it did inside its SafeAreaView.
-  const insets = useSafeAreaInsets();
+  // The sheet stands on the bottom inset, as it did inside its SafeAreaView, which (like
+  // this read) tolerates a tree with no provider.
+  const bottomInset = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
   return (
     // Rises on the app's motion (CUL-3176). Its hosts unmount it to close, inside a
     // `SheetPresence`, so its way out still plays.
@@ -61,7 +63,7 @@ export function AddTrialFoodSheet({
       onRequestClose={saving ? undefined : onCancel}
       onScrimPress={saving ? undefined : onCancel}
       accessibilityViewIsModal={false}
-      style={[styles.sheet, { marginBottom: insets.bottom }]}
+      style={[styles.sheet, { marginBottom: bottomInset }]}
       testID="add-trial-food-sheet"
     >
       <View style={styles.grabber} />
